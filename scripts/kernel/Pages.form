@@ -8,6 +8,7 @@ import DemandFlow
 import FaultFlow
 import DiscardFlow
 import EditFlow
+import AliasLaw
 import TransferFlow
 import ViewFlow
 import WalkFlow
@@ -337,6 +338,12 @@ if bound <= limit goto emit
 bound = limit
 emit:
 prior = load64 slot
+# Pinned aliases are not pool frames. No reentry until publication.
+flag = prior & 0x40000000000000
+if flag == 0 goto privateOld
+call shareRef prior 0
+goto put
+privateOld:
 if prior < 4096 goto put
 flag = prior & Pte_borrow_mask
 if flag != 0 goto put
@@ -436,6 +443,19 @@ bits = load64 slot
 if bits == 0 goto empty
 tmp = bits & Pte_user_mask
 if tmp == 0 goto abort
+# Bit 54 pins a shared file alias. Bit 55 records write authority,
+# independently of current protection. No shared executable mappings.
+tmp = bits & 0x40000000000000
+if tmp == 0 goto privateLeaf
+if mode == pgMerge goto abort
+if mode != pgProtect goto next
+if perms >= 4 goto abort
+tmp = perms & 2
+if tmp == 0 goto next
+tmp = bits & 0x80000000000000
+if tmp == 0 goto abort
+goto next
+privateLeaf:
 if mode == pgMerge goto union
 if mode != pgProtect goto next
 # A writable upgrade cannot keep a borrowed mapping.
@@ -512,6 +532,14 @@ tmp = bits & Pte_borrow_mask
 if tmp != 0 goto detach
 goto publish
 protect:
+tmp = bits & 0x40000000000000
+if tmp == 0 goto privateProtect
+tmp = bits & 0xc0000000000000
+bits = call pgViewEntry phys perms
+bits = bits | tmp
+store64 slot bits
+goto advance
+privateProtect:
 if bits < 4096 goto protectMarker
 tmp = bits & Pte_borrow_mask
 if tmp == 0 goto publish
@@ -549,6 +577,11 @@ goto oldFrame
 remove:
 store64 slot 0
 oldFrame:
+tmp = bits & 0x40000000000000
+if tmp == 0 goto privateFrame
+call shareRef bits 0
+goto advance
+privateFrame:
 if bits < 4096 goto advance
 tmp = bits & Pte_borrow_mask
 if tmp != 0 goto advance

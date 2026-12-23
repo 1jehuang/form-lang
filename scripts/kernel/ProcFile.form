@@ -1,0 +1,138 @@
+import ProcFileLaw
+
+system implements Architecture
+# One bounded guest snapshot per open description, not per descriptor.
+# Header: private allocation, visible prefix length, owner, reserved.
+# Entries and allocated pages are recycled on the last close. Proc paths
+# remain sealed namespace nodes with size zero, never aliases of the data.
+space procTable 2048
+
+proc procSlot desc
+local h stop owner
+h = addr procTable
+stop = h + 2048
+scan:
+if h >= stop goto full
+owner = load64 h 16
+if owner == desc goto found
+h = h + 32
+goto scan
+found:
+return h
+full:
+return 0
+end
+
+# Render using only current guest state. Tag 6 is reserved: exposing
+# guessed process times or host counters as /proc/self/stat is unsafe.
+proc procRender h tag
+local r
+if tag == 0 goto bad
+if tag < 4 goto args
+if tag < 6 goto identity
+if tag == 6 goto bad
+if tag < 9 goto maps
+if tag > 16 goto bad
+r = call procSystem h tag
+return r
+maps:
+r = call procMaps h tag
+return r
+identity:
+r = call procIdentity h tag
+return r
+args:
+r = call procArgs h tag
+return r
+bad:
+return 0
+end
+
+# fdFree reserved num. Syscalls are serialized until return. Never
+# bind on a partial render. An installation failure leaves the slot free.
+proc procFile num node flags tag
+local h buf result desc
+result = flags & 0x203
+if result != 0 goto denied
+h = call procSlot 0
+if h == 0 goto full
+buf = load64 h
+if buf != 0 goto reuse
+buf = call kAlloc 131072
+if buf == 0 goto oom
+store64 h buf
+goto render
+reuse:
+call kZero buf 131072
+render:
+store64 h 0 8
+result = call procRender h tag
+if result != 1 goto failed
+result = call fdInstall num node flags 22
+if result >= 256 goto done
+desc = call fdEntry result
+store64 h desc 16
+done:
+return result
+denied:
+result = 0 -% 13
+return result
+full:
+result = 0 -% 23
+return result
+oom:
+result = 0 -% 12
+return result
+failed:
+result = 0 -% 5
+return result
+end
+
+proc procClose desc
+local h
+h = call procSlot desc
+if h == 0 goto done
+store64 h 0 8
+store64 h 0 16
+done:
+return 0
+end
+
+# Sequential IO passes UINT64_MAX. Explicit offsets are validated in
+# fdIO and never change the shared file position, even on success.
+proc procIO desc buf count writing pos
+local h n data offset v
+if writing != 0 goto bad
+h = call procSlot desc
+if h == 0 goto bad
+offset = pos
+if pos < 0x8000000000000000 goto read
+offset = load64 desc 8
+read:
+n = load64 h 8
+if n > 131072 goto bad
+if offset >= n goto empty
+n = n - offset
+if n <= count goto copy
+n = count
+copy:
+if n == 0 goto empty
+v = call userOk buf n 1
+if v == 0 goto fault
+data = load64 h
+data = data + offset
+call kCopy buf data n
+if pos < 0x8000000000000000 goto done
+v = offset + n
+store64 desc v 8
+done:
+return n
+empty:
+return 0
+bad:
+v = 0 -% 9
+return v
+fault:
+v = 0 -% 14
+return v
+end

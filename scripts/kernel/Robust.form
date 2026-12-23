@@ -1,5 +1,5 @@
-import RobustFlow
 import Frame
+import RobustLaw
 
 system implements Architecture
 # IF clear on one CPU: no competing user store between comparison and update.
@@ -122,4 +122,109 @@ denied:
 return 0xffffffffffffffff
 fault:
 return 0xfffffffffffffff2
+end
+
+# Legacy rseq only. Task slots are private to the current address space.
+proc rseqCall frame
+local t area flags sig v
+v = call cpuCount
+if v != 1 goto unsupported
+v = load64 frame Frame_rsi
+v = v & 0xffffffff
+if v != 32 goto invalid
+flags = load64 frame Frame_rdx
+flags = flags & 0xffffffff
+if flags > 1 goto invalid
+area = load64 frame Frame_rdi
+sig = load64 frame Frame_r10
+sig = sig & 0xffffffff
+t = call taskSelf
+v = load64 t 456
+if v == 0 goto fresh
+if v != area goto invalid
+v = load64 t 464
+if v != sig goto denied
+if flags == 0 goto busy
+v = call userOk area 32 1
+if v == 0 goto fault
+store64 area 0xffffffff00000000
+store32 area 0 20
+store32 area 0 24
+store64 t 0 456
+store64 t 0 464
+return 0
+fresh:
+if flags != 0 goto invalid
+v = area & 31
+if v != 0 goto invalid
+v = call userOk area 32 1
+if v == 0 goto fault
+store64 area 0 8
+store64 area 0 16
+store32 area 0 24
+store64 area 0
+store64 t sig 464
+store64 t area 456
+return 0
+invalid:
+return 0xffffffffffffffea
+unsupported:
+return 0xffffffffffffffda
+busy:
+return 0xfffffffffffffff0
+denied:
+return 0xffffffffffffffff
+fault:
+return 0xfffffffffffffff2
+end
+
+# Called on the current user frame before switching tasks or saving a signal
+# context. Revalidate both user objects on every interruption. Single CPU,
+# no reentry. A nonzero result forbids returning to this user context.
+proc rseqInterrupt frame
+local t area cs start span target v
+t = call taskSelf
+area = load64 t 456
+if area == 0 goto done
+v = call userOk area 32 1
+if v == 0 goto bad
+v = load32 area 16
+if v != 0 goto bad
+cs = load64 area 8
+if cs == 0 goto done
+v = cs & 31
+if v != 0 goto bad
+v = call userOk cs 32 0
+if v == 0 goto bad
+# Version and flags must both be zero.
+v = load64 cs
+if v != 0 goto bad
+start = load64 cs 8
+span = load64 cs 16
+target = load64 cs 24
+if start < 0x400000 goto bad
+if start >= 0x800000000000 goto bad
+v = 0x800000000000 - start
+if span >= v goto bad
+span = start + span
+if target < start goto outside
+if target < span goto bad
+outside:
+if target < 4 goto bad
+v = target - 4
+v = call userOk v 5 0
+if v == 0 goto bad
+v = target - 4
+v = load32 v
+t = load64 t 464
+if v != t goto bad
+store64 area 0 8
+v = load64 frame Frame_ip
+if v < start goto done
+if v >= span goto done
+store64 frame target Frame_ip
+done:
+return 0
+bad:
+return 1
 end

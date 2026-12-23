@@ -1,0 +1,436 @@
+import Frame
+import RingStateLaw
+import RingIOLaw
+import RingEngineLaw
+import RingGuard
+
+system implements Architecture
+# Serialized calls only. One private 80-byte header per slot:
+# owner tag, active, aliases, writers, N, 2N, SQ head, CQ tail, pages, dropped.
+# shMark retains the owner pointer, so a slot always reuses its own pages.
+space ringPool 1280
+
+proc ringSlot
+local h stop v
+h = addr ringPool
+stop = h + 1280
+scan:
+if h >= stop goto full
+v = load64 h 8
+if v != 0 goto next
+v = load64 h 16
+if v == 0 goto found
+next:
+h = h + 80
+goto scan
+found:
+return h
+full:
+return 0
+end
+
+# Fresh kAlloc pages are zero. Reuse clears both pages before publication.
+proc ringInit h n
+local data m v
+data = load64 h 64
+if data != 0 goto clear
+data = call kAlloc 8192
+if data == 0 goto fail
+store64 h data 64
+goto init
+clear:
+call kZero data 8192
+init:
+m = n + n
+store64 h 4
+store64 h n 32
+store64 h m 40
+store64 h 0 48
+store64 h 0 56
+store64 h 0 72
+v = n - 1
+store32 data v 8
+store32 data n 12
+v = m - 1
+store32 data v 328
+store32 data m 332
+return data
+fail:
+return 0
+end
+
+proc ringParams p n
+local m
+m = n + n
+call kZero p 120
+store32 p n
+store32 p m 4
+store32 p 9 20
+store32 p 4 44
+store32 p 8 48
+store32 p 12 52
+store32 p 16 56
+store32 p 20 60
+store32 p 64 64
+store32 p 320 80
+store32 p 324 84
+store32 p 328 88
+store32 p 332 92
+store32 p 336 96
+store32 p 384 100
+store32 p 340 104
+return 0
+end
+
+proc ringSetup frame
+local p n v fd h d
+p = load64 frame Frame_rsi
+n = load64 frame Frame_rdi
+n = n & 0xffffffff
+v = call userOk p 120 0
+if v == 0 goto fault
+v = load32 p 8
+if v != 0 goto bad
+v = load32 p 28
+if v != 0 goto bad
+v = load64 p 32
+if v != 0 goto bad
+if n == 0 goto bad
+if n > 64 goto bad
+v = 1
+round:
+if v >= n goto ready
+v = v + v
+goto round
+ready:
+n = v
+v = call userOk p 120 1
+if v == 0 goto fault
+fd = call fdFree 0
+if fd > 255 goto failed
+h = call ringSlot
+if h == 0 goto full
+v = call ringInit h n
+if v == 0 goto oom
+# Reserve the fd before writing user output. No syscall can observe it
+# until both the parameters and the private description link are complete.
+fd = call fdInstall fd 0 0x80002 19
+if fd > 255 goto failed
+call ringParams p n
+d = call fdEntry fd
+store64 d h 8
+store64 h 1 8
+failed:
+return fd
+full:
+return 0xffffffffffffffe9
+oom:
+return 0xfffffffffffffff4
+bad:
+return 0xffffffffffffffea
+fault:
+return 0xfffffffffffffff2
+end
+
+proc ringClose desc
+local h
+h = load64 desc 8
+if h == 0 goto done
+store64 h 0 8
+done:
+return 0
+end
+
+# User cursors affect readiness only. Never use them as addresses.
+proc ringReady desc
+local h data v a n mask
+h = load64 desc 8
+if h == 0 goto none
+data = load64 h 64
+v = load32 data 4
+a = load64 h 48
+v = v -% a
+v = v & 0xffffffff
+n = load64 h 32
+mask = 0
+if v >= n goto cq
+mask = 260
+cq:
+v = load32 data 320
+a = load64 h 56
+if a == v goto done
+mask = mask | 65
+done:
+return mask
+none:
+return 0
+end
+
+proc ringMap va n prot replace desc off
+local h data rc
+if n != 4096 goto bad
+h = load64 desc 8
+if h == 0 goto bad
+data = load64 h 64
+if off == 0 goto bind
+if off == 0x8000000 goto bind
+if off != 0x10000000 goto bad
+data = data + 4096
+bind:
+replace = replace | 2
+rc = call shBind va n prot replace data h
+return rc
+bad:
+return 0xffffffffffffffea
+end
+
+# sqe is a kernel alias of one bounded SQE. Serialized until completion.
+# No continuation reads it after fdTransfer, even if the buffer aliases it.
+proc ringOp sqe
+local op d t pos buf n
+op = load32 sqe
+if op > 255 goto invalid
+t = load32 sqe 28
+if t != 0 goto invalid
+t = load64 sqe 40
+if t != 0 goto invalid
+t = load64 sqe 48
+if t != 0 goto invalid
+t = load64 sqe 56
+if t != 0 goto invalid
+pos = load64 sqe 8
+buf = load64 sqe 16
+n = load32 sqe 24
+if op == 0 goto empty
+if op == 3 goto file
+if op < 22 goto invalid
+if op > 23 goto invalid
+file:
+t = load32 sqe 4
+d = call fdEntry t
+if d == 0 goto badfd
+t = load64 d 24
+if t != 0 goto unsupported
+t = load64 d
+if t == 0 goto unsupported
+t = load64 t 8
+if t == 0 goto unsupported
+t = load64 d 16
+sqe = t & 2097152
+if sqe != 0 goto badfd
+if op == 3 goto flush
+op = op - 22
+t = t & 3
+if t == 2 goto transfer
+if t != op goto badfd
+transfer:
+if n > 67108864 goto invalid
+if pos == 0xffffffffffffffff goto run
+if pos >= 0x8000000000000000 goto invalid
+run:
+t = call fdTransfer d buf n op pos
+return t
+flush:
+if pos != 0 goto invalid
+if buf != 0 goto invalid
+if n != 0 goto invalid
+t = call volumeSync
+return t
+empty:
+if pos != 0 goto invalid
+if buf != 0 goto invalid
+if n != 0 goto invalid
+return 0
+badfd:
+return 0xfffffffffffffff7
+unsupported:
+return 0xffffffffffffffa1
+invalid:
+return 0xffffffffffffffea
+end
+
+# Write only the advertised prefix. Remaining reserved bytes were checked zero.
+proc ringReport p n
+local i t
+if n <= 24 goto publish
+n = 24
+publish:
+store8 p 23
+store8 p n 1
+p = p + 16
+i = 0
+loop:
+if i >= n goto done
+store8 p i
+if i == 0 goto supported
+if i == 3 goto supported
+if i == 22 goto supported
+if i != 23 goto next
+supported:
+store8 p 1 2
+next:
+p = p + 8
+i = i + 1
+goto loop
+done:
+return 0
+end
+
+proc ringRegister frame
+local p n t size i
+t = load64 frame Frame_rdi
+t = call fdEntry t
+if t == 0 goto badfd
+t = load64 t 24
+if t != 19 goto wrong
+t = load64 frame Frame_rsi
+t = t & 0xffffffff
+if t != 8 goto invalid
+n = load64 frame Frame_r10
+n = n & 0xffffffff
+if n > 256 goto invalid
+p = load64 frame Frame_rdx
+size = n * 8
+size = size + 16
+t = call userOk p size 0
+if t == 0 goto fault
+t = call userOk p size 1
+if t == 0 goto fault
+i = 0
+scan:
+if i >= size goto report
+t = p + i
+t = load64 t
+if t != 0 goto invalid
+i = i + 8
+goto scan
+report:
+t = call ringReport p n
+return t
+badfd:
+return 0xfffffffffffffff7
+wrong:
+return 0xffffffffffffffa1
+invalid:
+return 0xffffffffffffffea
+fault:
+return 0xfffffffffffffff2
+end
+
+# Snapshot both budgets before any operation can overwrite shared fields.
+proc ringEnter frame h
+local flags want minimum p n cap head tail pending used done t tag result
+flags = load64 frame Frame_r10
+flags = flags & 0xffffffff
+if flags > 1 goto invalid
+t = load64 frame Frame_r8
+if t != 0 goto unsupported
+want = load64 frame Frame_rsi
+want = want & 0xffffffff
+minimum = load64 frame Frame_rdx
+minimum = minimum & 0xffffffff
+p = load64 h 64
+n = load64 h 32
+cap = load64 h 40
+head = load64 h 48
+tail = load64 h 56
+pending = load32 p 4
+pending = pending + 0x100000000
+pending = pending - head
+pending = pending & 0xffffffff
+t = load32 p 320
+used = tail + 0x100000000
+used = used - t
+used = used & 0xffffffff
+if used > cap goto invalid
+done = 0
+walk:
+if done >= want goto finish
+if done >= pending goto finish
+if done >= n goto finish
+if used >= cap goto busy
+t = n - 1
+t = head & t
+t = t * 4
+t = p + t
+t = load32 t 64
+head = head + 1
+head = head & 0xffffffff
+if t >= n goto drop
+t = t * 64
+t = p + t
+t = t + 4096
+tag = load64 t 32
+result = call ringOp t
+t = cap - 1
+t = tail & t
+t = t * 16
+t = p + t
+store64 t tag 384
+store32 t result 392
+store32 t 0 396
+tail = tail + 1
+tail = tail & 0xffffffff
+store64 h tail 56
+store32 p tail 324
+store64 h head 48
+store32 p head
+done = done + 1
+used = used + 1
+goto walk
+drop:
+t = load64 h 72
+t = t + 1
+t = t & 0xffffffff
+store64 h t 72
+store32 p t 20
+store64 h head 48
+store32 p head
+finish:
+if done != 0 goto out
+if flags == 0 goto out
+if used < minimum goto unsupported
+out:
+return done
+busy:
+if done != 0 goto out
+return 0xfffffffffffffff0
+invalid:
+return 0xffffffffffffffea
+unsupported:
+return 0xffffffffffffffa1
+end
+
+# The descriptor kind is checked before interpreting +8 as a private
+# header address. The mapped SQ and CQ contain no header pointer.
+proc ringCall frame
+local t d
+t = load64 frame Frame_rax
+if t == 425 goto setup
+if t == 427 goto register
+if t != 426 goto unsupported
+d = load64 frame Frame_rdi
+d = d & 0xffffffff
+d = call fdEntry d
+if d == 0 goto bad
+t = load64 d 24
+if t != 19 goto wrong
+d = load64 d 8
+if d == 0 goto bad
+t = load64 d 8
+if t != 1 goto bad
+t = call ringEnter frame d
+return t
+setup:
+t = call ringSetup frame
+return t
+register:
+t = call ringRegister frame
+return t
+bad:
+return 0xfffffffffffffff7
+wrong:
+return 0xffffffffffffffa1
+unsupported:
+return 0xffffffffffffffda
+end

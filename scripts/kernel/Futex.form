@@ -1,4 +1,4 @@
-import FutexFlow
+import FutexLaw
 import Frame
 
 system implements Architecture
@@ -35,7 +35,7 @@ end
 
 # Scan in task slot order. Requeue preserves mask and absolute deadline.
 proc fxScan group word count mask target moves
-local i total t v
+local i total t v key index
 i = 0
 total = 0
 scan:
@@ -50,20 +50,29 @@ v = load64 t
 if v != 3 goto scan
 v = load64 t 16
 if v != group goto scan
-v = load64 t 64
-if v != word goto scan
+key = load64 t 64
 v = load64 t 72
+if v == 0 goto vector
+if key != word goto scan
 v = v & mask
 if v == 0 goto scan
+index = 0
+goto hit
+vector:
+index = i - 1
+index = call fxFind index key word target count
+if index == FX_FOREVER goto scan
+hit:
 total = total + 1
 if count == 0 goto move
 count = count - 1
-store64 t 0 368
+store64 t index 368
 store64 t 0 56
 store64 t 1
 goto scan
 move:
 moves = moves - 1
+if v == 0 goto scan
 store64 t target 64
 goto scan
 done:
@@ -228,6 +237,244 @@ fault:
 return FX_FAULT
 unsupported:
 return FX_UNSUPPORTED
+unknown:
+return 0xffffffffffffffda
+end
+
+# Private U32 keys only. Each task owns 32 kernel-copied addresses.
+# While blocked, mask zero distinguishes a vector count from a scalar key.
+space fxVectors 16384
+
+proc fxFind slot n word target count
+local p i v
+if slot >= 64 goto miss
+if n > 32 goto miss
+p = addr fxVectors
+v = slot << 8
+p = p + v
+i = 0
+search:
+if i >= n goto miss
+v = load64 p
+if v == word goto match
+i = i + 1
+p = p + 8
+goto search
+match:
+if count != 0 goto found
+store64 p target
+found:
+return i
+miss:
+return FX_FOREVER
+end
+
+proc fxCheck word val
+local v
+if val > FX_ALL goto invalid
+v = word & 3
+if v != 0 goto invalid
+v = call userOk word 4 0
+if v == 0 goto fault
+v = load32 word
+if v != val goto again
+return 0
+again:
+return FX_AGAIN
+fault:
+return FX_FAULT
+invalid:
+return FX_INVALID
+end
+
+proc fxPrivate flags
+if flags == 130 goto good
+if flags == 2 goto shared
+return FX_INVALID
+shared:
+return FX_UNSUPPORTED
+good:
+return 0
+end
+
+proc fxPark frame word mask deadline
+local t now
+now = call kTicks
+if deadline <= now goto expired
+t = call taskSelf
+store64 t deadline 56
+store64 t word 64
+store64 t mask 72
+store64 frame 0 Frame_rax
+store64 t 3
+return 0xffffffffffffefff
+expired:
+return 0xffffffffffffff92
+end
+
+proc fxDeadline ptr clock
+local v
+if ptr == 0 goto infinite
+clock = clock & FX_ALL
+if clock > 1 goto invalid
+v = call fxTime ptr
+if v >= 0x8000000000000000 goto done
+if clock == 1 goto done
+v = call fxAbsolute v
+if v == FX_UNSUPPORTED goto done
+if v >= 0x8000000000000000 goto expired
+done:
+return v
+expired:
+return 0
+infinite:
+return FX_FOREVER
+invalid:
+return FX_INVALID
+end
+
+proc fxVector frame ptr n deadline
+local p i v word val slot
+if n > 32 goto unsupported
+v = n * 24
+v = call userOk ptr v 0
+if v == 0 goto fault
+p = call taskSelf
+v = call taskAt 0
+p = p - v
+slot = p >> 13
+if slot >= 64 goto fault
+p = slot << 8
+v = addr fxVectors
+p = v + p
+i = 0
+copy:
+if i >= n goto park
+v = load64 ptr 16
+v = call fxPrivate v
+if v != 0 goto done
+word = load64 ptr 8
+val = load64 ptr
+v = call fxCheck word val
+if v != 0 goto done
+v = call fxFind slot i word 0 1
+if v != FX_FOREVER goto unsupported
+store64 p word
+p = p + 8
+ptr = ptr + 24
+i = i + 1
+goto copy
+unsupported:
+return FX_UNSUPPORTED
+park:
+v = call fxPark frame n 0 deadline
+done:
+return v
+fault:
+return FX_FAULT
+end
+
+proc fxRelocate ptr count moves
+local word target v val group
+if ptr == 0 goto invalid
+if count > 0x7fffffff goto invalid
+if moves > 0x7fffffff goto invalid
+v = call userOk ptr 48 0
+if v == 0 goto fault
+v = load64 ptr 16
+val = load64 ptr 40
+if v != val goto invalid
+v = call fxPrivate v
+if v != 0 goto done
+val = load64 ptr 24
+if val > FX_ALL goto invalid
+target = load64 ptr 32
+v = target & 3
+if v != 0 goto invalid
+v = call userOk target 4 0
+if v == 0 goto fault
+word = load64 ptr 8
+val = load64 ptr
+v = call fxCheck word val
+if v != 0 goto done
+group = call taskSelf
+group = load64 group 16
+v = call fxScan group word count FX_ALL target moves
+done:
+return v
+invalid:
+return FX_INVALID
+fault:
+return FX_FAULT
+end
+
+proc futexVCall frame
+local nr ptr b c d e f v
+nr = load64 frame Frame_rax
+ptr = load64 frame Frame_rdi
+b = load64 frame Frame_rsi
+c = load64 frame Frame_rdx
+d = load64 frame Frame_r10
+if nr == 449 goto vector
+d = d & FX_ALL
+if nr == 456 goto relocate
+v = call fxPrivate d
+if v != 0 goto done
+if nr == 454 goto wake
+if nr != 455 goto unknown
+if c == 0 goto invalid
+if c > FX_ALL goto invalid
+if b > FX_ALL goto invalid
+e = load64 frame Frame_r8
+f = load64 frame Frame_r9
+e = call fxDeadline e f
+if e == FX_FOREVER goto compare
+if e >= 0x8000000000000000 goto error
+compare:
+v = call fxCheck ptr b
+if v != 0 goto done
+v = call fxPark frame ptr c e
+return v
+wake:
+if b == 0 goto invalid
+if b > FX_ALL goto invalid
+c = c & FX_ALL
+if c > 0x7fffffff goto invalid
+v = ptr & 3
+if v != 0 goto invalid
+v = call userOk ptr 4 0
+if v == 0 goto fault
+v = call taskSelf
+v = load64 v 16
+v = call futexWake v ptr c b
+return v
+relocate:
+b = b & FX_ALL
+if b != 0 goto invalid
+c = c & FX_ALL
+v = call fxRelocate ptr c d
+return v
+vector:
+c = c & FX_ALL
+if c != 0 goto invalid
+if ptr == 0 goto invalid
+b = b & FX_ALL
+if b == 0 goto invalid
+if b > 128 goto invalid
+e = load64 frame Frame_r8
+e = call fxDeadline d e
+if e == FX_FOREVER goto copy
+if e >= 0x8000000000000000 goto error
+copy:
+v = call fxVector frame ptr b e
+done:
+return v
+error:
+return e
+invalid:
+return FX_INVALID
+fault:
+return FX_FAULT
 unknown:
 return 0xffffffffffffffda
 end

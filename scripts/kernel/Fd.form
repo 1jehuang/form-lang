@@ -1,7 +1,9 @@
+import LegacyOpenLaw
+import FdHandleLaw
+import PathHandleLaw
 import PolicyFlow
 import FdFlow
-import FileIOFlow
-import SlotFlow
+import FdSealLaw
 import Frame
 import WireTags
 
@@ -9,6 +11,9 @@ system implements Architecture
 # 256 slots (description, CLOEXEC), then 256 descriptions with private refs,
 # then a snapshot of up to 1024 iovecs. Single CPU, no syscall reentry.
 space fdStore 30720
+string fdZeroPath "/dev/zero"
+string fdFullPath "/dev/full"
+string fdBlockingRandom "/dev/random"
 string fdNullPath "/dev/null"
 string fdRandomPath "/dev/urandom"
 const FD_MAX 256
@@ -24,12 +29,29 @@ p = p + num
 return p
 end
 
+# Raw lookup for descriptor management and metadata. Slot allocation must see path handles.
+proc fdLookup num
+local p
+num = num & 0xffffffff
+if num >= FD_MAX goto bad
+p = call fdSlot num
+p = load64 p
+return p
+bad:
+return 0
+end
+
+# The default lookup refuses path-only descriptions without another call frame.
 proc fdEntry num
 local p
 num = num & 0xffffffff
 if num >= FD_MAX goto bad
 p = call fdSlot num
 p = load64 p
+if p == 0 goto bad
+num = load64 p 16
+num = num & 0x200000
+if num != 0 goto bad
 return p
 bad:
 return 0
@@ -61,7 +83,7 @@ proc fdFree num
 local p
 again:
 if num >= FD_MAX goto full
-p = call fdEntry num
+p = call fdLookup num
 if p == 0 goto done
 num = num + 1
 goto again
@@ -84,12 +106,51 @@ if refs != 0 goto done
 call flockDrop desc
 call eventForget desc
 kind = load64 desc 24
+if kind == 23 goto fifoRelease
+if kind == 22 goto procRelease
+if kind == 20 goto ttyRelease
+if kind == 21 goto ttyRelease
+if kind == 19 goto ringRelease
+if kind == 12 goto signalClose
+if kind == 13 goto processClose
+if kind == 14 goto notifyClose
+if kind == 15 goto queueClose
+if kind == 16 goto udpClose
+if kind == 17 goto done
+if kind == 18 goto done
 if kind < 5 goto done
 if kind == 11 goto loopback
 if kind == 10 goto clock
 if kind == 9 goto stream
 if kind >= 7 goto event
 call pipeClose desc
+return 0
+fifoRelease:
+call fifoClose desc
+return 0
+procRelease:
+call procClose desc
+goto done
+ttyRelease:
+call ptyClose desc
+return 0
+ringRelease:
+call ringClose desc
+return 0
+signalClose:
+call sdClose desc
+return 0
+notifyClose:
+call watchClose desc
+return 0
+udpClose:
+call udpClose desc
+return 0
+queueClose:
+call mqClose desc
+return 0
+processClose:
+call pdClose desc
 return 0
 loopback:
 call loopClose desc
@@ -150,6 +211,11 @@ drop:
 if old == 0 goto install
 # Byte locks belong to the process, not the shared description.
 call recordClose old
+# Notifications are flushed per close, even when another alias holds a ref.
+refs = load64 old 24
+if refs != 15 goto releaseOld
+call mqFlush old
+releaseOld:
 call fdDrop old
 install:
 store64 p desc
@@ -173,9 +239,20 @@ return idx
 found:
 clo = flags & FD_CLO
 clo = clo >> 19
+refs = 0
+if kind != 4 goto publish
+# Private readiness marker above the 32-bit open flags.
+refs = flags >> 32
+publish:
+idx = flags & 0x200000
+if idx == 0 goto ordinary
+flags = flags & 0x230000
+goto commitFlags
+ordinary:
 flags = flags & 0x119c03
+commitFlags:
 store64 p node
-store64 p 0 8
+store64 p refs 8
 store64 p flags 16
 store64 p kind 24
 idx = call fdAssign num p clo
@@ -203,8 +280,12 @@ local cap prev data fresh gap err
 cap = load64 node 24
 if cap == 0 goto ro
 if size > FD_LIMIT goto large
+err = call memResize node size
+if err != 0 goto refused
+approved:
 prev = load64 node 16
-if size <= prev goto update
+if size < prev goto shrink
+if size == prev goto update
 data = load64 node 8
 if size <= cap goto clear
 if cap >= 4096 goto grow
@@ -221,6 +302,15 @@ call kCopy fresh data prev
 store64 node fresh 8
 store64 node cap 24
 goto update
+shrink:
+# Only the partial final page can still be visible at EOF.
+gap = 0 -% size
+gap = gap & 4095
+if gap == 0 goto update
+data = load64 node 8
+data = data + size
+call kZero data gap
+goto update
 clear:
 data = data + prev
 gap = size - prev
@@ -236,124 +326,32 @@ err = 0 -% 27
 return err
 full:
 err = 0 -% 28
+refused:
 return err
-end
-
-proc fdOpen dir path flags mode
-local num node kind bits access canon err check
-flags = flags & 0xffffffff
-access = flags & 3
-if access == 3 goto invalid
-# access, create/excl/noctty/trunc, append/nonblock, dsync/largefile,
-# directory/nofollow, cloexec, sync.
-bits = flags & 0xffe4603c
-if bits != 0 goto invalid
-bits = flags & 0x10040
-if bits == 0x10040 goto invalid
-num = call fdFree 0
-if num >= FD_MAX goto full
-bits = flags & 0xc0
-if bits == 0xc0 goto nofollow
-bits = flags & 0x20000
-if bits != 0 goto nofollow
-canon = call fsPath dir path 0
-goto lookup
-nofollow:
-canon = call fsNoFollow dir path 0
-lookup:
-if canon == 0 goto lookupError
-node = call fsNode canon
-kind = 3
-check = addr fdNullPath
-check = call kStrEq canon check
-if check != 0 goto device
-kind = 4
-check = addr fdRandomPath
-check = call kStrEq canon check
-if check != 0 goto device
-kind = 0
-if node != 0 goto existing
-bits = flags & 64
-if bits == 0 goto missing
-mode = mode & 0x1ff
-mode = mode | 0x8000
-node = call fsCreate canon mode
-if node == 0 goto denied
-goto regular
-device:
-node = 0
-bits = flags & 0x10000
-if bits != 0 goto notdir
-existing:
-bits = flags & 0xc0
-if bits == 0xc0 goto exists
-if kind != 0 goto install
-bits = load64 node 32
-bits = bits & 0xf000
-if bits == 0xa000 goto looped
-bits = load64 node 8
-if bits != 0 goto regular
-bits = flags & 0x243
-if bits != 0 goto isdir
-goto install
-regular:
-bits = flags & 0x10000
-if bits != 0 goto notdir
-bits = flags & 0x203
-if bits == 0 goto install
-bits = load64 node 24
-if bits == 0 goto ro
-bits = flags & 512
-if bits == 0 goto install
-err = call fdResize node 0
-if err != 0 goto done
-install:
-err = call fdInstall num node flags kind
-done:
-return err
-invalid:
-err = 0 -% 22
-return err
-looped:
-err = 0 -% 40
-return err
-lookupError:
-err = addr nsState
-err = load64 err 64
-err = 0 -% err
-return err
-missing:
-err = 0 -% 2
-return err
-denied:
-err = 0 -% 13
-return err
-notdir:
-err = 0 -% 20
-return err
-isdir:
-err = 0 -% 21
-return err
-exists:
-err = 0 -% 17
-return err
-ro:
-err = 0 -% 30
-return err
-full:
-return num
 end
 
 # pos == UINT64_MAX denotes sequential I/O. Caller rejects negative offsets.
 proc fdTransfer desc buf count writing pos
 local kind node off data size next tmp err flags
 kind = load64 desc 24
+if kind == 22 goto procTransfer
+if kind != 19 goto ordinaryIO
+if pos < FD_SIGN goto pipe
+goto invalid
+procTransfer:
+err = call procIO desc buf count writing pos
+return err
+ordinaryIO:
+if kind == 13 goto invalid
+if kind == 15 goto invalid
 node = load64 desc
 off = pos
 if pos < FD_SIGN goto positioned
 off = load64 desc 8
 goto start
 positioned:
+if kind == 17 goto start
+if kind == 18 goto start
 if kind >= 5 goto pipe
 if kind == 1 goto pipe
 if kind == 2 goto pipe
@@ -374,8 +372,11 @@ tmp = call userOk buf count 1
 if tmp == 0 goto fault
 data = data + off
 call kCopy buf data count
+call watchEvent node 1
 goto advance
 output:
+err = call memWrite node
+if err != 0 goto failure
 flags = load64 desc 16
 tmp = flags & 1024
 if tmp == 0 goto checksize
@@ -396,6 +397,7 @@ data = load64 node 8
 copy:
 data = data + off
 call kCopy data buf count
+call watchEvent node 2
 advance:
 if pos < FD_SIGN goto done
 next = off + count
@@ -403,6 +405,14 @@ store64 desc next 8
 done:
 return count
 device:
+if kind == 23 goto pipeIO
+if kind == 20 goto ttyIO
+if kind == 21 goto ttyIO
+if kind == 17 goto zeros
+if kind == 18 goto fullIO
+if kind == 12 goto signalIO
+if kind == 14 goto notifyIO
+if kind == 16 goto udpIO
 if kind == 11 goto loopback
 if kind == 10 goto clock
 if kind == 9 goto stream
@@ -418,6 +428,17 @@ tmp = call getEntropy buf count
 if tmp != 0 goto done
 err = 0 -% 5
 return err
+fullIO:
+if writing == 0 goto zeros
+err = 0 -% 28
+return err
+zeros:
+if count == 0 goto eof
+if writing != 0 goto send
+tmp = call userOk buf count 1
+if tmp == 0 goto fault
+call kZero buf count
+return count
 stdin:
 size = call imageInputSize
 data = call imageInput
@@ -426,12 +447,28 @@ send:
 tmp = call userOk buf count 0
 if tmp == 0 goto fault
 if kind == 3 goto done
+if kind == 17 goto done
 if kind != 2 goto unsupported
 if count > 16384 goto unsupported
 tmp = call PayloadChannel off
 if tmp == 0 goto unsupported
 call emitBytes off buf count
 return count
+invalid:
+err = 0 -% 22
+return err
+udpIO:
+err = call udpIO desc buf count writing
+return err
+ttyIO:
+err = call ptyIO desc buf count writing
+return err
+notifyIO:
+err = call watchIO desc buf count writing
+return err
+signalIO:
+err = call sdIO desc buf count writing
+return err
 loopback:
 err = call flowIO desc buf count writing
 return err
@@ -577,9 +614,25 @@ if arg == 1 goto getfd
 if arg == 2 goto setfd
 if arg == 3 goto getfl
 if arg == 4 goto setfl
+if arg == 1032 goto pipeSize
+if arg == 1033 goto seals
+if arg == 1034 goto seals
 if arg < 5 goto invalid
 if arg > 7 goto invalid
 err = call recordLock desc arg value
+return err
+pipeSize:
+bits = load64 desc 24
+if bits == 5 goto capacity
+if bits == 6 goto capacity
+if bits != 23 goto badPipe
+capacity:
+return 65536
+badPipe:
+err = 0 -% 9
+return err
+seals:
+err = call memSeals desc arg value
 return err
 getfd:
 bits = load64 slot 8
@@ -670,6 +723,7 @@ type = type & 0xf000
 mode = mode & 511
 mode = mode | type
 store64 node mode 32
+call watchEvent node 4
 return 0
 bad:
 result = 0 -% 9
@@ -736,6 +790,10 @@ b = load64 frame Frame_rsi
 c = load64 frame Frame_rdx
 d = load64 frame Frame_r10
 num = a & 0xffffffff
+if op == 319 goto anonymous
+if op == 437 goto extended
+if op == 76 goto extended
+if op == 452 goto extended
 if op == 436 goto range
 if op == 2 goto openfile
 if op == 85 goto create
@@ -743,21 +801,27 @@ if op == 257 goto openat
 if op == 90 goto mode
 if op == 91 goto mode
 if op == 268 goto mode
-if op <= 3 goto lookup
-if op == 8 goto lookup
-if op == 16 goto lookup
-if op == 17 goto lookup
-if op == 18 goto lookup
-if op == 19 goto lookup
-if op == 20 goto lookup
-if op == 32 goto lookup
-if op == 33 goto lookup
-if op == 72 goto lookup
-if op == 74 goto lookup
-if op == 75 goto lookup
-if op == 77 goto lookup
-if op == 292 goto lookup
+if op <= 3 goto selectHandle
+if op == 8 goto selectHandle
+if op == 16 goto selectHandle
+if op == 17 goto selectHandle
+if op == 18 goto selectHandle
+if op == 19 goto selectHandle
+if op == 20 goto selectHandle
+if op == 32 goto selectHandle
+if op == 33 goto selectHandle
+if op == 72 goto selectHandle
+if op == 74 goto selectHandle
+if op == 75 goto selectHandle
+if op == 77 goto selectHandle
+if op == 292 goto selectHandle
 result = 0 -% 38
+return result
+anonymous:
+result = call memFile frame
+return result
+extended:
+result = call openHowCall frame
 return result
 range:
 result = call fdRange num b c
@@ -766,16 +830,33 @@ create:
 c = b
 b = 577
 openfile:
-result = call fdOpen 0xffffff9c a b c
+result = call fdOpen 0xffffff9c a b c 0
 return result
 openat:
-result = call fdOpen num b c d
+result = call fdOpen num b c d 0
 return result
 mode:
 result = call fdMode op a b c
 return result
-lookup:
+selectHandle:
+# Only descriptor management can bypass the path-only filter.
+if op == 3 goto rawLookup
+if op == 32 goto rawLookup
+if op == 33 goto rawLookup
+if op == 292 goto rawLookup
+if op != 72 goto filtered
+tmp = b & 0xffffffff
+if tmp == 0 goto rawLookup
+if tmp == 1 goto rawLookup
+if tmp == 2 goto rawLookup
+if tmp == 3 goto rawLookup
+if tmp == 1030 goto rawLookup
+filtered:
 desc = call fdEntry num
+goto lookup
+rawLookup:
+desc = call fdLookup num
+lookup:
 if desc == 0 goto bad
 node = load64 desc
 kind = load64 desc 24
@@ -795,10 +876,15 @@ closefile:
 call fdAssign num 0 0
 return 0
 syncfile:
-# RAM vnodes are already coherent, without a persistent backing store.
+if kind == 23 goto invalid
+if kind == 22 goto invalid
+# RAM nodes are coherent; on a mounted volume publish a whole snapshot.
 if node == 0 goto invalid
-return 0
+result = call volumeSync
+return result
 truncate:
+if kind == 23 goto invalid
+if kind == 22 goto invalid
 if b >= FD_SIGN goto invalid
 if node == 0 goto invalid
 tmp = load64 node 8
@@ -807,8 +893,18 @@ tmp = load64 desc 16
 tmp = tmp & 3
 if tmp == 0 goto invalid
 result = call fdResize node b
+if result != 0 goto resized
+call watchEvent node 2
+resized:
 return result
 seek:
+# Linux signalfd and inotify noop_llseek never expose private state.
+if kind == 22 goto procSeek
+if kind == 12 goto zero
+if kind == 14 goto zero
+if kind == 17 goto charSeek
+if kind == 18 goto charSeek
+if kind == 4 goto charSeek
 if kind >= 5 goto pipe
 if kind == 1 goto pipe
 if kind == 2 goto pipe
@@ -819,6 +915,15 @@ if c == 1 goto relative
 if c != 2 goto invalid
 tmp = load64 node 16
 goto addoff
+procSeek:
+c = c & 0xffffffff
+if c == 0 goto absolute
+if c == 1 goto relative
+goto invalid
+charSeek:
+c = c & 0xffffffff
+if c > 4 goto invalid
+goto zero
 relative:
 tmp = load64 desc 8
 addoff:
@@ -835,15 +940,20 @@ result = 0 -% 29
 return result
 controlIO:
 b = b & 0xffffffff
+if b == 0x80086601 goto inodeFlags
+if b == 0x40086602 goto inodeFlags
 if b == 0x5421 goto nonblocking
 if b == 0x5450 goto closeOnExec
 if b == 0x5451 goto closeOnExec
+if kind == 20 goto ttyControl
+if kind == 21 goto ttyControl
 if b != 0x541b goto notty
 # FIONREAD: remaining snapshot bytes share one cursor across dup and fork.
 if kind == 1 goto queuedInput
 if kind == 0 goto available
 if kind == 5 goto buffered
 if kind == 6 goto buffered
+if kind == 23 goto buffered
 if kind != 9 goto notty
 tmp = load64 desc 8
 result = call localQueued tmp
@@ -867,6 +977,12 @@ tmp = call userOk c 4 1
 if tmp == 0 goto fault
 store32 c result
 return 0
+inodeFlags:
+result = call attrCtl desc b c
+return result
+ttyControl:
+result = call ptyIoctl desc b c
+return result
 nonblocking:
 tmp = call userOk c 4 0
 if tmp == 0 goto fault

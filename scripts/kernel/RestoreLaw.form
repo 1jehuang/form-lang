@@ -1,0 +1,335 @@
+import VolumeReadFlow
+import Logic
+
+# Partial correctness at the entry and backedge, not termination or device
+# integrity. P is closed under the indicated instruction rules. E and L
+# interpret word equality and unsigned less-than. In the intended instance
+# sat is truncated subtraction, plus is word addition, off <= total on entry
+# to again. Thus each Not (L (sat total cursor) amount) licenses addition
+# without wrap and preserves cursor <= total. The name buffer has 4096 bytes.
+# Observations are arbitrary per cut: successful transfers deliver the stated
+# fields, stable through validation, with disjoint path storage. Nonzero
+# callees mean success under their own contracts. End's contract below is
+# supplied at its call boundary, tree's exact result is propagated.
+
+def RestoreEntryLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cnsLen : V -> (V -> R) -> R)
+    (cvolumeBytes : V -> V -> V -> V -> (V -> R) -> R)
+    (cvolumeEnd : V -> (V -> R) -> R)
+    (cvolumeInstall : V -> V -> V -> (V -> R) -> R)
+    (cvolumePath : V -> V -> (V -> R) -> R)
+    (cvolumeShape : V -> (V -> R) -> R)
+    (cvolumeTree : V -> (V -> R) -> R)
+    (jagain : V -> V -> V -> V -> V -> R)
+    (volumeHeader volumeName total first : V)
+    (P : R -> Prop) (E L : V -> V -> Prop)
+    (compare : forall (a b : V) (yes no : R),
+      (E a b -> P yes) -> (Not (E a b) -> P no) -> P (eq a b yes no))
+    (order : forall (a b : V) (yes no : R),
+      (L a b -> P yes) -> (Not (L a b) -> P no) -> P (lt a b yes no))
+    (fail : P (ret (lit 0x0)))
+    (ack magic : V)
+    (fetch : forall (k : V -> R), Not (L total (lit 0x40)) -> P (k ack) ->
+      P (cvolumeBytes (lit 0x2) (lit 0x0) (lit 0x8) volumeHeader k))
+    (load : forall (k : V -> R), Not (E ack (lit 0x0)) -> P (k magic) ->
+      P (read64 volumeHeader (lit 0x0) k))
+    (start : Not (L total (lit 0x40)) -> Not (E ack (lit 0x0)) ->
+      E magic (lit 0x31564d524f46) -> P (jagain total first (lit 0x8) volumeHeader volumeName)),
+  P (Plan_volumeRestore V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    cnsLen cvolumeBytes cvolumeEnd cvolumeInstall cvolumePath cvolumeShape cvolumeTree
+    jagain volumeHeader volumeName total first)
+
+theorem RestoreEntryChecked : RestoreEntryLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cnsLen : V -> (V -> R) -> R)
+    (cvolumeBytes : V -> V -> V -> V -> (V -> R) -> R)
+    (cvolumeEnd : V -> (V -> R) -> R)
+    (cvolumeInstall : V -> V -> V -> (V -> R) -> R)
+    (cvolumePath : V -> V -> (V -> R) -> R)
+    (cvolumeShape : V -> (V -> R) -> R)
+    (cvolumeTree : V -> (V -> R) -> R)
+    (jagain : V -> V -> V -> V -> V -> R)
+    (volumeHeader volumeName total first : V)
+    (P : R -> Prop) (E L : V -> V -> Prop)
+    (compare : forall (a b : V) (yes no : R),
+      (E a b -> P yes) -> (Not (E a b) -> P no) -> P (eq a b yes no))
+    (order : forall (a b : V) (yes no : R),
+      (L a b -> P yes) -> (Not (L a b) -> P no) -> P (lt a b yes no))
+    (fail : P (ret (lit 0x0)))
+    (ack magic : V)
+    (fetch : forall (k : V -> R), Not (L total (lit 0x40)) -> P (k ack) ->
+      P (cvolumeBytes (lit 0x2) (lit 0x0) (lit 0x8) volumeHeader k))
+    (load : forall (k : V -> R), Not (E ack (lit 0x0)) -> P (k magic) ->
+      P (read64 volumeHeader (lit 0x0) k))
+    (start : Not (L total (lit 0x40)) -> Not (E ack (lit 0x0)) ->
+      E magic (lit 0x31564d524f46) -> P (jagain total first (lit 0x8) volumeHeader volumeName)) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let tag := lit 0x31564d524f46;
+  let next := jagain total first (lit 0x8) volumeHeader volumeName;
+  let check := fun (x : V) => eq x tag next bad;
+  let get := read64 volumeHeader z check;
+  let accept := fun (rc : V) => eq rc z bad get;
+  order total (lit 0x40) bad (cvolumeBytes (lit 0x2) z (lit 0x8) volumeHeader accept)
+    (fun (short : L total (lit 0x40)) => fail)
+    (fun (room : Not (L total (lit 0x40))) => fetch accept room
+      (compare ack z bad get (fun (err : E ack z) => fail)
+        (fun (ok : Not (E ack z)) => load check ok
+          (compare magic tag next bad (start room ok) (fun (wrong : Not (E magic tag)) => fail)))))
+
+def RestoreZeros (V : Type1) (lit : W64 -> V) (E : V -> V -> Prop) (field : V -> V) : Prop :=
+  forall (Q : Prop), (
+    E (field (lit 0x8)) (lit 0x0) ->
+    E (field (lit 0x10)) (lit 0x0) ->
+    E (field (lit 0x18)) (lit 0x0) ->
+    E (field (lit 0x20)) (lit 0x0) ->
+    E (field (lit 0x28)) (lit 0x0) ->
+    E (field (lit 0x30)) (lit 0x0) -> Q) -> Q
+
+def RestoreEndLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (h : V)
+    (P : R -> Prop) (E L : V -> V -> Prop)
+    (compare : forall (a b : V) (yes no : R),
+      (E a b -> P yes) -> (Not (E a b) -> P no) -> P (eq a b yes no))
+    (order : forall (a b : V) (yes no : R),
+      (L a b -> P yes) -> (Not (L a b) -> P no) -> P (lt a b yes no))
+    (fail : P (ret (lit 0x0)))
+    (field : V -> V)
+    (load : forall (i : V) (k : V -> R), P (k (field i)) -> P (read64 h i k))
+    (success : RestoreZeros V lit E field -> P (ret (lit 0x1))),
+  P (Plan_volumeEnd V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 h)
+
+theorem RestoreEndChecked : RestoreEndLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (h : V)
+    (P : R -> Prop) (E L : V -> V -> Prop)
+    (compare : forall (a b : V) (yes no : R),
+      (E a b -> P yes) -> (Not (E a b) -> P no) -> P (eq a b yes no))
+    (order : forall (a b : V) (yes no : R),
+      (L a b -> P yes) -> (Not (L a b) -> P no) -> P (lt a b yes no))
+    (fail : P (ret (lit 0x0)))
+    (field : V -> V)
+    (load : forall (i : V) (k : V -> R), P (k (field i)) -> P (read64 h i k))
+    (success : RestoreZeros V lit E field -> P (ret (lit 0x1))) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let step6 := ret (lit 0x1);
+  let test5 := fun (v : V) => eq v z step6 bad;
+  let step5 := read64 h (lit 0x30) test5;
+  let test4 := fun (v : V) => eq v z step5 bad;
+  let step4 := read64 h (lit 0x28) test4;
+  let test3 := fun (v : V) => eq v z step4 bad;
+  let step3 := read64 h (lit 0x20) test3;
+  let test2 := fun (v : V) => eq v z step3 bad;
+  let step2 := read64 h (lit 0x18) test2;
+  let test1 := fun (v : V) => eq v z step2 bad;
+  let step1 := read64 h (lit 0x10) test1;
+  let test0 := fun (v : V) => eq v z step1 bad;
+  (load (lit 0x8) test0 (compare (field (lit 0x8)) z step1 bad
+      (fun (a0 : E (field (lit 0x8)) z) =>
+    (load (lit 0x10) test1 (compare (field (lit 0x10)) z step2 bad
+      (fun (a1 : E (field (lit 0x10)) z) =>
+    (load (lit 0x18) test2 (compare (field (lit 0x18)) z step3 bad
+      (fun (a2 : E (field (lit 0x18)) z) =>
+    (load (lit 0x20) test3 (compare (field (lit 0x20)) z step4 bad
+      (fun (a3 : E (field (lit 0x20)) z) =>
+    (load (lit 0x28) test4 (compare (field (lit 0x28)) z step5 bad
+      (fun (a4 : E (field (lit 0x28)) z) =>
+    (load (lit 0x30) test5 (compare (field (lit 0x30)) z step6 bad
+      (fun (a5 : E (field (lit 0x30)) z) =>
+    (success (fun (Q : Prop) (use : E (field (lit 0x8)) z -> E (field (lit 0x10)) z -> E (field (lit 0x18)) z -> E (field (lit 0x20)) z -> E (field (lit 0x28)) z -> E (field (lit 0x30)) z -> Q) => use a0 a1 a2 a3 a4 a5)))
+      (fun (err : Not (E (field (lit 0x30)) z)) => fail))))
+      (fun (err : Not (E (field (lit 0x28)) z)) => fail))))
+      (fun (err : Not (E (field (lit 0x20)) z)) => fail))))
+      (fun (err : Not (E (field (lit 0x18)) z)) => fail))))
+      (fun (err : Not (E (field (lit 0x10)) z)) => fail))))
+      (fun (err : Not (E (field (lit 0x8)) z)) => fail)))
+
+def RestoreRowLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cnsLen : V -> (V -> R) -> R)
+    (cvolumeBytes : V -> V -> V -> V -> (V -> R) -> R)
+    (cvolumeEnd : V -> (V -> R) -> R)
+    (cvolumeInstall : V -> V -> V -> (V -> R) -> R)
+    (cvolumePath : V -> V -> (V -> R) -> R)
+    (cvolumeShape : V -> (V -> R) -> R)
+    (cvolumeTree : V -> (V -> R) -> R)
+    (jagain : V -> V -> V -> V -> V -> R)
+    (volumeHeader volumeName total first off h path : V)
+    (P : R -> Prop) (E L : V -> V -> Prop)
+    (compare : forall (a b : V) (yes no : R),
+      (E a b -> P yes) -> (Not (E a b) -> P no) -> P (eq a b yes no))
+    (order : forall (a b : V) (yes no : R),
+      (L a b -> P yes) -> (Not (L a b) -> P no) -> P (lt a b yes no))
+    (fail : P (ret (lit 0x0)))
+    (field : V -> V) (hdr shape name length valid installed ended tree : V)
+    (TreeOK : Prop)
+    (endSound : Not (E ended (lit 0x0)) -> RestoreZeros V lit E field)
+    (treeSound : Not (E tree (lit 0x0)) -> TreeOK)
+    (header : forall (k : V -> R), Not (L (sat total off) (lit 0x38)) -> P (k hdr) ->
+      P (cvolumeBytes (lit 0x2) off (lit 0x38) h k))
+    (load : forall (i : V) (k : V -> R), Not (E hdr (lit 0x0)) ->
+      P (k (field i)) -> P (read64 h i k))
+    (endCall : forall (k : V -> R), P (k ended) -> P (cvolumeEnd h k))
+    (treeCall : forall (k : V -> R), RestoreZeros V lit E field ->
+      E (field (lit 0x0)) (lit 0x0) -> E (plus off (lit 0x38)) total ->
+      P (k tree) -> P (cvolumeTree first k))
+    (finish : RestoreZeros V lit E field -> E (field (lit 0x0)) (lit 0x0) ->
+      E (plus off (lit 0x38)) total -> (Not (E tree (lit 0x0)) -> TreeOK) -> P (ret tree))
+    (inspect : forall (k : V -> R), P (k shape) -> P (cvolumeShape h k))
+    (transfer : forall (n : V) (k : V -> R), L n (lit 0x1000) ->
+      Not (L (sat total (plus off (lit 0x38))) n) -> P (k name) ->
+      P (cvolumeBytes (lit 0x2) (plus off (lit 0x38)) n path k))
+    (terminate : forall (n : V) (r : R), L n (lit 0x1000) -> P r ->
+      P (write8 (plus path n) (lit 0x0) (lit 0x0) r))
+    (measure : forall (k : V -> R), P (k length) -> P (cnsLen path k))
+    (validate : forall (k : V -> R), P (k valid) -> P (cvolumePath path (field (lit 0x0)) k))
+    (install : forall (n data : V) (k : V -> R),
+      E n (field (lit 0x0)) -> E data (plus (plus off (lit 0x38)) n) ->
+      Not (L (sat total off) (lit 0x38)) -> Not (E hdr (lit 0x0)) ->
+      Not (E n (lit 0x0)) -> L n (lit 0x1000) -> Not (E shape (lit 0x0)) ->
+      Not (L (sat total (plus off (lit 0x38))) n) -> Not (E name (lit 0x0)) ->
+      E length n -> Not (E valid (lit 0x0)) -> Not (L (sat total data) (field (lit 0x10))) ->
+      P (k installed) -> P (cvolumeInstall h path data k))
+    (refl : forall (x : V), E x x)
+    (advance : Not (E installed (lit 0x0)) -> P (jagain total first
+      (plus (plus (plus off (lit 0x38)) (field (lit 0x0))) (field (lit 0x10))) h path)),
+  P (Plan_volumeRestore_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    cnsLen cvolumeBytes cvolumeEnd cvolumeInstall cvolumePath cvolumeShape cvolumeTree
+    jagain volumeHeader volumeName total first off h path)
+
+theorem RestoreRowChecked : RestoreRowLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cnsLen : V -> (V -> R) -> R)
+    (cvolumeBytes : V -> V -> V -> V -> (V -> R) -> R)
+    (cvolumeEnd : V -> (V -> R) -> R)
+    (cvolumeInstall : V -> V -> V -> (V -> R) -> R)
+    (cvolumePath : V -> V -> (V -> R) -> R)
+    (cvolumeShape : V -> (V -> R) -> R)
+    (cvolumeTree : V -> (V -> R) -> R)
+    (jagain : V -> V -> V -> V -> V -> R)
+    (volumeHeader volumeName total first off h path : V)
+    (P : R -> Prop) (E L : V -> V -> Prop)
+    (compare : forall (a b : V) (yes no : R),
+      (E a b -> P yes) -> (Not (E a b) -> P no) -> P (eq a b yes no))
+    (order : forall (a b : V) (yes no : R),
+      (L a b -> P yes) -> (Not (L a b) -> P no) -> P (lt a b yes no))
+    (fail : P (ret (lit 0x0)))
+    (field : V -> V) (hdr shape name length valid installed ended tree : V)
+    (TreeOK : Prop)
+    (endSound : Not (E ended (lit 0x0)) -> RestoreZeros V lit E field)
+    (treeSound : Not (E tree (lit 0x0)) -> TreeOK)
+    (header : forall (k : V -> R), Not (L (sat total off) (lit 0x38)) -> P (k hdr) ->
+      P (cvolumeBytes (lit 0x2) off (lit 0x38) h k))
+    (load : forall (i : V) (k : V -> R), Not (E hdr (lit 0x0)) ->
+      P (k (field i)) -> P (read64 h i k))
+    (endCall : forall (k : V -> R), P (k ended) -> P (cvolumeEnd h k))
+    (treeCall : forall (k : V -> R), RestoreZeros V lit E field ->
+      E (field (lit 0x0)) (lit 0x0) -> E (plus off (lit 0x38)) total ->
+      P (k tree) -> P (cvolumeTree first k))
+    (finish : RestoreZeros V lit E field -> E (field (lit 0x0)) (lit 0x0) ->
+      E (plus off (lit 0x38)) total -> (Not (E tree (lit 0x0)) -> TreeOK) -> P (ret tree))
+    (inspect : forall (k : V -> R), P (k shape) -> P (cvolumeShape h k))
+    (transfer : forall (n : V) (k : V -> R), L n (lit 0x1000) ->
+      Not (L (sat total (plus off (lit 0x38))) n) -> P (k name) ->
+      P (cvolumeBytes (lit 0x2) (plus off (lit 0x38)) n path k))
+    (terminate : forall (n : V) (r : R), L n (lit 0x1000) -> P r ->
+      P (write8 (plus path n) (lit 0x0) (lit 0x0) r))
+    (measure : forall (k : V -> R), P (k length) -> P (cnsLen path k))
+    (validate : forall (k : V -> R), P (k valid) -> P (cvolumePath path (field (lit 0x0)) k))
+    (install : forall (n data : V) (k : V -> R),
+      E n (field (lit 0x0)) -> E data (plus (plus off (lit 0x38)) n) ->
+      Not (L (sat total off) (lit 0x38)) -> Not (E hdr (lit 0x0)) ->
+      Not (E n (lit 0x0)) -> L n (lit 0x1000) -> Not (E shape (lit 0x0)) ->
+      Not (L (sat total (plus off (lit 0x38))) n) -> Not (E name (lit 0x0)) ->
+      E length n -> Not (E valid (lit 0x0)) -> Not (L (sat total data) (field (lit 0x10))) ->
+      P (k installed) -> P (cvolumeInstall h path data k))
+    (refl : forall (x : V), E x x)
+    (advance : Not (E installed (lit 0x0)) -> P (jagain total first
+      (plus (plus (plus off (lit 0x38)) (field (lit 0x0))) (field (lit 0x10))) h path)) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let width := lit 0x38;
+  let cap := lit 0x1000;
+  let cursor := plus off width;
+  let n := field z;
+  let size := field (lit 0x10);
+  let data := plus cursor n;
+  let live := fun (x : V) => Not (E x z);
+  let guard := fun (x : V) (r : R) (pass : live x -> P r) =>
+    compare x z bad r (fun (err : E x z) => fail) pass;
+  let budget := fun (x y : V) (r : R) (pass : Not (L x y) -> P r) =>
+    order x y bad r (fun (err : L x y) => fail) pass;
+  let parents := cvolumeTree first (fun (v : V) => ret v);
+  let tail := fun (v : V) => eq v z bad parents;
+  let endCheck := cvolumeEnd h tail;
+  let footer := eq cursor total endCheck bad;
+  let resume := fun (m s v : V) => eq v z bad (jagain total first (plus (plus cursor m) s) h path);
+  let save := fun (m s : V) => cvolumeInstall h path (plus cursor m) (resume m s);
+  let fit := fun (m s : V) => lt (sat total (plus cursor m)) s bad (save m s);
+  let payload := fun (m : V) => read64 h (lit 0x10) (fit m);
+  let checked := fun (m v : V) => eq v z bad (payload m);
+  let check := fun (m : V) => cvolumePath path m (checked m);
+  let exact := fun (m v : V) => eq v m (check m) bad;
+  let scan := fun (m : V) => cnsLen path (exact m);
+  let nul := fun (m : V) => write8 (plus path m) z z (scan m);
+  let copied := fun (m v : V) => eq v z bad (nul m);
+  let copy := fun (m : V) => cvolumeBytes (lit 0x2) cursor m path (copied m);
+  let room := fun (m : V) => lt (sat total cursor) m bad (copy m);
+  let shaped := fun (m v : V) => eq v z bad (room m);
+  let test := fun (m : V) => cvolumeShape h (shaped m);
+  let row := fun (m : V) => lt m cap (test m) bad;
+  let choose := fun (m : V) => eq m z footer (row m);
+  let decode := read64 h z choose;
+  let fetched := fun (v : V) => eq v z bad decode;
+  let bounded := fun (full : Not (L (sat total off) width)) (read : live hdr)
+    (named : live n) (small : L n cap) (good : live shape)
+    (fits : Not (L (sat total cursor) n)) (got : live name) (same : E length n) (safe : live valid) =>
+    (budget (sat total data) size (save n size)
+      (fun (enough : Not (L (sat total data) size)) =>
+        install n data (resume n size) (refl n) (refl data) full read named small
+          good fits got same safe enough
+          (guard installed (jagain total first (plus data size) h path) advance)));
+  budget (sat total off) width (cvolumeBytes (lit 0x2) off width h fetched)
+    (fun (full : Not (L (sat total off) width)) => header fetched full
+      (guard hdr decode (fun (read : live hdr) => load z choose read
+        (compare n z footer (row n)
+          (fun (zero : E n z) => compare cursor total endCheck bad
+            (fun (last : E cursor total) => endCall tail (guard ended parents
+              (fun (ok : live ended) => treeCall (fun (v : V) => ret v) (endSound ok) zero last
+                (finish (endSound ok) zero last treeSound))))
+            (fun (extra : Not (E cursor total)) => fail))
+          (fun (named : live n) => order n cap (test n) bad
+            (fun (small : L n cap) => inspect (shaped n)
+              (guard shape (room n) (fun (good : live shape) => budget (sat total cursor) n (copy n)
+                (fun (fits : Not (L (sat total cursor) n)) => transfer n (copied n) small fits
+                  (guard name (nul n) (fun (got : live name) => terminate n (scan n) small
+                    (measure (exact n) (compare length n (check n) bad
+                      (fun (same : E length n) => validate (checked n)
+                        (guard valid (payload n) (fun (safe : live valid) => load (lit 0x10) (fit n) read
+                          (bounded full read named small good fits got same safe))))
+                      (fun (short : Not (E length n)) => fail)))))))))
+            (fun (large : Not (L n cap)) => fail))))))

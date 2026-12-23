@@ -1,0 +1,109 @@
+import TtyNodesLaw
+
+system implements Architecture
+space ptyTable 2048
+string ttyMaster "/dev/ptmx"
+string ttySlaveDir "/dev/pts"
+string ttyAltMaster "/dev/pts/ptmx"
+string ttyConsole "/dev/tty"
+string ttySlaveName "/dev/pts/0"
+
+# Serialized internal callers only. Boot preserves the node and saved path
+# even when the hash slot is reused by an unrelated insertion.
+proc ptyDetach h
+local node path slot v
+node = load64 h 168
+path = load64 h 176
+slot = call nsSlot path
+if slot == 0 goto bad
+v = load64 slot
+if v != node goto bad
+store64 slot 1
+store64 node 0
+return 1
+bad:
+return 0
+end
+
+proc ptyAttach h
+local node path slot v
+node = load64 h 168
+path = load64 h 176
+slot = call nsSlot path
+if slot == 0 goto bad
+v = load64 slot
+if v > 1 goto bad
+v = load64 node
+if v != 0 goto bad
+store64 node path
+store64 slot node
+return 1
+bad:
+return 0
+end
+
+proc ptyNodes
+local p v i h node path
+p = addr ttySlaveDir
+v = call nsDir p 0x41ed
+if v == 0 goto bad
+p = addr ttyMaster
+v = call nsAdd p 0x21b6 p 0 0
+if v == 0 goto bad
+p = addr ttyAltMaster
+v = call nsAdd p 0x21b6 p 0 0
+if v == 0 goto bad
+p = addr ttyConsole
+v = call nsAdd p 0x21b6 p 0 0
+if v == 0 goto bad
+i = 0
+loop:
+if i >= 8 goto done
+h = addr ptyTable
+v = i * 256
+h = h + v
+store64 h i 32
+p = h + 192
+v = addr ttySlaveName
+call kCopy p v 11
+v = i + 48
+store8 p v 9
+node = call nsAdd p 0x2190 h 0 0
+if node == 0 goto bad
+path = load64 node
+store64 h node 168
+store64 h path 176
+v = call ptyDetach h
+if v == 0 goto bad
+i = i + 1
+goto loop
+done:
+return 1
+bad:
+return 0
+end
+
+proc ptyDev data
+local p d
+p = addr ttyMaster
+if data == p goto master
+p = addr ttyAltMaster
+if data == p goto master
+p = addr ttyConsole
+if data == p goto console
+p = addr ptyTable
+if data < p goto bad
+d = data - p
+if d >= 2048 goto bad
+p = d & 255
+if p != 0 goto bad
+d = d >> 8
+d = d + 0x8800
+return d
+master:
+return 0x502
+console:
+return 0x500
+bad:
+return 0
+end

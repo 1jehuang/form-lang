@@ -20,6 +20,10 @@ esac
 # otherwise succeed by checking a different file. Accept one canonical
 # SHA-256 pin, with or without the literal two-space "form" suffix.
 builder=$(sha256sum -- form)
+# Require the reviewed policy, device and synchronization flows. As for
+# the guest, neither the module inventory nor the pin comes from input.
+host_modules='2:933517179c28db2e8d7331b5882b10687343f75b469711b1ea6abd4d6266bd97 HostSys Vault Egress HostFork PeerWorker PeerReturn PeerFloat Portal Peer Policy PeerSites'
+host_list=${host_modules#* }
 check_inputs() (
   cd "$root"
   host=$(sha256sum -- form)
@@ -28,9 +32,14 @@ check_inputs() (
        ! cmp -s bootstrap/form.sha256 <(printf '%s\n' "${host%% *}"); }; then
     echo 'Form Kernel: missing or mismatched form digest' >&2; exit 1
   fi
+  profile=$src/HostProfile.form
+  if ! digest=$(sha256sum -- "$profile") ||
+     [[ "2:${digest%% *} $(awk '$1=="module"{print $2}' "$profile" | paste -sd ' ')" != "$host_modules" ]]; then
+    echo 'Form Kernel: missing or changed host policy evidence' >&2; exit 1
+  fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == d509736cac0f3745517a200a9a2a443569081232316fe9e80055de4136d4f138 ]] || {
+  [[ ${evidence%% *} == 7ebf1b4a781035f376342afaa2b75bd54e44604f44569700d104322d3a24a44f ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
 )
@@ -114,9 +123,17 @@ build_abi() (
   # Check file-backed segment boundaries independently of the symbols used
   # by Entry and Rights. Reject mismatched, writable-code or truncated images
   # before publishing the guest or the launcher.
+  host_objects=()
+  for name in $host_list; do
+    "$root/form" --assembly --architecture "$host_modules" "$src/$name.form" "$name.s" >"$name.log" || {
+      tail -10 "$name.log"; return 1;
+    }
+    as --64 -o "$name.o" "$name.s"
+    host_objects+=("$name.o")
+  done
   assemble_unlinked Seal
-  ld -z noexecstack -o seal Seal.o
-  check_systems "$d/abi/seal" Seal
+  ld -z noexecstack -o seal Seal.o PeerSites.o
+  check_systems "$d/abi/seal" Seal,PeerSites
   ro=$(nm -n kernel | awk '$3 == "__fk_ro" {print $1}')
   rw=$(nm -n kernel | awk '$3 == "__fk_rw" {print $1}')
   [[ $ro =~ ^[0-9A-Fa-f]+$ && $rw =~ ^[0-9A-Fa-f]+$ ]]
@@ -139,14 +156,16 @@ build_abi() (
   assemble_unlinked Stream
   assemble_unlinked Relay
   assemble_unlinked Vcpu
+  assemble_unlinked PeerBoot
   objcopy --redefine-sym _start=sealStart Seal.o SealLib.o
   ld -z noexecstack -o pack Pack.o
   objcopy --redefine-sym _start=packStart Pack.o PackLib.o
-  ld -z noexecstack -o form-kernel Run.o Bind.o Tree.o Watch.o Monitor.o Rtc.o Console.o Burst.o Stream.o Relay.o Vcpu.o SealLib.o PackLib.o
-  linux=("$d/abi/pack" Pack "$d/abi/form-kernel" Run,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack)
+  ld -z noexecstack -o form-kernel Run.o Bind.o Tree.o Watch.o Monitor.o Rtc.o Console.o Burst.o Stream.o Relay.o Vcpu.o PeerBoot.o "${host_objects[@]}" SealLib.o PackLib.o
+  linux=("$d/abi/pack" Pack "$d/abi/form-kernel" Run,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,PeerBoot,"${host_list// /,}",Seal,Pack)
   probes=(Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe AlarmProbe CpuTimerProbe
     ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RouteProbe WordProbe
     LeafProbe RollbackProbe CloseProbe AccountProbe DemandProbe RunProbe FaultProbe
+    TaskBoundProbe TimeStampProbe ForkProbe
     PrivateProbe EofProbe SessionProbe StreamProbe ToolService Bench BuildBench)
   for name in "${probes[@]}"; do
     assemble_unlinked "$name"

@@ -2,9 +2,9 @@ import Virtual
 
 system
 # A disposable VM per guarded child; all mappings and descriptors die
-# with that process. No guest-provided pathname, host service call, disk,
-# or packet channel. The only exits serviced here are the entry code's
-# framed stream output, RTC I/O and the terminal debug-exit word.
+# with that process. The optional persistent subtree and exact TCP grants
+# are caller capabilities. No guest-selected host paths or host pointers.
+# vmIo checks OUT direction, size, count and payload before dispatch.
 # Reference: Linux KVM API v12, x86-64 <linux/kvm.h> and <asm/kvm.h>.
 string vmPath "/dev/kvm"
 string vmUnsupported "form-kernel: KVM, vCPU or timer setup failed"
@@ -21,6 +21,7 @@ space vmTimer 64
 space vmApic 1024
 
 # mmap(NULL, length, PROT_READ|PROT_WRITE, flags, fd, 0)
+machine .globl fk_3_vmMapHost
 machine fk_3_vmMapHost:
 machine mov %rdx,%r8
 machine mov %rsi,%r10
@@ -105,13 +106,15 @@ modLimit = vmLow + size
 store32 p vmLow Initial_start
 store32 p modLimit Initial_limit
 p = ram + 0x9200
-store64 p 0x314d564b6d726f46
-store8 p 0 8
+t = call policyPage p
+if t != 1 goto bad
 t = call vmRegister vm 0 0 vmLow ram 0
 if t == 0 goto bad
 archivePtr = addr archive
 t = call vmRegister vm 1 vmLow rounded archivePtr 2
 if t == 0 goto bad
+p = addr peerConfig
+store64 p limit 56
 p = ram + limit
 n = top - limit
 t = call vmRegister vm 2 limit n p 0
@@ -164,6 +167,12 @@ if memory > 3072 goto fail
 top = memory << 20
 size = call packImage count args
 if size == 0 goto fail
+p = addr runPolicy
+p = load64 p
+if p == 0 goto create
+rc = call volOpen p
+if rc != 1 goto fail
+create:
 msg = addr vmUnsupported
 kvm = call vmDevice
 if kvm > 2147483647 goto fail
@@ -191,6 +200,8 @@ if rc == 0 goto fail
 p = call vmMapHost length 1 cpu
 if p >= vmErr goto fail
 if p == 0 goto fail
+rc = call peerBoot kvm vm cpu length top
+if rc != 1 goto fail
 msg = addr vmUnexpected
 resume:
 rc = call runSys cpu 0xae80 0 0 16

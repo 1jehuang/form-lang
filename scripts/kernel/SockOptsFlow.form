@@ -7,9 +7,11 @@ def Plan_optionCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (lookup : V -> (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (lookup credentialPid pendingError : V -> (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
     (choose : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (reply : V -> V -> V -> V -> R) (frame : V) : R :=
+    (reply peer : V -> V -> V -> V -> R)
+    (source : V -> V -> V -> V -> V -> R)
+    (udpGet : V -> V -> V -> V -> V -> V -> V -> R) (frame : V) : R :=
   let zero := lit 0x0;
   let refuse := fun (code : V) => ret (wrap zero code);
   let low := fun (v : V) => band v (lit 0xffffffff);
@@ -30,7 +32,7 @@ def Plan_optionCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
                   (userOk arg (lit 0x4) zero (fun (ok : V) =>
                     eq ok zero (refuse (lit 0xe)) (read32 arg zero sized)))
                   (sized (low arg)))))));
-            eq kind (lit 0xb) socket (eq kind (lit 0x9) socket (refuse (lit 0x58)))))));
+            eq kind (lit 0x10) socket (eq kind (lit 0xb) socket (eq kind (lit 0x9) socket (refuse (lit 0x58))))))));
     eq nr (lit 0x36) dispatch (eq nr (lit 0x37) dispatch (refuse (lit 0x26))))
 
 # Local pairs expose fixed false preferences. TCP setters normalize every
@@ -40,9 +42,11 @@ def Plan_optionCall_select (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (lookup : V -> (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (lookup credentialPid pendingError : V -> (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
     (choose : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (reply : V -> V -> V -> V -> R) (nr kind sock level opt buf arg n : V) : R :=
+    (reply peer : V -> V -> V -> V -> R)
+    (source : V -> V -> V -> V -> V -> R)
+    (udpGet : V -> V -> V -> V -> V -> V -> V -> R) (nr kind sock level opt buf arg n : V) : R :=
   let zero := lit 0x0;
   let one := lit 0x1;
   let four := lit 0x4;
@@ -50,7 +54,7 @@ def Plan_optionCall_select (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let unknown := refuse (lit 0x5c);
   let send := reply buf arg n;
   let localPair := eq kind (lit 0x9);
-  let tcp := eq kind (lit 0xb);
+  let stream := eq kind (lit 0xb);
   let setting := eq nr (lit 0x36);
   let preference := fun (offset : V) =>
     let cell := plus sock offset;
@@ -63,20 +67,25 @@ def Plan_optionCall_select (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let capacity := send (lit 0x10000);
   let listening := localPair (send zero)
     (read64 sock zero (fun (state : V) => eq state (lit 0x2) (send one) (send zero)));
-  let style := tcp (send one) (read64 sock (lit 0x30) send);
-  let protocol := localPair (send zero) (send (lit 0x6));
-  let domain := localPair (send one) (send (lit 0x2));
+  let style := stream (send one) (read64 sock (lit 0x30) send);
+  let unsupported := refuse (lit 0x5f);
+  let family := fun (inet unix : R) => read64 sock (lit 0xb0) (fun (tag : V) => eq tag zero inet unix);
+  let protocol := localPair (send zero) (family (send (lit 0x6)) (send zero));
+  let domain := localPair (send one) (family (send (lit 0x2)) (send one));
+  let identity := source kind sock buf arg n;
   let query := eq opt four (send zero)
     (eq opt (lit 0x3) style
     (eq opt (lit 0x7) capacity
     (eq opt (lit 0x8) capacity
+    (eq opt (lit 0x11) identity
     (eq opt (lit 0x1e) listening
     (eq opt (lit 0x26) protocol
-    (eq opt (lit 0x27) domain unknown))))));
+    (eq opt (lit 0x27) domain unknown)))))));
   let socketLevel := eq opt (lit 0x2) (preference (lit 0x80))
     (eq opt (lit 0x9) (preference (lit 0x88)) (setting unknown query));
-  let noDelay := tcp (eq opt one (preference (lit 0x90)) unknown) unknown;
-  eq level one socketLevel (eq level (lit 0x6) noDelay unknown)
+  let noDelay := stream (family (eq opt one (preference (lit 0x90)) unknown) unsupported) unsupported;
+  eq kind (lit 0x10) (udpGet nr sock level opt buf arg n)
+    (eq level one socketLevel (eq level (lit 0x6) noDelay unknown))
 
 # Validate the length destination first. Empty replies skip the buffer.
 # Otherwise write exactly the low min(n,4) bytes before publishing the count.
@@ -85,9 +94,11 @@ def Plan_optionCall_output (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (lookup : V -> (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (lookup credentialPid pendingError : V -> (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
     (choose : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (reply : V -> V -> V -> V -> R) (buf arg n value : V) : R :=
+    (reply peer : V -> V -> V -> V -> R)
+    (source : V -> V -> V -> V -> V -> R)
+    (udpGet : V -> V -> V -> V -> V -> V -> V -> R) (buf arg n value : V) : R :=
   let zero := lit 0x0;
   let one := lit 0x1;
   let four := lit 0x4;
@@ -104,3 +115,76 @@ def Plan_optionCall_output (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let fromSecond := write8 buf one second (eq count (lit 0x2) done fromThird);
     writable buf count (write8 buf zero value (eq count one done fromSecond));
   writable arg four (eq n zero (finish n) (lt four n (copy four) (copy n)))
+
+def Plan_optionCall_credential (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup credentialPid pendingError : V -> (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (choose : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (reply peer : V -> V -> V -> V -> R)
+    (source : V -> V -> V -> V -> V -> R)
+    (udpGet : V -> V -> V -> V -> V -> V -> V -> R) (buf arg n pid : V) : R :=
+  let zero := lit 0x0;
+  let one := lit 0x1;
+  let four := lit 0x4;
+  let writable := fun (ptr size : V) (next : R) =>
+    userOk ptr size one (fun (ok : V) => eq ok zero (ret (wrap zero (lit 0xe))) next);
+  let finish := fun (count : V) => write32 arg zero count (ret zero);
+  let copy := fun (count : V) =>
+    let done := finish count;
+    let b := shr pid (lit 0x8);
+    let c := shr b (lit 0x8);
+    let byte := fun (offset value next : V) (rest : R) =>
+      write8 buf offset value (eq count next done rest);
+    let gid := byte (lit 0x8) (lit 0xe8) (lit 0x9)
+      (byte (lit 0x9) (lit 0x3) (lit 0xa)
+      (byte (lit 0xa) zero (lit 0xb) (write8 buf (lit 0xb) zero done)));
+    let uid := byte four (lit 0xe8) (lit 0x5)
+      (byte (lit 0x5) (lit 0x3) (lit 0x6)
+      (byte (lit 0x6) zero (lit 0x7) (byte (lit 0x7) zero (lit 0x8) gid)));
+    writable buf count (byte zero pid one
+      (byte one b (lit 0x2) (byte (lit 0x2) c (lit 0x3)
+      (byte (lit 0x3) (shr c (lit 0x8)) four uid))));
+  let unsupported := ret (wrap zero (lit 0x5f));
+  eq pid zero unsupported (lt (lit 0x7fffffff) pid unsupported
+    (writable arg four (eq n zero (finish n) (lt (lit 0xc) n (copy (lit 0xc)) (copy n)))))
+
+# The pair header has a separate representation. Never interpret its ring
+# as a stream socket. Only UNIX stream sockets have peer identity here.
+def Plan_optionCall_peer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup credentialPid pendingError : V -> (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (choose : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (reply peer : V -> V -> V -> V -> R)
+    (source : V -> V -> V -> V -> V -> R)
+    (udpGet : V -> V -> V -> V -> V -> V -> V -> R) (kind sock buf arg n : V) : R :=
+  let send := peer buf arg n;
+  eq kind (lit 0x9) (credentialPid sock send)
+    (read64 sock (lit 0xb0) (fun (tag : V) =>
+      eq tag (lit 0x0) (ret (wrap (lit 0x0) (lit 0x5f)))
+        (read64 sock (lit 0x108) send)))
+
+def Plan_optionCall_datagram (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup credentialPid pendingError : V -> (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (choose : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (reply peer : V -> V -> V -> V -> R)
+    (source : V -> V -> V -> V -> V -> R)
+    (udpGet : V -> V -> V -> V -> V -> V -> V -> R) (nr sock level opt buf arg n : V) : R :=
+  let zero := lit 0x0;
+  let unknown := ret (wrap zero (lit 0x5c));
+  let send := reply buf arg n;
+  let two := send (lit 0x2);
+  eq level (lit 0x1) (eq nr (lit 0x36) unknown
+    (eq opt (lit 0x4) (pendingError sock (fun (e : V) => send (wrap zero e)))
+      (eq opt (lit 0x1e) (send zero)
+        (eq opt (lit 0x26) (send (lit 0x11))
+          (eq opt (lit 0x27) two (eq opt (lit 0x3) two unknown)))))) unknown

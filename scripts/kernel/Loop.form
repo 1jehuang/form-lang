@@ -4,6 +4,8 @@ import Frame
 system implements Architecture
 # Serialized under IF=0. Pool base, ephemeral cursor, sockaddr scratch.
 space loopMeta 32
+space unixRaw 112
+space unixCanonical 4096
 const LOOP_IP 0x0100007f
 
 proc loopNew
@@ -11,23 +13,24 @@ local m p lim v ring
 m = addr loopMeta
 p = load64 m
 if p != 0 goto scan
-p = call kAlloc 131072
+p = call kAlloc 262144
 if p == 0 goto full
 store64 m p
 store64 m 49152 8
 scan:
-lim = p + 131072
+lim = p + 262144
 again:
 v = load64 p
 if v == 0 goto found
-p = p + 256
+p = p + 512
 if p < lim goto again
 full:
 return 0
 found:
 ring = load64 p 48
-call kZero p 256
+call kZero p 512
 store64 p ring 48
+store64 p LOOP_IP 160
 store64 p 1
 return p
 end
@@ -44,6 +47,10 @@ store64 p 0
 p = nxt
 goto drain
 release:
+p = load64 s 152
+if p == 0 goto localOnly
+call devIO 21 p 0 0 0
+localOnly:
 call flowGone s
 store64 s 0
 return 0
@@ -54,17 +61,19 @@ proc loopFind port listening
 local m p lim state v
 m = addr loopMeta
 p = load64 m
-lim = p + 131072
+lim = p + 262144
 scan:
 state = load64 p
 if state == 0 goto skip
 if listening == 0 goto compare
 if state != 2 goto skip
 compare:
+v = load64 p 176
+if v != 0 goto skip
 v = load64 p 16
 if v == port goto found
 skip:
-p = p + 256
+p = p + 512
 if p < lim goto scan
 return 0
 found:
@@ -100,15 +109,20 @@ done:
 return num
 end
 
-proc loopConnect s port nb
-local server n cap p src tail gen err
-server = call loopFind port 1
+proc loopConnect s port nb server
+local n cap p src tail gen err
 if server == 0 goto refused
 n = load64 server 96
 cap = load64 server 104
 if n >= cap goto busy
 p = call loopNew
 if p == 0 goto exhausted
+if port != 0 goto inet
+call unixSnapshot s server p
+src = 0
+nb = 0
+goto attach
+inet:
 src = load64 s 16
 if src != 0 goto attach
 src = call loopPort
@@ -162,8 +176,13 @@ end
 # Validate and snapshot socklen before installing an accepted descriptor.
 # No fallible operations after installation. A null accept address skips both.
 proc loopOutput s op buf lenp flags nb
-local p port ip n ok tmp v result nxt count bad
+local p port ip n ok tmp v result nxt count bad sizeOut
 p = s
+port = 0
+ip = 0
+sizeOut = 16
+tmp = addr loopMeta
+tmp = tmp + 16
 result = 0
 n = 0
 if op == 51 goto own
@@ -174,10 +193,22 @@ p = load64 s 80
 if p == 0 goto empty
 if buf == 0 goto install
 remote:
+v = load64 p 184
+if v == 0 goto inetPeer
+sizeOut = v
+tmp = p + 384
+goto validate
+inetPeer:
 port = load64 p 24
-ip = LOOP_IP
+ip = load64 p 160
 goto validate
 own:
+v = load64 p 176
+if v == 0 goto inetLocal
+sizeOut = v
+tmp = p + 272
+goto validate
+inetLocal:
 port = load64 p 16
 ip = load64 p 120
 validate:
@@ -187,21 +218,22 @@ ok = call userOk lenp 4 1
 if ok == 0 goto fault
 n = load32 lenp
 if n >= 0x80000000 goto invalid
-if n <= 16 goto bounded
-n = 16
+if n <= sizeOut goto bounded
+n = sizeOut
 bounded:
 if n == 0 goto pack
 ok = call userOk buf n 1
 if ok == 0 goto fault
 pack:
-tmp = addr loopMeta
-tmp = tmp + 16
+v = load64 p 176
+if v != 0 goto ready
 store16 tmp 2
 v = port >> 8
 store8 tmp v 2
 store8 tmp port 3
 store32 tmp ip 4
 store64 tmp 0 8
+ready:
 if p == s goto emit
 install:
 result = call loopInstall p flags
@@ -218,11 +250,9 @@ check:
 if buf == 0 goto done
 emit:
 if n == 0 goto size
-tmp = addr loopMeta
-tmp = tmp + 16
 call kCopy buf tmp n
 size:
-store32 lenp 16
+store32 lenp sizeOut
 done:
 return result
 empty:
@@ -237,6 +267,35 @@ return result
 invalid:
 result = 0 -% 22
 return result
+end
+
+# Offset 152 is zero for internal streams. Publish the handle only on
+# success. Local port identity stays guest-owned, never a host binding.
+proc uplinkDial s ip port nb
+local h v
+h = call devIO 16 ip port 0 0
+v = 0 -% 38
+if h == v goto denied
+if h == 0 goto denied
+if h > 0x7fffffff goto error
+v = load64 s 16
+if v != 0 goto publish
+v = call loopPort
+store64 s v 16
+publish:
+store64 s h 152
+store64 s ip 160
+store64 s port 24
+store64 s 3
+if nb == 0 goto ok
+h = 0 -% 115
+error:
+return h
+ok:
+return 0
+denied:
+h = 0 -% 101
+return h
 end
 
 proc loopCall frame
@@ -256,6 +315,7 @@ lookup:
 d = call fdEntry a
 if d == 0 goto badfd
 v = load64 d 24
+if v == 16 goto udp
 if v == 9 goto localPair
 if v != 11 goto nonsock
 s = load64 d 8
@@ -272,12 +332,19 @@ if op == 50 goto listening
 if op == 42 goto connecting
 if state != 1 goto invalid
 if port != 0 goto invalid
+v = load64 s 176
+if v > 2 goto invalid
 goto input
 connecting:
 if state == 3 goto connected
 if state != 1 goto connected
 input:
 c = c & 0xffffffff
+v = load64 s 176
+if v == 0 goto internet
+r = call unixInput s op b c nb
+return r
+internet:
 if c < 16 goto invalid
 if c > 128 goto invalid
 v = call userOk b c 0
@@ -304,14 +371,26 @@ store64 s port 16
 store64 s ip 120
 return 0
 dial:
-if ip != LOOP_IP goto unreachable
-r = call loopConnect s port nb
+if ip != LOOP_IP goto external
+v = call loopFind port 1
+r = call loopConnect s port nb v
 return r
 listening:
 if state == 3 goto invalid
+v = load64 s 176
+if v == 2 goto invalid
+if v != 0 goto unixBacklog
 if port != 0 goto backlog
 port = call loopPort
 store64 s port 16
+goto backlog
+unixBacklog:
+v = call taskPid
+store64 s v 256
+store64 s v 264
+b = b & 0xffffffff
+if b >= 512 goto backlog
+b = b + 1
 backlog:
 b = b & 0xffffffff
 if b <= 512 goto minimum
@@ -359,16 +438,36 @@ store8 b 0 1
 length:
 store32 c 2
 return 0
+udp:
+r = call udpCall frame
+return r
 create:
+if a != 2 goto streams
+v = b & 0xfff7f7ff
+if v == 2 goto udp
+streams:
+if a == 1 goto unixCreate
 if a != 2 goto family
 v = b & 0xfff7f7ff
 if v != 1 goto typecheck
 c = c & 0xffffffff
 if c == 0 goto allocate
 if c != 6 goto protocol
+goto allocate
+unixCreate:
+v = b & 0xfff7f7ff
+if v != 1 goto typecheck
+c = c & 0xffffffff
+if c > 1 goto protocol
 allocate:
 s = call loopNew
 if s == 0 goto exhausted
+if a != 1 goto publish
+store64 s 2 176
+store16 s 1 272
+v = call taskPid
+store64 s v 256
+publish:
 flags = b & 0x80800
 r = call loopInstall s flags
 if r <= 255 goto done
@@ -401,8 +500,8 @@ return r
 unavailable:
 r = 0 -% 99
 return r
-unreachable:
-r = 0 -% 101
+external:
+r = call uplinkDial s ip port nb
 return r
 connected:
 r = 0 -% 106
@@ -416,4 +515,297 @@ return r
 unknown:
 r = 0 -% 38
 return r
+end
+
+# 512-byte slots. +176/+184 local/peer length (0 local means INET),
+# +192 binding inode (kernel only), +248 accepted child, +256/+264
+# local and peer PID snapshots. +272/+384 inline 112-byte sockaddrs.
+# Children retain the listener name but do not reserve it. Abstract
+# names include all embedded and trailing NULs. No implicit autobind.
+proc unixSame p buf n
+local i a b x y
+i = 0
+again:
+if i >= n goto same
+a = p + i
+b = buf + i
+x = load8 a
+y = load8 b
+if x != y goto different
+i = i + 1
+goto again
+same:
+return 1
+different:
+return 0
+end
+
+proc unixFind buf n
+local m p lim v name
+m = addr loopMeta
+p = load64 m
+lim = p + 262144
+scan:
+v = load64 p
+if v == 0 goto skip
+v = load64 p 248
+if v != 0 goto skip
+v = load64 p 176
+if v != n goto skip
+name = p + 272
+v = call unixSame name buf n
+if v != 0 goto found
+skip:
+p = p + 512
+if p < lim goto scan
+return 0
+found:
+return p
+end
+
+proc unixSnapshot s server p
+local a b x y z
+x = load64 s 176
+y = load64 server 176
+a = call taskPid
+b = load64 server 256
+store64 s a 256
+store64 s b 264
+store64 p b 256
+store64 p a 264
+store64 p 1 248
+store64 p y 176
+store64 p x 184
+store64 s y 184
+a = s + 272
+b = server + 272
+z = p + 384
+call kCopy z a x
+z = p + 272
+call kCopy z b y
+z = s + 384
+call kCopy z b y
+return 0
+end
+
+proc unixInput s op buf n nb
+local v found name r
+if n < 2 goto invalid
+if n > 128 goto invalid
+v = call userOk buf n 0
+if v == 0 goto fault
+if n > 110 goto invalid
+v = load16 buf
+if v != 1 goto invalid
+if n == 2 goto shortName
+v = load8 buf 2
+if v != 0 goto pathname
+found = call unixFind buf n
+if op == 42 goto dial
+if found != 0 goto conflict
+name = s + 272
+call kCopy name buf n
+store64 s n 176
+return 0
+dial:
+if found == 0 goto refused
+v = load64 found
+if v != 2 goto refused
+r = call loopConnect s 0 nb found
+return r
+pathname:
+r = call unixPath s op buf n nb
+return r
+shortName:
+if op == 42 goto invalid
+r = 0 -% 95
+return r
+invalid:
+r = 0 -% 22
+return r
+fault:
+r = 0 -% 14
+return r
+conflict:
+r = 0 -% 98
+return r
+refused:
+r = 0 -% 111
+return r
+end
+
+# A pathname is resolved only inside the guest. Namespace node addresses
+# are stable across rename and never recycled. Accepted children have no
+# binding node. Never compare paths to find a listener or export this key.
+proc unixReach s nb node
+local m p lim state owner result
+m = addr loopMeta
+p = load64 m
+lim = p + 262144
+scan:
+state = load64 p
+if state != 2 goto skip
+owner = load64 p 192
+if owner != node goto skip
+result = call loopConnect s 0 nb p
+return result
+skip:
+p = p + 512
+if p < lim goto scan
+result = 0 -% 111
+return result
+end
+
+# Caller has checked search permission on every traversed directory.
+# Owner permission bits apply to this single-UID guest. Use the regular
+# fsCreate allocation path (including umask), retag before publication.
+proc unixLeaf s op nb path parent raw
+local node mode typ root v n dest result
+node = call fsNode path
+if op == 42 goto connect
+if node != 0 goto conflict
+root = addr volumeRoot
+v = call nsInside root path
+if v != 0 goto unsupported
+mode = load64 parent 32
+v = mode & 128
+if v == 0 goto denied
+node = call fsCreate path 0x81ff
+if node == 0 goto full
+mode = load64 node 32
+mode = mode & 511
+mode = mode | 0xc000
+store64 node mode 32
+store64 s node 192
+v = raw + 2
+n = call nsLen v
+n = n + 3
+dest = s + 272
+call kCopy dest raw n
+store64 s n 176
+return 0
+connect:
+if node == 0 goto missing
+mode = load64 node 32
+typ = mode & 0xf000
+if typ == 0xa000 goto unsupported
+v = mode & 128
+if v == 0 goto denied
+if typ != 0xc000 goto refused
+result = call unixReach s nb node
+return result
+missing:
+result = 0 -% 2
+return result
+conflict:
+result = 0 -% 98
+return result
+unsupported:
+result = 0 -% 95
+return result
+denied:
+result = 0 -% 13
+return result
+full:
+result = 0 -% 28
+return result
+refused:
+result = 0 -% 111
+return result
+end
+
+# Snapshot the entire checked extent, then append a private terminator.
+# Linux reports 111 bytes for a full non-NUL pathname. Abstract addresses
+# never enter this parser. No symlink traversal or final slash semantics.
+proc unixPath s op buf n nb
+local raw path p q c base len parent mode bits start count total result
+raw = addr unixRaw
+path = addr unixCanonical
+call kCopy raw buf n
+q = raw + n
+store8 q 0
+p = raw + 2
+c = load8 p
+if c == 47 goto absolute
+base = call fsCwd
+if base == 0 goto missing
+len = call nsLen base
+if len >= 4096 goto tooLong
+call kCopy path base len
+goto directory
+absolute:
+store8 path 47
+len = 1
+directory:
+path = addr unixCanonical
+q = path + len
+store8 q 0
+parent = call fsNode path
+if parent == 0 goto missing
+mode = load64 parent 32
+bits = mode & 0xf000
+if bits == 0xa000 goto unsupported
+if bits != 0x4000 goto notDir
+bits = mode & 64
+if bits == 0 goto denied
+skip:
+c = load8 p
+if c == 0 goto unsupported
+if c != 47 goto begin
+p = p + 1
+goto skip
+begin:
+start = p
+scan:
+p = p + 1
+c = load8 p
+if c == 0 goto component
+if c != 47 goto scan
+component:
+path = addr unixCanonical
+count = p - start
+bits = load8 start
+if bits != 46 goto append
+if count == 1 goto special
+if count != 2 goto append
+bits = load8 start 1
+if bits != 46 goto append
+len = call nsUp path len
+special:
+if c == 0 goto unsupported
+goto directory
+append:
+path = addr unixCanonical
+q = path + len
+if len == 1 goto copy
+store8 q 47
+len = len + 1
+q = q + 1
+copy:
+path = addr unixCanonical
+raw = addr unixRaw
+total = len + count
+if total >= 4096 goto tooLong
+call kCopy q start count
+len = total
+if c != 0 goto directory
+q = path + len
+store8 q 0
+result = call unixLeaf s op nb path parent raw
+return result
+missing:
+result = 0 -% 2
+return result
+tooLong:
+result = 0 -% 36
+return result
+unsupported:
+result = 0 -% 95
+return result
+notDir:
+result = 0 -% 20
+return result
+denied:
+result = 0 -% 13
+return result
 end

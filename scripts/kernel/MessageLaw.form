@@ -1,0 +1,165 @@
+import MessageFlow
+
+# Safety interpretations of the actual effect-polymorphic CPS plans.
+# Branch assumptions state which comparison evidence each arm receives.
+def MessageVoid : Prop := forall (P : Prop), P
+
+# A four-byte output and vacant slot must both fit before acquiring a reference.
+def MessageInstallLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdFree fdSlot : V -> (V -> R) -> R)
+    (d out room clo : V) (S : R -> Prop) (L : V -> V -> Prop)
+    (empty : S (ret (lit 0x0)))
+    (order : forall (x y : V) (t f : R), (L x y -> S t) -> ((L x y -> MessageVoid) -> S f) -> S (lt x y t f))
+    (find : forall (k : V -> R), (forall (num : V), S (k num)) -> S (fdFree (lit 0x0) k))
+    (vacant : forall (num : V) (k : V -> R), L num (lit 0x100) -> (forall (slot : V), S (k slot)) -> S (fdSlot num k))
+    (owned : forall (k : V -> R), (forall (refs : V), S (k refs)) -> S (read64 d (lit 0x20) k))
+    (commit : forall (num slot refs : V), (L room (lit 0x4) -> MessageVoid) -> L num (lit 0x100) ->
+      S (write64 d (lit 0x20) (plus refs (lit 0x1))
+        (write64 slot (lit 0x0) d (write64 slot (lit 0x8) clo
+          (write32 out (lit 0x0) num (ret (lit 0x1))))))),
+    S (Plan_msgInstall V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdFree fdSlot d out room clo)
+
+theorem MessageInstall : MessageInstallLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdFree fdSlot : V -> (V -> R) -> R)
+    (d out room clo : V) (S : R -> Prop) (L : V -> V -> Prop)
+    (empty : S (ret (lit 0x0)))
+    (order : forall (x y : V) (t f : R), (L x y -> S t) -> ((L x y -> MessageVoid) -> S f) -> S (lt x y t f))
+    (find : forall (k : V -> R), (forall (num : V), S (k num)) -> S (fdFree (lit 0x0) k))
+    (vacant : forall (num : V) (k : V -> R), L num (lit 0x100) -> (forall (slot : V), S (k slot)) -> S (fdSlot num k))
+    (owned : forall (k : V -> R), (forall (refs : V), S (k refs)) -> S (read64 d (lit 0x20) k))
+    (commit : forall (num slot refs : V), (L room (lit 0x4) -> MessageVoid) -> L num (lit 0x100) ->
+      S (write64 d (lit 0x20) (plus refs (lit 0x1))
+        (write64 slot (lit 0x0) d (write64 slot (lit 0x8) clo
+          (write32 out (lit 0x0) num (ret (lit 0x1))))))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let width := lit 0x4;
+  let bound := lit 0x100;
+  let put := fun (num slot refs : V) => write64 d (lit 0x20) (plus refs one)
+    (write64 slot z d (write64 slot (lit 0x8) clo (write32 out z num (ret one))));
+  let claim := fun (num slot : V) => read64 d (lit 0x20) (put num slot);
+  let choose := fun (num : V) => lt num bound (fdSlot num (claim num)) (ret z);
+  order room width (ret z) (fdFree z choose) (fun (short : L room width) => empty)
+    (fun (fits : L room width -> MessageVoid) => find choose (fun (num : V) =>
+      order num bound (fdSlot num (claim num)) (ret z)
+        (fun (ok : L num bound) => vacant num (claim num) ok (fun (slot : V) =>
+          owned (put num slot) (fun (refs : V) => commit num slot refs fits ok)))
+        (fun (full : L num bound -> MessageVoid) => empty)))
+
+# Only live regular descriptions may escape the lookup. Sockets cannot be held.
+def MessageRegularLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R) (num : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (bad : S (ret (wrap (lit 0x0) (lit 0x9))))
+    (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (select : forall (x y : V) (t f : R), (E x y -> S t) -> ((E x y -> MessageVoid) -> S f) -> S (eq x y t f))
+    (lookup : forall (k : V -> R), (forall (d : V), S (k d)) -> S (fdEntry num k))
+    (fetch : forall (p off : V) (k : V -> R), (E p (lit 0x0) -> MessageVoid) ->
+      (forall (x : V), S (k x)) -> S (read64 p off k))
+    (accept : forall (d kind node mode : V), (E d (lit 0x0) -> MessageVoid) -> E kind (lit 0x0) ->
+      (E node (lit 0x0) -> MessageVoid) -> E (band mode (lit 0xf000)) (lit 0x8000) -> S (ret d)),
+    S (Plan_msgFile V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry num)
+
+theorem MessageRegular : MessageRegularLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R) (num : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (bad : S (ret (wrap (lit 0x0) (lit 0x9))))
+    (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (select : forall (x y : V) (t f : R), (E x y -> S t) -> ((E x y -> MessageVoid) -> S f) -> S (eq x y t f))
+    (lookup : forall (k : V -> R), (forall (d : V), S (k d)) -> S (fdEntry num k))
+    (fetch : forall (p off : V) (k : V -> R), (E p (lit 0x0) -> MessageVoid) ->
+      (forall (x : V), S (k x)) -> S (read64 p off k))
+    (accept : forall (d kind node mode : V), (E d (lit 0x0) -> MessageVoid) -> E kind (lit 0x0) ->
+      (E node (lit 0x0) -> MessageVoid) -> E (band mode (lit 0xf000)) (lit 0x8000) -> S (ret d)) =>
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x9));
+  let refuse := ret (wrap z (lit 0x5f));
+  let regular := lit 0x8000;
+  let bits := fun (mode : V) => band mode (lit 0xf000);
+  let checkMode := fun (d mode : V) => eq (bits mode) regular (ret d) refuse;
+  let checkNode := fun (d node : V) => eq node z refuse (read64 node (lit 0x20) (checkMode d));
+  let checkKind := fun (d kind : V) => eq kind z (read64 d z (checkNode d)) refuse;
+  let live := fun (d : V) => eq d z invalid (read64 d (lit 0x18) (checkKind d));
+  lookup live (fun (d : V) => select d z invalid (read64 d (lit 0x18) (checkKind d))
+    (fun (missing : E d z) => bad) (fun (existsD : E d z -> MessageVoid) =>
+      fetch d (lit 0x18) (checkKind d) existsD (fun (kind : V) =>
+        select kind z (read64 d z (checkNode d)) refuse
+          (fun (file : E kind z) => fetch d z (checkNode d) existsD (fun (node : V) =>
+            select node z refuse (read64 node (lit 0x20) (checkMode d))
+              (fun (missingNode : E node z) => unsupported)
+              (fun (existsN : E node z -> MessageVoid) => fetch node (lit 0x20) (checkMode d) existsN
+                (fun (mode : V) => select (bits mode) regular (ret d) refuse
+                  (fun (ok : E (bits mode) regular) => accept d kind node mode existsD file existsN ok)
+                  (fun (other : E (bits mode) regular -> MessageVoid) => unsupported)))))
+          (fun (otherKind : E kind z -> MessageVoid) => unsupported))))
+
+# An ancillary scan starts at index zero, never over an occupied box or beyond 253 entries.
+def MessageAdmissionLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (msgFile : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jumpadmit : V -> V -> V -> R) (jumpscan : V -> V -> V -> V -> R)
+    (box control count : V) (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (t f : R), (E x y -> S t) -> ((E x y -> MessageVoid) -> S f) -> S (eq x y t f))
+    (order : forall (x y : V) (t f : R), S t -> ((L x y -> MessageVoid) -> S f) -> S (lt x y t f))
+    (readCount : forall (k : V -> R), (forall (n : V), S (k n)) -> S (read64 box (lit 0x0) k))
+    (scan : forall (n : V), (L (lit 0xfd) count -> MessageVoid) -> (E count (lit 0x0) -> MessageVoid) ->
+      E n (lit 0x0) -> S (jumpscan box control count (lit 0x0))),
+    S (Plan_msgParse_admit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 msgFile userOk jumpadmit jumpscan box control count)
+
+theorem MessageAdmission : MessageAdmissionLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (msgFile : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jumpadmit : V -> V -> V -> R) (jumpscan : V -> V -> V -> V -> R)
+    (box control count : V) (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (t f : R), (E x y -> S t) -> ((E x y -> MessageVoid) -> S f) -> S (eq x y t f))
+    (order : forall (x y : V) (t f : R), S t -> ((L x y -> MessageVoid) -> S f) -> S (lt x y t f))
+    (readCount : forall (k : V -> R), (forall (n : V), S (k n)) -> S (read64 box (lit 0x0) k))
+    (scan : forall (n : V), (L (lit 0xfd) count -> MessageVoid) -> (E count (lit 0x0) -> MessageVoid) ->
+      E n (lit 0x0) -> S (jumpscan box control count (lit 0x0))) =>
+  let z := lit 0x0;
+  let limit := lit 0xfd;
+  let invalid := wrap z (lit 0x16);
+  let busy := wrap z (lit 0x69);
+  let start := jumpscan box control count z;
+  let vacant := fun (n : V) => eq n z start (ret busy);
+  let check := read64 box z vacant;
+  order limit count (ret invalid) (eq count z (ret z) check) (finish invalid)
+    (fun (fits : L limit count -> MessageVoid) => branch count z (ret z) check
+      (fun (zero : E count z) => finish z)
+      (fun (positive : E count z -> MessageVoid) => readCount vacant (fun (n : V) =>
+        branch n z start (ret busy) (scan n fits positive) (fun (used : E n z -> MessageVoid) => finish busy))))

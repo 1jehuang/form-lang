@@ -1,0 +1,195 @@
+import Frame
+import FileHandleLaw
+system implements Architecture
+
+# No handle decoding or fd installation. Check header and anchor before
+# asking Identity whether bit 2 can belong to this guest's empty cap set.
+proc fhOpen fd h
+local t
+t = call userOk h 8 0
+if t == 0 goto fault
+t = load32 h
+if t == 0 goto invalid
+if t > 128 goto invalid
+t = load32 h 4
+if t >= 0x40000 goto invalid
+if fd == 0xffffff9c goto check
+t = call fdLookup fd
+if t == 0 goto badfd
+check:
+t = call identityEmpty 4 0 0 0
+if t == 0xffffffffffffffff goto denied
+t = 0 -% 95
+return t
+denied:
+t = 0 -% 1
+return t
+badfd:
+t = 0 -% 9
+return t
+invalid:
+t = 0 -% 22
+return t
+fault:
+t = 0 -% 14
+return t
+end
+
+# The single RAM device (0:1) uses mount id 1. Type 0x7e is private.
+# Snapshot capacity before writing mount id, even if outputs alias.
+proc fhCopy h mount ino
+local n t
+t = call userOk h 8 0
+if t == 0 goto fault
+n = load32 h
+if n > 128 goto invalid
+t = call userOk mount 4 1
+if t == 0 goto fault
+store32 mount 1
+if n < 8 goto small
+t = call userOk h 16 1
+if t == 0 goto fault
+store32 h 8
+store32 h 126 4
+store64 h ino 8
+return 0
+small:
+t = call userOk h 8 1
+if t == 0 goto fault
+store32 h 8
+store32 h 255 4
+t = 0 -% 75
+return t
+invalid:
+t = 0 -% 22
+return t
+fault:
+t = 0 -% 14
+return t
+end
+
+proc fhNode frame node
+local t h mount
+if node == 0 goto unsupported
+t = load64 node 32
+t = t & 0xf000
+if t == 0x4000 goto ram
+if t != 0x8000 goto unsupported
+ram:
+t = load64 node
+if t == 0 goto detached
+t = call nsReserved t
+if t != 0 goto unsupported
+detached:
+t = load64 node 40
+# nsAdd assigns 1..65536. Anonymous memfd numbers start above that.
+if t > 65536 goto unsupported
+h = load64 frame Frame_rdx
+mount = load64 frame Frame_r10
+t = call fhCopy h mount t
+return t
+unsupported:
+t = 0 -% 95
+return t
+end
+
+proc fhLookup frame fd src flags
+local t p
+if src != 0 goto inspect
+t = flags & 4096
+if t == 0 goto fault
+goto anchor
+inspect:
+t = call userOk src 1 0
+if t == 0 goto fault
+t = load8 src
+if t != 0 goto named
+t = flags & 4096
+if t == 0 goto missing
+anchor:
+if fd == 0xffffff9c goto cwd
+t = call fdLookup fd
+if t == 0 goto badfd
+t = load64 t
+goto emit
+cwd:
+p = addr nsState
+t = load64 p 24
+goto emit
+named:
+t = call fhText src
+if t != 0 goto result
+t = flags & 1024
+if t == 0 goto nofollow
+p = call fsPath fd src 0
+goto resolved
+nofollow:
+p = call fsNoFollow fd src 0
+resolved:
+if p == 0 goto failed
+t = call fsNode p
+if t == 0 goto missing
+emit:
+t = call fhNode frame t
+result:
+return t
+failed:
+p = addr nsState
+t = load64 p 64
+t = 0 -% t
+return t
+missing:
+t = 0 -% 2
+return t
+badfd:
+t = 0 -% 9
+return t
+fault:
+t = 0 -% 14
+return t
+end
+
+# 303 accepts FID, FOLLOW and EMPTY_PATH. No unique mount-id or
+# connectable encoding. 304 uses rsi for the handle, not the path.
+proc fileHandleCall frame
+local t fd src flags
+fd = load64 frame Frame_rdi
+fd = fd & 0xffffffff
+src = load64 frame Frame_rsi
+t = load64 frame Frame_rax
+if t == 304 goto decode
+flags = load64 frame Frame_r8
+t = flags & 0xffffe9ff
+if t != 0 goto invalid
+t = call fhLookup frame fd src flags
+return t
+decode:
+t = call fhOpen fd src
+return t
+invalid:
+t = 0 -% 22
+return t
+end
+
+# Distinguish a full page without a NUL from a fault before nsResolve.
+proc fhText p
+local left ok err
+left = 4096
+scan:
+ok = call userOk p 1 0
+if ok == 0 goto fault
+ok = load8 p
+if ok == 0 goto done
+left = left - 1
+if left == 0 goto long
+p = p + 1
+goto scan
+long:
+err = 0 -% 36
+return err
+fault:
+err = 0 -% 14
+return err
+done:
+return 0
+end

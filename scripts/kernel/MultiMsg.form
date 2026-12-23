@@ -1,0 +1,120 @@
+import MultiMsgLaw
+import Frame
+
+system implements Architecture
+# Serialized syscall path. Only the shadow frame ever changes, so the
+# caller retains the original registers even on a fault or retry.
+# Unused r15/r14 slots hold completed count and limit. localCall for
+# 46/47 reads only rax, rdi, rsi, rdx and r10. No nested batch calls.
+space multiShadow 176
+
+proc multiInit frame p
+local nr fd ptr count flags t desc kind err
+nr = load64 frame Frame_rax
+fd = load64 frame Frame_rdi
+fd = fd & 0xffffffff
+ptr = load64 frame Frame_rsi
+count = load64 frame Frame_rdx
+count = count & 0xffffffff
+flags = load64 frame Frame_r10
+flags = flags & 0xffffffff
+desc = call fdEntry fd
+if desc == 0 goto bad
+kind = load64 desc 24
+if kind == 9 goto socket
+if kind != 11 goto notsocket
+socket:
+if nr == 307 goto send
+if nr != 299 goto unsupported
+t = load64 frame Frame_r8
+if t != 0 goto unsupported
+if count > 1024 goto unsupported
+# MSG_WAITFORONE is handled by requesting nonblocking after success.
+flags = flags & 0xfffeffff
+nr = 47
+goto save
+send:
+nr = 46
+if count <= 1024 goto save
+count = 1024
+save:
+if count == 0 goto empty
+store64 p 0
+store64 p count 8
+store64 p nr Frame_rax
+store64 p fd Frame_rdi
+store64 p ptr Frame_rsi
+store64 p flags Frame_rdx
+store64 p 0 Frame_r10
+return 4096
+empty:
+return 0
+bad:
+err = 0 -% 9
+return err
+notsocket:
+err = 0 -% 88
+return err
+unsupported:
+err = 0 -% 95
+return err
+end
+
+# Check one entire writable mmsghdr except tail padding. A later fault
+# must not invalidate a completed prefix. userOk excludes wrapping spans.
+proc multiCheck p
+local ptr ok n
+ptr = load64 p Frame_rsi
+ok = call userOk ptr 60 1
+if ok != 0 goto ready
+n = load64 p
+if n != 0 goto partial
+n = 0 -% 14
+partial:
+return n
+ready:
+return 4096
+end
+
+proc multiFinish p rc
+local n limit ptr flags
+n = load64 p
+if rc > 0x7fffffffffffffff goto failed
+ptr = load64 p Frame_rsi
+store32 ptr rc 56
+n = n + 1
+limit = load64 p 8
+if n >= limit goto partial
+ptr = ptr + 64
+store64 p ptr Frame_rsi
+store64 p n
+flags = load64 p Frame_rdx
+flags = flags | 64
+store64 p flags Frame_rdx
+return 4096
+failed:
+if n == 0 goto first
+if rc != 0xffffffffffffffe0 goto partial
+call signalPipe p
+partial:
+return n
+first:
+return rc
+end
+
+# 4096 is private continue, disjoint from counts <= 1024 and errors.
+proc multiCall frame
+local rc
+rc = addr multiShadow
+rc = call multiInit frame rc
+if rc != 4096 goto done
+frame = addr multiShadow
+next:
+rc = call multiCheck frame
+if rc != 4096 goto done
+rc = call localCall frame
+rc = call multiFinish frame rc
+if rc == 4096 goto next
+done:
+return rc
+end

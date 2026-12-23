@@ -1,0 +1,326 @@
+import TtyReadFlow
+# Cut contract: len starts at zero and is at most n and avail. The only
+# incrementing edges require BOTH strict bounds. Only VEOF may take one
+# more slot than is copied and it too needs strict committed room.
+
+def TtyScanLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> R)
+    (q ring master buf n avail head len : V)
+    (S : R -> Prop) (L E : V -> V -> Prop)
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> S b -> S (lt x y a b))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> S b -> S (eq x y a b))
+    (peek : forall (k : V -> R), L len avail -> (forall (v : V), S (k v)) ->
+      S (read8 (plus ring (band (plus head len) (lit 0xfff))) (lit 0x1000) k))
+    (stop : S (deliver q ring master buf len len))
+    (eof : forall (v : V), L len avail -> E v (lit 0x2) ->
+      S (deliver q ring master buf len (plus len (lit 0x1))))
+    (line : L len avail -> L len n -> S (deliver q ring master buf (plus len (lit 0x1)) (plus len (lit 0x1))))
+    (step : forall (v : V), L len avail -> L len n -> E v (lit 0x0) ->
+      S (scan q ring master buf n avail head (plus len (lit 0x1)))),
+    S (Plan_ptyRead_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy valid scan deliver q ring master buf n avail head len)
+
+theorem TtyScanChecked : TtyScanLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> R)
+    (q ring master buf n avail head len : V)
+    (S : R -> Prop) (L E : V -> V -> Prop)
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> S b -> S (lt x y a b))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> S b -> S (eq x y a b))
+    (peek : forall (k : V -> R), L len avail -> (forall (v : V), S (k v)) ->
+      S (read8 (plus ring (band (plus head len) (lit 0xfff))) (lit 0x1000) k))
+    (stop : S (deliver q ring master buf len len))
+    (eof : forall (v : V), L len avail -> E v (lit 0x2) ->
+      S (deliver q ring master buf len (plus len (lit 0x1))))
+    (line : L len avail -> L len n -> S (deliver q ring master buf (plus len (lit 0x1)) (plus len (lit 0x1))))
+    (step : forall (v : V), L len avail -> L len n -> E v (lit 0x0) ->
+      S (scan q ring master buf n avail head (plus len (lit 0x1)))) =>
+    let next := plus len (lit 0x1);
+    let send := deliver q ring master buf;
+    let done := send len len;
+    let more := scan q ring master buf n avail head next;
+    let grow := fun (v : V) => eq v (lit 0x0) more (send next next);
+    let inspect := fun (v : V) => eq v (lit 0x2) (send len next) (lt len n (grow v) done);
+    order len avail (read8 (plus ring (band (plus head len) (lit 0xfff))) (lit 0x1000) inspect) done
+      (fun (a : L len avail) => peek inspect a (fun (v : V) =>
+        branch v (lit 0x2) (send len next) (lt len n (grow v) done) (eof v a)
+          (order len n (grow v) done (fun (b : L len n) =>
+            branch v (lit 0x0) more (send next next) (step v a b) (line a b)) stop))) stop
+
+# Publication is the required suffix on every successful transfer. Both
+# counters lose take, not len. Master has no committed counter.
+def TtyPublish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (plus sat band : V -> V -> V)
+    (load : V -> V -> (V -> R) -> R) (store : V -> V -> V -> R -> R)
+    (q master head len take : V) : R :=
+  store q (lit 0x0) (band (plus head take) (lit 0xfff))
+    (load q (lit 0x8) (fun (used : V) => store q (lit 0x8) (sat used take)
+      (eq master (lit 0x0)
+        (load q (lit 0x10) (fun (ready : V) => store q (lit 0x10) (sat ready take) (ret len)))
+        (ret len))))
+
+# Any observer admitting only the empty publication, EFAULT, or an
+# authorized bounded split followed by publication admits the whole cut.
+
+def TtyCopyLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> R)
+    (q ring master buf len take : V)
+    (S : R -> Prop) (E N L Ge : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> (Ge x y -> S b) -> S (lt x y a b))
+    (start : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 q (lit 0x0) k))
+    (check : forall (k : V -> R), (forall (v : V), S (k v)) -> S (valid buf len (lit 0x1) k))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (empty : forall (head : V), E len (lit 0x0) ->
+      S (TtyPublish V R lit ret eq plus sat band read64 write64 q master head len take))
+    (authorized : forall (head ok first : V), N len (lit 0x0) -> N ok (lit 0x0) ->
+      (forall (P : V -> Prop), (L len (sat (lit 0x1000) head) -> P len) ->
+        (Ge len (sat (lit 0x1000) head) -> P (sat (lit 0x1000) head)) -> P first) ->
+      let post := TtyPublish V R lit ret eq plus sat band read64 write64 q master head len take;
+      S (copy buf (plus ring head) first (fun (ignored : V) =>
+        eq first len post (copy (plus buf first) ring (sat len first) (fun (v : V) => post))))),
+    S (Plan_ptyRead_deliver V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy valid scan deliver q ring master buf len take)
+
+theorem TtyCopyChecked : TtyCopyLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> R)
+    (q ring master buf len take : V)
+    (S : R -> Prop) (E N L Ge : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> (Ge x y -> S b) -> S (lt x y a b))
+    (start : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 q (lit 0x0) k))
+    (check : forall (k : V -> R), (forall (v : V), S (k v)) -> S (valid buf len (lit 0x1) k))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (empty : forall (head : V), E len (lit 0x0) ->
+      S (TtyPublish V R lit ret eq plus sat band read64 write64 q master head len take))
+    (authorized : forall (head ok first : V), N len (lit 0x0) -> N ok (lit 0x0) ->
+      (forall (P : V -> Prop), (L len (sat (lit 0x1000) head) -> P len) ->
+        (Ge len (sat (lit 0x1000) head) -> P (sat (lit 0x1000) head)) -> P first) ->
+      let post := TtyPublish V R lit ret eq plus sat band read64 write64 q master head len take;
+      S (copy buf (plus ring head) first (fun (ignored : V) =>
+        eq first len post (copy (plus buf first) ring (sat len first) (fun (v : V) => post))))) =>
+    let z := lit 0x0;
+    let bad := ret (wrap z (lit 0xe));
+    let post := fun (head : V) => TtyPublish V R lit ret eq plus sat band read64 write64 q master head len take;
+    let room := fun (head : V) => sat (lit 0x1000) head;
+    let split := fun (head first : V) => copy buf (plus ring head) first (fun (ignored : V) =>
+      eq first len (post head) (copy (plus buf first) ring (sat len first) (fun (v : V) => post head)));
+    let work := fun (head : V) => lt len (room head) (split head len) (split head (room head));
+    let result := fun (head ok : V) => eq ok z bad (work head);
+    start (fun (head : V) => eq len z (post head) (valid buf len (lit 0x1) (result head)))
+      (fun (head : V) => branch len z (post head) (valid buf len (lit 0x1) (result head)) (empty head)
+        (fun (nz : N len z) => check (result head) (fun (ok : V) =>
+          branch ok z bad (work head) (fun (zero : E ok z) => fault) (fun (pass : N ok z) =>
+            order len (room head) (split head len) (split head (room head))
+              (fun (small : L len (room head)) => authorized head ok len nz pass
+                (fun (P : V -> Prop) (a : L len (room head) -> P len) (b : Ge len (room head) -> P (room head)) => a small))
+              (fun (large : Ge len (room head)) => authorized head ok (room head) nz pass
+                (fun (P : V -> Prop) (a : L len (room head) -> P len) (b : Ge len (room head) -> P (room head)) => b large))))))
+
+# Slave observation with an immutable memory image. Distinct excludes
+# master kind. Readability needs committed input, not merely input bytes.
+# A live slave can advertise output only when unstopped with queue room.
+
+def TtyPollLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (desc : V)
+    (S : R -> Prop) (E N L : V -> V -> Prop) (mem : V -> V -> V)
+    (load : forall (a b : V) (k : V -> R), S (k (mem a b)) -> S (read64 a b k))
+    (slave : forall (a b : R), S b -> S (eq (mem desc (lit 0x18)) (lit 0x14) a b))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> S b -> S (lt x y a b))
+    (hung : E (mem (mem desc (lit 0x8)) (lit 0x0)) (lit 0x0) -> S (ret (lit 0x15d)))
+    (visible : forall (mask : V),
+      let h := mem desc (lit 0x8);
+      N (mem h (lit 0x0)) (lit 0x0) ->
+      (forall (P : V -> Prop), (E (mem h (lit 0x90)) (lit 0x0) -> P (lit 0x0)) ->
+        (N (mem h (lit 0x90)) (lit 0x0) -> P (lit 0x41)) -> P mask) ->
+      S (ret mask))
+    (writable : forall (mask : V), S (ret mask) ->
+      E (mem (mem desc (lit 0x8)) (lit 0x98)) (lit 0x0) ->
+      L (mem (mem desc (lit 0x8)) (lit 0x78)) (lit 0x1000) -> S (ret (bor mask (lit 0x104)))),
+    S (Plan_ptyReady V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 desc)
+
+theorem TtyPollChecked : TtyPollLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (desc : V)
+    (S : R -> Prop) (E N L : V -> V -> Prop) (mem : V -> V -> V)
+    (load : forall (a b : V) (k : V -> R), S (k (mem a b)) -> S (read64 a b k))
+    (slave : forall (a b : R), S b -> S (eq (mem desc (lit 0x18)) (lit 0x14) a b))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> S b -> S (lt x y a b))
+    (hung : E (mem (mem desc (lit 0x8)) (lit 0x0)) (lit 0x0) -> S (ret (lit 0x15d)))
+    (visible : forall (mask : V),
+      let h := mem desc (lit 0x8);
+      N (mem h (lit 0x0)) (lit 0x0) ->
+      (forall (P : V -> Prop), (E (mem h (lit 0x90)) (lit 0x0) -> P (lit 0x0)) ->
+        (N (mem h (lit 0x90)) (lit 0x0) -> P (lit 0x41)) -> P mask) ->
+      S (ret mask))
+    (writable : forall (mask : V), S (ret mask) ->
+      E (mem (mem desc (lit 0x8)) (lit 0x98)) (lit 0x0) ->
+      L (mem (mem desc (lit 0x8)) (lit 0x78)) (lit 0x1000) -> S (ret (bor mask (lit 0x104)))) =>
+    let z := lit 0x0;
+    let h := mem desc (lit 0x8);
+    let cap := lit 0x1000;
+    let rd := lit 0x41;
+    let wr := fun (mask : V) => ret (bor mask (lit 0x104));
+    let test := fun (mask used : V) => lt used cap (wr mask) (ret mask);
+    let room := fun (p off mask : V) => read64 p off (test mask);
+    let input := fun (p mask : V) => read64 p (lit 0x78) (fun (pending : V) =>
+      eq pending z (room p (lit 0x88) mask) (room p (lit 0x88) (bor mask rd)));
+    let master := fun (p : V) => read64 p (lit 0x8) (fun (count : V) => eq count z
+      (read64 p (lit 0x10) (fun (ever : V) => eq ever z (input p z) (input p (lit 0x10)))) (input p z));
+    let space := fun (p mask stop : V) => eq stop z (room p (lit 0x78) mask) (ret mask);
+    let output := fun (p mask : V) => read64 p (lit 0x98) (space p mask);
+    let signal := fun (p ready : V) => eq ready z (output p z) (output p rd);
+    let hang := ret (lit 0x15d);
+    let check := fun (p live : V) => eq live z hang (read64 p (lit 0x90) (signal p));
+    let peer := fun (p : V) => read64 p z (check p);
+    let select := fun (p kind : V) => eq kind (lit 0x14) (master p) (peer p);
+    let used := mem h (lit 0x78);
+    let stop := mem h (lit 0x98);
+    let ready := mem h (lit 0x90);
+    let live := mem h z;
+    let show := fun (mask : V) (safe : S (ret mask)) => load h (lit 0x98) (space h mask)
+      (branch stop z (room h (lit 0x78) mask) (ret mask)
+        (fun (go : E stop z) => load h (lit 0x78) (test mask)
+          (order used cap (wr mask) (ret mask) (writable mask safe go) safe))
+        (fun (no : N stop z) => safe));
+    load desc (lit 0x8) (fun (p : V) => read64 desc (lit 0x18) (select p))
+      (load desc (lit 0x18) (select h) (slave (master h) (peer h)
+        (load h z (check h) (branch live z hang (read64 h (lit 0x90) (signal h)) hung
+          (fun (openPeer : N live z) => load h (lit 0x90) (signal h)
+            (branch ready z (output h z) (output h rd)
+              (fun (no : E ready z) => show z (visible z openPeer
+                (fun (P : V -> Prop) (a : E ready z -> P z) (b : N ready z -> P rd) => a no)))
+              (fun (yes : N ready z) => show rd (visible rd openPeer
+                (fun (P : V -> Prop) (a : E ready z -> P z) (b : N ready z -> P rd) => b yes)))))))))
+
+# From the public entry, either return without writes, launch a slave
+# scan at zero using the committed bound, or deliver min(n,pending) on
+# master. Read-only observations and case splits suffice for every path.
+
+def TtyEntryLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> R)
+    (desc h master buf n : V)
+    (S : R -> Prop) (L Ge E N : V -> V -> Prop)
+    (mem : V -> V -> V)
+    (load : forall (p off : V) (k : V -> R), S (k (mem p off)) -> S (read64 p off k))
+    (byte : forall (p off : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read8 p off k))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> (Ge x y -> S b) -> S (lt x y a b))
+    (finish : forall (v : V), S (ret v))
+    (begin : let q := plus h (lit 0x80);
+      E master (lit 0x0) -> N (mem h (lit 0x0)) (lit 0x0) -> N (mem q (lit 0x10)) (lit 0x0) ->
+      S (scan q (plus (mem h (lit 0x28)) (lit 0x1000)) master buf n (mem q (lit 0x10)) (mem q (lit 0x0)) (lit 0x0)))
+    (short : let q := plus h (lit 0x70);
+      let pending := mem q (lit 0x8);
+      N master (lit 0x0) -> L pending n -> S (deliver q (mem h (lit 0x28)) master buf pending pending))
+    (full : let q := plus h (lit 0x70);
+      N master (lit 0x0) -> Ge (mem q (lit 0x8)) n -> S (deliver q (mem h (lit 0x28)) master buf n n)),
+    S (Plan_ptyRead V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy valid scan deliver desc h master buf n)
+
+theorem TtyEntryChecked : TtyEntryLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> R)
+    (desc h master buf n : V)
+    (S : R -> Prop) (L Ge E N : V -> V -> Prop)
+    (mem : V -> V -> V)
+    (load : forall (p off : V) (k : V -> R), S (k (mem p off)) -> S (read64 p off k))
+    (byte : forall (p off : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read8 p off k))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> (Ge x y -> S b) -> S (lt x y a b))
+    (finish : forall (v : V), S (ret v))
+    (begin : let q := plus h (lit 0x80);
+      E master (lit 0x0) -> N (mem h (lit 0x0)) (lit 0x0) -> N (mem q (lit 0x10)) (lit 0x0) ->
+      S (scan q (plus (mem h (lit 0x28)) (lit 0x1000)) master buf n (mem q (lit 0x10)) (mem q (lit 0x0)) (lit 0x0)))
+    (short : let q := plus h (lit 0x70);
+      let pending := mem q (lit 0x8);
+      N master (lit 0x0) -> L pending n -> S (deliver q (mem h (lit 0x28)) master buf pending pending))
+    (full : let q := plus h (lit 0x70);
+      N master (lit 0x0) -> Ge (mem q (lit 0x8)) n -> S (deliver q (mem h (lit 0x28)) master buf n n)) =>
+    let z := lit 0x0;
+    let split := fun (x : V) (a b : R) (yes : S a) (no : S b) => branch x z a b
+      (fun (e : E x z) => yes) (fun (ne : N x z) => no);
+    let block := lit 0xfffffffffffff000;
+    let again := wrap z (lit 0xb);
+    let io := wrap z (lit 0x5);
+    let flags := fun (v : V) => eq (band v (lit 0x800)) z (ret block) (ret again);
+    let wait := read64 desc (lit 0x10) flags;
+    let waiting := load desc (lit 0x10) flags (split (band (mem desc (lit 0x10)) (lit 0x800))
+      (ret block) (ret again) (finish block) (finish again));
+    let minimum := fun (v : V) => eq v z (ret z) wait;
+    let mode := fun (v : V) => eq (band v (lit 0x2)) z (read8 h (lit 0x57) minimum) wait;
+    let empty := read8 h (lit 0x4c) mode;
+    let idle := byte h (lit 0x4c) mode (fun (v : V) => split (band v (lit 0x2))
+      (read8 h (lit 0x57) minimum) wait (byte h (lit 0x57) minimum
+        (fun (m : V) => split m (ret z) wait (finish z) waiting)) waiting);
+    let ever := fun (v : V) => eq v z wait (ret io);
+    let count := fun (v : V) => eq v z (read64 h (lit 0x10) ever) wait;
+    let absent := read64 h (lit 0x8) count;
+    let drained := load h (lit 0x8) count (split (mem h (lit 0x8)) (read64 h (lit 0x10) ever) wait
+      (load h (lit 0x10) ever (split (mem h (lit 0x10)) wait (ret io) waiting (finish io))) waiting);
+    let q := plus h (lit 0x80);
+    let p := plus h (lit 0x70);
+    let data := mem h (lit 0x28);
+    let ready := mem q (lit 0x10);
+    let used := mem p (lit 0x8);
+    let walk := fun (d a head : V) => scan q (plus d (lit 0x1000)) master buf n a head z;
+    let input := fun (d a : V) => eq a z empty (read64 q z (walk d a));
+    let slave := fun (d live : V) => eq live z (ret z) (read64 q (lit 0x10) (input d));
+    let send := fun (d len : V) => deliver p d master buf len len;
+    let output := fun (d a : V) => eq a z absent (lt a n (send d a) (send d n));
+    let go := fun (d : V) => eq master z (read64 h z (slave d)) (read64 p (lit 0x8) (output d));
+    split n (ret z) (read64 h (lit 0x28) go) (finish z) (load h (lit 0x28) go
+      (branch master z (read64 h z (slave data)) (read64 p (lit 0x8) (output data))
+        (fun (s : E master z) => load h z (slave data)
+          (branch (mem h z) z (ret z) (read64 q (lit 0x10) (input data))
+            (fun (dead : E (mem h z) z) => finish z)
+            (fun (live : N (mem h z) z) => load q (lit 0x10) (input data)
+              (branch ready z empty (read64 q z (walk data ready)) (fun (none : E ready z) => idle)
+                (fun (some : N ready z) => load q z (walk data ready) (begin s live some))))))
+        (fun (m : N master z) => load p (lit 0x8) (output data)
+          (split used absent (lt used n (send data used) (send data n)) drained
+            (order used n (send data used) (send data n) (short m) (full m))))))

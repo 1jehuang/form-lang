@@ -25,6 +25,8 @@ def Plan_localTransfer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (copyBytes : V -> V -> V -> (V -> R) -> R)
     (packetIO : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advanceMark : V -> V -> V -> (V -> R) -> R)
+    (limitRoom : V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jCheck : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (scalar : V)
@@ -51,7 +53,8 @@ def Plan_localTransfer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
        let receive := eq count z empty
          (read64 p (lit 0x10) (fun (used : V) =>
            eq used z (eq (band state one) z waitIO empty)
-             (read64 p (lit 0x8) (fun (pos : V) => select p used used pos))));
+             (limitRoom p used (fun (room : V) =>
+              read64 p (lit 0x8) (fun (pos : V) => select p used room pos)))));
        let send := eq (band state (lit 0x2)) z
          (eq count z empty (read64 q (lit 0x10) (fun (used : V) =>
            let room := sat cap used;
@@ -69,6 +72,8 @@ def Plan_localTransfer_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (copyBytes : V -> V -> V -> (V -> R) -> R)
     (packetIO : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advanceMark : V -> V -> V -> (V -> R) -> R)
+    (limitRoom : V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jCheck : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (scalar : V)
@@ -82,9 +87,10 @@ def Plan_localTransfer_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let publish := write64 q (lit 0x10) (plus used n)
     (eq used z (notify (lit 0x20)) done);
   let consume := eq (band opts (lit 0x2)) z
-    (rem (plus pos n) cap (fun (head : V) =>
+    (advanceMark p n opts (fun (unused : V) =>
+     rem (plus pos n) cap (fun (head : V) =>
       write64 p (lit 0x8) head (write64 p (lit 0x10) (sat used n)
-        (eq used cap (eq (band state one) z (notify (lit 0x28)) done) done)))) done;
+        (eq used cap (eq (band state one) z (notify (lit 0x28)) done) done))))) done;
   let split := fun (first : V) =>
     let rest := sat n first;
     let ptr := plus base pos;
@@ -108,15 +114,23 @@ def Plan_localIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 
 # Narrow integer arguments, never pointers. Only sendto, recvfrom and
 # shutdown require descriptor dispatch. Socketpair takes the direct path.
+def DatagramOp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (datagram packet : V -> (V -> R) -> R)
+    (frame nr : V) : R :=
+  let vector := packet frame (fun (v : V) => ret v);
+  eq nr (lit 0x2e) vector (eq nr (lit 0x2f) vector (datagram frame (fun (v : V) => ret v)))
+
 def Plan_localCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (lookup loopback : V -> (V -> R) -> R)
+    (lookup loopback messages : V -> (V -> R) -> R)
     (pair : V -> V -> V -> V -> (V -> R) -> R)
     (stopBoth : V -> V -> (V -> R) -> R)
     (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (message : V -> V -> V -> V -> (V -> R) -> R)
+    (datagram packet : V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jSocket : V -> V -> V -> V -> V -> V -> R)
     (jFlags : V -> V -> V -> V -> V -> V -> V -> R)
@@ -130,7 +144,8 @@ def Plan_localCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let socket := jSocket frame nr (low a) b c d;
     eq nr (lit 0x35) (pair (low a) (low b) (low c) d (fun (v : V) => ret v))
       (eq nr (lit 0x2c) socket (eq nr (lit 0x2d) socket
-        (eq nr (lit 0x30) socket (ret (wrap (lit 0x0) (lit 0x26)))))))))))
+        (eq nr (lit 0x2e) socket (eq nr (lit 0x2f) socket
+          (eq nr (lit 0x30) socket (ret (wrap (lit 0x0) (lit 0x26)))))))))))))
 
 # Loopback delegates the original frame. Only packet receive permits MSG_TRUNC.
 def Plan_localCall_socket (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -138,10 +153,12 @@ def Plan_localCall_socket (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (lookup loopback : V -> (V -> R) -> R)
+    (lookup loopback messages : V -> (V -> R) -> R)
     (pair : V -> V -> V -> V -> (V -> R) -> R)
     (stopBoth : V -> V -> (V -> R) -> R)
     (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (message : V -> V -> V -> V -> (V -> R) -> R)
+    (datagram packet : V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jSocket : V -> V -> V -> V -> V -> V -> R)
     (jFlags : V -> V -> V -> V -> V -> V -> V -> R)
@@ -160,8 +177,13 @@ def Plan_localCall_socket (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         eq style (lit 0x1) (allow (lit 0x4042)) (allow (lit 0x4062))));
     let localOp := eq nr (lit 0x30) shutdown (eq nr (lit 0x2d) receive (allow (lit 0x4040)));
     eq desc z (fail (lit 0x9)) (read64 desc (lit 0x18) (fun (kind : V) =>
-      eq kind (lit 0xb) (loopback frame (fun (v : V) => ret v))
-        (eq kind (lit 0x9) localOp (fail (lit 0x58))))))
+      let dispatch := eq kind (lit 0xb) (messages frame (fun (v : V) => ret v))
+        (eq kind (lit 0x9) (message desc buf count nr (fun (v : V) => ret v)) (fail (lit 0x58)));
+      let udp := DatagramOp V R lit ret eq datagram packet frame nr;
+      eq kind (lit 0x10) udp
+        (eq nr (lit 0x2e) dispatch (eq nr (lit 0x2f) dispatch
+         (eq kind (lit 0xb) (loopback frame (fun (v : V) => ret v))
+           (eq kind (lit 0x9) localOp (fail (lit 0x58)))))))))
 
 # Check socklen for both read and write before consuming. Report zero address
 # bytes for an unnamed peer only when the result fits the ring capacity.
@@ -170,10 +192,12 @@ def Plan_localCall_flags (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (lookup loopback : V -> (V -> R) -> R)
+    (lookup loopback messages : V -> (V -> R) -> R)
     (pair : V -> V -> V -> V -> (V -> R) -> R)
     (stopBoth : V -> V -> (V -> R) -> R)
     (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (message : V -> V -> V -> V -> (V -> R) -> R)
+    (datagram packet : V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jSocket : V -> V -> V -> V -> V -> V -> R)
     (jFlags : V -> V -> V -> V -> V -> V -> V -> R)
@@ -196,3 +220,240 @@ def Plan_localCall_flags (V R : Type1) (lit : W64 -> V) (ret : V -> R)
        eq nr (lit 0x2d) (eq address z receive checked)
          (eq address z send (eq (band len (lit 0xffffffff)) z send (fail (lit 0x6a)))))))
     (fail (lit 0x5f))
+def Plan_localCredential (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sock : V) : R := read64 sock (lit 0x40) (fun (pid : V) => ret pid)
+
+
+def LocalSourceLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sock : V)
+    (S : R -> Prop) (Creator : V -> Prop)
+    (load : forall (k : V -> R), (forall (v : V), Creator v -> S (k v)) -> S (read64 sock (lit 0x40) k))
+    (answer : forall (v : V), Creator v -> S (ret v)),
+    S (Plan_localCredential V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 sock)
+
+theorem LocalSource : LocalSourceLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sock : V)
+    (S : R -> Prop) (Creator : V -> Prop)
+    (load : forall (k : V -> R), (forall (v : V), Creator v -> S (k v)) -> S (read64 sock (lit 0x40) k))
+    (answer : forall (v : V), Creator v -> S (ret v)) =>
+    load ret answer
+
+
+def LocalRouteLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup loopback messages : V -> (V -> R) -> R)
+    (pair : V -> V -> V -> V -> (V -> R) -> R)
+    (stopBoth : V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (message : V -> V -> V -> V -> (V -> R) -> R)
+    (datagram packet : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jSocket : V -> V -> V -> V -> V -> V -> R)
+    (jFlags : V -> V -> V -> V -> V -> V -> V -> R)
+    (frame nr fd buf count raw : V)
+    (S : R -> Prop) (d : V)
+    (found : forall (k : V -> R), S (k d) -> S (lookup fd k))
+    (live : forall (t f : R), S f -> S (eq d (lit 0x0) t f))
+    (kind : forall (k : V -> R), S (k (lit 0xb)) -> S (read64 d (lit 0x18) k))
+    (stream : forall (t f : R), S f -> S (eq (lit 0xb) (lit 0x10) t f))
+    (op : forall (t f g : R), S t -> S f -> S (eq nr (lit 0x2e) t (eq nr (lit 0x2f) f g)))
+    (yes : forall (t f : R), S t -> S (eq (lit 0xb) (lit 0xb) t f))
+    (forward : S (messages frame ret)),
+    S (Plan_localCall_socket V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 lookup loopback messages pair stopBoth transfer message datagram packet userOk jSocket jFlags frame nr fd buf count raw)
+
+theorem LocalRoute : LocalRouteLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup loopback messages : V -> (V -> R) -> R)
+    (pair : V -> V -> V -> V -> (V -> R) -> R)
+    (stopBoth : V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (message : V -> V -> V -> V -> (V -> R) -> R)
+    (datagram packet : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jSocket : V -> V -> V -> V -> V -> V -> R)
+    (jFlags : V -> V -> V -> V -> V -> V -> V -> R)
+    (frame nr fd buf count raw : V)
+    (S : R -> Prop) (d : V)
+    (found : forall (k : V -> R), S (k d) -> S (lookup fd k))
+    (live : forall (t f : R), S f -> S (eq d (lit 0x0) t f))
+    (loadKind : forall (k : V -> R), S (k (lit 0xb)) -> S (read64 d (lit 0x18) k))
+    (stream : forall (t f : R), S f -> S (eq (lit 0xb) (lit 0x10) t f))
+    (op : forall (t f g : R), S t -> S f -> S (eq nr (lit 0x2e) t (eq nr (lit 0x2f) f g)))
+    (yes : forall (t f : R), S t -> S (eq (lit 0xb) (lit 0xb) t f))
+    (forward : S (messages frame ret)) =>
+
+  let z := lit 0x0;
+  let fail := fun (code : V) => ret (wrap z code);
+  let desc := d;
+    let how := band buf (lit 0xffffffff);
+    let shutdown := lt (lit 0x2) how (fail (lit 0x16))
+      (read64 desc (lit 0x8) (fun (p : V) =>
+        stopBoth p (plus how (lit 0x1)) (fun (ignored : V) => ret z)));
+    let opts := band raw (lit 0xffffffff);
+    let allow := fun (mask : V) => jFlags frame nr desc buf count opts (band opts mask);
+    let receive := read64 desc (lit 0x8) (fun (p : V) =>
+      read64 p (lit 0x30) (fun (style : V) =>
+        eq style (lit 0x1) (allow (lit 0x4042)) (allow (lit 0x4062))));
+    let localOp := eq nr (lit 0x30) shutdown (eq nr (lit 0x2d) receive (allow (lit 0x4040)));
+    let byKind := (fun (kind : V) =>
+      let dispatch := eq kind (lit 0xb) (messages frame (fun (v : V) => ret v))
+        (eq kind (lit 0x9) (message desc buf count nr (fun (v : V) => ret v)) (fail (lit 0x58)));
+      let udp := DatagramOp V R lit ret eq datagram packet frame nr;
+      eq kind (lit 0x10) udp
+        (eq nr (lit 0x2e) dispatch (eq nr (lit 0x2f) dispatch
+         (eq kind (lit 0xb) (loopback frame (fun (v : V) => ret v))
+           (eq kind (lit 0x9) localOp (fail (lit 0x58)))))));
+    let tag := lit 0xb;
+    let dispatch := eq tag (lit 0xb) (messages frame (fun (v : V) => ret v))
+        (eq tag (lit 0x9) (message desc buf count nr (fun (v : V) => ret v)) (fail (lit 0x58)));
+    let hit := yes (messages frame ret)
+      (eq tag (lit 0x9) (message desc buf count nr ret) (fail (lit 0x58))) forward;
+    let rest := (eq tag (lit 0xb) (loopback frame (fun (v : V) => ret v))
+        (eq tag (lit 0x9) localOp (fail (lit 0x58))));
+    let udp := DatagramOp V R lit ret eq datagram packet frame nr;
+    let sockets := eq nr (lit 0x2e) dispatch (eq nr (lit 0x2f) dispatch rest);
+    found (fun (desc : V) =>
+    let how := band buf (lit 0xffffffff);
+    let shutdown := lt (lit 0x2) how (fail (lit 0x16))
+      (read64 desc (lit 0x8) (fun (p : V) =>
+        stopBoth p (plus how (lit 0x1)) (fun (ignored : V) => ret z)));
+    let opts := band raw (lit 0xffffffff);
+    let allow := fun (mask : V) => jFlags frame nr desc buf count opts (band opts mask);
+    let receive := read64 desc (lit 0x8) (fun (p : V) =>
+      read64 p (lit 0x30) (fun (style : V) =>
+        eq style (lit 0x1) (allow (lit 0x4042)) (allow (lit 0x4062))));
+    let localOp := eq nr (lit 0x30) shutdown (eq nr (lit 0x2d) receive (allow (lit 0x4040)));
+    eq desc z (fail (lit 0x9)) (read64 desc (lit 0x18) (fun (kind : V) =>
+      let dispatch := eq kind (lit 0xb) (messages frame (fun (v : V) => ret v))
+        (eq kind (lit 0x9) (message desc buf count nr (fun (v : V) => ret v)) (fail (lit 0x58)));
+      let udp := DatagramOp V R lit ret eq datagram packet frame nr;
+      eq kind (lit 0x10) udp
+        (eq nr (lit 0x2e) dispatch (eq nr (lit 0x2f) dispatch
+         (eq kind (lit 0xb) (loopback frame (fun (v : V) => ret v))
+           (eq kind (lit 0x9) localOp (fail (lit 0x58))))))))) (live (fail (lit 0x9)) (read64 d (lit 0x18) byKind) (loadKind byKind (stream udp sockets (op dispatch dispatch rest hit hit))))
+
+
+# A kind-16 file forwards exactly this frame, vector operations only for 46/47.
+def LocalDatagramLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup loopback messages : V -> (V -> R) -> R)
+    (pair : V -> V -> V -> V -> (V -> R) -> R)
+    (stopBoth : V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (message : V -> V -> V -> V -> (V -> R) -> R)
+    (datagram packet : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jSocket : V -> V -> V -> V -> V -> V -> R)
+    (jFlags : V -> V -> V -> V -> V -> V -> V -> R)
+    (frame nr fd buf count raw : V)
+    (S : R -> Prop) (d : V)
+    (found : forall (k : V -> R), S (k d) -> S (lookup fd k))
+    (live : forall (t f : R), S f -> S (eq d (lit 0x0) t f))
+    (kind : forall (k : V -> R), S (k (lit 0x10)) -> S (read64 d (lit 0x18) k))
+    (onUdp : forall (t f : R), S t -> S (eq (lit 0x10) (lit 0x10) t f))
+    (operation : S (packet frame ret) -> S (datagram frame ret) ->
+       S (eq nr (lit 0x2e) (packet frame ret) (eq nr (lit 0x2f) (packet frame ret) (datagram frame ret))))
+    (vectors : S (packet frame ret)) (scalar : S (datagram frame ret)),
+    S (Plan_localCall_socket V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 lookup loopback messages pair stopBoth transfer message datagram packet userOk jSocket jFlags frame nr fd buf count raw)
+
+theorem LocalDatagram : LocalDatagramLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup loopback messages : V -> (V -> R) -> R)
+    (pair : V -> V -> V -> V -> (V -> R) -> R)
+    (stopBoth : V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (message : V -> V -> V -> V -> (V -> R) -> R)
+    (datagram packet : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jSocket : V -> V -> V -> V -> V -> V -> R)
+    (jFlags : V -> V -> V -> V -> V -> V -> V -> R)
+    (frame nr fd buf count raw : V)
+    (S : R -> Prop) (d : V)
+    (found : forall (k : V -> R), S (k d) -> S (lookup fd k))
+    (live : forall (t f : R), S f -> S (eq d (lit 0x0) t f))
+    (loadKind : forall (k : V -> R), S (k (lit 0x10)) -> S (read64 d (lit 0x18) k))
+    (onUdp : forall (t f : R), S t -> S (eq (lit 0x10) (lit 0x10) t f))
+    (operation : S (packet frame ret) -> S (datagram frame ret) ->
+       S (eq nr (lit 0x2e) (packet frame ret) (eq nr (lit 0x2f) (packet frame ret) (datagram frame ret))))
+    (vectors : S (packet frame ret)) (scalar : S (datagram frame ret)) =>
+
+  let z := lit 0x0;
+  let fail := fun (code : V) => ret (wrap z code);
+  let desc := d;
+    let how := band buf (lit 0xffffffff);
+    let shutdown := lt (lit 0x2) how (fail (lit 0x16))
+      (read64 desc (lit 0x8) (fun (p : V) =>
+        stopBoth p (plus how (lit 0x1)) (fun (ignored : V) => ret z)));
+    let opts := band raw (lit 0xffffffff);
+    let allow := fun (mask : V) => jFlags frame nr desc buf count opts (band opts mask);
+    let receive := read64 desc (lit 0x8) (fun (p : V) =>
+      read64 p (lit 0x30) (fun (style : V) =>
+        eq style (lit 0x1) (allow (lit 0x4042)) (allow (lit 0x4062))));
+    let localOp := eq nr (lit 0x30) shutdown (eq nr (lit 0x2d) receive (allow (lit 0x4040)));
+    let byKind := (fun (kind : V) =>
+      let dispatch := eq kind (lit 0xb) (messages frame (fun (v : V) => ret v))
+        (eq kind (lit 0x9) (message desc buf count nr (fun (v : V) => ret v)) (fail (lit 0x58)));
+      let vector := packet frame (fun (v : V) => ret v);
+      let udp := eq nr (lit 0x2e) vector (eq nr (lit 0x2f) vector (datagram frame (fun (v : V) => ret v)));
+      eq kind (lit 0x10) udp
+        (eq nr (lit 0x2e) dispatch (eq nr (lit 0x2f) dispatch
+         (eq kind (lit 0xb) (loopback frame (fun (v : V) => ret v))
+           (eq kind (lit 0x9) localOp (fail (lit 0x58)))))));
+    let tag := lit 0x10;
+    let dispatch := eq tag (lit 0xb) (messages frame (fun (v : V) => ret v))
+        (eq tag (lit 0x9) (message desc buf count nr (fun (v : V) => ret v)) (fail (lit 0x58)));
+    let rest := (eq tag (lit 0xb) (loopback frame (fun (v : V) => ret v))
+        (eq tag (lit 0x9) localOp (fail (lit 0x58))));
+    let vector := packet frame ret;
+    let udp := eq nr (lit 0x2e) vector (eq nr (lit 0x2f) vector (datagram frame ret));
+    let sockets := eq nr (lit 0x2e) dispatch (eq nr (lit 0x2f) dispatch rest);
+    found (fun (desc : V) =>
+    let how := band buf (lit 0xffffffff);
+    let shutdown := lt (lit 0x2) how (fail (lit 0x16))
+      (read64 desc (lit 0x8) (fun (p : V) =>
+        stopBoth p (plus how (lit 0x1)) (fun (ignored : V) => ret z)));
+    let opts := band raw (lit 0xffffffff);
+    let allow := fun (mask : V) => jFlags frame nr desc buf count opts (band opts mask);
+    let receive := read64 desc (lit 0x8) (fun (p : V) =>
+      read64 p (lit 0x30) (fun (style : V) =>
+        eq style (lit 0x1) (allow (lit 0x4042)) (allow (lit 0x4062))));
+    let localOp := eq nr (lit 0x30) shutdown (eq nr (lit 0x2d) receive (allow (lit 0x4040)));
+    eq desc z (fail (lit 0x9)) (read64 desc (lit 0x18) (fun (kind : V) =>
+      let dispatch := eq kind (lit 0xb) (messages frame (fun (v : V) => ret v))
+        (eq kind (lit 0x9) (message desc buf count nr (fun (v : V) => ret v)) (fail (lit 0x58)));
+      let vector := packet frame (fun (v : V) => ret v);
+      let udp := eq nr (lit 0x2e) vector (eq nr (lit 0x2f) vector (datagram frame (fun (v : V) => ret v)));
+      eq kind (lit 0x10) udp
+        (eq nr (lit 0x2e) dispatch (eq nr (lit 0x2f) dispatch
+         (eq kind (lit 0xb) (loopback frame (fun (v : V) => ret v))
+           (eq kind (lit 0x9) localOp (fail (lit 0x58))))))))) (live (fail (lit 0x9)) (read64 d (lit 0x18) byKind) (loadKind byKind (onUdp udp sockets (operation vectors scalar))))

@@ -8,10 +8,13 @@ def Plan_memMap (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (allowed dataOf entryOf sizeOf : V -> (V -> R) -> R)
     (place : V -> V -> (V -> R) -> R) (roundUp : V -> (V -> R) -> R)
+    (ring anon resident : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (demand : V -> V -> V -> V -> (V -> R) -> R)
     (used : V -> V -> (V -> R) -> R)
     (view : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (locked : V -> V -> (V -> R) -> R)
     (jsource : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ordinary : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jdone : V -> V -> V -> R) (state : V) (hint len prot flags fd off : V) : R :=
   let z := lit 0x0;
   let invalid := ret (wrap z (lit 0x16));
@@ -27,11 +30,12 @@ def Plan_memMap (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let exactAddr := eq (band hint (lit 0xfff)) z
       (lt hint (lit 0x400000) denied
         (lt (sat (lit 0x800000000000) n) hint oom
-          (eq fixed (lit 0x10) (backing hint (lit 0x1)) vacant))) invalid;
-    let supported := eq (band flags (lit 0x125832)) flags (eq fixed z choose exactAddr) unsupported;
+          (eq fixed (lit 0x10) (locked hint n (fun (seal : V) =>
+            eq seal z (backing hint (lit 0x1)) (ret (wrap z (lit 0x1))))) vacant))) invalid;
+    let supported := eq (band flags (lit 0x12d833)) flags (eq fixed z choose exactAddr) unsupported;
     lt (lit 0x7) prot invalid (allowed prot (fun (ok : V) =>
       eq ok z denied (eq (band off (lit 0xfff)) z
-        (eq kind z invalid (eq kind (lit 0x2) supported unsupported)) invalid))))))
+        (eq kind z invalid (lt (lit 0x3) kind unsupported supported)) invalid))))))
 
 # Beyond EOF retain the original base with no bytes. Otherwise clip to
 # the rounded mapping length and reject a wrapped source pointer.
@@ -42,17 +46,59 @@ def Plan_memMap_source (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (allowed dataOf entryOf sizeOf : V -> (V -> R) -> R)
     (place : V -> V -> (V -> R) -> R) (roundUp : V -> (V -> R) -> R)
+    (ring anon resident : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (demand : V -> V -> V -> V -> (V -> R) -> R)
     (used : V -> V -> (V -> R) -> R)
     (view : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (locked : V -> V -> (V -> R) -> R)
     (jsource : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ordinary : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jdone : V -> V -> V -> R) (state : V) (a n prot flags fd off fixed replace : V) : R :=
   let z := lit 0x0;
   let invalid := ret (wrap z (lit 0x16));
   let badfd := ret (wrap z (lit 0x9));
   let finish := fun (ok : V) => eq ok z (ret (wrap z (lit 0xc))) (jdone a n fixed);
-  let file := entryOf fd (fun (e : V) => eq e z badfd
-    (read64 e (lit 0x18) (fun (kind : V) => eq kind z
+  let complete := fun (rc : V) => eq rc z (jdone a n fixed) (ret rc);
+  let privateMap := demand a n prot replace finish;
+  let sharedMap := fun (base : V) => anon a n prot replace base z complete;
+  let route := fun (shared : R) => eq (band flags (lit 0x1)) z privateMap shared;
+  let denied := ret (wrap z (lit 0xd));
+  let device := fun (e : V) => read64 e (lit 0x10) (fun (mode : V) =>
+    let access := band mode (lit 0x3);
+    let readonly := eq (band prot (lit 0x2)) z (sharedMap e) denied;
+    eq (band mode (lit 0x200000)) z
+      (eq access (lit 0x1) denied (eq access (lit 0x3) denied
+        (route (eq off z (eq access (lit 0x2) (sharedMap z) readonly) (ret (wrap z (lit 0x5f))))))) badfd);
+  let unsupported := ret (wrap z (lit 0x5f));
+  let plain := fun (r : R) => eq (band flags (lit 0x8000)) z r unsupported;
+  eq (band flags (lit 0x20)) z
+    (entryOf fd (fun (e : V) => eq e z badfd (read64 e (lit 0x18) (fun (kind : V) =>
+      eq kind (lit 0x13) (eq (band flags (lit 0x1)) z invalid (ring a n prot replace e off complete))
+        (plain (eq kind (lit 0x11) (device e) (eq kind (lit 0x12) (ret (wrap z (lit 0x13)))
+        (ordinary a n prot flags fd off fixed replace e kind))))))))
+    (plain (eq off z (route (sharedMap z)) invalid))
+
+def Plan_memMap_ordinary (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed dataOf entryOf sizeOf : V -> (V -> R) -> R)
+    (place : V -> V -> (V -> R) -> R) (roundUp : V -> (V -> R) -> R)
+    (ring anon resident : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (used : V -> V -> (V -> R) -> R)
+    (view : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (locked : V -> V -> (V -> R) -> R)
+    (jsource : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ordinary : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jdone : V -> V -> V -> R) (state : V) (a n prot flags fd off fixed replace e kind : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let badfd := ret (wrap z (lit 0x9));
+  let finish := fun (ok : V) => eq ok z (ret (wrap z (lit 0xc))) (jdone a n fixed);
+  let complete := fun (rc : V) => eq rc z (jdone a n fixed) (ret rc);
+  eq (band flags (lit 0x1)) z (eq kind z
       (read64 e (lit 0x10) (fun (mode : V) =>
         eq (band mode (lit 0x3)) (lit 0x1) (ret (wrap z (lit 0xd)))
           (dataOf fd (fun (src : V) => eq src z badfd
@@ -62,8 +108,8 @@ def Plan_memMap_source (V R : Type1) (lit : W64 -> V) (ret : V -> R)
               let slice := fun (count : V) => lt ptr src invalid (bindView ptr count);
               let left := sat size off;
               lt off size (lt n left (slice n) (slice left)) (bindView src z)))))))
-      (ret (wrap z (lit 0x5f))))));
-  eq (band flags (lit 0x20)) z file (eq off z (demand a n prot replace finish) invalid)
+      (ret (wrap z (lit 0x5f))))
+    (resident a n prot replace fd off complete)
 
 # Advance the placement cursor only for nonfixed, in-window successes.
 def Plan_memMap_done (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -73,10 +119,13 @@ def Plan_memMap_done (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (allowed dataOf entryOf sizeOf : V -> (V -> R) -> R)
     (place : V -> V -> (V -> R) -> R) (roundUp : V -> (V -> R) -> R)
+    (ring anon resident : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (demand : V -> V -> V -> V -> (V -> R) -> R)
     (used : V -> V -> (V -> R) -> R)
     (view : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (locked : V -> V -> (V -> R) -> R)
     (jsource : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ordinary : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jdone : V -> V -> V -> R) (state : V) (a n fixed : V) : R :=
   let success := ret a;
   eq fixed (lit 0x0) (read64 state (lit 0x10) (fun (cursor : V) =>
@@ -91,10 +140,13 @@ def Plan_memCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (allowed heap : V -> (V -> R) -> R)
     (mapPages : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
-    (roundUp move : V -> (V -> R) -> R)
+    (roundUp move residency : V -> (V -> R) -> R)
+    (protectError : V -> V -> V -> (V -> R) -> R)
     (discard freePages : V -> V -> (V -> R) -> R)
     (protect : V -> V -> V -> (V -> R) -> R)
     (used : V -> V -> (V -> R) -> R)
+    (forbidden locked : V -> V -> (V -> R) -> R)
+    (seal : V -> V -> V -> (V -> R) -> R)
     (jrange : V -> V -> V -> V -> R) (jwalk : V -> V -> R) (frame : V) : R :=
   read64 frame (lit 0x70) (fun (nr : V) =>
   read64 frame (lit 0x48) (fun (a : V) =>
@@ -105,10 +157,15 @@ def Plan_memCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       read64 frame (lit 0x38) (fun (fd : V) =>
       read64 frame (lit 0x30) (fun (off : V) => mapPages a n p flags fd off reply)));
     let rangeOp := jrange nr a n p;
+    let key := read64 frame (lit 0x28) (fun (arg : V) =>
+      let k := band arg (lit 0xffffffff);
+      eq k (lit 0x0) rangeOp (eq k (lit 0xffffffff) rangeOp (ret (wrap (lit 0x0) (lit 0x16)))));
     eq nr (lit 0x9) mapping (eq nr (lit 0xc) (heap a reply)
-      (eq nr (lit 0x19) (move frame reply) (eq nr (lit 0xa) rangeOp
-        (eq nr (lit 0xb) rangeOp (eq nr (lit 0x1c) rangeOp
-          (ret (wrap (lit 0x0) (lit 0x26))))))))))))
+      (eq nr (lit 0x19) (move frame reply) (eq nr (lit 0x1a) (residency frame reply)
+        (eq nr (lit 0x1b) (residency frame reply) (eq nr (lit 0xa) rangeOp
+          (eq nr (lit 0xb) rangeOp (eq nr (lit 0x1c) rangeOp
+            (eq nr (lit 0x1ce) (seal a n p reply) (eq nr (lit 0x149) key
+              (ret (wrap (lit 0x0) (lit 0x26))))))))))))))))
 
 # Zero-length release fails, but protection still checks permissions.
 def Plan_memCall_range (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -118,10 +175,13 @@ def Plan_memCall_range (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (allowed heap : V -> (V -> R) -> R)
     (mapPages : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
-    (roundUp move : V -> (V -> R) -> R)
+    (roundUp move residency : V -> (V -> R) -> R)
+    (protectError : V -> V -> V -> (V -> R) -> R)
     (discard freePages : V -> V -> (V -> R) -> R)
     (protect : V -> V -> V -> (V -> R) -> R)
     (used : V -> V -> (V -> R) -> R)
+    (forbidden locked : V -> V -> (V -> R) -> R)
+    (seal : V -> V -> V -> (V -> R) -> R)
     (jrange : V -> V -> V -> V -> R) (jwalk : V -> V -> R) (nr a len p : V) : R :=
   let z := lit 0x0;
   let invalid := ret (wrap z (lit 0x16));
@@ -129,11 +189,14 @@ def Plan_memCall_range (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let top := lit 0x800000000000;
   let checkResult := fun (ok : V) => eq ok z oom (ret z);
   let bounded := roundUp len (fun (n : V) =>
-    let release := eq n z invalid (freePages a n checkResult);
-    let advice := eq p (lit 0x4) (discard a n (fun (v : V) => ret v))
+    let guard := fun (probe : V -> V -> (V -> R) -> R) (next : R) =>
+      probe a n (fun (busy : V) => eq busy z next (ret (wrap z (lit 0x1))));
+    let release := eq n z invalid (guard locked (freePages a n checkResult));
+    let advice := eq p (lit 0x4) (guard forbidden (discard a n (fun (v : V) => ret v)))
       (lt (lit 0x3) p (ret (wrap z (lit 0x5f))) (jwalk a n));
     let change := lt (lit 0x7) p invalid (allowed p (fun (ok : V) =>
-      eq ok z (ret (wrap z (lit 0xd))) (eq n z (ret z) (protect a n p checkResult))));
+      eq ok z (ret (wrap z (lit 0xd))) (eq n z (ret z) (guard locked (protect a n p (fun (t : V) =>
+        eq t z (protectError a n p (fun (e : V) => ret e)) (ret z)))))));
     lt (sat top a) n oom (eq nr (lit 0xb) release (eq nr (lit 0x1c) advice change)));
   eq (band a (lit 0xfff)) z (lt a (lit 0x400000) oom
     (lt a top (lt (lit 0x40000000) len oom bounded) oom)) invalid
@@ -145,10 +208,13 @@ def Plan_memCall_walk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (allowed heap : V -> (V -> R) -> R)
     (mapPages : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
-    (roundUp move : V -> (V -> R) -> R)
+    (roundUp move residency : V -> (V -> R) -> R)
+    (protectError : V -> V -> V -> (V -> R) -> R)
     (discard freePages : V -> V -> (V -> R) -> R)
     (protect : V -> V -> V -> (V -> R) -> R)
     (used : V -> V -> (V -> R) -> R)
+    (forbidden locked : V -> V -> (V -> R) -> R)
+    (seal : V -> V -> V -> (V -> R) -> R)
     (jrange : V -> V -> V -> V -> R) (jwalk : V -> V -> R) (a n : V) : R :=
   let page := lit 0x1000;
   eq n (lit 0x0) (ret (lit 0x0)) (used a page (fun (ok : V) =>
@@ -162,17 +228,20 @@ def MapRegisterOrder : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V ->
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (allowed heap : V -> (V -> R) -> R)
     (mapPages : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
-    (roundUp move : V -> (V -> R) -> R)
+    (roundUp move residency : V -> (V -> R) -> R)
+    (protectError : V -> V -> V -> (V -> R) -> R)
     (discard freePages : V -> V -> (V -> R) -> R)
     (protect : V -> V -> V -> (V -> R) -> R)
     (used : V -> V -> (V -> R) -> R)
+    (forbidden locked : V -> V -> (V -> R) -> R)
+    (seal : V -> V -> V -> (V -> R) -> R)
     (jrange : V -> V -> V -> V -> R) (jwalk : V -> V -> R) (frame : V) (P : R -> Prop),
   P (mapPages (lit 0x48) (lit 0x50) (lit 0x58) (lit 0x28) (lit 0x38) (lit 0x30)
     (fun (v : V) => ret v)) ->
   P (Plan_memCall V R lit ret (fun (x y : V) (yes no : R) => yes) lt
     plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
     (fun (base disp : V) (k : V -> R) => k disp) write8 write16 write32 store
-    allowed heap mapPages roundUp move discard freePages protect used jrange jwalk frame)
+    allowed heap mapPages roundUp move residency protectError discard freePages protect used forbidden locked seal jrange jwalk frame)
 
 theorem mapRegisterOrder : MapRegisterOrder := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (lt : V -> V -> R -> R -> R)
@@ -181,10 +250,123 @@ theorem mapRegisterOrder : MapRegisterOrder := fun (V R : Type1) (lit : W64 -> V
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (allowed heap : V -> (V -> R) -> R)
     (mapPages : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
-    (roundUp move : V -> (V -> R) -> R)
+    (roundUp move residency : V -> (V -> R) -> R)
+    (protectError : V -> V -> V -> (V -> R) -> R)
     (discard freePages : V -> V -> (V -> R) -> R)
     (protect : V -> V -> V -> (V -> R) -> R)
     (used : V -> V -> (V -> R) -> R)
+    (forbidden locked : V -> V -> (V -> R) -> R)
+    (seal : V -> V -> V -> (V -> R) -> R)
     (jrange : V -> V -> V -> V -> R) (jwalk : V -> V -> R) (frame : V) (P : R -> Prop)
     (result : P (mapPages (lit 0x48) (lit 0x50) (lit 0x58) (lit 0x28) (lit 0x38) (lit 0x30)
       (fun (v : V) => ret v))) => result
+
+# First backing effect under arbitrary symbolic predicates and pure descriptor
+# snapshots. Forget post-map control, but observe replacement and the complete
+# sharing policy, including the identity of the immutable zero-byte source.
+def ZeroDecision (V R : Type1) (lit : W64 -> V)
+    (branch : V -> V -> R -> R -> R) (mask sub field : V -> V -> V)
+    (lookup : V -> V) (error : V -> R) (unexpected : R)
+    (private : V -> V -> V -> V -> R) (shared : V -> V -> V -> V -> V -> V -> R)
+    (bindRing : V -> V -> V -> V -> V -> V -> R)
+    (fallback : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a n prot flags fd off fixed replace : V) : R :=
+  let z := lit 0x0;
+  let d := lookup fd;
+  let kind := field d (lit 0x18);
+  let mode := field d (lit 0x10);
+  let acc := mask mode (lit 0x3);
+  let nofd := error (sub z (lit 0x9));
+  let deny := error (sub z (lit 0xd));
+  let cow := private a n prot replace;
+  let rw := shared a n prot replace z z;
+  let ro := branch (mask prot (lit 0x2)) z (shared a n prot replace d z) deny;
+  let readable := branch (mask flags (lit 0x1)) z cow (branch off z (branch acc (lit 0x2) rw ro) (error (sub z (lit 0x5f))));
+  let zero := branch (mask mode (lit 0x200000)) z
+    (branch acc (lit 0x1) deny (branch acc (lit 0x3) deny readable)) nofd;
+  let other := branch kind (lit 0x12) (error (sub z (lit 0x13)))
+    (fallback a n prot flags fd off fixed replace d kind);
+  let reject := error (sub z (lit 0x5f));
+  let populate := mask flags (lit 0x8000);
+  let legacy := branch populate z (branch kind (lit 0x11) zero other) reject;
+  let resident := branch (mask flags (lit 0x1)) z (error (sub z (lit 0x16))) (bindRing a n prot replace d off);
+  let backing := branch d z nofd (branch kind (lit 0x13) resident legacy);
+  let anonymous := branch off z (branch (mask flags (lit 0x1)) z cow rw) (error (sub z (lit 0x16)));
+  (branch (mask flags (lit 0x20)) z backing (branch populate z anonymous reject))
+
+def ZeroAdmission : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (branch : V -> V -> R -> R -> R) (mask sub field : V -> V -> V)
+    (lookup : V -> V) (error : V -> R) (unexpected : R)
+    (private : V -> V -> V -> V -> R) (shared : V -> V -> V -> V -> V -> V -> R)
+    (bindRing : V -> V -> V -> V -> V -> V -> R)
+    (fallback : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a n prot flags fd off fixed replace : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let stop := fun (x y : V) (k : V -> R) => unexpected;
+  let put := fun (x y v : V) (r : R) => unexpected;
+  let skip := fun (x : V) (k : V -> R) => unexpected;
+  let fail := fun (x y p q u v : V) (k : V -> R) => unexpected;
+  P (ZeroDecision V R lit branch mask sub field lookup error unexpected private shared bindRing fallback a n prot flags fd off fixed replace) ->
+  P (Plan_memMap_source V R lit error branch (fun (x y : V) (l r : R) => unexpected)
+    field field sub field mask field field field field stop stop stop stop stop
+    (fun (x y : V) (k : V -> R) => k (field x y)) put put put put
+    skip skip (fun (x : V) (k : V -> R) => k (lookup x)) skip stop skip
+    (fun (x y p q u v : V) (k : V -> R) => bindRing x y p q u v)
+    (fun (x y p q u v : V) (k : V -> R) => shared x y p q u v) fail
+    (fun (x y p q : V) (k : V -> R) => private x y p q) stop fail stop
+    (fun (x y p q u v i j : V) => unexpected) fallback
+    (fun (x y p : V) => unexpected) z a n prot flags fd off fixed replace)
+
+theorem ZeroAdmissionChecked : ZeroAdmission := fun (V R : Type1) (lit : W64 -> V)
+    (branch : V -> V -> R -> R -> R) (mask sub field : V -> V -> V)
+    (lookup : V -> V) (error : V -> R) (unexpected : R)
+    (private : V -> V -> V -> V -> R) (shared : V -> V -> V -> V -> V -> V -> R)
+    (bindRing : V -> V -> V -> V -> V -> V -> R)
+    (fallback : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a n prot flags fd off fixed replace : V) (P : R -> Prop)
+    (h : P (ZeroDecision V R lit branch mask sub field lookup error unexpected private shared bindRing fallback a n prot flags fd off fixed replace)) => h
+
+# Observe rejection or the first placement action. Round and PageAllowed
+# return arbitrary snapshots. Preserve every symbolic guard on the way.
+def MapPrefix (V R : Type1) (lit : W64 -> V) (error : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (mask sub minus : V -> V -> V)
+    (choose check overwrite : R) (a len prot flags off n ok : V) : R :=
+  let z := lit 0x0;
+  let bad := error (minus z (lit 0x16));
+  let no := error (minus z (lit 0x5f));
+  let deny := error (minus z (lit 0xd));
+  let oom := error (minus z (lit 0xc));
+  let fixed := mask flags (lit 0x100010);
+  let exact := eq (mask a (lit 0xfff)) z (lt a (lit 0x400000) deny
+    (lt (sub (lit 0x800000000000) n) a oom (eq fixed (lit 0x10) overwrite check))) bad;
+  let typeBits := mask flags (lit 0xf);
+  let admit := eq typeBits z bad (lt (lit 0x3) typeBits no
+    (eq (mask flags (lit 0x12d833)) flags (eq fixed z choose exact) no));
+  eq len z bad (lt (lit 0x40000000) len oom (lt (lit 0x7) prot bad
+    (eq ok z deny (eq (mask off (lit 0xfff)) z admit bad))))
+
+def MapPrefixLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (error : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (mask sub minus : V -> V -> V)
+    (locked : V -> V -> (V -> R) -> R)
+    (choose check overwrite fail : R) (a len prot flags fd off n ok : V) (P : R -> Prop),
+  let stop := fun (x y : V) (k : V -> R) => fail;
+  let put := fun (x y u : V) (r : R) => fail;
+  let skip := fun (x : V) (k : V -> R) => fail;
+  let map := fun (x y p q u v : V) (k : V -> R) => fail;
+  P (MapPrefix V R lit error eq lt mask sub minus choose check
+    (locked a n (fun (busy : V) => eq busy (lit 0x0) overwrite (error (minus (lit 0x0) (lit 0x1))))) a len prot flags off n ok) ->
+  P (Plan_memMap V R lit error eq lt sub sub minus sub mask sub sub sub sub
+    stop stop stop stop stop stop put put put put
+    (fun (x : V) (k : V -> R) => k ok) skip skip skip
+    (fun (x y : V) (k : V -> R) => choose) (fun (x : V) (k : V -> R) => k n)
+    map map map (fun (x y p q : V) (k : V -> R) => fail)
+    (fun (x y : V) (k : V -> R) => check) map locked
+    (fun (x y p q u v i j : V) => overwrite) (fun (x y p q u v i j b c : V) => fail)
+    (fun (x y p : V) => fail) a a len prot flags fd off)
+
+theorem mapPrefixChecked : MapPrefixLaw := fun (V R : Type1) (lit : W64 -> V) (error : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (mask sub minus : V -> V -> V)
+    (locked : V -> V -> (V -> R) -> R)
+    (choose check overwrite fail : R) (a len prot flags fd off n ok : V) (P : R -> Prop)
+    (h : P (MapPrefix V R lit error eq lt mask sub minus choose check
+    (locked a n (fun (busy : V) => eq busy (lit 0x0) overwrite (error (minus (lit 0x0) (lit 0x1))))) a len prot flags off n ok)) => h

@@ -1,0 +1,118 @@
+import BindPass
+
+# The first file always ends on LF. A split has two nonempty halves;
+# its cut can only move backwards, never below the lower checkpoint.
+def Plan_lvSplit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (save : V -> V -> V -> (V -> R) -> R)
+    (header : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (first tail open name p size : V) : R :=
+  lt (lit 0x1f000) size
+    (lt (lit 0x3c000) size (ret (lit 0x0)) (scan name p size (lit 0x1f000)))
+    (save name p size ret)
+
+def Plan_lvSplit_cut (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (save : V -> V -> V -> (V -> R) -> R)
+    (header : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (first tail open name p size n : V) : R :=
+  let bad := ret (lit 0x0);
+  let v := plus p n;
+  lt n (lit 0x1e000) bad
+    (read8 (sat v (lit 0x1)) (lit 0x0) (fun (ch : V) =>
+      eq ch (lit 0xa)
+        (save first p n (fun (ok : V) =>
+          eq ok (lit 0x0) bad
+            (header tail open (fun (start : V) =>
+              copy start v (sat size n) (fun (finish : V) =>
+                save name tail (sat finish tail) ret)))))
+        (scan name p size (sat n (lit 0x1)))))
+
+# Under faithful read, copy and retained-file observers, each accepting
+# iteration either repeats on the preceding byte or records BOTH writes,
+# with a successful first receipt and the full remaining suffix in order.
+def LVBoth : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (save : V -> V -> V -> (V -> R) -> R)
+    (header : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (first tail open name p size n : V)
+    (ok : R -> Prop) (P : Prop)
+    (closed : BCNever (ok (ret (lit 0x0))))
+    (above : forall (x y : V) (r : R), ok (lt x y (ret (lit 0x0)) r) -> ok r)
+    (cases : BCCase V R ok eq)
+    (byte : V -> Prop)
+    (seen : BCReply V R ok (read8 (sat (plus p n) (lit 0x1)) (lit 0x0)) byte)
+    (wrote : V -> V -> V -> V -> Prop)
+    (write : forall (a b c : V), BCReply V R ok (save a b c) (wrote a b c))
+    (head : V -> Prop) (opened : BCReply V R ok (header tail open) head)
+    (moved : V -> V -> V -> V -> Prop)
+    (move : forall (a b c : V), BCReply V R ok (copy a b c) (moved a b c))
+    (again : ok (scan name p size (sat n (lit 0x1))) -> P)
+    (both : byte (lit 0xa) -> forall (a : V), wrote first p n a -> BCDiff V a (lit 0x0) ->
+      forall (b : V), head b -> forall (c : V), moved b (plus p n) (sat size n) c ->
+      forall (d : V), wrote name tail (sat c tail) d -> ok (ret d) -> P),
+  ok (Plan_lvSplit_cut V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 save header copy
+      scan first tail open name p size n) -> P
+
+theorem lvBoth : LVBoth :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (save : V -> V -> V -> (V -> R) -> R)
+    (header : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (first tail open name p size n : V)
+    (ok : R -> Prop) (P : Prop)
+    (closed : BCNever (ok (ret (lit 0x0))))
+    (above : forall (x y : V) (r : R), ok (lt x y (ret (lit 0x0)) r) -> ok r)
+    (cases : BCCase V R ok eq)
+    (byte : V -> Prop)
+    (seen : BCReply V R ok (read8 (sat (plus p n) (lit 0x1)) (lit 0x0)) byte)
+    (wrote : V -> V -> V -> V -> Prop)
+    (write : forall (a b c : V), BCReply V R ok (save a b c) (wrote a b c))
+    (head : V -> Prop) (opened : BCReply V R ok (header tail open) head)
+    (moved : V -> V -> V -> V -> Prop)
+    (move : forall (a b c : V), BCReply V R ok (copy a b c) (moved a b c))
+    (again : ok (scan name p size (sat n (lit 0x1))) -> P)
+    (both : byte (lit 0xa) -> forall (a : V), wrote first p n a -> BCDiff V a (lit 0x0) ->
+      forall (b : V), head b -> forall (c : V), moved b (plus p n) (sat size n) c ->
+      forall (d : V), wrote name tail (sat c tail) d -> ok (ret d) -> P) =>
+  let k := fun (c : V) => save name tail (sat c tail) ret;
+  let j := fun (b : V) => copy b (plus p n) (sat size n) k;
+  let h := header tail open j;
+  let bad := ret (lit 0x0);
+  let issue := save first p n (fun (a : V) => eq a (lit 0x0) bad h);
+  let retry := scan name p size (sat n (lit 0x1));
+  let act := fun (v : V) => eq v (lit 0xa) issue retry;
+  fun (path : ok (lt n (lit 0x1e000) bad (read8 (sat (plus p n) (lit 0x1)) (lit 0x0) act))) =>
+  seen act P (fun (v : V) (read : byte v) =>
+    cases v (lit 0xa) issue retry P
+      (fun (same : BCIdent V v (lit 0xa)) =>
+        bcGuard V R ok eq (lit 0x0) cases bad closed (save first p n) (wrote first p n)
+          (write first p n) (fun (a : V) => h) P
+          (fun (a : V) (w : wrote first p n a) (nz : BCDiff V a (lit 0x0)) =>
+            opened j P (fun (b : V) (hb : head b) =>
+              move b (plus p n) (sat size n) k P
+                (fun (c : V) (mc : moved b (plus p n) (sat size n) c) =>
+                  write name tail (sat c tail) ret P (both (same byte read) a w nz b hb c mc)))))
+      (fun (other : BCDiff V v (lit 0xa)) => again))
+    (above n (lit 0x1e000) (read8 (sat (plus p n) (lit 0x1)) (lit 0x0) act) path)

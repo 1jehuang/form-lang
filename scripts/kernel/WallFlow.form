@@ -169,7 +169,29 @@ def Plan_wallInit_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (sample buf (fun (b : V) => eq a b
       (convert buf (fun (epoch : V) => eq epoch z retry (publish epoch))) retry)))
 
-# No tick query before publication. Subtract modulo the tick word before division.
+# The low part of the timestamp is now modulo 100. The high part must
+# therefore count crossings of that same boundary, not whole intervals
+# measured from an arbitrary (possibly nonzero) phase of the RTC sample.
+def wallPhase (V R : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (ret : V -> R)
+    (divide : V -> V -> (V -> R) -> R) (epoch start now : V) : R :=
+  divide start (lit 0x64) (fun (s : V) => divide now (lit 0x64) (fun (n : V) => ret (plus epoch (sat n s))))
+
+def WallPhaseLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (ret : V -> R)
+    (divide : V -> V -> (V -> R) -> R) (epoch start now s n : V) (P : R -> Prop)
+    (from : forall (k : V -> R), P (k s) -> P (divide start (lit 0x64) k))
+    (to : forall (k : V -> R), P (k n) -> P (divide now (lit 0x64) k))
+    (phase : P (ret (plus epoch (sat n s)))),
+  P (wallPhase V R lit plus sat ret divide epoch start now)
+
+theorem wallPhaseChecked : WallPhaseLaw := fun (V R : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (ret : V -> R)
+    (divide : V -> V -> (V -> R) -> R) (epoch start now s n : V) (P : R -> Prop)
+    (from : forall (k : V -> R), P (k s) -> P (divide start (lit 0x64) k))
+    (to : forall (k : V -> R), P (k n) -> P (divide now (lit 0x64) k))
+    (phase : P (ret (plus epoch (sat n s)))) =>
+  from (fun (a : V) => divide now (lit 0x64) (fun (b : V) => ret (plus epoch (sat b a))))
+    (to (fun (b : V) => ret (plus epoch (sat b s))) phase)
+
+# No tick query before publication.
 def Plan_wallSeconds (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -179,4 +201,4 @@ def Plan_wallSeconds (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let z := lit 0x0;
   read64 base z (fun (epoch : V) => eq epoch z (ret epoch)
     (read64 base (lit 0x8) (fun (start : V) => ticks (fun (now : V) =>
-      quot (wrap now start) (lit 0x64) (fun (elapsed : V) => ret (plus epoch elapsed))))))
+      wallPhase V R lit plus sat ret quot epoch start now))))

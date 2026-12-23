@@ -1,0 +1,377 @@
+import Frame
+import ResidencyLaw
+
+system implements Architecture
+# Serialized system calls. Snapshot at most one Linux mincore vector
+# page before touching the destination, which may alias the query.
+# Shared with the iovec snapshot on disjoint syscall paths.
+space residencyVec 16384
+
+# Zero denotes a hole. A valid leaf always has U, even for PROT_NONE.
+proc residencyLeaf va
+local slot bits t
+slot = call pgWalk va 0
+if slot < 0xffff800000000000 goto gap
+bits = load64 slot
+t = bits & 4
+if t == 0 goto gap
+t = call pgDecode bits
+t = call PageAllowed t
+if t == 0 goto gap
+return bits
+gap:
+return 0
+end
+
+# Nonzero physical frame, not P: protected frames remain resident.
+# Neither demand-zero nor past-EOF markers own frames.
+proc residencyRead pos limit vec
+local buf n bits dst t
+buf = addr residencyVec
+n = 0
+scan:
+bits = call residencyLeaf pos
+if bits == 0 goto hole
+t = bits & 0x000ffffffffff000
+dst = buf + n
+if t == 0 goto empty
+store8 dst 1
+goto advance
+empty:
+store8 dst 0
+advance:
+n = n + 1
+pos = pos + 4096
+if pos >= limit goto send
+if n < 4096 goto scan
+send:
+t = call userOk vec n 1
+if t == 0 goto fault
+call kCopy vec buf n
+if pos >= limit goto done
+vec = vec + n
+n = 0
+goto scan
+hole:
+if n == 0 goto gap
+t = call userOk vec n 1
+if t == 0 goto fault
+call kCopy vec buf n
+gap:
+t = 0 -% 12
+return t
+fault:
+t = 0 -% 14
+return t
+done:
+return 0
+end
+
+# Single coherent backing, no eviction cache or locked VMAs. Only
+# MS_SYNC on shared file leaves needs a durability barrier. Even on a
+# gapped range, synchronize mapped portions and prefer an IO failure.
+proc residencySync pos limit flags
+local bits missing flush t
+missing = 0
+flush = 0
+scan:
+bits = call residencyLeaf pos
+if bits == 0 goto gap
+t = bits & 0x50000000000000
+if t != 0x50000000000000 goto advance
+flush = flags & 4
+goto advance
+gap:
+missing = 0 -% 12
+t = flags & 1
+if t != 0 goto done
+advance:
+pos = pos + 4096
+if pos < limit goto scan
+if flush == 0 goto done
+t = call volumeSync
+if t == 0 goto done
+return t
+done:
+return missing
+end
+
+proc residencyCall frame
+local nr a n arg t limit
+nr = load64 frame Frame_rax
+a = load64 frame Frame_rdi
+n = load64 frame Frame_rsi
+arg = load64 frame Frame_rdx
+t = a & 4095
+if t != 0 goto invalid
+if nr == 27 goto query
+if nr != 26 goto unknown
+arg = arg & 0xffffffff
+if arg > 7 goto invalid
+t = arg & 5
+if t == 5 goto invalid
+# Linux PAGE_ALIGN wraps the last 4095 lengths to zero.
+if n > 0xfffffffffffff000 goto done
+if n == 0 goto done
+t = call pgLimit a n
+if t == 0 goto gap
+# Bound serialized sweeps across holes to one MEM_LIMIT window.
+if n > 0x40000000 goto unsupported
+t = call residencySync a t arg
+return t
+query:
+if a >= 0x800000000000 goto gap
+limit = 0x800000000000 - a
+if n > limit goto gap
+if arg >= 0x800000000000 goto fault
+t = n + 4095
+t = t >> 12
+limit = 0x800000000000 - arg
+if t > limit goto fault
+if n == 0 goto done
+limit = a + n
+if a < 0x400000 goto gap
+t = call residencyRead a limit arg
+return t
+done:
+return 0
+gap:
+t = 0 -% 12
+return t
+invalid:
+t = 0 -% 22
+return t
+unsupported:
+t = 0 -% 95
+return t
+fault:
+t = 0 -% 14
+return t
+unknown:
+t = 0 -% 38
+return t
+end
+
+# Contract: platformLimit(8) is fixed at 0/0, no CAP_IPC_LOCK,
+# no locked mappings or future-lock mode can be created. Thus unlock
+# has no state to release, but must still validate every mapped page.
+# Never use userOk here: PROT_NONE and unfilled reservations count.
+proc rangeUnlock a n
+local pos limit t
+pos = a & 0xfffffffffffff000
+t = a & 4095
+# PAGE_ALIGN(len + offset) modulo 2^64, then reject end wrap.
+t = t + 4095
+t = 0 -% t
+n = n -% t
+n = n & 0xfffffffffffff000
+if n == 0 goto done
+t = 0 -% n
+if pos >= t goto invalid
+limit = call pgLimit pos n
+if limit == 0 goto gap
+scan:
+t = call residencyLeaf pos
+if t == 0 goto gap
+pos = pos + 4096
+if pos < limit goto scan
+done:
+return 0
+invalid:
+t = 0 -% 22
+return t
+gap:
+t = 0 -% 12
+return t
+end
+
+# Linux tests flags before checking the lock privilege. With zero
+# quota the privilege check fails even on empty or unmapped ranges.
+proc rangeHintsCall frame
+local nr a t
+nr = load64 frame Frame_rax
+if nr == 440 goto vector
+if nr == 149 goto denied
+if nr == 152 goto done
+if nr == 325 goto onfault
+a = load64 frame Frame_rdi
+if nr == 150 goto unlock
+if nr != 151 goto unknown
+a = a & 0xffffffff
+if a > 7 goto invalid
+t = a & 3
+if t == 0 goto invalid
+goto denied
+unlock:
+t = load64 frame Frame_rsi
+t = call rangeUnlock a t
+return t
+onfault:
+t = load64 frame Frame_rdx
+t = t & 0xffffffff
+if t > 1 goto invalid
+denied:
+t = 0 -% 1
+return t
+invalid:
+t = 0 -% 22
+return t
+done:
+return 0
+vector:
+t = call vaImport frame
+return t
+unknown:
+t = 0 -% 38
+return t
+end
+
+# Private, serialized import. No user table access after the snapshot,
+# even if the first DONTNEED discards the table itself.
+proc vaImport frame
+local rows count src size rc
+rc = load64 frame Frame_r8
+rc = rc & 0xffffffff
+if rc != 0 goto invalid
+count = load64 frame Frame_rdx
+if count > 1024 goto invalid
+rows = addr residencyVec
+if count == 0 goto checked
+src = load64 frame Frame_rsi
+size = count << 4
+rc = call userOk src size 0
+if rc == 0 goto fault
+call kCopy rows src size
+checked:
+rc = call vaLengths rows count
+if rc > 0x7ffff000 goto done
+rc = call vaAuthorize frame rows count rc
+done:
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+fault:
+rc = 0 -% 14
+return rc
+end
+
+# Check every original span against x86 access_ok, including rows
+# beyond MAX_RW_COUNT. Only the frozen private lengths are clipped.
+proc vaLengths row count
+local total a n room
+total = 0
+scan:
+if count == 0 goto done
+n = load64 row 8
+if n >= 0x8000000000000000 goto invalid
+a = load64 row
+if a > 0x7ffffffff000 goto fault
+room = 0x7ffffffff000 - a
+if n > room goto fault
+room = 0x7ffff000 - total
+if n <= room goto addlen
+n = room
+store64 row n 8
+addlen:
+total = total + n
+row = row + 16
+count = count - 1
+goto scan
+done:
+return total
+invalid:
+n = 0 -% 22
+return n
+fault:
+n = 0 -% 14
+return n
+end
+
+# taskPid is the current leader generation. No access to foreign mm.
+proc vaAuthorize frame rows count total
+local d pid t
+d = load64 frame Frame_rdi
+d = call fdEntry d
+if d == 0 goto bad
+t = load64 d 24
+if t != 13 goto bad
+pid = load64 d 8
+t = call pdState pid
+if t == 0 goto absent
+if t == 4 goto absent
+t = call taskPid
+if pid != t goto foreign
+t = load64 frame Frame_r10
+t = t & 0xffffffff
+if t > 4 goto invalid
+t = call vaRun rows count total t
+return t
+bad:
+t = 0 -% 9
+return t
+absent:
+t = 0 -% 3
+return t
+foreign:
+t = 0 -% 1
+return t
+invalid:
+t = 0 -% 22
+return t
+end
+
+# Account original byte lengths, never page-rounded lengths. The iterator
+# ends at the last byte, not at any trailing zero-length entries.
+proc vaRun row count total mode
+local progress a n rc
+progress = 0
+step:
+if progress == total goto done
+if count == 0 goto done
+a = load64 row
+n = load64 row 8
+rc = call vaOne a n mode
+if rc != 0 goto failed
+progress = progress + n
+row = row + 16
+count = count - 1
+goto step
+failed:
+if progress == 0 goto error
+done:
+return progress
+error:
+return rc
+end
+
+# Advisory modes 0..3 require mapped pages but no particular rights.
+# Same per-range bound and sealed discard protocol as memCall(28).
+proc vaOne a n mode
+local rc
+rc = a & 4095
+if rc != 0 goto invalid
+if n > 0x40000000 goto gap
+if n == 0 goto empty
+if a < 0x400000 goto gap
+if mode != 4 goto hint
+n = call memRound n
+rc = call vmaDiscard a n
+if rc != 0 goto sealed
+rc = call vmDiscard a n
+return rc
+hint:
+rc = call rangeUnlock a n
+return rc
+empty:
+return 0
+sealed:
+rc = 0 -% 1
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+gap:
+rc = 0 -% 12
+return rc
+end

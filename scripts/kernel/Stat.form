@@ -1,8 +1,9 @@
-import DentsFlow
-import StatFlow
+import LegacyMetaLaw
 import Frame
 
 system implements Architecture
+string statCwdName "/proc/self/cwd"
+string statFdDir "/proc/self/fd"
 string statExe "/proc/self/exe"
 string statDot "."
 string statUp ".."
@@ -72,7 +73,7 @@ return node
 end
 
 # Cookies 0 and 1 select dot entries. Subsequent cookies index fsAt.
-proc statDents fd buf count
+proc statDents fd buf count nr
 local entry dir path mode pos used node p name idx n size dst ok ino kind next err
 entry = call fdEntry fd
 if entry == 0 goto badfd
@@ -125,8 +126,16 @@ call kZero dst size
 store64 dst ino
 store64 dst next 8
 store16 dst size 16
+if nr == 78 goto legacy
 store8 dst kind 18
 dst = dst + 19
+goto payload
+legacy:
+p = size - 1
+p = dst + p
+store8 p kind
+dst = dst + 18
+payload:
 call kCopy dst name n
 pos = next
 store64 entry pos 8
@@ -154,7 +163,7 @@ err = 0 -% 2
 return err
 end
 
-# x86-64 stat and statx. Fixed epoch, one virtual device (0:1).
+# x86-64 stat and statx. Default epoch, one virtual device (0:1).
 proc statWrite dst extended mode ino bytes rdev
 local ok blocks links kind err
 blocks = bytes / 512
@@ -164,7 +173,22 @@ blocks = blocks + 1
 aligned:
 links = 1
 kind = mode & 0xf000
-if kind != 0x4000 goto layout
+if kind == 0x4000 goto directory
+if kind != 0x8000 goto layout
+if rdev == 0 goto layout
+# Clear the overloaded slot before either ABI can expose it.
+kind = rdev
+rdev = 0
+ok = load64 kind
+if ok != 0 goto aliases
+links = 0
+aliases:
+kind = load64 kind 56
+if kind == 0 goto layout
+ok = load64 kind 56
+links = links + ok
+goto layout
+directory:
 links = 2
 layout:
 if extended == 332 goto wide
@@ -206,6 +230,215 @@ err = 0 -% 14
 return err
 end
 
+# nsAdd allocates fresh zeroed 64-byte slots. Offset 48 owns a lazy
+# pair of timespecs, shared by pathname and open-file references.
+proc stampRead node dst nr
+local p a b c d
+if node == 0 goto done
+p = load64 node 48
+if p == 0 goto done
+a = load64 p
+b = load64 p 8
+c = load64 p 16
+d = load64 p 24
+if nr == 332 goto wide
+store64 dst a 72
+store64 dst b 80
+store64 dst c 88
+store64 dst d 96
+return 0
+wide:
+store64 dst a 64
+store32 dst b 72
+store64 dst c 112
+store32 dst d 120
+done:
+return 0
+end
+
+proc stampPut p sec ns now fraction
+if ns == 1073741822 goto done
+if ns != 1073741823 goto put
+sec = now
+ns = fraction
+put:
+store64 p sec
+store64 p ns 8
+done:
+return 0
+end
+
+proc stampValid ns
+if ns < 1000000000 goto valid
+if ns == 1073741822 goto valid
+if ns == 1073741823 goto valid
+return 0
+valid:
+return 1
+end
+
+proc stampSet node nr src
+local a b c d ok now fraction p q err
+if src == 0 goto current
+if nr == 132 goto seconds
+ok = call userOk src 32 0
+if ok == 0 goto fault
+a = load64 src
+b = load64 src 8
+c = load64 src 16
+d = load64 src 24
+if nr == 280 goto nanos
+if b >= 1000000 goto invalid
+if d >= 1000000 goto invalid
+b = b * 1000
+d = d * 1000
+goto update
+seconds:
+ok = call userOk src 16 0
+if ok == 0 goto fault
+a = load64 src
+c = load64 src 8
+b = 0
+d = 0
+goto update
+current:
+a = 0
+b = 1073741823
+c = 0
+d = 1073741823
+goto update
+nanos:
+ok = call stampValid b
+if ok == 0 goto invalid
+ok = call stampValid d
+if ok == 0 goto invalid
+if b != 1073741822 goto update
+if d == 1073741822 goto done
+update:
+if node == 0 goto readonly
+ok = load64 node 32
+ok = ok & 0xf000
+if ok != 0x8000 goto clock
+ok = load64 node 24
+if ok == 0 goto readonly
+clock:
+now = 0
+fraction = 0
+if b == 1073741823 goto sample
+if d != 1073741823 goto commit
+sample:
+now = call wallSeconds
+if now == 0 goto unsupported
+fraction = call kTicks
+fraction = fraction % 100
+fraction = fraction * 10000000
+commit:
+p = load64 node 48
+if p != 0 goto apply
+p = call kAlloc 32
+if p == 0 goto nomem
+store64 node p 48
+apply:
+call stampPut p a b now fraction
+q = p + 16
+call stampPut q c d now fraction
+done:
+return 0
+nomem:
+err = 0 -% 12
+return err
+readonly:
+err = 0 -% 30
+return err
+unsupported:
+err = 0 -% 95
+return err
+invalid:
+err = 0 -% 22
+return err
+fault:
+err = 0 -% 14
+return err
+end
+
+# Canonical decimal 0..255. Wrapped subtraction rejects bytes below '0'.
+proc statNumber p
+local a b c n
+a = load8 p
+a = a -% 48
+if a >= 10 goto bad
+b = load8 p 1
+if b == 0 goto single
+if a == 0 goto bad
+b = b -% 48
+if b >= 10 goto bad
+n = a * 10
+n = n + b
+c = load8 p 2
+if c == 0 goto pair
+c = c -% 48
+if c >= 10 goto bad
+n = n * 10
+n = n + c
+if n >= 256 goto bad
+c = load8 p 3
+if c != 0 goto bad
+pair:
+return n
+single:
+return a
+bad:
+return 256
+end
+
+# 256 malformed, 257 cwd, 258 normal namespace.
+proc statIndex path
+local p q
+p = addr statCwdName
+q = call kStrEq path p
+if q != 0 goto cwd
+p = addr statFdDir
+q = call statChild p path
+if q == 0 goto ordinary
+p = call statNumber q
+return p
+cwd:
+return 257
+ordinary:
+return 258
+end
+
+# CLOEXEC belongs to the slot. fdLookup observes the live description
+# until exec actually clears it. Never inspect private device resources.
+proc statHandle num
+local entry v
+if num >= 256 goto bad
+entry = call fdLookup num
+if entry == 0 goto bad
+v = load64 entry 24
+if v != 0 goto bad
+v = load64 entry
+if v == 0 goto bad
+return entry
+bad:
+return 0
+end
+
+# Raw descriptions only for metadata queries. Ownership and timestamps
+# must still pass through fdEntry even with an empty name.
+proc statSelect nr fd
+local entry
+if nr == 5 goto raw
+if nr == 262 goto raw
+if nr == 332 goto raw
+if nr == 267 goto raw
+entry = call fdEntry fd
+return entry
+raw:
+entry = call fdLookup fd
+return entry
+end
+
 proc statCall frame
 local nr fd src dst flags mask allowed accessMode linkSize path node entry target tmp ok mode ino bytes rdev err i ptr
 nr = load64 frame Frame_rax
@@ -216,15 +449,22 @@ flags = 0
 allowed = 0
 accessMode = 0
 linkSize = 0
-rdev = 0
-node = 0
 if nr == 4 goto plain
 if nr == 5 goto byfd
-if nr == 6 goto plain
-if nr == 21 goto plain
-if nr == 89 goto plain
+if nr == 6 goto plainLink
+if nr == 21 goto plainAccess
+if nr == 89 goto plainRead
+if nr == 132 goto plain
+if nr == 235 goto plain
+if nr == 92 goto ownerPath
+if nr == 94 goto ownerLink
 fd = fd & 0xffffffff
+if nr == 78 goto dents
 if nr == 217 goto dents
+if nr == 93 goto ownerFd
+if nr == 260 goto ownerAt
+if nr == 261 goto stampAt
+if nr == 280 goto stampFlags
 if nr == 262 goto atstat
 if nr == 267 goto atlink
 if nr == 269 goto accessCheck
@@ -233,22 +473,51 @@ if nr == 439 goto ataccess
 err = 0 -% 38
 return err
 dents:
-tmp = call statDents fd src dst
+tmp = call statDents fd src dst nr
 return tmp
+# Carry uid in dst, gid in accessMode through the existing checked resolver.
+ownerLink:
+flags = 0x100
+ownerPath:
+accessMode = dst
+dst = src
+src = fd
+fd = STAT_CWD
+goto lookup
+ownerAt:
+accessMode = load64 frame Frame_r10
+flags = load64 frame Frame_r8
+flags = flags & 0xffffffff
+allowed = 4352
+goto validate
+ownerFd:
+accessMode = dst
+dst = src
+goto descriptor
 byfd:
 fd = fd & 0xffffffff
 dst = src
 goto descriptor
+plainLink:
+flags = 0x100
 plain:
 linkSize = dst
 dst = src
 src = fd
 fd = STAT_CWD
-if nr == 21 goto accessCheck
-if nr == 89 goto linkCheck
-if nr != 6 goto lookup
-flags = 0x100
 goto lookup
+plainAccess:
+linkSize = dst
+dst = src
+src = fd
+fd = STAT_CWD
+goto accessCheck
+plainRead:
+linkSize = dst
+dst = src
+src = fd
+fd = STAT_CWD
+goto linkCheck
 atlink:
 linkSize = load64 frame Frame_r10
 linkCheck:
@@ -256,6 +525,15 @@ linkSize = linkSize & 0xffffffff
 if linkSize == 0 goto invalid
 if linkSize > 0x7fffffff goto invalid
 goto lookup
+stampFlags:
+flags = load64 frame Frame_r10
+flags = flags & 0xffffffff
+allowed = 0x1100
+stampAt:
+if src != 0 goto validate
+if fd == STAT_CWD goto fault
+if flags != 0 goto invalid
+goto descriptor
 atstat:
 flags = load64 frame Frame_r10
 flags = flags & 0xffffffff
@@ -309,7 +587,7 @@ gotpath:
 if path == 0 goto pathError
 tmp = addr statExe
 ok = call kStrEq path tmp
-if ok == 0 goto resolve
+if ok == 0 goto magic
 target = call execPath
 if target == 0 goto missing
 if nr == 89 goto readTarget
@@ -317,6 +595,54 @@ if nr == 267 goto readTarget
 tmp = flags & 0x100
 if tmp != 0 goto symlink
 path = target
+goto resolve
+magic:
+i = call statIndex path
+if i == 258 goto resolve
+if nr == 89 goto supported
+if nr == 267 goto supported
+if nr == 4 goto supported
+if nr == 6 goto supported
+if nr == 262 goto supported
+if nr != 332 goto unsupported
+supported:
+if i == 257 goto current
+entry = call statHandle i
+if entry == 0 goto missing
+node = load64 entry
+goto named
+current:
+entry = 0
+tmp = addr nsState
+node = load64 tmp 24
+named:
+if node == 0 goto missing
+target = load64 node
+if target == 0 goto missing
+tmp = call fsNode target
+if tmp != node goto missing
+if nr == 89 goto readTarget
+if nr == 267 goto readTarget
+tmp = flags & 0x100
+if tmp == 0 goto vnode
+node = 0
+rdev = 0
+ino = i + 0x7fffffffffff0000
+mode = 0xa1ff
+bytes = 0
+if entry == 0 goto finish
+bytes = 64
+tmp = load64 entry 16
+mode = 0xa000
+ok = tmp & 0x200000
+if ok != 0 goto finish
+tmp = tmp & 3
+mode = 0xa140
+if tmp == 0 goto finish
+mode = 0xa0c0
+if tmp == 1 goto finish
+mode = 0xa1c0
+goto finish
 resolve:
 node = call fsNode path
 if node == 0 goto missing
@@ -341,6 +667,8 @@ if ok == 0 goto fault
 call kCopy dst target bytes
 return bytes
 symlink:
+rdev = 0
+node = 0
 mode = 0xa1ff
 ino = 0x7ffffffffffffff0
 bytes = call statLen target
@@ -349,18 +677,38 @@ nullPath:
 tmp = flags & 0x1000
 if tmp == 0 goto fault
 if nr == 439 goto fault
+if nr == 260 goto fault
+goto emptyStat
 empty:
+if nr == 267 goto emptyLink
+emptyStat:
 tmp = flags & 0x1000
 if tmp == 0 goto missing
 if fd != STAT_CWD goto descriptor
 path = call fsCwd
 goto resolve
+emptyLink:
+if fd == STAT_CWD goto missing
+entry = call statSelect nr fd
+if entry == 0 goto badfd
+node = load64 entry
+if node == 0 goto missing
+mode = load64 node 32
+mode = mode & 0xf000
+if mode != 0xa000 goto missing
+goto readlink
 descriptor:
-entry = call fdEntry fd
+entry = call statSelect nr fd
 if entry == 0 goto badfd
 node = load64 entry
 if node != 0 goto vnode
 tmp = load64 entry 24
+path = call statDevice nr entry tmp
+if path == 0 goto synthetic
+node = call fsNode path
+if node == 0 goto missing
+goto vnode
+synthetic:
 ino = tmp + 0x7ffffffffffffff0
 mode = 0x21b6
 rdev = 0x501
@@ -370,12 +718,53 @@ vnode:
 mode = load64 node 32
 ino = load64 node 40
 bytes = load64 node 16
+# Regular files have no device number. Pass the canonical node in its slot.
+tmp = mode & 0xf000
+if tmp == 0x8000 goto regularDev
+rdev = call statRdev tmp node 0
+goto finish
+regularDev:
+rdev = node
 finish:
+if nr == 92 goto owner
+if nr == 93 goto owner
+if nr == 94 goto owner
+if nr == 260 goto owner
 if nr == 21 goto permissions
 if nr == 269 goto permissions
 if nr == 439 goto permissions
+if nr == 132 goto stamp
+if nr == 235 goto stamp
+if nr == 261 goto stamp
+if nr == 280 goto stamp
 tmp = call statWrite dst nr mode ino bytes rdev
+if tmp != 0 goto result
+tmp = call stampRead node dst nr
+result:
 return tmp
+stamp:
+tmp = call stampSet node nr dst
+return tmp
+# statWrite reports 1000:1000. No supplementary groups or CAP_CHOWN.
+owner:
+tmp = dst & 0xffffffff
+if tmp == 1000 goto groupId
+if tmp != 0xffffffff goto forbidden
+groupId:
+tmp = accessMode & 0xffffffff
+if tmp == 1000 goto unchanged
+if tmp != 0xffffffff goto forbidden
+unchanged:
+# Refuse set-ID clearing rather than silently preserving special bits.
+tmp = mode & 0xc00
+if tmp != 0 goto unsupported
+return 0
+unsupported:
+err = 0 -% 95
+return err
+forbidden:
+err = 0 -% 1
+return err
 permissions:
 # All virtual nodes owned by the sole guest uid.
 tmp = mode >> 6
@@ -408,4 +797,76 @@ return err
 longName:
 err = 0 -% 36
 return err
+end
+
+# Only metadata queries may substitute a static node. In particular,
+# descriptor timestamp setters must still see a null node (EROFS).
+proc statDevice nr entry kind
+local p
+if nr == 5 goto classify
+if nr == 262 goto classify
+if nr != 332 goto other
+classify:
+if kind == 3 goto nullPath
+if kind == 17 goto zeroPath
+if kind == 18 goto fullPath
+if kind == 20 goto masterPath
+if kind == 21 goto slavePath
+if kind != 4 goto other
+p = load64 entry 8
+if p == 0 goto urandom
+p = addr fdBlockingRandom
+return p
+urandom:
+p = addr fdRandomPath
+return p
+nullPath:
+p = addr fdNullPath
+return p
+zeroPath:
+p = addr fdZeroPath
+return p
+masterPath:
+p = addr ttyMaster
+return p
+slavePath:
+p = load64 entry 0x8
+p = load64 p 176
+return p
+fullPath:
+p = addr fdFullPath
+return p
+other:
+return 0
+end
+
+# Immutable character nodes store the symbol itself, not a user path.
+proc statRdev kind node fallback
+local p symbol
+if kind != 0x2000 goto other
+p = load64 node 8
+symbol = addr fdNullPath
+if p == symbol goto nullDev
+symbol = addr fdZeroPath
+if p == symbol goto zeroDev
+symbol = addr fdFullPath
+if p == symbol goto fullDev
+symbol = addr fdBlockingRandom
+if p == symbol goto randomDev
+symbol = addr fdRandomPath
+if p == symbol goto urandomDev
+p = call ptyDev p
+return p
+other:
+return fallback
+nullDev:
+return 0x103
+zeroDev:
+return 0x105
+fullDev:
+return 0x107
+randomDev:
+return 0x108
+urandomDev:
+return 0x109
 end

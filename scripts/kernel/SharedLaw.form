@@ -1,0 +1,249 @@
+import SharedFlow
+
+# These laws are safety statements over the reflected entry and page cut.
+# The client supplies unsigned arithmetic, comparison and call observers;
+# no hardware execution, map progress or allocator success is assumed here.
+def SharedAbsurd : Prop := forall (P : Prop), P
+
+# The only way to admit a physical span: it is a nonempty aligned RAM
+# interval, cannot execute, and a write implies prior write authority.
+def SharedExtentLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (phys n perms policy limit : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) ->
+      ((E x y -> SharedAbsurd) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) ->
+      ((L x y -> SharedAbsurd) -> S b) -> S (lt x y a b))
+    (deny : S (ret (wrap (lit 0x0) (lit 0xd))))
+    (bad : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (grant : L perms (lit 0x4) ->
+      ((E (band perms (lit 0x2)) (lit 0x0) -> SharedAbsurd) ->
+        E (band policy (lit 0x2)) (lit 0x0) -> SharedAbsurd) ->
+      (L phys (lit 0x400000) -> SharedAbsurd) ->
+      (L (lit 0xc0000000) limit -> SharedAbsurd) ->
+      (E n (lit 0x0) -> SharedAbsurd) ->
+      E (band (bor phys n) (lit 0xfff)) (lit 0x0) ->
+      (L (sat limit phys) n -> SharedAbsurd) -> S (ret (lit 0x0))),
+    S (Plan_shCheck V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 phys n perms policy limit)
+
+theorem SharedExtentChecked : SharedExtentLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (phys n perms policy limit : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) ->
+      ((E x y -> SharedAbsurd) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) ->
+      ((L x y -> SharedAbsurd) -> S b) -> S (lt x y a b))
+    (deny : S (ret (wrap (lit 0x0) (lit 0xd))))
+    (bad : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (grant : L perms (lit 0x4) ->
+      ((E (band perms (lit 0x2)) (lit 0x0) -> SharedAbsurd) ->
+        E (band policy (lit 0x2)) (lit 0x0) -> SharedAbsurd) ->
+      (L phys (lit 0x400000) -> SharedAbsurd) ->
+      (L (lit 0xc0000000) limit -> SharedAbsurd) ->
+      (E n (lit 0x0) -> SharedAbsurd) ->
+      E (band (bor phys n) (lit 0xfff)) (lit 0x0) ->
+      (L (sat limit phys) n -> SharedAbsurd) -> S (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let low := lit 0x400000;
+    let high := lit 0xc0000000;
+    let wr := band perms (lit 0x2);
+    let may := band policy (lit 0x2);
+    let align := band (bor phys n) (lit 0xfff);
+    let room := sat limit phys;
+    let rejected := ret (wrap z (lit 0xd));
+    let invalid := ret (wrap z (lit 0x16));
+    let fits := lt room n invalid (ret z);
+    let aligned := eq align z fits invalid;
+    let positive := eq n z invalid aligned;
+    let bounded := lt high limit invalid positive;
+    let extent := lt phys low invalid bounded;
+    order perms (lit 0x4) (eq wr z extent (eq may z rejected extent)) rejected
+      (fun (nx : L perms (lit 0x4)) =>
+        let safe := fun (authority : (E wr z -> SharedAbsurd) -> E may z -> SharedAbsurd) =>
+          order phys low invalid bounded (fun (x : L phys low) => bad)
+            (fun (floor : L phys low -> SharedAbsurd) =>
+              order high limit invalid positive (fun (x : L high limit) => bad)
+                (fun (cap : L high limit -> SharedAbsurd) =>
+                  branch n z invalid aligned (fun (x : E n z) => bad)
+                    (fun (live : E n z -> SharedAbsurd) =>
+                      branch align z fits invalid
+                        (fun (ok : E align z) => order room n invalid (ret z)
+                          (fun (x : L room n) => bad) (grant nx authority floor cap live ok))
+                        (fun (x : E align z -> SharedAbsurd) => bad))));
+        branch wr z extent (eq may z rejected extent)
+          (fun (ro : E wr z) => safe (fun (w : E wr z -> SharedAbsurd) (no : E may z) => w ro))
+          (fun (w : E wr z -> SharedAbsurd) => branch may z rejected extent
+            (fun (no : E may z) => deny)
+            (fun (yes : E may z -> SharedAbsurd) => safe (fun (u : E wr z -> SharedAbsurd) => yes))))
+      (fun (x : L perms (lit 0x4) -> SharedAbsurd) => deny)
+
+# Unsuccessful preflight never reaches even the first shared PTE. The
+# successful path must use this owner's registration and precisely this
+# mapping's replacement bit, length, physical start and permission tag.
+def SharedStageLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flush ram : (V -> R) -> R)
+    (entry walk : V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mark : V -> V -> V -> (V -> R) -> R)
+    (pin : V -> V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (page : V -> V -> V -> V -> V -> R)
+    (start n perms policy data owner : V) (S : R -> Prop)
+    (E : V -> V -> Prop) (marked ready : Prop)
+    (split : forall (x y : V) (a b : R), S a -> S b -> S (lt x y a b))
+    (branch : forall (x : V) (a b : R), (E x (lit 0x0) -> S a) ->
+      ((E x (lit 0x0) -> SharedAbsurd) -> S b) -> S (eq x (lit 0x0) a b))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (oom : S (ret (wrap (lit 0x0) (lit 0xc))))
+    (refuse : forall (v : V), (E v (lit 0x0) -> SharedAbsurd) -> S (ret v))
+    (memory : forall (k : V -> R), (forall (m : V), S (k m)) -> S (ram k))
+    (guard : forall (m : V) (k : V -> R), (forall (v : V), S (k v)) ->
+      S (check (sat data (lit 0xffff800000000000)) n perms policy m k))
+    (record : forall (k : V -> R),
+      (forall (v : V), ((E v (lit 0x0) -> SharedAbsurd) -> marked) -> S (k v)) ->
+      S (mark (sat data (lit 0xffff800000000000)) n owner k))
+    (reserve : marked -> forall (k : V -> R),
+      (forall (v : V), ((E v (lit 0x0) -> SharedAbsurd) -> ready) -> S (k v)) ->
+      S (demand start n perms (band policy (lit 0x1)) k))
+    (publish : marked -> ready -> S (page n perms (sat data (lit 0xffff800000000000)) start
+      (bor (shl (band policy (lit 0x2)) (lit 0x36)) (lit 0x70000000000000)))),
+    S (Plan_shBind V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      flush ram entry walk check mark pin demand page start n perms policy data owner)
+
+theorem SharedStageChecked : SharedStageLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flush ram : (V -> R) -> R)
+    (entry walk : V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mark : V -> V -> V -> (V -> R) -> R)
+    (pin : V -> V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (page : V -> V -> V -> V -> V -> R)
+    (start n perms policy data owner : V) (S : R -> Prop)
+    (E : V -> V -> Prop) (marked ready : Prop)
+    (split : forall (x y : V) (a b : R), S a -> S b -> S (lt x y a b))
+    (branch : forall (x : V) (a b : R), (E x (lit 0x0) -> S a) ->
+      ((E x (lit 0x0) -> SharedAbsurd) -> S b) -> S (eq x (lit 0x0) a b))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (oom : S (ret (wrap (lit 0x0) (lit 0xc))))
+    (refuse : forall (v : V), (E v (lit 0x0) -> SharedAbsurd) -> S (ret v))
+    (memory : forall (k : V -> R), (forall (m : V), S (k m)) -> S (ram k))
+    (guard : forall (m : V) (k : V -> R), (forall (v : V), S (k v)) ->
+      S (check (sat data (lit 0xffff800000000000)) n perms policy m k))
+    (record : forall (k : V -> R),
+      (forall (v : V), ((E v (lit 0x0) -> SharedAbsurd) -> marked) -> S (k v)) ->
+      S (mark (sat data (lit 0xffff800000000000)) n owner k))
+    (reserve : marked -> forall (k : V -> R),
+      (forall (v : V), ((E v (lit 0x0) -> SharedAbsurd) -> ready) -> S (k v)) ->
+      S (demand start n perms (band policy (lit 0x1)) k))
+    (publish : marked -> ready -> S (page n perms (sat data (lit 0xffff800000000000)) start
+      (bor (shl (band policy (lit 0x2)) (lit 0x36)) (lit 0x70000000000000)))) =>
+    let z := lit 0x0;
+    let base := lit 0xffff800000000000;
+    let phys := sat data base;
+    let nomem := ret (wrap z (lit 0xc));
+    let tag := bor (shl (band policy (lit 0x2)) (lit 0x36)) (lit 0x70000000000000);
+    let step := page n perms phys start tag;
+    let finish := fun (t : V) => eq t z nomem step;
+    let edit := demand start n perms (band policy (lit 0x1)) finish;
+    let alloc := fun (t : V) => eq t z nomem edit;
+    let enroll := mark phys n owner alloc;
+    let startIf := fun (t : V) => eq t z enroll (ret t);
+    let begin := fun (m : V) => check phys n perms policy m startIf;
+    split data base (ret (wrap z (lit 0x16))) (ram begin) invalid
+      (memory begin (fun (m : V) => guard m startIf (fun (t : V) => branch t enroll (ret t)
+        (fun (yes : E t z) => record alloc (fun (v : V) (note : (E v z -> SharedAbsurd) -> marked) =>
+          branch v nomem edit (fun (no : E v z) => oom)
+            (fun (ok : E v z -> SharedAbsurd) => reserve (note ok) finish
+              (fun (r : V) (done : (E r z -> SharedAbsurd) -> ready) => branch r nomem step
+                (fun (no : E r z) => oom)
+                (fun (built : E r z -> SharedAbsurd) => publish (note ok) (done built))))))
+        (refuse t))))
+
+# Each iteration pins exactly the tagged leaf it publishes, at the leaf
+# slot returned by a non-allocating walk. The last store must flush before
+# success; the loop cut advances virtual and physical cursors together.
+def SharedPublishLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flush ram : (V -> R) -> R)
+    (entry walk : V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mark : V -> V -> V -> (V -> R) -> R)
+    (pin : V -> V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (page : V -> V -> V -> V -> V -> R)
+    (n perms phys va tag : V) (S : R -> Prop) (charged : V -> Prop)
+    (locate : forall (k : V -> R), (forall (p : V), S (k p)) -> S (walk va (lit 0x0) k))
+    (encode : forall (k : V -> R), (forall (v : V), S (k v)) -> S (entry phys perms k))
+    (charge : forall (x : V) (k : V -> R), (forall (u : V), charged x -> S (k u)) ->
+      S (pin x (lit 0x1) k))
+    (install : forall (p x : V) (rest : R), charged x -> S rest -> S (write64 p (lit 0x0) x rest))
+    (branch : forall (a b : R), S a -> S b -> S (eq (sat n (lit 0x1000)) (lit 0x0) a b))
+    (done : S (flush (fun (u : V) => ret (lit 0x0))))
+    (again : S (page (sat n (lit 0x1000)) perms (plus phys (lit 0x1000))
+      (plus va (lit 0x1000)) tag)),
+    S (Plan_shBind_page V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      flush ram entry walk check mark pin demand page n perms phys va tag)
+
+theorem SharedPublishChecked : SharedPublishLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flush ram : (V -> R) -> R)
+    (entry walk : V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mark : V -> V -> V -> (V -> R) -> R)
+    (pin : V -> V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (page : V -> V -> V -> V -> V -> R)
+    (n perms phys va tag : V) (S : R -> Prop) (charged : V -> Prop)
+    (locate : forall (k : V -> R), (forall (p : V), S (k p)) -> S (walk va (lit 0x0) k))
+    (encode : forall (k : V -> R), (forall (v : V), S (k v)) -> S (entry phys perms k))
+    (charge : forall (x : V) (k : V -> R), (forall (u : V), charged x -> S (k u)) ->
+      S (pin x (lit 0x1) k))
+    (install : forall (p x : V) (rest : R), charged x -> S rest -> S (write64 p (lit 0x0) x rest))
+    (branch : forall (a b : R), S a -> S b -> S (eq (sat n (lit 0x1000)) (lit 0x0) a b))
+    (done : S (flush (fun (u : V) => ret (lit 0x0))))
+    (again : S (page (sat n (lit 0x1000)) perms (plus phys (lit 0x1000))
+      (plus va (lit 0x1000)) tag)) =>
+    let z := lit 0x0;
+    let stride := lit 0x1000;
+    let next := sat n stride;
+    let finish := flush (fun (u : V) => ret z);
+    let step := page next perms (plus phys stride) (plus va stride) tag;
+    let loop := eq next z finish step;
+    let store := fun (p x u : V) => write64 p z x loop;
+    let publish := fun (p v : V) => pin (bor v tag) (lit 0x1) (store p (bor v tag));
+    locate (fun (p : V) => entry phys perms (publish p))
+      (fun (p : V) => encode (publish p) (fun (v : V) =>
+        let x := bor v tag;
+        charge x (store p x) (fun (u : V) (paid : charged x) =>
+          install p x loop paid (branch finish step done again))))

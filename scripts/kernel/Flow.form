@@ -1,5 +1,8 @@
-import StreamFlow
+import PacketLaw
+import UplinkLaw
 import Frame
+import NamedLaw
+import UnixRightsLaw
 
 system implements Architecture
 const FLOW_CAP 65536
@@ -28,6 +31,11 @@ end
 
 proc flowGone s
 local peer
+peer = load64 s 48
+if peer == 0 goto unlink
+peer = peer - 2048
+call msgDrop peer
+unlink:
 peer = load64 s 8
 if peer == 0 goto done
 call flowMark peer 12
@@ -43,6 +51,34 @@ s = load64 desc 8
 state = load64 s
 if state == 2 goto listener
 if state != 3 goto idle
+x = load64 s 152
+if x == 0 goto internal
+mask = call devIO 19 x 0 0 0
+if mask <= 65535 goto sample
+mask = 0x18
+sample:
+# Remember level changes for edge-triggered watches. Transfers below
+# invalidate the sampled side so a drain followed by refill wakes it.
+flags = load64 s 168
+store64 s mask 168
+flags = flags ^ mask
+x = flags & 0x2019
+if x == 0 goto writeEdge
+x = load64 s 32
+x = x + 1
+store64 s x 32
+writeEdge:
+x = flags & 4
+if x == 0 goto normal
+x = load64 s 40
+x = x + 1
+store64 s x 40
+normal:
+x = mask & 5
+x = x << 6
+mask = mask | x
+return mask
+internal:
 peer = load64 s 8
 flags = load64 s 72
 mask = 0
@@ -83,12 +119,72 @@ rc = call flowTransfer desc buf count writing 0
 return rc
 end
 
+# Serialized by the guest kernel. No device call receives a user address.
+space uplinkStage 16384
+proc uplinkIO h buf n writing msg
+local tmp rc mode op
+if n == 0 goto empty
+if n <= 16384 goto validate
+n = 16384
+validate:
+mode = 1 - writing
+rc = call userOk buf n mode
+if rc == 0 goto fault
+tmp = addr uplinkStage
+if writing == 0 goto receive
+call kCopy tmp buf n
+rc = call devIO 17 h 0 n tmp
+return rc
+receive:
+op = 18
+rc = msg & 2
+if rc == 0 goto read
+op = 22
+read:
+rc = call devIO op h 0 n tmp
+if rc > n goto done
+if rc == 0 goto empty
+call kCopy buf tmp rc
+done:
+return rc
+empty:
+return 0
+fault:
+rc = 0 -% 14
+return rc
+end
+
 # Only the counted interval is visible, including after record reuse.
+# Kernel-only message bit selects a fixed staging area, never a caller pointer.
+# Serialized through transfer and scatter. No snapshot survives a retry.
+space namedStage 65536
+space namedVectors 16384
 proc flowTransfer desc buf n writing msg
 local s peer flags rc q used room pos ring first rest tail ptr gen access
 s = load64 desc 8
 rc = load64 s
 if rc != 3 goto disconnected
+rc = load64 s 152
+if rc == 0 goto internal
+rc = call uplinkIO rc buf n writing msg
+if n == 0 goto result
+if writing != 0 goto sent
+flags = msg & 2
+if flags != 0 goto result
+flags = load64 s 168
+flags = flags & 0xfffe
+store64 s flags 168
+goto result
+sent:
+if rc != 0xfffffffffffffff5 goto result
+flags = load64 s 168
+flags = flags & 0xfffb
+store64 s flags 168
+result:
+if rc == 0xfffffffffffffff5 goto block
+if rc == 0xffffffffffffffe0 goto broken
+return rc
+internal:
 peer = load64 s 8
 flags = load64 s 72
 if writing != 0 goto send
@@ -101,6 +197,21 @@ if rc == 0 goto block
 zero:
 return 0
 available:
+ring = load64 q 48
+ptr = ring - 2112
+n = call msgLimit ptr n
+# WAITALL may wait only while the target still fits the ring. Never
+# withhold queued bytes on EOF, nonblocking reads or a full queue.
+rc = msg & 320
+if rc != 256 goto partial
+if n <= used goto partial
+if used == FLOW_CAP goto partial
+rc = flags & 5
+if rc != 0 goto partial
+rc = load64 desc 16
+rc = rc & 2048
+if rc == 0 goto waiting
+partial:
 pos = load64 q 56
 if n <= used goto check
 n = used
@@ -120,14 +231,17 @@ pos = pos % FLOW_CAP
 if n <= room goto check
 n = room
 check:
+rc = msg & 0x80000000
+if rc == 0 goto direct
+buf = addr namedStage
+goto storage
+direct:
 access = 1 - writing
 rc = call userOk buf n access
 if rc == 0 goto fault
-ring = load64 q 48
-if ring != 0 goto split
-ring = call kAlloc FLOW_CAP
+storage:
+ring = call flowRing q
 if ring == 0 goto nomem
-store64 q ring 48
 split:
 first = FLOW_CAP - pos
 if first <= n goto copy
@@ -143,6 +257,8 @@ call kCopy tail ring rest
 consume:
 rc = msg & 2
 if rc != 0 goto done
+ptr = ring - 2112
+call msgAdvance ptr n msg
 pos = pos + n
 pos = pos % FLOW_CAP
 store64 q pos 56
@@ -172,6 +288,7 @@ rc = rc & 2048
 if rc != 0 goto again
 rc = msg & 64
 if rc != 0 goto again
+waiting:
 return 0xfffffffffffff000
 again:
 rc = 0 -% 11
@@ -228,17 +345,20 @@ if nr == 45 goto receive
 rc = msg & 0x4040
 if rc != msg goto unsupported
 if a == 0 goto send
+rc = load64 s 176
+if rc != 0 goto unsupported
 len = len & 0xffffffff
 if len > 128 goto invalid
 if len == 0 goto send
 rc = call userOk a len 0
 if rc == 0 goto fault
-# A connected stream never redirects. Require the actual loopback peer.
+# A connected stream never redirects. Require the recorded peer.
 if len < 16 goto invalid
 rc = load16 a
 if rc != 2 goto mismatch
 rc = load32 a 4
-if rc != 0x0100007f goto mismatch
+peer = load64 s 160
+if rc != peer goto mismatch
 port = load8 a 2
 port = port << 8
 rc = load8 a 3
@@ -249,10 +369,12 @@ send:
 rc = call flowTransfer desc buf n 1 msg
 return rc
 receive:
-rc = msg & 0x4042
+rc = msg & 0x4142
 if rc != msg goto unsupported
 size = 0
 if a == 0 goto read
+rc = load64 s 176
+if rc != 0 goto unsupported
 # Snapshot capacity before payload copy, even if user ranges alias.
 rc = call userOk len 4 0
 if rc == 0 goto fault
@@ -276,7 +398,10 @@ packed = packed << 16
 i = port & 255
 i = i << 24
 packed = packed | i
-packed = packed | 0x0100007f00000002
+i = load64 s 160
+i = i << 32
+packed = packed | i
+packed = packed | 2
 i = 0
 emit:
 if i == size goto length
@@ -295,6 +420,11 @@ bits = bits & 0xffffffff
 if bits > 2 goto invalid
 rc = load64 s
 if rc != 3 goto disconnected
+peer = load64 s 152
+if peer == 0 goto mirror
+rc = call devIO 20 peer bits 0 0
+return rc
+mirror:
 bits = bits + 1
 call flowMark s bits
 peer = load64 s 8
@@ -329,4 +459,419 @@ return rc
 fault:
 rc = 0 -% 14
 return rc
+end
+
+# Only payloads on guest streams. No device, destination or ancillary data.
+proc namedAllowed s hdr
+local x
+x = load64 s 152
+if x != 0 goto refuse
+x = load64 hdr 40
+if x != 0 goto refuse
+x = load64 hdr
+if x != 0 goto refuse
+return 1
+refuse:
+return 0
+end
+
+# Freeze iovecs before validating their targets (which may alias the table).
+proc namedImport vec count writing
+local n row total size base ok access room
+if count > 1024 goto large
+if count == 0 goto empty
+n = count * 16
+ok = call userOk vec n 0
+if ok == 0 goto fault
+row = addr namedVectors
+call kCopy row vec n
+total = 0
+access = 1 - writing
+scan:
+if count == 0 goto done
+size = load64 row 8
+if size == 0 goto next
+room = FLOW_CAP - total
+if size > room goto large
+base = load64 row
+ok = call userOk base size access
+if ok == 0 goto fault
+total = total + size
+next:
+row = row + 16
+count = count - 1
+goto scan
+done:
+return total
+empty:
+return 0
+large:
+ok = 0 -% 90
+return ok
+fault:
+ok = 0 -% 14
+return ok
+end
+
+# Copy only the transferred prefix. No user-sourced metadata is reloaded.
+proc namedCopy count remaining writing
+local row data base size
+row = addr namedVectors
+data = addr namedStage
+step:
+if remaining == 0 goto done
+if count == 0 goto done
+size = load64 row 8
+if size == 0 goto next
+if size <= remaining goto bounded
+size = remaining
+bounded:
+base = load64 row
+if writing == 0 goto scatter
+call kCopy data base size
+goto advance
+scatter:
+call kCopy base data size
+advance:
+data = data + size
+remaining = remaining - size
+next:
+count = count - 1
+row = row + 16
+goto step
+done:
+return 0
+end
+
+# Reserve a Local-compatible queue view followed by its 2048-byte rights
+# box. Only the ring pointer and published count are live on initialization.
+proc flowRing q
+local ring
+ring = load64 q 48
+if ring != 0 goto done
+ring = call kAlloc 67648
+if ring == 0 goto done
+store64 ring 0 64
+ring = ring + 2112
+store64 q ring 48
+q = ring - 2112
+store64 q ring 56
+done:
+return ring
+end
+
+# Plain TCP retains the old restrictions, including its receive flag mask.
+proc flowGate s hdr flags
+local x
+x = load64 s 176
+if x != 0 goto unix
+x = flags & 0x40000000
+if x != 0 goto denied
+x = call namedAllowed s hdr
+return x
+unix:
+x = load64 s 152
+if x != 0 goto denied
+x = load64 hdr
+if x != 0 goto denied
+return 2
+denied:
+return 0
+end
+
+# A retry or zero-byte write must not turn staged pointers into references.
+proc flowCommit box held skip requested rc
+if rc > requested goto done
+if rc == 0 goto done
+if held == 0 goto done
+requested = skip + rc
+call msgHold box held skip requested
+done:
+return 0
+end
+
+proc flowUnix desc hdr writing flags
+local s vec count total rc ctrl size q box held skip
+s = load64 desc 8
+vec = load64 hdr 16
+count = load64 hdr 24
+total = call namedImport vec count writing
+if total > FLOW_CAP goto error
+ctrl = load64 hdr 32
+size = load64 hdr 40
+flags = flags | 0x80000000
+if writing == 0 goto receive
+call namedCopy count total writing
+if size == 0 goto plain
+q = load64 s 8
+if q == 0 goto plain
+box = call flowRing q
+if box == 0 goto nomem
+box = box - 2048
+held = call msgParse box ctrl size
+if held > 253 goto failed
+skip = load64 q 64
+rc = call flowTransfer desc 0 total writing flags
+call flowCommit box held skip total rc
+done:
+return rc
+plain:
+rc = call flowTransfer desc 0 total writing flags
+return rc
+failed:
+return held
+nomem:
+rc = 0 -% 105
+return rc
+receive:
+if size <= 1032 goto check
+size = 1032
+check:
+if size < 20 goto ready
+rc = call userOk ctrl size 1
+if rc == 0 goto fault
+ready:
+rc = call flowTransfer desc 0 total writing flags
+if total < rc goto done
+call namedCopy count rc writing
+flags = flags & 0x40000002
+if rc == 0 goto empty
+q = load64 s 48
+q = q - 2112
+call msgReceive q ctrl size flags rc hdr
+return rc
+empty:
+flags = flags & 0x40000000
+store32 hdr 0 8
+store64 hdr 0 40
+store32 hdr flags 48
+return rc
+error:
+return total
+fault:
+rc = 0 -% 14
+return rc
+end
+
+proc flowMessages frame
+local nr fd desc s hdr flags writing mask ok vec count total rc
+nr = load64 frame Frame_rax
+if nr == 46 goto send
+if nr != 47 goto unsupported
+writing = 0
+mask = 0x40004142
+goto lookup
+send:
+writing = 1
+mask = 0x4040
+lookup:
+fd = load64 frame Frame_rdi
+fd = fd & 0xffffffff
+desc = call fdEntry fd
+if desc == 0 goto bad
+ok = load64 desc 24
+if ok != 11 goto notSocket
+s = load64 desc 8
+flags = load64 frame Frame_rdx
+flags = flags & 0xffffffff
+ok = flags & mask
+if ok != flags goto unsupported
+hdr = load64 frame Frame_rsi
+ok = call userOk hdr 56 0
+if ok == 0 goto fault
+mask = call flowGate s hdr flags
+if mask == 0 goto unsupported
+if writing != 0 goto route
+ok = call userOk hdr 56 1
+if ok == 0 goto fault
+route:
+if mask == 1 goto payload
+rc = call flowUnix desc hdr writing flags
+return rc
+payload:
+vec = load64 hdr 16
+count = load64 hdr 24
+total = call namedImport vec count writing
+if total > FLOW_CAP goto error
+if writing == 0 goto transfer
+call namedCopy count total writing
+transfer:
+flags = flags | 0x80000000
+rc = call flowTransfer desc 0 total writing flags
+if rc > total goto done
+if writing != 0 goto done
+call namedCopy count rc writing
+store64 hdr 0 40
+store32 hdr 0 48
+done:
+return rc
+error:
+return total
+bad:
+rc = 0 -% 9
+return rc
+notSocket:
+rc = 0 -% 88
+return rc
+unsupported:
+rc = 0 -% 95
+return rc
+fault:
+rc = 0 -% 14
+return rc
+end
+
+proc udpMessages frame
+local nr fd desc hdr flags writing mask ok
+nr = load64 frame Frame_rax
+if nr == 46 goto send
+if nr != 47 goto unsupported
+writing = 0
+mask = 0x4162
+goto lookup
+send:
+writing = 1
+mask = 0x4040
+lookup:
+fd = load64 frame Frame_rdi
+fd = fd & 0xffffffff
+desc = call fdEntry fd
+if desc == 0 goto bad
+ok = load64 desc 24
+if ok != 16 goto notSocket
+flags = load64 frame Frame_rdx
+flags = flags & 0xffffffff
+ok = flags & mask
+if ok != flags goto unsupported
+hdr = load64 frame Frame_rsi
+ok = call userOk hdr 56 0
+if ok == 0 goto fault
+if writing == 0 goto receive
+ok = load64 hdr 40
+if ok != 0 goto unsupported
+ok = call packetSend desc hdr flags
+return ok
+receive:
+ok = call userOk hdr 56 1
+if ok == 0 goto fault
+ok = call packetReceive desc hdr flags
+return ok
+bad:
+ok = 0 -% 9
+return ok
+notSocket:
+ok = 0 -% 88
+return ok
+unsupported:
+ok = 0 -% 95
+return ok
+fault:
+ok = 0 -% 14
+return ok
+end
+
+# Serialized through scatter. Neither private buffer enters userOk.
+space packetAddr 16
+proc packetSend desc hdr flags
+local name len addrbuf rc
+name = load64 hdr
+len = load32 hdr 8
+if name == 0 goto connected
+if len == 0 goto connected
+if len != 16 goto invalid
+rc = call userOk name 16 0
+if rc == 0 goto fault
+addrbuf = addr packetAddr
+call kCopy addrbuf name 16
+goto submit
+connected:
+len = 0
+submit:
+rc = call packetGather desc hdr flags len
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+fault:
+rc = 0 -% 14
+return rc
+end
+
+proc packetGather desc hdr flags len
+local vec count total data addrbuf
+vec = load64 hdr 16
+count = load64 hdr 24
+total = call namedImport vec count 1
+if total > FLOW_CAP goto done
+call namedCopy count total 1
+data = addr namedStage
+addrbuf = addr packetAddr
+total = call udpStageSend desc data total flags addrbuf len
+done:
+return total
+end
+
+proc packetReceive desc hdr flags
+local name len rc
+name = load64 hdr
+len = load32 hdr 8
+if name == 0 goto absent
+if len > 0x7fffffff goto invalid
+if len <= 16 goto bounded
+len = 16
+bounded:
+if len == 0 goto submit
+rc = call userOk name len 1
+if rc == 0 goto fault
+goto submit
+absent:
+len = 0
+submit:
+rc = call packetScatter desc hdr flags name len
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+fault:
+rc = 0 -% 14
+return rc
+end
+
+proc packetScatter desc hdr flags name len
+local vec count total data addrbuf size
+vec = load64 hdr 16
+count = load64 hdr 24
+total = call namedImport vec count 0
+if total > FLOW_CAP goto error
+data = addr namedStage
+addrbuf = addr packetAddr
+size = call udpStageRecv desc data flags addrbuf
+if size > 4080 goto done
+# namedCopy also stops at the end of the imported vector list.
+call namedCopy count size 0
+if name == 0 goto publish
+if len == 0 goto report
+call kCopy name addrbuf len
+report:
+store32 hdr 16 8
+publish:
+size = call packetResult hdr flags total size
+done:
+return size
+error:
+return total
+end
+
+proc packetResult hdr flags total size
+store64 hdr 0 40
+if size > total goto truncated
+store32 hdr 0 48
+return size
+truncated:
+store32 hdr 32 48
+flags = flags & 32
+if flags == 0 goto prefix
+return size
+prefix:
+return total
 end

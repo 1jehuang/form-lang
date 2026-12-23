@@ -1,0 +1,115 @@
+import RingEngineFlow
+
+# One cut step, for arbitrary shared contents. The induction premise is
+# needed only at strictly incremented done/used with both budgets available.
+# Below abstracts the true arm of unsigned comparison. Address arithmetic
+# assumes the private header invariant, not the guest masks or counters.
+def RingBudgetLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ringOp : V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (h flags want minimum p n cap head tail pending used done : V)
+    (Safe : R -> Prop) (Below : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (Below x y -> Safe a) -> Safe b -> Safe (lt x y a b))
+    (test : forall (x y : V) (a b : R), Safe a -> Safe b -> Safe (eq x y a b))
+    (stop : Safe (ret done))
+    (blocked : Safe (ret (lit 0xffffffffffffffa1)))
+    (full : Safe (ret (lit 0xfffffffffffffff0)))
+    (index : forall (k : V -> R), Below done want -> Below done pending -> Below done n -> Below used cap ->
+      (forall (i : V), Safe (k i)) -> Safe (read32 (plus p (mul (band head (sat n (lit 0x1))) (lit 0x4))) (lit 0x40) k))
+    (take : forall (i : V) (k : V -> R), Below i n -> (forall (v : V), Safe (k v)) ->
+      Safe (read64 (plus (plus p (mul i (lit 0x40))) (lit 0x1000)) (lit 0x20) k))
+    (submit : forall (i : V) (k : V -> R), Below i n -> Below used cap -> (forall (r : V), Safe (k r)) ->
+      Safe (ringOp (plus (plus p (mul i (lit 0x40))) (lit 0x1000)) k))
+    (advance : Below done want -> Below done pending -> Below done n -> Below used cap ->
+      Safe (walk h flags want minimum p n cap (band (plus head (lit 0x1)) (lit 0xffffffff))
+        (band (plus tail (lit 0x1)) (lit 0xffffffff)) pending (plus used (lit 0x1)) (plus done (lit 0x1))))
+    (consume : forall (k : R), Safe k -> Safe (write64 h (lit 0x30) (band (plus head (lit 0x1)) (lit 0xffffffff))
+      (write32 p (lit 0x0) (band (plus head (lit 0x1)) (lit 0xffffffff)) k)))
+    (complete : forall (tag result : V) (k : R), Below used cap -> Safe k ->
+      Safe (write64 (plus p (mul (band tail (sat cap (lit 0x1))) (lit 0x10))) (lit 0x180) tag
+        (write32 (plus p (mul (band tail (sat cap (lit 0x1))) (lit 0x10))) (lit 0x188) result
+        (write32 (plus p (mul (band tail (sat cap (lit 0x1))) (lit 0x10))) (lit 0x18c) (lit 0x0)
+        (write64 h (lit 0x38) (band (plus tail (lit 0x1)) (lit 0xffffffff))
+        (write32 p (lit 0x144) (band (plus tail (lit 0x1)) (lit 0xffffffff)) k))))))
+    (dropped : forall (k : R), Safe k -> Safe (read64 h (lit 0x48) (fun (v : V) =>
+      write64 h (lit 0x48) (band (plus v (lit 0x1)) (lit 0xffffffff))
+      (write32 p (lit 0x14) (band (plus v (lit 0x1)) (lit 0xffffffff)) k)))),
+    Safe (Plan_ringEnter_walk V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ringOp walk h flags want minimum p n cap head tail pending used done)
+
+theorem RingBudget : RingBudgetLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ringOp : V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (h flags want minimum p n cap head tail pending used done : V)
+    (Safe : R -> Prop) (Below : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (Below x y -> Safe a) -> Safe b -> Safe (lt x y a b))
+    (test : forall (x y : V) (a b : R), Safe a -> Safe b -> Safe (eq x y a b))
+    (stop : Safe (ret done))
+    (blocked : Safe (ret (lit 0xffffffffffffffa1)))
+    (full : Safe (ret (lit 0xfffffffffffffff0)))
+    (index : forall (k : V -> R), Below done want -> Below done pending -> Below done n -> Below used cap ->
+      (forall (i : V), Safe (k i)) -> Safe (read32 (plus p (mul (band head (sat n (lit 0x1))) (lit 0x4))) (lit 0x40) k))
+    (take : forall (i : V) (k : V -> R), Below i n -> (forall (v : V), Safe (k v)) ->
+      Safe (read64 (plus (plus p (mul i (lit 0x40))) (lit 0x1000)) (lit 0x20) k))
+    (submit : forall (i : V) (k : V -> R), Below i n -> Below used cap -> (forall (r : V), Safe (k r)) ->
+      Safe (ringOp (plus (plus p (mul i (lit 0x40))) (lit 0x1000)) k))
+    (advance : Below done want -> Below done pending -> Below done n -> Below used cap ->
+      Safe (walk h flags want minimum p n cap (band (plus head (lit 0x1)) (lit 0xffffffff))
+        (band (plus tail (lit 0x1)) (lit 0xffffffff)) pending (plus used (lit 0x1)) (plus done (lit 0x1))))
+    (consume : forall (k : R), Safe k -> Safe (write64 h (lit 0x30) (band (plus head (lit 0x1)) (lit 0xffffffff))
+      (write32 p (lit 0x0) (band (plus head (lit 0x1)) (lit 0xffffffff)) k)))
+    (complete : forall (tag result : V) (k : R), Below used cap -> Safe k ->
+      Safe (write64 (plus p (mul (band tail (sat cap (lit 0x1))) (lit 0x10))) (lit 0x180) tag
+        (write32 (plus p (mul (band tail (sat cap (lit 0x1))) (lit 0x10))) (lit 0x188) result
+        (write32 (plus p (mul (band tail (sat cap (lit 0x1))) (lit 0x10))) (lit 0x18c) (lit 0x0)
+        (write64 h (lit 0x38) (band (plus tail (lit 0x1)) (lit 0xffffffff))
+        (write32 p (lit 0x144) (band (plus tail (lit 0x1)) (lit 0xffffffff)) k))))))
+    (dropped : forall (k : R), Safe k -> Safe (read64 h (lit 0x48) (fun (v : V) =>
+      write64 h (lit 0x48) (band (plus v (lit 0x1)) (lit 0xffffffff))
+      (write32 p (lit 0x14) (band (plus v (lit 0x1)) (lit 0xffffffff)) k)))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let mask := lit 0xffffffff;
+    let endPos := band (plus tail one) mask;
+    let next := band (plus head one) mask;
+    let dest := plus p (mul (band tail (sat cap one)) (lit 0x10));
+    let retry := walk h flags want minimum p n cap next endPos pending (plus used one) (plus done one);
+    let publish := fun (k : R) => write64 h (lit 0x30) next (write32 p z next k);
+    let success := fun (v r : V) => write64 dest (lit 0x180) v (write32 dest (lit 0x188) r
+      (write32 dest (lit 0x18c) z (write64 h (lit 0x38) endPos (write32 p (lit 0x144) endPos (publish retry)))));
+    let sqe := fun (i : V) => plus (plus p (mul i (lit 0x40))) (lit 0x1000);
+    let execute := fun (i v : V) => ringOp (sqe i) (success v);
+    let ready := lt used minimum (ret (lit 0xffffffffffffffa1)) (ret done);
+    let wait := eq flags z (ret done) ready;
+    let exit := eq done z wait (ret done);
+    let busy := eq done z (ret (lit 0xfffffffffffffff0)) (ret done);
+    let drop := read64 h (lit 0x48) (fun (v : V) =>
+      let inc := band (plus v one) mask;
+      write64 h (lit 0x48) inc (write32 p (lit 0x14) inc (publish exit)));
+    let choose := fun (i : V) => lt i n (read64 (sqe i) (lit 0x20) (execute i)) drop;
+    let fetch := read32 (plus p (mul (band head (sat n one)) (lit 0x4))) (lit 0x40) choose;
+    let room := lt used cap fetch busy;
+    let bound := lt done n room exit;
+    let available := lt done pending bound exit;
+    let finish := test done z wait (ret done) (test flags z (ret done) ready stop
+      (branch used minimum (ret (lit 0xffffffffffffffa1)) (ret done) (fun (less : Below used minimum) => blocked) stop)) stop;
+    branch done want available exit (fun (a : Below done want) =>
+    branch done pending bound exit (fun (b : Below done pending) =>
+    branch done n room exit (fun (c : Below done n) =>
+    branch used cap fetch busy (fun (d : Below used cap) =>
+      index choose a b c d (fun (i : V) =>
+      branch i n (read64 (sqe i) (lit 0x20) (execute i)) drop (fun (e : Below i n) =>
+        take i (execute i) e (fun (tag : V) =>
+        submit i (success tag) e d (fun (result : V) =>
+        complete tag result (publish retry) d (consume retry (advance a b c d)))))
+      (dropped (publish exit) (consume exit finish))))
+    (test done z (ret (lit 0xfffffffffffffff0)) (ret done) full stop)) finish) finish) finish

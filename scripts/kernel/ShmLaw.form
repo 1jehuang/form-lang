@@ -1,0 +1,229 @@
+import ShmFlow
+
+def SegmentVoid : Prop := forall (P : Prop), P
+
+# No writable permission without both owner bits and zero flags.
+def SegmentAccessLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mode flags : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SegmentVoid) -> S b) -> S (eq x y a b))
+    (deny : S (ret (lit 0x0)))
+    (ro : (E (band mode (lit 0x100)) (lit 0x0) -> SegmentVoid) ->
+      E flags (lit 0x1000) -> S (ret (lit 0x1)))
+    (rw : (E (band mode (lit 0x100)) (lit 0x0) -> SegmentVoid) ->
+      (E (band mode (lit 0x80)) (lit 0x0) -> SegmentVoid) -> E flags (lit 0x0) -> S (ret (lit 0x3))),
+    S (Plan_segmentRights V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 mode flags)
+
+theorem SegmentAccess : SegmentAccessLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mode flags : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SegmentVoid) -> S b) -> S (eq x y a b))
+    (deny : S (ret (lit 0x0)))
+    (ro : (E (band mode (lit 0x100)) (lit 0x0) -> SegmentVoid) ->
+      E flags (lit 0x1000) -> S (ret (lit 0x1)))
+    (rw : (E (band mode (lit 0x100)) (lit 0x0) -> SegmentVoid) ->
+      (E (band mode (lit 0x80)) (lit 0x0) -> SegmentVoid) -> E flags (lit 0x0) -> S (ret (lit 0x3))) =>
+    let z := lit 0x0;
+    let r := band mode (lit 0x100);
+    let w := band mode (lit 0x80);
+    let flag := lit 0x1000;
+    let grant := eq w z (ret z) (ret (lit 0x3));
+    let normal := eq flags z grant (ret z);
+    branch r z (ret z) (eq flags flag (ret (lit 0x1)) normal)
+      (fun (h : E r z) => deny) (fun (hr : E r z -> SegmentVoid) =>
+        branch flags flag (ret (lit 0x1)) normal (ro hr) (fun (h : E flags flag -> SegmentVoid) =>
+          branch flags z grant (ret z) (fun (hf : E flags z) =>
+            branch w z (ret z) (ret (lit 0x3)) (fun (hw : E w z) => deny)
+              (fun (hw : E w z -> SegmentVoid) => rw hr hw hf)) (fun (hf : E flags z -> SegmentVoid) => deny)))
+
+# Invariant step: only a matching tagged page extends the prefix. Free requires coverage of n.
+def SegmentExactDropLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (csegmentPage : V -> (V -> R) -> R)
+    (cvmFree locked : V -> V -> (V -> R) -> R)
+    (loop : V -> V -> V -> V -> R)
+    (a data n off : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SegmentVoid) -> S b) -> S (eq x y a b))
+    (L : V -> V -> Prop) (Prefix : V -> Prop) (Page : V -> V -> Prop)
+    (prior : Prefix off)
+    (extend : forall (v : V), Prefix off -> Page (plus a off) v -> E v (plus data off) -> Prefix (plus off (lit 0x1000)))
+    (probe : forall (k : V -> R), (forall (v : V), Page (plus a off) v -> S (k v)) -> S (csegmentPage (plus a off) k))
+    (order : forall (x y : V) (b c : R), (L x y -> S b) -> ((L x y -> SegmentVoid) -> S c) -> S (lt x y b c))
+    (advance : forall (x : V), Prefix x -> L x n -> S (loop a data n x))
+    (Clear : Prop) (denied : S (ret (lit 0xffffffffffffffff)))
+    (check : forall (x : V) (k : V -> R), Prefix x -> (L x n -> SegmentVoid) ->
+      (forall (v : V), (E v (lit 0x0) -> Clear) -> S (k v)) -> S (locked a n k))
+    (release : forall (x : V) (k : V -> R), Clear -> Prefix x -> (L x n -> SegmentVoid) -> (forall (v : V), S (k v)) -> S (cvmFree a n k))
+    (bad : S (ret (lit 0xffffffffffffffea))) (ok : S (ret (lit 0x0))),
+    S (Plan_segmentDrop_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 csegmentPage cvmFree locked loop a data n off)
+
+theorem SegmentExactDrop : SegmentExactDropLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (csegmentPage : V -> (V -> R) -> R)
+    (cvmFree locked : V -> V -> (V -> R) -> R)
+    (loop : V -> V -> V -> V -> R)
+    (a data n off : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SegmentVoid) -> S b) -> S (eq x y a b))
+    (L : V -> V -> Prop) (Prefix : V -> Prop) (Page : V -> V -> Prop)
+    (prior : Prefix off)
+    (extend : forall (v : V), Prefix off -> Page (plus a off) v -> E v (plus data off) -> Prefix (plus off (lit 0x1000)))
+    (probe : forall (k : V -> R), (forall (v : V), Page (plus a off) v -> S (k v)) -> S (csegmentPage (plus a off) k))
+    (order : forall (x y : V) (b c : R), (L x y -> S b) -> ((L x y -> SegmentVoid) -> S c) -> S (lt x y b c))
+    (advance : forall (x : V), Prefix x -> L x n -> S (loop a data n x))
+    (Clear : Prop) (denied : S (ret (lit 0xffffffffffffffff)))
+    (check : forall (x : V) (k : V -> R), Prefix x -> (L x n -> SegmentVoid) ->
+      (forall (v : V), (E v (lit 0x0) -> Clear) -> S (k v)) -> S (locked a n k))
+    (release : forall (x : V) (k : V -> R), Clear -> Prefix x -> (L x n -> SegmentVoid) -> (forall (v : V), S (k v)) -> S (cvmFree a n k))
+    (bad : S (ret (lit 0xffffffffffffffea))) (ok : S (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let reject := ret (lit 0xffffffffffffffea);
+    let next := plus off (lit 0x1000);
+    let want := plus data off;
+    let k := fun (rc : V) => eq rc z reject (ret z);
+    let free := cvmFree a n k;
+    let deny := ret (lit 0xffffffffffffffff);
+    let guard := fun (v : V) => eq v z free deny;
+    let commit := locked a n guard;
+    let more := loop a data n next;
+    let matched := lt next n more commit;
+    probe (fun (v : V) => eq v want matched reject) (fun (v : V) (page : Page (plus a off) v) =>
+      branch v want matched reject (fun (same : E v want) =>
+        let step := extend v prior page same;
+        order next n more commit (advance next step) (fun (last : L next n -> SegmentVoid) =>
+          check next guard step last (fun (s : V) (clear : E s z -> Clear) =>
+          branch s z free deny (fun (zero : E s z) =>
+          release next k (clear zero) step last (fun (rc : V) => branch rc z reject (ret z)
+            (fun (h : E rc z) => bad) (fun (h : E rc z -> SegmentVoid) => ok)))
+          (fun (busy : E s z -> SegmentVoid) => denied))))
+        (fun (different : E v want -> SegmentVoid) => bad))
+
+# No read through a missing-level sentinel. Only tagged shared leaves yield their exact direct-map frame.
+def SegmentLeafLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpgWalk : V -> V -> (V -> R) -> R)
+    (a : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SegmentVoid) -> S b) -> S (eq x y a b))
+    (L : V -> V -> Prop) (Slot : V -> Prop) (Leaf : V -> V -> Prop)
+    (walk : forall (k : V -> R), (forall (x : V), Slot x -> S (k x)) -> S (cpgWalk a (lit 0x0) k))
+    (guard : forall (x y : V) (b c : R), S b -> ((L x y -> SegmentVoid) -> S c) -> S (lt x y b c))
+    (read : forall (x : V) (k : V -> R), Slot x -> (L x (lit 0xffff800000000000) -> SegmentVoid) ->
+      (forall (v : V), Leaf x v -> S (k v)) -> S (read64 x (lit 0x0) k))
+    (miss : S (ret (lit 0x0)))
+    (hit : forall (x v : V), Leaf x v -> E (band v (lit 0x70000000000000)) (lit 0x70000000000000) ->
+      S (ret (bor (band v (lit 0xffffffffff000)) (lit 0xffff800000000000)))),
+    S (Plan_segmentPage V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 cpgWalk a)
+
+theorem SegmentLeaf : SegmentLeafLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpgWalk : V -> V -> (V -> R) -> R)
+    (a : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SegmentVoid) -> S b) -> S (eq x y a b))
+    (L : V -> V -> Prop) (Slot : V -> Prop) (Leaf : V -> V -> Prop)
+    (walk : forall (k : V -> R), (forall (x : V), Slot x -> S (k x)) -> S (cpgWalk a (lit 0x0) k))
+    (guard : forall (x y : V) (b c : R), S b -> ((L x y -> SegmentVoid) -> S c) -> S (lt x y b c))
+    (read : forall (x : V) (k : V -> R), Slot x -> (L x (lit 0xffff800000000000) -> SegmentVoid) ->
+      (forall (v : V), Leaf x v -> S (k v)) -> S (read64 x (lit 0x0) k))
+    (miss : S (ret (lit 0x0)))
+    (hit : forall (x v : V), Leaf x v -> E (band v (lit 0x70000000000000)) (lit 0x70000000000000) ->
+      S (ret (bor (band v (lit 0xffffffffff000)) (lit 0xffff800000000000)))) =>
+    let z := lit 0x0;
+    let base := lit 0xffff800000000000;
+    let tag := lit 0x70000000000000;
+    let addr := fun (v : V) => bor (band v (lit 0xffffffffff000)) base;
+    let check := fun (v : V) => eq (band v tag) tag (ret (addr v)) (ret z);
+    walk (fun (x : V) => lt x base (ret z) (read64 x z check)) (fun (x : V) (slot : Slot x) =>
+      guard x base (ret z) (read64 x z check) miss (fun (high : L x base -> SegmentVoid) =>
+        read x check slot high (fun (v : V) (leaf : Leaf x v) =>
+          branch (band v tag) tag (ret (addr v)) (ret z) (hit x v leaf)
+            (fun (other : E (band v tag) tag -> SegmentVoid) => miss))))
+
+# Free-slot query may return an owner only if unused or both removed and leaf-free. Writer count alone is insufficient.
+def SegmentRecycleLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SegmentVoid) -> S b) -> S (eq x y a b))
+    (Field : V -> V -> Prop)
+    (read : forall (x : V) (k : V -> R), (forall (v : V), Field x v -> S (k v)) -> S (read64 p x k))
+    (same : forall (x : V) (a b : R), S a -> S (eq x x a b))
+    (skip : S (ret (lit 0x0)))
+    (fresh : forall (id : V), Field (lit 0x8) id -> E id (lit 0x0) -> S (ret p))
+    (idle : forall (flag refs : V), Field (lit 0x40) flag -> (E flag (lit 0x0) -> SegmentVoid) ->
+      Field (lit 0x10) refs -> E refs (lit 0x0) -> S (ret p)),
+    S (Plan_segmentMatch V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 p (lit 0x0) (lit 0x0))
+
+theorem SegmentRecycle : SegmentRecycleLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SegmentVoid) -> S b) -> S (eq x y a b))
+    (Field : V -> V -> Prop)
+    (read : forall (x : V) (k : V -> R), (forall (v : V), Field x v -> S (k v)) -> S (read64 p x k))
+    (same : forall (x : V) (a b : R), S a -> S (eq x x a b))
+    (skip : S (ret (lit 0x0)))
+    (fresh : forall (id : V), Field (lit 0x8) id -> E id (lit 0x0) -> S (ret p))
+    (idle : forall (flag refs : V), Field (lit 0x40) flag -> (E flag (lit 0x0) -> SegmentVoid) ->
+      Field (lit 0x10) refs -> E refs (lit 0x0) -> S (ret p)) =>
+    let z := lit 0x0;
+    let idoff := lit 0x8;
+    let removed := lit 0x40;
+    let count := lit 0x10;
+    let take := eq z z (ret p) (ret z);
+    let test := fun (v : V) => eq v z (ret p) (ret z);
+    let lookup := eq z idoff (read64 p idoff test)
+      (eq z (lit 0x20) (read64 p (lit 0x20) test) (read64 p (lit 0x30) test));
+    let keep := eq z z (ret z) lookup;
+    let no := same z (ret z) lookup skip;
+    let refs := fun (v : V) => eq v z take keep;
+    let retired := read64 p count refs;
+    let state := fun (flag : V) => eq flag z keep retired;
+    let used := read64 p removed state;
+    read idoff (fun (id : V) => eq id z take used) (fun (id : V) (hi : Field idoff id) =>
+      branch id z take used (fun (empty : E id z) => same z (ret p) (ret z) (fresh id hi empty))
+        (fun (allocated : E id z -> SegmentVoid) => read removed state (fun (flag : V) (hf : Field removed flag) =>
+          branch flag z keep retired (fun (live : E flag z) => no) (fun (gone : E flag z -> SegmentVoid) =>
+            read count refs (fun (v : V) (hv : Field count v) =>
+              branch v z take keep (fun (zero : E v z) => same z (ret p) (ret z) (idle flag v hf gone hv zero))
+                (fun (busy : E v z -> SegmentVoid) => no))))))

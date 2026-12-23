@@ -1,11 +1,5 @@
 import LinuxFlow
-
-# A set bit in the expanded XOR selects the unequal continuation.
-def refusalEq (X : Type) (a b : W64) (yes no : (W64 -> X)) (state : W64) : X :=
-  let B := X -> X -> X;
-  let join := fun (l h : B) (t f : X) => l t (h t f);
-  wPack (wXor a b) B join join join join join join
-    (fun (t f : X) => t) (fun (t f : X) => f) (no state) (yes state)
+import SyscallEq
 
 # The lookup is a pure observation: for any context it acts exactly
 # as passing the resulting tag to its continuation. This one interface
@@ -98,8 +92,10 @@ def SyscallRefusalLaw : Prop := forall (X : Type) (ret : W64 -> (W64 -> X))
     (write8 write16 write32 store : W64 -> W64 -> W64 -> (W64 -> X) -> (W64 -> X))
     (alarm clone event fd flock meta futex identity : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
     (getFS getGS : (W64 -> (W64 -> X)) -> (W64 -> X))
-    (setFS setGS links localSocket loopSocket memory options pipe platform poll
-      replace robustGet signal request stat storage : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (setFS setGS links localSocket loopSocket memory pipe platform poll
+      replace robustGet : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (dispatchService : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (signal request stat storage : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
     (pid : (W64 -> (W64 -> X)) -> (W64 -> X)) (retire : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
     (self tid : (W64 -> (W64 -> X)) -> (W64 -> X)) (timer : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
     (userOk : W64 -> W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X)) (waitChild : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
@@ -114,8 +110,8 @@ def SyscallRefusalLaw : Prop := forall (X : Type) (ret : W64 -> (W64 -> X))
     write8 write16 write32 store
     (fun (number : W64) (k : W64 -> (W64 -> X)) => miss number (gate number k))
     alarm clone event fd flock meta futex identity getFS getGS
-    setFS setGS links localSocket loopSocket memory options pipe platform poll
-    replace robustGet signal request stat storage pid retire self tid timer userOk waitChild tls frame)
+    setFS setGS links localSocket loopSocket memory pipe platform poll
+    replace robustGet dispatchService signal request stat storage pid retire self tid timer userOk waitChild tls frame)
 
 theorem syscallRefusal : SyscallRefusalLaw := fun (X : Type) (ret : W64 -> (W64 -> X))
     (lt : W64 -> W64 -> (W64 -> X) -> (W64 -> X) -> (W64 -> X))
@@ -124,8 +120,10 @@ theorem syscallRefusal : SyscallRefusalLaw := fun (X : Type) (ret : W64 -> (W64 
     (write8 write16 write32 store : W64 -> W64 -> W64 -> (W64 -> X) -> (W64 -> X))
     (alarm clone event fd flock meta futex identity : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
     (getFS getGS : (W64 -> (W64 -> X)) -> (W64 -> X))
-    (setFS setGS links localSocket loopSocket memory options pipe platform poll
-      replace robustGet signal request stat storage : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (setFS setGS links localSocket loopSocket memory pipe platform poll
+      replace robustGet : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (dispatchService : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (signal request stat storage : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
     (pid : (W64 -> (W64 -> X)) -> (W64 -> X)) (retire : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
     (self tid : (W64 -> (W64 -> X)) -> (W64 -> X)) (timer : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
     (userOk : W64 -> W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X)) (waitChild : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
@@ -144,9 +142,75 @@ theorem syscallRefusal : SyscallRefusalLaw := fun (X : Type) (ret : W64 -> (W64 
       write8 write16 write32 store
       (fun (number : W64) (k : W64 -> (W64 -> X)) => miss number (g number k))
       alarm clone event fd flock meta futex identity getFS getGS
-      setFS setGS links localSocket loopSocket memory options pipe platform poll
-      replace robustGet signal request stat storage pid retire self tid timer userOk waitChild tls frame);
+      setFS setGS links localSocket loopSocket memory pipe platform poll
+      replace robustGet dispatchService signal request stat storage pid retire self tid timer userOk waitChild tls frame);
   let finish := fun (eq : Equal) (h : run eq gate) => h;
   let dispatch := fun (eq : Equal) (h : run eq (fun (n : W64) (k : W64 -> (W64 -> X)) => k 0x0)) =>
     finish eq (zero (fun (lookup : ReadTag X) => run eq (fun (n : W64) => lookup)) h);
   dispatch (refusalEq X) denied
+
+# A successful secondary tag check must pass both the original frame and
+# the number read from that frame. No other observations occur here.
+def ServiceRouteLaw : Prop := forall (X : Type) (ret : W64 -> (W64 -> X))
+    (lt : W64 -> W64 -> (W64 -> X) -> (W64 -> X) -> (W64 -> X))
+    (plus sat wrap mul band bor bxor shl shr : W64 -> W64 -> W64)
+    (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (write8 write16 write32 store : W64 -> W64 -> W64 -> (W64 -> X) -> (W64 -> X))
+    (alarm clone event fd flock meta futex identity : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (getFS getGS : (W64 -> (W64 -> X)) -> (W64 -> X))
+    (setFS setGS links localSocket loopSocket memory pipe platform poll
+      replace robustGet : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (dispatchService : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (signal request stat storage : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (pid : (W64 -> (W64 -> X)) -> (W64 -> X)) (retire : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (self tid : (W64 -> (W64 -> X)) -> (W64 -> X)) (timer : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (userOk : W64 -> W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X)) (waitChild : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (tls frame : W64) (x : W64) (P : (W64 -> X) -> Prop)
+    (saved lookupEvent : W64 -> (W64 -> X) -> (W64 -> X))
+    (gate : W64 -> ReadTag X) (service : GateReturns X gate x 0x22)
+    (safe : P (saved frame (lookupEvent x (dispatchService frame x ret)))),
+  P (Plan_linuxCall W64 (W64 -> X) (fun (w : W64) => w) ret (refusalEq X) lt
+    plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+    (fun (base off : W64) (k : W64 -> (W64 -> X)) =>
+      refusalEq X off 0x70 (saved base (k x)) (read64 base off k))
+    write8 write16 write32 store
+    (fun (number : W64) (k : W64 -> (W64 -> X)) => lookupEvent number (gate number k))
+    alarm clone event fd flock meta futex identity getFS getGS
+    setFS setGS links localSocket loopSocket memory pipe platform poll
+    replace robustGet dispatchService signal request stat storage pid retire self tid timer userOk waitChild tls frame)
+
+theorem serviceRoute : ServiceRouteLaw := fun (X : Type) (ret : W64 -> (W64 -> X))
+    (lt : W64 -> W64 -> (W64 -> X) -> (W64 -> X) -> (W64 -> X))
+    (plus sat wrap mul band bor bxor shl shr : W64 -> W64 -> W64)
+    (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (write8 write16 write32 store : W64 -> W64 -> W64 -> (W64 -> X) -> (W64 -> X))
+    (alarm clone event fd flock meta futex identity : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (getFS getGS : (W64 -> (W64 -> X)) -> (W64 -> X))
+    (setFS setGS links localSocket loopSocket memory pipe platform poll
+      replace robustGet : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (dispatchService : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (signal request stat storage : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (pid : (W64 -> (W64 -> X)) -> (W64 -> X)) (retire : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (self tid : (W64 -> (W64 -> X)) -> (W64 -> X)) (timer : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (userOk : W64 -> W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X)) (waitChild : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (tls frame : W64) (x : W64) (P : (W64 -> X) -> Prop)
+    (saved lookupEvent : W64 -> (W64 -> X) -> (W64 -> X))
+    (gate : W64 -> ReadTag X) (service : GateReturns X gate x 0x22)
+    (safe : P (saved frame (lookupEvent x (dispatchService frame x ret)))) =>
+  # First transport the lookup, keeping tag comparisons abstract.
+  # The 34 primary tests resolve before the secondary action.
+  let Equal := W64 -> W64 -> (W64 -> X) -> (W64 -> X) -> (W64 -> X);
+  let run := fun (eq : Equal) (g : W64 -> ReadTag X) =>
+    P (Plan_linuxCall W64 (W64 -> X) (fun (w : W64) => w) ret eq lt
+      plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+      (fun (base off : W64) (k : W64 -> (W64 -> X)) =>
+        refusalEq X off 0x70 (saved base (k x)) (read64 base off k))
+      write8 write16 write32 store
+      (fun (number : W64) (k : W64 -> (W64 -> X)) => lookupEvent number (g number k))
+      alarm clone event fd flock meta futex identity getFS getGS
+      setFS setGS links localSocket loopSocket memory pipe platform poll
+      replace robustGet dispatchService signal request stat storage pid retire self tid timer userOk waitChild tls frame);
+  let finish := fun (eq : Equal) (h : run eq gate) => h;
+  let dispatch := fun (eq : Equal) (h : run eq (fun (n : W64) (k : W64 -> (W64 -> X)) => k 0x22)) =>
+    finish eq (service (fun (lookup : ReadTag X) => run eq (fun (n : W64) => lookup)) h);
+  dispatch (refusalEq X) safe

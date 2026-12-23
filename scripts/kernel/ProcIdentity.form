@@ -1,0 +1,193 @@
+import ProcIdentityLaw
+import Samples
+
+system implements Architecture
+# Serialized snapshots. taskName and PR_SET_NAME both reserve byte 15 for NUL.
+string piName "Name:"
+string piState "State:"
+string piRun "R (running)"
+string piSleep "S (sleeping)"
+string piDead "Z (zombie)"
+string piTgid "Tgid:"
+string piPid "Pid:"
+string piParent "PPid:"
+string piUid "Uid:"
+string piGid "Gid:"
+string piGroup "NSpgid:"
+string piSession "NSsid:"
+string piThreads "Threads:"
+string piPending "SigPnd:"
+string piBlocked "SigBlk:"
+
+proc procIdentity out tag
+local self leader ok
+if tag == 4 goto valid
+if tag != 5 goto bad
+self = call taskSelf
+leader = load64 self 16
+ok = call piStatus out leader self
+return ok
+valid:
+self = call taskSelf
+leader = load64 self 16
+ok = call piComm out leader 0
+return ok
+bad:
+return 0
+end
+
+# Escape only LF and backslash in status. comm returns bytes unchanged.
+proc piComm out leader escaped
+local p i c ok
+p = leader + 104
+i = 0
+scan:
+c = load8 p
+if c == 0 goto done
+if escaped == 0 goto emit
+if c == 92 goto prefix
+if c != 10 goto emit
+c = 110
+prefix:
+ok = call procByte out 92
+if ok == 0 goto bad
+emit:
+ok = call procByte out c
+if ok == 0 goto bad
+p = p + 1
+i = i + 1
+if i < 15 goto scan
+done:
+ok = call procByte out 10
+return ok
+bad:
+return 0
+end
+
+# Same live-slot exclusions as taskAlone, including the calling thread here.
+proc piCount leader
+local i n t s g
+i = 0
+n = 0
+scan:
+t = call taskAt i
+s = load64 t
+if s == 0 goto next
+if s == 4 goto next
+if s == 5 goto next
+g = load64 t 16
+if g != leader goto next
+n = n + 1
+next:
+i = i + 1
+if i < 64 goto scan
+return n
+end
+
+proc piLine out label value kind
+local ok v
+ok = call procText out label
+if ok == 0 goto bad
+ok = call procByte out 9
+if ok == 0 goto bad
+if kind == 1 goto creds
+if kind == 2 goto bits
+ok = call procNumber out value
+goto finish
+creds:
+# All four IDs coincide under identitySet.
+ok = call procNumber out value
+if ok == 0 goto bad
+ok = call procByte out 9
+if ok == 0 goto bad
+ok = call procNumber out value
+if ok == 0 goto bad
+ok = call procByte out 9
+if ok == 0 goto bad
+ok = call procNumber out value
+if ok == 0 goto bad
+ok = call procByte out 9
+if ok == 0 goto bad
+ok = call procNumber out value
+goto finish
+bits:
+v = value >> 32
+ok = call procHex out v
+if ok == 0 goto bad
+v = value & 0xffffffff
+ok = call procHex out v
+finish:
+if ok == 0 goto bad
+ok = call procByte out 10
+return ok
+bad:
+return 0
+end
+
+proc piStatus out leader self
+local label ok v p
+label = addr piName
+ok = call procText out label
+if ok == 0 goto bad
+ok = call procByte out 9
+if ok == 0 goto bad
+ok = call piComm out leader 1
+if ok == 0 goto bad
+label = addr piState
+ok = call procText out label
+if ok == 0 goto bad
+ok = call procByte out 9
+if ok == 0 goto bad
+v = load64 leader
+label = addr piRun
+if v == 1 goto show
+if v == 7 goto show
+label = addr piDead
+if v == 5 goto show
+label = addr piSleep
+show:
+ok = call procText out label
+if ok == 0 goto bad
+ok = call procByte out 10
+if ok == 0 goto bad
+v = load64 leader 8
+label = addr piTgid
+ok = call piLine out label v 0
+if ok == 0 goto bad
+label = addr piPid
+ok = call piLine out label v 0
+if ok == 0 goto bad
+v = load64 leader 32
+label = addr piParent
+ok = call piLine out label v 0
+if ok == 0 goto bad
+label = addr piUid
+ok = call piLine out label 1000 1
+if ok == 0 goto bad
+label = addr piGid
+ok = call piLine out label 1000 1
+if ok == 0 goto bad
+v = load64 leader Job_pgid
+label = addr piGroup
+ok = call piLine out label v 0
+if ok == 0 goto bad
+v = load64 leader Job_sid
+label = addr piSession
+ok = call piLine out label v 0
+if ok == 0 goto bad
+v = call piCount leader
+label = addr piThreads
+ok = call piLine out label v 0
+if ok == 0 goto bad
+p = call signalState leader self
+v = load64 p 8
+label = addr piPending
+ok = call piLine out label v 2
+if ok == 0 goto bad
+v = load64 p
+label = addr piBlocked
+ok = call piLine out label v 2
+return ok
+bad:
+return 0
+end

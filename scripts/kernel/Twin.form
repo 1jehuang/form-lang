@@ -1,0 +1,110 @@
+import TwinLaw
+import TwinOwner
+
+system implements Architecture
+# Private to the serialized supervisor. Zero owner means no outstanding AP.
+space twinState 16
+
+# Return the selected physical root, never a pointer to live kernel globals.
+proc twinCandidate t self
+local x g
+if t == self goto skip
+x = load64 t
+if x != 1 goto skip
+x = load64 t 200
+if x != 0 goto skip
+g = load64 t 16
+x = load64 g 1096
+if x != 0 goto skip
+x = load64 g 1088
+if x != 0 goto skip
+x = load64 t 400
+if x != 0x23 goto skip
+x = load64 t 424
+if x != 0x1b goto skip
+x = load64 t 408
+x = x & 0xffffffffffdaf22a
+if x != 0x202 goto skip
+x = load64 t 392
+if x >= 0x800000000000 goto skip
+x = load64 t 416
+if x >= 0x800000000000 goto skip
+x = load64 g 24
+return x
+skip:
+return 0
+end
+
+# The mailbox has matching offsets only in these three disjoint ranges.
+proc twinSnapshot dst src
+local d s
+d = dst + 80
+s = src + 80
+call kCopy d s 16
+d = dst + 256
+s = src + 256
+call kCopy d s 176
+d = dst + 512
+s = src + 512
+call kCopy d s 512
+return 0
+end
+
+proc twinStart
+local p page x self i left t root
+p = addr twinState
+x = load64 p
+if x != 0 goto fail
+x = call cpuCount
+if x == 1 goto done
+if x != 2 goto fail
+self = call taskSelf
+i = load64 p 8
+left = 64
+scan:
+i = i + 1
+i = i & 63
+t = call taskAt i
+root = call twinCandidate t self
+if root == 0 goto skip
+page = addr twinPage
+store64 page root 8
+call twinSnapshot page t
+store64 p i 8
+store64 p t
+x = call twinDoor 1
+if x != 1 goto fail
+done:
+return 0
+skip:
+left = left - 1
+if left != 0 goto scan
+return 0
+fail:
+call kHalt 125
+return 0
+end
+
+proc twinJoin
+local p page t x action
+p = addr twinState
+t = load64 p
+if t == 0 goto done
+x = call twinDoor 2
+if x != 1 goto fail
+page = addr twinPage
+action = load64 page 16
+if action > 2 goto fail
+call twinSnapshot t page
+if action == 0 goto release
+x = load64 page 24
+store64 t x 440
+store64 t 7
+release:
+store64 p 0
+done:
+return 0
+fail:
+call kHalt 125
+return 0
+end

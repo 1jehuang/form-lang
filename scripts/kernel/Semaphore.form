@@ -1,0 +1,351 @@
+import SemaphoreLaw
+import Frame
+
+system implements Architecture
+# Serialized guest IPC namespace. All tasks have uid/gid 1000, no bypass.
+# 32 slots: positive id (zero free), key, count, owner mode, 32 u16s.
+# IDs never wrap. The only writer of live cells during semop is commit.
+space semSlots 3072
+space semSerial 8
+space semStage 64
+space semBuffers 512
+const SEM_INVALID 0xffffffffffffffea
+const SEM_DENIED 0xfffffffffffffff3
+const SEM_RANGE 0xffffffffffffffde
+const SEM_UNSUPPORTED 0xffffffffffffffa1
+const SEM_AGAIN 0xfffffffffffffff5
+
+proc semFind id
+local p i v
+if id == 0 goto missing
+p = addr semSlots
+i = 0
+scan:
+if i >= 32 goto missing
+v = load64 p
+if v == id goto found
+p = p + 96
+i = i + 1
+goto scan
+found:
+return p
+missing:
+return 0
+end
+
+proc semCreate p key count flags
+local seq v
+if count == 0 goto bad
+if p == 0 goto full
+seq = addr semSerial
+v = load64 seq
+if v >= 0x7fffffff goto full
+v = v + 1
+call kZero p 96
+store64 seq v
+store64 p key 8
+store64 p count 16
+flags = flags & 448
+store64 p flags 24
+store64 p v
+return v
+bad:
+return SEM_INVALID
+full:
+return 0xffffffffffffffe4
+end
+
+proc semGet key count flags
+local i p spare v mode
+if count > 32 goto bad
+if flags >= 2048 goto unsupported
+p = addr semSlots
+i = 0
+spare = 0
+scan:
+if i >= 32 goto create
+v = load64 p
+if v == 0 goto free
+if key == 0 goto next
+mode = load64 p 8
+if mode != key goto next
+mode = flags & 1536
+if mode == 1536 goto exists
+mode = load64 p 16
+if mode < count goto bad
+mode = load64 p 24
+mode = mode >> 6
+p = flags >> 3
+i = flags >> 6
+p = p | i
+p = p | flags
+p = p & 7
+i = p & mode
+if i != p goto denied
+return v
+free:
+spare = p
+next:
+i = i + 1
+p = p + 96
+goto scan
+create:
+if key == 0 goto allocate
+v = flags & 512
+if v == 0 goto absent
+allocate:
+v = call semCreate spare key count flags
+return v
+absent:
+return 0xfffffffffffffffe
+exists:
+return 0xffffffffffffffef
+denied:
+return SEM_DENIED
+bad:
+return SEM_INVALID
+unsupported:
+return SEM_UNSUPPORTED
+end
+
+proc semCtl p index cmd value
+local n mode cell
+if p == 0 goto bad
+if cmd == 0 goto remove
+if cmd == 12 goto check
+if cmd != 16 goto unsupported
+check:
+n = load64 p 16
+if index >= n goto bad
+mode = load64 p 24
+cell = index * 2
+cell = cell + p
+if cmd == 12 goto get
+mode = mode & 128
+if mode == 0 goto denied
+value = value & 0xffffffff
+if value > 32767 goto range
+store16 cell value 32
+return 0
+get:
+mode = mode & 256
+if mode == 0 goto denied
+n = load16 cell 32
+return n
+remove:
+store64 p 0
+return 0
+range:
+return SEM_RANGE
+bad:
+return SEM_INVALID
+denied:
+return SEM_DENIED
+unsupported:
+return SEM_UNSUPPORTED
+end
+
+# Validate every index before attempting even the first operation. SEM_UNDO
+# requires per-process exit accounting and is not silently accepted.
+proc semAccess p ops count
+local n need v
+n = load64 p 16
+need = 256
+scan:
+if count == 0 goto check
+v = load16 ops
+if v >= n goto big
+v = load16 ops 4
+if v == 0 goto valid
+if v != 2048 goto unsupported
+valid:
+v = load16 ops 2
+if v == 0 goto next
+need = 128
+next:
+ops = ops + 6
+count = count - 1
+goto scan
+check:
+v = load64 p 24
+v = v & need
+if v == 0 goto denied
+return 0
+big:
+return 0xffffffffffffffe5
+denied:
+return SEM_DENIED
+unsupported:
+return SEM_UNSUPPORTED
+end
+
+# Repeated indices see earlier speculative changes. A negative short is
+# decoded by magnitude, including -32768. Only a complete walk publishes.
+proc semApply p ops count ticks
+local stage cell delta v
+p = p + 32
+stage = addr semStage
+call kCopy stage p 64
+scan:
+if count == 0 goto commit
+cell = load16 ops
+if cell >= 32 goto big
+cell = cell * 2
+cell = stage + cell
+v = load16 cell
+delta = load16 ops 2
+if delta == 0 goto zero
+if delta >= 32768 goto subtract
+v = v + delta
+if v > 32767 goto range
+goto save
+subtract:
+delta = 65536 - delta
+if v < delta goto blocked
+v = v - delta
+save:
+store16 cell v
+goto next
+zero:
+if v != 0 goto blocked
+next:
+ops = ops + 6
+count = count - 1
+goto scan
+commit:
+call kCopy p stage 64
+return 0
+blocked:
+v = load16 ops 4
+if v != 0 goto again
+v = call kSleep ticks
+if v == 0 goto again
+return v
+again:
+return SEM_AGAIN
+range:
+return SEM_RANGE
+big:
+return 0xffffffffffffffe5
+end
+
+# One lazily retained page per 8 KiB Task slot. No dependency on mutable
+# user storage after blocking. Task completion clears the deadline and a
+# fresh invocation always overwrites the entire consumed prefix.
+proc semBuffer t
+local base slot page
+base = call taskAt 0
+if t < base goto bad
+slot = t - base
+slot = slot >> 13
+if slot >= 64 goto bad
+slot = slot * 8
+base = addr semBuffers
+slot = base + slot
+page = load64 slot
+if page != 0 goto done
+page = call kAlloc 4096
+store64 slot page
+done:
+return page
+bad:
+return 0
+end
+
+proc semSnapshot buf ops count
+local bytes v
+if count == 0 goto bad
+if count > 500 goto bad
+bytes = count * 6
+v = call userOk ops bytes 0
+if v == 0 goto fault
+call kCopy buf ops bytes
+return 0
+fault:
+return 0xfffffffffffffff2
+bad:
+return SEM_INVALID
+end
+
+proc semAttempt p buf count ticks
+local v
+if count == 0 goto bad
+if count > 500 goto bad
+if p == 0 goto bad
+if buf == 0 goto bad
+v = call semAccess p buf count
+if v != 0 goto done
+v = call semApply p buf count ticks
+done:
+return v
+bad:
+return SEM_INVALID
+end
+
+proc semOp p ops count timeout
+local ticks v buf
+if count == 0 goto bad
+if count > 500 goto many
+v = call taskSelf
+ticks = load64 v 56
+buf = call semBuffer v
+if buf == 0 goto memory
+if ticks != 0 goto retry
+ticks = 0xffffffffffffffff
+if timeout == 0 goto probe
+ticks = call fxTime timeout
+if ticks >= 0x8000000000000000 goto error
+probe:
+v = call semSnapshot buf ops count
+if v != 0 goto done
+goto attempt
+retry:
+if p == 0 goto removed
+attempt:
+v = call semAttempt p buf count ticks
+done:
+return v
+removed:
+return 0xffffffffffffffd5
+error:
+return ticks
+bad:
+return SEM_INVALID
+many:
+return 0xfffffffffffffff9
+memory:
+return 0xfffffffffffffff4
+end
+
+proc semCall frame
+local nr id arg count extra v
+nr = load64 frame Frame_rax
+id = load64 frame Frame_rdi
+id = id & 0xffffffff
+arg = load64 frame Frame_rsi
+count = load64 frame Frame_rdx
+count = count & 0xffffffff
+if nr == 64 goto get
+if id > 0x7fffffff goto bad
+id = call semFind id
+extra = load64 frame Frame_r10
+if nr == 66 goto ctl
+if nr == 220 goto operate
+if nr != 65 goto unknown
+extra = 0
+operate:
+v = call semOp id arg count extra
+return v
+ctl:
+arg = arg & 0xffffffff
+v = call semCtl id arg count extra
+return v
+get:
+arg = arg & 0xffffffff
+v = call semGet id arg count
+return v
+bad:
+return SEM_INVALID
+unknown:
+return 0xffffffffffffffda
+end

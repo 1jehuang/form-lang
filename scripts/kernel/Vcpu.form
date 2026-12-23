@@ -1,5 +1,5 @@
 system
-# Single fresh BSP. Linux x86 kvm_cpuid2: header + 256 entries of 40 bytes.
+# Fresh BSP and optional secondary. Linux x86 kvm_cpuid2: header + 256 entries of 40 bytes.
 space vrSupported 10248
 space vrGuest 168
 space vrSpecial 312
@@ -12,8 +12,11 @@ const vrSetGeneral 0x4090ae82
 
 # Construct only scalar leaves 0, 1, 80000000 and 80000001. No nested
 # virtualization, hypervisor leaves, extended state or AVX-family features.
-proc vrFeatures kvm vcpu
-local src dst n seen fn flags bit x rc
+proc vrFeatures kvm vcpu id
+local src dst n seen fn flags bit x rc policy count
+policy = addr runPolicy
+count = load64 policy 16
+if id >= count goto fail
 src = addr vrSupported
 dst = addr vrGuest
 store64 src 256
@@ -56,6 +59,10 @@ x = load32 src 12
 store32 dst x 60
 x = load32 src 16
 x = x & 0xff00
+rc = id << 24
+x = x | rc
+rc = count << 16
+x = x | rc
 store32 dst x 64
 x = load32 src 20
 x = x & 0x40000000
@@ -66,6 +73,9 @@ x = load32 src 24
 rc = x & 0x07000000
 if rc != 0x07000000 goto fail
 x = x & 0x078bfbff
+if count == 1 goto topology
+x = x | 0x10000000
+topology:
 store32 dst x 72
 goto record
 extended:
@@ -115,7 +125,7 @@ end
 
 proc vmRegisters kvm vcpu
 local s p endp r rc
-rc = call vrFeatures kvm vcpu
+rc = call vrFeatures kvm vcpu 0
 if rc != 1 goto fail
 s = addr vrSpecial
 rc = call runSys vcpu vrGetSpecial s 0 16

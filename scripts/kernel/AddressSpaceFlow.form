@@ -1,5 +1,40 @@
 import Words
 
+def Plan_spFrame (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (state arena page mode : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let good := ret (lit 0x1);
+  lt page (lit 0xffff800000100000) bad (eq (band page (lit 0xfff)) z
+    (read64 arena z (fun (cursor : V) => lt page (plus cursor (lit 0xffff800000000000))
+      (read64 state z (fun (archive : V) => eq archive z bad
+        (read64 archive (lit 0x8) (fun (size : V) =>
+          let last := plus archive size;
+          eq mode (lit 0x1)
+            (lt page archive bad (lt last (plus page (lit 0x1000)) bad good))
+            (lt page (lit 0xffff800000400000)
+              (eq mode (lit 0x2) (lt page archive good bad) bad)
+              (lt page last bad good)))))) bad)) bad)
+
+def Plan_spLeaf (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed decode : V -> (V -> R) -> R) (entry : V -> V -> (V -> R) -> R)
+    (bits : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let good := ret (lit 0x1);
+  decode bits (fun (p : V) => allowed p (fun (ok : V) => eq ok z bad
+    (lt bits (lit 0x1000) (eq (band bits (lit 0xff)) (lit 0x4) good bad)
+      (entry (band bits (lit 0xffffffffff000)) p (fun (expect : V) =>
+        eq (band bits (lit 0xff0fffffffffff9f)) expect good bad)))))
+
 def Plan_spPut (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -14,8 +49,10 @@ def Plan_spWalk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (copyBytes prefixWords fillWords : V -> V -> V -> (V -> R) -> R)
-    (take : (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (copyBytes prefixWords : V -> V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (fillWords : V -> V -> V -> (V -> R) -> R)
+    (take : (V -> R) -> R) (refOp frame : V -> V -> (V -> R) -> R)
+    (leafOk put : V -> (V -> R) -> R)
     (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
     (resume : V -> V -> V -> V -> V -> V -> V -> R)
     (backed : V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -33,8 +70,10 @@ def Plan_spWalk_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (copyBytes prefixWords fillWords : V -> V -> V -> (V -> R) -> R)
-    (take : (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (copyBytes prefixWords : V -> V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (fillWords : V -> V -> V -> (V -> R) -> R)
+    (take : (V -> R) -> R) (refOp frame : V -> V -> (V -> R) -> R)
+    (leafOk put : V -> (V -> R) -> R)
     (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
     (resume : V -> V -> V -> V -> V -> V -> V -> R)
     (backed : V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -51,23 +90,42 @@ def Plan_spWalk_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let runWords := prefixWords slot (shr (sat limit off) (lit 0x3)) bits (fun (n : V) =>
       let skip := step (shl n (lit 0x3));
       eq bits z skip (eq dst z skip (fillWords target bits n (fun (ignored : V) => skip))));
-    # Shared PTs and borrowed leaves are copied verbatim but never released.
+    # Identity PTs and archive views are copied without taking a registry reference.
     let next := step (lit 0x8);
     let shared := eq dst z next (store target z bits next);
     let owned := backed src dst level low fresh limit off bits;
+    let bad := ret z;
+    let flags := band bits (lit 0xfff0000000000f9f);
+    let phys := band bits (lit 0xffffffffff000);
+    let identity := eq flags (lit 0x3) (lt phys (lit 0x100000) bad
+      (lt phys (lit 0x400000) shared bad)) bad;
+    let view := eq (band bits (lit 0x10000000000402)) (lit 0x10000000000000)
+      (frame (plus phys (lit 0xffff800000000000)) (lit 0x1)
+        (fun (ok : V) => eq ok z bad shared)) bad;
+    let doneRef := fun (ignored : V) => next;
+    let publish := eq dst z (refOp bits z doneRef)
+      (store target z bits (refOp bits (lit 0x1) doneRef));
+    let registered := frame (plus phys (lit 0xffff800000000000)) z
+      (fun (ok : V) => eq ok z bad publish);
+    let alias := eq (band bits (lit 0x80f0000000000800)) (lit 0x80f0000000000000) registered
+      (eq (band bits (lit 0x80f0000000000c02)) (lit 0x8070000000000000) registered bad);
+    let ordinary := eq (band bits (lit 0x20000000000000)) z owned view;
     let classify := eq level (lit 0x1)
-      (lt bits (lit 0x1000) runWords
-        (eq (band bits (lit 0x20000000000000)) z owned shared)) owned;
+      (leafOk bits (fun (ok : V) => eq ok z bad (lt bits (lit 0x1000) runWords
+        (eq (band bits (lit 0xc0000000000000)) z ordinary alias))))
+      (eq flags (lit 0x7) owned bad);
     eq bits z runWords (eq low z classify
-      (eq level (lit 0x2) (lt off (lit 0x10) shared classify) classify)))) finish
+      (eq level (lit 0x2) (lt off (lit 0x10) identity classify) classify)))) finish
 
 def Plan_spWalk_backed (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (copyBytes prefixWords fillWords : V -> V -> V -> (V -> R) -> R)
-    (take : (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (copyBytes prefixWords : V -> V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (fillWords : V -> V -> V -> (V -> R) -> R)
+    (take : (V -> R) -> R) (refOp frame : V -> V -> (V -> R) -> R)
+    (leafOk put : V -> (V -> R) -> R)
     (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
     (resume : V -> V -> V -> V -> V -> V -> V -> R)
     (backed : V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -77,20 +135,24 @@ def Plan_spWalk_backed (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let base := lit 0xffff800000000000;
   let child := plus (band bits (lit 0xffffffffff000)) base;
   let descend := visit src dst level low fresh limit off child;
-  eq dst z (descend z) (take (fun (page : V) =>
+  frame child (shl fresh (lit 0x1)) (fun (valid : V) => eq valid z (ret z)
+    (eq dst z (current (fun (active : V) =>
+      eq child (plus (band active (lit 0xffffffffff000)) base) (ret z) (descend z))) (take (fun (page : V) =>
     # Publish before recursion so a failed clone remains reachable for cleanup.
     let link := fun (flags : V) =>
       store (plus dst off) z (bor (sat page base) flags) (descend page);
-    eq page z (ret z) (eq fresh z (link (band bits (lit 0xfff0000000000fff)))
-      (link (lit 0x7)))))
+    eq page z (ret z) (eq page child (ret z) (frame page z (fun (ok : V) => eq ok z (ret z) (eq fresh z (link (band bits (lit 0xfff0000000000fff)))
+      (link (lit 0x7))))))))))
 
 def Plan_spWalk_visit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (copyBytes prefixWords fillWords : V -> V -> V -> (V -> R) -> R)
-    (take : (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (copyBytes prefixWords : V -> V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (fillWords : V -> V -> V -> (V -> R) -> R)
+    (take : (V -> R) -> R) (frame : V -> V -> (V -> R) -> R)
+    (leafOk put : V -> (V -> R) -> R)
     (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
     (resume : V -> V -> V -> V -> V -> V -> V -> R)
     (backed : V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -106,12 +168,32 @@ def Plan_spWalk_visit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq dst z (put child done) (copyBytes page child (lit 0x1000) done))
     (eq off z (subtree low) (subtree z))
 
+# Preserve the PageDescent proof by applying its exact visitor to the extended inventory.
+def Plan_spWalk_visit_ref (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copyBytes prefixWords : V -> V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (fillWords : V -> V -> V -> (V -> R) -> R)
+    (take : (V -> R) -> R) (refOp frame : V -> V -> (V -> R) -> R)
+    (leafOk put : V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (resume : V -> V -> V -> V -> V -> V -> V -> R)
+    (backed : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (visit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (src dst level low fresh limit off child page : V) : R :=
+  Plan_spWalk_visit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store copyBytes prefixWords current fillWords
+    take frame leafOk put walk resume backed visit src dst level low fresh limit off child page
+
 def Plan_spaceDrop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (current : (V -> R) -> R)
+    (frame : V -> V -> (V -> R) -> R)
     (walk : V -> V -> V -> V -> V -> (V -> R) -> R) (phys : V) : R :=
   let z := lit 0x0;
   let bad := ret z;
@@ -120,8 +202,9 @@ def Plan_spaceDrop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   eq phys z bad (lt phys (lit 0xc0000000)
     (eq (band phys (lit 0xfff)) z (current (fun (active : V) =>
       eq (band active (lit 0xffffffffff000)) phys bad
-        (walk (plus (lit 0xffff800000000000) phys) z (lit 0x4) one z
-          (fun (ignored : V) => ret one)))) bad) bad)
+        (let root := plus (lit 0xffff800000000000) phys;
+         frame root z (fun (ok : V) => eq ok z bad
+           (walk root z (lit 0x4) one z ret))))) bad) bad)
 
 def Plan_spBuild (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -129,6 +212,7 @@ def Plan_spBuild (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (current take : (V -> R) -> R)
+    (frame : V -> V -> (V -> R) -> R)
     (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
     (dropRoot : V -> (V -> R) -> R) (fresh : V) : R :=
   let z := lit 0x0;
@@ -139,9 +223,11 @@ def Plan_spBuild (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     take (fun (dst : V) =>
       let phys := sat dst base;
       let rollback := dropRoot phys (fun (ignored : V) => ret z);
-      eq dst z (ret z) (read64 src high (fun (alias : V) =>
+      eq dst z (ret z) (eq dst src (ret z) (frame dst z (fun (valid : V) => eq valid z (ret z)
+        (read64 src high (fun (alias : V) =>
+        eq (band alias (lit 0xfff0000000000f9f)) (lit 0x3) (
         store dst high alias (walk src dst (lit 0x4) (lit 0x1) fresh (fun (ok : V) =>
-          eq ok z rollback (ret phys)))))))
+          eq ok z rollback (ret phys)))) rollback)))))))
 
 def Plan_spaceNew (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)

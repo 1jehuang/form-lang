@@ -302,7 +302,28 @@ def Plan_eventReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
           eq count z (ret (lit 0x4))
             (eq count (lit 0xfffffffffffffffe) (ret (lit 0x1)) (ret (lit 0x5)))))))
 
-# Legacy constructors discard flags. Non-null pwait masks are checked but unsupported.
+# Only unchanged effective masks need no signal restoration.
+def Plan_evMask (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (state frame : V) : R :=
+  let z := lit 0x0;
+  let err := fun (e : W64) => ret (wrap z (lit e));
+  let install := fun (raw current : V) =>
+    write64 state (lit 0x30) current
+      (write64 state (lit 0x28) (lit 0x1)
+        (write64 state z (band raw (lit 0xfffffffffffbfeff)) (ret z)));
+  let load := fun (sig ok : V) => eq ok z (err 0xe)
+    (read64 sig z (fun (raw : V) => read64 state z (install raw)));
+  let validate := fun (sig size : V) => eq size (lit 0x8)
+    (userOk sig (lit 0x8) z (load sig)) (err 0x16);
+  let fresh := read64 frame (lit 0x38) (fun (sig : V) =>
+    eq sig z (ret z) (read64 frame (lit 0x30) (validate sig)));
+  read64 state (lit 0x28) (fun (active : V) => eq active z fresh (ret z))
+
 def Plan_eventCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -310,16 +331,20 @@ def Plan_eventCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (create : V -> V -> V -> (V -> R) -> R)
     (control : V -> V -> V -> V -> (V -> R) -> R)
+    (mask : V -> (V -> R) -> R)
     (scan : V -> V -> V -> (V -> R) -> R)
     (entry : V -> (V -> R) -> R)
+    (time : V -> (V -> R) -> R)
     (sleep : V -> (V -> R) -> R)
-    (userOk : V -> V -> V -> (V -> R) -> R)
-    (lookup : V -> V -> V -> V -> R)
+    (suspend : V -> (V -> R) -> R)
+    (lookup : V -> V -> V -> V -> V -> R)
+    (done : V -> V -> R)
+    (state : V)
     (frame : V) : R :=
   let z := lit 0x0;
   let word := lit 0xffffffff;
   let sign := lit 0x80000000;
-  let invalid := ret (wrap z (lit 0x16));
+  let invalid := done frame (wrap z (lit 0x16));
   let unsupported := ret (wrap z (lit 0x26));
   let finish := fun (result : V) => ret result;
   read64 frame (lit 0x70) (fun (nr : V) =>
@@ -328,19 +353,20 @@ def Plan_eventCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let arg := band first word;
     let counter := fun (raw : V) =>
       let flags := band raw word;
-      eq (band flags (lit 0xfff7f7fe)) z (create (lit 0x7) arg flags finish) invalid;
+      eq (band flags (lit 0xfff7f7fe)) z (create (lit 0x7) arg flags (done frame)) invalid;
     let poll := fun (flags : V) =>
       eq (band flags (lit 0xfff7ffff)) z (create (lit 0x8) z flags finish) invalid;
     let legacyPoll := eq arg z invalid (lt arg sign (poll z) invalid);
     let dispatch := lookup frame nr arg second;
-    let pwait := read64 frame (lit 0x38) (fun (sig : V) =>
-      eq sig z dispatch (read64 frame (lit 0x30) (fun (size : V) =>
-        eq size (lit 0x8) (userOk sig (lit 0x8) z (fun (ok : V) =>
-          eq ok z (ret (wrap z (lit 0xe))) unsupported)) invalid)));
+    let forever := lit 0xffffffffffffffff;
+    let pwait := fun (ticks : V) => mask frame (fun (r : V) => eq r z (dispatch ticks) (done frame r));
+    let precise := read64 frame (lit 0x28) (fun (ptr : V) =>
+      eq ptr z (pwait forever) (time ptr (fun (ticks : V) =>
+        lt ticks (lit 0x8000000000000000) (pwait ticks) (done frame ticks))));
     eq nr (lit 0x11c) (counter z) (eq nr (lit 0x122) (counter second)
       (eq nr (lit 0xd5) legacyPoll (eq nr (lit 0x123) (poll arg)
-        (eq nr (lit 0xe8) dispatch (eq nr (lit 0xe9) dispatch
-          (eq nr (lit 0x119) pwait unsupported)))))))))
+        (eq nr (lit 0xe8) (dispatch forever) (eq nr (lit 0xe9) (dispatch forever)
+          (eq nr (lit 0x119) (pwait forever) (eq nr (lit 0x1b9) precise unsupported))))))))))
 
 # Wait sleeps only after an empty scan. Round positive milliseconds up to ticks.
 def Plan_eventCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -350,19 +376,23 @@ def Plan_eventCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (create : V -> V -> V -> (V -> R) -> R)
     (control : V -> V -> V -> V -> (V -> R) -> R)
+    (mask : V -> (V -> R) -> R)
     (scan : V -> V -> V -> (V -> R) -> R)
     (entry : V -> (V -> R) -> R)
+    (time : V -> (V -> R) -> R)
     (sleep : V -> (V -> R) -> R)
-    (userOk : V -> V -> V -> (V -> R) -> R)
-    (lookup : V -> V -> V -> V -> R)
-    (frame nr fd second : V) : R :=
+    (suspend : V -> (V -> R) -> R)
+    (lookup : V -> V -> V -> V -> V -> R)
+    (done : V -> V -> R)
+    (state : V)
+    (frame nr fd second ticks : V) : R :=
   let z := lit 0x0;
   let word := lit 0xffffffff;
-  let invalid := ret (wrap z (lit 0x16));
+  let invalid := done frame (wrap z (lit 0x16));
   let finish := fun (result : V) => ret result;
-  let pause := fun (ticks : V) => sleep ticks finish;
+  let pause := fun (ticks : V) => sleep ticks (done frame);
   entry fd (fun (desc : V) =>
-    eq desc z (ret (wrap z (lit 0x9))) (read64 desc (lit 0x18) (fun (kind : V) =>
+    eq desc z (done frame (wrap z (lit 0x9))) (read64 desc (lit 0x18) (fun (kind : V) =>
     eq kind (lit 0x8) (read64 desc (lit 0x8) (fun (p : V) =>
       read64 frame (lit 0x58) (fun (third : V) =>
       read64 frame (lit 0x28) (fun (fourth : V) =>
@@ -371,5 +401,30 @@ def Plan_eventCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         let delay := lt timeout (lit 0x80000000)
           (quot (plus timeout (lit 0x9)) (lit 0xa) pause) (pause (lit 0xffffffffffffffff));
         let wait := eq count z invalid (lt (lit 0xaaaaaaa) count invalid
-          (scan p second count (fun (n : V) => eq n z (eq timeout z (ret n) delay) (ret n))));
+          (scan p second count (fun (n : V) => eq n z
+            (eq nr (lit 0x1b9) (eq ticks z (done frame n) (pause ticks)) (eq timeout z (done frame n) delay)) (done frame n))));
         eq nr (lit 0xe9) (control p (band second word) count fourth finish) wait)))) invalid)))
+
+# Preserve the original mask until either completion or signal delivery.
+def Plan_eventCall_done (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (create : V -> V -> V -> (V -> R) -> R)
+    (control : V -> V -> V -> V -> (V -> R) -> R)
+    (mask : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> (V -> R) -> R)
+    (entry : V -> (V -> R) -> R)
+    (time : V -> (V -> R) -> R)
+    (sleep : V -> (V -> R) -> R)
+    (suspend : V -> (V -> R) -> R)
+    (lookup : V -> V -> V -> V -> V -> R)
+    (done : V -> V -> R)
+    (state : V)
+    (frame result : V) : R :=
+  let z := lit 0x0;
+  read64 state (lit 0x28) (fun (armed : V) => eq armed z (ret result)
+    (eq result (lit 0xfffffffffffff000) (suspend frame (fun (v : V) => ret v))
+      (read64 state (lit 0x30) (fun (old : V) =>
+        write64 state z old (write64 state (lit 0x28) z (ret result))))))

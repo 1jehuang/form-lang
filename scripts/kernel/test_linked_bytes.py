@@ -15,10 +15,15 @@ COUNT = 'linked machine propositions'
 PROOF = 'machine proof rejected:'
 
 
-def locate(path, symbol):
-    """Return file offset and PT_LOAD flags offset for a file-backed symbol."""
+def symbol_address(path, symbol):
     rows = subprocess.check_output(['nm', '-n', path], text=True).splitlines()
     addr, = [int(row.split()[0], 16) for row in rows if row.endswith(' ' + symbol)]
+    return addr
+
+
+def locate(path, symbol):
+    """Return file offset and PT_LOAD flags offset for a file-backed symbol."""
+    addr = symbol_address(path, symbol)
     data = path.read_bytes()
     small = data[4] == 1
     header = 52 if small else 64
@@ -65,6 +70,20 @@ class LinkedBytes(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_split_ledger(self):
+        # The ledger can span two checked modules. Neither the second copy
+        # nor its receipt can substitute for retaining the entire prefix.
+        self.check_mutations([
+            ('BindRateParts', 'BindRateParts', 'save first p n (fun (ok : V)',
+             'save first p size (fun (ok : V)', 'lvBoth'),
+            ('BindRateParts', 'BindRateParts', 'eq ok (lit 0x0) bad',
+             'eq ok (lit 0x1) bad', 'lvBoth'),
+            ('BindRateParts', 'BindRateParts', 'copy start v (sat size n)',
+             'copy start p (sat size n)', 'lvBoth'),
+            ('BindRateParts', 'BindRateParts', 'save name tail (sat finish tail) ret',
+             'save name tail (sat finish n) ret', 'lvBoth'),
+        ])
+
     def test_binder_controls(self):
         # A type-correct plan is not necessarily safe. Even on its own it
         # must support the published control-flow law for the same operands.
@@ -76,6 +95,8 @@ class LinkedBytes(unittest.TestCase):
             ('BindLowerLaw', 'BindLowerFlow', 'write64 in_argv (lit 0x8) in_file',
              'write64 in_argv (lit 0x8) in_src', 'bcBegin'),
             ('BindLowerLaw', 'BindLowerFlow', 'eq v_ok21 (lit 0x1)', 'eq (lit 0x1) (lit 0x1)', 'bcLower'),
+            ('BindInputLaw', 'BindInputFlow', 'lt (lit 0x62) in_argc',
+             'lt (lit 0x63) in_argc', 'bcInput'),
             ('BindInputLaw', 'BindInputFlow', 'use_bindImage at_lvImage v_size4',
              'use_bindImage at_lvRates v_size4', 'bcInput'),
             ('BindReadLaw', 'BindInputFlow', 'use_bstSame v_path8 in_base v_n9',
@@ -294,6 +315,17 @@ class LinkedBytes(unittest.TestCase):
                   ('BindSpine', 'if n != 22 goto bad', 'if n != 21 goto bad'),
                   ('BindSpineFlow', 'eq in_n (lit 0x16)', 'eq in_n (lit 0x15)'),
                   ('BindSpineLaw', 'lit 0x16', 'lit 0x15'))
+
+    def test_compact_word(self):
+        trial = self.admitted_binder(self.proof_order('BindText'), [
+            'ArchFlow_bindWord', 'ArchLaw_qcExpand', 'ArchLaw_qcFit'])
+        larger = ('BindText', 'value < 16777216', 'value < 33554432')
+        trial('ArchFlow_bindWord', larger)
+        trial('qcFit', larger, ('BindTextFlow', 'lit 0x1000000', 'lit 0x2000000'))
+        trial('qcFit', ('BindText', 'bgBytes out value 3', 'bgBytes out value 2'),
+              ('BindTextFlow', 'bgBytes dst value (lit 0x3)', 'bgBytes dst value (lit 0x2)'))
+        trial('qcExpand', ('Octets', 'XTape := x8 a b c b00 b00 b00 b00 b00',
+                           'XTape := x8 a b c b01 b00 b00 b00 b00'))
 
     def test_binder_implementation(self):
         order = self.proof_order('BindMain')
@@ -1565,6 +1597,25 @@ class LinkedBytes(unittest.TestCase):
         trial('fuBill', ('BindUniversePayment', 'nonempty (row i) (all i)',
               'nonempty (row n) (all n)'))
 
+    def test_panel_publication(self):
+        trial = self.admitted_binder(self.proof_order('BindPublish'), ['ArchLaw_bpBound'])
+
+        def change(old, new, plan, replacement):
+            trial('bpBound', ('BindPublish', old, new), ('BindPanelFlow', plan, replacement))
+
+        change('if part > 256 goto bad', 'if part > 257 goto bad',
+               'lt (lit 0x100) (plus part5', 'lt (lit 0x101) (plus part5')
+        for tag, length, reply, after in (
+                ('bpMarks', 'size9 bpIndex', 'ok15', 'base = addr bpPart'),
+                ('bpRows', 'out2 bpPart', 'ok22', 'name = addr bpCells'),
+                ('bpName', 'out28 bpPart', 'ok35', 'base = addr bpEnds')):
+            src = 'if size > 131072 goto bad\nname = addr ' + tag
+            plan = 'lt (lit 0x20000) (sat ' + length
+            change(src, src.replace('131072', '131073'), plan, plan.replace('20000', '20001'))
+            src = 'if ok == 0 goto bad\n' + after
+            plan = 'eq ' + reply + ' (lit 0x0)'
+            change(src, src.replace('== 0', '== 1'), plan, plan.replace('0x0', '0x1'))
+
     def test_annotation_path(self):
         # Formation must supply one starting type and a path of common
         # Steps to the very same tag-zero sort, even on a definition.
@@ -2346,7 +2397,7 @@ class LinkedBytes(unittest.TestCase):
              'hWarningOk)\n        (kLit W M e hpWelcome)', 'lbStrings'),
             ('LitDynamic', 'LitDynamic', 'mode y ip (Q ip)', 'mode ip y (Q ip)', 'lbDynamic'),
             ('LitMode', 'LitMode', 'test zero one', 'test one one', 'lbFlag'),
-            ('LitNumeric', 'LitNumeric', 'plus i j b16 bf0', 'plus i j b16 bf8', 'lbNumeric'),
+            ('LitNumeric', 'LitNumeric', 'bf0 bff bff bff', 'bf8 bff bff bff', 'lbNumeric'),
             ('LitRestored', 'LitRestored', 'restore m p v', 'restore m v p', 'lbRestored'),
         ])
 
@@ -3009,8 +3060,8 @@ os.execv(form, args)
              'xZero)) xTrue xFalse cx)', 'cPages'),
             ('ColdGates', 'ColdGates', 'xZero))) xFalse xTrue cx)',
              'xZero))) xTrue xFalse cx)', 'cGates'),
-            ('ColdLong', 'ColdLong', 'b70 b30 b12 b00))\n      (kLit',
-             'b70 b30 b13 b00))\n      (kLit', 'cLong'),
+            ('ColdLong', 'ColdLong', 'b21 b00 b00 b00)) (kLit W M e (x4 b70',
+             'b21 b00 b00 b00)) (kLit W M e (x4 b71', 'cLong'),
             ('ColdBXLong', 'ColdBXLong', 'CToken W M get (narrow arg)',
              'CToken W M get arg', 'cBXLong'),
             ('ColdTarget', 'ColdTarget', 'cReturn) (xEnd W inc',
@@ -3184,6 +3235,15 @@ os.execv(form, args)
             manifest.write_text(text + '\n')
             reject('missing or mismatched form digest')
 
+        manifest.write_bytes(original)
+        profile = src / 'HostProfile.form'
+        reject('missing or changed host policy evidence')
+        reviewed = (CHECK.parent.parent / profile.name).read_bytes()
+        self.assertIn(b'law PolicyPageChecked : PolicyPageLaw', reviewed)
+        profile.write_bytes(reviewed.replace(b'law PolicyPageChecked : PolicyPageLaw', b''))
+        reject('missing or changed host policy evidence')
+        profile.write_bytes(reviewed)
+
         pin = digest()
         law = proofs / 'EnterRows.form'
         text = law.read_text()
@@ -3227,12 +3287,13 @@ os.execv(form, args)
 
         # No code changed. An incomplete or incorrect resource claim must
         # fail even when every instruction receipt is still present.
+        start_pc = symbol_address(KERNEL, 'fk_1_kernelStart')
         for file, old, new, diagnostic in [
-            ('Proof0001.form', 'theorem Weigh4 : ZVisit', '# omitted Weigh4 : ZVisit',
+            ('Cells0001.form', 'theorem Weigh4 : ZVisit', '# omitted Weigh4 : ZVisit',
              'incomplete machine evidence: Grant22.Weigh4'),
             ('Rates.form', 'pckIdle zIdleCost := zNeed', 'pckIdle zOne := zNeed',
              'declaration zN1050116 failed type checking'),
-            ('Proof0001.form', '(zFee zP1052069) zW86 zF86', '(zFee zP1052069) zW85 zF85',
+            ('Cells0001.form', f'(zFee zP{start_pc}) zW86 zF86', f'(zFee zP{start_pc}) zW85 zF85',
              'declaration Weigh1 failed type checking'),
         ]:
             with self.subTest(claim=old):
@@ -3318,8 +3379,8 @@ os.execv(form, args)
         # Every receipt is present. The prover even approves the final
         # application, but for a tree with a duplicate and a missing sheet.
         proxy = self.interpose(root='Grant22.form', file='Bundle1.form', edits=[
-            ('gTree sheet1 sheet2', 'gTree sheet1 sheet1'),
-            ('bAppend sheet1 sheet2 Gather1 Gather2', 'bAppend sheet1 sheet1 Gather1 Gather1')])
+            ('gTree qS1 qS2', 'gTree qS1 qS1'),
+            ('bAppend qS1 qS2 Gather1 Gather2', 'bAppend qS1 qS1 Gather1 Gather1')])
         self.check(KERNEL, kernel=True, compiler=proxy, error='changed after binding: Bundle1.form')
 
     def test_staged_library(self):
@@ -3334,16 +3395,16 @@ os.execv(form, args)
         # All unrelocated instructions, grades and code witnesses still
         # check, but one panel has no corresponding relocation proof.
         proxy = self.interpose(root='Grant22.form', file='Proof0001.form', edits=[
-            ('theorem Twin1 :', '# omitted Twin1 :')])
-        self.check(KERNEL, kernel=True, compiler=proxy, error='incomplete machine evidence: Grant22.Twin1')
+            ('theorem qT1 :', '# omitted qT1 :')])
+        self.check(KERNEL, kernel=True, compiler=proxy, error='incomplete machine evidence: Grant22.qT1')
 
         # Reverse the two live CALLs in just the order claim. The shared
         # LinkedPrefix declaration and the checked proof term are unchanged.
         proxy = self.interpose(root='Grant22.form', file='Sort0001.form', edits=[
-            ('RXOrders sheet1 (rxCat (rxCat blCalls ',
-             'RXOrders sheet1 (rxCat (rxCat (rxCat unit2 unit1) ')])
+            ('RXOrders qS1 (rC (rC blCalls ',
+             'RXOrders qS1 (rC (rC (rC unit2 unit1) ')])
         log = self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF)
-        self.assertIn('declaration Sorted1 failed type checking', log)
+        self.assertIn('declaration qO1 failed type checking', log)
 
     def test_shared_rows(self):
         # Row 4 has its own true instruction proof, but is not the first
@@ -3351,15 +3412,16 @@ os.execv(form, args)
         proxy = self.interpose(root='Sector0001.form', file='Runs0001.form', edits=[
             ('(rxRow row3)', '(rxRow row4)')])
         log = self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF)
-        self.assertIn('declaration Covered1 failed type checking', log)
+        self.assertIn('declaration qC1 failed type checking', log)
 
     def test_joint_providers(self):
         # Both panels are valid; applying the stepper in the wrong order
         # must fail at the joint theorem, not at a stand-alone file check.
         for root, module, old, new, name in [
-            ('Grant1', 'Unified', '    (Stepped1 sheet1 sheet2 ', '    (Stepped1 sheet2 sheet1 ', 'assembledLive'),
+            ('Grant1', 'Unified', '    (Stepped1 qS1 qS2 ', '    (Stepped1 qS2 qS1 ', 'assembledLive'),
             ('Applied', 'LiveEnd', 'run start (chart equip)', 'run start (chart start)', 'linkedExecution'),
-            ('Grant2', 'LiveOffers', 'assemble entryOpened Stepped1', 'assemble Stepped1 entryOpened', 'blDelivered'),
+            ('Grant2', 'LiveOffers', 'assemble IFile IXProgram entryOpened Stepped1',
+             'assemble IFile IXProgram Stepped1 entryOpened', 'blDelivered'),
             ('Applied', 'Applied', 'linkedExecution give1 give2 ', 'linkedExecution give2 give1 ', 'installedExecution'),
         ]:
             with self.subTest(root=module):
@@ -3501,7 +3563,7 @@ os.execv(form, args)
         # their input data. Page boundaries must be transparent to Form.
         source = (CHECK.parent / 'BindContext.form').read_text()
         roots = re.findall(r'^string bcxSource\d+ "(\w+)"$', source, re.M)
-        self.assertTrue({'LiveTarget', 'LiveChain', 'LiveDrift', 'LiveFees',
+        self.assertTrue({'LiveTarget', 'LiveDelivery', 'LiveDrift', 'LiveFees',
                          'HarborFile', 'VoyageKernel', 'OutletHeard'} <= set(roots))
         seen, declarations = set(), []
 
@@ -3520,6 +3582,7 @@ os.execv(form, args)
 
         for root in roots:
             visit(root)
+        self.assertTrue({'LiveChain', 'LiveSchema', 'LiveBody', 'InLink', 'TickGoal'} <= seen)
         self.assertGreater(len(declarations), 2400)
         pages = []
         prefix = b''
@@ -3574,8 +3637,8 @@ os.execv(form, args)
         for module, old, new, name in [
             ('Loaded', 'ldSeedCopied : RXChain ldRW ldSeed',
              'ldSeedCopied : RXChain ldRW ldHeader', 'ldSeedCopied'),
-            ('Mounted', 'def strip1 : NLayout := nSite (x8 b0c',
-             'def strip1 : NLayout := nSite (x8 b0d', 'expose1'),
+            ('Mounted', 'def strip1 : NLayout := nSite (xQ b0c',
+             'def strip1 : NLayout := nSite (xQ b0d', 'expose1'),
         ]:
             with self.subTest(root=module):
                 file = module + '.form'

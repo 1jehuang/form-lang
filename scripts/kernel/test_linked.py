@@ -24,10 +24,10 @@ class SupervisorLink(unittest.TestCase):
 
     def test_inventory(self):
         p = self.program
-        self.assertEqual((len(p.starts), len(p.calls), len(p.text)), (296, 1006, 133323))
+        self.assertEqual((len(p.starts), len(p.calls), len(p.text)), (712, 2317, 299070))
         self.assertEqual(sorted(p.bounds.values()), [5, 19, 20, 24, 32, 43])
         self.assertEqual(len({d for d, _, _, _ in p.print_sites}), 10)
-        shared = p.sites['kernelStart', 91]
+        shared = p.sites['kernelStart', 94]
         self.assertEqual(sorted(value for _, use, _, value in p.print_sites if use == shared),
                          [b'Form Kernel: executable refused'] * 2 +
                          [b'Form Kernel: invalid boot data'] * 2 + [b'Form Kernel: stack unavailable'])

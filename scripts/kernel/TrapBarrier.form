@@ -1,0 +1,156 @@
+import TrapFlow
+
+# P can distinguish the first effect. Only join establishes P without a
+# prior witness. Tests preserve both safe arms, except the observed nonzero
+# mode comparison which needs only its false arm. No restrictions after join.
+def TrapBarrierLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (budget : (V -> R) -> R) (halt hex puts syscall : V -> (V -> R) -> R)
+    (page : V -> V -> (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (cr2 : (V -> R) -> R) (dispatch : V -> (V -> R) -> R)
+    (signal : V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> (V -> R) -> R)
+    (schedule : V -> (V -> R) -> R) (self : (V -> R) -> R)
+    (trace : V -> (V -> R) -> R) (join start : (V -> R) -> R)
+    (jtracing jcall : V -> V -> R) (jswitch jready : V -> R)
+    (jexception : V -> V -> V -> V -> R)
+    (arena signals fatal frame : V)
+    (vector cs mode : V) (P : R -> Prop)
+    (branch : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (dual : forall (a b : R), P b -> P (eq mode (lit 0x0) a b))
+    (savedVector : forall (k : V -> R), P (k vector) -> P (read64 frame (lit 0x78) k))
+    (savedCS : forall (k : V -> R), P (k cs) -> P (read64 frame (lit 0x90) k))
+    (bootMode : forall (k : V -> R), P (k mode) -> P (read64 arena (lit 0x18) k))
+    (joined : forall (k : V -> R), P (join k)),
+  P (Plan_kernelTrap V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    budget halt hex puts syscall page put cr2 dispatch signal finish schedule self trace
+    join start jtracing jcall jswitch jready jexception arena signals fatal frame)
+
+theorem TrapBarrierChecked : TrapBarrierLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (budget : (V -> R) -> R) (halt hex puts syscall : V -> (V -> R) -> R)
+    (page : V -> V -> (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (cr2 : (V -> R) -> R) (dispatch : V -> (V -> R) -> R)
+    (signal : V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> (V -> R) -> R)
+    (schedule : V -> (V -> R) -> R) (self : (V -> R) -> R)
+    (trace : V -> (V -> R) -> R) (join start : (V -> R) -> R)
+    (jtracing jcall : V -> V -> R) (jswitch jready : V -> R)
+    (jexception : V -> V -> V -> V -> R)
+    (arena signals fatal frame : V)
+    (vector cs mode : V) (P : R -> Prop)
+    (branch : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (dual : forall (a b : R), P b -> P (eq mode (lit 0x0) a b))
+    (savedVector : forall (k : V -> R), P (k vector) -> P (read64 frame (lit 0x78) k))
+    (savedCS : forall (k : V -> R), P (k cs) -> P (read64 frame (lit 0x90) k))
+    (bootMode : forall (k : V -> R), P (k mode) -> P (read64 arena (lit 0x18) k))
+    (joined : forall (k : V -> R), P (join k)) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let invoke := fun (logging : V) => eq logging z (jcall frame logging)
+    (join (fun (idle : V) => jtracing frame logging));
+  let charge := fun (base offset : V) (next : R) => read64 base offset (fun (ticks : V) =>
+    write64 base offset (plus ticks one) next);
+  let timer := (fun (idle : V) => charge arena (lit 0x20)
+    (budget (fun (checked : V) => self (fun (task : V) =>
+      charge task (lit 0x1b0) (read64 task (lit 0x10) (fun (group : V) =>
+        charge group (lit 0x438) (jswitch frame)))))));
+  let tick := join timer;
+  let user := lit 0x23;
+  let fault := fun (v c : V) => (fun (idle : V) => read64 frame (lit 0x80) (fun (error : V) =>
+      read64 frame (lit 0x88) (fun (ip : V) => cr2 (fun (address : V) =>
+        let emit := fun (value : V) (next : R) => hex value (fun (printed : V) => next);
+        let stop := put (lit 0xa) (fun (a : V) => halt (lit 0x7d) (fun (b : V) => ret z));
+        let report := puts fatal (fun (a : V) =>
+          emit v (emit error (emit ip (emit address stop))));
+        eq c user (jexception frame v ip address) report))));
+  let logging := read64 arena (lit 0x18) invoke;
+  let route := fun (v c : V) =>
+    let failed := join (fault v c);
+    eq c user (eq v (lit 0x20) tick (eq v (lit 0x100) logging failed)) failed;
+  let failed := join (fault vector cs);
+  let other := eq vector (lit 0x100) logging failed;
+  let safe := joined (fault vector cs);
+  let logged := bootMode invoke (dual (jcall frame mode)
+    (join (fun (idle : V) => jtracing frame mode))
+    (joined (fun (idle : V) => jtracing frame mode)));
+  savedVector (fun (v : V) => read64 frame (lit 0x90) (route v))
+    (savedCS (route vector) (branch cs user (eq vector (lit 0x20) tick other) failed
+      (branch vector (lit 0x20) tick other (joined timer)
+        (branch vector (lit 0x100) logging failed logged safe)) safe))
+
+# Exact success and failure continuations, even for effectful dispatch.
+def TrapLaunchLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (budget : (V -> R) -> R) (halt hex puts syscall : V -> (V -> R) -> R)
+    (page : V -> V -> (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (cr2 : (V -> R) -> R) (dispatch : V -> (V -> R) -> R)
+    (signal : V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> (V -> R) -> R)
+    (schedule : V -> (V -> R) -> R) (self : (V -> R) -> R)
+    (trace : V -> (V -> R) -> R) (join start : (V -> R) -> R)
+    (jtracing jcall : V -> V -> R) (jswitch jready : V -> R)
+    (jexception : V -> V -> V -> V -> R)
+    (arena signals fatal frame : V)
+    (P : R -> Prop)
+    (expected : P (dispatch frame (fun (status : V) => eq status (lit 0x0)
+      (start (fun (started : V) => ret (lit 0x0))) (jswitch frame)))),
+  P (Plan_kernelTrap_ready V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    budget halt hex puts syscall page put cr2 dispatch signal finish schedule self trace
+    join start jtracing jcall jswitch jready jexception arena signals fatal frame)
+
+theorem TrapLaunchChecked : TrapLaunchLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (budget : (V -> R) -> R) (halt hex puts syscall : V -> (V -> R) -> R)
+    (page : V -> V -> (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (cr2 : (V -> R) -> R) (dispatch : V -> (V -> R) -> R)
+    (signal : V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> (V -> R) -> R)
+    (schedule : V -> (V -> R) -> R) (self : (V -> R) -> R)
+    (trace : V -> (V -> R) -> R) (join start : (V -> R) -> R)
+    (jtracing jcall : V -> V -> R) (jswitch jready : V -> R)
+    (jexception : V -> V -> V -> V -> R)
+    (arena signals fatal frame : V)
+    (P : R -> Prop)
+    (expected : P (dispatch frame (fun (status : V) => eq status (lit 0x0)
+      (start (fun (started : V) => ret (lit 0x0))) (jswitch frame)))) =>
+  expected
+
+# Concrete equality reduces the XOR tree at all 64 leaves. Observe the
+# same zero test as the syscall path, and check the exact trace bit too.
+def TrapModeEq (R : Type) (x y : W64) (yes no : R) : R :=
+  let B := R -> R -> R;
+  let any := fun (l h : B) (t f : R) => l t (h t f);
+  wPack (wXor x y) B any any any any any any
+    (fun (t f : R) => t) (fun (t f : R) => f) no yes
+
+def TrapDualModeLaw : Prop := forall (X : Type) (lt : W64 -> W64 -> (W64 -> X) -> (W64 -> X) -> (W64 -> X))
+    (plus sat wrap mul band bxor shl shr : W64 -> W64 -> W64)
+    (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (write8 write16 write32 write64 : W64 -> W64 -> W64 -> (W64 -> X) -> (W64 -> X))
+    (bad good : W64 -> X) (state : W64) (P : X -> Prop) (ok : P (good state)),
+  let eq := fun (a b : W64) (yes no : W64 -> X) (state : W64) =>
+    TrapModeEq X a b (yes state) (no state);
+  let check := fun (log expected : W64) (next : (W64 -> X)) =>
+    Plan_trapMode W64 (W64 -> X) (fun (x : W64) => x)
+      (fun (mode : W64) => eq mode 0x0 bad (eq mode expected next bad)) eq lt
+      plus sat wrap mul band wOr bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 (fun (k : W64 -> (W64 -> X)) => k 0x2) log;
+  P (check 0x0 0x2 (check 0x1 0x3 good) state)
+
+theorem TrapDualModeChecked : TrapDualModeLaw := fun (X : Type) (lt : W64 -> W64 -> (W64 -> X) -> (W64 -> X) -> (W64 -> X))
+    (plus sat wrap mul band bxor shl shr : W64 -> W64 -> W64)
+    (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (write8 write16 write32 write64 : W64 -> W64 -> W64 -> (W64 -> X) -> (W64 -> X))
+    (bad good : W64 -> X) (state : W64) (P : X -> Prop) (ok : P (good state)) =>
+  ok

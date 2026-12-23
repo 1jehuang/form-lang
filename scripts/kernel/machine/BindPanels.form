@@ -1,0 +1,153 @@
+import BindPanelFlow
+
+# Safe is a backward invariant. Le interprets unsigned bounds, NZ nonzero.
+# Reads and file names use stable observations. Successful sends establish
+# persistent Done facts for the exact name, start and guarded length.
+def BPBounds : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bindFile : V -> V -> V -> (V -> R) -> R)
+    (bindText : V -> V -> (V -> R) -> R)
+    (bpFile : V -> V -> (V -> R) -> R)
+    (bpStem : V -> V -> (V -> R) -> R)
+    (bphFile : V -> V -> (V -> R) -> R)
+    (brLF : V -> (V -> R) -> R)
+    (bvtFinish : V -> V -> V -> V -> (V -> R) -> R)
+    (bpTail bpIndex bpMarks bpPart bpRows bpCells bpName bpEnds s : V)
+    (m h f : V -> V -> V) (Safe : R -> Prop)
+    (Le : V -> V -> Prop) (NZ : V -> Prop) (Done : V -> V -> V -> Prop),
+  forall
+    (fail : Safe (ret (lit 0x0)))
+    (guard : forall (x y : V) (r : R), Safe (ret (lit 0x0)) -> (Le y x -> Safe r) -> Safe (lt x y (ret (lit 0x0)) r))
+    (check : forall (x : V) (r : R), Safe (ret (lit 0x0)) -> (NZ x -> Safe r) -> Safe (eq x (lit 0x0) (ret (lit 0x0)) r))
+    (load : forall (x y : V) (k : V -> R), Safe (k (m x y)) -> Safe (read64 x y k))
+    (header : forall (x y : V) (k : V -> R), Safe (k (h x y)) -> Safe (bphFile x y k))
+    (filename : forall (x y : V) (k : V -> R), Safe (k (f x y)) -> Safe (bpFile x y k))
+    (text : forall (x y : V) (k : V -> R), (forall (v : V), Safe (k v)) -> Safe (bindText x y k))
+    (stem : forall (x y : V) (k : V -> R), (forall (v : V), Safe (k v)) -> Safe (bpStem x y k))
+    (line : forall (x : V) (k : V -> R), (forall (v : V), Safe (k v)) -> Safe (brLF x k))
+    (finish : forall (x y u j : V) (k : V -> R), (forall (v : V), Safe (k v)) -> Safe (bvtFinish x y u j k))
+    (send : forall (n x l : V) (k : V -> R), Le (plus (m s (lit 0x30)) (lit 0x1)) (lit 0x100) -> Le l (lit 0x20000) ->
+      (forall (v : V), (NZ v -> Done n x l) -> Safe (k v)) -> Safe (bindFile n x l k))
+    (publish : forall (v : V), Le (plus (m s (lit 0x30)) (lit 0x1)) (lit 0x100) -> NZ v ->
+      Done (h bpMarks (plus (m s (lit 0x30)) (lit 0x1))) bpIndex (sat (m bpTail (lit 0x0)) bpIndex) ->
+      Done (h bpRows (plus (m s (lit 0x30)) (lit 0x1))) bpPart (sat (m s (lit 0x38)) bpPart) ->
+      Done (f bpName (plus (m s (lit 0x30)) (lit 0x1))) bpPart (sat v bpPart) ->
+      Safe (write64 (plus bpEnds (mul (plus (m s (lit 0x30)) (lit 0x1)) (lit 0x8))) (lit 0x0) (m s (lit 0x28)) (write64 s (lit 0x30) (plus (m s (lit 0x30)) (lit 0x1)) (ret (lit 0x1))))),
+  Safe (Plan_bpClose V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 bindFile bindText bpFile bpStem bphFile brLF bvtFinish bpTail bpIndex bpMarks bpPart bpRows bpCells bpName bpEnds s)
+
+theorem bpBound : BPBounds :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bindFile : V -> V -> V -> (V -> R) -> R)
+    (bindText : V -> V -> (V -> R) -> R)
+    (bpFile : V -> V -> (V -> R) -> R)
+    (bpStem : V -> V -> (V -> R) -> R)
+    (bphFile : V -> V -> (V -> R) -> R)
+    (brLF : V -> (V -> R) -> R)
+    (bvtFinish : V -> V -> V -> V -> (V -> R) -> R)
+    (bpTail bpIndex bpMarks bpPart bpRows bpCells bpName bpEnds s : V)
+    (m h f : V -> V -> V) (Safe : R -> Prop)
+    (Le : V -> V -> Prop) (NZ : V -> Prop) (Done : V -> V -> V -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let cap := lit 0x20000;
+  let i := plus (m s (lit 0x30)) one;
+  let last := m s (lit 0x28);
+  let first := m s (lit 0x40);
+  let a := sat (m bpTail z) bpIndex;
+  let b := sat (m s (lit 0x38)) bpPart;
+  let marks := h bpMarks i;
+  let cells := h bpRows i;
+  let proof := f bpName i;
+  let stop := ret z;
+  let commit := write64 (plus bpEnds (mul i (lit 0x8))) z last (write64 s (lit 0x30) i (ret one));
+  fun
+    (fail : Safe stop)
+    (guard : forall (x y : V) (r : R), Safe (ret (lit 0x0)) -> (Le y x -> Safe r) -> Safe (lt x y stop r))
+    (check : forall (x : V) (r : R), Safe (ret (lit 0x0)) -> (NZ x -> Safe r) -> Safe (eq x z stop r))
+    (load : forall (x y : V) (k : V -> R), Safe (k (m x y)) -> Safe (read64 x y k))
+    (header : forall (x y : V) (k : V -> R), Safe (k (h x y)) -> Safe (bphFile x y k))
+    (filename : forall (x y : V) (k : V -> R), Safe (k (f x y)) -> Safe (bpFile x y k))
+    (text : forall (x y : V) (k : V -> R), (forall (v : V), Safe (k v)) -> Safe (bindText x y k))
+    (stem : forall (x y : V) (k : V -> R), (forall (v : V), Safe (k v)) -> Safe (bpStem x y k))
+    (line : forall (x : V) (k : V -> R), (forall (v : V), Safe (k v)) -> Safe (brLF x k))
+    (finish : forall (x y u j : V) (k : V -> R), (forall (v : V), Safe (k v)) -> Safe (bvtFinish x y u j k))
+    (send : forall (n x l : V) (k : V -> R), Le i (lit 0x100) -> Le l cap ->
+      (forall (v : V), (NZ v -> Done n x l) -> Safe (k v)) -> Safe (bindFile n x l k))
+    (publish : forall (v : V), Le i (lit 0x100) -> NZ v ->
+      Done marks bpIndex a -> Done cells bpPart b -> Done proof bpPart (sat v bpPart) -> Safe commit) =>
+  let endK := fun (ok : V) => eq ok z stop commit;
+  let fileK := fun (v n : V) => bindFile n bpPart (sat v bpPart) endK;
+  let ready := fun (v : V) => bpFile bpName i (fileK v);
+  let result := fun (v : V) => lt cap (sat v bpPart) stop (ready v);
+  let finalK := fun (v : V) => eq v z stop (result v);
+  let lineK := fun (v : V) => bvtFinish v first last i finalK;
+  let stemK := fun (v : V) => brLF v lineK;
+  let textK := fun (v : V) => bpStem v i stemK;
+  let body := bindText bpPart bpCells textK;
+  let cellK := fun (ok : V) => eq ok z stop body;
+  let rowK := fun (n : V) => bindFile n bpPart b cellK;
+  let rows := bphFile bpRows i rowK;
+  let next := lt cap b stop rows;
+  let markK := fun (ok : V) => eq ok z stop next;
+  let indexK := fun (l n : V) => bindFile n bpIndex l markK;
+  let start := fun (l : V) => bphFile bpMarks i (indexK l);
+  let sizeK := fun (v : V) => lt cap (sat v bpIndex) stop (start (sat v bpIndex));
+  let tail := read64 bpTail z sizeK;
+  # Argument to the read rule, not a premise. Conversion checks this
+  # continuation against Plan_bpClose before any read is specialized.
+  let run := fun (out2 first3 last4 part5 : V) =>
+    (lt (lit 0x100) (plus part5 (lit 0x1))
+    (ret (lit 0x0))
+    (read64 bpTail (lit 0x0) (fun (size9 : V) =>
+    (lt (lit 0x20000) (sat size9 bpIndex)
+    (ret (lit 0x0))
+    (bphFile bpMarks (plus part5 (lit 0x1)) (fun (name14 : V) =>
+    (bindFile name14 bpIndex (sat size9 bpIndex) (fun (ok15 : V) =>
+    (eq ok15 (lit 0x0)
+    (ret (lit 0x0))
+    (lt (lit 0x20000) (sat out2 bpPart)
+    (ret (lit 0x0))
+    (bphFile bpRows (plus part5 (lit 0x1)) (fun (name21 : V) =>
+    (bindFile name21 bpPart (sat out2 bpPart) (fun (ok22 : V) =>
+    (eq ok22 (lit 0x0)
+    (ret (lit 0x0))
+    (bindText bpPart bpCells (fun (out25 : V) =>
+    (bpStem out25 (plus part5 (lit 0x1)) (fun (out26 : V) =>
+    (brLF out26 (fun (out27 : V) =>
+    (bvtFinish out27 first3 last4 (plus part5 (lit 0x1)) (fun (out28 : V) =>
+    (eq out28 (lit 0x0)
+    (ret (lit 0x0))
+    (lt (lit 0x20000) (sat out28 bpPart)
+    (ret (lit 0x0))
+    (bpFile bpName (plus part5 (lit 0x1)) (fun (name34 : V) =>
+    (bindFile name34 bpPart (sat out28 bpPart) (fun (ok35 : V) =>
+    (eq ok35 (lit 0x0)
+    (ret (lit 0x0))
+    (write64 (plus bpEnds (mul (plus part5 (lit 0x1)) (lit 0x8))) (lit 0x0) last4
+    (write64 s (lit 0x30) (plus part5 (lit 0x1))
+    (ret (lit 0x1))))))))))))))))))))))))))))))))));
+  let getLast := fun (o u w : V) => read64 s (lit 0x30) (run o u w);
+  let getFirst := fun (o u : V) => read64 s (lit 0x28) (getLast o u);
+  let getOut := fun (o : V) => read64 s (lit 0x40) (getFirst o);
+  let out := m s (lit 0x38);
+  load s (lit 0x38) getOut (load s (lit 0x40) (getFirst out)
+    (load s (lit 0x28) (getLast out first) (load s (lit 0x30) (run out first last)
+    (guard (lit 0x100) i tail fail (fun (hi : Le i (lit 0x100)) =>
+    load bpTail z sizeK (guard cap a (start a) fail (fun (ha : Le a cap) =>
+    header bpMarks i (indexK a) (send marks bpIndex a markK hi ha
+      (fun (x : V) (dx : NZ x -> Done marks bpIndex a) => check x next fail (fun (hx : NZ x) =>
+    guard cap b rows fail (fun (hb : Le b cap) => header bpRows i rowK (send cells bpPart b cellK hi hb
+      (fun (y : V) (dy : NZ y -> Done cells bpPart b) => check y body fail (fun (hy : NZ y) =>
+    text bpPart bpCells textK (fun (p : V) => stem p i stemK (fun (q : V) => line q lineK (fun (r : V) =>
+    finish r first last i finalK (fun (v : V) => check v (result v) fail (fun (hv : NZ v) =>
+    guard cap (sat v bpPart) (ready v) fail (fun (hc : Le (sat v bpPart) cap) =>
+    filename bpName i (fileK v) (send proof bpPart (sat v bpPart) endK hi hc
+      (fun (t : V) (dt : NZ t -> Done proof bpPart (sat v bpPart)) => check t commit fail (fun (ht : NZ t) =>
+    publish v hi hv (dx hx) (dy hy) (dt ht))))))))))))))))))))))))

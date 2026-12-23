@@ -7,8 +7,10 @@ def Plan_replaceCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 get : V -> V -> (V -> R) -> R)
     (write8 write16 write32 put : V -> V -> V -> R -> R)
+    (discard : V -> (V -> R) -> R)
     (stack : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (capture : V -> V -> V -> (V -> R) -> R)
+    (expire : V -> (V -> R) -> R)
+    (capture : V -> V -> V -> V -> V -> (V -> R) -> R)
     (sweep : V -> (V -> R) -> R) (root : (V -> R) -> R)
     (switchTo : V -> (V -> R) -> R)
     (clearBytes loadImage : V -> V -> (V -> R) -> R)
@@ -33,17 +35,21 @@ def Plan_replaceCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     setFrame frame ctx (fun (ready : V) => ret zero))))))));
   # Robust cleanup needs the old mappings. Publish the new root and exec
   # marker before retiring the old space, which a vfork parent may own.
-  let commit := fun (leader old fresh path : V) =>
+  let commit := fun (self leader old fresh path : V) =>
     let finish := install path;
     switchTo old (fun (restored : V) =>
     robust (fun (cleaned : V) =>
+    get leader (lit 0x8) (fun (pid : V) => expire pid (fun (done : V) =>
+    discard pid (fun (releasedAio : V) =>
+    put self (lit 0x1c8) zero (put self (lit 0x1d0) zero (put leader (lit 0x4a0) zero (
+    clearBytes (plus leader (lit 0x600)) (lit 0x200) (fun (unsealed : V) =>
     switchTo fresh (fun (active : V) =>
     releaseParent leader (fun (shared : V) =>
     put leader (lit 0x18) fresh (put leader (lit 0x468) one (
-      eq shared zero (releaseSpace old (fun (released : V) => finish)) finish))))));
+      eq shared zero (releaseSpace old (fun (released : V) => finish)) finish)))))))))))));
   # No publication until both stages succeed. On either failure switch
   # away from the candidate before freeing it, preserving the stage errno.
-  let prepare := fun (leader path argv argc env envc : V) =>
+  let prepare := fun (self leader path argv argc env envc : V) =>
     clearBytes ctx (lit 0x50) (fun (blank : V) =>
     root (fun (old : V) =>
     allocate (fun (fresh : V) =>
@@ -55,23 +61,91 @@ def Plan_replaceCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
          loadImage path ctx (fun (loaded : V) =>
            eq loaded one
              (stack ctx argv argc env envc (fun (built : V) =>
-               eq built one (commit leader old fresh path) (abort noMemory)))
+               eq built one (commit self leader old fresh path) (abort noMemory)))
              (abort (wrap zero (lit 0x8)))))))));
   # Script resolution may rewrite the captured vectors and executable.
-  let resolved := fun (leader : V) =>
+  let resolved := fun (self leader : V) =>
     get info zero (fun (path : V) =>
     get info (lit 0x8) (fun (argv : V) =>
     get info (lit 0x10) (fun (argc : V) =>
     get info (lit 0x18) (fun (env : V) =>
-    get info (lit 0x20) (fun (envc : V) => prepare leader path argv argc env envc)))));
-  let request := fun (leader : V) =>
-    get frame (lit 0x48) (fun (filename : V) =>
-    get frame (lit 0x50) (fun (args : V) =>
-    get frame (lit 0x58) (fun (environment : V) =>
-    capture filename args environment (fun (err : V) =>
-      eq err zero (resolveScript info (fun (status : V) =>
-        eq status zero (resolved leader) (ret status))) (ret err)))));
+    get info (lit 0x20) (fun (envc : V) => prepare self leader path argv argc env envc)))));
+  let request := fun (self leader : V) =>
+    let stage := fun (filename args environment dir flags : V) =>
+      capture filename args environment dir flags (fun (err : V) =>
+        eq err zero (resolveScript info (fun (status : V) =>
+          eq status zero (resolved self leader) (ret status))) (ret err));
+    let legacy := get frame (lit 0x48) (fun (filename : V) =>
+      get frame (lit 0x50) (fun (args : V) =>
+      get frame (lit 0x58) (fun (environment : V) =>
+        stage filename args environment (wrap zero (lit 0x64)) (lit 0x10000))));
+    let low := fun (x : V) => band x (lit 0xffffffff);
+    let relative := get frame (lit 0x48) (fun (dir : V) =>
+      get frame (lit 0x50) (fun (filename : V) =>
+      get frame (lit 0x58) (fun (args : V) =>
+      get frame (lit 0x28) (fun (environment : V) =>
+      get frame (lit 0x38) (fun (flags : V) =>
+        eq (band (low flags) (lit 0xffffeeff)) zero
+          (stage filename args environment (low dir) (low flags))
+          (ret (wrap zero (lit 0x16))))))));
+    get frame (lit 0x70) (fun (nr : V) => eq nr (lit 0x142) relative legacy);
   current (fun (self : V) =>
   get self (lit 0x10) (fun (leader : V) =>
   solo leader (fun (alone : V) =>
-    eq alone one (request leader) (ret (wrap zero (lit 0x10))))))
+    eq alone one (request self leader) (ret (wrap zero (lit 0x10))))))
+
+# Project to guard, byte clears, timer, AIO, direct stores and vfork-release traces. Reads and stage results are
+# symbolic. Other effects resume once, and the sibling scan is a cut.
+def ExecTimersSpec (V R : Type1) (lit : W64 -> V) (get : V -> V -> V)
+    (branch : V -> V -> R -> R -> R) (drop aio resume : V -> R -> R) (wipe : V -> V -> R -> R) (write : V -> V -> V -> R -> R) (endTrace : R)
+    (self frame info ctx arena solo capture script fresh loaded built shared : V)
+    (add mask : V -> V -> V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let leader := get self (lit 0x10);
+  let pid := get leader (lit 0x8);
+  let install := write arena (lit 0x28) (get info z) endTrace;
+  let publish := write leader (lit 0x18) fresh (write leader (lit 0x468) one
+    (branch shared z install install));
+  let reset := write self (lit 0x1c8) z (write self (lit 0x1d0) z
+    (write leader (lit 0x4a0) z (wipe (add leader (lit 0x600)) (lit 0x200) (resume leader publish))));
+  let commit := drop pid (aio pid reset);
+  let ready := branch capture z (branch script z
+    (wipe ctx (lit 0x50) (branch fresh z endTrace (branch loaded one (branch built one commit endTrace) endTrace)))
+    endTrace) endTrace;
+  let flags := mask (mask (get frame (lit 0x38)) (lit 0xffffffff)) (lit 0xffffeeff);
+  let expected := branch solo one (branch (get frame (lit 0x70)) (lit 0x142)
+    (branch flags z ready endTrace) ready) endTrace;
+  expected
+
+def ExecTimersTrace (V R : Type1) (lit : W64 -> V) (get : V -> V -> V)
+    (branch : V -> V -> R -> R -> R) (drop aio resume : V -> R -> R) (wipe : V -> V -> R -> R) (write : V -> V -> V -> R -> R) (endTrace : R)
+    (self frame info ctx arena solo capture script fresh loaded built shared : V)
+    (add mask : V -> V -> V) : R :=
+  let z := lit 0x0;
+  let stop := fun (x : V) => endTrace;
+  let give := fun (x : V) (k : V -> R) => k x;
+  let skip := fun (x : V) => give z;
+  let discard := fun (x : V) (k : V -> R) => aio x (k z);
+  let expire := fun (x : V) (k : V -> R) => drop x (k z);
+  let op := fun (x y : V) => z;
+  let read := fun (x y : V) => give (get x y);
+  Plan_replaceCall V R lit stop branch branch
+    add op op op mask op op op op read read read read read read write write write write
+    discard (fun (a b c d e : V) => give built) expire (fun (a b c d e : V) => give capture)
+    skip (give z) skip (fun (x y : V) (k : V -> R) => wipe x y (k z)) (fun (a b : V) => give loaded) skip (give z)
+    (fun (x : V) => give script) (give z) skip (give fresh) (give z) read skip
+    (fun (x : V) (k : V -> R) => resume x (k shared)) (give self) (fun (x : V) => give solo) info ctx arena frame
+
+def ExecTimers : Prop := forall (V R : Type1) (lit : W64 -> V) (get : V -> V -> V)
+    (branch : V -> V -> R -> R -> R) (drop aio resume : V -> R -> R) (wipe : V -> V -> R -> R) (write : V -> V -> V -> R -> R) (endTrace : R)
+    (self frame info ctx arena solo capture script fresh loaded built shared : V)
+    (add mask : V -> V -> V) (S : R -> Prop),
+  S (ExecTimersSpec V R lit get branch drop aio resume wipe write endTrace self frame info ctx arena solo capture script fresh loaded built shared add mask) -> S (ExecTimersTrace V R lit get branch drop aio resume wipe write endTrace self frame info ctx arena solo capture script fresh loaded built shared add mask)
+
+theorem checkedExecTimers : ExecTimers :=
+  fun (V R : Type1) (lit : W64 -> V) (get : V -> V -> V)
+    (branch : V -> V -> R -> R -> R) (drop aio resume : V -> R -> R) (wipe : V -> V -> R -> R) (write : V -> V -> V -> R -> R) (endTrace : R)
+    (self frame info ctx arena solo capture script fresh loaded built shared : V)
+    (add mask : V -> V -> V) (S : R -> Prop)
+    (h : S (ExecTimersSpec V R lit get branch drop aio resume wipe write endTrace self frame info ctx arena solo capture script fresh loaded built shared add mask)) => h

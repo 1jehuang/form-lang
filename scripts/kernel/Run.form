@@ -12,15 +12,16 @@ machine mov $231, %eax
 machine syscall
 machine ud2
 
-# syscall number last, four arguments (including wait4 and rt_sigaction).
-machine .globl fk_5_runSys
-machine fk_5_runSys:
-machine mov %rcx, %r10
-machine mov %r8, %rax
-machine syscall
-machine ret
+# The raw four-argument Linux syscall adapter is in HostSys.
+# This policy is populated only by the caller, never from the archive.
+# Directory pointer (or 0), total tasks including leader, online CPUs.
+space runPolicy 24
+string runTasks "--tasks"
+string runCpus "--cpus"
+string runVolume "--volume"
+string runTcp "--allow-tcp"
 
-string runUsage "usage: form-kernel [--tcg|--kvm] [--ticks N] [--wall-ms N] [--stdin] [--output-bytes N] [--report] [--trace] [--memory MIB] [--env NAME=value] [--dir /guest /host] [--file /guest /host] [--elf /guest /host] [--tree /guest /host] -- /guest/exe [args...]"
+string runUsage "usage: form-kernel [--tcg|--kvm] [--ticks N] [--wall-ms N] [--stdin] [--output-bytes N] [--report] [--trace] [--memory MIB] [--tasks N] [--cpus 1|2] [--volume /private/dir] [--allow-tcp IPv4:PORT] [--env NAME=value] [--dir /guest /host] [--file /guest /host] [--elf /guest /host] [--tree /guest /host] -- /guest/exe [args...]"
 string runError "form-kernel: cannot prepare or launch guest"
 string runBad "form-kernel: invalid arguments or bindings (see --help)"
 string runHelp "--help"
@@ -213,7 +214,7 @@ return 0
 end
 
 proc runMain count args
-local slot opt key rc ticks trace memory accel envc bindings p a b elf mode argsLeft table numbers base seen wall report cap
+local slot opt key rc ticks trace memory accel envc bindings p a b elf mode argsLeft table numbers base seen wall report cap policy
 slot = args + 8
 if count != 2 goto init
 opt = load64 slot
@@ -232,6 +233,9 @@ trace = addr runZero
 memory = 2048
 accel = 0
 seen = 0
+policy = addr runPolicy
+store64 policy 64 8
+store64 policy 1 16
 bindings = 0
 p = addr runEnvironment
 a = addr runPath
@@ -284,6 +288,18 @@ if rc != 0 goto output
 key = addr runEnv
 rc = call sameName opt key
 if rc != 0 goto environment
+key = addr runTasks
+rc = call sameName opt key
+if rc != 0 goto tasks
+key = addr runCpus
+rc = call sameName opt key
+if rc != 0 goto cpus
+key = addr runVolume
+rc = call sameName opt key
+if rc != 0 goto volume
+key = addr runTcp
+rc = call sameName opt key
+if rc != 0 goto permit
 if count < 2 goto bad
 b = load64 slot 8
 rc = load8 a
@@ -376,6 +392,37 @@ memory = call decimalArg slot
 if memory < 128 goto bad
 if memory > 3072 goto bad
 goto single
+tasks:
+rc = seen & 128
+if rc != 0 goto bad
+seen = seen | 128
+rc = call decimalArg slot
+if rc == 0 goto bad
+if rc > 64 goto bad
+store64 policy rc 8
+goto single
+cpus:
+rc = seen & 256
+if rc != 0 goto bad
+seen = seen | 256
+rc = call decimalArg slot
+if rc == 0 goto bad
+if rc > 2 goto bad
+store64 policy rc 16
+goto single
+volume:
+rc = seen & 512
+if rc != 0 goto bad
+seen = seen | 512
+rc = load8 a
+if rc != 47 goto bad
+store64 policy a
+goto single
+permit:
+rc = call netGrant a
+if rc != 1 goto bad
+seen = seen | 1024
+goto single
 environment:
 envc = call runPutEnv envc a
 if envc == 0 goto bad
@@ -384,6 +431,16 @@ slot = slot + 8
 count = count - 1
 goto parse
 program:
+# Never lose an explicit confinement limit, CPU request or device grant
+# by falling back to the software boot protocol, in either option order.
+rc = seen & 1664
+if rc != 0 goto hardware
+rc = load64 policy 16
+if rc == 1 goto ready
+hardware:
+if accel == 1 goto bad
+accel = 2
+ready:
 if count == 0 goto bad
 if count > 1024 goto bad
 rc = call wireSet report cap

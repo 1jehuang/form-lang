@@ -1,4 +1,4 @@
-import StorageFlow
+import StorageLaw
 import Frame
 
 system implements Architecture
@@ -7,7 +7,20 @@ system implements Architecture
 proc storageCall frame
 local op arg buf ns path node desc value free err
 op = load64 frame Frame_rax
+if op == 310 goto selfio
+if op == 311 goto selfio
+if op == 451 goto query
+if op == 162 goto advice
+if op == 187 goto advice
+if op == 221 goto advice
+if op == 277 goto advice
+if op == 285 goto advice
+if op == 306 goto advice
 if op == 326 goto copy
+if op == 295 goto vectors
+if op == 296 goto vectors
+if op == 327 goto vectors
+if op == 328 goto vectors
 arg = load64 frame Frame_rdi
 buf = load64 frame Frame_rsi
 ns = addr nsState
@@ -23,7 +36,7 @@ if node == 0 goto fail
 goto report
 byfd:
 arg = arg & 0xffffffff
-desc = call fdEntry arg
+desc = call fdLookup arg
 err = 9
 if desc == 0 goto fail
 node = load64 desc
@@ -52,6 +65,18 @@ store64 buf 255 64
 store64 buf 4096 72
 store64 buf 32 80
 return 0
+query:
+value = call storageCache frame
+return value
+advice:
+value = call storageAdvice frame op
+return value
+vectors:
+value = call storageVectors frame op
+return value
+selfio:
+value = call storageSelf frame op
+return value
 copy:
 value = call storageCopy frame
 return value
@@ -155,6 +180,8 @@ if tmp <= y goto chunk
 tmp = y + n
 if tmp > x goto fail
 chunk:
+tmp = call memWrite dst
+if tmp != 0 goto resizeError
 if n <= 1048576 goto grow
 n = 1048576
 grow:
@@ -181,4 +208,251 @@ return 0
 fail:
 err = 0 -% err
 return err
+end
+
+# Only the two v2 calls take flags. Return an O_APPEND overlay or errno.
+proc storageGuard op pos flags
+local err
+if op < 327 goto legacy
+if pos == 0xffffffffffffffff goto options
+if pos >= 0x8000000000000000 goto invalid
+options:
+if flags == 0 goto plain
+if flags != 16 goto unsupported
+if op != 328 goto unsupported
+return 1024
+legacy:
+if pos >= 0x8000000000000000 goto invalid
+plain:
+return 0
+invalid:
+err = 0 -% 22
+return err
+unsupported:
+err = 0 -% 95
+return err
+end
+
+# Native x86-64 takes all 64 position bits from r10. Single CPU without
+# syscall reentry: borrow the regular description for the snapshotting
+# fdIO loop. Restore status even on failure, position unless sequential.
+proc storageVectors frame op
+local pos flags overlay num desc kind vec count mode saved old tmp result
+pos = load64 frame Frame_r10
+flags = load64 frame Frame_r9
+flags = flags & 0xffffffff
+overlay = call storageGuard op pos flags
+if overlay >= 0x8000000000000000 goto refused
+num = load64 frame Frame_rdi
+desc = call fdEntry num
+if desc == 0 goto bad
+kind = load64 desc 24
+if kind != 0 goto special
+vec = load64 frame Frame_rsi
+count = load64 frame Frame_rdx
+mode = 19
+if op == 296 goto writing
+if op != 328 goto start
+writing:
+mode = 20
+start:
+saved = load64 desc 8
+old = load64 desc 16
+tmp = old | overlay
+store64 desc tmp 16
+if pos == 0xffffffffffffffff goto run
+store64 desc pos 8
+run:
+result = call fdIO desc mode vec count 0
+store64 desc old 16
+if pos == 0xffffffffffffffff goto done
+store64 desc saved 8
+done:
+return result
+special:
+if pos == 0xffffffffffffffff goto unsupported
+result = 0 -% 29
+return result
+unsupported:
+result = 0 -% 95
+return result
+bad:
+result = 0 -% 9
+return result
+refused:
+return overlay
+end
+
+# All regular file bytes are resident. Cache advice needs no data motion.
+# Range writeback can safely flush more, including the volume metadata.
+proc storageAdvice frame op
+local num desc kind node bits access a b c flags result
+if op == 162 goto global
+num = load64 frame Frame_rdi
+desc = call fdEntry num
+if desc == 0 goto bad
+kind = load64 desc 24
+if kind != 0 goto unsupported
+node = load64 desc
+if node == 0 goto unsupported
+if op == 306 goto flush
+bits = load64 node 32
+bits = bits & 0xf000
+if bits != 0x8000 goto invalid
+access = load64 desc 16
+access = access & 3
+a = load64 frame Frame_rsi
+b = load64 frame Frame_rdx
+c = load64 frame Frame_r10
+if op == 285 goto allocate
+if op != 187 goto bounds
+if access == 1 goto bad
+bounds:
+if a >= 0x8000000000000000 goto invalid
+if b >= 0x8000000000000000 goto invalid
+if op == 187 goto done
+flags = c & 0xffffffff
+if op == 221 goto hint
+if flags > 7 goto invalid
+bits = a + b
+if bits >= 0x8000000000000000 goto invalid
+flags = flags & 2
+if flags == 0 goto done
+flush:
+result = call volumeSync
+return result
+hint:
+if flags > 5 goto invalid
+done:
+return 0
+global:
+call volumeSync
+return 0
+allocate:
+flags = a & 0xffffffff
+result = call storageExtend node access flags b c
+return result
+bad:
+result = 0 -% 9
+return result
+invalid:
+result = 0 -% 22
+return result
+unsupported:
+result = 0 -% 95
+return result
+end
+
+# Dense files have no holes to reserve below EOF. Never pass a smaller
+# size to fdResize. KEEP_SIZE restores only EOF after successful growth,
+# not capacity or the backing pointer (single CPU, no syscall reentry).
+proc storageExtend node access mode off len
+local room size old result
+if off >= 0x8000000000000000 goto invalid
+if len >= 0x8000000000000000 goto invalid
+if len == 0 goto invalid
+if mode > 1 goto unsupported
+if access == 0 goto bad
+room = 67108864 - off
+if len > room goto large
+size = off + len
+old = load64 node 16
+if size <= old goto done
+# Growth is a write here, stricter than Linux fallocate with F_SEAL_WRITE alone.
+result = call memWrite node
+if result != 0 goto failed
+result = call fdResize node size
+if result != 0 goto failed
+if mode == 0 goto done
+store64 node old 16
+done:
+return 0
+failed:
+return result
+bad:
+result = 0 -% 9
+return result
+invalid:
+result = 0 -% 22
+return result
+large:
+result = 0 -% 27
+return result
+unsupported:
+result = 0 -% 95
+return result
+end
+
+# Scratch bytes are the resident store itself. Volume snapshots do not
+# create page-cache dirty/writeback tags. Count dense logical pages only,
+# not spare allocator capacity. Reject immutable image nodes (no write right).
+proc storageCache frame
+local fd desc node bits range out flags size rc
+fd = load64 frame Frame_rdi
+desc = call fdEntry fd
+if desc == 0 goto bad
+bits = load64 desc 24
+if bits != 0 goto unsupported
+node = load64 desc
+if node == 0 goto unsupported
+bits = load64 node 32
+bits = bits & 0xf000
+if bits != 0x8000 goto unsupported
+bits = load64 node 24
+if bits == 0 goto denied
+size = load64 node 16
+range = load64 frame Frame_rsi
+out = load64 frame Frame_rdx
+flags = load64 frame Frame_r10
+rc = call storageReport range out flags size
+return rc
+bad:
+rc = 0 -% 9
+return rc
+unsupported:
+rc = 0 -% 95
+return rc
+denied:
+rc = 0 -% 1
+return rc
+end
+
+# Snapshot before output even for aliased buffers. Inclusive final byte
+# avoids overflow for a query ending at UINT64_MAX. Minus saturates.
+proc storageReport range out flags size
+local rc off len room last pages first
+rc = call userOk range 16 0
+if rc == 0 goto fault
+off = load64 range
+len = load64 range 8
+flags = flags & 0xffffffff
+if flags != 0 goto invalid
+room = 0xffffffffffffffff - off
+last = len - 1
+if last > room goto invalid
+rc = call userOk out 40 1
+if rc == 0 goto fault
+pages = size + 4095
+pages = pages >> 12
+if len == 0 goto count
+last = off + last
+last = last >> 12
+last = last + 1
+if pages <= last goto count
+pages = last
+count:
+first = off >> 12
+pages = pages - first
+store64 out pages
+store64 out 0 8
+store64 out 0 16
+store64 out 0 24
+store64 out 0 32
+return 0
+fault:
+rc = 0 -% 14
+return rc
+invalid:
+rc = 0 -% 22
+return rc
 end

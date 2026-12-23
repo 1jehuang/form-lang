@@ -1,0 +1,50 @@
+import SignalFDFlow
+
+# Stable entry and kind observations. Both fresh and existing descriptions
+# require non-null lookup before inspection and kind 12 before mutation.
+def SDVoid : Prop := forall (P : Prop), P
+def SDAdmissionSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry free : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (update : V -> V -> R)
+    (num mask desc kind : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SDVoid) -> S b) -> S (eq x y a b))
+    (lookup : forall (k : V -> R), S (k desc) -> S (entry num k))
+    (inspect : forall (k : V -> R), (E desc (lit 0x0) -> SDVoid) -> S (k kind) -> S (read64 desc (lit 0x18) k))
+    (reject : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (publish : (E desc (lit 0x0) -> SDVoid) -> E kind (lit 0xc) -> S (write64 desc (lit 0x8) mask (ret num))),
+    S (Plan_sdSet_update V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 entry free install update num mask)
+
+theorem SDAdmission : SDAdmissionSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry free : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (update : V -> V -> R)
+    (num mask desc kind : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SDVoid) -> S b) -> S (eq x y a b))
+    (lookup : forall (k : V -> R), S (k desc) -> S (entry num k))
+    (inspect : forall (k : V -> R), (E desc (lit 0x0) -> SDVoid) -> S (k kind) -> S (read64 desc (lit 0x18) k))
+    (reject : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (publish : (E desc (lit 0x0) -> SDVoid) -> E kind (lit 0xc) -> S (write64 desc (lit 0x8) mask (ret num))) =>
+    let z := lit 0x0;
+    let bad := ret (wrap z (lit 0x9));
+    let wrong := ret (wrap z (lit 0x16));
+    let commit := fun (d : V) => write64 d (lit 0x8) mask (ret num);
+    let test := fun (d v : V) => eq v (lit 0xc) (commit d) wrong;
+    let load := fun (d : V) => read64 d (lit 0x18) (test d);
+    lookup (fun (d : V) => eq d z bad (load d))
+      (branch desc z bad (load desc) (fun (missing : E desc z) => reject (lit 0x9))
+        (fun (live : E desc z -> SDVoid) => inspect (test desc) live
+          (branch kind (lit 0xc) (commit desc) wrong (publish live)
+            (fun (other : E kind (lit 0xc) -> SDVoid) => reject (lit 0x16)))))

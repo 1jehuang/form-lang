@@ -1,0 +1,71 @@
+import DeviceFlow
+
+# For every aligned low mailbox address, preserve every address bit and
+# separate the two OUT commands by their high bits.
+def DoorPage (x : W64) : W64 := wAnd 0x3ff000 x
+theorem DeviceCommand (x : W64) : WSame (wAnd 0xc0000000 (wOr (DoorPage x) 0x80000000)) 0x80000000 := by rfl
+theorem TwinCommand (x : W64) : WSame (wAnd 0xc0000000 (wOr (DoorPage x) 0xc0000000)) 0xc0000000 := by rfl
+theorem DeviceAddress (x : W64) : WSame (wAnd 0x3fffffff (wOr (DoorPage x) 0x80000000)) (DoorPage x) := by rfl
+theorem TwinAddress (x : W64) : WSame (wAnd 0x3fffffff (wOr (DoorPage x) 0xc0000000)) (DoorPage x) := by rfl
+
+# A copy obligation only arises on a positive signed reply no larger
+# than the requested capacity. No assumption on the reply from OUT.
+def DeviceVoid : Prop := forall (P : Prop), P
+def DeviceBound : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (burst : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (header send : V -> V -> V -> V -> V -> R)
+    (mode slot op n buf p data : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> DeviceVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), S a -> ((L x y -> DeviceVoid) -> S b) -> S (lt x y a b))
+    (issue : forall (k : V -> R), (forall (v : V), S (k v)) -> S (burst (bor p (lit 0x80000000)) k))
+    (reply : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 p (lit 0x28) k))
+    (visible : forall (rc : V), (E rc (lit 0x0) -> DeviceVoid) -> (L (lit 0x7fffffffffffffff) rc -> DeviceVoid) ->
+      (L n rc -> DeviceVoid) -> S (copy buf data rc (fun (v : V) => ret rc))),
+    S (Plan_devIO_send V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 burst copy header send mode slot op n buf p data)
+
+theorem DeviceVisible : DeviceBound :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (burst : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (header send : V -> V -> V -> V -> V -> R)
+    (mode slot op n buf p data : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> DeviceVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), S a -> ((L x y -> DeviceVoid) -> S b) -> S (lt x y a b))
+    (issue : forall (k : V -> R), (forall (v : V), S (k v)) -> S (burst (bor p (lit 0x80000000)) k))
+    (reply : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 p (lit 0x28) k))
+    (visible : forall (rc : V), (E rc (lit 0x0) -> DeviceVoid) -> (L (lit 0x7fffffffffffffff) rc -> DeviceVoid) ->
+      (L n rc -> DeviceVoid) -> S (copy buf data rc (fun (v : V) => ret rc))) =>
+    let z := lit 0x0;
+    let top := lit 0x7fffffffffffffff;
+    let bad := wrap z (lit 0x5);
+    let recv := fun (rc : V) => eq rc z (ret rc) (lt top rc (ret rc)
+      (lt n rc (ret bad) (copy buf data rc (fun (v : V) => ret rc))));
+    let cases := fun (rc : V) => eq op (lit 0x2) (recv rc)
+      (eq op (lit 0x12) (recv rc) (eq op (lit 0x16) (recv rc) (ret rc)));
+    issue (fun (ignored : V) => read64 p (lit 0x28) cases) (fun (ignored : V) =>
+    reply cases (fun (rc : V) =>
+      let move := copy buf data rc (fun (v : V) => ret rc);
+      let guarded := lt n rc (ret bad) move;
+      let safe := branch rc z (ret rc) (lt top rc (ret rc) guarded)
+        (fun (zero : E rc z) => finish rc)
+        (fun (nz : E rc z -> DeviceVoid) => order top rc (ret rc) guarded (finish rc)
+          (fun (pos : L top rc -> DeviceVoid) => order n rc (ret bad) move (finish bad) (visible rc nz pos)));
+      let choose := fun (x : V) (rest : R) (h : S rest) => branch op x (recv rc) rest
+        (fun (yes : E op x) => safe) (fun (no : E op x -> DeviceVoid) => h);
+      choose (lit 0x2) (eq op (lit 0x12) (recv rc) (eq op (lit 0x16) (recv rc) (ret rc)))
+        (choose (lit 0x12) (eq op (lit 0x16) (recv rc) (ret rc)) (choose (lit 0x16) (ret rc) (finish rc)))))

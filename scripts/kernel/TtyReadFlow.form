@@ -1,0 +1,88 @@
+import Words
+def Plan_ptyReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (desc : V) : R :=
+  let z := lit 0x0;
+  read64 desc (lit 0x8) (fun (h : V) =>
+  read64 desc (lit 0x18) (fun (kind : V) =>
+    let room := fun (off mask : V) => read64 h off (fun (used : V) =>
+      lt used (lit 0x1000) (ret (bor mask (lit 0x104))) (ret mask));
+    let input := fun (mask : V) => read64 h (lit 0x78) (fun (pending : V) =>
+      eq pending z (room (lit 0x88) mask) (room (lit 0x88) (bor mask (lit 0x41))));
+    let output := fun (mask : V) => read64 h (lit 0x98) (fun (stop : V) =>
+      eq stop z (room (lit 0x78) mask) (ret mask));
+    eq kind (lit 0x14)
+      (read64 h (lit 0x8) (fun (count : V) => eq count z
+        (read64 h (lit 0x10) (fun (ever : V) => eq ever z (input z) (input (lit 0x10))))
+        (input z)))
+      (read64 h z (fun (live : V) => eq live z (ret (lit 0x15d))
+        (read64 h (lit 0x90) (fun (ready : V) => eq ready z (output z) (output (lit 0x41))))))))
+
+def Plan_ptyRead (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> R)
+    (desc h master buf n : V) : R :=
+  let z := lit 0x0;
+  let wait := read64 desc (lit 0x10) (fun (flags : V) =>
+    eq (band flags (lit 0x800)) z (ret (lit 0xfffffffffffff000)) (ret (wrap z (lit 0xb))));
+  eq n z (ret z) (read64 h (lit 0x28) (fun (data : V) =>
+    let slave := read64 h z (fun (live : V) => eq live z (ret z) (
+      let q := plus h (lit 0x80);
+      read64 q (lit 0x10) (fun (avail : V) => eq avail z
+        (read8 h (lit 0x4c) (fun (flags : V) => eq (band flags (lit 0x2)) z
+          (read8 h (lit 0x57) (fun (minimum : V) => eq minimum z (ret z) wait)) wait))
+        (read64 q z (fun (head : V) => scan q (plus data (lit 0x1000)) master buf n avail head z)))));
+    let q := plus h (lit 0x70);
+    let send := fun (len : V) => deliver q data master buf len len;
+    eq master z slave (read64 q (lit 0x8) (fun (avail : V) => eq avail z
+      (read64 h (lit 0x8) (fun (count : V) => eq count z
+        (read64 h (lit 0x10) (fun (ever : V) => eq ever z wait (ret (wrap z (lit 0x5))))) wait))
+      (lt avail n (send avail) (send n))))))
+
+def Plan_ptyRead_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> R)
+    (q ring master buf n avail head len : V) : R :=
+  let z := lit 0x0;
+  let next := plus len (lit 0x1);
+  let send := deliver q ring master buf;
+  let stop := send len len;
+  lt len avail
+    (read8 (plus ring (band (plus head len) (lit 0xfff))) (lit 0x1000) (fun (mark : V) =>
+      eq mark (lit 0x2) (send len next)
+        (lt len n (eq mark z (scan q ring master buf n avail head next) (send next next)) stop))) stop
+
+def Plan_ptyRead_deliver (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> R)
+    (q ring master buf len take : V) : R :=
+  let z := lit 0x0;
+  read64 q z (fun (head : V) =>
+    let done := ret len;
+    let drop := fun (off : V) (after : R) => read64 q off (fun (used : V) =>
+      write64 q off (sat used take) after);
+    let consume := write64 q z (band (plus head take) (lit 0xfff))
+      (drop (lit 0x8) (eq master z (drop (lit 0x10) done) done));
+    let split := fun (first : V) => copy buf (plus ring head) first (fun (ignored : V) =>
+      eq first len consume (copy (plus buf first) ring (sat len first) (fun (unused : V) => consume)));
+    let room := sat (lit 0x1000) head;
+    eq len z consume (valid buf len (lit 0x1) (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
+      (lt len room (split len) (split room)))))

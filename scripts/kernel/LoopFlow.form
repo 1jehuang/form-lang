@@ -1,5 +1,9 @@
 import Words
 
+def LoopWord0 : W64 := 0x0
+def LoopWord2 : W64 := 0x2
+def LoopWord1 : W64 := 0x1
+
 # Retain the ring allocation across slot reuse. Initialize the cursor only on first use.
 def Plan_loopNew (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -10,11 +14,11 @@ def Plan_loopNew (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (clear : V -> V -> (V -> R) -> R)
     (jagain : V -> V -> R)
     (meta : V) : R :=
-  let z := lit 0x0;
-  let scanPool := fun (base : V) => jagain base (plus base (lit 0x20000));
+  let z := lit LoopWord0;
+  let scanPool := fun (base : V) => jagain base (plus base (lit 0x40000));
   read64 meta z (fun (base : V) =>
     eq base z
-      (alloc (lit 0x20000) (fun (fresh : V) =>
+      (alloc (lit 0x40000) (fun (fresh : V) =>
         eq fresh z (ret z)
           (write64 meta z fresh (write64 meta (lit 0x8) (lit 0xc000) (scanPool fresh)))))
       (scanPool base))
@@ -28,14 +32,14 @@ def Plan_loopNew_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (clear : V -> V -> (V -> R) -> R)
     (jagain : V -> V -> R)
     (meta p limit : V) : R :=
-  let z := lit 0x0;
-  let stride := lit 0x100;
+  let z := lit LoopWord0;
+  let stride := lit 0x200;
   let next := plus p stride;
   read64 p z (fun (state : V) =>
     eq state z
       (read64 p (lit 0x30) (fun (ring : V) =>
         clear p stride (fun (ignored : V) =>
-          write64 p (lit 0x30) ring (write64 p z (lit 0x1) (ret p)))))
+          write64 p (lit 0x30) ring (write64 p (lit 0xa0) (lit 0x100007f) (write64 p z (lit LoopWord1) (ret p))))))
       (lt next limit (jagain next limit) (ret z)))
 
 # Snapshot each successor before notifying the flow layer. Release the owner last.
@@ -44,6 +48,7 @@ def Plan_loopClose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (device : V -> V -> V -> V -> V -> (V -> R) -> R)
     (gone : V -> (V -> R) -> R)
     (jdrain : V -> V -> R)
     (desc : V) : R :=
@@ -55,12 +60,15 @@ def Plan_loopClose_drain (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (device : V -> V -> V -> V -> V -> (V -> R) -> R)
     (gone : V -> (V -> R) -> R)
     (jdrain : V -> V -> R)
     (owner node : V) : R :=
-  let z := lit 0x0;
+  let z := lit LoopWord0;
   let release := fun (p : V) (after : R) => gone p (fun (ignored : V) => write64 p z z after);
-  eq node z (release owner (ret z))
+  let done := release owner (ret z);
+  eq node z (read64 owner (lit 0x98) (fun (h : V) => eq h z done
+    (device (lit 0x15) h z z z (fun (ignored : V) => done))))
     (read64 node (lit 0x70) (fun (next : V) => release node (jdrain owner next)))
 
 # Reservation sees every live endpoint. Dialing additionally requires listener state.
@@ -71,8 +79,8 @@ def Plan_loopFind (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (jscan : V -> V -> V -> V -> R)
     (meta port listenersOnly : V) : R :=
-  let z := lit 0x0;
-  read64 meta z (fun (base : V) => jscan port listenersOnly base (plus base (lit 0x20000)))
+  let z := lit LoopWord0;
+  read64 meta z (fun (base : V) => jscan port listenersOnly base (plus base (lit 0x40000)))
 
 def Plan_loopFind_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -81,12 +89,13 @@ def Plan_loopFind_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (jscan : V -> V -> V -> V -> R)
     (meta port listenersOnly p limit : V) : R :=
-  let z := lit 0x0;
-  let next := plus p (lit 0x100);
+  let z := lit LoopWord0;
+  let next := plus p (lit 0x200);
   let miss := lt next limit (jscan port listenersOnly next limit) (ret z);
-  let probe := read64 p (lit 0x10) (fun (bound : V) => eq bound port (ret p) miss);
+  let probe := read64 p (lit 0xb0) (fun (unixLen : V) => eq unixLen z
+    (read64 p (lit 0x10) (fun (bound : V) => eq bound port (ret p) miss)) miss);
   read64 p z (fun (state : V) =>
-    eq state z miss (eq listenersOnly z probe (eq state (lit 0x2) probe miss)))
+    eq state z miss (eq listenersOnly z probe (eq state (lit LoopWord2) probe miss)))
 
 # Publish the successor (including wrap) even when this candidate is free.
 def Plan_loopPort (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -107,12 +116,12 @@ def Plan_loopPort_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (findPort : V -> V -> (V -> R) -> R)
     (jagain : V -> R)
     (meta cursor : V) : R :=
-  let z := lit 0x0;
+  let z := lit LoopWord0;
   read64 cursor (lit 0x8) (fun (port : V) =>
     let advance := fun (next : V) =>
       write64 cursor (lit 0x8) next
         (findPort port z (fun (used : V) => eq used z (ret port) (jagain cursor)));
-    let next := plus port (lit 0x1);
+    let next := plus port (lit LoopWord1);
     lt next (lit 0x10000) (advance next) (advance (lit 0xc000)))
 
 # Both descriptor operations can return errors. Only a valid installed fd gets a socket.
@@ -125,11 +134,11 @@ def Plan_loopInstall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (freeFd : V -> (V -> R) -> R)
     (install : V -> V -> V -> V -> (V -> R) -> R)
     (socket flags : V) : R :=
-  let z := lit 0x0;
+  let z := lit LoopWord0;
   let last := lit 0xff;
   freeFd z (fun (slot : V) =>
     lt last slot (ret slot)
-      (install slot z (bor flags (lit 0x2)) (lit 0xb) (fun (fd : V) =>
+      (install slot z (bor flags (lit LoopWord2)) (lit 0xb) (fun (fd : V) =>
         lt last fd (ret fd)
           (entry fd (fun (d : V) => write64 d (lit 0x8) socket (ret fd))))))
 
@@ -139,27 +148,27 @@ def Plan_loopConnect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (findPort : V -> V -> (V -> R) -> R)
     (newSocket : (V -> R) -> R)
     (ephemeral : (V -> R) -> R)
+    (snapshot : V -> V -> V -> (V -> R) -> R)
     (jattach : V -> V -> V -> V -> V -> V -> V -> R)
-    (client port nb : V) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
+    (client port nb server : V) : R :=
+  let z := lit LoopWord0;
   let busy := eq nb z (ret (lit 0xfffffffffffff000)) (ret (wrap z (lit 0xb)));
-  findPort port one (fun (server : V) =>
-    eq server z (ret (wrap z (lit 0x6f)))
+  eq server z (ret (wrap z (lit 0x6f)))
       (read64 server (lit 0x60) (fun (count : V) =>
        read64 server (lit 0x68) (fun (capacity : V) =>
          lt count capacity
            (newSocket (fun (peer : V) =>
              let attachPeer := jattach client port nb server count peer;
              eq peer z (ret (wrap z (lit 0x69)))
+               (eq port z
+                 (snapshot client server peer (fun (ignored : V) => jattach client port z server count peer z))
                (read64 client (lit 0x10) (fun (src : V) =>
                  eq src z
                    (ephemeral (fun (fresh : V) =>
                      write64 client (lit 0x10) fresh (attachPeer fresh)))
-                   (attachPeer src))))) busy))))
+                   (attachPeer src)))))) busy)))
 
 # Nonblocking progress is reported only after linking both endpoints and publishing readiness.
 def Plan_loopConnect_attach (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -167,13 +176,13 @@ def Plan_loopConnect_attach (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (findPort : V -> V -> (V -> R) -> R)
     (newSocket : (V -> R) -> R)
     (ephemeral : (V -> R) -> R)
+    (snapshot : V -> V -> V -> (V -> R) -> R)
     (jattach : V -> V -> V -> V -> V -> V -> V -> R)
     (client port nb server count peer src : V) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
+  let z := lit LoopWord0;
+  let one := lit LoopWord1;
   let ip := lit 0x100007f;
   let connected := lit 0x3;
   let finish := eq nb z (ret z) (ret (wrap z (lit 0x73)));
@@ -195,7 +204,6 @@ def Plan_loopConnect_attach (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (read64 client (lit 0x28) (fun (generation : V) =>
       write64 client (lit 0x28) (plus generation one) initPeer)))))
 
-# Null accept buffers bypass address validation, unlike name queries.
 def Plan_loopOutput (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -204,22 +212,43 @@ def Plan_loopOutput (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (copyBytes : V -> V -> V -> (V -> R) -> R)
     (install : V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
-    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jinstall : V -> V -> V -> V -> V -> V -> R)
-    (meta socket op buf lenp flags nb : V) : R :=
-  let z := lit 0x0;
-  let remoteName := fun (p : V) => read64 p (lit 0x18) (fun (port : V) =>
-    jvalidate socket p buf lenp flags port (lit 0x100007f) z);
-  let localName := read64 socket (lit 0x10) (fun (port : V) =>
-    read64 socket (lit 0x78) (fun (ip : V) => jvalidate socket socket buf lenp flags port ip z));
-  let emptyQueue := eq nb z (ret (lit 0xfffffffffffff000)) (ret (wrap z (lit 0xb)));
-  let acceptPeer := read64 socket (lit 0x50) (fun (p : V) =>
-    eq p z emptyQueue (eq buf z (jinstall socket p buf lenp flags z) (remoteName p)));
-  eq op (lit 0x33) localName (eq op (lit 0x34) (remoteName socket)
-    (eq (band flags (lit 0xfff7f7ff)) z acceptPeer (ret (wrap z (lit 0x16)))))
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpack : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinstall : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit : V -> V -> V -> V -> V -> V -> R)
+    (loopMeta s op buf lenp flags nb : V) : R :=
+  eq op (lit 0x33)
+    (read64 s (lit 0xb0) (fun (localLength : V) =>
+      eq localLength (lit LoopWord0)
+        (read64 s (lit 0x10) (fun (localPort : V) =>
+          read64 s (lit 0x78) (fun (localIP : V) =>
+            jvalidate s s buf lenp flags localPort localIP (lit LoopWord0) (plus loopMeta (lit 0x10)) (lit 0x10))))
+        (jvalidate s s buf lenp flags (lit LoopWord0) (lit LoopWord0) (lit LoopWord0) (plus s (lit 0x110)) localLength)))
+    (eq op (lit 0x34)
+      (read64 s (lit 0xb8) (fun (peerLength : V) =>
+        eq peerLength (lit LoopWord0)
+          (read64 s (lit 0x18) (fun (remotePort : V) =>
+            read64 s (lit 0xa0) (fun (remoteIP : V) =>
+              jvalidate s s buf lenp flags remotePort remoteIP (lit LoopWord0) (plus loopMeta (lit 0x10)) (lit 0x10))))
+          (jvalidate s s buf lenp flags (lit LoopWord0) (lit LoopWord0) (lit LoopWord0) (plus s (lit 0x180)) peerLength)))
+      (eq (band flags (lit 0xfff7f7ff)) (lit LoopWord0)
+        (read64 s (lit 0x50) (fun (child : V) =>
+          eq child (lit LoopWord0)
+            (eq nb (lit LoopWord0)
+              (ret (lit 0xfffffffffffff000))
+              (ret (wrap (lit LoopWord0) (lit 0xb))))
+            (eq buf (lit LoopWord0)
+              (jinstall s child buf lenp flags (lit LoopWord0) (plus loopMeta (lit 0x10)) (lit 0x10))
+              (read64 child (lit 0xb8) (fun (peerLength : V) =>
+                eq peerLength (lit LoopWord0)
+                  (read64 child (lit 0x18) (fun (remotePort : V) =>
+                    read64 child (lit 0xa0) (fun (remoteIP : V) =>
+                      jvalidate s child buf lenp flags remotePort remoteIP (lit LoopWord0) (plus loopMeta (lit 0x10)) (lit 0x10))))
+                  (jvalidate s child buf lenp flags (lit LoopWord0) (lit LoopWord0) (lit LoopWord0) (plus child (lit 0x180)) peerLength))))))
+        (ret (wrap (lit LoopWord0) (lit 0x16)))))
 
-# Snapshot a readable, writable, nonnegative socklen before installation.
 def Plan_loopOutput_validate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -228,20 +257,26 @@ def Plan_loopOutput_validate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (copyBytes : V -> V -> V -> (V -> R) -> R)
     (install : V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
-    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jinstall : V -> V -> V -> V -> V -> V -> R)
-    (meta socket p buf lenp flags port ip result : V) : R :=
-  let z := lit 0x0;
-  let fault := ret (wrap z (lit 0xe));
-  let bound := jbounded socket p buf lenp flags port ip result;
-  userOk lenp (lit 0x4) z (fun (rd : V) => eq rd z fault
-    (userOk lenp (lit 0x4) (lit 0x1) (fun (wr : V) => eq wr z fault
-      (read32 lenp z (fun (n : V) =>
-        lt n (lit 0x80000000)
-          (lt (lit 0x10) n (bound (lit 0x10)) (bound n)) (ret (wrap z (lit 0x16))))))))
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpack : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinstall : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit : V -> V -> V -> V -> V -> V -> R)
+    (loopMeta s p buf lenp flags port ip result tmp sizeOut : V) : R :=
+  userOk lenp (lit 0x4) (lit LoopWord0) (fun (readable : V) =>
+    eq readable (lit LoopWord0)
+      (ret (wrap (lit LoopWord0) (lit 0xe)))
+      (userOk lenp (lit 0x4) (lit LoopWord1) (fun (writable : V) =>
+        eq writable (lit LoopWord0)
+          (ret (wrap (lit LoopWord0) (lit 0xe)))
+          (read32 lenp (lit LoopWord0) (fun (capacity : V) =>
+            lt capacity (lit 0x80000000)
+              (lt sizeOut capacity
+                (jbounded s p buf lenp flags port ip result tmp sizeOut sizeOut)
+                (jbounded s p buf lenp flags port ip result tmp sizeOut capacity))
+              (ret (wrap (lit LoopWord0) (lit 0x16))))))))
 
-# Pack port in network order. Even a zero-byte name probe reports the full size.
 def Plan_loopOutput_bounded (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -250,22 +285,64 @@ def Plan_loopOutput_bounded (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (copyBytes : V -> V -> V -> (V -> R) -> R)
     (install : V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
-    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jinstall : V -> V -> V -> V -> V -> V -> R)
-    (meta socket p buf lenp flags port ip result n : V) : R :=
-  let z := lit 0x0;
-  let tmp := plus meta (lit 0x10);
-  let size := write32 lenp z (lit 0x10) (ret result);
-  let emit := eq n z size (copyBytes buf tmp n (fun (ignored : V) => size));
-  let packed := eq p socket emit (jinstall socket p buf lenp flags n);
-  let pack := write16 tmp z (lit 0x2)
-    (write8 tmp (lit 0x2) (shr port (lit 0x8))
-    (write8 tmp (lit 0x3) port
-    (write32 tmp (lit 0x4) ip (write64 tmp (lit 0x8) z packed))));
-  eq n z pack (userOk buf n (lit 0x1) (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) pack))
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpack : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinstall : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit : V -> V -> V -> V -> V -> V -> R)
+    (loopMeta s p buf lenp flags port ip result tmp sizeOut n : V) : R :=
+  eq n (lit LoopWord0)
+    (jpack s p buf lenp flags port ip result tmp sizeOut n)
+    (userOk buf n (lit LoopWord1) (fun (permitted : V) =>
+      eq permitted (lit LoopWord0)
+        (ret (wrap (lit LoopWord0) (lit 0xe)))
+        (jpack s p buf lenp flags port ip result tmp sizeOut n)))
 
-# Failed installs preserve the pending queue. Removing its last node clears both ends.
+def Plan_loopOutput_pack (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpack : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinstall : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit : V -> V -> V -> V -> V -> V -> R)
+    (loopMeta s p buf lenp flags port ip result tmp sizeOut n : V) : R :=
+  read64 p (lit 0xb0) (fun (unixLength : V) =>
+    eq unixLength (lit LoopWord0)
+      (write16 tmp (lit LoopWord0) (lit LoopWord2)
+        (write8 tmp (lit LoopWord2) (shr port (lit 0x8))
+          (write8 tmp (lit 0x3) port
+            (write32 tmp (lit 0x4) ip
+              (write64 tmp (lit 0x8) (lit LoopWord0)
+                (jready s p buf lenp flags result tmp sizeOut n))))))
+      (jready s p buf lenp flags result tmp sizeOut n))
+
+def Plan_loopOutput_ready (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpack : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinstall : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit : V -> V -> V -> V -> V -> V -> R)
+    (loopMeta s p buf lenp flags result tmp sizeOut n : V) : R :=
+  eq p s
+    (jemit buf lenp n tmp sizeOut result)
+    (jinstall s p buf lenp flags n tmp sizeOut)
+
 def Plan_loopOutput_install (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -274,22 +351,224 @@ def Plan_loopOutput_install (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (copyBytes : V -> V -> V -> (V -> R) -> R)
     (install : V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
-    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jinstall : V -> V -> V -> V -> V -> V -> R)
-    (meta socket p buf lenp flags n : V) : R :=
-  let z := lit 0x0;
-  install p flags (fun (fd : V) =>
-    let done := ret fd;
-    let size := write32 lenp z (lit 0x10) done;
-    let tmp := plus meta (lit 0x10);
-    let emit := eq buf z done (eq n z size (copyBytes buf tmp n (fun (ignored : V) => size)));
-    lt (lit 0xff) fd done
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpack : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinstall : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit : V -> V -> V -> V -> V -> V -> R)
+    (loopMeta s p buf lenp flags n tmp sizeOut : V) : R :=
+  install p flags (fun (accepted : V) =>
+    lt (lit 0xff) accepted
+      (ret accepted)
       (read64 p (lit 0x70) (fun (next : V) =>
-        let finish := eq next z (write64 socket (lit 0x58) z emit) emit;
-        write64 p (lit 0x70) z (write64 socket (lit 0x50) next
-          (read64 socket (lit 0x60) (fun (count : V) =>
-            write64 socket (lit 0x60) (sat count (lit 0x1)) finish))))))
+        write64 p (lit 0x70) (lit LoopWord0)
+          (write64 s (lit 0x50) next
+            (read64 s (lit 0x60) (fun (queued : V) =>
+              write64 s (lit 0x60) (sat queued (lit LoopWord1))
+                (eq next (lit LoopWord0)
+                  (write64 s (lit 0x58) (lit LoopWord0)
+                    (eq buf (lit LoopWord0)
+                      (ret accepted)
+                      (jemit buf lenp n tmp sizeOut accepted)))
+                  (eq buf (lit LoopWord0)
+                    (ret accepted)
+                    (jemit buf lenp n tmp sizeOut accepted)))))))))
+
+def Plan_loopOutput_emit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpack : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinstall : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit : V -> V -> V -> V -> V -> V -> R)
+    (loopMeta buf lenp n tmp sizeOut result : V) : R :=
+  eq n (lit LoopWord0)
+    (write32 lenp (lit LoopWord0) sizeOut
+      (ret result))
+    (copyBytes buf tmp n (fun (emitted : V) =>
+      write32 lenp (lit LoopWord0) sizeOut
+        (ret result)))
+
+def Plan_unixSame (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jagain : V -> V -> V -> V -> R)
+    (p buf n : V) : R :=
+  jagain p buf n (lit LoopWord0)
+
+def Plan_unixSame_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jagain : V -> V -> V -> V -> R)
+    (p buf n i : V) : R :=
+  lt i n
+    (read8 (plus p i) (lit LoopWord0) (fun (leftByte : V) =>
+      read8 (plus buf i) (lit LoopWord0) (fun (rightByte : V) =>
+        eq leftByte rightByte
+          (jagain p buf n (plus i (lit LoopWord1)))
+          (ret (lit LoopWord0)))))
+    (ret (lit LoopWord1))
+
+def Plan_unixFind (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (compareBytes : V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> R)
+    (loopMeta buf n : V) : R :=
+  read64 loopMeta (lit LoopWord0) (fun (base : V) =>
+    jscan buf n base (plus base (lit 0x40000)))
+
+def Plan_unixFind_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (compareBytes : V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> R)
+    (loopMeta buf n p lim : V) : R :=
+  read64 p (lit LoopWord0) (fun (state : V) =>
+    eq state (lit LoopWord0)
+      (jskip buf n p lim)
+      (read64 p (lit 0xf8) (fun (childFlag : V) =>
+        eq childFlag (lit LoopWord0)
+          (read64 p (lit 0xb0) (fun (storedLength : V) =>
+            eq storedLength n
+              (compareBytes (plus p (lit 0x110)) buf n (fun (matched : V) =>
+                eq matched (lit LoopWord0)
+                  (jskip buf n p lim)
+                  (ret p)))
+              (jskip buf n p lim)))
+          (jskip buf n p lim))))
+
+def Plan_unixFind_skip (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (compareBytes : V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> R)
+    (loopMeta buf n p lim : V) : R :=
+  lt (plus p (lit 0x200)) lim
+    (jscan buf n (plus p (lit 0x200)) lim)
+    (ret (lit LoopWord0))
+
+def Plan_unixSnapshot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (pid : (V -> R) -> R)
+    (s server p : V) : R :=
+  read64 s (lit 0xb0) (fun (clientLength : V) =>
+    read64 server (lit 0xb0) (fun (serverLength : V) =>
+      pid (fun (clientPid : V) => read64 server (lit 0x100) (fun (listenerPid : V) =>
+      write64 s (lit 0x100) clientPid (write64 s (lit 0x108) listenerPid
+      (write64 p (lit 0x100) listenerPid (write64 p (lit 0x108) clientPid
+      (write64 p (lit 0xf8) (lit LoopWord1)
+        (write64 p (lit 0xb0) serverLength
+          (write64 p (lit 0xb8) clientLength
+            (write64 s (lit 0xb8) serverLength
+              (copyBytes (plus p (lit 0x180)) (plus s (lit 0x110)) clientLength (fun (copiedClient : V) =>
+                copyBytes (plus p (lit 0x110)) (plus server (lit 0x110)) serverLength (fun (copiedLocal : V) =>
+                  copyBytes (plus s (lit 0x180)) (plus server (lit 0x110)) serverLength (fun (copiedPeer : V) =>
+                    ret (lit LoopWord0))))))))))))))))
+
+def Plan_unixInput (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (connectStream : V -> V -> V -> V -> (V -> R) -> R)
+    (findName : V -> V -> (V -> R) -> R)
+    (pathname : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jdial : V -> V -> V -> R)
+    (s op buf n nb : V) : R :=
+  lt n (lit LoopWord2)
+    (ret (wrap (lit LoopWord0) (lit 0x16)))
+    (lt (lit 0x80) n
+      (ret (wrap (lit LoopWord0) (lit 0x16)))
+      (userOk buf n (lit LoopWord0) (fun (accessible : V) =>
+        eq accessible (lit LoopWord0)
+          (ret (wrap (lit LoopWord0) (lit 0xe)))
+          (lt (lit 0x6e) n
+            (ret (wrap (lit LoopWord0) (lit 0x16)))
+            (read16 buf (lit LoopWord0) (fun (family : V) =>
+              eq family (lit LoopWord1)
+                (eq n (lit LoopWord2)
+                  (eq op (lit 0x2a)
+                    (ret (wrap (lit LoopWord0) (lit 0x16)))
+                    (ret (wrap (lit LoopWord0) (lit 0x5f))))
+                    (read8 buf (lit LoopWord2) (fun (leading : V) =>
+                      eq leading (lit LoopWord0)
+                        (findName buf n (fun (found : V) =>
+                          eq op (lit 0x2a)
+                            (jdial s nb found)
+                            (eq found (lit LoopWord0)
+                              (copyBytes (plus s (lit 0x110)) buf n (fun (copiedName : V) =>
+                                write64 s (lit 0xb0) n
+                                  (ret (lit LoopWord0))))
+                              (ret (wrap (lit LoopWord0) (lit 0x62))))))
+                        (pathname s op buf n nb (fun (rc : V) => ret rc)))))
+                (ret (wrap (lit LoopWord0) (lit 0x16)))))))))
+
+def Plan_unixInput_dial (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (connectStream : V -> V -> V -> V -> (V -> R) -> R)
+    (findName : V -> V -> (V -> R) -> R)
+    (pathname : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jdial : V -> V -> V -> R)
+    (s nb found : V) : R :=
+  eq found (lit LoopWord0)
+    (ret (wrap (lit LoopWord0) (lit 0x6f)))
+    (read64 found (lit LoopWord0) (fun (listenerState : V) =>
+      eq listenerState (lit LoopWord2)
+        (connectStream s (lit LoopWord0) nb found (fun (rc : V) =>
+          ret rc))
+        (ret (wrap (lit LoopWord0) (lit 0x6f)))))
+
+def Plan_uplinkDial (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (device : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ephemeral : (V -> R) -> R)
+    (socket ip port nb : V) : R :=
+  let z := lit LoopWord0;
+  let denied := ret (wrap z (lit 0x65));
+  let source := lit 0x10;
+  device (lit 0x10) ip port z z (fun (h : V) =>
+    let result := eq nb z (ret z) (ret (wrap z (lit 0x73)));
+    let publish := write64 socket (lit 0x98) h (write64 socket (lit 0xa0) ip
+      (write64 socket (lit 0x18) port (write64 socket z (lit 0x3) result)));
+    let attach := read64 socket source (fun (p : V) => eq p z
+      (ephemeral (fun (fresh : V) => write64 socket source fresh publish)) publish);
+    eq h (wrap z (lit 0x26)) denied (eq h z denied (lt (lit 0x7fffffff) h (ret h) attach)))
 
 # Socket creation accepts only IPv4 streams with default or TCP protocol.
 
@@ -300,37 +579,32 @@ def Plan_loopCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (entry : V -> (V -> R) -> R)
-    (connect : V -> V -> V -> (V -> R) -> R)
+    (connect : V -> V -> V -> V -> (V -> R) -> R)
     (findPort : V -> V -> (V -> R) -> R)
     (install : V -> V -> (V -> R) -> R)
     (newSocket : (V -> R) -> R)
     (output : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (ephemeral : (V -> R) -> R)
+    (pid : (V -> R) -> R)
+    (udp : V -> (V -> R) -> R)
+    (unix : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dialRemote : V -> V -> V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jlookup : V -> V -> V -> V -> V -> R)
     (jinput : V -> V -> V -> V -> V -> R)
     (jlocalPair : V -> V -> V -> R)
+    (jcreate : V -> V -> V -> V -> R)
+    (jstreams : V -> V -> V -> R)
     (frame : V) : R :=
-  let z := lit 0x0;
+  let z := lit LoopWord0;
   read64 frame (lit 0x70) (fun (op : V) =>
   read64 frame (lit 0x48) (fun (arg : V) =>
   read64 frame (lit 0x50) (fun (kind : V) =>
   read64 frame (lit 0x58) (fun (third : V) =>
     let mask := lit 0xffffffff;
     let first := band arg mask;
-    let protocol := band third mask;
-    let basic := band kind (lit 0xfff7f7ff);
-    let unsupported := ret (wrap z (lit 0x5d));
     let unknown := ret (wrap z (lit 0x26));
-    let allocate := newSocket (fun (socket : V) =>
-      eq socket z (ret (wrap z (lit 0x69)))
-        (install socket (band kind (lit 0x80800)) (fun (fd : V) =>
-          lt (lit 0xff) fd (write64 socket z z (ret fd)) (ret fd))));
-    let create := eq first (lit 0x2)
-      (eq basic (lit 0x1)
-        (eq protocol z allocate (eq protocol (lit 0x6) allocate unsupported))
-        (lt (lit 0xf) basic (ret (wrap z (lit 0x16))) unsupported))
-      (ret (wrap z (lit 0x61)));
+    let create := jcreate frame first kind third;
     let lookup := jlookup frame op first kind third;
     eq op (lit 0x29) create
       (eq op (lit 0x2a) lookup (eq op (lit 0x2b) lookup (eq op (lit 0x120) lookup
@@ -343,23 +617,30 @@ def Plan_loopCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (entry : V -> (V -> R) -> R)
-    (connect : V -> V -> V -> (V -> R) -> R)
+    (connect : V -> V -> V -> V -> (V -> R) -> R)
     (findPort : V -> V -> (V -> R) -> R)
     (install : V -> V -> (V -> R) -> R)
     (newSocket : (V -> R) -> R)
     (output : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (ephemeral : (V -> R) -> R)
+    (pid : (V -> R) -> R)
+    (udp : V -> (V -> R) -> R)
+    (unix : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dialRemote : V -> V -> V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jlookup : V -> V -> V -> V -> V -> R)
     (jinput : V -> V -> V -> V -> V -> R)
     (jlocalPair : V -> V -> V -> R)
+    (jcreate : V -> V -> V -> V -> R)
+    (jstreams : V -> V -> V -> R)
     (frame op fd arg third : V) : R :=
-  let z := lit 0x0;
+  let z := lit LoopWord0;
   let invalid := ret (wrap z (lit 0x16));
   let connected := ret (wrap z (lit 0x6a));
   entry fd (fun (d : V) => eq d z (ret (wrap z (lit 0x9)))
     (read64 d (lit 0x18) (fun (kind : V) =>
-      eq kind (lit 0x9) (jlocalPair op arg third)
+      eq kind (lit 0x10) (udp frame ret)
+        (eq kind (lit 0x9) (jlocalPair op arg third)
         (eq kind (lit 0xb)
           (read64 d (lit 0x8) (fun (socket : V) =>
            read64 socket z (fun (state : V) =>
@@ -367,24 +648,29 @@ def Plan_loopCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
              let nb := band mode (lit 0x800);
              let report := fun (flags : V) =>
                output socket op arg third flags nb (fun (result : V) => ret result);
-             let acceptPeer := fun (flags : V) => eq state (lit 0x2) (report flags) invalid;
+             let acceptPeer := fun (flags : V) => eq state (lit LoopWord2) (report flags) invalid;
              let withFlags := read64 frame (lit 0x28) (fun (flags : V) =>
                acceptPeer (band flags (lit 0xffffffff)));
              let peer := eq state (lit 0x3) (report z) (ret (wrap z (lit 0x6b)));
              let activate := fun (n : V) =>
-               write64 socket (lit 0x68) n (write64 socket z (lit 0x2) (ret z));
-             let minimum := fun (n : V) => eq n z (activate (lit 0x1)) (activate n);
-             let backlog := band arg (lit 0xffffffff);
-             let listen := lt (lit 0x200) backlog (minimum (lit 0x200)) (minimum backlog);
+               write64 socket (lit 0x68) n (write64 socket z (lit LoopWord2) (ret z));
+             let minimum := fun (n : V) => eq n z (activate (lit LoopWord1)) (activate n);
+             let backlog := fun (value : V) => band value (lit 0xffffffff);
+             let limit := fun (backlog : V) => lt (lit 0x200) backlog (minimum (lit 0x200)) (minimum backlog);
+             let listen := limit (backlog arg);
+             let unixListen := lt (backlog arg) (lit 0x200)
+               (limit (backlog (plus (backlog arg) (lit LoopWord1)))) (limit (backlog (backlog arg)));
              let autoBind := ephemeral (fun (port : V) => write64 socket (lit 0x10) port listen);
              let parse := jinput socket op arg third nb;
-             let dial := eq state (lit 0x3) connected (eq state (lit 0x1) parse connected);
+             let dial := eq state (lit 0x3) connected (eq state (lit LoopWord1) parse connected);
              let configure := read64 socket (lit 0x10) (fun (port : V) =>
-               eq op (lit 0x32) (eq state (lit 0x3) invalid (eq port z autoBind listen))
-                 (eq op (lit 0x2a) dial (eq state (lit 0x1) (eq port z parse invalid) invalid)));
+               eq op (lit 0x32) (eq state (lit 0x3) invalid (read64 socket (lit 0xb0) (fun (len : V) =>
+                   eq len (lit LoopWord2) invalid (eq len z (eq port z autoBind listen) (pid (fun (id : V) => write64 socket (lit 0x100) id (write64 socket (lit 0x108) id unixListen)))))))
+                 (eq op (lit 0x2a) dial (eq state (lit LoopWord1) (eq port z (read64 socket (lit 0xb0) (fun (len : V) =>
+                   lt (lit LoopWord2) len invalid parse)) invalid) invalid)));
              eq op (lit 0x33) (report z) (eq op (lit 0x34) peer
                (eq op (lit 0x120) withFlags (eq op (lit 0x2b) (acceptPeer z) configure)))))))
-          (ret (wrap z (lit 0x58)))))))
+          (ret (wrap z (lit 0x58))))))))
 
 # A wildcard address is legal for bind, never for dial. Explicit ports require a vacancy.
 def Plan_loopCall_input (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -393,22 +679,28 @@ def Plan_loopCall_input (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (entry : V -> (V -> R) -> R)
-    (connect : V -> V -> V -> (V -> R) -> R)
+    (connect : V -> V -> V -> V -> (V -> R) -> R)
     (findPort : V -> V -> (V -> R) -> R)
     (install : V -> V -> (V -> R) -> R)
     (newSocket : (V -> R) -> R)
     (output : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (ephemeral : (V -> R) -> R)
+    (pid : (V -> R) -> R)
+    (udp : V -> (V -> R) -> R)
+    (unix : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dialRemote : V -> V -> V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jlookup : V -> V -> V -> V -> V -> R)
     (jinput : V -> V -> V -> V -> V -> R)
     (jlocalPair : V -> V -> V -> R)
+    (jcreate : V -> V -> V -> V -> R)
+    (jstreams : V -> V -> V -> R)
     (socket op addrPtr length nb : V) : R :=
-  let z := lit 0x0;
+  let z := lit LoopWord0;
   let invalid := ret (wrap z (lit 0x16));
   let n := band length (lit 0xffffffff);
   let loopback := lit 0x100007f;
-  let decode := read8 addrPtr (lit 0x2) (fun (hi : V) =>
+  let decode := read8 addrPtr (lit LoopWord2) (fun (hi : V) =>
     read8 addrPtr (lit 0x3) (fun (lo : V) =>
     read32 addrPtr (lit 0x4) (fun (ip : V) =>
       let port := plus (shl hi (lit 0x8)) lo;
@@ -416,12 +708,14 @@ def Plan_loopCall_input (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         write64 socket (lit 0x10) chosen (write64 socket (lit 0x78) ip (ret z));
       let reserve := eq port z (ephemeral (fun (fresh : V) => bindPort fresh))
         (findPort port z (fun (used : V) => eq used z (bindPort port) (ret (wrap z (lit 0x62)))));
-      let dial := eq ip loopback (connect socket port nb (fun (result : V) => ret result))
-        (ret (wrap z (lit 0x65)));
+      let dial := eq ip loopback (findPort port (lit LoopWord1) (fun (server : V) => connect socket port nb server (fun (result : V) => ret result)))
+    (dialRemote socket ip port nb (fun (rc : V) => ret rc));
       eq op (lit 0x2a) dial (eq ip z reserve (eq ip loopback reserve (ret (wrap z (lit 0x63))))))));
-  let family := read16 addrPtr z (fun (af : V) => eq af (lit 0x2) decode (ret (wrap z (lit 0x61))));
-  lt n (lit 0x10) invalid (lt (lit 0x80) n invalid
-    (userOk addrPtr n z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) family)))
+  let family := read16 addrPtr z (fun (af : V) => eq af (lit LoopWord2) decode (ret (wrap z (lit 0x61))));
+  read64 socket (lit 0xb0) (fun (len : V) => eq len z
+    (lt n (lit 0x10) invalid (lt (lit 0x80) n invalid
+    (userOk addrPtr n z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) family))))
+    (unix socket op addrPtr n nb (fun (rc : V) => ret rc)))
 
 # Unnamed socketpairs expose just the two family bytes. A size probe never touches buf.
 def Plan_loopCall_localPair (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -430,26 +724,1448 @@ def Plan_loopCall_localPair (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (entry : V -> (V -> R) -> R)
-    (connect : V -> V -> V -> (V -> R) -> R)
+    (connect : V -> V -> V -> V -> (V -> R) -> R)
     (findPort : V -> V -> (V -> R) -> R)
     (install : V -> V -> (V -> R) -> R)
     (newSocket : (V -> R) -> R)
     (output : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (ephemeral : (V -> R) -> R)
+    (pid : (V -> R) -> R)
+    (udp : V -> (V -> R) -> R)
+    (unix : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dialRemote : V -> V -> V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jlookup : V -> V -> V -> V -> V -> R)
     (jinput : V -> V -> V -> V -> V -> R)
     (jlocalPair : V -> V -> V -> R)
+    (jcreate : V -> V -> V -> V -> R)
+    (jstreams : V -> V -> V -> R)
     (op buf lenp : V) : R :=
-  let z := lit 0x0;
+  let z := lit LoopWord0;
   let fault := ret (wrap z (lit 0xe));
-  let size := write32 lenp z (lit 0x2) (ret z);
-  let one := lit 0x1;
+  let size := write32 lenp z (lit LoopWord2) (ret z);
+  let one := lit LoopWord1;
   let bounded := fun (n : V) => userOk buf n one (fun (ok : V) =>
     eq ok z fault (write8 buf z one (eq n one size (write8 buf one z size))));
   let snapshot := read32 lenp z (fun (n : V) =>
     lt (lit 0x7fffffff) n (ret (wrap z (lit 0x16)))
-      (eq n z size (lt (lit 0x2) n (bounded (lit 0x2)) (bounded n))));
+      (eq n z size (lt (lit LoopWord2) n (bounded (lit LoopWord2)) (bounded n))));
   let unnamed := userOk lenp (lit 0x4) z (fun (rd : V) => eq rd z fault
     (userOk lenp (lit 0x4) one (fun (wr : V) => eq wr z fault snapshot)));
   eq op (lit 0x33) unnamed (eq op (lit 0x34) unnamed (ret (wrap z (lit 0x58))))
+
+# Observable guard rules over the actual plans. E, D, L, G denote the
+# chosen equality, inequality, unsigned less and not-less branch facts.
+
+# Only equal in-range bytes advance. End returns true without reading.
+def UnixByteLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> V -> R) (p buf n i : V)
+    (S : R -> Prop) (E D L G Left Right : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (left : L i n -> forall (k : V -> R), (forall (x : V), Left i x -> S (k x)) -> S (read8 (plus p i) (lit LoopWord0) k))
+    (right : L i n -> forall (k : V -> R), (forall (y : V), Right i y -> S (k y)) -> S (read8 (plus buf i) (lit LoopWord0) k))
+    (advance : forall (x y : V), L i n -> Left i x -> Right i y -> E x y -> S (again p buf n (plus i (lit LoopWord1))))
+    (mismatch : forall (x y : V), Left i x -> Right i y -> D x y -> S (ret (lit LoopWord0)))
+    (stop : G i n -> S (ret (lit LoopWord1))),
+    S (Plan_unixSame_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 again p buf n i)
+
+theorem UnixByteChecked : UnixByteLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> V -> R) (p buf n i : V)
+    (S : R -> Prop) (E D L G Left Right : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (left : L i n -> forall (k : V -> R), (forall (x : V), Left i x -> S (k x)) -> S (read8 (plus p i) (lit LoopWord0) k))
+    (right : L i n -> forall (k : V -> R), (forall (y : V), Right i y -> S (k y)) -> S (read8 (plus buf i) (lit LoopWord0) k))
+    (advance : forall (x y : V), L i n -> Left i x -> Right i y -> E x y -> S (again p buf n (plus i (lit LoopWord1))))
+    (mismatch : forall (x y : V), Left i x -> Right i y -> D x y -> S (ret (lit LoopWord0)))
+    (stop : G i n -> S (ret (lit LoopWord1))) =>
+  let z := lit LoopWord0;
+  let next := again p buf n (plus i (lit LoopWord1));
+  let pair := fun (x y : V) => eq x y next (ret z);
+  let rhs := fun (x : V) => read8 (plus buf i) z (pair x);
+  order i n (read8 (plus p i) z rhs) (ret (lit LoopWord1))
+    (fun (range : L i n) => left range rhs (fun (x : V) (a : Left i x) =>
+      right range (pair x) (fun (y : V) (b : Right i y) =>
+        branch x y next (ret z) (advance x y range a b) (mismatch x y a b)))) stop
+
+# A hit needs a live non-child, exact length and positive byte comparison.
+def UnixOwnerLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (same : V -> V -> V -> (V -> R) -> R)
+    (scan skip : V -> V -> V -> V -> R) (meta buf n p lim : V)
+    (S : R -> Prop) (E D Seen : V -> V -> Prop) (Compared : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (field : forall (off : V) (k : V -> R), (forall (x : V), Seen off x -> S (k x)) -> S (read64 p off k))
+    (compare : forall (len : V), Seen (lit 0xb0) len -> E len n -> forall (k : V -> R),
+      (forall (v : V), Compared v -> S (k v)) -> S (same (plus p (lit 0x110)) buf n k))
+    (miss : S (skip buf n p lim))
+    (hit : forall (state child len v : V), Seen (lit LoopWord0) state -> D state (lit LoopWord0) ->
+      Seen (lit 0xf8) child -> E child (lit LoopWord0) -> Seen (lit 0xb0) len -> E len n ->
+      Compared v -> D v (lit LoopWord0) -> S (ret p)),
+    S (Plan_unixFind_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 same scan skip meta buf n p lim)
+
+theorem UnixOwnerChecked : UnixOwnerLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (same : V -> V -> V -> (V -> R) -> R)
+    (scan skip : V -> V -> V -> V -> R) (meta buf n p lim : V)
+    (S : R -> Prop) (E D Seen : V -> V -> Prop) (Compared : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (field : forall (off : V) (k : V -> R), (forall (x : V), Seen off x -> S (k x)) -> S (read64 p off k))
+    (compare : forall (len : V), Seen (lit 0xb0) len -> E len n -> forall (k : V -> R),
+      (forall (v : V), Compared v -> S (k v)) -> S (same (plus p (lit 0x110)) buf n k))
+    (miss : S (skip buf n p lim))
+    (hit : forall (state child len v : V), Seen (lit LoopWord0) state -> D state (lit LoopWord0) ->
+      Seen (lit 0xf8) child -> E child (lit LoopWord0) -> Seen (lit 0xb0) len -> E len n ->
+      Compared v -> D v (lit LoopWord0) -> S (ret p)) =>
+  let z := lit LoopWord0;
+  let step := skip buf n p lim;
+  let decide := fun (v : V) => eq v z step (ret p);
+  let check := same (plus p (lit 0x110)) buf n decide;
+  let length := fun (len : V) => eq len n check step;
+  let size := read64 p (lit 0xb0) length;
+  let owner := fun (child : V) => eq child z size step;
+  let slot := read64 p (lit 0xf8) owner;
+  field z (fun (state : V) => eq state z step slot) (fun (state : V) (a : Seen z state) =>
+    branch state z step slot (fun (dead : E state z) => miss) (fun (live : D state z) =>
+      field (lit 0xf8) owner (fun (child : V) (b : Seen (lit 0xf8) child) =>
+        branch child z size step (fun (root : E child z) =>
+          field (lit 0xb0) length (fun (len : V) (c : Seen (lit 0xb0) len) =>
+            branch len n check step (fun (exact : E len n) =>
+              compare len c exact decide (fun (v : V) (d : Compared v) =>
+                branch v z step (ret p) (fun (no : E v z) => miss)
+                  (hit state child len v a live b root c exact d))) (fun (other : D len n) => miss)))
+          (fun (accepted : D child z) => miss))))
+
+# Even a port-zero INET lookup cannot return an AF_UNIX slot.
+def UnixInetLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R) (meta port listen p lim : V)
+    (S : R -> Prop) (E D : V -> V -> Prop) (Tag : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (test : forall (x y : V) (a b : R), S a -> S b -> S (lt x y a b))
+    (state : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 p (lit LoopWord0) k))
+    (tag : forall (k : V -> R), (forall (x : V), Tag x -> S (k x)) -> S (read64 p (lit 0xb0) k))
+    (bound : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 p (lit 0x10) k))
+    (next : S (scan port listen (plus p (lit 0x200)) lim)) (none : S (ret (lit LoopWord0)))
+    (hit : forall (x : V), Tag x -> E x (lit LoopWord0) -> S (ret p)),
+    S (Plan_loopFind_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 scan meta port listen p lim)
+
+theorem UnixInetChecked : UnixInetLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R) (meta port listen p lim : V)
+    (S : R -> Prop) (E D : V -> V -> Prop) (Tag : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (test : forall (x y : V) (a b : R), S a -> S b -> S (lt x y a b))
+    (state : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 p (lit LoopWord0) k))
+    (tag : forall (k : V -> R), (forall (x : V), Tag x -> S (k x)) -> S (read64 p (lit 0xb0) k))
+    (bound : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 p (lit 0x10) k))
+    (next : S (scan port listen (plus p (lit 0x200)) lim)) (none : S (ret (lit LoopWord0)))
+    (hit : forall (x : V), Tag x -> E x (lit LoopWord0) -> S (ret p)) =>
+  let z := lit LoopWord0;
+  let q := plus p (lit 0x200);
+  let miss := lt q lim (scan port listen q lim) (ret z);
+  let skip := test q lim (scan port listen q lim) (ret z) next none;
+  let cmp := fun (v : V) => eq v port (ret p) miss;
+  let probe := read64 p (lit 0x10) cmp;
+  let select := fun (x : V) => eq x z probe miss;
+  let check := read64 p (lit 0xb0) select;
+  let safe := tag select (fun (x : V) (seen : Tag x) => branch x z probe miss
+    (fun (inet : E x z) => bound cmp (fun (v : V) => branch v port (ret p) miss
+      (fun (same : E v port) => hit x seen inet) (fun (other : D v port) => skip)))
+    (fun (unix : D x z) => skip));
+  let active := fun (v : V) => eq listen z check (eq v (lit LoopWord2) check miss);
+  state (fun (v : V) => eq v z miss (active v)) (fun (v : V) =>
+    branch v z miss (active v) (fun (free : E v z) => skip) (fun (live : D v z) =>
+      branch listen z check (eq v (lit LoopWord2) check miss) (fun (any : E listen z) => safe)
+        (fun (only : D listen z) => branch v (lit LoopWord2) check miss
+          (fun (yes : E v (lit LoopWord2)) => safe) (fun (no : D v (lit LoopWord2)) => skip))))
+
+# Only a non-null listener may receive a connection. No INET port.
+def UnixListenLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (connect : V -> V -> V -> V -> (V -> R) -> R)
+    (find : V -> V -> (V -> R) -> R)
+    (pathname : V -> V -> V -> V -> V -> (V -> R) -> R) (access : V -> V -> V -> (V -> R) -> R)
+    (dial : V -> V -> V -> R)
+    (s nb p : V) (S : R -> Prop) (E D : V -> V -> Prop) (State : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (refuse : S (ret (wrap (lit LoopWord0) (lit 0x6f))))
+    (read : D p (lit LoopWord0) -> forall (k : V -> R), (forall (v : V), State v -> S (k v)) -> S (read64 p (lit LoopWord0) k))
+    (attach : forall (v : V), D p (lit LoopWord0) -> State v -> E v (lit LoopWord2) ->
+      S (connect s (lit LoopWord0) nb p (fun (r : V) => ret r))),
+    S (Plan_unixInput_dial V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy connect find pathname access dial s nb p)
+
+theorem UnixListenChecked : UnixListenLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (connect : V -> V -> V -> V -> (V -> R) -> R)
+    (find : V -> V -> (V -> R) -> R)
+    (pathname : V -> V -> V -> V -> V -> (V -> R) -> R) (access : V -> V -> V -> (V -> R) -> R)
+    (dial : V -> V -> V -> R)
+    (s nb p : V) (S : R -> Prop) (E D : V -> V -> Prop) (State : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (refuse : S (ret (wrap (lit LoopWord0) (lit 0x6f))))
+    (read : D p (lit LoopWord0) -> forall (k : V -> R), (forall (v : V), State v -> S (k v)) -> S (read64 p (lit LoopWord0) k))
+    (attach : forall (v : V), D p (lit LoopWord0) -> State v -> E v (lit LoopWord2) ->
+      S (connect s (lit LoopWord0) nb p (fun (r : V) => ret r))) =>
+  let z := lit LoopWord0;
+  let no := ret (wrap z (lit 0x6f));
+  let yes := connect s z nb p (fun (r : V) => ret r);
+  let select := fun (v : V) => eq v (lit LoopWord2) yes no;
+  branch p z no (read64 p z select) (fun (missing : E p z) => refuse)
+    (fun (exists : D p z) => read exists select (fun (v : V) (seen : State v) =>
+      branch v (lit LoopWord2) yes no (attach v exists seen) (fun (wrong : D v (lit LoopWord2)) => refuse)))
+
+# Readable, bounded AF_UNIX only. Bind publishes after copy on a miss.
+def UnixInputLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (connect : V -> V -> V -> V -> (V -> R) -> R)
+    (find : V -> V -> (V -> R) -> R)
+    (pathname : V -> V -> V -> V -> V -> (V -> R) -> R) (access : V -> V -> V -> (V -> R) -> R)
+    (dial : V -> V -> V -> R)
+    (s op buf n nb : V) (S : R -> Prop) (E D L G : V -> V -> Prop)
+    (Readable Family First Found : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (finish : forall (v : V), S (ret v))
+    (validate : G n (lit LoopWord2) -> G (lit 0x80) n -> forall (k : V -> R),
+      (forall (v : V), Readable v -> S (k v)) -> S (access buf n (lit LoopWord0) k))
+    (family : forall (v : V), Readable v -> D v (lit LoopWord0) -> G n (lit LoopWord2) -> forall (k : V -> R),
+      (forall (f : V), Family f -> S (k f)) -> S (read16 buf (lit LoopWord0) k))
+    (first : forall (v : V), Readable v -> D v (lit LoopWord0) -> G n (lit LoopWord2) -> D n (lit LoopWord2) -> forall (k : V -> R),
+      (forall (x : V), First x -> S (k x)) -> S (read8 buf (lit LoopWord2) k))
+    (route : forall (v f x : V), Readable v -> D v (lit LoopWord0) -> G n (lit LoopWord2) -> D n (lit LoopWord2) ->
+      G (lit 0x6e) n -> Family f -> E f (lit LoopWord1) -> First x -> D x (lit LoopWord0) ->
+      S (pathname s op buf n nb (fun (rc : V) => ret rc)))
+    (lookup : forall (v f x : V), Readable v -> D v (lit LoopWord0) -> G n (lit LoopWord2) -> D n (lit LoopWord2) ->
+      G (lit 0x6e) n -> Family f -> E f (lit LoopWord1) -> First x -> E x (lit LoopWord0) -> forall (k : V -> R),
+      (forall (p : V), Found p -> S (k p)) -> S (find buf n k))
+    (client : forall (p : V), Found p -> E op (lit 0x2a) -> S (dial s nb p))
+    (bind : forall (v p : V), Readable v -> D v (lit LoopWord0) -> G (lit 0x6e) n -> Found p -> D op (lit 0x2a) ->
+      E p (lit LoopWord0) -> S (copy (plus s (lit 0x110)) buf n (fun (r : V) => write64 s (lit 0xb0) n (ret (lit LoopWord0))))),
+    S (Plan_unixInput V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy connect find pathname access dial s op buf n nb)
+
+theorem UnixInputChecked : UnixInputLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (connect : V -> V -> V -> V -> (V -> R) -> R)
+    (find : V -> V -> (V -> R) -> R)
+    (pathname : V -> V -> V -> V -> V -> (V -> R) -> R) (access : V -> V -> V -> (V -> R) -> R)
+    (dial : V -> V -> V -> R)
+    (s op buf n nb : V) (S : R -> Prop) (E D L G : V -> V -> Prop)
+    (Readable Family First Found : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (finish : forall (v : V), S (ret v))
+    (validate : G n (lit LoopWord2) -> G (lit 0x80) n -> forall (k : V -> R),
+      (forall (v : V), Readable v -> S (k v)) -> S (access buf n (lit LoopWord0) k))
+    (family : forall (v : V), Readable v -> D v (lit LoopWord0) -> G n (lit LoopWord2) -> forall (k : V -> R),
+      (forall (f : V), Family f -> S (k f)) -> S (read16 buf (lit LoopWord0) k))
+    (first : forall (v : V), Readable v -> D v (lit LoopWord0) -> G n (lit LoopWord2) -> D n (lit LoopWord2) -> forall (k : V -> R),
+      (forall (x : V), First x -> S (k x)) -> S (read8 buf (lit LoopWord2) k))
+    (route : forall (v f x : V), Readable v -> D v (lit LoopWord0) -> G n (lit LoopWord2) -> D n (lit LoopWord2) ->
+      G (lit 0x6e) n -> Family f -> E f (lit LoopWord1) -> First x -> D x (lit LoopWord0) ->
+      S (pathname s op buf n nb (fun (rc : V) => ret rc)))
+    (lookup : forall (v f x : V), Readable v -> D v (lit LoopWord0) -> G n (lit LoopWord2) -> D n (lit LoopWord2) ->
+      G (lit 0x6e) n -> Family f -> E f (lit LoopWord1) -> First x -> E x (lit LoopWord0) -> forall (k : V -> R),
+      (forall (p : V), Found p -> S (k p)) -> S (find buf n k))
+    (client : forall (p : V), Found p -> E op (lit 0x2a) -> S (dial s nb p))
+    (bind : forall (v p : V), Readable v -> D v (lit LoopWord0) -> G (lit 0x6e) n -> Found p -> D op (lit 0x2a) ->
+      E p (lit LoopWord0) -> S (copy (plus s (lit 0x110)) buf n (fun (r : V) => write64 s (lit 0xb0) n (ret (lit LoopWord0))))) =>
+  let z := lit LoopWord0;
+  let two := lit LoopWord2;
+  let max := lit 0x6e;
+  let call := lit 0x2a;
+  let bad := wrap z (lit 0x16);
+  let deny := wrap z (lit 0x5f);
+  let fault := wrap z (lit 0xe);
+  let taken := wrap z (lit 0x62);
+  let save := copy (plus s (lit 0x110)) buf n (fun (r : V) => write64 s (lit 0xb0) n (ret z));
+  let act := fun (p : V) => eq op call (dial s nb p) (eq p z save (ret taken));
+  let query := find buf n act;
+  let viaPath := pathname s op buf n nb (fun (rc : V) => ret rc);
+  let abstract := fun (x : V) => eq x z query viaPath;
+  let name := read8 buf two abstract;
+  let short := eq op call (ret bad) (ret deny);
+  let lengths := eq n two short name;
+  let af := fun (f : V) => eq f (lit LoopWord1) lengths (ret bad);
+  let decode := read16 buf z af;
+  let checked := fun (v : V) => eq v z (ret fault) (lt (lit 0x6e) n (ret bad) decode);
+  let probe := access buf n z checked;
+  let shortSafe := branch op call (ret bad) (ret deny) (fun (a : E op call) => finish bad) (fun (b : D op call) => finish deny);
+  let actSafe := fun (v : V) (rd : Readable v) (ok : D v z) (cap : G max n) (p : V) (seen : Found p) =>
+    branch op call (dial s nb p) (eq p z save (ret taken)) (client p seen)
+      (fun (server : D op call) => branch p z save (ret taken) (bind v p rd ok cap seen server) (fun (busy : D p z) => finish taken));
+  let decodeSafe := fun (v : V) (rd : Readable v) (ok : D v z) (min : G n two) (cap : G max n) =>
+    family v rd ok min af (fun (f : V) (fam : Family f) => branch f (lit LoopWord1) lengths (ret bad)
+      (fun (unix : E f (lit LoopWord1)) => branch n two short name
+        (fun (tiny : E n two) => shortSafe) (fun (long : D n two) =>
+            first v rd ok min long abstract (fun (x : V) (head : First x) =>
+              branch x z query viaPath (fun (zero : E x z) =>
+                lookup v f x rd ok min long cap fam unix head zero act (actSafe v rd ok cap))
+                (fun (path : D x z) => route v f x rd ok min long cap fam unix head path)))) (fun (other : D f (lit LoopWord1)) => finish bad));
+  order n two (ret bad) (lt (lit 0x80) n (ret bad) probe) (fun (tiny : L n two) => finish bad)
+    (fun (min : G n two) => order (lit 0x80) n (ret bad) probe (fun (big : L (lit 0x80) n) => finish bad)
+      (fun (limit : G (lit 0x80) n) => validate min limit checked (fun (v : V) (rd : Readable v) =>
+        branch v z (ret fault) (lt (lit 0x6e) n (ret bad) decode) (fun (fail : E v z) => finish fault)
+          (fun (ok : D v z) => order (lit 0x6e) n (ret bad) decode (fun (big : L (lit 0x6e) n) => finish bad)
+            (fun (valid : G (lit 0x6e) n) => decodeSafe v rd ok min valid)))))
+
+# Output capacity must be readable and writable. Pass exactly the shorter count.
+def UnixCapacityLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpack : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinstall : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit : V -> V -> V -> V -> V -> V -> R)
+    (loopMeta s p buf lenp flags port ip result tmp sizeOut : V)
+    (S : R -> Prop) (E D L G Checked : V -> V -> Prop) (Capacity : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (finish : forall (v : V), S (ret v))
+    (validate : forall (mode : V) (k : V -> R), (forall (v : V), Checked mode v -> S (k v)) ->
+      S (userOk lenp (lit 0x4) mode k))
+    (read : forall (a b : V), Checked (lit LoopWord0) a -> D a (lit LoopWord0) -> Checked (lit LoopWord1) b -> D b (lit LoopWord0) ->
+      forall (k : V -> R), (forall (n : V), Capacity n -> S (k n)) -> S (read32 lenp (lit LoopWord0) k))
+    (full : forall (n : V), Capacity n -> L n (lit 0x80000000) -> L sizeOut n ->
+      S (jbounded s p buf lenp flags port ip result tmp sizeOut sizeOut))
+    (prefix : forall (n : V), Capacity n -> L n (lit 0x80000000) -> G sizeOut n ->
+      S (jbounded s p buf lenp flags port ip result tmp sizeOut n)),
+    S (Plan_loopOutput_validate V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 copyBytes install userOk jvalidate jbounded jpack jready jinstall jemit loopMeta s p buf lenp flags port ip result tmp sizeOut)
+
+theorem UnixCapacityChecked : UnixCapacityLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpack : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinstall : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit : V -> V -> V -> V -> V -> V -> R)
+    (loopMeta s p buf lenp flags port ip result tmp sizeOut : V)
+    (S : R -> Prop) (E D L G Checked : V -> V -> Prop) (Capacity : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (finish : forall (v : V), S (ret v))
+    (validate : forall (mode : V) (k : V -> R), (forall (v : V), Checked mode v -> S (k v)) ->
+      S (userOk lenp (lit 0x4) mode k))
+    (read : forall (a b : V), Checked (lit LoopWord0) a -> D a (lit LoopWord0) -> Checked (lit LoopWord1) b -> D b (lit LoopWord0) ->
+      forall (k : V -> R), (forall (n : V), Capacity n -> S (k n)) -> S (read32 lenp (lit LoopWord0) k))
+    (full : forall (n : V), Capacity n -> L n (lit 0x80000000) -> L sizeOut n ->
+      S (jbounded s p buf lenp flags port ip result tmp sizeOut sizeOut))
+    (prefix : forall (n : V), Capacity n -> L n (lit 0x80000000) -> G sizeOut n ->
+      S (jbounded s p buf lenp flags port ip result tmp sizeOut n)) =>
+  let z := lit LoopWord0;
+  let one := lit LoopWord1;
+  let sign := lit 0x80000000;
+  let bad := wrap z (lit 0x16);
+  let fault := wrap z (lit 0xe);
+  let pass := jbounded s p buf lenp flags port ip result tmp sizeOut;
+  let cap := fun (n : V) => lt n sign (lt sizeOut n (pass sizeOut) (pass n)) (ret bad);
+  let bounded := fun (n : V) (seen : Capacity n) =>
+    order n sign (lt sizeOut n (pass sizeOut) (pass n)) (ret bad)
+      (fun (ok : L n sign) => order sizeOut n (pass sizeOut) (pass n) (full n seen ok) (prefix n seen ok))
+      (fun (neg : G n sign) => finish bad);
+  let snapshot := read32 lenp z cap;
+  let wr := fun (b : V) => eq b z (ret fault) snapshot;
+  let verify := userOk lenp (lit 0x4) one wr;
+  validate z (fun (a : V) => eq a z (ret fault) verify) (fun (a : V) (rd : Checked z a) =>
+    branch a z (ret fault) verify (fun (no : E a z) => finish fault) (fun (yes : D a z) =>
+      validate one wr (fun (b : V) (out : Checked one b) =>
+        branch b z (ret fault) snapshot (fun (no : E b z) => finish fault)
+          (fun (ok : D b z) => read a b rd yes out ok cap bounded))))
+
+# Nonzero prefixes require write permission for all bytes before packing or installation.
+def UnixDestinationLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpack : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinstall : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit : V -> V -> V -> V -> V -> V -> R)
+    (loopMeta s p buf lenp flags port ip result tmp sizeOut n : V)
+    (S : R -> Prop) (E D : V -> V -> Prop) (Writable : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (fault : S (ret (wrap (lit LoopWord0) (lit 0xe))))
+    (probe : D n (lit LoopWord0) -> forall (k : V -> R), (forall (v : V), Writable v -> S (k v)) -> S (userOk buf n (lit LoopWord1) k))
+    (empty : E n (lit LoopWord0) -> S (jpack s p buf lenp flags port ip result tmp sizeOut n))
+    (allowed : forall (v : V), Writable v -> D v (lit LoopWord0) -> S (jpack s p buf lenp flags port ip result tmp sizeOut n)),
+    S (Plan_loopOutput_bounded V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 copyBytes install userOk jvalidate jbounded jpack jready jinstall jemit loopMeta s p buf lenp flags port ip result tmp sizeOut n)
+
+theorem UnixDestinationChecked : UnixDestinationLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpack : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinstall : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit : V -> V -> V -> V -> V -> V -> R)
+    (loopMeta s p buf lenp flags port ip result tmp sizeOut n : V)
+    (S : R -> Prop) (E D : V -> V -> Prop) (Writable : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (fault : S (ret (wrap (lit LoopWord0) (lit 0xe))))
+    (probe : D n (lit LoopWord0) -> forall (k : V -> R), (forall (v : V), Writable v -> S (k v)) -> S (userOk buf n (lit LoopWord1) k))
+    (empty : E n (lit LoopWord0) -> S (jpack s p buf lenp flags port ip result tmp sizeOut n))
+    (allowed : forall (v : V), Writable v -> D v (lit LoopWord0) -> S (jpack s p buf lenp flags port ip result tmp sizeOut n)) =>
+  let z := lit LoopWord0;
+  let pass := jpack s p buf lenp flags port ip result tmp sizeOut n;
+  let fail := ret (wrap z (lit 0xe));
+  let check := fun (v : V) => eq v z fail pass;
+  branch n z pass (userOk buf n (lit LoopWord1) check) empty (fun (positive : D n z) =>
+    probe positive check (fun (v : V) (ok : Writable v) =>
+      branch v z fail pass (fun (no : E v z) => fault) (allowed v ok)))
+
+def Plan_unixReach (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (doloopConnect : V -> V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> R)
+    (loopMeta s nb node : V) : R :=
+  read64 loopMeta (lit LoopWord0) (fun (p1 : V) =>
+    jscan s nb node p1 (plus p1 (lit 0x40000)))
+
+def Plan_unixReach_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (doloopConnect : V -> V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> R)
+    (loopMeta s nb node p lim : V) : R :=
+  read64 p (lit LoopWord0) (fun (state4 : V) =>
+    eq state4 (lit LoopWord2)
+      (read64 p (lit 0xc0) (fun (owner6 : V) =>
+        eq owner6 node
+          (doloopConnect s (lit LoopWord0) nb p (fun (result8 : V) =>
+            ret result8))
+          (jskip s nb node p lim)))
+      (jskip s nb node p lim))
+
+def Plan_unixReach_skip (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (doloopConnect : V -> V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> R)
+    (loopMeta s nb node p lim : V) : R :=
+  lt (plus p (lit 0x200)) lim
+    (jscan s nb node (plus p (lit 0x200)) lim)
+    (ret (wrap (lit LoopWord0) (lit 0x6f)))
+
+def Plan_unixLeaf (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCreate : V -> V -> (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsInside : V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (dounixReach : V -> V -> V -> (V -> R) -> R)
+    (jconnect : V -> V -> V -> R)
+    (volumeRoot s op nb path parent raw : V) : R :=
+  dofsNode path (fun (node0 : V) =>
+    eq op (lit 0x2a)
+      (jconnect s nb node0)
+      (eq node0 (lit LoopWord0)
+        (donsInside volumeRoot path (fun (v4 : V) =>
+          eq v4 (lit LoopWord0)
+            (read64 parent (lit 0x20) (fun (mode6 : V) =>
+              eq (band mode6 (lit 0x80)) (lit LoopWord0)
+                (ret (wrap (lit LoopWord0) (lit 0xd)))
+                (dofsCreate path (lit 0x81ff) (fun (node9 : V) =>
+                  eq node9 (lit LoopWord0)
+                    (ret (wrap (lit LoopWord0) (lit 0x1c)))
+                    (read64 node9 (lit 0x20) (fun (mode11 : V) =>
+                      write64 node9 (lit 0x20) (bor (band mode11 (lit 0x1ff)) (lit 0xc000))
+                        (write64 s (lit 0xc0) node9
+                          (donsLen (plus raw (lit LoopWord2)) (fun (n17 : V) =>
+                            dokCopy (plus s (lit 0x110)) raw (plus n17 (lit 0x3)) (fun (ignored20 : V) =>
+                              write64 s (lit 0xb0) (plus n17 (lit 0x3))
+                                (ret (lit LoopWord0))))))))))))
+            (ret (wrap (lit LoopWord0) (lit 0x5f)))))
+        (ret (wrap (lit LoopWord0) (lit 0x62)))))
+
+def Plan_unixLeaf_connect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCreate : V -> V -> (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsInside : V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (dounixReach : V -> V -> V -> (V -> R) -> R)
+    (jconnect : V -> V -> V -> R)
+    (volumeRoot s nb node : V) : R :=
+  eq node (lit LoopWord0)
+    (ret (wrap (lit LoopWord0) (lit LoopWord2)))
+    (read64 node (lit 0x20) (fun (mode25 : V) =>
+      eq (band mode25 (lit 0xf000)) (lit 0xa000)
+        (ret (wrap (lit LoopWord0) (lit 0x5f)))
+        (eq (band mode25 (lit 0x80)) (lit LoopWord0)
+          (ret (wrap (lit LoopWord0) (lit 0xd)))
+          (eq (band mode25 (lit 0xf000)) (lit 0xc000)
+            (dounixReach s nb node (fun (result31 : V) =>
+              ret result31))
+            (ret (wrap (lit LoopWord0) (lit 0x6f)))))))
+
+def Plan_unixPath (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCwd : (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (donsUp : V -> V -> (V -> R) -> R)
+    (dounixLeaf : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jdirectory : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> R)
+    (jcomponent : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jappend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (unixRaw unixCanonical s op buf n nb : V) : R :=
+  dokCopy unixRaw buf n (fun (ignored2 : V) =>
+    write8 (plus unixRaw n) (lit LoopWord0) (lit LoopWord0)
+      (read8 (plus unixRaw (lit LoopWord2)) (lit LoopWord0) (fun (c6 : V) =>
+        eq c6 (lit 0x2f)
+          (write8 unixCanonical (lit LoopWord0) (lit 0x2f)
+            (jdirectory s op nb (plus unixRaw (lit LoopWord2)) (lit LoopWord1)))
+          (dofsCwd  (fun (base8 : V) =>
+            eq base8 (lit LoopWord0)
+              (ret (wrap (lit LoopWord0) (lit LoopWord2)))
+              (donsLen base8 (fun (len10 : V) =>
+                lt len10 (lit 0x1000)
+                  (dokCopy unixCanonical base8 len10 (fun (ignored12 : V) =>
+                    jdirectory s op nb (plus unixRaw (lit LoopWord2)) len10))
+                  (ret (wrap (lit LoopWord0) (lit 0x24))))))))))
+
+def Plan_unixPath_directory (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCwd : (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (donsUp : V -> V -> (V -> R) -> R)
+    (dounixLeaf : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jdirectory : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> R)
+    (jcomponent : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jappend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (unixRaw unixCanonical s op nb p len : V) : R :=
+  write8 (plus unixCanonical len) (lit LoopWord0) (lit LoopWord0)
+    (dofsNode unixCanonical (fun (parent21 : V) =>
+      eq parent21 (lit LoopWord0)
+        (ret (wrap (lit LoopWord0) (lit LoopWord2)))
+        (read64 parent21 (lit 0x20) (fun (mode23 : V) =>
+          eq (band mode23 (lit 0xf000)) (lit 0xa000)
+            (ret (wrap (lit LoopWord0) (lit 0x5f)))
+            (eq (band mode23 (lit 0xf000)) (lit 0x4000)
+              (eq (band mode23 (lit 0x40)) (lit LoopWord0)
+                (ret (wrap (lit LoopWord0) (lit 0xd)))
+                (jskip s op nb p len parent21))
+              (ret (wrap (lit LoopWord0) (lit 0x14))))))))
+
+def Plan_unixPath_skip (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCwd : (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (donsUp : V -> V -> (V -> R) -> R)
+    (dounixLeaf : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jdirectory : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> R)
+    (jcomponent : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jappend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (unixRaw unixCanonical s op nb p len parent : V) : R :=
+  read8 p (lit LoopWord0) (fun (c30 : V) =>
+    eq c30 (lit LoopWord0)
+      (ret (wrap (lit LoopWord0) (lit 0x5f)))
+      (eq c30 (lit 0x2f)
+        (jskip s op nb (plus p (lit LoopWord1)) len parent)
+        (jscan s op nb p len parent p)))
+
+def Plan_unixPath_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCwd : (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (donsUp : V -> V -> (V -> R) -> R)
+    (dounixLeaf : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jdirectory : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> R)
+    (jcomponent : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jappend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (unixRaw unixCanonical s op nb p len parent start : V) : R :=
+  read8 (plus p (lit LoopWord1)) (lit LoopWord0) (fun (c39 : V) =>
+    eq c39 (lit LoopWord0)
+      (jcomponent s op nb (plus p (lit LoopWord1)) len parent start c39)
+      (eq c39 (lit 0x2f)
+        (jcomponent s op nb (plus p (lit LoopWord1)) len parent start c39)
+        (jscan s op nb (plus p (lit LoopWord1)) len parent start)))
+
+def Plan_unixPath_component (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCwd : (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (donsUp : V -> V -> (V -> R) -> R)
+    (dounixLeaf : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jdirectory : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> R)
+    (jcomponent : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jappend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (unixRaw unixCanonical s op nb p len parent start c : V) : R :=
+  read8 start (lit LoopWord0) (fun (bits45 : V) =>
+    eq bits45 (lit 0x2e)
+      (eq (sat p start) (lit LoopWord1)
+        (eq c (lit LoopWord0)
+          (ret (wrap (lit LoopWord0) (lit 0x5f)))
+          (jdirectory s op nb p len))
+        (eq (sat p start) (lit LoopWord2)
+          (read8 start (lit LoopWord1) (fun (bits49 : V) =>
+            eq bits49 (lit 0x2e)
+              (donsUp unixCanonical len (fun (len51 : V) =>
+                eq c (lit LoopWord0)
+                  (ret (wrap (lit LoopWord0) (lit 0x5f)))
+                  (jdirectory s op nb p len51)))
+              (jappend s op nb p len parent start c (sat p start))))
+          (jappend s op nb p len parent start c (sat p start))))
+      (jappend s op nb p len parent start c (sat p start)))
+
+def Plan_unixPath_append (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCwd : (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (donsUp : V -> V -> (V -> R) -> R)
+    (dounixLeaf : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jdirectory : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> R)
+    (jcomponent : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jappend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (unixRaw unixCanonical s op nb p len parent start c count : V) : R :=
+  eq len (lit LoopWord1)
+    (jcopy s op nb p len parent start c count (plus unixCanonical len))
+    (write8 (plus unixCanonical len) (lit LoopWord0) (lit 0x2f)
+      (jcopy s op nb p (plus len (lit LoopWord1)) parent start c count (plus (plus unixCanonical len) (lit LoopWord1))))
+
+def Plan_unixPath_copy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCwd : (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (donsUp : V -> V -> (V -> R) -> R)
+    (dounixLeaf : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jdirectory : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> R)
+    (jcomponent : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jappend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (unixRaw unixCanonical s op nb p len parent start c count q : V) : R :=
+  lt (plus len count) (lit 0x1000)
+    (dokCopy q start count (fun (ignored67 : V) =>
+      eq c (lit LoopWord0)
+        (write8 (plus unixCanonical (plus len count)) (lit LoopWord0) (lit LoopWord0)
+          (dounixLeaf s op nb unixCanonical parent unixRaw (fun (result72 : V) =>
+            ret result72)))
+        (jdirectory s op nb p (plus len count))))
+    (ret (wrap (lit LoopWord0) (lit 0x24)))
+
+
+# Connect only on a listening slot whose private binding node equals the resolved inode.
+def UnixReachLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (doloopConnect : V -> V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> R)
+    (loopMeta s nb node p lim : V)
+    (S : R -> Prop) (E D : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (State Owner : V -> Prop)
+    (state : forall (k : V -> R), (forall (v : V), State v -> S (k v)) -> S (read64 p (lit LoopWord0) k))
+    (inode : forall (v : V), State v -> E v (lit LoopWord2) -> forall (k : V -> R),
+      (forall (x : V), Owner x -> S (k x)) -> S (read64 p (lit 0xc0) k))
+    (attach : forall (v x : V), State v -> E v (lit LoopWord2) -> Owner x -> E x node ->
+      S (doloopConnect s (lit LoopWord0) nb p (fun (rc : V) => ret rc)))
+    (next : S (jskip s nb node p lim)),
+    S (Plan_unixReach_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 doloopConnect jscan jskip loopMeta s nb node p lim)
+
+theorem UnixReachChecked : UnixReachLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (doloopConnect : V -> V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> R)
+    (loopMeta s nb node p lim : V)
+    (S : R -> Prop) (E D : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (State Owner : V -> Prop)
+    (state : forall (k : V -> R), (forall (v : V), State v -> S (k v)) -> S (read64 p (lit LoopWord0) k))
+    (inode : forall (v : V), State v -> E v (lit LoopWord2) -> forall (k : V -> R),
+      (forall (x : V), Owner x -> S (k x)) -> S (read64 p (lit 0xc0) k))
+    (attach : forall (v x : V), State v -> E v (lit LoopWord2) -> Owner x -> E x node ->
+      S (doloopConnect s (lit LoopWord0) nb p (fun (rc : V) => ret rc)))
+    (next : S (jskip s nb node p lim)) =>
+  let miss := jskip s nb node p lim;
+  let hit := doloopConnect s (lit LoopWord0) nb p (fun (rc : V) => ret rc);
+  let check := fun (x : V) => eq x node hit miss;
+  let inspect := read64 p (lit 0xc0) check;
+  state (fun (v : V) => eq v (lit LoopWord2) inspect miss) (fun (v : V) (st : State v) =>
+    branch v (lit LoopWord2) inspect miss (fun (live : E v (lit LoopWord2)) =>
+      inode v st live check (fun (x : V) (own : Owner x) =>
+        branch x node hit miss (attach v x st live own) (fun (different : D x node) => next)))
+      (fun (inactive : D v (lit LoopWord2)) => next))
+
+# A missing node cannot be dereferenced. Only writable socket inodes enter the listener scan.
+def UnixWriteLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCreate : V -> V -> (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsInside : V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (dounixReach : V -> V -> V -> (V -> R) -> R)
+    (jconnect : V -> V -> V -> R)
+    (volumeRoot s nb node : V)
+    (S : R -> Prop) (E D : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (Mode : V -> Prop)
+    (finish : forall (e : V), S (ret (wrap (lit LoopWord0) e)))
+    (read : D node (lit LoopWord0) -> forall (k : V -> R),
+      (forall (m : V), Mode m -> S (k m)) -> S (read64 node (lit 0x20) k))
+    (reach : forall (m : V), D node (lit LoopWord0) -> Mode m -> D (band m (lit 0x80)) (lit LoopWord0) ->
+      E (band m (lit 0xf000)) (lit 0xc000) -> S (dounixReach s nb node (fun (rc : V) => ret rc))),
+    S (Plan_unixLeaf_connect V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 dofsCreate dofsNode dokCopy donsInside donsLen dounixReach jconnect volumeRoot s nb node)
+
+theorem UnixWriteChecked : UnixWriteLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCreate : V -> V -> (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsInside : V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (dounixReach : V -> V -> V -> (V -> R) -> R)
+    (jconnect : V -> V -> V -> R)
+    (volumeRoot s nb node : V)
+    (S : R -> Prop) (E D : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (Mode : V -> Prop)
+    (finish : forall (e : V), S (ret (wrap (lit LoopWord0) e)))
+    (read : D node (lit LoopWord0) -> forall (k : V -> R),
+      (forall (m : V), Mode m -> S (k m)) -> S (read64 node (lit 0x20) k))
+    (reach : forall (m : V), D node (lit LoopWord0) -> Mode m -> D (band m (lit 0x80)) (lit LoopWord0) ->
+      E (band m (lit 0xf000)) (lit 0xc000) -> S (dounixReach s nb node (fun (rc : V) => ret rc))) =>
+  let z := lit LoopWord0;
+  let err := fun (e : V) => ret (wrap z e);
+  let kind := fun (m : V) => band m (lit 0xf000);
+  let write := fun (m : V) => band m (lit 0x80);
+  let dial := dounixReach s nb node (fun (rc : V) => ret rc);
+  let socket := fun (m : V) => eq (kind m) (lit 0xc000) dial (err (lit 0x6f));
+  let access := fun (m : V) => eq (write m) z (err (lit 0xd)) (socket m);
+  let check := fun (m : V) => eq (kind m) (lit 0xa000) (err (lit 0x5f)) (access m);
+  branch node z (err (lit LoopWord2)) (read64 node (lit 0x20) check)
+    (fun (absent : E node z) => finish (lit LoopWord2)) (fun (live : D node z) =>
+    read live check (fun (m : V) (seen : Mode m) =>
+      branch (kind m) (lit 0xa000) (err (lit 0x5f)) (access m)
+        (fun (link : E (kind m) (lit 0xa000)) => finish (lit 0x5f)) (fun (plain : D (kind m) (lit 0xa000)) =>
+        branch (write m) z (err (lit 0xd)) (socket m) (fun (deny : E (write m) z) => finish (lit 0xd))
+          (fun (ok : D (write m) z) => branch (kind m) (lit 0xc000) dial (err (lit 0x6f))
+            (reach m live seen ok) (fun (other : D (kind m) (lit 0xc000)) => finish (lit 0x6f))))))
+
+# Each traversal requires a present directory with owner search permission.
+def UnixSearchLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCwd : (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (donsUp : V -> V -> (V -> R) -> R)
+    (dounixLeaf : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jdirectory : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> R)
+    (jcomponent : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jappend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (unixRaw unixCanonical s op nb p len : V)
+    (S : R -> Prop) (E D : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (Node Mode : V -> Prop)
+    (finish : forall (e : V), S (ret (wrap (lit LoopWord0) e)))
+    (lookup : forall (k : V -> R), (forall (v : V), Node v -> S (k v)) ->
+      S (write8 (plus unixCanonical len) (lit LoopWord0) (lit LoopWord0) (dofsNode unixCanonical k)))
+    (read : forall (v : V), Node v -> D v (lit LoopWord0) -> forall (k : V -> R),
+      (forall (m : V), Mode m -> S (k m)) -> S (read64 v (lit 0x20) k))
+    (advance : forall (v m : V), Node v -> D v (lit LoopWord0) -> Mode m -> E (band m (lit 0xf000)) (lit 0x4000) ->
+      D (band m (lit 0x40)) (lit LoopWord0) -> S (jskip s op nb p len v)),
+    S (Plan_unixPath_directory V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 dofsCwd dofsNode dokCopy donsLen donsUp dounixLeaf jdirectory jskip jscan jcomponent jappend jcopy unixRaw unixCanonical s op nb p len)
+
+theorem UnixSearchChecked : UnixSearchLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCwd : (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (donsUp : V -> V -> (V -> R) -> R)
+    (dounixLeaf : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jdirectory : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> R)
+    (jcomponent : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jappend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (unixRaw unixCanonical s op nb p len : V)
+    (S : R -> Prop) (E D : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (Node Mode : V -> Prop)
+    (finish : forall (e : V), S (ret (wrap (lit LoopWord0) e)))
+    (lookup : forall (k : V -> R), (forall (v : V), Node v -> S (k v)) ->
+      S (write8 (plus unixCanonical len) (lit LoopWord0) (lit LoopWord0) (dofsNode unixCanonical k)))
+    (read : forall (v : V), Node v -> D v (lit LoopWord0) -> forall (k : V -> R),
+      (forall (m : V), Mode m -> S (k m)) -> S (read64 v (lit 0x20) k))
+    (advance : forall (v m : V), Node v -> D v (lit LoopWord0) -> Mode m -> E (band m (lit 0xf000)) (lit 0x4000) ->
+      D (band m (lit 0x40)) (lit LoopWord0) -> S (jskip s op nb p len v)) =>
+  let z := lit LoopWord0;
+  let err := fun (e : V) => ret (wrap z e);
+  let kind := fun (m : V) => band m (lit 0xf000);
+  let bit := fun (m : V) => band m (lit 0x40);
+  let next := fun (v : V) => jskip s op nb p len v;
+  let access := fun (v m : V) => eq (bit m) z (err (lit 0xd)) (next v);
+  let dir := fun (v m : V) => eq (kind m) (lit 0x4000) (access v m) (err (lit 0x14));
+  let check := fun (v m : V) => eq (kind m) (lit 0xa000) (err (lit 0x5f)) (dir v m);
+  let readMode := fun (v : V) => read64 v (lit 0x20) (check v);
+  lookup (fun (v : V) => eq v z (err (lit LoopWord2)) (readMode v)) (fun (v : V) (found : Node v) =>
+    branch v z (err (lit LoopWord2)) (readMode v) (fun (absent : E v z) => finish (lit LoopWord2)) (fun (live : D v z) =>
+      read v found live (check v) (fun (m : V) (seen : Mode m) =>
+        branch (kind m) (lit 0xa000) (err (lit 0x5f)) (dir v m)
+          (fun (link : E (kind m) (lit 0xa000)) => finish (lit 0x5f)) (fun (plain : D (kind m) (lit 0xa000)) =>
+          branch (kind m) (lit 0x4000) (access v m) (err (lit 0x14))
+            (fun (directory : E (kind m) (lit 0x4000)) => branch (bit m) z (err (lit 0xd)) (next v)
+              (fun (deny : E (bit m) z) => finish (lit 0xd)) (advance v m found live seen directory))
+            (fun (other : D (kind m) (lit 0x4000)) => finish (lit 0x14))))))
+
+# Creation requires absence, non-persistent destination and parent write. Only a successful allocation is retagged and published.
+def UnixBindLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCreate : V -> V -> (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsInside : V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (dounixReach : V -> V -> V -> (V -> R) -> R)
+    (jconnect : V -> V -> V -> R)
+    (volumeRoot s op nb path parent raw : V)
+    (S : R -> Prop) (E D : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (Node Persistent Parent Fresh Masked : V -> Prop)
+    (finish : forall (e : V), S (ret (wrap (lit LoopWord0) e)))
+    (lookup : forall (k : V -> R), (forall (v : V), Node v -> S (k v)) -> S (dofsNode path k))
+    (dial : forall (v : V), Node v -> E op (lit 0x2a) -> S (jconnect s nb v))
+    (volume : forall (v : V), Node v -> D op (lit 0x2a) -> E v (lit LoopWord0) -> forall (k : V -> R),
+      (forall (x : V), Persistent x -> S (k x)) -> S (donsInside volumeRoot path k))
+    (permission : forall (k : V -> R), (forall (m : V), Parent m -> S (k m)) -> S (read64 parent (lit 0x20) k))
+    (create : forall (v x m : V), Node v -> D op (lit 0x2a) -> E v (lit LoopWord0) -> Persistent x -> E x (lit LoopWord0) ->
+      Parent m -> D (band m (lit 0x80)) (lit LoopWord0) -> forall (k : V -> R),
+      (forall (f : V), Fresh f -> S (k f)) -> S (dofsCreate path (lit 0x81ff) k))
+    (read : forall (f : V), Fresh f -> D f (lit LoopWord0) -> forall (k : V -> R),
+      (forall (m : V), Masked m -> S (k m)) -> S (read64 f (lit 0x20) k))
+    (publish : forall (f m : V), Fresh f -> D f (lit LoopWord0) -> Masked m -> forall (r : R), S r ->
+      S (write64 f (lit 0x20) (bor (band m (lit 0x1ff)) (lit 0xc000)) (write64 s (lit 0xc0) f r)))
+    (length : forall (k : V -> R), (forall (n : V), S (k n)) -> S (donsLen (plus raw (lit LoopWord2)) k))
+    (snapshot : forall (n : V), S (dokCopy (plus s (lit 0x110)) raw (plus n (lit 0x3))
+      (fun (rc : V) => write64 s (lit 0xb0) (plus n (lit 0x3)) (ret (lit LoopWord0))))),
+    S (Plan_unixLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 dofsCreate dofsNode dokCopy donsInside donsLen dounixReach jconnect volumeRoot s op nb path parent raw)
+
+theorem UnixBindChecked : UnixBindLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCreate : V -> V -> (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsInside : V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (dounixReach : V -> V -> V -> (V -> R) -> R)
+    (jconnect : V -> V -> V -> R)
+    (volumeRoot s op nb path parent raw : V)
+    (S : R -> Prop) (E D : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (Node Persistent Parent Fresh Masked : V -> Prop)
+    (finish : forall (e : V), S (ret (wrap (lit LoopWord0) e)))
+    (lookup : forall (k : V -> R), (forall (v : V), Node v -> S (k v)) -> S (dofsNode path k))
+    (dial : forall (v : V), Node v -> E op (lit 0x2a) -> S (jconnect s nb v))
+    (volume : forall (v : V), Node v -> D op (lit 0x2a) -> E v (lit LoopWord0) -> forall (k : V -> R),
+      (forall (x : V), Persistent x -> S (k x)) -> S (donsInside volumeRoot path k))
+    (permission : forall (k : V -> R), (forall (m : V), Parent m -> S (k m)) -> S (read64 parent (lit 0x20) k))
+    (create : forall (v x m : V), Node v -> D op (lit 0x2a) -> E v (lit LoopWord0) -> Persistent x -> E x (lit LoopWord0) ->
+      Parent m -> D (band m (lit 0x80)) (lit LoopWord0) -> forall (k : V -> R),
+      (forall (f : V), Fresh f -> S (k f)) -> S (dofsCreate path (lit 0x81ff) k))
+    (read : forall (f : V), Fresh f -> D f (lit LoopWord0) -> forall (k : V -> R),
+      (forall (m : V), Masked m -> S (k m)) -> S (read64 f (lit 0x20) k))
+    (publish : forall (f m : V), Fresh f -> D f (lit LoopWord0) -> Masked m -> forall (r : R), S r ->
+      S (write64 f (lit 0x20) (bor (band m (lit 0x1ff)) (lit 0xc000)) (write64 s (lit 0xc0) f r)))
+    (length : forall (k : V -> R), (forall (n : V), S (k n)) -> S (donsLen (plus raw (lit LoopWord2)) k))
+    (snapshot : forall (n : V), S (dokCopy (plus s (lit 0x110)) raw (plus n (lit 0x3))
+      (fun (rc : V) => write64 s (lit 0xb0) (plus n (lit 0x3)) (ret (lit LoopWord0))))) =>
+  let z := lit LoopWord0;
+  let err := fun (e : V) => ret (wrap z e);
+  let call := lit 0x2a;
+  let save := fun (n : V) => dokCopy (plus s (lit 0x110)) raw (plus n (lit 0x3))
+    (fun (rc : V) => write64 s (lit 0xb0) (plus n (lit 0x3)) (ret z));
+  let snap := donsLen (plus raw (lit LoopWord2)) save;
+  let tag := fun (f m : V) => write64 f (lit 0x20) (bor (band m (lit 0x1ff)) (lit 0xc000)) (write64 s (lit 0xc0) f snap);
+  let install := fun (f : V) => eq f z (err (lit 0x1c)) (read64 f (lit 0x20) (tag f));
+  let safe := fun (f : V) (fresh : Fresh f) => branch f z (err (lit 0x1c)) (read64 f (lit 0x20) (tag f))
+    (fun (full : E f z) => finish (lit 0x1c)) (fun (live : D f z) => read f fresh live (tag f)
+      (fun (m : V) (seen : Masked m) => publish f m fresh live seen snap (length save snapshot)));
+  let alloc := dofsCreate path (lit 0x81ff) install;
+  let write := fun (m : V) => band m (lit 0x80);
+  let access := fun (m : V) => eq (write m) z (err (lit 0xd)) alloc;
+  let check := read64 parent (lit 0x20) access;
+  let guard := fun (x : V) => eq x z check (err (lit 0x5f));
+  let probe := donsInside volumeRoot path guard;
+  let bind := fun (v : V) => eq v z probe (err (lit 0x62));
+  let permitted := fun (v : V) (found : Node v) (binding : D op call) (free : E v z) =>
+    volume v found binding free guard (fun (x : V) (seen : Persistent x) =>
+      branch x z check (err (lit 0x5f)) (fun (volatile : E x z) =>
+        permission access (fun (m : V) (mode : Parent m) => branch (write m) z (err (lit 0xd)) alloc
+          (fun (deny : E (write m) z) => finish (lit 0xd)) (fun (ok : D (write m) z) =>
+            create v x m found binding free seen volatile mode ok install safe)))
+        (fun (persistent : D x z) => finish (lit 0x5f)));
+  lookup (fun (v : V) => eq op call (jconnect s nb v) (bind v)) (fun (v : V) (found : Node v) =>
+    branch op call (jconnect s nb v) (bind v) (dial v found) (fun (binding : D op call) =>
+      branch v z probe (err (lit 0x62)) (permitted v found binding) (fun (taken : D v z) => finish (lit 0x62))))
+
+# Component copy and terminal NUL require room in the canonical buffer. Only a final component enters leaf handling.
+def UnixExtentLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCwd : (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (donsUp : V -> V -> (V -> R) -> R)
+    (dounixLeaf : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jdirectory : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> R)
+    (jcomponent : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jappend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (unixRaw unixCanonical s op nb p len parent start c count q : V)
+    (S : R -> Prop) (E D : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (L G : V -> V -> Prop)
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (full : S (ret (wrap (lit LoopWord0) (lit 0x24))))
+    (copy : L (plus len count) (lit 0x1000) -> forall (k : V -> R),
+      (forall (v : V), S (k v)) -> S (dokCopy q start count k))
+    (last : L (plus len count) (lit 0x1000) -> E c (lit LoopWord0) ->
+      S (write8 (plus unixCanonical (plus len count)) (lit LoopWord0) (lit LoopWord0)
+        (dounixLeaf s op nb unixCanonical parent unixRaw (fun (rc : V) => ret rc))))
+    (more : L (plus len count) (lit 0x1000) -> D c (lit LoopWord0) -> S (jdirectory s op nb p (plus len count))),
+    S (Plan_unixPath_copy V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 dofsCwd dofsNode dokCopy donsLen donsUp dounixLeaf jdirectory jskip jscan jcomponent jappend jcopy unixRaw unixCanonical s op nb p len parent start c count q)
+
+theorem UnixExtentChecked : UnixExtentLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCwd : (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (donsUp : V -> V -> (V -> R) -> R)
+    (dounixLeaf : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jdirectory : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> R)
+    (jcomponent : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jappend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (unixRaw unixCanonical s op nb p len parent start c count q : V)
+    (S : R -> Prop) (E D : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (L G : V -> V -> Prop)
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (full : S (ret (wrap (lit LoopWord0) (lit 0x24))))
+    (copy : L (plus len count) (lit 0x1000) -> forall (k : V -> R),
+      (forall (v : V), S (k v)) -> S (dokCopy q start count k))
+    (last : L (plus len count) (lit 0x1000) -> E c (lit LoopWord0) ->
+      S (write8 (plus unixCanonical (plus len count)) (lit LoopWord0) (lit LoopWord0)
+        (dounixLeaf s op nb unixCanonical parent unixRaw (fun (rc : V) => ret rc))))
+    (more : L (plus len count) (lit 0x1000) -> D c (lit LoopWord0) -> S (jdirectory s op nb p (plus len count))) =>
+  let z := lit LoopWord0;
+  let total := plus len count;
+  let leaf := write8 (plus unixCanonical total) z z (dounixLeaf s op nb unixCanonical parent unixRaw (fun (rc : V) => ret rc));
+  let again := jdirectory s op nb p total;
+  let after := fun (v : V) => eq c z leaf again;
+  order total (lit 0x1000) (dokCopy q start count after) (ret (wrap z (lit 0x24)))
+    (fun (room : L total (lit 0x1000)) => copy room after (fun (v : V) => branch c z leaf again (last room) (more room)))
+    (fun (overflow : G total (lit 0x1000)) => full)
+
+# Snapshot exactly the validated user extent, append a private NUL and admit only a bounded cwd prefix.
+def UnixRawLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCwd : (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (donsUp : V -> V -> (V -> R) -> R)
+    (dounixLeaf : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jdirectory : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> R)
+    (jcomponent : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jappend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (unixRaw unixCanonical s op buf n nb : V)
+    (S : R -> Prop) (E D : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (L G : V -> V -> Prop)
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (finish : forall (e : V), S (ret (wrap (lit LoopWord0) e)))
+    (snapshot : forall (k : V -> R), (forall (v : V), S (k v)) -> S (dokCopy unixRaw buf n k))
+    (head : forall (k : V -> R), (forall (v : V), S (k v)) ->
+      S (write8 (plus unixRaw n) (lit LoopWord0) (lit LoopWord0) (read8 (plus unixRaw (lit LoopWord2)) (lit LoopWord0) k)))
+    (root : forall (v : V), E v (lit 0x2f) -> S (write8 unixCanonical (lit LoopWord0) (lit 0x2f)
+      (jdirectory s op nb (plus unixRaw (lit LoopWord2)) (lit LoopWord1))))
+    (cwd : forall (k : V -> R), (forall (v : V), S (k v)) -> S (dofsCwd k))
+    (length : forall (v : V), D v (lit LoopWord0) -> forall (k : V -> R),
+      (forall (m : V), S (k m)) -> S (donsLen v k))
+    (prefix : forall (v m : V), D v (lit LoopWord0) -> L m (lit 0x1000) ->
+      S (dokCopy unixCanonical v m (fun (rc : V) => jdirectory s op nb (plus unixRaw (lit LoopWord2)) m))),
+    S (Plan_unixPath V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 dofsCwd dofsNode dokCopy donsLen donsUp dounixLeaf jdirectory jskip jscan jcomponent jappend jcopy unixRaw unixCanonical s op buf n nb)
+
+theorem UnixRawChecked : UnixRawLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dofsCwd : (V -> R) -> R)
+    (dofsNode : V -> (V -> R) -> R)
+    (dokCopy : V -> V -> V -> (V -> R) -> R)
+    (donsLen : V -> (V -> R) -> R)
+    (donsUp : V -> V -> (V -> R) -> R)
+    (dounixLeaf : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jdirectory : V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> R)
+    (jcomponent : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jappend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (unixRaw unixCanonical s op buf n nb : V)
+    (S : R -> Prop) (E D : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (L G : V -> V -> Prop)
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (finish : forall (e : V), S (ret (wrap (lit LoopWord0) e)))
+    (snapshot : forall (k : V -> R), (forall (v : V), S (k v)) -> S (dokCopy unixRaw buf n k))
+    (head : forall (k : V -> R), (forall (v : V), S (k v)) ->
+      S (write8 (plus unixRaw n) (lit LoopWord0) (lit LoopWord0) (read8 (plus unixRaw (lit LoopWord2)) (lit LoopWord0) k)))
+    (root : forall (v : V), E v (lit 0x2f) -> S (write8 unixCanonical (lit LoopWord0) (lit 0x2f)
+      (jdirectory s op nb (plus unixRaw (lit LoopWord2)) (lit LoopWord1))))
+    (cwd : forall (k : V -> R), (forall (v : V), S (k v)) -> S (dofsCwd k))
+    (length : forall (v : V), D v (lit LoopWord0) -> forall (k : V -> R),
+      (forall (m : V), S (k m)) -> S (donsLen v k))
+    (prefix : forall (v m : V), D v (lit LoopWord0) -> L m (lit 0x1000) ->
+      S (dokCopy unixCanonical v m (fun (rc : V) => jdirectory s op nb (plus unixRaw (lit LoopWord2)) m))) =>
+  let z := lit LoopWord0;
+  let slash := lit 0x2f;
+  let cap := lit 0x1000;
+  let path := plus unixRaw (lit LoopWord2);
+  let err := fun (e : V) => ret (wrap z e);
+  let absolute := write8 unixCanonical z slash (jdirectory s op nb path (lit LoopWord1));
+  let copy := fun (v m : V) => dokCopy unixCanonical v m (fun (rc : V) => jdirectory s op nb path m);
+  let check := fun (v m : V) => lt m cap (copy v m) (err (lit 0x24));
+  let inspect := fun (v : V) => eq v z (err (lit LoopWord2)) (donsLen v (check v));
+  let relative := dofsCwd inspect;
+  let safe := cwd inspect (fun (v : V) => branch v z (err (lit LoopWord2)) (donsLen v (check v))
+    (fun (none : E v z) => finish (lit LoopWord2)) (fun (ok : D v z) => length v ok (check v) (fun (m : V) =>
+      order m cap (copy v m) (err (lit 0x24)) (prefix v m ok) (fun (large : G m cap) => finish (lit 0x24)))));
+  let select := fun (v : V) => eq v slash absolute relative;
+  snapshot (fun (rc : V) => write8 (plus unixRaw n) z z (read8 path z select))
+    (fun (rc : V) => head select (fun (v : V) => branch v slash absolute relative (root v) (fun (other : D v slash) => safe)))
+
+# Only connector and listener PIDs may populate peer tags. Lengths and bytes follow the same endpoint pairing.
+def UnixPeersLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (pid : (V -> R) -> R)
+    (s server p : V)
+    (S : R -> Prop) (E D : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (Client Server Current Listener : V -> Prop)
+    (client : forall (k : V -> R), (forall (v : V), Client v -> S (k v)) -> S (read64 s (lit 0xb0) k))
+    (localName : forall (k : V -> R), (forall (v : V), Server v -> S (k v)) -> S (read64 server (lit 0xb0) k))
+    (current : forall (k : V -> R), (forall (v : V), Current v -> S (k v)) -> S (pid k))
+    (listener : forall (k : V -> R), (forall (v : V), Listener v -> S (k v)) -> S (read64 server (lit 0x100) k))
+    (tag : forall (v w : V), Current v -> Listener w -> forall (r : R), S r ->
+      S (write64 s (lit 0x100) v (write64 s (lit 0x108) w (write64 p (lit 0x100) w (write64 p (lit 0x108) v r)))))
+    (lengths : forall (x y : V), Client x -> Server y -> forall (r : R), S r ->
+      S (write64 p (lit 0xf8) (lit LoopWord1) (write64 p (lit 0xb0) y (write64 p (lit 0xb8) x (write64 s (lit 0xb8) y r)))))
+    (remote : forall (x : V), Client x -> forall (r : R), S r ->
+      S (copyBytes (plus p (lit 0x180)) (plus s (lit 0x110)) x (fun (rc : V) => r)))
+    (local : forall (y : V), Server y -> forall (r : R), S r ->
+      S (copyBytes (plus p (lit 0x110)) (plus server (lit 0x110)) y (fun (rc : V) => r)))
+    (peer : forall (y : V), Server y ->
+      S (copyBytes (plus s (lit 0x180)) (plus server (lit 0x110)) y (fun (rc : V) => ret (lit LoopWord0)))),
+    S (Plan_unixSnapshot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 copyBytes pid s server p)
+
+theorem UnixPeersChecked : UnixPeersLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (pid : (V -> R) -> R)
+    (s server p : V)
+    (S : R -> Prop) (E D : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (D x y -> S b) -> S (eq x y a b))
+    (Client Server Current Listener : V -> Prop)
+    (client : forall (k : V -> R), (forall (v : V), Client v -> S (k v)) -> S (read64 s (lit 0xb0) k))
+    (localName : forall (k : V -> R), (forall (v : V), Server v -> S (k v)) -> S (read64 server (lit 0xb0) k))
+    (current : forall (k : V -> R), (forall (v : V), Current v -> S (k v)) -> S (pid k))
+    (listener : forall (k : V -> R), (forall (v : V), Listener v -> S (k v)) -> S (read64 server (lit 0x100) k))
+    (tag : forall (v w : V), Current v -> Listener w -> forall (r : R), S r ->
+      S (write64 s (lit 0x100) v (write64 s (lit 0x108) w (write64 p (lit 0x100) w (write64 p (lit 0x108) v r)))))
+    (lengths : forall (x y : V), Client x -> Server y -> forall (r : R), S r ->
+      S (write64 p (lit 0xf8) (lit LoopWord1) (write64 p (lit 0xb0) y (write64 p (lit 0xb8) x (write64 s (lit 0xb8) y r)))))
+    (remote : forall (x : V), Client x -> forall (r : R), S r ->
+      S (copyBytes (plus p (lit 0x180)) (plus s (lit 0x110)) x (fun (rc : V) => r)))
+    (local : forall (y : V), Server y -> forall (r : R), S r ->
+      S (copyBytes (plus p (lit 0x110)) (plus server (lit 0x110)) y (fun (rc : V) => r)))
+    (peer : forall (y : V), Server y ->
+      S (copyBytes (plus s (lit 0x180)) (plus server (lit 0x110)) y (fun (rc : V) => ret (lit LoopWord0)))) =>
+  let own := fun (socket : V) => plus socket (lit 0x110);
+  let other := fun (socket : V) => plus socket (lit 0x180);
+  let a := fun (y : V) => copyBytes (other s) (own server) y (fun (rc : V) => ret (lit LoopWord0));
+  let b := fun (y : V) => copyBytes (own p) (own server) y (fun (rc : V) => a y);
+  let c := fun (x y : V) => copyBytes (other p) (own s) x (fun (rc : V) => b y);
+  let record := fun (x y : V) => write64 p (lit 0xf8) (lit LoopWord1) (write64 p (lit 0xb0) y
+    (write64 p (lit 0xb8) x (write64 s (lit 0xb8) y (c x y))));
+  let emit := fun (x y v w : V) => write64 s (lit 0x100) v (write64 s (lit 0x108) w
+    (write64 p (lit 0x100) w (write64 p (lit 0x108) v (record x y))));
+  let who := fun (x y v : V) => read64 server (lit 0x100) (emit x y v);
+  let capture := fun (x y : V) => pid (who x y);
+  client (fun (x : V) => read64 server (lit 0xb0) (capture x)) (fun (x : V) (cx : Client x) =>
+    localName (capture x) (fun (y : V) (sy : Server y) => current (who x y) (fun (v : V) (cv : Current v) =>
+      listener (emit x y v) (fun (w : V) (lw : Listener w) => tag v w cv lw (record x y)
+        (lengths x y cx sy (c x y) (remote x cx (b y) (local y sy (a y) (peer y sy))))))))
+
+
+def Plan_loopCall_create (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R)
+    (connect : V -> V -> V -> V -> (V -> R) -> R)
+    (findPort : V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (newSocket : (V -> R) -> R)
+    (output : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ephemeral : (V -> R) -> R)
+    (pid : (V -> R) -> R)
+    (udp : V -> (V -> R) -> R)
+    (unix : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dialRemote : V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jlookup : V -> V -> V -> V -> V -> R)
+    (jinput : V -> V -> V -> V -> V -> R)
+    (jlocalPair : V -> V -> V -> R)
+    (jcreate : V -> V -> V -> V -> R)
+    (jstreams : V -> V -> V -> R)
+    (frame first kind third : V) : R :=
+  let fallback := jstreams first kind third;
+  eq first (lit 0x2)
+    (eq (band kind (lit 0xfff7f7ff)) (lit 0x2) (udp frame ret) fallback) fallback
+
+def Plan_loopCall_streams (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R)
+    (connect : V -> V -> V -> V -> (V -> R) -> R)
+    (findPort : V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (newSocket : (V -> R) -> R)
+    (output : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ephemeral : (V -> R) -> R)
+    (pid : (V -> R) -> R)
+    (udp : V -> (V -> R) -> R)
+    (unix : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dialRemote : V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jlookup : V -> V -> V -> V -> V -> R)
+    (jinput : V -> V -> V -> V -> V -> R)
+    (jlocalPair : V -> V -> V -> R)
+    (jcreate : V -> V -> V -> V -> R)
+    (jstreams : V -> V -> V -> R)
+    (first kind third : V) : R :=
+    let z := lit LoopWord0;
+    let mask := lit 0xffffffff;
+    let protocol := band third mask;
+    let basic := band kind (lit 0xfff7f7ff);
+    let unsupported := ret (wrap z (lit 0x5d));
+    let allocate := newSocket (fun (socket : V) =>
+      let publish := install socket (band kind (lit 0x80800)) (fun (fd : V) =>
+          lt (lit 0xff) fd (write64 socket z z (ret fd)) (ret fd));
+      eq socket z (ret (wrap z (lit 0x69)))
+        (eq first (lit LoopWord1) (write64 socket (lit 0xb0) (lit LoopWord2)
+          (write16 socket (lit 0x110) (lit LoopWord1) (pid (fun (id : V) => write64 socket (lit 0x100) id publish)))) publish));
+    let inet := eq first (lit LoopWord2)
+      (eq basic (lit LoopWord1)
+        (eq protocol z allocate (eq protocol (lit 0x6) allocate unsupported))
+        (lt (lit 0xf) basic (ret (wrap z (lit 0x16))) unsupported))
+      (ret (wrap z (lit 0x61)));
+    let create := eq first (lit LoopWord1)
+      (eq basic (lit LoopWord1) (lt (lit LoopWord1) protocol unsupported allocate)
+        (lt (lit 0xf) basic (ret (wrap z (lit 0x16))) unsupported)) inet;
+    create
+
+# UDP is available only with both witnesses. Otherwise the original stream
+# checks receive all three arguments unchanged, including unsupported flags.
+def UdpAdmissionLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R)
+    (connect : V -> V -> V -> V -> (V -> R) -> R)
+    (findPort : V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (newSocket : (V -> R) -> R)
+    (output : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ephemeral : (V -> R) -> R)
+    (pid : (V -> R) -> R)
+    (udp : V -> (V -> R) -> R)
+    (unix : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dialRemote : V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jlookup : V -> V -> V -> V -> V -> R)
+    (jinput : V -> V -> V -> V -> V -> R)
+    (jlocalPair : V -> V -> V -> R)
+    (jcreate : V -> V -> V -> V -> R)
+    (jstreams : V -> V -> V -> R)
+    (frame first kind third : V)
+    (P : R -> Prop) (Inet Datagram OtherFamily OtherType : Prop)
+    (family : forall (x y : R), (Inet -> P x) -> (OtherFamily -> P y) -> P (eq first (lit 0x2) x y))
+    (style : forall (x y : R), (Datagram -> P x) -> (OtherType -> P y) ->
+      P (eq (band kind (lit 0xfff7f7ff)) (lit 0x2) x y))
+    (admit : Inet -> Datagram -> P (udp frame ret))
+    (rejectFamily : OtherFamily -> P (jstreams first kind third))
+    (rejectType : OtherType -> P (jstreams first kind third)),
+  P (Plan_loopCall_create V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 entry connect
+    findPort install newSocket output ephemeral pid udp unix dialRemote userOk
+    jlookup jinput jlocalPair jcreate jstreams frame first kind third)
+
+theorem UdpAdmission : UdpAdmissionLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R)
+    (connect : V -> V -> V -> V -> (V -> R) -> R)
+    (findPort : V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (newSocket : (V -> R) -> R)
+    (output : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ephemeral : (V -> R) -> R)
+    (pid : (V -> R) -> R)
+    (udp : V -> (V -> R) -> R)
+    (unix : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dialRemote : V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jlookup : V -> V -> V -> V -> V -> R)
+    (jinput : V -> V -> V -> V -> V -> R)
+    (jlocalPair : V -> V -> V -> R)
+    (jcreate : V -> V -> V -> V -> R)
+    (jstreams : V -> V -> V -> R)
+    (frame first kind third : V)
+    (P : R -> Prop) (Inet Datagram OtherFamily OtherType : Prop)
+    (family : forall (x y : R), (Inet -> P x) -> (OtherFamily -> P y) -> P (eq first (lit 0x2) x y))
+    (style : forall (x y : R), (Datagram -> P x) -> (OtherType -> P y) ->
+      P (eq (band kind (lit 0xfff7f7ff)) (lit 0x2) x y))
+    (admit : Inet -> Datagram -> P (udp frame ret))
+    (rejectFamily : OtherFamily -> P (jstreams first kind third))
+    (rejectType : OtherType -> P (jstreams first kind third)) =>
+  let fallback := jstreams first kind third;
+  let ready := udp frame ret;
+  family (eq (band kind (lit 0xfff7f7ff)) (lit 0x2) ready fallback) fallback
+    (fun (inet : Inet) => style ready fallback (admit inet) rejectType) rejectFamily

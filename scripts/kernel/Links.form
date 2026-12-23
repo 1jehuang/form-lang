@@ -1,3 +1,4 @@
+import UserAttrsLaw
 import LinksFlow
 import Frame
 system implements Architecture
@@ -5,6 +6,14 @@ system implements Architecture
 # nsResolve owns the right-aligned input page; link creation stages a second user string.
 space linkScratch 4096
 space linkPayload 4096
+
+# Eight volatile rows: node, value length, name length including NUL,
+# 256 name bytes and 4096 value bytes. Zero node means vacant.
+# nsAdd allocates monotonically. Serialized syscalls reuse linkPayload
+# after path resolution, never across a namespace walk.
+space xaRows 35008
+# Serialized adapter for xaApply: only rdx, r10 and r8 are consumed.
+space xaAdapter 96
 
 proc linkRead node userbuf len
 local mode target size ok err
@@ -40,6 +49,19 @@ local nr src name dirfd path target size node err
 nr = load64 frame Frame_rax
 src = load64 frame Frame_rdi
 name = load64 frame Frame_rsi
+if nr < 188 goto links
+if nr > 199 goto links
+err = call xaCall frame nr src name
+return err
+links:
+if nr < 463 goto legacy
+if nr > 466 goto unsupported
+nr = nr - 463
+err = call xaAt frame nr src name
+return err
+legacy:
+if nr == 86 goto hard
+if nr == 265 goto hard
 dirfd = 0xffffff9c
 if nr == 88 goto create
 if nr != 266 goto unsupported
@@ -58,6 +80,9 @@ if node != 0 goto exists
 node = call fsLinkNode path target size
 if node == 0 goto absent
 return 0
+hard:
+err = call hardPaths frame nr src name
+return err
 pathError:
 err = addr nsState
 err = load64 err 64
@@ -75,4 +100,565 @@ return err
 unsupported:
 err = 0 -% 38
 return err
+end
+
+proc xaOut dst cap src n
+local ok err
+if cap == 0 goto done
+if cap < n goto small
+if n == 0 goto done
+ok = call userOk dst n 1
+if ok == 0 goto fault
+call kCopy dst src n
+done:
+return n
+small:
+err = 0 -% 34
+return err
+fault:
+err = 0 -% 14
+return err
+end
+
+proc xaPut node count src size flags
+local ok err
+if size > 65536 goto huge
+if size > 4096 goto full
+if size == 0 goto find
+ok = call userOk src size 0
+if ok == 0 goto fault
+find:
+err = call xaInstall node count src size flags
+return err
+huge:
+err = 0 -% 7
+return err
+full:
+err = 0 -% 28
+return err
+fault:
+err = 0 -% 14
+return err
+end
+
+# Called only after validating the source (except for zero-length values).
+proc xaInstall node count src size flags
+local name p err row owner
+row = call xaFind node 1
+if row == 0 goto exhausted
+owner = load64 row
+if owner == 0 goto fresh
+owner = flags & 1
+if owner != 0 goto exists
+goto put
+exhausted:
+owner = flags & 2
+if owner != 0 goto missing
+goto full
+fresh:
+owner = flags & 2
+if owner != 0 goto missing
+put:
+if size == 0 goto publish
+p = row + 280
+call kCopy p src size
+publish:
+name = addr linkPayload
+p = row + 24
+call kCopy p name count
+store64 row count 16
+store64 row size 8
+store64 row node
+return 0
+exists:
+err = 0 -% 17
+return err
+missing:
+err = 0 -% 61
+return err
+full:
+err = 0 -% 28
+return err
+end
+
+# Search all rows before using a hole. create=0 requests an exact match.
+proc xaFind node create
+local p endptr hole owner name q same
+p = addr xaRows
+endptr = p + 35008
+name = addr linkPayload
+hole = 0
+scan:
+owner = load64 p
+if owner == 0 goto vacant
+if owner != node goto next
+q = p + 24
+same = call kStrEq name q
+if same != 0 goto found
+goto next
+vacant:
+if hole != 0 goto next
+hole = p
+next:
+p = p + 4376
+if p < endptr goto scan
+if create == 0 goto miss
+return hole
+miss:
+return 0
+found:
+return p
+end
+
+# Build the complete NUL-separated result before checking/copying out.
+proc xaList node dst cap
+local p endptr owner base n q d len rc
+p = addr xaRows
+endptr = p + 35008
+base = addr linkPayload
+n = 0
+scan:
+owner = load64 p
+if owner != node goto next
+len = load64 p 16
+q = p + 24
+d = base + n
+call kCopy d q len
+n = n + len
+next:
+p = p + 4376
+if p < endptr goto scan
+rc = call xaOut dst cap base n
+return rc
+end
+
+# A zero sentinel distinguishes truncation from an inaccessible page.
+proc xaName src
+local buf n v err
+buf = addr linkPayload
+store8 buf 0 255
+n = call userText src buf 256
+if n != 0 goto check
+v = load8 buf 255
+if v != 0 goto range
+err = 0 -% 14
+return err
+check:
+if n == 1 goto range
+if n < 6 goto unsupported
+v = load32 buf
+if v != 0x72657375 goto unsupported
+v = load8 buf 4
+if v != 46 goto unsupported
+return n
+unsupported:
+err = 0 -% 95
+return err
+range:
+err = 0 -% 34
+return err
+end
+
+# op = (syscall - 188) / 3. Only mutable normal files and directories
+# accept changes. No-follow user attributes cannot be stored on links.
+proc xaApply frame op node name
+local mode state limit id buf size flags count row bits src n rc
+buf = load64 frame Frame_rdx
+size = load64 frame Frame_r10
+flags = load64 frame Frame_r8
+flags = flags & 0xffffffff
+count = 0
+if op == 2 goto check
+if op != 0 goto stage
+if flags > 3 goto invalid
+stage:
+count = call xaName name
+if count > 256 goto failed
+check:
+bits = load64 node 32
+mode = bits & 0xf000
+if mode == 0x8000 goto normal
+if mode == 0x4000 goto normal
+if mode != 0xa000 goto unsupported
+if op == 2 goto empty
+if op == 1 goto missing
+rc = 0 -% 1
+return rc
+empty:
+return 0
+normal:
+if op != 2 goto named
+rc = call xaList node name buf
+return rc
+named:
+if count == 6 goto invalid
+# The sole guest uid owns all nodes (as in statCall).
+if op == 1 goto reading
+state = addr nsState
+limit = load64 state 40
+id = load64 node 40
+if id <= limit goto readonly
+bits = bits & 128
+if bits == 0 goto denied
+if op == 3 goto lookup
+rc = call xaPut node count buf size flags
+return rc
+reading:
+bits = bits & 256
+if bits == 0 goto denied
+lookup:
+row = call xaFind node 0
+if row == 0 goto missing
+if op == 3 goto remove
+src = row + 280
+n = load64 row 8
+rc = call xaOut buf size src n
+return rc
+remove:
+store64 row 0
+return 0
+failed:
+return count
+invalid:
+rc = 0 -% 22
+return rc
+unsupported:
+rc = 0 -% 95
+return rc
+missing:
+rc = 0 -% 61
+return rc
+denied:
+rc = 0 -% 13
+return rc
+readonly:
+rc = 0 -% 30
+return rc
+end
+
+proc xaCall frame nr src name
+local op how p node kind rc
+nr = nr - 188
+op = nr / 3
+how = nr % 3
+if how == 2 goto descriptor
+if how == 1 goto nofollow
+p = call fsPath 0xffffff9c src 0
+goto path
+nofollow:
+p = call fsNoFollow 0xffffff9c src 0
+path:
+if p == 0 goto pathError
+node = call fsNode p
+if node == 0 goto absent
+goto apply
+descriptor:
+p = call fdEntry src
+if p == 0 goto bad
+kind = load64 p 24
+if kind != 0 goto unsupported
+node = load64 p
+if node == 0 goto bad
+apply:
+rc = call xaApply frame op node name
+return rc
+pathError:
+p = addr nsState
+rc = load64 p 64
+rc = 0 -% rc
+return rc
+absent:
+rc = 0 -% 2
+return rc
+bad:
+rc = 0 -% 9
+return rc
+unsupported:
+rc = 0 -% 95
+return rc
+end
+
+# copy_struct_from_user: admit only a readable v0 header plus zero extension.
+proc xaEnvelope arg len
+local ok p byte err
+if len > 4096 goto huge
+if len < 16 goto invalid
+ok = call userOk arg len 0
+if ok == 0 goto fault
+p = arg + 16
+len = len - 16
+scan:
+if len == 0 goto done
+byte = load8 p
+if byte != 0 goto huge
+p = p + 1
+len = len - 1
+goto scan
+done:
+return 0
+huge:
+err = 0 -% 7
+return err
+invalid:
+err = 0 -% 22
+return err
+fault:
+err = 0 -% 14
+return err
+end
+
+proc xaDecode frame op dst
+local arg len value size options rc
+arg = load64 frame Frame_r8
+len = load64 frame Frame_r9
+rc = call xaEnvelope arg len
+if rc != 0 goto failed
+options = load32 arg 12
+if op == 0 goto setting
+if options != 0 goto invalid
+setting:
+if options > 3 goto invalid
+value = load64 arg
+size = load32 arg 8
+store64 dst value Frame_rdx
+store64 dst size Frame_r10
+store64 dst options Frame_r8
+return 0
+invalid:
+rc = 0 -% 22
+failed:
+return rc
+end
+
+proc xaAt frame op fd path
+local flags name dst tmp p rc
+fd = fd & 0xffffffff
+flags = load64 frame Frame_rdx
+flags = flags & 0xffffffff
+name = load64 frame Frame_r10
+dst = addr xaAdapter
+if op >= 2 goto simple
+rc = call xaDecode frame op dst
+if rc != 0 goto done
+goto check
+simple:
+tmp = load64 frame Frame_r8
+store64 dst tmp Frame_rdx
+store64 dst 0 Frame_r10
+store64 dst 0 Frame_r8
+check:
+tmp = flags & 0xffffeeff
+if tmp != 0 goto invalid
+tmp = flags & 4096
+if tmp == 0 goto resolve
+if path == 0 goto empty
+tmp = call userOk path 1 0
+if tmp == 0 goto fault
+tmp = load8 path
+if tmp != 0 goto resolve
+empty:
+if fd != 0xffffff9c goto descriptor
+if op >= 2 goto bad
+p = call fsCwd
+goto lookup
+descriptor:
+tmp = op * 3
+tmp = tmp + 190
+rc = call xaCall dst tmp fd name
+return rc
+resolve:
+tmp = flags & 256
+if tmp != 0 goto nofollow
+p = call fsPath fd path 0
+goto resolved
+nofollow:
+p = call fsNoFollow fd path 0
+resolved:
+if p == 0 goto failed
+lookup:
+p = call fsNode p
+if p == 0 goto absent
+rc = call xaApply dst op p name
+done:
+return rc
+failed:
+p = addr nsState
+rc = load64 p 64
+rc = 0 -% rc
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+fault:
+rc = 0 -% 14
+return rc
+bad:
+rc = 0 -% 9
+return rc
+absent:
+rc = 0 -% 2
+return rc
+end
+
+# Resolve each name in its own buffer. Never interpret an empty name as an fd.
+proc hardPaths frame nr src name
+local dir dir2 flags path dst err
+dir = 0xffffff9c
+dir2 = 0xffffff9c
+if nr == 86 goto plain
+dir = src & 0xffffffff
+src = name
+dir2 = load64 frame Frame_rdx
+dir2 = dir2 & 0xffffffff
+name = load64 frame Frame_r10
+flags = load64 frame Frame_r8
+err = flags & 0xffffe3ff
+if err != 0 goto invalid
+err = flags & 4096
+if err == 0 goto named
+err = call userOk src 1 0
+if err == 0 goto fault
+err = load8 src
+if err != 0 goto named
+if dir == 0xffffff9c goto directory
+path = call hardHandle dir
+if path == 0 goto missing
+if path == 1 goto badfd
+if path == 2 goto cross
+goto second
+named:
+flags = flags & 1024
+if flags == 0 goto plain
+path = call fsPath dir src 0
+goto second
+plain:
+path = call fsNoFollow dir src 0
+second:
+if path == 0 goto failed
+dst = call nsResolve dir2 name 1 2
+if dst == 0 goto failed
+err = call hardAdmit path dst
+return err
+failed:
+err = addr nsState
+err = load64 err 64
+err = 0 -% err
+return err
+invalid:
+err = 0 -% 22
+return err
+fault:
+err = 0 -% 14
+return err
+directory:
+err = 0 -% 1
+return err
+missing:
+err = 0 -% 2
+return err
+badfd:
+err = 0 -% 9
+return err
+cross:
+err = 0 -% 18
+return err
+end
+
+# Serialized namespace, immutable credentials. A saved kernel path is never
+# 0 (detached), 1 (bad fd) or 2 (foreign object). Never chase another name.
+proc hardHandle dir
+local desc node path x
+desc = call fdLookup dir
+if desc == 0 goto badfd
+x = load64 desc 24
+if x != 0 goto foreign
+node = load64 desc
+if node == 0 goto foreign
+path = load64 node
+if path == 0 goto missing
+x = call fsName path
+if x != node goto missing
+return path
+missing:
+return 0
+badfd:
+return 1
+foreign:
+return 2
+end
+
+proc hardAdmit path dst
+local node mode x root limit
+node = call fsNode path
+if node == 0 goto missing
+mode = load64 node 32
+x = mode & 0xf000
+if x == 0x4000 goto directory
+if x != 0x8000 goto unsupported
+x = load64 node 40
+limit = addr nsState
+limit = load64 limit 40
+if x <= limit goto readonly
+x = load64 node 24
+if x == 0 goto readonly
+x = call fsNode dst
+if x != 0 goto exists
+root = addr nsPersist
+x = call nsInside root path
+if x != 0 goto cross
+x = call nsInside root dst
+if x != 0 goto cross
+x = call hardMeta dst node mode
+return x
+missing:
+x = 0 -% 2
+return x
+directory:
+x = 0 -% 1
+return x
+unsupported:
+x = 0 -% 95
+return x
+readonly:
+x = 0 -% 30
+return x
+exists:
+x = 0 -% 17
+return x
+cross:
+x = 0 -% 18
+return x
+end
+
+proc hardMeta dst node mode
+local meta x
+meta = load64 node 56
+if meta != 0 goto ready
+meta = call kAlloc 64
+if meta == 0 goto full
+call kZero meta 64
+store64 node meta 56
+ready:
+x = call hardCommit dst node mode meta
+return x
+full:
+x = 0 -% 12
+return x
+end
+
+# Serialized. At most 65536 namespace records, so count cannot overflow.
+proc hardCommit dst node mode meta
+local binding x
+binding = call nsAdd dst mode node 0 0xfffffffffffffffe
+if binding == 0 goto full
+x = load64 node 40
+store64 binding x 40
+x = load64 meta 56
+x = x + 1
+store64 meta x 56
+call watchEvent binding 256
+return 0
+full:
+x = 0 -% 28
+return x
 end

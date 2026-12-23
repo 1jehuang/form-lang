@@ -1,0 +1,239 @@
+import MemFileFlow
+
+# Safety under arbitrary branch predicates and stable observations of the
+# indicated fields. Reads may only discharge the continuation for the
+# supplied observation. The client chooses S, the invariant on results.
+def MFVoid : Prop := forall (P : Prop), P
+
+# Only an unlocked, supported OR can commit. WRITE also needs zero MAYWRITE.
+def MemCommitSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (meta raw old writers : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (fetch : forall (k : V -> R), S (k old) -> S (read64 meta (lit 0x8) k))
+    (count : forall (k : V -> R), S (k writers) -> S (read64 meta (lit 0x18) k))
+    (fail : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (commit : E (band (band raw (lit 0xffffffff)) (lit 0xffffffe0)) (lit 0x0) ->
+      E (band old (lit 0x1)) (lit 0x0) ->
+      ((E (band (band raw (lit 0xffffffff)) (lit 0x8)) (lit 0x0) -> MFVoid) -> E writers (lit 0x0)) ->
+      S (write64 meta (lit 0x8) (bor old (band raw (lit 0xffffffff))) (ret (lit 0x0)))),
+    S (Plan_memAdd V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 meta raw)
+
+theorem MemCommit : MemCommitSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (meta raw old writers : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (fetch : forall (k : V -> R), S (k old) -> S (read64 meta (lit 0x8) k))
+    (count : forall (k : V -> R), S (k writers) -> S (read64 meta (lit 0x18) k))
+    (fail : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (commit : E (band (band raw (lit 0xffffffff)) (lit 0xffffffe0)) (lit 0x0) ->
+      E (band old (lit 0x1)) (lit 0x0) ->
+      ((E (band (band raw (lit 0xffffffff)) (lit 0x8)) (lit 0x0) -> MFVoid) -> E writers (lit 0x0)) ->
+      S (write64 meta (lit 0x8) (bor old (band raw (lit 0xffffffff))) (ret (lit 0x0)))) =>
+    let z := lit 0x0;
+    let value := band raw (lit 0xffffffff);
+    let extra := band value (lit 0xffffffe0);
+    let locked := band old (lit 0x1);
+    let write := band value (lit 0x8);
+    let put := write64 meta (lit 0x8) (bor old value) (ret z);
+    let busy := ret (wrap z (lit 0x10));
+    let denied := ret (wrap z (lit 0x1));
+    let check := fun (n : V) => eq n z put busy;
+    let pin := read64 meta (lit 0x18) check;
+    let test := fun (v : V) => eq (band v (lit 0x1)) z
+      (let set := write64 meta (lit 0x8) (bor v value) (ret z);
+       eq write z set (read64 meta (lit 0x18) (fun (n : V) => eq n z set busy))) denied;
+    branch extra z (read64 meta (lit 0x8) test) (ret (wrap z (lit 0x16)))
+      (fun (valid : E extra z) => fetch test
+        (branch locked z (eq write z put pin) denied
+          (fun (open : E locked z) => branch write z put pin
+            (fun (skip : E write z) => commit valid open
+              (fun (need : E write z -> MFVoid) => need skip (E writers z)))
+            (fun (need : E write z -> MFVoid) => count check
+              (branch writers z put busy
+                (fun (clear : E writers z) => commit valid open (fun (h : E write z -> MFVoid) => clear))
+                (fun (pinned : E writers z -> MFVoid) => fail (lit 0x10)))))
+          (fun (sealed : E locked z -> MFVoid) => fail (lit 0x1))))
+      (fun (bad : E extra z -> MFVoid) => fail (lit 0x16))
+
+# For a present record, a successful return needs both seal bits clear.
+def MemWritableSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node meta seals : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (present : E meta (lit 0x0) -> MFVoid)
+    (record : forall (k : V -> R), S (k meta) -> S (read64 node (lit 0x38) k))
+    (fetch : forall (k : V -> R), S (k seals) -> S (read64 meta (lit 0x8) k))
+    (denied : S (ret (wrap (lit 0x0) (lit 0x1))))
+    (permit : E (band seals (lit 0x18)) (lit 0x0) -> S (ret (lit 0x0))),
+    S (Plan_memWrite V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node)
+
+theorem MemWritable : MemWritableSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node meta seals : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (present : E meta (lit 0x0) -> MFVoid)
+    (record : forall (k : V -> R), S (k meta) -> S (read64 node (lit 0x38) k))
+    (fetch : forall (k : V -> R), S (k seals) -> S (read64 meta (lit 0x8) k))
+    (denied : S (ret (wrap (lit 0x0) (lit 0x1))))
+    (permit : E (band seals (lit 0x18)) (lit 0x0) -> S (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let ok := ret z;
+    let no := ret (wrap z (lit 0x1));
+    let test := fun (v : V) => eq (band v (lit 0x18)) z ok no;
+    record (fun (p : V) => eq p z ok (read64 p (lit 0x8) test))
+      (branch meta z ok (read64 meta (lit 0x8) test)
+        (fun (absent : E meta z) => present absent (S ok))
+        (fun (exists : E meta z -> MFVoid) => fetch test
+          (branch (band seals (lit 0x18)) z ok no permit
+            (fun (blocked : E (band seals (lit 0x18)) z -> MFVoid) => denied))))
+
+# On a real size change, shrink and relocation require no aliases.
+def MemResizableSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node size meta prev seals aliases cap : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (L : V -> V -> Prop)
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> MFVoid) -> S b) -> S (lt x y a b))
+    (present : E meta (lit 0x0) -> MFVoid) (changed : E size prev -> MFVoid)
+    (record : forall (k : V -> R), S (k meta) -> S (read64 node (lit 0x38) k))
+    (length : forall (k : V -> R), S (k prev) -> S (read64 node (lit 0x10) k))
+    (fetch : forall (k : V -> R), S (k seals) -> S (read64 meta (lit 0x8) k))
+    (count : forall (k : V -> R), S (k aliases) -> S (read64 meta (lit 0x10) k))
+    (capacity : forall (k : V -> R), S (k cap) -> S (read64 node (lit 0x18) k))
+    (fail : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (shrink : L size prev -> E (band seals (lit 0x2)) (lit 0x0) -> E aliases (lit 0x0) -> S (ret (lit 0x0)))
+    (grow : (L size prev -> MFVoid) -> E (band seals (lit 0x4)) (lit 0x0) ->
+      (L cap size -> E aliases (lit 0x0)) -> S (ret (lit 0x0))),
+    S (Plan_memResize V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node size)
+
+theorem MemResizable : MemResizableSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node size meta prev seals aliases cap : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (L : V -> V -> Prop)
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> MFVoid) -> S b) -> S (lt x y a b))
+    (present : E meta (lit 0x0) -> MFVoid) (changed : E size prev -> MFVoid)
+    (record : forall (k : V -> R), S (k meta) -> S (read64 node (lit 0x38) k))
+    (length : forall (k : V -> R), S (k prev) -> S (read64 node (lit 0x10) k))
+    (fetch : forall (k : V -> R), S (k seals) -> S (read64 meta (lit 0x8) k))
+    (count : forall (k : V -> R), S (k aliases) -> S (read64 meta (lit 0x10) k))
+    (capacity : forall (k : V -> R), S (k cap) -> S (read64 node (lit 0x18) k))
+    (fail : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (shrink : L size prev -> E (band seals (lit 0x2)) (lit 0x0) -> E aliases (lit 0x0) -> S (ret (lit 0x0)))
+    (grow : (L size prev -> MFVoid) -> E (band seals (lit 0x4)) (lit 0x0) ->
+      (L cap size -> E aliases (lit 0x0)) -> S (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let ok := ret z;
+    let busy := ret (wrap z (lit 0x10));
+    let deny := ret (wrap z (lit 0x1));
+    let move := fun (n : V) => eq n z ok busy;
+    let more := fun (n c : V) => lt c size (move n) ok;
+    let down := fun (s n : V) => eq (band s (lit 0x2)) z (move n) deny;
+    let up := fun (s n : V) => eq (band s (lit 0x4)) z (read64 node (lit 0x18) (more n)) deny;
+    let test := fun (v s n : V) => lt size v (down s n) (up s n);
+    let inspect := fun (m v s : V) => read64 m (lit 0x10) (test v s);
+    let resize := fun (m v : V) => eq size v ok (read64 m (lit 0x8) (inspect m v));
+    let unpinned := fun (accept : E aliases z -> S ok) =>
+      branch aliases z ok busy accept (fun (held : E aliases z -> MFVoid) => fail (lit 0x10));
+    let less := fun (ltSize : L size prev) => branch (band seals (lit 0x2)) z (move aliases) deny
+      (fun (clear : E (band seals (lit 0x2)) z) => unpinned (shrink ltSize clear))
+      (fun (blocked : E (band seals (lit 0x2)) z -> MFVoid) => fail (lit 0x1));
+    let larger := fun (ge : L size prev -> MFVoid) =>
+      branch (band seals (lit 0x4)) z (read64 node (lit 0x18) (more aliases)) deny
+        (fun (clear : E (band seals (lit 0x4)) z) => capacity (more aliases)
+          (order cap size (move aliases) ok
+            (fun (beyond : L cap size) => unpinned (fun (empty : E aliases z) =>
+              grow ge clear (fun (h : L cap size) => empty)))
+            (fun (fits : L cap size -> MFVoid) => grow ge clear
+              (fun (h : L cap size) => fits h (E aliases z)))))
+        (fun (blocked : E (band seals (lit 0x4)) z -> MFVoid) => fail (lit 0x1));
+    record (fun (m : V) => eq m z ok (read64 node (lit 0x10) (resize m)))
+      (branch meta z ok (read64 node (lit 0x10) (resize meta))
+        (fun (absent : E meta z) => present absent (S ok))
+        (fun (exists : E meta z -> MFVoid) => length (resize meta)
+          (branch size prev ok (read64 meta (lit 0x8) (inspect meta prev))
+            (fun (same : E size prev) => changed same (S ok))
+            (fun (diff : E size prev -> MFVoid) => fetch (inspect meta prev)
+              (count (test prev seals) (order size prev (down seals aliases) (up seals aliases) less larger))))))
+
+# The only byte load follows userOk for exactly that address, length and read access.
+def MemCheckedByteSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (user : V -> V -> V -> (V -> R) -> R) (scan : V -> V -> R) (p left : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (finish : forall (v : V), S (ret v))
+    (advance : S (scan (plus p (lit 0x1)) (sat left (lit 0x1))))
+    (answer : V)
+    (validate : forall (k : V -> R), S (k answer) -> S (user p (lit 0x1) (lit 0x0) k))
+    (load : forall (k : V -> R), (E answer (lit 0x0) -> MFVoid) ->
+      (forall (c : V), S (k c)) -> S (read8 p (lit 0x0) k)),
+    S (Plan_memName_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 user scan p left)
+
+theorem MemCheckedByte : MemCheckedByteSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (user : V -> V -> V -> (V -> R) -> R) (scan : V -> V -> R) (p left : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (finish : forall (v : V), S (ret v))
+    (advance : S (scan (plus p (lit 0x1)) (sat left (lit 0x1))))
+    (answer : V)
+    (validate : forall (k : V -> R), S (k answer) -> S (user p (lit 0x1) (lit 0x0) k))
+    (load : forall (k : V -> R), (E answer (lit 0x0) -> MFVoid) ->
+      (forall (c : V), S (k c)) -> S (read8 p (lit 0x0) k)) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let next := sat left one;
+    let again := scan (plus p one) next;
+    let invalid := wrap z (lit 0x16);
+    let fault := wrap z (lit 0xe);
+    let rest := eq next z (ret invalid) again;
+    let inspect := fun (ch : V) => eq ch z (ret z) rest;
+    validate (fun (v : V) => eq v z (ret fault) (read8 p z inspect))
+      (branch answer z (ret fault) (read8 p z inspect)
+        (fun (bad : E answer z) => finish fault)
+        (fun (ok : E answer z -> MFVoid) => load inspect ok
+          (fun (ch : V) => branch ch z (ret z) rest
+            (fun (end : E ch z) => finish z)
+            (fun (more : E ch z -> MFVoid) => branch next z (ret invalid) again
+              (fun (full : E next z) => finish invalid)
+              (fun (room : E next z -> MFVoid) => advance)))))

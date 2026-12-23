@@ -1,0 +1,165 @@
+import Words
+def Plan_clockExit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R)
+    (ceSlots pid : V) : R :=
+  scan pid ceSlots (plus ceSlots (lit 0x2800))
+
+def Plan_clockExit_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R)
+    (ceSlots pid p stop : V) : R :=
+  let next := plus p (lit 0x28);
+  let advance := lt next stop (scan pid next stop) (ret (lit 0x0));
+  read64 p (lit 0x0) (fun (owner : V) =>
+    eq owner pid (write64 p (lit 0x0) (lit 0x0) advance) advance)
+
+def Plan_ceNew (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (ceSlots pid kind event out : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let invalid := ret (wrap z (lit 0x16));
+  let unsupported := ret (wrap z (lit 0x5f));
+  let fault := ret (wrap z (lit 0xe));
+  let allocate := userOk out (lit 0x4) one (fun (ok : V) =>
+    eq ok z fault (scan pid kind out ceSlots z));
+  lt one kind invalid (eq event z unsupported
+    (userOk event (lit 0x40) z (fun (ok : V) => eq ok z fault
+      (read32 event (lit 0xc) (fun (notify : V) =>
+        eq notify z unsupported (eq notify (lit 0x4) unsupported
+          (eq notify one allocate invalid)))))))
+
+def Plan_ceNew_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (ceSlots pid kind out p i : V) : R :=
+  let z := lit 0x0;
+  let next := plus i (lit 0x1);
+  let advance := lt next (lit 0x100) (scan pid kind out (plus p (lit 0x28)) next)
+    (ret (wrap z (lit 0xb)));
+  let publish := read64 p (lit 0x18) (fun (old : V) =>
+    let gen := band (plus old (lit 0x100)) (lit 0x7fffff00);
+    write64 p (lit 0x18) gen (write32 out z (plus gen i)
+      (write64 p (lit 0x20) kind (write64 p (lit 0x8) z
+        (write64 p (lit 0x10) z (write64 p z pid (ret z)))))));
+  read64 p z (fun (owner : V) => eq owner z publish advance)
+
+def Plan_ceFind (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ceSlots pid id : V) : R :=
+  let z := lit 0x0;
+  let p := plus ceSlots (mul (band id (lit 0xff)) (lit 0x28));
+  read64 p z (fun (owner : V) => eq owner pid
+    (read64 p (lit 0x18) (fun (gen : V) =>
+      eq gen (band id (lit 0xffffff00)) (ret p) (ret z))) (ret z))
+
+def Plan_ceNow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (timerNow : (V -> R) -> R)
+    (wallSeconds : (V -> R) -> R)
+    (p : V) : R :=
+  let cap := lit 0x7fffffffffffffff;
+  let scale := lit 0x3b9aca00;
+  read64 p (lit 0x20) (fun (kind : V) => timerNow (fun (now : V) =>
+    eq kind (lit 0x1) (ret now) (wallSeconds (fun (sec : V) =>
+      eq sec (lit 0x0) (ret (lit 0xffffffffffffffff))
+        (lt (lit 0x225c17d04) sec (ret cap) (rem now scale (fun (frac : V) =>
+          let ns := plus frac (mul sec scale);
+          lt cap ns (ret cap) (ret ns))))))))
+
+def Plan_ceSet (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ceFind : V -> V -> (V -> R) -> R)
+    (ceNow : V -> (V -> R) -> R)
+    (timerParse : V -> (V -> R) -> R)
+    (timerSnapshot : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (snapshot : V -> V -> V -> V -> V -> R)
+    (pid id frame flags : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let cap := lit 0x7fffffffffffffff;
+  let mode := band flags (lit 0x1);
+  read64 frame (lit 0x58) (fun (src : V) => read64 frame (lit 0x28) (fun (out : V) =>
+    let update := fun (period due : V) => ceFind pid id (fun (p : V) => eq p z invalid
+      (ceNow p (fun (now : V) =>
+        let save := fun (x y : V) => snapshot p now out x y;
+        let deadline := plus due now;
+        lt cap now (ret (wrap z (lit 0x5f))) (eq due z (save due z)
+          (eq mode (lit 0x1) (save due period)
+            (lt cap deadline (save cap period) (save deadline period)))))));
+    userOk src (lit 0x20) z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
+      (timerParse src (fun (period : V) => timerParse (plus src (lit 0x10)) (fun (due : V) =>
+        lt cap period invalid (lt cap due invalid (update period due))))))))
+
+def Plan_ceSet_snapshot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ceFind : V -> V -> (V -> R) -> R)
+    (ceNow : V -> (V -> R) -> R)
+    (timerParse : V -> (V -> R) -> R)
+    (timerSnapshot : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (snapshot : V -> V -> V -> V -> V -> R)
+    (p now out due period : V) : R :=
+  let z := lit 0x0;
+  let arm := write64 p (lit 0x8) due (write64 p (lit 0x10) period (ret z));
+  let late := write64 p (lit 0x8) due (write64 p (lit 0x10) period (ret (wrap z (lit 0xe))));
+  eq out z arm (userOk out (lit 0x20) (lit 0x1) (fun (ok : V) =>
+    eq ok z late (timerSnapshot p now out (fun (ignored : V) => arm))))
+
+def Plan_clockEvent (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ceFind : V -> V -> (V -> R) -> R)
+    (ceNew : V -> V -> V -> V -> (V -> R) -> R)
+    (ceNow : V -> (V -> R) -> R)
+    (ceSet : V -> V -> V -> V -> (V -> R) -> R)
+    (taskPid : (V -> R) -> R)
+    (timerSnapshot : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  let unsupported := ret (wrap z (lit 0x5f));
+  let finish := fun (v : V) => ret v;
+  read64 frame (lit 0x70) (fun (op : V) => taskPid (fun (pid : V) =>
+    read64 frame (lit 0x48) (fun (arg : V) => read64 frame (lit 0x50) (fun (buf : V) =>
+      let key := band arg (lit 0xffffffff);
+      let create := read64 frame (lit 0x58) (fun (out : V) => ceNew pid key buf out finish);
+      eq op (lit 0xde) create (eq op (lit 0xdf) (ceSet pid key frame buf finish) (ceFind pid key (fun (p : V) =>
+        let query := ceNow p (fun (now : V) =>
+          let get := userOk buf (lit 0x20) (lit 0x1) (fun (ok : V) =>
+            eq ok z (ret (wrap z (lit 0xe))) (timerSnapshot p now buf (fun (ignored : V) => ret z)));
+          lt (lit 0x7fffffffffffffff) now unsupported
+            (eq op (lit 0xe0) get unsupported));
+        eq p z (ret (wrap z (lit 0x16))) (eq op (lit 0xe2) (write64 p z z (ret z))
+          (eq op (lit 0xe1) (ret z) query)))))))))

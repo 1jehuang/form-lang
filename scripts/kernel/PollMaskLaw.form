@@ -1,0 +1,468 @@
+import PollFlow
+
+# Transfer arbitrary observations under just the reads and branch decisions
+# reached in each case. In particular a failed range check requires no
+# hypothesis about reading the payload, and a null mask needs no size.
+def PollMaskNull : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (state frame nr sig size ok raw current : V) (armed : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k armed) -> P (read64 state (lit 0x28) k))
+    (fresh : forall (yes no : R), P yes -> P (eq armed (lit 0x0) yes no))
+    (direct : forall (yes no : R), P yes -> P (eq nr (lit 0x10f) yes no))
+    (pointer : forall (k : V -> R), P (k sig) -> P (read64 frame (lit 0x28) k))
+    (step0 : forall (yes no : R), P yes -> P (eq sig (lit 0x0) yes no))
+    (result : P (ret (lit 0x0))),
+    P (Plan_pollMask V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 userOk state frame nr)
+
+theorem PollMaskNullChecked : PollMaskNull :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (state frame nr sig size ok raw current : V) (armed : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k armed) -> P (read64 state (lit 0x28) k))
+    (fresh : forall (yes no : R), P yes -> P (eq armed (lit 0x0) yes no))
+    (direct : forall (yes no : R), P yes -> P (eq nr (lit 0x10f) yes no))
+    (pointer : forall (k : V -> R), P (k sig) -> P (read64 frame (lit 0x28) k))
+    (step0 : forall (yes no : R), P yes -> P (eq sig (lit 0x0) yes no))
+    (result : P (ret (lit 0x0))) =>
+  let z := lit 0x0;
+  let done := ret z;
+  let invalid := ret (wrap z (lit 0x16));
+  let fault := ret (wrap z (lit 0xe));
+  let install := fun (x y : V) => write64 state (lit 0x30) y (write64 state (lit 0x28) (lit 0x1) (write64 state z (band x (lit 0xfffffffffffbfeff)) done));
+  let use := fun (x : V) => read64 state z (install x);
+  let check := fun (p a : V) => eq a z fault (read64 p z use);
+  let validate := fun (p n : V) => eq n (lit 0x8) (userOk p (lit 0x8) z (check p)) invalid;
+  let start := fun (p : V) => eq p z done (read64 frame (lit 0x38) (validate p));
+  let request := read64 frame (lit 0x28) start;
+  let inner := fun (p x : V) => eq x z done (read64 p (lit 0x8) (validate x));
+  let pair := read64 frame (lit 0x30) (fun (p : V) => eq p z done
+    (userOk p (lit 0x10) z (fun (o : V) => eq o z fault (read64 p z (inner p)))));
+  let other := eq nr (lit 0x10e) pair done;
+  let call := eq nr (lit 0x10f) request other;
+  flag (fun (v : V) => eq v z call done) (fresh call done (direct request other (pointer start (step0 done (read64 frame (lit 0x38) (validate sig)) (result)))))
+
+def PollMaskSize : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (state frame nr sig size ok raw current : V) (armed : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k armed) -> P (read64 state (lit 0x28) k))
+    (fresh : forall (yes no : R), P yes -> P (eq armed (lit 0x0) yes no))
+    (direct : forall (yes no : R), P yes -> P (eq nr (lit 0x10f) yes no))
+    (pointer : forall (k : V -> R), P (k sig) -> P (read64 frame (lit 0x28) k))
+    (length : forall (k : V -> R), P (k size) -> P (read64 frame (lit 0x38) k))
+    (step1 : forall (yes no : R), P no -> P (eq size (lit 0x8) yes no))
+    (step0 : forall (yes no : R), P no -> P (eq sig (lit 0x0) yes no))
+    (result : P (ret (wrap (lit 0x0) (lit 0x16)))),
+    P (Plan_pollMask V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 userOk state frame nr)
+
+theorem PollMaskSizeChecked : PollMaskSize :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (state frame nr sig size ok raw current : V) (armed : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k armed) -> P (read64 state (lit 0x28) k))
+    (fresh : forall (yes no : R), P yes -> P (eq armed (lit 0x0) yes no))
+    (direct : forall (yes no : R), P yes -> P (eq nr (lit 0x10f) yes no))
+    (pointer : forall (k : V -> R), P (k sig) -> P (read64 frame (lit 0x28) k))
+    (length : forall (k : V -> R), P (k size) -> P (read64 frame (lit 0x38) k))
+    (step1 : forall (yes no : R), P no -> P (eq size (lit 0x8) yes no))
+    (step0 : forall (yes no : R), P no -> P (eq sig (lit 0x0) yes no))
+    (result : P (ret (wrap (lit 0x0) (lit 0x16)))) =>
+  let z := lit 0x0;
+  let done := ret z;
+  let invalid := ret (wrap z (lit 0x16));
+  let fault := ret (wrap z (lit 0xe));
+  let install := fun (x y : V) => write64 state (lit 0x30) y (write64 state (lit 0x28) (lit 0x1) (write64 state z (band x (lit 0xfffffffffffbfeff)) done));
+  let use := fun (x : V) => read64 state z (install x);
+  let check := fun (p a : V) => eq a z fault (read64 p z use);
+  let validate := fun (p n : V) => eq n (lit 0x8) (userOk p (lit 0x8) z (check p)) invalid;
+  let start := fun (p : V) => eq p z done (read64 frame (lit 0x38) (validate p));
+  let request := read64 frame (lit 0x28) start;
+  let inner := fun (p x : V) => eq x z done (read64 p (lit 0x8) (validate x));
+  let pair := read64 frame (lit 0x30) (fun (p : V) => eq p z done
+    (userOk p (lit 0x10) z (fun (o : V) => eq o z fault (read64 p z (inner p)))));
+  let other := eq nr (lit 0x10e) pair done;
+  let call := eq nr (lit 0x10f) request other;
+  flag (fun (v : V) => eq v z call done) (fresh call done (direct request other (pointer start (step0 done (read64 frame (lit 0x38) (validate sig)) (length (validate sig) (step1 (userOk sig (lit 0x8) (lit 0x0) (check sig)) invalid (result)))))))
+
+def PollMaskFault : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (state frame nr sig size ok raw current : V) (armed : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k armed) -> P (read64 state (lit 0x28) k))
+    (fresh : forall (yes no : R), P yes -> P (eq armed (lit 0x0) yes no))
+    (direct : forall (yes no : R), P yes -> P (eq nr (lit 0x10f) yes no))
+    (pointer : forall (k : V -> R), P (k sig) -> P (read64 frame (lit 0x28) k))
+    (length : forall (k : V -> R), P (k size) -> P (read64 frame (lit 0x38) k))
+    (access : forall (k : V -> R), P (k ok) -> P (userOk sig (lit 0x8) (lit 0x0) k))
+    (step2 : forall (yes no : R), P yes -> P (eq ok (lit 0x0) yes no))
+    (step1 : forall (yes no : R), P yes -> P (eq size (lit 0x8) yes no))
+    (step0 : forall (yes no : R), P no -> P (eq sig (lit 0x0) yes no))
+    (result : P (ret (wrap (lit 0x0) (lit 0xe)))),
+    P (Plan_pollMask V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 userOk state frame nr)
+
+theorem PollMaskFaultChecked : PollMaskFault :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (state frame nr sig size ok raw current : V) (armed : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k armed) -> P (read64 state (lit 0x28) k))
+    (fresh : forall (yes no : R), P yes -> P (eq armed (lit 0x0) yes no))
+    (direct : forall (yes no : R), P yes -> P (eq nr (lit 0x10f) yes no))
+    (pointer : forall (k : V -> R), P (k sig) -> P (read64 frame (lit 0x28) k))
+    (length : forall (k : V -> R), P (k size) -> P (read64 frame (lit 0x38) k))
+    (access : forall (k : V -> R), P (k ok) -> P (userOk sig (lit 0x8) (lit 0x0) k))
+    (step2 : forall (yes no : R), P yes -> P (eq ok (lit 0x0) yes no))
+    (step1 : forall (yes no : R), P yes -> P (eq size (lit 0x8) yes no))
+    (step0 : forall (yes no : R), P no -> P (eq sig (lit 0x0) yes no))
+    (result : P (ret (wrap (lit 0x0) (lit 0xe)))) =>
+  let z := lit 0x0;
+  let done := ret z;
+  let invalid := ret (wrap z (lit 0x16));
+  let fault := ret (wrap z (lit 0xe));
+  let install := fun (x y : V) => write64 state (lit 0x30) y (write64 state (lit 0x28) (lit 0x1) (write64 state z (band x (lit 0xfffffffffffbfeff)) done));
+  let use := fun (x : V) => read64 state z (install x);
+  let check := fun (p a : V) => eq a z fault (read64 p z use);
+  let validate := fun (p n : V) => eq n (lit 0x8) (userOk p (lit 0x8) z (check p)) invalid;
+  let start := fun (p : V) => eq p z done (read64 frame (lit 0x38) (validate p));
+  let request := read64 frame (lit 0x28) start;
+  let inner := fun (p x : V) => eq x z done (read64 p (lit 0x8) (validate x));
+  let pair := read64 frame (lit 0x30) (fun (p : V) => eq p z done
+    (userOk p (lit 0x10) z (fun (o : V) => eq o z fault (read64 p z (inner p)))));
+  let other := eq nr (lit 0x10e) pair done;
+  let call := eq nr (lit 0x10f) request other;
+  flag (fun (v : V) => eq v z call done) (fresh call done (direct request other (pointer start (step0 done (read64 frame (lit 0x38) (validate sig)) (length (validate sig) (step1 (userOk sig (lit 0x8) (lit 0x0) (check sig)) invalid (access (check sig) (step2 fault (read64 sig z use) (result)))))))))
+
+def PollMaskChanged : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (state frame nr sig size ok raw current : V) (armed : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k armed) -> P (read64 state (lit 0x28) k))
+    (fresh : forall (yes no : R), P yes -> P (eq armed (lit 0x0) yes no))
+    (direct : forall (yes no : R), P yes -> P (eq nr (lit 0x10f) yes no))
+    (pointer : forall (k : V -> R), P (k sig) -> P (read64 frame (lit 0x28) k))
+    (length : forall (k : V -> R), P (k size) -> P (read64 frame (lit 0x38) k))
+    (access : forall (k : V -> R), P (k ok) -> P (userOk sig (lit 0x8) (lit 0x0) k))
+    (payload : forall (k : V -> R), P (k raw) -> P (read64 sig (lit 0x0) k))
+    (blocked : forall (k : V -> R), P (k current) -> P (read64 state (lit 0x0) k))
+    (step2 : forall (yes no : R), P no -> P (eq ok (lit 0x0) yes no))
+    (step1 : forall (yes no : R), P yes -> P (eq size (lit 0x8) yes no))
+    (step0 : forall (yes no : R), P no -> P (eq sig (lit 0x0) yes no))
+    (result : P (write64 state (lit 0x30) current (write64 state (lit 0x28) (lit 0x1)
+      (write64 state (lit 0x0) (band raw (lit 0xfffffffffffbfeff)) (ret (lit 0x0)))))),
+    P (Plan_pollMask V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 userOk state frame nr)
+
+theorem PollMaskChangedChecked : PollMaskChanged :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (state frame nr sig size ok raw current : V) (armed : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k armed) -> P (read64 state (lit 0x28) k))
+    (fresh : forall (yes no : R), P yes -> P (eq armed (lit 0x0) yes no))
+    (direct : forall (yes no : R), P yes -> P (eq nr (lit 0x10f) yes no))
+    (pointer : forall (k : V -> R), P (k sig) -> P (read64 frame (lit 0x28) k))
+    (length : forall (k : V -> R), P (k size) -> P (read64 frame (lit 0x38) k))
+    (access : forall (k : V -> R), P (k ok) -> P (userOk sig (lit 0x8) (lit 0x0) k))
+    (payload : forall (k : V -> R), P (k raw) -> P (read64 sig (lit 0x0) k))
+    (blocked : forall (k : V -> R), P (k current) -> P (read64 state (lit 0x0) k))
+    (step2 : forall (yes no : R), P no -> P (eq ok (lit 0x0) yes no))
+    (step1 : forall (yes no : R), P yes -> P (eq size (lit 0x8) yes no))
+    (step0 : forall (yes no : R), P no -> P (eq sig (lit 0x0) yes no))
+    (result : P (write64 state (lit 0x30) current (write64 state (lit 0x28) (lit 0x1)
+      (write64 state (lit 0x0) (band raw (lit 0xfffffffffffbfeff)) (ret (lit 0x0)))))) =>
+  let z := lit 0x0;
+  let done := ret z;
+  let invalid := ret (wrap z (lit 0x16));
+  let fault := ret (wrap z (lit 0xe));
+  let install := fun (x y : V) => write64 state (lit 0x30) y (write64 state (lit 0x28) (lit 0x1) (write64 state z (band x (lit 0xfffffffffffbfeff)) done));
+  let use := fun (x : V) => read64 state z (install x);
+  let check := fun (p a : V) => eq a z fault (read64 p z use);
+  let validate := fun (p n : V) => eq n (lit 0x8) (userOk p (lit 0x8) z (check p)) invalid;
+  let start := fun (p : V) => eq p z done (read64 frame (lit 0x38) (validate p));
+  let request := read64 frame (lit 0x28) start;
+  let inner := fun (p x : V) => eq x z done (read64 p (lit 0x8) (validate x));
+  let pair := read64 frame (lit 0x30) (fun (p : V) => eq p z done
+    (userOk p (lit 0x10) z (fun (o : V) => eq o z fault (read64 p z (inner p)))));
+  let other := eq nr (lit 0x10e) pair done;
+  let call := eq nr (lit 0x10f) request other;
+  flag (fun (v : V) => eq v z call done) (fresh call done (direct request other (pointer start (step0 done (read64 frame (lit 0x38) (validate sig)) (length (validate sig) (step1 (userOk sig (lit 0x8) (lit 0x0) (check sig)) invalid (access (check sig) (step2 fault (read64 sig z use) (payload use (blocked (install raw) (result)))))))))))
+
+def PollPairInstall : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (state frame nr sig size ok raw current : V) (armed : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k armed) -> P (read64 state (lit 0x28) k))
+    (fresh : forall (yes no : R), P yes -> P (eq armed (lit 0x0) yes no))
+    (base good : V)
+    (indirect : forall (yes no : R), P yes -> P (eq nr (lit 0x10e) yes no))
+    (arg : forall (k : V -> R), P (k base) -> P (read64 frame (lit 0x30) k))
+    (present : forall (y n : R), P n -> P (eq base (lit 0x0) y n))
+    (range : forall (k : V -> R), P (k good) -> P (userOk base (lit 0x10) (lit 0x0) k))
+    (safe : forall (y n : R), P n -> P (eq good (lit 0x0) y n))
+    (direct : forall (yes no : R), P no -> P (eq nr (lit 0x10f) yes no))
+    (pointer : forall (k : V -> R), P (k sig) -> P (read64 base (lit 0x0) k))
+    (length : forall (k : V -> R), P (k size) -> P (read64 base (lit 0x8) k))
+    (access : forall (k : V -> R), P (k ok) -> P (userOk sig (lit 0x8) (lit 0x0) k))
+    (payload : forall (k : V -> R), P (k raw) -> P (read64 sig (lit 0x0) k))
+    (blocked : forall (k : V -> R), P (k current) -> P (read64 state (lit 0x0) k))
+    (step2 : forall (yes no : R), P no -> P (eq ok (lit 0x0) yes no))
+    (step1 : forall (yes no : R), P yes -> P (eq size (lit 0x8) yes no))
+    (step0 : forall (yes no : R), P no -> P (eq sig (lit 0x0) yes no))
+    (result : P (write64 state (lit 0x30) current (write64 state (lit 0x28) (lit 0x1)
+      (write64 state (lit 0x0) (band raw (lit 0xfffffffffffbfeff)) (ret (lit 0x0)))))),
+    P (Plan_pollMask V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 userOk state frame nr)
+
+theorem PollPairInstallChecked : PollPairInstall :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (state frame nr sig size ok raw current : V) (armed : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k armed) -> P (read64 state (lit 0x28) k))
+    (fresh : forall (yes no : R), P yes -> P (eq armed (lit 0x0) yes no))
+    (base good : V)
+    (indirect : forall (yes no : R), P yes -> P (eq nr (lit 0x10e) yes no))
+    (arg : forall (k : V -> R), P (k base) -> P (read64 frame (lit 0x30) k))
+    (present : forall (y n : R), P n -> P (eq base (lit 0x0) y n))
+    (range : forall (k : V -> R), P (k good) -> P (userOk base (lit 0x10) (lit 0x0) k))
+    (safe : forall (y n : R), P n -> P (eq good (lit 0x0) y n))
+    (direct : forall (yes no : R), P no -> P (eq nr (lit 0x10f) yes no))
+    (pointer : forall (k : V -> R), P (k sig) -> P (read64 base (lit 0x0) k))
+    (length : forall (k : V -> R), P (k size) -> P (read64 base (lit 0x8) k))
+    (access : forall (k : V -> R), P (k ok) -> P (userOk sig (lit 0x8) (lit 0x0) k))
+    (payload : forall (k : V -> R), P (k raw) -> P (read64 sig (lit 0x0) k))
+    (blocked : forall (k : V -> R), P (k current) -> P (read64 state (lit 0x0) k))
+    (step2 : forall (yes no : R), P no -> P (eq ok (lit 0x0) yes no))
+    (step1 : forall (yes no : R), P yes -> P (eq size (lit 0x8) yes no))
+    (step0 : forall (yes no : R), P no -> P (eq sig (lit 0x0) yes no))
+    (result : P (write64 state (lit 0x30) current (write64 state (lit 0x28) (lit 0x1)
+      (write64 state (lit 0x0) (band raw (lit 0xfffffffffffbfeff)) (ret (lit 0x0)))))) =>
+  let z := lit 0x0;
+  let done := ret z;
+  let invalid := ret (wrap z (lit 0x16));
+  let fault := ret (wrap z (lit 0xe));
+  let install := fun (x y : V) => write64 state (lit 0x30) y (write64 state (lit 0x28) (lit 0x1) (write64 state z (band x (lit 0xfffffffffffbfeff)) done));
+  let use := fun (x : V) => read64 state z (install x);
+  let check := fun (p a : V) => eq a z fault (read64 p z use);
+  let validate := fun (p n : V) => eq n (lit 0x8) (userOk p (lit 0x8) z (check p)) invalid;
+  let start := fun (p : V) => eq p z done (read64 frame (lit 0x38) (validate p));
+  let request := read64 frame (lit 0x28) start;
+  let inner := fun (p x : V) => eq x z done (read64 p (lit 0x8) (validate x));
+  let probe := fun (p o : V) => eq o z fault (read64 p z (inner p));
+  let checked := fun (p : V) => userOk p (lit 0x10) z (probe p);
+  let fetch := fun (p : V) => eq p z done (checked p);
+  let pair := read64 frame (lit 0x30) fetch;
+  let other := eq nr (lit 0x10e) pair done;
+  let call := eq nr (lit 0x10f) request other;
+  let body := access (check sig) (step2 fault (read64 sig z use) (payload use (blocked (install raw) result)));
+  let valid := length (validate sig) (step1 (userOk sig (lit 0x8) z (check sig)) invalid body);
+  let ptr := pointer (inner base) (step0 done (read64 base (lit 0x8) (validate sig)) valid);
+  let guarded := range (probe base) (safe fault (read64 base z (inner base)) ptr);
+  let ready := arg fetch (present done (checked base) guarded);
+  flag (fun (v : V) => eq v z call done)
+    (fresh call done (direct request other (indirect pair done ready)))
+
+def PollMaskRetry : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (state frame nr sig size ok raw current : V) (armed : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k armed) -> P (read64 state (lit 0x28) k))
+    (fresh : forall (yes no : R), P no -> P (eq armed (lit 0x0) yes no))
+    (result : P (ret (lit 0x0))),
+    P (Plan_pollMask V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 userOk state frame nr)
+
+theorem PollMaskRetryChecked : PollMaskRetry :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (state frame nr sig size ok raw current : V) (armed : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k armed) -> P (read64 state (lit 0x28) k))
+    (fresh : forall (yes no : R), P no -> P (eq armed (lit 0x0) yes no))
+    (result : P (ret (lit 0x0))) =>
+  let z := lit 0x0;
+  let done := ret z;
+  let invalid := ret (wrap z (lit 0x16));
+  let fault := ret (wrap z (lit 0xe));
+  let install := fun (x y : V) => write64 state (lit 0x30) y (write64 state (lit 0x28) (lit 0x1) (write64 state z (band x (lit 0xfffffffffffbfeff)) done));
+  let use := fun (x : V) => read64 state z (install x);
+  let check := fun (p a : V) => eq a z fault (read64 p z use);
+  let validate := fun (p n : V) => eq n (lit 0x8) (userOk p (lit 0x8) z (check p)) invalid;
+  let start := fun (p : V) => eq p z done (read64 frame (lit 0x38) (validate p));
+  let request := read64 frame (lit 0x28) start;
+  let inner := fun (p x : V) => eq x z done (read64 p (lit 0x8) (validate x));
+  let pair := read64 frame (lit 0x30) (fun (p : V) => eq p z done
+    (userOk p (lit 0x10) z (fun (o : V) => eq o z fault (read64 p z (inner p)))));
+  let other := eq nr (lit 0x10e) pair done;
+  let call := eq nr (lit 0x10f) request other;
+  flag (fun (v : V) => eq v z call done) (fresh call done result)
+
+# Split completion by armed state and the scheduler's retry sentinel.
+# In particular, an armed non-retry must restore and clear before returning.
+def PollUnarmed : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (suspend : V -> (V -> R) -> R)
+    (state : V)
+    (frame r active old : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k active) -> P (read64 state (lit 0x28) k))
+    (guard : forall (y n : R), P y -> P (eq active (lit 0x0) y n))
+    (result : P (ret r)),
+    P (Plan_pollEnd V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      suspend state frame r)
+
+theorem PollUnarmedChecked : PollUnarmed :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (suspend : V -> (V -> R) -> R)
+    (state : V)
+    (frame r active old : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k active) -> P (read64 state (lit 0x28) k))
+    (guard : forall (y n : R), P y -> P (eq active (lit 0x0) y n))
+    (result : P (ret r)) =>
+  let z := lit 0x0;
+  let restore := fun (x : V) => write64 state z x (write64 state (lit 0x28) z (ret r));
+  let undo := read64 state (lit 0x30) restore;
+  let rescan := suspend frame (fun (v : V) => ret v);
+  let choose := eq r (lit 0xfffffffffffff000) rescan undo;
+  flag (fun (a : V) => eq a z (ret r) choose)
+    (guard (ret r) choose result)
+
+def PollRestore : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (suspend : V -> (V -> R) -> R)
+    (state : V)
+    (frame r active old : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k active) -> P (read64 state (lit 0x28) k))
+    (guard : forall (y n : R), P n -> P (eq active (lit 0x0) y n))
+    (waiting : forall (y n : R), P n -> P (eq r (lit 0xfffffffffffff000) y n))
+    (saved : forall (k : V -> R), P (k old) -> P (read64 state (lit 0x30) k))
+    (result : P (write64 state (lit 0x0) old (write64 state (lit 0x28) (lit 0x0) (ret r)))),
+    P (Plan_pollEnd V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      suspend state frame r)
+
+theorem PollRestoreChecked : PollRestore :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (suspend : V -> (V -> R) -> R)
+    (state : V)
+    (frame r active old : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k active) -> P (read64 state (lit 0x28) k))
+    (guard : forall (y n : R), P n -> P (eq active (lit 0x0) y n))
+    (waiting : forall (y n : R), P n -> P (eq r (lit 0xfffffffffffff000) y n))
+    (saved : forall (k : V -> R), P (k old) -> P (read64 state (lit 0x30) k))
+    (result : P (write64 state (lit 0x0) old (write64 state (lit 0x28) (lit 0x0) (ret r)))) =>
+  let z := lit 0x0;
+  let restore := fun (x : V) => write64 state z x (write64 state (lit 0x28) z (ret r));
+  let undo := read64 state (lit 0x30) restore;
+  let rescan := suspend frame (fun (v : V) => ret v);
+  let choose := eq r (lit 0xfffffffffffff000) rescan undo;
+  flag (fun (a : V) => eq a z (ret r) choose)
+    (guard (ret r) choose (waiting rescan undo (saved restore result)))
+
+def PollRescan : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (suspend : V -> (V -> R) -> R)
+    (state : V)
+    (frame r active old : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k active) -> P (read64 state (lit 0x28) k))
+    (guard : forall (y n : R), P n -> P (eq active (lit 0x0) y n))
+    (waiting : forall (y n : R), P y -> P (eq r (lit 0xfffffffffffff000) y n))
+    (result : P (suspend frame (fun (v : V) => ret v))),
+    P (Plan_pollEnd V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      suspend state frame r)
+
+theorem PollRescanChecked : PollRescan :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (suspend : V -> (V -> R) -> R)
+    (state : V)
+    (frame r active old : V) (P : R -> Prop)
+    (flag : forall (k : V -> R), P (k active) -> P (read64 state (lit 0x28) k))
+    (guard : forall (y n : R), P n -> P (eq active (lit 0x0) y n))
+    (waiting : forall (y n : R), P y -> P (eq r (lit 0xfffffffffffff000) y n))
+    (result : P (suspend frame (fun (v : V) => ret v))) =>
+  let z := lit 0x0;
+  let restore := fun (x : V) => write64 state z x (write64 state (lit 0x28) z (ret r));
+  let undo := read64 state (lit 0x30) restore;
+  let rescan := suspend frame (fun (v : V) => ret v);
+  let choose := eq r (lit 0xfffffffffffff000) rescan undo;
+  flag (fun (a : V) => eq a z (ret r) choose)
+    (guard (ret r) choose (waiting rescan undo result))
+
+def PollMaskLaw : Prop := forall (G : Prop), (PollMaskNull -> PollMaskSize -> PollMaskFault -> PollMaskChanged -> PollPairInstall -> PollMaskRetry -> PollUnarmed -> PollRestore -> PollRescan -> G) -> G
+
+theorem PollMaskChecked : PollMaskLaw :=
+  fun (G : Prop) (join : PollMaskNull -> PollMaskSize -> PollMaskFault -> PollMaskChanged -> PollPairInstall -> PollMaskRetry -> PollUnarmed -> PollRestore -> PollRescan -> G) =>
+    join PollMaskNullChecked PollMaskSizeChecked PollMaskFaultChecked PollMaskChangedChecked PollPairInstallChecked PollMaskRetryChecked PollUnarmedChecked PollRestoreChecked PollRescanChecked

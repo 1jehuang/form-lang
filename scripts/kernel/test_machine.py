@@ -603,6 +603,15 @@ class FormKernel(unittest.TestCase):
                 result = seal(bad)
                 self.assertEqual((result.returncode, result.stdout), (1, b''))
 
+        # No alternate AP targets if an opcode drifts within the RX region.
+        for point in (0x4cc, 0x4d0, 0x5b2, 0x5b6, 0x5ba, 0x5be, 0x5c3, 0x5c8,
+                      0x5ce, 0x5d3, 0x5e1, 0x5e5, 0x667, 0x66a):
+            with self.subTest(site=point):
+                bad = data.copy()
+                bad[4096 + point] ^= 1
+                result = seal(bad)
+                self.assertEqual((result.returncode, result.stdout), (1, b''))
+
     def test_interpreters(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             outer, inner = Path(tmp)/'outer', Path(tmp)/'inner'
@@ -840,6 +849,9 @@ class FormApplications(unittest.TestCase):
             ('Supervisor', 'TrapFlow', 'TrapRoute',
              'if vector == 32 goto tick', 'if vector == 33 goto tick',
              'eq vector (lit 0x20) tick', 'eq vector (lit 0x21) tick'),
+            ('Poll', 'PollFlow', 'Select',
+             'ptr = load64 frame Frame_r10', 'ptr = load64 frame Frame_rcx',
+             'read64 frame (lit 0x28) ret', 'read64 frame (lit 0x60) ret'),
             ('Pages', 'DemandFlow', 'WalkRights',
              'if error == 6 goto write', 'if error == 7 goto write',
              'eq err (lit 0x6)', 'eq err (lit 0x7)'),
@@ -911,7 +923,7 @@ class FormApplications(unittest.TestCase):
 
     def test_generated_routes_and_policy_require_exact_meaning(self):
         for module, source, old, new, declaration in [
-            ('Linux', 'Routes.form', b'pid : 39;', b'pid : 39 40;', b'DispatchLaw'),
+            ('Linux', 'Routes.form', b'pid : 39;', b'pid : 39 136;', b'DispatchLaw'),
             ('Pages', 'PolicyFlow.form', b'PolicyBit 0x3f', b'PolicyBit 0x3e', b'ArchFlow_PageAllowed'),
         ]:
             with self.subTest(module=module, declaration=declaration):
@@ -927,7 +939,7 @@ class FormApplications(unittest.TestCase):
         # stale published name, tier, implementation link or handler group.
         policy = Path(__file__).with_name('SyscallPolicy.form').read_text()
         rows = re.findall(r'let sys_(\w+) := (core|compat) Gate_K(\d+) Gate_(\w+) ', policy)
-        self.assertEqual(len(rows), 151)
+        self.assertEqual(len(rows), 306)
         self.assertEqual(len({name for name, *_ in rows}), len(rows))
         self.assertEqual(len({int(key) for _, _, key, _ in rows}), len(rows))
         self.assertEqual(len({group for _, _, _, group in rows}), 34)
@@ -957,17 +969,46 @@ class FormApplications(unittest.TestCase):
                     published.append((entry[2], tier, entry[1], tag))
         self.assertCountEqual(published, rows)
 
+        # A service is a second choice made on the original register, not
+        # a single implementation for every number sharing this primary tag.
+        self.assertIn('\nservices:\nresult = call serviceCall frame n\nreturn result\n', dispatcher)
+        services = Path(__file__).with_name('Services.form').read_text()
+        self.assertIn('proc serviceCall frame n\n', services)
+        forwarded = dict(re.findall(r'(?m)^(\w+):\nresult = call (\w+) frame$', services))
+        choices = services.split('\nunsupported:\n', 1)[0]
+        selected = re.findall(r'(?m)^if n == (\d+) goto (\w+)$', choices)
+        self.assertCountEqual([n for n, _ in selected],
+                              [n for _, _, n, tag in rows if tag == 'services'])
+        documented = []
+        seen = set()
+        for line in document.read_text().splitlines():
+            if not line.startswith('| `'):
+                continue
+            _, method, numbers, link, _, _ = (cell.strip() for cell in line.split('|'))
+            match = re.fullmatch(r'`(\w+)`', method)
+            self.assertIsNotNone(match, line)
+            name = match[1]
+            self.assertNotIn(name, seen)
+            seen.add(name)
+            self.assertEqual(forwarded.get(name), name, line)
+            source = re.fullmatch(r'\[(\w+)\]\(\.\./scripts/kernel/\1\.form\)', link)
+            self.assertIsNotNone(source, line)
+            implementation = Path(__file__).with_name(source[1] + '.form')
+            self.assertIn(f'proc {name} frame\n', implementation.read_text(), line)
+            documented.extend((n, name) for n in numbers.split(', '))
+        self.assertCountEqual(documented, selected)
+
     def test_syscall_boundary(self):
-        # Give getdents(78) a route, changing even the independent decision
+        # Give ustat(136) a route, changing even the independent decision
         # tree to agree. Then try admitting it as a compatibility exception.
         alias = (
-            ('Routes', '6 21 89 217', '6 21 78 89 217'),
-            ('DispatchLaw', '(b0 fsMeta miss) (b0 fdCall miss)',
-             '(b0 fsMeta statCall) (b0 fdCall miss)'),
+            ('Routes', 'storageCall : 137 138', 'storageCall : 136 137 138'),
+            ('DispatchLaw', '(b1 (b0 miss storageCall) (b0 storageCall miss))',
+             '(b1 (b0 miss storageCall) storageCall)'),
         )
-        add = ('SyscallPolicy', 'let sys_getcwd := core Gate_K79 Gate_fsMeta sys_ftruncate;',
-               'let sys_getdents := compat Gate_K78 Gate_statCall sys_ftruncate;\n'
-               '  let sys_getcwd := core Gate_K79 Gate_fsMeta sys_getdents;')
+        add = ('SyscallPolicy', 'let sys_statfs := core Gate_K137 Gate_storageCall sys_personality;',
+               'let sys_ustat := compat Gate_K136 Gate_storageCall sys_personality;\n'
+               '  let sys_statfs := core Gate_K137 Gate_storageCall sys_ustat;')
         cases = (
             (b'syscallExact', alias),
             (b'syscallCompat', (*alias, add)),
@@ -985,7 +1026,7 @@ class FormApplications(unittest.TestCase):
             (b'syscallRefusal', (('Linux', 'op = call Gate n', 'op = call Gate 39'),
                                  ('LinuxFlow', 'gate number (fun (tag : V)', 'gate (lit 0x27) (fun (tag : V)'))),
             (b'syscallRefusal', (('Linux', '0 -% 38', '0 -% 22'),
-                                 ('LinuxFlow', 'fail (lit 0x26)', 'fail (lit 0x16)'))),
+                                 ('LinuxFlow', 'services (fail (lit 0x26)', 'services (fail (lit 0x16)'))),
             (b'syscallRefusal', (('Linux', 'n = load64 frame Frame_rax', 'n = load64 frame Frame_rdi'),
                                  ('LinuxFlow', 'read64 frame (lit 0x70)', 'read64 frame (lit 0x48)'))),
         )

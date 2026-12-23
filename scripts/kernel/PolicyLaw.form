@@ -1,0 +1,91 @@
+import AdapterFlow
+
+# Keep separate from PolicyFlow, already in the guest and Egress closures.
+def Plan_policyPage (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (policy p : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  read64 policy (lit 0x8) (fun (tasks : V) =>
+  read64 policy (lit 0x10) (fun (cpus : V) =>
+  eq tasks z bad (lt tasks (lit 0x41)
+    (eq cpus z bad (lt cpus (lit 0x3)
+      (write64 p z (lit 0x314d564b6d726f46)
+      (write8 p (lit 0x8) z
+      (write64 p (lit 0x10) tasks
+      (write64 p (lit 0x18) cpus (ret (lit 0x1)))))) bad)) bad)))
+# H closes over host steps. Each count store requires a guest return
+# observation G indexed by that very value. Assume stable runPolicy reads,
+# nonzero transport and coherent direct-map reads after publication.
+def PolicyPageLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (policy p mode active tasks cpus : V) (H : R -> Prop) (G : V -> R -> Prop)
+    (done : H (ret (lit 0x1)))
+    (loadTasks : forall (k : V -> R), H (k tasks) -> H (read64 policy (lit 0x8) k))
+    (loadCpus : forall (k : V -> R), H (k cpus) -> H (read64 policy (lit 0x10) k))
+    (positive : forall (v : V) (r : R), H r -> H (eq v (lit 0x0) (ret (lit 0x0)) r))
+    (taskLimit : forall (r : R), H r -> H (lt tasks (lit 0x41) r (ret (lit 0x0))))
+    (cpuLimit : forall (r : R), H r -> H (lt cpus (lit 0x3) r (ret (lit 0x0))))
+    (magic : forall (r : R), H r -> H (write64 p (lit 0x0) (lit 0x314d564b6d726f46) r))
+    (nul : forall (r : R), H r -> H (write8 p (lit 0x8) (lit 0x0) r))
+    (tasksOut : forall (r : R), G tasks (Plan_taskBound V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 mode) -> H r -> H (write64 p (lit 0x10) tasks r))
+    (cpusOut : forall (r : R), G cpus (Plan_cpuCount V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 mode) -> H r -> H (write64 p (lit 0x18) cpus r))
+    (result : forall (v : V), G v (ret v))
+    (transport : forall (v : V) (k : V -> R), G v (k active) -> G v (read8 mode (lit 0x0) k))
+    (nonzero : forall (v : V) (t f : R), G v f -> G v (eq active (lit 0x0) t f))
+    (mapTasks : forall (k : V -> R), G tasks (k tasks) -> G tasks (read64 (plus (lit 0xffff800000000000) (lit 0x9200)) (lit 0x10) k))
+    (mapCpus : forall (k : V -> R), G cpus (k cpus) -> G cpus (read64 (plus (lit 0xffff800000000000) (lit 0x9200)) (lit 0x18) k)),
+  H (Plan_policyPage V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 policy p)
+
+theorem PolicyPageChecked : PolicyPageLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (policy p mode active tasks cpus : V) (H : R -> Prop) (G : V -> R -> Prop)
+    (done : H (ret (lit 0x1)))
+    (loadTasks : forall (k : V -> R), H (k tasks) -> H (read64 policy (lit 0x8) k))
+    (loadCpus : forall (k : V -> R), H (k cpus) -> H (read64 policy (lit 0x10) k))
+    (positive : forall (v : V) (r : R), H r -> H (eq v (lit 0x0) (ret (lit 0x0)) r))
+    (taskLimit : forall (r : R), H r -> H (lt tasks (lit 0x41) r (ret (lit 0x0))))
+    (cpuLimit : forall (r : R), H r -> H (lt cpus (lit 0x3) r (ret (lit 0x0))))
+    (magic : forall (r : R), H r -> H (write64 p (lit 0x0) (lit 0x314d564b6d726f46) r))
+    (nul : forall (r : R), H r -> H (write8 p (lit 0x8) (lit 0x0) r))
+    (tasksOut : forall (r : R), G tasks (Plan_taskBound V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 mode) -> H r -> H (write64 p (lit 0x10) tasks r))
+    (cpusOut : forall (r : R), G cpus (Plan_cpuCount V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 mode) -> H r -> H (write64 p (lit 0x18) cpus r))
+    (result : forall (v : V), G v (ret v))
+    (transport : forall (v : V) (k : V -> R), G v (k active) -> G v (read8 mode (lit 0x0) k))
+    (nonzero : forall (v : V) (t f : R), G v f -> G v (eq active (lit 0x0) t f))
+    (mapTasks : forall (k : V -> R), G tasks (k tasks) -> G tasks (read64 (plus (lit 0xffff800000000000) (lit 0x9200)) (lit 0x10) k))
+    (mapCpus : forall (k : V -> R), G cpus (k cpus) -> G cpus (read64 (plus (lit 0xffff800000000000) (lit 0x9200)) (lit 0x18) k)) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let ok := ret (lit 0x1);
+  let base := plus (lit 0xffff800000000000) (lit 0x9200);
+  let rt := read64 base (lit 0x10) ret;
+  let rc := read64 base (lit 0x18) ret;
+  let gt := transport tasks (fun (x : V) => eq x z (ret (lit 0x40)) rt)
+    (nonzero tasks (ret (lit 0x40)) rt (mapTasks ret (result tasks)));
+  let gc := transport cpus (fun (x : V) => eq x z ok rc)
+    (nonzero cpus ok rc (mapCpus ret (result cpus)));
+  let c := fun (y : V) => write64 p (lit 0x18) y ok;
+  let t := fun (x y : V) => write64 p (lit 0x10) x (c y);
+  let n := fun (x y : V) => write8 p (lit 0x8) z (t x y);
+  let put := fun (x y : V) => write64 p z (lit 0x314d564b6d726f46) (n x y);
+  let small := fun (x y : V) => lt y (lit 0x3) (put x y) bad;
+  let valid := fun (x y : V) => eq y z bad (small x y);
+  let bound := fun (x y : V) => lt x (lit 0x41) (valid x y) bad;
+  let check := fun (x y : V) => eq x z bad (bound x y);
+  loadTasks (fun (x : V) => read64 policy (lit 0x10) (check x))
+    (loadCpus (check tasks) (positive tasks (bound tasks cpus)
+    (taskLimit (valid tasks cpus) (positive cpus (small tasks cpus)
+    (cpuLimit (put tasks cpus) (magic (n tasks cpus) (nul (t tasks cpus)
+    (tasksOut (c cpus) gt (cpusOut ok gc done)))))))))

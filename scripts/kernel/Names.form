@@ -1,26 +1,39 @@
+import BindingLaw
+import DeviceNodesLaw
+import SocketMoveLaw
+import NamespaceBoundary
 import NamesFlow
 import NamespaceFlow
 import ResolveFlow
 import Frame
 
 system implements Architecture
-# Single CPU. State: records, count, hash table, cwd node, umask,
+# Single CPU. State: slab directory, count, hash table, cwd node, umask,
 # first mutable index, packed name cursor and remaining bytes, path errno.
 space nsState 72
 space nsBuffers 12288
+string nsPersist "/persist"
 string nsRoot "/"
 string nsTmp "/tmp"
 string nsProc "/proc"
 string nsSelf "/proc/self"
+string nsDescriptor "/proc/self/fd"
+string nsShm "/dev/shm"
 string nsDev "/dev"
 const NS_CWD 0xffffff9c
+const NS_ALIAS 0xfffffffffffffffe
 
 proc fsAt i
-local s n p
+local s n p offset
 s = addr nsState
 n = load64 s 8
 if i >= n goto bad
 p = load64 s
+offset = i & 0xffc0
+offset = offset >> 3
+p = p + offset
+p = load64 p
+i = i & 63
 i = i * 64
 p = p + i
 return p
@@ -72,7 +85,11 @@ done:
 return freeSlot
 end
 
-proc fsNode path
+# nsSlot, fsAt and fsName refer to directory entries. Ordinary records
+# are their own inodes. A link record has a reserved capacity (not a
+# representable file length), and +8 points directly to the inode, never
+# another link. Only namespace operations may change the binding itself.
+proc fsName path
 local slot v
 if path == 0 goto bad
 slot = call nsSlot path
@@ -81,6 +98,32 @@ v = load64 slot
 if v == 1 goto bad
 return v
 bad:
+return 0
+end
+
+proc fsNode path
+local entry tag
+entry = call fsName path
+if entry == 0 goto done
+tag = load64 entry 24
+if tag != NS_ALIAS goto done
+entry = load64 entry 8
+done:
+return entry
+end
+
+# Only additional names are counted in the file owner's final word.
+# The primary name is counted by its own live path, not by this counter.
+proc nsRelease entry
+local v meta n
+v = load64 entry 24
+if v != NS_ALIAS goto done
+v = load64 entry 8
+meta = load64 v 56
+n = load64 meta 56
+n = n - 1
+store64 meta n 56
+done:
 return 0
 end
 
@@ -120,8 +163,32 @@ bad:
 return 0
 end
 
+# After bootstrap a caller cannot plant or rename objects over synthetic
+# files. /dev/shm remains an ordinary guest directory, not a host mount.
+proc nsReserved path
+local p hit
+p = addr nsState
+hit = load64 p 40
+if hit == 0 goto allow
+p = addr nsProc
+hit = call nsInside p path
+if hit != 0 goto deny
+p = addr nsDev
+hit = call nsInside p path
+if hit == 0 goto allow
+p = addr nsShm
+hit = call nsInside p path
+if hit == 0 goto deny
+allow:
+return 0
+deny:
+return 1
+end
+
 proc nsAdd path mode data size cap
-local s n slot v saved offset
+local s n slot v saved offset entry
+v = call nsReserved path
+if v != 0 goto bad
 s = addr nsState
 n = load64 s 8
 if n >= 65536 goto bad
@@ -129,10 +196,20 @@ slot = call nsSlot path
 if slot == 0 goto bad
 v = load64 slot
 if v > 1 goto bad
+entry = load64 s
+offset = n & 0xffc0
+offset = offset >> 3
+entry = entry + offset
+v = load64 entry
+if v != 0 goto ready
+v = call kAlloc 4096
+if v == 0 goto bad
+store64 entry v
+ready:
 saved = call nsSave path
 if saved == 0 goto bad
-v = load64 s
-offset = n * 64
+offset = n & 63
+offset = offset * 64
 v = v + offset
 n = n + 1
 store64 v saved
@@ -165,7 +242,7 @@ end
 proc fsInit
 local s p q buf v i data size c n
 s = addr nsState
-p = call kAlloc 4194304
+p = call kAlloc 8192
 if p == 0 goto bad
 store64 s p
 p = call kAlloc 1048576
@@ -190,12 +267,34 @@ if v == 0 goto bad
 p = addr fdRandomPath
 v = call nsAdd p 0x2124 p 0 0
 if v == 0 goto bad
+p = addr fdBlockingRandom
+v = call nsAdd p 0x2124 p 0 0
+if v == 0 goto bad
+p = addr fdZeroPath
+v = call nsAdd p 0x21b6 p 0 0
+if v == 0 goto bad
+p = addr fdFullPath
+v = call nsAdd p 0x21b6 p 0 0
+if v == 0 goto bad
+p = addr nsShm
+v = call nsDir p 0x43ff
+if v == 0 goto bad
+v = call ptyNodes
+if v == 0 goto bad
 p = addr nsProc
 v = call nsDir p 0x416d
 if v == 0 goto bad
 p = addr nsSelf
 v = call nsDir p 0x416d
 if v == 0 goto bad
+p = addr nsDescriptor
+v = call nsDir p 0x416d
+if v == 0 goto bad
+v = call procBoot
+if v == 0 goto bad
+# Close the bootstrap exception before ingesting any user bindings.
+# The exact read-only boundary replaces this nonzero marker at done.
+store64 s 1 40
 buf = addr nsBuffers
 i = 0
 fileLoop:
@@ -294,7 +393,11 @@ proc nsResolve fd src which kind
 local s buf p n c q v data base first len total err slash endpart hops work prev
 s = addr nsState
 err = 14
-if which > 1 goto bad
+# Only the low slot bit and shifted scope bits. No magic links exist.
+q = which & 0xffffffffffffe1fe
+if q != 0 goto bad
+q = which & 6144
+if q == 6144 goto bad
 hops = 0
 buf = addr nsBuffers
 q = buf + 8192
@@ -316,14 +419,20 @@ work = addr linkScratch
 p = work + 4096
 p = p - n
 call kCopy p q n
-which = which * 4096
-buf = buf + which
+q = which & 1
+q = q * 4096
+buf = buf + q
 c = load8 p
-if c == 47 goto absolute
+if c != 47 goto anchored
+q = which & 6144
+err = 18
+if q == 2048 goto bad
+if q == 0 goto absolute
+anchored:
 fd = fd & 0xffffffff
 if fd == NS_CWD goto cwd
 err = 9
-v = call fdEntry fd
+v = call fdLookup fd
 if v == 0 goto bad
 v = load64 v
 err = 20
@@ -339,8 +448,11 @@ err = 2
 if base == 0 goto bad
 n = call nsLen base
 call kCopy buf base n
+# Reuse fd as the immutable canonical prefix length.
+fd = n
 goto component
 absolute:
+fd = 1
 store8 buf 47
 n = 1
 component:
@@ -372,6 +484,12 @@ if len == 1 goto dot
 if len != 2 goto append
 q = load8 first 1
 if q != 46 goto append
+if n != fd goto ascend
+q = which & 6144
+err = 18
+if q == 2048 goto bad
+if q == 4096 goto dot
+ascend:
 n = call nsUp buf n
 dot:
 if kind == 0 goto component
@@ -418,6 +536,8 @@ err = 20
 goto bad
 expand:
 err = 40
+q = which & 1024
+if q != 0 goto bad
 if hops >= 40 goto bad
 hops = hops + 1
 first = load64 v 8
@@ -429,7 +549,12 @@ p = endpart - len
 call kCopy p first len
 n = prev
 c = load8 p
-if c == 47 goto absolute
+if c != 47 goto component
+q = which & 6144
+err = 18
+if q == 2048 goto bad
+if q == 0 goto absolute
+n = fd
 goto component
 requireDir:
 if slash == 0 goto done
@@ -473,12 +598,21 @@ typ = mode & 0xf000
 mode = mode & mask
 mode = mode | typ
 if typ == 0x4000 goto addNode
+if typ == 0x1000 goto marker
 if typ != 0x8000 goto bad
 cap = 4096
 data = call kAlloc cap
 if data == 0 goto bad
+goto addNode
+marker:
+# Private non-directory marker. No file capacity or pipe buffers.
+data = call kAlloc 8
+if data == 0 goto bad
+store64 data 0
 addNode:
 v = call nsAdd path mode data 0 cap
+if v == 0 goto bad
+call watchEvent v 256
 return v
 bad:
 return 0
@@ -530,22 +664,62 @@ yes:
 return 1
 end
 
+# Canonical destination anchors every appended tree suffix. Volume
+# snapshots cannot encode FIFOs or socket inodes, including closed endpoints.
+proc nsSocketBlocked node dest
+local mode root hit
+mode = load64 node 32
+mode = mode & 0xf000
+if mode == 0x1000 goto volatileNode
+if mode != 0xc000 goto clear
+volatileNode:
+root = addr nsPersist
+hit = call nsInside root dest
+return hit
+clear:
+return 0
+end
+
+# A volume stores each payload once per name and has no alias encoding.
+# Check both extra names and their still-linked original before any rename.
+proc nsVolumeBlocked entry dest
+local tag meta count root hit
+tag = load64 entry 24
+if tag == NS_ALIAS goto linked
+meta = load64 entry 56
+if meta == 0 goto ordinary
+count = load64 meta 56
+if count == 0 goto ordinary
+linked:
+root = addr nsPersist
+hit = call nsInside root dest
+return hit
+ordinary:
+hit = call nsSocketBlocked entry dest
+return hit
+end
+
 # Rename a mutable tree atomically. Preflight every resulting name and
 # allocate the complete new string pool before publishing anything. No
 # fallible work or rescheduling after detach. Stable old path snapshots
 # remain valid for execPath and the inode itself follows any live dirfd.
 proc nsMove v dest flags
 local s old target limit d data ino err p q n len base stem x i row bytes save slot oldSlot
+x = call nsReserved dest
+err = 30
+if x != 0 goto bad
 s = addr nsState
 old = load64 v
 data = load64 v 8
 limit = load64 s 40
-target = call fsNode dest
+target = call fsName dest
 if target == 0 goto prepare
 err = 17
 if flags != 0 goto bad
-if target == v goto done
+# Two names for one file are not a replacement, even across directories.
+x = load64 v 40
 ino = load64 target 40
+if ino == x goto done
 err = 30
 if ino <= limit goto bad
 d = load64 target 8
@@ -561,6 +735,9 @@ x = call nsEmpty dest
 if x == 0 goto bad
 prepare:
 if data == 0 goto tree
+x = call nsVolumeBlocked v dest
+err = 95
+if x != 0 goto bad
 save = call nsSave dest
 err = 12
 if save == 0 goto bad
@@ -570,6 +747,7 @@ store64 oldSlot 1
 store64 v save
 store64 slot v
 if target == 0 goto done
+call nsRelease target
 store64 target 0
 goto done
 tree:
@@ -596,6 +774,9 @@ len = len + 1
 if save != 0 goto publish
 err = 30
 if i <= limit goto bad
+x = call nsVolumeBlocked row dest
+err = 95
+if x != 0 goto bad
 x = base + len
 err = 36
 if x > 4096 goto bad
@@ -652,6 +833,7 @@ flags = 0
 kind = 2
 if nr == 80 goto chdir
 if nr == 82 goto resolve
+if nr == 133 goto resolve
 if nr == 83 goto mkdir
 if nr == 84 goto resolve
 if nr == 87 goto resolve
@@ -660,6 +842,7 @@ src = b
 mode = c
 fd2 = c
 src2 = d
+if nr == 259 goto resolve
 if nr == 258 goto mkdir
 if nr == 263 goto unlinkat
 if nr == 264 goto resolve
@@ -686,7 +869,9 @@ kind = 1
 resolve:
 path = call nsResolve fd src 0 kind
 if path == 0 goto pathError
-v = call fsNode path
+v = call fsName path
+if nr == 133 goto nod
+if nr == 259 goto nod
 if kind == 1 goto createDir
 err = 2
 if v == 0 goto bad
@@ -701,11 +886,44 @@ dest = call nsResolve fd2 src2 1 2
 if dest == 0 goto pathError
 ok = call nsMove v dest flags
 return ok
+# Kind 2 requires existing parents and never follows a final symlink.
+nod:
+err = 17
+if v != 0 goto bad
+flags = mode & 0xf000
+if flags == 0 goto regular
+if flags == 0x8000 goto regular
+err = 1
+if flags == 0x2000 goto bad
+if flags == 0x6000 goto bad
+if flags == 0x4000 goto bad
+err = 95
+if flags == 0x1000 goto fifo
+if flags == 0xc000 goto bad
+err = 22
+goto bad
+fifo:
+flags = mode & 0xe00
+if flags != 0 goto bad
+data = addr nsPersist
+ok = call nsInside data path
+if ok != 0 goto bad
+mode = mode & 511
+mode = mode | 0x1000
+goto publish
+regular:
+flags = mode & 0xe00
+err = 95
+if flags != 0 goto bad
+mode = mode & 511
+mode = mode | 0x8000
+goto publish
 createDir:
 err = 17
 if v != 0 goto bad
 mode = mode & 511
 mode = mode | 0x4000
+publish:
 v = call fsCreate path mode
 err = 28
 if v == 0 goto bad
@@ -728,23 +946,26 @@ if data == 0 goto bad
 remove:
 slot = call nsSlot path
 store64 slot 1
+call nsRelease v
+call watchEvent v 512
 store64 v 0
 return 0
 fchdir:
 a = a & 0xffffffff
-v = call fdEntry a
+v = call fdLookup a
 err = 9
 if v == 0 goto bad
 v = load64 v
 err = 20
 if v == 0 goto bad
-path = load64 v
-err = 2
-if path == 0 goto bad
 setcwd:
+# Even detached files are not directories. Never install an unnamed node.
 data = load64 v 8
 err = 20
 if data != 0 goto bad
+path = load64 v
+err = 2
+if path == 0 goto bad
 store64 s v 24
 return 0
 getcwd:

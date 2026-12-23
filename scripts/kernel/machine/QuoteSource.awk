@@ -54,7 +54,7 @@ function srcProcess(lines,n,name,root,    plain,i,s,pending,sys,t,m,rows,count) 
             m=split(s,t," ")
             if (!sys) {
                 if (t[1]=="import" && m==2) continue
-                if (s!="system") reject("missing system " name)
+                if (s!="system" && s!="system implements HostProfile") reject("missing system " name)
                 sys=1
             } else if (t[2]!="=" && t[1]~/^(policy|dispatch|word|layout|bitlayout|mask)$/) srcDecl(s)
             else rows[++count]=s

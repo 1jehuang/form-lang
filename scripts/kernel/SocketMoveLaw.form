@@ -1,0 +1,144 @@
+import NamespaceBoundary
+
+# For any observation P, mode read at +32 selects only the component
+# boundary check for sockets and FIFOs and returns zero for all other file types.
+def SocketModeLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (inside : V -> V -> (V -> R) -> R)
+    (root node dest : V)
+    (mode : V) (P : R -> Prop)
+    (load : forall (k : V -> R), P (k mode) -> P (read64 node (lit NodModeOffset) k))
+    (branch : forall (a b : V) (y n : R), (NsEqual V a b -> P y) ->
+      (Not (NsEqual V a b) -> P n) -> P (eq a b y n))
+    (socket : NsEqual V (band mode (lit NodType)) (lit NodSocket) -> P (inside root dest ret))
+    (fifo : NsEqual V (band mode (lit NodType)) (lit NodFifo) -> P (inside root dest ret))
+    (ordinary : Not (NsEqual V (band mode (lit NodType)) (lit NodFifo)) ->
+      Not (NsEqual V (band mode (lit NodType)) (lit NodSocket)) -> P (ret (lit NamesZero))),
+  P (Plan_nsSocketBlocked V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store inside root node dest)
+
+theorem SocketModeChecked : SocketModeLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (inside : V -> V -> (V -> R) -> R)
+    (root node dest : V)
+    (mode : V) (P : R -> Prop)
+    (load : forall (k : V -> R), P (k mode) -> P (read64 node (lit NodModeOffset) k))
+    (branch : forall (a b : V) (y n : R), (NsEqual V a b -> P y) ->
+      (Not (NsEqual V a b) -> P n) -> P (eq a b y n))
+    (socket : NsEqual V (band mode (lit NodType)) (lit NodSocket) -> P (inside root dest ret))
+    (fifo : NsEqual V (band mode (lit NodType)) (lit NodFifo) -> P (inside root dest ret))
+    (ordinary : Not (NsEqual V (band mode (lit NodType)) (lit NodFifo)) ->
+      Not (NsEqual V (band mode (lit NodType)) (lit NodSocket)) -> P (ret (lit NamesZero))) =>
+  let typ := band mode (lit NodType);
+  let check := inside root dest ret;
+  let allow := ret (lit NamesZero);
+  load (fun (m : V) => eq (band m (lit NodType)) (lit NodFifo) check
+    (eq (band m (lit NodType)) (lit NodSocket) check allow))
+    (branch typ (lit NodFifo) check (eq typ (lit NodSocket) check allow) fifo
+      (fun (other : Not (NsEqual V typ (lit NodFifo))) =>
+        branch typ (lit NodSocket) check allow socket (ordinary other)))
+
+# One preflight step. Interpret stable queries by their values and trap
+# allocation, slot lookup and mutation. Any observation of -EOPNOTSUPP
+# transfers to both direct and tree-member paths, independently of trap
+# and recursive continuations. Assumptions select a live mutable member,
+# non-directory data and a nonzero block decision for that exact node.
+def SocketPreflightLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (state node dest old data limit target stem base bytes index : V)
+    (row name size : V -> V) (member deny : V -> V -> V) (trap : R)
+    (prepare : V -> V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (P : R -> Prop)
+    (file : forall (y n : R), P n -> P (eq data (lit 0x0) y n))
+    (live : forall (y n : R), P n -> P (eq (row index) (lit 0x0) y n))
+    (named : forall (y n : R), P n -> P (eq (name (row index)) (lit 0x0) y n))
+    (child : forall (y n : R), P n -> P (eq (member old (name (row index))) (lit 0x0) y n))
+    (first : forall (y n : R), P y -> P (eq (lit 0x0) (lit 0x0) y n))
+    (mutable : forall (y n : R), P y -> P (lt limit (plus index (lit 0x1)) y n))
+    (direct : forall (y n : R), P n -> P (eq (deny node dest) (lit 0x0) y n))
+    (blocked : forall (y n : R), P n -> P (eq (deny (row index) dest) (lit 0x0) y n))
+    (refused : P (ret (wrap (lit 0x0) (lit 0x5f)))),
+  And (P (Plan_nsMove_prepare V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+      (fun (p off : V) (k : V -> R) => k (name p)) write8 write16 write32
+      (fun (p off value : V) (next : R) => trap)
+      (fun (i : V) (k : V -> R) => k (row i)) (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
+      (fun (p q n : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
+      (fun (d p : V) (k : V -> R) => k (member d p))
+      (fun (p : V) (k : V -> R) => k (size p))
+      (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
+      (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
+      (fun (v d : V) (k : V -> R) => k (deny v d)) prepare scan state node dest old data limit target))
+    (P (Plan_nsMove_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+      (fun (p off : V) (k : V -> R) => k (name p)) write8 write16 write32
+      (fun (p off value : V) (next : R) => trap)
+      (fun (i : V) (k : V -> R) => k (row i)) (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
+      (fun (p q n : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
+      (fun (d p : V) (k : V -> R) => k (member d p))
+      (fun (p : V) (k : V -> R) => k (size p))
+      (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
+      (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
+      (fun (v d : V) (k : V -> R) => k (deny v d)) prepare scan state dest old limit target stem base (lit 0x0) bytes index))
+
+theorem SocketPreflightChecked : SocketPreflightLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (state node dest old data limit target stem base bytes index : V)
+    (row name size : V -> V) (member deny : V -> V -> V) (trap : R)
+    (prepare : V -> V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (P : R -> Prop)
+    (file : forall (y n : R), P n -> P (eq data (lit 0x0) y n))
+    (live : forall (y n : R), P n -> P (eq (row index) (lit 0x0) y n))
+    (named : forall (y n : R), P n -> P (eq (name (row index)) (lit 0x0) y n))
+    (child : forall (y n : R), P n -> P (eq (member old (name (row index))) (lit 0x0) y n))
+    (first : forall (y n : R), P y -> P (eq (lit 0x0) (lit 0x0) y n))
+    (mutable : forall (y n : R), P y -> P (lt limit (plus index (lit 0x1)) y n))
+    (direct : forall (y n : R), P n -> P (eq (deny node dest) (lit 0x0) y n))
+    (blocked : forall (y n : R), P n -> P (eq (deny (row index) dest) (lit 0x0) y n))
+    (refused : P (ret (wrap (lit 0x0) (lit 0x5f)))) =>
+  let z := lit 0x0;
+  let next := plus index (lit 0x1);
+  let err := fun (e : W64) => ret (wrap z (lit e));
+  let tree := eq (member old dest) z (scan dest old limit target (size old) (size dest) z z z) (err 0x16);
+  let skip := scan dest old limit target stem base z bytes next;
+  let total := plus base (plus (sat (size (name (row index))) stem) (lit 0x1));
+  let charge := lt (lit 0x1000) total (err 0x24) (scan dest old limit target stem base z (plus bytes total) next);
+  let guard := eq (deny (row index) dest) z charge (err 0x5f);
+  let check := lt limit next guard (err 0x1e);
+  let step := eq z z check trap;
+  let select := eq (member old (name (row index))) z skip step;
+  let visit := eq (name (row index)) z skip select;
+  And_intro (P (Plan_nsMove_prepare V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+      (fun (p off : V) (k : V -> R) => k (name p)) write8 write16 write32
+      (fun (p off value : V) (next : R) => trap)
+      (fun (i : V) (k : V -> R) => k (row i)) (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
+      (fun (p q n : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
+      (fun (d p : V) (k : V -> R) => k (member d p))
+      (fun (p : V) (k : V -> R) => k (size p))
+      (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
+      (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
+      (fun (v d : V) (k : V -> R) => k (deny v d)) prepare scan state node dest old data limit target))
+    (P (Plan_nsMove_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+      (fun (p off : V) (k : V -> R) => k (name p)) write8 write16 write32
+      (fun (p off value : V) (next : R) => trap)
+      (fun (i : V) (k : V -> R) => k (row i)) (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
+      (fun (p q n : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
+      (fun (d p : V) (k : V -> R) => k (member d p))
+      (fun (p : V) (k : V -> R) => k (size p))
+      (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
+      (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
+      (fun (v d : V) (k : V -> R) => k (deny v d)) prepare scan state dest old limit target stem base (lit 0x0) bytes index))
+    (file tree (eq (deny node dest) z trap (err 0x5f)) (direct trap (err 0x5f) refused))
+    (live (eq z z trap (ret z)) visit (named skip select (child skip step
+      (first check trap (mutable guard (err 0x1e) (blocked charge (err 0x5f) refused))))))

@@ -1,0 +1,488 @@
+import UDPFlow
+
+def UDPVoid : Prop := forall (P : Prop), P
+
+# Admission requires space and either wildcard or matching source.
+# Rejection conversely certifies a full queue or a nonmatching filter.
+def UDPAdmissionSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (depth peer source : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> UDPVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> UDPVoid) -> S b) -> S (lt x y a b))
+    (acceptAny : L depth (lit 0x4) -> E peer (lit 0x0) -> S (ret (lit 0x1)))
+    (acceptPeer : L depth (lit 0x4) -> E peer source -> S (ret (lit 0x1)))
+    (filter : (E peer (lit 0x0) -> UDPVoid) -> (E peer source -> UDPVoid) -> S (ret (lit 0x0)))
+    (full : (L depth (lit 0x4) -> UDPVoid) -> S (ret (lit 0x0))),
+    S (Plan_udpAdmit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 depth peer source)
+
+theorem UDPAdmission : UDPAdmissionSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (depth peer source : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> UDPVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> UDPVoid) -> S b) -> S (lt x y a b))
+    (acceptAny : L depth (lit 0x4) -> E peer (lit 0x0) -> S (ret (lit 0x1)))
+    (acceptPeer : L depth (lit 0x4) -> E peer source -> S (ret (lit 0x1)))
+    (filter : (E peer (lit 0x0) -> UDPVoid) -> (E peer source -> UDPVoid) -> S (ret (lit 0x0)))
+    (full : (L depth (lit 0x4) -> UDPVoid) -> S (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let yes := ret (lit 0x1);
+    let no := ret z;
+    let matchPeer := eq peer source yes no;
+    less depth (lit 0x4) (eq peer z yes matchPeer) no
+      (fun (room : L depth (lit 0x4)) => same peer z yes matchPeer (acceptAny room)
+        (fun (connected : E peer z -> UDPVoid) => same peer source yes no (acceptPeer room) (filter connected))) full
+
+# No delivery lookup without a bounded payload, valid nonzero port,
+# successful bind and (unless empty) read authorization for the whole payload.
+def UDPSendGuardSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cudpAuto : V -> (V -> R) -> R)
+    (cudpFind : V -> (V -> R) -> R)
+    (cudpPush : V -> V -> V -> V -> (V -> R) -> R)
+    (cuserOk : V -> V -> V -> (V -> R) -> R)
+    (jlookup : V -> V -> V -> V -> R)
+    (s buf n port : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> UDPVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> UDPVoid) -> S b) -> S (lt x y a b))
+    (result : forall (x : V), S (ret x))
+    (x ok : V)
+    (autoBind : forall (k : V -> R), S (k x) -> S (cudpAuto s k))
+    (verify : forall (k : V -> R), S (k ok) -> S (cuserOk buf n (lit 0x0) k))
+    (deliver : (L (lit 0xffff) port -> UDPVoid) -> (E port (lit 0x0) -> UDPVoid) ->
+      (L (lit 0xff0) n -> UDPVoid) -> E x (lit 0x0) ->
+      (forall (Q : Prop), (E n (lit 0x0) -> Q) -> ((E ok (lit 0x0) -> UDPVoid) -> Q) -> Q) ->
+      S (jlookup s buf n port)),
+    S (Plan_udpSend V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cudpAuto cudpFind cudpPush cuserOk jlookup s buf n port)
+
+theorem UDPSendGuard : UDPSendGuardSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cudpAuto : V -> (V -> R) -> R)
+    (cudpFind : V -> (V -> R) -> R)
+    (cudpPush : V -> V -> V -> V -> (V -> R) -> R)
+    (cuserOk : V -> V -> V -> (V -> R) -> R)
+    (jlookup : V -> V -> V -> V -> R)
+    (s buf n port : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> UDPVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> UDPVoid) -> S b) -> S (lt x y a b))
+    (result : forall (x : V), S (ret x))
+    (x ok : V)
+    (autoBind : forall (k : V -> R), S (k x) -> S (cudpAuto s k))
+    (verify : forall (k : V -> R), S (k ok) -> S (cuserOk buf n (lit 0x0) k))
+    (deliver : (L (lit 0xffff) port -> UDPVoid) -> (E port (lit 0x0) -> UDPVoid) ->
+      (L (lit 0xff0) n -> UDPVoid) -> E x (lit 0x0) ->
+      (forall (Q : Prop), (E n (lit 0x0) -> Q) -> ((E ok (lit 0x0) -> UDPVoid) -> Q) -> Q) ->
+      S (jlookup s buf n port)) =>
+    let z := lit 0x0;
+    let reject := fun (x : V) => ret (wrap z x);
+    let lookup := jlookup s buf n port;
+    let read := fun (ok : V) => eq ok z (reject (lit 0xe)) lookup;
+    let check := cuserOk buf n z read;
+    let ready := eq n z lookup check;
+    let after := fun (x : V) => eq x z ready (ret x);
+    let bind := cudpAuto s after;
+    let bounded := lt (lit 0xff0) n (reject (lit 0x5a)) bind;
+    less (lit 0xffff) port (ret port) (eq port z (reject (lit 0x16)) bounded)
+      (fun (bad : L (lit 0xffff) port) => result port)
+      (fun (valid : L (lit 0xffff) port -> UDPVoid) => same port z (reject (lit 0x16)) bounded
+        (fun (zero : E port z) => result (wrap z (lit 0x16)))
+        (fun (positive : E port z -> UDPVoid) => less (lit 0xff0) n (reject (lit 0x5a)) bind
+          (fun (large : L (lit 0xff0) n) => result (wrap z (lit 0x5a)))
+          (fun (fits : L (lit 0xff0) n -> UDPVoid) => autoBind after (
+            same x z ready (ret x) (fun (bound : E x z) =>
+              same n z lookup check
+                (fun (empty : E n z) => deliver valid positive fits bound
+                  (fun (Q : Prop) (a : E n z -> Q) (b : (E ok z -> UDPVoid) -> Q) => a empty))
+                (fun (data : E n z -> UDPVoid) => verify read (
+                  same ok z (reject (lit 0xe)) lookup (fun (bad : E ok z) => result (wrap z (lit 0xe)))
+                    (fun (allowed : E ok z -> UDPVoid) => deliver valid positive fits bound
+                      (fun (Q : Prop) (a : E n z -> Q) (b : (E ok z -> UDPVoid) -> Q) => b allowed)))))
+              (fun (failed : E x z -> UDPVoid) => result x)))))
+
+# Authorization and length checks dominate all user reads. The port
+# is observable only on AF_INET and the exact loopback byte sequence.
+def UDPLoopbackSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cuserOk : V -> V -> V -> (V -> R) -> R)
+    (ptr size bindOp : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> UDPVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> UDPVoid) -> S b) -> S (lt x y a b))
+    (ok family ip : V)
+    (reject : forall (x : V), S (ret (wrap (lit 0x0) x)))
+    (probe : forall (k : V -> R), S (k ok) -> S (cuserOk ptr (band size (lit 0xffffffff)) (lit 0x0) k))
+    (first : forall (k : V -> R), (L (band size (lit 0xffffffff)) (lit 0x10) -> UDPVoid) ->
+      (L (lit 0x80) (band size (lit 0xffffffff)) -> UDPVoid) -> (E ok (lit 0x0) -> UDPVoid) ->
+      S (k family) -> S (read16 ptr (lit 0x0) k))
+    (address : forall (k : V -> R), E family (lit 0x2) -> S (k ip) -> S (read32 ptr (lit 0x4) k))
+    (port : E family (lit 0x2) -> E ip (lit 0x100007f) -> S (read16 ptr (lit 0x2) (fun (v : V) => ret v))),
+    S (Plan_udpAddr V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cuserOk ptr size bindOp)
+
+theorem UDPLoopback : UDPLoopbackSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cuserOk : V -> V -> V -> (V -> R) -> R)
+    (ptr size bindOp : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> UDPVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> UDPVoid) -> S b) -> S (lt x y a b))
+    (ok family ip : V)
+    (reject : forall (x : V), S (ret (wrap (lit 0x0) x)))
+    (probe : forall (k : V -> R), S (k ok) -> S (cuserOk ptr (band size (lit 0xffffffff)) (lit 0x0) k))
+    (first : forall (k : V -> R), (L (band size (lit 0xffffffff)) (lit 0x10) -> UDPVoid) ->
+      (L (lit 0x80) (band size (lit 0xffffffff)) -> UDPVoid) -> (E ok (lit 0x0) -> UDPVoid) ->
+      S (k family) -> S (read16 ptr (lit 0x0) k))
+    (address : forall (k : V -> R), E family (lit 0x2) -> S (k ip) -> S (read32 ptr (lit 0x4) k))
+    (port : E family (lit 0x2) -> E ip (lit 0x100007f) -> S (read16 ptr (lit 0x2) (fun (v : V) => ret v))) =>
+    let z := lit 0x0;
+    let two := lit 0x2;
+    let localIP := lit 0x100007f;
+    let n := band size (lit 0xffffffff);
+    let fail := fun (x : V) => ret (wrap z x);
+    let bad := fail (lit 0x16);
+    let error := fun (x y : V) => eq bindOp z (fail x) (fail y);
+    let errors := fun (x y : V) => same bindOp z (fail x) (fail y)
+      (fun (other : E bindOp z) => reject x) (fun (bind : E bindOp z -> UDPVoid) => reject y);
+    let outside := error (lit 0x65) (lit 0x63);
+    let wrong := error (lit 0x61) (lit 0x16);
+    let success := read16 ptr two (fun (v : V) => ret v);
+    let loop := fun (v : V) => eq v localIP success outside;
+    let inet := fun (v : V) => eq v two (read32 ptr (lit 0x4) loop) wrong;
+    let valid := fun (v : V) => eq v z (fail (lit 0xe)) (read16 ptr z inet);
+    let test := cuserOk ptr n z valid;
+    less n (lit 0x10) bad (lt (lit 0x80) n bad test)
+      (fun (short : L n (lit 0x10)) => reject (lit 0x16))
+      (fun (enough : L n (lit 0x10) -> UDPVoid) => less (lit 0x80) n bad test
+        (fun (large : L (lit 0x80) n) => reject (lit 0x16))
+        (fun (fits : L (lit 0x80) n -> UDPVoid) => probe valid
+          (same ok z (fail (lit 0xe)) (read16 ptr z inet)
+            (fun (fault : E ok z) => reject (lit 0xe))
+            (fun (allowed : E ok z -> UDPVoid) => first inet enough fits allowed
+              (same family two (read32 ptr (lit 0x4) loop) wrong
+                (fun (af : E family two) => address loop af
+                  (same ip localIP success outside (port af) (fun (remote : E ip localIP -> UDPVoid) => errors (lit 0x65) (lit 0x63))))
+                (fun (other : E family two -> UDPVoid) => errors (lit 0x61) (lit 0x16)))))))
+
+# Staging boundary: the only rules for delivery or dequeue demand evidence
+# of the preceding guards. Abstract call results are arbitrary.
+
+def UDPStageRecvGuardSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cudpError : V -> (V -> R) -> R)
+    (cudpStageTake : V -> V -> V -> V -> (V -> R) -> R)
+    (desc data flags addrbuf : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> UDPVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> UDPVoid) -> S b) -> S (lt x y a b))
+    (s pending : V)
+    (state : forall (k : V -> R), S (k s) -> S (read64 desc (lit 0x8) k))
+    (poll : forall (k : V -> R), S (k pending) -> S (cudpError s k))
+    (error : (E pending (lit 0x0) -> UDPVoid) -> S (ret pending))
+    (unsupported : (E (band flags (lit 0xffffbf9d)) (lit 0x0) -> UDPVoid) -> S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (take : E pending (lit 0x0) -> E (band flags (lit 0xffffbf9d)) (lit 0x0) ->
+      S (cudpStageTake s data flags addrbuf (fun (v : V) => ret v))),
+    S (Plan_udpStageRecv V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cudpError cudpStageTake desc data flags addrbuf)
+
+theorem UDPStageRecvGuard : UDPStageRecvGuardSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cudpError : V -> (V -> R) -> R)
+    (cudpStageTake : V -> V -> V -> V -> (V -> R) -> R)
+    (desc data flags addrbuf : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> UDPVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> UDPVoid) -> S b) -> S (lt x y a b))
+    (s pending : V)
+    (state : forall (k : V -> R), S (k s) -> S (read64 desc (lit 0x8) k))
+    (poll : forall (k : V -> R), S (k pending) -> S (cudpError s k))
+    (error : (E pending (lit 0x0) -> UDPVoid) -> S (ret pending))
+    (unsupported : (E (band flags (lit 0xffffbf9d)) (lit 0x0) -> UDPVoid) -> S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (take : E pending (lit 0x0) -> E (band flags (lit 0xffffbf9d)) (lit 0x0) ->
+      S (cudpStageTake s data flags addrbuf (fun (v : V) => ret v))) =>
+    let z := lit 0x0;
+    let start := fun (v : V) => cudpStageTake v data flags addrbuf (fun (x : V) => ret x);
+    let run := start s;
+    let masked := band flags (lit 0xffffbf9d);
+    let bad := ret (wrap z (lit 0x5f));
+    let check := fun (e : V) => eq e z (eq masked z run bad) (ret e);
+    state (fun (v : V) => cudpError v (fun (e : V) => eq e z (eq masked z (start v) bad) (ret e))) (poll check
+      (same pending z (eq masked z run bad) (ret pending)
+        (fun (clear : E pending z) => same masked z run bad
+          (take clear) unsupported) error))
+
+def UDPStageSendGuardSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cudpAuto : V -> (V -> R) -> R)
+    (cudpError : V -> (V -> R) -> R)
+    (cudpStageDeliver : V -> V -> V -> V -> (V -> R) -> R)
+    (cudpStageTarget : V -> V -> V -> (V -> R) -> R)
+    (desc data total flags name len : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> UDPVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> UDPVoid) -> S b) -> S (lt x y a b))
+    (s pending : V)
+    (state : forall (k : V -> R), S (k s) -> S (read64 desc (lit 0x8) k))
+    (poll : forall (k : V -> R), S (k pending) -> S (cudpError s k))
+    (error : (E pending (lit 0x0) -> UDPVoid) -> S (ret pending))
+    (unsupported : (E (band flags (lit 0xffffbfbf)) (lit 0x0) -> UDPVoid) -> S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (port bound : V)
+    (target : forall (k : V -> R), E pending (lit 0x0) -> E (band flags (lit 0xffffbfbf)) (lit 0x0) ->
+      S (k port) -> S (cudpStageTarget s name len k))
+    (invalid : L (lit 0xffff) port -> S (ret port))
+    (large : L (lit 0xff0) total -> S (ret (wrap (lit 0x0) (lit 0x5a))))
+    (bind : forall (k : V -> R), (L (lit 0xffff) port -> UDPVoid) -> (L (lit 0xff0) total -> UDPVoid) -> S (k bound) -> S (cudpAuto s k))
+    (failed : (E bound (lit 0x0) -> UDPVoid) -> S (ret bound))
+    (deliver : E pending (lit 0x0) -> E (band flags (lit 0xffffbfbf)) (lit 0x0) ->
+      (L (lit 0xffff) port -> UDPVoid) -> (L (lit 0xff0) total -> UDPVoid) -> E bound (lit 0x0) ->
+      S (cudpStageDeliver s data total port (fun (x : V) => ret x))),
+    S (Plan_udpStageSend V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cudpAuto cudpError cudpStageDeliver cudpStageTarget desc data total flags name len)
+
+theorem UDPStageSendGuard : UDPStageSendGuardSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cudpAuto : V -> (V -> R) -> R)
+    (cudpError : V -> (V -> R) -> R)
+    (cudpStageDeliver : V -> V -> V -> V -> (V -> R) -> R)
+    (cudpStageTarget : V -> V -> V -> (V -> R) -> R)
+    (desc data total flags name len : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> UDPVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> UDPVoid) -> S b) -> S (lt x y a b))
+    (s pending : V)
+    (state : forall (k : V -> R), S (k s) -> S (read64 desc (lit 0x8) k))
+    (poll : forall (k : V -> R), S (k pending) -> S (cudpError s k))
+    (error : (E pending (lit 0x0) -> UDPVoid) -> S (ret pending))
+    (unsupported : (E (band flags (lit 0xffffbfbf)) (lit 0x0) -> UDPVoid) -> S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (port bound : V)
+    (target : forall (k : V -> R), E pending (lit 0x0) -> E (band flags (lit 0xffffbfbf)) (lit 0x0) ->
+      S (k port) -> S (cudpStageTarget s name len k))
+    (invalid : L (lit 0xffff) port -> S (ret port))
+    (large : L (lit 0xff0) total -> S (ret (wrap (lit 0x0) (lit 0x5a))))
+    (bind : forall (k : V -> R), (L (lit 0xffff) port -> UDPVoid) -> (L (lit 0xff0) total -> UDPVoid) -> S (k bound) -> S (cudpAuto s k))
+    (failed : (E bound (lit 0x0) -> UDPVoid) -> S (ret bound))
+    (deliver : E pending (lit 0x0) -> E (band flags (lit 0xffffbfbf)) (lit 0x0) ->
+      (L (lit 0xffff) port -> UDPVoid) -> (L (lit 0xff0) total -> UDPVoid) -> E bound (lit 0x0) ->
+      S (cudpStageDeliver s data total port (fun (x : V) => ret x))) =>
+    let z := lit 0x0;
+    let top := lit 0xffff;
+    let cap := lit 0xff0;
+    let big := ret (wrap z (lit 0x5a));
+    let send := fun (v p : V) => cudpStageDeliver v data total p (fun (x : V) => ret x);
+    let ready := fun (v p e : V) => eq e z (send v p) (ret e);
+    let size := fun (v p : V) => lt cap total big (cudpAuto v (ready v p));
+    let valid := fun (v p : V) => lt top p (ret p) (size v p);
+    let start := fun (v : V) => cudpStageTarget v name len (valid v);
+    let run := start s;
+    let masked := band flags (lit 0xffffbfbf);
+    let bad := ret (wrap z (lit 0x5f));
+    let check := fun (e : V) => eq e z (eq masked z run bad) (ret e);
+    state (fun (v : V) => cudpError v (fun (e : V) => eq e z (eq masked z (start v) bad) (ret e))) (poll check
+      (same pending z (eq masked z run bad) (ret pending)
+        (fun (clear : E pending z) => same masked z run bad
+          (fun (allowed : E masked z) => target (valid s) clear allowed
+            (less top port (ret port) (size s port) invalid
+              (fun (ok : L top port -> UDPVoid) => less cap total big (cudpAuto s (ready s port)) large
+                (fun (fits : L cap total -> UDPVoid) => bind (ready s port) ok fits
+                  (same bound z (send s port) (ret bound) (deliver clear allowed ok fits) failed))))) unsupported) error))
+
+def UDPStageTargetGuardSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cudpAuto : V -> (V -> R) -> R)
+    (s name len : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> UDPVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> UDPVoid) -> S b) -> S (lt x y a b))
+    (family ip port peer : V)
+    (fail : forall (x : V), S (ret (wrap (lit 0x0) x)))
+    (connected : forall (k : V -> R), E len (lit 0x0) -> S (k peer) -> S (read64 s (lit 0x10) k))
+    (missing : forall (k : V -> R), E peer (lit 0x0) -> S (cudpAuto s k))
+    (implicit : (E peer (lit 0x0) -> UDPVoid) -> S (ret peer))
+    (af : forall (k : V -> R), E len (lit 0x10) -> S (k family) -> S (read16 name (lit 0x0) k))
+    (host : forall (k : V -> R), E family (lit 0x2) -> S (k ip) -> S (read32 name (lit 0x4) k))
+    (service : forall (k : V -> R), E ip (lit 0x100007f) -> S (k port) -> S (read16 name (lit 0x2) k))
+    (explicit : E len (lit 0x10) -> E family (lit 0x2) -> E ip (lit 0x100007f) ->
+      (E port (lit 0x0) -> UDPVoid) -> S (ret port)),
+    S (Plan_udpStageTarget V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cudpAuto s name len)
+
+theorem UDPStageTargetGuard : UDPStageTargetGuardSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cudpAuto : V -> (V -> R) -> R)
+    (s name len : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> UDPVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> UDPVoid) -> S b) -> S (lt x y a b))
+    (family ip port peer : V)
+    (fail : forall (x : V), S (ret (wrap (lit 0x0) x)))
+    (connected : forall (k : V -> R), E len (lit 0x0) -> S (k peer) -> S (read64 s (lit 0x10) k))
+    (missing : forall (k : V -> R), E peer (lit 0x0) -> S (cudpAuto s k))
+    (implicit : (E peer (lit 0x0) -> UDPVoid) -> S (ret peer))
+    (af : forall (k : V -> R), E len (lit 0x10) -> S (k family) -> S (read16 name (lit 0x0) k))
+    (host : forall (k : V -> R), E family (lit 0x2) -> S (k ip) -> S (read32 name (lit 0x4) k))
+    (service : forall (k : V -> R), E ip (lit 0x100007f) -> S (k port) -> S (read16 name (lit 0x2) k))
+    (explicit : E len (lit 0x10) -> E family (lit 0x2) -> E ip (lit 0x100007f) ->
+      (E port (lit 0x0) -> UDPVoid) -> S (ret port)) =>
+    let z := lit 0x0;
+    let two := lit 0x2;
+    let loop := lit 0x100007f;
+    let full := lit 0x10;
+    let err := fun (v : V) => ret (wrap z v);
+    let invalid := err (lit 0x16);
+    let wrong := err (lit 0x61);
+    let remote := err (lit 0x65);
+    let auto := fun (v : V) => eq v z (err (lit 0x59)) (ret v);
+    let conn := fun (v : V) => eq v z (cudpAuto s auto) (ret v);
+    let valid := fun (v : V) => eq v z invalid (ret v);
+    let local := fun (v : V) => eq v loop (read16 name two valid) remote;
+    let inet := fun (v : V) => eq v two (read32 name (lit 0x4) local) wrong;
+    let first := read16 name z inet;
+    same len z (read64 s full conn) (eq len full first invalid)
+      (fun (none : E len z) => connected conn none (same peer z (cudpAuto s auto) (ret peer) (missing auto) implicit))
+      (fun (has : E len z -> UDPVoid) => same len full first invalid
+        (fun (size : E len full) => af inet size (same family two (read32 name (lit 0x4) local) wrong
+          (fun (ipv4 : E family two) => host local ipv4 (same ip loop (read16 name two valid) remote
+            (fun (here : E ip loop) => service valid here (same port z invalid (ret port)
+              (fun (zero : E port z) => fail (lit 0x16)) (explicit size ipv4 here)))
+            (fun (away : E ip loop -> UDPVoid) => fail (lit 0x65))))
+          (fun (other : E family two -> UDPVoid) => fail (lit 0x61))))
+        (fun (bad : E len full -> UDPVoid) => fail (lit 0x16)))
+
+def UDPStageTakeGuardSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ckCopy : V -> V -> V -> (V -> R) -> R)
+    (s data flags addrbuf : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> UDPVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> UDPVoid) -> S b) -> S (lt x y a b))
+    (depth head slab payload source : V)
+    (count : forall (k : V -> R), S (k depth) -> S (read64 s (lit 0x20) k))
+    (empty : E depth (lit 0x0) -> S (ret (wrap (lit 0x0) (lit 0xb))))
+    (front : forall (k : V -> R), (E depth (lit 0x0) -> UDPVoid) -> S (k head) -> S (read64 s (lit 0x18) k))
+    (base : forall (k : V -> R), S (k slab) -> S (read64 s (lit 0x28) k))
+    (size : forall (k : V -> R), S (k payload) -> S (read64 (plus slab (shl head (lit 0xc))) (lit 0x0) k))
+    (corrupt : L (lit 0xff0) payload -> S (ret (wrap (lit 0x0) (lit 0x5))))
+    (sender : forall (k : V -> R), (L (lit 0xff0) payload -> UDPVoid) -> S (k source) ->
+      S (read16 (plus slab (shl head (lit 0xc))) (lit 0x8) k))
+    (emit : forall (r : R), S r -> S (write16 addrbuf (lit 0x0) (lit 0x2)
+      (write16 addrbuf (lit 0x2) source (write32 addrbuf (lit 0x4) (lit 0x100007f)
+        (write64 addrbuf (lit 0x8) (lit 0x0) r)))))
+    (copy : forall (r : R), (E depth (lit 0x0) -> UDPVoid) -> (L (lit 0xff0) payload -> UDPVoid) ->
+      (E payload (lit 0x0) -> UDPVoid) -> S r -> S (ckCopy data
+        (plus (plus slab (shl head (lit 0xc))) (lit 0x10)) payload (fun (ignored : V) => r)))
+    (pop : (E depth (lit 0x0) -> UDPVoid) -> E (band flags (lit 0x2)) (lit 0x0) ->
+      S (write64 s (lit 0x18) (band (plus head (lit 0x1)) (lit 0x3))
+        (write64 s (lit 0x20) (sat depth (lit 0x1)) (ret payload))))
+    (peek : (E (band flags (lit 0x2)) (lit 0x0) -> UDPVoid) -> S (ret payload)),
+    S (Plan_udpStageTake V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ckCopy s data flags addrbuf)
+
+theorem UDPStageTakeGuard : UDPStageTakeGuardSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ckCopy : V -> V -> V -> (V -> R) -> R)
+    (s data flags addrbuf : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> UDPVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> UDPVoid) -> S b) -> S (lt x y a b))
+    (depth head slab payload source : V)
+    (count : forall (k : V -> R), S (k depth) -> S (read64 s (lit 0x20) k))
+    (empty : E depth (lit 0x0) -> S (ret (wrap (lit 0x0) (lit 0xb))))
+    (front : forall (k : V -> R), (E depth (lit 0x0) -> UDPVoid) -> S (k head) -> S (read64 s (lit 0x18) k))
+    (base : forall (k : V -> R), S (k slab) -> S (read64 s (lit 0x28) k))
+    (size : forall (k : V -> R), S (k payload) -> S (read64 (plus slab (shl head (lit 0xc))) (lit 0x0) k))
+    (corrupt : L (lit 0xff0) payload -> S (ret (wrap (lit 0x0) (lit 0x5))))
+    (sender : forall (k : V -> R), (L (lit 0xff0) payload -> UDPVoid) -> S (k source) ->
+      S (read16 (plus slab (shl head (lit 0xc))) (lit 0x8) k))
+    (emit : forall (r : R), S r -> S (write16 addrbuf (lit 0x0) (lit 0x2)
+      (write16 addrbuf (lit 0x2) source (write32 addrbuf (lit 0x4) (lit 0x100007f)
+        (write64 addrbuf (lit 0x8) (lit 0x0) r)))))
+    (copy : forall (r : R), (E depth (lit 0x0) -> UDPVoid) -> (L (lit 0xff0) payload -> UDPVoid) ->
+      (E payload (lit 0x0) -> UDPVoid) -> S r -> S (ckCopy data
+        (plus (plus slab (shl head (lit 0xc))) (lit 0x10)) payload (fun (ignored : V) => r)))
+    (pop : (E depth (lit 0x0) -> UDPVoid) -> E (band flags (lit 0x2)) (lit 0x0) ->
+      S (write64 s (lit 0x18) (band (plus head (lit 0x1)) (lit 0x3))
+        (write64 s (lit 0x20) (sat depth (lit 0x1)) (ret payload))))
+    (peek : (E (band flags (lit 0x2)) (lit 0x0) -> UDPVoid) -> S (ret payload)) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let cap := lit 0xff0;
+    let mask := band flags two;
+    let none := ret (wrap z (lit 0xb));
+    let bad := ret (wrap z (lit 0x5));
+    let record := fun (h b : V) => plus b (shl h (lit 0xc));
+    let advance := fun (d h n : V) => write64 s (lit 0x18) (band (plus h one) (lit 0x3))
+      (write64 s (lit 0x20) (sat d one) (ret n));
+    let finish := fun (d h n : V) => eq mask z (advance d h n) (ret n);
+    let move := fun (d h b n : V) => ckCopy data (plus (record h b) (lit 0x10)) n
+      (fun (ignored : V) => finish d h n);
+    let bytes := fun (d h b n : V) => eq n z (finish d h n) (move d h b n);
+    let name := fun (d h b n v : V) => write16 addrbuf z two (write16 addrbuf two v
+      (write32 addrbuf (lit 0x4) (lit 0x100007f) (write64 addrbuf (lit 0x8) z (bytes d h b n))));
+    let send := fun (d h b n : V) => read16 (record h b) (lit 0x8) (name d h b n);
+    let check := fun (d h b n : V) => lt cap n bad (send d h b n);
+    let body := fun (d h b : V) => read64 (record h b) z (check d h b);
+    let entry := fun (d h : V) => read64 s (lit 0x28) (body d h);
+    let start := fun (d : V) => read64 s (lit 0x18) (entry d);
+    let done := finish depth head payload;
+    let ok := fun (live : E depth z -> UDPVoid) => same mask z (advance depth head payload) (ret payload) (pop live) peek;
+    count (fun (d : V) => eq d z none (start d)) (same depth z none (start depth) empty
+      (fun (live : E depth z -> UDPVoid) => front (entry depth) live (base (body depth head)
+        (size (check depth head slab) (less cap payload bad (send depth head slab payload) corrupt
+          (fun (fits : L cap payload -> UDPVoid) => sender (name depth head slab payload) fits
+            (emit (bytes depth head slab payload) (same payload z done (move depth head slab payload)
+              (fun (zero : E payload z) => ok live)
+              (fun (positive : E payload z -> UDPVoid) => copy done live fits positive (ok live))))))))))

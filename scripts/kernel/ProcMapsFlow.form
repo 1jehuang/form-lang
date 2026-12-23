@@ -1,0 +1,122 @@
+import Words
+
+def Plan_pmNext (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (va slot : V) : R :=
+  let bad := ret (lit 0x0);
+  let step := fun (shift : V) =>
+    let n := shl (plus (shr va shift) (lit 0x1)) shift;
+    lt va n (lt (lit 0x800000000000) n bad (ret n)) bad;
+  eq slot (lit 0x15) (step slot)
+    (eq slot (lit 0x1e) (step slot)
+      (eq slot (lit 0x27) (step slot) (step (lit 0xc))))
+
+def Plan_pmLeaf (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (allowed decode : V -> (V -> R) -> R) (slot : V) : R :=
+  let z := lit 0x0;
+  let gap := ret z;
+  lt slot (lit 0xffff800000000000) gap
+    (read64 slot z (fun (bits : V) =>
+      eq (band bits (lit 0x4)) z gap
+        (decode bits (fun (rights : V) =>
+          allowed rights (fun (ok : V) => eq ok z gap (ret bits))))))
+
+def Plan_pmFlag (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (byte : V -> V -> (V -> R) -> R) (out mask ch : V) : R :=
+  let send := fun (c : V) => byte out c (fun (ok : V) => ret ok);
+  eq mask (lit 0x0) (send (lit 0x2d)) (send ch)
+
+def Plan_pmSuffix (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (text : V -> V -> (V -> R) -> R) (shared tail out rights : V) : R :=
+  let send := fun (p : V) => text out p (fun (ok : V) => ret ok);
+  eq (band rights (lit 0x40000000000000)) (lit 0x0) (send tail) (send shared)
+
+def Plan_pmLine (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flag : V -> V -> V -> (V -> R) -> R)
+    (suffix byte hex : V -> V -> (V -> R) -> R)
+    (out start limit rights : V) : R :=
+  let z := lit 0x0;
+  let check := fun (next : R) (ok : V) => eq ok z (ret z) next;
+  let endLine := suffix out rights (check (byte out (lit 0xa) (fun (ok : V) => ret ok)));
+  let x := flag out (band rights (lit 0x4)) (lit 0x78) (check endLine);
+  let w := flag out (band rights (lit 0x2)) (lit 0x77) (check x);
+  let r := flag out (band rights (lit 0x1)) (lit 0x72) (check w);
+  let hi := hex out limit (check (byte out (lit 0x20) (check r)));
+  hex out start (check (byte out (lit 0x2d) (check hi)))
+
+def Plan_pmStat (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (byte number text : V -> V -> (V -> R) -> R)
+    (zeros out total resident : V) : R :=
+  let z := lit 0x0;
+  let check := fun (next : R) (ok : V) => eq ok z (ret z) next;
+  let endLine := text out zeros (check (byte out (lit 0xa) (fun (ok : V) => ret ok)));
+  let second := number out resident (check endLine);
+  number out total (check (byte out (lit 0x20) (check second)))
+
+def Plan_procMaps (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (decode : V -> (V -> R) -> R) (walk : V -> V -> (V -> R) -> R)
+    (leaf : V -> (V -> R) -> R) (line : V -> V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> (V -> R) -> R) (stat : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (out tag : V) : R :=
+  let lo := lit 0x400000;
+  let z := lit 0x0;
+  let init := scan out tag lo lo (lit 0x8) z z;
+  eq tag (lit 0x7) init (eq tag (lit 0x8) init (ret z))
+
+def Plan_procMaps_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (decode : V -> (V -> R) -> R) (walk : V -> V -> (V -> R) -> R)
+    (leaf : V -> (V -> R) -> R) (line : V -> V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> (V -> R) -> R) (stat : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (out tag va start prior total resident : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let hole := lit 0x8;
+  let bad := ret z;
+  let finish := eq tag hole (stat out total resident (fun (t : V) => ret t))
+    (eq prior hole (ret one) (line out start va prior (fun (t : V) => ret t)));
+  eq va (lit 0x800000000000) finish
+    (walk va z (fun (slot : V) => step va slot (fun (next : V) => eq next z bad
+      (leaf slot (fun (bits : V) =>
+        let advance := scan out tag next start prior;
+        let same := advance total resident;
+        let compare := fun (rights : V) =>
+          let beginRun := scan out tag next va rights total resident;
+          eq rights prior same (eq prior hole beginRun
+            (line out start va prior (fun (t : V) => eq t z bad beginRun)));
+        let count := advance (plus total one);
+        eq tag (lit 0x7) (eq bits z (compare hole) (decode bits (fun (p : V) => compare (bor p (band bits (lit 0x40000000000000))))))
+          (eq bits z same (eq (band bits (lit 0xffffffffff000)) z
+            (count resident) (count (plus resident one)))))))))

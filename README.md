@@ -207,13 +207,21 @@ scripts/kernel/build.sh form-kernel
 .lake/serverless/form-kernel --file /form ./form --tree /examples "$PWD/examples" -- /form --check /examples/image.form
 ```
 
-The builder requires all 41 supervisor modules to [implement the same pinned architecture](docs/RESIDENT.md#what-the-builder-requires). Each of the 273 procedures needs both effect bounds and a checked computation model or result equation. For example, changing a page copy from 4,096 to 4,095 bytes can satisfy the same permissions but fails the model check, even after updating the source hash. Try `./form --check scripts/kernel/Pages.form` in the full checkout.
+The builder requires every supervisor module to [implement the same pinned architecture](docs/RESIDENT.md#what-the-builder-requires). Each regular procedure needs both effect bounds and a checked computation model or result equation. For example, changing a page copy from 4,096 to 4,095 bytes can satisfy the same permissions but fails the model check, even after updating the source hash. Try `./form --check scripts/kernel/Pages.form` in the full checkout.
 
 The host build also pins the [independently checked x86 translation](docs/RESIDENT.md#verify-the-linked-supervisor).
 
-The second job runs Form itself in the guest. The [application tests](docs/RESIDENT.md#what-runs-and-what-is-checked) also run build tools and Jcode against a local scripted provider. Use trusted programs and public data only. This is not a production isolation boundary.
+The second job runs Form itself in the guest. By default a job has one CPU, temporary storage and no external network. On KVM you can [bound tasks, use two CPUs, persist a private volume or grant individual TCP destinations](docs/RESIDENT.md#job-limits-and-grants). For example:
 
-The [Linux syscall policy](docs/LINUX-SYSCALLS.md) selects 113 x86-64 routes for new code and freezes 38 more for existing binaries. Unlisted numbers return `-ENOSYS`. The build checks the exact set and the refusal path, not every Linux flag or handler behavior.
+```sh
+volume=$(mktemp -d)
+.lake/serverless/form-kernel --kvm --tasks 4 --volume "$volume" -- /bin/sh -c 'echo retained > /persist/example'
+.lake/serverless/form-kernel --kvm --volume "$volume" -- /usr/bin/cat /persist/example
+```
+
+The [application tests](docs/RESIDENT.md#what-runs-and-what-is-checked) also run build tools and Jcode against a local scripted provider. Use trusted programs and public data only. The ABI is partial and this is not a production isolation boundary.
+
+The [Linux syscall policy](docs/LINUX-SYSCALLS.md) lists the supported x86-64 routes and important limits. The kernel checks the exact set and the refusal path. Running ordinary Linux binaries does not mean every flag, device or operating-system service is implemented. Unlisted numbers return `-ENOSYS`.
 
 The [fixed serial service](docs/RESIDENT.md#reproduce) and [paired demo](docs/SERVERLESS.md) are separate kernels. Run `./form --check FormLang/KernelReset.form` to prove in Form that their [reset loop](docs/FORM-MATH.md#reset-a-range-of-words) clears exactly the requested words in `5 + 5n` Form instructions. Lean independently checks the [emitted Form instructions](docs/LEAN-REFERENCE.md#kernel-programs-and-their-proofs) against behavioral contracts, and each complete x86 object must match its reference. To check a [ported pair of systems proofs](docs/LEAN-REFERENCE.md#port-a-theorem-inventory) without Lean, run `./form --check FormLang/ResidentAgenda.form`.
 

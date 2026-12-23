@@ -1,0 +1,91 @@
+import Words
+
+# Shared v2 continuations. A live handle need not have a namespace node.
+def HandleNode (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (read : V -> V -> (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R) (fd : V) (bad other : R) (next : V -> R) : R :=
+  lookup fd (fun (slot : V) => eq slot (lit 0x0) bad
+    (read slot (lit 0x0) (fun (node : V) => eq node (lit 0x0) other (next node))))
+
+# The namespace represents directories by a zero data field.
+def HandleDirectory (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (read : V -> V -> (V -> R) -> R) (node : V) (other pass : R) : R :=
+  read node (lit 0x8) (fun (data : V) => eq data (lit 0x0) pass other)
+
+def DirHandleMissingLaw : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (read : V -> V -> (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R) (fd : V) (bad other : R) (next : V -> R)
+    (P : R -> Prop)
+    (absent : forall (k : V -> R), P (k (lit 0x0)) -> P (lookup fd k))
+    (zero : forall (y n : R), P y -> P (eq (lit 0x0) (lit 0x0) y n))
+    (deny : P bad),
+  P (HandleNode V R lit eq read lookup fd bad other next)
+
+theorem DirHandleMissingChecked : DirHandleMissingLaw := fun (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (read : V -> V -> (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R) (fd : V) (bad other : R) (next : V -> R)
+    (P : R -> Prop)
+    (absent : forall (k : V -> R), P (k (lit 0x0)) -> P (lookup fd k))
+    (zero : forall (y n : R), P y -> P (eq (lit 0x0) (lit 0x0) y n))
+    (deny : P bad) =>
+  let z := lit 0x0;
+  let inspect := fun (slot : V) => read slot z (fun (node : V) => eq node z other (next node));
+  absent (fun (slot : V) => eq slot z bad (inspect slot)) (zero bad (inspect z) deny)
+
+def DirHandleDataLaw : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (read : V -> V -> (V -> R) -> R) (node : V) (other pass : R)
+    (data : V) (P Q : R -> Prop)
+    (file : forall (k : V -> R), P (k data) -> P (read node (lit 0x8) k))
+    (dir : forall (k : V -> R), Q (k (lit 0x0)) -> Q (read node (lit 0x8) k))
+    (nonzero : forall (y n : R), P n -> P (eq data (lit 0x0) y n))
+    (zero : forall (y n : R), Q y -> Q (eq (lit 0x0) (lit 0x0) y n))
+    (deny : P other) (allow : Q pass),
+  let guard := HandleDirectory V R lit eq read node other pass;
+  forall (Goal : Prop), (P guard -> Q guard -> Goal) -> Goal
+
+theorem DirHandleDataChecked : DirHandleDataLaw := fun (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (read : V -> V -> (V -> R) -> R) (node : V) (other pass : R)
+    (data : V) (P Q : R -> Prop)
+    (file : forall (k : V -> R), P (k data) -> P (read node (lit 0x8) k))
+    (dir : forall (k : V -> R), Q (k (lit 0x0)) -> Q (read node (lit 0x8) k))
+    (nonzero : forall (y n : R), P n -> P (eq data (lit 0x0) y n))
+    (zero : forall (y n : R), Q y -> Q (eq (lit 0x0) (lit 0x0) y n))
+    (deny : P other) (allow : Q pass) =>
+  let guard := HandleDirectory V R lit eq read node other pass;
+  let test := fun (value : V) => eq value (lit 0x0) pass other;
+  fun (Goal : Prop) (join : P guard -> Q guard -> Goal) =>
+    join (file test (nonzero pass other deny)) (dir test (zero pass other allow))
+
+# Both consumers compose these guards before any path or cwd operation.
+# For a live file, observations of ENOTDIR transfer regardless of next.
+def DirHandleFileLaw : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (read : V -> V -> (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R) (fd slot node data : V) (bad other : R) (next : V -> R)
+    (P : R -> Prop)
+    (live : forall (k : V -> R), P (k slot) -> P (lookup fd k))
+    (link : forall (k : V -> R), P (k node) -> P (read slot (lit 0x0) k))
+    (field : forall (k : V -> R), P (k data) -> P (read node (lit 0x8) k))
+    (present : forall (y n : R), P n -> P (eq slot (lit 0x0) y n))
+    (named : forall (y n : R), P n -> P (eq node (lit 0x0) y n))
+    (file : forall (y n : R), P n -> P (eq data (lit 0x0) y n))
+    (deny : P other),
+  P (HandleNode V R lit eq read lookup fd bad other (fun (v : V) =>
+    HandleDirectory V R lit eq read v other (next v)))
+
+theorem DirHandleFileChecked : DirHandleFileLaw := fun (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (read : V -> V -> (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R) (fd slot node data : V) (bad other : R) (next : V -> R)
+    (P : R -> Prop)
+    (live : forall (k : V -> R), P (k slot) -> P (lookup fd k))
+    (link : forall (k : V -> R), P (k node) -> P (read slot (lit 0x0) k))
+    (field : forall (k : V -> R), P (k data) -> P (read node (lit 0x8) k))
+    (present : forall (y n : R), P n -> P (eq slot (lit 0x0) y n))
+    (named : forall (y n : R), P n -> P (eq node (lit 0x0) y n))
+    (file : forall (y n : R), P n -> P (eq data (lit 0x0) y n))
+    (deny : P other) =>
+  let z := lit 0x0;
+  let check := fun (v : V) => HandleDirectory V R lit eq read v other (next v);
+  let test := fun (v : V) => eq v z other (check v);
+  live (fun (s : V) => eq s z bad (read s z test))
+    (present bad (read slot z test) (link test (named other (check node)
+      (field (fun (d : V) => eq d z (next node) other) (file (next node) other deny)))))

@@ -1,0 +1,185 @@
+import EgressFlow
+
+# P can be any observation preserved by pure tests and grant reads.
+# No closure assumption for syscall, store, or authorized is supplied.
+# row describes possible (pointer,index) pairs. The loop rule is ordinary
+# invariant induction on the grant scan, with no premise for other cuts.
+# miss is the word-level absence condition: bit d of mask 1 is clear
+# for each in-range XOR/OR mismatch. Larger differences take the other
+# branch of the executable policy. eqMiss need not hold for a matching row.
+
+def EgressGuardLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (valid : V -> V -> (V -> R) -> R)
+    (ready : V -> V -> V -> (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (authorized : V -> V -> R)
+    (seek verify : V -> V -> V -> V -> R) (closeIt : V -> V -> R)
+    (grants actual attempts peer pool ip port : V)
+    (row : V -> V -> Prop) (host service : V -> V) (P : R -> Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let eight := lit 0x8;
+  let deny := ret (wrap z (lit 0x65));
+  let check := fun (x : V) => eq x z deny (authorized ip port);
+  let match := fun (x : V) (k : V -> R) => Plan_NetMatch V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x;
+  let diff := fun (p : V) => bor (bxor (host p) ip) (bxor (service p) port);
+  let bit := fun (p : V) => band (shr one (diff p)) one;
+  let body := fun (next : V -> V -> V -> V -> V -> R) (p i : V) =>
+    Plan_ngPermit_loop V R lit check eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 match valid next grants ip port z p i;
+  forall (zero : forall (t f : R), P t -> P (eq z z t f))
+    (distinct : forall (t f : R), P f -> P (eq z one t f))
+    (both : forall (x y : V) (t f : R), P t -> P f -> P (eq x y t f))
+    (split : forall (x y : V) (t f : R), P t -> P f -> P (lt x y t f))
+    (loadIp : forall (p i : V), row p i -> forall (k : V -> R), P (k (host p)) -> P (read32 p z k))
+    (loadPort : forall (p i : V), row p i -> forall (k : V -> R), P (k (service p)) -> P (read32 p (lit 0x4) k))
+    (eqMiss : forall (p i : V), row p i -> forall (t f : R), P t -> P (eq (bit p) z t f))
+    (pure : forall (k : V -> R), (forall (x : V), P (k x)) -> P (valid ip port k))
+    (root : row grants z)
+    (advance : forall (p i : V), row p i -> forall (k : V -> V -> R) (f : R),
+      (row (plus p eight) (plus i one) -> P (k (plus p eight) (plus i one))) -> P f ->
+      P (lt (plus i one) eight (k (plus p eight) (plus i one)) f))
+    (scan : V -> V -> V -> V -> V -> R)
+    (ind : (forall (next : V -> V -> V -> V -> V -> R),
+      (forall (p i : V), row p i -> P (next ip port z p i)) ->
+      forall (p i : V), row p i -> P (body next p i)) -> P (scan ip port z grants z))
+    (denied : P deny),
+  let permit := fun (a b mode : V) (k : V -> R) =>
+    Plan_ngPermit V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 match valid scan grants a b mode;
+  P (Plan_ngConnect V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 permit ready sys authorized seek verify closeIt actual attempts peer pool ip port)
+
+theorem EgressGuardChecked : EgressGuardLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (valid : V -> V -> (V -> R) -> R)
+    (ready : V -> V -> V -> (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (authorized : V -> V -> R)
+    (seek verify : V -> V -> V -> V -> R) (closeIt : V -> V -> R)
+    (grants actual attempts peer pool ip port : V)
+    (row : V -> V -> Prop) (host service : V -> V) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let eight := lit 0x8;
+  let deny := ret (wrap z (lit 0x65));
+  let check := fun (x : V) => eq x z deny (authorized ip port);
+  let match := fun (x : V) (k : V -> R) => Plan_NetMatch V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x;
+  let diff := fun (p : V) => bor (bxor (host p) ip) (bxor (service p) port);
+  let bit := fun (p : V) => band (shr one (diff p)) one;
+  let body := fun (next : V -> V -> V -> V -> V -> R) (p i : V) =>
+    Plan_ngPermit_loop V R lit check eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 match valid next grants ip port z p i;
+  fun (zero : forall (t f : R), P t -> P (eq z z t f))
+    (distinct : forall (t f : R), P f -> P (eq z one t f))
+    (both : forall (x y : V) (t f : R), P t -> P f -> P (eq x y t f))
+    (split : forall (x y : V) (t f : R), P t -> P f -> P (lt x y t f))
+    (loadIp : forall (p i : V), row p i -> forall (k : V -> R), P (k (host p)) -> P (read32 p z k))
+    (loadPort : forall (p i : V), row p i -> forall (k : V -> R), P (k (service p)) -> P (read32 p (lit 0x4) k))
+    (eqMiss : forall (p i : V), row p i -> forall (t f : R), P t -> P (eq (bit p) z t f))
+    (pure : forall (k : V -> R), (forall (x : V), P (k x)) -> P (valid ip port k))
+    (root : row grants z)
+    (advance : forall (p i : V), row p i -> forall (k : V -> V -> R) (f : R),
+      (row (plus p eight) (plus i one) -> P (k (plus p eight) (plus i one))) -> P f ->
+      P (lt (plus i one) eight (k (plus p eight) (plus i one)) f))
+    (scan : V -> V -> V -> V -> V -> R)
+    (ind : (forall (next : V -> V -> V -> V -> V -> R),
+      (forall (p i : V), row p i -> P (next ip port z p i)) ->
+      forall (p i : V), row p i -> P (body next p i)) -> P (scan ip port z grants z))
+    (denied : P deny) =>
+  let no := check z;
+  let safe := zero deny (authorized ip port) denied;
+  let empty := fun (p : V) => write32 p z ip (write32 p (lit 0x4) port (check one));
+  let accepted := eq z z (check one) no;
+  let start := ind (fun (next : V -> V -> V -> V -> V -> R)
+      (ih : forall (p i : V), row p i -> P (next ip port z p i))
+      (p i : V) (h : row p i) =>
+    let k := next ip port z;
+    let skip := lt (plus i one) eight (k (plus p eight) (plus i one)) no;
+    let skipSafe := advance p i h k no (ih (plus p eight) (plus i one)) safe;
+    let decide := fun (x : V) => eq x z skip accepted;
+    let test := fun (a b : V) => match (bor (bxor a ip) (bxor b port)) decide;
+    let stop := eq z one (empty p) no;
+    let more := fun (a : V) => read32 p (lit 0x4) (test a);
+    loadIp p i h (fun (a : V) => eq a z stop (more a))
+      (both (host p) z stop (more (host p)) (distinct (empty p) no safe)
+        (loadPort p i h (test (host p))
+          (split (diff p) (lit 0x40) (decide (bit p)) (decide z)
+            (eqMiss p i h skip accepted skipSafe) (zero skip accepted skipSafe)))));
+  let begin := scan ip port z grants z;
+  pure (fun (x : V) => eq x z no begin) (fun (x : V) => both x z no begin safe start)
+
+# Lift the preceding property through public opcode 16, including malformed
+# lengths. Here permit is arbitrary, so it also applies to the exact instance
+# in EgressGuardLaw. No property of the handle path is assumed.
+def EgressDispatchLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (permit : V -> V -> V -> (V -> R) -> R)
+    (ready : V -> V -> V -> (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (authorized : V -> V -> R)
+    (seek verify : V -> V -> V -> V -> R) (closeIt : V -> V -> R)
+    (actual attempts peer pool ip port bytes msg length buf : V)
+    (transfer : V -> (V -> R) -> R)
+    (lookup bounded : V -> V -> V -> V -> V -> V -> V -> R)
+    (charge : V -> V -> V -> V -> V -> V -> R)
+    (P : R -> Prop),
+  let z := lit 0x0;
+
+  let op := lit 0x10;
+  let invalid := ret (wrap z (lit 0x16));
+  let connect := fun (a b : V) (k : V -> R) =>
+    Plan_ngConnect V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 permit ready sys authorized seek verify closeIt actual attempts peer pool a b;
+  let allowed := fun (x : V) (k : V -> R) => Plan_NetAllowed V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x;
+  forall
+    (both : forall (x y : V) (t f : R), P t -> P f -> P (eq x y t f))
+    (split : forall (x y : V) (t f : R), P t -> P f -> P (lt x y t f))
+    (dispatch : forall (t f : R), P t -> P (eq op op t f))
+    (badLength : P invalid) (confined : P (connect ip port ret)),
+  P (Plan_netIO V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 allowed transfer connect ready sys lookup bounded charge bytes msg pool op ip port length buf)
+
+theorem EgressDispatchChecked : EgressDispatchLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (permit : V -> V -> V -> (V -> R) -> R)
+    (ready : V -> V -> V -> (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (authorized : V -> V -> R)
+    (seek verify : V -> V -> V -> V -> R) (closeIt : V -> V -> R)
+    (actual attempts peer pool ip port bytes msg length buf : V)
+    (transfer : V -> (V -> R) -> R)
+    (lookup bounded : V -> V -> V -> V -> V -> V -> V -> R)
+    (charge : V -> V -> V -> V -> V -> V -> R)
+    (P : R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let op := lit 0x10;
+  let invalid := ret (wrap z (lit 0x16));
+  let connect := fun (a b : V) (k : V -> R) =>
+    Plan_ngConnect V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 permit ready sys authorized seek verify closeIt actual attempts peer pool a b;
+  fun
+    (both : forall (x y : V) (t f : R), P t -> P f -> P (eq x y t f))
+    (split : forall (x y : V) (t f : R), P t -> P f -> P (lt x y t f))
+    (dispatch : forall (t f : R), P t -> P (eq op op t f))
+    (badLength : P invalid) (confined : P (connect ip port ret)) =>
+  let request := connect ip port ret;
+  let checked := eq length z request invalid;
+  let other := eq ip z (ret (wrap z (lit 0x9))) (lookup op ip port length buf pool z);
+  let route := eq op op checked other;
+  let safeRoute := dispatch checked other (both length z request invalid confined badLength);
+  let gate := fun (x : V) => eq x z invalid route;
+  let safeGate := fun (x : V) => both x z invalid route badLength safeRoute;
+  let flag := band (shr (lit 0x7f0000) op) one;
+  split op (lit 0x40) (gate flag) (gate z) (safeGate flag) (safeGate z)

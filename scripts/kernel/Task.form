@@ -5,7 +5,7 @@ import Samples
 import RunQueue
 
 system implements Architecture
-# Single CPU. Slots are reused only after reaping; IDs never wrap. An
+# Serialized supervisor. Slots are reused only after reaping; IDs never wrap. An
 # ordinary live or blocked thread owns its private 1 KiB (including the
 # saved frame at 256 and FXSAVE at 512). Its leader owns the address space,
 # heap cursor, cwd, dispositions and file table in the remaining 7 KiB.
@@ -22,6 +22,8 @@ const TASK_FUTEX 3
 const TASK_ZOMBIE 4
 const TASK_DRAIN 5
 const TASK_VFORK 6
+# Joined peer awaiting BSP trap dispatch.
+const TASK_DEFERRED 7
 const K_WAIT 0xfffffffffffff000
 const K_SCHEDULE 0xffffffffffffefff
 const K_FOREVER 0xffffffffffffffff
@@ -70,20 +72,6 @@ store64 p n 16
 return n
 full:
 return 0
-end
-
-proc taskVacant
-local i t state
-i = 1
-scan:
-t = call taskAt i
-state = load64 t
-if state == 0 goto done
-i = i + 1
-if i < TASK_COUNT goto scan
-return 0
-done:
-return t
 end
 
 # True when no other live task depends on this thread group.
@@ -192,6 +180,7 @@ store64 frame 0x23 Frame_cs
 store64 frame 0x202 Frame_flags
 store64 frame sp Frame_sp
 store64 frame 0x1b Frame_ss
+call procCapture
 return 0
 end
 
@@ -348,6 +337,7 @@ local t g ptr ok pid i other state parent root borrowed result owner
 t = call taskSelf
 g = load64 t 16
 pid = load64 g 8
+call fifoAbort t
 if groupExit != 0 goto group
 call robustExit
 ptr = addr tlsState
@@ -371,6 +361,10 @@ return K_SCHEDULE
 group:
 # The process owns precisely one live file table. Drop that once, not per
 # task. The root can be reclaimed only after switching away from it.
+# Abort is idempotent, including when self is the leader.
+call fifoAbort g
+call clockExit pid
+call aioDrop pid
 call fdSweep 0
 borrowed = call taskReleaseVfork g
 root = load64 g 24
@@ -391,6 +385,7 @@ state = load64 other
 if state == 0 goto next
 owner = load64 other 16
 if owner != g goto child
+call fifoAbort other
 store64 other 0
 goto next
 child:
@@ -428,6 +423,14 @@ state = load64 t
 if state == 0 goto sweep
 if state == TASK_ZOMBIE goto sweep
 if state == TASK_DRAIN goto sweep
+# Before another runnable thread can observe this CPU, redirect a
+# preempted rseq section to its abort handler. A bad user record must
+# never result in a resumable frame. Do not consult dead address spaces.
+value = call rseqInterrupt frame
+if value == 0 goto saveFrame
+call taskRetire 11 1
+goto sweep
+saveFrame:
 call taskSave t frame
 sweep:
 remaining = TASK_COUNT
@@ -440,6 +443,7 @@ t = call taskAt i
 state = load64 t
 if state == TASK_RUN goto active
 if state == TASK_RETRY goto active
+if state == TASK_DEFERRED goto active
 if state != TASK_FUTEX goto skip
 when = load64 t 56
 if when == 0 goto skip
@@ -457,17 +461,24 @@ p = load64 p Group_stopped
 if p != 0 goto skip
 restore:
 call taskRestore t frame
+if state == TASK_DEFERRED goto dispatch
 if state == TASK_RUN goto done
+value = call fifoResume t
+if value != 0xffffffffffffeffc goto completeRetry
 value = call linuxCall frame
+completeRetry:
 value = call taskComplete frame value
 if value == 0 goto done
 call taskSave t frame
 skip:
 remaining = remaining - 1
 if remaining != 0 goto next
-call kIdle
+call procIdle
 call kCheckBudget
 goto sweep
 done:
 return 0
+dispatch:
+store64 t 1
+return 1
 end

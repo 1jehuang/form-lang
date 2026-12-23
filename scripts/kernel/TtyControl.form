@@ -1,0 +1,81 @@
+import TtyControlLaw
+
+system implements Architecture
+# Serialized caller supplies a live PTY description of kind 20 or 21.
+proc ptyIoctl desc request arg
+local h master v
+h = load64 desc 8
+v = load64 desc 24
+master = 21 - v
+if request == 0x80045430 goto number
+if request == 0x40045431 goto change
+if request == 0x80045439 goto query
+if request == 0x5441 goto peer
+if request == 0x5401 goto settings
+if request == 0x5402 goto settings
+if request == 0x5403 goto settings
+if request == 0x5404 goto settings
+if request == 0x540b goto settings
+if request == 0x5413 goto settings
+if request == 0x5414 goto settings
+if request == 0x541b goto settings
+# TCGETS2 and TCSETS2/W2/F2 carry the two explicit speed words.
+if request == 0x802c542a goto settings
+if request == 0x402c542b goto settings
+if request == 0x402c542c goto settings
+if request == 0x402c542d goto settings
+v = call ptySession h master request arg
+return v
+settings:
+v = call ptySettings h master request arg
+return v
+number:
+if master == 0 goto notty
+v = call userOk arg 4 1
+if v == 0 goto fault
+v = load64 h 32
+store32 arg v
+return 0
+change:
+if master == 0 goto notty
+v = call userOk arg 4 0
+if v == 0 goto fault
+v = load32 arg
+if v == 0 goto unlock
+store64 h 1 24
+return 0
+unlock:
+store64 h 0 24
+return 0
+query:
+if master == 0 goto notty
+v = call userOk arg 4 1
+if v == 0 goto fault
+v = load64 h 24
+store32 arg v
+return 0
+peer:
+if master == 0 goto ioerror
+# Access modes 0..2, NOCTTY, NONBLOCK, CLOEXEC only.
+v = arg & 0xfffffffffff7f6fc
+if v != 0 goto invalid
+v = arg & 3
+if v == 3 goto invalid
+v = call fdFree 0
+if v >= 256 goto full
+v = call ptySlave v h arg
+full:
+return v
+invalid:
+v = 0 -% 22
+return v
+ioerror:
+v = 0 -% 5
+return v
+notty:
+v = 0 -% 25
+return v
+fault:
+v = 0 -% 14
+return v
+end

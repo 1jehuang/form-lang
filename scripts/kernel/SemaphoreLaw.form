@@ -1,0 +1,444 @@
+import SemaphoreFlow
+
+# Predicate transformers over the actual CPS plans. A proof for arbitrary
+# S can use only the stated rules, e.g. no unrestricted write or memcpy.
+def SemVoid : Prop := forall (P : Prop), P
+
+# The sole copy is a full, successfully probed nonempty vector of at most 500 six-byte entries.
+def SemBoundedCopyLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ckCopy : V -> V -> V -> (V -> R) -> R)
+    (cuserOk : V -> V -> V -> (V -> R) -> R)
+    (buf ops count : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SemVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> SemVoid) -> S b) -> S (lt x y a b))
+    (probe : forall (k : V -> R), (forall (v : V), S (k v)) -> S (cuserOk ops (mul count (lit 0x6)) (lit 0x0) k))
+    (move : forall (v : V), (E count (lit 0x0) -> SemVoid) -> (L (lit 0x1f4) count -> SemVoid) ->
+      (E v (lit 0x0) -> SemVoid) -> S (ckCopy buf ops (mul count (lit 0x6)) (fun (r : V) => ret (lit 0x0)))),
+    S (Plan_semSnapshot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 ckCopy cuserOk buf ops count)
+
+theorem SemBoundedCopy : SemBoundedCopyLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ckCopy : V -> V -> V -> (V -> R) -> R)
+    (cuserOk : V -> V -> V -> (V -> R) -> R)
+    (buf ops count : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SemVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> SemVoid) -> S b) -> S (lt x y a b))
+    (probe : forall (k : V -> R), (forall (v : V), S (k v)) -> S (cuserOk ops (mul count (lit 0x6)) (lit 0x0) k))
+    (move : forall (v : V), (E count (lit 0x0) -> SemVoid) -> (L (lit 0x1f4) count -> SemVoid) ->
+      (E v (lit 0x0) -> SemVoid) -> S (ckCopy buf ops (mul count (lit 0x6)) (fun (r : V) => ret (lit 0x0)))) =>
+    let z := lit 0x0;
+    let bad := lit 0xffffffffffffffea;
+    let fault := lit 0xfffffffffffffff2;
+    let top := lit 0x1f4;
+    let copy := ckCopy buf ops (mul count (lit 0x6)) (fun (r : V) => ret z);
+    let checked := fun (v : V) => eq v z (ret fault) copy;
+    let body := cuserOk ops (mul count (lit 0x6)) z checked;
+    branch count z (ret bad) (lt top count (ret bad) body) (fun (h : E count z) => finish bad)
+      (fun (nz : E count z -> SemVoid) => order top count (ret bad) body (fun (h : L top count) => finish bad)
+        (fun (small : L top count -> SemVoid) => probe checked (fun (v : V) =>
+          branch v z (ret fault) copy (fun (h : E v z) => finish fault)
+            (fun (ok : E v z -> SemVoid) => move v nz small ok))))
+
+# No application without a nonnull set and buffer, bounded count and successful access check.
+def SemAdmissionLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (csemAccess : V -> V -> V -> (V -> R) -> R)
+    (csemApply : V -> V -> V -> V -> (V -> R) -> R)
+    (p buf count ticks : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SemVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> SemVoid) -> S b) -> S (lt x y a b))
+    (access : forall (k : V -> R), (forall (v : V), S (k v)) -> S (csemAccess p buf count k))
+    (applyOk : forall (v : V), (E count (lit 0x0) -> SemVoid) -> (L (lit 0x1f4) count -> SemVoid) ->
+      (E p (lit 0x0) -> SemVoid) -> (E buf (lit 0x0) -> SemVoid) -> E v (lit 0x0) ->
+      S (csemApply p buf count ticks (fun (r : V) => ret r))),
+    S (Plan_semAttempt V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 csemAccess csemApply p buf count ticks)
+
+theorem SemAdmission : SemAdmissionLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (csemAccess : V -> V -> V -> (V -> R) -> R)
+    (csemApply : V -> V -> V -> V -> (V -> R) -> R)
+    (p buf count ticks : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SemVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> SemVoid) -> S b) -> S (lt x y a b))
+    (access : forall (k : V -> R), (forall (v : V), S (k v)) -> S (csemAccess p buf count k))
+    (applyOk : forall (v : V), (E count (lit 0x0) -> SemVoid) -> (L (lit 0x1f4) count -> SemVoid) ->
+      (E p (lit 0x0) -> SemVoid) -> (E buf (lit 0x0) -> SemVoid) -> E v (lit 0x0) ->
+      S (csemApply p buf count ticks (fun (r : V) => ret r))) =>
+    let z := lit 0x0;
+    let bad := lit 0xffffffffffffffea;
+    let top := lit 0x1f4;
+    let run := csemApply p buf count ticks (fun (r : V) => ret r);
+    let checked := fun (v : V) => eq v z run (ret v);
+    let body := csemAccess p buf count checked;
+    let storage := eq buf z (ret bad) body;
+    let live := eq p z (ret bad) storage;
+    branch count z (ret bad) (lt top count (ret bad) live) (fun (h : E count z) => finish bad)
+      (fun (nz : E count z -> SemVoid) => order top count (ret bad) live (fun (h : L top count) => finish bad)
+        (fun (small : L top count -> SemVoid) => branch p z (ret bad) storage (fun (h : E p z) => finish bad)
+          (fun (set : E p z -> SemVoid) => branch buf z (ret bad) body (fun (h : E buf z) => finish bad)
+            (fun (page : E buf z -> SemVoid) => access checked (fun (v : V) =>
+              branch v z run (ret v) (fun (ok : E v z) => applyOk v nz small set page ok)
+                (fun (err : E v z -> SemVoid) => finish v))))))
+
+# Only a drained vector can publish. Other writes target guarded scratch cells after range checks.
+def SemTransactionLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ckCopy : V -> V -> V -> (V -> R) -> R)
+    (ckSleep : V -> (V -> R) -> R)
+    (loop : V -> V -> V -> V -> V -> R)
+    (semStage p ops count ticks stage : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SemVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> SemVoid) -> S b) -> S (lt x y a b))
+    (fetch : forall (offset : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read16 ops offset k))
+    (cell : forall (i : V) (k : V -> R), L i (lit 0x20) -> (forall (v : V), S (k v)) ->
+      S (read16 (plus stage (mul i (lit 0x2))) (lit 0x0) k))
+    (pause : forall (flag : V) (k : V -> R), E flag (lit 0x0) -> (forall (v : V), S (k v)) -> S (ckSleep ticks k))
+    (advance : (E count (lit 0x0) -> SemVoid) -> S (loop p (plus ops (lit 0x6)) (sat count (lit 0x1)) ticks stage))
+    (inc : forall (i v d : V) (r : R), L i (lit 0x20) -> L d (lit 0x8000) ->
+      (L (lit 0x7fff) (plus v d) -> SemVoid) -> S r ->
+      S (write16 (plus stage (mul i (lit 0x2))) (lit 0x0) (plus v d) r))
+    (dec : forall (i v d : V) (r : R), L i (lit 0x20) -> (L d (lit 0x8000) -> SemVoid) ->
+      (L v (sat (lit 0x10000) d) -> SemVoid) -> S r ->
+      S (write16 (plus stage (mul i (lit 0x2))) (lit 0x0) (sat v (sat (lit 0x10000) d)) r))
+    (publish : E count (lit 0x0) -> S (ckCopy p stage (lit 0x40) (fun (v : V) => ret (lit 0x0)))),
+    S (Plan_semApply_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 ckCopy ckSleep loop semStage p ops count ticks stage)
+
+theorem SemTransaction : SemTransactionLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ckCopy : V -> V -> V -> (V -> R) -> R)
+    (ckSleep : V -> (V -> R) -> R)
+    (loop : V -> V -> V -> V -> V -> R)
+    (semStage p ops count ticks stage : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SemVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> SemVoid) -> S b) -> S (lt x y a b))
+    (fetch : forall (offset : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read16 ops offset k))
+    (cell : forall (i : V) (k : V -> R), L i (lit 0x20) -> (forall (v : V), S (k v)) ->
+      S (read16 (plus stage (mul i (lit 0x2))) (lit 0x0) k))
+    (pause : forall (flag : V) (k : V -> R), E flag (lit 0x0) -> (forall (v : V), S (k v)) -> S (ckSleep ticks k))
+    (advance : (E count (lit 0x0) -> SemVoid) -> S (loop p (plus ops (lit 0x6)) (sat count (lit 0x1)) ticks stage))
+    (inc : forall (i v d : V) (r : R), L i (lit 0x20) -> L d (lit 0x8000) ->
+      (L (lit 0x7fff) (plus v d) -> SemVoid) -> S r ->
+      S (write16 (plus stage (mul i (lit 0x2))) (lit 0x0) (plus v d) r))
+    (dec : forall (i v d : V) (r : R), L i (lit 0x20) -> (L d (lit 0x8000) -> SemVoid) ->
+      (L v (sat (lit 0x10000) d) -> SemVoid) -> S r ->
+      S (write16 (plus stage (mul i (lit 0x2))) (lit 0x0) (sat v (sat (lit 0x10000) d)) r))
+    (publish : E count (lit 0x0) -> S (ckCopy p stage (lit 0x40) (fun (v : V) => ret (lit 0x0)))) =>
+    let z := lit 0x0;
+    let top := lit 0x20;
+    let sign := lit 0x8000;
+    let max := lit 0x7fff;
+    let again := lit 0xfffffffffffffff5;
+    let big := lit 0xffffffffffffffe5;
+    let range := lit 0xffffffffffffffde;
+    let commit := ckCopy p stage (lit 0x40) (fun (v : V) => ret z);
+    let step := loop p (plus ops (lit 0x6)) (sat count (lit 0x1)) ticks stage;
+    let wake := fun (v : V) => eq v z (ret again) (ret v);
+    let wait := fun (flag : V) => eq flag z (ckSleep ticks wake) (ret again);
+    let blocked := read16 ops (lit 0x4) wait;
+    let safeWait := fetch (lit 0x4) wait (fun (flag : V) =>
+      branch flag z (ckSleep ticks wake) (ret again)
+        (fun (blocking : E flag z) => pause flag wake blocking (fun (v : V) =>
+          branch v z (ret again) (ret v) (fun (expired : E v z) => finish again)
+            (fun (retry : E v z -> SemVoid) => finish v)))
+        (fun (nowait : E flag z -> SemVoid) => finish again));
+    let addr := fun (i : V) => plus stage (mul i (lit 0x2));
+    let save := fun (i x : V) => write16 (addr i) z x step;
+    let mag := fun (d : V) => sat (lit 0x10000) d;
+    let add := fun (i v d : V) => lt max (plus v d) (ret range) (save i (plus v d));
+    let sub := fun (i v d : V) => lt v (mag d) blocked (save i (sat v (mag d)));
+    let choose := fun (i v d : V) => eq d z (eq v z step blocked) (lt d sign (add i v d) (sub i v d));
+    let delta := fun (i v : V) => read16 ops (lit 0x2) (choose i v);
+    let inspect := fun (i : V) => lt i top (read16 (addr i) z (delta i)) (ret big);
+    branch count z commit (read16 ops z inspect) publish
+      (fun (pending : E count z -> SemVoid) => fetch z inspect (fun (i : V) =>
+        order i top (read16 (addr i) z (delta i)) (ret big)
+          (fun (valid : L i top) => cell i (delta i) valid (fun (v : V) =>
+            fetch (lit 0x2) (choose i v) (fun (d : V) =>
+              branch d z (eq v z step blocked) (lt d sign (add i v d) (sub i v d))
+                (fun (zero : E d z) => branch v z step blocked (fun (ok : E v z) => advance pending)
+                  (fun (busy : E v z -> SemVoid) => safeWait))
+                (fun (alter : E d z -> SemVoid) => order d sign (add i v d) (sub i v d)
+                  (fun (pos : L d sign) => order max (plus v d) (ret range) (save i (plus v d))
+                    (fun (overflow : L max (plus v d)) => finish range)
+                    (fun (fits : L max (plus v d) -> SemVoid) => inc i v d step valid pos fits (advance pending)))
+                  (fun (neg : L d sign -> SemVoid) => order v (mag d) blocked (save i (sat v (mag d)))
+                    (fun (short : L v (mag d)) => safeWait)
+                    (fun (enough : L v (mag d) -> SemVoid) => dec i v d step valid neg enough (advance pending)))))))
+          (fun (outside : L i top -> SemVoid) => finish big)))
+
+# Every set search starts at slot zero, with at most 32 requested members and only supported bits.
+def SemSetLimitLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (csemCreate : V -> V -> V -> V -> (V -> R) -> R)
+    (loop : V -> V -> V -> V -> V -> V -> R)
+    (semSlots key count flags : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SemVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> SemVoid) -> S b) -> S (lt x y a b))
+    (enter : (L (lit 0x20) count -> SemVoid) -> L flags (lit 0x800) ->
+      S (loop key count flags (lit 0x0) semSlots (lit 0x0))),
+    S (Plan_semGet V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 csemCreate loop semSlots key count flags)
+
+theorem SemSetLimit : SemSetLimitLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (csemCreate : V -> V -> V -> V -> (V -> R) -> R)
+    (loop : V -> V -> V -> V -> V -> V -> R)
+    (semSlots key count flags : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SemVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> SemVoid) -> S b) -> S (lt x y a b))
+    (enter : (L (lit 0x20) count -> SemVoid) -> L flags (lit 0x800) ->
+      S (loop key count flags (lit 0x0) semSlots (lit 0x0))) =>
+    let z := lit 0x0;
+    let invalid := lit 0xffffffffffffffea;
+    let refused := lit 0xffffffffffffffa1;
+    let start := loop key count flags z semSlots z;
+    order (lit 0x20) count (ret invalid) (lt flags (lit 0x800) start (ret refused))
+      (fun (large : L (lit 0x20) count) => finish invalid)
+      (fun (ok : L (lit 0x20) count -> SemVoid) => order flags (lit 0x800) start (ret refused)
+        (enter ok) (fun (bad : L flags (lit 0x800) -> SemVoid) => finish refused))
+
+# All table accesses are to one of 64 aligned words. Only an empty entry permits allocating a page.
+def SemBufferLimitLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ckAlloc : V -> (V -> R) -> R)
+    (ctaskAt : V -> (V -> R) -> R)
+    (semBuffers t : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SemVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> SemVoid) -> S b) -> S (lt x y a b))
+    (root : forall (k : V -> R), (forall (b : V), S (k b)) -> S (ctaskAt (lit 0x0) k))
+    (slot : forall (i : V) (k : V -> R), L i (lit 0x40) -> (forall (v : V), S (k v)) ->
+      S (read64 (plus semBuffers (mul i (lit 0x8))) (lit 0x0) k))
+    (allocate : forall (i v : V), L i (lit 0x40) -> E v (lit 0x0) ->
+      S (ckAlloc (lit 0x1000) (fun (page : V) => write64 (plus semBuffers (mul i (lit 0x8))) (lit 0x0) page (ret page)))),
+    S (Plan_semBuffer V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 ckAlloc ctaskAt semBuffers t)
+
+theorem SemBufferLimit : SemBufferLimitLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ckAlloc : V -> (V -> R) -> R)
+    (ctaskAt : V -> (V -> R) -> R)
+    (semBuffers t : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SemVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> SemVoid) -> S b) -> S (lt x y a b))
+    (root : forall (k : V -> R), (forall (b : V), S (k b)) -> S (ctaskAt (lit 0x0) k))
+    (slot : forall (i : V) (k : V -> R), L i (lit 0x40) -> (forall (v : V), S (k v)) ->
+      S (read64 (plus semBuffers (mul i (lit 0x8))) (lit 0x0) k))
+    (allocate : forall (i v : V), L i (lit 0x40) -> E v (lit 0x0) ->
+      S (ckAlloc (lit 0x1000) (fun (page : V) => write64 (plus semBuffers (mul i (lit 0x8))) (lit 0x0) page (ret page)))) =>
+    let z := lit 0x0;
+    let limit := lit 0x40;
+    let addr := fun (i : V) => plus semBuffers (mul i (lit 0x8));
+    let fresh := fun (i : V) => ckAlloc (lit 0x1000) (fun (page : V) => write64 (addr i) z page (ret page));
+    let reuse := fun (i v : V) => eq v z (fresh i) (ret v);
+    let lookup := fun (i : V) => read64 (addr i) z (reuse i);
+    let guarded := fun (i : V) => lt i limit (lookup i) (ret z);
+    root (fun (b : V) => lt t b (ret z) (guarded (shr (sat t b) (lit 0xd)))) (fun (b : V) =>
+      let i := shr (sat t b) (lit 0xd);
+      order t b (ret z) (guarded i) (fun (bad : L t b) => finish z)
+        (fun (above : L t b -> SemVoid) => order i limit (lookup i) (ret z)
+          (fun (small : L i limit) => slot i (reuse i) small (fun (v : V) =>
+            branch v z (fresh i) (ret v) (allocate i v small) (fun (present : E v z -> SemVoid) => finish v)))
+          (fun (large : L i limit -> SemVoid) => finish z)))
+
+# RMID requires a live id. Cell accesses require an in-set index, owner permission and a bounded SETVAL.
+def SemControlLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p index cmd value : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SemVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> SemVoid) -> S b) -> S (lt x y a b))
+    (meta : forall (o : V) (k : V -> R), (E p (lit 0x0) -> SemVoid) -> (forall (x : V), S (k x)) -> S (read64 p o k))
+    (remove : (E p (lit 0x0) -> SemVoid) -> E cmd (lit 0x0) -> S (write64 p (lit 0x0) (lit 0x0) (ret (lit 0x0))))
+    (get : forall (n m : V), L index n -> (E (band m (lit 0x100)) (lit 0x0) -> SemVoid) ->
+      S (read16 (plus (mul index (lit 0x2)) p) (lit 0x20) (fun (v : V) => ret v)))
+    (put : forall (n m : V), L index n -> (E (band m (lit 0x80)) (lit 0x0) -> SemVoid) ->
+      (L (lit 0x7fff) (band value (lit 0xffffffff)) -> SemVoid) ->
+      S (write16 (plus (mul index (lit 0x2)) p) (lit 0x20) (band value (lit 0xffffffff)) (ret (lit 0x0)))),
+    S (Plan_semCtl V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 p index cmd value)
+
+theorem SemControl : SemControlLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p index cmd value : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SemVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> SemVoid) -> S b) -> S (lt x y a b))
+    (meta : forall (o : V) (k : V -> R), (E p (lit 0x0) -> SemVoid) -> (forall (x : V), S (k x)) -> S (read64 p o k))
+    (remove : (E p (lit 0x0) -> SemVoid) -> E cmd (lit 0x0) -> S (write64 p (lit 0x0) (lit 0x0) (ret (lit 0x0))))
+    (get : forall (n m : V), L index n -> (E (band m (lit 0x100)) (lit 0x0) -> SemVoid) ->
+      S (read16 (plus (mul index (lit 0x2)) p) (lit 0x20) (fun (v : V) => ret v)))
+    (put : forall (n m : V), L index n -> (E (band m (lit 0x80)) (lit 0x0) -> SemVoid) ->
+      (L (lit 0x7fff) (band value (lit 0xffffffff)) -> SemVoid) ->
+      S (write16 (plus (mul index (lit 0x2)) p) (lit 0x20) (band value (lit 0xffffffff)) (ret (lit 0x0)))) =>
+    let z := lit 0x0;
+    let bad := lit 0xffffffffffffffea;
+    let denied := lit 0xfffffffffffffff3;
+    let range := lit 0xffffffffffffffde;
+    let refused := lit 0xffffffffffffffa1;
+    let max := lit 0x7fff;
+    let x := band value (lit 0xffffffff);
+    let addr := plus (mul index (lit 0x2)) p;
+    let rd := read16 addr (lit 0x20) (fun (v : V) => ret v);
+    let wr := write16 addr (lit 0x20) x (ret z);
+    let checked := lt max x (ret range) wr;
+    let read := fun (m : V) => eq (band m (lit 0x100)) z (ret denied) rd;
+    let write := fun (m : V) => eq (band m (lit 0x80)) z (ret denied) checked;
+    let mode := fun (m : V) => eq cmd (lit 0xc) (read m) (write m);
+    let select := fun (n : V) => lt index n (read64 p (lit 0x18) mode) (ret bad);
+    let hit := read64 p (lit 0x10) select;
+    let set := eq cmd (lit 0x10) hit (ret refused);
+    let access := eq cmd (lit 0xc) hit set;
+    let drop := write64 p z z (ret z);
+    branch p z (ret bad) (eq cmd z drop access) (fun (absent : E p z) => finish bad)
+      (fun (live : E p z -> SemVoid) =>
+        let safe := meta (lit 0x10) select live (fun (n : V) =>
+          order index n (read64 p (lit 0x18) mode) (ret bad)
+            (fun (small : L index n) => meta (lit 0x18) mode live (fun (m : V) =>
+              branch cmd (lit 0xc) (read m) (write m)
+                (fun (reader : E cmd (lit 0xc)) => branch (band m (lit 0x100)) z (ret denied) rd
+                  (fun (missing : E (band m (lit 0x100)) z) => finish denied) (get n m small))
+                (fun (writer : E cmd (lit 0xc) -> SemVoid) => branch (band m (lit 0x80)) z (ret denied) checked
+                  (fun (missing : E (band m (lit 0x80)) z) => finish denied)
+                  (fun (allowed : E (band m (lit 0x80)) z -> SemVoid) => order max x (ret range) wr
+                    (fun (large : L max x) => finish range) (put n m small allowed)))))
+            (fun (outside : L index n -> SemVoid) => finish bad));
+        branch cmd z drop access (remove live) (fun (other : E cmd z -> SemVoid) =>
+          branch cmd (lit 0xc) hit set (fun (reader : E cmd (lit 0xc)) => safe)
+            (fun (otherCmd : E cmd (lit 0xc) -> SemVoid) => branch cmd (lit 0x10) hit (ret refused)
+              (fun (writer : E cmd (lit 0x10)) => safe) (fun (no : E cmd (lit 0x10) -> SemVoid) => finish refused))))
+
+# An out-of-set entry cannot advance. Nonzero deltas require owner alter, zero preserves the accumulated mask.
+def SemPermissionLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (loop : V -> V -> V -> V -> V -> R)
+    (p ops count n need : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SemVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> SemVoid) -> S b) -> S (lt x y a b))
+    (fetch : forall (o : V) (k : V -> R), (E count (lit 0x0) -> SemVoid) -> (forall (v : V), S (k v)) -> S (read16 ops o k))
+    (check : E count (lit 0x0) -> S (read64 p (lit 0x18) (fun (m : V) =>
+      eq (band m need) (lit 0x0) (ret (lit 0xfffffffffffffff3)) (ret (lit 0x0)))))
+    (same : forall (i d : V), L i n -> E d (lit 0x0) ->
+      S (loop p (plus ops (lit 0x6)) (sat count (lit 0x1)) n need))
+    (alter : forall (i d : V), L i n -> (E d (lit 0x0) -> SemVoid) ->
+      S (loop p (plus ops (lit 0x6)) (sat count (lit 0x1)) n (lit 0x80))),
+    S (Plan_semAccess_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 loop p ops count n need)
+
+theorem SemPermission : SemPermissionLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (loop : V -> V -> V -> V -> V -> R)
+    (p ops count n need : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SemVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> SemVoid) -> S b) -> S (lt x y a b))
+    (fetch : forall (o : V) (k : V -> R), (E count (lit 0x0) -> SemVoid) -> (forall (v : V), S (k v)) -> S (read16 ops o k))
+    (check : E count (lit 0x0) -> S (read64 p (lit 0x18) (fun (m : V) =>
+      eq (band m need) (lit 0x0) (ret (lit 0xfffffffffffffff3)) (ret (lit 0x0)))))
+    (same : forall (i d : V), L i n -> E d (lit 0x0) ->
+      S (loop p (plus ops (lit 0x6)) (sat count (lit 0x1)) n need))
+    (alter : forall (i d : V), L i n -> (E d (lit 0x0) -> SemVoid) ->
+      S (loop p (plus ops (lit 0x6)) (sat count (lit 0x1)) n (lit 0x80))) =>
+    let z := lit 0x0;
+    let big := lit 0xffffffffffffffe5;
+    let refused := lit 0xffffffffffffffa1;
+    let done := read64 p (lit 0x18) (fun (m : V) => eq (band m need) z (ret (lit 0xfffffffffffffff3)) (ret z));
+    let step := loop p (plus ops (lit 0x6)) (sat count (lit 0x1)) n;
+    let choose := fun (d : V) => eq d z (step need) (step (lit 0x80));
+    let delta := read16 ops (lit 0x2) choose;
+    let flags := fun (f : V) => eq f z delta (eq f (lit 0x800) delta (ret refused));
+    let test := fun (i : V) => lt i n (read16 ops (lit 0x4) flags) (ret big);
+    branch count z done (read16 ops z test) check (fun (pending : E count z -> SemVoid) =>
+      fetch z test pending (fun (i : V) => order i n (read16 ops (lit 0x4) flags) (ret big)
+        (fun (valid : L i n) =>
+          let advance := fetch (lit 0x2) choose pending (fun (d : V) =>
+            branch d z (step need) (step (lit 0x80)) (same i d valid) (alter i d valid));
+          fetch (lit 0x4) flags pending (fun (f : V) => branch f z delta (eq f (lit 0x800) delta (ret refused))
+            (fun (plain : E f z) => advance)
+            (fun (bits : E f z -> SemVoid) => branch f (lit 0x800) delta (ret refused)
+              (fun (nowait : E f (lit 0x800)) => advance) (fun (unknown : E f (lit 0x800) -> SemVoid) => finish refused))))
+        (fun (invalid : L i n -> SemVoid) => finish big)))

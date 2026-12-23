@@ -1,0 +1,178 @@
+import Samples
+import TtyStateLaw
+
+system implements Architecture
+# Serialized guest Unix98 pairs. Only fdDrop on the *last* reference to a
+# description can release it. The backing node and storage stay private.
+# Header in ptyTable (8 x 256): master open, open slave descriptions,
+# ever had a slave, locked, index, ring allocation, sid, foreground pgid,
+# termios (36 bytes), padding, winsize, master head/count, slave head/count,
+# committed slave input, output stopped, reserved, node and saved path.
+# Pages: output to master, input to slave, byte-for-byte EOL and EOF marks.
+proc ptyFree
+local h stop v
+h = addr ptyTable
+stop = h + 2048
+scan:
+if h >= stop goto full
+v = load64 h
+if v != 0 goto next
+v = load64 h 8
+if v == 0 goto found
+next:
+h = h + 256
+goto scan
+found:
+return h
+full:
+return 0
+end
+
+# Nondestructive allocation failure. The initial pages come from kAlloc
+# zeroed. Reuse wipes all queue bytes, marks and terminal-specific state,
+# preserving only the reserved node, path, number and allocation.
+proc ptyMaster num flags
+local h p v fd
+h = call ptyFree
+if h == 0 goto full
+p = load64 h 40
+if p != 0 goto wipe
+p = call kAlloc 12288
+if p == 0 goto oom
+store64 h p 40
+goto reset
+wipe:
+call kZero p 12288
+reset:
+p = h + 48
+call kZero p 120
+store64 h 0 16
+store64 h 1 24
+call ptyDefault h
+v = call ptyAttach h
+if v == 0 goto full
+fd = call fdInstall num 0 flags 20
+if fd >= 256 goto rollback
+p = call fdEntry fd
+store64 p h 8
+store64 h 1
+return fd
+rollback:
+call ptyDetach h
+return fd
+full:
+v = 0 -% 28
+return v
+oom:
+v = 0 -% 12
+return v
+end
+
+# fdFree reserved num, flags are checked by fdOpen or TIOCGPTPEER.
+# A failed claim (non-leader, existing owner) does not prevent open.
+proc ptySlave num h flags
+local x fd
+x = load64 h
+if x == 0 goto closed
+x = load64 h 24
+if x != 0 goto closed
+fd = call fdInstall num 0 flags 21
+if fd >= 256 goto done
+x = call fdEntry fd
+store64 x h 8
+x = load64 h 8
+x = x + 1
+store64 h x 8
+store64 h 1 16
+x = flags & 256
+if x != 0 goto done
+x = call taskSelf
+x = load64 x 16
+call ptyClaim h x
+done:
+return fd
+closed:
+x = 0 -% 5
+return x
+end
+
+# Only boot-owned character device markers. Do not follow an arbitrary
+# inode data pointer. A slave header must also point back to this node.
+proc ptyOpen num node flags
+local h p v
+v = flags & 0x10000
+if v != 0 goto notdir
+h = load64 node 8
+p = addr ttyMaster
+if h == p goto master
+p = addr ttyAltMaster
+if h == p goto master
+p = addr ttyConsole
+if h == p goto control
+p = addr ptyTable
+slot:
+if h < p goto bad
+p = h - p
+if p >= 2048 goto bad
+p = p & 255
+if p != 0 goto bad
+v = load64 h 168
+if v != node goto bad
+slave:
+v = call ptySlave num h flags
+return v
+master:
+v = call ptyMaster num flags
+return v
+control:
+p = call taskSelf
+p = load64 p 16
+p = load64 p Job_sid
+h = call ptyOwner p
+if h != 0 goto slave
+bad:
+v = 0 -% 6
+return v
+notdir:
+v = 0 -% 20
+return v
+end
+
+# Revocation keeps a hung-up slave description alive but unusable until
+# its final close. A slave close does not throw away queued master output.
+proc ptyClose desc
+local h x
+h = load64 desc 8
+x = load64 desc 24
+if x == 20 goto master
+x = load64 h 8
+if x == 0 goto done
+x = x - 1
+store64 h x 8
+return 0
+master:
+call ptyRaise h 1
+call ptyRaise h 18
+call ptyDetach h
+store64 h 0 48
+store64 h 0 56
+store64 h 0
+done:
+return 0
+end
+
+proc ptyIO desc buf n writing
+local h master v
+h = load64 desc 8
+v = load64 desc 24
+master = 0
+if v == 21 goto dispatch
+master = 1
+dispatch:
+if writing != 0 goto output
+v = call ptyRead desc h master buf n
+return v
+output:
+v = call ptyWrite desc h master buf n
+return v
+end

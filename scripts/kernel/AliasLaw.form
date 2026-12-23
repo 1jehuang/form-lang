@@ -1,0 +1,77 @@
+import EditFlow
+import DemandFlow
+
+# Observe the actual inspection cut at a loaded leaf. Distinguish abort,
+# advancing without allocation, and all other effects (including reserve).
+def AliasInspect (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (band : V -> V -> V) (bits mode perms : V) (abort next other : R) : R :=
+  let z := lit 0x0;
+  let op := fun (a b : V) => z;
+  let unary := fun (a : V) (k : V -> R) => other;
+  let binary := fun (a b : V) (k : V -> R) => other;
+  let ternary := fun (a b c : V) (k : V -> R) => other;
+  let store := fun (a b c : V) (r : R) => other;
+  Plan_pgEdit_inspect V R lit (fun (a : V) => other) eq lt
+    op op op op band op op op op binary binary binary binary binary
+    (fun (a b : V) (k : V -> R) => k bits) store store store store
+    unary ternary binary binary unary binary binary ternary unary (fun (k : V -> R) => other)
+    binary binary binary
+    (fun (a b c d e f g h : V) => other)
+    (fun (a b c d e f g h i j : V) => other)
+    (fun (a b c d e f g h i : V) => other)
+    (fun (a b c d e f g h i j : V) => next)
+    (fun (a b c d e f : V) => other)
+    (fun (a b c d e f g h : V) => other)
+    (fun (a b c d e f g h : V) => other)
+    (fun (a b : V) => abort) z z perms mode z z z z z z
+
+def AliasDenied : Prop := forall (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (band : V -> V -> V) (bits mode perms : V) (abort next other : R)
+    (live : DemandNo R (eq bits (lit 0x0)))
+    (user : DemandNo R (eq (band bits (lit 0x4)) (lit 0x0)))
+    (shared : DemandNo R (eq (band bits (lit 0x40000000000000)) (lit 0x0)))
+    (P : R -> Prop) (denied : P abort)
+    (violation : forall (Q : Prop),
+      (DemandYes R (eq mode (lit 0x2)) -> Q) ->
+      (DemandNo R (eq mode (lit 0x2)) -> DemandYes R (eq mode (lit 0x3)) ->
+        DemandNo R (lt perms (lit 0x4)) -> Q) ->
+      (DemandNo R (eq mode (lit 0x2)) -> DemandYes R (eq mode (lit 0x3)) ->
+        DemandYes R (lt perms (lit 0x4)) -> DemandNo R (eq (band perms (lit 0x2)) (lit 0x0)) ->
+        DemandYes R (eq (band bits (lit 0x80000000000000)) (lit 0x0)) -> Q) -> Q),
+  P (AliasInspect V R lit eq lt band bits mode perms abort next other)
+
+theorem aliasDenied : AliasDenied := fun (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (band : V -> V -> V) (bits mode perms : V) (abort next other : R)
+    (live : DemandNo R (eq bits (lit 0x0)))
+    (user : DemandNo R (eq (band bits (lit 0x4)) (lit 0x0)))
+    (shared : DemandNo R (eq (band bits (lit 0x40000000000000)) (lit 0x0)))
+    (P : R -> Prop) (denied : P abort)
+    (violation : forall (Q : Prop),
+      (DemandYes R (eq mode (lit 0x2)) -> Q) ->
+      (DemandNo R (eq mode (lit 0x2)) -> DemandYes R (eq mode (lit 0x3)) ->
+        DemandNo R (lt perms (lit 0x4)) -> Q) ->
+      (DemandNo R (eq mode (lit 0x2)) -> DemandYes R (eq mode (lit 0x3)) ->
+        DemandYes R (lt perms (lit 0x4)) -> DemandNo R (eq (band perms (lit 0x2)) (lit 0x0)) ->
+        DemandYes R (eq (band bits (lit 0x80000000000000)) (lit 0x0)) -> Q) -> Q) =>
+  let z := lit 0x0;
+  let merge := eq mode (lit 0x2);
+  let protect := eq mode (lit 0x3);
+  let empty := protect abort (merge other next);
+  let old := merge (eq (band bits (lit 0x100)) z other abort)
+    (protect (eq (band bits (lit 0x20000000000000)) z next
+      (eq (band perms (lit 0x2)) z next other)) next);
+  let authority := eq (band bits (lit 0x80000000000000)) z abort next;
+  let write := eq (band perms (lit 0x2)) z next authority;
+  let rights := lt perms (lit 0x4) write abort;
+  let pinned := merge abort (protect rights next);
+  let dispatch := eq (band bits (lit 0x40000000000000)) z old pinned;
+  live P empty (eq (band bits (lit 0x4)) z abort dispatch)
+    (user P abort dispatch (shared P old pinned (violation (P pinned)
+      (fun (m : DemandYes R merge) => m P abort (protect rights next) denied)
+      (fun (m : DemandNo R merge) (p : DemandYes R protect) (x : DemandNo R (lt perms (lit 0x4))) =>
+        m P abort (protect rights next) (p P rights next (x P write abort denied)))
+      (fun (m : DemandNo R merge) (p : DemandYes R protect) (x : DemandYes R (lt perms (lit 0x4)))
+          (w : DemandNo R (eq (band perms (lit 0x2)) z))
+          (a : DemandYes R (eq (band bits (lit 0x80000000000000)) z)) =>
+        m P abort (protect rights next) (p P rights next (x P write abort
+          (w P next authority (a P abort next denied))))))))

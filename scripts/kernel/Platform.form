@@ -1,3 +1,5 @@
+import SchedulerLaw
+import Capacity
 import PlatformFlow
 import Samples
 
@@ -38,11 +40,256 @@ err = 0 -% 14
 return err
 end
 
+# All visible tasks have the same credentials. A requested mask may
+# include offline bits, but must not remove any online CPU.
+proc platformPin id size ptr
+local n ok bits count err
+n = size & 0xffffffff
+if n == 0 goto invalid
+if n <= 8 goto check
+n = 8
+check:
+ok = call userOk ptr n 0
+if ok == 0 goto fault
+bits = load8 ptr
+ok = call identityTask id
+if ok == 0 goto missing
+count = call cpuCount
+if count == 2 goto dualMask
+if count != 1 goto unsupported
+bits = bits & 1
+if bits == 0 goto invalid
+return 0
+dualMask:
+bits = bits & 3
+if bits == 0 goto invalid
+if bits != 3 goto unsupported
+return 0
+missing:
+err = 0 -% 3
+return err
+fault:
+err = 0 -% 14
+return err
+invalid:
+err = 0 -% 22
+return err
+unsupported:
+err = 0 -% 95
+return err
+end
+
+# No CAP_SYS_NICE, no real-time allowance and no mutable nice state.
+proc platformPolicy policy priority nice flags
+local err
+if policy == 1 goto rt
+if policy == 2 goto rt
+if priority != 0 goto invalid
+if policy == 3 goto unsupported
+if policy == 5 goto unsupported
+if policy == 6 goto unsupported
+if policy != 0 goto invalid
+if nice > 0x7fffffff goto denied
+if nice != 0 goto unsupported
+if flags != 0 goto unsupported
+return 0
+rt:
+if priority == 0 goto invalid
+if priority > 99 goto invalid
+denied:
+err = 0 -% 1
+return err
+invalid:
+err = 0 -% 22
+return err
+unsupported:
+err = 0 -% 95
+return err
+end
+
+proc platformParam id policy ptr
+local ok priority reset value err
+if id > 0x7fffffff goto invalid
+if policy > 0x7fffffff goto invalid
+if ptr == 0 goto invalid
+ok = call userOk ptr 4 0
+if ok == 0 goto fault
+priority = load32 ptr
+ok = call identityTask id
+if ok == 0 goto missing
+reset = policy & 0x40000000
+policy = policy & 0xbfffffff
+value = call platformPolicy policy priority 0 reset
+return value
+missing:
+err = 0 -% 3
+return err
+fault:
+err = 0 -% 14
+return err
+invalid:
+err = 0 -% 22
+return err
+end
+
+# sched_getattr: zero the requested extent, report min(size,56). The guest quantum is one
+# 100 Hz tick. The unclamped upper bound is 1024 (byte 53 is 4).
+proc platformAttr id ptr size flags
+local ok err
+if id > 0x7fffffff goto invalid
+if ptr == 0 goto invalid
+if flags != 0 goto invalid
+if size < 48 goto invalid
+if size > 4096 goto invalid
+ok = call identityTask id
+if ok == 0 goto missing
+ok = call userOk ptr size 1
+if ok == 0 goto fault
+call kZero ptr size
+if size <= 56 goto copy
+size = 56
+copy:
+store32 ptr size
+store64 ptr 10000000 24
+if size < 54 goto done
+store8 ptr 4 53
+done:
+return 0
+missing:
+err = 0 -% 3
+return err
+fault:
+err = 0 -% 14
+return err
+invalid:
+err = 0 -% 22
+return err
+end
+
+# Unknown nonzero extension bytes require E2BIG and size writeback.
+proc platformTune id ptr extra
+local ok size policy flags nice priority runtime value err pos byte
+if id > 0x7fffffff goto invalid
+if ptr == 0 goto invalid
+if extra != 0 goto invalid
+ok = call userOk ptr 4 0
+if ok == 0 goto fault
+size = load32 ptr
+if size != 0 goto sized
+size = 48
+sized:
+if size < 48 goto big
+if size > 4096 goto big
+ok = call userOk ptr size 0
+if ok == 0 goto fault
+pos = ptr + 56
+if size <= 56 goto decode
+size = ptr + size
+scan:
+byte = load8 pos
+if byte != 0 goto big
+pos = pos + 1
+if pos < size goto scan
+decode:
+policy = load32 ptr 4
+flags = load64 ptr 8
+nice = load32 ptr 16
+priority = load32 ptr 20
+runtime = load64 ptr 24
+ok = call identityTask id
+if ok == 0 goto missing
+if flags > 127 goto invalid
+if flags != 0 goto unsupported
+if runtime == 0 goto apply
+if runtime != 10000000 goto unsupported
+apply:
+value = call platformPolicy policy priority nice flags
+return value
+big:
+ok = call userOk ptr 4 1
+if ok == 0 goto fault
+store32 ptr 56
+err = 0 -% 7
+return err
+missing:
+err = 0 -% 3
+return err
+fault:
+err = 0 -% 14
+return err
+invalid:
+err = 0 -% 22
+return err
+unsupported:
+err = 0 -% 95
+return err
+end
+
+# Unlimited means no per-process rlimit, not infinite physical capacity.
+# CPU, FSIZE, DATA, RSS, AS, LOCKS, RTTIME have no additional quota. Core,
+# memory locking, message queues, nice and real-time privileges are unavailable.
+proc platformLimit resource src dst
+local ok soft hard ceiling err
+soft = 0
+hard = 0
+if src == 0 goto select
+ok = call userOk src 16 0
+if ok == 0 goto fault
+soft = load64 src
+hard = load64 src 8
+if soft > hard goto invalid
+select:
+if resource >= 16 goto invalid
+ceiling = 8388608
+if resource == 3 goto compare
+ceiling = 256
+if resource == 7 goto compare
+if resource != 6 goto other
+ceiling = call taskBound
+goto compare
+other:
+ceiling = 0xffffffffffffffff
+if resource < 3 goto compare
+if resource == 5 goto compare
+if resource == 9 goto compare
+if resource == 10 goto compare
+if resource == 15 goto compare
+if resource == 11 goto unsupported
+ceiling = 0
+compare:
+if src == 0 goto output
+if hard > ceiling goto denied
+if hard != ceiling goto unsupported
+if soft != ceiling goto unsupported
+output:
+if dst == 0 goto done
+ok = call userOk dst 16 1
+if ok == 0 goto fault
+store64 dst ceiling
+store64 dst ceiling 8
+done:
+return 0
+denied:
+err = 0 -% 1
+return err
+fault:
+err = 0 -% 14
+return err
+invalid:
+err = 0 -% 22
+return err
+unsupported:
+err = 0 -% 95
+return err
+end
+
 proc platformCall frame
 local nr a b c d ok err id value ticks seconds fraction flags
 nr = load64 frame Frame_rax
 a = load64 frame Frame_rdi
 b = load64 frame Frame_rsi
+if nr == 324 goto barrier
+rest:
 c = load64 frame Frame_rdx
 d = load64 frame Frame_r10
 id = a & 0xffffffff
@@ -52,6 +299,13 @@ if nr == 97 goto getlimit
 if nr == 98 goto usage
 if nr == 99 goto info
 if nr == 100 goto times
+if nr == 141 goto priority
+if nr == 142 goto param
+if nr == 144 goto policy
+if nr == 160 goto setlimit
+if nr == 203 goto pin
+if nr == 314 goto tune
+if nr == 315 goto attr
 if nr == 201 goto unix
 if nr == 204 goto affinity
 if nr == 228 goto clock
@@ -59,33 +313,105 @@ if nr == 229 goto clock
 if nr == 302 goto prlimit
 if nr == 309 goto cpu
 if nr == 318 goto random
+if nr == 159 goto adjtime
+if nr == 305 goto clockAdjust
+if nr == 164 goto clockSet
+if nr == 227 goto clockSet
 err = 0 -% 38
 return err
+adjtime:
+value = call platformClockAdjust 0 a
+return value
+clockAdjust:
+value = call platformClockAdjust id b
+return value
+clockSet:
+value = call platformClockSet nr a b
+return value
+barrier:
+value = call platformBarrier a b
+return value
 uname:
 value = call platformUname a
+return value
+priority:
+if id > 2 goto invalid
+value = b & 0xffffffff
+if value == 0 goto own
+if id == 2 goto user
+if id == 1 goto group
+ok = call identityTask value
+if ok == 0 goto missing
+goto own
+group:
+ok = call identityGroup value 0
+if ok == 0 goto missing
+goto own
+user:
+if value != 1000 goto missing
+own:
+value = c & 0xffffffff
+if value > 0x7fffffff goto denied
+if value != 0 goto unsupported
+return 0
+denied:
+err = 0 -% 13
+return err
+param:
+value = call platformParam id 0 b
+return value
+policy:
+b = b & 0xffffffff
+value = call platformParam id b c
+return value
+pin:
+value = call platformPin id b c
+return value
+tune:
+c = c & 0xffffffff
+value = call platformTune id b c
+return value
+attr:
+c = c & 0xffffffff
+d = d & 0xffffffff
+value = call platformAttr id b c d
+return value
+setlimit:
+if b == 0 goto fault
+value = call platformLimit id b 0
 return value
 getlimit:
 d = b
 if d == 0 goto fault
-goto limit
+c = 0
+goto query
 prlimit:
 if id == 0 goto current
 value = call taskPid
-if id != value goto missing
+if id == value goto current
+ok = call identityTask id
+if ok == 0 goto missing
 current:
 id = b & 0xffffffff
-if c == 0 goto limit
-ok = call userOk c 16 0
-if ok == 0 goto fault
-if id >= 16 goto invalid
-# No mutable limit state shared with the enforcing subsystems.
-goto unsupported
+if c != 0 goto limits
+c = 0
+query:
+if id == 3 goto limit
+if id == 6 goto limit
+if id == 7 goto limit
+limits:
+value = call platformLimit id c d
+return value
 limit:
 if id >= 16 goto invalid
 value = 8388608
 if id == 3 goto copylimit
+if id == 6 goto tasks
 value = 256
 if id != 7 goto unsupported
+goto copylimit
+tasks:
+value = call taskBound
 copylimit:
 if d == 0 goto success
 ok = call userOk d 16 1
@@ -151,7 +477,9 @@ return 0
 affinity:
 if id == 0 goto mask
 value = call taskTid
-if id != value goto missing
+if id == value goto mask
+ok = call identityTask id
+if ok == 0 goto missing
 mask:
 b = b & 0xffffffff
 if b < 8 goto invalid
@@ -159,7 +487,13 @@ value = b & 7
 if value != 0 goto invalid
 ok = call userOk c 8 1
 if ok == 0 goto fault
+reportMask:
+value = call cpuCount
+if value == 2 goto dual
 store64 c 1
+return 8
+dual:
+store64 c 3
 return 8
 unix:
 seconds = call wallSeconds
@@ -287,4 +621,40 @@ err = 0 -% 22
 return err
 success:
 return 0
+end
+
+# Linux int arguments. Only one guest CPU, serialized traps and serializing
+# iretq. No host fence or cross-CPU rendezvous. A vfork borrower has a
+# snapshot, not shared registration storage, so refuse new registrations.
+proc platformBarrier command flags
+local x g
+x = call cpuCount
+if x != 1 goto unsupported
+flags = flags & 0xffffffff
+if flags != 0 goto invalid
+command = command & 0xffffffff
+if command == 0 goto query
+x = call taskSelf
+g = load64 x 16
+if command == 16 goto registerPrivate
+if command != 8 goto invalid
+x = load64 g 1184
+if x != 1 goto denied
+return 0
+registerPrivate:
+x = load64 g 48
+if x != 0 goto unsupported
+store64 g 1 1184
+return 0
+query:
+return 24
+denied:
+x = 0 -% 1
+return x
+invalid:
+x = 0 -% 22
+return x
+unsupported:
+x = 0 -% 95
+return x
 end

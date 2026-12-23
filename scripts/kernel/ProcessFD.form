@@ -1,0 +1,159 @@
+import Frame
+import ProcessFDLaw
+
+system implements Architecture
+# taskNext never wraps. A pid is the generation, not a reusable slot.
+# Only leaders match, including draining leaders with surviving threads.
+proc pdState pid
+local i t state value
+i = 0
+scan:
+t = call taskAt i
+state = load64 t
+if state == 0 goto next
+value = load64 t 16
+if value != t goto next
+value = load64 t 8
+if value == pid goto found
+next:
+i = i + 1
+if i < 64 goto scan
+return 0
+found:
+return state
+end
+
+proc pdReady desc
+local pid state
+pid = load64 desc 8
+state = call pdState pid
+if state == 0 goto gone
+if state == 4 goto exited
+return 0
+exited:
+return 65
+gone:
+return 81
+end
+
+# Inline pid only. fdInstall resets the entire description on reuse.
+proc pdClose desc
+return 0
+end
+
+proc pdOpen pid flags
+local rc num desc
+if pid == 0 goto invalid
+if pid >= 0x80000000 goto invalid
+if flags == 0 goto valid
+if flags != 2048 goto invalid
+valid:
+rc = call pdState pid
+if rc == 0 goto missing
+num = call fdFree 0
+if num >= 256 goto done
+flags = flags | 0x80002
+num = call fdInstall num 0 flags 13
+if num >= 256 goto done
+desc = call fdEntry num
+store64 desc pid 8
+done:
+return num
+invalid:
+rc = 0 -% 22
+return rc
+missing:
+rc = 0 -% 3
+return rc
+end
+
+# Serialized through signalSend. A zombie is still addressable but inert.
+proc pdSend pid sig
+local t rc
+if sig > 64 goto invalid
+t = call signalTarget pid 0 sig
+if t == 0 goto absent
+rc = call taskPid
+rc = call signalSend t sig 0 0 rc
+return rc
+absent:
+rc = call pdState pid
+if rc == 4 goto zombie
+rc = 0 -% 3
+return rc
+zombie:
+return 0
+invalid:
+rc = 0 -% 22
+return rc
+end
+
+# No cross-table access. Even inherited descriptors must name self.
+proc pdDup pid target
+local rc desc
+rc = call taskPid
+if rc != pid goto other
+desc = call fdLookup target
+if desc == 0 goto bad
+rc = call fdFree 0
+if rc >= 256 goto done
+rc = call fdAssign rc desc 1
+done:
+return rc
+other:
+rc = call pdState pid
+if rc == 0 goto missing
+rc = 0 -% 1
+return rc
+missing:
+rc = 0 -% 3
+return rc
+bad:
+rc = 0 -% 9
+return rc
+end
+
+proc pdCall frame
+local nr arg value desc extra rc
+nr = load64 frame Frame_rax
+arg = load64 frame Frame_rdi
+arg = arg & 0xffffffff
+value = load64 frame Frame_rsi
+value = value & 0xffffffff
+if nr == 434 goto open
+extra = load64 frame Frame_rdx
+if nr == 438 goto get
+if nr != 424 goto refused
+rc = load64 frame Frame_r10
+rc = rc & 0xffffffff
+if rc != 0 goto invalid
+goto lookup
+get:
+rc = extra & 0xffffffff
+if rc != 0 goto invalid
+lookup:
+desc = call fdEntry arg
+if desc == 0 goto bad
+rc = load64 desc 24
+if rc != 13 goto bad
+arg = load64 desc 8
+if nr == 438 goto dup
+if extra != 0 goto refused
+rc = call pdSend arg value
+return rc
+dup:
+rc = call pdDup arg value
+return rc
+open:
+rc = call pdOpen arg value
+return rc
+bad:
+rc = 0 -% 9
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+refused:
+rc = 0 -% 38
+return rc
+end

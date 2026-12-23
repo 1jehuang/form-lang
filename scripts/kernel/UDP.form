@@ -1,0 +1,615 @@
+import Frame
+import UDPLaw
+
+system implements Architecture
+# 32 reusable records: live, local/remote network-order ports, FIFO head,
+# depth, persistent lazy packet slab, explicit local address, pending error.
+# Serialized syscalls. No descriptor or user pointers retained in records.
+space udpSlots 2048
+
+proc udpClose desc
+local s
+s = load64 desc 8
+if s == 0 goto done
+store64 s 0
+store64 s 0 8
+store64 desc 0 8
+done:
+return 0
+end
+
+proc udpReady desc
+local s n mask
+s = load64 desc 8
+mask = 4
+n = load64 s 32
+if n == 0 goto errors
+mask = 5
+errors:
+n = load64 s 56
+if n == 0 goto done
+mask = mask | 8
+done:
+return mask
+end
+
+# Port zero requests a free record. Dead records always have port zero.
+proc udpFind port
+local s left x
+s = addr udpSlots
+left = 32
+scan:
+x = load64 s 8
+if x != port goto next
+if port != 0 goto found
+x = load64 s
+if x == 0 goto found
+next:
+s = s + 64
+left = left - 1
+if left != 0 goto scan
+return 0
+found:
+return s
+end
+
+proc udpOpen flags proto
+local x s num
+x = flags & 0xfff7f7f0
+if x != 0 goto invalid
+x = flags & 15
+if x == 0 goto invalid
+if x > 10 goto invalid
+if x != 2 goto bad
+if proto == 0 goto valid
+if proto != 17 goto protocol
+valid:
+num = call fdFree 0
+if num >= 256 goto full
+s = call udpFind 0
+if s == 0 goto exhausted
+x = call fdInstall num 0 flags 16
+if x != num goto fail
+x = call fdEntry num
+if x == 0 goto full
+store64 s 1
+store64 s 0 16
+store64 s 0 24
+store64 s 0 32
+store64 s 0 48
+store64 s 0 56
+store64 x s 8
+return num
+fail:
+return x
+invalid:
+x = 0 -% 22
+return x
+bad:
+x = 0 -% 94
+return x
+protocol:
+x = 0 -% 93
+return x
+full:
+x = 0 -% 24
+return x
+exhausted:
+x = 0 -% 23
+return x
+end
+
+# 32 live records maximum. Try 49152..49183 in network byte order.
+proc udpBind s port
+local x
+x = load64 s 8
+if x != 0 goto bound
+if port == 0 goto auto
+x = call udpFind port
+if x != 0 goto busy
+goto save
+auto:
+port = 192
+retry:
+x = call udpFind port
+if x == 0 goto save
+port = port + 256
+if port < 8384 goto retry
+busy:
+x = 0 -% 98
+return x
+bound:
+x = 0 -% 22
+return x
+save:
+store64 s port 8
+return 0
+end
+
+proc udpAuto s
+local rc
+rc = load64 s 8
+if rc != 0 goto done
+rc = call udpBind s 0
+return rc
+done:
+return 0
+end
+
+# Decode exactly the accessed prefix of sockaddr_in. Only literal loopback.
+proc udpAddr ptr size bindOp
+local rc
+size = size & 0xffffffff
+if size < 16 goto invalid
+if size > 128 goto invalid
+rc = call userOk ptr size 0
+if rc == 0 goto fault
+rc = load16 ptr
+if rc != 2 goto family
+rc = load32 ptr 4
+if rc != 0x0100007f goto address
+rc = load16 ptr 2
+return rc
+family:
+if bindOp != 0 goto invalid
+rc = 0 -% 97
+return rc
+address:
+if bindOp == 0 goto outside
+rc = 0 -% 99
+return rc
+outside:
+rc = 0 -% 101
+return rc
+fault:
+rc = 0 -% 14
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+end
+
+proc udpSet s ptr size nr
+local port rc
+if nr == 49 goto bind
+port = call udpAddr ptr size 0
+if port > 65535 goto error
+if port == 0 goto unsupported
+rc = call udpAuto s
+if rc != 0 goto done
+store64 s port 16
+return 0
+bind:
+port = call udpAddr ptr size 1
+if port > 65535 goto error
+rc = call udpBind s port
+if rc != 0 goto done
+store64 s 1 48
+done:
+return rc
+error:
+return port
+unsupported:
+rc = 0 -% 95
+return rc
+end
+
+# Caller supplies zero IP for unconnected implicit bind (INADDR_ANY).
+proc udpEmit ptr size port ip
+local n rc packed i
+rc = call userOk size 4 1
+if rc == 0 goto fault
+n = load32 size
+if n > 2147483647 goto invalid
+if n < 16 goto short
+n = 16
+short:
+if n == 0 goto done
+rc = call userOk ptr n 1
+if rc == 0 goto fault
+packed = ip << 32
+port = port << 16
+packed = packed | port
+packed = packed | 2
+i = 0
+emit:
+store8 ptr packed
+ptr = ptr + 1
+packed = packed >> 8
+i = i + 1
+if i < n goto emit
+done:
+store32 size 16
+return 0
+fault:
+rc = 0 -% 14
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+end
+
+proc udpName s ptr size nr
+local port ip rc
+port = load64 s 16
+ip = 0x0100007f
+if nr == 52 goto peer
+rc = load64 s 48
+rc = rc | port
+port = load64 s 8
+if rc != 0 goto emit
+ip = 0
+goto emit
+peer:
+if port == 0 goto missing
+emit:
+rc = call udpEmit ptr size port ip
+return rc
+missing:
+rc = 0 -% 107
+return rc
+end
+
+# Drop on full mailbox or mismatched peer. Never overwrite unread data.
+proc udpAdmit depth peer source
+if depth >= 4 goto drop
+if peer == 0 goto ok
+if peer != source goto drop
+ok:
+return 1
+drop:
+return 0
+end
+
+# Four 4096-byte records per lazy slab: payload length, source port, bytes.
+proc udpPush dst source buf n
+local depth x p
+depth = load64 dst 32
+x = load64 dst 16
+x = call udpAdmit depth x source
+if x == 0 goto drop
+p = load64 dst 40
+if p != 0 goto allocated
+p = call kAlloc 16384
+if p == 0 goto memory
+store64 dst p 40
+allocated:
+x = load64 dst 24
+x = x + depth
+x = x & 3
+x = x << 12
+p = p + x
+store64 p n
+store64 p source 8
+p = p + 16
+if n == 0 goto publish
+call kCopy p buf n
+publish:
+depth = depth + 1
+store64 dst depth 32
+drop:
+return n
+memory:
+x = 0 -% 105
+return x
+end
+
+proc udpSend s buf n port
+local rc src dst
+if port > 65535 goto error
+if port == 0 goto invalid
+if n > 4080 goto large
+rc = call udpAuto s
+if rc != 0 goto done
+if n == 0 goto lookup
+rc = call userOk buf n 0
+if rc == 0 goto fault
+lookup:
+dst = call udpFind port
+if dst == 0 goto absent
+src = load64 s 8
+rc = call udpPush dst src buf n
+done:
+return rc
+absent:
+rc = load64 s 16
+if rc != port goto silent
+store64 s 111 56
+silent:
+return n
+error:
+return port
+invalid:
+rc = 0 -% 22
+return rc
+large:
+rc = 0 -% 90
+return rc
+fault:
+rc = 0 -% 14
+return rc
+end
+
+proc udpWrite s buf n
+local port rc
+port = load64 s 16
+if port == 0 goto missing
+rc = call udpSend s buf n port
+return rc
+missing:
+rc = call udpAuto s
+if rc != 0 goto error
+rc = 0 -% 89
+error:
+return rc
+end
+
+proc udpRecv s buf n flags ptr size
+local depth head p len rc
+depth = load64 s 32
+if depth == 0 goto empty
+head = load64 s 24
+p = load64 s 40
+rc = head << 12
+p = p + rc
+len = load64 p
+if n < len goto short
+n = len
+short:
+rc = flags & 2
+if rc != 0 goto copy
+head = head + 1
+head = head & 3
+store64 s head 24
+depth = depth - 1
+store64 s depth 32
+copy:
+if n == 0 goto name
+rc = call userOk buf n 1
+if rc == 0 goto fault
+rc = p + 16
+call kCopy buf rc n
+name:
+if ptr == 0 goto result
+rc = load64 p 8
+rc = call udpEmit ptr size rc 0x0100007f
+if rc != 0 goto error
+result:
+rc = flags & 32
+if rc != 0 goto full
+return n
+full:
+return len
+error:
+return rc
+fault:
+rc = 0 -% 14
+return rc
+empty:
+rc = 0 -% 11
+return rc
+end
+
+proc udpError s
+local e
+e = load64 s 56
+if e == 0 goto done
+store64 s 0 56
+e = 0 -% e
+done:
+return e
+end
+
+proc udpIO desc buf count writing
+local s rc
+s = load64 desc 8
+rc = call udpError s
+if rc != 0 goto done
+if writing == 0 goto read
+rc = call udpWrite s buf count
+return rc
+read:
+if count == 0 goto done
+rc = call udpRecv s buf count 0 0 0
+done:
+return rc
+end
+
+proc udpPacket frame s buf n nr
+local flags ptr size rc
+flags = load64 frame Frame_r10
+ptr = load64 frame Frame_r8
+size = load64 frame Frame_r9
+rc = call udpError s
+if rc != 0 goto done
+if nr == 45 goto recv
+rc = flags & 0xffffbfbf
+if rc != 0 goto unsupported
+if ptr == 0 goto connected
+rc = call udpAddr ptr size 0
+rc = call udpSend s buf n rc
+return rc
+connected:
+rc = call udpWrite s buf n
+return rc
+recv:
+rc = flags & 0xffffbf9d
+if rc != 0 goto unsupported
+rc = call udpRecv s buf n flags ptr size
+done:
+return rc
+unsupported:
+rc = 0 -% 95
+return rc
+end
+
+proc udpCall frame
+local nr fd a b s rc
+nr = load64 frame Frame_rax
+fd = load64 frame Frame_rdi
+fd = fd & 0xffffffff
+a = load64 frame Frame_rsi
+b = load64 frame Frame_rdx
+if nr == 41 goto open
+s = call fdEntry fd
+if s == 0 goto bad
+rc = load64 s 24
+if rc != 16 goto wrong
+s = load64 s 8
+if nr == 42 goto set
+if nr == 49 goto set
+if nr == 51 goto name
+if nr == 52 goto name
+if nr == 44 goto packet
+if nr != 45 goto unsupported
+packet:
+rc = call udpPacket frame s a b nr
+return rc
+name:
+rc = call udpName s a b nr
+return rc
+set:
+rc = call udpSet s a b nr
+return rc
+open:
+if fd != 2 goto family
+a = a & 0xffffffff
+b = b & 0xffffffff
+rc = call udpOpen a b
+return rc
+family:
+rc = 0 -% 97
+return rc
+bad:
+rc = 0 -% 9
+return rc
+wrong:
+rc = 0 -% 88
+return rc
+unsupported:
+rc = 0 -% 95
+return rc
+end
+
+# Internal only: live UDP description, disjoint private 65536-byte data and
+# 16-byte address staging, serialized through scatter. Ports in wire order.
+proc udpStageTarget s name len
+local v
+if len == 0 goto connected
+if len != 16 goto invalid
+v = load16 name
+if v != 2 goto family
+v = load32 name 4
+if v != 0x100007f goto outside
+v = load16 name 2
+if v == 0 goto invalid
+return v
+connected:
+v = load64 s 16
+if v != 0 goto done
+v = call udpAuto s
+if v != 0 goto done
+v = 0 -% 89
+done:
+return v
+invalid:
+v = 0 -% 22
+return v
+family:
+v = 0 -% 97
+return v
+outside:
+v = 0 -% 101
+return v
+end
+
+proc udpStageDeliver s data total port
+local dst v
+dst = call udpFind port
+if dst == 0 goto absent
+v = load64 s 8
+v = call udpPush dst v data total
+return v
+absent:
+v = load64 s 16
+if v != port goto silent
+store64 s 111 56
+silent:
+return total
+end
+
+proc udpStageSend desc data total flags name len
+local s port rc
+s = load64 desc 8
+rc = call udpError s
+if rc != 0 goto done
+rc = flags & 0xffffbfbf
+if rc != 0 goto unsupported
+port = call udpStageTarget s name len
+if port > 65535 goto error
+if total > 4080 goto large
+rc = call udpAuto s
+if rc != 0 goto done
+rc = call udpStageDeliver s data total port
+done:
+return rc
+error:
+return port
+large:
+rc = 0 -% 90
+return rc
+unsupported:
+rc = 0 -% 95
+return rc
+end
+
+proc udpStageTake s data flags addrbuf
+local depth head p payload v
+depth = load64 s 32
+if depth == 0 goto empty
+head = load64 s 24
+p = load64 s 40
+v = head << 12
+p = p + v
+payload = load64 p
+if payload > 4080 goto corrupt
+v = load16 p 8
+store16 addrbuf 2
+store16 addrbuf v 2
+store32 addrbuf 0x0100007f 4
+store64 addrbuf 0 8
+if payload == 0 goto copied
+v = p + 16
+call kCopy data v payload
+copied:
+v = flags & 2
+if v != 0 goto done
+head = head + 1
+head = head & 3
+store64 s head 24
+depth = depth - 1
+store64 s depth 32
+done:
+return payload
+empty:
+v = 0 -% 11
+return v
+corrupt:
+v = 0 -% 5
+return v
+end
+
+proc udpStageRecv desc data flags addrbuf
+local s rc
+s = load64 desc 8
+rc = call udpError s
+if rc != 0 goto done
+rc = flags & 0xffffbf9d
+if rc != 0 goto unsupported
+rc = call udpStageTake s data flags addrbuf
+done:
+return rc
+unsupported:
+rc = 0 -% 95
+return rc
+end

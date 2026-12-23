@@ -1,0 +1,130 @@
+import CloneFlow
+
+# P is any safety observation closed under the indicated machine effects.
+# Less and Le denote unsigned order. In particular no premise restricts
+# what the host supplies. The cut starts positive with a validated ceiling.
+def BoundEntryLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
+    (scan : V -> V -> R)
+    (P : R -> Prop) (Le : V -> V -> Prop)
+    (read : forall (k : V -> R), (forall (n : V), P (k n)) -> P (bound k))
+    (test : forall (x y : V) (a b : R), P a -> (Le y x -> P b) -> P (lt x y a b))
+    (deny : P (ret (lit 0x0)))
+    (start : forall (n : V), Le n (lit 0x40) -> P (scan n (lit 0x1))),
+  P (Plan_taskSpare V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store slot bound scan)
+
+theorem BoundEntry : BoundEntryLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
+    (scan : V -> V -> R)
+    (P : R -> Prop) (Le : V -> V -> Prop)
+    (read : forall (k : V -> R), (forall (n : V), P (k n)) -> P (bound k))
+    (test : forall (x y : V) (a b : R), P a -> (Le y x -> P b) -> P (lt x y a b))
+    (deny : P (ret (lit 0x0)))
+    (start : forall (n : V), Le n (lit 0x40) -> P (scan n (lit 0x1))) =>
+  read (fun (n : V) => lt (lit 0x40) n (ret (lit 0x0)) (scan n (lit 0x1)))
+    (fun (n : V) => test (lit 0x40) n (ret (lit 0x0)) (scan n (lit 0x1)) deny (start n))
+
+# One induction step. At i = n = 1 the true branch has an impossible
+# premise. Only an observed free slot can be returned, and the successor
+# remains positive because the increment is below the physical ceiling.
+def BoundStepLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
+    (scan : V -> V -> R) (n i : V)
+    (P : R -> Prop) (Less Le AtSlot State Same : V -> V -> Prop)
+    (cap : Le n (lit 0x40)) (positive : Less (lit 0x0) i)
+    (trans : Less i n -> Le n (lit 0x40) -> Less i (lit 0x40))
+    (inc : Less i (lit 0x40) -> Less (lit 0x0) (plus i (lit 0x1)))
+    (test : forall (a b : R), (Less i n -> P a) -> P b -> P (lt i n a b))
+    (lookup : forall (k : V -> R), Less (lit 0x0) i -> Less i n -> Less i (lit 0x40) ->
+      (forall (t : V), AtSlot i t -> P (k t)) -> P (slot i k))
+    (load : forall (t : V) (k : V -> R), (forall (s : V), State t s -> P (k s)) -> P (read64 t (lit 0x0) k))
+    (branch : forall (s : V) (a b : R), (Same s (lit 0x0) -> P a) -> P b -> P (eq s (lit 0x0) a b))
+    (deny : P (ret (lit 0x0)))
+    (issue : forall (t s : V), Less (lit 0x0) i -> Less i n -> AtSlot i t -> State t s -> Same s (lit 0x0) -> P (ret t))
+    (resume : Le n (lit 0x40) -> Less (lit 0x0) (plus i (lit 0x1)) -> P (scan n (plus i (lit 0x1)))),
+  P (Plan_taskSpare_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store slot bound scan n i)
+
+theorem BoundStep : BoundStepLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
+    (scan : V -> V -> R) (n i : V)
+    (P : R -> Prop) (Less Le AtSlot State Same : V -> V -> Prop)
+    (cap : Le n (lit 0x40)) (positive : Less (lit 0x0) i)
+    (trans : Less i n -> Le n (lit 0x40) -> Less i (lit 0x40))
+    (inc : Less i (lit 0x40) -> Less (lit 0x0) (plus i (lit 0x1)))
+    (test : forall (a b : R), (Less i n -> P a) -> P b -> P (lt i n a b))
+    (lookup : forall (k : V -> R), Less (lit 0x0) i -> Less i n -> Less i (lit 0x40) ->
+      (forall (t : V), AtSlot i t -> P (k t)) -> P (slot i k))
+    (load : forall (t : V) (k : V -> R), (forall (s : V), State t s -> P (k s)) -> P (read64 t (lit 0x0) k))
+    (branch : forall (s : V) (a b : R), (Same s (lit 0x0) -> P a) -> P b -> P (eq s (lit 0x0) a b))
+    (deny : P (ret (lit 0x0)))
+    (issue : forall (t s : V), Less (lit 0x0) i -> Less i n -> AtSlot i t -> State t s -> Same s (lit 0x0) -> P (ret t))
+    (resume : Le n (lit 0x40) -> Less (lit 0x0) (plus i (lit 0x1)) -> P (scan n (plus i (lit 0x1)))) =>
+  let z := lit 0x0;
+  let next := scan n (plus i (lit 0x1));
+  let choose := fun (t s : V) => eq s z (ret t) next;
+  let inspect := fun (t : V) => read64 t z (choose t);
+  test (slot i inspect) (ret z) (fun (inside : Less i n) =>
+    let physical := trans inside cap;
+    lookup inspect positive inside physical (fun (t : V) (at : AtSlot i t) =>
+      load t (choose t) (fun (s : V) (seen : State t s) =>
+        branch s (ret t) next (issue t s positive inside at seen) (resume cap (inc physical))))) deny
+
+def BoundForkLaw : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (root old z : V) (deny publish : R) (P : R -> Prop) (Different : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), P a -> (Different x y -> P b) -> P (eq x y a b))
+    (failure : P deny) (fresh : Different root z -> Different root old -> P publish),
+  P (forkGate V R eq root old z deny publish)
+
+theorem BoundFork : BoundForkLaw :=
+  fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (root old z : V) (deny publish : R) (P : R -> Prop) (Different : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), P a -> (Different x y -> P b) -> P (eq x y a b))
+    (failure : P deny) (fresh : Different root z -> Different root old -> P publish) =>
+  branch root z deny (eq root old deny publish) failure (fun (nz : Different root z) =>
+    branch root old deny publish failure (fresh nz))
+
+# At the initial cut with a one-slot budget, no taskAt observation is
+# required. Reflexivity of the false arm suffices for complete refusal.
+def BoundOnlyRootLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
+    (scan : V -> V -> R)
+    (P : R -> Prop) (deny : P (ret (lit 0x0)))
+    (equal : forall (x : V) (a b : R), P b -> P (lt x x a b)),
+  P (Plan_taskSpare_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store slot bound scan (lit 0x1) (lit 0x1))
+
+theorem BoundOnlyRoot : BoundOnlyRootLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
+    (scan : V -> V -> R)
+    (P : R -> Prop) (deny : P (ret (lit 0x0)))
+    (equal : forall (x : V) (a b : R), P b -> P (lt x x a b)) =>
+  let one := lit 0x1;
+  let z := lit 0x0;
+  equal one (slot one (fun (t : V) => read64 t z (fun (s : V) =>
+    eq s z (ret t) (scan one (plus one one))))) (ret z) deny

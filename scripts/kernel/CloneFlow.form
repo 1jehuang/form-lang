@@ -1,17 +1,67 @@
 import Words
 
+def forkGate (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (root old z : V) (deny publish : R) : R :=
+  eq root z deny (eq root old deny publish)
+
+# Range checking is arithmetic. No read, write, or materialization of any
+# page in [base, base+span) is needed to compute the candidate user RSP.
+def cloneStackTop (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat : V -> V -> V) (base span : V) (enter : V -> R) (invalid : R) : R :=
+  let z := lit 0x0;
+  let limit := lit 0x800000000000;
+  eq base z (eq span z (enter base) invalid)
+    (eq span z invalid (lt base limit
+      (lt span (sat limit base) (enter (plus base span)) invalid) invalid))
+
+# With unsigned comparison observers, the two strict inequalities imply
+# a nonwrapping, low-half sum. The only other path reuses the old stack.
+def CloneTopLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat : V -> V -> V) (base span : V) (enter : V -> R) (invalid : R)
+    (P : R -> Prop) (Void : Prop) (Is Less : V -> V -> Prop)
+    (choose : forall (a b : V) (y n : R), (Is a b -> P y) -> ((Is a b -> Void) -> P n) -> P (eq a b y n))
+    (below : forall (a b : V) (y n : R), (Less a b -> P y) -> P n -> P (lt a b y n))
+    (bad : P invalid)
+    (same : Is base (lit 0x0) -> Is span (lit 0x0) -> P (enter base))
+    (new : (Is base (lit 0x0) -> Void) -> (Is span (lit 0x0) -> Void) ->
+      Less base (lit 0x800000000000) -> Less span (sat (lit 0x800000000000) base) -> P (enter (plus base span))),
+  P (cloneStackTop V R lit eq lt plus sat base span enter invalid)
+
+theorem cloneTopChecked : CloneTopLaw := fun (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat : V -> V -> V) (base span : V) (enter : V -> R) (invalid : R)
+    (P : R -> Prop) (Void : Prop) (Is Less : V -> V -> Prop)
+    (choose : forall (a b : V) (y n : R), (Is a b -> P y) -> ((Is a b -> Void) -> P n) -> P (eq a b y n))
+    (below : forall (a b : V) (y n : R), (Less a b -> P y) -> P n -> P (lt a b y n))
+    (bad : P invalid)
+    (same : Is base (lit 0x0) -> Is span (lit 0x0) -> P (enter base))
+    (new : (Is base (lit 0x0) -> Void) -> (Is span (lit 0x0) -> Void) ->
+      Less base (lit 0x800000000000) -> Less span (sat (lit 0x800000000000) base) -> P (enter (plus base span))) =>
+  let z := lit 0x0;
+  let limit := lit 0x800000000000;
+  let fresh := enter (plus base span);
+  let range := lt span (sat limit base) fresh invalid;
+  let low := lt base limit range invalid;
+  choose base z (eq span z (enter base) invalid) (eq span z invalid low)
+    (fun (b : Is base z) => choose span z (enter base) invalid (same b) (fun (s : Is span z -> Void) => bad))
+    (fun (b : Is base z -> Void) => choose span z invalid low (fun (s : Is span z) => bad)
+      (fun (s : Is span z -> Void) => below base limit range invalid
+        (fun (l : Less base limit) => below span (sat limit base) fresh invalid (new b s l) bad) bad))
+
 # Only fork bypasses the outstanding-loan check. Both thread policies require a stack.
 def Plan_cloneCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm inherit : V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
+    (unshare : V -> (V -> R) -> R)
     (writable : V -> V -> V -> (V -> R) -> R)
+    (decode : V -> V -> V -> V -> V -> V -> R)
     (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jreserve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jsnapshot : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -20,23 +70,69 @@ def Plan_cloneCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (frame : V) : R :=
   let z := lit 0x0;
   let invalid := ret (wrap z (lit 0x16));
-  let decode := fun (flags stack : V) =>
+  let unsupported := ret (wrap z (lit 0x26));
+  let classic := read64 frame (lit 0x48) (fun (flags : V) =>
+    read64 frame (lit 0x50) (fun (stack : V) =>
+    read64 frame (lit 0x38) (fun (tls : V) =>
+    read64 frame (lit 0x58) (fun (pt : V) =>
+    read64 frame (lit 0x28) (decode frame flags stack tls pt)))));
+  let fields := fun (args flags sig : V) =>
+    let pointers := read64 args (lit 0x10) (fun (ct : V) =>
+      read64 args (lit 0x18) (fun (pt : V) =>
+      read64 args (lit 0x38) (fun (tls : V) =>
+      read64 args (lit 0x28) (fun (base : V) =>
+      read64 args (lit 0x30) (fun (span : V) =>
+        let enter := fun (top : V) => decode frame (bor flags sig) top tls pt ct;
+        cloneStackTop V R lit eq lt plus sat base span enter invalid)))));
+    let process := eq sig (lit 0x11) pointers unsupported;
+    let policy := bxor flags (band flags (lit 0x1380000));
+    let sharing := eq policy z process (eq policy (lit 0x4100) process
+      (eq policy (lit 0x50f00) pointers (eq policy (lit 0x10f00) pointers unsupported)));
+    eq (band flags (lit 0x4000ff)) z
+      (lt (lit 0x40) sig invalid
+        (eq (band flags (lit 0x18000)) z sharing (eq sig z sharing invalid))) invalid;
+  let modern := read64 frame (lit 0x48) (fun (args : V) =>
+    read64 frame (lit 0x50) (fun (size : V) =>
+    extent args size (fun (err : V) => eq err z
+      (read64 args z (fun (flags : V) => read64 args (lit 0x20) (fields args flags))) (ret err))));
+  read64 frame (lit 0x70) (fun (nr : V) =>
+    eq nr (lit 0x110) (read64 frame (lit 0x48) (fun (f : V) => unshare f ret))
+    (eq nr (lit 0x39) (decode frame (lit 0x11) z z z z)
+      (eq nr (lit 0x3a) (decode frame (lit 0x4111) z z z z)
+        (eq nr (lit 0x1b3) modern (eq nr (lit 0x38) classic unsupported)))))
+
+def Plan_cloneCall_decode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 put32 put : V -> V -> V -> R -> R)
+    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (inherit : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
+    (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
+    (unshare : V -> (V -> R) -> R)
+    (writable : V -> V -> V -> (V -> R) -> R)
+    (decode : V -> V -> V -> V -> V -> V -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jsnapshot : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jgroup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (frame flags stack tls pt ct : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
     let policy := bxor flags (band flags (lit 0x1380000));
     self (fun (parent : V) => read64 parent (lit 0x10) (fun (leader : V) =>
-      let accept := jvalidate frame flags stack z z z policy parent leader;
+      let accept := jvalidate frame flags stack tls pt ct policy parent leader;
       let thread := eq stack z invalid accept;
       eq policy (lit 0x11) accept
         (read64 leader (lit 0x30) (fun (loan : V) =>
           eq loan z
             (eq policy (lit 0x4111) accept
-              (eq policy (lit 0x50f00) thread (eq policy (lit 0x10f00) thread invalid)))
-            invalid))));
-  read64 frame (lit 0x70) (fun (nr : V) =>
-    eq nr (lit 0x39) (decode (lit 0x11) z)
-      (eq nr (lit 0x3a) (decode (lit 0x4111) z)
-        (eq nr (lit 0x38)
-          (read64 frame (lit 0x48) (fun (flags : V) => read64 frame (lit 0x50) (decode flags)))
-          (ret (wrap z (lit 0x26))))))
+              (eq (lit 0x50f00) policy thread (eq policy (lit 0x10f00) thread invalid)))
+            invalid))))
 
 # Probe the byte below a nonzero stack and each requested TID word before reservation.
 def Plan_cloneCall_validate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -44,12 +140,15 @@ def Plan_cloneCall_validate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm inherit : V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
+    (unshare : V -> (V -> R) -> R)
     (writable : V -> V -> V -> (V -> R) -> R)
+    (decode : V -> V -> V -> V -> V -> V -> R)
     (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jreserve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jsnapshot : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -60,17 +159,13 @@ def Plan_cloneCall_validate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let fault := ret (wrap z (lit 0xe));
   let ceiling := lit 0x800000000000;
   let one := lit 0x1;
-  let probe := fun (mask offset fallback : V) (k : V -> R) =>
-    eq (band flags mask) z (k fallback)
-      (read64 frame offset (fun (ptr : V) => writable ptr (lit 0x4) one
-        (fun (ok : V) => eq ok z fault (k ptr))));
-  let pointers := fun (base : V) =>
-    probe (lit 0x100000) (lit 0x58) pt (fun (p : V) =>
-      probe (lit 0x1200000) (lit 0x28) ct (fun (c : V) =>
-        jreserve frame flags stack base p c policy parent leader));
-  let checkBase := eq (band flags (lit 0x80000)) z (pointers tls)
-    (read64 frame (lit 0x38) (fun (base : V) =>
-      lt base ceiling (pointers base) (ret (wrap z (lit 0x16)))));
+  let probe := fun (mask ptr : V) (k : R) =>
+    eq (band flags mask) z k
+      (writable ptr (lit 0x4) one (fun (ok : V) => eq ok z fault k));
+  let pointers := probe (lit 0x100000) pt (probe (lit 0x1200000) ct
+    (jreserve frame flags stack tls pt ct policy parent leader));
+  let checkBase := eq (band flags (lit 0x80000)) z pointers
+    (lt tls ceiling pointers (ret (wrap z (lit 0x16))));
   eq stack z checkBase
     (lt stack ceiling
       (writable (sat stack one) one one (fun (ok : V) => eq ok z fault checkBase)) fault)
@@ -81,12 +176,15 @@ def Plan_cloneCall_reserve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm inherit : V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
+    (unshare : V -> (V -> R) -> R)
     (writable : V -> V -> V -> (V -> R) -> R)
+    (decode : V -> V -> V -> V -> V -> V -> R)
     (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jreserve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jsnapshot : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -105,7 +203,8 @@ def Plan_cloneCall_reserve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (cloneSpace (fun (root : V) =>
           let commit := assign root;
           let abort := release root (fun (unused : V) => ret (wrap z (lit 0xe)));
-          eq root z (ret (wrap z (lit 0xc)))
+          let failed := ret (wrap z (lit 0xc));
+          forkGate V R eq root old z failed
             (eq (band flags (lit 0x1000000)) z commit
               (switchTo root (fun (a : V) => writable ct (lit 0x4) (lit 0x1) (fun (ok : V) =>
                 switchTo old (fun (b : V) => eq ok z abort commit)))))))
@@ -117,12 +216,15 @@ def Plan_cloneCall_snapshot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm inherit : V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
+    (unshare : V -> (V -> R) -> R)
     (writable : V -> V -> V -> (V -> R) -> R)
+    (decode : V -> V -> V -> V -> V -> V -> R)
     (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jreserve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jsnapshot : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -135,8 +237,9 @@ def Plan_cloneCall_snapshot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let setBase := eq (band flags (lit 0x80000)) z clearTid (put child (lit 0x50) tls clearTid);
   let overrides := eq stack z setBase (put child (lit 0x1a0) stack setBase);
   let clear := fun (offset : V) => put child offset z;
+  let sequenceReady := eq policy (lit 0x11) overrides (clear (lit 0x1c8) (clear (lit 0x1d0) overrides));
   let reset := clear (lit 0x1b0) (clear (lit 0x80) (clear (lit 0x88)
-    (clear (lit 0xc8) (clear (lit 0x170) overrides))));
+    (clear (lit 0xc8) (clear (lit 0x170) sequenceReady))));
   let inheritRange := fun (offset size : V) (rest : R) =>
     copy (plus child offset) (plus parent offset) size (fun (unused : V) => rest);
   save parent frame (fun (a : V) => zero child (lit 0x2000) (fun (b : V) =>
@@ -150,12 +253,15 @@ def Plan_cloneCall_group (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm inherit : V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
+    (unshare : V -> (V -> R) -> R)
     (writable : V -> V -> V -> (V -> R) -> R)
+    (decode : V -> V -> V -> V -> V -> V -> R)
     (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jreserve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jsnapshot : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -183,12 +289,15 @@ def Plan_cloneCall_publish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm inherit : V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
+    (unshare : V -> (V -> R) -> R)
     (writable : V -> V -> V -> (V -> R) -> R)
+    (decode : V -> V -> V -> V -> V -> V -> R)
     (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jreserve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jsnapshot : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -200,7 +309,419 @@ def Plan_cloneCall_publish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (put frame (lit 0x70) tid (put parent (lit 0x170) tid
       (put parent z (lit 0x6) (ret (lit 0xffffffffffffefff))))));
   let runnable := put child z (lit 0x1) (eq policy (lit 0x4111) suspend (ret tid));
-  let notify := eq pt z runnable (put32 pt z tid runnable);
+  let notify := eq (band flags (lit 0x100000)) z runnable (put32 pt z tid runnable);
   let remote := switchTo root (fun (a : V) =>
     put32 ct z tid (switchTo old (fun (b : V) => notify)));
   eq (band flags (lit 0x1000000)) z notify (eq root old (put32 ct z tid notify) remote)
+
+def Plan_taskSpare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
+    (scan : V -> V -> R) : R :=
+  bound (fun (n : V) => lt (lit 0x40) n (ret (lit 0x0)) (scan n (lit 0x1)))
+
+def Plan_taskSpare_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
+    (scan : V -> V -> R) (n i : V) : R :=
+  lt i n (slot i (fun (t : V) => read64 t (lit 0x0) (fun (state : V) =>
+    eq state (lit 0x0) (ret t) (scan n (plus i (lit 0x1)))))) (ret (lit 0x0))
+
+def Plan_cloneExtent (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 put32 put : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (tail : V -> V -> V -> R) (args size : V) : R :=
+  let z := lit 0x0;
+  lt (lit 0x1000) size (ret (wrap z (lit 0x7)))
+    (lt size (lit 0x40) (ret (wrap z (lit 0x16)))
+      (probe args size z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) (tail args size (lit 0x40)))))
+
+def Plan_cloneExtent_tail (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 put32 put : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (tail : V -> V -> V -> R) (args size : V) (i : V) : R :=
+  let z := lit 0x0;
+  let error := fun (e : V) => ret (wrap z e);
+  lt i size (read8 (plus args i) z (fun (byte : V) =>
+    eq byte z (tail args size (plus i (lit 0x1)))
+      (lt i (lit 0x58) (lt i (lit 0x48) (error (lit 0x26)) (error (lit 0x16))) (error (lit 0x7))))) (ret z)
+
+# No tail scan without both size bounds and a successful whole-range read probe.
+def CloneSizeLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 put32 put : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (tail : V -> V -> V -> R) (args size : V)
+    (P : R -> Prop) (Le : V -> V -> Prop) (Readable : V -> V -> Prop)
+    (bound : forall (x y : V) (a b : R), P a -> (Le y x -> P b) -> P (lt x y a b))
+    (deny : forall (e : V), P (ret (wrap (lit 0x0) e)))
+    (access : forall (k : R), (Readable args size -> P k) ->
+      P (probe args size (lit 0x0) (fun (ok : V) => eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) k)))
+    (start : Le (lit 0x40) size -> Le size (lit 0x1000) -> Readable args size -> P (tail args size (lit 0x40))),
+  P (Plan_cloneExtent V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 put32 put probe tail args size)
+
+theorem CloneSize : CloneSizeLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 put32 put : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (tail : V -> V -> V -> R) (args size : V)
+    (P : R -> Prop) (Le : V -> V -> Prop) (Readable : V -> V -> Prop)
+    (bound : forall (x y : V) (a b : R), P a -> (Le y x -> P b) -> P (lt x y a b))
+    (deny : forall (e : V), P (ret (wrap (lit 0x0) e)))
+    (access : forall (k : R), (Readable args size -> P k) ->
+      P (probe args size (lit 0x0) (fun (ok : V) => eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) k)))
+    (start : Le (lit 0x40) size -> Le size (lit 0x1000) -> Readable args size -> P (tail args size (lit 0x40))) =>
+  let z := lit 0x0;
+  let k := tail args size (lit 0x40);
+  let check := probe args size z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) k);
+  let small := ret (wrap z (lit 0x16));
+  bound (lit 0x1000) size (ret (wrap z (lit 0x7))) (lt size (lit 0x40) small check)
+    (deny (lit 0x7)) (fun (hi : Le size (lit 0x1000)) =>
+      bound size (lit 0x40) small check (deny (lit 0x16))
+        (fun (lo : Le (lit 0x40) size) => access k (start lo hi)))
+
+# Any suffix invariant P preserved by the three optional ABI overrides
+# survives the snapshot via exactly one ownership transition Q.
+def CloneSequenceLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 put32 put : V -> V -> V -> R -> R)
+    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (inherit : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
+    (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
+    (unshare : V -> (V -> R) -> R)
+    (writable : V -> V -> V -> (V -> R) -> R)
+    (decode : V -> V -> V -> V -> V -> V -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jsnapshot : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jgroup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (frame flags stack tls pt ct policy parent leader child old root tid : V)
+    (P Q Safe : R -> Prop) (Own Void : Prop)
+    (prefix : forall (r : R), Q r -> Safe (
+  let z := lit 0x0;
+  let clear := fun (offset : V) => put child offset z;
+  let reset := clear (lit 0x1b0) (clear (lit 0x80) (clear (lit 0x88)
+    (clear (lit 0xc8) (clear (lit 0x170) r))));
+  let inheritRange := fun (offset size : V) (rest : R) =>
+    copy (plus child offset) (plus parent offset) size (fun (unused : V) => rest);
+  save parent frame (fun (a : V) => zero child (lit 0x2000) (fun (b : V) =>
+    put child (lit 0x8) tid
+      (inheritRange (lit 0x50) (lit 0x10) (inheritRange (lit 0x68) (lit 0x10)
+        (inheritRange (lit 0x80) (lit 0x380) reset)))))))
+    (choose : forall (y n : R), (Own -> Q y) -> ((Own -> Void) -> Q n) -> Q (eq policy (lit 0x11) y n))
+    (keep : forall (r : R), Own -> P r -> Q r)
+    (drop : forall (r : R), (Own -> Void) -> P r -> Q
+      (put child (lit 0x1c8) (lit 0x0) (put child (lit 0x1d0) (lit 0x0) r)))
+    (done : P (jgroup frame flags pt ct policy parent leader child old root tid))
+    (branch : forall (x y n : V) (r : R), P r -> P (eq x (lit 0x0) r (put child y n r))),
+  Safe (Plan_cloneCall_snapshot V R
+    lit
+    ret
+    eq lt
+    plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64
+    write8 write16 put32 put
+    resetAlarm
+    extent
+    inherit
+    copy
+    switchTo
+    zero
+    cloneSpace
+    release
+    nextTid
+    save
+    self vacant unshare
+    writable
+    decode
+    jvalidate
+    jreserve
+    jsnapshot
+    jgroup
+    jpublish
+    frame flags stack tls pt ct policy parent leader child old root tid)
+
+theorem CloneSequenceChecked : CloneSequenceLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 put32 put : V -> V -> V -> R -> R)
+    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (inherit : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
+    (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
+    (unshare : V -> (V -> R) -> R)
+    (writable : V -> V -> V -> (V -> R) -> R)
+    (decode : V -> V -> V -> V -> V -> V -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jsnapshot : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jgroup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (frame flags stack tls pt ct policy parent leader child old root tid : V)
+    (P Q Safe : R -> Prop) (Own Void : Prop)
+    (prefix : forall (r : R), Q r -> Safe (
+  let z := lit 0x0;
+  let clear := fun (offset : V) => put child offset z;
+  let reset := clear (lit 0x1b0) (clear (lit 0x80) (clear (lit 0x88)
+    (clear (lit 0xc8) (clear (lit 0x170) r))));
+  let inheritRange := fun (offset size : V) (rest : R) =>
+    copy (plus child offset) (plus parent offset) size (fun (unused : V) => rest);
+  save parent frame (fun (a : V) => zero child (lit 0x2000) (fun (b : V) =>
+    put child (lit 0x8) tid
+      (inheritRange (lit 0x50) (lit 0x10) (inheritRange (lit 0x68) (lit 0x10)
+        (inheritRange (lit 0x80) (lit 0x380) reset)))))))
+    (choose : forall (y n : R), (Own -> Q y) -> ((Own -> Void) -> Q n) -> Q (eq policy (lit 0x11) y n))
+    (keep : forall (r : R), Own -> P r -> Q r)
+    (drop : forall (r : R), (Own -> Void) -> P r -> Q
+      (put child (lit 0x1c8) (lit 0x0) (put child (lit 0x1d0) (lit 0x0) r)))
+    (done : P (jgroup frame flags pt ct policy parent leader child old root tid))
+    (branch : forall (x y n : V) (r : R), P r -> P (eq x (lit 0x0) r (put child y n r))) =>
+  let z := lit 0x0;
+  let joinGroup := jgroup frame flags pt ct policy parent leader child old root tid;
+  let clearTid := eq (band flags (lit 0x200000)) z joinGroup (put child (lit 0x80) ct joinGroup);
+  let setBase := eq (band flags (lit 0x80000)) z clearTid (put child (lit 0x50) tls clearTid);
+  let overrides := eq stack z setBase (put child (lit 0x1a0) stack setBase);
+  let ok := branch stack (lit 0x1a0) stack setBase
+    (branch (band flags (lit 0x80000)) (lit 0x50) tls clearTid
+      (branch (band flags (lit 0x200000)) (lit 0x80) ct joinGroup done));
+  prefix (eq policy (lit 0x11) overrides
+    (put child (lit 0x1c8) z (put child (lit 0x1d0) z overrides)))
+    (choose overrides (put child (lit 0x1c8) z (put child (lit 0x1d0) z overrides))
+      (fun (h : Own) => keep overrides h ok)
+      (fun (h : Own -> Void) => drop overrides h ok))
+
+# For the aligned constants below (< 16 KiB), bits 9..13 count 512-byte
+# blocks. One step is arbitrary. Prefix + ledger + suffix must reconstruct
+# the entire copy, and prefix from its start must reach the ledger.
+def sealBlocks (w : W64) (X : Type) (step : X -> X) (x : X) : X :=
+  let twice := fun (f : X -> X) (y : X) => f (f y);
+  let two := twice step;
+  let four := twice two;
+  let eight := twice four;
+  let l := wLo X;
+  let h := wHi X;
+  let a := w X l l h l l h (step x) x;
+  let b := w X l l h l h l (two a) a;
+  let c := w X l l h l h h (four b) b;
+  let d := w X l l h h l l (eight c) c;
+  w X l l h h l h (twice eight d) d
+
+def SealInside (start size : W64) : Prop := forall (X : Type) (step : X -> X) (x : X)
+    (P : X -> X -> Prop),
+  P (sealBlocks 0x600 X step x) (sealBlocks size X step x) ->
+  P (step (sealBlocks start X step x)) (sealBlocks 0x1800 X step (sealBlocks 0x200 X step (step x)))
+
+# Observe both process policies and the thread path through publication.
+# Keep direct writes and cleanup calls visible to exclude a later ledger
+# overwrite. As elsewhere, alarmReset and fdInherit are call boundaries.
+def SealGroupSpec (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (add read : V -> V -> V) (write move : V -> V -> V -> R -> R)
+    (alarm files : V -> R -> R) (ready : R) (policy leader child root : V) (start size : W64) : R :=
+  let z := lit 0x0;
+  let set := fun (off : W64) => write child (lit off);
+  let clear := fun (off : W64) => set off z;
+  let finish := alarm child (clear 0x468 (files (add child (lit 0x1000)) ready));
+  let reset := clear 0x438 (clear 0x440 (clear 0x448 (clear 0x450 finish)));
+  let inherit := move (add child (lit start)) (add leader (lit start)) (lit size) reset;
+  let fork := set 0x10 child (set 0x18 root (set 0x20 (read leader (lit 0x8)) inherit));
+  let join := set 0x10 leader (clear 0xd0 (set 0xd8 (lit 0x2) (clear 0xe0 ready)));
+  eq policy (lit 0x11) fork (eq policy (lit 0x4111) fork join)
+
+def SealGroupTrace (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (add read : V -> V -> V) (write move : V -> V -> V -> R -> R)
+    (alarm files : V -> R -> R) (ready bad : R) (policy leader child root : V) : R :=
+  let z := lit 0x0;
+  let stop := fun (x : V) => bad;
+  let op := fun (x y : V) => z;
+  let no := fun (k : V -> R) => bad;
+  let noOne := fun (x : V) => no;
+  let noTwo := fun (x y : V) => no;
+  let noThree := fun (x y t : V) => no;
+  let call := fun (f : V -> R -> R) (x : V) (k : V -> R) => f x (k z);
+  let load := fun (x y : V) (k : V -> R) => k (read x y);
+  let copy := fun (x y n : V) (k : V -> R) => move x y n (k z);
+  let six := fun (a b c d e f : V) => bad;
+  let nine := fun (a b c : V) => six;
+  let reject := fun (x y n : V) (r : R) => bad;
+  let less := fun (x y : V) (r s : R) => bad;
+  Plan_cloneCall_group V R lit stop eq less add op op op op op op op op
+    noTwo noTwo noTwo noTwo noTwo load reject reject reject write
+    (call alarm) noTwo (call files) copy noOne noTwo no noOne no noTwo no no noOne noThree
+    six nine nine (fun (a b c d : V) => nine) (fun (a b : V) => nine)
+    (fun (a b c d e f g h i j k : V) => ready) z z z z policy z leader child z root z
+
+def SealGroupLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (add read : V -> V -> V) (write move : V -> V -> V -> R -> R)
+    (alarm files : V -> R -> R) (ready bad : R) (policy leader child root : V) (P : R -> Prop),
+  (SealInside 0x400 0x1c00 ->
+      P (SealGroupSpec V R lit eq add read write move alarm files ready policy leader child root 0x400 0x1c00)) ->
+  P (SealGroupTrace V R lit eq add read write move alarm files ready bad policy leader child root)
+
+theorem checkedSealGroup : SealGroupLaw := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (add read : V -> V -> V) (write move : V -> V -> V -> R -> R)
+    (alarm files : V -> R -> R) (ready bad : R) (policy leader child root : V) (P : R -> Prop)
+    (h : SealInside 0x400 0x1c00 ->
+      P (SealGroupSpec V R lit eq add read write move alarm files ready policy leader child root 0x400 0x1c00)) =>
+  h (fun (X : Type) (step : X -> X) (x : X) (Q : X -> X -> Prop)
+    (inside : Q (sealBlocks 0x600 X step x) (sealBlocks 0x1c00 X step x)) => inside)
+
+def Plan_unshareContext (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> (V -> R) -> R) (current : (V -> R) -> R) (flags : V) : R :=
+  let z := lit 0x0;
+  let ok := ret z;
+  let invalid := ret (wrap z (lit 0x16));
+  let refused := ret (wrap z (lit 0x5f));
+  let denied := ret (wrap z (lit 0x1));
+  eq (band flags (lit 0x7e170f80)) flags
+    (eq flags z ok (current (fun (t : V) => read64 t (lit 0x10) (fun (leader : V) =>
+      scan leader (fun (alone : V) =>
+        let owned := eq alone z (eq (band flags (lit 0x600)) z ok refused) ok;
+        let detached := read64 leader (lit 0x30) (fun (parent : V) => eq parent z owned invalid);
+        let ns := eq (band flags (lit 0x10000000)) z
+          (eq (band flags (lit 0x6e120080)) z detached denied) refused;
+        eq alone z (eq (band flags (lit 0x10010900)) z ns invalid) ns))))) invalid
+# Observe the actual unshare plan with pure task-table queries. All other
+# effects are poison. Success requires either zero flags or evidence for
+# every ownership condition, including BOTH restrictions on shared groups.
+def SoloLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (wrap band read : V -> V -> V)
+    (scan : V -> V) (t flags : V) (P : R -> Prop) (Void : Prop) (Is : V -> V -> Prop)
+    (choose : forall (a b : V) (y n : R), (Is a b -> P y) -> ((Is a b -> Void) -> P n) -> P (eq a b y n))
+    (impossible : Void -> forall (C : Prop), C)
+    (bad : P (ret (wrap (lit 0x0) (lit 0x16))))
+    (empty : Is flags (lit 0x0) -> P (ret (lit 0x0)))
+    (user : (Is (band flags (lit 0x10000000)) (lit 0x0) -> Void) -> P (ret (wrap (lit 0x0) (lit 0x5f))))
+    (admin : Is (band flags (lit 0x10000000)) (lit 0x0) ->
+      (Is (band flags (lit 0x6e120080)) (lit 0x0) -> Void) -> P (ret (wrap (lit 0x0) (lit 0x1))))
+    (split : Is (scan (read t (lit 0x10))) (lit 0x0) ->
+      (Is (band flags (lit 0x600)) (lit 0x0) -> Void) -> P (ret (wrap (lit 0x0) (lit 0x5f))))
+    (accept : Is (band flags (lit 0x7e170f80)) flags ->
+      Is (band flags (lit 0x10000000)) (lit 0x0) -> Is (band flags (lit 0x6e120080)) (lit 0x0) ->
+      Is (read (read t (lit 0x10)) (lit 0x30)) (lit 0x0) ->
+      (Is (scan (read t (lit 0x10))) (lit 0x0) -> Is (band flags (lit 0x10010900)) (lit 0x0)) ->
+      (Is (scan (read t (lit 0x10))) (lit 0x0) -> Is (band flags (lit 0x600)) (lit 0x0)) -> P (ret (lit 0x0))),
+  P (Plan_unshareContext V R lit ret eq (fun (a b : V) (x y : R) => ret flags)
+    band band wrap band band band band band band
+    (fun (a b : V) (k : V -> R) => ret flags) (fun (a b : V) (k : V -> R) => ret flags) (fun (a b : V) (k : V -> R) => ret flags) (fun (a b : V) (k : V -> R) => ret flags) (fun (a b : V) (k : V -> R) => ret flags)
+    (fun (a b : V) (k : V -> R) => k (read a b))
+    (fun (a b c : V) (r : R) => ret flags) (fun (a b c : V) (r : R) => ret flags) (fun (a b c : V) (r : R) => ret flags) (fun (a b c : V) (r : R) => ret flags)
+    (fun (g : V) (k : V -> R) => k (scan g)) (fun (k : V -> R) => k t) flags)
+
+theorem checkedSolo : SoloLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (wrap band read : V -> V -> V)
+    (scan : V -> V) (t flags : V) (P : R -> Prop) (Void : Prop) (Is : V -> V -> Prop)
+    (choose : forall (a b : V) (y n : R), (Is a b -> P y) -> ((Is a b -> Void) -> P n) -> P (eq a b y n))
+    (impossible : Void -> forall (C : Prop), C)
+    (bad : P (ret (wrap (lit 0x0) (lit 0x16))))
+    (empty : Is flags (lit 0x0) -> P (ret (lit 0x0)))
+    (user : (Is (band flags (lit 0x10000000)) (lit 0x0) -> Void) -> P (ret (wrap (lit 0x0) (lit 0x5f))))
+    (admin : Is (band flags (lit 0x10000000)) (lit 0x0) ->
+      (Is (band flags (lit 0x6e120080)) (lit 0x0) -> Void) -> P (ret (wrap (lit 0x0) (lit 0x1))))
+    (split : Is (scan (read t (lit 0x10))) (lit 0x0) ->
+      (Is (band flags (lit 0x600)) (lit 0x0) -> Void) -> P (ret (wrap (lit 0x0) (lit 0x5f))))
+    (accept : Is (band flags (lit 0x7e170f80)) flags ->
+      Is (band flags (lit 0x10000000)) (lit 0x0) -> Is (band flags (lit 0x6e120080)) (lit 0x0) ->
+      Is (read (read t (lit 0x10)) (lit 0x30)) (lit 0x0) ->
+      (Is (scan (read t (lit 0x10))) (lit 0x0) -> Is (band flags (lit 0x10010900)) (lit 0x0)) ->
+      (Is (scan (read t (lit 0x10))) (lit 0x0) -> Is (band flags (lit 0x600)) (lit 0x0)) -> P (ret (lit 0x0))) =>
+  let z := lit 0x0;
+  let g := read t (lit 0x10);
+  let a := scan g;
+  let parent := read g (lit 0x30);
+  let mask := band flags (lit 0x7e170f80);
+  let thread := band flags (lit 0x10010900);
+  let files := band flags (lit 0x600);
+  let u := band flags (lit 0x10000000);
+  let ns := band flags (lit 0x6e120080);
+  let ok := ret z;
+  let invalid := ret (wrap z (lit 0x16));
+  let unsupported := ret (wrap z (lit 0x5f));
+  let denied := ret (wrap z (lit 0x1));
+  let shared := eq files z ok unsupported;
+  let own := eq a z shared ok;
+  let free := eq parent z own invalid;
+  let cap := eq ns z free denied;
+  let check := eq u z cap unsupported;
+  let group := eq thread z check invalid;
+  let nonempty := eq a z group check;
+  choose mask flags (eq flags z ok nonempty) invalid (fun (valid : Is mask flags) =>
+    let permit := fun (threadOK : Is a z -> Is thread z) =>
+      choose u z cap unsupported (fun (noUser : Is u z) =>
+        choose ns z free denied (fun (local : Is ns z) =>
+          choose parent z own invalid (fun (detached : Is parent z) =>
+            choose a z shared ok (fun (many : Is a z) =>
+              choose files z ok unsupported (fun (private : Is files z) =>
+                accept valid noUser local detached threadOK (fun (m : Is a z) => private))
+                (split many)) (fun (one : Is a z -> Void) => accept valid noUser local detached threadOK (fun (many : Is a z) => impossible (one many) (Is files z))))
+            (fun (borrowed : Is parent z -> Void) => bad)) (admin noUser)) user;
+    choose flags z ok nonempty empty (fun (nz : Is flags z -> Void) =>
+      choose a z group check (fun (many : Is a z) =>
+        choose thread z check invalid (fun (clear : Is thread z) =>
+          permit (fun (m : Is a z) => clear))
+          (fun (busy : Is thread z -> Void) => bad))
+        (fun (one : Is a z -> Void) => permit
+          (fun (many : Is a z) => impossible (one many) (Is thread z))
+        ))) (fun (unknown : Is mask flags -> Void) => bad)
+
+# Observe only the taken nr branch. Preserve its comparison operands,
+# argument read and result continuation. No clone service can answer it.
+def SoloEntry (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (branch : V -> V -> R -> R) (read : V -> V -> (V -> R) -> R)
+    (unshare : V -> (V -> R) -> R) (bad : R) (frame : V) : R :=
+  let op := fun (x y : V) => frame;
+  let no := fun (k : V -> R) => bad;
+  let one := fun (a : V) => no;
+  let two := fun (a : V) => one;
+  let three := fun (a : V) => two;
+  let store := fun (a b c : V) (r : R) => bad;
+  let six := fun (a b c d e f : V) => bad;
+  let nine := fun (a b c : V) => six;
+  let eleven := fun (a b : V) => nine;
+  Plan_cloneCall V R lit ret (fun (x y : V) (yes other : R) => branch x y yes)
+    (fun (x y : V) (yes other : R) => bad) op op op op op op op op op
+    two two two two two read store store store store
+    one two one three one two no one no two no no unshare three
+    six nine nine (fun (a b : V) => eleven) eleven eleven frame
+
+def SoloEntryLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (branch : V -> V -> R -> R) (read : V -> V -> (V -> R) -> R)
+    (unshare : V -> (V -> R) -> R) (bad : R) (frame : V) (P : R -> Prop),
+  P (read frame (lit 0x70) (fun (nr : V) => branch nr (lit 0x110)
+    (read frame (lit 0x48) (fun (arg : V) => unshare arg ret)))) ->
+  P (SoloEntry V R lit ret branch read unshare bad frame)
+
+theorem checkedSoloEntry : SoloEntryLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (branch : V -> V -> R -> R) (read : V -> V -> (V -> R) -> R)
+    (unshare : V -> (V -> R) -> R) (bad : R) (frame : V) (P : R -> Prop)
+    (h : P (read frame (lit 0x70) (fun (nr : V) => branch nr (lit 0x110)
+      (read frame (lit 0x48) (fun (arg : V) => unshare arg ret))))) => h

@@ -1,0 +1,49 @@
+import ClockEventFlow
+
+# The only rule authorizing a nonzero result is scoped to generationRead.
+# It requires both the owner match and the full generation comparison,
+# using the same masked 40-byte slot for both reads and the return.
+def CEAdmission : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ceSlots pid id : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (deny : S (ret (lit 0x0)))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> S b -> S (eq x y a b))
+    (ownerRead : forall (k : V -> R), (forall (owner : V), S (k owner)) ->
+      S (read64 (plus ceSlots (mul (band id (lit 0xff)) (lit 0x28))) (lit 0x0) k))
+    (generationRead : forall (owner : V), E owner pid -> forall (k : V -> R),
+      (forall (gen : V), (E gen (band id (lit 0xffffff00)) ->
+        S (ret (plus ceSlots (mul (band id (lit 0xff)) (lit 0x28))))) -> S (k gen)) ->
+      S (read64 (plus ceSlots (mul (band id (lit 0xff)) (lit 0x28))) (lit 0x18) k)),
+    S (Plan_ceFind V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 ceSlots pid id)
+
+theorem CEAdmitted : CEAdmission :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ceSlots pid id : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (deny : S (ret (lit 0x0)))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> S b -> S (eq x y a b))
+    (ownerRead : forall (k : V -> R), (forall (owner : V), S (k owner)) ->
+      S (read64 (plus ceSlots (mul (band id (lit 0xff)) (lit 0x28))) (lit 0x0) k))
+    (generationRead : forall (owner : V), E owner pid -> forall (k : V -> R),
+      (forall (gen : V), (E gen (band id (lit 0xffffff00)) ->
+        S (ret (plus ceSlots (mul (band id (lit 0xff)) (lit 0x28))))) -> S (k gen)) ->
+      S (read64 (plus ceSlots (mul (band id (lit 0xff)) (lit 0x28))) (lit 0x18) k)) =>
+    let slot := plus ceSlots (mul (band id (lit 0xff)) (lit 0x28));
+    let key := band id (lit 0xffffff00);
+    let fail := ret (lit 0x0);
+    let check := fun (gen : V) => eq gen key (ret slot) fail;
+    let probe := read64 slot (lit 0x18) check;
+    ownerRead (fun (owner : V) => eq owner pid probe fail) (fun (owner : V) =>
+      branch owner pid probe fail (fun (mine : E owner pid) =>
+        generationRead owner mine check (fun (gen : V) (grant : E gen key -> S (ret slot)) =>
+          branch gen key (ret slot) fail grant deny)) deny)

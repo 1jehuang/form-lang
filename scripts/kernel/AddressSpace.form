@@ -2,17 +2,72 @@ import AddressSpaceFlow
 import Pte
 import RunLaw
 
-import PageDescent
+import ForkAlias
 
 system implements Architecture
 # Serialized, trusted Pages.form trees. Nonzero user leaves own a frame
 # even when nonpresent, except reservations (anonymous and EOF) and pinned
-# read-only boot-module views (software bit 53).
+# read-only boot-module views and registry-held shared RAM aliases.
+# Serialized registry ownership and ref capacity are caller invariants.
 # First two identity directory entries point to supervisor-owned shared PTs.
 const spBase 0xffff800000000000
 const spFlags Pte_frame_mask ^ 0xffffffffffffffff
 const spRead Pte_user_mask | Pte_present_mask
 const spWritable spRead | Pte_write_mask
+
+# Direct pointers only. Supervisor initializes the aligned arena cursor
+# above both 4 MiB and the immutable archive. Mode 1 denotes a pinned
+# full view, mode 2 permits boot ancestors during spaceNew only.
+proc spFrame page mode
+local p cursor archive size last t
+if page < 0xffff800000100000 goto bad
+t = page & 4095
+if t != 0 goto bad
+p = addr arena
+cursor = load64 p
+cursor = cursor + spBase
+if page >= cursor goto bad
+p = addr archiveState
+archive = load64 p
+if archive == 0 goto bad
+size = load64 archive 8
+last = archive + size
+if mode == 1 goto view
+if page >= 0xffff800000400000 goto private
+if mode != 2 goto bad
+if page >= archive goto bad
+return 1
+private:
+if page < last goto bad
+return 1
+view:
+if page < archive goto bad
+t = page + 4096
+if t > last goto bad
+return 1
+bad:
+return 0
+end
+
+# Validate the encoding modulo hardware accessed/dirty updates.
+proc spLeaf bits
+local p ok phys expect stable
+p = call pgDecode bits
+ok = call PageAllowed p
+if ok == 0 goto bad
+if bits >= 4096 goto backed
+stable = bits & 255
+if stable != 4 goto bad
+return 1
+backed:
+phys = bits & Pte_frame_mask
+expect = call pgEntry phys p
+stable = bits & 0xff0fffffffffff9f
+if stable != expect goto bad
+return 1
+bad:
+return 0
+end
 
 proc spPut page
 local pool head
@@ -46,20 +101,59 @@ if bits == 0 goto run
 if low == 0 goto owned
 if level != 2 goto owned
 if off >= 16 goto owned
+flags = bits & 0xfff0000000000f9f
+if flags != 3 goto fail
+flags = bits & Pte_frame_mask
+if flags < 0x100000 goto fail
+if flags >= 0x400000 goto fail
 if dst == 0 goto advance
 slot = dst + off
 store64 slot bits
 goto advance
 owned:
-if level != 1 goto backed
+if level == 1 goto checkLeaf
+flags = bits & 0xfff0000000000f9f
+if flags != spWritable goto fail
+goto backed
+checkLeaf:
+ok = call spLeaf bits
+if ok == 0 goto fail
 if bits < 4096 goto run
+flags = bits & 0xc0000000000000
+if flags != 0 goto alias
 flags = bits & Pte_borrow_mask
 if flags == 0 goto backed
+flags = bits & 0x10000000000402
+if flags != Pte_file_mask goto fail
+child = bits & Pte_frame_mask
+child = child + spBase
+ok = call spFrame child 1
+if ok == 0 goto fail
 # Transfer a pinned view by value. No writable reference survives;
 # mprotect must detach borrowed frames on upgrade.
 if dst == 0 goto advance
 slot = dst + off
 store64 slot bits
+goto advance
+alias:
+# Require NX, no X right, file + borrowed + shared. Without upgrade
+# authorization both the hardware W and software W must be clear.
+flags = bits & 0x80f0000000000800
+if flags == 0x80f0000000000000 goto registered
+flags = bits & 0x80f0000000000c02
+if flags != 0x8070000000000000 goto fail
+registered:
+child = bits & Pte_frame_mask
+child = child + spBase
+ok = call spFrame child 0
+if ok == 0 goto fail
+if dst == 0 goto unref
+slot = dst + off
+store64 slot bits
+call shareRef bits 1
+goto advance
+unref:
+call shareRef bits 0
 goto advance
 run:
 # A run of holes or identical reservations has no frames to drop.
@@ -78,10 +172,23 @@ goto loop
 backed:
 child = bits & Pte_frame_mask
 child = child + spBase
+flags = fresh << 1
+ok = call spFrame child flags
+if ok == 0 goto fail
 copy = 0
-if dst == 0 goto visit
+if dst != 0 goto allocate
+# A corrupt link in an inactive tree must not recycle the running root.
+flags = call kRoot
+flags = flags & Pte_frame_mask
+flags = flags + spBase
+if child == flags goto fail
+goto visit
+allocate:
 copy = call pgTake
 if copy == 0 goto fail
+if copy == child goto fail
+ok = call spFrame copy 0
+if ok == 0 goto fail
 flags = bits & spFlags
 if fresh == 0 goto link
 flags = spWritable
@@ -119,7 +226,7 @@ return 0
 end
 
 proc spaceDrop physRoot
-local active root rem
+local active root rem ok
 if physRoot == 0 goto bad
 if physRoot >= 0xc0000000 goto bad
 rem = physRoot & 4095
@@ -128,8 +235,10 @@ active = call kRoot
 active = active & Pte_frame_mask
 if active == physRoot goto bad
 root = spBase + physRoot
-call spWalk root 0 4 1 0
-return 1
+ok = call spFrame root 0
+if ok == 0 goto bad
+ok = call spWalk root 0 4 1 0
+return ok
 bad:
 return 0
 end
@@ -141,16 +250,23 @@ src = src & Pte_frame_mask
 src = src + spBase
 dst = call pgTake
 if dst == 0 goto bad
+if dst == src goto bad
+ok = call spFrame dst 0
+if ok == 0 goto bad
 # Entry.form enforces NX on the direct map, including the low PT aliases.
 high = load64 src 2048
+ok = high & 0xfff0000000000f9f
+if ok != 3 goto rollback
 store64 dst high 2048
-phys = dst - spBase
 ok = call spWalk src dst 4 1 fresh
 if ok != 0 goto success
+rollback:
+phys = dst - spBase
 call spaceDrop phys
 bad:
 return 0
 success:
+phys = dst - spBase
 return phys
 end
 

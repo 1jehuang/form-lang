@@ -1,0 +1,383 @@
+import TtyStateFlow
+
+# A slot is available only inside the scan and with neither endpoint live.
+def PtyReusableLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> R)
+    (ptyTable h stop : V)
+    (S : R -> Prop) (Before : V -> V -> Prop) (Zero : V -> Prop) (Seen : V -> V -> Prop)
+    (order : forall (a b : R), (Before h stop -> S a) -> S b -> S (lt h stop a b))
+    (branch : forall (x : V) (a b : R), (Zero x -> S a) -> S b -> S (eq x (lit 0x0) a b))
+    (fetch : forall (off : V) (k : V -> R), Before h stop -> (forall (v : V), Seen off v -> S (k v)) -> S (read64 h off k))
+    (found : forall (x y : V), Before h stop -> Seen (lit 0x0) x -> Zero x -> Seen (lit 0x8) y -> Zero y -> S (ret h))
+    (skip : S (scan (plus h (lit 0x100)) stop)) (miss : S (ret (lit 0x0))),
+    S (Plan_ptyFree_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 scan ptyTable h stop)
+
+theorem PtyReusable : PtyReusableLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> R)
+    (ptyTable h stop : V)
+    (S : R -> Prop) (Before : V -> V -> Prop) (Zero : V -> Prop) (Seen : V -> V -> Prop)
+    (order : forall (a b : R), (Before h stop -> S a) -> S b -> S (lt h stop a b))
+    (branch : forall (x : V) (a b : R), (Zero x -> S a) -> S b -> S (eq x (lit 0x0) a b))
+    (fetch : forall (off : V) (k : V -> R), Before h stop -> (forall (v : V), Seen off v -> S (k v)) -> S (read64 h off k))
+    (found : forall (x y : V), Before h stop -> Seen (lit 0x0) x -> Zero x -> Seen (lit 0x8) y -> Zero y -> S (ret h))
+    (skip : S (scan (plus h (lit 0x100)) stop)) (miss : S (ret (lit 0x0))) =>
+    let next := scan (plus h (lit 0x100)) stop;
+    let slaves := fun (v : V) => eq v (lit 0x0) (ret h) next;
+    let check := read64 h (lit 0x8) slaves;
+    let master := fun (v : V) => eq v (lit 0x0) check next;
+    order (read64 h (lit 0x0) master) (ret (lit 0x0)) (fun (ok : Before h stop) =>
+      fetch (lit 0x0) master ok (fun (x : V) (a : Seen (lit 0x0) x) =>
+        branch x check next (fun (b : Zero x) =>
+          fetch (lit 0x8) slaves ok (fun (y : V) (c : Seen (lit 0x8) y) =>
+            branch y (ret h) next (found x y ok a b c) skip)) skip)) miss
+
+# Only a fresh allocation or the wipe of all three existing pages permits reset.
+def PtyWipedLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (kAlloc : V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (ptyAttach : V -> (V -> R) -> R)
+    (ptyDefault : V -> (V -> R) -> R)
+    (ptyDetach : V -> (V -> R) -> R)
+    (ptyFree : (V -> R) -> R)
+    (reset : V -> V -> V -> R)
+    (num flags : V)
+    (S : R -> Prop) (Live : V -> Prop) (Stored : V -> V -> Prop) (Fresh : V -> Prop)
+    (Clean : V -> Prop)
+    (reserve : forall (k : V -> R), (forall (h : V), S (k h)) -> S (ptyFree k))
+    (reject : forall (x : V) (a b : R), S a -> (Live x -> S b) -> S (eq x (lit 0x0) a b))
+    (old : forall (h : V) (k : V -> R), Live h -> (forall (p : V), Stored h p -> S (k p)) -> S (read64 h (lit 0x28) k))
+    (new : forall (k : V -> R), (forall (p : V), Fresh p -> S (k p)) -> S (kAlloc (lit 0x3000) k))
+    (record : forall (h p : V) (r : R), Fresh p -> Live p -> (Clean h -> S r) -> S (write64 h (lit 0x28) p r))
+    (wipe : forall (h p : V) (k : V -> R), Stored h p -> Live p -> (forall (x : V), Clean h -> S (k x)) -> S (kZero p (lit 0x3000) k))
+    (enter : forall (h : V), Live h -> Clean h -> S (reset num flags h))
+    (none : S (ret (wrap (lit 0x0) (lit 0x1c)))) (oom : S (ret (wrap (lit 0x0) (lit 0xc)))),
+    S (Plan_ptyMaster V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdInstall kAlloc kZero ptyAttach ptyDefault ptyDetach ptyFree reset num flags)
+
+theorem PtyWiped : PtyWipedLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (kAlloc : V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (ptyAttach : V -> (V -> R) -> R)
+    (ptyDefault : V -> (V -> R) -> R)
+    (ptyDetach : V -> (V -> R) -> R)
+    (ptyFree : (V -> R) -> R)
+    (reset : V -> V -> V -> R)
+    (num flags : V)
+    (S : R -> Prop) (Live : V -> Prop) (Stored : V -> V -> Prop) (Fresh : V -> Prop)
+    (Clean : V -> Prop)
+    (reserve : forall (k : V -> R), (forall (h : V), S (k h)) -> S (ptyFree k))
+    (reject : forall (x : V) (a b : R), S a -> (Live x -> S b) -> S (eq x (lit 0x0) a b))
+    (old : forall (h : V) (k : V -> R), Live h -> (forall (p : V), Stored h p -> S (k p)) -> S (read64 h (lit 0x28) k))
+    (new : forall (k : V -> R), (forall (p : V), Fresh p -> S (k p)) -> S (kAlloc (lit 0x3000) k))
+    (record : forall (h p : V) (r : R), Fresh p -> Live p -> (Clean h -> S r) -> S (write64 h (lit 0x28) p r))
+    (wipe : forall (h p : V) (k : V -> R), Stored h p -> Live p -> (forall (x : V), Clean h -> S (k x)) -> S (kZero p (lit 0x3000) k))
+    (enter : forall (h : V), Live h -> Clean h -> S (reset num flags h))
+    (none : S (ret (wrap (lit 0x0) (lit 0x1c)))) (oom : S (ret (wrap (lit 0x0) (lit 0xc)))) =>
+    let z := lit 0x0;
+    let failed := ret (wrap z (lit 0xc));
+    let store := fun (h p : V) => write64 h (lit 0x28) p (reset num flags h);
+    let take := fun (h p : V) => eq p z failed (store h p);
+    let alloc := fun (h : V) => kAlloc (lit 0x3000) (take h);
+    let next := fun (h x : V) => reset num flags h;
+    let scrub := fun (h p : V) => kZero p (lit 0x3000) (next h);
+    let data := fun (h p : V) => eq p z (alloc h) (scrub h p);
+    let prepare := fun (h : V) => read64 h (lit 0x28) (data h);
+    let full := ret (wrap z (lit 0x1c));
+    reserve (fun (h : V) => eq h z full (prepare h)) (fun (h : V) =>
+      reject h full (prepare h) none (fun (open : Live h) =>
+        old h (data h) open (fun (p : V) (was : Stored h p) =>
+          reject p (alloc h) (scrub h p)
+            (new (take h) (fun (q : V) (f : Fresh q) =>
+              reject q failed (store h q) oom (fun (ok : Live q) =>
+                record h q (reset num flags h) f ok (enter h open))))
+            (fun (ok : Live p) => wipe h p (next h) was ok (fun (x : V) => enter h open)))) )
+
+# Publication is locked, bound to the installed file, and rolled back on slot failure.
+def PtyPublishedLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (kAlloc : V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (ptyAttach : V -> (V -> R) -> R)
+    (ptyDefault : V -> (V -> R) -> R)
+    (ptyDetach : V -> (V -> R) -> R)
+    (ptyFree : (V -> R) -> R)
+    (reset : V -> V -> V -> R)
+    (num flags h : V)
+    (S : R -> Prop) (Attached : Prop) (Fits : V -> Prop) (Bound : V -> V -> Prop)
+    (clear : forall (k : V -> R), (forall (x : V), S (k x)) -> S (kZero (plus h (lit 0x30)) (lit 0x78) k))
+    (lock : forall (r : R), S r -> S (write64 h (lit 0x10) (lit 0x0) (write64 h (lit 0x18) (lit 0x1) r)))
+    (init : forall (k : V -> R), (forall (x : V), S (k x)) -> S (ptyDefault h k))
+    (attach : forall (k : V -> R), (forall (x : V), S (k x)) -> S (ptyAttach h k))
+    (gate : forall (x : V) (a b : R), S a -> (Attached -> S b) -> S (eq x (lit 0x0) a b))
+    (offer : forall (k : V -> R), Attached -> (forall (d : V), S (k d)) -> S (fdInstall num (lit 0x0) flags (lit 0x14) k))
+    (limit : forall (d : V) (a b : R), (Fits d -> S a) -> S b -> S (lt d (lit 0x100) a b))
+    (get : forall (d : V) (k : V -> R), Fits d -> (forall (p : V), Bound d p -> S (k p)) -> S (fdEntry d k))
+    (commit : forall (d p : V), Attached -> Fits d -> Bound d p -> S (write64 p (lit 0x8) h (write64 h (lit 0x0) (lit 0x1) (ret d))))
+    (undo : forall (d : V), Attached -> S (ptyDetach h (fun (x : V) => ret d)))
+    (none : S (ret (wrap (lit 0x0) (lit 0x1c)))),
+    S (Plan_ptyMaster_reset V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdInstall kAlloc kZero ptyAttach ptyDefault ptyDetach ptyFree reset num flags h)
+
+theorem PtyPublished : PtyPublishedLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (kAlloc : V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (ptyAttach : V -> (V -> R) -> R)
+    (ptyDefault : V -> (V -> R) -> R)
+    (ptyDetach : V -> (V -> R) -> R)
+    (ptyFree : (V -> R) -> R)
+    (reset : V -> V -> V -> R)
+    (num flags h : V)
+    (S : R -> Prop) (Attached : Prop) (Fits : V -> Prop) (Bound : V -> V -> Prop)
+    (clear : forall (k : V -> R), (forall (x : V), S (k x)) -> S (kZero (plus h (lit 0x30)) (lit 0x78) k))
+    (lock : forall (r : R), S r -> S (write64 h (lit 0x10) (lit 0x0) (write64 h (lit 0x18) (lit 0x1) r)))
+    (init : forall (k : V -> R), (forall (x : V), S (k x)) -> S (ptyDefault h k))
+    (attach : forall (k : V -> R), (forall (x : V), S (k x)) -> S (ptyAttach h k))
+    (gate : forall (x : V) (a b : R), S a -> (Attached -> S b) -> S (eq x (lit 0x0) a b))
+    (offer : forall (k : V -> R), Attached -> (forall (d : V), S (k d)) -> S (fdInstall num (lit 0x0) flags (lit 0x14) k))
+    (limit : forall (d : V) (a b : R), (Fits d -> S a) -> S b -> S (lt d (lit 0x100) a b))
+    (get : forall (d : V) (k : V -> R), Fits d -> (forall (p : V), Bound d p -> S (k p)) -> S (fdEntry d k))
+    (commit : forall (d p : V), Attached -> Fits d -> Bound d p -> S (write64 p (lit 0x8) h (write64 h (lit 0x0) (lit 0x1) (ret d))))
+    (undo : forall (d : V), Attached -> S (ptyDetach h (fun (x : V) => ret d)))
+    (none : S (ret (wrap (lit 0x0) (lit 0x1c)))) =>
+    let z := lit 0x0;
+    let give := fun (d p : V) => write64 p (lit 0x8) h (write64 h z (lit 0x1) (ret d));
+    let drop := fun (d : V) => ptyDetach h (fun (x : V) => ret d);
+    let test := fun (d : V) => lt d (lit 0x100) (fdEntry d (give d)) (drop d);
+    let mount := fdInstall num z flags (lit 0x14) test;
+    let full := ret (wrap z (lit 0x1c));
+    let try := fun (x : V) => eq x z full mount;
+    let start := fun (x : V) => ptyAttach h try;
+    let boot := ptyDefault h start;
+    clear (fun (x : V) => write64 h (lit 0x10) z (write64 h (lit 0x18) (lit 0x1) boot)) (fun (x : V) =>
+      lock boot (init start (fun (y : V) => attach try (fun (v : V) => gate v full mount none (fun (ok : Attached) =>
+        offer test ok (fun (d : V) => limit d (fdEntry d (give d)) (drop d)
+          (fun (fits : Fits d) => get d (give d) fits (fun (p : V) => commit d p ok fits)) (undo d ok)))))))
+
+# Static special names, the owning session, or the bounded slot cut at the true table base.
+def PtySourceLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ptyMaster : V -> V -> (V -> R) -> R)
+    (ptyOwner : V -> (V -> R) -> R)
+    (ptySlave : V -> V -> V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (slot : V -> V -> V -> V -> V -> R)
+    (ttyMaster ttyAltMaster ttyConsole ptyTable num node flags : V)
+    (S : R -> Prop) (Session : V -> Prop) (Live : V -> Prop)
+    (fork : forall (x y : V) (a b : R), S a -> S b -> S (eq x y a b))
+    (fetch : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 node (lit 0x8) k))
+    (master : S (ptyMaster num flags ret)) (table : forall (x : V), S (slot num node flags x ptyTable))
+    (self : forall (k : V -> R), (forall (t : V), S (k t)) -> S (taskSelf k))
+    (leader : forall (t : V) (k : V -> R), (forall (g : V), S (k g)) -> S (read64 t (lit 0x10) k))
+    (sid : forall (g : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 g (lit 0x460) k))
+    (owner : forall (v : V) (k : V -> R), (forall (h : V), Session h -> S (k h)) -> S (ptyOwner v k))
+    (test : forall (h : V) (a b : R), S a -> (Live h -> S b) -> S (eq h (lit 0x0) a b))
+    (slave : forall (h : V), Session h -> Live h -> S (ptySlave num h flags ret))
+    (absent : S (ret (wrap (lit 0x0) (lit 0x6)))) (dir : S (ret (wrap (lit 0x0) (lit 0x14)))),
+    S (Plan_ptyOpen V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ptyMaster ptyOwner ptySlave taskSelf slot ttyMaster ttyAltMaster ttyConsole ptyTable num node flags)
+
+theorem PtySource : PtySourceLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ptyMaster : V -> V -> (V -> R) -> R)
+    (ptyOwner : V -> (V -> R) -> R)
+    (ptySlave : V -> V -> V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (slot : V -> V -> V -> V -> V -> R)
+    (ttyMaster ttyAltMaster ttyConsole ptyTable num node flags : V)
+    (S : R -> Prop) (Session : V -> Prop) (Live : V -> Prop)
+    (fork : forall (x y : V) (a b : R), S a -> S b -> S (eq x y a b))
+    (fetch : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 node (lit 0x8) k))
+    (master : S (ptyMaster num flags ret)) (table : forall (x : V), S (slot num node flags x ptyTable))
+    (self : forall (k : V -> R), (forall (t : V), S (k t)) -> S (taskSelf k))
+    (leader : forall (t : V) (k : V -> R), (forall (g : V), S (k g)) -> S (read64 t (lit 0x10) k))
+    (sid : forall (g : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 g (lit 0x460) k))
+    (owner : forall (v : V) (k : V -> R), (forall (h : V), Session h -> S (k h)) -> S (ptyOwner v k))
+    (test : forall (h : V) (a b : R), S a -> (Live h -> S b) -> S (eq h (lit 0x0) a b))
+    (slave : forall (h : V), Session h -> Live h -> S (ptySlave num h flags ret))
+    (absent : S (ret (wrap (lit 0x0) (lit 0x6)))) (dir : S (ret (wrap (lit 0x0) (lit 0x14)))) =>
+    let z := lit 0x0;
+    let bad := ret (wrap z (lit 0x6));
+    let use := fun (h : V) => eq h z bad (ptySlave num h flags ret);
+    let which := fun (s : V) => ptyOwner s use;
+    let session := fun (g : V) => read64 g (lit 0x460) which;
+    let group := fun (t : V) => read64 t (lit 0x10) session;
+    let console := taskSelf group;
+    let known := self group (fun (t : V) => leader t session (fun (g : V) => sid g which (fun (s : V) =>
+      owner s use (fun (h : V) (found : Session h) => test h bad (ptySlave num h flags ret) absent (slave h found)))));
+    let open := ptyMaster num flags ret;
+    let try := fun (x : V) => eq x ttyConsole console (slot num node flags x ptyTable);
+    let alt := fun (x : V) => eq x ttyAltMaster open (try x);
+    let path := fun (x : V) => eq x ttyMaster open (alt x);
+    fork (band flags (lit 0x10000)) z (read64 node (lit 0x8) path) (ret (wrap z (lit 0x14)))
+      (fetch path (fun (x : V) => fork x ttyMaster open (alt x) master (fork x ttyAltMaster open (try x) master
+        (fork x ttyConsole console (slot num node flags x ptyTable) known (table x))))) dir
+
+# Every private header dereference requires a lower bound, extent and stride. Opening also requires the node backlink.
+def PtyBoundLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ptyMaster : V -> V -> (V -> R) -> R)
+    (ptyOwner : V -> (V -> R) -> R)
+    (ptySlave : V -> V -> V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (slot : V -> V -> V -> V -> V -> R)
+    (ttyMaster ttyAltMaster ttyConsole ptyTable num node flags h p : V)
+    (S : R -> Prop) (Above Inside Aligned Backlink : Prop)
+    (lower : forall (a b : R), S a -> (Above -> S b) -> S (lt h p a b))
+    (size : forall (a b : R), (Inside -> S a) -> S b -> S (lt (sat h p) (lit 0x800) a b))
+    (stride : forall (a b : R), (Aligned -> S a) -> S b -> S (eq (band (sat h p) (lit 0xff)) (lit 0x0) a b))
+    (fetch : forall (k : V -> R), Above -> Inside -> Aligned -> (forall (v : V), S (k v)) -> S (read64 h (lit 0xa8) k))
+    (guard : forall (v : V) (a b : R), (Backlink -> S a) -> S b -> S (eq v node a b))
+    (accept : Above -> Inside -> Aligned -> Backlink -> S (ptySlave num h flags ret))
+    (deny : S (ret (wrap (lit 0x0) (lit 0x6)))),
+    S (Plan_ptyOpen_slot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ptyMaster ptyOwner ptySlave taskSelf slot ttyMaster ttyAltMaster ttyConsole ptyTable num node flags h p)
+
+theorem PtyBound : PtyBoundLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ptyMaster : V -> V -> (V -> R) -> R)
+    (ptyOwner : V -> (V -> R) -> R)
+    (ptySlave : V -> V -> V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (slot : V -> V -> V -> V -> V -> R)
+    (ttyMaster ttyAltMaster ttyConsole ptyTable num node flags h p : V)
+    (S : R -> Prop) (Above Inside Aligned Backlink : Prop)
+    (lower : forall (a b : R), S a -> (Above -> S b) -> S (lt h p a b))
+    (size : forall (a b : R), (Inside -> S a) -> S b -> S (lt (sat h p) (lit 0x800) a b))
+    (stride : forall (a b : R), (Aligned -> S a) -> S b -> S (eq (band (sat h p) (lit 0xff)) (lit 0x0) a b))
+    (fetch : forall (k : V -> R), Above -> Inside -> Aligned -> (forall (v : V), S (k v)) -> S (read64 h (lit 0xa8) k))
+    (guard : forall (v : V) (a b : R), (Backlink -> S a) -> S b -> S (eq v node a b))
+    (accept : Above -> Inside -> Aligned -> Backlink -> S (ptySlave num h flags ret))
+    (deny : S (ret (wrap (lit 0x0) (lit 0x6)))) =>
+    let bad := ret (wrap (lit 0x0) (lit 0x6));
+    let use := ptySlave num h flags ret;
+    let route := fun (v : V) => eq v node use bad;
+    let test := read64 h (lit 0xa8) route;
+    let check := eq (band (sat h p) (lit 0xff)) (lit 0x0) test bad;
+    lower bad (lt (sat h p) (lit 0x800) check bad) deny (fun (lo : Above) =>
+      size check bad (fun (hi : Inside) => stride test bad (fun (align : Aligned) =>
+        fetch route lo hi align (fun (v : V) => guard v use bad (accept lo hi align) deny)) deny) deny)
+
+# A closed or locked pair is refused. Count only successful fresh descriptions; never claim with NOCTTY.
+def PtyAdmittedLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (ptyClaim : V -> V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (num h flags : V)
+    (S : R -> Prop) (Live Unlocked MayClaim : Prop) (Fits : V -> Prop) (Bound : V -> V -> Prop)
+    (master : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 h (lit 0x0) k))
+    (online : forall (x : V) (a b : R), S a -> (Live -> S b) -> S (eq x (lit 0x0) a b))
+    (lock : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 h (lit 0x18) k))
+    (access : forall (x : V) (a b : R), (Unlocked -> S a) -> S b -> S (eq x (lit 0x0) a b))
+    (install : forall (k : V -> R), Live -> Unlocked -> (forall (d : V), S (k d)) -> S (fdInstall num (lit 0x0) flags (lit 0x15) k))
+    (limit : forall (d : V) (a : R), (Fits d -> S a) -> S (lt d (lit 0x100) a (ret d)))
+    (entry : forall (d : V) (k : V -> R), Fits d -> (forall (p : V), Bound d p -> S (k p)) -> S (fdEntry d k))
+    (bind : forall (d p : V) (r : R), Fits d -> Bound d p -> S r -> S (write64 p (lit 0x8) h r))
+    (refs : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 h (lit 0x8) k))
+    (bump : forall (x : V) (r : R), S r -> S (write64 h (lit 0x8) (plus x (lit 0x1)) (write64 h (lit 0x10) (lit 0x1) r)))
+    (control : forall (a b : R), (MayClaim -> S a) -> S b -> S (eq (band flags (lit 0x100)) (lit 0x0) a b))
+    (self : forall (k : V -> R), (forall (t : V), S (k t)) -> S (taskSelf k))
+    (leader : forall (t : V) (k : V -> R), (forall (g : V), S (k g)) -> S (read64 t (lit 0x10) k))
+    (claim : forall (g d : V), Fits d -> MayClaim -> S (ptyClaim h g (fun (x : V) => ret d)))
+    (deny : S (ret (wrap (lit 0x0) (lit 0x5)))) (done : forall (d : V), Fits d -> S (ret d)),
+    S (Plan_ptySlave V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdInstall ptyClaim taskSelf num h flags)
+
+theorem PtyAdmitted : PtyAdmittedLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (ptyClaim : V -> V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (num h flags : V)
+    (S : R -> Prop) (Live Unlocked MayClaim : Prop) (Fits : V -> Prop) (Bound : V -> V -> Prop)
+    (master : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 h (lit 0x0) k))
+    (online : forall (x : V) (a b : R), S a -> (Live -> S b) -> S (eq x (lit 0x0) a b))
+    (lock : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 h (lit 0x18) k))
+    (access : forall (x : V) (a b : R), (Unlocked -> S a) -> S b -> S (eq x (lit 0x0) a b))
+    (install : forall (k : V -> R), Live -> Unlocked -> (forall (d : V), S (k d)) -> S (fdInstall num (lit 0x0) flags (lit 0x15) k))
+    (limit : forall (d : V) (a : R), (Fits d -> S a) -> S (lt d (lit 0x100) a (ret d)))
+    (entry : forall (d : V) (k : V -> R), Fits d -> (forall (p : V), Bound d p -> S (k p)) -> S (fdEntry d k))
+    (bind : forall (d p : V) (r : R), Fits d -> Bound d p -> S r -> S (write64 p (lit 0x8) h r))
+    (refs : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 h (lit 0x8) k))
+    (bump : forall (x : V) (r : R), S r -> S (write64 h (lit 0x8) (plus x (lit 0x1)) (write64 h (lit 0x10) (lit 0x1) r)))
+    (control : forall (a b : R), (MayClaim -> S a) -> S b -> S (eq (band flags (lit 0x100)) (lit 0x0) a b))
+    (self : forall (k : V -> R), (forall (t : V), S (k t)) -> S (taskSelf k))
+    (leader : forall (t : V) (k : V -> R), (forall (g : V), S (k g)) -> S (read64 t (lit 0x10) k))
+    (claim : forall (g d : V), Fits d -> MayClaim -> S (ptyClaim h g (fun (x : V) => ret d)))
+    (deny : S (ret (wrap (lit 0x0) (lit 0x5)))) (done : forall (d : V), Fits d -> S (ret d)) =>
+    let bad := ret (wrap (lit 0x0) (lit 0x5));
+    let acquire := fun (d g : V) => ptyClaim h g (fun (x : V) => ret d);
+    let session := fun (d t : V) => read64 t (lit 0x10) (acquire d);
+    let policy := fun (d : V) => eq (band flags (lit 0x100)) (lit 0x0) (taskSelf (session d)) (ret d);
+    let inc := fun (d x : V) => write64 h (lit 0x8) (plus x (lit 0x1)) (write64 h (lit 0x10) (lit 0x1) (policy d));
+    let add := fun (d : V) => read64 h (lit 0x8) (inc d);
+    let save := fun (d p : V) => write64 p (lit 0x8) h (add d);
+    let check := fun (d : V) => lt d (lit 0x100) (fdEntry d (save d)) (ret d);
+    let after := fun (d : V) (ok : Fits d) => control (taskSelf (session d)) (ret d) (fun (allow : MayClaim) =>
+      self (session d) (fun (t : V) => leader t (acquire d) (fun (g : V) => claim g d ok allow))) (done d ok);
+    let publish := fun (d : V) => limit d (fdEntry d (save d)) (fun (ok : Fits d) =>
+      entry d (save d) ok (fun (p : V) (link : Bound d p) => bind d p (add d) ok link
+        (refs (inc d) (fun (x : V) => bump x (policy d) (after d ok)))));
+    let open := fdInstall num (lit 0x0) flags (lit 0x15) check;
+    let locked := fun (x : V) => eq x (lit 0x0) open bad;
+    let test := read64 h (lit 0x18) locked;
+    master (fun (x : V) => eq x (lit 0x0) bad test) (fun (x : V) => online x bad test deny (fun (live : Live) =>
+      lock locked (fun (y : V) => access y open bad (fun (can : Unlocked) => install check live can publish) deny)))

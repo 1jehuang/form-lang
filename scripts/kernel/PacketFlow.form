@@ -1,0 +1,115 @@
+import Words
+
+def Plan_udpMessages (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (receive send userOk : V -> V -> V -> (V -> R) -> R)
+    (lookup : V -> V -> V -> R)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  read64 frame (lit 0x70) (fun (nr : V) => eq nr (lit 0x2e)
+    (lookup frame (lit 0x1) (lit 0x4040))
+    (eq nr (lit 0x2f) (lookup frame z (lit 0x4162)) (ret (wrap z (lit 0x5f)))))
+
+def Plan_udpMessages_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (receive send userOk : V -> V -> V -> (V -> R) -> R)
+    (lookup : V -> V -> V -> R)
+    (frame writing mask : V) : R :=
+  let z := lit 0x0;
+  let low := fun (x : V) => band x (lit 0xffffffff);
+  let fault := ret (wrap z (lit 0xe));
+  let deny := ret (wrap z (lit 0x5f));
+  let validate := fun (fd flags : V) => read64 frame (lit 0x50) (fun (hdr : V) =>
+    let check := fun (mode : V) (next : R) => userOk hdr (lit 0x38) mode (fun (ok : V) => eq ok z fault next);
+    check z (eq writing z (check (lit 0x1) (receive fd hdr flags (fun (x : V) => ret x)))
+      (read64 hdr (lit 0x28) (fun (control : V) => eq control z
+        (send fd hdr flags (fun (x : V) => ret x)) deny))));
+  let route := fun (fd : V) => read64 frame (lit 0x58) (fun (raw : V) =>
+      let flags := low raw;
+      eq (band flags mask) flags (validate fd flags) deny);
+  read64 frame (lit 0x48) (fun (fd : V) => fdEntry (low fd) (fun (desc : V) =>
+    eq desc z (ret (wrap z (lit 0x9))) (read64 desc (lit 0x18) (fun (kind : V) =>
+      eq kind (lit 0x10) (route desc) (ret (wrap z (lit 0x58)))))))
+
+def Plan_packetSend (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (gather : V -> V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> (V -> R) -> R)
+    (buf d h f : V) : R :=
+  let z := lit 0x0;
+  let n := lit 0x10;
+  let go := fun (l : V) => gather d h f l (fun (r : V) => ret r);
+  read64 h z (fun (a : V) => read32 h (lit 0x8) (fun (l : V) =>
+    eq a z (go z) (eq l z (go z) (eq l n
+      (check a n z (fun (v : V) => eq v z (ret (wrap z (lit 0xe)))
+        (copy buf a n (fun (u : V) => go l)))) (ret (wrap z (lit 0x16)))))))
+
+def Plan_packetGather (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (move snapshot : V -> V -> V -> (V -> R) -> R)
+    (send : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (data buf d h f l : V) : R :=
+  let one := lit 0x1;
+  read64 h (lit 0x10) (fun (v : V) => read64 h (lit 0x18) (fun (c : V) =>
+    snapshot v c one (fun (t : V) => lt (lit 0x10000) t (ret t)
+      (move c t one (fun (u : V) => send d data t f buf l (fun (r : V) => ret r))))))
+
+def Plan_packetReceive (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scatter : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> (V -> R) -> R)
+    (d h f : V) : R :=
+  let z := lit 0x0;
+  let n := lit 0x10;
+  read64 h z (fun (a : V) => read32 h (lit 0x8) (fun (l : V) =>
+    let go := fun (b : V) => scatter d h f a b (fun (r : V) => ret r);
+    let bound := fun (b : V) => eq b z (go b) (check a b (lit 0x1) (fun (v : V) =>
+      eq v z (ret (wrap z (lit 0xe))) (go b)));
+    eq a z (go z) (lt (lit 0x7fffffff) l (ret (wrap z (lit 0x16)))
+      (lt n l (bound n) (bound l)))))
+
+def Plan_packetScatter (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy move snapshot : V -> V -> V -> (V -> R) -> R)
+    (result recv : V -> V -> V -> V -> (V -> R) -> R)
+    (data buf d h f a l : V) : R :=
+  let z := lit 0x0;
+  read64 h (lit 0x10) (fun (v : V) => read64 h (lit 0x18) (fun (c : V) =>
+    snapshot v c z (fun (t : V) => lt (lit 0x10000) t (ret t)
+      (recv d data f buf (fun (s : V) => lt (lit 0xff0) s (ret s)
+        (move c s z (fun (u : V) =>
+          let publish := result h f t s (fun (r : V) => ret r);
+          let report := write32 h (lit 0x8) (lit 0x10) publish;
+          eq a z publish (eq l z report (copy a buf l (fun (x : V) => report))))))))))
+
+def Plan_packetResult (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (hdr flags total size : V) : R :=
+  let z := lit 0x0;
+  let short := write32 hdr (lit 0x30) (lit 0x20)
+    (eq (band flags (lit 0x20)) z (ret total) (ret size));
+  write64 hdr (lit 0x28) z (lt total size short (write32 hdr (lit 0x30) z (ret size)))

@@ -1,0 +1,133 @@
+import SealedLaw
+system implements Architecture
+
+# Per-address-space ledger: 32 half-open, page-rounded intervals in the
+# group leader at +1536..2047. Zero lo terminates the dense prefix. No
+# removal until exec. Fork inherits the ledger; threads use their leader.
+# The serialized supervisor never observes a write half-completed.
+# Callers supply checked, page-aligned ranges that do not wrap.
+proc vmaLocked a n
+local t leader slot stop endVA lo hi
+if n == 0 goto clear
+endVA = a + n
+t = call taskSelf
+leader = load64 t 16
+slot = leader + 1536
+stop = leader + 2048
+scan:
+if slot >= stop goto clear
+lo = load64 slot
+if lo == 0 goto clear
+if lo >= endVA goto next
+hi = load64 slot 8
+if a < hi goto hit
+next:
+slot = slot + 16
+goto scan
+hit:
+return 1
+clear:
+return 0
+end
+
+# Extend the first touching interval to the union. Overlap with other
+# live records is harmless: every lookup checks the entire prefix for
+# intersection. Exhaustion can reject a new seal, never displace an old one.
+proc vmaInsert leader a endVA
+local slot stop lo hi err
+slot = leader + 1536
+stop = leader + 2048
+scan:
+if slot >= stop goto full
+lo = load64 slot
+if lo == 0 goto publish
+if endVA < lo goto next
+hi = load64 slot 8
+if hi < a goto next
+if lo >= a goto high
+a = lo
+high:
+if hi <= endVA goto publish
+endVA = hi
+publish:
+store64 slot endVA 8
+store64 slot a
+return 0
+next:
+slot = slot + 16
+goto scan
+full:
+err = 0 -% 12
+return err
+end
+
+# A read-only sealed anonymous page cannot be discarded. File-backed
+# ranges are already refused by vmDiscard. Do not fault pages into RAM.
+proc vmaDiscard a n
+local pos limit found bits p
+found = call vmaLocked a n
+if found == 0 goto clear
+pos = a
+limit = a + n
+walk:
+if pos >= limit goto clear
+bits = call residencyLeaf pos
+if bits == 0 goto next
+p = bits & 0x30000000000000
+if p != 0 goto next
+p = call pgDecode bits
+p = p & 2
+if p != 0 goto next
+found = call vmaLocked pos 4096
+if found != 0 goto denied
+next:
+pos = pos + 4096
+goto walk
+denied:
+return 1
+clear:
+return 0
+end
+
+# No ledger writes until the whole range, including nonresident and
+# PROT_NONE leaves, has been checked. A vfork borrower cannot seal the
+# lender's mappings. Its private copy still enforces inherited seals.
+proc vmaSeal a n flags
+local t leader pos limit x err
+if flags != 0 goto invalid
+x = a & 4095
+if x != 0 goto invalid
+if n == 0 goto ok
+if n > 0xfffffffffffff000 goto invalid
+n = call memRound n
+limit = a + n
+if limit < a goto invalid
+if n > 1073741824 goto unsupported
+limit = call pgLimit a n
+if limit == 0 goto gap
+t = call taskSelf
+leader = load64 t 16
+x = load64 leader 48
+if x != 0 goto unsupported
+pos = a
+probe:
+if pos == limit goto publish
+x = call residencyLeaf pos
+if x == 0 goto gap
+pos = pos + 4096
+goto probe
+publish:
+x = call vmaInsert leader a limit
+return x
+ok:
+return 0
+invalid:
+err = 0 -% 22
+return err
+gap:
+err = 0 -% 12
+return err
+unsupported:
+err = 0 -% 95
+return err
+end

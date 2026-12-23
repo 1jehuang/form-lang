@@ -77,7 +77,7 @@ proof directory, checker transcript or hash in place of the kernel. The
 independent command above re-lowers the sources and checks the supplied
 ELF; only the publisher can also compare the actual assembler inputs.
 
-1. [BindLower](../scripts/kernel/machine/BindLower.form) submits all 41
+1. [BindLower](../scripts/kernel/machine/BindLower.form) submits all
    ordered modules to `form --assembly --architecture` with the pinned
    profile. [BindRetain](../scripts/kernel/machine/BindRetain.form) requires
    the same inventory as [Build](../scripts/kernel/Build.form) and, during
@@ -105,7 +105,7 @@ ELF; only the publisher can also compare the actual assembler inputs.
    The two raw calls and every generated row enter
    [one ordered script](../scripts/kernel/machine/BoundRows.form).
 
-Example counts for the 273-procedure build, not substitutes for proofs:
+Historical example counts for the 273-procedure build, not substitutes for proofs:
 
 | What the gate checks | Count |
 | --- | ---: |
@@ -232,12 +232,20 @@ supplies the actual claim and proof for each provider check and builds
 the applications.
 [BindPorts](../scripts/kernel/machine/BindPorts.form) records the source
 head for each argument. It reserves a separate slot for its checked global.
-Every binder proof job uses `--proof-frame`. In this build 231 jobs
-supply the cross-frame comparison: 22 grants, 56 more bundles (`Grant22`
-imports `Bundle1`), 150 sectors and the three consumers. Another 152
-jobs check machine obligations without exporting terms. The last 17 jobs
-check the binder's own laws. **All 400** require source reconstruction
-and type inference, not just a status code or a list of theorem names.
+Every binder proof job uses `--proof-frame`. The grant, bundle, sector,
+consumer and review counts depend on the linked program. **All** require
+source reconstruction and type inference, not just a status code or a list
+of theorem names.
+
+The [rate ledger](../scripts/kernel/machine/BindRateParts.form) can span two
+sources. It splits only at a complete line and requires both parts to be
+written and read back. The application still imports the entire ledger.
+Short local names and transparent constructor abbreviations in generated
+proof sheets do not remove instruction rows or relax equality. A larger
+certificate also needs room in the **host** checker: the [scratch arena](../scripts/kernel/machine/BindFresh.form)
+reserves 576 MiB on demand, with a 100,663,296-step work counter; the source
+retention budget is 96 MiB. These are rejection limits, not extra guest
+memory or a change to the supervisor stack contract.
 
 1. [BindFrames](../scripts/kernel/machine/BindFrames.form) checks the job's
    report, filename and byte count. [BindTape](../scripts/kernel/machine/BindTape.form)

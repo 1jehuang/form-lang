@@ -3,6 +3,7 @@ system implements Architecture
 # Valid only after success and until the next call. Single CPU, IF clear.
 space argInfo 40
 space argArena 8
+space execDir 4096
 
 # userText conflates faults and exhaustion. On failure check readability
 # of the entire attempted span to distinguish them without reading past it.
@@ -66,8 +67,147 @@ failed:
 return n
 end
 
-proc execArgs userPath userArgv userEnv
-local info cache arena path argv env text limit n dir canonical argc envc err
+# IF clear, one CPU: the live binding stays stable through scriptExec
+# and loadExec. Never redirect an unlinked fd to a replacement inode.
+proc execPin node dst
+local name found len err
+name = load64 node
+if name == 0 goto detached
+found = call fsNode name
+if found != node goto detached
+len = call nsLen name
+if len >= 4096 goto detached
+len = len + 1
+call kCopy dst name len
+return 0
+detached:
+err = 0 -% 95
+return err
+end
+
+# Only ordinary namespace descriptors have a node at offset zero.
+proc execBound dir dst empty
+local desc kind node mode err
+desc = call fdLookup dir
+if desc == 0 goto bad
+kind = load64 desc 24
+if kind != 0 goto wrong
+node = load64 desc
+if node == 0 goto wrong
+if empty != 0 goto executable
+mode = load64 node 32
+mode = mode & 0xf000
+if mode != 0x4000 goto wrong
+goto pin
+executable:
+# Reject a link handle itself, even without AT_SYMLINK_NOFOLLOW.
+mode = load64 node 32
+kind = mode & 0xf000
+if kind == 0xa000 goto linkHandle
+if kind != 32768 goto wrong
+mode = mode & 0x49
+if mode == 0 goto wrong
+goto pin
+linkHandle:
+err = 0 -% 40
+return err
+pin:
+err = call execPin node dst
+return err
+wrong:
+if empty == 0 goto notdir
+err = 0 -% 13
+return err
+notdir:
+err = 0 -% 20
+return err
+bad:
+err = 0 -% 9
+return err
+end
+
+# 65536 is a private execve marker, unreachable through validated flags.
+proc execLocate dir src path n flags
+local p bits err node mode fdBased data size magic tmp
+if flags == 65536 goto legacy
+fdBased = 0
+if n == 1 goto empty
+bits = load8 path
+if bits == 47 goto named
+if dir == 0xffffff9c goto named
+fdBased = 1
+# Validate before nsResolve dereferences the directory. Use a separate
+# destination so that the captured path remains available.
+tmp = addr execDir
+err = call execBound dir tmp 0
+if err != 0 goto fail
+named:
+bits = flags & 256
+if bits != 0 goto nofollow
+p = call fsPath dir src 0
+goto resolved
+nofollow:
+p = call fsNoFollow dir src 0
+resolved:
+if p == 0 goto lookupError
+call kCopy path p 4096
+goto inspect
+empty:
+bits = flags & 4096
+if bits == 0 goto missing
+if dir == 0xffffff9c goto denied
+fdBased = 1
+err = call execBound dir path 1
+if err != 0 goto fail
+inspect:
+node = call fsNode path
+if node == 0 goto missing
+mode = load64 node 32
+bits = mode & 0xf000
+if bits == 0xa000 goto looped
+if fdBased == 0 goto success
+# No /dev/fd magic links. Do not invent an interpreter argument for
+# descriptor-relative scripts. A CLOEXEC descriptor vanishes on exec.
+if bits != 0x8000 goto denied
+bits = mode & 73
+if bits == 0 goto denied
+data = load64 node 8
+if data == 0 goto denied
+size = load64 node 16
+if size < 2 goto success
+magic = load16 data
+if magic != 0x2123 goto success
+tmp = call fdSlot dir
+bits = load64 tmp 8
+if bits != 0 goto missing
+err = 0 -% 95
+return err
+legacy:
+if n == 1 goto missing
+p = call fsPath dir src 0
+if p == 0 goto missing
+call kCopy path p 4096
+success:
+return 0
+lookupError:
+err = addr nsState
+err = load64 err 64
+err = 0 -% err
+fail:
+return err
+missing:
+err = 0 -% 2
+return err
+denied:
+err = 0 -% 13
+return err
+looped:
+err = 0 -% 40
+return err
+end
+
+proc execArgs userPath userArgv userEnv dir flags
+local info cache arena path argv env text limit n argc envc err
 info = addr argInfo
 call kZero info 40
 cache = addr argArena
@@ -86,11 +226,8 @@ limit = text + 131072
 store64 arena text
 n = call argString userPath path 4096 36
 if n > 4096 goto badPath
-if n == 1 goto missing
-dir = 0 -% 100
-canonical = call fsPath dir userPath 0
-if canonical == 0 goto missing
-call kCopy path canonical 4096
+err = call execLocate dir userPath path n flags
+if err != 0 goto failed
 argc = call execVector userArgv argv arena limit 1
 if argc > 1024 goto badArgs
 envc = call execVector userEnv env arena limit 0
@@ -107,8 +244,7 @@ badArgs:
 return argc
 badEnv:
 return envc
-missing:
-err = 0 -% 2
+failed:
 return err
 noMemory:
 err = 0 -% 12

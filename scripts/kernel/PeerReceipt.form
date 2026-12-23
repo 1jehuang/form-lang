@@ -1,0 +1,138 @@
+import PeerWorkerFlow
+
+# Backwards observers of one round. Each predicate denotes a suffix, not
+# a global invariant. Rules below must hold for the chosen CPS interpreter.
+# A guard fixes BOTH continuations, including fatal controller poisoning
+# or worker termination. No assumption that a read or write will succeed.
+#
+# Cross-thread interpretation requires successful initialization, phase 1,
+# distinct empty blocking Linux eventfds, immutable unit word and handles,
+# valid shared storage, one serialized controller and one worker at park,
+# no other producers/consumers or interfering stores. Assume Linux syscall
+# ABI, retained counters, full reads draining the counter, and visibility
+# of prior stores across matching write/read. Thus a done receipt follows
+# publication for this round, not necessarily return from the worker write.
+# No progress, MSI delivery, guest behavior or Linux memory proof here.
+
+def PeerReserveLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (p : V)
+    (P0 : R -> Prop) (P1 : R -> Prop) (P2 : R -> Prop) (P3 : V -> R -> Prop) (P4 : R -> Prop)
+    (phase : forall (k : R), P1 k -> P0 (read64 p (lit 0x0) (fun (x : V) => eq x (lit 0x1) k (store p (lit 0x0) (lit 0x3) (ret (lit 0x0))))))
+    (reserve : forall (k : R), P2 k -> P1 (store p (lit 0x0) (lit 0x2) k))
+    (descriptor : forall (k : V -> R), (forall (fd : V), P3 fd (k fd)) -> P2 (read64 p (lit 0x18) k))
+    (post : forall (fd : V) (k : R), P4 k -> P3 fd (sys fd (plus p (lit 0x28)) (lit 0x8) (lit 0x0) (lit 0x1) (fun (x : V) => eq x (lit 0x8) k (store p (lit 0x0) (lit 0x3) (ret (lit 0x0))))))
+    (terminal : P4 (ret (lit 0x1))),
+    P0 (Plan_peerStart V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store sys p)
+
+theorem PeerReserveChecked : PeerReserveLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (p : V)
+    (P0 : R -> Prop) (P1 : R -> Prop) (P2 : R -> Prop) (P3 : V -> R -> Prop) (P4 : R -> Prop)
+    (phase : forall (k : R), P1 k -> P0 (read64 p (lit 0x0) (fun (x : V) => eq x (lit 0x1) k (store p (lit 0x0) (lit 0x3) (ret (lit 0x0))))))
+    (reserve : forall (k : R), P2 k -> P1 (store p (lit 0x0) (lit 0x2) k))
+    (descriptor : forall (k : V -> R), (forall (fd : V), P3 fd (k fd)) -> P2 (read64 p (lit 0x18) k))
+    (post : forall (fd : V) (k : R), P4 k -> P3 fd (sys fd (plus p (lit 0x28)) (lit 0x8) (lit 0x0) (lit 0x1) (fun (x : V) => eq x (lit 0x8) k (store p (lit 0x0) (lit 0x3) (ret (lit 0x0))))))
+    (terminal : P4 (ret (lit 0x1))) =>
+  let afterPost := fun (fd : V) => (ret (lit 0x1));
+  let afterDescriptor := fun (fd : V) => (sys fd (plus p (lit 0x28)) (lit 0x8) (lit 0x0) (lit 0x1) (fun (x : V) => eq x (lit 0x8) (afterPost fd) (store p (lit 0x0) (lit 0x3) (ret (lit 0x0)))));
+  let afterReserve := (read64 p (lit 0x18) afterDescriptor);
+  let afterPhase := (store p (lit 0x0) (lit 0x2) afterReserve);
+  (phase afterPhase (reserve afterReserve (descriptor afterDescriptor (fun (fd : V) => (post fd (afterPost fd) terminal)))))
+
+def PeerPublishLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (work : V -> V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (park : V -> R) (base p : V)
+    (P0 : R -> Prop) (P1 : V -> R -> Prop) (P2 : R -> Prop) (P3 : R -> Prop) (P4 : V -> R -> Prop) (P5 : V -> V -> R -> Prop) (P6 : V -> R -> Prop) (P7 : R -> Prop) (P8 : V -> R -> Prop) (P9 : R -> Prop)
+    (descriptor : forall (k : V -> R), (forall (fd : V), P1 fd (k fd)) -> P0 (read64 p (lit 0x18) k))
+    (take : forall (fd : V) (k : R), P2 k -> P1 fd (sys fd (plus p (lit 0x30)) (lit 0x8) (lit 0x0) (lit 0x0) (fun (x : V) => eq x (lit 0x8) k (ret (lit 0x0)))))
+    (unit : forall (k : R), P3 k -> P2 (read64 p (lit 0x30) (fun (x : V) => eq x (lit 0x1) k (ret (lit 0x0)))))
+    (processor : forall (k : V -> R), (forall (cpu : V), P4 cpu (k cpu)) -> P3 (read64 p (lit 0x8) k))
+    (mapping : forall (cpu : V) (k : V -> R), (forall (run : V), P5 cpu run (k run)) -> P4 cpu (read64 p (lit 0x10) k))
+    (execute : forall (cpu : V) (run : V) (k : V -> R), (forall (result : V), P6 result (k result)) -> P5 cpu run (work cpu run k))
+    (publish : forall (result : V) (k : R), P7 k -> P6 result (store p (lit 0x40) result k))
+    (completion : forall (k : V -> R), (forall (done : V), P8 done (k done)) -> P7 (read64 p (lit 0x20) k))
+    (wake : forall (done : V) (k : R), P9 k -> P8 done (sys done (plus p (lit 0x28)) (lit 0x8) (lit 0x0) (lit 0x1) (fun (x : V) => eq x (lit 0x8) k (ret (lit 0x0)))))
+    (terminal : P9 (park p)),
+    P0 (Plan_peerLoop_park V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store work sys park base p)
+
+theorem PeerPublishChecked : PeerPublishLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (work : V -> V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (park : V -> R) (base p : V)
+    (P0 : R -> Prop) (P1 : V -> R -> Prop) (P2 : R -> Prop) (P3 : R -> Prop) (P4 : V -> R -> Prop) (P5 : V -> V -> R -> Prop) (P6 : V -> R -> Prop) (P7 : R -> Prop) (P8 : V -> R -> Prop) (P9 : R -> Prop)
+    (descriptor : forall (k : V -> R), (forall (fd : V), P1 fd (k fd)) -> P0 (read64 p (lit 0x18) k))
+    (take : forall (fd : V) (k : R), P2 k -> P1 fd (sys fd (plus p (lit 0x30)) (lit 0x8) (lit 0x0) (lit 0x0) (fun (x : V) => eq x (lit 0x8) k (ret (lit 0x0)))))
+    (unit : forall (k : R), P3 k -> P2 (read64 p (lit 0x30) (fun (x : V) => eq x (lit 0x1) k (ret (lit 0x0)))))
+    (processor : forall (k : V -> R), (forall (cpu : V), P4 cpu (k cpu)) -> P3 (read64 p (lit 0x8) k))
+    (mapping : forall (cpu : V) (k : V -> R), (forall (run : V), P5 cpu run (k run)) -> P4 cpu (read64 p (lit 0x10) k))
+    (execute : forall (cpu : V) (run : V) (k : V -> R), (forall (result : V), P6 result (k result)) -> P5 cpu run (work cpu run k))
+    (publish : forall (result : V) (k : R), P7 k -> P6 result (store p (lit 0x40) result k))
+    (completion : forall (k : V -> R), (forall (done : V), P8 done (k done)) -> P7 (read64 p (lit 0x20) k))
+    (wake : forall (done : V) (k : R), P9 k -> P8 done (sys done (plus p (lit 0x28)) (lit 0x8) (lit 0x0) (lit 0x1) (fun (x : V) => eq x (lit 0x8) k (ret (lit 0x0)))))
+    (terminal : P9 (park p)) =>
+  let afterWake := fun (fd cpu run result done : V) => (park p);
+  let afterCompletion := fun (fd cpu run result : V) => fun (done : V) => (sys done (plus p (lit 0x28)) (lit 0x8) (lit 0x0) (lit 0x1) (fun (x : V) => eq x (lit 0x8) (afterWake fd cpu run result done) (ret (lit 0x0))));
+  let afterPublish := fun (fd cpu run result : V) => (read64 p (lit 0x20) (afterCompletion fd cpu run result));
+  let afterExecute := fun (fd cpu run : V) => fun (result : V) => (store p (lit 0x40) result (afterPublish fd cpu run result));
+  let afterMapping := fun (fd cpu : V) => fun (run : V) => (work cpu run (afterExecute fd cpu run));
+  let afterProcessor := fun (fd : V) => fun (cpu : V) => (read64 p (lit 0x10) (afterMapping fd cpu));
+  let afterUnit := fun (fd : V) => (read64 p (lit 0x8) (afterProcessor fd));
+  let afterTake := fun (fd : V) => (read64 p (lit 0x30) (fun (x : V) => eq x (lit 0x1) (afterUnit fd) (ret (lit 0x0))));
+  let afterDescriptor := fun (fd : V) => (sys fd (plus p (lit 0x30)) (lit 0x8) (lit 0x0) (lit 0x0) (fun (x : V) => eq x (lit 0x8) (afterTake fd) (ret (lit 0x0))));
+  (descriptor afterDescriptor (fun (fd : V) => (take fd (afterTake fd) (unit (afterUnit fd) (processor (afterProcessor fd) (fun (cpu : V) => (mapping cpu (afterMapping fd cpu) (fun (run : V) => (execute cpu run (afterExecute fd cpu run) (fun (result : V) => (publish result (afterPublish fd cpu run result) (completion (afterCompletion fd cpu run result) (fun (done : V) => (wake done (afterWake fd cpu run result done) terminal))))))))))))))
+
+def PeerRearmLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (p vm : V)
+    (P0 : R -> Prop) (P1 : R -> Prop) (P2 : R -> Prop) (P3 : V -> R -> Prop) (P4 : R -> Prop) (P5 : R -> Prop) (P6 : R -> Prop)
+    (phase : forall (k : R), P1 k -> P0 (read64 p (lit 0x0) (fun (x : V) => eq x (lit 0x2) k (store p (lit 0x0) (lit 0x3) (ret (lit 0x0))))))
+    (signal : forall (k : R), P2 k -> P1 (sys vm (lit 0x4020aea5) (plus p (lit 0x48)) (lit 0x0) (lit 0x10) (fun (x : V) => lt x (lit 0xfffffffffffff001) k (store p (lit 0x0) (lit 0x3) (ret (lit 0x0))))))
+    (descriptor : forall (k : V -> R), (forall (fd : V), P3 fd (k fd)) -> P2 (read64 p (lit 0x20) k))
+    (consume : forall (fd : V) (k : R), P4 k -> P3 fd (sys fd (plus p (lit 0x38)) (lit 0x8) (lit 0x0) (lit 0x0) (fun (x : V) => eq x (lit 0x8) k (store p (lit 0x0) (lit 0x3) (ret (lit 0x0))))))
+    (unit : forall (k : R), P5 k -> P4 (read64 p (lit 0x38) (fun (x : V) => eq x (lit 0x1) k (store p (lit 0x0) (lit 0x3) (ret (lit 0x0))))))
+    (success : forall (k : R), P6 k -> P5 (read64 p (lit 0x40) (fun (x : V) => eq x (lit 0x1) k (store p (lit 0x0) (lit 0x3) (ret (lit 0x0))))))
+    (terminal : P6 (store p (lit 0x0) (lit 0x1) (ret (lit 0x1)))),
+    P0 (Plan_peerJoin V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store sys p vm)
+
+theorem PeerRearmChecked : PeerRearmLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (p vm : V)
+    (P0 : R -> Prop) (P1 : R -> Prop) (P2 : R -> Prop) (P3 : V -> R -> Prop) (P4 : R -> Prop) (P5 : R -> Prop) (P6 : R -> Prop)
+    (phase : forall (k : R), P1 k -> P0 (read64 p (lit 0x0) (fun (x : V) => eq x (lit 0x2) k (store p (lit 0x0) (lit 0x3) (ret (lit 0x0))))))
+    (signal : forall (k : R), P2 k -> P1 (sys vm (lit 0x4020aea5) (plus p (lit 0x48)) (lit 0x0) (lit 0x10) (fun (x : V) => lt x (lit 0xfffffffffffff001) k (store p (lit 0x0) (lit 0x3) (ret (lit 0x0))))))
+    (descriptor : forall (k : V -> R), (forall (fd : V), P3 fd (k fd)) -> P2 (read64 p (lit 0x20) k))
+    (consume : forall (fd : V) (k : R), P4 k -> P3 fd (sys fd (plus p (lit 0x38)) (lit 0x8) (lit 0x0) (lit 0x0) (fun (x : V) => eq x (lit 0x8) k (store p (lit 0x0) (lit 0x3) (ret (lit 0x0))))))
+    (unit : forall (k : R), P5 k -> P4 (read64 p (lit 0x38) (fun (x : V) => eq x (lit 0x1) k (store p (lit 0x0) (lit 0x3) (ret (lit 0x0))))))
+    (success : forall (k : R), P6 k -> P5 (read64 p (lit 0x40) (fun (x : V) => eq x (lit 0x1) k (store p (lit 0x0) (lit 0x3) (ret (lit 0x0))))))
+    (terminal : P6 (store p (lit 0x0) (lit 0x1) (ret (lit 0x1)))) =>
+  let afterSuccess := fun (fd : V) => (store p (lit 0x0) (lit 0x1) (ret (lit 0x1)));
+  let afterUnit := fun (fd : V) => (read64 p (lit 0x40) (fun (x : V) => eq x (lit 0x1) (afterSuccess fd) (store p (lit 0x0) (lit 0x3) (ret (lit 0x0)))));
+  let afterConsume := fun (fd : V) => (read64 p (lit 0x38) (fun (x : V) => eq x (lit 0x1) (afterUnit fd) (store p (lit 0x0) (lit 0x3) (ret (lit 0x0)))));
+  let afterDescriptor := fun (fd : V) => (sys fd (plus p (lit 0x38)) (lit 0x8) (lit 0x0) (lit 0x0) (fun (x : V) => eq x (lit 0x8) (afterConsume fd) (store p (lit 0x0) (lit 0x3) (ret (lit 0x0)))));
+  let afterSignal := (read64 p (lit 0x20) afterDescriptor);
+  let afterPhase := (sys vm (lit 0x4020aea5) (plus p (lit 0x48)) (lit 0x0) (lit 0x10) (fun (x : V) => lt x (lit 0xfffffffffffff001) afterSignal (store p (lit 0x0) (lit 0x3) (ret (lit 0x0)))));
+  (phase afterPhase (signal afterSignal (descriptor afterDescriptor (fun (fd : V) => (consume fd (afterConsume fd) (unit (afterUnit fd) (success (afterSuccess fd) terminal)))))))

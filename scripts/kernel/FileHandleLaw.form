@@ -1,0 +1,242 @@
+import FileHandleFlow
+# Only the large branch earns both a capacity witness and a writable 16-byte span.
+def HandleCapacityLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (h mount ino : V)
+    (S : R -> Prop) (Access : V -> V -> V -> Prop) (Fits : V -> Prop)
+    (guard : forall (p n m : V) (k : R), (Access p n m -> S k) ->
+      S (probe p n m (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) k)))
+    (header : forall (k : V -> R), Access h (lit 0x8) (lit 0x0) ->
+      (forall (n : V), S (k n)) -> S (read32 h (lit 0x0) k))
+    (limit : forall (n : V) (k : R), S k -> S (lt (lit 0x80) n (ret (wrap (lit 0x0) (lit 0x16))) k))
+    (publish : forall (k : R), Access mount (lit 0x4) (lit 0x1) -> S k -> S (write32 mount (lit 0x0) (lit 0x1) k))
+    (capacity : forall (n : V) (a b : R), S a -> (Fits n -> S b) -> S (lt n (lit 0x8) a b))
+    (short : Access h (lit 0x8) (lit 0x1) -> S (write32 h (lit 0x0) (lit 0x8)
+      (write32 h (lit 0x4) (lit 0xff) (ret (wrap (lit 0x0) (lit 0x4b))))))
+    (full : forall (n : V), Fits n -> Access h (lit 0x10) (lit 0x1) -> S (write32 h (lit 0x0) (lit 0x8)
+      (write32 h (lit 0x4) (lit 0x7e) (store h (lit 0x8) ino (ret (lit 0x0)))))),
+    S (Plan_fhCopy V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store probe h mount ino)
+
+theorem HandleCapacity : HandleCapacityLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (h mount ino : V)
+    (S : R -> Prop) (Access : V -> V -> V -> Prop) (Fits : V -> Prop)
+    (guard : forall (p n m : V) (k : R), (Access p n m -> S k) ->
+      S (probe p n m (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) k)))
+    (header : forall (k : V -> R), Access h (lit 0x8) (lit 0x0) ->
+      (forall (n : V), S (k n)) -> S (read32 h (lit 0x0) k))
+    (limit : forall (n : V) (k : R), S k -> S (lt (lit 0x80) n (ret (wrap (lit 0x0) (lit 0x16))) k))
+    (publish : forall (k : R), Access mount (lit 0x4) (lit 0x1) -> S k -> S (write32 mount (lit 0x0) (lit 0x1) k))
+    (capacity : forall (n : V) (a b : R), S a -> (Fits n -> S b) -> S (lt n (lit 0x8) a b))
+    (short : Access h (lit 0x8) (lit 0x1) -> S (write32 h (lit 0x0) (lit 0x8)
+      (write32 h (lit 0x4) (lit 0xff) (ret (wrap (lit 0x0) (lit 0x4b))))))
+    (full : forall (n : V), Fits n -> Access h (lit 0x10) (lit 0x1) -> S (write32 h (lit 0x0) (lit 0x8)
+      (write32 h (lit 0x4) (lit 0x7e) (store h (lit 0x8) ino (ret (lit 0x0)))))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let four := lit 0x4;
+  let eight := lit 0x8;
+  let fault := ret (wrap z (lit 0xe));
+  let check := fun (p n : V) (r : R) => probe p n one (fun (v : V) => eq v z fault r);
+  let a := write32 h z eight (write32 h four (lit 0xff) (ret (wrap z (lit 0x4b))));
+  let b := write32 h z eight (write32 h four (lit 0x7e) (store h eight ino (ret z)));
+  let step := fun (n : V) => lt n eight (check h eight a) (check h (lit 0x10) b);
+  let out := fun (n : V) => write32 mount z one (step n);
+  let next := fun (n : V) => lt (lit 0x80) n (ret (wrap z (lit 0x16))) (check mount four (out n));
+  guard h eight z (read32 h z next) (fun (r : Access h eight z) =>
+    header next r (fun (n : V) => limit n (check mount four (out n))
+      (guard mount four one (out n) (fun (w : Access mount four one) => publish (step n) w
+        (capacity n (check h eight a) (check h (lit 0x10) b) (guard h eight one a short)
+          (fun (f : Fits n) => guard h (lit 0x10) one b (full n f)))))))
+
+# Only error leaves, even with arbitrary capability and descriptor replies.
+def HandleDeniedLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (caps : V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (fd h : V)
+    (S : R -> Prop) (Readable : Prop)
+    (branch : forall (x y : V) (a b : R), S a -> S b -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), S a -> S b -> S (lt x y a b))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16)))) (badfd : S (ret (wrap (lit 0x0) (lit 0x9))))
+    (denied : S (ret (wrap (lit 0x0) (lit 0x1)))) (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (guard : forall (k : R), (Readable -> S k) -> S (probe h (lit 0x8) (lit 0x0)
+      (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) k)))
+    (fetch : forall (off : V) (k : V -> R), Readable -> (forall (v : V), S (k v)) -> S (read32 h off k))
+    (slot : forall (k : V -> R), (forall (d : V), S (k d)) -> S (lookup fd k))
+    (cap : forall (k : V -> R), (forall (v : V), S (k v)) -> S (caps (lit 0x4) (lit 0x0) (lit 0x0) (lit 0x0) k)),
+    S (Plan_fhOpen V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store lookup caps probe fd h)
+
+theorem HandleDenied : HandleDeniedLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (caps : V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (fd h : V)
+    (S : R -> Prop) (Readable : Prop)
+    (branch : forall (x y : V) (a b : R), S a -> S b -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), S a -> S b -> S (lt x y a b))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16)))) (badfd : S (ret (wrap (lit 0x0) (lit 0x9))))
+    (denied : S (ret (wrap (lit 0x0) (lit 0x1)))) (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (guard : forall (k : R), (Readable -> S k) -> S (probe h (lit 0x8) (lit 0x0)
+      (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) k)))
+    (fetch : forall (off : V) (k : V -> R), Readable -> (forall (v : V), S (k v)) -> S (read32 h off k))
+    (slot : forall (k : V -> R), (forall (d : V), S (k d)) -> S (lookup fd k))
+    (cap : forall (k : V -> R), (forall (v : V), S (k v)) -> S (caps (lit 0x4) (lit 0x0) (lit 0x0) (lit 0x0) k)) =>
+  let z := lit 0x0;
+  let err := fun (n : W64) => ret (wrap z (lit n));
+  let k := fun (v : V) => eq v (lit 0xffffffffffffffff) (err 0x1) (err 0x5f);
+  let ask := caps (lit 0x4) z z z k;
+  let safe := cap k (fun (v : V) => branch v (lit 0xffffffffffffffff) (err 0x1) (err 0x5f) denied unsupported);
+  let test := fun (d : V) => eq d z (err 0x9) ask;
+  let anchor := eq fd (lit 0xffffff9c) ask (lookup fd test);
+  let rooted := branch fd (lit 0xffffff9c) ask (lookup fd test) safe
+    (slot test (fun (d : V) => branch d z (err 0x9) ask badfd safe));
+  let typ := fun (t : V) => lt t (lit 0x40000) anchor (err 0x16);
+  let inspect := read32 h (lit 0x4) typ;
+  let size := fun (n : V) => eq n z (err 0x16) (lt (lit 0x80) n (err 0x16) inspect);
+  guard (read32 h z size) (fun (r : Readable) => fetch z size r (fun (n : V) =>
+    branch n z (err 0x16) (lt (lit 0x80) n (err 0x16) inspect) invalid
+      (less (lit 0x80) n (err 0x16) inspect invalid
+        (fetch (lit 0x4) typ r (fun (t : V) => less t (lit 0x40000) anchor (err 0x16) rooted invalid)))))
+
+# Only checked canonical names or empty-path anchors may furnish the node passed to fhNode.
+def HandleOriginLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (emit : V -> V -> (V -> R) -> R)
+    (text : V -> (V -> R) -> R) (nofollow : V -> V -> V -> (V -> R) -> R) (canonical : V -> (V -> R) -> R)
+    (follow probe : V -> V -> V -> (V -> R) -> R) (state frame fd src flags : V)
+    (S : R -> Prop) (Origin Path : V -> Prop) (Empty Checked : Prop)
+    (output : forall (n : V), Origin n -> S (emit frame n (fun (v : V) => ret v)))
+    (cwd : forall (k : V -> R), Empty -> (forall (n : V), Origin n -> S (k n)) -> S (read64 state (lit 0x18) k))
+    (slot : forall (k : V -> R), Empty -> (forall (n : V), Origin n -> S (k n)) ->
+      S (lookup fd (fun (d : V) => eq d (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 d (lit 0x0) k))))
+    (choose : forall (x y : V) (a b : R), S a -> S b -> S (eq x y a b))
+    (empty : forall (a b : R), S a -> (Empty -> S b) -> S (eq (band flags (lit 0x1000)) (lit 0x0) a b))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe)))) (missing : S (ret (wrap (lit 0x0) (lit 0x2))))
+    (first : forall (k : V -> R), (forall (v : V), S (k v)) -> S (probe src (lit 0x1) (lit 0x0)
+      (fun (ok : V) => eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read8 src (lit 0x0) k))))
+    (scan : forall (r : R), (Checked -> S r) -> S (text src (fun (v : V) => eq v (lit 0x0) r (ret v))))
+    (walk : forall (k : V -> R), Checked -> (forall (p : V), Path p -> S (k p)) ->
+      S (eq (band flags (lit 0x400)) (lit 0x0) (nofollow fd src (lit 0x0) k) (follow fd src (lit 0x0) k)))
+    (node : forall (p : V) (k : V -> R), Path p -> (forall (n : V), Origin n -> S (k n)) ->
+      S (eq p (lit 0x0) (read64 state (lit 0x40) (fun (e : V) => ret (wrap (lit 0x0) e))) (canonical p k))),
+    S (Plan_fhLookup V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store lookup emit text nofollow canonical follow probe state frame fd src flags)
+
+theorem HandleOrigin : HandleOriginLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (emit : V -> V -> (V -> R) -> R)
+    (text : V -> (V -> R) -> R) (nofollow : V -> V -> V -> (V -> R) -> R) (canonical : V -> (V -> R) -> R)
+    (follow probe : V -> V -> V -> (V -> R) -> R) (state frame fd src flags : V)
+    (S : R -> Prop) (Origin Path : V -> Prop) (Empty Checked : Prop)
+    (output : forall (n : V), Origin n -> S (emit frame n (fun (v : V) => ret v)))
+    (cwd : forall (k : V -> R), Empty -> (forall (n : V), Origin n -> S (k n)) -> S (read64 state (lit 0x18) k))
+    (slot : forall (k : V -> R), Empty -> (forall (n : V), Origin n -> S (k n)) ->
+      S (lookup fd (fun (d : V) => eq d (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 d (lit 0x0) k))))
+    (choose : forall (x y : V) (a b : R), S a -> S b -> S (eq x y a b))
+    (empty : forall (a b : R), S a -> (Empty -> S b) -> S (eq (band flags (lit 0x1000)) (lit 0x0) a b))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe)))) (missing : S (ret (wrap (lit 0x0) (lit 0x2))))
+    (first : forall (k : V -> R), (forall (v : V), S (k v)) -> S (probe src (lit 0x1) (lit 0x0)
+      (fun (ok : V) => eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read8 src (lit 0x0) k))))
+    (scan : forall (r : R), (Checked -> S r) -> S (text src (fun (v : V) => eq v (lit 0x0) r (ret v))))
+    (walk : forall (k : V -> R), Checked -> (forall (p : V), Path p -> S (k p)) ->
+      S (eq (band flags (lit 0x400)) (lit 0x0) (nofollow fd src (lit 0x0) k) (follow fd src (lit 0x0) k)))
+    (node : forall (p : V) (k : V -> R), Path p -> (forall (n : V), Origin n -> S (k n)) ->
+      S (eq p (lit 0x0) (read64 state (lit 0x40) (fun (e : V) => ret (wrap (lit 0x0) e))) (canonical p k))) =>
+  let z := lit 0x0;
+  let err := fun (n : W64) => ret (wrap z (lit n));
+  let send := fun (n : V) => emit frame n (fun (v : V) => ret v);
+  let current := read64 state (lit 0x18) send;
+  let bound := lookup fd (fun (d : V) => eq d z (err 0x9) (read64 d z send));
+  let anchor := eq fd (lit 0xffffff9c) current bound;
+  let anchored := fun (e : Empty) => choose fd (lit 0xffffff9c) current bound (cwd send e output) (slot send e output);
+  let blank := fun (r : R) => eq (band flags (lit 0x1000)) z r anchor;
+  let found := fun (n : V) => eq n z (err 0x2) (send n);
+  let resolve := fun (p : V) => eq p z (read64 state (lit 0x40) (fun (e : V) => ret (wrap z e))) (canonical p found);
+  let paths := eq (band flags (lit 0x400)) z (nofollow fd src z resolve) (follow fd src z resolve);
+  let named := text src (fun (v : V) => eq v z paths (ret v));
+  let valid := scan paths (fun (c : Checked) => walk resolve c (fun (p : V) (q : Path p) =>
+    node p found q (fun (n : V) (o : Origin n) => choose n z (err 0x2) (send n) missing (output n o))));
+  let next := fun (v : V) => eq v z (blank (err 0x2)) named;
+  choose src z (blank (err 0xe)) (probe src (lit 0x1) z (fun (ok : V) => eq ok z (err 0xe) (read8 src z next)))
+    (empty (err 0xe) anchor fault anchored)
+    (first next (fun (v : V) => choose v z (blank (err 0x2)) named (empty (err 0x2) anchor missing anchored) valid))
+
+# Arbitrary metadata reads confer no public token. Only the bounded Stat inode slot can authorize copy.
+def HandlePublicLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (reserved : V -> (V -> R) -> R) (frame node : V)
+    (S : R -> Prop) (Public : V -> Prop) (Live : Prop)
+    (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (live : forall (k : R), (Live -> S k) -> S (eq node (lit 0x0) (ret (wrap (lit 0x0) (lit 0x5f))) k))
+    (branch : forall (x y : V) (a b : R), S a -> S b -> S (eq x y a b))
+    (fetch : forall (a b : V) (k : V -> R), Live -> (forall (v : V), S (k v)) -> S (read64 a b k))
+    (visible : forall (p : V) (k : V -> R), (forall (v : V), S (k v)) -> S (reserved p k))
+    (number : forall (k : V -> R), Live -> (forall (i : V), Public i -> S (k i)) ->
+      S (read64 node (lit 0x28) (fun (i : V) => lt (lit 0x10000) i (ret (wrap (lit 0x0) (lit 0x5f))) (k i))))
+    (release : forall (h m i : V), Public i -> S (copy h m i (fun (v : V) => ret v))),
+    S (Plan_fhNode V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store copy reserved frame node)
+
+theorem HandlePublic : HandlePublicLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (reserved : V -> (V -> R) -> R) (frame node : V)
+    (S : R -> Prop) (Public : V -> Prop) (Live : Prop)
+    (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (live : forall (k : R), (Live -> S k) -> S (eq node (lit 0x0) (ret (wrap (lit 0x0) (lit 0x5f))) k))
+    (branch : forall (x y : V) (a b : R), S a -> S b -> S (eq x y a b))
+    (fetch : forall (a b : V) (k : V -> R), Live -> (forall (v : V), S (k v)) -> S (read64 a b k))
+    (visible : forall (p : V) (k : V -> R), (forall (v : V), S (k v)) -> S (reserved p k))
+    (number : forall (k : V -> R), Live -> (forall (i : V), Public i -> S (k i)) ->
+      S (read64 node (lit 0x28) (fun (i : V) => lt (lit 0x10000) i (ret (wrap (lit 0x0) (lit 0x5f))) (k i))))
+    (release : forall (h m i : V), Public i -> S (copy h m i (fun (v : V) => ret v))) =>
+  let z := lit 0x0;
+  let bad := ret (wrap z (lit 0x5f));
+  let put := fun (i h m : V) => copy h m i (fun (v : V) => ret v);
+  let mount := fun (i h : V) => read64 frame (lit 0x28) (put i h);
+  let send := fun (i : V) => read64 frame (lit 0x58) (mount i);
+  let emit := read64 node (lit 0x28) (fun (i : V) => lt (lit 0x10000) i bad (send i));
+  let test := fun (t : V) => eq t z emit bad;
+  let path := fun (p : V) => eq p z emit (reserved p test);
+  let ram := read64 node z path;
+  let mode := fun (v : V) => band v (lit 0xf000);
+  let kind := fun (v : V) => eq (mode v) (lit 0x4000) ram (eq (mode v) (lit 0x8000) ram bad);
+  live (read64 node (lit 0x20) kind) (fun (ok : Live) =>
+    let safe := number send ok (fun (i : V) (pub : Public i) => fetch frame (lit 0x58) (mount i) ok
+      (fun (h : V) => fetch frame (lit 0x28) (put i h) ok (fun (m : V) => release h m i pub)));
+    let allowed := fetch node z path ok (fun (p : V) => branch p z emit (reserved p test) safe
+      (visible p test (fun (t : V) => branch t z emit bad safe unsupported)));
+    fetch node (lit 0x20) kind ok (fun (v : V) => branch (mode v) (lit 0x4000) ram
+      (eq (mode v) (lit 0x8000) ram bad) allowed (branch (mode v) (lit 0x8000) ram bad allowed unsupported)))

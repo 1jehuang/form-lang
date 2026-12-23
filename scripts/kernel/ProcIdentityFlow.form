@@ -1,0 +1,126 @@
+import Words
+
+def Plan_procIdentity (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (comm status : V -> V -> V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (out tag : V) : R :=
+  let z := lit 0x0;
+  let raw := current (fun (self : V) => read64 self (lit 0x10) (fun (leader : V) =>
+    comm out leader z (fun (x : V) => ret x)));
+  let report := current (fun (self : V) => read64 self (lit 0x10) (fun (leader : V) =>
+    status out leader self (fun (x : V) => ret x)));
+  eq tag (lit 0x4) raw (eq tag (lit 0x5) report (ret z))
+
+def Plan_piComm (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (byte : V -> V -> (V -> R) -> R) (scan : V -> V -> V -> V -> R)
+    (out leader escaped : V) : R :=
+  scan out escaped (plus leader (lit 0x68)) (lit 0x0)
+
+def Plan_piComm_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (byte : V -> V -> (V -> R) -> R) (scan : V -> V -> V -> V -> R)
+    (out escaped p i : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let slash := lit 0x5c;
+  let lf := lit 0xa;
+  let done := byte out lf (fun (ok : V) => ret ok);
+  let next := plus i one;
+  let send := fun (x : V) (rest : R) => byte out x (fun (ok : V) => eq ok z (ret z) rest);
+  let emit := fun (x : V) => send x (lt next (lit 0xf) (scan out escaped (plus p one) next) done);
+  read8 p z (fun (c : V) => eq c z done (eq escaped z (emit c)
+    (eq c slash (send slash (emit c)) (eq c lf (send slash (emit (lit 0x6e))) (emit c)))))
+
+def Plan_piCount (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (scan : V -> V -> V -> R) (leader : V) : R :=
+  scan leader (lit 0x0) (lit 0x0)
+
+def Plan_piCount_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (scan : V -> V -> V -> R) (leader i n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let j := plus i one;
+  let step := fun (total : V) => lt j (lit 0x40) (scan leader j total) (ret total);
+  let skip := step n;
+  slot i (fun (t : V) => read64 t z (fun (s : V) =>
+    eq s z skip (eq s (lit 0x4) skip (eq s (lit 0x5) skip
+      (read64 t (lit 0x10) (fun (owner : V) => eq owner leader (step (plus n one)) skip))))))
+
+def Plan_piLine (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (byte hex number text : V -> V -> (V -> R) -> R)
+    (out label value kind : V) : R :=
+  let z := lit 0x0;
+  let check := fun (rest : R) (ok : V) => eq ok z (ret z) rest;
+  let tab := fun (rest : R) => byte out (lit 0x9) (check rest);
+  let num := fun (rest : R) => number out value (check rest);
+  let done := byte out (lit 0xa) (fun (ok : V) => ret ok);
+  let ids := num (tab (num (tab (num (tab (num done))))));
+  let bits := hex out (shr value (lit 0x20)) (check (hex out (band value (lit 0xffffffff)) (check done)));
+  text out label (check (tab (eq kind (lit 0x1) ids (eq kind (lit 0x2) bits (num done)))))
+
+def Plan_piStatus (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (comm : V -> V -> V -> (V -> R) -> R) (count : V -> (V -> R) -> R)
+    (line : V -> V -> V -> V -> (V -> R) -> R)
+    (byte text signals : V -> V -> (V -> R) -> R)
+    (resume : V -> V -> V -> V -> R)
+    (piName piState piRun piSleep piDead piTgid piPid piParent piUid piGid piGroup piSession piThreads piPending piBlocked out leader self : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let check := fun (rest : R) (ok : V) => eq ok z (ret z) rest;
+  let show := fun (label : V) => resume out leader self label;
+  let state := read64 leader z (fun (s : V) => eq s one (show piRun)
+    (eq s (lit 0x7) (show piRun) (eq s (lit 0x5) (show piDead) (show piSleep))));
+  let key := fun (label : V) (rest : R) => text out label (check (byte out (lit 0x9) (check rest)));
+  key piName (comm out leader one (check (key piState state)))
+
+def Plan_piStatus_show (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (comm : V -> V -> V -> (V -> R) -> R) (count : V -> (V -> R) -> R)
+    (line : V -> V -> V -> V -> (V -> R) -> R)
+    (byte text signals : V -> V -> (V -> R) -> R)
+    (resume : V -> V -> V -> V -> R)
+    (piName piState piRun piSleep piDead piTgid piPid piParent piUid piGid piGroup piSession piThreads piPending piBlocked out leader self label : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let check := fun (rest : R) (ok : V) => eq ok z (ret z) rest;
+  let field := fun (key value kind : V) (rest : R) => line out key value kind (check rest);
+  let masks := signals leader self (fun (p : V) => read64 p (lit 0x8) (fun (pending : V) =>
+    field piPending pending two (read64 p z (fun (blocked : V) =>
+      line out piBlocked blocked two (fun (ok : V) => ret ok)))));
+  let threads := count leader (fun (n : V) => field piThreads n z masks);
+  let jobs := read64 leader (lit 0x458) (fun (pg : V) => field piGroup pg z
+    (read64 leader (lit 0x460) (fun (sid : V) => field piSession sid z threads)));
+  let creds := field piUid (lit 0x3e8) one (field piGid (lit 0x3e8) one jobs);
+  let parent := read64 leader (lit 0x20) (fun (ppid : V) => field piParent ppid z creds);
+  let ids := read64 leader (lit 0x8) (fun (pid : V) => field piTgid pid z (field piPid pid z parent));
+  text out label (check (byte out (lit 0xa) (check ids)))

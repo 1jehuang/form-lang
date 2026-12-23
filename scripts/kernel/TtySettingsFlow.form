@@ -1,0 +1,160 @@
+import Words
+
+def Plan_ptyDefault (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (h : V) : R :=
+  write64 h (lit 0x40) (lit 0x500000500) (
+  write64 h (lit 0x48) (lit 0x8a3b000000bf) (
+  write64 h (lit 0x50) (lit 0x10004157f1c0300) (
+  write64 h (lit 0x58) (lit 0x170f12001a131100) (
+  write32 h (lit 0x60) (lit 0x16) (
+  write64 h (lit 0x68) (lit 0x0) (ret (lit 0x0)))))))
+
+def Plan_ptyFlush (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (h master which : V) : R :=
+  let z := lit 0x0;
+  let sel := which;
+  lt (lit 0x2) sel (ret (wrap z (lit 0x16)))
+    (eq sel (lit 0x1) (ret z)
+      (eq master z (write64 h (lit 0x88) z (write64 h (lit 0x90) z (ret z)))
+        (write64 h (lit 0x78) z (ret z))))
+
+def Plan_ptyVisible (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (h master : V) : R :=
+  let z := lit 0x0;
+  eq master z
+    (read64 h (lit 0x90) (fun (n : V) =>
+     read64 h (lit 0x28) (fun (data : V) =>
+     read64 h (lit 0x80) (fun (pos : V) => scan n data pos z))))
+    (read64 h (lit 0x78) (fun (n : V) => ret n))
+
+def Plan_ptyVisible_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (n data pos count : V) : R :=
+  let slot := band pos (lit 0xfff);
+  let one := lit 0x1;
+  let next := scan (sat n one) data (plus slot one);
+  eq n (lit 0x0) (ret count)
+    (read8 (plus data slot) (lit 0x2000) (fun (mark : V) =>
+      eq mark (lit 0x2) (next count) (next (plus count one))))
+
+def Plan_ptyTransition (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (walk : V -> V -> V -> V -> R)
+    (h canon : V) : R :=
+  read64 h (lit 0x88) (fun (n : V) =>
+    write64 h (lit 0x90) n (
+    read64 h (lit 0x28) (fun (data : V) =>
+    read64 h (lit 0x80) (fun (pos : V) => walk canon n data pos))))
+
+def Plan_ptyTransition_walk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (walk : V -> V -> V -> V -> R)
+    (canon n data pos : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let slot := band pos (lit 0xfff);
+  let p := plus data slot;
+  let next := walk canon (sat n one) data (plus slot one);
+  let cleared := write8 p (lit 0x2000) z
+    (eq canon z next (eq n one (write8 p (lit 0x2000) one next) next));
+  eq n z (ret z) (read8 p (lit 0x2000) (fun (mark : V) =>
+    eq mark (lit 0x2) (write8 p (lit 0x1000) z cleared) cleared))
+
+def Plan_ptySet (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy flush : V -> V -> V -> (V -> R) -> R)
+    (transition : V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (h request arg : V) : R :=
+  let z := lit 0x0;
+  let bad := ret (wrap z (lit 0x5f));
+  let publish := copy (plus h (lit 0x40)) arg (lit 0x24) (fun (r : V) => ret z);
+  let change := fun (input canon : V) =>
+    let apply := eq (band input (lit 0x400)) z (write64 h (lit 0x98) z publish) publish;
+    let drop := flush h z z (fun (r : V) => apply);
+    eq request (lit 0x402c542d) drop (eq request (lit 0x5404) drop
+      (read32 h (lit 0x4c) (fun (old : V) =>
+        eq (band old (lit 0x2)) (band canon (lit 0x2)) apply
+          (transition h (band canon (lit 0x2)) (fun (r : V) => apply)))));
+  let controls := fun (input canon : V) =>
+    read8 arg (lit 0x10) (fun (line : V) => eq line z (
+    read8 arg (lit 0x16) (fun (timer : V) => eq timer z (
+    read8 arg (lit 0x17) (fun (minimum : V) =>
+      lt (lit 0x1) minimum bad (change input canon))) bad)) bad);
+  let localFlags := fun (input : V) => read32 arg (lit 0xc) (fun (canon : V) =>
+    eq (band canon (lit 0xffff7504)) z (controls input canon) bad);
+  let body :=
+    read32 arg z (fun (input : V) => eq (band input (lit 0xfffffa1f)) z (
+    read32 arg (lit 0x4) (fun (output : V) => eq (band output (lit 0xfffffffa)) z (
+    read32 arg (lit 0x8) (fun (control : V) => eq control (lit 0xbf) (localFlags input)
+      (eq control (lit 0xf00bf) (localFlags input) bad))) bad)) bad);
+  lt (lit 0x5404) request
+    (valid arg (lit 0x2c) z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) body))
+    (valid arg (lit 0x24) z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) body))
+
+def Plan_ptySettings (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy flush : V -> V -> V -> (V -> R) -> R)
+    (raise : V -> V -> (V -> R) -> R)
+    (set : V -> V -> V -> (V -> R) -> R)
+    (visible : V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (h master request arg : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let checked := fun (n dir : V) (body : R) =>
+    valid arg n dir (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) body);
+  let get := checked (lit 0x24) one
+    (copy arg (plus h (lit 0x40)) (lit 0x24) (fun (r : V) => ret z));
+  let extended := checked (lit 0x2c) one
+    (copy arg (plus h (lit 0x40)) (lit 0x24) (fun (r : V) =>
+      write32 arg (lit 0x24) (lit 0x9600) (write32 arg (lit 0x28) (lit 0x9600) (ret z))));
+  let put := set h request arg (fun (r : V) => ret r);
+  let size := checked (lit 0x8) one
+    (read64 h (lit 0x68) (fun (v : V) => write64 arg z v (ret z)));
+  let resize := checked (lit 0x8) z
+    (read64 arg z (fun (v : V) => read64 h (lit 0x68) (fun (old : V) =>
+      eq v old (ret z) (write64 h (lit 0x68) v (raise h (lit 0x1c) (fun (r : V) => ret z))))));
+  let count := checked (lit 0x4) one
+    (visible h master (fun (v : V) => write32 arg z v (ret z)));
+  eq request (lit 0x802c542a) extended (
+  eq request (lit 0x402c542b) put (
+  eq request (lit 0x402c542c) put (
+  eq request (lit 0x402c542d) put (
+  eq request (lit 0x5401) get (
+  eq request (lit 0x5402) put (
+  eq request (lit 0x5403) put (
+  eq request (lit 0x5404) put (
+  eq request (lit 0x540b) (flush h master arg (fun (r : V) => ret r)) (
+  eq request (lit 0x5413) size (
+  eq request (lit 0x5414) resize (
+  eq request (lit 0x541b) count (ret (wrap z (lit 0x19))))))))))))))

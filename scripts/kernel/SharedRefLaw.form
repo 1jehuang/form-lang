@@ -1,0 +1,163 @@
+import SharedFlow
+
+# Parametric safety observers. E and L model equality and unsigned order.
+# Counts must have increment headroom on acquisition (no overflow check).
+# Stage predicates index observations by the actual values read in order.
+def RefVoid : Prop := forall (P : Prop), P
+
+def RefCountsSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cshIdle : V -> (V -> R) -> R)
+    (jsave : V -> V -> V -> R)
+    (shRows bits add : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (A : V -> R -> Prop) (B : V -> V -> R -> Prop)
+    (C : V -> V -> V -> R -> Prop) (D : V -> V -> V -> V -> R -> Prop)
+    (branch : forall (P : R -> Prop) (x y : V) (a b : R), (E x y -> P a) -> ((E x y -> RefVoid) -> P b) -> P (eq x y a b))
+    (order : forall (P : R -> Prop) (x y : V) (a b : R), (L x y -> P a) -> ((L x y -> RefVoid) -> P b) -> P (lt x y a b))
+    (bad : S (ret (lit 0x0)))
+    (noRow : forall (r : V), E r (lit 0x0) -> A r (ret (lit 0x0)))
+    (noOwner : forall (r o : V), E o (lit 0x0) -> B r o (ret (lit 0x0)))
+    (row : forall (k : V -> R), L (band bits (lit 0xffffffffff000)) (lit 0xc0000000) ->
+      (forall (r : V), A r (k r)) -> S (read64 (plus shRows (shl (shr (band bits (lit 0xffffffffff000)) (lit 0x15)) (lit 0x3))) (lit 0x0) k))
+    (owner : forall (r : V) (k : V -> R), (E r (lit 0x0) -> RefVoid) -> (forall (o : V), B r o (k o)) ->
+      A r (read64 (plus r (band (shr (band bits (lit 0xffffffffff000)) (lit 0x9)) (lit 0xff8))) (lit 0x0) k))
+    (total : forall (r o : V) (k : V -> R), (E o (lit 0x0) -> RefVoid) -> (forall (t : V), C r o t (k t)) -> B r o (read64 o (lit 0x10) k))
+    (writers : forall (r o t : V) (k : V -> R), (forall (w : V), D r o t w (k w)) -> C r o t (read64 o (lit 0x18) k))
+    (empty : forall (r o t w : V), E add (lit 0x0) -> E t (lit 0x0) -> D r o t w (ret (lit 0x0)))
+    (short : forall (r o t w : V), E add (lit 0x0) -> L w (shr (band bits (lit 0x80000000000000)) (lit 0x37)) -> D r o t w (ret (lit 0x0)))
+    (drop : forall (r o t w : V), E add (lit 0x0) -> (E t (lit 0x0) -> RefVoid) ->
+      (L w (shr (band bits (lit 0x80000000000000)) (lit 0x37)) -> RefVoid) ->
+      D r o t w (jsave o (sat t (lit 0x1)) (sat w (shr (band bits (lit 0x80000000000000)) (lit 0x37)))))
+    (gain : forall (r o t w : V), (E add (lit 0x0) -> RefVoid) ->
+      D r o t w (jsave o (plus t (lit 0x1)) (plus w (shr (band bits (lit 0x80000000000000)) (lit 0x37))))),
+    S (Plan_shareRef V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cshIdle jsave shRows bits add)
+
+theorem RefCounts : RefCountsSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cshIdle : V -> (V -> R) -> R)
+    (jsave : V -> V -> V -> R)
+    (shRows bits add : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (A : V -> R -> Prop) (B : V -> V -> R -> Prop)
+    (C : V -> V -> V -> R -> Prop) (D : V -> V -> V -> V -> R -> Prop)
+    (branch : forall (P : R -> Prop) (x y : V) (a b : R), (E x y -> P a) -> ((E x y -> RefVoid) -> P b) -> P (eq x y a b))
+    (order : forall (P : R -> Prop) (x y : V) (a b : R), (L x y -> P a) -> ((L x y -> RefVoid) -> P b) -> P (lt x y a b))
+    (bad : S (ret (lit 0x0)))
+    (noRow : forall (r : V), E r (lit 0x0) -> A r (ret (lit 0x0)))
+    (noOwner : forall (r o : V), E o (lit 0x0) -> B r o (ret (lit 0x0)))
+    (row : forall (k : V -> R), L (band bits (lit 0xffffffffff000)) (lit 0xc0000000) ->
+      (forall (r : V), A r (k r)) -> S (read64 (plus shRows (shl (shr (band bits (lit 0xffffffffff000)) (lit 0x15)) (lit 0x3))) (lit 0x0) k))
+    (owner : forall (r : V) (k : V -> R), (E r (lit 0x0) -> RefVoid) -> (forall (o : V), B r o (k o)) ->
+      A r (read64 (plus r (band (shr (band bits (lit 0xffffffffff000)) (lit 0x9)) (lit 0xff8))) (lit 0x0) k))
+    (total : forall (r o : V) (k : V -> R), (E o (lit 0x0) -> RefVoid) -> (forall (t : V), C r o t (k t)) -> B r o (read64 o (lit 0x10) k))
+    (writers : forall (r o t : V) (k : V -> R), (forall (w : V), D r o t w (k w)) -> C r o t (read64 o (lit 0x18) k))
+    (empty : forall (r o t w : V), E add (lit 0x0) -> E t (lit 0x0) -> D r o t w (ret (lit 0x0)))
+    (short : forall (r o t w : V), E add (lit 0x0) -> L w (shr (band bits (lit 0x80000000000000)) (lit 0x37)) -> D r o t w (ret (lit 0x0)))
+    (drop : forall (r o t w : V), E add (lit 0x0) -> (E t (lit 0x0) -> RefVoid) ->
+      (L w (shr (band bits (lit 0x80000000000000)) (lit 0x37)) -> RefVoid) ->
+      D r o t w (jsave o (sat t (lit 0x1)) (sat w (shr (band bits (lit 0x80000000000000)) (lit 0x37)))))
+    (gain : forall (r o t w : V), (E add (lit 0x0) -> RefVoid) ->
+      D r o t w (jsave o (plus t (lit 0x1)) (plus w (shr (band bits (lit 0x80000000000000)) (lit 0x37))))) =>
+    let z := lit 0x0;
+    let fail := ret z;
+    let p := band bits (lit 0xffffffffff000);
+    let limit := lit 0xc0000000;
+    let base := plus shRows (shl (shr p (lit 0x15)) (lit 0x3));
+    let slot := fun (r : V) => plus r (band (shr p (lit 0x9)) (lit 0xff8));
+    let m := shr (band bits (lit 0x80000000000000)) (lit 0x37);
+    let dec := fun (o t w : V) => jsave o (sat t (lit 0x1)) (sat w m);
+    let inc := fun (o t w : V) => jsave o (plus t (lit 0x1)) (plus w m);
+    let sub := fun (o t w : V) => eq t z fail (lt w m fail (dec o t w));
+    let adjust := fun (o t w : V) => eq add z (sub o t w) (inc o t w);
+    let counts := fun (o t : V) => read64 o (lit 0x18) (adjust o t);
+    let load := fun (o : V) => read64 o (lit 0x10) (counts o);
+    let atOwner := fun (o : V) => eq o z fail (load o);
+    let atRow := fun (r : V) => eq r z fail (read64 (slot r) z atOwner);
+    order S p limit (read64 base z atRow) fail (fun (ok : L p limit) =>
+      row atRow ok (fun (r : V) => branch (A r) r z fail (read64 (slot r) z atOwner) (noRow r)
+      (fun (nr : E r z -> RefVoid) => owner r atOwner nr (fun (o : V) =>
+      branch (B r o) o z fail (load o) (noOwner r o) (fun (nz : E o z -> RefVoid) =>
+      total r o (counts o) nz (fun (t : V) => writers r o t (adjust o t) (fun (w : V) =>
+      let P := D r o t w;
+      branch P add z (sub o t w) (inc o t w) (fun (d : E add z) =>
+        branch P t z fail (lt w m fail (dec o t w)) (empty r o t w d)
+          (fun (nt : E t z -> RefVoid) => order P w m fail (dec o t w) (short r o t w d) (drop r o t w d nt)))
+        (gain r o t w)))))))) (fun (outside : L p limit -> RefVoid) => bad)
+
+def RefReleaseSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cshIdle : V -> (V -> R) -> R)
+    (jsave : V -> V -> V -> R)
+    (shRows owner total writers : V)
+    (S T U : R -> Prop) (Zero : V -> Prop)
+    (first : forall (a : R), T a -> S (write64 owner (lit 0x10) total a))
+    (second : forall (a : R), U a -> T (write64 owner (lit 0x18) writers a))
+    (split : forall (x : V) (a b : R), (Zero x -> U a) -> ((Zero x -> RefVoid) -> U b) -> U (eq x (lit 0x0) a b))
+    (last : Zero total -> U (cshIdle owner (fun (v : V) => ret (lit 0x1))))
+    (live : (Zero total -> RefVoid) -> U (ret (lit 0x1))),
+    S (Plan_shareRef_save V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cshIdle jsave shRows owner total writers)
+
+theorem RefRelease : RefReleaseSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cshIdle : V -> (V -> R) -> R)
+    (jsave : V -> V -> V -> R)
+    (shRows owner total writers : V)
+    (S T U : R -> Prop) (Zero : V -> Prop)
+    (first : forall (a : R), T a -> S (write64 owner (lit 0x10) total a))
+    (second : forall (a : R), U a -> T (write64 owner (lit 0x18) writers a))
+    (split : forall (x : V) (a b : R), (Zero x -> U a) -> ((Zero x -> RefVoid) -> U b) -> U (eq x (lit 0x0) a b))
+    (last : Zero total -> U (cshIdle owner (fun (v : V) => ret (lit 0x1))))
+    (live : (Zero total -> RefVoid) -> U (ret (lit 0x1))) =>
+    let done := ret (lit 0x1);
+    let idle := cshIdle owner (fun (v : V) => done);
+    let check := eq total (lit 0x0) idle done;
+    first (write64 owner (lit 0x18) writers check) (second check (split total idle done last live))
+
+def RefRecycleSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (shFree owner : V)
+    (S : R -> Prop) (T : V -> R -> Prop) (Reusable : V -> Prop)
+    (kind : forall (k : V -> R), (forall (v : V), T v (k v)) -> S (read64 owner (lit 0x0) k))
+    (split : forall (v : V) (a b : R), (Reusable v -> T v a) -> ((Reusable v -> RefVoid) -> T v b) -> T v (eq v (lit 0x2) a b))
+    (keep : forall (v : V), (Reusable v -> RefVoid) -> T v (ret (lit 0x0)))
+    (push : forall (v : V), Reusable v -> T v (read64 shFree (lit 0x0) (fun (n : V) =>
+      write64 owner (lit 0x30) n (write64 shFree (lit 0x0) owner (ret (lit 0x0)))))),
+    S (Plan_shIdle V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 shFree owner)
+
+theorem RefRecycle : RefRecycleSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (shFree owner : V)
+    (S : R -> Prop) (T : V -> R -> Prop) (Reusable : V -> Prop)
+    (kind : forall (k : V -> R), (forall (v : V), T v (k v)) -> S (read64 owner (lit 0x0) k))
+    (split : forall (v : V) (a b : R), (Reusable v -> T v a) -> ((Reusable v -> RefVoid) -> T v b) -> T v (eq v (lit 0x2) a b))
+    (keep : forall (v : V), (Reusable v -> RefVoid) -> T v (ret (lit 0x0)))
+    (push : forall (v : V), Reusable v -> T v (read64 shFree (lit 0x0) (fun (n : V) =>
+      write64 owner (lit 0x30) n (write64 shFree (lit 0x0) owner (ret (lit 0x0)))))) =>
+    let done := ret (lit 0x0);
+    let link := read64 shFree (lit 0x0) (fun (n : V) => write64 owner (lit 0x30) n (write64 shFree (lit 0x0) owner done));
+    kind (fun (v : V) => eq v (lit 0x2) link done) (fun (v : V) => split v link done (push v) (keep v))

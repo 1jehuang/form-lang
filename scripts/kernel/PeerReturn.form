@@ -1,0 +1,114 @@
+import Frame
+import PeerReturnLaw
+
+system implements HostProfile
+# Called only after KVM_RUN completion, with exclusive host snapshots.
+# The AP's RSP is never an address in this program, even on IDT exits.
+proc peerReturn buf gpa regs special
+local x fs gs pc sp vec err action ip flags size frame
+x = load16 special 12
+if x != 8 goto bad
+x = load8 special 16
+if x != 0 goto bad
+fs = load64 special 72
+if fs >= 0x800000000000 goto bad
+gs = load64 special 96
+if gs >= 0x800000000000 goto bad
+pc = load64 regs 128
+sp = load64 regs 48
+if pc != 0x1005c5 goto idt
+# SYSCALL leaves the user stack intact and saves RIP/RFLAGS in RCX/R11.
+vec = 256
+err = 0
+action = 1
+ip = load64 regs 16
+flags = load64 regs 88
+goto save
+idt:
+action = 2
+size = 40
+vec = 0
+if pc == 0x1005b4 goto trap
+vec = 1
+if pc == 0x1005b8 goto trap
+vec = 3
+if pc == 0x1005bc goto trap
+vec = 6
+if pc == 0x1005c0 goto trap
+vec = 13
+if pc == 0x1005e7 goto trap
+if pc == 0x1005d5 goto irq
+size = 48
+if pc == 0x1005e3 goto trap
+vec = 14
+if pc == 0x1005ca goto trap
+vec = 17
+if pc != 0x1005d0 goto bad
+goto trap
+irq:
+action = 0
+vec = 32
+trap:
+x = gpa + 16384
+x = x - size
+if sp != x goto bad
+x = load64 buf 16352
+if x != 35 goto bad
+x = load64 buf 16376
+if x != 27 goto bad
+ip = load64 buf 16344
+flags = load64 buf 16360
+sp = load64 buf 16368
+err = 0
+if size == 40 goto save
+err = load64 buf 16336
+save:
+if ip >= 0x800000000000 goto bad
+if sp >= 0x800000000000 goto bad
+store64 buf action 16
+x = load64 special 232
+store64 buf x 24
+store64 buf fs 80
+store64 buf gs 88
+frame = buf + 256
+x = load64 regs 120
+store64 frame x Frame_r15
+x = load64 regs 112
+store64 frame x Frame_r14
+x = load64 regs 104
+store64 frame x Frame_r13
+x = load64 regs 96
+store64 frame x Frame_r12
+x = load64 regs 88
+store64 frame x Frame_r11
+x = load64 regs 80
+store64 frame x Frame_r10
+x = load64 regs 72
+store64 frame x Frame_r9
+x = load64 regs 64
+store64 frame x Frame_r8
+x = load64 regs 56
+store64 frame x Frame_rbp
+x = load64 regs 40
+store64 frame x Frame_rdi
+x = load64 regs 32
+store64 frame x Frame_rsi
+x = load64 regs 24
+store64 frame x Frame_rdx
+x = load64 regs 16
+store64 frame x Frame_rcx
+x = load64 regs 8
+store64 frame x Frame_rbx
+x = load64 regs 0
+store64 frame x Frame_rax
+store64 frame vec Frame_vector
+store64 frame err Frame_error
+store64 frame ip Frame_ip
+store64 frame 35 Frame_cs
+store64 frame flags Frame_flags
+store64 frame sp Frame_sp
+store64 frame 27 Frame_ss
+return 1
+bad:
+return 0
+end

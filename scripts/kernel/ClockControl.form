@@ -1,0 +1,93 @@
+import ClockControlLaw
+system implements Architecture
+# x86-64 timex. Read the whole extent before dispatch, check write access
+# only for successful queries. No phase adjustment, oscillator model or PPS.
+proc platformClockAdjust id p
+local x mode sec
+x = call userOk p 208 0
+if x == 0 goto fault
+if id == 0 goto realtime
+if id == 10 goto invalid
+if id < 12 goto unsupported
+if id >= 2147483648 goto unsupported
+goto invalid
+realtime:
+mode = load32 p
+if mode == 0 goto snapshot
+x = mode & 32768
+if x == 0 goto denied
+x = mode & 1
+if x == 0 goto invalid
+# Admit exactly ADJ_OFFSET_SS_READ, never mixed adjustment requests.
+if mode != 40961 goto denied
+snapshot:
+x = call userOk p 208 1
+if x == 0 goto fault
+sec = call wallSeconds
+if sec == 0 goto unsupported
+x = call kTicks
+x = x % 100
+x = x * 10000
+call kZero p 208
+store32 p mode
+store32 p 64 40
+# timex.constant at +48 stays zero; precision follows at +56.
+store64 p 10000 56
+store64 p sec 72
+store64 p x 80
+store64 p 10000 88
+return 5
+fault:
+x = 0 -% 14
+return x
+invalid:
+x = 0 -% 22
+return x
+denied:
+x = 0 -% 1
+return x
+unsupported:
+x = 0 -% 95
+return x
+end
+
+# No CAP_SYS_TIME. Check ABI copy-in and ranges without touching clock state.
+proc platformClockSet nr a b
+local x
+if nr == 164 goto timevalSet
+x = a & 0xffffffff
+if x != 0 goto invalid
+goto validateTime
+timevalSet:
+if a == 0 goto zone
+x = call userOk a 16 0
+if x == 0 goto fault
+x = load64 a 8
+if x >= 1000000 goto invalid
+zone:
+if b == 0 goto checkedZone
+x = call userOk b 8 0
+if x == 0 goto fault
+checkedZone:
+if a == 0 goto denied
+x = load64 a
+goto seconds
+validateTime:
+x = call userOk b 16 0
+if x == 0 goto fault
+x = load64 b 8
+if x >= 1000000000 goto invalid
+x = load64 b
+seconds:
+# TIME_SETTOD_SEC_MAX: signed ktime seconds less 30 non-leap years.
+if x >= 8277292036 goto invalid
+denied:
+x = 0 -% 1
+return x
+fault:
+x = 0 -% 14
+return x
+invalid:
+x = 0 -% 22
+return x
+end

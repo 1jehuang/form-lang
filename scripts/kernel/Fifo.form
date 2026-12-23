@@ -1,0 +1,281 @@
+import FifoLaw
+system implements Architecture
+
+# Named pipes share Pipe's first 65568 bytes: head, used, reader and
+# writer counts followed by a 64 KiB ring. The counters include pending
+# opens, not aliases of an installed description. Tail words: next, live
+# inode, reader and writer epochs. Only the serialized supervisor touches
+# these pointers. The pool grows only to peak concurrent use.
+space fifoList 8
+space fifoWaits 1536
+space fifoEpochs 2048
+
+proc fifoFind node
+local head p spare owner
+head = addr fifoList
+p = load64 head
+spare = 0
+scan:
+if p == 0 goto endList
+owner = load64 p 65576
+if owner == node goto done
+if owner != 0 goto step
+spare = p
+step:
+p = load64 p 65568
+goto scan
+endList:
+if spare != 0 goto reuse
+p = call kAlloc 65600
+if p == 0 goto done
+spare = load64 head
+store64 p spare 65568
+store64 head p
+done:
+return p
+reuse:
+return spare
+end
+
+# Exactly one private wait record per 8 KiB task. A nonzero ring pointer
+# commits a peer reservation, including the original open flags and the
+# partner epoch. No fd is visible to another thread while waiting.
+proc fifoWaitSlot t
+local base i
+base = call taskAt 0
+i = t - base
+i = i >> 13
+i = i * 24
+base = addr fifoWaits
+i = i + base
+return i
+end
+
+# fdStore contains 4096 bytes of slots then 256 40-byte descriptions.
+# A nonblocking reader opened without writers suppresses POLLHUP only
+# until the first subsequent writer. Duplicates share this observation.
+proc fifoCookie desc
+local i base
+base = addr fdStore
+base = base + 4096
+i = desc - base
+i = i / 40
+i = i * 8
+base = addr fifoEpochs
+i = i + base
+return i
+end
+
+proc fifoReady desc
+local p mode mask v w
+p = load64 desc 8
+mode = load64 desc 16
+mode = mode & 3
+mask = 0
+if mode == 1 goto output
+v = load64 p 8
+if v == 0 goto hangup
+mask = 0x41
+hangup:
+v = load64 p 24
+if v != 0 goto both
+v = call fifoCookie desc
+v = load64 v
+w = load64 p 65592
+if v == w goto both
+mask = mask | 16
+both:
+if mode == 0 goto done
+output:
+v = load64 p 16
+if v != 0 goto room
+mask = mask | 8
+room:
+v = load64 p 8
+if v == 65536 goto done
+mask = mask | 0x104
+done:
+return mask
+end
+
+proc fifoArrive p node mode
+local v
+store64 p node 65576
+if mode == 1 goto writer
+v = load64 p 16
+v = v + 1
+store64 p v 16
+v = load64 p 65584
+v = v + 1
+store64 p v 65584
+if mode == 0 goto done
+writer:
+v = load64 p 24
+v = v + 1
+store64 p v 24
+v = load64 p 65592
+v = v + 1
+store64 p v 65592
+done:
+return 0
+end
+
+# Last departure retires every readable byte and epoch before freeing
+# the record. A rename or unlink cannot change an active FIFO's identity.
+proc fifoLeave p flags
+local v
+flags = flags & 3
+if flags == 1 goto writer
+v = load64 p 16
+v = v - 1
+store64 p v 16
+if flags == 0 goto check
+writer:
+v = load64 p 24
+v = v - 1
+store64 p v 24
+check:
+v = load64 p 16
+if v != 0 goto done
+v = load64 p 24
+if v != 0 goto done
+store64 p 0
+store64 p 0 8
+store64 p 0 65584
+store64 p 0 65592
+store64 p 0 65576
+done:
+return 0
+end
+
+proc fifoClose desc
+local p flags
+p = load64 desc 8
+flags = load64 desc 16
+call fifoLeave p flags
+return 0
+end
+
+proc fifoAbort t
+local slot p flags
+slot = call fifoWaitSlot t
+p = load64 slot
+if p == 0 goto done
+flags = load64 slot 8
+store64 slot 0
+call fifoLeave p flags
+done:
+return 0
+end
+
+proc fifoBind num node flags p epoch
+local rc desc cell
+if num >= 256 goto full
+rc = call fdInstall num node flags 23
+if rc >= 256 goto done
+desc = call fdEntry num
+store64 desc p 8
+cell = call fifoCookie desc
+store64 cell epoch
+done:
+return rc
+full:
+return num
+end
+
+# If a peer opened and closed before the original waiter next ran,
+# the epoch still advances. Do not resolve or reread the user's path
+# on retry, and do not charge an endpoint a second time.
+proc fifoResume t
+local slot p flags before now mode node num rc
+slot = call fifoWaitSlot t
+p = load64 slot
+if p == 0 goto ordinary
+flags = load64 slot 8
+before = load64 slot 16
+mode = flags & 3
+if mode == 1 goto needReader
+now = load64 p 65592
+goto compare
+needReader:
+now = load64 p 65584
+compare:
+if now == before goto wait
+store64 slot 0
+node = load64 p 65576
+num = call fdFree 0
+rc = call fifoBind num node flags p 0
+if rc < 256 goto done
+call fifoLeave p flags
+done:
+return rc
+ordinary:
+return 0xffffffffffffeffc
+wait:
+return 0xfffffffffffff000
+end
+
+# The namespace has only the owning uid. O_PATH was handled earlier.
+# O_RDWR never waits. A writer with O_NONBLOCK and no readers fails
+# before registering interest; an empty nonblocking read is permitted.
+proc fifoOpen num node flags
+local mode bits p now v t slot rc
+bits = flags & 0x10000
+if bits != 0 goto notdir
+mode = flags & 3
+if mode == 3 goto invalid
+v = load64 node 32
+if mode == 1 goto ownerWrite
+bits = v & 256
+if bits == 0 goto denied
+if mode == 0 goto lookup
+ownerWrite:
+bits = v & 128
+if bits == 0 goto denied
+lookup:
+p = call fifoFind node
+if p == 0 goto oom
+now = 0
+if mode == 2 goto publish
+bits = flags & 2048
+if mode == 1 goto writer
+v = load64 p 24
+if v != 0 goto publish
+now = load64 p 65592
+if bits != 0 goto publish
+goto block
+writer:
+v = load64 p 16
+if v != 0 goto publish
+if bits != 0 goto absent
+now = load64 p 65584
+block:
+t = call taskSelf
+slot = call fifoWaitSlot t
+call fifoArrive p node mode
+store64 slot flags 8
+store64 slot now 16
+store64 slot p
+return 0xfffffffffffff000
+publish:
+rc = call fifoBind num node flags p now
+if rc >= 256 goto done
+call fifoArrive p node mode
+done:
+return rc
+notdir:
+rc = 0 -% 20
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+denied:
+rc = 0 -% 13
+return rc
+oom:
+rc = 0 -% 12
+return rc
+absent:
+rc = 0 -% 6
+return rc
+end

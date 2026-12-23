@@ -130,13 +130,14 @@ def Plan_signalQueue (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (abort : V -> (V -> R) -> R)
     (disposition : V -> V -> V -> (V -> R) -> R)
     (ignores : V -> V -> (V -> R) -> R)
     (recordAt : V -> V -> (V -> R) -> R)
     (stateOf : V -> V -> (V -> R) -> R)
     (jdisposition : V -> V -> V -> V -> V -> V -> V -> R)
     (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jwake : V -> V -> V -> R)
+    (jwake : V -> V -> V -> V -> R)
     (t sig code detail sender current : V) : R :=
   # KILL and CONT clear group stop even before checking the disposition.
   let z := lit 0x0;
@@ -150,13 +151,14 @@ def Plan_signalQueue_disposition (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (abort : V -> (V -> R) -> R)
     (disposition : V -> V -> V -> (V -> R) -> R)
     (ignores : V -> V -> (V -> R) -> R)
     (recordAt : V -> V -> (V -> R) -> R)
     (stateOf : V -> V -> (V -> R) -> R)
     (jdisposition : V -> V -> V -> V -> V -> V -> V -> R)
     (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jwake : V -> V -> V -> R)
+    (jwake : V -> V -> V -> V -> R)
     (t sig code detail sender current g : V) : R :=
   # Ignored but blocked signals still enter the queue.
   let z := lit 0x0;
@@ -174,18 +176,19 @@ def Plan_signalQueue_enqueue (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (abort : V -> (V -> R) -> R)
     (disposition : V -> V -> V -> (V -> R) -> R)
     (ignores : V -> V -> (V -> R) -> R)
     (recordAt : V -> V -> (V -> R) -> R)
     (stateOf : V -> V -> (V -> R) -> R)
     (jdisposition : V -> V -> V -> V -> V -> V -> V -> R)
     (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jwake : V -> V -> V -> R)
+    (jwake : V -> V -> V -> V -> R)
     (t sig code detail sender current s bit mask : V) : R :=
   # Publish all metadata before the bit. Standard duplicates retain the
   # original record. Real-time duplicates report EAGAIN without waking.
   let z := lit 0x0;
-  let wake := jwake t current mask;
+  let wake := jwake t current mask bit;
   load s (lit 0x8) (fun (flags : V) =>
     let publish := recordAt t sig (fun (p : V) =>
       store p z code (store p (lit 0x8) detail (store p (lit 0x10) sender
@@ -197,20 +200,25 @@ def Plan_signalQueue_wake (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (abort : V -> (V -> R) -> R)
     (disposition : V -> V -> V -> (V -> R) -> R)
     (ignores : V -> V -> (V -> R) -> R)
     (recordAt : V -> V -> (V -> R) -> R)
     (stateOf : V -> V -> (V -> R) -> R)
     (jdisposition : V -> V -> V -> V -> V -> V -> V -> R)
     (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jwake : V -> V -> V -> R)
-    (t current mask : V) : R :=
+    (jwake : V -> V -> V -> V -> R)
+    (t current mask bit : V) : R :=
   let z := lit 0x0;
   let done := ret z;
   let interrupt := store t (lit 0x170) (wrap z (lit 0x4))
     (store t (lit 0x38) z (store t z (lit 0x1) done));
+  let cancel := abort t (fun (rc : V) => interrupt);
+  let retry := load t (lit 0x170) (fun (nr : V) => eq nr (lit 0x82) done
+    (eq nr (lit 0x80) (load t (lit 0xf8) (fun (wanted : V) =>
+      eq (band wanted bit) z cancel done)) cancel));
   eq mask z (eq t current done (load t z (fun (status : V) =>
-    eq status (lit 0x2) interrupt (eq status (lit 0x3) interrupt done)))) done
+    eq status (lit 0x3) interrupt (eq status (lit 0x2) retry done)))) done
 
 def Plan_signalChild (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -239,13 +247,13 @@ def Plan_signalPipe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (pidOf : (V -> R) -> R)
     (self : (V -> R) -> R)
     (frame : V) : R :=
-  # Only sendto interprets the MSG_NOSIGNAL flag here.
   let z := lit 0x0;
   let notify := self (fun (t : V) => pidOf (fun (pid : V) =>
     sendSig t (lit 0xd) z z pid (fun (rc : V) => ret z)));
-  load frame (lit 0x70) (fun (nr : V) => eq nr (lit 0x2c)
-    (load frame (lit 0x28) (fun (flags : V) =>
-      eq (band flags (lit 0x4000)) z notify (ret z))) notify)
+  let masked := fun (flags : V) => eq (band flags (lit 0x4000)) z notify (ret z);
+  load frame (lit 0x70) (fun (nr : V) => eq nr (lit 0x133) (load frame (lit 0x28) masked)
+    (eq nr (lit 0x2c) (load frame (lit 0x28) masked)
+    (eq nr (lit 0x2e) (load frame (lit 0x58) masked) notify)))
 
 def Plan_signalBroadcast (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -300,9 +308,12 @@ def Plan_signalRequest (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (broadcast : V -> V -> (V -> R) -> R)
+    (queued : V -> V -> (V -> R) -> R)
     (restore : V -> (V -> R) -> R)
     (sendSig : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (suspend : V -> (V -> R) -> R)
     (target : V -> V -> V -> (V -> R) -> R)
+    (timed : V -> (V -> R) -> R)
     (pidOf : (V -> R) -> R)
     (retire : V -> V -> (V -> R) -> R)
     (jsend : V -> V -> V -> V -> R)
@@ -316,12 +327,17 @@ def Plan_signalRequest (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let thread := fun (pid tid sig : V) => positive tid (jsend pid tid sig (wrap z (lit 0x6)));
   let restored := restore frame (fun (rc : V) => eq rc z
     (retire (lit 0xb) (lit 0x1) (fun (r : V) => ret r)) (ret (lit 0xffffffffffffeffe)));
-  load frame (lit 0x70) (fun (nr : V) => eq nr (lit 0xf) restored
+  load frame (lit 0x70) (fun (nr : V) =>
+    let q := queued frame nr (fun (r : V) => ret r);
+    eq nr (lit 0xf) restored
+    (eq nr (lit 0x80) (timed frame (fun (r : V) => ret r))
+    (eq nr (lit 0x82) (suspend frame (fun (r : V) => ret r))
+    (eq nr (lit 0x81) q (eq nr (lit 0x129) q
     (load frame (lit 0x48) (fun (arg : V) => load frame (lit 0x50) (fun (second : V) =>
       let pid := low arg;
       eq nr (lit 0x3e) (jsend pid z second z)
         (eq nr (lit 0xc8) (thread z pid second)
-          (positive pid (load frame (lit 0x58) (fun (sig : V) => thread pid (low second) sig))))))))
+          (positive pid (load frame (lit 0x58) (fun (sig : V) => thread pid (low second) sig))))))))))))
 
 def Plan_signalRequest_send (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -329,9 +345,12 @@ def Plan_signalRequest_send (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (broadcast : V -> V -> (V -> R) -> R)
+    (queued : V -> V -> (V -> R) -> R)
     (restore : V -> (V -> R) -> R)
     (sendSig : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (suspend : V -> (V -> R) -> R)
     (target : V -> V -> V -> (V -> R) -> R)
+    (timed : V -> (V -> R) -> R)
     (pidOf : (V -> R) -> R)
     (retire : V -> V -> (V -> R) -> R)
     (jsend : V -> V -> V -> V -> R)
@@ -373,6 +392,7 @@ def Plan_signalDispatch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (deliver : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (original : V -> V -> (V -> R) -> R)
     (actionOf : V -> V -> (V -> R) -> R)
     (ignores : V -> V -> (V -> R) -> R)
     (recordAt : V -> V -> (V -> R) -> R)
@@ -389,6 +409,7 @@ def Plan_signalDispatch_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (deliver : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (original : V -> V -> (V -> R) -> R)
     (actionOf : V -> V -> (V -> R) -> R)
     (ignores : V -> V -> (V -> R) -> R)
     (recordAt : V -> V -> (V -> R) -> R)
@@ -409,6 +430,7 @@ def Plan_signalDispatch_rank (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (deliver : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (original : V -> V -> (V -> R) -> R)
     (actionOf : V -> V -> (V -> R) -> R)
     (ignores : V -> V -> (V -> R) -> R)
     (recordAt : V -> V -> (V -> R) -> R)
@@ -422,7 +444,8 @@ def Plan_signalDispatch_rank (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let z := lit 0x0;
   let one := lit 0x1;
   let die := fun (cause : V) => retire cause one (fun (rc : V) => ret one);
-  let stop := store g (lit 0x440) sig (ret one);
+  let stop := load s z (fun (mask : V) => original s mask (fun (prior : V) =>
+    store s z prior (store g (lit 0x440) sig (ret one))));
   let defaultAction := lt sig (lit 0x13) (die sig) (lt (lit 0x16) sig (die sig) stop);
   let caught := recordAt t sig (fun (p : V) => load p z (fun (code : V) =>
     load p (lit 0x8) (fun (detail : V) => load p (lit 0x10) (fun (sender : V) =>
@@ -441,13 +464,14 @@ def PendingProbe : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (abort : V -> (V -> R) -> R)
     (disposition : V -> V -> V -> (V -> R) -> R)
     (ignores : V -> V -> (V -> R) -> R)
     (recordAt : V -> V -> (V -> R) -> R)
     (stateOf : V -> V -> (V -> R) -> R)
     (jdisposition : V -> V -> V -> V -> V -> V -> V -> R)
     (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jwake : V -> V -> V -> R)
+    (jwake : V -> V -> V -> V -> R)
     (t code detail sender current : V)
     (P : R -> Prop)
     (zero : forall (other : R), P (ret (lit 0x0)) ->
@@ -455,7 +479,7 @@ def PendingProbe : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (result : P (ret (lit 0x0))),
   P (Plan_signalQueue V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 load write8 write16 write32 store
-    disposition ignores recordAt stateOf jdisposition jenqueue jwake
+    abort disposition ignores recordAt stateOf jdisposition jenqueue jwake
     t (lit 0x0) code detail sender current)
 
 theorem pendingProbe : PendingProbe := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -463,13 +487,14 @@ theorem pendingProbe : PendingProbe := fun (V R : Type1) (lit : W64 -> V) (ret :
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (abort : V -> (V -> R) -> R)
     (disposition : V -> V -> V -> (V -> R) -> R)
     (ignores : V -> V -> (V -> R) -> R)
     (recordAt : V -> V -> (V -> R) -> R)
     (stateOf : V -> V -> (V -> R) -> R)
     (jdisposition : V -> V -> V -> V -> V -> V -> V -> R)
     (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jwake : V -> V -> V -> R)
+    (jwake : V -> V -> V -> V -> R)
     (t code detail sender current : V)
     (P : R -> Prop)
     (zero : forall (other : R), P (ret (lit 0x0)) ->
@@ -480,3 +505,270 @@ theorem pendingProbe : PendingProbe := fun (V R : Type1) (lit : W64 -> V) (ret :
     let check := jdisposition t z code detail sender current g;
     let resume := store g (lit 0x440) z check;
     eq z (lit 0x9) resume (eq z (lit 0x12) resume check))) result
+
+def Plan_signalQueued (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sendSig : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (target : V -> V -> V -> (V -> R) -> R)
+    (pidOf : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> V -> V -> R)
+    (fields : V -> V -> V -> V -> R)
+    (frame nr : V) : R :=
+  let z := lit 0x0;
+  let low := fun (v : V) => band v (lit 0xffffffff);
+  load frame (lit 0x48) (fun (a : V) => load frame (lit 0x50) (fun (b : V) =>
+    load frame (lit 0x58) (fun (c : V) => eq nr (lit 0x81)
+      (check nr (low a) z b c)
+      (load frame (lit 0x28) (fun (d : V) => check nr (low a) (low b) c d)))))
+
+def Plan_signalQueued_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sendSig : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (target : V -> V -> V -> (V -> R) -> R)
+    (pidOf : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> V -> V -> R)
+    (fields : V -> V -> V -> V -> R)
+    (nr pid tid sig info : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let positive := fun (v : V) (k : R) => eq v z invalid (lt v (lit 0x80000000) k invalid);
+  let send := fields pid tid sig info;
+  userOk info (lit 0x80) z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
+    (positive pid (eq nr (lit 0x81) send (positive tid send))))
+
+def Plan_signalQueued_fields (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sendSig : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (target : V -> V -> V -> (V -> R) -> R)
+    (pidOf : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> V -> V -> R)
+    (fields : V -> V -> V -> V -> R)
+    (pid tid arg info : V) : R :=
+  let z := lit 0x0;
+  let sig := band arg (lit 0xffffffff);
+  let err := fun (n : V) => ret (wrap z n);
+  let unsupported := err (lit 0x5f);
+  let privileged := pidOf (fun (own : V) => eq pid own unsupported (err (lit 0x1)));
+  lt (lit 0x40) sig (err (lit 0x16)) (read32 info (lit 0x8) (fun (code : V) =>
+    let other := eq code (lit 0xfffffffa) privileged (lt code (lit 0x80000000) privileged unsupported);
+    let publish := fun (sender : V) => load info (lit 0x18) (fun (value : V) =>
+      target pid tid sig (fun (t : V) => eq t z (err (lit 0x3))
+        (sendSig t sig code value (bor sender (shl tid (lit 0x20))) (fun (rc : V) => ret rc))));
+    eq code (lit 0xffffffff)
+      (read32 info (lit 0x4) (fun (e : V) => eq e z
+        (read32 info (lit 0x10) (fun (sender : V) => read32 info (lit 0x14) (fun (uid : V) =>
+          eq uid (lit 0x3e8) (pidOf (fun (own : V) => eq sender own (publish sender) unsupported)) unsupported)))
+        unsupported)) other))
+
+def Plan_signalConsume (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (priority : V -> (V -> R) -> R)
+    (recordAt : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jrank : V -> V -> V -> V -> V -> V -> R)
+    (copyOut : V -> V -> R)
+    (s pending active info : V) : R :=
+  priority active (fun (chosen : V) => jrank s pending chosen info (lit 0x1) (lit 0x1))
+
+def Plan_signalConsume_rank (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (priority : V -> (V -> R) -> R)
+    (recordAt : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jrank : V -> V -> V -> V -> V -> V -> R)
+    (copyOut : V -> V -> R)
+    (s pending active info sig bit : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let next := jrank s pending active info (plus sig one) (shl bit one);
+  let done := ret sig;
+  eq (band active bit) z next (store s (lit 0x8) (bxor pending bit) (eq info z done
+    (userOk info (lit 0x80) one (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) (copyOut info sig)))))
+
+def Plan_signalConsume_copy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (priority : V -> (V -> R) -> R)
+    (recordAt : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jrank : V -> V -> V -> V -> V -> V -> R)
+    (copyOut : V -> V -> R)
+    (info sig : V) : R :=
+  let z := lit 0x0;
+  let done := ret sig;
+  self (fun (t : V) => recordAt t sig (fun (p : V) =>
+    load p z (fun (code : V) => load p (lit 0x8) (fun (detail : V) =>
+    load p (lit 0x10) (fun (sender : V) => zero info (lit 0x80) (fun (unused : V) =>
+    write32 info z sig (write32 info (lit 0x8) code (eq code (lit 0x80) done
+      (write32 info (lit 0x10) sender (write32 info (lit 0x14) (lit 0x3e8)
+        (store info (lit 0x18) detail done)))))))))))
+
+def Plan_signalTimed (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (time sleep : V -> (V -> R) -> R)
+    (consume : V -> V -> V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (input : V -> V -> V -> R)
+    (inspect : V -> V -> V -> V -> R)
+    (state frame : V) : R :=
+  let z := lit 0x0;
+  let init := load frame (lit 0x28) (fun (size : V) => eq size (lit 0x8)
+    (load frame (lit 0x58) (fun (ptr : V) => eq ptr z (input frame state (lit 0xffffffffffffffff))
+      (time ptr (fun (ticks : V) => lt ticks (lit 0x8000000000000000) (input frame state ticks) (ret ticks)))))
+    (ret (wrap z (lit 0x16))));
+  self (fun (t : V) => load t (lit 0x38) (fun (deadline : V) => eq deadline z init
+    (load state (lit 0x38) (fun (wanted : V) => inspect frame state z wanted))))
+
+def Plan_signalTimed_input (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (time sleep : V -> (V -> R) -> R)
+    (consume : V -> V -> V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (input : V -> V -> V -> R)
+    (inspect : V -> V -> V -> V -> R)
+    (state frame s ticks : V) : R :=
+  let z := lit 0x0;
+  load frame (lit 0x48) (fun (ptr : V) => userOk ptr (lit 0x8) z (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe))) (load ptr z (fun (bits : V) =>
+      inspect frame s ticks (band bits (lit 0xfffffffffffbfeff))))))
+
+def Plan_signalTimed_inspect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (time sleep : V -> (V -> R) -> R)
+    (consume : V -> V -> V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (input : V -> V -> V -> R)
+    (inspect : V -> V -> V -> V -> R)
+    (state frame s ticks wanted : V) : R :=
+  let z := lit 0x0;
+  let wait := sleep ticks (fun (rc : V) => eq rc z (ret (wrap z (lit 0xb))) (ret rc));
+  let absent := eq ticks z wait (store s (lit 0x38) wanted wait);
+  load s (lit 0x8) (fun (pending : V) =>
+    let active := band pending wanted;
+    eq active z absent (load frame (lit 0x50) (fun (info : V) =>
+      consume s pending active info (fun (rc : V) => ret rc))))
+
+def Plan_signalSuspend (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (actionOf ignores : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> R)
+    (jrank : V -> V -> V -> V -> V -> R)
+    (s frame : V) : R :=
+  let z := lit 0x0;
+  let init := fun (ptr : V) => userOk ptr (lit 0x8) z (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe))) (load ptr z (fun (mask : V) => load s z (fun (old : V) =>
+      store s (lit 0x30) old (store s (lit 0x28) (lit 0x1)
+        (store s z (band mask (lit 0xfffffffffffbfeff)) (jscan s)))))));
+  load s (lit 0x28) (fun (busy : V) => eq busy z
+    (load frame (lit 0x50) (fun (size : V) => eq size (lit 0x8)
+      (load frame (lit 0x48) (fun (ptr : V) => init ptr)) (ret (wrap z (lit 0x16))))) (jscan s))
+
+def Plan_signalSuspend_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (actionOf ignores : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> R)
+    (jrank : V -> V -> V -> V -> V -> R)
+    (state s : V) : R :=
+  let z := lit 0x0;
+  load s z (fun (mask : V) => load s (lit 0x8) (fun (pending : V) =>
+    let active := band (bxor mask (lit 0xffffffffffffffff)) pending;
+    eq active z (ret (lit 0xfffffffffffff000)) (jrank s pending active (lit 0x1) (lit 0x1))))
+
+def Plan_signalSuspend_rank (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (actionOf ignores : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> R)
+    (jrank : V -> V -> V -> V -> V -> R)
+    (state s pending active bit sig : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  eq (band active bit) z (jrank s pending active (shl bit one) (plus sig one))
+    (self (fun (t : V) => load t (lit 0x10) (fun (g : V) => actionOf g sig (fun (p : V) =>
+      load p z (fun (h : V) => ignores h sig (fun (ignored : V) => eq ignored z
+        (ret (wrap z (lit 0x4))) (store s (lit 0x8) (bxor pending bit) (jscan s))))))))
+
+def Plan_signalPriority (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (recordAt : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (active : V) : R :=
+  self (fun (t : V) => scan active t (lit 0x1) (lit 0x1) (lit 0x0))
+
+def Plan_signalPriority_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (recordAt : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (active t sig bit thread : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let prefer := fun (pool : V) =>
+    let sync := band pool (lit 0x400004d8);
+    eq sync z (ret pool) (ret sync);
+  let next := fun (pool : V) =>
+    let n := plus sig one;
+    lt (lit 0x40) n (eq pool z (prefer active) (prefer pool)) (scan active t n (shl bit one) pool);
+  let skip := next thread;
+  let take := next (bor thread bit);
+  eq (band active bit) z skip (recordAt t sig (fun (p : V) => read32 p z (fun (code : V) =>
+    eq code (lit 0xfffffffa) take (read32 p (lit 0x14) (fun (scope : V) => eq scope z skip take)))))

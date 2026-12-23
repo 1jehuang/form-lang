@@ -1,0 +1,186 @@
+import FileFlagsFlow
+
+# Parametric admission invariant. No target or input operation is assumed
+# safe outside the ABI envelope. A setter must also filter decoder errors.
+def AttrVoid : Prop := forall (P : Prop), P
+
+def AttrAdmissionSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (input : V -> V -> (V -> R) -> R) (target : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (nr fd path flags buf size : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> S b -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), S a -> ((L x y -> AttrVoid) -> S b) -> S (lt x y a b))
+    (fail : forall (e : V), S (ret (wrap (lit 0x0) e)))
+    (get : E (band flags (lit 0xffffeeff)) (lit 0x0) -> (L (lit 0x1000) size -> AttrVoid) ->
+      (L size (lit 0x18) -> AttrVoid) -> E nr (lit 0x1d4) ->
+      S (target fd path flags buf size (lit 0x2) (fun (rc : V) => ret rc)))
+    (decode : E (band flags (lit 0xffffeeff)) (lit 0x0) -> (L (lit 0x1000) size -> AttrVoid) ->
+      (L size (lit 0x18) -> AttrVoid) -> E nr (lit 0x1d5) -> forall (k : V -> R),
+      (forall (a : V), S (k a)) -> S (input buf size k))
+    (propagate : forall (a : V), S (ret a))
+    (set : E (band flags (lit 0xffffeeff)) (lit 0x0) -> (L (lit 0x1000) size -> AttrVoid) ->
+      (L size (lit 0x18) -> AttrVoid) -> E nr (lit 0x1d5) -> forall (a : V),
+      (L (lit 0x1) a -> AttrVoid) -> S (target fd path flags buf size a (fun (rc : V) => ret rc))),
+    S (Plan_attrGuard V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 input target nr fd path flags buf size)
+
+theorem AttrAdmission : AttrAdmissionSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (input : V -> V -> (V -> R) -> R) (target : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (nr fd path flags buf size : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> S b -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), S a -> ((L x y -> AttrVoid) -> S b) -> S (lt x y a b))
+    (fail : forall (e : V), S (ret (wrap (lit 0x0) e)))
+    (get : E (band flags (lit 0xffffeeff)) (lit 0x0) -> (L (lit 0x1000) size -> AttrVoid) ->
+      (L size (lit 0x18) -> AttrVoid) -> E nr (lit 0x1d4) ->
+      S (target fd path flags buf size (lit 0x2) (fun (rc : V) => ret rc)))
+    (decode : E (band flags (lit 0xffffeeff)) (lit 0x0) -> (L (lit 0x1000) size -> AttrVoid) ->
+      (L size (lit 0x18) -> AttrVoid) -> E nr (lit 0x1d5) -> forall (k : V -> R),
+      (forall (a : V), S (k a)) -> S (input buf size k))
+    (propagate : forall (a : V), S (ret a))
+    (set : E (band flags (lit 0xffffeeff)) (lit 0x0) -> (L (lit 0x1000) size -> AttrVoid) ->
+      (L size (lit 0x18) -> AttrVoid) -> E nr (lit 0x1d5) -> forall (a : V),
+      (L (lit 0x1) a -> AttrVoid) -> S (target fd path flags buf size a (fun (rc : V) => ret rc))) =>
+    let z := lit 0x0;
+    let bad := ret (wrap z (lit 0x16));
+    let large := ret (wrap z (lit 0x7));
+    let extra := band flags (lit 0xffffeeff);
+    let run := fun (a : V) => target fd path flags buf size a (fun (rc : V) => ret rc);
+    let check := fun (a : V) => lt (lit 0x1) a (ret a) (run a);
+    let setter := input buf size check;
+    let change := eq nr (lit 0x1d5) setter bad;
+    let route := eq nr (lit 0x1d4) (run (lit 0x2)) change;
+    let lower := lt size (lit 0x18) bad route;
+    branch extra z (lt (lit 0x1000) size large lower) bad
+      (fun (valid : E extra z) => order (lit 0x1000) size large lower (fail (lit 0x7))
+        (fun (hi : L (lit 0x1000) size -> AttrVoid) => order size (lit 0x18) bad route (fail (lit 0x16))
+          (fun (lo : L size (lit 0x18) -> AttrVoid) => branch nr (lit 0x1d4) (run (lit 0x2)) change
+            (get valid hi lo) (branch nr (lit 0x1d5) setter bad
+              (fun (op : E nr (lit 0x1d5)) => decode valid hi lo op check
+                (fun (a : V) => order (lit 0x1) a (ret a) (run a) (propagate a) (set valid hi lo op a)))
+              (fail (lit 0x16)))))) (fail (lit 0x16))
+
+# Serialized execution keeps the checked span stable through the scan.
+# Only a successful whole-buffer probe licenses either decoding path.
+
+def AttrCheckedSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (scan : V -> V -> V -> R) (buf size : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> AttrVoid) -> S b) -> S (eq x y a b))
+    (ok word : V)
+    (check : forall (k : V -> R), S (k ok) -> S (probe buf size (lit 0x0) k))
+    (fetch : (E ok (lit 0x0) -> AttrVoid) -> E size (lit 0x4) -> forall (k : V -> R), S (k word) -> S (read32 buf (lit 0x0) k))
+    (enter : (E ok (lit 0x0) -> AttrVoid) -> (E size (lit 0x4) -> AttrVoid) -> S (scan buf size (lit 0x18)))
+    (yes : E word (lit 0x40) -> S (ret (lit 0x1)))
+    (clear : E word (lit 0x0) -> S (ret (lit 0x0)))
+    (fail : forall (n : V), S (ret (wrap (lit 0x0) n))),
+    S (Plan_attrInput V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 probe scan buf size)
+
+theorem AttrChecked : AttrCheckedSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (scan : V -> V -> V -> R) (buf size : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> AttrVoid) -> S b) -> S (eq x y a b))
+    (ok word : V)
+    (check : forall (k : V -> R), S (k ok) -> S (probe buf size (lit 0x0) k))
+    (fetch : (E ok (lit 0x0) -> AttrVoid) -> E size (lit 0x4) -> forall (k : V -> R), S (k word) -> S (read32 buf (lit 0x0) k))
+    (enter : (E ok (lit 0x0) -> AttrVoid) -> (E size (lit 0x4) -> AttrVoid) -> S (scan buf size (lit 0x18)))
+    (yes : E word (lit 0x40) -> S (ret (lit 0x1)))
+    (clear : E word (lit 0x0) -> S (ret (lit 0x0)))
+    (fail : forall (n : V), S (ret (wrap (lit 0x0) n))) =>
+    let z := lit 0x0;
+    let fault := ret (wrap z (lit 0xe));
+    let no := ret (wrap z (lit 0x5f));
+    let set := ret (lit 0x1);
+    let decode := fun (x : V) => eq x (lit 0x40) set (eq x z (ret z) no);
+    let legacy := read32 buf z decode;
+    let next := scan buf size (lit 0x18);
+    let choose := eq size (lit 0x4) legacy next;
+    check (fun (v : V) => eq v z fault choose)
+      (branch ok z fault choose (fun (bad : E ok z) => fail (lit 0xe))
+        (fun (valid : E ok z -> AttrVoid) => branch size (lit 0x4) legacy next
+          (fun (small : E size (lit 0x4)) => fetch valid small decode
+            (branch word (lit 0x40) set (eq word z (ret z) no) yes
+              (fun (other : E word (lit 0x40) -> AttrVoid) => branch word z (ret z) no clear
+                (fun (extra : E word z -> AttrVoid) => fail (lit 0x5f))))) (enter valid)))
+
+# Scan cut invariant: only zero extension bytes advance. Both mutable
+# policy fields must be zero and only xflags 0 or NODUMP can succeed.
+
+def AttrFieldsSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (scan : V -> V -> V -> R) (buf size pos : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> AttrVoid) -> S b) -> S (eq x y a b))
+    (byte hint policy word : V)
+    (choose : forall (a b : R), S a -> S b -> S (lt pos size a b))
+    (peek : forall (k : V -> R), S (k byte) -> S (read8 (plus buf pos) (lit 0x0) k))
+    (advance : E byte (lit 0x0) -> S (scan buf size (plus pos (lit 0x1))))
+    (first : forall (k : V -> R), S (k hint) -> S (read32 buf (lit 0x8) k))
+    (second : forall (k : V -> R), S (k policy) -> S (read64 buf (lit 0x10) k))
+    (last : forall (k : V -> R), S (k word) -> S (read64 buf (lit 0x0) k))
+    (yes : E hint (lit 0x0) -> E policy (lit 0x0) -> E word (lit 0x80) -> S (ret (lit 0x1)))
+    (clear : E hint (lit 0x0) -> E policy (lit 0x0) -> E word (lit 0x0) -> S (ret (lit 0x0)))
+    (fail : forall (n : V), S (ret (wrap (lit 0x0) n))),
+    S (Plan_attrInput_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 probe scan buf size pos)
+
+theorem AttrFields : AttrFieldsSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (scan : V -> V -> V -> R) (buf size pos : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> AttrVoid) -> S b) -> S (eq x y a b))
+    (byte hint policy word : V)
+    (choose : forall (a b : R), S a -> S b -> S (lt pos size a b))
+    (peek : forall (k : V -> R), S (k byte) -> S (read8 (plus buf pos) (lit 0x0) k))
+    (advance : E byte (lit 0x0) -> S (scan buf size (plus pos (lit 0x1))))
+    (first : forall (k : V -> R), S (k hint) -> S (read32 buf (lit 0x8) k))
+    (second : forall (k : V -> R), S (k policy) -> S (read64 buf (lit 0x10) k))
+    (last : forall (k : V -> R), S (k word) -> S (read64 buf (lit 0x0) k))
+    (yes : E hint (lit 0x0) -> E policy (lit 0x0) -> E word (lit 0x80) -> S (ret (lit 0x1)))
+    (clear : E hint (lit 0x0) -> E policy (lit 0x0) -> E word (lit 0x0) -> S (ret (lit 0x0)))
+    (fail : forall (n : V), S (ret (wrap (lit 0x0) n))) =>
+    let z := lit 0x0;
+    let no := ret (wrap z (lit 0x5f));
+    let big := ret (wrap z (lit 0x7));
+    let set := ret (lit 0x1);
+    let next := scan buf size (plus pos (lit 0x1));
+    let step := fun (v : V) => eq v z next big;
+    let decode := fun (x : V) => eq x (lit 0x80) set (eq x z (ret z) no);
+    let flags := read64 buf z decode;
+    let check := fun (b : V) => eq b z flags no;
+    let fields := read64 buf (lit 0x10) check;
+    let start := fun (a : V) => eq a z fields no;
+    let refuse := fun (v : V) (extra : E v z -> AttrVoid) => fail (lit 0x5f);
+    choose (read8 (plus buf pos) z step) (read32 buf (lit 0x8) start)
+      (peek step (branch byte z next big advance (fun (extra : E byte z -> AttrVoid) => fail (lit 0x7))))
+      (first start (branch hint z fields no (fun (h : E hint z) => second check
+        (branch policy z flags no (fun (p : E policy z) => last decode
+          (branch word (lit 0x80) set (eq word z (ret z) no) (yes h p)
+            (fun (other : E word (lit 0x80) -> AttrVoid) => branch word z (ret z) no (clear h p) (refuse word))))
+          (refuse policy))) (refuse hint)))

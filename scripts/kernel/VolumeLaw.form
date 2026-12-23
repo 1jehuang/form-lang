@@ -1,0 +1,164 @@
+import VolumeWriteFlow
+import Logic
+
+# An indexed safety predicate tracks footer acknowledgment and commit
+# acceptance separately. Neither fact is available on entry. Only append
+# supplies the first, only publish supplies the second, and publish itself
+# requires the first. Failure is permitted in every state. No claim about
+# the physical durability of a host acknowledgment is needed here.
+def VolumeEq (V : Type1) (a b : V) : Prop := forall (Q : V -> Prop), Q a -> Q b
+
+def VolumeCommitLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cdevIO : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ckZero : V -> V -> (V -> R) -> R)
+    (cvolumeBytes : V -> V -> V -> V -> (V -> R) -> R)
+    (h off : V)
+    (P : Prop -> Prop -> R -> Prop)
+    (branch : forall (A B : Prop) (x a : V) (yes no : R),
+      (VolumeEq V x a -> P A B yes) -> (Not (VolumeEq V x a) -> P A B no) ->
+      P A B (eq x a yes no))
+    (failed : forall (A B : Prop), P A B (ret (wrap (lit 0x0) (lit 0x5))))
+    (success : forall (A B : Prop), A -> B -> P A B (ret (lit 0x0)))
+    (clear : forall (k : V -> R), (forall (v : V), P False False (k v)) ->
+      P False False (ckZero h (lit 0x38) k))
+    (append : forall (k : V -> R),
+      (forall (ok : V), P (Not (VolumeEq V ok (lit 0x0))) False (k ok)) ->
+      P False False (cvolumeBytes (lit 0x4) off (lit 0x38) h k))
+    (publish : forall (A : Prop) (k : V -> R), A ->
+      (forall (rc : V), P A (VolumeEq V rc (lit 0x0)) (k rc)) ->
+      P A False (cdevIO (lit 0x5) (plus off (lit 0x38)) (lit 0x0) (lit 0x0) (lit 0x0) k)),
+  P False False (Plan_volumeFinish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    cdevIO ckZero cvolumeBytes h off)
+
+theorem VolumeCommitChecked : VolumeCommitLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cdevIO : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ckZero : V -> V -> (V -> R) -> R)
+    (cvolumeBytes : V -> V -> V -> V -> (V -> R) -> R)
+    (h off : V)
+    (P : Prop -> Prop -> R -> Prop)
+    (branch : forall (A B : Prop) (x a : V) (yes no : R),
+      (VolumeEq V x a -> P A B yes) -> (Not (VolumeEq V x a) -> P A B no) ->
+      P A B (eq x a yes no))
+    (failed : forall (A B : Prop), P A B (ret (wrap (lit 0x0) (lit 0x5))))
+    (success : forall (A B : Prop), A -> B -> P A B (ret (lit 0x0)))
+    (clear : forall (k : V -> R), (forall (v : V), P False False (k v)) ->
+      P False False (ckZero h (lit 0x38) k))
+    (append : forall (k : V -> R),
+      (forall (ok : V), P (Not (VolumeEq V ok (lit 0x0))) False (k ok)) ->
+      P False False (cvolumeBytes (lit 0x4) off (lit 0x38) h k))
+    (publish : forall (A : Prop) (k : V -> R), A ->
+      (forall (rc : V), P A (VolumeEq V rc (lit 0x0)) (k rc)) ->
+      P A False (cdevIO (lit 0x5) (plus off (lit 0x38)) (lit 0x0) (lit 0x0) (lit 0x0) k)) =>
+  let z := lit 0x0;
+  let fail := ret (wrap z (lit 0x5));
+  let finish := fun (rc : V) => eq rc z (ret z) fail;
+  let commit := cdevIO (lit 0x5) (plus off (lit 0x38)) z z z finish;
+  let check := fun (ok : V) => eq ok z fail commit;
+  let write := cvolumeBytes (lit 0x4) off (lit 0x38) h check;
+  clear (fun (v : V) => write) (fun (v : V) =>
+    append check (fun (ok : V) =>
+      let ack := Not (VolumeEq V ok z);
+      branch ack False ok z fail commit
+        (fun (zero : VolumeEq V ok z) => failed ack False)
+        (fun (nonzero : ack) => publish ack finish nonzero (fun (rc : V) =>
+          let accepted := VolumeEq V rc z;
+          branch ack accepted rc z (ret z) fail
+            (fun (done : accepted) => success ack accepted nonzero done)
+            (fun (err : Not accepted) => failed ack accepted)))))
+
+# The serialized row belongs to this subtree and is live. The only
+# assumption about nsInside needed here is soundness on nonzero results.
+# A failed row cannot advance the traversal or trigger a commit.
+def VolumeScopeLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cdevIO : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cfsAt : V -> (V -> R) -> R)
+    (cnsInside : V -> V -> (V -> R) -> R)
+    (cvolumeBytes : V -> V -> V -> V -> (V -> R) -> R)
+    (cvolumeFinish : V -> V -> (V -> R) -> R)
+    (cvolumeRow : V -> V -> V -> (V -> R) -> R)
+    (jagain : V -> V -> V -> V -> R)
+    (volumeLive volumeHeader nsState volumeRoot h root i off : V)
+    (P : R -> Prop) (inside : V -> V -> Prop)
+    (branch : forall (x : V) (yes no : R), P yes ->
+      (Not (VolumeEq V x (lit 0x0)) -> P no) -> P (eq x (lit 0x0) yes no))
+    (lookup : forall (k : V -> R), (forall (node : V), P (k node)) -> P (cfsAt i k))
+    (load : forall (node : V) (k : V -> R), Not (VolumeEq V node (lit 0x0)) ->
+      (forall (path : V), P (k path)) -> P (read64 node (lit 0x0) k))
+    (under : forall (path : V) (k : V -> R), Not (VolumeEq V path (lit 0x0)) ->
+      (forall (ok : V), (Not (VolumeEq V ok (lit 0x0)) -> inside root path) -> P (k ok)) ->
+      P (cnsInside root path k))
+    (save : forall (node path : V) (k : V -> R), Not (VolumeEq V node (lit 0x0)) ->
+      Not (VolumeEq V path (lit 0x0)) -> inside root path ->
+      (forall (next : V), P (k next)) -> P (cvolumeRow node path off k))
+    (skip : P (jagain h root (plus i (lit 0x1)) off))
+    (advance : forall (next : V), Not (VolumeEq V next (lit 0x0)) ->
+      P (jagain h root (plus i (lit 0x1)) next))
+    (fail : P (ret (wrap (lit 0x0) (lit 0x5))))
+    (finish : P (cvolumeFinish h off (fun (rc : V) => ret rc))),
+  P (Plan_volumeSync_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    cdevIO cfsAt cnsInside cvolumeBytes cvolumeFinish cvolumeRow jagain
+    volumeLive volumeHeader nsState volumeRoot h root i off)
+
+theorem VolumeScopeChecked : VolumeScopeLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cdevIO : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cfsAt : V -> (V -> R) -> R)
+    (cnsInside : V -> V -> (V -> R) -> R)
+    (cvolumeBytes : V -> V -> V -> V -> (V -> R) -> R)
+    (cvolumeFinish : V -> V -> (V -> R) -> R)
+    (cvolumeRow : V -> V -> V -> (V -> R) -> R)
+    (jagain : V -> V -> V -> V -> R)
+    (volumeLive volumeHeader nsState volumeRoot h root i off : V)
+    (P : R -> Prop) (inside : V -> V -> Prop)
+    (branch : forall (x : V) (yes no : R), P yes ->
+      (Not (VolumeEq V x (lit 0x0)) -> P no) -> P (eq x (lit 0x0) yes no))
+    (lookup : forall (k : V -> R), (forall (node : V), P (k node)) -> P (cfsAt i k))
+    (load : forall (node : V) (k : V -> R), Not (VolumeEq V node (lit 0x0)) ->
+      (forall (path : V), P (k path)) -> P (read64 node (lit 0x0) k))
+    (under : forall (path : V) (k : V -> R), Not (VolumeEq V path (lit 0x0)) ->
+      (forall (ok : V), (Not (VolumeEq V ok (lit 0x0)) -> inside root path) -> P (k ok)) ->
+      P (cnsInside root path k))
+    (save : forall (node path : V) (k : V -> R), Not (VolumeEq V node (lit 0x0)) ->
+      Not (VolumeEq V path (lit 0x0)) -> inside root path ->
+      (forall (next : V), P (k next)) -> P (cvolumeRow node path off k))
+    (skip : P (jagain h root (plus i (lit 0x1)) off))
+    (advance : forall (next : V), Not (VolumeEq V next (lit 0x0)) ->
+      P (jagain h root (plus i (lit 0x1)) next))
+    (fail : P (ret (wrap (lit 0x0) (lit 0x5))))
+    (finish : P (cvolumeFinish h off (fun (rc : V) => ret rc))) =>
+  let z := lit 0x0;
+  let live := fun (x : V) => Not (VolumeEq V x z);
+  let more := jagain h root (plus i (lit 0x1));
+  let bad := ret (wrap z (lit 0x5));
+  let resume := fun (next : V) => eq next z bad (more next);
+  let emit := fun (node path : V) => cvolumeRow node path off resume;
+  let decide := fun (node path ok : V) => eq ok z (more off) (emit node path);
+  let test := fun (node path : V) => cnsInside root path (decide node path);
+  let visit := fun (node path : V) => eq path z (more off) (test node path);
+  let done := cvolumeFinish h off (fun (rc : V) => ret rc);
+  let row := fun (node : V) => read64 node z (visit node);
+  lookup (fun (node : V) => eq node z done (row node)) (fun (node : V) =>
+    branch node done (row node) finish (fun (exists : live node) =>
+      load node (visit node) exists (fun (path : V) =>
+        branch path (more off) (test node path) skip (fun (named : live path) =>
+          under path (decide node path) named (fun (ok : V) (sound : live ok -> inside root path) =>
+            branch ok (more off) (emit node path) skip (fun (yes : live ok) =>
+              save node path resume exists named (sound yes) (fun (next : V) =>
+                branch next bad (more next) fail (advance next))))))))

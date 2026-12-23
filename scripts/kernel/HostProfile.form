@@ -1,0 +1,125 @@
+architecture 2
+module HostSys 74c33cc26b4f59825cdf1ee2850655f41b3bf7c0b9d411ee3b18c845a13cb0bf
+trust runSys 5
+law offset_rax : At Frame_rax 112
+module Vault 7adf466149048c9d8dd36b8dda7d5db24a36a87039b2135dec9cc696f36cf33b
+proc volOwned 1 r-a--/rwadm runSys
+flow volOwned Plan_volOwned volStat
+proc volInspect 2 r-a--/rwadm runSys volOwned
+flow volInspect Plan_volInspect volStat
+proc volSum 3 r----/r----
+flow volSum Plan_volSum
+cut volSum loop Plan_volSum_loop h p n
+proc volRecover 2 rwa--/rwadm volInspect runSys volSum
+flow volRecover Plan_volRecover volImage volStat volHeader volBlock
+cut volRecover loop Plan_volRecover_loop s fd p size h left off
+proc volOpen 1 rwa--/rwadm runSys volOwned volRecover volInspect
+flow volOpen Plan_volOpen volState volHow volStat volPending
+proc volBegin 2 rwa--/rwadm runSys
+flow volBegin Plan_volBegin volPending
+proc volPublish 4 rwa--/rwadm runSys
+flow volPublish Plan_volPublish volHeader volPending volImage
+proc volIO 5 rwa--/rwadm volBegin runSys volSum volPublish
+flow volIO Plan_volIO volState
+law VaultDurable : VaultDurability
+law VaultRecoveryChecked : VaultRecovery
+law VaultStageChecked : VaultStaging
+module Egress f690b06fbd37e3e38aa1f8a4897075b13f28bb4348acb8e92fda16ca65145541
+law NetMatchAccept : NetMatch 0
+law EgressGuardChecked : EgressGuardLaw
+law EgressDispatchChecked : EgressDispatchLaw
+law EgressBudgetChecked : EgressBudgetLaw
+law NetSubset : forall (n : NetAllowed_Key) (h : NetTransfer n), NetAllowed n
+proc NetAllowed 1 -----/-----
+flow NetAllowed Plan_NetAllowed
+proc NetTransfer 1 -----/-----
+flow NetTransfer Plan_NetTransfer
+proc NetMatch 1 -----/-----
+flow NetMatch Plan_NetMatch
+proc ngValid 2 -----/-----
+flow ngValid Plan_ngValid
+proc ngPermit 3 rwa--/rwa-- NetMatch ngValid
+flow ngPermit Plan_ngPermit ngGrants
+cut ngPermit loop Plan_ngPermit_loop ip port add p i
+proc netGrant 1 rwa--/rwa-- ngPermit
+flow netGrant Plan_netGrant ngParse
+cut netGrant field Plan_netGrant_field text i p
+cut netGrant more Plan_netGrant_more text i p value
+proc ngReady 3 rwa--/rwadm runSys
+flow ngReady Plan_ngReady ngPoll
+proc ngConnect 2 rwa--/rwadm ngPermit ngReady runSys
+flow ngConnect Plan_ngConnect ngActual ngAttempts ngPeer ngPool
+cut ngConnect authorized Plan_ngConnect_authorized ip port
+cut ngConnect loop Plan_ngConnect_loop ip port slot i
+cut ngConnect verify Plan_ngConnect_verify slot handle fd p
+cut ngConnect closeIt Plan_ngConnect_closeIt fd r
+proc netIO 5 rwa--/rwadm NetAllowed NetTransfer ngConnect ngReady runSys
+flow netIO Plan_netIO ngBytes ngMsg ngPool
+cut netIO loop Plan_netIO_loop op a b n buf slot i
+cut netIO bounded Plan_netIO_bounded op buf slot fd count used n
+cut netIO charge Plan_netIO_charge slot fd r count used n
+module HostFork 483b8414b4edf19e2e67e55b69264d2a21e922859bbdb72123e70dddf6de39c4
+trust peerFork 1
+law offset_rbx : At Frame_rbx 104
+module PeerWorker 4b4fabee982ffdfb1774ab014bf75907d2f4aa9d21fffa8eafea42222340e32d
+proc peerThread 2 rwa--/rwadm peerFork runSys
+flow peerThread Plan_peerThread peerState
+proc peerStart 0 rwa--/rwadm runSys
+flow peerStart Plan_peerStart peerState
+proc peerJoin 1 rwa--/rwadm runSys
+flow peerJoin Plan_peerJoin peerState
+proc peerRun 2 rw---/rwadm runSys
+flow peerRun Plan_peerRun
+cut peerRun finish Plan_peerRun_finish cpu run
+proc peerLoop 0 rwa--/rwadm peerRun runSys
+flow peerLoop Plan_peerLoop peerState
+cut peerLoop park Plan_peerLoop_park p
+law PeerNoDoubleStart : forall (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R) (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R) (write8 write16 write32 store : V -> V -> V -> R -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (p : V) (P : R -> Prop) (observe : forall (k : V -> R), P (k (lit 0x2)) -> P (read64 p (lit 0x0) k)) (distinct : forall (yes no : R), P no -> P (eq (lit 0x2) (lit 0x1) yes no)) (fatal : P (store p (lit 0x0) (lit 0x3) (ret (lit 0x0)))), P (Plan_peerStart V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store sys p)
+law PeerNoEarlyJoin : forall (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R) (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R) (write8 write16 write32 store : V -> V -> V -> R -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (p vm : V) (P : R -> Prop) (observe : forall (k : V -> R), P (k (lit 0x1)) -> P (read64 p (lit 0x0) k)) (distinct : forall (yes no : R), P no -> P (eq (lit 0x1) (lit 0x2) yes no)) (fatal : P (store p (lit 0x0) (lit 0x3) (ret (lit 0x0)))), P (Plan_peerJoin V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store sys p vm)
+law PeerReserveChecked : PeerReserveLaw
+law PeerPublishChecked : PeerPublishLaw
+law PeerRearmChecked : PeerRearmLaw
+module PeerReturn ad95a607f81cb8e51fd286ada759e844acef625b794a83d5501a738cee172960
+proc peerReturn 4 rw---/rw---
+flow peerReturn Plan_peerReturn
+cut peerReturn trap Plan_peerReturn_trap buf gpa regs special fs gs sp vec action size
+cut peerReturn save Plan_peerReturn_save buf regs special fs gs sp vec err action ip flags
+law PeerStackChecked : PeerStackLaw
+law PeerDispatchChecked : PeerDispatchLaw
+module PeerFloat c0e41cefb86af7a606c29a59c77aa5254e36760a2cd27ab7dccdfb7546a3870e
+proc peerFpCopy 2 rw-d-/rw-d-
+flow peerFpCopy Plan_peerFpCopy
+cut peerFpCopy walk Plan_peerFpCopy_walk dst src i
+proc peerFpIn 2 -wa--/rwadm peerFpCopy runSys
+flow peerFpIn Plan_peerFpIn peerFpSet
+proc peerFpOut 2 --a--/rwadm peerFpCopy runSys
+flow peerFpOut Plan_peerFpOut peerFpGet
+law peerFpAuthorization : PeerFpAuthorized
+module Portal 927e27c3ec7caf1f0391b94644235780023095d926f389f6f80dc1f00ddec432
+proc vmPortal 2 rwa--/rwadm peerPortal volIO netIO
+flow vmPortal Plan_vmPortal sealRanges
+law PortalChecked : PortalLaw
+module Peer c582c836e0d0641b0b8bd99b3fd6229aaf05df4a10ee24a1521705ad1158f20b
+proc peerTables 3 -w---/-w---
+flow peerTables Plan_peerTables
+proc peerLaunch 2 rwa--/rwadm runSys peerTables peerFpIn peerStart
+flow peerLaunch Plan_peerLaunch peerConfig peerSregs peerLapic peerRegs
+proc peerCapture 2 rwa--/rwadm peerJoin runSys peerFpOut peerReturn
+flow peerCapture Plan_peerCapture peerConfig peerRegs peerSregs
+proc peerPortal 2 rwa--/rwadm peerLaunch peerCapture
+flow peerPortal Plan_peerPortal peerConfig
+law PeerExclusiveChecked : PeerExclusiveLaw
+law PeerJoinedChecked : PeerJoinedLaw
+law PeerBusyChecked : PeerBusyLaw
+law PeerGatesChecked : PeerGatesLaw
+module Policy 7c8459a7439f1819a4712b476c4d0d2a37af7432f05b3b6c8b61bce1b1299bf8
+proc policyPage 1 rwa--/rwa--
+flow policyPage Plan_policyPage runPolicy
+law PolicyPageChecked : PolicyPageLaw
+module PeerSites 8ff2203ad70c9a87d80a9e882f869003d786865f31e35324ba196772c9bc4729
+proc peerSites 2 r----/r----
+flow peerSites Plan_peerSites
+proc peerMsrTable 1 -w---/-w---
+flow peerMsrTable Plan_peerMsrTable
+law PeerSitesChecked : PeerSitesCheckedLaw
+law PeerSyscallSite : PeerSyscallSiteLaw

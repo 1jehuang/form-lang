@@ -46,8 +46,12 @@ law offset_flags : At Frame_flags 152
 law offset_sp : At Frame_sp 160
 law offset_ss : At Frame_ss 168
 law offset_size : At Frame_size 176
-module Supervisor 69171e849690ef2c2e7b83c83fbfc8994ed129ca0ec0faf24ba62c4cd0b40015
+module Supervisor 6cf6ae871c1cfe58e4e7c12d5bf9dabadbd42b801b1d78f3e2ed818a40de8ee2
+law ArenaChecked : ArenaLaw
 law TrapRouteChecked : TrapRouteLaw
+law TrapBarrierChecked : TrapBarrierLaw
+law TrapLaunchChecked : TrapLaunchLaw
+law TrapDualModeChecked : TrapDualModeLaw
 proc kZero 2 -----/rwadm kFill
 flow kZero Plan_kZero
 proc kVacant 2 -----/rwadm kPrefix
@@ -65,6 +69,10 @@ proc kHex 1 r-a--/rwadm putByte
 flow kHex Plan_kHex hexDigits
 cut kHex again Plan_kHex_again digits value shift
 cut kHex emit Plan_kHex_emit digits value shift part
+proc taskBound 0 r-a--/r-a--
+flow taskBound Plan_taskBound burstEnabled
+proc cpuCount 0 r-a--/r-a--
+flow cpuCount Plan_cpuCount burstEnabled
 proc kMemory 0 r-a--/r-a--
 flow kMemory Plan_kMemory arena
 proc kAvailable 0 r-a--/r-a--
@@ -77,19 +85,28 @@ cut userText page Plan_userText_page source dst cap used
 cut userText copy Plan_userText_copy source dst cap used chunk
 proc kTicks 0 r-a--/r-a--
 flow kTicks Plan_kTicks arena
+law bootTimeChecked : BootTimeLaw
 proc execPath 0 r-a--/r-a--
 flow execPath Plan_execPath arena
-proc kExit 1 --a--/rwadm kHalt kHex kPuts putByte
+proc kExit 1 --a--/rwadm kHalt kHex kPuts putByte volumeSync
 flow kExit Plan_kExit doneText
-proc kernelStart 1 rwa--/rwadm buildStack fdInit fsInit imageArgv imageEnv imageInit kEnter kHalt kPuts kRights loadExec memInit putByte scriptExec selectTransport taskFrame taskInit wallInit
+proc kernelStart 1 rwa--/rwadm buildStack fdInit fsInit imageArgv imageEnv imageInit kEnter kHalt kPuts kRights loadExec memInit putByte scriptExec selectTransport taskFrame taskInit trapMode volumeMount wallInit
 flow kernelStart Plan_kernelStart banner setupError arena badObject argInfo runContext badStack startFrame
 cut kernelStart memory Plan_kernelStart_memory msg info mem
 cut kernelStart alloc Plan_kernelStart_alloc msg mem ptr high cursor
 proc kCheckBudget 0 r-a--/rwadm kHalt kPuts putByte
 flow kCheckBudget Plan_kCheckBudget arena timeoutText
-proc kernelTrap 1 rwa--/rwadm kCheckBudget kHalt kHex kPuts linuxCall pgFault putByte readFault signalDispatch signalFault taskComplete taskSchedule taskSelf
-flow kernelTrap Plan_kernelTrap arena callText sigState faultText
+proc trapMode 1 -----/r-a-- cpuCount
+flow trapMode Plan_trapMode
+proc trapTrace 1 r-a--/rwadm kHex kPuts
+flow trapTrace Plan_trapTrace callText
+proc kernelTrap 1 rwa--/rwadm kCheckBudget kHalt kHex kPuts linuxCall pgFault putByte readFault signalDispatch signalFault taskComplete taskSchedule taskSelf trapTrace twinJoin twinStart
+flow kernelTrap Plan_kernelTrap arena sigState faultText
+cut kernelTrap tracing Plan_kernelTrap_tracing frame log
+cut kernelTrap syscall Plan_kernelTrap_syscall frame log
 cut kernelTrap switch Plan_kernelTrap_switch frame
+cut kernelTrap ready Plan_kernelTrap_ready frame
+cut kernelTrap exception Plan_kernelTrap_exception frame vector ip fault
 law mbiFlags : At Mbi_flags 0
 law mbiTop : At Mbi_upper 8
 law mbiCount : At Mbi_count 20
@@ -98,7 +115,7 @@ law loaderName : At Loader_name 64
 law moduleStart : At Initial_start 0
 law moduleLimit : At Initial_limit 4
 law moduleSize : At Initial_size 16
-module Linux b82b9afbdba24cdb55f6e908362f9d6ceb0176d6aa2d3c6e5c8bb94224021359
+module Linux dff785bf5f5697d738ba098f35d75143f1c02385324a939f0e34985659fa490c
 proc Gate 1 r-a--/r-a--
 flow Gate Plan_Gate Gate_Table
 law DispatchLaw : DispatchExact
@@ -106,9 +123,10 @@ law syscallExact : SyscallExact
 law syscallCompat : SyscallCompat
 law syscallRange : SyscallRangeLaw
 law syscallTable : SyscallTableLaw
-proc linuxCall 1 rwa--/rwadm Gate alarmCall cloneCall eventCall fdCall flockCall fsMeta futexCall identityCall kGetFS kGetGS kSetFS kSetGS linkCall localCall loopCall memCall optionCall pipeCall platformCall pollCall replaceCall robustGet signalCall signalRequest statCall storageCall taskPid taskRetire taskSelf taskTid timerCall userOk waitCall
+proc linuxCall 1 rwa--/rwadm Gate alarmCall cloneCall eventCall fdCall flockCall fsMeta futexCall identityCall kGetFS kGetGS kSetFS kSetGS linkCall localCall loopCall memCall pipeCall platformCall pollCall replaceCall robustGet serviceCall signalCall signalRequest statCall storageCall taskPid taskRetire taskSelf taskTid timerCall userOk waitCall
 flow linuxCall Plan_linuxCall tlsState
 law syscallRefusal : SyscallRefusalLaw
+law serviceRoute : ServiceRouteLaw
 law linuxBaseDenied : forall (V R : Type1) (lit : W64 -> V) (ret : V -> R) (lt : V -> V -> R -> R -> R) (wrap : V -> V -> V) (setBase : V -> (V -> R) -> R) (ptr : V) (P : R -> Prop) (high : forall (y n : R), P n -> P (lt ptr (lit 0x800000000000) y n)) (denied : P (ret (wrap (lit 0x0) (lit 0x1)))), P (LinuxSetBase V R lit ret lt wrap setBase ptr)
 law RouteUnique : forall (w : Gate_Key) (n m : Gate_Nat) (a b : Gate_Tag) (h : Gate_At w n a) (k : Gate_At w m b) (P : Gate_Nat -> Gate_Tag -> Prop) (p : P n a), P m b
 law RouteNoMissPid : forall (w : Gate_Key) (n m : Gate_Nat) (h : Gate_At w n Gate_Miss) (k : Gate_At w m Gate_pid) (goal : Prop), goal
@@ -165,15 +183,16 @@ cut elfObject walk Plan_elfObject_walk ctx loader img size bias limit entry off 
 cut elfObject populate Plan_elfObject_populate ctx loader img size bias limit entry off num tableBytes tableEnd phase interp declared phaddr runnable first high hdr idx pos files va mem flags page finish
 proc loadExec 2 -----/rwadm elfObject
 flow loadExec Plan_loadExec
-module Stack 45243480fe96f2f1e59b54a312a94a45b2d7ff5f3065f0603542a28c7886273b
+module Stack 5c8490093823d08aa66953fed4a814946c906e945cebb067636d21409649f354
 proc stackVector 5 rw---/rw---
 flow stackVector Plan_stackVector
 cut stackVector nextItem Plan_stackVector_nextItem vec count slot text limit
 cut stackVector nextByte Plan_stackVector_nextByte vec count slot text limit src
 proc buildStack 5 rwa--/rwadm getEntropy kCopy stackVector userOk vmDemand vmFree vmUsed
-flow buildStack Plan_buildStack stackPlatform
-module Pages 8799bad0ba113c2b72cb24ef02a35603f89974457bb9f44c50e9e5c65a9b8bab
+flow buildStack Plan_buildStack stackPlatform procPending
+module Pages 7a75a6352fbdf341f4ff9c6a44e3d589b36f8f6c099e91d7a11f3c169079fb87
 law WalkRightsChecked : WalkRightsLaw
+law aliasDenied : AliasDenied
 proc PageAllowed 1 -----/-----
 flow PageAllowed Plan_PageAllowed
 proc FillRead 1 -----/-----
@@ -223,7 +242,7 @@ proc vmDemand 4 -----/rwadm PageAllowed kFlush kSetWords kVacant pgEdit pgFresh 
 flow vmDemand Plan_vmDemand
 cut vmDemand span Plan_vmDemand_span start count marker phase va words
 cut vmDemand fit Plan_vmDemand_fit start count marker phase va words slot n
-proc vmView 6 rwa--/rwadm PageAllowed ViewRights kCopy kMemory kVacant pgBus pgFileEntry pgLimit pgRetire pgTake pgViewEntry pgWalk
+proc vmView 6 rwa--/rwadm PageAllowed ViewRights kCopy kMemory kVacant pgBus pgFileEntry pgLimit pgRetire pgTake pgViewEntry pgWalk shareRef
 flow vmView Plan_vmView archiveState
 cut vmView check Plan_vmView_check start limit perms replace src count share va
 cut vmView inspect Plan_vmView_inspect start limit perms replace src count share va slot n
@@ -235,7 +254,7 @@ cut vmView put Plan_vmView_put limit perms src share pending readyFrames marker 
 proc pgRetire 1 rwa--/rwadm kFlush
 flow pgRetire Plan_pgRetire pgPool
 cut pgRetire recycle Plan_pgRetire_recycle head pool
-proc pgEdit 4 rw---/rwadm PageAllowed kCopy kVacant pgChange pgFresh pgJoined pgLimit pgPublish pgRetire pgTake pgViewEntry pgWalk
+proc pgEdit 4 rw---/rwadm PageAllowed kCopy kVacant pgChange pgFresh pgJoined pgLimit pgPublish pgRetire pgTake pgViewEntry pgWalk shareRef
 flow pgEdit Plan_pgEdit
 cut pgEdit scan Plan_pgEdit_scan start limit perms mode phase pool need va
 cut pgEdit inspect Plan_pgEdit_inspect start limit perms mode phase pool need va slot bound
@@ -301,48 +320,66 @@ law pgJoinDecode : forall (x bits perms : W64), WSame (pgDecode (pgPublish (wAnd
 law pgDetachView : forall (before old after new : W64), WSame (pgPublish after new (pgViewEntry before old)) (pgFileEntry after new)
 law TailInvariant : forall (i j : PageAllowed_Key) (a c d f g : SlotFlag) (h : TailLife i j a c d f g), TailGood i j a c d f g
 law RunInvariant : forall (a b d x y : Count) (h : RunTrace a b d x y), RunFacts a b d x y
-module Memory 2e9ef4981e30c566547bc5a5ebebb94de7ea49975e6e410ee83a9d87cf61304b
+module Memory 95dd08fbf7e94ec5970169fcb3efdf09694d683b7cb9d8f00466b874ec4a3c7d
 proc memInit 1 -wa--/-wa--
 flow memInit Plan_memInit memState
 proc memRound 1 -----/-----
 flow memRound Plan_memRound
-proc memBreak 1 rwa--/rwadm memRound vmDemand vmFree
+proc memBreak 1 rwa--/rwadm memRound vmDemand vmFree vmaLocked
 flow memBreak Plan_memBreak memState
 proc memPlace 2 r-a--/rwadm vmUsed
 flow memPlace Plan_memPlace memState
 cut memPlace scan Plan_memPlace_scan a n last budget
 law heapBudgetDenied : HeapBudgetDenied
-proc memMap 6 rwa--/rwadm PageAllowed fdData fdEntry fdSize memPlace memRound vmDemand vmUsed vmView
+proc memMap 6 rwa--/rwadm PageAllowed fdData fdEntry fdSize memPlace memRound ringMap shAnon shFile vmDemand vmUsed vmView vmaLocked
 flow memMap Plan_memMap memState
 cut memMap source Plan_memMap_source a n prot flags fd off fixed replace
+cut memMap ordinary Plan_memMap_ordinary a n prot flags fd off fixed replace src t
 cut memMap done Plan_memMap_done a n fixed
-proc memCall 1 r----/rwadm PageAllowed memBreak memMap memRound moveCall vmDiscard vmFree vmProtect vmUsed
+proc memCall 1 r----/rwadm PageAllowed memBreak memMap memRound moveCall residencyCall shProtectError vmDiscard vmFree vmProtect vmUsed vmaDiscard vmaLocked vmaSeal
 flow memCall Plan_memCall
 cut memCall range Plan_memCall_range nr a n p
 cut memCall walk Plan_memCall_walk a n
 law mapRegisterOrder : MapRegisterOrder
-module Names c26e7cc2d0d6d87cd66f32967b78dbaa5b18a26878dc8516ed99e26b43dbd6bc
+law ZeroAdmissionChecked : ZeroAdmission
+law mapPrefixChecked : MapPrefixLaw
+law checkedGuardRange : GuardRange
+law checkedGuardBreak : GuardBreak
+law checkedGuardDispatch : GuardDispatch
+module Names 30db17d34743370d1842a101e5c0507f9f1c487391e52a2210046e4f4e84cb76
+law BootStopChecked : BootStopLaw
+law BootOrderChecked : BootOrderLaw
+law ProcStopChecked : ProcStopLaw
+law NodAdmissionChecked : NodAdmissionLaw
+law FifoInstallChecked : FifoInstallLaw
+law nameSplit : NameSplit
 proc fsAt 1 r-a--/r-a--
 flow fsAt Plan_fsAt nsState
 proc nsSlot 1 r-a--/r-a-- kStrEq
 flow nsSlot Plan_nsSlot nsState
 cut nsSlot hash Plan_nsSlot_hash path table p h
 cut nsSlot probe Plan_nsSlot_probe path table h i freeSlot
-proc fsNode 1 r----/r-a-- nsSlot
+proc fsName 1 r----/r-a-- nsSlot
+flow fsName Plan_fsName
+proc fsNode 1 r----/r-a-- fsName
 flow fsNode Plan_fsNode
+proc nsRelease 1 rw---/rw---
+flow nsRelease Plan_nsRelease
 proc nsLen 1 r----/r----
 flow nsLen Plan_nsLen
 cut nsLen again Plan_nsLen_again p q
 proc nsSave 1 rwa--/rwadm kAlloc kCopy nsLen
 flow nsSave Plan_nsSave nsState
-proc nsAdd 5 rwa--/rwadm nsSave nsSlot
+proc nsReserved 1 r-a--/r-a-- nsInside
+flow nsReserved Plan_nsReserved nsState nsProc nsDev nsShm
+proc nsAdd 5 rwa--/rwadm kAlloc nsReserved nsSave nsSlot
 flow nsAdd Plan_nsAdd nsState
 proc nsDir 2 r----/rwadm fsNode nsAdd
 flow nsDir Plan_nsDir
-proc fsInit 0 rwa--/rwadm imageFile imagePath imageSize kAlloc kCopy nsAdd nsDir nsLen
-flow fsInit Plan_fsInit nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath nsProc nsSelf nsBuffers
-cut fsInit fileLoop Plan_fsInit_fileLoop s buf i
-cut fsInit scan Plan_fsInit_scan s buf i p q
+proc fsInit 0 rwa--/rwadm imageFile imagePath imageSize kAlloc kCopy nsAdd nsDir nsLen procBoot ptyNodes
+flow fsInit Plan_bootNames nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsShm nsProc nsSelf nsDescriptor nsBuffers
+cut fsInit fileLoop Plan_bootNames_fileLoop s buf i
+cut fsInit scan Plan_bootNames_scan s buf i p q
 proc fsCwd 0 r-a--/r-a--
 flow fsCwd Plan_fsCwd nsState
 proc nsUp 2 r----/r----
@@ -356,14 +393,14 @@ proc fsNoFollow 3 -----/rwadm nsResolve
 flow fsNoFollow Plan_fsNoFollow
 proc fsLinkNode 3 -----/rwadm nsAdd nsSave
 flow fsLinkNode Plan_fsLinkNode
-proc nsResolve 4 rwa--/rwadm fdEntry fsCwd fsNode kCopy nsLen nsUp userText
+proc nsResolve 4 rwa--/rwadm fdLookup fsCwd fsNode kCopy nsLen nsUp userText
 flow nsResolve Plan_nsResolve nsState nsBuffers linkScratch
-cut nsResolve component Plan_nsResolve_component s buf work kind hops n p
-cut nsResolve scan Plan_nsResolve_scan s buf work kind hops n p first
-cut nsResolve skip Plan_nsResolve_skip s buf work kind hops n p first endpart slash len
-cut nsResolve append Plan_nsResolve_append s buf work kind hops n p first endpart slash len c
-cut nsResolve lookup Plan_nsResolve_lookup s buf work kind hops n p endpart slash c prev
-proc fsCreate 2 rwa--/rwadm fsNode kAlloc kCopy nsAdd nsLen nsUp
+cut nsResolve component Plan_nsResolve_component s buf work kind hops which fd n p
+cut nsResolve scan Plan_nsResolve_scan s buf work kind hops which fd n p first
+cut nsResolve skip Plan_nsResolve_skip s buf work kind hops which fd n p first endpart slash len
+cut nsResolve append Plan_nsResolve_append s buf work kind hops which fd n p first endpart slash len c
+cut nsResolve lookup Plan_nsResolve_lookup s buf work kind hops which fd n p endpart slash c prev
+proc fsCreate 2 rwa--/rwadm fsNode kAlloc kCopy nsAdd nsLen nsUp watchEvent
 flow fsCreate Plan_fsCreate nsState nsBuffers
 proc nsEmpty 1 r----/r-a-- fsAt
 flow nsEmpty Plan_nsEmpty
@@ -372,14 +409,44 @@ cut nsEmpty compare Plan_nsEmpty_compare path i q r
 proc nsInside 2 r----/r----
 flow nsInside Plan_nsInside
 cut nsInside loop Plan_nsInside_loop dir path
-proc nsMove 3 rwa--/rwadm fsAt fsNode kAlloc kCopy nsEmpty nsInside nsLen nsSave nsSlot
+proc nsSocketBlocked 2 r-a--/r-a-- nsInside
+flow nsSocketBlocked Plan_nsSocketBlocked nsPersist
+proc nsVolumeBlocked 2 r-a--/r-a-- nsInside nsSocketBlocked
+flow nsVolumeBlocked Plan_nsVolumeBlocked nsPersist
+proc nsMove 3 rwa--/rwadm fsAt fsName kAlloc kCopy nsEmpty nsInside nsLen nsRelease nsReserved nsSave nsSlot nsVolumeBlocked
 flow nsMove Plan_nsMove nsState
 cut nsMove prepare Plan_nsMove_prepare v dest old data limit target
 cut nsMove scan Plan_nsMove_scan dest old limit target stem base save bytes i
-proc fsMeta 1 rwa--/rwadm fdEntry fsCreate fsCwd fsNode kCopy nsEmpty nsLen nsMove nsResolve nsSlot userOk
-flow fsMeta Plan_fsMeta nsState
+proc fsMeta 1 rwa--/rwadm fdLookup fsCreate fsCwd fsName kCopy nsEmpty nsInside nsLen nsMove nsRelease nsResolve nsSlot userOk watchEvent
+flow fsMeta Plan_fsMeta nsState nsPersist
+cut fsMeta nod Plan_fsMeta_nod path v mode
 cut fsMeta resolve Plan_fsMeta_resolve s nr fd src fd2 src2 mode flags kind
-module Stat eb8df1d698a7d66eeb8f557bb3b8755df77e4d49d04fa6f47dfc8e6284099940
+law DirHandleFileChecked : DirHandleFileLaw
+law DirHandleMissingChecked : DirHandleMissingLaw
+law DirHandleDataChecked : DirHandleDataLaw
+law ScopeOutputChecked : ScopeOutputLaw
+law ScopeFloorChecked : ScopeFloorLaw
+law ScopeClampChecked : ScopeClampLaw
+law ScopeAboveChecked : ScopeAboveLaw
+law ScopeLegacyChecked : ScopeLegacyLaw
+law ScopeLinkEscapeChecked : ScopeLinkEscapeLaw
+law ScopeLinkLoopChecked : ScopeLinkLoopLaw
+law ScopeLinkRootChecked : ScopeLinkRootLaw
+law ScopeAbsoluteChecked : ScopeAbsoluteLaw
+law ScopeConflictChecked : ScopeConflictLaw
+law ScopeReservedChecked : ScopeReservedLaw
+law ScopeOldBoundChecked : ScopeOldBoundLaw
+law ScopeRootChecked : ScopeRootLaw
+law NamespaceBoundaryChecked : NamespaceBoundaryLaw
+law CreationNoticeChecked : CreationNoticeLaw
+law DetachNoticeChecked : DetachNoticeLaw
+law SocketModeChecked : SocketModeLaw
+law SocketPreflightChecked : SocketPreflightLaw
+law bindingChecked : BindingLaw
+law linkDropChecked : LinkDropLaw
+law linkVolumeChecked : LinkVolumeLaw
+law reservedChecked : ReservedLaw
+module Stat 92b1ce000b937ad0fdbd362ab2060b5e6d49f27f1bf768908f3af6a8530b22be
 proc statLen 1 r----/r----
 flow statLen Plan_statLen
 cut statLen scan Plan_statLen_scan p n
@@ -390,40 +457,75 @@ cut statChild scan Plan_statChild_scan name path
 proc statParent 2 r----/r-a-- fsAt statChild
 flow statParent Plan_statParent
 cut statParent scan Plan_statParent_scan node path i
-proc statDents 3 rwa--/rwadm fdEntry fsAt kCopy kZero statChild statLen statParent userOk
+proc statDents 4 rwa--/rwadm fdEntry fsAt kCopy kZero statChild statLen statParent userOk
 flow statDents Plan_statDents statDot statUp
-cut statDents loop Plan_statDents_loop entry dir path buf count pos used
-cut statDents emit Plan_statDents_emit entry dir path buf count pos used node name
-proc statWrite 6 -w-d-/rwadm kZero userOk
+law MetaLegacyChecked : MetaLegacy
+cut statDents loop Plan_statDents_loop nr entry dir path buf count pos used
+cut statDents emit Plan_statDents_emit nr entry dir path buf count pos used node name
+proc statWrite 6 rw-d-/rwadm kZero userOk
 flow statWrite Plan_statWrite
+law StatCountsChecked : StatCounts
+cut statWrite aligned Plan_statWrite_aligned dst extended mode ino bytes rdev blocks
 cut statWrite layout Plan_statWrite_layout dst extended mode ino bytes rdev blocks links
-proc statCall 1 r-a--/rwadm execPath fdEntry fsCwd fsNoFollow fsNode fsPath kCopy kStrEq linkRead statDents statLen statWrite userOk
+proc stampRead 3 rw---/rw---
+flow stampRead Plan_stampRead
+proc stampPut 5 -w---/-w---
+flow stampPut Plan_stampPut
+law stampOmit : forall (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq : V -> V -> R -> R -> R) (write : V -> V -> V -> R -> R) (p sec ns now fraction : V) (P : R -> Prop) (omit : forall (y n : R), P y -> P (eq ns (lit 0x3ffffffe) y n)) (done : P (ret (lit 0x0))), P (StampEffect V R lit ret eq write p sec ns now fraction)
+proc stampValid 1 -----/-----
+flow stampValid Plan_stampValid
+proc stampSet 3 rw-d-/rwadm kAlloc kTicks stampPut stampValid userOk wallSeconds
+flow stampSet Plan_stampSet
+cut stampSet update Plan_stampSet_update node a b c d
+cut stampSet commit Plan_stampSet_commit node a b c d now fraction
+proc statNumber 1 r----/r----
+flow statNumber Plan_statNumber
+proc statIndex 1 --a--/r-a-- kStrEq statChild statNumber
+flow statIndex Plan_statIndex statCwdName statFdDir
+proc statHandle 1 r----/r-a-- fdLookup
+flow statHandle Plan_statHandle
+law ProcDecimalChecked : ProcDecimal
+law ProcLiveChecked : ProcLive
+proc statSelect 2 r----/r-a-- fdEntry fdLookup
+flow statSelect Plan_statSelect
+law StatSelectChecked : StatSelectGuard
+proc statCall 1 r-a--/rwadm execPath fsCwd fsNoFollow fsNode fsPath kCopy kStrEq linkRead stampRead stampSet statDents statDevice statHandle statIndex statLen statRdev statSelect statWrite userOk
 flow statCall Plan_statCall statExe nsState
-cut statCall lookup Plan_statCall_lookup nr fd src dst flags accessMode linkSize node rdev
-cut statCall scan Plan_statCall_scan nr fd src dst flags accessMode linkSize node rdev i
-cut statCall empty Plan_statCall_empty nr fd flags dst accessMode linkSize rdev
-cut statCall gotpath Plan_statCall_gotpath nr dst flags accessMode linkSize node rdev path
-cut statCall resolve Plan_statCall_resolve nr dst accessMode linkSize rdev path
-cut statCall descriptor Plan_statCall_descriptor nr fd dst accessMode rdev
-cut statCall vnode Plan_statCall_vnode nr dst accessMode node rdev
+cut statCall lookup Plan_statCall_lookup nr fd src dst flags accessMode linkSize
+cut statCall scan Plan_statCall_scan nr fd src dst flags accessMode linkSize i
+cut statCall gotpath Plan_statCall_gotpath nr dst flags accessMode linkSize path
+cut statCall supported Plan_statCall_supported nr dst flags accessMode linkSize i
+cut statCall descriptor Plan_statCall_descriptor nr fd dst accessMode
+cut statCall vnode Plan_statCall_vnode nr dst accessMode node
 cut statCall finish Plan_statCall_finish nr dst accessMode node mode ino bytes rdev
-module Fd e994b4c741311e33527632c4a50615d351ed8a7c4bf2436508a498804b757576
+cut statCall owner Plan_statCall_owner dst accessMode mode
+cut statCall permissions Plan_statCall_permissions accessMode node mode
+law MetaOwnershipChecked : MetaOwnership
+proc statDevice 3 r-a--/r-a--
+flow statDevice Plan_statDevice fdNullPath fdZeroPath fdFullPath fdBlockingRandom fdRandomPath ttyMaster
+law StatDeviceGuardChecked : StatDeviceGuard
+proc statRdev 3 r-a--/r-a-- ptyDev
+flow statRdev Plan_statRdev fdNullPath fdZeroPath fdFullPath fdBlockingRandom fdRandomPath
+law StatDeviceNumberChecked : StatDeviceNumber
+module Fd f0c89d08ef39112dd2fa3cc156c5a159aca8ade22f3f0dc28c36fb9a9a181884
 proc WireChannel 1 -----/-----
 flow WireChannel Plan_WireChannel
 proc PayloadChannel 1 -----/-----
 flow PayloadChannel Plan_PayloadChannel
 proc fdSlot 1 --a--/--a--
 flow fdSlot Plan_fdSlot fdStore
+proc fdLookup 1 r----/r-a-- fdSlot
+flow fdLookup Plan_fdLookup
 proc fdEntry 1 r----/r-a-- fdSlot
 flow fdEntry Plan_fdEntry
 proc fdData 1 r----/r-a-- fdEntry
 flow fdData Plan_fdData
 proc fdSize 1 r----/r-a-- fdEntry
 flow fdSize Plan_fdSize
-proc fdFree 1 -----/r-a-- fdEntry
+proc fdFree 1 -----/r-a-- fdLookup
 flow fdFree Plan_fdFree
 cut fdFree again Plan_fdFree_again num
-proc fdDrop 1 rw---/rwa-- eventClose eventForget flockDrop localClose loopClose pipeClose timerClose
+proc fdDrop 1 rw---/rwadm eventClose eventForget fifoClose flockDrop localClose loopClose mqClose pdClose pipeClose procClose ptyClose ringClose sdClose timerClose udpClose watchClose
 flow fdDrop Plan_fdDrop
 proc fdInherit 1 rw---/rw---
 flow fdInherit Plan_fdInherit
@@ -431,25 +533,22 @@ cut fdInherit again Plan_fdInherit_again table count
 proc fdSweep 1 r----/rwadm fdAssign fdSlot
 flow fdSweep Plan_fdSweep
 cut fdSweep again Plan_fdSweep_again cloOnly n
-proc fdAssign 3 rw---/rwadm fdDrop fdSlot recordClose
+proc fdAssign 3 rw---/rwadm fdDrop fdSlot mqFlush recordClose
 flow fdAssign Plan_fdAssign
 proc fdInstall 4 rwa--/rwadm fdAssign
 flow fdInstall Plan_fdInstall fdStore
 cut fdInstall scan Plan_fdInstall_scan num node flags kind p idx
 proc fdInit 0 -wa--/rwadm fdEntry fdInstall kZero
 flow fdInit Plan_fdInit fdStore
-proc fdResize 2 rw---/rwadm kAlloc kCopy kZero
+proc fdResize 2 rw---/rwadm kAlloc kCopy kZero memResize
 flow fdResize Plan_fdResize
+cut fdResize approved Plan_fdResize_approved node size cap
 cut fdResize grow Plan_fdResize_grow node size prev data cap
-proc fdOpen 4 r-a--/rwadm fdFree fdInstall fdResize fsCreate fsNoFollow fsNode fsPath kStrEq
-flow fdOpen Plan_fdOpen fdNullPath fdRandomPath nsState
-cut fdOpen lookup Plan_fdOpen_lookup num canon flags mode
-cut fdOpen existing Plan_fdOpen_existing num node flags kind
-cut fdOpen regular Plan_fdOpen_regular num node flags kind
-proc fdTransfer 5 rw---/rwadm PayloadChannel emitBytes eventIO fdResize flowIO getEntropy imageInput imageInputSize kCopy localIO pipeIO timerIO userOk
+proc fdTransfer 5 rw---/rwadm PayloadChannel emitBytes eventIO fdResize flowIO getEntropy imageInput imageInputSize kCopy kZero localIO memWrite pipeIO procIO ptyIO sdIO timerIO udpIO userOk watchEvent watchIO
 flow fdTransfer Plan_fdTransfer
 cut fdTransfer start Plan_fdTransfer_start desc buf count writing pos kind node off
-cut fdTransfer source Plan_fdTransfer_source desc buf count pos off data size
+cut fdTransfer source Plan_fdTransfer_source desc buf count pos off node data size
+cut fdTransfer output Plan_fdTransfer_output_all desc buf count pos off node data size
 cut fdTransfer checksize Plan_fdTransfer_checksize desc buf count pos off node data size
 cut fdTransfer validate Plan_fdTransfer_validate desc buf count pos off node data size
 proc fdIO 5 r-a--/rwadm fdTransfer kCopy localPacket userOk
@@ -458,52 +557,152 @@ cut fdIO bounds Plan_fdIO_bounds desc op buf count pos writing
 cut fdIO dispatch Plan_fdIO_dispatch desc op buf count pos writing kind limit
 cut fdIO check Plan_fdIO_check desc vec base len writing limit
 cut fdIO again Plan_fdIO_again desc vec len writing limit pos total
-proc fdControl 5 rw---/rwadm fdAssign fdFree fdSlot recordLock
+proc fdControl 5 rw---/rwadm fdAssign fdFree fdSlot memSeals recordLock
 flow fdControl Plan_fdControl
-proc fdMode 4 rwa--/rwadm fdEntry fsNode fsPath
+proc fdMode 4 rwa--/rwadm fdEntry fsNode fsPath watchEvent
 flow fdMode Plan_fdMode nsState
 proc fdRange 3 rw---/rwadm fdAssign fdSlot taskAlone taskSelf
 flow fdRange Plan_fdRange
 cut fdRange loop Plan_fdRange_loop first last mark
-proc fdCall 1 rw---/rwadm fdAssign fdControl fdEntry fdIO fdMode fdOpen fdRange fdResize fdSlot imageInputSize localQueued userOk
-flow fdCall Plan_fdCall
-cut fdCall lookup Plan_fdCall_lookup op num b c d
-module Platform 3ed380f4a98a9b3061e5ae751218db16e1d13e760a0b603fc9cf5e7b050487b1
+proc fdCall 1 rw---/rwadm attrCtl fdAssign fdControl fdEntry fdIO fdLookup fdMode fdOpen fdRange fdResize fdSlot imageInputSize localQueued memFile openHowCall ptyIoctl userOk volumeSync watchEvent
+flow fdCall Plan_fdCall_entry
+cut fdCall selectHandle Plan_fdCall_selectHandle_all op num b c d
+cut fdCall lookup Plan_fdCall_lookup op num b c d desc
+cut fdCall controlIO Plan_fdCall_controlIO num b c desc node kind
+law PathFilterChecked : PathFilter
+law CharGuardsChecked : CharGuards
+law HandleTransferChecked : HandleTransferLaw
+law HandleCloseChecked : HandleCloseLaw
+law FifoMetaChecked : FifoMeta
+law FifoCountChecked : FifoCount
+law PipeCapacityChecked : PipeCapacity
+law TtyDispatchChecked : TtyDispatchLaw
+law NoticeCloseChecked : NoticeCloseLaw
+law FlagsRouteChecked : FlagsRouteLaw
+law FlagsFilterChecked : FlagsFilterLaw
+law ProcRouteChecked : ProcRouteLaw
+law ProcCursorChecked : ProcCursorLaw
+law HandleSeekChecked : HandleSeekLaw
+law FileNoticeChecked : FileNoticeOrder
+law FdWriteDenied : FdWriteRefusal
+law FdResizeDenied : FdResizeRefusal
+law LegacyZeroChecked : LegacyZero
+module Platform 2c6bb8afac939fe1ddc82f4bca03371fc88bc1b96c2a847d7548161df2c07907
+law FixedPolicyChecked : FixedPolicyLaw
+law ImmutableLimitChecked : ImmutableLimitLaw
+law OnlineMaskChecked : OnlineMaskLaw
+law AttributeExtentChecked : AttributeExtentLaw
+law AttributeInputChecked : AttributeInputLaw
+law CapacityChecked : CapacityLaw
+law BarrierChecked : BarrierLaw
+law BarrierRouteChecked : BarrierRouteLaw
+proc platformBarrier 2 rw---/rwa-- cpuCount taskSelf
+flow platformBarrier Plan_platformBarrier
 proc platformUname 1 --a--/rwadm kCopy kZero userOk
 flow platformUname Plan_platformUname platformSys platformNode platformRelease platformVersion platformArch platformDomain
-proc platformCall 1 rw-d-/rwadm getEntropy kAvailable kMemory kTicks kZero platformUname taskPid taskSelf taskTid userOk wallSeconds
+proc platformPin 3 r----/rwadm cpuCount identityTask userOk
+flow platformPin Plan_platformPin
+proc platformPolicy 4 -----/-----
+flow platformPolicy Plan_platformPolicy
+proc platformParam 3 r----/rwadm identityTask platformPolicy userOk
+flow platformParam Plan_platformParam
+proc platformAttr 4 -w---/rwadm identityTask kZero userOk
+flow platformAttr Plan_platformAttr
+proc platformTune 3 rw---/rwadm identityTask platformPolicy userOk
+flow platformTune Plan_platformTune
+cut platformTune scan Plan_platformTune_scan id ptr pos size
+cut platformTune decode Plan_platformTune_decode id ptr
+cut platformTune big Plan_platformTune_big ptr
+proc platformLimit 3 rw---/rwadm taskBound userOk
+flow platformLimit Plan_platformLimit
+cut platformLimit compare Plan_platformLimit_compare src dst soft hard ceiling
+proc platformCall 1 rw-d-/rwadm cpuCount getEntropy identityGroup identityTask kAvailable kMemory kTicks kZero platformAttr platformBarrier platformClockAdjust platformClockSet platformLimit platformParam platformPin platformTune platformUname taskBound taskPid taskSelf taskTid userOk wallSeconds
 flow platformCall Plan_platformCall
+cut platformCall rest Plan_platformCall_rest frame nr a b
+cut platformCall reportMask Plan_platformCall_reportMaskWithABI c
+cut platformCall limit Plan_platformCall_limitWithABI id d
 cut platformCall monotonic Plan_platformCall_monotonic nr id b
-module Local bdc4441bd99cc37662ebf5fa71fc4b2c5e20eb250e1b79a9dbf6aa34cca6c421
-proc localPair 4 rwa--/rwadm fdAssign fdEntry fdFree fdInstall kAlloc kZero userOk
+module Local 6caff3da17f726da2b8ef95dfa6fcb9db8cf27250c01107eb7a3f9b3d29fc5fd
+law LocalRoute : LocalRouteLaw
+law LocalDatagram : LocalDatagramLaw
+law PairAdmission : PairAdmissionLaw
+law PairSendGuard : PairSendGuardLaw
+proc localPair 4 rwa--/rwadm fdAssign fdEntry fdFree fdInstall kAlloc kZero taskPid userOk
 flow localPair Plan_localPair localPool
 cut localPair scan Plan_localPair_scan slot n a b style flags out
 cut localPair init Plan_localPair_init p a b style flags out
+proc localCredential 1 r----/r----
+flow localCredential Plan_localCredential
 proc localReady 1 r----/r----
 flow localReady Plan_localReady
 proc localStop 2 rw---/rw---
 flow localStop Plan_localStop
 proc localShutdown 2 r----/rw--- localStop
 flow localShutdown Plan_localShutdown
-proc localClose 1 rw---/rw--- localShutdown
+proc localClose 1 rw---/rwa-- localShutdown msgDrop
 flow localClose Plan_localClose
-proc localPacket 5 rw-d-/rwadm kCopy userOk
+proc localPacket 5 rw-d-/rwadm kCopy msgAdvance userOk
 flow localPacket Plan_localPacket
 cut localPacket length Plan_localPacket_length desc vec slots writing opts p q state i total
 cut localPacket preflight Plan_localPacket_preflight desc vec writing opts p q total used head base len
 cut localPacket walk Plan_localPacket_walk vec writing opts p q total used head base len span pos i copied
 proc localQueued 1 r----/r----
 flow localQueued Plan_localQueued
-proc localTransfer 5 rwad-/rwadm kCopy localPacket userOk
+proc localTransfer 5 rwad-/rwadm kCopy localPacket msgAdvance msgLimit userOk
 flow localTransfer Plan_localTransfer localScalar
 cut localTransfer check Plan_localTransfer_check p q state buf writing opts used pos base n
 proc localIO 4 -----/rwadm localTransfer
 flow localIO Plan_localIO
-proc localCall 1 rw---/rwadm fdEntry flowCall localPair localShutdown localTransfer userOk
+proc localCall 1 rw---/rwadm fdEntry flowCall flowMessages localPair localShutdown localTransfer msgCall udpCall udpMessages userOk
 flow localCall Plan_localCall
 cut localCall socket Plan_localCall_socket frame nr a b c d
 cut localCall flags Plan_localCall_flags frame nr desc b c d x
-module Wall 37bed1efe247c70e7efcb3851d18a72737fb75fe76dbe5b7bdda33f0fd89c7e7
+proc msgDrop 1 rw---/rwa-- eventForget flockDrop
+flow msgDrop Plan_msgDrop
+cut msgDrop release Plan_msgDrop_release box n
+proc msgLimit 2 r----/r----
+flow msgLimit Plan_msgLimit
+proc msgAdvance 3 rw---/rwa-- msgDrop
+flow msgAdvance Plan_msgAdvance
+proc msgFile 1 r----/r-a-- fdEntry
+flow msgFile Plan_msgFile
+proc msgParse 3 rw---/rwadm msgFile userOk
+flow msgParse Plan_msgParse
+cut msgParse admit Plan_msgParse_admit box control count
+cut msgParse scan Plan_msgParse_scan box control count i
+proc msgHold 4 rw---/rw---
+flow msgHold Plan_msgHold
+cut msgHold acquire Plan_msgHold_acquire box n skip last i
+proc msgInstall 4 rw---/rwa-- fdFree fdSlot
+flow msgInstall Plan_msgInstall
+proc msgEmit 5 rw---/rwa-- msgInstall
+flow msgEmit Plan_msgEmit
+cut msgEmit emit Plan_msgEmit_emit box n control size clo i len
+proc msgVec 4 r----/rwadm kCopy userOk
+flow msgVec Plan_msgVec
+cut msgVec validate Plan_msgVec_validate vec slots mode i total
+cut msgVec check Plan_msgVec_check vec slots mode i total base len
+cut msgVec next Plan_msgVec_next vec slots mode i total
+proc msgStream 5 r----/rwadm localTransfer msgLimit
+flow msgStream Plan_msgStream
+cut msgStream walk Plan_msgStream_walk desc vec total writing opts done
+proc msgPayload 6 r----/rwadm localPacket msgStream
+flow msgPayload Plan_msgPayload
+proc msgSend 6 r----/rwadm msgHold msgParse msgPayload
+flow msgSend Plan_msgSend
+proc msgReceive 6 rw---/rwa-- msgAdvance msgEmit
+flow msgReceive Plan_msgReceive
+cut msgReceive advance Plan_msgReceive_advance p opts n hdr flags len
+cut msgReceive report Plan_msgReceive_report hdr flags len
+proc msgRecv 6 r----/rwadm localQueued msgPayload msgReceive userOk
+flow msgRecv Plan_msgRecv
+cut msgRecv ready Plan_msgRecv_ready desc hdr vec slots opts total control size
+cut msgRecv publish Plan_msgRecv_publish p control size opts n hdr rc
+proc msgCall 4 r-a--/rwadm msgRecv msgSend msgVec userOk
+flow msgCall Plan_msgCall msgVectors
+cut msgCall validate Plan_msgCall_validate desc hdr opts writing mask
+cut msgCall snapshot Plan_msgCall_snapshot desc hdr opts writing ptr slots
+module Wall 46874b400443bae1c2fda2b0ee92abaa67f31df1c5166e2059ea0d3dba8b4a00
 proc wallSample 1 rw---/rwadm wallRead
 flow wallSample Plan_wallSample
 cut wallSample waitReady Plan_wallSample_waitReady p budget
@@ -519,33 +718,53 @@ flow wallInit Plan_wallInit wallState
 cut wallInit again Plan_wallInit_again state p tries
 proc wallSeconds 0 r-ad-/r-ad- kTicks
 flow wallSeconds Plan_wallSeconds wallState
-module AddressSpace 8fc9d7b1b1cc7f02f3c9e164fd795dbddc739e4b82918a6107e0fdd3916fe642
+law wallPhaseChecked : WallPhaseLaw
+module AddressSpace 95421c2e7c6e03f3012b0bbebe19a2118f38966067f007e14d00dde232e042a8
 law PageDescentChecked : PageDescentLaw
+law ForkSeparateChecked : ForkSeparateLaw
+law ForkEncodingChecked : ForkEncodingLaw
+law ForkAliasChecked : ForkAliasLaw
+law ForkViewChecked : ForkViewLaw
+law ForkBoundsChecked : ForkBoundsLaw
+law ForkRollbackChecked : ForkRollbackLaw
+law ForkInactiveChecked : ForkInactiveLaw
+proc spFrame 2 r-a--/r-a--
+flow spFrame Plan_spFrame archiveState arena
+proc spLeaf 1 -----/----- PageAllowed pgDecode pgEntry
+flow spLeaf Plan_spLeaf
 proc spPut 1 rwa--/rwa--
 flow spPut Plan_spPut pgPool
-proc spWalk 5 rw---/rwadm kCopy kPrefix kSetWords pgTake spPut spWalk
+proc spWalk 5 rw---/rwadm kCopy kPrefix kRoot kSetWords pgTake shareRef spFrame spLeaf spPut spWalk
 flow spWalk Plan_spWalk
 cut spWalk loop Plan_spWalk_loop src dst level low fresh limit off
 cut spWalk backed Plan_spWalk_backed src dst level low fresh limit off bits
-cut spWalk visit Plan_spWalk_visit src dst level low fresh limit off child copy
-proc spaceDrop 1 -----/rwadm kRoot spWalk
+cut spWalk visit Plan_spWalk_visit_ref src dst level low fresh limit off child copy
+proc spaceDrop 1 -----/rwadm kRoot spFrame spWalk
 flow spaceDrop Plan_spaceDrop
-proc spBuild 1 rw---/rwadm kRoot pgTake spWalk spaceDrop
+proc spBuild 1 rw---/rwadm kRoot pgTake spFrame spWalk spaceDrop
 flow spBuild Plan_spBuild
 proc spaceNew 0 -----/rwadm spBuild
 flow spaceNew Plan_spaceNew
 proc spaceClone 0 -----/rwadm spBuild
 flow spaceClone Plan_spaceClone
-module Arguments a5136b3ad9622eb56f8174045bfa45f32a820ed2ab224ae769dd09393b66bd32
+module Arguments c6fe32eacceb2c8dec036d6c0f59385295f7d8dc511712d661efc03c8d84f1b0
 proc argString 4 -----/rwadm userOk userText
 flow argString Plan_argString
 proc execVector 5 rw---/rwadm argString userOk
 flow execVector Plan_execVector
 cut execVector nextSlot Plan_execVector_nextSlot src slots arena limit requireArg count text
 cut execVector finish Plan_execVector_finish slots arena limit requireArg count text
-proc execArgs 3 rwa--/rwadm argString execVector fsPath kAlloc kCopy kZero
+proc execPin 2 r----/rwadm fsNode kCopy nsLen
+flow execPin Plan_execPin
+law ExecPinChecked : ExecPinLaw
+proc execBound 3 r----/rwadm execPin fdLookup
+flow execBound Plan_execBound
+law ExecHandleChecked : ExecHandleLaw
+proc execLocate 5 r-a--/rwadm execBound fdSlot fsNoFollow fsNode fsPath kCopy
+flow execLocate Plan_execLocate execDir nsState
+proc execArgs 5 rwa--/rwadm argString execLocate execVector kAlloc kZero
 flow execArgs Plan_execArgs argInfo argArena
-cut execArgs ready Plan_execArgs_ready userPath userArgv userEnv info arena
+cut execArgs ready Plan_execArgs_ready userPath userArgv userEnv dir flags info arena
 module Signals 3c90b6ebcfd603b3542ff07b3328c0ea6351748705fbb19ae530051907777098
 proc sigInit 0 -wa--/rwadm kZero
 flow sigInit Plan_sigInit sigState
@@ -558,7 +777,7 @@ cut signalCall sized Plan_signalCall_sized frame s nr a b c
 cut signalCall getAction Plan_signalCall_getAction s a b c p h flags rest mask
 cut signalCall copyByte Plan_signalCall_copyByte a b pending
 cut signalCall readStack Plan_signalCall_readStack s a b base status len
-module Event ad905774f757ecedd7bcd61af5d4bc79f68baa75205b82b02be1f6cfcb2d22a1
+module Event 46370b66088b02921ee45178bd2312cf4b18be0d7e9b592f969deee6d55b980f
 law ProbeDepthChecked : ProbeDepthLaw
 proc evCreate 3 rwa--/rwadm fdEntry fdFree fdInstall kAlloc kZero
 flow evCreate Plan_evCreate evRecords
@@ -581,11 +800,15 @@ cut evScan loop Plan_evScan_loop p out maxout i left base n rg wg
 cut evScan deliver Plan_evScan_deliver p out maxout i left base n rg wg w mask bits
 proc eventReady 1 r----/rwadm evScan
 flow eventReady Plan_eventReady
-proc eventCall 1 r--d-/rwadm evCreate evCtl evScan fdEntry kSleep userOk
-flow eventCall Plan_eventCall
-cut eventCall lookup Plan_eventCall_lookup frame nr a b
-module Poll 565c931c8e3d61c43f481d0f17f3ee3c5ce05e8b3bac358236058e45e7e24dec
-proc fdReady 1 r----/rwadm eventReady flowReady localReady pipeReady timerReady
+proc evMask 1 rwa--/rwadm userOk
+flow evMask Plan_evMask sigState
+law EventMaskChecked : EventMaskLaw
+proc eventCall 1 rwad-/rwadm evCreate evCtl evMask evScan fdEntry fxTime kSleep signalSuspend
+flow eventCall Plan_eventCall sigState
+cut eventCall lookup Plan_eventCall_lookup frame nr a b ticks
+cut eventCall done Plan_eventCall_done frame r
+module Poll b08783b5fd322e4d4912348218d92a3102c2ba4d5da3f257f9a80e4fbe44cfe5
+proc fdReady 1 r----/rwadm eventReady fifoReady flowReady localReady mqReady pdReady pipeReady ptyReady ringReady sdReady timerReady udpReady watchReady
 flow fdReady Plan_fdReady
 proc pollBuffer 2 -----/rwadm userOk
 flow pollBuffer Plan_pollBuffer
@@ -593,21 +816,33 @@ proc pollArray 3 rwa--/rwadm fdEntry fdReady kSleep pollBuffer
 flow pollArray Plan_pollArray pollResults
 cut pollArray scan Plan_pollArray_scan ptr n ticks out i p slot count
 cut pollArray copyLoop Plan_pollArray_copyLoop ptr n out i count
-proc pollSets 3 rwad-/rwadm fdEntry fdReady kCopy kSleep kZero pollBuffer
+proc pollPick 2 r----/r----
+flow pollPick Plan_pollPick
+law CharReadyChecked : CharReady
+law HandleReadinessChecked : HandleReadiness
+law ProcPollChecked : ProcPoll
+law FifoPollChecked : FifoPoll
+law SelectChecked : SelectRegisters
+proc pollSets 3 rwad-/rwadm fdEntry fdReady kCopy kSleep kZero pollBuffer pollPick
 flow pollSets Plan_pollSets pollResults
 cut pollSets prepare Plan_pollSets_prepare frame n ticks bytes base i
 cut pollSets scan Plan_pollSets_scan frame n ticks bytes base fd count
 cut pollSets checkSet Plan_pollSets_checkSet frame n ticks bytes base fd count p bit i requested bits
 cut pollSets copySet Plan_pollSets_copySet frame bytes base i count
-proc pollCall 1 r--d-/rwadm kZero pollArray pollSets userOk
+proc pollMask 2 rwa--/rwadm userOk
+flow pollMask Plan_pollMask sigState
+proc pollEnd 2 rwa--/rwadm signalSuspend
+flow pollEnd Plan_pollEnd sigState
+law PollMaskChecked : PollMaskLaw
+proc pollCall 1 r--d-/rwadm kZero pollArray pollEnd pollMask pollSets userOk
 flow pollCall Plan_pollCall
-cut pollCall checkMask Plan_pollCall_checkMask frame nr ptr n timeout mask size ticks
 cut pollCall checkTime Plan_pollCall_checkTime frame nr ptr n timeout ticks
 cut pollCall dispatch Plan_pollCall_dispatch frame nr ptr n timeout ticks
-cut pollCall array Plan_pollCall_array nr ptr n timeout ticks
-cut pollCall finish Plan_pollCall_finish timeout result
-module Pipe dcac33e7c42c96972bbdeeb03f74e1e8fce016e7742b088f2fc26073c12dcd5c
-proc pipeCall 1 rwa--/rwadm fdAssign fdEntry fdFree fdInstall kAlloc userOk
+cut pollCall array Plan_pollCall_array frame nr ptr n timeout ticks
+cut pollCall finish Plan_pollCall_finish frame timeout result
+cut pollCall done Plan_pollCall_done frame result
+module Pipe ba86abfb7c87cd1f5b69c902236690fe86f2c75c66c26339ebd3795245157197
+proc pipeCall 1 rwa--/rwadm fdAssign fdEntry fdFree fdInstall kAlloc pipeRoute userOk
 flow pipeCall Plan_pipeCall pipePool
 proc pipeClose 1 rwa--/rwa--
 flow pipeClose Plan_pipeClose pipePool
@@ -615,14 +850,40 @@ proc pipeReady 1 r----/r----
 flow pipeReady Plan_pipeReady
 proc pipeIO 4 rw-d-/rwadm kCopy userOk
 flow pipeIO Plan_pipeIO
+cut pipeIO permitted Plan_pipeIO_permitted desc buf count writing
 cut pipeIO transfer Plan_pipeIO_transfer p buf writing head used pos n
-module Replace 0a4863a4b720e72ea36b893ef234f1703cf7269d9a4e42d8b8a3116740a7b2fa
-proc replaceCall 1 rwa--/rwadm buildStack execArgs fdSweep kRoot kSwitch kZero loadExec memInit robustExit scriptExec sigExec spaceDrop spaceNew taskClear taskFrame taskName taskReleaseVfork taskSelf taskSolo
+proc pipeVector 4 r----/rwadm fdEntry fdIO
+flow pipeVector Plan_pipeVector
+proc pipeMove 6 rw-d-/rwadm PayloadChannel emitBytes fdResize kCopy memWrite pipeMin storageSlot
+flow pipeMove Plan_pipeMove
+law PipeSealed : PipeSealRefusal
+law PipeNoAlias : PipeNoAliasLaw
+law PipeDirection : PipeDirectionLaw
+cut pipeMove sink Plan_pipeMove_sink a b p q n flags src x avail data
+cut pipeMove sealedTarget Plan_pipeMove_sealedTarget p q n flags src dst x y data
+cut pipeMove regular Plan_pipeMove_regular p q n flags src dst x y data
+cut pipeMove commit Plan_pipeMove_commit p n flags src x
+cut pipeMove empty Plan_pipeMove_empty a p flags src
+cut pipeMove block Plan_pipeMove_block tmp flags
+cut pipeMove writer Plan_pipeMove_writer a b p q n flags src x data
+cut pipeMove distinct Plan_pipeMove_distinct a b p n flags src dst x data
+proc pipeRoute 1 r----/rwadm fdEntry pipeAccess pipeMove pipeVector
+flow pipeRoute Plan_pipeRoute
+cut pipeRoute options Plan_pipeRoute_options a b p q n flags nr
+cut pipeRoute lookup Plan_pipeRoute_lookup a b p q n flags nr
+cut pipeRoute move Plan_pipeRoute_move a b p q n flags
+proc pipeAccess 2 r----/r----
+flow pipeAccess Plan_pipeAccess
+proc pipeMin 2 -----/-----
+flow pipeMin Plan_pipeMin
+module Replace f6ba30759f699fb54151e94e3411944995b9fb5461f1246e90de3a257f450f7c
+law checkedExecTimers : ExecTimers
+proc replaceCall 1 rwa--/rwadm aioDrop buildStack clockExit execArgs fdSweep kRoot kSwitch kZero loadExec memInit robustExit scriptExec sigExec spaceDrop spaceNew taskClear taskFrame taskName taskReleaseVfork taskSelf taskSolo
 flow replaceCall Plan_replaceCall argInfo replaceCtx arena
-module Futex ec2141b12a8adc7628cd59393568ac3ed29979e1027fe601442650c42849247a
+module Futex 435845b9f2489cde3e06bf2e04d4d035dd25a390e7bd22858ab4f7f54fde2fda
 proc fxTime 1 r--d-/rwadm userOk
 flow fxTime Plan_fxTime
-proc fxScan 6 rw---/rwa-- taskAt
+proc fxScan 6 rw---/rwa-- fxFind taskAt
 flow fxScan Plan_fxScan
 cut fxScan scan Plan_fxScan_scan group word count mask target moves i total
 proc futexWake 4 -----/rwa-- fxScan
@@ -635,16 +896,50 @@ cut futexCall check Plan_futexCall_check frame word op utc bits mask
 cut futexCall wait Plan_futexCall_wait frame word op utc mask t val extra
 cut futexCall compare Plan_futexCall_compare frame word mask t val extra deadline now
 cut futexCall sleep Plan_futexCall_sleep word op utc
-module Wait 1ffefd92b31ff88edd56b336df609b3278a9e496a4ef9cca0909cebe1ed7f062
-proc waitCall 1 rw-d-/rwadm kZero taskAt taskPid taskSelf userOk
+proc fxFind 5 rwa--/rwa--
+flow fxFind Plan_fxFind fxVectors
+cut fxFind search Plan_fxFind_search p i n word target count
+proc fxCheck 2 r----/rwadm userOk
+flow fxCheck Plan_fxCheck
+proc fxPrivate 1 -----/-----
+flow fxPrivate Plan_fxPrivate
+proc fxPark 4 -w---/rwa-- kTicks taskSelf
+flow fxPark Plan_fxPark
+proc fxDeadline 2 -----/rwadm fxAbsolute fxTime
+flow fxDeadline Plan_fxDeadline
+proc fxVector 4 rwa--/rwadm fxCheck fxFind fxPark fxPrivate taskAt taskSelf userOk
+flow fxVector Plan_fxVector fxVectors
+cut fxVector copy Plan_fxVector_copy frame ptr n deadline p i slot
+proc fxRelocate 3 r----/rwadm fxCheck fxPrivate fxScan taskSelf userOk
+flow fxRelocate Plan_fxRelocate
+proc futexVCall 1 r----/rwadm futexWake fxCheck fxDeadline fxPark fxPrivate fxRelocate fxVector taskSelf userOk
+flow futexVCall Plan_futexVCall
+law FxComparisonSafe : FxComparisonLaw
+law FxSelectionSafe : FxSelectionLaw
+law FxPublicationSafe : FxPublicationLaw
+law FxSpanSafe : FxSpanLaw
+module Wait 3c30f4dd706170c752af5e4e4117f803a431e5d20e9ef163209e9f4be3101786
+law WaitAdmission : WaitAdmissionSpec
+law WaitExhaustion : WaitExhaustionSpec
+law WaitRelease : WaitReleaseSpec
+proc waitCall 1 rw-d-/rwadm fdEntry kZero taskAt taskPid taskSelf userOk
 flow waitCall Plan_waitCall
+cut waitCall descriptor Plan_waitCall_descriptor nr opts out usage target pgid
 cut waitCall next Plan_waitCall_next nr opts out usage target pgid parent i seen
+cut waitCall exhausted Plan_waitCall_exhausted nr opts out seen
 cut waitCall ready Plan_waitCall_ready nr opts out usage child pid
 cut waitCall publish Plan_waitCall_publish nr opts out usage child pid
 cut waitCall status Plan_waitCall_status nr opts out child pid raw ticks
 cut waitCall consume Plan_waitCall_consume opts child ticks result
-module Task b97870180302cd8da08aa125bcef95e9adf5de83d784644179c51007b09e2493
+module Task 5823a23a4a2a65ae3fa12338d90323d0981f45482d0145574b484169d48f36c8
 law RunQueueChecked : RunQueueLaw
+law preemptChecked : PreemptGate
+law deferredSelected : DeferredSelection
+law activeDispatchChecked : ActiveDispatch
+law checkedRetireTimers : RetireTimers
+law checkedFifoSweep : FifoSweep
+law checkedFifoAdvance : FifoAdvance
+law checkedFifoRetry : FifoRetry
 proc taskAt 1 r-a--/r-a--
 flow taskAt Plan_taskAt taskMap
 proc taskSelf 0 r-a--/r-a--
@@ -655,9 +950,6 @@ proc taskPid 0 r----/r-a-- taskSelf
 flow taskPid Plan_taskPid
 proc taskNext 0 rwa--/rwa--
 flow taskNext Plan_taskNext taskMap
-proc taskVacant 0 r----/r-a-- taskAt
-flow taskVacant Plan_taskVacant
-cut taskVacant scan Plan_taskVacant_scan i
 proc taskAlone 1 r----/r-a-- taskAt taskSelf
 flow taskAlone Plan_taskAlone
 cut taskAlone scan Plan_taskAlone_scan leader self i
@@ -670,7 +962,7 @@ flow taskName Plan_taskName
 cut taskName scan Plan_taskName_scan t start p
 proc taskInit 0 -wa--/rwadm execPath kAlloc kSwitch sigInit spaceNew taskClear taskName
 flow taskInit Plan_taskInit taskMap
-proc taskFrame 2 rw---/rwadm kZero
+proc taskFrame 2 rw---/rwadm kZero procCapture
 flow taskFrame Plan_taskFrame
 proc taskSave 2 rwa--/rwadm kCopy kGetFS kGetGS kSaveFP taskPublish
 flow taskSave Plan_taskSave tlsState sigState
@@ -684,22 +976,42 @@ proc kSleep 1 rw---/rwa-- kTicks taskSelf
 flow kSleep Plan_kSleep
 proc taskComplete 2 -w---/rwad- signalPipe taskSelf
 flow taskComplete Plan_taskComplete
-proc taskRetire 2 rwa--/rwadm fdSweep futexWake kExit kSwitch robustExit signalChild spaceDrop taskAlone taskAt taskPublish taskReleaseVfork taskSelf userOk
+proc taskRetire 2 rwa--/rwadm aioDrop clockExit fdSweep fifoAbort futexWake kExit kSwitch robustExit signalChild spaceDrop taskAlone taskAt taskPublish taskReleaseVfork taskSelf userOk
 flow taskRetire Plan_taskRetire tlsState bootRoot
 cut taskRetire alone Plan_taskRetire_alone t g pid status
 cut taskRetire group Plan_taskRetire_group g pid status
 cut taskRetire scan Plan_taskRetire_scan g pid status i
 cut taskRetire next Plan_taskRetire_next g pid status i
-proc taskSchedule 1 rwad-/rwadm alarmPoll kCheckBudget kIdle kTicks linuxCall taskAt taskComplete taskRestore taskSave taskSelf
+proc taskSchedule 1 rwad-/rwadm alarmPoll fifoResume kCheckBudget kTicks linuxCall procIdle rseqInterrupt taskAt taskComplete taskRestore taskRetire taskSave taskSelf
 flow taskSchedule Plan_taskSchedule taskMap
 cut taskSchedule sweep Plan_taskSchedule_sweep frame i
 cut taskSchedule next Plan_taskSchedule_next frame i remaining now
 cut taskSchedule active Plan_taskSchedule_active frame i remaining now t state
 cut taskSchedule skip Plan_taskSchedule_skip frame i remaining now
+law IdleBoundaryChecked : IdleBoundaryLaw
 law taskOutside : TaskOutside
-module Clone a904990d654f331e1c08c8c1d00aa6566621b0c70a11e214c26ea306c5905a5c
-proc cloneCall 1 rw---/rwadm alarmReset fdInherit kCopy kSwitch kZero spaceClone spaceDrop taskNext taskSave taskSelf taskVacant userOk
+module Clone 023c6935a2a779d509e88901d5307a7227944b5b0e54ec0f8d43ec82466e673e
+proc taskSpare 0 r----/r-a-- taskAt taskBound
+flow taskSpare Plan_taskSpare
+law BoundEntry : BoundEntryLaw
+law BoundStep : BoundStepLaw
+law BoundOnlyRoot : BoundOnlyRootLaw
+law BoundFork : BoundForkLaw
+cut taskSpare scan Plan_taskSpare_scan n i
+proc cloneExtent 2 r----/rwadm userOk
+flow cloneExtent Plan_cloneExtent
+cut cloneExtent tail Plan_cloneExtent_tail args size i
+law CloneSize : CloneSizeLaw
+proc unshareContext 1 r----/r-a-- taskAlone taskSelf
+flow unshareContext Plan_unshareContext
+law checkedSolo : SoloLaw
+proc cloneCall 1 rw---/rwadm alarmReset cloneExtent fdInherit kCopy kSwitch kZero spaceClone spaceDrop taskNext taskSave taskSelf taskSpare unshareContext userOk
 flow cloneCall Plan_cloneCall
+law checkedSoloEntry : SoloEntryLaw
+law cloneTopChecked : CloneTopLaw
+law CloneSequenceChecked : CloneSequenceLaw
+law checkedSealGroup : SealGroupLaw
+cut cloneCall decode Plan_cloneCall_decode frame flags stack tls pt ct
 cut cloneCall validate Plan_cloneCall_validate frame flags stack tls pt ct policy parent leader
 cut cloneCall reserve Plan_cloneCall_reserve frame flags stack tls pt ct policy parent leader
 cut cloneCall snapshot Plan_cloneCall_snapshot frame flags stack tls pt ct policy parent leader child old root tid
@@ -713,7 +1025,7 @@ proc flockCall 1 rwa--/rwa-- fdEntry flockDrop
 flow flockCall Plan_flockCall flockOwners
 cut flockCall lookup Plan_flockCall_lookup num mode nb
 cut flockCall scan Plan_flockCall_scan desc node mode nb p stop vacant
-module Robust da9431d7b483d1fffa5d40ee006e6ebc1c8e07f2f52a3131c4f4aaee53b599b8
+module Robust 604c430381167972fbf49231b8703f95d2c5a2bed440aef81b064f6454e3dd03
 proc robustDeath 4 rw---/rwadm futexWake userOk
 flow robustDeath Plan_robustDeath
 proc robustExit 0 rwa--/rwadm robustDeath taskSelf userOk
@@ -723,14 +1035,21 @@ proc robustGet 1 rwa--/rwadm taskAt taskSelf userOk
 flow robustGet Plan_robustGet tlsState
 cut robustGet scan Plan_robustGet_scan frame tid group i
 cut robustGet output Plan_robustGet_output frame head
-module Delivery 9d80c2ea5213153460900f7b1b2346e0f0c0711aeed0a7bc81610e9fa6afef2e
+proc rseqCall 1 rw---/rwadm cpuCount taskSelf userOk
+flow rseqCall Plan_rseqCall
+proc rseqInterrupt 1 rw---/rwadm taskSelf userOk
+flow rseqInterrupt Plan_rseqInterrupt
+law RqCallGuard : RqCallLaw
+law RqInterruptGuard : RqInterruptLaw
+module Delivery 7b751553bfc7ef5ef0bbdacdb01b7f7a0ff5f0834519dd187482b040a4987873
 proc deliveryClean 1 rw---/rwadm kZero
 flow deliveryClean Plan_deliveryClean
 cut deliveryClean again Plan_deliveryClean_again fx p stop
 proc deliveryInit 1 -w---/rwadm kZero
 flow deliveryInit Plan_deliveryInit
-proc deliverFrame 5 rwa--/rwadm deliveryClean deliveryInit kCopy kLoadFP kSaveFP kZero userOk
+proc deliverFrame 5 rwa--/rwadm deliveryClean deliveryInit deliveryOriginal kCopy kLoadFP kSaveFP kZero rseqInterrupt userOk
 flow deliverFrame Plan_deliverFrame sigState deliveryFx
+cut deliverFrame snapshot Plan_deliverFrame_snapshot frame sig code detail sender
 cut deliverFrame layoutFrame Plan_deliverFrame_layoutFrame frame sig code detail sender s action flags handler rest idx top floor base status size
 cut deliverFrame saved Plan_deliverFrame_saved frame sig s action flags handler idx start uc info fp mask status
 cut deliverFrame setMask Plan_deliverFrame_setMask frame sig s action flags handler start uc info mask status
@@ -738,7 +1057,11 @@ proc signalReturn 1 rwa--/rwadm deliveryClean deliveryInit kCopy kLoadFP userOk
 flow signalReturn Plan_signalReturn sigState deliveryFx
 cut signalReturn checkFp Plan_signalReturn_checkFp frame uc mc base status size
 cut signalReturn restore Plan_signalReturn_restore frame uc mc base status size fx
-module Pending 18f3c4ed406fd18c0a77f8b85282ad58a9e97ac612d18778428120c6cf64ed48
+proc deliveryOriginal 2 rw---/rw---
+flow deliveryOriginal Plan_deliveryOriginal
+law DeliveryGate : DeliveryGateLaw
+law DeliverySuspended : DeliverySuspendedLaw
+module Pending aa0abd686bbaafb346e64f95bde7cd7f48436ef0fd4d228b32dc90b7c2ef7328
 proc signalRecord 2 --ad-/r-ad- taskAt
 flow signalRecord Plan_signalRecord signalRecords
 proc signalState 2 --a--/--a--
@@ -758,11 +1081,11 @@ proc signalSend 5 -----/rwad- signalQueue taskSelf
 flow signalSend Plan_signalSend
 proc signalAlarm 2 r----/rwad- signalQueue signalSelect
 flow signalAlarm Plan_signalAlarm
-proc signalQueue 6 rw---/rwad- signalDisposition signalIgnored signalRecord signalState
+proc signalQueue 6 rw---/rwad- fifoAbort signalDisposition signalIgnored signalRecord signalState
 flow signalQueue Plan_signalQueue
 cut signalQueue disposition Plan_signalQueue_disposition t sig code detail sender current g
 cut signalQueue enqueue Plan_signalQueue_enqueue t sig code detail sender current s bit mask
-cut signalQueue wake Plan_signalQueue_wake t current mask
+cut signalQueue wake Plan_signalQueue_wake t current mask bit
 proc signalChild 2 r----/rwad- signalSend signalTarget
 flow signalChild Plan_signalChild
 proc signalPipe 1 r----/rwad- signalSend taskPid taskSelf
@@ -770,21 +1093,91 @@ flow signalPipe Plan_signalPipe
 proc signalBroadcast 2 r----/rwad- signalSend signalTarget taskAt taskPid taskSelf
 flow signalBroadcast Plan_signalBroadcast
 cut signalBroadcast scan Plan_signalBroadcast_scan selector sig sender pgid i result
-proc signalRequest 1 r----/rwadm signalBroadcast signalReturn signalSend signalTarget taskPid taskRetire
+proc signalRequest 1 r----/rwadm signalBroadcast signalQueued signalReturn signalSend signalSuspend signalTarget signalTimed taskPid taskRetire
 flow signalRequest Plan_signalRequest
 cut signalRequest send Plan_signalRequest_send pid tid sig code
 proc signalFault 4 r-a--/rwadm deliverFrame signalAction taskRetire taskSelf
 flow signalFault Plan_signalFault sigState
-proc signalDispatch 1 rwa--/rwadm deliverFrame signalAction signalIgnored signalRecord taskRetire taskSelf
+proc signalDispatch 1 rwa--/rwadm deliverFrame deliveryOriginal signalAction signalIgnored signalRecord taskRetire taskSelf
 flow signalDispatch Plan_signalDispatch sigState
 cut signalDispatch scan Plan_signalDispatch_scan frame t g s
 cut signalDispatch rank Plan_signalDispatch_rank frame t g s pending active bit sig
+proc signalQueued 2 r----/rwadm signalSend signalTarget taskPid userOk
+flow signalQueued Plan_signalQueued
+cut signalQueued check Plan_signalQueued_check nr pid tid sig info
+cut signalQueued fields Plan_signalQueued_fields pid tid sig info
+proc signalPriority 1 r----/r-ad- signalRecord taskSelf
+flow signalPriority Plan_signalPriority
+cut signalPriority scan Plan_signalPriority_scan active t sig bit thread
+proc signalConsume 4 rw---/rwadm kZero signalPriority signalRecord taskSelf userOk
+flow signalConsume Plan_signalConsume
+cut signalConsume rank Plan_signalConsume_rank s pending active info sig bit
+cut signalConsume copy Plan_signalConsume_copy info sig
+proc signalTimed 1 rwa--/rwadm fxTime kSleep signalConsume taskSelf userOk
+flow signalTimed Plan_signalTimed sigState
+cut signalTimed input Plan_signalTimed_input frame s ticks
+cut signalTimed inspect Plan_signalTimed_inspect frame s ticks wanted
+proc signalSuspend 1 rwa--/rwadm signalAction signalIgnored taskSelf userOk
+flow signalSuspend Plan_signalSuspend sigState
+cut signalSuspend scan Plan_signalSuspend_scan s
+cut signalSuspend rank Plan_signalSuspend_rank s pending active bit sig
+law PipeFlags : PipeFlagsLaw
 law pendingProbe : PendingProbe
-module Links a062d34c0ac8a2251e55d32d6c20dfb7450cf9fb4537e611830164ddb91afe7a
+law RetryAbort : RetryAbortLaw
+law ConsumeDenied : ConsumeDeniedLaw
+law SuspendDenied : SuspendDeniedLaw
+law SuspendBlocked : SuspendBlockedLaw
+law TimedHit : TimedHitLaw
+law TimedReadable : TimedReadableLaw
+law QueuedDenied : QueuedDeniedLaw
+module Links 56b6e78f2c037006476e87e186773d67f31440955763289e92e7d0103ee90210
 proc linkRead 3 r----/rwadm kCopy userOk
 flow linkRead Plan_linkRead
-proc linkCall 1 r-a--/rwadm fsLinkNode fsNoFollow fsNode userText
+proc linkCall 1 r-a--/rwadm fsLinkNode fsNoFollow fsNode hardPaths userText xaAt xaCall
 flow linkCall Plan_linkCall linkPayload nsState
+proc hardPaths 4 r-a--/rwadm fsNoFollow fsPath hardAdmit hardHandle nsResolve userOk
+flow hardPaths Plan_hardPaths nsState
+proc hardHandle 1 r----/r-a-- fdLookup fsName
+flow hardHandle Plan_hardHandle
+proc hardAdmit 2 r-a--/rwadm fsNode hardMeta nsInside
+flow hardAdmit Plan_hardAdmit nsPersist nsState
+proc hardMeta 3 rw---/rwadm hardCommit kAlloc kZero
+flow hardMeta Plan_hardMeta
+proc hardCommit 4 rw---/rwadm nsAdd watchEvent
+flow hardCommit Plan_hardCommit
+proc xaOut 4 -----/rwadm kCopy userOk
+flow xaOut Plan_xaOut
+proc xaPut 5 -----/rwadm userOk xaInstall
+flow xaPut Plan_xaPut
+proc xaInstall 5 rwa--/rwadm kCopy xaFind
+flow xaInstall Plan_xaInstall linkPayload
+proc xaFind 2 r-a--/r-a-- kStrEq
+flow xaFind Plan_xaFind xaRows linkPayload
+cut xaFind scan Plan_xaFind_scan node create p endptr name hole
+proc xaList 3 r-a--/rwadm kCopy xaOut
+flow xaList Plan_xaList xaRows linkPayload
+cut xaList scan Plan_xaList_scan node dst cap p endptr base n
+proc xaName 1 rwa--/rwadm userText
+flow xaName Plan_xaName linkPayload
+proc xaApply 4 rwa--/rwadm xaFind xaList xaName xaOut xaPut
+flow xaApply Plan_xaApply nsState
+proc xaCall 4 r-ad-/rwadm fdEntry fsNoFollow fsNode fsPath xaApply
+flow xaCall Plan_xaCall nsState
+proc xaEnvelope 2 r----/rwadm userOk
+flow xaEnvelope Plan_xaEnvelope
+cut xaEnvelope scan Plan_xaEnvelope_scan p len
+proc xaDecode 3 rw---/rwadm xaEnvelope
+flow xaDecode Plan_xaDecode
+proc xaAt 4 rwa--/rwadm fsCwd fsNoFollow fsNode fsPath userOk xaApply xaCall xaDecode
+flow xaAt Plan_xaAt xaAdapter nsState
+law HardProbeSafe : HardProbeSafety
+law HardHandleSafe : HardHandleSafety
+law HardAdmitted : HardAdmission
+law HardPublished : HardPublication
+law XaVisible : XaBound
+law XaAdmitted : XaAdmission
+law XaEnvelopeChecked : XaEnvelopeGuard
+law XaTailChecked : XaTailGuard
 module RecordLocks c5f0498d3275005e7dd5f21af730ad06114c547a026c9d7eec616070572b3b50
 proc rlAppend 6 -w---/-w---
 flow rlAppend Plan_rlAppend
@@ -798,18 +1191,32 @@ flow recordLock Plan_recordLock rlBanks
 cut recordLock offset Plan_recordLock_offset node op ptr flags kind base
 cut recordLock range Plan_recordLock_range node op ptr flags kind lo hi
 cut recordLock scan Plan_recordLock_scan node op ptr kind lo hi pid p stop
-module Identity 288e7c177616d07778630c535d1f4ea095c09d803601f24f1ce837ea0de4116f
+module Identity f0ac0f965320de437095caf97104bbba18161c6ea61ef49bc754482fb18379e2
 proc identityTask 1 r----/r-a-- taskAt taskSelf
 flow identityTask Plan_identityTask
 cut identityTask scan Plan_identityTask_scan tid i
 proc identityGroup 2 r----/r-a-- taskAt
 flow identityGroup Plan_identityGroup
 cut identityGroup scan Plan_identityGroup_scan pgid sid i
-proc identityCall 1 rw---/rwadm identityGroup identityTask kCopy kZero taskSelf userOk
+proc identitySet 3 -----/-----
+flow identitySet Plan_identitySet
+proc identityEmpty 4 -----/-----
+flow identityEmpty Plan_identityEmpty
+proc identityCaps 3 rw---/rwadm identityEmpty identityTask kZero taskSelf userOk
+flow identityCaps Plan_identityCaps
+proc identityAbi 4 rw---/rwa-- identityTask taskSelf
+flow identityAbi Plan_identityAbi
+proc identityCall 1 rw---/rwadm identityAbi identityCaps identityGroup identitySecurity identitySet identityTask kCopy kZero taskSelf userOk
 flow identityCall Plan_identityCall
 cut identityCall job Plan_identityCall_job n id b
 cut identityCall lookup Plan_identityCall_lookup n id b
 cut identityCall scan Plan_identityCall_scan t b len
+proc identitySecurity 5 rw---/rwa-- taskSelf
+flow identitySecurity Plan_identitySecurity
+law identityNoGrant : IdentityNoGrant
+law identityNoBits : IdentityNoBits
+law identityAbiSafe : IdentityAbiSafe
+law identitySecuritySafe : IdentitySecuritySafe
 module Timer 68f4e84e2c25e548d97ef30d23e330697d567e072b2d5aaa6fead38542d388ac
 proc timerCreate 1 rwa--/rwadm fdEntry fdFree fdInstall
 flow timerCreate Plan_timerCreate timerRecords
@@ -830,20 +1237,51 @@ proc timerCall 1 rw---/rwadm fdEntry timerCreate timerNow timerParse timerSnapsh
 flow timerCall Plan_timerCall
 cut timerCall lookup Plan_timerCall_lookup frame op a b flags
 cut timerCall snapshot Plan_timerCall_snapshot p now out due period
-module Storage bbf089436ee04c1683cdec35606c6820c035a3fe396ca933d533cb41c254c1a4
-proc storageCall 1 rwa--/rwadm fdEntry fsNode fsPath kAvailable kMemory kZero storageCopy userOk
+module Storage df20fef42e12a02ca521fe124f9f005070447ff2bf763f717f1c64bf5622f2b2
+proc storageCall 1 rwa--/rwadm fdLookup fsNode fsPath kAvailable kMemory kZero storageAdvice storageCache storageCopy storageSelf storageVectors userOk
 flow storageCall Plan_storageCall nsState
 proc storageSlot 2 -----/rwadm userOk
 flow storageSlot Plan_storageSlot
-proc storageCopy 1 rw---/rwadm fdEntry fdResize kCopy storageSlot
+proc storageCopy 1 rw---/rwadm fdEntry fdResize kCopy memWrite storageSlot
 flow storageCopy Plan_storageCopy
+law StorageSealed : StorageSealRefusal
 cut storageCopy bounded Plan_storageCopy_bounded src dst p q x y n
 cut storageCopy chunk Plan_storageCopy_chunk src dst p q x y n
-module Loop d2776013c945432f698d15e54777515581e6227b739aacc1e1eb6812d2701aa5
+proc storageGuard 3 -----/-----
+flow storageGuard Plan_storageGuard
+law StorageAdmitted : StorageAdmission
+proc storageVectors 2 rw---/rwadm fdEntry fdIO storageGuard
+flow storageVectors Plan_storageVectors
+proc storageAdvice 2 r----/rwadm fdEntry storageExtend volumeSync
+flow storageAdvice Plan_storageAdvice
+proc storageExtend 5 rw---/rwadm fdResize memWrite
+flow storageExtend Plan_storageExtend
+law StoragePreservesExtent : StorageNoShrink
+proc storageCache 1 r----/rwadm fdEntry storageReport
+flow storageCache Plan_storageCache
+proc storageReport 4 rw---/rwadm userOk
+flow storageReport Plan_storageReport
+law CacheAdmitted : CacheAdmission
+module Loop ead2f64cee8d65ca12ae98a44cf88cc172a71c900c161a5bd210b91b22125b7b
+law UdpAdmission : UdpAdmissionLaw
+law UnixByteChecked : UnixByteLaw
+law UnixOwnerChecked : UnixOwnerLaw
+law UnixInetChecked : UnixInetLaw
+law UnixListenChecked : UnixListenLaw
+law UnixInputChecked : UnixInputLaw
+law UnixCapacityChecked : UnixCapacityLaw
+law UnixDestinationChecked : UnixDestinationLaw
+law UnixReachChecked : UnixReachLaw
+law UnixWriteChecked : UnixWriteLaw
+law UnixSearchChecked : UnixSearchLaw
+law UnixBindChecked : UnixBindLaw
+law UnixExtentChecked : UnixExtentLaw
+law UnixRawChecked : UnixRawLaw
+law UnixPeersChecked : UnixPeersLaw
 proc loopNew 0 rwa--/rwadm kAlloc kZero
 flow loopNew Plan_loopNew loopMeta
 cut loopNew again Plan_loopNew_again p lim
-proc loopClose 1 rw---/rw--- flowGone
+proc loopClose 1 rw---/rwadm devIO flowGone
 flow loopClose Plan_loopClose
 cut loopClose drain Plan_loopClose_drain s p
 proc loopFind 2 r-a--/r-a--
@@ -854,50 +1292,144 @@ flow loopPort Plan_loopPort loopMeta
 cut loopPort again Plan_loopPort_again m
 proc loopInstall 2 -w---/rwadm fdEntry fdFree fdInstall
 flow loopInstall Plan_loopInstall
-proc loopConnect 3 rw---/rwadm loopFind loopNew loopPort
+proc loopConnect 4 rw---/rwadm loopNew loopPort unixSnapshot
 flow loopConnect Plan_loopConnect
 cut loopConnect attach Plan_loopConnect_attach s port nb server n p src
 proc loopOutput 6 rwa--/rwadm kCopy loopInstall userOk
 flow loopOutput Plan_loopOutput loopMeta
-cut loopOutput validate Plan_loopOutput_validate s p buf lenp flags port ip result
-cut loopOutput bounded Plan_loopOutput_bounded s p buf lenp flags port ip result n
-cut loopOutput install Plan_loopOutput_install s p buf lenp flags n
-proc loopCall 1 rw---/rwadm fdEntry loopConnect loopFind loopInstall loopNew loopOutput loopPort userOk
+cut loopOutput validate Plan_loopOutput_validate s p buf lenp flags port ip result tmp sizeOut
+cut loopOutput bounded Plan_loopOutput_bounded s p buf lenp flags port ip result tmp sizeOut n
+cut loopOutput pack Plan_loopOutput_pack s p buf lenp flags port ip result tmp sizeOut n
+cut loopOutput ready Plan_loopOutput_ready s p buf lenp flags result tmp sizeOut n
+cut loopOutput install Plan_loopOutput_install s p buf lenp flags n tmp sizeOut
+cut loopOutput emit Plan_loopOutput_emit buf lenp n tmp sizeOut result
+proc uplinkDial 4 rw---/rwadm devIO loopPort
+flow uplinkDial Plan_uplinkDial
+proc loopCall 1 rw---/rwadm fdEntry loopConnect loopFind loopInstall loopNew loopOutput loopPort taskPid udpCall unixInput uplinkDial userOk
 flow loopCall Plan_loopCall
 cut loopCall lookup Plan_loopCall_lookup frame op a b c
 cut loopCall input Plan_loopCall_input s op b c nb
 cut loopCall localPair Plan_loopCall_localPair op b c
-module Flow 8a3934ed282dd61a670a0a634aeb1d98643ff04848472fc1c1688fc61fe22ad3
+cut loopCall create Plan_loopCall_create frame a b c
+cut loopCall streams Plan_loopCall_streams a b c
+proc unixSame 3 r----/r----
+flow unixSame Plan_unixSame
+cut unixSame again Plan_unixSame_again p buf n i
+proc unixFind 2 r-a--/r-a-- unixSame
+flow unixFind Plan_unixFind loopMeta
+cut unixFind scan Plan_unixFind_scan buf n p lim
+cut unixFind skip Plan_unixFind_skip buf n p lim
+proc unixSnapshot 3 rw---/rwadm kCopy taskPid
+flow unixSnapshot Plan_unixSnapshot
+proc unixInput 5 rw---/rwadm kCopy loopConnect unixFind unixPath userOk
+flow unixInput Plan_unixInput
+cut unixInput dial Plan_unixInput_dial s nb found
+proc unixReach 3 r-a--/rwadm loopConnect
+flow unixReach Plan_unixReach loopMeta
+cut unixReach scan Plan_unixReach_scan s nb node p lim
+cut unixReach skip Plan_unixReach_skip s nb node p lim
+proc unixLeaf 6 rwa--/rwadm fsCreate fsNode kCopy nsInside nsLen unixReach
+flow unixLeaf Plan_unixLeaf volumeRoot
+cut unixLeaf connect Plan_unixLeaf_connect s nb node
+proc unixPath 5 rwa--/rwadm fsCwd fsNode kCopy nsLen nsUp unixLeaf
+flow unixPath Plan_unixPath unixRaw unixCanonical
+cut unixPath directory Plan_unixPath_directory s op nb p len
+cut unixPath skip Plan_unixPath_skip s op nb p len parent
+cut unixPath scan Plan_unixPath_scan s op nb p len parent start
+cut unixPath component Plan_unixPath_component s op nb p len parent start c
+cut unixPath append Plan_unixPath_append s op nb p len parent start c count
+cut unixPath copy Plan_unixPath_copy s op nb p len parent start c count q
+module Flow 1448b437f7414fe029d0ce3b8a861249ff861ce51e56224edb71cdaa33af02f8
+law UplinkFaultChecked : UplinkFaultLaw
+law UnixMasksChecked : UnixMasksLaw
+law UnixGateChecked : UnixGateLaw
+law UnixReleaseChecked : UnixReleaseLaw
+law NamedRetryChecked : NamedRetryLaw
+law NamedRangeChecked : NamedRangeLaw
+law NamedIsolationChecked : NamedIsolationLaw
 proc flowMark 2 rw---/rw---
 flow flowMark Plan_flowMark
-proc flowGone 1 rw---/rw--- flowMark
+proc flowGone 1 rw---/rwa-- flowMark msgDrop
 flow flowGone Plan_flowGone
-proc flowReady 1 r----/r----
+proc flowReady 1 rw---/rwadm devIO
 flow flowReady Plan_flowReady
 proc flowIO 4 -----/rwadm flowTransfer
 flow flowIO Plan_flowIO
-proc flowTransfer 5 rwad-/rwadm kAlloc kCopy userOk
-flow flowTransfer Plan_flowTransfer sigState
+proc uplinkIO 5 --a--/rwadm devIO kCopy userOk
+flow uplinkIO Plan_uplinkIO uplinkStage
+proc flowTransfer 5 rwad-/rwadm flowRing kCopy msgAdvance msgLimit uplinkIO userOk
+flow flowTransfer Plan_flowTransfer sigState namedStage
+cut flowTransfer result Plan_flowTransfer_result desc msg rc
+cut flowTransfer partial Plan_flowTransfer_partial q peer used buf n writing msg
 cut flowTransfer check Plan_flowTransfer_check q peer pos used buf n writing msg
 cut flowTransfer split Plan_flowTransfer_split q peer pos used buf n writing msg ring
 cut flowTransfer copy Plan_flowTransfer_copy q peer pos used buf n writing msg ring first
-proc flowCall 1 rw---/rwadm fdEntry flowMark flowTransfer userOk
+proc flowCall 1 rw---/rwadm devIO fdEntry flowMark flowTransfer userOk
 flow flowCall Plan_flowCall
 cut flowCall lookup Plan_flowCall_lookup frame nr
 cut flowCall read Plan_flowCall_read desc s buf n msg a len size
 cut flowCall emit Plan_flowCall_emit a len size packed i rc
-module SockOpts cd31efc73f13372a18b4d36dff6eabe2681c4d7dbffae4beb0eb7d3352eda1d4
-proc optionCall 1 rw---/rwadm fdEntry userOk
+proc namedAllowed 2 r----/r----
+flow namedAllowed Plan_namedAllowed
+proc namedImport 3 r-a--/rwadm kCopy userOk
+flow namedImport Plan_namedImport namedVectors
+cut namedImport scan Plan_namedImport_scan row count total access
+proc namedCopy 3 r-a--/rwadm kCopy
+flow namedCopy Plan_namedCopy namedVectors namedStage
+cut namedCopy step Plan_namedCopy_step row data count remaining writing
+proc flowRing 1 rw---/rwadm kAlloc
+flow flowRing Plan_flowRing
+proc flowGate 3 r----/r---- namedAllowed
+flow flowGate Plan_flowGate
+law UnixCommitChecked : UnixCommitLaw
+proc flowCommit 5 -----/rw--- msgHold
+flow flowCommit Plan_flowCommit
+proc flowUnix 4 rw---/rwadm flowCommit flowRing flowTransfer msgParse msgReceive namedCopy namedImport userOk
+flow flowUnix Plan_flowUnix
+cut flowUnix receive Plan_flowUnix_receive desc hdr writing flags s count total ctrl size
+cut flowUnix ready Plan_flowUnix_ready desc hdr writing flags s count total ctrl size
+proc flowMessages 1 rw---/rwadm fdEntry flowGate flowTransfer flowUnix namedCopy namedImport userOk
+flow flowMessages Plan_flowMessages
+cut flowMessages lookup Plan_flowMessages_lookup frame writing mask
+cut flowMessages payload Plan_flowMessages_payload desc hdr writing flags
+law PacketGatherChecked : PacketGatherLaw
+law PacketScatterChecked : PacketScatterLaw
+law PacketSendChecked : PacketSendLaw
+law PacketReceiveChecked : PacketReceiveLaw
+law PacketGuardChecked : PacketGuardLaw
+proc udpMessages 1 r----/rwadm fdEntry packetReceive packetSend userOk
+flow udpMessages Plan_udpMessages
+cut udpMessages lookup Plan_udpMessages_lookup frame writing mask
+proc packetSend 3 r-a--/rwadm kCopy packetGather userOk
+flow packetSend Plan_packetSend packetAddr
+proc packetGather 4 r-a--/rwadm namedCopy namedImport udpStageSend
+flow packetGather Plan_packetGather namedStage packetAddr
+proc packetReceive 3 r----/rwadm packetScatter userOk
+flow packetReceive Plan_packetReceive
+proc packetScatter 5 rwa--/rwadm kCopy namedCopy namedImport packetResult udpStageRecv
+flow packetScatter Plan_packetScatter namedStage packetAddr
+proc packetResult 4 -w---/-w---
+flow packetResult Plan_packetResult
+module SockOpts 3d80563e058ce24246a2ef9e3f46a85b480801ed22b0eab681014edd11404129
+law UdpOptionSafe : UdpOptionLaw
+law SocketCredSource : SocketCredSourceLaw
+law SocketCredBounds : SocketCredBoundsLaw
+proc optionCall 1 rw---/rwadm fdEntry localCredential udpError userOk
 flow optionCall Plan_optionCall
 cut optionCall select Plan_optionCall_select nr kind sock level opt buf arg n
 cut optionCall output Plan_optionCall_output buf arg n value
-module Move 925c0b9f1abf09fa7dd71f1ab76b605d63a255af0a8324a4dec1612c0b8c07c8
-proc moveCall 1 rw---/rwadm PageAllowed kFlush memPlace memRound pgDecode pgEntry pgLimit pgWalk vmDemand vmFree vmUsed
+cut optionCall credential Plan_optionCall_credential buf arg n pid
+cut optionCall peer Plan_optionCall_peer kind sock buf arg n
+cut optionCall datagram Plan_optionCall_datagram nr sock level opt buf arg n
+module Move 92895afe9d861057d4d52293dc79b674cb86ca9763e29cd7339bc9d19fd83063
+proc moveCall 1 rw---/rwadm PageAllowed kFlush memPlace memRound pgDecode pgEntry pgLimit pgWalk vmDemand vmFree vmUsed vmaLocked
 flow moveCall Plan_moveCall
 cut moveCall scan Plan_moveCall_scan frame src old size flags limit pos prot
 cut moveCall first Plan_moveCall_first frame src old size flags limit pos p
 cut moveCall reserve Plan_moveCall_reserve src old size dst prot
 cut moveCall transfer Plan_moveCall_transfer src old size dst keep pos
+law MoveSourceSeal : MoveSourceSealLaw
+law MoveFixedSeal : MoveFixedSealLaw
 module Script 4cfea4d78b4e84222ee11569ba9d4658ea5b1731b3746bdff80e239031664d0e
 proc scriptLine 3 rw---/rw---
 flow scriptLine Plan_scriptLine
@@ -954,3 +1486,985 @@ law AlarmSubset : forall (n : AlarmClock_Key) (h : CpuClock n), AlarmClock n
 law AlarmInvariant : forall (a d : Count) (c : AlarmBit) (u v w : Count) (h : AlarmLife a d c u v w), AlarmGood a d c u v w
 law AlarmChild : forall (r p : Count) (b : AlarmBit) (s m e : Count) (h : AlarmLife r p b s m e), AlarmLife 0 0 False 0 0 0
 law AlarmPeriodic : forall (p s m e : Count) (h : AlarmLife 1 (tick p) True s m e), AlarmLife (tick p) (tick p) True s (tick m) (tick e)
+module Volume e1edffcdcf3381dc5e1d1b0f7bde8573822b2c69308884f3f28653ca3adc8bc2
+proc volumeBytes 4 -----/rwadm devIO
+flow volumeBytes Plan_volumeBytes
+cut volumeBytes again Plan_volumeBytes_again op off n buf
+cut volumeBytes send Plan_volumeBytes_send op off n buf part
+proc volumePath 2 r-a--/r-a-- nsInside
+flow volumePath Plan_volumePath volumeRoot
+cut volumePath component Plan_volumePath_component p
+cut volumePath scan Plan_volumePath_scan p first
+proc volumeShape 1 r----/r----
+flow volumeShape Plan_volumeShape
+proc volumeParent 2 rwa--/rwadm fsNode kCopy nsUp
+flow volumeParent Plan_volumeParent volumeName
+module VolumeRead 34de58428a65b00feb3aca54386e6b66d0f418a1ba40e66e1b74f2df51f219e2
+law RestoreEntryChecked : RestoreEntryLaw
+law RestoreEndChecked : RestoreEndLaw
+law RestoreRowChecked : RestoreRowLaw
+proc volumeStamp 1 rwa--/rwadm kAlloc kCopy
+flow volumeStamp Plan_volumeStamp volumeStamps
+proc volumeTree 1 r----/rwadm fsAt nsLen volumeParent
+flow volumeTree Plan_volumeTree
+cut volumeTree again Plan_volumeTree_again i
+proc volumeInstall 3 rw---/rwadm kAlloc nsAdd nsLen volumeBytes volumeStamp
+flow volumeInstall Plan_volumeInstall
+cut volumeInstall alloc Plan_volumeInstall_alloc h path off size mode kind cap
+cut volumeInstall insert Plan_volumeInstall_insert h path size mode data cap
+proc volumeEnd 1 r----/r----
+flow volumeEnd Plan_volumeEnd
+proc volumeRestore 2 rwa--/rwadm nsLen volumeBytes volumeEnd volumeInstall volumePath volumeShape volumeTree
+flow volumeRestore Plan_volumeRestore volumeHeader volumeName
+cut volumeRestore again Plan_volumeRestore_again total first off h path
+proc volumeMount 0 rwa--/rwadm devIO nsAdd volumeRestore
+flow volumeMount Plan_volumeMount volumeLive volumeRoot nsState
+module VolumeWrite b176a66dacb401fc032648050c73904dc288f74f116a9ffbbdd304b672762088
+proc volumeRow 3 rwa--/rwadm kCopy kZero nsLen volumeBytes volumeParent volumePath volumeShape
+flow volumeRow Plan_volumeRow volumeHeader
+cut volumeRow check Plan_volumeRow_check h off n path size mode data
+cut volumeRow send Plan_volumeRow_send h off n path size data
+proc volumeFinish 2 -----/rwadm devIO kZero volumeBytes
+flow volumeFinish Plan_volumeFinish
+proc volumeSync 0 rwa--/rwadm devIO fsAt nsInside volumeBytes volumeFinish volumeRow
+flow volumeSync Plan_volumeSync volumeLive volumeHeader nsState volumeRoot
+cut volumeSync again Plan_volumeSync_again h root i off
+law VolumeCommitChecked : VolumeCommitLaw
+law VolumeScopeChecked : VolumeScopeLaw
+module GuestResidency 87c0d4dc41f7d7b0197f60f9f44aaaf075e429d2ce18f040137f7b0f824f6e1c
+proc residencyLeaf 1 r----/rwadm PageAllowed pgDecode pgWalk
+flow residencyLeaf Plan_residencyLeaf
+proc residencyRead 3 -wa--/rwadm kCopy residencyLeaf userOk
+flow residencyRead Plan_residencyRead residencyVec
+cut residencyRead scan Plan_residencyRead_scan pos limit vec buf n
+proc residencySync 3 -----/rwadm residencyLeaf volumeSync
+flow residencySync Plan_residencySync
+cut residencySync scan Plan_residencySync_scan pos limit flags missing flush
+proc residencyCall 1 r----/rwadm pgLimit residencyRead residencySync
+flow residencyCall Plan_residencyCall
+proc rangeUnlock 2 -----/rwadm pgLimit residencyLeaf
+flow rangeUnlock Plan_rangeUnlock
+cut rangeUnlock scan Plan_rangeUnlock_scan pos limit
+proc rangeHintsCall 1 r----/rwadm rangeUnlock vaImport
+flow rangeHintsCall Plan_rangeHintsCall
+proc vaImport 1 r-a--/rwadm kCopy userOk vaAuthorize vaLengths
+flow vaImport Plan_vaImport residencyVec
+proc vaLengths 2 rw---/rw---
+flow vaLengths Plan_vaLengths
+cut vaLengths scan Plan_vaLengths_scan row count total
+proc vaAuthorize 4 r----/rwadm fdEntry pdState taskPid vaRun
+flow vaAuthorize Plan_vaAuthorize
+proc vaRun 4 r----/rwadm vaOne
+flow vaRun Plan_vaRun
+cut vaRun step Plan_vaRun_step row count total mode progress
+proc vaOne 3 -----/rwadm memRound rangeUnlock vmDiscard vmaDiscard
+flow vaOne Plan_vaOne
+law VaSelfGuard : VaSelfLaw
+law VaProgressGuard : VaProgressLaw
+law VaSealGuard : VaSealLaw
+law VaLengthsGuard : VaLengthsLaw
+law VaSnapshotGuard : VaSnapshotLaw
+law RangeStartGuard : RangeStartLaw
+law RangeStepGuard : RangeStepLaw
+law RangePolicyGuard : RangePolicyLaw
+law ResLeafGuard : ResLeafLaw
+law ResReadGuard : ResReadLaw
+law ResSyncGuard : ResSyncLaw
+law ResCallGuard : ResCallLaw
+module MemFile 64b8422851bfeaf2a56c430c3235492b23a95c65d1c8a45ddd0641ab829f14ce
+proc memName 1 r----/rwadm userOk
+flow memName Plan_memName
+cut memName scan Plan_memName_scan p left
+proc memFile 1 rwa--/rwadm fdFree fdInstall kAlloc memName
+flow memFile Plan_memFile memSerial
+proc memAdd 2 rw---/rw---
+flow memAdd Plan_memAdd
+proc memSeals 3 r----/rw--- memAdd
+flow memSeals Plan_memSeals
+proc memWrite 1 r----/r----
+flow memWrite Plan_memWrite
+proc memResize 2 r----/r----
+flow memResize Plan_memResize
+law MemCommit : MemCommitSpec
+law MemWritable : MemWritableSpec
+law MemResizable : MemResizableSpec
+law MemCheckedByte : MemCheckedByteSpec
+module Shared a39568b2b00ccf5fa3f8f9d28c90d90d5aaa14ae2ce384c204760416705dadee
+proc shCheck 5 -----/-----
+flow shCheck Plan_shCheck
+proc shMark 3 rwa--/rwadm kAlloc
+flow shMark Plan_shMark shRows
+cut shMark again Plan_shMark_again phys n owner
+cut shMark ready Plan_shMark_ready phys n owner p
+cut shMark put Plan_shMark_put phys n owner slot
+proc shIdle 1 rwa--/rwa--
+flow shIdle Plan_shIdle shFree
+proc shareRef 2 rwa--/rwa-- shIdle
+flow shareRef Plan_shareRef shRows
+cut shareRef save Plan_shareRef_save owner total writers
+proc shBind 6 -w---/rwadm kFlush kMemory pgEntry pgWalk shCheck shMark shareRef vmDemand
+flow shBind Plan_shBind
+cut shBind page Plan_shBind_page n perms phys va tag
+proc shNew 1 rwa--/rwadm kAlloc kZero
+flow shNew Plan_shNew shFree
+cut shNew find Plan_shNew_find n link
+proc shAnon 6 r----/rwadm kCopy shBind shIdle shNew
+flow shAnon Plan_shAnon
+cut shAnon bind Plan_shAnon_bind start n perms policy data owner
+proc shFile 6 rw---/rwadm fdEntry kAlloc memWrite shAnon shBind
+flow shFile Plan_shFile
+cut shFile access Plan_shFile_access start n perms replace mode data node owner
+cut shFile bind Plan_shFile_bind start n perms policy data owner
+cut shFile copy Plan_shFile_copy start n perms replace data count
+proc shProtectError 3 r----/rwadm pgWalk
+flow shProtectError Plan_shProtectError
+cut shProtectError scan Plan_shProtectError_scan a n perms
+cut shProtectError advance Plan_shProtectError_advance a n perms
+law SharedExtentChecked : SharedExtentLaw
+law SharedStageChecked : SharedStageLaw
+law SharedPublishChecked : SharedPublishLaw
+law RefCounts : RefCountsSpec
+law RefRelease : RefReleaseSpec
+law RefRecycle : RefRecycleSpec
+module ProcessFD 6ee06eeaa1454ac8c892d949a451bc15c67d693aa8aad8ec42accfd9c6abe562
+proc pdState 1 r----/r-a-- taskAt
+flow pdState Plan_pdState
+cut pdState scan Plan_pdState_scan pid i
+proc pdReady 1 r----/r-a-- pdState
+flow pdReady Plan_pdReady
+proc pdClose 1 -----/-----
+flow pdClose Plan_pdClose
+proc pdOpen 2 -w---/rwadm fdEntry fdFree fdInstall pdState
+flow pdOpen Plan_pdOpen
+proc pdSend 2 -----/rwad- pdState signalSend signalTarget taskPid
+flow pdSend Plan_pdSend
+proc pdDup 2 -----/rwadm fdAssign fdFree fdLookup pdState taskPid
+flow pdDup Plan_pdDup
+proc pdCall 1 r----/rwadm fdEntry pdDup pdOpen pdSend
+flow pdCall Plan_pdCall
+module SignalFD 66abe01a5a84252e04fd0e4a1c0e9922e1b323221685b557540f3b3cb05a75ff
+proc sdClose 1 -----/-----
+flow sdClose Plan_sdClose
+proc sdReady 1 r-a--/r-a--
+flow sdReady Plan_sdReady sigState
+proc sdCall 1 r----/rwadm sdSet userOk
+flow sdCall Plan_sdCall
+cut sdCall check Plan_sdCall_check frame flags
+proc sdSet 3 rw---/rwadm fdEntry fdFree fdInstall
+flow sdSet Plan_sdSet
+cut sdSet update Plan_sdSet_update num mask
+proc sdIO 4 r-a--/rwadm sdCopy signalConsume
+flow sdIO Plan_sdIO sigState
+cut sdIO scan Plan_sdIO_scan desc buf count s done
+proc sdCopy 2 rw---/rwadm kZero signalRecord taskSelf userOk
+flow sdCopy Plan_sdCopy
+law SDAdmission : SDAdmissionSpec
+module ClockEvent e38e1d3efcaf4f0beec433a233e967cd12305c15f039db704605890506f2afe5
+proc clockExit 1 rwa--/rwa--
+flow clockExit Plan_clockExit ceSlots
+cut clockExit scan Plan_clockExit_scan pid p stop
+proc ceNew 4 rwa--/rwadm userOk
+flow ceNew Plan_ceNew ceSlots
+cut ceNew scan Plan_ceNew_scan pid kind out p i
+proc ceFind 2 r-a--/r-a--
+flow ceFind Plan_ceFind ceSlots
+proc ceNow 1 r--d-/r-ad- timerNow wallSeconds
+flow ceNow Plan_ceNow
+proc ceSet 4 rw---/rwadm ceFind ceNow timerParse timerSnapshot userOk
+flow ceSet Plan_ceSet
+cut ceSet snapshot Plan_ceSet_snapshot p now out due period
+proc clockEvent 1 rw---/rwadm ceFind ceNew ceNow ceSet taskPid timerSnapshot userOk
+flow clockEvent Plan_clockEvent
+law CEAdmitted : CEAdmission
+module Numa c99d49a211ed4581c6a74612570f704e43f417224cc5870225e9434a2d4872bd
+proc numaInput 2 r----/rwadm userOk
+flow numaInput Plan_numaInput
+cut numaInput scan Plan_numaInput_scan pos limit word
+proc numaMode 3 -----/rwadm numaInput
+flow numaMode Plan_numaMode
+proc numaBind 4 -----/rwadm pgLimit residencyLeaf
+flow numaBind Plan_numaBind
+cut numaBind scan Plan_numaBind_scan base limit mode
+proc numaOutput 5 -w---/rwadm kZero userOk
+flow numaOutput Plan_numaOutput
+proc numaGet 5 r----/rwadm numaOutput pgLimit residencyLeaf taskSelf userOk
+flow numaGet Plan_numaGet
+proc numaStatus 1 -----/rwadm pgLimit residencyLeaf
+flow numaStatus Plan_numaStatus
+proc numaPrefix 3 -----/rwadm kCopy pgLimit userOk
+flow numaPrefix Plan_numaPrefix
+proc numaPages 3 rwa--/rwadm kCopy numaPrefix numaStatus userOk
+flow numaPages Plan_numaPages numaVec
+cut numaPages scan Plan_numaPages_scan count pages out buf n
+proc numaMigrate 4 -----/rwadm numaInput taskPid
+flow numaMigrate Plan_numaMigrate
+proc numaMove 6 -----/rwadm numaPages taskPid
+flow numaMove Plan_numaMove
+proc numaHome 4 -----/-----
+flow numaHome Plan_numaHome
+proc numaCall 1 rw---/rwadm numaBind numaGet numaHome numaMigrate numaMode numaMove taskSelf
+flow numaCall Plan_numaCall
+law NumaInputSafe : NumaInputLaw
+law NumaOutputSafe : NumaOutputLaw
+law NumaRangeSafe : NumaRangeLaw
+law NumaTailSafe : NumaTailLaw
+law NumaLocationSafe : NumaLocationLaw
+law NumaPublishSafe : NumaPublishLaw
+law NumaPrefixSafe : NumaPrefixLaw
+module SysMessage 89d22bcae436172cef4c6343b1069296d86b6c6efbfbf2c087ba91cdb63f0a06
+proc smGet 2 rwa--/rwa--
+flow smGet Plan_smGet smSequence smTable
+cut smGet scan Plan_smGet_scan key flags p left free
+cut smGet next Plan_smGet_next key flags p left free
+proc smSnapshot 2 rwa--/rwadm kAlloc kCopy taskAt taskSelf userOk
+flow smSnapshot Plan_smSnapshot smPending
+cut smSnapshot save Plan_smSnapshot_save buf n p
+proc smSend 3 rw---/rwadm kAlloc kCopy
+flow smSend Plan_smSend
+cut smSend append Plan_smSend_append q src n count used p
+proc smPick 4 r----/r----
+flow smPick Plan_smPick
+cut smPick scan Plan_smPick_scan p count want flags best bound
+cut smPick next Plan_smPick_next p count want flags best bound
+proc smDrop 3 rw---/rwadm kCopy
+flow smDrop Plan_smDrop
+cut smDrop shift Plan_smDrop_shift p last
+proc smOut 3 -----/rwadm kCopy userOk
+flow smOut Plan_smOut
+proc smReceive 2 r----/rwadm smDrop smOut smPick
+flow smReceive Plan_smReceive
+cut smReceive copy Plan_smReceive_copy q frame n p size
+proc sysMessage 1 rwa--/rwadm smGet smReceive smSend smSnapshot taskSelf
+flow sysMessage Plan_sysMessage smTable
+cut sysMessage lookup Plan_sysMessage_lookup frame id arg flags
+cut sysMessage scan Plan_sysMessage_scan frame id arg flags q v
+law SmChecked : SmBound
+law SmAdmitted : SmAdmission
+module Semaphore a1d8dfbf6a7b3228379250a0cf99688ba97223243a05d396ad9972a9ae82912a
+proc semFind 1 r-a--/r-a--
+flow semFind Plan_semFind semSlots
+cut semFind scan Plan_semFind_scan id p i
+proc semCreate 4 rwa--/rwadm kZero
+flow semCreate Plan_semCreate semSerial
+proc semGet 3 r-a--/rwadm semCreate
+flow semGet Plan_semGet semSlots
+cut semGet scan Plan_semGet_scan key count flags i p spare
+proc semCtl 4 rw---/rw---
+flow semCtl Plan_semCtl
+proc semAccess 3 r----/r----
+flow semAccess Plan_semAccess
+cut semAccess scan Plan_semAccess_scan p ops count n need
+proc semApply 4 rwa--/rwadm kCopy kSleep
+flow semApply Plan_semApply semStage
+cut semApply scan Plan_semApply_scan p ops count ticks stage
+proc semBuffer 1 rwa--/rwadm kAlloc taskAt
+flow semBuffer Plan_semBuffer semBuffers
+proc semSnapshot 3 -----/rwadm kCopy userOk
+flow semSnapshot Plan_semSnapshot
+proc semAttempt 4 -----/rwadm semAccess semApply
+flow semAttempt Plan_semAttempt
+proc semOp 4 r----/rwadm fxTime semAttempt semBuffer semSnapshot taskSelf
+flow semOp Plan_semOp
+proc semCall 1 r----/rwadm semCtl semFind semGet semOp
+flow semCall Plan_semCall
+law SemBoundedCopy : SemBoundedCopyLaw
+law SemAdmission : SemAdmissionLaw
+law SemTransaction : SemTransactionLaw
+law SemSetLimit : SemSetLimitLaw
+law SemBufferLimit : SemBufferLimitLaw
+law SemControl : SemControlLaw
+law SemPermission : SemPermissionLaw
+module MultiMsg 56504a7ea220ad5a77de3556e6838e1d0abe05299e5ac151fac3a91ae9ca0721
+proc multiInit 2 rw---/rwa-- fdEntry
+flow multiInit Plan_multiInit
+proc multiCheck 1 r----/rwadm userOk
+flow multiCheck Plan_multiCheck
+proc multiFinish 2 rw---/rwad- signalPipe
+flow multiFinish Plan_multiFinish
+proc multiCall 1 --a--/rwadm localCall multiCheck multiFinish multiInit
+flow multiCall Plan_multiCall multiShadow
+cut multiCall next Plan_multiCall_next frame
+law MultiWritable : MultiWritableLaw
+law MultiPrefix : MultiPrefixLaw
+law MultiLimit : MultiLimitLaw
+law MultiDelegate : MultiDelegateLaw
+module Notify 3e45fa3c7181f537d395b306fa9a1b76a2bf08ac9bb3eeb0f9607a886ae5ad01
+proc watchReady 1 r----/r----
+flow watchReady Plan_watchReady
+proc watchClose 1 rw---/rw---
+flow watchClose Plan_watchClose
+proc watchInit 1 rwa--/rwadm fdEntry fdFree fdInstall kZero
+flow watchInit Plan_watchInit notifyPool
+cut watchInit scan Plan_watchInit_scan flags fd s stop
+proc watchCall 1 r----/rwadm fdEntry watchAdd watchInit watchRemove
+flow watchCall Plan_watchCall
+cut watchCall lookup Plan_watchCall_lookup frame nr fd
+cut watchCall owned Plan_watchCall_owned frame nr s
+cut watchCall init Plan_watchCall_init fd
+proc watchAdd 3 r-a--/rwadm fsNode fsPath watchAttach
+flow watchAdd Plan_watchAdd nsState
+cut watchAdd attach Plan_watchAdd_attach s mask node
+proc watchAttach 3 rw---/rw---
+flow watchAttach Plan_watchAttach
+cut watchAttach scan Plan_watchAttach_scan s node mask p stop vacant
+cut watchAttach next Plan_watchAttach_next s node mask p stop vacant
+cut watchAttach replace Plan_watchAttach_replace mask p
+proc watchRemove 2 rw---/rwadm watchPush
+flow watchRemove Plan_watchRemove
+cut watchRemove scan Plan_watchRemove_scan s wd p stop
+proc watchChild 2 r----/r----
+flow watchChild Plan_watchChild
+cut watchChild compare Plan_watchChild_compare dir path
+cut watchChild root Plan_watchChild_root path
+cut watchChild scan Plan_watchChild_scan dir path
+proc watchEvent 2 r-a--/rwadm watchDispatch
+flow watchEvent Plan_watchEvent notifyPool
+cut watchEvent scan Plan_watchEvent_scan node mask s stop
+proc watchDispatch 3 r----/rwadm watchChild watchEmit
+flow watchDispatch Plan_watchDispatch
+cut watchDispatch scan Plan_watchDispatch_scan s node mask p stop direct
+cut watchDispatch emit Plan_watchDispatch_emit s node mask p stop name event direct
+cut watchDispatch next Plan_watchDispatch_next s node mask p stop direct
+cut watchDispatch send Plan_watchDispatch_send s mask direct
+proc watchEmit 4 rw---/rwadm watchPush
+flow watchEmit Plan_watchEmit
+cut watchEmit check Plan_watchEmit_check s p event wd
+cut watchEmit drop Plan_watchEmit_drop s p wd
+proc watchSlot 2 -----/-----
+flow watchSlot Plan_watchSlot
+proc watchPush 4 rw---/rwadm kStrEq watchPack watchSlot
+flow watchPush Plan_watchPush
+cut watchPush admitted Plan_watchPush_admitted s wd event name n
+cut watchPush capacity Plan_watchPush_capacity s wd event name n tail
+cut watchPush append Plan_watchPush_append s wd event name n tail
+proc watchPack 4 -w---/rwadm kCopy kZero nsLen
+flow watchPack Plan_watchPack
+proc watchIO 4 rw---/rwadm watchCopy watchSlot
+flow watchIO Plan_watchIO
+cut watchIO scan Plan_watchIO_scan desc buf count s done
+proc watchCopy 3 -----/rwadm kCopy userOk
+flow watchCopy Plan_watchCopy
+law NotifyReadable : NotifyReadableSpec
+law NotifyAdmission : NotifyAdmissionSpec
+law NotifyReserve : NotifyReserveSpec
+law NotifyPublication : NotifyPublicationSpec
+law NotifyOwner : NotifyOwnerSpec
+module PosixQueue c9a86c156c1ab491fed59987a5f47c451c564c2d38bfd81ca5096d6f76d4afc5
+proc mqClose 1 rw---/rw---
+flow mqClose Plan_mqClose
+proc mqReady 1 r----/r----
+flow mqReady Plan_mqReady
+cut mqReady room Plan_mqReady_room count limit bits
+proc mqImport 2 rw---/rwadm userOk
+flow mqImport Plan_mqImport
+cut mqImport scan Plan_mqImport_scan src dst i
+proc mqFind 2 r-a--/r-a-- kStrEq
+flow mqFind Plan_mqFind mqTable
+cut mqFind scan Plan_mqFind_scan name flags q free left
+cut mqFind next Plan_mqFind_next name flags q free left
+proc mqCreate 3 rwa--/rwadm kAlloc
+flow mqCreate Plan_mqCreate nsState
+cut mqCreate allocate Plan_mqCreate_allocate q mode limit size
+cut mqCreate init Plan_mqCreate_init q mode limit size
+proc mqAttach 3 rw---/rwadm fdEntry fdFree fdInstall kCopy
+flow mqAttach Plan_mqAttach
+proc mqOpen 2 rwa--/rwadm mqAttach mqCreate mqFind mqImport userOk
+flow mqOpen Plan_mqOpen mqName
+cut mqOpen lookup Plan_mqOpen_lookup frame nr name flags attr
+cut mqOpen attach Plan_mqOpen_attach name flags q
+proc mqAttr 3 rw---/rwadm userOk
+flow mqAttr Plan_mqAttr
+cut mqAttr export Plan_mqAttr_export desc out flags
+proc mqPrepare 3 rw---/rwa-- taskSelf
+flow mqPrepare Plan_mqPrepare
+proc mqSnapshot 4 rw---/rwadm kAlloc kCopy userOk
+flow mqSnapshot Plan_mqSnapshot
+cut mqSnapshot reserve Plan_mqSnapshot_reserve slot src n priority
+cut mqSnapshot fill Plan_mqSnapshot_fill src n priority p
+proc mqAppend 2 rw---/rwadm kCopy
+flow mqAppend Plan_mqAppend
+proc mqSend 4 r----/rwadm mqAppend mqSnapshot
+flow mqSend Plan_mqSend
+cut mqSend resume Plan_mqSend_resume q slot
+proc mqPick 2 r----/r----
+flow mqPick Plan_mqPick
+cut mqPick scan Plan_mqPick_scan p count best high
+proc mqOut 3 -----/rwadm kCopy userOk
+flow mqOut Plan_mqOut
+proc mqExport 2 rw---/rwadm mqOut userOk
+flow mqExport Plan_mqExport
+cut mqExport data Plan_mqExport_data frame p
+proc mqReceive 2 rw---/rwadm kCopy mqExport mqPick
+flow mqReceive Plan_mqReceive
+cut mqReceive shift Plan_mqReceive_shift p last v
+proc mqWait 2 -----/rwad- fxAbsolute kSleep kTicks
+flow mqWait Plan_mqWait
+cut mqWait sleep Plan_mqWait_sleep ticks
+proc mqIO 3 r-a--/rwadm fxTime mqPrepare mqReceive mqSend mqWait taskAt taskSelf
+flow mqIO Plan_mqIO mqPending
+cut mqIO access Plan_mqIO_access desc frame nr q slot retry ticks
+cut mqIO finish Plan_mqIO_finish flags ticks v
+proc mqFlush 1 rw---/rwa-- taskPid
+flow mqFlush Plan_mqFlush
+proc mqRegister 1 rw---/rwa-- taskPid
+flow mqRegister Plan_mqRegister
+proc mqNotice 1 r----/rwadm fdEntry mqFlush mqRegister userOk
+flow mqNotice Plan_mqNotice
+cut mqNotice lookup Plan_mqNotice_lookup frame ev
+proc mqCall 1 r----/rwadm fdEntry mqAttr mqIO mqNotice mqOpen
+flow mqCall Plan_mqCall
+cut mqCall lookup Plan_mqCall_lookup frame nr
+law MqWritable : MqWritableLaw
+law MqStable : MqStableLaw
+law MqPublish : MqPublishLaw
+law MqReadable : MqReadableLaw
+law MqAdmission : MqAdmissionLaw
+law MqOwner : MqOwnerLaw
+law MqExclusive : MqExclusiveLaw
+module Shm 37cee7bf85ee91248e98409706256c972acdcc9704d0ae4d692875e6cc276327
+proc segmentMatch 3 r----/r----
+flow segmentMatch Plan_segmentMatch
+proc segmentFind 2 --a--/r-a-- segmentMatch
+flow segmentFind Plan_segmentFind segmentRows
+cut segmentFind scan Plan_segmentFind_scan query value p n
+proc segmentCreate 3 rwa--/rwadm kAlloc kZero segmentFind
+flow segmentCreate Plan_segmentCreate segmentNext
+proc segmentGet 3 r----/rwadm segmentCreate segmentFind
+flow segmentGet Plan_segmentGet
+proc segmentRights 2 -----/-----
+flow segmentRights Plan_segmentRights
+proc segmentAttach 3 r----/rwadm memPlace memRound segmentRights shBind
+flow segmentAttach Plan_segmentAttach
+proc segmentPage 1 r----/rwadm pgWalk
+flow segmentPage Plan_segmentPage
+proc segmentDrop 3 -----/rwadm segmentPage vmFree vmaLocked
+flow segmentDrop Plan_segmentDrop
+cut segmentDrop scan Plan_segmentDrop_scan a data n off
+proc segmentDetach 1 r----/rwadm memRound segmentDrop segmentFind segmentPage
+flow segmentDetach Plan_segmentDetach
+proc segmentCall 1 rw---/rwadm segmentAttach segmentDetach segmentFind segmentGet
+flow segmentCall Plan_segmentCall
+law SegmentAccess : SegmentAccessLaw
+law SegmentExactDrop : SegmentExactDropLaw
+law SegmentLeaf : SegmentLeafLaw
+law SegmentRecycle : SegmentRecycleLaw
+module Aio f86419bb0c085d022b57af6d74b46c24055c7d09cec38c831e71213631416ae7
+proc aioFind 2 r-a--/r-a--
+flow aioFind Plan_aioFind aioPool
+cut aioFind scan Plan_aioFind_scan p stop pid token
+proc aioDrop 1 rwa--/rwa--
+flow aioDrop Plan_aioDrop aioPool
+cut aioDrop scan Plan_aioDrop_scan p stop pid
+proc aioSetup 2 rwa--/rwadm aioFind taskPid userOk
+flow aioSetup Plan_aioSetup aioPool
+proc aioTransfer 3 rw---/rwadm fdEntry fdIO
+flow aioTransfer Plan_aioTransfer
+cut aioTransfer ok Plan_aioTransfer_ok cb op event desc
+proc aioPush 2 rw---/rwadm aioTransfer userOk
+flow aioPush Plan_aioPush
+proc aioSubmit 3 r----/rwadm aioPush userOk
+flow aioSubmit Plan_aioSubmit
+cut aioSubmit scan Plan_aioSubmit_scan p n vec i
+proc aioDrain 3 rw---/rwadm kCopy userOk
+flow aioDrain Plan_aioDrain
+cut aioDrain scan Plan_aioDrain_scan p n out used head i
+proc aioGet 4 r----/rwadm aioDrain userOk
+flow aioGet Plan_aioGet
+proc aioCall 1 rw---/rwadm aioFind aioGet aioSetup aioSubmit taskPid userOk
+flow aioCall Plan_aioCall
+law AioOwner : AioOwnerLaw
+law AioPublish : AioPublishLaw
+law AioConsume : AioConsumeLaw
+law AioResident : AioResidentLaw
+module UDP 66ff8cafc3b69caddfad81aeb1b60df087aa96b7f4f11fb988653a036bff9d80
+proc udpClose 1 rw---/rw---
+flow udpClose Plan_udpClose
+proc udpReady 1 r----/r----
+flow udpReady Plan_udpReady
+proc udpFind 1 r-a--/r-a--
+flow udpFind Plan_udpFind udpSlots
+cut udpFind scan Plan_udpFind_scan port s left
+proc udpOpen 2 -w---/rwadm fdEntry fdFree fdInstall udpFind
+flow udpOpen Plan_udpOpen
+proc udpBind 2 rw---/rwa-- udpFind
+flow udpBind Plan_udpBind
+cut udpBind retry Plan_udpBind_retry s port
+proc udpAuto 1 r----/rwa-- udpBind
+flow udpAuto Plan_udpAuto
+proc udpAddr 3 r----/rwadm userOk
+flow udpAddr Plan_udpAddr
+proc udpSet 4 -w---/rwadm udpAddr udpAuto udpBind
+flow udpSet Plan_udpSet
+proc udpEmit 4 rw---/rwadm userOk
+flow udpEmit Plan_udpEmit
+cut udpEmit emit Plan_udpEmit_emit ptr size n packed i
+proc udpName 4 r----/rwadm udpEmit
+flow udpName Plan_udpName
+proc udpAdmit 3 -----/-----
+flow udpAdmit Plan_udpAdmit
+proc udpPush 4 rw---/rwadm kAlloc kCopy udpAdmit
+flow udpPush Plan_udpPush
+cut udpPush allocated Plan_udpPush_allocated dst source buf n depth p
+proc udpSend 4 rw---/rwadm udpAuto udpFind udpPush userOk
+flow udpSend Plan_udpSend
+cut udpSend lookup Plan_udpSend_lookup s buf n port
+proc udpWrite 3 r----/rwadm udpAuto udpSend
+flow udpWrite Plan_udpWrite
+proc udpRecv 6 rw---/rwadm kCopy udpEmit userOk
+flow udpRecv Plan_udpRecv
+cut udpRecv copy Plan_udpRecv_copy buf n flags ptr size p len
+cut udpRecv name Plan_udpRecv_name n flags ptr size p len
+proc udpError 1 rw---/rw---
+flow udpError Plan_udpError
+proc udpIO 4 r----/rwadm udpError udpRecv udpWrite
+flow udpIO Plan_udpIO
+proc udpPacket 5 r----/rwadm udpAddr udpError udpRecv udpSend udpWrite
+flow udpPacket Plan_udpPacket
+proc udpCall 1 r----/rwadm fdEntry udpName udpOpen udpPacket udpSet
+flow udpCall Plan_udpCall
+cut udpCall packet Plan_udpCall_packet frame s a b nr
+cut udpCall name Plan_udpCall_name s a b nr
+cut udpCall set Plan_udpCall_set s a b nr
+proc udpStageTarget 3 r----/rwadm udpAuto
+flow udpStageTarget Plan_udpStageTarget
+proc udpStageDeliver 4 rw---/rwadm udpFind udpPush
+flow udpStageDeliver Plan_udpStageDeliver
+proc udpStageSend 6 r----/rwadm udpAuto udpError udpStageDeliver udpStageTarget
+flow udpStageSend Plan_udpStageSend
+proc udpStageTake 4 rw---/rwadm kCopy
+flow udpStageTake Plan_udpStageTake
+proc udpStageRecv 4 r----/rwadm udpError udpStageTake
+flow udpStageRecv Plan_udpStageRecv
+law UDPStageRecvGuard : UDPStageRecvGuardSpec
+law UDPStageSendGuard : UDPStageSendGuardSpec
+law UDPStageTargetGuard : UDPStageTargetGuardSpec
+law UDPStageTakeGuard : UDPStageTakeGuardSpec
+law UDPAdmission : UDPAdmissionSpec
+law UDPSendGuard : UDPSendGuardSpec
+law UDPLoopback : UDPLoopbackSpec
+module SelfVectors da2e08ca49b1ea143d8d4a4be157ae57ce4a2679cdc51a4294b08792d7c75650
+proc storageSelf 2 r-a--/rwadm kCopy selfAdmission selfLengths selfTransfer taskPid userOk
+flow storageSelf Plan_storageSelf selfRows
+proc selfAdmission 5 -----/-----
+flow selfAdmission Plan_selfAdmission
+proc selfLimit 3 -----/-----
+flow selfLimit Plan_selfLimit
+proc selfTransfer 4 rw---/rwadm selfLimit selfMove
+flow selfTransfer Plan_selfTransfer
+cut selfTransfer step Plan_selfTransfer_step src a dst b total
+proc selfLengths 2 r----/r----
+flow selfLengths Plan_selfLengths
+cut selfLengths scan Plan_selfLengths_scan rows count any
+proc selfMove 3 --a--/rwadm kCopy userOk
+flow selfMove Plan_selfMove selfStage
+law SelfConfined : SelfConfinedLaw
+law SelfBounded : SelfBoundedLaw
+law SelfChecked : SelfCheckedLaw
+law SelfProgress : SelfProgressLaw
+law SelfEntry : SelfEntryLaw
+module Ring 5ec1c7080bf5880f52a78decfc3d85798fc6e3dba8a7d2c32ee1b4901a95a964
+proc ringSlot 0 r-a--/r-a--
+flow ringSlot Plan_ringSlot ringPool
+cut ringSlot scan Plan_ringSlot_scan h stop
+proc ringInit 2 rw---/rwadm kAlloc kZero
+flow ringInit Plan_ringInit
+proc ringParams 2 -w---/rwadm kZero
+flow ringParams Plan_ringParams
+proc ringSetup 1 rw---/rwadm fdEntry fdFree fdInstall ringInit ringParams ringSlot userOk
+flow ringSetup Plan_ringSetup
+cut ringSetup round Plan_ringSetup_round p n v
+proc ringClose 1 rw---/rw---
+flow ringClose Plan_ringClose
+proc ringReady 1 r----/r----
+flow ringReady Plan_ringReady
+proc ringMap 6 r----/rwadm shBind
+flow ringMap Plan_ringMap
+law RingReusable : RingReusableLaw
+law RingBounded : RingBoundedLaw
+law RingMapOnly : RingMapOnlyLaw
+proc ringOp 1 r----/rwadm fdEntry fdTransfer volumeSync
+flow ringOp Plan_ringOp
+cut ringOp file Plan_ringOp_file sqe op pos buf n
+proc ringReport 2 -w---/-w---
+flow ringReport Plan_ringReport
+cut ringReport loop Plan_ringReport_loop p n i
+proc ringRegister 1 r----/rwadm fdEntry ringReport userOk
+flow ringRegister Plan_ringRegister
+cut ringRegister scan Plan_ringRegister_scan p n size i
+law RingDecode : RingDecodeLaw
+law RingAccess : RingAccessLaw
+law RingHeader : RingHeaderLaw
+law RingSupport : RingSupportLaw
+law RingProbe : RingProbeLaw
+law RingZero : RingZeroLaw
+proc ringEnter 2 rw---/rwadm ringOp
+flow ringEnter Plan_ringEnter
+cut ringEnter walk Plan_ringEnter_walk h flags want minimum p n cap head tail pending used done
+law RingBudget : RingBudgetLaw
+proc ringCall 1 r----/rwadm fdEntry ringEnter ringRegister ringSetup
+flow ringCall Plan_ringCall
+law RingGuarded : RingGuard
+module TtyRead fdaf0688e5948014d555f74fcdc5d8c88560af634c303aebb66f14792a4bd5ed
+proc ptyReady 1 r----/r----
+flow ptyReady Plan_ptyReady
+proc ptyRead 5 rw---/rwadm kCopy userOk
+flow ptyRead Plan_ptyRead
+cut ptyRead scan Plan_ptyRead_scan q ring master buf n avail head len
+cut ptyRead deliver Plan_ptyRead_deliver q ring master buf len take
+law TtyScanChecked : TtyScanLaw
+law TtyCopyChecked : TtyCopyLaw
+law TtyPollChecked : TtyPollLaw
+law TtyEntryChecked : TtyEntryLaw
+module TtyWrite c6cef032f67e1e032b3d1cb9187eff176cc9b22944715a4cbe6cf55695677254
+proc ptyEmit 3 rw---/rw---
+flow ptyEmit Plan_ptyEmit
+cut ptyEmit emit Plan_ptyEmit_emit h packed size used pos
+proc ptyEcho 3 r----/rw--- ptyEmit
+flow ptyEcho Plan_ptyEcho
+proc ptyAppend 4 rw---/rw--- ptyEcho
+flow ptyAppend Plan_ptyAppend
+proc ptyRub 3 rw---/rw--- ptyEcho ptyEmit
+flow ptyRub Plan_ptyRub
+cut ptyRub visual Plan_ptyRub_visual h kill used base flags need
+cut ptyRub repeat Plan_ptyRub_repeat h used need
+proc ptyInput 2 rw---/rwad- ptyAppend ptyEcho ptyRaise ptyRub
+flow ptyInput Plan_ptyInput
+cut ptyInput map Plan_ptyInput_map h c flags y canon
+cut ptyInput edit Plan_ptyInput_edit h c y canon
+cut ptyInput queue Plan_ptyInput_queue h c canon mark
+proc ptyWrite 5 r----/rwadm ptyEcho ptyInput userOk
+flow ptyWrite Plan_ptyWrite
+cut ptyWrite next Plan_ptyWrite_next desc h master buf n i
+cut ptyWrite finish Plan_ptyWrite_finish i
+law TtyReservationChecked : TtyReservationLaw
+law TtyPublicationChecked : TtyPublicationLaw
+module TtyNodes 26788255319345be09a0fb6021f7851350868842a6ed78916245e18d49e31ea9
+proc ptyDetach 1 rw---/rwa-- nsSlot
+flow ptyDetach Plan_ptyDetach
+proc ptyAttach 1 rw---/rwa-- nsSlot
+flow ptyAttach Plan_ptyAttach
+proc ptyNodes 0 rwa--/rwadm kCopy nsAdd nsDir ptyDetach
+flow ptyNodes Plan_ptyNodes ttySlaveDir ttyMaster ttyAltMaster ttyConsole ptyTable ttySlaveName
+cut ptyNodes loop Plan_ptyNodes_loop i
+proc ptyDev 1 --a--/--a--
+flow ptyDev Plan_ptyDev ttyMaster ttyAltMaster ttyConsole ptyTable
+law TtyDetachChecked : TtyDetachProtocol
+law TtyAttachChecked : TtyAttachProtocol
+module TtySettings 0aea8b0712458ab9fa78e47405afc6dcdac33e3d2dace517fb773df9f7c8d641
+proc ptyDefault 1 -w---/-w---
+flow ptyDefault Plan_ptyDefault
+proc ptyFlush 3 -w---/-w---
+flow ptyFlush Plan_ptyFlush
+proc ptyVisible 2 r----/r----
+flow ptyVisible Plan_ptyVisible
+cut ptyVisible scan Plan_ptyVisible_scan n data pos count
+proc ptyTransition 2 rw---/rw---
+flow ptyTransition Plan_ptyTransition
+cut ptyTransition walk Plan_ptyTransition_walk canon n data pos
+proc ptySet 3 rw---/rwadm kCopy ptyFlush ptyTransition userOk
+flow ptySet Plan_ptySet
+proc ptySettings 4 rw---/rwadm kCopy ptyFlush ptyRaise ptySet ptyVisible userOk
+flow ptySettings Plan_ptySettings
+law TtyAccessChecked : TtyAccess
+law TtyPublishChecked : TtyPublish
+module TtyJob a782d3d45e99ca20005b06ed7fb9e19f21a86b47fcc9feefc790ec8d928590a1
+proc ptyOwner 1 r-a--/r-a--
+flow ptyOwner Plan_ptyOwner ptyTable
+cut ptyOwner scan Plan_ptyOwner_scan sid h i
+proc ptyDeliver 4 r----/rwad- signalSend signalTarget
+flow ptyDeliver Plan_ptyDeliver
+proc ptyRaise 2 r----/rwad- ptyDeliver taskAt
+flow ptyRaise Plan_ptyRaise
+cut ptyRaise scan Plan_ptyRaise_scan sig sid pg i
+proc ptyClaim 2 rw---/rwa-- ptyOwner
+flow ptyClaim Plan_ptyClaim
+proc ptySession 4 rw---/rwadm identityGroup ptyClaim ptyRaise taskSelf userOk
+flow ptySession Plan_ptySession
+law TtyDeliverChecked : TtyDeliverLaw
+law TtyClaimChecked : TtyClaimLaw
+module TtyState 6354241390027ec0c645a5898f0f3c4157a7efe3611fb455b2f772d265a61145
+proc ptyFree 0 r-a--/r-a--
+flow ptyFree Plan_ptyFree ptyTable
+cut ptyFree scan Plan_ptyFree_scan h stop
+proc ptyMaster 2 rw---/rwadm fdEntry fdInstall kAlloc kZero ptyAttach ptyDefault ptyDetach ptyFree
+flow ptyMaster Plan_ptyMaster
+cut ptyMaster reset Plan_ptyMaster_reset num flags h
+proc ptySlave 3 rw---/rwadm fdEntry fdInstall ptyClaim taskSelf
+flow ptySlave Plan_ptySlave
+proc ptyOpen 3 r-a--/rwadm ptyMaster ptyOwner ptySlave taskSelf
+flow ptyOpen Plan_ptyOpen ttyMaster ttyAltMaster ttyConsole ptyTable
+cut ptyOpen slot Plan_ptyOpen_slot num node flags h p
+proc ptyClose 1 rw---/rwad- ptyDetach ptyRaise
+flow ptyClose Plan_ptyClose
+proc ptyIO 4 r----/rwadm ptyRead ptyWrite
+flow ptyIO Plan_ptyIO
+law PtyReusable : PtyReusableLaw
+law PtyWiped : PtyWipedLaw
+law PtyPublished : PtyPublishedLaw
+law PtySource : PtySourceLaw
+law PtyBound : PtyBoundLaw
+law PtyAdmitted : PtyAdmittedLaw
+module Open 33ae31ecce9f9e2c6b660fdd82360dffd140b378c165b4d6ac6dc71466b8a2a5
+proc fdOpen 5 r-a--/rwadm fdFree fdInstall fdResize fifoOpen fsCreate fsNoFollow fsNode fsPath kStrEq procFile procTag ptyOpen watchEvent
+flow fdOpen Plan_fdOpen fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsState
+cut fdOpen lookup Plan_fdOpen_lookup num canon flags mode
+cut fdOpen existing Plan_fdOpen_existing num node flags kind
+cut fdOpen regular Plan_fdOpen_regular num node flags kind
+law HowTailRejectChecked : HowTailReject
+law HowTailAdvanceChecked : HowTailAdvance
+law WalkScopeChecked : WalkScope
+law TerminalRouteChecked : TerminalRoute
+law ProcOpenRouteChecked : ProcOpenRoute
+law HowScopeChecked : HowScope
+proc openHowCall 1 r-a--/rwadm fdMode fdOpen fdResize fsNode fsPath userOk watchEvent
+flow openHowCall Plan_openHowCall nsState
+cut openHowCall tail Plan_openHowCall_tail dir b c d n
+cut openHowCall fields Plan_openHowCall_fields dir b c
+module TtyControl 7a87dec8f5a63250a808736faf382160557d9ca607cda3518cc5fbad945e47fd
+proc ptyIoctl 3 rw---/rwadm fdFree ptySession ptySettings ptySlave userOk
+flow ptyIoctl Plan_ptyIoctl
+law TtyControlSafe : TtyControlSafety
+module ProcEmit c265c5b24eec034d5d3f247a4c49d9915539d25c9c4953a989ab62b62d2c5e54
+proc procBytes 3 rw---/rwadm kCopy
+flow procBytes Plan_procBytes
+proc procByte 2 rw---/rw---
+flow procByte Plan_procByte
+proc procText 2 r----/rwadm procBytes
+flow procText Plan_procText
+cut procText scan Plan_procText_scan out src n
+proc procNumber 2 -wad-/rwadm procBytes
+flow procNumber Plan_procNumber procDigits
+cut procNumber digit Plan_procNumber_digit out value n
+proc procHex 2 -wad-/rwadm procBytes
+flow procHex Plan_procHex procDigits
+cut procHex digit Plan_procHex_digit out value n
+law EmitSpan : EmitSpanBound
+law EmitSingle : EmitSingleBound
+module ProcBoot e610654a7a9165d6527d19a9ad8a5eb1d7346aafce58b18821c1b28e8b1ddb7f
+proc procBoot 0 -wa--/rwadm nsAdd nsDir
+flow procBoot Plan_procBoot procNodes pbSys pbKernel pbCmdline pbEnviron pbAuxv pbComm pbStatus pbMaps pbStatm pbMeminfo pbUptime pbVersion pbHostname pbOstype pbOsrelease pbDomainname pbPidmax
+proc procTag 1 r-a--/r-a--
+flow procTag Plan_procTag procNodes
+law PBRegistrationChecked : PBRegistration
+law PBMembershipChecked : PBMembership
+module ProcWindow 7a55584cdfa65e6210b84f25d31aa68ce629dfe5159a7d41e8f3710c8cba9ba5
+law WindowReadable : WindowReadableLaw
+law WindowSnapshot : WindowSnapshotLaw
+proc procCapture 0 rwa--/rwadm kCopy taskSelf
+flow procCapture Plan_procCapture procPending
+proc procRange 3 -----/rwadm procBytes userOk
+flow procRange Plan_procRange
+proc procArgs 2 r----/rwadm procBytes procRange taskSelf
+flow procArgs Plan_procArgs
+module ProcIdentity 701ab974a8f41523335dbf4d1f922e5619d682b55728fee2ec67196896ff6018
+proc procIdentity 2 r----/rwadm piComm piStatus taskSelf
+flow procIdentity Plan_procIdentity
+proc piComm 3 r----/rw--- procByte
+flow piComm Plan_piComm
+cut piComm scan Plan_piComm_scan out escaped p i
+proc piCount 1 r----/r-a-- taskAt
+flow piCount Plan_piCount
+cut piCount scan Plan_piCount_scan leader i n
+proc piLine 4 -----/rwadm procByte procHex procNumber procText
+flow piLine Plan_piLine
+proc piStatus 3 r-a--/rwadm piComm piCount piLine procByte procText signalState
+flow piStatus Plan_piStatus piName piState piRun piSleep piDead piTgid piPid piParent piUid piGid piGroup piSession piThreads piPending piBlocked
+cut piStatus show Plan_piStatus_show out leader self label
+law PiAdmitted : PiAdmittedLaw
+law PiLive : PiLiveLaw
+law PiBounded : PiBoundedLaw
+law PiSources : PiSourcesLaw
+module ProcSystem cb10b8d7813e8eedfbf05a12b3d8015f004e1dce26d26183e734b2256278f9b6
+proc procIdle 0 rwa--/rwadm kIdle kTicks
+flow procIdle Plan_procIdle procIdleTicks
+proc psKiB 3 --a--/rwadm procByte procNumber procText
+flow psKiB Plan_psKiB psUnit
+proc psTime 2 ---d-/rwadm procByte procNumber
+flow psTime Plan_psTime
+proc procSystem 2 r-a--/rwadm cpuCount kAvailable kMemory kTicks procByte procNumber procText psKiB psTime
+flow procSystem Plan_procSystem platformSys platformNode platformRelease platformVersion platformDomain psTotal psFree psAvail psVersion procIdleTicks
+law IdleChargeChecked : IdleChargeLaw
+law ProcSystemSnapshot : ProcSnapshotLaw
+module ProcMaps 52f5545b6414dae68906f02d9de2a64f75f30438f3897c598bf2ead4d9c703ed
+proc pmNext 2 -----/-----
+flow pmNext Plan_pmNext
+proc pmLeaf 1 r----/r---- PageAllowed pgDecode
+flow pmLeaf Plan_pmLeaf
+proc pmFlag 3 -----/rw--- procByte
+flow pmFlag Plan_pmFlag
+proc pmSuffix 2 --a--/rwadm procText
+flow pmSuffix Plan_pmSuffix pmShared pmTail
+proc pmLine 4 -----/rwadm pmFlag pmSuffix procByte procHex
+flow pmLine Plan_pmLine
+proc pmStat 3 --a--/rwadm procByte procNumber procText
+flow pmStat Plan_pmStat pmZeros
+proc procMaps 2 -----/rwadm pgDecode pgWalk pmLeaf pmLine pmNext pmStat
+flow procMaps Plan_procMaps
+cut procMaps scan Plan_procMaps_scan out tag va start prior total resident
+law PmLeafGuard : PmLeafLaw
+law PmStepGuard : PmStepLaw
+law PmLineGuard : PmLineLaw
+law PmStatGuard : PmStatLaw
+law PmScanGuard : PmScanLaw
+module ProcFile bd153b64a385b42e6b09ac42653697bfd50b90c075b207b2eb57fed6a936405c
+proc procSlot 1 r-a--/r-a--
+flow procSlot Plan_procSlot procTable
+cut procSlot scan Plan_procSlot_scan desc h stop
+proc procRender 2 -----/rwadm procArgs procIdentity procMaps procSystem
+flow procRender Plan_procRender
+proc procFile 4 rw---/rwadm fdEntry fdInstall kAlloc kZero procRender procSlot
+flow procFile Plan_procFile
+cut procFile render Plan_procFile_render num node flags tag h
+proc procClose 1 -w---/rwa-- procSlot
+flow procClose Plan_procClose
+proc procIO 5 rw---/rwadm kCopy procSlot userOk
+flow procIO Plan_procIO
+cut procIO read Plan_procIO_read desc buf count pos h offset
+cut procIO copy Plan_procIO_copy desc buf pos h offset n
+law ProcMatched : ProcMatchedLaw
+law ProcPublished : ProcPublishedLaw
+law ProcReleased : ProcReleasedLaw
+law ProcPosition : ProcPositionLaw
+law ProcSpan : ProcSpanLaw
+law ProcCopy : ProcCopyLaw
+law ProcPrivate : ProcPrivateLaw
+module ClockControl 20e20e1d38115706434f8ef0799f107b0bacc242985355ea3c8de4c8b05d7df7
+law TimexGuardChecked : TimexGuardLaw
+law ClockSetterChecked : ClockSetterLaw
+proc platformClockAdjust 2 rw-d-/rwadm kTicks kZero userOk wallSeconds
+flow platformClockAdjust Plan_platformClockAdjust
+proc platformClockSet 3 r----/rwadm userOk
+flow platformClockSet Plan_platformClockSet
+module Sealed 899dd66f683081586843bdab9c4f8c5a478c0def2bd59a9f6c41b7bf290ec825
+proc vmaLocked 2 r----/r-a-- taskSelf
+flow vmaLocked Plan_vmaLocked
+cut vmaLocked scan Plan_vmaLocked_scan a endVA slot stop
+proc vmaInsert 3 rw---/rw---
+flow vmaInsert Plan_vmaInsert
+cut vmaInsert scan Plan_vmaInsert_scan slot stop a endVA
+cut vmaInsert publish Plan_vmaInsert_publish slot a endVA
+proc vmaDiscard 2 -----/rwadm pgDecode residencyLeaf vmaLocked
+flow vmaDiscard Plan_vmaDiscard
+cut vmaDiscard walk Plan_vmaDiscard_walk pos limit
+proc vmaSeal 3 r----/rwadm memRound pgLimit residencyLeaf taskSelf vmaInsert
+flow vmaSeal Plan_vmaSeal
+cut vmaSeal probe Plan_vmaSeal_probe leader a pos limit
+law SealOwner : SealOwnerLaw
+law SealIntersects : SealIntersectsLaw
+law SealOrigin : SealOriginLaw
+law SealUnion : SealUnionLaw
+law SealPublish : SealPublishLaw
+law SealProbe : SealProbeLaw
+law SealAdmit : SealAdmitLaw
+law SealDiscard : SealDiscardLaw
+module FileFlags 6b6d808e69fee456287b8fe56ceca891148bb0e72e9a1b4ebbbc1dad9f24c1e3
+proc attrInput 2 r----/rwadm userOk
+flow attrInput Plan_attrInput
+cut attrInput scan Plan_attrInput_scan buf size pos
+proc attrNode 4 rwa--/rwadm fsAt kZero nsInside userOk watchEvent
+flow attrNode Plan_attrNode attrBits nsPersist nsState
+proc attrTarget 6 r-a--/rwadm attrNode fdLookup fsCwd fsNoFollow fsNode fsPath userOk
+flow attrTarget Plan_attrTarget nsState
+proc attrGuard 6 -----/rwadm attrInput attrTarget
+flow attrGuard Plan_attrGuard
+proc attrCall 1 r----/rwadm attrGuard
+flow attrCall Plan_attrCall
+proc attrCtl 3 r----/rwadm attrInput attrNode
+flow attrCtl Plan_attrCtl
+law AttrAdmission : AttrAdmissionSpec
+law AttrChecked : AttrCheckedSpec
+law AttrFields : AttrFieldsSpec
+module Comparison e3f8d46bb9e7882920d7f73d905a65fd155b527a8375f79242cd9e12bdd7aa59
+proc compareCall 1 r----/r-a-- fdLookup taskTid
+flow compareCall Plan_compareCall
+cut compareCall scan Plan_compareCall_scan a b i
+law ComparisonAccess : ComparisonAccessSpec
+law ComparisonFirst : ComparisonFirstSpec
+module FileHandle d2df390cf2390dbf57cd395d3acb7a53c1c75b88760ea762d2af4e38ce67c5cd
+proc fhOpen 2 r----/rwadm fdLookup identityEmpty userOk
+flow fhOpen Plan_fhOpen
+proc fhCopy 3 rw---/rwadm userOk
+flow fhCopy Plan_fhCopy
+proc fhNode 2 r----/rwadm fhCopy nsReserved
+flow fhNode Plan_fhNode
+proc fhLookup 4 r-a--/rwadm fdLookup fhNode fhText fsNoFollow fsNode fsPath userOk
+flow fhLookup Plan_fhLookup nsState
+proc fileHandleCall 1 r----/rwadm fhLookup fhOpen
+flow fileHandleCall Plan_fileHandleCall
+proc fhText 1 r----/rwadm userOk
+flow fhText Plan_fhText
+cut fhText scan Plan_fhText_scan p left
+law HandleCapacity : HandleCapacityLaw
+law HandleDenied : HandleDeniedLaw
+law HandleOrigin : HandleOriginLaw
+law HandlePublic : HandlePublicLaw
+module Fifo 279d849230d9298319d19222061149977bbd0dedc10d159abc660064cae53d8d
+proc fifoFind 1 rwa--/rwadm kAlloc
+flow fifoFind Plan_fifoFind fifoList
+cut fifoFind scan Plan_fifoFind_scan head p spare node
+proc fifoWaitSlot 1 --a--/r-a-- taskAt
+flow fifoWaitSlot Plan_fifoWaitSlot fifoWaits
+proc fifoCookie 1 --ad-/--ad-
+flow fifoCookie Plan_fifoCookie fdStore fifoEpochs
+proc fifoReady 1 r----/r-ad- fifoCookie
+flow fifoReady Plan_fifoReady
+cut fifoReady hangup Plan_fifoReady_hangup desc p mode mask
+cut fifoReady output Plan_fifoReady_output p mask
+proc fifoArrive 3 rw---/rw---
+flow fifoArrive Plan_fifoArrive
+proc fifoLeave 2 rw---/rw---
+flow fifoLeave Plan_fifoLeave
+cut fifoLeave check Plan_fifoLeave_check p
+proc fifoClose 1 r----/rw--- fifoLeave
+flow fifoClose Plan_fifoClose
+proc fifoAbort 1 rw---/rwa-- fifoLeave fifoWaitSlot
+flow fifoAbort Plan_fifoAbort
+proc fifoBind 5 -w---/rwadm fdEntry fdInstall fifoCookie
+flow fifoBind Plan_fifoBind
+proc fifoResume 1 rw---/rwadm fdFree fifoBind fifoLeave fifoWaitSlot
+flow fifoResume Plan_fifoResume
+cut fifoResume compare Plan_fifoResume_compare slot p flags before now
+proc fifoOpen 3 rw---/rwadm fifoArrive fifoBind fifoFind fifoWaitSlot taskSelf
+flow fifoOpen Plan_fifoOpen
+cut fifoOpen lookup Plan_fifoOpen_lookup num node flags mode
+cut fifoOpen block Plan_fifoOpen_block node flags mode p now
+cut fifoOpen publish Plan_fifoOpen_publish num node flags mode p now
+law FifoAdmission : FifoAdmissionLaw
+law FifoPending : FifoPendingLaw
+law FifoImmediate : FifoImmediateLaw
+law FifoInstalled : FifoInstalledLaw
+law FifoTransfer : FifoTransferLaw
+law FifoCancelled : FifoCancelledLaw
+law FifoReclaimed : FifoReclaimedLaw
+law FifoHangup : FifoHangupLaw
+module Services 7eff0a64fbd07e1f801ebafbcb9d189dfe1e843f373436695efac46a1d8c30bb
+proc serviceCall 2 -----/rwadm aioCall attrCall clockEvent compareCall fileHandleCall futexVCall mqCall multiCall numaCall optionCall pdCall rangeHintsCall ringCall rseqCall sdCall segmentCall semCall sysMessage watchCall
+flow serviceCall Plan_serviceCall
+law serviceCases : ServiceCases
+law serviceGuarded : ServiceLaw
+module Twin 1872f65cb50765ff15005277ae2fd7bd3b7e1d2d8130755456109cfc436bed1d
+proc twinCandidate 2 r----/r----
+flow twinCandidate Plan_twinCandidate
+proc twinSnapshot 2 -----/rwadm kCopy
+flow twinSnapshot Plan_twinSnapshot
+proc twinStart 0 rwa--/rwadm cpuCount kHalt taskAt taskSelf twinCandidate twinDoor twinSnapshot
+flow twinStart Plan_twinStart twinState twinPage
+cut twinStart scan Plan_twinStart_scan p self i left
+proc twinJoin 0 rwa--/rwadm kHalt twinDoor twinSnapshot
+flow twinJoin Plan_twinJoin twinState twinPage
+law TwinAdmissionChecked : TwinAdmissionLaw
+law TwinJoinChecked : TwinJoinLaw
+law TwinOwnerChecked : TwinOwnerLaw
+law TwinLaunchChecked : TwinLaunchLaw
+module Device 58e305b57f8c1377831eb643385c029cde9fec38be521f75153b48b2e24d0624
+proc devIO 5 rwa--/rwadm burstBytes kCopy
+flow devIO Plan_devIO burstEnabled deviceRecord
+cut devIO header Plan_devIO_header op a b n buf
+cut devIO send Plan_devIO_send op n buf p data
+proc twinDoor 1 rwa--/rwadm burstBytes
+flow twinDoor Plan_twinDoor burstEnabled twinPage
+law DeviceCommand : forall (x : W64), WSame (wAnd 0xc0000000 (wOr (DoorPage x) 0x80000000)) 0x80000000
+law TwinCommand : forall (x : W64), WSame (wAnd 0xc0000000 (wOr (DoorPage x) 0xc0000000)) 0xc0000000
+law DeviceAddress : forall (x : W64), WSame (wAnd 0x3fffffff (wOr (DoorPage x) 0x80000000)) (DoorPage x)
+law TwinAddress : forall (x : W64), WSame (wAnd 0x3fffffff (wOr (DoorPage x) 0xc0000000)) (DoorPage x)
+law DeviceVisible : DeviceBound

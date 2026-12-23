@@ -1,0 +1,116 @@
+import Words
+
+# memName checks each byte separately so an unterminated 250-byte name
+# and a fault before that point have different errno results.
+def Plan_memName (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (user : V -> V -> V -> (V -> R) -> R) (scan : V -> V -> R) (p : V) : R :=
+  scan p (lit 0xfa)
+
+def Plan_memName_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (user : V -> V -> V -> (V -> R) -> R) (scan : V -> V -> R) (p left : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let next := sat left one;
+  user p one z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
+    (read8 p z (fun (ch : V) => eq ch z (ret z)
+      (eq next z (ret (wrap z (lit 0x16))) (scan (plus p one) next)))))
+
+def Plan_memFile (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (free : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (alloc nameOk : V -> (V -> R) -> R) (serial frame : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let page := lit 0x1000;
+  let oom := ret (wrap z (lit 0xc));
+  let publish := fun (flags num node data count : V) =>
+    let meta := plus node (lit 0x40);
+    let ino := plus count one;
+    let seals := bxor (shr (band flags (lit 0x2)) one) one;
+    let mode := bor (shl (band flags one) (lit 0x13)) (lit 0x8002);
+    write64 serial z ino (write64 meta z one (write64 meta (lit 0x8) seals
+      (write64 node (lit 0x8) data (write64 node (lit 0x18) page
+        (write64 node (lit 0x20) (lit 0x81ff) (write64 node (lit 0x28) (plus ino (lit 0x10000))
+          (write64 node (lit 0x38) meta (install num node mode z (fun (fd : V) => ret fd)))))))));
+  let reserve := fun (flags num : V) => lt num (lit 0x100)
+    (alloc (lit 0x80) (fun (node : V) => eq node z oom
+      (alloc page (fun (data : V) => eq data z oom (read64 serial z (publish flags num node data)))))) (ret num);
+  read64 frame (lit 0x48) (fun (name : V) => read64 frame (lit 0x50) (fun (flags : V) =>
+    eq (band flags (lit 0xfffffffc)) z
+      (nameOk name (fun (rc : V) => eq rc z (free z (reserve flags)) (ret rc)))
+      (ret (wrap z (lit 0x16)))))
+
+def Plan_memAdd (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (meta raw : V) : R :=
+  let z := lit 0x0;
+  let value := band raw (lit 0xffffffff);
+  let slot := lit 0x8;
+  eq (band value (lit 0xffffffe0)) z
+    (read64 meta slot (fun (old : V) =>
+      let commit := write64 meta slot (bor old value) (ret z);
+      eq (band old (lit 0x1)) z
+        (eq (band value slot) z commit
+          (read64 meta (lit 0x18) (fun (writers : V) => eq writers z commit (ret (wrap z (lit 0x10))))))
+        (ret (wrap z (lit 0x1)))))
+    (ret (wrap z (lit 0x16)))
+
+def Plan_memSeals (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (add : V -> V -> (V -> R) -> R) (desc cmd value : V) : R :=
+  let z := lit 0x0;
+  let bad := ret (wrap z (lit 0x16));
+  let done := fun (v : V) => ret v;
+  let operate := fun (meta : V) => eq cmd (lit 0x40a) (read64 meta (lit 0x8) done)
+    (eq cmd (lit 0x409) (add meta value done) bad);
+  let check := fun (meta : V) => eq meta z bad
+    (read64 meta z (fun (kind : V) => eq kind (lit 0x1) (operate meta) bad));
+  read64 desc (lit 0x18) (fun (kind : V) => eq kind z
+    (read64 desc z (fun (node : V) => eq node z bad (read64 node (lit 0x38) check))) bad)
+
+def Plan_memWrite (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V) : R :=
+  let z := lit 0x0;
+  read64 node (lit 0x38) (fun (meta : V) => eq meta z (ret z)
+    (read64 meta (lit 0x8) (fun (seals : V) =>
+      eq (band seals (lit 0x18)) z (ret z) (ret (wrap z (lit 0x1))))))
+
+def Plan_memResize (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node size : V) : R :=
+  let z := lit 0x0;
+  let ok := ret z;
+  let denied := ret (wrap z (lit 0x1));
+  let limit := fun (prev seals aliases : V) =>
+    let movable := eq aliases z ok (ret (wrap z (lit 0x10)));
+    lt size prev (eq (band seals (lit 0x2)) z movable denied)
+      (eq (band seals (lit 0x4)) z
+        (read64 node (lit 0x18) (fun (cap : V) => lt cap size movable ok)) denied);
+  read64 node (lit 0x38) (fun (meta : V) => eq meta z ok
+    (read64 node (lit 0x10) (fun (prev : V) => eq size prev ok
+      (read64 meta (lit 0x8) (fun (seals : V) => read64 meta (lit 0x10) (limit prev seals))))))

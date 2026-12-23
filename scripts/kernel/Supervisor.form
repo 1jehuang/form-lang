@@ -1,12 +1,14 @@
+import ArenaProof
 import AdapterFlow
 import TrapFlow
 import Samples
 import Virtual
 
 import TrapRoute
+import TrapBarrier
 
 system implements Architecture
-# Trusted single-core Multiboot v1 adapter. Kernel allocations are monotone
+# Multiboot v1 adapter with one serialized supervisor. Kernel allocations are monotone
 # within a boot. No guest pointer may become an allocator or loader cursor.
 const KDirect 0xffff800000000000
 const KPageMask 0xfffffffffffff000
@@ -73,7 +75,7 @@ return 0
 end
 
 # fdTransfer validated tag, source and length. The direct monitor reads
-# this aligned supervisor slot while the only CPU is stopped at OUT.
+# this aligned supervisor slot while the supervisor is stopped at OUT.
 proc emitBytes tag source count
 local p v
 p = addr burstEnabled
@@ -128,6 +130,32 @@ goto emit
 done:
 call putByte 32
 return 0
+end
+
+# Only the negotiated, supervisor-only boot page carries host policy.
+# QEMU retains the original capacity and has no peer mailbox.
+proc taskBound
+local p v
+p = addr burstEnabled
+v = load8 p
+if v == 0 goto software
+p = KDirect + 0x9200
+v = load64 p 16
+return v
+software:
+return 64
+end
+
+proc cpuCount
+local p v
+p = addr burstEnabled
+v = load8 p
+if v == 0 goto software
+p = KDirect + 0x9200
+v = load64 p 24
+return v
+software:
+return 1
 end
 
 proc kMemory
@@ -200,7 +228,10 @@ end
 proc kTicks
 local p ticks
 p = addr arena
+# Reserve timestamp zero for disarmed timers, including before the first
+# interrupt. Budgets and charge counters still observe raw ticks.
 ticks = load64 p 32
+ticks = ticks + 1
 return ticks
 end
 
@@ -211,9 +242,16 @@ path = load64 p 40
 return path
 end
 
+# A successful job is not reported to the caller until all volume bytes
+# have reached the durable publish point. Failure never auto-commits.
 proc kExit status
-local msg
+local msg rc
 status = status & 255
+if status != 0 goto report
+rc = call volumeSync
+if rc == 0 goto report
+status = 126
+report:
 msg = addr doneText
 call putByte 10
 call kPuts msg
@@ -278,12 +316,15 @@ envc = load64 ptr 32
 budget = load64 ptr 40
 log = load64 ptr 48
 store64 p budget 16
+log = call trapMode log
 store64 p log 24
 argvec = call imageArgv
 envvec = call imageEnv
 path = load64 argvec
 store64 p path 40
 ok = call fsInit
+if ok == 0 goto refuse
+ok = call volumeMount
 if ok == 0 goto refuse
 ok = call fdInit
 if ok == 0 goto refuse
@@ -340,16 +381,20 @@ done:
 return 0
 end
 
-proc kernelTrap frame
-local vector error ip fault ticks p log msg arg result cs t
-vector = load64 frame Frame_vector
-cs = load64 frame Frame_cs
-if cs != 0x23 goto failed
-p = addr arena
-if vector == 32 goto tick
-if vector != 256 goto failed
-log = load64 p 24
-if log == 0 goto syscall
+# A zero means the certified one-CPU, trace-free short path. The mode is
+# fixed before first entry. Nonzero means synchronization or logging; 2
+# alone requests the peer barrier without printing syscall arguments.
+proc trapMode trace
+local n
+n = call cpuCount
+if n == 1 goto done
+trace = trace | 2
+done:
+return trace
+end
+
+proc trapTrace frame
+local msg arg
 msg = addr callText
 call kPuts msg
 arg = load64 frame Frame_rax
@@ -360,17 +405,44 @@ arg = load64 frame Frame_rsi
 call kHex arg
 arg = load64 frame Frame_rdx
 call kHex arg
+return 0
+end
+
+# The entry prefix reads only the BSP save frame and immutable boot mode.
+# With two CPUs each route must join before touching any task, address
+# space, user pointer, signal, clock, or file. Only the BSP runs services.
+proc kernelTrap frame
+local vector error ip fault ticks p log msg arg result cs t
+vector = load64 frame Frame_vector
+cs = load64 frame Frame_cs
+if cs != 0x23 goto failed
+p = addr arena
+if vector == 32 goto tick
+if vector != 256 goto failed
+log = load64 p 24
+if log == 0 goto syscall
+call twinJoin
+tracing:
+if log == 2 goto syscall
+call trapTrace frame
 syscall:
 result = call linuxCall frame
 if log == 0 goto finish
+if log == 2 goto paired
 call putByte 61
 call kHex result
 call putByte 10
+paired:
+result = call taskComplete frame result
+if result == 0 goto ready
+goto switch
 finish:
 result = call taskComplete frame result
 if result == 0 goto complete
 switch:
-call taskSchedule frame
+result = call taskSchedule frame
+if result != 0 goto deferred
+goto ready
 complete:
 p = addr sigState
 arg = load64 p 8
@@ -379,7 +451,27 @@ result = call signalDispatch frame
 if result != 0 goto switch
 user:
 return 0
+# Task selection can surface an unfinished AP syscall or exception.
+# Never enter ring 3 from that state, and never substitute the BSP CR2.
+deferred:
+vector = load64 frame Frame_vector
+if vector != 256 goto remote
+p = addr arena
+log = load64 p 24
+goto tracing
+remote:
+ip = load64 frame Frame_ip
+t = call taskSelf
+fault = load64 t 440
+goto exception
+ready:
+result = call signalDispatch frame
+if result != 0 goto switch
+launch:
+call twinStart
+return 0
 tick:
+call twinJoin
 ticks = load64 p 32
 ticks = ticks + 1
 store64 p ticks 32
@@ -395,10 +487,12 @@ ticks = ticks + 1
 store64 t ticks Group_ticks
 goto switch
 failed:
+call twinJoin
 error = load64 frame Frame_error
 ip = load64 frame Frame_ip
 fault = call readFault
 if cs != 0x23 goto fatal
+exception:
 # Use the faulting instruction address except for page faults. The
 # hardware supplies a precise CR2 and protection/not-present status.
 arg = 11
@@ -416,7 +510,7 @@ goto deliver
 page:
 error = load64 frame Frame_error
 t = call pgFault fault error
-if t == 1 goto user
+if t == 1 goto launch
 if t == 7 goto bus
 if t != 2 goto classify
 error = 2
@@ -440,7 +534,7 @@ arg = 7
 deliver:
 result = call signalFault frame arg error fault
 if result != 0 goto switch
-return 0
+goto launch
 fatal:
 msg = addr faultText
 call kPuts msg

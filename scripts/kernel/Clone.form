@@ -1,4 +1,4 @@
-import CloneFlow
+import TaskBounds
 import Samples
 
 system implements Architecture
@@ -10,9 +10,106 @@ const cloneVfork 0x4111
 const cloneThread 0x10f00
 const clonePthread 0x50f00
 
+# The root consumes slot zero. All nonzero states, including zombies,
+# hold their charge until task teardown clears the slot. IF stays off
+# from this scan through publication, so no separate busy bit is needed.
+proc taskSpare
+local n i t state
+n = call taskBound
+if n > 64 goto full
+i = 1
+scan:
+if i >= n goto full
+t = call taskAt i
+state = load64 t
+if state == 0 goto vacant
+i = i + 1
+goto scan
+vacant:
+return t
+full:
+return 0
+end
+
+# Only the original 64-byte fields are implemented. Require zero extensions
+# (set_tid, set_tid_size, cgroup), including partial fields and future bytes.
+proc cloneExtent args size
+local ok i addr byte err
+if size > 4096 goto big
+if size < 64 goto invalid
+ok = call userOk args size 0
+if ok == 0 goto fault
+i = 64
+tail:
+if i >= size goto ready
+addr = args + i
+byte = load8 addr
+if byte != 0 goto extension
+i = i + 1
+goto tail
+extension:
+if i >= 88 goto big
+if i >= 72 goto invalid
+err = 0 -% 38
+return err
+ready:
+return 0
+fault:
+err = 0 -% 14
+return err
+invalid:
+err = 0 -% 22
+return err
+big:
+err = 0 -% 7
+return err
+end
+
+# VM implies SIGHAND implies THREAD. NEWUSER implies THREAD and FS.
+# semAccess refuses SEM_UNDO, so no undo list needs splitting.
+proc unshareContext flags
+local t leader alone x err
+x = flags & 0x7e170f80
+if x != flags goto invalid
+if flags == 0 goto success
+t = call taskSelf
+leader = load64 t 16
+alone = call taskAlone leader
+if alone != 0 goto namespaces
+x = flags & 0x10010900
+if x != 0 goto invalid
+namespaces:
+# NEWUSER could grant capabilities, unlike other namespace requests.
+x = flags & 0x10000000
+if x != 0 goto unsupported
+x = flags & 0x6e120080
+if x != 0 goto denied
+x = load64 leader 48
+if x != 0 goto invalid
+if alone != 0 goto success
+x = flags & 0x600
+if x != 0 goto unsupported
+success:
+return 0
+invalid:
+err = 0 -% 22
+return err
+denied:
+err = 0 -% 1
+return err
+unsupported:
+err = 0 -% 95
+return err
+end
+
 proc cloneCall frame
-local nr flags policy stack tls pt ct parent leader child tid root old x src dst err
+local nr flags policy stack tls pt ct parent leader child tid root old x src dst err args size sig span
 nr = load64 frame Frame_rax
+if nr != 272 goto cloning
+flags = load64 frame Frame_rdi
+err = call unshareContext flags
+return err
+cloning:
 flags = cloneFork
 stack = 0
 tls = 0
@@ -21,9 +118,60 @@ ct = 0
 if nr == 57 goto decode
 flags = cloneVfork
 if nr == 58 goto decode
+if nr == 435 goto modern
 if nr != 56 goto unsupported
 flags = load64 frame Frame_rdi
 stack = load64 frame Frame_rsi
+tls = load64 frame Frame_r8
+pt = load64 frame Frame_rdx
+ct = load64 frame Frame_r10
+goto decode
+modern:
+args = load64 frame Frame_rdi
+size = load64 frame Frame_rsi
+err = call cloneExtent args size
+if err == 0 goto fields
+return err
+fields:
+# Keep the actual frame untouched for taskSave, including RDI and RSI.
+flags = load64 args
+sig = load64 args 32
+x = flags & 0x4000ff
+if x != 0 goto invalid
+if sig > 64 goto invalid
+x = flags & 0x18000
+if x == 0 goto sharing
+if sig != 0 goto invalid
+sharing:
+# Unsupported sharing (including glibc spawn PIDFD/CLEAR_SIGHAND) must
+# permit libc's ENOSYS fallback, not silently approximate the request.
+x = flags & cloneOptions
+policy = flags ^ x
+if policy == 0 goto processSignal
+if policy == 0x4100 goto processSignal
+if policy == clonePthread goto pointers
+if policy != cloneThread goto unsupported
+goto pointers
+processSignal:
+if sig != 17 goto unsupported
+pointers:
+flags = flags | sig
+ct = load64 args 16
+pt = load64 args 24
+tls = load64 args 56
+stack = load64 args 40
+span = load64 args 48
+if stack != 0 goto range
+if span != 0 goto invalid
+goto decode
+range:
+if span == 0 goto invalid
+if stack >= 0x800000000000 goto invalid
+x = 0x800000000000 - stack
+if span >= x goto invalid
+# Prepare the downward-growing stack without touching its guard pages.
+# The shared validation path probes the last byte, not the whole VMA.
+stack = stack + span
 decode:
 x = flags & cloneOptions
 policy = flags ^ x
@@ -34,7 +182,7 @@ x = load64 leader 48
 if x != 0 goto invalid
 if policy == cloneVfork goto validate
 # SYSVSEM has no undo state in this kernel.
-if policy == clonePthread goto thread
+if clonePthread == policy goto thread
 if policy != cloneThread goto invalid
 thread:
 if stack == 0 goto invalid
@@ -48,28 +196,26 @@ if x == 0 goto fault
 checkTLS:
 x = flags & 0x80000
 if x == 0 goto checkParent
-tls = load64 frame Frame_r8
 if tls >= 0x800000000000 goto invalid
 checkParent:
 x = flags & 0x100000
 if x == 0 goto checkChild
-pt = load64 frame Frame_rdx
 x = call userOk pt 4 1
 if x == 0 goto fault
 checkChild:
 x = flags & 0x1200000
 if x == 0 goto reserve
-ct = load64 frame Frame_r10
 x = call userOk ct 4 1
 if x == 0 goto fault
 reserve:
-child = call taskVacant
+child = call taskSpare
 if child == 0 goto again
 old = load64 leader 24
 root = old
 if policy != cloneFork goto assign
 root = call spaceClone
 if root == 0 goto nomem
+if root == old goto nomem
 # Check the actual destination before consuming a tid or publishing refs.
 x = flags & 0x1000000
 if x == 0 goto assign
@@ -104,6 +250,11 @@ store64 child 0 128
 store64 child 0 136
 store64 child 0 200
 store64 child 0 368
+# Only a private address space inherits the saved rseq registration.
+if policy == cloneFork goto sequenceReady
+store64 child 0 456
+store64 child 0 464
+sequenceReady:
 if stack == 0 goto setTLS
 store64 child stack 416
 setTLS:
@@ -150,7 +301,8 @@ goto parentTid
 sharedWrite:
 store32 ct tid
 parentTid:
-if pt == 0 goto runnable
+x = flags & 0x100000
+if x == 0 goto runnable
 store32 pt tid
 runnable:
 store64 child 1

@@ -1,0 +1,271 @@
+import PipeFlow
+
+# Parametric safety induction: for any interpretation of the comparison,
+# if its true branch entails <= and its false branch entails reverse <=,
+# every return from the actual clamp is bounded by both inputs.
+theorem PipeClamped (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (count room : V) (S : R -> Prop) (LE : V -> V -> Prop)
+    (self : forall (x : V), LE x x)
+    (order : forall (a b : R), (LE room count -> S a) -> (LE count room -> S b) -> S (lt room count a b))
+    (bounded : forall (x : V), LE x count -> LE x room -> S (ret x)) :
+    S (Plan_pipeMin V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 count room) :=
+  order (ret room) (ret count)
+    (fun (h : LE room count) => bounded room h (self room))
+    (fun (h : LE count room) => bounded count (self count) h)
+
+# Success requires five guard facts about the two actual flag reads.
+# Error branches can discharge S only through EBADF or EINVAL.
+def PipeVoid : Prop := forall (P : Prop), P
+theorem PipePermitted (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a b : V) (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (c d : R), (E x y -> S c) -> ((E x y -> PipeVoid) -> S d) -> S (eq x y c d))
+    (order : forall (x y : V) (c d : R), S c -> ((L x y -> PipeVoid) -> S d) -> S (lt x y c d))
+    (load : forall (p : V) (k : V -> R), (forall (f : V), S (k f)) -> S (read64 p (lit 0x10) k))
+    (bad : S (ret (wrap (lit 0x0) (lit 0x9))))
+    (append : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (allow : forall (f g : V),
+      (E (band f (lit 0x200003)) (lit 0x1) -> PipeVoid) ->
+      (L (lit 0x2) (band f (lit 0x200003)) -> PipeVoid) ->
+      (E (band g (lit 0x200003)) (lit 0x0) -> PipeVoid) ->
+      (L (lit 0x2) (band g (lit 0x200003)) -> PipeVoid) ->
+      E (band g (lit 0x400)) (lit 0x0) -> S (ret (lit 0x0))) :
+    S (Plan_pipeAccess V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 a b) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let mode := fun (v : V) => band v (lit 0x200003);
+  let ap := fun (v : V) => band v (lit 0x400);
+  let deny := ret (wrap z (lit 0x9));
+  let invalid := ret (wrap z (lit 0x16));
+  let check := fun (v : V) => eq (ap v) z (ret z) invalid;
+  let dst := fun (v : V) => eq (mode v) z deny (lt two (mode v) deny (check v));
+  let next := read64 b (lit 0x10) dst;
+  load a (fun (f : V) => eq (mode f) one deny (lt two (mode f) deny next)) (fun (f : V) =>
+    branch (mode f) one deny (lt two (mode f) deny next) (fun (h : E (mode f) one) => bad)
+      (fun (r : E (mode f) one -> PipeVoid) =>
+       order two (mode f) deny next bad (fun (s : L two (mode f) -> PipeVoid) =>
+        load b dst (fun (g : V) =>
+         branch (mode g) z deny (lt two (mode g) deny (check g)) (fun (h : E (mode g) z) => bad)
+           (fun (w : E (mode g) z -> PipeVoid) =>
+            order two (mode g) deny (check g) bad (fun (t : L two (mode g) -> PipeVoid) =>
+             branch (ap g) z (ret z) invalid (allow f g r s w t)
+               (fun (h : E (ap g) z -> PipeVoid) => append)))))))
+
+# No write, load or division rule is supplied. At a pipe-source commit
+# with tee's bit set, the only possible observation is returning n.
+theorem PipeTeePreserves (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (channel : V -> (V -> R) -> R)
+    (emit : V -> V -> V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (clamp slot : V -> V -> (V -> R) -> R)
+    (sink : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sealedTarget regular : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (empty : V -> V -> V -> V -> R) (block : V -> V -> R)
+    (writer distinct : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (n flags src x : V) (S : R -> Prop)
+    (same : forall (a b : R), S a -> S (eq (lit 0x0) (lit 0x0) a b))
+    (marked : forall (a b : R), S b -> S (eq (band flags (lit 0x10)) (lit 0x0) a b))
+    (done : S (ret n)) :
+    S (Plan_pipeMove_commit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+       quot rem read8 read16 read32 read64 write8 write16 write32 write64
+       channel emit resize copy memWrite clamp slot sink sealedTarget regular commit empty block writer distinct (lit 0x0) n flags src x) :=
+  let z := lit 0x0;
+  let consume := rem (plus x n) (lit 0x10000) (fun (head : V) =>
+    read64 src (lit 0x8) (fun (used : V) =>
+      write64 src z head (write64 src (lit 0x8) (sat used n) (ret n))));
+  same (eq (band flags (lit 0x10)) z consume (ret n))
+    (write64 z z (plus x n) (ret n)) (marked consume (ret n) done)
+
+# No observation rule for resize, transfer, offset writes or commit. Only
+# the destination seal query and its nonzero test can justify returning error.
+def PipeSealRefusal : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (PayloadChannel : V -> (V -> R) -> R)
+    (emitBytes : V -> V -> V -> (V -> R) -> R)
+    (fdResize : V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (pipeMin : V -> V -> (V -> R) -> R)
+    (storageSlot : V -> V -> (V -> R) -> R)
+    (sink : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sealedTarget regular : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (empty : V -> V -> V -> V -> R)
+    (block : V -> V -> R)
+    (writer distinct : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p q n flags src dst x y data : V) (error : V) (P : R -> Prop)
+    (deny : forall (k : V -> R), P (k error) -> P (memWrite dst k))
+    (nonzero : forall (a b : R), P b -> P (eq error (lit 0x0) a b))
+    (returned : P (ret error)),
+    P (Plan_pipeMove_sealedTarget V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+      read64 write8 write16 write32 write64 PayloadChannel emitBytes fdResize kCopy memWrite
+      pipeMin storageSlot sink sealedTarget regular commit empty block writer distinct p q n flags src dst x
+      y data)
+
+theorem PipeSealed : PipeSealRefusal :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (PayloadChannel : V -> (V -> R) -> R)
+    (emitBytes : V -> V -> V -> (V -> R) -> R)
+    (fdResize : V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (pipeMin : V -> V -> (V -> R) -> R)
+    (storageSlot : V -> V -> (V -> R) -> R)
+    (sink : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sealedTarget regular : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (empty : V -> V -> V -> V -> R)
+    (block : V -> V -> R)
+    (writer distinct : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p q n flags src dst x y data : V) (error : V) (P : R -> Prop)
+    (deny : forall (k : V -> R), P (k error) -> P (memWrite dst k))
+    (nonzero : forall (a b : R), P b -> P (eq error (lit 0x0) a b))
+    (returned : P (ret error)) =>
+  let permitted := (pipeMin n (lit 0x100000) (fun (n47 : V) =>
+      let room48 := sat (lit 0x4000000) y;
+      eq room48 (lit 0x0)
+      (let rc151 := wrap (lit 0x0) (lit 0x1b);
+      ret rc151)
+      (pipeMin n47 room48 (fun (n50 : V) =>
+        read64 dst (lit 0x10) (fun (room51 : V) =>
+        let tmp52 := plus y n50;
+        lt room51 tmp52
+        (fdResize dst tmp52 (fun (rc54 : V) =>
+          eq rc54 (lit 0x0)
+          (regular p q n50 flags src dst x y data)
+          (ret rc54)))
+        (regular p q n50 flags src dst x y data))))));
+  deny (fun (rc : V) => eq rc (lit 0x0) permitted (ret rc))
+    (nonzero permitted (ret error) returned)
+
+def PipeDirectionLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (permitted : V -> V -> V -> V -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> V -> R)
+    (desc buf count writing : V) (S : R -> Prop) (E : V -> V -> Prop)
+    (named : forall (k : V -> R), S (k (lit 0x17)) -> S (read64 desc (lit 0x18) k))
+    (same : forall (a b : R), S a -> S (eq (lit 0x17) (lit 0x17) a b))
+    (flags : forall (k : V -> R), (forall (f : V), S (k f)) -> S (read64 desc (lit 0x10) k))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> S b -> S (eq x y a b))
+    (bad : S (ret (wrap (lit 0x0) (lit 0x9))))
+    (both : forall (f : V), E (band f (lit 0x200003)) (lit 0x2) -> S (permitted desc buf count writing))
+    (one : forall (f : V), E (band f (lit 0x200003)) writing -> S (permitted desc buf count writing)),
+    S (Plan_pipeIO V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy valid permitted transfer desc buf count writing)
+
+theorem PipeDirection : PipeDirectionLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (permitted : V -> V -> V -> V -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> V -> R)
+    (desc buf count writing : V) (S : R -> Prop) (E : V -> V -> Prop)
+    (named : forall (k : V -> R), S (k (lit 0x17)) -> S (read64 desc (lit 0x18) k))
+    (same : forall (a b : R), S a -> S (eq (lit 0x17) (lit 0x17) a b))
+    (flags : forall (k : V -> R), (forall (f : V), S (k f)) -> S (read64 desc (lit 0x10) k))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> S b -> S (eq x y a b))
+    (bad : S (ret (wrap (lit 0x0) (lit 0x9))))
+    (both : forall (f : V), E (band f (lit 0x200003)) (lit 0x2) -> S (permitted desc buf count writing))
+    (one : forall (f : V), E (band f (lit 0x200003)) writing -> S (permitted desc buf count writing)) =>
+  let ok := permitted desc buf count writing;
+  let deny := ret (wrap (lit 0x0) (lit 0x9));
+  let mode := fun (f : V) => band f (lit 0x200003);
+  let check := fun (f : V) => eq (mode f) (lit 0x2) ok (eq (mode f) writing ok deny);
+  let access := read64 desc (lit 0x10) check;
+  let anon := fun (k : V) => eq k (plus (lit 0x5) writing) ok deny;
+  named (fun (k : V) => eq k (lit 0x17) access (anon k))
+    (same access (anon (lit 0x17)) (flags check (fun (f : V) =>
+      branch (mode f) (lit 0x2) ok (eq (mode f) writing ok deny) (both f)
+        (branch (mode f) writing ok deny (one f) bad))))
+
+def PipeNoAliasLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (PayloadChannel : V -> (V -> R) -> R)
+    (emitBytes : V -> V -> V -> (V -> R) -> R)
+    (fdResize : V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (pipeMin : V -> V -> (V -> R) -> R)
+    (storageSlot : V -> V -> (V -> R) -> R)
+    (sink : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sealedTarget regular : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (empty : V -> V -> V -> V -> R)
+    (block : V -> V -> R)
+    (writer distinct : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a b p q n flags src x data : V) (S : R -> Prop) (E : V -> V -> Prop)
+    (offset : forall (c d : R), S c -> S d -> S (eq q (lit 0x0) c d))
+    (ring : forall (k : V -> R), (forall (dst : V), S (k dst)) -> S (read64 b (lit 0x8) k))
+    (compare : forall (dst : V) (c d : R), S c -> ((E src dst -> PipeVoid) -> S d) -> S (eq src dst c d))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (seek : S (ret (wrap (lit 0x0) (lit 0x1d))))
+    (allow : forall (dst : V), (E src dst -> PipeVoid) -> S (distinct a b p n flags src dst x data)),
+    S (Plan_pipeMove_writer V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 PayloadChannel emitBytes fdResize kCopy memWrite pipeMin storageSlot sink sealedTarget regular commit empty block writer distinct a b p q n flags src x data)
+
+theorem PipeNoAlias : PipeNoAliasLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (PayloadChannel : V -> (V -> R) -> R)
+    (emitBytes : V -> V -> V -> (V -> R) -> R)
+    (fdResize : V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (pipeMin : V -> V -> (V -> R) -> R)
+    (storageSlot : V -> V -> (V -> R) -> R)
+    (sink : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sealedTarget regular : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (empty : V -> V -> V -> V -> R)
+    (block : V -> V -> R)
+    (writer distinct : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a b p q n flags src x data : V) (S : R -> Prop) (E : V -> V -> Prop)
+    (offset : forall (c d : R), S c -> S d -> S (eq q (lit 0x0) c d))
+    (ring : forall (k : V -> R), (forall (dst : V), S (k dst)) -> S (read64 b (lit 0x8) k))
+    (compare : forall (dst : V) (c d : R), S c -> ((E src dst -> PipeVoid) -> S d) -> S (eq src dst c d))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (seek : S (ret (wrap (lit 0x0) (lit 0x1d))))
+    (allow : forall (dst : V), (E src dst -> PipeVoid) -> S (distinct a b p n flags src dst x data)) =>
+  let deny := ret (wrap (lit 0x0) (lit 0x16));
+  let move := fun (dst : V) => distinct a b p n flags src dst x data;
+  let check := fun (dst : V) => eq src dst deny (move dst);
+  offset (read64 b (lit 0x8) check) (ret (wrap (lit 0x0) (lit 0x1d)))
+    (ring check (fun (dst : V) => compare dst deny (move dst) invalid (allow dst))) seek

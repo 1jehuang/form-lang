@@ -1,0 +1,105 @@
+import ProcEmitLaw
+
+system implements Architecture
+# Serialized callers supply a valid private header and allocation, and
+# disjoint readable spans or NUL strings. Never pass user pointers.
+space procDigits 32
+
+proc procBytes out src n
+local len room dst
+if out == 0 goto bad
+len = load64 out 8
+if len > 131072 goto bad
+room = 131072 - len
+if n > room goto bad
+dst = load64 out
+if dst == 0 goto bad
+if n == 0 goto ok
+if src == 0 goto bad
+dst = dst + len
+call kCopy dst src n
+len = len + n
+store64 out len 8
+ok:
+return 1
+bad:
+return 0
+end
+
+proc procByte out byte
+local len dst
+if out == 0 goto bad
+len = load64 out 8
+if len >= 131072 goto bad
+dst = load64 out
+if dst == 0 goto bad
+dst = dst + len
+store8 dst byte
+len = len + 1
+store64 out len 8
+return 1
+bad:
+return 0
+end
+
+proc procText out src
+local n p c
+if src == 0 goto bad
+n = 0
+scan:
+p = src + n
+c = load8 p
+if c == 0 goto emit
+if n >= 131072 goto bad
+n = n + 1
+goto scan
+emit:
+c = call procBytes out src n
+return c
+bad:
+return 0
+end
+
+proc procNumber out value
+local n p d buf
+n = 0
+digit:
+if n >= 32 goto bad
+d = value % 10
+value = value / 10
+d = d + 48
+n = n + 1
+p = 32 - n
+buf = addr procDigits
+p = buf + p
+store8 p d
+if value != 0 goto digit
+d = call procBytes out p n
+return d
+bad:
+return 0
+end
+
+proc procHex out value
+local n p d buf
+n = 0
+digit:
+if n >= 32 goto bad
+d = value % 16
+value = value / 16
+if d < 10 goto ascii
+d = d + 39
+ascii:
+d = d + 48
+n = n + 1
+p = 32 - n
+buf = addr procDigits
+p = buf + p
+store8 p d
+if n < 8 goto digit
+if value != 0 goto digit
+d = call procBytes out p n
+return d
+bad:
+return 0
+end

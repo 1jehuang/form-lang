@@ -5,7 +5,7 @@
 ## Linux applications
 
 Form Kernel boots an x86-64 supervisor written in Form and runs a Linux
-ELF at user privilege in a fresh single-vCPU VM. **Development use with
+ELF at user privilege in a fresh VM (one vCPU by default). **Development use with
 trusted programs and public inputs only.** It implements a subset of the
 Linux ABI. It is not a Linux distribution, a hardened sandbox or the
 [Form proof checker](FORM-KERNEL.md). The [fixed resident service](#fixed-resident-service)
@@ -55,33 +55,34 @@ libraries are guest inputs. The generated files disappear on exit.
 
 The [builder](../scripts/kernel/Build.form) passes `--architecture` a `2:`-prefixed SHA-256 of
 [Architecture.form](../scripts/kernel/Architecture.form) and the **same
-ordered list of 41 modules it links** to every `--assembly` invocation.
+ordered list of modules it links** to every `--assembly` invocation.
 Even a re-pinned v1 profile fails. Each root must declare
 `system implements Architecture`. Removing that line,
 changing an imported file or editing the profile without updating its pin
 stops the build. No previous proof frame can substitute for a fresh check.
 
-Form checks arities and the exact direct callee sets (753 distinct
-caller/callee pairs). Matching those sets alone says nothing about call order,
+Form checks arities and the exact direct callee sets.
+Matching those sets alone says nothing about call order,
 frequency or arguments. The strict v2 profile also requires:
 
-* For each of 273 regular procedures, one bound for its direct effects
+* For each regular procedure, one bound for its direct effects
   and one including callees’ bounds. [Authority](../FormLang/Authority.form)
   proves preservation over finite traces **if** each allowed step preserves
   the invariant. This is not memory safety. For example, permission to load
   says nothing about whether a particular address is valid.
-* 263 entry plans (252 handwritten bodies, ten generated policies and
-  generated `Gate`) and 246 cut plans. Each reflected segment must match
+* Entry plans for handwritten and generated procedures, plus a plan for
+  each control-flow cut. Each reflected segment must match
   its plan up to return or the next cut, including call arguments and result
   continuations, for arbitrary handlers. For example, the
   [loop plan](../scripts/kernel/AdapterFlow.form) for `kPuts` at `again`
   passes a nonzero byte to `putByte` and resumes at `p + 1`, not `p + 2`.
   This checks one step, not handler behavior, pointer safety or termination.
-* 99 named laws with required types. These include the exact syscall
+* Named laws with required types. These include the exact syscall
   catalog and compatibility subset. Laws about branches in the actual
   procedure plans cover syscall lookup and refusal, ELF loader recursion,
   page-table descent, write denial, nested event probes, the scheduler
-  sweep and timer expiry.
+  sweep, timer expiry, shared mapping references, descriptor and syscall
+  permissions, and preemption of restartable sequences.
   They quantify over handlers satisfying explicit branch, read or effect
   contracts. These local laws do not imply a global recursion bound,
   fairness or process isolation. An unrelated true theorem does not suffice.
@@ -94,8 +95,8 @@ frequency or arguments. The strict v2 profile also requires:
 
 [Entry](../scripts/kernel/Entry.form) contains all 23 raw interfaces and
 no regular procedures. Architecture layout laws alone do not verify their
-code. Raw calls carry all five effects. Of the 546 bounds above, 149 total
-bounds allow all five, but direct bounds still apply.
+code. Raw calls carry all five effects. Some transitive bounds allow
+all five, but direct bounds still apply.
 
 Both builds run the [native machine gate](../scripts/kernel/machine/check.sh).
 For the supervisor a [Form binder](../scripts/kernel/machine/BindMain.form)
@@ -170,14 +171,14 @@ are empty. The plans constrain calls and arguments, not the semantics of
 have a runtime cost. As before, use serialized entry, valid spans and stack,
 DF clear and PCID disabled.
 
-The no-argument build also runs a frozen legacy cross-check of those 41 modules
+The no-argument build also requests a frozen legacy cross-check of the modules
 in `form-kernel.elf` with [MachineCode](../scripts/MachineCode.lean) in
 `kernel` mode. `build.sh form-kernel` skips that reference check. The
 [resident gate](../scripts/check-resident.sh) uses the full build and runs
 fault and execution tests. The exact witness for `resident.elf` belongs to
 the separate [fixed resident service](#fixed-resident-service).
 
-Given [admission](../FormLang/Machine/Admission.lean),
+In that legacy model, given [admission](../FormLang/Machine/Admission.lean),
 [Running.execution](../FormLang/Machine/Running.lean) proves refinement of
 an open execution in the machine model, assuming depth limits and address
 separation at every source step. [PagedUser.execution](../FormLang/Machine/PagedUser.lean)
@@ -199,7 +200,7 @@ matched byte for byte, including against 0.4.0. Asking for v1 or omitting
 The host [build](../scripts/kernel/build.sh) runs [Seal](../scripts/kernel/Seal.form)
 then [checks a pinned digest](../scripts/kernel/check-link.sh) before publishing.
 It covers the exact architecture (including the source closure hashes), the
-RX segment, the 869 bytes of named read-only data including terminators, the
+RX segment, the named read-only data including terminators, the
 initial writable segment and zero-fill length, with their load addresses.
 It does not bind optional trailing GNU property information, ELF section
 names or the symbol table. It applies to the normal host build, not to a
@@ -215,8 +216,8 @@ lake env lean --run scripts/kernel/PrintCheck.lean .lake/serverless/form-kernel.
 ```
 
 The independent checker reads the pinned .form files, not generated assembly.
-It accounts for all **131,596 bytes** after the **1,727-byte trusted Entry**
-(including boot code and header), 273 regular procedures, 1,006 call sites
+It accounts for the entire generated body after the **1,727-byte trusted
+Entry** (including boot code and header), all regular procedures, every call
 including the two boot/trap callbacks, and every local branch target. It checks
 stack slots, arguments, widths and immediates, reconstructs the policy, word
 and dispatch expansions and resolves addresses from source object layout.
@@ -344,7 +345,7 @@ is permission to read its bytes.
   symlinks at or below the root, special files, duplicate destinations and
   more than 32 directory levels. Empty directories aren't materialized.
   Input files are read-only. Create outputs in guest scratch and return them
-  on stdout; there is no host writeback.
+  on stdout; there is no writeback to the input paths.
 * `--env NAME=value` adds or replaces a variable. Defaults: `PATH=/usr/bin:/bin`,
   `LANG=C` and `HOME=/tmp`. Up to 1,024 arguments and 1,024 environment
   strings share 128 KiB including terminators. Up to 8,192 files and optional
@@ -356,27 +357,125 @@ is permission to read its bytes.
   Neither is suitable for extracting binaries. Status 124 can mean timeout
   and 126 infrastructure or load failure; programs can also return either.
 
+### Job limits and grants
+
 | Option | Default | Accepted range and scope |
 | --- | ---: | --- |
 | `--memory` | 2048 | 128–3072 MiB |
 | `--ticks` | 3000 | 1–360000 guest PIT ticks, nominally 100 Hz |
 | `--wall-ms` | 60000 | 1–3600000 ms, host watchdog from binding resolution through exit |
 | `--output-bytes` | 67108864 | 1–1073741824 bytes of combined stdout and stderr payload, excluding monitor diagnostics |
+| `--tasks` | 64 | 1–64 live or unreaped task slots, including the first process and threads |
+| `--cpus` | 1 | 1 or 2 vCPUs |
+| `--volume` | none | One absolute path to a private host directory; exposes a snapshot at `/persist` |
+| `--allow-tcp` | none | Up to eight distinct numeric `IPv4:PORT` destinations for outbound TCP |
+
+An explicit task limit, a second CPU or a device grant requires KVM. The
+launcher rejects `--tcg` with any of these, in either option order. It never
+silently drops a limit or retries the job on an emulator. These values
+come from the launcher, not the program's environment or file archive.
+
+**Storage.** Use a dedicated, stable directory owned by the invoking user,
+mode `0700`, without symlinks in its path. Linux `openat2`, exclusive advisory
+locking, atomic same-directory replacement, and reliable file and directory
+`fsync` are required. The guest cannot name host files. The directory is
+**not** a mount: reserve `form.volume` and `form.pending` for the monitor.
+Do not edit them, share the directory with other writers, or put secrets in it.
+
+```sh
+v=$(mktemp -d)
+"$k" --volume "$v" -- /bin/sh -c 'echo saved > /persist/item'
+"$k" --volume "$v" -- /usr/bin/cat /persist/item
+```
+
+A job starts with the last committed snapshot or an empty `/persist`.
+The root cannot be replaced. A conflicting input or invalid snapshot stops
+boot. The bounded stream holds regular files, directories, symlinks, modes
+and access/modification timestamps. Names, metadata and contents must fit
+**together** in 64 MiB. This is not a block device or a general host filesystem.
+A successful `fsync`/`fdatasync` on a file node publishes the whole subtree;
+a zero-status exit also commits, returning 126 on failure. A nonzero exit
+does not perform the final commit or undo an earlier sync.
+
+[Vault](../scripts/kernel/Vault.form) writes an exclusive staging file,
+checks lengths, writes the header and checksum, syncs the file, renames it,
+then syncs the directory **before** acknowledging. Given the host guarantees
+above, interruption before rename leaves the old image; between rename and
+directory sync either complete image can survive. Acknowledged changes survive
+reopening. Recovery ignores unfinished staging files and rejects a damaged
+commit rather than quietly starting empty. I/O failure can make the result
+uncertain; the monitor stops accepting updates. The checksum detects damage,
+not malicious replacement. [The durability law](../scripts/kernel/VaultLaw.form)
+is conditional on the staged data and filesystem contract, not a proof of
+Linux, the physical disk or crash-free execution.
+
+**Snapshot format (v1).** All integer fields are little-endian 64-bit words.
+The [24-byte header](../scripts/kernel/VaultLayout.form) contains the eight
+bytes `FRMDISK1`, the exact payload length and the checksum. Start at 1 and,
+for each payload byte, set `h = (65599 * h + byte) mod 2^32`. The
+[writer](../scripts/kernel/VolumeWrite.form) emits the following payload:
+
+1. The six bytes `FORMV1` and two zero bytes.
+2. Zero or more records. Each has seven words (name length, mode, data
+   length, atime seconds and nanoseconds, mtime seconds and nanoseconds),
+   followed immediately by the name and data, with no padding or terminators.
+3. Seven zero words and end of input.
+
+The root is implicit. The [reader](../scripts/kernel/VolumeRead.form)
+requires distinct absolute names under `/persist/`, at most 4,095 bytes each.
+Components are 1–255 bytes with no NUL, `.` or `..` components. Parent
+records must describe directories, not links; they can follow their children.
+Directory data is empty. Link targets are 1–4,095 bytes without NUL; regular
+file data is binary. A valid checksum does not bypass these checks.
+
+**Network.** Guest-local sockets and `127.0.0.1` stay inside the VM. For
+example, `--allow-tcp 127.0.0.2:8080` lets the job connect to a **host**
+listener at exactly that endpoint. This is the sole grantable loopback
+address. Grant only services you would allow the job to use directly.
+No wildcard, DNS, inbound forwarding or external UDP is provided. The host
+[checks the endpoint](../scripts/kernel/EgressGuard.form) before connecting
+and confirms the connected peer. Per job: at most 16 live external sockets,
+64 connection attempts, a one-second connect poll, 16 KiB per device transfer
+and [16 MiB total](../scripts/kernel/EgressBudget.form) sent and received
+(including successful peeks). Neither a guest handle nor an address is a host
+file descriptor or pointer.
+
+**Parallelism and isolation.** `--cpus 2` runs a second runnable task in
+user mode when available, not two copies of the supervisor. The main CPU
+[joins the peer](../scripts/kernel/TrapBarrier.form) before servicing traps.
+The peer stops on a system call, exception or interrupt. Its private frame
+and fault address return through a bounded mailbox; unfinished calls and
+faults are handled by the main CPU before that task resumes. See the
+[selection and join rules](../scripts/kernel/TwinLaw.form) and
+[worker handoff](../scripts/kernel/PeerReceipt.form). The monitor requires
+KVM interrupt delivery, immediate exit and XSAVE support. The design depends
+on KVM register and interrupt semantics and Linux eventfd visibility. It is
+not general SMP, a fairness guarantee or a multicore hardware refinement proof.
+
+[Task reservation](../scripts/kernel/TaskBounds.form) counts occupied slots;
+reaping makes a slot available again. [Arena allocation](../scripts/kernel/ArenaProof.form)
+and [fork](../scripts/kernel/ForkSafety.form) check local extent, copy,
+read-only borrowing, failure rollback and release obligations. Namespace
+records use a lazy two-level table: an 8 KiB directory and 4 KiB per 64
+allocated records instead of eagerly clearing 4 MiB. The proofs assume valid
+initial ownership, truthful memory operations and serialized updates. They
+do not establish noninterference between arbitrary programs or a security
+boundary for untrusted tenants.
 
 ### What runs and what is checked
 
 [Entry](../scripts/kernel/Entry.form) sets up paging, interrupts and the
 privilege transition. [Linux](../scripts/kernel/Linux.form) uses one
-[dispatch declaration](../scripts/kernel/Routes.form) to route 151 x86-64
-syscall numbers to 34 handler groups. The [syscall policy](LINUX-SYSCALLS.md)
-lists 113 core and 38 compatibility-only **routes**, not complete semantics
-for every flag. Unknown numbers return raw `-ENOSYS` (`-38`).
-The guest implements processes, threads,
-pipes, signals, poll/epoll, futexes, private mappings, a temporary filesystem,
-local sockets and IPv4 loopback. It has 64 task slots, 256 descriptors per
-table and a 64 MiB writable-file limit. CPU timers sample user execution,
-so profiling and virtual timers use the same clock. There is no external
-network or host disk access. Mappings that request write and execute
+[dispatch declaration](../scripts/kernel/Routes.form) to select one of
+34 handler groups. The service group selects its implementation using the
+full syscall number. The [syscall catalog](LINUX-SYSCALLS.md) lists exact
+routes and restrictions. Unknown numbers return raw `-ENOSYS` (`-38`).
+The guest implements processes, threads, pipes, signals, poll/epoll,
+futexes, private and shared mappings, RAM files, local sockets and IPv4
+loopback. It has 64 task slots, 256 descriptors per table and a 64 MiB
+writable-file limit. CPU timers sample user execution, so profiling and
+virtual timers use the same clock. External TCP and durable storage need
+explicit launcher grants. Mappings that request write and execute
 permission together are refused.
 The tested Node workload uses `--jitless`; normal V8 JIT and OpenJDK 21
 startup did not work here.
@@ -388,6 +487,21 @@ Linux programs, not substitutes in the dispatcher. After building:
 (cd scripts/kernel && python3 -B -Werror -m unittest -v test_machine.FormKernel)
 (cd scripts/kernel && python3 -B -Werror -m unittest -v test_machine.FormDirect test_machine.FormApplications)
 ```
+
+To run both plus the workload regressions in one command, run
+[check-workloads.sh](../scripts/kernel/check-workloads.sh) from this checkout
+after the build. It includes mutation controls, a paired Linux/KVM [syscall
+comparison](../scripts/kernel/test_differential.py), and [2,048 real
+jobs](../scripts/kernel/test_app_matrix.py) across 16 GNU tools, including
+invalid arguments and binary inputs. The comparisons check results, not full
+Linux semantics. The TCP tests need no Internet access.
+
+The workstation gate also compiles small programs with the host C toolchain,
+Wayland client/server, libsystemd, liburing and libpng development files. The tests
+compare a shared buffer over a socketpair and a named UNIX stream, a local
+D-Bus method/reply exchange and a shared image transfer. No running
+compositor, display hardware or system bus is needed. These cases do not
+establish that a complete desktop or init system runs.
 
 The first suite uses TCG; the second requires KVM. The workstation cases
 also assume local Arch toolchains, library paths and installed Jcode. They
@@ -402,9 +516,9 @@ witness the guest rejected the proof and preserved the last good frame.
 For a larger check, [export the matched inventories](LEAN-REFERENCE.md#port-a-collection)
 and recheck all the generated sources in one guest without Lean.
 
-Linux, TCG and KVM returned byte-identical 1,599,128-byte proof frames for
-[Pages](../scripts/kernel/Pages.form). On both guest backends Form rejected
-three edits and preserved the last good frame each time: carrying the borrowed
+The Pages test compares Linux, TCG and KVM proof frames for
+[Pages](../scripts/kernel/Pages.form). On both guest backends it requires
+rejection of three edits without replacing the last good frame: carrying the borrowed
 tag instead of the file tag (`pgPublishedFields`), replacing OR with AND
 (`pgJoinedRights`), and marking W plus X as W alone (`LeafPairCases`).
 On the host, even after re-pinning the edited source, changing the required

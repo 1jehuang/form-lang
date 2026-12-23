@@ -1,0 +1,108 @@
+import VolumeWriteFlow
+import VolumeLaw
+
+system implements Architecture
+# One record: seven LE64 fields, absolute path and data without NULs.
+# Never copy a node representation (which includes kernel addresses).
+proc volumeRow node path off
+local h n mode size data times dst ok left kind
+n = call nsLen path
+ok = call volumePath path n
+if ok == 0 goto bad
+ok = call volumeParent path n
+if ok == 0 goto bad
+h = addr volumeHeader
+mode = load64 node 32
+size = load64 node 16
+data = load64 node 8
+times = load64 node 48
+store64 h n
+store64 h mode 8
+store64 h size 16
+dst = h + 24
+if times == 0 goto blank
+call kCopy dst times 32
+goto check
+blank:
+call kZero dst 32
+check:
+ok = call volumeShape h
+if ok == 0 goto bad
+kind = mode & 0xf000
+if kind == 0x4000 goto directory
+if data == 0 goto bad
+if kind != 0xa000 goto send
+ok = call nsLen data
+if ok != size goto bad
+goto send
+directory:
+if data != 0 goto bad
+send:
+left = 67108752 - off
+if n > left goto bad
+left = left - n
+if size > left goto bad
+ok = call volumeBytes 4 off 56 h
+if ok == 0 goto bad
+off = off + 56
+ok = call volumeBytes 4 off n path
+if ok == 0 goto bad
+off = off + n
+ok = call volumeBytes 4 off size data
+if ok == 0 goto bad
+off = off + size
+return off
+bad:
+return 0
+end
+
+# Commit is reachable only through a fully acknowledged footer.
+proc volumeFinish h off
+local ok rc
+call kZero h 56
+ok = call volumeBytes 4 off 56 h
+if ok == 0 goto bad
+off = off + 56
+rc = call devIO 5 off 0 0 0
+if rc != 0 goto bad
+return 0
+bad:
+rc = 0 -% 5
+return rc
+end
+
+proc volumeSync
+local live h s root i off node path ok
+live = addr volumeLive
+ok = load64 live
+if ok == 0 goto disabled
+ok = call devIO 3 0 0 0 0
+if ok != 0 goto bad
+h = addr volumeHeader
+store64 h 0x31564d524f46
+ok = call volumeBytes 4 0 8 h
+if ok == 0 goto bad
+s = addr nsState
+i = load64 s 40
+root = addr volumeRoot
+off = 8
+again:
+node = call fsAt i
+if node == 0 goto finish
+i = i + 1
+path = load64 node
+if path == 0 goto again
+ok = call nsInside root path
+if ok == 0 goto again
+off = call volumeRow node path off
+if off == 0 goto bad
+goto again
+finish:
+ok = call volumeFinish h off
+return ok
+disabled:
+return 0
+bad:
+ok = 0 -% 5
+return ok
+end

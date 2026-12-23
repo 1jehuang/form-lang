@@ -1,0 +1,113 @@
+import VolumeFlow
+
+system implements Architecture
+# Single supervisor, no yield during mount or snapshot. Only these kernel
+# buffers and node-owned storage cross the device interface.
+string volumeRoot "/persist"
+space volumeLive 8
+space volumeName 4096
+space volumeHeader 56
+
+# Exact transfer or failure. Zero length is local, never a device request.
+proc volumeBytes op off n buf
+local part rc
+again:
+if n == 0 goto done
+part = n
+if n <= 16384 goto send
+part = 16384
+send:
+rc = call devIO op off 0 part buf
+if rc != part goto bad
+off = off + part
+buf = buf + part
+n = n - part
+goto again
+done:
+return 1
+bad:
+return 0
+end
+
+# Check each component including the last. nsInside requires an exact
+# boundary, and the minimum length excludes the immutable root itself.
+proc volumePath path n
+local root ok p c len first
+if n < 10 goto bad
+if n >= 4096 goto bad
+root = addr volumeRoot
+ok = call nsInside root path
+if ok == 0 goto bad
+p = path + 9
+component:
+first = p
+scan:
+c = load8 p
+if c == 0 goto boundary
+if c == 47 goto boundary
+p = p + 1
+goto scan
+boundary:
+len = p - first
+if len == 0 goto bad
+if len > 255 goto bad
+if len > 2 goto next
+ok = load8 first
+if ok != 46 goto next
+if len == 1 goto bad
+ok = load8 first 1
+if ok == 46 goto bad
+next:
+if c == 0 goto good
+p = p + 1
+goto component
+good:
+return 1
+bad:
+return 0
+end
+
+# Shared wire policy. No special devices or type bits outside st_mode.
+proc volumeShape h
+local mode kind size ns
+mode = load64 h 8
+size = load64 h 16
+ns = load64 h 32
+if ns >= 1000000000 goto bad
+ns = load64 h 48
+if ns >= 1000000000 goto bad
+if mode > 65535 goto bad
+kind = mode & 0xf000
+if kind == 0x8000 goto regular
+if kind == 0x4000 goto directory
+if kind != 0xa000 goto bad
+if size == 0 goto bad
+if size >= 4096 goto bad
+return 1
+directory:
+if size != 0 goto bad
+return 1
+regular:
+if size > 67108864 goto bad
+return 1
+bad:
+return 0
+end
+
+# Resolve the immediate parent literally, never through a symlink. Running
+# this on every row proves ancestry by strict shortening, regardless of order.
+proc volumeParent path n
+local cut buf q node data
+cut = call nsUp path n
+buf = addr volumeName
+call kCopy buf path cut
+q = buf + cut
+store8 q 0
+node = call fsNode buf
+if node == 0 goto bad
+data = load64 node 8
+if data != 0 goto bad
+return 1
+bad:
+return 0
+end

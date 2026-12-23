@@ -19,7 +19,7 @@ TEXT = 0x100000
 # Entry.form includes the boot code, trap paths and remaining primitive bodies.
 # These are an explicit trust boundary, not ordinary procedure translations.
 ENTRY_END = 0x6bf
-ENTRY_SHA = '20c44c0985bfeb4deb7ba18d7687626b9b7df35fd03d2144d772a088d9faa400'
+ENTRY_SHA = 'e6a3522183b96485eec75f9f8f2127af9ff1b8805c0b951241700b94499d419d'
 RAW = {
     'kEnter': (1, 0x4d1), 'kCopy': (3, 0x5a2), 'kFill': (3, 0x5a8),
     'putByte': (1, 0x5b0), 'burstBytes': (1, 0x5c1), 'debugBytes': (3, 0x5c6),
@@ -42,18 +42,33 @@ def align(n, width):
 
 
 def closure(directory, root, pin):
-    # Imports are requested breadth first, then elaborated dependencies first.
-    queue, files, imports = [root], {}, {}
+    # Form requests missing imports in batches. Each pass traverses the
+    # already available graph in dependency order; it cannot descend into
+    # a newly requested file until the next pass. A transitive dependency
+    # may already be a direct import, so this isn't a FIFO graph walk.
+    files, imports = {}, {}
     h = sha256()
-    for name in queue:
+
+    def request(name):
+        if name in seen:
+            return
+        seen.add(name)
         if name in files:
-            continue
+            for dep in imports[name]:
+                request(dep)
+            return
         require(re.fullmatch(r'\w+', name), 'invalid module name')
         raw = (directory / (name + '.form')).read_bytes()
         h.update(name.encode() + b'\0' + raw + b'\0')
         files[name] = raw.decode('utf-8')
         imports[name] = re.findall(r'(?m)^import (\w+)$', files[name])
-        queue.extend(imports[name])
+
+    while True:
+        count = len(files)
+        seen = set()
+        request(root)
+        if len(files) == count:
+            break
     require(h.hexdigest() == pin, f'{root}: closure differs')
     seen = set()
 

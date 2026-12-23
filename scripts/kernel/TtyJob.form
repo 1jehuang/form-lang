@@ -1,0 +1,168 @@
+import Samples
+import TtyJobLaw
+
+system implements Architecture
+# Only live masters count. TtyState clears ownership before reuse.
+proc ptyOwner sid
+local h i v
+if sid == 0 goto none
+h = addr ptyTable
+i = 0
+scan:
+v = load64 h
+if v == 0 goto next
+v = load64 h 48
+if v == sid goto found
+next:
+h = h + 256
+i = i + 1
+if i < 8 goto scan
+none:
+return 0
+found:
+return h
+end
+
+# signalTarget chooses one thread per process, as in signalBroadcast.
+proc ptyDeliver t sid pg sig
+local v g
+if sid == 0 goto skip
+if pg == 0 goto skip
+v = load64 t
+if v == 0 goto skip
+if v == 4 goto skip
+if v == 5 goto skip
+g = load64 t 16
+v = load64 g Job_sid
+if v != sid goto skip
+v = load64 g Job_pgid
+if v != pg goto skip
+v = load64 g 8
+v = call signalTarget v 0 sig
+if v != t goto skip
+call signalSend t sig 128 0 0
+skip:
+return 0
+end
+
+proc ptyRaise h sig
+local sid pg i t
+if sig == 0 goto done
+if sig > 64 goto done
+sid = load64 h 48
+pg = load64 h 56
+i = 0
+scan:
+t = call taskAt i
+call ptyDeliver t sid pg sig
+i = i + 1
+if i < 64 goto scan
+done:
+return 0
+end
+
+# Idempotent for leader. Never permit forced takeover.
+proc ptyClaim h g
+local sid v
+sid = load64 g Job_sid
+if sid == 0 goto deny
+v = load64 g 8
+if v != sid goto deny
+v = load64 h 48
+if v == sid goto done
+if v != 0 goto deny
+v = call ptyOwner sid
+if v != 0 goto deny
+v = load64 g Job_pgid
+store64 h v 56
+store64 h sid 48
+done:
+return 0
+deny:
+v = 0 -% 1
+return v
+end
+
+proc ptySession h master request arg
+local g sid owner v pg
+g = call taskSelf
+g = load64 g 16
+sid = load64 g Job_sid
+owner = load64 h 48
+if request == 0x540e goto claim
+if request == 0x5422 goto detach
+if request == 0x5410 goto set
+if request == 0x540f goto query
+if request != 0x5429 goto notty
+if owner == 0 goto notty
+query:
+if master != 0 goto get
+if owner == 0 goto notty
+if owner != sid goto notty
+get:
+v = call userOk arg 4 1
+if v == 0 goto fault
+if request == 0x5429 goto session
+v = load64 h 56
+store32 arg v
+return 0
+session:
+store32 arg owner
+return 0
+claim:
+if master != 0 goto unsupported
+v = load64 h
+if v == 0 goto io
+v = call ptyClaim h g
+return v
+detach:
+if master != 0 goto notty
+if owner == 0 goto notty
+if owner != sid goto notty
+v = load64 g 8
+if v != sid goto unsupported
+call ptyRaise h 1
+call ptyRaise h 18
+store64 h 0 56
+store64 h 0 48
+return 0
+set:
+if owner == 0 goto notty
+if owner != sid goto notty
+v = load64 g Job_pgid
+pg = load64 h 56
+if v != pg goto unsupported
+v = call userOk arg 4 0
+if v == 0 goto fault
+pg = load32 arg
+if pg > 0x7fffffff goto invalid
+if pg == 0 goto missing
+v = call identityGroup pg sid
+if v != 0 goto assign
+v = call identityGroup pg 0
+if v != 0 goto denied
+missing:
+v = 0 -% 3
+return v
+assign:
+store64 h pg 56
+return 0
+denied:
+v = 0 -% 1
+return v
+invalid:
+v = 0 -% 22
+return v
+fault:
+v = 0 -% 14
+return v
+unsupported:
+v = 0 -% 95
+return v
+io:
+v = 0 -% 5
+return v
+notty:
+v = 0 -% 25
+return v
+end

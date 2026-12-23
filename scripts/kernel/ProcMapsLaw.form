@@ -1,0 +1,322 @@
+import ProcMapsFlow
+
+# An all-paths interpretation. Unknown tests explore both successors,
+# recording the corresponding fact. Unused effects are impossible.
+def PmNo : Prop := forall (P : Prop), P
+def PmYes : Prop := forall (P : Prop), P -> P
+def PmUnit : PmYes := fun (P : Prop) (p : P) => p
+def PmPair (A B : Prop) : Prop := forall (P : Prop), (A -> B -> P) -> P
+def pmBoth (A B : Prop) (a : A) (b : B) : PmPair A B :=
+  fun (P : Prop) (k : A -> B -> P) => k a b
+
+def PmPred (V : Type1) : Type1 := V -> Prop
+
+def PmBranch (V : Type1) (Y N : V -> V -> Prop) (x y : V) (a b : PmPred V) (i : V) : Prop :=
+  PmPair (Y x y -> a i) (N x y -> b i)
+def PmBlock (V : Type1) (x y : V) (k : V -> PmPred V) (i : V) : Prop := PmNo
+def PmDeny (V : Type1) (x y v : V) (k : PmPred V) (i : V) : Prop := PmNo
+
+# No slot dereference without a direct-map address. No positive
+# observation without U and successful admission of the decoded rights.
+def PmLeafLaw : Prop := forall (V : Type1) (lit : W64 -> V)
+    (op band : V -> V -> V) (decode allow : V -> V) (slot bits : V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop)
+    (zero : Good (lit 0x0))
+    (issue : Ge slot (lit 0xffff800000000000) -> N (band bits (lit 0x4)) (lit 0x0) ->
+      N (allow (decode bits)) (lit 0x0) -> Good bits),
+  Plan_pmLeaf V (PmPred V) lit (fun (x i : V) => Good x) (PmBranch V E N) (PmBranch V L Ge)
+    op op op op band op op op op (PmBlock V) (PmBlock V) (PmBlock V) (PmBlock V) (PmBlock V)
+    (fun (s off : V) (k : V -> PmPred V) (i : V) => PmPair (Ge s (lit 0xffff800000000000)) (k bits i))
+    (PmDeny V) (PmDeny V) (PmDeny V) (PmDeny V)
+    (fun (p : V) (k : V -> PmPred V) => k (allow p))
+    (fun (b : V) (k : V -> PmPred V) => k (decode b))
+    slot slot
+
+theorem PmLeafGuard : PmLeafLaw :=
+  fun (V : Type1) (lit : W64 -> V)
+    (op band : V -> V -> V) (decode allow : V -> V) (slot bits : V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop)
+    (zero : Good (lit 0x0))
+    (issue : Ge slot (lit 0xffff800000000000) -> N (band bits (lit 0x4)) (lit 0x0) ->
+      N (allow (decode bits)) (lit 0x0) -> Good bits) =>
+  let z := lit 0x0;
+  let base := lit 0xffff800000000000;
+  let u := band bits (lit 0x4);
+  let p := allow (decode bits);
+  let permit := PmPair (E p z -> Good z) (N p z -> Good bits);
+  let user := PmPair (E u z -> Good z) (N u z -> permit);
+  pmBoth (L slot base -> Good z) (Ge slot base -> PmPair (Ge slot base) user)
+    (fun (bad : L slot base) => zero)
+    (fun (safe : Ge slot base) => pmBoth (Ge slot base) user safe
+      (pmBoth (E u z -> Good z) (N u z -> permit) (fun (hole : E u z) => zero)
+        (fun (ok : N u z) => pmBoth (E p z -> Good z) (N p z -> Good bits)
+          (fun (denied : E p z) => zero) (issue safe ok))))
+
+# The step cut cannot publish a nonzero successor unless strictly
+# increasing and at or below the exclusive user ceiling. Only the three
+# pgWalk gap tags may authorize a wider shift than a leaf.
+def PmStepLaw : Prop := forall (V : Type1) (lit : W64 -> V)
+    (op add left right : V -> V -> V) (va slot : V)
+    (E N L Ge : V -> V -> Prop) (Shift Good : V -> Prop)
+    (small : Shift (lit 0xc)) (a : E slot (lit 0x15) -> Shift slot)
+    (b : E slot (lit 0x1e) -> Shift slot) (c : E slot (lit 0x27) -> Shift slot)
+    (stop : Good (lit 0x0))
+    (issue : forall (s : V), Shift s ->
+      L va (left (add (right va s) (lit 0x1)) s) ->
+      Ge (lit 0x800000000000) (left (add (right va s) (lit 0x1)) s) ->
+      Good (left (add (right va s) (lit 0x1)) s)),
+  Plan_pmNext V (PmPred V) lit (fun (x i : V) => Good x) (PmBranch V E N) (PmBranch V L Ge)
+    add op op op op op op left right (PmBlock V) (PmBlock V) (PmBlock V) (PmBlock V) (PmBlock V) (PmBlock V)
+    (PmDeny V) (PmDeny V) (PmDeny V) (PmDeny V) va slot va
+
+theorem PmStepGuard : PmStepLaw :=
+  fun (V : Type1) (lit : W64 -> V)
+    (op add left right : V -> V -> V) (va slot : V)
+    (E N L Ge : V -> V -> Prop) (Shift Good : V -> Prop)
+    (small : Shift (lit 0xc)) (a : E slot (lit 0x15) -> Shift slot)
+    (b : E slot (lit 0x1e) -> Shift slot) (c : E slot (lit 0x27) -> Shift slot)
+    (stop : Good (lit 0x0))
+    (issue : forall (s : V), Shift s ->
+      L va (left (add (right va s) (lit 0x1)) s) ->
+      Ge (lit 0x800000000000) (left (add (right va s) (lit 0x1)) s) ->
+      Good (left (add (right va s) (lit 0x1)) s)) =>
+  let top := lit 0x800000000000;
+  let next := fun (s : V) => left (add (right va s) (lit 0x1)) s;
+  let bound := fun (n : V) => PmPair (L top n -> Good (lit 0x0)) (Ge top n -> Good n);
+  let step := fun (s : V) => PmPair (L va (next s) -> bound (next s)) (Ge va (next s) -> Good (lit 0x0));
+  let prove := fun (s : V) (h : Shift s) =>
+    let n := next s;
+    pmBoth (L va n -> bound n) (Ge va n -> Good (lit 0x0))
+      (fun (l : L va n) => pmBoth (L top n -> Good (lit 0x0)) (Ge top n -> Good n)
+        (fun (bad : L top n) => stop) (issue s h l)) (fun (bad : Ge va n) => stop);
+  let last := PmPair (E slot (lit 0x27) -> step slot) (N slot (lit 0x27) -> step (lit 0xc));
+  let rest := PmPair (E slot (lit 0x1e) -> step slot) (N slot (lit 0x1e) -> last);
+  pmBoth (E slot (lit 0x15) -> step slot) (N slot (lit 0x15) -> rest)
+    (fun (h : E slot (lit 0x15)) => prove slot (a h))
+    (fun (n : N slot (lit 0x15)) => pmBoth (E slot (lit 0x1e) -> step slot) (N slot (lit 0x1e) -> last)
+      (fun (h : E slot (lit 0x1e)) => prove slot (b h))
+      (fun (m : N slot (lit 0x1e)) => pmBoth (E slot (lit 0x27) -> step slot) (N slot (lit 0x27) -> step (lit 0xc))
+        (fun (h : E slot (lit 0x27)) => prove slot (c h)) (fun (q : N slot (lit 0x27)) => prove (lit 0xc) small)))
+
+# Each writer consumes one permission, returns an arbitrary status, and
+# revokes further writes on failure. The only permitted return after
+# revocation is zero. A line needs nine permissions, statm five.
+def PmWrite (V : Type1) (live : V -> Prop) (next : V -> V) (stop z : V)
+    (N : V -> V -> Prop) (k : V -> PmPred V) (i : V) : Prop :=
+  PmPair (live i) (PmPair (k z stop) (forall (r : V), N r z -> k r (next i)))
+
+def PmLineLaw : Prop := forall (V : Type1) (lit : W64 -> V) (op : V -> V -> V)
+    (E N : V -> V -> Prop) (live : V -> Prop) (next : V -> V)
+    (stop i out start limit rights : V)
+    (apart : forall (r : V), N r (lit 0x0) -> E r (lit 0x0) -> PmNo)
+    (same : N (lit 0x0) (lit 0x0) -> PmNo)
+    (h0 : live i)
+    (h1 : live (next i))
+    (h2 : live (next (next i)))
+    (h3 : live (next (next (next i))))
+    (h4 : live (next (next (next (next i)))))
+    (h5 : live (next (next (next (next (next i))))))
+    (h6 : live (next (next (next (next (next (next i)))))))
+    (h7 : live (next (next (next (next (next (next (next i))))))))
+    (h8 : live (next (next (next (next (next (next (next (next i)))))))))
+    (h9 : live (next (next (next (next (next (next (next (next (next i)))))))))),
+  let z := lit 0x0;
+  let send := PmWrite V live next stop z N;
+  let put := fun (p v : V) => send;
+  let result := fun (r t : V) => PmPair (E r z -> PmYes) (N r z -> live t);
+  Plan_pmLine V (PmPred V) lit result (PmBranch V E N) (PmBranch V E N)
+    op op op op op op op op op (PmBlock V) (PmBlock V) (PmBlock V) (PmBlock V) (PmBlock V) (PmBlock V)
+    (PmDeny V) (PmDeny V) (PmDeny V) (PmDeny V)
+    (fun (p m c : V) => send) put put put out start limit rights i
+
+theorem PmLineGuard : PmLineLaw :=
+  fun (V : Type1) (lit : W64 -> V) (op : V -> V -> V)
+    (E N : V -> V -> Prop) (live : V -> Prop) (next : V -> V)
+    (stop i out start limit rights : V)
+    (apart : forall (r : V), N r (lit 0x0) -> E r (lit 0x0) -> PmNo)
+    (same : N (lit 0x0) (lit 0x0) -> PmNo)
+    (h0 : live i)
+    (h1 : live (next i))
+    (h2 : live (next (next i)))
+    (h3 : live (next (next (next i))))
+    (h4 : live (next (next (next (next i)))))
+    (h5 : live (next (next (next (next (next i))))))
+    (h6 : live (next (next (next (next (next (next i)))))))
+    (h7 : live (next (next (next (next (next (next (next i))))))))
+    (h8 : live (next (next (next (next (next (next (next (next i)))))))))
+    (h9 : live (next (next (next (next (next (next (next (next (next i)))))))))) =>
+  let z := lit 0x0;
+  let send := PmWrite V live next stop z N;
+  let result := fun (r t : V) => PmPair (E r z -> PmYes) (N r z -> live t);
+  let zero := pmBoth (E z z -> PmYes) (N z z -> live stop)
+    (fun (e : E z z) => PmUnit) (fun (m : N z z) => same m (live stop));
+  let guard := fun (k : PmPred V) (r : V) => PmBranch V E N r z (result z) k;
+  let chain := fun (k : PmPred V) (t : V) (h : live t) (p : k (next t)) =>
+    let fail := pmBoth (E z z -> result z stop) (N z z -> k stop)
+      (fun (e : E z z) => zero) (fun (m : N z z) => same m (k stop));
+    let pass := fun (r : V) (m : N r z) => pmBoth (E r z -> result z (next t)) (N r z -> k (next t))
+      (fun (e : E r z) => apart r m e (result z (next t))) (fun (q : N r z) => p);
+    pmBoth (live t) (PmPair (guard k z stop) (forall (r : V), N r z -> guard k r (next t))) h
+      (pmBoth (guard k z stop) (forall (r : V), N r z -> guard k r (next t)) fail pass);
+  let finish := fun (t : V) (h : live t) (hnext : live (next t)) =>
+    let lastPass := fun (r : V) (m : N r z) => pmBoth (E r z -> PmYes) (N r z -> live (next t))
+      (fun (e : E r z) => PmUnit) (fun (q : N r z) => hnext);
+    pmBoth (live t) (PmPair (result z stop) (forall (r : V), N r z -> result r (next t))) h
+      (pmBoth (result z stop) (forall (r : V), N r z -> result r (next t)) zero lastPass);
+  let k1 := send result;
+  let k2 := send (guard k1);
+  let k3 := send (guard k2);
+  let k4 := send (guard k3);
+  let k5 := send (guard k4);
+  let k6 := send (guard k5);
+  let k7 := send (guard k6);
+  let k8 := send (guard k7);
+  chain k8 i h0
+    (chain k7 (next i) h1
+      (chain k6 (next (next i)) h2
+        (chain k5 (next (next (next i))) h3
+          (chain k4 (next (next (next (next i)))) h4
+            (chain k3 (next (next (next (next (next i))))) h5
+              (chain k2 (next (next (next (next (next (next i)))))) h6
+                (chain k1 (next (next (next (next (next (next (next i))))))) h7
+                  (finish (next (next (next (next (next (next (next (next i)))))))) h8 h9))))))))
+
+def PmStatLaw : Prop := forall (V : Type1) (lit : W64 -> V) (op : V -> V -> V)
+    (E N : V -> V -> Prop) (live : V -> Prop) (next : V -> V)
+    (stop i zeros out total resident : V)
+    (apart : forall (r : V), N r (lit 0x0) -> E r (lit 0x0) -> PmNo)
+    (same : N (lit 0x0) (lit 0x0) -> PmNo)
+    (h0 : live i)
+    (h1 : live (next i))
+    (h2 : live (next (next i)))
+    (h3 : live (next (next (next i))))
+    (h4 : live (next (next (next (next i)))))
+    (h5 : live (next (next (next (next (next i)))))),
+  let z := lit 0x0;
+  let send := PmWrite V live next stop z N;
+  let put := fun (p v : V) => send;
+  let result := fun (r t : V) => PmPair (E r z -> PmYes) (N r z -> live t);
+  Plan_pmStat V (PmPred V) lit result (PmBranch V E N) (PmBranch V E N)
+    op op op op op op op op op (PmBlock V) (PmBlock V) (PmBlock V) (PmBlock V) (PmBlock V) (PmBlock V)
+    (PmDeny V) (PmDeny V) (PmDeny V) (PmDeny V)
+    put put put zeros out total resident i
+
+theorem PmStatGuard : PmStatLaw :=
+  fun (V : Type1) (lit : W64 -> V) (op : V -> V -> V)
+    (E N : V -> V -> Prop) (live : V -> Prop) (next : V -> V)
+    (stop i zeros out total resident : V)
+    (apart : forall (r : V), N r (lit 0x0) -> E r (lit 0x0) -> PmNo)
+    (same : N (lit 0x0) (lit 0x0) -> PmNo)
+    (h0 : live i)
+    (h1 : live (next i))
+    (h2 : live (next (next i)))
+    (h3 : live (next (next (next i))))
+    (h4 : live (next (next (next (next i)))))
+    (h5 : live (next (next (next (next (next i)))))) =>
+  let z := lit 0x0;
+  let send := PmWrite V live next stop z N;
+  let result := fun (r t : V) => PmPair (E r z -> PmYes) (N r z -> live t);
+  let zero := pmBoth (E z z -> PmYes) (N z z -> live stop)
+    (fun (e : E z z) => PmUnit) (fun (m : N z z) => same m (live stop));
+  let guard := fun (k : PmPred V) (r : V) => PmBranch V E N r z (result z) k;
+  let chain := fun (k : PmPred V) (t : V) (h : live t) (p : k (next t)) =>
+    let fail := pmBoth (E z z -> result z stop) (N z z -> k stop)
+      (fun (e : E z z) => zero) (fun (m : N z z) => same m (k stop));
+    let pass := fun (r : V) (m : N r z) => pmBoth (E r z -> result z (next t)) (N r z -> k (next t))
+      (fun (e : E r z) => apart r m e (result z (next t))) (fun (q : N r z) => p);
+    pmBoth (live t) (PmPair (guard k z stop) (forall (r : V), N r z -> guard k r (next t))) h
+      (pmBoth (guard k z stop) (forall (r : V), N r z -> guard k r (next t)) fail pass);
+  let finish := fun (t : V) (h : live t) (hnext : live (next t)) =>
+    let lastPass := fun (r : V) (m : N r z) => pmBoth (E r z -> PmYes) (N r z -> live (next t))
+      (fun (e : E r z) => PmUnit) (fun (q : N r z) => hnext);
+    pmBoth (live t) (PmPair (result z stop) (forall (r : V), N r z -> result r (next t))) h
+      (pmBoth (result z stop) (forall (r : V), N r z -> result r (next t)) zero lastPass);
+  let k1 := send result;
+  let k2 := send (guard k1);
+  let k3 := send (guard k2);
+  let k4 := send (guard k3);
+  chain k4 i h0
+    (chain k3 (next i) h1
+      (chain k2 (next (next i)) h2
+        (chain k1 (next (next (next i))) h3
+          (finish (next (next (next (next i)))) h4 h5))))
+
+# Audit both successors of every test. Each action must be authorized
+# independently. Only the cursor and the prior run can reach line, only
+# accumulated counts can reach stat. Every continuation uses the step of
+# the read-only walk. Neither its slot nor its leaf is a printable field.
+def PmAudit (V : Type1) : Type1 := V -> Prop -> Prop
+def pmNeed (A : Prop) (p : Prop) : Prop := (A -> p) -> p
+def PmScanLaw : Prop := forall (V : Type1) (lit : W64 -> V)
+    (op add band bor : V -> V -> V) (walk step : V -> V -> V) (leaf decode : V -> V)
+    (out tag va start prior total resident : V)
+    (Line : V -> V -> V -> V -> Prop) (Stat : V -> V -> V -> Prop)
+    (More : V -> V -> V -> V -> V -> V -> V -> Prop)
+    (Read : V -> V -> Prop) (P : Prop) (endProof : P)
+    (print : Line out start va prior) (report : Stat out total resident)
+    (peek : Read va (lit 0x0)),
+  let slot := walk va (lit 0x0);
+  let bits := leaf slot;
+  let go := More out tag (step va slot);
+  let key := bor (decode bits) (band bits (lit 0x40000000000000));
+  let inc := fun (x : V) => add x (lit 0x1);
+  let branch := fun (x y : V) (a b : PmAudit V) (i : V) (p : Prop) => a i (b i p);
+  let block := fun (x y : V) (k : V -> PmAudit V) (i : V) (p : Prop) => PmNo;
+  let deny := fun (x y v : V) (k : PmAudit V) (i : V) (p : Prop) => PmNo;
+  go start prior total resident -> go va (lit 0x8) total resident -> go va key total resident ->
+  go start prior (inc total) resident -> go start prior (inc total) (inc resident) ->
+  Plan_procMaps_scan V (PmAudit V) lit (fun (x : V) (i : V) (p : Prop) => p) branch branch
+    add op op op band bor op op op block block block block block block deny deny deny deny
+    (fun (x : V) (k : V -> PmAudit V) => k (decode x))
+    (fun (x y : V) (k : V -> PmAudit V) (i : V) (p : Prop) => pmNeed (Read x y) (k (walk x y) i p))
+    (fun (x : V) (k : V -> PmAudit V) => k (leaf x))
+    (fun (o a b r : V) (k : V -> PmAudit V) (i : V) (p : Prop) => pmNeed (Line o a b r) (k (lit 0x1) i p))
+    (fun (x y : V) (k : V -> PmAudit V) => k (step x y))
+    (fun (o a b : V) (k : V -> PmAudit V) (i : V) (p : Prop) => pmNeed (Stat o a b) (k (lit 0x1) i p))
+    (fun (o t n s r a b i : V) => pmNeed (More o t n s r a b)) out tag va start prior total resident va P
+
+theorem PmScanGuard : PmScanLaw :=
+  fun (V : Type1) (lit : W64 -> V)
+    (op add band bor : V -> V -> V) (walk step : V -> V -> V) (leaf decode : V -> V)
+    (out tag va start prior total resident : V)
+    (Line : V -> V -> V -> V -> Prop) (Stat : V -> V -> V -> Prop)
+    (More : V -> V -> V -> V -> V -> V -> V -> Prop)
+    (Read : V -> V -> Prop) (P : Prop) (endProof : P)
+    (print : Line out start va prior) (report : Stat out total resident)
+    (peek : Read va (lit 0x0)) =>
+  let slot := walk va (lit 0x0);
+  let bits := leaf slot;
+  let go := More out tag (step va slot);
+  let key := bor (decode bits) (band bits (lit 0x40000000000000));
+  let inc := fun (x : V) => add x (lit 0x1);
+  fun (stay : go start prior total resident) (gap : go va (lit 0x8) total resident)
+    (begin : go va key total resident) (mapped : go start prior (inc total) resident)
+    (backed : go start prior (inc total) (inc resident)) =>
+  let addFact := fun (A B : Prop) (a : A) (b : B) (k : A -> B) => k a;
+  let p0 := pmNeed (go start prior (inc total) (inc resident)) P;
+  let p1 := pmNeed (go start prior (inc total) resident) p0;
+  let p2 := pmNeed (go start prior total resident) p1;
+  let p3 := pmNeed (go va key total resident) p2;
+  let p4 := pmNeed (Line out start va prior) p3;
+  let p5 := pmNeed (go va key total resident) p4;
+  let p6 := pmNeed (go start prior total resident) p5;
+  let p7 := pmNeed (go va (lit 0x8) total resident) p6;
+  let p8 := pmNeed (Line out start va prior) p7;
+  let p9 := pmNeed (go va (lit 0x8) total resident) p8;
+  let p10 := pmNeed (go start prior total resident) p9;
+  let p11 := pmNeed (Read va (lit 0x0)) p10;
+  let p12 := pmNeed (Line out start va prior) p11;
+  addFact (Stat out total resident) p12 report
+    (addFact (Line out start va prior) p11 print
+    (addFact (Read va (lit 0x0)) p10 peek
+    (addFact (go start prior total resident) p9 stay
+    (addFact (go va (lit 0x8) total resident) p8 gap
+    (addFact (Line out start va prior) p7 print
+    (addFact (go va (lit 0x8) total resident) p6 gap
+    (addFact (go start prior total resident) p5 stay
+    (addFact (go va key total resident) p4 begin
+    (addFact (Line out start va prior) p3 print
+    (addFact (go va key total resident) p2 begin
+    (addFact (go start prior total resident) p1 stay
+    (addFact (go start prior (inc total) resident) p0 mapped
+    (addFact (go start prior (inc total) (inc resident)) P backed endProof)))))))))))))

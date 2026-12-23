@@ -1,0 +1,148 @@
+import Frame
+import SignalFDLaw
+
+system implements Architecture
+# Only the mask belongs to the open description. Pending records always
+# belong to the reader, including after dup, fork or descriptor passing.
+proc sdClose desc
+return 0
+end
+
+proc sdReady desc
+local s active mask
+s = addr sigState
+active = load64 s 8
+mask = load64 desc 8
+active = active & mask
+if active == 0 goto empty
+return 1
+empty:
+return 0
+end
+
+proc sdCall frame
+local flags nr size ptr num rc
+flags = 0
+nr = load64 frame Frame_rax
+if nr == 282 goto check
+flags = load64 frame Frame_r10
+flags = flags & 0xffffffff
+check:
+size = load64 frame Frame_rdx
+if size != 8 goto invalid
+rc = flags & 0xfff7f7ff
+if rc != 0 goto invalid
+ptr = load64 frame Frame_rsi
+rc = call userOk ptr 8 0
+if rc == 0 goto fault
+ptr = load64 ptr
+ptr = ptr & 0xfffffffffffbfeff
+num = load64 frame Frame_rdi
+num = num & 0xffffffff
+rc = call sdSet num ptr flags
+return rc
+fault:
+rc = 0 -% 14
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+end
+
+proc sdSet num mask flags
+local desc rc
+if num != 0xffffffff goto update
+num = call fdFree 0
+if num >= 256 goto full
+flags = flags | 2
+rc = call fdInstall num 0 flags 12
+if rc != num goto error
+update:
+desc = call fdEntry num
+if desc == 0 goto bad
+rc = load64 desc 24
+if rc != 12 goto invalid
+store64 desc mask 8
+return num
+full:
+rc = 0 -% 24
+return rc
+bad:
+rc = 0 -% 9
+return rc
+invalid:
+rc = 0 -% 22
+error:
+return rc
+end
+
+# Dequeue first, even on copy fault. signalConsume with null info never
+# copies out and leaves the selected metadata intact until the next send.
+proc sdIO desc buf count writing
+local s done pending active rc
+if writing != 0 goto invalid
+if count < 128 goto invalid
+s = addr sigState
+done = 0
+scan:
+pending = load64 s 8
+active = load64 desc 8
+active = active & pending
+if active == 0 goto empty
+rc = call signalConsume s pending active 0
+rc = call sdCopy buf rc
+if rc != 0 goto partial
+done = done + 128
+buf = buf + 128
+count = count - 128
+if count >= 128 goto scan
+return done
+empty:
+if done != 0 goto finish
+rc = load64 desc 16
+rc = rc & 2048
+if rc == 0 goto wait
+rc = 0 -% 11
+return rc
+wait:
+return 0xfffffffffffff000
+partial:
+if done == 0 goto error
+finish:
+return done
+invalid:
+rc = 0 -% 22
+error:
+return rc
+end
+
+proc sdCopy buf sig
+local p code value sender
+p = call userOk buf 128 1
+if p == 0 goto fault
+p = call taskSelf
+p = call signalRecord p sig
+code = load32 p
+value = load64 p 8
+sender = load32 p 16
+call kZero buf 128
+store32 buf sig
+store32 buf code 8
+if code == 128 goto done
+store32 buf sender 12
+store32 buf 1000 16
+if code == 0xffffffff goto queue
+if sig != 17 goto done
+if code == 0 goto done
+if code == 0xfffffffa goto done
+store32 buf value 40
+done:
+return 0
+queue:
+store32 buf value 44
+store64 buf value 48
+return 0
+fault:
+p = 0 -% 14
+return p
+end

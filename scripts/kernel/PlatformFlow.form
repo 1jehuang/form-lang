@@ -27,10 +27,42 @@ def Plan_platformCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (entropy : V -> V -> (V -> R) -> R) (available memory ticks : (V -> R) -> R)
-    (clear : V -> V -> (V -> R) -> R) (uname : V -> (V -> R) -> R)
-    (pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
-    (wall : (V -> R) -> R) (clock : V -> V -> V -> R) (frame : V) : R :=
+    (cpus : (V -> R) -> R) (entropy : V -> V -> (V -> R) -> R) (identityGroup : V -> V -> (V -> R) -> R)
+    (identityTask : V -> (V -> R) -> R)
+    (available memory ticks : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R) (platformAttr : V -> V -> V -> V -> (V -> R) -> R)
+    (barrier adjust : V -> V -> (V -> R) -> R) (setClock : V -> V -> V -> (V -> R) -> R)
+    (platformLimit : V -> V -> V -> (V -> R) -> R)
+    (platformParam : V -> V -> V -> (V -> R) -> R)
+    (platformPin : V -> V -> V -> (V -> R) -> R)
+    (platformTune : V -> V -> V -> (V -> R) -> R)
+    (uname : V -> (V -> R) -> R)
+    (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
+    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (frame : V) : R :=
+  read64 frame (lit 0x70) (fun (nr : V) =>
+  read64 frame (lit 0x48) (fun (a : V) =>
+  read64 frame (lit 0x50) (fun (b : V) =>
+    eq nr (lit 0x144) (barrier a b (fun (result : V) => ret result)) (rest frame nr a b))))
+
+def Plan_platformCall_rest (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpus : (V -> R) -> R) (entropy : V -> V -> (V -> R) -> R) (identityGroup : V -> V -> (V -> R) -> R)
+    (identityTask : V -> (V -> R) -> R)
+    (available memory ticks : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R) (platformAttr : V -> V -> V -> V -> (V -> R) -> R)
+    (barrier adjust : V -> V -> (V -> R) -> R) (setClock : V -> V -> V -> (V -> R) -> R)
+    (platformLimit : V -> V -> V -> (V -> R) -> R)
+    (platformParam : V -> V -> V -> (V -> R) -> R)
+    (platformPin : V -> V -> V -> (V -> R) -> R)
+    (platformTune : V -> V -> V -> (V -> R) -> R)
+    (uname : V -> (V -> R) -> R)
+    (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
+    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (frame nr a b : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let word := lit 0x8;
@@ -51,22 +83,21 @@ def Plan_platformCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let micros := fun (t : V) (k : V -> R) => rem t hz (fun (r : V) => k (mul r (lit 0x2710)));
   let groupTicks := lit 0x438;
   let children := lit 0x450;
-  read64 frame (lit 0x70) (fun (nr : V) =>
-  read64 frame (lit 0x48) (fun (a : V) =>
-  read64 frame (lit 0x50) (fun (b : V) =>
   read64 frame (lit 0x58) (fun (c : V) =>
   read64 frame (lit 0x28) (fun (d : V) =>
   let ident := low a;
   let current := fun (who : (V -> R) -> R) (next : R) =>
-    eq ident z next (who (fun (actual : V) => eq ident actual next missing));
-  # Only stack and open-file limits are reportable. A proposed update is
-  # probed for readability before rejecting the resource or the operation.
-  let limit := fun (resource dst : V) =>
-    let emit := fun (n : V) => eq dst z done (writable dst pair (both dst n n done));
-    lt resource pair (eq resource (lit 0x3) (emit (lit 0x800000))
-      (eq resource (lit 0x7) (emit (lit 0x100)) unsupported)) invalid;
-  let prlimit := current pid (eq c z (limit (low b) d)
-    (checked c pair z (lt (low b) pair unsupported invalid)));
+    eq ident z next (who (fun (actual : V) => eq ident actual next
+      (identityTask ident (fun (task : V) => eq task z missing next))));
+  let query := fun (i dst : V) => let old := limit i dst;
+    eq i (lit 0x3) old (eq i (lit 0x6) old (eq i (lit 0x7) old (platformLimit i z dst (fun (v : V) => ret v))));
+  let prlimit := current pid (eq c z (query (low b) d) (platformLimit (low b) c d (fun (v : V) => ret v)));
+  let priority := let target := low b;
+    let own := lt (lit 0x7fffffff) (low c) (fail (lit 0xd)) (eq (low c) z done unsupported);
+    let found := fun (ok : V) => eq ok z missing own;
+    lt (lit 0x2) ident invalid (eq target z own
+      (eq ident (lit 0x2) (eq target (lit 0x3e8) own missing)
+        (eq ident one (identityGroup target z found) (identityTask target found))));
   # Only user time is populated, in seconds and microseconds.
   let usage := fun (t : V) => writable b (lit 0x90)
     (quot t hz (fun (s : V) => micros t (fun (us : V) =>
@@ -85,7 +116,7 @@ def Plan_platformCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (available (fun (free : V) => write64 a (lit 0x28) free
           (write16 a (lit 0x50) one (write32 a (lit 0x68) one done))))))))));
   let affinity := current tid (lt (low b) word invalid
-    (eq (band (low b) (lit 0x7)) z (writable c word (write64 c z one (ret word))) invalid));
+    (eq (band (low b) (lit 0x7)) z (writable c word (mask c)) invalid));
   # Probe both optional outputs before touching either.
   let cpu := let size := lit 0x4;
     let node := eq b z done (write32 b z z done);
@@ -110,17 +141,28 @@ def Plan_platformCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let dispatch := eq nr;
   dispatch (lit 0x3f) (uname a (fun (v : V) => ret v))
   (dispatch (lit 0x60) timeval
-  (dispatch (lit 0x61) (eq b z fault (limit ident b))
+  (dispatch (lit 0x61) (eq b z fault (query ident b))
   (dispatch (lit 0x62) rusage
   (dispatch (lit 0x63) info
   (dispatch (lit 0x64) times
+  (dispatch (lit 0x8d) priority
+  (dispatch (lit 0x8e) (platformParam ident z b (fun (v : V) => ret v))
+  (dispatch (lit 0x90) (platformParam ident (low b) c (fun (v : V) => ret v))
+  (dispatch (lit 0xa0) (eq b z fault (platformLimit ident b z (fun (v : V) => ret v)))
+  (dispatch (lit 0xcb) (platformPin ident b c (fun (v : V) => ret v))
+  (dispatch (lit 0x13a) (platformTune ident b (low c) (fun (v : V) => ret v))
+  (dispatch (lit 0x13b) (platformAttr ident b (low c) (low d) (fun (v : V) => ret v))
   (dispatch (lit 0xc9) unix
   (dispatch (lit 0xcc) affinity
   (dispatch (lit 0xe4) clocks
   (dispatch (lit 0xe5) clocks
   (dispatch (lit 0x12e) prlimit
   (dispatch (lit 0x135) cpu
-  (dispatch (lit 0x13e) random (fail (lit 0x26)))))))))))))))))))
+  (dispatch (lit 0x13e) random
+  (dispatch (lit 0x9f) (adjust z a (fun (v : V) => ret v))
+  (dispatch (lit 0x131) (adjust ident b (fun (v : V) => ret v))
+  (dispatch (lit 0xa4) (setClock nr a b (fun (v : V) => ret v))
+  (dispatch (lit 0xe3) (setClock nr a b (fun (v : V) => ret v)) (fail (lit 0x26)))))))))))))))))))))))))))
 
 # Resolution is one tick. Sampling always reads elapsed ticks first, even
 # when a CPU clock replaces them or realtime replaces the seconds field.
@@ -129,10 +171,19 @@ def Plan_platformCall_monotonic (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (entropy : V -> V -> (V -> R) -> R) (available memory ticks : (V -> R) -> R)
-    (clear : V -> V -> (V -> R) -> R) (uname : V -> (V -> R) -> R)
-    (pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
-    (wall : (V -> R) -> R) (clock : V -> V -> V -> R) (nr ident dst : V) : R :=
+    (cpus : (V -> R) -> R) (entropy : V -> V -> (V -> R) -> R) (identityGroup : V -> V -> (V -> R) -> R)
+    (identityTask : V -> (V -> R) -> R)
+    (available memory ticks : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R) (platformAttr : V -> V -> V -> V -> (V -> R) -> R)
+    (barrier adjust : V -> V -> (V -> R) -> R) (setClock : V -> V -> V -> (V -> R) -> R)
+    (platformLimit : V -> V -> V -> (V -> R) -> R)
+    (platformParam : V -> V -> V -> (V -> R) -> R)
+    (platformPin : V -> V -> V -> (V -> R) -> R)
+    (platformTune : V -> V -> V -> (V -> R) -> R)
+    (uname : V -> (V -> R) -> R)
+    (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
+    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (nr ident dst : V) : R :=
   let z := lit 0x0;
   let hz := lit 0x64;
   let sampleNr := lit 0xe4;
@@ -148,3 +199,487 @@ def Plan_platformCall_monotonic (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   eq nr sampleNr (ticks (fun (t : V) =>
     eq ident (lit 0x3) thread (eq ident (lit 0x2) process (stamp t))))
     (eq dst z (ret z) (stamp (lit 0x1)))
+
+def Plan_platformCall_reportMask (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpus : (V -> R) -> R) (entropy : V -> V -> (V -> R) -> R) (available memory ticks : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R) (uname : V -> (V -> R) -> R)
+    (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (wall : (V -> R) -> R) (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (dst : V) : R :=
+  let emit := fun (bits : V) => write64 dst (lit 0x0) bits (ret (lit 0x8));
+  cpus (fun (n : V) => eq n (lit 0x2) (emit (lit 0x3)) (emit (lit 0x1)))
+
+def Plan_platformCall_limit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpus : (V -> R) -> R) (entropy : V -> V -> (V -> R) -> R) (available memory ticks : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R) (uname : V -> (V -> R) -> R)
+    (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (wall : (V -> R) -> R) (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (resource dst : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let word := lit 0x8;
+  let pair := lit 0x10;
+  let done := ret z;
+  let fail := fun (n : V) => ret (wrap z n);
+  let fault := fail (lit 0xe);
+  let invalid := fail (lit 0x16);
+  let unsupported := fail (lit 0x5f);
+  let checked := fun (p n mode : V) (next : R) =>
+    probe p n mode (fun (ok : V) => eq ok z fault next);
+  let writable := fun (p n : V) (next : R) => checked p n one next;
+  let both := fun (p x y : V) (next : R) => write64 p z x (write64 p word y next);
+  let emit := fun (n : V) => eq dst z done (writable dst pair (both dst n n done));
+  lt resource pair (eq resource (lit 0x3) (emit (lit 0x800000))
+      (eq resource (lit 0x6) (bound emit)
+        (eq resource (lit 0x7) (emit (lit 0x100)) unsupported))) invalid
+
+def Plan_platformCall_reportMaskWithABI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpus : (V -> R) -> R) (entropy : V -> V -> (V -> R) -> R) (identityGroup : V -> V -> (V -> R) -> R)
+    (identityTask : V -> (V -> R) -> R)
+    (available memory ticks : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R) (platformAttr : V -> V -> V -> V -> (V -> R) -> R)
+    (barrier adjust : V -> V -> (V -> R) -> R) (setClock : V -> V -> V -> (V -> R) -> R)
+    (platformLimit : V -> V -> V -> (V -> R) -> R)
+    (platformParam : V -> V -> V -> (V -> R) -> R)
+    (platformPin : V -> V -> V -> (V -> R) -> R)
+    (platformTune : V -> V -> V -> (V -> R) -> R)
+    (uname : V -> (V -> R) -> R)
+    (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
+    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (dst : V) : R :=
+  Plan_platformCall_reportMask V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    cpus entropy available memory ticks clear uname bound pid self tid probe wall mask limit clock dst
+
+def Plan_platformCall_limitWithABI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpus : (V -> R) -> R) (entropy : V -> V -> (V -> R) -> R) (identityGroup : V -> V -> (V -> R) -> R)
+    (identityTask : V -> (V -> R) -> R)
+    (available memory ticks : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R) (platformAttr : V -> V -> V -> V -> (V -> R) -> R)
+    (barrier adjust : V -> V -> (V -> R) -> R) (setClock : V -> V -> V -> (V -> R) -> R)
+    (platformLimit : V -> V -> V -> (V -> R) -> R)
+    (platformParam : V -> V -> V -> (V -> R) -> R)
+    (platformPin : V -> V -> V -> (V -> R) -> R)
+    (platformTune : V -> V -> V -> (V -> R) -> R)
+    (uname : V -> (V -> R) -> R)
+    (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
+    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (resource dst : V) : R :=
+  Plan_platformCall_limit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    cpus entropy available memory ticks clear uname bound pid self tid probe wall mask limit clock resource dst
+
+def Plan_platformPin (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpus : (V -> R) -> R)
+    (findTask : V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (id size ptr : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let done := ret z;
+  let fail := fun (n : V) => ret (wrap z n);
+  let missing := fail (lit 0x3);
+  let fault := fail (lit 0xe);
+  let invalid := fail (lit 0x16);
+  let unsupported := fail (lit 0x5f);
+  let n := band size (lit 0xffffffff);
+  let inspect := fun (width : V) => probe ptr width z (fun (ok : V) => eq ok z fault
+    (read8 ptr z (fun (bits : V) => findTask id (fun (task : V) => eq task z missing
+      (cpus (fun (count : V) =>
+        let online := band bits (lit 0x3);
+        let dual := eq online z invalid (eq online (lit 0x3) done unsupported);
+        let single := eq (band bits one) z invalid done;
+        eq count (lit 0x2) dual (eq count one single unsupported)))))));
+  eq n z invalid (lt (lit 0x8) n (inspect (lit 0x8)) (inspect n))
+
+def Plan_platformPolicy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (policy priority nice flags : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let done := ret z;
+  let fail := fun (n : V) => ret (wrap z n);
+  let invalid := fail (lit 0x16);
+  let unsupported := fail (lit 0x5f);
+  let denied := fail (lit 0x1);
+  let rt := eq priority z invalid (lt (lit 0x63) priority invalid denied);
+  let normal := lt (lit 0x7fffffff) nice denied
+    (eq nice z (eq flags z done unsupported) unsupported);
+  eq policy one rt (eq policy (lit 0x2) rt (eq priority z
+    (eq policy (lit 0x3) unsupported (eq policy (lit 0x5) unsupported
+      (eq policy (lit 0x6) unsupported (eq policy z normal invalid)))) invalid))
+
+def Plan_platformParam (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (findTask : V -> (V -> R) -> R)
+    (choose : V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (id policy ptr : V) : R :=
+  let z := lit 0x0;
+  let fail := fun (n : V) => ret (wrap z n);
+  let missing := fail (lit 0x3);
+  let fault := fail (lit 0xe);
+  let invalid := fail (lit 0x16);
+  let max := lit 0x7fffffff;
+  lt max id invalid (lt max policy invalid (eq ptr z invalid
+    (probe ptr (lit 0x4) z (fun (ok : V) => eq ok z fault
+      (read32 ptr z (fun (priority : V) => findTask id (fun (task : V) => eq task z missing
+        (choose (band policy (lit 0xbfffffff)) priority z (band policy (lit 0x40000000)) (fun (v : V) => ret v)))))))))
+
+def Plan_platformAttr (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (findTask : V -> (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (id ptr size flags : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let done := ret z;
+  let fail := fun (n : V) => ret (wrap z n);
+  let missing := fail (lit 0x3);
+  let fault := fail (lit 0xe);
+  let invalid := fail (lit 0x16);
+  let emit := fun (n : V) => write32 ptr z n
+    (write64 ptr (lit 0x18) (lit 0x989680)
+      (lt n (lit 0x36) done (write8 ptr (lit 0x35) (lit 0x4) done)));
+  let cap := lit 0x38;
+  let output := probe ptr size one (fun (ok : V) => eq ok z fault
+    (clear ptr size (fun (ignored : V) => lt cap size (emit cap) (emit size))));
+  lt (lit 0x7fffffff) id invalid (eq ptr z invalid (eq flags z
+    (lt size (lit 0x30) invalid (lt (lit 0x1000) size invalid
+      (findTask id (fun (task : V) => eq task z missing output)))) invalid))
+
+def Plan_platformTune (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (findTask : V -> (V -> R) -> R)
+    (choose : V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (parse : V -> V -> R) (oversize : V -> R)
+    (id ptr extra : V) : R :=
+  let z := lit 0x0;
+  let fail := fun (n : V) => ret (wrap z n);
+  let fault := fail (lit 0xe);
+  let invalid := fail (lit 0x16);
+  let big := oversize ptr;
+  let decode := parse id ptr;
+  let min := lit 0x30;
+  let base := lit 0x38;
+  let sized := fun (n : V) => lt n min big (lt (lit 0x1000) n big
+    (probe ptr n z (fun (ok : V) => eq ok z fault
+      (lt base n (scan id ptr (plus ptr base) (plus ptr n)) decode))));
+  lt (lit 0x7fffffff) id invalid (eq ptr z invalid (eq extra z
+    (probe ptr (lit 0x4) z (fun (ok : V) => eq ok z fault
+      (read32 ptr z (fun (n : V) => eq n z (sized min) (sized n))))) invalid))
+
+def Plan_platformTune_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (findTask : V -> (V -> R) -> R)
+    (choose : V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (parse : V -> V -> R) (oversize : V -> R)
+    (id ptr pos size : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let big := oversize ptr;
+  let decode := parse id ptr;
+  let next := plus pos one;
+  read8 pos z (fun (byte : V) => eq byte z (lt next size (scan id ptr next size) decode) big)
+
+def Plan_platformTune_decode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (findTask : V -> (V -> R) -> R)
+    (choose : V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (parse : V -> V -> R) (oversize : V -> R)
+    (id ptr : V) : R :=
+  let z := lit 0x0;
+  let fail := fun (n : V) => ret (wrap z n);
+  let missing := fail (lit 0x3);
+  let invalid := fail (lit 0x16);
+  let unsupported := fail (lit 0x5f);
+  read32 ptr (lit 0x4) (fun (policy : V) =>
+    read64 ptr (lit 0x8) (fun (flags : V) =>
+    read32 ptr (lit 0x10) (fun (nice : V) =>
+    read32 ptr (lit 0x14) (fun (priority : V) =>
+    read64 ptr (lit 0x18) (fun (runtime : V) =>
+    findTask id (fun (task : V) =>
+      let apply := choose policy priority nice flags ret;
+      eq task z missing (lt (lit 0x7f) flags invalid (eq flags z
+        (eq runtime z apply (eq runtime (lit 0x989680) apply unsupported)) unsupported))))))))
+
+def Plan_platformTune_big (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (findTask : V -> (V -> R) -> R)
+    (choose : V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (parse : V -> V -> R) (oversize : V -> R)
+    (ptr : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := fun (n : V) => ret (wrap z n);
+  let fault := fail (lit 0xe);
+  probe ptr (lit 0x4) one (fun (ok : V) => eq ok z fault
+    (write32 ptr z (lit 0x38) (fail (lit 0x7))))
+
+def Plan_platformLimit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (which src dst : V) : R :=
+  let z := lit 0x0;
+  let fail := fun (n : V) => ret (wrap z n);
+  let fault := fail (lit 0xe);
+  let invalid := fail (lit 0x16);
+  let unsupported := fail (lit 0x5f);
+  let pair := lit 0x10;
+  let select := fun (compare : V -> R) =>
+    let unlimited := compare (lit 0xffffffffffffffff);
+    let other := lt which (lit 0x3) unlimited
+      (eq which (lit 0x5) unlimited (eq which (lit 0x9) unlimited
+        (eq which (lit 0xa) unlimited (eq which (lit 0xf) unlimited (eq which (lit 0xb) unsupported (compare z))))));
+    lt which pair (eq which (lit 0x3) (compare (lit 0x800000))
+      (eq which (lit 0x7) (compare (lit 0x100)) (eq which (lit 0x6) (bound compare) other))) invalid;
+  let compare := commit src dst;
+  eq src z (select (compare z z)) (probe src pair z (fun (ok : V) => eq ok z fault
+    (read64 src z (fun (soft : V) => read64 src (lit 0x8) (fun (hard : V) =>
+      lt hard soft invalid (select (compare soft hard)))))))
+
+def Plan_platformLimit_compare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (src dst soft hard ceiling : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let pair := lit 0x10;
+  let done := ret z;
+  let fail := fun (n : V) => ret (wrap z n);
+  let fault := fail (lit 0xe);
+  let unsupported := fail (lit 0x5f);
+  let denied := fail one;
+  let output := fun (cap : V) => eq dst z done (probe dst pair one (fun (ok : V) =>
+    eq ok z fault (write64 dst z cap (write64 dst (lit 0x8) cap done))));
+  let compare := fun (soft hard cap : V) => eq src z (output cap)
+    (lt cap hard denied (eq hard cap (eq soft cap (output cap) unsupported) unsupported));
+  compare soft hard ceiling
+
+def Plan_platformBarrier (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpus self : (V -> R) -> R) (command flags : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := fun (n : V) => ret (wrap z n);
+  let bad := fail (lit 0x16);
+  let no := fail (lit 0x5f);
+  let cmd := band command (lit 0xffffffff);
+  let slot := lit 0x4a0;
+  let act := fun (g : V) =>
+    let register := read64 g (lit 0x30) (fun (w : V) => eq w z (write64 g slot one (ret z)) no);
+    let run := read64 g slot (fun (state : V) => eq state one (ret z) (fail one));
+    eq cmd (lit 0x10) register (eq cmd (lit 0x8) run bad);
+  let dispatch := eq cmd z (ret (lit 0x18)) (self (fun (t : V) => read64 t (lit 0x10) act));
+  cpus (fun (n : V) => eq n one (eq (band flags (lit 0xffffffff)) z dispatch bad) no)
+
+# For arbitrary observations of the two calls and three kernel cells,
+# no bare zero without a registered leader. Publishing also requires a
+# non-borrowing leader and must write exactly its registration cell.
+def BarrierLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpus self : (V -> R) -> R) (command flags n t g waiter state : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> S b -> S (eq x y a b))
+    (online : forall (k : V -> R), S (k n) -> S (cpus k))
+    (current : forall (k : V -> R), S (k t) -> S (self k))
+    (leader : forall (k : V -> R), S (k g) -> S (read64 t (lit 0x10) k))
+    (borrow : forall (k : V -> R), S (k waiter) -> S (read64 g (lit 0x30) k))
+    (registered : forall (k : V -> R), S (k state) -> S (read64 g (lit 0x4a0) k))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (denied : S (ret (wrap (lit 0x0) (lit 0x1))))
+    (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (query : E n (lit 0x1) -> E (band flags (lit 0xffffffff)) (lit 0x0) ->
+      E (band command (lit 0xffffffff)) (lit 0x0) -> S (ret (lit 0x18)))
+    (publish : E n (lit 0x1) -> E (band flags (lit 0xffffffff)) (lit 0x0) ->
+      E (band command (lit 0xffffffff)) (lit 0x10) -> E waiter (lit 0x0) ->
+      S (write64 g (lit 0x4a0) (lit 0x1) (ret (lit 0x0))))
+    (execute : E n (lit 0x1) -> E (band flags (lit 0xffffffff)) (lit 0x0) ->
+      E (band command (lit 0xffffffff)) (lit 0x8) -> E state (lit 0x1) -> S (ret (lit 0x0))),
+    S (Plan_platformBarrier V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 cpus self command flags)
+
+theorem BarrierChecked : BarrierLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpus self : (V -> R) -> R) (command flags n t g waiter state : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> S b -> S (eq x y a b))
+    (online : forall (k : V -> R), S (k n) -> S (cpus k))
+    (current : forall (k : V -> R), S (k t) -> S (self k))
+    (leader : forall (k : V -> R), S (k g) -> S (read64 t (lit 0x10) k))
+    (borrow : forall (k : V -> R), S (k waiter) -> S (read64 g (lit 0x30) k))
+    (registered : forall (k : V -> R), S (k state) -> S (read64 g (lit 0x4a0) k))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (denied : S (ret (wrap (lit 0x0) (lit 0x1))))
+    (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (query : E n (lit 0x1) -> E (band flags (lit 0xffffffff)) (lit 0x0) ->
+      E (band command (lit 0xffffffff)) (lit 0x0) -> S (ret (lit 0x18)))
+    (publish : E n (lit 0x1) -> E (band flags (lit 0xffffffff)) (lit 0x0) ->
+      E (band command (lit 0xffffffff)) (lit 0x10) -> E waiter (lit 0x0) ->
+      S (write64 g (lit 0x4a0) (lit 0x1) (ret (lit 0x0))))
+    (execute : E n (lit 0x1) -> E (band flags (lit 0xffffffff)) (lit 0x0) ->
+      E (band command (lit 0xffffffff)) (lit 0x8) -> E state (lit 0x1) -> S (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let cmd := band command (lit 0xffffffff);
+    let f := band flags (lit 0xffffffff);
+    let bad := ret (wrap z (lit 0x16));
+    let no := ret (wrap z (lit 0x5f));
+    let perm := ret (wrap z one);
+    let done := ret z;
+    let put := fun (p : V) => write64 p (lit 0x4a0) one done;
+    let reg := fun (p w : V) => eq w z (put p) no;
+    let run := fun (v : V) => eq v one done perm;
+    let install := fun (p : V) => read64 p (lit 0x30) (reg p);
+    let check := fun (p : V) => read64 p (lit 0x4a0) run;
+    let use := fun (p : V) => eq cmd (lit 0x8) (check p) bad;
+    let act := fun (p : V) => eq cmd (lit 0x10) (install p) (use p);
+    let find := fun (p : V) => read64 p (lit 0x10) act;
+    let report := ret (lit 0x18);
+    let dispatch := eq cmd z report (self find);
+    online (fun (v : V) => eq v one (eq f z dispatch bad) no)
+      (branch n one (eq f z dispatch bad) no (fun (cpu : E n one) =>
+        branch f z dispatch bad (fun (clear : E f z) =>
+          branch cmd z report (self find) (query cpu clear)
+            (current find (leader act
+              (branch cmd (lit 0x10) (install g) (use g)
+                (fun (r : E cmd (lit 0x10)) => borrow (reg g)
+                  (branch waiter z (put g) no (publish cpu clear r) unsupported))
+                (branch cmd (lit 0x8) (check g) bad
+                  (fun (b : E cmd (lit 0x8)) => registered run
+                    (branch state one done perm (execute cpu clear b) denied)) invalid))))) invalid) unsupported)
+
+
+# The private barrier is not just available to the kernel. For arbitrary
+# command/flags, the platform entry passes exactly RDI/RSI for RAX=324,
+# independently of every other platform service and its shared tail.
+def BarrierRouteLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpus : (V -> R) -> R) (entropy : V -> V -> (V -> R) -> R) (identityGroup : V -> V -> (V -> R) -> R)
+    (identityTask : V -> (V -> R) -> R)
+    (available memory ticks : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R) (platformAttr : V -> V -> V -> V -> (V -> R) -> R)
+    (barrier adjust : V -> V -> (V -> R) -> R) (setClock : V -> V -> V -> (V -> R) -> R)
+    (platformLimit : V -> V -> V -> (V -> R) -> R)
+    (platformParam : V -> V -> V -> (V -> R) -> R)
+    (platformPin : V -> V -> V -> (V -> R) -> R)
+    (platformTune : V -> V -> V -> (V -> R) -> R)
+    (uname : V -> (V -> R) -> R)
+    (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
+    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (frame : V)
+    (cmd flags : V) (P : R -> Prop)
+    (saved : forall (k : V -> R), P (k (lit 0x144)) -> P (read64 frame (lit 0x70) k))
+    (command : forall (k : V -> R), P (k cmd) -> P (read64 frame (lit 0x48) k))
+    (options : forall (k : V -> R), P (k flags) -> P (read64 frame (lit 0x50) k))
+    (matchKey : forall (t f : R), P t -> P (eq (lit 0x144) (lit 0x144) t f))
+    (apply : P (barrier cmd flags (fun (result : V) => ret result))),
+  P (Plan_platformCall V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    cpus entropy identityGroup identityTask available memory ticks clear
+    platformAttr barrier adjust setClock platformLimit platformParam platformPin platformTune
+    uname bound pid self tid probe wall rest mask limit clock frame)
+
+theorem BarrierRouteChecked : BarrierRouteLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpus : (V -> R) -> R) (entropy : V -> V -> (V -> R) -> R) (identityGroup : V -> V -> (V -> R) -> R)
+    (identityTask : V -> (V -> R) -> R)
+    (available memory ticks : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R) (platformAttr : V -> V -> V -> V -> (V -> R) -> R)
+    (barrier adjust : V -> V -> (V -> R) -> R) (setClock : V -> V -> V -> (V -> R) -> R)
+    (platformLimit : V -> V -> V -> (V -> R) -> R)
+    (platformParam : V -> V -> V -> (V -> R) -> R)
+    (platformPin : V -> V -> V -> (V -> R) -> R)
+    (platformTune : V -> V -> V -> (V -> R) -> R)
+    (uname : V -> (V -> R) -> R)
+    (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
+    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (frame : V)
+    (cmd flags : V) (P : R -> Prop)
+    (saved : forall (k : V -> R), P (k (lit 0x144)) -> P (read64 frame (lit 0x70) k))
+    (command : forall (k : V -> R), P (k cmd) -> P (read64 frame (lit 0x48) k))
+    (options : forall (k : V -> R), P (k flags) -> P (read64 frame (lit 0x50) k))
+    (matchKey : forall (t f : R), P t -> P (eq (lit 0x144) (lit 0x144) t f))
+    (apply : P (barrier cmd flags (fun (result : V) => ret result))) =>
+  let dispatch := fun (nr a b : V) =>
+    eq nr (lit 0x144) (barrier a b (fun (result : V) => ret result)) (rest frame nr a b);
+  let second := fun (nr a : V) => read64 frame (lit 0x50) (dispatch nr a);
+  let key := lit 0x144;
+  saved (fun (nr : V) => read64 frame (lit 0x48) (second nr))
+    (command (second key) (options (dispatch key cmd)
+      (matchKey (barrier cmd flags (fun (result : V) => ret result)) (rest frame key cmd flags) apply)))

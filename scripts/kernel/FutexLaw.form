@@ -1,0 +1,226 @@
+import FutexFlow
+
+# Only an aligned, readable U32 may be fetched. Success needs a matching sample.
+def FxComparisonLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (word val : V)
+    (S : R -> Prop) (EQ NE LE : V -> V -> Prop) (Checked Sample : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (EQ x y -> S a) -> (NE x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), S a -> (LE y x -> S b) -> S (lt x y a b))
+    (invalid : S (ret (lit 0xffffffffffffffea)))
+    (fault : S (ret (lit 0xfffffffffffffff2)))
+    (again : S (ret (lit 0xfffffffffffffff5)))
+    (probe : forall (k : V -> R), LE val (lit 0xffffffff) -> EQ (band word (lit 0x3)) (lit 0x0) ->
+      (forall (ok : V), Checked ok -> S (k ok)) -> S (userOk word (lit 0x4) (lit 0x0) k))
+    (load : forall (ok : V) (k : V -> R), Checked ok -> NE ok (lit 0x0) ->
+      (forall (x : V), Sample x -> S (k x)) -> S (read32 word (lit 0x0) k))
+    (success : forall (x : V), Sample x -> EQ x val -> S (ret (lit 0x0))),
+    S (Plan_fxCheck V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 userOk word val)
+
+theorem FxComparisonSafe : FxComparisonLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (word val : V)
+    (S : R -> Prop) (EQ NE LE : V -> V -> Prop) (Checked Sample : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (EQ x y -> S a) -> (NE x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), S a -> (LE y x -> S b) -> S (lt x y a b))
+    (invalid : S (ret (lit 0xffffffffffffffea)))
+    (fault : S (ret (lit 0xfffffffffffffff2)))
+    (again : S (ret (lit 0xfffffffffffffff5)))
+    (probe : forall (k : V -> R), LE val (lit 0xffffffff) -> EQ (band word (lit 0x3)) (lit 0x0) ->
+      (forall (ok : V), Checked ok -> S (k ok)) -> S (userOk word (lit 0x4) (lit 0x0) k))
+    (load : forall (ok : V) (k : V -> R), Checked ok -> NE ok (lit 0x0) ->
+      (forall (x : V), Sample x -> S (k x)) -> S (read32 word (lit 0x0) k))
+    (success : forall (x : V), Sample x -> EQ x val -> S (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let bits := band word (lit 0x3);
+    let top := lit 0xffffffff;
+    let bad := ret (lit 0xffffffffffffffea);
+    let miss := ret (lit 0xfffffffffffffff5);
+    let fail := ret (lit 0xfffffffffffffff2);
+    let test := fun (x : V) => eq x val (ret z) miss;
+    let take := read32 word z test;
+    let checked := fun (ok : V) => eq ok z fail take;
+    let access := userOk word (lit 0x4) z checked;
+    order top val bad (eq bits z access bad) invalid (fun (bound : LE val top) =>
+      branch bits z access bad (fun (aligned : EQ bits z) =>
+        probe checked bound aligned (fun (ok : V) (h : Checked ok) =>
+          branch ok z fail take (fun (no : EQ ok z) => fault) (fun (yes : NE ok z) =>
+            load ok test h yes (fun (x : V) (sample : Sample x) =>
+              branch x val (ret z) miss (success x sample) (fun (changed : NE x val) => again)))))
+        (fun (no : NE bits z) => invalid))
+
+# A move requires a matching in-range key and no wakes left. A wake returns the matching index without writing.
+def FxSelectionLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> V -> V -> V -> R)
+    (fxVectors p i n word target count : V)
+    (S : R -> Prop) (EQ NE LT : V -> V -> Prop) (Key : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (EQ x y -> S a) -> (NE x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (LT x y -> S a) -> S b -> S (lt x y a b))
+    (miss : S (ret (lit 0xffffffffffffffff)))
+    (fetch : forall (k : V -> R), LT i n -> (forall (x : V), Key x -> S (k x)) -> S (read64 p (lit 0x0) k))
+    (advance : forall (x : V), Key x -> NE x word -> S (step (plus p (lit 0x8)) (plus i (lit 0x1)) n word target count))
+    (wake : forall (x : V), Key x -> EQ x word -> NE count (lit 0x0) -> S (ret i))
+    (move : forall (x : V), Key x -> EQ x word -> EQ count (lit 0x0) -> S (write64 p (lit 0x0) target (ret i))),
+    S (Plan_fxFind_search V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 step fxVectors p i n word target count)
+
+theorem FxSelectionSafe : FxSelectionLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> V -> V -> V -> R)
+    (fxVectors p i n word target count : V)
+    (S : R -> Prop) (EQ NE LT : V -> V -> Prop) (Key : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (EQ x y -> S a) -> (NE x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (LT x y -> S a) -> S b -> S (lt x y a b))
+    (miss : S (ret (lit 0xffffffffffffffff)))
+    (fetch : forall (k : V -> R), LT i n -> (forall (x : V), Key x -> S (k x)) -> S (read64 p (lit 0x0) k))
+    (advance : forall (x : V), Key x -> NE x word -> S (step (plus p (lit 0x8)) (plus i (lit 0x1)) n word target count))
+    (wake : forall (x : V), Key x -> EQ x word -> NE count (lit 0x0) -> S (ret i))
+    (move : forall (x : V), Key x -> EQ x word -> EQ count (lit 0x0) -> S (write64 p (lit 0x0) target (ret i))) =>
+    let z := lit 0x0;
+    let change := write64 p z target (ret i);
+    let hit := eq count z change (ret i);
+    let skip := step (plus p (lit 0x8)) (plus i (lit 0x1)) n word target count;
+    let inspect := fun (x : V) => eq x word hit skip;
+    order i n (read64 p z inspect) (ret (lit 0xffffffffffffffff)) (fun (bound : LT i n) =>
+      fetch inspect bound (fun (x : V) (h : Key x) =>
+        branch x word hit skip (fun (same : EQ x word) =>
+          branch count z change (ret i) (move x h same) (wake x h same)) (advance x h))) miss
+
+# Publish TASK_FUTEX last, only for a deadline strictly beyond the sampled tick.
+def FxPublicationLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kTicks : (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (frame word mask deadline : V)
+    (S : R -> Prop) (LT : V -> V -> Prop) (Tick : V -> Prop)
+    (clock : forall (k : V -> R), (forall (now : V), Tick now -> S (k now)) -> S (kTicks k))
+    (order : forall (x y : V) (a b : R), (LT x y -> S a) -> S b -> S (lt x y a b))
+    (expired : S (ret (lit 0xffffffffffffff92)))
+    (self : forall (k : V -> R), (forall (t : V), S (k t)) -> S (taskSelf k))
+    (publish : forall (now t : V), Tick now -> LT now deadline ->
+      S (write64 t (lit 0x38) deadline (write64 t (lit 0x40) word (write64 t (lit 0x48) mask
+        (write64 frame (lit 0x70) (lit 0x0) (write64 t (lit 0x0) (lit 0x3) (ret (lit 0xffffffffffffefff)))))))),
+    S (Plan_fxPark V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 kTicks taskSelf frame word mask deadline)
+
+theorem FxPublicationSafe : FxPublicationLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kTicks : (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (frame word mask deadline : V)
+    (S : R -> Prop) (LT : V -> V -> Prop) (Tick : V -> Prop)
+    (clock : forall (k : V -> R), (forall (now : V), Tick now -> S (k now)) -> S (kTicks k))
+    (order : forall (x y : V) (a b : R), (LT x y -> S a) -> S b -> S (lt x y a b))
+    (expired : S (ret (lit 0xffffffffffffff92)))
+    (self : forall (k : V -> R), (forall (t : V), S (k t)) -> S (taskSelf k))
+    (publish : forall (now t : V), Tick now -> LT now deadline ->
+      S (write64 t (lit 0x38) deadline (write64 t (lit 0x40) word (write64 t (lit 0x48) mask
+        (write64 frame (lit 0x70) (lit 0x0) (write64 t (lit 0x0) (lit 0x3) (ret (lit 0xffffffffffffefff)))))))) =>
+    let z := lit 0x0;
+    let block := fun (t : V) => write64 t (lit 0x38) deadline (write64 t (lit 0x40) word
+      (write64 t (lit 0x48) mask (write64 frame (lit 0x70) z (write64 t z (lit 0x3) (ret (lit 0xffffffffffffefff))))));
+    let timeout := ret (lit 0xffffffffffffff92);
+    clock (fun (now : V) => lt now deadline (taskSelf block) timeout) (fun (now : V) (h : Tick now) =>
+      order now deadline (taskSelf block) timeout (fun (future : LT now deadline) =>
+        self block (fun (t : V) => publish now t h future)) expired)
+
+# Enter copy only with a checked 24*n source and an in-range 256-byte task slice.
+def FxSpanLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fxCheck : V -> V -> (V -> R) -> R)
+    (fxFind : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fxPark : V -> V -> V -> V -> (V -> R) -> R)
+    (fxPrivate : V -> (V -> R) -> R)
+    (taskAt : V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> V -> V -> R)
+    (fxVectors frame ptr n deadline : V)
+    (S : R -> Prop) (NE LT LE : V -> V -> Prop) (Checked : V -> Prop)
+    (branch : forall (x y : V) (a b : R), S a -> (NE x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (LT x y -> S a) -> (LE y x -> S b) -> S (lt x y a b))
+    (bad : S (ret (lit 0xffffffffffffffa1)))
+    (fault : S (ret (lit 0xfffffffffffffff2)))
+    (probe : forall (k : V -> R), LE n (lit 0x20) -> (forall (ok : V), Checked ok -> S (k ok)) ->
+      S (userOk ptr (mul n (lit 0x18)) (lit 0x0) k))
+    (self : forall (k : V -> R), (forall (t : V), S (k t)) -> S (taskSelf k))
+    (base : forall (k : V -> R), (forall (t : V), S (k t)) -> S (taskAt (lit 0x0) k))
+    (begin : forall (ok slot : V), LE n (lit 0x20) -> Checked ok -> NE ok (lit 0x0) -> LT slot (lit 0x40) ->
+      S (step frame ptr n deadline (plus fxVectors (shl slot (lit 0x8))) (lit 0x0) slot)),
+    S (Plan_fxVector V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 fxCheck fxFind fxPark fxPrivate taskAt taskSelf userOk step fxVectors frame ptr n deadline)
+
+theorem FxSpanSafe : FxSpanLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fxCheck : V -> V -> (V -> R) -> R)
+    (fxFind : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fxPark : V -> V -> V -> V -> (V -> R) -> R)
+    (fxPrivate : V -> (V -> R) -> R)
+    (taskAt : V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> V -> V -> R)
+    (fxVectors frame ptr n deadline : V)
+    (S : R -> Prop) (NE LT LE : V -> V -> Prop) (Checked : V -> Prop)
+    (branch : forall (x y : V) (a b : R), S a -> (NE x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (LT x y -> S a) -> (LE y x -> S b) -> S (lt x y a b))
+    (bad : S (ret (lit 0xffffffffffffffa1)))
+    (fault : S (ret (lit 0xfffffffffffffff2)))
+    (probe : forall (k : V -> R), LE n (lit 0x20) -> (forall (ok : V), Checked ok -> S (k ok)) ->
+      S (userOk ptr (mul n (lit 0x18)) (lit 0x0) k))
+    (self : forall (k : V -> R), (forall (t : V), S (k t)) -> S (taskSelf k))
+    (base : forall (k : V -> R), (forall (t : V), S (k t)) -> S (taskAt (lit 0x0) k))
+    (begin : forall (ok slot : V), LE n (lit 0x20) -> Checked ok -> NE ok (lit 0x0) -> LT slot (lit 0x40) ->
+      S (step frame ptr n deadline (plus fxVectors (shl slot (lit 0x8))) (lit 0x0) slot)) =>
+    let z := lit 0x0;
+    let cap := lit 0x20;
+    let slots := lit 0x40;
+    let fail := ret (lit 0xfffffffffffffff2);
+    let bytes := mul n (lit 0x18);
+    let start := fun (slot : V) => step frame ptr n deadline (plus fxVectors (shl slot (lit 0x8))) z slot;
+    let select := fun (t b : V) => let slot := shr (sat t b) (lit 0xd); lt slot slots (start slot) fail;
+    let lookup := fun (t : V) => taskAt z (select t);
+    let after := fun (ok : V) => eq ok z fail (taskSelf lookup);
+    order cap n (ret (lit 0xffffffffffffffa1)) (userOk ptr bytes z after)
+      (fun (large : LT cap n) => bad) (fun (bound : LE n cap) =>
+        probe after bound (fun (ok : V) (h : Checked ok) =>
+          branch ok z fail (taskSelf lookup) fault (fun (yes : NE ok z) =>
+            self lookup (fun (t : V) => base (select t) (fun (b : V) =>
+              let slot := shr (sat t b) (lit 0xd);
+              order slot slots (start slot) fail (begin ok slot bound h yes) (fun (no : LE slots slot) => fault))))))

@@ -1,0 +1,171 @@
+import MoveFlow
+
+# Parametric safety rules. The ledger rule discharges only an exact
+# zero-test with EPERM on conflict. Its clear-range evidence is needed
+# to start scanning or to inspect occupancy of the fixed destination.
+
+def MoveSourceSealLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (flush : (V -> R) -> R)
+    (place : V -> V -> (V -> R) -> R) (roundUp decode : V -> (V -> R) -> R)
+    (entry bound walk : V -> V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (release used locked : V -> V -> (V -> R) -> R)
+    (jscan jfirst : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> R)
+    (jtransfer : V -> V -> V -> V -> V -> V -> R)
+    (frame : V)
+    (S : R -> Prop) (Clear : V -> V -> Prop)
+    (guard : forall (a n : V) (go : R), (Clear a n -> S go) ->
+      S (locked a n (fun (v : V) => eq v (lit 0x0) go (ret (lit 0xffffffffffffffff)))))
+    (reject : forall (x y : V) (r : R), S r -> S (eq x y (ret (wrap (lit 0x0) (lit 0x16))) r))
+    (cap : forall (x : V) (r : R), S r -> S (lt (lit 0x40000000) x (ret (wrap (lit 0x0) (lit 0xc))) r))
+    (flagsOk : forall (x : V) (r : R), S r -> S (lt (lit 0x3) x (ret (wrap (lit 0x0) (lit 0x16))) r))
+    (fetch : forall (offset : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 frame offset k))
+    (aligned : forall (a : V) (r : R), S r -> S (eq (band a (lit 0xfff)) (lit 0x0) r (ret (wrap (lit 0x0) (lit 0x16)))))
+    (round : forall (x : V) (k : V -> R), (forall (v : V), S (k v)) -> S (roundUp x k))
+    (valid : forall (a n : V) (k : V -> R), (forall (v : V), S (k v)) ->
+      S (bound a n (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (k v))))
+    (start : forall (a n m f end : V), Clear a n -> S (jscan frame a n m f end a (lit 0x8))),
+    S (Plan_moveCall V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store allowed flush place roundUp decode
+      entry bound walk demand release used locked jscan jfirst jreserve jtransfer frame)
+
+theorem MoveSourceSeal : MoveSourceSealLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (flush : (V -> R) -> R)
+    (place : V -> V -> (V -> R) -> R) (roundUp decode : V -> (V -> R) -> R)
+    (entry bound walk : V -> V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (release used locked : V -> V -> (V -> R) -> R)
+    (jscan jfirst : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> R)
+    (jtransfer : V -> V -> V -> V -> V -> V -> R)
+    (frame : V)
+    (S : R -> Prop) (Clear : V -> V -> Prop)
+    (guard : forall (a n : V) (go : R), (Clear a n -> S go) ->
+      S (locked a n (fun (v : V) => eq v (lit 0x0) go (ret (lit 0xffffffffffffffff)))))
+    (reject : forall (x y : V) (r : R), S r -> S (eq x y (ret (wrap (lit 0x0) (lit 0x16))) r))
+    (cap : forall (x : V) (r : R), S r -> S (lt (lit 0x40000000) x (ret (wrap (lit 0x0) (lit 0xc))) r))
+    (flagsOk : forall (x : V) (r : R), S r -> S (lt (lit 0x3) x (ret (wrap (lit 0x0) (lit 0x16))) r))
+    (fetch : forall (offset : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 frame offset k))
+    (aligned : forall (a : V) (r : R), S r -> S (eq (band a (lit 0xfff)) (lit 0x0) r (ret (wrap (lit 0x0) (lit 0x16)))))
+    (round : forall (x : V) (k : V -> R), (forall (v : V), S (k v)) -> S (roundUp x k))
+    (valid : forall (a n : V) (k : V -> R), (forall (v : V), S (k v)) ->
+      S (bound a n (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (k v))))
+    (start : forall (a n m f end : V), Clear a n -> S (jscan frame a n m f end a (lit 0x8))) =>
+    let z := lit 0x0;
+    let bad := ret (wrap z (lit 0x16));
+    let full := ret (wrap z (lit 0xc));
+    let check := fun (a n m f end : V) => locked a n (fun (v : V) =>
+      eq v z (jscan frame a n m f end a (lit 0x8)) (ret (lit 0xffffffffffffffff)));
+    let range := fun (a n m f : V) => bound a n (fun (v : V) => eq v z (ret (wrap z (lit 0xe))) (check a n m f v));
+    let sizes := fun (a b c f : V) => roundUp b (fun (n : V) => roundUp c (fun (m : V) => range a n m f));
+    let align := fun (a b c f : V) => eq (band a (lit 0xfff)) z (sizes a b c f) bad;
+    let small := fun (a b c f : V) => lt (lit 0x40000000) c full (align a b c f);
+    let both := fun (a b c f : V) => lt (lit 0x40000000) b full (small a b c f);
+    let nonempty := fun (a b c f : V) => eq c z bad (both a b c f);
+    let lengths := fun (a b c f : V) => eq b z bad (nonempty a b c f);
+    let modes := fun (a b c f : V) => eq f (lit 0x2) bad (lengths a b c f);
+    let run := fun (a b c f : V) => lt (lit 0x3) f bad (modes a b c f);
+    let flags := fun (a b c : V) => read64 frame (lit 0x28) (run a b c);
+    let after := fun (a b : V) => read64 frame (lit 0x58) (flags a b);
+    let before := fun (a : V) => read64 frame (lit 0x50) (after a);
+    fetch (lit 0x48) before (fun (a : V) => fetch (lit 0x50) (after a) (fun (b : V) =>
+    fetch (lit 0x58) (flags a b) (fun (c : V) => fetch (lit 0x28) (run a b c) (fun (f : V) =>
+      flagsOk f (modes a b c f) (reject f (lit 0x2) (lengths a b c f)
+      (reject b z (nonempty a b c f) (reject c z (both a b c f)
+      (cap b (small a b c f) (cap c (align a b c f) (aligned a (sizes a b c f)
+      (round b (fun (n : V) => roundUp c (fun (m : V) => range a n m f)) (fun (n : V) =>
+       round c (fun (m : V) => range a n m f) (fun (m : V) =>
+       valid a n (check a n m f) (fun (end : V) =>
+       guard a n (jscan frame a n m f end a (lit 0x8)) (start a n m f end)))))))))))))))
+
+def MoveFixedSealLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (flush : (V -> R) -> R)
+    (place : V -> V -> (V -> R) -> R) (roundUp decode : V -> (V -> R) -> R)
+    (entry bound walk : V -> V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (release used locked : V -> V -> (V -> R) -> R)
+    (jscan jfirst : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> R)
+    (jtransfer : V -> V -> V -> V -> V -> V -> R)
+    (frame src old size flags limit pos rights : V)
+    (S : R -> Prop) (Clear : V -> V -> Prop)
+    (guard : forall (a n : V) (go : R), (Clear a n -> S go) ->
+      S (locked a n (fun (v : V) => eq v (lit 0x0) go (ret (lit 0xffffffffffffffff)))))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (finishFixed : forall (r other : R), S r -> S (lt (plus pos (lit 0x1000)) limit
+      (jscan frame src old size flags limit (plus pos (lit 0x1000)) rights) (eq flags (lit 0x3) r other)))
+    (fetch : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 frame (lit 0x38) k))
+    (branch : forall (x y : V) (a b : R), S a -> S b -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), S a -> S b -> S (lt x y a b))
+    (valid : forall (a : V) (k : V -> R), (forall (v : V), S (k v)) -> S (bound a size k))
+    (probe : forall (a : V), Clear a size -> S (used a size (fun (v : V) =>
+      eq v (lit 0x0) (jreserve src old size a rights) (ret (wrap (lit 0x0) (lit 0x5f)))))),
+    S (Plan_moveCall_first V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store allowed flush place roundUp decode
+      entry bound walk demand release used locked jscan jfirst jreserve jtransfer frame src old size flags limit pos rights)
+
+theorem MoveFixedSeal : MoveFixedSealLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (flush : (V -> R) -> R)
+    (place : V -> V -> (V -> R) -> R) (roundUp decode : V -> (V -> R) -> R)
+    (entry bound walk : V -> V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (release used locked : V -> V -> (V -> R) -> R)
+    (jscan jfirst : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> R)
+    (jtransfer : V -> V -> V -> V -> V -> V -> R)
+    (frame src old size flags limit pos rights : V)
+    (S : R -> Prop) (Clear : V -> V -> Prop)
+    (guard : forall (a n : V) (go : R), (Clear a n -> S go) ->
+      S (locked a n (fun (v : V) => eq v (lit 0x0) go (ret (lit 0xffffffffffffffff)))))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (finishFixed : forall (r other : R), S r -> S (lt (plus pos (lit 0x1000)) limit
+      (jscan frame src old size flags limit (plus pos (lit 0x1000)) rights) (eq flags (lit 0x3) r other)))
+    (fetch : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 frame (lit 0x38) k))
+    (branch : forall (x y : V) (a b : R), S a -> S b -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), S a -> S b -> S (lt x y a b))
+    (valid : forall (a : V) (k : V -> R), (forall (v : V), S (k v)) -> S (bound a size k))
+    (probe : forall (a : V), Clear a size -> S (used a size (fun (v : V) =>
+      eq v (lit 0x0) (jreserve src old size a rights) (ret (wrap (lit 0x0) (lit 0x5f)))))) =>
+    let z := lit 0x0;
+    let bad := ret (wrap z (lit 0x16));
+    let busy := fun (a : V) => used a size (fun (v : V) =>
+      eq v z (jreserve src old size a rights) (ret (wrap z (lit 0x5f))));
+    let clear := fun (a : V) => locked a size (fun (v : V) => eq v z (busy a) (ret (lit 0xffffffffffffffff)));
+    let disjoint := fun (a end : V) => lt a limit (lt src end bad (clear a)) (clear a);
+    let check := fun (a end : V) => eq end z bad (disjoint a end);
+    let dest := fun (a : V) => eq (band a (lit 0xfff)) z (bound a size (check a)) bad;
+    let oom := ret (wrap z (lit 0xc));
+    let stay := ret src;
+    let shrink := release (plus src size) (sat old size) (fun (ok : V) =>
+      eq ok z (ret (wrap z (lit 0xe))) stay);
+    let relocate := place z size (fun (dst : V) => eq dst z oom (jreserve src old size dst rights));
+    let grow := demand limit (sat size old) rights z (fun (ok : V) =>
+      eq ok z (eq flags z oom relocate) stay);
+    finishFixed (read64 frame (lit 0x38) dest) (eq size old stay (lt size old shrink grow))
+      (fetch dest (fun (a : V) =>
+        let safe := guard a size (busy a) (probe a);
+        branch (band a (lit 0xfff)) z (bound a size (check a)) bad
+          (valid a (check a) (fun (end : V) => branch end z bad (disjoint a end) invalid
+            (order a limit (lt src end bad (clear a)) (clear a)
+              (order src end bad (clear a) invalid safe) safe))) invalid))

@@ -1,0 +1,142 @@
+import VaultFlow
+
+# Single op 4 or 5, stable private state and buffer, staged length already
+# <= 64 MiB when active. Same/Different are word equality/inequality,
+# Fits is unsigned <=. Thus the remaining-space test implies a+n <= limit
+# without wrap. notRead and onlyCommit use the operation restriction.
+# safe/full/short/folded are observer preconditions before pwrite, after
+# exact/other return, and after truthful checksum fold, respectively.
+# Assumes truthful state reads, syscall effects and callee contracts.
+def VaultStaging : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (volBegin : V -> V -> (V -> R) -> R)
+    (runSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (volSum : V -> V -> V -> (V -> R) -> R)
+    (volPublish : V -> V -> V -> V -> (V -> R) -> R)
+    (s op a b n buf : V)
+    (mem : V -> V) (Same Different Fits : V -> V -> Prop)
+    (safe full short : R -> Prop)
+    (folded : V -> R -> Prop)
+    (load : forall (off : V) (k : V -> R), safe (k (mem off)) -> safe (read64 s off k))
+    (matchGuard : forall (x y : V) (yes no : R), (Same x y -> safe yes) -> safe no -> safe (eq x y yes no))
+    (exclude : forall (x y : V) (yes no : R), safe yes -> (Different x y -> safe no) -> safe (eq x y yes no))
+    (bound : forall (cap : V) (k : R), (Fits n cap -> safe k) -> safe (lt cap n (ret (lit 0xffffffffffffffea)) k))
+    (splitOp : forall (yes no : R), (Same op (lit 0x4) -> safe yes) -> (Different op (lit 0x4) -> safe no) -> safe (eq op (lit 0x4) yes no))
+    (notRead : forall (yes no : R), safe no -> safe (eq op (lit 0x2) yes no))
+    (onlyCommit : forall (yes no : R), Different op (lit 0x4) -> (Same op (lit 0x5) -> safe yes) -> safe (eq op (lit 0x5) yes no))
+    (invalid : safe (ret (lit 0xffffffffffffffea)))
+    (absent : safe (ret (lit 0xffffffffffffffed)))
+    (fault : safe (ret (lit 0xfffffffffffffffb)))
+    (publish : Same (mem (lit 0x0)) (lit 0x1) -> Same b (lit 0x0) -> Same op (lit 0x5) ->
+      Same n (lit 0x0) -> Different a (lit 0x0) -> Same (mem (lit 0x20)) (lit 0x1) -> Same a (mem (lit 0x30)) ->
+      safe (volPublish s (mem (lit 0x8)) (mem (lit 0x28)) a (fun (rc : V) => ret rc)))
+    (append : forall (yes no : R), Same (mem (lit 0x0)) (lit 0x1) -> Same b (lit 0x0) -> Same op (lit 0x4) ->
+      Fits n (lit 0x4000) -> Different n (lit 0x0) -> Same (mem (lit 0x20)) (lit 0x1) ->
+      Same a (mem (lit 0x30)) -> Fits n (sat (lit 0x4000000) a) -> full yes -> short no ->
+      safe (runSys (mem (lit 0x28)) buf n (plus a (lit 0x18)) (lit 0x12) (fun (rc : V) => eq rc n yes no)))
+    (poison : short (write64 s (lit 0x0) (lit 0x2) (ret (lit 0xfffffffffffffffb))))
+    (oldSum : forall (k : V -> R), full (k (mem (lit 0x38))) -> full (read64 s (lit 0x38) k))
+    (fold : forall (k : V -> R), (forall (h : V), folded h (k h)) -> full (volSum (mem (lit 0x38)) buf n k))
+    (extend : forall (h : V), folded h (write64 s (lit 0x30) (plus a n) (write64 s (lit 0x38) h (ret n)))),
+  safe (Plan_volIO V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 volBegin runSys volSum volPublish s op a b n buf)
+
+theorem VaultStageChecked : VaultStaging := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (volBegin : V -> V -> (V -> R) -> R)
+    (runSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (volSum : V -> V -> V -> (V -> R) -> R)
+    (volPublish : V -> V -> V -> V -> (V -> R) -> R)
+    (s op a b n buf : V)
+    (mem : V -> V) (Same Different Fits : V -> V -> Prop)
+    (safe full short : R -> Prop)
+    (folded : V -> R -> Prop)
+    (load : forall (off : V) (k : V -> R), safe (k (mem off)) -> safe (read64 s off k))
+    (matchGuard : forall (x y : V) (yes no : R), (Same x y -> safe yes) -> safe no -> safe (eq x y yes no))
+    (exclude : forall (x y : V) (yes no : R), safe yes -> (Different x y -> safe no) -> safe (eq x y yes no))
+    (bound : forall (cap : V) (k : R), (Fits n cap -> safe k) -> safe (lt cap n (ret (lit 0xffffffffffffffea)) k))
+    (splitOp : forall (yes no : R), (Same op (lit 0x4) -> safe yes) -> (Different op (lit 0x4) -> safe no) -> safe (eq op (lit 0x4) yes no))
+    (notRead : forall (yes no : R), safe no -> safe (eq op (lit 0x2) yes no))
+    (onlyCommit : forall (yes no : R), Different op (lit 0x4) -> (Same op (lit 0x5) -> safe yes) -> safe (eq op (lit 0x5) yes no))
+    (invalid : safe (ret (lit 0xffffffffffffffea)))
+    (absent : safe (ret (lit 0xffffffffffffffed)))
+    (fault : safe (ret (lit 0xfffffffffffffffb)))
+    (publish : Same (mem (lit 0x0)) (lit 0x1) -> Same b (lit 0x0) -> Same op (lit 0x5) ->
+      Same n (lit 0x0) -> Different a (lit 0x0) -> Same (mem (lit 0x20)) (lit 0x1) -> Same a (mem (lit 0x30)) ->
+      safe (volPublish s (mem (lit 0x8)) (mem (lit 0x28)) a (fun (rc : V) => ret rc)))
+    (append : forall (yes no : R), Same (mem (lit 0x0)) (lit 0x1) -> Same b (lit 0x0) -> Same op (lit 0x4) ->
+      Fits n (lit 0x4000) -> Different n (lit 0x0) -> Same (mem (lit 0x20)) (lit 0x1) ->
+      Same a (mem (lit 0x30)) -> Fits n (sat (lit 0x4000000) a) -> full yes -> short no ->
+      safe (runSys (mem (lit 0x28)) buf n (plus a (lit 0x18)) (lit 0x12) (fun (rc : V) => eq rc n yes no)))
+    (poison : short (write64 s (lit 0x0) (lit 0x2) (ret (lit 0xfffffffffffffffb))))
+    (oldSum : forall (k : V -> R), full (k (mem (lit 0x38))) -> full (read64 s (lit 0x38) k))
+    (fold : forall (k : V -> R), (forall (h : V), folded h (k h)) -> full (volSum (mem (lit 0x38)) buf n k))
+    (extend : forall (h : V), folded h (write64 s (lit 0x30) (plus a n) (write64 s (lit 0x38) h (ret n)))) =>
+  let bad := ret (lit 0xffffffffffffffea);
+  let fail := ret (lit 0xfffffffffffffffb);
+  let lost := write64 s (lit 0x0) (lit 0x2) fail;
+  let save := fun (h : V) => write64 s (lit 0x30) (plus a n) (write64 s (lit 0x38) h (ret n));
+  let sum := fun (h : V) => volSum h buf n save;
+  let done := read64 s (lit 0x38) sum;
+  let send := fun (fd : V) => runSys fd buf n (plus a (lit 0x18)) (lit 0x12) (fun (rc : V) => eq rc n done lost);
+  let room := sat (lit 0x4000000) a;
+  let fits := lt room n bad (read64 s (lit 0x28) send);
+  let exact := fun (len : V) => eq a len fits bad;
+  let active := fun (flag : V) => eq flag (lit 0x1) (read64 s (lit 0x30) exact) bad;
+  let push := eq n (lit 0x0) bad (read64 s (lit 0x20) active);
+  let callPub := fun (dir fd : V) => volPublish s dir fd a (fun (rc : V) => ret rc);
+  let length := fun (dir len : V) => eq a len (read64 s (lit 0x28) (callPub dir)) bad;
+  let staged := fun (dir flag : V) => eq flag (lit 0x1) (read64 s (lit 0x30) (length dir)) bad;
+  let commit := fun (dir : V) => eq a (lit 0x0) bad (read64 s (lit 0x20) (staged dir));
+  let other := fun (dir6 size7 : V) => (eq a (lit 0x0) (eq op (lit 0x1) (ret size7)
+      (eq op (lit 0x3) (volBegin s dir6 (fun (rc : V) => ret rc)) bad)) bad);
+  let readPath := fun (size7 : V) => (eq n (lit 0x0) (ret (lit 0xffffffffffffffea))
+                    (lt a size7 (lt (sat size7 a) n (ret (lit 0xffffffffffffffea))
+                    (read64 s (lit 0x10) (fun (fd24 : V) =>
+                    runSys fd24 buf n (plus a (lit 0x18)) (lit 0x11) (fun (t26 : V) =>
+                    eq t26 n (ret n)
+                    (write64 s (lit 0x0) (lit 0x2)
+                    (ret (lit 0xfffffffffffffffb)))))))
+                    (ret (lit 0xffffffffffffffea))));
+  let dispatch := fun (dir size : V) => eq op (lit 0x5) (commit dir) (other dir size);
+  let zero := fun (dir size : V) => eq n (lit 0x0) (dispatch dir size) bad;
+  let stage := fun (dir size : V) => eq op (lit 0x4) push (zero dir size);
+  let route := fun (dir size : V) => eq op (lit 0x2) (readPath size) (stage dir size);
+  let getSize := fun (dir : V) => read64 s (lit 0x18) (route dir);
+  let chunk := lt (lit 0x4000) n bad (read64 s (lit 0x8) getSize);
+  let reserved := eq b (lit 0x0) chunk bad;
+  let ready := fun (v : V) => eq v (lit 0x1) reserved fail;
+  let status := fun (v : V) => eq v (lit 0x0) (ret (lit 0xffffffffffffffed)) (ready v);
+  let dir := mem (lit 0x8);
+  let size := mem (lit 0x18);
+  let flag := mem (lit 0x20);
+  let len := mem (lit 0x30);
+  let state := mem (lit 0x0);
+  load (lit 0x0) status
+    (exclude state (lit 0x0) (ret (lit 0xffffffffffffffed)) (ready state) absent (fun (present : Different state (lit 0x0)) =>
+    matchGuard state (lit 0x1) reserved fail (fun (live : Same state (lit 0x1)) =>
+    matchGuard b (lit 0x0) chunk bad (fun (clean : Same b (lit 0x0)) =>
+    bound (lit 0x4000) (read64 s (lit 0x8) getSize) (fun (small : Fits n (lit 0x4000)) =>
+    load (lit 0x8) getSize (load (lit 0x18) (route dir)
+    (notRead (readPath size) (stage dir size)
+    (splitOp push (zero dir size)
+      (fun (pushOp : Same op (lit 0x4)) =>
+        exclude n (lit 0x0) bad (read64 s (lit 0x20) active) invalid (fun (positive : Different n (lit 0x0)) =>
+        load (lit 0x20) active (matchGuard flag (lit 0x1) (read64 s (lit 0x30) exact) bad (fun (openStage : Same flag (lit 0x1)) =>
+        load (lit 0x30) exact (matchGuard a len fits bad (fun (atEnd : Same a len) =>
+        bound room (read64 s (lit 0x28) send) (fun (space : Fits n room) =>
+        load (lit 0x28) send (append done lost live clean pushOp small positive openStage atEnd space
+          (oldSum sum (fold save extend)) poison))) invalid)) invalid)))
+      (fun (notPush : Different op (lit 0x4)) =>
+        matchGuard n (lit 0x0) (dispatch dir size) bad (fun (empty : Same n (lit 0x0)) =>
+        onlyCommit (commit dir) (other dir size) notPush (fun (pubOp : Same op (lit 0x5)) =>
+        exclude a (lit 0x0) bad (read64 s (lit 0x20) (staged dir)) invalid (fun (positive : Different a (lit 0x0)) =>
+        load (lit 0x20) (staged dir) (matchGuard flag (lit 0x1) (read64 s (lit 0x30) (length dir)) bad (fun (openStage : Same flag (lit 0x1)) =>
+        load (lit 0x30) (length dir) (matchGuard a len (read64 s (lit 0x28) (callPub dir)) bad (fun (atEnd : Same a len) =>
+        load (lit 0x28) (callPub dir) (publish live clean pubOp empty positive openStage atEnd)) invalid)) invalid)))) invalid)))))
+    ) invalid) fault))

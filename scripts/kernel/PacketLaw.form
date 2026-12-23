@@ -1,0 +1,304 @@
+import PacketFlow
+
+# Safety invariant over arbitrary effects: only a live UDP descriptor may
+# reach header validation. Send requires no control and receive needs write.
+def PacketGuardLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (receive send userOk : V -> V -> V -> (V -> R) -> R)
+    (lookup : V -> V -> V -> R)
+    (frame writing mask : V)
+    (P : R -> Prop) (Socket : V -> R -> Prop) (Readable : V -> V -> R -> Prop)
+    (fetch : forall (off : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read64 frame off k))
+    (entry : forall (fd : V) (k : V -> R), (forall (d : V), Socket d (k d)) ->
+      P (fdEntry fd (fun (d : V) => eq d (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9)))
+        (read64 d (lit 0x18) (fun (kind : V) => eq kind (lit 0x10) (k d)
+          (ret (wrap (lit 0x0) (lit 0x58))))))))
+    (arg : forall (d off : V) (k : V -> R), (forall (x : V), Socket d (k x)) ->
+      Socket d (read64 frame off k))
+    (filter : forall (d flags : V) (next : R), Socket d next ->
+      Socket d (eq (band flags mask) flags next (ret (wrap (lit 0x0) (lit 0x5f)))))
+    (header : forall (d h : V) (next : R), Readable d h next ->
+      Socket d (userOk h (lit 0x38) (lit 0x0) (fun (ok : V) =>
+        eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) next)))
+    (split : forall (d h : V) (a b : R), Readable d h a -> Readable d h b ->
+      Readable d h (eq writing (lit 0x0) a b))
+    (writable : forall (d h f : V), Readable d h (userOk h (lit 0x38) (lit 0x1)
+      (fun (ok : V) => eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe)))
+        (receive d h f (fun (x : V) => ret x)))))
+    (plain : forall (d h f : V), Readable d h (read64 h (lit 0x28) (fun (n : V) =>
+      eq n (lit 0x0) (send d h f (fun (x : V) => ret x)) (ret (wrap (lit 0x0) (lit 0x5f)))))),
+  P (Plan_udpMessages_lookup V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry
+    receive send userOk lookup frame writing mask)
+
+theorem PacketGuardChecked : PacketGuardLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (receive send userOk : V -> V -> V -> (V -> R) -> R)
+    (lookup : V -> V -> V -> R)
+    (frame writing mask : V)
+    (P : R -> Prop) (Socket : V -> R -> Prop) (Readable : V -> V -> R -> Prop)
+    (fetch : forall (off : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read64 frame off k))
+    (entry : forall (fd : V) (k : V -> R), (forall (d : V), Socket d (k d)) ->
+      P (fdEntry fd (fun (d : V) => eq d (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9)))
+        (read64 d (lit 0x18) (fun (kind : V) => eq kind (lit 0x10) (k d)
+          (ret (wrap (lit 0x0) (lit 0x58))))))))
+    (arg : forall (d off : V) (k : V -> R), (forall (x : V), Socket d (k x)) ->
+      Socket d (read64 frame off k))
+    (filter : forall (d flags : V) (next : R), Socket d next ->
+      Socket d (eq (band flags mask) flags next (ret (wrap (lit 0x0) (lit 0x5f)))))
+    (header : forall (d h : V) (next : R), Readable d h next ->
+      Socket d (userOk h (lit 0x38) (lit 0x0) (fun (ok : V) =>
+        eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) next)))
+    (split : forall (d h : V) (a b : R), Readable d h a -> Readable d h b ->
+      Readable d h (eq writing (lit 0x0) a b))
+    (writable : forall (d h f : V), Readable d h (userOk h (lit 0x38) (lit 0x1)
+      (fun (ok : V) => eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe)))
+        (receive d h f (fun (x : V) => ret x)))))
+    (plain : forall (d h f : V), Readable d h (read64 h (lit 0x28) (fun (n : V) =>
+      eq n (lit 0x0) (send d h f (fun (x : V) => ret x)) (ret (wrap (lit 0x0) (lit 0x5f)))))) =>
+  let z := lit 0x0;
+  let low := fun (v : V) => band v (lit 0xffffffff);
+  let fault := ret (wrap z (lit 0xe));
+  let deny := ret (wrap z (lit 0x5f));
+  let recv := fun (d h f : V) => userOk h (lit 0x38) (lit 0x1) (fun (ok : V) =>
+    eq ok z fault (receive d h f (fun (x : V) => ret x)));
+  let tx := fun (d h f : V) => read64 h (lit 0x28) (fun (n : V) =>
+    eq n z (send d h f (fun (x : V) => ret x)) deny);
+  let sides := fun (d h f : V) => eq writing z (recv d h f) (tx d h f);
+  let validate := fun (d f h : V) => userOk h (lit 0x38) z (fun (ok : V) => eq ok z fault (sides d h f));
+  let gate := fun (d x : V) => eq (band (low x) mask) (low x)
+    (read64 frame (lit 0x50) (validate d (low x))) deny;
+  let run := fun (d : V) => read64 frame (lit 0x58) (gate d);
+  let route := fun (fd : V) => fdEntry (low fd) (fun (d : V) => eq d z (ret (wrap z (lit 0x9)))
+    (read64 d (lit 0x18) (fun (k : V) => eq k (lit 0x10) (run d) (ret (wrap z (lit 0x58))))));
+  fetch (lit 0x48) route (fun (fd : V) => entry (low fd) run (fun (d : V) =>
+    arg d (lit 0x58) (gate d) (fun (x : V) =>
+      let f := low x;
+      filter d f (read64 frame (lit 0x50) (validate d f))
+        (arg d (lit 0x50) (validate d f) (fun (h : V) => header d h (sides d h f)
+          (split d h (recv d h f) (tx d h f) (writable d h f) (plain d h f)))))))
+
+# Staging protocol over arbitrary effect interpretations. Import success
+# carries the original count and byte bound into the transfer phase.
+def PacketGatherLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (move snapshot : V -> V -> V -> (V -> R) -> R)
+    (send : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (data buf d h f l : V)
+    (Safe : R -> Prop) (Imported : V -> V -> R -> Prop)
+    (field : forall (off : V) (k : V -> R), (forall (x : V), Safe (k x)) -> Safe (read64 h off k))
+    (imported : forall (v c : V) (k : V -> R), (forall (t : V), Imported c t (k t)) ->
+      Safe (snapshot v c (lit 0x1) (fun (t : V) => lt (lit 0x10000) t (ret t) (k t))))
+    (Gathered : V -> R -> Prop)
+    (gather : forall (c t : V) (next : R), Gathered t next ->
+      Imported c t (move c t (lit 0x1) (fun (u : V) => next)))
+    (deliver : forall (t : V), Gathered t (send d data t f buf l (fun (r : V) => ret r))),
+  Safe (Plan_packetGather V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    move snapshot send data buf d h f l)
+
+theorem PacketGatherChecked : PacketGatherLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (move snapshot : V -> V -> V -> (V -> R) -> R)
+    (send : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (data buf d h f l : V)
+    (Safe : R -> Prop) (Imported : V -> V -> R -> Prop)
+    (field : forall (off : V) (k : V -> R), (forall (x : V), Safe (k x)) -> Safe (read64 h off k))
+    (imported : forall (v c : V) (k : V -> R), (forall (t : V), Imported c t (k t)) ->
+      Safe (snapshot v c (lit 0x1) (fun (t : V) => lt (lit 0x10000) t (ret t) (k t))))
+    (Gathered : V -> R -> Prop)
+    (gather : forall (c t : V) (next : R), Gathered t next ->
+      Imported c t (move c t (lit 0x1) (fun (u : V) => next)))
+    (deliver : forall (t : V), Gathered t (send d data t f buf l (fun (r : V) => ret r))) =>
+  let ready := fun (t : V) => send d data t f buf l (fun (r : V) => ret r);
+  let transfer := fun (c t : V) => move c t (lit 0x1) (fun (u : V) => ready t);
+  let table := fun (v c : V) => snapshot v c (lit 0x1) (fun (t : V) =>
+    lt (lit 0x10000) t (ret t) (transfer c t));
+  field (lit 0x10) (fun (v : V) => read64 h (lit 0x18) (table v)) (fun (v : V) =>
+    field (lit 0x18) (table v) (fun (c : V) => imported v c (transfer c) (fun (t : V) =>
+      gather c t (ready t) (deliver t))))
+
+def PacketScatterLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy move snapshot : V -> V -> V -> (V -> R) -> R)
+    (result recv : V -> V -> V -> V -> (V -> R) -> R)
+    (data buf d h f a l : V)
+    (Safe : R -> Prop) (Imported : V -> V -> R -> Prop)
+    (field : forall (off : V) (k : V -> R), (forall (x : V), Safe (k x)) -> Safe (read64 h off k))
+    (imported : forall (v c : V) (k : V -> R), (forall (t : V), Imported c t (k t)) ->
+      Safe (snapshot v c (lit 0x0) (fun (t : V) => lt (lit 0x10000) t (ret t) (k t))))
+    (Taken : V -> V -> V -> R -> Prop) (Copied : V -> V -> R -> Prop)
+    (take : forall (c t : V) (k : V -> R), (forall (s : V), Taken c t s (k s)) ->
+      Imported c t (recv d data f buf (fun (s : V) => lt (lit 0xff0) s (ret s) (k s))))
+    (scatter : forall (c t s : V) (next : R), Copied t s next ->
+      Taken c t s (move c s (lit 0x0) (fun (u : V) => next)))
+    (address : forall (t s : V) (next : R), Copied t s next ->
+      Copied t s (eq a (lit 0x0) next (eq l (lit 0x0) (write32 h (lit 0x8) (lit 0x10) next)
+        (copy a buf l (fun (x : V) => write32 h (lit 0x8) (lit 0x10) next)))))
+    (finish : forall (t s : V), Copied t s (result h f t s (fun (r : V) => ret r))),
+  Safe (Plan_packetScatter V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    copy move snapshot result recv data buf d h f a l)
+
+theorem PacketScatterChecked : PacketScatterLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy move snapshot : V -> V -> V -> (V -> R) -> R)
+    (result recv : V -> V -> V -> V -> (V -> R) -> R)
+    (data buf d h f a l : V)
+    (Safe : R -> Prop) (Imported : V -> V -> R -> Prop)
+    (field : forall (off : V) (k : V -> R), (forall (x : V), Safe (k x)) -> Safe (read64 h off k))
+    (imported : forall (v c : V) (k : V -> R), (forall (t : V), Imported c t (k t)) ->
+      Safe (snapshot v c (lit 0x0) (fun (t : V) => lt (lit 0x10000) t (ret t) (k t))))
+    (Taken : V -> V -> V -> R -> Prop) (Copied : V -> V -> R -> Prop)
+    (take : forall (c t : V) (k : V -> R), (forall (s : V), Taken c t s (k s)) ->
+      Imported c t (recv d data f buf (fun (s : V) => lt (lit 0xff0) s (ret s) (k s))))
+    (scatter : forall (c t s : V) (next : R), Copied t s next ->
+      Taken c t s (move c s (lit 0x0) (fun (u : V) => next)))
+    (address : forall (t s : V) (next : R), Copied t s next ->
+      Copied t s (eq a (lit 0x0) next (eq l (lit 0x0) (write32 h (lit 0x8) (lit 0x10) next)
+        (copy a buf l (fun (x : V) => write32 h (lit 0x8) (lit 0x10) next)))))
+    (finish : forall (t s : V), Copied t s (result h f t s (fun (r : V) => ret r))) =>
+  let z := lit 0x0;
+  let done := fun (t s : V) => result h f t s (fun (r : V) => ret r);
+  let publish := fun (t s : V) =>
+    let report := write32 h (lit 0x8) (lit 0x10) (done t s);
+    eq a z (done t s) (eq l z report (copy a buf l (fun (x : V) => report)));
+  let put := fun (c t s : V) => move c s z (fun (u : V) => publish t s);
+  let transfer := fun (c t : V) => recv d data f buf (fun (s : V) =>
+    lt (lit 0xff0) s (ret s) (put c t s));
+  let table := fun (v c : V) => snapshot v c z (fun (t : V) =>
+    lt (lit 0x10000) t (ret t) (transfer c t));
+  field (lit 0x10) (fun (v : V) => read64 h (lit 0x18) (table v)) (fun (v : V) =>
+    field (lit 0x18) (table v) (fun (c : V) => imported v c (transfer c) (fun (t : V) =>
+      take c t (put c t) (fun (s : V) => scatter c t s (publish t s)
+        (address t s (done t s) (finish t s))))))
+
+def PacketSendLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (gather : V -> V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> (V -> R) -> R)
+    (buf d h f : V)
+    (Safe : R -> Prop) (Name : V -> V -> R -> Prop)
+    (header : forall (k : V -> V -> R), (forall (a l : V), Name a l (k a l)) ->
+      Safe (read64 h (lit 0x0) (fun (a : V) => read32 h (lit 0x8) (k a))))
+    (Readable : V -> R -> Prop)
+    (target : forall (a l : V) (next : R), Readable a next ->
+      Name a l (eq a (lit 0x0) (gather d h f (lit 0x0) ret)
+        (eq l (lit 0x0) (gather d h f (lit 0x0) ret)
+          (eq l (lit 0x10) (check a (lit 0x10) (lit 0x0) (fun (v : V) =>
+            eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) next))
+            (ret (wrap (lit 0x0) (lit 0x16)))))))
+    (stage : forall (a l : V), Readable a (copy buf a (lit 0x10) (fun (u : V) => gather d h f l ret))),
+  Safe (Plan_packetSend V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    copy gather check buf d h f)
+
+theorem PacketSendChecked : PacketSendLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (gather : V -> V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> (V -> R) -> R)
+    (buf d h f : V)
+    (Safe : R -> Prop) (Name : V -> V -> R -> Prop)
+    (header : forall (k : V -> V -> R), (forall (a l : V), Name a l (k a l)) ->
+      Safe (read64 h (lit 0x0) (fun (a : V) => read32 h (lit 0x8) (k a))))
+    (Readable : V -> R -> Prop)
+    (target : forall (a l : V) (next : R), Readable a next ->
+      Name a l (eq a (lit 0x0) (gather d h f (lit 0x0) ret)
+        (eq l (lit 0x0) (gather d h f (lit 0x0) ret)
+          (eq l (lit 0x10) (check a (lit 0x10) (lit 0x0) (fun (v : V) =>
+            eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) next))
+            (ret (wrap (lit 0x0) (lit 0x16)))))))
+    (stage : forall (a l : V), Readable a (copy buf a (lit 0x10) (fun (u : V) => gather d h f l ret))) =>
+  let z := lit 0x0;
+  let n := lit 0x10;
+  let go := fun (l : V) => gather d h f l ret;
+  let save := fun (a l : V) => copy buf a n (fun (u : V) => go l);
+  header (fun (a l : V) => eq a z (go z) (eq l z (go z) (eq l n
+    (check a n z (fun (v : V) => eq v z (ret (wrap z (lit 0xe))) (save a l)))
+    (ret (wrap z (lit 0x16)))))) (fun (a l : V) => target a l (save a l) (stage a l))
+
+def PacketReceiveLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scatter : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> (V -> R) -> R)
+    (d h f : V)
+    (Safe : R -> Prop) (Name : V -> V -> R -> Prop)
+    (header : forall (k : V -> V -> R), (forall (a l : V), Name a l (k a l)) ->
+      Safe (read64 h (lit 0x0) (fun (a : V) => read32 h (lit 0x8) (k a))))
+    (Bounded : V -> V -> R -> Prop)
+    (clip : forall (a l : V) (small large : R), Bounded a l small -> Bounded a (lit 0x10) large ->
+      Name a l (eq a (lit 0x0) (scatter d h f a (lit 0x0) ret)
+        (lt (lit 0x7fffffff) l (ret (wrap (lit 0x0) (lit 0x16))) (lt (lit 0x10) l large small))))
+    (permit : forall (a b : V), Bounded a b (eq b (lit 0x0) (scatter d h f a b ret)
+      (check a b (lit 0x1) (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe)))
+        (scatter d h f a b ret))))),
+  Safe (Plan_packetReceive V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    scatter check d h f)
+
+theorem PacketReceiveChecked : PacketReceiveLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scatter : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> (V -> R) -> R)
+    (d h f : V)
+    (Safe : R -> Prop) (Name : V -> V -> R -> Prop)
+    (header : forall (k : V -> V -> R), (forall (a l : V), Name a l (k a l)) ->
+      Safe (read64 h (lit 0x0) (fun (a : V) => read32 h (lit 0x8) (k a))))
+    (Bounded : V -> V -> R -> Prop)
+    (clip : forall (a l : V) (small large : R), Bounded a l small -> Bounded a (lit 0x10) large ->
+      Name a l (eq a (lit 0x0) (scatter d h f a (lit 0x0) ret)
+        (lt (lit 0x7fffffff) l (ret (wrap (lit 0x0) (lit 0x16))) (lt (lit 0x10) l large small))))
+    (permit : forall (a b : V), Bounded a b (eq b (lit 0x0) (scatter d h f a b ret)
+      (check a b (lit 0x1) (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe)))
+        (scatter d h f a b ret))))) =>
+  let z := lit 0x0;
+  let n := lit 0x10;
+  let bound := fun (a b : V) => eq b z (scatter d h f a b ret)
+    (check a b (lit 0x1) (fun (v : V) => eq v z (ret (wrap z (lit 0xe))) (scatter d h f a b ret)));
+  header (fun (a l : V) => eq a z (scatter d h f a z ret)
+    (lt (lit 0x7fffffff) l (ret (wrap z (lit 0x16))) (lt n l (bound a n) (bound a l))))
+    (fun (a l : V) => clip a l (bound a l) (bound a n) (permit a l) (permit a n))

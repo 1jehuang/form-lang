@@ -1,0 +1,126 @@
+import ProcSystemLaw
+
+system implements Architecture
+# Serialized scheduler, interrupts masked outside kIdle. Charge only PIT
+# ticks observed across the halt, not every kernel-mode interrupt.
+space procIdleTicks 8
+string psTotal "MemTotal:       "
+string psFree "MemFree:        "
+string psAvail "MemAvailable:   "
+string psUnit " kB"
+string psVersion " version "
+
+proc procIdle
+local start delta p
+start = call kTicks
+call kIdle
+delta = call kTicks
+delta = delta - start
+p = addr procIdleTicks
+start = load64 p
+start = start + delta
+store64 p start
+return 0
+end
+
+proc psKiB out key bytes
+local x ok
+ok = call procText out key
+if ok == 0 goto fail
+x = bytes >> 10
+ok = call procNumber out x
+if ok == 0 goto fail
+x = addr psUnit
+ok = call procText out x
+if ok == 0 goto fail
+ok = call procByte out 10
+return ok
+fail:
+return 0
+end
+
+proc psTime out ticks
+local x ok
+x = ticks / 100
+ok = call procNumber out x
+if ok == 0 goto fail
+ok = call procByte out 46
+if ok == 0 goto fail
+x = ticks % 100
+if x >= 10 goto digits
+ok = call procByte out 48
+if ok == 0 goto fail
+digits:
+ok = call procNumber out x
+return ok
+fail:
+return 0
+end
+
+proc procSystem out tag
+local x y p ok
+if tag == 9 goto memory
+if tag == 10 goto uptime
+if tag == 11 goto version
+p = addr platformNode
+if tag == 12 goto line
+p = addr platformSys
+if tag == 13 goto line
+p = addr platformRelease
+if tag == 14 goto line
+p = addr platformDomain
+if tag == 15 goto line
+if tag != 16 goto fail
+# taskNext issues 0x7fffffff and then refuses further allocation.
+ok = call procNumber out 2147483648
+goto finish
+memory:
+x = call kMemory
+y = call kAvailable
+p = addr psTotal
+ok = call psKiB out p x
+if ok == 0 goto fail
+p = addr psFree
+ok = call psKiB out p y
+if ok == 0 goto fail
+# Bump arena with no reclaimable cache.
+p = addr psAvail
+ok = call psKiB out p y
+return ok
+uptime:
+x = call kTicks
+x = x - 1
+p = addr procIdleTicks
+y = load64 p
+p = call cpuCount
+if p == 0 goto fail
+p = p * x
+if p < y goto fail
+ok = call psTime out x
+if ok == 0 goto fail
+ok = call procByte out 32
+if ok == 0 goto fail
+ok = call psTime out y
+goto finish
+version:
+p = addr platformSys
+ok = call procText out p
+if ok == 0 goto fail
+p = addr psVersion
+ok = call procText out p
+if ok == 0 goto fail
+p = addr platformRelease
+ok = call procText out p
+if ok == 0 goto fail
+ok = call procByte out 32
+if ok == 0 goto fail
+p = addr platformVersion
+line:
+ok = call procText out p
+finish:
+if ok == 0 goto fail
+ok = call procByte out 10
+return ok
+fail:
+return 0
+end

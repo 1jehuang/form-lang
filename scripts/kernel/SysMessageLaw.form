@@ -1,0 +1,105 @@
+import SysMessageFlow
+
+# For arbitrary interpretations, the only accepted copy-out consumes a
+# nonzero writable probe of precisely the same destination and extent.
+def SmFalse : Prop := forall (P : Prop), P
+def SmBound : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy probe : V -> V -> V -> (V -> R) -> R) (buf src n : V)
+    (S : R -> Prop) (G : V -> R -> Prop) (E : V -> V -> Prop)
+    (check : forall (k : V -> R), (forall (v : V), G v (k v)) -> S (probe buf (plus n (lit 0x8)) (lit 0x1) k))
+    (branch : forall (v : V) (yes : R), ((E v (lit 0x0) -> SmFalse) -> G v yes) -> G v (eq v (lit 0x0) (ret (lit 0xfffffffffffffff2)) yes))
+    (permit : forall (v : V), (E v (lit 0x0) -> SmFalse) -> G v (copy buf src (plus n (lit 0x8)) (fun (x : V) => ret n))),
+    S (Plan_smOut V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy probe buf src n)
+
+theorem SmChecked : SmBound :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy probe : V -> V -> V -> (V -> R) -> R) (buf src n : V)
+    (S : R -> Prop) (G : V -> R -> Prop) (E : V -> V -> Prop)
+    (check : forall (k : V -> R), (forall (v : V), G v (k v)) -> S (probe buf (plus n (lit 0x8)) (lit 0x1) k))
+    (branch : forall (v : V) (yes : R), ((E v (lit 0x0) -> SmFalse) -> G v yes) -> G v (eq v (lit 0x0) (ret (lit 0xfffffffffffffff2)) yes))
+    (permit : forall (v : V), (E v (lit 0x0) -> SmFalse) -> G v (copy buf src (plus n (lit 0x8)) (fun (x : V) => ret n))) =>
+    let move := copy buf src (plus n (lit 0x8)) (fun (x : V) => ret n);
+    check (fun (v : V) => eq v (lit 0x0) (ret (lit 0xfffffffffffffff2)) move)
+      (fun (v : V) => branch v move (permit v))
+# Entry to append requires owner-write, a free slot, a bounded new
+# byte total and non-null backing, including the fresh allocation path.
+def SmAdmission : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (append : V -> V -> V -> V -> V -> V -> R) (q src flags : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (load : forall (p off : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 p off k))
+    (save : forall (p : V) (r : R), S r -> S (write64 q (lit 0x28) p r))
+    (reserve : forall (k : V -> R), (forall (p : V), S (k p)) -> S (alloc (lit 0x20100) k))
+    (branch : forall (v : V) (a b : R), S a -> ((E v (lit 0x0) -> SmFalse) -> S b) -> S (eq v (lit 0x0) a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> SmFalse) -> S b) -> S (lt x y a b))
+    (admit : forall (mode count n total p : V), (E (band mode (lit 0x80)) (lit 0x0) -> SmFalse) ->
+      L count (lit 0x10) -> (L (lit 0x4000) total -> SmFalse) -> (E p (lit 0x0) -> SmFalse) ->
+      S (append q src n count total p)),
+    S (Plan_smSend V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 alloc copy append q src flags)
+
+theorem SmAdmitted : SmAdmission :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (append : V -> V -> V -> V -> V -> V -> R) (q src flags : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (load : forall (p off : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 p off k))
+    (save : forall (p : V) (r : R), S r -> S (write64 q (lit 0x28) p r))
+    (reserve : forall (k : V -> R), (forall (p : V), S (k p)) -> S (alloc (lit 0x20100) k))
+    (branch : forall (v : V) (a b : R), S a -> ((E v (lit 0x0) -> SmFalse) -> S b) -> S (eq v (lit 0x0) a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> SmFalse) -> S b) -> S (lt x y a b))
+    (admit : forall (mode count n total p : V), (E (band mode (lit 0x80)) (lit 0x0) -> SmFalse) ->
+      L count (lit 0x10) -> (L (lit 0x4000) total -> SmFalse) -> (E p (lit 0x0) -> SmFalse) ->
+      S (append q src n count total p)) =>
+    let z := lit 0x0;
+    let slots := lit 0x10;
+    let limit := lit 0x4000;
+    let denied := lit 0xfffffffffffffff3;
+    let wait := lit 0xfffffffffffff000;
+    let again := lit 0xfffffffffffffff5;
+    let oom := lit 0xfffffffffffffff4;
+    let full := eq flags z (ret wait) (ret again);
+    let blocked := branch flags (ret wait) (ret again) (finish wait) (fun (nz : E flags z -> SmFalse) => finish again);
+    let fresh := fun (n count total p : V) => eq p z (ret oom) (write64 q (lit 0x28) p (append q src n count total p));
+    let array := fun (n count total p : V) => eq p z (alloc (lit 0x20100) (fresh n count total)) (append q src n count total p);
+    let room := fun (count n used : V) => lt limit (plus used n) full (read64 q (lit 0x28) (array n count (plus used n)));
+    let size := fun (count n : V) => read64 q (lit 0x20) (room count n);
+    let space := fun (count : V) => lt count slots (read64 src z (size count)) full;
+    let check := fun (mode : V) => eq (band mode (lit 0x80)) z (ret denied) (read64 q (lit 0x18) space);
+    load q slots check (fun (mode : V) =>
+      branch (band mode (lit 0x80)) (ret denied) (read64 q (lit 0x18) space) (finish denied)
+        (fun (owner : E (band mode (lit 0x80)) z -> SmFalse) =>
+        load q (lit 0x18) space (fun (count : V) =>
+        order count slots (read64 src z (size count)) full (fun (free : L count slots) =>
+        load src z (size count) (fun (n : V) =>
+        load q (lit 0x20) (room count n) (fun (used : V) =>
+          let total := plus used n;
+          order limit total full (read64 q (lit 0x28) (array n count total)) (fun (over : L limit total) => blocked)
+            (fun (fits : L limit total -> SmFalse) =>
+            load q (lit 0x28) (array n count total) (fun (p : V) =>
+              let ready := fun (v : V) => admit mode count n total v owner free fits;
+              branch p (alloc (lit 0x20100) (fresh n count total)) (append q src n count total p)
+                (reserve (fresh n count total) (fun (v : V) =>
+                  branch v (ret oom) (write64 q (lit 0x28) v (append q src n count total v)) (finish oom)
+                    (fun (ok : E v z -> SmFalse) => save v (append q src n count total v) (ready v ok))))
+                (ready p)))))) (fun (overflow : L count slots -> SmFalse) => blocked))))

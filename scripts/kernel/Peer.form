@@ -1,0 +1,145 @@
+import PeerLaw
+system implements HostProfile
+# Only the BSP's vCPU thread accesses this controller. Guest physical
+# addresses never participate in host pointer arithmetic here. The portal
+# supplies the host address of the single pinned 16 KiB transport.
+# VM, BSP, AP, RAM end, APIC base, active GPA, enabled, first private page.
+space peerConfig 64
+space peerLapic 1024
+space peerSregs 312
+space peerRegs 144
+
+# Private TSS, interrupt gates and ring-0 stack occupy pages 1, 2 and 3.
+# Each gate is a single scalar OUT in the pinned Entry interval. KVM
+# completes the OUT but executes no further instruction before capture.
+proc peerTables buf gpa s
+local x p
+p = buf + 4096
+x = gpa + 16384
+store64 p x 4
+store16 p 104 102
+x = gpa + 4096
+store64 s x 144
+x = gpa + 8192
+store64 s x 208
+store16 s 527 216
+p = buf + 8192
+store64 p 0x00108e00000805b2
+store64 p 0x00108e00000805b6 16
+store64 p 0x0010ee00000805ba 48
+store64 p 0x00108e00000805be 96
+store64 p 0x00108e00000805e1 208
+store64 p 0x00108e00000805c8 224
+store64 p 0x00108e00000805ce 272
+store64 p 0x00108e00000805d3 512
+return 0
+end
+
+# Reload the real BSP's GDT, paging and long-mode state. Restart through
+# the checked kSwitch at 0x100667 and the existing canonical-address checks and IRETQ path, not
+# a SYSRET fast path. A non-PCID CR3 reload also flushes old user TLBs.
+proc peerLaunch buf gpa
+local cfg cpu p root x fs gs r s
+cfg = addr peerConfig
+cpu = load64 cfg 16
+root = load64 buf 8
+x = root & 4095
+if x != 0 goto fail
+x = load64 cfg 56
+if root < x goto fail
+x = load64 cfg 24
+if root >= x goto fail
+fs = load64 buf 80
+if fs >= 0x800000000000 goto fail
+gs = load64 buf 88
+if gs >= 0x800000000000 goto fail
+s = addr peerSregs
+x = load64 cfg 8
+r = call runSys x 0x8138ae83 s 0 16
+if r != 0 goto fail
+x = load16 s 12
+if x != 8 goto fail
+store64 s fs 72
+store64 s gs 96
+store64 s 0 232
+store64 s root 240
+x = load64 cfg 32
+store64 s x 272
+store64 s 0 280
+store64 s 0 288
+store64 s 0 296
+store64 s 0 304
+call peerTables buf gpa s
+r = call runSys cpu 0x4138ae84 s 0 16
+if r != 0 goto fail
+p = addr peerLapic
+r = call runSys cpu 0x4400ae8f p 0 16
+if r != 0 goto fail
+p = addr peerRegs
+store64 p root 40
+x = gpa + 248
+store64 p x 48
+store64 p 0 96
+store64 p 0x100667 128
+store64 p 2 136
+store64 buf 0x1004cc 248
+r = call runSys cpu 0x4090ae82 p 0 16
+if r != 0 goto fail
+r = call peerFpIn cpu buf
+if r != 1 goto fail
+store64 cfg gpa 40
+r = call peerStart
+return r
+fail:
+return 0
+end
+
+# No state is published or reused before the worker's completion event.
+proc peerCapture buf gpa
+local cfg cpu vm r regs s
+cfg = addr peerConfig
+vm = load64 cfg
+cpu = load64 cfg 16
+r = call peerJoin vm
+if r != 1 goto fail
+regs = addr peerRegs
+r = call runSys cpu 0x8090ae81 regs 0 16
+if r != 0 goto fail
+s = addr peerSregs
+r = call runSys cpu 0x8138ae83 s 0 16
+if r != 0 goto fail
+r = call peerFpOut cpu buf
+if r != 1 goto fail
+r = call peerReturn buf gpa regs s
+if r != 1 goto fail
+store64 cfg 0 40
+return 1
+fail:
+return 0
+end
+
+proc peerPortal buf gpa
+local cfg x active op
+cfg = addr peerConfig
+x = load64 cfg 48
+if x != 1 goto fail
+if gpa == 0 goto fail
+x = load64 buf 32
+if x != 0 goto fail
+active = load64 cfg 40
+op = load64 buf
+if op != 1 goto join
+if active != 0 goto fail
+x = call peerLaunch buf gpa
+goto publish
+join:
+if op != 2 goto fail
+if active != gpa goto fail
+x = call peerCapture buf gpa
+publish:
+if x != 1 goto fail
+store64 buf 1 32
+return 1
+fail:
+return 0
+end
