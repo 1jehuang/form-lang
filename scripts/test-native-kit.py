@@ -499,7 +499,20 @@ def add_control(work, kit):
     args = ['--spec', spec, '--certificate', cert]
     built, replay = work/'add.zip', work/'replay.zip'
     # The kit ships the compiler sources, not bootstrap/native.elf.
-    run(kit, '--bootstrap', work/'compilers')
+    outputs = work/'compilers'
+    run(kit, '--bootstrap', outputs)
+    # Keep the extracted tree's cleanup allowlist in sync with --bootstrap.
+    expected = {name: stat.S_IFREG | 0o700 for name in ('form2', 'form3')}
+    for name in ('native2.elf', 'native3.elf', 'pipeline.elf', 'compiler2.bin',
+                 'compiler3.bin', 'stage1.ser', 'stage2.bin', 'stage3.bin', 'form3.isa'):
+        expected[name] = stat.S_IFREG | 0o600
+    actual = {p.name: p.lstat().st_mode for p in outputs.iterdir()}
+    if actual != expected:
+        raise AssertionError(('bootstrap inventory or permissions', actual))
+    run(kit, '--rebuild', work/'rebuilt')
+    if ((work/'rebuilt').read_bytes() != (kit/'form').read_bytes() or
+            (work/'rebuilt.isa').read_bytes() != (outputs/'form3.isa').read_bytes()):
+        raise AssertionError('standalone host or ISA rebuild differs')
     log = run(kit, '--build', 'examples/image.form', built, *args,
               '--rv64-seed', work/'compilers/native3.elf')
     if not {'checked addLiteral by term', 'checked sealedArchitecture by term'} <= set(log.splitlines()):
