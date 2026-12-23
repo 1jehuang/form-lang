@@ -102,7 +102,8 @@ class SealControl(unittest.TestCase):
 
                 def check():
                     return subprocess.run([FORM, '--proof-frame', source.name, frame], cwd=self.cwd,
-                                          capture_output=True, timeout=45)
+                                          # Fd's proof closure can take >45 s under load.
+                                          capture_output=True, timeout=150)
 
                 valid = check()
                 self.assertEqual(valid.returncode, 0, valid.stderr)

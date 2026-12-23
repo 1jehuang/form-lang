@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+from mutation_plan import plan_name
+
 
 HERE = Path(__file__).resolve().parent
 FORM = HERE.parents[1] / 'form'
@@ -55,7 +57,7 @@ class SharedProof(unittest.TestCase):
                     profile.write_bytes(pinned)
                     for file, prefix, end, a, b in (
                         ('Shared.form', 'proc ' + proc.split('_')[0], '\nend', before, after),
-                        ('SharedFlow.form', 'def P_' + proc, '\ndef P_', old, new),
+                        ('SharedFlow.form', 'def ' + plan_name(pinned.decode(), proc), '\ndef ', old, new),
                     ):
                         text = (HERE / file).read_text()
                         start = text.index(prefix + ' ')

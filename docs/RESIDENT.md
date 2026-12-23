@@ -532,7 +532,12 @@ The first suite uses TCG; the second requires KVM. The workstation cases
 also assume local Arch toolchains, library paths and installed Jcode. The
 workload gate uses a private D-Bus daemon, GTK3 and Xvfb, Bash on a
 pseudo-terminal, Vim, tar/gzip, curl over loopback, iproute2, findmnt and
-an offline package database. It also checks Niri configuration parsing and
+an offline package database. The [tmux comparison](../scripts/kernel/test_tmuxapp.py)
+starts a private foreground server, exchanges input with a detached shell
+pane, checks the captured output and shuts the server down. Its Linux
+reference requires `bwrap` with unprivileged user namespaces and `taskset`;
+the guest uses the installed tmux and glibc C.UTF-8 character table.
+The suite also checks Niri configuration parsing and
 systemd unit validation without starting the compositor or the init system.
 For example, to compare two mount-query paths, exercise shell job control
 or check signal and pidfd handling across process creation without the full run:

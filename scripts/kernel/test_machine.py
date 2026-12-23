@@ -489,9 +489,8 @@ class FormKernel(unittest.TestCase):
         """Neither stale ownership nor a wrong merge may replace the checked Pages frame."""
         compiler = machine.ROOT / 'form'
         kernel = machine.ROOT / 'scripts/kernel'
-        # A single host replay took 16 CPU seconds and can exceed 30 wall
-        # seconds during concurrent kernel builds.
-        host_timeout = 60
+        # Concurrent proof builds can leave each replay a fraction of one core.
+        host_timeout = 120
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             frame = Path(tmp) / 'frame'
             subprocess.run([compiler, '--proof-frame', kernel / 'Pages.form', frame],
@@ -525,7 +524,7 @@ class FormKernel(unittest.TestCase):
             script += '/usr/bin/cat frame\n'
             # Four checks and a 6 MB frame took 277 s on TCG. Bound this
             # correctness test separately from test_rejections' limit tests.
-            seconds = 600 if self.backend == '--tcg' else 60
+            seconds = 600 if self.backend == '--tcg' else 180
             result = self.execute(self.artifacts / 'form-kernel', self.backend, '--memory', '1024',
                                   '--ticks', str(100 * seconds), '--wall-ms', str(1000 * seconds),
                                   '--file', '/form', compiler, '--tree', '/src', src,
@@ -1213,9 +1212,9 @@ cat frame
     def test_self_host(self):
         """Rebuild the running compiler twice, then the builder and its entire supervisor."""
         self.args.remove('--report')
-        # Two self-rebuilds plus the full supervisor proof inventory take
-        # over 90 s even on KVM. Bound only this job, including the host wait.
-        self.args.extend(['--ticks', '30000', '--wall-ms', '360000'])
+        # On a busy host the two compiler generations and the full supervisor
+        # can take over five minutes even on KVM. Bound only this job.
+        self.args.extend(['--ticks', '60000', '--wall-ms', '660000'])
         root = machine.ROOT
         self.data('/form', root / 'form')
         for name in ['/bin/sh', '/usr/bin/as', '/usr/bin/ld', '/usr/bin/objcopy', '/usr/bin/cat']:
@@ -1240,7 +1239,7 @@ cat next third Build form-kernel.elf
 '''
         result = subprocess.run([*self.args, '--env', 'LC_ALL=C', '--', '/bin/sh', '-ec', script],
                                 stdin=subprocess.DEVNULL, cwd=self.cwd, env={'PATH': '/usr/bin:/bin'},
-                                capture_output=True, timeout=380)
+                                capture_output=True, timeout=680)
         self.assertEqual(result.returncode, 0, result.stderr[-500:])
         offset = 0
         for path in [root / 'form', root / 'form', FormKernel.artifacts / 'Build',

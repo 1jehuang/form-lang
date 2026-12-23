@@ -55,12 +55,19 @@ The return value, flags, and side effects matter as much as routing.
   is no `/proc/self/stat` with invented accounting counters.
 * **Terminals.** Unix98 pseudo-terminals support selected settings,
   canonical input and echo, raw input, window sizing, foreground process
-  groups and terminal signals. The line discipline has finite queues and
+  groups and terminal signals. With `IUTF8`, canonical erase scans back
+  over UTF-8 continuation bytes without crossing committed input. This is
+  not Unicode validation or grapheme recognition. The line discipline has
+  finite queues and
   does not implement arbitrary baud rates, timed input or all editing
   modes. See the [interactive Bash test](../scripts/kernel/test_shellsessionapp.py).
 * **IPC and networking.** Local UNIX sockets, anonymous pipes, loopback
   TCP/UDP, selected SysV and POSIX IPC, shared memory, descriptor passing,
-  polling and events are bounded. External TCP requires an explicit
+  polling and events are bounded. Socketpairs and named UNIX streams can
+  pass regular files, guest standard I/O and anonymous pipe endpoints via
+  `SCM_RIGHTS`. Each receiver can hold one pending bundle of up to 253
+  descriptors. A second bundle can fail with `ENOBUFS`. Sockets cannot be
+  transferred. External TCP requires an explicit
   destination grant. No general network namespace, external UDP or host
   sockets are exposed. Read-only interface ioctls and selected NETLINK_ROUTE
   dumps describe guest loopback (`lo`, index 1, 127.0.0.1/8), not the host
@@ -150,7 +157,7 @@ examples, not an exhaustive description of every subcommand.
 | [timerCall](../scripts/kernel/Timer.form) | `283 timerfd_create`, `286 timerfd_settime`, `287 timerfd_gettime` | — | Monotonic timer descriptors; observed on the guest tick. |
 | [pollCall](../scripts/kernel/Poll.form) | `271 ppoll` | `7 poll`, `23 select`, `270 pselect6` | Up to 256 descriptors. select and pselect6 read the fourth argument from R10. Temporary nonempty masks are restricted. |
 | [eventCall](../scripts/kernel/Event.form) | `233 epoll_ctl`, `281 epoll_pwait`, `290 eventfd2`, `291 epoll_create1`, `441 epoll_pwait2` | `213 epoll_create`, `232 epoll_wait`, `284 eventfd` | Guest readiness, counters and temporary epoll wait masks. Timeouts use guest ticks. |
-| [localCall](../scripts/kernel/Local.form) | `44 sendto`, `45 recvfrom`, `46 sendmsg`, `47 recvmsg`, `48 shutdown`, `53 socketpair` | — | UNIX stream, datagram and sequenced-packet socketpairs; bounded message vectors. Regular-file SCM_RIGHTS on pairs and named streams. Datagram and sequenced-packet pairs can receive sender credentials. Named datagrams support credentials but not rights. |
+| [localCall](../scripts/kernel/Local.form) | `44 sendto`, `45 recvfrom`, `46 sendmsg`, `47 recvmsg`, `48 shutdown`, `53 socketpair` | — | UNIX stream, datagram and sequenced-packet socketpairs; bounded message vectors. Bounded SCM_RIGHTS on pairs and named streams. Datagram and sequenced-packet pairs can receive sender credentials. Named datagrams support credentials but not rights. |
 | [loopCall](../scripts/kernel/Loop.form) | `41 socket`, `42 connect`, `49 bind`, `50 listen`, `51 getsockname`, `52 getpeername`, `288 accept4` | `43 accept` | Abstract and pathname UNIX streams and datagrams, IPv4 TCP, guest-only loopback UDP and limited route netlink. UDP queues hold four datagrams of up to 4080 bytes per socket. |
 | [services](../scripts/kernel/Linux.form) | `29 shmget`, `30 shmat`, `31 shmctl`, `54 setsockopt`, `55 getsockopt`, `64 semget`, `65 semop`, `66 semctl`, `67 shmdt`, `68 msgget`, `69 msgsnd`, `70 msgrcv`, `71 msgctl`, `149 mlock`, `150 munlock`, `151 mlockall`, `152 munlockall`, `206 io_setup`, `207 io_destroy`, `208 io_getevents`, `209 io_submit`, `210 io_cancel`, `220 semtimedop`, `222 timer_create`, `223 timer_settime`, `224 timer_gettime`, `225 timer_getoverrun`, `226 timer_delete`, `237 mbind`, `238 set_mempolicy`, `239 get_mempolicy`, `240 mq_open`, `241 mq_unlink`, `242 mq_timedsend`, `243 mq_timedreceive`, `244 mq_notify`, `245 mq_getsetattr`, `253 inotify_init`, `254 inotify_add_watch`, `255 inotify_rm_watch`, `256 migrate_pages`, `279 move_pages`, `282 signalfd`, `289 signalfd4`, `294 inotify_init1`, `299 recvmmsg`, `303 name_to_handle_at`, `304 open_by_handle_at`, `307 sendmmsg`, `312 kcmp`, `317 seccomp`, `325 mlock2`, `333 io_pgetevents`, `334 rseq`, `424 pidfd_send_signal`, `425 io_uring_setup`, `426 io_uring_enter`, `427 io_uring_register`, `428 open_tree`, `434 pidfd_open`, `438 pidfd_getfd`, `440 process_madvise`, `449 futex_waitv`, `450 set_mempolicy_home_node`, `454 futex_wake`, `455 futex_wait`, `456 futex_requeue`, `457 statmount`, `458 listmount`, `467 open_tree_attr`, `468 file_getattr`, `469 file_setattr` | — | Second checked selection by the full syscall number. See the service table below. |
 | [platformCall](../scripts/kernel/Platform.form) | `63 uname`, `98 getrusage`, `99 sysinfo`, `141 setpriority`, `142 sched_setparam`, `144 sched_setscheduler`, `159 adjtimex`, `160 setrlimit`, `164 settimeofday`, `203 sched_setaffinity`, `204 sched_getaffinity`, `227 clock_settime`, `228 clock_gettime`, `229 clock_getres`, `302 prlimit64`, `305 clock_adjtime`, `309 getcpu`, `314 sched_setattr`, `315 sched_getattr`, `318 getrandom`, `324 membarrier` | `96 gettimeofday`, `97 getrlimit`, `100 times`, `201 time` | 100 Hz sampled time, checked affinity, bounded scheduling policy and single-CPU private barriers. Limited timex queries, no privileged clock changes. |

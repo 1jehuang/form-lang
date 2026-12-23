@@ -104,15 +104,40 @@ full:
 return 0
 end
 
+# N_TTY groups trailing 10xxxxxx bytes with the first non-continuation,
+# without validating scalar values. An orphan run leaves the cursor unchanged.
+proc ptyPrev h used base
+local pos utf x p
+utf = load32 h 64
+utf = utf & 16384
+pos = used
+scan:
+if pos <= base goto orphan
+pos = pos - 1
+if utf == 0 goto found
+x = load64 h 128
+x = x + pos
+x = x & 4095
+p = load64 h 40
+p = p + x
+x = load8 p 4096
+x = x & 192
+if x == 128 goto scan
+found:
+return pos
+orphan:
+return used
+end
+
 # Never edit committed input. Refuse visual tab erasure (no column state).
 proc ptyRub h c kill
-local used base flags x p size need
+local used base flags x p size need prev
 used = load64 h 136
 base = load64 h 144
 if used <= base goto done
 flags = load32 h 76
 x = flags & 8
-if x == 0 goto trim
+if x == 0 goto quiet
 x = flags & 16
 if x == 0 goto literal
 need = 0
@@ -120,9 +145,11 @@ if kill == 0 goto visual
 x = flags & 2080
 if x != 2080 goto unsupported
 visual:
+prev = call ptyPrev h used base
+if prev == used goto orphan
+used = prev
 x = load64 h 128
 x = x + used
-x = x - 1
 x = x & 4095
 p = load64 h 40
 p = p + x
@@ -139,9 +166,11 @@ rub:
 # Preflight the entire visual edit before emitting any backspaces.
 need = need + size
 if need > 4096 goto unsupported
-used = used - 1
 if kill == 0 goto reserve
 if used > base goto visual
+goto reserve
+orphan:
+if need == 0 goto done
 reserve:
 x = load64 h 120
 x = 4096 - x
@@ -155,11 +184,14 @@ store64 h used 136
 goto done
 literal:
 if kill != 0 goto unsupported
+base = call ptyPrev h used base
+if base == used goto done
 x = call ptyEcho h c 1
 if x == 0 goto blocked
-trim:
+goto clear
+quiet:
 if kill != 0 goto clear
-base = used - 1
+base = call ptyPrev h used base
 clear:
 store64 h base 136
 done:
@@ -282,7 +314,7 @@ c = x & 5
 if x != c goto unsupported
 if master == 0 goto slave
 x = load32 h 64
-c = x & 0x5e0
+c = x & 0x45e0
 if x != c goto unsupported
 x = load32 h 76
 c = x & 0x8afb

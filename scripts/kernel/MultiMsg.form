@@ -128,8 +128,8 @@ end
 # vectors. Like localScalar, this assumes serialized, nonreentrant syscalls.
 space msgVectors 16384
 
-# Only kind zero regular descriptions can be held. Mirror fdDrop's last
-# reference actions for this kind without introducing socket reference cycles.
+# Mirror fdDrop for regular files, console and anonymous pipe ends.
+# Held descriptions cannot themselves own queued rights.
 proc msgDrop box
 local n ptr d refs
 n = load64 box
@@ -146,6 +146,11 @@ store64 d refs 32
 if refs != 0 goto release
 call flockDrop d
 call eventForget d
+refs = load64 d 24
+if refs == 5 goto pipe
+if refs != 6 goto release
+pipe:
+call pipeClose d
 goto release
 done:
 return 0
@@ -210,6 +215,22 @@ err = 0 -% 95
 return err
 end
 
+# Serialized lookup makes fallback stable, including EBADF.
+proc msgShare num
+local d kind
+d = call fdEntry num
+if d == 0 goto file
+kind = load64 d 24
+if kind == 1 goto share
+if kind == 2 goto share
+if kind == 5 goto share
+if kind == 6 goto share
+file:
+d = call msgFile num
+share:
+return d
+end
+
 # Accept one complete SOL_SOCKET/SCM_RIGHTS cmsg, including optional
 # trailing alignment padding. No published count or ref changes on error.
 proc msgParse box control size
@@ -242,7 +263,7 @@ scan:
 ptr = i * 4
 ptr = control + ptr
 num = load32 ptr 16
-d = call msgFile num
+d = call msgShare num
 if d >= 0x8000000000000000 goto failed
 ptr = i * 8
 ptr = box + ptr
