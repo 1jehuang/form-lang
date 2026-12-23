@@ -2,9 +2,11 @@ import TaskBounds
 import Samples
 
 system implements Architecture
-# Strip only SETTLS, PARENT_SETTID, CHILD_CLEARTID and CHILD_SETTID.
+# SETTLS, PARENT_SETTID, CHILD_CLEARTID, CHILD_SETTID and clone3-only
+# CLEAR_SIGHAND are action modifiers, never sharing permissions.
 # Match the entire remaining sharing policy, including the exit signal.
-const cloneOptions 0x1380000
+const cloneOptions 0x101380000
+const cloneClear 0x100000000
 const cloneFork 17
 const cloneVfork 0x4111
 const cloneThread 0x10f00
@@ -121,6 +123,8 @@ if nr == 58 goto decode
 if nr == 435 goto modern
 if nr != 56 goto unsupported
 flags = load64 frame Frame_rdi
+x = flags & cloneClear
+if x != 0 goto invalid
 stack = load64 frame Frame_rsi
 tls = load64 frame Frame_r8
 pt = load64 frame Frame_rdx
@@ -143,8 +147,10 @@ x = flags & 0x18000
 if x == 0 goto sharing
 if sig != 0 goto invalid
 sharing:
-# Unsupported sharing (including glibc spawn PIDFD/CLEAR_SIGHAND) must
-# permit libc's ENOSYS fallback, not silently approximate the request.
+# A new action table is required to reset handlers. Sharing it as well
+# would change the parent. Other unsupported modes still fail closed.
+x = flags & 0x100000800
+if x == 0x100000800 goto invalid
 x = flags & cloneOptions
 policy = flags ^ x
 if policy == 0 goto processSignal
@@ -290,6 +296,12 @@ call alarmReset child
 store64 child 0 Job_execed
 dst = child + 4096
 call fdInherit dst
+# The copied group owns [2048,4096). Flush only this private table,
+# before publishing either a child TID or TASK_RUN.
+x = flags & cloneClear
+if x == 0 goto publish
+dst = child + 2048
+call sigDefaults dst
 publish:
 x = flags & 0x1000000
 if x == 0 goto parentTid

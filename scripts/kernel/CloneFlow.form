@@ -48,6 +48,78 @@ theorem cloneTopChecked : CloneTopLaw := fun (V R : Type1) (lit : W64 -> V) (eq 
         (fun (l : Less base limit) => below span (sat limit base) fresh invalid (new b s l) bad) bad))
 
 # Only fork bypasses the outstanding-loan check. Both thread policies require a stack.
+# CLONE_CLEAR_SIGHAND must never coincide with CLONE_SIGHAND.
+# Drop the former along with TLS and TID features only from the
+# comparison, never from the flags passed down to the group copy.
+def cloneSharing (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band bxor : V -> V -> V) (flags sig : V) (pointers invalid unsupported : R) : R :=
+  let conflict := lit 0x100000800;
+  let policy := bxor flags (band flags (lit 0x101380000));
+  let process := eq sig (lit 0x11) pointers unsupported;
+  eq (band flags conflict) conflict invalid
+    (eq policy (lit 0x0) process (eq policy (lit 0x4100) process
+      (eq policy (lit 0x50f00) pointers (eq policy (lit 0x10f00) pointers unsupported))))
+
+# Admission to pointer decoding requires an exclusive action policy and
+# one of the four recognized sharing modes. A process must send SIGCHLD.
+def CloneSharingLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band bxor : V -> V -> V) (flags sig : V) (pointers invalid unsupported : R)
+    (P : R -> Prop) (Is : V -> V -> Prop) (Void : Prop)
+    (split : forall (x y : V) (a b : R), (Is x y -> P a) -> ((Is x y -> Void) -> P b) -> P (eq x y a b))
+    (reject : P invalid) (refuse : P unsupported)
+    (process :
+      (Is (band flags (lit 0x100000800)) (lit 0x100000800) -> Void) ->
+      (forall (X : Prop), (Is (bxor flags (band flags (lit 0x101380000))) (lit 0x0) -> X) ->
+        (Is (bxor flags (band flags (lit 0x101380000))) (lit 0x4100) -> X) -> X) ->
+      Is sig (lit 0x11) -> P pointers)
+    (thread : (Is (band flags (lit 0x100000800)) (lit 0x100000800) -> Void) ->
+      (forall (X : Prop), (Is (bxor flags (band flags (lit 0x101380000))) (lit 0x50f00) -> X) ->
+        (Is (bxor flags (band flags (lit 0x101380000))) (lit 0x10f00) -> X) -> X) -> P pointers),
+  P (cloneSharing V R lit eq band bxor flags sig pointers invalid unsupported)
+
+theorem checkedCloneSharing : CloneSharingLaw := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band bxor : V -> V -> V) (flags sig : V) (pointers invalid unsupported : R)
+    (P : R -> Prop) (Is : V -> V -> Prop) (Void : Prop)
+    (split : forall (x y : V) (a b : R), (Is x y -> P a) -> ((Is x y -> Void) -> P b) -> P (eq x y a b))
+    (reject : P invalid) (refuse : P unsupported)
+    (process :
+      (Is (band flags (lit 0x100000800)) (lit 0x100000800) -> Void) ->
+      (forall (X : Prop), (Is (bxor flags (band flags (lit 0x101380000))) (lit 0x0) -> X) ->
+        (Is (bxor flags (band flags (lit 0x101380000))) (lit 0x4100) -> X) -> X) ->
+      Is sig (lit 0x11) -> P pointers)
+    (thread : (Is (band flags (lit 0x100000800)) (lit 0x100000800) -> Void) ->
+      (forall (X : Prop), (Is (bxor flags (band flags (lit 0x101380000))) (lit 0x50f00) -> X) ->
+        (Is (bxor flags (band flags (lit 0x101380000))) (lit 0x10f00) -> X) -> X) -> P pointers) =>
+  let mask := lit 0x100000800;
+  let mode := bxor flags (band flags (lit 0x101380000));
+  let fork := lit 0x0;
+  let lend := lit 0x4100;
+  let full := lit 0x50f00;
+  let minimal := lit 0x10f00;
+  let child := lit 0x11;
+  let spawn := eq sig child pointers unsupported;
+  let strict := eq mode minimal pointers unsupported;
+  let threads := eq mode full pointers strict;
+  let more := eq mode lend spawn threads;
+  split (band flags mask) mask invalid (eq mode fork spawn more)
+    (fun (both : Is (band flags mask) mask) => reject)
+    (fun (ok : Is (band flags mask) mask -> Void) =>
+      split mode fork spawn more
+        (fun (f : Is mode fork) => split sig child pointers unsupported
+          (process ok (fun (X : Prop) (a : Is mode fork -> X) (b : Is mode lend -> X) => a f))
+          (fun (bad : Is sig child -> Void) => refuse))
+        (fun (nf : Is mode fork -> Void) => split mode lend spawn threads
+          (fun (v : Is mode lend) => split sig child pointers unsupported
+            (process ok (fun (X : Prop) (a : Is mode fork -> X) (b : Is mode lend -> X) => b v))
+            (fun (bad : Is sig child -> Void) => refuse))
+          (fun (nv : Is mode lend -> Void) => split mode full pointers strict
+            (fun (f : Is mode full) => thread ok
+              (fun (X : Prop) (a : Is mode full -> X) (b : Is mode minimal -> X) => a f))
+            (fun (nt : Is mode full -> Void) => split mode minimal pointers unsupported
+              (fun (m : Is mode minimal) => thread ok
+                (fun (X : Prop) (a : Is mode full -> X) (b : Is mode minimal -> X) => b m))
+              (fun (bad : Is mode minimal -> Void) => refuse)))))
+
 def P_cloneCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -56,7 +128,8 @@ def P_cloneCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
-    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (defaults : V -> (V -> R) -> R)
+    (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
     (unshare : V -> (V -> R) -> R)
@@ -72,10 +145,10 @@ def P_cloneCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let invalid := ret (wrap z (lit 0x16));
   let unsupported := ret (wrap z (lit 0x26));
   let classic := read64 frame (lit 0x48) (fun (flags : V) =>
-    read64 frame (lit 0x50) (fun (stack : V) =>
+    eq (band flags (lit 0x100000000)) z (read64 frame (lit 0x50) (fun (stack : V) =>
     read64 frame (lit 0x38) (fun (tls : V) =>
     read64 frame (lit 0x58) (fun (pt : V) =>
-    read64 frame (lit 0x28) (decode frame flags stack tls pt)))));
+    read64 frame (lit 0x28) (decode frame flags stack tls pt))))) invalid);
   let fields := fun (args flags sig : V) =>
     let pointers := read64 args (lit 0x10) (fun (ct : V) =>
       read64 args (lit 0x18) (fun (pt : V) =>
@@ -84,10 +157,7 @@ def P_cloneCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       read64 args (lit 0x30) (fun (span : V) =>
         let enter := fun (top : V) => decode frame (bor flags sig) top tls pt ct;
         cloneStackTop V R lit eq lt plus sat base span enter invalid)))));
-    let process := eq sig (lit 0x11) pointers unsupported;
-    let policy := bxor flags (band flags (lit 0x1380000));
-    let sharing := eq policy z process (eq policy (lit 0x4100) process
-      (eq policy (lit 0x50f00) pointers (eq policy (lit 0x10f00) pointers unsupported)));
+    let sharing := cloneSharing V R lit eq band bxor flags sig pointers invalid unsupported;
     eq (band flags (lit 0x4000ff)) z
       (lt (lit 0x40) sig invalid
         (eq (band flags (lit 0x18000)) z sharing (eq sig z sharing invalid))) invalid;
@@ -109,7 +179,8 @@ def JCC_decode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
-    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (defaults : V -> (V -> R) -> R)
+    (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
     (unshare : V -> (V -> R) -> R)
@@ -123,7 +194,7 @@ def JCC_decode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (frame flags stack tls pt ct : V) : R :=
   let z := lit 0x0;
   let invalid := ret (wrap z (lit 0x16));
-    let policy := bxor flags (band flags (lit 0x1380000));
+    let policy := bxor flags (band flags (lit 0x101380000));
     self (fun (parent : V) => read64 parent (lit 0x10) (fun (leader : V) =>
       let accept := jvalidate frame flags stack tls pt ct policy parent leader;
       let thread := eq stack z invalid accept;
@@ -143,7 +214,8 @@ def JCC_validate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
-    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (defaults : V -> (V -> R) -> R)
+    (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
     (unshare : V -> (V -> R) -> R)
@@ -179,7 +251,8 @@ def JCC_reserve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
-    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (defaults : V -> (V -> R) -> R)
+    (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
     (unshare : V -> (V -> R) -> R)
@@ -219,7 +292,8 @@ def JCC_snapshot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
-    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (defaults : V -> (V -> R) -> R)
+    (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
     (unshare : V -> (V -> R) -> R)
@@ -256,7 +330,8 @@ def JCC_group (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
-    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (defaults : V -> (V -> R) -> R)
+    (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
     (unshare : V -> (V -> R) -> R)
@@ -273,7 +348,9 @@ def JCC_group (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let fieldAt := put child;
   let thread := fieldAt (lit 0x10) leader (fieldAt (lit 0xd0) z
     (fieldAt (lit 0xd8) (lit 0x2) (fieldAt (lit 0xe0) z ready)));
-  let files := inherit (plus child (lit 0x1000)) (fun (unused : V) => ready);
+  let flush := defaults (plus child (lit 0x800)) (fun (unused : V) => ready);
+  let actions := eq (band flags (lit 0x100000000)) z ready flush;
+  let files := inherit (plus child (lit 0x1000)) (fun (unused : V) => actions);
   let jobs := resetAlarm child (fun (unused : V) => fieldAt (lit 0x468) z files);
   let fresh := fieldAt (lit 0x438) z (fieldAt (lit 0x440) z
     (fieldAt (lit 0x448) z (fieldAt (lit 0x450) z jobs)));
@@ -292,7 +369,8 @@ def JCC_publish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
-    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (defaults : V -> (V -> R) -> R)
+    (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
     (unshare : V -> (V -> R) -> R)
@@ -407,7 +485,8 @@ def CloneSequenceLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V ->
     (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
-    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (defaults : V -> (V -> R) -> R)
+    (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
     (unshare : V -> (V -> R) -> R)
@@ -450,6 +529,7 @@ def CloneSequenceLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V ->
     copy
     switchTo
     zero
+    defaults
     cloneSpace
     release
     nextTid
@@ -472,7 +552,8 @@ theorem CloneSequenceChecked : CloneSequenceLaw := fun (V R : Type1) (lit : W64 
     (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
-    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (defaults : V -> (V -> R) -> R)
+    (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
     (unshare : V -> (V -> R) -> R)
@@ -541,12 +622,14 @@ def SealInside (start size : W64) : Prop := forall (X : Type) (step : X -> X) (x
 # Keep direct writes and cleanup calls visible to exclude a later ledger
 # overwrite. As elsewhere, alarmReset and fdInherit are call boundaries.
 def SealGroupSpec (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
-    (add read : V -> V -> V) (write move : V -> V -> V -> R -> R)
-    (alarm files : V -> R -> R) (ready : R) (policy leader child root : V) (start size : W64) : R :=
+    (add read band : V -> V -> V) (write move : V -> V -> V -> R -> R)
+    (alarm files flush : V -> R -> R) (ready : R) (flags policy leader child root : V) (start size : W64) : R :=
   let z := lit 0x0;
   let set := fun (off : W64) => write child (lit off);
   let clear := fun (off : W64) => set off z;
-  let finish := alarm child (clear 0x468 (files (add child (lit 0x1000)) ready));
+  let cleared := flush (add child (lit 0x800)) ready;
+  let publish := eq (band flags (lit 0x100000000)) z ready cleared;
+  let finish := alarm child (clear 0x468 (files (add child (lit 0x1000)) publish));
   let reset := clear 0x438 (clear 0x440 (clear 0x448 (clear 0x450 finish)));
   let inherit := move (add child (lit start)) (add leader (lit start)) (lit size) reset;
   let fork := set 0x10 child (set 0x18 root (set 0x20 (read leader (lit 0x8)) inherit));
@@ -554,8 +637,8 @@ def SealGroupSpec (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
   eq policy (lit 0x11) fork (eq policy (lit 0x4111) fork join)
 
 def SealGroupTrace (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
-    (add read : V -> V -> V) (write move : V -> V -> V -> R -> R)
-    (alarm files : V -> R -> R) (ready bad : R) (policy leader child root : V) : R :=
+    (add read band : V -> V -> V) (write move : V -> V -> V -> R -> R)
+    (alarm files flush : V -> R -> R) (ready bad : R) (flags policy leader child root : V) : R :=
   let z := lit 0x0;
   let stop := fun (x : V) => bad;
   let op := fun (x y : V) => z;
@@ -570,24 +653,24 @@ def SealGroupTrace (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
   let nine := fun (a b c : V) => six;
   let reject := fun (x y n : V) (r : R) => bad;
   let less := fun (x y : V) (r s : R) => bad;
-  JCC_group V R lit stop eq less add op op op op op op op op
+  JCC_group V R lit stop eq less add op op op band op op op op
     noTwo noTwo noTwo noTwo noTwo load reject reject reject write
-    (call alarm) noTwo (call files) copy noOne noTwo no noOne no noTwo no no noOne noThree
+    (call alarm) noTwo (call files) copy noOne noTwo (call flush) no noOne no noTwo no no noOne noThree
     six nine nine (fun (a b c d : V) => nine) (fun (a b : V) => nine)
-    (fun (a b c d e f g h i j k : V) => ready) z z z z policy z leader child z root z
+    (fun (a b c d e f g h i j k : V) => ready) z flags z z policy z leader child z root z
 
 def SealGroupLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
-    (add read : V -> V -> V) (write move : V -> V -> V -> R -> R)
-    (alarm files : V -> R -> R) (ready bad : R) (policy leader child root : V) (P : R -> Prop),
+    (add read band : V -> V -> V) (write move : V -> V -> V -> R -> R)
+    (alarm files flush : V -> R -> R) (ready bad : R) (flags policy leader child root : V) (P : R -> Prop),
   (SealInside 0x400 0x1c00 ->
-      P (SealGroupSpec V R lit eq add read write move alarm files ready policy leader child root 0x400 0x1c00)) ->
-  P (SealGroupTrace V R lit eq add read write move alarm files ready bad policy leader child root)
+      P (SealGroupSpec V R lit eq add read band write move alarm files flush ready flags policy leader child root 0x400 0x1c00)) ->
+  P (SealGroupTrace V R lit eq add read band write move alarm files flush ready bad flags policy leader child root)
 
 theorem checkedSealGroup : SealGroupLaw := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
-    (add read : V -> V -> V) (write move : V -> V -> V -> R -> R)
-    (alarm files : V -> R -> R) (ready bad : R) (policy leader child root : V) (P : R -> Prop)
+    (add read band : V -> V -> V) (write move : V -> V -> V -> R -> R)
+    (alarm files flush : V -> R -> R) (ready bad : R) (flags policy leader child root : V) (P : R -> Prop)
     (h : SealInside 0x400 0x1c00 ->
-      P (SealGroupSpec V R lit eq add read write move alarm files ready policy leader child root 0x400 0x1c00)) =>
+      P (SealGroupSpec V R lit eq add read band write move alarm files flush ready flags policy leader child root 0x400 0x1c00)) =>
   h (fun (X : Type) (step : X -> X) (x : X) (Q : X -> X -> Prop)
     (inside : Q (sealBlocks 0x600 X step x) (sealBlocks 0x1c00 X step x)) => inside)
 
@@ -710,7 +793,7 @@ def SoloEntry (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   P_cloneCall V R lit ret (fun (x y : V) (yes other : R) => branch x y yes)
     (fun (x y : V) (yes other : R) => bad) op op op op op op op op op
     two two two two two read store store store store
-    one two one three one two no one no two no no unshare three
+    one two one three one two one no one no two no no unshare three
     six nine nine (fun (a b : V) => eleven) eleven eleven frame
 
 def SoloEntryLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -761,7 +844,8 @@ def GuardInheritLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> 
     (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
-    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (defaults : V -> (V -> R) -> R)
+    (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
     (unshare : V -> (V -> R) -> R)
@@ -785,6 +869,8 @@ def GuardInheritLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> 
       Keeps 0x1f0 (put child (lit o) v r))
     (split : forall (x y : V) (a b : R), Keeps 0x1f0 a -> Keeps 0x1f0 b ->
       Keeps 0x1f0 (eq x y a b))
+    (flush : forall (r : R), Keeps 0x1f0 r -> Keeps 0x1f0
+      (defaults (plus child (lit 0x800)) (fun (a : V) => r)))
     (files : forall (r : R), Keeps 0x1f0 r -> Keeps 0x1f0
       (inherit (plus child (lit 0x1000)) (fun (a : V) => r)))
     (alarm : forall (r : R), Keeps 0x1f0 r -> Keeps 0x1f0
@@ -796,11 +882,11 @@ def GuardInheritLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> 
     (ready : Keeps 0x1f0 (jpublish frame flags pt ct policy parent leader child old root tid)),
   Safe (JCC_snapshot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 put32 put
-    resetAlarm extent inherit copy switchTo zero cloneSpace release nextTid
+    resetAlarm extent inherit copy switchTo zero defaults cloneSpace release nextTid
     save self vacant unshare writable decode jvalidate jreserve jsnapshot
     (JCC_group V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 put32 put
-    resetAlarm extent inherit copy switchTo zero cloneSpace release nextTid
+    resetAlarm extent inherit copy switchTo zero defaults cloneSpace release nextTid
     save self vacant unshare writable decode jvalidate jreserve jsnapshot jgroup jpublish)
     jpublish frame flags stack tls pt ct policy parent leader child old root tid)
 
@@ -812,7 +898,8 @@ theorem guardInherited : GuardInheritLaw := fun (V R : Type1) (lit : W64 -> V) (
     (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
-    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (defaults : V -> (V -> R) -> R)
+    (cloneSpace : (V -> R) -> R)
     (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
     (unshare : V -> (V -> R) -> R)
@@ -836,6 +923,8 @@ theorem guardInherited : GuardInheritLaw := fun (V R : Type1) (lit : W64 -> V) (
       Keeps 0x1f0 (put child (lit o) v r))
     (split : forall (x y : V) (a b : R), Keeps 0x1f0 a -> Keeps 0x1f0 b ->
       Keeps 0x1f0 (eq x y a b))
+    (flush : forall (r : R), Keeps 0x1f0 r -> Keeps 0x1f0
+      (defaults (plus child (lit 0x800)) (fun (a : V) => r)))
     (files : forall (r : R), Keeps 0x1f0 r -> Keeps 0x1f0
       (inherit (plus child (lit 0x1000)) (fun (a : V) => r)))
     (alarm : forall (r : R), Keeps 0x1f0 r -> Keeps 0x1f0
@@ -852,6 +941,7 @@ theorem guardInherited : GuardInheritLaw := fun (V R : Type1) (lit : W64 -> V) (
   (fun (thB : R) (okthB : Keeps 0x1f0 thB) =>
   (fun (thC : R) (okthC : Keeps 0x1f0 thC) =>
   (fun (thread : R) (okthread : Keeps 0x1f0 thread) =>
+  (fun (actions : R) (okactions : Keeps 0x1f0 actions) =>
   (fun (fds : R) (okfds : Keeps 0x1f0 fds) =>
   (fun (jobs : R) (okjobs : Keeps 0x1f0 jobs) =>
   (fun (alarms : R) (okalarms : Keeps 0x1f0 alarms) =>
@@ -907,7 +997,9 @@ theorem guardInherited : GuardInheritLaw := fun (V R : Type1) (lit : W64 -> V) (
   ) (put child (lit 0x450) z alarms) (store 0x450 z alarms away okalarms)
   ) (resetAlarm child (fun (a : V) => jobs)) (alarm jobs okjobs)
   ) (put child (lit 0x468) z fds) (store 0x468 z fds away okfds)
-  ) (inherit (plus child (lit 0x1000)) (fun (a : V) => pub)) (files pub ready)
+  ) (inherit (plus child (lit 0x1000)) (fun (a : V) => actions)) (files actions okactions)
+  ) (eq (band flags (lit 0x100000000)) z pub (defaults (plus child (lit 0x800)) (fun (a : V) => pub)))
+    (split (band flags (lit 0x100000000)) z pub (defaults (plus child (lit 0x800)) (fun (a : V) => pub)) ready (flush pub ready))
   ) (put child (lit 0x10) leader thC) (store 0x10 leader thC away okthC)
   ) (put child (lit 0xd0) z thB) (store 0xd0 z thB away okthB)
   ) (put child (lit 0xd8) (lit 0x2) thA) (store 0xd8 (lit 0x2) thA away okthA)

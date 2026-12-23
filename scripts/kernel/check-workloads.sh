@@ -47,7 +47,7 @@ python3 -B -Werror -m unittest -v \
     test_sealed test_sealwrites test_segmentipc test_selfvectors test_semset \
     test_servicekeys test_sessionbusapp test_shared test_sharedalias test_sharedqueueapp \
     test_sharedreference test_shellsessionapp test_signaldescriptor test_signalsequence \
-    test_signalwait test_socketcred test_socketmove test_socketwire test_solocontext \
+    test_signalwait test_socketcred test_socketmove test_socketwire test_solocontext test_spawnattr \
     test_specialpaths test_splicepipe test_statcounts test_statdevice test_stathandles \
     test_sysmessage test_systemfilesapp test_systemunitsapp test_taskbarrier \
     test_terminalapp test_treeopen test_ttycontrol test_ttyforeground test_ttyhandles \

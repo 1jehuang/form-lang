@@ -59,7 +59,15 @@ static int inspect(const char *name, const char *escaped, int threads) {
     ROW("SigPnd", "%016llx", 0ULL);
     return 0;
 }
+/* pthread_create may temporarily block every signal in the caller.
+   Read the leader only after its normal mask has been restored. */
+static pthread_mutex_t ready = PTHREAD_MUTEX_INITIALIZER;
 static void *worker(void *unused) {
+    if (pthread_mutex_lock(&ready) || pthread_mutex_unlock(&ready)) return (void *)1;
+    /* A per-caller snapshot would now give the wrong SigBlk row. */
+    sigset_t empty;
+    sigemptyset(&empty);
+    if (pthread_sigmask(SIG_SETMASK, &empty, NULL)) return (void *)1;
     if (prctl(PR_SET_NAME, "other") || inspect("parent", "parent", 2)) return (void *)1;
     return NULL;
 }
@@ -87,7 +95,9 @@ int main(int argc, char **argv) {
     CHECK(waitpid(child, &status, 0) == child && !status);
     pthread_t t;
     void *result;
+    CHECK(!pthread_mutex_lock(&ready));
     CHECK(!pthread_create(&t, NULL, worker, NULL));
+    CHECK(!pthread_mutex_unlock(&ready));
     CHECK(!pthread_join(t, &result) && !result);
     CHECK(!inspect("parent", "parent", 1));
     CHECK(write(1, "identity ok\n", 12) == 12);

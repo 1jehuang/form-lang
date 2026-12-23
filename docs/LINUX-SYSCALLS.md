@@ -26,6 +26,13 @@ The return value, flags, and side effects matter as much as routing.
   shared mappings use counted page aliases across fork. They are not a
   general Linux page cache. Some offsets, writable upgrades, resizes and
   mappings beyond EOF are refused. A page may not be writable and executable.
+* **Process creation.** The process and vfork modes of `clone3` accept
+  `CLONE_CLEAR_SIGHAND`. They clear caught actions in the child's private
+  table before publishing the child, preserve ignored dispositions and the
+  blocked mask, and do not change the parent's actions. Combining this flag
+  with `CLONE_SIGHAND` gives `EINVAL`. See the [direct syscall and libc
+  spawn test](../scripts/kernel/test_spawnattr.py). This does not implement
+  `CLONE_PIDFD`, cgroup placement or general flag combinations.
 * **Filesystem.** RAM files and explicit input snapshots by default. An
   explicit volume grants a bounded `/persist` subtree, not a host mount.
   Successful sync for that volume has a separate durable publication

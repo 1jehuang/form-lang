@@ -87,6 +87,10 @@ def main():
         if b'Form Kernel: exit 0x0' not in trace or sum(calls.values()) != trace.count(b'=0xffffffffffffffda '):
             raise RuntimeError('incomplete syscall trace')
         print('ENOSYS by syscall number (64-job sample including Python):', dict(calls))
+        # Matching output used to hide a clone3 -> clone fallback on every job.
+        # Some libc versions call clone directly; do not require a specific count.
+        if calls[435]:
+            raise RuntimeError('unexpected clone3 fallback in the subprocess trace')
     print(f'{len(jobs)} jobs, {len(OPTIONS)} tools, {errors} mismatches')
     return bool(errors)
 

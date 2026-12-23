@@ -121,7 +121,8 @@ class ExecSeals(unittest.TestCase):
                 ('store64 child leader 16', 'store64 child child 16', 'fieldAt (lit 0x10) leader', 'fieldAt (lit 0x10) child'),
                 ('store64 child 0 Group_ticks', 'store64 child 0 1536', 'fieldAt (lit 0x438)', 'fieldAt (lit 0x600)'),
                 ('if policy == cloneVfork goto process', 'if policy == cloneFork goto process',
-                 'eq policy (lit 0x4111) process', 'eq policy (lit 0x11) process'),
+                 'process (eq policy (lit 0x4111) process thread)',
+                 'process (eq policy (lit 0x11) process thread)'),
                 ('dst = child + 1024', 'dst = child + 1536', None, 'ArchFlow_cloneCall_group'),
             ]),
         ):

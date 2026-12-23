@@ -498,8 +498,10 @@ writable-file limit. CPU timers sample user execution, so profiling and
 virtual timers use the same clock. External TCP and durable storage need
 explicit launcher grants. Mappings that request write and execute
 permission together are refused.
-The tested Node workload uses `--jitless`; normal V8 JIT and OpenJDK 21
-startup did not work here.
+The tested Node workload uses `--jitless`. In separate startup probes,
+normal V8 and OpenJDK 21 (even with `-Xint`) both requested
+`mprotect(PROT_READ | PROT_WRITE | PROT_EXEC)`. The guest returned
+`EACCES` and neither program completed startup.
 
 The [application tests](../scripts/kernel/test_machine.py) use installed
 Linux programs, not substitutes in the dispatcher. After building:
@@ -530,11 +532,12 @@ also assume local Arch toolchains, library paths and installed Jcode. The
 workload gate uses a private D-Bus daemon, GTK3 and Xvfb, Bash on a
 pseudo-terminal, Vim, tar/gzip, curl over loopback, iproute2, findmnt and
 an offline package database. It also checks Niri configuration parsing and
-systemd unit validation without starting the compositor or the init system. For example, to compare two mount-query
-paths or exercise shell job control without the full workstation run:
+systemd unit validation without starting the compositor or the init system.
+For example, to compare two mount-query paths, exercise shell job control
+or check signal handling across process creation without the full run:
 
 ```sh
-(cd scripts/kernel && python3 -B -Werror -m unittest -v test_mountapps test_shellsessionapp)
+(cd scripts/kernel && python3 -B -Werror -m unittest -v test_mountapps test_shellsessionapp test_spawnattr)
 ```
 
 The [application cases](../scripts/kernel/test_machine.py)
