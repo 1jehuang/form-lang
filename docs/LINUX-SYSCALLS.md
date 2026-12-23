@@ -152,8 +152,8 @@ From the full checkout, run the focused checks and the normal build:
 ./form --check scripts/kernel/Linux.form
 bash scripts/kernel/build.sh form-kernel
 cd scripts/kernel
-python3 -B -Werror -m unittest -v test_machine.FormApplications.test_syscall_catalog \
-  test_machine.FormApplications.test_syscall_boundary test_machine.FormApplications.test_syscall_requires_flow \
-  test_machine.FormApplications.test_host_builder_requires_architecture test_machine.FormKernel.test_static
+python3 -B -Werror -m unittest -v test_machine.FormArchitecture.test_syscall_catalog \
+  test_machine.FormArchitecture.test_syscall_boundary test_machine.FormArchitecture.test_syscall_requires_flow \
+  test_machine.FormArchitecture.test_host_builder_requires_architecture test_machine.FormKernel.test_static
 # Also run test_machine.FormDirect.test_static on a KVM workstation.
 ```

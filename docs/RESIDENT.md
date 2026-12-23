@@ -88,9 +88,27 @@ frequency or arguments. The strict v2 profile also requires:
 * Ten universal result equations comparing the actual reflected `word`
   functions with [independent specifications](../scripts/kernel/LeafResults.form).
   For example, `ArchResult_pgPublish` checks every input, not just the
-  masked addresses used by the page safety laws. Pure `word` calls apply
+  masked addresses used by the page safety laws. The compiler generates
+  [packed word equality](FORM-LANGUAGE.md#checking-a-system-against-an-architecture)
+  independently of the project's `WSame` and `wPack`. Pure `word` calls apply
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
+
+That totals **1,164 required witnesses**: 546 effect bounds, 509 flow
+comparisons, 99 laws and ten result equations. The generated packing
+definitions are not additional witnesses. The regular machine test suite
+includes the host-side architecture tests. After building, run them alone
+without KVM or QEMU:
+
+```sh
+(cd scripts/kernel && python3 -B -Werror -m unittest -v test_machine.FormArchitecture)
+```
+
+The tests change private source copies, then refresh the test hashes while
+keeping the builder's v2 requirement and module order. For example, changing
+the thread ID load from offset 8 to 16 must fail `ArchFlow_taskTid`. A wrong
+page publication specification with a reflexive proof about the implementation
+must fail `ArchResult_pgPublish` without replacing good assembly or proof bytes.
 
 [Entry](../scripts/kernel/Entry.form) contains all 23 raw interfaces and
 no regular procedures. Architecture layout laws alone do not verify their
@@ -187,7 +205,7 @@ user writes and uses local caller values and write ranges in the supervisor.
 Trap events remain external. Neither theorem establishes scheduler correctness,
 process isolation or raw hardware behavior. See [machine proofs](MACHINE-PROOFS.md).
 
-For 0.5.0 we checked all **1,153 required witnesses** with the same
+For the earlier 0.5.0 profile we checked all 1,153 then-required witnesses with the same
 `--architecture` argument on Linux and inside fresh KVM and QEMU TCG
 guests. All 41 `--proof-frame` outputs (78,410,360 bytes in link order)
 matched byte for byte, including against 0.4.0. Asking for v1 or omitting
