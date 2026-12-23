@@ -226,6 +226,15 @@ apply to the entire profile, even modules unused by the root being checked:
   trusted entries must still require at least one `law`. Its raw primitives
   carry all five effects. A law about layout does not verify their code.
 
+Form generates the comparison from the **implementation it is compiling**.
+For each ordinary procedure it compares the entry and cut bodies with the
+named plans. For each reflected word it checks the named proof against the
+actual function and the specified result. A new source hash cannot discharge
+either comparison. Checking one root validates the profile inventory but
+not the bodies of its peers. A system builder must check every linked root
+against the same pinned profile. These checks enforce the stated models,
+not that their composition satisfies an unstated system-wide property.
+
 The production [builder](../scripts/kernel/Build.form) uses the form
 `--architecture '2:SHA256 Entry Supervisor ...'`. Replace `SHA256` with the
 64 lowercase hex digits of the profile digest and the stem list with the
@@ -363,10 +372,15 @@ result f spec eqn
 
 Run `./form --check A.form --unverified`. Alongside `ArchProc_f` and `ArchLocal_f`, look
 for `ArchResult_f`. It uses the named proof `eqn` to show that `f` agrees
-with `spec` for every input (one to six `W64` arguments). `WSame` compares
-packed words: every property of `wPack (f x)` must hold for `wPack (spec x)`.
-Here both functions return `x`, so `rfl` suffices. This proves a result about
-the reflected definition, not end-to-end correctness of the emitted x86.
+with `spec` for every input (one to six `W64` arguments). The compiler uses
+the word expander's closed type (`ArchWord`) and generates `ArchSplit_a`
+through `ArchSplit_f` and `ArchPack` in roots with `result` obligations.
+Every property of `ArchPack (f x)` must hold for `ArchPack (spec x)`.
+The library's `WSame` and `wPack` give this relation by definition, but
+replacing them with an always-true relation or a constant packer cannot
+weaken the generated goal. Here both functions return `x`, so `rfl` suffices.
+This proves a result about the reflected definition, not end-to-end
+correctness of the emitted x86.
 
 Delete `result f spec eqn` and the check fails even though `eqn` is still
 in the source. The profile must name the witness, and its type must match.

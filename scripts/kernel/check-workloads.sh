@@ -59,4 +59,4 @@ python3 -B -Werror -m unittest -v \
 python3 -B -Werror test_differential.py
 python3 -B -Werror test_app_matrix.py
 python3 -B -Werror -m unittest -v \
-    test_machine.FormKernel test_machine.FormDirect test_machine.FormApplications
+    test_machine.FormArchitecture test_machine.FormKernel test_machine.FormDirect test_machine.FormApplications
