@@ -1,0 +1,91 @@
+import MailActVal
+
+# L3 part 6: KServiceDeviceImage `history`, ported to Form.
+# Lean: es.foldl step (some (encode d)) = some (encode (es.foldl act d)).
+# Form: de_history. The image chain is deRun (Lean foldl step) and the device
+# chain is foldAct (Lean foldl act). As with the rest of the image port
+# (MailDeviceDecode), the Lean typing invariants are explicit premises:
+# DevFit d (each word < 2^64 and each packet <= 268 bytes) and EvsFit es
+# (each offered packet <= 268 bytes, Lean's `Input.packet` bound). Lean `=` on
+# `Option (List UInt8)` is OBSEq, value equality of the byte lists.
+# act preserves DevFit (dh_act_fit): packed words are lowK 64 values and
+# written slots are bounded. Each step decodes a value-equal device
+# (de_back), and act and encode respect DevEq (MailActVal).
+# PROVED, no axioms: dh_act_fit, de_history.
+
+theorem dh_fit_low (x : N) : Fits sixtyFour (lowK sixtyFour x) :=
+  @and_right (Fits sixtyFour (lowK sixtyFour x) -> Below (val (lowK sixtyFour x)) (pow2 sixtyFour)) (Below (val (lowK sixtyFour x)) (pow2 sixtyFour) -> Fits sixtyFour (lowK sixtyFour x))
+    (fits_iff sixtyFour (lowK sixtyFour x)) (lowK_below sixtyFour x)
+theorem dh_fit_word (a : N) : Fits sixtyFour (wordOf a) :=
+  @eq_subst N (lowK sixtyFour a) (wordOf a) (fun (z : N) => Fits sixtyFour z) (@eq_symm N (wordOf a) (lowK sixtyFour a) (mf_n N a (fun (x : N) => lowK sixtyFour x))) (dh_fit_low a)
+theorem dh_words_fit (s : State) : And (Fits sixtyFour (wordOf (State_slots s))) (And (Fits sixtyFour (wordOf (State_aSlots s))) (And (Fits sixtyFour (wordOf (State_bSlots s))) (And (Fits sixtyFour (wordOf (Acc_epoch (State_a s)))) (And (Fits sixtyFour (wordOf (Acc_fuel (State_a s)))) (And (Fits sixtyFour (wordOf (Acc_epoch (State_b s)))) (Fits sixtyFour (wordOf (Acc_fuel (State_b s))))))))) :=
+  @and_intro (Fits sixtyFour (wordOf (State_slots s))) (And (Fits sixtyFour (wordOf (State_aSlots s))) (And (Fits sixtyFour (wordOf (State_bSlots s))) (And (Fits sixtyFour (wordOf (Acc_epoch (State_a s)))) (And (Fits sixtyFour (wordOf (Acc_fuel (State_a s)))) (And (Fits sixtyFour (wordOf (Acc_epoch (State_b s)))) (Fits sixtyFour (wordOf (Acc_fuel (State_b s))))))))) (dh_fit_word (State_slots s)) (@and_intro (Fits sixtyFour (wordOf (State_aSlots s))) (And (Fits sixtyFour (wordOf (State_bSlots s))) (And (Fits sixtyFour (wordOf (Acc_epoch (State_a s)))) (And (Fits sixtyFour (wordOf (Acc_fuel (State_a s)))) (And (Fits sixtyFour (wordOf (Acc_epoch (State_b s)))) (Fits sixtyFour (wordOf (Acc_fuel (State_b s)))))))) (dh_fit_word (State_aSlots s)) (@and_intro (Fits sixtyFour (wordOf (State_bSlots s))) (And (Fits sixtyFour (wordOf (Acc_epoch (State_a s)))) (And (Fits sixtyFour (wordOf (Acc_fuel (State_a s)))) (And (Fits sixtyFour (wordOf (Acc_epoch (State_b s)))) (Fits sixtyFour (wordOf (Acc_fuel (State_b s))))))) (dh_fit_word (State_bSlots s)) (@and_intro (Fits sixtyFour (wordOf (Acc_epoch (State_a s)))) (And (Fits sixtyFour (wordOf (Acc_fuel (State_a s)))) (And (Fits sixtyFour (wordOf (Acc_epoch (State_b s)))) (Fits sixtyFour (wordOf (Acc_fuel (State_b s)))))) (dh_fit_word (Acc_epoch (State_a s))) (@and_intro (Fits sixtyFour (wordOf (Acc_fuel (State_a s)))) (And (Fits sixtyFour (wordOf (Acc_epoch (State_b s)))) (Fits sixtyFour (wordOf (Acc_fuel (State_b s))))) (dh_fit_word (Acc_fuel (State_a s))) (@and_intro (Fits sixtyFour (wordOf (Acc_epoch (State_b s)))) (Fits sixtyFour (wordOf (Acc_fuel (State_b s)))) (dh_fit_word (Acc_epoch (State_b s))) (dh_fit_word (Acc_fuel (State_b s))))))))
+def pkK : Ctl -> Words := fun (c : Ctl) => (fun (s : State) =>
+  words (wordOf (State_slots s)) (wordOf (State_aSlots s)) (wordOf (State_bSlots s)) (wordOf (Acc_epoch (State_a s)))
+    (wordOf (Acc_fuel (State_a s))) (wordOf (Acc_epoch (State_b s))) (wordOf (Acc_fuel (State_b s))) (Ctl_turn c)) (Ctl_state c)
+theorem dh_pack_fit (c : Ctl) : WordsFit (pack c) :=
+  @eq_subst Words (pkK c) (pack c) WordsFit (@eq_symm Words (pack c) (pkK c) (wv_ctl_eta c Words pkK)) (dh_words_fit (Ctl_state c))
+def AFit : OAdv -> Prop := fun (o : OAdv) => OAdvRec (fun (x : OAdv) => Prop) Truth (fun (a : Adv) => WordsFit (Adv_w a)) o
+theorem dh_adv_fit (w : Words) (m : Bit -> OInput) : AFit (advance w m) :=
+  opI_OTk (fun (o : OTk) => AFit (OTkRec (fun (x : OTk) => OAdv) OAdvNone (fun (t0 : Tk) => fTk OAdv t0 aK) o)) truth
+    (fun (t0 : Tk) => @eq_subst OAdv (aK t0) (fTk OAdv t0 aK) AFit (@eq_symm OAdv (fTk OAdv t0 aK) (aK t0) (ek_tk_eta t0 OAdv aK)) (dh_pack_fit (Tk_c t0)))
+    (tick (unpack w) (mail m))
+
+# Device fit.
+def DFQ : Dev -> Prop := fun (d : Dev) => And (Holds (slOk (Dev_a d))) (Holds (slOk (Dev_b d)))
+theorem dh_fw (d : Dev) (h : DevFit d) : WordsFit (Dev_words d) := @and_left (WordsFit (Dev_words d)) (DFQ d) h
+theorem dh_fa (d : Dev) (h : DevFit d) : Holds (slOk (Dev_a d)) := @and_left (Holds (slOk (Dev_a d))) (Holds (slOk (Dev_b d))) (@and_right (WordsFit (Dev_words d)) (DFQ d) h)
+theorem dh_fb (d : Dev) (h : DevFit d) : Holds (slOk (Dev_b d)) := @and_right (Holds (slOk (Dev_a d))) (Holds (slOk (Dev_b d))) (@and_right (WordsFit (Dev_words d)) (DFQ d) h)
+theorem dh_mkfit (w : Words) (a b : spSlot) (hw : WordsFit w) (ha : Holds (slOk a)) (hb : Holds (slOk b)) : DevFit (dev w a b) :=
+  @and_intro (WordsFit w) (And (Holds (slOk a)) (Holds (slOk b))) hw (@and_intro (Holds (slOk a)) (Holds (slOk b)) ha hb)
+theorem dh_put_fit (d : Dev) (hf : DevFit d) (v : spSlot) (hv : Holds (slOk v)) (i : Bit) : DevFit (put d i v) :=
+  @eq_subst Dev (mfPut d i v) (put d i v) DevFit (@eq_symm Dev (put d i v) (mfPut d i v) (mf_put d i v))
+    (bitInd (fun (j : Bit) => DevFit (mfPut d j v))
+      (dh_mkfit (Dev_words d) (Dev_a d) v (dh_fw d hf) (dh_fa d hf) hv)
+      (dh_mkfit (Dev_words d) v (Dev_b d) (dh_fw d hf) hv (dh_fb d hf)) i)
+def ODFit : ODev -> Prop := fun (o : ODev) => ODevRec (fun (x : ODev) => Prop) Truth (fun (e : Dev) => DevFit e) o
+theorem dh_getD (d : Dev) (hf : DevFit d) : forall (o : ODev), ODFit o -> DevFit (odevGetD o d) :=
+  odevInd (fun (o : ODev) => ODFit o -> DevFit (odevGetD o d)) (fun (t : Truth) => hf) (fun (e : Dev) (h : DevFit e) => h)
+theorem dh_submit (d : Dev) (hf : DevFit d) (i : Bit) (x : Input) (hx : Holds (slOk (sPending x))) : ODFit (submit d i x) :=
+  @eq_subst ODev (subK i x d) (submit d i x) ODFit (@eq_symm ODev (submit d i x) (subK i x d) (mf_dev ODev d (subK i x)))
+    (slotInd (fun (s : spSlot) => ODFit (SlotRec (fun (s : spSlot) => ODev) (ODevSome (put d i (sPending x))) (fun (y : Input) => ODevNone) (fun (p : Reply) => ODevNone) s))
+      (dh_put_fit d hf (sPending x) hx i) (fun (y : Input) => truth) (fun (p : Reply) => truth) (slot d i))
+theorem dh_ack (d : Dev) (hf : DevFit d) (i : Bit) (n : N) : ODFit (ack d i n) :=
+  @eq_subst ODev (akK i n d) (ack d i n) ODFit (@eq_symm ODev (ack d i n) (akK i n d) (mf_dev ODev d (akK i n)))
+    (opI_OTR (fun (o : OTR) => ODFit (OTRRec (fun (x : OTR) => ODev) ODevNone (fun (x : TR) => pick ODev (eqN n (TR_t x)) (ODevSome (put d i sEmpty)) ODevNone) o)) truth
+      (fun (x : TR) => bitInd (fun (b : Bit) => ODFit (pick ODev b (ODevSome (put d i sEmpty)) ODevNone)) (dh_put_fit d hf sEmpty decide i) truth (eqN n (TR_t x)))
+      (read d i))
+theorem dh_service (d : Dev) (hf : DevFit d) : DevFit (service d) :=
+  @eq_subst Dev (svK d) (service d) DevFit (@eq_symm Dev (service d) (svK d) (mf_dev Dev d svK))
+    (opI_OAdv (fun (o : OAdv) => AFit o -> DevFit (OAdvRec (fun (x : OAdv) => Dev) d (fun (a0 : Adv) => fAdv Dev a0 (svA d)) o)) (fun (t : Truth) => hf)
+      (fun (a : Adv) (h : WordsFit (Adv_w a)) => @eq_subst Dev (svA d a) (fAdv Dev a (svA d)) DevFit (@eq_symm Dev (fAdv Dev a (svA d)) (svA d a) (dv_adv_eta a Dev (svA d)))
+        (dh_put_fit (dev (Adv_w a) (Dev_a d) (Dev_b d)) (dh_mkfit (Adv_w a) (Dev_a d) (Dev_b d) h (dh_fa d hf) (dh_fb d hf)) (sReady (Adv_p a)) decide (Adv_i a)))
+      (advance (Dev_words d) (inbox d)) (dh_adv_fit (Dev_words d) (inbox d)))
+# Lean typing of events: an offered packet is at most 268 bytes.
+def EvFit : Ev -> Prop := fun (ev : Ev) => EvRec (fun (x : Ev) => Prop) (fun (i : Bit) (x : Input) => Holds (slOk (sPending x))) (fun (i : Bit) (n : N) => Truth) Truth ev
+def EvsFit : EL -> Prop := ELRec (fun (x : EL) => Prop) Truth (fun (e : Ev) (t : EL) (r : Prop) => And (EvFit e) r)
+theorem dh_act_fit (d : Dev) (hf : DevFit d) (ev : Ev) (he : EvFit ev) : DevFit (act d ev) :=
+  @eq_subst Dev (acK ev d) (act d ev) DevFit (@eq_symm Dev (act d ev) (acK ev d) (mf_dev Dev d (acK ev)))
+    (evInd (fun (z : Ev) => EvFit z -> DevFit (acK z d))
+      (fun (i : Bit) (x : Input) (hx : Holds (slOk (sPending x))) => dh_getD d hf (submit d i x) (dh_submit d hf i x hx))
+      (fun (i : Bit) (n : N) (t : Truth) => dh_getD d hf (ack d i n) (dh_ack d hf i n))
+      (fun (t : Truth) => dh_service d hf) ev he)
+
+# history.
+def HP : EL -> Prop := fun (es : EL) => forall (bs : BS) (d : Dev), DevFit d -> EvsFit es -> BSEq (deEncode d) bs ->
+  OBSEq (deRun es (OBSSome bs)) (OBSSome (deEncode (foldAct es d)))
+def HS : Ev -> EL -> Dev -> ODev -> Prop := fun (ev : Ev) (t : EL) (d : Dev) (o : ODev) => ODD o d ->
+  OBSEq (deRun t (ODevRec (fun (x : ODev) => OBS) OBSNone (fun (e : Dev) => OBSSome (deEncode (act e ev))) o)) (OBSSome (deEncode (foldAct t (act d ev))))
+theorem dh_hist : forall (es : EL), HP es :=
+  elInd HP
+    (fun (bs : BS) (d : Dev) (hf : DevFit d) (ht : Truth) (he : BSEq (deEncode d) bs) => bseq_symm (deEncode d) bs he)
+    (fun (ev : Ev) (t : EL) (ih : HP t) (bs : BS) (d : Dev) (hf : DevFit d) (ht : And (EvFit ev) (EvsFit t)) (he : BSEq (deEncode d) bs) =>
+      odevInd (HS ev t d) (fun (f : Falsity) => f (OBSEq (deRun t OBSNone) (OBSSome (deEncode (foldAct t (act d ev))))))
+        (fun (e : Dev) (h : DevEq e d) =>
+          ih (deEncode (act e ev)) (act d ev) (dh_act_fit d hf ev (@and_left (EvFit ev) (EvsFit t) ht)) (@and_right (EvFit ev) (EvsFit t) ht)
+            (bseq_symm (deEncode (act e ev)) (deEncode (act d ev)) (dv_enc (act e ev) (act d ev) (dv_act e d h ev))))
+        (deDecode bs) (de_back bs d hf he))
+# Lean KServiceDeviceImage.history.
+theorem de_history (d : Dev) (hf : DevFit d) (es : EL) (hes : EvsFit es) :
+    OBSEq (deRun es (OBSSome (deEncode d))) (OBSSome (deEncode (foldAct es d))) :=
+  dh_hist es (deEncode d) d hf hes (bseq_refl (deEncode d))

@@ -1,0 +1,97 @@
+import IsaVal
+import IsaSub
+import AffineExec
+import IsaByte
+# Natural-state invariant: every register and memory cell at a natural
+# index holds a natural value. Every ALU, load, store and fence row keeps
+# it, so address and offset facts in the reflective validator check may
+# use order arithmetic on register values.
+def RegNat : MSt -> Prop := fun (s : MSt) => forall (q : Count), IsCount q -> NaturalW (regs s q)
+def MemNat : MSt -> Prop := fun (s : MSt) => forall (k : Count), IsCount k -> NaturalW (mem s k)
+def AllNat : MSt -> Prop := fun (s : MSt) => Both (RegNat s) (MemNat s)
+theorem nat_upd : forall (m : Regs) (a : Word) (v : Word) (k : Count),
+    SysDec (a k) -> NaturalW v -> NaturalW (m k) -> NaturalW (updW m a v k)
+  by term fun (m : Regs) (a : Word) (v : Word) (k : Count) (d : SysDec (a k)) (hv : NaturalW v) (hm : NaturalW (m k))
+    (Z : Prop) (out : forall (n : Count), IsCount n -> ResultW (updW m a v k) n -> Z) =>
+    d Z (fun (ak : a k) => hv Z (fun (n : Count) (hn : IsCount n) (r : ResultW v n) => out n hn (upd_same m a v k n ak r)))
+      (fun (na : a k -> VoidP) => hm Z (fun (n : Count) (hn : IsCount n) (r : ResultW (m k) n) => out n hn (upd_other m a v k n na r)))
+theorem dec_word : forall (a : Word) (k : Count), NaturalW a -> IsCount k -> SysDec (a k)
+  by term fun (a : Word) (k : Count) (ha : NaturalW a) (hk : IsCount k) (Z : Prop) (hit : a k -> Z) (miss : (a k -> VoidP) -> Z) =>
+    ha Z (fun (n : Count) (hn : IsCount n) (r : ResultW a n) =>
+      af_dec n k hn hk Z
+        (fun (e : EqN n k) => hit (e (fun (j : Count) => a j) (both_left (a n) (forall (x : Count), a x -> EqN n x) r)))
+        (fun (ne : EqN n k -> VoidP) => miss (fun (ak : a k) => ne (both_right (a n) (forall (x : Count), a x -> EqN n x) r k ak))))
+theorem set_reg_nat : forall (s : MSt) (rd : Count) (v : Word), IsCount rd -> NaturalW v -> AllNat s -> AllNat (setReg s rd v)
+  by term fun (s : MSt) (rd : Count) (v : Word) (hr : IsCount rd) (hv : NaturalW v) (h : AllNat s) =>
+    both_intro (RegNat (setReg s rd v)) (MemNat (setReg s rd v))
+      (fun (q : Count) (hq : IsCount q) => nat_upd (regs s) (EqN rd) v q (af_dec rd q hr hq) hv (both_left (RegNat s) (MemNat s) h q hq))
+      (both_right (RegNat s) (MemNat s) h)
+theorem set_mem_nat : forall (s : MSt) (a : Word) (v : Word), NaturalW a -> NaturalW v -> AllNat s -> AllNat (setMem s a v)
+  by term fun (s : MSt) (a : Word) (v : Word) (ha : NaturalW a) (hv : NaturalW v) (h : AllNat s) =>
+    both_intro (RegNat (setMem s a v)) (MemNat (setMem s a v))
+      (both_left (RegNat s) (MemNat s) h)
+      (fun (k : Count) (hk : IsCount k) => nat_upd (mem s) a v k (dec_word a k ha hk) hv (both_right (RegNat s) (MemNat s) h k hk))
+theorem li_nat : forall (s : MSt) (rd : Count) (n : Count), IsCount rd -> IsCount n -> AllNat s -> AllNat (execB (li rd n) s)
+  by term fun (s : MSt) (rd : Count) (n : Count) (hr : IsCount rd) (hn : IsCount n) (h : AllNat s) =>
+    set_reg_nat s rd (EqN n) hr (natural_single n hn) h
+theorem add_nat : forall (s : MSt) (rd : Count) (a : Count) (b : Count), IsCount rd -> IsCount a -> IsCount b -> AllNat s -> AllNat (execB (addI rd a b) s)
+  by term fun (s : MSt) (rd : Count) (a : Count) (b : Count) (hr : IsCount rd) (ha : IsCount a) (hb : IsCount b) (h : AllNat s) =>
+    set_reg_nat s rd (bindW (regs s a) (fun (x : Count) => bindW (regs s b) (fun (y : Count) => EqN (addN x y)))) hr
+      (natural_bind (regs s a) (fun (x : Count) => bindW (regs s b) (fun (y : Count) => EqN (addN x y))) (both_left (RegNat s) (MemNat s) h a ha)
+        (fun (x : Count) (hx : IsCount x) => natural_bind (regs s b) (fun (y : Count) => EqN (addN x y)) (both_left (RegNat s) (MemNat s) h b hb)
+          (fun (y : Count) (hy : IsCount y) => natural_single (addN x y) (is_add x y hx hy)))) h
+theorem sub_nat : forall (s : MSt) (rd : Count) (a : Count) (b : Count), IsCount rd -> IsCount a -> IsCount b -> AllNat s -> AllNat (execB (subI rd a b) s)
+  by term fun (s : MSt) (rd : Count) (a : Count) (b : Count) (hr : IsCount rd) (ha : IsCount a) (hb : IsCount b) (h : AllNat s) =>
+    set_reg_nat s rd (bindW (regs s a) (fun (x : Count) => bindW (regs s b) (subW x))) hr
+      (natural_bind (regs s a) (fun (x : Count) => bindW (regs s b) (subW x)) (both_left (RegNat s) (MemNat s) h a ha)
+        (fun (x : Count) (hx : IsCount x) => natural_bind (regs s b) (subW x) (both_left (RegNat s) (MemNat s) h b hb)
+          (fun (y : Count) (hy : IsCount y) => natural_sub x y hx hy))) h
+theorem ld_nat : forall (s : MSt) (rd : Count) (ra : Count), IsCount rd -> IsCount ra -> AllNat s -> AllNat (execB (ld rd ra) s)
+  by term fun (s : MSt) (rd : Count) (ra : Count) (hr : IsCount rd) (ha : IsCount ra) (h : AllNat s) =>
+    set_reg_nat s rd (bindW (regs s ra) (mem s)) hr
+      (natural_bind (regs s ra) (mem s) (both_left (RegNat s) (MemNat s) h ra ha) (both_right (RegNat s) (MemNat s) h)) h
+theorem st_nat : forall (s : MSt) (ra : Count) (rs : Count), IsCount ra -> IsCount rs -> AllNat s -> AllNat (execB (st ra rs) s)
+  by term fun (s : MSt) (ra : Count) (rs : Count) (ha : IsCount ra) (hs : IsCount rs) (h : AllNat s) =>
+    set_mem_nat s (regs s ra) (regs s rs) (both_left (RegNat s) (MemNat s) h ra ha) (both_left (RegNat s) (MemNat s) h rs hs) h
+theorem fence_nat : forall (s : MSt), AllNat s -> AllNat (execB fence s)
+  by term fun (s : MSt) (h : AllNat s) => h
+# Byte rows: widths are 1, 2 or 4, and atByte splits the address by 8.
+theorem vn_pred : forall (k : Count), IsCount k -> IsCount (predN k)
+  by term count_ind (fun (k : Count) => IsCount (predN k)) is_zero
+    (fun (k : Count) (hk : IsCount k) (ih : IsCount (predN k)) =>
+      nat_symm (predN (succN k)) k (nat_pred_succ k hk) IsCount hk)
+theorem vn_onzero : forall (a : Count) (b : Count) (n : Count), IsCount a -> IsCount b -> IsCount n -> IsCount (onZero n a b)
+  by term fun (a : Count) (b : Count) (n : Count) (ha : IsCount a) (hb : IsCount b) (hn : IsCount n) =>
+    hn (fun (m : Count) => IsCount (onZero m a b)) ha (fun (m : Count) (ih : IsCount (onZero m a b)) => hb)
+theorem vn_bytes : forall (k : Count), IsCount k -> IsCount (bytesSW k)
+  by term fun (k : Count) (hk : IsCount k) =>
+    vn_onzero w1 (onZero (predN k) w2 w4) k sys_nat1 (vn_onzero w2 w4 (predN k) sys_nat2 sys_nat4 (vn_pred k hk)) hk
+theorem vn_lt8 : LtN zeroN w8
+  by term fun (P : Count -> Prop) (z : P (succN zeroN)) (s : forall (m : Count), P m -> P (succN m)) => s w7 (s w6 (s w5 (s w4 (s w3 (s w2 (s w1 (z)))))))
+theorem at_byte_nat : forall (s : MSt) (ra : Count) (f : Count -> Count -> Word), IsCount ra -> AllNat s ->
+    (forall (w : Count) (o : Count), IsCount w -> IsCount o -> NaturalW (f w o)) -> NaturalW (atByte s ra f)
+  by term fun (s : MSt) (ra : Count) (f : Count -> Count -> Word) (hr : IsCount ra) (h : AllNat s)
+    (hf : forall (w : Count) (o : Count), IsCount w -> IsCount o -> NaturalW (f w o)) =>
+    natural_bind (regs s ra) (fun (x : Count) => bindW (divW x w8) (fun (a : Count) => bindW (mem s a) (fun (w : Count) =>
+        bindW (modW x w8) (fun (o : Count) => f w o)))) (both_left (RegNat s) (MemNat s) h ra hr)
+      (fun (x : Count) (hx : IsCount x) => natural_bind (divW x w8) (fun (a : Count) => bindW (mem s a) (fun (w : Count) =>
+          bindW (modW x w8) (fun (o : Count) => f w o))) (natural_div x w8 hx count8I vn_lt8)
+        (fun (a : Count) (ha : IsCount a) => natural_bind (mem s a) (fun (w : Count) => bindW (modW x w8) (fun (o : Count) => f w o))
+          (both_right (RegNat s) (MemNat s) h a ha)
+          (fun (w : Count) (hw : IsCount w) => natural_bind (modW x w8) (fun (o : Count) => f w o) (natural_mod x w8 hx count8I vn_lt8)
+            (fun (o : Count) (ho : IsCount o) => hf w o hw ho))))
+theorem ldw_nat : forall (s : MSt) (k : Count) (rd : Count) (ra : Count), IsCount k -> IsCount rd -> IsCount ra -> AllNat s -> AllNat (execB (ldw k rd ra) s)
+  by term fun (s : MSt) (k : Count) (rd : Count) (ra : Count) (hk : IsCount k) (hr : IsCount rd) (ha : IsCount ra) (h : AllNat s) =>
+    set_reg_nat s rd (atByte s ra (fun (w : Count) (o : Count) => getB w o (bytesSW k))) hr
+      (at_byte_nat s ra (fun (w : Count) (o : Count) => getB w o (bytesSW k)) ha h
+        (fun (w : Count) (o : Count) (hw : IsCount w) (ho : IsCount o) => natural_get w o (bytesSW k) hw ho (vn_bytes k hk))) h
+theorem stw_nat : forall (s : MSt) (k : Count) (ra : Count) (rs : Count), IsCount k -> IsCount ra -> IsCount rs -> AllNat s -> AllNat (execB (stw k ra rs) s)
+  by term fun (s : MSt) (k : Count) (ra : Count) (rs : Count) (hk : IsCount k) (ha : IsCount ra) (hs : IsCount rs) (h : AllNat s) =>
+    set_mem_nat s (bindW (regs s ra) (fun (x : Count) => divW x w8))
+      (atByte s ra (fun (w : Count) (o : Count) => bindW (regs s rs) (putB w o (bytesSW k))))
+      (natural_bind (regs s ra) (fun (x : Count) => divW x w8) (both_left (RegNat s) (MemNat s) h ra ha)
+        (fun (x : Count) (hx : IsCount x) => natural_div x w8 hx count8I vn_lt8))
+      (at_byte_nat s ra (fun (w : Count) (o : Count) => bindW (regs s rs) (putB w o (bytesSW k))) ha h
+        (fun (w : Count) (o : Count) (hw : IsCount w) (ho : IsCount o) =>
+          natural_bind (regs s rs) (putB w o (bytesSW k)) (both_left (RegNat s) (MemNat s) h rs hs)
+            (fun (v : Count) (hv : IsCount v) => natural_put w o (bytesSW k) v hw ho (vn_bytes k hk) hv))) h

@@ -1,0 +1,149 @@
+import MailSlotDecode
+
+# Port of FormLang/Sys/KServiceDeviceImage.lean (decode half): decode,
+# roundtrip, canonical, injective, fail_stop. Identical modulo the UInt
+# representation (Fit premises = Lean's type bounds), following the
+# KServiceWire convention:
+# - DevFit d is WordsFit of the words (each N field < 2^64, by fits_iff) and
+#   slOk of both slots (packet length <= 268). That is exactly Lean's typing.
+# - `= some d` is ODD (DevEq: WordsEq on words, SlotEq on each slot, which are
+#   per-field value equality). `encode d = bs` is BSEq. Injective concludes
+#   DevEq. fail_stop's `decode bs = none` and result `= none` are structural
+#   Eq on the option, exactly as in Lean.
+# - Lean's `bs.drop 335` is slDrop deSlotB (deSlotB = 271 + 64).
+# PROVED, no axioms: de_roundtrip, de_canonical, de_injective, de_fail_stop.
+# history: proved in MailHistory.form (de_history), using act/encode
+# congruence under DevEq from MailActVal.form.
+
+def DevEq : Dev -> Dev -> Prop := fun (e d : Dev) =>
+  And (WordsEq (Dev_words e) (Dev_words d)) (And (SlotEq (Dev_a e) (Dev_a d)) (SlotEq (Dev_b e) (Dev_b d)))
+def DevFit : Dev -> Prop := fun (d : Dev) => And (WordsFit (Dev_words d)) (And (Holds (slOk (Dev_a d))) (Holds (slOk (Dev_b d))))
+def ODD : ODev -> Dev -> Prop := fun (o : ODev) (d : Dev) => ODevRec (fun (x : ODev) => Prop) Falsity (fun (e : Dev) => DevEq e d) o
+def odevInd : forall (C : ODev -> Prop), C ODevNone -> (forall (d : Dev), C (ODevSome d)) -> forall (x : ODev), C x := %rec
+
+def deC3 : OW -> OS -> OS -> ODev := fun (ow : OW) (oa ob : OS) =>
+  OWRec (fun (x : OW) => ODev) ODevNone (fun (w : Words) =>
+    OSRec (fun (x : OS) => ODev) ODevNone (fun (a : spSlot) =>
+      OSRec (fun (x : OS) => ODev) ODevNone (fun (b : spSlot) => ODevSome (dev w a b)) ob) oa) ow
+def deDecode : BS -> ODev := fun (bs : BS) =>
+  deC3 (wiDecode (bsTake sixtyFour bs)) (slDecode (bsTake slotLen (slDrop sixtyFour bs))) (slDecode (slDrop deSlotB bs))
+
+def DC1 : Dev -> OW -> Prop := fun (d : Dev) (ow : OW) => ODW ow (Dev_words d) -> forall (oa : OS), ODS oa (Dev_a d) -> forall (ob : OS), ODS ob (Dev_b d) -> ODD (deC3 ow oa ob) d
+theorem de_comb (d : Dev) : forall (ow : OW), DC1 d ow :=
+  owInd (DC1 d) (fun (f : Falsity) => f (forall (oa : OS), ODS oa (Dev_a d) -> forall (ob : OS), ODS ob (Dev_b d) -> ODD ODevNone d))
+    (fun (w : Words) (hw : WordsEq w (Dev_words d)) =>
+      osInd (fun (oa : OS) => ODS oa (Dev_a d) -> forall (ob : OS), ODS ob (Dev_b d) -> ODD (deC3 (owSome w) oa ob) d)
+        (fun (f : Falsity) => f (forall (ob : OS), ODS ob (Dev_b d) -> ODD ODevNone d))
+        (fun (a : spSlot) (ha : SlotEq a (Dev_a d)) =>
+          osInd (fun (ob : OS) => ODS ob (Dev_b d) -> ODD (deC3 (owSome w) (osSome a) ob) d)
+            (fun (f : Falsity) => f Falsity)
+            (fun (b : spSlot) (hb : SlotEq b (Dev_b d)) =>
+              @and_intro (WordsEq w (Dev_words d)) (And (SlotEq a (Dev_a d)) (SlotEq b (Dev_b d))) hw
+                (@and_intro (SlotEq a (Dev_a d)) (SlotEq b (Dev_b d)) ha hb))))
+def DI3 : Dev -> OW -> OS -> OS -> Prop := fun (d : Dev) (ow : OW) (oa ob : OS) => And (ODW ow (Dev_words d)) (And (ODS oa (Dev_a d)) (ODS ob (Dev_b d)))
+theorem de_inv (d : Dev) : forall (ow : OW) (oa ob : OS), ODD (deC3 ow oa ob) d -> DI3 d ow oa ob :=
+  owInd (fun (ow : OW) => forall (oa ob : OS), ODD (deC3 ow oa ob) d -> DI3 d ow oa ob)
+    (fun (oa ob : OS) (f : Falsity) => f (DI3 d owNone oa ob))
+    (fun (w : Words) =>
+      osInd (fun (oa : OS) => forall (ob : OS), ODD (deC3 (owSome w) oa ob) d -> DI3 d (owSome w) oa ob)
+        (fun (ob : OS) (f : Falsity) => f (DI3 d (owSome w) osNone ob))
+        (fun (a : spSlot) =>
+          osInd (fun (ob : OS) => ODD (deC3 (owSome w) (osSome a) ob) d -> DI3 d (owSome w) (osSome a) ob)
+            (fun (f : Falsity) => f (DI3 d (owSome w) (osSome a) osNone))
+            (fun (b : spSlot) (h : DevEq (dev w a b) d) => h)))
+
+# List lemmas.
+theorem de_app_right (x y : BS) (e : BSEq x y) : forall (a : BS), BSEq (bsApp a x) (bsApp a y) :=
+  deBsInd (fun (a : BS) => BSEq (bsApp a x) (bsApp a y)) e
+    (fun (h : N) (t : BS) (ih : BSEq (bsApp t x) (bsApp t y)) => @and_intro (VEq h h) (BSEq (bsApp t x) (bsApp t y)) (veq_refl h) ih)
+theorem de_app2 (a b x y : BS) (e1 : BSEq a b) (e2 : BSEq x y) : BSEq (bsApp a x) (bsApp b y) :=
+  bseq_trans (bsApp a x) (bsApp b x) (bsApp b y) (bseq_app a b x e1) (de_app_right x y e2 b)
+theorem de_drop_nil : forall (n : Nat), Eq BS (slDrop n bsNil) bsNil :=
+  natInd (fun (n : Nat) => Eq BS (slDrop n bsNil) bsNil) (eq_refl bsNil) (fun (n : Nat) (ih : Eq BS (slDrop n bsNil) bsNil) => ih)
+def DTD : Nat -> Prop := fun (n : Nat) => forall (l : BS), Eq BS (bsApp (bsTake n l) (slDrop n l)) l
+theorem de_take_drop : forall (n : Nat), DTD n :=
+  natInd DTD (fun (l : BS) => eq_refl l)
+    (fun (n : Nat) (ih : DTD n) =>
+      bsCase (fun (l : BS) => Eq BS (bsApp (bsTake (succ n) l) (slDrop (succ n) l)) l)
+        (de_drop_nil n)
+        (fun (h : N) (t : BS) => @eq_congr BS BS (bsApp (bsTake n t) (slDrop n t)) t (bsCons h) (ih t)))
+def DDA : Nat -> Prop := fun (n : Nat) => forall (m : Nat) (l : BS), Eq BS (slDrop (add m n) l) (slDrop m (slDrop n l))
+theorem de_drop_add : forall (n : Nat), DDA n :=
+  natInd DDA (fun (m : Nat) (l : BS) => eq_refl (slDrop m l))
+    (fun (n : Nat) (ih : DDA n) (m : Nat) (l : BS) => ih m (bsTail l))
+theorem de_split (bs : BS) : Eq BS (bsApp (bsTake sixtyFour bs) (bsApp (bsTake slotLen (slDrop sixtyFour bs)) (slDrop deSlotB bs))) bs :=
+  @eq_trans BS (bsApp (bsTake sixtyFour bs) (bsApp (bsTake slotLen (slDrop sixtyFour bs)) (slDrop deSlotB bs))) (bsApp (bsTake sixtyFour bs) (slDrop sixtyFour bs)) bs
+    (@eq_congr BS BS (bsApp (bsTake slotLen (slDrop sixtyFour bs)) (slDrop deSlotB bs)) (slDrop sixtyFour bs) (bsApp (bsTake sixtyFour bs))
+      (@eq_trans BS (bsApp (bsTake slotLen (slDrop sixtyFour bs)) (slDrop deSlotB bs)) (bsApp (bsTake slotLen (slDrop sixtyFour bs)) (slDrop slotLen (slDrop sixtyFour bs))) (slDrop sixtyFour bs)
+        (@eq_congr BS BS (slDrop deSlotB bs) (slDrop slotLen (slDrop sixtyFour bs)) (bsApp (bsTake slotLen (slDrop sixtyFour bs))) (de_drop_add sixtyFour slotLen bs))
+        (de_take_drop slotLen (slDrop sixtyFour bs))))
+    (de_take_drop sixtyFour bs)
+
+theorem de_back (bs : BS) (d : Dev) (hf : DevFit d) (he : BSEq (deEncode d) bs) : ODD (deDecode bs) d :=
+  de_comb d (wiDecode (bsTake sixtyFour bs))
+    (mw_back (bsTake sixtyFour bs) (Dev_words d) (@and_left (WordsFit (Dev_words d)) (And (Holds (slOk (Dev_a d))) (Holds (slOk (Dev_b d)))) hf)
+      (@eq_subst BS (bsTake sixtyFour (deEncode d)) (wiEncode (Dev_words d)) (fun (z : BS) => BSEq z (bsTake sixtyFour bs)) (de_words d)
+        (sl_take_bseq sixtyFour (deEncode d) bs he)))
+    (slDecode (bsTake slotLen (slDrop sixtyFour bs)))
+    (@and_right (ODS (slDecode (bsTake slotLen (slDrop sixtyFour bs))) (Dev_a d) -> BSEq (slEncode (Dev_a d)) (bsTake slotLen (slDrop sixtyFour bs)))
+        (BSEq (slEncode (Dev_a d)) (bsTake slotLen (slDrop sixtyFour bs)) -> ODS (slDecode (bsTake slotLen (slDrop sixtyFour bs))) (Dev_a d))
+      (sl_canonical (bsTake slotLen (slDrop sixtyFour bs)) (Dev_a d)
+        (@and_left (Holds (slOk (Dev_a d))) (Holds (slOk (Dev_b d))) (@and_right (WordsFit (Dev_words d)) (And (Holds (slOk (Dev_a d))) (Holds (slOk (Dev_b d)))) hf)))
+      (@eq_subst BS (bsTake slotLen (slDrop sixtyFour (deEncode d))) (slEncode (Dev_a d)) (fun (z : BS) => BSEq z (bsTake slotLen (slDrop sixtyFour bs))) (de_slot_a d)
+        (sl_take_bseq slotLen (slDrop sixtyFour (deEncode d)) (slDrop sixtyFour bs) (sl_drop_bseq sixtyFour (deEncode d) bs he))))
+    (slDecode (slDrop deSlotB bs))
+    (@and_right (ODS (slDecode (slDrop deSlotB bs)) (Dev_b d) -> BSEq (slEncode (Dev_b d)) (slDrop deSlotB bs))
+        (BSEq (slEncode (Dev_b d)) (slDrop deSlotB bs) -> ODS (slDecode (slDrop deSlotB bs)) (Dev_b d))
+      (sl_canonical (slDrop deSlotB bs) (Dev_b d)
+        (@and_right (Holds (slOk (Dev_a d))) (Holds (slOk (Dev_b d))) (@and_right (WordsFit (Dev_words d)) (And (Holds (slOk (Dev_a d))) (Holds (slOk (Dev_b d)))) hf)))
+      (@eq_subst BS (slDrop deSlotB (deEncode d)) (slEncode (Dev_b d)) (fun (z : BS) => BSEq z (slDrop deSlotB bs)) (de_slot_b d)
+        (sl_drop_bseq deSlotB (deEncode d) bs he)))
+
+theorem de_fwd (bs : BS) (d : Dev) (h : ODD (deDecode bs) d) : BSEq (deEncode d) bs :=
+  (fun (q : DI3 d (wiDecode (bsTake sixtyFour bs)) (slDecode (bsTake slotLen (slDrop sixtyFour bs))) (slDecode (slDrop deSlotB bs))) =>
+    @eq_subst BS (bsApp (bsTake sixtyFour bs) (bsApp (bsTake slotLen (slDrop sixtyFour bs)) (slDrop deSlotB bs))) bs (fun (z : BS) => BSEq (deEncode d) z) (de_split bs)
+      (de_app2 (wiEncode (Dev_words d)) (bsTake sixtyFour bs) (bsApp (slEncode (Dev_a d)) (slEncode (Dev_b d))) (bsApp (bsTake slotLen (slDrop sixtyFour bs)) (slDrop deSlotB bs))
+        (mw_fwd (bsTake sixtyFour bs) (Dev_words d)
+          (@and_left (ODW (wiDecode (bsTake sixtyFour bs)) (Dev_words d)) (And (ODS (slDecode (bsTake slotLen (slDrop sixtyFour bs))) (Dev_a d)) (ODS (slDecode (slDrop deSlotB bs)) (Dev_b d))) q))
+        (de_app2 (slEncode (Dev_a d)) (bsTake slotLen (slDrop sixtyFour bs)) (slEncode (Dev_b d)) (slDrop deSlotB bs)
+          (sl_fwd (bsTake slotLen (slDrop sixtyFour bs)) (Dev_a d) (slCand (bsTake slotLen (slDrop sixtyFour bs)))
+            (@and_left (ODS (slDecode (bsTake slotLen (slDrop sixtyFour bs))) (Dev_a d)) (ODS (slDecode (slDrop deSlotB bs)) (Dev_b d))
+              (@and_right (ODW (wiDecode (bsTake sixtyFour bs)) (Dev_words d)) (And (ODS (slDecode (bsTake slotLen (slDrop sixtyFour bs))) (Dev_a d)) (ODS (slDecode (slDrop deSlotB bs)) (Dev_b d))) q)))
+          (sl_fwd (slDrop deSlotB bs) (Dev_b d) (slCand (slDrop deSlotB bs))
+            (@and_right (ODS (slDecode (bsTake slotLen (slDrop sixtyFour bs))) (Dev_a d)) (ODS (slDecode (slDrop deSlotB bs)) (Dev_b d))
+              (@and_right (ODW (wiDecode (bsTake sixtyFour bs)) (Dev_words d)) (And (ODS (slDecode (bsTake slotLen (slDrop sixtyFour bs))) (Dev_a d)) (ODS (slDecode (slDrop deSlotB bs)) (Dev_b d))) q))))))
+  (de_inv d (wiDecode (bsTake sixtyFour bs)) (slDecode (bsTake slotLen (slDrop sixtyFour bs))) (slDecode (slDrop deSlotB bs)) h)
+
+# Lean roundtrip: decode (encode d) = some d.
+theorem de_roundtrip (d : Dev) (hf : DevFit d) : ODD (deDecode (deEncode d)) d := de_back (deEncode d) d hf (bseq_refl (deEncode d))
+# Lean canonical: decode bs = some d <-> encode d = bs.
+theorem de_canonical (bs : BS) (d : Dev) (hf : DevFit d) : Iff (ODD (deDecode bs) d) (BSEq (deEncode d) bs) :=
+  @and_intro (ODD (deDecode bs) d -> BSEq (deEncode d) bs) (BSEq (deEncode d) bs -> ODD (deDecode bs) d) (de_fwd bs d) (de_back bs d hf)
+theorem de_join (c d e : Dev) (a : DevEq c d) (b : DevEq c e) : DevEq d e :=
+  @and_intro (WordsEq (Dev_words d) (Dev_words e)) (And (SlotEq (Dev_a d) (Dev_a e)) (SlotEq (Dev_b d) (Dev_b e)))
+    (mw_join (Dev_words c) (Dev_words d) (Dev_words e) (@and_left (WordsEq (Dev_words c) (Dev_words d)) (And (SlotEq (Dev_a c) (Dev_a d)) (SlotEq (Dev_b c) (Dev_b d))) a)
+      (@and_left (WordsEq (Dev_words c) (Dev_words e)) (And (SlotEq (Dev_a c) (Dev_a e)) (SlotEq (Dev_b c) (Dev_b e))) b))
+    (@and_intro (SlotEq (Dev_a d) (Dev_a e)) (SlotEq (Dev_b d) (Dev_b e))
+      (sl_join (Dev_a c) (Dev_a d) (Dev_a e)
+        (@and_left (SlotEq (Dev_a c) (Dev_a d)) (SlotEq (Dev_b c) (Dev_b d)) (@and_right (WordsEq (Dev_words c) (Dev_words d)) (And (SlotEq (Dev_a c) (Dev_a d)) (SlotEq (Dev_b c) (Dev_b d))) a))
+        (@and_left (SlotEq (Dev_a c) (Dev_a e)) (SlotEq (Dev_b c) (Dev_b e)) (@and_right (WordsEq (Dev_words c) (Dev_words e)) (And (SlotEq (Dev_a c) (Dev_a e)) (SlotEq (Dev_b c) (Dev_b e))) b)))
+      (sl_join (Dev_b c) (Dev_b d) (Dev_b e)
+        (@and_right (SlotEq (Dev_a c) (Dev_a d)) (SlotEq (Dev_b c) (Dev_b d)) (@and_right (WordsEq (Dev_words c) (Dev_words d)) (And (SlotEq (Dev_a c) (Dev_a d)) (SlotEq (Dev_b c) (Dev_b d))) a))
+        (@and_right (SlotEq (Dev_a c) (Dev_a e)) (SlotEq (Dev_b c) (Dev_b e)) (@and_right (WordsEq (Dev_words c) (Dev_words e)) (And (SlotEq (Dev_a c) (Dev_a e)) (SlotEq (Dev_b c) (Dev_b e))) b))))
+theorem de_odd2 (d e : Dev) : forall (o : ODev), ODD o d -> ODD o e -> DevEq d e :=
+  odevInd (fun (o : ODev) => ODD o d -> ODD o e -> DevEq d e) (fun (f : Falsity) (g : Falsity) => f (DevEq d e))
+    (fun (c : Dev) (a : DevEq c d) (b : DevEq c e) => de_join c d e a b)
+# Lean injective: encode d = encode e -> d = e.
+theorem de_injective (d e : Dev) (hd : DevFit d) (he : DevFit e) (h : BSEq (deEncode d) (deEncode e)) : DevEq d e :=
+  de_odd2 d e (deDecode (deEncode e)) (de_back (deEncode e) d hd h) (de_roundtrip e he)
+
+# Lean step and fail_stop: a malformed image stops the transition for good.
+def deStep : OBS -> Ev -> OBS := fun (o : OBS) (e : Ev) =>
+  OBSRec (fun (x : OBS) => OBS) OBSNone (fun (image : BS) => ODevRec (fun (x : ODev) => OBS) OBSNone (fun (d : Dev) => OBSSome (deEncode (act d e))) (deDecode image)) o
+def deRun : EL -> OBS -> OBS := ELRec (fun (x : EL) => OBS -> OBS) (fun (o : OBS) => o) (fun (e : Ev) (t : EL) (r : OBS -> OBS) (o : OBS) => r (deStep o e))
+def elInd : forall (C : EL -> Prop), C elNil -> (forall (e : Ev) (t : EL), C t -> C (elCons e t)) -> forall (x : EL), C x := %rec
+theorem de_run_none : forall (es : EL), Eq OBS (deRun es OBSNone) OBSNone :=
+  elInd (fun (es : EL) => Eq OBS (deRun es OBSNone) OBSNone) (eq_refl OBSNone) (fun (e : Ev) (t : EL) (ih : Eq OBS (deRun t OBSNone) OBSNone) => ih)
+theorem de_fail_stop (bs : BS) (bad : Eq ODev (deDecode bs) ODevNone) (e : Ev) (es : EL) : Eq OBS (deRun (elCons e es) (OBSSome bs)) OBSNone :=
+  @eq_subst ODev ODevNone (deDecode bs) (fun (z : ODev) => Eq OBS (deRun es (ODevRec (fun (x : ODev) => OBS) OBSNone (fun (d : Dev) => OBSSome (deEncode (act d e))) z)) OBSNone)
+    (@eq_symm ODev (deDecode bs) ODevNone bad) (de_run_none es)

@@ -1,0 +1,120 @@
+import StageSpan
+import ImageWords
+
+# Row-by-row link between a flat word image (as imageWords folds it) and
+# the assembly of a Code. One cons step per row; the row's quad is the
+# instruction's fields, so a generated chain checks each row by conversion.
+theorem single_view : forall (u : Instr), ViewW (assemble (oneI u)) (recordW (encode u))
+  by term fun (u : Instr) (m : Regs) (p : Count) (h : At m p (assemble (oneI u))) =>
+    image_at m p (oneI u) h zeroN u (fun (R : Fetch) (x : R zeroN u) => x)
+theorem vrow_one : forall (u : Instr), SameW (fields (encode u)) (assemble (oneI u))
+  by term fun (u : Instr) (Z : Prop) (k : EqN (wordLen (fields (encode u))) (wordLen (assemble (oneI u))) ->
+      ViewW (fields (encode u)) (assemble (oneI u)) -> ViewW (assemble (oneI u)) (fields (encode u)) -> Z) =>
+    k (nat_refl w4)
+      (fun (m : Regs) (p : Count) (h : At m p (fields (encode u))) =>
+        at_single u m p (at_record (encode u) m p h))
+      (fun (m : Regs) (p : Count) (h : At m p (assemble (oneI u))) =>
+        at_fields (encode u) m p (single_view u m p h))
+theorem vrow_cons : forall (u : Instr) (t : Words) (c : Code), SameW t (assemble c) ->
+    SameW (catW (fields (encode u)) t) (assemble (joinI (oneI u) c))
+  by term fun (u : Instr) (t : Words) (c : Code) (s : SameW t (assemble c)) (Z : Prop)
+    (k : EqN (wordLen (catW (fields (encode u)) t)) (wordLen (assemble (joinI (oneI u) c))) ->
+      ViewW (catW (fields (encode u)) t) (assemble (joinI (oneI u) c)) ->
+      ViewW (assemble (joinI (oneI u) c)) (catW (fields (encode u)) t) -> Z) =>
+    s Z (fun (e : EqN (wordLen t) (wordLen (assemble c))) (up : ViewW t (assemble c)) (dn : ViewW (assemble c) t) =>
+      k (nat_congr (addN w4) (wordLen t) (wordLen (assemble c)) e)
+        (fun (m : Regs) (p : Count) (h : At m p (catW (fields (encode u)) t)) =>
+          at_join (oneI u) c m p (at_cat m p (assemble (oneI u)) (assemble c)
+            (at_single u m p (at_record (encode u) m p (at_left m p (fields (encode u)) t h)))
+            (up m (addN p w4) (at_right m p (fields (encode u)) t h))))
+        (fun (m : Regs) (p : Count) (h : At m p (assemble (joinI (oneI u) c))) =>
+          (fun (g : At m p (catW (assemble (oneI u)) (assemble c))) =>
+            at_cat m p (fields (encode u)) t
+              (at_fields (encode u) m p (single_view u m p (at_left m p (assemble (oneI u)) (assemble c) g)))
+              (dn m (addN p w4) (at_right m p (assemble (oneI u)) (assemble c) g)))
+          (split_image (oneI u) c m p h)))
+
+# Compact generated chains: rows are parametric in the even/odd lambdas
+# (instantiated with those of imageWords, so large words never normalise).
+def UI : Type3 := (Count -> Count) -> (Count -> Count) -> Instr
+def UT : Type3 := (Count -> Count) -> (Count -> Count) -> Words
+def UC : Type3 := (Count -> Count) -> (Count -> Count) -> Code
+def VS : UT -> UC -> Prop := fun (t : UT) (c : UC) => forall (e o : Count -> Count), SameW (t e o) (assemble (c e o))
+def tO : UI -> UT := fun (u : UI) (e o : Count -> Count) => fields (encode (u e o))
+def cO : UI -> UC := fun (u : UI) (e o : Count -> Count) => oneI (u e o)
+def tC : UI -> UT -> UT := fun (u : UI) (t : UT) (e o : Count -> Count) => catW (fields (encode (u e o))) (t e o)
+def cC : UI -> UC -> UC := fun (u : UI) (c : UC) (e o : Count -> Count) => joinI (oneI (u e o)) (c e o)
+theorem vO : forall (u : UI), VS (tO u) (cO u)
+  by term fun (u : UI) (e o : Count -> Count) => vrow_one (u e o)
+theorem vC : forall (u : UI) (t : UT) (c : UC), VS t c -> VS (tC u t) (cC u c)
+  by term fun (u : UI) (t : UT) (c : UC) (s : VS t c) (e o : Count -> Count) => vrow_cons (u e o) (t e o) (c e o) (s e o)
+
+# Image side. A RowSuffix T denotes w when every predicate of the finished
+# words transfers from w to T. Rows fold by prependRow exactly as
+# imageWords folds @image, so a chain of den_cons steps walks the image one
+# row per declaration and no single conversion unfolds the whole image.
+def NilS : RowSuffix := fun (some : Words -> Words) (none : Words) => none
+def UR : Type3 := (Count -> Count) -> (Count -> Count) -> RowSuffix
+def Den : RowSuffix -> Words -> Prop := fun (T : RowSuffix) (w : Words) =>
+  forall (s : Words -> Words) (n : Words) (P : Words -> Prop), P (s w) -> P (T s n)
+theorem den_one {o a b c : Count} : Den (prependRow o a b c NilS) (quad o a b c)
+  by term fun (s : Words -> Words) (n : Words) (P : Words -> Prop) (p : P (s (quad o a b c))) => p
+theorem den_cons {o a b c : Count} {T : RowSuffix} {w : Words} (h : Den T w) :
+    Den (prependRow o a b c T) (catW (quad o a b c) w)
+  by term fun (s : Words -> Words) (n : Words) (P : Words -> Prop) (p : P (s (catW (quad o a b c) w))) =>
+    h (catW (quad o a b c)) (quad o a b c) (fun (v : Words) => P (s v)) p
+# The denotation of a whole image: SameW transfers from the chain.
+theorem den_same {T : RowSuffix} {w : Words} {c : Code} (h : Den T w) (v : SameW w (assemble c)) :
+    SameW (T (fun (xs : Words) => xs) noneW) (assemble c)
+  by term h (fun (xs : Words) => xs) noneW (fun (x : Words) => SameW x (assemble c)) v
+# One generated row: the image row is the instruction's encoded fields.
+theorem den_row (e o : Count -> Count) (u : UI) (T : RowSuffix) (w : Words) (h : Den T w) :
+    Den (prependRow (opcode (encode (u e o))) (argA (encode (u e o))) (argB (encode (u e o))) (argC (encode (u e o))) T)
+      (catW (fields (encode (u e o))) w)
+  by term @den_cons (opcode (encode (u e o))) (argA (encode (u e o))) (argB (encode (u e o))) (argC (encode (u e o))) T w h
+theorem den_last (e o : Count -> Count) (u : UI) :
+    Den (prependRow (opcode (encode (u e o))) (argA (encode (u e o))) (argB (encode (u e o))) (argC (encode (u e o))) NilS)
+      (fields (encode (u e o)))
+  by term @den_one (opcode (encode (u e o))) (argA (encode (u e o))) (argB (encode (u e o))) (argC (encode (u e o)))
+# Compact form for generators. RI fixes the even/odd lambdas of imageWords.
+# A row step compares one instantiated image row with the encoded fields.
+def RI : UR -> RowSuffix := fun (r : UR) =>
+  r (fun (n : Count) => addN n n) (fun (n : Count) => succN (addN n n))
+# RG folds a generated image the way imageWords does, so imageWords g is
+# RG g applied to the word constructors by unfolding alone.
+def RG : ImageFold -> RowSuffix := fun (g : ImageFold) =>
+  g Count RowSuffix (fun (n : Count) => addN n n) (fun (n : Count) => succN (addN n n)) zeroN prependRow NilS
+def DS : RowSuffix -> UT -> Prop := fun (R : RowSuffix) (t : UT) =>
+  Den R (t (fun (n : Count) => addN n n) (fun (n : Count) => succN (addN n n)))
+def rPi : UI -> RowSuffix -> RowSuffix := fun (u : UI) (R : RowSuffix) =>
+  prependRow (opcode (encode (u (fun (n : Count) => addN n n) (fun (n : Count) => succN (addN n n)))))
+    (argA (encode (u (fun (n : Count) => addN n n) (fun (n : Count) => succN (addN n n)))))
+    (argB (encode (u (fun (n : Count) => addN n n) (fun (n : Count) => succN (addN n n)))))
+    (argC (encode (u (fun (n : Count) => addN n n) (fun (n : Count) => succN (addN n n))))) R
+theorem dO : forall (u : UI), DS (rPi u NilS) (tO u)
+  by term fun (u : UI) => den_last (fun (n : Count) => addN n n) (fun (n : Count) => succN (addN n n)) u
+theorem dC : forall (u : UI) (R : RowSuffix) (t : UT), DS R t -> DS (rPi u R) (tC u t)
+  by term fun (u : UI) (R : RowSuffix) (t : UT) (h : DS R t) =>
+    den_row (fun (n : Count) => addN n n) (fun (n : Count) => succN (addN n n)) u R
+      (t (fun (n : Count) => addN n n) (fun (n : Count) => succN (addN n n))) h
+
+# Generated chains carry one fact per row: DV R c packs a word list t with
+# DS R t and VS t c, so a row needs no separate t declaration or VS step.
+def DV : RowSuffix -> UC -> Prop := fun (R : RowSuffix) (c : UC) =>
+  forall (Z : Prop), (forall (t : UT), DS R t -> VS t c -> Z) -> Z
+theorem xO : forall (u : UI), DV (rPi u NilS) (cO u)
+  by term fun (u : UI) (Z : Prop) (k : forall (t : UT), DS (rPi u NilS) t -> VS t (cO u) -> Z) =>
+    k (tO u) (dO u) (vO u)
+theorem xC : forall (u : UI) (R : RowSuffix) (c : UC), DV R c -> DV (rPi u R) (cC u c)
+  by term fun (u : UI) (R : RowSuffix) (c : UC) (h : DV R c) (Z : Prop)
+      (k : forall (t : UT), DS (rPi u R) t -> VS t (cC u c) -> Z) =>
+    h Z (fun (t : UT) (d : DS R t) (v : VS t c) => k (tC u t) (dC u R t d) (vC u t c v))
+# The root step: a whole generated image is the code it assembles.
+theorem dv_same : forall (g : ImageFold) (c : UC), DV (RG g) c ->
+    SameW (imageWords g) (assemble (c (fun (n : Count) => addN n n) (fun (n : Count) => succN (addN n n))))
+  by term fun (g : ImageFold) (c : UC) (h : DV (RG g) c) =>
+    h (SameW (imageWords g) (assemble (c (fun (n : Count) => addN n n) (fun (n : Count) => succN (addN n n)))))
+      (fun (t : UT) (d : DS (RG g) t) (v : VS t c) =>
+        @den_same (RG g) (t (fun (n : Count) => addN n n) (fun (n : Count) => succN (addN n n)))
+          (c (fun (n : Count) => addN n n) (fun (n : Count) => succN (addN n n))) d
+          (v (fun (n : Count) => addN n n) (fun (n : Count) => succN (addN n n))))

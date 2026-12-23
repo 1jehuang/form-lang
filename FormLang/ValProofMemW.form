@@ -1,0 +1,43 @@
+import ValProofRel
+# Memory facts for the reflective validator check: an entry (q, c, k) says
+# the cell at register q plus constant c holds constant k. Register writes
+# to q forget the entry, other register writes keep it; a store of a known
+# constant through register a records the cell at a.
+def ML : Type := %type
+def mlNil : ML := %ctor
+def mlCons : N -> N -> N -> ML -> ML := %ctor
+def mlInd : forall (C : ML -> Prop), C mlNil -> (forall (q : N) (c : N) (k : N) (t : ML), C t -> C (mlCons q c k t)) -> forall (e : ML), C e := %rec
+def mlRec : forall (C : ML -> Type), C mlNil -> (forall (q : N) (c : N) (k : N) (t : ML), C t -> C (mlCons q c k t)) -> forall (e : ML), C e := %rec
+def mlRecT2 : forall (C : ML -> Type2), C mlNil -> (forall (q : N) (c : N) (k : N) (t : ML), C t -> C (mlCons q c k t)) -> forall (e : ML), C e := %rec
+def MemAt : N -> N -> N -> MSt -> Prop := fun (q : N) (c : N) (k : N) (s : MSt) =>
+  forall (x : Count), ResultW (regs s (cntN q)) x -> ResultW (mem s (addN (cntN c) x)) (cntN k)
+def MSat : ML -> MSt -> Prop := mlRecT2 (fun (e : ML) => MSt -> Prop) (fun (s : MSt) => Truth)
+  (fun (q : N) (c : N) (k : N) (t : ML) (ih : MSt -> Prop) (s : MSt) => Both (MemAt q c k s) (ih s))
+def mdrop : N -> ML -> ML := fun (d : N) => mlRec (fun (e : ML) => ML) mlNil
+  (fun (q : N) (c : N) (k : N) (t : ML) (ih : ML) => pick ML (neq d q) ih (mlCons q c k ih))
+theorem memat_keep : forall (d : N) (v : Word) (q : N) (c : N) (k : N) (s : MSt),
+    (Holds (neq d q) -> Falsity) -> MemAt q c k s -> MemAt q c k (setReg s (cntN d) v)
+  by term fun (d : N) (v : Word) (q : N) (c : N) (k : N) (s : MSt) (nq : Holds (neq d q) -> Falsity)
+    (h : MemAt q c k s) (x : Count) (hq : ResultW (regs (setReg s (cntN d) v) (cntN q)) x) =>
+    h x (reg_back s (cntN d) v (cntN q) x (ne_N d q nq) hq)
+def MDropM : N -> Word -> ML -> Prop := fun (d : N) (v : Word) (e : ML) =>
+  forall (s : MSt), MSat e s -> MSat (mdrop d e) (setReg s (cntN d) v)
+theorem mdrop_sound : forall (d : N) (v : Word) (e : ML), MDropM d v e
+  by term fun (d : N) (v : Word) => mlInd (MDropM d v)
+    (fun (s : MSt) (h : Truth) => h)
+    (fun (q : N) (c : N) (k : N) (t : ML) (ih : MDropM d v t) (s : MSt) (h : Both (MemAt q c k s) (MSat t s)) =>
+      bit_cases (fun (b : Bit) => MSat (pick ML b (mdrop d t) (mlCons q c k (mdrop d t))) (setReg s (cntN d) v)) (neq d q)
+        (fun (y : Holds (neq d q)) => ih s (both_right (MemAt q c k s) (MSat t s) h))
+        (fun (nq : Holds (neq d q) -> Falsity) =>
+          both_intro (MemAt q c k (setReg s (cntN d) v)) (MSat (mdrop d t) (setReg s (cntN d) v))
+            (memat_keep d v q c k s nq (both_left (MemAt q c k s) (MSat t s) h))
+            (ih s (both_right (MemAt q c k s) (MSat t s) h))))
+# Store transfer: without address disjointness every older memory fact is
+# forgotten, and the stored cell is recorded at offset zero.
+theorem st_memat : forall (a : N) (b : N) (k : N) (s : MSt), ResultW (regs s (cntN b)) (cntN k) ->
+    MSat (mlCons a nz k mlNil) (execB (st (cntN a) (cntN b)) s)
+  by term fun (a : N) (b : N) (k : N) (s : MSt) (hb : ResultW (regs s (cntN b)) (cntN k)) =>
+    both_intro (MemAt a nz k (execB (st (cntN a) (cntN b)) s)) Truth
+      (fun (x : Count) (hx : ResultW (regs (execB (st (cntN a) (cntN b)) s) (cntN a)) x) =>
+        val_st s (cntN a) (cntN b) x (cntN k) hx hb)
+      truth

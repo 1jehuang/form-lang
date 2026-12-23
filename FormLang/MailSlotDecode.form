@@ -1,0 +1,269 @@
+import MailDeviceImage
+import MailWordDecode
+
+# Port of FormLang/Sys/KServiceSlotLayout.lean (decode half): decode,
+# roundtrip, canonical, injective. Identical modulo the UInt representation
+# (Fit premises = Lean's type bounds), following the KServiceWire convention:
+# - The only premise is Holds (slOk s), Lean's `bs.length <= 268` field of
+#   `Input.packet`. Form encode copies payload entries unchanged (no UInt8
+#   truncation), so no byte-range premise is needed: the theorems hold for
+#   every N entry, which is stronger than Lean.
+# - `= some s` is ODS (SlotEq), `encode s = bytes` is BSEq. SlotEq is tag value
+#   plus payload BSEq. sl_eq_packet / sl_eq_ready / sl_eq_tags / sl_eq_pkt_ovf show it is
+#   exactly per-field value equality (packet bytes, reply tag and value) and
+#   that distinct constructors are never SlotEq.
+# - The private Lean `candidate` is slCand (only the exact image check in
+#   decode is observable, as in Lean). It dispatches on the tag value.
+# Regression (why slOk is needed): sl_alias shows two distinct 269-byte
+# packets encode identically, and sl_alias_unfit shows slOk excludes them.
+# PROVED, no axioms: sl_roundtrip, sl_canonical, sl_injective.
+
+def OS : Type := %type
+def osNone : OS := %ctor
+def osSome : spSlot -> OS := %ctor
+def OSRec : forall (C : OS -> Type), C osNone -> (forall (s : spSlot), C (osSome s)) -> forall (x : OS), C x := %rec
+def osInd : forall (C : OS -> Prop), C osNone -> (forall (s : spSlot), C (osSome s)) -> forall (x : OS), C x := %rec
+
+def replyInd : forall (C : Reply -> Prop), (forall (tag : N) (val : N), C (reply tag val)) -> forall (x : Reply), C x := %rec
+
+def SlotEq : spSlot -> spSlot -> Prop := fun (c s : spSlot) => And (VEq (slTag c) (slTag s)) (BSEq (slPayload c) (slPayload s))
+def ODS : OS -> spSlot -> Prop := fun (o : OS) (s : spSlot) => OSRec (fun (x : OS) => Prop) Falsity (fun (c : spSlot) => SlotEq c s) o
+
+def slK2 : N := n0 (n1 nz)
+def slK3 : N := n1 (n1 nz)
+def slC268 : N := n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))
+def slPk : ONB -> OS := fun (o : ONB) => ONBRec (fun (x : ONB) => OS) osNone
+  (fun (L : N) (body : BS) => pick OS (leb (bsLenU (bsTake (val L) body)) slotCap) (osSome (sPending (packet (bsTake (val L) body)))) osNone) o
+def slRd : BS -> OS := fun (body : BS) => osSome (sReady (reply (bsHead body) (bsHead (bsTail body))))
+def slDisp : N -> BS -> OS := fun (g : N) (r : BS) =>
+  pick OS (eqN g nz) (osSome sEmpty) (pick OS (eqN g k1) (slPk (getW two r))
+    (pick OS (eqN g slK2) (osSome (sPending overflow)) (pick OS (eqN g slK3) (slRd (bsTail (bsTail r))) osNone)))
+def slCand : BS -> OS := fun (b : BS) => slDisp (lowK eight (bsHead b)) (bsTail b)
+def slFin : OS -> BS -> OS := fun (o : OS) (b : BS) =>
+  OSRec (fun (x : OS) => OS) osNone (fun (c : spSlot) => pick OS (bsEq (slEncode c) b) (osSome c) osNone) o
+def slDecode : BS -> OS := fun (b : BS) => slFin (slCand b) b
+
+# SlotEq is per-field value equality.
+theorem sl_eq_packet (a b : BS) : Iff (SlotEq (sPending (packet a)) (sPending (packet b))) (BSEq a b) :=
+  @and_intro (SlotEq (sPending (packet a)) (sPending (packet b)) -> BSEq a b) (BSEq a b -> SlotEq (sPending (packet a)) (sPending (packet b)))
+    (fun (h : SlotEq (sPending (packet a)) (sPending (packet b))) => @and_right (VEq k1 k1) (BSEq a b) h)
+    (fun (h : BSEq a b) => @and_intro (VEq k1 k1) (BSEq a b) (eq_refl one) h)
+theorem sl_eq_ready (x y u v : N) : Iff (SlotEq (sReady (reply x y)) (sReady (reply u v))) (And (VEq x u) (VEq y v)) :=
+  @and_intro (SlotEq (sReady (reply x y)) (sReady (reply u v)) -> And (VEq x u) (VEq y v)) (And (VEq x u) (VEq y v) -> SlotEq (sReady (reply x y)) (sReady (reply u v)))
+    (fun (h : SlotEq (sReady (reply x y)) (sReady (reply u v))) =>
+      (fun (q : And (VEq x u) (And (VEq y v) Truth)) => @and_intro (VEq x u) (VEq y v) (@and_left (VEq x u) (And (VEq y v) Truth) q) (@and_left (VEq y v) Truth (@and_right (VEq x u) (And (VEq y v) Truth) q)))
+      (@and_right (VEq slK3 slK3) (And (VEq x u) (And (VEq y v) Truth)) h))
+    (fun (h : And (VEq x u) (VEq y v)) => @and_intro (VEq slK3 slK3) (And (VEq x u) (And (VEq y v) Truth)) (eq_refl (val slK3))
+      (@and_intro (VEq x u) (And (VEq y v) Truth) (@and_left (VEq x u) (VEq y v) h) (@and_intro (VEq y v) Truth (@and_right (VEq x u) (VEq y v) h) truth)))
+# Distinct constructors are never SlotEq (tags 0 empty, 1 packet, 2 overflow, 3 ready).
+theorem sl_tagne (c s : spSlot) (e : SlotEq c s) (r : Holds (leb (val (slTag c)) (val (slTag c)))) (h : Holds (leb (val (slTag s)) (val (slTag c))) -> Falsity) : Falsity :=
+  h (@eq_subst Nat (val (slTag c)) (val (slTag s)) (fun (z : Nat) => Holds (leb z (val (slTag c)))) (@and_left (VEq (slTag c) (slTag s)) (BSEq (slPayload c) (slPayload s)) e) r)
+def SlDist : Input -> Reply -> Prop := fun (x : Input) (p : Reply) =>
+  And (SlotEq sEmpty (sPending x) -> Falsity) (And (SlotEq sEmpty (sReady p) -> Falsity) (SlotEq (sPending x) (sReady p) -> Falsity))
+theorem sl_eq_tags (x : Input) (p : Reply) : SlDist x p :=
+  inputInd (fun (x : Input) => SlDist x p)
+    (@and_intro (SlotEq sEmpty (sPending overflow) -> Falsity) (And (SlotEq sEmpty (sReady p) -> Falsity) (SlotEq (sPending overflow) (sReady p) -> Falsity))
+      (fun (e : SlotEq sEmpty (sPending overflow)) => sl_tagne sEmpty (sPending overflow) e decide holds_no)
+      (@and_intro (SlotEq sEmpty (sReady p) -> Falsity) (SlotEq (sPending overflow) (sReady p) -> Falsity)
+        (fun (e : SlotEq sEmpty (sReady p)) => sl_tagne sEmpty (sReady p) e decide holds_no)
+        (fun (e : SlotEq (sPending overflow) (sReady p)) => sl_tagne (sPending overflow) (sReady p) e decide holds_no)))
+    (fun (b : BS) => @and_intro (SlotEq sEmpty (sPending (packet b)) -> Falsity) (And (SlotEq sEmpty (sReady p) -> Falsity) (SlotEq (sPending (packet b)) (sReady p) -> Falsity))
+      (fun (e : SlotEq sEmpty (sPending (packet b))) => sl_tagne sEmpty (sPending (packet b)) e decide holds_no)
+      (@and_intro (SlotEq sEmpty (sReady p) -> Falsity) (SlotEq (sPending (packet b)) (sReady p) -> Falsity)
+        (fun (e : SlotEq sEmpty (sReady p)) => sl_tagne sEmpty (sReady p) e decide holds_no)
+        (fun (e : SlotEq (sPending (packet b)) (sReady p)) => sl_tagne (sPending (packet b)) (sReady p) e decide holds_no)))
+    x
+theorem sl_eq_pkt_ovf (b : BS) (e : SlotEq (sPending (packet b)) (sPending overflow)) : Falsity := sl_tagne (sPending (packet b)) (sPending overflow) e decide holds_no
+
+# Generic BS lemmas.
+theorem sl_hd_bseq : forall (l k : BS), BSEq l k -> VEq (bsHead l) (bsHead k) :=
+  bsCase (fun (l : BS) => forall (k : BS), BSEq l k -> VEq (bsHead l) (bsHead k))
+    (bsCase (fun (k : BS) => BSEq bsNil k -> VEq nz (bsHead k)) (fun (u : Truth) => eq_refl zero) (fun (h2 : N) (t2 : BS) (f : Falsity) => f (VEq nz h2)))
+    (fun (h : N) (t : BS) => bsCase (fun (k : BS) => BSEq (bsCons h t) k -> VEq h (bsHead k)) (fun (f : Falsity) => f (VEq h nz))
+      (fun (h2 : N) (t2 : BS) (q : And (VEq h h2) (BSEq t t2)) => @and_left (VEq h h2) (BSEq t t2) q))
+theorem sl_tl_bseq : forall (l k : BS), BSEq l k -> BSEq (bsTail l) (bsTail k) :=
+  bsCase (fun (l : BS) => forall (k : BS), BSEq l k -> BSEq (bsTail l) (bsTail k))
+    (bsCase (fun (k : BS) => BSEq bsNil k -> BSEq bsNil (bsTail k)) (fun (u : Truth) => truth) (fun (h2 : N) (t2 : BS) (f : Falsity) => f (BSEq bsNil t2)))
+    (fun (h : N) (t : BS) => bsCase (fun (k : BS) => BSEq (bsCons h t) k -> BSEq t (bsTail k)) (fun (f : Falsity) => f (BSEq t bsNil))
+      (fun (h2 : N) (t2 : BS) (q : And (VEq h h2) (BSEq t t2)) => @and_right (VEq h h2) (BSEq t t2) q))
+def SFB : Nat -> Prop := fun (n : Nat) => forall (a b : BS), BSEq a b -> BSEq (slFit n a) (slFit n b)
+theorem sl_fit_bseq : forall (n : Nat), SFB n :=
+  natInd SFB (fun (a b : BS) (e : BSEq a b) => truth)
+    (fun (n : Nat) (ih : SFB n) (a b : BS) (e : BSEq a b) =>
+      @and_intro (VEq (bsHead a) (bsHead b)) (BSEq (slFit n (bsTail a)) (slFit n (bsTail b))) (sl_hd_bseq a b e) (ih (bsTail a) (bsTail b) (sl_tl_bseq a b e)))
+def STB : Nat -> Prop := fun (n : Nat) => forall (a b : BS), BSEq a b -> BSEq (bsTake n a) (bsTake n b)
+theorem sl_take_bseq : forall (n : Nat), STB n :=
+  natInd STB (fun (a b : BS) (e : BSEq a b) => truth)
+    (fun (n : Nat) (ih : STB n) =>
+      bsCase (fun (a : BS) => forall (b : BS), BSEq a b -> BSEq (bsTake (succ n) a) (bsTake (succ n) b))
+        (bsCase (fun (b : BS) => BSEq bsNil b -> BSEq bsNil (bsTake (succ n) b)) (fun (u : Truth) => truth)
+          (fun (h2 : N) (t2 : BS) (f : Falsity) => f (BSEq bsNil (bsCons h2 (bsTake n t2)))))
+        (fun (h : N) (t : BS) => bsCase (fun (b : BS) => BSEq (bsCons h t) b -> BSEq (bsCons h (bsTake n t)) (bsTake (succ n) b))
+          (fun (f : Falsity) => f (BSEq (bsCons h (bsTake n t)) bsNil))
+          (fun (h2 : N) (t2 : BS) (q : And (VEq h h2) (BSEq t t2)) =>
+            @and_intro (VEq h h2) (BSEq (bsTake n t) (bsTake n t2)) (@and_left (VEq h h2) (BSEq t t2) q) (ih t t2 (@and_right (VEq h h2) (BSEq t t2) q)))))
+def SDB : Nat -> Prop := fun (n : Nat) => forall (a b : BS), BSEq a b -> BSEq (slDrop n a) (slDrop n b)
+theorem sl_drop_bseq : forall (n : Nat), SDB n :=
+  natInd SDB (fun (a b : BS) (e : BSEq a b) => e)
+    (fun (n : Nat) (ih : SDB n) (a b : BS) (e : BSEq a b) => ih (bsTail a) (bsTail b) (sl_tl_bseq a b e))
+def SFA : BS -> Prop := fun (l : BS) => forall (n : Nat), Holds (leb (bsLenU l) n) -> Eq BS (slFit n l) (bsApp l (slRep (natSub n (bsLenU l))))
+theorem sl_fit_app : forall (l : BS), SFA l :=
+  slBsInd SFA
+    (fun (n : Nat) (ok : Holds yes) => sl_fit_nil n)
+    (fun (h : N) (t : BS) (ih : SFA t) =>
+      natInd (fun (n : Nat) => Holds (leb (bsLenU (bsCons h t)) n) -> Eq BS (slFit n (bsCons h t)) (bsApp (bsCons h t) (slRep (natSub n (bsLenU (bsCons h t))))))
+        (fun (bad : Holds no) => holds_no bad (Eq BS bsNil (bsApp (bsCons h t) (slRep (natSub zero (bsLenU (bsCons h t)))))))
+        (fun (m : Nat) (u : Holds (leb (bsLenU (bsCons h t)) m) -> Eq BS (slFit m (bsCons h t)) (bsApp (bsCons h t) (slRep (natSub m (bsLenU (bsCons h t))))))
+            (ok : Holds (leb (bsLenU t) m)) =>
+          @eq_congr BS BS (slFit m t) (bsApp t (slRep (natSub (succ m) (succ (bsLenU t))))) (bsCons h)
+            (@eq_subst Nat (natSub m (bsLenU t)) (natSub (succ m) (succ (bsLenU t))) (fun (z : Nat) => Eq BS (slFit m t) (bsApp t (slRep z)))
+              (@eq_symm Nat (natSub (succ m) (succ (bsLenU t))) (natSub m (bsLenU t)) (sub_succ_succ m (bsLenU t)))
+              (ih m ok))))
+
+theorem sl_enc_bseq (c s : spSlot) (e : SlotEq c s) : BSEq (slEncode c) (slEncode s) :=
+  (fun (ep : BSEq (slPayload c) (slPayload s)) =>
+    (fun (el : VEq (bsLen (slPayload c)) (bsLen (slPayload s))) =>
+      @and_intro (VEq (slTag c) (slTag s)) (BSEq (bsCons (byteOf (bsLen (slPayload c))) (bsCons (byteOf (shr8 (bsLen (slPayload c)))) (slFit slotCap (slPayload c))))
+          (bsCons (byteOf (bsLen (slPayload s))) (bsCons (byteOf (shr8 (bsLen (slPayload s)))) (slFit slotCap (slPayload s)))))
+        (@and_left (VEq (slTag c) (slTag s)) (BSEq (slPayload c) (slPayload s)) e)
+        (@and_intro (VEq (byteOf (bsLen (slPayload c))) (byteOf (bsLen (slPayload s)))) (BSEq (bsCons (byteOf (shr8 (bsLen (slPayload c)))) (slFit slotCap (slPayload c))) (bsCons (byteOf (shr8 (bsLen (slPayload s)))) (slFit slotCap (slPayload s))))
+          (mw_byte_veq (bsLen (slPayload c)) (bsLen (slPayload s)) el)
+          (@and_intro (VEq (byteOf (shr8 (bsLen (slPayload c)))) (byteOf (shr8 (bsLen (slPayload s))))) (BSEq (slFit slotCap (slPayload c)) (slFit slotCap (slPayload s)))
+            (mw_byte_veq (shr8 (bsLen (slPayload c))) (shr8 (bsLen (slPayload s))) (shrK_veq eight (bsLen (slPayload c)) (bsLen (slPayload s)) el))
+            (sl_fit_bseq slotCap (slPayload c) (slPayload s) ep))))
+    (@eq_congr N Nat (bsLen (slPayload c)) (bsLen (slPayload s)) val (bseq_len (slPayload c) (slPayload s) ep)))
+  (@and_right (VEq (slTag c) (slTag s)) (BSEq (slPayload c) (slPayload s)) e)
+
+# Candidate correctness per constructor.
+theorem sl_cand_packet (p : BS) (ok : Holds (leb (bsLenU p) slotCap)) (r : BS)
+    (hr : BSEq (wiPut two (bsLen p) (slFit slotCap p)) r) : ODS (slPk (getW two r)) (sPending (packet p)) :=
+  oget_elim (bsLen p) (slFit slotCap p) (fun (o : ONB) => ODS (slPk o) (sPending (packet p)))
+    (fun (m : N) (tl : BS) (hm : VEq m (bsLen p)) (ht : BSEq tl (slFit slotCap p)) =>
+      (fun (eb : BSEq (bsTake (val m) tl) p) =>
+        @eq_subst OS (osSome (sPending (packet (bsTake (val m) tl)))) (slPk (ONBSome m tl)) (fun (o : OS) => ODS o (sPending (packet p)))
+          (@eq_symm OS (slPk (ONBSome m tl)) (osSome (sPending (packet (bsTake (val m) tl))))
+            (pick_true OS (leb (bsLenU (bsTake (val m) tl)) slotCap)
+              (@eq_subst Nat (bsLenU p) (bsLenU (bsTake (val m) tl)) (fun (z : Nat) => Holds (leb z slotCap))
+                (bseq_lenU p (bsTake (val m) tl) (bseq_symm (bsTake (val m) tl) p eb)) ok)
+              (osSome (sPending (packet (bsTake (val m) tl)))) osNone))
+          (@and_intro (VEq k1 k1) (BSEq (bsTake (val m) tl) p) (eq_refl one) eb))
+      (@eq_subst BS (bsTake (val m) (slFit slotCap p)) p (fun (z : BS) => BSEq (bsTake (val m) tl) z)
+        (@eq_subst Nat (bsLenU p) (val m) (fun (z : Nat) => Eq BS (bsTake z (slFit slotCap p)) p)
+          (@eq_symm Nat (val m) (bsLenU p) (@eq_trans Nat (val m) (val (bsLen p)) (bsLenU p) hm (val_bsLen p)))
+          (@eq_subst BS (bsApp p (slRep (natSub slotCap (bsLenU p)))) (slFit slotCap p) (fun (z : BS) => Eq BS (bsTake (bsLenU p) z) p)
+            (@eq_symm BS (slFit slotCap p) (bsApp p (slRep (natSub slotCap (bsLenU p)))) (sl_fit_app p slotCap ok))
+            (de_take_app (slRep (natSub slotCap (bsLenU p))) p)))
+        (sl_take_bseq (val m) tl (slFit slotCap p) ht)))
+    (getW two r)
+    (get_put two (bsLen p) (slFit slotCap p) r
+      (fits_le (bw two) (bsLen p) slC268 (@eq_subst Nat (bsLenU p) (val (bsLen p)) (fun (z : Nat) => Holds (leb z slotCap)) (@eq_symm Nat (val (bsLen p)) (bsLenU p) (val_bsLen p)) ok) (eq_refl zero))
+      (@eq_subst BS (wiPut two (bsLen p) (slFit slotCap p)) (putW two (bsLen p) (slFit slotCap p)) (fun (z : BS) => BSEq r z)
+        (mw_put_eq two (bsLen p) (slFit slotCap p)) (bseq_symm (wiPut two (bsLen p) (slFit slotCap p)) r hr)))
+# The fit function is abstract here: a motive mentioning the closed
+# `slFit slotCap` directly exhausts the checker budget when instantiated.
+def SCF : (BS -> BS) -> spSlot -> Prop := fun (fit : BS -> BS) (s : spSlot) => Holds (slOk s) -> forall (r : BS),
+  BSEq (bsCons (byteOf (bsLen (slPayload s))) (bsCons (byteOf (shr8 (bsLen (slPayload s)))) (fit (slPayload s)))) r -> ODS (slDisp (lowK eight (slTag s)) r) s
+theorem sl_cand_ready (x y : N) (r : BS) (r3 : BSEq (slFit slotCap (bsCons x (bsCons y bsNil))) (bsTail (bsTail r))) : ODS (slRd (bsTail (bsTail r))) (sReady (reply x y)) :=
+  @and_intro (VEq slK3 slK3) (And (VEq (bsHead (bsTail (bsTail r))) x) (And (VEq (bsHead (bsTail (bsTail (bsTail r)))) y) Truth)) (eq_refl (val slK3))
+    (@and_intro (VEq (bsHead (bsTail (bsTail r))) x) (And (VEq (bsHead (bsTail (bsTail (bsTail r)))) y) Truth)
+      (veq_symm x (bsHead (bsTail (bsTail r))) (sl_hd_bseq (slFit slotCap (bsCons x (bsCons y bsNil))) (bsTail (bsTail r)) r3))
+      (@and_intro (VEq (bsHead (bsTail (bsTail (bsTail r)))) y) Truth
+        (veq_symm y (bsHead (bsTail (bsTail (bsTail r)))) (sl_hd_bseq (bsTail (slFit slotCap (bsCons x (bsCons y bsNil)))) (bsTail (bsTail (bsTail r))) (sl_tl_bseq (slFit slotCap (bsCons x (bsCons y bsNil))) (bsTail (bsTail r)) r3)))
+        truth))
+theorem sl_cand_disp (fit : BS -> BS) (ef : Eq (BS -> BS) fit (slFit slotCap)) : forall (s : spSlot), SCF fit s :=
+  slotInd (SCF fit)
+    (fun (ok : Holds yes) (r : BS) (hr : BSEq (bsCons (byteOf (bsLen bsNil)) (bsCons (byteOf (shr8 (bsLen bsNil))) (fit bsNil))) r) => @and_intro (VEq nz nz) Truth (eq_refl zero) truth)
+    (inputInd (fun (x : Input) => SCF fit (sPending x))
+      (fun (ok : Holds yes) (r : BS) (hr : BSEq (bsCons (byteOf (bsLen bsNil)) (bsCons (byteOf (shr8 (bsLen bsNil))) (fit bsNil))) r) => @and_intro (VEq slK2 slK2) Truth (eq_refl two) truth)
+      (fun (p : BS) (ok : Holds (leb (bsLenU p) slotCap)) (r : BS) (hr : BSEq (bsCons (byteOf (bsLen p)) (bsCons (byteOf (shr8 (bsLen p))) (fit p))) r) =>
+        sl_cand_packet p ok r (@eq_subst (BS -> BS) fit (slFit slotCap) (fun (g : BS -> BS) => BSEq (bsCons (byteOf (bsLen p)) (bsCons (byteOf (shr8 (bsLen p))) (g p))) r) ef hr)))
+    (fun (q : Reply) => replyInd (fun (q : Reply) => SCF fit (sReady q))
+      (fun (x y : N) (ok : Holds yes) (r : BS) (hr : BSEq (bsCons (byteOf (bsLen (bsCons x (bsCons y bsNil)))) (bsCons (byteOf (shr8 (bsLen (bsCons x (bsCons y bsNil))))) (fit (bsCons x (bsCons y bsNil))))) r) =>
+        sl_cand_ready x y r
+          (sl_tl_bseq (bsCons (byteOf (shr8 (bsLen (bsCons x (bsCons y bsNil))))) (slFit slotCap (bsCons x (bsCons y bsNil)))) (bsTail r)
+            (sl_tl_bseq (bsCons (byteOf (bsLen (bsCons x (bsCons y bsNil)))) (bsCons (byteOf (shr8 (bsLen (bsCons x (bsCons y bsNil))))) (slFit slotCap (bsCons x (bsCons y bsNil))))) r
+              (@eq_subst (BS -> BS) fit (slFit slotCap) (fun (g : BS -> BS) => BSEq (bsCons (byteOf (bsLen (bsCons x (bsCons y bsNil)))) (bsCons (byteOf (shr8 (bsLen (bsCons x (bsCons y bsNil))))) (g (bsCons x (bsCons y bsNil))))) r) ef hr))))
+      q)
+theorem sl_cand (s : spSlot) (ok : Holds (slOk s)) : forall (b : BS), BSEq (slEncode s) b -> ODS (slCand b) s :=
+  bsCase (fun (b : BS) => BSEq (slEncode s) b -> ODS (slCand b) s) (fun (f : Falsity) => f (ODS (slCand bsNil) s))
+    (fun (t : N) (r : BS) (q : And (VEq (slTag s) t) (BSEq (bsTail (slEncode s)) r)) =>
+      @eq_subst N (lowK eight (slTag s)) (lowK eight t) (fun (g : N) => ODS (slDisp g r) s)
+        (lowK_veq eight (slTag s) t (@and_left (VEq (slTag s) t) (BSEq (bsTail (slEncode s)) r) q))
+        (sl_cand_disp (slFit slotCap) (eq_refl (slFit slotCap)) s ok r (@and_right (VEq (slTag s) t) (BSEq (bsTail (slEncode s)) r) q)))
+
+theorem sl_pick_elim (c s : spSlot) : forall (z : Bit), ODS (pick OS z (osSome c) osNone) s -> And (Holds z) (SlotEq c s) :=
+  bitInd (fun (z : Bit) => ODS (pick OS z (osSome c) osNone) s -> And (Holds z) (SlotEq c s))
+    (fun (h : SlotEq c s) => @and_intro (Holds yes) (SlotEq c s) decide h) (fun (f : Falsity) => f (And (Holds no) (SlotEq c s)))
+theorem sl_back (b : BS) (s : spSlot) (he : BSEq (slEncode s) b) : forall (o : OS), ODS o s -> ODS (slFin o b) s :=
+  osInd (fun (o : OS) => ODS o s -> ODS (slFin o b) s) (fun (f : Falsity) => f (ODS osNone s))
+    (fun (c : spSlot) (e : SlotEq c s) =>
+      @eq_subst OS (osSome c) (slFin (osSome c) b) (fun (o : OS) => ODS o s)
+        (@eq_symm OS (slFin (osSome c) b) (osSome c)
+          (pick_true OS (bsEq (slEncode c) b) (mw_bseq_complete (slEncode c) b (bseq_trans (slEncode c) (slEncode s) b (sl_enc_bseq c s e) he)) (osSome c) osNone))
+        e)
+theorem sl_fwd (b : BS) (s : spSlot) : forall (o : OS), ODS (slFin o b) s -> BSEq (slEncode s) b :=
+  osInd (fun (o : OS) => ODS (slFin o b) s -> BSEq (slEncode s) b) (fun (f : Falsity) => f (BSEq (slEncode s) b))
+    (fun (c : spSlot) (h : ODS (pick OS (bsEq (slEncode c) b) (osSome c) osNone) s) =>
+      (fun (q : And (Holds (bsEq (slEncode c) b)) (SlotEq c s)) =>
+        bseq_trans (slEncode s) (slEncode c) b
+          (bseq_symm (slEncode c) (slEncode s) (sl_enc_bseq c s (@and_right (Holds (bsEq (slEncode c) b)) (SlotEq c s) q)))
+          (mw_bseq_sound (slEncode c) b (@and_left (Holds (bsEq (slEncode c) b)) (SlotEq c s) q)))
+      (sl_pick_elim c s (bsEq (slEncode c) b) h))
+
+# Lean roundtrip: decode (encode s) = some s.
+theorem sl_roundtrip (s : spSlot) (ok : Holds (slOk s)) : ODS (slDecode (slEncode s)) s :=
+  sl_back (slEncode s) s (bseq_refl (slEncode s)) (slCand (slEncode s)) (sl_cand s ok (slEncode s) (bseq_refl (slEncode s)))
+# Lean canonical: decode bytes = some s <-> encode s = bytes.
+theorem sl_canonical (b : BS) (s : spSlot) (ok : Holds (slOk s)) : Iff (ODS (slDecode b) s) (BSEq (slEncode s) b) :=
+  @and_intro (ODS (slDecode b) s -> BSEq (slEncode s) b) (BSEq (slEncode s) b -> ODS (slDecode b) s)
+    (sl_fwd b s (slCand b)) (fun (he : BSEq (slEncode s) b) => sl_back b s he (slCand b) (sl_cand s ok b he))
+theorem sl_join (c s t : spSlot) (a : SlotEq c s) (e : SlotEq c t) : SlotEq s t :=
+  @and_intro (VEq (slTag s) (slTag t)) (BSEq (slPayload s) (slPayload t))
+    (veq_trans (slTag s) (slTag c) (slTag t) (veq_symm (slTag c) (slTag s) (@and_left (VEq (slTag c) (slTag s)) (BSEq (slPayload c) (slPayload s)) a)) (@and_left (VEq (slTag c) (slTag t)) (BSEq (slPayload c) (slPayload t)) e))
+    (bseq_trans (slPayload s) (slPayload c) (slPayload t) (bseq_symm (slPayload c) (slPayload s) (@and_right (VEq (slTag c) (slTag s)) (BSEq (slPayload c) (slPayload s)) a)) (@and_right (VEq (slTag c) (slTag t)) (BSEq (slPayload c) (slPayload t)) e))
+theorem sl_ods2 (s t : spSlot) : forall (o : OS), ODS o s -> ODS o t -> SlotEq s t :=
+  osInd (fun (o : OS) => ODS o s -> ODS o t -> SlotEq s t) (fun (f : Falsity) (g : Falsity) => f (SlotEq s t))
+    (fun (c : spSlot) (a : SlotEq c s) (e : SlotEq c t) => sl_join c s t a e)
+# Lean injective: encode s = encode t -> s = t.
+theorem sl_injective (s t : spSlot) (hs : Holds (slOk s)) (ht : Holds (slOk t)) (h : BSEq (slEncode s) (slEncode t)) : SlotEq s t :=
+  sl_ods2 s t (slDecode (slEncode t)) (@and_right (ODS (slDecode (slEncode t)) s -> BSEq (slEncode s) (slEncode t)) (BSEq (slEncode s) (slEncode t) -> ODS (slDecode (slEncode t)) s) (sl_canonical (slEncode t) s hs) h)
+    (sl_roundtrip t ht)
+
+# Regression: the length bound is load-bearing. Any 268-byte prefix l
+# followed by one more byte x encodes the same for every x (sl_alias), yet the
+# packets differ (sl_alias_distinct) and slOk rejects them (sl_alias_unfit).
+def slOne : N -> BS := fun (x : N) => bsCons x bsNil
+def slEncP : N -> BS -> BS := fun (L : N) (fv : BS) => bsCons k1 (bsCons (byteOf L) (bsCons (byteOf (shr8 L)) fv))
+def SAF : BS -> Prop := fun (l : BS) => forall (a b : BS), Eq BS (slFit (bsLenU l) (bsApp l a)) (slFit (bsLenU l) (bsApp l b))
+theorem sl_fit_prefix : forall (l : BS), SAF l :=
+  slBsInd SAF (fun (a b : BS) => eq_refl bsNil)
+    (fun (h : N) (t : BS) (ih : SAF t) (a b : BS) => @eq_congr BS BS (slFit (bsLenU t) (bsApp t a)) (slFit (bsLenU t) (bsApp t b)) (bsCons h) (ih a b))
+def SAL : BS -> Prop := fun (l : BS) => forall (x y : N), Eq N (bsLen (bsApp l (slOne x))) (bsLen (bsApp l (slOne y)))
+theorem sl_len_prefix : forall (l : BS), SAL l :=
+  slBsInd SAL (fun (x y : N) => eq_refl (bsInc nz))
+    (fun (h : N) (t : BS) (ih : SAL t) (x y : N) => @eq_congr N N (bsLen (bsApp t (slOne x))) (bsLen (bsApp t (slOne y))) bsInc (ih x y))
+def SAD : BS -> Prop := fun (l : BS) => forall (a b : BS), BSEq (bsApp l a) (bsApp l b) -> BSEq a b
+theorem sl_app_cancel : forall (l : BS), SAD l :=
+  slBsInd SAD (fun (a b : BS) (e : BSEq a b) => e)
+    (fun (h : N) (t : BS) (ih : SAD t) (a b : BS) (q : And (VEq h h) (BSEq (bsApp t a) (bsApp t b))) => ih a b (@and_right (VEq h h) (BSEq (bsApp t a) (bsApp t b)) q))
+theorem sl_alias (l : BS) (x y : N) (hl : Eq Nat (bsLenU l) slotCap) :
+    Eq BS (slEncode (sPending (packet (bsApp l (slOne x))))) (slEncode (sPending (packet (bsApp l (slOne y))))) :=
+  @eq_trans BS (slEncP (bsLen (bsApp l (slOne x))) (slFit slotCap (bsApp l (slOne x)))) (slEncP (bsLen (bsApp l (slOne y))) (slFit slotCap (bsApp l (slOne x))))
+      (slEncP (bsLen (bsApp l (slOne y))) (slFit slotCap (bsApp l (slOne y))))
+    (@eq_congr N BS (bsLen (bsApp l (slOne x))) (bsLen (bsApp l (slOne y))) (fun (L : N) => slEncP L (slFit slotCap (bsApp l (slOne x)))) (sl_len_prefix l x y))
+    (@eq_congr BS BS (slFit slotCap (bsApp l (slOne x))) (slFit slotCap (bsApp l (slOne y))) (slEncP (bsLen (bsApp l (slOne y))))
+      (@eq_subst Nat (bsLenU l) slotCap (fun (z : Nat) => Eq BS (slFit z (bsApp l (slOne x))) (slFit z (bsApp l (slOne y)))) hl (sl_fit_prefix l (slOne x) (slOne y))))
+theorem sl_rep_len : forall (n : Nat), Eq Nat (bsLenU (slRep n)) n :=
+  natInd (fun (n : Nat) => Eq Nat (bsLenU (slRep n)) n) (eq_refl zero) (fun (n : Nat) (ih : Eq Nat (bsLenU (slRep n)) n) => @eq_congr Nat Nat (bsLenU (slRep n)) n succ ih)
+theorem sl_alias_distinct (l : BS) (e : BSEq (bsApp l (slOne k1)) (bsApp l (slOne nz))) : Falsity :=
+  nat_succ_ne_zero zero (@and_left (VEq k1 nz) Truth (sl_app_cancel l (slOne k1) (slOne nz) e))
+def SAU : BS -> Prop := fun (l : BS) => forall (x : N), Eq Nat (bsLenU (bsApp l (slOne x))) (succ (bsLenU l))
+theorem sl_len_one : forall (l : BS), SAU l :=
+  slBsInd SAU (fun (x : N) => eq_refl one) (fun (h : N) (t : BS) (ih : SAU t) (x : N) => @eq_congr Nat Nat (bsLenU (bsApp t (slOne x))) (succ (bsLenU t)) succ (ih x))
+theorem sl_leb_succ : forall (n : Nat), Holds (leb (succ n) n) -> Falsity :=
+  natInd (fun (n : Nat) => Holds (leb (succ n) n) -> Falsity) holds_no (fun (n : Nat) (ih : Holds (leb (succ n) n) -> Falsity) => ih)
+theorem sl_alias_unfit (l : BS) (x : N) (hl : Eq Nat (bsLenU l) slotCap) (h : Holds (slOk (sPending (packet (bsApp l (slOne x)))))) : Falsity :=
+  sl_leb_succ slotCap (@eq_subst Nat (bsLenU (bsApp l (slOne x))) (succ slotCap) (fun (z : Nat) => Holds (leb z slotCap))
+    (@eq_trans Nat (bsLenU (bsApp l (slOne x))) (succ (bsLenU l)) (succ slotCap) (sl_len_one l x) (@eq_congr Nat Nat (bsLenU l) slotCap succ hl)) h)
+# The 268 zero bytes are such a prefix.
+theorem sl_alias_rep : Eq Nat (bsLenU (slRep slotCap)) slotCap := sl_rep_len slotCap

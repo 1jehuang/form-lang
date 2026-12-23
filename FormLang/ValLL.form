@@ -1,0 +1,186 @@
+import ValLd
+
+# Load-fact list for the assertion domain: two-base sums (llR2) and loads
+# through one base (llL1) or two bases (llL2), with a register-write drop.
+def LL : Type := %type
+def llNil : LL := %ctor
+def llR2 : N -> N -> N -> N -> LL -> LL := %ctor
+def llL1 : N -> N -> N -> LL -> LL := %ctor
+def llL2 : N -> N -> N -> N -> LL -> LL := %ctor
+def llInd : forall (C : LL -> Prop), C llNil ->
+    (forall (d : N) (b1 : N) (b2 : N) (c : N) (t : LL), C t -> C (llR2 d b1 b2 c t)) ->
+    (forall (d : N) (b : N) (c : N) (t : LL), C t -> C (llL1 d b c t)) ->
+    (forall (d : N) (b1 : N) (b2 : N) (c : N) (t : LL), C t -> C (llL2 d b1 b2 c t)) -> forall (e : LL), C e := %rec
+def llRec : forall (C : LL -> Type), C llNil ->
+    (forall (d : N) (b1 : N) (b2 : N) (c : N) (t : LL), C t -> C (llR2 d b1 b2 c t)) ->
+    (forall (d : N) (b : N) (c : N) (t : LL), C t -> C (llL1 d b c t)) ->
+    (forall (d : N) (b1 : N) (b2 : N) (c : N) (t : LL), C t -> C (llL2 d b1 b2 c t)) -> forall (e : LL), C e := %rec
+def llRecT2 : forall (C : LL -> Type2), C llNil ->
+    (forall (d : N) (b1 : N) (b2 : N) (c : N) (t : LL), C t -> C (llR2 d b1 b2 c t)) ->
+    (forall (d : N) (b : N) (c : N) (t : LL), C t -> C (llL1 d b c t)) ->
+    (forall (d : N) (b1 : N) (b2 : N) (c : N) (t : LL), C t -> C (llL2 d b1 b2 c t)) -> forall (e : LL), C e := %rec
+def LSat : LL -> MSt -> Prop := llRecT2 (fun (e : LL) => MSt -> Prop) (fun (s : MSt) => Truth)
+  (fun (d : N) (b1 : N) (b2 : N) (c : N) (t : LL) (ih : MSt -> Prop) (s : MSt) => Both (R2At d b1 b2 c s) (ih s))
+  (fun (d : N) (b : N) (c : N) (t : LL) (ih : MSt -> Prop) (s : MSt) => Both (Ld1At d b c s) (ih s))
+  (fun (d : N) (b1 : N) (b2 : N) (c : N) (t : LL) (ih : MSt -> Prop) (s : MSt) => Both (Ld2At d b1 b2 c s) (ih s))
+def ldrop : N -> LL -> LL := fun (e : N) => llRec (fun (l : LL) => LL) llNil
+  (fun (d : N) (b1 : N) (b2 : N) (c : N) (t : LL) (ih : LL) => pick LL (neq e d) ih (pick LL (neq e b1) ih (pick LL (neq e b2) ih (llR2 d b1 b2 c ih))))
+  (fun (d : N) (b : N) (c : N) (t : LL) (ih : LL) => pick LL (neq e d) ih (pick LL (neq e b) ih (llL1 d b c ih)))
+  (fun (d : N) (b1 : N) (b2 : N) (c : N) (t : LL) (ih : LL) => pick LL (neq e d) ih (pick LL (neq e b1) ih (pick LL (neq e b2) ih (llL2 d b1 b2 c ih))))
+theorem r2_keep : forall (e : N) (w : Word) (d : N) (b1 : N) (b2 : N) (c : N) (s : MSt),
+    (Holds (neq e d) -> Falsity) -> (Holds (neq e b1) -> Falsity) -> (Holds (neq e b2) -> Falsity) -> R2At d b1 b2 c s -> R2At d b1 b2 c (setReg s (cntN e) w)
+  by term fun (e : N) (w : Word) (d : N) (b1 : N) (b2 : N) (c : N) (s : MSt)
+    (nd : Holds (neq e d) -> Falsity) (n1 : Holds (neq e b1) -> Falsity) (n2 : Holds (neq e b2) -> Falsity)
+    (h : R2At d b1 b2 c s) (x : Count) (y : Count) (hx : ResultW (regs (setReg s (cntN e) w) (cntN b1)) x) (hy : ResultW (regs (setReg s (cntN e) w) (cntN b2)) y) =>
+    reg_other s (cntN e) w (cntN d) (addN (addN x (cntN c)) y) (ne_N e d nd)
+      (h x y (reg_back s (cntN e) w (cntN b1) x (ne_N e b1 n1) hx) (reg_back s (cntN e) w (cntN b2) y (ne_N e b2 n2) hy))
+def LDropM : N -> Word -> LL -> Prop := fun (e : N) (w : Word) (l : LL) =>
+  forall (s : MSt), LSat l s -> LSat (ldrop e l) (setReg s (cntN e) w)
+theorem ldrop_sound : forall (e : N) (w : Word) (l : LL), LDropM e w l
+  by term fun (e : N) (w : Word) => llInd (LDropM e w)
+    (fun (s : MSt) (h : Truth) => h)
+    (fun (d : N) (b1 : N) (b2 : N) (c : N) (t : LL) (ih : LDropM e w t) (s : MSt) (h : Both (R2At d b1 b2 c s) (LSat t s)) =>
+      bit_cases (fun (z : Bit) => LSat (pick LL z (ldrop e t) (pick LL (neq e b1) (ldrop e t) (pick LL (neq e b2) (ldrop e t) (llR2 d b1 b2 c (ldrop e t))))) (setReg s (cntN e) w)) (neq e d)
+        (fun (y : Holds (neq e d)) => ih s (both_right (R2At d b1 b2 c s) (LSat t s) h))
+        (fun (nd : Holds (neq e d) -> Falsity) =>
+          bit_cases (fun (z : Bit) => LSat (pick LL z (ldrop e t) (pick LL (neq e b2) (ldrop e t) (llR2 d b1 b2 c (ldrop e t)))) (setReg s (cntN e) w)) (neq e b1)
+            (fun (y : Holds (neq e b1)) => ih s (both_right (R2At d b1 b2 c s) (LSat t s) h))
+            (fun (n1 : Holds (neq e b1) -> Falsity) =>
+              bit_cases (fun (z : Bit) => LSat (pick LL z (ldrop e t) (llR2 d b1 b2 c (ldrop e t))) (setReg s (cntN e) w)) (neq e b2)
+                (fun (y : Holds (neq e b2)) => ih s (both_right (R2At d b1 b2 c s) (LSat t s) h))
+                (fun (n2 : Holds (neq e b2) -> Falsity) =>
+                  both_intro (R2At d b1 b2 c (setReg s (cntN e) w)) (LSat (ldrop e t) (setReg s (cntN e) w))
+                    (r2_keep e w d b1 b2 c s nd n1 n2 (both_left (R2At d b1 b2 c s) (LSat t s) h))
+                    (ih s (both_right (R2At d b1 b2 c s) (LSat t s) h))))))
+    (fun (d : N) (b : N) (c : N) (t : LL) (ih : LDropM e w t) (s : MSt) (h : Both (Ld1At d b c s) (LSat t s)) =>
+      bit_cases (fun (z : Bit) => LSat (pick LL z (ldrop e t) (pick LL (neq e b) (ldrop e t) (llL1 d b c (ldrop e t)))) (setReg s (cntN e) w)) (neq e d)
+        (fun (y : Holds (neq e d)) => ih s (both_right (Ld1At d b c s) (LSat t s) h))
+        (fun (nd : Holds (neq e d) -> Falsity) =>
+          bit_cases (fun (z : Bit) => LSat (pick LL z (ldrop e t) (llL1 d b c (ldrop e t))) (setReg s (cntN e) w)) (neq e b)
+            (fun (y : Holds (neq e b)) => ih s (both_right (Ld1At d b c s) (LSat t s) h))
+            (fun (nb : Holds (neq e b) -> Falsity) =>
+              both_intro (Ld1At d b c (setReg s (cntN e) w)) (LSat (ldrop e t) (setReg s (cntN e) w))
+                (ld1_keep e w d b c s nd nb (both_left (Ld1At d b c s) (LSat t s) h))
+                (ih s (both_right (Ld1At d b c s) (LSat t s) h)))))
+    (fun (d : N) (b1 : N) (b2 : N) (c : N) (t : LL) (ih : LDropM e w t) (s : MSt) (h : Both (Ld2At d b1 b2 c s) (LSat t s)) =>
+      bit_cases (fun (z : Bit) => LSat (pick LL z (ldrop e t) (pick LL (neq e b1) (ldrop e t) (pick LL (neq e b2) (ldrop e t) (llL2 d b1 b2 c (ldrop e t))))) (setReg s (cntN e) w)) (neq e d)
+        (fun (y : Holds (neq e d)) => ih s (both_right (Ld2At d b1 b2 c s) (LSat t s) h))
+        (fun (nd : Holds (neq e d) -> Falsity) =>
+          bit_cases (fun (z : Bit) => LSat (pick LL z (ldrop e t) (pick LL (neq e b2) (ldrop e t) (llL2 d b1 b2 c (ldrop e t)))) (setReg s (cntN e) w)) (neq e b1)
+            (fun (y : Holds (neq e b1)) => ih s (both_right (Ld2At d b1 b2 c s) (LSat t s) h))
+            (fun (n1 : Holds (neq e b1) -> Falsity) =>
+              bit_cases (fun (z : Bit) => LSat (pick LL z (ldrop e t) (llL2 d b1 b2 c (ldrop e t))) (setReg s (cntN e) w)) (neq e b2)
+                (fun (y : Holds (neq e b2)) => ih s (both_right (Ld2At d b1 b2 c s) (LSat t s) h))
+                (fun (n2 : Holds (neq e b2) -> Falsity) =>
+                  both_intro (Ld2At d b1 b2 c (setReg s (cntN e) w)) (LSat (ldrop e t) (setReg s (cntN e) w))
+                    (ld2_keep e w d b1 b2 c s nd n1 n2 (both_left (Ld2At d b1 b2 c s) (LSat t s) h))
+                    (ih s (both_right (Ld2At d b1 b2 c s) (LSat t s) h))))))
+# A store keeps the register sums and forgets every load fact.
+def lstore : LL -> LL := llRec (fun (l : LL) => LL) llNil
+  (fun (d : N) (b1 : N) (b2 : N) (c : N) (t : LL) (ih : LL) => llR2 d b1 b2 c ih)
+  (fun (d : N) (b : N) (c : N) (t : LL) (ih : LL) => ih)
+  (fun (d : N) (b1 : N) (b2 : N) (c : N) (t : LL) (ih : LL) => ih)
+def LStM : Word -> Word -> LL -> Prop := fun (x : Word) (v : Word) (l : LL) =>
+  forall (s : MSt), LSat l s -> LSat (lstore l) (setMem s x v)
+theorem lstore_sound : forall (x : Word) (v : Word) (l : LL), LStM x v l
+  by term fun (x : Word) (v : Word) => llInd (LStM x v)
+    (fun (s : MSt) (h : Truth) => h)
+    (fun (d : N) (b1 : N) (b2 : N) (c : N) (t : LL) (ih : LStM x v t) (s : MSt) (h : Both (R2At d b1 b2 c s) (LSat t s)) =>
+      both_intro (R2At d b1 b2 c (setMem s x v)) (LSat (lstore t) (setMem s x v))
+        (both_left (R2At d b1 b2 c s) (LSat t s) h) (ih s (both_right (R2At d b1 b2 c s) (LSat t s) h)))
+    (fun (d : N) (b : N) (c : N) (t : LL) (ih : LStM x v t) (s : MSt) (h : Both (Ld1At d b c s) (LSat t s)) =>
+      ih s (both_right (Ld1At d b c s) (LSat t s) h))
+    (fun (d : N) (b1 : N) (b2 : N) (c : N) (t : LL) (ih : LStM x v t) (s : MSt) (h : Both (Ld2At d b1 b2 c s) (LSat t s)) =>
+      ih s (both_right (Ld2At d b1 b2 c s) (LSat t s) h))
+theorem eqTL : forall (x : N) (y : N), Holds (neq x y) -> forall (P : Count -> Prop), P (cntN y) -> P (cntN x)
+  by term fun (x : N) (y : N) (h : Holds (neq x y)) (P : Count -> Prop) =>
+    brep_eq x y (cntN x) (cntN y) (brep_cnt x) (brep_cnt y) h (fun (c : Count) => P c -> P (cntN x)) (fun (p : P (cntN x)) => p)
+# Generation. add x y z with y = b + c (b, z off x) records x = (b + c) + z.
+theorem r2_addY : forall (d : N) (a : N) (b1 : N) (b2 : N) (c : N) (s : MSt),
+    (Holds (neq d b1) -> Falsity) -> (Holds (neq d b2) -> Falsity) -> RelAt a b1 c s -> R2At d b1 b2 c (execB (addI (cntN d) (cntN a) (cntN b2)) s)
+  by term fun (d : N) (a : N) (b1 : N) (b2 : N) (c : N) (s : MSt) (n1 : Holds (neq d b1) -> Falsity) (n2 : Holds (neq d b2) -> Falsity)
+    (h : RelAt a b1 c s) (x : Count) (y : Count)
+    (hx : ResultW (regs (execB (addI (cntN d) (cntN a) (cntN b2)) s) (cntN b1)) x)
+    (hy : ResultW (regs (execB (addI (cntN d) (cntN a) (cntN b2)) s) (cntN b2)) y) =>
+    val_add s (cntN d) (cntN a) (cntN b2) (addN x (cntN c)) y
+      (h x (reg_back s (cntN d) (AddW a b2 s) (cntN b1) x (ne_N d b1 n1) hx))
+      (reg_back s (cntN d) (AddW a b2 s) (cntN b2) y (ne_N d b2 n2) hy)
+def addGen : N -> N -> N -> LL -> QL -> LL := fun (x : N) (y : N) (z : N) (base : LL) => qlRec (fun (e : QL) => LL) base
+  (fun (r : N) (b : N) (c : N) (t : QL) (ih : LL) => pick LL (neq y r) (pick LL (neq x b) ih (pick LL (neq x z) ih (llR2 x b z c ih))) ih)
+def AddGenM : N -> N -> N -> LL -> MSt -> QL -> Prop := fun (x : N) (y : N) (z : N) (base : LL) (s : MSt) (q : QL) =>
+  RSat q s -> LSat base (execB (addI (cntN x) (cntN y) (cntN z)) s) -> LSat (addGen x y z base q) (execB (addI (cntN x) (cntN y) (cntN z)) s)
+theorem addGen_sound : forall (x : N) (y : N) (z : N) (base : LL) (s : MSt) (q : QL), AddGenM x y z base s q
+  by term fun (x : N) (y : N) (z : N) (base : LL) (s : MSt) => qlInd (AddGenM x y z base s)
+    (fun (h : Truth) (hb : LSat base (execB (addI (cntN x) (cntN y) (cntN z)) s)) => hb)
+    (fun (r : N) (b : N) (c : N) (t : QL) (ih : AddGenM x y z base s t) (h : Both (RelAt r b c s) (RSat t s))
+      (hb : LSat base (execB (addI (cntN x) (cntN y) (cntN z)) s)) =>
+      (fun (rest : LSat (addGen x y z base t) (execB (addI (cntN x) (cntN y) (cntN z)) s)) =>
+        bit_cases (fun (yb : Bit) => LSat (pick LL yb (pick LL (neq x b) (addGen x y z base t) (pick LL (neq x z) (addGen x y z base t) (llR2 x b z c (addGen x y z base t)))) (addGen x y z base t)) (execB (addI (cntN x) (cntN y) (cntN z)) s)) (neq y r)
+          (fun (er : Holds (neq y r)) =>
+            bit_cases (fun (yb : Bit) => LSat (pick LL yb (addGen x y z base t) (pick LL (neq x z) (addGen x y z base t) (llR2 x b z c (addGen x y z base t)))) (execB (addI (cntN x) (cntN y) (cntN z)) s)) (neq x b)
+              (fun (e1 : Holds (neq x b)) => rest)
+              (fun (n1 : Holds (neq x b) -> Falsity) =>
+                bit_cases (fun (yb : Bit) => LSat (pick LL yb (addGen x y z base t) (llR2 x b z c (addGen x y z base t))) (execB (addI (cntN x) (cntN y) (cntN z)) s)) (neq x z)
+                  (fun (e2 : Holds (neq x z)) => rest)
+                  (fun (n2 : Holds (neq x z) -> Falsity) =>
+                    both_intro (R2At x b z c (execB (addI (cntN x) (cntN y) (cntN z)) s)) (LSat (addGen x y z base t) (execB (addI (cntN x) (cntN y) (cntN z)) s))
+                      (r2_addY x y b z c s n1 n2
+                        (eqTL y r er (fun (R : Count) => forall (v : Count), ResultW (regs s (cntN b)) v -> ResultW (regs s R) (addN v (cntN c)))
+                          (both_left (RelAt r b c s) (RSat t s) h)))
+                      rest)))
+          (fun (nr : Holds (neq y r) -> Falsity) => rest))
+      (ih (both_right (RelAt r b c s) (RSat t s) h) hb))
+# ld x a with a = b + c (b off x) records x = mem[b + c].
+def LdS : N -> N -> MSt -> MSt := fun (x : N) (a : N) (s : MSt) => execB (ld (cntN x) (cntN a)) s
+def ldGenQ : N -> N -> LL -> QL -> LL := fun (x : N) (a : N) (base : LL) => qlRec (fun (e : QL) => LL) base
+  (fun (r : N) (b : N) (c : N) (t : QL) (ih : LL) => pick LL (neq a r) (pick LL (neq x b) ih (llL1 x b c ih)) ih)
+def LdGenQM : N -> N -> LL -> MSt -> QL -> Prop := fun (x : N) (a : N) (base : LL) (s : MSt) (q : QL) =>
+  RSat q s -> LSat base (LdS x a s) -> LSat (ldGenQ x a base q) (LdS x a s)
+theorem ldGenQ_sound : forall (x : N) (a : N) (base : LL) (s : MSt) (q : QL), LdGenQM x a base s q
+  by term fun (x : N) (a : N) (base : LL) (s : MSt) => qlInd (LdGenQM x a base s)
+    (fun (h : Truth) (hb : LSat base (LdS x a s)) => hb)
+    (fun (r : N) (b : N) (c : N) (t : QL) (ih : LdGenQM x a base s t) (h : Both (RelAt r b c s) (RSat t s)) (hb : LSat base (LdS x a s)) =>
+      (fun (rest : LSat (ldGenQ x a base t) (LdS x a s)) =>
+        bit_cases (fun (y : Bit) => LSat (pick LL y (pick LL (neq x b) (ldGenQ x a base t) (llL1 x b c (ldGenQ x a base t))) (ldGenQ x a base t)) (LdS x a s)) (neq a r)
+          (fun (er : Holds (neq a r)) =>
+            bit_cases (fun (y : Bit) => LSat (pick LL y (ldGenQ x a base t) (llL1 x b c (ldGenQ x a base t))) (LdS x a s)) (neq x b)
+              (fun (e1 : Holds (neq x b)) => rest)
+              (fun (n1 : Holds (neq x b) -> Falsity) =>
+                both_intro (Ld1At x b c (LdS x a s)) (LSat (ldGenQ x a base t) (LdS x a s))
+                  (ld1_mk x a b c s n1
+                    (eqTL a r er (fun (R : Count) => forall (v : Count), ResultW (regs s (cntN b)) v -> ResultW (regs s R) (addN v (cntN c)))
+                      (both_left (RelAt r b c s) (RSat t s) h)))
+                  rest))
+          (fun (nr : Holds (neq a r) -> Falsity) => rest))
+      (ih (both_right (RelAt r b c s) (RSat t s) h) hb))
+# ld x a with a = (b1 + c) + b2 (bases off x) records x = mem[(b1 + c) + b2].
+def ldGenL : N -> N -> LL -> LL -> LL := fun (x : N) (a : N) (base : LL) => llRec (fun (l : LL) => LL) base
+  (fun (d : N) (b1 : N) (b2 : N) (c : N) (t : LL) (ih : LL) => pick LL (neq a d) (pick LL (neq x b1) ih (pick LL (neq x b2) ih (llL2 x b1 b2 c ih))) ih)
+  (fun (d : N) (b : N) (c : N) (t : LL) (ih : LL) => ih)
+  (fun (d : N) (b1 : N) (b2 : N) (c : N) (t : LL) (ih : LL) => ih)
+def LdGenLM : N -> N -> LL -> MSt -> LL -> Prop := fun (x : N) (a : N) (base : LL) (s : MSt) (l : LL) =>
+  LSat l s -> LSat base (LdS x a s) -> LSat (ldGenL x a base l) (LdS x a s)
+theorem ldGenL_sound : forall (x : N) (a : N) (base : LL) (s : MSt) (l : LL), LdGenLM x a base s l
+  by term fun (x : N) (a : N) (base : LL) (s : MSt) => llInd (LdGenLM x a base s)
+    (fun (h : Truth) (hb : LSat base (LdS x a s)) => hb)
+    (fun (d : N) (b1 : N) (b2 : N) (c : N) (t : LL) (ih : LdGenLM x a base s t) (h : Both (R2At d b1 b2 c s) (LSat t s)) (hb : LSat base (LdS x a s)) =>
+      (fun (rest : LSat (ldGenL x a base t) (LdS x a s)) =>
+        bit_cases (fun (y : Bit) => LSat (pick LL y (pick LL (neq x b1) (ldGenL x a base t) (pick LL (neq x b2) (ldGenL x a base t) (llL2 x b1 b2 c (ldGenL x a base t)))) (ldGenL x a base t)) (LdS x a s)) (neq a d)
+          (fun (ed : Holds (neq a d)) =>
+            bit_cases (fun (y : Bit) => LSat (pick LL y (ldGenL x a base t) (pick LL (neq x b2) (ldGenL x a base t) (llL2 x b1 b2 c (ldGenL x a base t)))) (LdS x a s)) (neq x b1)
+              (fun (e1 : Holds (neq x b1)) => rest)
+              (fun (n1 : Holds (neq x b1) -> Falsity) =>
+                bit_cases (fun (y : Bit) => LSat (pick LL y (ldGenL x a base t) (llL2 x b1 b2 c (ldGenL x a base t))) (LdS x a s)) (neq x b2)
+                  (fun (e2 : Holds (neq x b2)) => rest)
+                  (fun (n2 : Holds (neq x b2) -> Falsity) =>
+                    both_intro (Ld2At x b1 b2 c (LdS x a s)) (LSat (ldGenL x a base t) (LdS x a s))
+                      (ld2_mk x a b1 b2 c s n1 n2
+                        (eqTL a d ed (fun (R : Count) => forall (u : Count) (v : Count), ResultW (regs s (cntN b1)) u -> ResultW (regs s (cntN b2)) v -> ResultW (regs s R) (addN (addN u (cntN c)) v))
+                          (both_left (R2At d b1 b2 c s) (LSat t s) h)))
+                      rest)))
+          (fun (nd : Holds (neq a d) -> Falsity) => rest))
+      (ih (both_right (R2At d b1 b2 c s) (LSat t s) h) hb))
+    (fun (d : N) (b : N) (c : N) (t : LL) (ih : LdGenLM x a base s t) (h : Both (Ld1At d b c s) (LSat t s)) (hb : LSat base (LdS x a s)) =>
+      ih (both_right (Ld1At d b c s) (LSat t s) h) hb)
+    (fun (d : N) (b1 : N) (b2 : N) (c : N) (t : LL) (ih : LdGenLM x a base s t) (h : Both (Ld2At d b1 b2 c s) (LSat t s)) (hb : LSat base (LdS x a s)) =>
+      ih (both_right (Ld2At d b1 b2 c s) (LSat t s) h) hb)

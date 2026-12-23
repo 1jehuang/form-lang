@@ -1,0 +1,244 @@
+import ValGe
+import ValProofInv
+import ValProofCell
+import ValLink
+import ValT58D
+# GB pass: a second per-row table of lower-bound and table facts, checked by
+# its own edge theorem and carried with AllNat as one invariant over Steps.
+# It reads only the pinned rows and its own table (constants come from
+# Ge facts, AL is alNil), so its root does not include the CA table.
+# inv_both composes it with TB into one joint Steps invariant.
+def GHL : Type := %type
+def gNil : GHL := %ctor
+def gCons : N -> N -> GHL -> GHL := %ctor
+def gNxt : N -> GHL -> GHL := %ctor
+def ghRec : forall (C : GHL -> Type), C gNil -> (forall (j : N) (h : N) (t : GHL), C t -> C (gCons j h t)) -> (forall (h : N) (t : GHL), C t -> C (gNxt h t)) -> forall (t : GHL), C t := %rec
+def ghInd : forall (C : GHL -> Prop), C gNil -> (forall (j : N) (h : N) (t : GHL), C t -> C (gCons j h t)) -> (forall (h : N) (t : GHL), C t -> C (gNxt h t)) -> forall (t : GHL), C t := %rec
+def dG : Nat := succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))
+def GTr : Type := %type
+def gLf : GB -> GTr := %ctor
+def gNd : GTr -> GTr -> GTr := %ctor
+def gtRec : forall (C : GTr -> Type), (forall (e : GB), C (gLf e)) -> (forall (x : GTr) (y : GTr), C x -> C y -> C (gNd x y)) -> forall (t : GTr), C t := %rec
+def gkid : Bit -> GTr -> GTr := fun (b : Bit) (T : GTr) => gtRec (fun (t : GTr) => GTr) (fun (e : GB) => gLf e)
+  (fun (x : GTr) (y : GTr) (rx : GTr) (ry : GTr) => pick GTr b y x) T
+def gleaf : GTr -> GB := gtRec (fun (t : GTr) => GB) (fun (e : GB) => e) (fun (x : GTr) (y : GTr) (rx : GB) (ry : GB) => gbNil)
+def getGD : Nat -> GTr -> N -> GB := natRec (fun (d : Nat) => GTr -> N -> GB) (fun (T : GTr) (i : N) => gleaf T)
+  (fun (d : Nat) (r : GTr -> N -> GB) (T : GTr) (i : N) => r (gkid (low i) T) (shr i))
+def GGM : Nat -> Prop := fun (d : Nat) => forall (T : GTr) (a : N) (b : N), Eq Nat (val a) (val b) -> Eq GB (getGD d T a) (getGD d T b)
+theorem gget_alias : forall (d : Nat), GGM d
+  by term natInd GGM (fun (T : GTr) (a : N) (b : N) (e : Eq Nat (val a) (val b)) => @eq_refl GB (gleaf T))
+    (fun (d : Nat) (ih : GGM d) (T : GTr) (a : N) (b : N) (e : Eq Nat (val a) (val b)) =>
+      low_det a b e (fun (z : Bit) => Eq GB (getGD d (gkid (low a) T) (shr a)) (getGD d (gkid z T) (shr b)))
+        (ih (gkid (low a) T) (shr a) (shr b) (shr_det a b e)))
+def getG : GTr -> N -> GB := fun (T : GTr) (i : N) => getGD dG T i
+def GIdx : GTr -> PcInv := fun (T : GTr) (p : Count) (s : MSt) => forall (i : N), Rep (val i) p -> GSat (getG T i) s
+def GBt : GTr -> PcInv := fun (T : GTr) (p : Count) (s : MSt) => Both (AllNat s) (GIdx T p s)
+theorem gbt_of : forall (T : GTr) (i : N) (q : Count) (s : MSt), AllNat s -> GSat (getG T i) s -> Rep (val i) q -> GBt T q s
+  by term fun (T : GTr) (i : N) (q : Count) (s : MSt) (an : AllNat s) (h : GSat (getG T i) s) (r : Rep (val i) q) =>
+    both_intro (AllNat s) (GIdx T q s) an (fun (i2 : N) (r2 : Rep (val i2) q) =>
+      gget_alias dG T i i2 (rep_inj (val i) (val i2) q r r2) (fun (x : GB) => GSat x s) h)
+theorem gb_tgt : forall (T : GTr) (j : N) (p : Count) (m : N) (y : Count) (s : MSt), Rep (val j) p -> Rep (val m) y -> AllNat s ->
+    GSat (getG T (nadd j m)) s -> GBt T (addN p y) s
+  by term fun (T : GTr) (j : N) (p : Count) (m : N) (y : Count) (s : MSt) (rp : Rep (val j) p) (ry : Rep (val m) y) (an : AllNat s) (h : GSat (getG T (nadd j m)) s) =>
+    gbt_of T (nadd j m) (addN p y) s an h (val_nadd j m (fun (z : Nat) => Rep z (addN p y)) (rep_add (val j) p rp (val m) y ry))
+def GNatM : MSt -> Count -> N -> N -> N -> K -> Prop := fun (s : MSt) (d : Count) (x : N) (y : N) (z : N) (k : K) => AllNat (nextI (stepI (insK k x y z LE LO) s d))
+theorem gnat_step : forall (k : K) (x : N) (y : N) (z : N) (s : MSt) (d : Count), AllNat s -> GNatM s d x y z k
+  by term fun (k : K) (x : N) (y : N) (z : N) (s : MSt) (d : Count) (an : AllNat s) => kInd (GNatM s d x y z)
+    (li_nat s (cntN x) (cntN y) (gcc x) (gcc y) an) (add_nat s (cntN x) (cntN y) (cntN z) (gcc x) (gcc y) (gcc z) an)
+    (sub_nat s (cntN x) (cntN y) (cntN z) (gcc x) (gcc y) (gcc z) an) (ld_nat s (cntN x) (cntN y) (gcc x) (gcc y) an)
+    (st_nat s (cntN x) (cntN y) (gcc x) (gcc y) an) an an an (fence_nat s an) k
+def NodeG : GTr -> Count -> Instr -> Prop := fun (T : GTr) (p : Count) (i : Instr) =>
+  forall (a : Count) (s : MSt) (d : Count), IsCount a -> Decided (guardI i s) d -> IsCount (startI (stepI i s d)) ->
+    EqN (addN a (startI (stepI i s d))) p -> (Rep (val tqP) (addN a (startI (stepI i s d))) -> TabK s) -> GBt T (addN a (startI (stepI i s d))) s ->
+    GBt T (addN a (endI (stepI i s d))) (nextI (stepI i s d))
+# Exit of v_bits (pc tqP): the three tables enter the GB state from the TabAt58 link premise.
+def gb58 : N -> GB -> GB := fun (j : N) (g : GB) => pick GB (neq j tqP) (gbTb k0 tqB0 tqN (gbTb k1 tqB1 tqN (gbTb k2 tqB2 tqN g))) g
+theorem gb58_sound : forall (j : N) (g : GB) (s : MSt) (o : Count), Rep (val j) o -> (Rep (val tqP) o -> TabK s) -> GSat g s -> GSat (gb58 j g) s
+  by term fun (j : N) (g : GB) (s : MSt) (o : Count) (ro : Rep (val j) o) (tk : Rep (val tqP) o -> TabK s) (gs : GSat g s) =>
+    bit_cases (fun (z : Bit) => GSat (pick GB z (gbTb k0 tqB0 tqN (gbTb k1 tqB1 tqN (gbTb k2 tqB2 tqN g))) g) s) (neq j tqP)
+      (fun (hq : Holds (neq j tqP)) => tk (neq_sound j tqP hq (fun (z : Nat) => Rep z o) ro) (GSat (gbTb k0 tqB0 tqN (gbTb k1 tqB1 tqN (gbTb k2 tqB2 tqN g))) s)
+        (fun (t0 : TabP (TSel (cntN k0)) (cntN tqB0) (cntN tqN) s) (r12 : Both (TabP (TSel (cntN k1)) (cntN tqB1) (cntN tqN) s) (TabP (TSel (cntN k2)) (cntN tqB2) (cntN tqN) s)) =>
+          r12 (GSat (gbTb k0 tqB0 tqN (gbTb k1 tqB1 tqN (gbTb k2 tqB2 tqN g))) s) (fun (t1 : TabP (TSel (cntN k1)) (cntN tqB1) (cntN tqN) s) (t2 : TabP (TSel (cntN k2)) (cntN tqB2) (cntN tqN) s) =>
+            both_intro (TabP (TSel (cntN k0)) (cntN tqB0) (cntN tqN) s) (GSat (gbTb k1 tqB1 tqN (gbTb k2 tqB2 tqN g)) s) t0
+              (both_intro (TabP (TSel (cntN k1)) (cntN tqB1) (cntN tqN) s) (GSat (gbTb k2 tqB2 tqN g) s) t1
+                (both_intro (TabP (TSel (cntN k2)) (cntN tqB2) (cntN tqN) s) (GSat g s) t2 gs)))))
+      (fun (hn : Holds (neq j tqP) -> Falsity) => gs)
+def gstr : GTr -> N -> K -> N -> N -> N -> Bit := fun (T : GTr) (j : N) (k : K) (a : N) (b : N) (c : N) =>
+  gbEnt (trGB k a b c (gb58 j (getG T j))) (getG T (nadd j k1))
+theorem nodeG_kLi : forall (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N), Holds (gstr T j kLi a b c) -> NodeG T (cntN j) (insK kLi a b c LE LO)
+  by term fun (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N) (g : Holds (gstr T j kLi a b c))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kLi a b c LE LO) s) d)
+    (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (tk : Rep (val tqP) (addN p zeroN) -> TabK s) (q : GBt T (addN p zeroN) s) =>
+    gb_tgt T j p k1 w1 (nextI (stepI (insK kLi a b c LE LO) s d)) (rep_pc j p hp e) w1_rep
+      (gnat_step kLi a b c s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q))
+      (gbEnt_sound (trGB kLi a b c (gb58 j (getG T j))) (nextI (stepI (insK kLi a b c LE LO) s d))
+        (gnat_step kLi a b c s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q))
+        (trGB_sound kLi a b c (gb58 j (getG T j)) s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q)
+          (gb58_sound j (getG T j) s (addN p zeroN) (rep_at j (addN p zeroN) e) tk (both_right (AllNat s) (GIdx T (addN p zeroN) s) q j (rep_at j (addN p zeroN) e))))
+        (getG T (nadd j k1)) g)
+theorem nodeG_kAdd : forall (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N), Holds (gstr T j kAdd a b c) -> NodeG T (cntN j) (insK kAdd a b c LE LO)
+  by term fun (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N) (g : Holds (gstr T j kAdd a b c))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kAdd a b c LE LO) s) d)
+    (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (tk : Rep (val tqP) (addN p zeroN) -> TabK s) (q : GBt T (addN p zeroN) s) =>
+    gb_tgt T j p k1 w1 (nextI (stepI (insK kAdd a b c LE LO) s d)) (rep_pc j p hp e) w1_rep
+      (gnat_step kAdd a b c s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q))
+      (gbEnt_sound (trGB kAdd a b c (gb58 j (getG T j))) (nextI (stepI (insK kAdd a b c LE LO) s d))
+        (gnat_step kAdd a b c s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q))
+        (trGB_sound kAdd a b c (gb58 j (getG T j)) s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q)
+          (gb58_sound j (getG T j) s (addN p zeroN) (rep_at j (addN p zeroN) e) tk (both_right (AllNat s) (GIdx T (addN p zeroN) s) q j (rep_at j (addN p zeroN) e))))
+        (getG T (nadd j k1)) g)
+theorem nodeG_kSub : forall (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N), Holds (gstr T j kSub a b c) -> NodeG T (cntN j) (insK kSub a b c LE LO)
+  by term fun (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N) (g : Holds (gstr T j kSub a b c))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kSub a b c LE LO) s) d)
+    (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (tk : Rep (val tqP) (addN p zeroN) -> TabK s) (q : GBt T (addN p zeroN) s) =>
+    gb_tgt T j p k1 w1 (nextI (stepI (insK kSub a b c LE LO) s d)) (rep_pc j p hp e) w1_rep
+      (gnat_step kSub a b c s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q))
+      (gbEnt_sound (trGB kSub a b c (gb58 j (getG T j))) (nextI (stepI (insK kSub a b c LE LO) s d))
+        (gnat_step kSub a b c s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q))
+        (trGB_sound kSub a b c (gb58 j (getG T j)) s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q)
+          (gb58_sound j (getG T j) s (addN p zeroN) (rep_at j (addN p zeroN) e) tk (both_right (AllNat s) (GIdx T (addN p zeroN) s) q j (rep_at j (addN p zeroN) e))))
+        (getG T (nadd j k1)) g)
+theorem nodeG_kLd : forall (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N), Holds (gstr T j kLd a b c) -> NodeG T (cntN j) (insK kLd a b c LE LO)
+  by term fun (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N) (g : Holds (gstr T j kLd a b c))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kLd a b c LE LO) s) d)
+    (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (tk : Rep (val tqP) (addN p zeroN) -> TabK s) (q : GBt T (addN p zeroN) s) =>
+    gb_tgt T j p k1 w1 (nextI (stepI (insK kLd a b c LE LO) s d)) (rep_pc j p hp e) w1_rep
+      (gnat_step kLd a b c s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q))
+      (gbEnt_sound (trGB kLd a b c (gb58 j (getG T j))) (nextI (stepI (insK kLd a b c LE LO) s d))
+        (gnat_step kLd a b c s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q))
+        (trGB_sound kLd a b c (gb58 j (getG T j)) s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q)
+          (gb58_sound j (getG T j) s (addN p zeroN) (rep_at j (addN p zeroN) e) tk (both_right (AllNat s) (GIdx T (addN p zeroN) s) q j (rep_at j (addN p zeroN) e))))
+        (getG T (nadd j k1)) g)
+theorem nodeG_kSt : forall (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N), Holds (gstr T j kSt a b c) -> NodeG T (cntN j) (insK kSt a b c LE LO)
+  by term fun (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N) (g : Holds (gstr T j kSt a b c))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kSt a b c LE LO) s) d)
+    (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (tk : Rep (val tqP) (addN p zeroN) -> TabK s) (q : GBt T (addN p zeroN) s) =>
+    gb_tgt T j p k1 w1 (nextI (stepI (insK kSt a b c LE LO) s d)) (rep_pc j p hp e) w1_rep
+      (gnat_step kSt a b c s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q))
+      (gbEnt_sound (trGB kSt a b c (gb58 j (getG T j))) (nextI (stepI (insK kSt a b c LE LO) s d))
+        (gnat_step kSt a b c s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q))
+        (trGB_sound kSt a b c (gb58 j (getG T j)) s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q)
+          (gb58_sound j (getG T j) s (addN p zeroN) (rep_at j (addN p zeroN) e) tk (both_right (AllNat s) (GIdx T (addN p zeroN) s) q j (rep_at j (addN p zeroN) e))))
+        (getG T (nadd j k1)) g)
+theorem nodeG_kBad : forall (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N), Holds (gstr T j kBad a b c) -> NodeG T (cntN j) (insK kBad a b c LE LO)
+  by term fun (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N) (g : Holds (gstr T j kBad a b c))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kBad a b c LE LO) s) d)
+    (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (tk : Rep (val tqP) (addN p zeroN) -> TabK s) (q : GBt T (addN p zeroN) s) =>
+    gb_tgt T j p k1 w1 (nextI (stepI (insK kBad a b c LE LO) s d)) (rep_pc j p hp e) w1_rep
+      (gnat_step kBad a b c s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q))
+      (gbEnt_sound (trGB kBad a b c (gb58 j (getG T j))) (nextI (stepI (insK kBad a b c LE LO) s d))
+        (gnat_step kBad a b c s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q))
+        (trGB_sound kBad a b c (gb58 j (getG T j)) s d (both_left (AllNat s) (GIdx T (addN p zeroN) s) q)
+          (gb58_sound j (getG T j) s (addN p zeroN) (rep_at j (addN p zeroN) e) tk (both_right (AllNat s) (GIdx T (addN p zeroN) s) q j (rep_at j (addN p zeroN) e))))
+        (getG T (nadd j k1)) g)
+theorem nodeG_kJmp : forall (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N), Holds (gbEnt (getG T j) (getG T (nadd j b))) -> NodeG T (cntN j) (insK kJmp a b c LE LO)
+  by term fun (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N) (g : Holds (gbEnt (getG T j) (getG T (nadd j b))))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kJmp a b c LE LO) s) d)
+    (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (tk : Rep (val tqP) (addN p zeroN) -> TabK s) (q : GBt T (addN p zeroN) s) =>
+    gb_tgt T j p b (cntN b) s (rep_pc j p hp e) (brep_cnt b) (both_left (AllNat s) (GIdx T (addN p zeroN) s) q)
+      (gbEnt_sound (getG T j) s (both_left (AllNat s) (GIdx T (addN p zeroN) s) q)
+        (both_right (AllNat s) (GIdx T (addN p zeroN) s) q j (rep_at j (addN p zeroN) e)) (getG T (nadd j b)) g)
+def BzG : GTr -> N -> N -> N -> N -> MSt -> Count -> Count -> Prop := fun (T : GTr) (j : N) (a : N) (b : N) (c : N) (s : MSt) (p : Count) (d : Count) =>
+  IsCount (startI (stepI (insK kBz a b c LE LO) s d)) -> EqN (addN p (startI (stepI (insK kBz a b c LE LO) s d))) (cntN j) -> (Rep (val tqP) (addN p (startI (stepI (insK kBz a b c LE LO) s d))) -> TabK s) -> GBt T (addN p (startI (stepI (insK kBz a b c LE LO) s d))) s ->
+    GBt T (addN p (endI (stepI (insK kBz a b c LE LO) s d))) (nextI (stepI (insK kBz a b c LE LO) s d))
+def gbz : GTr -> N -> N -> Bit := fun (T : GTr) (j : N) (c : N) => andB (gbEnt (getG T j) (getG T (nadd j c))) (gbEnt (getG T j) (getG T (nadd j k1)))
+theorem nodeG_kBz : forall (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N), Holds (gbz T j c) -> NodeG T (cntN j) (insK kBz a b c LE LO)
+  by term fun (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N) (g : Holds (gbz T j c))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kBz a b c LE LO) s) d) =>
+    dd (BzG T j a b c s p)
+      (fun (z : guardI (insK kBz a b c LE LO) s) (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (tk : Rep (val tqP) (addN p zeroN) -> TabK s) (q : GBt T (addN p zeroN) s) =>
+        gb_tgt T j p c (cntN c) s (rep_pc j p hp e) (brep_cnt c) (both_left (AllNat s) (GIdx T (addN p zeroN) s) q)
+          (gbEnt_sound (getG T j) s (both_left (AllNat s) (GIdx T (addN p zeroN) s) q)
+            (both_right (AllNat s) (GIdx T (addN p zeroN) s) q j (rep_at j (addN p zeroN) e)) (getG T (nadd j c))
+            (e_l (gbEnt (getG T j) (getG T (nadd j c))) (gbEnt (getG T j) (getG T (nadd j k1))) g)))
+      (fun (z : guardI (insK kBz a b c LE LO) s -> VoidP) (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (tk : Rep (val tqP) (addN p zeroN) -> TabK s) (q : GBt T (addN p zeroN) s) =>
+        gb_tgt T j p k1 w1 s (rep_pc j p hp e) w1_rep (both_left (AllNat s) (GIdx T (addN p zeroN) s) q)
+          (gbEnt_sound (getG T j) s (both_left (AllNat s) (GIdx T (addN p zeroN) s) q)
+            (both_right (AllNat s) (GIdx T (addN p zeroN) s) q j (rep_at j (addN p zeroN) e)) (getG T (nadd j k1))
+            (e_r (gbEnt (getG T j) (getG T (nadd j c))) (gbEnt (getG T j) (getG T (nadd j k1))) g)))
+def gbk : GTr -> N -> N -> N -> Bit := fun (T : GTr) (j : N) (h : N) (b : N) => andB (notB (neq b nz)) (andB (neq (nadd h b) j) (gbEnt (getG T j) (getG T h)))
+theorem nodeG_kBack : forall (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N), Holds (gbk T j h b) -> NodeG T (cntN j) (insK kBack a b c LE LO)
+  by term fun (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N) (g : Holds (gbk T j h b))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kBack a b c LE LO) s) d)
+    (hs : IsCount (succN (predN (cntN b)))) (e : EqN (addN p (succN (predN (cntN b)))) (cntN j)) (tk : Rep (val tqP) (addN p (succN (predN (cntN b)))) -> TabK s) (q : GBt T (addN p (succN (predN (cntN b)))) s) =>
+    gbt_of T h (addN p zeroN) s (both_left (AllNat s) (GIdx T (addN p (succN (predN (cntN b)))) s) q)
+      (gbEnt_sound (getG T j) s (both_left (AllNat s) (GIdx T (addN p (succN (predN (cntN b)))) s) q)
+        (both_right (AllNat s) (GIdx T (addN p (succN (predN (cntN b)))) s) q j (rep_at j (addN p (succN (predN (cntN b)))) e)) (getG T h)
+        (e_r (neq (nadd h b) j) (gbEnt (getG T j) (getG T h)) (e_r (notB (neq b nz)) (andB (neq (nadd h b) j) (gbEnt (getG T j) (getG T h))) g)))
+      (back_rep p j b (val h) hp (e_l (notB (neq b nz)) (andB (neq (nadd h b) j) (gbEnt (getG T j) (getG T h))) g)
+        (nat_trans_u (add (val h) (val b)) (val (nadd h b)) (val j) (val_nadd h b) (neq_sound (nadd h b) j (e_l (neq (nadd h b) j) (gbEnt (getG T j) (getG T h)) (e_r (notB (neq b nz)) (andB (neq (nadd h b) j) (gbEnt (getG T j) (getG T h))) g)))) e)
+def chkRG : GTr -> N -> N -> K -> N -> N -> N -> Bit := fun (T : GTr) (j : N) (h : N) (k : K) (a : N) (b : N) (c : N) =>
+  kRec (fun (q : K) => Bit) (gstr T j kLi a b c) (gstr T j kAdd a b c) (gstr T j kSub a b c) (gstr T j kLd a b c) (gstr T j kSt a b c)
+    (gbz T j c) (gbEnt (getG T j) (getG T (nadd j b))) (gbk T j h b) (gstr T j kBad a b c) k
+def NGM : GTr -> N -> N -> N -> N -> N -> K -> Prop := fun (T : GTr) (j : N) (h : N) (a : N) (b : N) (c : N) (k : K) =>
+  Holds (chkRG T j h k a b c) -> NodeG T (cntN j) (insK k a b c LE LO)
+theorem nodeG_row : forall (T : GTr) (j : N) (h : N) (k : K) (a : N) (b : N) (c : N), NGM T j h a b c k
+  by term fun (T : GTr) (j : N) (h : N) (k : K) (a : N) (b : N) (c : N) => kInd (NGM T j h a b c)
+    (nodeG_kLi T j h a b c) (nodeG_kAdd T j h a b c) (nodeG_kSub T j h a b c) (nodeG_kLd T j h a b c) (nodeG_kSt T j h a b c)
+    (nodeG_kBz T j h a b c) (nodeG_kJmp T j h a b c) (nodeG_kBack T j h a b c) (nodeG_kBad T j h a b c) k
+def chkWG : GTr -> CL -> GHL -> N -> Bit := fun (T : GTr) (l : CL) => clRec (fun (r : CL) => GHL -> N -> Bit) (fun (S : GHL) (j : N) => yes)
+  (fun (k : K) (a : N) (b : N) (c : N) (t : CL) (ih : GHL -> N -> Bit) (S : GHL) => ghRec (fun (q : GHL) => N -> Bit) (fun (j : N) => no)
+    (fun (z : N) (h : N) (u : GHL) (r : N -> Bit) (j : N) => andB (neq z j) (andB (chkRG T z h k a b c) (ih u (nadd z k1))))
+    (fun (h : N) (u : GHL) (r : N -> Bit) (j : N) => andB (chkRG T j h k a b c) (ih u (nadd j k1))) S) l
+def RGS : GTr -> CL -> GHL -> Prop := fun (T : GTr) (l : CL) (S : GHL) => forall (j : N) (o : Count), EqN o (cntN j) ->
+  Holds (chkWG T l S j) -> RowsAt (NodeG T) l o
+def RGM : GTr -> CL -> Prop := fun (T : GTr) (l : CL) => forall (S : GHL), RGS T l S
+theorem rowsG_step : forall (T : GTr) (k : K) (a : N) (b : N) (c : N) (t : CL), RGM T t -> forall (j : N) (h : N) (u : GHL) (o : Count), EqN o (cntN j) ->
+    Holds (andB (chkRG T j h k a b c) (chkWG T t u (nadd j k1))) -> RowsAt (NodeG T) (clRow k a b c t) o
+  by term fun (T : GTr) (k : K) (a : N) (b : N) (c : N) (t : CL) (ih : RGM T t) (j : N) (h : N) (u : GHL) (o : Count) (e : EqN o (cntN j))
+        (g : Holds (andB (chkRG T j h k a b c) (chkWG T t u (nadd j k1)))) =>
+          both_intro (NodeG T (pc o) (insK k a b c LE LO)) (RowsAt (NodeG T) t (addN o w1))
+            (nat_symm (pc o) (cntN j)
+              (nat_trans (pc o) (addN (cntN j) zeroN) (cntN j) (nat_congr pc o (cntN j) e)
+                (nat_add_zero (cntN j) (brep_count j (cntN j) (brep_cnt j))))
+              (fun (x : Count) => NodeG T x (insK k a b c LE LO))
+              (nodeG_row T j h k a b c (e_l (chkRG T j h k a b c) (chkWG T t u (nadd j k1)) g)))
+            (ih u (nadd j k1) (addN o w1)
+              (nat_trans (addN o w1) (addN (cntN j) (cntN k1)) (cntN (nadd j k1))
+                (nat_congr (fun (u2 : Count) => addN u2 w1) o (cntN j) e) (sum_cnt j k1))
+              (e_r (chkRG T j h k a b c) (chkWG T t u (nadd j k1)) g))
+theorem rowsG_ok : forall (T : GTr) (l : CL), RGM T l
+  by term fun (T : GTr) => clInd (RGM T)
+    (fun (S : GHL) (j : N) (o : Count) (e : EqN o (cntN j)) (g : Holds yes) (X : Prop) (x : X) => x)
+    (fun (k : K) (a : N) (b : N) (c : N) (t : CL) (ih : RGM T t) => ghInd (RGS T (clRow k a b c t))
+      (fun (j : N) (o : Count) (e : EqN o (cntN j)) (g : Holds no) => tb_no_false g (RowsAt (NodeG T) (clRow k a b c t) o))
+      (fun (z : N) (h : N) (u : GHL) (iu : RGS T (clRow k a b c t) u) (j : N) (o : Count) (e : EqN o (cntN j))
+        (g : Holds (andB (neq z j) (andB (chkRG T z h k a b c) (chkWG T t u (nadd z k1))))) =>
+        rowsG_step T k a b c t ih z h u o
+          (nat_trans o (cntN j) (cntN z) e (nat_symm (cntN z) (cntN j) (cnt_of_neq z j (e_l (neq z j) (andB (chkRG T z h k a b c) (chkWG T t u (nadd z k1))) g))))
+          (e_r (neq z j) (andB (chkRG T z h k a b c) (chkWG T t u (nadd z k1))) g))
+      (fun (h : N) (u : GHL) (iu : RGS T (clRow k a b c t) u) (j : N) (o : Count) (e : EqN o (cntN j))
+        (g : Holds (andB (chkRG T j h k a b c) (chkWG T t u (nadd j k1)))) => rowsG_step T k a b c t ih j h u o e g))
+def chkAG : GTr -> CL -> GHL -> Bit := fun (T : GTr) (l : CL) (H : GHL) => chkWG T l H nz
+# Relative invariant: I is kept along every edge whenever A holds at the
+# source, and A is itself edge-closed. A = TabAt58 l is edge-closed for free.
+def KeepsA : PcInv -> PcInv -> Path := fun (A : PcInv) (I : PcInv) (a : Count) (s : MSt) (b : Count) (t : MSt) (c : Vec) => A a s -> I a s -> I b t
+theorem relA_steps : forall (F : Fetch) (A : PcInv) (I : PcInv), DoI F (KeepsA A I) ->
+    (forall (a : Count) (s : MSt) (b : Count) (u : MSt) (x : Vec), Edge F a s b u x -> A a s -> A b u) ->
+    forall (a : Count) (s : MSt) (b : Count) (t : MSt) (c : Vec), Steps F a s b t c -> A a s -> I a s -> I b t
+  by term fun (F : Fetch) (A : PcInv) (I : PcInv) (hi : DoI F (KeepsA A I))
+    (ha : forall (a : Count) (s : MSt) (b : Count) (u : MSt) (x : Vec), Edge F a s b u x -> A a s -> A b u)
+    (a : Count) (s : MSt) (b : Count) (t : MSt) (c : Vec) (h : Steps F a s b t c) =>
+    h (KeepsA A I) (fun (p : Count) (r : MSt) (x : A p r) (y : I p r) => y)
+      (fun (p : Count) (r : MSt) (q : Count) (u : MSt) (x : Vec) (d : Count) (w : MSt) (y : Vec)
+        (e : Edge F p r q u x) (k : KeepsA A I q u d w y) (ap : A p r) (ip : I p r) => k (ha p r q u x e ap) (e (KeepsA A I) hi ap ip))
+theorem tab_edge : forall (l : CL) (a : Count) (s : MSt) (b : Count) (u : MSt) (x : Vec), Edge (Cell (codeCL l LE LO)) a s b u x -> TabAt58 l a s -> TabAt58 l b u
+  by term fun (l : CL) (a : Count) (s : MSt) (b : Count) (u : MSt) (x : Vec) (e : Edge (Cell (codeCL l LE LO)) a s b u x) (ta : TabAt58 l a s)
+    (r : Count) (w : MSt) (v : Vec) (st : Steps (Cell (codeCL l LE LO)) b u r w v) (rp : Rep (val tqP) r) =>
+    ta r w (addV x v) (steps_step (Cell (codeCL l LE LO)) a s b u x r w v e st) rp
+theorem invG_cl : forall (T : GTr) (H : GHL) (k : K) (a : N) (b : N) (c : N) (t : CL),
+    Holds (chkAG T (clRow k a b c t) H) -> DoI (Cell (codeCL (clRow k a b c t) LE LO)) (KeepsA (TabAt58 (clRow k a b c t)) (GBt T))
+  by term fun (T : GTr) (H : GHL) (k : K) (a : N) (b : N) (c : N) (t : CL) (g : Holds (chkAG T (clRow k a b c t) H))
+    (p : Count) (s : MSt) (i : Instr) (d : Count) (hp : IsCount p) (dd : Decided (guardI i s) d)
+    (hs : IsCount (startI (stepI i s d))) (f : Cell (codeCL (clRow k a b c t) LE LO) (addN p (startI (stepI i s d))) i)
+    (ta : TabAt58 (clRow k a b c t) (addN p (startI (stepI i s d))) s) =>
+    cell_cl t k a b c (NodeG T) zeroN
+      (rowsG_ok T (clRow k a b c t) H nz zeroN (nat_refl zeroN) g)
+      (addN p (startI (stepI i s d))) i f p s d hp dd hs
+      (zero_add_eq (addN p (startI (stepI i s d))) (is_add p (startI (stepI i s d)) hp hs))
+      (ta (addN p (startI (stepI i s d))) s nilV (steps_refl (Cell (codeCL (clRow k a b c t) LE LO)) (addN p (startI (stepI i s d))) s))
+# GB over Steps, relative to the TabAt58 link premise (produced by the CA root's vtab58; cross-root, OPEN).
+theorem tableG_steps : forall (T : GTr) (H : GHL) (k : K) (a : N) (b : N) (c : N) (t : CL), Holds (chkAG T (clRow k a b c t) H) ->
+    forall (p : Count) (s : MSt) (q : Count) (u : MSt) (v : Vec), Steps (Cell (codeCL (clRow k a b c t) LE LO)) p s q u v -> TabAt58 (clRow k a b c t) p s -> GBt T p s -> GBt T q u
+  by term fun (T : GTr) (H : GHL) (k : K) (a : N) (b : N) (c : N) (t : CL) (g : Holds (chkAG T (clRow k a b c t) H)) =>
+    relA_steps (Cell (codeCL (clRow k a b c t) LE LO)) (TabAt58 (clRow k a b c t)) (GBt T) (invG_cl T H k a b c t g) (tab_edge (clRow k a b c t))

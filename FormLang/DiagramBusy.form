@@ -1,0 +1,90 @@
+import DiagramRoute
+
+# The second eliminator only opens the current lane cell. Keep its tail as
+# the cursor for the next edge, stopping on either empty list or a match.
+def dexBusyScan (hit : DEdge -> DLane -> Bit) : List DEdge -> List DLane -> Bit :=
+  lrec DEdge (fun (es : List DEdge) => List DLane -> Bit)
+    (fun (ls : List DLane) => no)
+    (fun (e : DEdge) (es : List DEdge) (go : List DLane -> Bit) =>
+      lrec DLane (fun (ls : List DLane) => Bit) no
+        (fun (l : DLane) (ls : List DLane) (unused : Bit) => orB (hit e l) (go ls)))
+
+def dexBusy (g : DGraph) (grid : DGrid) (id : Nat) (low : Bit) : Bit :=
+  dexBusyScan (fun (e : DEdge) (l : DLane) =>
+    andB (andB (dOutside l) (beqB low (dLow l)))
+      (orB (beq (dSource e) id) (beq (dTarget e) id))) (dEdges g) (dChannels grid)
+
+# dRange grows at the right. Expose its first index instead so the
+# remaining tests can be compared directly with tests on both tails.
+theorem dex_busy_snoc (n : Nat) : forall (xs : DText),
+    Eq DText (map Nat Nat succ (dCat xs (dPut n dEmpty)))
+      (dCat (map Nat Nat succ xs) (dPut (succ n) dEmpty)) :=
+  let P := fun (xs : DText) => Eq DText (map Nat Nat succ (dCat xs (dPut n dEmpty)))
+    (dCat (map Nat Nat succ xs) (dPut (succ n) dEmpty));
+  lind Nat P (eq_refl (dPut (succ n) dEmpty))
+    (fun (x : Nat) (xs : DText) (ih : P xs) =>
+      @eq_congr DText DText (map Nat Nat succ (dCat xs (dPut n dEmpty)))
+        (dCat (map Nat Nat succ xs) (dPut (succ n) dEmpty)) (dPut (succ x)) ih)
+
+theorem dex_busy_range : forall (n : Nat),
+    Eq DText (dPut zero (map Nat Nat succ (dRange n))) (dRange (succ n)) :=
+  let P := fun (n : Nat) => Eq DText (dPut zero (map Nat Nat succ (dRange n))) (dRange (succ n));
+  natInd P (eq_refl (dPut zero dEmpty)) (fun (n : Nat) (ih : P n) =>
+    @eq_trans DText (dPut zero (map Nat Nat succ (dRange (succ n))))
+      (dPut zero (dCat (map Nat Nat succ (dRange n)) (dPut (succ n) dEmpty))) (dRange (succ (succ n)))
+      (eq_congr (dPut zero) (dex_busy_snoc n (dRange n)))
+      (@eq_congr DText DText (dPut zero (map Nat Nat succ (dRange n))) (dRange (succ n))
+        (fun (xs : DText) => dCat xs (dPut (succ n) dEmpty)) ih))
+
+theorem dex_busy_congr {A B : Type} {x y : A} {u v : B} (f : A -> B -> Bit)
+    (a : Eq A x y) (b : Eq B u v) : Eq Bit (f x u) (f y v) :=
+  a (fun (z : A) => Eq Bit (f x u) (f z v)) (eq_congr (f x) b)
+
+theorem dex_busy_shift (p q : Nat -> Bit) (h : forall (i : Nat), Eq Bit (p (succ i)) (q i)) (n : Nat) :
+    Eq Bit (any Nat p (dRange (succ n))) (orB (p zero) (any Nat q (dRange n))) :=
+  let P := fun (xs : DText) => Eq Bit (any Nat p (map Nat Nat succ xs)) (any Nat q xs);
+  have mapped : forall (xs : DText), Eq Bit (any Nat p (map Nat Nat succ xs)) (any Nat q xs) :=
+    lind Nat P (eq_refl no) (fun (x : Nat) (xs : DText)
+      (ih : Eq Bit (any Nat p (map Nat Nat succ xs)) (any Nat q xs)) => dex_busy_congr orB (h x) ih);
+  eq_trans (eq_symm (eq_congr (any Nat p) (dex_busy_range n)))
+    (eq_congr (orB (p zero)) (mapped (dRange n)))
+
+theorem dex_busy_none (p : Nat -> Bit) (h : forall (i : Nat), Eq Bit (p i) no) :
+    forall (xs : DText), Eq Bit (any Nat p xs) no :=
+  let P := fun (xs : DText) => Eq Bit (any Nat p xs) no;
+  lind Nat P (eq_refl no) (fun (x : Nat) (xs : DText) (ih : Eq Bit (any Nat p xs) no) =>
+    dex_busy_congr orB (h x) ih)
+
+# The index range is controlled only by the edges. When the lanes run
+# out first, every remaining lookup yields dgrZeroLane, never a hit.
+theorem dex_busy_scan (hit : DEdge -> DLane -> Bit) (absent : forall (e : DEdge), Eq Bit (hit e dgrZeroLane) no) :
+    forall (es : List DEdge) (ls : List DLane),
+    Eq Bit (any Nat (fun (i : Nat) => hit (dGet DEdge dFallbackEdge es i) (dGet DLane dgrZeroLane ls i))
+      (dIndices DEdge es)) (dexBusyScan hit es ls) :=
+  let test := fun (es : List DEdge) (ls : List DLane) (i : Nat) =>
+    hit (dGet DEdge dFallbackEdge es i) (dGet DLane dgrZeroLane ls i);
+  let P := fun (es : List DEdge) (ls : List DLane) =>
+    Eq Bit (any Nat (test es ls) (dIndices DEdge es)) (dexBusyScan hit es ls);
+  lind DEdge (fun (es : List DEdge) => forall (ls : List DLane), P es ls)
+    (fun (ls : List DLane) => eq_refl no)
+    (fun (e : DEdge) (es : List DEdge) (ih : forall (ls : List DLane), P es ls) =>
+      let edges := consL DEdge e es;
+      lind DLane (P edges)
+        (dex_busy_none (test edges (nilL DLane)) (fun (i : Nat) =>
+          let a := dGet DEdge dFallbackEdge edges i;
+          eq_trans (eq_congr (fun (xs : List DLane) => hit a (optGet DLane dgrZeroLane (headO DLane xs)))
+            (drop_nil DLane i)) (absent a)) (dIndices DEdge edges))
+        (fun (l : DLane) (ls : List DLane) (unused : P edges ls) =>
+          let p := test edges (consL DLane l ls);
+          eq_trans (dex_busy_shift p (test es ls) (fun (i : Nat) => dex_busy_congr hit
+            (eq_congr (optGet DEdge dFallbackEdge) (nth_succ_cons DEdge e es i))
+            (eq_congr (optGet DLane dgrZeroLane) (nth_succ_cons DLane l ls i))) (length DEdge es))
+            (@eq_congr Bit Bit (any Nat (test es ls) (dIndices DEdge es)) (dexBusyScan hit es ls)
+              (orB (hit e l)) (ih ls))))
+
+theorem dex_busy (g : DGraph) (grid : DGrid) (id : Nat) (low : Bit) :
+    Eq Bit (dexBusy g grid id low) (dgrBusy g grid id low) :=
+  let hit := fun (e : DEdge) (l : DLane) =>
+    andB (andB (dOutside l) (beqB low (dLow l)))
+      (orB (beq (dSource e) id) (beq (dTarget e) id));
+  eq_symm (dex_busy_scan hit (fun (e : DEdge) => eq_refl no) (dEdges g) (dChannels grid))

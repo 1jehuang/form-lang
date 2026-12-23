@@ -6,6 +6,7 @@ import DiagramCaption
 import DiagramBoundary
 import DiagramJoin
 import DiagramDocks
+import DiagramEarly
 
 # The optimization problem deliberately imports no ranker, grid, router,
 # budget, selection algorithm, or reserve. A competitor may put any node
@@ -36,13 +37,31 @@ theorem d_global_tie (g : DGraph) (p q : DPlan) (win : DGlobalOptimal g p) (ok :
 def dReadable (g : DGraph) (p : DPlan) : Bit :=
   andB (dFramed g p) (andB (dPanelsClear g p) (andB (dSimple p) (andB (dCaptionClear g p)
     (andB (dBoundaryClear g p) (andB (dDocksClear p) (andB (dJoinsClear p) (dStemsClear p)))))))
-def dLegible (g : DGraph) (p : DPlan) : Bit := andB (dValid g p) (dReadable g p)
+
+# A shared stem can rule out a proposal before even the validity scan.
+# The remaining guards retain their original order, with no second stem pass.
+def dLegible (g : DGraph) (p : DPlan) : Bit :=
+  andB (dEarlyStems p) (andB (dValid g p) (andB (dFramed g p) (andB (dPanelsClear g p)
+    (andB (dSimple p) (andB (dCaptionClear g p) (andB (dBoundaryClear g p)
+      (andB (dDocksClear p) (dJoinsClear p))))))))
+
 theorem d_readable_iff (g : DGraph) (p : DPlan) : Iff (Holds (dReadable g p)) (DReadable g p) :=
   dcv_and (d_framed_iff g p) (dcv_and (d_panels_clear_iff g p) (dcv_and (d_simple_iff p) (dcv_and (d_caption_clear_iff g p)
     (dcv_and (d_boundary_clear_iff g p)
       (dcv_and (d_docks_clear_iff p) (dcv_and (d_joins_clear_iff p) (d_stems_clear_iff p)))))))
+
+# This is bit equality for all plans, including invalid and empty ones.
+theorem d_legible_eq (g : DGraph) (p : DPlan) :
+    Eq Bit (dLegible g p) (andB (dValid g p) (dReadable g p)) :=
+  have last : Eq Bit (andB (dEarlyStems p) (dJoinsClear p)) (andB (dJoinsClear p) (dStemsClear p)) :=
+    eq_trans (d_early_swap (dEarlyStems p) (dJoinsClear p)) (eq_congr (andB (dJoinsClear p)) (d_early_stems p));
+  d_early_and (dValid g p) (d_early_and (dFramed g p) (d_early_and (dPanelsClear g p)
+    (d_early_and (dSimple p) (d_early_and (dCaptionClear g p) (d_early_and (dBoundaryClear g p)
+      (d_early_and (dDocksClear p) last))))))
+
 theorem d_legible_iff (g : DGraph) (p : DPlan) : Iff (Holds (dLegible g p)) (DLegible g p) :=
-  dcv_and (d_valid_iff g p) (d_readable_iff g p)
+  eq_symm (d_legible_eq g p) (fun (b : Bit) => Iff (Holds b) (DLegible g p))
+    (dcv_and (d_valid_iff g p) (d_readable_iff g p))
 
 # Keep clients of the independent lower bounds out of the conjunction spine.
 theorem d_legible_ports (g : DGraph) (p : DPlan) (ok : DLegible g p) :

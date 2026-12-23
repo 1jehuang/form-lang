@@ -1,0 +1,37 @@
+import MailSlotLayout
+
+# Port of FormLang/Sys/KServiceDeviceImage.lean (encode half): canonical
+# retained prefix of the native pilot, words then slot a then slot b.
+# PROVED, no axioms: encode_length (de_encode_length, 606 bytes), and the
+# layout facts of Lean's private `parts` (de_words, de_slot_a, de_slot_b),
+# same statements, for every Form device. OPEN: decode, roundtrip,
+# canonical, step, history, fail_stop stay in the Lean build.
+
+def bsIsNil : BS -> Bit := bsRec (fun (l : BS) => Bit) yes (fun (h : N) (t : BS) (r : Bit) => no)
+# Lean List.take: case on the list through bsIsNil/bsHead/bsTail, never
+# recursing over the tail inside bsRec.
+def bsTake : Nat -> BS -> BS := natRec (fun (k : Nat) => BS -> BS) (fun (l : BS) => bsNil)
+  (fun (k : Nat) (r : BS -> BS) (l : BS) => pick BS (bsIsNil l) bsNil (bsCons (bsHead l) (r (bsTail l))))
+
+def deEncode : Dev -> BS := fun (d : Dev) =>
+  bsApp (wiEncode (Dev_words d)) (bsApp (slEncode (Dev_a d)) (slEncode (Dev_b d)))
+
+def deLen : Nat := add (add slotLen slotLen) sixtyFour
+def deSlotB : Nat := add slotLen sixtyFour
+
+theorem de_encode_length (d : Dev) : Eq Nat (bsLenU (deEncode d)) deLen := eq_refl deLen
+def deBsInd : forall (C : BS -> Prop), C bsNil -> (forall (h : N) (t : BS), C t -> C (bsCons h t)) -> forall (l : BS), C l := %rec
+theorem de_take_app (b : BS) : forall (a : BS), Eq BS (bsTake (bsLenU a) (bsApp a b)) a :=
+  deBsInd (fun (a : BS) => Eq BS (bsTake (bsLenU a) (bsApp a b)) a) (eq_refl bsNil)
+    (fun (h : N) (t : BS) (ih : Eq BS (bsTake (bsLenU t) (bsApp t b)) t) => @eq_congr BS BS (bsTake (bsLenU t) (bsApp t b)) t (bsCons h) ih)
+theorem de_take_len (a b : BS) (n : Nat) (len : Eq Nat (bsLenU a) n) : Eq BS (bsTake n (bsApp a b)) a :=
+  len (fun (z : Nat) => Eq BS (bsTake z (bsApp a b)) a) (de_take_app b a)
+theorem de_words (d : Dev) : Eq BS (bsTake sixtyFour (deEncode d)) (wiEncode (Dev_words d)) :=
+  de_take_len (wiEncode (Dev_words d)) (bsApp (slEncode (Dev_a d)) (slEncode (Dev_b d))) sixtyFour (wi_encode_length (Dev_words d))
+theorem de_drop_words (d : Dev) : Eq BS (slDrop sixtyFour (deEncode d)) (bsApp (slEncode (Dev_a d)) (slEncode (Dev_b d))) :=
+  eq_refl (bsApp (slEncode (Dev_a d)) (slEncode (Dev_b d)))
+theorem de_slot_a (d : Dev) : Eq BS (bsTake slotLen (slDrop sixtyFour (deEncode d))) (slEncode (Dev_a d)) :=
+  @eq_symm BS (slDrop sixtyFour (deEncode d)) (bsApp (slEncode (Dev_a d)) (slEncode (Dev_b d))) (de_drop_words d)
+    (fun (z : BS) => Eq BS (bsTake slotLen z) (slEncode (Dev_a d)))
+    (de_take_len (slEncode (Dev_a d)) (slEncode (Dev_b d)) slotLen (sl_encode_length (Dev_a d)))
+theorem de_slot_b (d : Dev) : Eq BS (slDrop deSlotB (deEncode d)) (slEncode (Dev_b d)) := eq_refl (slEncode (Dev_b d))

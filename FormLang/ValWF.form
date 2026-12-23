@@ -1,0 +1,859 @@
+import ValLT
+import ValTabD
+
+# Window facts for the validator's compare loops, a fifth component of the
+# abstract row state. Win c1 c2 p j: every index below register j has image
+# cell c1 + p + i equal to expected cell c2 + i (WinA). Cel: the same for the
+# single cell at the current j. Sub d x y: d = x - y. Dif d x y: d = 0 means
+# x = y. Eq x y: x and y hold equal values. A store forgets Win and Cel.
+def WinV : MSt -> Count -> Count -> Count -> Count -> Prop := fun (s : MSt) (C1 : Count) (C2 : Count) (P : Count) (J : Count) =>
+  forall (p : Count) (v : Count), ResultW (regs s P) p -> ResultW (regs s J) v ->
+    forall (n : Nat), Rep n v -> forall (i : Nat) (ci : Count), Lt i n -> Rep i ci -> CellTo s (addN C1 (addN p ci)) (addN C2 ci)
+def CelP : MSt -> Count -> Count -> Count -> Count -> Prop := fun (s : MSt) (C1 : Count) (C2 : Count) (P : Count) (J : Count) =>
+  forall (x : Count) (y : Count), ResultW (regs s P) x -> ResultW (regs s J) y -> CellTo s (addN C1 (addN x y)) (addN C2 y)
+def SubV : MSt -> Count -> Count -> Count -> Prop := fun (s : MSt) (D : Count) (X : Count) (Y : Count) =>
+  forall (a : Count) (b : Count) (c : Count), ResultW (regs s D) a -> ResultW (regs s X) b -> ResultW (regs s Y) c -> subW b c a
+def DifP : MSt -> Count -> Count -> Count -> Prop := fun (s : MSt) (D : Count) (X : Count) (Y : Count) =>
+  forall (a : Count) (b : Count) (c : Count), ResultW (regs s D) a -> ResultW (regs s X) b -> ResultW (regs s Y) c -> Both (EqN a zeroN -> EqN b c) (EqN b c -> EqN a zeroN)
+def EqP : MSt -> Count -> Count -> Prop := fun (s : MSt) (X : Count) (Y : Count) =>
+  forall (b : Count) (c : Count), ResultW (regs s X) b -> ResultW (regs s Y) c -> EqN b c
+def LtV : MSt -> Count -> Count -> Prop := fun (s : MSt) (Y : Count) (K : Count) =>
+  forall (c : Count), ResultW (regs s Y) c -> LtN c K
+def OffV : MSt -> Count -> Count -> Count -> Prop := fun (s : MSt) (X : Count) (C : Count) (R : Count) =>
+  forall (a : Count) (b : Count), ResultW (regs s X) a -> ResultW (regs s R) b -> EqN (addN C b) a
+def TabR : MSt -> Count -> Count -> Count -> Count -> Prop := fun (s : MSt) (T : Count) (B : Count) (J : Count) (D : Count) =>
+  forall (n : Count), ResultW (regs s J) n -> TabP (TSel T) B (addN n D) s
+def BitR : MSt -> Count -> Count -> Count -> Count -> Count -> Prop := fun (s : MSt) (T : Count) (J : Count) (X : Count) (Y : Count) (K : Count) =>
+  forall (j : Count) (x : Count) (y : Count) (k : Count), ResultW (regs s J) j -> ResultW (regs s X) x -> ResultW (regs s Y) y -> ResultW (regs s K) k -> BSel T j x y k
+# Que b m n d i: every queue cell b + j with j < m + i holds e with d + e <= n.
+# Le j m k: val j + k <= val m.
+def LeP : MSt -> Count -> Count -> Count -> Prop := fun (s : MSt) (J : Count) (M : Count) (K : Count) =>
+  forall (a : Count) (b : Count), ResultW (regs s J) a -> ResultW (regs s M) b -> LeN (addN K a) b
+def QueV : MSt -> Count -> Count -> Count -> Count -> Count -> Prop := fun (s : MSt) (B : Count) (M : Count) (Nn : Count) (D : Count) (I : Count) =>
+  forall (m : Count) (n : Count), ResultW (regs s M) m -> ResultW (regs s Nn) n ->
+    forall (j : Count), IsCount j -> LtN j (addN m I) -> forall (e : Count), ResultW (mem s (addN B j)) e -> LeN (addN D e) n
+def WFL : Type := %type
+def wNil : WFL := %ctor
+def wWin : N -> N -> N -> N -> WFL -> WFL := %ctor
+def wCel : N -> N -> N -> N -> WFL -> WFL := %ctor
+def wSub : N -> N -> N -> WFL -> WFL := %ctor
+def wDif : N -> N -> N -> WFL -> WFL := %ctor
+def wEqv : N -> N -> WFL -> WFL := %ctor
+def wLt : N -> N -> WFL -> WFL := %ctor
+def wOff : N -> N -> N -> WFL -> WFL := %ctor
+def wTab : N -> N -> N -> N -> WFL -> WFL := %ctor
+def wBts : N -> N -> N -> N -> N -> WFL -> WFL := %ctor
+def wQue : N -> N -> N -> N -> N -> WFL -> WFL := %ctor
+def wLe : N -> N -> N -> WFL -> WFL := %ctor
+def wfInd : forall (C : WFL -> Prop), C wNil -> (forall (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL), C t -> C (wWin c1 c2 p j t)) -> (forall (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL), C t -> C (wCel c1 c2 p j t)) -> (forall (d : N) (x : N) (y : N) (t : WFL), C t -> C (wSub d x y t)) -> (forall (d : N) (x : N) (y : N) (t : WFL), C t -> C (wDif d x y t)) -> (forall (x : N) (y : N) (t : WFL), C t -> C (wEqv x y t)) -> (forall (y : N) (k : N) (t : WFL), C t -> C (wLt y k t)) -> (forall (x : N) (kc : N) (r : N) (t : WFL), C t -> C (wOff x kc r t)) -> (forall (tb : N) (b : N) (j : N) (dd : N) (t : WFL), C t -> C (wTab tb b j dd t)) -> (forall (ph : N) (j : N) (x : N) (y : N) (k : N) (t : WFL), C t -> C (wBts ph j x y k t)) -> (forall (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL), C t -> C (wQue qb qm qn qd qi t)) -> (forall (lj : N) (lm : N) (lk : N) (t : WFL), C t -> C (wLe lj lm lk t)) -> forall (w : WFL), C w := %rec
+def wfRec : forall (C : WFL -> Type), C wNil -> (forall (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL), C t -> C (wWin c1 c2 p j t)) -> (forall (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL), C t -> C (wCel c1 c2 p j t)) -> (forall (d : N) (x : N) (y : N) (t : WFL), C t -> C (wSub d x y t)) -> (forall (d : N) (x : N) (y : N) (t : WFL), C t -> C (wDif d x y t)) -> (forall (x : N) (y : N) (t : WFL), C t -> C (wEqv x y t)) -> (forall (y : N) (k : N) (t : WFL), C t -> C (wLt y k t)) -> (forall (x : N) (kc : N) (r : N) (t : WFL), C t -> C (wOff x kc r t)) -> (forall (tb : N) (b : N) (j : N) (dd : N) (t : WFL), C t -> C (wTab tb b j dd t)) -> (forall (ph : N) (j : N) (x : N) (y : N) (k : N) (t : WFL), C t -> C (wBts ph j x y k t)) -> (forall (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL), C t -> C (wQue qb qm qn qd qi t)) -> (forall (lj : N) (lm : N) (lk : N) (t : WFL), C t -> C (wLe lj lm lk t)) -> forall (w : WFL), C w := %rec
+def wfRecT2 : forall (C : WFL -> Type2), C wNil -> (forall (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL), C t -> C (wWin c1 c2 p j t)) -> (forall (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL), C t -> C (wCel c1 c2 p j t)) -> (forall (d : N) (x : N) (y : N) (t : WFL), C t -> C (wSub d x y t)) -> (forall (d : N) (x : N) (y : N) (t : WFL), C t -> C (wDif d x y t)) -> (forall (x : N) (y : N) (t : WFL), C t -> C (wEqv x y t)) -> (forall (y : N) (k : N) (t : WFL), C t -> C (wLt y k t)) -> (forall (x : N) (kc : N) (r : N) (t : WFL), C t -> C (wOff x kc r t)) -> (forall (tb : N) (b : N) (j : N) (dd : N) (t : WFL), C t -> C (wTab tb b j dd t)) -> (forall (ph : N) (j : N) (x : N) (y : N) (k : N) (t : WFL), C t -> C (wBts ph j x y k t)) -> (forall (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL), C t -> C (wQue qb qm qn qd qi t)) -> (forall (lj : N) (lm : N) (lk : N) (t : WFL), C t -> C (wLe lj lm lk t)) -> forall (w : WFL), C w := %rec
+def WSat : WFL -> MSt -> Prop := wfRecT2 (fun (e : WFL) => MSt -> Prop) (fun (s : MSt) => Truth)
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : MSt -> Prop) (s : MSt) => Both (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (ih s))
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : MSt -> Prop) (s : MSt) => Both (CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (ih s))
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : MSt -> Prop) (s : MSt) => Both (SubV s (cntN d) (cntN x) (cntN y)) (ih s))
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : MSt -> Prop) (s : MSt) => Both (DifP s (cntN d) (cntN x) (cntN y)) (ih s))
+  (fun (x : N) (y : N) (t : WFL) (ih : MSt -> Prop) (s : MSt) => Both (EqP s (cntN x) (cntN y)) (ih s))
+  (fun (y : N) (k : N) (t : WFL) (ih : MSt -> Prop) (s : MSt) => Both (LtV s (cntN y) (cntN k)) (ih s))
+  (fun (x : N) (kc : N) (r : N) (t : WFL) (ih : MSt -> Prop) (s : MSt) => Both (OffV s (cntN x) (cntN kc) (cntN r)) (ih s))
+  (fun (tb : N) (b : N) (j : N) (dd : N) (t : WFL) (ih : MSt -> Prop) (s : MSt) => Both (TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)) (ih s))
+  (fun (ph : N) (j : N) (x : N) (y : N) (k : N) (t : WFL) (ih : MSt -> Prop) (s : MSt) => Both (BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)) (ih s))
+  (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : MSt -> Prop) (s : MSt) => Both (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (ih s))
+  (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : MSt -> Prop) (s : MSt) => Both (LeP s (cntN lj) (cntN lm) (cntN lk)) (ih s))
+# Register writes off an atom's registers keep it; memory facts only read memory.
+theorem win_keep : forall (e : N) (v : Word) (c1 : N) (c2 : N) (p : N) (j : N) (s : MSt), (Holds (neq e p) -> Falsity) -> (Holds (neq e j) -> Falsity) ->
+    WinV s (cntN c1) (cntN c2) (cntN p) (cntN j) -> WinV (setReg s (cntN e) v) (cntN c1) (cntN c2) (cntN p) (cntN j)
+  by term fun (e : N) (v : Word) (c1 : N) (c2 : N) (p : N) (j : N) (s : MSt) (np : Holds (neq e p) -> Falsity) (nj : Holds (neq e j) -> Falsity)
+    (h : WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) => win_set (cntN c1) (cntN c2) p j e v s np nj h
+theorem cel_keep : forall (e : N) (v : Word) (c1 : N) (c2 : N) (p : N) (j : N) (s : MSt), (Holds (neq e p) -> Falsity) -> (Holds (neq e j) -> Falsity) ->
+    CelP s (cntN c1) (cntN c2) (cntN p) (cntN j) -> CelP (setReg s (cntN e) v) (cntN c1) (cntN c2) (cntN p) (cntN j)
+  by term fun (e : N) (v : Word) (c1 : N) (c2 : N) (p : N) (j : N) (s : MSt) (np : Holds (neq e p) -> Falsity) (nj : Holds (neq e j) -> Falsity)
+    (h : CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (x : Count) (y : Count) (hx : ResultW (regs (setReg s (cntN e) v) (cntN p)) x) (hy : ResultW (regs (setReg s (cntN e) v) (cntN j)) y) =>
+    h x y (reg_back s (cntN e) v (cntN p) x (ne_N e p np) hx) (reg_back s (cntN e) v (cntN j) y (ne_N e j nj) hy)
+theorem sub_keep : forall (e : N) (v : Word) (d : N) (x : N) (y : N) (s : MSt), (Holds (neq e d) -> Falsity) -> (Holds (neq e x) -> Falsity) -> (Holds (neq e y) -> Falsity) ->
+    SubV s (cntN d) (cntN x) (cntN y) -> SubV (setReg s (cntN e) v) (cntN d) (cntN x) (cntN y)
+  by term fun (e : N) (v : Word) (d : N) (x : N) (y : N) (s : MSt) (nd : Holds (neq e d) -> Falsity) (nx : Holds (neq e x) -> Falsity) (ny : Holds (neq e y) -> Falsity)
+    (h : SubV s (cntN d) (cntN x) (cntN y)) (a : Count) (b : Count) (c : Count)
+    (ha : ResultW (regs (setReg s (cntN e) v) (cntN d)) a) (hb : ResultW (regs (setReg s (cntN e) v) (cntN x)) b) (hc : ResultW (regs (setReg s (cntN e) v) (cntN y)) c) =>
+    h a b c (reg_back s (cntN e) v (cntN d) a (ne_N e d nd) ha) (reg_back s (cntN e) v (cntN x) b (ne_N e x nx) hb) (reg_back s (cntN e) v (cntN y) c (ne_N e y ny) hc)
+theorem dif_keep : forall (e : N) (v : Word) (d : N) (x : N) (y : N) (s : MSt), (Holds (neq e d) -> Falsity) -> (Holds (neq e x) -> Falsity) -> (Holds (neq e y) -> Falsity) ->
+    DifP s (cntN d) (cntN x) (cntN y) -> DifP (setReg s (cntN e) v) (cntN d) (cntN x) (cntN y)
+  by term fun (e : N) (v : Word) (d : N) (x : N) (y : N) (s : MSt) (nd : Holds (neq e d) -> Falsity) (nx : Holds (neq e x) -> Falsity) (ny : Holds (neq e y) -> Falsity)
+    (h : DifP s (cntN d) (cntN x) (cntN y)) (a : Count) (b : Count) (c : Count)
+    (ha : ResultW (regs (setReg s (cntN e) v) (cntN d)) a) (hb : ResultW (regs (setReg s (cntN e) v) (cntN x)) b) (hc : ResultW (regs (setReg s (cntN e) v) (cntN y)) c) =>
+    h a b c (reg_back s (cntN e) v (cntN d) a (ne_N e d nd) ha) (reg_back s (cntN e) v (cntN x) b (ne_N e x nx) hb) (reg_back s (cntN e) v (cntN y) c (ne_N e y ny) hc)
+theorem eq_keep : forall (e : N) (v : Word) (x : N) (y : N) (s : MSt), (Holds (neq e x) -> Falsity) -> (Holds (neq e y) -> Falsity) ->
+    EqP s (cntN x) (cntN y) -> EqP (setReg s (cntN e) v) (cntN x) (cntN y)
+  by term fun (e : N) (v : Word) (x : N) (y : N) (s : MSt) (nx : Holds (neq e x) -> Falsity) (ny : Holds (neq e y) -> Falsity)
+    (h : EqP s (cntN x) (cntN y)) (b : Count) (c : Count) (hb : ResultW (regs (setReg s (cntN e) v) (cntN x)) b) (hc : ResultW (regs (setReg s (cntN e) v) (cntN y)) c) =>
+    h b c (reg_back s (cntN e) v (cntN x) b (ne_N e x nx) hb) (reg_back s (cntN e) v (cntN y) c (ne_N e y ny) hc)
+theorem lt_keep : forall (e : N) (v : Word) (y : N) (k : N) (s : MSt), (Holds (neq e y) -> Falsity) ->
+    LtV s (cntN y) (cntN k) -> LtV (setReg s (cntN e) v) (cntN y) (cntN k)
+  by term fun (e : N) (v : Word) (y : N) (k : N) (s : MSt) (ny : Holds (neq e y) -> Falsity)
+    (h : LtV s (cntN y) (cntN k)) (c : Count) (hc : ResultW (regs (setReg s (cntN e) v) (cntN y)) c) =>
+    h c (reg_back s (cntN e) v (cntN y) c (ne_N e y ny) hc)
+theorem off_keep : forall (e : N) (v : Word) (x : N) (c : N) (r : N) (s : MSt), (Holds (neq e x) -> Falsity) -> (Holds (neq e r) -> Falsity) ->
+    OffV s (cntN x) (cntN c) (cntN r) -> OffV (setReg s (cntN e) v) (cntN x) (cntN c) (cntN r)
+  by term fun (e : N) (v : Word) (x : N) (c : N) (r : N) (s : MSt) (nx : Holds (neq e x) -> Falsity) (nr : Holds (neq e r) -> Falsity)
+    (h : OffV s (cntN x) (cntN c) (cntN r)) (a : Count) (b : Count) (ha : ResultW (regs (setReg s (cntN e) v) (cntN x)) a) (hb : ResultW (regs (setReg s (cntN e) v) (cntN r)) b) =>
+    h a b (reg_back s (cntN e) v (cntN x) a (ne_N e x nx) ha) (reg_back s (cntN e) v (cntN r) b (ne_N e r nr) hb)
+theorem tab_keep : forall (e : N) (v : Word) (tb : N) (b : N) (j : N) (dd : N) (s : MSt), (Holds (neq e j) -> Falsity) ->
+    TabR s (cntN tb) (cntN b) (cntN j) (cntN dd) -> TabR (setReg s (cntN e) v) (cntN tb) (cntN b) (cntN j) (cntN dd)
+  by term fun (e : N) (v : Word) (tb : N) (b : N) (j : N) (dd : N) (s : MSt) (nj : Holds (neq e j) -> Falsity)
+    (h : TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)) (n : Count) (hn : ResultW (regs (setReg s (cntN e) v) (cntN j)) n) =>
+    h n (reg_back s (cntN e) v (cntN j) n (ne_N e j nj) hn)
+theorem bit_keep : forall (e : N) (v : Word) (ph : N) (j : N) (x : N) (y : N) (k : N) (s : MSt), (Holds (neq e j) -> Falsity) -> (Holds (neq e x) -> Falsity) ->
+    (Holds (neq e y) -> Falsity) -> (Holds (neq e k) -> Falsity) ->
+    BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k) -> BitR (setReg s (cntN e) v) (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)
+  by term fun (e : N) (v : Word) (ph : N) (j : N) (x : N) (y : N) (k : N) (s : MSt) (nj : Holds (neq e j) -> Falsity) (nx : Holds (neq e x) -> Falsity)
+    (ny : Holds (neq e y) -> Falsity) (nk : Holds (neq e k) -> Falsity) (h : BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k))
+    (a : Count) (b : Count) (c : Count) (d : Count) (ha : ResultW (regs (setReg s (cntN e) v) (cntN j)) a) (hb : ResultW (regs (setReg s (cntN e) v) (cntN x)) b)
+    (hc : ResultW (regs (setReg s (cntN e) v) (cntN y)) c) (hd : ResultW (regs (setReg s (cntN e) v) (cntN k)) d) =>
+    h a b c d (reg_back s (cntN e) v (cntN j) a (ne_N e j nj) ha) (reg_back s (cntN e) v (cntN x) b (ne_N e x nx) hb)
+      (reg_back s (cntN e) v (cntN y) c (ne_N e y ny) hc) (reg_back s (cntN e) v (cntN k) d (ne_N e k nk) hd)
+theorem le_keep : forall (e : N) (v : Word) (x : N) (y : N) (k : N) (s : MSt), (Holds (neq e x) -> Falsity) -> (Holds (neq e y) -> Falsity) ->
+    LeP s (cntN x) (cntN y) (cntN k) -> LeP (setReg s (cntN e) v) (cntN x) (cntN y) (cntN k)
+  by term fun (e : N) (v : Word) (x : N) (y : N) (k : N) (s : MSt) (nx : Holds (neq e x) -> Falsity) (ny : Holds (neq e y) -> Falsity)
+    (h : LeP s (cntN x) (cntN y) (cntN k)) (b : Count) (c : Count) (hb : ResultW (regs (setReg s (cntN e) v) (cntN x)) b) (hc : ResultW (regs (setReg s (cntN e) v) (cntN y)) c) =>
+    h b c (reg_back s (cntN e) v (cntN x) b (ne_N e x nx) hb) (reg_back s (cntN e) v (cntN y) c (ne_N e y ny) hc)
+theorem que_keep : forall (e : N) (v : Word) (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (s : MSt), (Holds (neq e qm) -> Falsity) -> (Holds (neq e qn) -> Falsity) ->
+    QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi) -> QueV (setReg s (cntN e) v) (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)
+  by term fun (e : N) (v : Word) (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (s : MSt) (nm : Holds (neq e qm) -> Falsity) (nn : Holds (neq e qn) -> Falsity) (h : QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi))
+    (m : Count) (n : Count) (hm : ResultW (regs (setReg s (cntN e) v) (cntN qm)) m) (hn : ResultW (regs (setReg s (cntN e) v) (cntN qn)) n) =>
+    h m n (reg_back s (cntN e) v (cntN qm) m (ne_N e qm nm) hm) (reg_back s (cntN e) v (cntN qn) n (ne_N e qn nn) hn)
+def wfdrop : N -> WFL -> WFL := fun (e : N) => wfRec (fun (w : WFL) => WFL) wNil
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WFL) => pick WFL (neq e p) ih (pick WFL (neq e j) ih (wWin c1 c2 p j ih)))
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WFL) => pick WFL (neq e p) ih (pick WFL (neq e j) ih (wCel c1 c2 p j ih)))
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WFL) => pick WFL (neq e d) ih (pick WFL (neq e x) ih (pick WFL (neq e y) ih (wSub d x y ih))))
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WFL) => pick WFL (neq e d) ih (pick WFL (neq e x) ih (pick WFL (neq e y) ih (wDif d x y ih))))
+  (fun (x : N) (y : N) (t : WFL) (ih : WFL) => pick WFL (neq e x) ih (pick WFL (neq e y) ih (wEqv x y ih)))
+  (fun (y : N) (k : N) (t : WFL) (ih : WFL) => pick WFL (neq e y) ih (wLt y k ih))
+  (fun (x : N) (kc : N) (r : N) (t : WFL) (ih : WFL) => pick WFL (neq e x) ih (pick WFL (neq e r) ih (wOff x kc r ih)))
+  (fun (tb : N) (b : N) (j : N) (dd : N) (t : WFL) (ih : WFL) => pick WFL (neq e j) ih (wTab tb b j dd ih))
+  (fun (ph : N) (j : N) (x : N) (y : N) (k : N) (t : WFL) (ih : WFL) => pick WFL (neq e j) ih (pick WFL (neq e x) ih (pick WFL (neq e y) ih (pick WFL (neq e k) ih (wBts ph j x y k ih)))))
+  (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : WFL) => pick WFL (neq e qm) ih (pick WFL (neq e qn) ih (wQue qb qm qn qd qi ih)))
+  (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : WFL) => pick WFL (neq e lj) ih (pick WFL (neq e lm) ih (wLe lj lm lk ih)))
+def WfDropM : N -> Word -> MSt -> WFL -> Prop := fun (e : N) (v : Word) (s : MSt) (w : WFL) => WSat w s -> WSat (wfdrop e w) (setReg s (cntN e) v)
+theorem wdrop_sound : forall (e : N) (v : Word) (s : MSt) (w : WFL), WfDropM e v s w
+  by term fun (e : N) (v : Word) (s : MSt) => wfInd (WfDropM e v s)
+    (fun (h : Truth) => h)
+    (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WfDropM e v s t) (h : Both (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (pick WFL (neq e j) (wfdrop e t) (wWin c1 c2 p j (wfdrop e t)))) (setReg s (cntN e) v)) (neq e p)
+        (fun (yy : Holds (neq e p)) => (ih (both_right (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h)))
+        (fun (np : Holds (neq e p) -> Falsity) => bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (wWin c1 c2 p j (wfdrop e t))) (setReg s (cntN e) v)) (neq e j)
+        (fun (yy : Holds (neq e j)) => (ih (both_right (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h)))
+        (fun (nj : Holds (neq e j) -> Falsity) => both_intro (WinV (setReg s (cntN e) v) (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat (wfdrop e t) (setReg s (cntN e) v)) (win_keep e v c1 c2 p j s np nj (both_left (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h)) (ih (both_right (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h)))))
+    (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WfDropM e v s t) (h : Both (CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (pick WFL (neq e j) (wfdrop e t) (wCel c1 c2 p j (wfdrop e t)))) (setReg s (cntN e) v)) (neq e p)
+        (fun (yy : Holds (neq e p)) => (ih (both_right (CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h)))
+        (fun (np : Holds (neq e p) -> Falsity) => bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (wCel c1 c2 p j (wfdrop e t))) (setReg s (cntN e) v)) (neq e j)
+        (fun (yy : Holds (neq e j)) => (ih (both_right (CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h)))
+        (fun (nj : Holds (neq e j) -> Falsity) => both_intro (CelP (setReg s (cntN e) v) (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat (wfdrop e t) (setReg s (cntN e) v)) (cel_keep e v c1 c2 p j s np nj (both_left (CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h)) (ih (both_right (CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h)))))
+    (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WfDropM e v s t) (h : Both (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (pick WFL (neq e x) (wfdrop e t) (pick WFL (neq e y) (wfdrop e t) (wSub d x y (wfdrop e t))))) (setReg s (cntN e) v)) (neq e d)
+        (fun (yy : Holds (neq e d)) => (ih (both_right (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s) h)))
+        (fun (nd : Holds (neq e d) -> Falsity) => bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (pick WFL (neq e y) (wfdrop e t) (wSub d x y (wfdrop e t)))) (setReg s (cntN e) v)) (neq e x)
+        (fun (yy : Holds (neq e x)) => (ih (both_right (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s) h)))
+        (fun (nx : Holds (neq e x) -> Falsity) => bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (wSub d x y (wfdrop e t))) (setReg s (cntN e) v)) (neq e y)
+        (fun (yy : Holds (neq e y)) => (ih (both_right (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s) h)))
+        (fun (ny : Holds (neq e y) -> Falsity) => both_intro (SubV (setReg s (cntN e) v) (cntN d) (cntN x) (cntN y)) (WSat (wfdrop e t) (setReg s (cntN e) v)) (sub_keep e v d x y s nd nx ny (both_left (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s) h)) (ih (both_right (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s) h))))))
+    (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WfDropM e v s t) (h : Both (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (pick WFL (neq e x) (wfdrop e t) (pick WFL (neq e y) (wfdrop e t) (wDif d x y (wfdrop e t))))) (setReg s (cntN e) v)) (neq e d)
+        (fun (yy : Holds (neq e d)) => (ih (both_right (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s) h)))
+        (fun (nd : Holds (neq e d) -> Falsity) => bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (pick WFL (neq e y) (wfdrop e t) (wDif d x y (wfdrop e t)))) (setReg s (cntN e) v)) (neq e x)
+        (fun (yy : Holds (neq e x)) => (ih (both_right (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s) h)))
+        (fun (nx : Holds (neq e x) -> Falsity) => bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (wDif d x y (wfdrop e t))) (setReg s (cntN e) v)) (neq e y)
+        (fun (yy : Holds (neq e y)) => (ih (both_right (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s) h)))
+        (fun (ny : Holds (neq e y) -> Falsity) => both_intro (DifP (setReg s (cntN e) v) (cntN d) (cntN x) (cntN y)) (WSat (wfdrop e t) (setReg s (cntN e) v)) (dif_keep e v d x y s nd nx ny (both_left (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s) h)) (ih (both_right (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s) h))))))
+    (fun (x : N) (y : N) (t : WFL) (ih : WfDropM e v s t) (h : Both (EqP s (cntN x) (cntN y)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (pick WFL (neq e y) (wfdrop e t) (wEqv x y (wfdrop e t)))) (setReg s (cntN e) v)) (neq e x)
+        (fun (yy : Holds (neq e x)) => (ih (both_right (EqP s (cntN x) (cntN y)) (WSat t s) h)))
+        (fun (nx : Holds (neq e x) -> Falsity) => bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (wEqv x y (wfdrop e t))) (setReg s (cntN e) v)) (neq e y)
+        (fun (yy : Holds (neq e y)) => (ih (both_right (EqP s (cntN x) (cntN y)) (WSat t s) h)))
+        (fun (ny : Holds (neq e y) -> Falsity) => both_intro (EqP (setReg s (cntN e) v) (cntN x) (cntN y)) (WSat (wfdrop e t) (setReg s (cntN e) v)) (eq_keep e v x y s nx ny (both_left (EqP s (cntN x) (cntN y)) (WSat t s) h)) (ih (both_right (EqP s (cntN x) (cntN y)) (WSat t s) h)))))
+    (fun (y : N) (k : N) (t : WFL) (ih : WfDropM e v s t) (h : Both (LtV s (cntN y) (cntN k)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (wLt y k (wfdrop e t))) (setReg s (cntN e) v)) (neq e y)
+        (fun (yy : Holds (neq e y)) => (ih (both_right (LtV s (cntN y) (cntN k)) (WSat t s) h)))
+        (fun (ny : Holds (neq e y) -> Falsity) => both_intro (LtV (setReg s (cntN e) v) (cntN y) (cntN k)) (WSat (wfdrop e t) (setReg s (cntN e) v)) (lt_keep e v y k s ny (both_left (LtV s (cntN y) (cntN k)) (WSat t s) h)) (ih (both_right (LtV s (cntN y) (cntN k)) (WSat t s) h))))
+    (fun (x : N) (kc : N) (r : N) (t : WFL) (ih : WfDropM e v s t) (h : Both (OffV s (cntN x) (cntN kc) (cntN r)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (pick WFL (neq e r) (wfdrop e t) (wOff x kc r (wfdrop e t)))) (setReg s (cntN e) v)) (neq e x)
+        (fun (yy : Holds (neq e x)) => (ih (both_right (OffV s (cntN x) (cntN kc) (cntN r)) (WSat t s) h)))
+        (fun (nx : Holds (neq e x) -> Falsity) => bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (wOff x kc r (wfdrop e t))) (setReg s (cntN e) v)) (neq e r)
+        (fun (yy : Holds (neq e r)) => (ih (both_right (OffV s (cntN x) (cntN kc) (cntN r)) (WSat t s) h)))
+        (fun (nr : Holds (neq e r) -> Falsity) => both_intro (OffV (setReg s (cntN e) v) (cntN x) (cntN kc) (cntN r)) (WSat (wfdrop e t) (setReg s (cntN e) v)) (off_keep e v x kc r s nx nr (both_left (OffV s (cntN x) (cntN kc) (cntN r)) (WSat t s) h)) (ih (both_right (OffV s (cntN x) (cntN kc) (cntN r)) (WSat t s) h)))))
+    (fun (tb : N) (b : N) (j : N) (dd : N) (t : WFL) (ih : WfDropM e v s t) (h : Both (TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (wTab tb b j dd (wfdrop e t))) (setReg s (cntN e) v)) (neq e j)
+        (fun (yy : Holds (neq e j)) => (ih (both_right (TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)) (WSat t s) h)))
+        (fun (nj : Holds (neq e j) -> Falsity) => both_intro (TabR (setReg s (cntN e) v) (cntN tb) (cntN b) (cntN j) (cntN dd)) (WSat (wfdrop e t) (setReg s (cntN e) v)) (tab_keep e v tb b j dd s nj (both_left (TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)) (WSat t s) h)) (ih (both_right (TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)) (WSat t s) h))))
+    (fun (ph : N) (j : N) (x : N) (y : N) (k : N) (t : WFL) (ih : WfDropM e v s t) (h : Both (BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (pick WFL (neq e x) (wfdrop e t) (pick WFL (neq e y) (wfdrop e t) (pick WFL (neq e k) (wfdrop e t) (wBts ph j x y k (wfdrop e t)))))) (setReg s (cntN e) v)) (neq e j)
+        (fun (yy : Holds (neq e j)) => (ih (both_right (BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)) (WSat t s) h)))
+        (fun (nj : Holds (neq e j) -> Falsity) => bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (pick WFL (neq e y) (wfdrop e t) (pick WFL (neq e k) (wfdrop e t) (wBts ph j x y k (wfdrop e t))))) (setReg s (cntN e) v)) (neq e x)
+        (fun (yy : Holds (neq e x)) => (ih (both_right (BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)) (WSat t s) h)))
+        (fun (nx : Holds (neq e x) -> Falsity) => bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (pick WFL (neq e k) (wfdrop e t) (wBts ph j x y k (wfdrop e t)))) (setReg s (cntN e) v)) (neq e y)
+        (fun (yy : Holds (neq e y)) => (ih (both_right (BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)) (WSat t s) h)))
+        (fun (ny : Holds (neq e y) -> Falsity) => bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (wBts ph j x y k (wfdrop e t))) (setReg s (cntN e) v)) (neq e k)
+        (fun (yy : Holds (neq e k)) => (ih (both_right (BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)) (WSat t s) h)))
+        (fun (nk : Holds (neq e k) -> Falsity) => both_intro (BitR (setReg s (cntN e) v) (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)) (WSat (wfdrop e t) (setReg s (cntN e) v)) (bit_keep e v ph j x y k s nj nx ny nk (both_left (BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)) (WSat t s) h)) (ih (both_right (BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)) (WSat t s) h)))))))
+    (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : WfDropM e v s t) (h : Both (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (pick WFL (neq e qn) (wfdrop e t) (wQue qb qm qn qd qi (wfdrop e t)))) (setReg s (cntN e) v)) (neq e qm)
+        (fun (yy : Holds (neq e qm)) => (ih (both_right (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s) h)))
+        (fun (nm : Holds (neq e qm) -> Falsity) => bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (wQue qb qm qn qd qi (wfdrop e t))) (setReg s (cntN e) v)) (neq e qn)
+        (fun (yy : Holds (neq e qn)) => (ih (both_right (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s) h)))
+        (fun (nn : Holds (neq e qn) -> Falsity) => both_intro (QueV (setReg s (cntN e) v) (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat (wfdrop e t) (setReg s (cntN e) v)) (que_keep e v qb qm qn qd qi s nm nn (both_left (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s) h)) (ih (both_right (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s) h)))))
+    (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : WfDropM e v s t) (h : Both (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (pick WFL (neq e lm) (wfdrop e t) (wLe lj lm lk (wfdrop e t)))) (setReg s (cntN e) v)) (neq e lj)
+        (fun (yy : Holds (neq e lj)) => (ih (both_right (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h)))
+        (fun (nm : Holds (neq e lj) -> Falsity) => bit_cases (fun (z : Bit) => WSat (pick WFL z (wfdrop e t) (wLe lj lm lk (wfdrop e t))) (setReg s (cntN e) v)) (neq e lm)
+        (fun (yy : Holds (neq e lm)) => (ih (both_right (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h)))
+        (fun (nn : Holds (neq e lm) -> Falsity) => both_intro (LeP (setReg s (cntN e) v) (cntN lj) (cntN lm) (cntN lk)) (WSat (wfdrop e t) (setReg s (cntN e) v)) (le_keep e v lj lm lk s nm nn (both_left (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h)) (ih (both_right (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h)))))
+def wstore : WFL -> WFL := wfRec (fun (w : WFL) => WFL) wNil
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WFL) => ih)
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WFL) => ih)
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WFL) => wSub d x y ih)
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WFL) => wDif d x y ih)
+  (fun (x : N) (y : N) (t : WFL) (ih : WFL) => wEqv x y ih)
+  (fun (y : N) (k : N) (t : WFL) (ih : WFL) => wLt y k ih)
+  (fun (x : N) (kc : N) (r : N) (t : WFL) (ih : WFL) => wOff x kc r ih)
+  (fun (tb : N) (b : N) (j : N) (dd : N) (t : WFL) (ih : WFL) => ih)
+  (fun (ph : N) (j : N) (x : N) (y : N) (k : N) (t : WFL) (ih : WFL) => wBts ph j x y k ih)
+  (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : WFL) => ih)
+  (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : WFL) => wLe lj lm lk ih)
+def WStM : Word -> Word -> MSt -> WFL -> Prop := fun (xa : Word) (v : Word) (s : MSt) (w : WFL) => WSat w s -> WSat (wstore w) (setMem s xa v)
+theorem wstore_sound : forall (xa : Word) (v : Word) (s : MSt) (w : WFL), WStM xa v s w
+  by term fun (xa : Word) (v : Word) (s : MSt) => wfInd (WStM xa v s)
+    (fun (h : Truth) => h)
+    (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WStM xa v s t) (h : Both (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s)) => ih (both_right (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h))
+    (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WStM xa v s t) (h : Both (CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s)) => ih (both_right (CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h))
+    (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WStM xa v s t) (h : Both (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s)) => both_intro (SubV (setMem s xa v) (cntN d) (cntN x) (cntN y)) (WSat (wstore t) (setMem s xa v)) (both_left (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s) h) (ih (both_right (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s) h)))
+    (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WStM xa v s t) (h : Both (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s)) => both_intro (DifP (setMem s xa v) (cntN d) (cntN x) (cntN y)) (WSat (wstore t) (setMem s xa v)) (both_left (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s) h) (ih (both_right (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s) h)))
+    (fun (x : N) (y : N) (t : WFL) (ih : WStM xa v s t) (h : Both (EqP s (cntN x) (cntN y)) (WSat t s)) => both_intro (EqP (setMem s xa v) (cntN x) (cntN y)) (WSat (wstore t) (setMem s xa v)) (both_left (EqP s (cntN x) (cntN y)) (WSat t s) h) (ih (both_right (EqP s (cntN x) (cntN y)) (WSat t s) h)))
+    (fun (y : N) (k : N) (t : WFL) (ih : WStM xa v s t) (h : Both (LtV s (cntN y) (cntN k)) (WSat t s)) => both_intro (LtV (setMem s xa v) (cntN y) (cntN k)) (WSat (wstore t) (setMem s xa v)) (both_left (LtV s (cntN y) (cntN k)) (WSat t s) h) (ih (both_right (LtV s (cntN y) (cntN k)) (WSat t s) h)))
+    (fun (x : N) (kc : N) (r : N) (t : WFL) (ih : WStM xa v s t) (h : Both (OffV s (cntN x) (cntN kc) (cntN r)) (WSat t s)) => both_intro (OffV (setMem s xa v) (cntN x) (cntN kc) (cntN r)) (WSat (wstore t) (setMem s xa v)) (both_left (OffV s (cntN x) (cntN kc) (cntN r)) (WSat t s) h) (ih (both_right (OffV s (cntN x) (cntN kc) (cntN r)) (WSat t s) h)))
+    (fun (tb : N) (b : N) (j : N) (dd : N) (t : WFL) (ih : WStM xa v s t) (h : Both (TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)) (WSat t s)) => ih (both_right (TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)) (WSat t s) h))
+    (fun (ph : N) (j : N) (x : N) (y : N) (k : N) (t : WFL) (ih : WStM xa v s t) (h : Both (BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)) (WSat t s)) => both_intro (BitR (setMem s xa v) (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)) (WSat (wstore t) (setMem s xa v)) (both_left (BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)) (WSat t s) h) (ih (both_right (BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)) (WSat t s) h)))
+    (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : WStM xa v s t) (h : Both (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s)) => ih (both_right (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s) h))
+    (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : WStM xa v s t) (h : Both (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s)) => both_intro (LeP (setMem s xa v) (cntN lj) (cntN lm) (cntN lk)) (WSat (wstore t) (setMem s xa v)) (both_left (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h) (ih (both_right (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h)))
+theorem eq2T : forall (a : N) (b : N) (a2 : N) (b2 : N), Holds (andB (neq a a2) (neq b b2)) ->
+    forall (P : Count -> Count -> Prop), P (cntN a2) (cntN b2) -> P (cntN a) (cntN b)
+  by term fun (a : N) (b : N) (a2 : N) (b2 : N) (h : Holds (andB (neq a a2) (neq b b2))) (P : Count -> Count -> Prop) (p : P (cntN a2) (cntN b2)) =>
+    eqTL a a2 (e_l (neq a a2) (neq b b2) h) (fun (A : Count) => P A (cntN b)) (eqTL b b2 (e_r (neq a a2) (neq b b2) h) (fun (B : Count) => P (cntN a2) B) p)
+theorem eq5T : forall (a : N) (b : N) (c : N) (d : N) (f : N) (a2 : N) (b2 : N) (c2 : N) (d2 : N) (f2 : N), Holds (andB (neq a a2) (same4 b c d f b2 c2 d2 f2)) ->
+    forall (P : Count -> Count -> Count -> Count -> Count -> Prop), P (cntN a2) (cntN b2) (cntN c2) (cntN d2) (cntN f2) -> P (cntN a) (cntN b) (cntN c) (cntN d) (cntN f)
+  by term fun (a : N) (b : N) (c : N) (d : N) (f : N) (a2 : N) (b2 : N) (c2 : N) (d2 : N) (f2 : N) (h : Holds (andB (neq a a2) (same4 b c d f b2 c2 d2 f2)))
+    (P : Count -> Count -> Count -> Count -> Count -> Prop) (p : P (cntN a2) (cntN b2) (cntN c2) (cntN d2) (cntN f2)) =>
+    eqTL a a2 (e_l (neq a a2) (same4 b c d f b2 c2 d2 f2) h) (fun (A : Count) => P A (cntN b) (cntN c) (cntN d) (cntN f))
+      (eq4T b c d f b2 c2 d2 f2 (e_r (neq a a2) (same4 b c d f b2 c2 d2 f2) h) (fun (B : Count) (C : Count) (D : Count) (E : Count) => P (cntN a2) B C D E) p)
+# Generic search: yes when some atom passes its kind's test.
+def wfAny : (N -> N -> N -> N -> Bit) -> (N -> N -> N -> N -> Bit) -> (N -> N -> N -> Bit) -> (N -> N -> N -> Bit) -> (N -> N -> Bit) -> (N -> N -> Bit) -> (N -> N -> N -> Bit) -> (N -> N -> N -> N -> Bit) -> (N -> N -> N -> N -> N -> Bit) -> WFL -> Bit := fun (q0 : N -> N -> N -> N -> Bit) (q1 : N -> N -> N -> N -> Bit) (q2 : N -> N -> N -> Bit) (q3 : N -> N -> N -> Bit) (q4 : N -> N -> Bit) (q5 : N -> N -> Bit) (q6 : N -> N -> N -> Bit) (q7 : N -> N -> N -> N -> Bit) (q8 : N -> N -> N -> N -> N -> Bit) => wfRec (fun (w : WFL) => Bit) no
+  (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : Bit) => pick Bit (q0 c12 c22 p2 j2) yes ih)
+  (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : Bit) => pick Bit (q1 c12 c22 p2 j2) yes ih)
+  (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : Bit) => pick Bit (q2 d2 x2 y2) yes ih)
+  (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : Bit) => pick Bit (q3 d2 x2 y2) yes ih)
+  (fun (x2 : N) (y2 : N) (t : WFL) (ih : Bit) => pick Bit (q4 x2 y2) yes ih)
+  (fun (y2 : N) (k2 : N) (t : WFL) (ih : Bit) => pick Bit (q5 y2 k2) yes ih)
+  (fun (x2 : N) (kc2 : N) (r2 : N) (t : WFL) (ih : Bit) => pick Bit (q6 x2 kc2 r2) yes ih)
+  (fun (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) (t : WFL) (ih : Bit) => pick Bit (q7 tb2 b2 j2 dd2) yes ih)
+  (fun (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) (t : WFL) (ih : Bit) => pick Bit (q8 ph2 j2 x2 y2 k2) yes ih)
+  (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : Bit) => ih)
+  (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : Bit) => ih)
+theorem wfAny_sound : forall (q0 : N -> N -> N -> N -> Bit) (q1 : N -> N -> N -> N -> Bit) (q2 : N -> N -> N -> Bit) (q3 : N -> N -> N -> Bit) (q4 : N -> N -> Bit) (q5 : N -> N -> Bit) (q6 : N -> N -> N -> Bit) (q7 : N -> N -> N -> N -> Bit) (q8 : N -> N -> N -> N -> N -> Bit) (G : MSt -> Prop), (forall (c12 : N) (c22 : N) (p2 : N) (j2 : N) (s : MSt), Holds (q0 c12 c22 p2 j2) -> WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2) -> G s) -> (forall (c12 : N) (c22 : N) (p2 : N) (j2 : N) (s : MSt), Holds (q1 c12 c22 p2 j2) -> CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2) -> G s) -> (forall (d2 : N) (x2 : N) (y2 : N) (s : MSt), Holds (q2 d2 x2 y2) -> SubV s (cntN d2) (cntN x2) (cntN y2) -> G s) -> (forall (d2 : N) (x2 : N) (y2 : N) (s : MSt), Holds (q3 d2 x2 y2) -> DifP s (cntN d2) (cntN x2) (cntN y2) -> G s) -> (forall (x2 : N) (y2 : N) (s : MSt), Holds (q4 x2 y2) -> EqP s (cntN x2) (cntN y2) -> G s) -> (forall (y2 : N) (k2 : N) (s : MSt), Holds (q5 y2 k2) -> LtV s (cntN y2) (cntN k2) -> G s) -> (forall (x2 : N) (kc2 : N) (r2 : N) (s : MSt), Holds (q6 x2 kc2 r2) -> OffV s (cntN x2) (cntN kc2) (cntN r2) -> G s) -> (forall (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) (s : MSt), Holds (q7 tb2 b2 j2 dd2) -> TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2) -> G s) -> (forall (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) (s : MSt), Holds (q8 ph2 j2 x2 y2 k2) -> BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2) -> G s) -> forall (w : WFL) (s : MSt), WSat w s -> Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 w) -> G s
+  by term fun (q0 : N -> N -> N -> N -> Bit) (q1 : N -> N -> N -> N -> Bit) (q2 : N -> N -> N -> Bit) (q3 : N -> N -> N -> Bit) (q4 : N -> N -> Bit) (q5 : N -> N -> Bit) (q6 : N -> N -> N -> Bit) (q7 : N -> N -> N -> N -> Bit) (q8 : N -> N -> N -> N -> N -> Bit) (G : MSt -> Prop) (h0 : forall (c12 : N) (c22 : N) (p2 : N) (j2 : N) (s : MSt), Holds (q0 c12 c22 p2 j2) -> WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2) -> G s) (h1 : forall (c12 : N) (c22 : N) (p2 : N) (j2 : N) (s : MSt), Holds (q1 c12 c22 p2 j2) -> CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2) -> G s) (h2 : forall (d2 : N) (x2 : N) (y2 : N) (s : MSt), Holds (q2 d2 x2 y2) -> SubV s (cntN d2) (cntN x2) (cntN y2) -> G s) (h3 : forall (d2 : N) (x2 : N) (y2 : N) (s : MSt), Holds (q3 d2 x2 y2) -> DifP s (cntN d2) (cntN x2) (cntN y2) -> G s) (h4 : forall (x2 : N) (y2 : N) (s : MSt), Holds (q4 x2 y2) -> EqP s (cntN x2) (cntN y2) -> G s) (h5 : forall (y2 : N) (k2 : N) (s : MSt), Holds (q5 y2 k2) -> LtV s (cntN y2) (cntN k2) -> G s) (h6 : forall (x2 : N) (kc2 : N) (r2 : N) (s : MSt), Holds (q6 x2 kc2 r2) -> OffV s (cntN x2) (cntN kc2) (cntN r2) -> G s) (h7 : forall (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) (s : MSt), Holds (q7 tb2 b2 j2 dd2) -> TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2) -> G s) (h8 : forall (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) (s : MSt), Holds (q8 ph2 j2 x2 y2 k2) -> BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2) -> G s) => wfInd (fun (w : WFL) => forall (s : MSt), WSat w s -> Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 w) -> G s)
+    (fun (s : MSt) (h : Truth) (yy : Holds no) => tb_no_false yy (G s))
+    (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : forall (s : MSt), WSat t s -> Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t) -> G s) (s : MSt) (h : Both (WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => Holds (pick Bit z yes (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) -> G s) (q0 c12 c22 p2 j2)
+        (fun (g : Holds (q0 c12 c22 p2 j2)) (yy : Holds yes) => h0 c12 c22 p2 j2 s g (both_left (WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s) h))
+        (fun (g : Holds (q0 c12 c22 p2 j2) -> Falsity) (yy : Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) => ih s (both_right (WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s) h) yy))
+    (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : forall (s : MSt), WSat t s -> Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t) -> G s) (s : MSt) (h : Both (CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => Holds (pick Bit z yes (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) -> G s) (q1 c12 c22 p2 j2)
+        (fun (g : Holds (q1 c12 c22 p2 j2)) (yy : Holds yes) => h1 c12 c22 p2 j2 s g (both_left (CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s) h))
+        (fun (g : Holds (q1 c12 c22 p2 j2) -> Falsity) (yy : Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) => ih s (both_right (CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s) h) yy))
+    (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : forall (s : MSt), WSat t s -> Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t) -> G s) (s : MSt) (h : Both (SubV s (cntN d2) (cntN x2) (cntN y2)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => Holds (pick Bit z yes (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) -> G s) (q2 d2 x2 y2)
+        (fun (g : Holds (q2 d2 x2 y2)) (yy : Holds yes) => h2 d2 x2 y2 s g (both_left (SubV s (cntN d2) (cntN x2) (cntN y2)) (WSat t s) h))
+        (fun (g : Holds (q2 d2 x2 y2) -> Falsity) (yy : Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) => ih s (both_right (SubV s (cntN d2) (cntN x2) (cntN y2)) (WSat t s) h) yy))
+    (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : forall (s : MSt), WSat t s -> Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t) -> G s) (s : MSt) (h : Both (DifP s (cntN d2) (cntN x2) (cntN y2)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => Holds (pick Bit z yes (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) -> G s) (q3 d2 x2 y2)
+        (fun (g : Holds (q3 d2 x2 y2)) (yy : Holds yes) => h3 d2 x2 y2 s g (both_left (DifP s (cntN d2) (cntN x2) (cntN y2)) (WSat t s) h))
+        (fun (g : Holds (q3 d2 x2 y2) -> Falsity) (yy : Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) => ih s (both_right (DifP s (cntN d2) (cntN x2) (cntN y2)) (WSat t s) h) yy))
+    (fun (x2 : N) (y2 : N) (t : WFL) (ih : forall (s : MSt), WSat t s -> Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t) -> G s) (s : MSt) (h : Both (EqP s (cntN x2) (cntN y2)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => Holds (pick Bit z yes (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) -> G s) (q4 x2 y2)
+        (fun (g : Holds (q4 x2 y2)) (yy : Holds yes) => h4 x2 y2 s g (both_left (EqP s (cntN x2) (cntN y2)) (WSat t s) h))
+        (fun (g : Holds (q4 x2 y2) -> Falsity) (yy : Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) => ih s (both_right (EqP s (cntN x2) (cntN y2)) (WSat t s) h) yy))
+    (fun (y2 : N) (k2 : N) (t : WFL) (ih : forall (s : MSt), WSat t s -> Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t) -> G s) (s : MSt) (h : Both (LtV s (cntN y2) (cntN k2)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => Holds (pick Bit z yes (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) -> G s) (q5 y2 k2)
+        (fun (g : Holds (q5 y2 k2)) (yy : Holds yes) => h5 y2 k2 s g (both_left (LtV s (cntN y2) (cntN k2)) (WSat t s) h))
+        (fun (g : Holds (q5 y2 k2) -> Falsity) (yy : Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) => ih s (both_right (LtV s (cntN y2) (cntN k2)) (WSat t s) h) yy))
+    (fun (x2 : N) (kc2 : N) (r2 : N) (t : WFL) (ih : forall (s : MSt), WSat t s -> Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t) -> G s) (s : MSt) (h : Both (OffV s (cntN x2) (cntN kc2) (cntN r2)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => Holds (pick Bit z yes (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) -> G s) (q6 x2 kc2 r2)
+        (fun (g : Holds (q6 x2 kc2 r2)) (yy : Holds yes) => h6 x2 kc2 r2 s g (both_left (OffV s (cntN x2) (cntN kc2) (cntN r2)) (WSat t s) h))
+        (fun (g : Holds (q6 x2 kc2 r2) -> Falsity) (yy : Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) => ih s (both_right (OffV s (cntN x2) (cntN kc2) (cntN r2)) (WSat t s) h) yy))
+    (fun (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) (t : WFL) (ih : forall (s : MSt), WSat t s -> Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t) -> G s) (s : MSt) (h : Both (TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => Holds (pick Bit z yes (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) -> G s) (q7 tb2 b2 j2 dd2)
+        (fun (g : Holds (q7 tb2 b2 j2 dd2)) (yy : Holds yes) => h7 tb2 b2 j2 dd2 s g (both_left (TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) (WSat t s) h))
+        (fun (g : Holds (q7 tb2 b2 j2 dd2) -> Falsity) (yy : Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) => ih s (both_right (TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) (WSat t s) h) yy))
+    (fun (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) (t : WFL) (ih : forall (s : MSt), WSat t s -> Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t) -> G s) (s : MSt) (h : Both (BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) (WSat t s)) =>
+      bit_cases (fun (z : Bit) => Holds (pick Bit z yes (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) -> G s) (q8 ph2 j2 x2 y2 k2)
+        (fun (g : Holds (q8 ph2 j2 x2 y2 k2)) (yy : Holds yes) => h8 ph2 j2 x2 y2 k2 s g (both_left (BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) (WSat t s) h))
+        (fun (g : Holds (q8 ph2 j2 x2 y2 k2) -> Falsity) (yy : Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t)) => ih s (both_right (BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) (WSat t s) h) yy))
+    (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : forall (s : MSt), WSat t s -> Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t) -> G s) (s : MSt) (h : Both (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s)) => ih s (both_right (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s) h))
+    (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : forall (s : MSt), WSat t s -> Holds (wfAny q0 q1 q2 q3 q4 q5 q6 q7 q8 t) -> G s) (s : MSt) (h : Both (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s)) => ih s (both_right (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h))
+def nT2 : N -> N -> Bit := fun (v0 : N) (v1 : N) => no
+def nT3 : N -> N -> N -> Bit := fun (v0 : N) (v1 : N) (v2 : N) => no
+def nT4 : N -> N -> N -> N -> Bit := fun (v0 : N) (v1 : N) (v2 : N) (v3 : N) => no
+def nT5 : N -> N -> N -> N -> N -> Bit := fun (v0 : N) (v1 : N) (v2 : N) (v3 : N) (v4 : N) => no
+theorem nkwWin : forall (G : MSt -> Prop) (c12 : N) (c22 : N) (p2 : N) (j2 : N) (s : MSt), Holds (nT4 c12 c22 p2 j2) -> WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2) -> G s
+  by term fun (G : MSt -> Prop) (c12 : N) (c22 : N) (p2 : N) (j2 : N) (s : MSt) (g : Holds no) (ha : WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) => tb_no_false g (G s)
+theorem nkwCel : forall (G : MSt -> Prop) (c12 : N) (c22 : N) (p2 : N) (j2 : N) (s : MSt), Holds (nT4 c12 c22 p2 j2) -> CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2) -> G s
+  by term fun (G : MSt -> Prop) (c12 : N) (c22 : N) (p2 : N) (j2 : N) (s : MSt) (g : Holds no) (ha : CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) => tb_no_false g (G s)
+theorem nkwSub : forall (G : MSt -> Prop) (d2 : N) (x2 : N) (y2 : N) (s : MSt), Holds (nT3 d2 x2 y2) -> SubV s (cntN d2) (cntN x2) (cntN y2) -> G s
+  by term fun (G : MSt -> Prop) (d2 : N) (x2 : N) (y2 : N) (s : MSt) (g : Holds no) (ha : SubV s (cntN d2) (cntN x2) (cntN y2)) => tb_no_false g (G s)
+theorem nkwDif : forall (G : MSt -> Prop) (d2 : N) (x2 : N) (y2 : N) (s : MSt), Holds (nT3 d2 x2 y2) -> DifP s (cntN d2) (cntN x2) (cntN y2) -> G s
+  by term fun (G : MSt -> Prop) (d2 : N) (x2 : N) (y2 : N) (s : MSt) (g : Holds no) (ha : DifP s (cntN d2) (cntN x2) (cntN y2)) => tb_no_false g (G s)
+theorem nkwEqv : forall (G : MSt -> Prop) (x2 : N) (y2 : N) (s : MSt), Holds (nT2 x2 y2) -> EqP s (cntN x2) (cntN y2) -> G s
+  by term fun (G : MSt -> Prop) (x2 : N) (y2 : N) (s : MSt) (g : Holds no) (ha : EqP s (cntN x2) (cntN y2)) => tb_no_false g (G s)
+theorem nkwLt : forall (G : MSt -> Prop) (y2 : N) (k2 : N) (s : MSt), Holds (nT2 y2 k2) -> LtV s (cntN y2) (cntN k2) -> G s
+  by term fun (G : MSt -> Prop) (y2 : N) (k2 : N) (s : MSt) (g : Holds no) (ha : LtV s (cntN y2) (cntN k2)) => tb_no_false g (G s)
+theorem nkwOff : forall (G : MSt -> Prop) (x2 : N) (kc2 : N) (r2 : N) (s : MSt), Holds (nT3 x2 kc2 r2) -> OffV s (cntN x2) (cntN kc2) (cntN r2) -> G s
+  by term fun (G : MSt -> Prop) (x2 : N) (kc2 : N) (r2 : N) (s : MSt) (g : Holds no) (ha : OffV s (cntN x2) (cntN kc2) (cntN r2)) => tb_no_false g (G s)
+theorem nkwTab : forall (G : MSt -> Prop) (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) (s : MSt), Holds (nT4 tb2 b2 j2 dd2) -> TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2) -> G s
+  by term fun (G : MSt -> Prop) (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) (s : MSt) (g : Holds no) (ha : TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) => tb_no_false g (G s)
+theorem nkwBts : forall (G : MSt -> Prop) (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) (s : MSt), Holds (nT5 ph2 j2 x2 y2 k2) -> BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2) -> G s
+  by term fun (G : MSt -> Prop) (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) (s : MSt) (g : Holds no) (ha : BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) => tb_no_false g (G s)
+def hWin : N -> N -> N -> N -> WFL -> Bit := fun (c1 : N) (c2 : N) (p : N) (j : N) => wfAny (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) => (same4 c1 c2 p j c12 c22 p2 j2)) nT4 nT3 nT3 nT2 nT2 nT3 nT4 nT5
+def HWinM : N -> N -> N -> N -> WFL -> Prop := fun (c1 : N) (c2 : N) (p : N) (j : N) (w : WFL) => forall (s : MSt), WSat w s -> Holds (hWin c1 c2 p j w) -> WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)
+theorem hWin_sound : forall (c1 : N) (c2 : N) (p : N) (j : N) (w : WFL), HWinM c1 c2 p j w
+  by term fun (c1 : N) (c2 : N) (p : N) (j : N) (w : WFL) (s : MSt) => wfAny_sound (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) => (same4 c1 c2 p j c12 c22 p2 j2)) nT4 nT3 nT3 nT2 nT2 nT3 nT4 nT5 (fun (s : MSt) => WinV s (cntN c1) (cntN c2) (cntN p) (cntN j))
+    (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (s : MSt) (g : Holds (same4 c1 c2 p j c12 c22 p2 j2)) (ha : WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) => eq4T c1 c2 p j c12 c22 p2 j2 g (fun (Z0 : Count) (Z1 : Count) (Z2 : Count) (Z3 : Count) => WinV s Z0 Z1 Z2 Z3) ha)
+    (nkwCel (fun (s : MSt) => WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)))
+    (nkwSub (fun (s : MSt) => WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)))
+    (nkwDif (fun (s : MSt) => WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)))
+    (nkwEqv (fun (s : MSt) => WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)))
+    (nkwLt (fun (s : MSt) => WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)))
+    (nkwOff (fun (s : MSt) => WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)))
+    (nkwTab (fun (s : MSt) => WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)))
+    (nkwBts (fun (s : MSt) => WinV s (cntN c1) (cntN c2) (cntN p) (cntN j))) w s
+def hCel : N -> N -> N -> N -> WFL -> Bit := fun (c1 : N) (c2 : N) (p : N) (j : N) => wfAny nT4 (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) => (same4 c1 c2 p j c12 c22 p2 j2)) nT3 nT3 nT2 nT2 nT3 nT4 nT5
+def HCelM : N -> N -> N -> N -> WFL -> Prop := fun (c1 : N) (c2 : N) (p : N) (j : N) (w : WFL) => forall (s : MSt), WSat w s -> Holds (hCel c1 c2 p j w) -> CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)
+theorem hCel_sound : forall (c1 : N) (c2 : N) (p : N) (j : N) (w : WFL), HCelM c1 c2 p j w
+  by term fun (c1 : N) (c2 : N) (p : N) (j : N) (w : WFL) (s : MSt) => wfAny_sound nT4 (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) => (same4 c1 c2 p j c12 c22 p2 j2)) nT3 nT3 nT2 nT2 nT3 nT4 nT5 (fun (s : MSt) => CelP s (cntN c1) (cntN c2) (cntN p) (cntN j))
+    (nkwWin (fun (s : MSt) => CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)))
+    (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (s : MSt) (g : Holds (same4 c1 c2 p j c12 c22 p2 j2)) (ha : CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) => eq4T c1 c2 p j c12 c22 p2 j2 g (fun (Z0 : Count) (Z1 : Count) (Z2 : Count) (Z3 : Count) => CelP s Z0 Z1 Z2 Z3) ha)
+    (nkwSub (fun (s : MSt) => CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)))
+    (nkwDif (fun (s : MSt) => CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)))
+    (nkwEqv (fun (s : MSt) => CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)))
+    (nkwLt (fun (s : MSt) => CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)))
+    (nkwOff (fun (s : MSt) => CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)))
+    (nkwTab (fun (s : MSt) => CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)))
+    (nkwBts (fun (s : MSt) => CelP s (cntN c1) (cntN c2) (cntN p) (cntN j))) w s
+def hSub : N -> N -> N -> WFL -> Bit := fun (d : N) (x : N) (y : N) => wfAny nT4 nT4 (fun (d2 : N) (x2 : N) (y2 : N) => (andB (neq d d2) (andB (neq x x2) (neq y y2)))) nT3 nT2 nT2 nT3 nT4 nT5
+def HSubM : N -> N -> N -> WFL -> Prop := fun (d : N) (x : N) (y : N) (w : WFL) => forall (s : MSt), WSat w s -> Holds (hSub d x y w) -> SubV s (cntN d) (cntN x) (cntN y)
+theorem hSub_sound : forall (d : N) (x : N) (y : N) (w : WFL), HSubM d x y w
+  by term fun (d : N) (x : N) (y : N) (w : WFL) (s : MSt) => wfAny_sound nT4 nT4 (fun (d2 : N) (x2 : N) (y2 : N) => (andB (neq d d2) (andB (neq x x2) (neq y y2)))) nT3 nT2 nT2 nT3 nT4 nT5 (fun (s : MSt) => SubV s (cntN d) (cntN x) (cntN y))
+    (nkwWin (fun (s : MSt) => SubV s (cntN d) (cntN x) (cntN y)))
+    (nkwCel (fun (s : MSt) => SubV s (cntN d) (cntN x) (cntN y)))
+    (fun (d2 : N) (x2 : N) (y2 : N) (s : MSt) (g : Holds (andB (neq d d2) (andB (neq x x2) (neq y y2)))) (ha : SubV s (cntN d2) (cntN x2) (cntN y2)) => eq3T d x y d2 x2 y2 g (fun (Z0 : Count) (Z1 : Count) (Z2 : Count) => SubV s Z0 Z1 Z2) ha)
+    (nkwDif (fun (s : MSt) => SubV s (cntN d) (cntN x) (cntN y)))
+    (nkwEqv (fun (s : MSt) => SubV s (cntN d) (cntN x) (cntN y)))
+    (nkwLt (fun (s : MSt) => SubV s (cntN d) (cntN x) (cntN y)))
+    (nkwOff (fun (s : MSt) => SubV s (cntN d) (cntN x) (cntN y)))
+    (nkwTab (fun (s : MSt) => SubV s (cntN d) (cntN x) (cntN y)))
+    (nkwBts (fun (s : MSt) => SubV s (cntN d) (cntN x) (cntN y))) w s
+def hDif : N -> N -> N -> WFL -> Bit := fun (d : N) (x : N) (y : N) => wfAny nT4 nT4 nT3 (fun (d2 : N) (x2 : N) (y2 : N) => (andB (neq d d2) (andB (neq x x2) (neq y y2)))) nT2 nT2 nT3 nT4 nT5
+def HDifM : N -> N -> N -> WFL -> Prop := fun (d : N) (x : N) (y : N) (w : WFL) => forall (s : MSt), WSat w s -> Holds (hDif d x y w) -> DifP s (cntN d) (cntN x) (cntN y)
+theorem hDif_sound : forall (d : N) (x : N) (y : N) (w : WFL), HDifM d x y w
+  by term fun (d : N) (x : N) (y : N) (w : WFL) (s : MSt) => wfAny_sound nT4 nT4 nT3 (fun (d2 : N) (x2 : N) (y2 : N) => (andB (neq d d2) (andB (neq x x2) (neq y y2)))) nT2 nT2 nT3 nT4 nT5 (fun (s : MSt) => DifP s (cntN d) (cntN x) (cntN y))
+    (nkwWin (fun (s : MSt) => DifP s (cntN d) (cntN x) (cntN y)))
+    (nkwCel (fun (s : MSt) => DifP s (cntN d) (cntN x) (cntN y)))
+    (nkwSub (fun (s : MSt) => DifP s (cntN d) (cntN x) (cntN y)))
+    (fun (d2 : N) (x2 : N) (y2 : N) (s : MSt) (g : Holds (andB (neq d d2) (andB (neq x x2) (neq y y2)))) (ha : DifP s (cntN d2) (cntN x2) (cntN y2)) => eq3T d x y d2 x2 y2 g (fun (Z0 : Count) (Z1 : Count) (Z2 : Count) => DifP s Z0 Z1 Z2) ha)
+    (nkwEqv (fun (s : MSt) => DifP s (cntN d) (cntN x) (cntN y)))
+    (nkwLt (fun (s : MSt) => DifP s (cntN d) (cntN x) (cntN y)))
+    (nkwOff (fun (s : MSt) => DifP s (cntN d) (cntN x) (cntN y)))
+    (nkwTab (fun (s : MSt) => DifP s (cntN d) (cntN x) (cntN y)))
+    (nkwBts (fun (s : MSt) => DifP s (cntN d) (cntN x) (cntN y))) w s
+def hEq : N -> N -> WFL -> Bit := fun (x : N) (y : N) => wfAny nT4 nT4 nT3 nT3 (fun (x2 : N) (y2 : N) => (andB (neq x x2) (neq y y2))) nT2 nT3 nT4 nT5
+def HEqM : N -> N -> WFL -> Prop := fun (x : N) (y : N) (w : WFL) => forall (s : MSt), WSat w s -> Holds (hEq x y w) -> EqP s (cntN x) (cntN y)
+theorem hEq_sound : forall (x : N) (y : N) (w : WFL), HEqM x y w
+  by term fun (x : N) (y : N) (w : WFL) (s : MSt) => wfAny_sound nT4 nT4 nT3 nT3 (fun (x2 : N) (y2 : N) => (andB (neq x x2) (neq y y2))) nT2 nT3 nT4 nT5 (fun (s : MSt) => EqP s (cntN x) (cntN y))
+    (nkwWin (fun (s : MSt) => EqP s (cntN x) (cntN y)))
+    (nkwCel (fun (s : MSt) => EqP s (cntN x) (cntN y)))
+    (nkwSub (fun (s : MSt) => EqP s (cntN x) (cntN y)))
+    (nkwDif (fun (s : MSt) => EqP s (cntN x) (cntN y)))
+    (fun (x2 : N) (y2 : N) (s : MSt) (g : Holds (andB (neq x x2) (neq y y2))) (ha : EqP s (cntN x2) (cntN y2)) => eq2T x y x2 y2 g (fun (Z0 : Count) (Z1 : Count) => EqP s Z0 Z1) ha)
+    (nkwLt (fun (s : MSt) => EqP s (cntN x) (cntN y)))
+    (nkwOff (fun (s : MSt) => EqP s (cntN x) (cntN y)))
+    (nkwTab (fun (s : MSt) => EqP s (cntN x) (cntN y)))
+    (nkwBts (fun (s : MSt) => EqP s (cntN x) (cntN y))) w s
+def hLt : N -> N -> WFL -> Bit := fun (y : N) (k : N) => wfAny nT4 nT4 nT3 nT3 nT2 (fun (y2 : N) (k2 : N) => (andB (neq y y2) (neq k k2))) nT3 nT4 nT5
+def HLtM : N -> N -> WFL -> Prop := fun (y : N) (k : N) (w : WFL) => forall (s : MSt), WSat w s -> Holds (hLt y k w) -> LtV s (cntN y) (cntN k)
+theorem hLt_sound : forall (y : N) (k : N) (w : WFL), HLtM y k w
+  by term fun (y : N) (k : N) (w : WFL) (s : MSt) => wfAny_sound nT4 nT4 nT3 nT3 nT2 (fun (y2 : N) (k2 : N) => (andB (neq y y2) (neq k k2))) nT3 nT4 nT5 (fun (s : MSt) => LtV s (cntN y) (cntN k))
+    (nkwWin (fun (s : MSt) => LtV s (cntN y) (cntN k)))
+    (nkwCel (fun (s : MSt) => LtV s (cntN y) (cntN k)))
+    (nkwSub (fun (s : MSt) => LtV s (cntN y) (cntN k)))
+    (nkwDif (fun (s : MSt) => LtV s (cntN y) (cntN k)))
+    (nkwEqv (fun (s : MSt) => LtV s (cntN y) (cntN k)))
+    (fun (y2 : N) (k2 : N) (s : MSt) (g : Holds (andB (neq y y2) (neq k k2))) (ha : LtV s (cntN y2) (cntN k2)) => eq2T y k y2 k2 g (fun (Z0 : Count) (Z1 : Count) => LtV s Z0 Z1) ha)
+    (nkwOff (fun (s : MSt) => LtV s (cntN y) (cntN k)))
+    (nkwTab (fun (s : MSt) => LtV s (cntN y) (cntN k)))
+    (nkwBts (fun (s : MSt) => LtV s (cntN y) (cntN k))) w s
+def hOff : N -> N -> N -> WFL -> Bit := fun (x : N) (kc : N) (r : N) => wfAny nT4 nT4 nT3 nT3 nT2 nT2 (fun (x2 : N) (kc2 : N) (r2 : N) => (andB (neq x x2) (andB (neq kc kc2) (neq r r2)))) nT4 nT5
+def HOffM : N -> N -> N -> WFL -> Prop := fun (x : N) (kc : N) (r : N) (w : WFL) => forall (s : MSt), WSat w s -> Holds (hOff x kc r w) -> OffV s (cntN x) (cntN kc) (cntN r)
+theorem hOff_sound : forall (x : N) (kc : N) (r : N) (w : WFL), HOffM x kc r w
+  by term fun (x : N) (kc : N) (r : N) (w : WFL) (s : MSt) => wfAny_sound nT4 nT4 nT3 nT3 nT2 nT2 (fun (x2 : N) (kc2 : N) (r2 : N) => (andB (neq x x2) (andB (neq kc kc2) (neq r r2)))) nT4 nT5 (fun (s : MSt) => OffV s (cntN x) (cntN kc) (cntN r))
+    (nkwWin (fun (s : MSt) => OffV s (cntN x) (cntN kc) (cntN r)))
+    (nkwCel (fun (s : MSt) => OffV s (cntN x) (cntN kc) (cntN r)))
+    (nkwSub (fun (s : MSt) => OffV s (cntN x) (cntN kc) (cntN r)))
+    (nkwDif (fun (s : MSt) => OffV s (cntN x) (cntN kc) (cntN r)))
+    (nkwEqv (fun (s : MSt) => OffV s (cntN x) (cntN kc) (cntN r)))
+    (nkwLt (fun (s : MSt) => OffV s (cntN x) (cntN kc) (cntN r)))
+    (fun (x2 : N) (kc2 : N) (r2 : N) (s : MSt) (g : Holds (andB (neq x x2) (andB (neq kc kc2) (neq r r2)))) (ha : OffV s (cntN x2) (cntN kc2) (cntN r2)) => eq3T x kc r x2 kc2 r2 g (fun (Z0 : Count) (Z1 : Count) (Z2 : Count) => OffV s Z0 Z1 Z2) ha)
+    (nkwTab (fun (s : MSt) => OffV s (cntN x) (cntN kc) (cntN r)))
+    (nkwBts (fun (s : MSt) => OffV s (cntN x) (cntN kc) (cntN r))) w s
+def hTab : N -> N -> N -> N -> WFL -> Bit := fun (tb : N) (b : N) (j : N) (dd : N) => wfAny nT4 nT4 nT3 nT3 nT2 nT2 nT3 (fun (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) => (same4 tb b j dd tb2 b2 j2 dd2)) nT5
+def HTabM : N -> N -> N -> N -> WFL -> Prop := fun (tb : N) (b : N) (j : N) (dd : N) (w : WFL) => forall (s : MSt), WSat w s -> Holds (hTab tb b j dd w) -> TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)
+theorem hTab_sound : forall (tb : N) (b : N) (j : N) (dd : N) (w : WFL), HTabM tb b j dd w
+  by term fun (tb : N) (b : N) (j : N) (dd : N) (w : WFL) (s : MSt) => wfAny_sound nT4 nT4 nT3 nT3 nT2 nT2 nT3 (fun (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) => (same4 tb b j dd tb2 b2 j2 dd2)) nT5 (fun (s : MSt) => TabR s (cntN tb) (cntN b) (cntN j) (cntN dd))
+    (nkwWin (fun (s : MSt) => TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)))
+    (nkwCel (fun (s : MSt) => TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)))
+    (nkwSub (fun (s : MSt) => TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)))
+    (nkwDif (fun (s : MSt) => TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)))
+    (nkwEqv (fun (s : MSt) => TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)))
+    (nkwLt (fun (s : MSt) => TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)))
+    (nkwOff (fun (s : MSt) => TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)))
+    (fun (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) (s : MSt) (g : Holds (same4 tb b j dd tb2 b2 j2 dd2)) (ha : TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) => eq4T tb b j dd tb2 b2 j2 dd2 g (fun (Z0 : Count) (Z1 : Count) (Z2 : Count) (Z3 : Count) => TabR s Z0 Z1 Z2 Z3) ha)
+    (nkwBts (fun (s : MSt) => TabR s (cntN tb) (cntN b) (cntN j) (cntN dd))) w s
+def hBit : N -> N -> N -> N -> N -> WFL -> Bit := fun (ph : N) (j : N) (x : N) (y : N) (k : N) => wfAny nT4 nT4 nT3 nT3 nT2 nT2 nT3 nT4 (fun (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) => (andB (neq ph ph2) (same4 j x y k j2 x2 y2 k2)))
+def HBitM : N -> N -> N -> N -> N -> WFL -> Prop := fun (ph : N) (j : N) (x : N) (y : N) (k : N) (w : WFL) => forall (s : MSt), WSat w s -> Holds (hBit ph j x y k w) -> BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)
+theorem hBit_sound : forall (ph : N) (j : N) (x : N) (y : N) (k : N) (w : WFL), HBitM ph j x y k w
+  by term fun (ph : N) (j : N) (x : N) (y : N) (k : N) (w : WFL) (s : MSt) => wfAny_sound nT4 nT4 nT3 nT3 nT2 nT2 nT3 nT4 (fun (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) => (andB (neq ph ph2) (same4 j x y k j2 x2 y2 k2))) (fun (s : MSt) => BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k))
+    (nkwWin (fun (s : MSt) => BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)))
+    (nkwCel (fun (s : MSt) => BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)))
+    (nkwSub (fun (s : MSt) => BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)))
+    (nkwDif (fun (s : MSt) => BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)))
+    (nkwEqv (fun (s : MSt) => BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)))
+    (nkwLt (fun (s : MSt) => BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)))
+    (nkwOff (fun (s : MSt) => BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)))
+    (nkwTab (fun (s : MSt) => BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)))
+    (fun (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) (s : MSt) (g : Holds (andB (neq ph ph2) (same4 j x y k j2 x2 y2 k2))) (ha : BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) => eq5T ph j x y k ph2 j2 x2 y2 k2 g (fun (Z0 : Count) (Z1 : Count) (Z2 : Count) (Z3 : Count) (Z4 : Count) => BitR s Z0 Z1 Z2 Z3 Z4) ha) w s
+# sub x y z with x off y and z records x = y - z.
+def wfsub : N -> N -> N -> WFL -> WFL := fun (x : N) (y : N) (z : N) (b : WFL) => pick WFL (neq x y) b (pick WFL (neq x z) b (wSub x y z b))
+def SubSt : N -> N -> N -> MSt -> MSt := fun (x : N) (y : N) (z : N) (s : MSt) => setReg s (cntN x) (bindW (regs s (cntN y)) (fun (v : Count) => bindW (regs s (cntN z)) (subW v)))
+theorem sub_new : forall (x : N) (y : N) (z : N) (s : MSt), (Holds (neq x y) -> Falsity) -> (Holds (neq x z) -> Falsity) -> SubV (SubSt x y z s) (cntN x) (cntN y) (cntN z)
+  by term fun (x : N) (y : N) (z : N) (s : MSt) (ny : Holds (neq x y) -> Falsity) (nz : Holds (neq x z) -> Falsity) (a : Count) (b : Count) (c : Count)
+    (ha : ResultW (regs (SubSt x y z s) (cntN x)) a) (hb : ResultW (regs (SubSt x y z s) (cntN y)) b) (hc : ResultW (regs (SubSt x y z s) (cntN z)) c) =>
+    (fun (b0 : ResultW (regs s (cntN y)) b) (c0 : ResultW (regs s (cntN z)) c) =>
+      reg_hit s (cntN x) (bindW (regs s (cntN y)) (fun (v : Count) => bindW (regs s (cntN z)) (subW v))) a
+        (both_left (regs (SubSt x y z s) (cntN x) a) (forall (u : Count), regs (SubSt x y z s) (cntN x) u -> EqN a u) ha) (subW b c a)
+        (fun (n : Count) (hn : regs s (cntN y) n) (h2 : bindW (regs s (cntN z)) (subW n) a) =>
+          h2 (subW b c a) (fun (m : Count) (hm : regs s (cntN z) m) (h3 : subW n m a) =>
+            nat_symm b n (both_right (regs s (cntN y) b) (forall (u : Count), regs s (cntN y) u -> EqN b u) b0 n hn) (fun (u : Count) => subW u c a)
+              (nat_symm c m (both_right (regs s (cntN z) c) (forall (u : Count), regs s (cntN z) u -> EqN c u) c0 m hm) (fun (u : Count) => subW n u a) h3))))
+      (reg_back s (cntN x) (bindW (regs s (cntN y)) (fun (v : Count) => bindW (regs s (cntN z)) (subW v))) (cntN y) b (ne_N x y ny) hb)
+      (reg_back s (cntN x) (bindW (regs s (cntN y)) (fun (v : Count) => bindW (regs s (cntN z)) (subW v))) (cntN z) c (ne_N x z nz) hc)
+theorem wsub_sound : forall (x : N) (y : N) (z : N) (b : WFL) (s : MSt), WSat b (SubSt x y z s) -> WSat (wfsub x y z b) (SubSt x y z s)
+  by term fun (x : N) (y : N) (z : N) (b : WFL) (s : MSt) (h : WSat b (SubSt x y z s)) =>
+    bit_cases (fun (zb : Bit) => WSat (pick WFL zb b (pick WFL (neq x z) b (wSub x y z b))) (SubSt x y z s)) (neq x y)
+      (fun (yy : Holds (neq x y)) => h)
+      (fun (ny : Holds (neq x y) -> Falsity) =>
+        bit_cases (fun (zb : Bit) => WSat (pick WFL zb b (wSub x y z b)) (SubSt x y z s)) (neq x z)
+          (fun (yy : Holds (neq x z)) => h)
+          (fun (nz : Holds (neq x z) -> Falsity) => both_intro (SubV (SubSt x y z s) (cntN x) (cntN y) (cntN z)) (WSat b (SubSt x y z s)) (sub_new x y z s ny nz) h))
+# add x x z with x = u - v and z = v - u records x = 0 <=> u = v.
+def AddSt : N -> N -> MSt -> MSt := fun (x : N) (z : N) (s : MSt) => setReg s (cntN x) (AddW x z s)
+# x - x is 0 (for the converse half of Dif).
+theorem add_self0 : forall (d : Count), IsCount d -> forall (a : Count), IsCount a -> EqN (addN a d) a -> EqN d zeroN
+  by term fun (d : Count) (hd : IsCount d) =>
+    count_ind (fun (a : Count) => EqN (addN a d) a -> EqN d zeroN)
+      (fun (e : EqN (addN zeroN d) zeroN) => nat_trans d (addN zeroN d) zeroN (nat_symm (addN zeroN d) d (nat_zero_add d hd)) e)
+      (fun (m : Count) (hm : IsCount m) (ih : EqN (addN m d) m -> EqN d zeroN) (e : EqN (addN (succN m) d) (succN m)) =>
+        ih (nat_succ_inj (addN m d) m (is_add m d hm hd) hm (nat_trans (succN (addN m d)) (addN (succN m) d) (succN m) (nat_symm (addN (succN m) d) (succN (addN m d)) (nat_succ_add m d)) e)))
+theorem sub_self0 : forall (a : Count) (x : Count), IsCount a -> subW a a x -> EqN x zeroN
+  by term fun (a : Count) (x : Count) (ha : IsCount a) (h : subW a a x) =>
+    h (fun (z : Count) => EqN z zeroN) (fun (l : LeN a a) => nat_refl zeroN)
+      (fun (d : Count) (hd : IsCount d) (e : EqN (addN a d) a) => add_self0 d hd a ha e)
+theorem dif_new : forall (x : N) (z : N) (u : N) (v : N) (s : MSt), AllNat s -> (Holds (neq x u) -> Falsity) -> (Holds (neq x v) -> Falsity) ->
+    SubV s (cntN x) (cntN u) (cntN v) -> SubV s (cntN z) (cntN v) (cntN u) -> DifP (AddSt x z s) (cntN x) (cntN u) (cntN v)
+  by term fun (x : N) (z : N) (u : N) (v : N) (s : MSt) (an : AllNat s) (nu : Holds (neq x u) -> Falsity) (nv : Holds (neq x v) -> Falsity)
+    (hx : SubV s (cntN x) (cntN u) (cntN v)) (hz : SubV s (cntN z) (cntN v) (cntN u)) (a : Count) (b : Count) (c : Count)
+    (ha : ResultW (regs (AddSt x z s) (cntN x)) a) (hb : ResultW (regs (AddSt x z s) (cntN u)) b) (hc : ResultW (regs (AddSt x z s) (cntN v)) c) =>
+    (fun (b0 : ResultW (regs s (cntN u)) b) (c0 : ResultW (regs s (cntN v)) c) =>
+      both_left (RegNat s) (MemNat s) an (cntN x) (cc x) (Both (EqN a zeroN -> EqN b c) (EqN b c -> EqN a zeroN)) (fun (X0 : Count) (iX : IsCount X0) (rX : ResultW (regs s (cntN x)) X0) =>
+        both_left (RegNat s) (MemNat s) an (cntN z) (cc z) (Both (EqN a zeroN -> EqN b c) (EqN b c -> EqN a zeroN)) (fun (Z0 : Count) (iZ : IsCount Z0) (rZ : ResultW (regs s (cntN z)) Z0) =>
+          (fun (ea : EqN (addN X0 Z0) a) => both_intro (EqN a zeroN -> EqN b c) (EqN b c -> EqN a zeroN)
+            (fun (ez : EqN a zeroN) => veq_diff b c X0 Z0 (res_count u b s an b0) (res_count v c s an c0) (hx X0 b c rX b0 c0) (hz Z0 c b rZ c0 b0) (nat_trans (addN X0 Z0) a zeroN ea ez))
+            (fun (ebc : EqN b c) =>
+              (fun (eX : EqN X0 zeroN) (eZ : EqN Z0 zeroN) =>
+                nat_trans a (addN X0 Z0) zeroN (nat_symm (addN X0 Z0) a ea)
+                  (eX (fun (w : Count) => EqN (addN X0 Z0) (addN w zeroN)) (eZ (fun (w : Count) => EqN (addN X0 Z0) (addN X0 w)) (nat_refl (addN X0 Z0)))))
+                (sub_self0 b X0 (res_count u b s an b0) (nat_symm b c ebc (fun (w : Count) => subW b w X0) (hx X0 b c rX b0 c0)))
+                (sub_self0 b Z0 (res_count u b s an b0) (nat_symm b c ebc (fun (w : Count) => subW w b Z0) (hz Z0 c b rZ c0 b0)))))
+            (vl_eq (regs (AddSt x z s) (cntN x)) (addN X0 Z0) a (val_add s (cntN x) (cntN x) (cntN z) X0 Z0 rX rZ) ha))))
+      (reg_back s (cntN x) (AddW x z s) (cntN u) b (ne_N x u nu) hb) (reg_back s (cntN x) (AddW x z s) (cntN v) c (ne_N x v nv) hc)
+def wdg : N -> N -> WFL -> WFL -> WFL -> WFL := fun (x : N) (z : N) (W0 : WFL) (base : WFL) => wfRec (fun (w : WFL) => WFL) base
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WFL) => ih)
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WFL) => ih)
+  (fun (d : N) (x2 : N) (y : N) (t : WFL) (ih : WFL) => pick WFL (neq x x2) ih (pick WFL (neq x y) ih (pick WFL (andB (neq x d) (hSub z y x2 W0)) (wDif x x2 y ih) ih)))
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WFL) => ih)
+  (fun (x : N) (y : N) (t : WFL) (ih : WFL) => ih)
+  (fun (y : N) (k : N) (t : WFL) (ih : WFL) => ih)
+  (fun (x : N) (kc : N) (r : N) (t : WFL) (ih : WFL) => ih)
+  (fun (tb : N) (b : N) (j : N) (dd : N) (t : WFL) (ih : WFL) => ih)
+  (fun (ph : N) (j : N) (x : N) (y : N) (k : N) (t : WFL) (ih : WFL) => ih)
+  (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : WFL) => ih)
+  (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : WFL) => ih)
+theorem dg_sound : forall (x : N) (z : N) (W0 : WFL) (base : WFL) (s : MSt), AllNat s -> WSat W0 s -> WSat base (AddSt x z s) -> forall (t : WFL), WSat t s -> WSat (wdg x z W0 base t) (AddSt x z s)
+  by term fun (x : N) (z : N) (W0 : WFL) (base : WFL) (s : MSt) (an : AllNat s) (h0 : WSat W0 s) (hb : WSat base (AddSt x z s)) =>
+    wfInd (fun (t : WFL) => WSat t s -> WSat (wdg x z W0 base t) (AddSt x z s)) (fun (h : Truth) => hb)
+    (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : WSat t s -> WSat (wdg x z W0 base t) (AddSt x z s)) (h : Both (WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s)) => (ih (both_right (WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s) h)))
+    (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : WSat t s -> WSat (wdg x z W0 base t) (AddSt x z s)) (h : Both (CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s)) => (ih (both_right (CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s) h)))
+    (fun (d : N) (u : N) (v : N) (t : WFL) (ih : WSat t s -> WSat (wdg x z W0 base t) (AddSt x z s)) (h : Both (SubV s (cntN d) (cntN u) (cntN v)) (WSat t s)) =>
+      bit_cases (fun (zb : Bit) => WSat (pick WFL zb (wdg x z W0 base t) (pick WFL (neq x v) (wdg x z W0 base t) (pick WFL (andB (neq x d) (hSub z v u W0)) (wDif x u v (wdg x z W0 base t)) (wdg x z W0 base t)))) (AddSt x z s)) (neq x u)
+        (fun (yy : Holds (neq x u)) => (ih (both_right (SubV s (cntN d) (cntN u) (cntN v)) (WSat t s) h)))
+        (fun (nu : Holds (neq x u) -> Falsity) =>
+          bit_cases (fun (zb : Bit) => WSat (pick WFL zb (wdg x z W0 base t) (pick WFL (andB (neq x d) (hSub z v u W0)) (wDif x u v (wdg x z W0 base t)) (wdg x z W0 base t))) (AddSt x z s)) (neq x v)
+            (fun (yy : Holds (neq x v)) => (ih (both_right (SubV s (cntN d) (cntN u) (cntN v)) (WSat t s) h)))
+            (fun (nv : Holds (neq x v) -> Falsity) =>
+              bit_cases (fun (zb : Bit) => WSat (pick WFL zb (wDif x u v (wdg x z W0 base t)) (wdg x z W0 base t)) (AddSt x z s)) (andB (neq x d) (hSub z v u W0))
+                (fun (g : Holds (andB (neq x d) (hSub z v u W0))) => both_intro (DifP (AddSt x z s) (cntN x) (cntN u) (cntN v)) (WSat (wdg x z W0 base t) (AddSt x z s))
+                  (dif_new x z u v s an nu nv (eqTL x d (e_l (neq x d) (hSub z v u W0) g) (fun (D : Count) => SubV s D (cntN u) (cntN v)) (both_left (SubV s (cntN d) (cntN u) (cntN v)) (WSat t s) h))
+                    (hSub_sound z v u W0 s h0 (e_r (neq x d) (hSub z v u W0) g))) (ih (both_right (SubV s (cntN d) (cntN u) (cntN v)) (WSat t s) h)))
+                (fun (ng : Holds (andB (neq x d) (hSub z v u W0)) -> Falsity) => (ih (both_right (SubV s (cntN d) (cntN u) (cntN v)) (WSat t s) h))))))
+    (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : WSat t s -> WSat (wdg x z W0 base t) (AddSt x z s)) (h : Both (DifP s (cntN d2) (cntN x2) (cntN y2)) (WSat t s)) => (ih (both_right (DifP s (cntN d2) (cntN x2) (cntN y2)) (WSat t s) h)))
+    (fun (x2 : N) (y2 : N) (t : WFL) (ih : WSat t s -> WSat (wdg x z W0 base t) (AddSt x z s)) (h : Both (EqP s (cntN x2) (cntN y2)) (WSat t s)) => (ih (both_right (EqP s (cntN x2) (cntN y2)) (WSat t s) h)))
+    (fun (y2 : N) (k2 : N) (t : WFL) (ih : WSat t s -> WSat (wdg x z W0 base t) (AddSt x z s)) (h : Both (LtV s (cntN y2) (cntN k2)) (WSat t s)) => (ih (both_right (LtV s (cntN y2) (cntN k2)) (WSat t s) h)))
+    (fun (x2 : N) (kc2 : N) (r2 : N) (t : WFL) (ih : WSat t s -> WSat (wdg x z W0 base t) (AddSt x z s)) (h : Both (OffV s (cntN x2) (cntN kc2) (cntN r2)) (WSat t s)) => (ih (both_right (OffV s (cntN x2) (cntN kc2) (cntN r2)) (WSat t s) h)))
+    (fun (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) (t : WFL) (ih : WSat t s -> WSat (wdg x z W0 base t) (AddSt x z s)) (h : Both (TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) (WSat t s)) => (ih (both_right (TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) (WSat t s) h)))
+    (fun (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) (t : WFL) (ih : WSat t s -> WSat (wdg x z W0 base t) (AddSt x z s)) (h : Both (BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) (WSat t s)) => (ih (both_right (BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) (WSat t s) h)))
+    (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : WSat t s -> WSat (wdg x z W0 base t) (AddSt x z s)) (h : Both (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s)) => ih (both_right (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s) h))
+    (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : WSat t s -> WSat (wdg x z W0 base t) (AddSt x z s)) (h : Both (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s)) => ih (both_right (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h))
+# A bump add x x z with z = 1 extends every window on x whose cell is checked.
+theorem reg_hitR : forall (s : MSt) (rd : Count) (v : Word) (n : Count), ResultW (regs (setReg s rd v) rd) n -> ResultW v n
+  by term fun (s : MSt) (rd : Count) (v : Word) (n : Count) (h : ResultW (regs (setReg s rd v) rd) n) =>
+    both_intro (v n) (forall (x : Count), v x -> EqN n x)
+      (reg_hit s rd v n (both_left (regs (setReg s rd v) rd n) (forall (x : Count), regs (setReg s rd v) rd x -> EqN n x) h))
+      (fun (x : Count) (vx : v x) => both_right (regs (setReg s rd v) rd n) (forall (x2 : Count), regs (setReg s rd v) rd x2 -> EqN n x2) h x
+        (fun (Z : Prop) (ka : EqN rd rd -> v x -> Z) (kb : (EqN rd rd -> VoidP) -> regs s rd x -> Z) => ka (nat_refl rd) vx))
+theorem add_k1 : forall (v : Count), IsCount v -> EqN (addN v (cntN k1)) (succN v)
+  by term fun (v : Count) (hv : IsCount v) =>
+    nat_trans (addN v (cntN k1)) (succN (addN v zeroN)) (succN v) (nat_add_succ v zeroN hv)
+      (nat_add_zero v hv (fun (x : Count) => EqN (succN (addN v zeroN)) (succN x)) (nat_refl (succN (addN v zeroN))))
+theorem bump_new : forall (x : N) (z : N) (k : N) (c1 : N) (c2 : N) (p : N) (s : MSt), AllNat s -> ResultW (regs s (cntN z)) (cntN k) -> Holds (neq k1 k) ->
+    (Holds (neq x p) -> Falsity) -> CelP s (cntN c1) (cntN c2) (cntN p) (cntN x) -> WinV s (cntN c1) (cntN c2) (cntN p) (cntN x) ->
+    WinV (AddSt x z s) (cntN c1) (cntN c2) (cntN p) (cntN x)
+  by term fun (x : N) (z : N) (k : N) (c1 : N) (c2 : N) (p : N) (s : MSt) (an : AllNat s) (hz : ResultW (regs s (cntN z)) (cntN k)) (e1 : Holds (neq k1 k))
+    (np : Holds (neq x p) -> Falsity) (hc : CelP s (cntN c1) (cntN c2) (cntN p) (cntN x)) (hw : WinV s (cntN c1) (cntN c2) (cntN p) (cntN x)) =>
+    both_left (RegNat s) (MemNat s) an (cntN x) (cc x) (WinV (AddSt x z s) (cntN c1) (cntN c2) (cntN p) (cntN x))
+      (fun (v : Count) (iv : IsCount v) (rv : ResultW (regs s (cntN x)) v) =>
+        rep_onto v iv (WinV (AddSt x z s) (cntN c1) (cntN c2) (cntN p) (cntN x)) (fun (n : Nat) (hn : Rep n v) =>
+          win_bump (cntN c1) (cntN c2) p x (AddW x z s) s v n np rv hn
+            (reg_hitR s (cntN x) (AddW x z s) (succN v)
+              (add_k1 v iv (fun (u : Count) => ResultW (regs (AddSt x z s) (cntN x)) u)
+                (eqTL k1 k e1 (fun (K : Count) => ResultW (regs (AddSt x z s) (cntN x)) (addN v K)) (val_add s (cntN x) (cntN x) (cntN z) v (cntN k) rv hz))))
+            (fun (P : Count) (hP : ResultW (regs s (cntN p)) P) => hc P v hP rv) hw))
+# j = j + z with z = 1 turns k = 1 into k = 0.
+theorem le_inc : forall (j : N) (z : N) (m : N) (s : MSt), (Holds (neq j m) -> Falsity) -> AllNat s -> ResultW (regs s (cntN z)) (cntN (n1 nz)) ->
+    LeP s (cntN j) (cntN m) (cntN (n1 nz)) -> LeP (AddSt j z s) (cntN j) (cntN m) (cntN nz)
+  by term fun (j : N) (z : N) (m : N) (s : MSt) (nm : Holds (neq j m) -> Falsity) (an : AllNat s) (hz : ResultW (regs s (cntN z)) (cntN (n1 nz)))
+    (l : LeP s (cntN j) (cntN m) (cntN (n1 nz))) (a : Count) (b : Count)
+    (ha : ResultW (regs (AddSt j z s) (cntN j)) a) (hb : ResultW (regs (AddSt j z s) (cntN m)) b) =>
+    both_left (RegNat s) (MemNat s) an (cntN j) (cc j) (LeN a b)
+      (fun (v : Count) (iv : IsCount v) (rv : ResultW (regs s (cntN j)) v) =>
+        vl_eq (regs (AddSt j z s) (cntN j)) (addN v (cntN (n1 nz))) a (val_add s (cntN j) (cntN j) (cntN z) v (cntN (n1 nz)) rv hz) ha (fun (w : Count) => LeN w b)
+          (nat_add_comm (cntN (n1 nz)) v (cc (n1 nz)) iv (fun (w : Count) => LeN w b)
+            (l v b rv (reg_back s (cntN j) (AddW j z s) (cntN m) b (ne_N j m nm) hb))))
+def bg : N -> WFL -> WFL -> WFL -> WFL := fun (x : N) (W0 : WFL) (base : WFL) => wfRec (fun (w : WFL) => WFL) base
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WFL) => pick WFL (neq x j) (pick WFL (neq x p) ih (pick WFL (hCel c1 c2 p x W0) (wWin c1 c2 p x ih) ih)) ih)
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WFL) => ih)
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WFL) => ih)
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WFL) => ih)
+  (fun (x : N) (y : N) (t : WFL) (ih : WFL) => ih)
+  (fun (y : N) (k : N) (t : WFL) (ih : WFL) => ih)
+  (fun (x : N) (kc : N) (r : N) (t : WFL) (ih : WFL) => ih)
+  (fun (tb : N) (b : N) (j : N) (dd : N) (t : WFL) (ih : WFL) => ih)
+  (fun (ph : N) (j : N) (x : N) (y : N) (k : N) (t : WFL) (ih : WFL) => ih)
+  (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : WFL) => ih)
+  (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : WFL) => pick WFL (neq x lj) (pick WFL (neq x lm) ih (pick WFL (neq k1 lk) (wLe x lm nz ih) ih)) ih)
+theorem bg_sound : forall (x : N) (z : N) (k : N) (W0 : WFL) (base : WFL) (s : MSt), AllNat s -> ResultW (regs s (cntN z)) (cntN k) -> Holds (neq k1 k) ->
+    WSat W0 s -> WSat base (AddSt x z s) -> forall (t : WFL), WSat t s -> WSat (bg x W0 base t) (AddSt x z s)
+  by term fun (x : N) (z : N) (k : N) (W0 : WFL) (base : WFL) (s : MSt) (an : AllNat s) (hz : ResultW (regs s (cntN z)) (cntN k)) (e1 : Holds (neq k1 k))
+    (h0 : WSat W0 s) (hb : WSat base (AddSt x z s)) =>
+    wfInd (fun (t : WFL) => WSat t s -> WSat (bg x W0 base t) (AddSt x z s)) (fun (h : Truth) => hb)
+    (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WSat t s -> WSat (bg x W0 base t) (AddSt x z s)) (h : Both (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s)) =>
+      bit_cases (fun (zb : Bit) => WSat (pick WFL zb (pick WFL (neq x p) (bg x W0 base t) (pick WFL (hCel c1 c2 p x W0) (wWin c1 c2 p x (bg x W0 base t)) (bg x W0 base t))) (bg x W0 base t)) (AddSt x z s)) (neq x j)
+        (fun (ej : Holds (neq x j)) =>
+          bit_cases (fun (zb : Bit) => WSat (pick WFL zb (bg x W0 base t) (pick WFL (hCel c1 c2 p x W0) (wWin c1 c2 p x (bg x W0 base t)) (bg x W0 base t))) (AddSt x z s)) (neq x p)
+            (fun (yy : Holds (neq x p)) => (ih (both_right (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h)))
+            (fun (np : Holds (neq x p) -> Falsity) =>
+              bit_cases (fun (zb : Bit) => WSat (pick WFL zb (wWin c1 c2 p x (bg x W0 base t)) (bg x W0 base t)) (AddSt x z s)) (hCel c1 c2 p x W0)
+                (fun (hc : Holds (hCel c1 c2 p x W0)) => both_intro (WinV (AddSt x z s) (cntN c1) (cntN c2) (cntN p) (cntN x)) (WSat (bg x W0 base t) (AddSt x z s))
+                  (bump_new x z k c1 c2 p s an hz e1 np (hCel_sound c1 c2 p x W0 s h0 hc)
+                    (eqTL x j ej (fun (J : Count) => WinV s (cntN c1) (cntN c2) (cntN p) J) (both_left (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h))) (ih (both_right (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h)))
+                (fun (nc : Holds (hCel c1 c2 p x W0) -> Falsity) => (ih (both_right (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h)))))
+        (fun (nj : Holds (neq x j) -> Falsity) => (ih (both_right (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h))))
+    (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : WSat t s -> WSat (bg x W0 base t) (AddSt x z s)) (h : Both (CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s)) => (ih (both_right (CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s) h)))
+    (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : WSat t s -> WSat (bg x W0 base t) (AddSt x z s)) (h : Both (SubV s (cntN d2) (cntN x2) (cntN y2)) (WSat t s)) => (ih (both_right (SubV s (cntN d2) (cntN x2) (cntN y2)) (WSat t s) h)))
+    (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : WSat t s -> WSat (bg x W0 base t) (AddSt x z s)) (h : Both (DifP s (cntN d2) (cntN x2) (cntN y2)) (WSat t s)) => (ih (both_right (DifP s (cntN d2) (cntN x2) (cntN y2)) (WSat t s) h)))
+    (fun (x2 : N) (y2 : N) (t : WFL) (ih : WSat t s -> WSat (bg x W0 base t) (AddSt x z s)) (h : Both (EqP s (cntN x2) (cntN y2)) (WSat t s)) => (ih (both_right (EqP s (cntN x2) (cntN y2)) (WSat t s) h)))
+    (fun (y2 : N) (k2 : N) (t : WFL) (ih : WSat t s -> WSat (bg x W0 base t) (AddSt x z s)) (h : Both (LtV s (cntN y2) (cntN k2)) (WSat t s)) => (ih (both_right (LtV s (cntN y2) (cntN k2)) (WSat t s) h)))
+    (fun (x2 : N) (kc2 : N) (r2 : N) (t : WFL) (ih : WSat t s -> WSat (bg x W0 base t) (AddSt x z s)) (h : Both (OffV s (cntN x2) (cntN kc2) (cntN r2)) (WSat t s)) => (ih (both_right (OffV s (cntN x2) (cntN kc2) (cntN r2)) (WSat t s) h)))
+    (fun (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) (t : WFL) (ih : WSat t s -> WSat (bg x W0 base t) (AddSt x z s)) (h : Both (TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) (WSat t s)) => (ih (both_right (TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) (WSat t s) h)))
+    (fun (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) (t : WFL) (ih : WSat t s -> WSat (bg x W0 base t) (AddSt x z s)) (h : Both (BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) (WSat t s)) => (ih (both_right (BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) (WSat t s) h)))
+    (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : WSat t s -> WSat (bg x W0 base t) (AddSt x z s)) (h : Both (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s)) => ih (both_right (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s) h))
+    (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : WSat t s -> WSat (bg x W0 base t) (AddSt x z s)) (h : Both (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s)) =>
+      bit_cases (fun (zb : Bit) => WSat (pick WFL zb (pick WFL (neq x lm) (bg x W0 base t) (pick WFL (neq k1 lk) (wLe x lm nz (bg x W0 base t)) (bg x W0 base t))) (bg x W0 base t)) (AddSt x z s)) (neq x lj)
+        (fun (ej : Holds (neq x lj)) =>
+          bit_cases (fun (zb : Bit) => WSat (pick WFL zb (bg x W0 base t) (pick WFL (neq k1 lk) (wLe x lm nz (bg x W0 base t)) (bg x W0 base t))) (AddSt x z s)) (neq x lm)
+            (fun (em : Holds (neq x lm)) => ih (both_right (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h))
+            (fun (nm : Holds (neq x lm) -> Falsity) =>
+              bit_cases (fun (zb : Bit) => WSat (pick WFL zb (wLe x lm nz (bg x W0 base t)) (bg x W0 base t)) (AddSt x z s)) (neq k1 lk)
+                (fun (ek : Holds (neq k1 lk)) => both_intro (LeP (AddSt x z s) (cntN x) (cntN lm) (cntN nz)) (WSat (bg x W0 base t) (AddSt x z s))
+                  (le_inc x z lm s nm an (eqTL k1 k e1 (fun (K : Count) => ResultW (regs s (cntN z)) K) hz)
+                    (eqTL x lj ej (fun (J : Count) => LeP s J (cntN lm) (cntN k1)) (eqTL k1 lk ek (fun (K : Count) => LeP s (cntN lj) (cntN lm) K) (both_left (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h))))
+                  (ih (both_right (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h)))
+                (fun (nk : Holds (neq k1 lk) -> Falsity) => ih (both_right (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h))))
+        (fun (nj : Holds (neq x lj) -> Falsity) => ih (both_right (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h)))
+def offW : N -> N -> AL -> WFL -> WFL := fun (x : N) (z : N) (a : AL) (b : WFL) => pick WFL (neq x z) b (ovRec (fun (o : OV) => WFL) b (fun (c : N) => wOff x c z b) (look x a))
+theorem off_new : forall (x : N) (z : N) (c : N) (s : MSt), (Holds (neq x z) -> Falsity) -> ResultW (regs s (cntN x)) (cntN c) -> OffV (AddSt x z s) (cntN x) (cntN c) (cntN z)
+  by term fun (x : N) (z : N) (c : N) (s : MSt) (nz : Holds (neq x z) -> Falsity) (hc : ResultW (regs s (cntN x)) (cntN c)) (a : Count) (b : Count)
+    (ha : ResultW (regs (AddSt x z s) (cntN x)) a) (hb : ResultW (regs (AddSt x z s) (cntN z)) b) =>
+    vl_eq (regs (AddSt x z s) (cntN x)) (addN (cntN c) b) a (val_add s (cntN x) (cntN x) (cntN z) (cntN c) b hc (reg_back s (cntN x) (AddW x z s) (cntN z) b (ne_N x z nz) hb)) ha
+theorem offW_sound : forall (x : N) (z : N) (a : AL) (b : WFL) (s : MSt), Sat a s -> WSat b (AddSt x z s) -> WSat (offW x z a b) (AddSt x z s)
+  by term fun (x : N) (z : N) (a : AL) (b : WFL) (s : MSt) (ha : Sat a s) (h : WSat b (AddSt x z s)) =>
+    bit_cases (fun (zb : Bit) => WSat (pick WFL zb b (ovRec (fun (o : OV) => WFL) b (fun (c : N) => wOff x c z b) (look x a))) (AddSt x z s)) (neq x z)
+      (fun (yy : Holds (neq x z)) => h)
+      (fun (nz : Holds (neq x z) -> Falsity) =>
+        ovInd (fun (o : OV) => OVSat o (cntN x) s -> WSat (ovRec (fun (o2 : OV) => WFL) b (fun (c : N) => wOff x c z b) o) (AddSt x z s))
+          (fun (tt : Truth) => h)
+          (fun (c : N) (hc : ResultW (regs s (cntN x)) (cntN c)) => both_intro (OffV (AddSt x z s) (cntN x) (cntN c) (cntN z)) (WSat b (AddSt x z s)) (off_new x z c s nz hc) h)
+          (look x a) (look_sound x a s ha))
+def addW : N -> N -> N -> AL -> WFL -> WFL := fun (x : N) (y : N) (z : N) (a : AL) (w : WFL) => pick WFL (neq y x) (offW x z a (ovRec (fun (o : OV) => WFL) (wdg x z w (wfdrop x w) w) (fun (k : N) => pick WFL (neq k1 k) (bg x w (wdg x z w (wfdrop x w) w) w) (wdg x z w (wfdrop x w) w)) (look z a))) (wfdrop x w)
+theorem addW_sound : forall (x : N) (y : N) (z : N) (a : AL) (w : WFL) (s : MSt), AllNat s -> Sat a s -> WSat w s ->
+    WSat (addW x y z a w) (execB (addI (cntN x) (cntN y) (cntN z)) s)
+  by term fun (x : N) (y : N) (z : N) (a : AL) (w : WFL) (s : MSt) (an : AllNat s) (ha : Sat a s) (h : WSat w s) =>
+    bit_cases (fun (zb : Bit) => WSat (pick WFL zb (offW x z a (ovRec (fun (o : OV) => WFL) (wdg x z w (wfdrop x w) w) (fun (k : N) => pick WFL (neq k1 k) (bg x w (wdg x z w (wfdrop x w) w) w) (wdg x z w (wfdrop x w) w)) (look z a))) (wfdrop x w)) (execB (addI (cntN x) (cntN y) (cntN z)) s)) (neq y x)
+      (fun (ey : Holds (neq y x)) => eqTL y x ey (fun (Y : Count) => WSat (offW x z a (ovRec (fun (o : OV) => WFL) (wdg x z w (wfdrop x w) w) (fun (k : N) => pick WFL (neq k1 k) (bg x w (wdg x z w (wfdrop x w) w) w) (wdg x z w (wfdrop x w) w)) (look z a))) (execB (addI (cntN x) Y (cntN z)) s))
+        (offW_sound x z a (ovRec (fun (o : OV) => WFL) (wdg x z w (wfdrop x w) w) (fun (k : N) => pick WFL (neq k1 k) (bg x w (wdg x z w (wfdrop x w) w) w) (wdg x z w (wfdrop x w) w)) (look z a)) s ha ((fun (hd : WSat (wdg x z w (wfdrop x w) w) (AddSt x z s)) =>
+          ovInd (fun (o : OV) => OVSat o (cntN z) s -> WSat (ovRec (fun (o2 : OV) => WFL) (wdg x z w (wfdrop x w) w) (fun (k : N) => pick WFL (neq k1 k) (bg x w (wdg x z w (wfdrop x w) w) w) (wdg x z w (wfdrop x w) w)) o) (AddSt x z s))
+            (fun (tt : Truth) => hd)
+            (fun (k : N) (hk : ResultW (regs s (cntN z)) (cntN k)) =>
+              bit_cases (fun (zb : Bit) => WSat (pick WFL zb (bg x w (wdg x z w (wfdrop x w) w) w) (wdg x z w (wfdrop x w) w)) (AddSt x z s)) (neq k1 k)
+                (fun (e1 : Holds (neq k1 k)) => bg_sound x z k w (wdg x z w (wfdrop x w) w) s an hk e1 h hd w h)
+                (fun (ne : Holds (neq k1 k) -> Falsity) => hd))
+            (look z a) (look_sound z a s ha))
+          (dg_sound x z w (wfdrop x w) s an h (wdrop_sound x (AddW x z s) s w h) w h))))
+      (fun (ny : Holds (neq y x) -> Falsity) => wdrop_sound x (AddW y z s) s w h)
+def wzg : N -> WFL -> WFL -> WFL := fun (r : N) (base : WFL) => wfRec (fun (w : WFL) => WFL) base
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WFL) => ih)
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WFL) => ih)
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WFL) => ih)
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WFL) => pick WFL (neq r d) (wEqv x y ih) ih)
+  (fun (x : N) (y : N) (t : WFL) (ih : WFL) => ih)
+  (fun (y : N) (k : N) (t : WFL) (ih : WFL) => ih)
+  (fun (x : N) (kc : N) (r : N) (t : WFL) (ih : WFL) => ih)
+  (fun (tb : N) (b : N) (j : N) (dd : N) (t : WFL) (ih : WFL) => ih)
+  (fun (ph : N) (j : N) (x : N) (y : N) (k : N) (t : WFL) (ih : WFL) => ih)
+  (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : WFL) => ih)
+  (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : WFL) => ih)
+# A taken bz on r turns every Dif r x y into Eq x y.
+theorem zg_sound : forall (r : N) (base : WFL) (s : MSt), ResultW (regs s (cntN r)) zeroN -> WSat base s -> forall (t : WFL), WSat t s -> WSat (wzg r base t) s
+  by term fun (r : N) (base : WFL) (s : MSt) (z0 : ResultW (regs s (cntN r)) zeroN) (hb : WSat base s) =>
+    wfInd (fun (t : WFL) => WSat t s -> WSat (wzg r base t) s) (fun (h : Truth) => hb)
+    (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : WSat t s -> WSat (wzg r base t) s) (h : Both (WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s)) => (ih (both_right (WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s) h)))
+    (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : WSat t s -> WSat (wzg r base t) s) (h : Both (CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s)) => (ih (both_right (CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s) h)))
+    (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : WSat t s -> WSat (wzg r base t) s) (h : Both (SubV s (cntN d2) (cntN x2) (cntN y2)) (WSat t s)) => (ih (both_right (SubV s (cntN d2) (cntN x2) (cntN y2)) (WSat t s) h)))
+    (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WSat t s -> WSat (wzg r base t) s) (h : Both (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s)) =>
+      bit_cases (fun (zb : Bit) => WSat (pick WFL zb (wEqv x y (wzg r base t)) (wzg r base t)) s) (neq r d)
+        (fun (e : Holds (neq r d)) => both_intro (EqP s (cntN x) (cntN y)) (WSat (wzg r base t) s)
+          (fun (b : Count) (c : Count) (hb2 : ResultW (regs s (cntN x)) b) (hc : ResultW (regs s (cntN y)) c) =>
+            both_left (EqN zeroN zeroN -> EqN b c) (EqN b c -> EqN zeroN zeroN) (eqTL r d e (fun (D : Count) => DifP s D (cntN x) (cntN y)) (both_left (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s) h) zeroN b c z0 hb2 hc) (nat_refl zeroN)) (ih (both_right (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s) h)))
+        (fun (ne : Holds (neq r d) -> Falsity) => (ih (both_right (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s) h))))
+    (fun (x2 : N) (y2 : N) (t : WFL) (ih : WSat t s -> WSat (wzg r base t) s) (h : Both (EqP s (cntN x2) (cntN y2)) (WSat t s)) => (ih (both_right (EqP s (cntN x2) (cntN y2)) (WSat t s) h)))
+    (fun (y2 : N) (k2 : N) (t : WFL) (ih : WSat t s -> WSat (wzg r base t) s) (h : Both (LtV s (cntN y2) (cntN k2)) (WSat t s)) => (ih (both_right (LtV s (cntN y2) (cntN k2)) (WSat t s) h)))
+    (fun (x2 : N) (kc2 : N) (r2 : N) (t : WFL) (ih : WSat t s -> WSat (wzg r base t) s) (h : Both (OffV s (cntN x2) (cntN kc2) (cntN r2)) (WSat t s)) => (ih (both_right (OffV s (cntN x2) (cntN kc2) (cntN r2)) (WSat t s) h)))
+    (fun (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) (t : WFL) (ih : WSat t s -> WSat (wzg r base t) s) (h : Both (TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) (WSat t s)) => (ih (both_right (TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) (WSat t s) h)))
+    (fun (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) (t : WFL) (ih : WSat t s -> WSat (wzg r base t) s) (h : Both (BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) (WSat t s)) => (ih (both_right (BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) (WSat t s) h)))
+    (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : WSat t s -> WSat (wzg r base t) s) (h : Both (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s)) => ih (both_right (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s) h))
+    (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : WSat t s -> WSat (wzg r base t) s) (h : Both (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s)) => ih (both_right (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h))
+def zW : N -> WFL -> WFL := fun (r : N) (w : WFL) => wzg r w w
+# Entailment: membership, a window on a zero counter, or a cell from Eq and two loads.
+def zeroAt : N -> AL -> Bit := fun (j : N) (a : AL) => ovRec (fun (o : OV) => Bit) no (fun (k : N) => neq nz k) (look j a)
+theorem zeroAt_win : forall (c1 : N) (c2 : N) (p : N) (j : N) (a : AL) (s : MSt), Sat a s -> Holds (zeroAt j a) -> WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)
+  by term fun (c1 : N) (c2 : N) (p : N) (j : N) (a : AL) (s : MSt) (ha : Sat a s) (hz : Holds (zeroAt j a)) => win_nil (cntN c1) (cntN c2) p j s
+    (ovInd (fun (o : OV) => OVSat o (cntN j) s -> Holds (ovRec (fun (o2 : OV) => Bit) no (fun (k : N) => neq nz k) o) -> forall (v : Count), ResultW (regs s (cntN j)) v -> EqN v zeroN)
+      (fun (tt : Truth) (yy : Holds no) => tb_no_false yy (forall (v : Count), ResultW (regs s (cntN j)) v -> EqN v zeroN))
+      (fun (k : N) (hk : ResultW (regs s (cntN j)) (cntN k)) (e : Holds (neq nz k)) (v : Count) (hv : ResultW (regs s (cntN j)) v) =>
+        nat_symm zeroN v (vl_eq (regs s (cntN j)) zeroN v (eqTL nz k e (fun (K : Count) => ResultW (regs s (cntN j)) K) hk) hv))
+      (look j a) (look_sound j a s ha) hz)
+theorem zeroAt_val : forall (j : N) (a : AL) (s : MSt), Sat a s -> Holds (zeroAt j a) -> forall (v : Count), ResultW (regs s (cntN j)) v -> EqN v zeroN
+  by term fun (j : N) (a : AL) (s : MSt) (ha : Sat a s) (hz : Holds (zeroAt j a)) =>
+    ovInd (fun (o : OV) => OVSat o (cntN j) s -> Holds (ovRec (fun (o2 : OV) => Bit) no (fun (k : N) => neq nz k) o) -> forall (v : Count), ResultW (regs s (cntN j)) v -> EqN v zeroN)
+      (fun (tt : Truth) (yy : Holds no) => tb_no_false yy (forall (v : Count), ResultW (regs s (cntN j)) v -> EqN v zeroN))
+      (fun (k : N) (hk : ResultW (regs s (cntN j)) (cntN k)) (e : Holds (neq nz k)) (v : Count) (hv : ResultW (regs s (cntN j)) v) =>
+        nat_symm zeroN v (vl_eq (regs s (cntN j)) zeroN v (eqTL nz k e (fun (K : Count) => ResultW (regs s (cntN j)) K) hk) hv))
+      (look j a) (look_sound j a s ha) hz
+# Entailment intros: j = 0 gives Le j m 0; m = 0 gives an empty queue.
+theorem le_zintro : forall (j : N) (m : N) (k : N) (a : AL) (s : MSt), AllNat s -> Sat a s -> Holds (andB (neq k nz) (zeroAt j a)) -> LeP s (cntN j) (cntN m) (cntN k)
+  by term fun (j : N) (m : N) (k : N) (a : AL) (s : MSt) (an : AllNat s) (ha : Sat a s) (g : Holds (andB (neq k nz) (zeroAt j a))) =>
+    eqTL k nz (e_l (neq k nz) (zeroAt j a) g) (fun (K : Count) => LeP s (cntN j) (cntN m) K)
+      (fun (u : Count) (b : Count) (hu : ResultW (regs s (cntN j)) u) (hb : ResultW (regs s (cntN m)) b) =>
+        both_left (RegNat s) (MemNat s) an (cntN m) (cc m) (LeN u b)
+          (fun (v : Count) (iv : IsCount v) (rv : ResultW (regs s (cntN m)) v) =>
+            nat_symm u zeroN (zeroAt_val j a s ha (e_r (neq k nz) (zeroAt j a) g) u hu) (fun (w : Count) => LeN w b)
+              (vl_eq (regs s (cntN m)) v b rv hb (fun (w : Count) => LeN zeroN w) (nat_zero_le v iv))))
+theorem que_zintro : forall (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (a : AL) (s : MSt), Sat a s -> Holds (andB (neq qi nz) (zeroAt qm a)) ->
+    QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)
+  by term fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (a : AL) (s : MSt) (ha : Sat a s) (g : Holds (andB (neq qi nz) (zeroAt qm a))) =>
+    eqTL qi nz (e_l (neq qi nz) (zeroAt qm a) g) (fun (I : Count) => QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) I)
+      (fun (mm : Count) (nn : Count) (hm : ResultW (regs s (cntN qm)) mm) (hn : ResultW (regs s (cntN qn)) nn) (j : Count) (ij : IsCount j) (lt : LtN j (addN mm (cntN nz))) (e : Count)
+        (he : ResultW (mem s (addN (cntN qb) j)) e) =>
+        nat_not_succ_le_zero j (zeroAt_val qm a s ha (e_r (neq qi nz) (zeroAt qm a) g) mm hm (fun (w : Count) => LtN j (addN w (cntN nz))) lt) (LeN (addN (cntN qd) e) nn))
+def cF : N -> N -> N -> N -> LL -> WFL -> Bit := fun (c1 : N) (c2 : N) (p : N) (j : N) (l : LL) => wfRec (fun (w : WFL) => Bit) no
+  (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (x : N) (y : N) (t : WFL) (ih : Bit) => pick Bit (andB (hL2 x p j c1 l) (hL1 y j c2 l)) yes ih)
+  (fun (y2 : N) (k2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (x2 : N) (kc2 : N) (r2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : Bit) => ih)
+  (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : Bit) => ih)
+theorem cF_sound : forall (c1 : N) (c2 : N) (p : N) (j : N) (l : LL) (s : MSt), AllNat s -> LSat l s -> forall (t : WFL), WSat t s -> Holds (cF c1 c2 p j l t) -> CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)
+  by term fun (c1 : N) (c2 : N) (p : N) (j : N) (l : LL) (s : MSt) (an : AllNat s) (hl : LSat l s) =>
+    wfInd (fun (t : WFL) => WSat t s -> Holds (cF c1 c2 p j l t) -> CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (fun (h : Truth) (yy : Holds no) => tb_no_false yy (CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)))
+    (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : WSat t s -> Holds (cF c1 c2 p j l t) -> CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (h : Both (WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s)) => ih (both_right (WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s) h))
+    (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : WSat t s -> Holds (cF c1 c2 p j l t) -> CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (h : Both (CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s)) => ih (both_right (CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s) h))
+    (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : WSat t s -> Holds (cF c1 c2 p j l t) -> CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (h : Both (SubV s (cntN d2) (cntN x2) (cntN y2)) (WSat t s)) => ih (both_right (SubV s (cntN d2) (cntN x2) (cntN y2)) (WSat t s) h))
+    (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : WSat t s -> Holds (cF c1 c2 p j l t) -> CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (h : Both (DifP s (cntN d2) (cntN x2) (cntN y2)) (WSat t s)) => ih (both_right (DifP s (cntN d2) (cntN x2) (cntN y2)) (WSat t s) h))
+    (fun (x : N) (y : N) (t : WFL) (ih : WSat t s -> Holds (cF c1 c2 p j l t) -> CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (h : Both (EqP s (cntN x) (cntN y)) (WSat t s)) =>
+      bit_cases (fun (zb : Bit) => Holds (pick Bit zb yes (cF c1 c2 p j l t)) -> CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (andB (hL2 x p j c1 l) (hL1 y j c2 l))
+        (fun (g : Holds (andB (hL2 x p j c1 l) (hL1 y j c2 l))) (yy : Holds yes) (P : Count) (J : Count) (hP : ResultW (regs s (cntN p)) P) (hJ : ResultW (regs s (cntN j)) J) =>
+          both_left (RegNat s) (MemNat s) an (cntN x) (cc x) (CellTo s (addN (cntN c1) (addN P J)) (addN (cntN c2) J)) (fun (A : Count) (iA : IsCount A) (rA : ResultW (regs s (cntN x)) A) =>
+            both_left (RegNat s) (MemNat s) an (cntN y) (cc y) (CellTo s (addN (cntN c1) (addN P J)) (addN (cntN c2) J)) (fun (B : Count) (iB : IsCount B) (rB : ResultW (regs s (cntN y)) B) =>
+              cell_win s P J c1 c2 (res_count p P s an hP) (res_count j J s an hJ)
+                (cmp_cell x y p j c1 c2 s P J A B an (hL2_sound x p j c1 l s hl (e_l (hL2 x p j c1 l) (hL1 y j c2 l) g)) (hL1_sound y j c2 l s hl (e_r (hL2 x p j c1 l) (hL1 y j c2 l) g))
+                  hP hJ rA rB (both_left (EqP s (cntN x) (cntN y)) (WSat t s) h A B rA rB)))))
+        (fun (ng : Holds (andB (hL2 x p j c1 l) (hL1 y j c2 l)) -> Falsity) (yy : Holds (cF c1 c2 p j l t)) => ih (both_right (EqP s (cntN x) (cntN y)) (WSat t s) h) yy))
+    (fun (y2 : N) (k2 : N) (t : WFL) (ih : WSat t s -> Holds (cF c1 c2 p j l t) -> CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (h : Both (LtV s (cntN y2) (cntN k2)) (WSat t s)) => ih (both_right (LtV s (cntN y2) (cntN k2)) (WSat t s) h))
+    (fun (x2 : N) (kc2 : N) (r2 : N) (t : WFL) (ih : WSat t s -> Holds (cF c1 c2 p j l t) -> CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (h : Both (OffV s (cntN x2) (cntN kc2) (cntN r2)) (WSat t s)) => ih (both_right (OffV s (cntN x2) (cntN kc2) (cntN r2)) (WSat t s) h))
+    (fun (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) (t : WFL) (ih : WSat t s -> Holds (cF c1 c2 p j l t) -> CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (h : Both (TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) (WSat t s)) => ih (both_right (TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) (WSat t s) h))
+    (fun (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) (t : WFL) (ih : WSat t s -> Holds (cF c1 c2 p j l t) -> CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (h : Both (BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) (WSat t s)) => ih (both_right (BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) (WSat t s) h))
+    (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : WSat t s -> Holds (cF c1 c2 p j l t) -> CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (h : Both (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s)) => ih (both_right (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s) h))
+    (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : WSat t s -> Holds (cF c1 c2 p j l t) -> CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (h : Both (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s)) => ih (both_right (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h))
+# Exact membership of a Que atom in a source list.
+def hQue : N -> N -> N -> N -> N -> WFL -> Bit := fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) => wfRec (fun (w : WFL) => Bit) no
+  (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (x2 : N) (y2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (y2 : N) (k2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (x2 : N) (kc2 : N) (r2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (qb2 : N) (qm2 : N) (qn2 : N) (qd2 : N) (qi2 : N) (t : WFL) (ih : Bit) => pick Bit (andB (neq qb qb2) (same4 qm qn qd qi qm2 qn2 qd2 qi2)) yes ih)
+  (fun (lj2 : N) (lm2 : N) (lk2 : N) (t : WFL) (ih : Bit) => ih)
+theorem hQue_sound : forall (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (s : MSt) (t : WFL), WSat t s -> Holds (hQue qb qm qn qd qi t) -> QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)
+  by term fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (s : MSt) => wfInd (fun (t : WFL) => WSat t s -> Holds (hQue qb qm qn qd qi t) -> QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (fun (h : Truth) (g : Holds no) => tb_no_false g (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)))
+    (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : WSat t s -> Holds (hQue qb qm qn qd qi t) -> QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (h : Both (WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s)) => ih (both_right (WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s) h))
+    (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : WSat t s -> Holds (hQue qb qm qn qd qi t) -> QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (h : Both (CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s)) => ih (both_right (CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s) h))
+    (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : WSat t s -> Holds (hQue qb qm qn qd qi t) -> QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (h : Both (SubV s (cntN d2) (cntN x2) (cntN y2)) (WSat t s)) => ih (both_right (SubV s (cntN d2) (cntN x2) (cntN y2)) (WSat t s) h))
+    (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : WSat t s -> Holds (hQue qb qm qn qd qi t) -> QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (h : Both (DifP s (cntN d2) (cntN x2) (cntN y2)) (WSat t s)) => ih (both_right (DifP s (cntN d2) (cntN x2) (cntN y2)) (WSat t s) h))
+    (fun (x2 : N) (y2 : N) (t : WFL) (ih : WSat t s -> Holds (hQue qb qm qn qd qi t) -> QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (h : Both (EqP s (cntN x2) (cntN y2)) (WSat t s)) => ih (both_right (EqP s (cntN x2) (cntN y2)) (WSat t s) h))
+    (fun (y2 : N) (k2 : N) (t : WFL) (ih : WSat t s -> Holds (hQue qb qm qn qd qi t) -> QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (h : Both (LtV s (cntN y2) (cntN k2)) (WSat t s)) => ih (both_right (LtV s (cntN y2) (cntN k2)) (WSat t s) h))
+    (fun (x2 : N) (kc2 : N) (r2 : N) (t : WFL) (ih : WSat t s -> Holds (hQue qb qm qn qd qi t) -> QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (h : Both (OffV s (cntN x2) (cntN kc2) (cntN r2)) (WSat t s)) => ih (both_right (OffV s (cntN x2) (cntN kc2) (cntN r2)) (WSat t s) h))
+    (fun (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) (t : WFL) (ih : WSat t s -> Holds (hQue qb qm qn qd qi t) -> QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (h : Both (TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) (WSat t s)) => ih (both_right (TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) (WSat t s) h))
+    (fun (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) (t : WFL) (ih : WSat t s -> Holds (hQue qb qm qn qd qi t) -> QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (h : Both (BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) (WSat t s)) => ih (both_right (BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) (WSat t s) h))
+    (fun (qb2 : N) (qm2 : N) (qn2 : N) (qd2 : N) (qi2 : N) (t : WFL) (ih : WSat t s -> Holds (hQue qb qm qn qd qi t) -> QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (h : Both (QueV s (cntN qb2) (cntN qm2) (cntN qn2) (cntN qd2) (cntN qi2)) (WSat t s)) => bit_cases (fun (z : Bit) => Holds (pick Bit z yes (hQue qb qm qn qd qi t)) -> QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (andB (neq qb qb2) (same4 qm qn qd qi qm2 qn2 qd2 qi2))
+      (fun (e : Holds (andB (neq qb qb2) (same4 qm qn qd qi qm2 qn2 qd2 qi2))) (yy : Holds yes) => eq5T qb qm qn qd qi qb2 qm2 qn2 qd2 qi2 e (fun (A : Count) (B : Count) (C : Count) (D : Count) (E : Count) => QueV s A B C D E) (both_left (QueV s (cntN qb2) (cntN qm2) (cntN qn2) (cntN qd2) (cntN qi2)) (WSat t s) h))
+      (fun (ne : Holds (andB (neq qb qb2) (same4 qm qn qd qi qm2 qn2 qd2 qi2)) -> Falsity) (yy : Holds (hQue qb qm qn qd qi t)) => ih (both_right (QueV s (cntN qb2) (cntN qm2) (cntN qn2) (cntN qd2) (cntN qi2)) (WSat t s) h) yy))
+    (fun (lj2 : N) (lm2 : N) (lk2 : N) (t : WFL) (ih : WSat t s -> Holds (hQue qb qm qn qd qi t) -> QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (h : Both (LeP s (cntN lj2) (cntN lm2) (cntN lk2)) (WSat t s)) => ih (both_right (LeP s (cntN lj2) (cntN lm2) (cntN lk2)) (WSat t s) h))
+def hLe : N -> N -> N -> WFL -> Bit := fun (lj : N) (lm : N) (lk : N) => wfRec (fun (w : WFL) => Bit) no
+  (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (x2 : N) (y2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (y2 : N) (k2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (x2 : N) (kc2 : N) (r2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (qb2 : N) (qm2 : N) (qn2 : N) (qd2 : N) (qi2 : N) (t : WFL) (ih : Bit) => ih)
+  (fun (lj2 : N) (lm2 : N) (lk2 : N) (t : WFL) (ih : Bit) => pick Bit (andB (neq lj lj2) (andB (neq lm lm2) (neq lk lk2))) yes ih)
+theorem hLe_sound : forall (lj : N) (lm : N) (lk : N) (s : MSt) (t : WFL), WSat t s -> Holds (hLe lj lm lk t) -> LeP s (cntN lj) (cntN lm) (cntN lk)
+  by term fun (lj : N) (lm : N) (lk : N) (s : MSt) => wfInd (fun (t : WFL) => WSat t s -> Holds (hLe lj lm lk t) -> LeP s (cntN lj) (cntN lm) (cntN lk)) (fun (h : Truth) (g : Holds no) => tb_no_false g (LeP s (cntN lj) (cntN lm) (cntN lk)))
+    (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : WSat t s -> Holds (hLe lj lm lk t) -> LeP s (cntN lj) (cntN lm) (cntN lk)) (h : Both (WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s)) => ih (both_right (WinV s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s) h))
+    (fun (c12 : N) (c22 : N) (p2 : N) (j2 : N) (t : WFL) (ih : WSat t s -> Holds (hLe lj lm lk t) -> LeP s (cntN lj) (cntN lm) (cntN lk)) (h : Both (CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s)) => ih (both_right (CelP s (cntN c12) (cntN c22) (cntN p2) (cntN j2)) (WSat t s) h))
+    (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : WSat t s -> Holds (hLe lj lm lk t) -> LeP s (cntN lj) (cntN lm) (cntN lk)) (h : Both (SubV s (cntN d2) (cntN x2) (cntN y2)) (WSat t s)) => ih (both_right (SubV s (cntN d2) (cntN x2) (cntN y2)) (WSat t s) h))
+    (fun (d2 : N) (x2 : N) (y2 : N) (t : WFL) (ih : WSat t s -> Holds (hLe lj lm lk t) -> LeP s (cntN lj) (cntN lm) (cntN lk)) (h : Both (DifP s (cntN d2) (cntN x2) (cntN y2)) (WSat t s)) => ih (both_right (DifP s (cntN d2) (cntN x2) (cntN y2)) (WSat t s) h))
+    (fun (x2 : N) (y2 : N) (t : WFL) (ih : WSat t s -> Holds (hLe lj lm lk t) -> LeP s (cntN lj) (cntN lm) (cntN lk)) (h : Both (EqP s (cntN x2) (cntN y2)) (WSat t s)) => ih (both_right (EqP s (cntN x2) (cntN y2)) (WSat t s) h))
+    (fun (y2 : N) (k2 : N) (t : WFL) (ih : WSat t s -> Holds (hLe lj lm lk t) -> LeP s (cntN lj) (cntN lm) (cntN lk)) (h : Both (LtV s (cntN y2) (cntN k2)) (WSat t s)) => ih (both_right (LtV s (cntN y2) (cntN k2)) (WSat t s) h))
+    (fun (x2 : N) (kc2 : N) (r2 : N) (t : WFL) (ih : WSat t s -> Holds (hLe lj lm lk t) -> LeP s (cntN lj) (cntN lm) (cntN lk)) (h : Both (OffV s (cntN x2) (cntN kc2) (cntN r2)) (WSat t s)) => ih (both_right (OffV s (cntN x2) (cntN kc2) (cntN r2)) (WSat t s) h))
+    (fun (tb2 : N) (b2 : N) (j2 : N) (dd2 : N) (t : WFL) (ih : WSat t s -> Holds (hLe lj lm lk t) -> LeP s (cntN lj) (cntN lm) (cntN lk)) (h : Both (TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) (WSat t s)) => ih (both_right (TabR s (cntN tb2) (cntN b2) (cntN j2) (cntN dd2)) (WSat t s) h))
+    (fun (ph2 : N) (j2 : N) (x2 : N) (y2 : N) (k2 : N) (t : WFL) (ih : WSat t s -> Holds (hLe lj lm lk t) -> LeP s (cntN lj) (cntN lm) (cntN lk)) (h : Both (BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) (WSat t s)) => ih (both_right (BitR s (cntN ph2) (cntN j2) (cntN x2) (cntN y2) (cntN k2)) (WSat t s) h))
+    (fun (qb2 : N) (qm2 : N) (qn2 : N) (qd2 : N) (qi2 : N) (t : WFL) (ih : WSat t s -> Holds (hLe lj lm lk t) -> LeP s (cntN lj) (cntN lm) (cntN lk)) (h : Both (QueV s (cntN qb2) (cntN qm2) (cntN qn2) (cntN qd2) (cntN qi2)) (WSat t s)) => ih (both_right (QueV s (cntN qb2) (cntN qm2) (cntN qn2) (cntN qd2) (cntN qi2)) (WSat t s) h))
+    (fun (lj2 : N) (lm2 : N) (lk2 : N) (t : WFL) (ih : WSat t s -> Holds (hLe lj lm lk t) -> LeP s (cntN lj) (cntN lm) (cntN lk)) (h : Both (LeP s (cntN lj2) (cntN lm2) (cntN lk2)) (WSat t s)) => bit_cases (fun (z : Bit) => Holds (pick Bit z yes (hLe lj lm lk t)) -> LeP s (cntN lj) (cntN lm) (cntN lk)) (andB (neq lj lj2) (andB (neq lm lm2) (neq lk lk2)))
+      (fun (e : Holds (andB (neq lj lj2) (andB (neq lm lm2) (neq lk lk2)))) (yy : Holds yes) => eq3T lj lm lk lj2 lm2 lk2 e (fun (A : Count) (B : Count) (C : Count) => LeP s A B C) (both_left (LeP s (cntN lj2) (cntN lm2) (cntN lk2)) (WSat t s) h))
+      (fun (ne : Holds (andB (neq lj lj2) (andB (neq lm lm2) (neq lk lk2))) -> Falsity) (yy : Holds (hLe lj lm lk t)) => ih (both_right (LeP s (cntN lj2) (cntN lm2) (cntN lk2)) (WSat t s) h) yy))
+def wEnt : AL -> LL -> WFL -> WFL -> Bit := fun (a : AL) (l : LL) (src : WFL) => wfRec (fun (w : WFL) => Bit) yes
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : Bit) => pick Bit (hWin c1 c2 p j src) ih (andB (zeroAt j a) ih))
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : Bit) => pick Bit (hCel c1 c2 p j src) ih (andB (cF c1 c2 p j l src) ih))
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : Bit) => andB (hSub d x y src) ih)
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : Bit) => andB (hDif d x y src) ih)
+  (fun (x : N) (y : N) (t : WFL) (ih : Bit) => andB (hEq x y src) ih)
+  (fun (y : N) (k : N) (t : WFL) (ih : Bit) => andB (hLt y k src) ih)
+  (fun (x : N) (kc : N) (r : N) (t : WFL) (ih : Bit) => andB (hOff x kc r src) ih)
+  (fun (tb : N) (b : N) (j : N) (dd : N) (t : WFL) (ih : Bit) => andB (hTab tb b j dd src) ih)
+  (fun (ph : N) (j : N) (x : N) (y : N) (k : N) (t : WFL) (ih : Bit) => andB (hBit ph j x y k src) ih)
+  (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : Bit) => pick Bit (hQue qb qm qn qd qi src) ih (andB (andB (neq qi nz) (zeroAt qm a)) ih))
+  (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : Bit) => pick Bit (hLe lj lm lk src) ih (andB (andB (neq lk nz) (zeroAt lj a)) ih))
+theorem wEnt_sound : forall (a : AL) (l : LL) (src : WFL) (s : MSt), AllNat s -> Sat a s -> LSat l s -> WSat src s -> forall (t : WFL), Holds (wEnt a l src t) -> WSat t s
+  by term fun (a : AL) (l : LL) (src : WFL) (s : MSt) (an : AllNat s) (ha : Sat a s) (hl : LSat l s) (hs : WSat src s) =>
+    wfInd (fun (t : WFL) => Holds (wEnt a l src t) -> WSat t s) (fun (yy : Holds yes) => truth)
+    (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : Holds (wEnt a l src t) -> WSat t s) =>
+      bit_cases (fun (zb : Bit) => Holds (pick Bit zb (wEnt a l src t) (andB (zeroAt j a) (wEnt a l src t))) -> Both (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s)) (hWin c1 c2 p j src)
+        (fun (g : Holds (hWin c1 c2 p j src)) (yy : Holds (wEnt a l src t)) => both_intro (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) (hWin_sound c1 c2 p j src s hs g) (ih yy))
+        (fun (ng : Holds (hWin c1 c2 p j src) -> Falsity) (yy : Holds (andB (zeroAt j a) (wEnt a l src t))) => both_intro (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) (zeroAt_win c1 c2 p j a s ha (e_l (zeroAt j a) (wEnt a l src t) yy)) (ih (e_r (zeroAt j a) (wEnt a l src t) yy))))
+    (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : Holds (wEnt a l src t) -> WSat t s) =>
+      bit_cases (fun (zb : Bit) => Holds (pick Bit zb (wEnt a l src t) (andB (cF c1 c2 p j l src) (wEnt a l src t))) -> Both (CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s)) (hCel c1 c2 p j src)
+        (fun (g : Holds (hCel c1 c2 p j src)) (yy : Holds (wEnt a l src t)) => both_intro (CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) (hCel_sound c1 c2 p j src s hs g) (ih yy))
+        (fun (ng : Holds (hCel c1 c2 p j src) -> Falsity) (yy : Holds (andB (cF c1 c2 p j l src) (wEnt a l src t))) => both_intro (CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) (cF_sound c1 c2 p j l s an hl src hs (e_l (cF c1 c2 p j l src) (wEnt a l src t) yy)) (ih (e_r (cF c1 c2 p j l src) (wEnt a l src t) yy))))
+    (fun (d : N) (x : N) (y : N) (t : WFL) (ih : Holds (wEnt a l src t) -> WSat t s) (yy : Holds (andB (hSub d x y src) (wEnt a l src t))) =>
+      both_intro (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s) (hSub_sound d x y src s hs (e_l (hSub d x y src) (wEnt a l src t) yy)) (ih (e_r (hSub d x y src) (wEnt a l src t) yy)))
+    (fun (d : N) (x : N) (y : N) (t : WFL) (ih : Holds (wEnt a l src t) -> WSat t s) (yy : Holds (andB (hDif d x y src) (wEnt a l src t))) =>
+      both_intro (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s) (hDif_sound d x y src s hs (e_l (hDif d x y src) (wEnt a l src t) yy)) (ih (e_r (hDif d x y src) (wEnt a l src t) yy)))
+    (fun (x : N) (y : N) (t : WFL) (ih : Holds (wEnt a l src t) -> WSat t s) (yy : Holds (andB (hEq x y src) (wEnt a l src t))) =>
+      both_intro (EqP s (cntN x) (cntN y)) (WSat t s) (hEq_sound x y src s hs (e_l (hEq x y src) (wEnt a l src t) yy)) (ih (e_r (hEq x y src) (wEnt a l src t) yy)))
+    (fun (y : N) (k : N) (t : WFL) (ih : Holds (wEnt a l src t) -> WSat t s) (yy : Holds (andB (hLt y k src) (wEnt a l src t))) =>
+      both_intro (LtV s (cntN y) (cntN k)) (WSat t s) (hLt_sound y k src s hs (e_l (hLt y k src) (wEnt a l src t) yy)) (ih (e_r (hLt y k src) (wEnt a l src t) yy)))
+    (fun (x : N) (kc : N) (r : N) (t : WFL) (ih : Holds (wEnt a l src t) -> WSat t s) (yy : Holds (andB (hOff x kc r src) (wEnt a l src t))) =>
+      both_intro (OffV s (cntN x) (cntN kc) (cntN r)) (WSat t s) (hOff_sound x kc r src s hs (e_l (hOff x kc r src) (wEnt a l src t) yy)) (ih (e_r (hOff x kc r src) (wEnt a l src t) yy)))
+    (fun (tb : N) (b : N) (j : N) (dd : N) (t : WFL) (ih : Holds (wEnt a l src t) -> WSat t s) (yy : Holds (andB (hTab tb b j dd src) (wEnt a l src t))) =>
+      both_intro (TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)) (WSat t s) (hTab_sound tb b j dd src s hs (e_l (hTab tb b j dd src) (wEnt a l src t) yy)) (ih (e_r (hTab tb b j dd src) (wEnt a l src t) yy)))
+    (fun (ph : N) (j : N) (x : N) (y : N) (k : N) (t : WFL) (ih : Holds (wEnt a l src t) -> WSat t s) (yy : Holds (andB (hBit ph j x y k src) (wEnt a l src t))) =>
+      both_intro (BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)) (WSat t s) (hBit_sound ph j x y k src s hs (e_l (hBit ph j x y k src) (wEnt a l src t) yy)) (ih (e_r (hBit ph j x y k src) (wEnt a l src t) yy)))
+    (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : Holds (wEnt a l src t) -> WSat t s) =>
+      bit_cases (fun (zb : Bit) => Holds (pick Bit zb (wEnt a l src t) (andB (andB (neq qi nz) (zeroAt qm a)) (wEnt a l src t))) -> Both (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s)) (hQue qb qm qn qd qi src)
+        (fun (g : Holds (hQue qb qm qn qd qi src)) (yy : Holds (wEnt a l src t)) => both_intro (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s) (hQue_sound qb qm qn qd qi s src hs g) (ih yy))
+        (fun (ng : Holds (hQue qb qm qn qd qi src) -> Falsity) (yy : Holds (andB (andB (neq qi nz) (zeroAt qm a)) (wEnt a l src t))) => both_intro (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s) (que_zintro qb qm qn qd qi a s ha (e_l (andB (neq qi nz) (zeroAt qm a)) (wEnt a l src t) yy)) (ih (e_r (andB (neq qi nz) (zeroAt qm a)) (wEnt a l src t) yy))))
+    (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : Holds (wEnt a l src t) -> WSat t s) =>
+      bit_cases (fun (zb : Bit) => Holds (pick Bit zb (wEnt a l src t) (andB (andB (neq lk nz) (zeroAt lj a)) (wEnt a l src t))) -> Both (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s)) (hLe lj lm lk src)
+        (fun (g : Holds (hLe lj lm lk src)) (yy : Holds (wEnt a l src t)) => both_intro (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) (hLe_sound lj lm lk s src hs g) (ih yy))
+        (fun (ng : Holds (hLe lj lm lk src) -> Falsity) (yy : Holds (andB (andB (neq lk nz) (zeroAt lj a)) (wEnt a l src t))) => both_intro (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) (le_zintro lj lm lk a s an ha (e_l (andB (neq lk nz) (zeroAt lj a)) (wEnt a l src t) yy)) (ih (e_r (andB (neq lk nz) (zeroAt lj a)) (wEnt a l src t) yy))))
+# Per-kind transfer.
+def trW : K -> N -> N -> N -> AL -> WFL -> WFL := fun (k : K) (x : N) (y : N) (z : N) (a : AL) (w : WFL) =>
+  kRec (fun (r : K) => WFL) (wfdrop x w) (addW x y z a w) (wfsub x y z (wfdrop x w)) (wfdrop x w) (wstore w) w w w w k
+def TrW : AL -> WFL -> MSt -> Count -> N -> N -> N -> K -> Prop := fun (a : AL) (w : WFL) (s : MSt) (d : Count) (x : N) (y : N) (z : N) (k : K) =>
+  WSat (trW k x y z a w) (nextI (stepI (insK k x y z LE LO) s d))
+theorem trW_sound : forall (k : K) (x : N) (y : N) (z : N) (a : AL) (w : WFL) (s : MSt) (d : Count), AllNat s -> Sat a s -> WSat w s -> TrW a w s d x y z k
+  by term fun (k : K) (x : N) (y : N) (z : N) (a : AL) (w : WFL) (s : MSt) (d : Count) (an : AllNat s) (ha : Sat a s) (h : WSat w s) =>
+    kInd (TrW a w s d x y z)
+      (wdrop_sound x (EqN (cntN y)) s w h)
+      (addW_sound x y z a w s an ha h)
+      (wsub_sound x y z (wfdrop x w) s (wdrop_sound x (bindW (regs s (cntN y)) (fun (v : Count) => bindW (regs s (cntN z)) (subW v))) s w h))
+      (wdrop_sound x (LdW y s) s w h)
+      (wstore_sound (regs s (cntN x)) (regs s (cntN y)) s w h)
+      h h h h k

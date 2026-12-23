@@ -445,6 +445,19 @@ def architecture_control(work, kit):
         pin = '2:' + sha256(plan).hexdigest() + ' A'
         if not error and f"./form --assembly --architecture '{pin}' A.form A.s\n".encode() not in example:
             raise AssertionError('tutorial command does not match its architecture')
+        report = run(root, '--cost', '--architecture', pin, 'A.form',
+                     executable=kit/'form', error=error)
+        if error:
+            if 'work ' in report:
+                raise AssertionError('rejected architecture reported work')
+        else:
+            excerpt, = re.findall(rb'```console\n(.*?)```', example, re.S)
+            if (f"./form --cost --architecture '{pin}' A.form\n".encode() not in example
+                    or excerpt.decode() not in report
+                    or 'work fetch instructions=20 local_frame_bytes=16 stack_bytes=64\n' not in report
+                    or 'row 1 instructions=3 call=readSlot next=2\n' not in report
+                    or 'work readSlot instructions=10 local_frame_bytes=16 stack_bytes=32\n' not in report):
+                raise AssertionError(('wrong tutorial work composition', report))
         run(root, '--assembly', '--architecture', pin, 'A.form', 'A.s',
             executable=kit/'form', error=error)
 

@@ -1,0 +1,142 @@
+# A run relates work after the block to work observed at entry.
+def WN : Type2 := forall (X : Type1), (X -> X) -> X -> X
+def wAdd (a b : WN) : WN := fun (X : Type1) (t : X -> X) (z : X) => a X t (b X t z)
+def WRun : Type2 := forall (X : Type1), (X -> X) -> X -> X -> Prop
+def wExact (n : WN) : WRun := fun (X : Type1) (t : X -> X) (z y : X) =>
+  forall (P : X -> Prop), P (n X t z) -> P y
+# The second block supplies the continuation of the first.
+def wThen (f g : WRun) : WRun := fun (X : Type1) (t : X -> X) (z y : X) =>
+  forall (P : Prop), (forall (m : X), g X t z m -> f X t m y -> P) -> P
+def wEither (f g : WRun) : WRun := fun (X : Type1) (t : X -> X) (z y : X) =>
+  forall (P : Prop), (f X t z y -> P) -> (g X t z y -> P) -> P
+
+def WBounds (X : Type1) (r : X -> X -> Prop) (i j k : X) : Prop :=
+  forall (P : Prop), (r i j -> r j k -> P) -> P
+def WLE (a b : WN) : Prop :=
+  forall (X : Type1) (t : X -> X) (r : X -> X -> Prop),
+  (forall (x : X), r x x) ->
+  (forall (x y z : X), r x y -> r y z -> r x z) ->
+  (forall (x : X), r x (t x)) ->
+  (forall (x y : X), r x y -> r (t x) (t y)) ->
+  forall (z : X), r (a X t z) (b X t z)
+def WRange (f : WRun) (a b : WN) : Prop :=
+  forall (X : Type1) (t : X -> X) (r : X -> X -> Prop),
+  (forall (x : X), r x x) ->
+  (forall (x y z : X), r x y -> r y z -> r x z) ->
+  (forall (x : X), r x (t x)) ->
+  (forall (x y : X), r x y -> r (t x) (t y)) ->
+  forall (i j k y : X), r i j -> r j k -> f X t j y ->
+  WBounds X r (a X t i) y (b X t k)
+
+theorem wRefl (a : WN) : WLE a a :=
+  fun (X : Type1) (t : X -> X) (r : X -> X -> Prop)
+    (re : forall (x : X), r x x)
+    (tr : forall (x y z : X), r x y -> r y z -> r x z)
+    (ex : forall (x : X), r x (t x))
+    (mo : forall (x y : X), r x y -> r (t x) (t y)) (z : X) => re (a X t z)
+theorem wMore (a b : WN) : WLE a b -> WLE a (wAdd 1 b) :=
+  fun (p : WLE a b) (X : Type1) (t : X -> X) (r : X -> X -> Prop)
+    (re : forall (x : X), r x x)
+    (tr : forall (x y z : X), r x y -> r y z -> r x z)
+    (ex : forall (x : X), r x (t x))
+    (mo : forall (x y : X), r x y -> r (t x) (t y)) (z : X) => tr (a X t z) (b X t z) (t (b X t z))
+    (p X t r re tr ex mo z) (ex (b X t z))
+theorem wPad (n a : WN) : WLE 0 n -> WLE a (wAdd n a) :=
+  fun (p : WLE 0 n) (X : Type1) (t : X -> X) (r : X -> X -> Prop)
+    (re : forall (x : X), r x x)
+    (tr : forall (x y z : X), r x y -> r y z -> r x z)
+    (ex : forall (x : X), r x (t x))
+    (mo : forall (x y : X), r x y -> r (t x) (t y)) (z : X) => p X t r re tr ex mo (a X t z)
+
+# Combine independently witnessed nonnegative increments. The adapter can
+# share a logarithmic derivation instead of unrolling every intermediate.
+theorem wLeSum (a b : WN) : WLE 0 a -> WLE 0 b -> WLE 0 (wAdd a b) :=
+  fun (p : WLE 0 a) (q : WLE 0 b) (X : Type1) (t : X -> X) (r : X -> X -> Prop)
+    (re : forall (x : X), r x x)
+    (tr : forall (x y z : X), r x y -> r y z -> r x z)
+    (ex : forall (x : X), r x (t x))
+    (mo : forall (x y : X), r x y -> r (t x) (t y)) (z : X) =>
+    tr z (b X t z) (a X t (b X t z)) (q X t r re tr ex mo z) (p X t r re tr ex mo (b X t z))
+
+theorem wNil : WRange (wExact 0) 0 0 :=
+  fun (X : Type1) (t : X -> X) (r : X -> X -> Prop)
+    (re : forall (x : X), r x x)
+    (tr : forall (x y z : X), r x y -> r y z -> r x z)
+    (ex : forall (x : X), r x (t x))
+    (mo : forall (x y : X), r x y -> r (t x) (t y))
+    (i j k y : X) (ij : r i j) (jk : r j k) (run : wExact 0 X t j y) =>
+    run (fun (u : X) => WBounds X r i u k) (fun (P : Prop) (h : r i j -> r j k -> P) => h ij jk)
+theorem wTick (n : WN) : WRange (wExact n) n n ->
+    WRange (wExact (wAdd 1 n)) (wAdd 1 n) (wAdd 1 n) :=
+  fun (p : WRange (wExact n) n n) (X : Type1) (t : X -> X) (r : X -> X -> Prop)
+    (re : forall (x : X), r x x)
+    (tr : forall (x y z : X), r x y -> r y z -> r x z)
+    (ex : forall (x : X), r x (t x))
+    (mo : forall (x y : X), r x y -> r (t x) (t y))
+    (i j k y : X) (ij : r i j) (jk : r j k) (run : wExact (wAdd 1 n) X t j y) =>
+    run (fun (u : X) => WBounds X r (t (n X t i)) u (t (n X t k)))
+      (fun (P : Prop) (h : r (t (n X t i)) (t (n X t j)) -> r (t (n X t j)) (t (n X t k)) -> P) => p X t r re tr ex mo i j k (n X t j) ij jk (fun (Q : X -> Prop) (q : Q (n X t j)) => q) P
+        (fun (lo : r (n X t i) (n X t j)) (hi : r (n X t j) (n X t k)) => h (mo (n X t i) (n X t j) lo) (mo (n X t j) (n X t k) hi)))
+theorem wJoin (f g : WRun) (a b c d : WN) : WRange f a b -> WRange g c d ->
+    WRange (wThen f g) (wAdd a c) (wAdd b d) :=
+  fun (p : WRange f a b) (q : WRange g c d) (X : Type1) (t : X -> X) (r : X -> X -> Prop)
+    (re : forall (x : X), r x x)
+    (tr : forall (x y z : X), r x y -> r y z -> r x z)
+    (ex : forall (x : X), r x (t x))
+    (mo : forall (x y : X), r x y -> r (t x) (t y))
+    (i j k y : X) (ij : r i j) (jk : r j k) (run : wThen f g X t j y)
+    (P : Prop) (h : r (a X t (c X t i)) y -> r y (b X t (d X t k)) -> P) =>
+    run P (fun (m : X) (gm : g X t j m) (fy : f X t m y) => q X t r re tr ex mo i j k m ij jk gm P
+      (fun (lo : r (c X t i) m) (hi : r m (d X t k)) => p X t r re tr ex mo (c X t i) m (d X t k) y lo hi fy P h))
+theorem wFork (f g : WRun) (a b c d l h : WN) : WRange f a b -> WRange g c d ->
+    WLE l a -> WLE l c -> WLE b h -> WLE d h -> WRange (wEither f g) l h :=
+  fun (p : WRange f a b) (q : WRange g c d)
+    (la : WLE l a) (lc : WLE l c) (bh : WLE b h) (dh : WLE d h) (X : Type1) (t : X -> X) (r : X -> X -> Prop)
+    (re : forall (x : X), r x x)
+    (tr : forall (x y z : X), r x y -> r y z -> r x z)
+    (ex : forall (x : X), r x (t x))
+    (mo : forall (x y : X), r x y -> r (t x) (t y))
+    (i j k y : X) (ij : r i j) (jk : r j k) (run : wEither f g X t j y)
+    (P : Prop) (done : r (l X t i) y -> r y (h X t k) -> P) =>
+    run P
+      (fun (fy : f X t j y) => p X t r re tr ex mo i j k y ij jk fy P (fun (lo : r (a X t i) y) (hi : r y (b X t k)) => done
+        (tr (l X t i) (a X t i) y (la X t r re tr ex mo i) lo)
+        (tr y (b X t k) (h X t k) hi (bh X t r re tr ex mo k))))
+      (fun (gy : g X t j y) => q X t r re tr ex mo i j k y ij jk gy P (fun (lo : r (c X t i) y) (hi : r y (d X t k)) => done
+        (tr (l X t i) (c X t i) y (lc X t r re tr ex mo i) lo)
+        (tr y (d X t k) (h X t k) hi (dh X t r re tr ex mo k))))
+
+# Equality of counts by substitution. Closed commutations reduce by conversion.
+def WSame (a b : WN) : Prop := forall (P : WN -> Prop), P a -> P b
+theorem wSame (a : WN) : WSame a a := fun (P : WN -> Prop) (q : P a) => q
+
+# Least history: start at exit with the base price, prepend one trip
+# and add one step per constructor. No termination claim for infinite runs.
+def WHistory (g h r : WRun) (base s n : WN) : Prop :=
+  forall (P : WRun -> WN -> Prop), P h base ->
+    (forall (u : WRun) (m : WN), P u m -> P (wThen g u) (wAdd s m)) -> P r n
+def WLinear (f g h : WRun) (base s : WN) : Prop :=
+  forall (r : WRun) (n : WN), WHistory g h r base s n -> WRange (wThen f r) n n
+
+def WResidual (p : WN) (r : WRun) (n : WN) : Prop :=
+  forall (P : Prop), (forall (d : WN), WRange r d d -> WSame (wAdd p d) n -> P) -> P
+
+theorem wLinear (f g h : WRun) (p s c : WN) :
+    WRange f p p -> WRange g s s -> WRange h c c ->
+    WSame (wAdd p s) (wAdd s p) -> WLinear f g h (wAdd p c) s :=
+  fun (pf : WRange f p p) (pg : WRange g s s) (ph : WRange h c c)
+    (comm : WSame (wAdd p s) (wAdd s p)) (r : WRun) (n : WN)
+    (hist : WHistory g h r (wAdd p c) s n) =>
+    hist (WResidual p)
+      (fun (P : Prop) (k : forall (d : WN), WRange h d d -> WSame (wAdd p d) (wAdd p c) -> P) =>
+        k c ph (wSame (wAdd p c)))
+      (fun (u : WRun) (m : WN) (ih : WResidual p u m) (P : Prop)
+        (k : forall (d : WN), WRange (wThen g u) d d -> WSame (wAdd p d) (wAdd s m) -> P) =>
+        ih P (fun (d : WN) (pd : WRange u d d) (eq : WSame (wAdd p d) m) =>
+          k (wAdd s d) (wJoin g u s s d d pg pd)
+            (eq (fun (x : WN) => WSame (wAdd p (wAdd s d)) (wAdd s x))
+              (comm (fun (x : WN) => WSame (wAdd p (wAdd s d)) (wAdd x d))
+                (wSame (wAdd p (wAdd s d)))))))
+      (WRange (wThen f r) n n)
+      (fun (d : WN) (pd : WRange r d d) (eq : WSame (wAdd p d) n) =>
+        eq (fun (x : WN) => WRange (wThen f r) x x) (wJoin f r p p d d pf pd))

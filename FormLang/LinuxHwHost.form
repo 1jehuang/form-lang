@@ -1,0 +1,181 @@
+import LinuxHwCtl
+
+# Register-allocated backend, step 9: host-port stores. After the store,
+# the index register c is compared with the port by a 32-bit compare
+# (cmp eax,imm32 = 3d; cmp r32,imm32 = [41] 81 f8+lo), imm 0f 27 00 00,
+# then jne +5 skips call rel32. The compare is 32-bit, so the rules require
+# x < 2^32; the theorems get that from the bounds check (lim <= 2^32).
+# Taking the call exits at its target with event 1, as LinuxMemory's
+# linux_dispatch does. What the trampoline and dispatch at that target do
+# (push/pop of the 10 homes around call 0x180) is not modelled: OPEN.
+def x05 : LBytes -> LBytes := lByte (addN (timesI zeroN l16) w5)
+def x81 : LBytes -> LBytes := lByte (addN (timesI w8 l16) w1)
+def c248 : Count := addN (timesI rv15 l16) w8
+def hPortTail : Count -> Count -> LBytes := fun (u : Count) (v : Count) =>
+  x0f (x27 (x00 (x00 (x75 (x05 (xe8 (lField w4 u v lNil)))))))
+def hCmpA : LBytes -> LBytes := x3d
+def hCmpL : Count -> LBytes -> LBytes := fun (lo : Count) (xs : LBytes) => x81 (hByte c248 lo xs)
+def hCmpH : Count -> LBytes -> LBytes := fun (lo : Count) (xs : LBytes) => x41 (x81 (hByte c248 lo xs))
+def HQuietA : HPath -> Prop := fun (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (g : Word) (x : Count) (u : Count) (v : Count) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    XAt ax H zeroN g -> ResultW g x -> LtN x hLim32 -> (EqN x lPort -> VoidP) ->
+    R lNil s H ax dx q t T ev -> R (hCmpA (hPortTail u v)) s H ax dx q t T ev
+def HCallA : Count -> HPath -> Prop := fun (nx : Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (g : Word) (u : Count) (v : Count) (q : Count),
+    XAt ax H zeroN g -> ResultW g lPort -> EqN (addN nx u) (addN q v) ->
+    R (hCmpA (hPortTail u v)) s H ax dx q s H w1
+def HQuietL : HPath -> Prop := fun (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (c : Count) (clo : Count) (g : Word) (x : Count) (u : Count) (v : Count) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwSplit c clo zeroN -> XAt ax H c g -> ResultW g x -> LtN x hLim32 -> (EqN x lPort -> VoidP) ->
+    R lNil s H ax dx q t T ev -> R ((hCmpL clo) (hPortTail u v)) s H ax dx q t T ev
+def HCallL : Count -> HPath -> Prop := fun (nx : Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (c : Count) (clo : Count) (g : Word) (u : Count) (v : Count) (q : Count),
+    HwSplit c clo zeroN -> XAt ax H c g -> ResultW g lPort -> EqN (addN nx u) (addN q v) ->
+    R ((hCmpL clo) (hPortTail u v)) s H ax dx q s H w1
+def HQuietH : HPath -> Prop := fun (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (c : Count) (clo : Count) (g : Word) (x : Count) (u : Count) (v : Count) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwSplit c clo w1 -> XAt ax H c g -> ResultW g x -> LtN x hLim32 -> (EqN x lPort -> VoidP) ->
+    R lNil s H ax dx q t T ev -> R ((hCmpH clo) (hPortTail u v)) s H ax dx q t T ev
+def HCallH : Count -> HPath -> Prop := fun (nx : Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (c : Count) (clo : Count) (g : Word) (u : Count) (v : Count) (q : Count),
+    HwSplit c clo w1 -> XAt ax H c g -> ResultW g lPort -> EqN (addN nx u) (addN q v) ->
+    R ((hCmpH clo) (hPortTail u v)) s H ax dx q s H w1
+def HHost : Count -> HPath -> Prop := fun (nx : Count) (R : HPath) => Both (Both (HQuietA R) (HCallA nx R)) (Both (Both (HQuietL R) (HCallL nx R)) (Both (HQuietH R) (HCallH nx R)))
+def HRunH : Count -> (Count -> Count) -> Count -> Count -> LBytes -> MSt -> Regs -> Count -> MSt -> Regs -> Count -> Prop :=
+  fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (bs : LBytes) (s : MSt) (H : Regs) (q : Count) (t : MSt) (T : Regs) (ev : Count) =>
+  forall (ax : Word) (dx : Word) (R : HPath),
+    HReadA h R -> HReadD h R -> HSave h R ->
+    HBankA h R -> HBankD h R -> HBankSave h R ->
+    HPlus w h R -> HMinus w h R -> HPlusBank w h R -> HMinusBank w h R -> HLit w h R -> HMem nx h lim R -> HCtl h nx R -> HHost nx R -> HEnd nx R ->
+    R bs s H ax dx q t T ev
+theorem hrunx_lift : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (bs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HRunX w h lim nx bs s H q t T ev -> HRunH w h lim nx bs s H q t T ev
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (bs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count) (run : HRunX w h lim nx bs s H q t T ev)
+    (ax : Word) (dx : Word) (R : HPath)
+    (a1 : HReadA h R) (a2 : HReadD h R) (a3 : HSave h R) (doBankA : HBankA h R) (doBankD : HBankD h R) (a6 : HBankSave h R)
+    (a7 : HPlus w h R) (a8 : HMinus w h R) (a9 : HPlusBank w h R) (a10 : HMinusBank w h R) (a11 : HLit w h R)
+    (doMem : HMem nx h lim R) (doCtl : HCtl h nx R) (doHost : HHost nx R) (doEnd : HEnd nx R) =>
+    run ax dx R a1 a2 a3 doBankA doBankD a6 a7 a8 a9 a10 a11 doMem doCtl doEnd
+theorem hw_host_quiet_A : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (i : Count) (j : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes)
+    (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count),
+    IdxOK h i zeroN zeroN zeroN pi -> ValOK h j y ylo yb pj -> HwAgree h s H -> ResultW (regs s i) x -> LtN x lim -> LeN lim hLim32 -> (EqN x lPort -> VoidP) ->
+    HRunH w h lim nx (pj (pi (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2)))))) s H nx (execB (st i j) s) H zeroN
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (i : Count) (j : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes)
+    (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count)
+    (io : IdxOK h i zeroN zeroN zeroN pi) (vo : ValOK h j y ylo yb pj) (ag : HwAgree h s H) (hx : ResultW (regs s i) x) (inb : LtN x lim) (lb : LeN lim hLim32) (quiet : EqN x lPort -> VoidP)
+    (ax : Word) (dx : Word) (R : HPath)
+    (a1 : HReadA h R) (a2 : HReadD h R) (a3 : HSave h R) (doBankA : HBankA h R) (doBankD : HBankD h R) (a6 : HBankSave h R)
+    (a7 : HPlus w h R) (a8 : HMinus w h R) (a9 : HPlusBank w h R) (a10 : HMinusBank w h R) (a11 : HLit w h R)
+    (doMem : HMem nx h lim R) (doCtl : HCtl h nx R) (doHost : HHost nx R) (doEnd : HEnd nx R) =>
+    (both_right (HwSplit y ylo yb) (forall (R : HPath), HBankD h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (d2 : Word) (e : Word), XAtD d2 H y e -> RvSame e (regs s j) -> R xs s H ax d2 q t T ev) -> R (pj xs) s H ax dx q t T ev) vo) R doBankD s H ax dx (pi (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2))))) nx (execB (st i j) s) H zeroN ag
+      (fun (d2 : Word) (ee : Word) (vat : XAtD d2 H y ee) (ve : RvSame ee (regs s j)) =>
+      (both_right (HwSplit zeroN zeroN zeroN) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H zeroN g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) R doBankA s H ax d2 (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2)))) nx (execB (st i j) s) H zeroN ag
+      (fun (a2 : Word) (g : Word) (at : XAt a2 H zeroN g) (e : RvSame g (regs s i)) =>
+        (both_left (HGuard lim R) (HTrap nx lim R) (both_left (Both (HGuard lim R) (HTrap nx lim R)) (Both (HLoadA R) (Both (HLoadH h R) (HStore R))) doMem)) s H a2 d2 zeroN zeroN zeroN g x u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2))) nx (execB (st i j) s) H zeroN
+          (both_left (HwSplit zeroN zeroN zeroN) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H zeroN g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) at (rv_same_result (regs s i) g x (rv_same_rev g (regs s i) e) hx) inb
+          ((both_right (HLoadH h R) (HStore R) (both_right (HLoadA R) (Both (HLoadH h R) (HStore R)) (both_right (Both (HGuard lim R) (HTrap nx lim R)) (Both (HLoadA R) (Both (HLoadH h R) (HStore R))) doMem))) s H a2 d2 y ylo yb zeroN zeroN zeroN g ee (regs s i) (regs s j) (hCmpA (hPortTail u2 v2)) nx (execB (st i j) s) H zeroN
+            (both_left (HwSplit y ylo yb) (forall (R : HPath), HBankD h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (d2 : Word) (e : Word), XAtD d2 H y e -> RvSame e (regs s j) -> R xs s H ax d2 q t T ev) -> R (pj xs) s H ax dx q t T ev) vo) vat (both_left (HwSplit zeroN zeroN zeroN) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H zeroN g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) at (rv_same_rev g (regs s i) e) (rv_same_rev ee (regs s j) ve)
+            ((both_left (HQuietA R) (HCallA nx R) (both_left (Both (HQuietA R) (HCallA nx R)) (Both (Both (HQuietL R) (HCallL nx R)) (Both (HQuietH R) (HCallH nx R))) doHost)) (setMem s (regs s i) (regs s j)) H a2 d2 g x u2 v2 lNil nx (execB (st i j) s) H zeroN at (rv_same_result (regs s i) g x (rv_same_rev g (regs s i) e) hx)
+              (nat_le_trans (succN x) lim hLim32 inb lb) quiet (doEnd (setMem s (regs s i) (regs s j)) H a2 d2)))))
+theorem hw_host_call_A : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (i : Count) (j : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes)
+    (u : Count) (v : Count) (u2 : Count) (v2 : Count) (q : Count),
+    IdxOK h i zeroN zeroN zeroN pi -> ValOK h j y ylo yb pj -> HwAgree h s H -> ResultW (regs s i) lPort -> LtN lPort lim -> EqN (addN nx u2) (addN q v2) ->
+    HRunH w h lim nx (pj (pi (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2)))))) s H q (execB (st i j) s) H w1
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (i : Count) (j : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes)
+    (u : Count) (v : Count) (u2 : Count) (v2 : Count) (q : Count)
+    (io : IdxOK h i zeroN zeroN zeroN pi) (vo : ValOK h j y ylo yb pj) (ag : HwAgree h s H) (hx : ResultW (regs s i) lPort) (inb : LtN lPort lim) (rel : EqN (addN nx u2) (addN q v2))
+    (ax : Word) (dx : Word) (R : HPath)
+    (a1 : HReadA h R) (a2 : HReadD h R) (a3 : HSave h R) (doBankA : HBankA h R) (doBankD : HBankD h R) (a6 : HBankSave h R)
+    (a7 : HPlus w h R) (a8 : HMinus w h R) (a9 : HPlusBank w h R) (a10 : HMinusBank w h R) (a11 : HLit w h R)
+    (doMem : HMem nx h lim R) (doCtl : HCtl h nx R) (doHost : HHost nx R) (doEnd : HEnd nx R) =>
+    (both_right (HwSplit y ylo yb) (forall (R : HPath), HBankD h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (d2 : Word) (e : Word), XAtD d2 H y e -> RvSame e (regs s j) -> R xs s H ax d2 q t T ev) -> R (pj xs) s H ax dx q t T ev) vo) R doBankD s H ax dx (pi (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2))))) q (execB (st i j) s) H w1 ag
+      (fun (d2 : Word) (ee : Word) (vat : XAtD d2 H y ee) (ve : RvSame ee (regs s j)) =>
+      (both_right (HwSplit zeroN zeroN zeroN) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H zeroN g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) R doBankA s H ax d2 (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2)))) q (execB (st i j) s) H w1 ag
+      (fun (a2 : Word) (g : Word) (at : XAt a2 H zeroN g) (e : RvSame g (regs s i)) =>
+        (both_left (HGuard lim R) (HTrap nx lim R) (both_left (Both (HGuard lim R) (HTrap nx lim R)) (Both (HLoadA R) (Both (HLoadH h R) (HStore R))) doMem)) s H a2 d2 zeroN zeroN zeroN g lPort u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2))) q (execB (st i j) s) H w1
+          (both_left (HwSplit zeroN zeroN zeroN) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H zeroN g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) at (rv_same_result (regs s i) g lPort (rv_same_rev g (regs s i) e) hx) inb
+          ((both_right (HLoadH h R) (HStore R) (both_right (HLoadA R) (Both (HLoadH h R) (HStore R)) (both_right (Both (HGuard lim R) (HTrap nx lim R)) (Both (HLoadA R) (Both (HLoadH h R) (HStore R))) doMem))) s H a2 d2 y ylo yb zeroN zeroN zeroN g ee (regs s i) (regs s j) (hCmpA (hPortTail u2 v2)) q (execB (st i j) s) H w1
+            (both_left (HwSplit y ylo yb) (forall (R : HPath), HBankD h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (d2 : Word) (e : Word), XAtD d2 H y e -> RvSame e (regs s j) -> R xs s H ax d2 q t T ev) -> R (pj xs) s H ax dx q t T ev) vo) vat (both_left (HwSplit zeroN zeroN zeroN) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H zeroN g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) at (rv_same_rev g (regs s i) e) (rv_same_rev ee (regs s j) ve)
+            ((both_right (HQuietA R) (HCallA nx R) (both_left (Both (HQuietA R) (HCallA nx R)) (Both (Both (HQuietL R) (HCallL nx R)) (Both (HQuietH R) (HCallH nx R))) doHost)) (setMem s (regs s i) (regs s j)) H a2 d2 g u2 v2 q at (rv_same_result (regs s i) g lPort (rv_same_rev g (regs s i) e) hx) rel))))
+theorem hw_host_quiet_L : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes)
+    (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count),
+    IdxOK h i c clo zeroN pi -> ValOK h j y ylo yb pj -> HwAgree h s H -> ResultW (regs s i) x -> LtN x lim -> LeN lim hLim32 -> (EqN x lPort -> VoidP) ->
+    HRunH w h lim nx (pj (pi (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2)))))) s H nx (execB (st i j) s) H zeroN
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes)
+    (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count)
+    (io : IdxOK h i c clo zeroN pi) (vo : ValOK h j y ylo yb pj) (ag : HwAgree h s H) (hx : ResultW (regs s i) x) (inb : LtN x lim) (lb : LeN lim hLim32) (quiet : EqN x lPort -> VoidP)
+    (ax : Word) (dx : Word) (R : HPath)
+    (a1 : HReadA h R) (a2 : HReadD h R) (a3 : HSave h R) (doBankA : HBankA h R) (doBankD : HBankD h R) (a6 : HBankSave h R)
+    (a7 : HPlus w h R) (a8 : HMinus w h R) (a9 : HPlusBank w h R) (a10 : HMinusBank w h R) (a11 : HLit w h R)
+    (doMem : HMem nx h lim R) (doCtl : HCtl h nx R) (doHost : HHost nx R) (doEnd : HEnd nx R) =>
+    (both_right (HwSplit y ylo yb) (forall (R : HPath), HBankD h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (d2 : Word) (e : Word), XAtD d2 H y e -> RvSame e (regs s j) -> R xs s H ax d2 q t T ev) -> R (pj xs) s H ax dx q t T ev) vo) R doBankD s H ax dx (pi (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2))))) nx (execB (st i j) s) H zeroN ag
+      (fun (d2 : Word) (ee : Word) (vat : XAtD d2 H y ee) (ve : RvSame ee (regs s j)) =>
+      (both_right (HwSplit c clo zeroN) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H c g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) R doBankA s H ax d2 (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2)))) nx (execB (st i j) s) H zeroN ag
+      (fun (a2 : Word) (g : Word) (at : XAt a2 H c g) (e : RvSame g (regs s i)) =>
+        (both_left (HGuard lim R) (HTrap nx lim R) (both_left (Both (HGuard lim R) (HTrap nx lim R)) (Both (HLoadA R) (Both (HLoadH h R) (HStore R))) doMem)) s H a2 d2 c clo zeroN g x u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2))) nx (execB (st i j) s) H zeroN
+          (both_left (HwSplit c clo zeroN) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H c g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) at (rv_same_result (regs s i) g x (rv_same_rev g (regs s i) e) hx) inb
+          ((both_right (HLoadH h R) (HStore R) (both_right (HLoadA R) (Both (HLoadH h R) (HStore R)) (both_right (Both (HGuard lim R) (HTrap nx lim R)) (Both (HLoadA R) (Both (HLoadH h R) (HStore R))) doMem))) s H a2 d2 y ylo yb c clo zeroN g ee (regs s i) (regs s j) ((hCmpL clo) (hPortTail u2 v2)) nx (execB (st i j) s) H zeroN
+            (both_left (HwSplit y ylo yb) (forall (R : HPath), HBankD h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (d2 : Word) (e : Word), XAtD d2 H y e -> RvSame e (regs s j) -> R xs s H ax d2 q t T ev) -> R (pj xs) s H ax dx q t T ev) vo) vat (both_left (HwSplit c clo zeroN) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H c g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) at (rv_same_rev g (regs s i) e) (rv_same_rev ee (regs s j) ve)
+            ((both_left (HQuietL R) (HCallL nx R) (both_left (Both (HQuietL R) (HCallL nx R)) (Both (HQuietH R) (HCallH nx R)) (both_right (Both (HQuietA R) (HCallA nx R)) (Both (Both (HQuietL R) (HCallL nx R)) (Both (HQuietH R) (HCallH nx R))) doHost))) (setMem s (regs s i) (regs s j)) H a2 d2 c clo g x u2 v2 lNil nx (execB (st i j) s) H zeroN (both_left (HwSplit c clo zeroN) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H c g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) at (rv_same_result (regs s i) g x (rv_same_rev g (regs s i) e) hx)
+              (nat_le_trans (succN x) lim hLim32 inb lb) quiet (doEnd (setMem s (regs s i) (regs s j)) H a2 d2)))))
+theorem hw_host_call_L : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes)
+    (u : Count) (v : Count) (u2 : Count) (v2 : Count) (q : Count),
+    IdxOK h i c clo zeroN pi -> ValOK h j y ylo yb pj -> HwAgree h s H -> ResultW (regs s i) lPort -> LtN lPort lim -> EqN (addN nx u2) (addN q v2) ->
+    HRunH w h lim nx (pj (pi (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2)))))) s H q (execB (st i j) s) H w1
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes)
+    (u : Count) (v : Count) (u2 : Count) (v2 : Count) (q : Count)
+    (io : IdxOK h i c clo zeroN pi) (vo : ValOK h j y ylo yb pj) (ag : HwAgree h s H) (hx : ResultW (regs s i) lPort) (inb : LtN lPort lim) (rel : EqN (addN nx u2) (addN q v2))
+    (ax : Word) (dx : Word) (R : HPath)
+    (a1 : HReadA h R) (a2 : HReadD h R) (a3 : HSave h R) (doBankA : HBankA h R) (doBankD : HBankD h R) (a6 : HBankSave h R)
+    (a7 : HPlus w h R) (a8 : HMinus w h R) (a9 : HPlusBank w h R) (a10 : HMinusBank w h R) (a11 : HLit w h R)
+    (doMem : HMem nx h lim R) (doCtl : HCtl h nx R) (doHost : HHost nx R) (doEnd : HEnd nx R) =>
+    (both_right (HwSplit y ylo yb) (forall (R : HPath), HBankD h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (d2 : Word) (e : Word), XAtD d2 H y e -> RvSame e (regs s j) -> R xs s H ax d2 q t T ev) -> R (pj xs) s H ax dx q t T ev) vo) R doBankD s H ax dx (pi (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2))))) q (execB (st i j) s) H w1 ag
+      (fun (d2 : Word) (ee : Word) (vat : XAtD d2 H y ee) (ve : RvSame ee (regs s j)) =>
+      (both_right (HwSplit c clo zeroN) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H c g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) R doBankA s H ax d2 (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2)))) q (execB (st i j) s) H w1 ag
+      (fun (a2 : Word) (g : Word) (at : XAt a2 H c g) (e : RvSame g (regs s i)) =>
+        (both_left (HGuard lim R) (HTrap nx lim R) (both_left (Both (HGuard lim R) (HTrap nx lim R)) (Both (HLoadA R) (Both (HLoadH h R) (HStore R))) doMem)) s H a2 d2 c clo zeroN g lPort u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2))) q (execB (st i j) s) H w1
+          (both_left (HwSplit c clo zeroN) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H c g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) at (rv_same_result (regs s i) g lPort (rv_same_rev g (regs s i) e) hx) inb
+          ((both_right (HLoadH h R) (HStore R) (both_right (HLoadA R) (Both (HLoadH h R) (HStore R)) (both_right (Both (HGuard lim R) (HTrap nx lim R)) (Both (HLoadA R) (Both (HLoadH h R) (HStore R))) doMem))) s H a2 d2 y ylo yb c clo zeroN g ee (regs s i) (regs s j) ((hCmpL clo) (hPortTail u2 v2)) q (execB (st i j) s) H w1
+            (both_left (HwSplit y ylo yb) (forall (R : HPath), HBankD h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (d2 : Word) (e : Word), XAtD d2 H y e -> RvSame e (regs s j) -> R xs s H ax d2 q t T ev) -> R (pj xs) s H ax dx q t T ev) vo) vat (both_left (HwSplit c clo zeroN) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H c g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) at (rv_same_rev g (regs s i) e) (rv_same_rev ee (regs s j) ve)
+            ((both_right (HQuietL R) (HCallL nx R) (both_left (Both (HQuietL R) (HCallL nx R)) (Both (HQuietH R) (HCallH nx R)) (both_right (Both (HQuietA R) (HCallA nx R)) (Both (Both (HQuietL R) (HCallL nx R)) (Both (HQuietH R) (HCallH nx R))) doHost))) (setMem s (regs s i) (regs s j)) H a2 d2 c clo g u2 v2 q (both_left (HwSplit c clo zeroN) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H c g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) at (rv_same_result (regs s i) g lPort (rv_same_rev g (regs s i) e) hx) rel))))
+theorem hw_host_quiet_H : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes)
+    (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count),
+    IdxOK h i c clo w1 pi -> ValOK h j y ylo yb pj -> HwAgree h s H -> ResultW (regs s i) x -> LtN x lim -> LeN lim hLim32 -> (EqN x lPort -> VoidP) ->
+    HRunH w h lim nx (pj (pi (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2)))))) s H nx (execB (st i j) s) H zeroN
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes)
+    (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count)
+    (io : IdxOK h i c clo w1 pi) (vo : ValOK h j y ylo yb pj) (ag : HwAgree h s H) (hx : ResultW (regs s i) x) (inb : LtN x lim) (lb : LeN lim hLim32) (quiet : EqN x lPort -> VoidP)
+    (ax : Word) (dx : Word) (R : HPath)
+    (a1 : HReadA h R) (a2 : HReadD h R) (a3 : HSave h R) (doBankA : HBankA h R) (doBankD : HBankD h R) (a6 : HBankSave h R)
+    (a7 : HPlus w h R) (a8 : HMinus w h R) (a9 : HPlusBank w h R) (a10 : HMinusBank w h R) (a11 : HLit w h R)
+    (doMem : HMem nx h lim R) (doCtl : HCtl h nx R) (doHost : HHost nx R) (doEnd : HEnd nx R) =>
+    (both_right (HwSplit y ylo yb) (forall (R : HPath), HBankD h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (d2 : Word) (e : Word), XAtD d2 H y e -> RvSame e (regs s j) -> R xs s H ax d2 q t T ev) -> R (pj xs) s H ax dx q t T ev) vo) R doBankD s H ax dx (pi (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2))))) nx (execB (st i j) s) H zeroN ag
+      (fun (d2 : Word) (ee : Word) (vat : XAtD d2 H y ee) (ve : RvSame ee (regs s j)) =>
+      (both_right (HwSplit c clo w1) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H c g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) R doBankA s H ax d2 (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2)))) nx (execB (st i j) s) H zeroN ag
+      (fun (a2 : Word) (g : Word) (at : XAt a2 H c g) (e : RvSame g (regs s i)) =>
+        (both_left (HGuard lim R) (HTrap nx lim R) (both_left (Both (HGuard lim R) (HTrap nx lim R)) (Both (HLoadA R) (Both (HLoadH h R) (HStore R))) doMem)) s H a2 d2 c clo w1 g x u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2))) nx (execB (st i j) s) H zeroN
+          (both_left (HwSplit c clo w1) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H c g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) at (rv_same_result (regs s i) g x (rv_same_rev g (regs s i) e) hx) inb
+          ((both_right (HLoadH h R) (HStore R) (both_right (HLoadA R) (Both (HLoadH h R) (HStore R)) (both_right (Both (HGuard lim R) (HTrap nx lim R)) (Both (HLoadA R) (Both (HLoadH h R) (HStore R))) doMem))) s H a2 d2 y ylo yb c clo w1 g ee (regs s i) (regs s j) ((hCmpH clo) (hPortTail u2 v2)) nx (execB (st i j) s) H zeroN
+            (both_left (HwSplit y ylo yb) (forall (R : HPath), HBankD h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (d2 : Word) (e : Word), XAtD d2 H y e -> RvSame e (regs s j) -> R xs s H ax d2 q t T ev) -> R (pj xs) s H ax dx q t T ev) vo) vat (both_left (HwSplit c clo w1) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H c g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) at (rv_same_rev g (regs s i) e) (rv_same_rev ee (regs s j) ve)
+            ((both_left (HQuietH R) (HCallH nx R) (both_right (Both (HQuietL R) (HCallL nx R)) (Both (HQuietH R) (HCallH nx R)) (both_right (Both (HQuietA R) (HCallA nx R)) (Both (Both (HQuietL R) (HCallL nx R)) (Both (HQuietH R) (HCallH nx R))) doHost))) (setMem s (regs s i) (regs s j)) H a2 d2 c clo g x u2 v2 lNil nx (execB (st i j) s) H zeroN (both_left (HwSplit c clo w1) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H c g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) at (rv_same_result (regs s i) g x (rv_same_rev g (regs s i) e) hx)
+              (nat_le_trans (succN x) lim hLim32 inb lb) quiet (doEnd (setMem s (regs s i) (regs s j)) H a2 d2)))))
+theorem hw_host_call_H : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes)
+    (u : Count) (v : Count) (u2 : Count) (v2 : Count) (q : Count),
+    IdxOK h i c clo w1 pi -> ValOK h j y ylo yb pj -> HwAgree h s H -> ResultW (regs s i) lPort -> LtN lPort lim -> EqN (addN nx u2) (addN q v2) ->
+    HRunH w h lim nx (pj (pi (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2)))))) s H q (execB (st i j) s) H w1
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes)
+    (u : Count) (v : Count) (u2 : Count) (v2 : Count) (q : Count)
+    (io : IdxOK h i c clo w1 pi) (vo : ValOK h j y ylo yb pj) (ag : HwAgree h s H) (hx : ResultW (regs s i) lPort) (inb : LtN lPort lim) (rel : EqN (addN nx u2) (addN q v2))
+    (ax : Word) (dx : Word) (R : HPath)
+    (a1 : HReadA h R) (a2 : HReadD h R) (a3 : HSave h R) (doBankA : HBankA h R) (doBankD : HBankD h R) (a6 : HBankSave h R)
+    (a7 : HPlus w h R) (a8 : HMinus w h R) (a9 : HPlusBank w h R) (a10 : HMinusBank w h R) (a11 : HLit w h R)
+    (doMem : HMem nx h lim R) (doCtl : HCtl h nx R) (doHost : HHost nx R) (doEnd : HEnd nx R) =>
+    (both_right (HwSplit y ylo yb) (forall (R : HPath), HBankD h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (d2 : Word) (e : Word), XAtD d2 H y e -> RvSame e (regs s j) -> R xs s H ax d2 q t T ev) -> R (pj xs) s H ax dx q t T ev) vo) R doBankD s H ax dx (pi (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2))))) q (execB (st i j) s) H w1 ag
+      (fun (d2 : Word) (ee : Word) (vat : XAtD d2 H y ee) (ve : RvSame ee (regs s j)) =>
+      (both_right (HwSplit c clo w1) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H c g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) R doBankA s H ax d2 (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2)))) q (execB (st i j) s) H w1 ag
+      (fun (a2 : Word) (g : Word) (at : XAt a2 H c g) (e : RvSame g (regs s i)) =>
+        (both_left (HGuard lim R) (HTrap nx lim R) (both_left (Both (HGuard lim R) (HTrap nx lim R)) (Both (HLoadA R) (Both (HLoadH h R) (HStore R))) doMem)) s H a2 d2 c clo w1 g lPort u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2))) q (execB (st i j) s) H w1
+          (both_left (HwSplit c clo w1) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H c g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) at (rv_same_result (regs s i) g lPort (rv_same_rev g (regs s i) e) hx) inb
+          ((both_right (HLoadH h R) (HStore R) (both_right (HLoadA R) (Both (HLoadH h R) (HStore R)) (both_right (Both (HGuard lim R) (HTrap nx lim R)) (Both (HLoadA R) (Both (HLoadH h R) (HStore R))) doMem))) s H a2 d2 y ylo yb c clo w1 g ee (regs s i) (regs s j) ((hCmpH clo) (hPortTail u2 v2)) q (execB (st i j) s) H w1
+            (both_left (HwSplit y ylo yb) (forall (R : HPath), HBankD h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (d2 : Word) (e : Word), XAtD d2 H y e -> RvSame e (regs s j) -> R xs s H ax d2 q t T ev) -> R (pj xs) s H ax dx q t T ev) vo) vat (both_left (HwSplit c clo w1) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H c g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) at (rv_same_rev g (regs s i) e) (rv_same_rev ee (regs s j) ve)
+            ((both_right (HQuietH R) (HCallH nx R) (both_right (Both (HQuietL R) (HCallL nx R)) (Both (HQuietH R) (HCallH nx R)) (both_right (Both (HQuietA R) (HCallA nx R)) (Both (Both (HQuietL R) (HCallL nx R)) (Both (HQuietH R) (HCallH nx R))) doHost))) (setMem s (regs s i) (regs s j)) H a2 d2 c clo g u2 v2 q (both_left (HwSplit c clo w1) (forall (R : HPath), HBankA h R -> forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count), HwAgree h s H -> (forall (a2 : Word) (g : Word), XAt a2 H c g -> RvSame g (regs s i) -> R xs s H a2 dx q t T ev) -> R (pi xs) s H ax dx q t T ev) io) at (rv_same_result (regs s i) g lPort (rv_same_rev g (regs s i) e) hx) rel))))

@@ -1,0 +1,48 @@
+import LinuxHwTick
+
+# Register-allocated backend, step 11: whole-module forward simulation with
+# variable-length placement. off maps instruction indices to byte offsets
+# (the validator's per-row ip); it replaces the fixed lPc base p = base+40p.
+# HRegular asks, at every reachable instruction, for the native tick from
+# the instruction's offset to the offset of its ISA successor.
+def HLive : (Count -> Count) -> LRoute -> Fetch -> MSt -> Path :=
+  fun (off : Count -> Count) (R : LRoute) (F : Fetch) (init : MSt) (p : Count) (s : MSt) (q : Count) (t : MSt) (cost : Vec) =>
+    forall (x : Vec), Steps F zeroN init p s x -> R (off p) s (off q) t
+def HRegular : Count -> (Count -> Count) -> Count -> LImage -> (Count -> Count) -> Fetch -> MSt -> Prop :=
+  fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (F : Fetch) (init : MSt) =>
+  forall (a : Count) (s : MSt) (i : Instr) (d : Count) (x : Vec),
+    Decided (guardI i s) d -> Steps F zeroN init (addN a (startI (stepI i s d))) s x -> F (addN a (startI (stepI i s d))) i ->
+    HTick w h lim T (off (addN a (startI (stepI i s d)))) s (off (addN a (endI (stepI i s d)))) (nextI (stepI i s d))
+
+theorem hw_edge : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (F : Fetch) (init : MSt), HRegular w h lim T off F init -> DoI F (HLive off (HTick w h lim T) F init)
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (F : Fetch) (init : MSt)
+    (hr : HRegular w h lim T off F init)
+    (p : Count) (s : MSt) (i : Instr) (d : Count) (hp : IsCount p) (g : Decided (guardI i s) d)
+    (hd : IsCount (startI (stepI i s d))) (f : F (addN p (startI (stepI i s d))) i)
+    (x : Vec) (r : Steps F zeroN init (addN p (startI (stepI i s d))) s x) =>
+    hr p s i d x g r f
+
+theorem hw_trace : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (F : Fetch) (init : MSt) (end : Count) (out : MSt) (cost : Vec), HRegular w h lim T off F init ->
+    Steps F zeroN init end out cost -> LTrace (HTick w h lim T) (off zeroN) init (off end) out
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (F : Fetch) (init : MSt) (end : Count) (out : MSt) (cost : Vec) (hr : HRegular w h lim T off F init)
+    (run : Steps F zeroN init end out cost) (R : LRoute) (z : LStay R) (j : LMore (HTick w h lim T) R) =>
+    run (HLive off R F init)
+      (fun (p : Count) (s : MSt) (x : Vec) (r : Steps F zeroN init p s x) => z (off p) s)
+      (fun (p : Count) (s : MSt) (q : Count) (u : MSt) (y : Vec) (a : Count) (t : MSt) (c : Vec)
+        (e : Edge F p s q u y) (ih : HLive off R F init q u a t c) (x : Vec) (r : Steps F zeroN init p s x) =>
+        j (off p) s (off q) u (off a) t
+          (e (HLive off (HTick w h lim T) F init) (hw_edge w h lim T off F init hr) x r)
+          (ih (addV x (addV y nilV)) (steps_trans F zeroN init p s x r q u (addV y nilV)
+            (steps_step F p s q u y q u nilV e (steps_refl F q u))))) nilV (steps_refl F zeroN init)
+
+# A source run of the whole module is simulated by the native trace from
+# offset off 0 to off (pc (span c)), i.e. the RET after the last instruction.
+theorem hw_module : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (c : Code) (init : MSt) (out : MSt) (cost : Vec), HRegular w h lim T off (fetch c) init ->
+    MRun c init out cost -> LTrace (HTick w h lim T) (off zeroN) init (off (pc (span c))) out
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (c : Code) (init : MSt) (out : MSt) (cost : Vec) =>
+    hw_trace w h lim T off (fetch c) init (pc (span c)) out cost

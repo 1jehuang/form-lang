@@ -1,0 +1,119 @@
+import ValProofReflB
+import IsaVal
+import BinNeqLeaf
+# Native register assertions for the reflective validator check: an
+# environment lists (register, constant) pairs over BinNatLeaf.N, Sat says
+# each listed register holds exactly that constant (ResultW), and the
+# transfer functions below are proved sound against execB.
+def AL : Type := %type
+def alNil : AL := %ctor
+def alCons : N -> N -> AL -> AL := %ctor
+def alInd : forall (C : AL -> Prop), C alNil -> (forall (r : N) (k : N) (t : AL), C t -> C (alCons r k t)) -> forall (e : AL), C e := %rec
+def alRec : forall (C : AL -> Type), C alNil -> (forall (r : N) (k : N) (t : AL), C t -> C (alCons r k t)) -> forall (e : AL), C e := %rec
+def alRecT2 : forall (C : AL -> Type2), C alNil -> (forall (r : N) (k : N) (t : AL), C t -> C (alCons r k t)) -> forall (e : AL), C e := %rec
+def Sat : AL -> MSt -> Prop := alRecT2 (fun (e : AL) => MSt -> Prop) (fun (s : MSt) => Truth)
+  (fun (r : N) (k : N) (t : AL) (ih : MSt -> Prop) (s : MSt) => Both (ResultW (regs s (cntN r)) (cntN k)) (ih s))
+def drop : N -> AL -> AL := fun (d : N) => alRec (fun (e : AL) => AL) alNil
+  (fun (r : N) (k : N) (t : AL) (ih : AL) => pick AL (neq d r) ih (alCons r k ih))
+def setE : N -> N -> AL -> AL := fun (d : N) (k : N) (e : AL) => alCons d k (drop d e)
+
+theorem bit_cases : forall (P : Bit -> Prop) (b : Bit), (Holds b -> P yes) -> ((Holds b -> Falsity) -> P no) -> P b
+  by term fun (P : Bit -> Prop) (b : Bit) =>
+    bitInd (fun (c : Bit) => (Holds c -> P yes) -> ((Holds c -> Falsity) -> P no) -> P c)
+      (fun (y : Holds yes -> P yes) (n : (Holds yes -> Falsity) -> P no) => y holds_yes)
+      (fun (y : Holds no -> P yes) (n : (Holds no -> Falsity) -> P no) => n (fun (h : Holds no) => tb_no_false h))
+      b
+# A failed binary equality test separates the denoted registers.
+theorem ne_N : forall (d : N) (r : N), (Holds (neq d r) -> Falsity) -> EqN (cntN d) (cntN r) -> VoidP
+  by term fun (d : N) (r : N) (h : Holds (neq d r) -> Falsity) (e : EqN (cntN d) (cntN r)) =>
+    h (tb_neq_complete d r (rep_eq (val d) (val r) (cntN d) (cntN r) (brep_cnt d) (brep_cnt r) e))
+def DropM : N -> Word -> AL -> Prop := fun (d : N) (v : Word) (e : AL) =>
+  forall (s : MSt), Sat e s -> Sat (drop d e) (setReg s (cntN d) v)
+theorem drop_sound : forall (d : N) (v : Word) (e : AL), DropM d v e
+  by term fun (d : N) (v : Word) => alInd (DropM d v)
+    (fun (s : MSt) (h : Truth) => h)
+    (fun (r : N) (k : N) (t : AL) (ih : DropM d v t) (s : MSt) (h : Both (ResultW (regs s (cntN r)) (cntN k)) (Sat t s)) =>
+      bit_cases (fun (b : Bit) => Sat (pick AL b (drop d t) (alCons r k (drop d t))) (setReg s (cntN d) v)) (neq d r)
+        (fun (q : Holds (neq d r)) => ih s (both_right (ResultW (regs s (cntN r)) (cntN k)) (Sat t s) h))
+        (fun (ne : Holds (neq d r) -> Falsity) =>
+          both_intro (ResultW (regs (setReg s (cntN d) v) (cntN r)) (cntN k)) (Sat (drop d t) (setReg s (cntN d) v))
+            (reg_other s (cntN d) v (cntN r) (cntN k) (ne_N d r ne) (both_left (ResultW (regs s (cntN r)) (cntN k)) (Sat t s) h))
+            (ih s (both_right (ResultW (regs s (cntN r)) (cntN k)) (Sat t s) h))))
+# Transfer for li: the written register gets the constant, others keep theirs.
+theorem li_sound : forall (d : N) (k : N) (e : AL) (s : MSt), Sat e s -> Sat (setE d k e) (execB (li (cntN d) (cntN k)) s)
+  by term fun (d : N) (k : N) (e : AL) (s : MSt) (h : Sat e s) =>
+    both_intro (ResultW (regs (execB (li (cntN d) (cntN k)) s) (cntN d)) (cntN k)) (Sat (drop d e) (setReg s (cntN d) (EqN (cntN k))))
+      (val_li s (cntN d) (cntN k)) (drop_sound d (EqN (cntN k)) e s h)
+
+# Register lookup and the add transfer: a known sum is computed with nadd,
+# an unknown operand forgets the destination.
+def OV : Type := %type
+def ovNone : OV := %ctor
+def ovSome : N -> OV := %ctor
+def ovInd : forall (C : OV -> Prop), C ovNone -> (forall (k : N), C (ovSome k)) -> forall (o : OV), C o := %rec
+def ovRec : forall (C : OV -> Type), C ovNone -> (forall (k : N), C (ovSome k)) -> forall (o : OV), C o := %rec
+def ovRecT2 : forall (C : OV -> Type2), C ovNone -> (forall (k : N), C (ovSome k)) -> forall (o : OV), C o := %rec
+def OVSat : OV -> Count -> MSt -> Prop := ovRecT2 (fun (o : OV) => Count -> MSt -> Prop)
+  (fun (r : Count) (s : MSt) => Truth) (fun (k : N) (r : Count) (s : MSt) => ResultW (regs s r) (cntN k))
+def look : N -> AL -> OV := fun (d : N) => alRec (fun (e : AL) => OV) ovNone
+  (fun (r : N) (k : N) (t : AL) (ih : OV) => pick OV (neq d r) (ovSome k) ih)
+def LookM : N -> AL -> Prop := fun (d : N) (e : AL) => forall (s : MSt), Sat e s -> OVSat (look d e) (cntN d) s
+theorem look_sound : forall (d : N) (e : AL), LookM d e
+  by term fun (d : N) => alInd (LookM d)
+    (fun (s : MSt) (h : Truth) => h)
+    (fun (r : N) (k : N) (t : AL) (ih : LookM d t) (s : MSt) (h : Both (ResultW (regs s (cntN r)) (cntN k)) (Sat t s)) =>
+      bit_cases (fun (b : Bit) => OVSat (pick OV b (ovSome k) (look d t)) (cntN d) s) (neq d r)
+        (fun (q : Holds (neq d r)) =>
+          brep_eq d r (cntN d) (cntN r) (brep_cnt d) (brep_cnt r) q
+            (fun (c : Count) => ResultW (regs s c) (cntN k) -> ResultW (regs s (cntN d)) (cntN k))
+            (fun (x : ResultW (regs s (cntN d)) (cntN k)) => x)
+            (both_left (ResultW (regs s (cntN r)) (cntN k)) (Sat t s) h))
+        (fun (ne : Holds (neq d r) -> Falsity) => ih s (both_right (ResultW (regs s (cntN r)) (cntN k)) (Sat t s) h)))
+def addO : N -> OV -> OV -> AL -> AL := fun (d : N) (oa : OV) (ob : OV) (e : AL) =>
+  ovRec (fun (o : OV) => AL) (drop d e)
+    (fun (x : N) => ovRec (fun (o : OV) => AL) (drop d e) (fun (y : N) => setE d (nadd x y) e) ob) oa
+def addE : N -> N -> N -> AL -> AL := fun (d : N) (a : N) (b : N) (e : AL) => addO d (look a e) (look b e) e
+theorem sum_cnt : forall (x : N) (y : N), EqN (addN (cntN x) (cntN y)) (cntN (nadd x y))
+  by term fun (x : N) (y : N) => brep_func (nadd x y) (addN (cntN x) (cntN y)) (cntN (nadd x y))
+    (brep_add x y (cntN x) (cntN y) (brep_cnt x) (brep_cnt y)) (brep_cnt (nadd x y))
+def AddM : N -> N -> N -> AL -> MSt -> OV -> OV -> Prop := fun (d : N) (a : N) (b : N) (e : AL) (s : MSt) (oa : OV) (ob : OV) =>
+  OVSat oa (cntN a) s -> OVSat ob (cntN b) s -> Sat (addO d oa ob e) (execB (addI (cntN d) (cntN a) (cntN b)) s)
+theorem add_sound : forall (d : N) (a : N) (b : N) (e : AL) (s : MSt), Sat e s -> Sat (addE d a b e) (execB (addI (cntN d) (cntN a) (cntN b)) s)
+  by term fun (d : N) (a : N) (b : N) (e : AL) (s : MSt) (h : Sat e s) =>
+    ovInd (fun (oa : OV) => forall (ob : OV), AddM d a b e s oa ob)
+      (fun (ob : OV) (ha : Truth) (hb : OVSat ob (cntN b) s) => drop_sound d (bindW (regs s (cntN a)) (fun (p : Count) => bindW (regs s (cntN b)) (fun (q : Count) => EqN (addN p q)))) e s h)
+      (fun (x : N) => ovInd (fun (ob : OV) => AddM d a b e s (ovSome x) ob)
+        (fun (ha : ResultW (regs s (cntN a)) (cntN x)) (hb : Truth) => drop_sound d (bindW (regs s (cntN a)) (fun (p : Count) => bindW (regs s (cntN b)) (fun (q : Count) => EqN (addN p q)))) e s h)
+        (fun (y : N) (ha : ResultW (regs s (cntN a)) (cntN x)) (hb : ResultW (regs s (cntN b)) (cntN y)) =>
+          both_intro (ResultW (regs (execB (addI (cntN d) (cntN a) (cntN b)) s) (cntN d)) (cntN (nadd x y))) (Sat (drop d e) (execB (addI (cntN d) (cntN a) (cntN b)) s))
+            (sum_cnt x y (fun (c : Count) => ResultW (regs (execB (addI (cntN d) (cntN a) (cntN b)) s) (cntN d)) c)
+              (val_add s (cntN d) (cntN a) (cntN b) (cntN x) (cntN y) ha hb))
+            (drop_sound d (bindW (regs s (cntN a)) (fun (p : Count) => bindW (regs s (cntN b)) (fun (q : Count) => EqN (addN p q)))) e s h)))
+      (look a e) (look b e) (look_sound a e s h) (look_sound b e s h)
+
+# Register writes the checker does not track forget the destination; stores
+# and fences keep every register fact.
+theorem sub_sound : forall (d : N) (a : Count) (b : Count) (e : AL) (s : MSt), Sat e s -> Sat (drop d e) (execB (subI (cntN d) a b) s)
+  by term fun (d : N) (a : Count) (b : Count) (e : AL) (s : MSt) (h : Sat e s) =>
+    drop_sound d (bindW (regs s a) (fun (x : Count) => bindW (regs s b) (subW x))) e s h
+theorem ld_sound : forall (d : N) (a : Count) (e : AL) (s : MSt), Sat e s -> Sat (drop d e) (execB (ld (cntN d) a) s)
+  by term fun (d : N) (a : Count) (e : AL) (s : MSt) (h : Sat e s) => drop_sound d (bindW (regs s a) (mem s)) e s h
+theorem ldw_sound : forall (k : Count) (d : N) (a : Count) (e : AL) (s : MSt), Sat e s -> Sat (drop d e) (execB (ldw k (cntN d) a) s)
+  by term fun (k : Count) (d : N) (a : Count) (e : AL) (s : MSt) (h : Sat e s) =>
+    drop_sound d (atByte s a (fun (w : Count) (o : Count) => getB w o (bytesSW k))) e s h
+def MemM : Word -> Word -> AL -> Prop := fun (a : Word) (v : Word) (e : AL) => forall (s : MSt), Sat e s -> Sat e (setMem s a v)
+theorem mem_keep : forall (a : Word) (v : Word) (e : AL), MemM a v e
+  by term fun (a : Word) (v : Word) => alInd (MemM a v)
+    (fun (s : MSt) (h : Truth) => h)
+    (fun (r : N) (k : N) (t : AL) (ih : MemM a v t) (s : MSt) (h : Both (ResultW (regs s (cntN r)) (cntN k)) (Sat t s)) =>
+      both_intro (ResultW (regs (setMem s a v) (cntN r)) (cntN k)) (Sat t (setMem s a v))
+        (both_left (ResultW (regs s (cntN r)) (cntN k)) (Sat t s) h)
+        (ih s (both_right (ResultW (regs s (cntN r)) (cntN k)) (Sat t s) h)))
+theorem st_sound : forall (a : Count) (b : Count) (e : AL) (s : MSt), Sat e s -> Sat e (execB (st a b) s)
+  by term fun (a : Count) (b : Count) (e : AL) (s : MSt) (h : Sat e s) => mem_keep (regs s a) (regs s b) e s h
+theorem stw_sound : forall (k : Count) (a : Count) (b : Count) (e : AL) (s : MSt), Sat e s -> Sat e (execB (stw k a b) s)
+  by term fun (k : Count) (a : Count) (b : Count) (e : AL) (s : MSt) (h : Sat e s) =>
+    mem_keep (bindW (regs s a) (fun (x : Count) => divW x w8))
+      (atByte s a (fun (w : Count) (o : Count) => bindW (regs s b) (putB w o (bytesSW k)))) e s h
+theorem fence_sound : forall (e : AL) (s : MSt), Sat e s -> Sat e (execB fence s)
+  by term fun (e : AL) (s : MSt) (h : Sat e s) => h

@@ -16,7 +16,7 @@ bare-metal RV64 ELF respectively.
 
 ## What Form accepts
 
-Form 0.5.0 checks declaration-only libraries as before. `--check` still
+Form 0.6.0 checks declaration-only libraries as before. `--check` still
 requires a declaration. For executable input, ordinary modes (including
 `--check`) require one of these links by default:
 
@@ -84,17 +84,18 @@ Scalar RV64 counts include the final ECALL but not boot or trap handling.
 The two x86-64 reports show 16 versus 38 instructions, including entry and
 return. Some programs yield only bounds or equations in the number of
 visits. A per-visit charge does not prove termination. For a checked system,
-`--cost` reports local instructions per visit; add callees separately. Raw
-machine interfaces are unpriced. The report is not a release certificate.
+`--cost` now composes procedure work across calls (see the architecture
+example below). Raw machine interfaces are unpriced. The report is not a
+release certificate.
 
 ## Language version and release
 
 
-Beside `form-0.5.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
+Beside `form-0.6.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
 before unpacking. This checks integrity, not authenticity. In the kit,
-`./form --version` reports Form 0.5.0. This version adds indexed Church
+`./form --version` reports Form 0.6.0. Version 0.5.0 introduced indexed Church
 data, result-driven inference and scoped `assumption` to the proof language.
-The explicit third-argument memory base for x86-64 leaves is also new:
+The explicit third-argument memory base for x86-64 leaves is also available:
 
 ```sh
 printf 'R 16 0\n' > Read.form
@@ -166,6 +167,11 @@ using LF line endings and a final LF. First, `A.form`:
 
 ```text
 system implements Model
+proc fetch p
+local y
+y = call readSlot p
+return y
+end
 proc readSlot p
 local x
 x = load64 p 0
@@ -188,14 +194,46 @@ Then `Model.form` beside it:
 
 ```text
 architecture 2
-module A 02d89624431ac22ae13de11297bf9d2b28e134d06e57193ec67bc4423a9cb40a
+module A 576241544dd70049c19023600dc7a5dbf3d6c8201ed9dca4c28e905c0258ae7d
+proc fetch 1 r----/r---- readSlot
+flow fetch : c1 x1 (fun (z : V) => ret z)
 proc readSlot 1 r----/r----
 flow readSlot ReadPlan
 ```
 
 ```sh
-./form --assembly --architecture '2:3f8b4744d2eb333b56da929ad123348785ca22407f5d9e8bcf6250cd502f1189 A' A.form A.s
+./form --assembly --architecture '2:5a1d5d31680a8ee158e96570001ee6d3402b9fab46aa62d6c0869150f0691e39 A' A.form A.s
 ```
+
+To inspect work without executing the load, run:
+
+```sh
+./form --cost --architecture '2:5a1d5d31680a8ee158e96570001ee6d3402b9fab46aa62d6c0869150f0691e39 A' A.form
+```
+
+```console
+work fetch instructions=20 local_frame_bytes=16 stack_bytes=64
+row 0 instructions=4 next=1
+row 1 instructions=3 call=readSlot next=2
+row 2 instructions=3
+work readSlot instructions=10 local_frame_bytes=16 stack_bytes=32
+```
+
+On a successful return, `fetch` spends 4 + 3 + 3 instructions locally
+and 10 in `readSlot`. The total of 20 already includes the callee.
+The peak stack includes both active frames, saved state and return addresses.
+For branching or looping code, add the called work and follow one successor
+per visit. Ranges are structural bounds, not necessarily attainable extrema.
+These figures describe finite returning paths, not termination or elapsed time.
+
+With multiple modules, pass the same ordered profile to `--cost` to check
+and price the whole list, once per module. Without it, a query for one
+module leaves calls into its peers symbolic. A row's `call=` names the
+callee, not a second flat fee. `repeat=2:next` means `k` counts selections
+of row 2's fallthrough edge. For `symbolic`, no number is claimed; use
+the row graph with the actual call and branch counts. Raw interfaces
+remain unpriced. These procedures use native x86-64 counts, not Form ISA
+instructions or clock cycles.
 
 The builder pins the profile version, SHA-256 of `Model.form` and ordered
 module names. For this single module with no imports, the profile pins the

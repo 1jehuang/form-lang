@@ -1,0 +1,78 @@
+import ValEq
+import ValWin
+
+# Load facts for the validator's compare loop. The address is stated through
+# base registers so the fact survives when the load overwrites its own address
+# register (ld t t). Ld1At d b c: d holds mem[b + c]. R2At d b1 b2 c: d holds
+# (b1 + c) + b2. Ld2At d b1 b2 c: d holds mem[(b1 + c) + b2].
+theorem vl_eq : forall (v : Word) (a : Count) (b : Count), ResultW v a -> ResultW v b -> EqN a b
+  by term fun (v : Word) (a : Count) (b : Count) (ra : ResultW v a) (rb : ResultW v b) =>
+    both_right (v a) (forall (z : Count), v z -> EqN a z) ra b (both_left (v b) (forall (z : Count), v z -> EqN b z) rb)
+def Ld1At : N -> N -> N -> MSt -> Prop := fun (d : N) (b : N) (c : N) (s : MSt) =>
+  forall (x : Count), ResultW (regs s (cntN b)) x -> forall (k : Count), ResultW (mem s (addN x (cntN c))) k -> ResultW (regs s (cntN d)) k
+def R2At : N -> N -> N -> N -> MSt -> Prop := fun (d : N) (b1 : N) (b2 : N) (c : N) (s : MSt) =>
+  forall (x : Count) (y : Count), ResultW (regs s (cntN b1)) x -> ResultW (regs s (cntN b2)) y -> ResultW (regs s (cntN d)) (addN (addN x (cntN c)) y)
+def Ld2At : N -> N -> N -> N -> MSt -> Prop := fun (d : N) (b1 : N) (b2 : N) (c : N) (s : MSt) =>
+  forall (x : Count) (y : Count), ResultW (regs s (cntN b1)) x -> ResultW (regs s (cntN b2)) y ->
+    forall (k : Count), ResultW (mem s (addN (addN x (cntN c)) y)) k -> ResultW (regs s (cntN d)) k
+# add d d b2 on d = b1 + c gives d = (b1 + c) + b2.
+theorem r2_add : forall (d : N) (b1 : N) (b2 : N) (c : N) (s : MSt),
+    (Holds (neq d b1) -> Falsity) -> (Holds (neq d b2) -> Falsity) -> RelAt d b1 c s -> R2At d b1 b2 c (execB (addI (cntN d) (cntN d) (cntN b2)) s)
+  by term fun (d : N) (b1 : N) (b2 : N) (c : N) (s : MSt) (n1 : Holds (neq d b1) -> Falsity) (n2 : Holds (neq d b2) -> Falsity)
+    (h : RelAt d b1 c s) (x : Count) (y : Count)
+    (hx : ResultW (regs (execB (addI (cntN d) (cntN d) (cntN b2)) s) (cntN b1)) x)
+    (hy : ResultW (regs (execB (addI (cntN d) (cntN d) (cntN b2)) s) (cntN b2)) y) =>
+    val_add s (cntN d) (cntN d) (cntN b2) (addN x (cntN c)) y
+      (h x (reg_back s (cntN d) (AddW d b2 s) (cntN b1) x (ne_N d b1 n1) hx))
+      (reg_back s (cntN d) (AddW d b2 s) (cntN b2) y (ne_N d b2 n2) hy)
+def LdW : N -> MSt -> Word := fun (a : N) (s : MSt) => bindW (regs s (cntN a)) (mem s)
+# ld d a on a = b + c gives d = mem[b + c] while d differs from b.
+theorem ld1_mk : forall (d : N) (a : N) (b : N) (c : N) (s : MSt),
+    (Holds (neq d b) -> Falsity) -> RelAt a b c s -> Ld1At d b c (execB (ld (cntN d) (cntN a)) s)
+  by term fun (d : N) (a : N) (b : N) (c : N) (s : MSt) (nb : Holds (neq d b) -> Falsity) (h : RelAt a b c s)
+    (x : Count) (hx : ResultW (regs (execB (ld (cntN d) (cntN a)) s) (cntN b)) x) (k : Count) (hk : ResultW (mem s (addN x (cntN c))) k) =>
+    val_ld s (cntN d) (cntN a) (addN x (cntN c)) k (h x (reg_back s (cntN d) (LdW a s) (cntN b) x (ne_N d b nb) hx)) hk
+theorem ld2_mk : forall (d : N) (a : N) (b1 : N) (b2 : N) (c : N) (s : MSt),
+    (Holds (neq d b1) -> Falsity) -> (Holds (neq d b2) -> Falsity) -> R2At a b1 b2 c s -> Ld2At d b1 b2 c (execB (ld (cntN d) (cntN a)) s)
+  by term fun (d : N) (a : N) (b1 : N) (b2 : N) (c : N) (s : MSt) (n1 : Holds (neq d b1) -> Falsity) (n2 : Holds (neq d b2) -> Falsity)
+    (h : R2At a b1 b2 c s) (x : Count) (y : Count)
+    (hx : ResultW (regs (execB (ld (cntN d) (cntN a)) s) (cntN b1)) x) (hy : ResultW (regs (execB (ld (cntN d) (cntN a)) s) (cntN b2)) y)
+    (k : Count) (hk : ResultW (mem s (addN (addN x (cntN c)) y)) k) =>
+    val_ld s (cntN d) (cntN a) (addN (addN x (cntN c)) y) k
+      (h x y (reg_back s (cntN d) (LdW a s) (cntN b1) x (ne_N d b1 n1) hx) (reg_back s (cntN d) (LdW a s) (cntN b2) y (ne_N d b2 n2) hy)) hk
+# A register write off d and its bases keeps a load fact (memory is untouched).
+theorem ld1_keep : forall (e : N) (w : Word) (d : N) (b : N) (c : N) (s : MSt),
+    (Holds (neq e d) -> Falsity) -> (Holds (neq e b) -> Falsity) -> Ld1At d b c s -> Ld1At d b c (setReg s (cntN e) w)
+  by term fun (e : N) (w : Word) (d : N) (b : N) (c : N) (s : MSt) (nd : Holds (neq e d) -> Falsity) (nb : Holds (neq e b) -> Falsity)
+    (h : Ld1At d b c s) (x : Count) (hx : ResultW (regs (setReg s (cntN e) w) (cntN b)) x) (k : Count) (hk : ResultW (mem s (addN x (cntN c))) k) =>
+    reg_other s (cntN e) w (cntN d) k (ne_N e d nd) (h x (reg_back s (cntN e) w (cntN b) x (ne_N e b nb) hx) k hk)
+theorem ld2_keep : forall (e : N) (w : Word) (d : N) (b1 : N) (b2 : N) (c : N) (s : MSt),
+    (Holds (neq e d) -> Falsity) -> (Holds (neq e b1) -> Falsity) -> (Holds (neq e b2) -> Falsity) -> Ld2At d b1 b2 c s -> Ld2At d b1 b2 c (setReg s (cntN e) w)
+  by term fun (e : N) (w : Word) (d : N) (b1 : N) (b2 : N) (c : N) (s : MSt)
+    (nd : Holds (neq e d) -> Falsity) (n1 : Holds (neq e b1) -> Falsity) (n2 : Holds (neq e b2) -> Falsity)
+    (h : Ld2At d b1 b2 c s) (x : Count) (y : Count) (hx : ResultW (regs (setReg s (cntN e) w) (cntN b1)) x) (hy : ResultW (regs (setReg s (cntN e) w) (cntN b2)) y)
+    (k : Count) (hk : ResultW (mem s (addN (addN x (cntN c)) y)) k) =>
+    reg_other s (cntN e) w (cntN d) k (ne_N e d nd)
+      (h x y (reg_back s (cntN e) w (cntN b1) x (ne_N e b1 n1) hx) (reg_back s (cntN e) w (cntN b2) y (ne_N e b2 n2) hy) k hk)
+# Equal loaded values make the image cell follow the expected cell.
+theorem cmp_cell : forall (ra : N) (rb : N) (p : N) (j : N) (c1 : N) (c2 : N) (s : MSt) (P : Count) (J : Count) (A : Count) (B : Count),
+    AllNat s -> Ld2At ra p j c1 s -> Ld1At rb j c2 s -> ResultW (regs s (cntN p)) P -> ResultW (regs s (cntN j)) J ->
+    ResultW (regs s (cntN ra)) A -> ResultW (regs s (cntN rb)) B -> EqN A B ->
+    CellTo s (addN (addN P (cntN c1)) J) (addN J (cntN c2))
+  by term fun (ra : N) (rb : N) (p : N) (j : N) (c1 : N) (c2 : N) (s : MSt) (P : Count) (J : Count) (A : Count) (B : Count)
+    (an : AllNat s) (h2 : Ld2At ra p j c1 s) (h1 : Ld1At rb j c2 s) (hp : ResultW (regs s (cntN p)) P) (hj : ResultW (regs s (cntN j)) J)
+    (hA : ResultW (regs s (cntN ra)) A) (hB : ResultW (regs s (cntN rb)) B) (e : EqN A B) (k : Count) (hk : ResultW (mem s (addN J (cntN c2))) k) =>
+    both_right (RegNat s) (MemNat s) an (addN (addN P (cntN c1)) J)
+      (is_add (addN P (cntN c1)) J (is_add P (cntN c1) (res_count p P s an hp) (cc c1)) (res_count j J s an hj))
+      (ResultW (mem s (addN (addN P (cntN c1)) J)) k)
+      (fun (m : Count) (hm : IsCount m) (rm : ResultW (mem s (addN (addN P (cntN c1)) J)) m) =>
+        nat_trans m A k (vl_eq (regs s (cntN ra)) m A (h2 P J hp hj m rm) hA)
+          (nat_trans A B k e (vl_eq (regs s (cntN rb)) B k hB (h1 J hj k hk)))
+          (fun (z : Count) => ResultW (mem s (addN (addN P (cntN c1)) J)) z) rm)
+# The same cell fact in WinA's shape cx + (p + ci) and cy + ci.
+theorem cell_win : forall (s : MSt) (P : Count) (J : Count) (c1 : N) (c2 : N), IsCount P -> IsCount J ->
+    CellTo s (addN (addN P (cntN c1)) J) (addN J (cntN c2)) -> CellTo s (addN (cntN c1) (addN P J)) (addN (cntN c2) J)
+  by term fun (s : MSt) (P : Count) (J : Count) (c1 : N) (c2 : N) (hP : IsCount P) (hJ : IsCount J)
+    (h : CellTo s (addN (addN P (cntN c1)) J) (addN J (cntN c2))) =>
+    nat_add_comm J (cntN c2) hJ (cc c2) (fun (y : Count) => CellTo s (addN (cntN c1) (addN P J)) y)
+      (nat_add_comm P (cntN c1) hP (cc c1) (fun (x : Count) => CellTo s (addN x J) (addN J (cntN c2))) h)

@@ -1,0 +1,164 @@
+import DiagramPicture
+import DiagramProbes
+
+# Closed trace for a nonempty winner. Tally both kinds of questions, not
+# just the final value. The unvisited branch carries no proof obligation.
+def DcqOut (A : Type) (p : A) (n m : Nat) (z : Option A) (k l : Nat) : Prop :=
+  And (Eq (Option A) z (some A p)) (And (Eq Nat k n) (Eq Nat l m))
+def DcqVisit (A : Type) (ok : A -> Bit) (price : A -> List Nat) (p : A)
+    (n m : Nat) (t : dqTree A) : Prop :=
+  DcqOut A p n m (dqChoice A ok price t) (dqChecks A ok price t) (dqCompares A ok price t)
+def DcqTrace (A : Type) (ok : A -> Bit) (price : A -> List Nat) (p : A)
+    (n m : Nat) (xs : List A) (o : Option A) : Prop :=
+  DcqVisit A ok price p n m (dqBuild A xs o)
+
+def dcqId (n : Nat) : Nat := n
+def DcqAlong (A : Type) (ok : A -> Bit) (price : A -> List Nat) (p : A)
+    (n m : Nat) (x y : dqTree A) (u v : Nat -> Nat) (b : Bit) : Prop :=
+  DcqOut A p (u n) (v m)
+    (pick (Option A) b (dqChoice A ok price x) (dqChoice A ok price y))
+    (u (pick Nat b (dqChecks A ok price x) (dqChecks A ok price y)))
+    (v (pick Nat b (dqCompares A ok price x) (dqCompares A ok price y)))
+
+theorem dcq_tick (A : Type) (ok : A -> Bit) (price : A -> List Nat) (p : A)
+    (n m : Nat) (t : dqTree A) (u v : Nat -> Nat) (h : DcqVisit A ok price p n m t) :
+    DcqOut A p (u n) (v m) (dqChoice A ok price t) (u (dqChecks A ok price t)) (v (dqCompares A ok price t)) :=
+  let E := Eq (Option A) (dqChoice A ok price t) (some A p);
+  let k := dqChecks A ok price t;
+  let l := dqCompares A ok price t;
+  let F := Eq Nat k n;
+  let G := Eq Nat l m;
+  have a : And F G := @and_right E (And F G) h;
+  and_intro (@and_left E (And F G) h) (and_intro
+    (@eq_congr Nat Nat k n u (@and_left F G a)) (@eq_congr Nat Nat l m v (@and_right F G a)))
+
+theorem dcq_end (A : Type) (ok : A -> Bit) (price : A -> List Nat) (p : A) :
+    DcqTrace A ok price p zero zero (nilL A) (some A p) :=
+  and_intro (eq_refl (some A p)) (and_intro (eq_refl zero) (eq_refl zero))
+
+theorem dcq_no (A : Type) (ok : A -> Bit) (price : A -> List Nat) (p : A)
+    (n m : Nat) (x : A) (xs : List A) (bad : Eq Bit (ok x) no)
+    (h : DcqTrace A ok price p n m xs (none A)) :
+    DcqTrace A ok price p (succ n) m (consL A x xs) (none A) :=
+  let left := dqBuild A xs (some A x);
+  let right := dqBuild A xs (none A);
+  @eq_symm Bit (ok x) no bad (DcqAlong A ok price p n m left right succ dcqId)
+    (dcq_tick A ok price p n m right succ dcqId h)
+
+theorem dcq_yes (A : Type) (ok : A -> Bit) (price : A -> List Nat) (p : A)
+    (n m : Nat) (x : A) (xs : List A) (good : Eq Bit (ok x) yes)
+    (h : DcqTrace A ok price p n m xs (some A x)) :
+    DcqTrace A ok price p (succ n) m (consL A x xs) (none A) :=
+  let left := dqBuild A xs (some A x);
+  let right := dqBuild A xs (none A);
+  @eq_symm Bit (ok x) yes good (DcqAlong A ok price p n m left right succ dcqId)
+    (dcq_tick A ok price p n m left succ dcqId h)
+
+theorem dcq_keep (A : Type) (ok : A -> Bit) (price : A -> List Nat) (p : A)
+    (n m : Nat) (a x : A) (xs : List A) (wins : Eq Bit (dLex (price a) (price x)) yes)
+    (h : DcqTrace A ok price p n m xs (some A a)) :
+    DcqTrace A ok price p n (succ m) (consL A x xs) (some A a) :=
+  let left := dqBuild A xs (some A a);
+  let right := dqTest A x (dqBuild A xs (some A x)) left;
+  @eq_symm Bit (dLex (price a) (price x)) yes wins (DcqAlong A ok price p n m left right dcqId succ)
+    (dcq_tick A ok price p n m left dcqId succ h)
+
+theorem dcq_pick (A : Type) (ok : A -> Bit) (price : A -> List Nat) (p : A)
+    (n m : Nat) (xs : List A) (h : DcqTrace A ok price p n m xs (none A)) :
+    Eq (Option A) (dPick A ok price xs) (some A p) :=
+  let tree := dqBuild A xs (none A);
+  let a := dqChoice A ok price tree;
+  let b := dPick A ok price xs;
+  let counts := And (Eq Nat (dqChecks A ok price tree) n) (Eq Nat (dqCompares A ok price tree) m);
+  @eq_trans (Option A) b a (some A p)
+    (@eq_symm (Option A) a b (dq_select A ok price xs))
+    (@and_left (Eq (Option A) a (some A p)) counts h)
+
+theorem dcq_price (a b u v : List Nat) (ha : Eq (List Nat) a u) (hb : Eq (List Nat) b v)
+    (h : Eq Bit (dLex u v) yes) : Eq Bit (dLex a b) yes :=
+  @eq_symm (List Nat) a u ha (fun (x : List Nat) => Eq Bit (dLex x b) yes)
+    (@eq_symm (List Nat) b v hb (fun (y : List Nat) => Eq Bit (dLex u y) yes) h)
+
+# A failed suffix of the actual stem traversal refutes eligibility.
+def dcqStems (ws : List DWire) : Bit :=
+  dEarlyPairs dEarlyWire dEarlyWiresB (map DWire dEarlyWire dEarlyPrepare ws)
+def DcqBad (ws : List DWire) : Prop := Eq Bit (dcqStems ws) no
+
+theorem dcq_tail : forall (ws : List DWire), DcqBad (tailL DWire ws) -> DcqBad ws :=
+  lind DWire (fun (ws : List DWire) => DcqBad (tailL DWire ws) -> DcqBad ws)
+    (fun (h : DcqBad (nilL DWire)) => h)
+    (fun (w : DWire) (ws : List DWire) (ih : DcqBad (tailL DWire ws) -> DcqBad ws) (h : DcqBad ws) =>
+      let later := map DWire dEarlyWire dEarlyPrepare ws;
+      let checks := all dEarlyWire (dEarlyWiresB (dEarlyPrepare w)) later;
+      @eq_congr Bit Bit (dcqStems ws) no (fun (b : Bit) => andB b checks) h)
+
+theorem dcq_suffix (ws : List DWire) : forall (n : Nat), DcqBad (drop DWire n ws) -> DcqBad ws :=
+  natInd (fun (n : Nat) => DcqBad (drop DWire n ws) -> DcqBad ws) (fun (h : DcqBad ws) => h)
+    (fun (n : Nat) (ih : DcqBad (drop DWire n ws) -> DcqBad ws) (h : DcqBad (drop DWire (succ n) ws)) =>
+      ih (dcq_tail (drop DWire n ws) h))
+
+theorem dcq_reject (g : DGraph) (p : DPlan) (n : Nat) (h : DcqBad (drop DWire n (dWires p))) :
+    Eq Bit (dLegible g p) no :=
+  let R := Eq Bit (dLegible g p) no;
+  have bad : Eq Bit (dEarlyStems p) no := dcq_suffix (dWires p) n h;
+  bit_cases (dLegible g p) R
+    (fun (ok : Holds (dLegible g p)) =>
+      have leg : DLegible g p := mp (Holds (dLegible g p)) (DLegible g p) (d_legible_iff g p) ok;
+      have clear : DStemsClear p := @and_right (DBoundaryClear g p) (DStemsClear p) (d_legible_ports g p leg);
+      have passed : Holds (dStemsClear p) := mpr (Holds (dStemsClear p)) (DStemsClear p) (d_stems_clear_iff p) clear;
+      bit_contra (dEarlyStems p) (@eq_symm Bit (dEarlyStems p) (dStemsClear p) (d_early_stems p) Holds passed) bad R)
+    (fun (failed : R) => failed)
+
+# Separate the one-bit decision so the equality checker never needs to
+# compare two unfolded copies of the large regular drawing.
+def dcqMode (g : DGraph) (rs : DRows) (escape : Bit) : Bit :=
+  let fold := dplFold g rs;
+  andB (notB escape) (andB (any (List Nat) dplWide rs) (dplFits g fold (dplTrim fold rs)))
+
+theorem dcq_draw (g : DGraph) (rs : DRows) (escape : Bit) (p : DPlan)
+    (mode : Eq Bit (dcqMode g rs escape) no) (regular : Eq DPlan (dgrRegular g escape rs) p) :
+    Eq DPlan (dgrDraw g escape rs) p :=
+  let fold := dplFold g rs;
+  let choose := fun (b : Bit) => pick DPlan b (dplDraw g fold (dplTrim fold rs)) (dgrRegular g escape rs);
+  @eq_trans DPlan (dgrDraw g escape rs) (dgrRegular g escape rs) p
+    (@eq_congr Bit DPlan (dcqMode g rs escape) no choose mode) regular
+
+# Bind every certified drawing to its corresponding rank schedule,
+# including the final escape plan and preserving the exact order.
+def DcqLayouts (g : DGraph) (rs : DRows) (orders : List DRows) (ps : List DPlan) : Prop :=
+  Eq (List DPlan) (append DPlan (map DRows DPlan (dgrDraw g no) orders)
+    (consL DPlan (dEscapePlan g rs) (nilL DPlan))) ps
+
+theorem dcq_outer (g : DGraph) (rs : DRows) (p : DPlan) (draw : Eq DPlan (dEscapePlan g rs) p) :
+    DcqLayouts g rs (nilL DRows) (consL DPlan p (nilL DPlan)) :=
+  @eq_congr DPlan (List DPlan) (dEscapePlan g rs) p (fun (q : DPlan) => consL DPlan q (nilL DPlan)) draw
+
+theorem dcq_inner (g : DGraph) (rs row : DRows) (p : DPlan) (orders : List DRows) (ps : List DPlan)
+    (draw : Eq DPlan (dgrDraw g no row) p) (rest : DcqLayouts g rs orders ps) :
+    DcqLayouts g rs (consL DRows row orders) (consL DPlan p ps) :=
+  let tail := append DPlan (map DRows DPlan (dgrDraw g no) orders)
+    (consL DPlan (dEscapePlan g rs) (nilL DPlan));
+  draw (fun (q : DPlan) => Eq (List DPlan) (consL DPlan (dgrDraw g no row) tail) (consL DPlan q ps))
+    (@eq_congr (List DPlan) (List DPlan) tail ps (consL DPlan (dgrDraw g no row)) rest)
+
+theorem dcq_layouts (g : DGraph) (rs : DRows) (orders : List DRows) (ps : List DPlan)
+    (rank : Eq DRows (dLayers g) rs)
+    (schedules : Eq (List DRows) (dSchedules g rs (dExhaustive rs)) orders)
+    (draws : DcqLayouts g rs orders ps) : Eq (List DPlan) (dProposals g) ps :=
+  @eq_symm DRows (dLayers g) rs rank
+    (fun (t : DRows) => DcqLayouts g t (dSchedules g t (dExhaustive t)) ps)
+    (@eq_symm (List DRows) (dSchedules g rs (dExhaustive rs)) orders schedules
+      (fun (os : List DRows) => DcqLayouts g rs os ps) draws)
+
+# Last bridge: parse, selected plan and serialization of that plan.
+theorem dcq_filter (src bs : DText) (g : DGraph) (p : DPlan)
+    (parsed : Eq (Option DGraph) (dParse src) (some DGraph g))
+    (solved : Eq (Option DPlan) (dSolve g) (some DPlan p))
+    (rendered : Eq DText (dSvg g p) bs) : Eq (Option DText) (filterMain src) (some DText bs) :=
+  let O := Option DText;
+  let paint := fun (o : Option DPlan) => some DText (dSvg g (optGet DPlan (dWitness g) o));
+  @eq_trans O (filterMain src) (some DText (dPaint g)) (some DText bs)
+    (@eq_congr (Option DGraph) O (dParse src) (some DGraph g) dEmit parsed)
+    (@eq_trans O (some DText (dPaint g)) (some DText (dSvg g p)) (some DText bs)
+      (@eq_congr (Option DPlan) O (dSolve g) (some DPlan p) paint solved)
+      (@eq_congr DText O (dSvg g p) bs (some DText) rendered))

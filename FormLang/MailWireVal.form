@@ -1,0 +1,224 @@
+import MailNVal
+
+# L2 of the KServiceDeviceImage `history` port: the ServicePump wire and
+# frame decoders and the ABI encoders respect value equality. Generic, by
+# constructor induction, built on MailNVal (nv_*, ONBEq, nv_getW) and the
+# KServiceWire stage names D0/D1/D3/DF. PROVED, no axioms: wv_bsLen,
+# wv_bsLenU, wv_wireDecode, wv_frameDecode, wv_abiEncode, wv_pack (Eq Words),
+# wv_unpack. Local forcer etas for Acc/State/Ctl/Frame are needed because
+# the KServiceArbiter/KServicePump copies clash with this import chain.
+
+# Result relations (by projection or recursor, so they unfold on ctors).
+def OReqEq : OReq -> OReq -> Prop := fun (o o2 : OReq) =>
+  OReqRec (fun (x : OReq) => Prop) (OReqRec (fun (x : OReq) => Prop) Truth (fun (q2 : Req) => Falsity) o2)
+    (fun (q : Req) => OReqRec (fun (x : OReq) => Prop) Falsity (fun (q2 : Req) => ReqEq q q2) o2) o
+def FrameEq : Frame -> Frame -> Prop := fun (f f2 : Frame) => And (VEq (Frame_owner f) (Frame_owner f2)) (BSEq (Frame_packet f) (Frame_packet f2))
+def AccEq : Acc -> Acc -> Prop := fun (a a2 : Acc) => And (VEq (Acc_epoch a) (Acc_epoch a2)) (VEq (Acc_fuel a) (Acc_fuel a2))
+def StateEq : State -> State -> Prop := fun (s s2 : State) =>
+  And (VEq (State_slots s) (State_slots s2)) (And (VEq (State_aSlots s) (State_aSlots s2)) (And (VEq (State_bSlots s) (State_bSlots s2))
+    (And (AccEq (State_a s) (State_a s2)) (AccEq (State_b s) (State_b s2)))))
+def CtlEq : Ctl -> Ctl -> Prop := fun (c c2 : Ctl) => And (StateEq (Ctl_state c) (Ctl_state c2)) (Eq Bit (Ctl_turn c) (Ctl_turn c2))
+def RespEq : Resp -> Resp -> Prop := fun (r r2 : Resp) =>
+  RespRec (fun (x : Resp) => Prop)
+    (RespRec (fun (x : Resp) => Prop) Truth Falsity Falsity (fun (v2 : N) => Falsity) r2)
+    (RespRec (fun (x : Resp) => Prop) Falsity Truth Falsity (fun (v2 : N) => Falsity) r2)
+    (RespRec (fun (x : Resp) => Prop) Falsity Falsity Truth (fun (v2 : N) => Falsity) r2)
+    (fun (v : N) => RespRec (fun (x : Resp) => Prop) Falsity Falsity Falsity (fun (v2 : N) => VEq v v2) r2) r
+def ReplyEq : Reply -> Reply -> Prop := fun (p p2 : Reply) => And (VEq (Reply_tag p) (Reply_tag p2)) (VEq (Reply_val p) (Reply_val p2))
+
+def wvAccInd : forall (C : Acc -> Prop), (forall (epoch : N) (fuel : N), C (acc epoch fuel)) -> forall (x : Acc), C x := %rec
+def wvStateInd : forall (C : State -> Prop), (forall (slots : N) (aSlots : N) (bSlots : N) (a : Acc) (b : Acc), C (state slots aSlots bSlots a b)) -> forall (x : State), C x := %rec
+def wvCtlInd : forall (C : Ctl -> Prop), (forall (state : State) (turn : Bit), C (ctl state turn)) -> forall (x : Ctl), C x := %rec
+def wvFrameInd : forall (C : Frame -> Prop), (forall (owner : N) (packet : BS), C (frameMk owner packet)) -> forall (x : Frame), C x := %rec
+def wvRespInd : forall (C : Resp -> Prop), C rejected -> C cancelled -> C invalid -> (forall (value : N), C (result value)) -> forall (x : Resp), C x := %rec
+
+# Byte-string length.
+theorem wv_bsLen (b b2 : BS) (e : BSEq b b2) : VEq (bsLen b) (bsLen b2) := @eq_congr N Nat (bsLen b) (bsLen b2) val (bseq_len b b2 e)
+theorem wv_bsLenU (b b2 : BS) (e : BSEq b b2) : Eq Nat (bsLenU b) (bsLenU b2) := bseq_lenU b b2 e
+
+# ---------------------------------------------------------------------------
+# Decoder.
+theorem wv_rw (x2 x y2 y : OReq) (ex : Eq OReq x2 x) (ey : Eq OReq y2 y) (h : OReqEq x y) : OReqEq x2 y2 :=
+  @eq_subst OReq x x2 (fun (z : OReq) => OReqEq z y2) (@eq_symm OReq x2 x ex)
+    (@eq_subst OReq y y2 (fun (z : OReq) => OReqEq x z) (@eq_symm OReq y2 y ey) h)
+theorem wv_pick (b b2 : Bit) (e : Eq Bit b b2) (x x2 y y2 : OReq) (hx : OReqEq x x2) (hy : OReqEq y y2) : OReqEq (pick OReq b x y) (pick OReq b2 x2 y2) :=
+  @eq_subst Bit b b2 (fun (z : Bit) => OReqEq (pick OReq b x y) (pick OReq z x2 y2)) e
+    (bitInd (fun (z : Bit) => OReqEq (pick OReq z x y) (pick OReq z x2 y2)) hx hy b)
+theorem wv_and (a a2 b b2 : Bit) (ea : Eq Bit a a2) (eb : Eq Bit b b2) : Eq Bit (andB a b) (andB a2 b2) :=
+  @eq_subst Bit a a2 (fun (z : Bit) => Eq Bit (andB a b) (andB z b2)) ea (@eq_congr Bit Bit b b2 (andB a) eb)
+theorem wv_df (o o2 e e2 i i2 fl fl2 s s2 : N) (c c2 : BS) (eo : VEq o o2) (ee : VEq e e2) (ei : VEq i i2) (ef : VEq fl fl2) (es : VEq s s2) (ec : BSEq c c2) :
+    OReqEq (DF o e i fl s c) (DF o2 e2 i2 fl2 s2 c2) :=
+  wv_pick (andB (nle fl k1) (nle s k256)) (andB (nle fl2 k1) (nle s2 k256))
+    (wv_and (nle fl k1) (nle fl2 k1) (nle s k256) (nle s2 k256) (nv_nle fl fl2 k1 k1 ef (veq_refl k1)) (nv_nle s s2 k256 k256 es (veq_refl k256)))
+    (pick OReq (eqN (bsLen c) s) (OReqSome (req o e i c (neq fl k1))) OReqNone) (pick OReq (eqN (bsLen c2) s2) (OReqSome (req o2 e2 i2 c2 (neq fl2 k1))) OReqNone)
+    OReqNone OReqNone
+    (wv_pick (eqN (bsLen c) s) (eqN (bsLen c2) s2) (nv_eqN (bsLen c) (bsLen c2) s s2 (wv_bsLen c c2 ec) es)
+      (OReqSome (req o e i c (neq fl k1))) (OReqSome (req o2 e2 i2 c2 (neq fl2 k1))) OReqNone OReqNone
+      (re5 o o2 e e2 i i2 c c2 (neq fl k1) (neq fl2 k1) eo ee ei ec (nv_neq fl fl2 k1 k1 ef (veq_refl k1))) truth)
+    truth
+theorem wv_d3 (o o2 e e2 f f2 i i2 : N) (eo : VEq o o2) (ee : VEq e e2) (ef : VEq f f2) (ei : VEq i i2) :
+    forall (x x2 : ONB), ONBEq x x2 -> OReqEq (D3 o e f i x) (D3 o2 e2 f2 i2 x2) :=
+  onbInd (fun (x : ONB) => forall (x2 : ONB), ONBEq x x2 -> OReqEq (D3 o e f i x) (D3 o2 e2 f2 i2 x2))
+    (onbInd (fun (x2 : ONB) => ONBEq ONBNone x2 -> OReqEq (D3 o e f i ONBNone) (D3 o2 e2 f2 i2 x2))
+      (fun (t : Truth) => truth)
+      (fun (n2 : N) (t2 : BS) (fa : Falsity) => fa (OReqEq (D3 o e f i ONBNone) (D3 o2 e2 f2 i2 (ONBSome n2 t2)))))
+    (fun (n : N) (t : BS) => onbInd (fun (x2 : ONB) => ONBEq (ONBSome n t) x2 -> OReqEq (D3 o e f i (ONBSome n t)) (D3 o2 e2 f2 i2 x2))
+      (fun (fa : Falsity) => fa (OReqEq (D3 o e f i (ONBSome n t)) (D3 o2 e2 f2 i2 ONBNone)))
+      (fun (n2 : N) (t2 : BS) (h : And (VEq n n2) (BSEq t t2)) =>
+        wv_rw (D3 o e f i (ONBSome n t)) (DF o e i f n t) (D3 o2 e2 f2 i2 (ONBSome n2 t2)) (DF o2 e2 i2 f2 n2 t2)
+          (d3_some o e f i n t) (d3_some o2 e2 f2 i2 n2 t2)
+          (wv_df o o2 e e2 i i2 f f2 n n2 t t2 eo ee ei ef (@and_left (VEq n n2) (BSEq t t2) h) (@and_right (VEq n n2) (BSEq t t2) h))))
+def D2 : N -> N -> N -> BS -> OReq := fun (owner epoch flag : N) (r1 : BS) =>
+  UCRec (fun (l : UC) => OReq) OReqNone (fun (input : N) (rest : BS) => D3 owner epoch flag input (getW two rest)) (uncons r1)
+theorem wv_d2 (o o2 e e2 f f2 : N) (eo : VEq o o2) (ee : VEq e e2) (ef : VEq f f2) :
+    forall (r r2 : BS), BSEq r r2 -> OReqEq (D2 o e f r) (D2 o2 e2 f2 r2) :=
+  bsCase (fun (r : BS) => forall (r2 : BS), BSEq r r2 -> OReqEq (D2 o e f r) (D2 o2 e2 f2 r2))
+    (bsCase (fun (r2 : BS) => BSEq bsNil r2 -> OReqEq (D2 o e f bsNil) (D2 o2 e2 f2 r2))
+      (fun (t : Truth) => truth)
+      (fun (h2 : N) (t2 : BS) (fa : Falsity) => fa (OReqEq (D2 o e f bsNil) (D2 o2 e2 f2 (bsCons h2 t2)))))
+    (fun (h : N) (t : BS) => bsCase (fun (r2 : BS) => BSEq (bsCons h t) r2 -> OReqEq (D2 o e f (bsCons h t)) (D2 o2 e2 f2 r2))
+      (fun (fa : Falsity) => fa (OReqEq (D2 o e f (bsCons h t)) (D2 o2 e2 f2 bsNil)))
+      (fun (h2 : N) (t2 : BS) (q : And (VEq h h2) (BSEq t t2)) =>
+        wv_d3 o o2 e e2 f f2 h h2 eo ee ef (@and_left (VEq h h2) (BSEq t t2) q) (getW two t) (getW two t2)
+          (nv_getW two t t2 (@and_right (VEq h h2) (BSEq t t2) q))))
+theorem wv_d1 (o o2 e e2 : N) (eo : VEq o o2) (ee : VEq e e2) :
+    forall (r r2 : BS), BSEq r r2 -> OReqEq (D1 o e r) (D1 o2 e2 r2) :=
+  bsCase (fun (r : BS) => forall (r2 : BS), BSEq r r2 -> OReqEq (D1 o e r) (D1 o2 e2 r2))
+    (bsCase (fun (r2 : BS) => BSEq bsNil r2 -> OReqEq (D1 o e bsNil) (D1 o2 e2 r2))
+      (fun (t : Truth) => truth)
+      (fun (h2 : N) (t2 : BS) (fa : Falsity) => fa (OReqEq (D1 o e bsNil) (D1 o2 e2 (bsCons h2 t2)))))
+    (fun (h : N) (t : BS) => bsCase (fun (r2 : BS) => BSEq (bsCons h t) r2 -> OReqEq (D1 o e (bsCons h t)) (D1 o2 e2 r2))
+      (fun (fa : Falsity) => fa (OReqEq (D1 o e (bsCons h t)) (D1 o2 e2 bsNil)))
+      (fun (h2 : N) (t2 : BS) (q : And (VEq h h2) (BSEq t t2)) =>
+        wv_d2 o o2 e e2 h h2 eo ee (@and_left (VEq h h2) (BSEq t t2) q) t t2 (@and_right (VEq h h2) (BSEq t t2) q)))
+theorem wv_d0 (o o2 : N) (eo : VEq o o2) : forall (x x2 : ONB), ONBEq x x2 -> OReqEq (D0 o x) (D0 o2 x2) :=
+  onbInd (fun (x : ONB) => forall (x2 : ONB), ONBEq x x2 -> OReqEq (D0 o x) (D0 o2 x2))
+    (onbInd (fun (x2 : ONB) => ONBEq ONBNone x2 -> OReqEq (D0 o ONBNone) (D0 o2 x2))
+      (fun (t : Truth) => truth)
+      (fun (n2 : N) (t2 : BS) (fa : Falsity) => fa (OReqEq (D0 o ONBNone) (D0 o2 (ONBSome n2 t2)))))
+    (fun (n : N) (t : BS) => onbInd (fun (x2 : ONB) => ONBEq (ONBSome n t) x2 -> OReqEq (D0 o (ONBSome n t)) (D0 o2 x2))
+      (fun (fa : Falsity) => fa (OReqEq (D0 o (ONBSome n t)) (D0 o2 ONBNone)))
+      (fun (n2 : N) (t2 : BS) (h : And (VEq n n2) (BSEq t t2)) =>
+        wv_d1 o o2 n n2 eo (@and_left (VEq n n2) (BSEq t t2) h) t t2 (@and_right (VEq n n2) (BSEq t t2) h)))
+theorem wv_wireDecode (o o2 : N) (p p2 : BS) (eo : VEq o o2) (ep : BSEq p p2) : OReqEq (wireDecode o p) (wireDecode o2 p2) :=
+  wv_rw (wireDecode o p) (D0 o (getW eight p)) (wireDecode o2 p2) (D0 o2 (getW eight p2)) (dec_eq o p) (dec_eq o2 p2)
+    (wv_d0 o o2 eo (getW eight p) (getW eight p2) (nv_getW eight p p2 ep))
+
+theorem wv_frame_eta : forall (f : Frame) (R : Type) (k : Frame -> R), Eq R (fFrame R f k) (k f) :=
+  wvFrameInd (fun (f : Frame) => forall (R : Type) (k : Frame -> R), Eq R (fFrame R f k) (k f))
+    (fun (o : N) (p : BS) (R : Type) (k : Frame -> R) =>
+      @eq_trans R (fFrame R (frameMk o p) k) (fBS R p (fun (y1 : BS) => k (frameMk o y1))) (k (frameMk o p))
+        (mf_n R o (fun (y0 : N) => fBS R p (fun (y1 : BS) => k (frameMk y0 y1)))) (mf_bs R p (fun (y1 : BS) => k (frameMk o y1))))
+def WDF : Frame -> OReq := fun (f : Frame) => wireDecode (Frame_owner f) (Frame_packet f)
+theorem wv_frameDecode (f f2 : Frame) (e : FrameEq f f2) : OReqEq (frameDecode f) (frameDecode f2) :=
+  wv_rw (frameDecode f) (WDF f) (frameDecode f2) (WDF f2) (wv_frame_eta f OReq WDF) (wv_frame_eta f2 OReq WDF)
+    (wv_wireDecode (Frame_owner f) (Frame_owner f2) (Frame_packet f) (Frame_packet f2)
+      (@and_left (VEq (Frame_owner f) (Frame_owner f2)) (BSEq (Frame_packet f) (Frame_packet f2)) e)
+      (@and_right (VEq (Frame_owner f) (Frame_owner f2)) (BSEq (Frame_packet f) (Frame_packet f2)) e))
+
+# ---------------------------------------------------------------------------
+# Encoders.
+theorem wv_abiEncode_all : forall (r r2 : Resp), RespEq r r2 -> ReplyEq (abiEncode r) (abiEncode r2) :=
+  wvRespInd (fun (r : Resp) => forall (r2 : Resp), RespEq r r2 -> ReplyEq (abiEncode r) (abiEncode r2))
+    (wvRespInd (fun (r2 : Resp) => RespEq rejected r2 -> ReplyEq (abiEncode rejected) (abiEncode r2))
+      (fun (t : Truth) => @and_intro (VEq (Reply_tag (abiEncode rejected)) (Reply_tag (abiEncode rejected))) (VEq nz nz) (veq_refl (Reply_tag (abiEncode rejected))) (veq_refl nz))
+      (fun (fa : Falsity) => fa (ReplyEq (abiEncode rejected) (abiEncode cancelled)))
+      (fun (fa : Falsity) => fa (ReplyEq (abiEncode rejected) (abiEncode invalid)))
+      (fun (v2 : N) (fa : Falsity) => fa (ReplyEq (abiEncode rejected) (abiEncode (result v2)))))
+    (wvRespInd (fun (r2 : Resp) => RespEq cancelled r2 -> ReplyEq (abiEncode cancelled) (abiEncode r2))
+      (fun (fa : Falsity) => fa (ReplyEq (abiEncode cancelled) (abiEncode rejected)))
+      (fun (t : Truth) => @and_intro (VEq (Reply_tag (abiEncode cancelled)) (Reply_tag (abiEncode cancelled))) (VEq nz nz) (veq_refl (Reply_tag (abiEncode cancelled))) (veq_refl nz))
+      (fun (fa : Falsity) => fa (ReplyEq (abiEncode cancelled) (abiEncode invalid)))
+      (fun (v2 : N) (fa : Falsity) => fa (ReplyEq (abiEncode cancelled) (abiEncode (result v2)))))
+    (wvRespInd (fun (r2 : Resp) => RespEq invalid r2 -> ReplyEq (abiEncode invalid) (abiEncode r2))
+      (fun (fa : Falsity) => fa (ReplyEq (abiEncode invalid) (abiEncode rejected)))
+      (fun (fa : Falsity) => fa (ReplyEq (abiEncode invalid) (abiEncode cancelled)))
+      (fun (t : Truth) => @and_intro (VEq (Reply_tag (abiEncode invalid)) (Reply_tag (abiEncode invalid))) (VEq nz nz) (veq_refl (Reply_tag (abiEncode invalid))) (veq_refl nz))
+      (fun (v2 : N) (fa : Falsity) => fa (ReplyEq (abiEncode invalid) (abiEncode (result v2)))))
+    (fun (v : N) => wvRespInd (fun (r2 : Resp) => RespEq (result v) r2 -> ReplyEq (abiEncode (result v)) (abiEncode r2))
+      (fun (fa : Falsity) => fa (ReplyEq (abiEncode (result v)) (abiEncode rejected)))
+      (fun (fa : Falsity) => fa (ReplyEq (abiEncode (result v)) (abiEncode cancelled)))
+      (fun (fa : Falsity) => fa (ReplyEq (abiEncode (result v)) (abiEncode invalid)))
+      (fun (v2 : N) (e : VEq v v2) => @and_intro (VEq sp_k3 sp_k3) (VEq v v2) (veq_refl sp_k3) e))
+theorem wv_abiEncode (r r2 : Resp) (e : RespEq r r2) : ReplyEq (abiEncode r) (abiEncode r2) := wv_abiEncode_all r r2 e
+
+# pack/unpack. Forcer etas for Acc, State, Ctl.
+theorem wv_acc_eta : forall (x : Acc) (R : Type) (k : Acc -> R), Eq R (fAcc R x k) (k x) :=
+  wvAccInd (fun (x : Acc) => forall (R : Type) (k : Acc -> R), Eq R (fAcc R x k) (k x))
+    (fun (e f : N) (R : Type) (k : Acc -> R) =>
+      @eq_trans R (fAcc R (acc e f) k) (fN R f (fun (y1 : N) => k (acc e y1))) (k (acc e f))
+        (mf_n R e (fun (y0 : N) => fN R f (fun (y1 : N) => k (acc y0 y1)))) (mf_n R f (fun (y1 : N) => k (acc e y1))))
+theorem wv_state_eta : forall (x : State) (R : Type) (k : State -> R), Eq R (fState R x k) (k x) :=
+  wvStateInd (fun (x : State) => forall (R : Type) (k : State -> R), Eq R (fState R x k) (k x))
+    (fun (a b c : N) (x y : Acc) (R : Type) (k : State -> R) =>
+      @eq_trans R (fState R (state a b c x y) k) (fN R b (fun (y1 : N) => fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a y1 y2 y3 y4)))))) (k (state a b c x y))
+        (mf_n R a (fun (y0 : N) => fN R b (fun (y1 : N) => fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state y0 y1 y2 y3 y4)))))))
+      (@eq_trans R (fN R b (fun (y1 : N) => fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a y1 y2 y3 y4)))))) (fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b y2 y3 y4))))) (k (state a b c x y))
+        (mf_n R b (fun (y1 : N) => fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a y1 y2 y3 y4))))))
+      (@eq_trans R (fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b y2 y3 y4))))) (fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b c y3 y4)))) (k (state a b c x y))
+        (mf_n R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b y2 y3 y4)))))
+      (@eq_trans R (fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b c y3 y4)))) (fAcc R y (fun (y4 : Acc) => k (state a b c x y4))) (k (state a b c x y))
+        (wv_acc_eta x R (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b c y3 y4))))
+        (wv_acc_eta y R (fun (y4 : Acc) => k (state a b c x y4)))))))
+theorem wv_ctl_eta : forall (x : Ctl) (R : Type) (k : Ctl -> R), Eq R (fCtl R x k) (k x) :=
+  wvCtlInd (fun (x : Ctl) => forall (R : Type) (k : Ctl -> R), Eq R (fCtl R x k) (k x))
+    (fun (s : State) (t : Bit) (R : Type) (k : Ctl -> R) =>
+      @eq_trans R (fCtl R (ctl s t) k) (fBit R t (fun (y1 : Bit) => k (ctl s y1))) (k (ctl s t))
+        (wv_state_eta s R (fun (y0 : State) => fBit R t (fun (y1 : Bit) => k (ctl y0 y1)))) (mf_bit R t (fun (y1 : Bit) => k (ctl s y1))))
+
+theorem wv_wordOf (a a2 : N) (e : VEq a a2) : Eq N (wordOf a) (wordOf a2) :=
+  @eq_trans N (wordOf a) (lowK sixtyFour a) (wordOf a2) (mf_n N a (fun (x : N) => lowK sixtyFour x))
+    (@eq_trans N (lowK sixtyFour a) (lowK sixtyFour a2) (wordOf a2) (lowK_veq sixtyFour a a2 e)
+      (@eq_symm N (wordOf a2) (lowK sixtyFour a2) (mf_n N a2 (fun (x : N) => lowK sixtyFour x))))
+theorem wv_words (a b c d e f g a2 b2 c2 d2 e2 f2 g2 : N) (t t2 : Bit)
+    (ea : Eq N a a2) (eb : Eq N b b2) (ec : Eq N c c2) (ed : Eq N d d2) (ee : Eq N e e2) (ef : Eq N f f2) (eg : Eq N g g2) (et : Eq Bit t t2) :
+    Eq Words (words a b c d e f g t) (words a2 b2 c2 d2 e2 f2 g2 t2) :=
+  @eq_subst N a a2 (fun (z : N) => Eq Words (words a b c d e f g t) (words z b2 c2 d2 e2 f2 g2 t2)) ea
+  (@eq_subst N b b2 (fun (z : N) => Eq Words (words a b c d e f g t) (words a z c2 d2 e2 f2 g2 t2)) eb
+  (@eq_subst N c c2 (fun (z : N) => Eq Words (words a b c d e f g t) (words a b z d2 e2 f2 g2 t2)) ec
+  (@eq_subst N d d2 (fun (z : N) => Eq Words (words a b c d e f g t) (words a b c z e2 f2 g2 t2)) ed
+  (@eq_subst N e e2 (fun (z : N) => Eq Words (words a b c d e f g t) (words a b c d z f2 g2 t2)) ee
+  (@eq_subst N f f2 (fun (z : N) => Eq Words (words a b c d e f g t) (words a b c d e z g2 t2)) ef
+  (@eq_subst N g g2 (fun (z : N) => Eq Words (words a b c d e f g t) (words a b c d e f z t2)) eg
+  (@eq_subst Bit t t2 (fun (z : Bit) => Eq Words (words a b c d e f g t) (words a b c d e f g z)) et
+    (eq_refl (words a b c d e f g t)))))))))
+def PK : Ctl -> Words := fun (c : Ctl) => (fun (s : State) =>
+  words (wordOf (State_slots s)) (wordOf (State_aSlots s)) (wordOf (State_bSlots s)) (wordOf (Acc_epoch (State_a s)))
+    (wordOf (Acc_fuel (State_a s))) (wordOf (Acc_epoch (State_b s))) (wordOf (Acc_fuel (State_b s))) (Ctl_turn c)) (Ctl_state c)
+theorem wv_pk (s s2 : State) (t t2 : Bit) (es : StateEq s s2) (et : Eq Bit t t2) : Eq Words (PK (ctl s t)) (PK (ctl s2 t2)) :=
+  es (Eq Words (PK (ctl s t)) (PK (ctl s2 t2))) (fun (e1 : VEq (State_slots s) (State_slots s2)) (r1 : And (VEq (State_aSlots s) (State_aSlots s2)) (And (VEq (State_bSlots s) (State_bSlots s2)) (And (AccEq (State_a s) (State_a s2)) (AccEq (State_b s) (State_b s2))))) =>
+  r1 (Eq Words (PK (ctl s t)) (PK (ctl s2 t2))) (fun (e2 : VEq (State_aSlots s) (State_aSlots s2)) (r2 : And (VEq (State_bSlots s) (State_bSlots s2)) (And (AccEq (State_a s) (State_a s2)) (AccEq (State_b s) (State_b s2)))) =>
+  r2 (Eq Words (PK (ctl s t)) (PK (ctl s2 t2))) (fun (e3 : VEq (State_bSlots s) (State_bSlots s2)) (r3 : And (AccEq (State_a s) (State_a s2)) (AccEq (State_b s) (State_b s2))) =>
+  r3 (Eq Words (PK (ctl s t)) (PK (ctl s2 t2))) (fun (ha : AccEq (State_a s) (State_a s2)) (hb : AccEq (State_b s) (State_b s2)) =>
+  ha (Eq Words (PK (ctl s t)) (PK (ctl s2 t2))) (fun (e4 : VEq (Acc_epoch (State_a s)) (Acc_epoch (State_a s2))) (e5 : VEq (Acc_fuel (State_a s)) (Acc_fuel (State_a s2))) =>
+  hb (Eq Words (PK (ctl s t)) (PK (ctl s2 t2))) (fun (e6 : VEq (Acc_epoch (State_b s)) (Acc_epoch (State_b s2))) (e7 : VEq (Acc_fuel (State_b s)) (Acc_fuel (State_b s2))) =>
+    wv_words (wordOf (State_slots s)) (wordOf (State_aSlots s)) (wordOf (State_bSlots s)) (wordOf (Acc_epoch (State_a s))) (wordOf (Acc_fuel (State_a s))) (wordOf (Acc_epoch (State_b s))) (wordOf (Acc_fuel (State_b s)))
+      (wordOf (State_slots s2)) (wordOf (State_aSlots s2)) (wordOf (State_bSlots s2)) (wordOf (Acc_epoch (State_a s2))) (wordOf (Acc_fuel (State_a s2))) (wordOf (Acc_epoch (State_b s2))) (wordOf (Acc_fuel (State_b s2))) t t2
+      (wv_wordOf (State_slots s) (State_slots s2) e1) (wv_wordOf (State_aSlots s) (State_aSlots s2) e2) (wv_wordOf (State_bSlots s) (State_bSlots s2) e3)
+      (wv_wordOf (Acc_epoch (State_a s)) (Acc_epoch (State_a s2)) e4) (wv_wordOf (Acc_fuel (State_a s)) (Acc_fuel (State_a s2)) e5)
+      (wv_wordOf (Acc_epoch (State_b s)) (Acc_epoch (State_b s2)) e6) (wv_wordOf (Acc_fuel (State_b s)) (Acc_fuel (State_b s2)) e7) et))))))
+theorem wv_pack_pk (c : Ctl) : Eq Words (pack c) (PK c) := wv_ctl_eta c Words PK
+theorem wv_pack (c c2 : Ctl) (e : CtlEq c c2) : Eq Words (pack c) (pack c2) :=
+  wvCtlInd (fun (x : Ctl) => CtlEq x c2 -> Eq Words (pack x) (pack c2))
+    (fun (s : State) (t : Bit) => wvCtlInd (fun (y : Ctl) => CtlEq (ctl s t) y -> Eq Words (pack (ctl s t)) (pack y))
+      (fun (s2 : State) (t2 : Bit) (h : CtlEq (ctl s t) (ctl s2 t2)) =>
+        @eq_trans Words (pack (ctl s t)) (PK (ctl s t)) (pack (ctl s2 t2)) (wv_pack_pk (ctl s t))
+          (@eq_trans Words (PK (ctl s t)) (PK (ctl s2 t2)) (pack (ctl s2 t2))
+            (wv_pk s s2 t t2 (@and_left (StateEq s s2) (Eq Bit t t2) h) (@and_right (StateEq s s2) (Eq Bit t t2) h))
+            (@eq_symm Words (pack (ctl s2 t2)) (PK (ctl s2 t2)) (wv_pack_pk (ctl s2 t2))))) c2)
+    c e
+
+def UK : Words -> Ctl := fun (w : Words) =>
+  ctl (state (Words_slots w) (Words_aSlots w) (Words_bSlots w) (acc (Words_aEpoch w) (Words_aFuel w)) (acc (Words_bEpoch w) (Words_bFuel w))) (Words_turn w)
+theorem wv_uk (w v : Words) (h : WordsEq w v) : CtlEq (UK w) (UK v) :=
+  h (CtlEq (UK w) (UK v)) (fun (e0 : VEq (Words_slots w) (Words_slots v)) (r0 : And (VEq (Words_aSlots w) (Words_aSlots v)) (And (VEq (Words_bSlots w) (Words_bSlots v)) (And (VEq (Words_aEpoch w) (Words_aEpoch v)) (And (VEq (Words_aFuel w) (Words_aFuel v)) (And (VEq (Words_bEpoch w) (Words_bEpoch v)) (And (VEq (Words_bFuel w) (Words_bFuel v)) (Eq Bit (Words_turn w) (Words_turn v)))))))) =>
+  r0 (CtlEq (UK w) (UK v)) (fun (e1 : VEq (Words_aSlots w) (Words_aSlots v)) (r1 : And (VEq (Words_bSlots w) (Words_bSlots v)) (And (VEq (Words_aEpoch w) (Words_aEpoch v)) (And (VEq (Words_aFuel w) (Words_aFuel v)) (And (VEq (Words_bEpoch w) (Words_bEpoch v)) (And (VEq (Words_bFuel w) (Words_bFuel v)) (Eq Bit (Words_turn w) (Words_turn v))))))) =>
+  r1 (CtlEq (UK w) (UK v)) (fun (e2 : VEq (Words_bSlots w) (Words_bSlots v)) (r2 : And (VEq (Words_aEpoch w) (Words_aEpoch v)) (And (VEq (Words_aFuel w) (Words_aFuel v)) (And (VEq (Words_bEpoch w) (Words_bEpoch v)) (And (VEq (Words_bFuel w) (Words_bFuel v)) (Eq Bit (Words_turn w) (Words_turn v)))))) =>
+  r2 (CtlEq (UK w) (UK v)) (fun (e3 : VEq (Words_aEpoch w) (Words_aEpoch v)) (r3 : And (VEq (Words_aFuel w) (Words_aFuel v)) (And (VEq (Words_bEpoch w) (Words_bEpoch v)) (And (VEq (Words_bFuel w) (Words_bFuel v)) (Eq Bit (Words_turn w) (Words_turn v))))) =>
+  r3 (CtlEq (UK w) (UK v)) (fun (e4 : VEq (Words_aFuel w) (Words_aFuel v)) (r4 : And (VEq (Words_bEpoch w) (Words_bEpoch v)) (And (VEq (Words_bFuel w) (Words_bFuel v)) (Eq Bit (Words_turn w) (Words_turn v)))) =>
+  r4 (CtlEq (UK w) (UK v)) (fun (e5 : VEq (Words_bEpoch w) (Words_bEpoch v)) (r5 : And (VEq (Words_bFuel w) (Words_bFuel v)) (Eq Bit (Words_turn w) (Words_turn v))) =>
+  r5 (CtlEq (UK w) (UK v)) (fun (e6 : VEq (Words_bFuel w) (Words_bFuel v)) (r6 : Eq Bit (Words_turn w) (Words_turn v)) =>
+    @and_intro (StateEq (Ctl_state (UK w)) (Ctl_state (UK v))) (Eq Bit (Words_turn w) (Words_turn v)) (@and_intro (VEq (Words_slots w) (Words_slots v)) (And (VEq (Words_aSlots w) (Words_aSlots v)) (And (VEq (Words_bSlots w) (Words_bSlots v)) (And (AccEq (acc (Words_aEpoch w) (Words_aFuel w)) (acc (Words_aEpoch v) (Words_aFuel v))) (AccEq (acc (Words_bEpoch w) (Words_bFuel w)) (acc (Words_bEpoch v) (Words_bFuel v)))))) e0 (@and_intro (VEq (Words_aSlots w) (Words_aSlots v)) (And (VEq (Words_bSlots w) (Words_bSlots v)) (And (AccEq (acc (Words_aEpoch w) (Words_aFuel w)) (acc (Words_aEpoch v) (Words_aFuel v))) (AccEq (acc (Words_bEpoch w) (Words_bFuel w)) (acc (Words_bEpoch v) (Words_bFuel v))))) e1 (@and_intro (VEq (Words_bSlots w) (Words_bSlots v)) (And (AccEq (acc (Words_aEpoch w) (Words_aFuel w)) (acc (Words_aEpoch v) (Words_aFuel v))) (AccEq (acc (Words_bEpoch w) (Words_bFuel w)) (acc (Words_bEpoch v) (Words_bFuel v)))) e2 (@and_intro (AccEq (acc (Words_aEpoch w) (Words_aFuel w)) (acc (Words_aEpoch v) (Words_aFuel v))) (AccEq (acc (Words_bEpoch w) (Words_bFuel w)) (acc (Words_bEpoch v) (Words_bFuel v))) (@and_intro (VEq (Words_aEpoch w) (Words_aEpoch v)) (VEq (Words_aFuel w) (Words_aFuel v)) e3 e4) (@and_intro (VEq (Words_bEpoch w) (Words_bEpoch v)) (VEq (Words_bFuel w) (Words_bFuel v)) e5 e6))))) r6)))))))
+theorem wv_unpack (w w2 : Words) (e : WordsEq w w2) : CtlEq (unpack w) (unpack w2) :=
+  @eq_subst Ctl (UK w) (unpack w) (fun (z : Ctl) => CtlEq z (unpack w2)) (@eq_symm Ctl (unpack w) (UK w) (mf_words Ctl w UK))
+    (@eq_subst Ctl (UK w2) (unpack w2) (fun (z : Ctl) => CtlEq (UK w) z) (@eq_symm Ctl (unpack w2) (UK w2) (mf_words Ctl w2 UK)) (wv_uk w w2 e))

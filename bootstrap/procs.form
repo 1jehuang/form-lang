@@ -9,16 +9,20 @@
 # 2100000..3499999 trie, 3500000..3631071 input,
 # 3631072..3699999 folded literals, 4000000..5499999 output.
 # Reports only: normalized source spans and the same template ticks as
-# ArchRun. 16000000..16524287: at most 131072 rows, four words each.
-registers p stop first key n unbound node active capture record cursor bill
+# ArchRun. Retain the resolved graph before reusing the per-procedure
+# arena. 16000000..16524287: 65536 rows across the requested closure.
+# Source span (root-only), ticks, frame+1 for prologue else 0, signature
+# (owner on prologue, otherwise callee or zero), fall, taken, ordinal.
+# 8100000..8199999 shadows signatures with their priced entry, or zero.
+registers p stop first key n unbound node active capture record cursor bill row work low high peak limit req q
 [75] = 732
+if [16734] != 0 goto work_begin
 p = 15000
 init:
 [p] = 0
 p = p + 1
 if p <= 15014 goto init
 [15010] = 4000000
-[14408] = 16000000
 [16713] = 0
 capture = 0
 p = 3500000
@@ -64,6 +68,39 @@ if unbound != 0 goto halt
 [16400] = 3
 [9999] = 56
 if [75] != 0 goto halt
+if [14409] != 1 goto checked_graph
+# Phase 3 resolved branch targets. Its DFS links (+5) are dead, and
+# phase 4 initializes fresh links on push. Map each CFG node to its
+# own cost row. No reinterpretation of labels, aliases, or operands.
+[75] = 927
+node = 7400000
+cursor = [14406] + 5
+if cursor >= [14408] goto halt
+order:
+if node >= [16401] goto ordered
+if cursor >= [14408] goto halt
+[node + 5] = cursor
+node = node + 13
+cursor = cursor + 8
+goto order
+ordered:
+if cursor != [14408] goto halt
+node = 7400000
+connect:
+cursor = [node + 5]
+first = [node + 2]
+if first == 0 goto taken
+if first >= [16401] goto halt
+[cursor + 5] = [first + 5]
+taken:
+first = [node + 3]
+if first == 0 goto connected
+if first >= [16401] goto halt
+[cursor + 6] = [first + 5]
+connected:
+node = node + 13
+if node < [16401] goto connect
+checked_graph:
 if capture == 0 goto header
 # Labels have just been resolved, and all reaching reads are initialized.
 [16400] = 4
@@ -105,6 +142,7 @@ record = [16401] + [16401] - 800000
 [16713] = record
 [16714] = record + 4
 lower:
+[16733] = 0
 first = [15010]
 [9999] = 53
 if [75] != 0 goto halt
@@ -152,8 +190,23 @@ if cursor >= 16524288 goto halt
 [cursor + 1] = [15002]
 [cursor + 2] = [bill]
 [cursor + 3] = 0
-[14408] = cursor + 4
-if active != 0 goto continued
+[cursor + 4] = [16733]
+[cursor + 5] = 0
+[cursor + 6] = 0
+[14408] = cursor + 8
+if active == 0 goto work_header
+[cursor + 7] = [cursor - 1] + 1
+goto continued
+work_header:
+if [16700] == 0 goto halt
+node = [16710]
+if node < [16701] goto halt
+if node >= [16702] goto halt
+if [node - 1200000] != 0 goto halt
+[node - 1200000] = cursor
+[cursor + 4] = node
+[cursor + 5] = cursor + 8
+[cursor + 7] = 0
 [14406] = cursor + 3
 continued:
 if active == 0 goto start_cfg
@@ -207,4 +260,228 @@ if [15010] > 5500000 goto halt
 [73] = [15010] - 4000000
 [74] = 1
 [75] = 0
+goto halt
+
+# 16734: after successful admission. 1 for a root, 2 for a full link.
+# Each reachable row contributes its template ticks plus its callee
+# (not a fee per call), followed by ONE of its outgoing edges. Evaluate
+# the min/max of that recurrence in postorder, memoizing joins. Scratch
+# at row - 15000000: phase, parent, lo, hi, peak stack, loop visit mark.
+# Saturate to symbolic before sums could wrap. No numerical approximation
+# to recursion, unpriced calls, overflow, or a second independent loop.
+work_begin:
+if [14408] > 16524288 goto halt
+limit = 1000000000000000000
+row = 16000000
+work_init:
+if row == [14408] goto work_roots
+[row - 15000000] = 0
+[row - 14999995] = 0
+if [row + 3] != 0 goto work_initialized
+p = [row + 4]
+if p == 0 goto work_initialized
+[p - 1199999] = 1
+work_initialized:
+row = row + 8
+goto work_init
+work_roots:
+req = 9300000
+work_root:
+if req == [16730] goto work_loops
+row = [req - 1200000]
+if row != 0 goto work_procedure
+if [req + 3] != 0 goto work_another
+if [16734] == 2 goto halt
+if [req + 22] == [16731] goto halt
+goto work_another
+work_procedure:
+if [row + 3] == 0 goto halt
+if [row + 4] != req goto halt
+if [row - 15000000] == 4 goto work_another
+[row - 14999999] = 0
+work_push:
+work = row - 15000000
+[work] = 1
+[work + 2] = 0
+[work + 3] = limit
+[work + 4] = 0
+if [row + 3] != 0 goto work_fall
+p = [row + 4]
+if p == 0 goto work_fall
+p = [p - 1200000]
+goto work_child
+work_resume:
+work = row - 15000000
+if [work] == 1 goto work_fall
+if [work] == 2 goto work_jump
+goto work_merge
+work_fall:
+[work] = 2
+p = [row + 5]
+goto work_child
+work_jump:
+[work] = 3
+p = [row + 6]
+work_child:
+if p == 0 goto work_resume
+if p < 16000000 goto halt
+if p >= [14408] goto halt
+if [p - 15000000] != 0 goto work_resume
+[p - 14999999] = row
+row = p
+goto work_push
+work_merge:
+# The structural peak is the max over all reachable calls, NOT a sum
+# over sequential calls or loop trips. A local back edge already has
+# its target on this traversal, but a recursive call adds a new frame.
+low = 0
+high = 0
+peak = 0
+p = [row + 5]
+q = [row + 6]
+if p != 0 goto work_first
+p = q
+q = 0
+if p == 0 goto work_charge
+work_first:
+p = p - 15000000
+low = [p + 2]
+high = [p + 3]
+peak = [p + 4]
+if q == 0 goto work_charge
+q = q - 15000000
+if low <= [q + 2] goto work_max
+low = [q + 2]
+work_max:
+if high >= [q + 3] goto work_peak
+high = [q + 3]
+work_peak:
+if peak >= [q + 4] goto work_charge
+peak = [q + 4]
+work_charge:
+low = low + [row + 2]
+high = high + [row + 2]
+if [row + 3] != 0 goto work_frame
+p = [row + 4]
+if p == 0 goto work_store
+p = [p - 1200000]
+if p == 0 goto work_opaque
+p = p - 15000000
+if [p] != 4 goto work_opaque
+low = low + [p + 2]
+high = high + [p + 3]
+if peak >= [p + 4] goto work_store
+peak = [p + 4]
+goto work_store
+work_opaque:
+peak = limit
+high = limit
+goto work_store
+work_frame:
+# One eight-byte return address, saved RBP, then the actual aligned
+# allocation (+3 stores the frame size PLUS one to distinguish entries).
+peak = peak + [row + 3] + 15
+if peak <= limit goto work_store
+peak = limit
+work_store:
+if high < limit goto work_finite
+low = 0
+high = limit
+work_finite:
+[work + 2] = low
+[work + 3] = high
+[work + 4] = peak
+[work] = 4
+row = [work + 1]
+if row != 0 goto work_resume
+work_another:
+req = req + 24
+goto work_root
+
+# One deterministic trip per repeat? Walk to the first choice (pass 1),
+# then follow each arm separately (2,3). Require exactly one return and
+# one re-entry into the SAME choice, no other test or cycle. Each callee
+# on these paths must itself have one known cost. Charge the next test
+# to the repeating arm. k counts its selections, not an input or bound.
+# first prefix, key walk number, node choice, active if fall repeats.
+# Only after DAG evaluation: store affine entry summary in +2 (base),
+# +5 (stride or zero), +6 (test row), +7 (one for fall, zero for taken).
+# Leave +3 symbolic: no caller may count one arbitrary number of trips.
+work_loops:
+req = 9300000
+work_try:
+if req == [16730] goto work_ok
+row = [req - 1200000]
+if row == 0 goto work_advance
+work = row - 15000000
+if [work + 3] != limit goto work_advance
+node = 0
+key = 1
+p = row
+low = 0
+work_walk:
+if [p - 14999995] == key goto work_symbolic
+[p - 14999995] = key
+low = low + [p + 2]
+if [p + 3] != 0 goto work_edge
+q = [p + 4]
+if q == 0 goto work_edge
+q = [q - 1200000]
+if q == 0 goto work_symbolic
+q = q - 15000000
+if [q + 2] != [q + 3] goto work_symbolic
+low = low + [q + 3]
+work_edge:
+if low >= limit goto work_symbolic
+if p == node goto work_back
+q = [p + 5]
+if q == 0 goto work_direct
+if [p + 6] == 0 goto work_follow
+if key != 1 goto work_symbolic
+node = p
+first = low
+key = 2
+low = 0
+goto work_follow
+work_direct:
+q = [p + 6]
+if q != 0 goto work_follow
+if key == 1 goto work_symbolic
+n = 0
+goto work_end_arm
+work_follow:
+p = q
+goto work_walk
+work_back:
+n = 1
+work_end_arm:
+if key == 3 goto work_both
+active = n
+high = low
+low = 0
+key = 3
+p = [node + 6]
+goto work_walk
+work_both:
+if n == active goto work_symbolic
+if n == 0 goto work_trip
+q = high
+high = low
+low = q
+work_trip:
+low = low + first
+if low >= limit goto work_symbolic
+[work + 2] = low
+[work + 5] = high
+[work + 6] = node
+[work + 7] = active
+goto work_advance
+work_symbolic:
+[work + 5] = 0
+work_advance:
+req = req + 24
+goto work_try
+work_ok:
+[75] = 0
+goto halt
 halt:

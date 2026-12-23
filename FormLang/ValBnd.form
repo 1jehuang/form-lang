@@ -1,0 +1,125 @@
+import ValWF
+import ValLe
+# Bound facts for the store-range side conditions. The validator writes
+# "if y < x" as t = x - y; bz t (truncated subtraction). On the fall edge
+# t is nonzero, so a Sub fact d = x - y yields y < x for the current values.
+# LtV (y < x) is the window-fact kind wLt from ValWF.
+def PosQ : Count -> Count -> Prop := fun (b : Count) (n : Count) =>
+  Both (IsCount n) ((EqN n zeroN -> VoidP) -> LtN b (addN b n))
+theorem pos_lt : forall (b : Count) (n : Count), IsCount b -> IsCount n -> PosQ b n
+  by term fun (b : Count) (n : Count) (hb : IsCount b) (hn : IsCount n) => hn (PosQ b)
+    (both_intro (IsCount zeroN) ((EqN zeroN zeroN -> VoidP) -> LtN b (addN b zeroN)) is_zero
+      (fun (ne : EqN zeroN zeroN -> VoidP) => ne (nat_refl zeroN) (LtN b (addN b zeroN))))
+    (fun (m : Count) (ih : PosQ b m) =>
+      (fun (hm : IsCount m) => both_intro (IsCount (succN m)) ((EqN (succN m) zeroN -> VoidP) -> LtN b (addN b (succN m))) (is_succ m hm)
+        (fun (ne : EqN (succN m) zeroN -> VoidP) =>
+          nat_symm (addN b (succN m)) (succN (addN b m)) (nat_add_succ b m hb) (fun (z : Count) => LtN b z)
+            (nat_succ_le_succ b (addN b m) (nat_le_add_right b m hb hm))))
+      (both_left (IsCount m) ((EqN m zeroN -> VoidP) -> LtN b (addN b m)) ih))
+# A nonzero truncated difference a = b - c means c < b.
+theorem vsub_lt : forall (b : Count) (c : Count) (a : Count), IsCount c -> subW b c a -> (EqN a zeroN -> VoidP) -> LtN c b
+  by term fun (b : Count) (c : Count) (a : Count) (hc : IsCount c) (h : subW b c a) =>
+    h (fun (n : Count) => (EqN n zeroN -> VoidP) -> LtN c b)
+      (fun (l : LeN b c) (ne : EqN zeroN zeroN -> VoidP) => ne (nat_refl zeroN) (LtN c b))
+      (fun (d : Count) (hd : IsCount d) (e : EqN (addN c d) b) (ne : EqN d zeroN -> VoidP) =>
+        e (fun (z : Count) => LtN c z) (both_right (IsCount d) ((EqN d zeroN -> VoidP) -> LtN c (addN c d)) (pos_lt c d hc hd) ne))
+# Fall edge of bz d after d = x - y with x = K: y < K.
+theorem fall_lt : forall (s : MSt) (d : N) (x : N) (y : N) (K : N), AllNat s -> SubV s (cntN d) (cntN x) (cntN y) -> NZReg (cntN d) s ->
+    ResultW (regs s (cntN x)) (cntN K) -> LtV s (cntN y) (cntN K)
+  by term fun (s : MSt) (d : N) (x : N) (y : N) (K : N) (an : AllNat s) (h : SubV s (cntN d) (cntN x) (cntN y)) (nz : NZReg (cntN d) s)
+    (hx : ResultW (regs s (cntN x)) (cntN K)) (c : Count) (hc : ResultW (regs s (cntN y)) c) =>
+    both_left (RegNat s) (MemNat s) an (cntN d) (cc d) (LtN c (cntN K))
+      (fun (a : Count) (ha : IsCount a) (ra : ResultW (regs s (cntN d)) a) =>
+        vsub_lt (cntN K) c a (res_count y c s an hc) (h a (cntN K) c ra hx hc)
+          (fun (e : EqN a zeroN) => nz (e (regs s (cntN d)) (both_left (regs s (cntN d) a) (forall (z : Count), regs s (cntN d) z -> EqN a z) ra))))
+# Store-range rule: a store at address A keeps every cell k of a range
+# [L, H) when A < L or H <= A.
+theorem st_below : forall (s : MSt) (ra : Count) (rs : Count) (L : Count) (k : Count) (n : Count) (A : Count),
+    IsCount L -> ResultW (regs s ra) A -> LtN A L -> LeN L k -> ResultW (mem s k) n -> ResultW (mem (execB (st ra rs) s) k) n
+  by term fun (s : MSt) (ra : Count) (rs : Count) (L : Count) (k : Count) (n : Count) (A : Count)
+    (hL : IsCount L) (hA : ResultW (regs s ra) A) (lt : LtN A L) (le : LeN L k) (m : ResultW (mem s k) n) =>
+    mem_other s (regs s ra) (regs s rs) k n
+      (fun (p : regs s ra k) =>
+        nat_not_lt_of_ge L k hL le
+          (both_right (regs s ra A) (forall (z : Count), regs s ra z -> EqN A z) hA k p (fun (z : Count) => LtN z L) lt))
+      m
+theorem st_above : forall (s : MSt) (ra : Count) (rs : Count) (H : Count) (k : Count) (n : Count) (A : Count),
+    IsCount k -> ResultW (regs s ra) A -> LeN H A -> LtN k H -> ResultW (mem s k) n -> ResultW (mem (execB (st ra rs) s) k) n
+  by term fun (s : MSt) (ra : Count) (rs : Count) (H : Count) (k : Count) (n : Count) (A : Count)
+    (hk : IsCount k) (hA : ResultW (regs s ra) A) (le : LeN H A) (lt : LtN k H) (m : ResultW (mem s k) n) =>
+    mem_other s (regs s ra) (regs s rs) k n
+      (fun (p : regs s ra k) =>
+        nat_lt_irrefl k hk (nat_lt_of_le_of_lt k k k (nat_le_refl k)
+          (both_right (regs s ra A) (forall (z : Count), regs s ra z -> EqN A z) hA k p (fun (z : Count) => LtN k z)
+            (nat_le_trans (succN k) H A lt le))))
+      m
+# Fall edge of bz d with d = |j - m| (Dif): j != m, so k = 0 becomes k = 1.
+theorem le_fall : forall (d : N) (j : N) (m : N) (s : MSt), AllNat s -> DifP s (cntN d) (cntN j) (cntN m) -> NZReg (cntN d) s ->
+    LeP s (cntN j) (cntN m) (cntN nz) -> LeP s (cntN j) (cntN m) (cntN (n1 nz))
+  by term fun (d : N) (j : N) (m : N) (s : MSt) (an : AllNat s) (df : DifP s (cntN d) (cntN j) (cntN m)) (nz0 : NZReg (cntN d) s)
+    (l : LeP s (cntN j) (cntN m) (cntN nz)) (a : Count) (b : Count) (ha : ResultW (regs s (cntN j)) a) (hb : ResultW (regs s (cntN m)) b) =>
+    both_left (RegNat s) (MemNat s) an (cntN d) (cc d) (LtN a b)
+      (fun (v : Count) (iv : IsCount v) (rv : ResultW (regs s (cntN d)) v) =>
+        nat_le_cases a b (l a b ha hb) (LtN a b)
+          (fun (e : EqN a b) => nz0 (both_right (EqN v zeroN -> EqN a b) (EqN a b -> EqN v zeroN) (df v a b rv ha hb) e (regs s (cntN d))
+              (both_left (regs s (cntN d) v) (forall (z : Count), regs s (cntN d) z -> EqN v z) rv)) (LtN a b))
+          (fun (t : LtN a b) => t))
+# A fall-through bz on r turns every Sub r x y with x = K into Lt y K.
+def wnzg : N -> AL -> WFL -> WFL -> WFL := fun (r : N) (a : AL) (base : WFL) => wfRec (fun (w : WFL) => WFL) base
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WFL) => ih)
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WFL) => ih)
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WFL) => pick WFL (neq r d) (ovRec (fun (o : OV) => WFL) ih (fun (k : N) => wLt y k ih) (look x a)) ih)
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WFL) => ih)
+  (fun (x : N) (y : N) (t : WFL) (ih : WFL) => ih)
+  (fun (y : N) (k : N) (t : WFL) (ih : WFL) => ih)
+  (fun (x : N) (kc : N) (r2 : N) (t : WFL) (ih : WFL) => ih)
+  (fun (tb : N) (b : N) (j : N) (dd : N) (t : WFL) (ih : WFL) => ih)
+  (fun (ph : N) (j : N) (x : N) (y : N) (k : N) (t : WFL) (ih : WFL) => ih)
+  (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : WFL) => ih)
+  (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : WFL) => pick WFL (andB (neq nz lk) (hDif r lj lm base)) (wLe lj lm (n1 nz) ih) ih)
+theorem nzg_sound : forall (r : N) (a : AL) (base : WFL) (s : MSt), AllNat s -> Sat a s -> NZReg (cntN r) s -> WSat base s -> forall (t : WFL), WSat t s -> WSat (wnzg r a base t) s
+  by term fun (r : N) (a : AL) (base : WFL) (s : MSt) (an : AllNat s) (ha : Sat a s) (nzr : NZReg (cntN r) s) (hb : WSat base s) =>
+    wfInd (fun (t : WFL) => WSat t s -> WSat (wnzg r a base t) s) (fun (h : Truth) => hb)
+    (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r a base t) s) (h : Both (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s)) => ih (both_right (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h))
+    (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r a base t) s) (h : Both (CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s)) => ih (both_right (CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h))
+    (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r a base t) s) (h : Both (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s)) =>
+      bit_cases (fun (zb : Bit) => WSat (pick WFL zb (ovRec (fun (o : OV) => WFL) (wnzg r a base t) (fun (k : N) => wLt y k (wnzg r a base t)) (look x a)) (wnzg r a base t)) s) (neq r d)
+        (fun (e : Holds (neq r d)) =>
+          ovInd (fun (o : OV) => OVSat o (cntN x) s -> WSat (ovRec (fun (o2 : OV) => WFL) (wnzg r a base t) (fun (k : N) => wLt y k (wnzg r a base t)) o) s)
+            (fun (tt : Truth) => ih (both_right (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s) h))
+            (fun (k : N) (hk : ResultW (regs s (cntN x)) (cntN k)) => both_intro (LtV s (cntN y) (cntN k)) (WSat (wnzg r a base t) s)
+              (fall_lt s r x y k an (eqTL r d e (fun (D : Count) => SubV s D (cntN x) (cntN y)) (both_left (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s) h)) nzr hk)
+              (ih (both_right (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s) h)))
+            (look x a) (look_sound x a s ha))
+        (fun (ne : Holds (neq r d) -> Falsity) => ih (both_right (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s) h)))
+    (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r a base t) s) (h : Both (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s)) => ih (both_right (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s) h))
+    (fun (x : N) (y : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r a base t) s) (h : Both (EqP s (cntN x) (cntN y)) (WSat t s)) => ih (both_right (EqP s (cntN x) (cntN y)) (WSat t s) h))
+    (fun (y : N) (k : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r a base t) s) (h : Both (LtV s (cntN y) (cntN k)) (WSat t s)) => ih (both_right (LtV s (cntN y) (cntN k)) (WSat t s) h))
+    (fun (x : N) (kc : N) (r2 : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r a base t) s) (h : Both (OffV s (cntN x) (cntN kc) (cntN r2)) (WSat t s)) => ih (both_right (OffV s (cntN x) (cntN kc) (cntN r2)) (WSat t s) h))
+    (fun (tb : N) (b : N) (j : N) (dd : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r a base t) s) (h : Both (TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)) (WSat t s)) => ih (both_right (TabR s (cntN tb) (cntN b) (cntN j) (cntN dd)) (WSat t s) h))
+    (fun (ph : N) (j : N) (x : N) (y : N) (k : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r a base t) s) (h : Both (BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)) (WSat t s)) => ih (both_right (BitR s (cntN ph) (cntN j) (cntN x) (cntN y) (cntN k)) (WSat t s) h))
+    (fun (qb : N) (qm : N) (qn : N) (qd : N) (qi : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r a base t) s) (h : Both (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s)) => ih (both_right (QueV s (cntN qb) (cntN qm) (cntN qn) (cntN qd) (cntN qi)) (WSat t s) h))
+    (fun (lj : N) (lm : N) (lk : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r a base t) s) (h : Both (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s)) =>
+      bit_cases (fun (zb : Bit) => WSat (pick WFL zb (wLe lj lm (n1 nz) (wnzg r a base t)) (wnzg r a base t)) s) (andB (neq nz lk) (hDif r lj lm base))
+        (fun (g : Holds (andB (neq nz lk) (hDif r lj lm base))) => both_intro (LeP s (cntN lj) (cntN lm) (cntN (n1 nz))) (WSat (wnzg r a base t) s)
+          (le_fall r lj lm s an (hDif_sound r lj lm base s hb (e_r (neq nz lk) (hDif r lj lm base) g)) nzr
+            (eqTL nz lk (e_l (neq nz lk) (hDif r lj lm base) g) (fun (K : Count) => LeP s (cntN lj) (cntN lm) K) (both_left (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h)))
+          (ih (both_right (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h)))
+        (fun (ng : Holds (andB (neq nz lk) (hDif r lj lm base)) -> Falsity) => ih (both_right (LeP s (cntN lj) (cntN lm) (cntN lk)) (WSat t s) h)))
+def nzW : N -> AL -> WFL -> WFL := fun (r : N) (a : AL) (w : WFL) => wnzg r a w w
+theorem nzW_sound : forall (r : N) (a : AL) (w : WFL) (s : MSt), AllNat s -> Sat a s -> NZReg (cntN r) s -> WSat w s -> WSat (nzW r a w) s
+  by term fun (r : N) (a : AL) (w : WFL) (s : MSt) (an : AllNat s) (ha : Sat a s) (nz : NZReg (cntN r) s) (h : WSat w s) => nzg_sound r a w s an ha nz h w h
+# Store-range rule for a store at A = C + v with v < K (the checker derives
+# both from an Off fact and an Lt fact): every cell c outside [C, C + K)
+# keeps its value.
+theorem st_off_lo : forall (s : MSt) (ra : Count) (rs : Count) (C : Count) (v : Count) (A : Count) (c : Count) (n : Count),
+    IsCount C -> IsCount v -> IsCount c -> ResultW (regs s ra) A -> EqN (addN C v) A -> LtN c C -> ResultW (mem s c) n -> ResultW (mem (execB (st ra rs) s) c) n
+  by term fun (s : MSt) (ra : Count) (rs : Count) (C : Count) (v : Count) (A : Count) (c : Count) (n : Count)
+    (hC : IsCount C) (hv : IsCount v) (hc : IsCount c) (hA : ResultW (regs s ra) A) (e : EqN (addN C v) A) (lt : LtN c C) (m : ResultW (mem s c) n) =>
+    st_above s ra rs C c n A hc hA (e (fun (z : Count) => LeN C z) (nat_le_add_right C v hC hv)) lt m
+theorem st_off_hi : forall (s : MSt) (ra : Count) (rs : Count) (C : Count) (v : Count) (K : Count) (A : Count) (c : Count) (n : Count),
+    IsCount C -> IsCount K -> ResultW (regs s ra) A -> EqN (addN C v) A -> LtN v K -> LeN (addN C K) c -> ResultW (mem s c) n -> ResultW (mem (execB (st ra rs) s) c) n
+  by term fun (s : MSt) (ra : Count) (rs : Count) (C : Count) (v : Count) (K : Count) (A : Count) (c : Count) (n : Count)
+    (hC : IsCount C) (hK : IsCount K) (hA : ResultW (regs s ra) A) (e : EqN (addN C v) A) (lt : LtN v K) (le : LeN (addN C K) c) (m : ResultW (mem s c) n) =>
+    st_below s ra rs (addN C K) c n A (is_add C K hC hK) hA
+      (e (fun (z : Count) => LtN z (addN C K)) (nat_add_succ C v hC (fun (z : Count) => LeN z (addN C K)) (nat_add_le_add_left (succN v) K C hC lt))) le m

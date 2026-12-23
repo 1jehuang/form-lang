@@ -131,6 +131,22 @@ def main(binary=ROOT/'form'):
             return subprocess.run([binary, '--check', source], text=True,
                                   capture_output=True, timeout=60)
 
+        docs = (ROOT/'docs'/'FORM-KERNEL.md').read_text()
+        for family in ('Nat', 'List'):
+            marker = f'<!-- native-example:{family} -->\n```form\n'
+            assert docs.count(marker) == 1, family
+            example, end, _ = docs.split(marker)[1].partition('\n```')
+            assert end and ':= %rec' in example, family
+            r = check(example + '\n')
+            assert r.returncode == 0, (family, r)
+
+        # Change only the second family marker, with a family already open.
+        families = NAT + 'def Even : Nat -> Type := %type\ndef Odd : Nat -> Type := %type\n'
+        r = check(families)
+        assert r.returncode == 0, r
+        r = check(families.removesuffix('%type\n') + '%mtype\n')
+        assert r.returncode == 1 and 'invalid term syntax' in r.stderr, r
+
         for text in ACCEPT:
             r = check(text)
             assert r.returncode == 0, (text, r)

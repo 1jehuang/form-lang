@@ -1,0 +1,171 @@
+import DiagramFused
+import DiagramAdversaryState
+
+# Charge one event per pair of legs on distinct wire occurrences. The
+# specification is a sum of products of lengths, independent of the loop.
+# Include duplicates, zero-length tracks and every position in a track.
+def dpcProduct (w v : dqsTrack) : Nat := mul (length dqsLeg v) (length dqsLeg w)
+def dpcRow (w : dqsTrack) : List dqsTrack -> Nat := dqsSum dqsTrack (dpcProduct w)
+def dpcPairs : List dqsTrack -> Nat :=
+  lrec dqsTrack (fun (ws : List dqsTrack) => Nat) zero
+    (fun (w : dqsTrack) (later : List dqsTrack) (n : Nat) => add n (dpcRow w later))
+
+# Relate two instantiations of the production traversal. Given any
+# representation of state + meter, one event must advance the meter by
+# exactly one and otherwise implement the original transition.
+def dpcPays (A B : Type) (put : A -> Nat -> B) (f : A -> A) (g : B -> B) (bill : Nat) : Prop :=
+  forall (a : A) (i : Nat), Eq B (g (put a i)) (put (f a) (add i bill))
+
+theorem dpc_fold (X A B : Type) (put : A -> Nat -> B) (f : X -> A -> A) (g : X -> B -> B)
+    (bill : X -> Nat) (step : forall (x : X), dpcPays A B put (f x) (g x) (bill x)) :
+    forall (xs : List X), dpcPays A B put (dpfFold X A f xs) (dpfFold X B g xs) (dqsSum X bill xs) :=
+  let l := dpfFold X A f;
+  let r := dpfFold X B g;
+  let count := dqsSum X bill;
+  let P := fun (xs : List X) => dpcPays A B put (l xs) (r xs) (count xs);
+  lind X P (fun (a : A) (i : Nat) => eq_refl (put a i))
+    (fun (x : X) (xs : List X) (ih : P xs) (a : A) (i : Nat) =>
+      let at := put (l xs a) (add i (count xs));
+      @eq_symm B (r xs (put a i)) at (ih a i)
+        (fun (v : B) => Eq B (g x v) (put (f x (l xs a)) (add i (add (count xs) (bill x)))))
+        (add_assoc i (count xs) (bill x) (fun (n : Nat) => Eq B (g x at) (put (f x (l xs a)) n))
+          (step x (l xs a) (add i (count xs)))))
+
+theorem dpc_units (X : Type) : forall (xs : List X),
+    Eq Nat (dqsSum X (fun (x : X) => one) xs) (length X xs) :=
+  lind X (fun (xs : List X) => Eq Nat (dqsSum X (fun (x : X) => one) xs) (length X xs)) (eq_refl zero)
+    (fun (x : X) (xs : List X) (ih : Eq Nat (dqsSum X (fun (x : X) => one) xs) (length X xs)) =>
+      eq_congr succ ih)
+theorem dpc_repeat (X : Type) (n : Nat) : forall (xs : List X),
+    Eq Nat (dqsSum X (fun (x : X) => n) xs) (mul n (length X xs)) :=
+  let total := dqsSum X (fun (x : X) => n);
+  lind X (fun (xs : List X) => Eq Nat (total xs) (mul n (length X xs))) (eq_refl zero)
+    (fun (x : X) (xs : List X) (ih : Eq Nat (total xs) (mul n (length X xs))) =>
+      @eq_congr Nat Nat (total xs) (mul n (length X xs)) (fun (a : Nat) => add a n) ih)
+
+def dpcEvent (A : Type) : Type := dqsLeg -> dqsLeg -> A -> A
+def dpcTick (A B : Type) (put : A -> Nat -> B) (f : dpcEvent A) (g : dpcEvent B) : Prop :=
+  forall (s t : dqsLeg), dpcPays A B put (f s t) (g s t) one
+
+theorem dpc_compare (A B : Type) (put : A -> Nat -> B) (f : dpcEvent A) (g : dpcEvent B)
+    (tick : dpcTick A B put f g) (w v : dqsTrack) :
+    dpcPays A B put (dpfCompare A f w v) (dpfCompare B g w v) (dpcProduct w v) :=
+  let leg := fun (s : dqsLeg) => dpfFold dqsLeg A (f s) v;
+  let charged := fun (s : dqsLeg) => dpfFold dqsLeg B (g s) v;
+  let width := length dqsLeg v;
+  dpc_repeat dqsLeg width w (dpcPays A B put (dpfCompare A f w v) (dpfCompare B g w v))
+    (dpc_fold dqsLeg A B put leg charged (fun (s : dqsLeg) => width)
+      (fun (s : dqsLeg) => dpc_units dqsLeg v (dpcPays A B put (leg s) (charged s))
+        (dpc_fold dqsLeg A B put (f s) (g s) (fun (t : dqsLeg) => one) (tick s) v)) w)
+
+# The walk counters are not part of the pair meter. Preserve them too.
+def dpcPost (A B : Type) (put : A -> Nat -> B) (n : Nat) : Prod A dqsCounter -> Prod B dqsCounter :=
+  prodRec A dqsCounter (fun (r : Prod A dqsCounter) => Prod B dqsCounter)
+    (fun (a : A) (walk : dqsCounter) => pair B dqsCounter (put a n) walk)
+
+theorem dpc_step (A B : Type) (put : A -> Nat -> B) (f : dpcEvent A) (g : dpcEvent B)
+    (tick : dpcTick A B put f g) (w : dqsTrack) (later : List dqsTrack) (n : Nat) :
+    forall (r : Prod A dqsCounter), Eq (Prod B dqsCounter)
+      (dpfStep B g w later (dpcPost A B put n r))
+      (dpcPost A B put (add n (dpcRow w later)) (dpfStep A f w later r)) :=
+  let R := Prod B dqsCounter;
+  let P := fun (r : Prod A dqsCounter) => Eq R (dpfStep B g w later (dpcPost A B put n r))
+    (dpcPost A B put (add n (dpcRow w later)) (dpfStep A f w later r));
+  prodInd A dqsCounter P (fun (a : A) (walk : dqsCounter) =>
+    @eq_congr B R (dpfRow B g w later (put a n)) (put (dpfRow A f w later a) (add n (dpcRow w later)))
+      (fun (b : B) => pair B dqsCounter b (dqsWalk w walk))
+      (dpc_fold dqsTrack A B put (dpfCompare A f w) (dpfCompare B g w) (dpcProduct w)
+        (dpc_compare A B put f g tick w) later a n))
+
+theorem dpc_scan (A B : Type) (put : A -> Nat -> B) (f : dpcEvent A) (g : dpcEvent B)
+    (tick : dpcTick A B put f g) (a : A) : forall (ws : List dqsTrack), Eq (Prod B dqsCounter)
+      (dpfScan B g (put a zero) ws) (dpcPost A B put (dpcPairs ws) (dpfScan A f a ws)) :=
+  let R := Prod B dqsCounter;
+  let run := dpfScan A f a;
+  let metered := dpfScan B g (put a zero);
+  let post := fun (ws : List dqsTrack) => dpcPost A B put (dpcPairs ws) (run ws);
+  let P := fun (ws : List dqsTrack) => Eq R (metered ws) (post ws);
+  lind dqsTrack P (eq_refl (metered (nilL dqsTrack)))
+    (fun (w : dqsTrack) (ws : List dqsTrack) (ih : P ws) =>
+      @eq_symm R (metered ws) (post ws) ih
+        (fun (r : R) => Eq R (dpfStep B g w ws r) (post (consL dqsTrack w ws)))
+        (dpc_step A B put f g tick w ws (dpcPairs ws) (run ws)))
+
+def dpcMeter : Type := Prod dpfEvents Nat
+def dpcCharge (s t : dqsLeg) : dpcMeter -> dpcMeter :=
+  prodRec dpfEvents Nat (fun (r : dpcMeter) => dpcMeter)
+    (fun (a : dpfEvents) (n : Nat) => pair dpfEvents Nat (dpfEvent s t a) (succ n))
+
+theorem d_price_work (ws : List dqsTrack) :
+    Eq (Prod dpcMeter dqsCounter) (dpfScan dpcMeter dpcCharge (pair dpfEvents Nat dpfZero zero) ws)
+      (dpcPost dpfEvents dpcMeter (pair dpfEvents Nat) (dpcPairs ws) (dpfAccumulate ws)) :=
+  dpc_scan dpfEvents dpcMeter (pair dpfEvents Nat) dpfEvent dpcCharge
+    (fun (s t : dqsLeg) (a : dpfEvents) (n : Nat) => eq_refl (pair dpfEvents Nat (dpfEvent s t a) (succ n)))
+    dpfZero ws
+
+# Lower bound for FULL scores with opaque, independent per-occurrence
+# contributions. Number the slots from zero in visit order. Even just
+# summing their shared lengths forces observation of every slot. Actual
+# coordinates can relate different slots; a geometric algorithm need not
+# treat them as independent. No machine timing is part of this theorem.
+def dpcSum (ink : Nat -> Nat) : Nat -> Nat := natRec (fun (i : Nat) => Nat) zero
+  (fun (i total : Nat) => add total (ink i))
+
+# A sufficient transcript may depend on the answers, repeat indices, or
+# include irrelevant probes. It only has to determine the total: changing
+# entries outside it cannot affect the answer of a correct algorithm.
+def dpcSufficient (n : Nat) (ink : Nat -> Nat) (trace : List Nat) : Prop :=
+  forall (other : Nat -> Nat), (forall (j : Nat), Mem Nat j trace -> Eq Nat (other j) (ink j)) ->
+    Eq Nat (dpcSum other n) (dpcSum ink n)
+
+theorem dpc_element (ink : Nat -> Nat) (i : Nat) : forall (n : Nat),
+    Lt i n -> Le (ink i) (dpcSum ink n) :=
+  let sum := dpcSum ink;
+  natInd (fun (n : Nat) => Lt i n -> Le (ink i) (sum n))
+    (fun (h : Lt i zero) => holds_no h (Le (ink i) zero))
+    (fun (k : Nat) (ih : Lt i k -> Le (ink i) (sum k)) (h : Le i k) =>
+      lt_or_le i k (Le (ink i) (sum (succ k)))
+        (fun (lt : Lt i k) => le_trans (ink i) (sum k) (sum (succ k)) (ih lt) (le_add_r (sum k) (ink k)))
+        (fun (le : Le k i) => le_antisymm k i le h (fun (j : Nat) => Le (ink j) (sum (succ k)))
+          (le_add_l (sum k) (ink k))))
+
+theorem dpc_floor (n : Nat) (ink : Nat -> Nat) (trace : List Nat) (ok : dpcSufficient n ink trace) :
+    Le n (length Nat trace) :=
+  dct_card n trace (fun (i : Nat) (lt : Lt i n) =>
+    let R := Mem Nat i trace;
+    let total := dpcSum ink n;
+    let other := fun (j : Nat) => pick Nat (beq i j) (succ total) (ink j);
+    dqa_mem i trace R (fun (h : R) => h) (fun (miss : Not R) =>
+      have same : Eq Nat (dpcSum other n) total := ok other (fun (j : Nat) (m : Mem Nat j trace) =>
+        pick_f Nat (beq i j) (succ total) (ink j) (dqa_no (beq i j) (fun (h : Holds (beq i j)) =>
+          miss (@eq_symm Nat i j (beq_sound i j h) (fun (x : Nat) => Mem Nat x trace) m))));
+      lt_irrefl total R (same (Le (succ total))
+        (pick_t Nat (beq i i) (succ total) (ink i) (beq_refl i)
+          (fun (x : Nat) => Le x (dpcSum other n)) (dpc_element other i n lt)))))
+
+# Match that floor with the same occurrence traversal as dpfAccumulate.
+# Its state contains (total, index of next independent input). No actual
+# diagram allocates a table, a list of pairs or this proof-only meter.
+def dpcBill (ink : Nat -> Nat) (u : Unit) (n : Nat) : dqsCounter := dqsBoth (dpcSum ink n) n
+def dpcAsk (ink : Nat -> Nat) (s t : dqsLeg) : dqsCounter -> dqsCounter :=
+  prodRec Nat Nat (fun (a : dqsCounter) => dqsCounter)
+    (fun (total i : Nat) => dqsBoth (add total (ink i)) (succ i))
+def dpcAnswer (ink : Nat -> Nat) (ws : List dqsTrack) : dqsCounter :=
+  fst dqsCounter dqsCounter (dpfScan dqsCounter (dpcAsk ink) (dqsBoth zero zero) ws)
+
+theorem dpc_first (ink : Nat -> Nat) (n : Nat) : forall (r : Prod Unit dqsCounter),
+    Eq dqsCounter (fst dqsCounter dqsCounter (dpcPost Unit dqsCounter (dpcBill ink) n r))
+      (dqsBoth (dpcSum ink n) n) :=
+  let z := dqsBoth (dpcSum ink n) n;
+  prodInd Unit dqsCounter (fun (r : Prod Unit dqsCounter) =>
+    Eq dqsCounter (fst dqsCounter dqsCounter (dpcPost Unit dqsCounter (dpcBill ink) n r)) z)
+    (fun (u : Unit) (c : dqsCounter) => eq_refl z)
+
+theorem d_pair_optimal (ws : List dqsTrack) (ink : Nat -> Nat) :
+    And (Eq dqsCounter (dpcAnswer ink ws) (dqsBoth (dpcSum ink (dpcPairs ws)) (dpcPairs ws)))
+      (forall (trace : List Nat), dpcSufficient (dpcPairs ws) ink trace -> Le (dpcPairs ws) (length Nat trace)) :=
+  let f := fun (s t : dqsLeg) (u : Unit) => u;
+  let charge := dpc_scan Unit dqsCounter (dpcBill ink) f (dpcAsk ink)
+    (fun (s t : dqsLeg) (u : Unit) (i : Nat) => eq_refl (dpcBill ink u (succ i))) unit ws;
+  and_intro (eq_trans (eq_congr (fst dqsCounter dqsCounter) charge)
+    (dpc_first ink (dpcPairs ws) (dpfScan Unit f unit ws))) (dpc_floor (dpcPairs ws) ink)

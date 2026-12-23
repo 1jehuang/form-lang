@@ -1,0 +1,138 @@
+import ValMemSt
+# Combined assertion for the reflective validator check: natural state,
+# constant facts (AL), relational facts (QL) and memory facts (ML). One
+# transfer per ISA row, each proved sound against execB.
+def CS : AL -> QL -> ML -> MSt -> Prop := fun (a : AL) (q : QL) (m : ML) (s : MSt) =>
+  Both (AllNat s) (Both (Sat a s) (Both (RSat q s) (MSat m s)))
+theorem cc : forall (x : N), IsCount (cntN x)
+  by term fun (x : N) => brep_count x (cntN x) (brep_cnt x)
+def RMemM : Word -> Word -> QL -> Prop := fun (x : Word) (v : Word) (e : QL) => forall (s : MSt), RSat e s -> RSat e (setMem s x v)
+theorem rsat_mem : forall (x : Word) (v : Word) (e : QL), RMemM x v e
+  by term fun (x : Word) (v : Word) => qlInd (RMemM x v)
+    (fun (s : MSt) (h : Truth) => h)
+    (fun (r : N) (q : N) (c : N) (t : QL) (ih : RMemM x v t) (s : MSt) (h : Both (RelAt r q c s) (RSat t s)) =>
+      both_intro (RelAt r q c (setMem s x v)) (RSat t (setMem s x v))
+        (both_left (RelAt r q c s) (RSat t s) h) (ih s (both_right (RelAt r q c s) (RSat t s) h)))
+theorem cs_intro : forall (a : AL) (q : QL) (m : ML) (s : MSt), AllNat s -> Sat a s -> RSat q s -> MSat m s -> CS a q m s
+  by term fun (a : AL) (q : QL) (m : ML) (s : MSt) (h0 : AllNat s) (h1 : Sat a s) (h2 : RSat q s) (h3 : MSat m s) =>
+    both_intro (AllNat s) (Both (Sat a s) (Both (RSat q s) (MSat m s))) h0
+      (both_intro (Sat a s) (Both (RSat q s) (MSat m s)) h1 (both_intro (RSat q s) (MSat m s) h2 h3))
+theorem cs0 : forall (a : AL) (q : QL) (m : ML) (s : MSt), CS a q m s -> AllNat s
+  by term fun (a : AL) (q : QL) (m : ML) (s : MSt) (h : CS a q m s) => both_left (AllNat s) (Both (Sat a s) (Both (RSat q s) (MSat m s))) h
+theorem cs1 : forall (a : AL) (q : QL) (m : ML) (s : MSt), CS a q m s -> Sat a s
+  by term fun (a : AL) (q : QL) (m : ML) (s : MSt) (h : CS a q m s) =>
+    both_left (Sat a s) (Both (RSat q s) (MSat m s)) (both_right (AllNat s) (Both (Sat a s) (Both (RSat q s) (MSat m s))) h)
+theorem cs2 : forall (a : AL) (q : QL) (m : ML) (s : MSt), CS a q m s -> RSat q s
+  by term fun (a : AL) (q : QL) (m : ML) (s : MSt) (h : CS a q m s) =>
+    both_left (RSat q s) (MSat m s) (both_right (Sat a s) (Both (RSat q s) (MSat m s)) (both_right (AllNat s) (Both (Sat a s) (Both (RSat q s) (MSat m s))) h))
+theorem cs3 : forall (a : AL) (q : QL) (m : ML) (s : MSt), CS a q m s -> MSat m s
+  by term fun (a : AL) (q : QL) (m : ML) (s : MSt) (h : CS a q m s) =>
+    both_right (RSat q s) (MSat m s) (both_right (Sat a s) (Both (RSat q s) (MSat m s)) (both_right (AllNat s) (Both (Sat a s) (Both (RSat q s) (MSat m s))) h))
+
+# li d k
+theorem li_cs : forall (d : N) (k : N) (a : AL) (q : QL) (m : ML) (s : MSt), CS a q m s ->
+    CS (setE d k a) (rdrop d q) (mdrop d m) (execB (li (cntN d) (cntN k)) s)
+  by term fun (d : N) (k : N) (a : AL) (q : QL) (m : ML) (s : MSt) (h : CS a q m s) =>
+    cs_intro (setE d k a) (rdrop d q) (mdrop d m) (execB (li (cntN d) (cntN k)) s)
+      (li_nat s (cntN d) (cntN k) (cc d) (cc k) (cs0 a q m s h))
+      (li_sound d k a s (cs1 a q m s h))
+      (rdrop_sound d (EqN (cntN k)) q s (cs2 a q m s h))
+      (mdrop_sound d (EqN (cntN k)) m s (cs3 a q m s h))
+# add d x y: a known constant in y records d = x + k when d differs from x.
+# Otherwise a known constant in x records d = y + k (li t K; add t t r).
+theorem res_count : forall (r : N) (x : Count) (s : MSt), AllNat s -> ResultW (regs s (cntN r)) x -> IsCount x
+  by term fun (r : N) (x : Count) (s : MSt) (an : AllNat s) (h : ResultW (regs s (cntN r)) x) =>
+    both_left (RegNat s) (MemNat s) an (cntN r) (cc r) (IsCount x)
+      (fun (n : Count) (hn : IsCount n) (rv : ResultW (regs s (cntN r)) n) =>
+        both_right (regs s (cntN r) n) (forall (z : Count), regs s (cntN r) z -> EqN n z) rv x (both_left (regs s (cntN r) x) (forall (z : Count), regs s (cntN r) z -> EqN x z) h) IsCount hn)
+theorem addRx_sound : forall (d : N) (a : N) (b : N) (k : N) (e : QL) (s : MSt), AllNat s -> ResultW (regs s (cntN a)) (cntN k) ->
+    RSat e s -> RSat (addR d b k e) (execB (addI (cntN d) (cntN a) (cntN b)) s)
+  by term fun (d : N) (a : N) (b : N) (k : N) (e : QL) (s : MSt) (an : AllNat s) (ha : ResultW (regs s (cntN a)) (cntN k)) (h : RSat e s) =>
+    bit_cases (fun (z : Bit) => RSat (pick QL z (rdrop d e) (qlCons d b k (rdrop d e))) (execB (addI (cntN d) (cntN a) (cntN b)) s)) (neq d b)
+      (fun (y : Holds (neq d b)) => rdrop_sound d (AddW a b s) e s h)
+      (fun (nb : Holds (neq d b) -> Falsity) =>
+        both_intro (RelAt d b k (execB (addI (cntN d) (cntN a) (cntN b)) s)) (RSat (rdrop d e) (execB (addI (cntN d) (cntN a) (cntN b)) s))
+          (fun (x : Count) (hx : ResultW (regs (execB (addI (cntN d) (cntN a) (cntN b)) s) (cntN b)) x) =>
+            (fun (hx0 : ResultW (regs s (cntN b)) x) =>
+              nat_add_comm (cntN k) x (cc k) (res_count b x s an hx0) (fun (c : Count) => ResultW (regs (execB (addI (cntN d) (cntN a) (cntN b)) s) (cntN d)) c)
+                (val_add s (cntN d) (cntN a) (cntN b) (cntN k) x ha hx0))
+            (reg_back s (cntN d) (AddW a b s) (cntN b) x (ne_N d b nb) hx))
+          (rdrop_sound d (AddW a b s) e s h))
+def addQ : N -> N -> N -> AL -> QL -> QL := fun (d : N) (x : N) (y : N) (a : AL) (q : QL) =>
+  ovRec (fun (o : OV) => QL) (ovRec (fun (o : OV) => QL) (rdrop d q) (fun (k : N) => addR d y k q) (look x a)) (fun (k : N) => pick QL (neq d x) (ovRec (fun (o : OV) => QL) (rdrop d q) (fun (k : N) => addR d y k q) (look x a)) (addR d x k q)) (look y a)
+def AddQX : N -> N -> N -> QL -> MSt -> OV -> Prop := fun (d : N) (x : N) (y : N) (q : QL) (s : MSt) (o : OV) =>
+  OVSat o (cntN x) s -> RSat (ovRec (fun (o2 : OV) => QL) (rdrop d q) (fun (k : N) => addR d y k q) o) (execB (addI (cntN d) (cntN x) (cntN y)) s)
+def AddQM : N -> N -> N -> AL -> QL -> MSt -> OV -> Prop := fun (d : N) (x : N) (y : N) (a : AL) (q : QL) (s : MSt) (o : OV) =>
+  OVSat o (cntN y) s -> RSat (ovRec (fun (o2 : OV) => QL) (ovRec (fun (o3 : OV) => QL) (rdrop d q) (fun (k : N) => addR d y k q) (look x a)) (fun (k : N) => pick QL (neq d x) (ovRec (fun (o3 : OV) => QL) (rdrop d q) (fun (k : N) => addR d y k q) (look x a)) (addR d x k q)) o) (execB (addI (cntN d) (cntN x) (cntN y)) s)
+theorem add_cs : forall (d : N) (x : N) (y : N) (a : AL) (q : QL) (m : ML) (s : MSt), CS a q m s ->
+    CS (addE d x y a) (addQ d x y a q) (mdrop d m) (execB (addI (cntN d) (cntN x) (cntN y)) s)
+  by term fun (d : N) (x : N) (y : N) (a : AL) (q : QL) (m : ML) (s : MSt) (h : CS a q m s) =>
+    cs_intro (addE d x y a) (addQ d x y a q) (mdrop d m) (execB (addI (cntN d) (cntN x) (cntN y)) s)
+      (add_nat s (cntN d) (cntN x) (cntN y) (cc d) (cc x) (cc y) (cs0 a q m s h))
+      (add_sound d x y a s (cs1 a q m s h))
+      ((fun (qx : RSat (ovRec (fun (o3 : OV) => QL) (rdrop d q) (fun (k : N) => addR d y k q) (look x a)) (execB (addI (cntN d) (cntN x) (cntN y)) s)) =>
+        ovInd (AddQM d x y a q s)
+          (fun (t : Truth) => qx)
+          (fun (k : N) (hk : ResultW (regs s (cntN y)) (cntN k)) =>
+            bit_cases (fun (z : Bit) => RSat (pick QL z (ovRec (fun (o3 : OV) => QL) (rdrop d q) (fun (k : N) => addR d y k q) (look x a)) (addR d x k q)) (execB (addI (cntN d) (cntN x) (cntN y)) s)) (neq d x)
+              (fun (e : Holds (neq d x)) => qx)
+              (fun (ne : Holds (neq d x) -> Falsity) => addR_sound d x y k q s hk (cs2 a q m s h)))
+          (look y a) (look_sound y a s (cs1 a q m s h)))
+        (ovInd (AddQX d x y q s)
+          (fun (t2 : Truth) => rdrop_sound d (AddW x y s) q s (cs2 a q m s h))
+          (fun (k : N) (hk : ResultW (regs s (cntN x)) (cntN k)) => addRx_sound d x y k q s (cs0 a q m s h) hk (cs2 a q m s h))
+          (look x a) (look_sound x a s (cs1 a q m s h))))
+      (mdrop_sound d (AddW x y s) m s (cs3 a q m s h))
+# st x y: a known stored constant records the cell; otherwise keep offsets.
+def stQ : N -> N -> AL -> ML -> ML := fun (x : N) (y : N) (a : AL) (m : ML) =>
+  ovRec (fun (o : OV) => ML) (keepA x m) (fun (k : N) => stM x k m) (look y a)
+def StQM : N -> N -> ML -> MSt -> OV -> Prop := fun (x : N) (y : N) (m : ML) (s : MSt) (o : OV) =>
+  OVSat o (cntN y) s -> MSat (ovRec (fun (o2 : OV) => ML) (keepA x m) (fun (k : N) => stM x k m) o) (execB (st (cntN x) (cntN y)) s)
+theorem st_cs : forall (x : N) (y : N) (a : AL) (q : QL) (m : ML) (s : MSt), CS a q m s ->
+    CS a q (stQ x y a m) (execB (st (cntN x) (cntN y)) s)
+  by term fun (x : N) (y : N) (a : AL) (q : QL) (m : ML) (s : MSt) (h : CS a q m s) =>
+    cs_intro a q (stQ x y a m) (execB (st (cntN x) (cntN y)) s)
+      (st_nat s (cntN x) (cntN y) (cc x) (cc y) (cs0 a q m s h))
+      (st_sound (cntN x) (cntN y) a s (cs1 a q m s h))
+      (rsat_mem (regs s (cntN x)) (regs s (cntN y)) q s (cs2 a q m s h))
+      (ovInd (StQM x y m s)
+        (fun (t : Truth) => keepA_sound x y m s (cs0 a q m s h) (cs3 a q m s h))
+        (fun (k : N) (hk : ResultW (regs s (cntN y)) (cntN k)) => stM_sound x y k m s (cs0 a q m s h) hk (cs3 a q m s h))
+        (look y a) (look_sound y a s (cs1 a q m s h)))
+# sub and ld forget the destination everywhere; fence keeps everything.
+theorem sub_cs : forall (d : N) (x : N) (y : N) (a : AL) (q : QL) (m : ML) (s : MSt), CS a q m s ->
+    CS (drop d a) (rdrop d q) (mdrop d m) (execB (subI (cntN d) (cntN x) (cntN y)) s)
+  by term fun (d : N) (x : N) (y : N) (a : AL) (q : QL) (m : ML) (s : MSt) (h : CS a q m s) =>
+    cs_intro (drop d a) (rdrop d q) (mdrop d m) (execB (subI (cntN d) (cntN x) (cntN y)) s)
+      (sub_nat s (cntN d) (cntN x) (cntN y) (cc d) (cc x) (cc y) (cs0 a q m s h))
+      (sub_sound d (cntN x) (cntN y) a s (cs1 a q m s h))
+      (rdrop_sound d (bindW (regs s (cntN x)) (fun (z : Count) => bindW (regs s (cntN y)) (subW z))) q s (cs2 a q m s h))
+      (mdrop_sound d (bindW (regs s (cntN x)) (fun (z : Count) => bindW (regs s (cntN y)) (subW z))) m s (cs3 a q m s h))
+theorem ld_cs : forall (d : N) (x : N) (a : AL) (q : QL) (m : ML) (s : MSt), CS a q m s ->
+    CS (drop d a) (rdrop d q) (mdrop d m) (execB (ld (cntN d) (cntN x)) s)
+  by term fun (d : N) (x : N) (a : AL) (q : QL) (m : ML) (s : MSt) (h : CS a q m s) =>
+    cs_intro (drop d a) (rdrop d q) (mdrop d m) (execB (ld (cntN d) (cntN x)) s)
+      (ld_nat s (cntN d) (cntN x) (cc d) (cc x) (cs0 a q m s h))
+      (ld_sound d (cntN x) a s (cs1 a q m s h))
+      (rdrop_sound d (bindW (regs s (cntN x)) (mem s)) q s (cs2 a q m s h))
+      (mdrop_sound d (bindW (regs s (cntN x)) (mem s)) m s (cs3 a q m s h))
+theorem fence_cs : forall (a : AL) (q : QL) (m : ML) (s : MSt), CS a q m s -> CS a q m (execB fence s)
+  by term fun (a : AL) (q : QL) (m : ML) (s : MSt) (h : CS a q m s) => h
+theorem ldw_cs : forall (w : N) (d : N) (x : N) (a : AL) (q : QL) (m : ML) (s : MSt), CS a q m s ->
+    CS (drop d a) (rdrop d q) (mdrop d m) (execB (ldw (cntN w) (cntN d) (cntN x)) s)
+  by term fun (w : N) (d : N) (x : N) (a : AL) (q : QL) (m : ML) (s : MSt) (h : CS a q m s) =>
+    cs_intro (drop d a) (rdrop d q) (mdrop d m) (execB (ldw (cntN w) (cntN d) (cntN x)) s)
+      (ldw_nat s (cntN w) (cntN d) (cntN x) (cc w) (cc d) (cc x) (cs0 a q m s h))
+      (ldw_sound (cntN w) d (cntN x) a s (cs1 a q m s h))
+      (rdrop_sound d (atByte s (cntN x) (fun (v : Count) (o : Count) => getB v o (bytesSW (cntN w)))) q s (cs2 a q m s h))
+      (mdrop_sound d (atByte s (cntN x) (fun (v : Count) (o : Count) => getB v o (bytesSW (cntN w)))) m s (cs3 a q m s h))
+# stw writes a byte window of an unknown cell: every memory fact is forgotten.
+theorem stw_cs : forall (w : N) (x : N) (y : N) (a : AL) (q : QL) (m : ML) (s : MSt), CS a q m s ->
+    CS a q mlNil (execB (stw (cntN w) (cntN x) (cntN y)) s)
+  by term fun (w : N) (x : N) (y : N) (a : AL) (q : QL) (m : ML) (s : MSt) (h : CS a q m s) =>
+    cs_intro a q mlNil (execB (stw (cntN w) (cntN x) (cntN y)) s)
+      (stw_nat s (cntN w) (cntN x) (cntN y) (cc w) (cc x) (cc y) (cs0 a q m s h))
+      (stw_sound (cntN w) (cntN x) (cntN y) a s (cs1 a q m s h))
+      (rsat_mem (bindW (regs s (cntN x)) (fun (z : Count) => divW z w8))
+        (atByte s (cntN x) (fun (v : Count) (o : Count) => bindW (regs s (cntN y)) (putB v o (bytesSW (cntN w))))) q s (cs2 a q m s h))
+      truth

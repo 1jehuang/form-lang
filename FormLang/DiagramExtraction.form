@@ -1,0 +1,52 @@
+import DiagramRender
+import DiagramEquivalence
+import DiagramPairWork
+import DiagramOffset
+import DiagramRankOrder
+import DiagramDecimalFast
+import DiagramIntern
+import DiagramPitch
+import DiagramBusy
+import DiagramDense
+
+# The Mobile extractor follows filterMain in this checked frame. Alongside
+# ds_dec_writer, give it a direct loop for ranges: one cons per index,
+# rather than repeatedly appending one element to a growing list.
+def dexRange : Nat -> DText -> DText := natRec (fun (n : Nat) => DText -> DText)
+  (fun (xs : DText) => xs) (fun (i : Nat) (go : DText -> DText) (xs : DText) => go (dPut i xs))
+def dFastRange (n : Nat) : DText := dexRange n dEmpty
+
+theorem dex_range : forall (n : Nat) (xs : DText), Eq DText (dexRange n xs) (dCat (dRange n) xs) :=
+  let P := fun (n : Nat) => forall (xs : DText), Eq DText (dexRange n xs) (dCat (dRange n) xs);
+  natInd P (fun (xs : DText) => eq_refl xs) (fun (i : Nat) (ih : P i) (xs : DText) =>
+    @eq_trans DText (dexRange i (dPut i xs)) (dCat (dRange i) (dPut i xs)) (dCat (dRange (succ i)) xs)
+      (ih (dPut i xs)) (@eq_symm DText (dCat (dRange (succ i)) xs) (dCat (dRange i) (dPut i xs))
+        (append_assoc Nat (dPut i dEmpty) xs (dRange i))))
+theorem dex_append_nil (A : Type) : forall (xs : List A), Eq (List A) (append A xs (nilL A)) xs :=
+  let P := fun (xs : List A) => Eq (List A) (append A xs (nilL A)) xs;
+  lind A P (eq_refl (nilL A)) (fun (x : A) (xs : List A) (ih : P xs) =>
+    @eq_congr (List A) (List A) (append A xs (nilL A)) xs (consL A x) ih)
+theorem d_fast_range (n : Nat) : Eq DText (dFastRange n) (dRange n) :=
+  @eq_trans DText (dFastRange n) (dCat (dRange n) dEmpty) (dRange n)
+    (dex_range n dEmpty) (dex_append_nil Nat (dRange n))
+
+# A cached length can skip the walk for an out-of-bounds index. Otherwise
+# getO is headO after exactly i tails by definition in PList.
+theorem dex_get_bound (A : Type) : forall (xs : List A) (i : Nat), Le (length A xs) i ->
+    Eq (Option A) (getO A xs i) (none A) :=
+  let P := fun (xs : List A) (i : Nat) => Le (length A xs) i -> Eq (Option A) (getO A xs i) (none A);
+  lind A (fun (xs : List A) => forall (i : Nat), P xs i)
+    (fun (i : Nat) (h : Le zero i) => @eq_congr (List A) (Option A) (drop A i (nilL A)) (nilL A) (headO A) (drop_nil A i))
+    (fun (x : A) (xs : List A) (ih : forall (i : Nat), P xs i) (i : Nat) =>
+      nat_cases i (P (consL A x xs)) (fun (bad : Le (succ (length A xs)) zero) =>
+        holds_no bad (Eq (Option A) (some A x) (none A)))
+        (fun (j : Nat) (h : Le (length A xs) j) =>
+          @eq_trans (Option A) (getO A (consL A x xs) (succ j)) (getO A xs j) (none A)
+            (nth_succ_cons A x xs j) (ih j h)))
+
+# The host rewards the persistent bit mask because equality is unary. With
+# word equality, short-circuit the exact membership test on the original
+# indices instead. No bit-list prefixes are copied for each new index.
+def dexMember (xs : DText) (i : Nat) : Bit := elem Nat beq i xs
+theorem dex_member (xs : DText) (i : Nat) : Eq Bit (dexMember xs i) (drkMember xs i) :=
+  @eq_symm Bit (drkMember xs i) (elem Nat beq i xs) (drkMember_bit i xs)

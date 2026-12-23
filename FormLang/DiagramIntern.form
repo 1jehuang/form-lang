@@ -1,0 +1,67 @@
+import DiagramRead
+
+# Separate the first-match search from updating its prefix. The old reader
+# uses the index and node list of the recursive answer together, which can
+# force a strict evaluator to rebuild the whole list on a bare reference.
+def dexFind (node : DNode) : List DNode -> Nat -> Nat :=
+  lrec DNode (fun (xs : List DNode) => Nat -> Nat) (fun (i : Nat) => i)
+    (fun (x : DNode) (xs : List DNode) (go : Nat -> Nat) (i : Nat) =>
+      pick Nat (dEqText (dId node) (dId x)) i (go (succ i)))
+def dexUpdate (node : DNode) : List DNode -> Nat -> List DNode :=
+  lrec DNode (fun (xs : List DNode) => Nat -> List DNode) (fun (i : Nat) => nilL DNode)
+    (fun (x : DNode) (xs : List DNode) (go : Nat -> List DNode) (i : Nat) =>
+      pick (List DNode) (isZero i) (consL DNode node xs) (consL DNode x (go (pred i))))
+def dexPlace (node : DNode) (explicit : Bit) (xs : List DNode) (i : Nat) : List DNode :=
+  pick (List DNode) (leb (length DNode xs) i) (append DNode xs (consL DNode node (nilL DNode)))
+    (pick (List DNode) explicit (dexUpdate node xs i) xs)
+def dexIntern (node : DNode) (explicit : Bit) (xs : List DNode) : DRIndex :=
+  let i := dexFind node xs zero;
+  pair Nat (List DNode) i (dexPlace node explicit xs i)
+
+theorem dex_find (node : DNode) : forall (xs : List DNode) (i : Nat),
+    Eq Nat (dexFind node xs (succ i)) (succ (dexFind node xs i)) :=
+  let at := dexFind node;
+  let P := fun (xs : List DNode) => forall (i : Nat), Eq Nat (at xs (succ i)) (succ (at xs i));
+  lind DNode P (fun (i : Nat) => eq_refl (succ i))
+    (fun (x : DNode) (xs : List DNode) (ih : P xs) (i : Nat) =>
+      bitInd (fun (b : Bit) => Eq Nat (pick Nat b (succ i) (at xs (succ (succ i))))
+        (succ (pick Nat b i (at xs (succ i))))) (eq_refl (succ i)) (ih (succ i)) (dEqText (dId node) (dId x)))
+theorem dex_head (node x : DNode) (xs : List DNode) : forall (b : Bit),
+    Eq (List DNode) (dexPlace node b (consL DNode x xs) zero) (consL DNode (pick DNode b node x) xs) :=
+  bitInd (fun (b : Bit) => Eq (List DNode) (dexPlace node b (consL DNode x xs) zero)
+      (consL DNode (pick DNode b node x) xs)) (eq_refl (consL DNode node xs)) (eq_refl (consL DNode x xs))
+theorem dex_tail (node x : DNode) (xs : List DNode) (i : Nat) (b : Bit) :
+    Eq (List DNode) (dexPlace node b (consL DNode x xs) (succ i)) (consL DNode x (dexPlace node b xs i)) :=
+  let L := List DNode;
+  let prepend := consL DNode x;
+  let ys := append DNode xs (consL DNode node (nilL DNode));
+  let zs := dexUpdate node xs i;
+  let P := fun (end edit : Bit) => Eq L (pick L end (prepend ys) (pick L edit (prepend zs) (prepend xs)))
+    (prepend (pick L end ys (pick L edit zs xs)));
+  bitInd (fun (end : Bit) => P end b) (eq_refl (prepend ys))
+    (bitInd (P no) (eq_refl (prepend zs)) (eq_refl (prepend xs)) b) (leb (length DNode xs) i)
+
+# Both outputs agree even for arbitrary tables, including repeated IDs.
+theorem dex_intern (node : DNode) (explicit : Bit) : forall (xs : List DNode),
+    Eq DRIndex (dexIntern node explicit xs) (drIntern node explicit xs) :=
+  let L := List DNode;
+  let at := dexFind node;
+  let place := dexPlace node explicit;
+  let pack := pair Nat L;
+  let P := fun (xs : L) => Eq DRIndex (dexIntern node explicit xs) (drIntern node explicit xs);
+  lind DNode P (eq_refl (pack zero (consL DNode node (nilL DNode))))
+    (fun (x : DNode) (xs : L) (ih : P xs) =>
+      let ys := consL DNode x xs;
+      let i := at xs zero;
+      let step := prodRec Nat L (fun (p : DRIndex) => DRIndex)
+        (fun (j : Nat) (ns : L) => pack (succ j) (consL DNode x ns));
+      let found := pack zero (consL DNode (pick DNode explicit node x) xs);
+      let later := step (drIntern node explicit xs);
+      let out := fun (k : Nat) => pack k (place ys k);
+      bitInd (fun (b : Bit) => Eq DRIndex (out (pick Nat b zero (at xs one))) (pick DRIndex b found later))
+        (@eq_congr L DRIndex (place ys zero) (consL DNode (pick DNode explicit node x) xs)
+          (pack zero) (dex_head node x xs explicit))
+        (@eq_symm Nat (at xs one) (succ i) (dex_find node xs zero) (fun (k : Nat) => Eq DRIndex (out k) later)
+          (ih (fun (r : DRIndex) => Eq DRIndex (out (succ i)) (step r))
+            (@eq_congr L DRIndex (place ys (succ i)) (consL DNode x (place xs i))
+              (pack (succ i)) (dex_tail node x xs i explicit)))) (dEqText (dId node) (dId x)))

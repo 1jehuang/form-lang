@@ -1,0 +1,112 @@
+import LinuxHwLoad
+
+# Register-allocated backend, step 8: control flow and fence. Every rel32
+# field ends its instruction, so its end is nx and the target q satisfies
+# nx + u = q + v (u, v the forward and backward parts). Zero tests are
+# test home,home (REX 48+5b, 85, c0+9lo) or, banked,
+# cmp qword [rbp+d],0 (48 83 7d d 00), then jz rel32 (0f 84).
+def c72b : Count -> LBytes -> LBytes := fun (b : Count) => hByte c72 (timesI b w5)
+def hTest : Count -> Count -> LBytes -> LBytes := fun (b : Count) (lo : Count) (xs : LBytes) =>
+  c72b b (x85 (hByte c192 (timesI lo w9) xs))
+def x7d : LBytes -> LBytes := lByte (addN (timesI w7 l16) (succN rv12))
+def hCmp0 : Count -> LBytes -> LBytes := fun (a : Count) (xs : LBytes) => x48 (x83 (x7d (lByte a (x00 xs))))
+def hJz : Count -> Count -> LBytes := fun (u : Count) (v : Count) => x0f (x84 (lField w4 u v lNil))
+def HJmp : Count -> HPath -> Prop := fun (nx : Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (u : Count) (v : Count) (q : Count),
+    EqN (addN nx u) (addN q v) -> R (xe9 (lField w4 u v lNil)) s H ax dx q s H zeroN
+def HTakenH : (Count -> Count) -> Count -> HPath -> Prop := fun (h : Count -> Count) (nx : Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count) (q : Count),
+    HwHome h r k -> HwSplit k lo b -> H k zeroN -> EqN (addN nx u) (addN q v) ->
+    R (hTest b lo (hJz u v)) s H ax dx q s H zeroN
+def HMissH : (Count -> Count) -> HPath -> Prop := fun (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count)
+    (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwHome h r k -> HwSplit k lo b -> (H k zeroN -> VoidP) ->
+    R lNil s H ax dx q t T ev -> R (hTest b lo (hJz u v)) s H ax dx q t T ev
+def HTakenB : (Count -> Count) -> Count -> HPath -> Prop := fun (h : Count -> Count) (nx : Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (a : Count) (u : Count) (v : Count) (q : Count),
+    HwBanked h r -> LHome r a -> regs s r zeroN -> EqN (addN nx u) (addN q v) ->
+    R (hCmp0 a (hJz u v)) s H ax dx q s H zeroN
+def HMissB : (Count -> Count) -> HPath -> Prop := fun (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (a : Count) (u : Count) (v : Count)
+    (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwBanked h r -> LHome r a -> (regs s r zeroN -> VoidP) ->
+    R lNil s H ax dx q t T ev -> R (hCmp0 a (hJz u v)) s H ax dx q t T ev
+def HFence : HPath -> Prop := fun (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    R xs s H ax dx q t T ev -> R (x0f (xae (xf0 xs))) s H ax dx q t T ev
+def HCtl : (Count -> Count) -> Count -> HPath -> Prop := fun (h : Count -> Count) (nx : Count) (R : HPath) =>
+  Both (Both (HJmp nx R) (HFence R)) (Both (Both (HTakenH h nx R) (HMissH h R)) (Both (HTakenB h nx R) (HMissB h R)))
+def HRunX : Count -> (Count -> Count) -> Count -> Count -> LBytes -> MSt -> Regs -> Count -> MSt -> Regs -> Count -> Prop :=
+  fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (bs : LBytes) (s : MSt) (H : Regs) (q : Count) (t : MSt) (T : Regs) (ev : Count) =>
+  forall (ax : Word) (dx : Word) (R : HPath),
+    HReadA h R -> HReadD h R -> HSave h R ->
+    HBankA h R -> HBankD h R -> HBankSave h R ->
+    HPlus w h R -> HMinus w h R -> HPlusBank w h R -> HMinusBank w h R -> HLit w h R -> HMem nx h lim R -> HCtl h nx R -> HEnd nx R ->
+    R bs s H ax dx q t T ev
+theorem hrunm_lift : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (bs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HRunM w h lim nx bs s H q t T ev -> HRunX w h lim nx bs s H q t T ev
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (bs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count) (run : HRunM w h lim nx bs s H q t T ev)
+    (ax : Word) (dx : Word) (R : HPath)
+    (a1 : HReadA h R) (a2 : HReadD h R) (a3 : HSave h R) (a4 : HBankA h R) (a5 : HBankD h R) (a6 : HBankSave h R)
+    (a7 : HPlus w h R) (a8 : HMinus w h R) (a9 : HPlusBank w h R) (a10 : HMinusBank w h R) (a11 : HLit w h R)
+    (am : HMem nx h lim R) (doCtl : HCtl h nx R) (doEnd : HEnd nx R) =>
+    run ax dx R a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 am doEnd
+theorem hw_jmp : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (u : Count) (v : Count) (q : Count),
+    EqN (addN nx u) (addN q v) -> HRunX w h lim nx (xe9 (lField w4 u v lNil)) s H q s H zeroN
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (u : Count) (v : Count) (q : Count) (rel : EqN (addN nx u) (addN q v))
+    (ax : Word) (dx : Word) (R : HPath)
+    (a1 : HReadA h R) (a2 : HReadD h R) (a3 : HSave h R) (a4 : HBankA h R) (a5 : HBankD h R) (a6 : HBankSave h R)
+    (a7 : HPlus w h R) (a8 : HMinus w h R) (a9 : HPlusBank w h R) (a10 : HMinusBank w h R) (a11 : HLit w h R)
+    (am : HMem nx h lim R) (doCtl : HCtl h nx R) (doEnd : HEnd nx R) =>
+    (both_left (HJmp nx R) (HFence R) (both_left (Both (HJmp nx R) (HFence R)) (Both (Both (HTakenH h nx R) (HMissH h R)) (Both (HTakenB h nx R) (HMissB h R))) doCtl)) s H ax dx u v q rel
+theorem hw_fence : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs),
+    HRunX w h lim nx (x0f (xae (xf0 lNil))) s H nx (execB fence s) H zeroN
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs)
+    (ax : Word) (dx : Word) (R : HPath)
+    (a1 : HReadA h R) (a2 : HReadD h R) (a3 : HSave h R) (a4 : HBankA h R) (a5 : HBankD h R) (a6 : HBankSave h R)
+    (a7 : HPlus w h R) (a8 : HMinus w h R) (a9 : HPlusBank w h R) (a10 : HMinusBank w h R) (a11 : HLit w h R)
+    (am : HMem nx h lim R) (doCtl : HCtl h nx R) (doEnd : HEnd nx R) =>
+    (both_right (HJmp nx R) (HFence R) (both_left (Both (HJmp nx R) (HFence R)) (Both (Both (HTakenH h nx R) (HMissH h R)) (Both (HTakenB h nx R) (HMissB h R))) doCtl)) s H ax dx lNil nx s H zeroN (doEnd s H ax dx)
+theorem hw_bz_taken : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (r : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count) (q : Count),
+    HwAgree h s H -> HwHome h r k -> HwSplit k lo b -> ZeroReg r s -> EqN (addN nx u) (addN q v) ->
+    HRunX w h lim nx (hTest b lo (hJz u v)) s H q s H zeroN
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (r : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count) (q : Count)
+    (ag : HwAgree h s H) (hk : HwHome h r k) (sp : HwSplit k lo b) (z : ZeroReg r s) (rel : EqN (addN nx u) (addN q v))
+    (ax : Word) (dx : Word) (R : HPath)
+    (a1 : HReadA h R) (a2 : HReadD h R) (a3 : HSave h R) (a4 : HBankA h R) (a5 : HBankD h R) (a6 : HBankSave h R)
+    (a7 : HPlus w h R) (a8 : HMinus w h R) (a9 : HPlusBank w h R) (a10 : HMinusBank w h R) (a11 : HLit w h R)
+    (am : HMem nx h lim R) (doCtl : HCtl h nx R) (doEnd : HEnd nx R) =>
+    (both_left (HTakenH h nx R) (HMissH h R) (both_left (Both (HTakenH h nx R) (HMissH h R)) (Both (HTakenB h nx R) (HMissB h R)) (both_right (Both (HJmp nx R) (HFence R)) (Both (Both (HTakenH h nx R) (HMissH h R)) (Both (HTakenB h nx R) (HMissB h R))) doCtl))) s H ax dx r k lo b u v q hk sp (both_right (H k zeroN -> regs s r zeroN) (regs s r zeroN -> H k zeroN) (ag r k hk zeroN) z) rel
+theorem hw_bz_fall : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (r : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count),
+    HwAgree h s H -> HwHome h r k -> HwSplit k lo b -> NZReg r s ->
+    HRunX w h lim nx (hTest b lo (hJz u v)) s H nx s H zeroN
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (r : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count)
+    (ag : HwAgree h s H) (hk : HwHome h r k) (sp : HwSplit k lo b) (nz : NZReg r s)
+    (ax : Word) (dx : Word) (R : HPath)
+    (a1 : HReadA h R) (a2 : HReadD h R) (a3 : HSave h R) (a4 : HBankA h R) (a5 : HBankD h R) (a6 : HBankSave h R)
+    (a7 : HPlus w h R) (a8 : HMinus w h R) (a9 : HPlusBank w h R) (a10 : HMinusBank w h R) (a11 : HLit w h R)
+    (am : HMem nx h lim R) (doCtl : HCtl h nx R) (doEnd : HEnd nx R) =>
+    (both_right (HTakenH h nx R) (HMissH h R) (both_left (Both (HTakenH h nx R) (HMissH h R)) (Both (HTakenB h nx R) (HMissB h R)) (both_right (Both (HJmp nx R) (HFence R)) (Both (Both (HTakenH h nx R) (HMissH h R)) (Both (HTakenB h nx R) (HMissB h R))) doCtl))) s H ax dx r k lo b u v nx s H zeroN hk sp
+      (fun (hz : H k zeroN) => nz (both_left (H k zeroN -> regs s r zeroN) (regs s r zeroN -> H k zeroN) (ag r k hk zeroN) hz))
+      (doEnd s H ax dx)
+theorem hw_bz_taken_bank : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (r : Count) (a : Count) (u : Count) (v : Count) (q : Count),
+    HwBanked h r -> LHome r a -> ZeroReg r s -> EqN (addN nx u) (addN q v) ->
+    HRunX w h lim nx (hCmp0 a (hJz u v)) s H q s H zeroN
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (r : Count) (a : Count) (u : Count) (v : Count) (q : Count)
+    (nb : HwBanked h r) (ha : LHome r a) (z : ZeroReg r s) (rel : EqN (addN nx u) (addN q v))
+    (ax : Word) (dx : Word) (R : HPath)
+    (a1 : HReadA h R) (a2 : HReadD h R) (a3 : HSave h R) (a4 : HBankA h R) (a5 : HBankD h R) (a6 : HBankSave h R)
+    (a7 : HPlus w h R) (a8 : HMinus w h R) (a9 : HPlusBank w h R) (a10 : HMinusBank w h R) (a11 : HLit w h R)
+    (am : HMem nx h lim R) (doCtl : HCtl h nx R) (doEnd : HEnd nx R) =>
+    (both_left (HTakenB h nx R) (HMissB h R) (both_right (Both (HTakenH h nx R) (HMissH h R)) (Both (HTakenB h nx R) (HMissB h R)) (both_right (Both (HJmp nx R) (HFence R)) (Both (Both (HTakenH h nx R) (HMissH h R)) (Both (HTakenB h nx R) (HMissB h R))) doCtl))) s H ax dx r a u v q nb ha z rel
+theorem hw_bz_fall_bank : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (r : Count) (a : Count) (u : Count) (v : Count),
+    HwBanked h r -> LHome r a -> NZReg r s ->
+    HRunX w h lim nx (hCmp0 a (hJz u v)) s H nx s H zeroN
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (H : Regs) (r : Count) (a : Count) (u : Count) (v : Count)
+    (nb : HwBanked h r) (ha : LHome r a) (nz : NZReg r s)
+    (ax : Word) (dx : Word) (R : HPath)
+    (a1 : HReadA h R) (a2 : HReadD h R) (a3 : HSave h R) (a4 : HBankA h R) (a5 : HBankD h R) (a6 : HBankSave h R)
+    (a7 : HPlus w h R) (a8 : HMinus w h R) (a9 : HPlusBank w h R) (a10 : HMinusBank w h R) (a11 : HLit w h R)
+    (am : HMem nx h lim R) (doCtl : HCtl h nx R) (doEnd : HEnd nx R) =>
+    (both_right (HTakenB h nx R) (HMissB h R) (both_right (Both (HTakenH h nx R) (HMissH h R)) (Both (HTakenB h nx R) (HMissB h R)) (both_right (Both (HJmp nx R) (HFence R)) (Both (Both (HTakenH h nx R) (HMissH h R)) (Both (HTakenB h nx R) (HMissB h R))) doCtl))) s H ax dx r a u v nx s H zeroN nb ha nz (doEnd s H ax dx)

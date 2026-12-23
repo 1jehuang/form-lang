@@ -12,6 +12,17 @@ ROOT = Path(__file__).resolve().parents[1]
 PROOFS = {
     'Verified': 'd_legible_iff d_price_exact d_witness_legible d_chosen_best d_svg_bytes '
                 'filter_sound d_reject_iff d_checked_iff',
+    'Equivalence': 'd_early_stems d_legible_eq dpf_event dpf_fusion d_price_previous '
+                   'd_price_compare_previous d_selection_preserved d_filter_preserved',
+    'PairWork': 'dpc_scan d_price_work dpc_floor d_pair_optimal',
+    'Offset': 'dgr_offset_mul dgr_band_mul dgr_one_row_mul',
+    'Extraction': 'filter_sound d_filter_preserved d_price_work d_pair_optimal dgr_one_row_mul '
+                  'ds_dec_step ds_dec_unique ds_dec_divmod ds_dec_run ds_dec_writer ds_dec_length '
+                  'ds_dec_cost ds_dec_optimal dex_append_nil d_fast_range dex_get_bound dex_member '
+                  'dex_find dex_head dex_tail dex_intern dex_observe dex_spread dex_rows dex_grid '
+                  'dex_busy_range dex_busy_scan dex_busy dd_nil dd_cons dd_extend dd_adjacent dd_get',
+    'ChatSample': 'd_chat_parse d_chat_rank d_chat_orders d_chat_proposals d_chat_trace d_chat_solve '
+                  'd_chat_cost d_chat_svg d_chat_filter d_chat_checked',
     'CheckTests': 'dcv_test_tags_touch dcv_test_crossing dcv_test_shared',
     'LegibilityTests': 'dsm_test_split dbw_past_near dst_test_short_fork dcw_test_tangent '
                        'djv_test_plus djv_test_duplicate',
@@ -24,12 +35,12 @@ PROOFS = {
     'GlobalSamples': 'd_global_iff_covered d_tiny_global d_chain_global',
     'ShortcutTests': 'd_shortcut_reads d_shortcut_exhaustive d_shortcut_winner d_shortcut_output '
                      'd_shortcut_legible d_shortcut_not_global',
-    'LeadingSamples': 'd_retry_leading d_build_leading',
+    # Check search counts here, not in the much larger geometry lower bound.
+    'LeadingSamples': 'd_proposals_bound d_retry_search d_build_search d_retry_leading d_build_leading',
     'RetrySample': 'd_retry_floor d_retry_score d_retry_global',
     'BuildCompare': 'd_build_global_bends d_build_tight_global d_build_compare '
                     'd_build_not_length_335 d_build_not_extent_235',
-    'BuildSample': 'd_bank_floor d_build_floor d_proposals_bound d_retry_search d_build_search '
-                   'd_build_score d_build_global',
+    'BuildSample': 'd_bank_floor d_build_floor d_build_score d_build_global',
 }
 
 

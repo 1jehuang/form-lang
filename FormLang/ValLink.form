@@ -1,0 +1,125 @@
+import VLink
+import ValProofDec
+# Native code view of validator rows: a row's opcode picks a small native
+# kind, the kind builds the Instr from the row's fields, and codeRL folds
+# a row list into the compact Code chain the generator used to spell out.
+def K : Type := %type
+def kLi : K := %ctor
+def kAdd : K := %ctor
+def kSub : K := %ctor
+def kLd : K := %ctor
+def kSt : K := %ctor
+def kBz : K := %ctor
+def kJmp : K := %ctor
+def kBack : K := %ctor
+def kBad : K := %ctor
+def kRec : forall (C : K -> Type), C kLi -> C kAdd -> C kSub -> C kLd -> C kSt -> C kBz -> C kJmp -> C kBack -> C kBad -> forall (k : K), C k := %rec
+def kRecT3 : forall (C : K -> Type3), C kLi -> C kAdd -> C kSub -> C kLd -> C kSt -> C kBz -> C kJmp -> C kBack -> C kBad -> forall (k : K), C k := %rec
+def kInd : forall (C : K -> Prop), C kLi -> C kAdd -> C kSub -> C kLd -> C kSt -> C kBz -> C kJmp -> C kBack -> C kBad -> forall (k : K), C k := %rec
+def fN : N -> (Count -> Count) -> (Count -> Count) -> Count := fun (x : N) (e o : Count -> Count) => fromN x Count e o zeroN
+def insK : K -> N -> N -> N -> UI := fun (k : K) (a : N) (b : N) (c : N) (e o : Count -> Count) =>
+  kRecT3 (fun (q : K) => Count -> Count -> Count -> Instr)
+    (fun (x : Count) (y : Count) (z : Count) => ibasic (li x y)) (fun (x : Count) (y : Count) (z : Count) => ibasic (addI x y z))
+    (fun (x : Count) (y : Count) (z : Count) => ibasic (subI x y z)) (fun (x : Count) (y : Count) (z : Count) => ibasic (ld x y))
+    (fun (x : Count) (y : Count) (z : Count) => ibasic (st x y)) (fun (x : Count) (y : Count) (z : Count) => bz x z)
+    (fun (x : Count) (y : Count) (z : Count) => jmp y) (fun (x : Count) (y : Count) (z : Count) => back (predN y))
+    (fun (x : Count) (y : Count) (z : Count) => ibasic fence) k
+    (fromN a Count e o zeroN) (fromN b Count e o zeroN) (fromN c Count e o zeroN)
+def OC : Type4 := forall (X : Type3), (UC -> X) -> X -> X
+def ocSome : UC -> OC := fun (c : UC) (X : Type3) (s : UC -> X) (n : X) => s c
+def ocNone : OC := fun (X : Type3) (s : UC -> X) (n : X) => n
+def CL : Type := %type
+def clNil : CL := %ctor
+def clRow : K -> N -> N -> N -> CL -> CL := %ctor
+def clInd : forall (C : CL -> Prop), C clNil -> (forall (k : K) (a : N) (b : N) (c : N) (t : CL), C t -> C (clRow k a b c t)) -> forall (t : CL), C t := %rec
+def clRecT4 : forall (C : CL -> Type4), C clNil -> (forall (k : K) (a : N) (b : N) (c : N) (t : CL), C t -> C (clRow k a b c t)) -> forall (t : CL), C t := %rec
+def clRec : forall (C : CL -> Type), C clNil -> (forall (k : K) (a : N) (b : N) (c : N) (t : CL), C t -> C (clRow k a b c t)) -> forall (t : CL), C t := %rec
+def codeO : CL -> OC := clRecT4 (fun (r : CL) => OC) ocNone
+  (fun (k : K) (a : N) (b : N) (c : N) (t : CL) (ih : OC) =>
+    ocSome (ih UC (fun (x : UC) => cC (insK k a b c) x) (cO (insK k a b c))))
+def codeCL : CL -> UC := fun (r : CL) => codeO r UC (fun (x : UC) => x) (cO (insK kBad nz nz nz))
+def opOf : K -> N := kRec (fun (k : K) => N) k0 k1 k2 k3 k4 k6 k7 k7 (n1 (n0 (n1 (n1 nz))))
+def imgCL : CL -> ImageFold := clRecT4 (fun (r : CL) => ImageFold)
+  (fun (W : Type2) (I : Type3) (e o : W -> W) (z : W) (row : W -> W -> W -> W -> I -> I) (nil : I) => nil)
+  (fun (k : K) (wa : N) (wb : N) (wc : N) (r : CL) (t : ImageFold) (W : Type2) (I : Type3) (e o : W -> W) (z : W) (row : W -> W -> W -> W -> I -> I) (nil : I) =>
+    row (fromN (opOf k) W e o z) (fromN wa W e o z) (fromN wb W e o z) (fromN wc W e o z) (t W I e o z row nil))
+
+# Row well-formedness: the fields an instruction's record fixes.
+def goodRow : K -> N -> N -> N -> Bit := fun (k : K) (a : N) (b : N) (c : N) =>
+  kRec (fun (q : K) => Bit) (neq c nz) yes yes (neq c nz) (neq c nz) (neq b nz)
+    (andB (neq a nz) (neq c nz)) (andB (neq a k1) (andB (neq c nz) (notB (neq b nz)))) no k
+def LE : Count -> Count := fun (n : Count) => addN n n
+def LO : Count -> Count := fun (n : Count) => succN (addN n n)
+def RecIs : Record -> N -> N -> N -> N -> Prop := fun (w : Record) (o : N) (a : N) (b : N) (c : N) =>
+  forall (Z : Prop), (EqN (opcode w) (cntN o) -> EqN (argA w) (cntN a) -> EqN (argB w) (cntN b) -> EqN (argC w) (cntN c) -> Z) -> Z
+def FOK : K -> N -> N -> N -> Prop := fun (k : K) (a : N) (b : N) (c : N) =>
+  Holds (goodRow k a b c) -> RecIs (encode (insK k a b c LE LO)) (opOf k) a b c
+theorem rec_is : forall (w : Record) (o : N) (a : N) (b : N) (c : N),
+    EqN (opcode w) (cntN o) -> EqN (argA w) (cntN a) -> EqN (argB w) (cntN b) -> EqN (argC w) (cntN c) -> RecIs w o a b c
+  by term fun (w : Record) (o : N) (a : N) (b : N) (c : N) (x : EqN (opcode w) (cntN o)) (y : EqN (argA w) (cntN a))
+    (z : EqN (argB w) (cntN b)) (v : EqN (argC w) (cntN c)) (Z : Prop)
+    (k : EqN (opcode w) (cntN o) -> EqN (argA w) (cntN a) -> EqN (argB w) (cntN b) -> EqN (argC w) (cntN c) -> Z) => k x y z v
+theorem zero_of : forall (c : N), Holds (neq c nz) -> EqN zeroN (cntN c)
+  by term fun (c : N) (q : Holds (neq c nz)) => nat_symm (cntN c) zeroN (brep_eq c nz (cntN c) zeroN (brep_cnt c) brep_nz q)
+theorem one_of : forall (c : N), Holds (neq c k1) -> EqN w1 (cntN c)
+  by term fun (c : N) (q : Holds (neq c k1)) => nat_symm (cntN c) w1 (brep_eq c k1 (cntN c) (cntN k1) (brep_cnt c) (brep_cnt k1) q)
+theorem hand_l : forall (x : Bit) (y : Bit), Holds (andB x y) -> Holds x
+  by term fun (x : Bit) => bitInd (fun (b : Bit) => forall (y : Bit), Holds (andB b y) -> Holds b)
+    (fun (y : Bit) (h : Holds (andB yes y)) => holds_yes)
+    (fun (y : Bit) (h : Holds (andB no y)) => h) x
+theorem hand_r : forall (x : Bit) (y : Bit), Holds (andB x y) -> Holds y
+  by term fun (x : Bit) => bitInd (fun (b : Bit) => forall (y : Bit), Holds (andB b y) -> Holds y)
+    (fun (y : Bit) (h : Holds (andB yes y)) => h)
+    (fun (y : Bit) (h : Holds (andB no y)) => tb_no_false h (Holds y)) x
+theorem hnot : forall (x : Bit), Holds (notB x) -> Holds x -> VoidP
+  by term fun (x : Bit) => bitInd (fun (b : Bit) => Holds (notB b) -> Holds b -> VoidP)
+    (fun (h : Holds (notB yes)) (y : Holds yes) => tb_no_false h VoidP)
+    (fun (h : Holds (notB no)) (y : Holds no) => tb_no_false y VoidP) x
+def SP : Count -> Prop := fun (n : Count) => (EqN n zeroN -> VoidP) -> EqN (succN (predN n)) n
+theorem succ_pred : forall (n : Count), IsCount n -> SP n
+  by term count_ind SP (fun (h : EqN zeroN zeroN -> VoidP) => h (nat_refl zeroN) (EqN (succN (predN zeroN)) zeroN))
+    (fun (m : Count) (hm : IsCount m) (ih : SP m) (h : EqN (succN m) zeroN -> VoidP) =>
+      nat_congr succN (predN (succN m)) m (nat_pred_succ m hm))
+theorem nz_of : forall (b : N), Holds (notB (neq b nz)) -> EqN (cntN b) zeroN -> VoidP
+  by term fun (b : N) (h : Holds (notB (neq b nz))) (e : EqN (cntN b) zeroN) =>
+    hnot (neq b nz) h (tb_neq_complete b nz (rep_eq (val b) (val nz) (cntN b) zeroN (brep_cnt b) brep_nz e))
+theorem fok : forall (k : K) (a : N) (b : N) (c : N), FOK k a b c
+  by term fun (k : K) (a : N) (b : N) (c : N) => kInd (fun (q : K) => FOK q a b c)
+    (fun (g : Holds (neq c nz)) => rec_is (encode (insK kLi a b c LE LO)) k0 a b c (nat_refl zeroN) (nat_refl (cntN a)) (nat_refl (cntN b)) (zero_of c g))
+    (fun (g : Holds yes) => rec_is (encode (insK kAdd a b c LE LO)) k1 a b c (nat_refl w1) (nat_refl (cntN a)) (nat_refl (cntN b)) (nat_refl (cntN c)))
+    (fun (g : Holds yes) => rec_is (encode (insK kSub a b c LE LO)) k2 a b c (nat_refl w2) (nat_refl (cntN a)) (nat_refl (cntN b)) (nat_refl (cntN c)))
+    (fun (g : Holds (neq c nz)) => rec_is (encode (insK kLd a b c LE LO)) k3 a b c (nat_refl w3) (nat_refl (cntN a)) (nat_refl (cntN b)) (zero_of c g))
+    (fun (g : Holds (neq c nz)) => rec_is (encode (insK kSt a b c LE LO)) k4 a b c (nat_refl w4) (nat_refl (cntN a)) (nat_refl (cntN b)) (zero_of c g))
+    (fun (g : Holds (neq b nz)) => rec_is (encode (insK kBz a b c LE LO)) k6 a b c (nat_refl w6) (nat_refl (cntN a)) (zero_of b g) (nat_refl (cntN c)))
+    (fun (g : Holds (andB (neq a nz) (neq c nz))) => rec_is (encode (insK kJmp a b c LE LO)) k7 a b c (nat_refl w7)
+      (zero_of a (hand_l (neq a nz) (neq c nz) g)) (nat_refl (cntN b)) (zero_of c (hand_r (neq a nz) (neq c nz) g)))
+    (fun (g : Holds (andB (neq a k1) (andB (neq c nz) (notB (neq b nz))))) => rec_is (encode (insK kBack a b c LE LO)) k7 a b c (nat_refl w7)
+      (one_of a (hand_l (neq a k1) (andB (neq c nz) (notB (neq b nz))) g))
+      (succ_pred (cntN b) (brep_count b (cntN b) (brep_cnt b)) (nz_of b (hand_r (neq c nz) (notB (neq b nz)) (hand_r (neq a k1) (andB (neq c nz) (notB (neq b nz))) g))))
+      (zero_of c (hand_l (neq c nz) (notB (neq b nz)) (hand_r (neq a k1) (andB (neq c nz) (notB (neq b nz))) g))))
+    (fun (g : Holds no) => tb_no_false g (RecIs (encode (insK kBad a b c LE LO)) (opOf kBad) a b c)) k
+def goodL : CL -> Bit := clRec (fun (t : CL) => Bit) yes
+  (fun (k : K) (a : N) (b : N) (c : N) (t : CL) (ih : Bit) => andB (goodRow k a b c) ih)
+theorem dv_cast : forall (u : UI) (o : N) (a : N) (b : N) (c : N) (R : RowSuffix) (C : UC),
+    RecIs (encode (u LE LO)) o a b c -> DV (rPi u R) C -> DV (prependRow (cntN o) (cntN a) (cntN b) (cntN c) R) C
+  by term fun (u : UI) (o : N) (a : N) (b : N) (c : N) (R : RowSuffix) (C : UC) (r : RecIs (encode (u LE LO)) o a b c) (h : DV (rPi u R) C) =>
+    r (DV (prependRow (cntN o) (cntN a) (cntN b) (cntN c) R) C)
+      (fun (eo : EqN (opcode (encode (u LE LO))) (cntN o)) (ea : EqN (argA (encode (u LE LO))) (cntN a))
+        (eb : EqN (argB (encode (u LE LO))) (cntN b)) (ec : EqN (argC (encode (u LE LO))) (cntN c)) =>
+        ec (fun (x : Count) => DV (prependRow (cntN o) (cntN a) (cntN b) x R) C)
+          (eb (fun (x : Count) => DV (prependRow (cntN o) (cntN a) x (argC (encode (u LE LO))) R) C)
+            (ea (fun (x : Count) => DV (prependRow (cntN o) x (argB (encode (u LE LO))) (argC (encode (u LE LO))) R) C)
+              (eo (fun (x : Count) => DV (prependRow x (argA (encode (u LE LO))) (argB (encode (u LE LO))) (argC (encode (u LE LO))) R) C) h))))
+def LM : CL -> Prop := fun (t : CL) => forall (k : K) (a : N) (b : N) (c : N),
+  Holds (goodL (clRow k a b c t)) -> DV (RG (imgCL (clRow k a b c t))) (codeCL (clRow k a b c t))
+theorem link_cl : forall (t : CL), LM t
+  by term clInd LM
+    (fun (k : K) (a : N) (b : N) (c : N) (g : Holds (andB (goodRow k a b c) yes)) =>
+      dv_cast (insK k a b c) (opOf k) a b c NilS (cO (insK k a b c))
+        (fok k a b c (hand_l (goodRow k a b c) yes g)) (xO (insK k a b c)))
+    (fun (k2 : K) (a2 : N) (b2 : N) (c2 : N) (t : CL) (ih : LM t) (k : K) (a : N) (b : N) (c : N)
+      (g : Holds (andB (goodRow k a b c) (goodL (clRow k2 a2 b2 c2 t)))) =>
+      dv_cast (insK k a b c) (opOf k) a b c (RG (imgCL (clRow k2 a2 b2 c2 t))) (cC (insK k a b c) (codeCL (clRow k2 a2 b2 c2 t)))
+        (fok k a b c (hand_l (goodRow k a b c) (goodL (clRow k2 a2 b2 c2 t)) g))
+        (xC (insK k a b c) (RG (imgCL (clRow k2 a2 b2 c2 t))) (codeCL (clRow k2 a2 b2 c2 t))
+          (ih k2 a2 b2 c2 (hand_r (goodRow k a b c) (goodL (clRow k2 a2 b2 c2 t)) g))))

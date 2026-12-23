@@ -1,0 +1,48 @@
+import ValProofTr
+import ValProofCell
+# Native assertion table: (index, assertion) pairs, looked up by binary
+# equality; lookups agree for indices with equal counts.
+def TL : Type := %type
+def tlNil : TL := %ctor
+def tlRow : N -> AL -> TL -> TL := %ctor
+def tlInd : forall (C : TL -> Prop), C tlNil -> (forall (j : N) (e : AL) (t : TL), C t -> C (tlRow j e t)) -> forall (t : TL), C t := %rec
+def tlRec : forall (C : TL -> Type), C tlNil -> (forall (j : N) (e : AL) (t : TL), C t -> C (tlRow j e t)) -> forall (t : TL), C t := %rec
+def atN : TL -> N -> AL := fun (T : TL) (x : N) => tlRec (fun (t : TL) => AL) alNil
+  (fun (j : N) (e : AL) (t : TL) (ih : AL) => pick AL (neq x j) e ih) T
+theorem neq_of_cnt : forall (x : N) (y : N), EqN (cntN x) (cntN y) -> Holds (neq x y)
+  by term fun (x : N) (y : N) (e : EqN (cntN x) (cntN y)) =>
+    tb_neq_complete x y (rep_eq (val x) (val y) (cntN x) (cntN y) (brep_cnt x) (brep_cnt y) e)
+theorem cnt_of_neq : forall (x : N) (y : N), Holds (neq x y) -> EqN (cntN x) (cntN y)
+  by term fun (x : N) (y : N) (q : Holds (neq x y)) => brep_eq x y (cntN x) (cntN y) (brep_cnt x) (brep_cnt y) q
+def RespM : N -> N -> MSt -> TL -> Prop := fun (x : N) (y : N) (s : MSt) (T : TL) => Sat (atN T y) s -> Sat (atN T x) s
+theorem at_resp : forall (x : N) (y : N) (s : MSt), EqN (cntN x) (cntN y) -> forall (T : TL), RespM x y s T
+  by term fun (x : N) (y : N) (s : MSt) (exy : EqN (cntN x) (cntN y)) => tlInd (RespM x y s)
+    (fun (h : Sat alNil s) => h)
+    (fun (j : N) (e : AL) (t : TL) (ih : RespM x y s t) =>
+      bit_cases (fun (b : Bit) => Sat (pick AL b e (atN t y)) s -> Sat (pick AL (neq x j) e (atN t x)) s) (neq y j)
+        (fun (qy : Holds (neq y j)) (h : Sat e s) =>
+          bit_cases (fun (b : Bit) => Sat (pick AL b e (atN t x)) s) (neq x j) (fun (qx : Holds (neq x j)) => h)
+            (fun (nx : Holds (neq x j) -> Falsity) =>
+              nx (neq_of_cnt x j (nat_trans (cntN x) (cntN y) (cntN j) exy (cnt_of_neq y j qy))) (Sat (atN t x) s)))
+        (fun (ny : Holds (neq y j) -> Falsity) =>
+          bit_cases (fun (b : Bit) => Sat (atN t y) s -> Sat (pick AL b e (atN t x)) s) (neq x j)
+            (fun (qx : Holds (neq x j)) (h : Sat (atN t y) s) =>
+              ny (neq_of_cnt y j (nat_trans (cntN y) (cntN x) (cntN j) (nat_symm (cntN x) (cntN y) exy) (cnt_of_neq x j qx))) (Sat e s))
+            (fun (nx : Holds (neq x j) -> Falsity) => ih)))
+# Every table entry whose index satisfies P is entailed by src.
+def allT : AL -> (N -> Bit) -> TL -> Bit := fun (src : AL) (P : N -> Bit) (U : TL) => tlRec (fun (t : TL) => Bit) yes
+  (fun (j : N) (e : AL) (t : TL) (ih : Bit) => andB (pick Bit (P j) (ent src e) yes) ih) U
+def RespP : (N -> Bit) -> Prop := fun (P : N -> Bit) => forall (x : N) (y : N), EqN (cntN x) (cntN y) -> Holds (P x) -> Holds (P y)
+def TgtM : AL -> MSt -> (N -> Bit) -> TL -> Prop := fun (src : AL) (s : MSt) (P : N -> Bit) (U : TL) =>
+  Holds (allT src P U) -> forall (x : N), Holds (P x) -> Sat (atN U x) s
+theorem tgt_sound : forall (src : AL) (s : MSt) (P : N -> Bit), RespP P -> Sat src s -> forall (U : TL), TgtM src s P U
+  by term fun (src : AL) (s : MSt) (P : N -> Bit) (rp : RespP P) (h : Sat src s) => tlInd (TgtM src s P)
+    (fun (q : Holds yes) (x : N) (px : Holds (P x)) (X : Prop) (v : X) => v)
+    (fun (j : N) (e : AL) (t : TL) (ih : TgtM src s P t) (q : Holds (andB (pick Bit (P j) (ent src e) yes) (allT src P t))) (x : N) (px : Holds (P x)) =>
+      bit_cases (fun (b : Bit) => Sat (pick AL b e (atN t x)) s) (neq x j)
+        (fun (qx : Holds (neq x j)) =>
+          bit_cases (fun (b : Bit) => Holds (pick Bit b (ent src e) yes) -> Sat e s) (P j)
+            (fun (pj : Holds (P j)) (g : Holds (ent src e)) => ent_sound src e s h g)
+            (fun (nj : Holds (P j) -> Falsity) (g : Holds yes) => nj (rp x j (cnt_of_neq x j qx) px) (Sat e s))
+            (e_l (pick Bit (P j) (ent src e) yes) (allT src P t) q))
+        (fun (nx : Holds (neq x j) -> Falsity) => ih (e_r (pick Bit (P j) (ent src e) yes) (allT src P t) q) x px))

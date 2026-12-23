@@ -1,0 +1,54 @@
+import ValProofMemW
+import ValNat
+import BinCount
+# Store transfer with offset disjointness: under AllNat, the cell at
+# register a plus a nonzero constant differs from the cell at a, so a
+# store through a keeps those facts. Facts on other bases are forgotten.
+theorem off_ne : forall (c : N) (x : Count), IsCount x -> (EqN (cntN c) zeroN -> VoidP) -> EqN x (addN (cntN c) x) -> VoidP
+  by term fun (c : N) (x : Count) (hx : IsCount x) (nz0 : EqN (cntN c) zeroN -> VoidP) (e : EqN x (addN (cntN c) x)) =>
+    nat_le_cases zeroN (cntN c) (nat_zero_le (cntN c) (brep_count c (cntN c) (brep_cnt c))) VoidP
+      (fun (z : EqN zeroN (cntN c)) => nz0 (nat_symm zeroN (cntN c) z))
+      (fun (l : LtN zeroN (cntN c)) =>
+        ne_of_lt (addN (cntN c) x) x hx (nat_add_le_add_right w1 (cntN c) x l) (nat_symm x (addN (cntN c) x) e))
+def keepA : N -> ML -> ML := fun (a : N) => mlRec (fun (e : ML) => ML) mlNil
+  (fun (q : N) (c : N) (k : N) (t : ML) (ih : ML) => pick ML (neq a q) (pick ML (neq c nz) ih (mlCons q c k ih)) ih)
+theorem st_keep1 : forall (a : N) (b : N) (c : N) (k : N) (s : MSt), AllNat s -> (Holds (neq c nz) -> Falsity) ->
+    MemAt a c k s -> MemAt a c k (execB (st (cntN a) (cntN b)) s)
+  by term fun (a : N) (b : N) (c : N) (k : N) (s : MSt) (h : AllNat s) (nc : Holds (neq c nz) -> Falsity)
+    (m : MemAt a c k s) (x : Count) (hx : ResultW (regs s (cntN a)) x) =>
+    mem_other s (regs s (cntN a)) (regs s (cntN b)) (addN (cntN c) x) (cntN k)
+      (fun (p : regs s (cntN a) (addN (cntN c) x)) =>
+        both_left (RegNat s) (MemNat s) h (cntN a) (brep_count a (cntN a) (brep_cnt a)) VoidP
+          (fun (n : Count) (hn : IsCount n) (rn : ResultW (regs s (cntN a)) n) =>
+            off_ne c x (both_right (regs s (cntN a) n) (forall (y : Count), regs s (cntN a) y -> EqN n y) rn x
+                (both_left (regs s (cntN a) x) (forall (y : Count), regs s (cntN a) y -> EqN x y) hx) IsCount hn)
+              (ne_N c nz nc)
+              (both_right (regs s (cntN a) x) (forall (y : Count), regs s (cntN a) y -> EqN x y) hx (addN (cntN c) x) p)))
+      (m x hx)
+def KeepM : N -> N -> ML -> Prop := fun (a : N) (b : N) (e : ML) =>
+  forall (s : MSt), AllNat s -> MSat e s -> MSat (keepA a e) (execB (st (cntN a) (cntN b)) s)
+theorem keepA_sound : forall (a : N) (b : N) (e : ML), KeepM a b e
+  by term fun (a : N) (b : N) => mlInd (KeepM a b)
+    (fun (s : MSt) (h : AllNat s) (m : Truth) => m)
+    (fun (q : N) (c : N) (k : N) (t : ML) (ih : KeepM a b t) (s : MSt) (h : AllNat s) (m : Both (MemAt q c k s) (MSat t s)) =>
+      bit_cases (fun (z : Bit) => MSat (pick ML z (pick ML (neq c nz) (keepA a t) (mlCons q c k (keepA a t))) (keepA a t)) (execB (st (cntN a) (cntN b)) s)) (neq a q)
+        (fun (y : Holds (neq a q)) =>
+          bit_cases (fun (z : Bit) => MSat (pick ML z (keepA a t) (mlCons q c k (keepA a t))) (execB (st (cntN a) (cntN b)) s)) (neq c nz)
+            (fun (y2 : Holds (neq c nz)) => ih s h (both_right (MemAt q c k s) (MSat t s) m))
+            (fun (nc : Holds (neq c nz) -> Falsity) =>
+              both_intro (MemAt q c k (execB (st (cntN a) (cntN b)) s)) (MSat (keepA a t) (execB (st (cntN a) (cntN b)) s))
+                (brep_eq a q (cntN a) (cntN q) (brep_cnt a) (brep_cnt q) y
+                  (fun (r : Count) => (MemAt q c k s -> MemAt q c k (execB (st r (cntN b)) s)) -> MemAt q c k s -> MemAt q c k (execB (st (cntN a) (cntN b)) s))
+                  (fun (f : MemAt q c k s -> MemAt q c k (execB (st (cntN a) (cntN b)) s)) => f)
+                  (st_keep1 q b c k s h nc)
+                  (both_left (MemAt q c k s) (MSat t s) m))
+                (ih s h (both_right (MemAt q c k s) (MSat t s) m))))
+        (fun (n : Holds (neq a q) -> Falsity) => ih s h (both_right (MemAt q c k s) (MSat t s) m)))
+# Full store transfer: the stored cell plus every kept offset fact.
+def stM : N -> N -> ML -> ML := fun (a : N) (k : N) (e : ML) => mlCons a nz k (keepA a e)
+theorem stM_sound : forall (a : N) (b : N) (k : N) (e : ML) (s : MSt), AllNat s -> ResultW (regs s (cntN b)) (cntN k) ->
+    MSat e s -> MSat (stM a k e) (execB (st (cntN a) (cntN b)) s)
+  by term fun (a : N) (b : N) (k : N) (e : ML) (s : MSt) (h : AllNat s) (hb : ResultW (regs s (cntN b)) (cntN k)) (m : MSat e s) =>
+    both_intro (MemAt a nz k (execB (st (cntN a) (cntN b)) s)) (MSat (keepA a e) (execB (st (cntN a) (cntN b)) s))
+      (both_left (MemAt a nz k (execB (st (cntN a) (cntN b)) s)) Truth (st_memat a b k s hb))
+      (keepA_sound a b e s h m)

@@ -1,0 +1,52 @@
+import DiagramPicture
+
+# For any proposal stream (including duplicates and ties), compare against
+# validation first, stems last, with separate crossing and shared-ink scans.
+# This client is not a dependency of the executable filter.
+def dpeValid (g : DGraph) (p : DPlan) : Bit := andB (dValid g p) (dReadable g p)
+def dpeQuote (g : DGraph) (p : DPlan) : DText :=
+  dPut (dAgainst g p) (dCharge g p (dcsFast p) (dScore p))
+
+theorem dpe_one (g : DGraph) (o : dscState DPlan) (p : DPlan) :
+    Eq (dscState DPlan) (dscStep DPlan (dLegible g) (dPrice g) o p)
+      (dscStep DPlan (dpeValid g) (dpeQuote g) o p) :=
+  let S := dscState DPlan;
+  let at := fun (b : Bit) (q : DText) =>
+    dscAct DPlan (fun (u : Unit) => b) (pair DPlan DText p q) o;
+  let before := at (dLegible g p) (dPrice g p);
+  d_legible_eq g p (fun (b : Bit) => Eq S before (at b (dpeQuote g p)))
+    (d_price_previous g p (fun (q : DText) => Eq S before (at (dLegible g p) q)) (@eq_refl S before))
+
+theorem dpe_scan (g : DGraph) : forall (xs : List DPlan) (o : dscState DPlan),
+    Eq (dscState DPlan) (foldl DPlan (dscState DPlan) (dscStep DPlan (dLegible g) (dPrice g)) o xs)
+      (foldl DPlan (dscState DPlan) (dscStep DPlan (dpeValid g) (dpeQuote g)) o xs) :=
+  let S := dscState DPlan;
+  let step := dscStep DPlan (dLegible g) (dPrice g);
+  let ref := dscStep DPlan (dpeValid g) (dpeQuote g);
+  let P := fun (xs : List DPlan) (o : S) => Eq S (foldl DPlan S step o xs) (foldl DPlan S ref o xs);
+  lind DPlan (fun (xs : List DPlan) => forall (o : S), P xs o) (fun (o : S) => eq_refl o)
+    (fun (p : DPlan) (xs : List DPlan) (ih : forall (o : S), P xs o) (o : S) =>
+      dpe_one g o p (fun (a : S) => Eq S (foldl DPlan S step (step o p) xs) (foldl DPlan S ref a xs))
+        (ih (step o p)))
+
+theorem d_selection_preserved (g : DGraph) (xs : List DPlan) :
+    Eq (Option DPlan) (dPick DPlan (dLegible g) (dPrice g) xs) (dPick DPlan (dpeValid g) (dpeQuote g) xs) :=
+  @eq_congr (dscState DPlan) (Option DPlan) (dScan DPlan (dLegible g) (dPrice g) xs)
+    (dScan DPlan (dpeValid g) (dpeQuote g) xs) (dlxValue DPlan) (dpe_scan g xs (none (dlxEntry DPlan)))
+
+def dpeOutput (g : DGraph) : DText := dSvg g
+  (optGet DPlan (dWitness g) (dPick DPlan (dpeValid g) (dpeQuote g) (dProposals g)))
+def dpeEmit : Option DGraph -> Option DText :=
+  optionRec DGraph (fun (o : Option DGraph) => Option DText) (none DText)
+    (fun (g : DGraph) => some DText (dpeOutput g))
+
+# In particular a parse rejection remains a rejection, and the fallback
+# and first-feasible tie rule produce the same byte list, not just a tie.
+theorem d_filter_preserved (src : DText) :
+    Eq (Option DText) (filterMain src) (dpeEmit (dParse src)) :=
+  optionInd DGraph (fun (o : Option DGraph) => Eq (Option DText) (dEmit o) (dpeEmit o))
+    (eq_refl (none DText))
+    (fun (g : DGraph) =>
+      let paint := fun (o : Option DPlan) => some DText (dSvg g (optGet DPlan (dWitness g) o));
+      @eq_congr (Option DPlan) (Option DText) (dSolve g) (dPick DPlan (dpeValid g) (dpeQuote g) (dProposals g))
+        paint (d_selection_preserved g (dProposals g))) (dParse src)

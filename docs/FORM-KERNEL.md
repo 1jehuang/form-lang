@@ -237,12 +237,15 @@ The term kernel therefore admits native inductive types (parameterized and
 indexed extensions below). Surface syntax, all at top level with an
 empty context and committed immediately:
 
-```
+<!-- native-example:Nat -->
+```form
 def Nat : Type := %type
 def zero : Nat := %ctor
 def succ : Nat -> Nat := %ctor
-def natRec : (C : Nat -> Sort u) -> C zero -> ((n : Nat) -> C n -> C (succ n)) -> (n : Nat) -> C n := %rec
+def natRec : forall (C : Nat -> Type), C zero -> (forall (n : Nat), C n -> C (succ n)) -> forall (n : Nat), C n := %rec
 ```
+
+Use `%type` for each new family. Mutual blocks (`%mtype`) are not supported.
 
 Rules enforced in `bootstrap/term.form` (wire opcodes 10 `%type`, 11
 `%ctor`, 12 `%rec`, heap tags 7/8/9):
@@ -280,12 +283,12 @@ mutant that restores the head-only force and must accept it.
 
 #### Parametric families (v1, trusted-base change)
 
-```
+<!-- native-example:List -->
+```form
 def List : Type -> Type := %type
 def nil : forall (A : Type), List A := %ctor
 def cons : forall (A : Type), A -> List A -> List A := %ctor
-def listRec : forall (A : Type) (C : List A -> Sort u), C (nil A) ->
-  (forall (x : A) (xs : List A), C xs -> C (cons A x xs)) -> forall (l : List A), C l := %rec
+def listRec : forall (A : Type) (C : List A -> Type), C (nil A) -> (forall (x : A) (xs : List A), C xs -> C (cons A x xs)) -> forall (l : List A), C l := %rec
 ```
 
 - `%type` at `(A1 : Type) -> .. -> (An : Type) -> Type`, `n <= 8`,

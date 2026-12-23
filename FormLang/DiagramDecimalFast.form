@@ -1,0 +1,208 @@
+import DiagramSvgCodec
+
+# For each q, the counter states at 10*q+1 through 10*q+9 differ only in
+# their head. The next carry exposes the zero case of the following block.
+def DSDecAt (q d : Nat) : Prop := Eq DText (dsCount (add (mul dn10 q) d)) (dPut d (dsCount q))
+def DSDecBlock (q : Nat) : Prop := forall (k : Nat), Lt k dn9 -> DSDecAt q (succ k)
+theorem ds_dec_block (q : Nat) (base : DSDecAt q one) : DSDecBlock q :=
+  natInd (fun (k : Nat) => Lt k dn9 -> DSDecAt q (succ k)) (fun (b : Lt zero dn9) => base)
+    (fun (k : Nat) (ih : Lt k dn9 -> DSDecAt q (succ k)) (b : Lt (succ k) dn9) =>
+      let d := succ k;
+      let xs := dsCount q;
+      have low : Same (leb dn9 d) no := bit_cases (leb dn9 d) (Same (leb dn9 d) no)
+        (fun (e : Le dn9 d) => not_lt_le d dn9 b e (Same (leb dn9 d) no))
+        (fun (e : Same (leb dn9 d) no) => e);
+      let n := add (mul dn10 q) d;
+      @eq_trans DText (dsCount (succ n)) (dsCarry (dPut d xs)) (dPut (succ d) xs)
+        (@eq_congr DText DText (dsCount n) (dPut d xs) dsCarry (ih (lt_le d dn9 b)))
+        (pick_f DText (leb dn9 d) (dPut zero (dsCarry xs)) (dPut (succ d) xs) low))
+theorem ds_dec_tens (q : Nat) (h : DSDecBlock q) : DSDecAt (succ q) zero :=
+  @eq_congr DText DText (dsCount (add (mul dn10 q) dn9)) (dPut dn9 (dsCount q)) dsCarry (h eight holds_yes)
+theorem ds_dec_blocks : forall (q : Nat), DSDecBlock q :=
+  natInd DSDecBlock (ds_dec_block zero (eq_refl (dPut one dEmpty)))
+    (fun (q : Nat) (ih : DSDecBlock q) => ds_dec_block (succ q)
+      (@eq_congr DText DText (dsCount (mul dn10 (succ q))) (dPut zero (dsCount (succ q))) dsCarry (ds_dec_tens q ih)))
+
+# All nonzero Euclidean splits, independent of how division was computed.
+theorem ds_dec_step (n q d : Nat) (pos : Lt zero n) (b : Lt d dn10) (e : Eq Nat n (add (mul dn10 q) d)) :
+    Eq DText (dsCount n) (dPut d (dsCount q)) :=
+  let P := fun (r : Nat) => Lt r dn10 -> Lt zero (add (mul dn10 q) r) -> DSDecAt q r;
+  @eq_symm Nat n (add (mul dn10 q) d) e (fun (x : Nat) => Eq DText (dsCount x) (dPut d (dsCount q)))
+    (nat_cases d P (fun (u : Lt zero dn10) =>
+       nat_cases q (fun (x : Nat) => Lt zero (mul dn10 x) -> DSDecAt x zero)
+         (fun (z : Lt zero zero) => holds_no z (DSDecAt zero zero))
+         (fun (k : Nat) (z : Lt zero (mul dn10 (succ k))) => ds_dec_tens k (ds_dec_blocks k)))
+       (fun (k : Nat) (u : Lt k dn9) (z : Lt zero (add (mul dn10 q) (succ k))) => ds_dec_blocks q k u)
+       b (e (Lt zero) pos))
+
+theorem ds_dec_drop (n q d : Nat) (pos : Lt zero n) (e : Eq Nat n (add (mul dn10 q) d)) : Lt q n :=
+  nat_cases q (fun (x : Nat) => Eq Nat n (add (mul dn10 x) d) -> Lt x n)
+    (fun (z : Eq Nat n (add zero d)) => pos)
+    (fun (k : Nat) (s : Eq Nat n (add (mul dn10 (succ k)) d)) =>
+      let m := mul dn10 (succ k);
+      @eq_symm Nat n (add m d) s (Lt (succ k))
+        (le_trans (succ (succ k)) m (add m d) (add_le_add k (mul dn10 k) two dn10 (le_mul_succ dn9 k) holds_yes)
+          (le_add_r m d))) e
+
+# Inverting the existing grammar yields the same list, not merely its value.
+theorem ds_dec_invert : forall (xs : DText), DSvgDigits xs -> Eq DText (dsCount (dsValue xs)) xs :=
+  lind Nat (fun (xs : DText) => DSvgDigits xs -> Eq DText (dsCount (dsValue xs)) xs)
+    (fun (h : Truth) => eq_refl dEmpty)
+    (fun (d : Nat) (xs : DText) (ih : DSvgDigits xs -> Eq DText (dsCount (dsValue xs)) xs)
+        (h : DSvgDigits (dPut d xs)) =>
+      let q := dsValue xs;
+      let n := dsValue (dPut d xs);
+      let P := Eq DText (dsCount n) (dPut d xs);
+      h P (fun (b : Le d dn9) (v : And (Lt zero n) (DSvgDigits xs)) =>
+        v P (fun (pos : Lt zero n) (valid : DSvgDigits xs) =>
+          @eq_trans DText (dsCount n) (dPut d (dsCount q)) (dPut d xs)
+            (ds_dec_step n q d pos b (eq_refl n)) (@eq_congr DText DText (dsCount q) xs (dPut d) (ih valid)))))
+theorem ds_dec_unique (n : Nat) (xs : DText) (h : DSvgRep n xs) : Eq DText (dsCount n) xs :=
+  h (Eq DText (dsCount n) xs) (fun (v : DSvgDigits xs) (e : Eq Nat (dsValue xs) n) =>
+    e (fun (k : Nat) => Eq DText (dsCount k) xs) (ds_dec_invert xs v))
+
+# The imported Nat operations do supply legal splits at every input.
+def DSDecSplit (n q d : Nat) : Prop := And (Lt d dn10) (Eq Nat n (add (mul dn10 q) d))
+theorem ds_dec_divmod : forall (n : Nat), DSDecSplit n (natDiv n dn10) (natMod n dn10) :=
+  natInd (fun (n : Nat) => DSDecSplit n (natDiv n dn10) (natMod n dn10)) (and_intro holds_yes (eq_refl zero))
+    (fun (n : Nat) (ih : DSDecSplit n (natDiv n dn10) (natMod n dn10)) =>
+      let q := natDiv n dn10;
+      let d := natMod n dn10;
+      let m := mul dn10 q;
+      let t := beq (succ d) dn10;
+      let P := fun (x : Bit) => DSDecSplit (succ n) (pick Nat x (succ q) q) (pick Nat x zero (succ d));
+      ih (P t) (fun (b : Lt d dn10) (e : Eq Nat n (add m d)) =>
+        have step : Eq Nat (succ n) (add m (succ d)) := congSucc n (add m d) e;
+        bit_cases t (P t)
+          (fun (y : Holds t) => @eq_symm Bit t yes y P (@and_intro (Lt zero dn10) (Eq Nat (succ n) (add m dn10)) holds_yes
+            (beq_sound (succ d) dn10 y (fun (r : Nat) => Eq Nat (succ n) (add m r)) step)))
+          (fun (z : Same t no) => @eq_symm Bit t no z P (@and_intro (Lt (succ d) dn10) (Eq Nat (succ n) (add m (succ d)))
+            (lt_or_le (succ d) dn10 (Lt (succ d) dn10) (fun (u : Lt (succ d) dn10) => u)
+              (fun (v : Le dn10 (succ d)) => bit_no_not t z
+                (beq_complete (succ d) dn10 (le_antisymm (succ d) dn10 b v)) (Lt (succ d) dn10))) step))))
+
+# Tail recursion over the quotient, using n as structural fuel. A step
+# emits one digit. For the actual suffix writer that is one cons, not a
+# temporary decimal list. For the work theorem it is one tick.
+def dsDecRun (A : Type) (put : A -> Nat -> A) : Nat -> Nat -> A -> A :=
+  natRec (fun (k : Nat) => Nat -> A -> A) (fun (n : Nat) (a : A) => a)
+    (fun (k : Nat) (go : Nat -> A -> A) (n : Nat) (a : A) =>
+      pick A (isZero n) a (go (natDiv n dn10) (put a (natMod n dn10))))
+def DSDecEnough (A : Type) (put : A -> Nat -> A) (k : Nat) : Prop :=
+  forall (n : Nat), Le n k -> forall (a : A), Eq A (dsDecRun A put k n a) (foldl Nat A put a (dsCount n))
+theorem ds_dec_run (A : Type) (put : A -> Nat -> A) : forall (k : Nat), DSDecEnough A put k :=
+  let loop := dsDecRun A put;
+  let go := foldl Nat A put;
+  natInd (DSDecEnough A put) (fun (n : Nat) (h : Le n zero) (a : A) =>
+    le_antisymm zero n (le_zero n) h (fun (x : Nat) => Eq A a (go a (dsCount x))) (eq_refl a))
+    (fun (k : Nat) (ih : DSDecEnough A put k) (n : Nat) =>
+      nat_cases n (fun (x : Nat) => Le x (succ k) -> forall (a : A), Eq A (loop (succ k) x a) (go a (dsCount x)))
+        (fun (u : Le zero (succ k)) (a : A) => eq_refl a)
+        (fun (m : Nat) (u : Le m k) (a : A) =>
+          let x := succ m;
+          let q := natDiv x dn10;
+          let d := natMod x dn10;
+          ds_dec_divmod x (Eq A (loop (succ k) x a) (go a (dsCount x)))
+            (fun (b : Lt d dn10) (e : Eq Nat x (add (mul dn10 q) d)) =>
+              have bound : Le q k := le_trans q m k (ds_dec_drop x q d holds_yes e) u;
+              @eq_symm DText (dsCount x) (dPut d (dsCount q)) (ds_dec_step x q d holds_yes b e)
+                (fun (xs : DText) => Eq A (loop k q (put a d)) (go a xs)) (ih q bound (put a d)))))
+
+def dsDecNumber (A : Type) (put : A -> Nat -> A) (n : Nat) (a : A) : A :=
+  pick A (isZero n) (put a zero) (dsDecRun A put n n a)
+theorem ds_dec_fast (A : Type) (put : A -> Nat -> A) (n : Nat) (a : A) :
+    Eq A (dsDecNumber A put n a) (pick A (dNull Nat (dsCount n)) (put a zero) (foldl Nat A put a (dsCount n))) :=
+  let P := fun (x : Nat) => Eq A (dsDecNumber A put x a)
+    (pick A (dNull Nat (dsCount x)) (put a zero) (foldl Nat A put a (dsCount x)));
+  nat_cases n P (eq_refl (put a zero)) (fun (m : Nat) =>
+    let x := succ m;
+    let q := natDiv x dn10;
+    let d := natMod x dn10;
+    ds_dec_divmod x (P x) (fun (b : Lt d dn10) (e : Eq Nat x (add (mul dn10 q) d)) =>
+      have empty : Same (dNull Nat (dsCount x)) no := @eq_congr DText Bit (dsCount x) (dPut d (dsCount q))
+        (dNull Nat) (ds_dec_step x q d holds_yes b e);
+      @eq_symm Bit (dNull Nat (dsCount x)) no empty
+        (fun (v : Bit) => Eq A (dsDecNumber A put x a) (pick A v (put a zero) (foldl Nat A put a (dsCount x))))
+        (ds_dec_run A put x x (le_refl x) a)))
+
+# This is the replacement extracted for the checked writer. Its equality
+# applies to every number and suffix, including zero and embedded zeroes.
+def dsDecPut (s : DText) (d : Nat) : DText := dPut (add dn48 d) s
+theorem ds_dec_digits : forall (xs : DText) (t : DText),
+    Eq DText (foldl Nat DText dsDecPut t xs) (dsWriteDigits xs t) :=
+  let P := fun (xs : DText) => forall (t : DText), Eq DText (foldl Nat DText dsDecPut t xs) (dsWriteDigits xs t);
+  lind Nat P (fun (t : DText) => eq_refl t)
+    (fun (d : Nat) (xs : DText) (ih : P xs) (t : DText) => ih (dsDecPut t d))
+def dsFastNumber (n : Nat) (t : DText) : DText := dsDecNumber DText dsDecPut n t
+theorem ds_dec_writer (n : Nat) (t : DText) : Eq DText (dsFastNumber n t) (dsWriteNumber n t) :=
+  let xs := dsCount n;
+  let b := dNull Nat xs;
+  let at := fun (k : Bit) => pick DText k (dPut dn48 t) (foldl Nat DText dsDecPut t xs);
+  let P := fun (k : Bit) => Eq DText (at k) (pick DSvgWriter k (dPut dn48) (dsWriteDigits xs) t);
+  @eq_trans DText (dsFastNumber n t) (at b) (dsWriteNumber n t) (ds_dec_fast DText dsDecPut n t)
+    (bitInd P (eq_refl (dPut dn48 t)) (ds_dec_digits xs t) b)
+
+# Tight digit count, including the empty list: n < 10^length <= max(1, 10*n).
+theorem ds_dec_scale : forall (n : Nat), Eq Nat (mul dn10 n) (mul n dn10) :=
+  natInd (fun (n : Nat) => Eq Nat (mul dn10 n) (mul n dn10)) (eq_refl zero)
+    (fun (n : Nat) (ih : Eq Nat (mul dn10 n) (mul n dn10)) =>
+      @eq_symm Nat (mul dn10 n) (mul n dn10) ih (fun (s : Nat) => Eq Nat (add s dn10) (mul (succ n) dn10))
+        (@eq_symm Nat (mul (succ n) dn10) (add (mul n dn10) dn10) (succ_mul n dn10)))
+def DSDecSize (n p : Nat) : Prop := And (Lt n p) (Le p (natMax one (mul n dn10)))
+theorem ds_dec_size : forall (xs : DText), DSvgDigits xs -> DSDecSize (dsValue xs) (natPow dn10 (dLen xs)) :=
+  lind Nat (fun (xs : DText) => DSvgDigits xs -> DSDecSize (dsValue xs) (natPow dn10 (dLen xs)))
+    (fun (v : Truth) => and_intro holds_yes holds_yes)
+    (fun (d : Nat) (xs : DText) (ih : DSvgDigits xs -> DSDecSize (dsValue xs) (natPow dn10 (dLen xs)))
+        (h : DSvgDigits (dPut d xs)) =>
+      let q := dsValue xs;
+      let m := mul dn10 q;
+      let n := add m d;
+      let p := natPow dn10 (dLen xs);
+      let r := mul p dn10;
+      let P := DSDecSize n r;
+      h P (fun (b : Le d dn9) (v : And (Lt zero n) (DSvgDigits xs)) =>
+        v P (fun (pos : Lt zero n) (valid : DSvgDigits xs) =>
+          ih valid P (fun (up : Lt q p) (lo : Le p (natMax one (mul q dn10))) =>
+            have a : Le (mul q dn10) n := ds_dec_scale q (fun (s : Nat) => Le s n) (le_add_r m d);
+            have c : Le (add m dn10) r := @eq_symm Nat (mul dn10 (succ q)) (mul (succ q) dn10)
+              (ds_dec_scale (succ q)) (fun (s : Nat) => Le s r) (mul_le_mul_r dn10 (succ q) p up);
+            have u : Le p n := le_trans p (natMax one (mul q dn10)) n lo (max_le one (mul q dn10) n pos a);
+            and_intro (le_trans (succ n) (add m dn10) r (add_le_add_l (succ d) dn10 m b) c)
+              (le_trans r (mul n dn10) (natMax one (mul n dn10)) (mul_le_mul_r dn10 p n u) (le_max_r one (mul n dn10)))))))
+theorem ds_dec_length (n : Nat) : DSDecSize n (natPow dn10 (dLen (dsCount n))) :=
+  ds_count n (DSDecSize n (natPow dn10 (dLen (dsCount n)))) (fun (v : DSvgDigits (dsCount n))
+      (e : Eq Nat (dsValue (dsCount n)) n) =>
+    e (fun (k : Nat) => DSDecSize k (natPow dn10 (dLen (dsCount n)))) (ds_dec_size (dsCount n) v))
+
+# Count only digit emissions, not arithmetic, fuel checks or CPU cycles.
+# A decimal consumer that must emit every byte separately cannot use fewer.
+def dsDecTick (i d : Nat) : Nat := succ i
+def dsDecSteps (n : Nat) : Nat := dsDecNumber Nat dsDecTick n zero
+theorem ds_dec_ticks : forall (xs : DText) (i : Nat),
+    Eq Nat (foldl Nat Nat dsDecTick i xs) (add i (dLen (dsSpelling xs))) :=
+  let P := fun (xs : DText) => forall (i : Nat), Eq Nat (foldl Nat Nat dsDecTick i xs) (add i (dLen (dsSpelling xs)));
+  lind Nat P (fun (i : Nat) => eq_refl i)
+    (fun (d : Nat) (xs : DText) (ih : P xs) (i : Nat) =>
+      let ys := dsSpelling xs;
+      let tail := dPut (add dn48 d) dEmpty;
+      let price := foldl Nat Nat dsDecTick (succ i) xs;
+      @eq_symm Nat (dLen (dCat ys tail)) (succ (dLen ys)) (length_append Nat tail ys)
+        (fun (k : Nat) => Eq Nat price (add i k))
+        (@eq_trans Nat price (add (succ i) (dLen ys)) (succ (add i (dLen ys)))
+          (ih (succ i)) (succ_add (dLen ys) i)))
+theorem ds_dec_cost (n : Nat) : Eq Nat (dsDecSteps n) (dLen (dsNumeral n)) :=
+  let xs := dsCount n;
+  let rest := foldl Nat Nat dsDecTick zero xs;
+  let steps := fun (b : Bit) => pick Nat b one rest;
+  let P := fun (b : Bit) => Eq Nat (steps b) (dLen (pick DText b (dPut dn48 dEmpty) (dsSpelling xs)));
+  let m := dLen (dsSpelling xs);
+  @eq_trans Nat (dsDecSteps n) (steps (dNull Nat xs)) (dLen (dsNumeral n)) (ds_dec_fast Nat dsDecTick n zero)
+    (bitInd P (eq_refl one) (@eq_trans Nat rest (add zero m) m (ds_dec_ticks xs zero) (zero_add m)) (dNull Nat xs))
+theorem ds_dec_optimal (n : Nat) (bs : DText) (v : DSvgDecimal n bs) : Eq Nat (dsDecSteps n) (dLen bs) :=
+  let P := Eq Nat (dsDecSteps n) (dLen bs);
+  v P (fun (xs : DText) (h : And (DSvgDigits xs) (And (Eq Nat (dsValue xs) n) (Eq DText bs (dsDecimalBytes xs)))) =>
+    h P (fun (digits : DSvgDigits xs) (e : And (Eq Nat (dsValue xs) n) (Eq DText bs (dsDecimalBytes xs))) =>
+      e P (fun (value : Eq Nat (dsValue xs) n) (bytes : Eq DText bs (dsDecimalBytes xs)) =>
+        @eq_symm DText bs (dsDecimalBytes xs) bytes (fun (s : DText) => Eq Nat (dsDecSteps n) (dLen s))
+          (ds_dec_unique n xs (and_intro digits value)
+            (fun (ys : DText) => Eq Nat (dsDecSteps n) (dLen (dsDecimalBytes ys))) (ds_dec_cost n)))))

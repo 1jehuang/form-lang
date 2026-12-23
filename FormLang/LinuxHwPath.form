@@ -1,0 +1,142 @@
+import LinuxHwAgree
+
+# Register-allocated backend, step 3: the byte-consuming fragment with a
+# hardware register file. Same shape as LPath (LinuxMachine) plus h, the
+# home map, and H, the hardware file. Bank-home encodings keep the LPath
+# bytes; each hardware-home encoding below reads or writes H at the home
+# and, for writes, the ISA bank too, so HwAgree is an invariant
+# (hw_agree_write). Bytes are computed from the REX bit b and ModRM low
+# bits lo of HwSplit; no rule executes padding.
+def HPath : Type2 := LBytes -> MSt -> Regs -> Word -> Word -> Count -> MSt -> Regs -> Count -> Prop
+def c72 : Count := addN (timesI w4 l16) w8
+def c192 : Count := timesI rv12 l16
+def hRexR : Count -> LBytes -> LBytes := fun (b : Count) => lByte (addN c72 (timesI b w4))
+def hRexB : Count -> LBytes -> LBytes := fun (b : Count) => lByte (addN c72 b)
+def hRegRm : Count -> Count -> LBytes -> LBytes := fun (reg : Count) (rm : Count) =>
+  lByte (addN c192 (addN (timesI reg w8) rm))
+
+# mov rax, home (89 /r with reg = home, rm = rax).
+def HReadA : (Count -> Count) -> HPath -> Prop := fun (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (k : Count) (lo : Count) (b : Count)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwHome h r k -> HwSplit k lo b ->
+    R xs s H (H k) dx q t T ev ->
+    R (hRexR b (x89 (hRegRm lo zeroN xs))) s H ax dx q t T ev
+# mov rdx, home.
+def HReadD : (Count -> Count) -> HPath -> Prop := fun (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (k : Count) (lo : Count) (b : Count)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwHome h r k -> HwSplit k lo b ->
+    R xs s H ax (H k) q t T ev ->
+    R (hRexR b (x89 (hRegRm lo w2 xs))) s H ax dx q t T ev
+# mov home, rax: the ISA register and its home both receive rax.
+def HSave : (Count -> Count) -> HPath -> Prop := fun (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (k : Count) (lo : Count) (b : Count)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwHome h r k -> HwSplit k lo b ->
+    R xs (setReg s r ax) (updW H (EqN k) ax) ax dx q t T ev ->
+    R (hRexB b (x89 (hRegRm zeroN lo xs))) s H ax dx q t T ev
+# Bank-home moves: the LPath encodings, hardware file untouched.
+def HBankA : (Count -> Count) -> HPath -> Prop := fun (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (a : Count) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwBanked h r -> LHome r a ->
+    R xs s H (regs s r) dx q t T ev ->
+    R (x48 (x8b (x45 (lByte a xs)))) s H ax dx q t T ev
+def HBankD : (Count -> Count) -> HPath -> Prop := fun (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (a : Count) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwBanked h r -> LHome r a ->
+    R xs s H ax (regs s r) q t T ev ->
+    R (x48 (x8b (x55 (lByte a xs)))) s H ax dx q t T ev
+def HBankSave : (Count -> Count) -> HPath -> Prop := fun (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (a : Count) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwBanked h r -> LHome r a ->
+    R xs (setReg s r ax) H ax dx q t T ev ->
+    R (x48 (x89 (x45 (lByte a xs)))) s H ax dx q t T ev
+# add rax, home (01 /r) and sub rax, home (29 /r) then the borrow mask.
+def HPlus : Count -> (Count -> Count) -> HPath -> Prop := fun (w : Count) (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (k : Count) (lo : Count) (b : Count)
+    (x : Count) (y : Count) (n : Count) (g : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwHome h r k -> HwSplit k lo b ->
+    ResultW ax x -> ResultW (H k) y -> rvPlus w x y n -> ResultW g n ->
+    R xs s H g dx q t T ev ->
+    R (hRexR b (x01 (hRegRm lo zeroN xs))) s H ax dx q t T ev
+def HMinus : Count -> (Count -> Count) -> HPath -> Prop := fun (w : Count) (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (k : Count) (lo : Count) (b : Count)
+    (x : Count) (y : Count) (c : Count) (v : Count) (m : Count) (n : Count) (g : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwHome h r k -> HwSplit k lo b ->
+    ResultW ax x -> ResultW (H k) y -> rvLess x y c -> RvWrap w x y v ->
+    RvWrap w c w1 m -> rvMask w v m n -> ResultW g n ->
+    R xs s H g (EqN m) q t T ev ->
+    R (hRexR b (x29 (hRegRm lo zeroN (x48 (x19 (xd2 (x48 (xf7 (xd2 (x48 (x21 (xd0 xs)))))))))))) s H ax dx q t T ev
+# add rax,[rbp+d] (03 /r) and sub rax,[rbp+d] (2b /r) for bank homes.
+def x03 : LBytes -> LBytes := lByte (addN (timesI zeroN l16) w3)
+def x2b : LBytes -> LBytes := lByte (addN (timesI w2 l16) rv11)
+def HPlusBank : Count -> (Count -> Count) -> HPath -> Prop := fun (w : Count) (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (a : Count)
+    (x : Count) (y : Count) (n : Count) (g : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwBanked h r -> LHome r a ->
+    ResultW ax x -> ResultW (regs s r) y -> rvPlus w x y n -> ResultW g n ->
+    R xs s H g dx q t T ev ->
+    R (x48 (x03 (x45 (lByte a xs)))) s H ax dx q t T ev
+def HMinusBank : Count -> (Count -> Count) -> HPath -> Prop := fun (w : Count) (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (a : Count)
+    (x : Count) (y : Count) (c : Count) (v : Count) (m : Count) (n : Count) (g : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwBanked h r -> LHome r a ->
+    ResultW ax x -> ResultW (regs s r) y -> rvLess x y c -> RvWrap w x y v ->
+    RvWrap w c w1 m -> rvMask w v m n -> ResultW g n ->
+    R xs s H g (EqN m) q t T ev ->
+    R (x48 (x2b (x45 (lByte a (x48 (x19 (xd2 (x48 (xf7 (xd2 (x48 (x21 (xd0 xs))))))))))))) s H ax dx q t T ev
+# Literals. Short hardware literals use mov r32,imm32 (b8+lo, REX 41 for
+# r8..r15), which zero-extends, so v < 2^32. Bank literals use
+# mov qword [rbp+d],imm32 (48 c7 45 d), which sign-extends, so v < 2^31.
+# Wide literals pad with single nops (90) until the imm64 is aligned, then
+# movabs into the home (49 b8+lo) or into rax (48 b8) followed by a store.
+def hLim32 : Count := timesI (timesI (timesI l16 l16) (timesI l16 l16)) (timesI (timesI l16 l16) (timesI l16 l16))
+def hLim31 : Count := timesI (timesI (timesI l16 l16) (timesI l16 l16)) (timesI (timesI l16 l16) (timesI l16 w8))
+def hB8 : Count -> LBytes -> LBytes := fun (lo : Count) => lByte (addN (timesI rv11 l16) (addN w8 lo))
+def x41 : LBytes -> LBytes := lByte (addN (timesI w4 l16) w1)
+def HImmLo : (Count -> Count) -> HPath -> Prop := fun (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (k : Count) (lo : Count) (v : Count)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwHome h r k -> HwSplit k lo zeroN -> RvWithin hLim32 v ->
+    R xs (setReg s r (EqN v)) (updW H (EqN k) (EqN v)) ax dx q t T ev ->
+    R (hB8 lo (lField w4 v zeroN xs)) s H ax dx q t T ev
+def HImmHi : (Count -> Count) -> HPath -> Prop := fun (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (k : Count) (lo : Count) (v : Count)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwHome h r k -> HwSplit k lo w1 -> RvWithin hLim32 v ->
+    R xs (setReg s r (EqN v)) (updW H (EqN k) (EqN v)) ax dx q t T ev ->
+    R (x41 (hB8 lo (lField w4 v zeroN xs))) s H ax dx q t T ev
+def HImmBank : (Count -> Count) -> HPath -> Prop := fun (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (a : Count) (v : Count)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwBanked h r -> LHome r a -> RvWithin hLim31 v ->
+    R xs (setReg s r (EqN v)) H ax dx q t T ev ->
+    R (x48 (xc7 (x45 (lByte a (lField w4 v zeroN xs))))) s H ax dx q t T ev
+def HNop : HPath -> Prop := fun (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    R xs s H ax dx q t T ev -> R (x90 xs) s H ax dx q t T ev
+def HWideHw : Count -> (Count -> Count) -> HPath -> Prop := fun (w : Count) (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (k : Count) (lo : Count) (b : Count) (v : Count)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwHome h r k -> HwSplit k lo b -> RvWithin w v ->
+    R xs (setReg s r (EqN v)) (updW H (EqN k) (EqN v)) ax dx q t T ev ->
+    R (hRexB b (hB8 lo (lField w8 v zeroN xs))) s H ax dx q t T ev
+def HWideA : Count -> HPath -> Prop := fun (w : Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (v : Count) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    RvWithin w v -> R xs s H (EqN v) dx q t T ev ->
+    R (x48 (xb8 (lField w8 v zeroN xs))) s H ax dx q t T ev
+def HLit : Count -> (Count -> Count) -> HPath -> Prop := fun (w : Count) (h : Count -> Count) (R : HPath) =>
+  Both (Both (HImmLo h R) (HImmHi h R)) (Both (Both (HImmBank h R) (HNop R)) (Both (HWideHw w h R) (HWideA w R)))
+# Variable-length placement: an instruction's bytes end exactly where the
+# next begins, so a finished encoding falls through to nx with the state
+# reached; no padding is executed.
+def HEnd : Count -> HPath -> Prop := fun (nx : Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word), R lNil s H ax dx nx s H zeroN
+# Register-allocated runs: every hardware rule plus the bank rules.
+def HRun : Count -> (Count -> Count) -> Count -> LBytes -> MSt -> Regs -> Count -> MSt -> Regs -> Count -> Prop :=
+  fun (w : Count) (h : Count -> Count) (nx : Count) (bs : LBytes) (s : MSt) (H : Regs) (q : Count) (t : MSt) (T : Regs) (ev : Count) =>
+  forall (ax : Word) (dx : Word) (R : HPath),
+    HReadA h R -> HReadD h R -> HSave h R ->
+    HBankA h R -> HBankD h R -> HBankSave h R ->
+    HPlus w h R -> HMinus w h R -> HPlusBank w h R -> HMinusBank w h R -> HLit w h R -> HEnd nx R -> R bs s H ax dx q t T ev

@@ -66,6 +66,28 @@ def prefix(work, compiler, unit, marker, count, globals_count, slot):
     return encoded
 
 
+def large_word(work, compiler):
+    # Conversion must not expand a syntactically equal occurrence of
+    # val KBASE to 2**47 unary ticks.
+    for name in ('X64', 'X64Word'):
+        copy_deps(work, name)
+    source = work / 'LargeWord.form'
+    text = '''import X64
+import X64Word
+def Above : N -> Nat -> Prop := fun (k : N) (x : Nat) => Le (val k) x
+theorem above (x : Nat) (h : Above KBASE x) : Above KBASE x := h
+'''
+    source.write_text(text)
+    run(work, compiler, source, ['--check'], 'above')
+    # Use an arbitrary base to check rejection at the other operand, not
+    # exhaustion while comparing two unequal types at a closed large base.
+    generic = replace(text.replace('KBASE', 'k'), 'above (x : Nat)', 'above (k : N) (x y : Nat)')
+    source.write_text(generic)
+    run(work, compiler, source, ['--check'], 'above')
+    source.write_text(replace(generic, 'k x := h', 'k y := h'))
+    run(work, compiler, source, ['--check'], reject='declaration above failed type checking')
+
+
 def library(work, compiler):
     base = prefix(work, compiler, 'Program', 'Satisfies', 32466, 406, 764)
     result = prefix(work, compiler, 'ProgramResult', 'Returns', 32665, 410, 766)
@@ -356,6 +378,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('compiler', nargs='?', type=Path, default=ROOT / 'form')
     compiler = parser.parse_args().compiler.resolve(strict=True)
-    for group in (library, programs, results, charges, procedures, transfer):
+    for group in (large_word, library, programs, results, charges, procedures, transfer):
         with TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as directory:
             group(Path(directory), compiler)

@@ -1,0 +1,29 @@
+import KServiceWire
+
+# Port of FormLang/Sys/KServiceWordImage.lean (encode half). Lean `Words` is
+# the ServicePump `Words` (UInt64 fields as binary `N`, Bool as `Bit`),
+# `List UInt8` is `BS`, `List.length` is `bsLenU`. Lean `UInt8.ofNat n` is
+# `byteOf n` and `n / 256` is `shr8 n` (drop the low 8 bits).
+# PROVED, no axioms: put_length (wi_put_length) and encode_length
+# (wi_encode_length), same statements. OPEN: decode, roundtrip, canonical,
+# injective stay in the Lean build.
+
+def shr8 : N -> N := fun (n : N) => natRec (fun (k : Nat) => N) n (fun (k : Nat) (r : N) => shr r) eight
+
+# Lean `put width n tail`: width little-endian bytes of n, then tail.
+def wiPut : Nat -> N -> BS -> BS := natRec (fun (k : Nat) => N -> BS -> BS) (fun (n : N) (tail : BS) => tail)
+  (fun (k : Nat) (r : N -> BS -> BS) (n : N) (tail : BS) => bsCons (byteOf n) (r (shr8 n) tail))
+
+theorem wi_put_length : forall (width : Nat) (n : N) (tail : BS), Eq Nat (bsLenU (wiPut width n tail)) (add (bsLenU tail) width) :=
+  natInd (fun (width : Nat) => forall (n : N) (tail : BS), Eq Nat (bsLenU (wiPut width n tail)) (add (bsLenU tail) width))
+    (fun (n : N) (tail : BS) => eq_refl (bsLenU tail))
+    (fun (width : Nat) (ih : forall (n : N) (tail : BS), Eq Nat (bsLenU (wiPut width n tail)) (add (bsLenU tail) width)) (n : N) (tail : BS) =>
+      @eq_congr Nat Nat (bsLenU (wiPut width (shr8 n) tail)) (add (bsLenU tail) width) succ (ih (shr8 n) tail))
+
+# Eight little-endian u64s. The final word is 0 for false and 1 for true.
+def wiEncode : Words -> BS := fun (w : Words) =>
+  wiPut eight (Words_slots w) (wiPut eight (Words_aSlots w) (wiPut eight (Words_bSlots w)
+  (wiPut eight (Words_aEpoch w) (wiPut eight (Words_aFuel w)
+  (wiPut eight (Words_bEpoch w) (wiPut eight (Words_bFuel w) (wiPut eight (bitNat (Words_turn w)) bsNil)))))))
+
+theorem wi_encode_length (w : Words) : Eq Nat (bsLenU (wiEncode w)) sixtyFour := eq_refl sixtyFour

@@ -35,14 +35,33 @@ actual [emitter](../bootstrap/linux.form) loop, decimal parsing, all slot
 validation, final ELF writes, loading, entry, stack, RET, handlers or syscalls.
 See [LinuxExample](../FormLang/LinuxExample.form) for a constructed client.
 
+**OPEN: template link.** The `enN` rows in
+[EmitLinuxRows](../FormLang/EmitLinuxRows.form) were copied by hand from
+`bootstrap/linux.form`. [check-linux-rows.py](../scripts/check-linux-rows.py)
+now runs in the m1 gate and rejects a build if:
+
+- an `ebXX` or `enN` constant does not denote its name;
+- a modelled literal is missing from `linux.form`;
+- a new template-sized literal appears without a row.
+
+This links the constants only, not the emitter's control flow. The 93
+literals in [linux-rows-unmodelled.txt](../scripts/linux-rows-unmodelled.txt)
+have no Form row and stay OPEN.
+
+[LinuxHwRow](../FormLang/LinuxHwRow.form) defines per-row contracts.
+[VLink](../FormLang/VLink.form) supplies image assembly lemmas. These
+contracts do not establish validator acceptance for the production emitter.
+
 ## File publication and reboot
 
 [Module 20](../bootstrap/files.form) uses host cells 50000–50004 for mode,
 path, buffer, byte limit or exact length, and width (1, 4 or 8). Cells
 50005–50007 return success, count and diagnostic. The ordinary limit is
-8 MiB. Only the kit staging buffer at word 13000000, width 1, modes 2
-and 5 accepts up to 19 MiB. After path packing, kit output readback uses
-words 7400000–9999999; ordinary calls keep their original scratch spans.
+8 MiB. Width 0 is reserved for the kit's packed octets, including a possible
+partial final word. Only modes 2 and 5 at word 5100000 accept the 36 MiB
+wire limit. The private codec probe can also read up to 20 MiB at 26000000
+in mode 2. Kit output staging and readback start at words 10000000 and
+15000000 respectively. Ordinary calls keep their original scratch spans.
 Paths need a NUL within 4096 bytes and a
 basename of 1–255 bytes. Inputs must be regular files.
 

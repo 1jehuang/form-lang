@@ -1,0 +1,64 @@
+import ValProofPar
+import ValCombo
+# Window facts for the validator's compare loops: every index i below the
+# counter register rj satisfies "the expected cell cy + i agrees with the
+# image cell cx + p + i", where p is the value of the base register rp.
+# The facts are about memory only, so register writes off rp and rj keep
+# them, and a counter bump after a checked cell extends the window by one.
+def LSM : Nat -> Prop := fun (i : Nat) => forall (n : Nat) (X : Prop),
+  Holds (leb i n) -> (Holds (beq i n) -> X) -> (Holds (leb (succ i) n) -> X) -> X
+theorem le_split : forall (i : Nat), LSM i
+  by term natInd LSM
+    (fun (n : Nat) => natInd (fun (m : Nat) => forall (X : Prop), Holds (leb zero m) -> (Holds (beq zero m) -> X) -> (Holds (leb (succ zero) m) -> X) -> X)
+      (fun (X : Prop) (h : Holds yes) (e : Holds yes -> X) (l : Holds no -> X) => e holds_yes)
+      (fun (m : Nat) (ih : forall (X : Prop), Holds (leb zero m) -> (Holds (beq zero m) -> X) -> (Holds (leb (succ zero) m) -> X) -> X)
+        (X : Prop) (h : Holds yes) (e : Holds no -> X) (l : Holds yes -> X) => l holds_yes) n)
+    (fun (i : Nat) (ih : LSM i) (n : Nat) => natInd (fun (m : Nat) => forall (X : Prop), Holds (leb (succ i) m) -> (Holds (beq (succ i) m) -> X) -> (Holds (leb (succ (succ i)) m) -> X) -> X)
+      (fun (X : Prop) (h : Holds no) (e : Holds no -> X) (l : Holds no -> X) => tb_no_false h X)
+      (fun (m : Nat) (u : forall (X : Prop), Holds (leb (succ i) m) -> (Holds (beq (succ i) m) -> X) -> (Holds (leb (succ (succ i)) m) -> X) -> X)
+        (X : Prop) (h : Holds (leb i m)) (e : Holds (beq i m) -> X) (l : Holds (leb (succ i) m) -> X) => ih m X h e l) n)
+# Expected cell y determines image cell x.
+def CellTo : MSt -> Count -> Count -> Prop := fun (s : MSt) (x : Count) (y : Count) =>
+  forall (k : Count), ResultW (mem s y) k -> ResultW (mem s x) k
+def WinA : Count -> Count -> N -> N -> MSt -> Prop := fun (cx : Count) (cy : Count) (rp : N) (rj : N) (s : MSt) =>
+  forall (p : Count) (v : Count), ResultW (regs s (cntN rp)) p -> ResultW (regs s (cntN rj)) v ->
+    forall (n : Nat), Rep n v -> forall (i : Nat) (ci : Count), Lt i n -> Rep i ci -> CellTo s (addN cx (addN p ci)) (addN cy ci)
+# An empty window: the counter holds zero.
+theorem win_nil : forall (cx : Count) (cy : Count) (rp : N) (rj : N) (s : MSt),
+    (forall (v : Count), ResultW (regs s (cntN rj)) v -> EqN v zeroN) -> WinA cx cy rp rj s
+  by term fun (cx : Count) (cy : Count) (rp : N) (rj : N) (s : MSt) (z : forall (v : Count), ResultW (regs s (cntN rj)) v -> EqN v zeroN)
+    (p : Count) (v : Count) (hp : ResultW (regs s (cntN rp)) p) (hv : ResultW (regs s (cntN rj)) v)
+    (n : Nat) (hn : Rep n v) (i : Nat) (ci : Count) (lt : Lt i n) (hi : Rep i ci) =>
+    tb_no_false (rep_inj n zero zeroN (z v hv (Rep n) hn) rep_zero (fun (m : Nat) => Lt i m) lt) (CellTo s (addN cx (addN p ci)) (addN cy ci))
+# Register writes off the base and the counter keep the window.
+theorem win_set : forall (cx : Count) (cy : Count) (rp : N) (rj : N) (d : N) (w : Word) (s : MSt),
+    (Holds (neq d rp) -> Falsity) -> (Holds (neq d rj) -> Falsity) -> WinA cx cy rp rj s -> WinA cx cy rp rj (setReg s (cntN d) w)
+  by term fun (cx : Count) (cy : Count) (rp : N) (rj : N) (d : N) (w : Word) (s : MSt)
+    (np : Holds (neq d rp) -> Falsity) (nj : Holds (neq d rj) -> Falsity) (h : WinA cx cy rp rj s)
+    (p : Count) (v : Count) (hp : ResultW (regs (setReg s (cntN d) w) (cntN rp)) p) (hv : ResultW (regs (setReg s (cntN d) w) (cntN rj)) v) =>
+    h p v (reg_back s (cntN d) w (cntN rp) p (ne_N d rp np) hp) (reg_back s (cntN d) w (cntN rj) v (ne_N d rj nj) hv)
+# The written register reads back the written word.
+theorem reg_hit : forall (s : MSt) (rd : Count) (w : Word) (x : Count), regs (setReg s rd w) rd x -> w x
+  by term fun (s : MSt) (rd : Count) (w : Word) (x : Count) (h : regs (setReg s rd w) rd x) =>
+    h (w x) (fun (e : EqN rd rd) (y : w x) => y) (fun (ne : EqN rd rd -> VoidP) (m : regs s rd x) => ne (nat_refl rd) (w x))
+# A checked cell at the counter extends the window when the counter is bumped.
+theorem win_bump : forall (cx : Count) (cy : Count) (rp : N) (rj : N) (w : Word) (s : MSt) (v : Count) (n : Nat),
+    (Holds (neq rj rp) -> Falsity) -> ResultW (regs s (cntN rj)) v -> Rep n v -> ResultW w (succN v) ->
+    (forall (p : Count), ResultW (regs s (cntN rp)) p -> CellTo s (addN cx (addN p v)) (addN cy v)) ->
+    WinA cx cy rp rj s -> WinA cx cy rp rj (setReg s (cntN rj) w)
+  by term fun (cx : Count) (cy : Count) (rp : N) (rj : N) (w : Word) (s : MSt) (v : Count) (n : Nat)
+    (nj : Holds (neq rj rp) -> Falsity) (hv0 : ResultW (regs s (cntN rj)) v) (hn0 : Rep n v) (hw : ResultW w (succN v))
+    (cell : forall (p : Count), ResultW (regs s (cntN rp)) p -> CellTo s (addN cx (addN p v)) (addN cy v))
+    (h : WinA cx cy rp rj s)
+    (p : Count) (v2 : Count) (hp : ResultW (regs (setReg s (cntN rj) w) (cntN rp)) p) (hv : ResultW (regs (setReg s (cntN rj) w) (cntN rj)) v2)
+    (n2 : Nat) (hn : Rep n2 v2) (i : Nat) (ci : Count) (lt : Lt i n2) (hi : Rep i ci) =>
+    (fun (hp0 : ResultW (regs s (cntN rp)) p) (e2 : EqNat n2 (succ n)) =>
+      le_split i n (CellTo s (addN cx (addN p ci)) (addN cy ci))
+        (e2 (fun (m : Nat) => Lt i m) lt)
+        (fun (b : Holds (beq i n)) =>
+          nat_symm ci v (rep_eqN i n ci v hi hn0 (beq_sound i n b)) (fun (c : Count) => CellTo s (addN cx (addN p c)) (addN cy c)) (cell p hp0))
+        (fun (l : Holds (leb (succ i) n)) => h p v hp0 hv0 n hn0 i ci l hi))
+      (reg_back s (cntN rj) w (cntN rp) p (ne_N rj rp nj) hp)
+      (rep_inj n2 (succ n) v2 hn (both_right (w (succN v)) (forall (x : Count), w x -> EqN (succN v) x) hw v2
+        (reg_hit s (cntN rj) w v2 (both_left (regs (setReg s (cntN rj) w) (cntN rj) v2) (forall (x : Count), regs (setReg s (cntN rj) w) (cntN rj) x -> EqN v2 x) hv))
+        (Rep (succ n)) (rep_succ n v hn0)))

@@ -1,0 +1,404 @@
+import LinuxHwModule
+
+# Register-allocated backend, step 12: one ISA row discharges its HRegular
+# obligation from the validator's byte facts. A JMP row whose bytes are
+# E9 rel32 with nx + u = off(a+m) + v ticks from off a to off (a+m).
+theorem row_jmp : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (m : Count) (u : Count) (v : Count) (s : MSt) (d : Count),
+    T (off (addN a zeroN)) (xe9 (lField w4 u v lNil)) ->
+    EqN (addN (addN (off (addN a zeroN)) (lLength (xe9 (lField w4 u v lNil)))) u) (addN (off (addN a m)) v) ->
+    HTick w h lim T (off (addN a (startI (stepI (jmp m) s d)))) s (off (addN a (endI (stepI (jmp m) s d)))) (nextI (stepI (jmp m) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (m : Count) (u : Count) (v : Count) (s : MSt) (d : Count)
+    (at : T (off (addN a zeroN)) (xe9 (lField w4 u v lNil)))
+    (rel : EqN (addN (addN (off (addN a zeroN)) (lLength (xe9 (lField w4 u v lNil)))) u) (addN (off (addN a m)) v)) =>
+    tick_of w h lim T (off (addN a zeroN)) s (off (addN a m)) s (xe9 (lField w4 u v lNil)) (fun (H : Regs) => H) at
+      (step_jmp w h lim (addN (off (addN a zeroN)) (lLength (xe9 (lField w4 u v lNil)))) s u v (off (addN a m)) rel)
+
+# Any straight-line row: bytes bs at off a whose native step reaches the
+# next row's offset off (a+1) and leaves a file agreeing with execB b s.
+theorem row_basic : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (b : Basic) (bs : LBytes) (Uf : Regs -> Regs) (s : MSt) (d : Count),
+    T (off (addN a zeroN)) bs ->
+    HStepOK w h lim (addN (off (addN a zeroN)) (lLength bs)) bs s (off (addN a w1)) (execB b s) Uf ->
+    HTick w h lim T (off (addN a (startI (stepI (ibasic b) s d)))) s (off (addN a (endI (stepI (ibasic b) s d)))) (nextI (stepI (ibasic b) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (b : Basic) (bs : LBytes) (Uf : Regs -> Regs) (s : MSt) (d : Count)
+    (at : T (off (addN a zeroN)) bs)
+    (ok : HStepOK w h lim (addN (off (addN a zeroN)) (lLength bs)) bs s (off (addN a w1)) (execB b s) Uf) =>
+    tick_of w h lim T (off (addN a zeroN)) s (off (addN a w1)) (execB b s) bs Uf at ok
+
+# FENCE: 0F AE F0 ending exactly at the next row.
+theorem row_fence : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (s : MSt) (d : Count),
+    T (off (addN a zeroN)) (x0f (xae (xf0 lNil))) ->
+    EqN (addN (off (addN a zeroN)) (lLength (x0f (xae (xf0 lNil))))) (off (addN a w1)) ->
+    HTick w h lim T (off (addN a (startI (stepI (ibasic fence) s d)))) s (off (addN a (endI (stepI (ibasic fence) s d)))) (nextI (stepI (ibasic fence) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (s : MSt) (d : Count) (at : T (off (addN a zeroN)) (x0f (xae (xf0 lNil))))
+    (nx : EqN (addN (off (addN a zeroN)) (lLength (x0f (xae (xf0 lNil))))) (off (addN a w1))) =>
+    row_basic w h lim T off a fence (x0f (xae (xf0 lNil))) (fun (H : Regs) => H) s d at
+      (nx (fun (q : Count) => HStepOK w h lim (addN (off (addN a zeroN)) (lLength (x0f (xae (xf0 lNil))))) (x0f (xae (xf0 lNil))) s q (execB fence s) (fun (H : Regs) => H))
+        (step_fence w h lim (addN (off (addN a zeroN)) (lLength (x0f (xae (xf0 lNil))))) s))
+
+# ADD r i j: operand/destination encodings from the home map, no 64-bit
+# overflow of the ISA sum, bytes ending at the next row.
+theorem row_add : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (i : Count) (j : Count) (pi : LBytes -> LBytes) (pj : LBytes -> LBytes) (pr : LBytes -> LBytes) (Hf : Regs -> Word -> Regs) (x : Count) (y : Count) (s : MSt) (d : Count),
+    T (off (addN a zeroN)) (pi (pj (pr lNil))) ->
+    EqN (addN (off (addN a zeroN)) (lLength (pi (pj (pr lNil))))) (off (addN a w1)) ->
+    HwInj h -> SrcOK h i pi -> ArgOK w h j pj -> DstOK h r pr Hf -> ResultW (regs s i) x -> ResultW (regs s j) y -> RvWithin w (addN x y) ->
+    HTick w h lim T (off (addN a (startI (stepI (ibasic (addI r i j)) s d)))) s (off (addN a (endI (stepI (ibasic (addI r i j)) s d)))) (nextI (stepI (ibasic (addI r i j)) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (i : Count) (j : Count) (pi : LBytes -> LBytes) (pj : LBytes -> LBytes) (pr : LBytes -> LBytes) (Hf : Regs -> Word -> Regs) (x : Count) (y : Count) (s : MSt) (d : Count)
+    (at : T (off (addN a zeroN)) (pi (pj (pr lNil))))
+    (nx : EqN (addN (off (addN a zeroN)) (lLength (pi (pj (pr lNil))))) (off (addN a w1)))
+    (inj : HwInj h) (so : SrcOK h i pi) (ao : ArgOK w h j pj) (dok : DstOK h r pr Hf) (hx : ResultW (regs s i) x) (hy : ResultW (regs s j) y) (fit : RvWithin w (addN x y)) =>
+    row_basic w h lim T off a (addI r i j) (pi (pj (pr lNil))) (fun (H : Regs) => Hf H (hwG s i j)) s d at
+      (nx (fun (q : Count) => HStepOK w h lim (addN (off (addN a zeroN)) (lLength (pi (pj (pr lNil))))) (pi (pj (pr lNil))) s q (execB (addI r i j) s) (fun (H : Regs) => Hf H (hwG s i j)))
+        (step_add w h lim (addN (off (addN a zeroN)) (lLength (pi (pj (pr lNil))))) s r i j pi pj pr Hf x y inj so ao dok hx hy fit))
+
+# SUB r i j: both operands within the width (saturating ISA subtract).
+theorem row_sub : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (i : Count) (j : Count) (pi : LBytes -> LBytes) (pj : LBytes -> LBytes) (pr : LBytes -> LBytes) (Hf : Regs -> Word -> Regs) (x : Count) (y : Count) (s : MSt) (d : Count),
+    T (off (addN a zeroN)) (pi (pj (pr lNil))) ->
+    EqN (addN (off (addN a zeroN)) (lLength (pi (pj (pr lNil))))) (off (addN a w1)) ->
+    HwInj h -> SrcOK h i pi -> ArgMOK w h j pj -> DstOK h r pr Hf -> ResultW (regs s i) x -> ResultW (regs s j) y -> IsCount w -> RvWithin w x -> RvWithin w y ->
+    HTick w h lim T (off (addN a (startI (stepI (ibasic (subI r i j)) s d)))) s (off (addN a (endI (stepI (ibasic (subI r i j)) s d)))) (nextI (stepI (ibasic (subI r i j)) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (i : Count) (j : Count) (pi : LBytes -> LBytes) (pj : LBytes -> LBytes) (pr : LBytes -> LBytes) (Hf : Regs -> Word -> Regs) (x : Count) (y : Count) (s : MSt) (d : Count)
+    (at : T (off (addN a zeroN)) (pi (pj (pr lNil))))
+    (nx : EqN (addN (off (addN a zeroN)) (lLength (pi (pj (pr lNil))))) (off (addN a w1)))
+    (inj : HwInj h) (so : SrcOK h i pi) (ao : ArgMOK w h j pj) (dok : DstOK h r pr Hf) (hx : ResultW (regs s i) x) (hy : ResultW (regs s j) y) (hw : IsCount w) (fx : RvWithin w x) (fy : RvWithin w y) =>
+    row_basic w h lim T off a (subI r i j) (pi (pj (pr lNil))) (fun (H : Regs) => Hf H (hwS s i j)) s d at
+      (nx (fun (q : Count) => HStepOK w h lim (addN (off (addN a zeroN)) (lLength (pi (pj (pr lNil))))) (pi (pj (pr lNil))) s q (execB (subI r i j) s) (fun (H : Regs) => Hf H (hwS s i j)))
+        (step_sub w h lim (addN (off (addN a zeroN)) (lLength (pi (pj (pr lNil))))) s r i j pi pj pr Hf x y inj so ao dok hx hy hw fx fy))
+
+# BZ r m with r homed in a hardware register: TEST + JZ rel32. The guard
+# decision d selects the taken (target a+m) or fallthrough (a+1) tick.
+theorem row_bz : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (m : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count) (s : MSt) (d : Count),
+    T (off (addN a zeroN)) (hTest b lo (hJz u v)) ->
+    EqN (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) (off (addN a w1)) ->
+    EqN (addN (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) u) (addN (off (addN a m)) v) ->
+    HwHome h r k -> HwSplit k lo b -> Decided (guardI (bz r m) s) d ->
+    HTick w h lim T (off (addN a (startI (stepI (bz r m) s d)))) s (off (addN a (endI (stepI (bz r m) s d)))) (nextI (stepI (bz r m) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (m : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count) (s : MSt) (d : Count)
+    (at : T (off (addN a zeroN)) (hTest b lo (hJz u v)))
+    (nx : EqN (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) (off (addN a w1)))
+    (rel : EqN (addN (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) u) (addN (off (addN a m)) v))
+    (hh : HwHome h r k) (sp : HwSplit k lo b) (g : Decided (guardI (bz r m) s) d) =>
+    g (fun (e : Count) => HTick w h lim T (off (addN a (startI (stepI (bz r m) s e)))) s (off (addN a (endI (stepI (bz r m) s e)))) (nextI (stepI (bz r m) s e)))
+      (fun (z : ZeroReg r s) =>
+        tick_of w h lim T (off (addN a zeroN)) s (off (addN a m)) s (hTest b lo (hJz u v)) (fun (H : Regs) => H) at
+          (step_bz_taken w h lim (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) s r k lo b u v (off (addN a m)) hh sp z rel))
+      (fun (z : ZeroReg r s -> VoidP) =>
+        tick_of w h lim T (off (addN a zeroN)) s (off (addN a w1)) s (hTest b lo (hJz u v)) (fun (H : Regs) => H) at
+          (nx (fun (q : Count) => HStepOK w h lim (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) (hTest b lo (hJz u v)) s q s (fun (H : Regs) => H))
+            (step_bz_fall w h lim (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) s r k lo b u v hh sp z)))
+
+# BZ r m with r banked in memory at a: CMP [a],0 + JZ rel32.
+theorem row_bzb : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (m : Count) (ah : Count) (u : Count) (v : Count) (s : MSt) (d : Count),
+    T (off (addN a zeroN)) (hCmp0 ah (hJz u v)) ->
+    EqN (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) (off (addN a w1)) ->
+    EqN (addN (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) u) (addN (off (addN a m)) v) ->
+    HwBanked h r -> LHome r ah -> Decided (guardI (bz r m) s) d ->
+    HTick w h lim T (off (addN a (startI (stepI (bz r m) s d)))) s (off (addN a (endI (stepI (bz r m) s d)))) (nextI (stepI (bz r m) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (m : Count) (ah : Count) (u : Count) (v : Count) (s : MSt) (d : Count)
+    (at : T (off (addN a zeroN)) (hCmp0 ah (hJz u v)))
+    (nx : EqN (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) (off (addN a w1)))
+    (rel : EqN (addN (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) u) (addN (off (addN a m)) v))
+    (hh : HwBanked h r) (sp : LHome r ah) (g : Decided (guardI (bz r m) s) d) =>
+    g (fun (e : Count) => HTick w h lim T (off (addN a (startI (stepI (bz r m) s e)))) s (off (addN a (endI (stepI (bz r m) s e)))) (nextI (stepI (bz r m) s e)))
+      (fun (z : ZeroReg r s) =>
+        tick_of w h lim T (off (addN a zeroN)) s (off (addN a m)) s (hCmp0 ah (hJz u v)) (fun (H : Regs) => H) at
+          (step_bzb_taken w h lim (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) s r ah u v (off (addN a m)) hh sp z rel))
+      (fun (z : ZeroReg r s -> VoidP) =>
+        tick_of w h lim T (off (addN a zeroN)) s (off (addN a w1)) s (hCmp0 ah (hJz u v)) (fun (H : Regs) => H) at
+          (nx (fun (q : Count) => HStepOK w h lim (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) (hCmp0 ah (hJz u v)) s q s (fun (H : Regs) => H))
+            (step_bzb_fall w h lim (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) s r ah u v hh sp z)))
+
+# Straight-line combinator: a native step proved to its own end nx, with
+# nx equal to the next row's offset.
+theorem row_seq : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (b : Basic) (bs : LBytes) (Uf : Regs -> Regs) (s : MSt) (d : Count),
+    T (off (addN a zeroN)) bs ->
+    EqN (addN (off (addN a zeroN)) (lLength bs)) (off (addN a w1)) ->
+    HStepOK w h lim (addN (off (addN a zeroN)) (lLength bs)) bs s (addN (off (addN a zeroN)) (lLength bs)) (execB b s) Uf ->
+    HTick w h lim T (off (addN a (startI (stepI (ibasic b) s d)))) s (off (addN a (endI (stepI (ibasic b) s d)))) (nextI (stepI (ibasic b) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (b : Basic) (bs : LBytes) (Uf : Regs -> Regs) (s : MSt) (d : Count)
+    (at : T (off (addN a zeroN)) bs) (nx : EqN (addN (off (addN a zeroN)) (lLength bs)) (off (addN a w1)))
+    (ok : HStepOK w h lim (addN (off (addN a zeroN)) (lLength bs)) bs s (addN (off (addN a zeroN)) (lLength bs)) (execB b s) Uf) =>
+    row_basic w h lim T off a b bs Uf s d at
+      (nx (fun (q : Count) => HStepOK w h lim (addN (off (addN a zeroN)) (lLength bs)) bs s q (execB b s) Uf) ok)
+
+# Straight-line instances, one per LinuxHwTick step shape.
+theorem row_li_lo : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (r : Count) (v : Count) (k : Count) (lo : Count),
+    T (off (addN a zeroN)) (hB8 lo (lField w4 v zeroN lNil)) -> EqN (addN (off (addN a zeroN)) (lLength (hB8 lo (lField w4 v zeroN lNil)))) (off (addN a w1)) -> HwInj h -> HwHome h r k -> HwSplit k lo zeroN -> RvWithin hLim32 v ->
+    HTick w h lim T (off (addN a (startI (stepI (ibasic (li r v)) s d)))) s (off (addN a (endI (stepI (ibasic (li r v)) s d)))) (nextI (stepI (ibasic (li r v)) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (r : Count) (v : Count) (k : Count) (lo : Count)
+    (at : T (off (addN a zeroN)) (hB8 lo (lField w4 v zeroN lNil))) (nq : EqN (addN (off (addN a zeroN)) (lLength (hB8 lo (lField w4 v zeroN lNil)))) (off (addN a w1))) (p0 : HwInj h) (p1 : HwHome h r k) (p2 : HwSplit k lo zeroN) (p3 : RvWithin hLim32 v) =>
+    row_seq w h lim T off a (li r v) (hB8 lo (lField w4 v zeroN lNil)) (fun (H : Regs) => updW H (EqN k) (EqN v)) s d at nq
+      (step_li_lo w h lim (addN (off (addN a zeroN)) (lLength (hB8 lo (lField w4 v zeroN lNil)))) s r v k lo p0 p1 p2 p3)
+theorem row_li_hi : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (r : Count) (v : Count) (k : Count) (lo : Count),
+    T (off (addN a zeroN)) (x41 (hB8 lo (lField w4 v zeroN lNil))) -> EqN (addN (off (addN a zeroN)) (lLength (x41 (hB8 lo (lField w4 v zeroN lNil))))) (off (addN a w1)) -> HwInj h -> HwHome h r k -> HwSplit k lo w1 -> RvWithin hLim32 v ->
+    HTick w h lim T (off (addN a (startI (stepI (ibasic (li r v)) s d)))) s (off (addN a (endI (stepI (ibasic (li r v)) s d)))) (nextI (stepI (ibasic (li r v)) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (r : Count) (v : Count) (k : Count) (lo : Count)
+    (at : T (off (addN a zeroN)) (x41 (hB8 lo (lField w4 v zeroN lNil)))) (nq : EqN (addN (off (addN a zeroN)) (lLength (x41 (hB8 lo (lField w4 v zeroN lNil))))) (off (addN a w1))) (p0 : HwInj h) (p1 : HwHome h r k) (p2 : HwSplit k lo w1) (p3 : RvWithin hLim32 v) =>
+    row_seq w h lim T off a (li r v) (x41 (hB8 lo (lField w4 v zeroN lNil))) (fun (H : Regs) => updW H (EqN k) (EqN v)) s d at nq
+      (step_li_hi w h lim (addN (off (addN a zeroN)) (lLength (x41 (hB8 lo (lField w4 v zeroN lNil))))) s r v k lo p0 p1 p2 p3)
+theorem row_li_wide : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (r : Count) (v : Count) (k : Count) (lo : Count) (b : Count) (pad : LBytes -> LBytes),
+    T (off (addN a zeroN)) (pad (hRexB b (hB8 lo (lField w8 v zeroN lNil)))) -> EqN (addN (off (addN a zeroN)) (lLength (pad (hRexB b (hB8 lo (lField w8 v zeroN lNil)))))) (off (addN a w1)) -> HwInj h -> PadOK pad -> HwHome h r k -> HwSplit k lo b -> RvWithin w v ->
+    HTick w h lim T (off (addN a (startI (stepI (ibasic (li r v)) s d)))) s (off (addN a (endI (stepI (ibasic (li r v)) s d)))) (nextI (stepI (ibasic (li r v)) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (r : Count) (v : Count) (k : Count) (lo : Count) (b : Count) (pad : LBytes -> LBytes)
+    (at : T (off (addN a zeroN)) (pad (hRexB b (hB8 lo (lField w8 v zeroN lNil))))) (nq : EqN (addN (off (addN a zeroN)) (lLength (pad (hRexB b (hB8 lo (lField w8 v zeroN lNil)))))) (off (addN a w1))) (p0 : HwInj h) (p1 : PadOK pad) (p2 : HwHome h r k) (p3 : HwSplit k lo b) (p4 : RvWithin w v) =>
+    row_seq w h lim T off a (li r v) (pad (hRexB b (hB8 lo (lField w8 v zeroN lNil)))) (fun (H : Regs) => updW H (EqN k) (EqN v)) s d at nq
+      (step_li_wide w h lim (addN (off (addN a zeroN)) (lLength (pad (hRexB b (hB8 lo (lField w8 v zeroN lNil)))))) s r v k lo b pad p0 p1 p2 p3 p4)
+theorem row_li_bank : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (r : Count) (v : Count) (a : Count),
+    T (off (addN a zeroN)) (x48 (xc7 (x45 (lByte a (lField w4 v zeroN lNil))))) -> EqN (addN (off (addN a zeroN)) (lLength (x48 (xc7 (x45 (lByte a (lField w4 v zeroN lNil))))))) (off (addN a w1)) -> HwBanked h r -> LHome r a -> RvWithin hLim31 v ->
+    HTick w h lim T (off (addN a (startI (stepI (ibasic (li r v)) s d)))) s (off (addN a (endI (stepI (ibasic (li r v)) s d)))) (nextI (stepI (ibasic (li r v)) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (r : Count) (v : Count) (a : Count)
+    (at : T (off (addN a zeroN)) (x48 (xc7 (x45 (lByte a (lField w4 v zeroN lNil)))))) (nq : EqN (addN (off (addN a zeroN)) (lLength (x48 (xc7 (x45 (lByte a (lField w4 v zeroN lNil))))))) (off (addN a w1))) (p0 : HwBanked h r) (p1 : LHome r a) (p2 : RvWithin hLim31 v) =>
+    row_seq w h lim T off a (li r v) (x48 (xc7 (x45 (lByte a (lField w4 v zeroN lNil))))) (fun (H : Regs) => H) s d at nq
+      (step_li_bank w h lim (addN (off (addN a zeroN)) (lLength (x48 (xc7 (x45 (lByte a (lField w4 v zeroN lNil))))))) s r v a p0 p1 p2)
+theorem row_li_wide_bank : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (r : Count) (v : Count) (a : Count) (pad : LBytes -> LBytes),
+    T (off (addN a zeroN)) (pad (x48 (xb8 (lField w8 v zeroN (x48 (x89 (x45 (lByte a lNil)))))))) -> EqN (addN (off (addN a zeroN)) (lLength (pad (x48 (xb8 (lField w8 v zeroN (x48 (x89 (x45 (lByte a lNil)))))))))) (off (addN a w1)) -> PadOK pad -> HwBanked h r -> LHome r a -> RvWithin w v ->
+    HTick w h lim T (off (addN a (startI (stepI (ibasic (li r v)) s d)))) s (off (addN a (endI (stepI (ibasic (li r v)) s d)))) (nextI (stepI (ibasic (li r v)) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (r : Count) (v : Count) (a : Count) (pad : LBytes -> LBytes)
+    (at : T (off (addN a zeroN)) (pad (x48 (xb8 (lField w8 v zeroN (x48 (x89 (x45 (lByte a lNil))))))))) (nq : EqN (addN (off (addN a zeroN)) (lLength (pad (x48 (xb8 (lField w8 v zeroN (x48 (x89 (x45 (lByte a lNil)))))))))) (off (addN a w1))) (p0 : PadOK pad) (p1 : HwBanked h r) (p2 : LHome r a) (p3 : RvWithin w v) =>
+    row_seq w h lim T off a (li r v) (pad (x48 (xb8 (lField w8 v zeroN (x48 (x89 (x45 (lByte a lNil)))))))) (fun (H : Regs) => H) s d at nq
+      (step_li_wide_bank w h lim (addN (off (addN a zeroN)) (lLength (pad (x48 (xb8 (lField w8 v zeroN (x48 (x89 (x45 (lByte a lNil)))))))))) s r v a pad p0 p1 p2 p3)
+theorem row_ld_hw : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (k : Count) (lo : Count) (b : Count),
+    T (off (addN a zeroN)) (pi (hGuard cb clo u v (hAcc x8b b lo cb clo lNil))) -> EqN (addN (off (addN a zeroN)) (lLength (pi (hGuard cb clo u v (hAcc x8b b lo cb clo lNil))))) (off (addN a w1)) -> HwInj h -> IdxOK h i c clo cb pi -> HwHome h r k -> HwSplit k lo b -> ResultW (regs s i) x -> LtN x lim ->
+    HTick w h lim T (off (addN a (startI (stepI (ibasic (ld r i)) s d)))) s (off (addN a (endI (stepI (ibasic (ld r i)) s d)))) (nextI (stepI (ibasic (ld r i)) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (k : Count) (lo : Count) (b : Count)
+    (at : T (off (addN a zeroN)) (pi (hGuard cb clo u v (hAcc x8b b lo cb clo lNil)))) (nq : EqN (addN (off (addN a zeroN)) (lLength (pi (hGuard cb clo u v (hAcc x8b b lo cb clo lNil))))) (off (addN a w1))) (p0 : HwInj h) (p1 : IdxOK h i c clo cb pi) (p2 : HwHome h r k) (p3 : HwSplit k lo b) (p4 : ResultW (regs s i) x) (p5 : LtN x lim) =>
+    row_seq w h lim T off a (ld r i) (pi (hGuard cb clo u v (hAcc x8b b lo cb clo lNil))) (fun (H : Regs) => updW H (EqN k) (bindW (regs s i) (mem s))) s d at nq
+      (step_ld_hw w h lim (addN (off (addN a zeroN)) (lLength (pi (hGuard cb clo u v (hAcc x8b b lo cb clo lNil))))) s r i c clo cb pi u v x k lo b p0 p1 p2 p3 p4 p5)
+theorem row_ld_bank : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (a : Count),
+    T (off (addN a zeroN)) (pi (hGuard cb clo u v (hAcc x8b zeroN zeroN cb clo (x48 (x89 (x45 (lByte a lNil))))))) -> EqN (addN (off (addN a zeroN)) (lLength (pi (hGuard cb clo u v (hAcc x8b zeroN zeroN cb clo (x48 (x89 (x45 (lByte a lNil))))))))) (off (addN a w1)) -> IdxOK h i c clo cb pi -> HwBanked h r -> LHome r a -> ResultW (regs s i) x -> LtN x lim ->
+    HTick w h lim T (off (addN a (startI (stepI (ibasic (ld r i)) s d)))) s (off (addN a (endI (stepI (ibasic (ld r i)) s d)))) (nextI (stepI (ibasic (ld r i)) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (a : Count)
+    (at : T (off (addN a zeroN)) (pi (hGuard cb clo u v (hAcc x8b zeroN zeroN cb clo (x48 (x89 (x45 (lByte a lNil)))))))) (nq : EqN (addN (off (addN a zeroN)) (lLength (pi (hGuard cb clo u v (hAcc x8b zeroN zeroN cb clo (x48 (x89 (x45 (lByte a lNil))))))))) (off (addN a w1))) (p0 : IdxOK h i c clo cb pi) (p1 : HwBanked h r) (p2 : LHome r a) (p3 : ResultW (regs s i) x) (p4 : LtN x lim) =>
+    row_seq w h lim T off a (ld r i) (pi (hGuard cb clo u v (hAcc x8b zeroN zeroN cb clo (x48 (x89 (x45 (lByte a lNil))))))) (fun (H : Regs) => H) s d at nq
+      (step_ld_bank w h lim (addN (off (addN a zeroN)) (lLength (pi (hGuard cb clo u v (hAcc x8b zeroN zeroN cb clo (x48 (x89 (x45 (lByte a lNil))))))))) s r i c clo cb pi u v x a p0 p1 p2 p3 p4)
+theorem row_st : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (j : Count) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes),
+    T (off (addN a zeroN)) (pj (pi (hGuard cb clo u v (hAcc x89 yb ylo cb clo lNil)))) -> EqN (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard cb clo u v (hAcc x89 yb ylo cb clo lNil)))))) (off (addN a w1)) -> IdxOK h i c clo cb pi -> ValOK h j y ylo yb pj -> ResultW (regs s i) x -> LtN x lim ->
+    HTick w h lim T (off (addN a (startI (stepI (ibasic (st i j)) s d)))) s (off (addN a (endI (stepI (ibasic (st i j)) s d)))) (nextI (stepI (ibasic (st i j)) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (j : Count) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes)
+    (at : T (off (addN a zeroN)) (pj (pi (hGuard cb clo u v (hAcc x89 yb ylo cb clo lNil))))) (nq : EqN (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard cb clo u v (hAcc x89 yb ylo cb clo lNil)))))) (off (addN a w1))) (p0 : IdxOK h i c clo cb pi) (p1 : ValOK h j y ylo yb pj) (p2 : ResultW (regs s i) x) (p3 : LtN x lim) =>
+    row_seq w h lim T off a (st i j) (pj (pi (hGuard cb clo u v (hAcc x89 yb ylo cb clo lNil)))) (fun (H : Regs) => H) s d at nq
+      (step_st w h lim (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard cb clo u v (hAcc x89 yb ylo cb clo lNil)))))) s r i c clo cb pi u v x j y ylo yb pj p0 p1 p2 p3)
+
+# Host-port stores (exit events stay behind the HCall boundary).
+theorem row_host_A : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (i : Count) (j : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count),
+    T (off (addN a zeroN)) (pj (pi (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2)))))) -> EqN (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2)))))))) (off (addN a w1)) -> IdxOK h i zeroN zeroN zeroN pi -> ValOK h j y ylo yb pj -> ResultW (regs s i) x -> LtN x lim -> LeN lim hLim32 -> (EqN x lPort -> VoidP) ->
+    HTick w h lim T (off (addN a (startI (stepI (ibasic (st i j)) s d)))) s (off (addN a (endI (stepI (ibasic (st i j)) s d)))) (nextI (stepI (ibasic (st i j)) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (i : Count) (j : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count)
+    (at : T (off (addN a zeroN)) (pj (pi (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2))))))) (nq : EqN (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2)))))))) (off (addN a w1))) (p0 : IdxOK h i zeroN zeroN zeroN pi) (p1 : ValOK h j y ylo yb pj) (p2 : ResultW (regs s i) x) (p3 : LtN x lim) (p4 : LeN lim hLim32) (p5 : (EqN x lPort -> VoidP)) =>
+    row_seq w h lim T off a (st i j) (pj (pi (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2)))))) (fun (H : Regs) => H) s d at nq
+      (step_host_A w h lim (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2)))))))) s i j pi y ylo yb pj u v u2 v2 x p0 p1 p2 p3 p4 p5)
+theorem row_host_L : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count),
+    T (off (addN a zeroN)) (pj (pi (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2)))))) -> EqN (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2)))))))) (off (addN a w1)) -> IdxOK h i c clo zeroN pi -> ValOK h j y ylo yb pj -> ResultW (regs s i) x -> LtN x lim -> LeN lim hLim32 -> (EqN x lPort -> VoidP) ->
+    HTick w h lim T (off (addN a (startI (stepI (ibasic (st i j)) s d)))) s (off (addN a (endI (stepI (ibasic (st i j)) s d)))) (nextI (stepI (ibasic (st i j)) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count)
+    (at : T (off (addN a zeroN)) (pj (pi (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2))))))) (nq : EqN (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2)))))))) (off (addN a w1))) (p0 : IdxOK h i c clo zeroN pi) (p1 : ValOK h j y ylo yb pj) (p2 : ResultW (regs s i) x) (p3 : LtN x lim) (p4 : LeN lim hLim32) (p5 : (EqN x lPort -> VoidP)) =>
+    row_seq w h lim T off a (st i j) (pj (pi (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2)))))) (fun (H : Regs) => H) s d at nq
+      (step_host_L w h lim (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2)))))))) s i j c clo pi y ylo yb pj u v u2 v2 x p0 p1 p2 p3 p4 p5)
+theorem row_host_H : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count),
+    T (off (addN a zeroN)) (pj (pi (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2)))))) -> EqN (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2)))))))) (off (addN a w1)) -> IdxOK h i c clo w1 pi -> ValOK h j y ylo yb pj -> ResultW (regs s i) x -> LtN x lim -> LeN lim hLim32 -> (EqN x lPort -> VoidP) ->
+    HTick w h lim T (off (addN a (startI (stepI (ibasic (st i j)) s d)))) s (off (addN a (endI (stepI (ibasic (st i j)) s d)))) (nextI (stepI (ibasic (st i j)) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count)
+    (at : T (off (addN a zeroN)) (pj (pi (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2))))))) (nq : EqN (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2)))))))) (off (addN a w1))) (p0 : IdxOK h i c clo w1 pi) (p1 : ValOK h j y ylo yb pj) (p2 : ResultW (regs s i) x) (p3 : LtN x lim) (p4 : LeN lim hLim32) (p5 : (EqN x lPort -> VoidP)) =>
+    row_seq w h lim T off a (st i j) (pj (pi (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2)))))) (fun (H : Regs) => H) s d at nq
+      (step_host_H w h lim (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2)))))))) s i j c clo pi y ylo yb pj u v u2 v2 x p0 p1 p2 p3 p4 p5)
+
+# Backward rows. HRegular places a back row at a + (n+1) and its target at a.
+theorem row_back : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (n : Count) (u : Count) (v : Count) (s : MSt) (d : Count),
+    T (off (addN a (succN n))) (xe9 (lField w4 u v lNil)) ->
+    EqN (addN (addN (off (addN a (succN n))) (lLength (xe9 (lField w4 u v lNil)))) u) (addN (off (addN a zeroN)) v) ->
+    HTick w h lim T (off (addN a (startI (stepI (back n) s d)))) s (off (addN a (endI (stepI (back n) s d)))) (nextI (stepI (back n) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (n : Count) (u : Count) (v : Count) (s : MSt) (d : Count)
+    (at : T (off (addN a (succN n))) (xe9 (lField w4 u v lNil)))
+    (rel : EqN (addN (addN (off (addN a (succN n))) (lLength (xe9 (lField w4 u v lNil)))) u) (addN (off (addN a zeroN)) v)) =>
+    tick_of w h lim T (off (addN a (succN n))) s (off (addN a zeroN)) s (xe9 (lField w4 u v lNil)) (fun (H : Regs) => H) at
+      (step_jmp w h lim (addN (off (addN a (succN n))) (lLength (xe9 (lField w4 u v lNil)))) s u v (off (addN a zeroN)) rel)
+theorem row_bzback_taken : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (n : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count) (s : MSt),
+    T (off (addN a (succN n))) (hTest b lo (hJz u v)) ->
+    EqN (addN (addN (off (addN a (succN n))) (lLength (hTest b lo (hJz u v)))) u) (addN (off (addN a zeroN)) v) ->
+    HwHome h r k -> HwSplit k lo b -> ZeroReg r s ->
+    HTick w h lim T (off (addN a (startI (stepI (bzBack r n) s zeroN)))) s (off (addN a (endI (stepI (bzBack r n) s zeroN)))) (nextI (stepI (bzBack r n) s zeroN))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (n : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count) (s : MSt)
+    (at : T (off (addN a (succN n))) (hTest b lo (hJz u v)))
+    (rel : EqN (addN (addN (off (addN a (succN n))) (lLength (hTest b lo (hJz u v)))) u) (addN (off (addN a zeroN)) v))
+    (hh : HwHome h r k) (sp : HwSplit k lo b) (z : ZeroReg r s) =>
+    tick_of w h lim T (off (addN a (succN n))) s (off (addN a zeroN)) s (hTest b lo (hJz u v)) (fun (H : Regs) => H) at
+      (step_bz_taken w h lim (addN (off (addN a (succN n))) (lLength (hTest b lo (hJz u v)))) s r k lo b u v (off (addN a zeroN)) hh sp z rel)
+theorem row_bzback_fall : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (n : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count) (s : MSt),
+    T (off (addN a zeroN)) (hTest b lo (hJz u v)) ->
+    EqN (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) (off (addN a w1)) ->
+    HwHome h r k -> HwSplit k lo b -> NZReg r s ->
+    HTick w h lim T (off (addN a (startI (stepI (bzBack r n) s w1)))) s (off (addN a (endI (stepI (bzBack r n) s w1)))) (nextI (stepI (bzBack r n) s w1))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (n : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count) (s : MSt)
+    (at : T (off (addN a zeroN)) (hTest b lo (hJz u v)))
+    (nx : EqN (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) (off (addN a w1)))
+    (hh : HwHome h r k) (sp : HwSplit k lo b) (z : NZReg r s) =>
+    tick_of w h lim T (off (addN a zeroN)) s (off (addN a w1)) s (hTest b lo (hJz u v)) (fun (H : Regs) => H) at
+      (nx (fun (q : Count) => HStepOK w h lim (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) (hTest b lo (hJz u v)) s q s (fun (H : Regs) => H))
+        (step_bz_fall w h lim (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) s r k lo b u v hh sp z))
+
+# Banked backward branches.
+theorem row_bzbback_taken : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (n : Count) (ah : Count) (u : Count) (v : Count) (s : MSt),
+    T (off (addN a (succN n))) (hCmp0 ah (hJz u v)) ->
+    EqN (addN (addN (off (addN a (succN n))) (lLength (hCmp0 ah (hJz u v)))) u) (addN (off (addN a zeroN)) v) ->
+    HwBanked h r -> LHome r ah -> ZeroReg r s ->
+    HTick w h lim T (off (addN a (startI (stepI (bzBack r n) s zeroN)))) s (off (addN a (endI (stepI (bzBack r n) s zeroN)))) (nextI (stepI (bzBack r n) s zeroN))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (n : Count) (ah : Count) (u : Count) (v : Count) (s : MSt)
+    (at : T (off (addN a (succN n))) (hCmp0 ah (hJz u v)))
+    (rel : EqN (addN (addN (off (addN a (succN n))) (lLength (hCmp0 ah (hJz u v)))) u) (addN (off (addN a zeroN)) v))
+    (hh : HwBanked h r) (sp : LHome r ah) (z : ZeroReg r s) =>
+    tick_of w h lim T (off (addN a (succN n))) s (off (addN a zeroN)) s (hCmp0 ah (hJz u v)) (fun (H : Regs) => H) at
+      (step_bzb_taken w h lim (addN (off (addN a (succN n))) (lLength (hCmp0 ah (hJz u v)))) s r ah u v (off (addN a zeroN)) hh sp z rel)
+theorem row_bzbback_fall : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (n : Count) (ah : Count) (u : Count) (v : Count) (s : MSt),
+    T (off (addN a zeroN)) (hCmp0 ah (hJz u v)) ->
+    EqN (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) (off (addN a w1)) ->
+    HwBanked h r -> LHome r ah -> NZReg r s ->
+    HTick w h lim T (off (addN a (startI (stepI (bzBack r n) s w1)))) s (off (addN a (endI (stepI (bzBack r n) s w1)))) (nextI (stepI (bzBack r n) s w1))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (n : Count) (ah : Count) (u : Count) (v : Count) (s : MSt)
+    (at : T (off (addN a zeroN)) (hCmp0 ah (hJz u v)))
+    (nx : EqN (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) (off (addN a w1)))
+    (hh : HwBanked h r) (sp : LHome r ah) (z : NZReg r s) =>
+    tick_of w h lim T (off (addN a zeroN)) s (off (addN a w1)) s (hCmp0 ah (hJz u v)) (fun (H : Regs) => H) at
+      (nx (fun (q : Count) => HStepOK w h lim (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) (hCmp0 ah (hJz u v)) s q s (fun (H : Regs) => H))
+        (step_bzb_fall w h lim (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) s r ah u v hh sp z))
+
+# bzBack with the guard decision split; the byte facts are asked only of
+# the row position HRegular uses for that decision.
+theorem row_bzback : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (n : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count) (s : MSt) (d : Count),
+    HwHome h r k -> HwSplit k lo b -> Decided (guardI (bzBack r n) s) d ->
+    (ZeroReg r s -> T (off (addN a (succN n))) (hTest b lo (hJz u v))) ->
+    (ZeroReg r s -> EqN (addN (addN (off (addN a (succN n))) (lLength (hTest b lo (hJz u v)))) u) (addN (off (addN a zeroN)) v)) ->
+    (NZReg r s -> T (off (addN a zeroN)) (hTest b lo (hJz u v))) ->
+    (NZReg r s -> EqN (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) (off (addN a w1))) ->
+    HTick w h lim T (off (addN a (startI (stepI (bzBack r n) s d)))) s (off (addN a (endI (stepI (bzBack r n) s d)))) (nextI (stepI (bzBack r n) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (n : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count) (s : MSt) (d : Count)
+    (hh : HwHome h r k) (sp : HwSplit k lo b) (g : Decided (guardI (bzBack r n) s) d)
+    (tk : ZeroReg r s -> T (off (addN a (succN n))) (hTest b lo (hJz u v)))
+    (tr : ZeroReg r s -> EqN (addN (addN (off (addN a (succN n))) (lLength (hTest b lo (hJz u v)))) u) (addN (off (addN a zeroN)) v))
+    (fk : NZReg r s -> T (off (addN a zeroN)) (hTest b lo (hJz u v)))
+    (fn : NZReg r s -> EqN (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) (off (addN a w1))) =>
+    g (fun (e : Count) => HTick w h lim T (off (addN a (startI (stepI (bzBack r n) s e)))) s (off (addN a (endI (stepI (bzBack r n) s e)))) (nextI (stepI (bzBack r n) s e)))
+      (fun (z : ZeroReg r s) => row_bzback_taken w h lim T off a r n k lo b u v s (tk z) (tr z) hh sp z)
+      (fun (z : ZeroReg r s -> VoidP) => row_bzback_fall w h lim T off a r n k lo b u v s (fk z) (fn z) hh sp z)
+
+theorem row_bzbback : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (n : Count) (ah : Count) (u : Count) (v : Count) (s : MSt) (d : Count),
+    HwBanked h r -> LHome r ah -> Decided (guardI (bzBack r n) s) d ->
+    (ZeroReg r s -> T (off (addN a (succN n))) (hCmp0 ah (hJz u v))) ->
+    (ZeroReg r s -> EqN (addN (addN (off (addN a (succN n))) (lLength (hCmp0 ah (hJz u v)))) u) (addN (off (addN a zeroN)) v)) ->
+    (NZReg r s -> T (off (addN a zeroN)) (hCmp0 ah (hJz u v))) ->
+    (NZReg r s -> EqN (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) (off (addN a w1))) ->
+    HTick w h lim T (off (addN a (startI (stepI (bzBack r n) s d)))) s (off (addN a (endI (stepI (bzBack r n) s d)))) (nextI (stepI (bzBack r n) s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (a : Count) (r : Count) (n : Count) (ah : Count) (u : Count) (v : Count) (s : MSt) (d : Count)
+    (hh : HwBanked h r) (sp : LHome r ah) (g : Decided (guardI (bzBack r n) s) d)
+    (tk : ZeroReg r s -> T (off (addN a (succN n))) (hCmp0 ah (hJz u v)))
+    (tr : ZeroReg r s -> EqN (addN (addN (off (addN a (succN n))) (lLength (hCmp0 ah (hJz u v)))) u) (addN (off (addN a zeroN)) v))
+    (fk : NZReg r s -> T (off (addN a zeroN)) (hCmp0 ah (hJz u v)))
+    (fn : NZReg r s -> EqN (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) (off (addN a w1))) =>
+    g (fun (e : Count) => HTick w h lim T (off (addN a (startI (stepI (bzBack r n) s e)))) s (off (addN a (endI (stepI (bzBack r n) s e)))) (nextI (stepI (bzBack r n) s e)))
+      (fun (z : ZeroReg r s) => row_bzbback_taken w h lim T off a r n ah u v s (tk z) (tr z) hh sp z)
+      (fun (z : ZeroReg r s -> VoidP) => row_bzbback_fall w h lim T off a r n ah u v s (fk z) (fn z) hh sp z)
+
+# The validator's per-row contract: instruction i at row a is one of the
+# step shapes with its byte facts (template at off a, next/target offsets)
+# and the source-side admission facts the legacy EAdmit also assumes
+# (homes, nonwrapping arithmetic, in-bound addresses, quiet host stores).
+def HRow : Count -> (Count -> Count) -> Count -> LImage -> (Count -> Count) -> Count -> MSt -> Count -> Instr -> Prop :=
+  fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (i : Instr) =>
+  forall (P : Instr -> Prop),
+    (forall (m : Count) (u : Count) (v : Count), T (off (addN a zeroN)) (xe9 (lField w4 u v lNil)) -> EqN (addN (addN (off (addN a zeroN)) (lLength (xe9 (lField w4 u v lNil)))) u) (addN (off (addN a m)) v) -> P (jmp m)) ->
+    (forall (n : Count) (u : Count) (v : Count), T (off (addN a (succN n))) (xe9 (lField w4 u v lNil)) -> EqN (addN (addN (off (addN a (succN n))) (lLength (xe9 (lField w4 u v lNil)))) u) (addN (off (addN a zeroN)) v) -> P (back n)) ->
+    (T (off (addN a zeroN)) (x0f (xae (xf0 lNil))) -> EqN (addN (off (addN a zeroN)) (lLength (x0f (xae (xf0 lNil))))) (off (addN a w1)) -> P (ibasic fence)) ->
+    (forall (r : Count) (i : Count) (j : Count) (pi : LBytes -> LBytes) (pj : LBytes -> LBytes) (pr : LBytes -> LBytes) (Hf : Regs -> Word -> Regs) (x : Count) (y : Count), T (off (addN a zeroN)) (pi (pj (pr lNil))) -> EqN (addN (off (addN a zeroN)) (lLength (pi (pj (pr lNil))))) (off (addN a w1)) -> HwInj h -> SrcOK h i pi -> ArgOK w h j pj -> DstOK h r pr Hf -> ResultW (regs s i) x -> ResultW (regs s j) y -> RvWithin w (addN x y) -> P (ibasic (addI r i j))) ->
+    (forall (r : Count) (i : Count) (j : Count) (pi : LBytes -> LBytes) (pj : LBytes -> LBytes) (pr : LBytes -> LBytes) (Hf : Regs -> Word -> Regs) (x : Count) (y : Count), T (off (addN a zeroN)) (pi (pj (pr lNil))) -> EqN (addN (off (addN a zeroN)) (lLength (pi (pj (pr lNil))))) (off (addN a w1)) -> HwInj h -> SrcOK h i pi -> ArgMOK w h j pj -> DstOK h r pr Hf -> ResultW (regs s i) x -> ResultW (regs s j) y -> IsCount w -> RvWithin w x -> RvWithin w y -> P (ibasic (subI r i j))) ->
+    (forall (r : Count) (v : Count) (k : Count) (lo : Count), T (off (addN a zeroN)) (hB8 lo (lField w4 v zeroN lNil)) -> EqN (addN (off (addN a zeroN)) (lLength (hB8 lo (lField w4 v zeroN lNil)))) (off (addN a w1)) -> HwInj h -> HwHome h r k -> HwSplit k lo zeroN -> RvWithin hLim32 v -> P (ibasic (li r v))) ->
+    (forall (r : Count) (v : Count) (k : Count) (lo : Count), T (off (addN a zeroN)) (x41 (hB8 lo (lField w4 v zeroN lNil))) -> EqN (addN (off (addN a zeroN)) (lLength (x41 (hB8 lo (lField w4 v zeroN lNil))))) (off (addN a w1)) -> HwInj h -> HwHome h r k -> HwSplit k lo w1 -> RvWithin hLim32 v -> P (ibasic (li r v))) ->
+    (forall (r : Count) (v : Count) (k : Count) (lo : Count) (b : Count) (pad : LBytes -> LBytes), T (off (addN a zeroN)) (pad (hRexB b (hB8 lo (lField w8 v zeroN lNil)))) -> EqN (addN (off (addN a zeroN)) (lLength (pad (hRexB b (hB8 lo (lField w8 v zeroN lNil)))))) (off (addN a w1)) -> HwInj h -> PadOK pad -> HwHome h r k -> HwSplit k lo b -> RvWithin w v -> P (ibasic (li r v))) ->
+    (forall (r : Count) (v : Count), T (off (addN a zeroN)) (x48 (xc7 (x45 (lByte a (lField w4 v zeroN lNil))))) -> EqN (addN (off (addN a zeroN)) (lLength (x48 (xc7 (x45 (lByte a (lField w4 v zeroN lNil))))))) (off (addN a w1)) -> HwBanked h r -> LHome r a -> RvWithin hLim31 v -> P (ibasic (li r v))) ->
+    (forall (r : Count) (v : Count) (pad : LBytes -> LBytes), T (off (addN a zeroN)) (pad (x48 (xb8 (lField w8 v zeroN (x48 (x89 (x45 (lByte a lNil)))))))) -> EqN (addN (off (addN a zeroN)) (lLength (pad (x48 (xb8 (lField w8 v zeroN (x48 (x89 (x45 (lByte a lNil)))))))))) (off (addN a w1)) -> PadOK pad -> HwBanked h r -> LHome r a -> RvWithin w v -> P (ibasic (li r v))) ->
+    (forall (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (k : Count) (lo : Count) (b : Count), T (off (addN a zeroN)) (pi (hGuard cb clo u v (hAcc x8b b lo cb clo lNil))) -> EqN (addN (off (addN a zeroN)) (lLength (pi (hGuard cb clo u v (hAcc x8b b lo cb clo lNil))))) (off (addN a w1)) -> HwInj h -> IdxOK h i c clo cb pi -> HwHome h r k -> HwSplit k lo b -> ResultW (regs s i) x -> LtN x lim -> P (ibasic (ld r i))) ->
+    (forall (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count), T (off (addN a zeroN)) (pi (hGuard cb clo u v (hAcc x8b zeroN zeroN cb clo (x48 (x89 (x45 (lByte a lNil))))))) -> EqN (addN (off (addN a zeroN)) (lLength (pi (hGuard cb clo u v (hAcc x8b zeroN zeroN cb clo (x48 (x89 (x45 (lByte a lNil))))))))) (off (addN a w1)) -> IdxOK h i c clo cb pi -> HwBanked h r -> LHome r a -> ResultW (regs s i) x -> LtN x lim -> P (ibasic (ld r i))) ->
+    (forall (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (j : Count) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes), T (off (addN a zeroN)) (pj (pi (hGuard cb clo u v (hAcc x89 yb ylo cb clo lNil)))) -> EqN (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard cb clo u v (hAcc x89 yb ylo cb clo lNil)))))) (off (addN a w1)) -> IdxOK h i c clo cb pi -> ValOK h j y ylo yb pj -> ResultW (regs s i) x -> LtN x lim -> P (ibasic (st i j))) ->
+    (forall (i : Count) (j : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count), T (off (addN a zeroN)) (pj (pi (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2)))))) -> EqN (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2)))))))) (off (addN a w1)) -> IdxOK h i zeroN zeroN zeroN pi -> ValOK h j y ylo yb pj -> ResultW (regs s i) x -> LtN x lim -> LeN lim hLim32 -> (EqN x lPort -> VoidP) -> P (ibasic (st i j))) ->
+    (forall (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count), T (off (addN a zeroN)) (pj (pi (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2)))))) -> EqN (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2)))))))) (off (addN a w1)) -> IdxOK h i c clo zeroN pi -> ValOK h j y ylo yb pj -> ResultW (regs s i) x -> LtN x lim -> LeN lim hLim32 -> (EqN x lPort -> VoidP) -> P (ibasic (st i j))) ->
+    (forall (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count), T (off (addN a zeroN)) (pj (pi (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2)))))) -> EqN (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2)))))))) (off (addN a w1)) -> IdxOK h i c clo w1 pi -> ValOK h j y ylo yb pj -> ResultW (regs s i) x -> LtN x lim -> LeN lim hLim32 -> (EqN x lPort -> VoidP) -> P (ibasic (st i j))) ->
+    (forall (r : Count) (m : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count), T (off (addN a zeroN)) (hTest b lo (hJz u v)) -> EqN (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) (off (addN a w1)) -> EqN (addN (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) u) (addN (off (addN a m)) v) -> HwHome h r k -> HwSplit k lo b -> Decided (guardI (bz r m) s) d -> P (bz r m)) ->
+    (forall (r : Count) (m : Count) (ah : Count) (u : Count) (v : Count), T (off (addN a zeroN)) (hCmp0 ah (hJz u v)) -> EqN (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) (off (addN a w1)) -> EqN (addN (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) u) (addN (off (addN a m)) v) -> HwBanked h r -> LHome r ah -> Decided (guardI (bz r m) s) d -> P (bz r m)) ->
+    (forall (r : Count) (n : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count), HwHome h r k -> HwSplit k lo b -> Decided (guardI (bzBack r n) s) d -> (ZeroReg r s -> T (off (addN a (succN n))) (hTest b lo (hJz u v))) -> (ZeroReg r s -> EqN (addN (addN (off (addN a (succN n))) (lLength (hTest b lo (hJz u v)))) u) (addN (off (addN a zeroN)) v)) -> (NZReg r s -> T (off (addN a zeroN)) (hTest b lo (hJz u v))) -> (NZReg r s -> EqN (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) (off (addN a w1))) -> P (bzBack r n)) ->
+    (forall (r : Count) (n : Count) (ah : Count) (u : Count) (v : Count), HwBanked h r -> LHome r ah -> Decided (guardI (bzBack r n) s) d -> (ZeroReg r s -> T (off (addN a (succN n))) (hCmp0 ah (hJz u v))) -> (ZeroReg r s -> EqN (addN (addN (off (addN a (succN n))) (lLength (hCmp0 ah (hJz u v)))) u) (addN (off (addN a zeroN)) v)) -> (NZReg r s -> T (off (addN a zeroN)) (hCmp0 ah (hJz u v))) -> (NZReg r s -> EqN (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) (off (addN a w1))) -> P (bzBack r n)) ->
+    P i
+theorem row_tick : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (i : Instr),
+    HRow w h lim T off a s d i -> HTick w h lim T (off (addN a (startI (stepI i s d)))) s (off (addN a (endI (stepI i s d)))) (nextI (stepI i s d))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (a : Count) (s : MSt) (d : Count) (i : Instr)
+    (ok : HRow w h lim T off a s d i) =>
+    ok (fun (z : Instr) => HTick w h lim T (off (addN a (startI (stepI z s d)))) s (off (addN a (endI (stepI z s d)))) (nextI (stepI z s d)))
+      (fun (m : Count) (u : Count) (v : Count) (q0 : T (off (addN a zeroN)) (xe9 (lField w4 u v lNil))) (q1 : EqN (addN (addN (off (addN a zeroN)) (lLength (xe9 (lField w4 u v lNil)))) u) (addN (off (addN a m)) v)) => row_jmp w h lim T off a m u v s d q0 q1)
+      (fun (n : Count) (u : Count) (v : Count) (q0 : T (off (addN a (succN n))) (xe9 (lField w4 u v lNil))) (q1 : EqN (addN (addN (off (addN a (succN n))) (lLength (xe9 (lField w4 u v lNil)))) u) (addN (off (addN a zeroN)) v)) => row_back w h lim T off a n u v s d q0 q1)
+      (fun (q0 : T (off (addN a zeroN)) (x0f (xae (xf0 lNil)))) (q1 : EqN (addN (off (addN a zeroN)) (lLength (x0f (xae (xf0 lNil))))) (off (addN a w1))) => row_fence w h lim T off a s d q0 q1)
+      (fun (r : Count) (i : Count) (j : Count) (pi : LBytes -> LBytes) (pj : LBytes -> LBytes) (pr : LBytes -> LBytes) (Hf : Regs -> Word -> Regs) (x : Count) (y : Count) (q0 : T (off (addN a zeroN)) (pi (pj (pr lNil)))) (q1 : EqN (addN (off (addN a zeroN)) (lLength (pi (pj (pr lNil))))) (off (addN a w1))) (q2 : HwInj h) (q3 : SrcOK h i pi) (q4 : ArgOK w h j pj) (q5 : DstOK h r pr Hf) (q6 : ResultW (regs s i) x) (q7 : ResultW (regs s j) y) (q8 : RvWithin w (addN x y)) => row_add w h lim T off a r i j pi pj pr Hf x y s d q0 q1 q2 q3 q4 q5 q6 q7 q8)
+      (fun (r : Count) (i : Count) (j : Count) (pi : LBytes -> LBytes) (pj : LBytes -> LBytes) (pr : LBytes -> LBytes) (Hf : Regs -> Word -> Regs) (x : Count) (y : Count) (q0 : T (off (addN a zeroN)) (pi (pj (pr lNil)))) (q1 : EqN (addN (off (addN a zeroN)) (lLength (pi (pj (pr lNil))))) (off (addN a w1))) (q2 : HwInj h) (q3 : SrcOK h i pi) (q4 : ArgMOK w h j pj) (q5 : DstOK h r pr Hf) (q6 : ResultW (regs s i) x) (q7 : ResultW (regs s j) y) (q8 : IsCount w) (q9 : RvWithin w x) (q10 : RvWithin w y) => row_sub w h lim T off a r i j pi pj pr Hf x y s d q0 q1 q2 q3 q4 q5 q6 q7 q8 q9 q10)
+      (fun (r : Count) (v : Count) (k : Count) (lo : Count) (q0 : T (off (addN a zeroN)) (hB8 lo (lField w4 v zeroN lNil))) (q1 : EqN (addN (off (addN a zeroN)) (lLength (hB8 lo (lField w4 v zeroN lNil)))) (off (addN a w1))) (q2 : HwInj h) (q3 : HwHome h r k) (q4 : HwSplit k lo zeroN) (q5 : RvWithin hLim32 v) => row_li_lo w h lim T off a s d r v k lo q0 q1 q2 q3 q4 q5)
+      (fun (r : Count) (v : Count) (k : Count) (lo : Count) (q0 : T (off (addN a zeroN)) (x41 (hB8 lo (lField w4 v zeroN lNil)))) (q1 : EqN (addN (off (addN a zeroN)) (lLength (x41 (hB8 lo (lField w4 v zeroN lNil))))) (off (addN a w1))) (q2 : HwInj h) (q3 : HwHome h r k) (q4 : HwSplit k lo w1) (q5 : RvWithin hLim32 v) => row_li_hi w h lim T off a s d r v k lo q0 q1 q2 q3 q4 q5)
+      (fun (r : Count) (v : Count) (k : Count) (lo : Count) (b : Count) (pad : LBytes -> LBytes) (q0 : T (off (addN a zeroN)) (pad (hRexB b (hB8 lo (lField w8 v zeroN lNil))))) (q1 : EqN (addN (off (addN a zeroN)) (lLength (pad (hRexB b (hB8 lo (lField w8 v zeroN lNil)))))) (off (addN a w1))) (q2 : HwInj h) (q3 : PadOK pad) (q4 : HwHome h r k) (q5 : HwSplit k lo b) (q6 : RvWithin w v) => row_li_wide w h lim T off a s d r v k lo b pad q0 q1 q2 q3 q4 q5 q6)
+      (fun (r : Count) (v : Count) (q0 : T (off (addN a zeroN)) (x48 (xc7 (x45 (lByte a (lField w4 v zeroN lNil)))))) (q1 : EqN (addN (off (addN a zeroN)) (lLength (x48 (xc7 (x45 (lByte a (lField w4 v zeroN lNil))))))) (off (addN a w1))) (q2 : HwBanked h r) (q3 : LHome r a) (q4 : RvWithin hLim31 v) => row_li_bank w h lim T off a s d r v a q0 q1 q2 q3 q4)
+      (fun (r : Count) (v : Count) (pad : LBytes -> LBytes) (q0 : T (off (addN a zeroN)) (pad (x48 (xb8 (lField w8 v zeroN (x48 (x89 (x45 (lByte a lNil))))))))) (q1 : EqN (addN (off (addN a zeroN)) (lLength (pad (x48 (xb8 (lField w8 v zeroN (x48 (x89 (x45 (lByte a lNil)))))))))) (off (addN a w1))) (q2 : PadOK pad) (q3 : HwBanked h r) (q4 : LHome r a) (q5 : RvWithin w v) => row_li_wide_bank w h lim T off a s d r v a pad q0 q1 q2 q3 q4 q5)
+      (fun (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (k : Count) (lo : Count) (b : Count) (q0 : T (off (addN a zeroN)) (pi (hGuard cb clo u v (hAcc x8b b lo cb clo lNil)))) (q1 : EqN (addN (off (addN a zeroN)) (lLength (pi (hGuard cb clo u v (hAcc x8b b lo cb clo lNil))))) (off (addN a w1))) (q2 : HwInj h) (q3 : IdxOK h i c clo cb pi) (q4 : HwHome h r k) (q5 : HwSplit k lo b) (q6 : ResultW (regs s i) x) (q7 : LtN x lim) => row_ld_hw w h lim T off a s d r i c clo cb pi u v x k lo b q0 q1 q2 q3 q4 q5 q6 q7)
+      (fun (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (q0 : T (off (addN a zeroN)) (pi (hGuard cb clo u v (hAcc x8b zeroN zeroN cb clo (x48 (x89 (x45 (lByte a lNil)))))))) (q1 : EqN (addN (off (addN a zeroN)) (lLength (pi (hGuard cb clo u v (hAcc x8b zeroN zeroN cb clo (x48 (x89 (x45 (lByte a lNil))))))))) (off (addN a w1))) (q2 : IdxOK h i c clo cb pi) (q3 : HwBanked h r) (q4 : LHome r a) (q5 : ResultW (regs s i) x) (q6 : LtN x lim) => row_ld_bank w h lim T off a s d r i c clo cb pi u v x a q0 q1 q2 q3 q4 q5 q6)
+      (fun (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (j : Count) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (q0 : T (off (addN a zeroN)) (pj (pi (hGuard cb clo u v (hAcc x89 yb ylo cb clo lNil))))) (q1 : EqN (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard cb clo u v (hAcc x89 yb ylo cb clo lNil)))))) (off (addN a w1))) (q2 : IdxOK h i c clo cb pi) (q3 : ValOK h j y ylo yb pj) (q4 : ResultW (regs s i) x) (q5 : LtN x lim) => row_st w h lim T off a s d r i c clo cb pi u v x j y ylo yb pj q0 q1 q2 q3 q4 q5)
+      (fun (i : Count) (j : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count) (q0 : T (off (addN a zeroN)) (pj (pi (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2))))))) (q1 : EqN (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2)))))))) (off (addN a w1))) (q2 : IdxOK h i zeroN zeroN zeroN pi) (q3 : ValOK h j y ylo yb pj) (q4 : ResultW (regs s i) x) (q5 : LtN x lim) (q6 : LeN lim hLim32) (q7 : (EqN x lPort -> VoidP)) => row_host_A w h lim T off a s d i j pi y ylo yb pj u v u2 v2 x q0 q1 q2 q3 q4 q5 q6 q7)
+      (fun (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count) (q0 : T (off (addN a zeroN)) (pj (pi (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2))))))) (q1 : EqN (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2)))))))) (off (addN a w1))) (q2 : IdxOK h i c clo zeroN pi) (q3 : ValOK h j y ylo yb pj) (q4 : ResultW (regs s i) x) (q5 : LtN x lim) (q6 : LeN lim hLim32) (q7 : (EqN x lPort -> VoidP)) => row_host_L w h lim T off a s d i j c clo pi y ylo yb pj u v u2 v2 x q0 q1 q2 q3 q4 q5 q6 q7)
+      (fun (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count) (q0 : T (off (addN a zeroN)) (pj (pi (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2))))))) (q1 : EqN (addN (off (addN a zeroN)) (lLength (pj (pi (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2)))))))) (off (addN a w1))) (q2 : IdxOK h i c clo w1 pi) (q3 : ValOK h j y ylo yb pj) (q4 : ResultW (regs s i) x) (q5 : LtN x lim) (q6 : LeN lim hLim32) (q7 : (EqN x lPort -> VoidP)) => row_host_H w h lim T off a s d i j c clo pi y ylo yb pj u v u2 v2 x q0 q1 q2 q3 q4 q5 q6 q7)
+      (fun (r : Count) (m : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count) (q0 : T (off (addN a zeroN)) (hTest b lo (hJz u v))) (q1 : EqN (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) (off (addN a w1))) (q2 : EqN (addN (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) u) (addN (off (addN a m)) v)) (q3 : HwHome h r k) (q4 : HwSplit k lo b) (q5 : Decided (guardI (bz r m) s) d) => row_bz w h lim T off a r m k lo b u v s d q0 q1 q2 q3 q4 q5)
+      (fun (r : Count) (m : Count) (ah : Count) (u : Count) (v : Count) (q0 : T (off (addN a zeroN)) (hCmp0 ah (hJz u v))) (q1 : EqN (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) (off (addN a w1))) (q2 : EqN (addN (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) u) (addN (off (addN a m)) v)) (q3 : HwBanked h r) (q4 : LHome r ah) (q5 : Decided (guardI (bz r m) s) d) => row_bzb w h lim T off a r m ah u v s d q0 q1 q2 q3 q4 q5)
+      (fun (r : Count) (n : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count) (q0 : HwHome h r k) (q1 : HwSplit k lo b) (q2 : Decided (guardI (bzBack r n) s) d) (q3 : (ZeroReg r s -> T (off (addN a (succN n))) (hTest b lo (hJz u v)))) (q4 : (ZeroReg r s -> EqN (addN (addN (off (addN a (succN n))) (lLength (hTest b lo (hJz u v)))) u) (addN (off (addN a zeroN)) v))) (q5 : (NZReg r s -> T (off (addN a zeroN)) (hTest b lo (hJz u v)))) (q6 : (NZReg r s -> EqN (addN (off (addN a zeroN)) (lLength (hTest b lo (hJz u v)))) (off (addN a w1)))) => row_bzback w h lim T off a r n k lo b u v s d q0 q1 q2 q3 q4 q5 q6)
+      (fun (r : Count) (n : Count) (ah : Count) (u : Count) (v : Count) (q0 : HwBanked h r) (q1 : LHome r ah) (q2 : Decided (guardI (bzBack r n) s) d) (q3 : (ZeroReg r s -> T (off (addN a (succN n))) (hCmp0 ah (hJz u v)))) (q4 : (ZeroReg r s -> EqN (addN (addN (off (addN a (succN n))) (lLength (hCmp0 ah (hJz u v)))) u) (addN (off (addN a zeroN)) v))) (q5 : (NZReg r s -> T (off (addN a zeroN)) (hCmp0 ah (hJz u v)))) (q6 : (NZReg r s -> EqN (addN (off (addN a zeroN)) (lLength (hCmp0 ah (hJz u v)))) (off (addN a w1)))) => row_bzbback w h lim T off a r n ah u v s d q0 q1 q2 q3 q4 q5 q6)
+
+# Assembly: row facts at every reachable decided fetch give HRegular, hence
+# hw_module's forward simulation.
+theorem hregular_of_rows : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (F : Fetch) (init : MSt),
+    (forall (a : Count) (s : MSt) (i : Instr) (d : Count) (x : Vec),
+      Decided (guardI i s) d -> Steps F zeroN init (addN a (startI (stepI i s d))) s x -> F (addN a (startI (stepI i s d))) i -> HRow w h lim T off a s d i) ->
+    HRegular w h lim T off F init
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count) (F : Fetch) (init : MSt)
+    (rows : forall (a : Count) (s : MSt) (i : Instr) (d : Count) (x : Vec),
+      Decided (guardI i s) d -> Steps F zeroN init (addN a (startI (stepI i s d))) s x -> F (addN a (startI (stepI i s d))) i -> HRow w h lim T off a s d i)
+    (a : Count) (s : MSt) (i : Instr) (d : Count) (x : Vec) (g : Decided (guardI i s) d)
+    (r : Steps F zeroN init (addN a (startI (stepI i s d))) s x) (f : F (addN a (startI (stepI i s d))) i) =>
+    row_tick w h lim T off a s d i (rows a s i d x g r f)
+theorem hw_module_rows : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (c : Code) (init : MSt) (out : MSt) (cost : Vec),
+    (forall (a : Count) (s : MSt) (i : Instr) (d : Count) (x : Vec),
+      Decided (guardI i s) d -> Steps (fetch c) zeroN init (addN a (startI (stepI i s d))) s x -> fetch c (addN a (startI (stepI i s d))) i -> HRow w h lim T off a s d i) ->
+    MRun c init out cost -> LTrace (HTick w h lim T) (off zeroN) init (off (pc (span c))) out
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (off : Count -> Count)
+    (c : Code) (init : MSt) (out : MSt) (cost : Vec)
+    (rows : forall (a : Count) (s : MSt) (i : Instr) (d : Count) (x : Vec),
+      Decided (guardI i s) d -> Steps (fetch c) zeroN init (addN a (startI (stepI i s d))) s x -> fetch c (addN a (startI (stepI i s d))) i -> HRow w h lim T off a s d i) =>
+    hw_module w h lim T off c init out cost (hregular_of_rows w h lim T off (fetch c) init rows)

@@ -1,0 +1,123 @@
+import ValCombo
+import ValWF
+import ValQL
+# Assertion domain for the trie table: a native triple of constant,
+# relational, memory, load and window facts, satisfied with the natural-state invariant.
+# Transfer per native kind and entailment, both proved sound.
+def CA : Type := %type
+def caMk : AL -> QL -> ML -> LL -> WFL -> CA := %ctor
+def caRec : forall (C : CA -> Type), (forall (a : AL) (q : QL) (m : ML) (l : LL) (w : WFL), C (caMk a q m l w)) -> forall (c : CA), C c := %rec
+def caRecT2 : forall (C : CA -> Type2), (forall (a : AL) (q : QL) (m : ML) (l : LL) (w : WFL), C (caMk a q m l w)) -> forall (c : CA), C c := %rec
+def caInd : forall (C : CA -> Prop), (forall (a : AL) (q : QL) (m : ML) (l : LL) (w : WFL), C (caMk a q m l w)) -> forall (c : CA), C c := %rec
+def XS : LL -> WFL -> MSt -> Prop := fun (l : LL) (w : WFL) (s : MSt) => Both (LSat l s) (WSat w s)
+def caSat : CA -> MSt -> Prop := caRecT2 (fun (c : CA) => MSt -> Prop) (fun (a : AL) (q : QL) (m : ML) (l : LL) (w : WFL) (s : MSt) => Both (CS a q m s) (XS l w s))
+def caNil : CA := caMk alNil qlNil mlNil llNil wNil
+def trC : K -> N -> N -> N -> CA -> CA := fun (k : K) (x : N) (y : N) (z : N) =>
+  caRec (fun (c : CA) => CA) (fun (a : AL) (q : QL) (m : ML) (l : LL) (w : WFL) =>
+    kRec (fun (r : K) => LL -> WFL -> CA) (caMk (setE x y a) (rdrop x q) (mdrop x m)) (caMk (addE x y z a) (addQ x y z a q) (mdrop x m))
+      (caMk (drop x a) (rdrop x q) (mdrop x m)) (caMk (drop x a) (rdrop x q) (mdrop x m)) (caMk a q (stQ x y a m))
+      (caMk a q m) (caMk a q m) (caMk a q m) (caMk a q m) k (trL k x y z q l) (trWQ k x y z a w))
+def TrC : CA -> MSt -> Count -> N -> N -> N -> K -> Prop := fun (c : CA) (s : MSt) (d : Count) (x : N) (y : N) (z : N) (k : K) =>
+  caSat (trC k x y z c) (nextI (stepI (insK k x y z LE LO) s d))
+def TrCM : MSt -> Count -> N -> N -> N -> K -> CA -> Prop := fun (s : MSt) (d : Count) (x : N) (y : N) (z : N) (k : K) (c : CA) =>
+  caSat c s -> TrC c s d x y z k
+theorem trC_sound : forall (k : K) (x : N) (y : N) (z : N) (c : CA) (s : MSt) (d : Count), caSat c s -> TrC c s d x y z k
+  by term fun (k : K) (x : N) (y : N) (z : N) (c : CA) (s : MSt) (d : Count) =>
+    caInd (TrCM s d x y z k) (fun (a : AL) (q : QL) (m : ML) (l : LL) (w : WFL) (h2 : Both (CS a q m s) (XS l w s)) =>
+      (fun (h : CS a q m s) (lt : forall (k2 : K), Both (TrL q l s d x y z k2) (TrWQ a w s d x y z k2)) =>
+        kInd (TrC (caMk a q m l w) s d x y z)
+          (both_intro (CS (setE x y a) (rdrop x q) (mdrop x m) (execB (li (cntN x) (cntN y)) s)) (Both (TrL q l s d x y z kLi) (TrWQ a w s d x y z kLi)) (li_cs x y a q m s h) (lt kLi))
+          (both_intro (CS (addE x y z a) (addQ x y z a q) (mdrop x m) (execB (addI (cntN x) (cntN y) (cntN z)) s)) (Both (TrL q l s d x y z kAdd) (TrWQ a w s d x y z kAdd)) (add_cs x y z a q m s h) (lt kAdd))
+          (both_intro (CS (drop x a) (rdrop x q) (mdrop x m) (execB (subI (cntN x) (cntN y) (cntN z)) s)) (Both (TrL q l s d x y z kSub) (TrWQ a w s d x y z kSub)) (sub_cs x y z a q m s h) (lt kSub))
+          (both_intro (CS (drop x a) (rdrop x q) (mdrop x m) (execB (ld (cntN x) (cntN y)) s)) (Both (TrL q l s d x y z kLd) (TrWQ a w s d x y z kLd)) (ld_cs x y a q m s h) (lt kLd))
+          (both_intro (CS a q (stQ x y a m) (execB (st (cntN x) (cntN y)) s)) (Both (TrL q l s d x y z kSt) (TrWQ a w s d x y z kSt)) (st_cs x y a q m s h) (lt kSt))
+          h2 h2 h2
+          (both_intro (CS a q m (execB fence s)) (Both (TrL q l s d x y z kBad) (TrWQ a w s d x y z kBad)) (fence_cs a q m s h) (lt kBad)) k)
+        (both_left (CS a q m s) (XS l w s) h2)
+        (fun (k2 : K) => (fun (h : CS a q m s) (hx : XS l w s) => both_intro (TrL q l s d x y z k2) (TrWQ a w s d x y z k2)
+          (trL_sound k2 x y z q l s d (cs2 a q m s h) (both_left (LSat l s) (WSat w s) hx))
+          (trWQ_sound k2 x y z a w s d (cs0 a q m s h) (cs1 a q m s h) (both_right (LSat l s) (WSat w s) hx)))
+          (both_left (CS a q m s) (XS l w s) h2) (both_right (CS a q m s) (XS l w s) h2))) c
+# Entailment: constants by ent, relations and memory facts by exact membership.
+def qHas : N -> N -> N -> QL -> Bit := fun (r : N) (q : N) (c : N) => qlRec (fun (e : QL) => Bit) no
+  (fun (r2 : N) (q2 : N) (c2 : N) (t : QL) (ih : Bit) => pick Bit (andB (neq r r2) (andB (neq q q2) (neq c c2))) yes ih)
+def mHas : N -> N -> N -> ML -> Bit := fun (q : N) (c : N) (k : N) => mlRec (fun (e : ML) => Bit) no
+  (fun (q2 : N) (c2 : N) (k2 : N) (t : ML) (ih : Bit) => pick Bit (andB (neq q q2) (andB (neq c c2) (neq k k2))) yes ih)
+def qEnt : QL -> QL -> Bit := fun (src : QL) => qlRec (fun (e : QL) => Bit) yes
+  (fun (r : N) (q : N) (c : N) (t : QL) (ih : Bit) => andB (qHas r q c src) ih)
+def mEnt : ML -> ML -> Bit := fun (src : ML) => mlRec (fun (e : ML) => Bit) yes
+  (fun (q : N) (c : N) (k : N) (t : ML) (ih : Bit) => andB (mHas q c k src) ih)
+def entC : CA -> CA -> Bit := fun (src : CA) (tgt : CA) =>
+  caRec (fun (c : CA) => Bit) (fun (a : AL) (q : QL) (m : ML) (l : LL) (w : WFL) =>
+    caRec (fun (c : CA) => Bit) (fun (a2 : AL) (q2 : QL) (m2 : ML) (l2 : LL) (w2 : WFL) => andB (andB (ent a a2) (andB (qEnt q q2) (mEnt m m2))) (andB (lEnt l l2) (wEnt a l w w2))) tgt) src
+theorem eqT : forall (x : N) (y : N), Holds (neq x y) -> forall (P : Count -> Prop), P (cntN y) -> P (cntN x)
+  by term fun (x : N) (y : N) (h : Holds (neq x y)) (P : Count -> Prop) =>
+    brep_eq x y (cntN x) (cntN y) (brep_cnt x) (brep_cnt y) h (fun (c : Count) => P c -> P (cntN x)) (fun (p : P (cntN x)) => p)
+theorem relat_eq : forall (r : N) (q : N) (c : N) (r2 : N) (q2 : N) (c2 : N) (s : MSt),
+    Holds (andB (neq r r2) (andB (neq q q2) (neq c c2))) -> RelAt r2 q2 c2 s -> RelAt r q c s
+  by term fun (r : N) (q : N) (c : N) (r2 : N) (q2 : N) (c2 : N) (s : MSt) (h : Holds (andB (neq r r2) (andB (neq q q2) (neq c c2)))) (x : RelAt r2 q2 c2 s) =>
+    eqT r r2 (e_l (neq r r2) (andB (neq q q2) (neq c c2)) h)
+      (fun (R : Count) => forall (v : Count), ResultW (regs s (cntN q)) v -> ResultW (regs s R) (addN v (cntN c)))
+      (eqT q q2 (e_l (neq q q2) (neq c c2) (e_r (neq r r2) (andB (neq q q2) (neq c c2)) h))
+        (fun (Q : Count) => forall (v : Count), ResultW (regs s Q) v -> ResultW (regs s (cntN r2)) (addN v (cntN c)))
+        (eqT c c2 (e_r (neq q q2) (neq c c2) (e_r (neq r r2) (andB (neq q q2) (neq c c2)) h))
+          (fun (C : Count) => forall (v : Count), ResultW (regs s (cntN q2)) v -> ResultW (regs s (cntN r2)) (addN v C)) x))
+theorem memat_eq : forall (q : N) (c : N) (k : N) (q2 : N) (c2 : N) (k2 : N) (s : MSt),
+    Holds (andB (neq q q2) (andB (neq c c2) (neq k k2))) -> MemAt q2 c2 k2 s -> MemAt q c k s
+  by term fun (q : N) (c : N) (k : N) (q2 : N) (c2 : N) (k2 : N) (s : MSt) (h : Holds (andB (neq q q2) (andB (neq c c2) (neq k k2)))) (x : MemAt q2 c2 k2 s) =>
+    eqT q q2 (e_l (neq q q2) (andB (neq c c2) (neq k k2)) h)
+      (fun (Q : Count) => forall (v : Count), ResultW (regs s Q) v -> ResultW (mem s (addN (cntN c) v)) (cntN k))
+      (eqT c c2 (e_l (neq c c2) (neq k k2) (e_r (neq q q2) (andB (neq c c2) (neq k k2)) h))
+        (fun (C : Count) => forall (v : Count), ResultW (regs s (cntN q2)) v -> ResultW (mem s (addN C v)) (cntN k))
+        (eqT k k2 (e_r (neq c c2) (neq k k2) (e_r (neq q q2) (andB (neq c c2) (neq k k2)) h))
+          (fun (K0 : Count) => forall (v : Count), ResultW (regs s (cntN q2)) v -> ResultW (mem s (addN (cntN c2) v)) K0) x))
+def QHasM : N -> N -> N -> QL -> Prop := fun (r : N) (q : N) (c : N) (e : QL) => forall (s : MSt), RSat e s -> Holds (qHas r q c e) -> RelAt r q c s
+theorem qHas_sound : forall (r : N) (q : N) (c : N) (e : QL), QHasM r q c e
+  by term fun (r : N) (q : N) (c : N) => qlInd (QHasM r q c)
+    (fun (s : MSt) (h : Truth) (y : Holds no) => tb_no_false y (RelAt r q c s))
+    (fun (r2 : N) (q2 : N) (c2 : N) (t : QL) (ih : QHasM r q c t) (s : MSt) (h : Both (RelAt r2 q2 c2 s) (RSat t s)) =>
+      bit_cases (fun (b : Bit) => Holds (pick Bit b yes (qHas r q c t)) -> RelAt r q c s) (andB (neq r r2) (andB (neq q q2) (neq c c2)))
+        (fun (g : Holds (andB (neq r r2) (andB (neq q q2) (neq c c2)))) (y : Holds yes) => relat_eq r q c r2 q2 c2 s g (both_left (RelAt r2 q2 c2 s) (RSat t s) h))
+        (fun (g : Holds (andB (neq r r2) (andB (neq q q2) (neq c c2))) -> Falsity) (y : Holds (qHas r q c t)) => ih s (both_right (RelAt r2 q2 c2 s) (RSat t s) h) y))
+def MHasM : N -> N -> N -> ML -> Prop := fun (q : N) (c : N) (k : N) (e : ML) => forall (s : MSt), MSat e s -> Holds (mHas q c k e) -> MemAt q c k s
+theorem mHas_sound : forall (q : N) (c : N) (k : N) (e : ML), MHasM q c k e
+  by term fun (q : N) (c : N) (k : N) => mlInd (MHasM q c k)
+    (fun (s : MSt) (h : Truth) (y : Holds no) => tb_no_false y (MemAt q c k s))
+    (fun (q2 : N) (c2 : N) (k2 : N) (t : ML) (ih : MHasM q c k t) (s : MSt) (h : Both (MemAt q2 c2 k2 s) (MSat t s)) =>
+      bit_cases (fun (b : Bit) => Holds (pick Bit b yes (mHas q c k t)) -> MemAt q c k s) (andB (neq q q2) (andB (neq c c2) (neq k k2)))
+        (fun (g : Holds (andB (neq q q2) (andB (neq c c2) (neq k k2)))) (y : Holds yes) => memat_eq q c k q2 c2 k2 s g (both_left (MemAt q2 c2 k2 s) (MSat t s) h))
+        (fun (g : Holds (andB (neq q q2) (andB (neq c c2) (neq k k2))) -> Falsity) (y : Holds (mHas q c k t)) => ih s (both_right (MemAt q2 c2 k2 s) (MSat t s) h) y))
+def QEntM : QL -> QL -> Prop := fun (src : QL) (tgt : QL) => forall (s : MSt), RSat src s -> Holds (qEnt src tgt) -> RSat tgt s
+theorem qEnt_sound : forall (src : QL) (tgt : QL), QEntM src tgt
+  by term fun (src : QL) => qlInd (QEntM src)
+    (fun (s : MSt) (h : RSat src s) (y : Holds yes) => truth)
+    (fun (r : N) (q : N) (c : N) (t : QL) (ih : QEntM src t) (s : MSt) (h : RSat src s) (y : Holds (andB (qHas r q c src) (qEnt src t))) =>
+      both_intro (RelAt r q c s) (RSat t s)
+        (qHas_sound r q c src s h (e_l (qHas r q c src) (qEnt src t) y))
+        (ih s h (e_r (qHas r q c src) (qEnt src t) y)))
+def MEntM : ML -> ML -> Prop := fun (src : ML) (tgt : ML) => forall (s : MSt), MSat src s -> Holds (mEnt src tgt) -> MSat tgt s
+theorem mEnt_sound : forall (src : ML) (tgt : ML), MEntM src tgt
+  by term fun (src : ML) => mlInd (MEntM src)
+    (fun (s : MSt) (h : MSat src s) (y : Holds yes) => truth)
+    (fun (q : N) (c : N) (k : N) (t : ML) (ih : MEntM src t) (s : MSt) (h : MSat src s) (y : Holds (andB (mHas q c k src) (mEnt src t))) =>
+      both_intro (MemAt q c k s) (MSat t s)
+        (mHas_sound q c k src s h (e_l (mHas q c k src) (mEnt src t) y))
+        (ih s h (e_r (mHas q c k src) (mEnt src t) y)))
+def EntCM : CA -> CA -> Prop := fun (src : CA) (tgt : CA) => forall (s : MSt), caSat src s -> Holds (entC src tgt) -> caSat tgt s
+theorem entC_sound : forall (src : CA) (tgt : CA), EntCM src tgt
+  by term caInd (fun (src : CA) => forall (tgt : CA), EntCM src tgt) (fun (a : AL) (q : QL) (m : ML) (l : LL) (w : WFL) =>
+    caInd (EntCM (caMk a q m l w)) (fun (a2 : AL) (q2 : QL) (m2 : ML) (l2 : LL) (w2 : WFL) (s : MSt) (h2 : Both (CS a q m s) (XS l w s))
+      (y2 : Holds (andB (andB (ent a a2) (andB (qEnt q q2) (mEnt m m2))) (andB (lEnt l l2) (wEnt a l w w2)))) =>
+      (fun (h : CS a q m s) (y : Holds (andB (ent a a2) (andB (qEnt q q2) (mEnt m m2)))) (hx : XS l w s) (yl : Holds (andB (lEnt l l2) (wEnt a l w w2))) =>
+        both_intro (CS a2 q2 m2 s) (XS l2 w2 s)
+          (cs_intro a2 q2 m2 s (cs0 a q m s h)
+            (ent_sound a a2 s (cs1 a q m s h) (e_l (ent a a2) (andB (qEnt q q2) (mEnt m m2)) y))
+            (qEnt_sound q q2 s (cs2 a q m s h) (e_l (qEnt q q2) (mEnt m m2) (e_r (ent a a2) (andB (qEnt q q2) (mEnt m m2)) y)))
+            (mEnt_sound m m2 s (cs3 a q m s h) (e_r (qEnt q q2) (mEnt m m2) (e_r (ent a a2) (andB (qEnt q q2) (mEnt m m2)) y))))
+          (both_intro (LSat l2 s) (WSat w2 s)
+            (lEnt_sound l l2 s (both_left (LSat l s) (WSat w s) hx) (e_l (lEnt l l2) (wEnt a l w w2) yl))
+            (wEnt_sound a l w s (cs0 a q m s h) (cs1 a q m s h) (both_left (LSat l s) (WSat w s) hx) (both_right (LSat l s) (WSat w s) hx) w2 (e_r (lEnt l l2) (wEnt a l w w2) yl))))
+        (both_left (CS a q m s) (XS l w s) h2)
+        (e_l (andB (ent a a2) (andB (qEnt q q2) (mEnt m m2))) (andB (lEnt l l2) (wEnt a l w w2)) y2)
+        (both_right (CS a q m s) (XS l w s) h2)
+        (e_r (andB (ent a a2) (andB (qEnt q q2) (mEnt m m2))) (andB (lEnt l l2) (wEnt a l w w2)) y2)))

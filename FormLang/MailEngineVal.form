@@ -1,0 +1,97 @@
+import MailNVal
+
+# L3 part 1 of the KServiceDeviceImage `history` port: the guest engine
+# (gstep, interpret, engine) respects value equality. Generic, by induction
+# over the instruction count; no finite enumeration.
+# PROVED, no axioms: ev_gstep, ev_interpret, ev_engine (VEq/BSEq inputs give
+# ONEq outputs), plus helpers ev_pick, ev_onBind, ev_lenU, ev_bsAt.
+
+def ONEq : spON -> spON -> Prop := fun (o p : spON) =>
+  ONRec (fun (x : spON) => Prop) (ONRec (fun (x : spON) => Prop) Truth (fun (v2 : N) => Falsity) p)
+    (fun (v : N) => ONRec (fun (x : spON) => Prop) Falsity (fun (v2 : N) => VEq v v2) p) o
+def onInd : forall (C : spON -> Prop), C ONNone -> (forall (v : N), C (ONSome v)) -> forall (x : spON), C x := %rec
+def Rel : Type -> Type := fun (A : Type) => A -> A -> Prop
+# Rewrite both sides by definitional/proved equalities.
+theorem ev_rw2 (A : Type) (R : Rel A) (x x1 y y1 : A) (ex : Eq A x x1) (ey : Eq A y y1) (h : R x1 y1) : R x y :=
+  @eq_subst A x1 x (fun (z : A) => R z y) (@eq_symm A x x1 ex) (@eq_subst A y1 y (fun (z : A) => R x1 z) (@eq_symm A y y1 ey) h)
+theorem ev_pick (A : Type) (R : Rel A) (b b2 : Bit) (eb : Eq Bit b b2) (x x2 y y2 : A) (hx : R x x2) (hy : R y y2) : R (pick A b x y) (pick A b2 x2 y2) :=
+  @eq_subst Bit b b2 (fun (z : Bit) => R (pick A b x y) (pick A z x2 y2)) eb
+    (bitInd (fun (c : Bit) => R (pick A c x y) (pick A c x2 y2)) hx hy b)
+theorem ev_onBind (o o2 : spON) (eo : ONEq o o2) (k k2 : N -> spON) (ek : forall (v v2 : N), VEq v v2 -> ONEq (k v) (k2 v2)) : ONEq (onBind o k) (onBind o2 k2) :=
+  onInd (fun (x : spON) => ONEq x o2 -> ONEq (onBind x k) (onBind o2 k2))
+    (onInd (fun (y : spON) => ONEq ONNone y -> ONEq ONNone (onBind y k2)) (fun (t : Truth) => t) (fun (v2 : N) (f : Falsity) => f (ONEq ONNone (k2 v2))) o2)
+    (fun (v : N) => onInd (fun (y : spON) => ONEq (ONSome v) y -> ONEq (k v) (onBind y k2)) (fun (f : Falsity) => f (ONEq (k v) ONNone)) (fun (v2 : N) (e : VEq v v2) => ek v v2 e) o2)
+    o eo
+
+# gstep.
+def evG : N -> N -> spON := fun (a o : N) =>
+  pick spON (neq o nz) (ONSome a) (pick spON (neq o k1) (ONSome (byteOf (nadd a k1))) (pick spON (neq o sp_k2) (ONSome (byteOf (nadd a k255))) ONNone))
+theorem ev_gstep (a a2 op op2 : N) (ea : VEq a a2) (eo : VEq op op2) : ONEq (gstep a op) (gstep a2 op2) :=
+  ev_rw2 spON ONEq (gstep a op) (evG a op) (gstep a2 op2) (evG a2 op2)
+    (mf_n spON op (fun (o : N) => evG a o)) (mf_n spON op2 (fun (o : N) => evG a2 o))
+    (ev_pick spON ONEq (neq op nz) (neq op2 nz) (nv_neq op op2 nz nz eo (eq_refl (val nz))) (ONSome a) (ONSome a2) (pick spON (neq op k1) (ONSome (byteOf (nadd a k1))) (pick spON (neq op sp_k2) (ONSome (byteOf (nadd a k255))) ONNone)) (pick spON (neq op2 k1) (ONSome (byteOf (nadd a2 k1))) (pick spON (neq op2 sp_k2) (ONSome (byteOf (nadd a2 k255))) ONNone)) ea
+      (ev_pick spON ONEq (neq op k1) (neq op2 k1) (nv_neq op op2 k1 k1 eo (eq_refl (val k1))) (ONSome (byteOf (nadd a k1))) (ONSome (byteOf (nadd a2 k1))) (pick spON (neq op sp_k2) (ONSome (byteOf (nadd a k255))) ONNone) (pick spON (neq op2 sp_k2) (ONSome (byteOf (nadd a2 k255))) ONNone)
+        (nv_byteOf (nadd a k1) (nadd a2 k1) (nv_nadd a a2 k1 k1 ea (eq_refl (val k1))))
+        (ev_pick spON ONEq (neq op sp_k2) (neq op2 sp_k2) (nv_neq op op2 sp_k2 sp_k2 eo (eq_refl (val sp_k2))) (ONSome (byteOf (nadd a k255))) (ONSome (byteOf (nadd a2 k255))) ONNone ONNone
+          (nv_byteOf (nadd a k255) (nadd a2 k255) (nv_nadd a a2 k255 k255 ea (eq_refl (val k255)))) truth)))
+
+# interpret: by induction on the instruction count n, for pointwise
+# value-equal programs m, m2.
+def MEq : (Nat -> N) -> (Nat -> N) -> Prop := fun (m m2 : Nat -> N) => forall (p : Nat), VEq (m p) (m2 p)
+def evR : (Nat -> N) -> Nat -> N -> Nat -> Nat -> spON := fun (m : Nat -> N) (n : Nat) =>
+  natRec (fun (x : Nat) => N -> Nat -> Nat -> spON) (fun (a : N) (p g : Nat) => ONSome a)
+    (fun (k : Nat) (r : N -> Nat -> Nat -> spON) (a : N) (p g : Nat) =>
+      pick spON (isZero g) ONNone (onBind (gstep a (m p)) (fun (b : N) => fN spON b (fun (c : N) => r c (succ p) (pred g))))) n
+def EvI : (Nat -> N) -> (Nat -> N) -> Nat -> Prop := fun (m m2 : Nat -> N) (n : Nat) => forall (a a2 : N), VEq a a2 -> forall (p g : Nat), ONEq (evR m n a p g) (evR m2 n a2 p g)
+theorem ev_interp (m m2 : Nat -> N) (em : MEq m m2) : forall (n : Nat), EvI m m2 n :=
+  natInd (EvI m m2) (fun (a a2 : N) (ea : VEq a a2) (p g : Nat) => ea)
+    (fun (n : Nat) (ih : EvI m m2 n) (a a2 : N) (ea : VEq a a2) (p g : Nat) =>
+      ev_pick spON ONEq (isZero g) (isZero g) (eq_refl (isZero g)) ONNone ONNone
+        (onBind (gstep a (m p)) (fun (b : N) => fN spON b (fun (c : N) => evR m n c (succ p) (pred g))))
+        (onBind (gstep a2 (m2 p)) (fun (b : N) => fN spON b (fun (c : N) => evR m2 n c (succ p) (pred g))))
+        truth
+        (ev_onBind (gstep a (m p)) (gstep a2 (m2 p)) (ev_gstep a a2 (m p) (m2 p) ea (em p))
+          (fun (b : N) => fN spON b (fun (c : N) => evR m n c (succ p) (pred g)))
+          (fun (b : N) => fN spON b (fun (c : N) => evR m2 n c (succ p) (pred g)))
+          (fun (v v2 : N) (ev : VEq v v2) =>
+            ev_rw2 spON ONEq (fN spON v (fun (c : N) => evR m n c (succ p) (pred g))) (evR m n v (succ p) (pred g))
+              (fN spON v2 (fun (c : N) => evR m2 n c (succ p) (pred g))) (evR m2 n v2 (succ p) (pred g))
+              (mf_n spON v (fun (c : N) => evR m n c (succ p) (pred g))) (mf_n spON v2 (fun (c : N) => evR m2 n c (succ p) (pred g)))
+              (ih v v2 ev (succ p) (pred g)))))
+theorem ev_interpret (m m2 : Nat -> N) (em : MEq m m2) (a a2 : N) (ea : VEq a a2) (p n g : Nat) : ONEq (interpret m a p n g) (interpret m2 a2 p n g) :=
+  ev_interp m m2 em n a a2 ea p g
+
+# List helpers.
+def bsInd2 : forall (C : BS -> Prop), C bsNil -> (forall (h : N) (t : BS), C t -> C (bsCons h t)) -> forall (l : BS), C l := %rec
+def EvL : BS -> Prop := fun (l : BS) => forall (l2 : BS), BSEq l l2 -> Eq Nat (bsLenU l) (bsLenU l2)
+theorem ev_lenU : forall (l : BS), EvL l :=
+  bsInd2 EvL
+    (bsCase (fun (l2 : BS) => BSEq bsNil l2 -> Eq Nat zero (bsLenU l2)) (fun (t : Truth) => eq_refl zero) (fun (h2 : N) (t2 : BS) (f : Falsity) => f (Eq Nat zero (succ (bsLenU t2)))))
+    (fun (h : N) (t : BS) (ih : EvL t) =>
+      bsCase (fun (l2 : BS) => BSEq (bsCons h t) l2 -> Eq Nat (succ (bsLenU t)) (bsLenU l2))
+        (fun (f : Falsity) => f (Eq Nat (succ (bsLenU t)) zero))
+        (fun (h2 : N) (t2 : BS) (e : And (VEq h h2) (BSEq t t2)) => @eq_congr Nat Nat (bsLenU t) (bsLenU t2) succ (ih t2 (@and_right (VEq h h2) (BSEq t t2) e))))
+theorem ev_head_tail (l l2 : BS) (e : BSEq l l2) : And (VEq (bsHead l) (bsHead l2)) (BSEq (bsTail l) (bsTail l2)) :=
+  bsCase (fun (x : BS) => BSEq x l2 -> And (VEq (bsHead x) (bsHead l2)) (BSEq (bsTail x) (bsTail l2)))
+    (bsCase (fun (y : BS) => BSEq bsNil y -> And (VEq nz (bsHead y)) (BSEq bsNil (bsTail y)))
+      (fun (t : Truth) => @and_intro (VEq nz nz) Truth (eq_refl (val nz)) truth)
+      (fun (h2 : N) (t2 : BS) (f : Falsity) => f (And (VEq nz h2) (BSEq bsNil t2))) l2)
+    (fun (h : N) (t : BS) => bsCase (fun (y : BS) => BSEq (bsCons h t) y -> And (VEq h (bsHead y)) (BSEq t (bsTail y)))
+      (fun (f : Falsity) => f (And (VEq h nz) (BSEq t bsNil)))
+      (fun (h2 : N) (t2 : BS) (e2 : And (VEq h h2) (BSEq t t2)) => e2) l2)
+    l e
+def evDrop : BS -> Nat -> BS := fun (l : BS) (i : Nat) => natRec (fun (x : Nat) => BS) l (fun (x : Nat) (r : BS) => bsTail r) i
+theorem ev_drop (l l2 : BS) (e : BSEq l l2) : forall (i : Nat), BSEq (evDrop l i) (evDrop l2 i) :=
+  natInd (fun (i : Nat) => BSEq (evDrop l i) (evDrop l2 i)) e
+    (fun (i : Nat) (ih : BSEq (evDrop l i) (evDrop l2 i)) => @and_right (VEq (bsHead (evDrop l i)) (bsHead (evDrop l2 i))) (BSEq (bsTail (evDrop l i)) (bsTail (evDrop l2 i))) (ev_head_tail (evDrop l i) (evDrop l2 i) ih))
+theorem ev_bsAt (l l2 : BS) (e : BSEq l l2) : MEq (bsAt l) (bsAt l2) := fun (i : Nat) =>
+  @and_left (VEq (bsHead (evDrop l i)) (bsHead (evDrop l2 i))) (BSEq (bsTail (evDrop l i)) (bsTail (evDrop l2 i))) (ev_head_tail (evDrop l i) (evDrop l2 i) (ev_drop l l2 e i))
+
+# engine.
+def evE : N -> BS -> spON := fun (arg : N) (code : BS) => onBind (interpret (bsAt code) arg zero (bsLenU code) (bsLenU code)) (fun (v : N) => ONSome (byteOf v))
+theorem ev_engine (a a2 : N) (ea : VEq a a2) (b b2 : BS) (eb : BSEq b b2) : ONEq (engine a b) (engine a2 b2) :=
+  ev_rw2 spON ONEq (engine a b) (evE a b) (engine a2 b2) (evE a2 b2) (engine_interp a b) (engine_interp a2 b2)
+    (@eq_subst Nat (bsLenU b) (bsLenU b2) (fun (z : Nat) => ONEq (evE a b) (onBind (interpret (bsAt b2) a2 zero z z) (fun (v : N) => ONSome (byteOf v)))) (ev_lenU b b2 eb)
+      (ev_onBind (interpret (bsAt b) a zero (bsLenU b) (bsLenU b)) (interpret (bsAt b2) a2 zero (bsLenU b) (bsLenU b))
+        (ev_interpret (bsAt b) (bsAt b2) (ev_bsAt b b2 eb) a a2 ea zero (bsLenU b) (bsLenU b))
+        (fun (v : N) => ONSome (byteOf v)) (fun (v : N) => ONSome (byteOf v)) (fun (v v2 : N) (e : VEq v v2) => nv_byteOf v v2 e)))

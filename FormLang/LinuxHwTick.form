@@ -1,0 +1,136 @@
+import LinuxHwHost
+import LinuxTrace
+
+# Register-allocated backend, step 10: one native step as an LRoute, so
+# the existing LTrace composition applies. The hardware file is hidden:
+# from every file that agrees with the ISA bank, the installed bytes at p
+# run to q and leave a file that agrees with t. Event 0 only (exits are
+# separate). nx is where the bytes end; with variable-length placement it
+# is the next instruction's offset.
+def HTick : Count -> (Count -> Count) -> Count -> LImage -> LRoute :=
+  fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (p : Count) (s : MSt) (q : Count) (t : MSt) =>
+  forall (H : Regs), HwAgree h s H -> forall (Z : Prop),
+    (forall (bs : LBytes) (U : Regs), T p bs -> HwAgree h t U -> HRunH w h lim (addN p (lLength bs)) bs s H q t U zeroN -> Z) -> Z
+def HStepOK : Count -> (Count -> Count) -> Count -> Count -> LBytes -> MSt -> Count -> MSt -> (Regs -> Regs) -> Prop :=
+  fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (bs : LBytes) (s : MSt) (q : Count) (t : MSt) (Uf : Regs -> Regs) =>
+  forall (H : Regs), HwAgree h s H -> Both (HwAgree h t (Uf H)) (HRunH w h lim nx bs s H q t (Uf H) zeroN)
+theorem tick_of : forall (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (p : Count) (s : MSt) (q : Count) (t : MSt) (bs : LBytes) (Uf : Regs -> Regs),
+    T p bs -> HStepOK w h lim (addN p (lLength bs)) bs s q t Uf -> HTick w h lim T p s q t
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (T : LImage) (p : Count) (s : MSt) (q : Count) (t : MSt) (bs : LBytes) (Uf : Regs -> Regs)
+    (at : T p bs) (ok : HStepOK w h lim (addN p (lLength bs)) bs s q t Uf) (H : Regs) (ag : HwAgree h s H) (Z : Prop)
+    (k : forall (b : LBytes) (U : Regs), T p b -> HwAgree h t U -> HRunH w h lim (addN p (lLength b)) b s H q t U zeroN -> Z) =>
+    k bs (Uf H) at (both_left (HwAgree h t (Uf H)) (HRunH w h lim (addN p (lLength bs)) bs s H q t (Uf H) zeroN) (ok H ag))
+      (both_right (HwAgree h t (Uf H)) (HRunH w h lim (addN p (lLength bs)) bs s H q t (Uf H) zeroN) (ok H ag))
+theorem step_add : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (i : Count) (j : Count) (pi : LBytes -> LBytes) (pj : LBytes -> LBytes) (pr : LBytes -> LBytes) (Hf : Regs -> Word -> Regs) (x : Count) (y : Count),
+    HwInj h -> SrcOK h i pi -> ArgOK w h j pj -> DstOK h r pr Hf -> ResultW (regs s i) x -> ResultW (regs s j) y -> RvWithin w (addN x y) -> HStepOK w h lim nx (pi (pj (pr lNil))) s nx (execB (addI r i j) s) (fun (H : Regs) => Hf H (hwG s i j))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (i : Count) (j : Count) (pi : LBytes -> LBytes) (pj : LBytes -> LBytes) (pr : LBytes -> LBytes) (Hf : Regs -> Word -> Regs) (x : Count) (y : Count) (inj : HwInj h) (so : SrcOK h i pi) (ao : ArgOK w h j pj) (dok : DstOK h r pr Hf) (hx : ResultW (regs s i) x) (hy : ResultW (regs s j) y) (fit : RvWithin w (addN x y)) (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (execB (addI r i j) s) ((fun (H : Regs) => Hf H (hwG s i j)) H)) (HRunH w h lim nx (pi (pj (pr lNil))) s H nx (execB (addI r i j) s) ((fun (H : Regs) => Hf H (hwG s i j)) H) zeroN)
+      (hw_add_agree h s H r i j pr Hf dok ag inj) ((hrunx_lift w h lim nx s H (pi (pj (pr lNil))) nx (execB (addI r i j) s) (Hf H (hwG s i j)) zeroN (hrunm_lift w h lim nx s H (pi (pj (pr lNil))) nx (execB (addI r i j) s) (Hf H (hwG s i j)) zeroN (hrun_lift w h lim nx (pi (pj (pr lNil))) s H nx (execB (addI r i j) s) (Hf H (hwG s i j)) zeroN (hw_add w h nx s H r i j pi pj pr Hf x y so ao dok ag hx hy fit)))))
+theorem step_sub : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (i : Count) (j : Count) (pi : LBytes -> LBytes) (pj : LBytes -> LBytes) (pr : LBytes -> LBytes) (Hf : Regs -> Word -> Regs) (x : Count) (y : Count),
+    HwInj h -> SrcOK h i pi -> ArgMOK w h j pj -> DstOK h r pr Hf -> ResultW (regs s i) x -> ResultW (regs s j) y -> IsCount w -> RvWithin w x -> RvWithin w y -> HStepOK w h lim nx (pi (pj (pr lNil))) s nx (execB (subI r i j) s) (fun (H : Regs) => Hf H (hwS s i j))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (i : Count) (j : Count) (pi : LBytes -> LBytes) (pj : LBytes -> LBytes) (pr : LBytes -> LBytes) (Hf : Regs -> Word -> Regs) (x : Count) (y : Count) (inj : HwInj h) (so : SrcOK h i pi) (ao : ArgMOK w h j pj) (dok : DstOK h r pr Hf) (hx : ResultW (regs s i) x) (hy : ResultW (regs s j) y) (hw : IsCount w) (fx : RvWithin w x) (fy : RvWithin w y) (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (execB (subI r i j) s) ((fun (H : Regs) => Hf H (hwS s i j)) H)) (HRunH w h lim nx (pi (pj (pr lNil))) s H nx (execB (subI r i j) s) ((fun (H : Regs) => Hf H (hwS s i j)) H) zeroN)
+      (both_right (forall (R : HPath), HSave h R -> HBankSave h R -> HDst h R r pr Hf) (forall (s : MSt) (H : Regs) (v : Word), HwAgree h s H -> HwInj h -> HwAgree h (setReg s r v) (Hf H v)) dok s H (hwS s i j) ag inj) ((hrunx_lift w h lim nx s H (pi (pj (pr lNil))) nx (execB (subI r i j) s) (Hf H (hwS s i j)) zeroN (hrunm_lift w h lim nx s H (pi (pj (pr lNil))) nx (execB (subI r i j) s) (Hf H (hwS s i j)) zeroN (hrun_lift w h lim nx (pi (pj (pr lNil))) s H nx (execB (subI r i j) s) (Hf H (hwS s i j)) zeroN (hw_sub w h nx s H r i j pi pj pr Hf x y so ao dok ag hx hy hw fx fy)))))
+theorem step_li_lo : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (v : Count) (k : Count) (lo : Count),
+    HwInj h -> HwHome h r k -> HwSplit k lo zeroN -> RvWithin hLim32 v -> HStepOK w h lim nx (hB8 lo (lField w4 v zeroN lNil)) s nx (execB (li r v) s) (fun (H : Regs) => updW H (EqN k) (EqN v))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (v : Count) (k : Count) (lo : Count) (inj : HwInj h) (hk : HwHome h r k) (sp : HwSplit k lo zeroN) (fit : RvWithin hLim32 v) (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (execB (li r v) s) ((fun (H : Regs) => updW H (EqN k) (EqN v)) H)) (HRunH w h lim nx (hB8 lo (lField w4 v zeroN lNil)) s H nx (execB (li r v) s) ((fun (H : Regs) => updW H (EqN k) (EqN v)) H) zeroN)
+      (hw_li_agree h s H r k v ag inj hk) (hrunx_lift w h lim nx s H (hB8 lo (lField w4 v zeroN lNil)) nx (execB (li r v) s) ((fun (H : Regs) => updW H (EqN k) (EqN v)) H) zeroN (hrunm_lift w h lim nx s H (hB8 lo (lField w4 v zeroN lNil)) nx (execB (li r v) s) ((fun (H : Regs) => updW H (EqN k) (EqN v)) H) zeroN (hrun_lift w h lim nx (hB8 lo (lField w4 v zeroN lNil)) s H nx (execB (li r v) s) ((fun (H : Regs) => updW H (EqN k) (EqN v)) H) zeroN (hw_li_lo w h nx s H r v k lo hk sp fit))))
+theorem step_li_hi : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (v : Count) (k : Count) (lo : Count),
+    HwInj h -> HwHome h r k -> HwSplit k lo w1 -> RvWithin hLim32 v -> HStepOK w h lim nx (x41 (hB8 lo (lField w4 v zeroN lNil))) s nx (execB (li r v) s) (fun (H : Regs) => updW H (EqN k) (EqN v))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (v : Count) (k : Count) (lo : Count) (inj : HwInj h) (hk : HwHome h r k) (sp : HwSplit k lo w1) (fit : RvWithin hLim32 v) (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (execB (li r v) s) ((fun (H : Regs) => updW H (EqN k) (EqN v)) H)) (HRunH w h lim nx (x41 (hB8 lo (lField w4 v zeroN lNil))) s H nx (execB (li r v) s) ((fun (H : Regs) => updW H (EqN k) (EqN v)) H) zeroN)
+      (hw_li_agree h s H r k v ag inj hk) (hrunx_lift w h lim nx s H (x41 (hB8 lo (lField w4 v zeroN lNil))) nx (execB (li r v) s) ((fun (H : Regs) => updW H (EqN k) (EqN v)) H) zeroN (hrunm_lift w h lim nx s H (x41 (hB8 lo (lField w4 v zeroN lNil))) nx (execB (li r v) s) ((fun (H : Regs) => updW H (EqN k) (EqN v)) H) zeroN (hrun_lift w h lim nx (x41 (hB8 lo (lField w4 v zeroN lNil))) s H nx (execB (li r v) s) ((fun (H : Regs) => updW H (EqN k) (EqN v)) H) zeroN (hw_li_hi w h nx s H r v k lo hk sp fit))))
+theorem step_li_wide : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (v : Count) (k : Count) (lo : Count) (b : Count) (pad : LBytes -> LBytes),
+    HwInj h -> PadOK pad -> HwHome h r k -> HwSplit k lo b -> RvWithin w v -> HStepOK w h lim nx (pad (hRexB b (hB8 lo (lField w8 v zeroN lNil)))) s nx (execB (li r v) s) (fun (H : Regs) => updW H (EqN k) (EqN v))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (v : Count) (k : Count) (lo : Count) (b : Count) (pad : LBytes -> LBytes) (inj : HwInj h) (po : PadOK pad) (hk : HwHome h r k) (sp : HwSplit k lo b) (fit : RvWithin w v) (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (execB (li r v) s) ((fun (H : Regs) => updW H (EqN k) (EqN v)) H)) (HRunH w h lim nx (pad (hRexB b (hB8 lo (lField w8 v zeroN lNil)))) s H nx (execB (li r v) s) ((fun (H : Regs) => updW H (EqN k) (EqN v)) H) zeroN)
+      (hw_li_agree h s H r k v ag inj hk) (hrunx_lift w h lim nx s H (pad (hRexB b (hB8 lo (lField w8 v zeroN lNil)))) nx (execB (li r v) s) ((fun (H : Regs) => updW H (EqN k) (EqN v)) H) zeroN (hrunm_lift w h lim nx s H (pad (hRexB b (hB8 lo (lField w8 v zeroN lNil)))) nx (execB (li r v) s) ((fun (H : Regs) => updW H (EqN k) (EqN v)) H) zeroN (hrun_lift w h lim nx (pad (hRexB b (hB8 lo (lField w8 v zeroN lNil)))) s H nx (execB (li r v) s) ((fun (H : Regs) => updW H (EqN k) (EqN v)) H) zeroN (hw_li_wide w h nx s H r v k lo b pad po hk sp fit))))
+theorem step_li_bank : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (v : Count) (a : Count),
+    HwBanked h r -> LHome r a -> RvWithin hLim31 v -> HStepOK w h lim nx (x48 (xc7 (x45 (lByte a (lField w4 v zeroN lNil))))) s nx (execB (li r v) s) (fun (H : Regs) => H)
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (v : Count) (a : Count) (nb : HwBanked h r) (ha : LHome r a) (fit : RvWithin hLim31 v) (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (execB (li r v) s) ((fun (H : Regs) => H) H)) (HRunH w h lim nx (x48 (xc7 (x45 (lByte a (lField w4 v zeroN lNil))))) s H nx (execB (li r v) s) ((fun (H : Regs) => H) H) zeroN)
+      (hw_li_agree_bank h s H r v ag nb) (hrunx_lift w h lim nx s H (x48 (xc7 (x45 (lByte a (lField w4 v zeroN lNil))))) nx (execB (li r v) s) ((fun (H : Regs) => H) H) zeroN (hrunm_lift w h lim nx s H (x48 (xc7 (x45 (lByte a (lField w4 v zeroN lNil))))) nx (execB (li r v) s) ((fun (H : Regs) => H) H) zeroN (hrun_lift w h lim nx (x48 (xc7 (x45 (lByte a (lField w4 v zeroN lNil))))) s H nx (execB (li r v) s) ((fun (H : Regs) => H) H) zeroN (hw_li_bank w h nx s H r v a nb ha fit))))
+theorem step_li_wide_bank : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (v : Count) (a : Count) (pad : LBytes -> LBytes),
+    PadOK pad -> HwBanked h r -> LHome r a -> RvWithin w v -> HStepOK w h lim nx (pad (x48 (xb8 (lField w8 v zeroN (x48 (x89 (x45 (lByte a lNil)))))))) s nx (execB (li r v) s) (fun (H : Regs) => H)
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (v : Count) (a : Count) (pad : LBytes -> LBytes) (po : PadOK pad) (nb : HwBanked h r) (ha : LHome r a) (fit : RvWithin w v) (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (execB (li r v) s) ((fun (H : Regs) => H) H)) (HRunH w h lim nx (pad (x48 (xb8 (lField w8 v zeroN (x48 (x89 (x45 (lByte a lNil)))))))) s H nx (execB (li r v) s) ((fun (H : Regs) => H) H) zeroN)
+      (hw_li_agree_bank h s H r v ag nb) (hrunx_lift w h lim nx s H (pad (x48 (xb8 (lField w8 v zeroN (x48 (x89 (x45 (lByte a lNil)))))))) nx (execB (li r v) s) ((fun (H : Regs) => H) H) zeroN (hrunm_lift w h lim nx s H (pad (x48 (xb8 (lField w8 v zeroN (x48 (x89 (x45 (lByte a lNil)))))))) nx (execB (li r v) s) ((fun (H : Regs) => H) H) zeroN (hrun_lift w h lim nx (pad (x48 (xb8 (lField w8 v zeroN (x48 (x89 (x45 (lByte a lNil)))))))) s H nx (execB (li r v) s) ((fun (H : Regs) => H) H) zeroN (hw_li_wide_bank w h nx s H r v a pad po nb ha fit))))
+theorem step_ld_hw : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (k : Count) (lo : Count) (b : Count),
+    HwInj h -> IdxOK h i c clo cb pi -> HwHome h r k -> HwSplit k lo b -> ResultW (regs s i) x -> LtN x lim -> HStepOK w h lim nx (pi (hGuard cb clo u v (hAcc x8b b lo cb clo lNil))) s nx (execB (ld r i) s) (fun (H : Regs) => updW H (EqN k) (bindW (regs s i) (mem s)))
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (k : Count) (lo : Count) (b : Count) (inj : HwInj h) (io : IdxOK h i c clo cb pi) (hk : HwHome h r k) (sp : HwSplit k lo b) (hx : ResultW (regs s i) x) (inb : LtN x lim) (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (execB (ld r i) s) ((fun (H : Regs) => updW H (EqN k) (bindW (regs s i) (mem s))) H)) (HRunH w h lim nx (pi (hGuard cb clo u v (hAcc x8b b lo cb clo lNil))) s H nx (execB (ld r i) s) ((fun (H : Regs) => updW H (EqN k) (bindW (regs s i) (mem s))) H) zeroN)
+      (hw_ld_agree h s H r i k ag inj hk) (hrunx_lift w h lim nx s H (pi (hGuard cb clo u v (hAcc x8b b lo cb clo lNil))) nx (execB (ld r i) s) ((fun (H : Regs) => updW H (EqN k) (bindW (regs s i) (mem s))) H) zeroN (hrunm_lift w h lim nx s H (pi (hGuard cb clo u v (hAcc x8b b lo cb clo lNil))) nx (execB (ld r i) s) ((fun (H : Regs) => updW H (EqN k) (bindW (regs s i) (mem s))) H) zeroN (hw_ld_hw w h lim nx s H r i c clo cb pi u v x k lo b io hk sp ag hx inb)))
+theorem step_ld_bank : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (a : Count),
+    IdxOK h i c clo cb pi -> HwBanked h r -> LHome r a -> ResultW (regs s i) x -> LtN x lim -> HStepOK w h lim nx (pi (hGuard cb clo u v (hAcc x8b zeroN zeroN cb clo (x48 (x89 (x45 (lByte a lNil))))))) s nx (execB (ld r i) s) (fun (H : Regs) => H)
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (a : Count) (io : IdxOK h i c clo cb pi) (nb : HwBanked h r) (ha : LHome r a) (hx : ResultW (regs s i) x) (inb : LtN x lim) (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (execB (ld r i) s) ((fun (H : Regs) => H) H)) (HRunH w h lim nx (pi (hGuard cb clo u v (hAcc x8b zeroN zeroN cb clo (x48 (x89 (x45 (lByte a lNil))))))) s H nx (execB (ld r i) s) ((fun (H : Regs) => H) H) zeroN)
+      (hw_ld_agree_bank h s H r i ag nb) (hrunx_lift w h lim nx s H (pi (hGuard cb clo u v (hAcc x8b zeroN zeroN cb clo (x48 (x89 (x45 (lByte a lNil))))))) nx (execB (ld r i) s) ((fun (H : Regs) => H) H) zeroN (hrunm_lift w h lim nx s H (pi (hGuard cb clo u v (hAcc x8b zeroN zeroN cb clo (x48 (x89 (x45 (lByte a lNil))))))) nx (execB (ld r i) s) ((fun (H : Regs) => H) H) zeroN (hw_ld_bank w h lim nx s H r i c clo cb pi u v x a io nb ha ag hx inb)))
+theorem step_st : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (j : Count) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes),
+    IdxOK h i c clo cb pi -> ValOK h j y ylo yb pj -> ResultW (regs s i) x -> LtN x lim -> HStepOK w h lim nx (pj (pi (hGuard cb clo u v (hAcc x89 yb ylo cb clo lNil)))) s nx (execB (st i j) s) (fun (H : Regs) => H)
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (i : Count) (c : Count) (clo : Count) (cb : Count) (pi : LBytes -> LBytes) (u : Count) (v : Count) (x : Count) (j : Count) (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (io : IdxOK h i c clo cb pi) (vo : ValOK h j y ylo yb pj) (hx : ResultW (regs s i) x) (inb : LtN x lim) (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (execB (st i j) s) ((fun (H : Regs) => H) H)) (HRunH w h lim nx (pj (pi (hGuard cb clo u v (hAcc x89 yb ylo cb clo lNil)))) s H nx (execB (st i j) s) ((fun (H : Regs) => H) H) zeroN)
+      (hw_st_agree h s H i j ag) (hrunx_lift w h lim nx s H (pj (pi (hGuard cb clo u v (hAcc x89 yb ylo cb clo lNil)))) nx (execB (st i j) s) ((fun (H : Regs) => H) H) zeroN (hrunm_lift w h lim nx s H (pj (pi (hGuard cb clo u v (hAcc x89 yb ylo cb clo lNil)))) nx (execB (st i j) s) ((fun (H : Regs) => H) H) zeroN (hw_st w h lim nx s H r i c clo cb pi u v x j y ylo yb pj io vo ag hx inb)))
+theorem step_fence : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) ,
+    HStepOK w h lim nx (x0f (xae (xf0 lNil))) s nx (execB fence s) (fun (H : Regs) => H)
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt)   (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (execB fence s) ((fun (H : Regs) => H) H)) (HRunH w h lim nx (x0f (xae (xf0 lNil))) s H nx (execB fence s) ((fun (H : Regs) => H) H) zeroN)
+      (ag) (hrunx_lift w h lim nx s H (x0f (xae (xf0 lNil))) nx (execB fence s) ((fun (H : Regs) => H) H) zeroN (hw_fence w h lim nx s H))
+theorem step_jmp : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (u : Count) (v : Count) (q : Count),
+    EqN (addN nx u) (addN q v) -> HStepOK w h lim nx (xe9 (lField w4 u v lNil)) s q (s) (fun (H : Regs) => H)
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (u : Count) (v : Count) (q : Count) (rel : EqN (addN nx u) (addN q v)) (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (s) ((fun (H : Regs) => H) H)) (HRunH w h lim nx (xe9 (lField w4 u v lNil)) s H q (s) ((fun (H : Regs) => H) H) zeroN)
+      (ag) (hrunx_lift w h lim nx s H (xe9 (lField w4 u v lNil)) q (s) ((fun (H : Regs) => H) H) zeroN (hw_jmp w h lim nx s H u v q rel))
+theorem step_bz_taken : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count) (q : Count),
+    HwHome h r k -> HwSplit k lo b -> ZeroReg r s -> EqN (addN nx u) (addN q v) -> HStepOK w h lim nx (hTest b lo (hJz u v)) s q (s) (fun (H : Regs) => H)
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count) (q : Count) (hk : HwHome h r k) (sp : HwSplit k lo b) (z : ZeroReg r s) (rel : EqN (addN nx u) (addN q v)) (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (s) ((fun (H : Regs) => H) H)) (HRunH w h lim nx (hTest b lo (hJz u v)) s H q (s) ((fun (H : Regs) => H) H) zeroN)
+      (ag) (hrunx_lift w h lim nx s H (hTest b lo (hJz u v)) q (s) ((fun (H : Regs) => H) H) zeroN (hw_bz_taken w h lim nx s H r k lo b u v q ag hk sp z rel))
+theorem step_bz_fall : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count),
+    HwHome h r k -> HwSplit k lo b -> NZReg r s -> HStepOK w h lim nx (hTest b lo (hJz u v)) s nx (s) (fun (H : Regs) => H)
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (k : Count) (lo : Count) (b : Count) (u : Count) (v : Count) (hk : HwHome h r k) (sp : HwSplit k lo b) (nz : NZReg r s) (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (s) ((fun (H : Regs) => H) H)) (HRunH w h lim nx (hTest b lo (hJz u v)) s H nx (s) ((fun (H : Regs) => H) H) zeroN)
+      (ag) (hrunx_lift w h lim nx s H (hTest b lo (hJz u v)) nx (s) ((fun (H : Regs) => H) H) zeroN (hw_bz_fall w h lim nx s H r k lo b u v ag hk sp nz))
+theorem step_bzb_taken : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (a : Count) (u : Count) (v : Count) (q : Count),
+    HwBanked h r -> LHome r a -> ZeroReg r s -> EqN (addN nx u) (addN q v) -> HStepOK w h lim nx (hCmp0 a (hJz u v)) s q (s) (fun (H : Regs) => H)
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (a : Count) (u : Count) (v : Count) (q : Count) (nb : HwBanked h r) (ha : LHome r a) (z : ZeroReg r s) (rel : EqN (addN nx u) (addN q v)) (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (s) ((fun (H : Regs) => H) H)) (HRunH w h lim nx (hCmp0 a (hJz u v)) s H q (s) ((fun (H : Regs) => H) H) zeroN)
+      (ag) (hrunx_lift w h lim nx s H (hCmp0 a (hJz u v)) q (s) ((fun (H : Regs) => H) H) zeroN (hw_bz_taken_bank w h lim nx s H r a u v q nb ha z rel))
+theorem step_bzb_fall : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (a : Count) (u : Count) (v : Count),
+    HwBanked h r -> LHome r a -> NZReg r s -> HStepOK w h lim nx (hCmp0 a (hJz u v)) s nx (s) (fun (H : Regs) => H)
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (r : Count) (a : Count) (u : Count) (v : Count) (nb : HwBanked h r) (ha : LHome r a) (nz : NZReg r s) (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (s) ((fun (H : Regs) => H) H)) (HRunH w h lim nx (hCmp0 a (hJz u v)) s H nx (s) ((fun (H : Regs) => H) H) zeroN)
+      (ag) (hrunx_lift w h lim nx s H (hCmp0 a (hJz u v)) nx (s) ((fun (H : Regs) => H) H) zeroN (hw_bz_fall_bank w h lim nx s H r a u v nb ha nz))
+theorem step_host_A : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (i : Count) (j : Count) (pi : LBytes -> LBytes)
+    (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count),
+    IdxOK h i zeroN zeroN zeroN pi -> ValOK h j y ylo yb pj -> ResultW (regs s i) x -> LtN x lim -> LeN lim hLim32 -> (EqN x lPort -> VoidP) ->
+    HStepOK w h lim nx (pj (pi (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2)))))) s nx (execB (st i j) s) (fun (H : Regs) => H)
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (i : Count) (j : Count) (pi : LBytes -> LBytes)
+    (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count)
+    (io : IdxOK h i zeroN zeroN zeroN pi) (vo : ValOK h j y ylo yb pj) (hx : ResultW (regs s i) x) (inb : LtN x lim) (lb : LeN lim hLim32) (quiet : EqN x lPort -> VoidP)
+    (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (execB (st i j) s) H) (HRunH w h lim nx (pj (pi (hGuard zeroN zeroN u v (hAcc x89 yb ylo zeroN zeroN (hCmpA (hPortTail u2 v2)))))) s H nx (execB (st i j) s) H zeroN)
+      (hw_st_agree h s H i j ag)
+      (hw_host_quiet_A w h lim nx s H i j pi y ylo yb pj u v u2 v2 x io vo ag hx inb lb quiet)
+theorem step_host_L : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes)
+    (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count),
+    IdxOK h i c clo zeroN pi -> ValOK h j y ylo yb pj -> ResultW (regs s i) x -> LtN x lim -> LeN lim hLim32 -> (EqN x lPort -> VoidP) ->
+    HStepOK w h lim nx (pj (pi (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2)))))) s nx (execB (st i j) s) (fun (H : Regs) => H)
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes)
+    (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count)
+    (io : IdxOK h i c clo zeroN pi) (vo : ValOK h j y ylo yb pj) (hx : ResultW (regs s i) x) (inb : LtN x lim) (lb : LeN lim hLim32) (quiet : EqN x lPort -> VoidP)
+    (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (execB (st i j) s) H) (HRunH w h lim nx (pj (pi (hGuard zeroN clo u v (hAcc x89 yb ylo zeroN clo ((hCmpL clo) (hPortTail u2 v2)))))) s H nx (execB (st i j) s) H zeroN)
+      (hw_st_agree h s H i j ag)
+      (hw_host_quiet_L w h lim nx s H i j c clo pi y ylo yb pj u v u2 v2 x io vo ag hx inb lb quiet)
+theorem step_host_H : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes)
+    (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count),
+    IdxOK h i c clo w1 pi -> ValOK h j y ylo yb pj -> ResultW (regs s i) x -> LtN x lim -> LeN lim hLim32 -> (EqN x lPort -> VoidP) ->
+    HStepOK w h lim nx (pj (pi (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2)))))) s nx (execB (st i j) s) (fun (H : Regs) => H)
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (s : MSt) (i : Count) (j : Count) (c : Count) (clo : Count) (pi : LBytes -> LBytes)
+    (y : Count) (ylo : Count) (yb : Count) (pj : LBytes -> LBytes) (u : Count) (v : Count) (u2 : Count) (v2 : Count) (x : Count)
+    (io : IdxOK h i c clo w1 pi) (vo : ValOK h j y ylo yb pj) (hx : ResultW (regs s i) x) (inb : LtN x lim) (lb : LeN lim hLim32) (quiet : EqN x lPort -> VoidP)
+    (H : Regs) (ag : HwAgree h s H) =>
+    both_intro (HwAgree h (execB (st i j) s) H) (HRunH w h lim nx (pj (pi (hGuard w1 clo u v (hAcc x89 yb ylo w1 clo ((hCmpH clo) (hPortTail u2 v2)))))) s H nx (execB (st i j) s) H zeroN)
+      (hw_st_agree h s H i j ag)
+      (hw_host_quiet_H w h lim nx s H i j c clo pi y ylo yb pj u v u2 v2 x io vo ag hx inb lb quiet)

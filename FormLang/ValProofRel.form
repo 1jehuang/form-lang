@@ -1,0 +1,65 @@
+import ValProofAsn
+# Relational register facts for the reflective validator check: an entry
+# (r, q, c) says register r holds the value of register q plus constant c.
+# The witness is existential, so writes to other registers keep it by the
+# forward frame rule alone.
+def QL : Type := %type
+def qlNil : QL := %ctor
+def qlCons : N -> N -> N -> QL -> QL := %ctor
+def qlInd : forall (C : QL -> Prop), C qlNil -> (forall (r : N) (q : N) (c : N) (t : QL), C t -> C (qlCons r q c t)) -> forall (e : QL), C e := %rec
+def qlRec : forall (C : QL -> Type), C qlNil -> (forall (r : N) (q : N) (c : N) (t : QL), C t -> C (qlCons r q c t)) -> forall (e : QL), C e := %rec
+def qlRecT2 : forall (C : QL -> Type2), C qlNil -> (forall (r : N) (q : N) (c : N) (t : QL), C t -> C (qlCons r q c t)) -> forall (e : QL), C e := %rec
+# Converse frame: a register other than the destination had its new value
+# before the write.
+theorem reg_back : forall (s : MSt) (rd : Count) (v : Word) (q : Count) (n : Count),
+    (EqN rd q -> VoidP) -> ResultW (regs (setReg s rd v) q) n -> ResultW (regs s q) n
+  by term fun (s : MSt) (rd : Count) (v : Word) (q : Count) (n : Count) (no : EqN rd q -> VoidP)
+    (h : ResultW (regs (setReg s rd v) q) n) =>
+    both_intro (regs s q n) (forall (x : Count), regs s q x -> EqN n x)
+      (both_left (updW (regs s) (EqN rd) v q n) (forall (x : Count), updW (regs s) (EqN rd) v q x -> EqN n x) h
+        (regs s q n) (fun (p : EqN rd q) (w : v n) => no p (regs s q n)) (fun (np : EqN rd q -> VoidP) (m : regs s q n) => m))
+      (fun (x : Count) (m : regs s q x) =>
+        both_right (updW (regs s) (EqN rd) v q n) (forall (x : Count), updW (regs s) (EqN rd) v q x -> EqN n x) h x
+          (fun (Z : Prop) (y : EqN rd q -> v x -> Z) (z : (EqN rd q -> VoidP) -> regs s q x -> Z) => z no m))
+def RelAt : N -> N -> N -> MSt -> Prop := fun (r : N) (q : N) (c : N) (s : MSt) =>
+  forall (x : Count), ResultW (regs s (cntN q)) x -> ResultW (regs s (cntN r)) (addN x (cntN c))
+def RSat : QL -> MSt -> Prop := qlRecT2 (fun (e : QL) => MSt -> Prop) (fun (s : MSt) => Truth)
+  (fun (r : N) (q : N) (c : N) (t : QL) (ih : MSt -> Prop) (s : MSt) => Both (RelAt r q c s) (ih s))
+def rdrop : N -> QL -> QL := fun (d : N) => qlRec (fun (e : QL) => QL) qlNil
+  (fun (r : N) (q : N) (c : N) (t : QL) (ih : QL) => pick QL (neq d r) ih (pick QL (neq d q) ih (qlCons r q c ih)))
+theorem rel_keep : forall (d : N) (v : Word) (r : N) (q : N) (c : N) (s : MSt),
+    (Holds (neq d r) -> Falsity) -> (Holds (neq d q) -> Falsity) -> RelAt r q c s -> RelAt r q c (setReg s (cntN d) v)
+  by term fun (d : N) (v : Word) (r : N) (q : N) (c : N) (s : MSt) (nr : Holds (neq d r) -> Falsity) (nq : Holds (neq d q) -> Falsity)
+    (h : RelAt r q c s) (x : Count) (hq : ResultW (regs (setReg s (cntN d) v) (cntN q)) x) =>
+    reg_other s (cntN d) v (cntN r) (addN x (cntN c)) (ne_N d r nr) (h x (reg_back s (cntN d) v (cntN q) x (ne_N d q nq) hq))
+def RDropM : N -> Word -> QL -> Prop := fun (d : N) (v : Word) (e : QL) =>
+  forall (s : MSt), RSat e s -> RSat (rdrop d e) (setReg s (cntN d) v)
+theorem rdrop_sound : forall (d : N) (v : Word) (e : QL), RDropM d v e
+  by term fun (d : N) (v : Word) => qlInd (RDropM d v)
+    (fun (s : MSt) (h : Truth) => h)
+    (fun (r : N) (q : N) (c : N) (t : QL) (ih : RDropM d v t) (s : MSt) (h : Both (RelAt r q c s) (RSat t s)) =>
+      bit_cases (fun (b : Bit) => RSat (pick QL b (rdrop d t) (pick QL (neq d q) (rdrop d t) (qlCons r q c (rdrop d t)))) (setReg s (cntN d) v)) (neq d r)
+        (fun (y : Holds (neq d r)) => ih s (both_right (RelAt r q c s) (RSat t s) h))
+        (fun (nr : Holds (neq d r) -> Falsity) =>
+          bit_cases (fun (b : Bit) => RSat (pick QL b (rdrop d t) (qlCons r q c (rdrop d t))) (setReg s (cntN d) v)) (neq d q)
+            (fun (y : Holds (neq d q)) => ih s (both_right (RelAt r q c s) (RSat t s) h))
+            (fun (nq : Holds (neq d q) -> Falsity) =>
+              both_intro (RelAt r q c (setReg s (cntN d) v)) (RSat (rdrop d t) (setReg s (cntN d) v))
+                (rel_keep d v r q c s nr nq (both_left (RelAt r q c s) (RSat t s) h))
+                (ih s (both_right (RelAt r q c s) (RSat t s) h)))))
+# Pointer step d := a + b with b holding constant k and d distinct from a
+# records d = a + k. An in-place step (d = a) only forgets.
+def addR : N -> N -> N -> QL -> QL := fun (d : N) (a : N) (k : N) (e : QL) =>
+  pick QL (neq d a) (rdrop d e) (qlCons d a k (rdrop d e))
+def AddW : N -> N -> MSt -> Word := fun (a : N) (b : N) (s : MSt) =>
+  bindW (regs s (cntN a)) (fun (p : Count) => bindW (regs s (cntN b)) (fun (q : Count) => EqN (addN p q)))
+theorem addR_sound : forall (d : N) (a : N) (b : N) (k : N) (e : QL) (s : MSt), ResultW (regs s (cntN b)) (cntN k) ->
+    RSat e s -> RSat (addR d a k e) (execB (addI (cntN d) (cntN a) (cntN b)) s)
+  by term fun (d : N) (a : N) (b : N) (k : N) (e : QL) (s : MSt) (hb : ResultW (regs s (cntN b)) (cntN k)) (h : RSat e s) =>
+    bit_cases (fun (z : Bit) => RSat (pick QL z (rdrop d e) (qlCons d a k (rdrop d e))) (execB (addI (cntN d) (cntN a) (cntN b)) s)) (neq d a)
+      (fun (y : Holds (neq d a)) => rdrop_sound d (AddW a b s) e s h)
+      (fun (na : Holds (neq d a) -> Falsity) =>
+        both_intro (RelAt d a k (execB (addI (cntN d) (cntN a) (cntN b)) s)) (RSat (rdrop d e) (execB (addI (cntN d) (cntN a) (cntN b)) s))
+          (fun (x : Count) (hx : ResultW (regs (execB (addI (cntN d) (cntN a) (cntN b)) s) (cntN a)) x) =>
+            val_add s (cntN d) (cntN a) (cntN b) x (cntN k) (reg_back s (cntN d) (AddW a b s) (cntN a) x (ne_N d a na) hx) hb)
+          (rdrop_sound d (AddW a b s) e s h))

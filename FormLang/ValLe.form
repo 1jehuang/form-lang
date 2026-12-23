@@ -1,0 +1,54 @@
+import BinNatLeaf
+# Binary comparison on N, sound against val. leF k a b c scans the low bits
+# with a borrow c; acceptance yields a witness D with (val a + D) + c = val b.
+# vleq a b decides val a <= val b and vlt a b decides val a < val b; both
+# reuse the adder's carry_step, so no unary comparison of large values runs.
+def leF : Nat -> N -> N -> Bit -> Bit := natRec (fun (k : Nat) => N -> N -> Bit -> Bit)
+  (fun (a : N) (b : N) (c : Bit) => notB c)
+  (fun (k : Nat) (r : N -> N -> Bit -> Bit) (a : N) (b : N) (c : Bit) => r (shr a) (shr b) (maj (low a) (notB (low b)) c))
+def vleq : N -> N -> Bit := fun (a : N) (b : N) => leF (add (nlen a) (nlen b)) a b no
+def vlt : N -> N -> Bit := fun (a : N) (b : N) => leF (add (nlen a) (nlen b)) a b yes
+# One borrow bit: b0 + 2 c' = (a0 + e) + c, with e the difference bit.
+theorem le_bit : forall (x y z : Bit), Eq Nat (add (bval y) (twice (bval (maj x (notB y) z)))) (add (add (bval x) (bval (xor3 x y z))) (bval z)) :=
+  bitInd (fun (x : Bit) => forall (y z : Bit), Eq Nat (add (bval y) (twice (bval (maj x (notB y) z)))) (add (add (bval x) (bval (xor3 x y z))) (bval z)))
+    (bitInd (fun (y : Bit) => forall (z : Bit), Eq Nat (add (bval y) (twice (bval (maj yes (notB y) z)))) (add (add one (bval (xor3 yes y z))) (bval z)))
+      (bitInd (fun (z : Bit) => Eq Nat (add one (twice (bval (maj yes no z)))) (add (add one (bval (xor3 yes yes z))) (bval z))) (eq_refl three) (eq_refl one))
+      (bitInd (fun (z : Bit) => Eq Nat (add zero (twice (bval (maj yes yes z)))) (add (add one (bval (xor3 yes no z))) (bval z))) (eq_refl two) (eq_refl two)))
+    (bitInd (fun (y : Bit) => forall (z : Bit), Eq Nat (add (bval y) (twice (bval (maj no (notB y) z)))) (add (add zero (bval (xor3 no y z))) (bval z)))
+      (bitInd (fun (z : Bit) => Eq Nat (add one (twice (bval (maj no no z)))) (add (add zero (bval (xor3 no yes z))) (bval z))) (eq_refl one) (eq_refl one))
+      (bitInd (fun (z : Bit) => Eq Nat (add zero (twice (bval (maj no yes z)))) (add (add zero (bval (xor3 no no z))) (bval z))) (eq_refl two) (eq_refl zero)))
+def LeW : Nat -> Nat -> Bit -> Prop := fun (x : Nat) (y : Nat) (c : Bit) =>
+  forall (P : Prop), (forall (d : Nat), Eq Nat (add (add x d) (bval c)) y -> P) -> P
+def LeS : Nat -> Prop := fun (k : Nat) => forall (a b : N) (c : Bit), Holds (leb (nlen a) k) -> Holds (leb (nlen b) k) ->
+  Holds (leF k a b c) -> LeW (val a) (val b) c
+theorem leF_sound : forall (k : Nat), LeS k :=
+  natInd LeS
+    (fun (a b : N) (c : Bit) (ha : Holds (leb (nlen a) zero)) (hb : Holds (leb (nlen b) zero)) =>
+      bitInd (fun (c : Bit) => Holds (notB c) -> LeW (val a) (val b) c)
+        (fun (h : Holds no) => holds_no h (LeW (val a) (val b) yes))
+        (fun (h : Holds yes) (P : Prop) (k : forall (d : Nat), Eq Nat (add (add (val a) d) zero) (val b) -> P) =>
+          k zero (@eq_subst Nat zero (val a) (fun (z : Nat) => Eq Nat (add (add z zero) zero) (val b)) (@eq_symm Nat (val a) zero (len0 a ha))
+            (@eq_symm Nat (val b) zero (len0 b hb)))) c)
+    (fun (k : Nat) (ih : LeS k) (a b : N) (c : Bit) (ha : Holds (leb (nlen a) (succ k))) (hb : Holds (leb (nlen b) (succ k)))
+      (h : Holds (leF k (shr a) (shr b) (maj (low a) (notB (low b)) c))) (P : Prop) (kk : forall (d : Nat), Eq Nat (add (add (val a) d) (bval c)) (val b) -> P) =>
+      ih (shr a) (shr b) (maj (low a) (notB (low b)) c) (len_shr a k ha) (len_shr b k hb) h P
+        (fun (d : Nat) (e : Eq Nat (add (add (val (shr a)) d) (bval (maj (low a) (notB (low b)) c))) (val (shr b))) =>
+          kk (add (bval (xor3 (low a) (low b) c)) (twice d))
+            (@eq_subst Nat (add (bval (low a)) (twice (val (shr a)))) (val a)
+              (fun (z : Nat) => Eq Nat (add (add z (add (bval (xor3 (low a) (low b) c)) (twice d))) (bval c)) (val b))
+              (@eq_symm Nat (val a) (add (bval (low a)) (twice (val (shr a)))) (val_split a))
+              (@eq_subst Nat (add (bval (low b)) (twice (val (shr b)))) (val b)
+                (fun (z : Nat) => Eq Nat (add (add (add (bval (low a)) (twice (val (shr a)))) (add (bval (xor3 (low a) (low b) c)) (twice d))) (bval c)) z)
+                (@eq_symm Nat (val b) (add (bval (low b)) (twice (val (shr b)))) (val_split b))
+                (@eq_subst Nat (add (add (val (shr a)) d) (bval (maj (low a) (notB (low b)) c))) (val (shr b))
+                  (fun (z : Nat) => Eq Nat (add (add (add (bval (low a)) (twice (val (shr a)))) (add (bval (xor3 (low a) (low b) c)) (twice d))) (bval c)) (add (bval (low b)) (twice z)))
+                  e
+                  (carry_step (bval (low a)) (bval (xor3 (low a) (low b) c)) (bval c) (bval (low b)) (bval (maj (low a) (notB (low b)) c)) (val (shr a)) d
+                    (le_bit (low a) (low b) c)))))))
+theorem nleq_sound : forall (a b : N), Holds (vleq a b) -> LeW (val a) (val b) no :=
+  fun (a b : N) (h : Holds (vleq a b)) => leF_sound (add (nlen a) (nlen b)) a b no (leb_add (nlen a) (nlen b)) (leb_add_r (nlen a) (nlen b)) h
+theorem nlt_sound : forall (a b : N), Holds (vlt a b) -> LeW (val a) (val b) yes :=
+  fun (a b : N) (h : Holds (vlt a b)) => leF_sound (add (nlen a) (nlen b)) a b yes (leb_add (nlen a) (nlen b)) (leb_add_r (nlen a) (nlen b)) h
+# Regression: 2^30 - 1 < 2^30 on 31-bit literals, computed in binary.
+theorem nlt_big : Holds (vlt (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))))))))
+  (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))))))))))))) := holds_yes

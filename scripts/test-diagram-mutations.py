@@ -13,9 +13,59 @@ CASES = (
     ('DiagramRender', 'DiagramSvg', 'd_svg_bytes',
      b'dsWriteSvg g (dPlan w h bs ws)', b'dsWriteSvg g (dPlan (succ w) h bs ws)'),
     ('DiagramRender', 'DiagramIntent', 'd_price_exact',
-     b'dCharge g p (dcsFast p)', b'dCharge g p zero'),
-    ('DiagramRender', 'DiagramProblem', 'd_legible_iff',
-     b'andB (dValid g p) (dReadable g p)', b'dValid g p'),
+     b'fun (xs : DText) => dPut shared', b'fun (xs : DText) => dPut zero'),
+    ('DiagramRender', 'DiagramFused', 'dpf_parallel',
+     b'dqsLt a d', b'leb a d'),
+    ('DiagramRender', 'DiagramFused', 'dpf_fusion',
+     b'dpfRow A event w later events', b'dpfRow A event w (consL dqsTrack w later) events'),
+    ('DiagramRender', 'DiagramIntent', 'd_price_previous',
+     b'dCharge g p ink', b'dCharge g p zero'),
+    ('DiagramRender', 'DiagramProblem', 'd_legible_eq',
+     b'andB (dEarlyStems p) (andB (dValid g p)', b'andB yes (andB (dValid g p)'),
+    ('DiagramRender', 'DiagramEarly', 'd_early_stems',
+     b'xs (dcvLegs xs)', b'xs (nilL dcvLeg)'),
+    ('DiagramPairWork', 'DiagramPairWork', 'd_price_work',
+     b'(dpfEvent s t a) (succ n))\n', b'(dpfEvent s t a) n)\n'),
+    ('DiagramPairWork', 'DiagramPairWork', 'dpc_compare',
+     b'mul (length dqsLeg v) (length dqsLeg w)', b'mul (length dqsLeg v) (length dqsLeg v)'),
+    ('DiagramRender', 'DiagramGrid', 'dgr_offset_mul',
+     b'pick Nat (isZero count) zero', b'pick Nat (isZero count) one'),
+    ('DiagramOffset', 'DiagramGrid', 'dgr_one_row_mul',
+     b'dgrOffset (dgrTwice (dPitch b)) j', b'dgrOffset (dPitch b) j'),
+    ('DiagramDecimalFast', 'DiagramDecimalFast', 'ds_dec_run',
+     b'go (natDiv n dn10) (put a (natMod n dn10))', b'go (natDiv n dn9) (put a (natMod n dn10))'),
+    ('DiagramDecimalFast', 'DiagramDecimalFast', 'ds_dec_fast',
+     b'(put a zero) (dsDecRun', b'(put a one) (dsDecRun'),
+    ('DiagramDecimalFast', 'DiagramDecimalFast', 'ds_dec_digits',
+     b': DText := dPut (add dn48 d)', b': DText := dPut (add dn49 d)'),
+    ('DiagramDecimalFast', 'DiagramDecimalFast', 'ds_dec_ticks',
+     b'dsDecTick (i d : Nat) : Nat := succ i', b'dsDecTick (i d : Nat) : Nat := i'),
+    ('DiagramExtraction', 'DiagramExtraction', 'dex_range',
+     b'go (dPut i xs)', b'go (dPut (succ i) xs)'),
+    ('DiagramExtraction', 'DiagramExtraction', 'dex_member',
+     b': Bit := elem Nat beq i xs', b': Bit := elem Nat beq (succ i) xs'),
+    ('DiagramIntern', 'DiagramIntern', 'dex_find',
+     b'i (go (succ i))', b'i (go (succ (succ i)))'),
+    ('DiagramIntern', 'DiagramIntern', 'dex_head',
+     b'explicit (dexUpdate node xs i) xs', b'explicit xs xs'),
+    ('DiagramPitch', 'DiagramPitch', 'dex_observe',
+     b'pick DBand (dNull Nat tail)', b'pick DBand yes'),
+    ('DiagramPitch', 'DiagramPitch', 'dex_observe',
+     b'(add zero (natMax (dX sz) zero))', b'(add one (natMax (dX sz) zero))'),
+    ('DiagramBusy', 'DiagramBusy', 'dex_busy_scan',
+     b'orB (hit e l) (go ls)', b'orB (hit e l) no'),
+    ('DiagramBusy', 'DiagramBusy', 'dex_busy',
+     b'(beq (dTarget e) id))) (dEdges g)', b'(beq (dSource e) id))) (dEdges g)'),
+    ('DiagramDense', 'DiagramDense', 'dd_adjacent',
+     b':= orB (beq t zero) (beq t n)', b':= orB (beq t zero) (leb t n)'),
+    ('DiagramDense', 'DiagramDense', 'dd_get',
+     b'andB b (ddLink n t)', b'andB yes (ddLink n t)'),
+    ('DiagramChatSample', 'DiagramChatBytes', 'd_chat_parse',
+     b'dn115 dn107 dn32 dn74 dn99 dn111 dn100 dn101', b'dn115 dn107 dn32 dn75 dn99 dn111 dn100 dn101'),
+    ('DiagramChatSample', 'DiagramChatBytes', 'd_chat_svg',
+     b'(dPut dn103 (dPut dn62 (dPut dn10 dEmpty)', b'(dPut dn103 (dPut dn62 (dPut dn13 dEmpty)'),
+    ('DiagramChatSample', 'DiagramChatSample', 'd_chat_replay',
+     b'dchPlan6 dn0 dn0 dchPlan6 dchPlan12 dchPlans13', b'dchPlan6 dn0 dn1 dchPlan6 dchPlan12 dchPlans13'),
     ('DiagramRetryFloor', 'DiagramRetryFloor', 'drf_lex',
      b'dPut dn99 (dPut zero', b'dPut dn100 (dPut zero'),
     ('DiagramBuildRivals', 'DiagramBuildRivals', 'dbrBoundary',
@@ -48,6 +98,43 @@ def stage(directory, module):
             stage(directory, match[1].decode())
 
 
+def witnesses(source, svg):
+    """Quote the files with just Nat and List constructors, never SVG helpers."""
+    yield 'import DiagramChatBytes'
+    yield 'def fC : Nat -> List Nat -> List Nat := consL Nat'
+    yield 'def fb0 : Nat := zero'
+    for i in range(1, 256):
+        yield f'def fb{i} : Nat := succ fb{i-1}'
+    for name, fixture in [('Source', source), ('Output', svg)]:
+        remaining = fixture.read_bytes()
+        tail = '(nilL Nat)'
+        while remaining:
+            remaining, chunk = remaining[:-64], remaining[-64:]
+            body = ''.join(f'(fC fb{b} ' for b in chunk) + tail + ')' * len(chunk)
+            tail = f'file{name}{len(remaining)}'
+            yield f'def {tail} : List Nat := {body}'
+        yield f'theorem file{name} : Eq (List Nat) dChat{name} {tail} := @eq_refl (List Nat) {tail}'
+
+
+def check_chat_files():
+    # Check that the compressed Form literals denote the external files.
+    # A change to either .mmd or .svg must fail even when no .form file moved.
+    fixtures = ROOT/'examples/mermaid'
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR') or None) as tmp:
+        directory = Path(tmp)
+        stage(directory, 'DiagramChatBytes')
+        lines = witnesses(fixtures/'chat.mmd', fixtures/'chat.svg')
+        proof = directory/'ChatFiles.form'
+        proof.write_text('\n'.join(lines) + '\n', encoding='ascii')
+        result = subprocess.run([ROOT/'form', '--check', proof.name], cwd=directory, env={'PATH': ''},
+                                capture_output=True, text=True, timeout=30)
+        verdicts = set(result.stdout.splitlines())
+        if (result.returncode or result.stderr or ' axioms:' in result.stdout or
+                not {'checked fileSource by term', 'checked fileOutput by term'} <= verdicts):
+            raise SystemExit('checking chat fixture bytes: ' + result.stderr)
+        print('PASS: chat.mmd and chat.svg match the checked Form byte lists')
+
+
 def reject(directory, root, proof, *inputs):
     mode = '--filter' if inputs else '--check'
     result = subprocess.run([ROOT/'form', mode, f'{root}.form', *inputs],
@@ -60,6 +147,7 @@ def reject(directory, root, proof, *inputs):
 
 
 def main():
+    check_chat_files()
     for root, module, proof, before, after in CASES:
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR') or None) as tmp:
             directory = Path(tmp)

@@ -1,0 +1,252 @@
+import ValProofInvCL
+import NatBridge
+import IsaFetch
+# Superseded for scale by ValTrie (list drops/scans are O(distance) per edge); kept for shared row lemmas.
+# Aligned assertion table: one assertion per row, held as a native list A.
+# The invariant at pc p is the assertion at unary index n for any Rep n p.
+# The checker walks a suffix S of A with S = dropN (val j) A, so forward
+# edges read the next entry directly and branch targets are a short drop.
+def AA : Type := %type
+def aNil : AA := %ctor
+def aCons : N -> AL -> AA -> AA := %ctor
+def aRec : forall (C : AA -> Type), C aNil -> (forall (j : N) (e : AL) (t : AA), C t -> C (aCons j e t)) -> forall (t : AA), C t := %rec
+def aInd : forall (C : AA -> Prop), C aNil -> (forall (j : N) (e : AL) (t : AA), C t -> C (aCons j e t)) -> forall (t : AA), C t := %rec
+def tlA : AA -> AA := aRec (fun (t : AA) => AA) aNil (fun (j : N) (e : AL) (t : AA) (ih : AA) => t)
+def hdA : AA -> AL := aRec (fun (t : AA) => AL) alNil (fun (j : N) (e : AL) (t : AA) (ih : AL) => e)
+def dropN : Nat -> AA -> AA := fun (n : Nat) (A : AA) => natRec (fun (x : Nat) => AA) A (fun (x : Nat) (r : AA) => tlA r) n
+def nthN : AA -> Nat -> AL := fun (A : AA) (n : Nat) => hdA (dropN n A)
+def TA : AA -> PcInv := fun (A : AA) (p : Count) (s : MSt) => forall (n : Nat), Rep n p -> Sat (nthN A n) s
+def DAM : Nat -> AA -> Nat -> Prop := fun (n : Nat) (A : AA) (m : Nat) => Eq AA (dropN (add n m) A) (dropN m (dropN n A))
+theorem drop_add : forall (n : Nat) (A : AA) (m : Nat), DAM n A m
+  by term fun (n : Nat) (A : AA) => natInd (DAM n A)
+    (fun (P : AA -> Prop) (h : P (dropN n A)) => h)
+    (fun (m : Nat) (ih : DAM n A m) => ih (fun (X : AA) => Eq AA (tlA (dropN (add n m) A)) (tlA X)) (fun (P : AA -> Prop) (h : P (tlA (dropN (add n m) A))) => h))
+theorem eqa_symm : forall (x : AA) (y : AA), Eq AA x y -> Eq AA y x
+  by term fun (x : AA) (y : AA) (e : Eq AA x y) => e (fun (z : AA) => Eq AA z x) (fun (P : AA -> Prop) (h : P x) => h)
+theorem ta_of : forall (A : AA) (n : Nat) (q : Count) (s : MSt), Sat (nthN A n) s -> Rep n q -> TA A q s
+  by term fun (A : AA) (n : Nat) (q : Count) (s : MSt) (h : Sat (nthN A n) s) (r : Rep n q) (m : Nat) (rm : Rep m q) =>
+    rep_inj n m q r rm (fun (x : Nat) => Sat (nthN A x) s) h
+theorem rep_pc : forall (j : N) (p : Count), IsCount p -> EqN (addN p zeroN) (cntN j) -> Rep (val j) p
+  by term fun (j : N) (p : Count) (hp : IsCount p) (e : EqN (addN p zeroN) (cntN j)) =>
+    nat_trans (cntN j) (addN p zeroN) p (nat_symm (addN p zeroN) (cntN j) e) (nat_add_zero p hp) (fun (x : Count) => Rep (val j) x) (brep_cnt j)
+theorem src_of : forall (A : AA) (S : AA) (j : N) (q : Count) (s : MSt), Eq AA S (dropN (val j) A) -> Rep (val j) q -> TA A q s -> Sat (hdA S) s
+  by term fun (A : AA) (S : AA) (j : N) (q : Count) (s : MSt) (eS : Eq AA S (dropN (val j) A)) (r : Rep (val j) q) (h : TA A q s) =>
+    eqa_symm S (dropN (val j) A) eS (fun (X : AA) => Sat (hdA X) s) (h (val j) r)
+theorem w1_rep : Rep (succ zero) w1 by term rep_succ zero zeroN rep_zero
+# Target reached by dropping m entries from the aligned suffix.
+theorem tgt_drop : forall (A : AA) (S : AA) (j : N) (p : Count) (m : Nat) (y : Count) (s : MSt),
+    Eq AA S (dropN (val j) A) -> Rep (val j) p -> Rep m y -> Sat (hdA (dropN m S)) s -> TA A (addN p y) s
+  by term fun (A : AA) (S : AA) (j : N) (p : Count) (m : Nat) (y : Count) (s : MSt) (eS : Eq AA S (dropN (val j) A))
+    (rp : Rep (val j) p) (ry : Rep m y) (h : Sat (hdA (dropN m S)) s) =>
+    ta_of A (add (val j) m) (addN p y) s
+      (eqa_symm (dropN (add (val j) m) A) (dropN m (dropN (val j) A)) (drop_add (val j) A m)
+        (fun (X : AA) => Sat (hdA X) s) (eS (fun (X : AA) => Sat (hdA (dropN m X)) s) h))
+      (rep_add (val j) p rp m y ry)
+def NodeA : AA -> Count -> Instr -> Prop := fun (A : AA) (p : Count) (i : Instr) =>
+  forall (a : Count) (s : MSt) (d : Count), IsCount a -> Decided (guardI i s) d -> IsCount (startI (stepI i s d)) ->
+    EqN (addN a (startI (stepI i s d))) p -> TA A (addN a (startI (stepI i s d))) s ->
+    TA A (addN a (endI (stepI i s d))) (nextI (stepI i s d))
+theorem rep_at : forall (j : N) (q : Count), EqN q (cntN j) -> Rep (val j) q
+  by term fun (j : N) (q : Count) (e : EqN q (cntN j)) => nat_symm q (cntN j) e (fun (x : Count) => Rep (val j) x) (brep_cnt j)
+theorem nodeA_kLi : forall (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N), Eq AA S (dropN (val j) A) ->
+    Holds (ent (trK kLi a b c (hdA S)) (hdA (tlA S))) -> NodeA A (cntN j) (insK kLi a b c LE LO)
+  by term fun (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N) (eS : Eq AA S (dropN (val j) A)) (g : Holds (ent (trK kLi a b c (hdA S)) (hdA (tlA S))))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kLi a b c LE LO) s) d)
+    (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (h : TA A (addN p zeroN) s) =>
+    tgt_drop A S j p (succ zero) w1 (nextI (stepI (insK kLi a b c LE LO) s d)) eS (rep_pc j p hp e) w1_rep
+      (ent_sound (trK kLi a b c (hdA S)) (hdA (tlA S)) (nextI (stepI (insK kLi a b c LE LO) s d))
+        (tr_sound kLi a b c (hdA S) s d (src_of A S j (addN p zeroN) s eS (rep_at j (addN p zeroN) e) h)) g)
+theorem nodeA_kAdd : forall (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N), Eq AA S (dropN (val j) A) ->
+    Holds (ent (trK kAdd a b c (hdA S)) (hdA (tlA S))) -> NodeA A (cntN j) (insK kAdd a b c LE LO)
+  by term fun (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N) (eS : Eq AA S (dropN (val j) A)) (g : Holds (ent (trK kAdd a b c (hdA S)) (hdA (tlA S))))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kAdd a b c LE LO) s) d)
+    (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (h : TA A (addN p zeroN) s) =>
+    tgt_drop A S j p (succ zero) w1 (nextI (stepI (insK kAdd a b c LE LO) s d)) eS (rep_pc j p hp e) w1_rep
+      (ent_sound (trK kAdd a b c (hdA S)) (hdA (tlA S)) (nextI (stepI (insK kAdd a b c LE LO) s d))
+        (tr_sound kAdd a b c (hdA S) s d (src_of A S j (addN p zeroN) s eS (rep_at j (addN p zeroN) e) h)) g)
+theorem nodeA_kSub : forall (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N), Eq AA S (dropN (val j) A) ->
+    Holds (ent (trK kSub a b c (hdA S)) (hdA (tlA S))) -> NodeA A (cntN j) (insK kSub a b c LE LO)
+  by term fun (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N) (eS : Eq AA S (dropN (val j) A)) (g : Holds (ent (trK kSub a b c (hdA S)) (hdA (tlA S))))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kSub a b c LE LO) s) d)
+    (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (h : TA A (addN p zeroN) s) =>
+    tgt_drop A S j p (succ zero) w1 (nextI (stepI (insK kSub a b c LE LO) s d)) eS (rep_pc j p hp e) w1_rep
+      (ent_sound (trK kSub a b c (hdA S)) (hdA (tlA S)) (nextI (stepI (insK kSub a b c LE LO) s d))
+        (tr_sound kSub a b c (hdA S) s d (src_of A S j (addN p zeroN) s eS (rep_at j (addN p zeroN) e) h)) g)
+theorem nodeA_kLd : forall (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N), Eq AA S (dropN (val j) A) ->
+    Holds (ent (trK kLd a b c (hdA S)) (hdA (tlA S))) -> NodeA A (cntN j) (insK kLd a b c LE LO)
+  by term fun (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N) (eS : Eq AA S (dropN (val j) A)) (g : Holds (ent (trK kLd a b c (hdA S)) (hdA (tlA S))))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kLd a b c LE LO) s) d)
+    (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (h : TA A (addN p zeroN) s) =>
+    tgt_drop A S j p (succ zero) w1 (nextI (stepI (insK kLd a b c LE LO) s d)) eS (rep_pc j p hp e) w1_rep
+      (ent_sound (trK kLd a b c (hdA S)) (hdA (tlA S)) (nextI (stepI (insK kLd a b c LE LO) s d))
+        (tr_sound kLd a b c (hdA S) s d (src_of A S j (addN p zeroN) s eS (rep_at j (addN p zeroN) e) h)) g)
+theorem nodeA_kSt : forall (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N), Eq AA S (dropN (val j) A) ->
+    Holds (ent (trK kSt a b c (hdA S)) (hdA (tlA S))) -> NodeA A (cntN j) (insK kSt a b c LE LO)
+  by term fun (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N) (eS : Eq AA S (dropN (val j) A)) (g : Holds (ent (trK kSt a b c (hdA S)) (hdA (tlA S))))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kSt a b c LE LO) s) d)
+    (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (h : TA A (addN p zeroN) s) =>
+    tgt_drop A S j p (succ zero) w1 (nextI (stepI (insK kSt a b c LE LO) s d)) eS (rep_pc j p hp e) w1_rep
+      (ent_sound (trK kSt a b c (hdA S)) (hdA (tlA S)) (nextI (stepI (insK kSt a b c LE LO) s d))
+        (tr_sound kSt a b c (hdA S) s d (src_of A S j (addN p zeroN) s eS (rep_at j (addN p zeroN) e) h)) g)
+theorem nodeA_kBad : forall (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N), Eq AA S (dropN (val j) A) ->
+    Holds (ent (trK kBad a b c (hdA S)) (hdA (tlA S))) -> NodeA A (cntN j) (insK kBad a b c LE LO)
+  by term fun (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N) (eS : Eq AA S (dropN (val j) A)) (g : Holds (ent (trK kBad a b c (hdA S)) (hdA (tlA S))))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kBad a b c LE LO) s) d)
+    (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (h : TA A (addN p zeroN) s) =>
+    tgt_drop A S j p (succ zero) w1 (nextI (stepI (insK kBad a b c LE LO) s d)) eS (rep_pc j p hp e) w1_rep
+      (ent_sound (trK kBad a b c (hdA S)) (hdA (tlA S)) (nextI (stepI (insK kBad a b c LE LO) s d))
+        (tr_sound kBad a b c (hdA S) s d (src_of A S j (addN p zeroN) s eS (rep_at j (addN p zeroN) e) h)) g)
+theorem nodeA_kJmp : forall (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N), Eq AA S (dropN (val j) A) ->
+    Holds (ent (hdA S) (hdA (dropN (val b) S))) -> NodeA A (cntN j) (insK kJmp a b c LE LO)
+  by term fun (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N) (eS : Eq AA S (dropN (val j) A)) (g : Holds (ent (hdA S) (hdA (dropN (val b) S))))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kJmp a b c LE LO) s) d)
+    (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (h : TA A (addN p zeroN) s) =>
+    tgt_drop A S j p (val b) (cntN b) s eS (rep_pc j p hp e) (brep_cnt b)
+      (ent_sound (hdA S) (hdA (dropN (val b) S)) s (src_of A S j (addN p zeroN) s eS (rep_at j (addN p zeroN) e) h) g)
+def BzA : AA -> N -> N -> N -> N -> MSt -> Count -> Count -> Prop := fun (A : AA) (j : N) (a : N) (b : N) (c : N) (s : MSt) (p : Count) (d : Count) =>
+  IsCount (startI (stepI (insK kBz a b c LE LO) s d)) ->
+    EqN (addN p (startI (stepI (insK kBz a b c LE LO) s d))) (cntN j) -> TA A (addN p (startI (stepI (insK kBz a b c LE LO) s d))) s ->
+    TA A (addN p (endI (stepI (insK kBz a b c LE LO) s d))) (nextI (stepI (insK kBz a b c LE LO) s d))
+theorem nodeA_kBz : forall (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N), Eq AA S (dropN (val j) A) ->
+    Holds (andB (ent (hdA S) (hdA (dropN (val c) S))) (ent (hdA S) (hdA (tlA S)))) -> NodeA A (cntN j) (insK kBz a b c LE LO)
+  by term fun (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N) (eS : Eq AA S (dropN (val j) A))
+    (g : Holds (andB (ent (hdA S) (hdA (dropN (val c) S))) (ent (hdA S) (hdA (tlA S)))))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kBz a b c LE LO) s) d) =>
+    dd (BzA A j a b c s p)
+      (fun (z : guardI (insK kBz a b c LE LO) s) (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (h : TA A (addN p zeroN) s) =>
+        tgt_drop A S j p (val c) (cntN c) s eS (rep_pc j p hp e) (brep_cnt c)
+          (ent_sound (hdA S) (hdA (dropN (val c) S)) s (src_of A S j (addN p zeroN) s eS (rep_at j (addN p zeroN) e) h)
+            (e_l (ent (hdA S) (hdA (dropN (val c) S))) (ent (hdA S) (hdA (tlA S))) g)))
+      (fun (z : guardI (insK kBz a b c LE LO) s -> VoidP) (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (h : TA A (addN p zeroN) s) =>
+        tgt_drop A S j p (succ zero) w1 s eS (rep_pc j p hp e) w1_rep
+          (ent_sound (hdA S) (hdA (tlA S)) s (src_of A S j (addN p zeroN) s eS (rep_at j (addN p zeroN) e) h)
+            (e_r (ent (hdA S) (hdA (dropN (val c) S))) (ent (hdA S) (hdA (tlA S))) g)))
+theorem val_next : forall (j : N), EqNat (succ (val j)) (val (nadd j k1))
+  by term fun (j : N) => rep_inj (succ (val j)) (val (nadd j k1)) (addN (cntN j) w1)
+    (rep_add (val j) (cntN j) (brep_cnt j) (succ zero) w1 w1_rep) (brep_add j k1 (cntN j) (cntN k1) (brep_cnt j) (brep_cnt k1))
+theorem tl_next : forall (A : AA) (S : AA) (j : N), Eq AA S (dropN (val j) A) -> Eq AA (tlA S) (dropN (val (nadd j k1)) A)
+  by term fun (A : AA) (S : AA) (j : N) (eS : Eq AA S (dropN (val j) A)) =>
+    val_next j (fun (x : Nat) => Eq AA (tlA S) (dropN x A))
+      (eS (fun (X : AA) => Eq AA (tlA S) (tlA X)) (fun (P : AA -> Prop) (h : P (tlA S)) => h))
+theorem eq_symm_nat : forall (x : Nat) (y : Nat), Eq Nat x y -> Eq Nat y x
+  by term fun (x : Nat) (y : Nat) (e : Eq Nat x y) => e (fun (z : Nat) => Eq Nat z x) (fun (P : Nat -> Prop) (h : P x) => h)
+def idxIs : AA -> N -> Bit := fun (S : AA) (j0 : N) => aRec (fun (t : AA) => Bit) yes (fun (j : N) (e : AL) (u : AA) (r : Bit) => neq j j0) S
+# Backward targets: scan A from the front for an index i with i + b = j,
+# checking that consecutive entries carry consecutive indices. No running
+# accumulator is threaded (the kernel does not share it, so it is re-forced
+# at every step) and everything stays binary.
+def scanC : AA -> (N -> Bit) -> (N -> AL -> Bit) -> Bit := fun (S : AA) (f : N -> Bit) (g : N -> AL -> Bit) =>
+  aRec (fun (q : AA) => Bit) no
+    (fun (j : N) (e : AL) (u : AA) (r : Bit) => pick Bit (f j) (g j e) (andB (idxIs u (nadd j k1)) r)) S
+def SCM : AA -> (N -> Bit) -> (N -> AL -> Bit) -> AA -> Prop := fun (A : AA) (f : N -> Bit) (g : N -> AL -> Bit) (S : AA) =>
+  forall (n0 : N), Eq AA S (dropN (val n0) A) -> Holds (idxIs S n0) -> Holds (scanC S f g) ->
+    forall (Q : Prop), (forall (i : N), Holds (f i) -> Holds (g i (nthN A (val i))) -> Q) -> Q
+theorem scan_sound : forall (A : AA) (f : N -> Bit) (g : N -> AL -> Bit) (S : AA), SCM A f g S
+  by term fun (A : AA) (f : N -> Bit) (g : N -> AL -> Bit) => aInd (SCM A f g)
+    (fun (n0 : N) (eS : Eq AA aNil (dropN (val n0) A)) (gi : Holds yes) (h : Holds no) (Q : Prop) (k : forall (i : N), Holds (f i) -> Holds (g i (nthN A (val i))) -> Q) => tb_no_false h Q)
+    (fun (j : N) (e : AL) (u : AA) (ih : SCM A f g u) (n0 : N) (eS0 : Eq AA (aCons j e u) (dropN (val n0) A)) (gi : Holds (neq j n0))
+      (h : Holds (pick Bit (f j) (g j e) (andB (idxIs u (nadd j k1)) (scanC u f g))))
+      (Q : Prop) (k : forall (i : N), Holds (f i) -> Holds (g i (nthN A (val i))) -> Q) =>
+      (fun (eS : Eq AA (aCons j e u) (dropN (val j) A)) =>
+        bit_cases (fun (b : Bit) => Holds (pick Bit b (g j e) (andB (idxIs u (nadd j k1)) (scanC u f g))) -> Q) (f j)
+          (fun (fj : Holds (f j)) (gj : Holds (g j e)) => k j fj (eS (fun (X : AA) => Holds (g j (hdA X))) gj))
+          (fun (nf : Holds (f j) -> Falsity) (r : Holds (andB (idxIs u (nadd j k1)) (scanC u f g))) =>
+            ih (nadd j k1) (tl_next A (aCons j e u) j eS) (e_l (idxIs u (nadd j k1)) (scanC u f g) r) (e_r (idxIs u (nadd j k1)) (scanC u f g) r) Q k)
+          h)
+      (eq_symm_nat (val j) (val n0) (neq_sound j n0 gi) (fun (x : Nat) => Eq AA (aCons j e u) (dropN x A)) eS0))
+theorem nat_trans_u : forall (x : Nat) (y : Nat) (z : Nat), EqNat x y -> EqNat y z -> EqNat x z
+  by term fun (x : Nat) (y : Nat) (z : Nat) (a : EqNat x y) (b : EqNat y z) => b (fun (w : Nat) => EqNat x w) a
+theorem val_nadd : forall (i : N) (b : N), EqNat (add (val i) (val b)) (val (nadd i b))
+  by term fun (i : N) (b : N) => rep_inj (add (val i) (val b)) (val (nadd i b)) (addN (cntN i) (cntN b))
+    (rep_add (val i) (cntN i) (brep_cnt i) (val b) (cntN b) (brep_cnt b)) (brep_add i b (cntN i) (cntN b) (brep_cnt i) (brep_cnt b))
+def bkC : AA -> AA -> N -> N -> Bit := fun (A : AA) (S : AA) (j : N) (b : N) =>
+  andB (notB (neq b nz)) (andB (idxIs A nz) (scanC A (fun (i : N) => neq (nadd i b) j) (fun (i : N) (e : AL) => ent (hdA S) e)))
+theorem back_rep : forall (p : Count) (j : N) (b : N) (t : Nat), IsCount p -> Holds (notB (neq b nz)) -> EqNat (add t (val b)) (val j) ->
+    EqN (addN p (succN (predN (cntN b)))) (cntN j) -> Rep t (addN p zeroN)
+  by term fun (p : Count) (j : N) (b : N) (t : Nat) (hp : IsCount p) (nb : Holds (notB (neq b nz))) (q : EqNat (add t (val b)) (val j))
+    (e : EqN (addN p (succN (predN (cntN b)))) (cntN j)) =>
+    rep_total t (Rep t (addN p zeroN)) (fun (x : Count) (rx : Rep t x) =>
+      nat_trans x p (addN p zeroN)
+        (cancel_suffix (cntN b) (brep_count b (cntN b) (brep_cnt b)) x p (rep_count t x rx) hp
+          (nat_trans (addN x (cntN b)) (cntN j) (addN p (cntN b))
+            (rep_func (val j) (addN x (cntN b)) (cntN j) (q (fun (z : Nat) => Rep z (addN x (cntN b))) (rep_add t x rx (val b) (cntN b) (brep_cnt b))) (brep_cnt j))
+            (nat_symm (addN p (cntN b)) (cntN j)
+              (nat_trans (addN p (cntN b)) (addN p (succN (predN (cntN b)))) (cntN j)
+                (nat_congr (addN p) (cntN b) (succN (predN (cntN b)))
+                  (nat_symm (succN (predN (cntN b))) (cntN b) (succ_pred (cntN b) (brep_count b (cntN b) (brep_cnt b)) (nz_of b nb)))) e))))
+        (nat_symm (addN p zeroN) p (nat_add_zero p hp))
+        (fun (y : Count) => Rep t y) rx)
+theorem nodeA_kBack : forall (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N), Eq AA S (dropN (val j) A) ->
+    Holds (bkC A S j b) -> NodeA A (cntN j) (insK kBack a b c LE LO)
+  by term fun (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N) (eS : Eq AA S (dropN (val j) A)) (g : Holds (bkC A S j b))
+    (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kBack a b c LE LO) s) d)
+    (hs : IsCount (succN (predN (cntN b)))) (e : EqN (addN p (succN (predN (cntN b)))) (cntN j)) (h : TA A (addN p (succN (predN (cntN b)))) s) =>
+    scan_sound A (fun (i : N) => neq (nadd i b) j) (fun (i : N) (x : AL) => ent (hdA S) x) A nz (fun (P : AA -> Prop) (z : P A) => z)
+      (e_l (idxIs A nz) (scanC A (fun (i : N) => neq (nadd i b) j) (fun (i : N) (x : AL) => ent (hdA S) x)) (e_r (notB (neq b nz)) (andB (idxIs A nz) (scanC A (fun (i : N) => neq (nadd i b) j) (fun (i : N) (x : AL) => ent (hdA S) x))) g))
+      (e_r (idxIs A nz) (scanC A (fun (i : N) => neq (nadd i b) j) (fun (i : N) (x : AL) => ent (hdA S) x)) (e_r (notB (neq b nz)) (andB (idxIs A nz) (scanC A (fun (i : N) => neq (nadd i b) j) (fun (i : N) (x : AL) => ent (hdA S) x))) g))
+      (TA A (addN p zeroN) s)
+      (fun (i : N) (fi : Holds (neq (nadd i b) j)) (gi : Holds (ent (hdA S) (nthN A (val i)))) =>
+        ta_of A (val i) (addN p zeroN) s
+          (ent_sound (hdA S) (nthN A (val i)) s
+            (src_of A S j (addN p (succN (predN (cntN b)))) s eS (rep_at j (addN p (succN (predN (cntN b)))) e) h) gi)
+          (back_rep p j b (val i) hp
+            (e_l (notB (neq b nz)) (andB (idxIs A nz) (scanC A (fun (i : N) => neq (nadd i b) j) (fun (i : N) (x : AL) => ent (hdA S) x))) g)
+            (nat_trans_u (add (val i) (val b)) (val (nadd i b)) (val j) (val_nadd i b) (neq_sound (nadd i b) j fi)) e))
+def fwdA : AA -> K -> N -> N -> N -> Bit := fun (S : AA) (k : K) (a : N) (b : N) (c : N) => ent (trK k a b c (hdA S)) (hdA (tlA S))
+def chkA : AA -> AA -> N -> K -> N -> N -> N -> Bit := fun (A : AA) (S : AA) (j : N) (k : K) (a : N) (b : N) (c : N) =>
+  kRec (fun (q : K) => Bit) (fwdA S kLi a b c) (fwdA S kAdd a b c) (fwdA S kSub a b c) (fwdA S kLd a b c) (fwdA S kSt a b c)
+    (andB (ent (hdA S) (hdA (dropN (val c) S))) (ent (hdA S) (hdA (tlA S))))
+    (ent (hdA S) (hdA (dropN (val b) S))) (bkC A S j b) (fwdA S kBad a b c) k
+def NAM : AA -> AA -> N -> N -> N -> N -> K -> Prop := fun (A : AA) (S : AA) (j : N) (a : N) (b : N) (c : N) (k : K) =>
+  Eq AA S (dropN (val j) A) -> Holds (chkA A S j k a b c) -> NodeA A (cntN j) (insK k a b c LE LO)
+theorem nodeA_row : forall (A : AA) (S : AA) (j : N) (k : K) (a : N) (b : N) (c : N), NAM A S j a b c k
+  by term fun (A : AA) (S : AA) (j : N) (k : K) (a : N) (b : N) (c : N) => kInd (NAM A S j a b c)
+    (nodeA_kLi A S j a b c) (nodeA_kAdd A S j a b c) (nodeA_kSub A S j a b c) (nodeA_kLd A S j a b c) (nodeA_kSt A S j a b c)
+    (nodeA_kBz A S j a b c) (nodeA_kJmp A S j a b c) (nodeA_kBack A S j a b c) (nodeA_kBad A S j a b c) k
+# The walk takes each row's index from its table entry, so no index or
+# suffix term is ever rebuilt lazily (that is quadratic in the kernel).
+def chkW : AA -> CL -> AA -> Bit := fun (A : AA) (l : CL) => clRec (fun (r : CL) => AA -> Bit) (fun (S : AA) => yes)
+  (fun (k : K) (a : N) (b : N) (c : N) (t : CL) (ih : AA -> Bit) (S : AA) => aRec (fun (q : AA) => Bit) no
+    (fun (j : N) (e : AL) (u : AA) (r : Bit) => andB (chkA A (aCons j e u) j k a b c) (andB (idxIs u (nadd j k1)) (ih u))) S) l
+def RWS : AA -> CL -> AA -> Prop := fun (A : AA) (l : CL) (S : AA) => forall (j0 : N) (o : Count), Eq AA S (dropN (val j0) A) -> EqN o (cntN j0) ->
+  Holds (idxIs S j0) -> Holds (chkW A l S) -> RowsAt (NodeA A) l o
+def RWM : AA -> CL -> Prop := fun (A : AA) (l : CL) => forall (S : AA), RWS A l S
+theorem rowsA_ok : forall (A : AA) (l : CL), RWM A l
+  by term fun (A : AA) => clInd (RWM A)
+    (fun (S : AA) (j0 : N) (o : Count) (eS : Eq AA S (dropN (val j0) A)) (e : EqN o (cntN j0)) (gi : Holds (idxIs S j0)) (g : Holds yes) (X : Prop) (x : X) => x)
+    (fun (k : K) (a : N) (b : N) (c : N) (t : CL) (ih : RWM A t) => aInd (RWS A (clRow k a b c t))
+      (fun (j0 : N) (o : Count) (eS : Eq AA aNil (dropN (val j0) A)) (e : EqN o (cntN j0)) (gi : Holds yes) (g : Holds no) =>
+        tb_no_false g (RowsAt (NodeA A) (clRow k a b c t) o))
+      (fun (j : N) (en : AL) (u : AA) (iu : RWS A (clRow k a b c t) u) (j0 : N) (o : Count) (eS0 : Eq AA (aCons j en u) (dropN (val j0) A))
+        (e0 : EqN o (cntN j0)) (gi : Holds (neq j j0))
+        (g : Holds (andB (chkA A (aCons j en u) j k a b c) (andB (idxIs u (nadd j k1)) (chkW A t u)))) =>
+        (fun (eS : Eq AA (aCons j en u) (dropN (val j) A)) (e : EqN o (cntN j)) =>
+          both_intro (NodeA A (pc o) (insK k a b c LE LO)) (RowsAt (NodeA A) t (addN o w1))
+            (nat_symm (pc o) (cntN j)
+              (nat_trans (pc o) (addN (cntN j) zeroN) (cntN j) (nat_congr pc o (cntN j) e)
+                (nat_add_zero (cntN j) (brep_count j (cntN j) (brep_cnt j))))
+              (fun (x : Count) => NodeA A x (insK k a b c LE LO))
+              (nodeA_row A (aCons j en u) j k a b c eS (e_l (chkA A (aCons j en u) j k a b c) (andB (idxIs u (nadd j k1)) (chkW A t u)) g)))
+            (ih u (nadd j k1) (addN o w1) (tl_next A (aCons j en u) j eS)
+              (nat_trans (addN o w1) (addN (cntN j) (cntN k1)) (cntN (nadd j k1))
+                (nat_congr (fun (u2 : Count) => addN u2 w1) o (cntN j) e) (sum_cnt j k1))
+              (e_l (idxIs u (nadd j k1)) (chkW A t u) (e_r (chkA A (aCons j en u) j k a b c) (andB (idxIs u (nadd j k1)) (chkW A t u)) g))
+              (e_r (idxIs u (nadd j k1)) (chkW A t u) (e_r (chkA A (aCons j en u) j k a b c) (andB (idxIs u (nadd j k1)) (chkW A t u)) g))))
+          (eq_symm_nat (val j) (val j0) (neq_sound j j0 gi) (fun (x : Nat) => Eq AA (aCons j en u) (dropN x A)) eS0)
+          (nat_trans o (cntN j0) (cntN j) e0 (nat_symm (cntN j) (cntN j0) (cnt_of_neq j j0 gi)))))
+def ALInv : AA -> CL -> Prop := fun (A : AA) (l : CL) => Inductive (Cell (codeCL l LE LO)) (TA A)
+def chkAll : AA -> CL -> Bit := fun (A : AA) (l : CL) => andB (idxIs A nz) (chkW A l A)
+theorem invA_cl : forall (A : AA) (k : K) (a : N) (b : N) (c : N) (t : CL),
+    Holds (chkAll A (clRow k a b c t)) -> ALInv A (clRow k a b c t)
+  by term fun (A : AA) (k : K) (a : N) (b : N) (c : N) (t : CL) (g : Holds (chkAll A (clRow k a b c t)))
+    (p : Count) (s : MSt) (i : Instr) (d : Count) (hp : IsCount p) (dd : Decided (guardI i s) d)
+    (hs : IsCount (startI (stepI i s d))) (f : Cell (codeCL (clRow k a b c t) LE LO) (addN p (startI (stepI i s d))) i) =>
+    cell_cl t k a b c (NodeA A) zeroN
+      (rowsA_ok A (clRow k a b c t) A nz zeroN (fun (P : AA -> Prop) (h : P A) => h) (nat_refl zeroN)
+        (e_l (idxIs A nz) (chkW A (clRow k a b c t) A) g) (e_r (idxIs A nz) (chkW A (clRow k a b c t) A) g))
+      (addN p (startI (stepI i s d))) i f p s d hp dd hs
+      (zero_add_eq (addN p (startI (stepI i s d))) (is_add p (startI (stepI i s d)) hp hs))
+theorem tableA_steps : forall (A : AA) (k : K) (a : N) (b : N) (c : N) (t : CL), Holds (chkAll A (clRow k a b c t)) ->
+    forall (p : Count) (s : MSt) (q : Count) (u : MSt) (v : Vec), Steps (Cell (codeCL (clRow k a b c t) LE LO)) p s q u v -> TA A p s -> TA A q u
+  by term fun (A : AA) (k : K) (a : N) (b : N) (c : N) (t : CL) (g : Holds (chkAll A (clRow k a b c t))) =>
+    inv_steps (Cell (codeCL (clRow k a b c t) LE LO)) (TA A) (invA_cl A k a b c t g)

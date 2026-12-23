@@ -1,0 +1,55 @@
+import DiagramStem
+
+# The suffix is tested first, but each row still checks f x y with x
+# strictly earlier than y. A failing suffix skips every earlier row.
+def dEarlyPairs (A : Type) (f : A -> A -> Bit) : List A -> Bit :=
+  lrec A (fun (xs : List A) => Bit) yes
+    (fun (x : A) (xs : List A) (r : Bit) => andB r (all A (f x) xs))
+
+# Prepare each path once instead of zipping both paths for every pair.
+# Keep the original points too: dstRuleB uses the true wire endpoints.
+def dEarlyWire : Type := Prod (List DPoint) (List dcvLeg)
+def dEarlyPrepare (w : DWire) : dEarlyWire :=
+  let xs := dPath w;
+  pair (List DPoint) (List dcvLeg) xs (dcvLegs xs)
+def dEarlyWiresB (a b : dEarlyWire) : Bit :=
+  let xs := fst (List DPoint) (List dcvLeg) a;
+  let ys := fst (List DPoint) (List dcvLeg) b;
+  let ts := snd (List DPoint) (List dcvLeg) b;
+  all dcvLeg (fun (s : dcvLeg) => all dcvLeg (dstRuleB xs ys s) ts) (snd (List DPoint) (List dcvLeg) a)
+def dEarlyStems (p : DPlan) : Bit :=
+  dEarlyPairs dEarlyWire dEarlyWiresB (map DWire dEarlyWire dEarlyPrepare (dWires p))
+
+theorem d_early_swap (a b : Bit) : Eq Bit (andB a b) (andB b a) :=
+  let R := fun (x y : Bit) => Eq Bit (andB x y) (andB y x);
+  bitInd (fun (x : Bit) => R x b)
+    (bitInd (R yes) (eq_refl yes) (eq_refl no) b)
+    (bitInd (R no) (eq_refl no) (eq_refl no) b) a
+
+# Move the first check past one guard of a right-associated conjunction.
+theorem d_early_and {a b c : Bit} (guard : Bit) (h : Eq Bit (andB a b) c) :
+    Eq Bit (andB a (andB guard b)) (andB guard c) :=
+  bitInd (fun (x : Bit) => Eq Bit (andB a (andB x b)) (andB x c)) h (d_early_swap a no) guard
+
+theorem d_early_all (A B : Type) (prep : A -> B) (f : B -> Bit) : forall (xs : List A),
+    Eq Bit (all B f (map A B prep xs)) (all A (fun (x : A) => f (prep x)) xs) :=
+  let g := fun (x : A) => f (prep x);
+  lind A (fun (xs : List A) => Eq Bit (all B f (map A B prep xs)) (all A g xs)) (eq_refl yes)
+    (fun (x : A) (xs : List A) (ih : Eq Bit (all B f (map A B prep xs)) (all A g xs)) =>
+      eq_congr (andB (g x)) ih)
+
+# No symmetry assumption on f: only the two Bit results commute.
+theorem d_early_pairs (A B : Type) (prep : A -> B) (f : B -> B -> Bit) : forall (xs : List A),
+    Eq Bit (dEarlyPairs B f (map A B prep xs)) (dcvPairs A (fun (x y : A) => f (prep x) (prep y)) xs) :=
+  let g := fun (x y : A) => f (prep x) (prep y);
+  let scan := fun (xs : List A) => dEarlyPairs B f (map A B prep xs);
+  lind A (fun (xs : List A) => Eq Bit (scan xs) (dcvPairs A g xs)) (eq_refl yes)
+    (fun (x : A) (xs : List A) (ih : Eq Bit (scan xs) (dcvPairs A g xs)) =>
+      let row := all B (f (prep x)) (map A B prep xs);
+      let E := Eq Bit (andB (scan xs) row);
+      ih (fun (v : Bit) => E (andB (all A (g x) xs) v))
+        (d_early_all A B prep (f (prep x)) xs (fun (v : Bit) => E (andB v (scan xs)))
+          (d_early_swap (scan xs) row)))
+
+theorem d_early_stems (p : DPlan) : Eq Bit (dEarlyStems p) (dStemsClear p) :=
+  d_early_pairs DWire dEarlyWire dEarlyPrepare dEarlyWiresB (dWires p)

@@ -1,0 +1,193 @@
+import ValTabD
+import ValNat
+import ValProofRel
+import ValProofAsn
+import ValLe
+import BinCount
+import ValProofReflB
+import ValProofPar
+# Lower-bound and constant-table facts for the validator assertion domain.
+theorem gcc : forall (x : N), IsCount (cntN x)
+  by term fun (x : N) => brep_count x (cntN x) (brep_cnt x)
+theorem gvl_eq : forall (v : Word) (a : Count) (b : Count), ResultW v a -> ResultW v b -> EqN a b
+  by term fun (v : Word) (a : Count) (b : Count) (ra : ResultW v a) (rb : ResultW v b) =>
+    both_right (v a) (forall (z : Count), v z -> EqN a z) ra b (both_left (v b) (forall (z : Count), v z -> EqN b z) rb)
+def GLdW : N -> MSt -> Word := fun (a : N) (s : MSt) => bindW (regs s (cntN a)) (mem s)
+theorem gle : forall (a : N) (b : N), Holds (vleq a b) -> LeN (cntN a) (cntN b)
+  by term fun (a : N) (b : N) (h : Holds (vleq a b)) =>
+    nleq_sound a b h (LeN (cntN a) (cntN b)) (fun (d : Nat) (e : Eq Nat (add (add (val a) d) (bval no)) (val b)) =>
+      rep_total d (LeN (cntN a) (cntN b)) (fun (D : Count) (hD : Rep d D) =>
+        rep_func (val b) (addN (cntN a) D) (cntN b) (e (fun (z : Nat) => Rep z (addN (cntN a) D)) (rep_add (val a) (cntN a) (brep_cnt a) d D hD)) (brep_cnt b)
+          (fun (z : Count) => LeN (cntN a) z) (nat_le_add_right (cntN a) D (gcc a) (rep_count d D hD))))
+theorem geqT : forall (x : N) (y : N), Holds (neq x y) -> forall (P : Count -> Prop), P (cntN y) -> P (cntN x)
+  by term fun (x : N) (y : N) (h : Holds (neq x y)) (P : Count -> Prop) =>
+    brep_eq x y (cntN x) (cntN y) (brep_cnt x) (brep_cnt y) h (fun (c : Count) => P c -> P (cntN x)) (fun (p : P (cntN x)) => p)
+# gbGe r c: every value of register r is >= c.
+# gbTb tb b n: table tb holds its cells b + i for i < n (TabP (TSel tb) b n).
+# Sound in the unbounded Count model: a store whose address is >= b + n
+# leaves every cell b + i (i < n) unchanged. No wrap is assumed or needed.
+def GB : Type := %type
+def gbNil : GB := %ctor
+def gbGe : N -> N -> GB -> GB := %ctor
+def gbTb : N -> N -> N -> GB -> GB := %ctor
+def gbInd : forall (C : GB -> Prop), C gbNil -> (forall (r : N) (c : N) (t : GB), C t -> C (gbGe r c t)) -> (forall (tb : N) (b : N) (n : N) (t : GB), C t -> C (gbTb tb b n t)) -> forall (g : GB), C g := %rec
+def gbRec : forall (C : GB -> Type), C gbNil -> (forall (r : N) (c : N) (t : GB), C t -> C (gbGe r c t)) -> (forall (tb : N) (b : N) (n : N) (t : GB), C t -> C (gbTb tb b n t)) -> forall (g : GB), C g := %rec
+def gbRecT2 : forall (C : GB -> Type2), C gbNil -> (forall (r : N) (c : N) (t : GB), C t -> C (gbGe r c t)) -> (forall (tb : N) (b : N) (n : N) (t : GB), C t -> C (gbTb tb b n t)) -> forall (g : GB), C g := %rec
+def GeV : MSt -> Count -> Count -> Prop := fun (s : MSt) (R : Count) (C : Count) =>
+  forall (v : Count), ResultW (regs s R) v -> LeN C v
+def GSat : GB -> MSt -> Prop := gbRecT2 (fun (g : GB) => MSt -> Prop) (fun (s : MSt) => Truth)
+  (fun (r : N) (c : N) (t : GB) (ih : MSt -> Prop) (s : MSt) => Both (GeV s (cntN r) (cntN c)) (ih s))
+  (fun (tb : N) (b : N) (n : N) (t : GB) (ih : MSt -> Prop) (s : MSt) => Both (TabP (TSel (cntN tb)) (cntN b) (cntN n) s) (ih s))
+# Exact value to lower bound.
+theorem ge_exact : forall (s : MSt) (R : Count) (C : Count), ResultW (regs s R) C -> GeV s R C
+  by term fun (s : MSt) (R : Count) (C : Count) (h : ResultW (regs s R) C) (v : Count) (hv : ResultW (regs s R) v) =>
+    gvl_eq (regs s R) C v h hv (fun (z : Count) => LeN C z) (nat_le_refl C)
+theorem ge_zero : forall (s : MSt) (r : N), AllNat s -> GeV s (cntN r) zeroN
+  by term fun (s : MSt) (r : N) (an : AllNat s) (v : Count) (hv : ResultW (regs s (cntN r)) v) =>
+    both_left (RegNat s) (MemNat s) an (cntN r) (gcc r) (LeN zeroN v)
+      (fun (w : Count) (hw : IsCount w) (rw : ResultW (regs s (cntN r)) w) =>
+        gvl_eq (regs s (cntN r)) w v rw hv (fun (z : Count) => LeN zeroN z) hw)
+theorem gesk : forall (e : N) (r : N) (c : N) (v : Word) (s : MSt), (Holds (neq e r) -> Falsity) ->
+    GeV s (cntN r) (cntN c) -> GeV (setReg s (cntN e) v) (cntN r) (cntN c)
+  by term fun (e : N) (r : N) (c : N) (v : Word) (s : MSt) (ne : Holds (neq e r) -> Falsity) (h : GeV s (cntN r) (cntN c))
+    (u : Count) (hu : ResultW (regs (setReg s (cntN e) v) (cntN r)) u) =>
+    h u (reg_back s (cntN e) v (cntN r) u (ne_N e r ne) hu)
+# Register write: drop the bounds on the written register; tables only read memory.
+def gbdrop : N -> GB -> GB := fun (e : N) => gbRec (fun (g : GB) => GB) gbNil
+  (fun (r : N) (c : N) (t : GB) (ih : GB) => pick GB (neq e r) ih (gbGe r c ih))
+  (fun (tb : N) (b : N) (n : N) (t : GB) (ih : GB) => gbTb tb b n ih)
+def GDropM : N -> Word -> MSt -> GB -> Prop := fun (e : N) (v : Word) (s : MSt) (g : GB) => GSat g s -> GSat (gbdrop e g) (setReg s (cntN e) v)
+theorem gdrop_sound : forall (e : N) (v : Word) (s : MSt) (g : GB), GDropM e v s g
+  by term fun (e : N) (v : Word) (s : MSt) => gbInd (GDropM e v s)
+    (fun (h : Truth) => h)
+    (fun (r : N) (c : N) (t : GB) (ih : GDropM e v s t) (h : Both (GeV s (cntN r) (cntN c)) (GSat t s)) =>
+      bit_cases (fun (z : Bit) => GSat (pick GB z (gbdrop e t) (gbGe r c (gbdrop e t))) (setReg s (cntN e) v)) (neq e r)
+        (fun (yy : Holds (neq e r)) => ih (both_right (GeV s (cntN r) (cntN c)) (GSat t s) h))
+        (fun (nn : Holds (neq e r) -> Falsity) => both_intro (GeV (setReg s (cntN e) v) (cntN r) (cntN c)) (GSat (gbdrop e t) (setReg s (cntN e) v))
+          (gesk e r c v s nn (both_left (GeV s (cntN r) (cntN c)) (GSat t s) h)) (ih (both_right (GeV s (cntN r) (cntN c)) (GSat t s) h))))
+    (fun (tb : N) (b : N) (n : N) (t : GB) (ih : GDropM e v s t) (h : Both (TabP (TSel (cntN tb)) (cntN b) (cntN n) s) (GSat t s)) =>
+      both_intro (TabP (TSel (cntN tb)) (cntN b) (cntN n) (setReg s (cntN e) v)) (GSat (gbdrop e t) (setReg s (cntN e) v))
+        (both_left (TabP (TSel (cntN tb)) (cntN b) (cntN n) s) (GSat t s) h) (ih (both_right (TabP (TSel (cntN tb)) (cntN b) (cntN n) s) (GSat t s) h)))
+# Best known lower bound of a register: a bound fact, else a constant, else 0.
+def gfind : N -> GB -> OV := fun (r : N) => gbRec (fun (g : GB) => OV) ovNone
+  (fun (r2 : N) (c : N) (t : GB) (ih : OV) => pick OV (neq r r2) (ovSome c) ih)
+  (fun (tb : N) (b : N) (n : N) (t : GB) (ih : OV) => ih)
+def geOf : N -> GB -> N := fun (r : N) (g : GB) => ovRec (fun (o : OV) => N) nz (fun (c : N) => c) (gfind r g)
+def GeOfM : N -> MSt -> GB -> Prop := fun (r : N) (s : MSt) (g : GB) => GSat g s -> GeV s (cntN r) (cntN (geOf r g))
+theorem geOf_sound : forall (r : N) (s : MSt) (g : GB), AllNat s -> GSat g s -> GeV s (cntN r) (cntN (geOf r g))
+  by term fun (r : N) (s : MSt) (g : GB) (an : AllNat s) =>
+    gbInd (GeOfM r s) (fun (t : Truth) => ge_zero s r an)
+      (fun (r2 : N) (c : N) (t : GB) (ih : GeOfM r s t) (h : Both (GeV s (cntN r2) (cntN c)) (GSat t s)) =>
+        bit_cases (fun (z : Bit) => GeV s (cntN r) (cntN (ovRec (fun (o : OV) => N) nz (fun (c2 : N) => c2) (pick OV z (ovSome c) (gfind r t))))) (neq r r2)
+          (fun (yy : Holds (neq r r2)) => geqT r r2 yy (fun (q : Count) => GeV s q (cntN c)) (both_left (GeV s (cntN r2) (cntN c)) (GSat t s) h))
+          (fun (nn : Holds (neq r r2) -> Falsity) => ih (both_right (GeV s (cntN r2) (cntN c)) (GSat t s) h)))
+      (fun (tb : N) (b : N) (n : N) (t : GB) (ih : GeOfM r s t) (h : Both (TabP (TSel (cntN tb)) (cntN b) (cntN n) s) (GSat t s)) =>
+        ih (both_right (TabP (TSel (cntN tb)) (cntN b) (cntN n) s) (GSat t s) h)) g
+# Store frame: an address >= B + n misses every table cell B + i, i < n.
+theorem tb_st_keep : forall (f : Count -> Count -> Prop) (B : Count) (n : Count) (C : Count) (s : MSt) (ra : Count) (V : Word),
+    AllNat s -> IsCount B -> IsCount ra -> TabP f B n s -> GeV s ra C -> LeN (addN B n) C -> TabP f B n (setMem s (regs s ra) V)
+  by term fun (f : Count -> Count -> Prop) (B : Count) (n : Count) (C : Count) (s : MSt) (ra : Count) (V : Word)
+    (an : AllNat s) (hB : IsCount B) (hra : IsCount ra) (t : TabP f B n s) (ge : GeV s ra C) (le : LeN (addN B n) C)
+    (i : Count) (hi : IsCount i) (lt : LtN i n) (Z : Prop) (k : forall (u : Count), ResultW (mem (setMem s (regs s ra) V) (addN B i)) u -> f i u -> Z) =>
+    t i hi lt Z (fun (u : Count) (m : ResultW (mem s (addN B i)) u) (fu : f i u) =>
+      k u (mem_other s (regs s ra) V (addN B i) u
+        (fun (ak : regs s ra (addN B i)) => both_left (RegNat s) (MemNat s) an ra hra VoidP
+          (fun (w : Count) (hw : IsCount w) (rw : ResultW (regs s ra) w) =>
+            nat_lt_irrefl (addN B i) (is_add B i hB hi)
+              (both_right (regs s ra w) (forall (x : Count), regs s ra x -> EqN w x) rw (addN B i) ak (fun (z : Count) => LtN (addN B i) z)
+                (nat_le_trans (succN (addN B i)) C w
+                  (nat_le_trans (succN (addN B i)) (addN B n) C
+                    (nat_add_succ B i hB (fun (z : Count) => LeN z (addN B n)) (nat_add_le_add_left (succN i) n B hB lt)) le)
+                  (ge w rw)))))
+        m) fu)
+def gbst : N -> GB -> GB := fun (x : N) (g : GB) => gbRec (fun (w : GB) => GB) gbNil
+  (fun (r : N) (c : N) (t : GB) (ih : GB) => gbGe r c ih)
+  (fun (tb : N) (b : N) (n : N) (t : GB) (ih : GB) => pick GB (vleq (nadd b n) (geOf x g)) (gbTb tb b n ih) ih) g
+def GStM : N -> N -> N -> MSt -> GB -> Prop := fun (x : N) (y : N) (L : N) (s : MSt) (g : GB) =>
+  GSat g s -> GSat (gbRec (fun (w : GB) => GB) gbNil (fun (r : N) (c : N) (t : GB) (ih : GB) => gbGe r c ih)
+    (fun (tb : N) (b : N) (n : N) (t : GB) (ih : GB) => pick GB (vleq (nadd b n) L) (gbTb tb b n ih) ih) g) (setMem s (regs s (cntN x)) (regs s (cntN y)))
+theorem gst_gen : forall (x : N) (y : N) (L : N) (s : MSt) (g : GB), AllNat s -> GeV s (cntN x) (cntN L) -> GStM x y L s g
+  by term fun (x : N) (y : N) (L : N) (s : MSt) (g : GB) (an : AllNat s) (gx : GeV s (cntN x) (cntN L)) => gbInd (GStM x y L s)
+    (fun (h : Truth) => h)
+    (fun (r : N) (c : N) (t : GB) (ih : GStM x y L s t) (h : Both (GeV s (cntN r) (cntN c)) (GSat t s)) =>
+      both_intro (GeV s (cntN r) (cntN c)) (GSat (gbRec (fun (w : GB) => GB) gbNil (fun (r3 : N) (c3 : N) (t3 : GB) (ih3 : GB) => gbGe r3 c3 ih3)
+        (fun (tb3 : N) (b3 : N) (n3 : N) (t3 : GB) (ih3 : GB) => pick GB (vleq (nadd b3 n3) L) (gbTb tb3 b3 n3 ih3) ih3) t) (setMem s (regs s (cntN x)) (regs s (cntN y))))
+        (both_left (GeV s (cntN r) (cntN c)) (GSat t s) h) (ih (both_right (GeV s (cntN r) (cntN c)) (GSat t s) h)))
+    (fun (tb : N) (b : N) (n : N) (t : GB) (ih : GStM x y L s t) (h : Both (TabP (TSel (cntN tb)) (cntN b) (cntN n) s) (GSat t s)) =>
+      bit_cases (fun (z : Bit) => GSat (pick GB z (gbTb tb b n (gbRec (fun (w : GB) => GB) gbNil (fun (r3 : N) (c3 : N) (t3 : GB) (ih3 : GB) => gbGe r3 c3 ih3)
+        (fun (tb3 : N) (b3 : N) (n3 : N) (t3 : GB) (ih3 : GB) => pick GB (vleq (nadd b3 n3) L) (gbTb tb3 b3 n3 ih3) ih3) t)) (gbRec (fun (w : GB) => GB) gbNil (fun (r3 : N) (c3 : N) (t3 : GB) (ih3 : GB) => gbGe r3 c3 ih3)
+        (fun (tb3 : N) (b3 : N) (n3 : N) (t3 : GB) (ih3 : GB) => pick GB (vleq (nadd b3 n3) L) (gbTb tb3 b3 n3 ih3) ih3) t)) (setMem s (regs s (cntN x)) (regs s (cntN y)))) (vleq (nadd b n) L)
+        (fun (yy : Holds (vleq (nadd b n) L)) => both_intro (TabP (TSel (cntN tb)) (cntN b) (cntN n) (setMem s (regs s (cntN x)) (regs s (cntN y))))
+          (GSat (gbRec (fun (w : GB) => GB) gbNil (fun (r3 : N) (c3 : N) (t3 : GB) (ih3 : GB) => gbGe r3 c3 ih3)
+            (fun (tb3 : N) (b3 : N) (n3 : N) (t3 : GB) (ih3 : GB) => pick GB (vleq (nadd b3 n3) L) (gbTb tb3 b3 n3 ih3) ih3) t) (setMem s (regs s (cntN x)) (regs s (cntN y))))
+          (tb_st_keep (TSel (cntN tb)) (cntN b) (cntN n) (cntN L) s (cntN x) (regs s (cntN y)) an (gcc b) (gcc x)
+            (both_left (TabP (TSel (cntN tb)) (cntN b) (cntN n) s) (GSat t s) h) gx
+            (nat_symm (addN (cntN b) (cntN n)) (cntN (nadd b n)) (sum_cnt b n) (fun (q : Count) => LeN q (cntN L)) (gle (nadd b n) L yy)))
+          (ih (both_right (TabP (TSel (cntN tb)) (cntN b) (cntN n) s) (GSat t s) h)))
+        (fun (nn : Holds (vleq (nadd b n) L) -> Falsity) => ih (both_right (TabP (TSel (cntN tb)) (cntN b) (cntN n) s) (GSat t s) h))) g
+# Per-kind transfer.
+def addWd : MSt -> N -> N -> Word := fun (s : MSt) (y : N) (z : N) =>
+  bindW (regs s (cntN y)) (fun (p : Count) => bindW (regs s (cntN z)) (fun (q : Count) => EqN (addN p q)))
+def trGB : K -> N -> N -> N -> GB -> GB := fun (k : K) (x : N) (y : N) (z : N) (g : GB) =>
+  kRec (fun (r : K) => GB) (gbGe x y (gbdrop x g)) (gbGe x (nadd (geOf y g) (geOf z g)) (gbdrop x g)) (gbdrop x g) (gbdrop x g) (gbst x g) g g g g k
+def TrGB : GB -> MSt -> Count -> N -> N -> N -> K -> Prop := fun (g : GB) (s : MSt) (d : Count) (x : N) (y : N) (z : N) (k : K) =>
+  GSat (trGB k x y z g) (nextI (stepI (insK k x y z LE LO) s d))
+theorem gadd_ge : forall (x : N) (y : N) (z : N) (g : GB) (s : MSt), AllNat s -> GSat g s ->
+    GeV (execB (addI (cntN x) (cntN y) (cntN z)) s) (cntN x) (cntN (nadd (geOf y g) (geOf z g)))
+  by term fun (x : N) (y : N) (z : N) (g : GB) (s : MSt) (an : AllNat s) (hg : GSat g s)
+    (u : Count) (hu : ResultW (regs (execB (addI (cntN x) (cntN y) (cntN z)) s) (cntN x)) u) =>
+    both_left (RegNat s) (MemNat s) an (cntN y) (gcc y) (LeN (cntN (nadd (geOf y g) (geOf z g))) u)
+      (fun (vy : Count) (iy : IsCount vy) (ry : ResultW (regs s (cntN y)) vy) =>
+        both_left (RegNat s) (MemNat s) an (cntN z) (gcc z) (LeN (cntN (nadd (geOf y g) (geOf z g))) u)
+          (fun (vz : Count) (iz : IsCount vz) (rz : ResultW (regs s (cntN z)) vz) =>
+            gvl_eq (regs (execB (addI (cntN x) (cntN y) (cntN z)) s) (cntN x)) (addN vy vz) u
+              (val_add s (cntN x) (cntN y) (cntN z) vy vz ry rz) hu (fun (q : Count) => LeN (cntN (nadd (geOf y g) (geOf z g))) q)
+              (sum_cnt (geOf y g) (geOf z g) (fun (q : Count) => LeN q (addN vy vz))
+                (nat_add_le_add (cntN (geOf y g)) (cntN (geOf z g)) vy vz (gcc (geOf y g))
+                  (geOf_sound y s g an hg vy ry) (geOf_sound z s g an hg vz rz)))))
+theorem trGB_sound : forall (k : K) (x : N) (y : N) (z : N) (g : GB) (s : MSt) (d : Count), AllNat s -> GSat g s -> TrGB g s d x y z k
+  by term fun (k : K) (x : N) (y : N) (z : N) (g : GB) (s : MSt) (d : Count) (an : AllNat s) (h : GSat g s) =>
+    kInd (TrGB g s d x y z)
+      (both_intro (GeV (execB (li (cntN x) (cntN y)) s) (cntN x) (cntN y)) (GSat (gbdrop x g) (setReg s (cntN x) (EqN (cntN y))))
+        (ge_exact (execB (li (cntN x) (cntN y)) s) (cntN x) (cntN y) (val_li s (cntN x) (cntN y))) (gdrop_sound x (EqN (cntN y)) s g h))
+      (both_intro (GeV (execB (addI (cntN x) (cntN y) (cntN z)) s) (cntN x) (cntN (nadd (geOf y g) (geOf z g)))) (GSat (gbdrop x g) (setReg s (cntN x) (addWd s y z)))
+        (gadd_ge x y z g s an h) (gdrop_sound x (addWd s y z) s g h))
+      (gdrop_sound x (bindW (regs s (cntN y)) (fun (v : Count) => bindW (regs s (cntN z)) (subW v))) s g h)
+      (gdrop_sound x (GLdW y s) s g h)
+      (gst_gen x y (geOf x g) s g an (geOf_sound x s g an h) h)
+      h h h h k
+# Entailment: a bound follows from any larger known bound; tables by exact membership.
+def gbHasTb : N -> N -> N -> GB -> Bit := fun (tb : N) (b : N) (n : N) => gbRec (fun (g : GB) => Bit) no
+  (fun (r : N) (c : N) (t : GB) (ih : Bit) => ih)
+  (fun (tb2 : N) (b2 : N) (n2 : N) (t : GB) (ih : Bit) => pick Bit (andB (neq tb tb2) (andB (neq b b2) (neq n n2))) yes ih)
+def HasTbM : N -> N -> N -> MSt -> GB -> Prop := fun (tb : N) (b : N) (n : N) (s : MSt) (g : GB) =>
+  GSat g s -> Holds (gbHasTb tb b n g) -> TabP (TSel (cntN tb)) (cntN b) (cntN n) s
+theorem hasTb_sound : forall (tb : N) (b : N) (n : N) (s : MSt) (g : GB), HasTbM tb b n s g
+  by term fun (tb : N) (b : N) (n : N) (s : MSt) => gbInd (HasTbM tb b n s)
+    (fun (h : Truth) (f : Holds no) => tb_no_false f (TabP (TSel (cntN tb)) (cntN b) (cntN n) s))
+    (fun (r : N) (c : N) (t : GB) (ih : HasTbM tb b n s t) (h : Both (GeV s (cntN r) (cntN c)) (GSat t s)) => ih (both_right (GeV s (cntN r) (cntN c)) (GSat t s) h))
+    (fun (tb2 : N) (b2 : N) (n2 : N) (t : GB) (ih : HasTbM tb b n s t) (h : Both (TabP (TSel (cntN tb2)) (cntN b2) (cntN n2) s) (GSat t s)) =>
+      bit_cases (fun (z : Bit) => Holds (pick Bit z yes (gbHasTb tb b n t)) -> TabP (TSel (cntN tb)) (cntN b) (cntN n) s) (andB (neq tb tb2) (andB (neq b b2) (neq n n2)))
+        (fun (e : Holds (andB (neq tb tb2) (andB (neq b b2) (neq n n2)))) (yy : Holds yes) =>
+          geqT tb tb2 (e_l (neq tb tb2) (andB (neq b b2) (neq n n2)) e) (fun (q : Count) => TabP (TSel q) (cntN b) (cntN n) s)
+            (geqT b b2 (e_l (neq b b2) (neq n n2) (e_r (neq tb tb2) (andB (neq b b2) (neq n n2)) e)) (fun (q : Count) => TabP (TSel (cntN tb2)) q (cntN n) s)
+              (geqT n n2 (e_r (neq b b2) (neq n n2) (e_r (neq tb tb2) (andB (neq b b2) (neq n n2)) e)) (fun (q : Count) => TabP (TSel (cntN tb2)) (cntN b2) q s)
+                (both_left (TabP (TSel (cntN tb2)) (cntN b2) (cntN n2) s) (GSat t s) h))))
+        (fun (ne : Holds (andB (neq tb tb2) (andB (neq b b2) (neq n n2))) -> Falsity) (yy : Holds (gbHasTb tb b n t)) => ih (both_right (TabP (TSel (cntN tb2)) (cntN b2) (cntN n2) s) (GSat t s) h) yy))
+def gbEnt : GB -> GB -> Bit := fun (src : GB) => gbRec (fun (g : GB) => Bit) yes
+  (fun (r : N) (c : N) (t : GB) (ih : Bit) => andB (vleq c (geOf r src)) ih)
+  (fun (tb : N) (b : N) (n : N) (t : GB) (ih : Bit) => andB (gbHasTb tb b n src) ih)
+def GEntM : GB -> MSt -> GB -> Prop := fun (src : GB) (s : MSt) (t : GB) => Holds (gbEnt src t) -> GSat t s
+theorem gbEnt_sound : forall (src : GB) (s : MSt), AllNat s -> GSat src s -> forall (t : GB), Holds (gbEnt src t) -> GSat t s
+  by term fun (src : GB) (s : MSt) (an : AllNat s) (hs : GSat src s) => gbInd (GEntM src s)
+    (fun (yy : Holds yes) => truth)
+    (fun (r : N) (c : N) (t : GB) (ih : GEntM src s t) (yy : Holds (andB (vleq c (geOf r src)) (gbEnt src t))) =>
+      both_intro (GeV s (cntN r) (cntN c)) (GSat t s)
+        (fun (v : Count) (hv : ResultW (regs s (cntN r)) v) =>
+          nat_le_trans (cntN c) (cntN (geOf r src)) v (gle c (geOf r src) (e_l (vleq c (geOf r src)) (gbEnt src t) yy))
+            (geOf_sound r s src an hs v hv))
+        (ih (e_r (vleq c (geOf r src)) (gbEnt src t) yy)))
+    (fun (tb : N) (b : N) (n : N) (t : GB) (ih : GEntM src s t) (yy : Holds (andB (gbHasTb tb b n src) (gbEnt src t))) =>
+      both_intro (TabP (TSel (cntN tb)) (cntN b) (cntN n) s) (GSat t s)
+        (hasTb_sound tb b n s src hs (e_l (gbHasTb tb b n src) (gbEnt src t) yy))
+        (ih (e_r (gbHasTb tb b n src) (gbEnt src t) yy)))
