@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import image
 from run import boot, check_result, MAIL, RAM, seed, STACK
@@ -32,10 +33,11 @@ class BootTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=self.work) as directory:
             fresh = Path(directory)
             self.assertEqual(image.build(fresh), self.data)
-            for stem in ['KernelReset', 'KernelDispatch', 'Thumb', 'Start', 'Linked']:
+            for stem in ['KernelReset', 'KernelDispatch', 'Thumb', 'Execute', 'Start', 'Linked']:
                 log = image.command(fresh / 'form', '--check', fresh / f'{stem}.form')
                 if stem == 'Linked':
-                    self.assertIn('checked linked_m55 by term', log)
+                    for claim in ['linked_m55', 'executed_m55', 'certified_m55']:
+                        self.assertEqual(log.count(f'checked {claim} by term'), 1)
             with self.assertRaisesRegex(FileExistsError, 'empty private'):
                 image.build(fresh)
 
@@ -66,6 +68,57 @@ class BootTests(unittest.TestCase):
         for stale in [self.data[:-1], self.data + b'\0']:
             with self.assertRaisesRegex(ValueError, '180|80 bytes'):
                 image.check_image(self.work, self.rows, stale)
+
+    def test_execution_independent_of_byte_equality(self):
+        # Ask only for the execution proof. A link failure must not be the
+        # reason the checker rejects any of these altered *instructions*.
+        root = self.work / 'Body.form'
+
+        def check(data):
+            root.write_text('import Execute\n' + image.quote_image(data) + image.EXECUTION)
+            return image.command(self.work / 'form', '--check', root)
+
+        self.assertIn('checked executed_m55 by term', check(self.data))
+        changes = [
+            (0x54, '03'),        # leave the fourth private word stale
+            (0x6a, '08'),        # invalid loop exit
+            (0x7c, '01'),        # store into the peer input
+            (0x80, '02'),        # read outside the two inputs
+            (0x84, '01'),        # use the peer as the request
+            (0x8c, '06'),        # overwrite a guard
+            (0xa0, '4cf82320'),  # select local despite a ready peer
+            (0xa8, '4cf82340'),  # select zero instead of local
+            (0xa4, '704700bf'),  # return early after the right result
+            (0xac, '002500bf'),  # same fallthrough and RAM, one extra instruction
+            (0xac, '5cf82140'),  # extra peer read, same count, return and RAM
+        ]
+        for pc, replacement in changes:
+            changed = bytearray(self.data)
+            edit = bytes.fromhex(replacement)
+            changed[pc:pc + len(edit)] = edit
+            with self.subTest(pc=hex(pc), edit=replacement), self.assertRaisesRegex(
+                    ValueError, 'executed_m55 failed type checking'):
+                check(changed)
+
+    def test_matching_bad_encoder_still_cannot_pass(self):
+        # BX LR -> B . in *both* the reference encoder and the bytes.
+        # The byte theorem now holds, but the same build must not certify it.
+        with tempfile.TemporaryDirectory(dir=self.work) as directory:
+            work = Path(directory)
+            image.stage(work)
+            rows = image.start(work)
+            encoder = work / 'Thumb.form'
+            encoder.write_text(encoder.read_text().replace('mQuote 112 71', 'mQuote 254 231'))
+            stalled = self.data[:-4] + bytes.fromhex('fee700bf')
+            with self.assertRaisesRegex(ValueError, 'executed_m55 failed type checking'):
+                image.check_image(work, rows, stalled)
+            self.assertFalse((work / 'Linked.rows').exists())
+
+    def test_erased_execution_evidence(self):
+        trivial = 'theorem executed_m55 : Eq NList loaded loaded := refl NList loaded\n'
+        with patch.object(image, 'EXECUTION', trivial), self.assertRaisesRegex(
+                ValueError, 'certified_m55 failed type checking'):
+            image.check_image(self.work, self.rows, self.data)
 
     def test_rejects_unsupported_lowering(self):
         for row in [(0, 5, 0, 0), (5, 0, 0, 0), (7, 1, 4, 0), (6, 2, 0, 25), (2, 0, 1, 2)]:
