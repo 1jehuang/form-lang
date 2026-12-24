@@ -18,15 +18,19 @@ def test(work, compiler, name):
     source = work / (name + '.form')
     original = source.read_text()
     output = work / 'artifact'
-    # These examples use raw ISA rows. Proof replay must not change the image.
-    rows = original.split('\nA ', 1)[1].split('\n\n', 1)[0].splitlines()
-    assert int(rows[0]) == len(rows) - 1
-    image = b''.join(struct.pack('<4Q', *map(int, row.split())) for row in rows[1:])
+    if name == 'BoundVector':
+        # Named source lowers to setup, constant, four-lane read, broadcast.
+        image = struct.pack('<16Q', 16, 2, 0, 0, 0, 0, 2, 0, 20, 0, 0, 0, 19, 1, 0, 0)
+    else:
+        # Proof replay must not change the raw ISA rows.
+        rows = original.split('\nA ', 1)[1].split('\n\n', 1)[0].splitlines()
+        assert int(rows[0]) == len(rows) - 1
+        image = b''.join(struct.pack('<4Q', *map(int, row.split())) for row in rows[1:])
 
     def exercise(text, reject=None, check_reject=None):
         source.write_text(text)
         modes = [['--kind', 'form', source, output], ['--check', source]]
-        if name == 'BoundBranch':
+        if name in ('BoundBranch', 'BoundVector'):
             modes.append(['--cost', source])
         for args in modes:
             before = output.read_bytes() if output.exists() else None
@@ -38,7 +42,12 @@ def test(work, compiler, name):
                 assert output.read_bytes() == before, args
                 continue
             assert p.returncode == 0, (args, log[-500:])
-            if args[0] == '--cost':
+            if args[0] == '--cost' and name == 'BoundVector':
+                # Five visits are allowed, only four are billed.
+                assert 'rows=4 scalar_registers=1 vector_groups=2' in log.splitlines(), log[-500:]
+                assert ('  instructions=4 loads=4 stores=0 branches=0 flushes=0 '
+                        'read_bytes=32 write_bytes=0') in log.splitlines(), log[-500:]
+            elif args[0] == '--cost':
                 for visits in (1, 2):
                     assert f'instructions={visits} loads=0 stores=0 branches=1 flushes=0' in log, log[-500:]
             else:
@@ -46,6 +55,12 @@ def test(work, compiler, name):
             assert output.read_bytes() == image, args
 
     exercise(original)
+    if name == 'BoundVector':
+        exercise(replace(original, 'mk five four', 'mk four four'))
+        exercise(replace(original, 'mk five four', 'mk three four'), WRONG)
+        exercise(replace(original, 'mk five four', 'mk five three'), WRONG)
+        exercise(replace(original, 'p = 2', 'p = 3'), WRONG)
+        return
     if name == 'BoundLoop':
         # Five visits to four rows. Extra fuel is allowed but cannot turn a
         # nonterminating path or a misaligned half-word read into success.
@@ -90,7 +105,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('compiler', nargs='?', type=Path, default=helpers['ROOT'] / 'form')
     compiler = parser.parse_args().compiler.resolve(strict=True)
-    for name in ('BoundLoop', 'BoundMemory', 'BoundBranch'):
+    for name in ('BoundLoop', 'BoundMemory', 'BoundBranch', 'BoundVector'):
         with TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as directory:
             test(Path(directory), compiler, name)
-    print('Form: bounded branch, memory and loop, all five limits, faults and stale semantics passed')
+    print('Form: bounded branch, memory, loop and vector, all five limits, faults and stale semantics passed')
