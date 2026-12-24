@@ -43,14 +43,13 @@ returned `-ENOSYS`. A trace includes the loader and children; observing a
 call is not proof that we need it. In particular, do not implement a call
 merely to silence a successful fallback.
 
-**Readiness:** use `ppoll`, not `select` or `pselect6`. With a zero
-timeout, no signal mask and writable fd 1, `ppoll` reported `POLLOUT` on
-both Linux and the guest. Both select variants returned `1` on Linux but
-`-EFAULT` in the guest. All three calls returned `0` with no descriptors.
-The two select variants share [an fd-set loop](../scripts/kernel/Poll.form)
-that reads consecutive slots at 80, 88 and 96. The [saved frame](../scripts/kernel/Frame.form)
-has the fourth syscall argument in R10 at 40, not RCX at 96. These are
-existing routes, not support for general descriptor-set readiness.
+**Readiness:** `select` and `pselect6` share [staged fd-set loops](../scripts/kernel/Poll.form).
+Both input and publication use the [saved frame](../scripts/kernel/Frame.form)
+slots for RSI (80), RDX (88) and R10 (40), not RCX (96).
+[SelectProbe](../scripts/kernel/SelectProbe.form) checks that writable stdout
+counts once and its exceptional bit clears, and that a bad exceptional-set
+pointer leaves the first two sets unchanged. Coverage is limited to zero
+timeout and no signal mask. Prefer `ppoll` for new code.
 
 ## Exact route inventory
 

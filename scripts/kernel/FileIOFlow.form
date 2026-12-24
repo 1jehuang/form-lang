@@ -16,7 +16,7 @@ def Plan_fdOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (jlookup : V -> V -> V -> V -> R)
     (jexisting : V -> V -> V -> V -> R)
     (jregular : V -> V -> V -> V -> R)
-    (fdNullPath fdRandomPath nsState : V)
+    (fdNullPath fdRandomPath fdConsolePath nsState : V)
     (dir path flags mode : V) : R :=
   let z := lit 0x0;
   let f := band flags (lit 0xffffffff);
@@ -49,7 +49,7 @@ def Plan_fdOpen_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (jlookup : V -> V -> V -> V -> R)
     (jexisting : V -> V -> V -> V -> R)
     (jregular : V -> V -> V -> V -> R)
-    (fdNullPath fdRandomPath nsState : V)
+    (fdNullPath fdRandomPath fdConsolePath nsState : V)
     (num canon flags mode : V) : R :=
   let z := lit 0x0;
   let device := fun (tag : V) =>
@@ -63,7 +63,10 @@ def Plan_fdOpen_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       samePath canon fdNullPath (fun (isNull : V) =>
         eq isNull z
           (samePath canon fdRandomPath (fun (random : V) =>
-            eq random z (eq node z missing (jexisting num node flags z)) (device (lit 0x4))))
+            eq random z (samePath canon fdConsolePath (fun (console : V) =>
+              eq console z (eq node z missing (jexisting num node flags z))
+                (eq (band flags (lit 0x10000)) z (jexisting num node flags (lit 0x1))
+                  (ret (wrap z (lit 0x14)))))) (device (lit 0x4))))
           (device (lit 0x3)))))
 
 # Exclusive creation rejects devices too. Only ordinary nodes require mode inspection.
@@ -82,7 +85,7 @@ def Plan_fdOpen_existing (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (jlookup : V -> V -> V -> V -> R)
     (jexisting : V -> V -> V -> V -> R)
     (jregular : V -> V -> V -> V -> R)
-    (fdNullPath fdRandomPath nsState : V)
+    (fdNullPath fdRandomPath fdConsolePath nsState : V)
     (num node flags kind : V) : R :=
   let z := lit 0x0;
   let publish := install num node flags kind (fun (fd : V) => ret fd);
@@ -111,7 +114,7 @@ def Plan_fdOpen_regular (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (jlookup : V -> V -> V -> V -> R)
     (jexisting : V -> V -> V -> V -> R)
     (jregular : V -> V -> V -> V -> R)
-    (fdNullPath fdRandomPath nsState : V)
+    (fdNullPath fdRandomPath fdConsolePath nsState : V)
     (num node flags kind : V) : R :=
   let z := lit 0x0;
   let publish := install num node flags kind (fun (fd : V) => ret fd);
@@ -185,12 +188,12 @@ def Plan_fdTransfer_start (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let done := ret count;
   let fault := ret (wrap z (lit 0xe));
   let unsupported := ret (wrap z (lit 0x5f));
+  let output := fun (tag : V) => lt (lit 0x4000) count unsupported
+    (channel tag (fun (allowed : V) => eq allowed z unsupported
+      (emit tag buf count (fun (ignored : V) => done))));
   let send := valid buf count z (fun (ok : V) =>
-    eq ok z fault (eq kind (lit 0x3) done (eq kind (lit 0x2)
-      (lt (lit 0x4000) count unsupported
-        (channel off (fun (allowed : V) => eq allowed z unsupported
-          (emit off buf count (fun (ignored : V) => done)))))
-      unsupported)));
+    eq ok z fault (eq kind (lit 0x3) done (eq kind (lit 0x2) (output off)
+      (eq kind one (output one) unsupported))));
   let random := valid buf count one (fun (ok : V) =>
     eq ok z fault (entropy buf count (fun (got : V) =>
       eq got z (ret (wrap z (lit 0x5))) done)));
@@ -391,7 +394,9 @@ def Plan_fdIO_bounds (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   read64 desc (lit 0x18) (fun (kind : V) =>
     let budget := fun (n : V) => jdispatch desc op buf count pos writing kind n;
     eq kind (lit 0x0) (budget (lit 0x4000000))
-      (eq kind (lit 0x2) (budget (lit 0x4000)) (budget (lit 0x100000))))
+      (eq kind (lit 0x1)
+        (eq writing (lit 0x0) (budget (lit 0x100000)) (budget (lit 0x4000)))
+        (eq kind (lit 0x2) (budget (lit 0x4000)) (budget (lit 0x100000)))))
 
 # Snapshot vectors before any aliasing read. Packet sockets consume the snapshot whole.
 def Plan_fdIO_dispatch (V R : Type1) (lit : W64 -> V) (ret : V -> R)

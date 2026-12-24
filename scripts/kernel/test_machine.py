@@ -463,6 +463,7 @@ class FormKernel(unittest.TestCase):
                             ('GuardProbe', 'GUARD'),
                             ('PolicyProbe', 'POLICY'),
                             ('RouteProbe', 'ROUTE'),
+                            ('SelectProbe', 'SELECT'),
                             ('WordProbe', 'WORD'),
                             ('LeafProbe', 'LEAF'),
                             ('RollbackProbe', 'ROLLBACK'),
@@ -484,6 +485,15 @@ class FormKernel(unittest.TestCase):
                     # Do not issue unsupported or tagged syscall numbers on the host.
                     args, expected = ('guest',), b'FORM CALLS PASS\n'
                 self.guest('--file', '/probe', path, '--', '/probe', *args, output=expected)
+
+    def test_console(self):
+        # This probe opens /dev/console. Only pass it as opaque guest data.
+        probe = self.artifacts / 'ConsoleProbe'
+        result = subprocess.run([self.artifacts / 'form-kernel', self.backend, '--memory', '128',
+                                 '--stdin', '--file', '/probe', probe, '--', '/probe'],
+                                input=b'AB', capture_output=True, timeout=45)
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, b'FORM CONSOLE PASS', b''))
 
     def test_page_proof(self):
         """Neither stale ownership nor a wrong merge may replace the checked Pages frame."""
@@ -1010,6 +1020,24 @@ class FormArchitecture(unittest.TestCase):
             for module in {'Architecture', *(name for name, _, _ in changes)}:
                 path = self.cwd / (module + '.form')
                 shutil.copyfile(Path(__file__).with_name(path.name), path)
+
+    def test_boot_and_readiness_require_flow(self):
+        self._check_flows('Poll', [
+            (b'pollSets_prepare', b'Frame_r10\ngoto preparePtr', b'Frame_rcx\ngoto preparePtr'),
+            (b'pollSets_copySet', b'Frame_r10\ngoto publishPtr', b'Frame_rcx\ngoto publishPtr'),
+            (b'fdReady', b'access == 1', b'access == 2'),
+        ])
+        self._check_flows('Names', [
+            (b'fsInit', b'fdConsolePath\nv = call nsAdd p 0x21b6', b'fdConsolePath\nv = call nsAdd p 0x81b6'),
+        ])
+        self._check_flows('Fd', [(b'fdTransfer_start', b'off = 1', b'off = 2')])
+        self._check_flows('Stat', [(b'statCall_vnode', b'if tmp != ptr goto finish', b'if tmp == ptr goto finish')])
+        self._check_flows('Archive', [
+            (b'imageBoot', b'size = load64 ptr 8', b'size = load64 ptr 16'),
+        ])
+        self._check_flows('Supervisor', [
+            (b'kernelStart_alloc', b'argc = load64 ptr 24', b'argc = load64 ptr 32'),
+        ])
 
     def test_task_and_signal_frames_require_flow(self):
         self._check_flows('Task', [

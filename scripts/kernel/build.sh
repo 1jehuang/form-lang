@@ -30,13 +30,13 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == c4e669d0ed005924368a991000ea9651095e9139cc141eed6c0b1d9a1192a2e2 ]] || {
+  [[ ${evidence%% *} == 79edf08bc0e0b9deb8d340f9431e6af947adab600a65d6094380d47fc318a401 ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
   # Seal the launcher's exact proof closure as well as the publisher.
   # Independent roots must see the very same guest and host plans.
   if ! launcher=$(sha256sum -- scripts/kernel/tenant/{launcher.sh,launcher.sha256} | sha256sum) ||
-     [[ ${launcher%% *} != 00876b57ed3d26806e838a34efbeec3ca2ae6b087afa326f94e5f6da6c19acb2 ]] ||
+     [[ ${launcher%% *} != 08aa9c9ffcb7616c9027e661c7c15b0a35894c3b9d2c876814e460a9b77bbac8 ]] ||
      ! sha256sum --strict --check --status scripts/kernel/tenant/launcher.sha256; then
     echo 'Form Kernel: missing or changed launcher evidence' >&2; exit 1
   fi
@@ -48,14 +48,14 @@ check_inputs() (
   # Pin the entire print proof closure and the transport, not an answer
   # computed for some previous ELF. Recheck both before publication.
   if ! printer=$(sha256sum -- scripts/kprint/inputs.sha256) ||
-     [[ ${printer%% *} != 42539a31b2f40e7f958de2102e152f8473ad30b8db33198aaa3d82461f11ff93 ]] ||
+     [[ ${printer%% *} != 14849354255369fa159c314d494d9fe7b2404804ec8cc01b4bcd0f4a284ca74b ]] ||
      ! sha256sum --strict --check --status scripts/kprint/inputs.sha256; then
     echo 'Form Kernel: missing or changed print evidence' >&2; exit 1
   fi
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != dc9be836e6bdf992527461b0bef4f014cca12e29649bcaba18e8b25526c18c56 ]]; then
+     [[ ${adapters%% *} != 456d9591a56f04170df59e42e879afabea47f360cb5a2c2af8562fd572f5ef31 ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
 )
@@ -168,7 +168,7 @@ build_abi() (
   TMPDIR="$d" bash "$root/scripts/kprint/check.sh" form-kernel.elf
   linux=()
   probes=(Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe AlarmProbe CpuTimerProbe
-    ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RouteProbe WordProbe
+    ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RouteProbe SelectProbe ConsoleProbe WordProbe
     LeafProbe RollbackProbe CloseProbe AccountProbe DemandProbe RunProbe FaultProbe
     PrivateProbe EofProbe SessionProbe StreamProbe ToolService Bench BuildBench)
   for name in "${probes[@]}"; do
