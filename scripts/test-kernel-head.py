@@ -40,7 +40,7 @@ def test(work, goal, old, new):
     root = CHECK['obligation'](rows, *pcs)
     prefix = root[:root.index('theorem khExtent')]
     if goal == 'khBypass':
-        prefix = prefix.replace('import KernelHeadRestore\n', '')
+        prefix = prefix.replace('import KernelHeadReturn\n', '')
         theorem = ('theorem khBypass : Holds (notB (keBranches '
                    '(keAllow khFirst khAnswer khDrop khRetry) khBefore khFirst)) := decide')
     else:
