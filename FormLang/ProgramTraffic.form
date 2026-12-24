@@ -1,0 +1,37 @@
+import ProgramPrefixLaws
+
+# A metric sees the PC, pre-state and raw operands, including non-memory
+# register operations. Only visits contribute. Counts come from pcEntry.
+def PxMetric : Type := Nat -> ProgState -> ProgFetch -> Nat
+def pxSum (m : PxMetric) : PxTrace -> Nat := pxRec (fun (t : PxTrace) => Nat)
+  (fun (i : Nat) (s : ProgState) (f : ProgFetch) (n : Nat) => zero)
+  (fun (i : Nat) (s : ProgState) (f : ProgFetch) (t : PxTrace) (r : Nat) => add (m i s f) r)
+def pxUnits (k : Cost -> Nat) : PxMetric := fun (i : Nat) (s : ProgState) (f : ProgFetch) => k (pcEntry f)
+def pxReads : PxTrace -> Nat := pxSum (pxUnits cLoad)
+def pxWrites : PxTrace -> Nat := pxSum (pxUnits cStore)
+
+# Per-transfer fields are meaningful for memory rows only. Vector D names
+# a group. Scalar stores reverse the roles of D and A. Lane j < units.
+def pxVector (r : ProgRow) : Bit := notB (leb (nlen (prTrim (prOp r))) four)
+def pxPacked (r : ProgRow) : Bit := orB (neq (prOp r) (n0 (n0 c2))) (neq (prOp r) (n1 (n0 c2)))
+def pxReverse (r : ProgRow) : Bit := andB (notB (pxVector r)) (notB (isZero (cStore (pcEntry (prSome r)))))
+def pxBaseReg (r : ProgRow) : Nat := pick Nat (pxVector r) (prVField (prA r))
+  (prScIndex (pick N (pxReverse r) (prD r) (prA r)))
+def pxDataReg (r : ProgRow) : Nat := pick Nat (pxVector r) (prVField (prD r))
+  (prScIndex (pick N (pxReverse r) (prA r) (prD r)))
+def pxWidth (r : ProgRow) : Nat := pick Nat (pxPacked r)
+  (pick Nat (neq (prB r) nz) one (pick Nat (neq (prB r) (n1 nz)) two four)) (succ seven)
+def pxAddress (s : ProgState) (r : ProgRow) (j : Nat) : N :=
+  let p := prRead s (pxBaseReg r);
+  pick N (pxPacked r) p (shlK three (pick N (pxVector r) (nadd p (prVOffset j)) p))
+def pxBytes (k : Cost -> Nat) : PxMetric := fun (i : Nat) (s : ProgState) (f : ProgFetch) =>
+  mul (k (pcEntry f)) (prFetchRec (fun (g : ProgFetch) => Nat) zero pxWidth f)
+def pxReadBytes : PxTrace -> Nat := pxSum (pxBytes cLoad)
+def pxWriteBytes : PxTrace -> Nat := pxSum (pxBytes cStore)
+
+# Failed dispatch only. A missing fetch still counts as an attempt but
+# has no row fee. For malformed operands the fee is nominal, not traffic.
+def pxAttempt (p : Program) (t : PxTrace) : Bit :=
+  andB (notB (beq (pxPC t) (prLen p))) (notB (isZero (pxLeft t)))
+def pxAttemptCost (p : Program) (t : PxTrace) : Cost :=
+  pick Cost (pxAttempt p t) (pcEntry (pxFetch t)) c0

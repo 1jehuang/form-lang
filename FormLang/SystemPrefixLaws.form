@@ -1,0 +1,28 @@
+import SystemPrefix
+
+def spTickInd : forall (C : SpTick -> Prop), C spIdle ->
+  (forall (env : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig), C (spEdge env t a k d)) -> forall (x : SpTick), C x := %rec
+
+# All observers, including those rebuilding the entire state/event sequence.
+def spExact (A : Type) (end : SpConfig -> A) (join : SpJoin A) (step : SpStep) (n : Nat) (c : SpConfig) : Prop :=
+  Eq A (spFold A end join (spRun step n c)) (spStream A end join step n c)
+theorem spProjection (A : Type) (end : SpConfig -> A) (join : SpJoin A) (step : SpStep) :
+    forall (n : Nat) (c : SpConfig), spExact A end join step n c :=
+  natInd (fun (n : Nat) => forall (c : SpConfig), spExact A end join step n c)
+    (fun (c : SpConfig) => eq_refl (end c))
+    (fun (n : Nat) (ih : forall (d : SpConfig), spExact A end join step n d) (c : SpConfig) =>
+      spTickInd (fun (x : SpTick) => Eq A
+        (spFold A end join (spTickRec (fun (y : SpTick) => SpHistory) (spEnd c)
+          (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => spMore c b t a k (spRun step n d)) x))
+        (spTickRec (fun (y : SpTick) => A) (end c)
+          (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => join c b t a k (spStream A end join step n d)) x))
+        (eq_refl (end c))
+        (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) =>
+          @eq_congr A A (spFold A end join (spRun step n d)) (spStream A end join step n d) (join c b t a k) (ih d)) (step c))
+
+# Synthetic REP fault after two completed iterations, no later edges.
+def spEmpty : SpState := spstate mem0 mem0 mem0
+def spSample : SpHistory := spRun (spMachine (fun (pc : Nat) => spins me_M nil)
+  (fun (c : SpConfig) (t : MeTag) (a : NList) => spresult spEmpty two zero no yes no)
+  (fun (c : SpConfig) => no) (fun (c : SpConfig) => spIdle)) three (spconfig zero nil spEmpty no no)
+theorem spPartial : Holds (beq (spTotal meRead spSample) two) by decide

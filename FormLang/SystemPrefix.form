@@ -1,0 +1,82 @@
+import MachineEvent
+
+def SpMap : Type := Nat -> Nat
+def SpState : Type := %type
+def spstate : SpMap -> SpMap -> SpMap -> SpState := %ctor
+def spstateRec : forall (C : SpState -> Type), (forall (x0 : SpMap) (x1 : SpMap) (x2 : SpMap), C (spstate x0 x1 x2)) -> forall (x : SpState), C x := %rec
+def SpConfig : Type := %type
+def spconfig : Nat -> NList -> SpState -> Bit -> Bit -> SpConfig := %ctor
+def spconfigRec : forall (C : SpConfig -> Type), (forall (x0 : Nat) (x1 : NList) (x2 : SpState) (x3 : Bit) (x4 : Bit), C (spconfig x0 x1 x2 x3 x4)) -> forall (x : SpConfig), C x := %rec
+def SpIns : Type := %type
+def spins : MeTag -> NList -> SpIns := %ctor
+def spinsRec : forall (C : SpIns -> Type), (forall (x0 : MeTag) (x1 : NList), C (spins x0 x1)) -> forall (x : SpIns), C x := %rec
+def SpResult : Type := %type
+def spresult : SpState -> Nat -> Nat -> Bit -> Bit -> Bit -> SpResult := %ctor
+def spresultRec : forall (C : SpResult -> Type), (forall (x0 : SpState) (x1 : Nat) (x2 : Nat) (x3 : Bit) (x4 : Bit) (x5 : Bit), C (spresult x0 x1 x2 x3 x4 x5)) -> forall (x : SpResult), C x := %rec
+
+# state: registers, heap, world. config: ordinal PC, continuations, state,
+# stopped, failed. Instruction: effect and complete assembly bytes.
+# Result: post-state, completed REP count/frame size, resolved target,
+# branch taken, fault, restart (partial progress at same PC).
+def SpFetch : Type := Nat -> SpIns
+def SpEval : Type := SpConfig -> MeTag -> NList -> SpResult
+# Environment gets one costed edge per action (including interrupt entry
+# and resume). Save suspended contexts in world. No silent state change.
+def SpTick : Type := %type
+def spIdle : SpTick := %ctor
+def spEdge : Bit -> MeTag -> NList -> Nat -> SpConfig -> SpTick := %ctor
+def spTickRec : forall (C : SpTick -> Type), C spIdle ->
+  (forall (env : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig), C (spEdge env t a k d)) -> forall (x : SpTick), C x := %rec
+def SpEnv : Type := SpConfig -> SpTick
+
+# Structured returns assume intact saved addresses. A pivot or context
+# switch replacing the logical continuation needs an environment edge.
+def spControl
+    (next jump call ret branch halt trap : SpConfig) : MeTag -> SpConfig :=
+  meRec (fun (t : MeTag) => SpConfig)
+    next next next next next next next next next next next
+    call ret next next next jump branch next next
+    next next next next next next next next next next next next next next
+    next next next jump jump halt trap jump call next jump next next next
+
+def spAdvance (pc : Nat) (stack : NList) (s : SpState) (target : Nat) (taken fault retry : Bit) (t : MeTag) : SpConfig :=
+  pick SpConfig fault (spconfig pc stack s yes yes)
+    (pick SpConfig retry (spconfig pc stack s no no)
+      (spControl
+        (spconfig (succ pc) stack s no no) (spconfig target stack s no no)
+        (spconfig target (cons (succ pc) stack) s no no)
+        (listRec (fun (l : NList) => SpConfig) (spconfig pc nil s yes no)
+          (fun (h : Nat) (l : NList) (r : SpConfig) => spconfig h l s no no) stack)
+        (spconfig (pick Nat taken target (succ pc)) stack s no no)
+        (spconfig pc stack s yes no) (spconfig pc stack s yes yes) t))
+
+def spMachine (fetch : SpFetch) (eval : SpEval) (interrupt : SpConfig -> Bit) (env : SpEnv) (c : SpConfig) : SpTick :=
+  spconfigRec (fun (x : SpConfig) => SpTick)
+    (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+      pick SpTick stop spIdle (pick SpTick (interrupt c) (spTickRec (fun (y : SpTick) => SpTick) spIdle (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => spEdge yes t a k d) (env c))
+        (spinsRec (fun (x : SpIns) => SpTick) (fun (t : MeTag) (a : NList) =>
+          spresultRec (fun (x : SpResult) => SpTick)
+            (fun (post : SpState) (k target : Nat) (taken fault retry : Bit) =>
+              spEdge no t a k (spAdvance pc stack post target taken fault retry t))
+            (eval c t a)) (fetch pc)))) c
+
+# Each node stores the pre-state. Its successor holds the post-state.
+def SpHistory : Type := %type
+def spEnd : SpConfig -> SpHistory := %ctor
+def spMore : SpConfig -> Bit -> MeTag -> NList -> Nat -> SpHistory -> SpHistory := %ctor
+def spHistRec : forall (C : SpHistory -> Type), (forall (c : SpConfig), C (spEnd c)) ->
+  (forall (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory), C h -> C (spMore c b t a k h)) -> forall (h : SpHistory), C h := %rec
+def SpStep : Type := SpConfig -> SpTick
+def SpJoin (A : Type) : Type := SpConfig -> Bit -> MeTag -> NList -> Nat -> A -> A
+def spStream (A : Type) (end : SpConfig -> A) (join : SpJoin A) (step : SpStep) : Nat -> SpConfig -> A :=
+  natRec (fun (n : Nat) => SpConfig -> A) end
+    (fun (n : Nat) (r : SpConfig -> A) (c : SpConfig) => spTickRec (fun (x : SpTick) => A) (end c)
+      (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => join c b t a k (r d)) (step c))
+def spRun : SpStep -> Nat -> SpConfig -> SpHistory := spStream SpHistory spEnd spMore
+def spFold (A : Type) (end : SpConfig -> A) (join : SpJoin A) : SpHistory -> A :=
+  spHistRec (fun (h : SpHistory) => A) end
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory) => join c b t a k)
+def spTotal (f : MeTag -> Nat -> Nat) : SpHistory -> Nat := spFold Nat (fun (c : SpConfig) => zero)
+  (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k r : Nat) => add r (f t k))
+def spPeak (live : SpConfig -> Nat) : SpHistory -> Nat := spFold Nat live
+  (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k r : Nat) => pick Nat (leb r (live c)) (live c) r)

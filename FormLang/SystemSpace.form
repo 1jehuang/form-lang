@@ -1,0 +1,29 @@
+import SystemPrefix
+
+# Policy measures logical live units at each boundary. Only net changes
+# within one edge are visible. Split mixed allocate/free edges to count
+# gross churn. Reacquiring released space counts as another allocation.
+def SpacePolicy : Type := SpConfig -> Nat
+def spaceLive (policy : SpState -> Nat) : SpacePolicy :=
+  spconfigRec (fun (c : SpConfig) => Nat)
+    (fun (pc : Nat) (l : NList) (s : SpState) (stop bad : Bit) => policy s)
+# Logical continuation frames, not physical stack bytes.
+def spaceStack : SpacePolicy := spconfigRec (fun (c : SpConfig) => Nat)
+  (fun (pc : Nat) (l : NList) (s : SpState) (stop bad : Bit) =>
+    listRec (fun (xs : NList) => Nat) zero (fun (x : Nat) (xs : NList) (r : Nat) => succ r) l)
+# Saturate at the final configuration, even for failed runs.
+def spaceAt (p : SpacePolicy) : SpHistory -> Nat -> Nat :=
+  spFold (Nat -> Nat) (fun (c : SpConfig) (i : Nat) => p c)
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (r : Nat -> Nat) =>
+      natRec (fun (i : Nat) => Nat) (p c) (fun (i u : Nat) => r i))
+def spaceInitial (p : SpacePolicy) (h : SpHistory) : Nat := spaceAt p h zero
+def spaceFinal (p : SpacePolicy) : SpHistory -> Nat := spFold Nat p
+  (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k r : Nat) => r)
+def spaceChanges (p : SpacePolicy) (delta : Nat -> Nat -> Nat) : SpHistory -> Nat :=
+  spHistRec (fun (h : SpHistory) => Nat) (fun (c : SpConfig) => zero)
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory) (r : Nat) =>
+      add (delta (p c) (spaceInitial p h)) r)
+def spaceAllocated (p : SpacePolicy) : SpHistory -> Nat := spaceChanges p (fun (x y : Nat) => natSub y x)
+def spaceReleased (p : SpacePolicy) : SpHistory -> Nat := spaceChanges p natSub
+def spacePeakLive (policy : SpState -> Nat) : SpHistory -> Nat := spPeak (spaceLive policy)
+def spacePeakStack : SpHistory -> Nat := spPeak spaceStack

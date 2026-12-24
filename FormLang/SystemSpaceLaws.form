@@ -1,0 +1,59 @@
+import SystemSpace
+import NatMinMax
+
+def spaceInd : forall (C : SpHistory -> Prop), (forall (c : SpConfig), C (spEnd c)) ->
+  (forall (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory), C h -> C (spMore c b t a k h)) -> forall (h : SpHistory), C h := %rec
+
+def spaceBound (p : SpacePolicy) (h : SpHistory) (i : Nat) : Prop := Le (spaceAt p h i) (spPeak p h)
+theorem spaceUpper (p : SpacePolicy) : forall (h : SpHistory) (i : Nat), spaceBound p h i :=
+  spaceInd (fun (h : SpHistory) => forall (i : Nat), spaceBound p h i)
+    (fun (c : SpConfig) (i : Nat) => le_refl (p c))
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory)
+      (ih : forall (i : Nat), spaceBound p h i) =>
+      natInd (spaceBound p (spMore c b t a k h)) (le_max_r (spPeak p h) (p c))
+        (fun (i : Nat) (u : spaceBound p (spMore c b t a k h) i) =>
+          le_trans (spaceAt p h i) (spPeak p h) (natMax (spPeak p h) (p c)) (ih i) (le_max_l (spPeak p h) (p c))))
+
+theorem spaceUp (x y : Nat) (l : Le x y) : Eq Nat (add x (natSub y x)) (add y (natSub x y)) :=
+  eq_trans (add_comm x (natSub y x)) (eq_trans (sub_add_le x y l)
+    (eq_symm (add_eq2 y y (natSub x y) zero (eq_refl y) (sub_eq_zero y x l))))
+theorem spaceDelta (x y : Nat) : Eq Nat (add x (natSub y x)) (add y (natSub x y)) :=
+  le_total x y (Eq Nat (add x (natSub y x)) (add y (natSub x y)))
+    (spaceUp x y) (fun (l : Le y x) => eq_symm (spaceUp y x l))
+
+theorem spaceJoin (x y z u v d e : Nat) (edge : Eq Nat (add x d) (add y e)) (tail : Eq Nat (add y u) (add z v)) :
+    Eq Nat (add x (add d u)) (add z (add e v)) :=
+  eq_trans (eq_symm (add_assoc x d u))
+    (eq_trans (add_eq2 (add x d) (add y e) u u edge (eq_refl u))
+      (eq_trans (add_assoc y e u) (eq_trans (add_swap y e u)
+        (eq_trans (add_eq2 e e (add y u) (add z v) (eq_refl e) tail) (add_swap e z v)))))
+
+def spaceBalance (p : SpacePolicy) (h : SpHistory) : Prop :=
+  Eq Nat (add (spaceInitial p h) (spaceAllocated p h)) (add (spaceFinal p h) (spaceReleased p h))
+theorem spaceConservation (p : SpacePolicy) : forall (h : SpHistory), spaceBalance p h :=
+  spaceInd (spaceBalance p) (fun (c : SpConfig) => eq_refl (p c))
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory) (ih : spaceBalance p h) =>
+      spaceJoin (p c) (spaceInitial p h) (spaceFinal p h) (spaceAllocated p h) (spaceReleased p h)
+        (natSub (spaceInitial p h) (p c)) (natSub (p c) (spaceInitial p h)) (spaceDelta (p c) (spaceInitial p h)) ih)
+
+# World slot zero reports live units. Internal call grows 1 -> 4,
+# environment replaces the context and frees to 1, fault commits 1 -> 3.
+def spaceTestState (n : Nat) : SpState := spstate mem0 mem0 (fun (i : Nat) => n)
+def spaceTestRead : SpState -> Nat := spstateRec (fun (s : SpState) => Nat)
+  (fun (r h w : SpMap) => w zero)
+def spaceTestPC : SpConfig -> Nat := spconfigRec (fun (c : SpConfig) => Nat)
+  (fun (pc : Nat) (l : NList) (s : SpState) (stop bad : Bit) => pc)
+def spaceTestRun : SpHistory := spRun (spMachine (fun (pc : Nat) => spins me_c nil)
+  (fun (c : SpConfig) (t : MeTag) (a : NList) =>
+    pick SpResult (beq (spaceTestPC c) zero)
+      (spresult (spaceTestState four) zero one no no no)
+      (spresult (spaceTestState three) zero zero no yes no))
+  (fun (c : SpConfig) => beq (spaceTestPC c) one)
+  (fun (c : SpConfig) => spEdge no me_i nil zero (spconfig two nil (spaceTestState one) no no)))
+  five (spconfig zero nil (spaceTestState one) no no)
+theorem spaceTestAlloc : Holds (beq (spaceAllocated (spaceLive spaceTestRead) spaceTestRun) five) by decide
+theorem spaceTestFree : Holds (beq (spaceReleased (spaceLive spaceTestRead) spaceTestRun) three) by decide
+theorem spaceTestPeak : Holds (beq (spacePeakLive spaceTestRead spaceTestRun) four) by decide
+theorem spaceTestDepth : Holds (beq (spacePeakStack spaceTestRun) one) by decide
+theorem spaceTestFault : Holds (beq (spaceFinal (spaceLive spaceTestRead) spaceTestRun) three) by decide
+theorem spaceTestBase : Holds (beq (spacePeakLive spaceTestRead (spEnd (spconfig zero nil (spaceTestState two) yes yes))) two) by decide

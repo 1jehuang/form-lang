@@ -1,0 +1,33 @@
+import SystemAccess
+
+def saInd : forall (C : SaTrace -> Prop), C saEnd ->
+  (forall (i w : Bit) (p : Nat) (ok : Bit) (s : SaTrace), C s -> C (saByte i w p ok s)) -> forall (s : SaTrace), C s := %rec
+
+def saBalance (x : SaTrace) : Prop := Eq Nat (add (saTraffic x) (saFailed x)) (saAttempts x)
+theorem saConservation : forall (x : SaTrace), saBalance x :=
+  saInd saBalance (eq_refl zero)
+    (fun (i w : Bit) (p : Nat) (ok : Bit) (s : SaTrace) (ih : saBalance s) =>
+      bitInd (fun (b : Bit) => saBalance (saByte i w p b s))
+        (@eq_trans Nat (add (succ (saTraffic s)) (saFailed s)) (succ (add (saTraffic s) (saFailed s))) (succ (saAttempts s))
+          (bn_nat_succ_add (saTraffic s) (saFailed s))
+          (@eq_congr Nat Nat (add (saTraffic s) (saFailed s)) (saAttempts s) succ ih))
+        (@eq_congr Nat Nat (add (saTraffic s) (saFailed s)) (saAttempts s) succ ih) ok)
+
+def saComposes (z x : SaTrace) : Prop := Eq Nat (saTraffic (saAppend x z)) (add (saTraffic z) (saTraffic x))
+theorem saComposition (z : SaTrace) : forall (x : SaTrace), saComposes z x :=
+  saInd (saComposes z) (eq_refl (saTraffic z))
+    (fun (i w : Bit) (p : Nat) (ok : Bit) (s : SaTrace) (ih : saComposes z s) =>
+      bitInd (fun (b : Bit) => saComposes z (saByte i w p b s))
+        (@eq_congr Nat Nat (saTraffic (saAppend s z)) (add (saTraffic z) (saTraffic s)) succ ih) ih ok)
+
+theorem saEdgeCharge (obs : SaObserve) (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory) (z : SaTrace) :
+  Eq Nat (saTraffic (saPrefix obs (spMore c b t a k h) z))
+    (add (saTraffic (saPrefix obs h z)) (saTraffic (obs c b t a k (saStart h)))) :=
+  saComposition (saPrefix obs h z) (obs c b t a k (saStart h))
+
+theorem saOutFault (f : SaAddr) : Eq SaTrace (saPartial f me_O one three yes saEnd)
+  (saByte no no (f no no zero) yes (saByte yes yes (f yes yes zero) yes
+    (saByte no no (f no no one) yes (saByte yes yes (f yes yes one) no saEnd)))) :=
+  eq_refl (saPartial f me_O one three yes saEnd)
+theorem saMoveFault (f : SaAddr) : Eq Nat (saTraffic (saPartial f me_M two five yes saEnd)) five := eq_refl five
+theorem saOutWidth (f : SaAddr) : Eq Nat (saTraffic (saFull f me_V zero saEnd)) four := eq_refl four

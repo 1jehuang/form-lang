@@ -1,0 +1,48 @@
+import EffectTape
+import NatLin
+
+# The suffix is the initial accumulator of the right fold.
+theorem etSumAppend (f : EtMetric) (k : Nat) (b : EtTape) : forall (a : EtTape),
+    Eq Nat (etSum f k (etAppend a b)) (add (etSum f k b) (etSum f k a)) :=
+  let s := etSum f k;
+  etInd (fun (a : EtTape) => Eq Nat (s (etAppend a b)) (add (s b) (s a))) (eq_refl (s b))
+    (fun (e : MeTag) (a : EtTape) (ih : Eq Nat (s (etAppend a b)) (add (s b) (s a))) =>
+      add_assoc (s b) (s a) (f e k) (Eq Nat (add (s (etAppend a b)) (f e k)))
+        (@eq_congr Nat Nat (s (etAppend a b)) (add (s b) (s a)) (fun (x : Nat) => add x (f e k)) ih))
+
+theorem etLengthAppend (a b : EtTape) : Eq Nat (etLength (etAppend a b)) (add (etLength a) (etLength b)) :=
+  add_comm (etLength b) (etLength a) (Eq Nat (etLength (etAppend a b))) (etSumAppend meStep zero b a)
+
+theorem etSumRepeat (f : EtMetric) (k : Nat) (t : EtTape) : forall (n : Nat),
+    Eq Nat (etSum f k (etRepeat t n)) (mul (etSum f k t) n) :=
+  let s := etSum f k;
+  natInd (fun (n : Nat) => Eq Nat (s (etRepeat t n)) (mul (s t) n)) (eq_refl zero)
+    (fun (n : Nat) (ih : Eq Nat (s (etRepeat t n)) (mul (s t) n)) =>
+      ih (fun (x : Nat) => Eq Nat (s (etRepeat t (succ n))) (add x (s t))) (etSumAppend f k (etRepeat t n) t))
+
+theorem etSteps (t : EtTape) (k : Nat) : Eq Nat (etSum meStep k t) (etLength t) := eq_refl (etLength t)
+
+theorem etSplit (f g h : EtMetric) (k : Nat)
+    (split : forall (e : MeTag), Eq Nat (f e k) (add (g e k) (h e k))) : forall (t : EtTape),
+    Eq Nat (etSum f k t) (add (etSum g k t) (etSum h k t)) :=
+  let s := etSum f k;
+  let u := etSum g k;
+  let v := etSum h k;
+  etInd (fun (t : EtTape) => Eq Nat (s t) (add (u t) (v t))) (eq_refl zero)
+    (fun (e : MeTag) (t : EtTape) (ih : Eq Nat (s t) (add (u t) (v t))) =>
+      let lhs := s (etCons e t);
+      add_swap4 (u t) (v t) (g e k) (h e k) (Eq Nat lhs)
+        (split e (fun (x : Nat) => Eq Nat lhs (add (add (u t) (v t)) x))
+          (ih (fun (x : Nat) => Eq Nat lhs (add x (f e k))) (eq_refl lhs))))
+
+theorem etReads (k : Nat) : forall (t : EtTape),
+    Eq Nat (etSum meRead k t) (add (etSum meDataRead k t) (etSum mePop k t)) :=
+  etSplit meRead meDataRead mePop k (fun (e : MeTag) => eq_refl (meRead e k))
+theorem etWrites (k : Nat) : forall (t : EtTape),
+    Eq Nat (etSum meWrite k t) (add (etSum meDataWrite k t) (etSum mePush k t)) :=
+  etSplit meWrite meDataWrite mePush k (fun (e : MeTag) => eq_refl (meWrite e k))
+
+# A byte load contributes to reads but not pops.
+def etSample : EtTape := etCons me_r (etCons me_1 etNil)
+theorem etSampleCheck : etCheck etSample zero two (succ meWord) zero meWord zero zero zero zero zero :=
+  etRefl etSample zero

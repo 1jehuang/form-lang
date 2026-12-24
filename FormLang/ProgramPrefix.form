@@ -1,0 +1,46 @@
+import ProgramChargeLaws
+
+# Stop records unspent visits (including any unsuccessful attempt).
+# Each visit's post-state and destination are the next node's pre-state and PC.
+def PxTrace : Type := %type
+def pxStop : Nat -> ProgState -> ProgFetch -> Nat -> PxTrace := %ctor
+def pxVisit : Nat -> ProgState -> ProgFetch -> PxTrace -> PxTrace := %ctor
+def pxRec : forall (C : PxTrace -> Type),
+  (forall (i : Nat) (s : ProgState) (f : ProgFetch) (n : Nat), C (pxStop i s f n)) ->
+  (forall (i : Nat) (s : ProgState) (f : ProgFetch) (t : PxTrace), C t -> C (pxVisit i s f t)) ->
+  forall (t : PxTrace), C t := %rec
+
+def PxRun : Type := Nat -> ProgState -> PxTrace
+def pxNext (p : Program) (n : Nat) (more : PxRun) (i : Nat) (s : ProgState) : ProgStep -> PxTrace :=
+  prStepRec (fun (v : ProgStep) => PxTrace) (pxStop i s (prGet p i) (succ n))
+    (fun (j : Nat) (u : ProgState) (a : Cost) => pxVisit i s (prGet p i) (more j u))
+def pxObserve (p : Program) : Nat -> PxRun := natRec (fun (n : Nat) => PxRun)
+  (fun (i : Nat) (s : ProgState) => pxStop i s (prGet p i) zero)
+  (fun (n : Nat) (more : PxRun) (i : Nat) (s : ProgState) => pxNext p n more i s (prStep p i s))
+def pxImage (im : ImageFold) (n : Nat) : ProgState -> PxTrace := pxObserve (prDecode im) n zero
+def pxCount : PxTrace -> Nat := pxRec (fun (t : PxTrace) => Nat)
+  (fun (i : Nat) (s : ProgState) (f : ProgFetch) (n : Nat) => zero)
+  (fun (i : Nat) (s : ProgState) (f : ProgFetch) (t : PxTrace) (r : Nat) => succ r)
+def pxLeft : PxTrace -> Nat := pxRec (fun (t : PxTrace) => Nat)
+  (fun (i : Nat) (s : ProgState) (f : ProgFetch) (n : Nat) => n)
+  (fun (i : Nat) (s : ProgState) (f : ProgFetch) (t : PxTrace) (r : Nat) => r)
+def pxPC : PxTrace -> Nat := pxRec (fun (t : PxTrace) => Nat)
+  (fun (i : Nat) (s : ProgState) (f : ProgFetch) (n : Nat) => i)
+  (fun (i : Nat) (s : ProgState) (f : ProgFetch) (t : PxTrace) (r : Nat) => r)
+def pxFinal : PxTrace -> ProgState := pxRec (fun (t : PxTrace) => ProgState)
+  (fun (i : Nat) (s : ProgState) (f : ProgFetch) (n : Nat) => s)
+  (fun (i : Nat) (s : ProgState) (f : ProgFetch) (t : PxTrace) (r : ProgState) => r)
+def pxFetch : PxTrace -> ProgFetch := pxRec (fun (t : PxTrace) => ProgFetch)
+  (fun (i : Nat) (s : ProgState) (f : ProgFetch) (n : Nat) => f)
+  (fun (i : Nat) (s : ProgState) (f : ProgFetch) (t : PxTrace) (r : ProgFetch) => r)
+def pxBill : PxTrace -> Cost := pxRec (fun (t : PxTrace) => Cost)
+  (fun (i : Nat) (s : ProgState) (f : ProgFetch) (n : Nat) => c0)
+  (fun (i : Nat) (s : ProgState) (f : ProgFetch) (t : PxTrace) (r : Cost) => costAdd (pcEntry f) r)
+
+# Exit takes priority over budget exhaustion or a missing fetch.
+def PxStatus : Type := %type
+def pxDone : PxStatus := %ctor
+def pxPause : PxStatus := %ctor
+def pxStuck : PxStatus := %ctor
+def pxStatus (p : Program) (t : PxTrace) : PxStatus :=
+  pick PxStatus (beq (pxPC t) (prLen p)) pxDone (pick PxStatus (isZero (pxLeft t)) pxPause pxStuck)

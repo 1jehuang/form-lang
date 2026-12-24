@@ -1,0 +1,79 @@
+import SystemPrefix
+
+# Logical operand-byte order, not bus transactions or visibility order.
+# Resolver arguments: IO?, write?, channel-local byte index. Stack vs
+# data is determined by the tag. A port may repeat at every byte.
+def SaAddr : Type := Bit -> Bit -> Nat -> Nat
+def SaTrace : Type := %type
+def saEnd : SaTrace := %ctor
+def saByte : Bit -> Bit -> Nat -> Bit -> SaTrace -> SaTrace := %ctor
+def saRec : forall (C : SaTrace -> Type), C saEnd ->
+  (forall (i w : Bit) (p : Nat) (ok : Bit) (s : SaTrace), C s -> C (saByte i w p ok s)) -> forall (s : SaTrace), C s := %rec
+
+def saBlock (f : SaAddr) (i w : Bit) (n : Nat) : SaTrace -> SaTrace :=
+  natRec (fun (x : Nat) => SaTrace -> SaTrace) (fun (s : SaTrace) => s)
+    (fun (x : Nat) (r : SaTrace -> SaTrace) (s : SaTrace) => r (saByte i w (f i w x) yes s)) n
+
+def saPairs (f : SaAddr) (port : Bit) (n : Nat) : SaTrace -> SaTrace :=
+  natRec (fun (x : Nat) => SaTrace -> SaTrace) (fun (s : SaTrace) => s)
+    (fun (x : Nat) (r : SaTrace -> SaTrace) (s : SaTrace) => r
+      (saByte no no (f no no x) yes (saByte port yes (f port yes x) yes s))) n
+
+def saSelect (plain mov out : SaTrace -> SaTrace) : MeTag -> SaTrace -> SaTrace :=
+  meRec (fun (t : MeTag) => SaTrace -> SaTrace)
+    plain plain plain plain plain plain plain plain plain plain plain
+    plain plain plain plain plain plain plain plain plain
+    plain plain plain plain plain plain plain plain plain mov plain plain plain out
+    plain plain plain plain plain plain plain plain plain plain plain plain plain plain
+
+def saFull (f : SaAddr) (t : MeTag) (k : Nat) : SaTrace -> SaTrace :=
+  saSelect (fun (s : SaTrace) => saBlock f no no (meRead t k)
+    (saBlock f no yes (meWrite t k) (saBlock f yes no (meInput t k)
+    (saBlock f yes yes (meOutput t k) s))))
+    (saPairs f no (meRead t k)) (saPairs f yes (meRead t k)) t
+
+# Cut before byte n. Optionally record that byte as attempted but not
+# consumed. A non-access fault can instead stop without an attempt.
+def saCut (attempt : Bit) : SaTrace -> Nat -> SaTrace -> SaTrace :=
+  saRec (fun (s : SaTrace) => Nat -> SaTrace -> SaTrace) (fun (n : Nat) (z : SaTrace) => z)
+    (fun (i w : Bit) (p : Nat) (ok : Bit) (s : SaTrace) (r : Nat -> SaTrace -> SaTrace) (n : Nat) (z : SaTrace) =>
+      natRec (fun (x : Nat) => SaTrace) (pick SaTrace attempt (saByte i w p no z) z)
+        (fun (x : Nat) (unused : SaTrace) => saByte i w p ok (r x z)) n)
+
+# Success uses completed k. For a fault inside a REP iteration expose
+# k+1 iterations before cutting. For non-REP widths k is immaterial.
+# Evidence obligation on observer: resolve addresses from the actual
+# prestate/assembly, justify fault position and agreement with poststate,
+# including k completed iterations. Interrupts have the same interface.
+def SaEffect : Type := SaTrace -> SaTrace
+def saPartial (f : SaAddr) (t : MeTag) (k n : Nat) (attempt : Bit) : SaEffect :=
+  saCut attempt (saFull f t (succ k) saEnd) n
+def saAppend (x z : SaTrace) : SaTrace := saRec (fun (s : SaTrace) => SaTrace) z
+  (fun (i w : Bit) (p : Nat) (ok : Bit) (s r : SaTrace) => saByte i w p ok r) x
+def SaObserve : Type := SpConfig -> Bit -> MeTag -> NList -> Nat -> SpConfig -> SaTrace
+def saStart : SpHistory -> SpConfig := spFold SpConfig (fun (c : SpConfig) => c)
+  (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => c)
+def saPrefix (obs : SaObserve) : SpHistory -> SaEffect :=
+  spHistRec (fun (h : SpHistory) => SaEffect) (fun (c : SpConfig) (z : SaTrace) => z)
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory) (r : SaEffect) (z : SaTrace) =>
+      saAppend (obs c b t a k (saStart h)) (r z))
+def saCount (filter : Bit -> Bit -> Nat -> Bit -> Bit) : SaTrace -> Nat :=
+  saRec (fun (s : SaTrace) => Nat) zero
+    (fun (i w : Bit) (p : Nat) (ok : Bit) (s : SaTrace) (n : Nat) => pick Nat (filter i w p ok) (succ n) n)
+def saTraffic : SaTrace -> Nat := saCount (fun (i w : Bit) (p : Nat) (ok : Bit) => ok)
+def saFailed : SaTrace -> Nat := saCount (fun (i w : Bit) (p : Nat) (ok : Bit) => notB ok)
+def saAttempts : SaTrace -> Nat := saCount (fun (i w : Bit) (p : Nat) (ok : Bit) => yes)
+
+# Choose full success or a cut, without replacing the edge's tag/count.
+def SaProgress : Type := %type
+def saDone : SaAddr -> SaProgress := %ctor
+def saStop : SaAddr -> Nat -> Bit -> SaProgress := %ctor
+def saProgressRec : forall (C : SaProgress -> Type), (forall (f : SaAddr), C (saDone f)) ->
+  (forall (f : SaAddr) (n : Nat) (b : Bit), C (saStop f n b)) -> forall (x : SaProgress), C x := %rec
+def SaResolve : Type := SpConfig -> Bit -> MeTag -> NList -> Nat -> SpConfig -> SaProgress
+def saObserve (resolve : SaResolve) : SaObserve :=
+  fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) =>
+    saProgressRec (fun (x : SaProgress) => SaTrace)
+      (fun (f : SaAddr) => saFull f t k saEnd)
+      (fun (f : SaAddr) (n : Nat) (attempt : Bit) => saPartial f t k n attempt saEnd)
+      (resolve c b t a k d)

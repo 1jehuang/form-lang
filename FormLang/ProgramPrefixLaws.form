@@ -1,0 +1,58 @@
+import ProgramPrefix
+
+# Induction exposes the actual edge, including the operational label.
+def PxLaw : Type := Nat -> Nat -> ProgState -> PxTrace -> Prop
+theorem pxInduct (p : Program) (R : PxLaw)
+    (empty : forall (i : Nat) (s : ProgState), R zero i s (pxStop i s (prGet p i) zero))
+    (fault : forall (n i : Nat) (s : ProgState), Eq ProgStep (prStep p i s) prStuck ->
+      R (succ n) i s (pxStop i s (prGet p i) (succ n)))
+    (visit : forall (n i j : Nat) (s u : ProgState) (a : Cost) (t : PxTrace),
+      Eq ProgStep (prStep p i s) (prGo j u a) -> R n j u t -> R (succ n) i s (pxVisit i s (prGet p i) t)) :
+    forall (n i : Nat) (s : ProgState), R n i s (pxObserve p n i s) :=
+  natInd (fun (n : Nat) => forall (i : Nat) (s : ProgState), R n i s (pxObserve p n i s)) empty
+    (fun (n : Nat) (ih : forall (i : Nat) (s : ProgState), R n i s (pxObserve p n i s)) (i : Nat) (s : ProgState) =>
+      prStepInd (fun (v : ProgStep) => Eq ProgStep (prStep p i s) v ->
+        R (succ n) i s (pxNext p n (pxObserve p n) i s v)) (fault n i s)
+        (fun (j : Nat) (u : ProgState) (a : Cost) (h : Eq ProgStep (prStep p i s) (prGo j u a)) =>
+          visit n i j s u a (pxObserve p n j u) h (ih j u)) (prStep p i s) (eq_refl (prStep p i s)))
+
+def PxReplay (p : Program) : PxLaw := fun (n i : Nat) (s : ProgState) (t : PxTrace) =>
+  Eq ProgStep (prWalk p (pxCount t) i s) (prGo (pxPC t) (pxFinal t) (pxBill t))
+theorem pxReplay (p : Program) : forall (n i : Nat) (s : ProgState), PxReplay p n i s (pxObserve p n i s) :=
+  pxInduct p (PxReplay p) (fun (i : Nat) (s : ProgState) => eq_refl (prGo i s c0))
+    (fun (n i : Nat) (s : ProgState) (h : Eq ProgStep (prStep p i s) prStuck) => eq_refl (prGo i s c0))
+    (fun (n i j : Nat) (s u : ProgState) (a : Cost) (t : PxTrace)
+        (h : Eq ProgStep (prStep p i s) (prGo j u a)) (ih : PxReplay p n j u t) =>
+      pcEdge p i j s u a h (fun (b : Cost) => PwRun (prStep p) (succ (pxCount t)) i s (pxPC t) (pxFinal t) (costAdd b (pxBill t)))
+        (pwRunCons (prStep p) (pxCount t) i j (pxPC t) s u (pxFinal t) a (pxBill t) h ih))
+
+def PxBudget : PxLaw := fun (n i : Nat) (s : ProgState) (t : PxTrace) => Eq Nat (add (pxLeft t) (pxCount t)) n
+theorem pxConserve (p : Program) : forall (n i : Nat) (s : ProgState), PxBudget n i s (pxObserve p n i s) :=
+  pxInduct p PxBudget (fun (i : Nat) (s : ProgState) => eq_refl zero)
+    (fun (n i : Nat) (s : ProgState) (h : Eq ProgStep (prStep p i s) prStuck) => eq_refl (succ n))
+    (fun (n i j : Nat) (s u : ProgState) (a : Cost) (t : PxTrace)
+        (h : Eq ProgStep (prStep p i s) (prGo j u a)) (ih : PxBudget n j u t) =>
+      ih (fun (m : Nat) => Eq Nat (succ (add (pxLeft t) (pxCount t))) (succ m)) (eq_refl (succ (add (pxLeft t) (pxCount t)))))
+
+# Erasing an unfinished exact walk loses the prefix, unlike pxBill.
+def pxErase (m i : Nat) (s : ProgState) (a : Cost) : ProgStep :=
+  natRec (fun (k : Nat) => ProgStep) (prGo i s a) (fun (k : Nat) (v : ProgStep) => prStuck) m
+theorem pxPayErase (i : Nat) (s : ProgState) (a b : Cost) : forall (m : Nat),
+    Eq ProgStep (prPay a (pxErase m i s b)) (pxErase m i s (costAdd a b)) :=
+  natInd (fun (m : Nat) => Eq ProgStep (prPay a (pxErase m i s b)) (pxErase m i s (costAdd a b)))
+    (eq_refl (prGo i s (costAdd a b)))
+    (fun (m : Nat) (ih : Eq ProgStep (prPay a (pxErase m i s b)) (pxErase m i s (costAdd a b))) => eq_refl prStuck)
+def PxExact (p : Program) : PxLaw := fun (n i : Nat) (s : ProgState) (t : PxTrace) =>
+  Eq ProgStep (prWalk p n i s) (pxErase (pxLeft t) (pxPC t) (pxFinal t) (pxBill t))
+theorem pxExact (p : Program) : forall (n i : Nat) (s : ProgState), PxExact p n i s (pxObserve p n i s) :=
+  pxInduct p (PxExact p) (fun (i : Nat) (s : ProgState) => eq_refl (prGo i s c0))
+    (fun (n i : Nat) (s : ProgState) (h : Eq ProgStep (prStep p i s) prStuck) =>
+      @eq_symm ProgStep (prStep p i s) prStuck h (fun (v : ProgStep) => Eq ProgStep (prExtend (prWalk p n) v) prStuck) (eq_refl prStuck))
+    (fun (n i j : Nat) (s u : ProgState) (a : Cost) (t : PxTrace)
+        (h : Eq ProgStep (prStep p i s) (prGo j u a)) (ih : PxExact p n j u t) =>
+      let end := pxErase (pxLeft t) (pxPC t) (pxFinal t) (costAdd a (pxBill t));
+      pcEdge p i j s u a h (fun (b : Cost) => Eq ProgStep (prWalk p (succ n) i s)
+        (pxErase (pxLeft t) (pxPC t) (pxFinal t) (costAdd b (pxBill t))))
+        (@eq_symm ProgStep (prStep p i s) (prGo j u a) h (fun (v : ProgStep) => Eq ProgStep (prExtend (prWalk p n) v) end)
+          (@eq_symm ProgStep (prWalk p n j u) (pxErase (pxLeft t) (pxPC t) (pxFinal t) (pxBill t)) ih
+            (fun (v : ProgStep) => Eq ProgStep (prPay a v) end) (pxPayErase (pxPC t) (pxFinal t) a (pxBill t) (pxLeft t)))))
