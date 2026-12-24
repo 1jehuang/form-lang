@@ -1,0 +1,163 @@
+import EfiPlan
+import EfiLayout
+system implements EfiProfile
+# The image gate authenticates (lengths, 1 MiB linked load image, module).
+# Precondition: the firmware loaded that exact image, supplied readable
+# tables and honors the UEFI x64 service contracts. These checks are not
+# pointer authentication. We never allocate from a memory-map observation.
+const EfiBad 0x8000000000000002
+const EfiNoRoom 0x8000000000000009
+const EfiPageCount 49152
+const EfiTop 0xc0000000
+const EfiMapCapacity 65536
+
+proc efiTable ptr magic need
+local x
+if ptr == 0 goto bad
+x = ptr & 7
+if x != 0 goto bad
+x = ptr + need
+if x < ptr goto bad
+x = load64 ptr EfiHeader_signature
+if x != magic goto bad
+x = load32 ptr EfiHeader_revision
+x = x >> 16
+if x != 2 goto bad
+x = load32 ptr EfiHeader_bytes
+if x < need goto bad
+x = load32 ptr EfiHeader_reserved
+if x != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# The whole arena belongs to this loader. The first page holds the MBI,
+# then sixteen map pages, the module, then the supervisor allocator.
+# Nothing between the low image and this window is offered to kAlloc.
+proc efiStage base bundle len
+local src module table endp upper
+src = bundle + EfiBundle_size
+call efiCopy 0x100000 src 0x100000
+src = src + 0x100000
+module = base + 0x11000
+call efiCopy module src len
+endp = base + 0xc000000
+upper = endp - 0x100000
+upper = upper >> 10
+table = base + 64
+endp = module + len
+store32 base 9 Mbi_flags
+store32 base 0 Mbi_lower
+store32 base upper Mbi_upper
+store32 base 1 Mbi_count
+store32 base table Mbi_list
+store32 table module Initial_start
+store32 table endp Initial_limit
+store32 table 0 Initial_label
+store32 table 0 Initial_unused
+return 0
+end
+
+# Only a complete, nonempty version-1 snapshot may supply a map key.
+proc efiSnapshot get work buffer
+local status n stride x
+store64 work EfiMapCapacity EfiWork_bytes
+store64 work 0 EfiWork_key
+store64 work 0 EfiWork_stride
+store32 work 0 EfiWork_version
+status = call efiReadMap get work buffer
+if status != 0 goto bad
+x = load32 work EfiWork_version
+if x != 1 goto bad
+n = load64 work EfiWork_bytes
+if n == 0 goto bad
+if n > EfiMapCapacity goto bad
+stride = load64 work EfiWork_stride
+if stride < 40 goto bad
+x = stride & 7
+if x != 0 goto bad
+x = n % stride
+if x != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# No allocation, console operation or other firmware call between the last
+# snapshot and ExitBootServices. Retry one stale key with a fresh map.
+proc efiEnd handle work base get leave
+local buffer ok key status
+buffer = base + 4096
+ok = call efiSnapshot get work buffer
+if ok == 0 goto before
+key = load64 work EfiWork_key
+status = call efiCall leave handle key 0 0
+if status == 0 goto enter
+if status != EfiBad goto stop
+ok = call efiSnapshot get work buffer
+if ok == 0 goto stop
+key = load64 work EfiWork_key
+status = call efiCall leave handle key 0 0
+if status != 0 goto stop
+enter:
+call efiJump base
+stop:
+call efiStop
+before:
+return 0
+end
+
+# AllocateAddress reserves the exact supervisor window. AllocateMaxAddress
+# places a contiguous 192 MiB arena below 3 GiB. Both calls use LoaderData.
+proc efiLoad handle systemTable bundle work
+local boot ok alloc free get leave len extent src expected status ptr base
+if handle == 0 goto bad
+len = load64 bundle EfiBundle_moduleSize
+if len == 0 goto bad
+if len > 0x4000000 goto bad
+extent = load64 bundle EfiBundle_extent
+expected = len + 0x100010
+if extent != expected goto bad
+src = bundle + extent
+if src < bundle goto bad
+if src > 0x100000000 goto bad
+ok = call efiTable systemTable 0x5453595320494249 EfiSystem_size
+if ok == 0 goto bad
+boot = load64 systemTable EfiSystem_boot
+ok = call efiTable boot 0x56524553544f4f42 EfiFinal_size
+if ok == 0 goto bad
+alloc = load64 boot EfiServices_allocate
+if alloc == 0 goto bad
+free = load64 boot EfiServices_free
+if free == 0 goto bad
+get = load64 boot EfiServices_map
+if get == 0 goto bad
+leave = load64 boot EfiFinal_leave
+if leave == 0 goto bad
+store64 work 0x100000 EfiWork_low
+status = call efiCall alloc 2 2 256 work
+if status != 0 goto noRoom
+ptr = load64 work EfiWork_low
+if ptr != 0x100000 goto releaseLow
+store64 work 0xbfffffff EfiWork_high
+ptr = work + EfiWork_high
+status = call efiCall alloc 1 2 EfiPageCount ptr
+if status != 0 goto releaseLow
+base = load64 work EfiWork_high
+if base < 0x400000 goto release
+if base > 0xb4000000 goto release
+ok = base & 4095
+if ok != 0 goto release
+call efiStage base bundle len
+call efiEnd handle work base get leave
+release:
+call efiCall free base EfiPageCount 0 0
+releaseLow:
+ptr = load64 work EfiWork_low
+call efiCall free ptr 256 0 0
+noRoom:
+return EfiNoRoom
+bad:
+return EfiBad
+end
