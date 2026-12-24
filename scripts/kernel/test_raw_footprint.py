@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from raw_footprint import DEVICE, EFI, MOUNT, NOTICE, SOCKET, ROOT, audit, collect, packed, quote, stage_banks
+from raw_footprint import DEVICE, EFI, GROUP, MOUNT, NOTICE, SOCKET, ROOT, audit, collect, packed, quote, stage_banks
 
 SEED = ROOT / 'form'
 
@@ -22,7 +22,7 @@ class RawFootprint(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit(bad, catalog)
         audit(rows, catalog)
-        self.assertEqual(len(rows), 21)
+        self.assertEqual(len(rows), 22)
         boot = rows[16]
         self.assertEqual(boot['path'], 'scripts/xps/BootEntry.form')
         self.assertEqual(boot['tape'], 'ciixZiiiiiiixt')
@@ -44,7 +44,11 @@ class RawFootprint(unittest.TestCase):
         self.assertEqual(rows[20]['path'], str(NOTICE))
         self.assertEqual(rows[20]['tape'], 'ciixZiiiiiiixt')
         with self.assertRaises(ValueError):
-            audit(rows[:19] + [rows[20], rows[19]], catalog)
+            audit(rows[:19] + [rows[20], rows[19], *rows[21:]], catalog)
+        self.assertEqual(rows[21]['path'], str(GROUP))
+        self.assertEqual(rows[21]['tape'], 'ciixZiiiiiiixt')
+        with self.assertRaises(ValueError):
+            audit(rows[:20] + [rows[21], rows[20]], catalog)
         self.assertEqual(rows[15]['path'], 'scripts/kernel/EfiEntry.form')
         self.assertEqual([Path(r['path']).stem for r in rows[9:15]],
                          ['RunHost', 'BindHost', 'MonitorHost', 'SealHost', 'PackHost', 'BankHost'])
@@ -91,6 +95,24 @@ class RawFootprint(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'changed notice probe assembly'):
             quote(NOTICE, data.replace(b'syscall', b'ret', 1))
         self.assertEqual(quote(NOTICE, data), row)
+
+    def test_group(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'group.s'
+            subprocess.run([SEED, '--assembly', GROUP, out], cwd=ROOT, check=True,
+                           stdout=subprocess.DEVNULL)
+            data = out.read_bytes()
+        row = quote(GROUP, data)
+        self.assertEqual(row['tape'], 'ciixZiiiiiiixt')
+        self.assertEqual(row['exports'], {'groupEntry': 0, 'raw': 5})
+        packed(row)
+        for old, new in [(b'%r8, %r10', b'%rdx, %r10'), (b'$60', b'$45'),
+                         (b'$60, %eax', b'$60, %rax')]:
+            with self.assertRaisesRegex(ValueError, 'unexpected'):
+                quote(GROUP, data.replace(old, new))
+        with self.assertRaisesRegex(ValueError, 'changed group probe assembly'):
+            quote(GROUP, data.replace(b'syscall', b'ret', 1))
+        self.assertEqual(quote(GROUP, data), row)
 
     def test_device(self):
         with tempfile.TemporaryDirectory() as tmp:

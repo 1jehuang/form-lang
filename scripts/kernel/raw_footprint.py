@@ -540,6 +540,7 @@ mov %rcx, %rdx
 mov %r8, %r10
 xor %r8d, %r8d""", BOOT_EFFECTS)
 
+GROUP = Path('scripts/xps/GroupEntry.form')
 NOTICE = Path('scripts/xps/NoticeEntry.form')
 NOTICE_EFFECTS = {(64, op): BOOT_EFFECTS[64, op] for op in """call fk_0_observe
 mov %rax, %rdi
@@ -659,7 +660,7 @@ def quote(path, data):
     efi = Path(path) == EFI
     effects = {EFI: EFI_EFFECTS, BOOT: BOOT_EFFECTS, MOUNT: MOUNT_EFFECTS,
                SOCKET: SOCKET_EFFECTS, DEVICE: DEVICE_EFFECTS,
-               NOTICE: NOTICE_EFFECTS}.get(Path(path), EFFECTS)
+               NOTICE: NOTICE_EFFECTS, GROUP: NOTICE_EFFECTS}.get(Path(path), EFFECTS)
     labels, exports, instructions, tags = {}, {}, [], []
     section, bits = '.text', 64  # GNU as initial section
     for line in data.decode('ascii').splitlines():
@@ -708,6 +709,8 @@ def quote(path, data):
         raise ValueError(f'{path}: changed socket probe assembly')
     if Path(path) == NOTICE and digest != 'c0c98acd996adaf81bc4560bac2827f2e6ce5627fc1230d6c0ce5408f1836927':
         raise ValueError(f'{path}: changed notice probe assembly')
+    if Path(path) == GROUP and digest != 'a7395522c691a721324b61a928322101ac89432a149147b14e8652a8fa8e09fa':
+        raise ValueError(f'{path}: changed group probe assembly')
     return dict(path=str(path), sha256=digest, tape=''.join(tags),
                 exports=exports, labels=labels, instructions=instructions)
 
@@ -782,7 +785,8 @@ def collect(seed):
         paths.remove(SOCKET)
         paths.remove(DEVICE)
         paths.remove(NOTICE)
-        for index, path in enumerate([*paths, *banks, EFI, BOOT, MOUNT, SOCKET, DEVICE, NOTICE]):
+        paths.remove(GROUP)
+        for index, path in enumerate([*paths, *banks, EFI, BOOT, MOUNT, SOCKET, DEVICE, NOTICE, GROUP]):
             if path in banks and batch.exists():
                 out = batch / (path.stem + '.s')
             else:

@@ -26,6 +26,10 @@ MOUNTS = dict(pid=1, uid=0, **{'mount_' + fs: 0 for fs in MAGIC},
 SOCKETS = dict(pid=1, uid=0, names=1, data=1, reuse=1, path=1, netlink=1, event=1)
 DEVICES = dict(pid=1, uid=0, proc=1, link=1, sys=1, dev=1, shm=1, run=1, cgroup=1, stale=1)
 NOTICES = dict(pid=1, uid=0, signalfd=1, inotify=1)
+GROUPS = dict(pid=1, uid=0, **dict.fromkeys((
+    'mount_proc mount_sysfs mount_cgroup2 mkdir_a mkdir_b empty_a enter notified proc_nested '
+    'leaf_member parent_empty populated_b populated_a busy leave proc_root root_member leaf_empty '
+    'cleared_b cleared_a remove_b remove_a').split(), 1))
 ARCH_INIT = br'''#!/bin/sh
 set -eu
 printf 'ARCH PID=%s\n' "$$"
@@ -117,6 +121,10 @@ def notices(data):
     return _records(data, b'NOTICE ', NOTICES)
 
 
+def groups(data):
+    return _records(data, b'GROUP ', GROUPS)
+
+
 # Only empty mount points and test directories. No synthetic device nodes,
 # expected data files, host state or other substitutes for kernel behavior.
 POINTS = ('/sys', '/proc', '/run', '/newroot')
@@ -126,6 +134,7 @@ PROBES = {
     'sockets': (efi_kernel.socket_observer, ('/tmp', *POINTS), sockets, SOCKETS),
     'devices': (efi_kernel.device_observer, ('/proc', '/sys', '/run'), devices, DEVICES),
     'notices': (efi_kernel.notice_observer, ('/tmp',), notices, NOTICES),
+    'groups': (efi_kernel.group_observer, ('/proc', '/sys'), groups, GROUPS),
 }
 
 

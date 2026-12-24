@@ -35,6 +35,7 @@ WORK = {
     'SocketContract': 'd6c9f3bd204ebee15a5d881093f2f99a0559671d8f4a84aa9231ec9de09e4fa9',
     'DeviceContract': '1e3777bb3f23d5842479ea9773f947499a6b482042c78d6b70ee7828b87f1ae4',
     'NoticeContract': '353d58399d393db6c6a631ebbf68254174ac0e45d8d462cf101ead1334fdb7ee',
+    'GroupContract': '85c8aae625846516a60f6381a264ed35a88ee98184cb5294ca2e221cfd90fc21',
 }
 DATA = b'''
 .section .rodata
@@ -216,6 +217,16 @@ def notice_observer(root, work):
                    ('NoticeEntry', 'NoticeProbe'), ('XpsWords', 'SleepLayout', 'NoticePlans'), 171)
     require(digest(elf) == '6fbb8fa6de4f8474d87902b44f40f526b2efb13d51f108e1bddbde993ff617f5',
             'unreviewed notice probe ELF')
+    return elf
+
+
+def group_observer(root, work):
+    """Return the machine-checked Group workload as inert bytes."""
+    pin = '81b68f606104168c2ea0c1c4a2cdcbfe5397bfb03635a49270faa17e8222b022'
+    elf, _ = _link(root, work, Path(__file__).resolve().parent, 'GroupContract', pin,
+                   ('GroupEntry', 'GroupProbe'), ('XpsWords', 'SleepLayout', 'GroupPlans'), 343)
+    require(digest(elf) == 'e028fbe5074ee1aa21ad670edcaed3cd33c7020250d1352d16f68dd75dfbaa6e',
+            'unreviewed group probe ELF')
     return elf
 
 
