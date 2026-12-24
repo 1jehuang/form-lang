@@ -42,11 +42,22 @@ function quoteTape(t,   key,name,literal,n,i,x,r,w,p,s,a,b,c,d,k,rep,rd,wr,out) 
     print "def tape_" name " : EtTape := " literal
     print "theorem " proof[key] (k=="k" ? " (k : Nat)" : "") " : etCheck tape_" name, k,nat(n),rd,wr,nat(p),nat(s),nat(a),out,nat(c),nat(d),":= etRefl tape_" name,k
 }
+function bridge(ops,t,   key,i,typed,name) {
+    name=(t=="" ? "empty" : t)
+    key="bridge_" (ops=="" ? "empty" : ops) "_" name
+    if (++pairs[key]>1) return
+    typed="etNil"
+    for (i=length(ops);i;i--)
+        typed="(etCons (soTag so_" substr(ops,i,1) ") " typed ")"
+    print "theorem " key " : Eq EtTape tape_" name " " typed " := refl EtTape tape_" name
+}
 BEGIN {
     split("zero one two three four five six seven",small)
     store["a"]=1; store["b"]=2; store["d"]=4; store["h"]=store["m"]=8
     store["F"]=512; store["Y"]=32
     print "import EffectTape"
+    print "import SystemInstruction"
+    print "import Equality"
 }
 NR==1 && /^target=x86-64-system \(not cycles\)$/ { next }
 NR==2 && /^finite returning summaries; ordered effects for each prefix including raw bodies$/ { next }
@@ -86,13 +97,16 @@ $1=="row" && work {
     if ($j~/^call=[A-Za-z_][A-Za-z_0-9]*$/) j++
     if ($j~/^next=[0-9]+$/) j++
     if ($j~/^branch=[0-9]+$/) j++
-    if (j!=NF || !sub(/^effects=/,"",$NF) || ($3+0 ? length($NF)!=$3 || $NF!~/^[irw1248abdhctplsjqve]+$/ : $NF!="-")) fail("invalid row effects")
-    quoteTape($3+0 ? $NF : ""); rows++; next
+    if (j+1!=NF || !sub(/^ops=/,"",$j) || ($3+0 ? length($j)!=$3 || $j!~/^[A-Za-z0-4]+$/ : $j!="-")) fail("invalid row ops")
+    if (!sub(/^effects=/,"",$NF) || ($3+0 ? length($NF)!=$3 || $NF!~/^[irw1248abdhctplsjqve]+$/ : $NF!="-")) fail("invalid row effects")
+    quoteTape($3+0 ? $NF : "")
+    bridge($3+0 ? $j : "", $3+0 ? $NF : ""); rows++; next
 }
 { fail("unexpected report record") }
 END {
     if (bad) exit 1
     if ((!rows && !raw) || (work && !row)) fail("missing effects")
     for (id in uses) print proof[id],uses[id] > manifest
+    for (id in pairs) print id,pairs[id] > manifest
     print rows+0,raw+0,reps+0 > counts
 }

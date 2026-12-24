@@ -108,10 +108,10 @@ def validate(image, text, leaf, offset):
 
 
 # Fixed build witnesses, independent of the compiler under test. Seal complete
-# reports (including CFG edges, entry PCs and ordered effects), not totals.
+# reports (including CFG edges, entry PCs and ordered operations and effects), not totals.
 WORK = {
-    'Probe': 'a6cd255182cd27cfed3cf716b68fbc5db4092461975d2f1c882f03c24916d43d',
-    'Handoff': '655a42999253d8f72a9b37d16603e6b60a161b5e58a1fb48035610a517b3cc2b',
+    'Probe': '761475181d16c64beab63382104c997cafae62ced82ff346559721ece91cce5f',
+    'Handoff': '20e5d95c67beb3c9c45b5e24beaaeb7aa8fd364e4eb5a738647ef57cb87f4400',
     'form_page': '1789c1729844904a92e024cbdc72a25b0ed266cef223e95da9c2ff5cd6689a9d',
 }
 PROCEDURES = {
@@ -155,6 +155,9 @@ def work_closure(d):
     reports['form_page'] = run(d, FORM, '--cost', '--object', 'form_page', '--return', '4,5',
                                ROOT / 'FormLang/XpsPage.form')
     check_work(reports, parts)
+    # Q and R both have effect i. The complete report must distinguish them.
+    require_rejection(check_work, dict(reports, Probe=reports['Probe'].replace(
+        b' ops=xQz', b' ops=xRz', 1)), parts, label='wrong operation with unchanged effects')
     require_rejection(check_work, dict(reports, Probe=reports['Probe'].replace(b'ppSi', b'piSp', 1)),
                       parts, label='permuted raw effects')
     require_rejection(check_work, reports, dict(parts, HandoffEntry=parts['HandoffEntry'].replace(

@@ -7,20 +7,20 @@ src=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$src/../.." && pwd)
 inputs() (
   cd "$root"
-  sha256sum -- FormLang/{BinNat,BinNatLeaf,EffectTape,EffectTapeLaws,Equality,ImageFold,IsaCost,MachineEvent,MachineEventLaws,NatDivMod,NatLin,NatMinMax,Native,Program,ProgramBase,ProgramCharge,ProgramChargeLaws,ProgramChargeScalar,ProgramChargeVector,ProgramImage,ProgramPrefix,ProgramPrefixLaws,ProgramResult,ProgramScalar,ProgramTraffic,ProgramTrafficLaws,ProgramVector,ProgramWalk,ProgramWalkLaws,SystemAccess,SystemAccessLaws,SystemPrefix,SystemPrefixLaws,SystemSpace,SystemSpaceLaws,SystemWork,TsoBase,TsoLogic,X64Isa}.form \
-    scripts/kernel/{Work.awk,RawWork.awk,Effects.awk,check-work.sh,check-raw-work.sh,check-effects.sh} | sha256sum
+  sha256sum -- FormLang/{BinNat,BinNatLeaf,EffectTape,EffectTapeLaws,Equality,ImageFold,IsaCost,IsaResource,MachineEvent,MachineEventLaws,NatDivMod,NatLin,NatMinMax,Native,PList,PListLeaf,Program,ProgramBase,ProgramBound,ProgramCharge,ProgramChargeLaws,ProgramChargeScalar,ProgramChargeVector,ProgramImage,ProgramPrefix,ProgramPrefixBounds,ProgramPrefixContracts,ProgramPrefixLaws,ProgramResult,ProgramScalar,ProgramTotal,ProgramTraffic,ProgramTrafficLaws,ProgramVector,ProgramWalk,ProgramWalkLaws,SystemAccess,SystemAccessLaws,SystemBits,SystemBitsLaws,SystemExample,SystemExec,SystemExecFrame,SystemInstruction,SystemModel,SystemModelLaws,SystemPrefix,SystemPrefixLaws,SystemProgress,SystemProgressLaws,SystemRam,SystemRamLaws,SystemRegisters,SystemRegistersLaws,SystemSpace,SystemSpaceLaws,SystemWord,SystemWordLaws,SystemWork,TsoBase,TsoLogic,X64Isa}.form \
+    scripts/kernel/{Work.awk,RawWork.awk,Effects.awk,check-work.sh,check-raw-work.sh,check-effects.sh,LinuxEvents.awk,check-linux-events.sh} | sha256sum
 )
 verify() {
   local work
   work=$(inputs)
-  [[ ${work%% *} == 4f130f7da126bc1ba4dd067c7af2623ae1fd34bbe17ecd1c28f9b6d4165de565 ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
+  [[ ${work%% *} == ec6acfefaf6499664b3dac478e5858957a3c95a3465bec2153571556778d581a ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
 }
 verify
 if [[ $# == 1 && $1 == --preflight ]]; then
-  for name in ProgramPrefixLaws ProgramTrafficLaws MachineEventLaws EffectTapeLaws SystemPrefixLaws SystemAccessLaws SystemSpaceLaws; do
+  for name in ProgramPrefixBounds ProgramTrafficLaws MachineEventLaws EffectTapeLaws SystemAccessLaws SystemSpaceLaws SystemModelLaws SystemProgressLaws SystemRegistersLaws SystemRamLaws SystemWordLaws SystemBitsLaws SystemExecFrame SystemExample; do
     "$root/form" --check "$root/FormLang/$name.form"
   done | awk '$1=="checked" && $3=="by" && $4=="term" {got[$2]=1}
-     END {split("pxExact pxReadsBill pxWritesBill meImageBytes etSteps etReads etWrites spProjection saComposition saConservation spaceConservation",req)
+     END {split("pxExact pxReadsBill pxWritesBill meImageBytes etSteps etReads etWrites spProjection saComposition saConservation spaceConservation sxMeter sxExact sxOn_frame sxOn_denied sw_sub_wrap sbxPeriod srStore_outside sorgAppend spInfiniteWork spStable exReturned exDeniedFault pxSatisfies pxReturns pxFinishes pxWithin",req)
           for (i in req) if (!got[req[i]]) {print "missing model proof " req[i] > "/dev/stderr"; exit 1}}'
 else
   [[ $# == 2 && -s $1 && -s $2 ]]

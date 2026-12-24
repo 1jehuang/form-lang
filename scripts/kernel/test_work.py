@@ -35,13 +35,13 @@ REPORT = f'''full closure
 machine module=1 sha256={DIGEST} effects=t
 raw bump module=1 pc=0
 work count instructions=symbolic local_frame_bytes=16 stack_bytes=symbolic
-row 0 instructions=4 next=1 effects=pisw
-row 1 instructions=0 next=2 effects=-
-row 2 instructions=4 next=3 branch=5 effects=riiq
-row 3 instructions=3 call=bump next=4 effects=rcw
-row 4 instructions=1 branch=1 effects=j
-row 5 instructions=0 next=6 effects=-
-row 6 instructions=3 effects=rlt
+row 0 instructions=4 next=1 ops=xQzU effects=pisw
+row 1 instructions=0 next=2 ops=- effects=-
+row 2 instructions=4 next=3 branch=5 ops=kcDN effects=riiq
+row 3 instructions=3 call=bump next=4 ops=SCm effects=rcw
+row 4 instructions=1 branch=1 ops=H effects=j
+row 5 instructions=0 next=6 ops=- effects=-
+row 6 instructions=3 ops=kOy effects=rlt
 '''
 
 
@@ -113,6 +113,10 @@ class Work(unittest.TestCase):
             check(REPORT, True, 'kernel')
             check(REPORT, True)
             for old, new in [('3 call=', '4 call='), ('call=bump', 'call=count'),
+                             ('ops=kcDN', 'ops=kcAN'), ('ops=kcDN', 'ops=kcDI'),
+                             ('ops=kcDN', 'ops=kcN'), (' ops=SCm', ''),
+                             ('ops=SCm', 'ops=VCm'), ('ops=xQzU', 'ops=xQzX'),
+                             ('ops=H effects=j', 'effects=j ops=H'), (' ops=-', ''),
                              ('effects=riiq', 'effects=rviq'), ('effects=rcw', 'effects=wcr'),
                              ('effects=pisw', 'effects=pis8'), ('effects=rlt', 'effects=-'),
                              (' effects=rcw', ''), ('effects=-', 'effects=i'),
@@ -128,10 +132,15 @@ class Work(unittest.TestCase):
             check(REPORT + REPORT.partition('\n')[2])
             for old, new in [('jae done', 'jae loop'), ('call fk_1_bump', 'call _start'),
                              ('cmp %rcx,%rax', 'div %rcx'),
+                             ('cmp %rcx,%rax', 'add %rcx,%rax'),
+                             ('jae done', 'je done'), ('cmp %rcx,%rax', ''),
+                             ('mov -8(%rbp),%rdi', 'mov -8(%rbp),%rsi'),
+                             ('mov %rdi,-8(%rbp)', 'mov %rdi,-16(%rbp)'),
                              ('mov $10,%rcx', 'mov -8(%rbp),%rcx'),
                              ('cmp %rcx,%rax', 'cmp -8(%rbp),%rax'),
                              ('leave\n ret', 'leave\n nop'), ('jmp loop', 'jmp done')]:
                 with self.subTest(old=old):
+                    self.assertEqual(ASM.count(old), 1)
                     link(ASM.replace(old, new))
                     check(REPORT)
             link(ASM)

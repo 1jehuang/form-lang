@@ -30,12 +30,12 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == 2fb7bf89fb39c2fb7192db67e3ad01c98a0c9d62187b932e91455e22e5209472 ]] || {
+  [[ ${evidence%% *} == 6a20fd6ac1ab00d35259d0994f5649d75f9cbbab1488dd825f47d2893fcc9401 ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
   # Pin the entire work gate, including the models and all its adapters.
   work=$(sha256sum -- "$src/check-model.sh")
-  [[ $work == d9c14e36bde6c3115f41b0c243de099beb0e1f9318009ed57776646b2467c328* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
+  [[ $work == 36c2a79a2203898f44070098bc4a24f756732fc924dd283a51b46e491c8d1889* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
   bash "$src/check-model.sh" --preflight
   # Pin the entire print proof closure and the transport, not an answer
   # computed for some previous ELF. Recheck both before publication.
@@ -47,7 +47,7 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != 0eb2ced4ab22aa67db9491adb029217efa911bd33a6bf6a9ef103f6cee3c6adc ]]; then
+     [[ ${adapters%% *} != 1c78416752d72765f3d39979859ba1a7a688d80fc2e841e0e2ce8743782ca5b0 ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
 )
@@ -103,6 +103,9 @@ build_abi() (
   # and source obligations skipped by assemble_unlinked stay unverified.
   check_systems() (
     check_bytes linux "$@"
+    # Independent metering of the entire trusted host text, including raw
+    # Linux boundaries. This does not discharge source-level obligations.
+    TMPDIR="$d" bash "$src/check-linux-events.sh" "$@"
     if $reference; then
       cd "$root"
       lake env lean --run scripts/kernel/CheckSystems.lean "$src" "$@"

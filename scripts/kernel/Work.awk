@@ -5,9 +5,19 @@ function fail(s) {
     failed=1; exit 1
 }
 function addr(x) { sub(/^0+/, "", x); return "@" x }
-function hexPC(a,     i,n) {
-    for (i=2;i<=length(a);i++) n=n*16+index("0123456789abcdef",substr(a,i,1))-1
-    return n
+# Keep full-width operands as strings, including BindHost entry arithmetic.
+function word(x) {
+    sub(/^0+/, "", x)
+    if (length(x)>16) fail("oversize operand")
+    return length(x) ? x : "0"
+}
+function bootEnd(x,    i,d,y,carry) {
+    carry=26
+    for (i=length(x); i>1 || carry; i--) {
+        d=carry+(i>1 ? index("0123456789abcdef",substr(x,i,1))-1 : 0)
+        y=sprintf("%x",d%16) y; carry=int(d/16)
+    }
+    return addr(y)
 }
 function dec(x) { return x ~ /^(0|[1-9][0-9]*)$/ && length(x)<=9 }
 
@@ -23,7 +33,6 @@ function effect(op,x,  pair,u,v) {
     if (op ~ /^j(mp|e|ne|a|ae|b|be)$/ && x ~ /^[0-9a-f]+$/) return op=="jmp" ? "j" : "q"
     if (op=="lea" && x ~ /^-?0x[0-9a-f]+\(%rip\),%rax$/) return "e"
     if (op=="div" && x=="%rcx") return "v"
-    if (op=="mul" && x=="%rcx") return "i"
     if (op ~ /^(add|sub|imul|and|or|xor|cmp)$/ && x=="%rcx,%rax") return "i"
     if (op=="xor" && x=="%edx,%edx") return "i"
     if (op ~ /^(shl|shr)$/ && x=="%cl,%rax") return "i"
@@ -35,8 +44,8 @@ function effect(op,x,  pair,u,v) {
         if (op=="mov" && u in gpr && v ~ /^-0x[0-9a-f]+\(%rbp\)$/) return "w"
         if (op=="mov" && v in gpr && u ~ /^-0x[0-9a-f]+\(%rbp\)$/) return "r"
         if (u ~ /^(-?0x[0-9a-f]+)?\(%rax\)$/) {
-            if (op=="movzbq" && v=="%rax" || op=="movzbl" && v=="%eax") return "1"
-            if (op=="movzwq" && v=="%rax" || op=="movzwl" && v=="%eax") return "2"
+            if (op=="movzbq" && v=="%rax") return "1"
+            if (op=="movzwq" && v=="%rax") return "2"
             if (op=="mov" && v=="%eax") return "4"
             if (op=="mov" && v=="%rax") return "8"
         }
@@ -48,6 +57,36 @@ function effect(op,x,  pair,u,v) {
         }
     }
     fail("unsupported instruction shape " op " " x " at " a)
+}
+
+# Refine the validated effect shape to exactly one linked template.
+function template(op,x,t,    pair,u,v,i,d) {
+    arg="-"
+    if (op in control) { arg=word(x); return control[op] }
+    if (op=="lea") {
+        if ($4!="#" || $5 !~ /^[0-9a-f]+$/) fail("missing linked lea target")
+        arg=word($5); return "P"
+    }
+    if (NF!=(x=="" ? 2 : 3)) fail("extra operand")
+    split(x,pair,/,/); u=pair[1]; v=pair[2]
+    if (t=="s") { arg=word(substr(u,4)); return "z" }
+    if (t=="r" || t=="w") {
+        d=(t=="r" ? u : v); sub(/\(.*/,"",d); arg=word(substr(d,4))
+        if (t=="r") return substr("SVYbehk",gpr[v],1)
+        i=gpr[u]
+        if (i!=7 && v!=sprintf("-0x%x(%%rbp)",8*i)) fail("wrong argument slot")
+        return substr("UXadgjm",i,1)
+    }
+    if (u ~ /^\$/) { arg=word(substr(u,4)); return substr("TWZcfil",gpr[v],1) }
+    if (t ~ /^[1248abdh]$/) {
+        d=(t ~ /^[1248]$/ ? u : v); sub(/\(.*/,"",d); sub(/0x/,"",d)
+        arg=length(d) ? d : "0"
+        return substr("nopqrstu",index("1248abdh",t),1)
+    }
+    if (op=="mov") return u=="%rsp" ? "Q" : "R"
+    if (op=="xor" && u=="%edx") return "4"
+    if (op in fixed) return fixed[op]
+    fail("unsupported template at " a)
 }
 
 function claim(f,  v,n,x,y) {
@@ -74,8 +113,16 @@ function claim(f,  v,n,x,y) {
 
 BEGIN {
     split("%rdi %rsi %rdx %rcx %r8 %r9",reg," ")
-    for (i in reg) gpr[reg[i]]=1
-    gpr["%rax"]=1
+    reg[7]="%rax"
+    for (i in reg) gpr[reg[i]]=i
+    control["call"]="C"; control["jmp"]="H"
+    control["je"]="I"; control["jne"]="J"; control["jb"]="K"
+    control["ja"]="L"; control["jbe"]="M"; control["jae"]="N"
+    fixed["push"]="x"; fixed["div"]="F"; fixed["cmovb"]="E"
+    fixed["shl"]="1"; fixed["shr"]="2"; fixed["nop"]="v"
+    fixed["leave"]="O"; fixed["ret"]="y"
+    split("add and cmp imul or sub xor",alu," ")
+    for (i in alu) fixed[alu[i]]=substr("ABDGw03",i,1)
 }
 FILENAME != "-" {
     if ($1=="external") fail("external interface")
@@ -113,6 +160,9 @@ FILENAME != "-" {
         v=substr($(i++),8); if (!dec(v)) fail("bad branch")
         jump[k]=v+0
     }
+    if (i+1!=NF || !sub(/^ops=/,"",$i) ||
+        (cost[k] ? length($i)!=cost[k] || $i !~ /^[A-Za-z0-4]+$/ : $i!="-")) fail("bad row ops")
+    ops[k]=$(i++)
     if (i!=NF || !sub(/^effects=/,"",$i) ||
         (cost[k] ? length($i)!=cost[k] || $i !~ /^[irw1248abdhctplsjqve]+$/ : $i!="-")) fail("bad row effects")
     tape[k]=$i
@@ -133,7 +183,7 @@ $0=="DISASSEMBLY" { dis=1; p=""; next }
 }
 $1 ~ /^[0-9a-f]+:$/ {
     sub(/:$/,"",$1); a=addr($1)
-    if (a==boot && boot && hexPC(symbol["bindIO"])==hexPC(boot)+26) p=""
+    if (a==boot && boot && symbol["bindIO"]==bootEnd(boot)) p=""
     if (a in entry) { p=entry[a]; seen[p]++; r=0 }
     if (!p) next
     if (kind[p]=="raw") {
@@ -144,7 +194,10 @@ $1 ~ /^[0-9a-f]+:$/ {
     while (r<rows[p] && n>=start[p,r]+cost[p,r]) r++
     if (r>=rows[p]) fail("extra instruction " a)
     k=p SUBSEP r; op=$2; last=(n+1==start[k]+cost[k])
-    if (substr(tape[k],n-start[k]+1,1)!=effect(op,$3)) fail("effect mismatch row " r " at " a)
+    tag=effect(op,$3); code=template(op,$3,tag); pos=n-start[k]+1
+    if (substr(ops[k],pos,1)!=code) fail("operation mismatch row " r " at " a)
+    if (plan!="") print word($1),code,tag,arg,frame[p],p,r > plan
+    if (substr(tape[k],pos,1)!=tag) fail("effect mismatch row " r " at " a)
     if (!r) {
         if (cost[k]!=3+arity[p] || !falls[k] || k in jump || k in callee) fail("bad prologue count")
         if (n==0 && op=="push" && $3=="%rbp") next

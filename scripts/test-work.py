@@ -53,12 +53,29 @@ class Work(unittest.TestCase):
         lines = self.cost(pin, root='Composed')
         # bill4 + bill7 on exit, bill19 per repeat including bump.
         self.assertIn('work count instructions=11+19*k local_frame_bytes=16 stack_bytes=64 repeat=2:next', lines)
-        self.assertIn('row 2 instructions=4 next=3 branch=5 effects=riiq', lines)
-        self.assertIn('row 3 instructions=3 call=bump next=4 effects=rcw', lines)
-        self.assertIn('row 4 instructions=1 branch=1 effects=j', lines)
-        self.assertIn('row 1 instructions=0 next=2 effects=-', lines)
+        self.assertIn('row 2 instructions=4 next=3 branch=5 ops=kcDI effects=riiq', lines)
+        self.assertIn('row 3 instructions=3 call=bump next=4 ops=SCm effects=rcw', lines)
+        self.assertIn('row 4 instructions=1 branch=1 ops=H effects=j', lines)
+        self.assertIn('row 1 instructions=0 next=2 ops=- effects=-', lines)
         changed = source.replace('x = x + 1', 'x = x\nx = x + 1')
         self.cost(self.seal(Composed=(changed, model)), 'composedPrice failed type checking', root='Composed')
+
+    def test_operator_and_slot(self):
+        pick = ('proc pick x y\nreturn x\nend',
+                'proc pick 2 -----/-----\nflow pick : ret x1')
+        for name, (body, contract), old, new, row in [
+                ('bump', BUMP, '+ 1', '- 1', 'row 1 instructions=4 next=2 ops=kcAm effects=riiw'),
+                ('bump', BUMP, ' + 1', '', 'row 1 instructions=4 next=2 ops=kcAm effects=riiw'),
+                ('pick', pick, 'return x', 'return y', 'row 0 instructions=5 next=1 ops=xQzUX effects=pisww')]:
+            with self.subTest(name=name, new=new):
+                pin = self.seal(A=(body, contract))
+                original = self.cost(pin)
+                self.assertIn(row, original)
+                # Re-seal the changed source, but keep its stale flow equation.
+                altered = self.seal(A=(body.replace(old, new), contract))
+                self.cost(pin, '')
+                self.cost(altered, f'ArchFlow_{name} failed type checking')
+                self.assertEqual(original, self.cost(self.seal(A=(body, contract))))
 
     def test_peer(self):
         pin = self.seal(A=TWICE, B=BUMP)
@@ -200,7 +217,13 @@ class Work(unittest.TestCase):
                  'flow choose : eq x1 (n 0x0) (ret x1) (c1 x1 (fun (z : V) => ret z))')
         lines = self.cost(self.seal(A=(body, model), B=BUMP))
         self.assertIn('work choose instructions=11..25 local_frame_bytes=16 stack_bytes=64', lines)
-        self.assertIn('row 1 instructions=4 next=2 branch=3 effects=riiq', lines)
+        self.assertIn('row 1 instructions=4 next=2 branch=3 ops=kcDI effects=riiq', lines)
+        # Same cost and effects, but jb must not inherit je's operation tape.
+        changed = body.replace('==', '<')
+        self.cost(self.seal(A=(changed, model), B=BUMP), 'ArchFlow_choose failed type checking')
+        updated = self.cost(self.seal(A=(changed, model.replace(': eq ', ': lt ')), B=BUMP))
+        self.assertEqual(updated, [line.replace('ops=kcDI', 'ops=kcDK') for line in lines])
+        self.assertEqual(lines, self.cost(self.seal(A=(body, model), B=BUMP)))
 
     def test_cycles(self):
         body = 'proc rec x\nloop:\nif x == 0 goto done\nx = call rec x\ngoto loop\ndone:\nreturn x\nend'
