@@ -1,0 +1,46 @@
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+import linux_control as control
+
+
+class LinuxControl(unittest.TestCase):
+    def test_archive(self):
+        files = {'/init': b'x', '/a/b': b'y'}
+        self.assertEqual(control.newc(files), control.newc(dict(reversed(files.items()))))
+        for path in ('/', 'init', '/a//b', '/a/../b', '/dev', '/dev/null/x',
+                     '/dev/console', '/TRAILER!!!', '/a', '/x\0', '/' + 'x' * 256):
+            with self.assertRaises(ValueError):
+                control.newc({**files, path: b''})
+        with self.assertRaises(ValueError):
+            control.boot(Path('other'), control.newc(files), Path('.'))
+        with self.assertRaises(ValueError):
+            control.boot(control._KERNEL, b'junk', Path('.'))
+
+    def test_serial_failure(self):
+        for reason, data in [('timeout', b''), ('EOF', b'incomplete'),
+                             ('panic', b'Kernel panic ' + control._DONE)]:
+            r, w = os.pipe()
+            with os.fdopen(r, 'rb') as stream, os.fdopen(w, 'wb') as writer:
+                if data:
+                    writer.write(data)
+                    writer.close()
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    control._serial(stream, 0.1)
+
+    def test_guest(self):
+        files = {'/init': b'#!/bin/sh\necho GUEST-OK\necho FORM CONTROL DONE\nwhile :; do :; done\n'}
+        for path in ('/bin/sh', '/lib64/ld-linux-x86-64.so.2', '/usr/lib/libreadline.so.8',
+                     '/usr/lib/libc.so.6', '/usr/lib/libncursesw.so.6'):
+            files[path] = Path(path).read_bytes()
+        with tempfile.TemporaryDirectory() as work:
+            output = control.boot(control._KERNEL, control.newc(files), Path(work))
+            self.assertEqual([], list(Path(work).iterdir()))
+        for marker in (os.uname().release.encode(), b'efi: EFI v', b'GUEST-OK', control._DONE):
+            self.assertTrue(marker in output, marker)
+
+
+if __name__ == '__main__':
+    unittest.main()

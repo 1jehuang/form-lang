@@ -1,0 +1,56 @@
+import ProgramImageLaws
+import KernelHeadAction
+
+def HiAt (p code : Program) (base : Nat) : Prop :=
+  forall (i : Nat) (s : ProgState), Lt i (prLen code) ->
+    Eq ProgStep (prStep p (add base i) s) (prAction (add base i) (khRow code i) s)
+
+def HiLayout (p a b c : Program) (f g d : Nat) : Prop :=
+  And (HiAt p a f) (And (HiAt p b g) (HiAt p c d))
+
+# In bounds, khRow's fallback is unreachable.
+theorem hi_some : forall (p : Program) (i : Nat), Lt i (prLen p) ->
+    Eq ProgFetch (prGet p i) (prSome (khRow p i)) :=
+  let C := fun (p : Program) (i : Nat) => Lt i (prLen p) ->
+    Eq ProgFetch (prGet p i) (prSome (khRow p i));
+  prInd (fun (p : Program) => forall (i : Nat), C p i)
+    (fun (i : Nat) (h : Lt i zero) => holds_no h (Eq ProgFetch prNone (prSome (khRow prNil i))))
+    (fun (r : ProgRow) (p : Program) (ih : forall (i : Nat), C p i) =>
+      natInd (C (prCons r p)) (fun (h : Lt zero (succ (prLen p))) => eq_refl (prSome r))
+        (fun (i : Nat) (prev : C (prCons r p) i) => ih i))
+
+theorem hi_slice (pre code post : Program) (base : Nat) (h : Eq Nat (prLen pre) base) :
+    HiAt (prAppend pre (prAppend code post)) code base :=
+  let tail := prAppend code post;
+  let p := prAppend pre tail;
+  h (HiAt p code) (fun (i : Nat) (s : ProgState) (lt : Lt i (prLen code)) =>
+    let pc := add (prLen pre) i;
+    let row := prSome (khRow code i);
+    let fetch := @eq_trans ProgFetch (prGet p pc) (prGet tail i) row
+      (pr_get_append_right pre tail i)
+      (@eq_trans ProgFetch (prGet tail i) (prGet code i) row
+        (pr_get_append_left code post i lt) (hi_some code i lt));
+    @eq_congr ProgFetch ProgStep (prGet p pc) row
+      (prFetchRec (fun (x : ProgFetch) => ProgStep) prStuck (fun (r : ProgRow) => prAction pc r s)) fetch)
+
+theorem hi_next (p q : Program) (x y : Nat) (h : Eq Nat (prLen p) x)
+    (k : Eq Nat (add x (prLen q)) y) : Eq Nat (prLen (prAppend p q)) y :=
+  @eq_trans Nat (prLen (prAppend p q)) (add x (prLen q)) y
+    (h (fun (n : Nat) => Eq Nat (prLen (prAppend p q)) (add n (prLen q))) (pr_len_append p q)) k
+
+theorem hi_install (pre a b c post : Program) (f g d : Nat)
+    (hf : Eq Nat (prLen pre) f) (hg : Eq Nat (add f (prLen a)) g)
+    (hd : Eq Nat (add g (prLen b)) d) :
+    HiLayout (prAppend pre (prAppend a (prAppend b (prAppend c post)))) a b c f g d :=
+  let pa := prAppend pre a;
+  let cp := prAppend c post;
+  let bp := prAppend b cp;
+  let p := prAppend pre (prAppend a bp);
+  let len := hi_next pre a f g hf hg;
+  let pair := fun (t : Program) => And (HiAt t b g) (HiAt t c d);
+  @and_intro (HiAt p a f) (pair p) (hi_slice pre a bp f hf)
+    (pr_append_assoc pre a bp pair
+      (@and_intro (HiAt (prAppend pa bp) b g) (HiAt (prAppend pa bp) c d)
+        (hi_slice pa b cp g len)
+        (pr_append_assoc pa b cp (fun (t : Program) => HiAt t c d)
+          (hi_slice (prAppend pa b) c post d (hi_next pa b g d len hd)))))
