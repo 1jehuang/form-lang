@@ -98,6 +98,8 @@ def library(work, compiler):
     assert bound.startswith(total)
     for unit, markers in [
         ('Bound', 'prExactWithin prWithinFinishes prLoosen prDerivedWithin'),
+        ('Budget', 'prUntilSound prUntilComplete prVisits prPrefix prNoBeyond prVisitBound '
+                   'leAll_sound leAll_complete prReplayWithin prWithinReplay'),
         ('Result', 'returnsSatisfies'),
         ('Total', 'prHalt prBefore prReturnsFinish pcFinishes'),
         ('Charge', 'pcScalarLaw pcVectorLaw pcStep pcEdge pcComplete pcSound pcReturns'),
