@@ -73,6 +73,9 @@ peer wins when nonzero. QEMU and Renode agreed on all three paths with
 Form 0.5.0, QEMU 11.1.4 and Renode 1.17.1. The observed image SHA-256 was
 `a4ad32b773a7246017297b75bce8589a65097ba69c5e30e7380a6a6231f7a881`.
 
+**G2 firmware version:** `2.5.1.1.2` (user-reported on December 24, 2026).
+Neither QEMU nor Renode ran this firmware.
+
 **G2 decision: do not flash.** This test does not exercise the x86 Multiboot
 entry or provide a G2 loader. Each virtual cold start loads RAM again.
 Neither emulator establishes execution on a retail pair, survival of a

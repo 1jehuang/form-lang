@@ -1,4 +1,4 @@
-import ProgramBoundLaws
+import ProgramBudget
 
 # If r0 is nonzero, copy the word at r1 to r0 via r2 and fence.
 # Otherwise leave the entire input state untouched.
@@ -15,30 +15,7 @@ def boundCap : Cost := mk four one one one one
 def boundSpec : ProgSpec := prCeiling
   (fun (s : ProgState) => boundResult s (neq (prRead s zero) nz)) (fun (s : ProgState) => boundCap)
 
-# Charge the optional suffix from its ISA operations.
-def copyPrice : Cost := costAdd (bcost (ld two one)) (costAdd (bcost (st zero two)) (bcost fence))
-def pathPrice (b : Bit) : Cost := costAdd brC (pick Cost b c0 copyPrice)
-
-theorem boundPrices : forall (b : Bit), prBelow (pathPrice b) boundCap :=
-  bitInd (fun (b : Bit) => prBelow (pathPrice b) boundCap)
-    (rixInd (fun (r : RIx) => Holds (leb (cget r (pathPrice yes)) (cget r boundCap))) decide decide decide decide decide)
-    (rixInd (fun (r : RIx) => Holds (leb (cget r (pathPrice no)) (cget r boundCap))) decide decide decide decide decide)
-
-def boundPath (step : ProgTransition) (s : ProgState) (b : Bit) : Prop :=
-  Eq ProgStep (prExtend (prWalkSteps step (pick Nat b zero three)) (prGo (pick Nat b four one) s brC))
-    (prGo four (boundResult s b) (pathPrice b))
-
-theorem boundCases (step : ProgTransition) (s : ProgState)
-    (hit : Eq ProgStep (prWalkSteps step three one s) (prGo four (boundResult s no) copyPrice)) :
-    forall (b : Bit), boundPath step s b :=
-  bitInd (boundPath step s) (eq_refl (prGo four s brC))
-    (@eq_congr ProgStep ProgStep (prWalkSteps step three one s) (prGo four (boundResult s no) copyPrice)
-      (fun (t : ProgStep) => prPay brC t) hit)
-
 theorem boundCorrect : Within boundSpec @image :=
-  fun (s : ProgState) (G : Prop) (k : forall (n : Nat) (c : Cost),
-      prExit (prDecode @image) s (prFinal (boundSpec s)) n c -> prBelow c boundCap -> G) =>
-    let b := neq (prRead s zero) nz;
-    k (succ (pick Nat b zero three)) (pathPrice b)
-      (boundCases (prStep (prDecode @image)) s (eq_refl (prGo four (boundResult s no) copyPrice)) b)
-      (boundPrices b)
+  prReplayWithin boundSpec @image (fun (s : ProgState) =>
+    bitInd (PrBudgetSkip (prDecode @image) s (boundResult s) boundCap)
+      (eq_refl s) (eq_refl (boundResult s no)) (neq (prRead s zero) nz))

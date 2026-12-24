@@ -18,8 +18,8 @@ def command(*args, stdin=None):
     return proc.stdout.splitlines()
 
 
-def stage(work):
-    """Form requires regular sibling imports. Snapshot only the used modules."""
+def stage_checker(work):
+    """Snapshot the pinned checker in an empty private directory."""
     if any(work.iterdir()):
         raise FileExistsError('expected an empty private build directory')
     pin = (ROOT / 'bootstrap/form.sha256').read_text().split()[0]
@@ -28,6 +28,11 @@ def stage(work):
         raise ValueError('form differs from bootstrap/form.sha256')
     (work / 'form').write_bytes(compiler)
     (work / 'form').chmod(0o700)
+
+
+def stage(work):
+    """Form requires regular sibling imports. Snapshot only the used modules."""
+    stage_checker(work)
     pending = ['KernelReset', 'KernelDispatch', 'Thumb']
     while pending:
         stem = pending.pop()

@@ -14,20 +14,20 @@ for t in ('blocked', 'blocked_exec', 'correct', 'refines', 'poll_fits', 'drive_f
           'kp_inst_rest', 'kp_inst_out', 'kp_inst_slots'):
     if not re.search(rf'^theorem {t} ', src, re.M):
         raise SystemExit(f'missing theorem {t}')
-DATA = 'def kpI0 : State := state k1 k1 nz (acc nz k2) (acc nz nz)'
-if DATA not in src:
+DATA = '''def kpI0 : State := state k1 k1 nz (acc nz sp_k2) (acc nz nz)
+def kpIF : Frame := frameMk nz bsNil
+def kpIL : spFL := flCons kpIF (flCons kpIF flNil)'''
+if src.count(DATA) != 1:
     raise SystemExit('instance DATA drift')
-subprocess.run(['./form', '--check', F], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
-mut = src.replace(DATA, 'def kpI0 : State := state k2 k2 nz (acc nz k2) (acc nz nz)', 1)
-assert mut != src
+mut = src.replace(DATA, DATA.replace('state k1 k1', 'state sp_k2 sp_k2'))
 with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
     w = Path(tmp)
+    subprocess.run([ROOT / 'form', '--check', ROOT / F], cwd=w, env={'PATH': ''}, check=True,
+                   stdout=subprocess.DEVNULL, timeout=120)
     shutil.copytree(ROOT / 'FormLang', w / 'FormLang', ignore=shutil.ignore_patterns('*.lean', '*.olean'))
-    shutil.copy2(ROOT / 'form', w / 'form')
     (w / F).write_text(mut)
-    r = subprocess.run(['./form', '--check', F], cwd=w, capture_output=True, text=True)
-    out = r.stdout + r.stderr
-    m = re.search(r'declaration (\w+) failed', out)
-    if r.returncode == 0 or not m or m.group(1) != 'kp_inst_rest':
-        raise SystemExit(f'KServicePump DATA mutant not rejected at kp_inst_rest: {out[-400:]}')
-print(f'KServicePump.form checked; instance pinned; DATA mutant rejected at {m.group(1)}')
+    r = subprocess.run([ROOT / 'form', '--check', F], cwd=w, env={'PATH': ''},
+                       capture_output=True, text=True, timeout=120)
+    if r.returncode != 1 or 'declaration kp_inst_rest failed type checking' not in r.stderr:
+        raise SystemExit(f'KServicePump DATA mutant not rejected at kp_inst_rest: {r.stderr[-400:]}')
+print('KServicePump.form checked, instance pinned, DATA mutant rejected at kp_inst_rest')
