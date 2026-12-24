@@ -1,0 +1,57 @@
+import KPrintPartition
+
+# Compare sets in both directions. Each scan PC must be fresh, while
+# visited PCs may recur with different marks. Buckets compare full PCs.
+def kvKey : N -> N := fun (x : N) => x
+def kvHas : BnIx N -> N -> Bit := biLookup N knEq kvKey eight
+def kvIndex : List N -> BnIx N := biBuild N kvKey eight
+theorem kv_member (xs : List N) (x : N) : Eq Bit (elem N knEq x xs) (kvHas (kvIndex xs) x) :=
+  bi_correct N knEq kvKey (fun (a b : N) (h : Holds (knEq a b)) => h) eight xs x
+def kvDistinct : List N -> BnIx N -> Bit :=
+  lrec N (fun (xs : List N) => BnIx N -> Bit) (fun (seen : BnIx N) => yes)
+    (fun (x : N) (xs : List N) (next : BnIx N -> Bit) (seen : BnIx N) =>
+      andB (notB (kvHas seen x)) (next (biInsert N eight seen x x)))
+def kvSame : List N -> List N -> Bit := fun (pcs visited : List N) =>
+  andB (kvDistinct pcs (biEmpty N))
+    (andB (all N (kvHas (kvIndex visited)) pcs) (all N (kvHas (kvIndex pcs)) visited))
+
+def KvCounts : Type := Prod Nat (Prod Nat Nat)
+def kvCounts : Nat -> Nat -> Nat -> KvCounts := fun (p s h : Nat) => pair Nat (Prod Nat Nat) p (pair Nat Nat s h)
+def kvP : KvCounts -> Nat := fst Nat (Prod Nat Nat)
+def kvS : KvCounts -> Nat := fun (c : KvCounts) => fst Nat Nat (snd Nat (Prod Nat Nat) c)
+def kvH : KvCounts -> Nat := fun (c : KvCounts) => snd Nat Nat (snd Nat (Prod Nat Nat) c)
+def kvExact : KvCounts -> Nat -> Nat -> Nat -> Bit := fun (c : KvCounts) (p s h : Nat) =>
+  andB (beq (kvP c) p) (andB (beq (kvS c) s) (beq (kvH c) h))
+def kvCheck : KvCounts -> KdDecoder -> Option (List N) -> KgTable -> Bit :=
+  fun (c : KvCounts) (dec : KdDecoder) (scan : Option (List N)) (tab : KgTable) =>
+  optionRec (List N) (fun (z : Option (List N)) => Bit) no (fun (pcs : List N) =>
+    optionRec (List KjNode) (fun (z : KgTable) => Bit) no (fun (ns : List KjNode) =>
+      andB (kvExact c (length N pcs) (length KjNode ns) (length KjNode (filter KjNode (krPrintsN dec) ns)))
+        (kvSame pcs (map KjNode N (fst N KfMarksN) ns))) tab) scan
+
+def kvWith : List KsSlice -> N -> List KrRowN -> KgCaller -> KvCounts -> KdDecoder -> Bit :=
+  fun (S : List KsSlice) (sz : N) (rows : List KrRowN) (t : KgCaller) (c : KvCounts) (dec : KdDecoder) =>
+  kvCheck c dec (kgScanWith dec (bV t) (tF t) (tS t)) (krTableWith S sz dec t rows)
+def kvBody : List KsSlice -> N -> List KrRowN -> KgCaller -> KvCounts -> Bit :=
+  fun (S : List KsSlice) (sz : N) (rows : List KrRowN) (t : KgCaller) (c : KvCounts) =>
+  kvWith S sz rows t c (kcDecodeE S sz)
+theorem kv_body (S : List KsSlice) (sz : N) (rows : List KrRowN) (t : KgCaller) (c : KvCounts) :
+    Eq Bit (kvBody S sz rows t c) (kvCheck c (kcDecodeE S sz) (kgScan S sz (bV t) (tF t) (tS t)) (krTableN S sz t rows)) :=
+  eq_refl (kvBody S sz rows t c)
+# Caller 0: 19 PCs, 19 states, 1 printing state.
+def kvC0 : KvCounts := kvCounts (val (n1 (n1 (n0 (n0 (n1 nz)))))) (val (n1 (n1 (n0 (n0 (n1 nz)))))) (val (n1 nz))
+
+# Caller 1: 288 PCs, 400 states, 16 printing states.
+def kvC1 : KvCounts := kvCounts (val (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))))) (val (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n1 (n1 nz)))))))))) (val (n0 (n0 (n0 (n0 (n1 nz))))))
+
+# Caller 2: 22 PCs, 24 states, 1 printing state.
+def kvC2 : KvCounts := kvCounts (val (n0 (n1 (n1 (n0 (n1 nz)))))) (val (n0 (n0 (n0 (n1 (n1 nz)))))) (val (n1 nz))
+
+# Caller 3: 251 PCs, 707 states, 3 printing states.
+def kvC3 : KvCounts := kvCounts (val (n1 (n1 (n0 (n1 (n1 (n1 (n1 (n1 nz))))))))) (val (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n1 nz))))))))))) (val (n1 (n1 nz)))
+
+def kvSum : (KvCounts -> Nat) -> Nat := fun (f : KvCounts -> Nat) =>
+  add (add (f kvC0) (f kvC1)) (add (f kvC2) (f kvC3))
+def kvTotals : KvCounts := kvCounts (kvSum kvP) (kvSum kvS) (kvSum kvH)
+# Exact aggregate: 580 scanned PCs, 1150 states, 21 printing states.
+theorem kv_totals : Holds (kvExact kvTotals (val (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))))))) (val (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n1 nz)))))))))))) (val (n1 (n0 (n1 (n0 (n1 nz))))))) := decide
