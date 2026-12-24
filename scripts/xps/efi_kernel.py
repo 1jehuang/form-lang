@@ -12,6 +12,13 @@ else:
 
 PROFILE = '4d3fbc8987ca052ccd7cc77d5227d8b1f97a7b60effaf6a51f7366fc782137ae'
 MODULES = ('EfiEntry', 'EfiLoad')
+# Hash the two ordered assembly files and the complete operation/effect
+# report together, separated by NULs (none of the three parts are binary).
+# The independently checked ELF, ABI relocation and PE links still apply.
+WORK = {
+    'EfiProfile': '343377b598f5f456c5ee6969abc0f8af20c5d54ea731047262674a51c499090f',
+    'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
+}
 # The compiler translates the five procedures, not the hand-written ABI.
 # Pin the reviewed adapter *after* relocation, including its direct/RIP
 # targets. 0x105d+0xfa3=0x2000 is the one pointer relocated by firmware.
@@ -48,7 +55,10 @@ def _inputs(root):
     evidence = digest(run(q, 'sha256sum', '--', *names))
     pins = re.findall(r'\$\{evidence%% \*\} == ([0-9a-f]{64})', (kernel / 'build.sh').read_text())
     require(pins == [evidence], 'missing or changed machine evidence')
-    return profile, compiler, evidence
+    gate = digest((kernel / 'check-model.sh').read_bytes())
+    require(re.findall(r'\$work == ([0-9a-f]{64})', (kernel / 'build.sh').read_text()) == [gate],
+            'missing or changed work gate')
+    return profile, compiler, evidence, gate
 
 
 def _text(elf):
@@ -63,6 +73,14 @@ def _text(elf):
     return text
 
 
+def _work(contract, parts, report):
+    require(len(parts) == 2 and all(parts) and report and
+            not any(b'\0' in x for x in (*parts, report)) and
+            digest(b'\0'.join((*parts, report))) == WORK[contract], 'wrong boot assembly or work')
+    require(report.count(b'machine module=1 sha256=' + digest(parts[0]).encode() + b' effects=') == 1,
+            'missing raw boot entry')
+
+
 def _link(root, work, src, contract, pin, modules, dependencies, rows, tail=b''):
     inputs = _inputs(root)
     profile = (src / (contract + '.form')).read_bytes()
@@ -72,15 +90,28 @@ def _link(root, work, src, contract, pin, modules, dependencies, rows, tail=b'')
     shutil.copytree(root / 'scripts/kernel/machine', q / 'machine')
     for module in dependencies:
         shutil.copy(src / (module + '.form'), q)
-    logs = {}
-    source = bytearray()
+    # Check both peers in one admission. Nothing is assembled until the
+    # receipts and operation/traffic correspondence have passed on this set.
+    kernel = root / 'scripts/kernel'
+    run(root, 'bash', kernel / 'check-model.sh', '--preflight')
+    out = work / 'checked'
+    out.mkdir()
+    results = run(work, root / 'form', '--assembly-set', '--architecture',
+                  '2:' + pin + ' ' + ' '.join(modules), src / (modules[0] + '.form'), out)
+    start = b'target=x86-64-system (not cycles)\n'
+    require(results.count(start) == 1 and {p.name for p in out.iterdir()} ==
+            {name + '.s' for name in modules}, 'missing checked boot code')
+    log, report = results.split(start)
+    log = log.splitlines()
+    parts = [(out / (name + '.s')).read_bytes() for name in modules]
+    report = start + report
+    _work(contract, parts, report)
+    work_file = work / 'boot.work'
+    work_file.write_bytes(report)
+    run(work, 'bash', kernel / 'check-effects.sh', work_file)
     annotation = f'\nsystem implements {contract}\n'.encode()
     for name in modules:
         path = src / (name + '.form')
-        output = name + '.s'
-        logs[name] = run(work, root / 'form', '--assembly', '--architecture',
-                         '2:' + pin + ' ' + ' '.join(modules), path, output).splitlines()
-        source.extend((work / output).read_bytes())
         # As in the normal checked FIP link, only the quotation adapter
         # needs the profile annotation stripped. Never compile this copy.
         raw = path.read_bytes()
@@ -88,15 +119,13 @@ def _link(root, work, src, contract, pin, modules, dependencies, rows, tail=b'')
         (q / path.name).write_bytes(raw.replace(annotation, b'\nsystem\n'))
     for line in profile.decode().splitlines():
         kind, name, *args = line.split()
-        if kind == 'module':
-            current = name
         if kind in ('flow', 'law', 'cut'):
             claim = ('Law_' if kind == 'law' else 'Flow_') + name
             if kind == 'cut':
                 claim += '_' + args[0]
             receipt = f'checked Arch{claim} by term'.encode()
-            require(receipt in logs[current], f'missing Form receipt: {claim}')
-    asm = bytes(source) + tail
+            require(receipt in log, f'missing Form receipt: {claim}')
+    asm = b''.join(parts) + tail
     (work / 'boot.s').write_bytes(asm)
     run(work, 'clang', '-target', 'x86_64-linux-gnu', '-c', 'boot.s', '-o', 'boot.o')
     run(work, 'ld', '--fatal-warnings', '-z', 'noexecstack', '-o', 'boot.elf', 'boot.o')
@@ -106,7 +135,8 @@ def _link(root, work, src, contract, pin, modules, dependencies, rows, tail=b'')
     result = run(work, 'bash', q / 'machine/check.sh', root / 'form', 'linux', elf, ','.join(modules))
     require(f'Form: checked {rows} linked machine propositions'.encode() in result.splitlines(),
             'machine rows missing')
-    require(elf.read_bytes() == image and _inputs(root) == inputs, 'compiler, evidence or ELF changed')
+    require(elf.read_bytes() == image and work_file.read_bytes() == report and _inputs(root) == inputs,
+            'compiler, work, evidence or ELF changed')
     return image, asm
 
 

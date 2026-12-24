@@ -7,8 +7,9 @@ Data reads 1/2/4/8, stores a/b/d/h, stack slots r/w, qword RMW m/u
 (from stack). D/T descriptor reads 6/10, F/G FP write/read 512, Y store 32.
 M/B/Q/R/O repeat copy bytes/store bytes/store qwords/scan qwords/output bytes
 for actual completed count. I/U/V port in8/out8/out32. K environment, A
-indirect call, J far jump, L iretq (five words), x/X syscall/sysret, H halt,
-Z invalid opcode. Faults, interrupts and world responses remain external.
+indirect call, J far or indirect jump, L iretq (five words), x/X syscall/sysret, H halt,
+C push word (2), E stack GDTR read (10), k same-privilege far return
+(stack read 16, branch and world), Z invalid opcode. Faults, interrupts and world responses remain external.
 """
 import hashlib
 import json
@@ -23,11 +24,11 @@ ROOT = Path(__file__).resolve().parents[2]
 EFFECTS = {}
 
 
-def add(bits, tag, lines):
+def add(bits, tag, lines, effects=EFFECTS):
     for line in lines.splitlines():
-        if (bits, line) in EFFECTS:
+        if (bits, line) in effects:
             raise ValueError(f'ambiguous instruction: {line}')
-        EFFECTS[bits, line] = tag
+        effects[bits, line] = tag
 
 
 DIRECTIVES = set(""".balign 16
@@ -529,7 +530,77 @@ xor %r9d,%r9d""")
 add(64, "r", """mov (%rsp), %rdi""")
 add(64, "p", """push $4096""")
 
+BOOT = Path('scripts/xps/BootEntry.form')
+BOOT_EFFECTS = EFFECTS.copy()
+add(64, "c", "call fk_0_observe", BOOT_EFFECTS)
+add(64, "i", """mov %rdi, %rax
+mov %rsi, %rdi
+mov %rdx, %rsi
+mov %rcx, %rdx
+mov %r8, %r10
+xor %r8d, %r8d""", BOOT_EFFECTS)
+
+EFI = Path('scripts/kernel/EfiEntry.form')
+EFI_GLOBALS = {'.globl fk_5_efiCall', '.globl fk_3_efiReadMap', '.globl fk_3_efiCopy',
+               '.globl fk_0_efiStop', '.globl fk_1_efiJump'}
+EFI_GDT = '.quad 0,0x00cf9b000000ffff,0x00cf93000000ffff'
+# Only extend the operand vocabulary for this mixed-mode profile.
+EFI_EFFECTS = EFFECTS.copy()
+add(32, "J", """jmp *%edx""", EFI_EFFECTS)
+add(32, "K", """movl %cr0,%eax
+movl %eax,%cr0
+movw %ax,%ds
+movw %ax,%es
+movw %ax,%ss""", EFI_EFFECTS)
+add(32, "i", """andl $0x7fffffff,%eax
+andl $0xfffffeff,%eax
+movl $0x10000c,%edx
+movl $0x2badb002,%eax
+movl $0xc0000080,%ecx
+movl $16,%eax""", EFI_EFFECTS)
+add(64, "8", """movq packageAddress(%rip),%rdx""", EFI_EFFECTS)
+add(64, "C", """pushw $23""", EFI_EFFECTS)
+add(64, "E", """lgdt (%rsp)""", EFI_EFFECTS)
+add(64, "K", """movq %cr4,%rax""", EFI_EFFECTS)
+add(64, "S", """addq $10,%rsp
+addq $48,%rsp
+subq $48,%rsp""", EFI_EFFECTS)
+add(64, "c", """call fk_4_efiLoad""", EFI_EFFECTS)
+add(64, "e", """leaq 16(%rsi),%rcx
+leaq 24(%rsi),%r8
+leaq 32(%rsi),%r9
+leaq 40(%rsi),%rax
+leaq efiCompat(%rip),%rax
+leaq efiGdt(%rip),%rax""", EFI_EFFECTS)
+add(64, "i", """andl $0x100800,%edx
+cmpl $0x100800,%edx
+cmpl $0x80000001,%eax
+movabsq $0x8000000000000003,%rax
+movl $0x80000000,%eax
+movl $0x80000001,%eax
+movl %edi,%ebx
+movq %r8,%r9
+movq %rcx,%r8
+movq %rcx,%rdi
+movq %rdx,%rcx
+movq %rdx,%rsi
+movq %rsp,%rcx
+shrq $32,%rax
+testl $0x40000000,%ecx
+testl $0x821000,%eax""", EFI_EFFECTS)
+add(64, "j", """jmp efiReturn
+jmp efiStopped""", EFI_EFFECTS)
+add(64, "k", """lretq""", EFI_EFFECTS)
+add(64, "p", """pushq %rax""", EFI_EFFECTS)
+add(64, "q", """jb efiUnsupported
+jne efiUnsupported
+jnz efiUnsupported
+jz efiUnsupported""", EFI_EFFECTS)
+
+
 def quote(path, data):
+    efi = Path(path) == EFI
+    effects = {EFI: EFI_EFFECTS, BOOT: BOOT_EFFECTS}.get(Path(path), EFFECTS)
     labels, exports, instructions, tags = {}, {}, [], []
     section, bits = '.text', 64  # GNU as initial section
     for line in data.decode('ascii').splitlines():
@@ -537,6 +608,8 @@ def quote(path, data):
             section = line
         elif line in ('.code32', '.code64') and section == '.text':
             bits = int(line[-2:])
+        elif efi and section == '.text' and bits == 64 and (line in EFI_GLOBALS or line == EFI_GDT):
+            continue
         elif line in DIRECTIVES and line.startswith(('.globl ', '.balign ')):
             continue
         elif line == '.long 0x1badb002,3,0xe4524ffb' and bits == 32 and not tags:
@@ -554,14 +627,21 @@ def quote(path, data):
                 if not match or section != '.text' or match[1] in exports:
                     raise ValueError(f'invalid export {name}')
                 exports[match[1]] = len(tags)
-        elif section == '.text' and (bits, line) in EFFECTS:
-            tags.append(EFFECTS[bits, line])
+        elif section == '.text' and (bits, line) in effects:
+            tags.append(effects[bits, line])
             instructions.append(line)
         else:
             raise ValueError(f'{path}: unexpected {section} code{bits} line: {line}')
     if not tags or not exports or max(exports.values()) >= len(tags):
         raise ValueError(f'missing instructions or entry: {path}')
-    return dict(path=str(path), sha256=hashlib.sha256(data).hexdigest(), tape=''.join(tags),
+    digest = hashlib.sha256(data).hexdigest()
+    # Pin even otherwise valid substitutions and the exact placement of mode
+    # switches, global declarations and the non-executable inline GDT.
+    if efi and digest != '32006e322064e747c48c1316556be475e1d4f45e899b2c94015def55db81c82d':
+        raise ValueError(f'{path}: changed EFI assembly')
+    if Path(path) == BOOT and digest != 'ccf1a5e2119ac16e16aa786d97055765d489ac86bdbabd28ca2de4e9d44853e4':
+        raise ValueError(f'{path}: changed boot probe assembly')
+    return dict(path=str(path), sha256=digest, tape=''.join(tags),
                 exports=exports, labels=labels, instructions=instructions)
 
 
@@ -627,7 +707,11 @@ def collect(seed):
                            stdout=subprocess.DEVNULL)
             if {p.name for p in batch.iterdir()} != {m + '.s' for m in identity.split()[1:]}:
                 raise ValueError('wrong BanksProfile assembly inventory')
-        for index, path in enumerate([*sources(banks), *banks]):
+        paths = list(sources(banks))
+        # Keep raw0..raw14 stable. Both boot boundaries are required.
+        paths.remove(EFI)
+        paths.remove(BOOT)
+        for index, path in enumerate([*paths, *banks, EFI, BOOT]):
             if path in banks and batch.exists():
                 out = batch / (path.stem + '.s')
             else:

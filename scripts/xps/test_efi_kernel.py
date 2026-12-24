@@ -43,6 +43,23 @@ class Loader(unittest.TestCase):
         cls.k = cls.root / 'scripts/kernel'
         cls.loader = efi.loader(cls.root, cls.work)
 
+    def test_work(self):
+        parts = [(self.work / 'checked' / (module + '.s')).read_bytes() for module in efi.MODULES]
+        report = (self.work / 'boot.work').read_bytes()
+        efi._work('EfiProfile', parts, report)
+        for old, new in [(b'ops=xQz', b'ops=xRz'), (b'CESpep', b'pESpep'),
+                         (b'branch=16', b'branch=15')]:
+            with self.subTest(old=old):
+                self.assertIn(old, report)
+                with self.assertRaisesRegex(ValueError, 'wrong boot'):
+                    efi._work('EfiProfile', parts, report.replace(old, new, 1))
+        for stale in [parts[:1], parts[::-1], [parts[0], parts[1] + b'\n']]:
+            with self.assertRaisesRegex(ValueError, 'wrong boot'):
+                efi._work('EfiProfile', stale, report)
+        with self.assertRaisesRegex(ValueError, 'wrong boot'):
+            efi._work('BootContract', parts, report)
+        efi._work('EfiProfile', parts, report)
+
     def test_pe(self):
         # Decoy data for link tests only. Never put this on a guest drive.
         app = efi.application(self.work, self.loader, bytes(1 << 20), b'X' * 512)
@@ -94,7 +111,7 @@ class Loader(unittest.TestCase):
         for proc, old, new in cases:
             with self.subTest(proc=proc, old=old), tempfile.TemporaryDirectory(dir=self.work) as tmp:
                 d = Path(tmp)
-                for mod in ('EfiLoad', 'EfiLayout', 'EfiPlan', 'EfiProfile', 'Virtual', 'Frame', 'Words'):
+                for mod in ('EfiEntry', 'EfiLoad', 'EfiLayout', 'EfiPlan', 'EfiProfile', 'Virtual', 'Frame', 'Words'):
                     shutil.copy(self.k / (mod + '.form'), d)
                 path = d / 'EfiLoad.form'
                 pin = closure(d, 'EfiLoad')

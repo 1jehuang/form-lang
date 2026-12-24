@@ -24,12 +24,15 @@ function quoteTape(t,   key,name,literal,n,i,x,r,w,p,s,a,b,c,d,k,rep,rd,wr,out) 
         w+=store[x]
         if (x~/[rtlouW]/) p+=8
         if (x=="L") p+=40
+        if (x=="E") p+=10
+        if (x=="k") p+=16
+        if (x=="C") s+=2
         if (x~/[wcpPuA]/) s+=8
         if (x=="I") a++
         if (x=="U") b++
         if (x=="V") b+=4
-        if (x~/[ctjqxXLAJ]/) c++
-        if (x~/[DTxXHZLAKJ]/) d++
+        if (x~/[ctjqxXLAJk]/) c++
+        if (x~/[DTxXHZLAKJEk]/) d++
     }
     rd=nat(r+p); wr=nat(w+s); out=nat(b); k="zero"
     # REP sites are singleton chunks: no shared count between instructions.
@@ -67,7 +70,7 @@ $0=="local instructions per visit:" { exit }
 $1=="machine" {
     if (proc || NF!=4 || !sub(/^module=/,"",$2) || !dec($2) || $2+0<=last+0 ||
         !sub(/^sha256=/,"",$3) || length($3)!=64 || $3!~/^[0-9a-f]+$/ ||
-        !sub(/^effects=/,"",$4) || $4!~/^[irw1248abdhctplsjqveoPmuDTFGYMBQROIUVxXHZLAKJSNW]+$/) fail("invalid machine")
+        !sub(/^effects=/,"",$4) || $4!~/^[irw1248abdhctplsjqveoPmuDTFGYMBQROIUVxXHZLAKJSNWCEk]+$/) fail("invalid machine")
     last=$2; size[last]=length($4); raw+=size[last]; chunk=""
     for (j=1;j<=size[last];j++) {
         tag=substr($4,j,1)

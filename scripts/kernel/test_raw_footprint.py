@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from raw_footprint import ROOT, audit, collect, quote, stage_banks
+from raw_footprint import EFI, ROOT, audit, collect, packed, quote, stage_banks
 
 SEED = ROOT / 'form'
 
@@ -22,7 +22,15 @@ class RawFootprint(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit(bad, catalog)
         audit(rows, catalog)
-        self.assertEqual([Path(r['path']).stem for r in rows[-6:]],
+        self.assertEqual(len(rows), 17)
+        boot = rows[16]
+        self.assertEqual(boot['path'], 'scripts/xps/BootEntry.form')
+        self.assertEqual(boot['tape'], 'ciixZiiiiiiixt')
+        self.assertEqual(boot['exports'], {'bootEntry': 0, 'raw': 5})
+        with self.assertRaises(ValueError):
+            audit(rows[:16] + [dict(boot, tape='i' + boot['tape'][1:])], catalog)
+        self.assertEqual(rows[15]['path'], 'scripts/kernel/EfiEntry.form')
+        self.assertEqual([Path(r['path']).stem for r in rows[9:15]],
                          ['RunHost', 'BindHost', 'MonitorHost', 'SealHost', 'PackHost', 'BankHost'])
         binds = {r['path']: r['sha256'] for r in rows if Path(r['path']).stem == 'BindHost'}
         self.assertEqual(set(binds), {'scripts/kernel/BindHost.form',
@@ -49,6 +57,26 @@ class RawFootprint(unittest.TestCase):
                           ('lidt bootIDTR', 'T'), ('iretq', 'L'), ('hlt', 'H'),
                           ('rdtsc', 'K'), ('mov 160-120(%rsp),%rsp', 'W')]:
             self.assertEqual(effects[line], tag)
+
+    def test_efi(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'efi.s'
+            subprocess.run([SEED, '--assembly', EFI, out], cwd=ROOT, check=True,
+                           stdout=subprocess.DEVNULL)
+            data = out.read_bytes()
+        row = quote(EFI, data)
+        self.assertEqual(row['tape'], 'pppSiieiqKiqiKiqiKiqiKiiq8iicjiSoootSiiiAStSeeeewASt'
+                         'iiMtKHjKiiepCESpepkiKKKKiKiKiKiiJ')
+        self.assertTrue(packed(row).endswith(b'\0efiLoad\0004\0'))
+        for old, new in [(b'pushw $23', b'pushq $23'), (b'lretq', b'ret'),
+                         (b'lgdt (%rsp)', b'lgdt 8(%rsp)'), (b'.code32', b'.code64'),
+                         (b'.code64', b''), (b'.balign 8', b'.balign 4'),
+                         (b'00cf9300', b'00cf9200'), (b'.globl _start', b''),
+                         (b'fk_2_efiMain:', b'fk_1_efiMain:'), (b'jmp *%edx', b'jmp *%eax')]:
+            self.assertIn(old, data)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                quote(EFI, data.replace(old, new))
+        self.assertEqual(quote(EFI, data), row)
 
     def test_bank_binding(self):
         with tempfile.TemporaryDirectory() as tmp:
