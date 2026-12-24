@@ -197,14 +197,17 @@ def check(work, pkg):
     for name, (files, parse) in cases.items():
         # Exact same bytes on both sides. These are always freshly made
         # fixtures, not an image scraped from the actual boot partition.
-        initrd = linux_control.newc(files)
-        want = parse(linux_control.boot(linux, initrd, work))
+        archive = linux_control.newc(files)
+        initrd = linux_control.zstd(work, archive)
+        want = parse(linux_control.boot(linux, initrd, work, expanded=archive))
         if ((name == 'systemd' and not want) or
                 (name in PROBES and want != PROBES[name][3]) or
                 (name == 'arch' and (want['release'] != host or want['uid'] != 0))):
             raise RuntimeError(f'Linux control failed: {name} {want}')
-        status, out, err, log = efi_guest.boot(work, loader, flat, initrd)
-        result = dict(initrd_sha256=efi_kernel.digest(initrd), linux=want, form_exit=status)
+        status, out, err, log = efi_guest.boot(work, loader, flat, initrd, expanded=archive)
+        result = dict(initrd_sha256=efi_kernel.digest(initrd), initrd_bytes=len(initrd),
+                      newc_sha256=efi_kernel.digest(archive), newc_bytes=len(archive),
+                      linux=want, form_exit=status)
         results[name] = result
         if name == 'systemd':
             # A running service manager need not exit. A tick limit alone
@@ -228,7 +231,7 @@ def check(work, pkg):
         if efi_kernel.digest(path.read_bytes()) != fingerprints[path.name]:
             raise RuntimeError(f'changed during comparison: {path.name}')
     return dict(running_release=host, linux_cmdline=linux_control._CMDLINE,
-                boot='OVMF, systemd-boot, Type #1, one TCG vCPU',
+                boot='OVMF, systemd-boot, Type #1, Zstandard newc, one TCG vCPU',
                 images=fingerprints, cases=results, incompatibilities=failures,
                 qualification='blocked' if failures else 'guest tests only', physical_boot=False,
                 untested=['physical EFI and secure boot policy', 'physical NVMe and installed Btrfs root, recovery and writes',

@@ -1,0 +1,192 @@
+import ZFramePlan
+system implements EfiProfile
+# One nonempty, dictionary-free RFC 8878 frame. The boot package supplies
+# the exact output extent even for a stream without a frame content size.
+# Low addresses, disjoint immutable src, writable dst and zero 1 MiB ctx.
+# Failure invalidates both ctx and dst. No caller publishes partial output.
+proc zExpected p limit flags want
+local mode left size bit
+mode = flags >> 6
+left = limit - p
+if mode == 0 goto tiny
+if mode == 1 goto two
+if mode == 2 goto four
+if left < 8 goto bad
+size = load64 p 0
+if size != want goto bad
+p = p + 8
+return p
+four:
+if left < 4 goto bad
+size = load32 p 0
+if size != want goto bad
+p = p + 4
+return p
+two:
+if left < 2 goto bad
+size = load16 p 0
+size = size + 256
+if size != want goto bad
+p = p + 2
+return p
+tiny:
+bit = flags & 32
+if bit == 0 goto done
+if left < 1 goto bad
+size = load8 p 0
+if size != want goto bad
+p = p + 1
+done:
+return p
+bad:
+return 0
+end
+
+proc zBegin ctx src limit dst want
+local x flag p gap log window step
+x = load32 src 0
+if x != 0xfd2fb528 goto bad
+flag = load8 src 4
+x = flag & 11
+if x != 0 goto bad
+p = src + 5
+x = flag & 32
+window = want
+if x != 0 goto size
+x = load8 p 0
+log = x >> 3
+log = log + 10
+if log > 26 goto bad
+window = 1 << log
+step = window >> 3
+gap = x & 7
+step = step * gap
+window = window + step
+if window > 0x4000000 goto bad
+p = p + 1
+size:
+p = call zExpected p limit flag want
+if p == 0 goto bad
+store64 ctx dst 0
+store64 ctx dst 8
+x = dst + want
+store64 ctx x 16
+store64 ctx window 24
+store64 ctx 1 40
+store64 ctx 4 48
+store64 ctx 8 56
+x = flag & 4
+store64 ctx x 88
+return p
+bad:
+return 0
+end
+
+# Enforce the smaller of Window_Size and 128 KiB on both compressed
+# input size and regenerated block size, regardless of block type.
+proc zCeiling ctx size
+local window at bound stop
+window = load64 ctx 24
+if size > window goto bad
+if size > 0x20000 goto bad
+if window < 0x20000 goto cap
+window = 0x20000
+cap:
+at = load64 ctx 8
+stop = load64 ctx 16
+if stop < at goto bad
+bound = at + window
+if bound < stop goto publish
+bound = stop
+publish:
+store64 ctx bound 32
+return 1
+bad:
+return 0
+end
+
+proc zBlock ctx p limit tag
+local mode n q at ok
+mode = tag >> 1
+mode = mode & 3
+if mode == 3 goto bad
+n = tag >> 3
+ok = call zCeiling ctx n
+if ok != 1 goto bad
+if mode == 1 goto repeat
+q = p + n
+if limit < q goto bad
+if mode == 0 goto raw
+at = call zLiterals ctx p q
+if at == 0 goto bad
+ok = call zSequences ctx at q
+if ok != 1 goto bad
+return q
+raw:
+ok = call zMove ctx p n
+if ok != 1 goto bad
+return q
+repeat:
+if p == limit goto bad
+q = p + 1
+if n == 0 goto done
+at = load64 ctx 8
+ok = call zMove ctx p 1
+if ok != 1 goto bad
+n = n - 1
+ok = call zMove ctx at n
+if ok != 1 goto bad
+done:
+return q
+bad:
+return 0
+end
+
+proc zFinish ctx p limit
+local at stop x want dst n
+at = load64 ctx 8
+stop = load64 ctx 16
+if at != stop goto bad
+x = load64 ctx 88
+if x == 0 goto exact
+x = p + 4
+if x != limit goto bad
+want = load32 p 0
+dst = load64 ctx 0
+n = at - dst
+x = call zContent dst n
+if x != want goto bad
+return 1
+exact:
+if p != limit goto bad
+return 1
+bad:
+return 0
+end
+
+proc zFrame ctx src n dst want
+local p limit left tag bit
+if n < 9 goto bad
+if n > 0x4000000 goto bad
+if want == 0 goto bad
+if want > 0x4000000 goto bad
+limit = src + n
+p = call zBegin ctx src limit dst want
+if p == 0 goto bad
+next:
+left = limit - p
+if left < 3 goto bad
+tag = load16 p 0
+bit = load8 p 2
+bit = bit << 16
+tag = tag | bit
+p = p + 3
+p = call zBlock ctx p limit tag
+if p == 0 goto bad
+bit = tag & 1
+if bit == 0 goto next
+bit = call zFinish ctx p limit
+return bit
+bad:
+return 0
+end

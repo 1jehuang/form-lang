@@ -18,7 +18,7 @@ else:
 
 ROOT_ERRORS = ('PCI slot', 'controller', 'namespace', 'GPT', 'Btrfs', 'file', 'quiesce', 'digest',
                'NVMe completion wait exhausted', 'NVMe malformed or error completion',
-               'Linux EFI RAM disk protocol')
+               'Linux EFI RAM disk protocol', 'Zstandard frame', 'expanded digest')
 
 
 def _bls(d, image, initrd):
@@ -81,20 +81,20 @@ def decode(wire, code):
     raise ValueError('no terminal frame')
 
 
-def boot(work, loader, supervisor, initrd):
+def boot(work, loader, supervisor, initrd, *, expanded=None):
     """Same unmodified boot manager, Type 1 entry and initrd as the Linux control."""
-    return _guest(work, loader, supervisor, initrd, _bls)
+    return _guest(work, loader, supervisor, initrd, _bls, expanded)
 
 
-def disk_boot(work, loader, supervisor, initrd):
+def disk_boot(work, loader, supervisor, initrd, *, expanded=None):
     """No vendor RAM disk. Exercise the same loader on a bare Btrfs fixture."""
-    return _guest(work, loader, supervisor, initrd, media)
+    return _guest(work, loader, supervisor, initrd, media, expanded)
 
 
-def _guest(work, loader, supervisor, initrd, volume):
+def _guest(work, loader, supervisor, initrd, volume, expanded):
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         d = Path(tmp)
-        image = application(d, loader, supervisor, initrd)
+        image = application(d, loader, supervisor, initrd, expanded=expanded)
         volume(d, image, initrd)
         # A read-only namespace causes controller I/O errors during firmware
         # discovery. QEMU's upper layer is disposable, as is the GPT below it.
@@ -106,7 +106,8 @@ def _guest(work, loader, supervisor, initrd, volume):
                *NVME]
         # Synchronous PRP reads up to 64 KiB plus a complete file digest under
         # TCG. Bound wall time as well as the separate guest polling budget.
-        seconds = min(600, 90 + len(initrd) // (128 << 10))
+        size = len(initrd) + (0 if expanded is None else len(expanded))
+        seconds = min(600, 90 + size // (128 << 10))
         result = subprocess.run(cmd, cwd=d, env={'LC_ALL': 'C', 'TMPDIR': tmp},
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=seconds)
         require(not result.stderr, f'QEMU: {result.stderr[-512:]!r}')

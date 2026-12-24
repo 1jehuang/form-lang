@@ -1,5 +1,32 @@
 import RootPlan
 system implements EfiProfile
+# The carrier was authenticated before this call. Zero decoded length is
+# the uncompressed format. Otherwise the temporary output is entirely
+# beyond the largest input (ends by +0x4111000), below +0x8200000 in
+# our 192 MiB allocation. Update the Multiboot end only after verifying
+# the expanded extent, frame checksum if present, and second SHA-256.
+proc rootExpand base ctx module n
+local want dst expected ok endp
+want = load64 base 160
+if want == 0 goto done
+dst = base + 0x4200000
+call efiQuiet ctx
+ok = call zFrame ctx module n dst want
+if ok != 1 goto frame
+expected = base + 168
+ok = call rootMatch ctx dst want expected
+if ok != 1 goto mismatch
+call efiCopy module dst want
+endp = module + want
+store32 base endp 68
+done:
+return 0
+frame:
+return 76
+mismatch:
+return 77
+end
+
 # No firmware services after ExitBootServices. The RAM disk delivered by
 # the boot manager and the bare-media case share the same authenticated
 # handoff. Only an absent vendor device permits the fresh NVMe lookup.
@@ -13,7 +40,7 @@ limit = load32 base 68
 n = limit - module
 if n == 0 goto file
 if n > 0x4000000 goto file
-source = load64 base 160
+source = load64 base 200
 if source == 1 goto verify
 if source != 0 goto protocol
 bar = call nvBar
@@ -38,7 +65,8 @@ verify:
 expected = base + 128
 ok = call rootMatch ctx module n expected
 if ok != 1 goto digest
-return 0
+ok = call rootExpand base ctx module n
+return ok
 device:
 return 65
 controller:

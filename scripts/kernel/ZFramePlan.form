@@ -1,0 +1,142 @@
+import Words
+import Frame
+
+# The content size is omitted, 1, 2 (with bias), 4 or 8 bytes. All
+# present sizes must match the independently authenticated expectation.
+def Plan_zExpected (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p limit flags want : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let mode := shr flags (lit 0x6);
+  let check := fun (width : V) (get : V -> V -> (V -> R) -> R) (value : V -> V) =>
+    lt (sat limit p) width bad (get p z (fun (n : V) =>
+      eq (value n) want (ret (plus p width)) bad));
+  let exact := fun (n : V) => n;
+  eq mode z
+    (eq (band flags (lit 0x20)) z (ret p) (check (lit 0x1) read8 exact))
+    (eq mode (lit 0x1) (check (lit 0x2) read16 (fun (n : V) => plus n (lit 0x100)))
+      (eq mode (lit 0x2) (check (lit 0x4) read32 exact) (check (lit 0x8) read64 exact)))
+
+def Plan_zBegin (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (validate : V -> V -> V -> V -> (V -> R) -> R)
+    (ctx src limit dst want : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let store := write64 ctx;
+  let ready := fun (win checksum p : V) => eq p z bad
+    (store z dst (store (lit 0x8) dst (store (lit 0x10) (plus dst want)
+      (store (lit 0x18) win (store (lit 0x28) (lit 0x1) (store (lit 0x30) (lit 0x4)
+        (store (lit 0x38) (lit 0x8) (store (lit 0x58) checksum (ret p)))))))));
+  let start := plus src (lit 0x5);
+  let options := fun (bits : V) =>
+    let accept := fun (p win : V) => validate p limit bits want (ready win (band bits (lit 0x4)));
+    let separate := read8 start z (fun (b : V) =>
+      let log := plus (shr b (lit 0x3)) (lit 0xa);
+      let base := shl (lit 0x1) log;
+      let room := plus base (mul (shr base (lit 0x3)) (band b (lit 0x7)));
+      lt (lit 0x1a) log bad (lt (lit 0x4000000) room bad (accept (plus start (lit 0x1)) room)));
+    eq (band bits (lit 0xb)) z (eq (band bits (lit 0x20)) z separate (accept start want)) bad;
+  read32 src z (fun (magic : V) => eq magic (lit 0xfd2fb528) (read8 src (lit 0x4) options) bad)
+
+def Plan_zCeiling (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ctx size : V) : R :=
+  let bad := ret (lit 0x0);
+  let max := lit 0x20000;
+  let publish := fun (until : V) => write64 ctx (lit 0x20) until (ret (lit 0x1));
+  let cap := fun (width : V) => read64 ctx (lit 0x8) (fun (at : V) =>
+    read64 ctx (lit 0x10) (fun (stop : V) =>
+      let bound := plus at width;
+      lt stop at bad (lt bound stop (publish bound) (publish stop))));
+  read64 ctx (lit 0x18) (fun (w : V) => lt w size bad
+    (lt max size bad (lt w max (cap w) (cap max))))
+
+def Plan_zBlock (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ceiling : V -> V -> (V -> R) -> R)
+    (literals move sequences : V -> V -> V -> (V -> R) -> R)
+    (ctx p limit tag : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let step := fun (next : R) (ok : V) => eq ok one next bad;
+  let n := shr tag (lit 0x3);
+  let kind := band (shr tag one) (lit 0x3);
+  let rle :=
+    let done := ret (plus p one);
+    let copy := read64 ctx (lit 0x8) (fun (at : V) =>
+      move ctx p one (step (move ctx at (sat n one) (step done))));
+    eq p limit bad (eq n z done copy);
+  let stop := plus p n;
+  let enough := step (ret stop);
+  let entropy := literals ctx p stop (fun (q : V) => eq q z bad (sequences ctx q stop enough));
+  let bytes := lt limit stop bad (eq kind z (move ctx p n enough) entropy);
+  eq kind (lit 0x3) bad (ceiling ctx n (step (eq kind one rle bytes)))
+
+def Plan_zFinish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (hash : V -> V -> (V -> R) -> R) (ctx p limit : V) : R :=
+  let z := lit 0x0;
+  let ok := ret (lit 0x1);
+  let bad := ret z;
+  let match := fun (at : V) => read32 p z (fun (expected : V) =>
+    read64 ctx z (fun (start : V) => hash start (sat at start)
+      (fun (actual : V) => eq actual expected ok bad)));
+  read64 ctx (lit 0x8) (fun (at : V) => read64 ctx (lit 0x10) (fun (stop : V) =>
+    eq at stop (read64 ctx (lit 0x58) (fun (flag : V) => eq flag z
+      (eq p limit ok bad) (eq (plus p (lit 0x4)) limit (match at) bad))) bad))
+
+def Plan_zFrame (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (begin : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (block : V -> V -> V -> V -> (V -> R) -> R)
+    (finish : V -> V -> V -> (V -> R) -> R)
+    (next : V -> V -> V -> R)
+    (ctx src n dst want : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let max := lit 0x4000000;
+  let end := plus src n;
+  let step := fun (p : V) => eq p z bad (next ctx p end);
+  lt n (lit 0x9) bad (lt max n bad (eq want z bad
+    (lt max want bad (begin ctx src end dst want step))))
+
+def Plan_zFrame_next (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (begin : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (block : V -> V -> V -> V -> (V -> R) -> R)
+    (finish : V -> V -> V -> (V -> R) -> R)
+    (next : V -> V -> V -> R)
+    (ctx p limit : V) : R :=
+  let z := lit 0x0;
+  let three := lit 0x3;
+  let bad := ret z;
+  let accept := fun (tag q : V) => eq q z bad
+    (eq (band tag (lit 0x1)) z (next ctx q limit) (finish ctx q limit ret));
+  let dispatch := fun (lo hi : V) =>
+    let tag := bor lo (shl hi (lit 0x10));
+    block ctx (plus p three) limit tag (accept tag);
+  lt (sat limit p) three bad (read16 p z (fun (lo : V) => read8 p (lit 0x2) (dispatch lo)))

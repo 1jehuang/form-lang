@@ -1,7 +1,7 @@
 import EfiPlan
 import EfiLayout
 system implements EfiProfile
-# The image gate authenticates (lengths, 1 MiB linked load image, SHA-256).
+# The image gate authenticates (lengths, 1 MiB linked load image, receipts).
 # Precondition: the firmware loaded that exact image, supplied readable
 # tables and honors the UEFI x64 service contracts. These checks are not
 # pointer authentication. We never allocate from a memory-map observation.
@@ -35,7 +35,8 @@ end
 # The whole arena belongs to this loader. The first page holds the MBI,
 # then sixteen map pages, a 1 MiB IO context, the archive module,
 # then the supervisor allocator. +128 holds the 32-byte expected digest.
-# +160 is the independent firmware delivery result, not guest-controlled.
+# +160 holds the expanded length (zero for plain data), +168 the expanded
+# digest and +200 the independent firmware result. No guest-supplied fields.
 # Nothing between the low image and this window is offered to kAlloc.
 proc efiStage base bundle len
 local src module table endp upper
@@ -44,7 +45,7 @@ call efiCopy 0x100000 src 0x100000
 src = src + 0x100000
 module = base + 0x111000
 table = base + 128
-call efiCopy table src 32
+call efiCopy table src 72
 endp = base + 0xc000000
 upper = endp - 0x100000
 upper = upper >> 10
@@ -129,7 +130,7 @@ len = load64 bundle EfiBundle_moduleSize
 if len == 0 goto bad
 if len > 0x4000000 goto bad
 extent = load64 bundle EfiBundle_extent
-expected = 0x100030
+expected = 0x100058
 if extent != expected goto bad
 src = bundle + extent
 if src < bundle goto bad
@@ -167,7 +168,7 @@ call efiStage base bundle len
 ptr = base + 0x11000
 src = base + 0x111000
 status = call efiRamdisk boot ptr src len
-store64 base status 160
+store64 base status 200
 call efiEnd handle work base get leave
 release:
 call efiInvoke free base EfiPageCount 0 0 0

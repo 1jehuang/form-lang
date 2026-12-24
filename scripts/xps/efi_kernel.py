@@ -10,26 +10,28 @@ if __package__:
 else:
     from guest_build import run
 
-PROFILE = 'a552e2cc70f6cebdbe55101df5a110f3eca61691ffecb490c4829463d39250ad'
-MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'NvQueue', 'NvController', 'RootGpt', 'BtMap', 'BtFile', 'RootDigest', 'RootBoot')
+PROFILE = '782e18b495ee3fcc4a42ef2215dc9987da1d2c400f0a8df57e12b9ddd4c2c68e'
+MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'NvQueue', 'NvController', 'RootGpt', 'BtMap', 'BtFile', 'RootDigest',
+           'ZBits', 'ZFse', 'ZTables', 'ZTree', 'ZLiterals', 'ZEmit', 'ZSequences', 'ZContent', 'ZFrame', 'RootBoot')
 DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiLayout', 'EfiRamPlan', 'NvQueuePlan', 'NvPlan', 'RootGptPlan',
-        'BtMapFlow', 'BtFilePlan', 'RootDigestPlan', 'RootPlan')
+        'BtMapFlow', 'BtFilePlan', 'RootDigestPlan', 'ZBitsPlan', 'ZFsePlan', 'ZTablesPlan', 'ZTreePlan',
+        'ZLiteralsPlan', 'ZEmitPlan', 'ZSequencesPlan', 'ZContentPlan', 'ZFramePlan', 'RootPlan')
 # After relocation, only the pointer at .rodata+0 must be fixed up by
-# firmware. The RIP-relative load at RVA 0x1075 targets RVA 0x8000.
+# firmware. The RIP-relative load at RVA 0x1075 targets RVA 0xc000.
 # Trust the reviewed x64 firmware and fixed PCI I/O boundary, not the
 # instructions checked by Form. The full RX bytes must agree in ELF/PE.
-ADAPTER = 'a09919165ee5a0c08ed0cb3b57648a81b981ed92b885d597347ce5143d5dd2d0'
+ADAPTER = '69343d00cb6ab319c63f2b416f4f0a59c1df2e0dbf260e1b21effef9ccd840a6'
 RAW_SIZE = 381
-RX_SIZE = 26896
-RX_FILE = 0x6a00
-DATA_RVA = 0x8000
-DATA_FILE = 0x6e00
-LINKED = 1778
+RX_SIZE = 44695
+RX_FILE = 0xb000
+DATA_RVA = 0xc000
+DATA_FILE = 0xb400
+LINKED = 2927
 # Hash the ordered assembly files and the complete operation/effect
 # report together, separated by NULs (none of the parts are binary).
 # The independently checked ELF, ABI relocation and PE links still apply.
 WORK = {
-    'EfiProfile': '285f74f86cd0759e65ada1b5c239adc2b22c603ca7a1c39a738c97117c85e6ee',
+    'EfiProfile': 'f6bb321854319b408f484fbe6c9a720e27943f67a757871e3d4d5e00020d7817',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
     'MountContract': '4d189b3138416fcb6e65b70c67c4a99588955ba0ae163a26e73ddf81274633df',
     'SocketContract': 'd6c9f3bd204ebee15a5d881093f2f99a0559671d8f4a84aa9231ec9de09e4fa9',
@@ -316,12 +318,18 @@ def check_pe(image, text, bundle):
             'extra or misplaced relocations')
 
 
-def application(d, checked_loader, flat, initrd):
+def application(d, checked_loader, flat, initrd, *, expanded=None):
     require(len(flat) == 0x100000 and 0 < len(initrd) <= 64 << 20, 'invalid EFI payload length')
     text, asm = checked_loader
-    # The ESP cannot supply the archive. After firmware exit the driver
-    # must read its exact bytes from the separate Btrfs partition.
-    bundle = pack('<QQ', len(initrd), 0x100030) + flat + sha256(initrd).digest()
+    # Both boot transports authenticate the exact carrier. A compressed
+    # fixture must also match the independently generated newc bytes.
+    compressed = initrd.startswith(b'\x28\xb5\x2f\xfd')
+    require(compressed == (expanded is not None), 'missing or unexpected expanded receipt')
+    extra = bytes(40)
+    if compressed:
+        require(type(expanded) is bytes and 0 < len(expanded) <= 64 << 20, 'invalid expanded length')
+        extra = pack('<Q', len(expanded)) + sha256(expanded).digest()
+    bundle = pack('<QQ', len(initrd), 0x100058) + flat + sha256(initrd).digest() + extra
     (d / 'boot.s').write_bytes(asm)
     (d / 'payload.bin').write_bytes(bundle)
     run(d, 'clang', '-target', 'x86_64-pc-win32', '-c', 'boot.s', '-o', 'boot.obj')

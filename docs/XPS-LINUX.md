@@ -14,7 +14,7 @@ python3 -B scripts/xps/compare.py
 
 Allow time for a full checked kernel build. This needs a private executable
 temporary directory (optional `JCODE_SCRATCH_DIR`), the usual build tools,
-Python 3, GNU binutils, mtools, QEMU x86-64 with TCG, OVMF at
+Python 3, GNU binutils, mtools, zstd, QEMU x86-64 with TCG, OVMF at
 `/usr/share/edk2/x64/OVMF.4m.fd` and public Arch binaries. This profile uses
 `/usr/lib/modules/$(uname -r)/vmlinuz` and pins the tested systemd-boot
 EFI binary by content in `boot_volume.py`. An upgrade requires review, not
@@ -37,6 +37,18 @@ entry. The paths, options, boot manager and newly constructed RAM disk are
 identical between the pair. Only `/vmlinuz-linux` changes. The second GPT
 partition stays empty. The entry selects `/init`, not a physical root. This
 checks the handoff, not support for every Linux command-line option.
+
+The RAM disk is a fresh newc archive compressed with the packaged
+`zstd` tool in a single, checksummed, dictionary-free frame. The report
+records both digests and sizes. The Form loader checks the carrier first,
+then bounds the window, block lengths, entropy tables and match history.
+It expands into a disjoint area and checks the output size, frame checksum
+when present, and the independently packaged SHA-256 of the original newc
+before updating the Multiboot descriptor. Plain newc is still accepted.
+Each input and expansion is limited to 64 MiB. This does not implement
+concatenated frames, dictionaries or arbitrary distribution initramfs
+formats. The flow proofs bind the implementation to its plans. They do
+not establish equivalence to all RFC 8878 streams.
 
 The initial controls run Form-built user programs and compare ordered,
 signed syscall results. Subsequent guests run the packaged shell, pipes,
@@ -67,7 +79,7 @@ response or substituted archive is terminal.
 `python3 -B scripts/xps/test_root_media.py` also exercises the bare-media
 case on fresh scratch images. The bounded reader is specific to the QEMU
 controller, namespace 1, 512-byte blocks, a narrow GPT layout and a clean,
-single-device Btrfs image with an uncompressed `/initrd`. It is not a root
+single-device Btrfs image where `/initrd` has uncompressed file extents. It is not a root
 mount, a general filesystem driver, a write path or recovery support.
 
 The Dell XPS 14 DA14260 needs its physical firmware, NVMe and installed

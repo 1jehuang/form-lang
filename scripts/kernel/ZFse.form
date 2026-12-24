@@ -1,0 +1,210 @@
+import ZFsePlan
+system implements EfiProfile
+# Internal: positive x. Width minus one.
+proc zFseFloor x
+local n
+n = 0
+halve:
+if x < 2 goto done
+x = x >> 1
+n = n + 1
+goto halve
+done:
+return n
+end
+
+# Internal: low-address interval and at most ten bits, LSB first.
+proc zFseBits p stop bit n
+local i v a b s
+i = 0
+v = 0
+pull:
+if i == n goto done
+a = bit >> 3
+a = p + a
+if a < stop goto available
+return 65535
+available:
+b = load8 a 0
+s = bit & 7
+b = b >> s
+b = b & 1
+b = b << i
+v = v | b
+i = i + 1
+bit = bit + 1
+goto pull
+done:
+return v
+end
+
+proc zFseRead t p stop maxSymbol maxLog
+local log counts remn bit sym w half cut code extra freq a run ok
+if 52 < maxSymbol goto bad
+if p < stop goto start
+return 0
+start:
+log = load8 p 0
+log = log & 15
+log = log + 5
+if maxLog < log goto bad
+if 9 < log goto bad
+counts = t + 4352
+remn = 1 << log
+bit = 4
+sym = 0
+next:
+if maxSymbol < sym goto bad
+w = remn + 1
+w = call zFseFloor w
+half = 1 << w
+cut = half + half
+cut = cut - remn
+cut = cut - 2
+code = call zFseBits p stop bit w
+if code == 65535 goto bad
+bit = bit + w
+if code < cut goto decoded
+extra = call zFseBits p stop bit 1
+if extra == 65535 goto bad
+bit = bit + 1
+if extra == 0 goto decoded
+code = code + half
+code = code - cut
+decoded:
+a = sym << 2
+a = counts + a
+freq = code -% 1
+store32 a freq 0
+if code != 1 goto nonzero
+zeros:
+run = call zFseBits p stop bit 2
+if run == 65535 goto bad
+bit = bit + 2
+extra = run
+sym = sym + run
+if maxSymbol < sym goto bad
+fill:
+if run == 0 goto advance
+a = a + 4
+store32 a 0 0
+run = run - 1
+goto fill
+advance:
+if extra == 3 goto zeros
+sym = sym + 1
+goto next
+nonzero:
+if code != 0 goto debit
+freq = 1
+debit:
+if remn < freq goto bad
+remn = remn - freq
+if remn == 0 goto finish
+sym = sym + 1
+goto next
+finish:
+ok = call zSpread t counts sym log
+if ok != 1 goto bad
+bit = bit + 7
+bit = bit >> 3
+bit = p + bit
+return bit
+bad:
+return 0
+end
+
+# Counts are immutable and disjoint from table output and next counters.
+# Reserve rare symbols downwards, then walk the odd-stride permutation.
+proc zSpread t counts highest log
+local size limit total sym a c next stride mask pos i bits base cell
+if 52 < highest goto bad
+if log < 5 goto bad
+if 9 < log goto bad
+store64 t 0 0
+size = 1 << log
+limit = size
+total = 0
+sym = 0
+reserve:
+a = sym << 2
+a = counts + a
+c = load32 a 0
+a = sym << 2
+next = t + 4608
+next = next + a
+if c != 0xffffffff goto regular
+if limit == 0 goto bad
+limit = limit - 1
+a = limit << 3
+a = t + a
+store64 a sym 8
+c = 1
+regular:
+total = total + c
+if size < total goto bad
+store32 next c 0
+if sym == highest goto ready
+sym = sym + 1
+goto reserve
+ready:
+if total != size goto bad
+stride = size >> 1
+a = size >> 3
+stride = stride + a
+stride = stride + 3
+mask = size - 1
+pos = 0
+sym = 0
+spread:
+a = sym << 2
+a = counts + a
+c = load32 a 0
+if c == 0xffffffff goto more
+place:
+if c == 0 goto more
+if pos < limit goto put
+goto step
+put:
+a = pos << 3
+a = t + a
+store64 a sym 8
+c = c - 1
+step:
+pos = pos + stride
+pos = pos & mask
+goto place
+more:
+if sym == highest goto init
+sym = sym + 1
+goto spread
+init:
+i = 0
+pack:
+a = i << 3
+a = t + a
+sym = load64 a 8
+if highest < sym goto bad
+next = sym << 2
+next = t + next
+c = load32 next 4608
+if c == 0 goto bad
+bits = call zFseFloor c
+bits = log - bits
+base = c << bits
+base = base - size
+base = base << 16
+bits = bits << 8
+cell = sym | bits
+cell = cell | base
+store64 a cell 8
+c = c + 1
+store32 next c 4608
+i = i + 1
+if i < size goto pack
+log = log + 1
+store64 t log 0
+return 1
+bad:
+return 0
+end

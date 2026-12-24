@@ -47,11 +47,19 @@ class LinuxControl(unittest.TestCase):
                      '/usr/lib/libc.so.6', '/usr/lib/libncursesw.so.6'):
             files[path] = Path(path).read_bytes()
         with tempfile.TemporaryDirectory() as work:
-            output = control.boot(control._KERNEL, control.newc(files), Path(work))
-            self.assertEqual([], list(Path(work).iterdir()))
+            root = Path(work)
+            raw = control.newc(files)
+            compressed = control.zstd(root, raw)
+            self.assertLess(len(compressed), len(raw))
+            with self.assertRaisesRegex(ValueError, 'different compressed'):
+                control.boot(control._KERNEL, compressed[:-1], root, expanded=raw)
+            plain = control.boot(control._KERNEL, raw, root)
+            zipped = control.boot(control._KERNEL, compressed, root, expanded=raw)
+            self.assertEqual([], list(root.iterdir()))
         for marker in (os.uname().release.encode(), b'efi: EFI v', b'/NVMe(',
                        b'initrd=\\initramfs-linux.img', control._CMDLINE.encode(), b'GUEST-OK', control._DONE):
-            self.assertTrue(marker in output, marker)
+            for output in (plain, zipped):
+                self.assertIn(marker, output)
 
 
 if __name__ == '__main__':

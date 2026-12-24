@@ -1,0 +1,106 @@
+import ZEmitPlan
+system implements EfiProfile
+# Internal forward scan. Caller establishes source (literal slice or positive
+# history distance). The entire destination interval fits before entry to scan.
+proc zMove ctx src n
+local dst bound room b
+dst = load64 ctx 8
+bound = load64 ctx 32
+if bound < dst goto bad
+room = bound - dst
+if room < n goto bad
+scan:
+if n == 0 goto done
+b = load8 src 0
+store8 dst b 0
+src = src + 1
+dst = dst + 1
+n = n - 1
+goto scan
+done:
+store64 ctx dst 8
+return 1
+bad:
+return 0
+end
+
+proc zTake ctx n
+local used count left src
+used = load64 ctx 72
+count = load64 ctx 64
+if 131072 < count goto bad
+if count < used goto bad
+left = count - used
+if left < n goto bad
+src = ctx + 131072
+src = src + used
+used = used + n
+store64 ctx used 72
+left = call zMove ctx src n
+return left
+bad:
+return 0
+end
+
+proc zTail ctx
+local n used
+n = load64 ctx 64
+used = load64 ctx 72
+n = n - used
+n = call zTake ctx n
+return n
+end
+
+# Only repeat selectors shift for empty literal runs. A failure anywhere
+# invalidates the frame, including any already promoted history entries.
+proc zDist ctx ll rawOffset
+local a b d k
+if rawOffset == 0 goto bad
+if 0xffffffff < rawOffset goto bad
+a = load64 ctx 40
+b = load64 ctx 48
+d = rawOffset - 3
+if 3 < rawOffset goto push
+k = rawOffset
+if ll != 0 goto selectRep
+k = k + 1
+selectRep:
+if k == 1 goto first
+if k == 2 goto second
+d = load64 ctx 56
+if k == 3 goto push
+d = a - 1
+push:
+store64 ctx b 56
+goto promote
+second:
+d = b
+promote:
+store64 ctx a 48
+store64 ctx d 40
+return d
+first:
+return a
+bad:
+return 0
+end
+
+proc zEmit ctx ll ml rawOffset
+local d ok dst start span win src
+if ml < 3 goto bad
+d = call zDist ctx ll rawOffset
+if d == 0 goto bad
+win = load64 ctx 24
+if win < d goto bad
+ok = call zTake ctx ll
+if ok != 1 goto bad
+dst = load64 ctx 8
+start = load64 ctx 0
+span = dst - start
+if span < d goto bad
+src = dst - d
+ok = call zMove ctx src ml
+return ok
+bad:
+return 0
+end

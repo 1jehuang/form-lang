@@ -1,0 +1,154 @@
+import ZTreePlan
+system implements EfiProfile
+proc zTree ctx p endp
+local w st t h q stop n i a b x y k cell bits total depth cap gap rank cursor span entry ones
+store64 ctx 0 128
+if p < endp goto begin
+return 0
+begin:
+w = ctx + 0x12020
+h = load8 p 0
+q = p + 1
+if h < 128 goto packed
+n = h - 127
+x = n + 1
+x = x >> 1
+stop = q + x
+if endp < stop goto bad
+i = 0
+nibble:
+if i == n goto sumStart
+x = i >> 1
+x = q + x
+y = load8 x 0
+x = i & 1
+x = 1 - x
+x = x << 2
+y = y >> x
+y = y & 15
+x = w + i
+store8 x y 0
+i = i + 1
+goto nibble
+packed:
+stop = q + h
+if endp < stop goto bad
+if h == 0 goto bad
+t = ctx + 0xd000
+st = ctx + 0x12000
+x = call zFseRead t q stop 11 6
+if x == 0 goto bad
+if x == stop goto bad
+y = call zStart st x stop
+if y != 1 goto bad
+k = load64 t 0
+k = k - 1
+a = call zBack st k
+if 63 < a goto bad
+b = call zBack st k
+if 63 < b goto bad
+n = 0
+# a and b alternate. A short refill ends both streams after b's symbol.
+pair:
+if n == 254 goto bad
+x = a << 3
+x = t + x
+cell = load64 x 8
+x = w + n
+store8 x cell 0
+n = n + 1
+k = cell >> 8
+k = k & 255
+bits = load64 st 8
+if bits < k goto last
+y = call zBack st k
+x = cell >> 16
+x = x + y
+a = b
+b = x
+goto pair
+last:
+x = b << 3
+x = t + x
+y = load64 x 8
+x = w + n
+store8 x y 0
+n = n + 1
+sumStart:
+i = 0
+total = 0
+ones = 0
+sumLoop:
+if i == n goto infer
+x = w + i
+y = load8 x 0
+if 11 < y goto bad
+x = 1 << y
+x = x >> 1
+total = total + x
+if y != 1 goto advance
+ones = ones + 1
+advance:
+i = i + 1
+goto sumLoop
+infer:
+if total == 0 goto bad
+if 2047 < total goto bad
+cap = 2
+depth = 1
+power:
+if total < cap goto missing
+cap = cap << 1
+depth = depth + 1
+goto power
+missing:
+gap = cap - total
+rank = 1
+span = 1
+solve:
+if gap < span goto bad
+if gap == span goto append
+span = span << 1
+rank = rank + 1
+goto solve
+append:
+if ones == 0 goto bad
+x = w + n
+store8 x rank 0
+n = n + 1
+rank = 1
+cursor = ctx + 0x11000
+# Emit longer codes first, in ascending symbol order per rank.
+level:
+if depth < rank goto done
+i = 0
+scan:
+if i == n goto higher
+x = w + i
+y = load8 x 0
+if y != rank goto skip
+x = depth + 1
+x = x - rank
+y = 11 - x
+span = 1 << y
+entry = x << 8
+entry = entry | i
+fill:
+store16 cursor entry 0
+cursor = cursor + 2
+span = span - 1
+if span != 0 goto fill
+skip:
+i = i + 1
+goto scan
+higher:
+rank = rank + 1
+goto level
+done:
+x = ctx + 0x12000
+if cursor != x goto bad
+store64 ctx 1 128
+return stop
+bad:
+return 0
+end

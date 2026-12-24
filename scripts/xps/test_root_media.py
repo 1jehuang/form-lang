@@ -87,6 +87,35 @@ def firmware_challenge(work, loader, flat, initrd):
         print('Rejected boot manager delivery:', stage, flush=True)
 
 
+def compressed_challenge(work, loader, flat, archive, receipt):
+    """Carrier digest is correct in every case. Require the decoder and second receipt."""
+    frame = linux_control.zstd(work, archive)
+    for boot in (efi_guest.boot, efi_guest.disk_boot):
+        if boot(work, loader, flat, frame, expanded=archive)[:2] != receipt:
+            raise AssertionError('different guest output after Zstandard expansion')
+    if not frame[4] & 4:
+        raise AssertionError('fixture must have a content checksum')
+
+    def wrong(data):
+        return data[:-1] + bytes([data[-1] ^ 1])
+
+    for carrier, plain, reason in (
+            (frame[:-1], archive, 'Zstandard frame'),
+            (wrong(frame), archive, 'Zstandard frame'),
+            (frame + frame, archive, 'Zstandard frame'),
+            (frame[:4] + bytes([frame[4] | 8]) + frame[5:], archive, 'Zstandard frame'),
+            (frame, archive[:-1], 'Zstandard frame'),
+            (frame, wrong(archive), 'expanded digest')):
+        try:
+            efi_guest.boot(work, loader, flat, carrier, expanded=plain)
+        except ValueError as exc:
+            if str(exc) != 'Form root rejected: ' + reason:
+                raise
+        else:
+            raise AssertionError('accepted invalid ' + reason)
+        print('Rejected before publication:', reason, flush=True)
+
+
 def main():
     os.nice(19)
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
@@ -101,6 +130,7 @@ def main():
             raise AssertionError('healthy image did not start the PID 1 client')
         if efi_guest.boot(work, loader, flat, initrd)[:2] != (status, out):
             raise AssertionError('different boot manager and bare disk results')
+        compressed_challenge(work, loader, flat, initrd, (status, out))
         firmware_challenge(work, loader, flat, initrd)
         challenge(work, loader, flat, initrd)
 

@@ -8,8 +8,10 @@ import tempfile
 import time
 
 if __package__:
+    from .guest_build import run
     from .boot_volume import CMDLINE as _CMDLINE, NVME, _gpt, populate
 else:
+    from guest_build import run
     from boot_volume import CMDLINE as _CMDLINE, NVME, _gpt, populate
 
 _LIMIT = 64 << 20
@@ -98,13 +100,29 @@ def _serial(stream, timeout=90):
     raise RuntimeError(f'Linux control failed ({reason}, expected {_DONE!r}): {bytes(output[-1200:])!r}')
 
 
-def boot(kernel: Path, initrd: bytes, work: Path) -> bytes:
-    """Boot trusted newc bytes from a private scratch directory under work."""
-    if kernel != _KERNEL or kernel.is_symlink() or not kernel.is_file():
-        raise ValueError(f'expected installed {_KERNEL}')
+def _plain(initrd):
     if (not isinstance(initrd, bytes) or len(initrd) > _LIMIT or not initrd.startswith(b'070701')
             or len(initrd) % 4 or not initrd.rstrip(b'\0').endswith(b'TRAILER!!!')):
         raise ValueError('expected bounded uncompressed newc')
+
+
+def zstd(work, archive):
+    """One deterministic, checksummed frame over our trusted newc fixture."""
+    _plain(archive)
+    frame = run(work, 'zstd', '--single-thread', '--check', '-q', '-c', data=archive)
+    if len(frame) > _LIMIT or not frame.startswith(b'\x28\xb5\x2f\xfd'):
+        raise ValueError('invalid compressed boot fixture')
+    return frame
+
+
+def boot(kernel: Path, initrd: bytes, work: Path, *, expanded=None) -> bytes:
+    """Boot a fresh plain archive or exactly the paired Zstandard frame."""
+    if kernel != _KERNEL or kernel.is_symlink() or not kernel.is_file():
+        raise ValueError(f'expected installed {_KERNEL}')
+    if expanded is None:
+        _plain(initrd)
+    elif type(initrd) is not bytes or initrd != zstd(work, expanded):
+        raise ValueError('different compressed boot fixture')
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         with kernel.open('rb') as source:
             image = source.read(_LIMIT + 1)

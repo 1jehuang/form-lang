@@ -1,0 +1,93 @@
+import Words
+import Frame
+
+
+def Plan_zMove (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+  (scan : V -> V -> V -> V -> R)
+  (ctx src n : V) : R :=
+  let fail := ret (lit 0x0);
+  read64 ctx (lit 0x8) (fun (dst : V) =>
+  read64 ctx (lit 0x20) (fun (limit : V) =>
+  lt limit dst fail (lt (sat limit dst) n fail (scan ctx src dst n))))
+
+def Plan_zMove_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+  (scan : V -> V -> V -> V -> R)
+  (ctx src dst n : V) : R :=
+  eq n (lit 0x0) (write64 ctx (lit 0x8) dst (ret (lit 0x1)))
+  (read8 src (lit 0x0) (fun (byte : V) =>
+  write8 dst (lit 0x0) byte
+  (scan ctx (plus src (lit 0x1)) (plus dst (lit 0x1)) (sat n (lit 0x1)))))
+
+def Plan_zTake (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+  (zMove : V -> V -> V -> (V -> R) -> R)
+  (ctx n : V) : R :=
+  let fail := ret (lit 0x0);
+  read64 ctx (lit 0x48) (fun (used : V) =>
+  read64 ctx (lit 0x40) (fun (total : V) =>
+  lt (lit 0x20000) total fail (lt total used fail (lt (sat total used) n fail (
+  write64 ctx (lit 0x48) (plus used n)
+  (zMove ctx (plus (plus ctx (lit 0x20000)) used) n (fun (ok : V) => ret ok)))))))
+
+def Plan_zTail (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+  (zTake : V -> V -> (V -> R) -> R)
+  (ctx : V) : R :=
+  read64 ctx (lit 0x40) (fun (total : V) =>
+  read64 ctx (lit 0x48) (fun (used : V) =>
+  zTake ctx (sat total used) (fun (ok : V) => ret ok)))
+
+def Plan_zDist (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+  (ctx ll raw : V) : R :=
+  let fail := ret (lit 0x0);
+  eq raw (lit 0x0) fail (lt (lit 0xffffffff) raw fail (
+  read64 ctx (lit 0x28) (fun (a : V) =>
+  read64 ctx (lit 0x30) (fun (b : V) =>
+  let promote := fun (d : V) => write64 ctx (lit 0x30) a (write64 ctx (lit 0x28) d (ret d));
+  let push := fun (d : V) => write64 ctx (lit 0x38) b (promote d);
+  let choose := fun (k : V) =>
+  eq k (lit 0x1) (ret a) (eq k (lit 0x2) (promote b) (
+  read64 ctx (lit 0x38) (fun (c : V) =>
+  eq k (lit 0x3) (push c) (push (sat a (lit 0x1))))));
+  lt (lit 0x3) raw (push (sat raw (lit 0x3)))
+  (eq ll (lit 0x0) (choose (plus raw (lit 0x1))) (choose raw))))))
+
+def Plan_zEmit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+  (zDist : V -> V -> V -> (V -> R) -> R)
+  (zMove : V -> V -> V -> (V -> R) -> R)
+  (zTake : V -> V -> (V -> R) -> R)
+  (ctx ll ml raw : V) : R :=
+  let fail := ret (lit 0x0);
+  lt ml (lit 0x3) fail (
+  zDist ctx ll raw (fun (d : V) =>
+  eq d (lit 0x0) fail (
+  read64 ctx (lit 0x18) (fun (window : V) =>
+  lt window d fail (
+  zTake ctx ll (fun (ok : V) =>
+  eq ok (lit 0x1) (
+  read64 ctx (lit 0x8) (fun (dst : V) =>
+  read64 ctx (lit 0x0) (fun (start : V) =>
+  lt (sat dst start) d fail (
+  zMove ctx (sat dst d) ml (fun (result : V) => ret result))))) fail))))))

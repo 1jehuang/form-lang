@@ -66,7 +66,12 @@ class Loader(unittest.TestCase):
         app = efi.application(self.work, self.loader, bytes(1 << 20), b'X' * 512)
         payload = (self.work / 'payload.bin').read_bytes()
         text, _ = self.loader
-        self.assertEqual(payload, pack('<QQ', 512, 0x100030) + bytes(1 << 20) + sha256(b'X' * 512).digest())
+        self.assertEqual(payload, pack('<QQ', 512, 0x100058) + bytes(1 << 20) +
+                         sha256(b'X' * 512).digest() + bytes(40))
+        marker = b'\x28\xb5\x2f\xfd'
+        for carrier, plain in ((marker, b''), (marker, None), (b'raw', b'plain')):
+            with self.assertRaises(ValueError):
+                efi.application(self.work, self.loader, bytes(1 << 20), carrier, expanded=plain)
         self.assertNotIn(b'X' * 512, app)
         for pos in (0, 128, 160, 212, 296, 384, 424, 460, 512, 1024, 1400,
                     efi.DATA_FILE, efi.DATA_FILE + 8, efi.DATA_FILE + 7 + len(payload), -512, -504, -1):
@@ -117,7 +122,7 @@ class Loader(unittest.TestCase):
             ('EfiLoad', 'efiStage', 'module = base + 0x111000', 'module = base + 0x11000'),
             ('EfiLoad', 'efiSnapshot', 'get size buffer key width version',
              'get size buffer key version width'),
-            ('EfiLoad', 'efiLoad', 'store64 base status 160', 'store64 base 0 160'),
+            ('EfiLoad', 'efiLoad', 'store64 base status 200', 'store64 base 0 200'),
             ('EfiRamdisk', 'efiRamdisk', '0x5568e42700140304', '0x5568e42700140303'),
             ('EfiRamdisk', 'efiRamdisk', '0x800000000000000e', '0x8000000000000003'),
             ('EfiRamdisk', 'efiRamdisk', 'if path != x', 'if path == x'),
@@ -151,6 +156,24 @@ class Loader(unittest.TestCase):
             ('RootBoot', 'rootLoad', 'if size != n', 'if size == n'),
             ('RootBoot', 'rootLoad', 'if ok != 1 goto stop', 'if ok == 1 goto stop'),
             ('RootBoot', 'rootLoad', 'if ok != 1 goto digest', 'if ok == 1 goto digest'),
+            ('EfiLoad', 'efiStage', 'call efiCopy table src 72', 'call efiCopy table src 32'),
+            ('RootBoot', 'rootExpand', 'if ok != 1 goto frame', 'if ok == 1 goto frame'),
+            ('RootBoot', 'rootExpand', 'if ok != 1 goto mismatch', 'if ok == 1 goto mismatch'),
+            ('RootBoot', 'rootExpand', 'store32 base endp 68', 'store32 base module 68'),
+            ('ZBits', 'zStart', 'if m == 0 goto bad', 'if m == 1 goto bad'),
+            ('ZFse', 'zFseRead', 'if 52 < maxSymbol', 'if 53 < maxSymbol'),
+            ('ZTables', 'zSeqTable', 'if kind == 1 goto offset', 'if kind == 2 goto offset'),
+            ('ZTree', 'zTree', 'store64 ctx 0 128', 'store64 ctx 1 128'),
+            ('ZLiterals', 'zLiterals', 'kind = h & 3', 'kind = h & 1'),
+            ('ZEmit', 'zMove', 'if room < n goto bad', 'if room > n goto bad'),
+            ('ZSequences', 'zSequences', 'if n == 0 goto empty', 'if n == 1 goto empty'),
+            ('ZContent', 'zContent', 'if n < 32 goto short', 'if n < 31 goto short'),
+            ('ZFrame', 'zExpected', 'size = size + 256', 'size = size + 255'),
+            ('ZFrame', 'zBegin', 'x = flag & 11', 'x = flag & 3'),
+            ('ZFrame', 'zCeiling', 'if size > 0x20000', 'if size > 0x20001'),
+            ('ZFrame', 'zBlock', 'if limit < q goto bad', 'if limit > q goto bad'),
+            ('ZFrame', 'zFinish', 'if x != want goto bad', 'if x == want goto bad'),
+            ('ZFrame', 'zFrame_next', 'if bit == 0 goto next', 'if bit == 1 goto next'),
         ]
         for name, claim, old, new in cases:
             with self.subTest(claim=claim, old=old), tempfile.TemporaryDirectory(dir=self.work) as tmp:

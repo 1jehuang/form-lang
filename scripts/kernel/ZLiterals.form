@@ -1,0 +1,134 @@
+import ZLiteralsPlan
+system implements EfiProfile
+# RFC 8878 section 3.1.1.3.1. stop includes the mandatory sequence count.
+proc zLiterals ctx p stop
+local h kind fmt x y q n size next dst stride width mask jump chunk bound st last bits cell
+if p >= stop goto bad
+h = load8 p 0
+kind = h & 3
+fmt = h >> 2
+fmt = fmt & 3
+if kind >= 2 goto coded
+x = fmt & 1
+q = p + 1
+n = h >> 3
+if x == 0 goto plain
+q = p + 2
+if q >= stop goto bad
+h = load16 p 0
+n = h >> 4
+if fmt == 1 goto plain
+q = p + 3
+if q >= stop goto bad
+x = load8 p 2
+x = x << 12
+n = n + x
+plain:
+stride = 1 - kind
+size = stride * n
+size = size + kind
+goto ready
+coded:
+q = p + 3
+if q >= stop goto bad
+h = load32 p 0
+width = 10
+if fmt < 2 goto fields
+q = p + 4
+width = 14
+if fmt == 2 goto fields
+q = p + 5
+if q >= stop goto bad
+x = load8 p 4
+x = x << 32
+h = h + x
+width = 18
+fields:
+mask = 1 << width
+mask = mask - 1
+h = h >> 4
+n = h & mask
+size = h >> width
+size = size & mask
+ready:
+if n >= 131073 goto bad
+x = load64 ctx 8
+y = load64 ctx 32
+x = x + n
+if y < x goto bad
+next = q + size
+if next >= stop goto bad
+store64 ctx n 64
+store64 ctx 0 72
+dst = ctx + 131072
+if kind >= 2 goto entropy
+stride = 1 - kind
+copying:
+if n == 0 goto done
+x = load8 q 0
+store8 dst x 0
+q = q + stride
+dst = dst + 1
+n = n - 1
+goto copying
+entropy:
+if q >= next goto bad
+if kind == 3 goto reuse
+q = call zTree ctx q next
+if q == 0 goto bad
+reuse:
+x = load64 ctx 128
+if x == 0 goto bad
+st = ctx + 256
+last = dst + n
+jump = q
+bound = q
+chunk = n
+if fmt == 0 goto stream
+if n < 6 goto bad
+bound = q + 6
+if bound >= next goto bad
+q = bound
+chunk = n + 3
+chunk = chunk >> 2
+x = chunk * 3
+if n < x goto bad
+stream:
+y = last
+size = next
+if jump == bound goto beginBits
+x = load16 jump 0
+jump = jump + 2
+size = q + x
+if size >= next goto bad
+y = dst + chunk
+beginBits:
+if q >= size goto bad
+x = call zStart st q size
+if x != 1 goto bad
+symbolLoop:
+if dst == y goto exhausted
+x = call zPeek st 11
+if x >= 2048 goto bad
+x = x * 2
+x = ctx + x
+cell = load16 x 69632
+bits = cell >> 8
+if bits == 0 goto bad
+if bits >= 12 goto bad
+x = call zBack st bits
+if x == 0xffffffffffffffff goto bad
+store8 dst cell 0
+dst = dst + 1
+goto symbolLoop
+exhausted:
+x = load64 st 8
+if x != 0 goto bad
+if size == next goto done
+q = size
+goto stream
+done:
+return next
+bad:
+return 0
+end
