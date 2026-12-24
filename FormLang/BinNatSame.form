@@ -1,0 +1,36 @@
+import BinNeqLeaf
+
+# Compare low bits first. After the left word ends, only zero padding may remain.
+def bnSame : N -> N -> Bit := nRec (fun (a : N) => N -> Bit)
+  (nRec (fun (b : N) => Bit) yes (fun (b : N) (r : Bit) => r) (fun (b : N) (r : Bit) => no))
+  (fun (a : N) (r : N -> Bit) (b : N) => andB (beqB no (low b)) (r (shr b)))
+  (fun (a : N) (r : N -> Bit) (b : N) => andB (beqB yes (low b)) (r (shr b)))
+
+# Fuel is used only in the proof, to reuse both directions of eqF correctness.
+theorem bs_fuel (a b : N) (k : Nat) (ha : Holds (leb (nlen a) k)) (hb : Holds (leb (nlen b) k)) :
+    Eq Bit (eqF k a b) (beq (val a) (val b)) :=
+  tb_bit_ext (eqF k a b) (beq (val a) (val b))
+    (fun (h : Holds (eqF k a b)) => beq_complete (val a) (val b) (eqF_sound k a b ha hb h))
+    (fun (h : Holds (beq (val a) (val b))) => tb_eqF_complete k a b (beq_sound (val a) (val b) h))
+def BsOk : N -> N -> Prop := fun (a b : N) => Eq Bit (bnSame a b) (beq (val a) (val b))
+theorem bs_step (a b : N) (ih : BsOk (shr a) (shr b)) (k : Nat)
+    (ha : Holds (leb (nlen a) (succ k))) (hb : Holds (leb (nlen b) (succ k))) :
+    Eq Bit (andB (beqB (low a) (low b)) (bnSame (shr a) (shr b))) (beq (val a) (val b)) :=
+  @eq_subst Bit (eqF k (shr a) (shr b)) (bnSame (shr a) (shr b))
+    (fun (z : Bit) => Eq Bit (andB (beqB (low a) (low b)) z) (beq (val a) (val b)))
+    (@eq_trans Bit (eqF k (shr a) (shr b)) (beq (val (shr a)) (val (shr b))) (bnSame (shr a) (shr b))
+      (bs_fuel (shr a) (shr b) k (len_shr a k ha) (len_shr b k hb))
+      (@eq_symm Bit (bnSame (shr a) (shr b)) (beq (val (shr a)) (val (shr b))) ih))
+    (bs_fuel a b (succ k) ha hb)
+theorem bs_next (a b : N) (ih : BsOk (shr a) (shr b)) :
+    Eq Bit (andB (beqB (low a) (low b)) (bnSame (shr a) (shr b))) (beq (val a) (val b)) :=
+  bs_step a b ih (add (nlen a) (nlen b))
+    (leb_succ (nlen a) (add (nlen a) (nlen b)) (leb_add (nlen a) (nlen b)))
+    (leb_succ (nlen b) (add (nlen a) (nlen b)) (leb_add_r (nlen a) (nlen b)))
+theorem bn_same : forall (a b : N), BsOk a b :=
+  nInd (fun (a : N) => forall (b : N), BsOk a b)
+    (nInd (BsOk nz) (eq_refl yes)
+      (fun (b : N) (ih : BsOk nz b) => bs_next nz (n0 b) ih)
+      (fun (b : N) (ih : BsOk nz b) => bs_next nz (n1 b) ih))
+    (fun (a : N) (ih : forall (b : N), BsOk a b) (b : N) => bs_next (n0 a) b (ih (shr b)))
+    (fun (a : N) (ih : forall (b : N), BsOk a b) (b : N) => bs_next (n1 a) b (ih (shr b)))
