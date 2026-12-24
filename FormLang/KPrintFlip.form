@@ -1,0 +1,53 @@
+import KPrintShared
+
+# Toggle the low bit, subtracting one on odd bytes to normalize zero.
+def kfLow : N -> N := nRec (fun (x : N) => N) kdOne
+  (fun (x r : N) => n1 x) (fun (x r : N) => bnMinus (n1 x) kdOne)
+def kfOverlay : List KsSlice -> N -> N -> List KsSlice := fun (S : List KsSlice) (o x : N) =>
+  consL KsSlice (kss o kdOne (ktleaf (kbcons x kbnil))) S
+
+def kfSpan : List KsSlice -> (List KsSlice -> Bit) -> Nat -> N -> Bit := fun (S : List KsSlice) (accept : List KsSlice -> Bit) =>
+  natRec (fun (i : Nat) => N -> Bit) (fun (o : N) => yes)
+    (fun (i : Nat) (next : N -> Bit) (o : N) =>
+      optionRec N (fun (v : Option N) => Bit) no (fun (x : N) =>
+        andB (notB (accept (kfOverlay S o (kfLow x)))) (next (bnInc o))) (spLook S o))
+def kfScan : List KsSlice -> N -> Bit := fun (S : List KsSlice) (sz : N) =>
+  kfSpan S (fun (T : List KsSlice) => kpAdmitN T sz) (kpSz kpScanB) (bnPlus kpPageN kpPutsN)
+def kfEmit : List KsSlice -> N -> Bit := fun (S : List KsSlice) (sz : N) =>
+  kfSpan S (fun (T : List KsSlice) => kpAdmitN T sz) (kpSz kpEmitB) (bnPlus kpPageN kpPutByteN)
+def kfRow : List KsSlice -> N -> KrRowN -> Bit := fun (S : List KsSlice) (sz : N) (r : KrRowN) =>
+  krrowNRec (fun (z : KrRowN) => Bit) (fun (d u p : N) (bs : List N) =>
+    (fun (span : Nat -> N -> Bit) => andB (span (add eight three) (bnPlus kpPageN d))
+      (andB (span (succ eight) (bnPlus kpPageN u)) (span (succ (kaLen bs)) (kaOff p))))
+    (kfSpan S (fun (T : List KsSlice) => kgAccept T sz yes r))) r
+def kfRows : List KsSlice -> N -> List KrRowN -> Bit := fun (S : List KsSlice) (sz : N) => all KrRowN (kfRow S sz)
+
+theorem kf_short (b : Bit) : forall (a : Bit), Holds (notB b) -> Holds (notB (andB a b)) :=
+  bitInd (fun (a : Bit) => Holds (notB b) -> Holds (notB (andB a b)))
+    (fun (h : Holds (notB b)) => h) (fun (h : Holds (notB b)) => decide)
+theorem kf_refuse (S : List KsSlice) (sz : N) : forall (r : KrRowN), Holds (notB (kgAccept S sz yes r)) -> Holds (notB (kpAcceptsN S sz r)) :=
+  krrowNInd (fun (r : KrRowN) => Holds (notB (kgAccept S sz yes r)) -> Holds (notB (kpAcceptsN S sz r)))
+    (fun (d u p : N) (bs : List N) => kf_short (kgAccept S sz yes (krrowN d u p bs)) (kpAdmitN S sz))
+
+# The singleton slice guard is exactly mutual numeric inclusion, even
+# when the binary offsets have different representations of zero.
+def kfGuard : N -> N -> Bit := fun (o q : N) => andB (kb_nle o q) (kdLt q (bnPlus o kdOne))
+theorem kf_guard (o q : N) : Eq Bit (kfGuard o q) (andB (leb (val o) (val q)) (leb (val q) (val o))) :=
+  ka_and_eq (kb_nle o q) (leb (val o) (val q)) (kdLt q (bnPlus o kdOne)) (leb (val q) (val o))
+    (kb_leb o q (val o) (val q) (eq_refl (val o)) (eq_refl (val q)))
+    (kd_lt q (bnPlus o kdOne) (val q) (succ (val o)) (eq_refl (val q)) (kd_vadd o kdOne (val o) one (eq_refl (val o)) (eq_refl one)))
+theorem kf_hit (S : List KsSlice) (o x : N) : Eq (Option N) (spLook (kfOverlay S o x) o) (some N (lowK eight x)) :=
+  @eq_trans (Option N) (spLook (kfOverlay S o x) o) (some N (kbgetN (kbcons x kbnil) (val (bnMinus o o)))) (some N (lowK eight x))
+    (@eq_congr Bit (Option N) (kfGuard o o) yes (fun (b : Bit) => pick (Option N) b (some N (kbgetN (kbcons x kbnil) (val (bnMinus o o)))) (spLook S o))
+      (@eq_trans Bit (kfGuard o o) (andB (leb (val o) (val o)) (leb (val o) (val o))) yes (kf_guard o o)
+        (ka_hand (leb (val o) (val o)) (leb (val o) (val o)) (leb_refl (val o)) (leb_refl (val o)))))
+    (@eq_congr Nat (Option N) (val (bnMinus o o)) zero (fun (i : Nat) => some N (kbgetN (kbcons x kbnil) i))
+      (@eq_trans Nat (val (bnMinus o o)) (natSub (val o) (val o)) zero (bn_minus o o) (sub_self (val o))))
+theorem kf_false : forall (b : Bit), (Holds b -> Falsity) -> Eq Bit b no :=
+  bitInd (fun (b : Bit) => (Holds b -> Falsity) -> Eq Bit b no)
+    (fun (h : Holds yes -> Falsity) => h decide (Eq Bit yes no)) (fun (h : Holds no -> Falsity) => eq_refl no)
+theorem kf_miss (S : List KsSlice) (o x q : N) (ne : Eq Nat (val o) (val q) -> Falsity) : Eq (Option N) (spLook (kfOverlay S o x) q) (spLook S q) :=
+  @eq_congr Bit (Option N) (kfGuard o q) no (fun (b : Bit) => pick (Option N) b (some N (kbgetN (kbcons x kbnil) (val (bnMinus q o)))) (spLook S q))
+    (@eq_trans Bit (kfGuard o q) (andB (leb (val o) (val q)) (leb (val q) (val o))) no (kf_guard o q)
+      (kf_false (andB (leb (val o) (val q)) (leb (val q) (val o))) (fun (h : Holds (andB (leb (val o) (val q)) (leb (val q) (val o)))) =>
+        ne (le_antisymm (val o) (val q) (land_l (leb (val o) (val q)) (leb (val q) (val o)) h) (land_r (leb (val o) (val q)) (leb (val q) (val o)) h)))))
