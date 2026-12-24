@@ -68,6 +68,11 @@ static int run(int style, int guest) {
     CHECK(!packet(fd[1], me, 0, 0));
     CHECK(!packet(fd[1], me, 1, 0));
     CHECK(recv(fd[1], bytes, sizeof bytes, 0) == -1 && errno == EAGAIN);
+    // Exercise the opposite ring too, including after slot reuse.
+    CHECK(!setsockopt(fd[0], SOL_SOCKET, SO_PASSCRED, &one, sizeof one));
+    CHECK(write(fd[1], bytes, 1) == 1);
+    CHECK(!packet(fd[0], me, 1, 0));
+    CHECK(recv(fd[0], bytes, sizeof bytes, 0) == -1 && errno == EAGAIN);
     CHECK(!close(fd[0]) && !close(fd[1]));
     return 0;
 }
@@ -109,10 +114,10 @@ class PairStamp(unittest.TestCase):
 
     def test_repinned(self):
         cases = [
-            ('PairStorage', 'p = call kAlloc 266416', 'p = call kAlloc 266392',
-             'alloc (lit 0x410b0)', 'alloc (lit 0x41098)'),
-            ('PairReset', 'r = r + 131088', 'r = r + 131072',
-             'plus ring (lit 0x20010)', 'plus ring (lit 0x20000)'),
+            ('PairStorage', 'p = call kAlloc 266432', 'p = call kAlloc 266392',
+             'alloc (lit 0x410c0)', 'alloc (lit 0x41098)'),
+            ('PairReset', 'r = r + 131096', 'r = r + 131072',
+             'plus ring (lit 0x20018)', 'plus ring (lit 0x20000)'),
             ('PairReset', 'store64 q r 56\nstore64 r 0', 'store64 q r 56\nstore64 r 1',
              'write64 peerRing (lit 0x10000) z', 'write64 peerRing (lit 0x10000) (lit 0x1)'),
             ('PairTagged', 'call pairStamp p q head', 'call pairStamp q p head',

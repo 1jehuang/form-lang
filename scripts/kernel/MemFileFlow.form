@@ -149,7 +149,7 @@ def PMT (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (issue : V -> V -> V -> (V -> R) -> R)
+    (side : V -> (V -> R) -> R) (issue : V -> V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R) (reserved : V -> (V -> R) -> R)
     (persist state num dir flags mode : V) : R :=
   let z := lit 0x0;
@@ -158,13 +158,14 @@ def PMT (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let use := fun (mask : V) =>
     let rights := band (band mode (lit 0x1ff)) (bxor mask (lit 0x1ff));
     issue num flags (bor rights (lit 0x8000)) (fun (rc : V) => ret rc);
-  let region := fun (path : V) => eq path z unsup
-    (reserved path (fun (seal : V) => eq seal z
+  let region := fun (bits path : V) => eq path z unsup
+    (side path (fun (zone : V) => eq zone z
+      (eq (band bits (lit 0xc0)) (lit 0xc0) (reserved path (fun (seal : V) => eq seal z
       (inside persist path (fun (durable : V) => eq durable z
-        (eq (band mode (lit 0xe00)) z (read64 state (lit 0x20) use) unsup) unsup)) denied));
+        (eq (band mode (lit 0xe00)) z (read64 state (lit 0x20) use) unsup) unsup)) denied)) denied) unsup));
   eq dir z (ret (wrap z (lit 0x2))) (read64 dir (lit 0x20) (fun (bits : V) =>
     eq (band bits (lit 0xf000)) (lit 0x4000)
-      (eq (band bits (lit 0xc0)) (lit 0xc0) (read64 dir z region) denied)
+      (read64 dir z (region bits))
       (ret (wrap z (lit 0x14)))))
 
 # memPublish
@@ -200,9 +201,9 @@ def PMB2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (find : V -> (V -> R) -> R)
+    (side find : V -> (V -> R) -> R)
     (commit : V -> V -> V -> V -> (V -> R) -> R)
-    (copy : V -> V -> V -> (V -> R) -> R)
+    (identity : (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R)
     (size reserved : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
     (persist buffers dst node mode meta : V) : R :=
@@ -210,13 +211,17 @@ def PMB2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let scratch := plus buffers (lit 0x2000);
   let deny := ret (wrap z (lit 0xd));
   let missing := ret (wrap z (lit 0x2));
-  let emit := commit dst node mode meta (fun (rc : V) => ret rc);
+  let inspect := commit dst node mode meta (fun (rc : V) => ret rc);
+  let cross := ret (wrap z (lit 0x12));
+  let grant := read64 meta z (fun (tag : V) => eq tag (lit 0x80) inspect cross);
+  let emit := identity (fun (uid : V) => eq uid z grant inspect);
   let check := fun (base : V) => eq base z missing (read64 base (lit 0x20)
     (fun (perms : V) => eq (band perms (lit 0xf0c0)) (lit 0x40c0) emit deny));
   let parent := fun (n : V) => copy scratch dst n (fun (ignored : V) =>
     write8 (plus scratch n) z z (find scratch check));
   let locate := size dst (fun (len : V) => up dst len parent);
   let allowed := reserved dst (fun (sealed : V) => eq sealed z locate deny);
-  find dst (fun (entry : V) => eq entry z
+  let search := find dst (fun (entry : V) => eq entry z
     (inside persist dst (fun (hit : V) => eq hit z allowed (ret (wrap z (lit 0x12)))))
-    (ret (wrap z (lit 0x11))))
+    (ret (wrap z (lit 0x11))));
+  side dst (fun (zone : V) => eq zone z search cross)

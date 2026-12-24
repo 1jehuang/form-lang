@@ -125,9 +125,10 @@ class ProcMagic(unittest.TestCase):
             ('value == 1 goto procfs', 'value == 0 goto procfs',
              ('eq mount (lit 0x1)', 'eq mount z')),
             ('0x9fa0', '0x9fa1', ('0x9fa0', '0x9fa1')),
-            ('buf 2 56', 'buf 1 56', ('0x38) (lit 0x2)', '0x38) (lit 0x1)')),
-            ('buf 1071 80', 'buf 1070 80', ('0x42f)', '0x42e)')),
-            ('buf 1056 80', 'buf 1071 80', ('0x50) (lit 0x420)', '0x50) (lit 0x42f)')),
+            ('device = 2', 'device = 1', ('finish (lit 0x2)', 'finish (lit 0x1)')),
+            ('flags = 1071\nstore64 buf 0x9fa0', 'flags = 1070\nstore64 buf 0x9fa0',
+             ('(lit 0x2) (lit 0x42f)', '(lit 0x2) (lit 0x42e)')),
+            ('flags = 1056', 'flags = 1071', ('(lit 0x420)', '(lit 0x42f)')),
         ]
 
     def check_mutations(self, module, cases, profile, original):

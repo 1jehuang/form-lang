@@ -1,0 +1,118 @@
+import ApiMountLaw
+
+system implements Architecture
+# Canonical kernel prefix, not necessarily terminated. Packed literals are
+# little endian. A near miss on a nested name stays on the outer mount.
+proc apiZone path n exact
+local x
+x = call imageUid
+if x != 0 goto none
+if n < 4 goto none
+x = load32 path
+if x == 0x7665642f goto dev
+if x == 0x7379732f goto sys
+if x != 0x6e75722f goto none
+if n == 4 goto runRoot
+if exact != 0 goto none
+x = load8 path 4
+if x != 47 goto none
+runRoot:
+return 4
+dev:
+if n == 4 goto devRoot
+x = load8 path 4
+if x != 47 goto none
+if n < 8 goto devChild
+x = load32 path 4
+if x == 0x6d68732f goto shm
+if x != 0x7374702f goto devChild
+if n == 8 goto ptsRoot
+if exact != 0 goto none
+x = load8 path 8
+if x == 47 goto ptsRoot
+return 2
+ptsRoot:
+return 7
+shm:
+if n == 8 goto shmRoot
+if exact != 0 goto none
+x = load8 path 8
+if x == 47 goto shmRoot
+return 2
+shmRoot:
+return 3
+devChild:
+if exact != 0 goto none
+devRoot:
+return 2
+sys:
+if n == 4 goto sysRoot
+x = load8 path 4
+if x != 47 goto none
+if n < 14 goto sysChild
+x = load32 path 4
+if x != 0x2f73662f goto sysChild
+x = load32 path 8
+if x != 0x6f726763 goto sysChild
+x = load16 path 12
+if x != 0x7075 goto sysChild
+if n == 14 goto groupRoot
+if exact != 0 goto none
+x = load8 path 14
+if x == 47 goto groupRoot
+return 5
+groupRoot:
+return 6
+sysChild:
+if exact != 0 goto none
+sysRoot:
+return 5
+none:
+return 0
+end
+
+# Canonical NUL-terminated kernel names only. /proc has its own guards.
+proc apiSide path
+local n v
+n = call nsLen path
+v = call apiZone path n 0
+return v
+end
+
+proc apiCross src dst
+local a b
+a = call apiSide src
+b = call apiSide dst
+if a == b goto same
+return 1
+same:
+return 0
+end
+
+string apiRun "/run"
+string apiSys "/sys"
+string apiFs "/sys/fs"
+string apiGroup "/sys/fs/cgroup"
+
+# Before sealing, parent first. A failed registration aborts boot.
+proc apiBoot
+local p v
+v = call imageUid
+if v != 0 goto done
+p = addr apiRun
+v = call nsDir p 0x41ed
+if v == 0 goto bad
+p = addr apiSys
+v = call nsDir p 0x416d
+if v == 0 goto bad
+p = addr apiFs
+v = call nsDir p 0x416d
+if v == 0 goto bad
+p = addr apiGroup
+v = call nsDir p 0x41ed
+if v == 0 goto bad
+done:
+return 1
+bad:
+return 0
+end

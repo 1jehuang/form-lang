@@ -19,20 +19,28 @@ return d
 end
 
 # Serialized paired holds, initially zero, bounded below 2^63.
-proc loanTake d
-local ring n
+proc loanTake d box
+local ring n prior
 n = load64 d 24
 if n != 9 goto done
 ring = load64 d 8
 ring = load64 ring 56
-n = load64 ring 131080
-n = n + 1
+prior = load64 ring 131080
+n = prior + 1
 store64 ring n 131080
+if prior != 0 goto blocked
+n = box + 2048
+n = load64 n 131080
+if n != 0 goto blocked
+store64 ring d 131088
+return 0
+blocked:
+store64 ring 0 131088
 done:
 return 0
 end
 
-# A held endpoint cannot acquire pending rights. No recursive queue drop.
+# Invalidate even on partial release. Caller drains the returned box once.
 proc loanDrop d refs
 local p ring n
 n = load64 d 24
@@ -42,10 +50,29 @@ ring = load64 p 56
 n = load64 ring 131080
 n = n - 1
 store64 ring n 131080
+store64 ring 0 131088
 if refs != 0 goto done
 call localShutdown p 3
 store64 p 0 48
 store64 p 0 16
+ring = ring - 2048
+return ring
 done:
 return 0
+end
+
+# Serialized holds keep the recorded description live until loanDrop.
+proc loanCarrier ring
+local n
+n = load64 ring 131080
+if n == 0 goto allowed
+if n != 1 goto denied
+n = load64 ring 131088
+if n == 0 goto denied
+n = load64 n 32
+if n == 1 goto allowed
+denied:
+return 0
+allowed:
+return 1
 end

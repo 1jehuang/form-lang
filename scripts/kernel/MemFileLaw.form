@@ -313,13 +313,14 @@ def TempDirectorySpec : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (issue : V -> V -> V -> (V -> R) -> R)
+    (side : V -> (V -> R) -> R) (issue : V -> V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R) (reserved : V -> (V -> R) -> R)
-    (persist state num dir flags mode : V) (bits path seal volume mask : V)
+    (persist state num dir flags mode : V) (bits path zone seal volume mask : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
     (attrs : forall (k : V -> R), (E dir (lit 0x0) -> MFVoid) -> S (k bits) -> S (read64 dir (lit 0x20) k))
     (name : forall (k : V -> R), S (k path) -> S (read64 dir (lit 0x0) k))
+    (classify : forall (k : V -> R), (E path (lit 0x0) -> MFVoid) -> S (k zone) -> S (side path k))
     (protected : forall (k : V -> R), (E path (lit 0x0) -> MFVoid) -> S (k seal) -> S (reserved path k))
     (mounted : forall (k : V -> R), S (k volume) -> S (inside persist path k))
     (getMask : forall (k : V -> R), S (k mask) -> S (read64 state (lit 0x20) k))
@@ -329,12 +330,12 @@ def TempDirectorySpec : Prop :=
     (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
     (permitted : (E dir (lit 0x0) -> MFVoid) -> E (band bits (lit 0xf000)) (lit 0x4000) ->
       E (band bits (lit 0xc0)) (lit 0xc0) -> (E path (lit 0x0) -> MFVoid) ->
-      E seal (lit 0x0) -> E volume (lit 0x0) -> E (band mode (lit 0xe00)) (lit 0x0) ->
+      E zone (lit 0x0) -> E seal (lit 0x0) -> E volume (lit 0x0) -> E (band mode (lit 0xe00)) (lit 0x0) ->
       S (issue num flags (bor (band (band mode (lit 0x1ff)) (bxor mask (lit 0x1ff))) (lit 0x8000))
         (fun (rc : V) => ret rc))),
     S (PMT V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      issue inside reserved persist state num dir flags mode)
+      side issue inside reserved persist state num dir flags mode)
 
 theorem TempDirectory : TempDirectorySpec :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -342,13 +343,14 @@ theorem TempDirectory : TempDirectorySpec :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (issue : V -> V -> V -> (V -> R) -> R)
+    (side : V -> (V -> R) -> R) (issue : V -> V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R) (reserved : V -> (V -> R) -> R)
-    (persist state num dir flags mode : V) (bits path seal volume mask : V)
+    (persist state num dir flags mode : V) (bits path zone seal volume mask : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
     (attrs : forall (k : V -> R), (E dir (lit 0x0) -> MFVoid) -> S (k bits) -> S (read64 dir (lit 0x20) k))
     (name : forall (k : V -> R), S (k path) -> S (read64 dir (lit 0x0) k))
+    (classify : forall (k : V -> R), (E path (lit 0x0) -> MFVoid) -> S (k zone) -> S (side path k))
     (protected : forall (k : V -> R), (E path (lit 0x0) -> MFVoid) -> S (k seal) -> S (reserved path k))
     (mounted : forall (k : V -> R), S (k volume) -> S (inside persist path k))
     (getMask : forall (k : V -> R), S (k mask) -> S (read64 state (lit 0x20) k))
@@ -358,7 +360,7 @@ theorem TempDirectory : TempDirectorySpec :=
     (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
     (permitted : (E dir (lit 0x0) -> MFVoid) -> E (band bits (lit 0xf000)) (lit 0x4000) ->
       E (band bits (lit 0xc0)) (lit 0xc0) -> (E path (lit 0x0) -> MFVoid) ->
-      E seal (lit 0x0) -> E volume (lit 0x0) -> E (band mode (lit 0xe00)) (lit 0x0) ->
+      E zone (lit 0x0) -> E seal (lit 0x0) -> E volume (lit 0x0) -> E (band mode (lit 0xe00)) (lit 0x0) ->
       S (issue num flags (bor (band (band mode (lit 0x1ff)) (bxor mask (lit 0x1ff))) (lit 0x8000))
         (fun (rc : V) => ret rc))) =>
     let z := lit 0x0;
@@ -375,30 +377,33 @@ theorem TempDirectory : TempDirectorySpec :=
     let apply := eq special z create skip;
     let durable := fun (x : V) => eq x z apply skip;
     let allow := fun (p h : V) => eq h z (inside persist p durable) refuse;
-    let visit := fun (p : V) => eq p z skip (reserved p (allow p));
-    let lookup := read64 dir z visit;
-    let ask := fun (b : V) => eq (band b access) access lookup refuse;
-    let entry := fun (b : V) => eq (band b (lit 0xf000)) kind (ask b) file;
+    let ask := fun (b p : V) => eq (band b access) access (reserved p (allow p)) refuse;
+    let route := fun (b p x : V) => eq x z (ask b p) skip;
+    let visit := fun (b p : V) => eq p z skip (side p (route b p));
+    let lookup := fun (b : V) => read64 dir z (visit b);
+    let entry := fun (b : V) => eq (band b (lit 0xf000)) kind (lookup b) file;
     branch dir z absent (read64 dir (lit 0x20) entry)
       (fun (none : E dir z) => missing)
       (fun (live : E dir z -> MFVoid) => attrs entry live
-        (branch (band bits (lit 0xf000)) kind (ask bits) file
-          (fun (folder : E (band bits (lit 0xf000)) kind) =>
-            branch (band bits access) access lookup refuse
-              (fun (write : E (band bits access) access) => name visit
-                (branch path z skip (reserved path (allow path))
-                  (fun (lost : E path z) => unsupported)
-                  (fun (saved : E path z -> MFVoid) => protected (allow path) saved
-                    (branch seal z (inside persist path durable) refuse
-                      (fun (open : E seal z) => mounted durable
-                        (branch volume z apply skip
-                          (fun (ram : E volume z) => branch special z create skip
-                            (fun (basic : E special z) => getMask final
-                              (permitted live folder write saved open ram basic))
-                            (fun (other : E special z -> MFVoid) => unsupported))
-                          (fun (persistent : E volume z -> MFVoid) => unsupported)))
-                      (fun (closed : E seal z -> MFVoid) => denied)))))
-              (fun (readonly : E (band bits access) access -> MFVoid) => denied))
+        (branch (band bits (lit 0xf000)) kind (lookup bits) file
+          (fun (folder : E (band bits (lit 0xf000)) kind) => name (visit bits)
+            (branch path z skip (side path (route bits path))
+              (fun (lost : E path z) => unsupported)
+              (fun (saved : E path z -> MFVoid) => classify (route bits path) saved
+                (branch zone z (ask bits path) skip
+                  (fun (root : E zone z) => branch (band bits access) access (reserved path (allow path)) refuse
+                    (fun (write : E (band bits access) access) => protected (allow path) saved
+                      (branch seal z (inside persist path durable) refuse
+                        (fun (open : E seal z) => mounted durable
+                          (branch volume z apply skip
+                            (fun (ram : E volume z) => branch special z create skip
+                              (fun (basic : E special z) => getMask final
+                                (permitted live folder write saved root open ram basic))
+                              (fun (other : E special z -> MFVoid) => unsupported))
+                            (fun (persistent : E volume z -> MFVoid) => unsupported)))
+                        (fun (closed : E seal z -> MFVoid) => denied)))
+                    (fun (readonly : E (band bits access) access -> MFVoid) => denied))
+                  (fun (api : E zone z -> MFVoid) => unsupported)))))
           (fun (other : E (band bits (lit 0xf000)) kind -> MFVoid) => notdir)))
 
 # One-use linkability is a property of the inode. Assuming the stable
@@ -541,14 +546,17 @@ def TempTargetSpec : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (find : V -> (V -> R) -> R)
+    (side find : V -> (V -> R) -> R)
     (commit : V -> V -> V -> V -> (V -> R) -> R)
-    (copy : V -> V -> V -> (V -> R) -> R)
+    (identity : (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R)
     (size reserved : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
-    (persist buffers dst node mode meta : V) (entry hit seal len cut parent bits : V)
+    (persist buffers dst node mode meta : V) (zone uid tag entry hit seal len cut parent bits : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (classify : forall (k : V -> R), S (k zone) -> S (side dst k))
+    (image : forall (k : V -> R), S (k uid) -> S (identity k))
+    (marker : forall (k : V -> R), S (k tag) -> S (read64 meta (lit 0x0) k))
     (lookup : forall (k : V -> R), S (k entry) -> S (find dst k))
     (boundary : forall (k : V -> R), S (k hit) -> S (inside persist dst k))
     (protected : forall (k : V -> R), S (k seal) -> S (reserved dst k))
@@ -562,12 +570,12 @@ def TempTargetSpec : Prop :=
     (foreign : S (ret (wrap (lit 0x0) (lit 0x12))))
     (denied : S (ret (wrap (lit 0x0) (lit 0xd))))
     (missing : S (ret (wrap (lit 0x0) (lit 0x2))))
-    (publish : E entry (lit 0x0) -> E hit (lit 0x0) -> E seal (lit 0x0) ->
+    (publish : E zone (lit 0x0) -> (E uid (lit 0x0) -> E tag (lit 0x80)) -> E entry (lit 0x0) -> E hit (lit 0x0) -> E seal (lit 0x0) ->
       (E parent (lit 0x0) -> MFVoid) -> E (band bits (lit 0xf0c0)) (lit 0x40c0) ->
       S (commit dst node mode meta (fun (rc : V) => ret rc))),
     S (PMB2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      find commit copy inside size reserved up persist buffers dst node mode meta)
+      side find commit identity copy inside size reserved up persist buffers dst node mode meta)
 
 theorem TempTarget : TempTargetSpec :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -575,14 +583,17 @@ theorem TempTarget : TempTargetSpec :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (find : V -> (V -> R) -> R)
+    (side find : V -> (V -> R) -> R)
     (commit : V -> V -> V -> V -> (V -> R) -> R)
-    (copy : V -> V -> V -> (V -> R) -> R)
+    (identity : (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R)
     (size reserved : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
-    (persist buffers dst node mode meta : V) (entry hit seal len cut parent bits : V)
+    (persist buffers dst node mode meta : V) (zone uid tag entry hit seal len cut parent bits : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (classify : forall (k : V -> R), S (k zone) -> S (side dst k))
+    (image : forall (k : V -> R), S (k uid) -> S (identity k))
+    (marker : forall (k : V -> R), S (k tag) -> S (read64 meta (lit 0x0) k))
     (lookup : forall (k : V -> R), S (k entry) -> S (find dst k))
     (boundary : forall (k : V -> R), S (k hit) -> S (inside persist dst k))
     (protected : forall (k : V -> R), S (k seal) -> S (reserved dst k))
@@ -596,7 +607,7 @@ theorem TempTarget : TempTargetSpec :=
     (foreign : S (ret (wrap (lit 0x0) (lit 0x12))))
     (denied : S (ret (wrap (lit 0x0) (lit 0xd))))
     (missing : S (ret (wrap (lit 0x0) (lit 0x2))))
-    (publish : E entry (lit 0x0) -> E hit (lit 0x0) -> E seal (lit 0x0) ->
+    (publish : E zone (lit 0x0) -> (E uid (lit 0x0) -> E tag (lit 0x80)) -> E entry (lit 0x0) -> E hit (lit 0x0) -> E seal (lit 0x0) ->
       (E parent (lit 0x0) -> MFVoid) -> E (band bits (lit 0xf0c0)) (lit 0x40c0) ->
       S (commit dst node mode meta (fun (rc : V) => ret rc))) =>
     let z := lit 0x0;
@@ -604,7 +615,10 @@ theorem TempTarget : TempTargetSpec :=
     let volume := ret (wrap z (lit 0x12));
     let deny := ret (wrap z (lit 0xd));
     let absent := ret (wrap z (lit 0x2));
-    let emit := commit dst node mode meta (fun (v : V) => ret v);
+    let next := commit dst node mode meta (fun (v : V) => ret v);
+    let checkTag := fun (t : V) => eq t (lit 0x80) next volume;
+    let route := fun (u : V) => eq u z (read64 meta z checkTag) next;
+    let emit := identity route;
     let mask := fun (f : V) => band f (lit 0xf0c0);
     let need := lit 0x40c0;
     let rights := fun (f : V) => eq (mask f) need emit deny;
@@ -615,16 +629,25 @@ theorem TempTarget : TempTargetSpec :=
     let unlocked := fun (x : V) => eq x z (size dst frame) deny;
     let mutable := fun (x : V) => eq x z (reserved dst unlocked) volume;
     let begin := fun (x : V) => eq x z (inside persist dst mutable) already;
-    let owner := fun (fresh : E entry z) (local : E hit z) (ok : E seal z) =>
+    let owner := fun (root : E zone z) (fresh : E entry z) (local : E hit z) (ok : E seal z) =>
       measure frame (prefix stage (snapshot check fresh local ok
         (branch parent z absent (read64 parent (lit 0x20) rights)
           (fun (none : E parent z) => missing)
           (fun (live : E parent z -> MFVoid) => attrs rights live
-            (branch (mask bits) need emit deny (publish fresh local ok live)
+            (branch (mask bits) need emit deny (fun (allowed : E (mask bits) need) =>
+              let inspect := fun (rooted : E zone z) (grant : E uid z -> E tag (lit 0x80)) =>
+                publish rooted grant fresh local ok live allowed;
+              image route (branch uid z (read64 meta z checkTag) next
+                (fun (private : E uid z) => marker checkTag (branch tag (lit 0x80) next volume
+                  (fun (fresh : E tag (lit 0x80)) => inspect root (fun (h : E uid z) => fresh))
+                  (fun (alias : E tag (lit 0x80) -> MFVoid) => foreign)))
+                (fun (ordinary : E uid z -> MFVoid) => inspect root (fun (h : E uid z) => ordinary h (E tag (lit 0x80))))))
               (fun (refused : E (mask bits) need -> MFVoid) => denied))))));
-    lookup begin (branch entry z (inside persist dst mutable) already
+    classify (fun (x : V) => eq x z (find dst begin) volume)
+      (branch zone z (find dst begin) volume (fun (root : E zone z) =>
+      lookup begin (branch entry z (inside persist dst mutable) already
       (fun (fresh : E entry z) => boundary mutable (branch hit z (reserved dst unlocked) volume
         (fun (local : E hit z) => protected unlocked
-          (branch seal z (size dst frame) deny (owner fresh local) (fun (bad : E seal z -> MFVoid) => denied)))
+          (branch seal z (size dst frame) deny (owner root fresh local) (fun (bad : E seal z -> MFVoid) => denied)))
         (fun (durable : E hit z -> MFVoid) => foreign)))
-      (fun (busy : E entry z -> MFVoid) => exists))
+      (fun (busy : E entry z -> MFVoid) => exists))) (fun (api : E zone z -> MFVoid) => foreign))

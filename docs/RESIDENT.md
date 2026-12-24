@@ -100,8 +100,8 @@ frequency or arguments. The strict v2 profile also requires:
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
 
-That totals **3,664 required witnesses**: 1,600 effect bounds, 1,388 flow
-comparisons (790 entries and 598 cuts), 666 laws and ten result equations. The generated packing
+That totals **3,726 required witnesses**: 1,618 effect bounds, 1,406 flow
+comparisons (799 entries and 607 cuts), 692 laws and ten result equations. The generated packing
 definitions are not additional witnesses. The regular machine test suite
 includes the host-side architecture tests. After building, run them alone
 without KVM or QEMU:
@@ -429,6 +429,55 @@ header bounds, name terminators, cursor advance, node installation and boot
 success. These rely on the specified memory, arithmetic, branch and callee
 contracts; they do not prove Linux equivalence or make untrusted images safe.
 
+### Boot and check the Arch bootstrap
+
+After the normal build, use a verified **2026.12.01** Arch x86-64 bootstrap
+archive. [arch_root.py](../scripts/kernel/arch_root.py) lists the release,
+key fingerprint and hashes. Verify the detached signature with a trusted
+Arch keyring first. Run as an ordinary user with Python 3.14, GNU cpio,
+unprivileged bubblewrap, KVM and QEMU available:
+
+```sh
+archive=/absolute/path/to/archlinux-bootstrap-x86_64.tar.zst
+python3 -B scripts/kernel/check_arch.py "$archive"
+```
+
+This checks both the archive and the generated newc digest. The converter
+keeps the stock program bytes and symlink targets; hard links become
+independent copies. The pinned image has 33,413 entries and 570,171,572
+bytes. It does not use the host's installed root as a fallback.
+
+* On both KVM and TCG, stock Bash runs as PID 1, checks the distribution
+  and executes a pipeline. The default identity is 1000:1000. With a newc
+  image only, `--root` selects guest 0:0. This changes guest identity, not
+  the host process or its authority.
+* [The terminal test](../scripts/kernel/test_archlogin.py) runs stock
+  `script` and `agetty` on a private PTY. It checks the login prompt, types
+  and erases a character, then verifies alarm teardown. It never submits a
+  username or password and does not test PAM authentication.
+* [The package test](../scripts/kernel/test_archtransaction.py) queries
+  the stock package database and exercises local install, a refused
+  dependency break, upgrade, byte checks and removal with stock `pacman`.
+  It uses a separate writable root and database under guest `/tmp`. This
+  is offline; it does not update the host or the immutable input image.
+
+These are separate boots, not a full systemd login or hardware test. To
+reproduce the userspace probe without the other checks, choose a fresh
+output path on the host:
+
+```sh
+python3 -B scripts/kernel/arch_root.py "$archive" "$PWD/arch.cpio"
+.lake/serverless/form-kernel --kvm --report --initramfs "$PWD/arch.cpio" -- \
+    /bin/bash --noprofile --norc -c 'echo "PID $$ UID $UID"; cat /etc/os-release'
+```
+
+For a separate upstream ABI sample, build the ten unmodified LTP 20240524
+cases listed in [ltp_checks.py](../scripts/kernel/ltp_checks.py). Run
+`python3 -B scripts/kernel/ltp_checks.py --extended --bin-dir /path/to/bin --backend linux`,
+then repeat with `kvm` and `tcg`. The checker compares individual results
+and rejects warnings, skipped tests and cleanup failures. This is not a
+full LTP run or a proof of compatibility.
+
 ### Job limits and grants
 
 | Option | Default | Accepted range and scope |
@@ -437,7 +486,7 @@ contracts; they do not prove Linux equivalence or make untrusted images safe.
 | `--ticks` | 3000 | 1–360000 guest PIT ticks, nominally 100 Hz |
 | `--wall-ms` | 60000 | 1–3600000 ms, host watchdog from binding resolution through exit |
 | `--output-bytes` | 67108864 | 1–1073741824 bytes of combined stdout and stderr payload, excluding monitor diagnostics |
-| `--tasks` | 64 | 1–64 live or unreaped task slots, including the first process and threads |
+| `--tasks` | 64 | 1–256 live or unreaped task slots including threads; setting this option requires KVM |
 | `--cpus` | 1 | 1 or 2 vCPUs |
 | `--volume` | none | One absolute path to a private host directory; exposes a snapshot at `/persist` |
 | `--allow-tcp` | none | Up to eight distinct numeric `IPv4:PORT` destinations for outbound TCP |
@@ -546,7 +595,7 @@ routes and restrictions. Unless denied by a [per-thread filter](LINUX-SYSCALLS.m
 unknown numbers return raw `-ENOSYS` (`-38`).
 The guest implements processes, threads, pipes, signals, poll/epoll,
 futexes, private and shared mappings, RAM files, local sockets and IPv4
-loopback. It has 64 task slots, 256 descriptors per table and a 64 MiB
+loopback. It defaults to 64 task slots, with 256 descriptors per table and a 64 MiB
 writable-file limit. CPU timers sample user execution, so profiling and
 virtual timers use the same clock. External TCP and durable storage need
 explicit launcher grants. Mappings that request write and execute

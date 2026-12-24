@@ -31,16 +31,19 @@ program's output stream and can expose arguments; use public inputs only.
 
 ## What applications can rely on
 
-* **Processes and memory.** Up to 64 tasks and 256 descriptors per table,
-  subject to the launch budget. Guest identity is 1000:1000, not host root.
+* **Processes and memory.** Up to 256 tasks and 256 descriptors per table,
+  subject to the launch budget (64 tasks by default). Guest identity is
+  1000:1000 or, with an [explicit root-image option](RESIDENT.md#boot-and-check-the-arch-bootstrap),
+  0:0. Neither grants host privileges.
   The normal profile has one CPU. The opt-in second vCPU can overlap user
   work; it does not give two CPUs concurrent access to supervisor state.
   The private rseq and membarrier paths require one CPU. File and anonymous
   shared mappings use counted page aliases across fork. They are not a
   general Linux page cache. Some offsets, writable upgrades, resizes and
   mappings beyond EOF are refused. A page may not be writable and executable.
-  One private anonymous `mmap` can reserve up to 2 GiB of virtual address
-  space; other `mmap` requests are limited to 1 GiB. The [sparse mapping
+  A private anonymous `PROT_NONE` mapping can reserve up to 16 GiB of
+  virtual address space. The private anonymous limit with access is
+  2 GiB. Other `mmap` requests are limited to 1 GiB. The [sparse mapping
   tests](../scripts/kernel/test_large_maps.py) touch both ends, check
   collision and refusal behavior and require zeroes after reuse. They run
   in 256 MiB guests. A reservation does not raise the physical RAM limit.
@@ -112,10 +115,14 @@ program's output stream and can expose arguments; use public inputs only.
   last link does not restore the initial permission. `O_EXCL` prevents
   publication even after `F_SETFL`. A memfd is on a different filesystem
   (`EXDEV`). Closing an unnamed file does not reclaim arena pages.
-* **Mounts and process data.** The guest has one writable RAM root and a
-  read-only `/proc` child. The legacy mount IDs are 1 and 2; their unique
-  IDs are 0x80000001 and 0x80000002. `statx`, `statfs`, mount queries and
-  `/proc/self/mountinfo` describe that topology. Each supported proc file is
+* **Mounts and process data.** Ordinary guests have a writable RAM
+  root and read-only `/proc` (legacy IDs 1 and 2; unique IDs 0x80000001 and
+  0x80000002). Root images started with `--root` add fixed identities for
+  `/dev`, `/dev/shm`, `/run`, `/sys`, `/sys/fs/cgroup` and `/dev/pts`.
+  [Topology](../scripts/kernel/test_apiprobe.py) and [path mutations](../scripts/kernel/test_apipaths.py)
+  check `statx`, `statfs`, mount queries, `/proc/self/mountinfo`,
+  cross-device refusals and mount root protection. This is not a general
+  mount implementation. Each supported proc file is
   a bounded snapshot taken at open. Duplicate descriptors share a snapshot
   and position. Reopen for fresh data. The guest reports only data it can
   supply: for example, `maps` lacks Linux backing-file metadata and there
@@ -134,8 +141,11 @@ program's output stream and can expose arguments; use public inputs only.
   polling and events are bounded. Socketpairs and named UNIX streams can
   pass regular files, guest standard I/O and anonymous pipe endpoints via
   `SCM_RIGHTS`. Each receiver can hold one pending bundle of up to 253
-  descriptors. A second bundle can fail with `ENOBUFS`. Sockets cannot be
-  transferred. External TCP requires an explicit
+  descriptors. On socketpairs a busy rights slot blocks or returns
+  `EAGAIN` for nonblocking sends. Transfers of [socketpair endpoints](../scripts/kernel/test_pairtransfer.py)
+  include a [bounded two-level relay](../scripts/kernel/test_pairrelay.py).
+  This is not arbitrary descriptor graph collection: cycles, ambiguous
+  relay ownership and deeper loans are refused. External TCP requires an explicit
   destination grant. No general network namespace, external UDP or host
   sockets are exposed. Read-only interface ioctls and selected NETLINK_ROUTE
   dumps describe guest loopback (`lo`, index 1, 127.0.0.1/8), not the host
@@ -246,7 +256,7 @@ subcommand.
 | [loopCall](../scripts/kernel/Loop.form) | `41 socket`, `42 connect`, `49 bind`, `50 listen`, `51 getsockname`, `52 getpeername`, `288 accept4` | `43 accept` | Abstract and pathname UNIX streams and datagrams, IPv4 TCP, guest-only loopback UDP and limited route netlink. UDP queues hold four datagrams of up to 4080 bytes per socket. |
 | [services](../scripts/kernel/Linux.form) | `29 shmget`, `30 shmat`, `31 shmctl`, `54 setsockopt`, `55 getsockopt`, `64 semget`, `65 semop`, `66 semctl`, `67 shmdt`, `68 msgget`, `69 msgsnd`, `70 msgrcv`, `71 msgctl`, `149 mlock`, `150 munlock`, `151 mlockall`, `152 munlockall`, `206 io_setup`, `207 io_destroy`, `208 io_getevents`, `209 io_submit`, `210 io_cancel`, `220 semtimedop`, `222 timer_create`, `223 timer_settime`, `224 timer_gettime`, `225 timer_getoverrun`, `226 timer_delete`, `237 mbind`, `238 set_mempolicy`, `239 get_mempolicy`, `240 mq_open`, `241 mq_unlink`, `242 mq_timedsend`, `243 mq_timedreceive`, `244 mq_notify`, `245 mq_getsetattr`, `253 inotify_init`, `254 inotify_add_watch`, `255 inotify_rm_watch`, `256 migrate_pages`, `279 move_pages`, `282 signalfd`, `289 signalfd4`, `294 inotify_init1`, `299 recvmmsg`, `303 name_to_handle_at`, `304 open_by_handle_at`, `307 sendmmsg`, `312 kcmp`, `317 seccomp`, `325 mlock2`, `333 io_pgetevents`, `334 rseq`, `424 pidfd_send_signal`, `425 io_uring_setup`, `426 io_uring_enter`, `427 io_uring_register`, `428 open_tree`, `434 pidfd_open`, `438 pidfd_getfd`, `440 process_madvise`, `449 futex_waitv`, `450 set_mempolicy_home_node`, `454 futex_wake`, `455 futex_wait`, `456 futex_requeue`, `457 statmount`, `458 listmount`, `467 open_tree_attr`, `468 file_getattr`, `469 file_setattr` | — | Second checked selection by the full syscall number. See the service table below. |
 | [platformCall](../scripts/kernel/Platform.form) | `63 uname`, `98 getrusage`, `99 sysinfo`, `141 setpriority`, `142 sched_setparam`, `144 sched_setscheduler`, `159 adjtimex`, `160 setrlimit`, `164 settimeofday`, `203 sched_setaffinity`, `204 sched_getaffinity`, `227 clock_settime`, `228 clock_gettime`, `229 clock_getres`, `302 prlimit64`, `305 clock_adjtime`, `309 getcpu`, `314 sched_setattr`, `315 sched_getattr`, `318 getrandom`, `324 membarrier` | `96 gettimeofday`, `97 getrlimit`, `100 times`, `201 time` | 100 Hz sampled time, checked affinity, bounded scheduling policy and single-CPU private barriers. Limited timex queries, no privileged clock changes. |
-| [caller](../scripts/kernel/Linux.form) | `102 getuid`, `104 getgid`, `107 geteuid`, `108 getegid` | — | Fixed guest identity 1000. |
+| [caller](../scripts/kernel/Linux.form) | `102 getuid`, `104 getgid`, `107 geteuid`, `108 getegid` | — | Fixed guest identity (1000, or 0 for an explicit root image). |
 | [identityCall](../scripts/kernel/Identity.form) | `105 setuid`, `106 setgid`, `109 setpgid`, `112 setsid`, `113 setreuid`, `114 setregid`, `115 getgroups`, `116 setgroups`, `117 setresuid`, `118 getresuid`, `119 setresgid`, `120 getresgid`, `121 getpgid`, `122 setfsuid`, `123 setfsgid`, `124 getsid`, `125 capget`, `126 capset`, `135 personality`, `140 getpriority`, `143 sched_getparam`, `145 sched_getscheduler`, `146 sched_get_priority_max`, `147 sched_get_priority_min`, `148 sched_rr_get_interval`, `157 prctl`, `251 ioprio_set`, `252 ioprio_get` | `111 getpgrp` | Guest groups, sessions, capability queries, task names, irreversible no-new-privs and limited seccomp control. I/O priority is metadata, not a disk scheduler. |
 
 ### Secondary service table
@@ -277,7 +287,7 @@ These entries are already counted in the inventory above.
 | `ringCall` | 425, 426, 427 | [Ring](../scripts/kernel/Ring.form) | Synchronous NOP, regular-file reads, writes, fsync and a limited probe. No linked, registered or privileged operations. |
 | `treeCall` | 428, 467 | [TreeOpen](../scripts/kernel/TreeOpen.form) | Unprivileged path handles only. No cloning, attribute changes or namespace creation. |
 | `futexVCall` | 449, 454, 455, 456 | [Futex](../scripts/kernel/Futex.form) | Private 32-bit group keys only. At most 32 distinct initial addresses per wait vector. |
-| `mountCall` | 457, 458 | [Mount](../scripts/kernel/Mount.form) | Read-only listmount and statmount queries for the RAM root, procfs child and eligible O_PATH handles. No namespace changes or ID maps. |
+| `mountCall` | 457, 458 | [Mount](../scripts/kernel/Mount.form) | Read-only listmount and statmount queries in the fixed guest mount tree and for eligible O_PATH handles. No namespace changes or ID maps. |
 | `attrCall` | 468, 469 | [FileFlags](../scripts/kernel/FileFlags.form) | Volatile NODUMP on eligible RAM files or directories, including aliases. No persistent policy or statx projection. |
 
 ## What the build enforces

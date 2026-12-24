@@ -159,8 +159,8 @@ class MountIds(unittest.TestCase):
              b'write64 dst (lit 0x8) attr', b'write64 dst (lit 0x8) (lit StatZero)'),
         ]
         roots = [
-            (b'if node != p goto other', b'if node == p goto other',
-             b'eq node q hit miss', b'eq node q miss hit'),
+            (b'if node == p goto root\np = load64 node', b'if node != p goto root\np = load64 node',
+             b'eq node q hit api', b'eq node q api hit'),
             (b'if node == 0 goto other', b'if node == 0 goto root',
              b'eq node (lit StatZero) miss (fsNode', b'eq node (lit StatZero) hit (fsNode'),
         ]

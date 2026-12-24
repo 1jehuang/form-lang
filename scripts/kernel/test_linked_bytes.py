@@ -327,6 +327,16 @@ class LinkedBytes(unittest.TestCase):
         trial('qcExpand', ('Octets', 'XTape := x8 a b c b00 b00 b00 b00 b00',
                            'XTape := x8 a b c b01 b00 b00 b00 b00'))
 
+    def test_read_only_extent(self):
+        challenge = self.admitted_binder(self.proof_order('BindLoaded'), ['plBounds'])
+        for old, new in ((4095, 4096), (4095, 2048), (51, 50)):
+            with self.subTest(n=new):
+                branch = '>' if old == 4095 else '<='
+                window = 'lt (lit 0x33) n (lt (lit 0xfff) n bad next) bad'
+                challenge('plBounds',
+                          ('BindLoaded', f'if nr {branch} {old}', f'if nr {branch} {new}'),
+                          ('BindLoadedFlow', window, window.replace(hex(old), hex(new))))
+
     def test_bss_slot_capacity(self):
         challenge = self.admitted_binder(self.proof_order('BindGlobals'), [
             'ArchFlow_bdSlots', 'ArchFlow_bdDecl_loop', 'ArchLaw_dgWidths', 'ArchLaw_dgRoute'])
@@ -2852,12 +2862,12 @@ class LinkedBytes(unittest.TestCase):
         # Reject the former top even if the downward stride is unchanged,
         # and reject reading the next slot in place of the bottom slot.
         self.check_mutations([
-            ('RequireVisitStorage', 'VisitPosition', 'sub b00 b10 b08 bf8',
-             'sub b00 b00 b08 bf8', 'qFrame1'),
-            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 b10 b1a;',
-             'let top := lit b00 b00 b1a;', 'hPoint'),
-            ('RequireVisitStorage', 'VisitPosition', 'add b50 b0f b00',
-             'add b50 b0f b08', 'qShifted22'),
+            ('RequireVisitStorage', 'VisitPosition', 'sub b00 b20 b08 bf8',
+             'sub b00 b10 b08 bf8', 'qFrame1'),
+            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 b20 b1a;',
+             'let top := lit b00 b10 b1a;', 'hPoint'),
+            ('RequireVisitStorage', 'VisitPosition', 'add b50 b1f b00',
+             'add b50 b1f b08', 'qShifted22'),
         ])
 
     def test_trap_execution(self):

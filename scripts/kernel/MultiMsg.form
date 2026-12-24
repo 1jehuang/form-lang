@@ -129,14 +129,17 @@ end
 space msgVectors 16384
 
 # A queued description has one reference per occurrence. Release the
-# endpoint loan even for a nonfinal reference. Held socketpair endpoints
-# cannot own pending rights, so their final shutdown is nonrecursive.
+# endpoint loan even for a nonfinal reference. A sole in-flight relay may
+# own a second box. Its children have no relay grant. Save at most one
+# cursor and always clear a box before releasing its last reference.
 proc msgDrop box
-local n ptr d refs
+local n ptr d refs child parent left
+parent = 0
+left = 0
 n = load64 box
 store64 box 0
 release:
-if n == 0 goto done
+if n == 0 goto restore
 n = n - 1
 ptr = n * 8
 ptr = box + ptr
@@ -144,15 +147,30 @@ d = load64 ptr 24
 refs = load64 d 32
 refs = refs - 1
 store64 d refs 32
-call loanDrop d refs
+child = call loanDrop d refs
 if refs != 0 goto release
 call flockDrop d
 call eventForget d
+if child != 0 goto descend
 refs = load64 d 24
 if refs == 5 goto pipe
 if refs != 6 goto release
 pipe:
 call pipeClose d
+goto release
+descend:
+if parent != 0 goto release
+parent = box
+left = n
+box = child
+n = load64 box
+store64 box 0
+goto release
+restore:
+if parent == 0 goto done
+box = parent
+n = left
+parent = 0
 goto release
 done:
 return 0
@@ -285,7 +303,7 @@ large:
 err = 0 -% 105
 return err
 busy:
-err = 0 -% 105
+err = 0 -% 11
 return err
 unsupported:
 err = 0 -% 95
@@ -309,7 +327,7 @@ d = load64 ptr 24
 refs = load64 d 32
 refs = refs + 1
 store64 d refs 32
-call loanTake d
+call loanTake d box
 i = i + 1
 goto acquire
 commit:
@@ -460,10 +478,11 @@ p = load64 q 56
 box = p - 2048
 control = load64 hdr 32
 size = load64 hdr 40
-# A borrowed endpoint may receive plain data, but not other descriptions.
-# Combined with loanAllow, every queued edge points to an empty inbox.
-p = load64 p 131080
-if p == 0 goto parse
+# Plain data is unrestricted. Attachments require an unheld receiver
+# or an exclusive first-level loan. loanAllow also rejects a pending
+# inbox and the destination itself, closing the two possible back edges.
+p = call loanCarrier p
+if p != 0 goto parse
 if size != 0 goto blocked
 parse:
 count = call msgParse box control size
@@ -478,6 +497,25 @@ call msgHold box count skip last
 done:
 return rc
 failed:
+if count != 0xfffffffffffffff5 goto refuse
+# Datagram shutdown is not mirrored. Check both directions before retry.
+p = load64 desc 8
+rc = load64 p 24
+rc = rc & 2
+last = load64 q 24
+last = last & 1
+rc = rc | last
+if rc != 0 goto broken
+rc = opts & 64
+if rc != 0 goto refuse
+rc = load64 desc 16
+rc = rc & 0x800
+if rc != 0 goto refuse
+return 0xfffffffffffff000
+broken:
+rc = 0 -% 32
+return rc
+refuse:
 return count
 blocked:
 return 0xffffffffffffffa1

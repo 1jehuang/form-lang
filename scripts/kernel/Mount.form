@@ -2,10 +2,10 @@ import Frame
 import MountLaw
 
 system implements Architecture
-# One private namespace: the writable RAM root and a sealed procfs child.
+# One private namespace: RAM root, sealed procfs and optional private API mounts.
 # This is also the topology reported by Stat, Storage and /proc/self/mountinfo.
 # /persist is a directory, not a third mount.
-# Private scratch is never returned, and both records are zero-extended.
+# Private scratch is never returned, and the records are zero-extended.
 space mtReq 32
 space mtResult 544
 
@@ -18,7 +18,12 @@ path = load64 node
 if path == 0 goto no
 dir = addr nsProc
 t = call nsInside dir path
+if t != 0 goto procfs
+t = call nsLen path
+t = call apiZone path t 0
 return t
+procfs:
+return 1
 no:
 return 0
 end
@@ -95,6 +100,8 @@ local root child t
 if last == 0 goto start
 if last <= 0x80000000 goto bad
 start:
+t = call imageUid
+if t == 0 goto extended
 if parent == 0x80000002 goto empty
 root = 0
 if parent == 0x80000001 goto filter
@@ -117,6 +124,9 @@ t = call mtShow dst count root child
 return t
 back:
 t = call mtShow dst count child root
+return t
+extended:
+t = call mtPage dst count parent last reverse
 return t
 empty:
 return 0
@@ -178,6 +188,7 @@ end
 proc mtStat frame want id
 local p t slot name size point len
 p = addr mtResult
+if id > 0x80000002 goto extended
 call kZero p 544
 t = want & 0x127f
 store64 p t 8
@@ -246,6 +257,9 @@ if t == 0 goto overflow
 finish:
 t = call mtCopy frame p
 return t
+extended:
+t = call mtExtra frame want id p
+return t
 overflow:
 return 0xffffffffffffffb5
 end
@@ -268,9 +282,7 @@ if t == 0 goto badfd
 t = load64 t
 if t == 0 goto unsupported
 t = call mntProc t
-id = 0x80000001
-if t == 0 goto stat
-id = 0x80000002
+id = t + 0x80000001
 goto stat
 byId:
 if id <= 0x80000000 goto bad
@@ -284,8 +296,10 @@ if ns == 0 goto selected
 if ns != 0x100000001 goto missing
 selected:
 if nr == 458 goto list
-if id == 0x80000002 goto stat
-if id != 0x80000001 goto missing
+if id <= 0x80000002 goto stat
+if id > 0x80000008 goto missing
+t = call imageUid
+if t != 0 goto missing
 stat:
 t = call mtStat frame param id
 return t
@@ -327,14 +341,17 @@ overflow:
 return 0xffffffffffffffb5
 end
 
-# RESOLVE_NO_XDEV: /proc is the only mount edge in the sealed namespace.
+# RESOLVE_NO_XDEV: check private mounts before the sealed proc tree.
 # path is a canonical prefix of n bytes, NOT necessarily NUL terminated.
-# Appending one component or taking .. crosses exactly at /proc. An
+# Appending one component or taking .. crosses at a mount root. An
 # absolute symlink reset also leaves the mount from any /proc descendant.
 proc mntEdge path n which reset
 local part
 part = which & 256
 if part == 0 goto clear
+part = 1 - reset
+part = call apiZone path n part
+if part != 0 goto edge
 if n < 5 goto clear
 part = load32 path
 if part != 0x6f72702f goto clear
@@ -348,4 +365,127 @@ edge:
 return 1
 clear:
 return 0
+end
+
+# Parent legacy ID, indexed by legacy ID. Only the two intermediate
+# mounts have children, so strict descent is one hop except below /.
+proc mtParent minor
+if minor == 4 goto dev
+if minor == 8 goto dev
+if minor == 7 goto sys
+return 1
+dev:
+return 3
+sys:
+return 6
+end
+
+# Snapshot at most eight IDs into mtResult before checking the exact
+# user span. The caller validated parent > reserved and last (or zero).
+proc mtPage dst count parent last reverse
+local buf used id minor t
+if parent == 0xffffffffffffffff goto init
+if parent > 0x80000008 goto missing
+init:
+buf = addr mtResult
+used = 0
+id = 0x80000001
+if reverse == 0 goto scan
+id = 0x80000008
+scan:
+if used >= 64 goto publish
+t = used >> 3
+if t >= count goto publish
+if last == 0 goto member
+if reverse != 0 goto earlier
+if id <= last goto advance
+goto member
+earlier:
+if id >= last goto advance
+member:
+if parent == 0xffffffffffffffff goto keep
+if id == 0x80000001 goto advance
+if parent == 0x80000001 goto keep
+minor = id - 0x80000000
+t = call mtParent minor
+t = t + 0x80000000
+if parent != t goto advance
+keep:
+t = buf + used
+store64 t id
+used = used + 8
+advance:
+if reverse != 0 goto back
+if id == 0x80000008 goto publish
+id = id + 1
+goto scan
+back:
+if id == 0x80000001 goto publish
+id = id - 1
+goto scan
+publish:
+if used == 0 goto none
+t = call userOk dst used 1
+if t == 0 goto fault
+call kCopy dst buf used
+t = used >> 3
+return t
+none:
+return 0
+fault:
+return 0xfffffffffffffff2
+missing:
+return 0xfffffffffffffffe
+end
+
+# Fixed fields only on private mounts. Little-endian attribute bytes by
+# index: noatime plus nosuid, nodev, noexec and readonly as applicable.
+proc mtExtra frame want id p
+local minor parent attr t
+call kZero p 544
+store32 p 512
+t = want & 0x1047
+store64 p t 8
+minor = id - 0x80000000
+t = want & 1
+if t == 0 goto basic
+store32 p minor 20
+if minor == 7 goto cgroup
+if minor == 8 goto pts
+store64 p 0x1021994 24
+if minor != 6 goto basic
+store32 p 1 32
+goto basic
+cgroup:
+store64 p 0x63677270 24
+goto basic
+pts:
+store64 p 0x1cd1 24
+basic:
+t = want & 2
+if t == 0 goto namespace
+parent = call mtParent minor
+store64 p id 40
+t = parent + 0x80000000
+store64 p t 48
+store32 p minor 56
+store32 p parent 60
+t = minor - 1
+t = t << 3
+attr = 0x121e1f1616121f10
+attr = attr >> t
+attr = attr & 255
+store64 p attr 64
+store64 p 0x40000 72
+namespace:
+t = want & 64
+if t == 0 goto support
+store64 p 0x100000001 112
+support:
+t = want & 4096
+if t == 0 goto send
+store64 p 0x1047 144
+send:
+t = call mtCopy frame p
+return t
 end

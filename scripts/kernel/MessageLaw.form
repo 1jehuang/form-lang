@@ -115,6 +115,12 @@ theorem MessageRegular : MessageRegularLaw :=
                   (fun (other : E (bits mode) regular -> MessageVoid) => unsupported)))))
           (fun (otherKind : E kind z -> MessageVoid) => unsupported))))
 
+# Pin the new ABI values independently of the plan's literal definitions.
+def PressureAgain : W64 := 0xfffffffffffffff5
+def PressureRetry : W64 := 0xfffffffffffff000
+def PressureErrno : W64 := 0xb
+def PressureDontWait : W64 := 0x40
+
 # An ancillary scan starts at index zero, never over an occupied box or beyond 253 entries.
 def MessageAdmissionLaw : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -126,7 +132,11 @@ def MessageAdmissionLaw : Prop :=
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jumpadmit : V -> V -> V -> R) (jumpscan : V -> V -> V -> V -> R)
     (box control count : V) (S : R -> Prop) (E L : V -> V -> Prop)
-    (finish : forall (v : V), S (ret v))
+    (invalidCount : S (ret (wrap (lit MsgW0) (lit MsgW22))))
+    (empty : E count (lit MsgW0) -> S (ret (lit MsgW0)))
+    (occupied : forall (n : V), (L (lit MsgW253) count -> MessageVoid) ->
+      (E count (lit MsgW0) -> MessageVoid) -> (E n (lit MsgW0) -> MessageVoid) ->
+      S (ret (wrap (lit MsgW0) (lit PressureErrno))))
     (branch : forall (x y : V) (t f : R), (E x y -> S t) -> ((E x y -> MessageVoid) -> S f) -> S (eq x y t f))
     (order : forall (x y : V) (t f : R), S t -> ((L x y -> MessageVoid) -> S f) -> S (lt x y t f))
     (readCount : forall (k : V -> R), (forall (n : V), S (k n)) -> S (read64 box (lit MsgW0) k))
@@ -145,7 +155,11 @@ theorem MessageAdmission : MessageAdmissionLaw :=
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jumpadmit : V -> V -> V -> R) (jumpscan : V -> V -> V -> V -> R)
     (box control count : V) (S : R -> Prop) (E L : V -> V -> Prop)
-    (finish : forall (v : V), S (ret v))
+    (invalidCount : S (ret (wrap (lit MsgW0) (lit MsgW22))))
+    (empty : E count (lit MsgW0) -> S (ret (lit MsgW0)))
+    (occupied : forall (n : V), (L (lit MsgW253) count -> MessageVoid) ->
+      (E count (lit MsgW0) -> MessageVoid) -> (E n (lit MsgW0) -> MessageVoid) ->
+      S (ret (wrap (lit MsgW0) (lit PressureErrno))))
     (branch : forall (x y : V) (t f : R), (E x y -> S t) -> ((E x y -> MessageVoid) -> S f) -> S (eq x y t f))
     (order : forall (x y : V) (t f : R), S t -> ((L x y -> MessageVoid) -> S f) -> S (lt x y t f))
     (readCount : forall (k : V -> R), (forall (n : V), S (k n)) -> S (read64 box (lit MsgW0) k))
@@ -154,15 +168,15 @@ theorem MessageAdmission : MessageAdmissionLaw :=
   let z := lit MsgW0;
   let limit := lit MsgW253;
   let invalid := wrap z (lit MsgW22);
-  let busy := wrap z (lit MsgW105);
+  let busy := wrap z (lit PressureErrno);
   let start := jumpscan box control count z;
   let vacant := fun (n : V) => eq n z start (ret busy);
   let check := read64 box z vacant;
-  order limit count (ret invalid) (eq count z (ret z) check) (finish invalid)
+  order limit count (ret invalid) (eq count z (ret z) check) invalidCount
     (fun (fits : L limit count -> MessageVoid) => branch count z (ret z) check
-      (fun (zero : E count z) => finish z)
+      empty
       (fun (positive : E count z -> MessageVoid) => readCount vacant (fun (n : V) =>
-        branch n z start (ret busy) (scan n fits positive) (fun (used : E n z -> MessageVoid) => finish busy))))
+        branch n z start (ret busy) (scan n fits positive) (occupied n fits positive))))
 # The lookup fixes d, then its kind load fixes x. Only listed equalities
 # permit returning d. Missing or unmatched entries delegate the same num.
 
@@ -243,6 +257,8 @@ theorem MessageShare : MessageShareLaw :=
 # One release iteration. Refs is indexed by the stored decrement, Kind by
 # the final description's actual tag. Both pipe arms must close before looping.
 
+# A non-null returned inbox is consumed once, with one saved cursor.
+# Only an empty outer cursor can end the walk.
 def MessageReleaseLaw : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -251,29 +267,46 @@ def MessageReleaseLaw : Prop :=
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (eventForget flockDrop pipeClose : V -> (V -> R) -> R)
     (loanDrop : V -> V -> (V -> R) -> R)
-    (jump : V -> V -> R) (box n : V)
-    (S : R -> Prop) (Refs Kind : V -> V -> R -> Prop) (E : V -> V -> Prop)
-    (empty : E n (lit MsgW0) -> S (ret (lit MsgW0)))
-    (branch : forall (a b : R), (E n (lit MsgW0) -> S a) -> ((E n (lit MsgW0) -> MessageVoid) -> S b) ->
+    (jump : V -> V -> V -> V -> R) (box n parent left : V)
+    (S Pop : R -> Prop) (Refs : V -> V -> V -> R -> Prop)
+    (Kind : V -> V -> R -> Prop) (End : V -> V -> R -> Prop) (Child : V -> R -> Prop)
+    (E : V -> V -> Prop)
+    (branch : forall (a b : R), (E n (lit MsgW0) -> Pop a) -> ((E n (lit MsgW0) -> MessageVoid) -> S b) ->
       S (eq n (lit MsgW0) a b))
+    (pop : forall (a b : R), E n (lit MsgW0) -> (E parent (lit MsgW0) -> Pop a) ->
+      ((E parent (lit MsgW0) -> MessageVoid) -> Pop b) -> Pop (eq parent (lit MsgW0) a b))
+    (empty : E parent (lit MsgW0) -> Pop (ret (lit MsgW0)))
+    (resume : (E parent (lit MsgW0) -> MessageVoid) -> Pop (jump parent left (lit MsgW0) left))
     (take : forall (k : V -> R), (E n (lit MsgW0) -> MessageVoid) -> (forall (d : V), S (k d)) ->
       S (read64 (plus box (mul (sat n (lit MsgW1)) (lit MsgW8))) (lit MsgW24) k))
-    (decrement : forall (d : V) (k : V -> R), (forall (r : V), Refs d (sat r (lit MsgW1)) (k r)) ->
+    (decrement : forall (d : V) (k : V -> V -> R), (forall (r c : V), Refs d (sat r (lit MsgW1)) c (k r c)) ->
       S (read64 d (lit MsgW32) (fun (r : V) => write64 d (lit MsgW32) (sat r (lit MsgW1))
-        (loanDrop d (sat r (lit MsgW1)) (fun (u : V) => k r)))))
-    (last : forall (d r : V) (a b : R), (E r (lit MsgW0) -> Refs d r a) ->
-      ((E r (lit MsgW0) -> MessageVoid) -> Refs d r b) -> Refs d r (eq r (lit MsgW0) a b))
-    (held : forall (d r : V), (E r (lit MsgW0) -> MessageVoid) -> Refs d r (jump box (sat n (lit MsgW1))))
-    (cleanup : forall (d r : V) (k : V -> R), E r (lit MsgW0) -> (forall (x : V), Kind d x (k x)) ->
-      Refs d r (flockDrop d (fun (u : V) => eventForget d (fun (v : V) => read64 d (lit MsgW24) k))))
+        (loanDrop d (sat r (lit MsgW1)) (k r)))))
+    (last : forall (d r c : V) (a b : R), (E r (lit MsgW0) -> Refs d r c a) ->
+      ((E r (lit MsgW0) -> MessageVoid) -> Refs d r c b) -> Refs d r c (eq r (lit MsgW0) a b))
+    (held : forall (d r c : V), (E r (lit MsgW0) -> MessageVoid) ->
+      Refs d r c (jump box (sat n (lit MsgW1)) parent left))
+    (cleanup : forall (d r c : V) (body : R), E r (lit MsgW0) -> End d c body ->
+      Refs d r c (flockDrop d (fun (u : V) => eventForget d (fun (v : V) => body))))
+    (split : forall (d c : V) (k : V -> R) (a : R), (forall (x : V), Kind d x (k x)) ->
+      ((E c (lit MsgW0) -> MessageVoid) -> Child c a) -> End d c (eq c (lit MsgW0) (read64 d (lit MsgW24) k) a))
+    (nest : forall (c : V) (a b : R), (E c (lit MsgW0) -> MessageVoid) ->
+      (E parent (lit MsgW0) -> Child c a) -> ((E parent (lit MsgW0) -> MessageVoid) -> Child c b) ->
+      Child c (eq parent (lit MsgW0) a b))
+    (push : forall (c : V), E parent (lit MsgW0) -> Child c
+      (read64 c (lit MsgW0) (fun (m : V) => write64 c (lit MsgW0) (lit MsgW0)
+        (jump c m box (sat n (lit MsgW1))))))
+    (limit : forall (c : V), (E parent (lit MsgW0) -> MessageVoid) ->
+      Child c (jump box (sat n (lit MsgW1)) parent left))
     (select : forall (d x y : V) (a b : R), (E x y -> Kind d x a) ->
       ((E x y -> MessageVoid) -> Kind d x b) -> Kind d x (eq x y a b))
-    (reader : forall (d x : V), E x (lit MsgW5) -> Kind d x (pipeClose d (fun (u : V) => jump box (sat n (lit MsgW1)))))
-    (writer : forall (d x : V), E x (lit MsgW6) -> Kind d x (pipeClose d (fun (u : V) => jump box (sat n (lit MsgW1)))))
+    (reader : forall (d x : V), E x (lit MsgW5) -> Kind d x (pipeClose d (fun (u : V) => jump box (sat n (lit MsgW1)) parent left)))
+    (writer : forall (d x : V), E x (lit MsgW6) -> Kind d x (pipeClose d (fun (u : V) => jump box (sat n (lit MsgW1)) parent left)))
     (other : forall (d x : V), (E x (lit MsgW5) -> MessageVoid) -> (E x (lit MsgW6) -> MessageVoid) ->
-      Kind d x (jump box (sat n (lit MsgW1)))),
+      Kind d x (jump box (sat n (lit MsgW1)) parent left)),
     S (JMD_release V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-      quot rem read8 read16 read32 read64 write8 write16 write32 write64 eventForget flockDrop loanDrop pipeClose jump box n)
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 eventForget flockDrop loanDrop pipeClose
+      jump box n parent left)
 
 theorem MessageRelease : MessageReleaseLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -283,44 +316,67 @@ theorem MessageRelease : MessageReleaseLaw :=
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (eventForget flockDrop pipeClose : V -> (V -> R) -> R)
     (loanDrop : V -> V -> (V -> R) -> R)
-    (jump : V -> V -> R) (box n : V)
-    (S : R -> Prop) (Refs Kind : V -> V -> R -> Prop) (E : V -> V -> Prop)
-    (empty : E n (lit MsgW0) -> S (ret (lit MsgW0)))
-    (branch : forall (a b : R), (E n (lit MsgW0) -> S a) -> ((E n (lit MsgW0) -> MessageVoid) -> S b) ->
+    (jump : V -> V -> V -> V -> R) (box n parent left : V)
+    (S Pop : R -> Prop) (Refs : V -> V -> V -> R -> Prop)
+    (Kind : V -> V -> R -> Prop) (End : V -> V -> R -> Prop) (Child : V -> R -> Prop)
+    (E : V -> V -> Prop)
+    (branch : forall (a b : R), (E n (lit MsgW0) -> Pop a) -> ((E n (lit MsgW0) -> MessageVoid) -> S b) ->
       S (eq n (lit MsgW0) a b))
+    (pop : forall (a b : R), E n (lit MsgW0) -> (E parent (lit MsgW0) -> Pop a) ->
+      ((E parent (lit MsgW0) -> MessageVoid) -> Pop b) -> Pop (eq parent (lit MsgW0) a b))
+    (empty : E parent (lit MsgW0) -> Pop (ret (lit MsgW0)))
+    (resume : (E parent (lit MsgW0) -> MessageVoid) -> Pop (jump parent left (lit MsgW0) left))
     (take : forall (k : V -> R), (E n (lit MsgW0) -> MessageVoid) -> (forall (d : V), S (k d)) ->
       S (read64 (plus box (mul (sat n (lit MsgW1)) (lit MsgW8))) (lit MsgW24) k))
-    (decrement : forall (d : V) (k : V -> R), (forall (r : V), Refs d (sat r (lit MsgW1)) (k r)) ->
+    (decrement : forall (d : V) (k : V -> V -> R), (forall (r c : V), Refs d (sat r (lit MsgW1)) c (k r c)) ->
       S (read64 d (lit MsgW32) (fun (r : V) => write64 d (lit MsgW32) (sat r (lit MsgW1))
-        (loanDrop d (sat r (lit MsgW1)) (fun (u : V) => k r)))))
-    (last : forall (d r : V) (a b : R), (E r (lit MsgW0) -> Refs d r a) ->
-      ((E r (lit MsgW0) -> MessageVoid) -> Refs d r b) -> Refs d r (eq r (lit MsgW0) a b))
-    (held : forall (d r : V), (E r (lit MsgW0) -> MessageVoid) -> Refs d r (jump box (sat n (lit MsgW1))))
-    (cleanup : forall (d r : V) (k : V -> R), E r (lit MsgW0) -> (forall (x : V), Kind d x (k x)) ->
-      Refs d r (flockDrop d (fun (u : V) => eventForget d (fun (v : V) => read64 d (lit MsgW24) k))))
+        (loanDrop d (sat r (lit MsgW1)) (k r)))))
+    (last : forall (d r c : V) (a b : R), (E r (lit MsgW0) -> Refs d r c a) ->
+      ((E r (lit MsgW0) -> MessageVoid) -> Refs d r c b) -> Refs d r c (eq r (lit MsgW0) a b))
+    (held : forall (d r c : V), (E r (lit MsgW0) -> MessageVoid) ->
+      Refs d r c (jump box (sat n (lit MsgW1)) parent left))
+    (cleanup : forall (d r c : V) (body : R), E r (lit MsgW0) -> End d c body ->
+      Refs d r c (flockDrop d (fun (u : V) => eventForget d (fun (v : V) => body))))
+    (split : forall (d c : V) (k : V -> R) (a : R), (forall (x : V), Kind d x (k x)) ->
+      ((E c (lit MsgW0) -> MessageVoid) -> Child c a) -> End d c (eq c (lit MsgW0) (read64 d (lit MsgW24) k) a))
+    (nest : forall (c : V) (a b : R), (E c (lit MsgW0) -> MessageVoid) ->
+      (E parent (lit MsgW0) -> Child c a) -> ((E parent (lit MsgW0) -> MessageVoid) -> Child c b) ->
+      Child c (eq parent (lit MsgW0) a b))
+    (push : forall (c : V), E parent (lit MsgW0) -> Child c
+      (read64 c (lit MsgW0) (fun (m : V) => write64 c (lit MsgW0) (lit MsgW0)
+        (jump c m box (sat n (lit MsgW1))))))
+    (limit : forall (c : V), (E parent (lit MsgW0) -> MessageVoid) ->
+      Child c (jump box (sat n (lit MsgW1)) parent left))
     (select : forall (d x y : V) (a b : R), (E x y -> Kind d x a) ->
       ((E x y -> MessageVoid) -> Kind d x b) -> Kind d x (eq x y a b))
-    (reader : forall (d x : V), E x (lit MsgW5) -> Kind d x (pipeClose d (fun (u : V) => jump box (sat n (lit MsgW1)))))
-    (writer : forall (d x : V), E x (lit MsgW6) -> Kind d x (pipeClose d (fun (u : V) => jump box (sat n (lit MsgW1)))))
+    (reader : forall (d x : V), E x (lit MsgW5) -> Kind d x (pipeClose d (fun (u : V) => jump box (sat n (lit MsgW1)) parent left)))
+    (writer : forall (d x : V), E x (lit MsgW6) -> Kind d x (pipeClose d (fun (u : V) => jump box (sat n (lit MsgW1)) parent left)))
     (other : forall (d x : V), (E x (lit MsgW5) -> MessageVoid) -> (E x (lit MsgW6) -> MessageVoid) ->
-      Kind d x (jump box (sat n (lit MsgW1)))) =>
+      Kind d x (jump box (sat n (lit MsgW1)) parent left)) =>
   let z := lit MsgW0;
   let pred := fun (v : V) => sat v (lit MsgW1);
-  let next := jump box (pred n);
+  let next := jump box (pred n) parent left;
+  let resumeStep := jump parent left z left;
+  let visit := fun (c : V) => read64 c z (fun (m : V) => write64 c z z (jump c m box (pred n)));
+  let descend := fun (c : V) => eq parent z (visit c) next;
   let close := fun (d : V) => pipeClose d (fun (u : V) => next);
   let route := fun (d x : V) => eq x (lit MsgW5) (close d) (eq x (lit MsgW6) (close d) next);
-  let final := fun (d : V) => flockDrop d (fun (u : V) => eventForget d (fun (v : V) => read64 d (lit MsgW24) (route d)));
-  let test := fun (d r : V) => eq (pred r) z (final d) next;
+  let finish := fun (d c : V) => eq c z (read64 d (lit MsgW24) (route d)) (descend c);
+  let final := fun (d c : V) => flockDrop d (fun (u : V) => eventForget d (fun (v : V) => finish d c));
+  let test := fun (d r c : V) => eq (pred r) z (final d c) next;
   let drop := fun (d : V) => read64 d (lit MsgW32) (fun (r : V) => write64 d (lit MsgW32) (pred r)
-    (loanDrop d (pred r) (fun (u : V) => test d r)));
-  branch (ret z) (read64 (plus box (mul (pred n) (lit MsgW8))) (lit MsgW24) drop) empty
+    (loanDrop d (pred r) (test d r)));
+  branch (eq parent z (ret z) resumeStep) (read64 (plus box (mul (pred n) (lit MsgW8))) (lit MsgW24) drop)
+    (fun (done : E n z) => pop (ret z) resumeStep done empty resume)
     (fun (more : E n z -> MessageVoid) => take drop more (fun (d : V) =>
-      decrement d (test d) (fun (r : V) => last d (pred r) (final d) next
-        (fun (zero : E (pred r) z) => cleanup d (pred r) (route d) zero (fun (x : V) =>
-          select d x (lit MsgW5) (close d) (eq x (lit MsgW6) (close d) next) (reader d x)
-            (fun (no : E x (lit MsgW5) -> MessageVoid) =>
-              select d x (lit MsgW6) (close d) next (writer d x) (other d x no))))
-        (held d (pred r)))))
+      decrement d (test d) (fun (r c : V) => last d (pred r) c (final d c) next
+        (fun (zero : E (pred r) z) => cleanup d (pred r) c (finish d c) zero
+          (split d c (route d) (descend c) (fun (x : V) =>
+            select d x (lit MsgW5) (close d) (eq x (lit MsgW6) (close d) next) (reader d x)
+              (fun (no : E x (lit MsgW5) -> MessageVoid) =>
+                select d x (lit MsgW6) (close d) next (writer d x) (other d x no)))
+            (fun (live : E c z -> MessageVoid) => nest c (visit c) next live (push c) (limit c))))
+        (held d (pred r) c))))
 
 # Iterating over descriptors acquires exactly the selected description and
 # marks that same endpoint before advancing. Only the equality arm commits.
@@ -330,7 +386,7 @@ def MessageQueueLaw : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (loanTake : V -> (V -> R) -> R)
+    (loanTake : V -> V -> (V -> R) -> R)
     (jump : V -> V -> V -> V -> V -> R) (box n skip last i : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (split : forall (a b : R), (E i n -> S a) -> ((E i n -> MessageVoid) -> S b) -> S (eq i n a b))
@@ -340,7 +396,7 @@ def MessageQueueLaw : Prop :=
       S (read64 (plus box (mul i (lit MsgW8))) (lit MsgW24) k))
     (hold : forall (d : V) (k : V -> R), (forall (r : V), S (k r)) ->
       S (read64 d (lit MsgW32) (fun (r : V) => write64 d (lit MsgW32) (plus r (lit MsgW1))
-        (loanTake d (fun (u : V) => k r)))))
+        (loanTake d box (fun (u : V) => k r)))))
     (step : S (jump box n skip last (plus i (lit MsgW1)))),
     S (JMH_acquire V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
@@ -352,7 +408,7 @@ theorem MessageQueue : MessageQueueLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (loanTake : V -> (V -> R) -> R)
+    (loanTake : V -> V -> (V -> R) -> R)
     (jump : V -> V -> V -> V -> V -> R) (box n skip last i : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (split : forall (a b : R), (E i n -> S a) -> ((E i n -> MessageVoid) -> S b) -> S (eq i n a b))
@@ -362,25 +418,25 @@ theorem MessageQueue : MessageQueueLaw :=
       S (read64 (plus box (mul i (lit MsgW8))) (lit MsgW24) k))
     (hold : forall (d : V) (k : V -> R), (forall (r : V), S (k r)) ->
       S (read64 d (lit MsgW32) (fun (r : V) => write64 d (lit MsgW32) (plus r (lit MsgW1))
-        (loanTake d (fun (u : V) => k r)))))
+        (loanTake d box (fun (u : V) => k r)))))
     (step : S (jump box n skip last (plus i (lit MsgW1)))) =>
   let next := jump box n skip last (plus i (lit MsgW1));
   let acquire := fun (d : V) => read64 d (lit MsgW32) (fun (r : V) =>
-    write64 d (lit MsgW32) (plus r (lit MsgW1)) (loanTake d (fun (u : V) => next)));
+    write64 d (lit MsgW32) (plus r (lit MsgW1)) (loanTake d box (fun (u : V) => next)));
   split (write64 box (lit MsgW8) skip (write64 box (lit MsgW16) last
       (write64 box (lit MsgW0) n (ret (lit MsgW0)))))
     (read64 (plus box (mul i (lit MsgW8))) (lit MsgW24) acquire) publish
     (fun (more : E i n -> MessageVoid) => slot acquire more
       (fun (d : V) => hold d (fun (r : V) => next) (fun (r : V) => step)))
 
-# A held receiver cannot have any control buffer. Check the loan word on
-# the peer's own ring, not the sender's. The same ring supplies the box.
+# A control buffer requires eligibility on the actual receiving ring.
 def MessageGuardLaw : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (carrier : V -> (V -> R) -> R)
     (hold : V -> V -> V -> V -> (V -> R) -> R)
     (parse : V -> V -> V -> (V -> R) -> R)
     (payload : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
@@ -391,20 +447,20 @@ def MessageGuardLaw : Prop :=
       (forall (q ring c size h : V), G q ring c size h (k q ring c size h)) ->
       S (read64 desc (lit MsgW8) (fun (p : V) => read64 p (lit MsgW0) (fun (q : V) =>
         read64 q (lit MsgW56) (fun (ring : V) => read64 hdr (lit MsgW32) (fun (c : V) =>
-          read64 hdr (lit MsgW40) (fun (size : V) => read64 ring (lit MsgW131080) (k q ring c size))))))))
+          read64 hdr (lit MsgW40) (fun (size : V) => carrier ring (k q ring c size))))))))
     (split : forall (q ring c size h x : V) (a b : R),
       (E x (lit MsgW0) -> G q ring c size h a) ->
       ((E x (lit MsgW0) -> MessageVoid) -> G q ring c size h b) ->
       G q ring c size h (eq x (lit MsgW0) a b))
-    (free : forall (q ring c size h : V), E h (lit MsgW0) ->
+    (free : forall (q ring c size h : V), (E h (lit MsgW0) -> MessageVoid) ->
       G q ring c size h (go desc vec slots opts total q (sat ring (lit MsgW2048)) c size))
     (plain : forall (q ring c size h : V), E size (lit MsgW0) ->
       G q ring c size h (go desc vec slots opts total q (sat ring (lit MsgW2048)) c size))
-    (blocked : forall (q ring c size h : V), (E h (lit MsgW0) -> MessageVoid) ->
+    (blocked : forall (q ring c size h : V), E h (lit MsgW0) ->
       (E size (lit MsgW0) -> MessageVoid) -> G q ring c size h (ret (lit MsgW18446744073709551521))),
     S (PMS4 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      hold parse payload go desc hdr vec slots opts total)
+      carrier hold parse payload go desc hdr vec slots opts total)
 
 theorem MessageGuard : MessageGuardLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -412,6 +468,7 @@ theorem MessageGuard : MessageGuardLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (carrier : V -> (V -> R) -> R)
     (hold : V -> V -> V -> V -> (V -> R) -> R)
     (parse : V -> V -> V -> (V -> R) -> R)
     (payload : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
@@ -422,24 +479,24 @@ theorem MessageGuard : MessageGuardLaw :=
       (forall (q ring c size h : V), G q ring c size h (k q ring c size h)) ->
       S (read64 desc (lit MsgW8) (fun (p : V) => read64 p (lit MsgW0) (fun (q : V) =>
         read64 q (lit MsgW56) (fun (ring : V) => read64 hdr (lit MsgW32) (fun (c : V) =>
-          read64 hdr (lit MsgW40) (fun (size : V) => read64 ring (lit MsgW131080) (k q ring c size))))))))
+          read64 hdr (lit MsgW40) (fun (size : V) => carrier ring (k q ring c size))))))))
     (split : forall (q ring c size h x : V) (a b : R),
       (E x (lit MsgW0) -> G q ring c size h a) ->
       ((E x (lit MsgW0) -> MessageVoid) -> G q ring c size h b) ->
       G q ring c size h (eq x (lit MsgW0) a b))
-    (free : forall (q ring c size h : V), E h (lit MsgW0) ->
+    (free : forall (q ring c size h : V), (E h (lit MsgW0) -> MessageVoid) ->
       G q ring c size h (go desc vec slots opts total q (sat ring (lit MsgW2048)) c size))
     (plain : forall (q ring c size h : V), E size (lit MsgW0) ->
       G q ring c size h (go desc vec slots opts total q (sat ring (lit MsgW2048)) c size))
-    (blocked : forall (q ring c size h : V), (E h (lit MsgW0) -> MessageVoid) ->
+    (blocked : forall (q ring c size h : V), E h (lit MsgW0) ->
       (E size (lit MsgW0) -> MessageVoid) -> G q ring c size h (ret (lit MsgW18446744073709551521))) =>
   let z := lit MsgW0;
   let refused := ret (lit MsgW18446744073709551521);
   let next := fun (q ring c size : V) => go desc vec slots opts total q (sat ring (lit MsgW2048)) c size;
-  observe (fun (q r c n h : V) => eq h z (next q r c n) (eq n z (next q r c n) refused))
-    (fun (q r c n h : V) => split q r c n h h (next q r c n) (eq n z (next q r c n) refused)
-      (free q r c n h) (fun (held : E h z -> MessageVoid) =>
-        split q r c n h n (next q r c n) refused (plain q r c n h) (blocked q r c n h held)))
+  observe (fun (q r c n h : V) => eq h z (eq n z (next q r c n) refused) (next q r c n))
+    (fun (q r c n h : V) => split q r c n h h (eq n z (next q r c n) refused) (next q r c n)
+      (fun (held : E h z) => split q r c n h n (next q r c n) refused (plain q r c n h) (blocked q r c n h held))
+      (free q r c n h))
 
 # Inspect each supplied integer, pass the destination box to the admission
 # check, and stage its result only if the result is not an errno.
@@ -484,3 +541,103 @@ theorem MessageStage : MessageStageLaw :=
   let stage := fun (d : V) => write64 (plus box (mul i (lit MsgW8))) (lit MsgW24) d next;
   source (fun (d : V) => lt d (lit MsgW9223372036854775808) (stage d) (ret d))
     (fun (d : V) => check d (stage d) (fun (ok : Ok d) => store d next ok loop))
+
+# Only a busy parse on an open, blocking pair can request replay.
+# The successful payload continuation is arbitrary in this error-path law.
+def MessagePressureLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (carrier : V -> (V -> R) -> R)
+    (hold : V -> V -> V -> V -> (V -> R) -> R)
+    (parse : V -> V -> V -> (V -> R) -> R)
+    (payload : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (go : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (desc vec slots opts total q box control size : V)
+    (S : R -> Prop) (F : V -> R -> Prop) (E : V -> V -> Prop)
+    (inspect : forall (fail pass : V -> R), (forall (n : V), F n (fail n)) ->
+      S (parse box control size (fun (n : V) => lt (lit MsgW253) n (fail n) (pass n))))
+    (split : forall (n x y : V) (a b : R), (E x y -> F n a) ->
+      ((E x y -> MessageVoid) -> F n b) -> F n (eq x y a b))
+    (other : forall (n : V), (E n (lit PressureAgain) -> MessageVoid) -> F n (ret n))
+    (states : forall (n : V) (k : V -> V -> R), E n (lit PressureAgain) ->
+      (forall (tx rx : V), F n (k tx rx)) ->
+      F n (read64 desc (lit MsgW8) (fun (p : V) =>
+        read64 p (lit MsgW24) (fun (tx : V) => read64 q (lit MsgW24) (k tx)))))
+    (broken : forall (n tx rx : V), E n (lit PressureAgain) ->
+      (E (bor (band tx (lit MsgW2)) (band rx (lit MsgW1))) (lit MsgW0) -> MessageVoid) ->
+      F n (ret (wrap (lit MsgW0) (lit MsgW32))))
+    (nowait : forall (n : V), E n (lit PressureAgain) ->
+      (E (band opts (lit PressureDontWait)) (lit MsgW0) -> MessageVoid) -> F n (ret n))
+    (status : forall (n : V) (k : V -> R), (forall (flags : V), F n (k flags)) ->
+      F n (read64 desc (lit MsgW16) k))
+    (nonblock : forall (n flags : V), E n (lit PressureAgain) ->
+      (E (band flags (lit MsgW2048)) (lit MsgW0) -> MessageVoid) -> F n (ret n))
+    (retry : forall (n tx rx flags : V), E n (lit PressureAgain) ->
+      E (bor (band tx (lit MsgW2)) (band rx (lit MsgW1))) (lit MsgW0) ->
+      E (band opts (lit PressureDontWait)) (lit MsgW0) -> E (band flags (lit MsgW2048)) (lit MsgW0) ->
+      F n (ret (lit PressureRetry))),
+    S (JMS4_parse V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      carrier hold parse payload go desc vec slots opts total q box control size)
+
+theorem MessagePressure : MessagePressureLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (carrier : V -> (V -> R) -> R)
+    (hold : V -> V -> V -> V -> (V -> R) -> R)
+    (parse : V -> V -> V -> (V -> R) -> R)
+    (payload : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (go : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (desc vec slots opts total q box control size : V)
+    (S : R -> Prop) (F : V -> R -> Prop) (E : V -> V -> Prop)
+    (inspect : forall (fail pass : V -> R), (forall (n : V), F n (fail n)) ->
+      S (parse box control size (fun (n : V) => lt (lit MsgW253) n (fail n) (pass n))))
+    (split : forall (n x y : V) (a b : R), (E x y -> F n a) ->
+      ((E x y -> MessageVoid) -> F n b) -> F n (eq x y a b))
+    (other : forall (n : V), (E n (lit PressureAgain) -> MessageVoid) -> F n (ret n))
+    (states : forall (n : V) (k : V -> V -> R), E n (lit PressureAgain) ->
+      (forall (tx rx : V), F n (k tx rx)) ->
+      F n (read64 desc (lit MsgW8) (fun (p : V) =>
+        read64 p (lit MsgW24) (fun (tx : V) => read64 q (lit MsgW24) (k tx)))))
+    (broken : forall (n tx rx : V), E n (lit PressureAgain) ->
+      (E (bor (band tx (lit MsgW2)) (band rx (lit MsgW1))) (lit MsgW0) -> MessageVoid) ->
+      F n (ret (wrap (lit MsgW0) (lit MsgW32))))
+    (nowait : forall (n : V), E n (lit PressureAgain) ->
+      (E (band opts (lit PressureDontWait)) (lit MsgW0) -> MessageVoid) -> F n (ret n))
+    (status : forall (n : V) (k : V -> R), (forall (flags : V), F n (k flags)) ->
+      F n (read64 desc (lit MsgW16) k))
+    (nonblock : forall (n flags : V), E n (lit PressureAgain) ->
+      (E (band flags (lit MsgW2048)) (lit MsgW0) -> MessageVoid) -> F n (ret n))
+    (retry : forall (n tx rx flags : V), E n (lit PressureAgain) ->
+      E (bor (band tx (lit MsgW2)) (band rx (lit MsgW1))) (lit MsgW0) ->
+      E (band opts (lit PressureDontWait)) (lit MsgW0) -> E (band flags (lit MsgW2048)) (lit MsgW0) ->
+      F n (ret (lit PressureRetry))) =>
+  let z := lit MsgW0;
+  let busy := lit PressureAgain;
+  let stopped := fun (tx rx : V) => bor (band tx (lit MsgW2)) (band rx (lit MsgW1));
+  let dont := band opts (lit PressureDontWait);
+  let nb := fun (flags : V) => band flags (lit MsgW2048);
+  let pipe := ret (wrap z (lit MsgW32));
+  let wait := ret (lit PressureRetry);
+  let check := fun (n flags : V) => eq (nb flags) z wait (ret n);
+  let load := fun (n : V) => read64 desc (lit MsgW16) (check n);
+  let mode := fun (n : V) => eq dont z (load n) (ret n);
+  let live := fun (n tx rx : V) => eq (stopped tx rx) z (mode n) pipe;
+  let probe := fun (n : V) => read64 desc (lit MsgW8) (fun (p : V) =>
+    read64 p (lit MsgW24) (fun (tx : V) => read64 q (lit MsgW24) (live n tx)));
+  inspect (fun (n : V) => eq n busy (probe n) (ret n))
+    (MsgAccepted V R lit ret eq lt read64 hold payload desc vec slots opts total q box)
+    (fun (n : V) => split n n busy (probe n) (ret n)
+      (fun (full : E n busy) => states n (live n) full (fun (tx rx : V) =>
+        split n (stopped tx rx) z (mode n) pipe
+          (fun (openPair : E (stopped tx rx) z) => split n dont z (load n) (ret n)
+            (fun (blocking : E dont z) => status n (check n) (fun (flags : V) =>
+              split n (nb flags) z wait (ret n) (retry n tx rx flags full openPair blocking)
+                (nonblock n flags full))) (nowait n full))
+          (broken n tx rx full))) (other n))

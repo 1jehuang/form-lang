@@ -65,6 +65,9 @@ class ProcRegister(unittest.TestCase):
         fd = 'p = addr nsDescriptor\nv = call nsDir p 0x416d\nif v == 0 goto bad\n'
         boot = 'v = call procBoot\nif v == 0 goto bad\n'
         for law, old, new, before, after in (
+            (b'ApiStopChecked', boot.replace('procBoot', 'apiBoot'),
+             boot.splitlines(True)[0].replace('procBoot', 'apiBoot'),
+             'requireNode mounted ingest', 'ingest'),
             (b'ProcStopChecked', boot, 'v = call procBoot\n',
              'requireNode ok start', 'start'),
             (b'BootOrderChecked', fd + boot, boot + fd,

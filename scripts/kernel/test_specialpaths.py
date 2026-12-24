@@ -62,6 +62,8 @@ class SpecialPaths(unittest.TestCase):
     def test_repinned(self):
         baseline = self._valid_frame('Names')
         changes = [
+            ('if hit == 5 goto deny', 'if hit == 4 goto deny',
+             'eq mount (lit 0x5) deny ordinary', 'eq mount (lit 0x4) deny ordinary'),
             ('hit = load64 p 40', 'hit = load64 p 32',
              'read64 state (lit 0x28) (fun (phase', 'read64 state (lit 0x20) (fun (phase'),
             ('p = addr nsProc\nhit = call nsInside p path', 'p = addr nsProc\nhit = call nsInside path p',

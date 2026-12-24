@@ -56,7 +56,11 @@ python3 -B -Werror -m unittest -v \
     test_unixmessages test_unixnames test_unixpaths test_unixrights test_unnamed test_userattrs \
     test_vectoradvice test_vectorstaging test_vmaguards test_waitdescriptor test_watchfile \
     test_rootidentity test_rootpeers test_rootsignals test_rootstat test_waitrestart \
-    test_pairlease test_pairloan test_loancycle test_pairtransfer test_corelimit test_namedpass test_senderprobe test_streamtag test_console_node test_killtid test_detachcwd test_widethreads \
+    test_pairlease test_pairloan test_loancycle test_pairtransfer test_pairrelay test_rightswait test_rightspressure \
+    test_corelimit test_namedpass test_senderprobe test_streamtag test_console_node \
+    test_killtid test_detachcwd test_widethreads test_apizone test_apiseed test_apiproc \
+    test_apistat test_apistats test_apitable test_apihard test_apitmp test_apiopen \
+    test_apiprobe test_apipaths \
     test_watchnames test_wayland test_waylandpath test_workstationapps test_zeromap
 # Boot images, PTY conformance, application and installed-agent scenarios.
 python3 -B -Werror -m unittest -v \
