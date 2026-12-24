@@ -17,7 +17,8 @@ else:
 
 
 ROOT_BYTES = 256 << 20
-ROOT_ERRORS = ('PCI slot', 'controller', 'namespace', 'GPT', 'Btrfs', 'file', 'quiesce', 'digest')
+ROOT_ERRORS = ('PCI slot', 'controller', 'namespace', 'GPT', 'Btrfs', 'file', 'quiesce', 'digest',
+               'NVMe completion wait exhausted', 'NVMe malformed or error completion')
 
 
 def _gpt(disk):
@@ -91,7 +92,7 @@ def media(d, image, initrd):
 
 def decode(wire, code):
     """Entry.form's framed channels. Application text cannot forge a completion."""
-    if len(wire) == 1 and 65 <= wire[0] <= 72 and code == 1 + 2 * wire[0]:
+    if len(wire) == 1 and 65 <= wire[0] < 65 + len(ROOT_ERRORS) and code == 1 + 2 * wire[0]:
         raise ValueError(f'Form root rejected: {ROOT_ERRORS[wire[0] - 65]}')
     streams = {1: bytearray(), 2: bytearray(), 3: bytearray()}
     p = 0
@@ -126,7 +127,7 @@ def boot(work, loader, supervisor, initrd):
                '-device', 'isa-debug-exit,iobase=0xf4,iosize=4',
                '-drive', 'file=nvme.raw,format=raw,if=none,id=boot,snapshot=on',
                '-device', 'nvme,drive=boot,serial=FORMTCG,bootindex=1,bus=pcie.0,addr=0x5']
-        # One synchronous read per 4 KiB plus a complete file digest under
+        # Synchronous PRP reads up to 64 KiB plus a complete file digest under
         # TCG. Bound wall time as well as the separate guest polling budget.
         seconds = min(600, 90 + len(initrd) // (128 << 10))
         result = subprocess.run(cmd, cwd=d, env={'LC_ALL': 'C', 'TMPDIR': tmp},

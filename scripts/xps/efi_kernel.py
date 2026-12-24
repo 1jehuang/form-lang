@@ -10,7 +10,7 @@ if __package__:
 else:
     from guest_build import run
 
-PROFILE = '7b48d4e68b91b44eb36e123065c9140e59f0c0bc280297203b5b0d0887b97104'
+PROFILE = 'd52ebf2002eaa7f82558a8f0f00544afa9822dc1ff1ada0f98ad3f26c27af85f'
 MODULES = ('EfiEntry', 'EfiLoad', 'NvQueue', 'NvController', 'RootGpt', 'BtMap', 'BtFile', 'RootDigest', 'RootBoot')
 DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiLayout', 'NvQueuePlan', 'NvPlan', 'RootGptPlan',
         'BtMapFlow', 'BtFilePlan', 'RootDigestPlan', 'RootPlan')
@@ -20,16 +20,16 @@ DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiLayout', 'NvQueuePlan', 'NvP
 # instructions checked by Form. The full RX bytes must agree in ELF/PE.
 ADAPTER = '81ac05223de3d5d624213caaae9457196b58f51f2fbfa2469da1e5baad164d01'
 RAW_SIZE = 413
-RX_SIZE = 25862
+RX_SIZE = 25886
 RX_FILE = 0x6600
 DATA_RVA = 0x8000
 DATA_FILE = 0x6a00
-LINKED = 1717
+LINKED = 1719
 # Hash the ordered assembly files and the complete operation/effect
 # report together, separated by NULs (none of the parts are binary).
 # The independently checked ELF, ABI relocation and PE links still apply.
 WORK = {
-    'EfiProfile': 'c35639d90468904c20834d39936be9749421444729cd1aca3f706de7accfbfcc',
+    'EfiProfile': '29cd0a1aabee6004daa3dfde6f704b08709e7a59a9f27c17303af14dadde8bb7',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
     'MountContract': '4d189b3138416fcb6e65b70c67c4a99588955ba0ae163a26e73ddf81274633df',
     'SocketContract': 'd6c9f3bd204ebee15a5d881093f2f99a0559671d8f4a84aa9231ec9de09e4fa9',
