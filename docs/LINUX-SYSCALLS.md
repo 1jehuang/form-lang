@@ -5,7 +5,7 @@ explicit x86-64 ABI. The goal is to run selected programs, **not** to fill
 in the Linux syscall table. This is not the fixed serial service, the host
 compiler's ABI, or a claim of Linux equivalence.
 
-* **Core (113):** the interfaces selected for new guest code, loaders and
+* **Core (114):** the interfaces selected for new guest code, loaders and
   runtimes, subject to the restrictions below.
 * **Compatibility only (38):** a frozen exception list for existing binaries.
   Keep working callers running. Do not add older spellings or design new
@@ -13,7 +13,7 @@ compiler's ABI, or a claim of Linux equivalence.
   of syscalls deprecated by Linux.
 * **Everything else:** return raw `-ENOSYS` (`-38`). The entire saved RAX
   matters. There is no truncation, forwarding to the host, x32 translation
-  or alternate legacy dispatch. The 361 holes below 512 and all higher
+  or alternate legacy dispatch. The 360 holes below 512 and all higher
   unsigned numbers are misses. This excludes old calls such as `getdents`
   (78) and `ustat` (136), but also `clone3` (435) and `openat2` (437).
 
@@ -70,7 +70,7 @@ or external network access.
 | [statCall](../scripts/kernel/Stat.form) | `5 fstat`, `217 getdents64`, `262 newfstatat`, `267 readlinkat`, `332 statx`, `439 faccessat2` | `4 stat`, `6 lstat`, `21 access`, `89 readlink`, `269 faccessat` | Guest namespace; synthetic device and timestamps, checked flag subsets. |
 | [fsMeta](../scripts/kernel/Names.form) | `79 getcwd`, `80 chdir`, `81 fchdir`, `95 umask`, `258 mkdirat`, `263 unlinkat`, `316 renameat2` | `82 rename`, `83 mkdir`, `84 rmdir`, `87 unlink`, `264 renameat` | Guest paths only; rename flags are zero or no-replace. |
 | [links](../scripts/kernel/Links.form) | `266 symlinkat` | `88 symlink` | Symlinks inside the guest namespace. |
-| [storageCall](../scripts/kernel/Storage.form) | `137 statfs`, `138 fstatfs`, `326 copy_file_range` | — | Scratch volume, no host filesystem. Copy flags must be zero. |
+| [storageCall](../scripts/kernel/Storage.form) | `137 statfs`, `138 fstatfs`, `165 mount`, `326 copy_file_range` | — | Scratch volume, no host filesystem. Copy flags must be zero. |
 | [memCall](../scripts/kernel/Memory.form) | `9 mmap`, `10 mprotect`, `11 munmap`, `25 mremap`, `28 madvise` | `12 brk` | Private, bounded mappings. No simultaneous write and execute. |
 | [pid](../scripts/kernel/Linux.form) | `39 getpid` | — | Guest process ID. |
 | [tid](../scripts/kernel/Linux.form) | `186 gettid` | — | Guest thread ID. |

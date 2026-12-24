@@ -1430,7 +1430,7 @@ def route_abi():
                 routes[key] = tags[-1]
                 continue
         raise ValueError(f'unexpected RouteProbe assertion: {line!r}')
-    if (len(tags) != 35 or tags[0] != 'Gate_Miss' or len(routes) != 151
+    if (len(tags) != 35 or tags[0] != 'Gate_Miss' or len(routes) != 152
             or set(routes.values()) != set(tags[1:])):
         raise ValueError('frozen routing ABI changed')
     return routes

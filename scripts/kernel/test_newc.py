@@ -19,7 +19,7 @@ def entry(name, data=b'', mode=0o100755, links=1, major=0, minor=0):
     return head + bytes(-len(head) % 4) + data + bytes(-len(data) % 4)
 
 
-INIT = entry(b'./init', b'abc')
+INIT = entry(b'./init', b'abc', mode=0o100755)
 END = entry(b'TRAILER!!!', mode=0)
 
 
@@ -30,7 +30,7 @@ class Newc(unittest.TestCase):
         cls.addClassCleanup(tmp.cleanup)
         cls.d = Path(tmp.name)
         objects = []
-        for stem in ('Archive', 'NewcFixture'):
+        for stem in ('Archive', 'Names', 'NewcFixture'):
             flags = ['--unverified'] if stem == 'NewcFixture' else []
             asm = cls.d / (stem + '.s')
             subprocess.run([FORM, *flags, '--assembly', K / (stem + '.form'), asm],
@@ -74,6 +74,31 @@ class Newc(unittest.TestCase):
         for offset, patch in ((5, b'2'), (6, b'G'), (54, b'FFFFFFFF'), (94, b'FFFFFFFF'), (109, b'1')):
             self.translate(INIT[:offset] + patch + INIT[offset+len(patch):] + END, 1)
 
+    def test_namespace(self):
+        tree = (entry(b'./bin/x', b'x', mode=0o100640) + entry(b'bin', mode=0o40710)
+                + entry(b'var/empty', mode=0o40700) + entry(b'z', mode=0o100000))
+        self.translate(INIT + tree + END)
+        for a, b in ((b'a', b'a/b'), (b'a/b', b'a'), (b'./a', b'a')):
+            self.translate(INIT + entry(a) + entry(b) + END, 1)
+        self.translate(INIT + entry(b'a') + entry(b'a/b', mode=0o40700) + END, 1)
+        self.translate(entry(b'init', b'abc', mode=0o100644) + END, 1)
+        self.translate(INIT + entry(b'a' * 4095) + END, 1)
+        self.translate(INIT + entry(b'a' * 4094) + END)
+
+    def test_direct_flags(self):
+        raw = self.translate(INIT + END)
+        self.assertEqual(self.translate(raw), raw)
+        for bit in range(64):
+            self.translate(raw[:104] + struct.pack('<Q', 1 << bit) + raw[112:], 1)
+
+    def test_padding_counts_bytes(self):
+        # Place nonzero header and body bytes immediately after every pad size.
+        for n in range(4):
+            x = entry(b'x' * (n + 1), b'X' * (n + 1))
+            self.translate(INIT + x + entry(b'z', b'Z') + END + bytes(17))
+        for i in (0, 1, 3, 7, 8, 15, 16):
+            self.translate(INIT + END + bytes(i) + b'!' + bytes(16 - i), 1)
+
     def test_limit(self):
         records = INIT + b''.join(entry(str(i).encode()) for i in range(8191))
         self.translate(records + END)
@@ -85,9 +110,9 @@ class Newc(unittest.TestCase):
         profile = (K / 'Architecture.form').read_text()
         for stem in ('Words', 'ArchiveFlow', 'NewcFlow'):
             (self.d / (stem + '.form')).write_bytes((K / (stem + '.form')).read_bytes())
-        for old, new, cut in [('x < 110', 'x < 109', 'record'), ('kVacant next x', 'kVacant next 0', 'record'),
+        for old, new, cut in [('x < 110', 'x < 109', 'record'), ('newcClear next x', 'newcClear next 0', 'record'),
                               ('entries == 8192', 'entries == 8193', 'ordinary'),
-                              ('kind != 8192', 'kind != 40960', 'indexName')]:
+                              ('kind != 8192', 'kind != 40960', 'indexName'), ('x = x & 73', 'x = x & 511', 'indexName')]:
             self.assertEqual(source[source.index('proc newcBoot '):].count(old), 1)
             path = self.d / 'Archive.form'
             prefix, tail = source.split('proc newcBoot ')

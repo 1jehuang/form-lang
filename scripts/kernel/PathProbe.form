@@ -1,0 +1,114 @@
+system
+# Guest-only path-fixture/item. Create a temporary symlink in the private namespace.
+# Refuse to issue even the first syscall outside the Form guest user selector.
+string parent "path-fixture"
+string child "item"
+string target "/path-fixture/item"
+string linkName "/tmp/path-link"
+space info 144
+const EBADF 0xfffffffffffffff7
+
+machine .text
+machine .globl _start
+machine _start:
+machine mov %cs, %ax
+machine cmp $0x23, %ax
+machine jne 1f
+machine call probe
+machine mov %eax, %edi
+machine mov $60, %eax
+machine syscall
+machine 1:
+machine ud2
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine xor %r8d, %r8d
+machine syscall
+machine ret
+
+proc verify fd status kind
+local r p copy mask n
+p = addr info
+r = call raw 72 fd 1 0 0
+if r != 1 goto fail
+r = call raw 72 fd 3 0 0
+if r != status goto fail
+r = call raw 5 fd p 0 0
+if r != 0 goto fail
+r = load32 p 24
+r = r & 0xf000
+if r != kind goto fail
+r = call raw 0 fd p 1 0
+if r != EBADF goto fail
+r = call raw 1 fd p 0 0
+if r != EBADF goto fail
+r = call raw 8 fd 0 0 0
+if r != EBADF goto fail
+r = call raw 16 fd 0x541b p 0
+if r != EBADF goto fail
+r = call raw 73 fd 5 0 0
+if r != EBADF goto fail
+r = call raw 217 fd p 144 0
+if r != EBADF goto fail
+store32 p fd
+store32 p 1 4
+r = call raw 7 p 1 0 0
+if r != 1 goto fail
+r = load16 p 6
+if r != 32 goto fail
+if fd >= 64 goto fail
+mask = 1
+mask = mask << fd
+store64 p mask
+n = fd + 1
+r = call raw 23 n p 0 0
+if r != EBADF goto fail
+copy = call raw 32 fd 0 0 0
+r = call raw 72 copy 3 0 0
+if r != status goto fail
+r = call raw 3 copy 0 0 0
+if r != 0 goto fail
+r = call raw 72 fd 4 0 0
+if r != EBADF goto fail
+return 0
+fail:
+return 1
+end
+
+proc probe
+local dir file p r src
+p = addr parent
+dir = call raw 257 0xffffff9c p 0x2b0000 0
+r = call verify dir 0x230000 0x4000
+if r != 0 goto fail
+p = addr child
+file = call raw 257 dir p 0x2a0000 0
+r = call verify file 0x220000 0x8000
+if r != 0 goto fail
+r = call raw 257 dir p 0x2b0000 0
+if r != 0xffffffffffffffec goto fail
+r = call raw 3 file 0 0 0
+if r != 0 goto fail
+src = addr target
+p = addr linkName
+r = call raw 88 src p 0 0
+if r != 0 goto fail
+file = call raw 257 dir p 0x2a0000 0
+r = call verify file 0x220000 0xa000
+if r != 0 goto fail
+r = call raw 3 file 0 0 0
+if r != 0 goto fail
+file = call raw 257 dir p 0x280000 0
+r = call verify file 0x200000 0x8000
+if r != 0 goto fail
+r = call raw 3 file 0 0 0
+if r != 0 goto fail
+r = call raw 3 dir 0 0 0
+return r
+fail:
+return 1
+end

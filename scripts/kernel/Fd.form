@@ -38,9 +38,14 @@ return 0
 end
 
 proc fdData num
-local p
+local p flags
 p = call fdEntry num
 if p == 0 goto done
+flags = load64 p 16
+flags = flags & 0x200000
+if flags == 0 goto readable
+return 0
+readable:
 p = load64 p
 if p == 0 goto done
 p = load64 p 8
@@ -160,7 +165,7 @@ return num
 end
 
 proc fdInstall num node flags kind
-local p refs idx clo
+local p refs idx clo bits
 p = addr fdStore
 p = p + 4096
 idx = 0
@@ -173,9 +178,19 @@ if idx < FD_MAX goto scan
 idx = 0 -% 24
 return idx
 found:
+# Pipe, socket and device objects are not necessarily namespace vnodes.
+if kind != 0 goto prepareFlags
+node = call mtSnapshot node idx
+prepareFlags:
 clo = flags & FD_CLO
 clo = clo >> 19
+bits = flags & 0x200000
+if bits == 0 goto ordinary
+flags = flags & 0x230000
+goto saveFlags
+ordinary:
 flags = flags & 0x119c03
+saveFlags:
 store64 p node
 store64 p 0 8
 store64 p flags 16
@@ -244,6 +259,12 @@ end
 proc fdOpen dir path flags mode
 local num node kind bits access canon err check
 flags = flags & 0xffffffff
+# O_PATH ignores access, creation and status bits. CLOEXEC belongs to the slot.
+bits = flags & 0x200000
+if bits == 0 goto ordinary
+flags = flags & 0x2b0000
+goto allocate
+ordinary:
 access = flags & 3
 if access == 3 goto invalid
 # access, create/excl/noctty/trunc, append/nonblock, dsync/largefile,
@@ -252,6 +273,7 @@ bits = flags & 0xffe4603c
 if bits != 0 goto invalid
 bits = flags & 0x10040
 if bits == 0x10040 goto invalid
+allocate:
 num = call fdFree 0
 if num >= FD_MAX goto full
 bits = flags & 0xc0
@@ -297,7 +319,11 @@ if bits == 0xc0 goto exists
 if kind != 0 goto install
 bits = load64 node 32
 bits = bits & 0xf000
-if bits == 0xa000 goto looped
+if bits != 0xa000 goto content
+bits = flags & 0x200000
+if bits == 0 goto looped
+goto regular
+content:
 bits = load64 node 8
 if bits != 0 goto regular
 bits = flags & 0x243
@@ -621,6 +647,9 @@ if arg == 1030 goto minimumClo
 if arg == 1 goto getfd
 if arg == 2 goto setfd
 if arg == 3 goto getfl
+flags = load64 desc 16
+bits = flags & 0x200000
+if bits != 0 goto bad
 if arg == 4 goto setfl
 if arg < 5 goto invalid
 if arg > 7 goto invalid
@@ -702,6 +731,9 @@ return result
 descriptor:
 p = call fdEntry dir
 if p == 0 goto bad
+type = load64 p 16
+type = type & 0x200000
+if type != 0 goto bad
 node = load64 p
 mode = path
 if node == 0 goto protected
@@ -710,6 +742,12 @@ p = addr nsState
 cap = load64 p 40
 result = load64 node 40
 if result <= cap goto protected
+type = load64 node 56
+if type != 0 goto protected
+type = load64 node 48
+if type == 2 goto protected
+if type == 3 goto protected
+if type == 5 goto protected
 type = load64 node 32
 type = type & 0xf000
 mode = mode & 511
@@ -825,6 +863,15 @@ if desc == 0 goto bad
 node = load64 desc
 kind = load64 desc 24
 if op == 3 goto closefile
+tmp = load64 desc 16
+tmp = tmp & 0x200000
+if tmp == 0 goto ordinary
+if op == 32 goto control
+if op == 33 goto control
+if op == 72 goto control
+if op == 292 goto control
+goto bad
+ordinary:
 if op == 8 goto seek
 if op == 16 goto controlIO
 if op == 74 goto syncfile

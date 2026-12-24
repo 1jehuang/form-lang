@@ -18,10 +18,10 @@ def Plan_fsCreate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let page := lit 0x1000;
   let buf := plus buffers (lit 0x2000);
   let typ := band mode (lit 0xf000);
-  let install := fun (data : V) => fun (mask : V) =>
+  let install := fun (mount : V) => fun (data : V) => fun (mask : V) =>
     let perms := bor (band mode (bxor mask (lit 0x1ff))) typ;
     let add := fun (ptr : V) => fun (cap : V) =>
-      insert path perms ptr z cap (fun (node : V) => ret node);
+      insert path perms ptr z cap (fun (node : V) => eq node z bad (store node (lit 0x30) mount (ret node)));
     eq typ (lit 0x4000) (add data z)
       (eq typ (lit 0x8000)
         (alloc page (fun (ptr : V) => eq ptr z bad (add ptr page))) bad);
@@ -29,7 +29,8 @@ def Plan_fsCreate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     copy buf path n (fun (ignored : V) =>
       write8 (plus buf n) z z (lookup buf (fun (dir : V) =>
         eq dir z bad (read64 dir (lit 0x8) (fun (data : V) =>
-          eq data z (read64 state (lit 0x20) (install data)) bad)))));
+          eq data z (read64 dir (lit 0x30) (fun (mount : V) =>
+      eq mount (lit 0x2) bad (eq mount (lit 0x3) bad (eq mount (lit 0x5) bad (read64 state (lit 0x20) (install mount data)))))) bad)))));
   read64 state (lit 0x8) (fun (count : V) =>
     lt count (lit 0x10000)
       (lookup path (fun (node : V) => eq node z
@@ -121,11 +122,15 @@ def Plan_nsMove (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (length : V -> (V -> R) -> R)
     (saveName : V -> (V -> R) -> R)
     (slot : V -> (V -> R) -> R)
+    (up : V -> V -> (V -> R) -> R)
     (prepare : V -> V -> V -> V -> V -> V -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state node dest flags : V) : R :=
+    (state buffers node dest flags : V) : R :=
   let z := lit 0x0;
   let fail := fun (code : W64) => ret (wrap z (lit code));
+  let bad := fail 0x1e;
+  let buf := plus buffers (lit 0x2000);
+  let proceed :=
   read64 node z (fun (old : V) => read64 node (lit 0x8) (fun (data : V) =>
     read64 state (lit 0x28) (fun (limit : V) => lookup dest (fun (target : V) =>
       let allow := prepare node dest old data limit target;
@@ -134,7 +139,14 @@ def Plan_nsMove (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (eq other z (fail 0x15) allow);
       eq target z allow (eq flags z (eq target node (ret z)
         (read64 target (lit 0x28) (fun (ino : V) =>
-          lt limit ino (read64 target (lit 0x8) compatible) (fail 0x1e)))) (fail 0x11))))))
+          lt limit ino (read64 target (lit 0x38) (fun (root : V) => eq root z (read64 target (lit 0x30) (fun (mount : V) =>
+      eq mount (lit 0x2) (fail 0x1e) (eq mount (lit 0x3) (fail 0x1e) (eq mount (lit 0x5) (fail 0x1e) (read64 target (lit 0x8) compatible))))) (fail 0x1e))) (fail 0x1e)))) (fail 0x11))))));
+  read64 node (lit 0x38) (fun (root : V) => eq root z (read64 node (lit 0x30) (fun (mount : V) =>
+      eq mount (lit 0x2) bad (eq mount (lit 0x3) bad (eq mount (lit 0x5) bad (length dest (fun (n : V) => lt n (lit 0x1000) (lt n (lit 0x2) bad
+    (up dest n (fun (k : V) => copy buf dest k (fun (ignored : V) =>
+      write8 (plus buf k) z z (lookup buf (fun (dir : V) => eq dir z bad
+        (read64 dir (lit 0x8) (fun (kind : V) => eq kind z
+          (read64 dir (lit 0x30) (fun (other : V) => eq mount other proceed (fail 0x12))) bad)))))))) bad)))))) bad)
 
 def Plan_nsMove_prepare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -150,9 +162,10 @@ def Plan_nsMove_prepare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (length : V -> (V -> R) -> R)
     (saveName : V -> (V -> R) -> R)
     (slot : V -> (V -> R) -> R)
+    (up : V -> V -> (V -> R) -> R)
     (prepare : V -> V -> V -> V -> V -> V -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state node dest old data limit target : V) : R :=
+    (state buffers node dest old data limit target : V) : R :=
   let z := lit 0x0;
   let fail := fun (code : W64) => ret (wrap z (lit code));
   let tree := inside old dest (fun (cycle : V) => eq cycle z
@@ -180,9 +193,10 @@ def Plan_nsMove_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (length : V -> (V -> R) -> R)
     (saveName : V -> (V -> R) -> R)
     (slot : V -> (V -> R) -> R)
+    (up : V -> V -> (V -> R) -> R)
     (prepare : V -> V -> V -> V -> V -> V -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state dest old limit target stem base pool bytes index : V) : R :=
+    (state buffers dest old limit target stem base pool bytes index : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let fail := fun (code : W64) => ret (wrap z (lit code));
@@ -207,7 +221,8 @@ def Plan_nsMove_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (inside old name (fun (member : V) => eq member z skip
         (length name (fun (n : V) =>
           let size := plus (sat n stem) one;
-          eq pool z (charge (plus base size)) (publish row name size))))))))
+          eq pool z (read64 row (lit 0x38) (fun (root : V) => eq root z (read64 row (lit 0x30) (fun (mount : V) =>
+      eq mount (lit 0x2) (fail 0x1e) (eq mount (lit 0x3) (fail 0x1e) (eq mount (lit 0x5) (fail 0x1e) (charge (plus base size)))))) (fail 0x1e))) (publish row name size))))))))
 
 # Decode legacy and *at requests into the same two-path interface. Only
 # renameat2 reads r8. Only unlinkat interprets the third argument as flags.
@@ -310,5 +325,6 @@ def Plan_fsMeta_resolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (move node dest flags (fun (result : V) => ret result)));
       let mutate := read64 node (lit 0x28) (fun (ino : V) =>
         read64 s (lit 0x28) (fun (limit : V) => lt limit ino
-          (eq nr (lit 0x54) removeDir (eq nr (lit 0x57) unlink rename)) (fail 0x1e)));
+          (read64 node (lit 0x38) (fun (root : V) => eq root z (read64 node (lit 0x30) (fun (mount : V) =>
+      eq mount (lit 0x2) (fail 0x1e) (eq mount (lit 0x3) (fail 0x1e) (eq mount (lit 0x5) (fail 0x1e) (eq nr (lit 0x54) removeDir (eq nr (lit 0x57) unlink rename)))))) (fail 0x1e))) (fail 0x1e)));
       eq kind one mkdir (eq node z (fail 0x2) (eq nr (lit 0x50) change mutate)))))

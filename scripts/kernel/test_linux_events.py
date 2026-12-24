@@ -38,8 +38,8 @@ def main(abi, checker):
             names = line.split()[0]
             file = {LAUNCHER: 'form-kernel', 'Seal': 'seal', 'Pack': 'pack'}.get(names, names)
             args.extend([abi / file, names])
-        if len(args) != 76 or not {'SelectProbe', 'ConsoleProbe'} <= set(args[1::2]):
-            raise ValueError('expected all 38 host images including select and console')
+        if len(args) != 78 or not {'SelectProbe', 'ConsoleProbe', 'PathProbe'} <= set(args[1::2]):
+            raise ValueError('expected all 39 host images including select, console and path')
 
         def run(label, inputs, accept=False, diagnostic=None):
             start = time.monotonic()

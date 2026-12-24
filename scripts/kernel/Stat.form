@@ -76,6 +76,9 @@ proc statDents fd buf count
 local entry dir path mode pos used node p name idx n size dst ok ino kind next err
 entry = call fdEntry fd
 if entry == 0 goto badfd
+mode = load64 entry 16
+mode = mode & 0x200000
+if mode != 0 goto badfd
 dir = load64 entry
 if dir == 0 goto notdir
 mode = load64 dir 32
@@ -154,9 +157,10 @@ err = 0 -% 2
 return err
 end
 
-# x86-64 stat and statx. Fixed epoch, one virtual device (0:1).
-proc statWrite dst extended mode ino bytes rdev
-local ok blocks links kind err owner
+# x86-64 stat and statx. Fixed epoch. Device 0:1 for unmarked nodes.
+# Private argument: rdev (only 0 or 0x501), mount byte (0 or 2..7), root bit.
+proc statWrite dst extended mode ino bytes packed
+local ok blocks links kind err owner rdev mount root
 blocks = bytes / 512
 kind = bytes % 512
 if kind == 0 goto aligned
@@ -167,12 +171,14 @@ kind = mode & 0xf000
 if kind != 0x4000 goto layout
 links = 2
 layout:
+rdev = packed & 0xffff
+mount = packed >> 16
+mount = mount & 255
 owner = call kCredential
 if extended == 332 goto wide
 ok = call userOk dst 144 1
 if ok == 0 goto fault
 call kZero dst 144
-store64 dst 1
 store64 dst ino 8
 store64 dst links 16
 store32 dst mode 24
@@ -182,12 +188,16 @@ store64 dst rdev 40
 store64 dst bytes 48
 store64 dst 4096 56
 store64 dst blocks 64
+if mount == 0 goto legacy
+store64 dst mount
+return 0
+legacy:
+store64 dst 1
 return 0
 wide:
 ok = call userOk dst 256 1
 if ok == 0 goto fault
 call kZero dst 256
-store32 dst 0x7ff
 store32 dst 4096 4
 store32 dst links 16
 store32 dst owner 20
@@ -200,6 +210,17 @@ kind = rdev >> 8
 store32 dst kind 128
 kind = rdev & 255
 store32 dst kind 132
+if mount == 0 goto legacyWide
+store32 dst 0x17ff
+root = packed >> 24
+root = root << 13
+store64 dst root 8
+store64 dst 0x2000 56
+store32 dst mount 140
+store64 dst mount 144
+return 0
+legacyWide:
+store32 dst 0x7ff
 store32 dst 1 140
 return 0
 fault:
@@ -371,11 +392,17 @@ vnode:
 mode = load64 node 32
 ino = load64 node 40
 bytes = load64 node 16
+tmp = load64 node 48
+tmp = tmp << 16
+rdev = rdev | tmp
+tmp = load64 node 56
+tmp = tmp << 24
+rdev = rdev | tmp
 # fsInit uses the immutable path literal as the console's data tag.
 tmp = load64 node 8
 ptr = addr fdConsolePath
 if tmp != ptr goto finish
-rdev = 0x501
+rdev = rdev | 0x501
 finish:
 if nr == 21 goto permissions
 if nr == 269 goto permissions

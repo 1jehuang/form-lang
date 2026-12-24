@@ -40,7 +40,8 @@ def Plan_fdControl (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (eq arg one (read64 slot (lit 0x8) finish)
         (eq arg (lit 0x2) (write64 slot (lit 0x8) (band value one) (ret z))
         (eq arg (lit 0x3) (read64 desc (lit 0x10) finish)
-        (eq arg (lit 0x4) setFlags locks)))))))))
+        (read64 desc (lit 0x10) (fun (status : V) =>
+          eq (band status (lit 0x200000)) z (eq arg (lit 0x4) setFlags locks) (ret (wrap z (lit 0x9)))))))))))))
 
 # Only nodes newer than the archive boundary may change permissions.
 def Plan_fdMode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -57,9 +58,10 @@ def Plan_fdMode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let change := fun (node perms : V) =>
     read64 ns (lit 0x28) (fun (boundary : V) =>
     read64 node (lit 0x28) (fun (identity : V) =>
-    lt boundary identity (read64 node (lit 0x20) (fun (old : V) =>
+    lt boundary identity (read64 node (lit 0x38) (fun (root : V) => eq root z (read64 node (lit 0x30) (fun (mount : V) =>
+      eq mount (lit 0x2) denied (eq mount (lit 0x3) denied (eq mount (lit 0x5) denied (read64 node (lit 0x20) (fun (old : V) =>
       let updated := bor (band perms (lit 0x1ff)) (band old (lit 0xf000));
-      write64 node (lit 0x20) updated (ret z))) denied));
+      write64 node (lit 0x20) updated (ret z))))))) denied)) denied));
   let resolve := fun (base name perms : V) =>
     fsPath base name z (fun (p : V) => eq p z
       (read64 ns (lit 0x40) (fun (err : V) => ret (wrap z err)))
@@ -67,7 +69,10 @@ def Plan_fdMode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (ret (wrap z (lit 0x2))) (change node perms))));
   eq op (lit 0x5b)
     (entry dir (fun (desc : V) => eq desc z (ret (wrap z (lit 0x9)))
-      (read64 desc z (fun (node : V) => eq node z denied (change node path)))))
+      (read64 desc (lit 0x10) (fun (status : V) =>
+        eq (band status (lit 0x200000)) z
+          (read64 desc z (fun (node : V) => eq node z denied (change node path)))
+          (ret (wrap z (lit 0x9)))))))
     (eq op (lit 0x10c) (resolve dir path mode) (resolve (lit 0xffffff9c) dir path))
 
 # UNSHARE checks the leader before visiting even an empty range of slots.
@@ -223,10 +228,16 @@ def Plan_fdCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       let clo := slotOf num (fun (slot : V) => write64 slot (lit 0x8) (band cmd one) (ret z));
       let ioctl := eq cmd (lit 0x5421) nonblocking (eq cmd (lit 0x5450) clo
         (eq cmd (lit 0x5451) clo (eq cmd (lit 0x541b) available notty)));
-      eq op (lit 0x3) (assign num z z (fun (ignored : V) => ret z))
+      let ctl := control num desc op b c finish;
+      let ordinary :=
         (eq op (lit 0x8) seek (eq op (lit 0x10) ioctl
         (eq op (lit 0x4a) sync (eq op (lit 0x4b) sync (eq op (lit 0x4d) resizeFile
-        (lt op (lit 0x20) (ioFile desc op b c d finish) (control num desc op b c finish)))))))))))
+        (lt op (lit 0x20) (ioFile desc op b c d finish) ctl))))));
+      eq op (lit 0x3) (assign num z z (fun (ignored : V) => ret z))
+        (read64 desc (lit 0x10) (fun (status : V) =>
+          eq (band status (lit 0x200000)) z ordinary
+            (eq op (lit 0x20) ctl (eq op (lit 0x21) ctl (eq op (lit 0x48) ctl
+              (eq op (lit 0x124) ctl (ret (wrap z (lit 0x9)))))))))))))
 
 def Plan_fdInputCount (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)

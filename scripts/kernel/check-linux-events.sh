@@ -23,7 +23,7 @@ while read -r names digest; do pin[$names]=$digest; done <<'PINS'
 AccountProbe 25d65b84a423e05409a1e7f6754ed4ff43a8b523b23c780e4519ef000d7fbb11
 AlarmProbe b49fd95855d8b650b0a752c6fd5bf9188c15fdbacd497d7626383ee8bdc0c953
 Bench ba860f97f4a2cabbb328749be734aff94cfc2abc035b6b0af9550cb430f3ca59
-Build 457472bcc84cb142a7f1ba17fde1f420e26502b5c21357433441d4762ef15737
+Build 6d6157370e52f9df74390e290e5702ef6111b4bda25861556ca7970630bcd063
 BuildBench b0d9017b062daf890159f3f686ebe5e5d48ee45fd5ee7ddd4241fd7a6161be38
 ByteLockProbe 6a03328f9ddd78a9b99336ec4f8cc0a7fc6943edb206450a356ef81bb9fba870
 ClockProbe b903cd6f592afa215863cdbd8304f9c30f813b1a222dcd64e5c426c306eabb07
@@ -33,13 +33,14 @@ CpuTimerProbe 3b8488361be4a75e48700fa9d12a21501a4876cafbd2bd0035f34f0298f4ea77
 DemandProbe 2c792dfd58440a7563303b704fda882f56d6382872caa41a6ce488a7d02935ab
 EofProbe 7d08ec860b0cdbc040d985bd984c53901b1947d503ed32286eddadfae3425a0a
 FaultProbe 82418e84541cd25eb802a5a7af91d29ae06f78906183836a9f3290d0c774f1d5
-Run,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive 49a402b81e4275f94b4b746cc01db913073d0a0f9ea21e6ef14fd08a69f1a8e5
+Run,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive 5ef96566ae890a625d7f83f44b92788a59970b3ec663980ffc92941ff35aa985
 GuardProbe 912f350e4d57ef5cb50484dd94af5aad82e678b931d41b5a554ae94d332cdce1
 LeafProbe 726e1c414a54d145cd1d9096f7d475bfcb559f99578fa33fa5370e3cf683d3c8
 LoopProbe 0e00d5d08af1e95d7f3ad15a24c2812b90bd9ae63733b0f64a508423615c78e8
 MoveProbe 8fd3df9edc6dc3f601a9fcc13a9bc2a81bb9089277dffe0e28709013dd986462
 Pack b0759bbc3b0913e306e31ceea8e731bdb5a5c7fd5433b2f3744a97059681ce80
 PacketProbe 03099a7cc87d5d264ee7f0f99e83a65334f5c31d62e07614876e7872faca1326
+PathProbe aa346b4f15cc57bacb7a3d3d4d6561c97b214b643a7be77a9397491c4893d5aa
 PolicyProbe 512157bbdafbca511bcb41d7cfb676cfbf5647ae6167bd3d3ae2d7850bb8e877
 PrivateProbe 3e41bdcbfca4a458d8c781e551e011155332b4f6300c2e57d6493aff0f97d560
 Probe e866f935a11146c20339f3b716b2c4b3c71c8498b516785241c2a66064afa0ac
@@ -66,7 +67,7 @@ quote_launcher() (
     mkdir src q
     cp -- "$src/tenant/launcher.sha256" .
     manifest=$(sha256sum -- launcher.sha256)
-    [[ ${manifest%% *} == 2195c69331256511e32ae947bafda879f8abce1ab278dc36cc7f2112a0e44ba6 ]]
+    [[ ${manifest%% *} == 4a07fe0d38e492d38c0c1391dc7ec5486d27e045ade0e63097c17faec26de949 ]]
     while read -r sum path; do
         name=${path##*/}
         [[ ! -e src/$name ]]

@@ -163,7 +163,7 @@ return 0
 end
 
 proc fsInit
-local s p q buf v i data size c n
+local s p q buf v i data size c n meta mode kind
 s = addr nsState
 p = call kAlloc 4194304
 if p == 0 goto bad
@@ -196,14 +196,32 @@ if v == 0 goto bad
 p = addr nsProc
 v = call nsDir p 0x416d
 if v == 0 goto bad
+# Legacy jobs use the pre-existing process path. A newc boot starts
+# with a bare mountpoint until PID 1 installs the guest proc view.
+p = addr arena
+n = load64 p 72
+if n == 1 goto prepareFiles
 p = addr nsSelf
 v = call nsDir p 0x416d
 if v == 0 goto bad
+prepareFiles:
 buf = addr nsBuffers
 i = 0
 fileLoop:
+meta = addr arena
+meta = load64 meta 80
+if meta == 0 goto legacy
+n = i * 16
+meta = meta + n
+p = load64 meta
+if p == 0 goto done
+mode = load64 meta 8
+goto prepare
+legacy:
+mode = 0x81ed
 p = call imagePath i
 if p == 0 goto done
+prepare:
 n = call nsLen p
 if n >= 4096 goto bad
 n = n + 1
@@ -220,11 +238,20 @@ if v == 0 goto bad
 store8 q 47
 goto scan
 file:
+kind = mode & 61440
+if kind == 8192 goto advance
+if kind != 16384 goto regular
+v = call nsDir p mode
+if v == 0 goto bad
+store64 v mode 32
+goto advance
+regular:
 data = call imageFile p
 if data == 0 goto bad
 size = call imageSize p
-v = call nsAdd p 0x81ed data size 0
+v = call nsAdd p mode data size 0
 if v == 0 goto bad
+advance:
 i = i + 1
 goto fileLoop
 done:
@@ -280,10 +307,29 @@ end
 
 # Called after copying both user strings into distinct bounded buffers.
 proc fsLinkNode path target length
-local p v
+local p v n buf q parent data mount
+n = call nsLen path
+if n >= 4096 goto bad
+if n < 2 goto bad
+n = call nsUp path n
+buf = addr nsBuffers
+buf = buf + 8192
+call kCopy buf path n
+q = buf + n
+store8 q 0
+parent = call fsNode buf
+if parent == 0 goto bad
+data = load64 parent 8
+if data != 0 goto bad
+mount = load64 parent 48
+if mount == 2 goto bad
+if mount == 3 goto bad
+if mount == 5 goto bad
 p = call nsSave target
 if p == 0 goto bad
 v = call nsAdd path 0xa1ff p length 1
+if v == 0 goto bad
+store64 v mount 48
 return v
 bad:
 return 0
@@ -450,7 +496,7 @@ end
 
 # Trusted canonical input. Recheck parent even for callers outside fsMeta.
 proc fsCreate path mode
-local s n buf q parent v data cap mask typ
+local s n buf q parent v data cap mask typ mount
 s = addr nsState
 n = load64 s 8
 if n >= 65536 goto bad
@@ -469,6 +515,10 @@ parent = call fsNode buf
 if parent == 0 goto bad
 data = load64 parent 8
 if data != 0 goto bad
+mount = load64 parent 48
+if mount == 2 goto bad
+if mount == 3 goto bad
+if mount == 5 goto bad
 cap = 0
 mask = load64 s 32
 mask = mask ^ 511
@@ -482,6 +532,8 @@ data = call kAlloc cap
 if data == 0 goto bad
 addNode:
 v = call nsAdd path mode data 0 cap
+if v == 0 goto bad
+store64 v mount 48
 return v
 bad:
 return 0
@@ -538,8 +590,31 @@ end
 # fallible work or rescheduling after detach. Stable old path snapshots
 # remain valid for execPath and the inode itself follows any live dirfd.
 proc nsMove v dest flags
-local s old target limit d data ino err p q n len base stem x i row bytes save slot oldSlot
+local s old target limit d data ino err p q n len base stem x i row bytes save slot oldSlot buf parent mount
 s = addr nsState
+err = 30
+mount = load64 v 56
+if mount != 0 goto bad
+mount = load64 v 48
+if mount == 2 goto bad
+if mount == 3 goto bad
+if mount == 5 goto bad
+n = call nsLen dest
+if n >= 4096 goto bad
+if n < 2 goto bad
+n = call nsUp dest n
+buf = addr nsBuffers
+buf = buf + 8192
+call kCopy buf dest n
+q = buf + n
+store8 q 0
+parent = call fsNode buf
+if parent == 0 goto bad
+data = load64 parent 8
+if data != 0 goto bad
+x = load64 parent 48
+err = 18
+if mount != x goto bad
 old = load64 v
 data = load64 v 8
 limit = load64 s 40
@@ -551,6 +626,12 @@ if target == v goto done
 ino = load64 target 40
 err = 30
 if ino <= limit goto bad
+x = load64 target 56
+if x != 0 goto bad
+x = load64 target 48
+if x == 2 goto bad
+if x == 3 goto bad
+if x == 5 goto bad
 d = load64 target 8
 if data == 0 goto overDir
 err = 21
@@ -598,6 +679,12 @@ len = n - stem
 len = len + 1
 if save != 0 goto publish
 err = 30
+x = load64 row 56
+if x != 0 goto bad
+x = load64 row 48
+if x == 2 goto bad
+if x == 3 goto bad
+if x == 5 goto bad
 if i <= limit goto bad
 x = base + len
 err = 36
@@ -698,6 +785,12 @@ ino = load64 v 40
 limit = load64 s 40
 err = 30
 if ino <= limit goto bad
+ok = load64 v 56
+if ok != 0 goto bad
+ok = load64 v 48
+if ok == 2 goto bad
+if ok == 3 goto bad
+if ok == 5 goto bad
 if nr == 84 goto removeDir
 if nr == 87 goto unlinkFile
 dest = call nsResolve fd2 src2 1 2
