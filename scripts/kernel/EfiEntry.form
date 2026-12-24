@@ -1,0 +1,127 @@
+import EfiLayout
+system implements EfiProfile
+# UEFI x64 -> Form integer SysV. No exit from boot services on a failed
+# admission, no writes to variables or disks. The only post-exit transfer
+# is the 32-bit entry of the checked supervisor, never an arbitrary pointer.
+machine .text
+machine .globl _start
+machine _start:
+machine fk_2_efiMain:
+machine pushq %rdi
+machine pushq %rsi
+machine pushq %rbx
+machine subq $@{EfiWork_size},%rsp
+machine movq %rcx,%rdi
+machine movq %rdx,%rsi
+# Physical addresses equal linear addresses, four-level paging, no PCID
+# or shadow stack. The compatibility-mode landing site must fit in EIP.
+machine leaq efiCompat(%rip),%rax
+machine shrq $32,%rax
+machine jnz efiUnsupported
+machine movq %cr4,%rax
+machine testl $0x821000,%eax
+machine jnz efiUnsupported
+machine movl $1,%eax
+machine cpuid
+machine testl $0x40000000,%ecx
+machine jz efiUnsupported
+machine movl $0x80000000,%eax
+machine cpuid
+machine cmpl $0x80000001,%eax
+machine jb efiUnsupported
+machine movl $0x80000001,%eax
+machine cpuid
+machine andl $0x100800,%edx
+machine cmpl $0x100800,%edx
+machine jne efiUnsupported
+machine movq packageAddress(%rip),%rdx
+machine movq %rsp,%rcx
+machine cld
+machine call fk_4_efiLoad
+machine jmp efiReturn
+machine efiUnsupported:
+machine movabsq $0x8000000000000003,%rax
+machine efiReturn:
+machine addq $@{EfiWork_size},%rsp
+machine popq %rbx
+machine popq %rsi
+machine popq %rdi
+machine ret
+
+# All service calls use 32 bytes of shadow space with 16-byte alignment.
+machine .globl fk_5_efiCall
+machine fk_5_efiCall:
+machine subq $40,%rsp
+machine movq %r8,%r9
+machine movq %rcx,%r8
+machine movq %rsi,%rcx
+machine call *%rdi
+machine addq $40,%rsp
+machine ret
+
+# GetMemoryMap(&size, buffer, &key, &stride, &version).
+machine .globl fk_3_efiReadMap
+machine fk_3_efiReadMap:
+machine subq $40,%rsp
+machine leaq @{EfiWork_bytes}(%rsi),%rcx
+machine leaq @{EfiWork_key}(%rsi),%r8
+machine leaq @{EfiWork_stride}(%rsi),%r9
+machine leaq @{EfiWork_version}(%rsi),%rax
+machine movq %rax,32(%rsp)
+machine call *%rdi
+machine addq $40,%rsp
+machine ret
+
+machine .globl fk_3_efiCopy
+machine fk_3_efiCopy:
+machine movq %rdx,%rcx
+machine cld
+machine rep movsb
+machine ret
+
+# After an unsuccessful ExitBootServices attempt firmware can be partially
+# shut down. No return to the boot manager and no other service calls.
+machine .globl fk_0_efiStop
+machine fk_0_efiStop:
+machine cli
+machine efiStopped:
+machine hlt
+machine jmp efiStopped
+
+# The target has its own GDT, IDT, page tables and stack. First leave
+# IA-32e via an identity-mapped 32-bit compatibility segment. Keep IF=0.
+machine .globl fk_1_efiJump
+machine fk_1_efiJump:
+machine cli
+machine cld
+machine movl %edi,%ebx
+machine leaq efiGdt(%rip),%rax
+machine pushq %rax
+machine pushw $23
+machine lgdt (%rsp)
+machine addq $10,%rsp
+machine pushq $8
+machine leaq efiCompat(%rip),%rax
+machine pushq %rax
+machine lretq
+machine .code32
+machine efiCompat:
+machine movl $16,%eax
+machine movw %ax,%ds
+machine movw %ax,%es
+machine movw %ax,%ss
+machine movl %cr0,%eax
+machine andl $0x7fffffff,%eax
+machine movl %eax,%cr0
+machine movl $0xc0000080,%ecx
+machine rdmsr
+machine andl $0xfffffeff,%eax
+machine wrmsr
+machine movl $0x2badb002,%eax
+machine movl $0x10000c,%edx
+machine jmp *%edx
+machine .code64
+machine .balign 8
+machine efiGdt:
+# Set both accessed bits ahead of time: the firmware maps .text read-only.
+machine .quad 0,0x00cf9b000000ffff,0x00cf93000000ffff

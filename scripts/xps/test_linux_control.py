@@ -3,7 +3,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-import linux_control as control
+if __package__:
+    from . import linux_control as control
+else:
+    import linux_control as control
 
 
 class LinuxControl(unittest.TestCase):
