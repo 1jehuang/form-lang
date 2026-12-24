@@ -42,6 +42,32 @@ Deleting the copy changes the scratch result and cost. `by affine` checks
 straight-line immediate loads and adds modulo 2^64 on the emitted rows.
 An unrelated `by term` proof certifies nothing about them.
 
+### Check RV64 boundary encodings
+
+Run `python3 -B scripts/check-native-encoding.py` from the checkout. The
+[Form proofs](../scripts/native-encoding/) bound both the instruction list
+`liS` and the encoded word list `liW`: **one to eight** words for every
+unsigned 64-bit operand. The value `0x123456789abcdef0` needs all eight
+under this lowering. This is not a minimum across other encoders.
+
+The gate checks the B and J field equations and their signed offsets. It
+also compiles two programs with exact `@image` and `@payload` proofs:
+
+- Nine loads include both sides of the signed 12-bit boundary, the high
+  sign bit and the eight-word case. Two identical one-row backedges then
+  cover different distances in the ELF: 32 and 4 bytes.
+- Two forward branches advance 2,048 bytes, where B and J put immediate
+  bit 11 in different places. A final branch at word 1,024 goes back to
+  the start of the payload, the most negative B displacement.
+
+Python supplies the reviewed cases, quotes their expected bytes and checks
+publication. A [separate Form check](../scripts/kernel/machine/check.sh)
+checks the actual scalar ELF files against the emitted rows. Changed rows,
+stale bytes, both out-of-range B offsets and a flipped branch bit must fail.
+The minimum J displacement is checked in Form, not exercised by these
+small ELFs. These examples do not prove that the host implements the
+encoder for every input.
+
 ## Integer SIMD
 
 Put `vectors a b c` immediately after `registers ...` (0 to 26 scalar

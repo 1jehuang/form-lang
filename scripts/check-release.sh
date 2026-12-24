@@ -17,6 +17,7 @@ python3 -B scripts/test-kernel-head.py
 python3 -B scripts/test-form-head.py
 python3 -B scripts/test-form-diagnostics.py
 python3 -B scripts/test-program-bounds.py
+python3 -B scripts/check-native-encoding.py
 ./form --check FormLang/ReleaseArchitectureControls.form
 ./form --check FormLang/ReleaseAddControls.form
 python3 scripts/test-release-form.py

@@ -359,6 +359,8 @@ primitives represent physical hardware.
 
 Run `bash scripts/check-release.sh` in a trusted checkout with Python 3,
 Git history for the pinned revision, GNU binutils and QEMU RV64. The gate
+includes [RV64 compiler boundary checks](FORM-COMPILER.md#check-rv64-boundary-encodings).
+These are compiler regressions, not additional registered specs. It
 reproduces all seven certificate ZIPs byte for byte from their extracted
 contents and an independently pinned checker, without tools on `PATH`.
 It also checks both ADD surfaces, the non-toy witnesses, changed compiler

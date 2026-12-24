@@ -150,6 +150,9 @@ requirements below.
   - [ ] Extend the process result to other CLI and publication modes. Justify
     deployed path, descriptor, snapshot and syscall behavior against the contract.
 - [ ] M1.5 Connect encoding, ELF and runtime through the actual host and target beyond the scalar machine contracts.
+  - [x] [RV64 boundary encodings](FORM-COMPILER.md#check-rv64-boundary-encodings):
+    prove a tight eight-word constant limit, check B/J field placement and
+    verify two linked ELF layouts with short and expanded displacements.
   - [x] [Closed head conversion](FORM-KERNEL.md#closed-constructor-comparisons):
     bind control-flow confinement, the success guard and fallback restoration
     to the actual rebuilt checker rows. Full reduction and heap refinement
@@ -179,6 +182,9 @@ Lean is frozen ([policy](../AGENTS.md#form-end-to-end-lean-is-frozen)). Every cl
 
 - [x] M5.1 Freeze Lean: reject new or changed `.lean` files (`scripts/check-lean-frozen.py`, baseline `config/lean-frozen.sha256`).
 - [ ] M5.2 Port every gate that calls `lake` to Form checks (M4, boot refinement, resident, serverless, service proofs, KVM, mailbox, release, TSO scripts).
+  - [x] [Constant and branch checks](../scripts/check-native-encoding.py):
+    replace the two legacy test roots in the native compiler gate. The
+    separate translator differential and bootstrap cross-checks remain.
   - [x] [Native service stage](SERVICE-PROOFS.md#development-gate): check 40
     mappings against fresh kernel frames and preserve the reviewed prefixes
     of 17 statements. The rest of the 2,233-root inventory and legacy image

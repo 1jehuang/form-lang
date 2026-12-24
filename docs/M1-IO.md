@@ -53,7 +53,10 @@ done
   audited 73,151 declarations across 1,591 modules and reproduced the pinned
   [native seed](../bootstrap/native.sha256). All eight outputs matched an
   independent empty-`PATH` bootstrap. These counts describe that run only.
-- `check-native-compiler.sh` is a separate straight-line encoder diagnostic
+- The [Form encoder check](FORM-COMPILER.md#check-rv64-boundary-encodings)
+  runs on its own without a reference toolchain. It covers literal expansion,
+  branch field equations and the actual linked bytes of two boundary cases.
+- `check-native-compiler.sh` also runs a legacy straight-line encoder diagnostic
   with a host-built monitor/ELF shell. `NativeRuntime.total` covers up to 2,048
   complete four-word records, short literals, add, truncated subtract, word
   memory and fence. Check framing and nonoverlap before entry. Never run or
