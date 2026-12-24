@@ -1,0 +1,50 @@
+import ProgramBoundLaws
+import ProgramUntilSound
+import IsaResourceOrder
+
+# Replay the real image up to the instruction ceiling. A fault, running out
+# of fuel and exceeding even one resource all leave an impossible goal.
+# On success only equality of the complete final state remains to prove.
+def PrBudgetTest (o : ProgOutcome) : ProgStep -> Prop :=
+  prStepRec (fun (v : ProgStep) => Prop) Falsity
+    (fun (j : Nat) (t : ProgState) (a : Cost) =>
+      pick Prop (leAll a (prBill o)) (Eq ProgState t (prFinal o)) Falsity)
+
+def prBudgetRun (p : Program) (s : ProgState) (o : ProgOutcome) : Prop :=
+  PrBudgetTest o (prUntil p (cInstr (prBill o)) zero s)
+
+def PrReplay (spec : ProgSpec) (im : ImageFold) : Prop :=
+  forall (s : ProgState), prBudgetRun (prDecode im) s (spec s)
+
+theorem prBudgetOpen (b : Bit) (P G : Prop) : (Holds b -> P -> G) -> pick Prop b P Falsity -> G :=
+  bitInd (fun (d : Bit) => (Holds d -> P -> G) -> pick Prop d P Falsity -> G)
+    (fun (k : Holds yes -> P -> G) => k decide)
+    (fun (k : Holds no -> P -> G) (bad : Falsity) => bad G) b
+
+# The exit PC is guaranteed by the replay proof. The very same walk
+# supplies both the state and the actual cost required by Within.
+theorem prBudgetSound (p : Program) (s : ProgState) (o : ProgOutcome) (f : Nat) : forall (v : ProgStep),
+    PwLift (PuVisit p) f zero s v -> PrBudgetTest o v -> prBoundRun p s o :=
+  prStepInd (fun (v : ProgStep) => PwLift (PuVisit p) f zero s v -> PrBudgetTest o v -> prBoundRun p s o)
+    (fun (h : Truth) (bad : Falsity) => bad (prBoundRun p s o))
+    (fun (j : Nat) (t : ProgState) (a : Cost) (h : PuVisit p f zero s j t a) =>
+      prBudgetOpen (leAll a (prBill o)) (Eq ProgState t (prFinal o)) (prBoundRun p s o)
+        (fun (fits : Holds (leAll a (prBill o))) (result : Eq ProgState t (prFinal o))
+            (G : Prop) (done : forall (n : Nat) (c : Cost), prExit p s (prFinal o) n c -> prBelow c (prBill o) -> G) =>
+          h G (fun (n : Nat) (small : Le n f) (end : Eq Nat j (prLen p))
+              (run : PwRun (prStep p) n zero s j t a) =>
+            done n a (result (fun (u : ProgState) => prExit p s u n a)
+              (end (fun (k : Nat) => PwRun (prStep p) n zero s k t a) run))
+              (leAll_sound a (prBill o) fits))))
+
+theorem prReplayWithin (spec : ProgSpec) (im : ImageFold) (h : PrReplay spec im) : Within spec im :=
+  fun (s : ProgState) =>
+    let p := prDecode im;
+    let f := cInstr (prBill (spec s));
+    prBudgetSound p s (spec s) f (prUntil p f zero s) (puReplay p f zero s) (h s)
+
+# Split a leading conditional skip without restating visit counts or prices.
+# Conversion checks the first row, branch target and remaining image too.
+def PrBudgetSkip (p : Program) (s : ProgState) (result : Bit -> ProgState) (cap : Cost) (b : Bit) : Prop :=
+  PrBudgetTest (prOutcome (result b) cap)
+    (prPay brC (prUntil p (pred (cInstr cap)) (pick Nat b (prLen p) one) s))
