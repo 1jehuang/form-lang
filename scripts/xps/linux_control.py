@@ -1,0 +1,123 @@
+"""Disposable Linux reference guest for trusted synthetic XPS probes only."""
+import os
+from pathlib import Path
+import selectors
+import subprocess
+import tempfile
+import time
+
+_LIMIT = 64 << 20
+_KERNEL = Path('/usr/lib/modules') / os.uname().release / 'vmlinuz'
+_DONE = b'FORM CONTROL DONE'
+_OVMF = Path('/usr/share/edk2/x64/OVMF.4m.fd')
+
+
+def newc(files: dict[str, bytes]) -> bytes:
+    """Encode absolute guest paths as relative newc entries, never extracting them."""
+    dirs = {'/dev'}
+    devices = {'/dev/console': (5, 1), '/dev/null': (1, 3)}
+    if not isinstance(files, dict) or len(files) > 4096:
+        raise ValueError('expected at most 4096 files')
+    for path, data in files.items():
+        if (not isinstance(path, str) or not path.startswith('/') or len(path) > 4095
+                or not path.isascii() or not path.isprintable() or not isinstance(data, bytes)):
+            raise ValueError('expected absolute printable ASCII path and bytes')
+        parts = path[1:].split('/')
+        if (any(p in ('', '.', '..') or len(p) > 255 for p in parts)
+                or parts[0] == 'TRAILER!!!' or path in devices):
+            raise ValueError('invalid or reserved guest path')
+        parent = path.rpartition('/')[0]
+        while parent and parent not in dirs:
+            dirs.add(parent)
+            if len(dirs) > 4096:
+                raise ValueError('too many directories')
+            parent = parent.rpartition('/')[0]
+    if dirs.intersection(files) or dirs.intersection(devices):
+        raise ValueError('non-directory parent')
+
+    out = bytearray()
+    ino = 0
+
+    def emit(path, mode, data=b'', major=0, minor=0):
+        nonlocal ino
+        ino += 1
+        name = path[1:].encode('ascii') + b'\0'
+        fields = (ino, mode, 0, 0, 2 if mode == 0o40755 else 1, 0, len(data),
+                  0, 0, major, minor, len(name), 0)
+        if len(out) + 110 + len(name) + len(data) + 6 > _LIMIT:
+            raise ValueError('initramfs too large')
+        out.extend(('070701' + ''.join(f'{v:08x}' for v in fields)).encode())
+        for chunk in (name, data):
+            out.extend(chunk)
+            out.extend(b'\0' * (-len(out) % 4))
+
+    for path in sorted(dirs):
+        emit(path, 0o40755)
+    for path, dev in devices.items():
+        emit(path, 0o20600, b'', *dev)
+    for path in sorted(files):
+        emit(path, 0o100755, files[path])
+    emit('/TRAILER!!!', 0)
+    out.extend(b'\0' * (-len(out) % 512))
+    return bytes(out)
+
+
+def _serial(stream, timeout=90):
+    end = time.monotonic() + timeout
+    output = bytearray()
+    reason = 'timeout'
+    with selectors.DefaultSelector() as selector:
+        selector.register(stream, selectors.EVENT_READ)
+        while (remaining := end - time.monotonic()) > 0 and selector.select(remaining):
+            chunk = os.read(stream.fileno(), 16384)
+            if not chunk:
+                reason = 'EOF'
+                break
+            start = max(0, len(output) - 32)
+            output.extend(chunk)
+            if len(output) > 4 << 20:
+                reason = 'serial limit exceeded'
+                break
+            if b'kernel panic' in output[start:].lower():
+                reason = 'kernel panic'
+                break
+            if _DONE in output[start:]:
+                return bytes(output)
+    raise RuntimeError(f'Linux control failed ({reason}, expected {_DONE!r}): {bytes(output[-1200:])!r}')
+
+
+def boot(kernel: Path, initrd: bytes, work: Path) -> bytes:
+    """Boot trusted newc bytes from a private scratch directory under work."""
+    if kernel != _KERNEL or kernel.is_symlink() or not kernel.is_file():
+        raise ValueError(f'expected installed {_KERNEL}')
+    if (not isinstance(initrd, bytes) or len(initrd) > _LIMIT or not initrd.startswith(b'070701')
+            or len(initrd) % 4 or not initrd.rstrip(b'\0').endswith(b'TRAILER!!!')):
+        raise ValueError('expected bounded uncompressed newc')
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        with kernel.open('rb') as source:
+            image = source.read(_LIMIT + 1)
+        if not image or len(image) > _LIMIT:
+            raise ValueError('invalid kernel size')
+        (Path(tmp) / 'linux').write_bytes(image)
+        (Path(tmp) / 'initrd').write_bytes(initrd)
+        cmd = ['/usr/bin/qemu-system-x86_64', '-no-user-config', '-nodefaults',
+               '-machine', 'q35', '-accel', 'tcg,thread=single', '-cpu', 'max',
+               '-smp', '1', '-m', '512M', '-nic', 'none', '-display', 'none',
+               '-monitor', 'none', '-serial', 'stdio', '-no-reboot',
+               '-bios', _OVMF,
+               '-kernel', 'linux', '-initrd', 'initrd', '-append',
+               'console=ttyS0,115200 loglevel=7 rdinit=/init panic=1']
+        with subprocess.Popen(cmd, cwd=tmp, env={'LC_ALL': 'C'}, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE) as child:
+            try:
+                output = _serial(child.stdout)
+                if (b'Linux version ' + os.uname().release.encode() + b' ' not in output
+                        or b'efi: EFI v' not in output or b'Run /init as init process' not in output):
+                    raise RuntimeError('missing matching Linux version, EFI or /init evidence')
+                return output
+            finally:
+                child.terminate()
+                try:
+                    child.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    child.kill()
