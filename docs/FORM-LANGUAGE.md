@@ -482,11 +482,11 @@ v1 and recomputes the digest. A v1 pin requires an unprefixed digest and `--unve
 `--unverified` with a `2:` pin. It cannot relax v2 checks.
 
 For example, the [kernel profile](../scripts/kernel/Architecture.form) at
-`501c9e71` spans 41 modules. [Entry](../scripts/kernel/Entry.form) isolates
-23 raw interfaces. The 283 ordinary procedures comprise 262 handwritten
+`d8d55fc1` spans 41 modules. [Entry](../scripts/kernel/Entry.form) isolates
+23 raw interfaces. The 302 ordinary procedures comprise 281 handwritten
 bodies, ten generated policies, `Gate` and ten reflected word functions.
 The [required witnesses](RESIDENT.md#what-the-builder-requires) include
-273 entry flows, 254 cuts and ten result equations.
+292 entry flows, 261 cuts and ten result equations.
 
 **What `ArchProc_NAME` proves.** For any state model and five step relations,
 if each permitted relation preserves an invariant (`ArchSafe`), every finite

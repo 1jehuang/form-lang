@@ -91,7 +91,7 @@ libraries are guest inputs. The generated files disappear on exit.
 
 The [builder](../scripts/kernel/Build.form) passes `--architecture` a `2:`-prefixed SHA-256 of
 [Architecture.form](../scripts/kernel/Architecture.form) and the **same
-ordered list of 41 modules it links** to every `--assembly` invocation.
+ordered list of 41 modules it links** to one `--assembly-set` invocation.
 Even a re-pinned v1 profile fails. Each root must declare
 `system implements Architecture`. Removing that line,
 changing an imported file or editing the profile without updating its pin
@@ -99,22 +99,22 @@ stops the build. No previous proof frame can substitute for a fresh check.
 
 Form checks arities and the exact direct callee sets. Matching those sets
 alone says nothing about call order, frequency or arguments. For example,
-the v2 profile at `501c9e71` has 785 distinct caller/callee pairs. It also
+the v2 profile at `d8d55fc1` has 829 distinct caller/callee pairs. It also
 requires:
 
-* For each of 283 regular procedures, one bound for its direct effects
+* For each of 302 regular procedures, one bound for its direct effects
   and one including callees’ bounds. [Authority](../FormLang/Authority.form)
   proves preservation over finite traces **if** each allowed step preserves
   the invariant. This is not memory safety. For example, permission to load
   says nothing about whether a particular address is valid.
-* 273 entry plans (262 handwritten bodies, ten generated policies and
-  generated `Gate`) and 254 cut plans. Each reflected segment must match
+* 292 entry plans (281 handwritten bodies, ten generated policies and
+  generated `Gate`) and 261 cut plans. Each reflected segment must match
   its plan up to return or the next cut, including call arguments and result
   continuations, for arbitrary handlers. For example, the
   [loop plan](../scripts/kernel/AdapterFlow.form) for `kPuts` at `again`
   passes a nonzero byte to `putByte` and resumes at `p + 1`, not `p + 2`.
   This checks one step, not handler behavior, pointer safety or termination.
-* 114 named laws with required types. These include the exact syscall
+* 115 named laws with required types. These include the exact syscall
   catalog and compatibility subset. Laws about branches in the actual
   procedure plans cover syscall lookup and refusal, ELF loader recursion,
   page-table descent, write denial, nested event probes, the scheduler
@@ -131,11 +131,11 @@ requires:
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
 
-That totals **1,217 required witnesses**: 566 effect bounds, 527 flow
-comparisons, 114 laws and ten result equations. The generated packing
-definitions are not additional witnesses. To count the requirements in
-your checkout, run the following from the repository root. This counts
-profile records, not proofs. Form must still check each linked module.
+That totals **1,282 required witnesses**: 604 effect bounds, 553 flow
+comparisons, 115 laws and ten result equations. Generated packing
+definitions are not additional witnesses. To count the obligations in
+your checkout, run this from the repository root. Counting records does
+not replace checking the proofs.
 
 ```sh
 awk '$1 == "proc" {n += 2} $1 ~ /^(flow|cut|law|result)$/ {n++} END {print n}' scripts/kernel/Architecture.form
@@ -156,7 +156,7 @@ must fail `ArchResult_pgPublish` without replacing good assembly or proof bytes.
 
 [Entry](../scripts/kernel/Entry.form) contains all 23 raw interfaces and
 no regular procedures. Architecture layout laws alone do not verify their
-code. Raw calls carry all five effects. In this profile, 155 procedures
+code. Raw calls carry all five effects. In this profile, 168 procedures
 allow all five effects through their total bounds, but their direct bounds
 still apply.
 
@@ -295,10 +295,10 @@ unresolved cuts. Replay trusts the byte and layout adapters and does not
 replace source admission, establish raw hardware semantics or bound VM exits,
 I/O latency or cycles.
 
-For example, the `501c9e71` supervisor sources built with this gate
-produce 31,433 ordinary x86-64 instructions in 283 procedures, counting
-each static instruction **once**, not a run. Form checks 84 instruction
-summaries and 128 stack bounds. The remaining procedures still have
+For example, the `d8d55fc1` supervisor sources built with this gate
+produce 33,515 ordinary x86-64 instructions in 302 procedures, counting
+each static instruction **once**, not a run. Form checks 85 instruction
+summaries and 134 stack bounds. The remaining procedures still have
 per-visit evidence. The 23 machine entries include ordered effects but
 require the declared environment for their behavior.
 
