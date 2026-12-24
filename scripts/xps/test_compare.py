@@ -89,31 +89,66 @@ class Receipts(unittest.TestCase):
             self.assertIn(b'ArchFlow_observe', res.stderr + res.stdout)
             self.assertFalse((stage / 'bad.s').exists())
 
+    def test_sockets(self):
+        done = b'FORM CONTROL DONE\n'
+        lines = [f'SOCKET {k}={v:016x}\n'.encode() for k, v in compare.SOCKETS.items()]
+        out = b''.join(lines)
+        self.assertEqual(compare.sockets(out + done), compare.SOCKETS)
+        missing_event = out.replace(lines[-1], b'SOCKET event=0000000000000000\n')
+        self.assertNotEqual(compare.sockets(missing_event + done), compare.SOCKETS)
+        for bad in (out, done + out, out + done * 2, out + lines[1] + done, out + done + lines[1],
+                    out.replace(lines[4], lines[3]) + done, out.replace(b'event=', b'event=0') + done):
+            with self.assertRaises(ValueError):
+                compare.sockets(bad)
+
     def test_observer(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             work = Path(tmp)
             root = guest_build.snapshot(work)
+            with tempfile.TemporaryDirectory(dir=tmp) as d:
+                data = efi.socket_observer(root, Path(d))
+                self.assertEqual(data, (Path(d) / 'boot.elf').read_bytes())
+                self.assertFalse((Path(d) / 'boot.elf').stat().st_mode & 0o111)
+                parts = [(Path(d) / 'checked' / (m + '.s')).read_bytes()
+                         for m in ('SocketEntry', 'SocketProbe')]
+                report = (Path(d) / 'boot.work').read_bytes()
+                # Price-preserving opcode change, missing syscall and misplaced
+                # exported receive entry must all invalidate the witness.
+                for old, new in [(b'ops=xQz', b'ops=xRz'), (b'iixtiixt', b'iiitiixt'),
+                                 (b'raw receive module=1 pc=14', b'raw receive module=1 pc=13')]:
+                    with self.subTest(old=old):
+                        self.assertIn(old, report)
+                        with self.assertRaisesRegex(ValueError, 'wrong boot'):
+                            efi._work('SocketContract', parts, report.replace(old, new, 1))
+                with self.assertRaisesRegex(ValueError, 'wrong boot'):
+                    efi._work('MountContract', parts, report)
+                efi._work('SocketContract', parts, report)
             data = efi.observer(root, work)
             self.assertEqual(data, (work / 'boot.elf').read_bytes())
             self.assertFalse((work / 'boot.elf').stat().st_mode & 0o111)
             src = Path(__file__).resolve().parent
-            for file, old, new in [('BootProbe', 'call raw 102', 'call raw 104'),
-                                   ('BootProbe', 'pid != 1', 'pid != 2'),
-                                   ('BootPlans', 'sys (lit 0x66)', 'sys (lit 0x68)')]:
+            for stem, file, old, new, proof in [
+                ('Boot', 'BootProbe', 'call raw 102', 'call raw 104', 'observe'),
+                ('Boot', 'BootProbe', 'pid != 1', 'pid != 2', 'observe'),
+                ('Boot', 'BootPlans', 'sys (lit 0x66)', 'sys (lit 0x68)', 'observe'),
+                ('Socket', 'SocketProbe', 'receive b buf 4 2', 'receive b buf 4 0', 'delivery'),
+                ('Socket', 'SocketProbe', 'if r != busy', 'if r == busy', 'names'),
+            ]:
                 with self.subTest(old=old), tempfile.TemporaryDirectory(dir=tmp) as d:
                     stage = Path(d)
-                    for name in ('BootEntry', 'BootProbe', 'BootContract', 'BootPlans', 'SleepLayout', 'XpsWords'):
+                    for name in (stem+'Entry', stem+'Probe', stem+'Contract', stem+'Plans', 'SleepLayout', 'XpsWords'):
                         shutil.copy(src / (name + '.form'), stage)
                     item = stage / (file + '.form')
                     item.write_text(item.read_text().replace(old, new))
-                    profile = stage / 'BootContract.form'
-                    profile.write_text(profile.read_text().replace(closure(src, 'BootProbe'),
-                                                                  closure(stage, 'BootProbe')))
-                    pin = '2:' + efi.digest(profile.read_bytes()) + ' BootEntry BootProbe'
+                    profile = stage / (stem + 'Contract.form')
+                    profile.write_text(profile.read_text().replace(closure(src, stem + 'Probe'),
+                                                                  closure(stage, stem + 'Probe')))
+                    pin = '2:' + efi.digest(profile.read_bytes()) + f' {stem}Entry {stem}Probe'
                     res = subprocess.run([root / 'form', '--assembly', '--architecture', pin,
-                                          'BootProbe.form', 'bad.s'], cwd=d, capture_output=True, timeout=30)
+                                          stem + 'Probe.form', 'bad.s'], cwd=d, capture_output=True, timeout=30)
                     self.assertNotEqual(res.returncode, 0)
-                    self.assertIn(b'ArchFlow_observe', res.stderr + res.stdout)
+                    self.assertIn(('ArchFlow_' + proof).encode(), res.stderr + res.stdout)
+                    self.assertFalse((stage / 'bad.s').exists())
 
 
 if __name__ == '__main__':

@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from raw_footprint import EFI, MOUNT, ROOT, audit, collect, packed, quote, stage_banks
+from raw_footprint import EFI, MOUNT, SOCKET, ROOT, audit, collect, packed, quote, stage_banks
 
 SEED = ROOT / 'form'
 
@@ -22,17 +22,21 @@ class RawFootprint(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit(bad, catalog)
         audit(rows, catalog)
-        self.assertEqual(len(rows), 18)
+        self.assertEqual(len(rows), 19)
         boot = rows[16]
         self.assertEqual(boot['path'], 'scripts/xps/BootEntry.form')
         self.assertEqual(boot['tape'], 'ciixZiiiiiiixt')
         self.assertEqual(boot['exports'], {'bootEntry': 0, 'raw': 5})
         with self.assertRaises(ValueError):
-            audit(rows[:16] + [dict(boot, tape='i' + boot['tape'][1:]), rows[17]], catalog)
+            audit(rows[:16] + [dict(boot, tape='i' + boot['tape'][1:]), *rows[17:]], catalog)
         self.assertEqual(rows[17]['path'], 'scripts/xps/MountEntry.form')
         self.assertEqual(rows[17]['tape'], 'ciixZiiiiiiixtiiiiiixt')
         with self.assertRaises(ValueError):
-            audit(rows[:17] + [dict(rows[17], tape=boot['tape'])], catalog)
+            audit(rows[:17] + [dict(rows[17], tape=boot['tape']), rows[18]], catalog)
+        self.assertEqual(rows[18]['path'], str(SOCKET))
+        self.assertEqual(rows[18]['tape'], 'ciixZiiiiiiixtiixt')
+        with self.assertRaises(ValueError):
+            audit(rows[:17] + [rows[18], rows[17]], catalog)
         self.assertEqual(rows[15]['path'], 'scripts/kernel/EfiEntry.form')
         self.assertEqual([Path(r['path']).stem for r in rows[9:15]],
                          ['RunHost', 'BindHost', 'MonitorHost', 'SealHost', 'PackHost', 'BankHost'])
@@ -61,6 +65,24 @@ class RawFootprint(unittest.TestCase):
                           ('lidt bootIDTR', 'T'), ('iretq', 'L'), ('hlt', 'H'),
                           ('rdtsc', 'K'), ('mov 160-120(%rsp),%rsp', 'W')]:
             self.assertEqual(effects[line], tag)
+
+    def test_socket(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'socket.s'
+            subprocess.run([SEED, '--assembly', SOCKET, out], cwd=ROOT, check=True,
+                           stdout=subprocess.DEVNULL)
+            data = out.read_bytes()
+        row = quote(SOCKET, data)
+        self.assertEqual(row['tape'], 'ciixZiiiiiiixtiixt')
+        self.assertEqual(row['exports'], {'socketEntry': 0, 'raw': 5, 'receive': 14})
+        packed(row)
+        with self.assertRaisesRegex(ValueError, 'changed socket probe assembly'):
+            quote(SOCKET, data.replace(b'mov $45, %eax', b'mov $60, %eax'))
+        with self.assertRaises(ValueError):
+            quote(SOCKET, data.replace(b'mov %rcx, %r10', b'mov %rcx, %rdx'))
+        with self.assertRaises(ValueError):
+            quote(SOCKET, data.replace(b'$45, %eax', b'$45, %rax'))
+        self.assertEqual(quote(SOCKET, data), row)
 
     def test_mount(self):
         with tempfile.TemporaryDirectory() as tmp:

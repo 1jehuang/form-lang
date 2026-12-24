@@ -1,0 +1,296 @@
+import SleepLayout
+import SocketPlans
+system implements SocketContract
+space lineBuf 64
+space delay 16
+string doneMsg "FORM CONTROL DONE"
+string key0 "SOCKET pid="
+string key1 "SOCKET uid="
+string kNames "SOCKET names="
+string kData "SOCKET data="
+string kReuse "SOCKET reuse="
+string kPath "SOCKET path="
+string kLink "SOCKET netlink="
+string kEvent "SOCKET event="
+string sysType "sysfs"
+string sysPath "/sys"
+string trigger "/sys/devices/virtual/mem/null/uevent"
+space first 16
+space second 16
+space fromBuf 128
+space extent 8
+space packet 4096
+string alphabet "0123456789abcdef"
+
+proc record key value
+local base p b table count digit n r
+base = addr lineBuf
+p = base
+copy:
+b = load8 key
+if b == 0 goto number
+store8 p b
+p = p + 1
+key = key + 1
+goto copy
+number:
+table = addr alphabet
+count = 16
+digits:
+digit = value >> 60
+digit = table + digit
+b = load8 digit
+store8 p b
+p = p + 1
+value = value << 4
+count = count - 1
+if count != 0 goto digits
+store8 p 10
+p = p + 1
+n = p - base
+r = call raw 1 1 base n 0
+if r != n goto bad
+return 0
+bad:
+return 1
+end
+
+# sockaddr_un: AF_UNIX, abstract marker, x, zero, y, z, discriminator.
+proc names a b c
+local x y p n r v busy
+x = addr first
+y = addr second
+store64 x 0x417a790078000001
+store64 y 0x427a790078000001
+r = call raw 49 a x 8 0
+if r != 0 goto bad
+r = call raw 49 b y 8 0
+if r != 0 goto bad
+p = addr fromBuf
+n = addr extent
+store32 n 128
+store64 p 0
+r = call raw 51 b p n 0
+if r != 0 goto bad
+v = load32 n
+if v != 8 goto bad
+v = load64 p
+if v != 0x427a790078000001 goto bad
+busy = 0 -% 98
+r = call raw 49 c x 8 0
+if r != busy goto bad
+r = call raw 42 a y 8 0
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc delivery a b
+local p n buf r v again
+p = addr fromBuf
+n = addr extent
+buf = addr packet
+store32 buf 0x44434241
+r = call raw 1 a buf 4 0
+if r != 4 goto bad
+store32 buf 0
+store64 p 0
+store32 n 128
+r = call receive b buf 4 2 p n
+if r != 4 goto bad
+v = load32 buf
+if v != 0x44434241 goto bad
+v = load32 n
+if v != 8 goto bad
+v = load64 p
+if v != 0x417a790078000001 goto bad
+store32 buf 0
+r = call receive b buf 1 32 0 0
+if r != 4 goto bad
+v = load32 buf
+if v != 65 goto bad
+again = 0 -% 11
+r = call receive b buf 4 0 0 0
+if r != again goto bad
+return 1
+bad:
+return 0
+end
+
+proc reuse a b c
+local x r
+x = addr first
+r = call raw 3 a 0 0 0
+if r != 0 goto bad
+r = call raw 49 c x 8 0
+if r != 0 goto bad
+r = call raw 3 b 0 0 0
+if r != 0 goto bad
+r = call raw 3 c 0 0 0
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc pathname
+local x p q fd r
+x = addr first
+store16 x 1
+p = x + 2
+store64 p 0x732e612f706d742f
+q = p + 8
+store32 q 0x6b636f
+fd = call raw 41 1 526338 0 0
+if fd > 2147483647 goto bad
+r = call raw 49 fd x 14 0
+if r != 0 goto bad
+r = call raw 87 p 0 0 0
+if r != 0 goto bad
+r = call raw 3 fd 0 0 0
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc subscribe fd
+local x y p n q r v
+x = addr first
+store64 x 16
+y = x + 8
+store32 y 1
+r = call raw 49 fd x 12 0
+if r != 0 goto bad
+p = addr fromBuf
+n = addr extent
+store32 n 128
+store64 p 0
+q = p + 8
+store32 q 0
+r = call raw 51 fd p n 0
+if r != 0 goto bad
+v = load32 n
+if v != 12 goto bad
+v = load16 p
+if v != 16 goto bad
+v = load32 q
+if v != 1 goto bad
+return 1
+bad:
+return 0
+end
+
+# Synchronous trigger. Drain unrelated datagrams until match or EAGAIN.
+proc event fd
+local path cwd out buf r p n q v t
+path = addr trigger
+cwd = 0 -% 100
+out = call raw 257 cwd path 1 0
+if out > 2147483647 goto bad
+buf = addr packet
+store64 buf 0xa65676e616863
+r = call raw 1 out buf 7 0
+if r != 7 goto bad
+r = call raw 3 out 0 0 0
+if r != 0 goto bad
+nextMsg:
+p = addr fromBuf
+n = addr extent
+q = p + 8
+store64 p 0
+store32 q 0
+store32 n 128
+r = call receive fd buf 4096 0 p n
+if r > 4096 goto bad
+if r < 33 goto nextMsg
+v = load64 buf
+if v != 0x2f4065676e616863 goto nextMsg
+t = buf + 8
+v = load64 t
+if v != 0x2f73656369766564 goto nextMsg
+t = buf + 16
+v = load64 t
+if v != 0x2f6c617574726976 goto nextMsg
+t = buf + 24
+v = load64 t
+if v != 0x6c6c756e2f6d656d goto nextMsg
+t = buf + 32
+v = load8 t
+if v != 0 goto nextMsg
+v = load32 n
+if v != 12 goto bad
+v = load64 p
+if v != 16 goto bad
+v = load32 q
+if v != 1 goto bad
+return 1
+bad:
+return 0
+end
+
+proc observe
+local pid uid key r value a b c kind path fd base p
+pid = call raw 39 0 0 0 0
+if pid != 1 goto refuse
+uid = call raw 102 0 0 0 0
+if uid != 0 goto refuse
+key = addr key0
+r = call record key pid
+if r != 0 goto refuse
+key = addr key1
+r = call record key uid
+if r != 0 goto refuse
+a = call raw 41 1 526338 0 0
+if a > 2147483647 goto refuse
+b = call raw 41 1 526338 0 0
+if b > 2147483647 goto refuse
+c = call raw 41 1 526338 0 0
+if c > 2147483647 goto refuse
+value = call names a b c
+key = addr kNames
+r = call record key value
+if r != 0 goto refuse
+value = call delivery a b
+key = addr kData
+r = call record key value
+if r != 0 goto refuse
+value = call reuse a b c
+key = addr kReuse
+r = call record key value
+if r != 0 goto refuse
+value = call pathname
+key = addr kPath
+r = call record key value
+if r != 0 goto refuse
+kind = addr sysType
+path = addr sysPath
+r = call raw 165 kind path kind 0
+if r != 0 goto refuse
+fd = call raw 41 16 2051 15 0
+if fd > 2147483647 goto refuse
+value = call subscribe fd
+key = addr kLink
+r = call record key value
+if r != 0 goto refuse
+value = call event fd
+key = addr kEvent
+r = call record key value
+if r != 0 goto refuse
+base = addr lineBuf
+key = addr doneMsg
+r = call raw 1 1 key 17 0
+if r != 17 goto refuse
+store8 base 10
+r = call raw 1 1 base 1 0
+if r != 1 goto refuse
+p = addr delay
+store64 p 1
+p = p + 8
+store64 p 0
+call raw 35 p 0 0 0
+return 0
+refuse:
+return 1
+end

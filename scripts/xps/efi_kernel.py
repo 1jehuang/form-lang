@@ -32,6 +32,7 @@ WORK = {
     'EfiProfile': 'c35639d90468904c20834d39936be9749421444729cd1aca3f706de7accfbfcc',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
     'MountContract': '4d189b3138416fcb6e65b70c67c4a99588955ba0ae163a26e73ddf81274633df',
+    'SocketContract': 'd6c9f3bd204ebee15a5d881093f2f99a0559671d8f4a84aa9231ec9de09e4fa9',
 }
 DATA = b'''
 .section .rodata
@@ -183,6 +184,16 @@ def mount_observer(root, work):
                    ('MountEntry', 'MountProbe'), ('XpsWords', 'SleepLayout', 'MountPlans'), 341)
     require(digest(elf) == 'd4132fb1d82f5fa1fb456d0a27589ae076d5a76a596af0eb35bf9de4be212f1a',
             'unreviewed mount probe ELF')
+    return elf
+
+
+def socket_observer(root, work):
+    """Check the inert socket client once for both guests, including its send/receive adapters."""
+    pin = 'f792d72529540292d0f014701ef26a30b2e39e698e5ee6f1bfe35f2933d8dea0'
+    elf, _ = _link(root, work, Path(__file__).resolve().parent, 'SocketContract', pin,
+                   ('SocketEntry', 'SocketProbe'), ('XpsWords', 'SleepLayout', 'SocketPlans'), 282)
+    require(digest(elf) == '896c525b04768919950f6aee6a92fe2a7c78623d09cdb6ca89922386fb3f51da',
+            'unreviewed socket probe ELF')
     return elf
 
 

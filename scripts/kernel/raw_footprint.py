@@ -540,6 +540,10 @@ mov %rcx, %rdx
 mov %r8, %r10
 xor %r8d, %r8d""", BOOT_EFFECTS)
 
+SOCKET = Path('scripts/xps/SocketEntry.form')
+SOCKET_EFFECTS = BOOT_EFFECTS.copy()
+add(64, "i", "mov $45, %eax", SOCKET_EFFECTS)
+
 MOUNT = Path('scripts/xps/MountEntry.form')
 MOUNT_EFFECTS = BOOT_EFFECTS.copy()
 add(64, "i", """mov %rsi, %r8
@@ -631,7 +635,8 @@ jz efiUnsupported""", EFI_EFFECTS)
 
 def quote(path, data):
     efi = Path(path) == EFI
-    effects = {EFI: EFI_EFFECTS, BOOT: BOOT_EFFECTS, MOUNT: MOUNT_EFFECTS}.get(Path(path), EFFECTS)
+    effects = {EFI: EFI_EFFECTS, BOOT: BOOT_EFFECTS, MOUNT: MOUNT_EFFECTS,
+               SOCKET: SOCKET_EFFECTS}.get(Path(path), EFFECTS)
     labels, exports, instructions, tags = {}, {}, [], []
     section, bits = '.text', 64  # GNU as initial section
     for line in data.decode('ascii').splitlines():
@@ -674,6 +679,8 @@ def quote(path, data):
         raise ValueError(f'{path}: changed boot probe assembly')
     if Path(path) == MOUNT and digest != 'e327bc8bd301e48e41ece9ee830806f331bbf9154f31f3c604c7c050b14c314c':
         raise ValueError(f'{path}: changed mount probe assembly')
+    if Path(path) == SOCKET and digest != 'fb642b5a1344fcc54f8d6af98314024c33308870418926c532f6d97c12b4478f':
+        raise ValueError(f'{path}: changed socket probe assembly')
     return dict(path=str(path), sha256=digest, tape=''.join(tags),
                 exports=exports, labels=labels, instructions=instructions)
 
@@ -745,7 +752,8 @@ def collect(seed):
         paths.remove(EFI)
         paths.remove(BOOT)
         paths.remove(MOUNT)
-        for index, path in enumerate([*paths, *banks, EFI, BOOT, MOUNT]):
+        paths.remove(SOCKET)
+        for index, path in enumerate([*paths, *banks, EFI, BOOT, MOUNT, SOCKET]):
             if path in banks and batch.exists():
                 out = batch / (path.stem + '.s')
             else:
