@@ -4,8 +4,8 @@
 #   ensure (noCache.isNone && load varMiss 9914 == 0)
 # at the exact fixture capacity Cap = 213 (KGuard L 213 B).
 # Per-slot scan lemma: every pool slot j < 213 misses the param-3 table
-# klTParam kp3 at its own first differing offset rqD j < 80 (computed and
-# checked once for all 213 slots by rq_chk). Hence klTParam kp3 is not in
+# klTParam kp3 at its own first differing offset rqD j < 80 (proved by induction
+# on the scan and pool prefix by rq_chk). Hence klTParam kp3 is not in
 # the pool, the scan ends fresh at the cursor (or spent), and the pool has
 # no room for slot 213, so the call fails. Stronger than Lean: the failure
 # and the empty slot K+3 hold for every fuel f, not just 17120, so no fuel
@@ -28,7 +28,47 @@ theorem rq_chk_sound : forall (n : Nat), RqChkS n :=
       kl_lt_succ_cases q n l (Holds (rqOk q))
         (fun (lq : Lt q n) => ih (land_r (rqOk n) (rqChk n) h) q lq)
         (fun (e : Eq Nat q n) => @eq_subst Nat n q (fun (z : Nat) => Holds (rqOk z)) (@eq_symm Nat q n e) (land_l (rqOk n) (rqChk n) h)))
-theorem rq_chk : Holds (rqChk rfr213) by decide
+# A matching prefix grows only along the equal branch of rqFd.
+def RqPre (u v : Table) (q : Nat) : Prop := forall (i : Nat), Lt i q -> Eq Nat (klWord u i) (klWord v i)
+def RqHit (u v : Table) (q : Nat) : Prop := Holds (andB (leb (succ q) kl80) (notB (beq (klWord u q) (klWord v q))))
+theorem rq_extend (u v : Table) (q : Nat) (p : RqPre u v q) (e : Holds (beq (klWord u q) (klWord v q))) : RqPre u v (succ q) :=
+  fun (i : Nat) (h : Lt i (succ q)) => kl_lt_succ_cases i q h (Eq Nat (klWord u i) (klWord v i)) (p i)
+    (fun (a : Eq Nat i q) => @eq_subst Nat q i (fun (x : Nat) => Eq Nat (klWord u x) (klWord v x)) (@eq_symm Nat i q a) (beq_sound (klWord u q) (klWord v q) e))
+def RqScan (u v : Table) (n : Nat) : Prop := forall (q : Nat), Eq Nat (add q n) kl80 -> RqPre u v q -> RqHit u v (rqFd u v n q)
+theorem rq_scan (u v : Table) (ne : Not (Eq Table u v)) : forall (n : Nat), RqScan u v n :=
+  natInd (RqScan u v)
+    (fun (q : Nat) (a : Eq Nat q kl80) (p : RqPre u v q) => ne (kl_iff_l (KWordsEq u v) (Eq Table u v) (words_iff u v)
+      (@eq_subst Nat q kl80 (RqPre u v) a p)) (RqHit u v q))
+    (fun (n : Nat) (ih : RqScan u v n) (q : Nat) (a : Eq Nat (succ (add q n)) kl80) (p : RqPre u v q) =>
+      bit_cases (beq (klWord u q) (klWord v q)) (RqHit u v (rqFd u v (succ n) q))
+        (fun (e : Same (beq (klWord u q) (klWord v q)) yes) =>
+          @eq_subst Bit yes (beq (klWord u q) (klWord v q)) (fun (b : Bit) => RqHit u v (pick Nat b (rqFd u v n (succ q)) q))
+            (@eq_symm Bit (beq (klWord u q) (klWord v q)) yes e)
+            (ih (succ q) (@eq_trans Nat (add (succ q) n) (succ (add q n)) kl80 (succ_add n q) a) (rq_extend u v q p e)))
+        (fun (e : Same (beq (klWord u q) (klWord v q)) no) =>
+          @eq_subst Bit no (beq (klWord u q) (klWord v q)) (fun (b : Bit) => RqHit u v (pick Nat b (rqFd u v n (succ q)) q))
+            (@eq_symm Bit (beq (klWord u q) (klWord v q)) no e)
+            (rfr_both (leb (succ q) kl80) (notB (beq (klWord u q) (klWord v q)))
+              (@eq_subst Nat (succ (add q n)) kl80 (fun (x : Nat) => Lt q x) a (le_add_r q n))
+              (@eq_subst Bit no (beq (klWord u q) (klWord v q)) (fun (b : Bit) => Holds (notB b)) (@eq_symm Bit (beq (klWord u q) (klWord v q)) no e) (eq_refl yes)))))
+
+def RqOther (i : Param) : Prop := Holds (paramRec (fun (x : Param) => Bit) yes yes yes no i)
+theorem rq_other (g : Nat) : RqOther (rfrDI g) :=
+  rfr_split g rfr31 (fun (b : Bit) => RqOther (pick Param b kp0 (pick Param (leb (succ g) rfr62) kp1 kp2)))
+    (fun (h : Lt g rfr31) => eq_refl yes)
+    (fun (h : Le rfr31 g) => rfr_split g rfr62 (fun (b : Bit) => RqOther (pick Param b kp1 kp2))
+      (fun (l : Lt g rfr62) => eq_refl yes) (fun (l : Le rfr62 g) => eq_refl yes))
+theorem rq_distinct (g n k : Nat) : Not (Eq Table (rfrTab (rfrDI g) n k) rqU) :=
+  fun (e : Eq Table (rfrTab (rfrDI g) n k) rqU) => holds_no
+    (@eq_subst Param (rfrDI g) kp3 RqOther
+      (@and_left (Eq Param (rfrDI g) kp3) (And (Eq Nat n zero) (Eq Nat k zero)) (rfr_inj (rfrDI g) kp3 n zero k zero e)) (rq_other g))
+theorem rq_ok (j : Nat) : Holds (rqOk j) :=
+  rq_scan (rfrAt j) rqU (rq_distinct (rfrDG j) (rfrDN (rfrDG j)) (rfrDK j)) kl80 zero (zero_add kl80)
+    (fun (i : Nat) (h : Lt i zero) => holds_no h (Eq Nat (klWord (rfrAt j) i) (klWord rqU i)))
+theorem rq_prefix : forall (n : Nat), Holds (rqChk n) :=
+  natInd (fun (n : Nat) => Holds (rqChk n)) (eq_refl yes)
+    (fun (n : Nat) (ih : Holds (rqChk n)) => rfr_both (rqOk n) (rqChk n) (rq_ok n) ih)
+theorem rq_chk : Holds (rqChk rfr213) := rq_prefix rfr213
 
 # Slot j differs from the param-3 table at offset rqD j < 80.
 theorem rq_not_beq (a b : Nat) (h : Holds (notB (beq a b))) : Not (Eq Nat a b) :=
