@@ -184,6 +184,16 @@ def notice_observer(root, work):
     return elf
 
 
+def group_observer(root, work):
+    """Return the machine-checked Group workload as inert bytes."""
+    pin = '81b68f606104168c2ea0c1c4a2cdcbfe5397bfb03635a49270faa17e8222b022'
+    elf, _ = _link(root, work, Path(__file__).resolve().parent, 'GroupContract', pin,
+                   ('GroupEntry', 'GroupProbe'), ('XpsWords', 'SleepLayout', 'GroupPlans'), 343)
+    require(digest(elf) == 'e028fbe5074ee1aa21ad670edcaed3cd33c7020250d1352d16f68dd75dfbaa6e',
+            'unreviewed group probe ELF')
+    return elf
+
+
 def supervisor(pkg):
     """Materialize exactly the normal builder's low 1 MiB supervisor, including zero BSS."""
     path = pkg / 'form-kernel.elf'

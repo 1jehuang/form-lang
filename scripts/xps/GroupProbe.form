@@ -1,0 +1,362 @@
+import SleepLayout
+import GroupPlans
+system implements GroupContract
+# Disposable guest PID 1 only. No DONE on any mismatch.
+space lineBuf 64
+space delay 16
+space dataBuf 8208
+space needle 16
+string alphabet "0123456789abcdef"
+string doneMsg "FORM CONTROL DONE"
+string zero "0"
+string procDir "/proc"
+string sysDir "/sys"
+string cgDir "/sys/fs/cgroup"
+string procType "proc"
+string sysType "sysfs"
+string cgType "cgroup2"
+string parent "/sys/fs/cgroup/a"
+string leaf "/sys/fs/cgroup/a/b"
+string rootMembers "/sys/fs/cgroup/cgroup.procs"
+string parentMembers "/sys/fs/cgroup/a/cgroup.procs"
+string leafMembers "/sys/fs/cgroup/a/b/cgroup.procs"
+string parentEvents "/sys/fs/cgroup/a/cgroup.events"
+string leafEvents "/sys/fs/cgroup/a/b/cgroup.events"
+string selfPath "/proc/self/cgroup"
+
+proc record key value
+local base p b table count digit n r
+base = addr lineBuf
+p = base
+copy:
+b = load8 key
+if b == 0 goto number
+store8 p b
+p = p + 1
+key = key + 1
+goto copy
+number:
+table = addr alphabet
+count = 16
+digits:
+digit = value >> 60
+digit = table + digit
+b = load8 digit
+store8 p b
+p = p + 1
+value = value << 4
+count = count - 1
+if count != 0 goto digits
+store8 p 10
+p = p + 1
+n = p - base
+r = call raw 1 1 base n 0
+if r != n goto bad
+return 0
+bad:
+return 1
+end
+
+proc contains ptr size text width
+local i a b x y
+scan:
+if width > size goto miss
+i = 0
+matchAt:
+a = ptr + i
+b = text + i
+x = load8 a
+y = load8 b
+if x != y goto next
+i = i + 1
+if i == width goto found
+goto matchAt
+next:
+ptr = ptr + 1
+size = size - 1
+goto scan
+found:
+return 1
+miss:
+return 0
+end
+
+# Require a full bounded snapshot including EOF. Surround member IDs
+# and event rows with LF. Exact lengths for proc and non-root members.
+proc snapshot path width exact
+local cwd fd base ptr n more closed size text ok
+cwd = 0 -% 100
+fd = call raw 257 cwd path 0 0
+if fd > 0x7fffffff goto bad
+base = addr dataBuf
+store8 base 10
+ptr = base + 1
+n = call raw 0 fd ptr 8192 0
+more = call raw 0 fd base 1 0
+closed = call raw 3 fd 0 0 0
+if closed != 0 goto bad
+if more != 0 goto bad
+if n > 8192 goto bad
+size = n + 1
+if exact == 0 goto match
+if size != width goto bad
+match:
+text = addr needle
+ok = call contains base size text width
+return ok
+bad:
+return 0
+end
+
+proc migrate path
+local cwd fd text n closed
+cwd = 0 -% 100
+fd = call raw 257 cwd path 1 0
+if fd > 0x7fffffff goto bad
+text = addr zero
+n = call raw 1 fd text 1 0
+closed = call raw 3 fd 0 0 0
+if n != 1 goto bad
+if closed != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+string kpid "GROUP pid="
+string kuid "GROUP uid="
+string kmount_proc "GROUP mount_proc="
+string kmount_sysfs "GROUP mount_sysfs="
+string kmount_cgroup2 "GROUP mount_cgroup2="
+string kmkdir_a "GROUP mkdir_a="
+string kmkdir_b "GROUP mkdir_b="
+string kempty_a "GROUP empty_a="
+string knotified "GROUP notified="
+string kenter "GROUP enter="
+string kproc_nested "GROUP proc_nested="
+string kleaf_member "GROUP leaf_member="
+string kparent_empty "GROUP parent_empty="
+string kpopulated_b "GROUP populated_b="
+string kpopulated_a "GROUP populated_a="
+string kbusy "GROUP busy="
+string kleave "GROUP leave="
+string kproc_root "GROUP proc_root="
+string kroot_member "GROUP root_member="
+string kleaf_empty "GROUP leaf_empty="
+string kcleared_b "GROUP cleared_b="
+string kcleared_a "GROUP cleared_a="
+string kremove_b "GROUP remove_b="
+string kremove_a "GROUP remove_a="
+
+proc observe
+local notify wd buf tag mask at value key r path kind text ptr busyCode base p
+value = call raw 39 0 0 0 0
+if value != 1 goto refuse
+key = addr kpid
+r = call record key value
+if r != 0 goto refuse
+value = call raw 102 0 0 0 0
+if value != 0 goto refuse
+key = addr kuid
+r = call record key value
+if r != 0 goto refuse
+path = addr procDir
+kind = addr procType
+r = call raw 165 kind path kind 0
+if r != 0 goto refuse
+key = addr kmount_proc
+r = call record key 1
+if r != 0 goto refuse
+path = addr sysDir
+kind = addr sysType
+r = call raw 165 kind path kind 0
+if r != 0 goto refuse
+key = addr kmount_sysfs
+r = call record key 1
+if r != 0 goto refuse
+path = addr cgDir
+kind = addr cgType
+r = call raw 165 kind path kind 0
+if r != 0 goto refuse
+key = addr kmount_cgroup2
+r = call record key 1
+if r != 0 goto refuse
+path = addr parent
+r = call raw 83 path 493 0 0
+if r != 0 goto refuse
+key = addr kmkdir_a
+r = call record key 1
+if r != 0 goto refuse
+path = addr leaf
+r = call raw 83 path 493 0 0
+if r != 0 goto refuse
+key = addr kmkdir_b
+r = call record key 1
+if r != 0 goto refuse
+path = addr parentEvents
+text = addr needle
+store64 text 0x74616c75706f700a
+ptr = text + 8
+store64 ptr 0xa30206465
+r = call snapshot path 13 0
+if r != 1 goto refuse
+key = addr kempty_a
+r = call record key 1
+if r != 0 goto refuse
+# Arm before migration. Wait for the ancestor notification, not a timer.
+notify = call raw 294 0 0 0 0
+if notify > 0x7fffffff goto refuse
+path = addr parentEvents
+wd = call raw 254 notify path 2 0
+if wd > 0x7fffffff goto refuse
+path = addr leafMembers
+r = call migrate path
+if r != 1 goto refuse
+key = addr kenter
+r = call record key 1
+if r != 0 goto refuse
+buf = addr dataBuf
+r = call raw 0 notify buf 16 0
+if r != 16 goto refuse
+tag = load32 buf
+if tag != wd goto refuse
+at = buf + 4
+mask = load32 at
+if mask != 2 goto refuse
+r = call raw 3 notify 0 0 0
+if r != 0 goto refuse
+key = addr knotified
+r = call record key 1
+if r != 0 goto refuse
+path = addr selfPath
+text = addr needle
+store64 text 0x622f612f3a3a300a
+ptr = text + 8
+store64 ptr 0xa
+r = call snapshot path 9 1
+if r != 1 goto refuse
+key = addr kproc_nested
+r = call record key 1
+if r != 0 goto refuse
+path = addr leafMembers
+text = addr needle
+store64 text 0xa310a
+r = call snapshot path 3 1
+if r != 1 goto refuse
+key = addr kleaf_member
+r = call record key 1
+if r != 0 goto refuse
+path = addr parentMembers
+text = addr needle
+store64 text 0xa
+r = call snapshot path 1 1
+if r != 1 goto refuse
+key = addr kparent_empty
+r = call record key 1
+if r != 0 goto refuse
+path = addr leafEvents
+text = addr needle
+store64 text 0x74616c75706f700a
+ptr = text + 8
+store64 ptr 0xa31206465
+r = call snapshot path 13 0
+if r != 1 goto refuse
+key = addr kpopulated_b
+r = call record key 1
+if r != 0 goto refuse
+path = addr parentEvents
+text = addr needle
+store64 text 0x74616c75706f700a
+ptr = text + 8
+store64 ptr 0xa31206465
+r = call snapshot path 13 0
+if r != 1 goto refuse
+key = addr kpopulated_a
+r = call record key 1
+if r != 0 goto refuse
+path = addr leaf
+r = call raw 84 path 0 0 0
+busyCode = 0 -% 16
+if r != busyCode goto refuse
+key = addr kbusy
+r = call record key 1
+if r != 0 goto refuse
+path = addr rootMembers
+r = call migrate path
+if r != 1 goto refuse
+key = addr kleave
+r = call record key 1
+if r != 0 goto refuse
+path = addr selfPath
+text = addr needle
+store64 text 0xa2f3a3a300a
+r = call snapshot path 6 1
+if r != 1 goto refuse
+key = addr kproc_root
+r = call record key 1
+if r != 0 goto refuse
+path = addr rootMembers
+text = addr needle
+store64 text 0xa310a
+r = call snapshot path 3 0
+if r != 1 goto refuse
+key = addr kroot_member
+r = call record key 1
+if r != 0 goto refuse
+path = addr leafMembers
+text = addr needle
+store64 text 0xa
+r = call snapshot path 1 1
+if r != 1 goto refuse
+key = addr kleaf_empty
+r = call record key 1
+if r != 0 goto refuse
+path = addr leafEvents
+text = addr needle
+store64 text 0x74616c75706f700a
+ptr = text + 8
+store64 ptr 0xa30206465
+r = call snapshot path 13 0
+if r != 1 goto refuse
+key = addr kcleared_b
+r = call record key 1
+if r != 0 goto refuse
+path = addr parentEvents
+text = addr needle
+store64 text 0x74616c75706f700a
+ptr = text + 8
+store64 ptr 0xa30206465
+r = call snapshot path 13 0
+if r != 1 goto refuse
+key = addr kcleared_a
+r = call record key 1
+if r != 0 goto refuse
+path = addr leaf
+r = call raw 84 path 0 0 0
+if r != 0 goto refuse
+key = addr kremove_b
+r = call record key 1
+if r != 0 goto refuse
+path = addr parent
+r = call raw 84 path 0 0 0
+if r != 0 goto refuse
+key = addr kremove_a
+r = call record key 1
+if r != 0 goto refuse
+base = addr lineBuf
+key = addr doneMsg
+r = call raw 1 1 key 17 0
+if r != 17 goto refuse
+store8 base 10
+r = call raw 1 1 base 1 0
+if r != 1 goto refuse
+p = addr delay
+store64 p 1
+p = p + 8
+store64 p 0
+p = addr delay
+call raw 35 p 0 0 0
+return 0
+refuse:
+return 1
+end

@@ -62,7 +62,7 @@ class Receipts(unittest.TestCase):
 
     def test_required_fields(self):
         done = b'FORM CONTROL DONE\n'
-        for name, prefix in [('devices', 'DEVICE'), ('notices', 'NOTICE')]:
+        for name, prefix in [('devices', 'DEVICE'), ('notices', 'NOTICE'), ('groups', 'GROUP')]:
             _, _, parse, expected = compare.PROBES[name]
             lines = [f'{prefix} {k}={v:016x}\n'.encode() for k, v in expected.items()]
             out = b''.join(lines)
@@ -76,7 +76,7 @@ class Receipts(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             work = Path(tmp)
             root = guest_build.snapshot(work)
-            for observer in (efi.socket_observer, efi.device_observer, efi.notice_observer):
+            for observer in (efi.socket_observer, efi.device_observer, efi.notice_observer, efi.group_observer):
                 with tempfile.TemporaryDirectory(dir=tmp) as d:
                     data = observer(root, Path(d))
                     self.assertEqual(data, (Path(d) / 'boot.elf').read_bytes())
@@ -95,6 +95,8 @@ class Receipts(unittest.TestCase):
                 ('Device', 'DeviceProbe', '0x2a0000', '0x20000', 'observe'),
                 ('Notice', 'NoticeProbe', 'store64 mask 512', 'store64 mask 256', 'signals'),
                 ('Notice', 'NoticeProbe', 'fd wd 32768', 'fd wd 2', 'changes'),
+                ('Group', 'GroupProbe', 'busyCode = 0 -% 16', 'busyCode = 0 -% 2', 'observe'),
+                ('Group', 'GroupProbe', 'fd text 1 0', 'fd text 0 0', 'migrate'),
             ]:
                 with self.subTest(old=old), tempfile.TemporaryDirectory(dir=tmp) as d:
                     stage = Path(d)
