@@ -1,0 +1,86 @@
+# Countermodel for the G2 recovery decision. No device or image is an input.
+# Failure to reconnect is not necessarily 'down'. Include a successful
+# ordinary restart in 'live'. Only 'stock' counts as independently checked
+# on the original firmware after a fresh cold start.
+def Never : Prop := forall (P : Prop), P
+def Yes : Prop := Never -> Never
+theorem yes : Yes := fun (n : Never) => n
+
+def Phase : Type := Prop -> Prop -> Prop -> Prop -> Prop
+def down (d u m c : Prop) : Prop := d
+def live (d u m c : Prop) : Prop := u
+def matched (d u m c : Prop) : Prop := m
+def stock (d u m c : Prop) : Prop := c
+def Up (s : Phase) : Prop := s Never Yes Yes Yes
+
+# A rescue grant is hypothetical. It works without the target application
+# or peer. Otherwise even an ideal per-arm updater needs the target alive.
+def Grant : Type := Prop
+inductive Access : Grant -> Phase -> Prop where
+  | app (g : Prop) (s : Phase) (u : Up s) : Access g s
+  | rescue (g : Prop) (s : Phase) (e : g) : Access g s
+
+theorem needsRescue (g : Prop) (h : Access g down) : g :=
+  h (fun (a : Prop) (s : Phase) => (Up s -> Never) -> a)
+    (fun (a : Prop) (s : Phase) (u : Up s) (n : Up s -> Never) => n u a)
+    (fun (a : Prop) (s : Phase) (e : a) (n : Up s -> Never) => e) yes
+
+# Indices: two fixed rescue grants, initial pair, current pair. Allow the
+# best case for transfers and checks, but also failure of either arm at any
+# time. A pair report is not two successful independent cold checks.
+inductive Run : Grant -> Grant -> Phase -> Phase -> Phase -> Phase -> Prop where
+  | start (l r : Prop) (a b : Phase) : Run l r a b a b
+  | pair (l r : Prop) (a b x y : Phase) (p : Run l r a b x y) (u : Up x) (v : Up y) : Run l r a b matched matched
+  | loadL (l r : Prop) (a b x y : Phase) (p : Run l r a b x y) (e : Access l x) : Run l r a b matched y
+  | loadR (l r : Prop) (a b x y : Phase) (p : Run l r a b x y) (e : Access r y) : Run l r a b x matched
+  | coldL (l r : Prop) (a b y : Phase) (p : Run l r a b matched y) : Run l r a b stock y
+  | coldR (l r : Prop) (a b x : Phase) (p : Run l r a b x matched) : Run l r a b x stock
+  | faultL (l r : Prop) (a b x y : Phase) (p : Run l r a b x y) : Run l r a b down y
+  | faultR (l r : Prop) (a b x y : Phase) (p : Run l r a b x y) : Run l r a b x down
+
+# No finite sequence of retries, transfers, checks and faults creates
+# access to an initially inaccessible arm, even if its peer is recovered.
+structure Back (l r : Prop) (a b x y : Phase) : Prop where
+  left : Access l x -> Access l a;
+  right : Access r y -> Access r b
+
+theorem accessOrigin (L R : Prop) (A B X Y : Phase) (h : Run L R A B X Y) : Back L R A B X Y := by
+  induction h using Run Back with
+  | start l r a b => .mk (fun (e : Access l a) => e) (fun (e : Access r b) => e)
+  | pair l r a b x y ih u v => .mk
+      (fun (e : Access l matched) => ih.left (Access_app l x u))
+      (fun (e : Access r matched) => ih.right (Access_app r y v))
+  | loadL l r a b x y ih e => .mk (fun (f : Access l matched) => ih.left e) ih.right
+  | loadR l r a b x y ih e => .mk ih.left (fun (f : Access r matched) => ih.right e)
+  | coldL l r a b y ih => .mk (fun (e : Access l stock) => ih.left (Access_app l matched yes)) ih.right
+  | coldR l r a b x ih => .mk ih.left (fun (e : Access r stock) => ih.right (Access_app r matched yes))
+  | faultL l r a b x y ih => .mk
+      (fun (e : Access l down) => ih.left (Access_rescue l x (needsRescue l e))) ih.right
+  | faultR l r a b x y ih => .mk ih.left
+      (fun (e : Access r down) => ih.right (Access_rescue r y (needsRescue r e)))
+
+# The peer's initial and final states and its rescue grant are unrestricted.
+theorem leftRequired (l r : Prop) (b x y : Phase) (h : Run l r down b x y) (u : Up x) : l :=
+  needsRescue l (Back_left l r down b x y (accessOrigin l r down b x y h) (Access_app l x u))
+theorem rightRequired (l r : Prop) (a x y : Phase) (h : Run l r a down x y) (v : Up y) : r :=
+  needsRescue r (Back_right l r a down x y (accessOrigin l r a down x y h) (Access_app r y v))
+
+# Jointly sufficient in this optimistic model: exhibit a successful suffix,
+# not progress under endless faults or proof that real checks will pass.
+theorem restore (l r : Prop) (a b : Phase) (u : Access l a) (v : Access r b) : Run l r a b stock stock :=
+  Run_coldR l r a b stock (Run_loadR l r a b stock b
+    (Run_coldL l r a b b (Run_loadL l r a b a b (Run_start l r a b) u)) v)
+
+theorem independent (l r : Prop) (u : l) (v : r) (a b : Phase) : Run l r a b stock stock :=
+  restore l r a b (Access_rescue l a u) (Access_rescue r b v)
+
+# Same report, different possible outcomes. Neither route needs a rescue
+# grant to get the report. Only the first reaches two checked arms.
+theorem pairReport : Run Never Never live live matched matched :=
+  Run_pair Never Never live live live live (Run_start Never Never live live) yes yes
+theorem normalReturn : Run Never Never live live stock stock :=
+  Run_coldR Never Never live live stock (Run_coldL Never Never live live matched pairReport)
+theorem lateFailure : Run Never Never live live down matched :=
+  Run_faultL Never Never live live matched matched pairReport
+theorem noAppRecovery (h : Run Never Never down matched stock stock) : Never :=
+  leftRequired Never Never matched stock stock h yes
