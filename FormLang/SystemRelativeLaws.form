@@ -1,0 +1,107 @@
+import SystemRelative
+import SystemWordLaws
+
+# A byte bound is witnessed constructively by a + room = 255.
+def encMax : Nat := pred encRadix
+theorem encComplement (a room : Nat) (bound : Eq Nat (add a room) encMax) :
+    Eq Nat (add a (encFlip a)) encMax :=
+  eq_trans (eq_congr (add a) (eq_trans (eq_congr (fun (n : Nat) => natSub n a) (eq_symm bound))
+    (add_sub_left a room))) bound
+
+# Lift conservation through one little-endian digit at any width.
+theorem encDigitSum (a b x y : Nat) :
+    Eq Nat (add (encDigit a x) (encDigit b y)) (encDigit (add a b) (add x y)) :=
+  eq_trans (add4 (mul encRadix x) a (mul encRadix y) b)
+    (cong_add (eq_symm (mul_add_r encRadix x y)) (eq_refl (add a b)))
+theorem encU32Sum (a b c d e f g h : Nat) :
+    Eq Nat (add (encU32 a b c d) (encU32 e f g h))
+      (encU32 (add a e) (add b f) (add c g) (add d h)) :=
+  eq_trans (encDigitSum a e (encDigit b (encDigit c d)) (encDigit f (encDigit g h)))
+    (eq_congr (encDigit (add a e)) (eq_trans (encDigitSum b f (encDigit c d) (encDigit g h))
+      (eq_congr (encDigit (add b f)) (encDigitSum c g d h))))
+
+theorem encU64Low (a b c d : Nat) :
+    Eq Nat (encU64 a b c d zero zero zero zero) (encU32 a b c d) :=
+  eq_congr (encDigit a) (eq_congr (encDigit b) (eq_congr (encDigit c) (bn_nat_zero_add d)))
+
+theorem encForward8 (ip a : Nat) (s : Same (encNegative a) no) :
+    Eq Nat (encRel8 ip a) (swAdd ip a) :=
+  s (fun (v : Bit) => Eq Nat (encRel8 ip a)
+    (pick (Nat -> Nat) v (fun (x : Nat) => swSub ip (succ (encFlip x)))
+      (swAdd ip) a)) (eq_refl (encRel8 ip a))
+theorem encBack8 (ip a : Nat) (s : Holds (encNegative a)) :
+    Eq Nat (encRel8 ip a) (swSub ip (encSlot8 a)) :=
+  trans Nat (encRel8 ip a) (swSub ip (succ (encFlip a))) (swSub ip (encSlot8 a))
+    (s (fun (v : Bit) => Eq Nat (encRel8 ip a)
+    (pick (Nat -> Nat) v (fun (x : Nat) => swSub ip (succ (encFlip x)))
+      (swAdd ip) a)) (eq_refl (encRel8 ip a)))
+    (congr Nat Nat (swSub ip) (succ (encFlip a)) (encSlot8 a) (s (fun (v : Bit) => Eq Nat
+      (pick (Nat -> Nat) v (fun (x : Nat) => succ (encFlip x)) (fun (x : Nat) => zero) a)
+      (encSlot8 a)) (eq_refl (encSlot8 a))))
+theorem encSign8 (a : Nat) (s : Holds (encNegative a)) :
+    Eq Nat (encS8 a) (swSub zero (encSlot8 a)) := encBack8 zero a s
+
+theorem encForward32 (ip a b c d : Nat) (s : Same (encNegative d) no) :
+    Eq Nat (encRel32 ip a b c d) (swAdd ip (encU32 a b c d)) :=
+  s (fun (v : Bit) => Eq Nat (encRel32 ip a b c d)
+    (encBranch32 v ip a b c d)) (eq_refl (encRel32 ip a b c d))
+theorem encBack32 (ip a b c d : Nat) (s : Holds (encNegative d)) :
+    Eq Nat (encRel32 ip a b c d) (swSub ip (encSlot32 a b c d)) :=
+  trans Nat (encRel32 ip a b c d) (swSub ip (encMagnitude a b c d)) (swSub ip (encSlot32 a b c d))
+    (s (fun (v : Bit) => Eq Nat (encRel32 ip a b c d)
+    (encBranch32 v ip a b c d)) (eq_refl (encRel32 ip a b c d)))
+    (congr Nat Nat (swSub ip) (encMagnitude a b c d) (encSlot32 a b c d) (s (fun (v : Bit) => Eq Nat
+      (encFrame32 v a b c d)
+      (encSlot32 a b c d)) (eq_refl (encSlot32 a b c d))))
+theorem encSign32 (a b c d : Nat) (s : Holds (encNegative d)) :
+    Eq Nat (encS32 a b c d) (swSub zero (encSlot32 a b c d)) := encBack32 zero a b c d s
+
+# Negative disp32 plus its decoded slot magnitude is 0x100000000.
+theorem encSlotConservation (a b c d e f g h : Nat)
+    (ba : Eq Nat (add a e) encMax) (bb : Eq Nat (add b f) encMax)
+    (bc : Eq Nat (add c g) encMax) (bd : Eq Nat (add d h) encMax)
+    (s : Holds (encNegative d)) :
+    Eq Nat (add (encU32 a b c d) (encSlot32 a b c d))
+      (succ (encU32 encMax encMax encMax encMax)) :=
+  let u := encU32 a b c d;
+  let v := encU32 (encFlip a) (encFlip b) (encFlip c) (encFlip d);
+  let w := add a (encFlip a);
+  let x := add b (encFlip b);
+  let y := add c (encFlip c);
+  let z := add d (encFlip d);
+  trans Nat (add u (encSlot32 a b c d)) (add u (succ v)) (succ (encU32 encMax encMax encMax encMax))
+    (s (fun (t : Bit) => Eq Nat (add u (encSlot32 a b c d))
+      (add u (encFrame32 t a b c d)))
+      (eq_refl (add u (encSlot32 a b c d))))
+    (congr Nat Nat succ (add u v) (encU32 encMax encMax encMax encMax)
+      (trans Nat (add u v) (encU32 w x y z) (encU32 encMax encMax encMax encMax)
+        (encU32Sum a b c d (encFlip a) (encFlip b) (encFlip c) (encFlip d))
+        (trans Nat (encU32 w x y z) (encU32 encMax x y z) (encU32 encMax encMax encMax encMax)
+          (congr Nat Nat (fun (n : Nat) => encU32 n x y z) w encMax (encComplement a e ba))
+        (trans Nat (encU32 encMax x y z) (encU32 encMax encMax y z) (encU32 encMax encMax encMax encMax)
+          (congr Nat Nat (fun (n : Nat) => encU32 encMax n y z) x encMax (encComplement b f bb))
+        (trans Nat (encU32 encMax encMax y z) (encU32 encMax encMax encMax z) (encU32 encMax encMax encMax encMax)
+          (congr Nat Nat (fun (n : Nat) => encU32 encMax encMax n z) y encMax (encComplement c g bc))
+          (congr Nat Nat (fun (n : Nat) => encU32 encMax encMax encMax n) z encMax (encComplement d h bd)))))))
+
+# Wrap is checked symbolically, never enumerating a full word.
+def encF8 : Nat := natSub encRadix eight
+theorem encBorrow (n : Nat) (h : Eq Nat n one) : Eq Nat (swSub zero n) (pred swBase) :=
+  trans Nat (swSub zero n) (swSub zero (succ zero)) (pred swBase)
+    (congr Nat Nat (swSub zero) n (succ zero) h) (sw_sub_wrap zero zero (eq_refl zero))
+theorem encWrap : Eq Nat (encS8 encMax) (pred swBase) :=
+  trans Nat (encS8 encMax) (swSub zero (encSlot8 encMax)) (pred swBase)
+    (encSign8 encMax decide) (encBorrow (encSlot8 encMax) (eq_refl one))
+theorem encWrap32 : Eq Nat (encS32 encMax encMax encMax encMax) (pred swBase) :=
+  trans Nat (encS32 encMax encMax encMax encMax) (swSub zero (encSlot32 encMax encMax encMax encMax)) (pred swBase)
+    (encSign32 encMax encMax encMax encMax decide) (encBorrow (encSlot32 encMax encMax encMax encMax) (eq_refl one))
+theorem encSmall : Eq Nat (encS32 one zero zero zero) one := eq_refl one
+theorem encMulti : Eq Nat (encU64 two one zero zero zero zero zero zero) (add n256 two) := eq_refl (add n256 two)
+theorem encNext : Eq Nat (encRel8 five zero) five := eq_refl five
+theorem encAhead : Eq Nat (encRel32 five three zero zero zero) eight := eq_refl eight
+theorem encBehind : Eq Nat (encRel8 eight encMax) seven := eq_refl seven
+theorem encBehind32 : Eq Nat (encRel32 eight encF8 encMax encMax encMax) zero := eq_refl zero
+theorem encPositiveSlot : Eq Nat (encSlot8 eight) zero := eq_refl zero
+theorem encPositiveSlot32 : Eq Nat (encSlot32 eight zero zero zero) zero := eq_refl zero
+theorem encNegativeSlot : Eq Nat (encSlot8 encF8) eight := eq_refl eight
+theorem encNegativeSlot32 : Eq Nat (encSlot32 encF8 encMax encMax encMax) eight := eq_refl eight

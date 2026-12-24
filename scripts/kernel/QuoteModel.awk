@@ -1,4 +1,4 @@
-# Render the exact SiImage term in address order. One proof per page against
+# Render the exact SeImage term in address order. One proof per page against
 # bytes from the original section (not the decoder); one execution theorem
 # for every enclosing image so calls and branches may cross page edges.
 function die(s) { print "image proof: " s " at " NR > "/dev/stderr"; bad=1; exit 1 }
@@ -15,40 +15,63 @@ function cells(x,   i,v,pad) {
     for (i=1;i<=length(x);i+=2) pad=pad ")"
     return "(" v "nil" pad ")"
 }
-function code(o,t,   name) {
-    if (t !~ /^[A-Za-z0-9]$/) die("invalid tag")
-    if (o=="-") return "sxBoundary me_" t
-    if (o !~ /^[A-Za-z0-4]$/) die("invalid operation")
+# The byte checker has independently validated each external operand. Do
+# not now turn that external number into a semantic assumption. Supply the
+# encoding form and only its literal tail digits to the Form constructors.
+# Opcode, addressed register, ModRM and displacement size are all fixed
+# inside those constructors. imBytes checks the resulting entire page.
+function code(o,t,f,b,   name,n,w,v,i,a) {
+    if (t !~ /^[a-zA-Z0-9]$/) die("invalid tag")
+    if (o=="-") return "seRaw me_" t " " cells(b)
+    if (o !~ /^[a-zA-Z0-4]$/) die("invalid operation")
     name="io" o t
-    if (!known[name]++) print "def " name " : Nat -> Nat -> NList -> SxSite := iSite so_" o " me_" t " (refl MeTag me_" t ")" > lib
-    return name
+    if (!known[name]++) print "def " name " (x : SeEncoding so_" o ") : SeSite := x so_" o " me_" t " (refl SoOp so_" o ") (refl MeTag me_" t ")" > lib
+    n=length(b)/2; w=0; v=""
+    if (o=="v" && n!=1) {
+        if (n!=7 && n!=9 && n!=10 && n!=11) die("unexpected alignment")
+        v="Align" n
+    } else if (o=="C" || o=="P") w=4
+    else if (o~/^[H-N]$/) { w=n==2?1:4; v=w==1?"Short":"Near" }
+    else if (index("TWZcfil",o)) { w=n==10?8:4; v=w==8?"Wide":"Imm" }
+    else if (index("SVYbehkUXadgjmz",o)) {
+        w=n==4?1:4; v=w==1?"Byte":"Word"
+        if (index("UXadgj",o)) w=0
+    } else if (index("nopqrstu",o)) {
+        w=n-(o=="n" || o=="o" ? 4 : o=="p" || o=="r" || o=="t" ? 2 : 3)
+        if (w!=0 && w!=1 && w!=4) die("bad displacement width")
+        v=w==0?"Base":w==1?"Byte":"Word"
+    }
+    if (n<=w) die("missing instruction")
+    a="se_" o v
+    if (o!="z") a=a " " number(sprintf("%x",f))
+    for (i=n-w;i<n;i++) a=a " ib" substr(b,2*i+1,2)
+    return name " (" a ")"
 }
 function page(   i,s,n,h,text,proof) {
     if (!used) return
-    n=lo+0; h="imPage" n; s="siEnd"
-    for (i=used;i>0;i--) s="siPush (" site[i] ") (" s ")"
+    n=lo+0; h="imPage" n; s="seEnd"
+    for (i=used;i>0;i--) s="sePush (" site[i] ") (" s ")"
     text=cells(section)
-    proof="def " h " : SiImage := " s "\ndef imText" n " : NList := " text "\n" \
-          "theorem imBytes" n " : Eq NList (siText " h ") imText" n " := refl NList imText" n "\n" \
-          "theorem imRun" n " (b : Nat) (l r : SiImage) : SiObserved b (siAppend l (siAppend " h " r)) := siObserved b (siAppend l (siAppend " h " r))\n"
+    proof="def " h " : SeImage := " s "\ndef imText" n " : NList := " text "\n" \
+          "theorem imBytes" n " : Eq NList (seText " h ") imText" n " := refl NList imText" n "\n" \
+          "theorem imLink" n " (b : Nat) : Eq NList (siText (seLink b " h ")) imText" n " := seLinkedText b " h "\n" \
+          "theorem imRun" n " (b : Nat) (l r : SeImage) : SiObserved b (seLink b (seAppend l (seAppend " h " r))) := seObserved b (seAppend l (seAppend " h " r))\n"
     if (!file || size+length(proof)>98000) {
         if (file) close(file)
         file="BoundPage" n ".form"; size=0; print "import BoundDigits" > file
         print file > "pages"
     }
     printf "%s",proof > file; size+=length(proof)
-    print "imBytes" n > "expected"; print "imRun" n > "expected"
+    print "imBytes" n > "expected"; print "imLink" n > "expected"; print "imRun" n > "expected"
     lo+=used; used=0; section=""
 }
 BEGIN {
     rows=row=0
     lib="BoundDigits.form"
-    print "import SystemText" > lib
+    print "import SystemEncoding" > lib
     print "def iDigit (hi lo : Nat) : Nat := add (mul n256 hi) lo" > lib
-    print "def iSite (o : SoOp) (t : MeTag) (same : Eq MeTag (soTag o) t) : Nat -> Nat -> NList -> SxSite := sxOrd o" > lib
     for (i=0;i<256;i++) {
         b=sprintf("%02x",i)
-        print "def ib" b " : Nat := " (i ? "succ ib" sprintf("%02x",i-1) : "zero") > lib
         print "def ic" b " : NList -> NList := cons ib" b > lib
     }
 }
@@ -59,8 +82,7 @@ FILENAME!="-" {
         base=$2; required=$3; entry=$4; count=$5; next
     }
     if (NF!=10 || $2!=rows+0 || length($8)>30 || length($8)<2 || length($8)%2 || $7 !~ /^[0-9]+$/) die("invalid site")
-    op=code($4,$5); arg=($4=="-" ? "" : " " number($6) " " number(sprintf("%x",$7)))
-    rec[rows]=op arg " " cells($8); bytes[rows++]=length($8)/2; next
+    rec[rows]=code($4,$5,$7,$8); bytes[rows++]=length($8)/2; next
 }
 {
     for (i=1;i<=NF;i++) {

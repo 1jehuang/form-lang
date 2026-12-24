@@ -1,0 +1,82 @@
+import SystemText
+
+def SeSite : Type := %type
+def seOrd : SoOp -> (Nat -> SpMap -> Nat) -> Nat -> NList -> SeSite := %ctor
+def seRaw : MeTag -> NList -> SeSite := %ctor
+def seSiteRec : forall (C : SeSite -> Type),
+  (forall (o : SoOp) (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList), C (seOrd o f k a)) ->
+  (forall (t : MeTag) (a : NList), C (seRaw t a)) -> forall (s : SeSite), C s := %rec
+
+def seBytes : SeSite -> NList := seSiteRec (fun (s : SeSite) => NList)
+  (fun (o : SoOp) (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList) => a) (fun (t : MeTag) (a : NList) => a)
+def seTag : SeSite -> MeTag := seSiteRec (fun (s : SeSite) => MeTag)
+  (fun (o : SoOp) (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList) => soTag o) (fun (t : MeTag) (a : NList) => t)
+def sePlace (ip : Nat) (m : SpMap) : SeSite -> SxSite := seSiteRec (fun (s : SeSite) => SxSite)
+  (fun (o : SoOp) (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList) => sxOrd o (f ip m) k a) sxBoundary
+
+def SeImage : Type := %type
+def seEnd : SeImage := %ctor
+def sePush : SeSite -> SeImage -> SeImage := %ctor
+def seRec : forall (C : SeImage -> Type), C seEnd ->
+  (forall (s : SeSite) (l : SeImage), C l -> C (sePush s l)) -> forall (l : SeImage), C l := %rec
+
+def seAppend (l r : SeImage) : SeImage := seRec (fun (p : SeImage) => SeImage) r
+  (fun (s : SeSite) (p q : SeImage) => sePush s q) l
+def seText : SeImage -> NList := seRec (fun (l : SeImage) => NList) nil
+  (fun (s : SeSite) (l : SeImage) (r : NList) => siJoin (seBytes s) r)
+
+# Return zero on equality, otherwise the supplied fallback.
+def seMatchIp (miss : Nat) : Nat -> SpMap := natRec (fun (i : Nat) => SpMap)
+  (natRec (fun (j : Nat) => Nat) zero (fun (j r : Nat) => miss))
+  (fun (i : Nat) (prev : SpMap) => natRec (fun (j : Nat) => Nat) miss (fun (j r : Nat) => prev j))
+
+# First start wins for coincident starts. Exhaustion counts every site.
+def seLookup (base : Nat) (l : SeImage) : SpMap := seRec (fun (p : SeImage) => Nat -> SpMap)
+  (fun (b ip : Nat) => zero)
+  (fun (s : SeSite) (p : SeImage) (tail : Nat -> SpMap) (b ip : Nat) =>
+    seMatchIp (succ (tail (siCount b (seBytes s)) ip)) b ip) l base
+
+def seResolve (m : SpMap) : SeImage -> Nat -> SiImage := seRec (fun (l : SeImage) => Nat -> SiImage)
+  (fun (b : Nat) => siEnd)
+  (fun (s : SeSite) (l : SeImage) (tail : Nat -> SiImage) (b : Nat) =>
+    let ip := siCount b (seBytes s);
+    siPush (sePlace ip m s) (tail ip))
+def seLink (base : Nat) (l : SeImage) : SiImage := seResolve (seLookup base l) l base
+
+theorem seObserved (base : Nat) (l : SeImage) : SiObserved base (seLink base l) := siObserved base (seLink base l)
+def seInd : forall (C : SeImage -> Prop), C seEnd ->
+  (forall (s : SeSite) (l : SeImage), C l -> C (sePush s l)) -> forall (l : SeImage), C l := %rec
+
+
+def SeTextAppend (r l : SeImage) : Prop := Eq NList (seText (seAppend l r)) (siJoin (seText l) (seText r))
+theorem seTextAppend (l r : SeImage) : SeTextAppend r l :=
+  seInd (SeTextAppend r) (refl NList (seText r))
+    (fun (s : SeSite) (p : SeImage) (ih : SeTextAppend r p) =>
+      let f := siJoin (seBytes s);
+      trans NList (f (seText (seAppend p r))) (f (siJoin (seText p) (seText r))) (siJoin (f (seText p)) (seText r))
+        (congr NList NList f (seText (seAppend p r)) (siJoin (seText p) (seText r)) ih)
+        (siJoinLaw (seText p) (seText r) (seBytes s))) l
+
+
+def seSiteInd : forall (C : SeSite -> Prop),
+  (forall (o : SoOp) (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList), C (seOrd o f k a)) ->
+  (forall (t : MeTag) (a : NList), C (seRaw t a)) -> forall (s : SeSite), C s := %rec
+
+
+theorem sePlacedBytes (ip : Nat) (m : SpMap) : forall (s : SeSite), Eq NList (siBytes (sePlace ip m s)) (seBytes s) :=
+  seSiteInd (fun (s : SeSite) => Eq NList (siBytes (sePlace ip m s)) (seBytes s))
+    (fun (o : SoOp) (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList) => refl NList a)
+    (fun (t : MeTag) (a : NList) => refl NList a)
+
+def SeResolvedText (m : SpMap) (l : SeImage) : Prop := forall (b : Nat), Eq NList (siText (seResolve m l b)) (seText l)
+theorem seResolvedText (m : SpMap) : forall (l : SeImage), SeResolvedText m l :=
+  seInd (SeResolvedText m) (fun (b : Nat) => refl NList nil)
+    (fun (s : SeSite) (l : SeImage) (ih : SeResolvedText m l) (b : Nat) =>
+      let ip := siCount b (seBytes s);
+      let a := siBytes (sePlace ip m s);
+      let r := siText (seResolve m l ip);
+      trans NList (siJoin a r) (siJoin a (seText l)) (siJoin (seBytes s) (seText l))
+        (congr NList NList (siJoin a) r (seText l) (ih ip))
+        (congr NList NList (fun (x : NList) => siJoin x (seText l)) a (seBytes s) (sePlacedBytes ip m s)))
+theorem seLinkedText (base : Nat) (l : SeImage) : Eq NList (siText (seLink base l)) (seText l) :=
+  seResolvedText (seLookup base l) l base

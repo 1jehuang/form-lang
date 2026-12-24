@@ -66,11 +66,41 @@ def exercise(d, form):
     def check(reject=None):
         log = run(form, '--check', page, reject=reject)
         if not reject:
-            for name in ('imBytes0', 'imRun0'):
+            for name in ('imBytes0', 'imLink0', 'imRun0'):
                 if f'checked {name} by term' not in log:
                     raise AssertionError(log[-500:])
 
     check()
+    def reject_edits(*edits):
+        path = d / page
+        source = path.read_text()
+        for old, new in edits:
+            if source.count(old) != 1:
+                raise AssertionError(old)
+            path.write_text(source.replace(old, new))
+            check("declaration imBytes0 failed type checking")
+        path.write_text(source)
+        check()
+
+    # Small pages keep mismatches within the checker budget. Both ADD
+    # and AND have charge i, so swapping the entire typed site preserves it.
+    for hex_text, sites, edit in (
+        ('4801c8 4821c8', ['A i 0 0 4801c8', 'B i 0 0 4821c8'],
+         ('ioAi (se_A', 'ioBi (se_B')),
+        ('48c7c100000000', ['c i 0 0 48c7c100000000'],
+         ('se_cImm ib00 ib00', 'se_cImm ib00 ib01')),
+        ('ebfe', ['H j 0 0 ebfe'], ('se_HShort ib00 ibfe', 'se_HShort ib00 ibff')),
+    ):
+        text = bytes.fromhex(hex_text)
+        fixture = image.splitlines()[0] + f'\ntext 401000 {len(text)} 0 {len(sites)}\n'
+        for i, site in enumerate(sites):
+            fixture += f'site {i} {0x401000 + 3*i:x} {site} sample {i}\n'
+        awk('Operands', fixture)
+        (d / 'image').write_text(fixture)
+        awk('QuoteModel', text.hex(' ') + '\n', 'image', '-')
+        check()
+        reject_edits(edit)
+
     # Change the image alone, leaving the separately quoted section intact.
     # Keep the mismatch small: budget exhaustion is not a type rejection.
     tiny = HEADER.replace('12 40100f', '1 401000') + '401000 - t - 0 @raw 0 c3\nBYTES\nc3\n'

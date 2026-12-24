@@ -33,7 +33,7 @@ awk -f "$src/Operands.awk" "$d/image"
 skip=0
 if [[ $entry == 0010000c && $base == 00100000 ]]; then skip=12; fi
 mkdir "$d/source"
-cp "$root"/FormLang/{BinNat,BinNatLeaf,Equality,MachineEvent,NatDivMod,Native,SystemAccess,SystemBits,SystemExec,SystemImage,SystemImageLaws,SystemInstruction,SystemModel,SystemModelLaws,SystemPrefix,SystemPrefixLaws,SystemRam,SystemText,SystemWord,TsoBase,TsoLogic}.form "$d/source/"
+cp "$root"/FormLang/{BinNat,BinNatLeaf,Equality,MachineEvent,NatDivMod,Native,SystemAccess,SystemBits,SystemEncoding,SystemExec,SystemImage,SystemImageLaws,SystemInstruction,SystemLink,SystemModel,SystemModelLaws,SystemPrefix,SystemPrefixLaws,SystemRam,SystemRelative,SystemText,SystemWord,TsoBase,TsoLogic}.form "$d/source/"
 cd "$d/source"
 od -An -v -tx1 ../text | awk -v skip="$skip" -f "$src/QuoteModel.awk" ../image -
 # No page is a free-standing closed program. Each is a concrete term with
@@ -54,6 +54,6 @@ bad=0
 for pid in "${pids[@]}"; do wait "$pid" || bad=1; done
 (( !bad )) || exit 1
 for file in "${files[@]}"; do cat "../$file.log"; done |
-  awk '$1=="checked" && $2~/^im(Bytes|Run)[0-9]+$/ && $3=="by" && $4=="term" {print $2}' > ../checked
+  awk '$1=="checked" && $2~/^im(Bytes|Link|Run)[0-9]+$/ && $3=="by" && $4=="term" {print $2}' > ../checked
 cmp expected ../checked
 awk 'NR==2 {print "Form: linked image,",$5,"sites,",$3,"bytes, entry ordinal",$4}' ../image

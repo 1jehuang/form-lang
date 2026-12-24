@@ -1,0 +1,28 @@
+import SystemText
+
+# Inputs are bytes (0..255), least significant first. Delay the unused
+# interpretation: e.g. ff ff ff ff costs one decrement, not 2^32 steps.
+def encRadix : Nat := pow2 eight
+def encNegative (b : Nat) : Bit := notB (leb b (pred (pow2 seven)))
+def encDigit (lo hi : Nat) : Nat := add (mul encRadix hi) lo
+def encU32 (a b c d : Nat) : Nat := encDigit a (encDigit b (encDigit c d))
+def encU64 (a b c d e f g h : Nat) : Nat :=
+  encDigit a (encDigit b (encDigit c (encDigit d (encU32 e f g h))))
+def encFlip : Nat -> Nat := natRec (fun (x : Nat) => Nat) (pred encRadix) (fun (x r : Nat) => pred r)
+def encMagnitude (a b c d : Nat) : Nat :=
+  succ (encU32 (encFlip a) (encFlip b) (encFlip c) (encFlip d))
+# Positive displacements have no negative frame offset.
+def encSlot8 (a : Nat) : Nat := pick (Nat -> Nat) (encNegative a)
+  (fun (x : Nat) => succ (encFlip x)) (fun (x : Nat) => zero) a
+def encFrame32 (v : Bit) : Nat -> Nat -> Nat -> Nat -> Nat :=
+  pick (Nat -> Nat -> Nat -> Nat -> Nat) v encMagnitude (fun (a b c d : Nat) => zero)
+def encSlot32 (a b c d : Nat) : Nat := encFrame32 (encNegative d) a b c d
+def encRel8 (ip a : Nat) : Nat := pick (Nat -> Nat) (encNegative a)
+  (fun (x : Nat) => swSub ip (succ (encFlip x))) (swAdd ip) a
+def encMinus32 (ip a b c d : Nat) : Nat := swSub ip (encMagnitude a b c d)
+def encPlus32 (ip a b c d : Nat) : Nat := swAdd ip (encU32 a b c d)
+def encBranch32 (v : Bit) : Nat -> Nat -> Nat -> Nat -> Nat -> Nat :=
+  pick (Nat -> Nat -> Nat -> Nat -> Nat -> Nat) v encMinus32 encPlus32
+def encRel32 (ip a b c d : Nat) : Nat := encBranch32 (encNegative d) ip a b c d
+def encS8 : Nat -> Nat := encRel8 zero
+def encS32 : Nat -> Nat -> Nat -> Nat -> Nat := encRel32 zero
