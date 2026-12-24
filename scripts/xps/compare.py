@@ -25,6 +25,7 @@ MOUNTS = dict(pid=1, uid=0, **{'mount_' + fs: 0 for fs in MAGIC},
               ids=1, status=1, mounts=1, procs=1, run=1, proc_create=-2)
 SOCKETS = dict(pid=1, uid=0, names=1, data=1, reuse=1, path=1, netlink=1, event=1)
 DEVICES = dict(pid=1, uid=0, proc=1, link=1, sys=1, dev=1, shm=1, run=1, cgroup=1, stale=1)
+NOTICES = dict(pid=1, uid=0, signalfd=1, inotify=1)
 ARCH_INIT = br'''#!/bin/sh
 set -eu
 printf 'ARCH PID=%s\n' "$$"
@@ -112,6 +113,22 @@ def devices(data):
     return _records(data, b'DEVICE ', DEVICES)
 
 
+def notices(data):
+    return _records(data, b'NOTICE ', NOTICES)
+
+
+# Only empty mount points and test directories. No synthetic device nodes,
+# expected data files, host state or other substitutes for kernel behavior.
+POINTS = ('/sys', '/proc', '/run', '/newroot')
+PROBES = {
+    'abi': (efi_kernel.observer, POINTS, records, dict.fromkeys(KEYS, 0) | {'pid': 1}),
+    'mounts': (efi_kernel.mount_observer, POINTS, mounts, MOUNTS),
+    'sockets': (efi_kernel.socket_observer, ('/tmp', *POINTS), sockets, SOCKETS),
+    'devices': (efi_kernel.device_observer, ('/proc', '/sys', '/run'), devices, DEVICES),
+    'notices': (efi_kernel.notice_observer, ('/tmp',), notices, NOTICES),
+}
+
+
 def shell(data):
     clean = normalize(data)
     markers = (b'ARCH PID=1', b'ARCH CONSOLE', b'ARCH PIPE', b'FORM CONTROL DONE')
@@ -136,23 +153,17 @@ def service(data):
 
 def _inputs(work, pkg):
     root = pkg.parents[1]
-    for name in ('loader', 'observer', 'mounts', 'sockets', 'devices'):
-        (work / name).mkdir()
+    (work / 'loader').mkdir()
     loader = efi_kernel.loader(root, work / 'loader')
-    observer = efi_kernel.observer(root, work / 'observer')
-    client = efi_kernel.mount_observer(root, work / 'mounts')
-    ipc = efi_kernel.socket_observer(root, work / 'sockets')
-    devices_init = efi_kernel.device_observer(root, work / 'devices')
     flat = efi_kernel.supervisor(pkg)
+    cases = {}
+    for name, (build, dirs, parse, _) in PROBES.items():
+        stage = work / name
+        stage.mkdir()
+        cases[name] = ({'/init': build(root, stage), **dict.fromkeys(dirs)}, parse)
     arch = arch_userspace.files()
-    # Seed only directories. No positive evidence file or mock devices.
-    dirs = dict.fromkeys(('/sys', '/proc', '/run', '/newroot'))
-    cases = {'abi': ({'/init': observer, **dirs}, records),
-             'mounts': ({'/init': client, **dirs}, mounts),
-             'sockets': ({'/init': ipc, '/tmp': None, **dirs}, sockets),
-             'devices': ({'/init': devices_init, '/proc': None, '/sys': None, '/run': None}, devices),
-             'arch': ({'/init': ARCH_INIT, **arch}, shell),
-             'systemd': (init_files(arch), service)}
+    cases['arch'] = ({'/init': ARCH_INIT, **arch}, shell)
+    cases['systemd'] = (init_files(arch), service)
     return loader, flat, cases
 
 
@@ -171,10 +182,7 @@ def check(work, pkg):
         initrd = linux_control.newc(files)
         want = parse(linux_control.boot(linux, initrd, work))
         if ((name == 'systemd' and not want) or
-                (name == 'abi' and (want['pid'] != 1 or any(want[k] for k in KEYS[1:]))) or
-                (name == 'mounts' and want != MOUNTS) or
-                (name == 'sockets' and want != SOCKETS) or
-                (name == 'devices' and want != DEVICES) or
+                (name in PROBES and want != PROBES[name][3]) or
                 (name == 'arch' and (want['release'] != host or want['uid'] != 0))):
             raise RuntimeError(f'Linux control failed: {name} {want}')
         status, out, err, log = efi_guest.boot(work, loader, flat, initrd)
@@ -191,7 +199,7 @@ def check(work, pkg):
             failures.append(f'{name}: Form guest exited {status}')
         else:
             got = parse(out)
-            if name in ('abi', 'mounts', 'sockets', 'devices'):
+            if name in PROBES:
                 failures.extend(f'{name}.{k}: Linux={want[k]} Form={got[k]}' for k in want if want[k] != got[k])
             elif (want['uid'], want['systemd']) != (got['uid'], got['systemd']):
                 failures.append('Arch init identity or systemd binary mismatch')

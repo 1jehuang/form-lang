@@ -60,21 +60,23 @@ class Receipts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare.sockets(bad)
 
-    def test_devices(self):
+    def test_required_fields(self):
         done = b'FORM CONTROL DONE\n'
-        lines = [f'DEVICE {k}={v:016x}\n'.encode() for k, v in compare.DEVICES.items()]
-        out = b''.join(lines)
-        self.assertEqual(compare.devices(out + done), compare.DEVICES)
-        for row in lines:
-            with self.assertRaises(ValueError):
-                compare.devices(out.replace(row, b'') + done)
-            self.assertNotEqual(compare.devices(out.replace(row, row[:-2] + b'2\n') + done), compare.DEVICES)
+        for name, prefix in [('devices', 'DEVICE'), ('notices', 'NOTICE')]:
+            _, _, parse, expected = compare.PROBES[name]
+            lines = [f'{prefix} {k}={v:016x}\n'.encode() for k, v in expected.items()]
+            out = b''.join(lines)
+            self.assertEqual(parse(out + done), expected)
+            for row in lines:
+                with self.assertRaises(ValueError):
+                    parse(out.replace(row, b'') + done)
+                self.assertNotEqual(parse(out.replace(row, row[:-2] + b'2\n') + done), expected)
 
     def test_observer(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             work = Path(tmp)
             root = guest_build.snapshot(work)
-            for observer in (efi.socket_observer, efi.device_observer):
+            for observer in (efi.socket_observer, efi.device_observer, efi.notice_observer):
                 with tempfile.TemporaryDirectory(dir=tmp) as d:
                     data = observer(root, Path(d))
                     self.assertEqual(data, (Path(d) / 'boot.elf').read_bytes())
@@ -91,6 +93,8 @@ class Receipts(unittest.TestCase):
                 ('Socket', 'SocketProbe', 'if r != busy', 'if r == busy', 'names'),
                 ('Device', 'DeviceProbe', 'if r != missing', 'if r == missing', 'expired'),
                 ('Device', 'DeviceProbe', '0x2a0000', '0x20000', 'observe'),
+                ('Notice', 'NoticeProbe', 'store64 mask 512', 'store64 mask 256', 'signals'),
+                ('Notice', 'NoticeProbe', 'fd wd 32768', 'fd wd 2', 'changes'),
             ]:
                 with self.subTest(old=old), tempfile.TemporaryDirectory(dir=tmp) as d:
                     stage = Path(d)

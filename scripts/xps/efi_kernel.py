@@ -174,6 +174,16 @@ def device_observer(root, work):
     return elf
 
 
+def notice_observer(root, work):
+    """Return the machine-checked Notice workload as inert bytes."""
+    pin = '730a09667cfe31240b19867d9136459dbbda28c681a4f82697d49ae968318853'
+    elf, _ = _link(root, work, Path(__file__).resolve().parent, 'NoticeContract', pin,
+                   ('NoticeEntry', 'NoticeProbe'), ('XpsWords', 'SleepLayout', 'NoticePlans'), 171)
+    require(digest(elf) == '6fbb8fa6de4f8474d87902b44f40f526b2efb13d51f108e1bddbde993ff617f5',
+            'unreviewed notice probe ELF')
+    return elf
+
+
 def supervisor(pkg):
     """Materialize exactly the normal builder's low 1 MiB supervisor, including zero BSS."""
     path = pkg / 'form-kernel.elf'
