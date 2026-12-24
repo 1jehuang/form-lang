@@ -1,0 +1,60 @@
+import ReleaseAddControls
+import ReleaseCopyControls
+import ReleaseVectorControls
+import ReleaseDemo
+
+# Assign arbitrary labels to the six reviewed predicates, independently
+# of the submitted bytes. Deriving a label requires the actual spec, not
+# merely a name, a hash, a minimum cost, or a successful parse.
+def RTaggedBy (a d c i v t : RBytes -> Prop) (X : Type1) (sum twice copy block leaf toy : X)
+    (b : RBytes) (key : X) : Prop := forall (P : X -> Prop),
+  (a b -> P sum) -> (d b -> P twice) -> (c b -> P copy) -> (i b -> P block) -> (v b -> P leaf) -> (t b -> P toy) -> P key
+def RSeparated (a d c i v t : RBytes -> Prop) : Prop :=
+  forall (X : Type1) (sum twice copy block leaf toy : X) (b : RBytes) (x y : X),
+    RTaggedBy a d c i v t X sum twice copy block leaf toy b x ->
+    RTaggedBy a d c i v t X sum twice copy block leaf toy b y -> REq X x y
+def RPolicyLabel (X : Type1) (s d c i v t : X) (b : RBytes) (key : X) : Prop :=
+  RTaggedBy addSpec doubleSpec copySpec inlineSpec verticalSpec DReleased X s d c i v t b key
+
+# A proof observation, NOT an admission test. For approved images the
+# length modulo eight is 0 (32), 1 (17), 2 (2), or 4 (12). The 32-byte
+# rows differ in their two source selectors. For 12 bytes, consult the
+# leading octet. There is deliberately no converse for arbitrary bytes.
+def rObservePolicy (b : RBytes) (n : RNum) (sum twice copy block leaf toy : Prop) : Prop :=
+  n VPick vCycle8 vPick0 (aAt aLeft b (aAt aRight b twice sum) sum) leaf toy RFalse
+    (riHeader b block copy) RFalse RFalse RFalse RFalse RFalse RFalse RFalse RFalse RFalse RFalse RFalse
+
+def RReadsLabel (X : Type1) (s d c i v t : X) (b : RBytes) (key : X) : Prop := forall (P : X -> Prop),
+  ARunEq (P key) (rObservePolicy b (rLength b) (P s) (P d) (P c) (P i) (P v) (P t))
+theorem rReadLabel (X : Type1) (s d c i v t : X) (b : RBytes) (key : X)
+    (cert : RPolicyLabel X s d c i v t b key) : RReadsLabel X s d c i v t b key :=
+  cert (RReadsLabel X s d c i v t b)
+    (fun (add : addSpec b) => rLeft (addSpec b -> AAddImage b) (AAddImage b -> addSpec b) (aAddExact b) add
+      (RReadsLabel X s d c i v t b s)
+      (fun (eq : REq RBytes (aRow rZero rOne rNil) b) =>
+        eq (fun (a : RBytes) => RReadsLabel X s d c i v t a s) (fun (P : X -> Prop) => aRunRefl (P s)))
+      (fun (eq : REq RBytes (aRow rOne rZero rNil) b) =>
+        eq (fun (a : RBytes) => RReadsLabel X s d c i v t a s) (fun (P : X -> Prop) => aRunRefl (P s))))
+    (fun (db : doubleSpec b) =>
+      rLeft (doubleSpec b -> ADoubleImage b) (ADoubleImage b -> doubleSpec b) (aDoubleExact b) db
+        (fun (a : RBytes) => RReadsLabel X s d c i v t a d) (fun (P : X -> Prop) => aRunRefl (P d)))
+    (fun (cp : copySpec b) => copyOnly b cp
+      (fun (a : RBytes) => RReadsLabel X s d c i v t a c) (fun (P : X -> Prop) => aRunRefl (P c)))
+    (fun (block : inlineSpec b) (P : X -> Prop) =>
+      riShape b block (ARunEq (P i) (rObservePolicy b (rLength b) (P s) (P d) (P c) (P i) (P v) (P t)))
+        (fun (size : REq RNum vTwelve (rLength b)) (head : RIHead b) =>
+          size (fun (n : RNum) => ARunEq (P i) (rObservePolicy b n (P s) (P d) (P c) (P i) (P v) (P t)))
+            (head (P i) (P c))))
+    (fun (leaf : verticalSpec b) (P : X -> Prop) => vpShape b leaf
+      (fun (n : RNum) => ARunEq (P v) (rObservePolicy b n (P s) (P d) (P c) (P i) (P v) (P t))) (aRunRefl (P v)))
+    (fun (toy : DReleased b) => rSymm RBytes b dFirst (dOnlyFirst b toy)
+      (fun (a : RBytes) => RReadsLabel X s d c i v t a t) (fun (P : X -> Prop) => aRunRefl (P t)))
+
+# Two proofs at the same byte string must yield the same label for every
+# assignment. Choosing different labels separates any two distinct specs.
+theorem rPolicyUnique : RSeparated addSpec doubleSpec copySpec inlineSpec verticalSpec DReleased :=
+  fun (X : Type1) (s d c i v t : X) (b : RBytes) (x y : X)
+    (left : RPolicyLabel X s d c i v t b x) (right : RPolicyLabel X s d c i v t b y)
+    (P : X -> Prop) (px : P x) => rReadLabel X s d c i v t b y right P
+      (fun (q : Prop) => q -> P y) (fun (py : P y) => py)
+      (rReadLabel X s d c i v t b x left P (fun (q : Prop) => q) px)

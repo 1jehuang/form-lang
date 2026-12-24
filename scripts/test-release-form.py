@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Check surface equivalence, the closed toy proof and its QEMU comparator.
+"""Check surface equivalence, policy separation, the closed toy proof and its QEMU comparator.
 
 No candidate arguments, policy selection, publication, or alternate release path.
 """
+from itertools import combinations
 import json
 import os
 from pathlib import Path
@@ -41,6 +42,13 @@ def spec(registry):
         raise ValueError('unrecognized toy release spec')
 
 
+def type_error(source, name):
+    # Refuse only the intended failure, including its actual module and line.
+    line, = (i for i, text in enumerate(source.read_text().splitlines(), 1)
+             if text.startswith(f'theorem {name} '))
+    return f'{source}:{line}: declaration {name} failed type checking'
+
+
 def check_spec():
     spec(json.loads((ROOT/'config/runtime-policies.json').read_text()))
     for other in ({'other': EXPECTED}, {SPEC: dict(EXPECTED, policy='Other.policy')},
@@ -54,13 +62,44 @@ def check_spec():
     print('PASS: pinned', SPEC, 'and rejected altered specs')
 
 
-def check_surfaces(work):
+def check_separation(library):
+    # Form uses unqualified names. Check the modules too, and preserve
+    # multiplicity: an alias under a second key needs explicit review.
+    catalog = json.loads((ROOT/'config/runtime-policies.json').read_text())
+    spec(catalog)
+    policies = sorted(row['policy'] for key, row in catalog.items() if key != SPEC)
+    if policies != ['ReleaseAdd.addSpec', 'ReleaseAdd.doubleSpec', 'ReleaseCopy.copySpec',
+                    'ReleaseInline.inlineSpec', 'ReleaseVertical.verticalSpec']:
+        raise AssertionError(f'review ReleaseSeparation coverage for {policies}')
+    # The legacy toy has a fixed native predicate, not a Module.name entry.
+    names = [name.split('.')[1] for name in policies] + ['DReleased']
+    claims = ['import ReleaseSeparation',
+              f"theorem registrySeparated : RSeparated {' '.join(names)} by term rPolicyUnique"]
+    # Exercise the actual implications, so dropping a case from the family
+    # cannot make its separation vacuously true. Label just the right case 1.
+    pairs = list(combinations(range(len(names)), 2))
+    for i, j in pairs:
+        tags = ['rZero'] * len(names)
+        tags[j] = 'rOne'
+        cases = ' '.join(f'(use{k} : {name} b -> P {tags[k]})' for k, name in enumerate(names))
+        claims.append(f'''theorem apart{i}{j} (b : RBytes) (p : {names[i]} b) (q : {names[j]} b) : RFalse :=
+  registrySeparated RNum {' '.join(tags)} b rZero rOne
+    (fun (P : RNum -> Prop) {cases} => use{i} p)
+    (fun (P : RNum -> Prop) {cases} => use{j} q)
+    (fun (n : RNum) => n Prop (fun (x : Prop) => RFalse) RTrue) rTrue''')
+    probe = library/'RegistrySeparation.form'
+    probe.write_text('\n'.join(claims) + '\n')
+    result = subprocess.run([ROOT/'form', '--proof-frame', probe, library/'registry.frame'], cwd=ROOT,
+                            capture_output=True, text=True, timeout=120)
+    checked = set(result.stdout.splitlines())
+    if result.returncode or any(f'checked apart{i}{j} by term' not in checked for i, j in pairs):
+        raise AssertionError((result.returncode, result.stdout[-800:], result.stderr[-800:]))
+    print('PASS: the six reviewed release predicates are pairwise disjoint')
+
+
+def check_surfaces(work, library):
     # Keep the statement fixed. Substitute only in the proof, once on the
     # emission side and once on each of the artifact, architecture and runtime obligations.
-    library = work / 'surfaces'
-    library.mkdir()
-    for source in (ROOT / 'FormLang').glob('*.form'):
-        shutil.copyfile(source, library / source.name)
     source = library / 'SysRelease.form'
     frame = work / 'surfaces.frame'
     cmd = [ROOT / 'form', '--proof-frame', source, frame]
@@ -87,13 +126,13 @@ def check_terms(work):
         shutil.copyfile(source, work/source.name)
     probe = work/'Probe.form'
 
-    def check(declaration, failure=None):
+    def check(declaration, failure=None, *, origin=probe):
         probe.write_text('import ReleaseDemo\n' + declaration + '\n')
         result = subprocess.run([sys.executable, BUILD, '--check', probe], cwd=ROOT,
                                 capture_output=True, text=True, timeout=120)
         if failure:
             if (result.returncode != 1 or result.stderr.strip() !=
-                    f'declaration {failure} failed type checking'):
+                    type_error(origin, failure)):
                 raise AssertionError((failure, result))
         elif result.returncode or 'checked dAdmission by term' not in result.stdout.splitlines():
             raise AssertionError(result)
@@ -120,7 +159,7 @@ def check_terms(work):
     original = source.read_text()
     source.write_text(original.replace('DBoundary rTwo DSeen',
         'DBoundary rTwo (fun (i : DChoice) (b : RBytes) (e : RAttempt) => RFalse)'))
-    check(binding, 'dExact')
+    check(binding, 'dExact', origin=source)
     print('PASS: native dFullCert + dAdmission, wrong bytes/reference, timing-only proof, '
           'missing safe replacement, stale access, omitted accesses and omitted glue rejected')
 
@@ -162,6 +201,11 @@ if __name__ == '__main__':
     check_spec()
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as directory:
         root = Path(directory).resolve()
-        check_surfaces(root)
+        library = root / 'library'
+        library.mkdir()
+        for source in (ROOT / 'FormLang').glob('*.form'):
+            shutil.copyfile(source, library / source.name)
+        check_separation(library)
+        check_surfaces(root, library)
         check_terms(root)
         check_guest(root)

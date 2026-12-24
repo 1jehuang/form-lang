@@ -1,0 +1,106 @@
+import ReleaseInline
+import ReleaseVertical
+
+# From a Pareto proof against an attained lower bound, recover equality
+# rather than just the absence of a measured improvement. Constructively,
+# the successor-closed order either stays at the bound or takes a step.
+theorem rStepOrSame (a b : RNum) (le : RLe a b) : ROr (REq RNum a b) (RLe (rSucc a) b) :=
+  le (fun (n : RNum) => ROr (REq RNum a n) (RLe (rSucc a) n))
+    (fun (n : RNum) (ih : ROr (REq RNum a n) (RLe (rSucc a) n)) (P : Prop)
+      (same : REq RNum a (rSucc n) -> P) (more : RLe (rSucc a) (rSucc n) -> P) =>
+      ih P (fun (eq : REq RNum a n) => more (eq (fun (x : RNum) => RLe (rSucc a) (rSucc x)) (rLeRefl (rSucc a))))
+        (fun (lt : RLe (rSucc a) n) => more (rLeTrans (rSucc a) n (rSucc n) lt (rLeSucc n))))
+    (fun (P : Prop) (same : REq RNum a a -> P) (more : RLe (rSucc a) a -> P) => same (rRefl RNum a))
+theorem rTied (a b : RNum) (gap : RNot (RLe (rSucc a) a)) (lo : RLe a b) (best : RNot (RLt a b)) : REq RNum a b :=
+  rStepOrSame a b lo (REq RNum a b) (fun (same : REq RNum a b) => same)
+    (fun (more : RLe (rSucc a) b) => best (rPair (RLe a b) (RNot (RLe b a)) lo
+      (fun (back : RLe b a) => gap (rLeTrans (rSucc a) b a more back))) (REq RNum a b))
+
+# Shift the two strict comparisons to the existing 256 > 255 lemma.
+theorem riGap : RNot (RLe (rSucc vTwelve) vTwelve) :=
+  fun (bad : RLe (rSucc vTwelve) vTwelve) =>
+    vBelow (vLeftMono (rAdd (rMul vnF rSixteen) vn3)
+      (rIsAdd (rMul vnF rSixteen) vn3 (rIsMul vnF rSixteen vNatF vNat10) vNat3) (rSucc vTwelve) vTwelve bad)
+theorem vpGap : RNot (RLe (rSucc vSeventeen) vSeventeen) :=
+  fun (bad : RLe (rSucc vSeventeen) vSeventeen) =>
+    vBelow (vLeftMono (rAdd (rMul vnE rSixteen) vnE)
+      (rIsAdd (rMul vnE rSixteen) vnE (rIsMul vnE rSixteen vNatE vNat10) vNatE) (rSucc vSeventeen) vSeventeen bad)
+
+# A 12-byte RV64 copy and an inline AVX2 block cannot be confused. The
+# copy starts with 93 (hex), the inline decoder accepts C4/C5 or empty.
+# Only the low three bits matter for this observation, not for decoding.
+def riHeader (b : RBytes) (vector copy : Prop) : Prop :=
+  b Prop (fun (op : RNum) (tail : Prop) => op VPick vCycle8 vPick0
+    RFalse RFalse RFalse copy vector vector RFalse RFalse
+    RFalse RFalse RFalse RFalse RFalse RFalse RFalse RFalse) vector
+def RIHead (b : RBytes) : Prop := forall (vector copy : Prop) (P : Prop -> Prop),
+  P vector -> P (riHeader b vector copy)
+theorem riHead (b : RBytes) (task : RITask b) : RIHead b :=
+  task (RIHead b) (fun (n : RNum) (u : VRun) (v : VSave) (p : VProgram rNil vDone b n u v) (ok : VInlineSpec u) =>
+    p (fun (f : VPhase) (t : RBytes) (i : RNum) (run : VRun) (save : VSave) => RIHead t)
+      (fun (x y : Prop) (P : Prop -> Prop) (h : P x) => h)
+      (fun (t : RBytes) (i : RNum) (run : VRun) (save : VSave) (r : VReg) (hr : VR r) (ih : RIHead t)
+        (x y : Prop) (P : Prop -> Prop) (h : P x) => h)
+      (fun (q : VPhase) (t : RBytes) (i : RNum) (run : VRun) (save : VSave) (hq : VPhaseOK q)
+        (g : VGate) (d a s : VReg) (o : RNum) (hg : VOpcode g o) (hd : VR d) (ha : VR a) (hs : VR s)
+        (low : REq VFlag (vR3 s) vF) (ih : RIHead t) (x y : Prop) (P : Prop -> Prop) (h : P x) => h)
+      (fun (q : VPhase) (t : RBytes) (i : RNum) (run : VRun) (save : VSave) (hq : VPhaseOK q)
+        (g : VGate) (d a s : VReg) (o : RNum) (hg : VOpcode g o) (hd : VR d) (ha : VR a) (hs : VR s)
+        (ext w : VFlag) (he : VF ext) (hw : VF w) (ih : RIHead t) (x y : Prop) (P : Prop -> Prop) (h : P x) => h))
+
+# Use the genuine minimum under BOTH metrics before choosing the size
+# coordinate. The zero clock is one allowed world, not a timing premise.
+def RIShape (b : RBytes) : Prop := RAnd (REq RNum vTwelve (rLength b)) (RIHead b)
+theorem riWire (c : VPCounter) (exact : RIExact c) (b : RBytes) (cert : RIReleased c b) : RIShape b :=
+  rReferenceRelease (RCycles VState) VFlag RIAllowed VF (riView c) (RIReference c) inlineArch RFalse b cert
+    (riView c riClock) (fun (P : RView VFlag -> Prop)
+      (k : forall (w : RCycles VState), RIAllowed w -> RIAgreement c -> P (riView c w)) =>
+      k riClock riClockOK (riAgree c exact)) (RIShape b)
+    (fun (cases : RExists VState RICase) (limit : RIsNum rZero) (cy : RIAllowed riClock)
+      (co : RNaturalCost VState VFlag RICase VF (riCost c)) (bo : RNaturalCost VState VFlag RICase VF (riCost c))
+      (gl : RNaturalCost VState VFlag RICase VF riGlue)
+      (ob : RObligations VState VFlag RICase VF RFalse b RIFunc RISafe riClock (riCost c) (riCost c) riGlue RIBoundary) =>
+      ob (RIShape b) (fun (ok : RIOk b) (opt : RPareto VState VFlag RICase VF (riCost c) RIOk b)
+        (boundary : forall (s : VState), RICase s -> RIBoundary s b)
+        (cost : RAccounted VState VFlag RICase VF (riCost c) (riCost c) riGlue b)
+        (fast : RFalse -> RFastest VState RICase riClock RIOk b)
+        (free : RSafetyZeroCost VState VFlag RICase VF (riCost c) riClock RIFunc RIOk) =>
+        rPair (REq RNum vTwelve (rLength b)) (RIHead b)
+          (rTied vTwelve (rLength b) riGap (riMinimum c exact vwInline b ok vF vFalse)
+            (opt vwInline vwValid vInlineBytes riCorrect (riMinimum c exact vwInline b ok) vF vFalse))
+          (riHead b (rLeft (RITask b) (forall (s : VState), RICase s -> RIBehaves s b)
+            (rRight (RArtifact b) (RAnd (RITask b) (forall (s : VState), RICase s -> RIBehaves s b))
+              (rLeft (RIFunc b) (RISafe b) ok))))))
+theorem riShape (b : RBytes) (cert : inlineSpec b) : RIShape b :=
+  riWire (riCount vpCount) (riExact vpCount vpPriceExact) b (cert rTrue)
+
+theorem vpWire (l : RNum) (c : VPCounter) (enough : RLe v49 l) (price : REq RNum (c vCallBytes) rThree)
+    (b : RBytes) (cert : VPReleased l c b) : REq RNum vSeventeen (rLength b) :=
+  rReferenceRelease (RCycles VPCase) VFlag (VPAllowed l) VF (vpView l c) (VPReference l c) verticalArch RFalse b cert
+    (vpView l c vpClock) (fun (P : RView VFlag -> Prop)
+      (k : forall (w : RCycles VPCase), VPAllowed l w -> VPPackedAgreement l c -> P (vpView l c w)) =>
+      k vpClock (vpClockOK l) (vpPackedAgreement l c)) (REq RNum vSeventeen (rLength b))
+    (fun (cases : RExists VPCase (VPCases l)) (limit : RIsNum l) (cy : VPAllowed l vpClock)
+      (co : RNaturalCost VPCase VFlag (VPCases l) VF (vpCost c)) (bo : RNaturalCost VPCase VFlag (VPCases l) VF (vpBody c))
+      (gl : RNaturalCost VPCase VFlag (VPCases l) VF vpGlue)
+      (ob : RObligations VPCase VFlag (VPCases l) VF RFalse b (VPFunctional l c) (VPSafe l c) vpClock
+        (vpCost c) (vpBody c) vpGlue (VPBoundary l c)) =>
+      ob (REq RNum vSeventeen (rLength b))
+      (fun (ok : VPCorrect l c b) (opt : RPareto VPCase VFlag (VPCases l) VF (vpCost c) (VPCorrect l c) b)
+        (boundary : forall (i : VPCase), VPCases l i -> VPBoundary l c i b)
+        (cost : RAccounted VPCase VFlag (VPCases l) VF (vpCost c) (vpBody c) vpGlue b)
+        (fast : RFalse -> RFastest VPCase (VPCases l) vpClock (VPCorrect l c) b)
+        (free : RSafetyZeroCost VPCase VFlag (VPCases l) VF (vpCost c) vpClock (VPFunctional l c) (VPCorrect l c)) =>
+        cases (REq RNum vSeventeen (rLength b)) (fun (i : VPCase) (hi : VPCases l i) =>
+          rTied vSeventeen (rLength b) vpGap (vpMinimum l c enough price i b ok vF vFalse)
+            (opt i hi vCallBytes (vpCorrect l c price) (vpMinimum l c enough price i b ok) vF vFalse))))
+theorem vpShape (b : RBytes) (cert : verticalSpec b) : REq RNum vSeventeen (rLength b) :=
+  verticalOpen b cert (REq RNum vSeventeen (rLength b))
+    (fun (l : RNum) (ok : RAnd (VLimit47 l) (VPLeaf l b)) => ok (REq RNum vSeventeen (rLength b))
+      (fun (bound : VLimit47 l) (leaf : VPLeaf l b) => vpWire l vpCount
+        (rRight (RIsNum l) (RLe v49 l) (vScaledEnough v41 l bound)) (vpCallValue vpCount vpPriceExact) b leaf))
+
+# Same register update, store and return as vCallBytes, but vLongParse
+# uses VEX3 for the first instruction. No alternate proof can admit it.
+theorem vpLongDenied (cert : verticalSpec vLongBytes) : RFalse :=
+  vpGap (vpShape vLongBytes cert (fun (n : RNum) => RLe n vSeventeen) (rLeRefl vSeventeen))

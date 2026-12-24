@@ -1,19 +1,26 @@
 import ReleaseAdd
 
 # Non-admission is a theorem, not just failure to reuse a literal proof.
-theorem aFast : forall (d : AChoice) (b : RBytes), ARelease d b -> RFastest ARegs ACase aTime (ACorrect d) b
+# Recover the language, behavior and cost bound from the approved view.
+def AControl (d : AChoice) (b : RBytes) : Prop :=
+  RAnd (RAnd (ARows b) (AAll d b)) (RFastest ARegs ACase aTime (ACorrect d) b)
+theorem aControl : forall (d : AChoice) (b : RBytes), ARelease d b -> AControl d b
   by term fun (d : AChoice) (b : RBytes) (rel : ARelease d b) =>
     rReferenceRelease RNum AChoice AAllowed ATag (aModel d) (ARef d) (aArch d) RTrue b rel (aView d)
       (fun (P : RView AChoice -> Prop) (h : P (aView d)) => h)
-      (RFastest ARegs ACase aTime (ACorrect d) b)
+      (AControl d b)
       (fun (cases : RExists ARegs ACase) (limit : RIsNum rZero) (cy : RNaturalCycles ARegs ACase aTime)
         (co : RNaturalCost ARegs AChoice ACase ATag aCost) (bo : RNaturalCost ARegs AChoice ACase ATag aCost)
         (gl : RNaturalCost ARegs AChoice ACase ATag aGlue) (ob : AOb d b) =>
-        ob (RFastest ARegs ACase aTime (ACorrect d) b)
+        ob (AControl d b)
           (fun (ok : ACorrect d b) (pareto : RPareto ARegs AChoice ACase ATag aCost (ACorrect d) b)
             (all : AAll d b) (ac : RAccounted ARegs AChoice ACase ATag aCost aCost aGlue b)
             (fast : RTrue -> RFastest ARegs ACase aTime (ACorrect d) b)
-            (free : RSafetyZeroCost ARegs AChoice ACase ATag aCost aTime (AFunc d) (ACorrect d)) => fast rTrue))
+            (free : RSafetyZeroCost ARegs AChoice ACase ATag aCost aTime (AFunc d) (ACorrect d)) =>
+            rPair (RAnd (ARows b) (AAll d b)) (RFastest ARegs ACase aTime (ACorrect d) b)
+              (rRight (RArtifact b) (RAnd (ARows b) (AAll d b)) (rLeft (AFunc d b) (ASafe b) ok)) (fast rTrue)))
+theorem aFast (d : AChoice) (b : RBytes) (rel : ARelease d b) : RFastest ARegs ACase aTime (ACorrect d) b :=
+  rRight (RAnd (ARows b) (AAll d b)) (RFastest ARegs ACase aTime (ACorrect d) b) (aControl d b rel)
 theorem aDominated : forall (d : AChoice), ATag d -> forall (b : RBytes), RLe rTwo (aRecords b) -> RNot (ARelease d b)
   by term fun (d : AChoice) (hd : ATag d) (b : RBytes) (lower : RLe rTwo (aRecords b)) (rel : ARelease d b) =>
     rOverTwo rThree (fun (x : Prop) (y : Prop) (z : Prop) => rTrue)
@@ -36,3 +43,119 @@ theorem aRedundantCorrect : ACorrect aSecond aRedundant
 theorem aRedundantDenied : RNot (addSpec aRedundant)
   by term fun (h : addSpec aRedundant) => aDominated aSecond aSecondTag aRedundant (rLeRefl rTwo)
     (rLeft (ARelease aSecond aRedundant) (ARunResult aSecond aRedundant) h)
+
+# Induct over the full stream. Adding a row to a singleton gives two
+# records, and an already long tail stays long.
+def ARowCases (b : RBytes) : Prop := forall (P : RBytes -> Prop), P rNil ->
+  (forall (x y : RNum), ASource x -> ASource y -> P (aRow x y rNil)) ->
+  (forall (t : RBytes), RLe rTwo (aRecords t) -> P t) -> P b
+theorem aRowCases (b : RBytes) (rows : ARows b) : ARowCases b :=
+  rows ARowCases
+    (fun (P : RBytes -> Prop) (nil : P rNil)
+      (one : forall (x y : RNum), ASource x -> ASource y -> P (aRow x y rNil))
+      (many : forall (t : RBytes), RLe rTwo (aRecords t) -> P t) => nil)
+    (fun (x y : RNum) (t : RBytes) (hx : ASource x) (hy : ASource y) (ih : ARowCases t)
+      (P : RBytes -> Prop) (nil : P rNil)
+      (one : forall (u v : RNum), ASource u -> ASource v -> P (aRow u v rNil))
+      (many : forall (s : RBytes), RLe rTwo (aRecords s) -> P s) =>
+      ih (fun (s : RBytes) => P (aRow x y s)) (one x y hx hy)
+        (fun (u v : RNum) (hu : ASource u) (hv : ASource v) =>
+          many (aRow x y (aRow u v rNil)) (rLeRefl rTwo))
+        (fun (s : RBytes) (long : RLe rTwo (aRecords s)) => many (aRow x y s)
+          (rLeTrans rTwo (aRecords s) (rSucc (aRecords s)) long (rLeSucc (aRecords s)))))
+
+# The empty stream fails on aProbe. Cost excludes every longer program.
+# All four source combinations are tested on the same enabled input.
+def ARowTest (d : AChoice) (P : RBytes -> Prop) (x y : RNum) : Prop :=
+  AMeets d aSplit (aRow x y rNil) -> P (aRow x y rNil)
+theorem aSingleCases (d : AChoice) (hd : ATag d) (b : RBytes) (rel : ARelease d b)
+    (P : RBytes -> Prop) (zz : ARowTest d P rZero rZero) (zo : ARowTest d P rZero rOne)
+    (oz : ARowTest d P rOne rZero) (oo : ARowTest d P rOne rOne) : P b :=
+  aControl d b rel (P b) (fun (valid : RAnd (ARows b) (AAll d b))
+    (fast : RFastest ARegs ACase aTime (ACorrect d) b) => valid (P b)
+    (fun (rows : ARows b) (all : AAll d b) => aRowCases b rows
+      (fun (t : RBytes) => AAll d t -> ARelease d t -> P t)
+      (fun (h : AAll d rNil) (release : ARelease d rNil) => aNonempty d hd h (P rNil))
+      (fun (x y : RNum) (hx : ASource x) (hy : ASource y)
+        (h : AAll d (aRow x y rNil)) (release : ARelease d (aRow x y rNil)) =>
+        hx (fun (u : RNum) => ARowTest d P u y)
+          (hy (ARowTest d P rZero) zz zo) (hy (ARowTest d P rOne) oz oo) (h aSplit aSplitCase))
+      (fun (t : RBytes) (long : RLe rTwo (aRecords t)) (h : AAll d t) (release : ARelease d t) =>
+        aDominated d hd t long release (P t)) all rel))
+
+# On a two-cycle, a power of two fixes the seed unless its exponent is zero.
+# In the induction step the squared action already fixes it.
+def AZeroExp (e : RNum) : Prop := RNot (e Prop (fun (p : Prop) => RTrue) RFalse)
+def APowerFix (e : RNum) (m : RNum) : Prop :=
+  forall (X : Type) (f : X -> X) (z : X), AEqSmall X (f (f z)) z ->
+    (AZeroExp e -> AEqSmall X (f z) z) -> AEqSmall X (m X f z) z
+theorem aPowerFix (e : RNum) (m : RNum) (hm : APower e m) : APowerFix e m :=
+  hm APowerFix
+    (fun (X : Type) (f : X -> X) (z : X) (h : AEqSmall X (f (f z)) z)
+      (k : AZeroExp rZero -> AEqSmall X (f z) z) => k (fun (p : RFalse) => p))
+    (fun (i : RNum) (n : RNum) (ih : APowerFix i n) (X : Type) (f : X -> X) (z : X)
+      (h : AEqSmall X (f (f z)) z) (k : AZeroExp (rSucc i) -> AEqSmall X (f z) z) =>
+      ih X (rTwo X f) z
+        (fun (P : X -> Prop) (p : P (rFour X f z)) => h P (h (fun (x : X) => P (f (f x))) p))
+        (fun (u : AZeroExp i) => h))
+
+# Rotate four selectors. Two steps reach the third, while 2^64 steps fix the first.
+def AQuad : Type := Prop -> Prop -> Prop -> Prop -> Prop
+def aQuadStart : AQuad := fun (a : Prop) (b : Prop) (c : Prop) (d : Prop) => a
+def aTurn : AQuad -> AQuad := fun (q : AQuad) (a : Prop) (b : Prop) (c : Prop) (d : Prop) => q b c d a
+theorem aQuadPeriod : APeriod AQuad aTurn aQuadStart :=
+  fun (m : RNum) (hm : APower a63 m) => aPowerFix a63 m hm AQuad (rTwo AQuad aTurn) aQuadStart
+    (aReflSmall AQuad aQuadStart)
+    (fun (h : AZeroExp a63) => h rTrue (AEqSmall AQuad (rTwo AQuad aTurn aQuadStart) aQuadStart))
+theorem aTwoNotZero (h : AEq64 rTwo rZero) : RFalse :=
+  h AQuad aTurn aQuadStart aQuadPeriod (fun (q : AQuad) => q RFalse RFalse RTrue RFalse) rTrue
+
+# On aSplit the four rows produce 0, 1, 1 and 2. A four-cycle also
+# distinguishes the last output from the required sum.
+theorem aTwoNotOne (h : AEq64 rTwo rOne) : RFalse :=
+  h AQuad aTurn aQuadStart aQuadPeriod (fun (q : AQuad) => q RFalse RFalse RTrue RFalse) rTrue
+
+# The images are the complete packed rows. Transport the actual literal
+# proofs back along byte equality for the converse, not just their cost.
+def AAddImage (b : RBytes) : Prop :=
+  ROr (REq RBytes (aRow rZero rOne rNil) b) (REq RBytes (aRow rOne rZero rNil) b)
+theorem aAddExact (b : RBytes) : RAnd (addSpec b -> AAddImage b) (AAddImage b -> addSpec b) :=
+  rPair (addSpec b -> AAddImage b) (AAddImage b -> addSpec b)
+    (fun (h : addSpec b) => aSingleCases aSecond aSecondTag b
+      (rLeft (ARelease aSecond b) (ARunResult aSecond b) h) AAddImage
+      (fun (bad : AEq64 rZero rOne) => aEqBadRev bad (AAddImage (aRow rZero rZero rNil)))
+      (fun (ok : AEq64 rOne rOne) (P : Prop)
+        (sum : REq RBytes (aRow rZero rOne rNil) (aRow rZero rOne rNil) -> P)
+        (swap : REq RBytes (aRow rOne rZero rNil) (aRow rZero rOne rNil) -> P) =>
+        sum (rRefl RBytes (aRow rZero rOne rNil)))
+      (fun (ok : AEq64 rOne rOne) (P : Prop)
+        (sum : REq RBytes (aRow rZero rOne rNil) (aRow rOne rZero rNil) -> P)
+        (swap : REq RBytes (aRow rOne rZero rNil) (aRow rOne rZero rNil) -> P) =>
+        swap (rRefl RBytes (aRow rOne rZero rNil)))
+      (fun (bad : AEq64 rTwo rOne) => aTwoNotOne bad (AAddImage (aRow rOne rOne rNil))))
+    (fun (image : AAddImage b) => image (addSpec b)
+      (fun (sum : REq RBytes (aRow rZero rOne rNil) b) => sum addSpec addLiteral)
+      (fun (swap : REq RBytes (aRow rOne rZero rNil) b) => swap addSpec swapLiteral))
+theorem aOrdersDistinct (same : REq RBytes (aRow rZero rOne rNil) (aRow rOne rZero rNil)) : RFalse :=
+  same (fun (b : RBytes) => aAt aLeft b RTrue RFalse) rTrue
+
+def ADoubleImage (b : RBytes) : Prop := REq RBytes (aRow rZero rZero rNil) b
+theorem aDoubleExact (b : RBytes) : RAnd (doubleSpec b -> ADoubleImage b) (ADoubleImage b -> doubleSpec b) :=
+  rPair (doubleSpec b -> ADoubleImage b) (ADoubleImage b -> doubleSpec b)
+    (fun (h : doubleSpec b) => aSingleCases aFirst aFirstTag b
+      (rLeft (ARelease aFirst b) (ARunResult aFirst b) h) ADoubleImage
+      (fun (ok : AEq64 rZero rZero) => rRefl RBytes (aRow rZero rZero rNil))
+      (fun (bad : AEq64 rOne rZero) => aEqBad bad (ADoubleImage (aRow rZero rOne rNil)))
+      (fun (bad : AEq64 rOne rZero) => aEqBad bad (ADoubleImage (aRow rOne rZero rNil)))
+      (fun (bad : AEq64 rTwo rZero) => aTwoNotZero bad (ADoubleImage (aRow rOne rOne rNil))))
+    (fun (image : ADoubleImage b) => image doubleSpec doubleLiteral)
+
+# In particular no program, regardless of certificate, passes both specs.
+theorem aSpecsDisjoint (b : RBytes) (sum : addSpec b) (twice : doubleSpec b) : RFalse :=
+  aEqBadRev (rSymm RBytes (aRow rZero rZero rNil) b
+    (rLeft (doubleSpec b -> ADoubleImage b) (ADoubleImage b -> doubleSpec b) (aDoubleExact b) twice)
+    (AMeets aSecond aSplit)
+    (rLeft (addSpec b -> AAddImage b) (AAddImage b -> addSpec b) (aAddExact b) sum
+      (AMeets aSecond aSplit b)
+      (fun (x : REq RBytes (aRow rZero rOne rNil) b) => x (AMeets aSecond aSplit) (aSum aSplit aSplitCase))
+      (fun (y : REq RBytes (aRow rOne rZero rNil) b) => y (AMeets aSecond aSplit) (aSwap aSplit aSplitCase))))
