@@ -7,9 +7,10 @@
 # Freshness is proved symbolically from a per-table signature: in the
 # single-bit-j row the arm of j is succ k when j = i and zero otherwise,
 # and the all-zero row has base n + k. rfr_inj holds for all i, n, k.
-# The instance uses one linear check that decoding t < 213 is inverted by
+# The instance uses an inductive proof that decoding t < 213 is inverted by
 # the encoding 3 g(i,n) + k (no pairwise comparison).
 import KernelLevelRows
+import KBootArith
 
 def rfrBase (i : Param) (n : Nat) : Table := pick Table (isZero n) (klTParam i) (klTJoin kjmax (klTParam i) (klTLit n))
 def rfrTab (i : Param) (n k : Nat) : Table := natRec (fun (x : Nat) => Table) (rfrBase i n) (fun (x : Nat) (u : Table) => klTLift u) k
@@ -143,7 +144,7 @@ theorem rfr_at_def92 : Eq Table (rfrAt (add (mul rfr30 three) two)) (rfrTab kp0 
 theorem rfr_at_def93 : Eq Table (rfrAt (mul rfr31 three)) (rfrTab kp1 zero zero) := eq_refl (rfrTab kp1 zero zero)
 theorem rfr_at_def212 : Eq Table (rfrAt (add (mul rfr70 three) two)) (rfrTab kp2 rfr31 two) := eq_refl (rfrTab kp2 rfr31 two)
 
-# Encoding g(i,n) * 3 + k inverts the decoding on t < 213 (one linear check).
+# Encoding g(i,n) * 3 + k inverts the decoding on t < 213 by induction.
 def rfrG (i : Param) (n : Nat) : Nat := paramRec (fun (x : Param) => Nat -> Nat) (fun (a : Nat) => a) (fun (a : Nat) => add rfr31 a)
   (fun (a : Nat) => pick Nat (leb a seven) (add rfr62 a) rfr70) (fun (a : Nat) => zero) i n
 def rfrEnc (i : Param) (n k : Nat) : Nat := add (mul (rfrG i n) three) k
@@ -156,8 +157,53 @@ theorem rfr_chk_sound : forall (n : Nat), RfrChkS n :=
       kl_lt_succ_cases q n l (Holds (rfrOk q))
         (fun (lq : Lt q n) => ih (land_r (rfrOk n) (rfrChk n) h) q lq)
         (fun (e : Eq Nat q n) => @eq_subst Nat n q (fun (z : Nat) => Holds (rfrOk z)) (@eq_symm Nat q n e) (land_l (rfrOk n) (rfrChk n) h)))
-theorem rfr_chk : Holds (rfrChk rfr213) by decide
-theorem rfr_ok (t : Nat) (ht : Lt t rfr213) : Holds (rfrOk t) := rfr_chk_sound rfr213 rfr_chk t ht
+theorem rfr_split (g n : Nat) (P : Bit -> Prop) (a : Lt g n -> P yes) (b : Le n g -> P no) : P (leb (succ g) n) :=
+  kd_bit_split (leb (succ g) n) P a (fun (h : Same (leb (succ g) n) no) =>
+    lt_or_le g n (P no) (fun (l : Lt g n) => bit_no_not (leb (succ g) n) h l (P no)) b)
+
+theorem rfr_restore (n g : Nat) (h : Le n g) : Eq Nat (add n (natSub g n)) g :=
+  @eq_trans Nat (add n (natSub g n)) (add (natSub g n) n) g (add_comm n (natSub g n)) (sub_add_le n g h)
+
+theorem rfr_last (g : Nat) (lo : Le rfr62 g) (hi : Le g rfr70) :
+    Eq Nat (rfrG kp2 (pick Nat (leb (succ g) rfr70) (natSub g rfr62) rfr31)) g :=
+  rfr_split g rfr70 (fun (c : Bit) => Eq Nat (rfrG kp2 (pick Nat c (natSub g rfr62) rfr31)) g)
+    (fun (h : Lt g rfr70) => kl_pick_t Nat (leb (natSub g rfr62) seven) (add rfr62 (natSub g rfr62)) rfr70
+      (fun (z : Nat) => Eq Nat z g) (sub_le_iff g rfr62 seven h) (rfr_restore rfr62 g lo))
+    (fun (h : Le rfr70 g) => le_antisymm rfr70 g h hi)
+
+theorem rfr_group (g : Nat) (hi : Le g rfr70) : Eq Nat (rfrG (rfrDI g) (rfrDN g)) g :=
+  rfr_split g rfr31 (fun (c : Bit) => Eq Nat (rfrG (pick Param c kp0 (pick Param (leb (succ g) rfr62) kp1 kp2))
+    (pick Nat c g (pick Nat (leb (succ g) rfr62) (natSub g rfr31) (pick Nat (leb (succ g) rfr70) (natSub g rfr62) rfr31)))) g)
+    (fun (h : Lt g rfr31) => eq_refl g)
+    (fun (lo : Le rfr31 g) => rfr_split g rfr62 (fun (c : Bit) => Eq Nat (rfrG (pick Param c kp1 kp2)
+      (pick Nat c (natSub g rfr31) (pick Nat (leb (succ g) rfr70) (natSub g rfr62) rfr31))) g)
+      (fun (h : Lt g rfr62) => rfr_restore rfr31 g lo) (fun (h : Le rfr62 g) => rfr_last g h hi))
+
+theorem rfr_bound (t : Nat) (ht : Lt t rfr213) : Le (rfrDG t) rfr70 :=
+  lt_or_le rfr70 (rfrDG t) (Le (rfrDG t) rfr70)
+    (fun (h : Lt rfr70 (rfrDG t)) => not_lt_le t rfr213 ht
+      (le_trans rfr213 (mul (rfrDG t) three) t (mul_le_mul_r three (succ rfr70) (rfrDG t) h)
+        (le_trans (mul (rfrDG t) three) (add (mul (rfrDG t) three) (rfrDK t)) t
+          (le_add_r (mul (rfrDG t) three) (rfrDK t))
+          (le_of_eq (add (mul (rfrDG t) three) (rfrDK t)) t (kd_div_mod three t)))) (Le (rfrDG t) rfr70))
+    (fun (h : Le (rfrDG t) rfr70) => h)
+
+theorem rfr_both (x y : Bit) (a : Holds x) (b : Holds y) : Holds (andB x y) :=
+  @eq_subst Bit yes x (fun (z : Bit) => Holds (andB z y)) (@eq_symm Bit x yes a) b
+
+theorem rfr_ok (t : Nat) (ht : Lt t rfr213) : Holds (rfrOk t) :=
+  rfr_both (beq (rfrEnc (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) (rfrDK t)) t) (leb (succ (rfrDK t)) three)
+    (@eq_subst Nat (rfrDG t) (rfrG (rfrDI (rfrDG t)) (rfrDN (rfrDG t)))
+      (fun (g : Nat) => Holds (beq (add (mul g three) (rfrDK t)) t))
+      (@eq_symm Nat (rfrG (rfrDI (rfrDG t)) (rfrDN (rfrDG t))) (rfrDG t) (rfr_group (rfrDG t) (rfr_bound t ht)))
+      (beq_complete (add (mul (rfrDG t) three) (rfrDK t)) t (kd_div_mod three t)))
+    (kd_mod_lt three (le_refl two) t)
+
+theorem rfr_prefix : forall (n : Nat), Le n rfr213 -> Holds (rfrChk n) :=
+  natInd (fun (n : Nat) => Le n rfr213 -> Holds (rfrChk n)) (fun (h : Le zero rfr213) => eq_refl yes)
+    (fun (n : Nat) (ih : Le n rfr213 -> Holds (rfrChk n)) (h : Lt n rfr213) =>
+      rfr_both (rfrOk n) (rfrChk n) (rfr_ok n h) (ih (lt_le n rfr213 h)))
+theorem rfr_chk : Holds (rfrChk rfr213) := rfr_prefix rfr213 (le_refl rfr213)
 theorem rfr_enc_dec (t : Nat) (ht : Lt t rfr213) : Eq Nat (rfrEnc (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) (rfrDK t)) t :=
   beq_sound (rfrEnc (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) (rfrDK t)) t (land_l (beq (rfrEnc (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) (rfrDK t)) t) (leb (succ (rfrDK t)) three) (rfr_ok t ht))
 theorem rfr_dk_lt (t : Nat) (ht : Lt t rfr213) : Lt (rfrDK t) three :=

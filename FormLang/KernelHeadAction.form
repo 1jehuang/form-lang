@@ -1,0 +1,44 @@
+import KernelHeadRegion
+import Program
+
+# Use exactly the dispatch test in prAction, including opcode trimming.
+def kaTest (r : ProgRow) : Bit := leb (nlen (prTrim (prOp r))) four
+def kaScalar : Program -> Bit := prRec (fun (p : Program) => Bit) yes
+  (fun (r : ProgRow) (p : Program) (tail : Bit) => andB (kaTest r) tail)
+
+# khRow also returns a scalar (zero) row outside the program.
+theorem ka_fetch : forall (code : Program), Holds (kaScalar code) ->
+    forall (i : Nat), Holds (kaTest (khRow code i)) :=
+  let C := fun (p : Program) => Holds (kaScalar p) -> forall (i : Nat), Holds (kaTest (khRow p i));
+  prInd C (fun (h : Holds yes) (i : Nat) => h)
+    (fun (r : ProgRow) (p : Program) (ih : C p) (h : Holds (kaScalar (prCons r p))) =>
+      let both := ke_and (kaTest r) (kaScalar p) h;
+      let at := fun (i : Nat) => Holds (kaTest (khRow (prCons r p) i));
+      natInd at (@and_left (Holds (kaTest r)) (Holds (kaScalar p)) both)
+        (fun (i : Nat) (prev : at i) => ih (@and_right (Holds (kaTest r)) (Holds (kaScalar p)) both) i))
+
+theorem ka_action (code : Program) (small : Holds (kaScalar code)) (i pc : Nat) (s : ProgState) :
+    Eq ProgStep (prAction pc (khRow code i) s) (prScalar pc (khRow code i) s) :=
+  let r := khRow code i;
+  ka_fetch code small i (fun (b : Bit) => Eq ProgStep (prAction pc r s)
+    (pick ProgStep b (prScalar pc r s) (prVector pc r s))) (eq_refl (prAction pc r s))
+
+def KaClosed (code : Program) (base : Nat) (P : KhPred) : Prop :=
+  forall (i : Nat) (s : ProgState), Lt i (prLen code) -> P (add base i) s ->
+    khPost P (prAction (add base i) (khRow code i) s)
+def KaRegion (P : Nat -> Prop) (code : Program) (base : Nat) : Prop :=
+  forall (i : Nat) (s : ProgState), Lt i (prLen code) ->
+    khAt P (prAction (add base i) (khRow code i) s)
+
+theorem ka_closed (code : Program) (base : Nat) (P : KhPred) (small : Holds (kaScalar code)) :
+    KaClosed code base P -> khClosed code base P :=
+  fun (h : KaClosed code base P) (i : Nat) (s : ProgState) (lt : Lt i (prLen code)) (pre : P (add base i) s) =>
+    ka_action code small i (add base i) s (khPost P) (h i s lt pre)
+
+theorem ka_region (P : Nat -> Prop) (code : Program) (base : Nat) (small : Holds (kaScalar code)) :
+    KeRegion P code base -> KaRegion P code base :=
+  fun (h : KeRegion P code base) (i : Nat) (s : ProgState) (lt : Lt i (prLen code)) =>
+    let pc := add base i;
+    let r := khRow code i;
+    @eq_symm ProgStep (prAction pc r s) (prScalar pc r s) (ka_action code small i pc s)
+      (khAt P) (h i s lt)
