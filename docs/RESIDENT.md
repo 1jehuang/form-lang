@@ -88,23 +88,24 @@ Even a re-pinned v1 profile fails. Each root must declare
 changing an imported file or editing the profile without updating its pin
 stops the build. No previous proof frame can substitute for a fresh check.
 
-Form checks arities and the exact direct callee sets (775 distinct
-caller/callee pairs). Matching those sets alone says nothing about call order,
-frequency or arguments. The strict v2 profile also requires:
+Form checks arities and the exact direct callee sets. Matching those sets
+alone says nothing about call order, frequency or arguments. For example,
+the v2 profile at `501c9e71` has 785 distinct caller/callee pairs. It also
+requires:
 
-* For each of 278 regular procedures, one bound for its direct effects
+* For each of 283 regular procedures, one bound for its direct effects
   and one including callees’ bounds. [Authority](../FormLang/Authority.form)
   proves preservation over finite traces **if** each allowed step preserves
   the invariant. This is not memory safety. For example, permission to load
   says nothing about whether a particular address is valid.
-* 268 entry plans (257 handwritten bodies, ten generated policies and
-  generated `Gate`) and 248 cut plans. Each reflected segment must match
+* 273 entry plans (262 handwritten bodies, ten generated policies and
+  generated `Gate`) and 254 cut plans. Each reflected segment must match
   its plan up to return or the next cut, including call arguments and result
   continuations, for arbitrary handlers. For example, the
   [loop plan](../scripts/kernel/AdapterFlow.form) for `kPuts` at `again`
   passes a nonzero byte to `putByte` and resumes at `p + 1`, not `p + 2`.
   This checks one step, not handler behavior, pointer safety or termination.
-* 113 named laws with required types. These include the exact syscall
+* 114 named laws with required types. These include the exact syscall
   catalog and compatibility subset. Laws about branches in the actual
   procedure plans cover syscall lookup and refusal, ELF loader recursion,
   page-table descent, write denial, nested event probes, the scheduler
@@ -121,11 +122,18 @@ frequency or arguments. The strict v2 profile also requires:
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
 
-That totals **1,164 required witnesses**: 546 effect bounds, 509 flow
-comparisons, 99 laws and ten result equations. The generated packing
-definitions are not additional witnesses. The regular machine test suite
-includes the host-side architecture tests. After building, run them alone
-without KVM or QEMU:
+That totals **1,217 required witnesses**: 566 effect bounds, 527 flow
+comparisons, 114 laws and ten result equations. The generated packing
+definitions are not additional witnesses. To count the requirements in
+your checkout, run the following from the repository root. This counts
+profile records, not proofs. Form must still check each linked module.
+
+```sh
+awk '$1 == "proc" {n += 2} $1 ~ /^(flow|cut|law|result)$/ {n++} END {print n}' scripts/kernel/Architecture.form
+```
+
+The regular machine test suite includes the host-side architecture tests.
+After building, run them alone without KVM or QEMU:
 
 ```sh
 (cd scripts/kernel && python3 -B -Werror -m unittest -v test_machine.FormArchitecture)
@@ -139,8 +147,9 @@ must fail `ArchResult_pgPublish` without replacing good assembly or proof bytes.
 
 [Entry](../scripts/kernel/Entry.form) contains all 23 raw interfaces and
 no regular procedures. Architecture layout laws alone do not verify their
-code. Raw calls carry all five effects. Of the 546 bounds above, 149 total
-bounds allow all five, but direct bounds still apply.
+code. Raw calls carry all five effects. In this profile, 155 procedures
+allow all five effects through their total bounds, but their direct bounds
+still apply.
 
 Both builds run the [native machine gate](../scripts/kernel/machine/check.sh).
 For the supervisor a [Form binder](../scripts/kernel/machine/BindMain.form)
@@ -260,7 +269,7 @@ with its **own** count. For `vmZero` add 14 instructions to the call to
 `pgBytes`, whose control flow needs more than one count. `symbolic` is not
 a zero cost. See [how to read rows](FORM-HOST.md#system-work).
 
-On the 278-procedure supervisor, the generated rows account for 30,584
+In the 278-procedure build at `014d7305`, the generated rows account for 30,584
 x86-64 instructions when each static row is counted **once**. This is not
 a run. Form checks 81 fixed or interval bills, two repeat formulas and
 125 stack bounds against the [linked work graph](MACHINE-PROOFS.md#linked-work-evidence).
@@ -273,7 +282,7 @@ I/O latency, VM exits or cycles for a kernel operation.
 The host [build](../scripts/kernel/build.sh) runs [Seal](../scripts/kernel/Seal.form)
 then [checks a pinned digest](../scripts/kernel/check-link.sh) before publishing.
 It covers the exact architecture (including the source closure hashes), the
-RX segment, the 869 bytes of named read-only data including terminators, the
+RX segment, the named read-only data including terminators, the
 initial writable segment and zero-fill length, with their load addresses.
 It does not bind optional trailing GNU property information, ELF section
 names or the symbol table. It applies to the normal host build, not to a
@@ -302,8 +311,10 @@ python3 -B scripts/kernel/test_linked.py -v
 python3 -B -Werror scripts/kprint/test_print.py .lake/serverless/form-kernel.elf
 ```
 
-The independent checker reads the pinned .form files, not generated assembly.
-It accounts for all **132,842 bytes** after the **1,727-byte trusted Entry**
+The independent checker reads the pinned `.form` files, not generated assembly.
+The [inventory test](../scripts/kernel/test_linked.py) gives the expected
+totals for the checked-out image. For example, at `014d7305` the checker
+accounted for all **132,842 bytes** after the **1,727-byte trusted Entry**
 (including boot code and header), 278 regular procedures, 1,031 call sites
 including the two boot/trap callbacks, and every local branch target. It checks
 stack slots, arguments, widths and immediates, reconstructs the policy, word

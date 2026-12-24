@@ -192,9 +192,9 @@ supervisor's loaded-execution result.
 
 [BindLoaded](../scripts/kernel/machine/BindLoaded.form) uses the four load
 segments, not just `.text`. In the [278-procedure build](RESIDENT.md#verify-the-linked-supervisor)
-the header contributes 276 file bytes, executable memory 134,569,
-read-only data 912 and initialized
-writable data 88. The zero-fill obligation extends to `0x1b7008`. The
+at `014d7305`, the header contributes 276 file bytes, executable memory
+134,569, read-only data 912 and initialized writable data 88. The zero-fill
+obligation extends to `0x1b7008`. The
 1,727-byte prefix and the generated body join at `0x1006bf`. The first
 CALL at `0x100206` targets `0x100da5`.
 
