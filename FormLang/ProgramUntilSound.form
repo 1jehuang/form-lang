@@ -1,0 +1,49 @@
+import ProgramResult
+import ProgramWalkLaws
+import NatLin
+
+# A successful replay is an actual finite walk, not an independent evaluator.
+# The witness records the number of visits, which can be smaller than the fuel.
+def PuVisit (p : Program) : PwRel :=
+  fun (fuel i : Nat) (s : ProgState) (j : Nat) (t : ProgState) (c : Cost) =>
+    forall (G : Prop), (forall (n : Nat), Le n fuel -> Eq Nat j (prLen p) ->
+      PwRun (prStep p) n i s j t c -> G) -> G
+
+theorem puCons (p : Program) : PwCons (prStep p) (PuVisit p) :=
+  fun (f i j k : Nat) (s t u : ProgState) (a b : Cost)
+      (edge : Eq ProgStep (prStep p i s) (prGo j t a)) (tail : PuVisit p f j t k u b)
+      (G : Prop) (done : forall (n : Nat), Le n (succ f) -> Eq Nat k (prLen p) ->
+        PwRun (prStep p) n i s k u (costAdd a b) -> G) =>
+    tail G (fun (n : Nat) (small : Le n f) (end : Eq Nat k (prLen p))
+      (run : PwRun (prStep p) n j t k u b) =>
+      done (succ n) small end (pwRunCons (prStep p) n i j k s t u a b edge run))
+
+theorem puStop (p : Program) (f i : Nat) (s : ProgState) (v : ProgStep)
+    (more : PwLift (PuVisit p) f i s v) :
+    PwLift (PuVisit p) f i s (pick ProgStep (beq i (prLen p)) (prGo i s c0) v) :=
+  let Q := fun (b : Bit) => PwLift (PuVisit p) f i s (pick ProgStep b (prGo i s c0) v);
+  let b := beq i (prLen p);
+  bit_cases b (Q b)
+    (fun (h : Holds b) => @eq_symm Bit b yes h Q
+      (fun (G : Prop) (done : forall (n : Nat), Le n f -> Eq Nat i (prLen p) ->
+          PwRun (prStep p) n i s i s c0 -> G) =>
+        done zero (le_zero f) (beq_sound i (prLen p) h) (eq_refl (prGo i s c0))))
+    (fun (h : Same b no) => @eq_symm Bit b no h Q more)
+
+def PuReplay (p : Program) (f : Nat) : Prop :=
+  forall (i : Nat) (s : ProgState), PwLift (PuVisit p) f i s (prUntil p f i s)
+
+theorem puReplay (p : Program) : forall (f : Nat), PuReplay p f :=
+  natInd (PuReplay p) (fun (i : Nat) (s : ProgState) => puStop p zero i s prStuck truth)
+    (fun (f : Nat) (ih : PuReplay p f) (i : Nat) (s : ProgState) =>
+      puStop p (succ f) i s (prExtend (prUntil p f) (prStep p i s))
+        (prStepInd (fun (v : ProgStep) => Eq ProgStep (prStep p i s) v ->
+            PwLift (PuVisit p) (succ f) i s (prExtend (prUntil p f) v))
+          (fun (h : Eq ProgStep (prStep p i s) prStuck) => truth)
+          (fun (j : Nat) (t : ProgState) (a : Cost) (edge : Eq ProgStep (prStep p i s) (prGo j t a)) =>
+            pwTail (prStep p) (PuVisit p) (puCons p) f i j s t a edge (prUntil p f j t) (ih j t))
+          (prStep p i s) (eq_refl (prStep p i s))))
+
+theorem prUntilSound (p : Program) (fuel i : Nat) (s : ProgState) (j : Nat) (t : ProgState) (c : Cost)
+    (h : Eq ProgStep (prUntil p fuel i s) (prGo j t c)) : PuVisit p fuel i s j t c :=
+  h (PwLift (PuVisit p) fuel i s) (puReplay p fuel i s)
