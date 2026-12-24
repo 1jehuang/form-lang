@@ -1,0 +1,50 @@
+import KernelHeadAction
+import KernelHeadBoundary
+import ProgramWalkLaws
+
+def HaAt (P : KhPred) (g d r : Nat) : Prop :=
+  forall (Z : Prop), (forall (v : ProgState), P g v -> Z) ->
+    (forall (v : ProgState), P d v -> Z) -> (forall (v : ProgState), P r v -> Z) -> Z
+
+# Keep the endpoint constraint in the motive so the empty path is impossible.
+def HaPath (P : KhPred) (f g d r : Nat) : PwRel :=
+  fun (n i : Nat) (s : ProgState) (o : Nat) (t : ProgState) (a : Cost) =>
+    Lt o f -> Le f i -> Lt i g -> P i s -> HaAt P g d r
+
+theorem ha_boundary (p code : Program) (f g d r pop : Nat)
+    (endEq : Eq Nat (add f (prLen code)) g)
+    (at : forall (i : Nat) (s : ProgState), Lt i (prLen code) ->
+      Eq ProgStep (prStep p (add f i) s) (prAction (add f i) (khRow code i) s))
+    (edges : KaRegion (fun (j : Nat) => And (Lt pop j) (KeDest f g d r j)) code f)
+    (P : KhPred) (closed : forall (j : Nat) (v : ProgState), Le f j -> P j v -> khPost P (prStep p j v))
+    (n i : Nat) (s : ProgState) (o : Nat) (t : ProgState) (a : Cost)
+    (run : PwRun (prStep p) n i s o t a) (low : Lt o f) (left : Le f i) (right : Lt i g)
+    (start : P i s) : HaAt P g d r :=
+  let R := HaPath P f g d r;
+  let Q := fun (j : Nat) => And (Lt pop j) (KeDest f g d r j);
+  prRunPath (prStep p) n i s o t a run R
+    (fun (x : Nat) (v : ProgState) (lo : Lt x f) (l : Le f x) =>
+      lt_irrefl x (Lt x g -> P x v -> HaAt P g d r) (le_trans (succ x) f x lo l))
+    (fun (m x j k : Nat) (v w u : ProgState) (b c : Cost)
+        (step : Eq ProgStep (prStep p x v) (prGo j w b)) (ih : R m j w k u c)
+        (lo : Lt k f) (l : Le f x) (h : Lt x g) (pv : P x v)
+        (Z : Prop) (guard : forall (z : ProgState), P g z -> Z)
+        (drop : forall (z : ProgState), P d z -> Z) (retry : forall (z : ProgState), P r z -> Z) =>
+      let y := natSub x f;
+      let back := @eq_trans Nat (add f y) (add y f) x (bn_nat_add_comm f y) (sub_add_le f x l);
+      let bound := add_le_cancel_l (succ y) (prLen code) f
+        (@eq_symm Nat (add f y) x back (fun (z : Nat) => Lt z (add f (prLen code)))
+          (@eq_symm Nat (add f (prLen code)) g endEq (fun (z : Nat) => Lt x z) h));
+      let row := @eq_symm ProgStep (prStep p (add f y) v) (prAction (add f y) (khRow code y) v)
+        (at y v bound) (khAt Q) (edges y v bound);
+      let edge := step (khAt Q) (back (fun (z : Nat) => khAt Q (prStep p z v)) row);
+      let pw := step (khPost P) (closed x v l pv);
+      @and_right (Lt pop j) (KeDest f g d r j) edge Z
+        (fun (inside : And (Le f j) (Le j g)) => inside Z
+          (fun (lj : Le f j) (jg : Le j g) => lt_or_le j g Z
+            (fun (hj : Lt j g) => ih lo lj hj pw Z guard drop retry)
+            (fun (gj : Le g j) => guard w (le_antisymm j g jg gj (fun (z : Nat) => P z w) pw))))
+        (fun (out : Or (Eq Nat j d) (Eq Nat j r)) => out Z
+          (fun (e : Eq Nat j d) => drop w (e (fun (z : Nat) => P z w) pw))
+          (fun (e : Eq Nat j r) => retry w (e (fun (z : Nat) => P z w) pw))))
+    low left right start
