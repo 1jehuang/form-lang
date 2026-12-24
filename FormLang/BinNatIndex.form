@@ -1,0 +1,97 @@
+import BinNatSame
+import PList
+
+# Sparse low-bit trie. A leaf doubles as both missing children of an empty tree.
+def BiTree : Type -> Type := %type
+def biLeaf : forall (A : Type), A -> BiTree A := %ctor
+def biFork : forall (A : Type), BiTree A -> BiTree A -> BiTree A := %ctor
+def biRec : forall (A : Type) (C : BiTree A -> Type),
+  (forall (xs : A), C (biLeaf A xs)) ->
+  (forall (l r : BiTree A), C l -> C r -> C (biFork A l r)) -> forall (t : BiTree A), C t := %rec
+def BnIx : Type -> Type := fun (A : Type) => BiTree (List A)
+
+def biEmpty : forall (A : Type), BnIx A := fun (A : Type) => biLeaf (List A) (nilL A)
+def biBucket : forall (A : Type), BnIx A -> List A := fun (A : Type) =>
+  biRec (List A) (fun (t : BnIx A) => List A) (fun (xs : List A) => xs)
+    (fun (l r : BnIx A) (u v : List A) => nilL A)
+def biChild : forall (A : Type), BnIx A -> Bit -> BnIx A := fun (A : Type) =>
+  biRec (List A) (fun (t : BnIx A) => Bit -> BnIx A) (fun (xs : List A) (b : Bit) => biEmpty A)
+    (fun (l r : BnIx A) (u v : Bit -> BnIx A) (b : Bit) => pick (BnIx A) b l r)
+def biPut : forall (A : Type), BnIx A -> Bit -> BnIx A -> BnIx A :=
+  fun (A : Type) (t : BnIx A) (b : Bit) (s : BnIx A) => pick (BnIx A) b
+    (biFork (List A) s (biChild A t no)) (biFork (List A) (biChild A t yes) s)
+def biInsert : forall (A : Type), Nat -> BnIx A -> N -> A -> BnIx A := fun (A : Type) =>
+  natRec (fun (d : Nat) => BnIx A -> N -> A -> BnIx A)
+    (fun (t : BnIx A) (k : N) (y : A) => biLeaf (List A) (consL A y (biBucket A t)))
+    (fun (d : Nat) (f : BnIx A -> N -> A -> BnIx A) (t : BnIx A) (k : N) (y : A) =>
+      biPut A t (low k) (f (biChild A t (low k)) (shr k) y))
+def biFind : forall (A : Type), Nat -> BnIx A -> N -> List A := fun (A : Type) =>
+  natRec (fun (d : Nat) => BnIx A -> N -> List A)
+    (fun (t : BnIx A) (k : N) => biBucket A t)
+    (fun (d : Nat) (f : BnIx A -> N -> List A) (t : BnIx A) (k : N) => f (biChild A t (low k)) (shr k))
+def biBuild : forall (A : Type), (A -> N) -> Nat -> List A -> BnIx A := fun (A : Type) (key : A -> N) (d : Nat) =>
+  lrec A (fun (xs : List A) => BnIx A) (biEmpty A)
+    (fun (y : A) (ys : List A) (t : BnIx A) => biInsert A d t (key y) y)
+def biLookup : forall (A : Type), (A -> A -> Bit) -> (A -> N) -> Nat -> BnIx A -> A -> Bit :=
+  fun (A : Type) (e : A -> A -> Bit) (key : A -> N) (d : Nat) (t : BnIx A) (x : A) =>
+    elem A e x (biFind A d t (key x))
+
+# A differing branch can be ignored only if the comparison cannot succeed.
+theorem bi_skip : forall (b c : Bit), (Holds b -> Holds no) -> Eq Bit (orB b c) c :=
+  bitInd (fun (b : Bit) => forall (c : Bit), (Holds b -> Holds no) -> Eq Bit (orB b c) c)
+    (fun (c : Bit) (h : Holds yes -> Holds no) => tb_no_false (h decide) (Eq Bit yes c))
+    (fun (c : Bit) (h : Holds no -> Holds no) => eq_refl c)
+
+def BiStep : forall (A : Type), BnIx A -> (BnIx A -> Bit) -> (BnIx A -> BnIx A) -> Bit -> Bit -> Bit -> Bit -> Prop :=
+  fun (A : Type) (t : BnIx A) (f : BnIx A -> Bit) (g : BnIx A -> BnIx A) (b c i j : Bit) =>
+    (Holds b -> Holds (andB (beqB i j) c)) ->
+    ((Holds b -> Holds c) -> Eq Bit (orB b (f (biChild A t i))) (f (g (biChild A t i)))) ->
+    Eq Bit (orB b (f (biChild A t i))) (f (biChild A (biPut A t j (g (biChild A t j))) i))
+theorem bi_step (A : Type) (t : BnIx A) (f : BnIx A -> Bit) (g : BnIx A -> BnIx A) (b c : Bit) :
+    forall (i j : Bit), BiStep A t f g b c i j :=
+  bitInd (fun (i : Bit) => forall (j : Bit), BiStep A t f g b c i j)
+    (bitInd (BiStep A t f g b c yes)
+      (fun (h : Holds b -> Holds c) (ih : (Holds b -> Holds c) -> Eq Bit (orB b (f (biChild A t yes))) (f (g (biChild A t yes)))) => ih h)
+      (fun (h : Holds b -> Holds no) (ih : (Holds b -> Holds c) -> Eq Bit (orB b (f (biChild A t yes))) (f (g (biChild A t yes)))) => bi_skip b (f (biChild A t yes)) h))
+    (bitInd (BiStep A t f g b c no)
+      (fun (h : Holds b -> Holds no) (ih : (Holds b -> Holds c) -> Eq Bit (orB b (f (biChild A t no))) (f (g (biChild A t no)))) => bi_skip b (f (biChild A t no)) h)
+      (fun (h : Holds b -> Holds c) (ih : (Holds b -> Holds c) -> Eq Bit (orB b (f (biChild A t no))) (f (g (biChild A t no)))) => ih h))
+
+def BiInsP : forall (A : Type), (A -> A -> Bit) -> A -> A -> Nat -> Prop :=
+  fun (A : Type) (e : A -> A -> Bit) (x y : A) (d : Nat) => forall (t : BnIx A) (a b : N),
+    (Holds (e x y) -> Holds (eqF d a b)) ->
+    Eq Bit (orB (e x y) (elem A e x (biFind A d t a))) (elem A e x (biFind A d (biInsert A d t b y) a))
+theorem bi_insert (A : Type) (e : A -> A -> Bit) (x y : A) : forall (d : Nat), BiInsP A e x y d :=
+  natInd (BiInsP A e x y)
+    (fun (t : BnIx A) (a b : N) (h : Holds (e x y) -> Holds yes) => eq_refl (orB (e x y) (elem A e x (biBucket A t))))
+    (fun (d : Nat) (ih : BiInsP A e x y d) (t : BnIx A) (a b : N) =>
+      fun (h : Holds (e x y) -> Holds (eqF (succ d) a b)) =>
+        bi_step A t (fun (s : BnIx A) => elem A e x (biFind A d s (shr a)))
+          (fun (s : BnIx A) => biInsert A d s (shr b) y) (e x y) (eqF d (shr a) (shr b)) (low a) (low b) h
+          (ih (biChild A t (low a)) (shr a) (shr b)))
+
+def BiKeys : forall (A : Type), (A -> A -> Bit) -> (A -> N) -> Prop :=
+  fun (A : Type) (e : A -> A -> Bit) (key : A -> N) => forall (x y : A),
+    Holds (e x y) -> Holds (bnSame (key x) (key y))
+def BiOk : forall (A : Type), (A -> A -> Bit) -> (A -> N) -> Nat -> List A -> BnIx A -> Prop :=
+  fun (A : Type) (e : A -> A -> Bit) (key : A -> N) (d : Nat) (xs : List A) (t : BnIx A) =>
+    forall (x : A), Eq Bit (elem A e x xs) (biLookup A e key d t x)
+theorem bi_nil (A : Type) (e : A -> A -> Bit) (key : A -> N) (d : Nat) :
+    BiOk A e key d (nilL A) (biEmpty A) :=
+  fun (x : A) => natInd (fun (n : Nat) => forall (a : N), Eq Bit no (elem A e x (biFind A n (biEmpty A) a)))
+    (fun (a : N) => eq_refl no)
+    (fun (n : Nat) (ih : forall (a : N), Eq Bit no (elem A e x (biFind A n (biEmpty A) a))) (a : N) => ih (shr a)) d (key x)
+theorem bi_prefix (d : Nat) (a b : N) (h : Holds (bnSame a b)) : Holds (eqF d a b) :=
+  tb_eqF_complete d a b (beq_sound (val a) (val b)
+    (@eq_subst Bit (bnSame a b) (beq (val a) (val b)) Holds (bn_same a b) h))
+theorem bi_cons (A : Type) (e : A -> A -> Bit) (key : A -> N) (hk : BiKeys A e key) (d : Nat)
+    (y : A) (xs : List A) (t : BnIx A) (ok : BiOk A e key d xs t) :
+    BiOk A e key d (consL A y xs) (biInsert A d t (key y) y) :=
+  fun (x : A) => @eq_trans Bit (orB (e x y) (elem A e x xs)) (orB (e x y) (biLookup A e key d t x))
+    (biLookup A e key d (biInsert A d t (key y) y) x)
+    (@eq_congr Bit Bit (elem A e x xs) (biLookup A e key d t x) (orB (e x y)) (ok x))
+    (bi_insert A e x y d t (key x) (key y) (fun (h : Holds (e x y)) => bi_prefix d (key x) (key y) (hk x y h)))
+theorem bi_correct (A : Type) (e : A -> A -> Bit) (key : A -> N) (hk : BiKeys A e key) (d : Nat) :
+    forall (xs : List A), BiOk A e key d xs (biBuild A key d xs) :=
+  lind A (fun (xs : List A) => BiOk A e key d xs (biBuild A key d xs)) (bi_nil A e key d)
+    (fun (y : A) (xs : List A) => bi_cons A e key hk d y xs (biBuild A key d xs))
