@@ -2,6 +2,11 @@
 
 When a design discussion yields a concrete claim, delegate the smallest useful proof, counterexample, or measurement to a scoped lane worker while the conversation continues. Do not duplicate active work. State the contract, assumptions, metric, and acceptance test. Report whether the result is proved, observed, or open.
 
+## Git: work on `master` by default
+
+- Work directly on `master`. Don't create a branch per feature, task or agent. For parallel work, use the file claims below and scratch directories. Never switch a shared checkout out from under another writer.
+- Use a separate branch only when explicitly requested or when isolation is necessary. Reconcile validated work with current `master` and verify it there before calling it done. If anything must stay off `master`, report where it is and why.
+
 ## Form end to end. Lean is frozen
 
 Everything is built, proved and checked end to end in Form. Lean is frozen legacy: write no new Lean and do not extend existing Lean files. `scripts/check-lean-frozen.py` rejects any new or modified `.lean` file. The only allowed Lean change is deleting a file after its content is ported to Form, followed by `scripts/check-lean-frozen.py --prune`.
