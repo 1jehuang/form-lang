@@ -1,0 +1,136 @@
+import BankNeutralEffects
+
+# Only four memories are tracked: flat host bytes, and the three KVM
+# images. The latter are views in buffer-offset coordinates. Only offsets
+# below their ABI extents are observed. This is not a claim about other
+# vCPU state, asynchronous changes, devices, caches or host registers.
+def BNWorld (M : Type1) : Type1 := (M -> M -> M -> M -> M) -> M
+
+def bnWorld (M : Type1) (host regs fpu sregs : M) : BNWorld M :=
+  fun (take : M -> M -> M -> M -> M) => take host regs fpu sregs
+
+def bnHost (M : Type1) (x : BNWorld M) : M := x (fun (h g f s : M) => h)
+def bnRegs (M : Type1) (x : BNWorld M) : M := x (fun (h g f s : M) => g)
+def bnFpu (M : Type1) (x : BNWorld M) : M := x (fun (h g f s : M) => f)
+def bnSregs (M : Type1) (x : BNWorld M) : M := x (fun (h g f s : M) => s)
+
+def bnHostOp (V M : Type1) (op : V -> V -> V -> M -> M) (a b c : V) (x : BNWorld M) : BNWorld M :=
+  bnWorld M (op a b c (bnHost M x)) (bnRegs M x) (bnFpu M x) (bnSregs M x)
+
+def bnGet (M : Type1) (capture : M -> M -> M) (x : BNWorld M) : BNWorld M :=
+  bnWorld M (capture (bnHost M x) (bnRegs M x)) (bnRegs M x) (bnFpu M x) (bnSregs M x)
+
+def bnSetG (M : Type1) (view : M -> M) (x : BNWorld M) : BNWorld M :=
+  bnWorld M (bnHost M x) (view (bnHost M x)) (bnFpu M x) (bnSregs M x)
+
+def bnSetF (M : Type1) (view : M -> M) (x : BNWorld M) : BNWorld M :=
+  bnWorld M (bnHost M x) (bnRegs M x) (view (bnHost M x)) (bnSregs M x)
+
+def bnSetS (M : Type1) (view : M -> M) (x : BNWorld M) : BNWorld M :=
+  bnWorld M (bnHost M x) (bnRegs M x) (bnFpu M x) (view (bnHost M x))
+
+# GOT is the complete host memory immediately after GET_REGS. The SETs
+# do not write the buffers. Critically, each image comes from memory AT
+# ITS OWN CALL, before later stores, not from eventual final memory.
+def bnSnapshots (V M : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (copy half word quad : V -> V -> V -> M -> M) (view : V -> M -> M)
+    (blank ram g f r : V) (got : M) : BNWorld M :=
+  let m := bnRestack V M lit plus copy quad blank ram got;
+  let a := bnGeneral V M lit (quad g) m;
+  let b := bnFloat V M lit (half f) (word f) a;
+  let c := bnSegments V M lit (quad r) b;
+  bnWorld M c (view g a) (view f b) (view r c)
+
+theorem bnSnapshotLaw (V M : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (copy half word quad : V -> V -> V -> M -> M) (capture : M -> M -> M) (view : V -> M -> M)
+    (blank ram g f r : V) (x : BNWorld M) (post : BNWorld M -> Prop)
+    (done : post (bnFinal V (BNWorld M) lit plus (bnHostOp V M copy) (bnHostOp V M half)
+      (bnHostOp V M word) (bnHostOp V M quad) (bnGet M capture) (bnSetG M (view g))
+      (bnSetF M (view f)) (bnSetS M (view r)) blank ram g f r x)) :
+    post (bnSnapshots V M lit plus copy half word quad view blank ram g f r (capture (bnHost M x) (bnRegs M x))) := done
+
+# On successful GET_REGS, only the 144 bytes at bankObserved change.
+# The old GPR image is *arbitrary*. This buffer remains a host-private
+# observation of the old world, not part of the neutral view.
+def bnCapture (V D : Type1) (lit : W64 -> V) (delta : V -> V -> V) (pick : V -> V -> D -> D -> D)
+    (obs : V) (host regs : V -> D) (p : V) : D :=
+  let off := delta p obs;
+  pick off (lit 0x90) (regs off) (host p)
+
+def bnView (V D : Type1) (plus : V -> V -> V) (base : V) (m : V -> D) (i : V) : D := m (plus base i)
+
+def bnLoad (V D : Type1) (plus : V -> V -> V) (decode : (V -> D) -> V -> V)
+    (base off : V) (x : BNWorld (V -> D)) : V := decode (bnHost (V -> D) x) (plus base off)
+
+def bnCaptured (V D : Type1) (lit : W64 -> V) (delta : V -> V -> V) (pick : V -> V -> D -> D -> D)
+    (obs : V) (x : BNWorld (V -> D)) : V -> D :=
+  bnCapture V D lit delta pick obs (bnHost (V -> D) x) (bnRegs (V -> D) x)
+
+def bnOutput (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (blank ram g f r : V)
+    (got : V -> D) : BNWorld (V -> D) :=
+  let put := bnWrite V D plus delta pick part;
+  bnSnapshots V (V -> D) lit plus (bnCopy V D plus delta pick) (put (lit bn0x2)) (put (lit bn0x4))
+    (put (lit bn0x8)) (bnView V D plus) blank ram g f r got
+
+# Constructive existential over each execution environment. A witness
+# contains the real-plan evaluation returning 1 at y, NOT a reset spec.
+# Two runs can have different cpu, code, bankState, old contents, replies,
+# decode and band implementations. For the concrete machine interpret
+# decode as little-endian load64, band as bitwise AND and the state load
+# as the trusted common backing. They cannot forge a different RAM address.
+# Successful primitive SETs snapshot the given buffer, change only the
+# corresponding tracked image, and do not write host memory. A view is
+# extended mathematically by its source memory outside the ABI record.
+def BNExec (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (obs blank ram g f r : V)
+    (x y : BNWorld (V -> D)) : Prop :=
+  let M := V -> D;
+  let X := BNWorld M;
+  let view := bnView V D plus;
+  let capture := bnGet M (bnCapture V D lit delta pick obs);
+  let copy := bnHostOp V M (bnCopy V D plus delta pick);
+  let put := fun (n : V) => bnHostOp V M (bnWrite V D plus delta pick part n);
+  forall (T : Prop), (forall (band other : V -> V -> V) (decode : M -> V -> V) (ignored : X -> V)
+      (reply : V -> V -> V -> V -> V -> X -> V) (issue : V -> V -> V -> V -> V -> X -> X) (s cpu code : V),
+    BNEq V (bnLoad V D plus decode s (lit 0x10) x) ram ->
+    BNKernel V X lit reply issue cpu obs g f r capture (bnSetG M (view g)) (bnSetF M (view f)) (bnSetS M (view r)) ->
+    BNResume V X lit plus band other (bnLoad V D plus decode) ignored copy (put (lit 0x2)) (put (lit 0x4))
+      (put (lit 0x8)) reply issue s obs blank g f r cpu code x (fun (out : X) => BNEq X out y) -> T) -> T
+
+theorem bnResolve (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (obs blank ram g f r : V)
+    (x y : BNWorld (V -> D)) (different : PortNot (BNEq V (lit bn0x0) (lit bn0x1)))
+    (run : BNExec V D lit plus delta pick part obs blank ram g f r x y) :
+    BNEq (BNWorld (V -> D)) (bnOutput V D lit plus delta pick part blank ram g f r
+      (bnCaptured V D lit delta pick obs x)) y :=
+  let M := V -> D;
+  let X := BNWorld M;
+  let view := bnView V D plus;
+  let get := bnCapture V D lit delta pick obs;
+  let capture := bnGet M get;
+  let setG := bnSetG M (view g);
+  let setF := bnSetF M (view f);
+  let setS := bnSetS M (view r);
+  let move := bnCopy V D plus delta pick;
+  let write := bnWrite V D plus delta pick part;
+  let copy := bnHostOp V M move;
+  let put := fun (n : V) => bnHostOp V M (write n);
+  let a := lit bn0x2;
+  let b := lit bn0x4;
+  let c := lit bn0x8;
+  let post := fun (out : X) => BNEq X out y;
+  let got := bnCaptured V D lit delta pick obs x;
+  let claim := fun (base : V) => post (bnOutput V D lit plus delta pick part blank base g f r got);
+  run (claim ram) (fun (band other : V -> V -> V) (decode : M -> V -> V) (ignored : X -> V)
+      (reply : V -> V -> V -> V -> V -> X -> V) (issue : V -> V -> V -> V -> V -> X -> X) (s cpu code : V)
+      (backing : BNEq V (bnLoad V D plus decode s (lit bn0x10) x) ram)
+      (rules : BNKernel V X lit reply issue cpu obs g f r capture setG setF setS)
+      (success : BNResume V X lit plus band other (bnLoad V D plus decode) ignored copy (put a) (put b)
+        (put c) reply issue s obs blank g f r cpu code x post) =>
+    let read := bnLoad V D plus decode;
+    let actual := read s (lit bn0x10) x;
+    let done := bnResumeEffects V X lit plus band other read ignored copy (put a) (put b) (put c)
+      reply issue s obs blank g f r cpu code x post capture setG setF setS different rules success;
+    backing claim (bnSnapshotLaw V M lit plus move (write a) (write b) (write c) get view
+      blank actual g f r x post done))

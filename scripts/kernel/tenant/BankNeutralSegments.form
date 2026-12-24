@@ -1,0 +1,149 @@
+import BankNeutralCompare
+
+# Three qwords of CS followed by three of SS, separated by exactly four
+# 24-byte banked descriptors. BNField enumerates only the six patch offsets.
+def BNSix (V : Type1) (lit : W64 -> V) (P : V -> Prop) : Prop :=
+  forall (T : Prop), (P (lit 0x0) -> P (lit 0x8) -> P (lit 0x10) ->
+    P (lit 0x78) -> P (lit 0x80) -> P (lit 0x88) -> T) -> T
+
+def BNField (V : Type1) (lit : W64 -> V) (o : V) : Prop :=
+  forall (P : V -> Prop), BNSix V lit P -> P o
+
+theorem bnAllSix (V : Type1) (lit : W64 -> V) (P : V -> Prop)
+    (every : forall (o : V), BNField V lit o -> P o) : BNSix V lit P :=
+  let a := lit bn0x0;
+  let b := lit bn0x8;
+  let c := lit bn0x10;
+  let d := lit bn0x78;
+  let e := lit bn0x80;
+  let f := lit bn0x88;
+  let six := BNSix V lit;
+  fun (T : Prop) (take : P a -> P b -> P c -> P d -> P e -> P f -> T) =>
+    take (every a (fun (Q : V -> Prop) (h : six Q) => h (Q a)
+      (fun (u : Q a) (v : Q b) (w : Q c) (x : Q d) (y : Q e) (z : Q f) => u)))
+      (every b (fun (Q : V -> Prop) (h : six Q) => h (Q b)
+        (fun (u : Q a) (v : Q b) (w : Q c) (x : Q d) (y : Q e) (z : Q f) => v)))
+      (every c (fun (Q : V -> Prop) (h : six Q) => h (Q c)
+        (fun (u : Q a) (v : Q b) (w : Q c) (x : Q d) (y : Q e) (z : Q f) => w)))
+      (every d (fun (Q : V -> Prop) (h : six Q) => h (Q d)
+        (fun (u : Q a) (v : Q b) (w : Q c) (x : Q d) (y : Q e) (z : Q f) => x)))
+      (every e (fun (Q : V -> Prop) (h : six Q) => h (Q e)
+        (fun (u : Q a) (v : Q b) (w : Q c) (x : Q d) (y : Q e) (z : Q f) => y)))
+      (every f (fun (Q : V -> Prop) (h : six Q) => h (Q f)
+        (fun (u : Q a) (v : Q b) (w : Q c) (x : Q d) (y : Q e) (z : Q f) => z)))
+
+def BNCancel (V : Type1) (plus delta : V -> V -> V) : Prop :=
+  forall (addr i j : V), BNEq V (delta (plus addr i) (plus addr j)) (delta i j)
+
+# Arithmetic on unsigned offsets only. No buffers, KVM effects or CPU
+# states occur in these conditions. [24,120) is disjoint from the six
+# qwords, all inside the 312-byte record. delta is modular, not saturating.
+def BNGap (V : Type1) (lit : W64 -> V) (delta : V -> V -> V) (less : V -> V -> Prop) (i : V) : Prop :=
+  BNSix V lit (fun (o : V) => PortNot (less (delta i o) (lit bn0x8)))
+
+def BNSegMath (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop) : Prop :=
+  let n := lit bn0x138;
+  let ds := lit bn0x18;
+  let len := lit bn0x60;
+  forall (T : Prop), (BNIndex V plus delta -> BNCancel V plus delta ->
+    BNSix V lit (fun (o : V) => BNFit V plus less o (lit bn0x8) n) -> BNFit V plus less ds len n ->
+    (forall (j : V), less j len -> BNGap V lit delta less (plus ds j)) -> T) -> T
+
+theorem bnPatchHit (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (index : BNIndex V plus delta) (cancel : BNCancel V plus delta) (r o j : V)
+    (field : BNField V lit o) (small : less j (lit bn0x8)) :
+    PortNot (BNOffS V lit plus delta less r (plus r (plus o j))) :=
+  let i := plus o j;
+  let p := plus r i;
+  let k := delta p (plus r o);
+  let q := lit bn0x8;
+  let at := bnThen V k (delta i o) j (cancel r i o) (index o j);
+  let inside := bnFlip V k j at (fun (v : V) => less v q) small;
+  fun (away : BNOffS V lit plus delta less r p) => field (BNMiss V plus delta less p q r) away inside
+
+theorem bnDataMiss (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (cancel : BNCancel V plus delta) (r i : V) (gap : BNGap V lit delta less i) :
+    BNOffS V lit plus delta less r (plus r i) :=
+  let q := lit bn0x8;
+  let miss := fun (o : V) => PortNot (less (delta i o) q);
+  let at := BNMiss V plus delta less (plus r i) q r;
+  let move := fun (o : V) (no : miss o) (hit : less (delta (plus r i) (plus r o)) q) =>
+    no (cancel r i o (fun (k : V) => less k q) hit);
+  fun (T : Prop) (take : at (lit bn0x0) -> at (lit bn0x8) -> at (lit bn0x10) ->
+      at (lit bn0x78) -> at (lit bn0x80) -> at (lit bn0x88) -> T) =>
+    gap T (fun (a : miss (lit bn0x0)) (b : miss (lit bn0x8)) (c : miss (lit bn0x10))
+        (d : miss (lit bn0x78)) (e : miss (lit bn0x80)) (f : miss (lit bn0x88)) =>
+      take (move (lit bn0x0) a) (move (lit bn0x8) b) (move (lit bn0x10) c)
+        (move (lit bn0x78) d) (move (lit bn0x80) e) (move (lit bn0x88) f))
+
+def BNInstalledAt (V D : Type1) (plus : V -> V -> V) (r : V) (y : BNWorld (V -> D)) (i : V) (v : D) : Prop :=
+  BNDual D (bnSregs (V -> D) y i) (bnHost (V -> D) y (plus r i)) v
+
+def BNFixedWord (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (r : V) (zero : D) (y : BNWorld (V -> D)) (o : V) : Prop :=
+  forall (j : V), less j (lit bn0x8) ->
+    let i := plus o j;
+    BNInstalledAt V D plus r y i (bnSByte V D lit plus delta pick part r (plus r i) zero)
+
+def BNFixedPair (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (r : V) (zero : D) (y : BNWorld (V -> D)) : Prop :=
+  BNSix V lit (BNFixedWord V D lit plus delta less pick part r zero y)
+
+def BNDataKept (V D : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (r : V) (old : V -> D) (y : BNWorld (V -> D)) : Prop :=
+  forall (j : V), less j (lit 0x60) ->
+    let i := plus (lit 0x18) j;
+    BNInstalledAt V D plus r y i (old (plus r i))
+
+def BNDescriptors (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (r : V) (zero : D) (old : V -> D) (y : BNWorld (V -> D)) : Prop :=
+  BNBoth (BNFixedPair V D lit plus delta less pick part r zero y) (BNDataKept V D lit plus less r old y)
+
+theorem bnDescriptors (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (g f r : V) (zero : D) (old : V -> D) (y : BNWorld (V -> D)) (bounds : BNSegMath V lit plus delta less)
+    (cpu : BNCpuLaw V D lit plus delta less pick part g f r zero old y) :
+    BNDescriptors V D lit plus delta less pick part r zero old y :=
+  let code := BNFixedPair V D lit plus delta less pick part r zero y;
+  let data := BNDataKept V D lit plus less r old y;
+  let claim := BNBoth code data;
+  let q := lit bn0x8;
+  let n := lit bn0x138;
+  let ds := lit bn0x18;
+  let len := lit bn0x60;
+  let fits := fun (o : V) => BNFit V plus less o q n;
+  bounds claim (fun (index : BNIndex V plus delta) (cancel : BNCancel V plus delta)
+      (words : BNSix V lit fits) (all : BNFit V plus less ds len n)
+      (gap : forall (j : V), less j len -> BNGap V lit delta less (plus ds j)) =>
+    cpu claim (fun (regs : BNGeneralLaw V D lit plus delta less pick part g zero y)
+        (fp : BNFloatLaw V D lit plus delta less pick part f zero y)
+        (ctl : BNSpecialLaw V D lit plus delta less pick part r old y) =>
+      let patch := bnFixedS V D lit plus delta less pick part r old y ctl zero;
+      let keep := bnKeepS V D lit plus delta less pick part split r old y ctl;
+      let word := BNFixedWord V D lit plus delta less pick part r zero y;
+      bnBoth code data
+        (bnAllSix V lit word (fun (o : V) (field : BNField V lit o) (j : V) (small : less j q) =>
+          patch (plus o j) (field fits words j small) (bnPatchHit V lit plus delta less index cancel r o j field small)))
+        (fun (j : V) (small : less j len) => keep (plus ds j) (all j small)
+          (bnDataMiss V lit plus delta less cancel r (plus ds j) (gap j small)))))
+
+# Interface with the earlier exchange: its installed interval must match
+# the staged bytes in bankRegisters. Do not assume that of any old CS/SS.
+def BNStaged (V D : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (r : V) (x : BNWorld (V -> D)) : Prop :=
+  forall (j : V), less j (lit bn0x60) ->
+    let i := plus (lit bn0x18) j;
+    BNEq D (bnHost (V -> D) x (plus r i)) (bnSregs (V -> D) x i)
+
+theorem bnInstalledBank (V D : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (r : V) (x y : BNWorld (V -> D)) (staged : BNStaged V D lit plus less r x)
+    (kept : BNDataKept V D lit plus less r (bnHost (V -> D) x) y) :
+    BNSameSpan V D plus less (lit bn0x18) (lit bn0x60) (bnSregs (V -> D) y) (bnSregs (V -> D) x) :=
+  fun (j : V) (small : less j (lit bn0x60)) =>
+    let i := plus (lit bn0x18) j;
+    let new := bnSregs (V -> D) y i;
+    let old := bnSregs (V -> D) x i;
+    let buf := bnHost (V -> D) y (plus r i);
+    let src := bnHost (V -> D) x (plus r i);
+    kept j small (BNEq D new old) (fun (cpu : BNEq D new src) (mem : BNEq D buf src) =>
+      bnThen D new src old cpu (staged j small))

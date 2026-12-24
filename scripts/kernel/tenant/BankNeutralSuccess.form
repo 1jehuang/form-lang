@@ -1,0 +1,78 @@
+import BankNeutralGuards
+
+# The only successful path. All four syscall return codes refer to the
+# states AT THE CALLS, not to independent postulated status bits. The
+# trusted RAM pointer is loaded once from bankState+16 before GET_REGS.
+def BNAfter (V X : Type1) (lit : W64 -> V) (plus band : V -> V -> V)
+    (load : V -> V -> X -> V) (copy half word quad : V -> V -> V -> X -> X)
+    (reply : V -> V -> V -> V -> V -> X -> V) (issue : V -> V -> V -> V -> V -> X -> X)
+    (s obs blank g f r cpu code : V) (x : X) (post : X -> Prop) : Prop :=
+  let z := lit bn0x0;
+  let ioctl := lit bn0x10;
+  let ram := load s ioctl x;
+  let op := fun (req arg : V) => issue cpu req arg z ioctl;
+  let ok := fun (req arg : V) (y : X) => BNEq V (reply cpu req arg z ioctl y) z;
+  let capture := lit bn0x8090ae81;
+  let general := lit bn0x4090ae82;
+  let float := lit bn0x41a0ae8d;
+  let segments := lit bn0x4138ae84;
+  let got := op capture obs x;
+  let get := fun (p o : V) => load p o got;
+  let rebuilt := bnRestack V X lit plus copy quad blank ram got;
+  let a := bnGeneral V X lit (quad g) rebuilt;
+  let b := bnFloat V X lit (half f) (word f) (op general g a);
+  let c := bnSegments V X lit (quad r) (op float f b);
+  BNBoth (ok capture obs x) (BNBoth (BNCutOK V lit plus band get obs (plus ram (lit bn0x16de28)) code)
+    (BNBoth (ok general g a) (BNBoth (ok float f b) (BNBoth (ok segments r c) (post (op segments r c))))))
+
+# Equivalence, not just safety by rejecting every input. The reverse
+# direction constructs a real accepted evaluation from the primitive
+# replies, all fifteen successful checks and a final-state witness.
+theorem bnSuccessful (V X : Type1) (lit : W64 -> V) (plus band other : V -> V -> V)
+    (load : V -> V -> X -> V) (ignored : X -> V)
+    (copy half word quad : V -> V -> V -> X -> X)
+    (reply : V -> V -> V -> V -> V -> X -> V) (issue : V -> V -> V -> V -> V -> X -> X)
+    (s obs blank g f r cpu code : V) (x : X) (post : X -> Prop)
+    (different : PortNot (BNEq V (lit bn0x0) (lit bn0x1))) :
+    BNIff (BNResume V X lit plus band other load ignored copy half word quad reply issue s obs blank g f r cpu code x post)
+      (BNAfter V X lit plus band load copy half word quad reply issue s obs blank g f r cpu code x post) :=
+  let z := lit bn0x0;
+  let one := lit bn0x1;
+  let ioctl := lit bn0x10;
+  let ram := load s ioctl x;
+  let ret := BNDone V X one post;
+  let test := BNIf V;
+  let run := BNResume V X lit plus band other load ignored copy half word quad reply issue s obs blank g f r cpu code x post;
+  let good := BNAfter V X lit plus band load copy half word quad reply issue s obs blank g f r cpu code x post;
+  let trace := bnExactReset V X Prop lit ret BNFalse test plus band other load ignored copy half word quad reply issue
+    s obs blank g f r cpu code x;
+  let transport := trace (fun (a : Prop) => BNIff a good -> BNIff run good) (fun (p : BNIff run good) => p);
+  let capture := lit bn0x8090ae81;
+  let general := lit bn0x4090ae82;
+  let float := lit bn0x41a0ae8d;
+  let segments := lit bn0x4138ae84;
+  let status := fun (req arg : V) => reply cpu req arg z ioctl;
+  let op := fun (req arg : V) => issue cpu req arg z ioctl;
+  let guard := fun (n : V) (next : X -> Prop) (v : V) (y : X) => test v n (next y) (ret z y);
+  let call := fun (req arg : V) (k : V -> X -> Prop) (y : X) => k (status req arg y) (op req arg y);
+  let control := fun (y : X) => call segments r (guard z (ret one)) (bnSegments V X lit (quad r) y);
+  let resume := guard one control;
+  let fp := fun (y : X) => call float f (fun (rc : V) (t : X) =>
+    test rc z (resume one t) (resume z t)) (bnFloat V X lit (half f) (word f) y);
+  let scalars := fun (y : X) => call general g (fun (rc : V) (t : X) =>
+    test rc z (fp t) (resume z t)) (bnGeneral V X lit (quad g) y);
+  let rebuild := fun (y : X) => guard one scalars one (bnRestack V X lit plus copy quad blank ram y);
+  let got := op capture obs x;
+  let get := fun (p o : V) => load p o got;
+  let sp := plus ram (lit bn0x16de28);
+  let rebuilt := bnRestack V X lit plus copy quad blank ram got;
+  let a := bnGeneral V X lit (quad g) rebuilt;
+  let gpr := op general g a;
+  let b := bnFloat V X lit (half f) (word f) gpr;
+  let fpu := op float f b;
+  let c := bnSegments V X lit (quad r) fpu;
+  let final := op segments r c;
+  transport (bnPathOK V lit plus band get obs sp code
+    (status capture obs x) (status general g a) (status float f b) (status segments r c)
+    (post got) (post rebuilt) (post gpr) (post fpu) (post final)
+    (rebuild got) (control gpr) (control fpu) different)

@@ -1,0 +1,71 @@
+import BankNeutralWorld
+
+# Non-aliasing conditions only on addresses. The host-private GET buffer
+# is not promised clean. A frame byte must be outside it, the shared
+# restoration and all twelve (4 + 2 + 6) CPU buffer fields.
+def BNOffHost (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (obs ram p : V) : Prop :=
+  BNBoth (PortNot (BNIn V delta less obs (lit bn0x90) p)) (BNOffRam V lit plus delta less ram p)
+
+def BNOffCPU (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (g f r p : V) : Prop :=
+  forall (T : Prop), (BNOffG V lit plus delta less g p -> BNOffF V lit plus delta less f p ->
+    BNOffS V lit plus delta less r p -> T) -> T
+
+def BNFree (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (obs ram g f r p : V) : Prop :=
+  BNBoth (BNOffHost V lit plus delta less obs ram p) (BNOffCPU V lit plus delta less g f r p)
+
+def bnEnd (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (obs blank ram g f r : V) (x : BNWorld (V -> D)) :
+    BNWorld (V -> D) :=
+  bnOutput V D lit plus delta pick part blank ram g f r (bnCaptured V D lit delta pick obs x)
+
+def bnShared (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (obs blank ram : V) (x : BNWorld (V -> D)) : V -> D :=
+  bnRestacked V D lit plus delta pick part blank ram (bnCaptured V D lit delta pick obs x)
+
+theorem bnGetFrame (V D : Type1) (lit : W64 -> V) (delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (split : BNSelect V D less pick) (obs p : V) (x : BNWorld (V -> D))
+    (miss : PortNot (BNIn V delta less obs (lit bn0x90) p)) :
+    BNEq D (bnCaptured V D lit delta pick obs x p) (bnHost (V -> D) x p) :=
+  let off := delta p obs;
+  bnKeep V D less pick split off (lit bn0x90) (bnRegs (V -> D) x off) (bnHost (V -> D) x p) miss
+
+theorem bnSharedFrame (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (obs blank ram p : V) (x : BNWorld (V -> D)) (off : BNOffHost V lit plus delta less obs ram p) :
+    BNEq D (bnShared V D lit plus delta pick part obs blank ram x p) (bnHost (V -> D) x p) :=
+  let got := bnCaptured V D lit delta pick obs x;
+  let mem := bnShared V D lit plus delta pick part obs blank ram x p;
+  let old := bnHost (V -> D) x p;
+  off (BNEq D mem old) (fun (miss : PortNot (BNIn V delta less obs (lit bn0x90) p))
+      (far : BNOffRam V lit plus delta less ram p) =>
+    bnThen D mem (got p) old (bnRamFrame V D lit plus delta less pick part split blank ram p got far)
+      (bnGetFrame V D lit delta less pick split obs p x miss))
+
+theorem bnCpuFrame (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (obs blank ram g f r p : V) (x : BNWorld (V -> D)) (off : BNOffCPU V lit plus delta less g f r p) :
+    BNEq D (bnHost (V -> D) (bnEnd V D lit plus delta pick part obs blank ram g f r x) p)
+      (bnShared V D lit plus delta pick part obs blank ram x p) :=
+  let m := bnShared V D lit plus delta pick part obs blank ram x p;
+  let a := bnGByte V D lit plus delta pick part g p m;
+  let b := bnFByte V D lit plus delta pick part f p a;
+  let c := bnSByte V D lit plus delta pick part r p b;
+  off (BNEq D c m) (fun (ng : BNOffG V lit plus delta less g p) (nf : BNOffF V lit plus delta less f p)
+      (ns : BNOffS V lit plus delta less r p) =>
+    bnThen D c b m (bnFrameS V D lit plus delta less pick part split r p b ns)
+      (bnThen D b a m (bnFrameF V D lit plus delta less pick part split f p a nf)
+        (bnFrameG V D lit plus delta less pick part split g p m ng)))
+
+theorem bnWholeFrame (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (obs blank ram g f r p : V) (x : BNWorld (V -> D)) (off : BNFree V lit plus delta less obs ram g f r p) :
+    BNEq D (bnHost (V -> D) (bnEnd V D lit plus delta pick part obs blank ram g f r x) p) (bnHost (V -> D) x p) :=
+  let m := bnShared V D lit plus delta pick part obs blank ram x p;
+  let old := bnHost (V -> D) x p;
+  let new := bnHost (V -> D) (bnEnd V D lit plus delta pick part obs blank ram g f r x) p;
+  off (BNEq D new old) (fun (h : BNOffHost V lit plus delta less obs ram p) (c : BNOffCPU V lit plus delta less g f r p) =>
+    bnThen D new m old (bnCpuFrame V D lit plus delta less pick part split obs blank ram g f r p x c)
+      (bnSharedFrame V D lit plus delta less pick part split obs blank ram p x h))

@@ -1,0 +1,211 @@
+import BankNeutralCpu
+
+# Unsigned word facts used below. The endpoint at 0x16e000 is excluded.
+# No ordering assumption for wrapping addition. Arithmetic facts only.
+def BNIndex (V : Type1) (plus delta : V -> V -> V) : Prop :=
+  forall (a i : V), BNEq V (delta (plus a i) a) i
+
+def BNFit (V : Type1) (plus : V -> V -> V) (less : V -> V -> Prop) (off n bound : V) : Prop :=
+  forall (i : V), less i n -> less (plus off i) bound
+
+def BNShift (V : Type1) (plus : V -> V -> V) (base off start : V) : Prop :=
+  forall (a i : V), BNEq V (plus (plus a start) i) (plus (plus a base) (plus off i))
+
+def BNExtent (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop) : Prop :=
+  let base := lit bn0x123000;
+  let n := lit bn0x4b000;
+  let cut := lit bn0xb000;
+  forall (T : Prop), (BNIndex V plus delta -> (forall (a : V), BNEq V (plus a (lit bn0x0)) a) ->
+    (forall (i : V), less i cut -> less i n) -> BNFit V plus less cut (lit bn0x40000) n ->
+    BNFit V plus less (lit bn0x50) (lit bn0x8) cut ->
+    BNShift V plus base cut (lit bn0x12e000) -> BNShift V plus base (lit bn0x50) (lit bn0x123050) -> T) -> T
+
+# Only the source needs to be stable across GET. The destination need
+# not agree with it, nor with the destination in the other world.
+def BNFreeSeed (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (obs blank ram g f r : V) : Prop :=
+  forall (i : V), less i (lit bn0x4b000) -> BNFree V lit plus delta less obs ram g f r (plus blank i)
+
+def BNClearRam (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (ram g f r : V) : Prop :=
+  forall (i : V), less i (lit bn0x4b000) -> BNOffCPU V lit plus delta less g f r (plus (plus ram (lit bn0x123000)) i)
+
+def BNClearBoot (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop) (ram : V) : Prop :=
+  forall (i : V), less i (lit bn0xb000) -> BNOffLinks V lit plus delta less ram (plus (plus ram (lit bn0x123000)) i)
+
+def BNSeed (V D : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop) (blank : V)
+    (zero : D) (fixed m : V -> D) : Prop :=
+  BNBoth (BNPrefix V D lit plus less blank fixed m) (BNTail V D lit plus less blank zero m)
+
+def BNSeedSame (V D : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop) (blank : V)
+    (old m : V -> D) : Prop :=
+  forall (i : V), less i (lit bn0x4b000) -> BNEq D (m (plus blank i)) (old (plus blank i))
+
+theorem bnSeedSame (V D : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop) (blank : V)
+    (zero : D) (fixed old m : V -> D) (seed : BNSeed V D lit plus less blank zero fixed old)
+    (same : BNSeedSame V D lit plus less blank old m)
+    (low : forall (i : V), less i (lit bn0xb000) -> less i (lit bn0x4b000))
+    (high : BNFit V plus less (lit bn0xb000) (lit bn0x40000) (lit bn0x4b000)) :
+    BNSeed V D lit plus less blank zero fixed m :=
+  let prefix := BNPrefix V D lit plus less blank fixed;
+  let tail := BNTail V D lit plus less blank zero;
+  let keep := fun (i : V) (n : less i (lit bn0x4b000)) (v : D) =>
+    bnThen D (m (plus blank i)) (old (plus blank i)) v (same i n);
+  seed (BNBoth (prefix m) (tail m)) (fun (p : prefix old) (t : tail old) => bnBoth (prefix m) (tail m)
+    (fun (i : V) (h : less i (lit bn0xb000)) => keep i (low i h) (fixed i) (p i h))
+    (fun (i : V) (h : less i (lit bn0x40000)) => keep (plus (lit bn0xb000) i) (high i h) zero (t i h)))
+
+theorem bnGrabSeed (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (split : BNSelect V D less pick) (obs blank ram g f r : V)
+    (x : BNWorld (V -> D)) (free : BNFreeSeed V lit plus delta less obs blank ram g f r) :
+    BNSeedSame V D lit plus less blank (bnHost (V -> D) x) (bnCaptured V D lit delta pick obs x) :=
+  fun (i : V) (h : less i (lit bn0x4b000)) =>
+    let p := plus blank i;
+    let away := PortNot (BNIn V delta less obs (lit bn0x90) p);
+    let miss := free i h away (fun (a : BNOffHost V lit plus delta less obs ram p) (b : BNOffCPU V lit plus delta less g f r p) =>
+      a away (fun (off : away) (far : BNOffRam V lit plus delta less ram p) => off));
+    bnGetFrame V D lit delta less pick split obs p x miss
+
+# Expected first eleven pages. This is independent of all output state.
+# The single override is zero, including when the seed byte was nonzero.
+def bnTemplate (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V)
+    (pick : V -> V -> D -> D -> D) (ram : V) (zero : D) (fixed : V -> D) (i : V) : D :=
+  let p := plus (plus ram (lit bn0x123000)) i;
+  pick (delta p (bnBoot V lit plus ram)) (lit bn0x8) zero (fixed i)
+
+def BNFirstPages (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (ram : V) (zero : D) (fixed m : V -> D) : Prop :=
+  forall (i : V), less i (lit 0xb000) ->
+    BNEq D (m (plus (plus ram (lit 0x123000)) i)) (bnTemplate V D lit plus delta pick ram zero fixed i)
+
+def BNStack (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (ram : V) (zero : D) (m : V -> D) : Prop :=
+  forall (i : V), less i (lit 0x40000) ->
+    let p := plus (plus ram (lit 0x12e000)) i;
+    BNEq D (m p) (bnStackByte V D lit plus delta pick part ram p zero)
+
+def BNBootSP (V D : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (ram : V) (zero : D) (m : V -> D) : Prop :=
+  forall (i : V), less i (lit 0x8) -> BNEq D (m (plus (plus ram (lit 0x123050)) i)) zero
+
+theorem bnAllPages (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (obs blank ram g f r : V) (x : BNWorld (V -> D)) (zero : D) (fixed : V -> D)
+    (zeros : BNZeroWord V D lit less part zero) (index : BNIndex V plus delta)
+    (fit : forall (i : V), less i (lit bn0xb000) -> less i (lit bn0x4b000))
+    (clear : BNClearRam V lit plus delta less ram g f r) (far : BNClearBoot V lit plus delta less ram)
+    (seed : BNPrefix V D lit plus less blank fixed (bnCaptured V D lit delta pick obs x)) :
+    BNFirstPages V D lit plus delta less pick ram zero fixed
+      (bnHost (V -> D) (bnEnd V D lit plus delta pick part obs blank ram g f r x)) :=
+  fun (i : V) (small : less i (lit bn0xb000)) =>
+    let base := plus ram (lit bn0x123000);
+    let p := plus base i;
+    let q := lit bn0x8;
+    let j := delta p (bnBoot V lit plus ram);
+    let got := bnCaptured V D lit delta pick obs x;
+    let target := pick j q zero (fixed i);
+    let m := bnShared V D lit plus delta pick part obs blank ram x p;
+    let y := bnEnd V D lit plus delta pick part obs blank ram g f r x;
+    let cpu := bnCpuFrame V D lit plus delta less pick part split obs blank ram g f r p x (clear i (fit i small));
+    bnThen D (bnHost (V -> D) y p) m target cpu (split (BNEq D m) j q zero (fixed i)
+      (fun (hit : less j q) => bnBootPublic V D lit plus delta less pick part split blank ram p zero got zeros
+        hit (far i small))
+      (fun (miss : PortNot (less j q)) => bnPrefixPublic V D lit plus delta less pick part split
+        blank ram p i fixed got seed small (index base i) (fit i small) miss (far i small)))
+
+theorem bnAllStack (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (obs blank ram g f r : V) (x : BNWorld (V -> D)) (zero : D)
+    (zeros : BNZeroWord V D lit less part zero) (index : BNIndex V plus delta)
+    (fit : BNFit V plus less (lit bn0xb000) (lit bn0x40000) (lit bn0x4b000))
+    (shift : BNShift V plus (lit bn0x123000) (lit bn0xb000) (lit bn0x12e000))
+    (clear : BNClearRam V lit plus delta less ram g f r)
+    (tail : BNTail V D lit plus less blank zero (bnCaptured V D lit delta pick obs x)) :
+    BNStack V D lit plus delta less pick part ram zero
+      (bnHost (V -> D) (bnEnd V D lit plus delta pick part obs blank ram g f r x)) :=
+  fun (i : V) (small : less i (lit bn0x40000)) =>
+    let base := plus ram (lit bn0x123000);
+    let p := plus (plus ram (lit bn0x12e000)) i;
+    let j := plus (lit bn0xb000) i;
+    let eq := bnFlip V p (plus base j) (shift ram i);
+    let off := eq (BNOffCPU V lit plus delta less g f r) (clear j (fit i small));
+    let pos := eq (fun (a : V) => BNEq V (delta a base) j) (index base j);
+    let got := bnCaptured V D lit delta pick obs x;
+    let m := bnShared V D lit plus delta pick part obs blank ram x p;
+    let y := bnEnd V D lit plus delta pick part obs blank ram g f r x;
+    let cpu := bnCpuFrame V D lit plus delta less pick part split obs blank ram g f r p x off;
+    bnThen D (bnHost (V -> D) y p) m (bnStackByte V D lit plus delta pick part ram p zero) cpu
+      (bnStackPublic V D lit plus delta less pick part split blank ram p i zero got zeros tail small pos (fit i small))
+
+theorem bnAllBoot (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (split : BNSelect V D less pick)
+    (ram : V) (zero : D) (fixed m : V -> D) (index : BNIndex V plus delta)
+    (identity : forall (a : V), BNEq V (plus a (lit bn0x0)) a)
+    (fit : BNFit V plus less (lit bn0x50) (lit bn0x8) (lit bn0xb000))
+    (shift : BNShift V plus (lit bn0x123000) (lit bn0x50) (lit bn0x123050))
+    (pages : BNFirstPages V D lit plus delta less pick ram zero fixed m) :
+    BNBootSP V D lit plus less ram zero m :=
+  fun (i : V) (small : less i (lit bn0x8)) =>
+    let addr := plus ram (lit bn0x123050);
+    let p := plus addr i;
+    let j := plus (lit bn0x50) i;
+    let a := plus (plus ram (lit bn0x123000)) j;
+    let base := bnBoot V lit plus ram;
+    let q := lit bn0x8;
+    let same := shift ram i;
+    let size := bnFlip V (delta p addr) i (index addr i) (fun (k : V) => less k q) small;
+    let hit := bnFlip V base addr (identity addr) (fun (b : V) => less (delta p b) q) size;
+    let inside := same (fun (b : V) => less (delta b base) q) hit;
+    let old := bnTemplate V D lit plus delta pick ram zero fixed j;
+    let clean := bnThen D (m a) old zero (pages j (fit i small))
+      (bnTake V D less pick split (delta a base) q zero (fixed j) inside);
+    bnFlip V p a same (fun (b : V) => BNEq D (m b) zero) clean
+
+# Combined shape, including bytes outside the shared window. A host byte
+# outside all tracked writes (in particular the source if disjoint) is
+# preserved, not promised equal to the other world.
+def BNRamLaw (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (obs blank ram g f r : V)
+    (zero : D) (fixed old m : V -> D) : Prop :=
+  forall (T : Prop), (BNFirstPages V D lit plus delta less pick ram zero fixed m ->
+    BNStack V D lit plus delta less pick part ram zero m -> BNBootSP V D lit plus less ram zero m ->
+    BNSeed V D lit plus less blank zero fixed m ->
+    (forall (p : V), BNFree V lit plus delta less obs ram g f r p -> BNEq D (m p) (old p)) -> T) -> T
+
+theorem bnRamLaw (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (obs blank ram g f r : V) (x : BNWorld (V -> D)) (zero : D) (fixed : V -> D)
+    (zeros : BNZeroWord V D lit less part zero) (extent : BNExtent V lit plus delta less)
+    (free : BNFreeSeed V lit plus delta less obs blank ram g f r)
+    (clear : BNClearRam V lit plus delta less ram g f r) (far : BNClearBoot V lit plus delta less ram)
+    (seed : BNSeed V D lit plus less blank zero fixed (bnHost (V -> D) x)) :
+    BNRamLaw V D lit plus delta less pick part obs blank ram g f r zero fixed (bnHost (V -> D) x)
+      (bnHost (V -> D) (bnEnd V D lit plus delta pick part obs blank ram g f r x)) :=
+  let old := bnHost (V -> D) x;
+  let m := bnHost (V -> D) (bnEnd V D lit plus delta pick part obs blank ram g f r x);
+  let got := bnCaptured V D lit delta pick obs x;
+  let base := lit bn0x123000;
+  let n := lit bn0x4b000;
+  let cut := lit bn0xb000;
+  let q := lit bn0x8;
+  let off := lit bn0x50;
+  let same := bnSeedSame V D lit plus less blank zero fixed old;
+  let before := bnGrabSeed V D lit plus delta less pick split obs blank ram g f r x free;
+  let frame := fun (p : V) => bnWholeFrame V D lit plus delta less pick part split obs blank ram g f r p x;
+  let after := fun (i : V) (small : less i n) => frame (plus blank i) (free i small);
+  fun (T : Prop) (take : BNFirstPages V D lit plus delta less pick ram zero fixed m ->
+      BNStack V D lit plus delta less pick part ram zero m -> BNBootSP V D lit plus less ram zero m ->
+      BNSeed V D lit plus less blank zero fixed m ->
+      (forall (p : V), BNFree V lit plus delta less obs ram g f r p -> BNEq D (m p) (old p)) -> T) =>
+    extent T (fun (index : BNIndex V plus delta) (identity : forall (a : V), BNEq V (plus a (lit bn0x0)) a)
+        (low : forall (i : V), less i cut -> less i n) (high : BNFit V plus less cut (lit bn0x40000) n)
+        (boot : BNFit V plus less off q cut) (stack : BNShift V plus base cut (lit bn0x12e000))
+        (spot : BNShift V plus base off (lit bn0x123050)) =>
+      same got seed before low high T (fun (prefix : BNPrefix V D lit plus less blank fixed got)
+          (tail : BNTail V D lit plus less blank zero got) =>
+        let pages := bnAllPages V D lit plus delta less pick part split obs blank ram g f r x zero fixed
+          zeros index low clear far prefix;
+        take pages (bnAllStack V D lit plus delta less pick part split obs blank ram g f r x zero
+          zeros index high stack clear tail)
+          (bnAllBoot V D lit plus delta less pick split ram zero fixed m index identity boot spot pages)
+          (same m seed after low high) frame))

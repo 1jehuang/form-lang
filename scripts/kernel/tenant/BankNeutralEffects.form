@@ -1,0 +1,88 @@
+import BankNeutralSuccess
+
+# Only primitive ioctls have effect premises. A zero status is NOT a
+# premise on the environment. The effects of errors are unrestricted.
+def BNIoctl (V X : Type1) (lit : W64 -> V)
+    (reply : V -> V -> V -> V -> V -> X -> V) (issue : V -> V -> V -> V -> V -> X -> X)
+    (cpu req arg : V) (effect : X -> X) : Prop :=
+  let z := lit bn0x0;
+  let nr := lit bn0x10;
+  forall (x : X), BNEq V (reply cpu req arg z nr x) z -> BNEq X (issue cpu req arg z nr x) (effect x)
+
+def BNKernel (V X : Type1) (lit : W64 -> V)
+    (reply : V -> V -> V -> V -> V -> X -> V) (issue : V -> V -> V -> V -> V -> X -> X)
+    (cpu obs g f r : V) (get setG setF setS : X -> X) : Prop :=
+  let law := BNIoctl V X lit reply issue cpu;
+  forall (T : Prop), (law (lit bn0x8090ae81) obs get -> law (lit bn0x4090ae82) g setG ->
+    law (lit bn0x41a0ae8d) f setF -> law (lit bn0x4138ae84) r setS -> T) -> T
+
+def bnFinal (V X : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (copy half word quad : V -> V -> V -> X -> X) (get setG setF setS : X -> X)
+    (blank ram g f r : V) (x : X) : X :=
+  let m := bnRestack V X lit plus copy quad blank ram (get x);
+  let a := setG (bnGeneral V X lit (quad g) m);
+  let b := setF (bnFloat V X lit (half f) (word f) a);
+  setS (bnSegments V X lit (quad r) b)
+
+# Use each success witness at its actual input state. Only then can we
+# transport the postcondition along the four primitive effect equations.
+theorem bnEffects (V X : Type1) (lit : W64 -> V) (plus band : V -> V -> V)
+    (load : V -> V -> X -> V) (copy half word quad : V -> V -> V -> X -> X)
+    (reply : V -> V -> V -> V -> V -> X -> V) (issue : V -> V -> V -> V -> V -> X -> X)
+    (s obs blank g f r cpu code : V) (x : X) (post : X -> Prop) (get setG setF setS : X -> X)
+    (rules : BNKernel V X lit reply issue cpu obs g f r get setG setF setS)
+    (after : BNAfter V X lit plus band load copy half word quad reply issue s obs blank g f r cpu code x post) :
+    post (bnFinal V X lit plus copy half word quad get setG setF setS blank (load s (lit bn0x10) x) g f r x) :=
+  let z := lit bn0x0;
+  let nr := lit bn0x10;
+  let ram := load s nr x;
+  let law := BNIoctl V X lit reply issue cpu;
+  let ok := fun (req arg : V) (y : X) => BNEq V (reply cpu req arg z nr y) z;
+  let op := fun (req arg : V) => issue cpu req arg z nr;
+  let capture := lit bn0x8090ae81;
+  let general := lit bn0x4090ae82;
+  let float := lit bn0x41a0ae8d;
+  let segments := lit bn0x4138ae84;
+  let got := op capture obs x;
+  let read := fun (p o : V) => load p o got;
+  let cut := BNCutOK V lit plus band read obs (plus ram (lit bn0x16de28)) code;
+  let wipe := bnRestack V X lit plus copy quad blank ram;
+  let regs := bnGeneral V X lit (quad g);
+  let fp := bnFloat V X lit (half f) (word f);
+  let ctl := bnSegments V X lit (quad r);
+  let a := regs (wipe got);
+  let b := fp (op general g a);
+  let c := ctl (op float f b);
+  let q := post (op segments r c);
+  let qS := BNBoth (ok segments r c) q;
+  let qF := BNBoth (ok float f b) qS;
+  let qG := BNBoth (ok general g a) qF;
+  let qP := BNBoth cut qG;
+  let afterF := fun (y : X) => post (setS (ctl y));
+  let afterG := fun (y : X) => afterF (setF (fp y));
+  let afterGet := fun (y : X) => afterG (setG (regs (wipe y)));
+  let goal := afterGet (get x);
+  rules goal (fun (captured : law capture obs get) (installed : law general g setG)
+    (normalized : law float f setF) (patched : law segments r setS) =>
+    after goal (fun (seen : ok capture obs x) (p : qP) =>
+      p goal (fun (checked : cut) (u : qG) =>
+      u goal (fun (gOK : ok general g a) (v : qF) =>
+      v goal (fun (fOK : ok float f b) (w : qS) =>
+      w goal (fun (sOK : ok segments r c) (done : q) =>
+        captured x seen afterGet (installed a gOK afterG
+          (normalized b fOK afterF (patched c sOK post done)))))))))
+
+theorem bnResumeEffects (V X : Type1) (lit : W64 -> V) (plus band other : V -> V -> V)
+    (load : V -> V -> X -> V) (ignored : X -> V) (copy half word quad : V -> V -> V -> X -> X)
+    (reply : V -> V -> V -> V -> V -> X -> V) (issue : V -> V -> V -> V -> V -> X -> X)
+    (s obs blank g f r cpu code : V) (x : X) (post : X -> Prop) (get setG setF setS : X -> X)
+    (different : PortNot (BNEq V (lit bn0x0) (lit bn0x1)))
+    (rules : BNKernel V X lit reply issue cpu obs g f r get setG setF setS)
+    (success : BNResume V X lit plus band other load ignored copy half word quad reply issue s obs blank g f r cpu code x post) :
+    post (bnFinal V X lit plus copy half word quad get setG setF setS blank (load s (lit bn0x10) x) g f r x) :=
+  let run := BNResume V X lit plus band other load ignored copy half word quad reply issue s obs blank g f r cpu code x post;
+  let path := BNAfter V X lit plus band load copy half word quad reply issue s obs blank g f r cpu code x post;
+  let bridge := bnSuccessful V X lit plus band other load ignored copy half word quad reply issue
+    s obs blank g f r cpu code x post different;
+  bnEffects V X lit plus band load copy half word quad reply issue s obs blank g f r cpu code x post
+    get setG setF setS rules (bnForward run path bridge success)

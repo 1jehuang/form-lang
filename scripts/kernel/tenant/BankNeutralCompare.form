@@ -1,0 +1,94 @@
+import BankNeutralNormalize
+
+# Pointwise, not a hash, sampled offset or an assumed extensionality rule.
+def BNSameSpan (V D : Type1) (plus : V -> V -> V) (less : V -> V -> Prop) (base n : V) (m k : V -> D) : Prop :=
+  forall (i : V), less i n -> BNEq D (m (plus base i)) (k (plus base i))
+
+def BNSameRam (V D : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (ram : V) (m k : V -> D) : Prop :=
+  let same := BNSameSpan V D plus less;
+  forall (T : Prop), (same (plus ram (lit 0x123000)) (lit 0xb000) m k ->
+    same (plus ram (lit 0x12e000)) (lit 0x40000) m k ->
+    same (plus ram (lit 0x123050)) (lit 0x8) m k -> T) -> T
+
+theorem bnCompareRam (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (obs blank ram g f r : V) (zero : D)
+    (fixed a b m k : V -> D)
+    (left : BNRamLaw V D lit plus delta less pick part obs blank ram g f r zero fixed a m)
+    (right : BNRamLaw V D lit plus delta less pick part obs blank ram g f r zero fixed b k) :
+    BNSameRam V D lit plus less ram m k :=
+  let head := BNFirstPages V D lit plus delta less pick ram zero fixed;
+  let tail := BNStack V D lit plus delta less pick part ram zero;
+  let boot := BNBootSP V D lit plus less ram zero;
+  let seed := BNSeed V D lit plus less blank zero fixed;
+  let frame := fun (old new : V -> D) => forall (p : V), BNFree V lit plus delta less obs ram g f r p -> BNEq D (new p) (old p);
+  let pre := plus ram (lit bn0x123000);
+  let stack := plus ram (lit bn0x12e000);
+  let sp := plus ram (lit bn0x123050);
+  let same := BNSameSpan V D plus less;
+  let meet := fun (p : V) => bnMeet D (m p) (k p);
+  fun (T : Prop) (take : same pre (lit bn0xb000) m k -> same stack (lit bn0x40000) m k -> same sp (lit bn0x8) m k -> T) =>
+    left T (fun (lh : head m) (lt : tail m) (lb : boot m) (ls : seed m) (lf : frame a m) =>
+      right T (fun (rh : head k) (rt : tail k) (rb : boot k) (rs : seed k) (rf : frame b k) =>
+        take (fun (i : V) (h : less i (lit bn0xb000)) =>
+            meet (plus pre i) (bnTemplate V D lit plus delta pick ram zero fixed i) (lh i h) (rh i h))
+          (fun (i : V) (h : less i (lit bn0x40000)) =>
+            let p := plus stack i;
+            meet p (bnStackByte V D lit plus delta pick part ram p zero) (lt i h) (rt i h))
+          (fun (i : V) (h : less i (lit bn0x8)) => meet (plus sp i) zero (lb i h) (rb i h))))
+
+def BNPair (D : Type1) (a b c d : D) : Prop := BNBoth (BNEq D a b) (BNEq D c d)
+
+theorem bnPair (D : Type1) (a b c d v : D) (left : BNDual D a c v) (right : BNDual D b d v) : BNPair D a b c d :=
+  let target := BNPair D a b c d;
+  left target (fun (la : BNEq D a v) (lc : BNEq D c v) =>
+    right target (fun (rb : BNEq D b v) (rd : BNEq D d v) =>
+      bnBoth (BNEq D a b) (BNEq D c d) (bnMeet D a b v la rb) (bnMeet D c d v lc rd)))
+
+# Full record agreements include the source buffers. For SREGS, equality
+# of the staged byte is required ONLY if it is not patched. CS/SS do not
+# need to agree initially. Do not claim DS..GS equal across distinct banks.
+def BNMatch (V D : Type1) (plus : V -> V -> V) (m k : V -> D) (base : V) (a b : V -> D) (i : V) : Prop :=
+  BNPair D (a i) (b i) (m (plus base i)) (k (plus base i))
+
+def BNSameCpu (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (g f r : V) (a b : V -> D) (x y : BNWorld (V -> D)) : Prop :=
+  let M := V -> D;
+  let same := BNMatch V D plus (bnHost M x) (bnHost M y);
+  forall (T : Prop),
+    ((forall (i : V), less i (lit 0x90) -> same g (bnRegs M x) (bnRegs M y) i) ->
+     (forall (i : V), less i (lit 0x1a0) -> same f (bnFpu M x) (bnFpu M y) i) ->
+     (forall (i : V), less i (lit 0x138) -> (BNOffS V lit plus delta less r (plus r i) ->
+       BNEq D (a (plus r i)) (b (plus r i))) -> same r (bnSregs M x) (bnSregs M y) i) -> T) -> T
+
+theorem bnCompareCpu (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (g f r : V) (zero : D)
+    (a b : V -> D) (x y : BNWorld (V -> D))
+    (left : BNCpuLaw V D lit plus delta less pick part g f r zero a x)
+    (right : BNCpuLaw V D lit plus delta less pick part g f r zero b y) :
+    BNSameCpu V D lit plus delta less g f r a b x y :=
+  let M := V -> D;
+  let m := bnHost M x;
+  let k := bnHost M y;
+  let same := BNMatch V D plus m k;
+  let gp := BNGeneralLaw V D lit plus delta less pick part g zero;
+  let fp := BNFloatLaw V D lit plus delta less pick part f zero;
+  let seg := BNSpecialLaw V D lit plus delta less pick part r;
+  let off := BNOffS V lit plus delta less r;
+  let meet := fun (base : V) (l t : M) (i : V) => bnPair D (l i) (t i) (m (plus base i)) (k (plus base i));
+  fun (T : Prop) (take :
+      (forall (i : V), less i (lit bn0x90) -> same g (bnRegs M x) (bnRegs M y) i) ->
+      (forall (i : V), less i (lit bn0x1a0) -> same f (bnFpu M x) (bnFpu M y) i) ->
+      (forall (i : V), less i (lit bn0x138) -> (off (plus r i) -> BNEq D (a (plus r i)) (b (plus r i))) ->
+        same r (bnSregs M x) (bnSregs M y) i) -> T) =>
+    left T (fun (lg : gp x) (lf : fp x) (ls : seg a x) =>
+      right T (fun (rg : gp y) (rf : fp y) (rs : seg b y) =>
+        take (fun (i : V) (h : less i (lit bn0x90)) =>
+            meet g (bnRegs M x) (bnRegs M y) i (bnGByte V D lit plus delta pick part g (plus g i) zero) (lg i h) (rg i h))
+          (fun (i : V) (h : less i (lit bn0x1a0)) =>
+            meet f (bnFpu M x) (bnFpu M y) i (bnFByte V D lit plus delta pick part f (plus f i) zero) (lf i h) (rf i h))
+          (fun (i : V) (h : less i (lit bn0x138)) =>
+            let p := plus r i;
+            fun (stage : off p -> BNEq D (a p) (b p)) =>
+            meet r (bnSregs M x) (bnSregs M y) i (bnSByte V D lit plus delta pick part r p (b p))
+              (ls i h (b p) stage) (rs i h (b p) (fun (n : off p) => bnRefl D (b p))))))
