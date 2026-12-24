@@ -9,9 +9,13 @@ def Plan_fdReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (burst event flow localSocket pipe timer : V -> (V -> R) -> R)
     (arena burstRecord desc : V) : R :=
   let finish := fun (bits : V) => ret bits;
-  let query := burst (lit 0xf1000000) (fun (ignored : V) => read64 burstRecord (lit 0x0) finish);
-  let input := read64 arena (lit 0x30) (fun (mode : V) =>
-    eq mode (lit 0x1) query (ret (lit 0x41)));
+  let out := lit 0x104;
+  let input := read64 desc (lit 0x10) (fun (flags : V) =>
+    let access := band flags (lit 0x3);
+    let ready := fun (bits : V) => eq access (lit 0x2) (ret (bor bits out)) (ret bits);
+    let query := burst (lit 0xf1000000) (fun (ignored : V) => read64 burstRecord (lit 0x0) ready);
+    eq access (lit 0x1) (ret out) (read64 arena (lit 0x30) (fun (mode : V) =>
+      eq mode (lit 0x1) query (ready (lit 0x41)))));
   eq desc (lit 0x0) (ret (lit 0x20))
     (read64 desc (lit 0x18) (fun (kind : V) =>
       eq kind (lit 0xb) (flow desc finish)
@@ -113,6 +117,12 @@ def Plan_pollSets (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       jprepare frame n ticks (mul words (lit 0x8)) scratch (lit 0x0)))
 
 # Each non-null set must be both readable and writable before staging.
+# Linux arg2, arg3 and arg4. Frame.offset_rsi/rdx/r10 pin these displacements.
+def selectPointer (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read64 : V -> V -> (V -> R) -> R) (frame i : V) (k : V -> R) : R :=
+  eq i (lit 0x0) (read64 frame (lit 0x50) k)
+    (eq i (lit 0x1) (read64 frame (lit 0x58) k) (read64 frame (lit 0x28) k))
+
 def Plan_pollSets_prepare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -130,7 +140,7 @@ def Plan_pollSets_prepare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let z := lit 0x0;
   let next := jprepare frame n ticks bytes base (plus i (lit 0x1));
   eq i (lit 0x3) (jscan frame n ticks bytes base z z)
-    (read64 (plus (mul i (lit 0x8)) frame) (lit 0x50) (fun (ptr : V) =>
+    (selectPointer V R lit eq read64 frame i (fun (ptr : V) =>
       eq ptr z next (buffer ptr bytes (fun (ok : V) =>
         eq ok z (ret (wrap z (lit 0xe)))
           (copy (plus (mul i (lit 0x20)) base) ptr bytes (fun (ignored : V) => next))))))
@@ -211,7 +221,7 @@ def Plan_pollSets_copySet (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (scratch frame bytes base i count : V) : R :=
   let next := jcopySet frame bytes base (plus i (lit 0x1)) count;
   eq i (lit 0x3) (ret count)
-    (read64 (plus (mul i (lit 0x8)) frame) (lit 0x50) (fun (ptr : V) =>
+    (selectPointer V R lit eq read64 frame i (fun (ptr : V) =>
       eq ptr (lit 0x0) next
         (copy ptr (plus (mul i (lit 0x20)) base) bytes (fun (ignored : V) => next))))
 

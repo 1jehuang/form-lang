@@ -10,6 +10,7 @@ system implements Architecture
 # 256 slots (description, CLOEXEC), then 256 descriptions with private refs,
 # then a snapshot of up to 1024 iovecs. Single CPU, no syscall reentry.
 space fdStore 30720
+string fdConsolePath "/dev/console"
 string fdNullPath "/dev/null"
 string fdRandomPath "/dev/urandom"
 const FD_MAX 256
@@ -272,6 +273,10 @@ kind = 4
 check = addr fdRandomPath
 check = call kStrEq canon check
 if check != 0 goto device
+kind = 1
+check = addr fdConsolePath
+check = call kStrEq canon check
+if check != 0 goto console
 kind = 0
 if node != 0 goto existing
 bits = flags & 64
@@ -283,6 +288,7 @@ if node == 0 goto denied
 goto regular
 device:
 node = 0
+console:
 bits = flags & 0x10000
 if bits != 0 goto notdir
 existing:
@@ -424,7 +430,11 @@ send:
 tmp = call userOk buf count 0
 if tmp == 0 goto fault
 if kind == 3 goto done
-if kind != 2 goto unsupported
+# Kind 1 can write only on a writable console. Never use its read cursor as a channel.
+if kind == 2 goto consoleEmit
+if kind != 1 goto unsupported
+off = 1
+consoleEmit:
 if count > 16384 goto unsupported
 tmp = call PayloadChannel off
 if tmp == 0 goto unsupported
@@ -517,7 +527,12 @@ limit = FD_LIMIT
 kind = load64 desc 24
 if kind == 0 goto dispatch
 limit = 1048576
+if kind != 1 goto channelLimit
+if writing == 0 goto dispatch
+goto bounded
+channelLimit:
 if kind != 2 goto dispatch
+bounded:
 limit = 16384
 dispatch:
 if op == 19 goto vector
@@ -825,10 +840,12 @@ closefile:
 call fdAssign num 0 0
 return 0
 syncfile:
+if kind == 1 goto invalid
 # RAM vnodes are already coherent, without a persistent backing store.
 if node == 0 goto invalid
 return 0
 truncate:
+if kind == 1 goto invalid
 if b >= FD_SIGN goto invalid
 if node == 0 goto invalid
 tmp = load64 node 8

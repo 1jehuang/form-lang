@@ -1,0 +1,106 @@
+"""Scoped Linux x86-64 tests. Only the synthetic IO driver is unverified."""
+import hashlib
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import tempfile
+import unittest
+
+K = Path(__file__).resolve().parent
+FORM = K.parents[1] / 'form'
+
+
+def entry(name, data=b'', mode=0o100755, links=1, major=0, minor=0):
+    name += b'\0'
+    fields = (1, mode, 0, 0, links, 0, len(data), 0, 0, major, minor, len(name), 0)
+    head = b'070701' + b''.join(b'%08X' % i for i in fields) + name
+    return head + bytes(-len(head) % 4) + data + bytes(-len(data) % 4)
+
+
+INIT = entry(b'./init', b'abc')
+END = entry(b'TRAILER!!!', mode=0)
+
+
+class Newc(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
+        cls.addClassCleanup(tmp.cleanup)
+        cls.d = Path(tmp.name)
+        objects = []
+        for stem in ('Archive', 'NewcFixture'):
+            flags = ['--unverified'] if stem == 'NewcFixture' else []
+            asm = cls.d / (stem + '.s')
+            subprocess.run([FORM, *flags, '--assembly', K / (stem + '.form'), asm],
+                           check=True, stdout=subprocess.DEVNULL)
+            objects.append(asm.with_suffix('.o'))
+            subprocess.run(['as', '-o', objects[-1], asm], check=True)
+        cls.exe = cls.d / 'fixture'
+        subprocess.run(['ld', '-o', cls.exe, *objects], check=True)
+
+    def translate(self, raw, expected=0):
+        result = subprocess.run([self.exe], input=raw, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, expected)
+        return result.stdout
+
+    def test_abi(self):
+        raw = (entry(b'.', mode=0o40755, links=2) + entry(b'dev', mode=0o40755)
+               + entry(b'dev/console', mode=0o20600, major=5, minor=1)
+               + entry(b'./dev/null', mode=0o20600, major=1, minor=3)
+               + INIT + entry(b'bin/x', b'\0\xff') + entry(b'empty') + END + bytes(512))
+        image = self.translate(raw)
+        self.assertEqual(struct.unpack_from('<8s7Q', image),
+                         (b'FORMABI1', len(image), 3, 1, 1, 3000, 0, 0))
+        argv, env = struct.unpack_from('<QQ', image, 64)
+        self.assertEqual(image[argv:argv+6], b'/init\0')
+        self.assertEqual(image[env:env+19], b'PATH=/bin:/usr/bin\0')
+        for i, (name, data) in enumerate([(b'/init', b'abc'), (b'/bin/x', b'\0\xff'), (b'/empty', b'')]):
+            path, off, size, flags = struct.unpack_from('<4Q', image, 80 + 32*i)
+            self.assertEqual(image[path:path+len(name)+1], name + b'\0')
+            self.assertEqual((size, flags, image[off:off+size]), (len(data), 0, data))
+
+    def test_rejected(self):
+        for extra in (entry(b'init'), entry(b'./init', mode=0o40755), entry(b'x', links=2),
+                      entry(b'x', mode=0o120777), entry(b'dev/null', mode=0o20600, major=1, minor=5),
+                      entry(b'x', b'y', mode=0o40755), entry(b'x', mode=0o10644)):
+            self.translate(INIT + extra + END, 1)
+        for path in (b'', b'./', b'/x', b'x//y', b'../x', b'x/..', b'x/.', b'x/', b'a\0b'):
+            self.translate(INIT + entry(path) + END, 1)
+        for raw in (b'', END, INIT, INIT + END[:-1], INIT + END + b'\0!', INIT + END * 2,
+                    INIT[:-1] + b'!' + END, INIT[:117] + b'!' + INIT[118:] + END):
+            self.translate(raw, 1)
+        for offset, patch in ((5, b'2'), (6, b'G'), (54, b'FFFFFFFF'), (94, b'FFFFFFFF'), (109, b'1')):
+            self.translate(INIT[:offset] + patch + INIT[offset+len(patch):] + END, 1)
+
+    def test_limit(self):
+        records = INIT + b''.join(entry(str(i).encode()) for i in range(8191))
+        self.translate(records + END)
+        self.translate(records + entry(b'overflow') + END, 1)
+
+    def test_repinned_mutants(self):
+        # Refresh only the private source pin. The independent flow must reject.
+        source = (K / 'Archive.form').read_text()
+        profile = (K / 'Architecture.form').read_text()
+        for stem in ('Words', 'ArchiveFlow', 'NewcFlow'):
+            (self.d / (stem + '.form')).write_bytes((K / (stem + '.form')).read_bytes())
+        for old, new, cut in [('x < 110', 'x < 109', 'record'), ('kVacant next x', 'kVacant next 0', 'record'),
+                              ('entries == 8192', 'entries == 8193', 'ordinary'),
+                              ('kind != 8192', 'kind != 40960', 'indexName')]:
+            self.assertEqual(source[source.index('proc newcBoot '):].count(old), 1)
+            path = self.d / 'Archive.form'
+            prefix, tail = source.split('proc newcBoot ')
+            path.write_text(prefix + 'proc newcBoot ' + tail.replace(old, new))
+            h = hashlib.sha256()
+            for stem in ('Archive', 'ArchiveFlow', 'NewcFlow', 'Words'):
+                h.update(stem.encode() + b'\0' + (self.d / (stem + '.form')).read_bytes() + b'\0')
+            (self.d / 'Architecture.form').write_text(re.sub(r'module Archive [a-f0-9]{64}',
+                                                             'module Archive ' + h.hexdigest(), profile))
+            r = subprocess.run([FORM, '--check', path], text=True, capture_output=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn('ArchFlow_newcBoot_' + cut, r.stderr + r.stdout)
+
+
+if __name__ == '__main__':
+    unittest.main()

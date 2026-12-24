@@ -1,0 +1,106 @@
+system
+# Guest only. Never run natively. Archive stdin AB, stdout FORM CONSOLE PASS.
+# Require the Form user code selector (Entry.form) before attempting any open.
+space buf 144
+string consolePath "/dev/console"
+string passed "FORM CONSOLE PASS"
+
+machine .text
+machine .globl _start
+machine _start:
+machine mov %cs, %ax
+machine cmp $0x23, %ax
+machine jne 1f
+machine call probe
+machine mov %eax, %edi
+machine mov $60, %eax
+machine syscall
+machine 1:
+machine ud2
+
+machine fk_6_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine mov %r9, %r8
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+proc probe
+local p b msg r ro wo rw alias ino err
+p = addr consolePath
+b = addr buf
+msg = addr passed
+r = call raw 4 p b 0 0 0
+if r != 0 goto bad
+r = load32 b 24
+if r != 0x21b6 goto bad
+r = load64 b 40
+if r != 0x501 goto bad
+ino = load64 b 8
+ro = call raw 2 p 0 0 0 0
+if ro >= 256 goto bad
+wo = call raw 2 p 1 0 0 0
+if wo >= 256 goto bad
+rw = call raw 2 p 0x80002 0 0 0
+if rw >= 256 goto bad
+r = call raw 5 rw b 0 0 0
+if r != 0 goto bad
+r = load64 b 8
+if r != ino goto bad
+r = load64 b 40
+if r != 0x501 goto bad
+# The same poll distinguishes read, write and read/write handles.
+store32 b ro
+store32 b 5 4
+store32 b wo 8
+store32 b 5 12
+store32 b rw 16
+store32 b 5 20
+r = call raw 7 b 3 0 0 0
+if r != 3 goto bad
+r = load16 b 6
+if r != 1 goto bad
+r = load16 b 14
+if r != 4 goto bad
+r = load16 b 22
+if r != 5 goto bad
+r = call raw 72 rw 1 0 0 0
+if r != 1 goto bad
+err = 0 -% 9
+r = call raw 1 ro msg 1 0 0
+if r != err goto bad
+r = call raw 0 wo b 1 0 0
+if r != err goto bad
+r = call raw 8 rw 0 0 0 0
+err = 0 -% 29
+if r != err goto bad
+r = call raw 17 rw b 1 0 0
+if r != err goto bad
+r = call raw 1 wo msg 5 0 0
+if r != 5 goto bad
+r = call raw 0 rw b 1 0 0
+if r != 1 goto bad
+r = load8 b
+if r != 65 goto bad
+alias = call raw 32 rw 0 0 0 0
+if alias >= 256 goto bad
+r = call raw 3 rw 0 0 0 0
+if r != 0 goto bad
+r = call raw 72 alias 1 0 0 0
+if r != 0 goto bad
+r = call raw 0 alias b 1 0 0
+if r != 1 goto bad
+r = load8 b
+if r != 66 goto bad
+# Cursor now equals 2. Output must still go to stdout, not stderr.
+msg = msg + 5
+r = call raw 1 alias msg 12 0 0
+if r != 12 goto bad
+return 0
+bad:
+return 1
+end

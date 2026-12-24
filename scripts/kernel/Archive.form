@@ -1,4 +1,5 @@
 import ArchiveFlow
+import NewcFlow
 system implements Architecture
 # Published base, records, argv, env, hash slots. Base is the ready marker.
 space archiveState 40
@@ -301,5 +302,257 @@ if rec == 0 goto missing
 n = load64 rec 16
 return n
 missing:
+return 0
+end
+
+# Uncompressed newc. All addresses below the module limit come from the
+# boot loader, not userspace. Feed only the canonical result to imageInit.
+# Caller supplies 110 readable bytes and 104 writable scratch bytes.
+proc newcHeader p fields
+local x endp n value c
+x = load32 p
+if x != 0x37303730 goto bad
+x = load16 p 4
+if x != 0x3130 goto bad
+p = p + 6
+endp = fields + 104
+field:
+n = 8
+value = 0
+digit:
+c = load8 p
+if c < 48 goto bad
+if c > 57 goto alpha
+c = c - 48
+goto accumulate
+alpha:
+c = c | 32
+if c < 97 goto bad
+if c > 102 goto bad
+c = c - 87
+accumulate:
+value = value * 16
+value = value + c
+p = p + 1
+n = n - 1
+if n != 0 goto digit
+store64 fields value
+fields = fields + 8
+if fields != endp goto field
+if value != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Name span includes exactly one final NUL. Return start after optional ./.
+proc newcName p n
+local i x
+if n < 2 goto bad
+i = 0
+scan:
+x = p + i
+x = load8 x
+i = i + 1
+if i == n goto last
+if x == 0 goto bad
+goto scan
+last:
+if x != 0 goto bad
+x = load16 p
+if x != 0x2f2e goto done
+if n == 3 goto bad
+p = p + 2
+done:
+return p
+bad:
+return 0
+end
+
+# Only conventional Linux console and null markers. They grant no devices.
+proc newcDevice p n f
+local x
+x = load64 f 72
+if n == 9 goto nullName
+if n != 12 goto bad
+if x != 5 goto bad
+x = load64 f 80
+if x != 1 goto bad
+x = load64 p
+if x != 0x736e6f632f766564 goto bad
+x = load32 p 8
+if x != 0x656c6f goto bad
+return 1
+nullName:
+if x != 1 goto bad
+x = load64 f 80
+if x != 3 goto bad
+x = load64 p
+if x != 0x6c6c756e2f766564 goto bad
+return 1
+bad:
+return 0
+end
+
+# Caller checks size < 1 GiB, ptr is the direct alias of the immutable
+# module. Reserve 80 bytes of header/vectors, 8192 records, 32 bytes
+# for /init and PATH, then size bytes of body. Each entry spends at most
+# namesize + 1 + filesize, less than its consumed archive span. Scratch
+# after the image holds 16384 initially vacant slots and 13 decoded words.
+proc newcBoot ptr size
+local total base slots f limit p ok n len name stop data next x kind links out path slot rec files entries found
+if size >= 1073741824 goto bad
+total = size + 262256
+if total > 1073741824 goto bad
+x = total + 131176
+base = call kAlloc x
+if base == 0 goto bad
+slots = base + total
+f = slots + 131072
+limit = ptr + size
+p = ptr
+out = base + 262256
+files = 0
+entries = 0
+found = 0
+record:
+x = limit - p
+if x < 110 goto bad
+ok = call newcHeader p f
+if ok == 0 goto bad
+n = load64 f 88
+if n > 4096 goto bad
+len = load64 f 48
+name = p + 110
+stop = name + n
+if stop > limit goto bad
+x = stop - ptr
+x = x + 3
+x = x & 0xfffffffffffffffc
+data = ptr + x
+x = x + len
+x = x + 3
+x = x & 0xfffffffffffffffc
+next = ptr + x
+if next > limit goto bad
+x = data - stop
+ok = call kVacant stop x
+if ok == 0 goto bad
+x = data + len
+n = next - x
+ok = call kVacant x n
+if ok == 0 goto bad
+n = stop - name
+if n != 11 goto ordinary
+x = load64 name
+if x != 0x2152454c49415254 goto ordinary
+x = load16 name 8
+if x != 0x2121 goto ordinary
+x = load8 name 10
+if x != 0 goto bad
+if len != 0 goto bad
+if found == 0 goto bad
+x = limit - next
+ok = call kVacant next x
+if ok == 0 goto bad
+store64 base 0x314942414d524f46
+store64 base total 8
+store64 base files 16
+store64 base 1 24
+store64 base 1 32
+store64 base 3000 40
+store64 base 262224 64
+store64 base 262232 72
+x = base + 262224
+store64 x 0x74696e692f
+store64 x 0x69622f3d48544150 8
+store64 x 0x622f7273752f3a6e 16
+store64 x 0x6e69 24
+return base
+ordinary:
+if entries == 8192 goto bad
+name = call newcName name n
+if name == 0 goto bad
+n = stop - name
+kind = load64 f 8
+if kind > 65535 goto bad
+kind = kind & 61440
+links = load64 f 32
+if links == 0 goto bad
+path = out
+store8 path 47
+out = out + 1
+call kCopy out name n
+out = out + n
+if kind != 16384 goto clean
+if n != 2 goto clean
+x = load8 name
+if x != 46 goto clean
+store8 path 0 1
+goto indexName
+clean:
+ok = call archivePathOk path out
+if ok == 0 goto bad
+indexName:
+slot = call archiveSlot base slots path
+x = load64 slot
+if x != 0 goto bad
+entries = entries + 1
+if kind == 32768 goto file
+if len != 0 goto bad
+if kind == 16384 goto marker
+if kind != 8192 goto bad
+if links != 1 goto bad
+ok = call newcDevice name n f
+if ok == 0 goto bad
+marker:
+# Markers use the back of the table, outside the published record prefix.
+x = entries - files
+x = x * 32
+rec = base + 262224
+rec = rec - x
+goto publish
+file:
+if links != 1 goto bad
+x = files * 32
+rec = base + 80
+rec = rec + x
+files = files + 1
+x = out - base
+store64 rec x 8
+store64 rec len 16
+if len == 0 goto checkInit
+call kCopy out data len
+out = out + len
+checkInit:
+if n != 5 goto publish
+x = load32 name
+if x != 0x74696e69 goto publish
+found = 1
+publish:
+x = path - base
+store64 rec x
+store64 slot rec
+p = next
+goto record
+bad:
+return 0
+end
+
+# Return the validated archive base, never the original pointer after
+# conversion. No fallback to another format after a recognized header.
+proc imageBoot ptr size
+local magic ok
+if size < 8 goto bad
+magic = load64 ptr
+if magic == 0x314942414d524f46 goto validate
+ptr = call newcBoot ptr size
+if ptr == 0 goto bad
+size = load64 ptr 8
+validate:
+ok = call imageInit ptr size
+if ok != 1 goto bad
+return ptr
+bad:
 return 0
 end

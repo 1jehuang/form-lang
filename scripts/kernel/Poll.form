@@ -7,7 +7,7 @@ space pollResults 512
 const pollForever 0xffffffffffffffff
 
 proc fdReady desc
-local kind bits
+local kind bits access
 if desc == 0 goto invalid
 kind = load64 desc 24
 if kind == 11 goto loopback
@@ -34,15 +34,25 @@ pipeFd:
 bits = call pipeReady desc
 return bits
 input:
+# Opened console descriptions share the input cursor. A write-only
+# handle must not even probe the read transport.
+access = load64 desc 16
+access = access & 3
+if access == 1 goto output
 bits = addr arena
 bits = load64 bits 48
 if bits == 1 goto live
-return 0x41
+bits = 0x41
+goto consoleReady
 live:
 # Zero requested bytes means readiness only, never a consuming read.
 call burstBytes 0xf1000000
 bits = addr burstRecord
 bits = load64 bits
+consoleReady:
+if access != 2 goto ready
+bits = bits | 0x104
+ready:
 return bits
 eventFd:
 bits = call eventReady desc
@@ -126,9 +136,16 @@ call kZero base 96
 i = 0
 prepare:
 if i == 3 goto prepared
-slot = i * 8
-slot = slot + frame
-ptr = load64 slot 80
+if i == 0 goto prepareRead
+if i == 1 goto prepareWrite
+ptr = load64 frame Frame_r10
+goto preparePtr
+prepareRead:
+ptr = load64 frame Frame_rsi
+goto preparePtr
+prepareWrite:
+ptr = load64 frame Frame_rdx
+preparePtr:
 if ptr == 0 goto nextSet
 ok = call pollBuffer ptr bytes
 if ok == 0 goto fault
@@ -189,9 +206,16 @@ publish:
 i = 0
 copySet:
 if i == 3 goto done
-slot = i * 8
-slot = slot + frame
-ptr = load64 slot 80
+if i == 0 goto publishRead
+if i == 1 goto publishWrite
+ptr = load64 frame Frame_r10
+goto publishPtr
+publishRead:
+ptr = load64 frame Frame_rsi
+goto publishPtr
+publishWrite:
+ptr = load64 frame Frame_rdx
+publishPtr:
 if ptr == 0 goto skip
 slot = i * 32
 slot = slot + base
