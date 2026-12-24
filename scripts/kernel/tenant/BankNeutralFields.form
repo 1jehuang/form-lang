@@ -1,0 +1,166 @@
+import BankNeutralStack
+
+# Independent specification of the three ioctl inputs. store16/store32
+# are separate capabilities: writing two or four bytes cannot silently
+# authorize writing a qword. The first 16 qwords of kvm_regs are GPRs.
+def bnGeneral (V X : Type1) (lit : W64 -> V) (put : V -> V -> X -> X) (x : X) : X :=
+  let rsp := put (lit 0x30) (lit 0x16de28) x;
+  let rbp := put (lit 0x38) (lit 0x16de60) rsp;
+  let rip := put (lit 0x80) (lit 0x1005c5) rbp;
+  put (lit 0x88) (lit 0x2) rip
+
+def bnFloat (V X : Type1) (lit : W64 -> V) (half word : V -> V -> X -> X) (x : X) : X :=
+  word (lit 0x198) (lit 0x1f80) (half (lit 0x80) (lit 0x37f) x)
+
+def bnSegments (V X : Type1) (lit : W64 -> V) (put : V -> V -> X -> X) (x : X) : X :=
+  let cs := put (lit 0x0) (lit 0x0) x;
+  let code := put (lit 0x8) (lit 0x10b0008ffffffff) cs;
+  let long := put (lit 0x10) (lit 0x101010000) code;
+  let ss := put (lit 0x78) (lit 0x0) long;
+  let data := put (lit 0x80) (lit 0x1030010ffffffff) ss;
+  put (lit 0x88) (lit 0x100010100) data
+
+# Exact footprints of those public fields, not an assumed frame law.
+def BNOffG (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop) (g p : V) : Prop :=
+  let miss := BNMiss V plus delta less p (lit bn0x8) g;
+  forall (T : Prop), (miss (lit bn0x30) -> miss (lit bn0x38) -> miss (lit bn0x80) -> miss (lit bn0x88) -> T) -> T
+
+def BNOffF (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop) (f p : V) : Prop :=
+  BNBoth (BNMiss V plus delta less p (lit bn0x2) f (lit bn0x80)) (BNMiss V plus delta less p (lit bn0x4) f (lit bn0x198))
+
+def BNOffS (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop) (r p : V) : Prop :=
+  let miss := BNMiss V plus delta less p (lit bn0x8) r;
+  forall (T : Prop), (miss (lit bn0x0) -> miss (lit bn0x8) -> miss (lit bn0x10) ->
+    miss (lit bn0x78) -> miss (lit bn0x80) -> miss (lit bn0x88) -> T) -> T
+
+def bnGByte (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (g p : V) : D -> D :=
+  bnGeneral V D lit (bnByte V D plus delta pick part p (lit bn0x8) g)
+
+def bnFByte (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (f p : V) : D -> D :=
+  let at := bnByte V D plus delta pick part p;
+  bnFloat V D lit (at (lit bn0x2) f) (at (lit bn0x4) f)
+
+def bnSByte (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (r p : V) : D -> D :=
+  bnSegments V D lit (bnByte V D plus delta pick part p (lit bn0x8) r)
+
+# Agreement is only needed OUTSIDE the footprint. In particular the
+# 144/416-byte input buffers need not be fresh on every reset: arbitrary
+# prior values at the overwritten positions are admitted, not just the
+# previous canonical values. KVM_GET_REGS uses a different buffer.
+theorem bnPaint (V D : Type1) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (p n base o v : V) (x y : D) (prior : BNMiss V plus delta less p n base o -> BNEq D x y) :
+    BNEq D (bnByte V D plus delta pick part p n base o v x) (bnByte V D plus delta pick part p n base o v y) :=
+  let i := delta p (plus base o);
+  bnOverlay V D less pick split i n (part v i) x y prior
+
+theorem bnPaintG (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (g p : V) (x y : D) (prior : BNOffG V lit plus delta less g p -> BNEq D x y) :
+    BNEq D (bnGByte V D lit plus delta pick part g p x) (bnGByte V D lit plus delta pick part g p y) :=
+  let n := lit bn0x8;
+  let put := bnByte V D plus delta pick part p n g;
+  let miss := BNMiss V plus delta less p n g;
+  let step := bnPaint V D plus delta less pick part split p n g;
+  let rsp := put (lit bn0x30) (lit bn0x16de28);
+  let rbp := fun (v : D) => put (lit bn0x38) (lit bn0x16de60) (rsp v);
+  let rip := fun (v : D) => put (lit bn0x80) (lit bn0x1005c5) (rbp v);
+  step (lit bn0x88) (lit bn0x2) (rip x) (rip y) (fun (d : miss (lit bn0x88)) =>
+    step (lit bn0x80) (lit bn0x1005c5) (rbp x) (rbp y) (fun (c : miss (lit bn0x80)) =>
+    step (lit bn0x38) (lit bn0x16de60) (rsp x) (rsp y) (fun (b : miss (lit bn0x38)) =>
+    step (lit bn0x30) (lit bn0x16de28) x y (fun (a : miss (lit bn0x30)) =>
+    prior (fun (T : Prop) (k : miss (lit bn0x30) -> miss (lit bn0x38) -> miss (lit bn0x80) -> miss (lit bn0x88) -> T) =>
+      k a b c d)))))
+
+theorem bnPaintF (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (f p : V) (x y : D) (prior : BNOffF V lit plus delta less f p -> BNEq D x y) :
+    BNEq D (bnFByte V D lit plus delta pick part f p x) (bnFByte V D lit plus delta pick part f p y) :=
+  let a := lit bn0x80;
+  let b := lit bn0x198;
+  let m := BNMiss V plus delta less p (lit bn0x2) f a;
+  let n := BNMiss V plus delta less p (lit bn0x4) f b;
+  let step := bnPaint V D plus delta less pick part split p;
+  let x87 := bnByte V D plus delta pick part p (lit bn0x2) f a (lit bn0x37f);
+  step (lit bn0x4) f b (lit bn0x1f80) (x87 x) (x87 y) (fun (second : n) =>
+    step (lit bn0x2) f a (lit bn0x37f) x y (fun (first : m) => prior (bnBoth m n first second)))
+
+theorem bnPaintS (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (r p : V) (x y : D) (prior : BNOffS V lit plus delta less r p -> BNEq D x y) :
+    BNEq D (bnSByte V D lit plus delta pick part r p x) (bnSByte V D lit plus delta pick part r p y) :=
+  let n := lit bn0x8;
+  let put := bnByte V D plus delta pick part p n r;
+  let miss := BNMiss V plus delta less p n r;
+  let step := bnPaint V D plus delta less pick part split p n r;
+  let cs := put (lit bn0x0) (lit bn0x0);
+  let code := fun (v : D) => put (lit bn0x8) (lit bn0x10b0008ffffffff) (cs v);
+  let long := fun (v : D) => put (lit bn0x10) (lit bn0x101010000) (code v);
+  let ss := fun (v : D) => put (lit bn0x78) (lit bn0x0) (long v);
+  let data := fun (v : D) => put (lit bn0x80) (lit bn0x1030010ffffffff) (ss v);
+  step (lit bn0x88) (lit bn0x100010100) (data x) (data y) (fun (f : miss (lit bn0x88)) =>
+    step (lit bn0x80) (lit bn0x1030010ffffffff) (ss x) (ss y) (fun (e : miss (lit bn0x80)) =>
+    step (lit bn0x78) (lit bn0x0) (long x) (long y) (fun (d : miss (lit bn0x78)) =>
+    step (lit bn0x10) (lit bn0x101010000) (code x) (code y) (fun (c : miss (lit bn0x10)) =>
+    step (lit bn0x8) (lit bn0x10b0008ffffffff) (cs x) (cs y) (fun (b : miss (lit bn0x8)) =>
+    step (lit bn0x0) (lit bn0x0) x y (fun (a : miss (lit bn0x0)) =>
+    prior (fun (T : Prop) (k : miss (lit bn0x0) -> miss (lit bn0x8) -> miss (lit bn0x10) ->
+      miss (lit bn0x78) -> miss (lit bn0x80) -> miss (lit bn0x88) -> T) => k a b c d e f)))))))
+
+theorem bnFrameG (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (g p : V) (old : D) (away : BNOffG V lit plus delta less g p) :
+    BNEq D (bnGByte V D lit plus delta pick part g p old) old :=
+  let n := lit bn0x8;
+  let miss := BNMiss V plus delta less p n g;
+  let put := bnByte V D plus delta pick part p n g;
+  let keep := bnFrameByte V D plus delta less pick part split p n g;
+  let step := fun (o v : V) (x : D) (m : miss o) (e : BNEq D x old) =>
+    bnThen D (put o v x) x old (keep o v x m) e;
+  let rsp := put (lit bn0x30) (lit bn0x16de28) old;
+  let rbp := put (lit bn0x38) (lit bn0x16de60) rsp;
+  let rip := put (lit bn0x80) (lit bn0x1005c5) rbp;
+  away (BNEq D (put (lit bn0x88) (lit bn0x2) rip) old) (fun (a : miss (lit bn0x30)) (b : miss (lit bn0x38))
+    (c : miss (lit bn0x80)) (d : miss (lit bn0x88)) =>
+    step (lit bn0x88) (lit bn0x2) rip d (step (lit bn0x80) (lit bn0x1005c5) rbp c
+      (step (lit bn0x38) (lit bn0x16de60) rsp b (keep (lit bn0x30) (lit bn0x16de28) old a))))
+
+theorem bnFrameF (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (f p : V) (old : D) (away : BNOffF V lit plus delta less f p) :
+    BNEq D (bnFByte V D lit plus delta pick part f p old) old :=
+  let a := lit bn0x80;
+  let b := lit bn0x198;
+  let m := BNMiss V plus delta less p (lit bn0x2) f a;
+  let n := BNMiss V plus delta less p (lit bn0x4) f b;
+  let keep := bnFrameByte V D plus delta less pick part split p;
+  let x87 := bnByte V D plus delta pick part p (lit bn0x2) f a (lit bn0x37f) old;
+  let final := bnFByte V D lit plus delta pick part f p old;
+  away (BNEq D final old) (fun (first : m) (second : n) =>
+    bnThen D final x87 old (keep (lit bn0x4) f b (lit bn0x1f80) x87 second)
+      (keep (lit bn0x2) f a (lit bn0x37f) old first))
+
+theorem bnFrameS (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (r p : V) (old : D) (away : BNOffS V lit plus delta less r p) :
+    BNEq D (bnSByte V D lit plus delta pick part r p old) old :=
+  let n := lit bn0x8;
+  let miss := BNMiss V plus delta less p n r;
+  let put := bnByte V D plus delta pick part p n r;
+  let keep := bnFrameByte V D plus delta less pick part split p n r;
+  let step := fun (o v : V) (x : D) (m : miss o) (e : BNEq D x old) =>
+    bnThen D (put o v x) x old (keep o v x m) e;
+  let cs := put (lit bn0x0) (lit bn0x0) old;
+  let code := put (lit bn0x8) (lit bn0x10b0008ffffffff) cs;
+  let long := put (lit bn0x10) (lit bn0x101010000) code;
+  let ss := put (lit bn0x78) (lit bn0x0) long;
+  let data := put (lit bn0x80) (lit bn0x1030010ffffffff) ss;
+  away (BNEq D (put (lit bn0x88) (lit bn0x100010100) data) old)
+    (fun (a : miss (lit bn0x0)) (b : miss (lit bn0x8)) (c : miss (lit bn0x10))
+      (d : miss (lit bn0x78)) (e : miss (lit bn0x80)) (f : miss (lit bn0x88)) =>
+    step (lit bn0x88) (lit bn0x100010100) data f (step (lit bn0x80) (lit bn0x1030010ffffffff) ss e
+      (step (lit bn0x78) (lit bn0x0) long d (step (lit bn0x10) (lit bn0x101010000) code c
+      (step (lit bn0x8) (lit bn0x10b0008ffffffff) cs b (keep (lit bn0x0) (lit bn0x0) old a))))))

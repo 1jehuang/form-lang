@@ -68,6 +68,7 @@ prove BankServicePump bsPumpTwoRun bsPumpLeaf
 prove BankServiceQuantum BQQuantumChecked BQRequiredChecked bqRearm bqStay bsQuantumLeaf
 prove BankLive blFrozenStep blNoRestore blInduct bankLiveRuns bankLiveSuffix
 prove BankLiveReset bankLiveReset
+prove BankNeutral bnPost bnNoCarry
 prove BankLiveSwap bankLiveExchange
 prove BankLiveQuantum blqStops blqLift bankQuantumRuns blqSpent blqNoDouble blqPair
 prove BankCold bcVia bcStop bcWindow bcLedger bankColdChecked

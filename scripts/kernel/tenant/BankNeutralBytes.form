@@ -1,0 +1,78 @@
+import BankNeutralWords
+
+# Substitutive equality. In particular neither equality of bytes nor
+# agreement of the two worlds is a caller-supplied relation.
+def BNEq (A : Type1) (x y : A) : Prop := forall (P : A -> Prop), P x -> P y
+
+theorem bnRefl (A : Type1) (x : A) : BNEq A x x := fun (P : A -> Prop) (p : P x) => p
+
+theorem bnFlip (A : Type1) (x y : A) (e : BNEq A x y) : BNEq A y x :=
+  e (fun (v : A) => BNEq A v x) (bnRefl A x)
+
+theorem bnThen (A : Type1) (x y z : A) (xy : BNEq A x y) (yz : BNEq A y z) : BNEq A x z :=
+  yz (BNEq A x) xy
+
+theorem bnMeet (A : Type1) (x y z : A) (xz : BNEq A x z) (yz : BNEq A y z) : BNEq A x y :=
+  bnThen A x z y xz (bnFlip A y z yz)
+
+def BNBoth (A B : Prop) : Prop := forall (T : Prop), (A -> B -> T) -> T
+
+theorem bnBoth (A B : Prop) (a : A) (b : B) : BNBoth A B := fun (T : Prop) (k : A -> B -> T) => k a b
+
+# Byte-addressed host RAM. Interpret V by unsigned machine words, D by
+# bytes, plus and delta by modular addition and subtraction, and part v i
+# by byte i of v, little endian (only used for i below the store width).
+# 'pick a b' selects on a < b. Objects must be live and not wrap. delta
+# is NOT saturating subtraction: p below base is not at offset zero.
+def BNSelect (V D : Type1) (less : V -> V -> Prop) (pick : V -> V -> D -> D -> D) : Prop :=
+  forall (P : D -> Prop), PortSplit V D less pick P
+
+def BNIn (V : Type1) (delta : V -> V -> V) (less : V -> V -> Prop) (base n p : V) : Prop :=
+  less (delta p base) n
+
+def bnByte (V D : Type1) (plus delta : V -> V -> V) (pick : V -> V -> D -> D -> D)
+    (part : V -> V -> D) (p n base off value : V) (old : D) : D :=
+  let i := delta p (plus base off);
+  pick i n (part value i) old
+
+def bnWrite (V D : Type1) (plus delta : V -> V -> V) (pick : V -> V -> D -> D -> D)
+    (part : V -> V -> D) (n base off value : V) (mem : V -> D) : V -> D :=
+  fun (p : V) => bnByte V D plus delta pick part p n base off value (mem p)
+
+# bankCopy reads the source before replacing the destination. For the
+# actual cld; rep movsb implementation this requires disjoint ranges.
+def bnCopy (V D : Type1) (plus delta : V -> V -> V) (pick : V -> V -> D -> D -> D)
+    (dest src n : V) (mem : V -> D) : V -> D :=
+  fun (p : V) =>
+    let i := delta p dest;
+    pick i n (mem (plus src i)) (mem p)
+
+theorem bnTake (V D : Type1) (less : V -> V -> Prop) (pick : V -> V -> D -> D -> D)
+    (split : BNSelect V D less pick) (i n : V) (yes no : D) (hit : less i n) : BNEq D (pick i n yes no) yes :=
+  split (fun (v : D) => BNEq D v yes) i n yes no (fun (ok : less i n) => bnRefl D yes)
+    (fun (miss : PortNot (less i n)) => miss hit (BNEq D no yes))
+
+theorem bnKeep (V D : Type1) (less : V -> V -> Prop) (pick : V -> V -> D -> D -> D)
+    (split : BNSelect V D less pick) (i n : V) (yes no : D) (miss : PortNot (less i n)) :
+    BNEq D (pick i n yes no) no :=
+  split (fun (v : D) => BNEq D v no) i n yes no
+    (fun (hit : less i n) => miss hit (BNEq D yes no)) (fun (ok : PortNot (less i n)) => bnRefl D no)
+
+theorem bnCopied (V D : Type1) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (split : BNSelect V D less pick)
+    (dest src n p i : V) (mem : V -> D) (index : BNEq V (delta p dest) i) (hit : less i n) :
+    BNEq D (bnCopy V D plus delta pick dest src n mem p) (mem (plus src i)) :=
+  let value := mem (plus src i);
+  bnFlip V (delta p dest) i index (fun (j : V) => BNEq D (pick j n (mem (plus src j)) (mem p)) value)
+    (bnTake V D less pick split i n value (mem p) hit)
+
+# A hit is public even if the old field itself was not zero. On a miss
+# it suffices to establish equality of the previous byte. No function
+# extensionality or blanket assumption about preserving a whole image.
+theorem bnOverlay (V D : Type1) (less : V -> V -> Prop) (pick : V -> V -> D -> D -> D)
+    (split : BNSelect V D less pick) (i n : V) (value x y : D)
+    (prior : PortNot (less i n) -> BNEq D x y) : BNEq D (pick i n value x) (pick i n value y) :=
+  split (fun (v : D) => BNEq D v (pick i n value y)) i n value x
+    (fun (hit : less i n) => bnFlip D (pick i n value y) value (bnTake V D less pick split i n value y hit))
+    (fun (miss : PortNot (less i n)) => bnMeet D x (pick i n value y) y (prior miss)
+      (bnKeep V D less pick split i n value y miss))

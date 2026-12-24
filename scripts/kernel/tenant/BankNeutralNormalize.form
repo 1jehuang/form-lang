@@ -1,0 +1,87 @@
+import BankNeutralImages
+
+# Scalar laws, concrete object separation and initialization are distinct
+# preconditions. No precondition reaches into the post-state, assumes an
+# equality between two old stacks/CPUs, or grants a successful call.
+def BNWords (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (zero : D) : Prop :=
+  forall (T : Prop), (PortNot (BNEq V (lit bn0x0) (lit bn0x1)) -> BNSelect V D less pick ->
+    BNZeroWord V D lit less part zero -> BNExtent V lit plus delta less -> T) -> T
+
+def BNLayout (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (obs blank ram g f r : V) : Prop :=
+  forall (T : Prop), (BNFreeSeed V lit plus delta less obs blank ram g f r ->
+    BNClearRam V lit plus delta less ram g f r -> BNClearBoot V lit plus delta less ram ->
+    BNRecords V lit plus delta less obs ram g f r -> T) -> T
+
+def BNReady (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (blank g f : V) (zero : D) (fixed m : V -> D) : Prop :=
+  forall (T : Prop), (BNSeed V D lit plus less blank zero fixed m ->
+    BNCleanG V D lit plus delta less g zero m -> BNCleanF V D lit plus delta less f zero m -> T) -> T
+
+def BNNormal (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (obs blank ram g f r : V)
+    (zero : D) (fixed : V -> D) (x y : BNWorld (V -> D)) : Prop :=
+  let old := bnHost (V -> D) x;
+  BNBoth (BNRamLaw V D lit plus delta less pick part obs blank ram g f r zero fixed old (bnHost (V -> D) y))
+    (BNCpuLaw V D lit plus delta less pick part g f r zero old y)
+
+# The operational boundary is BNExec, which includes BNResume, which in
+# turn runs Plan_bankReset and all five actual callees. The witness of y
+# is supplied by that evaluation. It is NOT postulated to be bnEnd.
+theorem bnNormalize (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (obs blank ram g f r : V)
+    (zero : D) (fixed : V -> D) (x y : BNWorld (V -> D))
+    (words : BNWords V D lit plus delta less pick part zero)
+    (layout : BNLayout V lit plus delta less obs blank ram g f r)
+    (ready : BNReady V D lit plus delta less blank g f zero fixed (bnHost (V -> D) x))
+    (run : BNExec V D lit plus delta pick part obs blank ram g f r x y) :
+    BNNormal V D lit plus delta less pick part obs blank ram g f r zero fixed x y :=
+  let old := bnHost (V -> D) x;
+  let end := bnEnd V D lit plus delta pick part obs blank ram g f r x;
+  let goal := BNNormal V D lit plus delta less pick part obs blank ram g f r zero fixed x;
+  let memory := BNRamLaw V D lit plus delta less pick part obs blank ram g f r zero fixed old (bnHost (V -> D) end);
+  let cpu := BNCpuLaw V D lit plus delta less pick part g f r zero old end;
+  words (goal y) (fun (different : PortNot (BNEq V (lit bn0x0) (lit bn0x1))) (split : BNSelect V D less pick)
+      (zeros : BNZeroWord V D lit less part zero) (extent : BNExtent V lit plus delta less) =>
+    let eq := bnResolve V D lit plus delta pick part obs blank ram g f r x y different run;
+    eq goal (layout (goal end) (fun (free : BNFreeSeed V lit plus delta less obs blank ram g f r)
+        (clear : BNClearRam V lit plus delta less ram g f r) (far : BNClearBoot V lit plus delta less ram)
+        (areas : BNRecords V lit plus delta less obs ram g f r) =>
+      ready (goal end) (fun (seed : BNSeed V D lit plus less blank zero fixed old)
+          (initialG : BNCleanG V D lit plus delta less g zero old) (initialF : BNCleanF V D lit plus delta less f zero old) =>
+        bnBoth memory cpu
+          (bnRamLaw V D lit plus delta less pick part split obs blank ram g f r x zero fixed zeros extent free clear far seed)
+          (bnCpuLaw V D lit plus delta less pick part split obs blank ram g f r x zero areas initialG initialF)))))
+
+# A successful reset re-establishes the three initial buffer hypotheses.
+# No second allocation or re-zeroing is assumed. Intervening activity must
+# preserve these buffers for a later turn. No such claim for failed resets.
+theorem bnReuse (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (obs blank ram g f r : V) (zero : D) (fixed : V -> D) (x y : BNWorld (V -> D))
+    (normal : BNNormal V D lit plus delta less pick part obs blank ram g f r zero fixed x y) :
+    BNReady V D lit plus delta less blank g f zero fixed (bnHost (V -> D) y) :=
+  let M := V -> D;
+  let old := bnHost M x;
+  let m := bnHost M y;
+  let memory := BNRamLaw V D lit plus delta less pick part obs blank ram g f r zero fixed old m;
+  let cpu := BNCpuLaw V D lit plus delta less pick part g f r zero old y;
+  let src := BNSeed V D lit plus less blank zero fixed m;
+  let takeBuf := fun (a b : D) (h : BNDual D a b zero) =>
+    h (BNEq D b zero) (fun (aok : BNEq D a zero) (bok : BNEq D b zero) => bok);
+  fun (T : Prop) (take : src -> BNCleanG V D lit plus delta less g zero m -> BNCleanF V D lit plus delta less f zero m -> T) =>
+    normal T (fun (mem : memory) (regs : cpu) =>
+      let retained := mem src (fun (boot : BNFirstPages V D lit plus delta less pick ram zero fixed m)
+        (stack : BNStack V D lit plus delta less pick part ram zero m) (sp : BNBootSP V D lit plus less ram zero m)
+        (seed : src) (frame : forall (p : V), BNFree V lit plus delta less obs ram g f r p -> BNEq D (m p) (old p)) => seed);
+      regs T (fun (reg : BNGeneralLaw V D lit plus delta less pick part g zero y)
+          (fp : BNFloatLaw V D lit plus delta less pick part f zero y)
+          (ctl : BNSpecialLaw V D lit plus delta less pick part r old y) =>
+        let a := bnZeroG V D lit plus delta less pick part split g zero y reg;
+        let b := bnZeroF V D lit plus delta less pick part split f zero y fp;
+        take retained
+          (fun (i : V) (h : less i (lit bn0x90)) (off : BNOffG V lit plus delta less g (plus g i)) =>
+            takeBuf (bnRegs M y i) (m (plus g i)) (a i h off))
+          (fun (i : V) (h : less i (lit bn0x1a0)) (off : BNOffF V lit plus delta less f (plus f i)) =>
+            takeBuf (bnFpu M y i) (m (plus f i)) (b i h off))))

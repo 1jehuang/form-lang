@@ -1,0 +1,108 @@
+import BankNeutralRam
+
+# Exact kvm_regs, kvm_fpu and kvm_sregs record sizes. Input-buffer
+# cleanliness applies ONLY to bytes outside the fixed writes. In particular
+# there is no precondition on any byte of the departing CPU images.
+def BNCleanG (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (g : V) (zero : D) (m : V -> D) : Prop :=
+  forall (i : V), less i (lit bn0x90) -> BNOffG V lit plus delta less g (plus g i) -> BNEq D (m (plus g i)) zero
+
+def BNCleanF (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (f : V) (zero : D) (m : V -> D) : Prop :=
+  forall (i : V), less i (lit bn0x1a0) -> BNOffF V lit plus delta less f (plus f i) -> BNEq D (m (plus f i)) zero
+
+def BNGeneralLaw (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (g : V) (zero : D) (y : BNWorld (V -> D)) : Prop :=
+  forall (i : V), less i (lit 0x90) ->
+    BNDual D (bnRegs (V -> D) y i) (bnHost (V -> D) y (plus g i)) (bnGByte V D lit plus delta pick part g (plus g i) zero)
+
+def BNFloatLaw (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (f : V) (zero : D) (y : BNWorld (V -> D)) : Prop :=
+  forall (i : V), less i (lit 0x1a0) ->
+    BNDual D (bnFpu (V -> D) y i) (bnHost (V -> D) y (plus f i)) (bnFByte V D lit plus delta pick part f (plus f i) zero)
+
+def BNSpecialLaw (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (r : V) (old : V -> D) (y : BNWorld (V -> D)) : Prop :=
+  forall (i : V), less i (lit 0x138) -> forall (v : D), (BNOffS V lit plus delta less r (plus r i) ->
+    BNEq D (old (plus r i)) v) ->
+    BNDual D (bnSregs (V -> D) y i) (bnHost (V -> D) y (plus r i)) (bnSByte V D lit plus delta pick part r (plus r i) v)
+
+# No payload-dependent premises in the separation condition.
+def BNRecords (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (obs ram g f r : V) : Prop :=
+  forall (T : Prop),
+    ((forall (i : V), less i (lit bn0x90) -> BNZoneG V lit plus delta less obs ram f r (plus g i)) ->
+     (forall (i : V), less i (lit bn0x1a0) -> BNZoneF V lit plus delta less obs ram g r (plus f i)) ->
+     (forall (i : V), less i (lit bn0x138) -> BNZoneS V lit plus delta less obs ram g f (plus r i)) -> T) -> T
+
+def BNCpuLaw (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (g f r : V) (zero : D)
+    (old : V -> D) (y : BNWorld (V -> D)) : Prop :=
+  forall (T : Prop), (BNGeneralLaw V D lit plus delta less pick part g zero y ->
+    BNFloatLaw V D lit plus delta less pick part f zero y ->
+    BNSpecialLaw V D lit plus delta less pick part r old y -> T) -> T
+
+theorem bnCpuLaw (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (obs blank ram g f r : V) (x : BNWorld (V -> D)) (zero : D)
+    (areas : BNRecords V lit plus delta less obs ram g f r)
+    (initialG : BNCleanG V D lit plus delta less g zero (bnHost (V -> D) x))
+    (initialF : BNCleanF V D lit plus delta less f zero (bnHost (V -> D) x)) :
+    BNCpuLaw V D lit plus delta less pick part g f r zero (bnHost (V -> D) x)
+      (bnEnd V D lit plus delta pick part obs blank ram g f r x) :=
+  let y := bnEnd V D lit plus delta pick part obs blank ram g f r x;
+  let old := bnHost (V -> D) x;
+  let general := bnImageG V D lit plus delta less pick part split obs blank ram g f r;
+  let float := bnImageF V D lit plus delta less pick part split obs blank ram g f r;
+  let segments := bnImageS V D lit plus delta less pick part split obs blank ram g f r;
+  fun (T : Prop) (take : BNGeneralLaw V D lit plus delta less pick part g zero y ->
+      BNFloatLaw V D lit plus delta less pick part f zero y ->
+      BNSpecialLaw V D lit plus delta less pick part r old y -> T) =>
+    areas T (fun (gs : forall (i : V), less i (lit bn0x90) -> BNZoneG V lit plus delta less obs ram f r (plus g i))
+        (fs : forall (i : V), less i (lit bn0x1a0) -> BNZoneF V lit plus delta less obs ram g r (plus f i))
+        (rs : forall (i : V), less i (lit bn0x138) -> BNZoneS V lit plus delta less obs ram g f (plus r i)) =>
+      take (fun (i : V) (h : less i (lit bn0x90)) => general i x zero (gs i h) (initialG i h))
+        (fun (i : V) (h : less i (lit bn0x1a0)) => float i x zero (fs i h) (initialF i h))
+        (fun (i : V) (h : less i (lit bn0x138)) (v : D) => segments i x v (rs i h)))
+
+# Direct zero statements for all non-fixed offsets. Both the installed
+# image and the host buffer are clean, even after a previous reset.
+theorem bnZeroG (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (g : V) (zero : D) (y : BNWorld (V -> D)) (law : BNGeneralLaw V D lit plus delta less pick part g zero y)
+    (i : V) (h : less i (lit bn0x90)) (miss : BNOffG V lit plus delta less g (plus g i)) :
+    BNDual D (bnRegs (V -> D) y i) (bnHost (V -> D) y (plus g i)) zero :=
+  let p := plus g i;
+  bnDualStep D (bnRegs (V -> D) y i) (bnHost (V -> D) y p) (bnGByte V D lit plus delta pick part g p zero) zero
+    (law i h) (bnFrameG V D lit plus delta less pick part split g p zero miss)
+
+theorem bnZeroF (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (f : V) (zero : D) (y : BNWorld (V -> D)) (law : BNFloatLaw V D lit plus delta less pick part f zero y)
+    (i : V) (h : less i (lit bn0x1a0)) (miss : BNOffF V lit plus delta less f (plus f i)) :
+    BNDual D (bnFpu (V -> D) y i) (bnHost (V -> D) y (plus f i)) zero :=
+  let p := plus f i;
+  bnDualStep D (bnFpu (V -> D) y i) (bnHost (V -> D) y p) (bnFByte V D lit plus delta pick part f p zero) zero
+    (law i h) (bnFrameF V D lit plus delta less pick part split f p zero miss)
+
+# Outside CS/SS the installed and host SREGS bytes equal the original
+# staged image, rather than the departing CPU. This includes CR3 and the
+# interrupt bitmap as bytes of the record, not a hardware behavior claim.
+theorem bnKeepS (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (r : V) (old : V -> D) (y : BNWorld (V -> D)) (law : BNSpecialLaw V D lit plus delta less pick part r old y)
+    (i : V) (h : less i (lit bn0x138)) (miss : BNOffS V lit plus delta less r (plus r i)) :
+    BNDual D (bnSregs (V -> D) y i) (bnHost (V -> D) y (plus r i)) (old (plus r i)) :=
+  let p := plus r i;
+  let v := old p;
+  let kept := law i h v (fun (off : BNOffS V lit plus delta less r p) => bnRefl D v);
+  bnDualStep D (bnSregs (V -> D) y i) (bnHost (V -> D) y p) (bnSByte V D lit plus delta pick part r p v) v
+    kept (bnFrameS V D lit plus delta less pick part split r p v miss)
+
+theorem bnFixedS (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (r : V) (old : V -> D) (y : BNWorld (V -> D))
+    (law : BNSpecialLaw V D lit plus delta less pick part r old y) (zero : D)
+    (i : V) (h : less i (lit bn0x138)) (hit : PortNot (BNOffS V lit plus delta less r (plus r i))) :
+    BNDual D (bnSregs (V -> D) y i) (bnHost (V -> D) y (plus r i))
+      (bnSByte V D lit plus delta pick part r (plus r i) zero) :=
+  law i h zero (fun (off : BNOffS V lit plus delta less r (plus r i)) => hit off (BNEq D (old (plus r i)) zero))

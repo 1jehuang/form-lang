@@ -49,6 +49,7 @@ the pinned `form --check` and the listed theorems are reported as checked by ter
 | `BankCold` | Seeding returns 1 only after a completed stop with the exact CS and CR4, a bounded and aligned frontier, and matching ceiling and pairing words. At that point B's globals and used heap equal the public bytes, B's remaining heap is zero, and A and every other byte in the flat map are unchanged |
 | `BankSwap`, `BankSwapTrace` | The order and guards of an exchange, including every refusal prefix |
 | `BankLiveSwap`, `BankLiveReset` | A successful exchange lands on the selected owner, and a reset is required before resuming |
+| `BankNeutral` | After any two successful resets, from different earlier states, the seed prefix, the whole supervisor stack, the saved user stack pointer, and the general and FPU register images are byte-for-byte equal. `KVM_SREGS` bytes the reset does not patch keep the values staged before it. This theorem does not say which owner staged them |
 | `BankLive` | Over every finite run of successful turns, a retired bank is never selected again and the owner, closed and failure words stay consistent |
 | `BankLiveQuantum` | A rotation can be deferred at most once. The second call is indexed at the owner and masks the first call leaves |
 | `BankService*` | Commands and mailbox data are attributed to the installed owner, including the two-run projection |
@@ -61,6 +62,10 @@ These theorems have premises that the build does not discharge:
 * `BankCold` assumes that A's initial image holds the public bytes, that B's
   unallocated heap starts zeroed, that the copied regions are disjoint, mapped
   and do not wrap, and that `rep movsb` copies exactly the requested range.
+* `BankNeutral` covers a reset that returned success on a stopped vCPU, with the
+  same public seed and untouched zero buffers in both runs. It does not cover
+  vCPU or device state outside the three tracked KVM images, the host's own copy
+  of the departing registers, or what success or failure itself reveals.
 * The guest supervisor, host kernel, CPU, assembler and linker are trusted.
 
 The theorems cover finite executions and safety only. They do not claim timing,

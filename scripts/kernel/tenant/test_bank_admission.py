@@ -108,7 +108,7 @@ class Admission(unittest.TestCase):
         run(tree, 'sha256sum', '-c', '--strict', '--status', host / 'launcher.sha256')
         for path in (host / 'BankSwapTrace.form', host / 'BankClean.form', kernel / 'HandoffContext.form',
                      host / 'BankService.form', host / 'BankServiceData.form', host / 'BankServicePump.form',
-                     host / 'BankServiceQuantum.form', host / 'LaunchTimer.form', host / 'BankQuantum.form',
+                     host / 'BankServiceQuantum.form', host / 'LaunchTimer.form', host / 'BankQuantum.form', host / 'BankNeutral.form',
                      host / 'bank-quote.awk', host / 'launcher.sh', host / 'launcher.sha256'):
             with self.subTest(file=path.name):
                 original = path.read_bytes()
@@ -194,6 +194,20 @@ class Admission(unittest.TestCase):
         run(src, self.compiler, '--check', '--architecture', repin(src), 'BankIO.form')
         run(src, self.compiler, '--check', 'BankServiceBurst.form',
             bad='declaration bsBurstCoupled failed type checking')
+
+    def test_reset_residue(self):
+        # Leave one departing seed byte uncleared in the code, the plan and
+        # both uses in its law. All of those agree. The two-run proof must not.
+        src = self.fresh() / 'src'
+        shutil.copytree(self.src, src)
+        for name, count in [('BankClean', 1), ('BankCleanFlow', 1), ('BankCleanLaw', 2)]:
+            path = src / (name + '.form')
+            text = path.read_text()
+            self.assertEqual(text.count('0x4b000'), count)
+            path.write_text(text.replace('0x4b000', '0x4afff'))
+        run(src, self.compiler, '--check', '--architecture', repin(src), 'BankClean.form')
+        run(src, self.compiler, '--check', 'BankNeutral.form',
+            bad='declaration bnExactRebuild failed type checking')
 
     def quote(self, edits=(), symbols=None, lengths=None, *, bad=None):
         root = self.fresh()

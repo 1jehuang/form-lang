@@ -1,0 +1,211 @@
+import BankNeutralBytes
+
+# The public image, given independently of bankSkeleton. One stencil for
+# whole memories and individual bytes. There is no saved RBP or data from
+# the observed CPU among its nine inputs.
+def bnLinks (V X : Type1) (lit : W64 -> V) (put : V -> V -> X -> X) (x : X) : X :=
+  let site := put (lit 0x0) (lit 0x117c0a) x;
+  let arena := put (lit 0x28) (lit 0x16e000) site;
+  let stack := put (lit 0x38) (lit 0x16dec0) arena;
+  let scan := put (lit 0x40) (lit 0x117883) stack;
+  let saved := put (lit 0x90) (lit 0x16df50) scan;
+  let root := put (lit 0x98) (lit 0x16df40) saved;
+  let signal := put (lit 0xa0) (lit 0x1014cb) root;
+  let frame := put (lit 0x110) (lit 0x16df50) signal;
+  put (lit 0x120) (lit 0x1004bd) frame
+
+def bnRestack (V X : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (copy put : V -> V -> V -> X -> X) (blank ram : V) (x : X) : X :=
+  let z := lit 0x0;
+  let clean := copy (plus ram (lit 0x123000)) blank (lit 0x4b000) x;
+  let boot := put (plus ram (lit 0x123050)) z z clean;
+  bnLinks V X lit (put (plus ram (lit 0x16de28))) boot
+
+# Operational interpretation shared with the full reset. Each primitive
+# consumes the state produced by its predecessor. No assumption is made
+# about the return register left behind by the assembly copy.
+def BNResult (Y : Type) (a b : Y) : Prop := forall (P : Y -> Prop), P a -> P b
+
+theorem bnResult (Y : Type) (y : Y) : BNResult Y y y := fun (P : Y -> Prop) (h : P y) => h
+
+def bnPut (V X : Type1) (Y : Type) (store : V -> V -> V -> X -> X)
+    (p o v : V) (k : X -> Y) (x : X) : Y := k (store p o v x)
+
+def bnMove (V X : Type1) (Y : Type) (copy : V -> V -> V -> X -> X) (ignored : X -> V)
+    (to from n : V) (k : V -> X -> Y) (x : X) : Y := k (ignored x) (copy to from n x)
+
+theorem bnExactRebuild (V X : Type1) (Y : Type) (lit : W64 -> V) (k : V -> X -> Y)
+    (eq lt : V -> V -> (X -> Y) -> (X -> Y) -> X -> Y)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> X -> Y) -> X -> Y)
+    (write8 write16 write32 : V -> V -> V -> (X -> Y) -> X -> Y)
+    (copy put : V -> V -> V -> X -> X) (ignored : X -> V) (blank ram : V) (x : X) :
+    BNResult Y (Plan_bankRebuild V (X -> Y) lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 (bnPut V X Y put)
+      (bnMove V X Y copy ignored) blank ram x)
+      (k (lit bn0x1) (bnRestack V X lit plus copy put blank ram x)) :=
+  bnResult Y (k (lit bn0x1) (bnRestack V X lit plus copy put blank ram x))
+
+# Framing a query outside the approved nine qwords. These obligations
+# are ONLY inequalities on addresses, with no reference to memory values.
+def BNAwayLinks (V : Type1) (lit : W64 -> V) (miss : V -> Prop) : Prop :=
+  forall (T : Prop), (miss (lit bn0x0) -> miss (lit bn0x28) -> miss (lit bn0x38) ->
+    miss (lit bn0x40) -> miss (lit bn0x90) -> miss (lit bn0x98) -> miss (lit bn0xa0) ->
+    miss (lit bn0x110) -> miss (lit bn0x120) -> T) -> T
+
+theorem bnLinksFrame (V D : Type1) (lit : W64 -> V) (put : V -> V -> D -> D) (miss : V -> Prop)
+    (keep : forall (o v : V) (x : D), miss o -> BNEq D (put o v x) x)
+    (old : D) (away : BNAwayLinks V lit miss) : BNEq D (bnLinks V D lit put old) old :=
+  let step := fun (o v : V) (x : D) (m : miss o) (e : BNEq D x old) =>
+    bnThen D (put o v x) x old (keep o v x m) e;
+  let site := put (lit bn0x0) (lit bn0x117c0a) old;
+  let arena := put (lit bn0x28) (lit bn0x16e000) site;
+  let stack := put (lit bn0x38) (lit bn0x16dec0) arena;
+  let scan := put (lit bn0x40) (lit bn0x117883) stack;
+  let saved := put (lit bn0x90) (lit bn0x16df50) scan;
+  let root := put (lit bn0x98) (lit bn0x16df40) saved;
+  let signal := put (lit bn0xa0) (lit bn0x1014cb) root;
+  let frame := put (lit bn0x110) (lit bn0x16df50) signal;
+  away (BNEq D (bnLinks V D lit put old) old)
+    (fun (a : miss (lit bn0x0)) (b : miss (lit bn0x28)) (c : miss (lit bn0x38)) (d : miss (lit bn0x40))
+      (e : miss (lit bn0x90)) (f : miss (lit bn0x98)) (g : miss (lit bn0xa0)) (h : miss (lit bn0x110)) (i : miss (lit bn0x120)) =>
+      step (lit bn0x120) (lit bn0x1004bd) frame i (step (lit bn0x110) (lit bn0x16df50) signal h
+        (step (lit bn0xa0) (lit bn0x1014cb) root g (step (lit bn0x98) (lit bn0x16df40) saved f
+        (step (lit bn0x90) (lit bn0x16df50) scan e (step (lit bn0x40) (lit bn0x117883) stack d
+        (step (lit bn0x38) (lit bn0x16dec0) arena c (step (lit bn0x28) (lit bn0x16e000) site b
+        (keep (lit bn0x0) (lit bn0x117c0a) old a)))))))))
+
+# Template hypothesis. The trusted seed supplies the first eleven pages
+# once. The remaining 256 KiB are zero. There is no hypothesis on the
+# previous contents of the destination, not even its bootUserSP.
+def BNPrefix (V D : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (blank : V) (fixed m : V -> D) : Prop :=
+  forall (i : V), less i (lit bn0xb000) -> BNEq D (m (plus blank i)) (fixed i)
+
+def BNTail (V D : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (blank : V) (zero : D) (m : V -> D) : Prop :=
+  forall (i : V), less i (lit bn0x40000) -> BNEq D (m (plus blank (plus (lit bn0xb000) i))) zero
+
+def BNZeroWord (V D : Type1) (lit : W64 -> V) (less : V -> V -> Prop) (part : V -> V -> D) (zero : D) : Prop :=
+  forall (i : V), less i (lit bn0x8) -> BNEq D (part (lit bn0x0) i) zero
+
+def bnBoot (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (ram : V) : V :=
+  plus (plus ram (lit bn0x123050)) (lit bn0x0)
+
+def BNMiss (V : Type1) (plus delta : V -> V -> V) (less : V -> V -> Prop) (p n base off : V) : Prop :=
+  PortNot (BNIn V delta less (plus base off) n p)
+
+def BNOffLinks (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop) (ram p : V) : Prop :=
+  BNAwayLinks V lit (BNMiss V plus delta less p (lit bn0x8) (plus ram (lit bn0x16de28)))
+
+def BNOffRam (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop) (ram p : V) : Prop :=
+  forall (T : Prop), (PortNot (BNIn V delta less (plus ram (lit bn0x123000)) (lit bn0x4b000) p) ->
+    PortNot (BNIn V delta less (bnBoot V lit plus ram) (lit bn0x8) p) ->
+    BNOffLinks V lit plus delta less ram p -> T) -> T
+
+def bnRestacked (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) : V -> V -> (V -> D) -> V -> D :=
+  bnRestack V (V -> D) lit plus (bnCopy V D plus delta pick) (bnWrite V D plus delta pick part (lit bn0x8))
+
+def bnStackByte (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (ram p : V) : D -> D :=
+  bnLinks V D lit (bnByte V D plus delta pick part p (lit bn0x8) (plus ram (lit bn0x16de28)))
+
+theorem bnFrameByte (V D : Type1) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (p n base off value : V) (old : D) (miss : BNMiss V plus delta less p n base off) :
+    BNEq D (bnByte V D plus delta pick part p n base off value old) old :=
+  let i := delta p (plus base off);
+  bnKeep V D less pick split i n (part value i) old miss
+
+theorem bnFrameLinks (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (ram p : V) (old : D) (away : BNOffLinks V lit plus delta less ram p) :
+    BNEq D (bnStackByte V D lit plus delta pick part ram p old) old :=
+  let q := lit bn0x8;
+  let sp := plus ram (lit bn0x16de28);
+  bnLinksFrame V D lit (bnByte V D plus delta pick part p q sp) (BNMiss V plus delta less p q sp)
+    (bnFrameByte V D plus delta less pick part split p q sp) old away
+
+# All 0x40000 bytes: after copying the zero tail, even the scratch store
+# (which also writes zero) cannot reintroduce an old value. Then write
+# exactly the nine constants. The right hand side has no memory argument.
+theorem bnStackPublic (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (blank ram p j : V) (zero : D) (m : V -> D) (zeros : BNZeroWord V D lit less part zero)
+    (clear : BNTail V D lit plus less blank zero m) (hit : less j (lit bn0x40000))
+    (index : BNEq V (delta p (plus ram (lit bn0x123000))) (plus (lit bn0xb000) j))
+    (fit : less (plus (lit bn0xb000) j) (lit bn0x4b000)) :
+    BNEq D (bnRestacked V D lit plus delta pick part blank ram m p)
+      (bnStackByte V D lit plus delta pick part ram p zero) :=
+  let base := plus ram (lit bn0x123000);
+  let n := lit bn0x4b000;
+  let offset := plus (lit bn0xb000) j;
+  let clean := bnCopy V D plus delta pick base blank n m p;
+  let moved := bnCopied V D plus delta less pick split base blank n p offset m index fit;
+  let z := lit bn0x0;
+  let q := lit bn0x8;
+  let i := delta p (bnBoot V lit plus ram);
+  let boot := pick i q (part z i) clean;
+  let links := bnStackByte V D lit plus delta pick part ram p;
+  let scrub := split (fun (v : D) => BNEq D v zero) i q (part z i) clean (zeros i)
+    (fun (miss : PortNot (less i q)) => bnThen D clean (m (plus blank offset)) zero moved (clear j hit));
+  scrub (fun (v : D) => BNEq D (links boot) (links v)) (bnRefl D (links boot))
+
+# Eight bootUserSP bytes, including the high end. No premise on their
+# former contents. The link addresses must be away from the query.
+theorem bnBootPublic (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (blank ram p : V) (zero : D) (m : V -> D) (zeros : BNZeroWord V D lit less part zero)
+    (hit : BNIn V delta less (bnBoot V lit plus ram) (lit bn0x8) p) (away : BNOffLinks V lit plus delta less ram p) :
+    BNEq D (bnRestacked V D lit plus delta pick part blank ram m p) zero :=
+  let clean := bnCopy V D plus delta pick (plus ram (lit bn0x123000)) blank (lit bn0x4b000) m p;
+  let i := delta p (bnBoot V lit plus ram);
+  let q := lit bn0x8;
+  let v := part (lit bn0x0) i;
+  let boot := pick i q v clean;
+  bnThen D (bnStackByte V D lit plus delta pick part ram p boot) boot zero
+    (bnFrameLinks V D lit plus delta less pick part split ram p boot away)
+    (bnThen D boot v zero (bnTake V D less pick split i q v clean hit) (zeros i hit))
+
+theorem bnRamFrame (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (blank ram p : V) (m : V -> D) (away : BNOffRam V lit plus delta less ram p) :
+    BNEq D (bnRestacked V D lit plus delta pick part blank ram m p) (m p) :=
+  let base := plus ram (lit bn0x123000);
+  let j := delta p base;
+  let n := lit bn0x4b000;
+  let clean := bnCopy V D plus delta pick base blank n m p;
+  let i := delta p (bnBoot V lit plus ram);
+  let q := lit bn0x8;
+  let v := part (lit bn0x0) i;
+  let boot := pick i q v clean;
+  let final := bnStackByte V D lit plus delta pick part ram p boot;
+  away (BNEq D final (m p)) (fun (out : PortNot (less j n)) (off : PortNot (less i q))
+      (far : BNOffLinks V lit plus delta less ram p) =>
+    bnThen D final boot (m p) (bnFrameLinks V D lit plus delta less pick part split ram p boot far)
+      (bnThen D boot clean (m p) (bnKeep V D less pick split i q v clean off)
+        (bnKeep V D less pick split j n (m (plus blank j)) (m p) out)))
+
+# Every non-scratch byte of the eleven pages is restored byte-for-byte
+# from the public GDT/TSS/IDT and boot-table seed. In particular the
+# initial destination is arbitrary. bnBootPublic handles the exception.
+theorem bnPrefixPublic (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (blank ram p j : V) (fixed m : V -> D) (seed : BNPrefix V D lit plus less blank fixed m)
+    (hit : less j (lit bn0xb000)) (index : BNEq V (delta p (plus ram (lit bn0x123000))) j)
+    (fit : less j (lit bn0x4b000)) (miss : PortNot (BNIn V delta less (bnBoot V lit plus ram) (lit bn0x8) p))
+    (away : BNOffLinks V lit plus delta less ram p) :
+    BNEq D (bnRestacked V D lit plus delta pick part blank ram m p) (fixed j) :=
+  let base := plus ram (lit bn0x123000);
+  let n := lit bn0x4b000;
+  let clean := bnCopy V D plus delta pick base blank n m p;
+  let copied := bnCopied V D plus delta less pick split base blank n p j m index fit;
+  let i := delta p (bnBoot V lit plus ram);
+  let q := lit bn0x8;
+  let v := part (lit bn0x0) i;
+  let boot := pick i q v clean;
+  let final := bnStackByte V D lit plus delta pick part ram p boot;
+  bnThen D final boot (fixed j) (bnFrameLinks V D lit plus delta less pick part split ram p boot away)
+    (bnThen D boot clean (fixed j) (bnKeep V D less pick split i q v clean miss)
+      (bnThen D clean (m (plus blank j)) (fixed j) copied (seed j hit)))

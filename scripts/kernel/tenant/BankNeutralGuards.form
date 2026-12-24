@@ -1,0 +1,204 @@
+import BankNeutralPlan
+
+# Constructive operational branch: a derivation supplies the equality or
+# its refutation AND the derivation of the selected continuation. There is
+# no assumed branch oracle, totality, or decidable equality on abstract V.
+def BNFalse : Prop := forall (T : Prop), T
+
+def BNIf (V : Type1) (a b : V) (yes no : Prop) : Prop :=
+  forall (T : Prop), (BNEq V a b -> yes -> T) -> (PortNot (BNEq V a b) -> no -> T) -> T
+
+def BNDone (V X : Type1) (one : V) (post : X -> Prop) (v : V) (x : X) : Prop :=
+  BNBoth (BNEq V v one) (post x)
+
+def BNResume (V X : Type1) (lit : W64 -> V) (plus band other : V -> V -> V)
+    (load : V -> V -> X -> V) (ignored : X -> V)
+    (copy half word quad : V -> V -> V -> X -> X)
+    (reply : V -> V -> V -> V -> V -> X -> V) (issue : V -> V -> V -> V -> V -> X -> X)
+    (s obs blank g f r cpu code : V) (x : X) (post : X -> Prop) : Prop :=
+  bnRun V X Prop lit (BNDone V X (lit bn0x1) post) BNFalse (BNIf V) plus band other load ignored
+    copy half word quad reply issue s obs blank g f r cpu code x
+
+def BNIff (A B : Prop) : Prop := BNBoth (A -> B) (B -> A)
+
+theorem bnForward (A B : Prop) (rel : BNIff A B) : A -> B :=
+  rel (A -> B) (fun (f : A -> B) (g : B -> A) => f)
+
+theorem bnBackward (A B : Prop) (rel : BNIff A B) : B -> A :=
+  rel (B -> A) (fun (f : A -> B) (g : B -> A) => g)
+
+theorem bnYes (V : Type1) (a b : V) (left right : Prop) (e : BNEq V a b) (h : left) : BNIf V a b left right :=
+  fun (T : Prop) (take : BNEq V a b -> left -> T) (reject : PortNot (BNEq V a b) -> right -> T) => take e h
+
+theorem bnNever (V : Type1) (z one : V) (different : PortNot (BNEq V z one))
+    (next body : Prop) : PortNot (BNIf V z one next (BNBoth (BNEq V z one) body)) :=
+  let bad := BNBoth (BNEq V z one) body;
+  fun (h : BNIf V z one next bad) => h BNFalse
+    (fun (e : BNEq V z one) (a : next) => different e)
+    (fun (no : PortNot (BNEq V z one)) (a : bad) => a BNFalse (fun (e : BNEq V z one) (b : body) => no e))
+
+theorem bnAlways (V : Type1) (one : V) (left right end : Prop) (rel : BNIff left end) :
+    BNIff (BNIf V one one left right) end :=
+  let step := BNIf V one one left right;
+  let e := bnRefl V one;
+  bnBoth (step -> end) (end -> step)
+    (fun (h : step) => h end (fun (yes : BNEq V one one) => bnForward left end rel)
+      (fun (no : PortNot (BNEq V one one)) (b : right) => no e end))
+    (fun (h : end) => bnYes V one one left right e (bnBackward left end rel h))
+
+theorem bnRequire (V : Type1) (a b : V) (left right end : Prop)
+    (blocked : PortNot right) (rel : BNIff left end) :
+    BNIff (BNIf V a b left right) (BNBoth (BNEq V a b) end) :=
+  let step := BNIf V a b left right;
+  let eq := BNEq V a b;
+  let good := BNBoth eq end;
+  bnBoth (step -> good) (good -> step)
+    (fun (h : step) => h good (fun (e : eq) (yes : left) => bnBoth eq end e (bnForward left end rel yes))
+      (fun (n : PortNot eq) (no : right) => blocked no good))
+    (fun (h : good) => h step (fun (e : eq) (ok : end) => bnYes V a b left right e (bnBackward left end rel ok)))
+
+theorem bnFinish (V : Type1) (z one rc : V) (different : PortNot (BNEq V z one)) (post : Prop) :
+    BNIff (BNIf V rc z (BNBoth (BNEq V one one) post) (BNBoth (BNEq V z one) post))
+      (BNBoth (BNEq V rc z) post) :=
+  let ok := BNEq V one one;
+  let fail := BNEq V z one;
+  let good := BNBoth ok post;
+  let bad := BNBoth fail post;
+  bnRequire V rc z good bad post
+    (fun (h : bad) => h BNFalse (fun (e : fail) (p : post) => different e))
+    (bnBoth (good -> post) (post -> good)
+      (fun (h : good) => h post (fun (e : ok) (p : post) => p)) (bnBoth ok post (bnRefl V one)))
+
+# Package the fifteen equality witnesses separately from the postcondition.
+# A row contains the operational prefix and the conjunction of the tests.
+def BNTrue : Prop := forall (T : Prop), T -> T
+
+def BNRow : Type := (Prop -> Prop -> Prop) -> Prop
+
+def bnRow (before after : Prop) : BNRow := fun (pair : Prop -> Prop -> Prop) => pair before after
+
+def bnRaw (row : BNRow) : Prop := row (fun (a b : Prop) => a)
+
+def bnChecks (row : BNRow) : Prop := row (fun (a b : Prop) => b)
+
+def BNValid (end : Prop) (row : BNRow) : Prop := BNIff (bnRaw row) (BNBoth (bnChecks row) end)
+
+def bnPush (V : Type1) (bad : Prop) (a b : V) (row : BNRow) : BNRow :=
+  bnRow (BNIf V a b (bnRaw row) bad) (BNBoth (BNEq V a b) (bnChecks row))
+
+theorem bnStart (begin end : Prop) (rel : BNIff begin end) : BNValid end (bnRow begin BNTrue) :=
+  let pair := BNBoth BNTrue end;
+  bnBoth (begin -> pair) (pair -> begin)
+    (fun (h : begin) => bnBoth BNTrue end (fun (T : Prop) (p : T) => p) (bnForward begin end rel h))
+    (fun (h : pair) => h begin (fun (t : BNTrue) => bnBackward begin end rel))
+
+theorem bnAdvance (V : Type1) (bad end : Prop) (stop : PortNot bad) (a b : V)
+    (row : BNRow) (valid : BNValid end row) : BNValid end (bnPush V bad a b row) :=
+  let before := bnRaw row;
+  let facts := bnChecks row;
+  let eq := BNEq V a b;
+  let prior := BNBoth facts end;
+  let step := BNIf V a b before bad;
+  let more := BNBoth eq facts;
+  let target := BNBoth more end;
+  let next := BNBoth eq prior;
+  let guard := bnRequire V a b before bad prior stop valid;
+  bnBoth (step -> target) (target -> step)
+    (fun (h : step) => bnForward step next guard h target (fun (e : eq) (rest : prior) =>
+      rest target (fun (ok : facts) (done : end) => bnBoth more end (bnBoth eq facts e ok) done)))
+    (fun (h : target) => h step (fun (yes : more) (done : end) => yes step (fun (e : eq) (ok : facts) =>
+      bnBackward step next guard (bnBoth eq prior e (bnBoth facts end ok done)))))
+
+def BNCutOK (V : Type1) (lit : W64 -> V) (plus band get : V -> V -> V) (obs sp code : V) : Prop :=
+  bnCut V Prop lit plus band get obs sp code (fun (a b : V) => BNBoth (BNEq V a b)) BNTrue
+
+theorem bnCutExact (V : Type1) (lit : W64 -> V) (plus band get : V -> V -> V) (obs sp code : V)
+    (bad begin end : Prop) (stop : PortNot bad) (rel : BNIff begin end) :
+    BNIff (bnCut V Prop lit plus band get obs sp code (fun (a b : V) (k : Prop) => BNIf V a b k bad) begin)
+      (BNBoth (BNCutOK V lit plus band get obs sp code) end) :=
+  let push := bnPush V bad;
+  let add := bnAdvance V bad end stop;
+  let initial := bnRow begin BNTrue;
+  let ret := push (get sp (lit bn0x120)) (lit bn0x1004bd) initial;
+  let frame := push (get sp (lit bn0x110)) (lit bn0x16df50) ret;
+  let signal := push (get sp (lit bn0xa0)) (lit bn0x1014cb) frame;
+  let root := push (get sp (lit bn0x98)) (lit bn0x16df40) signal;
+  let saved := push (get sp (lit bn0x90)) (lit bn0x16df50) root;
+  let scan := push (get sp (lit bn0x40)) (lit bn0x117883) saved;
+  let stack := push (get sp (lit bn0x38)) (lit bn0x16dec0) scan;
+  let arena := push (get sp (lit bn0x28)) (lit bn0x16e000) stack;
+  let path := push (get sp (lit bn0x0)) (lit bn0x117c0a) arena;
+  let cmd := plus code (lit bn0xf0000000);
+  let arg := push (get obs (lit bn0x28)) cmd path;
+  let value := push (get obs (lit bn0x0)) cmd arg;
+  let rbp := push (get obs (lit bn0x38)) (lit bn0x16de60) value;
+  let rsp := push (get obs (lit bn0x30)) (lit bn0x16de28) rbp;
+  let quiet := push (band (get obs (lit bn0x88)) (lit bn0x700)) (lit bn0x0) rsp;
+  add (get obs (lit bn0x80)) (lit bn0x1005c5) quiet
+    (add (band (get obs (lit bn0x88)) (lit bn0x700)) (lit bn0x0) rsp
+    (add (get obs (lit bn0x30)) (lit bn0x16de28) rbp
+    (add (get obs (lit bn0x38)) (lit bn0x16de60) value
+    (add (get obs (lit bn0x0)) cmd arg (add (get obs (lit bn0x28)) cmd path
+    (add (get sp (lit bn0x0)) (lit bn0x117c0a) arena
+    (add (get sp (lit bn0x28)) (lit bn0x16e000) stack
+    (add (get sp (lit bn0x38)) (lit bn0x16dec0) scan
+    (add (get sp (lit bn0x40)) (lit bn0x117883) saved
+    (add (get sp (lit bn0x90)) (lit bn0x16df50) root
+    (add (get sp (lit bn0x98)) (lit bn0x16df40) signal
+    (add (get sp (lit bn0xa0)) (lit bn0x1014cb) frame
+    (add (get sp (lit bn0x110)) (lit bn0x16df50) ret
+    (add (get sp (lit bn0x120)) (lit bn0x1004bd) initial (bnStart begin end rel)))))))))))))))
+
+# The speculative true arm of a failed helper can be ANY expression.
+# Even effects in a later phase cannot rescue a zero helper return.
+def bnRawPath (V : Type1) (lit : W64 -> V) (plus band get : V -> V -> V)
+    (obs sp code getRC regRC fpRC ctlRC : V)
+    (atPoint atRam atRegs atFloat final retryPoint retryRegs retryFloat : Prop) : Prop :=
+  let z := lit bn0x0;
+  let one := lit bn0x1;
+  let abort := BNBoth (BNEq V z one);
+  let pass := fun (yes p : Prop) => BNIf V one one yes (abort p);
+  let stop := fun (next p : Prop) => BNIf V z one next (abort p);
+  let ctl := BNIf V ctlRC z (BNBoth (BNEq V one one) final) (abort final);
+  let fp := BNIf V fpRC z (pass ctl atFloat) (stop retryFloat atFloat);
+  let regs := BNIf V regRC z fp (stop retryRegs atRegs);
+  let go := pass (pass regs atRam) atPoint;
+  let check := fun (a b : V) (k : Prop) => BNIf V a b k (stop retryPoint atPoint);
+  check getRC z (bnCut V Prop lit plus band get obs sp code check go)
+
+theorem bnPathOK (V : Type1) (lit : W64 -> V) (plus band get : V -> V -> V)
+    (obs sp code getRC regRC fpRC ctlRC : V)
+    (atPoint atRam atRegs atFloat final retryPoint retryRegs retryFloat : Prop)
+    (different : PortNot (BNEq V (lit bn0x0) (lit bn0x1))) :
+    BNIff (bnRawPath V lit plus band get obs sp code getRC regRC fpRC ctlRC
+      atPoint atRam atRegs atFloat final retryPoint retryRegs retryFloat)
+      (BNBoth (BNEq V getRC (lit bn0x0)) (BNBoth (BNCutOK V lit plus band get obs sp code)
+        (BNBoth (BNEq V regRC (lit bn0x0)) (BNBoth (BNEq V fpRC (lit bn0x0)) (BNBoth (BNEq V ctlRC (lit bn0x0)) final))))) :=
+  let z := lit bn0x0;
+  let one := lit bn0x1;
+  let abort := BNBoth (BNEq V z one);
+  let pass := fun (yes p : Prop) => BNIf V one one yes (abort p);
+  let stop := fun (next p : Prop) => BNIf V z one next (abort p);
+  let ctl := BNIf V ctlRC z (BNBoth (BNEq V one one) final) (abort final);
+  let fp := BNIf V fpRC z (pass ctl atFloat) (stop retryFloat atFloat);
+  let regs := BNIf V regRC z fp (stop retryRegs atRegs);
+  let go := pass (pass regs atRam) atPoint;
+  let bad := stop retryPoint atPoint;
+  let qS := BNBoth (BNEq V ctlRC z) final;
+  let qF := BNBoth (BNEq V fpRC z) qS;
+  let qG := BNBoth (BNEq V regRC z) qF;
+  let qP := BNBoth (BNCutOK V lit plus band get obs sp code) qG;
+  let blocked := bnNever V z one different;
+  let yes := bnAlways V one;
+  let done := bnFinish V z one ctlRC different final;
+  let install := yes ctl (abort atFloat) qS done;
+  let vector := bnRequire V fpRC z (pass ctl atFloat) (stop retryFloat atFloat) qS
+    (blocked retryFloat atFloat) install;
+  let registers := bnRequire V regRC z fp (stop retryRegs atRegs) qF (blocked retryRegs atRegs) vector;
+  let stack := yes regs (abort atRam) qG registers;
+  let accepted := yes (pass regs atRam) (abort atPoint) qG stack;
+  let reject := blocked retryPoint atPoint;
+  let cut := bnCutExact V lit plus band get obs sp code bad go qG reject accepted;
+  let check := fun (a b : V) (k : Prop) => BNIf V a b k bad;
+  let point := bnCut V Prop lit plus band get obs sp code check go;
+  bnRequire V getRC z point bad qP reject cut

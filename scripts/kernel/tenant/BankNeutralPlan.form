@@ -1,0 +1,95 @@
+import BankNeutralFields
+
+# Interpret the SAME six plans as the linked host. X is arbitrary state,
+# Y an arbitrary observation. The primitive read and reply functions see
+# the current state, not just initial values. No successful calls, branches,
+# complete reads or agreements between worlds are assumed here.
+def bnRun (V X : Type1) (Y : Type) (lit : W64 -> V) (ret : V -> X -> Y) (invalid : Y)
+    (test : V -> V -> Y -> Y -> Y) (plus band other : V -> V -> V)
+    (load : V -> V -> X -> V) (ignored : X -> V)
+    (copy half word quad : V -> V -> V -> X -> X)
+    (reply : V -> V -> V -> V -> V -> X -> V) (issue : V -> V -> V -> V -> V -> X -> X)
+    (s obs blank g f r cpu code : V) : X -> Y :=
+  let R := X -> Y;
+  let eq := fun (a b : V) (yes no : R) (x : X) => test a b (yes x) (no x);
+  let lt := fun (a b : V) (yes no : R) (x : X) => invalid;
+  let unused := fun (a b : V) (k : V -> R) (x : X) => invalid;
+  let skip := fun (a b c : V) (k : R) (x : X) => invalid;
+  let read := fun (p o : V) (k : V -> R) (x : X) => k (load p o x) x;
+  let put := bnPut V X Y;
+  let move := bnMove V X Y copy ignored;
+  let sys := fun (a b c d e : V) (k : V -> R) (x : X) => k (reply a b c d e x) (issue a b c d e x);
+  let path := fun (sp : V) (k : V -> R) =>
+    Plan_bankPath V R lit k eq lt plus other other other band other other other other
+      unused unused unused unused unused read skip (put half) (put word) (put quad) sp;
+  let point := fun (c a cmd : V) (k : V -> R) =>
+    Plan_bankPoint V R lit k eq lt plus other other other band other other other other
+      unused unused unused unused unused read skip (put half) (put word) (put quad) sys path obs c a cmd;
+  let rebuild := fun (a : V) (k : V -> R) =>
+    Plan_bankRebuild V R lit k eq lt plus other other other band other other other other
+      unused unused unused unused unused read skip (put half) (put word) (put quad) move blank a;
+  let scalars := fun (c : V) (k : V -> R) =>
+    Plan_bankScalars V R lit k eq lt plus other other other band other other other other
+      unused unused unused unused unused read skip (put half) (put word) (put quad) sys g f c;
+  let control := fun (c : V) (k : V -> R) =>
+    Plan_bankControl V R lit k eq lt plus other other other band other other other other
+      unused unused unused unused unused read skip (put half) (put word) (put quad) sys r c;
+  Plan_bankReset V R lit ret eq lt plus other other other band other other other other
+    unused unused unused unused unused read skip (put half) (put word) (put quad)
+    point rebuild scalars control s cpu code
+
+# The exact cut: six captured scalars (including a MASKED comparison)
+# then nine links read at the fixed host-computed SP. The same independent
+# literals as in bnStackByte, folded in execution order as tests, not writes.
+def bnCut (V : Type1) (Y : Type) (lit : W64 -> V) (plus band : V -> V -> V)
+    (get : V -> V -> V) (obs sp code : V) (check : V -> V -> Y -> Y) (done : Y) : Y :=
+  let z := lit 0x0;
+  let cmd := plus code (lit 0xf0000000);
+  let observed := get obs;
+  let path := bnLinks V (V -> Y -> Y) lit
+    (fun (o v : V) (prev : V -> Y -> Y) (ptr : V) (k : Y) => prev ptr (check (get ptr o) v k))
+    (fun (ptr : V) (y : Y) => y) sp done;
+  let agree := check (observed z) cmd (check (observed (lit 0x28)) cmd path);
+  let stack := check (observed (lit 0x30)) (lit 0x16de28) (check (observed (lit 0x38)) (lit 0x16de60) agree);
+  let quiet := check (band (observed (lit 0x88)) (lit 0x700)) z stack;
+  check (observed (lit 0x80)) (lit 0x1005c5) quiet
+
+# Exact return tree including ALL failed prefixes. No rollback on a bad
+# SET, no alternate read, no later primitive taken after a rejected test.
+# Branches are not simplified here, so the nested return checks themselves
+# are observable. The raw SET_SREGS status must be ZERO, not one.
+def bnTree (V X : Type1) (Y : Type) (lit : W64 -> V) (ret : V -> X -> Y)
+    (test : V -> V -> Y -> Y -> Y) (plus band : V -> V -> V) (load : V -> V -> X -> V)
+    (copy half word quad : V -> V -> V -> X -> X)
+    (reply : V -> V -> V -> V -> V -> X -> V) (issue : V -> V -> V -> V -> V -> X -> X)
+    (s obs blank g f r cpu code : V) (x : X) : Y :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let ioctl := lit 0x10;
+  let ram := load s ioctl x;
+  let guard := fun (n : V) (next : X -> Y) (v : V) (y : X) => test v n (next y) (ret z y);
+  let call := fun (req arg : V) (k : V -> X -> Y) (y : X) =>
+    k (reply cpu req arg z ioctl y) (issue cpu req arg z ioctl y);
+  let control := fun (y : X) => call (lit 0x4138ae84) r (guard z (ret one)) (bnSegments V X lit (quad r) y);
+  let resume := guard one control;
+  let fp := fun (y : X) => call (lit 0x41a0ae8d) f (fun (rc : V) (t : X) =>
+    test rc z (resume one t) (resume z t)) (bnFloat V X lit (half f) (word f) y);
+  let scalars := fun (y : X) => call (lit 0x4090ae82) g (fun (rc : V) (t : X) =>
+    test rc z (fp t) (resume z t)) (bnGeneral V X lit (quad g) y);
+  let rebuild := fun (y : X) => guard one scalars one (bnRestack V X lit plus copy quad blank ram y);
+  let checked := guard one rebuild;
+  call (lit 0x8090ae81) obs (fun (rc : V) (y : X) =>
+    let check := fun (a b : V) (k : Y) => test a b k (checked z y);
+    let get := fun (p o : V) => load p o y;
+    check rc z (bnCut V Y lit plus band get obs (plus ram (lit 0x16de28)) code check (checked one y))) x
+
+theorem bnExactReset (V X : Type1) (Y : Type) (lit : W64 -> V) (ret : V -> X -> Y) (invalid : Y)
+    (test : V -> V -> Y -> Y -> Y) (plus band other : V -> V -> V)
+    (load : V -> V -> X -> V) (ignored : X -> V)
+    (copy half word quad : V -> V -> V -> X -> X)
+    (reply : V -> V -> V -> V -> V -> X -> V) (issue : V -> V -> V -> V -> V -> X -> X)
+    (s obs blank g f r cpu code : V) (x : X) :
+    BNResult Y (bnRun V X Y lit ret invalid test plus band other load ignored copy half word quad reply issue
+      s obs blank g f r cpu code x)
+      (bnTree V X Y lit ret test plus band load copy half word quad reply issue s obs blank g f r cpu code x) :=
+  bnResult Y (bnTree V X Y lit ret test plus band load copy half word quad reply issue s obs blank g f r cpu code x)

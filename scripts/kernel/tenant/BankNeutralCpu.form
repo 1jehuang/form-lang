@@ -1,0 +1,97 @@
+import BankNeutralFrame
+
+# Both the installed byte and its backing buffer at the end of the path.
+# The latter is needed to use these same buffers on a subsequent turn.
+def BNDual (D : Type1) (cpu buf value : D) : Prop := BNBoth (BNEq D cpu value) (BNEq D buf value)
+
+theorem bnDual (D : Type1) (cpu buf value : D) (installed : BNEq D cpu value)
+    (kept : BNEq D buf cpu) : BNDual D cpu buf value :=
+  bnBoth (BNEq D cpu value) (BNEq D buf value) installed (bnThen D buf cpu value kept installed)
+
+theorem bnDualStep (D : Type1) (cpu buf value target : D) (both : BNDual D cpu buf value)
+    (step : BNEq D value target) : BNDual D cpu buf target :=
+  step (BNDual D cpu buf) both
+
+def BNZoneG (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (obs ram f r p : V) : Prop :=
+  forall (T : Prop), (BNOffHost V lit plus delta less obs ram p -> BNOffF V lit plus delta less f p ->
+    BNOffS V lit plus delta less r p -> T) -> T
+
+def BNZoneF (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (obs ram g r p : V) : Prop :=
+  forall (T : Prop), (BNOffHost V lit plus delta less obs ram p -> BNOffG V lit plus delta less g p ->
+    BNOffS V lit plus delta less r p -> T) -> T
+
+def BNZoneS (V : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (obs ram g f p : V) : Prop :=
+  forall (T : Prop), (BNOffHost V lit plus delta less obs ram p -> BNOffG V lit plus delta less g p ->
+    BNOffF V lit plus delta less f p -> T) -> T
+
+theorem bnImageG (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (obs blank ram g f r i : V) (x : BNWorld (V -> D)) (zero : D)
+    (area : BNZoneG V lit plus delta less obs ram f r (plus g i))
+    (prior : BNOffG V lit plus delta less g (plus g i) -> BNEq D (bnHost (V -> D) x (plus g i)) zero) :
+    (let y := bnEnd V D lit plus delta pick part obs blank ram g f r x;
+     BNDual D (bnRegs (V -> D) y i) (bnHost (V -> D) y (plus g i)) (bnGByte V D lit plus delta pick part g (plus g i) zero)) :=
+  let p := plus g i;
+  let old := bnHost (V -> D) x p;
+  let m := bnShared V D lit plus delta pick part obs blank ram x p;
+  let paint := bnGByte V D lit plus delta pick part g p;
+  let a := paint m;
+  let b := bnFByte V D lit plus delta pick part f p a;
+  let c := bnSByte V D lit plus delta pick part r p b;
+  area (BNDual D a c (paint zero)) (fun (host : BNOffHost V lit plus delta less obs ram p)
+      (nf : BNOffF V lit plus delta less f p) (ns : BNOffS V lit plus delta less r p) =>
+    let base := bnSharedFrame V D lit plus delta less pick part split obs blank ram p x host;
+    let clean := bnPaintG V D lit plus delta less pick part split g p m zero
+      (fun (ng : BNOffG V lit plus delta less g p) => bnThen D m old zero base (prior ng));
+    bnDual D a c (paint zero) clean (bnThen D c b a (bnFrameS V D lit plus delta less pick part split r p b ns)
+      (bnFrameF V D lit plus delta less pick part split f p a nf)))
+
+theorem bnImageF (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (obs blank ram g f r i : V) (x : BNWorld (V -> D)) (zero : D)
+    (area : BNZoneF V lit plus delta less obs ram g r (plus f i))
+    (prior : BNOffF V lit plus delta less f (plus f i) -> BNEq D (bnHost (V -> D) x (plus f i)) zero) :
+    (let y := bnEnd V D lit plus delta pick part obs blank ram g f r x;
+     BNDual D (bnFpu (V -> D) y i) (bnHost (V -> D) y (plus f i)) (bnFByte V D lit plus delta pick part f (plus f i) zero)) :=
+  let p := plus f i;
+  let old := bnHost (V -> D) x p;
+  let m := bnShared V D lit plus delta pick part obs blank ram x p;
+  let a := bnGByte V D lit plus delta pick part g p m;
+  let paint := bnFByte V D lit plus delta pick part f p;
+  let b := paint a;
+  let c := bnSByte V D lit plus delta pick part r p b;
+  area (BNDual D b c (paint zero)) (fun (host : BNOffHost V lit plus delta less obs ram p)
+      (ng : BNOffG V lit plus delta less g p) (ns : BNOffS V lit plus delta less r p) =>
+    let base := bnSharedFrame V D lit plus delta less pick part split obs blank ram p x host;
+    let same := bnThen D a m old (bnFrameG V D lit plus delta less pick part split g p m ng) base;
+    let clean := bnPaintF V D lit plus delta less pick part split f p a zero
+      (fun (nf : BNOffF V lit plus delta less f p) => bnThen D a old zero same (prior nf));
+    bnDual D b c (paint zero) clean (bnFrameS V D lit plus delta less pick part split r p b ns))
+
+# Use the staged bankRegisters byte as expected outside the six fields,
+# but an arbitrary expected preimage (in particular public zero) on them.
+theorem bnImageS (V D : Type1) (lit : W64 -> V) (plus delta : V -> V -> V) (less : V -> V -> Prop)
+    (pick : V -> V -> D -> D -> D) (part : V -> V -> D) (split : BNSelect V D less pick)
+    (obs blank ram g f r i : V) (x : BNWorld (V -> D)) (expected : D)
+    (area : BNZoneS V lit plus delta less obs ram g f (plus r i))
+    (prior : BNOffS V lit plus delta less r (plus r i) -> BNEq D (bnHost (V -> D) x (plus r i)) expected) :
+    (let y := bnEnd V D lit plus delta pick part obs blank ram g f r x;
+     BNDual D (bnSregs (V -> D) y i) (bnHost (V -> D) y (plus r i)) (bnSByte V D lit plus delta pick part r (plus r i) expected)) :=
+  let p := plus r i;
+  let old := bnHost (V -> D) x p;
+  let m := bnShared V D lit plus delta pick part obs blank ram x p;
+  let a := bnGByte V D lit plus delta pick part g p m;
+  let b := bnFByte V D lit plus delta pick part f p a;
+  let paint := bnSByte V D lit plus delta pick part r p;
+  let c := paint b;
+  area (BNDual D c c (paint expected)) (fun (host : BNOffHost V lit plus delta less obs ram p)
+      (ng : BNOffG V lit plus delta less g p) (nf : BNOffF V lit plus delta less f p) =>
+    let base := bnSharedFrame V D lit plus delta less pick part split obs blank ram p x host;
+    let same := bnThen D a m old (bnFrameG V D lit plus delta less pick part split g p m ng) base;
+    let staged := bnThen D b a old (bnFrameF V D lit plus delta less pick part split f p a nf) same;
+    let clean := bnPaintS V D lit plus delta less pick part split r p b expected
+      (fun (ns : BNOffS V lit plus delta less r p) => bnThen D b old expected staged (prior ns));
+    bnDual D c c (paint expected) clean (bnRefl D c))
