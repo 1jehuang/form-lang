@@ -1,6 +1,7 @@
 """Disposable Linux reference guest for trusted synthetic XPS probes only."""
 import os
 from pathlib import Path
+import re
 import selectors
 import subprocess
 import tempfile
@@ -9,6 +10,7 @@ import time
 _LIMIT = 64 << 20
 _KERNEL = Path('/usr/lib/modules') / os.uname().release / 'vmlinuz'
 _DONE = b'FORM CONTROL DONE'
+_TERMINAL = re.compile(rb'(?m)^' + re.escape(_DONE) + rb'\r*\n')
 _OVMF = Path('/usr/share/edk2/x64/OVMF.4m.fd')
 
 
@@ -56,7 +58,8 @@ def newc(files: dict[str, bytes]) -> bytes:
     for path, dev in devices.items():
         emit(path, 0o20600, b'', *dev)
     for path in sorted(files):
-        emit(path, 0o100755, files[path])
+        mode = 0o100755 if files[path].startswith((b'\x7fELF', b'#!')) else 0o100644
+        emit(path, mode, files[path])
     emit('/TRAILER!!!', 0)
     out.extend(b'\0' * (-len(out) % 512))
     return bytes(out)
@@ -81,7 +84,8 @@ def _serial(stream, timeout=90):
             if b'kernel panic' in output[start:].lower():
                 reason = 'kernel panic'
                 break
-            if _DONE in output[start:]:
+            # A systemd log line quoting ExecStart is not service output.
+            if _TERMINAL.search(output, start):
                 return bytes(output)
     raise RuntimeError(f'Linux control failed ({reason}, expected {_DONE!r}): {bytes(output[-1200:])!r}')
 
