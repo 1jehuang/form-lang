@@ -1,4 +1,4 @@
-"""Scoped regression: pass fixtures directory and expanded raw.json or reports directory (kernel1, fip1, machine1) plus Binder path."""
+"""Scoped regression: pass fixtures directory and expanded raw.json or reports directory (kernel1, fip1, machine1) plus Binder path. Use --tenant instead of Binder for form-fip/form-tenant with fip1/tenant1."""
 import json
 from pathlib import Path
 import subprocess
@@ -10,7 +10,9 @@ checker = Path(__file__).with_name('check-raw-work.sh')
 reports = Path(sys.argv[2])
 profiles = {} if reports.is_dir() else {r['path']: r for r in json.loads(reports.read_text())}
 cases = [('form-kernel.elf', 'Entry', 'kernel1'), ('form-fip', 'fip/FpEntry', 'fip1')]
-if reports.is_dir():
+if reports.is_dir() and sys.argv[3] == '--tenant':
+    cases = [cases[1], ('form-tenant', 'tenant/TenantEntry', 'tenant1')]
+elif reports.is_dir():
     cases.append((str(Path(sys.argv[3]).resolve()), 'machine/BindHost', 'machine1'))
 for image, source, name in cases:
     original = (Path(sys.argv[1]) / image).read_bytes()
@@ -51,8 +53,21 @@ for image, source, name in cases:
             check('wrong graph', text=(reports/'fip1').read_text())
             check('restored', accept=True)
             continue
+        if name == 'tenant1':
+            check('FIP ledger', text=(reports/'fip1').read_text())
+            check('arity', original.replace(b'fk_3_tenantRead', b'fk_2_tenantRead'))
+            check('module', text=report.replace('module=1', 'module=2'))
+            check('effect order', text=report.replace(tape, 'er' + tape[2:]))
+            for offset in [24, *range(0x1000, 0x1040)]:
+                changed = bytearray(original)
+                changed[offset] ^= 1
+                check(f'byte {offset:#x}', changed)
+        elif name == 'fip1' and sys.argv[3:4] == ['--tenant']:
+            check('tenant ledger', text=(reports/'tenant1').read_text())
         swapped = bytearray(original)
         index = 0x100c if source == 'Entry' else 0x103d
+        if name == 'tenant1':
+            index = 0x102f  # swap adjacent xor instructions
         size = 1 if source == 'Entry' else 2
         swapped[index:index+2*size] = original[index+size:index+2*size] + original[index:index+size]
         check('swap', swapped)

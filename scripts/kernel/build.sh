@@ -30,12 +30,12 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == d7e2fc80bfedd56a270b46af20a89de65df59163615f9d95c36d9a81305b909e ]] || {
+  [[ ${evidence%% *} == 2fb7bf89fb39c2fb7192db67e3ad01c98a0c9d62187b932e91455e22e5209472 ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
   # Pin the entire work gate, including the models and all its adapters.
   work=$(sha256sum -- "$src/check-model.sh")
-  [[ $work == a5857533d9888c1e57ab1d450994143f30e27955546091d0e8f57f9e185c0fed* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
+  [[ $work == d9c14e36bde6c3115f41b0c243de099beb0e1f9318009ed57776646b2467c328* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
   bash "$src/check-model.sh" --preflight
   # Pin the entire print proof closure and the transport, not an answer
   # computed for some previous ELF. Recheck both before publication.
@@ -47,7 +47,7 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != c305897bbbf7e889ed8be34ca0d3621f731393d0b56f8cb37c607af8c9212395 ]]; then
+     [[ ${adapters%% *} != 0eb2ced4ab22aa67db9491adb029217efa911bd33a6bf6a9ef103f6cee3c6adc ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
 )

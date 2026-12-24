@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Native closure gate for all three checked system links. The calling
+# Native closure gate for every checked system link. The calling
 # publisher pins this file; this file pins every proof input and adapter.
 set -euo pipefail
 export LC_ALL=C
@@ -13,7 +13,7 @@ inputs() (
 verify() {
   local work
   work=$(inputs)
-  [[ ${work%% *} == 6c5b8422963b0a06f653d243c0e6d487f26748a9d1d201b7d1642b9a8c5eabc1 ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
+  [[ ${work%% *} == 4f130f7da126bc1ba4dd067c7af2623ae1fd34bbe17ecd1c28f9b6d4165de565 ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
 }
 verify
 if [[ $# == 1 && $1 == --preflight ]]; then

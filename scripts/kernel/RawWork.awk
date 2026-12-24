@@ -1,4 +1,4 @@
-# Closed encoding dictionary for the three audited machine digests. Each row
+# Closed encoding dictionary for the four audited machine digests. Each row
 # consumes one decoded instruction, including unreachable alignment NOPs
 # (empty tag). Fixed intra-text displacements bind shared tails and vectors.
 # fix(symbol, addend, place) encodes a 32-bit relocation, absolute if place=0.
@@ -53,7 +53,13 @@ $0=="CODE" {
         if(cursor!=textEnd || addr["bindMain"]<4198400 || addr["bindMain"]>=first ||
            type["bindMain"]!="T" || type["fk_2_bindMain"]!="T" ||
            addr["bindMain"]!=addr["fk_2_bindMain"]) fail("binder layout")
+    } else if(type["fk_3_tenantRead"]=="T" && addr["fk_3_tenantRead"]==first+26) {
+        mode="tenant"
+        tenant()
+        target("tenantMain",2); target("tenantStop",3)
+        if(addr["tenantStop"]!=cursor || module!="module=1") fail("tenant layout")
     } else {
+        mode="fip"
         fip()
         target("fpMain",2); target("fpDispatch",2)
     }
@@ -584,6 +590,31 @@ function fip() {
     ins("i", "b801000000") # mov $1,%eax
     ins("x", "0f05") # syscall
     ins("t", "c3") # ret
+}
+function tenant() {
+    digest="fdaf89dd8eb57570cabe8a1d1c592370a835c7507d5c654e56010a557135a9e8"
+    ins("r", "488b3c24")
+    ins("e", "488d742408")
+    ins("c", "e8" fix("fk_2_tenantMain",0,cursor+5))
+    ins("i", "4889c7")
+    ins("i", "b83c000000") # exit
+    ins("x", "0f05")
+    ins("Z", "0f0b")
+    ins("i", "31c0", "fk_3_tenantRead")
+    ins("x", "0f05")
+    ins("t", "c3")
+    ins("i", "b801000000", "fk_3_tenantWrite")
+    ins("x", "0f05")
+    ins("t", "c3")
+    ins("i", "b803000000", "fk_1_tenantClose")
+    ins("x", "0f05")
+    ins("t", "c3")
+    ins("i", "31ff", "fk_0_tenantIdle")
+    ins("i", "31f6")
+    ins("i", "ba01000000")
+    ins("i", "b807000000") # poll
+    ins("x", "0f05")
+    ins("t", "c3")
 }
 function binder() {
     digest="c52141f9446aee1cd0407c452580c34190c90b68231593bf8f3bd02ec104bb79"
