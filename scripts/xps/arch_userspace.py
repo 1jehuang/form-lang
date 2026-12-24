@@ -1,0 +1,79 @@
+"""Offline Arch x86-64 DT_NEEDED closure. Assumes a stable trusted system tree."""
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+
+SYSTEMD = "/usr/lib/systemd/systemd"
+PRIVATE = "/usr/lib/systemd"
+LOADER = "/lib64/ld-linux-x86-64.so.2"
+ROOTS = (SYSTEMD, "/bin/sh", "/usr/bin/echo", "/usr/bin/cat")
+MAX_FILES = 96
+MAX_BYTES = 64 << 20
+
+
+def _name(name):
+    if not re.fullmatch(r"[A-Za-z0-9_+][A-Za-z0-9_.+-]{0,254}", name):
+        raise ValueError(name)
+    return name
+
+
+def _host(guest):
+    path = Path({"/bin/sh": "/usr/bin/sh", LOADER: "/usr/lib/" + Path(LOADER).name}.get(guest, guest))
+    if str(path.parent) not in ("/usr/lib", PRIVATE, "/usr/bin"):
+        raise ValueError(guest)
+    for parent in reversed(path.parents):
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid or info.st_mode & 0o022:
+            raise ValueError(parent)
+    for _ in range(10):
+        _name(path.name)
+        info = path.lstat()
+        if info.st_uid != 0:
+            raise ValueError(path)
+        if stat.S_ISLNK(info.st_mode):
+            path = path.with_name(_name(os.readlink(path)))
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022 or not info.st_mode & 4:
+            raise ValueError(path)
+        return path
+    raise ValueError(guest)
+
+
+def _run(*args):
+    return subprocess.check_output(args, env={"LC_ALL": "C"}, text=True, timeout=5)
+
+
+def _dependencies(metadata):
+    for directory in re.findall(r"\((?:RUNPATH|RPATH)\).*?\[(.*?)\]", metadata):
+        if directory != PRIVATE:
+            raise ValueError(directory)
+    for interp in re.findall(r"Requesting program interpreter: (.*?)\]", metadata):
+        if interp not in (LOADER, "/usr/lib/ld-linux-x86-64.so.2"):
+            raise ValueError(interp)
+        yield interp
+    for name in re.findall(r"\(NEEDED\).*?\[(.*?)\]", metadata):
+        directory = PRIVATE if name.startswith(("libsystemd-core-", "libsystemd-shared-")) else "/usr/lib"
+        yield directory + "/" + _name(name)
+
+
+def files() -> dict[str, bytes]:
+    result = {}
+    pending = dict.fromkeys(ROOTS)
+    remaining = MAX_BYTES
+    while pending:
+        guest, _ = pending.popitem()
+        path = _host(guest)
+        if len(result) >= MAX_FILES or path.stat().st_size > remaining:
+            raise ValueError("Arch guest input exceeds budget")
+        _run("/usr/bin/pacman", "-Qqo", str(path))
+        data = path.read_bytes()
+        if not data.startswith(b"\x7fELF\x02\x01"):
+            raise ValueError(path)
+        result[guest] = data
+        remaining -= len(data)
+        for dep in _dependencies(_run("/usr/bin/readelf", "-Wld", str(path))):
+            if dep not in result:
+                pending[dep] = None
+    return result
