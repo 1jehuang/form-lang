@@ -25,6 +25,26 @@ class Model(unittest.TestCase):
             self.assertNotRegex(p.stdout, rb'(?m)^(assembly |Form work|target=|pc=|.*instructions=)')
         return p.stdout
 
+    def test_audit_seal(self):
+        # The kernel and the kit must agree even when all changed proofs
+        # check. Catch a stale review pin here, before the full package run.
+        names = ['ModelIndex', 'AccountSum']
+        for line in (ROOT / 'FormLang/ModelIndex.form').read_text().splitlines():
+            self.assertRegex(line, r'^import [A-Za-z0-9_]+$')
+            names.append(line.split()[1])
+        self.assertEqual(len(names), len(set(names)))
+        closure = sha256()
+        for name in names:
+            path = f'FormLang/{name}.form'
+            digest = sha256((ROOT / path).read_bytes()).hexdigest()
+            closure.update(f'{digest}  {path}\n'.encode('ascii'))
+        expected = closure.hexdigest()
+        cells = struct.unpack('<8Q', expected.encode('ascii'))
+        seal = f'# ModelIndex closure SHA-256: {expected}\n' + ''.join(
+            f'[{200500+i}] = {word}\n' for i, word in enumerate(cells))
+        self.assertEqual((ROOT / 'bootstrap/audit.form').read_text().count(seal), 1,
+                         f'review ModelIndex closure in bootstrap/audit.form: {expected}')
+
     def image(self, src, raw, *variants):
         out = self.work / 'image'
         self.invoke('--kind', 'form', src, out)
