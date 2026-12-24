@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check all head-reducer edges and both return blocks in the actual rebuilt ISA."""
+"""Bind first-exit and return proofs to the complete rebuilt term-checker ISA."""
 import argparse
 import os
 from pathlib import Path
@@ -10,7 +10,9 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+PROOFS = ROOT / 'scripts/kernel-head'
 ROW = struct.Struct('<4Q')
+ROOT_PROOF = Path('FormLang/HeadCheck.form')
 
 
 def module(path):
@@ -62,73 +64,66 @@ def num(x):
 def quote(rows, name):
     # Small chunks keep the parser spine shallow. Quote every word, not
     # just branch displacement hints from the assembler.
-    source = []
     tail = 'prNil'
+    if not rows:
+        yield f'def {name} : Program := prNil'
     for stop in range(len(rows), 0, -64):
         start = max(stop - 64, 0)
         for row in reversed(rows[start:stop]):
             fields = ' '.join(f'khW{v}' for v in row)
             tail = f'(prCons (prRow {fields}) {tail})'
         var = f'{name}_{start}' if start else name
-        source.append(f'def {var} : Program := {tail}')
+        yield f'def {var} : Program := {tail}'
         tail = var
-    return '\n'.join(source)
 
 
-def obligation(rows, first, right, answer, drop, end, pop, retry):
+def quote_module(rows, first, right, answer, drop, end, pop, retry):
     if not pop < retry < first < right < answer or drop != answer + 27 or end != drop + 7:
         raise ValueError('unexpected guard layout')
-    words = sorted({v for row in rows[first:end] for v in row})
-    constants = '\n'.join(f'def khW{i} : N := {num(i)}' for i in words)
-    # The magnitude comes from the labels independently of the actual jump.
-    # Binary addition keeps the converted unary PC out of kernel reduction.
-    return f'''import KernelHeadBranches
-import KernelHeadReturn
+    # Name words once. The return contract also uses literal register numbers,
+    # addresses and row counts, independent of what we find in those fields.
+    words = {v for row in rows for v in row} | {6, 11, 26, 1596465, 1596466, 1596467, 1596507}
+    for i in sorted(words):
+        yield f'def khW{i} : N := {num(i)}'
+    for name, value in [('First', first), ('Right', right), ('Answer', answer), ('Drop', drop),
+                        ('Pop', pop), ('Retry', retry), ('Distance', answer + 26 - pop),
+                        ('Back', drop + 6 - retry)]:
+        yield f'def kh{name} : N := {num(value)}'
+    for name, lo, hi in [('Front', 0, first), ('Before', first, answer), ('Actual', answer, drop),
+                         ('Miss', drop, end), ('Tail', end, len(rows))]:
+        yield from quote(rows[lo:hi], 'kh' + name)
+    yield ('def khJoined : Program := prAppend khFront (prAppend khBefore '
+           '(prAppend khActual (prAppend khMiss khTail)))')
 
-{constants}
-{quote(rows[first:answer], 'khBefore')}
-{quote(rows[answer:drop], 'khActual')}
-{quote(rows[drop:end], 'khMiss')}
-def khFirst : N := {num(first)}
-def khRight : N := {num(right)}
-def khAnswer : N := {num(answer)}
-def khDrop : N := {num(drop)}
-def khPop : N := {num(pop)}
-def khRetry : N := {num(retry)}
-def khDistance : N := {num(answer + 26 - pop)}
-def khBack : N := {num(drop + 6 - retry)}
-theorem khExtent : Eq Nat (add (val khFirst) (prLen khBefore)) (val khAnswer) :=
-  beq_sound (add (val khFirst) (prLen khBefore)) (val khAnswer) decide
-theorem khAdjacent : Eq Nat (add (val khAnswer) kh27) (val khDrop) :=
-  beq_sound (add (val khAnswer) kh27) (val khDrop) decide
-theorem khEntered : And (Lt (val khFirst) (val khRight)) (Lt (val khRight) (val khAnswer)) :=
-  @and_intro (Lt (val khFirst) (val khRight)) (Lt (val khRight) (val khAnswer)) decide decide
-theorem khScan : Holds (keBranches (keAllow khFirst khAnswer khDrop khRetry) khBefore khFirst) := decide
-def khAllowed (i : Nat) : Prop := And (Lt (val khPop) i)
-    (KeDest (val khFirst) (val khAnswer) (val khDrop) (val khRetry) i)
-theorem khConfined : KaRegion khAllowed khBefore (val khFirst) :=
-  ka_region khAllowed khBefore (val khFirst) decide
-    (ke_branches khBefore khFirst khAnswer khDrop khRetry khPop decide decide decide khExtent khScan)
-theorem khBytes : Eq Program (khCode khDistance) khActual := eq_refl khActual
-theorem khPC : Eq Nat (add (val khAnswer) kh26) (add (val khPop) (khMag khDistance)) :=
-  @eq_trans Nat (add (val khAnswer) kh26) (val (nadd khAnswer {num(26)})) (add (val khPop) (khMag khDistance))
-    (@eq_symm Nat (val (nadd khAnswer {num(26)})) (add (val khAnswer) kh26) (nadd_sound khAnswer {num(26)}))
-    (nadd_sound khPop khDistance)
-theorem khChecked : khContractRam khActual (val khAnswer) (val khPop) :=
-  khBytes (fun (p : Program) => khContractRam p (val khAnswer) (val khPop))
-    (khGuardRam (val khAnswer) (val khPop) khDistance decide decide khPC)
-theorem khMissBytes : Eq Program (khRestoreCode khBack) khMiss := eq_refl khMiss
-theorem khBackPC : Eq Nat (add (val khDrop) kh6) (add (val khRetry) (khMag khBack)) :=
-  @eq_trans Nat (add (val khDrop) kh6) (val (nadd khDrop {num(6)})) (add (val khRetry) (khMag khBack))
-    (@eq_symm Nat (val (nadd khDrop {num(6)})) (add (val khDrop) kh6) (nadd_sound khDrop {num(6)}))
-    (nadd_sound khRetry khBack)
-theorem khMissChecked : khRestoreContract khMiss (val khDrop) (val khRetry) :=
-  khMissBytes (fun (p : Program) => khRestoreContract p (val khDrop) (val khRetry))
-    (kh_restore (val khDrop) (val khRetry) khBack decide decide khBackPC)
-theorem khReturned : KhReturn khActual khMiss (val khAnswer) (val khDrop) (val khPop) (val khRetry) :=
-  kh_return khActual khMiss (val khAnswer) (val khDrop) (val khPop) (val khRetry)
-    khAdjacent decide decide khChecked khMissChecked
-'''
+
+def write_module(folder, rows, pcs):
+    # Split only between declarations. The native reader admits 128 KiB per
+    # file, and the whole image must fit in one checked import closure.
+    part = 0
+    text = 'import ProgramImage\n'
+    for line in quote_module(rows, *pcs):
+        if len(text) + len(line) + 1 >= 128 * 1024:
+            part += 1
+            (folder / f'HeadRows{part}.form').write_text(text)
+            text = f'import HeadRows{part}\n'
+        text += line + '\n'
+    (folder / 'HeadModule.form').write_text(text)
+
+
+def stage(work):
+    folder = work / 'FormLang'
+    folder.mkdir()
+    for base in (ROOT / 'FormLang', PROOFS):
+        for source in base.glob('*.form'):
+            shutil.copyfile(source, folder / source.name)
+    # Do not accept a different proposition under the same theorem name.
+    (work / ROOT_PROOF).write_text('''import HeadLinked
+import HeadClaim
+
+theorem khLeftRequired : khAccepts (val khFirst) := khLeftAccept
+theorem khRightRequired : khAccepts (val khRight) := khRightAccept
+''')
+    return folder
 
 
 def main():
@@ -141,21 +136,20 @@ def main():
         work = Path(tmp)
         shutil.copy2(ROOT / 'form', work / 'form')
         pcs = layout(work, args.term, rows)
-        (work / 'FormLang').mkdir()
-        for source in (ROOT / 'FormLang').glob('*.form'):
-            shutil.copyfile(source, work / 'FormLang' / source.name)
-        root = Path('FormLang/KernelHeadGuardActual.form')
-        (work / root).write_text(obligation(rows, *pcs))
-        result = subprocess.run(['./form', '--check', root], env={'PATH': ''}, cwd=work,
+        write_module(stage(work), rows, pcs)
+        result = subprocess.run(['./form', '--check', ROOT_PROOF], env={'PATH': ''}, cwd=work,
                                 capture_output=True, text=True)
         goals = ('khExtent', 'khAdjacent', 'khEntered', 'khScan', 'khConfined',
-                 'khBytes', 'khChecked', 'khMissBytes', 'khMissChecked', 'khReturned')
+                 'khBytes', 'khChecked', 'khMissBytes', 'khMissChecked', 'khReturned',
+                 'khBase', 'khExecution', 'khLeftAccept', 'khRightAccept',
+                 'khLeftRequired', 'khRightRequired')
         receipt = result.stdout.splitlines()
         if (result.returncode or result.stderr or
                 any(not re.fullmatch(r'checked [^ ]+ by term', line) for line in receipt) or
                 any(receipt.count(f'checked {g} by term') != 1 for g in goals)):
             raise SystemExit((result.stdout + result.stderr)[-600:])
-        print('module 11 checked: wh_left=%d wh_right=%d wh_answer=%d wh_drop=%d '
+        print(f'module 11 checked: {len(rows)} rows, both first returns, '
+              'wh_left=%d wh_right=%d wh_answer=%d wh_drop=%d '
               'end=%d lazy_pop=%d lazy_spines=%d' % tuple(pcs))
 
 

@@ -37,29 +37,64 @@ def test(work, goal, old, new):
         else:
             raise AssertionError('accepted stale source')
     pcs = layout(work / f'{goal}-probe', term, rows)
-    root = CHECK['obligation'](rows, *pcs)
-    prefix = root[:root.index('theorem khExtent')]
+    CHECK['write_module'](work / 'FormLang', rows, pcs)
     if goal == 'khBypass':
-        prefix = prefix.replace('import KernelHeadReturn\n', '')
-        theorem = ('theorem khBypass : Holds (notB (keBranches '
-                   '(keAllow khFirst khAnswer khDrop khRetry) khBefore khFirst)) := decide')
+        # Prove the bypass is disallowed. A timeout on a positive check
+        # would not establish that the decision procedure returned no.
+        path = Path('FormLang/KernelHeadMutation.form')
+        (work / path).write_text('import HeadModule\nimport KernelHeadBranches\n'
+                                 'theorem khBypass : Holds (notB (keBranches '
+                                 '(keAllow khFirst khAnswer khDrop khRetry) khBefore khFirst)) := decide\n')
+        expect(work, goal, path)
     else:
-        theorem, = [line for line in root.splitlines() if line.startswith(f'theorem {goal} ')]
-    path = Path('FormLang/KernelHeadMutation.form')
-    (work / path).write_text(prefix + theorem + '\n')
+        expect(work, goal)
+
+
+def expect(work, goal, path=Path('FormLang/HeadLinked.form')):
     result = subprocess.run(['./form', '--check', path], cwd=work, env={'PATH': ''},
                             capture_output=True, text=True)
     if goal == 'khBypass':
         passed = (result.returncode == 0 and not result.stderr and
                   'checked khBypass by term' in result.stdout.splitlines())
     else:
-        line = prefix.count('\n') + 1
+        line, = [i for i, text in enumerate((work / path).read_text().splitlines(), 1)
+                 if text.startswith(f'theorem {goal} ')]
         expected = f'{path}:{line}: declaration {goal} failed type checking\n'
         passed = result.returncode == 1 and not result.stdout and result.stderr == expected
     if not passed:
         raise SystemExit(f'{goal}: unexpected verdict {result.returncode}\n' +
                          (result.stdout + result.stderr)[-600:])
     print(f'PASS: {goal}', flush=True)
+
+
+def walk_controls(work):
+    # Keep the real tape intact. Both the relocation boundary and the
+    # strict earlier visit in the public conclusion must be necessary.
+    subprocess.run(['./form', '--rebuild', 'original'], cwd=work, env={'PATH': ''}, check=True)
+    if (work / 'original').read_bytes() != (work / 'form').read_bytes():
+        raise AssertionError('unreproducible host')
+    rows = CHECK['module'](work / 'original.isa')
+    pcs = layout(work / 'original-probe', TERM, rows)
+    CHECK['write_module'](work / 'FormLang', rows, pcs)
+    linked = work / 'FormLang/HeadLinked.form'
+    claim = work / 'FormLang/HeadClaim.form'
+    for path, goal, old, new in [
+        (linked, 'khBase', '(prLen khFront) (val khFirst) :=', '(prLen khFront) (val khRight) :='),
+        (claim, 'khLeftRequired', '(m : Nat) (v : ProgState) (c : Cost), Lt m n',
+         '(m : Nat) (v : ProgState) (c : Cost), Lt n m'),
+    ]:
+        source = path.read_text()
+        if source.count(old) != 1:
+            raise AssertionError(f'expected one mutation site: {old}')
+        path.write_text(source.replace(old, new))
+        expect(work, goal, CHECK['ROOT_PROOF'] if path == claim else path.relative_to(work))
+        path.write_text(source)
+    # A receipt for the right name at an unrelated type does not suffice.
+    source = linked.read_text()
+    before, _ = source.split('theorem khRightAccept :')
+    linked.write_text(before + 'theorem khRightAccept : Truth := truth\n')
+    expect(work, 'khRightRequired', CHECK['ROOT_PROOF'])
+    linked.write_text(source)
 
 
 def main():
@@ -69,7 +104,8 @@ def main():
         work = Path(tmp)
         shutil.copy2(ROOT / 'form', work / 'form')
         shutil.copytree(ROOT / 'bootstrap', work / 'bootstrap')
-        shutil.copytree(ROOT / 'FormLang', work / 'FormLang', ignore=shutil.ignore_patterns('*.lean'))
+        CHECK['stage'](work)
+        walk_controls(work)
         test(work, 'khBypass', 'wh_expr:\nif k >= 2499800 goto wh_drop',
              'wh_expr:\nif k >= 2499800 goto lazy_pop')
         test(work, 'khBytes', 'if node != [1596467] goto wh_drop', 'if node != [1596466] goto wh_drop')
