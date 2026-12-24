@@ -103,6 +103,28 @@ class Admission(unittest.TestCase):
                     for f in touched:
                         (path / f).write_bytes(original[f])
 
+    def test_complete_round(self):
+        # Isolate the composed 1..8 theorem from the already tested local
+        # successor check. With the local theorem omitted, skipping ID 2
+        # must still be rejected independently on a matched, repinned plan.
+        work = self.work
+        for f in FIP.glob('*.form'):
+            shutil.copy(f, work)
+        sweep = work / 'FpSweep.form'
+        sweep.write_text(sweep.read_text().split('theorem SweepNextChecked :')[0])
+        replace(work / PROFILE, 'law SweepNextChecked : SweepNext\n', '')
+        repin(work, 'FpRun')
+        good = frame(work, 'FpRun')
+        self.assertEqual(good.returncode, 0, good.stdout[-400:])
+        before = (work / 'frame').read_bytes()
+        replace(work / 'FpRun.form', 'id = id + 1', 'id = id + 2')
+        replace(work / 'FpRunFlow.form', 'plus id (lit 0x1)', 'plus id (lit 0x2)')
+        repin(work, 'FpRun')
+        bad = frame(work, 'FpRun')
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn('declaration BoundedRoundChecked failed type checking', bad.stdout)
+        self.assertEqual((work / 'frame').read_bytes(), before)
+
     def test_confined(self):
         # A malicious plan can try to hide effects behind an unselected
         # branch. The mandatory interpreter visits BOTH paths regardless.

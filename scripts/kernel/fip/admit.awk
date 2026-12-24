@@ -9,11 +9,14 @@ function reject(why) {
 }
 function gate(caller, name) {
     if (caller ~ /^map/) return 0
-    if (name == "fipInput") return caller == "runSource"
+    if (name == "fipReject") return caller == "runClient"
+    if (name == "fipInput") return caller == "runSource" || caller == "runClient"
+    # A service can only return an accepted request. No unsolicited messages.
+    if (caller == "runReply" && name == "fipNew") return 0
     if (name == "fipOutput")
         return caller == "runSink" || owner[caller] == "AppMisuse"
     if (name == "fipMap") return caller == "runMapper"
-    return name ~ /^fip(Self|Held|Sender|Send|Take|Drop|New|Get|Set|Peek|Poke|Length)$/
+    return name ~ /^fip(Self|Held|Sender|Send|Take|Post|Recv|Drop|New|Get|Set|Peek|Poke|Length|Trim)$/
 }
 # Form x86 procedures have <= 120 eight-byte slots, aligned to 16 bytes,
 # plus the saved base pointer and return address. The two raw I/O leaves
@@ -57,7 +60,8 @@ FILENAME == "FipProfile.form" {
         arity[p] = $3
         for (i = 5; i <= NF; i++) child[p,++edges[p]] = $i
         if (!app) next
-        if (mod == "AppStage" && p != "runStage") reject("unexpected stage procedure")
+        if (mod ~ /^App(Stage|Tool|Reply|Keys)$/ && p != "run" substr(mod,4))
+            reject("unexpected package procedure")
         if ($3 != 1 || $4 !~ /^-----\//) reject("actor has direct effects or non-scalar interface")
         actor[p] = 1
         check = "law confined_" p " : Admitted (Plan_" p policy
@@ -90,19 +94,25 @@ FNR == 1 {
     sub(/\.form$/, "", mod)
     app = (mod ~ /^App/)
 }
-FILENAME == "StageProof.form" {
-    if (FNR == 1 && $0 == "import FpAdmission") { stagePolicy = 1; next }
+FILENAME ~ /^(Stage|Tool|Reply|Keys)Proof[.]form$/ {
+    if (FNR == 1) {
+        slot = mod
+        sub(/Proof$/, "", slot)
+        if ($0 != "import FpAdmission" || custom["App" slot]++)
+            reject(tolower(slot) " proof must import only FpAdmission")
+        next
+    }
     if (/^($|#)/) next
     if (/^ +(import|system|machine|space|string|proc|layout|def|theorem|axiom|trust)( |$)/)
-        reject("indented declaration in stage proof")
-    if (/^ / || /^(def|theorem) (Plan_runStage|confined_runStage|Stage[A-Za-z0-9_]*) /) next
-    reject("stage proof must only extend FpAdmission with stage terms")
+        reject("indented declaration in package proof")
+    if (/^ / || $0 ~ ("^(def|theorem) (Plan_run" slot "|confined_run" slot "|" slot "[A-Za-z0-9_]*) ")) next
+    reject(tolower(slot) " proof must only extend FpAdmission with local terms")
 }
 $1 == "machine" && mod != "FpEntry" { reject("raw instructions outside veneer") }
 !app || !NF || $1 ~ /^#/ { next }
 !inside {
     proofRoot = mod (mod == "AppPing" || mod == "AppMisuse" ? "Flow" : "Law")
-    if (mod == "AppStage") proofRoot = "StageProof"
+    if (custom[mod]) proofRoot = substr(mod, 4) "Proof"
     if ($0 == "import " proofRoot) next
     if ($0 == "system implements FipProfile") next
     p = $2
@@ -130,7 +140,7 @@ $0 == "end" { inside = 0; next }
 }
 END {
     if (failed) exit 1
-    if (inside || (modules["AppStage"] && (!stagePolicy || !actor["runStage"]))) reject("missing stage")
+    if (inside || (modules["AppStage"] && (!custom["AppStage"] || !actor["runStage"]))) reject("missing stage")
     for (p in actor) {
         if (!proof[p] || !flow[p] || !body[p]) reject("missing confinement proof or body for " p)
         count++

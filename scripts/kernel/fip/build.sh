@@ -1,64 +1,124 @@
 #!/usr/bin/env bash
-# Build a normal, statically admitted FIP group. An operator may replace
-# exactly the last stage at build time, never the policy or trusted roots.
+# One linker for the standalone ELF, the Form OS publisher and application
+# installs. Only the fixed actor slots below are replaceable. The outer OS
+# publisher supplies the private directory containing the admitted kernel.
 set -euo pipefail
 export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd)
-case $# in
-    0) out="$here/../../../.lake/serverless" ;;
-    1|3) out=$1 ;;
-    *) echo 'usage: build.sh [OUT [STAGE_DIR REVIEWED_SHA256]]' >&2; exit 2 ;;
-esac
+os=false
+if [[ ${1-} == --os ]]; then
+    (( $# >= 2 )) || { echo 'FIP: missing private image directory' >&2; exit 2; }
+    os=true; shift
+fi
+out=${1:-$here/../../../.lake/serverless}
+if (( $# )); then shift; fi
+# Preserve the original one-package Stage invocation.
+if (( $# == 2 )); then set -- stage=stage "$@"; fi
+if (( $# % 3 != 0 || $# > 12 )); then
+    echo 'usage: build.sh [OUT [SLOT=NAME PACKAGE REVIEWED_SHA256]...]' >&2
+    exit 2
+fi
+fail() { echo "FIP: $*" >&2; exit 1; }
 mkdir -p -- "$out"
 out=$(cd -- "$out" && pwd)
 work=$(mktemp -d "$out/.fip.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/src"
 cp "$here"/*.form "$work/src/"
-profile=edfb25f9f4c97075d1b3f62a91be3e8345b075b6855b5dfce6bd1cf865456a8b
-fail() { echo "FIP: $*" >&2; exit 1; }
-(
-    cd "$work/src"
+profile=880ea0ec5866d7ce4c208ae2f737e6a54f7460b401e768026f5d258c754f9402
+original() (
+    cd "$1"
     [[ $(sha256sum -- FipProfile.form) == "$profile  FipProfile.form" ]] || fail 'architecture digest mismatch'
 )
-if (( $# == 3 )); then
-    package=$2
-    reviewed=$3
-    [[ $reviewed =~ ^[[:xdigit:]]{64}$ ]] || fail 'missing stage approval'
-    for file in AppStage.form StageProof.form Stage.profile; do
+original "$work/src"
+declare -A labels=([stage]=stage [tool]=first [keys]=keys [reply]=counter)
+declare -A approved=() replaced=()
+while (( $# )); do
+    [[ $1 == *=* ]] || fail 'expected slot=name'
+    key=${1%%=*} label=${1#*=} package=$2 reviewed=$3
+    shift 3
+    case $key in stage|tool|keys|reply) ;; *) fail 'unknown package slot' ;; esac
+    [[ $label =~ ^[a-z][a-z0-9-]{0,30}$ ]] || fail 'invalid application name'
+    [[ -z ${approved[$key]-} ]] || fail 'duplicate slot'
+    case $label in
+        stage|first|keys|counter) [[ $label == "${labels[$key]}" ]] || fail 'reserved application name' ;;
+    esac
+    [[ $reviewed =~ ^[0-9a-f]{64}$ ]] || fail "missing $key approval"
+    slot=${key^}
+    module=App$slot
+    files=("$module.form" "${slot}Proof.form" "$slot.profile")
+    for file in "${files[@]}"; do
         input="$package/$file"
-        [[ -f $input && ! -L $input ]] || fail 'expected regular stage files'
+        [[ -f $input && ! -L $input ]] || fail "expected regular $key files"
         head -c 65537 -- "$input" >"$work/src/$file"
-        [[ $(wc -c <"$work/src/$file") -le 65536 ]] || fail 'stage file too large'
-        tr -d '\012\040-\176' <"$work/src/$file" | cmp -s /dev/null - || fail 'non-ASCII stage file'
+        [[ $(wc -c <"$work/src/$file") -le 65536 ]] || fail "$key file too large"
+        tr -d '\012\040-\176' <"$work/src/$file" | cmp -s /dev/null - || fail "non-ASCII $key file"
+        replaced[$file]=1
     done
     (
         cd "$work/src"
-        pin=$(sha256sum -- AppStage.form StageProof.form Stage.profile | sha256sum)
-        [[ ${pin%% *} == "$reviewed" ]] || fail 'stage digest mismatch'
-        # A package cannot supply its own architecture. Require the fixed
-        # four-line interface. admit.awk checks every listed gate, no cuts,
-        # and the exact confinement proposition with trusted interpretations.
-        awk 'NR==1 && /^module AppStage [0-9a-f]+$/ {next}
-             NR==2 && /^proc runStage 1 / {next}
-             NR==3 && $0=="flow runStage Plan_runStage" {next}
-             NR==4 && /^law confined_runStage : / {next}
-             {exit 1} END {if (NR!=4) exit 1}' Stage.profile || fail 'invalid stage interface'
-        sed '/^module AppStage /,$d' FipProfile.form >base
-        cat base Stage.profile >FipProfile.form
+        pin=$(sha256sum -- "${files[@]}" | sha256sum)
+        [[ ${pin%% *} == "$reviewed" ]] || fail "$key digest mismatch"
+        # Replace a single procedure with its exact four-line contract.
+        # No operator approval may change the gate interpreter or give IO.
+        [[ -s ${slot}Proof.form ]] || fail "missing $key proof"
+        awk -v slot="$slot" '
+            NR==1 && $0 ~ ("^module App" slot " [0-9a-f]+$") {next}
+            NR==2 && index($0, "proc run" slot " 1 ")==1 {next}
+            NR==3 && $0=="flow run" slot " Plan_run" slot {next}
+            NR==4 && index($0, "law confined_run" slot " : ")==1 {next}
+            {exit 1} END {if (NR!=4) exit 1}' "$slot.profile" || fail "invalid $key interface"
+        awk -v name="$module" -v file="$slot.profile" '
+            $1=="module" {
+                skip=($2==name)
+                if(skip) {
+                    found++
+                    while ((getline line < file)>0) print line
+                    close(file)
+                }
+            }
+            !skip {print}
+            END {if(found!=1)exit 1}' FipProfile.form >next
+        mv -T next FipProfile.form
     )
-    composed=$(sha256sum -- "$work/src/FipProfile.form")
-    profile=${composed%% *}
-fi
-bash "$here/link.sh" "$work" "$profile"
-# Reject concurrent edits to the inputs of this publication. No candidate
-# (including a reviewed package) runs until after all checks have passed.
+    approved[$key]=$reviewed
+    labels[$key]=$label
+done
+# Never shadow a command, a fixed program or another installed name.
+declare -A taken=()
+for label in linux run call list check relay upper lower rot13 mask "${labels[@]}"; do
+    [[ -z ${taken[$label]-} ]] || fail "duplicate or reserved application name: $label"
+    taken[$label]=1
+done
+composed=$(sha256sum -- "$work/src/FipProfile.form")
+bash "$here/link.sh" "$work" "${composed%% *}"
+original "$here"
 for file in "$here"/*.form; do
     name=${file##*/}
-    if (( $# == 3 )); then
-        case $name in AppStage.form|StageProof.form|FipProfile.form) continue ;; esac
-    fi
+    if [[ $name == FipProfile.form || -n ${replaced[$name]-} ]]; then continue; fi
     cmp -s "$file" "$work/src/$name" || fail "$name changed during build"
 done
+if $os; then
+    # The installed adapter is the trusted local record. It pins the kernel,
+    # measured work report, host launcher and group together. Only canonical
+    # hex, digits and the restricted display labels reach the template.
+    cp -- "$here/form-os.sh" "$work/adapter"
+    [[ $(cd "$work" && sha256sum -- adapter) == 'd805b84ef4bb076b0722751ead0db2e3b517e5d4f20b8765bb956ca01c6e812e  adapter' ]] ||
+        fail 'changed OS adapter'
+    mkdir "$work/boot"
+    for file in form-kernel form-kernel.elf form-kernel.work; do
+        [[ -s $out/$file && ! -L $out/$file ]] || fail 'missing OS artifacts'
+        cp -- "$out/$file" "$work/boot/"
+    done
+    cp -- "$work/form-fip" "$work/boot/"
+    stamp=$(cd "$work/boot" && sha256sum -- form-kernel form-kernel.elf form-kernel.work form-fip | sha256sum)
+    sed -e "s/@STAMP@/${stamp%% *}/g" -e "s/@PROFILE@/${composed%% *}/g" \
+        -e "s/@STAGE@/${labels[stage]}/g" -e "s/@TOOL@/${labels[tool]}/g" \
+        -e "s/@KEYS@/${labels[keys]}/g" -e "s/@REPLY@/${labels[reply]}/g" \
+        "$work/adapter" >"$work/form-os"
+    bash -n "$work/form-os"
+    chmod 755 "$work/form-os"
+fi
 mv -T -- "$work/form-fip" "$out/form-fip"
+if $os; then mv -T -- "$work/form-os" "$out/form-os"; fi
 printf 'Built Form isolated processes: %s/form-fip\n' "$out"

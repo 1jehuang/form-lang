@@ -263,6 +263,16 @@ a single price for running the OS.
 
 The second job runs Form itself in the guest. The [application tests](docs/RESIDENT.md#what-runs-and-what-is-checked) also run build tools and Jcode against a local scripted provider. Use trusted programs and public data only. This is not a production isolation boundary.
 
+The same build publishes [Form OS](scripts/kernel/fip/README.md). Its native application model is a group of checked Form-isolated processes (FIP) inside the guest. Programs transfer ownership of buffers, not arbitrary pointers. Applications that need the Linux ABI stay in separate address spaces. This is a development runtime, not a desktop image or a hostile-tenant boundary.
+
+```sh
+os=.lake/serverless/form-os
+"$os" list
+printf 'hello 42\n' | "$os" upper mask          # HELLO ##
+printf '++?\n' | "$os" call counter             # 122
+"$os" linux -- /usr/bin/echo ordinary          # ordinary
+```
+
 The [Linux syscall policy](docs/LINUX-SYSCALLS.md) selects 113 x86-64 routes for new code and freezes 38 more for existing binaries. Unlisted numbers return `-ENOSYS`. The build checks the exact set and the refusal path, not every Linux flag or handler behavior.
 
 The [fixed serial service](docs/RESIDENT.md#reproduce) and [paired demo](docs/SERVERLESS.md) are separate kernels. Run `./form --check FormLang/KernelReset.form` to prove in Form that their [reset loop](docs/FORM-MATH.md#reset-a-range-of-words) clears exactly the requested words in `5 + 5n` Form instructions. Lean independently checks the [emitted Form instructions](docs/LEAN-REFERENCE.md#kernel-programs-and-their-proofs) against behavioral contracts, and each complete x86 object must match its reference. To check a [ported pair of systems proofs](docs/LEAN-REFERENCE.md#port-a-theorem-inventory) without Lean, run `./form --check FormLang/ResidentAgenda.form`.

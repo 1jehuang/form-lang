@@ -1,6 +1,8 @@
 # FIP measurements — one development machine
 
-These are observations, not hardware guarantees. The best result here is
+These observations describe the original unweighted runtime at `c7392577`,
+not the newer Form OS entrypoint, sleep/wakeup policy or service protocols.
+They are not hardware guarantees. The best result here is
 for a chatty pair that must wait for every reply. **Batching conventional
 IPC also helps.** Consolidating a three-pass stream job did not show a
 consistent wall-time improvement inside the VM.

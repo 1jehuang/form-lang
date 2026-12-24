@@ -1,5 +1,60 @@
 import FpMainFlow
 
+# No prefix ambiguity: compare a single byte at a time up to the first
+# NUL in the trusted label. Equal nonzero bytes advance BOTH strings.
+def MatchByte : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> R) (arg label : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let step := next (plus arg (lit 0x1)) (plus label (lit 0x1));
+  P (read8 arg z (fun (a : V) => read8 label z (fun (b : V) =>
+    eq a b (eq b z (ret (lit 0x1)) step) (ret z)))) ->
+  P (Plan_fpSame_compare V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 next arg label)
+
+theorem MatchByteChecked : MatchByte :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> R) (arg label : V) (P : R -> Prop)
+    (h : P (Plan_fpSame_compare V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 next arg label)) => h
+
+# No source, sink or two-way protocol endpoint is a stream filter.
+def PipelineNames : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tune same : V -> V -> (V -> R) -> R) (relay upper lower rot mask stage keys tool arg id : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let table := fun (name : V) =>
+    let row := fun (label id : V) (tail : R) => same name label (fun (ok : V) => eq ok z tail (ret id));
+    let custom := row stage (lit 0x8) (row keys (lit 0xb) (row tool (lit 0xc) no));
+    let maps := row upper (lit 0x4) (row lower (lit 0x5) (row rot (lit 0x6) (row mask (lit 0x7) custom)));
+    row relay (lit 0x3) maps;
+  P (tune arg id (fun (name : V) => eq name z no (table name))) ->
+  P (Plan_fpRole V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 tune same relay upper lower rot mask stage keys tool arg id)
+
+theorem PipelineNamesChecked : PipelineNames :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tune same : V -> V -> (V -> R) -> R) (relay upper lower rot mask stage keys tool arg id : V) (P : R -> Prop)
+    (h : P (Plan_fpRole V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 tune same relay upper lower rot mask stage keys tool arg id)) => h
+
 # Local launch protocol under arbitrary observations, including abort paths.
 # Assume valid argv, admitted nonzero role replies and stages 2 <= id <= argc+1.
 # Spawn arguments after role are destination mask, stdio, turns and restarts.
@@ -11,14 +66,14 @@ def PipelineSource : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (spawn : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
-    (role : V -> (V -> R) -> R) (schedule : (V -> R) -> R)
+    (role : V -> V -> (V -> R) -> R) (schedule : (V -> R) -> R)
     (stages : V -> V -> V -> R) (argc argv : V) (P : R -> Prop),
   let z := lit 0x0;
   let reject := ret (lit 0x40);
   let source := spawn (lit 0x1) (lit 0x1) (lit 0x2) (lit 0x1) (lit 0x100000) z
     (fun (ok : V) => eq ok z reject (stages argc argv (lit 0x2)));
   P (eq argc z reject (lt (lit 0x7) argc reject source)) ->
-  P (Plan_fpMain V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+  P (Plan_fpPipeline V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64 spawn role schedule stages argc argv)
 
 theorem PipelineSourceChecked : PipelineSource :=
@@ -28,9 +83,9 @@ theorem PipelineSourceChecked : PipelineSource :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (spawn : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
-    (role : V -> (V -> R) -> R) (schedule : (V -> R) -> R)
+    (role : V -> V -> (V -> R) -> R) (schedule : (V -> R) -> R)
     (stages : V -> V -> V -> R) (argc argv : V) (P : R -> Prop)
-    (h : P (Plan_fpMain V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    (h : P (Plan_fpPipeline V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64 spawn role schedule stages argc argv)) => h
 
 def PipelineStage : Prop :=
@@ -40,7 +95,7 @@ def PipelineStage : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (spawn : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
-    (role : V -> (V -> R) -> R) (schedule : (V -> R) -> R)
+    (role : V -> V -> (V -> R) -> R) (schedule : (V -> R) -> R)
     (stages : V -> V -> V -> R) (argc argv id : V) (P : R -> Prop),
   let z := lit 0x0;
   let one := lit 0x1;
@@ -52,8 +107,8 @@ def PipelineStage : Prop :=
   let filter := fun (kind : V) => eq kind z reject
     (launch kind (shl one id) z (stages argc argv (plus id one)));
   P (lt argc id sink (read64 (plus argv (mul (sat id one) (lit 0x8))) z
-    (fun (arg : V) => role arg filter))) ->
-  P (Plan_fpMain_stages V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    (fun (arg : V) => role arg id filter))) ->
+  P (Plan_fpPipeline_stages V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64 spawn role schedule stages argc argv id)
 
 theorem PipelineStageChecked : PipelineStage :=
@@ -63,7 +118,7 @@ theorem PipelineStageChecked : PipelineStage :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (spawn : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
-    (role : V -> (V -> R) -> R) (schedule : (V -> R) -> R)
+    (role : V -> V -> (V -> R) -> R) (schedule : (V -> R) -> R)
     (stages : V -> V -> V -> R) (argc argv id : V) (P : R -> Prop)
-    (h : P (Plan_fpMain_stages V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    (h : P (Plan_fpPipeline_stages V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64 spawn role schedule stages argc argv id)) => h

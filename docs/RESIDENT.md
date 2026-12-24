@@ -32,16 +32,32 @@ runs the [Form builder](../scripts/kernel/Build.form), checks the Multiboot
 entry, bounds and load permissions, and checks Form proofs for the linked
 bytes **before** installing one supervisor for both backends.
 
-The same build also admits a separate userspace ELF for
-[Form-isolated processes (FIP)](../scripts/kernel/fip/README.md).
-Up to eight restricted Form components can share one address space and
-transfer owned buffers without copying payloads between stages. Ordinary
-Linux programs stay outside that group. For example:
+### Native applications in Form OS
+
+The same build publishes `form-os`. It boots an admitted Form userspace
+ELF as `/init` by default. Up to eight [Form-isolated processes
+(FIP)](../scripts/kernel/fip/README.md) share one guest address space.
+A successful send transfers ownership of a buffer, **not** access to a
+peer's private memory. The launcher checks a private copy of all four
+siblings: `form-fip`, `form-kernel`, `form-kernel.elf` and `form-kernel.work`.
+Trust the installed launcher itself. This is not a system for verifying
+arbitrary downloaded binaries.
 
 ```sh
-printf 'hello 42\n' | "$k" --file /fip "$PWD/.lake/serverless/form-fip" --stdin -- /fip upper mask
-# HELLO ##
+os=.lake/serverless/form-os
+"$os" check
+"$os" list
+printf 'hello 42\n' | "$os" 2:upper mask             # HELLO ##
+printf '++?-\n' | "$os" call counter                 # 1221
+printf 'abc42\n' | "$os" linux --elf /usr/bin/cat /usr/bin/cat -- \
+  /bin/sh -ec 'cat | /bin/fip upper mask | cat'      # ABC##
 ```
+
+In the last command, ordinary Linux processes surround the group. Their
+ELFs never become native actors. The original low-level `form-kernel`
+interface is unchanged. See the [native guide](../scripts/kernel/fip/README.md)
+for program installation, scheduler weights, the virtual keyboard example,
+proof limitations and deliberately dishonest service tests.
 
 To compile, link and run [a Form program](../scripts/kernel/Probe.form)
 entirely in the guest, give it the compiler, source and both tools:

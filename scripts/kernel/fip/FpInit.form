@@ -1,0 +1,69 @@
+import FpLayout
+import FpInitLaw
+system implements FipProfile
+
+# The loader supplies a valid argc/argv snapshot. The two native protocols
+# share one scheduler. Neither accepts executable input or procedure pointers.
+string fpCommand "call"
+string fpCounter "counter"
+
+# Only the launcher sets a slot's quantum. Parse exactly [1-4]:name, or a
+# bare name with quantum one. The caller must match the entire remaining
+# name before any scheduling. No priority can select an edge or an IO bit.
+proc fpTune arg id
+local x sep c
+x = load8 arg
+if x < 49 goto bare
+if x > 52 goto bare
+sep = load8 arg 1
+if sep != 58 goto bad
+x = x - 48
+arg = arg + 2
+goto configure
+bare:
+x = 1
+configure:
+c = call fpAt id
+if c == 0 goto bad
+store64 c x Quantum_weight
+return arg
+bad:
+return 0
+end
+
+# 1: stdin client, can request from 2 or forward a reply to sink 3.
+# 2: the service has no IO, no new-buffer gate and only one return edge.
+# 3: output sink only. Not a single turn can run before all three exist.
+proc fpCall arg
+local name p ok result
+name = call fpTune arg 2
+if name == 0 goto usage
+p = addr fpCounter
+ok = call fpSame name p
+if ok == 0 goto usage
+ok = call fpSpawn 1 9 6 1 1048576 0
+if ok == 0 goto usage
+ok = call fpSpawn 2 10 1 0 1048576 0
+if ok == 0 goto usage
+ok = call fpSpawn 3 2 0 2 1048576 0
+if ok == 0 goto usage
+result = call fpSchedule
+return result
+usage:
+return 64
+end
+
+proc fpMain argc argv
+local arg p found result
+if argc != 3 goto pipeline
+arg = load64 argv 8
+p = addr fpCommand
+found = call fpSame arg p
+if found == 0 goto pipeline
+arg = load64 argv 16
+result = call fpCall arg
+return result
+pipeline:
+result = call fpPipeline argc argv
+return result
+end

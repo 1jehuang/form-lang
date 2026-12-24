@@ -10,7 +10,7 @@ def DispatchScalar : Prop :=
     (plus sub wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem r8 r16 r32 get : V -> V -> (V -> R) -> R)
     (w8 w16 w32 put : V -> V -> V -> R -> R)
-    (source sink relay stage mapper : V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (source sink relay stage client reply keys tool mapper : V -> (V -> R) -> R) (current : (V -> R) -> R)
     (fault : V -> V -> (V -> R) -> R) (role pc : V) (P : R -> Prop),
   let z := lit 0x0;
   let bad := current (fun (c : V) => eq c z (ret z)
@@ -19,10 +19,14 @@ def DispatchScalar : Prop :=
       (forall (Q : V -> (V -> (V -> R) -> R) -> Prop),
         Q (lit 0x1) source -> Q (lit 0x2) sink -> Q (lit 0x3) relay -> Q (lit 0x8) stage -> Q n step) ->
       P tail -> P (eq role n (step pc ret) tail)) ->
+  (forall (tail : R), P tail -> P (eq role (lit 0x9) (client pc ret) tail)) ->
+  (forall (tail : R), P tail -> P (eq role (lit 0xa) (reply pc ret) tail)) ->
+  (forall (tail : R), P tail -> P (eq role (lit 0xb) (keys pc ret) tail)) ->
+  (forall (tail : R), P tail -> P (eq role (lit 0xc) (tool pc ret) tail)) ->
   (P (lt role (lit 0x4) bad (lt (lit 0x7) role bad (mapper pc ret)))) ->
   P (Plan_fpDispatch V R lit ret eq lt plus sub wrap mul band bor bxor shl shr
     quot rem r8 r16 r32 get w8 w16 w32 put
-    source sink relay stage mapper current fault role pc)
+    source sink relay stage client reply keys tool mapper current fault role pc)
 
 theorem DispatchScalarChecked : DispatchScalar :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -30,7 +34,7 @@ theorem DispatchScalarChecked : DispatchScalar :=
     (plus sub wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem r8 r16 r32 get : V -> V -> (V -> R) -> R)
     (w8 w16 w32 put : V -> V -> V -> R -> R)
-    (source sink relay stage mapper : V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (source sink relay stage client reply keys tool mapper : V -> (V -> R) -> R) (current : (V -> R) -> R)
     (fault : V -> V -> (V -> R) -> R) (role pc : V) (P : R -> Prop) =>
   let z := lit 0x0;
   let bad := current (fun (c : V) => eq c z (ret z)
@@ -39,9 +43,17 @@ theorem DispatchScalarChecked : DispatchScalar :=
       (forall (Q : V -> (V -> (V -> R) -> R) -> Prop),
         Q (lit 0x1) source -> Q (lit 0x2) sink -> Q (lit 0x3) relay -> Q (lit 0x8) stage -> Q n step) ->
       P tail -> P (eq role n (step pc ret) tail))
+    (request : forall (tail : R), P tail -> P (eq role (lit 0x9) (client pc ret) tail))
+    (response : forall (tail : R), P tail -> P (eq role (lit 0xa) (reply pc ret) tail))
+    (driver : forall (tail : R), P tail -> P (eq role (lit 0xb) (keys pc ret) tail))
+    (app : forall (tail : R), P tail -> P (eq role (lit 0xc) (tool pc ret) tail))
     (range : P (lt role (lit 0x4) bad (lt (lit 0x7) role bad (mapper pc ret)))) =>
   let maps := lt role (lit 0x4) bad (lt (lit 0x7) role bad (mapper pc ret));
-  let last := eq role (lit 0x8) (stage pc ret) maps;
+  let user := eq role (lit 0xc) (tool pc ret) maps;
+  let device := eq role (lit 0xb) (keys pc ret) user;
+  let service := eq role (lit 0xa) (reply pc ret) device;
+  let endpoint := eq role (lit 0x9) (client pc ret) service;
+  let last := eq role (lit 0x8) (stage pc ret) endpoint;
   let pass := eq role (lit 0x3) (relay pc ret) last;
   let out := eq role (lit 0x2) (sink pc ret) pass;
   pick (lit 0x1) source out
@@ -53,7 +65,7 @@ theorem DispatchScalarChecked : DispatchScalar :=
   (pick (lit 0x3) relay last
     (fun (Q : V -> (V -> (V -> R) -> R) -> Prop) (a : Q (lit 0x1) source)
       (b : Q (lit 0x2) sink) (c : Q (lit 0x3) relay) (d : Q (lit 0x8) stage) => c)
-  (pick (lit 0x8) stage maps
+  (pick (lit 0x8) stage endpoint
     (fun (Q : V -> (V -> (V -> R) -> R) -> Prop) (a : Q (lit 0x1) source)
       (b : Q (lit 0x2) sink) (c : Q (lit 0x3) relay) (d : Q (lit 0x8) stage) => d)
-    range)))
+    (request service (response device (driver user (app maps range)))))))

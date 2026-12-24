@@ -1,0 +1,54 @@
+import FpTrimFlow
+
+# A nonzero fpSpan result at offset zero witnesses live ownership and
+# length <= the serialized pre-store extent. Zero includes stale tokens.
+
+def FpTrimMediated : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (fault : V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> V -> (V -> R) -> R) (token length : V)
+    (CurrentResult Zero Nonzero : V -> Prop) (Owns Fits LookupResult : V -> V -> Prop) (P : R -> Prop),
+  (forall (k : V -> R), (forall (c : V), CurrentResult c -> P (k c)) -> P (current k)) ->
+  (forall (a : V) (x y : R), (Zero a -> P x) -> (Nonzero a -> P y) -> P (eq a (lit 0x0) x y)) ->
+  (P (ret (lit 0x0))) ->
+  (forall (c : V) (k : V -> R), CurrentResult c -> Nonzero c -> (forall (a : V), LookupResult c a -> P (k a)) -> P (resolve c token (lit 0x0) length k)) ->
+  (forall (c : V), CurrentResult c -> Nonzero c -> forall (a : V), LookupResult c a -> Zero a -> P (fault c (lit 0xe) (fun (ignored : V) => ret (lit 0x0)))) ->
+  (forall (c a : V), LookupResult c a -> Nonzero a -> Owns c token) ->
+  (forall (c a : V), LookupResult c a -> Nonzero a -> Fits c length) ->
+  (forall (c : V), CurrentResult c -> Nonzero c -> Owns c token -> Fits c length -> P (write64 c (lit 0x48) length (ret (lit 0x1)))) ->
+  P (Plan_fipTrim V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 current fault resolve token length)
+
+theorem FpTrimChecked : FpTrimMediated :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (fault : V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> V -> (V -> R) -> R) (token length : V)
+    (CurrentResult Zero Nonzero : V -> Prop) (Owns Fits LookupResult : V -> V -> Prop) (P : R -> Prop)
+  (enter : forall (k : V -> R), (forall (c : V), CurrentResult c -> P (k c)) -> P (current k))
+  (split : forall (a : V) (x y : R), (Zero a -> P x) -> (Nonzero a -> P y) -> P (eq a (lit 0x0) x y))
+  (stop : P (ret (lit 0x0)))
+  (lookup : forall (c : V) (k : V -> R), CurrentResult c -> Nonzero c -> (forall (a : V), LookupResult c a -> P (k a)) -> P (resolve c token (lit 0x0) length k))
+  (deny : forall (c : V), CurrentResult c -> Nonzero c -> forall (a : V), LookupResult c a -> Zero a -> P (fault c (lit 0xe) (fun (ignored : V) => ret (lit 0x0))))
+  (owner : forall (c a : V), LookupResult c a -> Nonzero a -> Owns c token)
+  (bound : forall (c a : V), LookupResult c a -> Nonzero a -> Fits c length)
+  (commit : forall (c : V), CurrentResult c -> Nonzero c -> Owns c token -> Fits c length -> P (write64 c (lit 0x48) length (ret (lit 0x1))))
+  =>
+  let z := lit 0x0;
+  let bad := fun (c : V) => fault c (lit 0xe) (fun (ignored : V) => ret z);
+  let put := fun (c : V) => write64 c (lit 0x48) length (ret (lit 0x1));
+  let next := fun (c addr : V) => eq addr z (bad c) (put c);
+  let run := fun (c : V) => resolve c token (lit 0x0) length (next c);
+  enter (fun (c : V) => eq c z (ret z) (run c))
+    (fun (c : V) (live : CurrentResult c) => split c (ret z) (run c) (fun (inactive : Zero c) => stop)
+      (fun (ok : Nonzero c) => lookup c (next c) live ok
+        (fun (a : V) (grant : LookupResult c a) => split a (bad c) (put c)
+          (deny c live ok a grant) (fun (nz : Nonzero a) =>
+            commit c live ok (owner c a grant nz) (bound c a grant nz)))))

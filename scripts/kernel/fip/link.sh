@@ -29,7 +29,7 @@ check_inputs() {
     [[ ${evidence%% *} == e14369ee09b40781d6bf76f5be591981d0248a1c7625deb7f229e95b452794fb ]] ||
         fail 'missing or changed machine evidence'
     policy=$(sha256sum -- admit.awk quote.awk FpVeneer.form FpWord.form FpAdmission.form | sha256sum)
-    [[ ${policy%% *} == 3b9ad45378569593b1b9b75ad0627a96f5a19136283a2b9d624fe46430a90028 ]] ||
+    [[ ${policy%% *} == 07a4e9ed320af94c667c83ae4efcb85e09ebe4dccd44abb37667050558ebed7b ]] ||
         fail 'missing or changed FIP evidence'
     [[ $(sha256sum -- FipProfile.form) == "$profile  FipProfile.form" ]] ||
         fail 'unexpected FIP architecture'
@@ -38,7 +38,9 @@ check_inputs
 mapfile -t modules < <(awk '$1 == "module" {print $2}' FipProfile.form)
 [[ ${modules[0]} == FpEntry && ${modules[1]} == FpTable ]] || fail 'bad module order'
 policyFiles=()
-if [[ -e StageProof.form ]]; then policyFiles=(StageProof.form); fi
+for slot in Stage Tool Reply Keys; do
+    if [[ -e ${slot}Proof.form ]]; then policyFiles+=("${slot}Proof.form"); fi
+done
 awk -f admit.awk FipProfile.form "${policyFiles[@]}" "${modules[@]/%/.form}"
 
 cp -- *.form "$work/q/"

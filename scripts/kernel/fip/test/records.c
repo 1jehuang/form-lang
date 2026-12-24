@@ -9,7 +9,7 @@ enum { PAGE = 65536 };
 typedef struct {
     W id, alive, pc, fuel, fault, retries, io, edges;
     W page, len, token, serial, queue, bytes, from, sender;
-    W role, limit, boots, ticks, sent, reserved[11], cells[32];
+    W role, limit, boots, ticks, sent, wait, weight, reserved[9], cells[32];
 } Record;
 _Static_assert(sizeof(Record) == 512, "record ABI");
 extern Record fpContexts[8], *fpActive;
@@ -146,6 +146,88 @@ static void lifetime(void) {
     permutation();
 }
 
+extern W fk_2_fipTrim(W,W), fk_0_fipRecv(void), fk_2_fipPost(W,W), fk_0_fipReject(void);
+extern W fk_1_fpReady(Record *), fk_1_fpSlice(Record *), fk_1_fpSettle(W);
+extern unsigned char fpStacks[8][16384];
+
+static void waits(void) {
+    Record *b = activate(7);
+    assert(!fk_0_fipRecv() && b->wait == 9 && !b->fault);
+    Record asleep = *b;
+    fpActive = NULL;
+    assert(!fk_1_fpReady(b) && !fk_1_fpSlice(b));
+    assert(!memcmp(b, &asleep, sizeof asleep));
+    Record *a = activate(1);
+    W t = fk_1_fipNew(4), page = a->page;
+    assert(t && fk_3_fipPoke(t, 0, 42));
+    DENIED(fk_0_fipReject(), 15);
+    DENIED(fk_2_fipTrim(t + 16, 2), 14);
+    assert(fk_2_fipTrim(t, 2) && a->len == 2 && a->page == page);
+    DENIED(fk_2_fipTrim(t, 3), 14);
+    DENIED(fk_2_fipPeek(t, 2), 4);
+    DENIED(fk_2_fipPost(t, 3), 6);
+    DENIED(fk_0_fipRecv(), 7);
+    fpActive = NULL;
+    assert(!fk_0_fipReject() && !fk_2_fipPost(t, 7) && !fk_0_fipRecv() && !fk_2_fipTrim(t, 0));
+    assert(!a->wait && !a->fault && a->len == 2 && !b->from);
+    activate(1);
+    assert(fk_2_fipPost(t, 7) && b->bytes == 2 && b->wait == 9);
+    W next = fk_1_fipNew(1);
+    DENIED(fk_2_fipPost(t, 7), 6);
+    assert(fk_2_fipTrim(next, 0) && !a->len);
+    Record src = *a, dst = *b;
+    src.wait = 7;
+    assert(!fk_2_fipPost(next, 7) && !fk_1_fpReady(a));
+    assert(!memcmp(a, &src, sizeof src) && !memcmp(b, &dst, sizeof dst));
+    assert(fk_1_fpReady(b) && !b->wait);
+    activate(7);
+    W u = fk_0_fipRecv();
+    assert(u && fk_2_fipPeek(u, 0) == 42 && fk_1_fipDrop(u));
+    assert(fk_1_fpReady(a) && !a->wait);
+    activate(1);
+    assert(fk_2_fipPost(next, 7) && b->from == 1 && !b->bytes);
+    t = fk_1_fipNew(1);
+    assert(!fk_2_fipPost(t, 7) && a->wait == 7 && !fk_1_fpReady(a));
+    assert(!fk_2_fpRetire(b, 0) && !fk_1_fpReady(b));
+    assert(fk_1_fpReady(a) && !a->wait);
+    DENIED(fk_2_fipPost(t, 7), 6);
+    assert(fk_1_fipDrop(t));
+    assert(!fk_0_fipRecv() && a->wait == 9);
+    assert(!fk_2_fpRetire(a, 0) && !a->wait);
+    fpActive = NULL;
+    permutation();
+}
+
+static void slices(void) {
+    for (W weight = 1; weight <= 4; ++weight) {
+        Record *r = &fpContexts[weight];
+        r->role = 11; // Scenario runSpin
+        r->weight = weight;
+        r->fuel = weight + 1;
+        assert(fk_1_fpSlice(r) == 1 && !fpActive);
+        assert(r->ticks == weight && r->fuel == 1 && r->alive);
+        if (weight == 1) assert(fk_1_fpSlice(r) == 1 && !r->fuel);
+        assert(fk_1_fpSlice(r) == 2 && !fpActive);
+        assert(!r->alive && r->fault == 2 && !r->fuel && r->ticks == weight + 1);
+        assert(!fk_1_fpSlice(r) && r->ticks == weight + 1);
+    }
+}
+
+static void settle(W prior) {
+    Record *r = activate(6);
+    r->retries = 2;
+    W boots = r->boots;
+    memset(r->cells, 0xa5, sizeof r->cells);
+    memset(fpStacks[5], 0xa5, sizeof fpStacks[5]);
+    assert(!fk_0_fipRecv() && r->wait == 9 && !fk_1_fpReady(r));
+    fpActive = NULL;
+    assert(fk_1_fpSettle(prior) == (prior ? 1 : 75));
+    assert(!r->alive && !r->retries && r->boots == boots && r->fault == 13);
+    assert(!r->wait && !r->pc && !r->fuel);
+    for (int i = 0; i < 32; ++i) assert(!r->cells[i]);
+    for (unsigned i = 0; i < sizeof fpStacks[5]; ++i) assert(!fpStacks[5][i]);
+    assert(fpContexts[1].fault == 2 && fk_1_fpSettle(prior) == prior);
+}
 int main(void) {
     assert(!fk_0_fipSelf());
     memset(fpBuffers, 0xa5, sizeof fpBuffers);
@@ -155,5 +237,11 @@ int main(void) {
     transfer();
     cycle();
     lifetime();
+    waits();
+    slices();
+    Record live = fpContexts[5];
+    settle(0);
+    fpContexts[5] = live;
+    settle(1);
     puts("FIP record gates passed");
 }

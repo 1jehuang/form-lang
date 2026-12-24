@@ -1,0 +1,98 @@
+import FpIdleFlow
+
+# Local cut rules. Assume faithful unsigned comparisons and successor,
+# stable distinct slots, and synchronous reap retiring without restart
+# when retries is zero. No assumption on the return word of reap.
+def IdleVoid : Prop := forall (A : Prop), A
+
+def IdleInit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (at : V -> (V -> R) -> R) (reap : V -> V -> (V -> R) -> R)
+    (scan advance : V -> V -> V -> R) (f : V) (P : R -> Prop),
+  (P (scan f (lit 0x1) (lit 0x0))) ->
+  P (Plan_fpSettle V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 at reap scan advance f)
+
+theorem IdleInitChecked : IdleInit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (at : V -> (V -> R) -> R) (reap : V -> V -> (V -> R) -> R)
+    (scan advance : V -> V -> V -> R) (f : V) (P : R -> Prop)
+    (start : P (scan f (lit 0x1) (lit 0x0))) =>
+  start
+
+def IdleVisit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (at : V -> (V -> R) -> R) (reap : V -> V -> (V -> R) -> R)
+    (scan advance : V -> V -> V -> R) (f i s : V) (live : V -> V -> Prop) (P : R -> Prop),
+  (forall (k : V -> R), (forall (c : V), P (k c)) -> P (at i k)) ->
+  (forall (c : V) (k : V -> R), (forall (state : V), P (k state)) -> P (read64 c (lit 0x8) k)) ->
+  (forall (state : V) (x y : R), (live state (lit 0x1) -> P x) -> ((live state (lit 0x1) -> IdleVoid) -> P y) -> P (eq state (lit 0x1) x y)) ->
+  (forall (c state : V) (k : V -> R), live state (lit 0x1) -> (forall (r : V), P (k r)) -> P (write64 c (lit 0x28) (lit 0x0) (reap c (lit 0xd) k))) ->
+  (forall (state : V), live state (lit 0x1) -> P (advance f i (lit 0x4b))) ->
+  (forall (state : V), (live state (lit 0x1) -> IdleVoid) -> P (advance f i s)) ->
+  P (Plan_fpSettle_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 at reap scan advance f i s)
+
+theorem IdleVisitChecked : IdleVisit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (at : V -> (V -> R) -> R) (reap : V -> V -> (V -> R) -> R)
+    (scan advance : V -> V -> V -> R) (f i s : V) (live : V -> V -> Prop) (P : R -> Prop)
+    (lookup : forall (k : V -> R), (forall (c : V), P (k c)) -> P (at i k))
+    (observe : forall (c : V) (k : V -> R), (forall (state : V), P (k state)) -> P (read64 c (lit 0x8) k))
+    (branch : forall (state : V) (x y : R), (live state (lit 0x1) -> P x) -> ((live state (lit 0x1) -> IdleVoid) -> P y) -> P (eq state (lit 0x1) x y))
+    (disable : forall (c state : V) (k : V -> R), live state (lit 0x1) -> (forall (r : V), P (k r)) -> P (write64 c (lit 0x28) (lit 0x0) (reap c (lit 0xd) k)))
+    (mark : forall (state : V), live state (lit 0x1) -> P (advance f i (lit 0x4b)))
+    (skip : forall (state : V), (live state (lit 0x1) -> IdleVoid) -> P (advance f i s)) =>
+  let stop := fun (c : V) => write64 c (lit 0x28) (lit 0x0) (reap c (lit 0xd) (fun (ignored : V) => advance f i (lit 0x4b)));
+  let decide := fun (c state : V) => eq state (lit 0x1) (stop c) (advance f i s);
+  lookup (fun (c : V) => read64 c (lit 0x8) (decide c)) (fun (c : V) =>
+    observe c (decide c) (fun (state : V) =>
+      branch state (stop c) (advance f i s)
+        (fun (h : live state (lit 0x1)) => disable c state (fun (r : V) => advance f i (lit 0x4b)) h
+          (fun (r : V) => mark state h)) (skip state)))
+
+def IdleExit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (at : V -> (V -> R) -> R) (reap : V -> V -> (V -> R) -> R)
+    (scan advance : V -> V -> V -> R) (f i s : V) (same beyond : V -> V -> Prop) (P : R -> Prop),
+  (forall (x y : V) (u v : R), (beyond x y -> P u) -> ((beyond x y -> IdleVoid) -> P v) -> P (lt x y u v)) ->
+  (forall (x y : V) (u v : R), (same x y -> P u) -> ((same x y -> IdleVoid) -> P v) -> P (eq x y u v)) ->
+  ((beyond (lit 0x8) (plus i (lit 0x1)) -> IdleVoid) -> P (scan f (plus i (lit 0x1)) s)) ->
+  (beyond (lit 0x8) (plus i (lit 0x1)) -> same f (lit 0x0) -> P (ret s)) ->
+  (beyond (lit 0x8) (plus i (lit 0x1)) -> (same f (lit 0x0) -> IdleVoid) -> P (ret (lit 0x1))) ->
+  P (Plan_fpSettle_advance V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 at reap scan advance f i s)
+
+theorem IdleExitChecked : IdleExit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (at : V -> (V -> R) -> R) (reap : V -> V -> (V -> R) -> R)
+    (scan advance : V -> V -> V -> R) (f i s : V) (same beyond : V -> V -> Prop) (P : R -> Prop)
+    (limit : forall (x y : V) (u v : R), (beyond x y -> P u) -> ((beyond x y -> IdleVoid) -> P v) -> P (lt x y u v))
+    (prior : forall (x y : V) (u v : R), (same x y -> P u) -> ((same x y -> IdleVoid) -> P v) -> P (eq x y u v))
+    (more : (beyond (lit 0x8) (plus i (lit 0x1)) -> IdleVoid) -> P (scan f (plus i (lit 0x1)) s))
+    (clean : beyond (lit 0x8) (plus i (lit 0x1)) -> same f (lit 0x0) -> P (ret s))
+    (failed : beyond (lit 0x8) (plus i (lit 0x1)) -> (same f (lit 0x0) -> IdleVoid) -> P (ret (lit 0x1))) =>
+  let n := plus i (lit 0x1);
+  limit (lit 0x8) n (eq f (lit 0x0) (ret s) (ret (lit 0x1))) (scan f n s)
+    (fun (h : beyond (lit 0x8) n) => prior f (lit 0x0) (ret s) (ret (lit 0x1)) (clean h) (failed h)) more

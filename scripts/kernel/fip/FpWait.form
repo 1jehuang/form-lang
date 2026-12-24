@@ -1,0 +1,65 @@
+import FpLayout
+import FpWaitLaw
+system implements FipProfile
+
+# Serialized dispatch. A fault makes fpCurrent return zero before we
+# can arm a retry. Only an authorized full send leaves a live zero.
+proc fipRecv
+local x c
+x = call fipTake
+if x != 0 goto done
+c = call fpCurrent
+if c == 0 goto done
+store64 c 9 Wait_reason
+done:
+return x
+end
+
+proc fipPost token dest
+local x c
+x = call fipSend token dest
+if x != 0 goto done
+c = call fpCurrent
+if c == 0 goto done
+store64 c dest Wait_reason
+done:
+return x
+end
+
+# Scheduler only. A dead destination must be retried to surface the fault.
+proc fpReady c
+local alive reason d sender
+if c == 0 goto blocked
+alive = load64 c Ctx_alive
+if alive != 1 goto blocked
+reason = load64 c Wait_reason
+if reason == 0 goto ready
+if reason == 9 goto receive
+if reason > 8 goto wake
+d = call fpAt reason
+if d == 0 goto wake
+alive = load64 d Ctx_alive
+if alive != 1 goto wake
+sender = load64 d Ctx_from
+if sender != 0 goto blocked
+goto wake
+receive:
+sender = load64 c Ctx_from
+if sender == 0 goto blocked
+wake:
+store64 c 0 Wait_reason
+ready:
+return 1
+blocked:
+return 0
+end
+
+# Reject only the active caller, never a peer supplied by an actor.
+proc fipReject
+local c
+c = call fpCurrent
+if c == 0 goto done
+call fpFault c 15
+done:
+return 0
+end

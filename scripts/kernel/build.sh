@@ -38,6 +38,12 @@ check_inputs() (
      [[ ${work%% *} != d301256eb7db27c8d23fcb0ca63316dbae2789264c4d3986aaa468e41e3c34d0 ]]; then
     echo 'Form Kernel: missing or changed work evidence' >&2; exit 1
   fi
+  # The OS adapter will run on the host. Pin its template and publisher
+  # separately from the Form profile and the resulting guest bytes.
+  if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
+     [[ ${adapters%% *} != c3d968cacc7e366b8852d4efcfd3dcc400b9a0091d9e01d1abed0b3f632bfdb5 ]]; then
+    echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
+  fi
 )
 check_inputs
 echo 'form: OK'
@@ -173,7 +179,8 @@ build_abi() (
   fi
   # Separate userspace ELF, not a privilege extension. Finish the FIP
   # admission before publishing any result from this invocation.
-  bash "$src/fip/build.sh" "$d/abi"
+  bash "$src/fip/build.sh" --os "$d/abi"
+  native=$(sha256sum -- form-kernel form-fip form-os)
   # Do this last. No guest bytes are run above. Form compares the .s
   # files given to as, the guest sources, the linked file and every
   # generated proof again after all its checker processes have exited.
@@ -182,13 +189,18 @@ build_abi() (
   [[ $(sha256sum -- form-kernel.elf form-kernel.work) == "$measured" ]] || {
     echo 'Form Kernel: linked image or work report changed' >&2; exit 1;
   }
-  # Publish only complete, linked files; use the launcher from this build.
-  for name in seal pack Build "${probes[@]}" form-fip form-kernel.work form-kernel.elf form-kernel; do
+  [[ $(sha256sum -- form-kernel form-fip form-os) == "$native" ]] || {
+    echo 'Form Kernel: host launcher or native OS changed' >&2; exit 1;
+  }
+  TMPDIR="$d" ./form-os check
+  # Publish the seal last: a partial update cannot be mistaken for a
+  # coherent Form OS image by the old or the new adapter.
+  for name in seal pack Build "${probes[@]}" form-fip form-kernel.work form-kernel.elf form-kernel form-os; do
     mv -T "$name" "$root/.lake/serverless/$name"
   done
 )
 build_abi
-printf 'Built Form Kernel: .lake/serverless/form-kernel\n'
+printf 'Built Form Kernel: .lake/serverless/form-kernel\nBuilt Form OS: .lake/serverless/form-os\n'
 if [[ $# != 0 ]]; then exit 0; fi
 
 mapfile -t modules < <(awk '$1 == "import" && $2 ~ /^FormLang\./ {print $2}' \

@@ -1,0 +1,176 @@
+import FpWaitFlow
+
+# Universal continuation observers. Each rule consumes one segment, not
+# the plan: the call observer must cover every possible return, and the
+# current observer every possible active pointer (zero includes faults).
+# For send, live zero denotes authorized backpressure by the port contract.
+
+def WaitRecv : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (take current : (V -> R) -> R)
+    (P : R -> Prop) (Result : V -> R -> Prop) (Arm : V -> V -> R -> Prop),
+  let z := lit 0x0;
+  (forall (k : V -> R), (forall (x : V), Result x (k x)) -> P (take k)) ->
+  (forall (x : V) (k : V -> R), (forall (c : V), Arm x c (k c)) ->
+      Result x (eq x z (current k) (ret x))) ->
+  (forall (x c : V), Arm x c (eq c z (ret x)
+      (write64 c (lit 0xa8) (lit 0x9) (ret x)))) ->
+  P (Plan_fipRecv V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 take current)
+
+theorem WaitRecvChecked : WaitRecv :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (take current : (V -> R) -> R)
+    (P : R -> Prop) (Result : V -> R -> Prop) (Arm : V -> V -> R -> Prop) =>
+  let z := lit 0x0;
+  fun (invoke : forall (k : V -> R), (forall (x : V), Result x (k x)) -> P (take k))
+    (retry : forall (x : V) (k : V -> R), (forall (c : V), Arm x c (k c)) ->
+      Result x (eq x z (current k) (ret x)))
+    (mark : forall (x c : V), Arm x c (eq c z (ret x)
+      (write64 c (lit 0xa8) (lit 0x9) (ret x)))) =>
+  invoke (fun (x : V) => eq x z
+    (current (fun (c : V) => eq c z (ret x)
+      (write64 c (lit 0xa8) (lit 0x9) (ret x)))) (ret x))
+    (fun (x : V) => retry x (fun (c : V) => eq c z (ret x)
+      (write64 c (lit 0xa8) (lit 0x9) (ret x))) (mark x))
+
+def WaitPost : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (send : V -> V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (token dest : V)
+    (P : R -> Prop) (Result : V -> R -> Prop) (Arm : V -> V -> R -> Prop),
+  let z := lit 0x0;
+  (forall (k : V -> R), (forall (x : V), Result x (k x)) -> P (send token dest k)) ->
+  (forall (x : V) (k : V -> R), (forall (c : V), Arm x c (k c)) ->
+      Result x (eq x z (current k) (ret x))) ->
+  (forall (x c : V), Arm x c (eq c z (ret x)
+      (write64 c (lit 0xa8) dest (ret x)))) ->
+  P (Plan_fipPost V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 send current token dest)
+
+theorem WaitPostChecked : WaitPost :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (send : V -> V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (token dest : V)
+    (P : R -> Prop) (Result : V -> R -> Prop) (Arm : V -> V -> R -> Prop) =>
+  let z := lit 0x0;
+  fun (invoke : forall (k : V -> R), (forall (x : V), Result x (k x)) -> P (send token dest k))
+    (retry : forall (x : V) (k : V -> R), (forall (c : V), Arm x c (k c)) ->
+      Result x (eq x z (current k) (ret x)))
+    (mark : forall (x c : V), Arm x c (eq c z (ret x)
+      (write64 c (lit 0xa8) dest (ret x)))) =>
+  invoke (fun (x : V) => eq x z
+    (current (fun (c : V) => eq c z (ret x)
+      (write64 c (lit 0xa8) dest (ret x)))) (ret x))
+    (fun (x : V) => retry x (fun (c : V) => eq c z (ret x)
+      (write64 c (lit 0xa8) dest (ret x))) (mark x))
+
+# Scheduler supplies a context or null. fpAt returns a context or null.
+# Wake is a separate obligation: every waking branch, including invalid
+# reasons and missing/dead peers, consumes exactly this clear-and-run step.
+
+def WaitReady : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (atDest : V -> (V -> R) -> R) (c : V)
+    (P Wake Inbox : R -> Prop) (Peer Reason : V -> R -> Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let blocked := ret z;
+  (Wake (write64 c (lit 0xa8) z (ret one))) ->
+  (forall (w : R), Wake w ->
+      Inbox (read64 c (lit 0x70) (fun (s : V) => eq s z blocked w))) ->
+  (forall (w : R), Wake w -> forall (d : V), Peer d (eq d z w
+      (read64 d (lit 0x8) (fun (a : V) => eq a one
+        (read64 d (lit 0x70) (fun (s : V) => eq s z w blocked)) w)))) ->
+  (forall (w i : R) (k : V -> R), Wake w -> Inbox i ->
+      (forall (d : V), Peer d (k d)) -> forall (r : V), Reason r (eq r z (ret one)
+        (eq r (lit 0x9) i (lt (lit 0x8) r w (atDest r k))))) ->
+  (forall (k : V -> R), (forall (r : V), Reason r (k r)) ->
+      P (eq c z blocked (read64 c (lit 0x8) (fun (a : V) => eq a one
+        (read64 c (lit 0xa8) k) blocked)))) ->
+  P (Plan_fpReady V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 atDest c)
+
+theorem WaitReadyChecked : WaitReady :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (atDest : V -> (V -> R) -> R) (c : V)
+    (P Wake Inbox : R -> Prop) (Peer Reason : V -> R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let blocked := ret z;
+  fun (clear : Wake (write64 c (lit 0xa8) z (ret one)))
+    (inbox : forall (w : R), Wake w ->
+      Inbox (read64 c (lit 0x70) (fun (s : V) => eq s z blocked w)))
+    (peerRule : forall (w : R), Wake w -> forall (d : V), Peer d (eq d z w
+      (read64 d (lit 0x8) (fun (a : V) => eq a one
+        (read64 d (lit 0x70) (fun (s : V) => eq s z w blocked)) w))))
+    (select : forall (w i : R) (k : V -> R), Wake w -> Inbox i ->
+      (forall (d : V), Peer d (k d)) -> forall (r : V), Reason r (eq r z (ret one)
+        (eq r (lit 0x9) i (lt (lit 0x8) r w (atDest r k)))))
+    (live : forall (k : V -> R), (forall (r : V), Reason r (k r)) ->
+      P (eq c z blocked (read64 c (lit 0x8) (fun (a : V) => eq a one
+        (read64 c (lit 0xa8) k) blocked)))) =>
+  let wake := write64 c (lit 0xa8) z (ret one);
+  let receive := read64 c (lit 0x70) (fun (s : V) => eq s z blocked wake);
+  let peer := fun (d : V) => eq d z wake
+    (read64 d (lit 0x8) (fun (a : V) => eq a one
+      (read64 d (lit 0x70) (fun (s : V) => eq s z wake blocked)) wake));
+  live (fun (r : V) => eq r z (ret one)
+    (eq r (lit 0x9) receive (lt (lit 0x8) r wake (atDest r peer))))
+    (select wake receive peer clear (inbox wake clear) (peerRule wake clear))
+
+# For every result of fpCurrent, null returns directly. Otherwise the
+# only effect is faulting that exact context, ignoring the fault result.
+def WaitReject : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (fault : V -> V -> (V -> R) -> R)
+    (P : R -> Prop) (Active : V -> R -> Prop),
+  let stop := ret (lit 0x0);
+  (forall (k : V -> R), (forall (c : V), Active c (k c)) -> P (current k)) ->
+  (forall (c : V), Active c (eq c (lit 0x0) stop
+    (fault c (lit 0xf) (fun (x : V) => stop)))) ->
+  P (Plan_fipReject V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 current fault)
+
+theorem WaitRejectChecked : WaitReject :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (fault : V -> V -> (V -> R) -> R)
+    (P : R -> Prop) (Active : V -> R -> Prop) =>
+  let stop := ret (lit 0x0);
+  fun (observe : forall (k : V -> R), (forall (c : V), Active c (k c)) -> P (current k))
+    (rule : forall (c : V), Active c (eq c (lit 0x0) stop
+      (fault c (lit 0xf) (fun (x : V) => stop)))) =>
+  observe (fun (c : V) => eq c (lit 0x0) stop
+    (fault c (lit 0xf) (fun (x : V) => stop))) rule

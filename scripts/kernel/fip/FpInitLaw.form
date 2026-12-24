@@ -1,0 +1,117 @@
+import FpInitFlow
+
+# Service hooks consume an argv snapshot; there are no executable names or
+# addresses in it. Assume stable nonwrapping strings, faithful byte and
+# comparison observers and the slot contract of fpAt. 'less' is unsigned.
+def NoBoot : Prop := forall (P : Prop), P
+
+def WeightOnly : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (at : V -> (V -> R) -> R) (arg id : V)
+    (less : V -> V -> Prop) (P : R -> Prop),
+  let bad := ret (lit 0x0);
+  let publish := fun (weight name : V) => at id (fun (c : V) => eq c (lit 0x0) bad
+    (write64 c (lit 0xb0) weight (ret name)));
+  (forall (x y : V) (yes no : R), (less x y -> P yes) -> ((less x y -> NoBoot) -> P no) -> P (lt x y yes no)) ->
+  (forall (k : V -> R), (forall (byte : V), P (k byte)) -> P (read8 arg (lit 0x0) k)) ->
+  P (publish (lit 0x1) arg) ->
+  (forall (d : V), (less d (lit 0x31) -> NoBoot) -> (less (lit 0x34) d -> NoBoot) ->
+    P (read8 arg (lit 0x1) (fun (sep : V) => eq sep (lit 0x3a)
+      (publish (sat d (lit 0x30)) (plus arg (lit 0x2))) bad))) ->
+  P (Plan_fpTune V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 at arg id)
+
+theorem WeightOnlyChecked : WeightOnly :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (at : V -> (V -> R) -> R) (arg id : V)
+    (less : V -> V -> Prop) (P : R -> Prop) =>
+  let bad := ret (lit 0x0);
+  let publish := fun (weight name : V) => at id (fun (c : V) => eq c (lit 0x0) bad
+    (write64 c (lit 0xb0) weight (ret name)));
+  let normal := publish (lit 0x1) arg;
+  let lower := lit 0x31;
+  let upper := lit 0x34;
+  let configured := fun (d : V) => read8 arg (lit 0x1) (fun (sep : V) => eq sep (lit 0x3a)
+    (publish (sat d (lit 0x30)) (plus arg (lit 0x2))) bad);
+  fun (split : forall (x y : V) (yes no : R), (less x y -> P yes) -> ((less x y -> NoBoot) -> P no) -> P (lt x y yes no))
+      (first : forall (k : V -> R), (forall (d : V), P (k d)) -> P (read8 arg (lit 0x0) k))
+      (bare : P normal)
+      (set : forall (d : V), (less d lower -> NoBoot) -> (less upper d -> NoBoot) -> P (configured d)) =>
+  let check := fun (d : V) => lt upper d normal (configured d);
+  first (fun (d : V) => lt d lower normal (check d))
+    (fun (d : V) => split d lower normal (check d) (fun (small : less d lower) => bare)
+      (fun (lo : less d lower -> NoBoot) => split upper d normal (configured d)
+        (fun (large : less upper d) => bare) (set d lo)))
+
+# The observer allows exactly these role, edge, device, fuel, retry tuples.
+# A failed lookup, name mismatch or failed registration must not schedule.
+def ServiceGrants : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tune same : V -> V -> (V -> R) -> R)
+    (spawn : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (schedule : (V -> R) -> R) (counter arg : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let request := lit 0x1;
+  let respond := lit 0x2;
+  let reject := ret (lit 0x40);
+  let guard := fun (x : V) (yes : R) => eq x z reject yes;
+  let add := fun (slot role targets io : V) (next : R) =>
+    spawn slot role targets io (lit 0x100000) z (fun (ok : V) => guard ok next);
+  P (tune arg respond (fun (name : V) => guard name (same name counter (fun (ok : V) => guard ok
+    (add request (lit 0x9) (lit 0x6) request
+      (add respond (lit 0xa) request z
+        (add (lit 0x3) respond z respond (schedule ret)))))))) ->
+  P (Plan_fpCall V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 tune same spawn schedule counter arg)
+
+theorem ServiceGrantsChecked : ServiceGrants :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tune same : V -> V -> (V -> R) -> R)
+    (spawn : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (schedule : (V -> R) -> R) (counter arg : V) (P : R -> Prop)
+    (h : P (Plan_fpCall V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 tune same spawn schedule counter arg)) => h
+
+# Neither invalid arities nor a partial command match may open a second
+# topology. The ordinary path independently validates the complete roster.
+def NativeEntry : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (same : V -> V -> (V -> R) -> R) (service : V -> (V -> R) -> R)
+    (pipeline : V -> V -> (V -> R) -> R) (command argc argv : V) (P : R -> Prop),
+  let stream := pipeline argc argv ret;
+  let call := read64 argv (lit 0x10) (fun (name : V) => service name ret);
+  P (eq argc (lit 0x3) (read64 argv (lit 0x8) (fun (cmd : V) =>
+    same cmd command (fun (ok : V) => eq ok (lit 0x0) stream call))) stream) ->
+  P (Plan_fpMain V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 same service pipeline command argc argv)
+
+theorem NativeEntryChecked : NativeEntry :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (same : V -> V -> (V -> R) -> R) (service : V -> (V -> R) -> R)
+    (pipeline : V -> V -> (V -> R) -> R) (command argc argv : V) (P : R -> Prop)
+    (h : P (Plan_fpMain V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 same service pipeline command argc argv)) => h

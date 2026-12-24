@@ -3154,6 +3154,10 @@ os.execv(form, args)
         shutil.copytree(CHECK.parent, proofs)
         for name in ('build.sh', 'Build.form', 'check-work.sh', 'Work.awk'):
             shutil.copyfile(CHECK.parent.parent / name, src / name)
+        adapters = src / 'fip'
+        adapters.mkdir()
+        for name in ('build.sh', 'link.sh', 'form-os.sh'):
+            shutil.copyfile(CHECK.parent.parent / 'fip' / name, adapters / name)
         work_law = self.work / 'FormLang/SystemWork.form'
         work_law.parent.mkdir(exist_ok=True)
         shutil.copyfile('FormLang/SystemWork.form', work_law)
@@ -3192,6 +3196,11 @@ os.execv(form, args)
             before = item.read_bytes()
             item.write_bytes(before + b'# changed\n')
             reject('missing or changed work evidence')
+            item.write_bytes(before)
+        for item in adapters.glob('*.sh'):
+            before = item.read_bytes()
+            item.write_bytes(before + b'# changed\n')
+            reject('missing or changed native OS adapters')
             item.write_bytes(before)
         pin = digest()
         law = proofs / 'EnterRows.form'
