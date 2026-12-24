@@ -1,0 +1,57 @@
+import KernelHeadAction
+import ProgramWalkLaws
+
+def HvFirst (p : Program) (f n i : Nat) (s : ProgState) : Prop :=
+  forall (m j : Nat) (v : ProgState) (c : Cost), Lt m n -> PwRun (prStep p) m i s j v c -> Le f j
+
+def HvSeen (p : Program) (n i : Nat) (s : ProgState) : KhPred :=
+  fun (j : Nat) (v : ProgState) => forall (Z : Prop),
+    (forall (m : Nat) (c : Cost), Le m n -> PwRun (prStep p) m i s j v c -> Z) -> Z
+
+def HvClosed (p : Program) (f : Nat) (P : KhPred) : Prop :=
+  forall (j : Nat) (v : ProgState), Le f j -> P j v -> khPost P (prStep p j v)
+
+theorem hv_start (p : Program) (n i : Nat) (s : ProgState) : HvSeen p n i s i s :=
+  fun (Z : Prop) (k : forall (m : Nat) (c : Cost), Le m n -> PwRun (prStep p) m i s i s c -> Z) =>
+    k zero c0 (le_zero n) (eq_refl (prGo i s c0))
+
+# A bounded visit either has room for another step or agrees with the endpoint.
+theorem hv_cases (r : ProgTransition) (n i : Nat) (s : ProgState) (o : Nat) (t : ProgState) (a : Cost)
+    (run : PwRun r n i s o t a) (m j : Nat) (v : ProgState) (c : Cost) (bound : Le m n)
+    (visit : PwRun r m i s j v c) (Z : Prop) (more : Lt m n -> Z)
+    (last : Eq Nat j o -> Eq ProgState v t -> Z) : Z :=
+  lt_or_le m n Z more (fun (back : Le n m) =>
+    let same := le_antisymm m n bound back (fun (d : Nat) => PwRun r d i s j v c) visit;
+    let e := same (fun (x : ProgStep) => Eq ProgStep x (prGo o t a)) run;
+    last (@eq_congr ProgStep Nat (prGo j v c) (prGo o t a)
+      (prStepRec (fun (x : ProgStep) => Nat) zero (fun (k : Nat) (u : ProgState) (b : Cost) => k)) e)
+      (@eq_congr ProgStep ProgState (prGo j v c) (prGo o t a)
+      (prStepRec (fun (x : ProgStep) => ProgState) s (fun (k : Nat) (u : ProgState) (b : Cost) => u)) e))
+
+theorem hv_closed (p : Program) (f n i : Nat) (s : ProgState) (o : Nat) (t : ProgState) (a : Cost)
+    (run : PwRun (prStep p) n i s o t a) (low : Lt o f) : HvClosed p f (HvSeen p n i s) :=
+  let r := prStep p;
+  let P := HvSeen p n i s;
+  fun (j : Nat) (v : ProgState) (high : Le f j) (hit : P j v) =>
+    let Z := khPost P (r j v);
+    hit Z (fun (m : Nat) (c : Cost) (bound : Le m n) (visit : PwRun r m i s j v c) =>
+      hv_cases r n i s o t a run m j v c bound visit Z
+        (fun (lt : Lt m n) =>
+          prStepInd (fun (x : ProgStep) => Eq ProgStep (r j v) x -> khPost P x)
+            (fun (e : Eq ProgStep (r j v) prStuck) (X : Prop) (h : X) => h)
+            (fun (k : Nat) (u : ProgState) (b : Cost) (e : Eq ProgStep (r j v) (prGo k u b))
+                (X : Prop) (use : forall (d : Nat) (g : Cost), Le d n -> PwRun r d i s k u g -> X) =>
+              use (succ m) (costAdd c (costAdd b c0)) lt
+                (prWalkJoin r m one i j k s v u c (costAdd b c0) visit
+                  (pwRunCons r zero j k k v u u b c0 e (eq_refl (prGo k u c0)))))
+            (r j v) (eq_refl (r j v)))
+        (fun (e : Eq Nat j o) (g : Eq ProgState v t) => not_lt_le o f low (e (Le f) high) Z))
+
+theorem hv_exit (p : Program) (f n i : Nat) (s : ProgState) (o : Nat) (t : ProgState) (a : Cost)
+    (run : PwRun (prStep p) n i s o t a) (first : HvFirst p f n i s) (j : Nat) (v : ProgState)
+    (small : Lt j f) (hit : HvSeen p n i s j v) : And (Eq Nat j o) (Eq ProgState v t) :=
+  let Z := And (Eq Nat j o) (Eq ProgState v t);
+  hit Z (fun (m : Nat) (c : Cost) (bound : Le m n) (visit : PwRun (prStep p) m i s j v c) =>
+    hv_cases (prStep p) n i s o t a run m j v c bound visit Z
+      (fun (lt : Lt m n) => not_lt_le j f small (first m j v c lt visit) Z)
+      (@and_intro (Eq Nat j o) (Eq ProgState v t)))
