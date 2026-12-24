@@ -1,7 +1,9 @@
 """Generate scoped --check controls beside a scratch copy of FormLang/*.form.
 
 python3 -B scripts/kprint/probes.py ELF SCRATCH_MODULE_DIR
-CallerBad and FullBad must fail at caller_ok and k_shared respectively.
+CallerBad and FullBad must fail at caller_ok and k_admission respectively.
+Require RejectCall and RejectCallee to pass too. A checker resource limit
+on a Bad probe is not evidence that the predicate is false.
 The input, admission, single caller and full proof are separate cost probes.
 """
 import sys
@@ -18,12 +20,26 @@ def generate(elf, out):
     off = 4096 + pc
     if data[off] != 0xe8:
         raise ValueError('expected near call at first print site')
+    callee = data.copy()
+    callee[0x18f3] ^= 1
+    callee_inputs = emit(callee, rows, spans).split('theorem k_admission :', 1)[0]
+    (out / 'RejectCallee.form').write_text(callee_inputs + '''
+theorem reject_callee : Holds (notB (kjAdmission kSlices kSz kRows)) := decide
+''')
     for suffix in ('', 'Bad'):
         if suffix:
             # Keep the rows fixed and redirect the first call by one byte.
             data[off + 1] ^= 1
         source = emit(data, rows, spans)
-        inputs = source.split('theorem k_shared :', 1)[0]
+        inputs, obligations = source.split('theorem k_admission :', 1)
+        if suffix:
+            (out / 'RejectCall.form').write_text(inputs + '''
+theorem reject_admission : Holds (notB (kjAdmission kSlices kSz kRows)) := decide
+theorem reject_body : Holds (notB (kjBody kSlices kSz kRows kjT0 kGroup0)) := decide
+''')
+        lines = ('theorem k_admission :' + obligations).splitlines()
+        for label, line in zip(('Accept', 'Body0', 'Body1', 'Body2', 'Body3'), lines):
+            (out / f'{label}{suffix}.form').write_text(inputs + line + '\n')
         (out / f'Full{suffix}.form').write_text(source)
         (out / f'Caller{suffix}.form').write_text(inputs + f'''
 theorem caller_ok : Holds (optionRec (Option KcInsnN)
