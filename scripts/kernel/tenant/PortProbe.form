@@ -1,0 +1,95 @@
+import PortProbeLaw
+system implements BanksProfile
+
+# Linux x86-64 only, before either owner is armed. The trusted launcher
+# supplies exclusive byte-stream pipes, does not rebind or change their
+# flags, and ignores SIGPIPE. Peers must also use byte mode: a read handle
+# cannot reveal the writer's packet flag. Never set flags on a description.
+space portDiag 144
+space portWork 144
+
+# F_GETFL must be precisely O_NONBLOCK and the expected direction (no
+# O_PATH, packet or async mode). Require PIPEFS_MAGIC as well as S_IFIFO:
+# a named FIFO on a regular filesystem is not a private pipe capability.
+# Reserve inode zero for rejection. Also exclude the diagnostic capability
+# by (st_dev, st_ino), without imposing pipe restrictions on fd 2 itself.
+proc portProbe fd flags
+local buf diag rc kind dev peer ino other delta
+rc = call runSys fd 3 0 0 72
+if rc != flags goto bad
+buf = addr portWork
+rc = call runSys fd buf 0 0 138
+if rc != 0 goto bad
+kind = load64 buf
+if kind != 0x50495045 goto bad
+rc = call runSys fd buf 0 0 5
+if rc != 0 goto bad
+kind = load32 buf 24
+kind = kind & 0xf000
+if kind != 0x1000 goto bad
+diag = addr portDiag
+dev = load64 buf
+peer = load64 diag
+ino = load64 buf 8
+other = load64 diag 8
+dev = dev ^ peer
+other = ino ^ other
+delta = dev | other
+if delta == 0 goto bad
+# Notification-only pipes share pipefs, mode and status flags, but cannot
+# carry ordinary writes. Linux IOC_WATCH_QUEUE_SET_SIZE with invalid size
+# zero cannot size a queue. Admit only ENODEV (ordinary pipe) or ENOTTY
+# (kernel without that ioctl), not EINVAL/EBUSY from a notification pipe.
+rc = call runSys fd 0x5760 0 0 16
+if rc == 0xffffffffffffffed goto plain
+if rc != 0xffffffffffffffe7 goto bad
+plain:
+return ino
+bad:
+return 0
+end
+
+# Check all pairs, including the opposite ends of the same kernel pipe.
+proc portDistinct a b c d e f
+if a == 0 goto bad
+if b == 0 goto bad
+if c == 0 goto bad
+if d == 0 goto bad
+if e == 0 goto bad
+if f == 0 goto bad
+if a == b goto bad
+if a == c goto bad
+if a == d goto bad
+if a == e goto bad
+if a == f goto bad
+if b == c goto bad
+if b == d goto bad
+if b == e goto bad
+if b == f goto bad
+if c == d goto bad
+if c == e goto bad
+if c == f goto bad
+if d == e goto bad
+if d == f goto bad
+if e == f goto bad
+return 1
+bad:
+return 0
+end
+
+proc portValidate
+local diag rc a b c d e f
+diag = addr portDiag
+rc = call runSys 2 diag 0 0 5
+if rc != 0 goto bad
+a = call portProbe 0 0x800
+b = call portProbe 1 0x801
+c = call portProbe 5 0x801
+d = call portProbe 3 0x800
+e = call portProbe 4 0x801
+f = call portProbe 6 0x801
+rc = call portDistinct a b c d e f
+return rc
+bad:
+return 0
+end

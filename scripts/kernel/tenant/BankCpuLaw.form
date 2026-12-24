@@ -1,0 +1,333 @@
+import BankCpuFlow
+import BankRules
+
+# Known fields of the trusted launcher record. The read rule is specific
+# to a field and the established value. It does not authorize arbitrary
+# reads from guest memory. The shape is useful at every quiescent cut.
+def BankKnown (V R : Type1) (load : V -> V -> (V -> R) -> R) (ptr off v : V)
+    (Before After : R -> Prop) : Prop :=
+  forall (k : V -> R), After (k v) -> Before (load ptr off k)
+
+def BankCopyRule (V R : Type1) (copy : V -> V -> V -> (V -> R) -> R)
+    (to from n : V) (Before After : R -> Prop) : Prop :=
+  forall (k : V -> R), (forall (v : V), After (k v)) -> Before (copy to from n k)
+
+# KVM_RUN with immediate_exit asserted, reset even on failure, then
+# require EINTR, GET_SREGS success, kernel CS and the exact CR4 (PGE,
+# PCID and OSXSAVE disabled). No instruction between completion and save
+# is a Linux KVM API condition, not deduced from the return code alone.
+def BankStopSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (cpu run regs : V)
+    (same : V -> V -> Prop) (First Pending Fetch CS CR4 Stopped : R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let bad := ret z;
+    let intr := lit 0xfffffffffffffffc;
+    let gate := BankGate V R same eq z bad;
+    BankWrite V R write8 run one one First Pending ->
+    (forall (k : V -> R), BankReply V R same eq intr bad Fetch k ->
+      Pending (sys cpu (lit 0xae80) z z (lit 0x10) (fun (rc : V) => write8 run one z (k rc)))) ->
+    gate Fetch CS (sys cpu (lit 0x8138ae83) regs z (lit 0x10)) ->
+    BankGate V R same eq (lit 0x8) bad CS CR4 (read16 regs (lit 0xc)) ->
+    BankGate V R same eq (lit 0x630) bad CR4 Stopped (read64 regs (lit 0xf8)) ->
+    Stopped (ret one) ->
+    First (Plan_bankStop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys cpu run regs)
+
+theorem BankStopChecked : BankStopSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (cpu run regs : V)
+    (same : V -> V -> Prop) (First Pending Fetch CS CR4 Stopped : R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let bad := ret z;
+    let intr := lit 0xfffffffffffffffc;
+    let gate := BankGate V R same eq z bad;
+    fun (set : BankWrite V R write8 run one one First Pending)
+      (complete : forall (k : V -> R), BankReply V R same eq intr bad Fetch k ->
+      Pending (sys cpu (lit 0xae80) z z (lit 0x10) (fun (rc : V) => write8 run one z (k rc))))
+      (get : gate Fetch CS (sys cpu (lit 0x8138ae83) regs z (lit 0x10)))
+      (privileged : BankGate V R same eq (lit 0x8) bad CS CR4 (read16 regs (lit 0xc)))
+      (policy : BankGate V R same eq (lit 0x630) bad CR4 Stopped (read64 regs (lit 0xf8)))
+      (ready : Stopped (ret one)) =>
+      let guard := bankGuard V R same eq;
+      let enforce := fun (n : V) (r : R) (x : V) => eq x n r bad;
+      let cr4 := read64 regs (lit 0xf8) (enforce (lit 0x630) (ret one));
+      let cs := read16 regs (lit 0xc) (enforce (lit 0x8) cr4);
+      let query := sys cpu (lit 0x8138ae83) regs z (lit 0x10);
+      let ok4 := guard (lit 0x630) bad CR4 Stopped (read64 regs (lit 0xf8)) policy (ret one) ready;
+      let okCS := guard (lit 0x8) bad CS CR4 (read16 regs (lit 0xc)) privileged cr4 ok4;
+      let okGet := guard z bad Fetch CS query get cs okCS;
+      let out := fun (k : V -> R) => sys cpu (lit 0xae80) z z (lit 0x10)
+        (fun (rc : V) => write8 run one z (k rc));
+      let getAll := query (enforce z cs);
+      set (out (enforce intr getAll)) (guard intr bad Pending Fetch out complete getAll okGet)
+
+# Exactly [DS, SS) is saved to the old account and replaced from the
+# fresh one. The only other register write clears CR2. The status from
+# KVM_SET_SREGS reaches the caller unchanged.
+def BankSegmentsSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cpu regs old fresh : V)
+    (Before Saved Loaded Cleared : R -> Prop),
+    let ptr := plus regs (lit 0x18);
+    let n := lit 0x60;
+    let z := lit 0x0;
+    BankCopyRule V R copy old ptr n Before Saved ->
+    BankCopyRule V R copy ptr fresh n Saved Loaded ->
+    BankWrite V R write64 regs (lit 0xe8) z Loaded Cleared ->
+    Cleared (sys cpu (lit 0x4138ae84) regs z (lit 0x10) ret) ->
+    Before (Plan_bankSegments V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy sys cpu regs old fresh)
+
+theorem BankSegmentsChecked : BankSegmentsSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cpu regs old fresh : V)
+    (Before Saved Loaded Cleared : R -> Prop) =>
+    let ptr := plus regs (lit 0x18);
+    let n := lit 0x60;
+    let z := lit 0x0;
+    fun (save : BankCopyRule V R copy old ptr n Before Saved)
+      (load : BankCopyRule V R copy ptr fresh n Saved Loaded)
+      (clear : BankWrite V R write64 regs (lit 0xe8) z Loaded Cleared)
+      (put : Cleared (sys cpu (lit 0x4138ae84) regs z (lit 0x10) ret)) =>
+      let submit := sys cpu (lit 0x4138ae84) regs z (lit 0x10) ret;
+      let clearFault := write64 regs (lit 0xe8) z submit;
+      let install := fun (a : V) => clearFault;
+      let set := copy ptr fresh n install;
+      save (fun (a : V) => set) (fun (a : V) => load install (fun (b : V) => clear submit put))
+
+# Instantiate with the values established by the successful mount. The
+# initialized frontier is arbitrary. Require it within the private region
+# and page aligned before any copy. The one-time armed word comes LAST:
+# no stream input can precede or interleave these three copies.
+def BankSeedSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stop copy : V -> V -> V -> (V -> R) -> R)
+    (s regs segB cpu run : V)
+    (a b limit top endp : V) (same less : V -> V -> Prop)
+    (Cold Left NonNull Right Bottom Top Ready Frontier Span Ceiling Mode Transfer Low High Segments Armed : R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let low := lit 0x16d000;
+    let from := plus a low;
+    let bad := ret z;
+    let known := BankKnown V R read64 s;
+    let check := BankGate V R same eq;
+    let move := BankCopyRule V R copy;
+    check z bad Cold Left (read64 s (lit 0x48)) ->
+    known (lit 0x10) a Left NonNull ->
+    (forall (next : R), (PortNot (same a z) -> Right next) -> NonNull (eq a z bad next)) ->
+    known (lit 0x18) b Right Bottom ->
+    known (lit 0x20) limit Bottom Top ->
+    known (lit 0x28) top Top Ready ->
+    check one bad Ready Frontier (stop cpu run regs) ->
+    BankKnown V R read64 from z endp Frontier Span ->
+    PortSplit V R less lt Span ->
+    PortSplit V R same eq Span ->
+    Span bad ->
+    (PortNot (less endp limit) -> PortNot (less top endp) -> same (band endp (lit 0xfff)) z ->
+      forall (next : R), Ceiling next -> Span next) ->
+    check top bad Ceiling Mode (read64 from (lit 0x8)) ->
+    check one bad Mode Transfer (read64 from (lit 0x30)) ->
+    move (plus b low) from (lit 0x293000) Transfer Low ->
+    move (plus b limit) (plus a limit) (sat endp limit) Low High ->
+    move segB (plus regs (lit 0x18)) (lit 0x60) High Segments ->
+    BankWrite V R write64 s (lit 0x48) one Segments Armed ->
+    Armed (ret one) ->
+    Cold (Plan_bankSeed V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 stop copy s regs segB cpu run)
+
+theorem BankSeedChecked : BankSeedSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stop copy : V -> V -> V -> (V -> R) -> R)
+    (s regs segB cpu run : V)
+    (a b limit top endp : V) (same less : V -> V -> Prop)
+    (Cold Left NonNull Right Bottom Top Ready Frontier Span Ceiling Mode Transfer Low High Segments Armed : R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let low := lit 0x16d000;
+    let from := plus a low;
+    let bad := ret z;
+    let known := BankKnown V R read64 s;
+    let check := BankGate V R same eq;
+    let move := BankCopyRule V R copy;
+    fun (once : check z bad Cold Left (read64 s (lit 0x48)))
+      (left : known (lit 0x10) a Left NonNull)
+      (live : forall (next : R), (PortNot (same a z) -> Right next) -> NonNull (eq a z bad next))
+      (right : known (lit 0x18) b Right Bottom)
+      (start : known (lit 0x20) limit Bottom Top)
+      (end : known (lit 0x28) top Top Ready)
+      (quiet : check one bad Ready Frontier (stop cpu run regs))
+      (heap : BankKnown V R read64 from z endp Frontier Span)
+      (cmp : PortSplit V R less lt Span)
+      (align : PortSplit V R same eq Span)
+      (short : Span bad)
+      (bounds : PortNot (less endp limit) -> PortNot (less top endp) -> same (band endp (lit 0xfff)) z ->
+      forall (next : R), Ceiling next -> Span next)
+      (size : check top bad Ceiling Mode (read64 from (lit 0x8)))
+      (enabled : check one bad Mode Transfer (read64 from (lit 0x30)))
+      (globals : move (plus b low) from (lit 0x293000) Transfer Low)
+      (prefix : move (plus b limit) (plus a limit) (sat endp limit) Low High)
+      (selectors : move segB (plus regs (lit 0x18)) (lit 0x60) High Segments)
+      (publish : BankWrite V R write64 s (lit 0x48) one Segments Armed)
+      (done : Armed (ret one)) =>
+      let mark := write64 s (lit 0x48) one (ret one);
+      let saved := copy segB (plus regs (lit 0x18)) (lit 0x60) (fun (v : V) => mark);
+      let high := fun (x y l n : V) => copy (plus y l) (plus x l) (sat n l) (fun (v : V) => saved);
+      let all := fun (x y l n : V) => copy (plus y low) (plus x low) (lit 0x293000)
+        (fun (v : V) => high x y l n);
+      let written := publish (ret one) done;
+      let captured := selectors (fun (v : V) => mark) (fun (v : V) => written);
+      let allocated := prefix (fun (v : V) => saved) (fun (v : V) => captured);
+      let copied := globals (fun (v : V) => high a b limit endp) (fun (v : V) => allocated);
+      let guard := bankGuard V R same eq;
+      let require := fun (n : V) (r : R) (v : V) => eq v n r bad;
+      let mode := fun (x y l n : V) => read64 (plus x low) (lit 0x30) (require one (all x y l n));
+      let checkMode := guard one bad Mode Transfer (read64 from (lit 0x30)) enabled (all a b limit endp) copied;
+      let checked := guard top bad Ceiling Mode (read64 from (lit 0x8)) size (mode a b limit endp) checkMode;
+      let fits := fun (x y l t n : V) => read64 (plus x low) (lit 0x8) (require t (mode x y l n));
+      let span := fun (x y l t n : V) => lt n l bad (lt t n bad
+        (eq (band n (lit 0xfff)) z (fits x y l t n) bad));
+      let ok := fits a b limit top endp;
+      let mask := band endp (lit 0xfff);
+      let multiple := eq mask z ok bad;
+      let range := cmp endp limit bad (lt top endp bad multiple) (fun (u : less endp limit) => short)
+        (fun (lo : PortNot (less endp limit)) => cmp top endp bad multiple (fun (u : less top endp) => short)
+          (fun (hi : PortNot (less top endp)) => align mask z ok bad
+            (fun (valid : same mask z) => bounds lo hi valid ok checked)
+            (fun (u : PortNot (same mask z)) => short)));
+      let window := fun (x y l t : V) => read64 (plus x low) z (span x y l t);
+      let stopped := guard one bad Ready Frontier (stop cpu run regs) quiet
+        (window a b limit top) (heap (span a b limit top) range);
+      let issue := fun (x y l t : V) => stop cpu run regs (require one (window x y l t));
+      let readTop := fun (x y l : V) => read64 s (lit 0x28) (issue x y l);
+      let readLimit := fun (x y : V) => read64 s (lit 0x20) (readTop x y);
+      let readB := fun (x : V) => read64 s (lit 0x18) (readLimit x);
+      let readA := fun (x : V) => eq x z bad (readB x);
+      let knownB := right (readLimit a) (start (readTop a b) (end (issue a b limit) stopped));
+      let knownA := left readA (live (readB a) (fun (nonzero : PortNot (same a z)) => knownB));
+      guard z bad Cold Left (read64 s (lit 0x48)) once (read64 s (lit 0x10) readA) knownA
+
+# The switched-to owner indexes each stage. There is no generic address
+# rule or unconditional write. A stopped CPU with the public boot root is
+# mandatory before any remap. Return success only after a matching private
+# pair, successful opposite-direction selector exchange and the final store.
+def BankExchangeSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stop : V -> V -> V -> (V -> R) -> R)
+    (replace segments : V -> V -> V -> V -> (V -> R) -> R)
+    (s regs segA segB cpu run owner : V)
+    (vm limit top a b : V) (same : V -> V -> Prop)
+    (Entry Stopped Neutral VM Limit Select : R -> Prop)
+    (Stage Mapped Restored Published : V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let bad := ret z;
+    let gate := BankGate V R same eq;
+    let known := BankKnown V R read64 s;
+    gate one bad Entry Stopped (stop cpu run regs) ->
+    gate (lit 0x124000) bad Stopped Neutral (read64 regs (lit 0xf0)) ->
+    known (lit 0x30) vm Neutral VM ->
+    known (lit 0x20) limit VM Limit ->
+    known (lit 0x28) top Limit Select ->
+    PortSplit V R same eq Select ->
+    (PortNot (same owner z) -> PortNot (same owner one) -> Select bad) ->
+    (same owner one -> known (lit 0x10) a Select (Stage z)) ->
+    (same owner z -> known (lit 0x18) b Select (Stage one)) ->
+    gate one bad (Stage z) (Mapped z) (replace vm a limit top) ->
+    gate one bad (Stage one) (Mapped one) (replace vm b limit top) ->
+    gate z bad (Mapped z) (Restored z) (segments cpu regs segB segA) ->
+    gate z bad (Mapped one) (Restored one) (segments cpu regs segA segB) ->
+    (forall (next : V), BankWrite V R write64 s (lit 0x8) next (Restored next) (Published next)) ->
+    (forall (next : V), Published next (ret one)) ->
+    Entry (Plan_bankExchange V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 stop replace segments s regs segA segB cpu run owner)
+
+theorem BankExchangeChecked : BankExchangeSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stop : V -> V -> V -> (V -> R) -> R)
+    (replace segments : V -> V -> V -> V -> (V -> R) -> R)
+    (s regs segA segB cpu run owner : V)
+    (vm limit top a b : V) (same : V -> V -> Prop)
+    (Entry Stopped Neutral VM Limit Select : R -> Prop)
+    (Stage Mapped Restored Published : V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let bad := ret z;
+    let gate := BankGate V R same eq;
+    let known := BankKnown V R read64 s;
+    fun (quiet : gate one bad Entry Stopped (stop cpu run regs))
+      (root : gate (lit 0x124000) bad Stopped Neutral (read64 regs (lit 0xf0)))
+      (vmfd : known (lit 0x30) vm Neutral VM)
+      (begin : known (lit 0x20) limit VM Limit)
+      (ceiling : known (lit 0x28) top Limit Select)
+      (choice : PortSplit V R same eq Select)
+      (invalid : PortNot (same owner z) -> PortNot (same owner one) -> Select bad)
+      (left : same owner one -> known (lit 0x10) a Select (Stage z))
+      (right : same owner z -> known (lit 0x18) b Select (Stage one))
+      (toA : gate one bad (Stage z) (Mapped z) (replace vm a limit top))
+      (toB : gate one bad (Stage one) (Mapped one) (replace vm b limit top))
+      (regsA : gate z bad (Mapped z) (Restored z) (segments cpu regs segB segA))
+      (regsB : gate z bad (Mapped one) (Restored one) (segments cpu regs segA segB))
+      (publish : forall (next : V), BankWrite V R write64 s (lit 0x8) next (Restored next) (Published next))
+      (success : forall (next : V), Published next (ret one)) =>
+      let checked := bankGuard V R same eq;
+      let require := fun (n : V) (r : R) (v : V) => eq v n r bad;
+      let commit := fun (next : V) => write64 s (lit 0x8) next (ret one);
+      let switch := fun (old fresh next : V) => segments cpu regs old fresh (require z (commit next));
+      let activate := fun (m l t old fresh next ram : V) => replace m ram l t (require one (switch old fresh next));
+      let fromA := fun (m l t : V) => read64 s (lit 0x18) (activate m l t segA segB one);
+      let fromB := fun (m l t : V) => read64 s (lit 0x10) (activate m l t segB segA z);
+      let choose := fun (m l t : V) => eq owner z (fromA m l t) (eq owner one (fromB m l t) bad);
+      let region := fun (m l : V) => read64 s (lit 0x28) (choose m l);
+      let bounds := fun (m : V) => read64 s (lit 0x20) (region m);
+      let readVM := read64 s (lit 0x30) bounds;
+      let ready := fun (next : V) => publish next (ret one) (success next);
+      let restoreA := checked z bad (Mapped z) (Restored z) (segments cpu regs segB segA) regsA (commit z) (ready z);
+      let restoreB := checked z bad (Mapped one) (Restored one) (segments cpu regs segA segB) regsB (commit one) (ready one);
+      let useA := checked one bad (Stage z) (Mapped z) (replace vm a limit top) toA (switch segB segA z) restoreA;
+      let useB := checked one bad (Stage one) (Mapped one) (replace vm b limit top) toB (switch segA segB one) restoreB;
+      let first := fun (ok : same owner z) => right ok (activate vm limit top segA segB one) useB;
+      let second := fun (ok : same owner one) => left ok (activate vm limit top segB segA z) useA;
+      let chooseOK := choice owner z (fromA vm limit top) (eq owner one (fromB vm limit top) bad) first
+        (fun (no : PortNot (same owner z)) => choice owner one (fromB vm limit top) bad second (invalid no));
+      let metadata := vmfd bounds (begin (region vm) (ceiling (choose vm limit) chooseOK));
+      let cr3 := read64 regs (lit 0xf0);
+      let safe := checked (lit 0x124000) bad Stopped Neutral cr3 root readVM metadata;
+      checked one bad Entry Stopped (stop cpu run regs) quiet (cr3 (require (lit 0x124000) readVM)) safe

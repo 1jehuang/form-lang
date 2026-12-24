@@ -1,0 +1,119 @@
+import LaunchCutWords
+
+# A package of local grants. For a protocol of the form
+#   forall stages, grant1 -> ... -> grantN -> T
+# this is the Church existential of stages and the individual grants.
+# It does not grant the whole plan. A client must prove the protocol.
+def LCOffer (protocol : Prop -> Prop) : Prop := forall (T : Prop), protocol T -> T
+
+def LCUse (V R : Type1) (Before : R -> Prop) (After : V -> R -> Prop) (op : (V -> R) -> R) : Prop :=
+  forall (k : V -> R), (forall (v : V), After v (k v)) -> Before (op k)
+
+def LCWrite (R : Type1) (Before After : R -> Prop) (put : R -> R) : Prop :=
+  forall (r : R), After r -> Before (put r)
+
+# No hypothesis about what a call will return. For EVERY return, under
+# truthful branches, it either advances to the specified next stage with
+# that very result, or can only take the indicated terminal failure.
+def LCReply (V R : Type1) (same less : V -> V -> Prop) (eq lt : V -> V -> R -> R -> R)
+    (bad : R) (valid : V -> Prop) (After : V -> R -> Prop) (k : V -> R) : Prop :=
+  forall (v : V) (P : R -> Prop), PortSplit V R same eq P -> PortSplit V R less lt P ->
+    (valid v -> forall (r : R), After v r -> P r) -> (PortNot (valid v) -> P bad) -> P (k v)
+
+def LCGate (V R : Type1) (same less : V -> V -> Prop) (eq lt : V -> V -> R -> R -> R)
+    (bad : R) (valid : V -> Prop) (Before : R -> Prop) (After : V -> R -> Prop) (op : (V -> R) -> R) : Prop :=
+  forall (k : V -> R), LCReply V R same less eq lt bad valid After k -> Before (op k)
+
+def LCConfirm (V R : Type1) (same less : V -> V -> Prop) (eq lt : V -> V -> R -> R -> R)
+    (bad : R) (wanted : V) (Before After : R -> Prop) (op : (V -> R) -> R) : Prop :=
+  LCGate V R same less eq lt bad (fun (rc : V) => same rc wanted) Before (fun (rc : V) => After) op
+
+theorem lcConfirm (V R : Type1) (same less : V -> V -> Prop) (eq lt : V -> V -> R -> R -> R)
+    (bad : R) (wanted : V) (Before After : R -> Prop) (op : (V -> R) -> R)
+    (grant : LCConfirm V R same less eq lt bad wanted Before After op) (next : R) (safe : After next) :
+    Before (op (fun (rc : V) => eq rc wanted next bad)) :=
+  grant (fun (rc : V) => eq rc wanted next bad) (fun (v : V) (P : R -> Prop)
+    (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+    (pass : same v wanted -> forall (r : R), After r -> P r) (stop : PortNot (same v wanted) -> P bad) =>
+    test v wanted next bad (fun (ok : same v wanted) => pass ok next safe) stop)
+
+def LCDifferent (V : Type1) (same : V -> V -> Prop) (z v : V) : Prop := PortNot (same v z)
+def LCAtMost (V : Type1) (less : V -> V -> Prop) (max v : V) : Prop := PortNot (less max v)
+def LCBelow (V : Type1) (less : V -> V -> Prop) (limit v : V) : Prop := less v limit
+
+theorem lcNonzero (V R : Type1) (same less : V -> V -> Prop) (eq lt : V -> V -> R -> R -> R)
+    (bad : R) (z : V) (Before : R -> Prop) (After : V -> R -> Prop) (op : (V -> R) -> R)
+    (grant : LCGate V R same less eq lt bad (LCDifferent V same z) Before After op)
+    (next : V -> R) (safe : forall (v : V), PortNot (same v z) -> After v (next v)) :
+    Before (op (fun (v : V) => eq v z bad (next v))) :=
+  grant (fun (v : V) => eq v z bad (next v)) (fun (v : V) (P : R -> Prop)
+    (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+    (pass : PortNot (same v z) -> forall (r : R), After v r -> P r)
+    (stop : PortNot (PortNot (same v z)) -> P bad) =>
+    test v z bad (next v) (fun (err : same v z) => stop (fun (no : PortNot (same v z)) => no err))
+      (fun (ok : PortNot (same v z)) => pass ok (next v) (safe v ok)))
+
+theorem lcAtMost (V R : Type1) (same less : V -> V -> Prop) (eq lt : V -> V -> R -> R -> R)
+    (bad : R) (max : V) (Before : R -> Prop) (After : V -> R -> Prop) (op : (V -> R) -> R)
+    (grant : LCGate V R same less eq lt bad (LCAtMost V less max) Before After op)
+    (next : V -> R) (safe : forall (v : V), PortNot (less max v) -> After v (next v)) :
+    Before (op (fun (v : V) => lt max v bad (next v))) :=
+  grant (fun (v : V) => lt max v bad (next v)) (fun (v : V) (P : R -> Prop)
+    (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+    (pass : PortNot (less max v) -> forall (r : R), After v r -> P r)
+    (stop : PortNot (PortNot (less max v)) -> P bad) =>
+    bound max v bad (next v) (fun (err : less max v) => stop (fun (no : PortNot (less max v)) => no err))
+      (fun (ok : PortNot (less max v)) => pass ok (next v) (safe v ok)))
+
+theorem lcBelow (V R : Type1) (same less : V -> V -> Prop) (eq lt : V -> V -> R -> R -> R)
+    (bad : R) (limit : V) (Before : R -> Prop) (After : V -> R -> Prop) (op : (V -> R) -> R)
+    (grant : LCGate V R same less eq lt bad (LCBelow V less limit) Before After op)
+    (next : V -> R) (safe : forall (v : V), less v limit -> After v (next v)) :
+    Before (op (fun (v : V) => lt v limit (next v) bad)) :=
+  grant (fun (v : V) => lt v limit (next v) bad) (fun (v : V) (P : R -> Prop)
+    (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+    (pass : less v limit -> forall (r : R), After v r -> P r)
+    (stop : PortNot (less v limit) -> P bad) =>
+    bound v limit (next v) bad (fun (ok : less v limit) => pass ok (next v) (safe v ok)) stop)
+
+def LCBoth (A B : Prop) : Prop := forall (T : Prop), (A -> B -> T) -> T
+
+def LCMapped (V : Type1) (same less : V -> V -> Prop) (z err v : V) : Prop :=
+  LCBoth (less v err) (PortNot (same v z))
+
+theorem lcMapped (V R : Type1) (same less : V -> V -> Prop) (eq lt : V -> V -> R -> R -> R)
+    (bad : R) (z err : V) (Before : R -> Prop) (After : V -> R -> Prop) (op : (V -> R) -> R)
+    (grant : LCGate V R same less eq lt bad (LCMapped V same less z err) Before After op)
+    (next : V -> R) (safe : forall (v : V), less v err -> PortNot (same v z) -> After v (next v)) :
+    Before (op (fun (v : V) => lt v err (eq v z bad (next v)) bad)) :=
+  let valid := LCMapped V same less z err;
+  grant (fun (v : V) => lt v err (eq v z bad (next v)) bad) (fun (v : V) (P : R -> Prop)
+    (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+    (pass : valid v -> forall (r : R), After v r -> P r) (stop : PortNot (valid v) -> P bad) =>
+    let low := less v err;
+    let nonzero := PortNot (same v z);
+    bound v err (eq v z bad (next v)) bad (fun (lo : low) => test v z bad (next v)
+      (fun (zero : same v z) => stop (fun (ok : valid v) (T : Prop) => ok T (fun (x : low) (y : nonzero) => y zero T)))
+      (fun (nz : nonzero) => pass (fun (T : Prop) (k : low -> nonzero -> T) => k lo nz)
+        (next v) (safe v lo nz)))
+      (fun (hi : PortNot low) => stop (fun (ok : valid v) (T : Prop) => ok T (fun (x : low) (y : nonzero) => hi x T))))
+
+def LCRange (V : Type1) (less : V -> V -> Prop) (min max v : V) : Prop :=
+  LCBoth (PortNot (less v min)) (PortNot (less max v))
+
+theorem lcRange (V R : Type1) (same less : V -> V -> Prop) (eq lt : V -> V -> R -> R -> R)
+    (bad : R) (min max : V) (Before : R -> Prop) (After : V -> R -> Prop) (op : (V -> R) -> R)
+    (grant : LCGate V R same less eq lt bad (LCRange V less min max) Before After op)
+    (next : V -> R) (safe : forall (v : V), PortNot (less v min) -> PortNot (less max v) -> After v (next v)) :
+    Before (op (fun (v : V) => lt v min bad (lt max v bad (next v)))) :=
+  let valid := LCRange V less min max;
+  grant (fun (v : V) => lt v min bad (lt max v bad (next v))) (fun (v : V) (P : R -> Prop)
+    (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+    (pass : valid v -> forall (r : R), After v r -> P r) (stop : PortNot (valid v) -> P bad) =>
+    let low := PortNot (less v min);
+    let high := PortNot (less max v);
+    bound v min bad (lt max v bad (next v))
+      (fun (tiny : less v min) => stop (fun (ok : valid v) (T : Prop) => ok T (fun (x : low) (y : high) => x tiny T)))
+      (fun (lo : low) => bound max v bad (next v)
+        (fun (big : less max v) => stop (fun (ok : valid v) (T : Prop) => ok T (fun (x : low) (y : high) => y big T)))
+        (fun (hi : high) => pass (fun (T : Prop) (k : low -> high -> T) => k lo hi) (next v) (safe v lo hi))))

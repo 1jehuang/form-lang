@@ -1,26 +1,8 @@
-system
+import LaunchCutChain
+system implements BanksProfile
 # Linux AMD64 launcher. The guest vectors only enter Pack, never execve.
-machine .globl _start
-machine _start:
-machine mov (%rsp), %rdi
-machine lea 8(%rsp), %rsi
-machine call runMain
-machine mov %rax, %rdi
-# The in-kernel PIT may have a worker in this process. Terminate the
-# entire launcher child, not just its controlling thread.
-machine mov $231, %eax
-machine syscall
-machine ud2
-
-# syscall number last, four arguments (including wait4 and rt_sigaction).
-machine .globl fk_5_runSys
-machine fk_5_runSys:
-machine mov %rcx, %r10
-machine mov %r8, %rax
-machine syscall
-machine ret
-
-string runUsage "usage: form-kernel [--tcg|--kvm] [--ticks N] [--wall-ms N] [--stdin] [--output-bytes N] [--report] [--trace] [--memory MIB] [--env NAME=value] [--dir /guest /host] [--file /guest /host] [--elf /guest /host] [--tree /guest /host] -- /guest/exe [args...]"
+# RunHost handles exit_group (including the PIT worker) and runSys.
+string runUsage "usage: form-kernel [--tcg|--kvm|--pair] [--ticks N] [--wall-ms N] [--stdin] [--output-bytes N] [--report] [--trace] [--memory MIB] [--env NAME=value] [--dir /guest /host] [--file /guest /host] [--elf /guest /host] [--tree /guest /host] -- /guest/exe [args...]"
 string runError "form-kernel: cannot prepare or launch guest"
 string runBad "form-kernel: invalid arguments or bindings (see --help)"
 string runHelp "--help"
@@ -39,6 +21,7 @@ string runMemory "--memory"
 string runEnv "--env"
 string runTcg "--tcg"
 string runKvm "--kvm"
+string runPair "--pair"
 string runPath "PATH=/usr/bin:/bin"
 string runLang "LANG=C"
 string runHome "HOME=/tmp"
@@ -267,6 +250,10 @@ key = addr runKvm
 rc = call sameName opt key
 mode = 2
 if rc != 0 goto select
+key = addr runPair
+rc = call sameName opt key
+mode = 3
+if rc != 0 goto select
 if count == 0 goto bad
 a = load64 slot
 key = addr runTicks
@@ -386,8 +373,20 @@ goto parse
 program:
 if count == 0 goto bad
 if count > 1024 goto bad
+if accel != 3 goto ordinary
+# No archive stdin, diagnostic forwarding, or merged stderr. Validate
+# before opening any fds which might silently fill a missing endpoint.
+rc = seen & 88
+if rc != 0 goto bad
+rc = call portInit cap
+if rc != 1 goto refuse
+goto prepare
+refuse:
+return 126
+ordinary:
 rc = call wireSet report cap
 if rc != 1 goto bad
+prepare:
 base = addr runPack
 store64 base ticks 8
 store64 base trace 16
@@ -508,7 +507,11 @@ local kernel fd saved rc result p cmd pid owner signals count exe n
 kernel = call runSibling
 if kernel == 0 goto fail
 # close_range: do not carry unrelated descriptors into the emulator.
-rc = call runSys 3 4294967295 0 0 436
+n = 3
+if accel != 3 goto shed
+n = 7
+shed:
+rc = call runSys n 4294967295 0 0 436
 if rc != 0 goto fail
 # Guard directory traversal, ELF resolution, packing and execution.
 # Inherited SIG_IGN on SIGCHLD would let the kernel auto-reap our child.
@@ -521,15 +524,25 @@ if owner > 2147483647 goto fail
 pid = call runSys 0 0 0 0 57
 if pid == 0 goto child
 if pid > 2147483647 goto fail
+if accel != 3 goto watch
+# Do not hold either pipe open while the other account is alive.
+call runSys 0 1 0 0 436
+call runSys 3 6 0 0 436
+watch:
 rc = call runWait pid wall
 return rc
 child:
 rc = call runGuard owner
 if rc != 1 goto childFail
-# Reset inherited SIGPIPE and the signal mask before taking input.
+# Reset inherited SIGPIPE and the signal mask before taking input. In
+# paired mode EPIPE must affect the corresponding account only.
 signals = addr runSignals
+if accel != 3 goto pipeSignal
+store64 signals 1
+pipeSignal:
 rc = call runSys 13 signals 0 8 13
 if rc != 0 goto childFail
+store64 signals 0
 rc = call runSys 2 signals 0 8 14
 if rc != 0 goto childFail
 # The first guest argument follows five header words. Resolve all files
@@ -543,6 +556,7 @@ n = n * 2
 count = count + n
 # Default to a direct hardware VM when available. Explicit --kvm never
 # silently changes emulator or retries a failed job. One child, one boot.
+if accel == 3 goto pairDirect
 if accel == 2 goto direct
 if accel == 1 goto emulate
 rc = call vmAvailable
@@ -570,7 +584,10 @@ if rc != 0 goto childFail
 rc = call relayStart cmd
 return rc
 direct:
-rc = call vmBoot kernel memory count base
+rc = call vmBoot kernel memory count base 0
+return rc
+pairDirect:
+rc = call vmBoot kernel memory count base 1
 return rc
 bad:
 p = addr runBad

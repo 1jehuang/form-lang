@@ -1,0 +1,96 @@
+import BankDevice
+import BankDriveLaw
+system implements BanksProfile
+
+# Linux x86-64 kvm_run. No legacy debug-exit, repeated OUT, MMIO,
+# pointer-valued data request or nonzero run flags in the paired service.
+# The initialization clock is sampled once by the ordinary launcher.
+space bankRegister 1
+
+# Only the public initialization may touch CMOS. Never keep a shared
+# mutable device register that can be accessed after seeding the workers.
+proc bankClock clock data port direction
+local state selector rc n
+state = addr bankState
+rc = load64 state Bank_armed
+if rc != 0 goto bad
+selector = addr bankRegister
+if direction == 0 goto input
+if direction != 1 goto bad
+if port != 0x70 goto bad
+rc = load8 data
+if rc > 13 goto bad
+store8 selector rc
+return 0
+input:
+if port != 0x71 goto bad
+rc = load8 selector
+if rc > 13 goto bad
+n = 1 << rc
+n = n & 0x2f95
+if n == 0 goto bad
+n = clock + rc
+rc = load8 n
+store8 data rc
+return 0
+bad:
+return 257
+end
+
+proc bankExit cpu run length clock
+local n port offset data available width direction rc
+n = load16 run BankExit_flags
+if n != 0 goto bad
+n = load32 run BankExit_count
+if n != 1 goto bad
+offset = load64 run BankExit_offset
+if offset < 4096 goto bad
+if offset >= length goto bad
+width = load8 run BankExit_width
+available = length - offset
+if width > available goto bad
+data = run + offset
+direction = load8 run BankExit_direction
+port = load16 run BankExit_port
+if port == 0xe8 goto command
+if width != 1 goto bad
+if port == 0xe9 goto debug
+rc = call bankClock clock data port direction
+return rc
+debug:
+if direction != 1 goto bad
+n = load8 data
+rc = call bankDebug n
+return rc
+command:
+if direction != 1 goto bad
+if width != 4 goto bad
+n = load32 data
+rc = call bankBurst cpu run n
+return rc
+bad:
+return 257
+end
+
+# A vCPU may re-enter after an interrupted RUN or a successful event,
+# never after a failed mapping or unknown event. No reboot or fallback.
+proc bankDrive cpu run length clock
+local x rc
+if length < 8192 goto bad
+if length > 1048576 goto bad
+x = run + length
+if x <= run goto bad
+again:
+rc = call runSys cpu 0xae80 0 0 16
+if rc == 0xfffffffffffffffc goto again
+if rc == 0xfffffffffffffff5 goto again
+if rc != 0 goto bad
+rc = load32 run BankExit_reason
+if rc == 10 goto again
+if rc != 2 goto bad
+rc = call bankExit cpu run length clock
+if rc == 0 goto again
+return rc
+bad:
+return 257
+end

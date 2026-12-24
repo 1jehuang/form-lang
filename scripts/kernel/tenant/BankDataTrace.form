@@ -1,0 +1,311 @@
+import BankDataTraceInput
+import BankDataTraceOutput
+import BankDataTraceCopy
+import BankDataTraceDispatch
+
+# Primitive effects use the same state-passing algebra as the stream proof.
+# A store's scalar return is ignored. All unused operators are still arbitrary.
+def bdtLoad (V S : Type1) (get : V -> V -> TAction V S) : TLoad V S :=
+  fun (p off : V) => tThen V S (get p off)
+
+def bdtWrite (V S : Type1) (put : V -> V -> V -> TAction V S) : TStore V S :=
+  fun (p off v : V) (r : TAction V S) => tThen V S (put p off v) (fun (ignored : V) => r)
+
+theorem bdtBind (V S : Type1) (own other : S -> S -> Prop) (trans : TTransitive S other)
+    (op : TAction V S) (h : TIsolated V S own other op) :
+    bdtStep V (TAction V S) (TIsolated V S own other) (tThen V S op) :=
+  fun (k : V -> TAction V S) => tenantThen V S own other trans op k h
+
+theorem bdtIgnore (V S : Type1) (own other : S -> S -> Prop) (trans : TTransitive S other)
+    (op : TAction V S) (h : TIsolated V S own other op) :
+    bdtStore (TAction V S) (TIsolated V S own other)
+      (fun (r : TAction V S) => tThen V S op (fun (ignored : V) => r)) :=
+  fun (r : TAction V S) (next : TIsolated V S own other r) =>
+    tenantThen V S own other trans op (fun (v : V) => r) h (fun (v : V) => next)
+
+# The sole program being observed. No postulated handlers: bdtDispatch
+# inserts the five fixed selectors into Plan_bankData, and all their calls
+# are supplied below by the actual checked plans. bdtCopy uses the actual
+# portCopy entry and finite unfoldings of Plan_portCopy_again. Leave the
+# account/queue/owner/base/command vector curried: bdtDispatch receives
+# these nine arguments in place, without another permutation in the wiring.
+def bdtAction (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem : TLoad V S) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (put8 put64 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (call : V -> V -> V -> V -> V -> TAction V S) :
+    V -> V -> V -> V -> V -> V -> V -> V -> V -> TAction V S :=
+  let R := TAction V S;
+  let read8 := bdtLoad V S get8;
+  let read16 := bdtLoad V S get16;
+  let read32 := bdtLoad V S get32;
+  let read64 := bdtLoad V S get64;
+  let write8 := bdtWrite V S put8;
+  let write64 := bdtWrite V S put64;
+  let sys := fun (x y w d code : V) => tThen V S (call x y w d code);
+  let loop := bdtCopy V S lit eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64;
+  let copy := fun (q t p n : V) => tThen V S (loop q t p n);
+  let info := fun (x o e : V) (k : V -> R) =>
+    Plan_portInfo V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 x o e;
+  let take := fun (x fd p n : V) (k : V -> R) =>
+    Plan_portTake V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys x fd p n;
+  let bytes := fun (x fd p : V) (k : V -> R) =>
+    Plan_portBytes V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys x fd p;
+  let put := fun (x q p n : V) (k : V -> R) =>
+    Plan_portPut V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy x q p n;
+  let flush := fun (q fd : V) (k : V -> R) =>
+    Plan_portFlush V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys q fd;
+  let close := fun (x q fd : V) (k : V -> R) =>
+    Plan_portClose V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys x q fd;
+  let finish := fun (x q fd : V) (k : V -> R) =>
+    Plan_portFinish V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 close x q fd;
+  let cycle := fun (x o e i f g : V) (k : V -> R) =>
+    Plan_portCycle V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 flush finish close x o e i f g;
+  bdtDispatch V R lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 info bytes take put cycle
+
+# No prefix or coupling premise on own is needed for the direct two-run
+# result from equal private views. In particular both foreign views are
+# protected, even when the private command rejects or the port has failed.
+def bdtDirect (V S : Type1) (own other : S -> S -> Prop) (op : TAction V S) : Prop :=
+  forall (l r : S), own l r -> forall (u : V) (x : S) (v : V) (y : S),
+    TObserved V S op l u x -> TObserved V S op r v y -> TMatches V S own other l r u x v y
+
+# Apply the tenant purge/next rule to completed observations of this command
+# after any projected prefix. TMatches identifies the returned scalar, relates
+# the final private views and preserves each run's own initial foreign view.
+def bdtAfter (V S : Type1) (own other : S -> S -> Prop) (op : TAction V S) : Prop :=
+  (forall (a b c : S), own a b -> own a c -> own b c) ->
+  forall (l r : S), TProjection V S own other l r ->
+    forall (u : V) (x : S) (v : V) (y : S), TObserved V S op l u x -> TObserved V S op r v y ->
+    TMatches V S own other l r u x v y
+
+def bdtCertificate (V S : Type1) (own other : S -> S -> Prop) (op : TAction V S) : Prop :=
+  forall (Z : Prop), (TIsolated V S own other op -> bdtDirect V S own other op -> bdtAfter V S own other op -> Z) -> Z
+
+theorem bdtObserve (V S : Type1) (own other : S -> S -> Prop) (refl : TReflexive S other)
+    (op : TAction V S) (private : TIsolated V S own other op) : bdtCertificate V S own other op :=
+  fun (Z : Prop) (use : TIsolated V S own other op -> bdtDirect V S own other op -> bdtAfter V S own other op -> Z) =>
+    use private (tenantObservation V S own other op private)
+      (fun (couple : forall (a b c : S), own a b -> own a c -> own b c)
+        (l r : S) (prefix : TProjection V S own other l r) => tenantNext V S own other refl couple l r prefix op private)
+
+# Scope and assumptions:
+# * Same owner, backing, command, layout, scalar interpretations and operator
+#   choices in both runs. Branches select according to same/less. Reading the
+#   numeric bounds as byte ranges requires the actual unsigned word operations,
+#   aligned, mapped and non-overflowing owner mailbox and separate rings.
+# * S includes memory, endpoints, external inputs, histories and outputs. own
+#   is equality of the protected view and other is equality of the foreign
+#   view. Only reflexivity and transitivity of other are used to compose
+#   the action. Disjointness, descriptor identity, OS behavior and stable
+#   private inputs are not consequences of this proof.
+# * source names a selected account/input fd, stream a selected queue/output
+#   fd. The two triples are 0/1/5 and 3/4/6. Their slots have private words
+#   at offsets 0, 8 and 16. Each ring starts at +24. span admits the checked
+#   payload at box+3 and its residual slices after consuming a byte or word.
+# * Primitive effects transfer the same answer on equal private views and
+#   preserve the foreign view. Only listed addresses, counts and syscall
+#   shapes are required. Poll includes initializing the descriptor word.
+# * Observations require two completions. bdtDirect starts with own-related
+#   worlds. bdtAfter instead assumes a projected prefix plus the coupling
+#   law for own. This is data isolation, not progress, availability, scheduling,
+#   failure independence of shared infrastructure, timing or side-channel
+#   isolation. No claim is made about unprojected bankBurst or guest steps.
+theorem bdtTwoRun (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem : TLoad V S) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (put8 put64 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (call : V -> V -> V -> V -> V -> TAction V S) (a b ao ae bo be owner base cmd : V)
+    (same less : V -> V -> Prop) (own other : S -> S -> Prop)
+    (slot : V -> Prop) (source stream span : V -> V -> Prop)
+    (refl : TReflexive S other) (trans : TTransitive S other)
+    (equal : forall (P : TAction V S -> Prop), PortSplit V (TAction V S) same eq P)
+    (below : forall (P : TAction V S -> Prop), PortSplit V (TAction V S) less lt P)
+    (inA : same owner (lit bdtZero) -> source a (lit bdtZero)) (inB : same owner (lit bdtOne) -> source b (lit bdtThree))
+    (outA : same owner (lit bdtZero) -> stream ao (lit bdtOne)) (errA : same owner (lit bdtZero) -> stream ae (lit bdtFive))
+    (outB : same owner (lit bdtOne) -> stream bo (lit bdtFour)) (errB : same owner (lit bdtOne) -> stream be (lit bdtSix))
+    (account : forall (x i : V), source x i -> slot x) (queue : forall (q f : V), stream q f -> slot q)
+    (getPhase : forall (x : V), slot x -> TIsolated V S own other (get64 x (lit bdtZero)))
+    (getHead : forall (x : V), slot x -> TIsolated V S own other (get64 x (lit bdtEight)))
+    (getUsed : forall (x : V), slot x -> TIsolated V S own other (get64 x (lit bdtSixteen)))
+    (consume : forall (x : V), slot x -> TIsolated V S own other (put64 x (lit bdtZero) (lit bdtTwo)))
+    (setHead : forall (x : V), slot x -> forall (v : V), TIsolated V S own other (put64 x (lit bdtEight) v))
+    (setUsed : forall (x : V), slot x -> forall (v : V), TIsolated V S own other (put64 x (lit bdtSixteen) v))
+    (header : TIsolated V S own other (get8 (plus base (lit bdtOffset)) (lit bdtZero)))
+    (length : TIsolated V S own other (get16 (plus base (lit bdtOffset)) (lit bdtOne)))
+    (events : TIsolated V S own other (get16 (plus base (lit bdtOffset)) (lit bdtSix)))
+    (count : TIsolated V S own other (get32 (plus base (lit bdtOffset)) (lit bdtZero)))
+    (reply : forall (v : V), TIsolated V S own other (put64 (plus base (lit bdtOffset)) (lit bdtZero) v))
+    (payload : forall (n : V), PortNot (same n (lit bdtZero)) -> PortNot (less (lit bdtEmitMax) n) ->
+      span (plus (plus base (lit bdtOffset)) (lit bdtThree)) n)
+    (byte : forall (p n : V), span p n -> PortNot (same n (lit bdtZero)) -> TIsolated V S own other (get8 p (lit bdtZero)))
+    (word : forall (p n : V), span p n -> PortNot (less n (lit bdtEight)) -> TIsolated V S own other (get64 p (lit bdtZero)))
+    (nextByte : forall (p n : V), span p n -> PortNot (same n (lit bdtZero)) ->
+      span (plus p (lit bdtOne)) (sat n (lit bdtOne)))
+    (nextWord : forall (p n : V), span p n -> PortNot (less n (lit bdtEight)) ->
+      span (plus p (lit bdtEight)) (sat n (lit bdtEight)))
+    (ringByte : forall (q f : V), stream q f -> forall (t v : V),
+      TIsolated V S own other (put8 (plus q (band t (lit bdtMask))) (lit bdtData) v))
+    (ringWord : forall (q f : V), stream q f -> forall (t v : V), PortNot (less (lit bdtLastWord) (band t (lit bdtMask))) ->
+      TIsolated V S own other (put64 (plus q (band t (lit bdtMask))) (lit bdtData) v))
+    (read : forall (x i : V), source x i -> PortNot (less cmd (lit bdtPoll)) -> PortNot (less (lit bdtTop) cmd) ->
+      PortNot (same (sat cmd (lit bdtPoll)) (lit bdtZero)) -> PortNot (less (lit bdtReadMax) (sat cmd (lit bdtPoll))) ->
+      TIsolated V S own other (call i (plus (plus base (lit bdtOffset)) (lit bdtEight)) (sat cmd (lit bdtPoll)) (lit bdtZero) (lit bdtZero)))
+    (poll : forall (x i : V), source x i -> same (sat cmd (lit bdtPoll)) (lit bdtZero) ->
+      TIsolated V S own other (tThen V S (put64 (plus base (lit bdtOffset)) (lit bdtZero) (bor i (lit bdtPollIn)))
+        (fun (ignored : V) => call (plus base (lit bdtOffset)) (lit bdtOne) (lit bdtZero) (lit bdtZero) (lit bdtSeven))))
+    (ioctl : forall (x i : V), source x i -> same cmd (lit bdtQuery) ->
+      TIsolated V S own other (call i (lit bdtFionread) (plus base (lit bdtOffset)) (lit bdtZero) (lit bdtSixteen)))
+    (edge : forall (q f : V), stream q f -> forall (h : V), less h (lit bdtCapacity) ->
+      TIsolated V S own other (call f (plus (plus q (lit bdtData)) h) (sat (lit bdtCapacity) h) (lit bdtZero) (lit bdtOne)))
+    (slice : forall (q f : V), stream q f -> forall (h u : V), less h (lit bdtCapacity) -> PortNot (same u (lit bdtZero)) ->
+      PortNot (less (lit bdtCapacity) u) -> PortNot (less (sat (lit bdtCapacity) h) u) ->
+      TIsolated V S own other (call f (plus (plus q (lit bdtData)) h) u (lit bdtZero) (lit bdtOne)))
+    (closeIn : forall (x i : V), source x i -> TIsolated V S own other (call i (lit bdtZero) (lit bdtZero) (lit bdtZero) (lit bdtThree)))
+    (closeOut : forall (q f : V), stream q f -> TIsolated V S own other (call f (lit bdtZero) (lit bdtZero) (lit bdtZero) (lit bdtThree))) :
+    bdtCertificate V S own other (bdtAction V S lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem get8 get16 get32 get64 put8 put64 write16 write32 call a b ao ae bo be owner base cmd) :=
+  let R := TAction V S;
+  let read8 := bdtLoad V S get8;
+  let read16 := bdtLoad V S get16;
+  let read32 := bdtLoad V S get32;
+  let read64 := bdtLoad V S get64;
+  let write8 := bdtWrite V S put8;
+  let write64 := bdtWrite V S put64;
+  let sys := fun (x y w d code : V) => tThen V S (call x y w d code);
+  let loop := bdtCopy V S lit eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64;
+  let copy := fun (q t p n : V) => tThen V S (loop q t p n);
+  let info := fun (x o e : V) (k : V -> R) =>
+    Plan_portInfo V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 x o e;
+  let take := fun (x fd p n : V) (k : V -> R) =>
+    Plan_portTake V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys x fd p n;
+  let bytes := fun (x fd p : V) (k : V -> R) =>
+    Plan_portBytes V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys x fd p;
+  let put := fun (x q p n : V) (k : V -> R) =>
+    Plan_portPut V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy x q p n;
+  let flush := fun (q fd : V) (k : V -> R) =>
+    Plan_portFlush V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys q fd;
+  let close := fun (x q fd : V) (k : V -> R) =>
+    Plan_portClose V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys x q fd;
+  let finish := fun (x q fd : V) (k : V -> R) =>
+    Plan_portFinish V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 close x q fd;
+  let cycle := fun (x o e i f g : V) (k : V -> R) =>
+    Plan_portCycle V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 flush finish close x o e i f g;
+  let z := lit bdtZero;
+  let one := lit bdtOne;
+  let three := lit bdtThree;
+  let eight := lit bdtEight;
+  let pending := lit bdtSixteen;
+  let cap := lit bdtCapacity;
+  let data := lit bdtData;
+  let mask := lit bdtMask;
+  let low := lit bdtPoll;
+  let high := lit bdtTop;
+  let size := sat cmd low;
+  let box := plus base (lit bdtOffset);
+  let ptr := plus box three;
+  let private := TIsolated V S own other;
+  let test := equal private;
+  let bound := below private;
+  let pure := tenantPure V S own other refl;
+  let bind := bdtBind V S own other trans;
+  let ignore := bdtIgnore V S own other trans;
+  let phase := fun (x : V) (h : slot x) => bind (get64 x z) (getPhase x h);
+  let head := fun (x : V) (h : slot x) => bind (get64 x eight) (getHead x h);
+  let used := fun (x : V) (h : slot x) => bind (get64 x pending) (getUsed x h);
+  let move := fun (x : V) (h : slot x) (v : V) => ignore (put64 x eight v) (setHead x h v);
+  let save := fun (x : V) (h : slot x) (v : V) => ignore (put64 x pending v) (setUsed x h v);
+  let store := fun (v : V) => ignore (put64 box z v) (reply v);
+  let inspect := fun (x o e i f g : V) (src : source x i) (out : stream o f) (err : stream e g)
+      (k : V -> R) (next : forall (v : V), private (k v)) =>
+    bdtInfo V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 x o e same private next test
+      (phase x (account x i src)) (used x (account x i src)) (used o (queue o f out)) (used e (queue e g err));
+  let query := fun (x i : V) (src : source x i) (ask : same cmd (lit bdtQuery))
+      (k : V -> R) (next : forall (v : V), private (k v)) =>
+    bdtBytes V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys x i box same less private next test bound
+      (phase x (account x i src)) (used x (account x i src)) (bind (get32 box z) count) store
+      (bind (call i (lit bdtFionread) box z pending) (ioctl x i src ask));
+  let input := fun (x i : V) (src : source x i) (lo : PortNot (less cmd low)) (hi : PortNot (less high cmd))
+      (k : V -> R) (next : forall (v : V), private (k v)) =>
+    let meta := account x i src;
+    bdtTake V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys x i box size same less private next test bound
+      (phase x meta) (used x meta) (save x meta one) (bind (get16 box (lit bdtSix)) events) store
+      (fun (nz : PortNot (same size z)) (fit : PortNot (less (lit bdtReadMax) size)) =>
+        bind (call i (plus box eight) size z z) (read x i src lo hi nz fit))
+      (fun (zero : same size z) => bind (tThen V S (put64 box z (bor i (lit bdtPollIn)))
+        (fun (ignored : V) => call box one z z (lit bdtSeven))) (poll x i src zero));
+  let output := fun (x q i f n : V) (src : source x i) (dst : stream q f)
+      (nz : PortNot (same n z)) (fit : PortNot (less (lit bdtEmitMax) n))
+      (k : V -> R) (next : forall (v : V), private (k v)) =>
+    let meta := account x i src;
+    let ring := queue q f dst;
+    let copied := bdtCopyPrivate V S lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 same less own other span q refl test bound
+      (fun (p m : V) (s : span p m) (live : PortNot (same m z)) => bind (get8 p z) (byte p m s live))
+      (fun (p m : V) (s : span p m) (wide : PortNot (less m eight)) => bind (get64 p z) (word p m s wide))
+      nextByte nextWord
+      (fun (t v : V) => ignore (put8 (plus q (band t mask)) data v) (ringByte q f dst t v))
+      (fun (t v : V) (room : PortNot (less (lit bdtLastWord) (band t mask))) =>
+        ignore (put64 (plus q (band t mask)) data v) (ringWord q f dst t v room));
+    bdtPut V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy x q ptr n same less private next test bound
+      (phase x meta) (phase q ring) (used x meta) (head x meta) (head q ring) (used q ring)
+      (save x meta one) (move x meta) (save q ring)
+      (fun (h u : V) (live : PortNot (same n z)) (bounded : PortNot (less (lit bdtEmitMax) n))
+        (inside : less h cap) (space : PortNot (less (sat cap n) u)) =>
+        bind (loop q (plus h u) ptr n) (copied (plus h u) ptr n (payload n nz fit)));
+  let send := fun (q f : V) (dst : stream q f) (k : V -> R) (next : forall (v : V), private (k v)) =>
+    let ring := queue q f dst;
+    bdtFlush V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys q f same less private next test bound
+      (used q ring) (phase q ring) (head q ring) (move q ring) (save q ring)
+      (fun (h : V) (valid : less h cap) => bind (call f (plus (plus q data) h) (sat cap h) z one) (edge q f dst h valid))
+      (fun (h u : V) (valid : less h cap) (nz : PortNot (same u z)) (fit : PortNot (less cap u))
+        (room : PortNot (less (sat cap h) u)) => bind (call f (plus (plus q data) h) u z one) (slice q f dst h u valid nz fit room));
+  let shut := fun (x q f : V) (meta : slot x) (handle : slot q) (ok : private (call f z z z three))
+      (k : V -> R) (next : forall (v : V), private (k v)) =>
+    bdtClose V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys x q f same private next test
+      (phase q handle) (ignore (put64 q z (lit bdtTwo)) (consume q handle)) (save x meta one) (bind (call f z z z three) ok);
+  let stop := fun (x q f : V) (meta : slot x) (dst : stream q f) =>
+    shut x q f meta (queue q f dst) (closeOut q f dst);
+  let drain := fun (x q f : V) (meta : slot x) (dst : stream q f) (k : V -> R) (next : forall (v : V), private (k v)) =>
+    bdtFinish V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 close x q f same private next test
+      (used q (queue q f dst)) (stop x q f meta dst);
+  let sweep := fun (x o e i f g : V) (src : source x i) (out : stream o f) (err : stream e g)
+      (k : V -> R) (next : forall (v : V), private (k v)) =>
+    let meta := account x i src;
+    bdtCycle V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 flush finish close x o e i f g same private next test
+      (phase x meta) (used x meta) (save x meta one) (send o f out) (send e g err)
+      (drain x o f meta out) (drain x e g meta err) (shut x x i meta meta (closeIn x i src))
+      (stop x o f meta out) (stop x e g meta err);
+  let action := bdtAction V S lit eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem get8 get16 get32 get64 put8 put64 write16 write32 call a b ao ae bo be owner base cmd;
+  bdtObserve V S own other refl action (bdtRouted V R lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 info bytes take put cycle a b ao ae bo be owner base cmd
+    same less source stream private pure test bound inA inB outA errA outB errB
+    (bind (get8 box z) header) (bind (get16 box one) length) (store (lit bdtEio)) (store eight) inspect sweep query input output)

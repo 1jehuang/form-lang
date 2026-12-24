@@ -1,0 +1,124 @@
+import BankDataTraceCore
+import PortReceiveFlow
+import PortCountFlow
+
+# The poll capability includes construction of pollfd in the private reply
+# word. No syscall rule permits polling an arbitrary descriptor found there.
+# The read capability is confined to (box+8, n) with 0 < n <= 4096.
+theorem bdtTake (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (account fd box n : V)
+    (same less : V -> V -> Prop) (P : R -> Prop) (pure : forall (v : V), P (ret v))
+    (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+    (phase : bdtStep V R P (read64 account (lit bdtZero)))
+    (fault : bdtStep V R P (read64 account (lit bdtSixteen)))
+    (mark : bdtStore R P (write64 account (lit bdtSixteen) (lit bdtOne)))
+    (event : bdtStep V R P (read16 box (lit bdtSix)))
+    (store : forall (v : V), bdtStore R P (write64 box (lit bdtZero) v))
+    (get : PortNot (same n (lit bdtZero)) -> PortNot (less (lit bdtReadMax) n) ->
+      bdtStep V R P (sys fd (plus box (lit bdtEight)) n (lit bdtZero) (lit bdtZero)))
+    (poll : same n (lit bdtZero) -> bdtStep V R P (fun (k : V -> R) =>
+      write64 box (lit bdtZero) (bor fd (lit bdtPollIn)) (sys box (lit bdtOne) (lit bdtZero) (lit bdtZero) (lit bdtSeven) k))) :
+    P (Plan_portTake V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys account fd box n) :=
+  let z := lit bdtZero;
+  let one := lit bdtOne;
+  let again := lit bdtAgain;
+  let intr := lit bdtIntr;
+  let max := lit bdtReadMax;
+  let bad := ret z;
+  let ok := ret one;
+  let decide := bdtBoth V R P same eq test;
+  let compare := bdtBoth V R P less lt bound;
+  let reply := fun (x : V) => write64 box z x ok;
+  let publish := fun (x : V) => store x ok (pure one);
+  let fail := fun (x : V) => write64 account (lit bdtSixteen) one (reply x);
+  let failed := fun (x : V) => mark (reply x) (publish x);
+  let io := fail (lit bdtEio);
+  let error := fail (lit bdtEight);
+  let eio := failed (lit bdtEio);
+  let err := failed (lit bdtEight);
+  let ready := reply (lit bdtReady);
+  let hup := reply (lit bdtHup);
+  let empty := reply z;
+  let bits := fun (v : V) => eq v (lit bdtSeventeen) hup error;
+  let more := fun (v : V) => eq v (lit bdtSixteen) hup (bits v);
+  let flags := fun (v : V) => eq v one ready (more v);
+  let events := read16 box (lit bdtSix) flags;
+  let report := event flags (fun (v : V) => decide v one ready (more v) (publish (lit bdtReady))
+    (decide v (lit bdtSixteen) hup (bits v) (publish (lit bdtHup))
+      (decide v (lit bdtSeventeen) hup error (publish (lit bdtHup)) err)));
+  let found := fun (v : V) => eq v one events error;
+  let wait := fun (v : V) => eq v again empty (found v);
+  let retry := fun (v : V) => eq v intr empty (wait v);
+  let result := fun (v : V) => eq v z empty (retry v);
+  let polled := fun (v : V) => decide v z empty (retry v) (publish z)
+    (decide v intr empty (wait v) (publish z) (decide v again empty (found v) (publish z)
+      (decide v one events error report err)));
+  let probe := write64 box z (bor fd (lit bdtPollIn)) (sys box one z z (lit bdtSeven) result);
+  let later := reply again;
+  let check := fun (v : V) => lt n v io (reply v);
+  let resume := fun (v : V) => eq v intr later (check v);
+  let data := fun (v : V) => eq v again later (resume v);
+  let read := sys fd (plus box (lit bdtEight)) n z z data;
+  let received := fun (v : V) => decide v again later (resume v) (publish again)
+    (decide v intr later (check v) (publish again) (compare n v io (reply v) eio (publish v)));
+  let choose := fun (f : V) => eq n z (eq f z probe error) (eq f z read io);
+  let request := read64 account (lit bdtSixteen) choose;
+  let dispatch := fun (fit : PortNot (less max n)) => fault choose (fun (f : V) =>
+    test n z (eq f z probe error) (eq f z read io)
+      (fun (zero : same n z) => decide f z probe error (poll zero result polled) err)
+      (fun (nz : PortNot (same n z)) => decide f z read io (get nz fit data received) eio));
+  let start := fun (p : V) => eq p one request bad;
+  let live := read64 account z start;
+  let mask := band box (lit bdtSeven);
+  let aligned := eq mask z live bad;
+  bound max n bad (eq box z bad aligned) (fun (over : less max n) => pure z)
+    (fun (fit : PortNot (less max n)) => decide box z bad aligned (pure z) (decide mask z live bad
+      (phase start (fun (p : V) => decide p one request bad (dispatch fit) (pure z))) (pure z)))
+
+# A non-consuming count uses the selected input descriptor, ioctl 0x541b,
+# an initialized box, and only the 32-bit reply in that box. Negative counts
+# and nonzero kernel return codes are converted to EIO by the actual plan.
+theorem bdtBytes (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (account fd box : V)
+    (same less : V -> V -> Prop) (P : R -> Prop) (pure : forall (v : V), P (ret v))
+    (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+    (phase : bdtStep V R P (read64 account (lit bdtZero)))
+    (fault : bdtStep V R P (read64 account (lit bdtSixteen)))
+    (load : bdtStep V R P (read32 box (lit bdtZero)))
+    (store : forall (v : V), bdtStore R P (write64 box (lit bdtZero) v))
+    (ask : bdtStep V R P (sys fd (lit bdtFionread) box (lit bdtZero) (lit bdtSixteen))) :
+    P (Plan_portBytes V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys account fd box) :=
+  let z := lit bdtZero;
+  let one := lit bdtOne;
+  let ok := ret one;
+  let bad := ret z;
+  let max := lit bdtIntMax;
+  let eio := lit bdtEio;
+  let io := write64 box z eio ok;
+  let err := store eio ok (pure one);
+  let decide := bdtBoth V R P same eq test;
+  let count := fun (n : V) => lt max n io ok;
+  let result := read32 box z count;
+  let checked := load count (fun (n : V) => bdtBoth V R P less lt bound max n io ok err (pure one));
+  let receive := fun (rc : V) => eq rc z result io;
+  let run := sys fd (lit bdtFionread) box z (lit bdtSixteen) receive;
+  let query := write64 box z z run;
+  let ioctl := store z run (ask receive (fun (rc : V) => decide rc z result io checked err));
+  let ready := fun (f : V) => eq f z query io;
+  let clean := read64 account (lit bdtSixteen) ready;
+  let serve := fault ready (fun (f : V) => decide f z query io ioctl err);
+  let start := fun (p : V) => eq p one clean bad;
+  let active := read64 account z start;
+  let live := phase start (fun (p : V) => decide p one clean bad serve (pure z));
+  let mask := band box (lit bdtSeven);
+  decide box z bad (eq mask z active bad) (pure z) (decide mask z active bad live (pure z))

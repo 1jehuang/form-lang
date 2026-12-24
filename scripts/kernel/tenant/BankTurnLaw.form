@@ -1,0 +1,421 @@
+import BankTurnFlow
+
+# Branch contract for arbitrary handlers, including both reject paths.
+# The only live/live return is owner XOR one, never a guest-chosen value.
+def BankNextSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner closed : V) (same less : V -> V -> Prop) (P : R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let three := lit 0x3;
+    let valid := PortNot (less one owner);
+    PortSplit V R same eq P -> PortSplit V R less lt P ->
+    (less one owner -> P (ret three)) ->
+    (valid -> same closed z -> P (ret (bxor owner one))) ->
+    (valid -> same closed one -> P (ret one)) ->
+    (valid -> same closed two -> P (ret z)) ->
+    (valid -> same closed three -> P (ret two)) ->
+    (valid -> PortNot (same closed z) -> PortNot (same closed one) ->
+      PortNot (same closed two) -> PortNot (same closed three) -> P (ret three)) ->
+    P (Plan_bankNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 owner closed)
+
+theorem bankHostSelection : BankNextSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner closed : V) (same less : V -> V -> Prop) (P : R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let three := lit 0x3;
+    let valid := PortNot (less one owner);
+    fun (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+      (badOwner : less one owner -> P (ret three))
+      (alternate : valid -> same closed z -> P (ret (bxor owner one)))
+      (right : valid -> same closed one -> P (ret one))
+      (left : valid -> same closed two -> P (ret z))
+      (halt : valid -> same closed three -> P (ret two))
+      (badMask : valid -> PortNot (same closed z) -> PortNot (same closed one) ->
+        PortNot (same closed two) -> PortNot (same closed three) -> P (ret three)) =>
+      let other := ret (bxor owner one);
+      let stop := eq closed three (ret two) (ret three);
+      let first := eq closed two (ret z) stop;
+      let lone := eq closed one (ret one) first;
+      bound one owner (ret three) (eq closed z other lone) badOwner (fun (ok : valid) =>
+        test closed z other lone (alternate ok) (fun (a : PortNot (same closed z)) =>
+          test closed one (ret one) first (right ok) (fun (b : PortNot (same closed one)) =>
+            test closed two (ret z) stop (left ok) (fun (c : PortNot (same closed two)) =>
+              test closed three (ret two) (ret three) (halt ok) (badMask ok a b c)))))
+
+# Closed evaluation of the same plan, not a second scheduler. For each
+# concrete pair of words, compare bits high first, falling through to the
+# lower half only on equality. The six selector levels cover all 64 bits.
+def turnCompare (X : Type) (a b : W64) (less same greater : X) : X :=
+  let C := X -> X -> X -> X;
+  let low := fun (l h : C) => l;
+  let high := fun (l h : C) => h;
+  let S := C -> C -> C;
+  let lt := fun (l e g : X) => l;
+  let eq := fun (l e g : X) => e;
+  let gt := fun (l e g : X) => g;
+  let bit := fun (i j k m n o : S) =>
+    a C i j k m n o (b C i j k m n o eq gt) (b C i j k m n o lt eq);
+  let join := fun (f : S -> C) (l e g : X) => f high l (f low l e g) g;
+  let pair := fun (i j k m n : S) => join (bit i j k m n);
+  let four := fun (i j k m : S) => join (pair i j k m);
+  let eight := fun (i j k : S) => join (four i j k);
+  let half := fun (i j : S) => join (eight i j);
+  let word := fun (i : S) => join (half i);
+  join word less same greater
+
+def turnXor (a b : W64) : W64 := fun (X : Type) (i j k m n o : X -> X -> X) (t f : X) =>
+  a X i j k m n o (b X i j k m n o f t) (b X i j k m n o t f)
+
+def turnMatches (X : Type) (yes no : X) (owner mask expected : W64) : X :=
+  let R := W64 -> X;
+  let ret := fun (v want : W64) => turnCompare X v want no yes no;
+  let eq := fun (a b : W64) (y n : R) (want : W64) => turnCompare X a b (n want) (y want) (n want);
+  let lt := fun (a b : W64) (y n : R) (want : W64) => turnCompare X a b (y want) (n want) (n want);
+  let unused := fun (a b : W64) => 0xff;
+  let read := fun (a b : W64) (k : W64 -> R) (want : W64) => no;
+  let write := fun (a b c : W64) (k : R) (want : W64) => no;
+  Plan_bankNext W64 R (fun (w : W64) => w) ret eq lt
+    unused unused unused unused unused unused turnXor unused unused
+    read read read read read read write write write write owner mask expected
+
+def TurnSelects (owner mask result : W64) : Prop :=
+  forall (X : Type) (yes no : X) (P : X -> Prop), P yes -> P (turnMatches X yes no owner mask result)
+
+def BankScheduleSpec : Prop := forall (P : Prop),
+  (TurnSelects 0x0 0x0 0x1 -> TurnSelects 0x1 0x0 0x0 ->
+   TurnSelects 0x0 0x1 0x1 -> TurnSelects 0x1 0x1 0x1 ->
+   TurnSelects 0x0 0x2 0x0 -> TurnSelects 0x1 0x2 0x0 ->
+   TurnSelects 0x0 0x3 0x2 -> TurnSelects 0x1 0x3 0x2 -> P) -> P
+
+theorem bankTwoOwners : BankScheduleSpec :=
+  fun (P : Prop) (pack : TurnSelects 0x0 0x0 0x1 -> TurnSelects 0x1 0x0 0x0 ->
+    TurnSelects 0x0 0x1 0x1 -> TurnSelects 0x1 0x1 0x1 ->
+    TurnSelects 0x0 0x2 0x0 -> TurnSelects 0x1 0x2 0x0 ->
+    TurnSelects 0x0 0x3 0x2 -> TurnSelects 0x1 0x3 0x2 -> P) =>
+    let selected := fun (X : Type) (yes no : X) (Q : X -> Prop) (h : Q yes) => h;
+    pack selected selected selected selected selected selected selected selected
+
+# Separate predicates carry each observed mask, port status and end reply.
+# In particular a previously closed bank cannot even query its port. Only
+# a successful end publishes closed, and every failure adds the same bit
+# to failed before scheduling with the new mask. The two literal separation
+# premises are the only facts about the test algebra needed for fault 127.
+def BankRetireSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (status finish : V -> (V -> R) -> R) (next : V -> V -> (V -> R) -> R)
+    (state owner code : V) (same : V -> V -> Prop)
+    (P : R -> Prop) (Loaded : V -> R -> Prop) (Seen : V -> V -> R -> Prop)
+    (Ended : V -> V -> V -> R -> Prop) (Published : V -> V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let fault := lit 0x7f;
+    let bit := shl one owner;
+    let closed := lit 0x50;
+    let failed := lit 0x58;
+    let bad := ret (lit 0x3);
+    let after := fun (m : V) => next owner (bor m bit) ret;
+    let fail := fun (m : V) => read64 state failed (fun (f : V) => write64 state failed (bor f bit) (after m));
+    PortNot (same fault z) -> PortNot (same fault one) ->
+    (forall (k : V -> R), (forall (m : V), Loaded m (k m)) -> P (read64 state closed k)) ->
+    (forall (m : V), PortSplit V R same eq (Loaded m)) ->
+    (forall (m : V), PortNot (same (band m bit) z) -> Loaded m bad) ->
+    (forall (m : V) (k : V -> R), same (band m bit) z ->
+      (forall (s : V), Seen m s (k s)) -> Loaded m (status owner k)) ->
+    (forall (m s : V), PortSplit V R same eq (Seen m s)) ->
+    (forall (m s : V), PortNot (same s two) -> same code z -> Seen m s (next owner m ret)) ->
+    (forall (m s : V) (k : V -> R), same s two ->
+      (forall (rc : V), Ended m s rc (k rc)) -> Seen m s (finish owner k)) ->
+    (forall (m s : V) (k : V -> R), PortNot (same s two) -> PortNot (same code z) ->
+      (forall (rc : V), Ended m s rc (k rc)) -> Seen m s (finish owner k)) ->
+    (forall (m s rc : V), PortSplit V R same eq (Ended m s rc)) ->
+    (forall (m s rc : V), PortNot (same rc one) -> Ended m s rc bad) ->
+    (forall (m s rc : V) (r : R), same rc one -> Published m s r ->
+      Ended m s rc (write64 state closed (bor m bit) r)) ->
+    (forall (m s : V), PortSplit V R same eq (Published m s)) ->
+    (forall (m s : V), PortNot (same s two) -> same code one -> Published m s (after m)) ->
+    (forall (m s : V), PortNot (same s two) -> PortNot (same code one) -> Published m s (fail m)) ->
+    (forall (m s : V), same s two -> Published m s (fail m)) ->
+    P (Plan_bankRetire V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 status finish next state owner code)
+
+theorem bankRetireOwnBit : BankRetireSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (status finish : V -> (V -> R) -> R) (next : V -> V -> (V -> R) -> R)
+    (state owner code : V) (same : V -> V -> Prop)
+    (P : R -> Prop) (Loaded : V -> R -> Prop) (Seen : V -> V -> R -> Prop)
+    (Ended : V -> V -> V -> R -> Prop) (Published : V -> V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let fault := lit 0x7f;
+    let bit := shl one owner;
+    let closed := lit 0x50;
+    let failed := lit 0x58;
+    let bad := ret (lit 0x3);
+    let after := fun (m : V) => next owner (bor m bit) ret;
+    let fail := fun (m : V) => read64 state failed (fun (f : V) => write64 state failed (bor f bit) (after m));
+    fun (notZero : PortNot (same fault z)) (notOne : PortNot (same fault one))
+      (load : forall (k : V -> R), (forall (m : V), Loaded m (k m)) -> P (read64 state closed k))
+      (maskTest : forall (m : V), PortSplit V R same eq (Loaded m))
+      (retired : forall (m : V), PortNot (same (band m bit) z) -> Loaded m bad)
+      (observe : forall (m : V) (k : V -> R), same (band m bit) z ->
+        (forall (s : V), Seen m s (k s)) -> Loaded m (status owner k))
+      (test : forall (m s : V), PortSplit V R same eq (Seen m s))
+      (live : forall (m s : V), PortNot (same s two) -> same code z -> Seen m s (next owner m ret))
+      (force : forall (m s : V) (k : V -> R), same s two ->
+        (forall (rc : V), Ended m s rc (k rc)) -> Seen m s (finish owner k))
+      (exit : forall (m s : V) (k : V -> R), PortNot (same s two) -> PortNot (same code z) ->
+        (forall (rc : V), Ended m s rc (k rc)) -> Seen m s (finish owner k))
+      (endTest : forall (m s rc : V), PortSplit V R same eq (Ended m s rc))
+      (reject : forall (m s rc : V), PortNot (same rc one) -> Ended m s rc bad)
+      (publish : forall (m s rc : V) (r : R), same rc one -> Published m s r ->
+        Ended m s rc (write64 state closed (bor m bit) r))
+      (classify : forall (m s : V), PortSplit V R same eq (Published m s))
+      (clean : forall (m s : V), PortNot (same s two) -> same code one -> Published m s (after m))
+      (error : forall (m s : V), PortNot (same s two) -> PortNot (same code one) -> Published m s (fail m))
+      (sticky : forall (m s : V), same s two -> Published m s (fail m)) =>
+      let result := fun (m c : V) => eq c one (after m) (fail m);
+      let close := fun (m c : V) => write64 state closed (bor m bit) (result m c);
+      let reply := fun (m c rc : V) => eq rc one (close m c) bad;
+      let handle := fun (m c : V) => eq c z (next owner m ret) (finish owner (reply m c));
+      let check := fun (m s : V) => eq s two (handle m fault) (handle m code);
+      let enter := fun (m : V) => eq (band m bit) z (status owner (check m)) bad;
+      let commit := fun (m s c : V) (ok : same c one -> Published m s (after m))
+          (err : PortNot (same c one) -> Published m s (fail m)) (rc : V) =>
+        endTest m s rc rc one (close m c) bad (fun (accepted : same rc one) =>
+          publish m s rc (result m c) accepted (classify m s c one (after m) (fail m) ok err))
+          (reject m s rc);
+      let decide := fun (m s : V) =>
+        test m s s two (handle m fault) (handle m code)
+          (fun (broken : same s two) => test m s fault z (next owner m ret) (finish owner (reply m fault))
+            (fun (zero : same fault z) => notZero zero (Seen m s (next owner m ret)))
+            (fun (nz : PortNot (same fault z)) => force m s (reply m fault) broken
+              (commit m s fault (fun (success : same fault one) => notOne success (Published m s (after m)))
+                (fun (failure : PortNot (same fault one)) => sticky m s broken))))
+          (fun (healthy : PortNot (same s two)) => test m s code z (next owner m ret) (finish owner (reply m code))
+            (live m s healthy) (fun (nz : PortNot (same code z)) => exit m s (reply m code) healthy nz
+              (commit m s code (clean m s healthy) (error m s healthy))));
+      load enter (fun (m : V) => maskTest m (band m bit) z (status owner (check m)) bad
+        (fun (open : same (band m bit) z) => observe m (check m) open (decide m)) (retired m))
+
+# The entry selects 5000, and the step guarantee is for EVERY cut input.
+# A poll requires both a nonzero budget and a pending port. Exactly zero
+# or -EINTR can resume, always at remaining minus one. Exhaustion reports
+# the union of stored failure and both nonzero statuses without polling.
+# This is a budget on poll attempts under word semantics, not elapsed time
+# or a claim that the external handlers terminate.
+def BankDrainSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pump status : V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> R) (state : V) (same : V -> V -> Prop) (P : V -> R -> Prop)
+    (Seen : V -> V -> V -> R -> Prop) (Polled : V -> V -> R -> Prop) (Report : V -> V -> V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let intr := lit 0xfffffffffffffffc;
+    let budget := lit 0x1388;
+    let poll := sys z z one z (lit 0x7);
+    let read := read64 state (lit 0x58);
+    let result := fun (f : V) => ret (plus f one);
+    let step := Plan_bankDrain_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 pump status sys again state;
+    let start := Plan_bankDrain V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 pump status sys step state;
+    (forall (n : V) (k : V -> V -> R), (forall (a b : V), Seen n a b (k a b)) ->
+      P n (pump z (fun (i : V) => pump one (fun (j : V) => status z (fun (a : V) => status one (k a)))))) ->
+    (forall (n a b : V), PortSplit V R same eq (Seen n a b)) ->
+    (forall (n a b : V) (k : V -> R), same n z ->
+      (forall (f : V), Report a b f (k f)) -> Seen n a b (read k)) ->
+    (forall (n a b : V) (k : V -> R), PortNot (same n z) -> PortNot (same a one) -> PortNot (same b one) ->
+      (forall (f : V), Report a b f (k f)) -> Seen n a b (read k)) ->
+    (forall (n a b : V) (k : V -> R), PortNot (same n z) -> same a one ->
+      (forall (rc : V), Polled n rc (k rc)) -> Seen n a b (poll k)) ->
+    (forall (n a b : V) (k : V -> R), PortNot (same n z) -> PortNot (same a one) -> same b one ->
+      (forall (rc : V), Polled n rc (k rc)) -> Seen n a b (poll k)) ->
+    (forall (n rc : V), PortSplit V R same eq (Polled n rc)) ->
+    (forall (n rc : V), PortNot (same n z) -> same rc z -> Polled n rc (again (sat n one))) ->
+    (forall (n rc : V), PortNot (same n z) -> same rc intr -> Polled n rc (again (sat n one))) ->
+    (forall (n rc : V), PortNot (same rc z) -> PortNot (same rc intr) -> Polled n rc (ret (lit 0x101))) ->
+    (forall (a b f : V), PortSplit V R same eq (Report a b f)) ->
+    (forall (a b f : V), same a z -> same b z -> Report a b f (result f)) ->
+    (forall (a b f : V), same a z -> PortNot (same b z) -> Report a b f (result (bor f two))) ->
+    (forall (a b f : V), PortNot (same a z) -> same b z -> Report a b f (result (bor f one))) ->
+    (forall (a b f : V), PortNot (same a z) -> PortNot (same b z) -> Report a b f (result (bor (bor f one) two))) ->
+    forall (Q : Prop), ((forall (n : V), P n (step n)) -> P budget start -> Q) -> Q
+
+theorem bankDrainBudget : BankDrainSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pump status : V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> R) (state : V) (same : V -> V -> Prop) (P : V -> R -> Prop)
+    (Seen : V -> V -> V -> R -> Prop) (Polled : V -> V -> R -> Prop) (Report : V -> V -> V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let intr := lit 0xfffffffffffffffc;
+    let budget := lit 0x1388;
+    let poll := sys z z one z (lit 0x7);
+    let read := read64 state (lit 0x58);
+    let result := fun (f : V) => ret (plus f one);
+    let step := Plan_bankDrain_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 pump status sys again state;
+    let start := Plan_bankDrain V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 pump status sys step state;
+    fun (sweep : forall (n : V) (k : V -> V -> R), (forall (a b : V), Seen n a b (k a b)) ->
+        P n (pump z (fun (i : V) => pump one (fun (j : V) => status z (fun (a : V) => status one (k a))))))
+      (test : forall (n a b : V), PortSplit V R same eq (Seen n a b))
+      (exhausted : forall (n a b : V) (k : V -> R), same n z ->
+        (forall (f : V), Report a b f (k f)) -> Seen n a b (read k))
+      (settled : forall (n a b : V) (k : V -> R), PortNot (same n z) -> PortNot (same a one) -> PortNot (same b one) ->
+        (forall (f : V), Report a b f (k f)) -> Seen n a b (read k))
+      (pendingA : forall (n a b : V) (k : V -> R), PortNot (same n z) -> same a one ->
+        (forall (rc : V), Polled n rc (k rc)) -> Seen n a b (poll k))
+      (pendingB : forall (n a b : V) (k : V -> R), PortNot (same n z) -> PortNot (same a one) -> same b one ->
+        (forall (rc : V), Polled n rc (k rc)) -> Seen n a b (poll k))
+      (reply : forall (n rc : V), PortSplit V R same eq (Polled n rc))
+      (timeout : forall (n rc : V), PortNot (same n z) -> same rc z -> Polled n rc (again (sat n one)))
+      (interrupted : forall (n rc : V), PortNot (same n z) -> same rc intr -> Polled n rc (again (sat n one)))
+      (abort : forall (n rc : V), PortNot (same rc z) -> PortNot (same rc intr) -> Polled n rc (ret (lit 0x101)))
+      (merge : forall (a b f : V), PortSplit V R same eq (Report a b f))
+      (none : forall (a b f : V), same a z -> same b z -> Report a b f (result f))
+      (right : forall (a b f : V), same a z -> PortNot (same b z) -> Report a b f (result (bor f two)))
+      (left : forall (a b f : V), PortNot (same a z) -> same b z -> Report a b f (result (bor f one)))
+      (both : forall (a b f : V), PortNot (same a z) -> PortNot (same b z) -> Report a b f (result (bor (bor f one) two)))
+      (Q : Prop) (pack : (forall (n : V), P n (step n)) -> P budget start -> Q) =>
+      let bad := ret (lit 0x101);
+      let retry := fun (n : V) => again (sat n one);
+      let accept := fun (n rc : V) => eq rc z (retry n) (eq rc intr (retry n) bad);
+      let wait := fun (n : V) => poll (accept n);
+      let resume := fun (n : V) (nz : PortNot (same n z)) (rc : V) =>
+        reply n rc rc z (retry n) (eq rc intr (retry n) bad) (timeout n rc nz)
+          (fun (other : PortNot (same rc z)) => reply n rc rc intr (retry n) bad
+            (interrupted n rc nz) (abort n rc other));
+      let peer := fun (b f : V) => eq b z (result f) (result (bor f two));
+      let report := fun (a b f : V) => eq a z (peer b f) (peer b (bor f one));
+      let done := fun (a b : V) => read (report a b);
+      let account := fun (a b f : V) => merge a b f a z (peer b f) (peer b (bor f one))
+        (fun (ok : same a z) => merge a b f b z (result f) (result (bor f two)) (none a b f ok) (right a b f ok))
+        (fun (fault : PortNot (same a z)) => merge a b f b z (result (bor f one)) (result (bor (bor f one) two))
+          (left a b f fault) (both a b f fault));
+      let pending := fun (n a b : V) => eq a one (wait n) (eq b one (wait n) (done a b));
+      let choose := fun (n a b : V) => eq n z (done a b) (pending n a b);
+      let safe := fun (n : V) => sweep n (choose n) (fun (a b : V) =>
+        test n a b n z (done a b) (pending n a b)
+          (fun (zero : same n z) => exhausted n a b (report a b) zero (account a b))
+          (fun (nz : PortNot (same n z)) => test n a b a one (wait n) (eq b one (wait n) (done a b))
+            (fun (yes : same a one) => pendingA n a b (accept n) nz yes (resume n nz))
+            (fun (no : PortNot (same a one)) => test n a b b one (wait n) (done a b)
+              (fun (yes : same b one) => pendingB n a b (accept n) nz no yes (resume n nz))
+              (fun (idle : PortNot (same b one)) => settled n a b (report a b) nz no idle (account a b)))));
+      pack safe (safe budget)
+
+# Retirement takes the outgoing owner and a checked code. Its reply alone
+# selects drain, reject, reuse or exchange. Exchange receives the outgoing
+# owner (not the reply), and cannot resume on a failed exchange.
+def BankRotateSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (retire : V -> V -> (V -> R) -> R) (exchange : V -> V -> V -> (V -> R) -> R)
+    (reset : V -> V -> (V -> R) -> R) (drain : (V -> R) -> R) (cpu run owner code : V) (same less : V -> V -> Prop)
+    (P : R -> Prop) (Chosen : V -> R -> Prop) (Swapped Clean : V -> V -> R -> Prop),
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let max := lit 0x100;
+    let ok := ret (lit 0x0);
+    let bad := ret (lit 0x101);
+    PortSplit V R less lt P -> (less max code -> P bad) ->
+    (forall (k : V -> R), PortNot (less max code) -> (forall (n : V), Chosen n (k n)) -> P (retire owner code k)) ->
+    (forall (n : V), PortSplit V R same eq (Chosen n)) ->
+    (forall (n : V), PortSplit V R less lt (Chosen n)) ->
+    (forall (n : V), same n two -> Chosen n (drain ret)) ->
+    (forall (n : V), PortNot (same n two) -> less one n -> Chosen n bad) ->
+    (forall (n : V), PortNot (same n two) -> PortNot (less one n) -> same n owner -> Chosen n ok) ->
+    (forall (n : V) (k : V -> R), PortNot (same n two) -> PortNot (less one n) -> PortNot (same n owner) ->
+      (forall (rc : V), Swapped n rc (k rc)) -> Chosen n (exchange cpu run owner k)) ->
+    (forall (n rc : V), PortSplit V R same eq (Swapped n rc)) ->
+    (forall (n rc : V) (k : V -> R), same rc one ->
+      (forall (v : V), Clean n v (k v)) -> Swapped n rc (reset cpu code k)) ->
+    (forall (n v : V), PortSplit V R same eq (Clean n v)) ->
+    (forall (n v : V), same v one -> Clean n v ok) ->
+    (forall (n v : V), PortNot (same v one) -> Clean n v bad) ->
+    (forall (n rc : V), PortNot (same rc one) -> Swapped n rc bad) ->
+    P (Plan_bankRotate V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 retire exchange reset drain cpu run owner code)
+
+theorem bankGuardedExchange : BankRotateSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (retire : V -> V -> (V -> R) -> R) (exchange : V -> V -> V -> (V -> R) -> R)
+    (reset : V -> V -> (V -> R) -> R) (drain : (V -> R) -> R) (cpu run owner code : V) (same less : V -> V -> Prop)
+    (P : R -> Prop) (Chosen : V -> R -> Prop) (Swapped Clean : V -> V -> R -> Prop) =>
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let max := lit 0x100;
+    let ok := ret (lit 0x0);
+    let bad := ret (lit 0x101);
+    fun (bound : PortSplit V R less lt P) (reject : less max code -> P bad)
+      (leave : forall (k : V -> R), PortNot (less max code) -> (forall (n : V), Chosen n (k n)) -> P (retire owner code k))
+      (test : forall (n : V), PortSplit V R same eq (Chosen n))
+      (limit : forall (n : V), PortSplit V R less lt (Chosen n))
+      (done : forall (n : V), same n two -> Chosen n (drain ret))
+      (invalid : forall (n : V), PortNot (same n two) -> less one n -> Chosen n bad)
+      (keep : forall (n : V), PortNot (same n two) -> PortNot (less one n) -> same n owner -> Chosen n ok)
+      (swap : forall (n : V) (k : V -> R), PortNot (same n two) -> PortNot (less one n) -> PortNot (same n owner) ->
+        (forall (rc : V), Swapped n rc (k rc)) -> Chosen n (exchange cpu run owner k))
+      (reply : forall (n rc : V), PortSplit V R same eq (Swapped n rc))
+      (sanitize : forall (n rc : V) (k : V -> R), same rc one ->
+        (forall (v : V), Clean n v (k v)) -> Swapped n rc (reset cpu code k))
+      (tested : forall (n v : V), PortSplit V R same eq (Clean n v))
+      (success : forall (n v : V), same v one -> Clean n v ok)
+      (refuse : forall (n v : V), PortNot (same v one) -> Clean n v bad)
+      (failure : forall (n rc : V), PortNot (same rc one) -> Swapped n rc bad) =>
+      let ready := fun (rc : V) => eq rc one ok bad;
+      let clean := reset cpu code ready;
+      let accept := fun (rc : V) => eq rc one clean bad;
+      let change := exchange cpu run owner accept;
+      let resume := fun (n : V) => eq n owner ok change;
+      let active := fun (n : V) => lt one n bad (resume n);
+      let choose := fun (n : V) => eq n two (drain ret) (active n);
+      let restored := fun (n v : V) => tested n v v one ok bad (success n v) (refuse n v);
+      let checked := fun (n rc : V) => reply n rc rc one clean bad
+        (fun (h : same rc one) => sanitize n rc ready h (restored n)) (failure n rc);
+      let select := fun (n : V) => test n n two (drain ret) (active n) (done n)
+        (fun (running : PortNot (same n two)) => limit n one n bad (resume n) (invalid n running)
+          (fun (valid : PortNot (less one n)) => test n n owner ok change (keep n running valid)
+            (fun (other : PortNot (same n owner)) => swap n accept running valid other (checked n))));
+      bound max code bad (retire owner code choose) reject (fun (fit : PortNot (less max code)) => leave choose fit select)

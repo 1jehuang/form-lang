@@ -1,0 +1,111 @@
+import BankABI
+import BankMapLaw
+system implements BanksProfile
+
+# Slots 0 and 2 are fixed for the entire VM. Slot 0 ends exactly at
+# the top of bootStack. Slot 2 is the immutable public launch archive.
+# Slots 1 and 3 are installed from a single private anonymous mapping.
+# The one vCPU must remain stopped throughout replacement. No retries.
+space bankState 104
+space bankRegion 32
+const bankStart 0x16d000
+const bankSize 0x293000
+const bankModule 0x400000
+
+proc bankMap vm id flags gpa bytes base
+local p rc
+p = addr bankRegion
+store32 p id BankSlot_index
+store32 p flags BankSlot_flags
+store64 p gpa BankSlot_gpa
+store64 p bytes BankSlot_span
+store64 p base BankSlot_base
+rc = call runSys vm 0x4020ae46 p 0 16
+return rc
+end
+
+proc bankInstall vm ram limit top
+local p span rc
+p = ram + bankStart
+rc = call bankMap vm 1 0 bankStart bankSize p
+if rc != 0 goto bad
+p = ram + limit
+span = top - limit
+rc = call bankMap vm 3 0 limit span p
+if rc != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Delete both old slots before adding either replacement. Any failure
+# strands this disposable VM in the host, never in the running guest.
+proc bankReplace vm ram limit top
+local rc
+rc = call bankMap vm 1 0 0 0 0
+if rc != 0 goto bad
+rc = call bankMap vm 3 0 0 0 0
+if rc != 0 goto bad
+rc = call bankInstall vm ram limit top
+return rc
+bad:
+return 0
+end
+
+# Check all three host mappings before the first registration. Each
+# argument is a fresh mmap or the separate static Pack archive.
+proc bankSeparate a b top
+local x y
+if a == 0 goto bad
+if b == 0 goto bad
+x = a | b
+x = x | top
+x = x & 4095
+if x != 0 goto bad
+x = a + top
+y = b + top
+if x <= a goto bad
+if y <= b goto bad
+if x <= b goto good
+if y > a goto bad
+good:
+return 1
+bad:
+return 0
+end
+
+proc bankMount vm a b image limit top
+local s rc ptr span
+if top > 0xc0000000 goto bad
+if limit >= top goto bad
+if limit <= bankModule goto bad
+if limit > 0x40400000 goto bad
+rc = limit & 4095
+if rc != 0 goto bad
+rc = call bankSeparate a b top
+if rc != 1 goto bad
+rc = call bankSeparate a image top
+if rc != 1 goto bad
+rc = call bankSeparate b image top
+if rc != 1 goto bad
+s = addr bankState
+rc = load64 s Bank_left
+if rc != 0 goto bad
+rc = call bankMap vm 0 0 0 bankStart a
+if rc != 0 goto bad
+span = limit - bankModule
+rc = call bankMap vm 2 2 bankModule span image
+if rc != 0 goto bad
+rc = call bankInstall vm a limit top
+if rc != 1 goto bad
+ptr = a + bankStart
+store64 ptr 1 BankGuest_paired
+store64 s b Bank_right
+store64 s limit Bank_limit
+store64 s top Bank_top
+store64 s vm Bank_vm
+store64 s a Bank_left
+return 1
+bad:
+return 0
+end

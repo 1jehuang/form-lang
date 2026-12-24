@@ -1,0 +1,56 @@
+import LaunchCutRules
+
+# The cut handlers can be unfolded for ANY number of steps. Truncation
+# denotes observation of a finite prefix, never another executable branch.
+def LCFuel : Type := %type
+def lcNone : LCFuel := %ctor
+def lcMore : LCFuel -> LCFuel := %ctor
+def lcFuelRec : forall (P : LCFuel -> Type1), P lcNone ->
+    (forall (n : LCFuel), P n -> P (lcMore n)) -> forall (n : LCFuel), P n := %rec
+def lcFuelInd : forall (P : LCFuel -> Prop), P lcNone ->
+    (forall (n : LCFuel), P n -> P (lcMore n)) -> forall (n : LCFuel), P n := %rec
+
+def lcPrefix (F : Type1) (stop : F) (step : F -> F) (n : LCFuel) : F :=
+  lcFuelRec (fun (m : LCFuel) => F) stop (fun (m : LCFuel) (h : F) => step h) n
+
+theorem lcPrefixSafe (F : Type1) (stop : F) (step : F -> F) (Safe : F -> Prop)
+    (base : Safe stop) (advance : forall (h : F), Safe h -> Safe (step h)) (n : LCFuel) :
+    Safe (lcPrefix F stop step n) :=
+  lcFuelInd (fun (m : LCFuel) => Safe (lcPrefix F stop step m)) base
+    (fun (m : LCFuel) => advance (lcPrefix F stop step m)) n
+
+# A step of either vector loop can copy just the next 64-bit slot. Its
+# successor is the next slot in both arrays, or the exact final target.
+def LCVectorGrants (V R : Type1) (same : V -> V -> Prop) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R) (z : V)
+    (inc dec : V -> V) (Phase : V -> V -> V -> R -> Prop) (Done : V -> (R -> Prop) -> Prop) (T : Prop) : Prop :=
+  forall (Split : V -> V -> V -> R -> Prop),
+    (forall (s n t : V), LCWrite R (Phase s n t) (Split s n t)
+      (fun (r : R) => read s z (fun (x : V) => write t z x r))) ->
+    (forall (s n t : V), PortSplit V R same eq (Split s n t)) ->
+    (forall (s n t : V), same (dec n) z -> Done (inc t) (Split s n t)) ->
+    (forall (s n t : V), PortNot (same (dec n) z) -> forall (r : R),
+      Phase (inc s) (dec n) (inc t) r -> Split s n t r) -> T
+
+theorem lcVector (V R : Type1) (same : V -> V -> Prop) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R) (z : V)
+    (inc dec : V -> V) (Phase : V -> V -> V -> R -> Prop) (Done : V -> (R -> Prop) -> Prop)
+    (grants : LCOffer (LCVectorGrants V R same eq read write z inc dec Phase Done))
+    (finish : V -> R) (last : forall (t : V) (P : R -> Prop), Done t P -> P (finish t))
+    (again : V -> V -> V -> R) (more : forall (s n t : V), Phase s n t (again s n t)) (s n t : V) :
+    Phase s n t (read s z (fun (x : V) => write t z x
+      (eq (dec n) z (finish (inc t)) (again (inc s) (dec n) (inc t))))) :=
+  let end := finish (inc t);
+  let next := again (inc s) (dec n) (inc t);
+  let choose := eq (dec n) z end next;
+  grants (Phase s n t (read s z (fun (x : V) => write t z x choose)))
+    (fun (Split : V -> V -> V -> R -> Prop)
+      (copy : forall (a b c : V), LCWrite R (Phase a b c) (Split a b c)
+        (fun (r : R) => read a z (fun (x : V) => write c z x r)))
+      (test : forall (a b c : V), PortSplit V R same eq (Split a b c))
+      (done : forall (a b c : V), same (dec b) z -> Done (inc c) (Split a b c))
+      (step : forall (a b c : V), PortNot (same (dec b) z) -> forall (r : R),
+        Phase (inc a) (dec b) (inc c) r -> Split a b c r) =>
+      copy s n t choose (test s n t (dec n) z end next
+        (fun (ok : same (dec n) z) => last (inc t) (Split s n t) (done s n t ok))
+        (fun (no : PortNot (same (dec n) z)) => step s n t no next (more (inc s) (dec n) (inc t)))))

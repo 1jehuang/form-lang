@@ -1,0 +1,370 @@
+import BankIOFlow
+
+# Step is indexed by the value actually read. Only the prefix 03 01 00
+# advances the frame. The last byte resets it without forwarding a value.
+# Every malformed case returns 257 without writing even the diagnostic word.
+def BankDebugSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s value : V) (same : V -> V -> Prop) (P : R -> Prop) (Step : V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let three := lit 0x3;
+    let diag := lit 0x60;
+    let bad := ret (lit 0x101);
+    let store := fun (v : V) => write64 s diag v (ret z);
+    let advance := fun (v : V) => store (plus v one);
+    (forall (k : V -> R), (forall (v : V), Step v (k v)) -> P (read64 s diag k)) ->
+    (forall (v : V), PortSplit V R same eq (Step v)) ->
+    (forall (v : V), same v z -> same value three -> Step v (advance v)) ->
+    (forall (v : V), same v one -> same value one -> Step v (advance v)) ->
+    (forall (v : V), same v two -> same value z -> Step v (advance v)) ->
+    (forall (v : V), same v three -> Step v (store z)) ->
+    (forall (v : V), same v z -> PortNot (same value three) -> Step v bad) ->
+    (forall (v : V), same v one -> PortNot (same value one) -> Step v bad) ->
+    (forall (v : V), same v two -> PortNot (same value z) -> Step v bad) ->
+    (forall (v : V), PortNot (same v z) -> PortNot (same v one) -> PortNot (same v two) ->
+      PortNot (same v three) -> Step v bad) ->
+    P (Plan_bankDebug V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 s value)
+
+theorem bankDiagnosticFrame : BankDebugSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s value : V) (same : V -> V -> Prop) (P : R -> Prop) (Step : V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let three := lit 0x3;
+    let diag := lit 0x60;
+    let bad := ret (lit 0x101);
+    let store := fun (v : V) => write64 s diag v (ret z);
+    let advance := fun (v : V) => store (plus v one);
+    fun (load : forall (k : V -> R), (forall (v : V), Step v (k v)) -> P (read64 s diag k))
+      (test : forall (v : V), PortSplit V R same eq (Step v))
+      (tag : forall (v : V), same v z -> same value three -> Step v (advance v))
+      (size : forall (v : V), same v one -> same value one -> Step v (advance v))
+      (high : forall (v : V), same v two -> same value z -> Step v (advance v))
+      (reset : forall (v : V), same v three -> Step v (store z))
+      (badTag : forall (v : V), same v z -> PortNot (same value three) -> Step v bad)
+      (badSize : forall (v : V), same v one -> PortNot (same value one) -> Step v bad)
+      (badHigh : forall (v : V), same v two -> PortNot (same value z) -> Step v bad)
+      (invalid : forall (v : V), PortNot (same v z) -> PortNot (same v one) -> PortNot (same v two) ->
+        PortNot (same v three) -> Step v bad) =>
+      let check := fun (v byte : V) => eq value byte (advance v) bad;
+      let last := fun (v : V) => eq v three (store z) bad;
+      let upper := fun (v : V) => eq v two (check v z) (last v);
+      let length := fun (v : V) => eq v one (check v one) (upper v);
+      let step := fun (v : V) => eq v z (check v three) (length v);
+      load step (fun (v : V) =>
+        let expect := fun (byte : V) => test v value byte (advance v) bad;
+        test v v z (check v three) (length v)
+          (fun (h : same v z) => expect three (tag v h) (badTag v h)) (fun (nz : PortNot (same v z)) =>
+          test v v one (check v one) (upper v)
+            (fun (h : same v one) => expect one (size v h) (badSize v h)) (fun (n1 : PortNot (same v one)) =>
+            test v v two (check v z) (last v)
+              (fun (h : same v two) => expect z (high v h) (badHigh v h)) (fun (n2 : PortNot (same v two)) =>
+              test v v three (store z) bad (reset v) (invalid v nz n1 n2)))))
+
+# The first observation is the given owner's port status. No command
+# contributes to an address. The only box is base + 0x16f000. For sends,
+# Header and Size remember the actual byte and halfword from box and box+1.
+# FIONREAD has one exact command and the same owner, box and reply check.
+# Ordinary reads still require the original closed interval of commands.
+# A successful transfer pumps only that owner. A failed port (status 2)
+# neither reads a header nor calls a descriptor handler, even on a send.
+def BankDataSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (status : V -> (V -> R) -> R) (take : V -> V -> V -> (V -> R) -> R)
+    (count : V -> V -> (V -> R) -> R)
+    (emit : V -> V -> V -> V -> (V -> R) -> R) (pump : V -> (V -> R) -> R)
+    (owner base cmd : V) (same less : V -> V -> Prop) (P : R -> Prop)
+    (State Header : V -> R -> Prop) (Size : V -> V -> R -> Prop) (Ack : V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let offset := lit 0x16f000;
+    let box := plus base offset;
+    let payload := plus box (lit 0x3);
+    let limit := lit 0x4000;
+    let poll := lit 0xf1000000;
+    let high := lit 0xf1001000;
+    let query := lit 0xf1100000;
+    let bad := ret (lit 0x101);
+    let done := ret z;
+    let reply := fun (v : V) => write64 box z v done;
+    let window := fun (T : Prop) => PortNot (less cmd poll) -> PortNot (less high cmd) -> T;
+    let valid := fun (v max : V) (T : Prop) => PortNot (same v z) -> PortNot (less max v) -> T;
+    (forall (k : V -> R), (forall (s : V), State s (k s)) -> P (status owner k)) ->
+    (forall (s : V), PortSplit V R same eq (State s)) ->
+    (forall (s : V), PortSplit V R less lt (State s)) ->
+    (forall (s : V), PortNot (same cmd offset) -> PortNot (same cmd query) -> less cmd poll -> State s bad) ->
+    (forall (s : V), PortNot (same cmd offset) -> PortNot (same cmd query) -> less high cmd -> State s bad) ->
+    (forall (s : V), same s two -> same cmd offset -> State s done) ->
+    (forall (s : V), same s two -> PortNot (same cmd offset) -> same cmd query ->
+      State s (reply (lit 0xfffffffffffffffb))) ->
+    (forall (s : V), same s two -> PortNot (same cmd offset) -> PortNot (same cmd query) ->
+      same cmd poll -> State s (reply (lit 0x8))) ->
+    (forall (s : V), same s two -> PortNot (same cmd offset) -> PortNot (same cmd query) ->
+      PortNot (same cmd poll) -> window (State s (reply (lit 0xfffffffffffffffb)))) ->
+    (forall (s : V) (k : V -> R), PortNot (same s two) -> PortNot (same cmd offset) ->
+      same cmd query -> (forall (rc : V), Ack rc (k rc)) -> State s (count owner box k)) ->
+    (forall (s : V) (k : V -> R), PortNot (same s two) -> PortNot (same cmd offset) ->
+      PortNot (same cmd query) -> (forall (rc : V), Ack rc (k rc)) -> window (State s (take owner box (sat cmd poll) k))) ->
+    (forall (s : V) (k : V -> R), PortNot (same s two) -> same cmd offset ->
+      (forall (tag : V), Header tag (k tag)) -> State s (read8 box z k)) ->
+    (forall (tag : V), PortSplit V R same eq (Header tag)) ->
+    (forall (tag : V), PortSplit V R less lt (Header tag)) ->
+    (forall (tag : V), same tag z -> Header tag bad) ->
+    (forall (tag : V), less two tag -> Header tag bad) ->
+    (forall (tag : V) (k : V -> R), (forall (n : V), Size tag n (k n)) ->
+      valid tag two (Header tag (read16 box one k))) ->
+    (forall (tag n : V), PortSplit V R same eq (Size tag n)) ->
+    (forall (tag n : V), PortSplit V R less lt (Size tag n)) ->
+    (forall (tag n : V), same n z -> Size tag n bad) ->
+    (forall (tag n : V), less limit n -> Size tag n bad) ->
+    (forall (tag n : V) (k : V -> R), (forall (rc : V), Ack rc (k rc)) ->
+      valid tag two (valid n limit (Size tag n (emit owner tag payload n k)))) ->
+    (forall (rc : V), PortSplit V R same eq (Ack rc)) ->
+    (forall (rc : V), same rc one -> Ack rc (pump owner (fun (v : V) => done))) ->
+    (forall (rc : V), PortNot (same rc one) -> Ack rc bad) ->
+    P (Plan_bankData V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 status take count emit pump owner base cmd)
+
+theorem bankCheckedMailbox : BankDataSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (status : V -> (V -> R) -> R) (take : V -> V -> V -> (V -> R) -> R)
+    (count : V -> V -> (V -> R) -> R)
+    (emit : V -> V -> V -> V -> (V -> R) -> R) (pump : V -> (V -> R) -> R)
+    (owner base cmd : V) (same less : V -> V -> Prop) (P : R -> Prop)
+    (State Header : V -> R -> Prop) (Size : V -> V -> R -> Prop) (Ack : V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let offset := lit 0x16f000;
+    let box := plus base offset;
+    let payload := plus box (lit 0x3);
+    let limit := lit 0x4000;
+    let poll := lit 0xf1000000;
+    let high := lit 0xf1001000;
+    let query := lit 0xf1100000;
+    let bad := ret (lit 0x101);
+    let done := ret z;
+    let reply := fun (v : V) => write64 box z v done;
+    let window := fun (T : Prop) => PortNot (less cmd poll) -> PortNot (less high cmd) -> T;
+    let valid := fun (v max : V) (T : Prop) => PortNot (same v z) -> PortNot (less max v) -> T;
+    fun (observe : forall (k : V -> R), (forall (s : V), State s (k s)) -> P (status owner k))
+      (test : forall (s : V), PortSplit V R same eq (State s))
+      (bound : forall (s : V), PortSplit V R less lt (State s))
+      (below : forall (s : V), PortNot (same cmd offset) -> PortNot (same cmd query) -> less cmd poll -> State s bad)
+      (above : forall (s : V), PortNot (same cmd offset) -> PortNot (same cmd query) -> less high cmd -> State s bad)
+      (ignore : forall (s : V), same s two -> same cmd offset -> State s done)
+      (countErr : forall (s : V), same s two -> PortNot (same cmd offset) -> same cmd query ->
+        State s (reply (lit 0xfffffffffffffffb)))
+      (pollErr : forall (s : V), same s two -> PortNot (same cmd offset) -> PortNot (same cmd query) ->
+        same cmd poll -> State s (reply (lit 0x8)))
+      (ioErr : forall (s : V), same s two -> PortNot (same cmd offset) -> PortNot (same cmd query) ->
+        PortNot (same cmd poll) -> window (State s (reply (lit 0xfffffffffffffffb))))
+      (available : forall (s : V) (k : V -> R), PortNot (same s two) -> PortNot (same cmd offset) ->
+        same cmd query -> (forall (rc : V), Ack rc (k rc)) -> State s (count owner box k))
+      (input : forall (s : V) (k : V -> R), PortNot (same s two) -> PortNot (same cmd offset) ->
+        PortNot (same cmd query) -> (forall (rc : V), Ack rc (k rc)) -> window (State s (take owner box (sat cmd poll) k)))
+      (header : forall (s : V) (k : V -> R), PortNot (same s two) -> same cmd offset ->
+        (forall (tag : V), Header tag (k tag)) -> State s (read8 box z k))
+      (tagTest : forall (tag : V), PortSplit V R same eq (Header tag))
+      (tagBound : forall (tag : V), PortSplit V R less lt (Header tag))
+      (zeroTag : forall (tag : V), same tag z -> Header tag bad)
+      (badTag : forall (tag : V), less two tag -> Header tag bad)
+      (length : forall (tag : V) (k : V -> R), (forall (n : V), Size tag n (k n)) ->
+        valid tag two (Header tag (read16 box one k)))
+      (sizeTest : forall (tag n : V), PortSplit V R same eq (Size tag n))
+      (sizeBound : forall (tag n : V), PortSplit V R less lt (Size tag n))
+      (empty : forall (tag n : V), same n z -> Size tag n bad)
+      (over : forall (tag n : V), less limit n -> Size tag n bad)
+      (output : forall (tag n : V) (k : V -> R), (forall (rc : V), Ack rc (k rc)) ->
+        valid tag two (valid n limit (Size tag n (emit owner tag payload n k))))
+      (result : forall (rc : V), PortSplit V R same eq (Ack rc))
+      (drain : forall (rc : V), same rc one -> Ack rc (pump owner (fun (v : V) => done)))
+      (reject : forall (rc : V), PortNot (same rc one) -> Ack rc bad) =>
+      let success := pump owner (fun (v : V) => done);
+      let ack := fun (rc : V) => eq rc one success bad;
+      let checked := fun (rc : V) => result rc rc one success bad (drain rc) (reject rc);
+      let guard := fun (x max : V) (Q : R -> Prop) (check : PortSplit V R same eq Q)
+        (cap : PortSplit V R less lt Q) (zero : same x z -> Q bad) (big : less max x -> Q bad)
+        (r : R) (go : valid x max (Q r)) =>
+        check x z bad (lt max x bad r) zero (fun (nz : PortNot (same x z)) => cap max x bad r big (go nz));
+      let send := fun (tag n : V) => emit owner tag payload n ack;
+      let size := fun (tag n : V) => eq n z bad (lt limit n bad (send tag n));
+      let sizes := fun (tag : V) (nz : PortNot (same tag z)) (fit : PortNot (less two tag)) =>
+        length tag (size tag) (fun (n : V) => guard n limit (Size tag n) (sizeTest tag n) (sizeBound tag n)
+          (empty tag n) (over tag n) (send tag n) (output tag n ack checked nz fit)) nz fit;
+      let bytes := fun (tag : V) => read16 box one (size tag);
+      let tags := fun (tag : V) => guard tag two (Header tag) (tagTest tag) (tagBound tag)
+        (zeroTag tag) (badTag tag) (bytes tag) (sizes tag);
+      let parse := fun (tag : V) => eq tag z bad (lt two tag bad (bytes tag));
+      let frame := read8 box z parse;
+      let range := fun (r : R) => lt cmd poll bad (lt high cmd bad r);
+      let within := fun (s : V) (other : PortNot (same cmd offset)) (ordinary : PortNot (same cmd query))
+          (r : R) (go : window (State s r)) =>
+        bound s cmd poll bad (lt high cmd bad r) (below s other ordinary) (fun (lo : PortNot (less cmd poll)) =>
+          bound s high cmd bad r (above s other ordinary) (go lo));
+      let request := take owner box (sat cmd poll) ack;
+      let inspect := count owner box ack;
+      let receive := eq cmd query inspect (range request);
+      let live := eq cmd offset frame receive;
+      let service := fun (s : V) (up : PortNot (same s two)) => test s cmd offset frame receive
+        (fun (match : same cmd offset) => header s parse up match tags)
+        (fun (other : PortNot (same cmd offset)) => test s cmd query inspect (range request)
+          (fun (exact : same cmd query) => available s ack up other exact checked)
+          (fun (ordinary : PortNot (same cmd query)) =>
+            within s other ordinary request (input s ack up other ordinary checked)));
+      let pollFailure := reply (lit 0x8);
+      let ioFailure := reply (lit 0xfffffffffffffffb);
+      let fault := eq cmd poll pollFailure (range ioFailure);
+      let failure := eq cmd query ioFailure fault;
+      let failed := eq cmd offset done failure;
+      let closed := fun (s : V) (down : same s two) => test s cmd offset done failure (ignore s down)
+        (fun (other : PortNot (same cmd offset)) => test s cmd query ioFailure fault (countErr s down other)
+          (fun (ordinary : PortNot (same cmd query)) => test s cmd poll pollFailure (range ioFailure)
+            (pollErr s down other ordinary) (fun (read : PortNot (same cmd poll)) =>
+              within s other ordinary ioFailure (ioErr s down other ordinary read))));
+      observe (fun (s : V) => eq s two failed live)
+        (fun (s : V) => test s s two failed live (closed s) (service s))
+
+# Only a complete diagnostic boundary admits a phase check. Cold admits
+# just the seed command. Armed reads the owner once, rejects values above
+# one and pumps both ports in fixed order, ignoring both results. The only
+# data rules load the left (zero) or right (nonzero, at most one) backing
+# from host state. Neither the owner nor that address comes from cmd.
+def BankBurstSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pump : V -> (V -> R) -> R) (rotate : V -> V -> V -> V -> (V -> R) -> R)
+    (data : V -> V -> V -> (V -> R) -> R) (seed : V -> V -> (V -> R) -> R)
+    (s cpu run cmd : V) (same less : V -> V -> Prop) (P : R -> Prop)
+    (Diag Phase Seed Owner Active : V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let start := lit 0xf2000000;
+    let low := lit 0xf0000000;
+    let high := lit 0xf0000100;
+    let bad := ret (lit 0x101);
+    let outside := forall (T : Prop), (less cmd low -> T) -> (less high cmd -> T) -> T;
+    let both := fun (r : R) => pump z (fun (a : V) => pump one (fun (b : V) => r));
+    let send := fun (who off : V) => read64 s off (fun (base : V) => data who base cmd ret);
+    (forall (k : V -> R), (forall (v : V), Diag v (k v)) -> P (read64 s (lit 0x60) k)) ->
+    (forall (v : V), PortSplit V R same eq (Diag v)) ->
+    (forall (v : V), PortNot (same v z) -> Diag v bad) ->
+    (forall (v : V) (k : V -> R), same v z -> (forall (a : V), Phase a (k a)) -> Diag v (read64 s (lit 0x48) k)) ->
+    (forall (a : V), PortSplit V R same eq (Phase a)) ->
+    (forall (a : V), PortNot (same a z) -> PortNot (same a one) -> Phase a bad) ->
+    (forall (a : V), same a z -> PortNot (same cmd start) -> Phase a bad) ->
+    (forall (a : V) (k : V -> R), same a z -> same cmd start ->
+      (forall (rc : V), Seed rc (k rc)) -> Phase a (seed cpu run k)) ->
+    (forall (rc : V), PortSplit V R same eq (Seed rc)) ->
+    (forall (rc : V), same rc one -> Seed rc (ret z)) ->
+    (forall (rc : V), PortNot (same rc one) -> Seed rc bad) ->
+    (forall (a : V) (k : V -> R), same a one -> (forall (who : V), Owner who (k who)) ->
+      Phase a (read64 s (lit 0x8) k)) ->
+    (forall (who : V), PortSplit V R less lt (Owner who)) ->
+    (forall (who : V), less one who -> Owner who bad) ->
+    (forall (who : V) (r : R), PortNot (less one who) -> Active who r -> Owner who (both r)) ->
+    (forall (who : V), PortSplit V R same eq (Active who)) ->
+    (forall (who : V), PortSplit V R less lt (Active who)) ->
+    (forall (who : V), PortNot (less one who) -> outside -> same who z -> Active who (send who (lit 0x10))) ->
+    (forall (who : V), PortNot (less one who) -> outside -> PortNot (same who z) -> Active who (send who (lit 0x18))) ->
+    (forall (who : V), PortNot (less one who) -> PortNot (less cmd low) -> PortNot (less high cmd) ->
+      Active who (rotate cpu run who (sat cmd low) ret)) ->
+    P (Plan_bankBurst V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 pump rotate data seed s cpu run cmd)
+
+theorem bankFixedDispatch : BankBurstSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pump : V -> (V -> R) -> R) (rotate : V -> V -> V -> V -> (V -> R) -> R)
+    (data : V -> V -> V -> (V -> R) -> R) (seed : V -> V -> (V -> R) -> R)
+    (s cpu run cmd : V) (same less : V -> V -> Prop) (P : R -> Prop)
+    (Diag Phase Seed Owner Active : V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let start := lit 0xf2000000;
+    let low := lit 0xf0000000;
+    let high := lit 0xf0000100;
+    let bad := ret (lit 0x101);
+    let outside := forall (T : Prop), (less cmd low -> T) -> (less high cmd -> T) -> T;
+    let both := fun (r : R) => pump z (fun (a : V) => pump one (fun (b : V) => r));
+    let send := fun (who off : V) => read64 s off (fun (base : V) => data who base cmd ret);
+    fun (diagnostic : forall (k : V -> R), (forall (v : V), Diag v (k v)) -> P (read64 s (lit 0x60) k))
+      (atFrame : forall (v : V), PortSplit V R same eq (Diag v))
+      (partial : forall (v : V), PortNot (same v z) -> Diag v bad)
+      (ready : forall (v : V) (k : V -> R), same v z -> (forall (a : V), Phase a (k a)) -> Diag v (read64 s (lit 0x48) k))
+      (test : forall (a : V), PortSplit V R same eq (Phase a))
+      (invalid : forall (a : V), PortNot (same a z) -> PortNot (same a one) -> Phase a bad)
+      (tooEarly : forall (a : V), same a z -> PortNot (same cmd start) -> Phase a bad)
+      (boot : forall (a : V) (k : V -> R), same a z -> same cmd start ->
+        (forall (rc : V), Seed rc (k rc)) -> Phase a (seed cpu run k))
+      (result : forall (rc : V), PortSplit V R same eq (Seed rc))
+      (resume : forall (rc : V), same rc one -> Seed rc (ret z))
+      (failed : forall (rc : V), PortNot (same rc one) -> Seed rc bad)
+      (armed : forall (a : V) (k : V -> R), same a one -> (forall (who : V), Owner who (k who)) ->
+        Phase a (read64 s (lit 0x8) k))
+      (bound : forall (who : V), PortSplit V R less lt (Owner who))
+      (unknown : forall (who : V), less one who -> Owner who bad)
+      (sweep : forall (who : V) (r : R), PortNot (less one who) -> Active who r -> Owner who (both r))
+      (choose : forall (who : V), PortSplit V R same eq (Active who))
+      (compare : forall (who : V), PortSplit V R less lt (Active who))
+      (left : forall (who : V), PortNot (less one who) -> outside -> same who z -> Active who (send who (lit 0x10)))
+      (right : forall (who : V), PortNot (less one who) -> outside -> PortNot (same who z) -> Active who (send who (lit 0x18)))
+      (turn : forall (who : V), PortNot (less one who) -> PortNot (less cmd low) -> PortNot (less high cmd) ->
+        Active who (rotate cpu run who (sat cmd low) ret)) =>
+      let io := fun (who : V) => eq who z (send who (lit 0x10)) (send who (lit 0x18));
+      let rotateNow := fun (who : V) => rotate cpu run who (sat cmd low) ret;
+      let upper := fun (who : V) => lt high cmd (io who) (rotateNow who);
+      let route := fun (who : V) => lt cmd low (io who) (upper who);
+      let dispatch := fun (who : V) (known : PortNot (less one who)) =>
+        let fixed := fun (out : outside) => choose who who z (send who (lit 0x10)) (send who (lit 0x18))
+          (left who known out) (right who known out);
+        compare who cmd low (io who) (upper who)
+          (fun (lo : less cmd low) => fixed (fun (T : Prop) (l : less cmd low -> T) (h : less high cmd -> T) => l lo))
+          (fun (lo : PortNot (less cmd low)) => compare who high cmd (io who) (rotateNow who)
+            (fun (hi : less high cmd) => fixed (fun (T : Prop) (l : less cmd low -> T) (h : less high cmd -> T) => h hi))
+            (turn who known lo));
+      let select := fun (who : V) => lt one who bad (both (route who));
+      let owner := fun (who : V) => bound who one who bad (both (route who)) (unknown who)
+        (fun (known : PortNot (less one who)) => sweep who (route who) known (dispatch who known));
+      let active := read64 s (lit 0x8) select;
+      let ack := fun (rc : V) => eq rc one (ret z) bad;
+      let checked := fun (rc : V) => result rc rc one (ret z) bad (resume rc) (failed rc);
+      let launch := seed cpu run ack;
+      let cold := eq cmd start launch bad;
+      let live := fun (a : V) => eq a one active bad;
+      let phase := fun (a : V) => eq a z cold (live a);
+      let phases := fun (a : V) => test a a z cold (live a)
+        (fun (off : same a z) => test a cmd start launch bad
+          (fun (init : same cmd start) => boot a ack off init checked) (tooEarly a off))
+        (fun (on : PortNot (same a z)) => test a a one active bad
+          (fun (up : same a one) => armed a select up owner) (invalid a on));
+      let enter := read64 s (lit 0x48) phase;
+      diagnostic (fun (v : V) => eq v z enter bad) (fun (v : V) => atFrame v v z enter bad
+        (fun (idle : same v z) => ready v phase idle phases) (partial v))

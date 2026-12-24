@@ -1,0 +1,134 @@
+import BankMapLaw
+
+# Equality here is substitutivity, not a caller-chosen address predicate.
+def BFEq (V : Type1) (x y : V) : Prop := forall (P : V -> Prop), P x -> P y
+
+theorem bfRefl (V : Type1) (x : V) : BFEq V x x := fun (P : V -> Prop) (p : P x) => p
+
+theorem bfSym (V : Type1) (x y : V) (h : BFEq V x y) : BFEq V y x :=
+  h (fun (k : V) => BFEq V k x) (bfRefl V x)
+
+theorem bfChain (V : Type1) (x y z : V) (xy : BFEq V x y) (yz : BFEq V y z) : BFEq V x z :=
+  yz (BFEq V x) xy
+
+def BFIn (V : Type1) (less : V -> V -> Prop) (lo hi p : V) : Prop :=
+  forall (T : Prop), (PortNot (less p lo) -> less p hi -> T) -> T
+
+def BFOrder (V : Type1) (less : V -> V -> Prop) : Prop :=
+  forall (lo p hi : V), PortNot (less p lo) -> less p hi -> less lo hi
+
+def BFTrans (V : Type1) (less : V -> V -> Prop) : Prop :=
+  forall (x y z : V), less x y -> less y z -> less x z
+
+def BFAsym (V : Type1) (less : V -> V -> Prop) : Prop :=
+  forall (x y : V), less x y -> PortNot (less y x)
+
+# Unsigned modular +. This law is conditional on a STRICTLY advancing
+# endpoint. It is false to assume the same containment for a wrapped sum.
+def BFOffset (V : Type1) (plus : V -> V -> V) (less : V -> V -> Prop) : Prop :=
+  forall (a n i : V), less a (plus a n) -> less i n -> BFIn V less a (plus a n) (plus a i)
+
+def BFAssoc (V : Type1) (plus : V -> V -> V) : Prop :=
+  forall (a b c : V), BFEq V (plus (plus a b) c) (plus a (plus b c))
+
+def BFCancel (V : Type1) (plus : V -> V -> V) : Prop :=
+  forall (a x y : V), BFEq V (plus a x) (plus a y) -> BFEq V x y
+
+# Saturating subtraction is ordinary subtraction above the lower bound.
+# The index law includes p=lo and excludes p=lo+n.
+def BFSub (V : Type1) (plus sat : V -> V -> V) (less : V -> V -> Prop) : Prop :=
+  forall (lo p : V), PortNot (less p lo) -> BFEq V (plus lo (sat p lo)) p
+
+def BFIndex (V : Type1) (plus sat : V -> V -> V) (less : V -> V -> Prop) : Prop :=
+  forall (lo n p : V), PortNot (less p lo) -> less p (plus lo n) -> less (sat p lo) n
+
+def BFShrink (V : Type1) (sat : V -> V -> V) (less : V -> V -> Prop) : Prop :=
+  forall (x y : V), PortNot (less x (sat x y))
+
+# Translation by a preserves strictly ordered offsets up to and including
+# n WHEN the enclosing end a+n advances in unsigned order. No assumption
+# of an unbounded, globally monotone machine addition is made.
+def BFIncreasing (V : Type1) (plus : V -> V -> V) (less : V -> V -> Prop) : Prop :=
+  forall (a n : V), less a (plus a n) -> forall (i j : V), less i j -> PortNot (less n j) -> less (plus a i) (plus a j)
+
+def BFOrdered (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop) : Prop :=
+  let z := lit 0x0;
+  forall (T : Prop), (BFIncreasing V plus less -> (forall (i : V), BFEq V (plus i z) i) ->
+    (forall (i : V), PortNot (less i z)) -> less z (lit 0x16d000) -> T) -> T
+
+# Required scalar laws for an interpretation of the W64 plans. These are
+# hypotheses, not axioms. No base, slot, VM, memory or pair occurs in them.
+# Literal arithmetic facts refer to the published ABI.
+def BFUnsigned (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) : Prop :=
+  let start := lit 0x16d000;
+  let archive := lit 0x400000;
+  forall (T : Prop),
+    (BFOrder V less -> BFTrans V less -> BFAsym V less ->
+     BFOffset V plus less -> BFAssoc V plus -> BFCancel V plus ->
+     BFSub V plus sat less -> BFIndex V plus sat less -> BFShrink V sat less ->
+     (forall (i : V), BFEq V (plus (lit 0x0) i) i) ->
+     less start archive -> BFEq V (plus start (lit 0x293000)) archive ->
+     PortNot (BFEq V (lit 0x2) (lit 0x0)) -> BFOrdered V lit plus less -> T) -> T
+
+# Disjointness for arbitrary offsets, not just equal guest addresses.
+def BFApart (V : Type1) (plus : V -> V -> V) (less : V -> V -> Prop) (a b top : V) : Prop :=
+  forall (i j : V), less i top -> less j top -> PortNot (BFEq V (plus a i) (plus b j))
+
+theorem bfFlip (V : Type1) (plus : V -> V -> V) (less : V -> V -> Prop) (a b top : V)
+    (ab : BFApart V plus less a b top) : BFApart V plus less b a top :=
+  fun (i j : V) (hi : less i top) (hj : less j top) (e : BFEq V (plus b i) (plus a j)) =>
+    ab j i hj hi (bfSym V (plus b i) (plus a j) e)
+
+def BFWhole (V : Type1) (plus : V -> V -> V) (less : V -> V -> Prop) (a b top : V) : Prop :=
+  forall (T : Prop), (less a (plus a top) -> less b (plus b top) -> BFApart V plus less a b top -> T) -> T
+
+# bankNoOverlap constructs the BankNoByte component with bankHalfOpen.
+# Apply it to the ACTUAL host byte and transport membership only if equal.
+theorem bfPair (V : Type1) (lit : W64 -> V) (plus band bor : V -> V -> V)
+    (same less : V -> V -> Prop) (a b top : V) (order : BFOrder V less) (offset : BFOffset V plus less)
+    (valid : BankPair V lit plus band bor same less a b top) : BFWhole V plus less a b top :=
+  let x := plus a top;
+  let y := plus b top;
+  let z := lit 0x0;
+  let mask := band (bor (bor a b) top) (lit 0xfff);
+  fun (T : Prop) (take : less a x -> less b y -> BFApart V plus less a b top -> T) =>
+    valid T (fun (na : PortNot (same a z)) (nb : PortNot (same b z)) (aligned : same mask z)
+      (ax : less a x) (byy : less b y) (cross : less b x -> PortNot (less a y))
+      (bytes : BankNoByte V less a b x y) =>
+      take ax byy (fun (i j : V) (hi : less i top) (hj : less j top) (e : BFEq V (plus a i) (plus b j)) =>
+        let p := plus b j;
+        let void := forall (U : Prop), U;
+        e (BFIn V less a x) (offset a top i ax hi) void
+          (fun (ap : PortNot (less p a)) (px : less p x) =>
+            offset b top j byy hj void (bytes order p ap px))))
+
+# Standalone CPS root: neither success nor BankPair is assumed. A failing
+# branch continues at 0, a passing branch supplies both nonwrapping ends
+# and the quantified offset separation. The mount root uses all three pairs.
+def BFSeparateSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a b top : V) (same less : V -> V -> Prop) (P : R -> Prop),
+    BFOrder V less -> BFOffset V plus less -> PortSplit V R same eq P -> PortSplit V R less lt P ->
+    (BFWhole V plus less a b top -> P (ret (lit 0x1))) -> P (ret (lit 0x0)) ->
+    P (Plan_bankSeparate V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 a b top)
+
+theorem bfSeparate : BFSeparateSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a b top : V) (same less : V -> V -> Prop) (P : R -> Prop)
+    (order : BFOrder V less) (offset : BFOffset V plus less)
+    (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+    (pass : BFWhole V plus less a b top -> P (ret (lit 0x1))) (stop : P (ret (lit 0x0))) =>
+    let valid := BankPair V lit plus band bor same less a b top;
+    bankNoOverlap V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 a b top same less P test bound
+      (fun (ok : valid) => pass (bfPair V lit plus band bor same less a b top order offset ok))
+      (fun (bad : PortNot valid) => stop)

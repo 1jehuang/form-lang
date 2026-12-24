@@ -1,0 +1,159 @@
+import LaunchCutRunFlow
+import LaunchCutRules
+
+# No free jump from child to pipeSignal. The pipe cut consumes exactly
+# the owner-guarded child's table, kernel, mode, and signal buffer.
+def lcChildPath (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sibling : (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wait : V -> V -> (V -> R) -> R) (guard : V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> (V -> R) -> R) (available : (V -> R) -> R)
+    (pack : V -> V -> (V -> R) -> R) (build : V -> V -> V -> (V -> R) -> R)
+    (relay : V -> (V -> R) -> R) (boot : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (shed : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (child pipe : V -> V -> V -> V -> V -> V -> V -> R) (emulate : V -> V -> V -> V -> V -> R)
+    (fail : R) (sigbuf ram bad error : V)
+    (table base accel memory bindings kernel owner : V) : R :=
+  let signal := lcPipe V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    sibling sys wait guard resolve available pack build relay boot complain
+    shed child pipe emulate fail sigbuf ram bad error;
+  lcChild V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    sibling sys wait guard resolve available pack build relay boot complain
+    shed child signal emulate fail sigbuf ram bad error table base accel memory bindings kernel owner
+
+# BootOK is an obligation, not a grant for arbitrary boot arguments.
+# No rule for availability probing, packing for emulation, a relay, or
+# even the same vmBoot interface with paired set to zero.
+def LCChildGrants (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (plus sat mul : V -> V -> V) (quot read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (guard : V -> (V -> R) -> R) (resolve : V -> V -> V -> (V -> R) -> R) (complain : V -> (V -> R) -> R)
+    (sigbuf bad table base memory bindings kernel owner : V)
+    (same less : V -> V -> Prop)
+    (BootOK : V -> V -> (R -> Prop) -> Prop) (Start : R -> Prop) (T : Prop) : Prop :=
+    let z := lit lc0x0;
+    let one := lit lc0x1;
+    let two := lit lc0x2;
+    let deny := ret (lit lc0x7e);
+    let invalid := complain bad ret;
+    let signal := sys (lit lc0xd) sigbuf z (lit lc0x8) (lit lc0xd);
+    let mask := sys two sigbuf z (lit lc0x8) (lit lc0xe);
+    let exe := read64 base (lit lc0x28);
+    let words := quot (sat table base) (lit lc0x8);
+    let total := fun (n q : V) => plus q (mul n two);
+    let nz := LCDifferent V same z;
+    let confirm := LCConfirm V R same less eq lt deny;
+    forall (Guarded Armed Ignored Cleared Ready : R -> Prop) (Resolve Bound : V -> R -> Prop)
+    (Count : V -> V -> R -> Prop)
+    (checked : confirm one Start Guarded (guard owner))
+    (mode : PortSplit V R same eq Guarded)
+    (arm : LCWrite R Guarded Armed (write64 sigbuf z one))
+    (ignore : confirm z Armed Ignored signal)
+    (clear : LCWrite R Ignored Cleared (write64 sigbuf z z))
+    (unmask : confirm z Cleared Ready mask)
+    (read : LCUse V R Ready Resolve exe)
+    (lookup : forall (p : V), LCGate V R same less eq lt invalid nz (Resolve p) Bound (resolve p bindings table))
+    (divide : forall (n : V), nz n -> LCUse V R (Bound n) (Count n) words)
+    (select : forall (n q : V), PortSplit V R same eq (Count n q))
+    (direct : forall (n q : V), nz n -> BootOK kernel (total n q) (Count n q)), T
+
+def LCChildSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sibling : (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wait : V -> V -> (V -> R) -> R) (guard : V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> (V -> R) -> R) (available : (V -> R) -> R)
+    (pack : V -> V -> (V -> R) -> R) (build : V -> V -> V -> (V -> R) -> R)
+    (relay : V -> (V -> R) -> R) (boot : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (shed : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (child pipe : V -> V -> V -> V -> V -> V -> V -> R) (emulate : V -> V -> V -> V -> V -> R)
+    (fail : R) (sigbuf ram bad error : V)
+    (table base memory bindings kernel owner : V) (same less : V -> V -> Prop)
+    (BootOK : V -> V -> (R -> Prop) -> Prop) (Start : R -> Prop)
+    (pair : same (lit lc0x3) (lit lc0x3))
+    (bootOnce : forall (k n : V) (P : R -> Prop), BootOK k n P -> P (boot k memory n base (lit lc0x1) ret)),
+    LCChildGrants V R lit ret eq lt plus sat mul quot read64 write64 sys guard resolve complain
+      sigbuf bad table base memory bindings kernel owner same less BootOK Start
+      (Start (lcChildPath V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        sibling sys wait guard resolve available pack build relay boot complain
+        shed child pipe emulate fail sigbuf ram bad error table base (lit lc0x3) memory bindings kernel owner))
+
+theorem lcChildChecked : LCChildSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sibling : (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wait : V -> V -> (V -> R) -> R) (guard : V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> (V -> R) -> R) (available : (V -> R) -> R)
+    (pack : V -> V -> (V -> R) -> R) (build : V -> V -> V -> (V -> R) -> R)
+    (relay : V -> (V -> R) -> R) (boot : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (shed : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (child pipe : V -> V -> V -> V -> V -> V -> V -> R) (emulate : V -> V -> V -> V -> V -> R)
+    (fail : R) (sigbuf ram bad error : V)
+    (table base memory bindings kernel owner : V) (same less : V -> V -> Prop)
+    (BootOK : V -> V -> (R -> Prop) -> Prop) (Start : R -> Prop)
+    (pair : same (lit lc0x3) (lit lc0x3))
+    (bootOnce : forall (k n : V) (P : R -> Prop), BootOK k n P -> P (boot k memory n base (lit lc0x1) ret)) =>
+    let z := lit lc0x0;
+    let one := lit lc0x1;
+    let two := lit lc0x2;
+    let deny := ret (lit lc0x7e);
+    let invalid := complain bad ret;
+    let signal := sys (lit lc0xd) sigbuf z (lit lc0x8) (lit lc0xd);
+    let mask := sys two sigbuf z (lit lc0x8) (lit lc0xe);
+    let exe := read64 base (lit lc0x28);
+    let words := quot (sat table base) (lit lc0x8);
+    let total := fun (n q : V) => plus q (mul n two);
+    let nz := LCDifferent V same z;
+    let confirm := LCConfirm V R same less eq lt deny;
+    fun (Guarded Armed Ignored Cleared Ready : R -> Prop) (Resolve Bound : V -> R -> Prop)
+    (Count : V -> V -> R -> Prop)
+    (checked : confirm one Start Guarded (guard owner))
+    (mode : PortSplit V R same eq Guarded)
+    (arm : LCWrite R Guarded Armed (write64 sigbuf z one))
+    (ignore : confirm z Armed Ignored signal)
+    (clear : LCWrite R Ignored Cleared (write64 sigbuf z z))
+    (unmask : confirm z Cleared Ready mask)
+    (read : LCUse V R Ready Resolve exe)
+    (lookup : forall (p : V), LCGate V R same less eq lt invalid nz (Resolve p) Bound (resolve p bindings table))
+    (divide : forall (n : V), nz n -> LCUse V R (Bound n) (Count n) words)
+    (select : forall (n q : V), PortSplit V R same eq (Count n q))
+    (direct : forall (n q : V), nz n -> BootOK kernel (total n q) (Count n q)) =>
+    let three := lit lc0x3;
+    let soft := fun (n : V) => emulate base memory kernel sigbuf n;
+    let single := fun (n : V) => boot kernel memory n base z ret;
+    let other := fun (n : V) => eq three two (single n) (eq three one (soft n)
+      (available (fun (ok : V) => eq ok z (soft n) (single n))));
+    let run := fun (n : V) => boot kernel memory n base one ret;
+    let choose := fun (n q : V) => eq three three (run (total n q)) (other (total n q));
+    let paired := fun (n : V) (ok : nz n) (q : V) =>
+      let count := total n q;
+      select n q three three (run count) (other count)
+        (fun (yes : same three three) => bootOnce kernel count (Count n q) (direct n q ok))
+        (fun (no : PortNot (same three three)) => no pair (Count n q (other count)));
+    let calculate := fun (n : V) => words (choose n);
+    let counted := fun (n : V) (ok : nz n) => divide n ok (choose n) (paired n ok);
+    let files := fun (p : V) => resolve p bindings table (fun (n : V) => eq n z invalid (calculate n));
+    let resolved := fun (p : V) => lcNonzero V R same less eq lt invalid z (Resolve p) Bound
+      (resolve p bindings table) (lookup p) calculate counted;
+    let require := lcConfirm V R same less eq lt deny;
+    let reset := mask (fun (rc : V) => eq rc z (exe files) deny);
+    let safe := require z Cleared Ready mask unmask (exe files) (read files resolved);
+    let empty := write64 sigbuf z z reset;
+    let next := signal (fun (rc : V) => eq rc z empty deny);
+    let proceed := require z Armed Ignored signal ignore empty (clear reset safe);
+    let set := write64 sigbuf z one next;
+    require one Start Guarded (guard owner) checked (eq three three set next)
+      (mode three three set next (fun (h : same three three) => arm next proceed)
+        (fun (no : PortNot (same three three)) => no pair (Guarded next)))

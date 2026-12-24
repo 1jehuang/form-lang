@@ -1,0 +1,125 @@
+import BankIOFlow
+
+# Share the packed words rather than expanding a fresh literal at each use.
+def bdtZero : W64 := 0x0
+def bdtOne : W64 := 0x1
+def bdtTwo : W64 := 0x2
+def bdtThree : W64 := 0x3
+def bdtFour : W64 := 0x4
+def bdtFive : W64 := 0x5
+def bdtSix : W64 := 0x6
+def bdtSeven : W64 := 0x7
+def bdtEight : W64 := 0x8
+def bdtSixteen : W64 := 0x10
+def bdtSeventeen : W64 := 0x11
+def bdtData : W64 := 0x18
+def bdtReady : W64 := 0x41
+def bdtHup : W64 := 0x51
+def bdtBad : W64 := 0x101
+def bdtReadMax : W64 := 0x1000
+def bdtEmitMax : W64 := 0x4000
+def bdtFionread : W64 := 0x541b
+def bdtOffset : W64 := 0x16f000
+def bdtLastWord : W64 := 0x3ffff8
+def bdtMask : W64 := 0x3fffff
+def bdtCapacity : W64 := 0x400000
+def bdtIntMax : W64 := 0x7fffffff
+def bdtPoll : W64 := 0xf1000000
+def bdtTop : W64 := 0xf1001000
+def bdtQuery : W64 := 0xf1100000
+def bdtPollIn : W64 := 0x100000000
+def bdtEio : W64 := 0xfffffffffffffffb
+def bdtAgain : W64 := 0xfffffffffffffff5
+def bdtIntr : W64 := 0xfffffffffffffffc
+
+# A local CPS operation may resume with any scalar. The two runs are not
+# required to use the same postcondition. In the trace theorem P is TIsolated.
+def bdtStep (V R : Type1) (P : R -> Prop) (op : (V -> R) -> R) : Prop :=
+  forall (k : V -> R), (forall (x : V), P (k x)) -> P (op k)
+
+def bdtStore (R : Type1) (P : R -> Prop) (op : R -> R) : Prop :=
+  forall (r : R), P r -> P (op r)
+
+theorem bdtBoth (V R : Type1) (P : R -> Prop) (same : V -> V -> Prop)
+    (eq : V -> V -> R -> R -> R) (test : PortSplit V R same eq P)
+    (x y : V) (a b : R) (l : P a) (r : P b) : P (eq x y a b) :=
+  test x y a b (fun (yes : same x y) => l) (fun (no : PortNot (same x y)) => r)
+
+# Independent elimination of the checked Plan_bankData. In particular the
+# failed path can only complete, reject, or store EIO/POLLERR into this box.
+# The positive-size and closed-interval facts below are branch facts, not
+# assumptions about the guest. The only way into count is the FIONREAD tag.
+theorem bdtMailbox (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (status : V -> (V -> R) -> R) (take : V -> V -> V -> (V -> R) -> R)
+    (count : V -> V -> (V -> R) -> R)
+    (emit : V -> V -> V -> V -> (V -> R) -> R) (pump : V -> (V -> R) -> R)
+    (owner base cmd : V) (same less : V -> V -> Prop) (P : R -> Prop)
+    (pure : forall (v : V), P (ret v)) (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+    (inspect : bdtStep V R P (status owner)) (drain : bdtStep V R P (pump owner))
+    (header : bdtStep V R P (read8 (plus base (lit bdtOffset)) (lit bdtZero)))
+    (length : bdtStep V R P (read16 (plus base (lit bdtOffset)) (lit bdtOne)))
+    (io : bdtStore R P (write64 (plus base (lit bdtOffset)) (lit bdtZero) (lit bdtEio)))
+    (err : bdtStore R P (write64 (plus base (lit bdtOffset)) (lit bdtZero) (lit bdtEight)))
+    (query : same cmd (lit bdtQuery) -> bdtStep V R P (count owner (plus base (lit bdtOffset))))
+    (input : PortNot (less cmd (lit bdtPoll)) -> PortNot (less (lit bdtTop) cmd) ->
+      bdtStep V R P (take owner (plus base (lit bdtOffset)) (sat cmd (lit bdtPoll))))
+    (output : forall (tag n : V), PortNot (same tag (lit bdtZero)) -> PortNot (less (lit bdtTwo) tag) ->
+      PortNot (same n (lit bdtZero)) -> PortNot (less (lit bdtEmitMax) n) ->
+      bdtStep V R P (emit owner tag (plus (plus base (lit bdtOffset)) (lit bdtThree)) n)) :
+    P (Plan_bankData V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 status take count emit pump owner base cmd) :=
+  let z := lit bdtZero;
+  let one := lit bdtOne;
+  let two := lit bdtTwo;
+  let off := lit bdtOffset;
+  let box := plus base off;
+  let ptr := plus box (lit bdtThree);
+  let max := lit bdtEmitMax;
+  let low := lit bdtPoll;
+  let high := lit bdtTop;
+  let ask := lit bdtQuery;
+  let bad := ret (lit bdtBad);
+  let reject := pure (lit bdtBad);
+  let done := ret z;
+  let finish := pure z;
+  let decide := bdtBoth V R P same eq test;
+  let window := fun (r : R) => lt cmd low bad (lt high cmd bad r);
+  let range := fun (r : R) (go : PortNot (less cmd low) -> PortNot (less high cmd) -> P r) =>
+    bound cmd low bad (lt high cmd bad r) (fun (below : less cmd low) => reject)
+      (fun (lo : PortNot (less cmd low)) => bound high cmd bad r (fun (above : less high cmd) => reject) (go lo));
+  let error := write64 box z (lit bdtEio) done;
+  let poll := write64 box z (lit bdtEight) done;
+  let fault := eq cmd low poll (window error);
+  let failed := eq cmd off done (eq cmd ask error fault);
+  let closed := decide cmd off done (eq cmd ask error fault) finish
+    (decide cmd ask error fault (io done finish) (decide cmd low poll (window error) (err done finish)
+      (range error (fun (lo : PortNot (less cmd low)) (hi : PortNot (less high cmd)) => io done finish))));
+  let success := pump owner (fun (v : V) => done);
+  let pumped := drain (fun (v : V) => done) (fun (v : V) => finish);
+  let ack := fun (v : V) => eq v one success bad;
+  let checked := fun (v : V) => decide v one success bad pumped reject;
+  let bytes := count owner box ack;
+  let read := take owner box (sat cmd low) ack;
+  let receive := eq cmd ask bytes (window read);
+  let received := test cmd ask bytes (window read) (fun (q : same cmd ask) => query q ack checked)
+    (fun (ordinary : PortNot (same cmd ask)) => range read
+      (fun (lo : PortNot (less cmd low)) (hi : PortNot (less high cmd)) => input lo hi ack checked));
+  let guard := fun (x limit : V) (r : R) (go : PortNot (same x z) -> PortNot (less limit x) -> P r) =>
+    test x z bad (lt limit x bad r) (fun (zero : same x z) => reject)
+      (fun (nz : PortNot (same x z)) => bound limit x bad r (fun (over : less limit x) => reject) (go nz));
+  let send := fun (tag n : V) => emit owner tag ptr n ack;
+  let size := fun (tag n : V) => eq n z bad (lt max n bad (send tag n));
+  let body := fun (tag : V) => read16 box one (size tag);
+  let parse := fun (tag : V) => eq tag z bad (lt two tag bad (body tag));
+  let frame := read8 box z parse;
+  let sent := header parse (fun (tag : V) => guard tag two (body tag)
+    (fun (live : PortNot (same tag z)) (stream : PortNot (less two tag)) => length (size tag)
+      (fun (n : V) => guard n max (send tag n) (fun (nz : PortNot (same n z)) (fit : PortNot (less max n)) =>
+        output tag n live stream nz fit ack checked))));
+  let active := eq cmd off frame receive;
+  let service := decide cmd off frame receive sent received;
+  inspect (fun (s : V) => eq s two failed active) (fun (s : V) => decide s two failed active closed service)

@@ -1,0 +1,95 @@
+import PortCountFlow
+
+# No read, output, generic file descriptor or flag mutation rule. The only
+# syscall is a non-consuming count into the entire initialized reply word.
+def QueryBytesLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (account fd box : V)
+    (same : V -> V -> Prop) (P Q T : R -> Prop)
+    (split : PortSplit V R same eq P) (deny : P (ret (lit 0x0)))
+    (fail : P (write64 box (lit 0x0) (lit 0xfffffffffffffffb) (ret (lit 0x1))))
+    (phase : forall (k : V -> R), (forall (p : V), P (k p)) -> P (read64 account (lit 0x0) k))
+    (status : forall (k : V -> R), (forall (v : V), P (k v)) -> P (read64 account (lit 0x10) k))
+    (clear : PortNot (same box (lit 0x0)) -> same (band box (lit 0x7)) (lit 0x0) ->
+      forall (p v : V), same p (lit 0x1) -> same v (lit 0x0) -> forall (r : R), Q r -> P (write64 box (lit 0x0) (lit 0x0) r))
+    (ask : forall (k : V -> R), (forall (v : V), T (k v)) -> Q (sys fd (lit 0x541b) box (lit 0x0) (lit 0x10) k))
+    (reply : forall (v : V), T (eq v (lit 0x0) (read32 box (lit 0x0) (fun (n : V) =>
+      lt (lit 0x7fffffff) n (write64 box (lit 0x0) (lit 0xfffffffffffffffb) (ret (lit 0x1))) (ret (lit 0x1))))
+      (write64 box (lit 0x0) (lit 0xfffffffffffffffb) (ret (lit 0x1))))),
+    P (Plan_portBytes V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys account fd box)
+
+theorem QueryBytesChecked : QueryBytesLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (account fd box : V)
+    (same : V -> V -> Prop) (P Q T : R -> Prop)
+    (split : PortSplit V R same eq P) (deny : P (ret (lit 0x0)))
+    (fail : P (write64 box (lit 0x0) (lit 0xfffffffffffffffb) (ret (lit 0x1))))
+    (phase : forall (k : V -> R), (forall (p : V), P (k p)) -> P (read64 account (lit 0x0) k))
+    (status : forall (k : V -> R), (forall (v : V), P (k v)) -> P (read64 account (lit 0x10) k))
+    (clear : PortNot (same box (lit 0x0)) -> same (band box (lit 0x7)) (lit 0x0) ->
+      forall (p v : V), same p (lit 0x1) -> same v (lit 0x0) -> forall (r : R), Q r -> P (write64 box (lit 0x0) (lit 0x0) r))
+    (ask : forall (k : V -> R), (forall (v : V), T (k v)) -> Q (sys fd (lit 0x541b) box (lit 0x0) (lit 0x10) k))
+    (reply : forall (v : V), T (eq v (lit 0x0) (read32 box (lit 0x0) (fun (n : V) =>
+      lt (lit 0x7fffffff) n (write64 box (lit 0x0) (lit 0xfffffffffffffffb) (ret (lit 0x1))) (ret (lit 0x1))))
+      (write64 box (lit 0x0) (lit 0xfffffffffffffffb) (ret (lit 0x1))))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let ok := ret one;
+  let bad := ret z;
+  let io := write64 box z (lit 0xfffffffffffffffb) ok;
+  let result := read32 box z (fun (n : V) => lt (lit 0x7fffffff) n io ok);
+  let answer := fun (rc : V) => eq rc z result io;
+  let call := sys fd (lit 0x541b) box z (lit 0x10) answer;
+  let query := write64 box z z call;
+  let healthy := fun (v : V) => eq v z query io;
+  let clean := read64 account (lit 0x10) healthy;
+  let opened := fun (p : V) => eq p one clean bad;
+  let active := read64 account z opened;
+  let bits := band box (lit 0x7);
+  split box z bad (eq bits z active bad) (fun (x : same box z) => deny)
+    (fun (nonzero : PortNot (same box z)) => split bits z active bad
+      (fun (aligned : same bits z) => phase opened (fun (p : V) => split p one clean bad
+        (fun (live : same p one) => status healthy (fun (v : V) => split v z query io
+          (fun (good : same v z) => clear nonzero aligned p v live good call (ask answer reply))
+          (fun (x : PortNot (same v z)) => fail))) (fun (x : PortNot (same p one)) => deny)))
+      (fun (x : PortNot (same bits z)) => deny))
+
+def QueryOwnerLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bytes : V -> V -> V -> (V -> R) -> R) (a b owner box : V)
+    (same : V -> V -> Prop) (P : R -> Prop) (split : PortSplit V R same eq P)
+    (left : same owner (lit 0x0) -> P (bytes a (lit 0x0) box ret))
+    (right : same owner (lit 0x1) -> P (bytes b (lit 0x3) box ret))
+    (bad : PortNot (same owner (lit 0x0)) -> PortNot (same owner (lit 0x1)) -> P (ret (lit 0x0))),
+    P (Plan_portCount V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 bytes a b owner box)
+
+theorem QueryOwnerChecked : QueryOwnerLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bytes : V -> V -> V -> (V -> R) -> R) (a b owner box : V)
+    (same : V -> V -> Prop) (P : R -> Prop) (split : PortSplit V R same eq P)
+    (left : same owner (lit 0x0) -> P (bytes a (lit 0x0) box ret))
+    (right : same owner (lit 0x1) -> P (bytes b (lit 0x3) box ret))
+    (bad : PortNot (same owner (lit 0x0)) -> PortNot (same owner (lit 0x1)) -> P (ret (lit 0x0))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let other := bytes b (lit 0x3) box ret;
+  split owner z (bytes a z box ret) (eq owner one other (ret z)) left
+    (fun (no : PortNot (same owner z)) => split owner one other (ret z) right (bad no))

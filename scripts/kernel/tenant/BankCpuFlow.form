@@ -1,0 +1,84 @@
+import PortWord
+
+# Immediate exit must be set only for completion of the pending OUT. No
+# KVM_GET_SREGS or worker access on a different return status.
+def Plan_bankStop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (cpu run regs : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let check := fun (n : V) (next : R) (v : V) => eq v n next bad;
+  let cr4 := read64 regs (lit 0xf8) (check (lit 0x630) (ret one));
+  let cs := read16 regs (lit 0xc) (check (lit 0x8) cr4);
+  let get := sys cpu (lit 0x8138ae83) regs z (lit 0x10) (check z cs);
+  write8 run one one (sys cpu (lit 0xae80) z z (lit 0x10) (fun (rc : V) =>
+    write8 run one z (eq rc (lit 0xfffffffffffffffc) get bad)))
+
+def Plan_bankSeed (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stop copy : V -> V -> V -> (V -> R) -> R)
+    (s regs segB cpu run : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let low := lit 0x16d000;
+  let bad := ret z;
+  let check := fun (n : V) (next : R) (v : V) => eq v n next bad;
+  let ready := write64 s (lit 0x48) one (ret one);
+  let selectors := copy segB (plus regs (lit 0x18)) (lit 0x60) (fun (x : V) => ready);
+  let template := fun (a b limit top : V) =>
+    let base := plus a low;
+    let image := fun (endp : V) =>
+      let high := copy (plus b limit) (plus a limit) (sat endp limit) (fun (x : V) => selectors);
+      let globals := copy (plus b low) base (lit 0x293000) (fun (x : V) => high);
+      let mode := read64 base (lit 0x30) (check one globals);
+      let ceiling := read64 base (lit 0x8) (check top mode);
+      let aligned := eq (band endp (lit 0xfff)) z ceiling bad;
+      lt endp limit bad (lt top endp bad aligned);
+    stop cpu run regs (check one (read64 base z image));
+  let source := fun (a : V) => eq a z bad (read64 s (lit 0x18) (fun (b : V) =>
+    read64 s (lit 0x20) (fun (limit : V) => read64 s (lit 0x28) (template a b limit))));
+  read64 s (lit 0x48) (check z (read64 s (lit 0x10) source))
+
+def Plan_bankSegments (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cpu regs old fresh : V) : R :=
+  let z := lit 0x0;
+  let n := lit 0x60;
+  let ptr := plus regs (lit 0x18);
+  let put := sys cpu (lit 0x4138ae84) regs z (lit 0x10) ret;
+  copy old ptr n (fun (x : V) => copy ptr fresh n (fun (y : V) => write64 regs (lit 0xe8) z put))
+
+def Plan_bankExchange (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stop : V -> V -> V -> (V -> R) -> R)
+    (replace segments : V -> V -> V -> V -> (V -> R) -> R)
+    (s regs segA segB cpu run owner : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let check := fun (n : V) (next : R) (v : V) => eq v n next bad;
+  let choose := fun (vm limit top : V) =>
+    let switch := fun (slot old fresh next : V) =>
+      let publish := write64 s (lit 0x8) next (ret one);
+      let install := segments cpu regs old fresh (check z publish);
+      read64 s slot (fun (ram : V) => replace vm ram limit top (check one install));
+    eq owner z (switch (lit 0x18) segA segB one)
+      (eq owner one (switch (lit 0x10) segB segA z) bad);
+  let load := read64 s (lit 0x30) (fun (vm : V) =>
+    read64 s (lit 0x20) (fun (limit : V) => read64 s (lit 0x28) (choose vm limit)));
+  let root := read64 regs (lit 0xf0) (check (lit 0x124000) load);
+  stop cpu run regs (check one root)

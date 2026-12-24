@@ -1,0 +1,123 @@
+import PortReceiveFlow
+
+# Two distinct syscall rules, both guarded. A read has exactly n bytes at
+# mailbox+8, never an operator-selected fd/address. Poll uses the one private
+# result word, fixed descriptor and zero timeout. Neither continuation has a
+# syscall rule. A positive result can only be published within the request.
+def PortTakeSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (account fd mailbox n : V)
+    (same less : V -> V -> Prop) (P : R -> Prop) (Data : V -> R -> Prop) (Poll : R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let again := lit 0xfffffffffffffff5;
+    let intr := lit 0xfffffffffffffffc;
+    let reply := fun (x : V) => write64 mailbox z x (ret one);
+    let fail := fun (x : V) => write64 account (lit 0x10) one (reply x);
+    let io := fail (lit 0xfffffffffffffffb);
+    let error := fail (lit 0x8);
+    let allowed := fun (T : Prop) => PortNot (less (lit 0x1000) n) -> PortNot (same mailbox z) ->
+      same (band mailbox (lit 0x7)) z -> forall (phase fault : V), same phase one -> same fault z -> T;
+    PortSplit V R same eq P -> PortSplit V R less lt P ->
+    P (ret z) -> P io -> P error ->
+    (forall (k : V -> R), (forall (v : V), P (k v)) -> P (read64 account z k)) ->
+    (forall (k : V -> R), (forall (v : V), P (k v)) -> P (read64 account (lit 0x10) k)) ->
+    (forall (k : V -> R), (forall (rc : V), Data rc (k rc)) -> PortNot (same n z) ->
+      allowed (P (sys fd (plus mailbox (lit 0x8)) n z z k))) ->
+    (forall (k : V -> R), (forall (rc : V), Poll (k rc)) -> same n z ->
+      allowed (P (write64 mailbox z (bor fd (lit 0x100000000)) (sys mailbox one z z (lit 0x7) k)))) ->
+    (forall (rc : V), PortSplit V R same eq (Data rc)) ->
+    (forall (rc : V), PortSplit V R less lt (Data rc)) ->
+    (forall (rc : V), same rc again -> Data rc (reply again)) ->
+    (forall (rc : V), same rc intr -> Data rc (reply again)) ->
+    (forall (rc : V), less n rc -> Data rc io) ->
+    (forall (rc : V), PortNot (less n rc) -> Data rc (reply rc)) ->
+    (forall (x y : V) (a b : R), Poll a -> Poll b -> Poll (eq x y a b)) ->
+    (forall (k : V -> R), (forall (bits : V), Poll (k bits)) -> Poll (read16 mailbox (lit 0x6) k)) ->
+    Poll (reply z) -> Poll (reply (lit 0x41)) -> Poll (reply (lit 0x51)) -> Poll error ->
+    P (Plan_portTake V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys account fd mailbox n)
+
+theorem portGuardedRead : PortTakeSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (account fd mailbox n : V)
+    (same less : V -> V -> Prop) (P : R -> Prop) (Data : V -> R -> Prop) (Poll : R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let again := lit 0xfffffffffffffff5;
+    let intr := lit 0xfffffffffffffffc;
+    let reply := fun (x : V) => write64 mailbox z x (ret one);
+    let fail := fun (x : V) => write64 account (lit 0x10) one (reply x);
+    let io := fail (lit 0xfffffffffffffffb);
+    let error := fail (lit 0x8);
+    let allowed := fun (T : Prop) => PortNot (less (lit 0x1000) n) -> PortNot (same mailbox z) ->
+      same (band mailbox (lit 0x7)) z -> forall (phase fault : V), same phase one -> same fault z -> T;
+    fun (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+      (reject : P (ret z)) (failed : P io) (broken : P error)
+      (active : forall (k : V -> R), (forall (v : V), P (k v)) -> P (read64 account z k))
+      (healthy : forall (k : V -> R), (forall (v : V), P (k v)) -> P (read64 account (lit 0x10) k))
+      (input : forall (k : V -> R), (forall (rc : V), Data rc (k rc)) -> PortNot (same n z) ->
+        allowed (P (sys fd (plus mailbox (lit 0x8)) n z z k)))
+      (wait : forall (k : V -> R), (forall (rc : V), Poll (k rc)) -> same n z ->
+        allowed (P (write64 mailbox z (bor fd (lit 0x100000000)) (sys mailbox one z z (lit 0x7) k))))
+      (equal : forall (rc : V), PortSplit V R same eq (Data rc))
+      (check : forall (rc : V), PortSplit V R less lt (Data rc))
+      (later : forall (rc : V), same rc again -> Data rc (reply again))
+      (interrupt : forall (rc : V), same rc intr -> Data rc (reply again))
+      (fatal : forall (rc : V), less n rc -> Data rc io)
+      (count : forall (rc : V), PortNot (less n rc) -> Data rc (reply rc))
+      (branch : forall (x y : V) (a b : R), Poll a -> Poll b -> Poll (eq x y a b))
+      (events : forall (k : V -> R), (forall (bits : V), Poll (k bits)) -> Poll (read16 mailbox (lit 0x6) k))
+      (none : Poll (reply z)) (data : Poll (reply (lit 0x41))) (end : Poll (reply (lit 0x51))) (badPoll : Poll error) =>
+      let retry := reply again;
+      let actual := fun (rc : V) => lt n rc io (reply rc);
+      let afterRead := fun (rc : V) => eq rc again retry (eq rc intr retry (actual rc));
+      let validRead := input afterRead (fun (rc : V) => equal rc rc again retry (eq rc intr retry (actual rc))
+        (later rc) (fun (x : PortNot (same rc again)) => equal rc rc intr retry (actual rc)
+          (interrupt rc) (fun (y : PortNot (same rc intr)) => check rc n rc io (reply rc) (fatal rc) (count rc))));
+      let read := sys fd (plus mailbox (lit 0x8)) n z z afterRead;
+      let empty := reply z;
+      let ready := reply (lit 0x41);
+      let hup := reply (lit 0x51);
+      let last := fun (b : V) => eq b (lit 0x11) hup error;
+      let hang := fun (b : V) => eq b (lit 0x10) hup (last b);
+      let flags := fun (b : V) => eq b one ready (hang b);
+      let legal := events flags (fun (b : V) => branch b one ready (hang b) data
+        (branch b (lit 0x10) hup (last b) end (branch b (lit 0x11) hup error end badPoll)));
+      let mask := read16 mailbox (lit 0x6) flags;
+      let result := fun (rc : V) => eq rc one mask error;
+      let blocked := fun (rc : V) => eq rc again empty (result rc);
+      let paused := fun (rc : V) => eq rc intr empty (blocked rc);
+      let afterPoll := fun (rc : V) => eq rc z empty (paused rc);
+      let validPoll := wait afterPoll (fun (rc : V) => branch rc z empty (paused rc) none
+        (branch rc intr empty (blocked rc) none (branch rc again empty (result rc) none
+          (branch rc one mask error legal badPoll))));
+      let poll := write64 mailbox z (bor fd (lit 0x100000000)) (sys mailbox one z z (lit 0x7) afterPoll);
+      let request := fun (fault : V) => eq n z (eq fault z poll error) (eq fault z read io);
+      let service := read64 account (lit 0x10) request;
+      let bad := ret z;
+      let open := fun (phase : V) => eq phase one service bad;
+      let live := read64 account z open;
+      let low := band mailbox (lit 0x7);
+      let aligned := eq low z live bad;
+      let max := lit 0x1000;
+      bound max n bad (eq mailbox z bad aligned) (fun (over : less max n) => reject)
+        (fun (fit : PortNot (less max n)) => test mailbox z bad aligned (fun (null : same mailbox z) => reject)
+          (fun (ptr : PortNot (same mailbox z)) => test low z live bad
+            (fun (base : same low z) => active open (fun (phase : V) => test phase one service bad
+              (fun (up : same phase one) => healthy request (fun (fault : V) =>
+                test n z (eq fault z poll error) (eq fault z read io)
+                  (fun (zero : same n z) => test fault z poll error (validPoll zero fit ptr base phase fault up)
+                    (fun (stop : PortNot (same fault z)) => broken))
+                  (fun (positive : PortNot (same n z)) => test fault z read io (validRead positive fit ptr base phase fault up)
+                    (fun (stop : PortNot (same fault z)) => failed))))
+              (fun (shut : PortNot (same phase one)) => reject)))
+            (fun (badAlign : PortNot (same low z)) => reject)))

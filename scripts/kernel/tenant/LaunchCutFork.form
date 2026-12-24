@@ -1,0 +1,197 @@
+import LaunchCutChild
+
+# Close the launch entry over the actual shed, child, pipeSignal and
+# fail plans. Emulation is left open deliberately, and never authorized.
+def lcLaunchCall (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sibling : (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wait : V -> V -> (V -> R) -> R) (guard : V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> (V -> R) -> R) (available : (V -> R) -> R)
+    (pack : V -> V -> (V -> R) -> R) (build : V -> V -> V -> (V -> R) -> R)
+    (relay : V -> (V -> R) -> R) (boot : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (shed : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (child pipe : V -> V -> V -> V -> V -> V -> V -> R) (emulate : V -> V -> V -> V -> V -> R)
+    (fail : R) (sigbuf ram bad error : V)
+    (table base accel memory wall bindings : V) (ret : V -> R) : R :=
+  let stop := lcLaunchFail V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    sibling sys wait guard resolve available pack build relay boot complain
+    shed child pipe emulate fail sigbuf ram bad error;
+  let start := lcChildPath V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    sibling sys wait guard resolve available pack build relay boot complain
+    shed child pipe emulate fail sigbuf ram bad error;
+  let fresh := lcShed V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    sibling sys wait guard resolve available pack build relay boot complain
+    shed start pipe emulate stop sigbuf ram bad error;
+  lcLaunch V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    sibling sys wait guard resolve available pack build relay boot complain
+    fresh start pipe emulate stop sigbuf ram bad error table base accel memory wall bindings
+
+# Paired close_range starts at seven. Only the pid-zero branch receives
+# child grants. On a valid parent result the two close_range *attempts*
+# precede runWait: neither return is assumed successful or retried.
+def LCLaunchGrants (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (plus sat mul : V -> V -> V) (quot read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (guard : V -> (V -> R) -> R) (resolve : V -> V -> V -> (V -> R) -> R) (complain : V -> (V -> R) -> R)
+    (sibling : (V -> R) -> R) (wait : V -> V -> (V -> R) -> R)
+    (sigbuf bad error table base memory wall bindings : V)
+    (same less : V -> V -> Prop)
+    (BootOK : V -> V -> (R -> Prop) -> Prop) (Start : R -> Prop) (T : Prop) : Prop :=
+    let z := lit lc0x0;
+    let one := lit lc0x1;
+    let three := lit lc0x3;
+    let max := lit lc0x7fffffff;
+    let failed := complain error ret;
+    let nz := LCDifferent V same z;
+    let fd := LCAtMost V less max;
+    let gate := LCGate V R same less eq lt failed;
+    let confirm := LCConfirm V R same less eq lt failed z;
+    let close := fun (lo hi : V) => sys lo hi z z (lit lc0x1b4);
+    let reap := sys (lit lc0x11) sigbuf z (lit lc0x8) (lit lc0xd);
+    let ownerId := sys z z z z (lit lc0x27);
+    let fork := sys z z z z (lit lc0x39);
+    forall (Found Clean Watching : V -> R -> Prop) (Named : V -> V -> R -> Prop)
+    (Fork : V -> V -> V -> R -> Prop) (Released Waiting : V -> R -> Prop)
+    (find : gate nz Start Found sibling)
+    (mode : forall (kernel : V), PortSplit V R same eq (Found kernel))
+    (shedFds : forall (kernel : V), nz kernel -> confirm (Found kernel) (Clean kernel)
+      (close (lit lc0x7) (lit lc0xffffffff)))
+    (defaultAction : forall (kernel : V), confirm (Clean kernel) (Watching kernel) reap)
+    (getpid : forall (kernel : V), gate fd (Watching kernel) (Named kernel) ownerId)
+    (spawn : forall (kernel owner : V), fd owner -> LCUse V R (Named kernel owner) (Fork kernel owner) fork)
+    (pidTest : forall (kernel owner pid : V), PortSplit V R same eq (Fork kernel owner pid))
+    (pidBound : forall (kernel owner pid : V), PortSplit V R less lt (Fork kernel owner pid))
+    (enter : forall (kernel owner pid : V), nz kernel -> fd owner -> same pid z ->
+      LCOffer (LCChildGrants V R lit ret eq lt plus sat mul quot read64 write64 sys guard resolve complain
+      sigbuf bad table base memory bindings kernel owner same less BootOK (Fork kernel owner pid)))
+    (abort : forall (kernel owner pid : V), nz pid -> less max pid -> Fork kernel owner pid failed)
+    (first : forall (kernel owner pid : V), nz pid -> fd pid -> LCUse V R (Fork kernel owner pid)
+      (fun (v : V) => Released pid) (close z one))
+    (last : forall (pid : V), LCUse V R (Released pid) (fun (v : V) => Waiting pid) (close three (lit lc0x6)))
+    (watch : forall (pid : V), Waiting pid (wait pid wall ret)), T
+
+def LCLaunchSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sibling : (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wait : V -> V -> (V -> R) -> R) (guard : V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> (V -> R) -> R) (available : (V -> R) -> R)
+    (pack : V -> V -> (V -> R) -> R) (build : V -> V -> V -> (V -> R) -> R)
+    (relay : V -> (V -> R) -> R) (boot : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (shed : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (child pipe : V -> V -> V -> V -> V -> V -> V -> R) (emulate : V -> V -> V -> V -> V -> R)
+    (fail : R) (sigbuf ram bad error : V)
+    (table base memory wall bindings : V) (same less : V -> V -> Prop)
+    (BootOK : V -> V -> (R -> Prop) -> Prop) (Start : R -> Prop)
+    (pair : same (lit lc0x3) (lit lc0x3))
+    (bootOnce : forall (k n : V) (P : R -> Prop), BootOK k n P -> P (boot k memory n base (lit lc0x1) ret)),
+    LCLaunchGrants V R lit ret eq lt plus sat mul quot read64 write64 sys guard resolve complain
+      sibling wait sigbuf bad error table base memory wall bindings same less BootOK Start
+      (Start (lcLaunchCall V R lit eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        sibling sys wait guard resolve available pack build relay boot complain
+        shed child pipe emulate fail sigbuf ram bad error table base (lit lc0x3) memory wall bindings ret))
+
+theorem lcLaunchChecked : LCLaunchSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sibling : (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wait : V -> V -> (V -> R) -> R) (guard : V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> (V -> R) -> R) (available : (V -> R) -> R)
+    (pack : V -> V -> (V -> R) -> R) (build : V -> V -> V -> (V -> R) -> R)
+    (relay : V -> (V -> R) -> R) (boot : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (shed : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (child pipe : V -> V -> V -> V -> V -> V -> V -> R) (emulate : V -> V -> V -> V -> V -> R)
+    (fail : R) (sigbuf ram bad error : V)
+    (table base memory wall bindings : V) (same less : V -> V -> Prop)
+    (BootOK : V -> V -> (R -> Prop) -> Prop) (Start : R -> Prop)
+    (pair : same (lit lc0x3) (lit lc0x3))
+    (bootOnce : forall (k n : V) (P : R -> Prop), BootOK k n P -> P (boot k memory n base (lit lc0x1) ret)) =>
+    let z := lit lc0x0;
+    let one := lit lc0x1;
+    let three := lit lc0x3;
+    let max := lit lc0x7fffffff;
+    let failed := complain error ret;
+    let nz := LCDifferent V same z;
+    let fd := LCAtMost V less max;
+    let gate := LCGate V R same less eq lt failed;
+    let confirm := LCConfirm V R same less eq lt failed z;
+    let close := fun (lo hi : V) => sys lo hi z z (lit lc0x1b4);
+    let reap := sys (lit lc0x11) sigbuf z (lit lc0x8) (lit lc0xd);
+    let ownerId := sys z z z z (lit lc0x27);
+    let fork := sys z z z z (lit lc0x39);
+    fun (Found Clean Watching : V -> R -> Prop) (Named : V -> V -> R -> Prop)
+    (Fork : V -> V -> V -> R -> Prop) (Released Waiting : V -> R -> Prop)
+    (find : gate nz Start Found sibling)
+    (mode : forall (kernel : V), PortSplit V R same eq (Found kernel))
+    (shedFds : forall (kernel : V), nz kernel -> confirm (Found kernel) (Clean kernel)
+      (close (lit lc0x7) (lit lc0xffffffff)))
+    (defaultAction : forall (kernel : V), confirm (Clean kernel) (Watching kernel) reap)
+    (getpid : forall (kernel : V), gate fd (Watching kernel) (Named kernel) ownerId)
+    (spawn : forall (kernel owner : V), fd owner -> LCUse V R (Named kernel owner) (Fork kernel owner) fork)
+    (pidTest : forall (kernel owner pid : V), PortSplit V R same eq (Fork kernel owner pid))
+    (pidBound : forall (kernel owner pid : V), PortSplit V R less lt (Fork kernel owner pid))
+    (enter : forall (kernel owner pid : V), nz kernel -> fd owner -> same pid z ->
+      LCOffer (LCChildGrants V R lit ret eq lt plus sat mul quot read64 write64 sys guard resolve complain
+      sigbuf bad table base memory bindings kernel owner same less BootOK (Fork kernel owner pid)))
+    (abort : forall (kernel owner pid : V), nz pid -> less max pid -> Fork kernel owner pid failed)
+    (first : forall (kernel owner pid : V), nz pid -> fd pid -> LCUse V R (Fork kernel owner pid)
+      (fun (v : V) => Released pid) (close z one))
+    (last : forall (pid : V), LCUse V R (Released pid) (fun (v : V) => Waiting pid) (close three (lit lc0x6)))
+    (watch : forall (pid : V), Waiting pid (wait pid wall ret)) =>
+    let next := fun (kernel owner : V) => lcChildPath V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      sibling sys wait guard resolve available pack build relay boot complain
+      shed child pipe emulate fail sigbuf ram bad error table base three memory bindings kernel owner;
+    let childOK := fun (kernel owner pid : V) (good : nz kernel) (valid : fd owner) (yes : same pid z) =>
+      enter kernel owner pid good valid yes (Fork kernel owner pid (next kernel owner))
+        (lcChildChecked V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+          quot rem read8 read16 read32 read64 write8 write16 write32 write64
+          sibling sys wait guard resolve available pack build relay boot complain
+          shed child pipe emulate fail sigbuf ram bad error
+          table base memory bindings kernel owner same less BootOK (Fork kernel owner pid) pair bootOnce);
+    let closeRest := fun (pid : V) => close three (lit lc0x6) (fun (v : V) => wait pid wall ret);
+    let drop := fun (pid : V) => close z one (fun (v : V) => closeRest pid);
+    let parent := fun (pid : V) => eq three three (drop pid) (wait pid wall ret);
+    let live := fun (kernel owner pid : V) (ok : nz pid) (small : fd pid) =>
+      let release := last pid (fun (v : V) => wait pid wall ret) (fun (v : V) => watch pid);
+      let both := first kernel owner pid ok small (fun (v : V) => closeRest pid) (fun (v : V) => release);
+      pidTest kernel owner pid three three (drop pid) (wait pid wall ret)
+        (fun (h : same three three) => both)
+        (fun (no : PortNot (same three three)) => no pair (Fork kernel owner pid (wait pid wall ret)));
+    let dispatch := fun (kernel owner pid : V) => eq pid z (next kernel owner) (lt max pid failed (parent pid));
+    let split := fun (kernel owner : V) (good : nz kernel) (valid : fd owner) (pid : V) =>
+      pidTest kernel owner pid pid z (next kernel owner) (lt max pid failed (parent pid))
+        (childOK kernel owner pid good valid) (fun (ok : nz pid) =>
+          pidBound kernel owner pid max pid failed (parent pid) (abort kernel owner pid ok) (live kernel owner pid ok));
+    let family := fun (kernel owner : V) => fork (dispatch kernel owner);
+    let familyOK := fun (kernel : V) (good : nz kernel) (owner : V) (valid : fd owner) =>
+      spawn kernel owner valid (dispatch kernel owner) (split kernel owner good valid);
+    let identity := fun (kernel : V) => ownerId (fun (owner : V) => lt max owner failed (family kernel owner));
+    let signal := fun (kernel : V) => reap (fun (rc : V) => eq rc z (identity kernel) failed);
+    let clean := fun (kernel n : V) => close n (lit lc0xffffffff) (fun (rc : V) => eq rc z (signal kernel) failed);
+    let choose := fun (kernel : V) => eq three three (clean kernel (lit lc0x7)) (clean kernel three);
+    let require := lcConfirm V R same less eq lt failed z;
+    let preserve := fun (kernel : V) (good : nz kernel) =>
+      let ownerOK := lcAtMost V R same less eq lt failed max (Watching kernel) (Named kernel) ownerId
+        (getpid kernel) (family kernel) (familyOK kernel good);
+      let reapOK := require (Clean kernel) (Watching kernel) reap (defaultAction kernel) (identity kernel) ownerOK;
+      let ready := require (Found kernel) (Clean kernel) (close (lit lc0x7) (lit lc0xffffffff))
+        (shedFds kernel good) (signal kernel) reapOK;
+      mode kernel three three (clean kernel (lit lc0x7)) (clean kernel three)
+        (fun (h : same three three) => ready)
+        (fun (no : PortNot (same three three)) => no pair (Found kernel (clean kernel three)));
+    lcNonzero V R same less eq lt failed z Start Found sibling find choose preserve

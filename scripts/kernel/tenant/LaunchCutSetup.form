@@ -1,0 +1,216 @@
+import LaunchCutLayout
+
+# Close both the fail cut and vmLayout call. Even resume remains universal:
+# there is no grant for it, vmIo or KVM_RUN on the paired path.
+def lcMachine (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pack : V -> V -> (V -> R) -> R) (device : (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (platform : V -> (V -> R) -> R)
+    (registers : V -> V -> (V -> R) -> R) (pic : V -> (V -> R) -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (rtc : V -> (V -> R) -> R)
+    (drive : V -> V -> V -> V -> (V -> R) -> R) (io : V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (supported : V -> V -> V -> V -> V -> V -> R)
+    (resume : V -> V -> V -> V -> V -> R) (fail : V -> R)
+    (rejected unsupported unexpected clock : V) (load : V -> V -> (V -> R) -> R)
+    (register mount : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check : (V -> R) -> R) (banks : V -> V -> V -> V -> V -> R) (archive : V)
+    (kernel paired kvm size top msg : V) : R :=
+  let layout := lcLayoutCall V R lit eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    map load register mount check banks archive;
+  let stop := lcBootFail V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    pack device sys platform layout registers pic map rtc drive io complain
+    supported resume fail rejected unsupported unexpected clock;
+  lcSupported V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    pack device sys platform layout registers pic map rtc drive io complain
+    supported resume stop rejected unsupported unexpected clock kernel paired kvm size top msg
+
+# Every transition gets only the values returned by its predecessors.
+# The layout grant package is opened by lcLayoutChecked below, not a
+# free permission to call an arbitrary layout or create an arbitrary CPU.
+def LCSetupGrants (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (plus sat band shr : V -> V -> V) (write8 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (platform : V -> (V -> R) -> R)
+    (registers : V -> V -> (V -> R) -> R) (pic : V -> (V -> R) -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (rtc : V -> (V -> R) -> R)
+    (drive : V -> V -> V -> V -> (V -> R) -> R) (load : V -> V -> (V -> R) -> R)
+    (mount : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (check : (V -> R) -> R)
+    (archive clock kernel kvm size top : V) (reject absent fault : R)
+    (same less : V -> V -> Prop) (Start : R -> Prop) (T : Prop) : Prop :=
+    let z := lit lc0x0;
+    let one := lit lc0x1;
+    let max := lit lc0x7fffffff;
+    let err := lit lc0xfffffffffffff001;
+    let min := lit lc0x2000;
+    let cap := lit lc0x100000;
+    let ioctl := fun (fd op : V) => sys fd op z z (lit lc0x10);
+    let gate := LCGate V R same less eq lt absent;
+    let fd := LCAtMost V less max;
+    let nz := LCDifferent V same z;
+    let memory := LCLayoutGrants V R lit eq lt plus sat band shr write8 write32 write64
+      map load mount check archive;
+    forall (Length : V -> R -> Prop) (Created Platform Mounted Cpu Reg Irq : V -> V -> R -> Prop)
+    (Region Timed : V -> V -> V -> R -> Prop) (Result : V -> R -> Prop)
+    (length : gate (LCRange V less min cap) Start Length (ioctl kvm (lit lc0xae04)))
+    (create : forall (len : V), gate fd (Length len) (Created len) (ioctl kvm (lit lc0xae01)))
+    (setup : forall (len vm : V), gate nz (Created len vm) (fun (v : V) => Platform len vm) (platform vm))
+    (layoutOK : forall (len vm : V), LCOffer (memory vm kernel top size same less reject
+      (Platform len vm) (Mounted len vm)))
+    (cpu : forall (len vm : V), gate fd (Mounted len vm) (Cpu len) (ioctl vm (lit lc0xae41)))
+    (regs : forall (len c : V), gate nz (Cpu len c) (fun (v : V) => Reg len c) (registers kvm c))
+    (irq : forall (len c : V), gate nz (Reg len c) (fun (v : V) => Irq len c) (pic c))
+    (region : forall (len c : V), gate (LCMapped V same less z err) (Irq len c) (Region len c) (map len one c))
+    (mode : forall (len c p : V), PortSplit V R same eq (Region len c p))
+    (time : forall (len c p : V), LCGate V R same less eq lt fault (LCAtMost V less (lit lc0xff))
+      (Region len c p) (fun (v : V) => Timed len c p) (rtc z))
+    (run : forall (len c p : V), LCUse V R (Timed len c p) Result (drive c p len clock))
+    (status : forall (rc : V), PortSplit V R same eq (Result rc))
+    (mask : forall (rc : V), PortSplit V R less lt (Result rc))
+    (empty : forall (rc : V), same rc z -> Result rc fault)
+    (over : forall (rc : V), PortNot (same rc z) -> less (lit lc0x4) rc -> Result rc fault)
+    (exit : forall (rc : V), PortNot (same rc z) -> PortNot (less (lit lc0x4) rc) -> Result rc (ret (sat rc one))), T
+
+def LCSetupSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pack : V -> V -> (V -> R) -> R) (device : (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (platform : V -> (V -> R) -> R)
+    (registers : V -> V -> (V -> R) -> R) (pic : V -> (V -> R) -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (rtc : V -> (V -> R) -> R)
+    (drive : V -> V -> V -> V -> (V -> R) -> R) (io : V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (supported : V -> V -> V -> V -> V -> V -> R)
+    (resume : V -> V -> V -> V -> V -> R) (fail : V -> R)
+    (rejected unsupported unexpected clock : V) (load : V -> V -> (V -> R) -> R)
+    (register mount : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check : (V -> R) -> R) (banks : V -> V -> V -> V -> V -> R) (archive : V)
+    (kernel kvm size top : V) (same less : V -> V -> Prop) (Start : R -> Prop),
+    let stop := fun (msg : V) => complain msg (fun (ignored : V) => ret (lit lc0x7e));
+    let reject := stop rejected;
+    let absent := stop unsupported;
+    let fault := stop unexpected;
+    same (lit lc0x0) (lit lc0x0) -> PortNot (same (lit lc0x1) (lit lc0x0)) ->
+    LCSetupGrants V R lit ret eq lt plus sat band shr write8 write32 write64
+      sys platform registers pic map rtc drive load mount check archive clock kernel kvm size top reject absent fault
+      same less Start (Start (lcMachine V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        pack device sys platform registers pic map rtc drive io complain supported resume fail
+        rejected unsupported unexpected clock load register mount check banks archive
+        kernel (lit lc0x1) kvm size top unsupported))
+
+theorem lcSetupChecked : LCSetupSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pack : V -> V -> (V -> R) -> R) (device : (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (platform : V -> (V -> R) -> R)
+    (registers : V -> V -> (V -> R) -> R) (pic : V -> (V -> R) -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (rtc : V -> (V -> R) -> R)
+    (drive : V -> V -> V -> V -> (V -> R) -> R) (io : V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (supported : V -> V -> V -> V -> V -> V -> R)
+    (resume : V -> V -> V -> V -> V -> R) (fail : V -> R)
+    (rejected unsupported unexpected clock : V) (load : V -> V -> (V -> R) -> R)
+    (register mount : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check : (V -> R) -> R) (banks : V -> V -> V -> V -> V -> R) (archive : V)
+    (kernel kvm size top : V) (same less : V -> V -> Prop) (Start : R -> Prop)
+    (zero : same (lit lc0x0) (lit lc0x0)) (paired : PortNot (same (lit lc0x1) (lit lc0x0))) =>
+    let stop := fun (msg : V) => complain msg (fun (ignored : V) => ret (lit lc0x7e));
+    let reject := stop rejected;
+    let absent := stop unsupported;
+    let fault := stop unexpected;
+    let z := lit lc0x0;
+    let one := lit lc0x1;
+    let max := lit lc0x7fffffff;
+    let err := lit lc0xfffffffffffff001;
+    let min := lit lc0x2000;
+    let cap := lit lc0x100000;
+    let ioctl := fun (fd op : V) => sys fd op z z (lit lc0x10);
+    let gate := LCGate V R same less eq lt absent;
+    let fd := LCAtMost V less max;
+    let nz := LCDifferent V same z;
+    let memory := LCLayoutGrants V R lit eq lt plus sat band shr write8 write32 write64
+      map load mount check archive;
+    fun (Length : V -> R -> Prop) (Created Platform Mounted Cpu Reg Irq : V -> V -> R -> Prop)
+    (Region Timed : V -> V -> V -> R -> Prop) (Result : V -> R -> Prop)
+    (length : gate (LCRange V less min cap) Start Length (ioctl kvm (lit lc0xae04)))
+    (create : forall (len : V), gate fd (Length len) (Created len) (ioctl kvm (lit lc0xae01)))
+    (setup : forall (len vm : V), gate nz (Created len vm) (fun (v : V) => Platform len vm) (platform vm))
+    (layoutOK : forall (len vm : V), LCOffer (memory vm kernel top size same less reject
+      (Platform len vm) (Mounted len vm)))
+    (cpu : forall (len vm : V), gate fd (Mounted len vm) (Cpu len) (ioctl vm (lit lc0xae41)))
+    (regs : forall (len c : V), gate nz (Cpu len c) (fun (v : V) => Reg len c) (registers kvm c))
+    (irq : forall (len c : V), gate nz (Reg len c) (fun (v : V) => Irq len c) (pic c))
+    (region : forall (len c : V), gate (LCMapped V same less z err) (Irq len c) (Region len c) (map len one c))
+    (mode : forall (len c p : V), PortSplit V R same eq (Region len c p))
+    (time : forall (len c p : V), LCGate V R same less eq lt fault (LCAtMost V less (lit lc0xff))
+      (Region len c p) (fun (v : V) => Timed len c p) (rtc z))
+    (run : forall (len c p : V), LCUse V R (Timed len c p) Result (drive c p len clock))
+    (status : forall (rc : V), PortSplit V R same eq (Result rc))
+    (mask : forall (rc : V), PortSplit V R less lt (Result rc))
+    (empty : forall (rc : V), same rc z -> Result rc fault)
+    (over : forall (rc : V), PortNot (same rc z) -> less (lit lc0x4) rc -> Result rc fault)
+    (exit : forall (rc : V), PortNot (same rc z) -> PortNot (less (lit lc0x4) rc) -> Result rc (ret (sat rc one))) =>
+    let layout := lcLayoutCall V R lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    map load register mount check banks archive;
+    let code := fun (rc : V) => eq rc z fault (lt (lit lc0x4) rc fault (ret (sat rc one)));
+    let complete := fun (rc : V) =>
+      let done := ret (sat rc one);
+      status rc rc z fault (lt (lit lc0x4) rc fault done) (empty rc)
+        (fun (ok : PortNot (same rc z)) => mask rc (lit lc0x4) rc fault done
+          (over rc ok) (exit rc ok));
+    let pairedRun := fun (len c p : V) => rtc z (fun (n : V) => lt (lit lc0xff) n fault (drive c p len clock code));
+    let selected := fun (len c p : V) => lcAtMost V R same less eq lt fault (lit lc0xff)
+      (Region len c p) (fun (v : V) => Timed len c p) (rtc z) (time len c p)
+      (fun (v : V) => drive c p len clock code)
+      (fun (v : V) (ok : PortNot (less (lit lc0xff) v)) => run len c p code complete);
+    let dispatch := fun (len ram c p : V) => eq one z (resume c len p unexpected ram) (pairedRun len c p);
+    let choose := fun (len ram c p : V) (lo : less p err) (good : PortNot (same p z)) =>
+      let single := resume c len p unexpected ram;
+      mode len c p one z single (pairedRun len c p)
+        (fun (h : same one z) => paired h (Region len c p single))
+        (fun (h : PortNot (same one z)) => selected len c p);
+    let area := fun (len ram c : V) => map len one c (fun (p : V) =>
+      lt p err (eq p z absent (dispatch len ram c p)) absent);
+    let interrupt := fun (len ram c : V) => pic c (fun (v : V) => eq v z absent (area len ram c));
+    let prepare := fun (len ram c : V) => registers kvm c (fun (v : V) => eq v z absent (interrupt len ram c));
+    let allow := fun (P Q : R -> Prop) (op : (V -> R) -> R) (grant : gate nz P (fun (v : V) => Q) op)
+        (next : R) (safe : Q next) => lcNonzero V R same less eq lt absent z P (fun (v : V) => Q) op grant
+          (fun (v : V) => next) (fun (v : V) (ok : nz v) => safe);
+    let enable := fun (len ram c : V) (ok : PortNot (less max c)) =>
+      allow (Cpu len c) (Reg len c) (registers kvm c) (regs len c) (interrupt len ram c)
+        (allow (Reg len c) (Irq len c) (pic c) (irq len c) (area len ram c)
+          (lcMapped V R same less eq lt absent z err (Irq len c) (Region len c) (map len one c)
+            (region len c) (dispatch len ram c) (choose len ram c)));
+    let vcpu := fun (len vm ram : V) => ioctl vm (lit lc0xae41)
+      (fun (c : V) => lt max c absent (prepare len ram c));
+    let processor := fun (len vm ram : V) (ok : nz ram) => lcAtMost V R same less eq lt absent max
+      (Mounted len vm) (Cpu len) (ioctl vm (lit lc0xae41)) (cpu len vm) (prepare len ram) (enable len ram);
+    let pages := fun (len vm : V) => layout vm kernel top size one
+      (fun (ram : V) => eq ram z reject (vcpu len vm ram));
+    let mountFirst := fun (len vm : V) =>
+      let op := layout vm kernel top size one;
+      let After := fun (p : V) => Mounted len vm;
+      let local := LCGate V R same less eq lt reject nz (Platform len vm) After op;
+      let grant := layoutOK len vm local (lcLayoutChecked V R lit eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        map load register mount check banks archive vm kernel top size same less reject
+        (Platform len vm) (Mounted len vm) zero paired);
+      lcNonzero V R same less eq lt reject z (Platform len vm) After op grant (vcpu len vm) (processor len vm);
+    let machine := fun (len vm : V) => platform vm (fun (v : V) => eq v z absent (pages len vm));
+    let platformOK := fun (len vm : V) (ok : PortNot (less max vm)) =>
+      allow (Created len vm) (Platform len vm) (platform vm) (setup len vm) (pages len vm) (mountFirst len vm);
+    let new := fun (len : V) => ioctl kvm (lit lc0xae01) (fun (vm : V) => lt max vm absent (machine len vm));
+    let launch := fun (len : V) (lo : PortNot (less len min)) (hi : PortNot (less cap len)) =>
+      lcAtMost V R same less eq lt absent max (Length len) (Created len) (ioctl kvm (lit lc0xae01))
+        (create len) (machine len) (platformOK len);
+    lcRange V R same less eq lt absent min cap Start Length (ioctl kvm (lit lc0xae04)) length new launch

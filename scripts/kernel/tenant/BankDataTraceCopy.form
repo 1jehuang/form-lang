@@ -1,0 +1,98 @@
+import BankDataTraceCore
+import PortQueueLaw
+import TenantTrace
+
+# A completed copy can unfold any finite number of actual back edges.
+# The empty approximation has no completion, not a fabricated return code.
+# The union is over finite unfoldings, not over arbitrary isolated actions.
+def bdtCopyOp (V S : Type1) : Type1 := V -> V -> V -> V -> TAction V S
+
+def bdtEmpty (V S : Type1) : bdtCopyOp V S :=
+  fun (q tail ptr n : V) (s : S) (post : V -> S -> Prop) => forall (Z : Prop), Z
+
+def bdtFinite (V S : Type1) (step : bdtCopyOp V S -> bdtCopyOp V S) (op : bdtCopyOp V S) : Prop :=
+  forall (I : bdtCopyOp V S -> Prop), I (bdtEmpty V S) ->
+    (forall (f : bdtCopyOp V S), I f -> I (step f)) -> I op
+
+def bdtLoop (V S : Type1) (step : bdtCopyOp V S -> bdtCopyOp V S) : bdtCopyOp V S :=
+  fun (q tail ptr n : V) (s : S) (post : V -> S -> Prop) =>
+    forall (Z : Prop), (forall (f : bdtCopyOp V S), bdtFinite V S step f -> f q tail ptr n s post -> Z) -> Z
+
+theorem bdtLoopPrivate (V S : Type1) (own other : S -> S -> Prop) (span : V -> V -> Prop) (q : V)
+    (step : bdtCopyOp V S -> bdtCopyOp V S)
+    (advance : forall (f : bdtCopyOp V S),
+      (forall (t p n : V), span p n -> TIsolated V S own other (f q t p n)) ->
+      forall (t p n : V), span p n -> TIsolated V S own other (step f q t p n))
+    (tail ptr size : V) (valid : span ptr size) :
+    TIsolated V S own other (bdtLoop V S step q tail ptr size) :=
+  let I := fun (f : bdtCopyOp V S) => forall (t p n : V), span p n -> TIsolated V S own other (f q t p n);
+  let empty := fun (t p n : V) (inRange : span p n) (l r : S) (h : own l r) (P Q : V -> S -> Prop)
+    (match : forall (v : V) (x y : S), own x y -> other l x -> other r y -> P v x -> Q v y)
+    (never : forall (Z : Prop), Z) => never;
+  fun (l r : S) (h : own l r) (P Q : V -> S -> Prop)
+    (match : forall (v : V) (x y : S), own x y -> other l x -> other r y -> P v x -> Q v y)
+    (left : bdtLoop V S step q tail ptr size l P) (Z : Prop)
+    (resume : forall (f : bdtCopyOp V S), bdtFinite V S step f -> f q tail ptr size r Q -> Z) =>
+    left Z (fun (f : bdtCopyOp V S) (finite : bdtFinite V S step f) (run : f q tail ptr size l P) =>
+      resume f finite (finite I empty advance tail ptr size valid l r h P Q match run))
+
+# Entry followed by zero or more actual cut unfoldings. The proof below
+# requires that only an in-span byte/word can be read, that consuming it
+# preserves the remaining payload span, and that the bounded ring cells of
+# this queue can be written. No private whole-copy premise or fuel bound.
+def bdtCopy (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : TLoad V S) (write8 write16 write32 write64 : TStore V S) :
+    bdtCopyOp V S :=
+  let step := Plan_portCopy_again V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64;
+  Plan_portCopy V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 (bdtLoop V S step)
+
+theorem bdtCopyPrivate (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : TLoad V S) (write8 write16 write32 write64 : TStore V S)
+    (same less : V -> V -> Prop) (own other : S -> S -> Prop) (span : V -> V -> Prop) (q : V)
+    (refl : TReflexive S other)
+    (test : PortSplit V (TAction V S) same eq (TIsolated V S own other))
+    (bound : PortSplit V (TAction V S) less lt (TIsolated V S own other))
+    (getByte : forall (p n : V), span p n -> PortNot (same n (lit bdtZero)) ->
+      bdtStep V (TAction V S) (TIsolated V S own other) (read8 p (lit bdtZero)))
+    (getWord : forall (p n : V), span p n -> PortNot (less n (lit bdtEight)) ->
+      bdtStep V (TAction V S) (TIsolated V S own other) (read64 p (lit bdtZero)))
+    (nextByte : forall (p n : V), span p n -> PortNot (same n (lit bdtZero)) ->
+      span (plus p (lit bdtOne)) (sat n (lit bdtOne)))
+    (nextWord : forall (p n : V), span p n -> PortNot (less n (lit bdtEight)) ->
+      span (plus p (lit bdtEight)) (sat n (lit bdtEight)))
+    (putByte : forall (t v : V), bdtStore (TAction V S) (TIsolated V S own other)
+      (write8 (plus q (band t (lit bdtMask))) (lit bdtData) v))
+    (putWord : forall (t v : V), PortNot (less (lit bdtLastWord) (band t (lit bdtMask))) ->
+      bdtStore (TAction V S) (TIsolated V S own other) (write64 (plus q (band t (lit bdtMask))) (lit bdtData) v))
+    (tail ptr size : V) (valid : span ptr size) :
+    TIsolated V S own other (bdtCopy V S lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 q tail ptr size) :=
+  let z := lit bdtZero;
+  let one := lit bdtOne;
+  let eight := lit bdtEight;
+  let end := lit bdtLastWord;
+  let private := TIsolated V S own other;
+  let step := Plan_portCopy_again V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64;
+  let advance := fun (f : bdtCopyOp V S) (rest : forall (t p n : V), span p n -> private (f q t p n))
+      (t p n : V) (inside : span p n) =>
+    let index := band t (lit bdtMask);
+    let next := fun (w : V) => f q (plus t w) (plus p w) (sat n w);
+    let byte := fun (v : V) (r : TAction V S) => PortNot (same n z) -> private r;
+    let word := fun (v : V) (r : TAction V S) => PortNot (less n eight) -> PortNot (less end index) -> private r;
+    portCopyBound V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 f q t p n same less private byte word
+      test bound (fun (done : same n z) => tenantPure V S own other refl one)
+      (fun (k : V -> TAction V S) (nz : PortNot (same n z)) (kOk : forall (v : V), byte v (k v)) =>
+        getByte p n inside nz k (fun (v : V) => kOk v nz))
+      (fun (k : V -> TAction V S) (wide : PortNot (less n eight)) (fit : PortNot (less end index))
+        (kOk : forall (v : V), word v (k v)) => getWord p n inside wide k (fun (v : V) => kOk v wide fit))
+      (fun (v : V) (nz : PortNot (same n z)) => putByte t v (next one)
+        (rest (plus t one) (plus p one) (sat n one) (nextByte p n inside nz)))
+      (fun (v : V) (wide : PortNot (less n eight)) (fit : PortNot (less end index)) => putWord t v fit (next eight)
+        (rest (plus t eight) (plus p eight) (sat n eight) (nextWord p n inside wide)));
+  bdtLoopPrivate V S own other span q step advance tail ptr size valid

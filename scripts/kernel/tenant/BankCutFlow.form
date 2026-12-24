@@ -1,0 +1,43 @@
+import PortWord
+
+# Address pairs in the one CPL3 trap continuation, relative to RSP at
+# the completed OUT. One schema for checking the links and restoring the
+# public skeleton. No saved user value, including the oldest RBP, appears.
+def bankSkeleton (V R : Type1) (lit : W64 -> V) (at : V -> V -> R -> R) (done : R) : R :=
+  let last := at (lit 0x120) (lit 0x1004bd) done;
+  let trap := at (lit 0x110) (lit 0x16cf50) last;
+  let leave := at (lit 0xa0) (lit 0x1014cb) trap;
+  let parent := at (lit 0x98) (lit 0x16cf40) leave;
+  let frame := at (lit 0x90) (lit 0x16cf50) parent;
+  let sweep := at (lit 0x40) (lit 0x1169b1) frame;
+  let schedule := at (lit 0x38) (lit 0x16cec0) sweep;
+  let arena := at (lit 0x28) (lit 0x16d000) schedule;
+  at (lit 0x0) (lit 0x116d38) arena
+
+def Plan_bankPath (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sp : V) : R :=
+  let check := fun (off value : V) (next : R) =>
+    read64 sp off (fun (v : V) => eq v value next (ret (lit 0x0)));
+  bankSkeleton V R lit check (ret (lit 0x1))
+
+def Plan_bankPoint (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (path : V -> (V -> R) -> R) (g cpu ram code : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let cmd := plus code (lit 0xf0000000);
+  let guarded := fun (off value : V) (next : R) => read64 g off (fun (v : V) => eq v value next bad);
+  let chain := path (plus ram (lit 0x16ce28)) ret;
+  let agree := guarded z cmd (guarded (lit 0x28) cmd chain);
+  let stack := guarded (lit 0x30) (lit 0x16ce28) (guarded (lit 0x38) (lit 0x16ce60) agree);
+  let flags := read64 g (lit 0x88) (fun (f : V) => eq (band f (lit 0x700)) z stack bad);
+  let point := guarded (lit 0x80) (lit 0x1005c5) flags;
+  sys cpu (lit 0x8090ae81) g z (lit 0x10) (fun (rc : V) => eq rc z point bad)

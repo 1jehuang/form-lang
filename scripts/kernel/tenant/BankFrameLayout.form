@@ -1,0 +1,150 @@
+import BankFrameRAM
+
+# Public result for one selected bank. Fields are consequences of the
+# address laws and the checked preflight. They are NOT device hypotheses.
+def BFChecks (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram peer image limit top : V) (T : Prop) : Prop :=
+  BFBounded V lit plus sat less boot ram image limit top ->
+  BFDecode V lit plus sat less boot ram image limit top ->
+  BFCover V lit plus sat less boot ram image limit top ->
+  BFOwn V lit plus sat less boot ram image limit top ->
+  BFMutable V lit plus sat less boot ram image limit top ->
+  BFNoPeer V lit plus sat less boot ram peer image limit top ->
+  BFNoImage V lit plus sat less boot ram image limit top ->
+  BFTraceLaw V lit plus sat less boot ram peer image limit top -> T
+
+def BFDirection (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram peer image limit top : V) : Prop :=
+  forall (T : Prop), BFChecks V lit plus sat less boot ram peer image limit top T -> T
+
+theorem bfDirection (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram peer image limit top : V) (inside : BFInside V lit less limit top)
+    (bounded : BFBounded V lit plus sat less boot ram image limit top)
+    (decode : BFDecode V lit plus sat less boot ram image limit top)
+    (cover : BFCover V lit plus sat less boot ram image limit top)
+    (write : BFMutable V lit plus sat less boot ram image limit top)
+    (outgoing : BFNoPeer V lit plus sat less boot ram peer image limit top)
+    (incoming : BFNoPeer V lit plus sat less boot peer ram image limit top)
+    (archive : BFNoImage V lit plus sat less boot ram image limit top) :
+    BFDirection V lit plus sat less boot ram peer image limit top :=
+  fun (T : Prop) (take : BFChecks V lit plus sat less boot ram peer image limit top T) =>
+    take bounded decode cover (bfOwn V lit plus sat less boot ram image limit top inside decode) write outgoing archive
+      (bfTraces V lit plus sat less boot ram peer image limit top outgoing incoming archive)
+
+def BFLowHigh (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (ram limit top : V) : Prop :=
+  forall (i j : V), BFIn V less (lit 0x16d000) (lit 0x400000) i -> BFIn V less limit top j ->
+    PortNot (BFEq V (plus ram i) (plus ram j))
+
+def BFLayout (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (a b image limit top : V) : Prop :=
+  let whole := BFWhole V plus less;
+  let fixed := BFBootAway V lit plus less a;
+  let apart := BFLowHigh V lit plus less;
+  forall (T : Prop),
+    (less (lit 0x400000) limit -> less limit top -> whole a b top -> whole a image top -> whole b image top ->
+      fixed a limit top -> fixed b limit top -> apart a limit top -> apart b limit top -> T) -> T
+
+def BFFrame (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (a b image limit top : V) : Prop :=
+  forall (T : Prop),
+    (BFLayout V lit plus less a b image limit top ->
+      BFDirection V lit plus sat less a a b image limit top ->
+      BFDirection V lit plus sat less a b a image limit top -> T) -> T
+
+# Use the real BankPreflight continuation delivered by bankPublishLast.
+# Note that the image location was tested at top, but we only permit
+# offset < limit-module, never an arbitrary offset < top in the image.
+theorem bfPreflight (V : Type1) (lit : W64 -> V) (plus sat band bor : V -> V -> V)
+    (same less : V -> V -> Prop) (a b image limit top : V) (laws : BFUnsigned V lit plus sat less) :
+    BankPreflight V lit plus band bor same less a b image limit top
+      (BFFrame V lit plus sat less a b image limit top) :=
+  let z := lit 0x0;
+  let s := lit 0x16d000;
+  let m := lit 0x400000;
+  let pair := BankPair V lit plus band bor same less;
+  let whole := BFWhole V plus less;
+  let apart := BFApart V plus less;
+  let fixed := BFBootAway V lit plus less a;
+  let split := BFLowHigh V lit plus less;
+  let layout := BFLayout V lit plus less a b image limit top;
+  let active := BFDirection V lit plus sat less a;
+  fun (ht : PortNot (less (lit 0xc0000000) top)) (ltop : less limit top) (ml : less m limit)
+    (hc : PortNot (less (lit 0x40400000) limit)) (hm : same (band limit (lit 0xfff)) z)
+    (ab : pair a b top) (ai : pair a image top) (bi : pair b image top)
+    (T : Prop) (take : layout -> active a b image limit top -> active b a image limit top -> T) =>
+    laws T (fun (order : BFOrder V less) (trans : BFTrans V less) (asym : BFAsym V less)
+      (offset : BFOffset V plus less) (assoc : BFAssoc V plus) (cancel : BFCancel V plus)
+      (sub : BFSub V plus sat less) (index : BFIndex V plus sat less) (shrink : BFShrink V sat less)
+      (zero : forall (i : V), BFEq V (plus z i) i) (sm : less s m)
+      (endAt : BFEq V (plus s (lit 0x293000)) m) (mode : PortNot (BFEq V (lit 0x2) z)) (ascending : BFOrdered V lit plus less) =>
+      let safe := fun (x y : V) => bfPair V lit plus band bor same less x y top order offset;
+      let banks := safe a b ab;
+      let left := safe a image ai;
+      let right := safe b image bi;
+      banks T (fun (ax : less a (plus a top)) (byy : less b (plus b top)) (abSafe : apart a b top) =>
+      left T (fun (ax2 : less a (plus a top)) (ix : less image (plus image top)) (aiSafe : apart a image top) =>
+      right T (fun (by2 : less b (plus b top)) (iy : less image (plus image top)) (biSafe : apart b image top) =>
+        let inside := bfInside V lit less limit top trans sm ml ltop;
+        let st := trans s m top sm (trans m limit top ml ltop);
+        let span := order (sat limit m) limit top (shrink limit m) ltop;
+        let bootA := bfBootLeft V lit plus less a limit top cancel inside;
+        let bootB := bfBootRight V lit plus less a b limit top trans st inside abSafe;
+        let separate := fun (ram : V) => bfLowHigh V lit plus less ram limit top trans cancel ml;
+        let ranges := fun (U : Prop) (pack : less m limit -> less limit top -> whole a b top ->
+            whole a image top -> whole b image top -> fixed a limit top -> fixed b limit top ->
+            split a limit top -> split b limit top -> U) =>
+          pack ml ltop banks left right bootA bootB (separate a) (separate b);
+        let bounded := fun (ram : V) (endRam : less ram (plus ram top)) =>
+          bfBounded V lit plus sat less a ram image limit top order trans asym offset assoc sub index shrink
+            zero ascending sm endAt ml ltop ax endRam ix;
+        let decode := fun (ram : V) => bfDecode V lit plus sat less a ram image limit top
+          offset assoc asym sub zero sm endAt ml ltop;
+        let cover := fun (ram : V) => bfPrivateMapped V lit plus sat less a ram image limit top
+          assoc sub index endAt ltop asym;
+        let write := fun (ram : V) => bfMutable V lit plus sat less a ram image limit top mode (decode ram);
+        let noPeer := fun (ram peer : V) => bfNoPeer V lit plus sat less a ram peer image limit top trans span inside;
+        let flip := fun (x y : V) => bfFlip V plus less x y top;
+        let outA := noPeer a b bootB abSafe (flip b image biSafe) (decode a);
+        let outB := noPeer b a bootA (flip a b abSafe) (flip a image aiSafe) (decode b);
+        let archive := fun (ram : V) (away : apart ram image top) => bfNoImage V lit plus sat less a ram image limit top
+          trans st span inside aiSafe away (write ram);
+        let side := fun (ram peer : V) (endRam : less ram (plus ram top)) =>
+          bfDirection V lit plus sat less a ram peer image limit top
+            inside (bounded ram endRam) (decode ram) (cover ram) (write ram);
+        take ranges (side a b ax outA outB (archive a aiSafe)) (side b a byy outB outA (archive b biSafe))))))
+
+# Certificate consumed by the map rules. The concrete span, flags and
+# pointer are inputs, so a per-map call cannot substitute a different bank.
+def BFPermit (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram peer image limit top id flags gpa span base : V) : Prop :=
+  forall (T : Prop),
+    (BFSlot V lit plus sat boot ram image limit top id flags gpa span base ->
+     BFDirection V lit plus sat less boot ram peer image limit top ->
+     BFExtent V plus less gpa span base ->
+     (forall (d : V), less d span -> BFRoute V lit plus sat less boot ram image limit top (plus gpa d) (plus base d) flags) ->
+     (forall (d q : V), less d span -> BFPrivate V lit less limit top q -> PortNot (BFEq V (plus base d) (plus peer q))) -> T) -> T
+
+theorem bfPermit (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram peer image limit top : V) (active : BFDirection V lit plus sat less boot ram peer image limit top)
+    (id flags gpa span base : V) (slot : BFSlot V lit plus sat boot ram image limit top id flags gpa span base) :
+    BFPermit V lit plus sat less boot ram peer image limit top id flags gpa span base :=
+  let route := BFRoute V lit plus sat less boot ram image limit top;
+  let hit := bfHit V lit plus sat less boot ram image limit top id flags gpa span base slot;
+  fun (T : Prop)
+    (take : BFSlot V lit plus sat boot ram image limit top id flags gpa span base ->
+      BFDirection V lit plus sat less boot ram peer image limit top ->
+      BFExtent V plus less gpa span base ->
+      (forall (d : V), less d span -> route (plus gpa d) (plus base d) flags) ->
+      (forall (d q : V), less d span -> BFPrivate V lit less limit top q -> PortNot (BFEq V (plus base d) (plus peer q))) -> T) =>
+    active T (fun (bounded : BFBounded V lit plus sat less boot ram image limit top)
+      (decode : BFDecode V lit plus sat less boot ram image limit top)
+      (cover : BFCover V lit plus sat less boot ram image limit top)
+      (own : BFOwn V lit plus sat less boot ram image limit top)
+      (write : BFMutable V lit plus sat less boot ram image limit top)
+      (away : BFNoPeer V lit plus sat less boot ram peer image limit top)
+      (archive : BFNoImage V lit plus sat less boot ram image limit top)
+      (traces : BFTraceLaw V lit plus sat less boot ram peer image limit top) =>
+      take slot active (bounded id flags gpa span base slot)
+        (fun (d : V) (small : less d span) => decode (plus gpa d) (plus base d) flags (hit d small))
+        (fun (d q : V) (small : less d span) => away (plus gpa d) (plus base d) flags (hit d small) q))

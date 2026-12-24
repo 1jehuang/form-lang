@@ -1,0 +1,47 @@
+import PortWord
+
+def Plan_portCopy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> V -> R) (queue tail src n : V) : R :=
+  again queue tail src n
+
+def Plan_portCopy_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> V -> R) (queue tail src n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let eight := lit 0x8;
+  let index := band tail (lit 0x3fffff);
+  let dst := plus queue index;
+  let next := fun (step : V) => again queue (plus tail step) (plus src step) (sat n step);
+  let small := read8 src z (fun (v : V) => write8 dst (lit 0x18) v (next one));
+  let wide := read64 src z (fun (v : V) => write64 dst (lit 0x18) v (next eight));
+  eq n z (ret one) (lt n eight small (lt (lit 0x3ffff8) index small wide))
+
+def Plan_portPut (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> V -> (V -> R) -> R) (account queue src n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let cap := lit 0x400000;
+  let bad := ret z;
+  let ok := ret one;
+  let fail := write64 account (lit 0x10) one ok;
+  let put := fun (credit head used : V) =>
+    let commit := write64 queue (lit 0x10) (plus used n) (write64 account (lit 0x8) (sat credit n) ok);
+    lt (sat cap n) used fail (copy queue (plus head used) src n (fun (ignored : V) => commit));
+  let space := fun (credit head : V) => lt head cap (read64 queue (lit 0x10) (put credit head)) fail;
+  let budget := read64 account (lit 0x8) (fun (credit : V) => lt credit n fail (read64 queue (lit 0x8) (space credit)));
+  let healthy := read64 account (lit 0x10) (fun (fault : V) => eq fault z budget ok);
+  let stream := read64 queue z (fun (phase : V) => eq phase one healthy bad);
+  let live := read64 account z (fun (phase : V) => eq phase one stream bad);
+  eq n z bad (lt (lit 0x4000) n bad (eq src z bad live))

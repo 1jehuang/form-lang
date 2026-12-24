@@ -1,0 +1,136 @@
+import PortWord
+
+# Callee, cut and global order is the v2 profile order, not source order.
+# vmLayout calls: map, load, register, mount, check (bankMatch).
+def lcLayout (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (load : V -> V -> (V -> R) -> R)
+    (register mount : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check : (V -> R) -> R) (banks : V -> V -> V -> V -> V -> R) (archive : V)
+    (vm kernel top size paired : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let low := lit 0x400000;
+  let rounded := band (plus size (lit 0xfff)) (lit 0xfffffffffffff000);
+  let limit := plus low rounded;
+  let ordinary := fun (a : V) =>
+    let upper := register vm (lit 0x2) limit (sat top limit) (plus a limit) z
+      (fun (ok : V) => eq ok one (ret a) bad);
+    let image := register vm one low rounded archive (lit 0x2) (fun (ok : V) => eq ok z bad upper);
+    register vm z z low a z (fun (ok : V) => eq ok z bad image);
+  let handoff := fun (a : V) =>
+    let info := plus a (lit 0x9000);
+    let modulePtr := plus a (lit 0x9100);
+    let tag := plus a (lit 0x9200);
+    let route := eq paired z (ordinary a) (banks vm top a limit archive);
+    let name := write64 tag z (lit 0x314d564b6d726f46) (write8 tag (lit 0x8) z route);
+    let image := write32 modulePtr z low (write32 modulePtr (lit 0x4) (plus low size) name);
+    let list := write32 info (lit 0x14) one (write32 info (lit 0x18) (lit 0x9100) image);
+    let memory := write32 info (lit 0x4) (lit 0x280)
+      (write32 info (lit 0x8) (sat (shr top (lit 0xa)) (lit 0x400)) list);
+    write32 info z (lit 0x209) (write32 info (lit 0x40) (lit 0x9200) memory);
+  let first := map top (lit 0x22) (lit 0xffffffffffffffff) (fun (a : V) =>
+    lt a (lit 0xfffffffffffff001) (eq a z bad (load kernel a (fun (ok : V) => eq ok one (handoff a) bad))) bad);
+  lt size (lit 0x40) bad (lt (lit 0x40000000) size bad (lt limit top first bad))
+
+def lcBanks (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (load : V -> V -> (V -> R) -> R)
+    (register mount : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check : (V -> R) -> R) (banks : V -> V -> V -> V -> V -> R) (archive : V)
+    (vm top ram limit image : V) : R :=
+  let one := lit 0x1;
+  let bad := ret (lit 0x0);
+  let second := map top (lit 0x22) (lit 0xffffffffffffffff) (fun (other : V) =>
+    lt other (lit 0xfffffffffffff001)
+      (mount vm ram other image limit top (fun (ok : V) => eq ok one (ret ram) bad)) bad);
+  check (fun (ok : V) => eq ok one second bad)
+
+# vmBoot entry and both reachable paired continuations. resume remains
+# an arbitrary handler, including when specializing to a paired job.
+def lcBoot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pack : V -> V -> (V -> R) -> R) (device : (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (platform : V -> (V -> R) -> R)
+    (layout : V -> V -> V -> V -> V -> (V -> R) -> R) (registers : V -> V -> (V -> R) -> R)
+    (pic : V -> (V -> R) -> R) (map : V -> V -> V -> (V -> R) -> R) (rtc : V -> (V -> R) -> R)
+    (drive : V -> V -> V -> V -> (V -> R) -> R) (io : V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (supported : V -> V -> V -> V -> V -> V -> R)
+    (resume : V -> V -> V -> V -> V -> R) (fail : V -> R)
+    (rejected unsupported unexpected clock : V)
+    (kernel memory count args paired : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := fail rejected;
+  let absent := fail unsupported;
+  let open := fun (size kvm : V) =>
+    let next := supported kernel paired kvm size (shl memory (lit 0x14)) unsupported;
+    let ioctl := fun (op arg want : V) (pass : R) => sys kvm op arg z (lit 0x10)
+      (fun (rc : V) => eq rc want pass absent);
+    let extra := eq paired z next (ioctl (lit 0xae03) (lit 0x88) one next);
+    lt (lit 0x7fffffff) kvm absent (ioctl (lit 0xae00) z (lit 0xc)
+      (ioctl (lit 0xae03) (lit 0x51) one extra));
+  let image := pack count args (fun (size : V) => eq size z bad (device (open size)));
+  lt one paired bad (lt memory (lit 0x80) bad (lt (lit 0xc00) memory bad image))
+
+def lcSupported (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pack : V -> V -> (V -> R) -> R) (device : (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (platform : V -> (V -> R) -> R)
+    (layout : V -> V -> V -> V -> V -> (V -> R) -> R) (registers : V -> V -> (V -> R) -> R)
+    (pic : V -> (V -> R) -> R) (map : V -> V -> V -> (V -> R) -> R) (rtc : V -> (V -> R) -> R)
+    (drive : V -> V -> V -> V -> (V -> R) -> R) (io : V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (supported : V -> V -> V -> V -> V -> V -> R)
+    (resume : V -> V -> V -> V -> V -> R) (fail : V -> R)
+    (rejected unsupported unexpected clock : V)
+    (kernel paired kvm size top msg : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let max := lit 0x7fffffff;
+  let absent := fail msg;
+  let denied := fail unsupported;
+  let fault := fail unexpected;
+  let ioctl := fun (fd op : V) => sys fd op z z (lit 0x10);
+  let result := fun (rc : V) => eq rc z fault (lt (lit 0x4) rc fault (ret (sat rc one)));
+  let start := fun (len ram cpu p : V) =>
+    let pair := rtc z (fun (n : V) => lt (lit 0xff) n fault (drive cpu p len clock result));
+    lt p (lit 0xfffffffffffff001) (eq p z denied
+      (eq paired z (resume cpu len p unexpected ram) pair)) denied;
+  let enable := fun (len ram cpu : V) =>
+    let region := map len one cpu (start len ram cpu);
+    let irq := pic cpu (fun (ok : V) => eq ok z denied region);
+    lt max cpu denied (registers kvm cpu (fun (ok : V) => eq ok z denied irq));
+  let create := fun (len vm : V) =>
+    let memory := layout vm kernel top size paired (fun (ram : V) => eq ram z (fail rejected)
+      (ioctl vm (lit 0xae41) (enable len ram)));
+    lt max vm absent (platform vm (fun (ok : V) => eq ok z absent memory));
+  ioctl kvm (lit 0xae04) (fun (len : V) => lt len (lit 0x2000) absent
+    (lt (lit 0x100000) len absent (ioctl kvm (lit 0xae01) (create len))))
+
+def lcBootFail (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pack : V -> V -> (V -> R) -> R) (device : (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (platform : V -> (V -> R) -> R)
+    (layout : V -> V -> V -> V -> V -> (V -> R) -> R) (registers : V -> V -> (V -> R) -> R)
+    (pic : V -> (V -> R) -> R) (map : V -> V -> V -> (V -> R) -> R) (rtc : V -> (V -> R) -> R)
+    (drive : V -> V -> V -> V -> (V -> R) -> R) (io : V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (supported : V -> V -> V -> V -> V -> V -> R)
+    (resume : V -> V -> V -> V -> V -> R) (fail : V -> R)
+    (rejected unsupported unexpected clock : V) (msg : V) : R :=
+  complain msg (fun (ignored : V) => ret (lit 0x7e))

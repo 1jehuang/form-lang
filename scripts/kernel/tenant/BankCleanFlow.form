@@ -1,0 +1,56 @@
+import BankCutFlow
+
+def Plan_bankRebuild (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (blank ram : V) : R :=
+  let z := lit 0x0;
+  let sp := plus ram (lit 0x16ce28);
+  let base := plus ram (lit 0x12d000);
+  let fresh := bankSkeleton V R lit (write64 sp) (ret (lit 0x1));
+  copy base blank (lit 0x40000) (fun (ignored : V) =>
+    write64 (plus ram (lit 0x122050)) z z fresh)
+
+def Plan_bankScalars (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (g f cpu : V) : R :=
+  let z := lit 0x0;
+  let set := fun (req ptr : V) (next : R) => sys cpu req ptr z (lit 0x10)
+    (fun (rc : V) => eq rc z next (ret z));
+  let fp := write16 f (lit 0x80) (lit 0x37f) (write32 f (lit 0x198) (lit 0x1f80)
+    (set (lit 0x41a0ae8d) f (ret (lit 0x1))));
+  let regs := set (lit 0x4090ae82) g fp;
+  let site := write64 g (lit 0x80) (lit 0x1005c5) (write64 g (lit 0x88) (lit 0x2) regs);
+  write64 g (lit 0x30) (lit 0x16ce28) (write64 g (lit 0x38) (lit 0x16ce60) site)
+
+def Plan_bankControl (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (regs cpu : V) : R :=
+  let z := lit 0x0;
+  let set := sys cpu (lit 0x4138ae84) regs z (lit 0x10) ret;
+  let ss := write64 regs (lit 0x78) z (write64 regs (lit 0x80) (lit 0x1030010ffffffff)
+    (write64 regs (lit 0x88) (lit 0x100010100) set));
+  write64 regs z z (write64 regs (lit 0x8) (lit 0x10b0008ffffffff)
+    (write64 regs (lit 0x10) (lit 0x101010000) ss))
+
+def Plan_bankReset (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (point : V -> V -> V -> (V -> R) -> R)
+    (rebuild scalars control : V -> (V -> R) -> R) (s cpu code : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let guard := fun (n : V) (next : R) (rc : V) => eq rc n next (ret z);
+  let finish := control cpu (guard z (ret one));
+  let reset := scalars cpu (guard one finish);
+  read64 s (lit 0x10) (fun (ram : V) => point cpu ram code (guard one (rebuild ram (guard one reset))))

@@ -1,0 +1,157 @@
+import BankCpuFlow
+import BankMapFlow
+import BankTurnLaw
+
+# Observe the actual six plans, not a second runner. Use the existing
+# full-word selector for concrete guards, including the two tests of a
+# helper's 0/1 result. Every read, syscall or copy consumes one arbitrary
+# input reply. Every event folds all of its arguments into X. In particular
+# the copy replies are recorded even though the implementation ignores them.
+# Select a function first so comparing words never duplicates a large
+# success or rejection continuation inside turnCompare.
+def bswWordBranch (Y : Type) (a b : W64) : Y -> Y -> Y :=
+  let yes := fun (t f : Y) => t;
+  let no := fun (t f : Y) => f;
+  turnCompare (Y -> Y -> Y) a b no yes no
+
+def bswRunTrace (I X : Type1) (Y : Type) (step : I -> I) (reply : I -> W64)
+    (out : W64 -> I -> X -> Y) (invalid : Y) (plus sat other : W64 -> W64 -> W64)
+    (get16 get64 put8 put32 put64 : W64 -> W64 -> W64 -> X -> X)
+    (move : W64 -> W64 -> W64 -> W64 -> X -> X)
+    (call : W64 -> W64 -> W64 -> W64 -> W64 -> W64 -> X -> X)
+    (region s regs segA segB cpu run owner : W64) : I -> X -> Y :=
+  let V := W64;
+  let R := I -> X -> Y;
+  let lit := fun (v : V) => v;
+  let eq := fun (a b : V) (yes no : R) (i : I) (x : X) => bswWordBranch Y a b (yes i x) (no i x);
+  let lt := fun (a b : V) (yes no : R) (i : I) (x : X) => invalid;
+  let unused := fun (a b : V) (k : V -> R) (i : I) (x : X) => invalid;
+  let skip := fun (a b c : V) (k : R) (i : I) (x : X) => invalid;
+  let issue := fun (record : V -> X -> X) (k : V -> R) (i : I) (x : X) =>
+    k (reply i) (step i) (record (reply i) x);
+  let read16 := fun (p o : V) => issue (get16 p o);
+  let read64 := fun (p o : V) => issue (get64 p o);
+  let put := fun (record : V -> V -> V -> X -> X) (p o v : V) (k : R) (i : I) (x : X) =>
+    k i (record p o v x);
+  let copy := fun (to from n : V) => issue (move to from n);
+  let sys := fun (a b c d e : V) => issue (call a b c d e);
+  let map := fun (m id flags gpa span base : V) (k : V -> R) =>
+    Plan_bankMap V R lit k eq lt plus sat other other other other other other other
+      unused unused unused read16 unused read64 (put put8) skip (put put32) (put put64) sys region m id flags gpa span base;
+  let install := fun (m p l t : V) (k : V -> R) =>
+    Plan_bankInstall V R lit k eq lt plus sat other other other other other other other
+      unused unused unused read16 unused read64 (put put8) skip (put put32) (put put64) map m p l t;
+  let replace := fun (m p l t : V) (k : V -> R) =>
+    Plan_bankReplace V R lit k eq lt plus sat other other other other other other other
+      unused unused unused read16 unused read64 (put put8) skip (put put32) (put put64) map install m p l t;
+  let stop := fun (c r g : V) (k : V -> R) =>
+    Plan_bankStop V R lit k eq lt plus sat other other other other other other other
+      unused unused unused read16 unused read64 (put put8) skip (put put32) (put put64) sys c r g;
+  let segments := fun (c g old fresh : V) (k : V -> R) =>
+    Plan_bankSegments V R lit k eq lt plus sat other other other other other other other
+      unused unused unused read16 unused read64 (put put8) skip (put put32) (put put64) copy sys c g old fresh;
+  Plan_bankExchange V R lit out eq lt plus sat other other other other other other other
+    unused unused unused read16 unused read64 (put put8) skip (put put32) (put put64)
+    stop replace segments s regs segA segB cpu run owner
+
+def bswSlotEvent (X : Type1) (put32 put64 : W64 -> W64 -> W64 -> X -> X)
+    (call : W64 -> W64 -> W64 -> W64 -> W64 -> W64 -> X -> X)
+    (region vm id gpa span base rc : W64) (log : X) : X :=
+  let index := put32 region 0x0 id log;
+  let flags := put32 region 0x4 0x0 index;
+  let addr := put64 region 0x8 gpa flags;
+  let length := put64 region 0x10 span addr;
+  let host := put64 region 0x18 base length;
+  call vm 0x4020ae46 region 0x0 0x10 rc host
+
+# The trace contract. Failed tests return zero with exactly the consumed
+# prefix, never another access or an owner store. There is no rollback.
+# Only a successful SET_SREGS after four successful slot operations has
+# a successor with the owner word changed and return value one.
+def bswPrefix (I X : Type1) (Y : Type) (step : I -> I) (reply : I -> W64)
+    (out : W64 -> I -> X -> Y) (plus sat : W64 -> W64 -> W64)
+    (get16 get64 put8 put32 put64 : W64 -> W64 -> W64 -> X -> X)
+    (move : W64 -> W64 -> W64 -> W64 -> X -> X)
+    (call : W64 -> W64 -> W64 -> W64 -> W64 -> W64 -> X -> X)
+    (region s regs segA segB cpu run owner : W64) (i : I) (x : X) : Y :=
+  let z := 0x0;
+  let one := 0x1;
+  let three := 0x3;
+  let start := 0x16d000;
+  let ioctl := 0x10;
+  let branch := bswWordBranch Y;
+  let check := fun (j : I) (wanted : W64) (log : X) (go : Y) =>
+    branch (reply j) wanted go (out z (step j) log);
+  let iGet := step i;
+  let iCS := step iGet;
+  let iCR4 := step iCS;
+  let iRoot := step iCR4;
+  let iVM := step iRoot;
+  let iLimit := step iVM;
+  let iTop := step iLimit;
+  let iPeer := step iTop;
+  let iDropLow := step iPeer;
+  let iDropHigh := step iDropLow;
+  let iAddLow := step iDropHigh;
+  let iAddHigh := step iAddLow;
+  let iSave := step iAddHigh;
+  let iLoad := step iSave;
+  let iSet := step iLoad;
+  let entered := put8 run one one x;
+  let ran := put8 run one z (call cpu 0xae80 z z ioctl (reply i) entered);
+  let got := call cpu 0x8138ae83 regs z ioctl (reply iGet) ran;
+  let cs := get16 regs 0xc (reply iCS) got;
+  let cr4 := get64 regs 0xf8 (reply iCR4) cs;
+  let root := get64 regs 0xf0 (reply iRoot) cr4;
+  let vm := reply iVM;
+  let limit := reply iLimit;
+  let top := reply iTop;
+  let ram := reply iPeer;
+  let machine := get64 s 0x30 vm root;
+  let lower := get64 s 0x20 limit machine;
+  let bounds := get64 s 0x28 top lower;
+  let slot := fun (j : I) (id gpa span base : W64) =>
+    bswSlotEvent X put32 put64 call region vm id gpa span base (reply j);
+  let peer := fun (field old fresh next : W64) =>
+    let selected := get64 s field ram bounds;
+    let high := slot iDropLow one z z z selected;
+    let empty := slot iDropHigh three z z z high;
+    let low := slot iAddLow one start 0x293000 (plus ram start) empty;
+    let both := slot iAddHigh three limit (sat top limit) (plus ram limit) low;
+    let ptr := plus regs 0x18;
+    let saved := move old ptr 0x60 (reply iSave) both;
+    let loaded := move ptr fresh 0x60 (reply iLoad) saved;
+    let cleared := put64 regs 0xe8 z loaded;
+    let set := call cpu 0x4138ae84 regs z ioctl (reply iSet) cleared;
+    let success := out one (step iSet) (put64 s 0x8 next set);
+    let finish := check iSet z set success;
+    check iDropLow z high (check iDropHigh z empty (check iAddLow z low (check iAddHigh z both finish)));
+  let select := branch owner z (peer 0x18 segA segB one)
+    (branch owner one (peer 0x10 segB segA z) (out z iPeer bounds));
+  check i 0xfffffffffffffffc ran (check iGet z got (check iCS 0x8 cs
+    (check iCR4 0x630 cr4 (check iRoot 0x124000 root select))))
+
+# Leibniz equality of observations for every response stream, initial
+# state and event algebra. The proof must reduce the real plans, including
+# their nested 0/1 return checks, to precisely the stated prefix tree.
+def BSWTraceSpec : Prop :=
+  forall (I X : Type1) (Y : Type) (step : I -> I) (reply : I -> W64)
+    (out : W64 -> I -> X -> Y) (invalid : Y) (plus sat other : W64 -> W64 -> W64)
+    (get16 get64 put8 put32 put64 : W64 -> W64 -> W64 -> X -> X)
+    (move : W64 -> W64 -> W64 -> W64 -> X -> X)
+    (call : W64 -> W64 -> W64 -> W64 -> W64 -> W64 -> X -> X)
+    (region s regs segA segB cpu run owner : W64) (i : I) (x : X) (P : Y -> Prop),
+    P (bswPrefix I X Y step reply out plus sat get16 get64 put8 put32 put64 move call
+      region s regs segA segB cpu run owner i x) ->
+    P (bswRunTrace I X Y step reply out invalid plus sat other get16 get64 put8 put32 put64 move call
+      region s regs segA segB cpu run owner i x)
+
+theorem bswExactTrace : BSWTraceSpec :=
+  fun (I X : Type1) (Y : Type) (step : I -> I) (reply : I -> W64)
+    (out : W64 -> I -> X -> Y) (invalid : Y) (plus sat other : W64 -> W64 -> W64)
+    (get16 get64 put8 put32 put64 : W64 -> W64 -> W64 -> X -> X)
+    (move : W64 -> W64 -> W64 -> W64 -> X -> X)
+    (call : W64 -> W64 -> W64 -> W64 -> W64 -> W64 -> X -> X)
+    (region s regs segA segB cpu run owner : W64) (i : I) (x : X) (P : Y -> Prop)
+    (prefix : P (bswPrefix I X Y step reply out plus sat get16 get64 put8 put32 put64 move call
+      region s regs segA segB cpu run owner i x)) => prefix

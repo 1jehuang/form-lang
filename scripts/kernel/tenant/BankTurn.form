@@ -1,0 +1,110 @@
+import BankABI
+import BankTurnLaw
+system implements BanksProfile
+
+# The only scheduler on the host. No wire or tenant field can choose the
+# incoming owner. 0,1 select a bank, 2 stops the VM, 3 is invalid.
+proc bankNext owner closed
+if owner > 1 goto bad
+if closed == 0 goto both
+if closed == 1 goto second
+if closed == 2 goto first
+if closed != 3 goto bad
+return 2
+both:
+owner = owner ^ 1
+return owner
+second:
+return 1
+first:
+return 0
+bad:
+return 3
+end
+
+# Terminal states are absorbing. The current account alone can request its
+# own retirement. This is also where its sticky output/input failure kills
+# that bank without killing the other worker.
+proc bankRetire owner code
+local s rc bit mask
+s = addr bankState
+bit = 1 << owner
+mask = load64 s Bank_closed
+rc = mask & bit
+if rc != 0 goto bad
+rc = call portStatus owner
+if rc != 2 goto healthy
+code = 127
+healthy:
+if code == 0 goto choose
+rc = call portEnd owner
+if rc != 1 goto bad
+mask = mask | bit
+store64 s mask Bank_closed
+if code == 1 goto choose
+rc = load64 s Bank_failed
+rc = rc | bit
+store64 s rc Bank_failed
+choose:
+rc = call bankNext owner mask
+return rc
+bad:
+return 3
+end
+
+# End-of-VM drain has a finite poll budget in addition to the independent
+# parent watchdog. Only the trusted launcher receives the failure mask.
+proc bankDrain
+local remaining a b s fail rc
+remaining = 5000
+again:
+call portPump 0
+call portPump 1
+a = call portStatus 0
+b = call portStatus 1
+if remaining == 0 goto done
+if a == 1 goto wait
+if b != 1 goto done
+wait:
+rc = call runSys 0 0 1 0 7
+if rc == 0 goto retry
+if rc != 0xfffffffffffffffc goto bad
+retry:
+remaining = remaining - 1
+goto again
+done:
+s = addr bankState
+fail = load64 s Bank_failed
+if a == 0 goto peer
+fail = fail | 1
+peer:
+if b == 0 goto report
+fail = fail | 2
+report:
+rc = fail + 1
+return rc
+bad:
+return 257
+end
+
+proc bankRotate cpu run owner code
+local next rc
+if code > 256 goto bad
+next = call bankRetire owner code
+if next == 2 goto done
+if next > 1 goto bad
+if next == owner goto same
+rc = call bankExchange cpu run owner
+if rc != 1 goto bad
+# No user resume until the stopped continuation is neutral, including on
+# a tick, a voluntary yield and a switch from a retired task.
+rc = call bankReset cpu code
+if rc != 1 goto bad
+same:
+return 0
+done:
+rc = call bankDrain
+return rc
+bad:
+return 257
+end

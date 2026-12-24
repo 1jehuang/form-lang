@@ -1,0 +1,83 @@
+import PortWord
+
+# The architecture compares every field write and its width, the ioctl
+# request and all five syscall arguments, including the syscall number.
+def Plan_bankMap (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (region vm id flags gpa span base : V) : R :=
+  let z := lit 0x0;
+  let submit := sys vm (lit 0x4020ae46) region z (lit 0x10) ret;
+  write32 region z id (write32 region (lit 0x4) flags
+    (write64 region (lit 0x8) gpa (write64 region (lit 0x10) span
+      (write64 region (lit 0x18) base submit))))
+
+def Plan_bankInstall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (map : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (vm ram limit top : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let start := lit 0x16d000;
+  let guard := fun (next : R) (rc : V) => eq rc z next (ret z);
+  let upper := map vm (lit 0x3) z limit (sat top limit) (plus ram limit) (guard (ret one));
+  map vm one z start (lit 0x293000) (plus ram start) (guard upper)
+
+def Plan_bankReplace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (map : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R) (vm ram limit top : V) : R :=
+  let z := lit 0x0;
+  let remove := fun (id : V) (next : R) => map vm id z z z z (fun (rc : V) => eq rc z next (ret z));
+  remove (lit 0x1) (remove (lit 0x3) (install vm ram limit top ret))
+
+def Plan_bankSeparate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a b top : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let good := ret (lit 0x1);
+  let x := plus a top;
+  let y := plus b top;
+  let apart := lt b x (lt a y bad good) good;
+  let spans := lt a x (lt b y apart bad) bad;
+  let aligned := eq (band (bor (bor a b) top) (lit 0xfff)) z spans bad;
+  eq a z bad (eq b z bad aligned)
+
+def Plan_bankMount (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (separate : V -> V -> V -> (V -> R) -> R)
+    (map : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R) (state vm a b image limit top : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let start := lit 0x16d000;
+  let archive := lit 0x400000;
+  let bad := ret z;
+  let guard := fun (wanted : V) (next : R) (rc : V) => eq rc wanted next bad;
+  let publish := write64 (plus a start) (lit 0x30) one
+    (write64 state (lit 0x18) b (write64 state (lit 0x20) limit (write64 state (lit 0x28) top
+      (write64 state (lit 0x30) vm (write64 state (lit 0x10) a (ret one))))));
+  let private := install vm a limit top (guard one publish);
+  let shared := map vm two two archive (sat limit archive) image (guard z private);
+  let boot := map vm z z z start a (guard z shared);
+  let vacant := read64 state (lit 0x10) (guard z boot);
+  let pair := fun (x y : V) (next : R) => separate x y top (guard one next);
+  let distinct := pair a b (pair a image (pair b image vacant));
+  let aligned := eq (band limit (lit 0xfff)) z distinct bad;
+  let sized := lt (lit 0x40400000) limit bad aligned;
+  lt (lit 0xc0000000) top bad (lt limit top (lt archive limit sized bad) bad)

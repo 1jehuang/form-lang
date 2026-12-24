@@ -1,0 +1,254 @@
+import LaunchCutRunFlow
+import LaunchCutPrefix
+
+def LCArgs (V R : Type1) : Type1 := V -> V -> V -> V -> V -> V -> V -> V -> V -> R
+def LCEnv (V R : Type1) : Type1 := V -> V -> V -> V -> V -> V -> V -> V -> R
+
+# Plug both finite unrollings into prepare and prepare into program. All
+# mode, memory, binding, base and wall slots are passed by the named plans.
+# The caller chooses independent observation depths, including zero.
+def lcProgramPath (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (compare : V -> V -> (V -> R) -> R) (complain : V -> (V -> R) -> R)
+    (bind : V -> V -> (V -> R) -> R) (decimal : V -> (V -> R) -> R)
+    (putEnv : V -> V -> (V -> R) -> R) (init : V -> (V -> R) -> R)
+    (wire : V -> V -> (V -> R) -> R) (number : V -> V -> V -> (V -> R) -> R)
+    (launch : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (parse : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (file : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (pair : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (select : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (single program : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (prepare copyArgs : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (copyEnv : V -> V -> V -> V -> V -> V -> V -> V -> R) (bad : R)
+    (help usage defaults zero env path lang home endFlag reportFlag inputFlag traceFlag tcgFlag kvmFlag pairFlag
+      ticksFlag wallFlag memoryFlag outputFlag envFlag dirFlag treeFlag elfFlag fileFlag
+      files one stdin basePack numbers invalid : V)
+    (count slot ticks trace memory accel envc bindings seen wall report cap : V)
+    (stop : R) (aFuel eFuel : LCFuel) : R :=
+  let emptyEnv := fun (s m a n b t p w : V) => stop;
+  let envStep := fun (more : LCEnv V R) => lcCopyEnv V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    compare complain bind decimal putEnv init wire number launch parse file pair select single program
+    prepare copyArgs more bad help usage defaults zero env path lang home endFlag reportFlag inputFlag
+    traceFlag tcgFlag kvmFlag pairFlag ticksFlag wallFlag memoryFlag outputFlag envFlag dirFlag treeFlag
+    elfFlag fileFlag files one stdin basePack numbers invalid;
+  let vars := lcPrefix (LCEnv V R) emptyEnv envStep eFuel;
+  let emptyArgs := fun (s m a e b n t p w : V) => stop;
+  let argStep := fun (more : LCArgs V R) => lcCopyArgs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    compare complain bind decimal putEnv init wire number launch parse file pair select single program
+    prepare more vars bad help usage defaults zero env path lang home endFlag reportFlag inputFlag
+    traceFlag tcgFlag kvmFlag pairFlag ticksFlag wallFlag memoryFlag outputFlag envFlag dirFlag treeFlag
+    elfFlag fileFlag files one stdin basePack numbers invalid;
+  let args := lcPrefix (LCArgs V R) emptyArgs argStep aFuel;
+  let refusal := lcBad V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    compare complain bind decimal putEnv init wire number launch parse file pair select single program
+    prepare copyArgs copyEnv bad help usage defaults zero env path lang home endFlag reportFlag inputFlag
+    traceFlag tcgFlag kvmFlag pairFlag ticksFlag wallFlag memoryFlag outputFlag envFlag dirFlag treeFlag
+    elfFlag fileFlag files one stdin basePack numbers invalid;
+  let start := lcPrepare V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    compare complain bind decimal putEnv init wire number launch parse file pair select single program
+    prepare args vars refusal help usage defaults zero env path lang home endFlag reportFlag inputFlag
+    traceFlag tcgFlag kvmFlag pairFlag ticksFlag wallFlag memoryFlag outputFlag envFlag dirFlag treeFlag
+    elfFlag fileFlag files one stdin basePack numbers invalid;
+  lcProgram V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    compare complain bind decimal putEnv init wire number launch parse file pair select single program
+    start args vars refusal help usage defaults zero env path lang home endFlag reportFlag inputFlag
+    traceFlag tcgFlag kvmFlag pairFlag ticksFlag wallFlag memoryFlag outputFlag envFlag dirFlag treeFlag
+    elfFlag fileFlag files one stdin basePack numbers invalid
+    count slot ticks trace memory accel envc bindings seen wall report cap
+
+# 0x58 excludes report, stdin and trace. Neither wireSet nor a call into
+# the single-job path has a rule. Each loop advances only its own slots.
+def LCProgramGrants (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (plus sat band : V -> V -> V) (read64 : V -> V -> (V -> R) -> R) (write64 : V -> V -> V -> R -> R)
+    (number : V -> V -> V -> (V -> R) -> R) (complain : V -> (V -> R) -> R)
+    (env basePack numbers invalid count slot ticks trace envc seen : V) (stop : R)
+    (same less : V -> V -> Prop) (PortOK : (R -> Prop) -> (R -> Prop) -> Prop)
+    (LaunchOK : V -> (R -> Prop) -> Prop) (Start : R -> Prop) (T : Prop) : Prop :=
+  let z := lit lc0x0;
+  let max := lit lc0x400;
+  let disallowed := band seen (lit lc0x58);
+  let reject := complain invalid ret;
+  let first := plus basePack (lit lc0x28);
+  let inc := fun (p : V) => plus p (lit lc0x8);
+  let dec := fun (n : V) => sat n (lit lc0x1);
+  let fields := number numbers count z;
+  let items := number (plus numbers (lit lc0x20)) envc z;
+  let write := write64 basePack;
+  let vector := LCVectorGrants V R same eq read64 write64 z inc dec;
+  let onward := fun (Env : V -> V -> V -> R -> Prop) (t : V) (P : R -> Prop) =>
+    forall (r : R), Env env envc t r -> P r;
+  forall (Ready Ticks Traced Counted : R -> Prop) (Count Vars : V -> R -> Prop)
+    (Args Env : V -> V -> V -> R -> Prop)
+    (test : PortSplit V R same eq Start) (bound : PortSplit V R less lt Start) (invalidArgs : Start reject)
+    (arm : PortNot (same count z) -> PortNot (less max count) -> same disallowed z -> PortOK Start Ready)
+    (budget : LCWrite R Ready Ticks (write (lit lc0x8) ticks))
+    (traceOK : LCWrite R Ticks Traced (write (lit lc0x10) trace))
+    (formatArgs : LCUse V R Traced Count fields)
+    (argc : forall (p : V), LCWrite R (Count p) Counted (write (lit lc0x18) p))
+    (formatEnv : LCUse V R Counted Vars items)
+    (envCount : forall (p : V), LCWrite R (Vars p) (Args slot count first) (write (lit lc0x20) p))
+    (pauseArgs : forall (s n t : V), Args s n t stop)
+    (pauseEnv : forall (s n t : V), Env s n t stop)
+    (moveArgs : LCOffer (vector Args (onward Env)))
+    (moveEnv : LCOffer (vector Env LaunchOK)), T
+
+def LCProgramSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (compare : V -> V -> (V -> R) -> R) (complain : V -> (V -> R) -> R)
+    (bind : V -> V -> (V -> R) -> R) (decimal : V -> (V -> R) -> R)
+    (putEnv : V -> V -> (V -> R) -> R) (init : V -> (V -> R) -> R)
+    (wire : V -> V -> (V -> R) -> R) (number : V -> V -> V -> (V -> R) -> R)
+    (launch : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (parse : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (file : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (pair : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (select : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (single program : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (prepare copyArgs : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (copyEnv : V -> V -> V -> V -> V -> V -> V -> V -> R) (bad : R)
+    (help usage defaults zero env path lang home endFlag reportFlag inputFlag traceFlag tcgFlag kvmFlag pairFlag
+      ticksFlag wallFlag memoryFlag outputFlag envFlag dirFlag treeFlag elfFlag fileFlag
+      files one stdin basePack numbers invalid : V)
+    (count slot ticks trace memory envc bindings seen wall report cap : V) (stop : R) (aFuel eFuel : LCFuel)
+    (same less : V -> V -> Prop) (PortOK : (R -> Prop) -> (R -> Prop) -> Prop)
+    (LaunchOK : V -> (R -> Prop) -> Prop) (Start : R -> Prop)
+    (paired : same (lit lc0x3) (lit lc0x3))
+    (port : forall (P Q : R -> Prop), PortOK P Q -> LCConfirm V R same less eq lt
+      (ret (lit lc0x7e)) (lit lc0x1) P Q (init cap))
+    (execute : forall (table : V) (P : R -> Prop), LaunchOK table P ->
+      P (launch table basePack (lit lc0x3) memory wall bindings ret)),
+    LCProgramGrants V R lit ret eq lt plus sat band read64 write64 number complain
+      env basePack numbers invalid count slot ticks trace envc seen stop same less PortOK LaunchOK Start
+      (Start (lcProgramPath V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        compare complain bind decimal putEnv init wire number launch parse file pair select single program
+        prepare copyArgs copyEnv bad help usage defaults zero env path lang home endFlag reportFlag inputFlag
+        traceFlag tcgFlag kvmFlag pairFlag ticksFlag wallFlag memoryFlag outputFlag envFlag dirFlag treeFlag
+        elfFlag fileFlag files one stdin basePack numbers invalid
+        count slot ticks trace memory (lit lc0x3) envc bindings seen wall report cap stop aFuel eFuel))
+
+theorem lcProgramChecked : LCProgramSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (compare : V -> V -> (V -> R) -> R) (complain : V -> (V -> R) -> R)
+    (bind : V -> V -> (V -> R) -> R) (decimal : V -> (V -> R) -> R)
+    (putEnv : V -> V -> (V -> R) -> R) (init : V -> (V -> R) -> R)
+    (wire : V -> V -> (V -> R) -> R) (number : V -> V -> V -> (V -> R) -> R)
+    (launch : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (parse : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (file : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (pair : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (select : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (single program : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (prepare copyArgs : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (copyEnv : V -> V -> V -> V -> V -> V -> V -> V -> R) (bad : R)
+    (help usage defaults zero env path lang home endFlag reportFlag inputFlag traceFlag tcgFlag kvmFlag pairFlag
+      ticksFlag wallFlag memoryFlag outputFlag envFlag dirFlag treeFlag elfFlag fileFlag
+      files one stdin basePack numbers invalid : V)
+    (count slot ticks trace memory envc bindings seen wall report cap : V) (stop : R) (aFuel eFuel : LCFuel)
+    (same less : V -> V -> Prop) (PortOK : (R -> Prop) -> (R -> Prop) -> Prop)
+    (LaunchOK : V -> (R -> Prop) -> Prop) (Start : R -> Prop)
+    (paired : same (lit lc0x3) (lit lc0x3))
+    (port : forall (P Q : R -> Prop), PortOK P Q -> LCConfirm V R same less eq lt
+      (ret (lit lc0x7e)) (lit lc0x1) P Q (init cap))
+    (execute : forall (table : V) (P : R -> Prop), LaunchOK table P ->
+      P (launch table basePack (lit lc0x3) memory wall bindings ret)) =>
+  let z := lit lc0x0;
+  let max := lit lc0x400;
+  let disallowed := band seen (lit lc0x58);
+  let reject := complain invalid ret;
+  let first := plus basePack (lit lc0x28);
+  let inc := fun (p : V) => plus p (lit lc0x8);
+  let dec := fun (n : V) => sat n (lit lc0x1);
+  let fields := number numbers count z;
+  let items := number (plus numbers (lit lc0x20)) envc z;
+  let write := write64 basePack;
+  let vector := LCVectorGrants V R same eq read64 write64 z inc dec;
+  let onward := fun (Env : V -> V -> V -> R -> Prop) (t : V) (P : R -> Prop) =>
+    forall (r : R), Env env envc t r -> P r;
+  fun (Ready Ticks Traced Counted : R -> Prop) (Count Vars : V -> R -> Prop)
+    (Args Env : V -> V -> V -> R -> Prop)
+    (test : PortSplit V R same eq Start) (bound : PortSplit V R less lt Start) (invalidArgs : Start reject)
+    (arm : PortNot (same count z) -> PortNot (less max count) -> same disallowed z -> PortOK Start Ready)
+    (budget : LCWrite R Ready Ticks (write (lit lc0x8) ticks))
+    (traceOK : LCWrite R Ticks Traced (write (lit lc0x10) trace))
+    (formatArgs : LCUse V R Traced Count fields)
+    (argc : forall (p : V), LCWrite R (Count p) Counted (write (lit lc0x18) p))
+    (formatEnv : LCUse V R Counted Vars items)
+    (envCount : forall (p : V), LCWrite R (Vars p) (Args slot count first) (write (lit lc0x20) p))
+    (pauseArgs : forall (s n t : V), Args s n t stop)
+    (pauseEnv : forall (s n t : V), Env s n t stop)
+    (moveArgs : LCOffer (vector Args (onward Env)))
+    (moveEnv : LCOffer (vector Env LaunchOK)) =>
+  let emptyEnv := fun (s m a n b t p w : V) => stop;
+  let envStep := fun (more : LCEnv V R) => lcCopyEnv V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    compare complain bind decimal putEnv init wire number launch parse file pair select single program
+    prepare copyArgs more bad help usage defaults zero env path lang home endFlag reportFlag inputFlag
+    traceFlag tcgFlag kvmFlag pairFlag ticksFlag wallFlag memoryFlag outputFlag envFlag dirFlag treeFlag
+    elfFlag fileFlag files one stdin basePack numbers invalid;
+  let vars := lcPrefix (LCEnv V R) emptyEnv envStep eFuel;
+  let emptyArgs := fun (s m a e b n t p w : V) => stop;
+  let argStep := fun (more : LCArgs V R) => lcCopyArgs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    compare complain bind decimal putEnv init wire number launch parse file pair select single program
+    prepare more vars bad help usage defaults zero env path lang home endFlag reportFlag inputFlag
+    traceFlag tcgFlag kvmFlag pairFlag ticksFlag wallFlag memoryFlag outputFlag envFlag dirFlag treeFlag
+    elfFlag fileFlag files one stdin basePack numbers invalid;
+  let args := lcPrefix (LCArgs V R) emptyArgs argStep aFuel;
+  let three := lit lc0x3;
+  let yes := lit lc0x1;
+  let envBody := fun (h : LCEnv V R) (s n t : V) => h s memory three n bindings t basePack wall;
+  let argBody := fun (h : LCArgs V R) (s n t : V) => h s memory three envc bindings n t basePack wall;
+  let envSafe := fun (h : LCEnv V R) => forall (s n t : V), Env s n t (envBody h s n t);
+  let argSafe := fun (h : LCArgs V R) => forall (s n t : V), Args s n t (argBody h s n t);
+  let copy := lcVector V R same eq read64 write64 z inc dec;
+  let run := fun (t : V) => launch t basePack three memory wall bindings ret;
+  let envAdvance := fun (h : LCEnv V R) (safe : envSafe h) =>
+    copy Env LaunchOK moveEnv run execute (envBody h) safe;
+  let copiedEnv := lcPrefixSafe (LCEnv V R) emptyEnv envStep envSafe pauseEnv envAdvance eFuel;
+  let handoff := fun (t : V) => envBody vars env envc t;
+  let endArgs := fun (t : V) (P : R -> Prop) (pass : onward Env t P) => pass (handoff t) (copiedEnv env envc t);
+  let argAdvance := fun (h : LCArgs V R) (safe : argSafe h) =>
+    copy Args (onward Env) moveArgs handoff endArgs (argBody h) safe;
+  let copiedArgs := lcPrefixSafe (LCArgs V R) emptyArgs argStep argSafe pauseArgs argAdvance aFuel;
+  let begin := argBody args slot count first;
+  let varsField := fun (p : V) => write (lit lc0x20) p begin;
+  let last := items varsField;
+  let lastOK := formatEnv varsField (fun (p : V) => envCount p begin (copiedArgs slot count first));
+  let countField := fun (p : V) => write (lit lc0x18) p last;
+  let numbersOK := formatArgs countField (fun (p : V) => argc p last lastOK);
+  let setup := write (lit lc0x10) trace (fields countField);
+  let next := write (lit lc0x8) ticks setup;
+  let ready := budget setup (traceOK (fields countField) numbersOK);
+  let deny := ret (lit lc0x7e);
+  let ports := init cap (fun (rc : V) => eq rc yes next deny);
+  let ordinary := wire report cap (fun (rc : V) => eq rc yes next reject);
+  let pairOnly := eq disallowed z ports reject;
+  let selectMode := eq three three pairOnly ordinary;
+  let enter := fun (positive : PortNot (same count z)) (fit : PortNot (less max count)) (clear : same disallowed z) =>
+    lcConfirm V R same less eq lt deny yes Start Ready (init cap)
+      (port Start Ready (arm positive fit clear)) next ready;
+  let choose := fun (positive : PortNot (same count z)) (fit : PortNot (less max count)) =>
+    test three three pairOnly ordinary (fun (h : same three three) =>
+      test disallowed z ports reject (enter positive fit) (fun (no : PortNot (same disallowed z)) => invalidArgs))
+      (fun (no : PortNot (same three three)) => no paired (Start ordinary));
+  test count z reject (lt max count reject selectMode) (fun (empty : same count z) => invalidArgs)
+    (fun (positive : PortNot (same count z)) => bound max count reject selectMode
+      (fun (large : less max count) => invalidArgs) (choose positive))
