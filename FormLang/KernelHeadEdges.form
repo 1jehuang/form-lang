@@ -1,0 +1,121 @@
+import KernelHeadGuard
+
+def khTarget (pc : Nat) (sign mag : N) : Nat :=
+  pick Nat (neq sign nz) (add pc (khMag mag)) (natSub pc (khMag mag))
+def khEdges (P : Nat -> Prop) (pc : Nat) (r : ProgRow) : Prop :=
+  pick Prop (neq (prOp r) (n1 (n1 (n1 nz)))) (P (khTarget pc (prD r) (prA r)))
+    (And (P (succ pc)) (pick Prop (neq (prOp r) (n0 (n1 (n1 nz)))) (P (khTarget pc (prA r) (prB r))) Truth))
+
+def khAt (P : Nat -> Prop) : ProgStep -> Prop := khPost (fun (n : Nat) (t : ProgState) => P n)
+theorem khRev (x y : Bit) (h : Same x y) : Same y x := h (fun (z : Bit) => Same z x) (fun (P : Bit -> Prop) (q : P x) => q)
+theorem khSelect (P : Nat -> Prop) (b : Bit) (x y : ProgStep)
+    (l : Holds b -> khAt P x) (r : Same b no -> khAt P y) : khAt P (pick ProgStep b x y) :=
+  let Q := fun (i : Bit) => khAt P (pick ProgStep i x y);
+  bit_cases b (Q b) (fun (h : Holds b) => khRev b yes h Q (l h))
+    (fun (h : Same b no) => khRev b no h Q (r h))
+theorem khBoth (P : Nat -> Prop) (b : Bit) (x y : ProgStep)
+    (l : khAt P x) (r : khAt P y) : khAt P (pick ProgStep b x y) :=
+  khSelect P b x y (fun (h : Holds b) => l) (fun (h : Same b no) => r)
+theorem khGuard (P : Nat -> Prop) (b : Bit) (x : ProgStep) (h : khAt P x) : khAt P (prScGuard b x) :=
+  khBoth P b x prStuck h truth
+
+theorem khBranchAt (P : Nat -> Prop) (pc : Nat) (s : ProgState) (take : Bit) (sign mag : N)
+    (h : P (pick Nat take (khTarget pc sign mag) (succ pc))) : khAt P (prScBranch pc s take sign mag) :=
+  let k := khMag mag;
+  let back := andB (neq sign (n1 nz)) (andB (notB (isZero k)) (leb k pc));
+  khGuard P (andB (khFits mag) (pick Bit (neq sign nz) yes back))
+    (prGo (pick Nat take (khTarget pc sign mag) (succ pc)) s brC) h
+
+theorem khSmallAt (P : Nat -> Prop) (pc : Nat) (s : ProgState) (load : Bit) (d a : Nat) (w : N)
+    (h : P (succ pc)) : khAt P (prScSmall pc s load d a w) :=
+  let byte := neq w nz;
+  let half := neq w (n1 nz);
+  let k := pick SW byte b1 (pick SW half b2 b4);
+  let align := pick Nat byte zero (pick Nat half one two);
+  let bits := mul (succ seven) (pick Nat byte one (pick Nat half two four));
+  let addr := prRead s (pick Nat load a d);
+  let key := shrK three addr;
+  let off := mul (succ seven) (val (lowK three addr));
+  let old := prLoad s key;
+  let x := prGo (succ pc) (prSet s d (lowK bits (shrK off old))) (bcost (ldw k d a));
+  let y := prGo (succ pc) (prStore s key (prScSlice off bits old (prRead s a))) (bcost (stw k d a));
+  let ok := neq (lowK align addr) nz;
+  khGuard P (pick Bit byte yes (pick Bit half yes (neq w c2))) (prScGuard ok (pick ProgStep load x y))
+    (khGuard P ok (pick ProgStep load x y) (khBoth P load x y h h))
+
+theorem khPairAt (P : Nat -> Prop) (pc : Nat) (s : ProgState) (op : N) (d a : Nat) (b : N)
+    (h : P (succ pc)) : khAt P (prScPair pc s op d a b) :=
+  let j := prScIndex b;
+  let x := prRead s a;
+  let y := prRead s j;
+  let next := succ pc;
+  let plus := prGo next (prSet s d (prAdd x y)) (bcost (iadd d a j));
+  let minus := prGo next (prSet s d (prSub x y)) (bcost (isub d a j));
+  let read := prGo next (prSet s d (prLoad s x)) (bcost (ld d a));
+  let write := prGo next (prStore s (prRead s d) x) (bcost (st d a));
+  let store := prScSmall pc s no d a b;
+  let load := prScSmall pc s yes d a b;
+  let u := pick ProgStep (neq op (n1 (n0 c2))) store prStuck;
+  let v := pick ProgStep (neq op (n0 (n0 c2))) load u;
+  let w := pick ProgStep (neq op (n0 c2)) (prScGuard (neq b nz) write) v;
+  let z := pick ProgStep (neq op (n1 (n1 nz))) (prScGuard (neq b nz) read) w;
+  let t := pick ProgStep (neq op c2) (prScGuard (prScReg b) minus) z;
+  khBoth P (neq op (n1 nz)) (prScGuard (prScReg b) plus) t (khGuard P (prScReg b) plus h)
+    (khBoth P (neq op c2) (prScGuard (prScReg b) minus) z (khGuard P (prScReg b) minus h)
+    (khBoth P (neq op (n1 (n1 nz))) (prScGuard (neq b nz) read) w (khGuard P (neq b nz) read h)
+    (khBoth P (neq op (n0 c2)) (prScGuard (neq b nz) write) v (khGuard P (neq b nz) write h)
+    (khBoth P (neq op (n0 (n0 c2))) load u (khSmallAt P pc s yes d a b h)
+    (khBoth P (neq op (n1 (n0 c2))) store prStuck (khSmallAt P pc s no d a b h) truth)))))
+
+# A fence falls through before the jump decoder runs. Their opcodes differ
+# even if op has redundant high zeros.
+theorem khFenceNext (P : Nat -> Prop) (pc : Nat) (r : ProgRow) (h : khEdges P pc r)
+    (f : Holds (neq (prOp r) (n1 c2))) : P (succ pc) :=
+  let op := prOp r;
+  let j := neq op (n1 (n1 (n1 nz)));
+  let Q := pick Prop (neq op (n0 (n1 (n1 nz)))) (P (khTarget pc (prA r) (prB r))) Truth;
+  let R := fun (i : Nat) => pick Prop (isZero (natSub i five)) Truth (P (succ pc));
+  bit_cases j (P (succ pc))
+    (fun (e : Holds j) => neq_sound op (n1 (n1 (n1 nz))) e R
+      (@eq_symm Nat (val op) five (neq_sound op (n1 c2) f) R truth))
+    (fun (e : Same j no) => e (fun (i : Bit) => pick Prop i (P (khTarget pc (prD r) (prA r))) (And (P (succ pc)) Q)) h
+      (P (succ pc)) (fun (x : P (succ pc)) (y : Q) => x))
+
+theorem kh_edges (P : Nat -> Prop) (pc : Nat) (r : ProgRow) (s : ProgState) (h : khEdges P pc r) :
+    khPost (fun (n : Nat) (t : ProgState) => P n) (prScalar pc r s) :=
+  let op := prOp r;
+  let d := prD r;
+  let a := prA r;
+  let b := prB r;
+  let i := prScIndex d;
+  let f := neq op (n1 c2);
+  let j := neq op (n1 (n1 (n1 nz)));
+  let c := neq op (n0 (n1 (n1 nz)));
+  let take := neq (prRead s i) nz;
+  let target := khTarget pc a b;
+  let Q := pick Prop c (P target) Truth;
+  let E := fun (z : Bit) => pick Prop z (P (khTarget pc d a)) (And (P (succ pc)) Q);
+  let pair := prScPair pc s op i (prScIndex a) b;
+  let branch := prScBranch pc s take a b;
+  let tail := pick ProgStep c branch (prScGuard (prScReg a) pair);
+  let imm := prGo (succ pc) (prSet s i a) (bcost (li i zero));
+  let fits := andB (neq b nz) (leb (nlen (prTrim a)) pr64);
+  let body := pick ProgStep (neq op nz) (prScGuard fits imm) tail;
+  let jump := prScBranch pc s yes d a;
+  let rest := pick ProgStep j (prScGuard (neq b nz) jump) (prScGuard (prScReg d) body);
+  let clean := andB (neq d nz) (andB (neq a nz) (neq b nz));
+  let barrier := prGo (succ pc) s (bcost fence);
+  khSelect P f (prScGuard clean barrier) rest
+    (fun (hf : Holds f) => khGuard P clean barrier (khFenceNext P pc r h hf))
+    (fun (nf : Same f no) => khSelect P j (prScGuard (neq b nz) jump) (prScGuard (prScReg d) body)
+      (fun (hj : Holds j) => khGuard P (neq b nz) jump (khBranchAt P pc s yes d a (hj E h)))
+      (fun (nj : Same j no) => nj E h (khAt P (prScGuard (prScReg d) body))
+        (fun (next : P (succ pc)) (cond : Q) => khGuard P (prScReg d) body
+          (khBoth P (neq op nz) (prScGuard fits imm) tail (khGuard P fits imm next)
+            (khSelect P c branch (prScGuard (prScReg a) pair)
+              (fun (hc : Holds c) => khBranchAt P pc s take a b
+                (let T := fun (z : Bit) => P (pick Nat z target (succ pc));
+                 bit_cases take (T take)
+                   (fun (ht : Holds take) => khRev take yes ht T (hc (fun (z : Bit) => pick Prop z (P target) Truth) cond))
+                   (fun (nt : Same take no) => khRev take no nt T next)))
+              (fun (nc : Same c no) => khGuard P (prScReg a) pair (khPairAt P pc s op i (prScIndex a) b next)))))))
