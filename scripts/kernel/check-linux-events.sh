@@ -6,7 +6,12 @@
 set -euo pipefail
 export LC_ALL=C
 root=$(cd "$(dirname "$0")/../.." && pwd)
-awkfile=$root/scripts/kernel/LinuxEvents.awk
+src=$root/scripts/kernel
+q=$src/machine
+awkfile=$src/LinuxEvents.awk
+# The caller may request the reviewed launcher map in its private build.
+launcher=
+if [[ $1 == --launcher ]]; then launcher=$2; shift 2; [[ ! -e $launcher && ! -L $launcher ]]; fi
 d=$(mktemp -d "${TMPDIR:-/tmp}/linux-events.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
 (( $# && $# % 2 == 0 ))
@@ -60,6 +65,21 @@ while (( $# )); do
     objdump -fhdwz -M att -- "$elf" | awk -v name="$names" -f "$awkfile" >"$d/trace"
     hash=$(cat -- "$elf" "$d/trace" | sha256sum)
     [[ ${hash%% *} == "${pin[$names]}" ]] || { echo "LinuxEvents: stale ELF or effects: $names" >&2; exit 1; }
+    # Reuse the production proof quotation for the row/procedure partition.
+    # The raw gaps are the fixed trusted Linux assembly, never ordinary rows.
+    w=$d/${#seen[@]}
+    mkdir "$w"
+    od -An -v -tx1 -- "$elf" > "$w/bytes"
+    nm -n -- "$elf" > "$w/symbols"
+    awk -v dump="$w/bytes" -v names="$w/symbols" -v dir="$src" \
+        -v roots="${names//,/ }" -v artifact="$elf" -v intervals="$w/rows" \
+        -f "$q/QuoteNumbers.awk" -f "$q/QuoteSource.awk" -f "$q/QuoteElf.awk" \
+        -f "$q/QuoteGlobals.awk" -f "$q/QuoteRows.awk" -f "$q/QuoteImage.awk" \
+        -f "$src/LinuxRows.awk" > /dev/null
+    awk -v boundary="$w/raw" -v ordinary="$w/ordinary" \
+        -f "$src/Templates.awk" -f "$src/LinuxSites.awk" "$w/rows" "$d/trace"
+    bash "$src/check-image.sh" "$elf" "$d/trace" "$w" "$names"
+    if [[ $names == Run,* ]]; then snapshot=$w/image; fi
     cat "$d/trace" >>"$d/all"
     echo end >>"$d/all"
 done
@@ -75,3 +95,7 @@ awk 'NR==FNR {need[$1]=$2; n+=$2*length(substr($1,9)); next}
           print "Linux host tools: " n " instructions, " proofs " Form effect proofs"}' \
     total="$(awk 'length($1)==1 {n++} END{print n}' "$d/all")" "$d/need" "$d/log"
 sha256sum -- "${files[@]}" | cmp - "$d/seal"
+if [[ -n $launcher ]]; then
+    [[ -s $snapshot ]]
+    ( set -C; cat "$snapshot" > "$launcher" )
+fi

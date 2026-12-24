@@ -3190,15 +3190,26 @@ os.execv(form, args)
         script = src / 'build.sh'
         proofs = src / 'machine'
         shutil.copytree(CHECK.parent, proofs)
-        for name in ('build.sh', 'Build.form', 'check-work.sh', 'Work.awk'):
+        # Exercise the entire normal publisher, including the real first
+        # machine check for the re-pinned negative control.
+        for name in ('build.sh', 'Build.form'):
             shutil.copyfile(CHECK.parent.parent / name, src / name)
+
+        # Let Bash expand the actual pin list, including newly staged inputs.
+        model = src / 'check-model.sh'
+        shutil.copyfile(CHECK.parent.parent / model.name, model)
+        inputs = model.read_text().split('inputs() (', 1)[1].split('\n)', 1)[0]
+        args = inputs.split('sha256sum -- ', 1)[1].rsplit('| sha256sum', 1)[0]
+        paths = subprocess.check_output(['bash', '-c', r"printf '%s\n' " + args], text=True)
+        for item in map(Path, paths.splitlines()):
+            target = self.work / item
+            target.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(item, target)
         adapters = src / 'fip'
         adapters.mkdir()
         for name in ('build.sh', 'link.sh', 'form-os.sh'):
             shutil.copyfile(CHECK.parent.parent / 'fip' / name, adapters / name)
         work_law = self.work / 'FormLang/SystemWork.form'
-        work_law.parent.mkdir(exist_ok=True)
-        shutil.copyfile('FormLang/SystemWork.form', work_law)
         printer = Path('scripts/kprint/inputs.sha256')
         for item in [printer, *(Path(line.split()[1]) for line in printer.read_text().splitlines())]:
             target = self.work / item
@@ -3235,7 +3246,8 @@ os.execv(form, args)
             reject('missing or mismatched form digest')
 
         manifest.write_bytes(original)
-        for item in (work_law, src / 'Work.awk', src / 'check-work.sh'):
+        for item in (model, work_law, src / 'Work.awk', src / 'check-work.sh',
+                     src / 'Templates.awk', src / 'LinuxRows.awk', src / 'LinuxSites.awk'):
             before = item.read_bytes()
             item.write_bytes(before + b'# changed\n')
             reject('missing or changed work evidence')
@@ -3268,7 +3280,7 @@ os.execv(form, args)
         # PUSH operand prove that it saved BP.
         self.assertIn(pin, script.read_text())
         script.write_text(script.read_text().replace(pin, digest()))
-        reject(PROOF)
+        reject('declaration xFrameBody failed type checking')
 
     def test_stack_receipts(self):
         script = self.staged_checker()

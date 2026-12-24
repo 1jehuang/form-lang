@@ -12,7 +12,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 d=$(mktemp -d "${TMPDIR:-/tmp}/form-work.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
 inputs() {
-  sha256sum -- "$1" "$2" "$root/form" "$root/FormLang/SystemWork.form" "$root/scripts/kernel/Work.awk"
+  sha256sum -- "$1" "$2" "$root/form" "$root/FormLang/SystemWork.form" "$root/scripts/kernel/Templates.awk" "$root/scripts/kernel/Work.awk"
 }
 seal=$(inputs "$@")
 cp "$root/FormLang/SystemWork.form" "$d/"
@@ -20,7 +20,7 @@ cp "$root/FormLang/SystemWork.form" "$d/"
   nm -g --defined-only -- "$1"
   echo DISASSEMBLY
   objdump -m i386:x86-64 -d -z -j .text --no-show-raw-insn -- "$1"
-} | awk -v plan="$plan" -f "$root/scripts/kernel/Work.awk" "$2" - > "$d/WorkProof.form"
+} | awk -v plan="$plan" -f "$root/scripts/kernel/Templates.awk" -f "$root/scripts/kernel/Work.awk" "$2" - > "$d/WorkProof.form"
 (
 # The proof graph shares earlier lemmas. Do not split a theorem RHS or
 # repeat dependencies: import each preceding chunk and check one root.

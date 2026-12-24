@@ -7,20 +7,20 @@ src=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$src/../.." && pwd)
 inputs() (
   cd "$root"
-  sha256sum -- FormLang/{BinNat,BinNatLeaf,EffectTape,EffectTapeLaws,Equality,ImageFold,IsaCost,IsaResource,MachineEvent,MachineEventLaws,NatDivMod,NatLin,NatMinMax,Native,PList,PListLeaf,Program,ProgramBase,ProgramBound,ProgramCharge,ProgramChargeLaws,ProgramChargeScalar,ProgramChargeVector,ProgramImage,ProgramPrefix,ProgramPrefixBounds,ProgramPrefixContracts,ProgramPrefixLaws,ProgramResult,ProgramScalar,ProgramTotal,ProgramTraffic,ProgramTrafficLaws,ProgramVector,ProgramWalk,ProgramWalkLaws,SystemAccess,SystemAccessLaws,SystemBits,SystemBitsLaws,SystemExample,SystemExec,SystemExecFrame,SystemImage,SystemImageLaws,SystemInstruction,SystemModel,SystemModelLaws,SystemPrefix,SystemPrefixLaws,SystemProgress,SystemProgressLaws,SystemRam,SystemRamLaws,SystemRegisters,SystemRegistersLaws,SystemSpace,SystemSpaceLaws,SystemText,SystemWord,SystemWordLaws,SystemWork,TsoBase,TsoLogic,X64Isa}.form \
-    scripts/kernel/{Work.awk,RawWork.awk,Effects.awk,Model.awk,Operands.awk,QuoteModel.awk,check-image.sh,check-work.sh,check-raw-work.sh,check-effects.sh,LinuxEvents.awk,check-linux-events.sh} | sha256sum
+  sha256sum -- FormLang/{BinNat,BinNatLeaf,EffectTape,EffectTapeLaws,Equality,ImageFold,IsaCost,IsaResource,MachineEvent,MachineEventLaws,NatDivMod,NatLin,NatMinMax,Native,PList,PListLeaf,Program,ProgramBase,ProgramBound,ProgramCharge,ProgramChargeLaws,ProgramChargeScalar,ProgramChargeVector,ProgramFootprint,ProgramFootprintLaws,ProgramImage,ProgramPrefix,ProgramPrefixBounds,ProgramPrefixContracts,ProgramPrefixLaws,ProgramResult,ProgramScalar,ProgramTotal,ProgramTraffic,ProgramTrafficLaws,ProgramVector,ProgramWalk,ProgramWalkLaws,SystemAccess,SystemAccessLaws,SystemBits,SystemBitsLaws,SystemDependency,SystemDependencyLaws,SystemExample,SystemExec,SystemExecFrame,SystemImage,SystemImageLaws,SystemInstruction,SystemModel,SystemModelLaws,SystemPrefix,SystemPrefixLaws,SystemProgress,SystemProgressLaws,SystemRam,SystemRamLaws,SystemRegisters,SystemRegistersLaws,SystemSpace,SystemSpaceLaws,SystemText,SystemUse,SystemUseLaws,SystemWord,SystemWordLaws,SystemWork,TsoBase,TsoLogic,X64Isa}.form \
+    scripts/kernel/{Templates.awk,LinuxRows.awk,LinuxSites.awk,Work.awk,RawWork.awk,Effects.awk,Model.awk,Operands.awk,QuoteModel.awk,check-image.sh,check-work.sh,check-raw-work.sh,check-effects.sh,LinuxEvents.awk,check-linux-events.sh} | sha256sum
 )
 verify() {
   local work
   work=$(inputs)
-  [[ ${work%% *} == 4c5aeff0828d6f125c5c68c3ea1402a946fa30cbb938661acdcdc3ecbe1fced6 ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
+  [[ ${work%% *} == b1cba88e6c0a7a8f68a67bd65c014d599aa9b25e471b630a4d2e09aaf4bcca44 ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
 }
 verify
 if [[ $# == 1 && $1 == --preflight ]]; then
-  for name in ProgramPrefixBounds ProgramTrafficLaws MachineEventLaws EffectTapeLaws SystemAccessLaws SystemSpaceLaws SystemModelLaws SystemProgressLaws SystemRegistersLaws SystemRamLaws SystemWordLaws SystemBitsLaws SystemExecFrame SystemExample SystemText; do
+  for name in ProgramPrefixBounds ProgramTrafficLaws MachineEventLaws EffectTapeLaws SystemAccessLaws SystemSpaceLaws SystemModelLaws SystemProgressLaws SystemRegistersLaws SystemRamLaws SystemWordLaws SystemBitsLaws SystemExecFrame SystemExample SystemText SystemUseLaws SystemDependencyLaws ProgramFootprintLaws; do
     "$root/form" --check "$root/FormLang/$name.form"
   done | awk '$1=="checked" && $3=="by" && $4=="term" {got[$2]=1}
-     END {split("pxExact pxReadsBill pxWritesBill meImageBytes meWidth_f meWidth_g meWidth_y meWidth_z meWidth_n etSteps etReads etWrites spProjection saComposition saConservation spaceConservation sxMeter sxExact sxOn_frame sxOn_denied sw_sub_wrap sbxPeriod srStore_outside sorgAppend spInfiniteWork spStable srSplit srByte_bound siExact siAppendIp siFault siReturn siBadReturn siTextAppend siTextAddress siObserved exReturned exDeniedFault pxSatisfies pxReturns pxFinishes pxWithin",req)
+     END {split("pxExact pxReadsBill pxWritesBill meImageBytes meWidth_f meWidth_g meWidth_y meWidth_z meWidth_n etSteps etReads etWrites spProjection saComposition saConservation spaceConservation sxMeter sxExact sxOn_frame sxOn_denied sw_sub_wrap sbxPeriod srStore_outside sorgAppend spInfiniteWork spStable srSplit srByte_bound siExact siAppendIp siFault siReturn siBadReturn siTextAppend siTextAddress siObserved exReturned exDeniedFault pxSatisfies pxReturns pxFinishes pxWithin suProjection suDecompose sdConserve sdRunConserve sdBound pxConservation pxUpper",req)
           for (i in req) if (!got[req[i]]) {print "missing model proof " req[i] > "/dev/stderr"; exit 1}}'
 else
   # check-model.sh ELF WORK [NEW-MODEL [NEW-SOURCE-DIRECTORY]]

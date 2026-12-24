@@ -1,0 +1,34 @@
+import SystemModel
+import SystemRegisters
+
+# Exact visit counts for may-use annotations, NOT retired accesses or
+# old-value dependencies. Includes faults and retries. SystemRegisters'
+# scratch CF/ZF restrictions and parent register convention apply unchanged.
+# External contracts supply a may-set per raw or interrupt edge separately.
+# Direction yes = read, no = write. Use the executing machine's code map.
+def SuExternal : Type := SpConfig -> MeTag -> NList -> Nat -> Bit -> Nat -> Bit
+def SuQuery : Type := Bit -> Nat -> Bit
+def SuVisit : Type := SpConfig -> Bit -> MeTag -> NList -> Nat -> SuQuery
+
+def suVisit (code : SxCode) (raw env : SuExternal) : SuVisit :=
+  fun (c : SpConfig) (async : Bit) (t : MeTag) (a : NList) (k : Nat) =>
+    pick SuQuery async (env c t a k)
+      (spconfigRec (fun (d : SpConfig) => SuQuery)
+        (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+          sxSiteRec (fun (site : SxSite) => SuQuery)
+            (fun (op : SoOp) (x frame : Nat) (bytes : NList) (rd : Bit) =>
+              pick (Nat -> Bit) rd (soReads op) (soWrites op))
+            (fun (tag : MeTag) (bytes : NList) => raw c tag bytes k) (code pc)) c)
+
+def suEnd (c : SpConfig) : Nat := zero
+def suJoin (v : SuVisit) (rd : Bit) (r : Nat) : SpJoin Nat :=
+  fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k n : Nat) =>
+    add n (pick Nat (v c b t a k rd r) one zero)
+def suCount (v : SuVisit) (rd : Bit) (r : Nat) : SpHistory -> Nat :=
+  spFold Nat suEnd (suJoin v rd r)
+
+# Footprint pressure: distinct slots touched in either direction in the
+# prefix, not simultaneous liveness. Bound 9 for GPRs, 11 including flags.
+def suPressure (v : SuVisit) (h : SpHistory) : Nat -> Nat :=
+  natRec (fun (n : Nat) => Nat) zero (fun (r n : Nat) =>
+    pick Nat (andB (isZero (suCount v yes r h)) (isZero (suCount v no r h))) n (succ n))

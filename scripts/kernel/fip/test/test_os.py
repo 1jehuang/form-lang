@@ -9,7 +9,7 @@ import tempfile
 
 FIP = Path(__file__).resolve().parents[1]
 BIN = FIP.parents[2] / '.lake/serverless'
-FILES = ('form-kernel', 'form-kernel.elf', 'form-kernel.work', 'form-kernel.model',
+FILES = ('form-kernel', 'form-kernel.host.model', 'form-kernel.elf', 'form-kernel.work', 'form-kernel.model',
          'form-fip', 'form-fip.work', 'form-fip.model')
 INSTALL = FIP / 'install.sh'
 TITLE = ('stage=title', FIP / 'initial',

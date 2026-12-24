@@ -34,6 +34,7 @@ NR==1 {
     base=addr($2); end=base+addr($3); entry=addr($4); elf=$5; ledger=$6
     # The boot magic, flags and checksum have their own mandatory check.
     if (base==1048576 && entry==base+12) skip=12
+    else if (layout=="PrivateProbe" && base==4210688 && entry==base && end==base+3650) skip=0
     else if (base!=4198400) fail("unknown text layout")
     pc=base; first=base+skip; next
 }

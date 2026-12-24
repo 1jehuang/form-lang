@@ -1,0 +1,38 @@
+import SystemDependency
+import NatLin
+
+def sdHistInd : forall (C : SpHistory -> Prop), (forall (c : SpConfig), C (spEnd c)) ->
+  (forall (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory), C h -> C (spMore c b t a k h)) -> forall (h : SpHistory), C h := %rec
+
+# Independent fold over original visits charging only their subtrees.
+def sdExtra (f : SdPrice) (g : SdWorldPrice) (plan : SdPlan) (d : Nat) (code : SxCode) : SpHistory -> Nat :=
+  spHistRec (fun (h : SpHistory) => Nat) (fun (c : SpConfig) => zero)
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory) (r : Nat) =>
+      add r (sdBill f g (pick SdTrace (sdOutside code c b) (sdExpand plan d (plan code c b t a k h)) sdLocal)))
+
+def SdExact (f : SdPrice) (g : SdWorldPrice) (plan : SdPlan) (d : Nat) (code : SxCode) (h : SpHistory) : Prop :=
+  Eq Nat (sdBill f g (sdWalk plan (sdExpand plan d) code h)) (add (spTotal f h) (sdExtra f g plan d code h))
+
+theorem sdConserve (f : SdPrice) (g : SdWorldPrice) (plan : SdPlan) (d : Nat) (code : SxCode) :
+    forall (h : SpHistory), SdExact f g plan d code h :=
+  sdHistInd (SdExact f g plan d code) (fun (c : SpConfig) => eq_refl zero)
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory) (ih : SdExact f g plan d code h) =>
+      let x := spTotal f h;
+      let y := sdExtra f g plan d code h;
+      let u := sdBill f g (pick SdTrace (sdOutside code c b) (sdExpand plan d (plan code c b t a k h)) sdLocal);
+      let v := sdBill f g (sdWalk plan (sdExpand plan d) code h);
+      let w := add (f t k) u;
+      @eq_trans Nat (add v w) (add (add x y) w) (add (add x (f t k)) (add y u))
+        (@eq_congr Nat Nat v (add x y) (fun (z : Nat) => add z w) ih) (add4 x y (f t k) u))
+
+theorem sdRunConserve (f : SdPrice) (g : SdWorldPrice) (plan : SdPlan) (d : Nat)
+    (code : SxCode) (ip : SpMap) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (n : Nat) (c : SpConfig) :
+    Eq Nat (sdBill f g (sdExpand plan (succ d) (sdLower code ip p raw irq env n c)))
+      (add (spTotal f (spRun (sxMachine code ip p raw irq env) n c))
+        (sdExtra f g plan d code (spRun (sxMachine code ip p raw irq env) n c))) :=
+  sdConserve f g plan d code (spRun (sxMachine code ip p raw irq env) n c)
+
+theorem sdBound (f : SdPrice) (g : SdWorldPrice) (plan : SdPlan) (d : Nat) (code : SxCode) (h : SpHistory) :
+    Le (spTotal f h) (sdBill f g (sdWalk plan (sdExpand plan d) code h)) :=
+  @eq_symm Nat (sdBill f g (sdWalk plan (sdExpand plan d) code h)) (add (spTotal f h) (sdExtra f g plan d code h))
+    (sdConserve f g plan d code h) (fun (z : Nat) => Le (spTotal f h) z) (le_add_r (spTotal f h) (sdExtra f g plan d code h))

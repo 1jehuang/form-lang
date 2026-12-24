@@ -103,15 +103,15 @@ if $os; then
     # measured work report, host launcher and group together. Only canonical
     # hex, digits and the restricted display labels reach the template.
     cp -- "$here/form-os.sh" "$work/adapter"
-    [[ $(cd "$work" && sha256sum -- adapter) == 'd579633fbee8cc3d0d51f2e3ed9783efeb074f4fa49977f7e1874a3dbca6ca33  adapter' ]] ||
+    [[ $(cd "$work" && sha256sum -- adapter) == '32330aea57bce28f5ecc509ff738c43b4f575f6464706b3a07d6c6ce70bef879  adapter' ]] ||
         fail 'changed OS adapter'
     mkdir "$work/boot"
-    for file in form-kernel form-kernel.elf form-kernel.work form-kernel.model; do
+    for file in form-kernel form-kernel.host.model form-kernel.elf form-kernel.work form-kernel.model; do
         [[ -s $out/$file && ! -L $out/$file ]] || fail 'missing OS artifacts'
         cp -- "$out/$file" "$work/boot/"
     done
     cp -- "$work/form-fip" "$work/form-fip.work" "$work/form-fip.model" "$work/boot/"
-    stamp=$(cd "$work/boot" && sha256sum -- form-kernel form-kernel.elf form-kernel.work form-kernel.model form-fip form-fip.work form-fip.model | sha256sum)
+    stamp=$(cd "$work/boot" && sha256sum -- form-kernel form-kernel.host.model form-kernel.elf form-kernel.work form-kernel.model form-fip form-fip.work form-fip.model | sha256sum)
     sed -e "s/@STAMP@/${stamp%% *}/g" -e "s/@PROFILE@/${composed%% *}/g" \
         -e "s/@STAGE@/${labels[stage]}/g" -e "s/@TOOL@/${labels[tool]}/g" \
         -e "s/@KEYS@/${labels[keys]}/g" -e "s/@REPLY@/${labels[reply]}/g" \

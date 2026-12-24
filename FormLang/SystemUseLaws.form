@@ -1,0 +1,35 @@
+import SystemUse
+import SystemPrefixLaws
+import SystemExample
+
+theorem suProjection (code : SxCode) (ip : SpMap) (permit : SxPermit) (raw : SpEval)
+    (interrupt : SpConfig -> Bit) (env : SpEnv) (boundary async : SuExternal)
+    (rd : Bit) (r n : Nat) (c : SpConfig) :
+    Eq Nat (suCount (suVisit code boundary async) rd r (spRun (sxMachine code ip permit raw interrupt env) n c))
+      (spStream Nat suEnd (suJoin (suVisit code boundary async) rd r) (sxMachine code ip permit raw interrupt env) n c) :=
+  spProjection Nat suEnd (suJoin (suVisit code boundary async) rd r) (sxMachine code ip permit raw interrupt env) n c
+
+# Edge concatenation only. For an execution split, restart at the endpoint.
+def suConcat (left right : SpHistory) : SpHistory :=
+  spFold SpHistory (fun (c : SpConfig) => right) spMore left
+def suInd : forall (C : SpHistory -> Prop), (forall (c : SpConfig), C (spEnd c)) ->
+  (forall (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory), C h -> C (spMore c b t a k h)) -> forall (h : SpHistory), C h := %rec
+
+theorem suDecompose (v : SuVisit) (rd : Bit) (r : Nat) (left right : SpHistory) :
+    Eq Nat (suCount v rd r (suConcat left right)) (add (suCount v rd r right) (suCount v rd r left)) :=
+  let f := suCount v rd r;
+  let y := f right;
+  let P := fun (h : SpHistory) => Eq Nat (f (suConcat h right)) (add y (f h));
+  suInd P (fun (c : SpConfig) => eq_refl y)
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory) (ih : P h) =>
+      let z := pick Nat (v c b t a k rd r) one zero;
+      let x := f (suConcat h right);
+      @eq_trans Nat (add x z) (add (add y (f h)) z) (add y (add (f h) z))
+        (@eq_congr Nat Nat x (add y (f h)) (fun (m : Nat) => add m z) ih)
+        (add_assoc y (f h) z)) left
+
+theorem suCall (raw env : SuExternal) : Eq Nat (suCount (suVisit exCallCode raw env) no seven exCall) two := eq_refl two
+theorem suCallPressure (raw env : SuExternal) : Eq Nat (suPressure (suVisit exCallCode raw env) exCall (succ eight)) one := eq_refl one
+theorem suDenied (raw env : SuExternal) : Eq Nat (suCount (suVisit exDeniedCode raw env) no zero exDenied) one := eq_refl one
+theorem suAdd (raw env : SuExternal) : Eq Nat (suCount (suVisit (fun (i : Nat) => exOp so_A zero) raw env) yes one
+    (exOne yes so_A (exStart two three nil))) one := eq_refl one

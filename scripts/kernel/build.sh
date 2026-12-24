@@ -35,8 +35,7 @@ check_inputs() (
   }
   # Pin the entire work gate, including the models and all its adapters.
   work=$(sha256sum -- "$src/check-model.sh")
-  [[ $work == 06751a9e9a95d24e8d41f8ed5bdda7d03bdf8d9f94ec098aeb462725599eca8c* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
-  bash "$src/check-model.sh" --preflight
+  [[ $work == 6dbe5266e9b87d4033655d71c64aac668810e7f75255a700fbcd0abbf2fa6c38* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
   # Pin the entire print proof closure and the transport, not an answer
   # computed for some previous ELF. Recheck both before publication.
   if ! printer=$(sha256sum -- scripts/kprint/inputs.sha256) ||
@@ -47,9 +46,11 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != 8ed9ac32888f96aeb640c120f510eff1443a451072712aff8292a01ee3d8acc6 ]]; then
+     [[ ${adapters%% *} != 340d60eb9185101b00a16416a938bc5cbd015b234ea6aa2ef885340fa406f5c9 ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
+  # Avoid invoking the proof checker for manifests we already reject.
+  bash "$src/check-model.sh" --preflight
 )
 check_inputs
 echo 'form: OK'
@@ -105,7 +106,9 @@ build_abi() (
     check_bytes linux "$@"
     # Independent metering of the entire trusted host text, including raw
     # Linux boundaries. This does not discharge source-level obligations.
-    TMPDIR="$d" bash "$src/check-linux-events.sh" "$@"
+    local ledger=()
+    if (( $#>2 )); then ledger=(--launcher "$d/abi/form-kernel.host.model"); fi
+    TMPDIR="$d" bash "$src/check-linux-events.sh" "${ledger[@]}" "$@"
     if $reference; then
       cd "$root"
       lake env lean --run scripts/kernel/CheckSystems.lean "$src" "$@"
@@ -191,7 +194,7 @@ build_abi() (
   # admission before publishing any result from this invocation.
   bash "$src/fip/build.sh" --os "$d/abi"
   bash "$src/tenant/build.sh" "$d/abi"
-  native=$(sha256sum -- form-kernel form-tenant form-tenant.work form-tenant.model form-fip form-fip.work form-fip.model form-os)
+  native=$(sha256sum -- form-kernel form-kernel.host.model form-tenant form-tenant.work form-tenant.model form-fip form-fip.work form-fip.model form-os)
   # Do this last. No guest bytes are run above. Form compares the .s
   # files given to as, the guest sources, the linked file and every
   # generated proof again after all its checker processes have exited.
@@ -201,13 +204,13 @@ build_abi() (
      $(sha256sum -- form-kernel.model) == "$map_seal" ]] || {
     echo 'Form Kernel: linked image, work report or executable model changed' >&2; exit 1;
   }
-  [[ $(sha256sum -- form-kernel form-tenant form-tenant.work form-tenant.model form-fip form-fip.work form-fip.model form-os) == "$native" ]] || {
+  [[ $(sha256sum -- form-kernel form-kernel.host.model form-tenant form-tenant.work form-tenant.model form-fip form-fip.work form-fip.model form-os) == "$native" ]] || {
     echo 'Form Kernel: host launcher or native OS changed' >&2; exit 1;
   }
   TMPDIR="$d" ./form-os check
   # Publish the seal last: a partial update cannot be mistaken for a
   # coherent Form OS image by the old or the new adapter.
-  for name in seal pack Build "${probes[@]}" form-tenant form-tenant.work form-tenant.model form-fip form-fip.work form-fip.model form-kernel.work form-kernel.model form-kernel.elf form-kernel form-os; do
+  for name in seal pack Build "${probes[@]}" form-tenant form-tenant.work form-tenant.model form-fip form-fip.work form-fip.model form-kernel.work form-kernel.model form-kernel.elf form-kernel form-kernel.host.model form-os; do
     mv -T "$name" "$root/.lake/serverless/$name"
   done
 )

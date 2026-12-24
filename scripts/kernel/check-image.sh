@@ -11,6 +11,14 @@ objdump -h -- "$1" | awk '$2==".text" {print $4,$3; n++} END {exit n!=1}' > "$d/
 objdump -f -- "$1" | awk '$1=="start" && $2=="address" {print substr($3,3); n++} END {exit n!=1}' > "$d/entry"
 read -r base size < "$d/location"
 read -r entry < "$d/entry"
+# The sole aligned Linux probe carries a trailing zero-filled data object
+# in .text. Its ELF digest, padding bytes, instruction boundaries and all
+# control targets are checked by check-linux-events before this step.
+if [[ ${4-} == PrivateProbe ]]; then
+  [[ $base == 0000000000404000 && $size == 00004001 && $entry == "$base" ]]
+  size=00000e42
+  truncate -s "$((16#$size))" "$d/text"
+fi
 elf=$(sha256sum < "$1")
 report=$(sha256sum < "$2")
 {
@@ -18,7 +26,7 @@ report=$(sha256sum < "$2")
   cat "$d/raw" "$d/ordinary"
   echo BYTES
   od -An -v -tx1 "$d/text"
-} | awk -f "$src/Model.awk" > "$d/image"
+} | awk -v layout="${4-}" -f "$src/Model.awk" > "$d/image"
 # This second decoder consumes only bytes, not objdump mnemonics or
 # printed operands. In particular it checks relative target ordinals.
 awk -f "$src/Operands.awk" "$d/image"

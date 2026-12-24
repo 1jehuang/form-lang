@@ -1,0 +1,52 @@
+import SystemModel
+
+# Lower witnesses specify machines, never a separately supplied decoder or bill.
+def SdWitness : Type := %type
+def sdWorld : Nat -> NList -> SdWitness := %ctor
+def sdLower : SxCode -> SpMap -> SxPermit -> SpEval -> (SpConfig -> Bit) -> SpEnv -> Nat -> SpConfig -> SdWitness := %ctor
+def sdWitnessRec : forall (C : SdWitness -> Type),
+  (forall (id : Nat) (args : NList), C (sdWorld id args)) ->
+  (forall (code : SxCode) (ip : SpMap) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (n : Nat) (c : SpConfig), C (sdLower code ip p raw irq env n c)) -> forall (w : SdWitness), C w := %rec
+
+# The suffix starts at the post-state. A node's first subtree is its
+# dependency, second is its continuation. Cuts retain even the pending plan.
+def SdTrace : Type := %type
+def sdLocal : SdTrace := %ctor
+def sdCut : SdWitness -> SdTrace := %ctor
+def sdLeaf : Nat -> NList -> SdTrace := %ctor
+def sdEnd : SpConfig -> SdTrace := %ctor
+def sdNode : SpConfig -> Bit -> MeTag -> NList -> Nat -> SdTrace -> SdTrace -> SdTrace := %ctor
+def sdRec : forall (C : SdTrace -> Type), C sdLocal -> (forall (w : SdWitness), C (sdCut w)) ->
+  (forall (id : Nat) (args : NList), C (sdLeaf id args)) -> (forall (c : SpConfig), C (sdEnd c)) ->
+  (forall (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (x y : SdTrace), C x -> C y -> C (sdNode c b t a k x y)) -> forall (z : SdTrace), C z := %rec
+
+def SdPlan : Type := SxCode -> SpConfig -> Bit -> MeTag -> NList -> Nat -> SpHistory -> SdWitness
+def sdOutside (code : SxCode) (c : SpConfig) (b : Bit) : Bit :=
+  pick Bit b yes (spconfigRec (fun (z : SpConfig) => Bit)
+    (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+      sxSiteRec (fun (u : SxSite) => Bit)
+        (fun (op : SoOp) (x frame : Nat) (bytes : NList) => no)
+        (fun (key : MeTag) (bytes : NList) => yes) (code pc)) c)
+
+def SdExpand : Type := SdWitness -> SdTrace
+def sdWalk (plan : SdPlan) (resolve : SdExpand) (code : SxCode) : SpHistory -> SdTrace :=
+  spHistRec (fun (h : SpHistory) => SdTrace) sdEnd
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory) (r : SdTrace) =>
+      sdNode c b t a k (pick SdTrace (sdOutside code c b) (resolve (plan code c b t a k h)) sdLocal) r)
+def sdExpand (plan : SdPlan) : Nat -> SdExpand :=
+  natRec (fun (n : Nat) => SdExpand) sdCut
+    (fun (d : Nat) (r : SdExpand) => sdWitnessRec (fun (w : SdWitness) => SdTrace) sdLeaf
+      (fun (code : SxCode) (ip : SpMap) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (n : Nat) (c : SpConfig) =>
+        sdWalk plan r code (spRun (sxMachine code ip p raw irq env) n c)))
+
+# Known work only. Report sdCuts alongside it: each outstanding request
+# still needs discharge. A world action is one occurrence, not a cost field.
+def SdPrice : Type := MeTag -> Nat -> Nat
+def SdWorldPrice : Type := Nat -> NList -> Nat
+def sdSum (price : SdPrice) (world : SdWorldPrice) (cut : Nat) : SdTrace -> Nat :=
+  sdRec (fun (z : SdTrace) => Nat) zero (fun (w : SdWitness) => cut) world (fun (c : SpConfig) => zero)
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (x y : SdTrace) (u v : Nat) => add v (add (price t k) u))
+def sdBill (price : SdPrice) (world : SdWorldPrice) : SdTrace -> Nat := sdSum price world zero
+def sdCount (leaf cut : Nat) : SdTrace -> Nat := sdSum (fun (t : MeTag) (k : Nat) => zero) (fun (id : Nat) (args : NList) => leaf) cut
+def sdCuts : SdTrace -> Nat := sdCount zero one
+def sdLeaves : SdTrace -> Nat := sdCount one zero
