@@ -9,7 +9,8 @@ import tempfile
 
 FIP = Path(__file__).resolve().parents[1]
 BIN = FIP.parents[2] / '.lake/serverless'
-FILES = ('form-kernel', 'form-kernel.elf', 'form-kernel.work', 'form-fip')
+FILES = ('form-kernel', 'form-kernel.elf', 'form-kernel.work', 'form-kernel.model',
+         'form-fip', 'form-fip.work', 'form-fip.model')
 INSTALL = FIP / 'install.sh'
 TITLE = ('stage=title', FIP / 'initial',
          '0b3132069396adb70975c90a63f1c0a232776c7f5e08912dfac4c554db2872bf')
@@ -57,6 +58,7 @@ def integrity(work):
             f.write(b'changed')
         run([d / 'form-os', 'check'], code=126, error=b'image mismatch')
         target.unlink()
+        run([d / 'form-os', 'check'], code=126, error=b'missing or indirect')
         target.symlink_to(BIN / name)
         run([d / 'form-os', 'check'], code=126, error=b'missing or indirect')
         target.unlink()
@@ -71,7 +73,7 @@ def deploy(work):
     run([INSTALL, d, *REDACT, *KEYPAD, *TITLE, *FIXTURE], out=None)
     labels = b'title redact keypad\ncall: fixture'
     approved = check(d, labels)
-    if approved == original or digest(BIN, FILES[:3]) != digest(d, FILES[:3]):
+    if approved == original or digest(BIN, FILES[:4]) != digest(d, FILES[:4]):
         raise AssertionError('deployment must change the group, not the kernel')
     run([INSTALL, d, *TITLE], code=1, error=b'new directory')
     refused = work / 'refused'

@@ -1,0 +1,58 @@
+import SystemImageLaws
+
+def siJoin (x y : NList) : NList := listRec (fun (a : NList) => NList) y
+  (fun (h : Nat) (t r : NList) => cons h r) x
+def siText : SiImage -> NList := siRec (fun (l : SiImage) => NList) nil
+  (fun (s : SxSite) (l : SiImage) (r : NList) => siJoin (siBytes s) r)
+
+def SiObserved (base : Nat) (l : SiImage) : Prop := forall (permit : SxPermit) (raw : SpEval)
+    (interrupt : SpConfig -> Bit) (env : SpEnv) (n : Nat) (c : SpConfig),
+    Eq SpHistory (spRun (siMachine base l permit raw interrupt env) n c)
+      (spRun (spMachine (sxReport (siCode l)) (sxEval (siCode l) (siIp base l) permit (siRaw raw)) interrupt env) n c)
+theorem siObserved : forall (base : Nat) (l : SiImage), SiObserved base l := siExact
+
+def siListInd : forall (C : NList -> Prop), C nil -> (forall (h : Nat) (t : NList), C t -> C (cons h t)) -> forall (l : NList), C l := %rec
+
+def SiJoinLaw (y z x : NList) : Prop := Eq NList (siJoin x (siJoin y z)) (siJoin (siJoin x y) z)
+theorem siJoinLaw (y z : NList) : forall (x : NList), SiJoinLaw y z x :=
+  siListInd (SiJoinLaw y z) (refl NList (siJoin y z))
+    (fun (h : Nat) (t : NList) (ih : SiJoinLaw y z t) =>
+      congr NList NList (cons h) (siJoin t (siJoin y z)) (siJoin (siJoin t y) z) ih)
+
+def SiTextAppend (r l : SiImage) : Prop := Eq NList (siText (siAppend l r)) (siJoin (siText l) (siText r))
+theorem siTextAppend (l r : SiImage) : SiTextAppend r l :=
+  siInd (SiTextAppend r) (refl NList (siText r))
+    (fun (s : SxSite) (p : SiImage) (ih : SiTextAppend r p) =>
+      let f := siJoin (siBytes s);
+      trans NList (f (siText (siAppend p r))) (f (siJoin (siText p) (siText r))) (siJoin (f (siText p)) (siText r))
+        (congr NList NList f (siText (siAppend p r)) (siJoin (siText p) (siText r)) ih)
+        (siJoinLaw (siText p) (siText r) (siBytes s))) l
+
+def siCount (b : Nat) : NList -> Nat := listRec (fun (a : NList) => Nat) b
+  (fun (h : Nat) (t : NList) (n : Nat) => succ n)
+def siLength : NList -> Nat := siCount zero
+
+theorem siSuccAdd (b : Nat) : forall (n : Nat), Eq Nat (add (succ b) n) (succ (add b n)) :=
+  natInd (fun (n : Nat) => Eq Nat (add (succ b) n) (succ (add b n))) (refl Nat (succ b))
+    (fun (n : Nat) (ih : Eq Nat (add (succ b) n) (succ (add b n))) =>
+      congr Nat Nat succ (add (succ b) n) (succ (add b n)) ih)
+
+def SiCountLaw (b : Nat) (y x : NList) : Prop :=
+  Eq Nat (add (siCount b x) (siLength y)) (add b (siLength (siJoin x y)))
+theorem siCountLaw (b : Nat) (y : NList) : forall (x : NList), SiCountLaw b y x :=
+  siListInd (SiCountLaw b y) (refl Nat (add b (siLength y)))
+    (fun (h : Nat) (t : NList) (ih : SiCountLaw b y t) =>
+      let a := siCount b t;
+      let n := siLength y;
+      let k := add b (siLength (siJoin t y));
+      trans Nat (add (succ a) n) (succ (add a n)) (succ k) (siSuccAdd a n)
+        (congr Nat Nat succ (add a n) k ih))
+
+def SiTextAddress (l : SiImage) : Prop := forall (b : Nat),
+  Eq Nat (siIp b l (siShift l zero)) (add b (siLength (siText l)))
+theorem siTextAddress : forall (l : SiImage), SiTextAddress l :=
+  siInd SiTextAddress (fun (b : Nat) => refl Nat b)
+    (fun (s : SxSite) (l : SiImage) (ih : SiTextAddress l) (b : Nat) =>
+      let a := siNext b s;
+      trans Nat (siIp a l (siShift l zero)) (add a (siLength (siText l)))
+        (add b (siLength (siText (siPush s l)))) (ih a) (siCountLaw b (siText l) (siBytes s)))

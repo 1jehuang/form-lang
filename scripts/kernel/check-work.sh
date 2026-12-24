@@ -3,7 +3,11 @@
 # then check a Form proof for every advertised numeric or affine summary.
 set -euo pipefail
 export LC_ALL=C
-[[ $# == 2 && -s $1 && -s $2 ]]
+[[ ( $# == 2 || ( $# == 3 && $3 == --sites ) ) && -s $1 && -s $2 ]]
+# Descriptor 3 is an internal, private plan for check-model. A nonzero
+# status invalidates the entire plan; no user-visible partial map.
+plan=
+if [[ ${3-} == --sites ]]; then plan=/dev/fd/3; fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
 d=$(mktemp -d "${TMPDIR:-/tmp}/form-work.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
@@ -16,7 +20,7 @@ cp "$root/FormLang/SystemWork.form" "$d/"
   nm -g --defined-only -- "$1"
   echo DISASSEMBLY
   objdump -m i386:x86-64 -d -z -j .text --no-show-raw-insn -- "$1"
-} | awk -f "$root/scripts/kernel/Work.awk" "$2" - > "$d/WorkProof.form"
+} | awk -v plan="$plan" -f "$root/scripts/kernel/Work.awk" "$2" - > "$d/WorkProof.form"
 (
 # The proof graph shares earlier lemmas. Do not split a theorem RHS or
 # repeat dependencies: import each preceding chunk and check one root.

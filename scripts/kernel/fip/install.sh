@@ -18,7 +18,7 @@ stage=$(mktemp -d -- "$parent/.install.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 # Check the actual copied inputs. A concurrent publisher cannot silently
 # pair one launcher with a different supervisor, work report or group.
-files=(form-kernel form-kernel.elf form-kernel.work form-fip form-fip.work form-os)
+files=(form-kernel form-kernel.elf form-kernel.work form-kernel.model form-fip form-fip.work form-fip.model form-os)
 for f in "${files[@]}"; do
     [[ -f $base/$f && ! -L $base/$f ]] || fail 'run scripts/kernel/build.sh form-kernel first'
     cp -- "$base/$f" "$stage/"

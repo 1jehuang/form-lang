@@ -30,7 +30,7 @@ check_inputs() {
         fail 'missing or changed machine evidence'
     local gate
     gate=$(sha256sum -- "$root/scripts/kernel/check-model.sh")
-    [[ $gate == 98476489d9077bf4317a53b55b44c4e7f996aeefe4913eed98ae952c3a7bb488* ]] || fail 'missing or changed work evidence'
+    [[ $gate == df5b45704c6d72bf8fedf00919e6eb79fad67d04d9bbb8862b2f82e01e878e12* ]] || fail 'missing or changed work evidence'
     bash "$root/scripts/kernel/check-model.sh" --preflight
     policy=$(sha256sum -- admit.awk quote.awk FpVeneer.form FpWord.form FpAdmission.form | sha256sum)
     [[ ${policy%% *} == 07a4e9ed320af94c667c83ae4efcb85e09ebe4dccd44abb37667050558ebed7b ]] ||
@@ -65,7 +65,8 @@ done
     cd "$work"
     ld -z noexecstack -o form-fip "${modules[@]/%/.o}"
     sha256sum -- form-fip form-fip.work >candidate.sha256
-    TMPDIR=$work bash "$root/scripts/kernel/check-model.sh" form-fip form-fip.work
+    TMPDIR=$work bash "$root/scripts/kernel/check-model.sh" form-fip form-fip.work form-fip.model
+    sha256sum -- form-fip.model >>candidate.sha256
     IFS=,
     TMPDIR=$work bash q/machine/check.sh "$work/form" linux "$work/form-fip" "${modules[*]}" \
         2>&1 | tee coverage

@@ -39,7 +39,7 @@ root=$(dirname -- "$(readlink -f -- "$0")")
 boot=$(mktemp -d "${TMPDIR:-/tmp}/form-os.XXXXXXXX")
 trap 'rm -rf -- "$boot"' EXIT
 boot=$(cd "$boot" && pwd -P)
-files=(form-kernel form-kernel.elf form-kernel.work form-fip form-fip.work)
+files=(form-kernel form-kernel.elf form-kernel.work form-kernel.model form-fip form-fip.work form-fip.model)
 for file in "${files[@]}"; do
     [[ -f $root/$file && ! -L $root/$file ]] || fail "missing or indirect $file"
     cp -- "$root/$file" "$boot/"

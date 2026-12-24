@@ -25,6 +25,9 @@ function ins(tag,bytes,sym,    name) {
         if(type[sym]!="T" || addr[sym]!=cursor || raw[name] != "pc=" length(tape) || mod[name]!=module) fail("export " sym)
         allowed[sym]=1; delete raw[name]
     }
+    # The linker may insert alignment nops outside the raw event tape.
+    # Include those as ordinary pure NOP sites so the byte map is total.
+    if (plan!="") print sprintf("%x",cursor), (tag=="" ? "v" : "-"), (tag=="" ? "i" : tag), "-", 0, "@raw", length(tape), bytes > plan
     expected[cursor]=bytes; cursor+=length(bytes)/2; tape=tape tag
 }
 FILENAME!="-" {

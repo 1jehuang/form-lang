@@ -2,7 +2,11 @@
 # After check-link and machine authentication. Only the four audited layouts.
 set -euo pipefail
 export LC_ALL=C
-[[ $# == 2 && -s $1 && -s $2 ]]
+[[ ( $# == 2 || ( $# == 3 && $3 == --sites ) ) && -s $1 && -s $2 ]]
+# Descriptor 3 is an internal, private plan for check-model. A nonzero
+# status invalidates the entire plan; no user-visible partial map.
+plan=
+if [[ ${3-} == --sites ]]; then plan=/dev/fd/3; fi
 checker=$(dirname "$0")/RawWork.awk
 seal=$(sha256sum -- "$1" "$2" "$checker")
 header=$(objdump -f -- "$1")
@@ -40,5 +44,5 @@ esac
     end=0x100000000
   fi
   objdump -dwz -j .text -m i386:x86-64 --start-address=$start --stop-address=$end -- "$1"
-} | awk -v entry="${header##*start address 0x}" -v mode="$mode" -f "$checker" "$2" -
+} | awk -v plan="$plan" -v entry="${header##*start address 0x}" -v mode="$mode" -f "$checker" "$2" -
 [[ $(sha256sum -- "$1" "$2" "$checker") == "$seal" ]]

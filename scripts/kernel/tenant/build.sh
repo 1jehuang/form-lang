@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compile from a private snapshot. Only the final rename publishes a file.
+# Compile in a private snapshot. Publish evidence before the executable.
 set -euo pipefail
 export LC_ALL=C
 umask 077
@@ -22,7 +22,7 @@ image=91797924e0369f1950171e9ac7bae626938c270e790af110b91a6bb0278658a5
 check_inputs() {
     local compiler proof adapter file gate
     gate=$(sha256sum -- "$root/scripts/kernel/check-model.sh")
-    [[ $gate == 98476489d9077bf4317a53b55b44c4e7f996aeefe4913eed98ae952c3a7bb488* ]] || fail 'missing or changed work evidence'
+    [[ $gate == df5b45704c6d72bf8fedf00919e6eb79fad67d04d9bbb8862b2f82e01e878e12* ]] || fail 'missing or changed work evidence'
     compiler=$(cd "$work" && sha256sum -- form)
     if ! cmp -s "$root/bootstrap/form.sha256" <(printf '%s\n' "$compiler") &&
        ! cmp -s "$root/bootstrap/form.sha256" <(printf '%s\n' "${compiler%% *}"); then
@@ -73,10 +73,12 @@ awk -f quote.awk ../raw ../names >Linked.form
 for claim in tenantVeneer tenantPages; do
     grep -Fxq "checked $claim by term" ../linked.log || fail "missing $claim"
 done
-TMPDIR=$work bash "$root/scripts/kernel/check-model.sh" ../form-tenant ../form-tenant.work
+TMPDIR=$work bash "$root/scripts/kernel/check-model.sh" ../form-tenant ../form-tenant.work ../form-tenant.model
 check_inputs
 cd "$work"
 [[ $(sha256sum -- form-tenant) == "$image  form-tenant" ]] || fail 'unexpected linked ELF'
 chmod 755 form-tenant
+mv -T -- form-tenant.work "$out/form-tenant.work"
+mv -T -- form-tenant.model "$out/form-tenant.model"
 mv -T -- form-tenant "$out/form-tenant"
 printf 'Form: checked tenant stream isolation and fixed page layout: %s\n' "$image"

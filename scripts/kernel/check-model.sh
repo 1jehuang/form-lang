@@ -7,27 +7,42 @@ src=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$src/../.." && pwd)
 inputs() (
   cd "$root"
-  sha256sum -- FormLang/{BinNat,BinNatLeaf,EffectTape,EffectTapeLaws,Equality,ImageFold,IsaCost,IsaResource,MachineEvent,MachineEventLaws,NatDivMod,NatLin,NatMinMax,Native,PList,PListLeaf,Program,ProgramBase,ProgramBound,ProgramCharge,ProgramChargeLaws,ProgramChargeScalar,ProgramChargeVector,ProgramImage,ProgramPrefix,ProgramPrefixBounds,ProgramPrefixContracts,ProgramPrefixLaws,ProgramResult,ProgramScalar,ProgramTotal,ProgramTraffic,ProgramTrafficLaws,ProgramVector,ProgramWalk,ProgramWalkLaws,SystemAccess,SystemAccessLaws,SystemBits,SystemBitsLaws,SystemExample,SystemExec,SystemExecFrame,SystemInstruction,SystemModel,SystemModelLaws,SystemPrefix,SystemPrefixLaws,SystemProgress,SystemProgressLaws,SystemRam,SystemRamLaws,SystemRegisters,SystemRegistersLaws,SystemSpace,SystemSpaceLaws,SystemWord,SystemWordLaws,SystemWork,TsoBase,TsoLogic,X64Isa}.form \
-    scripts/kernel/{Work.awk,RawWork.awk,Effects.awk,check-work.sh,check-raw-work.sh,check-effects.sh,LinuxEvents.awk,check-linux-events.sh} | sha256sum
+  sha256sum -- FormLang/{BinNat,BinNatLeaf,EffectTape,EffectTapeLaws,Equality,ImageFold,IsaCost,IsaResource,MachineEvent,MachineEventLaws,NatDivMod,NatLin,NatMinMax,Native,PList,PListLeaf,Program,ProgramBase,ProgramBound,ProgramCharge,ProgramChargeLaws,ProgramChargeScalar,ProgramChargeVector,ProgramImage,ProgramPrefix,ProgramPrefixBounds,ProgramPrefixContracts,ProgramPrefixLaws,ProgramResult,ProgramScalar,ProgramTotal,ProgramTraffic,ProgramTrafficLaws,ProgramVector,ProgramWalk,ProgramWalkLaws,SystemAccess,SystemAccessLaws,SystemBits,SystemBitsLaws,SystemExample,SystemExec,SystemExecFrame,SystemImage,SystemImageLaws,SystemInstruction,SystemModel,SystemModelLaws,SystemPrefix,SystemPrefixLaws,SystemProgress,SystemProgressLaws,SystemRam,SystemRamLaws,SystemRegisters,SystemRegistersLaws,SystemSpace,SystemSpaceLaws,SystemText,SystemWord,SystemWordLaws,SystemWork,TsoBase,TsoLogic,X64Isa}.form \
+    scripts/kernel/{Work.awk,RawWork.awk,Effects.awk,Model.awk,Operands.awk,QuoteModel.awk,check-image.sh,check-work.sh,check-raw-work.sh,check-effects.sh,LinuxEvents.awk,check-linux-events.sh} | sha256sum
 )
 verify() {
   local work
   work=$(inputs)
-  [[ ${work%% *} == 1cd28531d366070c48085844c2110838f5545324277acb939c5117485357e1ee ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
+  [[ ${work%% *} == a085301888d67752f4c82b738db82a073b179dcb2c263911080422998d4183e6 ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
 }
 verify
 if [[ $# == 1 && $1 == --preflight ]]; then
-  for name in ProgramPrefixBounds ProgramTrafficLaws MachineEventLaws EffectTapeLaws SystemAccessLaws SystemSpaceLaws SystemModelLaws SystemProgressLaws SystemRegistersLaws SystemRamLaws SystemWordLaws SystemBitsLaws SystemExecFrame SystemExample; do
+  for name in ProgramPrefixBounds ProgramTrafficLaws MachineEventLaws EffectTapeLaws SystemAccessLaws SystemSpaceLaws SystemModelLaws SystemProgressLaws SystemRegistersLaws SystemRamLaws SystemWordLaws SystemBitsLaws SystemExecFrame SystemExample SystemText; do
     "$root/form" --check "$root/FormLang/$name.form"
   done | awk '$1=="checked" && $3=="by" && $4=="term" {got[$2]=1}
-     END {split("pxExact pxReadsBill pxWritesBill meImageBytes etSteps etReads etWrites spProjection saComposition saConservation spaceConservation sxMeter sxExact sxOn_frame sxOn_denied sw_sub_wrap sbxPeriod srStore_outside sorgAppend spInfiniteWork spStable exReturned exDeniedFault pxSatisfies pxReturns pxFinishes pxWithin",req)
+     END {split("pxExact pxReadsBill pxWritesBill meImageBytes etSteps etReads etWrites spProjection saComposition saConservation spaceConservation sxMeter sxExact sxOn_frame sxOn_denied sw_sub_wrap sbxPeriod srStore_outside sorgAppend spInfiniteWork spStable srSplit srByte_bound siExact siAppendIp siFault siReturn siBadReturn siTextAppend siTextAddress siObserved exReturned exDeniedFault pxSatisfies pxReturns pxFinishes pxWithin",req)
           for (i in req) if (!got[req[i]]) {print "missing model proof " req[i] > "/dev/stderr"; exit 1}}'
 else
-  [[ $# == 2 && -s $1 && -s $2 ]]
+  # check-model.sh ELF WORK [NEW-MODEL [NEW-SOURCE-DIRECTORY]]
+  # Omission suppresses copies only: always construct and check the map.
+  [[ $# -ge 2 && $# -le 4 && -s $1 && -s $2 ]]
+  d=$(mktemp -d "${TMPDIR:-/tmp}/form-image.XXXXXXXX")
+  d=$(cd "$d" && pwd)
+  trap 'rm -rf -- "$d"' EXIT
   seal=$(sha256sum -- "$root/form" "$1" "$2")
-  bash "$src/check-raw-work.sh" "$1" "$2"
-  bash "$src/check-work.sh" "$1" "$2"
+  bash "$src/check-raw-work.sh" "$1" "$2" --sites 3>"$d/raw"
+  bash "$src/check-work.sh" "$1" "$2" --sites 3>"$d/ordinary"
   bash "$src/check-effects.sh" "$2"
+  bash "$src/check-image.sh" "$1" "$2" "$d"
   [[ $(sha256sum -- "$root/form" "$1" "$2") == "$seal" ]]
+  verify
+  if (( $# >= 3 )); then
+    if (( $# == 4 )); then
+      mkdir -- "$4"
+      cp -t "$4" -- "$d/source/"*.form "$d/source/"{pages,expected}
+    fi
+    # Never follow an existing path or overwrite a previous build.
+    ln -T -- "$d/image" "$3"
+  fi
 fi
 verify

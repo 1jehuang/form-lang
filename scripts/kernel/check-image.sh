@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Internal final pass of check-model.sh. $3 is the publisher's fresh private
+# directory containing raw and ordinary plans; never accept a caller's map.
+set -euo pipefail
+export LC_ALL=C
+src=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$src/../.." && pwd)
+d=$3
+objcopy -O binary --only-section=.text -- "$1" "$d/text"
+objdump -h -- "$1" | awk '$2==".text" {print $4,$3; n++} END {exit n!=1}' > "$d/location"
+objdump -f -- "$1" | awk '$1=="start" && $2=="address" {print substr($3,3); n++} END {exit n!=1}' > "$d/entry"
+read -r base size < "$d/location"
+read -r entry < "$d/entry"
+elf=$(sha256sum < "$1")
+report=$(sha256sum < "$2")
+{
+  echo TEXT "$base" "$size" "$entry" "${elf%% *}" "${report%% *}"
+  cat "$d/raw" "$d/ordinary"
+  echo BYTES
+  od -An -v -tx1 "$d/text"
+} | awk -f "$src/Model.awk" > "$d/image"
+# This second decoder consumes only bytes, not objdump mnemonics or
+# printed operands. In particular it checks relative target ordinals.
+awk -f "$src/Operands.awk" "$d/image"
+skip=0
+if [[ $entry == 0010000c && $base == 00100000 ]]; then skip=12; fi
+mkdir "$d/source"
+cp "$root"/FormLang/{BinNat,BinNatLeaf,Equality,MachineEvent,NatDivMod,Native,SystemAccess,SystemBits,SystemExec,SystemImage,SystemImageLaws,SystemInstruction,SystemModel,SystemModelLaws,SystemPrefix,SystemPrefixLaws,SystemRam,SystemText,SystemWord,TsoBase,TsoLogic}.form "$d/source/"
+cd "$d/source"
+od -An -v -tx1 ../text | awk -v skip="$skip" -f "$src/QuoteModel.awk" ../image -
+# No page is a free-standing closed program. Each is a concrete term with
+# independently quoted bytes and a theorem for *any* surrounding image.
+# Use bounded independent jobs. Check receipts in original address order.
+mapfile -t files < pages
+(( ${#files[@]} && ${#files[@]} < 1024 ))
+work() {
+  local i file
+  for ((i=$1; i<${#files[@]}; i+=3)); do
+    file=${files[i]}
+    "$root/form" --check "$file" >"../$file.log" || { tail -3 "../$file.log" >&2; return 1; }
+  done
+}
+pids=()
+for j in 0 1 2; do work "$j" & pids+=("$!"); done
+bad=0
+for pid in "${pids[@]}"; do wait "$pid" || bad=1; done
+(( !bad )) || exit 1
+for file in "${files[@]}"; do cat "../$file.log"; done |
+  awk '$1=="checked" && $2~/^im(Bytes|Run)[0-9]+$/ && $3=="by" && $4=="term" {print $2}' > ../checked
+cmp expected ../checked
+awk 'NR==2 {print "Form: linked image,",$5,"sites,",$3,"bytes, entry ordinal",$4}' ../image
