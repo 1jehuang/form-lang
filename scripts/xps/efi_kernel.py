@@ -63,50 +63,72 @@ def _text(elf):
     return text
 
 
-def loader(root, work):
-    """Lower actual Form modules once. Return checked RX bytes and their assembly."""
-    profile, compiler, evidence = _inputs(root)
-    kernel = root / 'scripts/kernel'
+def _link(root, work, src, contract, pin, modules, dependencies, rows, tail=b''):
+    inputs = _inputs(root)
+    profile = (src / (contract + '.form')).read_bytes()
+    require(digest(profile) == pin, f'unexpected {contract} profile')
     q = work / 'q'
     q.mkdir()
-    shutil.copytree(kernel / 'machine', q / 'machine')
-    for module in ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiLayout'):
-        shutil.copy(kernel / (module + '.form'), q)
+    shutil.copytree(root / 'scripts/kernel/machine', q / 'machine')
+    for module in dependencies:
+        shutil.copy(src / (module + '.form'), q)
     logs = {}
     source = bytearray()
-    for name in MODULES:
-        path = kernel / (name + '.form')
+    annotation = f'\nsystem implements {contract}\n'.encode()
+    for name in modules:
+        path = src / (name + '.form')
         output = name + '.s'
         logs[name] = run(work, root / 'form', '--assembly', '--architecture',
-                         '2:' + PROFILE + ' ' + ' '.join(MODULES), path, output).splitlines()
+                         '2:' + pin + ' ' + ' '.join(modules), path, output).splitlines()
         source.extend((work / output).read_bytes())
         # As in the normal checked FIP link, only the quotation adapter
         # needs the profile annotation stripped. Never compile this copy.
         raw = path.read_bytes()
-        require(raw.count(b'\nsystem implements EfiProfile\n') == 1, 'missing EFI annotation')
-        (q / path.name).write_bytes(raw.replace(b'\nsystem implements EfiProfile\n', b'\nsystem\n'))
+        require(raw.count(annotation) == 1, 'missing profile annotation')
+        (q / path.name).write_bytes(raw.replace(annotation, b'\nsystem\n'))
     for line in profile.decode().splitlines():
-        kind, name, *_ = line.split()
+        kind, name, *args = line.split()
         if kind == 'module':
             current = name
-        if kind in ('flow', 'law'):
-            receipt = f'checked Arch{kind.title()}_{name} by term'.encode()
-            require(receipt in logs[current], f'missing EFI receipt: {name}')
-    # Section length cannot affect the RX region. Use a one-byte payload
-    # for ELF quotation and require byte identity with the entire PE RX.
-    asm = bytes(source) + DATA
+        if kind in ('flow', 'law', 'cut'):
+            claim = ('Law_' if kind == 'law' else 'Flow_') + name
+            if kind == 'cut':
+                claim += '_' + args[0]
+            receipt = f'checked Arch{claim} by term'.encode()
+            require(receipt in logs[current], f'missing Form receipt: {claim}')
+    asm = bytes(source) + tail
     (work / 'boot.s').write_bytes(asm)
-    (work / 'payload.bin').write_bytes(b'\0')
     run(work, 'clang', '-target', 'x86_64-linux-gnu', '-c', 'boot.s', '-o', 'boot.o')
     run(work, 'ld', '--fatal-warnings', '-z', 'noexecstack', '-o', 'boot.elf', 'boot.o')
     elf = work / 'boot.elf'
+    elf.chmod(0o600)  # Quotes only. Neither ELF belongs in a host execution path.
     image = elf.read_bytes()
-    text = _text(image)
-    result = run(work, 'bash', q / 'machine/check.sh', root / 'form', 'linux', elf, ','.join(MODULES))
-    require(b'Form: checked 128 linked machine propositions' in result.splitlines(), 'EFI rows missing')
-    require(elf.read_bytes() == image and _inputs(root) == (profile, compiler, evidence),
-            'compiler, evidence or twin changed')
-    return text, asm
+    result = run(work, 'bash', q / 'machine/check.sh', root / 'form', 'linux', elf, ','.join(modules))
+    require(f'Form: checked {rows} linked machine propositions'.encode() in result.splitlines(),
+            'machine rows missing')
+    require(elf.read_bytes() == image and _inputs(root) == inputs, 'compiler, evidence or ELF changed')
+    return image, asm
+
+
+def loader(root, work):
+    """Lower actual Form modules once. Return checked RX bytes and their assembly."""
+    # Section length cannot affect the RX region. Use a one-byte payload
+    # for ELF quotation and require byte identity with the entire PE RX.
+    (work / 'payload.bin').write_bytes(b'\0')
+    deps = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiLayout')
+    elf, asm = _link(root, work, root / 'scripts/kernel', 'EfiProfile', PROFILE,
+                     MODULES, deps, 128, DATA)
+    return _text(elf), asm
+
+
+def observer(root, work):
+    """Return the same guarded /init as inert data for both disposable guests."""
+    pin = '099bfbc2164c9ecddf695366d59e8a12a3864c5ef15821f334af05b0c0267de9'
+    elf, _ = _link(root, work, Path(__file__).resolve().parent, 'BootContract', pin,
+                   ('BootEntry', 'BootProbe'), ('XpsWords', 'SleepLayout', 'BootPlans'), 173)
+    require(digest(elf) == '700989320e4e81fb82ea0cc75f08f947df591773168a33fa510cc7b4820bc5b4',
+            'unreviewed observer ELF')
+    return elf
 
 
 def supervisor(pkg):

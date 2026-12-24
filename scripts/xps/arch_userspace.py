@@ -8,7 +8,11 @@ import subprocess
 SYSTEMD = "/usr/lib/systemd/systemd"
 PRIVATE = "/usr/lib/systemd"
 LOADER = "/lib64/ld-linux-x86-64.so.2"
-ROOTS = (SYSTEMD, "/bin/sh", "/usr/bin/echo", "/usr/bin/cat")
+# DT_NEEDED alone misses the executable for starting services and dlopen
+# dependencies used by PID 1 to create its first API mounts.
+ROOTS = (SYSTEMD, PRIVATE + "/systemd-executor", "/bin/sh", "/usr/bin/echo", "/usr/bin/cat",
+         "/usr/bin/sleep", "/usr/bin/id", "/usr/bin/uname", "/usr/lib/libmount.so.1",
+         "/usr/lib/libcap.so.2", "/usr/lib/libseccomp.so.2", "/usr/lib/libkmod.so.2")
 MAX_FILES = 96
 MAX_BYTES = 64 << 20
 

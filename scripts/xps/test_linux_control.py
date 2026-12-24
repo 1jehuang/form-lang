@@ -23,8 +23,9 @@ class LinuxControl(unittest.TestCase):
             control.boot(control._KERNEL, b'junk', Path('.'))
 
     def test_serial_failure(self):
-        for reason, data in [('timeout', b''), ('EOF', b'incomplete'),
-                             ('panic', b'Kernel panic ' + control._DONE)]:
+        for reason, data in [('timeout', b''), ('EOF', b'incomplete'), ('EOF', control._DONE),
+                             ('EOF', b'About to execute: echo ' + control._DONE + b'\n'),
+                             ('panic', b'Kernel panic\n' + control._DONE + b'\n')]:
             r, w = os.pipe()
             with os.fdopen(r, 'rb') as stream, os.fdopen(w, 'wb') as writer:
                 if data:
