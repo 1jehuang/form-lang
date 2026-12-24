@@ -68,7 +68,32 @@ theorem rgSuccessor (resolve : SaResolve) (c d : SpConfig) (b : Bit) (t : MeTag)
     (resolve c b t a k d)) := eq_refl (saObserve resolve c b t a k d)
 '''
 
+DEPENDENCY = '''import SystemDependencyLaws
+
+theorem rgCut (plan : SdPlan) (w : SdWitness) :
+  Eq Nat (sdCuts (sdExpand plan zero w)) one := eq_refl one
+'''
+
 MUTATIONS = {
+    'SystemText': [
+        ('SystemText', 'siJoin (siBytes s) r', 'siJoin r (siBytes s)', 'siTextAppend'),
+    ],
+    'SystemImageLaws': [
+        ('SystemImage', 'tail (siNext b s) i', 'tail b i', 'siAdvance'),
+        ('SystemImageLaws', 'siMachine two siPair', 'siMachine one siPair', 'siCall'),
+    ],
+    'ProgramFootprintLaws': [
+        ('ProgramFootprint', 'natSub y x', 'natSub x y', 'pxConservation'),
+    ],
+    'SystemUseLaws': [
+        ('SystemUse', 'v c b t a k rd r', 'v c b t a k rd zero', 'suDecompose'),
+    ],
+    'SystemDependencyLaws': [
+        ('SystemDependency', 'add v (add (price t k) u)', 'add v (price t k)', 'sdConserve'),
+    ],
+    'RegressionDependency': [
+        ('SystemDependency', 'sdCount zero one', 'sdCount zero zero', 'rgCut'),
+    ],
     'ProgramPrefixBounds': [
         ('ProgramPrefixContracts', 'Eq Cost (pxBill t) c -> G', 'Eq Cost (pxBill t) (pxBill t) -> G', 'pxWithin'),
         ('ProgramPrefixBounds', 'pxBill (pxImage im n s)', 'pxBill (pxImage im zero s)', 'pxWithin'),
@@ -152,11 +177,12 @@ def main():
                 stage(directory, root)
                 check(form, directory, root)
         for root in ('ProgramPrefixContracts', 'SystemWord', 'SystemBits', 'SystemRam', 'SystemExec', 'SystemModel',
-                     'SystemProgress', 'SystemRegisters'):
+                     'SystemProgress', 'SystemRegisters', 'SystemImage', 'ProgramFootprint',
+                     'SystemUse', 'SystemDependency'):
             stage(directory, root)
             check(form, directory, root)
         fixtures = {'RegressionProgram': PROGRAM, 'RegressionSystem': SYSTEM,
-                    'RegressionObservation': OBSERVATION}
+                    'RegressionObservation': OBSERVATION, 'RegressionDependency': DEPENDENCY}
         for root in MUTATIONS:
             stage(directory, root, fixtures.get(root))
             check(form, directory, root)

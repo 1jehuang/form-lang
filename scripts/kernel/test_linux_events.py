@@ -1,5 +1,6 @@
 """Dev only: python3 scripts/kernel/test_linux_events.py ABI_DIR [CHECKER]."""
 from pathlib import Path
+import hashlib
 import shutil
 import subprocess
 import sys
@@ -20,8 +21,15 @@ def main(abi, checker):
         (root / 'form').symlink_to(checker.resolve())
         gate = scripts / 'check-linux-events.sh'
         adapter = scripts / 'LinuxEvents.awk'
-        for path in (gate, adapter):
+        sites = scripts / 'LinuxSites.awk'
+        rows = scripts / 'LinuxRows.awk'
+        for path in (gate, adapter, sites, rows):
             shutil.copy(HERE / path.name, path)
+        for source in [*HERE.glob('*.form'), HERE / 'machine', HERE / 'check-image.sh',
+                       *HERE.glob('*.awk')]:
+            target = scripts / source.name
+            if not target.exists():
+                target.symlink_to(source)
         pristine = adapter.read_text()
         pins = gate.read_text().split("<<'PINS'\n")[1].split('\nPINS')[0]
         args = []
@@ -32,14 +40,34 @@ def main(abi, checker):
         if len(args) != 72:
             raise ValueError('expected all 36 host images')
 
-        def run(label, inputs, accept=False):
+        def run(label, inputs, accept=False, diagnostic=None):
             start = time.monotonic()
             result = subprocess.run(['bash', gate, *inputs], capture_output=True, text=True)
             print(f'{label}: {time.monotonic()-start:.3f}s', result.stdout.strip())
-            if (result.returncode == 0) != accept:
+            if (result.returncode == 0) != accept or (diagnostic and diagnostic not in result.stderr):
                 raise RuntimeError(label + ': ' + result.stderr)
 
-        run('positive', args, True)
+        snapshot = root / 'launcher.map'
+        request = ['--launcher', snapshot]
+        launch = [abi / 'form-kernel', LAUNCHER]
+        run('positive', request + args, True)
+        header = snapshot.read_text().splitlines()[0].split()
+        if header[:3] != ['form-model', '1', hashlib.sha256(launch[0].read_bytes()).hexdigest()]:
+            raise RuntimeError('wrong launcher map')
+        snapshot.write_bytes(b'keep')
+        run('existing launcher output', request + launch)
+        if snapshot.read_bytes() != b'keep':
+            raise RuntimeError('launcher output clobbered')
+        snapshot.unlink()
+        snapshot.symlink_to(root / 'absent')
+        run('dangling launcher output', request + launch)
+        if not snapshot.is_symlink() or snapshot.exists():
+            raise RuntimeError('launcher symlink followed or replaced')
+        snapshot.unlink()
+        run('no launcher image', request + [abi / 'Build', 'Build'])
+        run('unknown image', request + [abi / 'Build', 'Unknown'])
+        if snapshot.exists() or snapshot.is_symlink():
+            raise RuntimeError('published invalid launcher map')
         image = root / 'Build'
         pair = [image, 'Build']
         run('missing', pair)
@@ -52,6 +80,20 @@ def main(abi, checker):
         image.write_bytes(data)
         run('bad direct edge', pair)
         shutil.copy(abi / 'Build', image)
+
+        def mutate(label, path, old, new, diagnostic):
+            original = path.read_text()
+            if original.count(old) != 1:
+                raise ValueError('missing or ambiguous mutation: ' + label)
+            path.write_text(original.replace(old, new))
+            run(label, pair, diagnostic=diagnostic)
+            path.write_text(original)
+
+        mutate('operand', sites, 'code,t,arg,', 'code,t,(arg=="-" ? "abcdef" : arg),', 'operands:')
+        mutate('split', rows, 'limit[i],', '(i==1 ? address[i]+2 : limit[i]),',
+               'LinuxSites: split instruction')
+        mutate('gap', sites, 'print a,"-",', 'if (++rawSeen>1) print a,"-",',
+               'check-model: unmapped text byte')
         adapter.write_text(pristine.replace('p+=8', 'p+=4'))
         run('wrong width', pair)
         adapter.write_text(pristine.replace('print "theorem traffic_" t (k', 'print "theorem missing_" t (k'))
