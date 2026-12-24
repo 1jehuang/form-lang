@@ -1,0 +1,324 @@
+import SleepLayout
+import RuntimePlans
+system implements RuntimeContract
+# Disposable guest PID 1 only. No DONE on any mismatch.
+space lineBuf 64
+space delay 16
+space dataBuf 8192
+space first 64
+space second 64
+space info 128
+space token 8
+string alphabet "0123456789abcdef"
+string variants "89ab"
+string doneMsg "FORM CONTROL DONE"
+string procDir "/proc"
+string procType "proc"
+string tmpType "tmpfs"
+string runDir "/run"
+string options "mode=0755,size=20%,nr_inodes=800k"
+string boot "/proc/sys/kernel/random/boot_id"
+string cmd "/proc/cmdline"
+string types "/proc/filesystems"
+string mounts "/proc/mounts"
+string target " /run tmpfs "
+string filePath "/run/runtime-test"
+proc record key value
+local base p b table count digit n r
+base = addr lineBuf
+p = base
+copy:
+b = load8 key
+if b == 0 goto number
+store8 p b
+p = p + 1
+key = key + 1
+goto copy
+number:
+table = addr alphabet
+count = 16
+digits:
+digit = value >> 60
+digit = table + digit
+b = load8 digit
+store8 p b
+p = p + 1
+value = value << 4
+count = count - 1
+if count != 0 goto digits
+store8 p 10
+p = p + 1
+n = p - base
+r = call raw 1 1 base n 0
+if r != n goto bad
+return 0
+bad:
+return 1
+end
+
+proc contains ptr size text width
+local i a b x y
+scan:
+if width > size goto miss
+i = 0
+matchAt:
+a = ptr + i
+b = text + i
+x = load8 a
+y = load8 b
+if x != y goto next
+i = i + 1
+if i == width goto found
+goto matchAt
+next:
+ptr = ptr + 1
+size = size - 1
+goto scan
+found:
+return 1
+miss:
+return 0
+end
+
+proc mounted kind target flags opts path expected
+local r buf v
+r = call attach kind target flags opts
+if r != 0 goto bad
+buf = addr info
+store64 buf 0
+r = call raw 137 path buf 0 0
+if r != 0 goto bad
+v = load64 buf
+if v != expected goto bad
+return 1
+bad:
+return 0
+end
+
+# One bounded read, then require EOF on the same descriptor.
+proc fetch path buf limit
+local cwd fd r n
+cwd = 0 -% 100
+fd = call raw 257 cwd path 0 0
+if fd > 0x7fffffff goto bad
+n = call raw 0 fd buf limit 0
+if n > limit goto bad
+r = call raw 0 fd buf 1 0
+if r != 0 goto bad
+r = call raw 3 fd 0 0 0
+if r != 0 goto bad
+return n
+bad:
+return 0
+end
+
+# Version and variant imply nonzero. Mask selects positions 8,13,18,23.
+proc canonical p
+local q b table ok mask bit n
+q = p + 36
+b = load8 q
+if b != 10 goto bad
+q = p + 14
+b = load8 q
+if b != 52 goto bad
+q = p + 19
+table = addr variants
+ok = call contains table 4 q 1
+if ok != 1 goto bad
+table = addr alphabet
+mask = 8659200
+n = 36
+checkByte:
+bit = mask & 1
+if bit == 0 goto hexByte
+b = load8 p
+if b != 45 goto bad
+goto advance
+hexByte:
+ok = call contains table 16 p 1
+if ok != 1 goto bad
+advance:
+p = p + 1
+mask = mask >> 1
+n = n - 1
+if n != 0 goto checkByte
+return 1
+bad:
+return 0
+end
+
+proc identity
+local path a b n ok
+path = addr boot
+a = addr first
+b = addr second
+n = call fetch path a 38
+if n != 37 goto bad
+n = call fetch path b 38
+if n != 37 goto bad
+ok = call contains a 37 b 37
+if ok != 1 goto bad
+ok = call canonical a
+return ok
+bad:
+return 0
+end
+
+# Match complete tab-delimited filesystem names, not e.g. devtmpfs.
+proc filetypes buf n
+local t p ok
+t = addr token
+store8 t 9
+p = t + 1
+store32 p 0x636f7270
+p = t + 5
+store8 p 10
+ok = call contains buf n t 6
+if ok != 1 goto bad
+p = t + 1
+store32 p 0x66706d74
+p = t + 5
+store8 p 115
+p = t + 6
+store8 p 10
+ok = call contains buf n t 7
+return ok
+bad:
+return 0
+end
+
+proc available
+local path buf r p v
+path = addr runDir
+buf = addr info
+r = call raw 137 path buf 0 0
+if r != 0 goto bad
+v = load64 buf
+if v != 0x1021994 goto bad
+p = buf + 8
+v = load64 p
+if v != 4096 goto bad
+p = buf + 16
+v = load64 p
+if v == 0 goto bad
+if v > 65535 goto bad
+p = buf + 24
+v = load64 p
+return v
+bad:
+return 65536
+end
+string kpid "RUNTIME pid="
+string kuid "RUNTIME uid="
+string kproc "RUNTIME proc="
+string krun "RUNTIME run="
+string kuuid "RUNTIME uuid="
+string kcmdline "RUNTIME cmdline="
+string kfiletypes "RUNTIME filetypes="
+string kmounts "RUNTIME mounts="
+string kfs "RUNTIME fs="
+string kcharge "RUNTIME charge="
+string krelease "RUNTIME release="
+
+proc observe
+local cwd pid uid key r path kind opts v buf n t fd before after p base
+pid = call raw 39 0 0 0 0
+if pid != 1 goto refuse
+uid = call raw 102 0 0 0 0
+if uid != 0 goto refuse
+key = addr kpid
+r = call record key pid
+if r != 0 goto refuse
+key = addr kuid
+r = call record key uid
+if r != 0 goto refuse
+path = addr procDir
+kind = addr procType
+v = call mounted kind path 0 0 path 0x9fa0
+if v != 1 goto refuse
+key = addr kproc
+r = call record key v
+if r != 0 goto refuse
+path = addr runDir
+kind = addr tmpType
+opts = addr options
+v = call mounted kind path 6 opts path 0x1021994
+if v != 1 goto refuse
+key = addr krun
+r = call record key v
+if r != 0 goto refuse
+v = call identity
+if v != 1 goto refuse
+key = addr kuuid
+r = call record key v
+if r != 0 goto refuse
+buf = addr dataBuf
+path = addr cmd
+n = call fetch path buf 8192
+if n == 0 goto refuse
+key = addr kcmdline
+r = call record key 1
+if r != 0 goto refuse
+path = addr types
+n = call fetch path buf 8192
+v = call filetypes buf n
+if v != 1 goto refuse
+key = addr kfiletypes
+r = call record key v
+if r != 0 goto refuse
+path = addr mounts
+n = call fetch path buf 8192
+t = addr target
+v = call contains buf n t 12
+if v != 1 goto refuse
+key = addr kmounts
+r = call record key v
+if r != 0 goto refuse
+path = addr filePath
+cwd = 0 -% 100
+fd = call raw 257 cwd path 193 384
+if fd > 0x7fffffff goto refuse
+before = call available
+if before > 65535 goto refuse
+if before < 2 goto refuse
+key = addr kfs
+r = call record key 1
+if r != 0 goto refuse
+# Reuse guest proc data with a nonzero byte on each page.
+store8 buf 65
+p = buf + 4096
+store8 p 66
+r = call raw 1 fd buf 4097 0
+if r != 4097 goto refuse
+after = call available
+v = before - 2
+if after != v goto refuse
+key = addr kcharge
+r = call record key 2
+if r != 0 goto refuse
+r = call raw 77 fd 0 0 0
+if r != 0 goto refuse
+after = call available
+if after != before goto refuse
+r = call raw 3 fd 0 0 0
+if r != 0 goto refuse
+key = addr krelease
+r = call record key 2
+if r != 0 goto refuse
+base = addr lineBuf
+key = addr doneMsg
+r = call raw 1 1 key 17 0
+if r != 17 goto refuse
+store8 base 10
+r = call raw 1 1 base 1 0
+if r != 1 goto refuse
+p = addr delay
+store64 p 1
+p = p + 8
+store64 p 0
+p = addr delay
+call raw 35 p 0 0 0
+return 0
+refuse:
+return 1
+end

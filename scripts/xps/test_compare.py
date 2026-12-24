@@ -103,7 +103,8 @@ class Receipts(unittest.TestCase):
 
     def test_required_fields(self):
         done = b'FORM CONTROL DONE\n'
-        for name, prefix in [('devices', 'DEVICE'), ('notices', 'NOTICE'), ('groups', 'GROUP')]:
+        for name, prefix in [('devices', 'DEVICE'), ('notices', 'NOTICE'),
+                             ('groups', 'GROUP'), ('runtime', 'RUNTIME')]:
             _, _, parse, expected = compare.PROBES[name]
             lines = [f'{prefix} {k}={v:016x}\n'.encode() for k, v in expected.items()]
             out = b''.join(lines)
@@ -111,7 +112,7 @@ class Receipts(unittest.TestCase):
             for row in lines:
                 with self.assertRaises(ValueError):
                     parse(out.replace(row, b'') + done)
-                self.assertNotEqual(parse(out.replace(row, row[:-2] + b'2\n') + done), expected)
+                self.assertNotEqual(parse(out.replace(row, row[:-2] + b'f\n') + done), expected)
 
     def test_observer(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
@@ -120,7 +121,8 @@ class Receipts(unittest.TestCase):
             probes = [('Socket', efi.socket_observer, 'receive', 14),
                       ('Device', efi.device_observer, 'attach', 14),
                       ('Notice', efi.notice_observer, 'raw', 5),
-                      ('Group', efi.group_observer, 'raw', 5)]
+                      ('Group', efi.group_observer, 'raw', 5),
+                      ('Runtime', efi.runtime_observer, 'attach', 14)]
             for stem, observer, entry, pc in probes:
                 with self.subTest(probe=stem), tempfile.TemporaryDirectory(dir=tmp) as d:
                     directory = Path(d)
@@ -158,11 +160,20 @@ class Receipts(unittest.TestCase):
                 ('Notice', 'NoticeProbe', 'fd wd 32768', 'fd wd 2', 'changes'),
                 ('Group', 'GroupProbe', 'busyCode = 0 -% 16', 'busyCode = 0 -% 2', 'observe'),
                 ('Group', 'GroupProbe', 'fd text 1 0', 'fd text 0 0', 'migrate'),
+                ('Runtime', 'RuntimeProbe', 'fetch path b 38', 'fetch path a 38', 'identity'),
+                ('Runtime', 'RuntimeProbe', 'b != 52', 'b != 53', 'canonical'),
+                ('Runtime', 'RuntimeProbe', 'b != 45', 'b != 46', 'canonical_checkByte'),
+                ('Runtime', 'RuntimeProbe', 'v != 4096', 'v != 4095', 'available'),
+                ('Runtime', 'RuntimeProbe', 'before - 2', 'before - 1', 'observe'),
             ]:
                 with self.subTest(old=old), tempfile.TemporaryDirectory(dir=tmp) as d:
                     stage = Path(d)
-                    for name in (stem+'Entry', stem+'Probe', stem+'Contract', stem+'Plans', 'SleepLayout', 'XpsWords'):
-                        shutil.copy(src / (name + '.form'), stage)
+                    if stem == 'Runtime':
+                        efi._runtime_sources(stage)
+                    else:
+                        for name in (stem+'Entry', stem+'Probe', stem+'Contract', stem+'Plans',
+                                     'SleepLayout', 'XpsWords'):
+                            shutil.copy(src / (name + '.form'), stage)
                     item = stage / (file + '.form')
                     item.write_text(item.read_text().replace(old, new))
                     profile = stage / (stem + 'Contract.form')
