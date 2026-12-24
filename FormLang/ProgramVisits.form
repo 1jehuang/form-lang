@@ -1,0 +1,69 @@
+import ProgramChargeLaws
+
+def pvUnit (a : Cost) : Prop := Eq Nat (cInstr a) one
+
+theorem pvPick (v : Bit) (a b : Cost) (x : pvUnit a) (y : pvUnit b) :
+    pvUnit (pick Cost v a b) :=
+  bitInd (fun (w : Bit) => pvUnit (pick Cost w a b)) x y v
+
+theorem pvScalar (op : N) : pvUnit (pcScalar op) :=
+  let fee10 := pcPlain;
+  let h10 : pvUnit fee10 := eq_refl one;
+  let fee9 := pick Cost (neq op (n1 (n0 c2))) pcWrite fee10;
+  let h9 : pvUnit fee9 := pvPick (neq op (n1 (n0 c2))) pcWrite fee10 (eq_refl one) h10;
+  let fee8 := pick Cost (neq op (n0 (n0 c2))) pcRead fee9;
+  let h8 : pvUnit fee8 := pvPick (neq op (n0 (n0 c2))) pcRead fee9 (eq_refl one) h9;
+  let fee7 := pick Cost (neq op (n0 c2)) pcWrite fee8;
+  let h7 : pvUnit fee7 := pvPick (neq op (n0 c2)) pcWrite fee8 (eq_refl one) h8;
+  let fee6 := pick Cost (neq op (n1 (n1 nz))) pcRead fee7;
+  let h6 : pvUnit fee6 := pvPick (neq op (n1 (n1 nz))) pcRead fee7 (eq_refl one) h7;
+  let fee5 := pick Cost (neq op c2) pcPlain fee6;
+  let h5 : pvUnit fee5 := pvPick (neq op c2) pcPlain fee6 (eq_refl one) h6;
+  let fee4 := pick Cost (neq op (n1 nz)) pcPlain fee5;
+  let h4 : pvUnit fee4 := pvPick (neq op (n1 nz)) pcPlain fee5 (eq_refl one) h5;
+  let fee3 := pick Cost (neq op (n0 (n1 (n1 nz)))) brC fee4;
+  let h3 : pvUnit fee3 := pvPick (neq op (n0 (n1 (n1 nz)))) brC fee4 (eq_refl one) h4;
+  let fee2 := pick Cost (neq op nz) pcPlain fee3;
+  let h2 : pvUnit fee2 := pvPick (neq op nz) pcPlain fee3 (eq_refl one) h3;
+  let fee1 := pick Cost (neq op (n1 (n1 (n1 nz)))) brC fee2;
+  let h1 : pvUnit fee1 := pvPick (neq op (n1 (n1 (n1 nz)))) brC fee2 (eq_refl one) h2;
+  let fee0 := pick Cost (neq op (n1 c2)) (bcost fence) fee1;
+  let h0 : pvUnit fee0 := pvPick (neq op (n1 c2)) (bcost fence) fee1 (eq_refl one) h1;
+  h0
+
+theorem pvVector (op : Nat) : pvUnit (pcvRun op) :=
+  let load := beq op (add (pow2 four) four);
+  let move := pvPick load pcReads pcWrites (eq_refl one) (eq_refl one);
+  let scalar := pvPick (beq op (add (pow2 four) three)) pcPlain (pcvMove load) (eq_refl one) move;
+  let unary := pvPick (leb op (add (pow2 four) two)) pcPlain (pcvScalar op) (eq_refl one) scalar;
+  let reg := pvPick (leb (add (pow2 four) six) op) pcPlain (pcvUnary op) (eq_refl one) unary;
+  pvPick (beq op (pow2 four)) pcPlain (pcvReg op) (eq_refl one) reg
+
+def pvSuccess : ProgStep -> Prop := prStepRec (fun (x : ProgStep) => Prop) Truth
+  (fun (j : Nat) (t : ProgState) (a : Cost) => pvUnit a)
+
+theorem pvPaid (a : Cost) (h : pvUnit a) : forall (x : ProgStep), pcPaid a x -> pvSuccess x :=
+  prStepInd (fun (x : ProgStep) => pcPaid a x -> pvSuccess x) (fun (v : Truth) => truth)
+    (fun (j : Nat) (t : ProgState) (b : Cost) (e : Eq Cost b a) => @eq_symm Cost b a e pvUnit h)
+
+theorem pvStep (p : Program) (i : Nat) (s : ProgState) : pvSuccess (prStep p i s) :=
+  prFetchInd (fun (f : ProgFetch) => pvSuccess
+    (prFetchRec (fun (g : ProgFetch) => ProgStep) prStuck (fun (r : ProgRow) => prAction i r s) f))
+    truth (fun (r : ProgRow) =>
+      let op := prOp r;
+      pvPaid (pcFee op) (pvPick (leb (nlen (prTrim op)) four) (pcScalar op) (pcVector op)
+        (pvScalar op) (pvVector (prVField op))) (prAction i r s) (pcAction i r s)) (prGet p i)
+
+theorem pvAdd (a b : Cost) (n : Nat) (h : pvUnit a) (k : Eq Nat (cInstr b) n) :
+    Eq Nat (cInstr (costAdd a b)) (succ n) :=
+  @eq_symm Nat (cInstr a) one h (fun (x : Nat) => Eq Nat (add x (cInstr b)) (succ n))
+    (@eq_symm Nat (cInstr b) n k (fun (x : Nat) => Eq Nat (add one x) (succ n)) (add_one_l n))
+
+theorem prVisits (p : Program) (n i : Nat) (s : ProgState) (j : Nat) (t : ProgState) (c : Cost)
+    (run : PwRun (prStep p) n i s j t c) : Eq Nat (cInstr c) n :=
+  prRunPath (prStep p) n i s j t c run
+    (fun (m x : Nat) (d : ProgState) (z : Nat) (f : ProgState) (b : Cost) => Eq Nat (cInstr b) m)
+    (fun (x : Nat) (d : ProgState) => eq_refl zero)
+    (fun (m x y z : Nat) (d e f : ProgState) (a b : Cost)
+        (edge : Eq ProgStep (prStep p x d) (prGo y e a)) (tail : Eq Nat (cInstr b) m) =>
+      pvAdd a b m (edge pvSuccess (pvStep p x d)) tail)
