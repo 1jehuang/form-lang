@@ -1,4 +1,5 @@
 import LaunchCutBoot
+import LaunchTimer
 import Virtual
 
 system implements BanksProfile
@@ -124,7 +125,7 @@ end
 
 # Intel identity-map and TSS reservations are outside guest RAM. In-
 # kernel PIC and PIT service IRQ0. Keep all other devices disconnected.
-proc vmPlatform vm
+proc vmPlatform vm paired
 local p rc
 p = addr vmIdentity
 store64 p 0xfffbc000
@@ -137,6 +138,17 @@ if rc != 0 goto bad
 p = addr vmTimer
 rc = call runSys vm 0x4040ae77 p 0 16
 if rc != 0 goto bad
+if paired == 0 goto ready
+# KVM_REINJECT_CONTROL: do not build a backlog of missed PIT ticks
+# while the single vCPU is stopped for a slow two-window replacement.
+# The kernel charges delivered samples. The wall watchdog is independent.
+store64 p 0
+store64 p 0 8
+store64 p 0 16
+store64 p 0 24
+rc = call runSys vm 0xae71 p 0 16
+if rc != 0 goto bad
+ready:
 return 1
 bad:
 return 0
@@ -184,7 +196,7 @@ if length < 8192 goto fail
 if length > 1048576 goto fail
 vm = call runSys kvm 0xae01 0 0 16
 if vm > 2147483647 goto fail
-rc = call vmPlatform vm
+rc = call vmPlatform vm paired
 if rc == 0 goto fail
 msg = addr vmRejected
 ram = call vmLayout vm kernel top size paired

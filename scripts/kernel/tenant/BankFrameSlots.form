@@ -1,14 +1,16 @@
 import BankFrameBounds
 
 # The exact SET_USER_MEMORY_REGION arguments: id, flags, GPA, span,
-# userspace base. Boot always uses LEFT, even while RIGHT is running.
+# userspace base. Both fixed low slots use LEFT even while RIGHT runs.
 # BankFrame binds these descriptors back to the actual checked plans.
 def BFShape (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
     (boot ram image limit top : V) (Q : V -> V -> V -> V -> V -> Prop) (T : Prop) : Prop :=
   let z := lit 0x0;
+  let cut := lit 0x122000;
   let s := lit 0x16d000;
   let m := lit 0x400000;
-  Q z z z s boot -> Q (lit 0x2) (lit 0x2) m (sat limit m) image ->
+  Q z (lit 0x2) z cut boot -> Q (lit 0x4) z cut (lit 0x4b000) (plus boot cut) ->
+  Q (lit 0x2) (lit 0x2) m (sat limit m) image ->
   Q (lit 0x1) z s (lit 0x293000) (plus ram s) -> Q (lit 0x3) z limit (sat top limit) (plus ram limit) -> T
 
 def BFSlot (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
@@ -20,16 +22,19 @@ theorem bfSlots (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
     (boot ram image limit top : V) (T : Prop)
     (applySlots : BFShape V lit plus sat boot ram image limit top (BFSlot V lit plus sat boot ram image limit top) T) : T :=
   let z := lit 0x0;
+  let cut := lit 0x122000;
   let s := lit 0x16d000;
   let m := lit 0x400000;
-  let fixed := fun (Q : V -> V -> V -> V -> V -> Prop) => Q z z z s boot;
+  let code := fun (Q : V -> V -> V -> V -> V -> Prop) => Q z (lit 0x2) z cut boot;
+  let tail := fun (Q : V -> V -> V -> V -> V -> Prop) => Q (lit 0x4) z cut (lit 0x4b000) (plus boot cut);
   let shared := fun (Q : V -> V -> V -> V -> V -> Prop) => Q (lit 0x2) (lit 0x2) m (sat limit m) image;
   let low := fun (Q : V -> V -> V -> V -> V -> Prop) => Q (lit 0x1) z s (lit 0x293000) (plus ram s);
   let high := fun (Q : V -> V -> V -> V -> V -> Prop) => Q (lit 0x3) z limit (sat top limit) (plus ram limit);
-  applySlots (fun (Q : V -> V -> V -> V -> V -> Prop) (a : fixed Q) (b : shared Q) (c : low Q) (d : high Q) => a)
-      (fun (Q : V -> V -> V -> V -> V -> Prop) (a : fixed Q) (b : shared Q) (c : low Q) (d : high Q) => b)
-      (fun (Q : V -> V -> V -> V -> V -> Prop) (a : fixed Q) (b : shared Q) (c : low Q) (d : high Q) => c)
-      (fun (Q : V -> V -> V -> V -> V -> Prop) (a : fixed Q) (b : shared Q) (c : low Q) (d : high Q) => d)
+  applySlots (fun (Q : V -> V -> V -> V -> V -> Prop) (a : code Q) (b : tail Q) (c : shared Q) (d : low Q) (e : high Q) => a)
+      (fun (Q : V -> V -> V -> V -> V -> Prop) (a : code Q) (b : tail Q) (c : shared Q) (d : low Q) (e : high Q) => b)
+      (fun (Q : V -> V -> V -> V -> V -> Prop) (a : code Q) (b : tail Q) (c : shared Q) (d : low Q) (e : high Q) => c)
+      (fun (Q : V -> V -> V -> V -> V -> Prop) (a : code Q) (b : tail Q) (c : shared Q) (d : low Q) (e : high Q) => d)
+      (fun (Q : V -> V -> V -> V -> V -> Prop) (a : code Q) (b : tail Q) (c : shared Q) (d : low Q) (e : high Q) => e)
 
 # KVM byte-level slot interpretation. Offset d has to fit the registered
 # span. BOTH addresses advance by that d. There is no owner oracle here.
@@ -55,9 +60,12 @@ def BFPrivate (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop) (limit top g 
 
 def BFRoute (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
     (boot ram image limit top guest host mode : V) : Prop :=
+  let cut := lit 0x122000;
+  let s := lit 0x16d000;
   let m := lit 0x400000;
   forall (P : V -> V -> V -> Prop),
-    (forall (i : V), less i (lit 0x16d000) -> P i (plus boot i) (lit 0x0)) ->
+    (forall (i : V), less i cut -> less i s -> P i (plus boot i) (lit 0x2)) ->
+    (forall (i : V), PortNot (less i cut) -> less i s -> P i (plus boot i) (lit 0x0)) ->
     (forall (g : V), BFPrivate V lit less limit top g -> P g (plus ram g) (lit 0x0)) ->
     (forall (i : V), less i (sat limit m) -> BFIn V less m limit (plus m i) ->
       P (plus m i) (plus image i) (lit 0x2)) -> P guest host mode
@@ -68,24 +76,27 @@ theorem bfWindow (V : Type1) (plus : V -> V -> V) (less : V -> V -> Prop) (offse
   let advance := bfSym V (plus lo n) hi endAt (less lo) forward;
   endAt (fun (x : V) => BFIn V less lo x (plus lo i)) (offset lo n i advance small)
 
-# Every possible hit has one of the three routes above, with the actual
+# Every possible hit has one of the four routes above, with the actual
 # mode and exact translation. No GPA, flag or backing relation is presumed.
 theorem bfDecode (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
     (boot ram image limit top : V) (offset : BFOffset V plus less) (assoc : BFAssoc V plus)
-    (asym : BFAsym V less) (sub : BFSub V plus sat less)
+    (asym : BFAsym V less) (sub : BFSub V plus sat less) (trans : BFTrans V less)
     (zero : forall (i : V), BFEq V (plus (lit 0x0) i) i)
+    (cs : less (lit 0x122000) (lit 0x16d000)) (splitAt : BFEq V (plus (lit 0x122000) (lit 0x4b000)) (lit 0x16d000))
     (sm : less (lit 0x16d000) (lit 0x400000)) (endAt : BFEq V (plus (lit 0x16d000) (lit 0x293000)) (lit 0x400000))
     (ml : less (lit 0x400000) limit) (ltop : less limit top)
     (guest host mode : V) (hit : BFHit V lit plus sat less boot ram image limit top guest host mode) :
     BFRoute V lit plus sat less boot ram image limit top guest host mode :=
   let z := lit 0x0;
+  let cut := lit 0x122000;
   let s := lit 0x16d000;
   let size := lit 0x293000;
   let m := lit 0x400000;
   let priv := BFPrivate V lit less limit top;
   let inside := bfWindow V plus less offset;
   fun (P : V -> V -> V -> Prop)
-    (fixed : forall (i : V), less i s -> P i (plus boot i) z)
+    (code : forall (i : V), less i cut -> less i s -> P i (plus boot i) (lit 0x2))
+    (tail : forall (i : V), PortNot (less i cut) -> less i s -> P i (plus boot i) z)
     (own : forall (g : V), priv g -> P g (plus ram g) z)
     (shared : forall (i : V), less i (sat limit m) -> BFIn V less m limit (plus m i) -> P (plus m i) (plus image i) (lit 0x2)) =>
     let rule := fun (id flags gpa span base : V) => forall (i : V), less i span -> P (plus gpa i) (plus base i) flags;
@@ -94,7 +105,12 @@ theorem bfDecode (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V
         (fun (h : V) => P (plus lo i) h z) (own (plus lo i) private);
     hit P (fun (id flags gpa span base i : V) (slot : BFSlot V lit plus sat boot ram image limit top id flags gpa span base) =>
       slot rule
-        (fun (d : V) (ok : less d s) => bfSym V (plus z d) d (zero d) (fun (g : V) => P g (plus boot d) z) (fixed d ok))
+        (fun (d : V) (ok : less d cut) => bfSym V (plus z d) d (zero d)
+          (fun (g : V) => P g (plus boot d) (lit 0x2)) (code d ok (trans d cut s ok cs)))
+        (fun (d : V) (ok : less d (lit 0x4b000)) =>
+          let g := plus cut d;
+          bfSym V (plus (plus boot cut) d) (plus boot g) (assoc boot cut d) (fun (h : V) => P g h z)
+            (inside cut (lit 0x4b000) s cs splitAt d ok (P g (plus boot g) z) (tail g)))
         (fun (d : V) (ok : less d (sat limit m)) => shared d ok
           (inside m (sat limit m) limit ml (sub m limit (asym m limit ml)) d ok))
         (fun (d : V) (ok : less d size) => translate s d
@@ -104,21 +120,95 @@ theorem bfDecode (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V
           (fun (T : Prop) (low : BFIn V less s m (plus limit d) -> T) (high : BFIn V less limit top (plus limit d) -> T) =>
             high (inside limit (sat top limit) top ltop (sub limit top (asym limit top ltop)) d ok))) i)
 
-# Converse: every private byte actually has a hit. In particular, proving
-# confinement by silently dropping a writable subrange would not suffice.
+# Eliminate the actual hit, NOT a postulated policy, route or frame. The
+# two read-only descriptors refute flags=0. Each writable descriptor starts
+# at or above 0x122000 and its advancing end rules out a wrapped offset.
+def BFLowReadOnly (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) : Prop :=
+  forall (g h : V), BFHit V lit plus sat less boot ram image limit top g h (lit 0x0) ->
+    PortNot (less g (lit 0x122000))
+
+theorem bfLowReadOnly (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) (offset : BFOffset V plus less) (trans : BFTrans V less)
+    (asym : BFAsym V less) (sub : BFSub V plus sat less) (mode : PortNot (BFEq V (lit 0x2) (lit 0x0)))
+    (cs : less (lit 0x122000) (lit 0x16d000)) (splitAt : BFEq V (plus (lit 0x122000) (lit 0x4b000)) (lit 0x16d000))
+    (sm : less (lit 0x16d000) (lit 0x400000)) (endAt : BFEq V (plus (lit 0x16d000) (lit 0x293000)) (lit 0x400000))
+    (ml : less (lit 0x400000) limit) (ltop : less limit top)
+    (g h : V) (hit : BFHit V lit plus sat less boot ram image limit top g h (lit 0x0)) :
+    PortNot (less g (lit 0x122000)) :=
+  let z := lit 0x0;
+  let cut := lit 0x122000;
+  let s := lit 0x16d000;
+  let m := lit 0x400000;
+  let cl := trans cut s limit cs (trans s m limit sm ml);
+  let void := forall (T : Prop), T;
+  let safe := fun (q p f : V) => BFEq V f z -> PortNot (less q cut);
+  let rule := fun (id f lo n base : V) => forall (d : V), less d n -> safe (plus lo d) (plus base d) f;
+  let ro := fun (lo n d : V) (fits : less d n) (eq : BFEq V (lit 0x2) z) => mode eq (PortNot (less (plus lo d) cut));
+  let rw := fun (lo n hi : V) (advance : less lo hi) (endEq : BFEq V (plus lo n) hi)
+      (above : forall (q : V), less q cut -> less q lo) (d : V) (fits : less d n) (eq : BFEq V z z) (bad : less (plus lo d) cut) =>
+    bfWindow V plus less offset lo n hi advance endEq d fits void
+      (fun (ge : PortNot (less (plus lo d) lo)) (small : less (plus lo d) hi) => ge (above (plus lo d) bad));
+  hit safe (fun (id f lo n base d : V) (slot : BFSlot V lit plus sat boot ram image limit top id f lo n base) =>
+    slot rule (ro z cut)
+      (rw cut (lit 0x4b000) s cs splitAt (fun (q : V) (early : less q cut) => early))
+      (ro m (sat limit m))
+      (rw s (lit 0x293000) m sm endAt (fun (q : V) (early : less q cut) => trans q cut s early cs))
+      (rw limit (sat top limit) top ltop (sub limit top (asym limit top ltop))
+        (fun (q : V) (early : less q cut) => trans q cut limit early cl)) d) (bfRefl V z)
+
+# Converse: every writable byte actually has a hit, with its own backing.
+# Confinement by silently dropping a writable subrange would not suffice.
+theorem bfMapOffset (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) (assoc : BFAssoc V plus) (sub : BFSub V plus sat less) (index : BFIndex V plus sat less)
+    (base id lo n hi : V) (slot : BFSlot V lit plus sat boot ram image limit top id (lit 0x0) lo n (plus base lo))
+    (endAt : BFEq V (plus lo n) hi) (g : V) (inside : BFIn V less lo hi g) :
+    BFHit V lit plus sat less boot ram image limit top g (plus base g) (lit 0x0) :=
+  let hit := BFHit V lit plus sat less boot ram image limit top;
+  let z := lit 0x0;
+  let i := sat g lo;
+  inside (hit g (plus base g) z) (fun (ge : PortNot (less g lo)) (small : less g hi) =>
+    let bound := index lo n g ge (bfSym V (plus lo n) hi endAt (less g) small);
+    let byte := bfHit V lit plus sat less boot ram image limit top id z lo n (plus base lo) slot i bound;
+    sub lo g ge (fun (q : V) => hit q (plus base q) z)
+      (assoc base lo i (fun (h : V) => hit (plus lo i) h z) byte))
+
 theorem bfMapIndex (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
     (boot ram image limit top : V) (assoc : BFAssoc V plus) (sub : BFSub V plus sat less) (index : BFIndex V plus sat less)
     (id lo n hi : V) (slot : BFSlot V lit plus sat boot ram image limit top id (lit 0x0) lo n (plus ram lo))
     (endAt : BFEq V (plus lo n) hi) (g : V) (inside : BFIn V less lo hi g) :
     BFHit V lit plus sat less boot ram image limit top g (plus ram g) (lit 0x0) :=
+  bfMapOffset V lit plus sat less boot ram image limit top assoc sub index ram id lo n hi slot endAt g inside
+
+# Fixed coverage is independent of the selected private bank. The cut is
+# excluded by slot 0 and included by slot 4, whose exclusive end is start.
+def BFBootCover (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) : Prop :=
   let hit := BFHit V lit plus sat less boot ram image limit top;
+  forall (T : Prop),
+    ((forall (g : V), less g (lit 0x122000) -> hit g (plus boot g) (lit 0x2)) ->
+     (forall (g : V), BFIn V less (lit 0x122000) (lit 0x16d000) g -> hit g (plus boot g) (lit 0x0)) -> T) -> T
+
+theorem bfBootMapped (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) (assoc : BFAssoc V plus) (sub : BFSub V plus sat less) (index : BFIndex V plus sat less)
+    (zero : forall (i : V), BFEq V (plus (lit 0x0) i) i) (splitAt : BFEq V (plus (lit 0x122000) (lit 0x4b000)) (lit 0x16d000)) :
+    BFBootCover V lit plus sat less boot ram image limit top :=
+  let hit := BFHit V lit plus sat less boot ram image limit top;
+  let slot := BFSlot V lit plus sat boot ram image limit top;
   let z := lit 0x0;
-  let i := sat g lo;
-  inside (hit g (plus ram g) z) (fun (ge : PortNot (less g lo)) (small : less g hi) =>
-    let bound := index lo n g ge (bfSym V (plus lo n) hi endAt (less g) small);
-    let byte := bfHit V lit plus sat less boot ram image limit top id z lo n (plus ram lo) slot i bound;
-    sub lo g ge (fun (q : V) => hit q (plus ram q) z)
-      (assoc ram lo i (fun (h : V) => hit (plus lo i) h z) byte))
+  let two := lit 0x2;
+  let cut := lit 0x122000;
+  let s := lit 0x16d000;
+  let m := lit 0x400000;
+  fun (T : Prop) (take : (forall (g : V), less g cut -> hit g (plus boot g) two) ->
+      (forall (g : V), BFIn V less cut s g -> hit g (plus boot g) z) -> T) =>
+    bfSlots V lit plus sat boot ram image limit top T
+      (fun (code : slot z two z cut boot) (tail : slot (lit 0x4) z cut (lit 0x4b000) (plus boot cut))
+        (shared : slot two two m (sat limit m) image) (low : slot (lit 0x1) z s (lit 0x293000) (plus ram s))
+        (high : slot (lit 0x3) z limit (sat top limit) (plus ram limit)) =>
+        take (fun (g : V) (small : less g cut) => zero g (fun (q : V) => hit q (plus boot g) two)
+          (bfHit V lit plus sat less boot ram image limit top z two z cut boot code g small))
+          (bfMapOffset V lit plus sat less boot ram image limit top assoc sub index boot (lit 0x4) cut (lit 0x4b000) s tail splitAt))
 
 theorem bfPrivateMapped (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
     (boot ram image limit top : V) (assoc : BFAssoc V plus) (sub : BFSub V plus sat less) (index : BFIndex V plus sat less)
@@ -128,11 +218,13 @@ theorem bfPrivateMapped (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (l
   let hit := BFHit V lit plus sat less boot ram image limit top g (plus ram g) (lit 0x0);
   let slot := BFSlot V lit plus sat boot ram image limit top;
   let z := lit 0x0;
+  let cut := lit 0x122000;
   let s := lit 0x16d000;
   let m := lit 0x400000;
   let map := bfMapIndex V lit plus sat less boot ram image limit top assoc sub index;
   bfSlots V lit plus sat boot ram image limit top hit
-    (fun (fixed : slot z z z s boot) (shared : slot (lit 0x2) (lit 0x2) m (sat limit m) image)
+    (fun (code : slot z (lit 0x2) z cut boot) (tail : slot (lit 0x4) z cut (lit 0x4b000) (plus boot cut))
+      (shared : slot (lit 0x2) (lit 0x2) m (sat limit m) image)
       (low : slot (lit 0x1) z s (lit 0x293000) (plus ram s)) (high : slot (lit 0x3) z limit (sat top limit) (plus ram limit)) =>
       private hit (map (lit 0x1) s (lit 0x293000) m low endAt g)
         (map (lit 0x3) limit (sat top limit) top high (sub limit top (asym limit top ltop)) g))
@@ -166,35 +258,40 @@ theorem bfBounded (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : 
     (offset : BFOffset V plus less) (assoc : BFAssoc V plus) (sub : BFSub V plus sat less)
     (index : BFIndex V plus sat less) (shrink : BFShrink V sat less)
     (zero : forall (i : V), BFEq V (plus (lit 0x0) i) i) (ascending : BFOrdered V lit plus less)
+    (cs : less (lit 0x122000) (lit 0x16d000)) (splitAt : BFEq V (plus (lit 0x122000) (lit 0x4b000)) (lit 0x16d000))
     (sm : less (lit 0x16d000) (lit 0x400000)) (endAt : BFEq V (plus (lit 0x16d000) (lit 0x293000)) (lit 0x400000))
     (ml : less (lit 0x400000) limit) (ltop : less limit top)
     (bootEnd : less boot (plus boot top)) (ramEnd : less ram (plus ram top)) (imageEnd : less image (plus image top)) :
     BFBounded V lit plus sat less boot ram image limit top :=
   let z := lit 0x0;
+  let cut := lit 0x122000;
   let s := lit 0x16d000;
   let m := lit 0x400000;
   let n := sat limit m;
   let irref := fun (x : V) (h : less x x) => asym x x h h;
   let mt := trans m limit top ml ltop;
   let st := trans s m top sm mt;
+  let ct := trans cut s top cs st;
   let nt := order n limit top (shrink limit m) ltop;
   let extent := bfExtent V plus less offset;
   ascending (BFBounded V lit plus sat less boot ram image limit top)
     (fun (grow : BFIncreasing V plus less) (right : forall (i : V), BFEq V (plus i z) i)
-      (minimum : forall (i : V), PortNot (less i z)) (zs : less z s) =>
+      (minimum : forall (i : V), PortNot (less i z)) (zc : less z cut) =>
       let prefix := fun (base size : V) (ok : less base (plus base top)) (positive : less z size) (small : less size top) =>
         right base (fun (lo : V) => less lo (plus base size)) (grow base top ok z size positive (asym size top small));
-      let window := fun (lo size hi : V) (advance : less lo hi) (endEq : BFEq V (plus lo size) hi) (fits : PortNot (less top hi)) =>
-        let ptr := plus ram lo;
+      let window := fun (bank : V) (ok : less bank (plus bank top)) (lo size hi : V)
+          (advance : less lo hi) (endEq : BFEq V (plus lo size) hi) (fits : PortNot (less top hi)) =>
+        let ptr := plus bank lo;
         let guest := bfSym V (plus lo size) hi endEq (less lo) advance;
-        let outer := grow ram top ramEnd lo hi advance fits;
-        let inner := bfSym V (plus lo size) hi endEq (fun (x : V) => less ptr (plus ram x)) outer;
-        extent lo size ptr guest (bfSym V (plus ptr size) (plus ram (plus lo size)) (assoc ram lo size) (less ptr) inner);
+        let outer := grow bank top ok lo hi advance fits;
+        let inner := bfSym V (plus lo size) hi endEq (fun (x : V) => less ptr (plus bank x)) outer;
+        extent lo size ptr guest (bfSym V (plus ptr size) (plus bank (plus lo size)) (assoc bank lo size) (less ptr) inner);
       let gap := bfSym V (plus m n) limit (sub m limit (asym m limit ml)) (less m) ml;
       let positive := order z (sat m m) n (minimum (sat m m)) (index m n m (irref m) gap);
       fun (id flags gpa span base : V) (slot : BFSlot V lit plus sat boot ram image limit top id flags gpa span base) =>
         slot (fun (i f g len p : V) => BFExtent V plus less g len p)
-          (extent z s boot (bfSym V (plus z s) s (zero s) (less z) zs) (prefix boot s bootEnd zs st))
+          (extent z cut boot (bfSym V (plus z cut) cut (zero cut) (less z) zc) (prefix boot cut bootEnd zc ct))
+          (window boot bootEnd cut (lit 0x4b000) s cs splitAt (asym s top st))
           (extent m n image gap (prefix image n imageEnd positive nt))
-          (window s (lit 0x293000) m sm endAt (asym m top mt))
-          (window limit (sat top limit) top ltop (sub limit top (asym limit top ltop)) (irref top)))
+          (window ram ramEnd s (lit 0x293000) m sm endAt (asym m top mt))
+          (window ram ramEnd limit (sat top limit) top ltop (sub limit top (asym limit top ltop)) (irref top)))

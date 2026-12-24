@@ -107,7 +107,7 @@ if $os; then
         fail 'changed OS adapter'
     mkdir "$work/boot"
     for file in form-kernel form-kernel.host.work form-kernel.host.model form-kernel.elf form-kernel.work form-kernel.model; do
-        [[ -s $out/$file && ! -L $out/$file ]] || fail 'missing OS artifacts'
+        [[ -s $out/$file && ! -L $out/$file ]] || fail "missing OS artifacts: $file"
         cp -- "$out/$file" "$work/boot/"
     done
     cp -- "$work/form-fip" "$work/form-fip.work" "$work/form-fip.model" "$work/boot/"

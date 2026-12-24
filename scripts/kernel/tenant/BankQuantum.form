@@ -1,0 +1,131 @@
+import PortWord
+
+# The credit word is host-only. Only an empty, otherwise successful
+# scheduling request can consume it instead of invoking bankRotate.
+def Plan_bankQuantum (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (status : V -> (V -> R) -> R) (rotate : V -> V -> V -> V -> (V -> R) -> R)
+    (s cpu run owner code : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let spend := write64 s z z (ret z);
+  let finish := fun (rc : V) => eq rc z (write64 s z one (ret rc)) (ret rc);
+  let turn := rotate cpu run owner code finish;
+  let live := status owner (fun (v : V) => lt one v turn spend);
+  eq code z (read64 s z (fun (v : V) => eq v one live turn)) turn
+
+# An owner-status observation and a read of the host-only credit must
+# be transparent to P. The only non-rotation grant consumes this credit.
+# Every rotation result is preserved. Only zero installs a fresh credit.
+def BQQuantumSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (status : V -> (V -> R) -> R) (rotate : V -> V -> V -> V -> (V -> R) -> R)
+    (s cpu run owner code : V)
+    (credit available : V) (same less : V -> V -> Prop) (P : R -> Prop) (Reply : V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    (PortSplit V R same eq P) ->
+    (PortSplit V R less lt P) ->
+    (forall (k : V -> R), P (k credit) -> P (read64 s z k)) ->
+    (forall (k : V -> R), P (k available) -> P (status owner k)) ->
+    (forall (k : V -> R), (forall (rc : V), Reply rc (k rc)) -> P (rotate cpu run owner code k)) ->
+    (forall (rc : V), PortSplit V R same eq (Reply rc)) ->
+    (forall (rc : V), same rc z -> Reply rc (write64 s z one (ret rc))) ->
+    (forall (rc : V), PortNot (same rc z) -> Reply rc (ret rc)) ->
+    (same code z -> same credit one -> PortNot (less one available) -> P (write64 s z z (ret z))) ->
+    P (Plan_bankQuantum V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 status rotate s cpu run owner code)
+
+theorem BQQuantumChecked : BQQuantumSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (status : V -> (V -> R) -> R) (rotate : V -> V -> V -> V -> (V -> R) -> R)
+    (s cpu run owner code : V)
+    (credit available : V) (same less : V -> V -> Prop) (P : R -> Prop) (Reply : V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    fun (test : PortSplit V R same eq P)
+      (cmp : PortSplit V R less lt P)
+      (load : forall (k : V -> R), P (k credit) -> P (read64 s z k))
+      (observe : forall (k : V -> R), P (k available) -> P (status owner k))
+      (turn : forall (k : V -> R), (forall (rc : V), Reply rc (k rc)) -> P (rotate cpu run owner code k))
+      (split : forall (rc : V), PortSplit V R same eq (Reply rc))
+      (pass : forall (rc : V), same rc z -> Reply rc (write64 s z one (ret rc)))
+      (fail : forall (rc : V), PortNot (same rc z) -> Reply rc (ret rc))
+      (spend : same code z -> same credit one -> PortNot (less one available) -> P (write64 s z z (ret z))) =>
+      let finish := fun (rc : V) => eq rc z (write64 s z one (ret rc)) (ret rc);
+      let handle := rotate cpu run owner code finish;
+      let commit := turn finish (fun (rc : V) => split rc rc z (write64 s z one (ret rc)) (ret rc) (pass rc) (fail rc));
+      let skip := write64 s z z (ret z);
+      let choose := fun (v : V) => lt one v handle skip;
+      let ready := status owner choose;
+      let decide := fun (v : V) => eq v one ready handle;
+      test code z (read64 s z decide) handle
+        (fun (empty : same code z) => load decide (test credit one ready handle
+          (fun (armed : same credit one) => observe choose (cmp one available handle skip
+            (fun (blocked : less one available) => commit) (spend empty armed)))
+          (fun (u : PortNot (same credit one)) => commit)))
+        (fun (u : PortNot (same code z)) => commit)
+
+# If any enabling condition is false, no stutter grant is needed. In
+# particular after a store of zero under read-after-write and 0 != 1,
+# the very next schedule must invoke the actual bankRotate.
+def BQRequiredSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (status : V -> (V -> R) -> R) (rotate : V -> V -> V -> V -> (V -> R) -> R)
+    (s cpu run owner code : V)
+    (credit available : V) (same less : V -> V -> Prop) (P : R -> Prop) (Reply : V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    (PortSplit V R same eq P) ->
+    (PortSplit V R less lt P) ->
+    (forall (k : V -> R), P (k credit) -> P (read64 s z k)) ->
+    (forall (k : V -> R), P (k available) -> P (status owner k)) ->
+    (forall (k : V -> R), (forall (rc : V), Reply rc (k rc)) -> P (rotate cpu run owner code k)) ->
+    (forall (rc : V), PortSplit V R same eq (Reply rc)) ->
+    (forall (rc : V), same rc z -> Reply rc (write64 s z one (ret rc))) ->
+    (forall (rc : V), PortNot (same rc z) -> Reply rc (ret rc)) ->
+    (same code z -> same credit one -> PortNot (less one available) -> forall (T : Prop), T) ->
+    P (Plan_bankQuantum V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 status rotate s cpu run owner code)
+
+theorem BQRequiredChecked : BQRequiredSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (status : V -> (V -> R) -> R) (rotate : V -> V -> V -> V -> (V -> R) -> R)
+    (s cpu run owner code : V)
+    (credit available : V) (same less : V -> V -> Prop) (P : R -> Prop) (Reply : V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    fun (test : PortSplit V R same eq P)
+      (cmp : PortSplit V R less lt P)
+      (load : forall (k : V -> R), P (k credit) -> P (read64 s z k))
+      (observe : forall (k : V -> R), P (k available) -> P (status owner k))
+      (turn : forall (k : V -> R), (forall (rc : V), Reply rc (k rc)) -> P (rotate cpu run owner code k))
+      (split : forall (rc : V), PortSplit V R same eq (Reply rc))
+      (pass : forall (rc : V), same rc z -> Reply rc (write64 s z one (ret rc)))
+      (fail : forall (rc : V), PortNot (same rc z) -> Reply rc (ret rc))
+      (must : same code z -> same credit one -> PortNot (less one available) -> forall (T : Prop), T) =>
+      BQQuantumChecked V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        status rotate s cpu run owner code credit available same less P Reply
+        test cmp load observe turn split pass fail
+        (fun (empty : same code z) (armed : same credit one) (healthy : PortNot (less one available)) =>
+          must empty armed healthy (P (write64 s z z (ret z))))

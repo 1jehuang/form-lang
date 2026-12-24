@@ -35,11 +35,11 @@ check_inputs() (
   }
   # Pin the entire work gate, including the models and all its adapters.
   work=$(sha256sum -- "$src/check-model.sh")
-  [[ $work == f0260375e25084f5572eae9743ed7ac7eb54ee15a71be68e645b83a7152872c9* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
+  [[ $work == 2b39a455acfbd4e4e895ab0ee0162ac34fa022f502a95c61c1b61b3d42a1adfd* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
   # Seal the launcher's exact proof closure as well as the publisher.
   # Independent roots must see the very same guest and host plans.
   if ! launcher=$(sha256sum -- scripts/kernel/tenant/{launcher.sh,launcher.sha256} | sha256sum) ||
-     [[ ${launcher%% *} != eedd1419153a166d28350bf0e5ede24fc53c0b52448ebcd01402ee16a6d76778 ]] ||
+     [[ ${launcher%% *} != 7c3452559e5f63964b268bcfe5e5c1c9878f9658b1919b59743d33e7bcfa8fd8 ]] ||
      ! sha256sum --strict --check --status scripts/kernel/tenant/launcher.sha256; then
     echo 'Form Kernel: missing or changed launcher evidence' >&2; exit 1
   fi
@@ -53,7 +53,7 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != a71b7c0a82b7fed7f7b214f4217ce93d6e099b0e898b45df7e0dc236ead9c5f2 ]]; then
+     [[ ${adapters%% *} != ae663ec8fec6a99f622fa4c28ccdc88f72b7c60429b747e6c69a668cab9c3b58 ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
   # Avoid invoking the proof checker for manifests we already reject.
@@ -146,8 +146,9 @@ build_abi() (
   # Check the launcher and both standalone utilities before executing any
   # of them. The image is only inert data until guest admission also passes.
   bash "$src/tenant/launcher.sh" "$d/abi"
-  TMPDIR="$d" bash "$src/check-linux-events.sh" --launcher "$d/abi/form-kernel.host.work form-kernel.host.model" \
+  TMPDIR="$d" bash "$src/check-linux-events.sh" --launcher "$d/abi/form-kernel.host.model" \
     "$d/abi/seal" Seal "$d/abi/pack" Pack "$d/abi/form-kernel" "$(<launcher/roots)"
+  [[ -s form-kernel.host.work && -s form-kernel.host.model ]]
   reference_systems "$d/abi/launcher/q" "$d/abi/seal" Seal "$d/abi/pack" Pack \
     "$d/abi/form-kernel" "$(<launcher/roots)"
   sha256sum --strict --check --status launcher/products.sha256

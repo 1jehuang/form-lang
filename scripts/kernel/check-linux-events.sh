@@ -32,7 +32,7 @@ CpuTimerProbe 3b8488361be4a75e48700fa9d12a21501a4876cafbd2bd0035f34f0298f4ea77
 DemandProbe 2c792dfd58440a7563303b704fda882f56d6382872caa41a6ce488a7d02935ab
 EofProbe 7d08ec860b0cdbc040d985bd984c53901b1947d503ed32286eddadfae3425a0a
 FaultProbe 82418e84541cd25eb802a5a7af91d29ae06f78906183836a9f3290d0c774f1d5
-Run,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive 647a168403577856997f75b356c348f53d19dc9520a00a867bd75396584dff19
+Run,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive a5b70a85e36a3cbf775c84e597e7e83eb22b6f86fdd3ddbd4e18bbfeafad52cf
 GuardProbe 912f350e4d57ef5cb50484dd94af5aad82e678b931d41b5a554ae94d332cdce1
 LeafProbe 726e1c414a54d145cd1d9096f7d475bfcb559f99578fa33fa5370e3cf683d3c8
 LoopProbe 0e00d5d08af1e95d7f3ad15a24c2812b90bd9ae63733b0f64a508423615c78e8
@@ -64,7 +64,7 @@ quote_launcher() (
     mkdir src q
     cp -- "$src/tenant/launcher.sha256" .
     manifest=$(sha256sum -- launcher.sha256)
-    [[ ${manifest%% *} == e4d82683012c417ab11eb2346e924d09eed6748de35995228952eb6d7ee76dd6 ]]
+    [[ ${manifest%% *} == df75156da09b1ad84f632cc0d2459ef07689ac3b508b8e3816f13e560e287a0b ]]
     while read -r sum path; do
         name=${path##*/}
         [[ ! -e src/$name ]]
@@ -114,7 +114,7 @@ while (( $# )); do
         [[ -f $evidence && ! -L $evidence ]]
         files+=("$evidence")
         receipt=$(sha256sum -- "$evidence")
-        [[ ${receipt%% *} == b31a71763108afb59c8f13ec9164c75effd42ebc6d0dc4c1c725cbbd2b5f6b0d ]] || {
+        [[ ${receipt%% *} == d5cd86d3768b585b779cd7139cff10e7f1b346e4e046161248c5f7727d47f5e3 ]] || {
             echo 'LinuxEvents: stale launcher work' >&2; exit 1;
         }
         printf '%s\n' "$receipt" >>"$d/seal"

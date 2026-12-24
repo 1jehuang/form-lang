@@ -1,0 +1,108 @@
+import BankRules
+
+# Five distinct setup gates. Only a successful PIT creation can request
+# the paired no-reinjection policy. vmTimer is the zero BSS kvm_pit_config.
+# Reinitialize each of the four qwords of kvm_reinject_control explicitly.
+def lcPlatform (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (identity timer vm paired : V) : R :=
+  let z := lit 0x0;
+  let yes := ret (lit 0x1);
+  let no := ret z;
+  let ioctl := fun (op arg : V) (next : R) =>
+    sys vm op arg z (lit 0x10) (fun (status : V) => eq status z next no);
+  let submit := ioctl (lit 0xae71) timer yes;
+  let policy := write64 timer z z (write64 timer (lit 0x8) z
+    (write64 timer (lit 0x10) z (write64 timer (lit 0x18) z submit)));
+  let pit := ioctl (lit 0x4040ae77) timer (eq paired z yes policy);
+  let chip := ioctl (lit 0xae60) z pit;
+  let tss := ioctl (lit 0xae47) (lit 0xfffbd000) chip;
+  write64 identity z (lit 0xfffbc000) (ioctl (lit 0x4008ae48) identity tss)
+
+# Specialize the real platform routine to the paired flag. None of the
+# initialization gates grants success on a nonzero ioctl result. No
+# premise that KVM accepts these settings or delivers ticks on time.
+def LCTimerSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (identity timer vm : V)
+    (same : V -> V -> Prop) (Start Id Mem Tss Chip Pit A B C Policy Ready : R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let no := ret z;
+    let gate := BankGate V R same eq z no;
+    let store := BankWrite V R write64;
+    let issue := fun (op arg : V) => sys vm op arg z (lit 0x10);
+    store identity z (lit 0xfffbc000) Start Id ->
+    gate Id Mem (issue (lit 0x4008ae48) identity) ->
+    gate Mem Tss (issue (lit 0xae47) (lit 0xfffbd000)) ->
+    gate Tss Chip (issue (lit 0xae60) z) ->
+    gate Chip Pit (issue (lit 0x4040ae77) timer) ->
+    PortSplit V R same eq Pit ->
+    PortNot (same one z) ->
+    store timer z z Pit A ->
+    store timer (lit 0x8) z A B ->
+    store timer (lit 0x10) z B C ->
+    store timer (lit 0x18) z C Policy ->
+    gate Policy Ready (issue (lit 0xae71) timer) ->
+    Ready (ret one) ->
+    Start (lcPlatform V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys identity timer vm one)
+
+theorem lcTimerChecked : LCTimerSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (identity timer vm : V)
+    (same : V -> V -> Prop) (Start Id Mem Tss Chip Pit A B C Policy Ready : R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let no := ret z;
+    let gate := BankGate V R same eq z no;
+    let store := BankWrite V R write64;
+    let issue := fun (op arg : V) => sys vm op arg z (lit 0x10);
+    fun (base : store identity z (lit 0xfffbc000) Start Id)
+      (reserve : gate Id Mem (issue (lit 0x4008ae48) identity))
+      (setTss : gate Mem Tss (issue (lit 0xae47) (lit 0xfffbd000)))
+      (interrupt : gate Tss Chip (issue (lit 0xae60) z))
+      (create : gate Chip Pit (issue (lit 0x4040ae77) timer))
+      (split : PortSplit V R same eq Pit)
+      (positive : PortNot (same one z))
+      (first : store timer z z Pit A)
+      (second : store timer (lit 0x8) z A B)
+      (third : store timer (lit 0x10) z B C)
+      (last : store timer (lit 0x18) z C Policy)
+      (submit : gate Policy Ready (issue (lit 0xae71) timer))
+      (finish : Ready (ret one)) =>
+      let act := bankGuard V R same eq z no;
+      let invoke := fun (op arg : V) (next : R) => issue op arg (fun (rc : V) => eq rc z next no);
+      let yes := ret one;
+      let call := invoke (lit 0xae71) timer yes;
+      let ok := act Policy Ready (issue (lit 0xae71) timer) submit yes finish;
+      let tail := write64 timer (lit 0x18) z call;
+      let mid := write64 timer (lit 0x10) z tail;
+      let rest := write64 timer (lit 0x8) z mid;
+      let mode := write64 timer z z rest;
+      let zeroed := first rest (second mid (third tail (last call ok)));
+      let setup := eq one z yes mode;
+      let configured := split one z yes mode (fun (e : same one z) => positive e (Pit yes))
+        (fun (n : PortNot (same one z)) => zeroed);
+      let pit := invoke (lit 0x4040ae77) timer setup;
+      let irq := invoke (lit 0xae60) z pit;
+      let tss := invoke (lit 0xae47) (lit 0xfffbd000) irq;
+      let pitOk := act Chip Pit (issue (lit 0x4040ae77) timer) create setup configured;
+      let irqOk := act Tss Chip (issue (lit 0xae60) z) interrupt pit pitOk;
+      let tssOk := act Mem Tss (issue (lit 0xae47) (lit 0xfffbd000)) setTss irq irqOk;
+      base (invoke (lit 0x4008ae48) identity tss)
+        (act Id Mem (issue (lit 0x4008ae48) identity) reserve tss tssOk)
