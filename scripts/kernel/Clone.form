@@ -34,10 +34,13 @@ full:
 return 0
 end
 
-# Only the original 64-byte fields are implemented. Require zero extensions
-# (set_tid, set_tid_size, cgroup), including partial fields and future bytes.
+# Validate the entire user extent before reading flags or the cgroup fd.
+# Nonzero set_tid and unknown extensions remain unsupported. The return is
+# zero for inheritance, a guest-kernel directory key plus one for an
+# explicit destination (root key zero), or a negative errno. The resolved
+# key, not a user pointer or fd, survives the later PIDFD and TID writes.
 proc cloneExtent args size
-local ok i addr byte err
+local ok i addr byte err flags x fd key
 if size > 4096 goto big
 if size < 64 goto invalid
 ok = call userOk args size 0
@@ -45,6 +48,13 @@ if ok == 0 goto fault
 i = 64
 tail:
 if i >= size goto ready
+if i != 80 goto check
+flags = load64 args
+x = flags & 0x200000000
+if x == 0 goto check
+i = 88
+goto tail
+check:
 addr = args + i
 byte = load8 addr
 if byte != 0 goto extension
@@ -56,6 +66,20 @@ if i >= 72 goto invalid
 err = 0 -% 38
 return err
 ready:
+flags = load64 args
+x = flags & 0x200000000
+if x == 0 goto ordinary
+if size < 88 goto invalid
+# Threads share their leader's membership; no partial group migration.
+x = flags & 0x10000
+if x != 0 goto invalid
+fd = load64 args 80
+key = call cgTarget fd
+if key >= 0xffffffffffffefff goto failed
+key = key + 1
+failed:
+return key
+ordinary:
 return 0
 fault:
 err = 0 -% 14
@@ -106,13 +130,14 @@ return err
 end
 
 proc cloneCall frame
-local nr flags policy stack tls pt ct parent leader child tid root old x src dst err args size sig span
+local nr flags policy stack tls pt ct parent leader child tid root old x src dst err args size sig span place
 nr = load64 frame Frame_rax
 if nr != 272 goto cloning
 flags = load64 frame Frame_rdi
 err = call unshareContext flags
 return err
 cloning:
+place = 0
 flags = cloneFork
 stack = 0
 tls = 0
@@ -134,12 +159,14 @@ goto decode
 modern:
 args = load64 frame Frame_rdi
 size = load64 frame Frame_rsi
-err = call cloneExtent args size
-if err == 0 goto fields
-return err
+place = call cloneExtent args size
+if place <= 0xffffffffffffefff goto fields
+return place
 fields:
 # Keep the actual frame untouched for taskSave, including RDI and RSI.
 flags = load64 args
+# Only clone3 may consume the checked placement modifier.
+flags = flags & 0xfffffffdffffffff
 sig = load64 args 32
 x = flags & 0x4000ff
 if x != 0 goto invalid
@@ -294,6 +321,11 @@ store64 child x 32
 src = leader + 1024
 dst = child + 1024
 call kCopy dst src 7168
+# Commit membership after the inherited bank, before any publication.
+if place == 0 goto inherited
+x = place - 1
+store64 child x 1496
+inherited:
 store64 child 0 Group_ticks
 store64 child 0 Group_stopped
 store64 child 0 Group_borrower

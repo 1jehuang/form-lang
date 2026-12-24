@@ -8,6 +8,7 @@ import argparse
 import hashlib
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 import arch_root
@@ -20,6 +21,16 @@ def image_check(image):
     with image.open('rb') as stream:
         if hashlib.file_digest(stream, 'sha256').hexdigest() != arch_root.IMAGE_SHA256:
             raise ValueError('wrong Arch newc SHA256')
+
+
+def services(backend, image=None):
+    # Each service suite gets a fresh guest using the same checked input.
+    # Native mode checks unit graphs offline, never calling the host manager.
+    extra = [] if image is None else ['--initramfs', image]
+    for suite in ('units', 'stop', 'login', 'soft'):
+        probe = Path(__file__).with_name(f'test_system_{suite}.py')
+        subprocess.run([sys.executable, '-B', '-Werror', probe, backend, *extra],
+                       check=True, timeout=210)
 
 
 def guest(image, backend):
@@ -36,6 +47,7 @@ def guest(image, backend):
         print(f'{backend}: Arch userspace PID 1, uid={uid}', flush=True)
     login.guest(image, backend)
     print(f'{backend}: agetty prompt, character erase and alarm shutdown', flush=True)
+    services(backend, image)
     transaction.guest(image, backend)
     print(f'{backend}: stock pacman install, dependency protection, upgrade and removal', flush=True)
 
@@ -50,6 +62,7 @@ def main():
         image_check(image)
         print(f'{count} entries, {size} bytes; Arch bootstrap and newc digests match', flush=True)
         login.native()
+        services('native')
         transaction.native(image)
         print('Linux: terminal and package controls passed', flush=True)
         for backend in ('kvm', 'tcg'):

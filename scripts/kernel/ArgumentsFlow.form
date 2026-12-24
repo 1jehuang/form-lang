@@ -133,6 +133,7 @@ def PEL (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (bind : V -> V -> V -> (V -> R) -> R) (slot : V -> (V -> R) -> R)
     (nofollow : V -> V -> V -> (V -> R) -> R) (lookup : V -> (V -> R) -> R)
     (resolve copy : V -> V -> V -> (V -> R) -> R)
+    (index : V -> (V -> R) -> R)
     (scratch state dir src path n flags : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
@@ -140,17 +141,17 @@ def PEL (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let ok := ret z;
   let missing := ret (wrap z (lit 0x2));
   let denied := ret (wrap z (lit 0xd));
-  let script := slot dir (fun (p : V) => read64 p (lit 0x8) (fun (clo : V) =>
-    eq clo z (ret (wrap z (lit 0x5f))) missing));
-  let check := fun (node mode kind : V) =>
+  let script := fun (fd : V) => eq fd (lit 0x2) (ret (wrap z (lit 0x5f))) (slot dir (fun (p : V) => read64 p (lit 0x8) (fun (clo : V) =>
+    eq clo z (ret (wrap z (lit 0x5f))) missing)));
+  let check := fun (fd node mode kind : V) =>
     eq kind (lit 0x8000) (eq (band mode (lit 0x49)) z denied
       (read64 node (lit 0x8) (fun (data : V) => eq data z denied
         (read64 node (lit 0x10) (fun (size : V) => lt size (lit 0x2) ok
-          (read16 data z (fun (magic : V) => eq magic (lit 0x2123) script ok))))))) denied;
+          (read16 data z (fun (magic : V) => eq magic (lit 0x2123) (script fd) ok))))))) denied;
   let inspect := fun (fd : V) => lookup path (fun (node : V) => eq node z missing
     (read64 node (lit 0x20) (fun (mode : V) =>
       let kind := band mode (lit 0xf000);
-      eq kind (lit 0xa000) (ret (wrap z (lit 0x28))) (eq fd z ok (check node mode kind)))));
+      eq kind (lit 0xa000) (ret (wrap z (lit 0x28))) (eq fd z ok (check fd node mode kind)))));
   let empty := eq (band flags (lit 0x1000)) z missing (eq dir cwd denied
     (bind dir path one (fun (err : V) => eq err z (inspect one) (ret err))));
   let failure := read64 state (lit 0x40) (fun (err : V) => ret (wrap z err));
@@ -161,8 +162,12 @@ def PEL (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let relative := bind dir scratch z (fun (err : V) => eq err z (named one) (ret err));
   let legacy := eq n one missing (resolve dir src z (fun (p : V) => eq p z missing
     (copy path p (lit 0x1000) (fun (ignored : V) => ok))));
-  eq flags (lit 0x10000) legacy (eq n one empty (read8 path z (fun (first : V) =>
-    eq first (lit 0x2f) (named z) (eq dir cwd (named z) relative))))
+  index path (fun (i : V) => lt i (lit 0x100)
+    (eq (band flags (lit 0x100)) z
+      (bind i path one (fun (err : V) => eq err z (inspect (lit 0x2)) (ret err)))
+      (ret (wrap z (lit 0x28))))
+    (eq flags (lit 0x10000) legacy (eq n one empty (read8 path z (fun (first : V) =>
+    eq first (lit 0x2f) (named z) (eq dir cwd (named z) relative))))))
 
 # Invalidate the result before reuse. Cache only a successful allocation.
 # execArgs
@@ -223,7 +228,8 @@ def JEAr (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 # Handler rule for the actual descriptor copy. Lookup and length facts
 # must concern the same non-null name, and the inode must match. Only
 # bounded, terminator-inclusive copies can yield success under these rules.
-def ExecPinLaw : Prop :=
+# ExecPinLaw
+def LEP2 : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -245,7 +251,7 @@ def ExecPinLaw : Prop :=
     H (PEP2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64 lookup copy length node dst)
 
-theorem ExecPinChecked : ExecPinLaw :=
+theorem ExecPinChecked : LEP2 :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -369,3 +375,87 @@ theorem ExecHandleChecked : LEH :=
               split n z deny (inspect n) (fun (no : Same n z) => wrong)
                 (fun (nn : Diff n z) => safe n (nodeLive d t n ld ft ord fn nn))))
             (fun (no : Diff t z) => wrong))))
+
+# Independent post-bind contract for a snapshot of the selected vnode.
+# The slot effect is unexpected: on a proc handle the #! arm must instead
+# return EOPNOTSUPP before any use of the caller's (possibly invalid) dirfd.
+def ExecScreen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (wrap band field head : V -> V -> V)
+    (inspect : V -> R -> R) (path node fd : V) (other : R) : R :=
+  let z := lit 0x0;
+  let ok := ret z;
+  let denied := ret (wrap z (lit 0xd));
+  let mode := field node (lit 0x20);
+  let kind := band mode (lit 0xf000);
+  let data := field node (lit 0x8);
+  let size := field node (lit 0x10);
+  let script := eq fd (lit 0x2) (ret (wrap z (lit 0x5f))) other;
+  let header := lt size (lit 0x2) ok (eq (head data z) (lit 0x2123) script ok);
+  let regular := eq (band mode (lit 0x49)) z denied (eq data z denied header);
+  let executable := eq fd z ok (eq kind (lit 0x8000) regular denied);
+  inspect path (eq node z (ret (wrap z (lit 0x2)))
+    (eq kind (lit 0xa000) (ret (wrap z (lit 0x28))) executable))
+
+# Observe calls and control flow under arbitrary field and header values.
+def ExecRoute (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (wrap band : V -> V -> V)
+    (parse : V -> R -> R) (pin : V -> V -> V -> R -> R) (inspect : V -> R -> R)
+    (field head : V -> V -> V) (node : V)
+    (dir src path n flags i err : V) (other : R) : R :=
+  let z := lit 0x0;
+  let op := fun (a b : V) => z;
+  let unary := fun (a : V) (k : V -> R) => other;
+  let binary := fun (a b : V) (k : V -> R) => other;
+  let ternary := fun (a b c : V) (k : V -> R) => other;
+  let store := fun (a b c : V) (r : R) => other;
+  PEL V R lit ret eq lt op op wrap op band op op op op
+    binary binary binary (fun (a b : V) (k : V -> R) => k (head a b)) binary
+    (fun (a b : V) (k : V -> R) => k (field a b)) store store store store
+    (fun (a b c : V) (k : V -> R) => pin a b c (k err)) unary ternary
+    (fun (a : V) (k : V -> R) => inspect a (k node)) ternary ternary
+    (fun (a : V) (k : V -> R) => parse a (k i)) z z dir src path n flags
+
+# For an in-range parse, inspection requires follow permission and a
+# successful executable bind of precisely that index into the captured path.
+def LXR : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (wrap band : V -> V -> V)
+    (parse : V -> R -> R) (pin : V -> V -> V -> R -> R) (inspect : V -> R -> R)
+    (field head : V -> V -> V) (node : V)
+    (dir src path n flags i err : V) (other : R)
+    (H : R -> Prop) (Follow Pinned : Prop)
+    (parsed : forall (r : R), H r -> H (parse path r))
+    (hit : forall (a b : R), H a -> H (lt i (lit 0x100) a b))
+    (guard : forall (a : R), (Follow -> H a) ->
+      H (eq (band flags (lit 0x100)) (lit 0x0) a (ret (wrap (lit 0x0) (lit 0x28)))))
+    (bound : forall (a : R), Follow -> (Pinned -> H a) ->
+      H (pin i path (lit 0x1) (eq err (lit 0x0) a (ret err))))
+    (check : Pinned -> H (ExecScreen V R lit ret eq lt wrap band field head
+      inspect path node (lit 0x2) other)),
+  H (ExecRoute V R lit ret eq lt wrap band parse pin inspect field head node dir src path n flags i err other)
+
+theorem ExecRouteChecked : LXR := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (wrap band : V -> V -> V)
+    (parse : V -> R -> R) (pin : V -> V -> V -> R -> R) (inspect : V -> R -> R)
+    (field head : V -> V -> V) (node : V)
+    (dir src path n flags i err : V) (other : R)
+    (H : R -> Prop) (Follow Pinned : Prop)
+    (parsed : forall (r : R), H r -> H (parse path r))
+    (hit : forall (a b : R), H a -> H (lt i (lit 0x100) a b))
+    (guard : forall (a : R), (Follow -> H a) ->
+      H (eq (band flags (lit 0x100)) (lit 0x0) a (ret (wrap (lit 0x0) (lit 0x28)))))
+    (bound : forall (a : R), Follow -> (Pinned -> H a) ->
+      H (pin i path (lit 0x1) (eq err (lit 0x0) a (ret err))))
+    (check : Pinned -> H (ExecScreen V R lit ret eq lt wrap band field head
+      inspect path node (lit 0x2) other)) =>
+  let z := lit 0x0;
+  let screen := fun (fd : V) => ExecScreen V R lit ret eq lt wrap band field head inspect path node fd other;
+  let attempt := pin i path (lit 0x1) (eq err z (screen (lit 0x2)) (ret err));
+  let route := eq (band flags (lit 0x100)) z attempt (ret (wrap z (lit 0x28)));
+  let missing := ret (wrap z (lit 0x2));
+  let legacy := eq n (lit 0x1) missing other;
+  let empty := eq (band flags (lit 0x1000)) z missing
+    (eq dir (lit 0xffffff9c) (ret (wrap z (lit 0xd)))
+      (pin dir path (lit 0x1) (eq err z (screen (lit 0x1)) (ret err))));
+  let ordinary := eq flags (lit 0x10000) legacy (eq n (lit 0x1) empty other);
+  parsed (lt i (lit 0x100) route ordinary) (hit route ordinary
+    (guard attempt (fun (allowed : Follow) => bound (screen (lit 0x2)) allowed check)))

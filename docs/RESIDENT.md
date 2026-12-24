@@ -100,8 +100,8 @@ frequency or arguments. The strict v2 profile also requires:
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
 
-That totals **3,726 required witnesses**: 1,618 effect bounds, 1,406 flow
-comparisons (799 entries and 607 cuts), 692 laws and ten result equations. The generated packing
+That totals **3,871 required witnesses**: 1,674 effect bounds, 1,444 flow
+comparisons (827 entries and 617 cuts), 743 laws and ten result equations. The generated packing
 definitions are not additional witnesses. The regular machine test suite
 includes the host-side architecture tests. After building, run them alone
 without KVM or QEMU:
@@ -455,14 +455,28 @@ bytes. It does not use the host's installed root as a fallback.
   `script` and `agetty` on a private PTY. It checks the login prompt, types
   and erases a character, then verifies alarm teardown. It never submits a
   username or password and does not test PAM authentication.
+* With guest `--root`, the stock `/usr/lib/systemd/systemd` runs as PID 1 in
+  container mode. The tests install their own units in guest RAM, select
+  one target explicitly and disable generators. [Two services](../scripts/kernel/test_system_units.py)
+  verify parentage and pass state through `/run`. [Stop and failure tests](../scripts/kernel/test_system_stop.py)
+  check reverse stop order, cleanup and suppression of a dependent after
+  its prerequisite fails. A [supervised terminal](../scripts/kernel/test_system_login.py)
+  exercises the stock prompt under the manager and checks distinct PTY,
+  service and manager statuses.
+* The [soft reboot](../scripts/kernel/test_system_soft.py) starts with no
+  state file, requests a userspace reboot and checks the manager's
+  serialization/restart messages, state surviving in `/run` and a different
+  service on the next pass. Both passes occur in **one** VM. This is not
+  a hardware reset or a kernel reboot.
 * [The package test](../scripts/kernel/test_archtransaction.py) queries
   the stock package database and exercises local install, a refused
   dependency break, upgrade, byte checks and removal with stock `pacman`.
   It uses a separate writable root and database under guest `/tmp`. This
   is offline; it does not update the host or the immutable input image.
 
-These are separate boots, not a full systemd login or hardware test. To
-reproduce the userspace probe without the other checks, choose a fresh
+Each scenario starts a fresh VM. This does not boot the distribution’s
+default target, authenticate users or exercise a hardware shutdown.
+To reproduce the userspace probe without the other checks, choose a fresh
 output path on the host:
 
 ```sh
@@ -653,7 +667,8 @@ starts a private foreground server, exchanges input with a detached shell
 pane, checks the captured output and shuts the server down. Its Linux
 reference requires `bwrap` with unprivileged user namespaces and `taskset`;
 the guest uses the installed tmux and glibc C.UTF-8 character table.
-The suite validates systemd units without booting the init system.
+The workstation suite validates unit files offline. The separate
+[Arch check](#boot-and-check-the-arch-bootstrap) also boots systemd as PID 1.
 It tests Niri configuration parsing separately from the
 [nested session](#run-the-nested-jstack-desktop).
 For example, to compare two mount-query paths, exercise shell job control

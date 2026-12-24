@@ -58,7 +58,7 @@ class ApiSeed(unittest.TestCase):
         # Place procedures in individual sections so the linker discards
         # unrelated kernel entry points without supplying dummy definitions.
         units = []
-        for name in ('ApiMount', 'Names', 'Archive'):
+        for name in ('ApiMount', 'Names', 'Archive', 'GroupPid', 'GroupTask', 'Task', 'GroupMake'):
             asm = self.cwd / (name + '.s')
             result = self.tool(zone.FORM, '--assembly', zone.HERE / (name + '.form'), asm)
             self.assertEqual(result.returncode, 0, result.stderr)

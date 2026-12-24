@@ -1,0 +1,294 @@
+import GroupMakeFlow
+
+# Transfer every observation of these transaction rules to the checked CPS
+# plans. Callees are abstract, with no allocator or lookup success assumed.
+
+# Only read the reserved prefix after a seven-byte lower bound.
+def RuleClean (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> R)
+    (p n : V) : R :=
+  let reject := ret (lit 0x0);
+  let next := scan p n;
+  let dot := read8 p (lit 0x6) (fun (b : V) => eq b (lit 0x2e) reject next);
+  let up := read16 p (lit 0x4) (fun (w : V) => eq w (lit 0x7075) dot next);
+  let cgro := read32 p (lit 0x0) (fun (w : V) => eq w (lit 0x6f726763) up next);
+  eq n (lit 0x0) reject (lt n (lit 0x7) next cgro)
+
+def GMCleanLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> R)
+    (p n : V) (P : R -> Prop),
+  P (RuleClean V R lit ret eq lt read8 read16 read32 scan p n) ->
+  P (GMClean V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 scan p n)
+
+theorem GMCleanOk : GMCleanLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> R)
+    (p n : V) (P : R -> Prop)
+    (h : P (RuleClean V R lit ret eq lt read8 read16 read32 scan p n)) => h
+
+# At the cut n is positive. Stop on LF, finish on the last byte, or advance.
+def RuleScan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (plus sat : V -> V -> V)
+    (read8 : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> R)
+    (p n : V) : R :=
+  let rest := sat n (lit 0x1);
+  let advance := scan (plus p (lit 0x1)) rest;
+  let accepted := eq rest (lit 0x0) (ret (lit 0x1)) advance;
+  read8 p (lit 0x0) (fun (b : V) => eq b (lit 0xa) (ret (lit 0x0)) accepted)
+
+def GMScanLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> R)
+    (p n : V) (P : R -> Prop),
+  P (RuleScan V R lit ret eq plus sat read8 scan p n) ->
+  P (GMScan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 scan p n)
+
+theorem GMScanOk : GMScanLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> R)
+    (p n : V) (P : R -> Prop)
+    (h : P (RuleScan V R lit ret eq plus sat read8 scan p n)) => h
+
+# 23 suffix bytes + 4072 prefix bytes + one NUL fit the dedicated page.
+# A zero result cannot publish a cell. Only the cell identifies the synthetic file.
+def RulePut (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus : V -> V -> V)
+    (write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (nsAdd : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (nsLen : V -> (V -> R) -> R)
+    (cgPath cell n suffix mode : V) : R :=
+  let zero := lit 0x0;
+  let fail := ret zero;
+  let commit := fun (node : V) => eq node zero fail
+    (write64 cell zero node (ret (lit 0x1)));
+  let install := fun (ignored : V) => nsAdd cgPath mode cell zero zero commit;
+  let bounded := fun (size : V) (limit : W64) (ok : R) => lt (lit limit) size fail ok;
+  nsLen suffix (fun (size : V) => bounded size 0x17 (bounded n 0xfe8
+    (kCopy (plus cgPath n) suffix (plus size (lit 0x1)) install)))
+
+def GMPutLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (nsAdd : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (nsLen : V -> (V -> R) -> R)
+    (cgPath cell n suffix mode : V) (P : R -> Prop),
+  P (RulePut V R lit ret eq lt plus write64 kCopy nsAdd nsLen cgPath cell n suffix mode) ->
+  P (GMPut V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 kCopy nsAdd nsLen cgPath cell n suffix mode)
+
+theorem GMPutOk : GMPutLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (nsAdd : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (nsLen : V -> (V -> R) -> R)
+    (cgPath cell n suffix mode : V) (P : R -> Prop)
+    (h : P (RulePut V R lit ret eq lt plus write64 kCopy nsAdd nsLen cgPath cell n suffix mode)) => h
+
+# The three common files precede nonroot-only files. Each failure has
+# exactly the same cleanup continuation, including a failed first child.
+def RuleFill (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (plus : V -> V -> V)
+    (write64 : V -> V -> V -> R -> R)
+    (cgErase : V -> (V -> R) -> R)
+    (cgPut : V -> V -> V -> V -> (V -> R) -> R)
+    (cgP cgC cgS cgE cgT row dir n root : V) : R :=
+  let success := ret (lit 0x1);
+  let rollback := cgErase row (fun (ignored : V) => ret (lit 0x0));
+  let require := fun (next : R) (status : V) => eq status (lit 0x0) rollback next;
+  let readonly := fun (slot : W64) (name : V) (next : R) =>
+    cgPut (plus row (lit slot)) n name (lit 0x8124) (require next);
+  let extra := readonly 0x18 cgE (readonly 0x28 cgT success);
+  let optional := eq root (lit 0x0) extra success;
+  let common := readonly 0x10 cgC (readonly 0x20 cgS optional);
+  write64 row (lit 0x0) dir
+    (cgPut (plus row (lit 0x8)) n cgP (lit 0x81a4) (require common))
+
+def GMFillLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cgErase : V -> (V -> R) -> R)
+    (cgPut : V -> V -> V -> V -> (V -> R) -> R)
+    (cgP cgC cgS cgE cgT row dir n root : V) (P : R -> Prop),
+  P (RuleFill V R lit ret eq plus write64 cgErase cgPut cgP cgC cgS cgE cgT row dir n root) ->
+  P (GMFill V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 cgErase cgPut cgP cgC cgS cgE cgT row dir n root)
+
+theorem GMFillOk : GMFillLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cgErase : V -> (V -> R) -> R)
+    (cgPut : V -> V -> V -> V -> (V -> R) -> R)
+    (cgP cgC cgS cgE cgT row dir n root : V) (P : R -> Prop)
+    (h : P (RuleFill V R lit ret eq plus write64 cgErase cgPut cgP cgC cgS cgE cgT row dir n root)) => h
+
+# Skip ordinary images. Only populate a registered directory with null data.
+def RuleSeed (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (read64 : V -> V -> (V -> R) -> R)
+    (cgFill : V -> V -> V -> V -> (V -> R) -> R)
+    (cgFind : V -> (V -> R) -> R)
+    (fsNode : V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (cgBase cgPath : V) : R :=
+  let zero := lit 0x0;
+  let fail := ret zero;
+  let require := fun (next : V -> R) (v : V) => eq v zero fail (next v);
+  let boot := fun (node free : V) => kCopy cgPath cgBase (lit 0xe)
+    (fun (ignored : V) => cgFill free node (lit 0xe) (lit 0x1) ret);
+  let directory := fun (node : V) => read64 node (lit 0x8)
+    (fun (payload : V) => eq payload zero (cgFind zero (require (boot node))) fail);
+  imageUid (fun (uid : V) => eq uid zero (fsNode cgBase (require directory)) (ret (lit 0x1)))
+
+def GMSeedLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cgFill : V -> V -> V -> V -> (V -> R) -> R)
+    (cgFind : V -> (V -> R) -> R)
+    (fsNode : V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (cgBase cgPath : V) (P : R -> Prop),
+  P (RuleSeed V R lit ret eq read64 cgFill cgFind fsNode imageUid kCopy cgBase cgPath) ->
+  P (GMSeed V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 cgFill cgFind fsNode imageUid kCopy cgBase cgPath)
+
+theorem GMSeedOk : GMSeedLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cgFill : V -> V -> V -> V -> (V -> R) -> R)
+    (cgFind : V -> (V -> R) -> R)
+    (fsNode : V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (cgBase cgPath : V) (P : R -> Prop)
+    (h : P (RuleSeed V R lit ret eq read64 cgFill cgFind fsNode imageUid kCopy cgBase cgPath)) => h
+
+# Missing parents and exhausted rows never attempt insertion. After insertion
+# failure of population removes the hash entry and vnode name, never notifying.
+# nsSlot and nsAdd see the same path and table under serialization.
+def RuleMake (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat : V -> V -> V)
+    (write8 write64 : V -> V -> V -> R -> R)
+    (cgClean : V -> V -> (V -> R) -> R)
+    (cgFill : V -> V -> V -> V -> (V -> R) -> R)
+    (cgFind : V -> (V -> R) -> R)
+    (fsNode : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (nsAdd : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (nsLen : V -> (V -> R) -> R)
+    (nsSlot : V -> (V -> R) -> R)
+    (nsUp : V -> V -> (V -> R) -> R)
+    (watchEvent : V -> V -> (V -> R) -> R)
+    (cgPath path mode : V) : R :=
+  let zero := lit 0x0;
+  let one := lit 0x1;
+  let space := ret (lit 0xffffffffffffffe4);
+  let absent := ret (lit 0xfffffffffffffffe);
+  let malformed := ret (lit 0xffffffffffffffea);
+  let require := fun (fail : R) (next : V -> R) (v : V) => eq v zero fail (next v);
+  let publish := fun (dir : V) => watchEvent dir (lit 0x100) (fun (ignored : V) => ret zero);
+  let undo := fun (slot dir : V) => write64 slot zero one (write64 dir zero zero space);
+  let populate := fun (n row slot dir : V) => cgFill row dir n zero
+    (fun (status : V) => eq status zero (undo slot dir) (publish dir));
+  let insert := fun (n row slot : V) => nsAdd cgPath mode zero zero zero
+    (require space (populate n row slot));
+  let allocate := fun (n row : V) => kCopy cgPath path (plus n one)
+    (fun (ignored : V) => nsSlot cgPath (require space (insert n row)));
+  let registered := fun (n parent : V) => cgFind parent
+    (require absent (fun (known : V) => cgFind zero (require space (allocate n))));
+  let lookup := fun (n up valid : V) => kCopy cgPath path up (fun (ignored : V) =>
+    write8 (plus cgPath up) zero zero (fsNode cgPath (require absent (registered n))));
+  let validate := fun (n up : V) =>
+    let start := plus up one;
+    lt start n (cgClean (plus path start) (sat n start)
+      (require malformed (lookup n up))) malformed;
+  nsLen path (fun (n : V) => lt (lit 0xfe8) n (ret (lit 0xffffffffffffffdc))
+    (lt n (lit 0x10) malformed (nsUp path n (validate n))))
+
+def GMMakeLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cgClean : V -> V -> (V -> R) -> R)
+    (cgFill : V -> V -> V -> V -> (V -> R) -> R)
+    (cgFind : V -> (V -> R) -> R)
+    (fsNode : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (nsAdd : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (nsLen : V -> (V -> R) -> R)
+    (nsSlot : V -> (V -> R) -> R)
+    (nsUp : V -> V -> (V -> R) -> R)
+    (watchEvent : V -> V -> (V -> R) -> R)
+    (cgPath path mode : V) (P : R -> Prop),
+  P (RuleMake V R lit ret eq lt plus sat write8 write64 cgClean cgFill cgFind fsNode kCopy nsAdd nsLen nsSlot nsUp watchEvent cgPath path mode) ->
+  P (GMMake V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 cgClean cgFill cgFind fsNode kCopy nsAdd nsLen nsSlot nsUp watchEvent cgPath path mode)
+
+theorem GMMakeOk : GMMakeLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cgClean : V -> V -> (V -> R) -> R)
+    (cgFill : V -> V -> V -> V -> (V -> R) -> R)
+    (cgFind : V -> (V -> R) -> R)
+    (fsNode : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (nsAdd : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (nsLen : V -> (V -> R) -> R)
+    (nsSlot : V -> (V -> R) -> R)
+    (nsUp : V -> V -> (V -> R) -> R)
+    (watchEvent : V -> V -> (V -> R) -> R)
+    (cgPath path mode : V) (P : R -> Prop)
+    (h : P (RuleMake V R lit ret eq lt plus sat write8 write64 cgClean cgFill cgFind fsNode kCopy nsAdd nsLen nsSlot nsUp watchEvent cgPath path mode)) => h

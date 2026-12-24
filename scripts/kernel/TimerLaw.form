@@ -1,0 +1,324 @@
+import TimerFlow
+
+# Observe each live segment over arbitrary values, branch selectors and
+# deterministic call results. Writes and snapshot handoffs are observable.
+# This checks the clock, creation and scheduling equations, not the PIT,
+# CMOS validation, arithmetic primitives or the user-memory checker.
+# Distinguish unobserved operators from the selected word operations.
+def tcSkip (V : Type1) (x : V) (a b : V) : V := x
+def tcUnused (V : Type1) (x : V) (a b : V) (k : V -> V) : V := x
+def tcOther (V : Type1) (x : V) (a b c d : V) : V := x
+def tcOne (V : Type1) (f : V -> V) (x : V) (k : V -> V) : V := k (f x)
+def tcTwo (V : Type1) (f : V -> V -> V) (x y : V) (k : V -> V) : V := k (f x y)
+def tcThree (V : Type1) (f : V -> V -> V -> V) (x y z : V) (k : V -> V) : V := k (f x y z)
+
+# Seconds count PIT boundary crossings since RTC initialization. Both
+# components use one observable tick sample and clamp at the signed ns ceiling.
+def tcTFTime (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (sample : V -> V) (ticks mono wall slot : V) : V :=
+  let rate := lit 0x64;
+  let carry := sub (div ticks rate) (div (load wall (lit 0x8)) rate);
+  let seconds := add (load wall (lit 0x0)) carry;
+  let fraction := mul (mod ticks rate) (lit 0x989680);
+  let ns := add (mul seconds (lit 0x3b9aca00)) fraction;
+  let max := lit 0x7fffffffffffffff;
+  eq (load slot (lit 0x0)) (lit 0x1)
+    (sample (lt (lit 0x225c17d04) seconds max (lt max ns max ns))) mono
+
+def LTFTime : Prop := forall (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (sample : V -> V) (ticks mono wall slot : V) (other : V) (P : V -> Prop),
+  P (PTClk V V lit (fun (x : V) => x) eq lt add sub neg mul mask join
+      (tcSkip V other) (tcSkip V other) (tcSkip V other)
+      (tcTwo V div) (tcTwo V mod) (tcUnused V other) (tcUnused V other) (tcUnused V other)
+      (tcTwo V load)
+      (tcOther V other) (tcOther V other) (tcOther V other) put
+      (fun (k : V -> V) => sample (k ticks)) (fun (k : V -> V) => k mono) wall slot) ->
+  P (tcTFTime V lit eq lt add sub neg mul mask join div mod load put sample ticks mono wall slot)
+
+theorem TFTime : LTFTime := fun (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (sample : V -> V) (ticks mono wall slot : V) (other : V) (P : V -> Prop)
+    (h : P (PTClk V V lit (fun (x : V) => x) eq lt add sub neg mul mask join
+      (tcSkip V other) (tcSkip V other) (tcSkip V other)
+      (tcTwo V div) (tcTwo V mod) (tcUnused V other) (tcUnused V other) (tcUnused V other)
+      (tcTwo V load)
+      (tcOther V other) (tcOther V other) (tcOther V other) put
+      (fun (k : V -> V) => sample (k ticks)) (fun (k : V -> V) => k mono) wall slot)) => h
+
+# Clock zero requires published UTC. Accepted creations pass clock + 1.
+def tcTFOpen (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (open : V -> V -> V) (lookup : V -> V -> V -> V -> V -> V) (utc frame : V) : V :=
+  let op := load frame (lit 0x70);
+  let arg := load frame (lit 0x50);
+  let id := mask (load frame (lit 0x48)) (lit 0xffffffff);
+  let flags := mask arg (lit 0xffffffff);
+  let existing := lookup frame op id arg flags;
+  let z := lit 0x0;
+  let bad := neg z (lit 0x16);
+  let admit := eq (mask flags (lit 0xfff7f7ff)) z (open flags (add id (lit 0x1))) bad;
+  let real := eq utc z bad admit;
+  eq op (lit 0x11b) (eq id (lit 0x1) admit (eq id (lit 0x7) admit (eq id z real bad)))
+    (eq op (lit 0x11e) existing (eq op (lit 0x11f) existing (neg z (lit 0x26))))
+
+def LTFOpen : Prop := forall (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (open : V -> V -> V) (lookup : V -> V -> V -> V -> V -> V) (utc frame : V) (other : V) (P : V -> Prop),
+  P (PTC5 V V lit (fun (x : V) => x) eq lt add sub neg mul mask join
+      (tcSkip V other) (tcSkip V other) (tcSkip V other)
+      (tcTwo V div) (tcTwo V mod) (tcUnused V other) (tcUnused V other) (tcUnused V other)
+      (tcTwo V load)
+      (tcOther V other) (tcOther V other) (tcOther V other) put
+      (tcOne V (fun (x : V) => x)) (tcOne V (fun (x : V) => x))
+      (tcTwo V open) (tcOne V (fun (x : V) => x)) (tcThree V (fun (a b c : V) => a)) (tcThree V (fun (a b c : V) => a))
+      (fun (k : V -> V) => k utc) lookup lookup frame) ->
+  P (tcTFOpen V lit eq lt add sub neg mul mask join div mod load put open lookup utc frame)
+
+theorem TFOpen : LTFOpen := fun (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (open : V -> V -> V) (lookup : V -> V -> V -> V -> V -> V) (utc frame : V) (other : V) (P : V -> Prop)
+    (h : P (PTC5 V V lit (fun (x : V) => x) eq lt add sub neg mul mask join
+      (tcSkip V other) (tcSkip V other) (tcSkip V other)
+      (tcTwo V div) (tcTwo V mod) (tcUnused V other) (tcUnused V other) (tcUnused V other)
+      (tcTwo V load)
+      (tcOther V other) (tcOther V other) (tcOther V other) put
+      (tcOne V (fun (x : V) => x)) (tcOne V (fun (x : V) => x))
+      (tcTwo V open) (tcOne V (fun (x : V) => x)) (tcThree V (fun (a b c : V) => a)) (tcThree V (fun (a b c : V) => a))
+      (fun (k : V -> V) => k utc) lookup lookup frame)) => h
+
+# All four flag combinations use only bit zero for deadline interpretation.
+# Both parsed values must be valid before the old-value/arm handoff.
+def tcTFArm (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (entry clock parse : V -> V) (access : V -> V -> V -> V)
+    (save : V -> V -> V -> V -> V -> V) (frame op fd buf flags : V) : V :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let max := lit 0x7fffffffffffffff;
+  let bad := neg z (lit 0x16);
+  let fault := neg z (lit 0xe);
+  let desc := entry fd;
+  let slot := load desc (lit 0x8);
+  let now := clock slot;
+  let src := load frame (lit 0x58);
+  let period := parse src;
+  let value := parse (add src (lit 0x10));
+  let arm := fun (d : V) => save slot now (load frame (lit 0x28)) d period;
+  let sum := add value now;
+  let relative := eq value z (arm value) (lt max sum (arm max) (arm sum));
+  let valid := eq (mask flags one) one (arm value) relative;
+  let set := lt (lit 0x3) flags bad (eq (access src (lit 0x20) z) z fault
+    (lt max period bad (lt max value bad valid)));
+  let get := eq (access buf (lit 0x20) one) z fault z;
+  eq desc z (neg z (lit 0x9)) (eq (load desc (lit 0x18)) (lit 0xa)
+    (eq op (lit 0x11f) get set) bad)
+
+def LTFArm : Prop := forall (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (entry clock parse : V -> V) (access : V -> V -> V -> V)
+    (save : V -> V -> V -> V -> V -> V) (frame op fd buf flags : V) (other : V) (P : V -> Prop),
+  P (JTC2l V V lit (fun (x : V) => x) eq lt add sub neg mul mask join
+      (tcSkip V other) (tcSkip V other) (tcSkip V other)
+      (tcTwo V div) (tcTwo V mod) (tcUnused V other) (tcUnused V other) (tcUnused V other)
+      (tcTwo V load)
+      (tcOther V other) (tcOther V other) (tcOther V other) put
+      (tcOne V entry) (tcOne V clock) (tcTwo V add) (tcOne V parse)
+      (tcThree V access) (tcThree V access) (fun (k : V -> V) => k fd)
+      save save frame op fd buf flags) ->
+  P (tcTFArm V lit eq lt add sub neg mul mask join div mod load put entry clock parse access save frame op fd buf flags)
+
+theorem TFArm : LTFArm := fun (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (entry clock parse : V -> V) (access : V -> V -> V -> V)
+    (save : V -> V -> V -> V -> V -> V) (frame op fd buf flags : V) (other : V) (P : V -> Prop)
+    (h : P (JTC2l V V lit (fun (x : V) => x) eq lt add sub neg mul mask join
+      (tcSkip V other) (tcSkip V other) (tcSkip V other)
+      (tcTwo V div) (tcTwo V mod) (tcUnused V other) (tcUnused V other) (tcUnused V other)
+      (tcTwo V load)
+      (tcOther V other) (tcOther V other) (tcOther V other) put
+      (tcOne V entry) (tcOne V clock) (tcTwo V add) (tcOne V parse)
+      (tcThree V access) (tcThree V access) (fun (k : V -> V) => k fd)
+      save save frame op fd buf flags)) => h
+
+# Preserve the tag across scans and publish it only after installation.
+def tcTFMark (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (entry : V -> V) (install : V -> V -> V -> V -> V)
+    (scan : V -> V -> V -> V -> V -> V) (flags tag fd p endp : V) : V :=
+  let z := lit 0x0;
+  let result := install fd z (join flags (lit 0x2)) (lit 0xa);
+  let link := put (entry fd) (lit 0x8) p (put p z tag
+    (put p (lit 0x8) z (put p (lit 0x10) z result)));
+  let next := add p (lit 0x18);
+  eq (load p z) z (lt (lit 0xff) result result link)
+    (lt next endp (scan flags tag fd next endp) (neg z (lit 0x17)))
+
+def LTFMark : Prop := forall (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (entry : V -> V) (install : V -> V -> V -> V -> V)
+    (scan : V -> V -> V -> V -> V -> V) (flags tag fd p endp : V) (other : V) (P : V -> Prop),
+  P (JTCs V V lit (fun (x : V) => x) eq lt add sub neg mul mask join
+      (tcSkip V other) (tcSkip V other) (tcSkip V other)
+      (tcTwo V div) (tcTwo V mod) (tcUnused V other) (tcUnused V other) (tcUnused V other)
+      (tcTwo V load)
+      (tcOther V other) (tcOther V other) (tcOther V other) put
+      (tcOne V entry) (tcOne V entry)
+      (fun (a b c d : V) (k : V -> V) => k (install a b c d)) scan p flags tag fd p endp) ->
+  P (tcTFMark V lit eq lt add sub neg mul mask join div mod load put entry install scan flags tag fd p endp)
+
+theorem TFMark : LTFMark := fun (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (entry : V -> V) (install : V -> V -> V -> V -> V)
+    (scan : V -> V -> V -> V -> V -> V) (flags tag fd p endp : V) (other : V) (P : V -> Prop)
+    (h : P (JTCs V V lit (fun (x : V) => x) eq lt add sub neg mul mask join
+      (tcSkip V other) (tcSkip V other) (tcSkip V other)
+      (tcTwo V div) (tcTwo V mod) (tcUnused V other) (tcUnused V other) (tcUnused V other)
+      (tcTwo V load)
+      (tcOther V other) (tcOther V other) (tcOther V other) put
+      (tcOne V entry) (tcOne V entry)
+      (fun (a b c d : V) (k : V -> V) => k (install a b c d)) scan p flags tag fd p endp)) => h
+
+# Polling compares the first unread deadline against its own record clock.
+def tcTFReady (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (clock : V -> V) (desc : V) : V :=
+  let slot := load desc (lit 0x8);
+  let due := load slot (lit 0x8);
+  let z := lit 0x0;
+  eq due z z (lt (clock slot) due z (lit 0x1))
+
+def LTFReady : Prop := forall (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (clock : V -> V) (desc : V) (other : V) (P : V -> Prop),
+  P (PTR3 V V lit (fun (x : V) => x) eq lt add sub neg mul mask join
+      (tcSkip V other) (tcSkip V other) (tcSkip V other)
+      (tcTwo V div) (tcTwo V mod) (tcUnused V other) (tcUnused V other) (tcUnused V other)
+      (tcTwo V load)
+      (tcOther V other) (tcOther V other) (tcOther V other) put
+      (tcOne V clock) desc) ->
+  P (tcTFReady V lit eq lt add sub neg mul mask join div mod load put clock desc)
+
+theorem TFReady : LTFReady := fun (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (clock : V -> V) (desc : V) (other : V) (P : V -> Prop)
+    (h : P (PTR3 V V lit (fun (x : V) => x) eq lt add sub neg mul mask join
+      (tcSkip V other) (tcSkip V other) (tcSkip V other)
+      (tcTwo V div) (tcTwo V mod) (tcUnused V other) (tcUnused V other) (tcUnused V other)
+      (tcTwo V load)
+      (tcOther V other) (tcOther V other) (tcOther V other) put
+      (tcOne V clock) desc)) => h
+
+# A successful read uses the record clock for both readiness and overruns.
+def tcTFRead (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (clock : V -> V) (access : V -> V -> V -> V) (desc buf count writing : V) : V :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let word := lit 0x8;
+  let bad := neg z (lit 0x16);
+  let wait := eq (mask (load desc (lit 0x10)) (lit 0x800)) z
+    (lit 0xfffffffffffff000) (neg z (lit 0xb));
+  let p := load desc word;
+  let due := load p word;
+  let period := load p (lit 0x10);
+  let now := clock p;
+  let n := add (div (sub now due) period) one;
+  let send := fun (total next : V) => put buf z total (put p word next word);
+  let copy := eq (access buf word one) z (neg z (lit 0xe))
+    (eq period z (send one z) (send n (add due (mul n period))));
+  eq writing z (lt count word bad (eq due z wait (lt now due wait copy))) bad
+
+def LTFRead : Prop := forall (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (clock : V -> V) (access : V -> V -> V -> V) (desc buf count writing : V) (other : V) (P : V -> Prop),
+  P (PTIO V V lit (fun (x : V) => x) eq lt add sub neg mul mask join
+      (tcSkip V other) (tcSkip V other) (tcSkip V other)
+      (tcTwo V div) (tcTwo V mod) (tcUnused V other) (tcUnused V other) (tcUnused V other)
+      (tcTwo V load)
+      (tcOther V other) (tcOther V other) (tcOther V other) put
+      (tcOne V clock) (tcThree V access) desc buf count writing) ->
+  P (tcTFRead V lit eq lt add sub neg mul mask join div mod load put clock access desc buf count writing)
+
+theorem TFRead : LTFRead := fun (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (clock : V -> V) (access : V -> V -> V -> V) (desc buf count writing : V) (other : V) (P : V -> Prop)
+    (h : P (PTIO V V lit (fun (x : V) => x) eq lt add sub neg mul mask join
+      (tcSkip V other) (tcSkip V other) (tcSkip V other)
+      (tcTwo V div) (tcTwo V mod) (tcUnused V other) (tcUnused V other) (tcUnused V other)
+      (tcTwo V load)
+      (tcOther V other) (tcOther V other) (tcOther V other) put
+      (tcOne V clock) (tcThree V access) desc buf count writing)) => h
+
+# Carry the creation tag into the very first record search.
+def tcTFScan (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (free : V -> V) (scan : V -> V -> V -> V -> V -> V) (base flags tag : V) : V :=
+  let fd := free (lit 0x0);
+  lt (lit 0xff) fd fd (scan flags tag fd base (add base (lit 0x1800)))
+
+def LTFScan : Prop := forall (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (free : V -> V) (scan : V -> V -> V -> V -> V -> V) (base flags tag : V) (other : V) (P : V -> Prop),
+  P (PTC3 V V lit (fun (x : V) => x) eq lt add sub neg mul mask join
+      (tcSkip V other) (tcSkip V other) (tcSkip V other)
+      (tcTwo V div) (tcTwo V mod) (tcUnused V other) (tcUnused V other) (tcUnused V other)
+      (tcTwo V load)
+      (tcOther V other) (tcOther V other) (tcOther V other) put
+      (tcOne V free) (tcOne V free)
+      (fun (a b c d : V) (k : V -> V) => k a) scan base flags tag) ->
+  P (tcTFScan V lit eq lt add sub neg mul mask join div mod load put free scan base flags tag)
+
+theorem TFScan : LTFScan := fun (V : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> V -> V -> V)
+    (add sub neg mul mask join div mod load : V -> V -> V)
+    (put : V -> V -> V -> V -> V)
+    (free : V -> V) (scan : V -> V -> V -> V -> V -> V) (base flags tag : V) (other : V) (P : V -> Prop)
+    (h : P (PTC3 V V lit (fun (x : V) => x) eq lt add sub neg mul mask join
+      (tcSkip V other) (tcSkip V other) (tcSkip V other)
+      (tcTwo V div) (tcTwo V mod) (tcUnused V other) (tcUnused V other) (tcUnused V other)
+      (tcTwo V load)
+      (tcOther V other) (tcOther V other) (tcOther V other) put
+      (tcOne V free) (tcOne V free)
+      (fun (a b c d : V) (k : V -> V) => k a) scan base flags tag)) => h

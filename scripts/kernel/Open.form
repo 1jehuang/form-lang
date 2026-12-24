@@ -2,6 +2,7 @@ import OpenAdmission
 import OpenFlow
 import OpenHowLaw
 import ApiOpenLaw
+import ReopenLaw
 import Frame
 
 system implements Architecture
@@ -32,6 +33,9 @@ if access == 0 goto invalid
 bits = flags & 0x10000
 if bits == 0 goto invalid
 reserve:
+# Preserve RESOLVE_CACHED for magic admission, not the ordinary walk.
+access = scope
+scope = scope & 31
 scope = scope << 8
 num = call fdFree 0
 if num >= FD_MAX goto full
@@ -49,8 +53,8 @@ node = call fsNode canon
 bits = flags & 0x200000
 # Keep the canonical node even for devices and unfollowed final symlinks.
 if bits == 0 goto classify
-if node == 0 goto missing
 kind = 0
+if node == 0 goto absent
 bits = flags & 0x10000
 if bits == 0 goto install
 bits = load64 node 32
@@ -84,6 +88,10 @@ check = call kStrEq canon check
 if check != 0 goto device
 kind = 0
 if node != 0 goto existing
+absent:
+# O_PATH has already stripped CREAT.
+check = call statIndex canon
+if check < FD_MAX goto reopen
 bits = flags & 64
 if bits == 0 goto missing
 check = call apiSide canon
@@ -93,6 +101,41 @@ mode = mode | 0x8000
 node = call fsCreate canon mode
 if node == 0 goto denied
 goto regular
+# Serialized lookup: never treat a private description as a vnode.
+reopen:
+check = call statHandle check
+if check == 0 goto missing
+node = load64 check
+canon = load64 node
+if canon == 0 goto missing
+check = call fsNode canon
+if check != node goto missing
+check = flags & 0xc0
+if check == 0xc0 goto exists
+bits = flags & 0x20000
+if bits != 0 goto looped
+bits = access & 6
+if bits != 0 goto looped
+bits = access & 25
+if bits != 0 goto crossing
+if access != 0 goto retryMagic
+bits = load64 node 32
+bits = bits & 0xf000
+if bits == 0x4000 goto ordinaryHandle
+if bits != 0x8000 goto missing
+bits = flags & 0x10000
+if bits != 0 goto notdir
+ordinaryHandle:
+kind = 0
+bits = flags & 0x200000
+if bits == 0 goto existing
+goto install
+crossing:
+err = 0 -% 18
+return err
+retryMagic:
+err = 0 -% 11
+return err
 device:
 node = 0
 bits = flags & 0x10000
@@ -115,7 +158,7 @@ goto install
 regular:
 bits = flags & 0x10000
 if bits != 0 goto notdir
-bits = call procTag node
+bits = call procTagLive node
 if bits != 0 goto procRead
 bits = flags & 0x203
 if bits == 0 goto install
@@ -232,7 +275,7 @@ if v == 24 goto invalid
 v = policy & 32
 if v == 0 goto admitted
 v = flags & 0x400240
-if v == 0 goto admitted
+if v == 0 goto resident
 v = flags & 3
 if v == 3 goto invalid
 v = flags & 0xffa0603c
@@ -247,6 +290,11 @@ v = flags & 0x10000
 if v == 0 goto invalid
 retry:
 result = 0 -% 11
+return result
+resident:
+if mode > 511 goto unsupported
+v = policy
+result = call fdOpen dir b flags mode v
 return result
 admitted:
 policy = policy & 31

@@ -182,8 +182,13 @@ def RootGate (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
     (fun (i : V) => eq i (lit NamesZero) next busy))
 
 def CreateGate (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
-    (side : V -> (V -> R) -> R) (path : V) (next denied : R) : R :=
-  side path (fun (i : V) => eq i (lit 0x5) denied next)
+    (side : V -> (V -> R) -> R) (path : V) (next denied group : R) : R :=
+  side path (fun (i : V) => eq i (lit 0x5) denied (eq i (lit 0x6) group next))
+
+def GroupGate (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq : V -> V -> R -> R -> R)
+    (side prune : V -> (V -> R) -> R) (path node nr : V) (ordinary denied detach : R) : R :=
+  let clear := prune node (fun (status : V) => eq status (lit 0x0) detach (ret status));
+  side path (fun (i : V) => eq i (lit 0x6) (eq nr (lit 0x54) clear denied) ordinary)
 
 # fsMeta
 def PFM (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -194,6 +199,8 @@ def PFM (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (cross : V -> V -> (V -> R) -> R)
     (side : V -> (V -> R) -> R)
     (zone : V -> V -> V -> (V -> R) -> R)
+    (make : V -> V -> (V -> R) -> R)
+    (prune : V -> (V -> R) -> R)
     (fdLookup : V -> (V -> R) -> R)
     (create : V -> V -> (V -> R) -> R)
     (getCwd : (V -> R) -> R)
@@ -292,6 +299,8 @@ def JFM_resolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (cross : V -> V -> (V -> R) -> R)
     (side : V -> (V -> R) -> R)
     (zone : V -> V -> V -> (V -> R) -> R)
+    (make : V -> V -> (V -> R) -> R)
+    (prune : V -> (V -> R) -> R)
     (fdLookup : V -> (V -> R) -> R)
     (create : V -> V -> (V -> R) -> R)
     (getCwd : (V -> R) -> R)
@@ -319,7 +328,8 @@ def JFM_resolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (lookup path (fun (node : V) =>
       let perms := bor (band mode (lit 0x1ff)) (lit 0x4000);
       let attempt := create path perms (fun (newNode : V) => eq newNode z (fail 0x1c) done);
-      let mkdir := eq node z (CreateGate V R lit eq side path attempt (fail 0x1e)) (fail 0x11);
+      let group := make path perms (fun (status : V) => ret status);
+      let mkdir := eq node z (CreateGate V R lit eq side path attempt (fail 0x1e) group) (fail 0x11);
       let change := HandleDirectory V R lit eq read64 node (fail 0x14)
         (read64 node z (fun (name : V) => eq name z (fail 0x2)
           (store s (lit 0x18) node done)));
@@ -331,7 +341,8 @@ def JFM_resolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       let mutate := read64 node (lit 0x28) (fun (ino : V) =>
         read64 s (lit 0x28) (fun (limit : V) => lt limit ino
           (eq nr (lit 0x54) removeDir (eq nr (lit 0x57) unlink rename)) (fail 0x1e)));
-      let edit := RootGate V R lit eq length zone path mutate (fail 0x10);
+      let allowed := GroupGate V R lit ret eq side prune path node nr mutate (fail 0x1) detach;
+      let edit := RootGate V R lit eq length zone path allowed (fail 0x10);
       eq nr (lit 0x85) (nod path node mode)
         (eq nr (lit 0x103) (nod path node mode)
           (eq kind one mkdir (eq node z (fail 0x2) (eq nr (lit 0x50) change edit)))))))
@@ -356,6 +367,8 @@ def JFM_nod (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (cross : V -> V -> (V -> R) -> R)
     (side : V -> (V -> R) -> R)
     (zone : V -> V -> V -> (V -> R) -> R)
+    (make : V -> V -> (V -> R) -> R)
+    (prune : V -> (V -> R) -> R)
     (fdLookup : V -> (V -> R) -> R)
     (create : V -> V -> (V -> R) -> R)
     (getCwd : (V -> R) -> R)
@@ -397,7 +410,7 @@ def PFI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (apiBoot : (V -> R) -> R)
+    (apiBoot seed : (V -> R) -> R)
     (imageData : V -> (V -> R) -> R)
     (imageName : V -> (V -> R) -> R)
     (imageLength : V -> (V -> R) -> R)
@@ -419,7 +432,8 @@ def PFI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     insert path mode path z z (fun (node : V) => requireNode node rest);
   let ingest := write64 nsState (lit 0x28) (lit 0x1)
     (rdBoot (fun (mode : V) => requireNode mode (jfileLoop nsState nsBuffers (sat mode (lit 0x1)))));
-  let start := apiBoot (fun (mounted : V) => requireNode mounted ingest);
+  let groups := seed (fun (ready : V) => requireNode ready ingest);
+  let start := apiBoot (fun (mounted : V) => requireNode mounted groups);
   let registered := procBoot (fun (ok : V) => requireNode ok start);
   let procDirs := systemDir nsProc (systemDir nsSelf (systemDir nsDescriptor registered));
   let terminals := ptyNodes (fun (ok : V) => requireNode ok procDirs);
@@ -445,7 +459,7 @@ def P_bootNames_fileLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (apiBoot : (V -> R) -> R)
+    (apiBoot seed : (V -> R) -> R)
     (imageData : V -> (V -> R) -> R)
     (imageName : V -> (V -> R) -> R)
     (imageLength : V -> (V -> R) -> R)
@@ -477,8 +491,8 @@ def P_bootNames_fileLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 # Observe the actual entry plan with successful allocation and device
 # creation. Keep every directory path, the protection store, pty call,
 # return code and transfer to image processing as arbitrary trace events.
-def BootTrace (result registration api image : W64) (dir : W64 -> W64 -> W64)
-    (tty register mount seal : W64 -> W64) (loop fail other : W64)
+def BootTrace (result registration api group image : W64) (dir : W64 -> W64 -> W64)
+    (tty register mount init seal : W64 -> W64) (loop fail other : W64)
     (root tmp dev shm procDir self descriptor : W64) : W64 :=
   let z := NamesZero;
   let one := NamesOne;
@@ -492,6 +506,7 @@ def BootTrace (result registration api image : W64) (dir : W64 -> W64 -> W64)
     eq eq keep keep keep keep keep keep keep keep keep
     load load load load load load store store store write
     (fun (k : W64 -> W64) => mount (k api))
+    (fun (k : W64 -> W64) => init (k group))
     unused unused unused (fun (n : W64) (k : W64 -> W64) => k one)
     (fun (a b c : W64) (k : W64 -> W64) => other)
     (fun (a b c d e : W64) (k : W64 -> W64) => k one)
@@ -502,37 +517,45 @@ def BootTrace (result registration api image : W64) (dir : W64 -> W64 -> W64)
     unused (fun (a b c : W64) => loop)
     z root tmp dev one one one one one shm procDir self descriptor one
 
-def BootStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount seal : W64 -> W64)
+def BootStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
     (loop fail other root tmp dev shm procDir self descriptor : W64),
   ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty fail)))))
-    (BootTrace NamesZero NamesOne NamesOne NamesOne dir tty register mount seal loop fail other root tmp dev shm procDir self descriptor)
-theorem BootStopChecked : BootStopLaw := fun (dir : W64 -> W64 -> W64) (tty register mount seal : W64 -> W64)
+    (BootTrace NamesZero NamesOne NamesOne NamesOne NamesOne dir tty register mount init seal loop fail other root tmp dev shm procDir self descriptor)
+theorem BootStopChecked : BootStopLaw := fun (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
     (loop fail other root tmp dev shm procDir self descriptor : W64) =>
   scopeRefl (dir root (dir tmp (dir dev (dir shm (tty fail)))))
 
-def BootOrderLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount seal : W64 -> W64)
+def BootOrderLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
     (loop fail other root tmp dev shm procDir self descriptor : W64),
-  ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount (seal loop)))))))))))
-    (BootTrace NamesOne NamesOne NamesOne NamesOne dir tty register mount seal loop fail other root tmp dev shm procDir self descriptor)
-theorem BootOrderChecked : BootOrderLaw := fun (dir : W64 -> W64 -> W64) (tty register mount seal : W64 -> W64)
+  ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount (init (seal loop))))))))))))
+    (BootTrace NamesOne NamesOne NamesOne NamesOne NamesOne dir tty register mount init seal loop fail other root tmp dev shm procDir self descriptor)
+theorem BootOrderChecked : BootOrderLaw := fun (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
     (loop fail other root tmp dev shm procDir self descriptor : W64) =>
-  scopeRefl (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount (seal loop)))))))))))
+  scopeRefl (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount (init (seal loop))))))))))))
 
-def ProcStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount seal : W64 -> W64)
+def ProcStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
     (loop fail other root tmp dev shm procDir self descriptor : W64),
   ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register fail)))))))))
-    (BootTrace NamesOne NamesZero NamesOne NamesOne dir tty register mount seal loop fail other root tmp dev shm procDir self descriptor)
-theorem ProcStopChecked : ProcStopLaw := fun (dir : W64 -> W64 -> W64) (tty register mount seal : W64 -> W64)
+    (BootTrace NamesOne NamesZero NamesOne NamesOne NamesOne dir tty register mount init seal loop fail other root tmp dev shm procDir self descriptor)
+theorem ProcStopChecked : ProcStopLaw := fun (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
     (loop fail other root tmp dev shm procDir self descriptor : W64) =>
   scopeRefl (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register fail)))))))))
 
-def ApiStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount seal : W64 -> W64)
+def ApiStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
     (loop fail other root tmp dev shm procDir self descriptor : W64),
   ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount fail))))))))))
-    (BootTrace NamesOne NamesOne NamesZero NamesOne dir tty register mount seal loop fail other root tmp dev shm procDir self descriptor)
-theorem ApiStopChecked : ApiStopLaw := fun (dir : W64 -> W64 -> W64) (tty register mount seal : W64 -> W64)
+    (BootTrace NamesOne NamesOne NamesZero NamesOne NamesOne dir tty register mount init seal loop fail other root tmp dev shm procDir self descriptor)
+theorem ApiStopChecked : ApiStopLaw := fun (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
     (loop fail other root tmp dev shm procDir self descriptor : W64) =>
   scopeRefl (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount fail))))))))))
+
+def GroupStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
+    (loop fail other root tmp dev shm procDir self descriptor : W64),
+  ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount (init fail)))))))))))
+    (BootTrace NamesOne NamesOne NamesOne NamesZero NamesOne dir tty register mount init seal loop fail other root tmp dev shm procDir self descriptor)
+theorem GroupStopChecked : GroupStopLaw := fun (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
+    (loop fail other root tmp dev shm procDir self descriptor : W64) =>
+  scopeRefl (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount (init fail)))))))))))
 
 # The two actual rename continuations. Integer flags are 32-bit and only
 # 0, NOREPLACE and EXCHANGE reach the walk. Resolution errors cannot select
@@ -617,17 +640,28 @@ def RootGateLaw : Prop := forall (path n i normal busy : W64),
 theorem RootGateChecked : RootGateLaw := fun (path n i normal busy : W64) =>
   scopeRefl (ScopeWordEq i NamesZero normal busy)
 
-def CreateGateLaw : Prop := forall (path i normal ro : W64),
-  ScopeObservation (ScopeWordEq i 0x5 ro normal)
-    (CreateGate W64 W64 (fun (w : W64) => w) ScopeWordEq (fun (p : W64) (k : W64 -> W64) => k i) path normal ro)
-theorem CreateGateChecked : CreateGateLaw := fun (path i normal ro : W64) =>
-  scopeRefl (ScopeWordEq i 0x5 ro normal)
+def CreateGateLaw : Prop := forall (path i normal ro group : W64),
+  ScopeObservation (ScopeWordEq i 0x5 ro (ScopeWordEq i 0x6 group normal))
+    (CreateGate W64 W64 (fun (w : W64) => w) ScopeWordEq (fun (p : W64) (k : W64 -> W64) => k i) path normal ro group)
+theorem CreateGateChecked : CreateGateLaw := fun (path i normal ro group : W64) =>
+  scopeRefl (ScopeWordEq i 0x5 ro (ScopeWordEq i 0x6 group normal))
 
 # On failed import, neither a partial namespace nor a flat fallback is used.
-def ImageStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount seal : W64 -> W64)
+def ImageStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
     (loop fail other root tmp dev shm procDir self descriptor : W64),
-  ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount (seal fail)))))))))))
-    (BootTrace NamesOne NamesOne NamesOne NamesZero dir tty register mount seal loop fail other root tmp dev shm procDir self descriptor)
-theorem ImageStopChecked : ImageStopLaw := fun (dir : W64 -> W64 -> W64) (tty register mount seal : W64 -> W64)
+  ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount (init (seal fail))))))))))))
+    (BootTrace NamesOne NamesOne NamesOne NamesOne NamesZero dir tty register mount init seal loop fail other root tmp dev shm procDir self descriptor)
+theorem ImageStopChecked : ImageStopLaw := fun (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
     (loop fail other root tmp dev shm procDir self descriptor : W64) =>
-  scopeRefl (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount (seal fail)))))))))))
+  scopeRefl (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount (init (seal fail))))))))))))
+
+# The only mutation within this mount is a successful prune followed by
+# normal namespace detach. A busy control or ordinary name cannot use it.
+def GroupGateLaw : Prop := forall (path node i nr status next denied detach : W64),
+  ScopeObservation (ScopeWordEq i 0x6 (ScopeWordEq nr 0x54 (ScopeWordEq status 0x0 detach status) denied) next)
+    (GroupGate W64 W64 (fun (w : W64) => w) (fun (v : W64) => v) ScopeWordEq
+      (fun (p : W64) (k : W64 -> W64) => k i)
+      (fun (v : W64) (k : W64 -> W64) => k status)
+      path node nr next denied detach)
+theorem GroupGateChecked : GroupGateLaw := fun (path node i nr status next denied detach : W64) =>
+  scopeRefl (ScopeWordEq i 0x6 (ScopeWordEq nr 0x54 (ScopeWordEq status 0x0 detach status) denied) next)

@@ -1,0 +1,113 @@
+import GroupViewLaw
+
+system implements Architecture
+# Serialized guest snapshot. Only live leaders hold keys. Nonzero keys
+# pin directory vnodes, whose canonical names cannot move during a scan.
+string gvHead "0::"
+string gvRoot "/"
+string gvPop "populated "
+string gvCold "frozen 0"
+string gvType "domain"
+
+proc cgBusy key
+local i t h p q x
+i = 0
+scan:
+if i >= 256 goto empty
+t = call taskAt i
+x = call cgLive t
+if x == 0 goto next
+if key == 0 goto hit
+h = call cgHome t
+if h == key goto hit
+if h == 0 goto next
+p = load64 key
+if p == 0 goto next
+q = load64 h
+if q == 0 goto next
+x = call nsInside p q
+if x != 0 goto hit
+next:
+i = i + 1
+goto scan
+hit:
+return 1
+empty:
+return 0
+end
+
+proc cgView out tag key
+local i t h p x ok
+if tag < 34 goto ordinary
+if tag >= 2147483680 goto fail
+x = tag - 32
+goto lookup
+ordinary:
+if tag == 20 goto member
+if tag == 21 goto member
+if tag == 22 goto line
+if tag == 24 goto direct
+if tag == 25 goto done
+if tag == 27 goto done
+if key == 0 goto fail
+if tag == 26 goto events
+if tag != 28 goto fail
+p = addr gvType
+goto text
+member:
+x = tag - 20
+lookup:
+t = call cgLeader x
+if t == 0 goto fail
+h = call cgHome t
+p = addr gvHead
+ok = call procText out p
+if ok == 0 goto fail
+p = addr gvRoot
+if h == 0 goto text
+p = load64 h
+if p == 0 goto fail
+x = call apiSide p
+if x != 6 goto fail
+x = load8 p 14
+if x != 47 goto fail
+p = p + 14
+goto text
+events:
+p = addr gvPop
+ok = call procText out p
+if ok == 0 goto fail
+x = call cgBusy key
+ok = call procNumber out x
+if ok == 0 goto fail
+ok = call procByte out 10
+if ok == 0 goto fail
+p = addr gvCold
+text:
+ok = call procText out p
+if ok == 0 goto fail
+line:
+ok = call procByte out 10
+return ok
+direct:
+i = 0
+list:
+if i >= 256 goto done
+t = call taskAt i
+x = call cgLive t
+if x == 0 goto skip
+h = call cgHome t
+if h != key goto skip
+x = load64 t 8
+ok = call procNumber out x
+if ok == 0 goto fail
+ok = call procByte out 10
+if ok == 0 goto fail
+skip:
+i = i + 1
+goto list
+done:
+return 1
+fail:
+return 0
+end

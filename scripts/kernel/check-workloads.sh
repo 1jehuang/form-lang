@@ -60,7 +60,10 @@ python3 -B -Werror -m unittest -v \
     test_corelimit test_namedpass test_senderprobe test_streamtag test_console_node \
     test_killtid test_detachcwd test_widethreads test_apizone test_apiseed test_apiproc \
     test_apistat test_apistats test_apitable test_apihard test_apitmp test_apiopen \
-    test_apiprobe test_apipaths \
+    test_apiprobe test_apipaths test_procfdopen \
+    test_cgentries test_cgindex test_cgmake test_cgpid test_cgtask test_cgview \
+    test_cgprobe test_cglifecycle test_cgtarget test_cgclone test_cloneplace \
+    test_clockchange test_procfdeexec test_pdinfo test_pidinfo \
     test_watchnames test_wayland test_waylandpath test_workstationapps test_zeromap
 # Boot images, PTY conformance, application and installed-agent scenarios.
 python3 -B -Werror -m unittest -v \

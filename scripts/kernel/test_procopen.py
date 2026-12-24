@@ -90,13 +90,13 @@ class Open(unittest.TestCase):
         self.assertTrue(good)
         # Change executable and plan together, keeping the independent laws.
         for failed, old, new, pair in [
-            ('ProcOpenRouteChecked', 'procTag node', 'procTag flags',
+            ('ProcOpenRouteChecked', 'procTagLive node', 'procTagLive flags',
              ('tagOf node', 'tagOf flags')),
             ('ProcOpenRouteChecked', 'bits != 0 goto procRead', 'bits != 1 goto procRead',
              ('eq tag z', 'eq tag (lit 0x1)')),
             ('ProcOpenRouteChecked', 'procFile num node flags bits', 'procFile num node kind bits',
              ('snapshot num node flags tag', 'snapshot num node kind tag')),
-            ('ArchFlow_fdOpen_regular', 'procTag node', 'procTag kind', None),
+            ('ArchFlow_fdOpen_regular', 'procTagLive node', 'procTagLive kind', None),
         ]:
             with self.subTest(change=new):
                 self.assertEqual(code.count(old), 1, old)

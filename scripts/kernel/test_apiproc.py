@@ -26,7 +26,7 @@ class ApiProc(unittest.TestCase):
         def body(name):
             return (base.HERE / (name + '.form')).read_text().split('system implements Architecture')[1]
 
-        source = HOST + body('ProcEmit') + body('ProcFile').split('proc procFile ')[0]
+        source = HOST + body('ProcEmit') + body('ProcFile').split('proc procTagLive ')[0]
         source += '\nspace archiveState 40\nproc imageUid\n' + body('Archive').split(
             '\nproc imageUid\n')[1].split('\nproc imageArgv')[0]
         # Trap if dispatch ever leaves the three report tags.

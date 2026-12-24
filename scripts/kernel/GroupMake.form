@@ -1,0 +1,151 @@
+import GroupMakeLaw
+
+system implements Architecture
+space cgPath 4096
+string cgBase "/sys/fs/cgroup"
+string cgP "/cgroup.procs"
+string cgC "/cgroup.controllers"
+string cgE "/cgroup.events"
+string cgS "/cgroup.subtree_control"
+string cgT "/cgroup.type"
+
+# Nonempty final component. Forbid line injection and the cgroup. prefix.
+proc cgClean p n
+local c
+if n == 0 goto bad
+if n < 7 goto scan
+c = load32 p
+if c != 0x6f726763 goto scan
+c = load16 p 4
+if c != 0x7075 goto scan
+c = load8 p 6
+if c == 46 goto bad
+scan:
+c = load8 p
+if c == 10 goto bad
+p = p + 1
+n = n - 1
+if n != 0 goto scan
+return 1
+bad:
+return 0
+end
+
+# Suffix includes slash. Keep the final NUL inside the dedicated page.
+proc cgPut cell n suffix mode
+local buf endp len v
+buf = addr cgPath
+len = call nsLen suffix
+if len > 23 goto bad
+if n > 4072 goto bad
+endp = buf + n
+len = len + 1
+call kCopy endp suffix len
+v = call nsAdd buf mode cell 0 0
+if v == 0 goto bad
+store64 cell v
+return 1
+bad:
+return 0
+end
+
+# Serialized transaction on a fresh row. The prefix in cgPath is stable.
+proc cgFill row dir n root
+local cell suffix v
+store64 row dir
+cell = row + 8
+suffix = addr cgP
+v = call cgPut cell n suffix 0x81a4
+if v == 0 goto bad
+cell = row + 16
+suffix = addr cgC
+v = call cgPut cell n suffix 0x8124
+if v == 0 goto bad
+cell = row + 32
+suffix = addr cgS
+v = call cgPut cell n suffix 0x8124
+if v == 0 goto bad
+if root != 0 goto done
+cell = row + 24
+suffix = addr cgE
+v = call cgPut cell n suffix 0x8124
+if v == 0 goto bad
+cell = row + 40
+suffix = addr cgT
+v = call cgPut cell n suffix 0x8124
+if v == 0 goto bad
+done:
+return 1
+bad:
+call cgErase row
+return 0
+end
+
+# Once after apiBoot, before namespace sealing. Never unlink its directory.
+proc cgSeed
+local base buf dir row v
+v = call imageUid
+if v != 0 goto done
+base = addr cgBase
+dir = call fsNode base
+if dir == 0 goto bad
+v = load64 dir 8
+if v != 0 goto bad
+row = call cgFind 0
+if row == 0 goto bad
+buf = addr cgPath
+call kCopy buf base 14
+v = call cgFill row dir 14 1
+return v
+done:
+return 1
+bad:
+return 0
+end
+
+# Canonical missing zone-6 path and masked directory mode from fsMeta.
+# Reserve the hash slot before insertion so rollback never needs a lookup.
+proc cgMake path mode
+local n up offset leaf len v buf parent row slot dir
+n = call nsLen path
+if n > 4072 goto long
+if n < 16 goto invalid
+up = call nsUp path n
+offset = up + 1
+if offset >= n goto invalid
+leaf = path + offset
+len = n - offset
+v = call cgClean leaf len
+if v == 0 goto invalid
+buf = addr cgPath
+call kCopy buf path up
+leaf = buf + up
+store8 leaf 0
+parent = call fsNode buf
+if parent == 0 goto missing
+v = call cgFind parent
+if v == 0 goto missing
+row = call cgFind 0
+if row == 0 goto full
+len = n + 1
+call kCopy buf path len
+slot = call nsSlot buf
+if slot == 0 goto full
+dir = call nsAdd buf mode 0 0 0
+if dir == 0 goto full
+v = call cgFill row dir n 0
+if v == 0 goto undo
+call watchEvent dir 256
+return 0
+undo:
+store64 slot 1
+store64 dir 0
+full:
+return 0xffffffffffffffe4
+missing:
+return 0xfffffffffffffffe
+invalid:
+return 0xffffffffffffffea
+long:
+return 0xffffffffffffffdc
+end

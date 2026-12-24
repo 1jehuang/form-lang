@@ -38,6 +38,12 @@ void fk_2_kZero(void *dst,U n) { memset(dst,0,n); }
 void *fk_3_kCopy(void *d,void *s,U n) { return memcpy(d,s,n); }
 /* This boundary fixture models ordinary image bindings, not --root. */
 U fk_0_imageUid(void) { return 1000; }
+/* No live group traversal or group rendering in the ordinary namespace. */
+void fk_0_taskSelf(void) { abort(); }
+void fk_1_taskAt(void) { abort(); }
+void fk_2_procByte(void) { abort(); }
+void fk_2_procNumber(void) { abort(); }
+void fk_2_procText(void) { abort(); }
 static unsigned boot;
 U fk_0_procBoot(void) {
     assert(!boot && !nsState[5] && fsNode("/proc/self/fd"));
@@ -152,7 +158,8 @@ class NamePages(unittest.TestCase):
                               text=True, capture_output=True, check=check)
 
     def test_boundaries(self):
-        sources = ['Names', 'Mount', 'ApiMount', 'Exchange']
+        sources = ['Names', 'Mount', 'ApiMount', 'Exchange', 'GroupIndex',
+                   'GroupMake', 'GroupPid', 'GroupTask', 'GroupView']
         for unit in sources:
             self.form('--assembly', unit + '.form', unit + '.s')
         (self.root / 'test.c').write_text(HARNESS)

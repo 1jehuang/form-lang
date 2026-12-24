@@ -63,15 +63,21 @@ class SpecialPaths(unittest.TestCase):
         baseline = self._valid_frame('Names')
         changes = [
             ('if hit == 5 goto deny', 'if hit == 4 goto deny',
-             'eq mount (lit 0x5) deny ordinary', 'eq mount (lit 0x4) deny ordinary'),
+             'eq mount (lit 0x5) deny', 'eq mount (lit 0x4) deny'),
             ('hit = load64 p 40', 'hit = load64 p 32',
              'read64 state (lit 0x28) (fun (phase', 'read64 state (lit 0x20) (fun (phase'),
             ('p = addr nsProc\nhit = call nsInside p path', 'p = addr nsProc\nhit = call nsInside path p',
              'member process path (fun (seen', 'member path process (fun (seen'),
             ('p = addr nsShm\nhit = call nsInside p path', 'p = addr nsShm\nhit = call nsInside path p',
              'member shared path (fun (found', 'member path shared (fun (found'),
-            ('if hit == 0 goto deny\nallow:', 'if hit != 0 goto deny\nallow:',
+            ('if hit == 0 goto deny\ngoto allow', 'if hit != 0 goto deny\ngoto allow',
              'eq found z deny allow', 'eq found z allow deny'),
+            ('if hit == 6 goto group', 'if hit == 4 goto group',
+             'eq mount (lit 0x6) (eq path private', 'eq mount (lit 0x4) (eq path private'),
+            ('if path != p goto deny', 'if path == p goto deny',
+             'eq path private allow deny', 'eq path private deny allow'),
+            ('entry = call pgFind path', 'entry = call pgFind entry',
+             'numeric path ret', 'numeric entry ret'),
         ]
         files = [self.cwd / (n + '.form') for n in ('Names', 'NamespaceFlow', 'Architecture')]
         saved = [f.read_text() for f in files]
@@ -81,7 +87,8 @@ class SpecialPaths(unittest.TestCase):
                     for f, s, a, b in zip(files, saved, [before, old], [after, new]):
                         self.assertEqual(s.count(a), 1)
                         f.write_text(s.replace(a, b))
-                    self._assert_repinned_rejected(baseline, b'reservedChecked')
+                    declaration = b'bindingChecked' if old == 'numeric path ret' else b'reservedChecked'
+                    self._assert_repinned_rejected(baseline, declaration)
                 finally:
                     for f, s in zip(files, saved):
                         f.write_text(s)

@@ -194,12 +194,11 @@ def PLChain (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (bgChar : V -> V -> (V -> R) -> R)
     (bindText : V -> V -> (V -> R) -> R)
     (bindWord : V -> V -> V -> (V -> R) -> R)
-    (lxChain : V -> V -> V -> V -> (V -> R) -> R)
+    (lxChain : V -> V -> V -> V -> V -> (V -> R) -> R)
     (lxRef : V -> V -> V -> V -> (V -> R) -> R)
     (lxSmall : V -> V -> V -> V -> (V -> R) -> R)
-    (lxConcat lxEmpty p a t n : V) : R :=
-    (lt (lit 0x50) n
-    (quot n (lit 0x2) (fun (l6 : V) =>
+    (lxConcat lxEmpty p a t n first : V) : R :=
+  let compose := fun (l6 : V) =>
     (bindText p lxConcat (fun (p12 : V) =>
     (bindWord a (lit 0x8) p12 (fun (p13 : V) =>
     (bgChar p13 (lit 0x20) (fun (p14 : V) =>
@@ -211,13 +210,14 @@ def PLChain (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (bgChar p19 (lit 0x20) (fun (p20 : V) =>
     (lxRef p20 (plus a l6) (plus t l6) (sat n l6) (fun (p21 : V) =>
     (bindText p21 lxEmpty (fun (p23 : V) =>
-    (lxChain p23 a t l6 (fun (p24 : V) =>
+    (lxChain p23 a t l6 (lit 0x0) (fun (p24 : V) =>
     (bgChar p24 (lit 0x20) (fun (p25 : V) =>
-    (lxChain p25 (plus a l6) (plus t l6) (sat n l6) (fun (p26 : V) =>
+    (lxChain p25 (plus a l6) (plus t l6) (sat n l6) (lit 0x0) (fun (p26 : V) =>
     (bgChar p26 (lit 0x29) (fun (p27 : V) =>
-    (ret p27)))))))))))))))))))))))))))))))))
-    (lxSmall p a t n (fun (p3 : V) =>
-    (ret p3))))
+    (ret p27)))))))))))))))))))))))))))))));
+  eq first (lit 0x0)
+    (lt (lit 0x50) n (quot n (lit 0x2) compose) (lxSmall p a t n ret))
+    (compose first)
 
 def PLDef (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -259,6 +259,60 @@ def PLRanges (V R : Type1) (lit : W64 -> V) (ret : V -> R)
                               use_lxDef v_p20 at_lxPC v_v22 (fun (v_p23 : V) =>
                                 ret v_p23)))))))))))))))
 
+# A constants row alone uses two adjacent definitions and an explicit
+# root split. All proof calls see the original address and source extent.
+def plCopies (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (plus sat : V -> V -> V) (emit : V -> V -> (V -> R) -> R)
+    (chain : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (defs : V -> V -> V -> V -> (V -> R) -> R) (done : V -> R)
+    (label p s a t n : V) : R :=
+  let mark := lit 0x33;
+  let prove := fun (cut q : V) => emit q s (fun (u : V) => chain u a t n cut done);
+  eq s label (defs p a t mark (fun (q : V) =>
+    defs q (plus a mark) (plus t mark) (sat n mark) (prove mark)))
+    (defs p a t n (prove (lit 0x0)))
+
+def PLCopies : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (plus sat : V -> V -> V) (emit : V -> V -> (V -> R) -> R)
+    (chain : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (defs : V -> V -> V -> V -> (V -> R) -> R) (done : V -> R)
+    (label p s a t n : V)
+    (P : R -> Prop) (Is : V -> V -> Prop) (Void : Prop)
+    (choice : forall (x y : V) (u v : R), (Is x y -> P u) -> ((Is x y -> Void) -> P v) -> P (eq x y u v))
+    (initial : Is s label -> forall (k : V -> R), (forall (q : V), P (k q)) -> P (defs p a t (lit 0x33) k))
+    (suffix : Is s label -> forall (q : V) (k : V -> R), (forall (r : V), P (k r)) ->
+      P (defs q (plus a (lit 0x33)) (plus t (lit 0x33)) (sat n (lit 0x33)) k))
+    (section : (Is s label -> Void) -> forall (k : V -> R), (forall (q : V), P (k q)) -> P (defs p a t n k))
+    (copied : forall (q : V) (k : V -> R), (forall (u : V), P (k u)) -> P (emit q s k))
+    (join : Is s label -> forall (u : V), P (chain u a t n (lit 0x33) done))
+    (whole : (Is s label -> Void) -> forall (u : V), P (chain u a t n (lit 0x0) done)),
+  P (plCopies V R lit eq plus sat emit chain defs done label p s a t n)
+
+theorem plAligned : PLCopies := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (plus sat : V -> V -> V) (emit : V -> V -> (V -> R) -> R)
+    (chain : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (defs : V -> V -> V -> V -> (V -> R) -> R) (done : V -> R)
+    (label p s a t n : V)
+    (P : R -> Prop) (Is : V -> V -> Prop) (Void : Prop)
+    (choice : forall (x y : V) (u v : R), (Is x y -> P u) -> ((Is x y -> Void) -> P v) -> P (eq x y u v))
+    (initial : Is s label -> forall (k : V -> R), (forall (q : V), P (k q)) -> P (defs p a t (lit 0x33) k))
+    (suffix : Is s label -> forall (q : V) (k : V -> R), (forall (r : V), P (k r)) ->
+      P (defs q (plus a (lit 0x33)) (plus t (lit 0x33)) (sat n (lit 0x33)) k))
+    (section : (Is s label -> Void) -> forall (k : V -> R), (forall (q : V), P (k q)) -> P (defs p a t n k))
+    (copied : forall (q : V) (k : V -> R), (forall (u : V), P (k u)) -> P (emit q s k))
+    (join : Is s label -> forall (u : V), P (chain u a t n (lit 0x33) done))
+    (whole : (Is s label -> Void) -> forall (u : V), P (chain u a t n (lit 0x0) done)) =>
+  let prefix := lit 0x33;
+  let zero := lit 0x0;
+  let body := fun (cut u : V) => chain u a t n cut done;
+  let finish := fun (cut q : V) => emit q s (body cut);
+  let tail := fun (q : V) => defs q (plus a prefix) (plus t prefix) (sat n prefix) (finish prefix);
+  choice s label (defs p a t prefix tail) (defs p a t n (finish zero))
+    (fun (hit : Is s label) => initial hit tail (fun (q : V) =>
+      suffix hit q (finish prefix) (fun (r : V) => copied r (body prefix) (join hit))))
+    (fun (miss : Is s label -> Void) => section miss (finish zero)
+      (fun (q : V) => copied q (body zero) (whole miss)))
+
 def PLRow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -267,15 +321,12 @@ def PLRow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (bgChar : V -> V -> (V -> R) -> R)
     (bgTape : V -> V -> V -> (V -> R) -> R)
     (bindText : V -> V -> (V -> R) -> R)
-    (lxChain : V -> V -> V -> V -> (V -> R) -> R)
+    (lxChain : V -> V -> V -> V -> V -> (V -> R) -> R)
     (lxDefs : V -> V -> V -> V -> (V -> R) -> R)
     (done : V -> R)
-    (lxConstants lxTail lxEndRO p mode s a t n : V) : R :=
+    (lxConstants lxTail lxEndRO lxRC p mode s a t n : V) : R :=
     (eq mode (lit 0x3)
-    (lxDefs p a t n (fun (p21 : V) =>
-    (bindText p21 s (fun (p22 : V) =>
-    (lxChain p22 a t n (fun (p23 : V) =>
-    (done p23)))))))
+    (plCopies V R lit eq plus sat bindText lxChain lxDefs done lxRC p s a t n)
     (eq s lxConstants
     (bindText p lxTail (fun (p10 : V) =>
     (bgTape p10 (plus t (lit 0x33)) (sat n (lit 0x33)) (fun (p13 : V) =>
@@ -296,10 +347,10 @@ def PLRow_done (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (bgChar : V -> V -> (V -> R) -> R)
     (bgTape : V -> V -> V -> (V -> R) -> R)
     (bindText : V -> V -> (V -> R) -> R)
-    (lxChain : V -> V -> V -> V -> (V -> R) -> R)
+    (lxChain : V -> V -> V -> V -> V -> (V -> R) -> R)
     (lxDefs : V -> V -> V -> V -> (V -> R) -> R)
     (done : V -> R)
-    (lxConstants lxTail lxEndRO p : V) : R :=
+    (lxConstants lxTail lxEndRO lxRC p : V) : R :=
     (bgChar p (lit 0xa) (fun (p25 : V) =>
     (ret p25)))
 
@@ -386,7 +437,7 @@ def PLFinish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
                               read64 in_c (lit 0x50) (fun (v_b18 : V) =>
                                 use_lxGap v_p16 v_a17 v_b18 (fun (v_p19 : V) =>
                                 read64 in_c (lit 0x30) (fun (v_a20 : V) =>
-                                use_lxGap v_p19 v_a20 (lit 0x157000) (fun (v_p21 : V) =>
+                                use_lxGap v_p19 v_a20 (lit 0x15a000) (fun (v_p21 : V) =>
                                 use_bgChar v_p21 (lit 0xa) (fun (v_p22 : V) =>
                                 use_brHeaderLine v_p22 at_lxAt (fun (v_p24 : V) =>
                                 use_brHeaderLine v_p24 at_lxUse (fun (v_p26 : V) =>
@@ -531,7 +582,7 @@ def Plan_bindLoaded (V R : Type1) (lit : W64 -> V) (ret : V -> R)
                             (lt v_lo6 v_hi7
                               (lt v_hi7 v_ro8
                                 (lt v_ro8 v_re9
-                                (lt v_re9 (lit 0x157000)
+                                (lt v_re9 (lit 0x15a000)
                                 (lt v_re9 v_rw10
                                 (lt v_rw10 v_z11
                                 (lt v_z11 v_stop12

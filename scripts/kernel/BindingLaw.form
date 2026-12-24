@@ -10,40 +10,41 @@ def BindingLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (lookup : V -> (V -> R) -> R) (path entry : V)
+    (lookup numeric : V -> (V -> R) -> R) (path entry : V)
     (S : R -> Prop)
     (branch : forall (x y : V) (t f : R), (NsEqual V x y -> S t) ->
       (Not (NsEqual V x y) -> S f) -> S (eq x y t f))
     (tag : V)
     (capacity : forall (k : V -> R), S (k tag) -> S (read64 entry (lit 0x18) k))
     (found : forall (k : V -> R), S (k entry) -> S (lookup path k))
-    (present : forall (t f : R), S f -> S (eq entry (lit 0x0) t f))
+    (missing : NsEqual V entry (lit 0x0) -> S (numeric path ret))
     (primary : Not (NsEqual V tag (lit 0xfffffffffffffffe)) -> S (ret entry))
     (alias : NsEqual V tag (lit 0xfffffffffffffffe) -> S (read64 entry (lit 0x8) ret)),
   S (PFN2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-      quot rem read8 read16 read32 read64 write8 write16 write32 store lookup path)
+      quot rem read8 read16 read32 read64 write8 write16 write32 store lookup numeric path)
 
 theorem bindingChecked : BindingLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (lookup : V -> (V -> R) -> R) (path entry : V)
+    (lookup numeric : V -> (V -> R) -> R) (path entry : V)
     (S : R -> Prop)
     (branch : forall (x y : V) (t f : R), (NsEqual V x y -> S t) ->
       (Not (NsEqual V x y) -> S f) -> S (eq x y t f))
     (tag : V)
     (capacity : forall (k : V -> R), S (k tag) -> S (read64 entry (lit 0x18) k))
     (found : forall (k : V -> R), S (k entry) -> S (lookup path k))
-    (present : forall (t f : R), S f -> S (eq entry (lit 0x0) t f))
+    (missing : NsEqual V entry (lit 0x0) -> S (numeric path ret))
     (primary : Not (NsEqual V tag (lit 0xfffffffffffffffe)) -> S (ret entry))
     (alias : NsEqual V tag (lit 0xfffffffffffffffe) -> S (read64 entry (lit 0x8) ret)) =>
   let mark := lit 0xfffffffffffffffe;
   let at := fun (e : V) => fun (c : V) => eq c mark (read64 e (lit 0x8) ret) (ret e);
   let fetch := fun (e : V) => read64 e (lit 0x18) (at e);
-  found (fun (e : V) => eq e (lit 0x0) (ret e) (fetch e))
-    (present (ret entry) (fetch entry) (capacity (at entry)
-      (branch tag mark (read64 entry (lit 0x8) ret) (ret entry) alias primary)))
+  found (fun (e : V) => eq e (lit 0x0) (numeric path ret) (fetch e))
+    (branch entry (lit 0x0) (numeric path ret) (fetch entry) missing
+      (fun (present : Not (NsEqual V entry (lit 0x0))) => capacity (at entry)
+        (branch tag mark (read64 entry (lit 0x8) ret) (ret entry) alias primary)))
 
 # Under the namespace invariant that a live alias contributes one to
 # its owner's count, saturating subtraction is ordinary predecessor.
@@ -158,7 +159,7 @@ theorem linkVolumeChecked : LinkVolumeLaw := fun (V R : Type1) (lit : W64 -> V) 
             (branch n z next check (single miss) (fun (more : Not (NsEqual V n z)) => linked))))))
 
 # Once bootstrap closes, any accepted canonical path must be outside
-# /proc and must either not be in /dev or be under the shm exception.
+# /proc and /dev (apart from shm), or be the private registrar input on mount 6.
 def ReservedLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -166,7 +167,7 @@ def ReservedLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (side : V -> (V -> R) -> R)
     (member : V -> V -> (V -> R) -> R)
-    (state process devices shared path : V)
+    (state process devices shared private path : V)
     (S : R -> Prop) (phase mount inProc inDev inShm : V)
     (ready : forall (k : V -> R), S (k phase) -> S (read64 state (lit 0x28) k))
     (locked : Not (NsEqual V phase (lit 0x0)))
@@ -176,12 +177,13 @@ def ReservedLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (procMember : forall (k : V -> R), S (k inProc) -> S (member process path k))
     (devMember : forall (k : V -> R), S (k inDev) -> S (member devices path k))
     (shmMember : forall (k : V -> R), S (k inShm) -> S (member shared path k))
-    (other : Not (NsEqual V mount (lit 0x5)) -> NsEqual V inProc (lit 0x0) -> NsEqual V inDev (lit 0x0) -> S (ret (lit 0x0)))
-    (tmp : Not (NsEqual V mount (lit 0x5)) -> NsEqual V inProc (lit 0x0) -> Not (NsEqual V inShm (lit 0x0)) -> S (ret (lit 0x0)))
+    (internal : NsEqual V mount (lit 0x6) -> NsEqual V path private -> S (ret (lit 0x0)))
+    (other : Not (NsEqual V mount (lit 0x6)) -> Not (NsEqual V mount (lit 0x5)) -> NsEqual V inProc (lit 0x0) -> NsEqual V inDev (lit 0x0) -> S (ret (lit 0x0)))
+    (tmp : Not (NsEqual V mount (lit 0x6)) -> Not (NsEqual V mount (lit 0x5)) -> NsEqual V inProc (lit 0x0) -> Not (NsEqual V inShm (lit 0x0)) -> S (ret (lit 0x0)))
     (deny : S (ret (lit 0x1))),
   S (PNR2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      side member state process devices shared path)
+      side member state process devices shared private path)
 
 theorem reservedChecked : ReservedLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -190,7 +192,7 @@ theorem reservedChecked : ReservedLaw := fun (V R : Type1) (lit : W64 -> V) (ret
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (side : V -> (V -> R) -> R)
     (member : V -> V -> (V -> R) -> R)
-    (state process devices shared path : V)
+    (state process devices shared private path : V)
     (S : R -> Prop) (phase mount inProc inDev inShm : V)
     (ready : forall (k : V -> R), S (k phase) -> S (read64 state (lit 0x28) k))
     (locked : Not (NsEqual V phase (lit 0x0)))
@@ -200,8 +202,9 @@ theorem reservedChecked : ReservedLaw := fun (V R : Type1) (lit : W64 -> V) (ret
     (procMember : forall (k : V -> R), S (k inProc) -> S (member process path k))
     (devMember : forall (k : V -> R), S (k inDev) -> S (member devices path k))
     (shmMember : forall (k : V -> R), S (k inShm) -> S (member shared path k))
-    (other : Not (NsEqual V mount (lit 0x5)) -> NsEqual V inProc (lit 0x0) -> NsEqual V inDev (lit 0x0) -> S (ret (lit 0x0)))
-    (tmp : Not (NsEqual V mount (lit 0x5)) -> NsEqual V inProc (lit 0x0) -> Not (NsEqual V inShm (lit 0x0)) -> S (ret (lit 0x0)))
+    (internal : NsEqual V mount (lit 0x6) -> NsEqual V path private -> S (ret (lit 0x0)))
+    (other : Not (NsEqual V mount (lit 0x6)) -> Not (NsEqual V mount (lit 0x5)) -> NsEqual V inProc (lit 0x0) -> NsEqual V inDev (lit 0x0) -> S (ret (lit 0x0)))
+    (tmp : Not (NsEqual V mount (lit 0x6)) -> Not (NsEqual V mount (lit 0x5)) -> NsEqual V inProc (lit 0x0) -> Not (NsEqual V inShm (lit 0x0)) -> S (ret (lit 0x0)))
     (deny : S (ret (lit 0x1))) =>
   let z := lit 0x0;
   let yes := ret z;
@@ -212,15 +215,21 @@ theorem reservedChecked : ReservedLaw := fun (V R : Type1) (lit : W64 -> V) (ret
   let restrict := member devices path atDev;
   let atProc := fun (n : V) => eq n z restrict no;
   let ordinary := member process path atProc;
-  let ram := fun (x : V) => eq x (lit 0x5) no ordinary;
+  let owner := eq path private yes no;
+  let route := fun (x : V) => eq x (lit 0x6) owner ordinary;
+  let ram := fun (x : V) => eq x (lit 0x5) no (route x);
   let start := side path ram;
-  let memberOK := fun (writable : Not (NsEqual V mount (lit 0x5))) (outside : NsEqual V inProc z) =>
-    devMember atDev (branch inDev z yes scratch (other writable outside)
+  let memberOK := fun (rest : Not (NsEqual V mount (lit 0x6))) (writable : Not (NsEqual V mount (lit 0x5))) (outside : NsEqual V inProc z) =>
+    devMember atDev (branch inDev z yes scratch (other rest writable outside)
       (fun (device : Not (NsEqual V inDev z)) => shmMember atShm
-        (branch inShm z no yes (fun (absent : NsEqual V inShm z) => deny) (tmp writable outside))));
+        (branch inShm z no yes (fun (absent : NsEqual V inShm z) => deny) (tmp rest writable outside))));
   ready (fun (n : V) => eq n z yes start)
     (branch phase z yes start (fun (early : NsEqual V phase z) => locked early (S yes))
       (fun (late : Not (NsEqual V phase z)) => zone ram
-        (branch mount (lit 0x5) no ordinary (fun (sys : NsEqual V mount (lit 0x5)) => deny)
-          (fun (writable : Not (NsEqual V mount (lit 0x5))) => procMember atProc
-            (branch inProc z restrict no (memberOK writable) (fun (inside : Not (NsEqual V inProc z)) => deny))))))
+        (branch mount (lit 0x5) no (route mount) (fun (sys : NsEqual V mount (lit 0x5)) => deny)
+          (fun (writable : Not (NsEqual V mount (lit 0x5))) => branch mount (lit 0x6) owner ordinary
+            (fun (cg : NsEqual V mount (lit 0x6)) => branch path private yes no (internal cg)
+              (fun (foreign : Not (NsEqual V path private)) => deny))
+            (fun (rest : Not (NsEqual V mount (lit 0x6))) => procMember atProc
+              (branch inProc z restrict no (memberOK rest writable)
+                (fun (inside : Not (NsEqual V inProc z)) => deny)))))))

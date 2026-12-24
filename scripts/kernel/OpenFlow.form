@@ -20,18 +20,21 @@ def PFO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (snapshot : V -> V -> V -> V -> (V -> R) -> R)
     (tagOf : V -> (V -> R) -> R)
     (terminal : V -> V -> V -> (V -> R) -> R)
+    (live indexOf : V -> (V -> R) -> R)
     (notify : V -> V -> (V -> R) -> R)
-    (jlookup : V -> V -> V -> V -> R)
+    (jlookup : V -> V -> V -> V -> V -> R)
     (jexisting : V -> V -> V -> V -> R)
     (jregular : V -> V -> V -> V -> R)
+    (jmagic : V -> V -> V -> V -> R)
     (fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsState : V)
-    (dir path flags mode scope : V) : R :=
+    (dir path flags mode policy : V) : R :=
+  let scope := band policy (lit 0x1f);
   let z := lit 0x0;
   let f := band flags (lit 0xffffffff);
   let invalid := ret (wrap z (lit 0x16));
   let reserve := fun (f : V) =>
         (freeSlot z (fun (slot : V) =>
-          let inspect := fun (p : V) => jlookup slot p f mode;
+          let inspect := fun (p : V) => jlookup slot p f mode policy;
           let guarded := noFollow dir path (shl scope (lit 0x8)) inspect;
           lt slot (lit 0x100)
             (eq (band f (lit 0xc0)) (lit 0xc0) guarded
@@ -66,27 +69,31 @@ def JFOl (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (snapshot : V -> V -> V -> V -> (V -> R) -> R)
     (tagOf : V -> (V -> R) -> R)
     (terminal : V -> V -> V -> (V -> R) -> R)
+    (live indexOf : V -> (V -> R) -> R)
     (notify : V -> V -> (V -> R) -> R)
-    (jlookup : V -> V -> V -> V -> R)
+    (jlookup : V -> V -> V -> V -> V -> R)
     (jexisting : V -> V -> V -> V -> R)
     (jregular : V -> V -> V -> V -> R)
+    (jmagic : V -> V -> V -> V -> R)
     (fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsState : V)
-    (num canon flags mode : V) : R :=
+    (num canon flags mode policy : V) : R :=
   let z := lit 0x0;
   let device := fun (tag : V) =>
     eq (band flags (lit 0x10000)) z (jexisting num z flags tag) (ret (wrap z (lit 0x14)));
-  let missing := eq (band flags (lit 0x40)) z (ret (wrap z (lit 0x2)))
+  let freshPath := eq (band flags (lit 0x40)) z (ret (wrap z (lit 0x2)))
     (side canon (fun (zone : V) =>
       eq zone (lit 0x5) (ret (wrap z (lit 0x1e)))
         (create canon (bor (band mode (lit 0x1ff)) (lit 0x8000)) (fun (fresh : V) =>
           eq fresh z (ret (wrap z (lit 0xd))) (jregular num fresh flags z)))));
+  let missing := indexOf canon (fun (i : V) =>
+    lt i (lit 0x100) (jmagic num flags policy i) freshPath);
   let blocking := eq (band (bor flags (lit 0x100000000)) (lit 0x10000)) z
     (jexisting num z (bor flags (lit 0x100000000)) (lit 0x4)) (ret (wrap z (lit 0x14)));
   eq canon z
     (read64 nsState (lit 0x40) (fun (err : V) => ret (wrap z err)))
     (findNode canon (fun (node : V) =>
       let handle := install num node flags z (fun (x : V) => ret x);
-      let pathOnly := eq node z (ret (wrap z (lit 0x2)))
+      let pathOnly := eq node z missing
         (eq (band flags (lit 0x10000)) z handle
           (read64 node (lit 0x20) (fun (mode : V) =>
             eq (band mode (lit 0xf000)) (lit 0x4000) handle (ret (wrap z (lit 0x14))))));
@@ -124,10 +131,12 @@ def JFOe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (snapshot : V -> V -> V -> V -> (V -> R) -> R)
     (tagOf : V -> (V -> R) -> R)
     (terminal : V -> V -> V -> (V -> R) -> R)
+    (live indexOf : V -> (V -> R) -> R)
     (notify : V -> V -> (V -> R) -> R)
-    (jlookup : V -> V -> V -> V -> R)
+    (jlookup : V -> V -> V -> V -> V -> R)
     (jexisting : V -> V -> V -> V -> R)
     (jregular : V -> V -> V -> V -> R)
+    (jmagic : V -> V -> V -> V -> R)
     (fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsState : V)
     (num node flags kind : V) : R :=
   let z := lit 0x0;
@@ -166,10 +175,12 @@ def JFOr (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (snapshot : V -> V -> V -> V -> (V -> R) -> R)
     (tagOf : V -> (V -> R) -> R)
     (terminal : V -> V -> V -> (V -> R) -> R)
+    (live indexOf : V -> (V -> R) -> R)
     (notify : V -> V -> (V -> R) -> R)
-    (jlookup : V -> V -> V -> V -> R)
+    (jlookup : V -> V -> V -> V -> V -> R)
     (jexisting : V -> V -> V -> V -> R)
     (jregular : V -> V -> V -> V -> R)
+    (jmagic : V -> V -> V -> V -> R)
     (fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsState : V)
     (num node flags kind : V) : R :=
   let z := lit 0x0;
@@ -183,3 +194,48 @@ def JFOr (V R : Type1) (lit : W64 -> V) (ret : V -> R)
             (resize node z (fun (err : V) => eq err z (notify node (lit 0x2) (fun (ignored : V) => publish)) (ret err)))))))
     (snapshot num node flags tag (fun (x : V) => ret x))))
     (ret (wrap z (lit 0x14)))
+
+# fdOpen / reopen
+def JFOm (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (side freeSlot : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (fifo : V -> V -> V -> (V -> R) -> R)
+    (create : V -> V -> (V -> R) -> R)
+    (noFollow : V -> V -> V -> (V -> R) -> R)
+    (findNode : V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> (V -> R) -> R)
+    (samePath : V -> V -> (V -> R) -> R)
+    (temporary : V -> V -> V -> V -> (V -> R) -> R)
+    (snapshot : V -> V -> V -> V -> (V -> R) -> R)
+    (tagOf : V -> (V -> R) -> R)
+    (terminal : V -> V -> V -> (V -> R) -> R)
+    (live indexOf : V -> (V -> R) -> R)
+    (notify : V -> V -> (V -> R) -> R)
+    (jlookup : V -> V -> V -> V -> V -> R)
+    (jexisting : V -> V -> V -> V -> R)
+    (jregular : V -> V -> V -> V -> R)
+    (jmagic : V -> V -> V -> V -> R)
+    (fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsState : V)
+    (num options policy i : V) : R :=
+  let z := lit 0x0;
+  let fail := fun (n : W64) => ret (wrap z (lit n));
+  let missing := fail 0x2;
+  live i (fun (entry : V) => eq entry z missing
+    (read64 entry z (fun (target : V) =>
+      let publish := eq (band options (lit 0x200000)) z (jexisting num target options z)
+        (install num target options z (fun (x : V) => ret x));
+      let typed := read64 target (lit 0x20) (fun (m : V) =>
+        let t := band m (lit 0xf000);
+        eq t (lit 0x4000) publish (eq t (lit 0x8000)
+          (eq (band options (lit 0x10000)) z publish (fail 0x14)) missing));
+      let scoped := eq (band policy (lit 0x6)) z
+        (eq (band policy (lit 0x19)) z (eq policy z typed (fail 0xb)) (fail 0x12)) (fail 0x28);
+      let guarded := eq (band options (lit 0xc0)) (lit 0xc0) (fail 0x11)
+        (eq (band options (lit 0x20000)) z scoped (fail 0x28));
+      read64 target z (fun (name : V) => eq name z missing
+        (findNode name (fun (linked : V) => eq linked target guarded missing))))))

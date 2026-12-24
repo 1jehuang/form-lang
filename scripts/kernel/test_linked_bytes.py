@@ -95,8 +95,8 @@ class LinkedBytes(unittest.TestCase):
             ('BindLowerLaw', 'BindLowerFlow', 'write64 in_argv (lit 0x8) in_file',
              'write64 in_argv (lit 0x8) in_src', 'bcBegin'),
             ('BindLowerLaw', 'BindLowerFlow', 'eq v_ok21 (lit 0x1)', 'eq (lit 0x1) (lit 0x1)', 'bcLower'),
-            ('BindInputLaw', 'BindInputFlow', 'lt (lit 0x72) in_argc',
-             'lt (lit 0x73) in_argc', 'bcInput'),
+            ('BindInputLaw', 'BindInputFlow', 'lt (lit 0x82) in_argc',
+             'lt (lit 0x83) in_argc', 'bcInput'),
             ('BindInputLaw', 'BindInputFlow', 'use_bindImage at_lvImage v_size4',
              'use_bindImage at_lvRates v_size4', 'bcInput'),
             ('BindReadLaw', 'BindInputFlow', 'use_bstSame v_path8 in_base v_n9',
@@ -337,9 +337,108 @@ class LinkedBytes(unittest.TestCase):
                           ('BindLoaded', f'if nr {branch} {old}', f'if nr {branch} {new}'),
                           ('BindLoadedFlow', window, window.replace(hex(old), hex(new))))
 
+    def test_constants_split(self):
+        challenge = self.admitted_binder(self.proof_order('BindLoaded'), ['plAligned'])
+        for before, after, plan, mutant in (
+                ('call lxChain p a t n 51', 'call lxChain p a t n 52',
+                 '(prove mark)', '(prove (lit 0x34))'),
+                ('call lxChain p a t n 0', 'call lxChain p a t n 51',
+                 '(prove (lit 0x0))', '(prove mark)'),
+                ('tag = a + 51', 'tag = a + 50', '(plus a mark)', '(plus a (lit 0x32))'),
+                ('call lxDefs p tag q m', 'call lxDefs p tag t m', '(plus t mark)', 't'),
+                ('call lxDefs p tag q m', 'call lxDefs p tag q n', '(sat n mark)', 'n')):
+            with self.subTest(change=after):
+                challenge('plAligned', ('BindLoaded', before, after),
+                          ('BindLoadedFlow', plan, mutant))
+
+    def test_input_path_capacity(self):
+        trial = self.admitted_binder(self.proof_order('BindInput'), [
+            'ArchFlow_bindInput', 'ArchLaw_bcInput'])
+        extra = ('BindInput', 'if argc > 130 goto fail', 'if argc > 131 goto fail')
+        trial('ArchFlow_bindInput', extra)
+        trial('bcInput', extra,
+              ('BindInputFlow', 'lt (lit 0x82) in_argc', 'lt (lit 0x83) in_argc'))
+        trial('bcInput', ('BindInput', 'argc = argc - 2', 'argc = argc - 1'),
+              ('BindInputFlow', 'sat in_argc (lit 0x2)', 'sat in_argc (lit 0x1)'))
+
+    def test_portal_tail(self):
+        challenge = self.admitted_binder(self.proof_order('BindGlobals'), [
+            'ArchFlow_bdDecl_loop', 'ArchLaw_dgSlotRoute'])
+        for before, after, plan, changed in [
+            ('x = va + 32816', 'x = va + 36912',
+             'plus v_va23 (lit 0x8030)', 'plus v_va23 (lit 0x9030)'),
+            ('x = va + 16432', 'x = va + 20528',
+             'plus v_va23 (lit 0x4030)', 'plus v_va23 (lit 0x5030)'),
+            ('if size != 16384', 'if size != 16383',
+             'eq width (lit 0x4000)', 'eq width (lit 0x3fff)'),
+            ('if size != 16432', 'if size != 16431',
+             'eq width (lit 0x4030)', 'eq width (lit 0x402f)'),
+            ('limit = load64 ctx 80\ns = addr bsTwin', 'limit = load64 ctx 72\ns = addr bsTwin',
+             'read64 in_ctx (lit 0x50) (fun (limit : V) =>\n                              use_bdPrefix',
+             'read64 in_ctx (lit 0x48) (fun (limit : V) =>\n                              use_bdPrefix'),
+        ]:
+            with self.subTest(guard=before):
+                fault = ('BindGlobals', before, after)
+                challenge('ArchFlow_bdDecl_loop', fault)
+                challenge('dgSlotRoute', fault, ('BindGlobalsFlow', plan, changed))
+
+    def test_portal_tail_native(self):
+        # Link only the checked binder routines needed for a declaration,
+        # including the actual ELF symbol resolver and diagnostics.
+        arch, = re.findall(r"^    architecture='(2:[^']+)'$", CHECK.read_text(), re.M)
+        files = []
+        for module, names in [('BindGlobals', ()), ('BindImage', ('biEqual', 'bindSymbol')),
+                              ('BindText', ('bindText',)), ('BindGoal', ('bgText',)),
+                              ('BindRates', ('brLF',)), ('BindFiles', ('bindWrite',)),
+                              ('BindHost', ('fk_4_bindIO',))]:
+            out = self.work / (module + '.s')
+            subprocess.run([Path('form').resolve(), '--assembly', '--architecture', arch,
+                            module + '.form', out], cwd=CHECK.parent, check=True, stdout=subprocess.PIPE)
+            if names:
+                body = out.read_text()
+                selected = []
+                for name in names:
+                    start = body.index('.globl ' + name + '\n')
+                    selected.append(body[start:].split('\n.text\n', 1)[0])
+                out.write_text('.text\n' + '\n'.join(selected) + '\n')
+            files.append(out)
+        source = self.work / 'tail.c'
+        source.write_text(r'''
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+extern uintptr_t bdDecl(uint64_t *, uint64_t *, char *, char *, unsigned long);
+static int admit(char *name, unsigned va, unsigned size) {
+    char text[160];
+    int n = snprintf(text, sizeof text, ".globl %s\n%s:\n.zero %u\n.text\n", name, name, size);
+    uint32_t sym[4] = {0, va};
+    uint64_t ctx[25] = {[10] = 0x108030, [19] = (uintptr_t)sym, [20] = (uintptr_t)(sym+4),
+                        [21] = (uintptr_t)name, [22] = strlen(name)+1, [24] = 1};
+    uint64_t state[4] = {0, va, 1, 0};
+    uintptr_t result = bdDecl(ctx, state, text, text+n, 1);
+    if (result && (result != (uintptr_t)(text+n) || state[1] != va+size)) return -1;
+    return result != 0;
+}
+int main(void) {
+    if (admit("twinPage", 0x100000, 16384) != 1) return 1;
+    if (admit("deviceRecord", 0x104000, 16432) != 1) return 2;
+    if (admit("twinPage", 0xff000, 16384)) return 3;
+    if (admit("deviceRecord", 0x103000, 16432)) return 4;
+    if (admit("twinPage", 0x100000, 16383)) return 5;
+    if (admit("deviceRecord", 0x104000, 16431)) return 6;
+    if (admit("twinPage", 0x100000, 16385)) return 7;
+    if (admit("twinPageX", 0xff000, 1) != 1) return 8;
+    if (admit("deviceRec", 0xff000, 1) != 1) return 9;
+    return 0;
+}
+''')
+        exe = self.work / 'tail'
+        subprocess.run(['cc', '-no-pie', '-Wl,-z,noexecstack', source, *files, '-o', exe], check=True)
+        subprocess.run([exe], check=True, timeout=5)
+
     def test_bss_slot_capacity(self):
         challenge = self.admitted_binder(self.proof_order('BindGlobals'), [
-            'ArchFlow_bdSlots', 'ArchFlow_bdDecl_loop', 'ArchLaw_dgWidths', 'ArchLaw_dgRoute'])
+            'ArchFlow_bdSlots', 'ArchFlow_bdDecl_loop', 'ArchLaw_dgWidths', 'ArchLaw_dgSlotRoute'])
         short = ('BindGlobals', 'if size < 393216 goto bad', 'if size < 393215 goto bad')
         challenge('ArchFlow_bdSlots', short)
         challenge('dgWidths', short,
@@ -348,9 +447,9 @@ class LinkedBytes(unittest.TestCase):
                   ('BindGlobalsFlow', 'let limit := plus name n', 'let limit := plus name size'))
         wrong = ('BindGlobals', 'x = x - va', 'x = x - n')
         challenge('ArchFlow_bdDecl_loop', wrong)
-        challenge('dgRoute', wrong,
+        challenge('dgSlotRoute', wrong,
                   ('BindGlobalsFlow', 'sat cursor v_va23', 'sat cursor v_n22'))
-        challenge('dgRoute',
+        challenge('dgSlotRoute',
                   ('BindGlobals', 'bdSlots name n x\nif x == 0 goto bad',
                    'bdSlots name n x\nif p == 0 goto bad'),
                   ('BindGlobalsFlow', 'eq allowed (lit 0x0)', 'eq v_p33 (lit 0x0)'))
@@ -2862,12 +2961,12 @@ class LinkedBytes(unittest.TestCase):
         # Reject the former top even if the downward stride is unchanged,
         # and reject reading the next slot in place of the bottom slot.
         self.check_mutations([
-            ('RequireVisitStorage', 'VisitPosition', 'sub b00 b20 b08 bf8',
-             'sub b00 b10 b08 bf8', 'qFrame1'),
-            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 b20 b1a;',
-             'let top := lit b00 b10 b1a;', 'hPoint'),
-            ('RequireVisitStorage', 'VisitPosition', 'add b50 b1f b00',
-             'add b50 b1f b08', 'qShifted22'),
+            ('RequireVisitStorage', 'VisitPosition', 'sub b00 b50 b08 bf8',
+             'sub b00 b20 b08 bf8', 'qFrame1'),
+            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 b50 b1a;',
+             'let top := lit b00 b20 b1a;', 'hPoint'),
+            ('RequireVisitStorage', 'VisitPosition', 'add b50 b4f b00',
+             'add b50 b4f b08', 'qShifted22'),
         ])
 
     def test_trap_execution(self):

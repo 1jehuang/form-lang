@@ -104,11 +104,14 @@ end
 proc fsNode path
 local entry tag
 entry = call fsName path
-if entry == 0 goto done
+if entry == 0 goto unbound
 tag = load64 entry 24
 if tag != NS_ALIAS goto done
 entry = load64 entry 8
 done:
+return entry
+unbound:
+entry = call pgFind path
 return entry
 end
 
@@ -172,6 +175,7 @@ hit = load64 p 40
 if hit == 0 goto allow
 hit = call apiSide path
 if hit == 5 goto deny
+if hit == 6 goto group
 p = addr nsProc
 hit = call nsInside p path
 if hit != 0 goto deny
@@ -181,6 +185,11 @@ if hit == 0 goto allow
 p = addr nsShm
 hit = call nsInside p path
 if hit == 0 goto deny
+goto allow
+group:
+# Only the serialized group registrar can submit its private scratch.
+p = addr cgPath
+if path != p goto deny
 allow:
 return 0
 deny:
@@ -295,6 +304,8 @@ if v == 0 goto bad
 v = call procBoot
 if v == 0 goto bad
 v = call apiBoot
+if v == 0 goto bad
+v = call cgSeed
 if v == 0 goto bad
 # Close the bootstrap exception before ingesting any user bindings.
 # The exact read-only boundary replaces this nonzero marker at done.
@@ -521,7 +532,7 @@ if kind != 0 goto done
 lookup:
 q = buf + n
 store8 q 0
-v = call fsNode buf
+v = call fsProbe buf
 if v != 0 goto found
 if slash == 0 goto done
 err = 2
@@ -777,6 +788,16 @@ ok = call nsLen path
 ok = call apiZone path ok 1
 err = 16
 if ok != 0 goto bad
+# In the cgroup mount, only the registrar may create files. rmdir
+# detaches the directory only after all children and owners are gone.
+ok = call apiSide path
+if ok != 6 goto ordinary
+err = 1
+if nr != 84 goto bad
+ok = call cgPrune v
+if ok == 0 goto remove
+return ok
+ordinary:
 ino = load64 v 40
 limit = load64 s 40
 err = 30
@@ -834,11 +855,15 @@ err = 30
 if ok == 5 goto bad
 mode = mode & 511
 mode = mode | 0x4000
+if ok == 6 goto cgroup
 publish:
 v = call fsCreate path mode
 err = 28
 if v == 0 goto bad
 return 0
+cgroup:
+ok = call cgMake path mode
+return ok
 removeDir:
 data = load64 v 8
 err = 20

@@ -1,0 +1,105 @@
+import GroupTaskLaw
+
+system implements Architecture
+# The leader owns membership. Clone copies this word with the process bank.
+proc cgHome g
+local key
+key = load64 g 1496
+return key
+end
+
+proc cgLive t
+local x
+if t == 0 goto no
+x = load64 t
+if x == 0 goto no
+if x == 4 goto no
+x = load64 t 16
+if x != t goto no
+return 1
+no:
+return 0
+end
+
+# Only a live slot carries a usable leader pointer. Drain still owns threads.
+proc cgResolve t
+local x g
+if t == 0 goto no
+x = load64 t
+if x == 0 goto no
+if x == 4 goto no
+g = load64 t 16
+x = call cgLive g
+if x == 0 goto no
+return g
+no:
+return 0
+end
+
+proc cgLeader pid
+local i t x
+if pid != 0 goto first
+t = call taskSelf
+x = call cgResolve t
+return x
+first:
+i = 0
+scan:
+if i >= 256 goto no
+t = call taskAt i
+if t == 0 goto next
+x = load64 t 8
+if x != pid goto next
+x = call cgResolve t
+return x
+next:
+i = i + 1
+goto scan
+no:
+return 0
+end
+
+# At most ten digits and a single optional final LF. The accumulator
+# never exceeds INT_MAX on a backedge, so even the next multiply fits.
+proc cgMove key buf n
+local x i pid p g
+x = call imageUid
+if x != 0 goto denied
+if key == 0xffffffffffffffff goto bad
+if n == 0 goto bad
+if n > 11 goto bad
+x = call userOk buf n 0
+if x == 0 goto fault
+i = 0
+pid = 0
+digit:
+p = buf + i
+x = load8 p
+i = i + 1
+if x == 10 goto newline
+if i > 10 goto bad
+if x < 48 goto bad
+if x > 57 goto bad
+x = x - 48
+pid = pid * 10
+pid = pid + x
+if pid > 0x7fffffff goto bad
+if i < n goto digit
+goto move
+newline:
+if i == 1 goto bad
+if i != n goto bad
+move:
+g = call cgLeader pid
+if g == 0 goto missing
+store64 g key 1496
+return n
+missing:
+return 0xfffffffffffffffd
+denied:
+return 0xffffffffffffffff
+fault:
+return 0xfffffffffffffff2
+bad:
+return 0xffffffffffffffea
+end

@@ -27,11 +27,12 @@ def oaAccess : W64 := 0x3
 def oaZero : W64 := 0x0
 
 # Both branches must preserve any continuation. At the first path effect
-# require the original operands and exactly the shifted scope, for any slot.
+# require the original operands and exactly the shifted walk bits, for any slot.
+# Require the full unmasked policy and canonical result at the lookup cut.
 def WalkPost (V : Type1) : Type1 := V -> Prop -> Prop
 def WalkScope : Prop := forall (V : Type1) (lit : W64 -> V)
-    (op band shl : V -> V -> V) (dir path flags mode scope slot : V)
-    (allow : V -> V -> V -> Prop),
+    (op band shl : V -> V -> V) (dir path flags mode scope slot canon : V)
+    (allow forward : V -> V -> V -> Prop),
   let pass := fun (i : V) (P : Prop) => P;
   let branch := fun (x y : V) (a b : WalkPost V) (i : V) (P : Prop) => a i (b i P);
   let block := fun (i : V) (P : Prop) => forall (Q : Prop), Q;
@@ -40,20 +41,24 @@ def WalkScope : Prop := forall (V : Type1) (lit : W64 -> V)
   let f4 := fun (x y : V) => f2;
   let store := fun (x y z : V) (r : WalkPost V) => block;
   let jump := fun (x y z w : V) => block;
-  let walk := fun (x y z : V) (k : V -> WalkPost V) (i : V) (P : Prop) => forall (B : Prop), (allow x y z -> P -> B) -> B;
-  allow dir path (shl scope (lit oaEight)) -> forall (Q : Prop), Q ->
+  let lookup := fun (n p f m s i : V) (P : Prop) => forall (B : Prop), (forward n p s -> P -> B) -> B;
+  let walk := fun (x y z : V) (k : V -> WalkPost V) (i : V) (P : Prop) => forall (B : Prop), (allow x y z -> k i i P -> B) -> B;
+  allow dir path (shl (band scope (lit oaWalk)) (lit oaEight)) -> forward slot canon scope -> forall (Q : Prop), Q ->
   PFO V (WalkPost V) lit (fun (x : V) => pass) branch branch
     op op op op band op op shl op f2 f2 f2 f2 f2 f2 store store store store f1
-    (fun (x : V) (k : V -> WalkPost V) => k slot) f4 f2 (fun (x : V) => f2) f2 walk f1 walk f2 f4 f4 f1 (fun (x : V) => f2) f2
-    jump jump jump slot slot slot slot slot slot dir path flags mode scope slot Q
+    (fun (x : V) (k : V -> WalkPost V) => k slot) f4 f2 (fun (x : V) => f2) f2 walk f1 walk f2 f4 f4 f1 (fun (x : V) => f2) f1 f1 f2
+    lookup jump jump jump slot slot slot slot slot slot dir path flags mode scope canon Q
 
 theorem WalkScopeChecked : WalkScope := fun (V : Type1) (lit : W64 -> V)
-    (op band shl : V -> V -> V) (dir path flags mode scope slot : V)
-    (allow : V -> V -> V -> Prop) =>
-  let A := allow dir path (shl scope (lit oaEight));
-  let step := fun (P : Prop) => forall (B : Prop), (A -> P -> B) -> B;
-  fun (ok : A) (Q : Prop) (q : Q) =>
-  let once := fun (P : Prop) (p : P) (B : Prop) (k : A -> P -> B) => k ok p;
+    (op band shl : V -> V -> V) (dir path flags mode scope slot canon : V)
+    (allow forward : V -> V -> V -> Prop) =>
+  let A := allow dir path (shl (band scope (lit oaWalk)) (lit oaEight));
+  let F := forward slot canon scope;
+  let inner := fun (P : Prop) => forall (B : Prop), (F -> P -> B) -> B;
+  let step := fun (P : Prop) => forall (B : Prop), (A -> inner P -> B) -> B;
+  fun (ok : A) (raw : F) (Q : Prop) (q : Q) =>
+  let once := fun (P : Prop) (p : P) (B : Prop) (k : A -> inner P -> B) =>
+    k ok (fun (C : Prop) (h : F -> P -> C) => h raw p);
   let three := fun (P : Prop) (p : P) => once (step (step P)) (once (step P) (once P p));
   let six := fun (P : Prop) (p : P) => three (step (step (step P))) (three P p);
   six (step (step (step Q))) (three Q q)
@@ -125,6 +130,7 @@ def HowScope : Prop := forall (V : Type1) (lit : W64 -> V)
   let supported := HowEither uncached stable;
   let perms := G (lit oaPerms) mode;
   let permitted := allow dir path flags mode (band scope (lit oaWalk));
+  let resident := allow dir path flags mode scope;
   let block := fun (i : V) => forall (P : Prop), P;
   let f1 := fun (x : V) (k : V -> HowPost V) => block;
   let f2 := fun (x : V) => f1;
@@ -134,7 +140,8 @@ def HowScope : Prop := forall (V : Type1) (lit : W64 -> V)
   let request := fun (x y f m s : V) (k : V -> HowPost V) (i : V) => allow x y f m s;
   forall (permission : Prop) (zeroMode : E mode z -> permission)
       (creating : N (band flags (lit oaCreating)) z -> permission)
-      (grant : permission -> width -> known -> compatible -> supported -> perms -> permitted),
+      (grant : permission -> width -> known -> compatible -> supported -> perms -> permitted)
+      (cachedGrant : permission -> width -> known -> compatible -> N (band scope (lit oaCached)) z -> stable -> perms -> resident),
   JOHCf V (HowPost V) lit (fun (x i : V) => HowDone)
     (howTest V E N) (howTest V L G) op op op op band op op op op f2 f2 f2 f2 f2
     (fun (x y : V) (k : V -> HowPost V) => k (peek x y)) store store store store
@@ -156,15 +163,18 @@ theorem HowScopeChecked : HowScope := fun (V : Type1) (lit : W64 -> V)
   let supported := HowEither uncached stable;
   let perms := G (lit oaPerms) mode;
   let permitted := allow dir path flags mode (band scope (lit oaWalk));
+  let resident := allow dir path flags mode scope;
   fun (permission : Prop) (zeroMode : E mode z -> permission)
       (creating : N (band flags (lit oaCreating)) z -> permission)
-      (grant : permission -> width -> known -> compatible -> supported -> perms -> permitted) =>
+      (grant : permission -> width -> known -> compatible -> supported -> perms -> permitted)
+      (cachedGrant : permission -> width -> known -> compatible -> N (band scope (lit oaCached)) z -> stable -> perms -> resident) =>
   let modeOKPost := HowPair (L (lit oaPerms) mode -> HowDone) (perms -> permitted);
   let mutationPost := MutationPost V lit band flags z E N;
   let mutationOK := mutationClosed V lit band flags z E N;
   let cached := N (band scope (lit oaCached)) z;
   let changing := N (band flags (lit oaMutation)) z;
-  let cachedPost := HowPair (stable -> modeOKPost) (changing -> mutationPost);
+  let residentPost := HowPair (L (lit oaPerms) mode -> HowDone) (perms -> resident);
+  let cachedPost := HowPair (stable -> residentPost) (changing -> mutationPost);
   let supportedOKPost := HowPair (uncached -> modeOKPost) (cached -> cachedPost);
   let combinedPost := HowPair (E (band scope (lit oaConflict)) (lit oaConflict) -> HowDone) (compatible -> supportedOKPost);
   let knownOKPost := HowPair (L (lit oaScopes) scope -> HowDone) (known -> combinedPost);
@@ -177,7 +187,12 @@ theorem HowScopeChecked : HowScope := fun (V : Type1) (lit : W64 -> V)
     howBoth (L (lit oaPerms) mode -> HowDone) (perms -> permitted)
       (fun (unused : L (lit oaPerms) mode) => howDone) (grant auth w k c s);
   let supportedOK := fun (auth : permission) (w : width) (k : known) (c : compatible) =>
-    howCases uncached stable cached changing modeOKPost mutationPost (modeOK auth w k c) mutationOK;
+    howBoth (uncached -> modeOKPost) (cached -> cachedPost)
+      (fun (u : uncached) => modeOK auth w k c (fun (Q : Prop) (l : uncached -> Q) (r : stable -> Q) => l u))
+      (fun (h : cached) => howBoth (stable -> residentPost) (changing -> mutationPost)
+        (fun (s : stable) => howBoth (L (lit oaPerms) mode -> HowDone) (perms -> resident)
+          (fun (unused : L (lit oaPerms) mode) => howDone) (cachedGrant auth w k c h s))
+        (fun (m : changing) => mutationOK));
   let combined := fun (auth : permission) (w : width) (k : known) =>
     howBoth (E (band scope (lit oaConflict)) (lit oaConflict) -> HowDone) (compatible -> supportedOKPost)
       (fun (unused : E (band scope (lit oaConflict)) (lit oaConflict)) => howDone) (fun (c : compatible) => supportedOK auth w k c);
@@ -234,8 +249,8 @@ def LTR3 : Prop := forall (V : Type1) (lit : W64 -> V)
   JFOe V (TerminalPost V) lit (fun (v : V) (p : V -> Prop) => p v) branch branch
     op op op op band op op op op f2 f2 f2 f2 f2 read store store store store f1 f1
     (fun (x y z w : V) (k : V -> TerminalPost V) => pass) f2
-    (endpoint Pipe) f2 f3 f1 f3 f2 (fun (x : V) => f3) (fun (x : V) => f3) f1 (endpoint Call) f2
-    jump jump (fun (x y z w : V) (p : V -> Prop) => Regular) num num num num num num num node flags kind (fun (v : V) => Q)
+    (endpoint Pipe) f2 f3 f1 f3 f2 (fun (x : V) => f3) (fun (x : V) => f3) f1 (endpoint Call) f1 f1 f2
+    (fun (unused : V) => jump) jump (fun (x y z w : V) (p : V -> Prop) => Regular) jump num num num num num num num node flags kind (fun (v : V) => Q)
 
 theorem TerminalRouteChecked : LTR3 := fun (V : Type1) (lit : W64 -> V)
     (op band : V -> V -> V) (num node flags kind result : V)
@@ -310,7 +325,7 @@ def LPOR : Prop := forall (V : Type1) (lit : W64 -> V)
   P (JFOr V POTrace lit (fun (x : V) (s : POStage) => post x) branch
     (fun (x y : V) (a b : POTrace) => block) op op wrap op band op op op op
     f2 f2 f2 f2 f2 f2 store store store store f1 f1 (fun (x : V) => f3) f2 f3 f2 f3 f1 f3 f2
-    (fun (x : V) => f3) snapshot classify f3 f2 jump jump jump num num num num num num num node flags kind first)
+    (fun (x : V) => f3) snapshot classify f3 f1 f1 f2 (fun (unused : V) => jump) jump jump jump num num num num num num num node flags kind first)
 
 theorem ProcOpenRouteChecked : LPOR := fun (V : Type1) (lit : W64 -> V)
     (op band wrap : V -> V -> V) (num node flags kind tag result : V)
@@ -345,8 +360,8 @@ def NoAtime : Prop := forall (V : Type1) (word : W64 -> V)
   yes (band f (lit oaTmp)) z -> P ->
   PFO V (HowPost V) lit (fun (x : V) => block) eq eq
     band band band band band band band band band f2 f2 f2 f2 f2 f2 store store store store f1
-    (fun (x : V) (k : V -> HowPost V) (i : V) => P) f4 f2 f3 f2 f3 f1 f3 f2 f4 f4 f1 f3 f2
-    jump jump jump z z z z z z z z flags z z z
+    (fun (x : V) (k : V -> HowPost V) (i : V) => P) f4 f2 f3 f2 f3 f1 f3 f2 f4 f4 f1 f3 f1 f1 f2
+    (fun (unused : V) => jump) jump jump jump z z z z z z z z flags z z z
 
 theorem NoAtimeChecked : NoAtime := fun (V : Type1) (word : W64 -> V)
     (band : V -> V -> V) (flags : V) (P : Prop)
@@ -397,8 +412,8 @@ def LAA : Prop := forall (V : Type1) (word : W64 -> V)
   forall (P : W64 -> Prop), P (eq (band f (lit oaPath)) z normal slot) ->
   P (PFO V W64 lit ret eq (fun (x y : V) (a b : W64) => 0x0)
     band band wrap band band band band band band f2 f2 f2 f2 f2 f2 store store store store f1
-    (fun (x : V) (k : V -> W64) => free x) f4 f2 f3 f2 f3 f1 f3 f2 f4 f4 f1 f3 f2
-    jump jump jump z z z z z z z z flags z z)
+    (fun (x : V) (k : V -> W64) => free x) f4 f2 f3 f2 f3 f1 f3 f2 f4 f4 f1 f3 f1 f1 f2
+    (fun (unused : V) => jump) jump jump jump z z z z z z z z flags z z)
 
 theorem AnonymousAdmissionChecked : LAA := fun (V : Type1) (word : W64 -> V)
     (band wrap : V -> V -> V) (flags : V) (ret free : V -> W64)
@@ -449,8 +464,8 @@ def LAR2 : Prop := forall (V : Type1) (lit : W64 -> V)
   forall (P : W64 -> Prop), P (guard canon z 0x0 (find canon normal)) ->
   P (JFOl V AoTrace lit (fun (x : V) => endTrace (post x)) branch
     (fun (x y : V) (l r : AoTrace) => block) op op op op band op op op op
-    f2 f2 f2 f2 f2 f2 store store store store f1 f1 f4 f2 f3 f2 f3 lookup f3 same temp f4 f1 f3 f2
-    jump jump jump nullPath z z z z z num canon flags mode drop keep keep drop)
+    f2 f2 f2 f2 f2 f2 store store store store f1 f1 f4 f2 f3 f2 f3 lookup f3 same temp f4 f1 f3 f1 f1 f2
+    (fun (unused : V) => jump) jump jump jump nullPath z z z z z num canon flags mode z drop keep keep drop)
 
 theorem AnonymousRouteChecked : LAR2 := fun (V : Type1) (lit : W64 -> V)
     (op band : V -> V -> V) (num canon flags mode node result nullPath : V)
@@ -479,7 +494,8 @@ def cacheDecision (V : Type1) (lit : W64 -> V) (band wrap : V -> V -> V)
   let mutation := eq access (lit oaAccess) bad known;
   let walk := request dir path f mode (band s (lit oaWalk));
   let allowed := lt (lit oaPerms) mode (ret (wrap z (lit 0x5f))) walk;
-  let cached := eq (band f (lit oaMutation)) z allowed mutation;
+  let resident := lt (lit oaPerms) mode (ret (wrap z (lit 0x5f))) (request dir path f mode s);
+  let cached := eq (band f (lit oaMutation)) z resident mutation;
   let route := eq (band s (lit oaCached)) z allowed cached;
   let compatible := eq (band s (lit oaConflict)) (lit oaConflict) bad route;
   let scoped := lt (lit oaScopes) s bad compatible;

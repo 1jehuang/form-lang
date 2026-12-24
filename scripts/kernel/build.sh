@@ -22,7 +22,7 @@ esac
 builder=$(sha256sum -- form)
 # Require the reviewed policy, device and synchronization flows. As for
 # the guest, neither the module inventory nor the pin comes from input.
-host_modules='2:8a057e288bf066bf6eb01e62565b98155544374c82caaddd3ca32a82a3816c36 HostSys Vault Egress HostFork PeerWorker PeerReturn PeerFloat Portal Peer Policy PeerSites ImageSource'
+host_modules='2:e8687e0086ef0521ebee9850aba445ec392eb2c1aaa0377fc29c5a34b710c947 HostSys Vault Egress HostFork PeerWorker PeerReturn PeerFloat Portal Peer Policy PeerSites ImageSource'
 host_list=${host_modules#* }
 check_inputs() (
   cd "$root"
@@ -39,7 +39,7 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == 20a1a94522ecf813a0455586f177cb0b61c04798858d0bd59f147346e762853f ]] || {
+  [[ ${evidence%% *} == 92562ab7eaa8950a4245bf60abedc85fc104a90a860bcc61fe8229165b75ebfb ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
 )

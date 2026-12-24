@@ -67,7 +67,10 @@ class ProcRegister(unittest.TestCase):
         for law, old, new, before, after in (
             (b'ApiStopChecked', boot.replace('procBoot', 'apiBoot'),
              boot.splitlines(True)[0].replace('procBoot', 'apiBoot'),
-             'requireNode mounted ingest', 'ingest'),
+             'requireNode mounted groups', 'groups'),
+            (b'GroupStopChecked', boot.replace('procBoot', 'cgSeed'),
+             boot.splitlines(True)[0].replace('procBoot', 'cgSeed'),
+             'requireNode ready ingest', 'ingest'),
             (b'ProcStopChecked', boot, 'v = call procBoot\n',
              'requireNode ok start', 'start'),
             (b'BootOrderChecked', fd + boot, boot + fd,

@@ -1,0 +1,256 @@
+import GroupPidFlow
+
+# Predicate transfer from effect-restricted rules for arbitrary read,
+# call and branch interpretations. The digit cut enforces the upper
+# bound on every backedge and checks the leader identity on both exits.
+# Cache consumption requires the slot witness before the stamp read.
+# Only a fresh allocation reaches the initialization and publish actions.
+
+def GPARule (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (plus : V -> V -> V)
+    (read8 : V -> V -> (V -> R) -> R)
+    (uid : (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R) (digit : V -> V -> V -> R) (base path file : V) : R :=
+  let zero := lit 0x0;
+  let reject := ret zero;
+  let begin := fun (first : V) => read8 first zero (fun (b : V) =>
+    eq b (lit 0x30) reject (digit file first zero));
+  let slash := read8 path (lit 0x5) (fun (c : V) => eq c zero reject
+    (begin (plus path (lit 0x6))));
+  let prefix := inside base path (fun (ok : V) => eq ok zero reject slash);
+  eq path zero reject (uid (fun (owner : V) => eq owner zero prefix reject))
+
+def GPALaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (leader : V -> (V -> R) -> R) (uid : (V -> R) -> R)
+    (same inside : V -> V -> (V -> R) -> R) (digit : V -> V -> V -> R) (base tail path file : V) (P : R -> Prop),
+  P (GPARule V R lit ret eq plus read8 uid inside digit base path file) ->
+  P (GPA V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store leader uid same inside digit base tail path file)
+
+theorem GPAOk : GPALaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (leader : V -> (V -> R) -> R) (uid : (V -> R) -> R)
+    (same inside : V -> V -> (V -> R) -> R) (digit : V -> V -> V -> R) (base tail path file : V) (P : R -> Prop)
+    (h : P (GPARule V R lit ret eq plus read8 uid inside digit base path file)) => h
+
+def GPBRule (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat mul : V -> V -> V)
+    (read8 read64 : V -> V -> (V -> R) -> R)
+    (leader : V -> (V -> R) -> R)
+    (same : V -> V -> (V -> R) -> R) (digit : V -> V -> V -> R) (tail file p pid : V) : R :=
+  let zero := lit 0x0;
+  let reject := ret zero;
+  let owner := fun (t : V) => eq t zero reject (read64 t (lit 0x8)
+    (fun (actual : V) => eq actual pid (ret t) reject));
+  let accept := leader pid owner;
+  let child := same p tail (fun (matched : V) => eq matched zero reject accept);
+  let finish := fun (c : V) => lt pid (lit 0x2) reject
+    (eq file zero (eq c zero accept reject) child);
+  let extend := fun (c : V) =>
+    let value := plus (mul pid (lit 0xa)) (sat c (lit 0x30));
+    lt (lit 0x7fffffff) value reject (digit file (plus p (lit 0x1)) value);
+  read8 p zero (fun (c : V) => lt c (lit 0x30) (finish c)
+    (lt (lit 0x39) c (finish c) (extend c)))
+
+def GPBLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (leader : V -> (V -> R) -> R) (uid : (V -> R) -> R)
+    (same inside : V -> V -> (V -> R) -> R) (digit : V -> V -> V -> R) (base tail file p pid : V) (P : R -> Prop),
+  P (GPBRule V R lit ret eq lt plus sat mul read8 read64 leader same digit tail file p pid) ->
+  P (GPB V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store leader uid same inside digit base tail file p pid)
+
+theorem GPBOk : GPBLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (leader : V -> (V -> R) -> R) (uid : (V -> R) -> R)
+    (same inside : V -> V -> (V -> R) -> R) (digit : V -> V -> V -> R) (base tail file p pid : V) (P : R -> Prop)
+    (h : P (GPBRule V R lit ret eq lt plus sat mul read8 read64 leader same digit tail file p pid)) => h
+
+def GPCRule (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (plus band shr : V -> V -> V)
+    (slots t : V) : R :=
+  let byteOffset := band (shr t (lit 0xa)) (lit 0x7f8);
+  ret (plus slots byteOffset)
+
+def GPCLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slots t : V) (P : R -> Prop),
+  P (GPCRule V R lit ret plus band shr slots t) ->
+  P (GPC V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store slots t)
+
+theorem GPCOk : GPCLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slots t : V) (P : R -> Prop)
+    (h : P (GPCRule V R lit ret plus band shr slots t)) => h
+
+def GPDRule (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (read64 : V -> V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R) (t : V) : R :=
+  let zero := lit 0x0;
+  let reject := ret zero;
+  let owned := fun (cache : V) => read64 t (lit 0x8) (fun (id : V) =>
+    read64 cache (lit 0x80) (fun (stamp : V) => eq stamp id (ret cache) reject));
+  let installed := fun (cache : V) => slot t (fun (cell : V) => read64 cell zero
+    (fun (witness : V) => eq witness cache (owned cache) reject));
+  eq t zero reject (read64 t (lit 0x5e0) (fun (cache : V) =>
+    eq cache zero reject (installed cache)))
+
+def GPDLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (t : V) (P : R -> Prop),
+  P (GPDRule V R lit ret eq read64 slot t) ->
+  P (GPD V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store slot t)
+
+theorem GPDOk : GPDLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (t : V) (P : R -> Prop)
+    (h : P (GPDRule V R lit ret eq read64 slot t)) => h
+
+def GPERule (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (plus : V -> V -> V)
+    (pair : V -> (V -> R) -> R) (parse : V -> V -> (V -> R) -> R) (path : V) : R :=
+  let zero := lit 0x0;
+  let child := fun (v : V) => eq v zero (ret zero) (ret (plus v (lit 0x40)));
+  let fallback := parse path (lit 0x1) (fun (owner : V) => pair owner child);
+  let directory := fun (owner : V) => eq owner zero fallback (pair owner ret);
+  parse path zero directory
+
+def GPELaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (pair : V -> (V -> R) -> R) (parse : V -> V -> (V -> R) -> R) (path : V) (P : R -> Prop),
+  P (GPERule V R lit ret eq plus pair parse path) ->
+  P (GPE V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store pair parse path)
+
+theorem GPEOk : GPELaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (pair : V -> (V -> R) -> R) (parse : V -> V -> (V -> R) -> R) (path : V) (P : R -> Prop)
+    (h : P (GPERule V R lit ret eq plus pair parse path)) => h
+
+def GPFRule (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (plus : V -> V -> V)
+    (read64 : V -> V -> (V -> R) -> R)
+    (pair : V -> (V -> R) -> R) (parse : V -> V -> (V -> R) -> R) (node : V) : R :=
+  let zero := lit 0x0;
+  let reject := ret zero;
+  let issue := fun (owner : V) => read64 owner (lit 0x8)
+    (fun (id : V) => ret (plus id (lit 0x20)));
+  let authenticate := fun (owner : V) => pair owner (fun (cache : V) =>
+    eq cache zero reject (eq node (plus cache (lit 0x40)) (issue owner) reject));
+  eq node zero reject (read64 node zero (fun (name : V) =>
+    parse name (lit 0x1) authenticate))
+
+def GPFLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (pair : V -> (V -> R) -> R) (parse : V -> V -> (V -> R) -> R) (node : V) (P : R -> Prop),
+  P (GPFRule V R lit ret eq plus read64 pair parse node) ->
+  P (GPF V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store pair parse node)
+
+theorem GPFOk : GPFLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (pair : V -> (V -> R) -> R) (parse : V -> V -> (V -> R) -> R) (node : V) (P : R -> Prop)
+    (h : P (GPFRule V R lit ret eq plus read64 pair parse node)) => h
+
+def GPGRule (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (plus mul : V -> V -> V)
+    (read64 : V -> V -> (V -> R) -> R)
+    (store : V -> V -> V -> R -> R)
+    (lookup alloc : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (len pair : V -> (V -> R) -> R) (parse : V -> V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R) (tail path : V) : R :=
+  let zero := lit 0x0;
+  let reject := ret zero;
+  let commit := fun (owner cache : V) => slot owner (fun (cell : V) =>
+    store cell zero cache (store owner (lit 0x5e0) cache (ret cache)));
+  let nodes := fun (owner cache id dir name : V) =>
+    let ino := plus (mul id (lit 0x2)) (lit 0x10000);
+    let put := fun (off : W64) (value : V) (next : R) => store cache (lit off) value next;
+    let file := put 0x40 name (put 0x48 name (put 0x60 (lit 0x8124)
+      (put 0x68 (plus ino (lit 0x1)) (commit owner cache))));
+    put 0x0 dir (put 0x20 (lit 0x416d) (put 0x28 ino file));
+  let names := fun (owner cache id : V) => len path (fun (n : V) =>
+    let dir := plus cache (lit 0x88);
+    let name := plus cache (lit 0xa0);
+    let save := fun (dst : V) (more : R) => copy dst path n (fun (a : V) => more);
+    save dir (save name (copy (plus name n) tail (lit 0x8)
+      (fun (b : V) => nodes owner cache id dir name))));
+  let create := fun (owner : V) => alloc (lit 0xc0) (fun (fresh : V) => eq fresh zero reject
+    (read64 owner (lit 0x8) (fun (id : V) => store fresh (lit 0x80) id (names owner fresh id))));
+  let prefer := fun (fallback : R) (v : V) => eq v zero fallback (ret v);
+  lookup path (prefer (parse path zero (fun (owner : V) => eq owner zero reject
+    (pair owner (prefer (create owner))))))
+
+def GPGLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (lookup alloc : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (len pair : V -> (V -> R) -> R) (parse : V -> V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R) (tail path : V) (P : R -> Prop),
+  P (GPGRule V R lit ret eq plus mul read64 store lookup alloc copy len pair parse slot tail path) ->
+  P (GPG V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store lookup alloc copy len pair parse slot tail path)
+
+theorem GPGOk : GPGLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (lookup alloc : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (len pair : V -> (V -> R) -> R) (parse : V -> V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R) (tail path : V) (P : R -> Prop)
+    (h : P (GPGRule V R lit ret eq plus mul read64 store lookup alloc copy len pair parse slot tail path)) => h

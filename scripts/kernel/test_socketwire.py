@@ -118,9 +118,9 @@ class SocketWire(unittest.TestCase):
                     for module in ("ChannelFlow", "LocalFlow"):
                         plan = (HERE / (module + ".form")).read_text()
                         if module == paired[0]:
-                            body, laws = plan.split("Law : Prop :=", 1)
+                            body, laws = plan.split(" : Prop :=", 1)
                             self.assertEqual(body.count(paired[1]), 1)
-                            plan = body.replace(*paired[1:]) + "Law : Prop :=" + laws
+                            plan = body.replace(*paired[1:]) + " : Prop :=" + laws
                         (root / (module + ".form")).write_text(plan)
                     stale = check()
                     self.assertEqual(stale.returncode, 1)

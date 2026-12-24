@@ -57,8 +57,27 @@ program's output stream and can expose arguments; use public inputs only.
   the close-on-exec descriptor. The child inherits the previous descriptor
   table. The descriptor can be polled and used with `waitid(P_PIDFD)`.
   See the [raw and libc pidfd_spawn test](../scripts/kernel/test_spawnhandle.py).
-  This does not support thread pidfds, cgroup placement, arbitrary flag
-  combinations or a full `/proc/self/fdinfo` view.
+  [PIDFD_GET_INFO](../scripts/kernel/test_pidinfo.py) reports the PID and
+  credential groups (mask 3) on the supported 64–88 byte ioctl layouts,
+  checking the complete output span and rejecting stale identities.
+  In a root image, the process modes of [clone3](../scripts/kernel/test_cgclone.py)
+  can place a child in an existing group with `CLONE_INTO_CGROUP`. The
+  directory descriptor must still identify a registered group. These
+  checks precede child publication. Thread pidfds, arbitrary flag
+  combinations and a full `/proc/self/fdinfo` view are not supported.
+* **Group membership.** The root-image cgroup tree has 128 directory
+  slots including the root. The [membership probe](../scripts/kernel/test_cgprobe.py)
+  exercises `cgroup.procs` moves and membership views, not resource
+  enforcement. Controllers and subtree control are empty. Membership
+  belongs to the process leader. [Lifecycle tests](../scripts/kernel/test_cglifecycle.py)
+  cover inheritance, numeric PID lookup, reap and stale handles. Reads
+  are snapshots, not a continuous event feed. There is no host cgroup
+  access, namespace delegation or process isolation theorem.
+* **Timer descriptors.** [Realtime timers](../scripts/kernel/test_clockchange.py)
+  use the validated boot epoch and the same advancing tick counter as
+  the wall clock. `TFD_TIMER_CANCEL_ON_SET` is accepted. The clock cannot
+  be reset in this profile, so there are no discontinuous clock changes
+  to cancel. Boottime follows monotonic time without suspend.
 * **Filesystem.** RAM files and explicit input snapshots by default. A
   [newc root image](RESIDENT.md#boot-a-linux-userspace-image) can replace
   the individual file bindings. Its executable paths, interpreter and
@@ -69,6 +88,12 @@ program's output stream and can expose arguments; use public inputs only.
   on-disk inode format. Synthetic `/dev` and `/proc` entries are protected;
   `/dev/shm` is a guest directory. Do not assume a complete procfs, sysfs,
   terminal driver, device model or mount namespace.
+* **Proc descriptors.** A canonical `/proc/self/fd/N` can [reopen](../scripts/kernel/test_procfdopen.py)
+  a supported live linked node with an independent cursor. The original
+  descriptor must still resolve and normal open checks apply. A matching
+  [execution path](../scripts/kernel/test_procfdeexec.py) supports ordinary
+  ELF files, not proc-fd scripts or detached executables. This is not
+  general procfs magic-link traversal.
 * **Scoped lookup.** With `openat2`, `RESOLVE_NO_XDEV` rejects crossing the
   [proc mount boundary](../scripts/kernel/test_pathmount.py) with `EXDEV`,
   even if a later component would cross back. This includes walking up from

@@ -205,12 +205,66 @@ bad:
 return 0
 end
 
+# A real proc vnode wins. Unprivileged and unregistered nodes cannot
+# select cgroup writes: the synthetic cell must point back to the inode.
+proc procTagLive node
+local tag
+tag = call procTag node
+if tag != 0 goto done
+tag = call cgInspect node 0
+if tag != 0 goto done
+tag = call pgTag node
+done:
+return tag
+end
+
+proc procRenderNode h tag node
+local key v
+if tag < 20 goto base
+if tag < 24 goto self
+if tag >= 32 goto self
+key = call cgInspect node 1
+if key == 0xffffffffffffffff goto bad
+v = call cgView h tag key
+return v
+self:
+v = call cgView h tag 0
+return v
+base:
+v = call procRender h tag
+return v
+bad:
+return 0
+end
+
+# fdIO checked write access. Revalidate the live tag and key at each
+# write; rmdir invalidates even descriptors held across a slot reuse.
+proc procPush desc buf count pos
+local h node tag key result
+if pos == 0 goto slot
+if pos != 0xffffffffffffffff goto bad
+slot:
+h = call procSlot desc
+if h == 0 goto bad
+node = load64 desc
+tag = call cgInspect node 0
+if tag != 24 goto bad
+key = call cgInspect node 1
+if key == 0xffffffffffffffff goto bad
+result = call cgMove key buf count
+return result
+bad:
+return 0xfffffffffffffff7
+end
+
 # fdFree reserved num. Syscalls are serialized until return. Never
 # bind on a partial render. An installation failure leaves the slot free.
 proc procFile num node flags tag
 local h buf result desc
+if tag == 24 goto allowed
 result = flags & 0x203
 if result != 0 goto denied
+allowed:
 h = call procSlot 0
 if h == 0 goto full
 buf = load64 h
@@ -223,7 +277,7 @@ reuse:
 call kZero buf 131072
 render:
 store64 h 0 8
-result = call procRender h tag
+result = call procRenderNode h tag node
 if result != 1 goto failed
 result = call fdInstall num node flags 22
 if result >= 256 goto done
@@ -259,7 +313,7 @@ end
 # fdIO and never change the shared file position, even on success.
 proc procIO desc buf count writing pos
 local h n data offset v
-if writing != 0 goto bad
+if writing != 0 goto push
 h = call procSlot desc
 if h == 0 goto bad
 offset = pos
@@ -288,6 +342,9 @@ empty:
 return 0
 bad:
 v = 0 -% 9
+return v
+push:
+v = call procPush desc buf count pos
 return v
 fault:
 v = 0 -% 14
