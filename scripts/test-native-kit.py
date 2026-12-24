@@ -479,6 +479,30 @@ def architecture_control(work, kit):
     print('PASS pinned kit example, stale source and re-pinned wrong load rejected', flush=True)
 
 
+def bound_control(work, kit):
+    output = work/'loop.bin'
+    loop = 'FormLang/BoundLoop.form'
+    run(kit, '--kind', 'form', loop, output)
+    expected = struct.pack('<16Q', 0, 0, 1, 0, 6, 0, 0, 3, 0, 0, 0, 0, 7, 1, 2, 0)
+    if output.read_bytes() != expected:
+        raise AssertionError('unexpected bounded loop image')
+    report = run(kit, '--cost', 'FormLang/BoundBranch.form')
+    if not all(f'instructions={n} ' in report for n in (1, 2)):
+        raise AssertionError(report)
+
+    # Keep imports beside the mutant and distinguish a rewrite of the same image.
+    bad = 'FormLang/BadLoop.form'
+    output.write_bytes(b'keep')
+    try:
+        (kit/bad).write_text((kit/loop).read_text().replace('mk five', 'mk four'))
+        run(kit, '--kind', 'form', bad, output,
+            error=f'{bad}:14: declaration boundCorrect failed type checking')
+        if output.read_bytes() != b'keep':
+            raise AssertionError('rejected loop replaced output')
+    finally:
+        (kit/bad).unlink(missing_ok=True)
+
+
 def release_control(work, kit):
     # Use the unpacked library and host, not the checkout or a Lean cache.
     run(kit, '--check', 'FormLang/SysRelease.form')
@@ -630,6 +654,7 @@ def test(work):
     version = identity(entries['bootstrap/host.txt'], result.stdout)
     print(f'version={version} tag=v{version} commit={match[1]}', flush=True)
     cost_control(kit)
+    bound_control(work, kit)
     indexed_control(work, kit)
     architecture_control(work, kit)
     release_control(work, kit)
