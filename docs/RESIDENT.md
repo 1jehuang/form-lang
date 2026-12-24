@@ -91,7 +91,7 @@ libraries are guest inputs. The generated files disappear on exit.
 
 The [builder](../scripts/kernel/Build.form) passes `--architecture` a `2:`-prefixed SHA-256 of
 [Architecture.form](../scripts/kernel/Architecture.form) and the **same
-ordered list of 41 modules it links** to every `--assembly` invocation.
+ordered list of 41 modules it links** to one `--assembly-set` invocation.
 Even a re-pinned v1 profile fails. Each root must declare
 `system implements Architecture`. Removing that line,
 changing an imported file or editing the profile without updating its pin
@@ -130,11 +130,18 @@ frequency or arguments. The strict v2 profile also requires:
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
 
-That totals **1,164 required witnesses**: 546 effect bounds, 509 flow
-comparisons, 99 laws and ten result equations. The generated packing
-definitions are not additional witnesses. The regular machine test suite
-includes the host-side architecture tests. After building, run them alone
-without KVM or QEMU:
+Form 0.7.0 requires **1,195 witnesses**: 556 effect bounds, 516 flow
+comparisons, 113 laws and ten result equations. Generated packing
+definitions are not additional witnesses. To count the obligations in
+your checkout, run this from the repository root. Counting records does
+not replace checking the proofs.
+
+```sh
+awk '$1 == "proc" {n += 2} $1 ~ /^(flow|cut|law|result)$/ {n++} END {print n}' scripts/kernel/Architecture.form
+```
+
+The regular machine test suite includes the host-side architecture tests.
+After building, run them alone without KVM or QEMU:
 
 ```sh
 (cd scripts/kernel && python3 -B -Werror -m unittest -v test_machine.FormArchitecture)
@@ -148,8 +155,9 @@ must fail `ArchResult_pgPublish` without replacing good assembly or proof bytes.
 
 [Entry](../scripts/kernel/Entry.form) contains all 23 raw interfaces and
 no regular procedures. Architecture layout laws alone do not verify their
-code. Raw calls carry all five effects. Of the 546 bounds above, 149 total
-bounds allow all five, but direct bounds still apply.
+code. Raw calls carry all five effects. In this profile, 153 procedures
+allow all five effects through their total bounds, but their direct bounds
+still apply.
 
 Both builds run the [native machine gate](../scripts/kernel/machine/check.sh).
 For the supervisor a [Form binder](../scripts/kernel/machine/BindMain.form)
