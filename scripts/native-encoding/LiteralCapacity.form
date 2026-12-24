@@ -1,6 +1,7 @@
 import Rv64Li
 import Rv64Run
-import NativePassSel
+import NativeRuntimeLeaf
+import Rv64LowerLeaf
 
 # Two words for the signed 32-bit leaf and at most two per high-part step.
 def lcExtra : Nat -> Nat := natRec (fun (f : Nat) => Nat) zero (fun (f r : Nat) => add two r)
@@ -56,9 +57,27 @@ theorem liS_length (rd n : Nat) (hn : Lt n r6W) :
       (fun (hb : InB (Bn three) (r6toS64 n)) (hw : Eq Nat (wr (r6toS64 n)) n) =>
         lcBound rd r6n12 three (r6toS64 n) decide hb))
 
+# Keep this length argument independent of native pass selection and its
+# execution proof. Each step of riEncodeL contributes exactly one word.
+theorem lcWords : forall (p : R6L), Eq Nat (r6len p) (nrWLen (riEncodeL p)) :=
+  r6lInd (fun (p : R6L) => Eq Nat (r6len p) (nrWLen (riEncodeL p))) (eq_refl zero)
+    (fun (i : RI) (p : R6L) (ih : Eq Nat (r6len p) (nrWLen (riEncodeL p))) =>
+      @eq_congr Nat Nat (r6len p) (nrWLen (riEncodeL p)) succ ih)
+
 theorem li_length (rd n : Nat) (hn : Lt n r6W) :
     And (Le one (nrWLen (liW rd n))) (Le (nrWLen (liW rd n)) eight) :=
   @eq_subst Nat (r6len (liS rd r6n12 (r6toS64 n))) (nrWLen (liW rd n))
     (fun (z : Nat) => And (Le one z) (Le z eight))
-    (@eq_symm Nat (nrWLen (liW rd n)) (r6len (liS rd r6n12 (r6toS64 n))) (npp_wl_enc (liS rd r6n12 (r6toS64 n))))
+    (lcWords (liS rd r6n12 (r6toS64 n)))
     (liS_length rd n hn)
+
+# A boundary example may use a padded representation (notably subtraction).
+# Match the actual canonical operand and count the words after encoding.
+theorem lcExact (rd : Nat) (x y : N) (k : Nat) (same : Holds (neq x y))
+    (size : Eq Nat (r6len (liS rd r6n12 (r6toS64 (val x)))) k) :
+    Eq Nat (nrWLen (liW rd (val y))) k :=
+  let p := liS rd r6n12 (r6toS64 (val x));
+  @eq_subst Nat (val x) (val y) (fun (n : Nat) => Eq Nat (nrWLen (liW rd n)) k)
+    (neq_sound x y same)
+    (@eq_trans Nat (nrWLen (riEncodeL p)) (r6len p) k
+      (@eq_symm Nat (r6len p) (nrWLen (riEncodeL p)) (lcWords p)) size)
