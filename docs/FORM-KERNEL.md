@@ -652,9 +652,10 @@ at most 200,000 and cannot spend the enclosing choice's reserved fuel.
 A retry removes the trial limit, not the declaration limit. These choices
 affect work and completeness, not the required return test.
 
-[The build check](../scripts/check-kernel-head.py) reads module 11 from
-the actual rebuilt ISA bundle. A relocation probe must reproduce every
-row after removal of the probe prefix. Form checks these properties:
+[The build check](../scripts/check-kernel-head.py) quotes all 12,980 rows
+of module 11 from the rebuilt ISA bundle, including the code on either
+side of the reducer. A relocation probe must reproduce every row after
+removal of the probe prefix. Form checks these properties:
 
 * For [every `prAction` successor](../FormLang/KernelHeadAction.form) in
   the 1,144 rows from `wh_left` up to `wh_answer`, control stays in that
@@ -666,14 +667,25 @@ row after removal of the probe prefix. Form checks these properties:
   `k` and `arg`. On mismatch [the seven-row fallback](../FormLang/KernelHeadReturn.form)
   also restores `node` and returns to `lazy_spines`. RAM is preserved from
   guard entry through either return.
+* For any [walk of the installed program](../scripts/kernel-head/HeadExecution.form)
+  starting in the prefix, the first PC below `wh_left` can only be
+  `lazy_spines` or `lazy_pop`. For [both entry points](../scripts/kernel-head/HeadLinked.form),
+  a first return to `lazy_pop` implies a strictly earlier visit to
+  `wh_answer` on **that walk**. All three comparisons hold at that visit,
+  and the returned RAM, `k` and `arg` agree with that guard state and its
+  saved operands. There is no bound on how many prefix steps precede it.
+  The gate checks both proofs against an [independent statement](../scripts/kernel-head/HeadClaim.form)
+  written in terms of `prWalk` and the register and RAM values. A theorem
+  name by itself does not establish either claim.
 
-These are control-flow and return properties. They do **not** show that
-all heap records are well formed, that collection preserves the candidate,
+These return properties do **not** establish termination, that all heap
+records are well formed, that collection preserves the candidate,
 or that it really is a reduct of the original term. The reducer remains
 part of the trusted checker. The [rebuild](../scripts/check-lean-free.py)
 and [release](../scripts/check-release.sh) gates require this evidence.
-[Row mutations](../scripts/test-kernel-head.py) exercise stale source, a
-bypass and corrupted comparison and restoration. [Conversion tests](../scripts/test-form-head.py)
+[Mutation tests](../scripts/test-kernel-head.py) exercise stale source, a
+bypass, corrupted comparison and restoration, a shifted entry, reversed
+visit order and substitution of `Truth`. [Conversion tests](../scripts/test-form-head.py)
 exercise constructor mismatches, fallback and shared replay.
 
 ### Rules

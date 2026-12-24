@@ -154,8 +154,9 @@ requirements below.
     prove a tight eight-word constant limit, check B/J field placement and
     verify two linked ELF layouts with short and expanded displacements.
   - [x] [Closed head conversion](FORM-KERNEL.md#closed-constructor-comparisons):
-    bind control-flow confinement, the success guard and fallback restoration
-    to the actual rebuilt checker rows. Full reduction and heap refinement
+    bind control-flow confinement and fallback restoration to the actual
+    rebuilt checker. Prove that both entries must pass the guard on the
+    same walk before returning success. Full reduction and heap refinement
     remain open.
   - [x] [Symbolic Sort frames](FORM-KERNEL.md#symbolic-level-conversion):
     prove universal level comparison, declaration commit and previous-slot
