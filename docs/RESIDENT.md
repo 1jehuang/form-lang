@@ -38,10 +38,19 @@ The same build publishes `form-os`. It boots an admitted Form userspace
 ELF as `/init` by default. Up to eight [Form-isolated processes
 (FIP)](../scripts/kernel/fip/README.md) share one guest address space.
 A successful send transfers ownership of a buffer, **not** access to a
-peer's private memory. The launcher checks a private copy of all four
-siblings: `form-fip`, `form-kernel`, `form-kernel.elf` and `form-kernel.work`.
-Trust the installed launcher itself. This is not a system for verifying
-arbitrary downloaded binaries.
+peer's private memory. The trusted `form-os` adapter snapshots and checks
+these nine siblings against its embedded digest before launch:
+
+| 0.7 image | Work report | Linked map |
+| --- | --- | --- |
+| `form-kernel` (protected host) | `form-kernel.host.work` | `form-kernel.host.model` |
+| `form-kernel.elf` (guest) | `form-kernel.work` | `form-kernel.model` |
+| `form-fip` (guest userspace) | `form-fip.work` | `form-fip.model` |
+
+The publisher rechecks staged products and runs `form-os check` before
+installing the adapter last. `check` verifies pairing, not proofs or the
+adapter itself. `form-tenant`, `form-tenant.work` and `form-tenant.model`
+are published separately from this seal.
 
 ```sh
 os=.lake/serverless/form-os
@@ -247,11 +256,13 @@ before and after the build. The report for that link is
 `.lake/serverless/form-kernel.work`. To reproduce it without booting a VM:
 
 ```sh
+d=$(mktemp -d)
 profile=$(awk -F'"' '/^string modules / {print $2}' scripts/kernel/Build.form)
-./form --cost --architecture "$profile" scripts/kernel/Entry.form > kernel.work
-cmp kernel.work .lake/serverless/form-kernel.work
-bash scripts/kernel/check-work.sh .lake/serverless/form-kernel.elf kernel.work
-grep '^work nsLen ' kernel.work
+./form --cost --architecture "$profile" scripts/kernel/Entry.form > "$d/kernel.work"
+cmp "$d/kernel.work" .lake/serverless/form-kernel.work
+TMPDIR="$d" bash scripts/kernel/check-model.sh .lake/serverless/form-kernel.elf "$d/kernel.work" "$d/replay.model"
+cmp "$d/replay.model" .lake/serverless/form-kernel.model
+grep '^work nsLen ' "$d/kernel.work"
 ```
 
 The `nsLen` summary is `22+12*k` instructions and 48 bytes peak stack,
@@ -260,13 +271,20 @@ with its **own** count. For `vmZero` add 14 instructions to the call to
 `pgBytes`, whose control flow needs more than one count. `symbolic` is not
 a zero cost. See [how to read rows](FORM-HOST.md#system-work).
 
-On the 278-procedure supervisor, the generated rows account for 30,584
-x86-64 instructions when each static row is counted **once**. This is not
-a run. Form checks 81 fixed or interval bills, two repeat formulas and
-125 stack bounds against the [linked work graph](MACHINE-PROOFS.md#linked-work-evidence).
-The other 195 instruction summaries remain symbolic. All 23 raw interfaces
-are unpriced. None of this bounds user programs, asynchronous entries,
-I/O latency, VM exits or cycles for a kernel operation.
+The publisher takes the work report from the actual assembly run. The
+commands above regenerate it independently. `check-model.sh ELF WORK`
+still checks the image without saving a map. An optional new map path
+must share the temporary filesystem. Add a fourth, nonexistent directory
+path to retain generated proof sources. `check-work.sh ELF WORK` alone
+checks ordinary rows and summaries, not raw tapes or the linked model.
+
+[Linked work evidence](MACHINE-PROOFS.md#linked-work-evidence) includes raw
+sites and ordered effects even where no numeric returning summary exists.
+`imBytes` and `imLink` check chunk text, `imRun` relates model histories and
+`imAccount` transfers accounting to those prefixes. Settlement requires no
+unresolved cuts. Replay trusts the byte and layout adapters and does not
+replace source admission, establish raw hardware semantics or bound VM exits,
+I/O latency or cycles.
 
 ### Verify the linked supervisor
 

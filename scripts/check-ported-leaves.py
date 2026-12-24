@@ -408,7 +408,7 @@ GATES = [
     ('RamReplayFresh',
      ['rfr_lift_arm', 'rfr_lift_base', 'rfr_lift_pick', 'rfr_sig', 'rfr_word0', 'rfr_cancel', 'rfr_inj', 'rfrDN', 'rfrAt', 'rfr_at_def0', 'rfr_at_def92', 'rfr_at_def93', 'rfr_at_def212', 'rfr_chk_sound', 'rfr_chk', 'rfr_ok', 'rfr_enc_dec', 'rfr_dk_lt', 'rfr_at_ne', 'rfr_tab_ne_lift'],
      # The last replay group's constant is off by one, so the fixed table at index 212 must reject.
-     '(natSub g rfr62) rfr31))', '(natSub g rfr62) rfr30))',
+     '(natSub g rfr62) rfr31))\n', '(natSub g rfr62) rfr30))\n',
      'rfr_at_def212'),
     ('RamReplayOff79',
      ['r79L', 'r79R', 'r79', 'r79_val', 'r79_lt', 'r79_L', 'r79_R', 'r79_arm_L', 'r79_arm_R', 'r79_below', 'r79_same', 'r79_diff', 'r79_ne'],
@@ -464,10 +464,10 @@ GATES = [
      'theorem kr_lowers : Eq XLR (lowerA scCode (x1 xret))', 'theorem kr_lowers : Eq XLR (lowerA scCode xlnil)',
      'kr_lowers'),
     ('RamReplayMissQ',
-     ['rqU', 'rqFd', 'rqD', 'rqOk', 'rqChk', 'RqChkS', 'rq_chk_sound', 'rq_chk', 'rq_not_beq', 'rq_slot_lt', 'rq_slot_diff', 'rq_slot_ne', 'rq_fresh', 'rqSmall', 'RqSmallS', 'rq_small_sound', 'rq_small', 'rq_w1', 'rq_wu', 'rqM', 'rq_rep', 'rq_noroom', 'rq_intern', 'rq_execute', 'RqEnd9914', 'rq_end_9914', 'RqEndM', 'rq_end'],
+     ['rqU', 'rqFd', 'rqD', 'rqOk', 'rqChk', 'RqChkS', 'rq_chk_sound', 'rq_distinct', 'rq_chk', 'rq_not_beq', 'rq_slot_lt', 'rq_slot_diff', 'rq_slot_ne', 'rq_fresh', 'rqSmall', 'RqSmallS', 'rq_small_sound', 'rq_small', 'rq_w1', 'rq_wu', 'rqM', 'rq_rep', 'rq_noroom', 'rq_intern', 'rq_execute', 'RqEnd9914', 'rq_end_9914', 'RqEndM', 'rq_end'],
      # The param-0 table is in the pool, so the scan must hit.
      'def rqU : Table := klTParam kp3', 'def rqU : Table := klTParam kp0',
-     'rq_chk'),
+     'rq_distinct'),
     ('KAdmissionEmit',
      ['val_inc', 'val_bin', 'val_pl', 'ev_val', 'map_val', 'kaimg_g', 'kaimg_t', 'v_tt', 'kval_pow2N', 'v_add', 'v_mul', 'v_rk', 'v_m1', 'v_rec', 'v_row', 'v_pick', 'v_slot', 'v_peer', 'mapU_cong', 'kaEmit_sound'],
      # One emitted word is changed.
@@ -1557,11 +1557,11 @@ GATES = [
     ('KPrintDecN', ['kd_vadd', 'kd_vmul', 'kd_vsub', 'kdq_mt', 'kdq_m256', 'kdq_vs8', 'kd_vle32', 'kd_p2', 'kd_lt', 'kd_half2', 'kd_half_s', 'kd_half_all', 'kd_h', 'kd_32', 'kd_h256', 'kd_hl32', 'kd_l32', 'kd_pr', 'kd_pk', 'kd_g', 'kd_none', 'kd_some', 'kd_map', 'kd_po', 'kd_po2', 'kd_sn', 'kd_rel', 'kd_below', 'kd_slot', 'kd_t29', 'kd_t28', 'kd_t27', 'kd_t26', 'kd_t25', 'kd_t24', 'kd_t23', 'kd_t22', 'kd_t21', 'kd_t20', 'kd_t19', 'kd_t18', 'kd_t17', 'kd_t16', 'kd_t15', 'kd_t14', 'kd_t13', 'kd_t12', 'kd_t11', 'kd_t10', 'kd_t9', 'kd_t8', 'kd_t7', 'kd_t6', 'kd_t5', 'kd_t4', 'kd_t3', 'kd_t2', 'kd_t1', 'kd_t0', 'kd_parse'], # Mutant at kd_lt.
      'kdOne x one ea (eq_refl one)', 'kdOne x one ea (eq_refl zero)', 'kd_lt'),
     ('KPrintDecE', ['sp_has', 'kd_nat', 'kd_at', 'kd_hv_eq', 'kd_bt_eq', 'kd_par', 'kd_cong', 'kd_bx', 'kd_decode'], # Mutant at kd_nat.
-     'ih (eq_refl one))', 'ih (eq_refl zero))', 'kd_nat'),
+     '(fun (k : Nat) (r : N) => bnInc r)', '(fun (k : Nat) (r : N) => r)', 'kd_nat'),
     ('KPrintAccN', ['ka_imp', 'ka_and', 'ka_bl', 'kn_eq', 'ka_rd', 'ka_at', 'ka_mod8', 'ka_c0', 'ka_c1', 'ka_c2', 'ka_c3', 'ka_c4', 'ka_c5', 'ka_c6', 'ka_c7', 'ka_c8', 'ka_c9', 'ka_c10', 'ka_c11', 'ka_c12', 'ka_c13', 'ka_c14', 'ka_c15', 'ka_c16', 'ka_c17', 'ka_c18', 'ka_argok'], # Mutant at ka_bl.
      '=> ih y))', '=> ih x))', 'ka_bl'),
     ('KPrintAccR', ['ka_hand', 'ka_and_eq', 'ka_atc', 'ka_match', 'ka_admit', 'ka_off', 'ka_some', 'ka_data', 'ka_nz', 'ka_litg', 'ka_lit', 'ka_len', 'ka_rest', 'ka_accepts'], # Mutant at ka_litg.
-     '(eq_refl one)) (ih (nadd p kdOne) h4)', '(eq_refl zero)) (ih (nadd p kdOne) h4)', 'ka_litg'),
+     '(eq_refl one)) (ih (bnPlus p kdOne) h4)', '(eq_refl zero)) (ih (bnPlus p kdOne) h4)', 'ka_litg'),
     ('KPrintScanN', ['ks_none', 'ks_nil', 'ks_pick', 'ks_pick2', 'ks_cons', 'ks_step', 'ks_body', 'ks_scan'], # Mutant at ks_step.
      '(kd_nat w);', '(eq_refl w);', 'ks_step'),
     ('Rv64Zero', ['rz_ne27', 'rz_ne27r', 'rz_keep', 'rz_andl', 'rz_andr', 'rz_isz', 'rz_lift_inv', 'rz_err', 'rz_nb_inv', 'rz_lb_inv', 'rz_step_inv', 'rz_fb', 'rz_rc', 'rz_wk1', 'rz_wk2', 'rz_wkeep', 'rz_relLi2x', 'rz_relLi', 'rz_init0', 'rz_init', 'rz_ld0', 'rz_st0', 'rz_gp', 'rz_simB', 'rz_drop0', 'rz_drop_len', 'rz_drop_get', 'rz_instr', 'rz_layout', 'rz_len', 'lowerProgram_zero_correct', 'lowerProgram_ordinary_correct', 'rz_ex_uses', 'rz_ex_uninit', 'rz_ex_branch', 'rz_ex_initB', 'rz_ex_init'], # Mutant at rz_ne27.
@@ -1569,7 +1569,7 @@ GATES = [
     ('Rv64BranchWord', ['bw_pred_lt', 'bw_sub_pred', 'bw_sub_add2', 'bw_mod_mul', 'bw_zsub_nat', 'bw_zmul4_pos', 'bw_zmul4_neg', 'bw_pow2_k4', 'bw_off_fwd', 'bw_off_bwd', 'bw_off_bits', 'bz_word', 'bw_pow2_le_succ', 'jmp_word'], # Mutant at bw_off_bits.
      'theorem bw_off_bits (k t pc : Nat) (hb : Le pc (add t (pow2 k))) :\n    Eq Nat (mul four (natMod (natSub (add t (pow2 k)) pc) (pow2 k))) (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two))', 'theorem bw_off_bits (k t pc : Nat) (hb : Le pc (add t (pow2 k))) :\n    Eq Nat (mul four (natMod (natSub (add t (pow2 k)) pc) (pow2 k))) (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k three))', 'bw_off_bits'),
     ('KPrintCfgN', ['kg_all_map', 'kg_any_map', 'kg_all_imp', 'kg_elem', 'kg_calls', 'kg_find', 'kg_expected', 'kg_callee', 'kg_obeq', 'kg_edges', 'kg_row', 'kg_rowd', 'kg_rows', 'kg_cov', 'kg_bytes', 'kg_entry', 'kg_inst', 'kg_cfg', 'kg_graph'], # Mutant at kg_bytes.
-     '(eq_refl one)) (ih (nadd o kdOne) c))', '(eq_refl zero)) (ih (nadd o kdOne) c))', 'kg_bytes'),
+     '(eq_refl one)) (ih (bnPlus o kdOne) c))', '(eq_refl zero)) (ih (bnPlus o kdOne) c))', 'kg_bytes'),
     ('Rv64Exec', ['rx_map_get', 'rx_lookup', 'rx_pick', 'rx_le_of_sub', 'rx_target', 'rx_using', 'rx_emit_eq', 'rx_program_eq', 'rx_enc_len', 'rx_words_inv', 'rx_core', 'rx_words_correct', 'rx_srun_of_fetched', 'rx_fetched_correct', 'rx_ex_l0', 'rx_ex_l1', 'rx_ex_g3', 'rx_ex_lookup', 'rx_ex_res', 'rx_ex_out', 'rx_ex_back', 'rx_ex_prog', 'rx_ex_bad'], # Mutant at rx_lookup.
      'ilistRec (fun (l : IList) => NList) (cons zero nil)', 'ilistRec (fun (l : IList) => NList) (cons one nil)', 'rx_lookup'),
     ('KPrintMarksN', ['kg_pick', 'kg_pickb', 'kg_leq', 'kg_oeq', 'kg_reg', 'kg_actn', 'kn_val_eq', 'kg_acteq', 'kg_eveq', 'kg_treq', 'kg_orgeq', 'kg_tageq', 'kg_sleq', 'kg_markseq', 'kg_nodeeq', 'kg_mset', 'kg_mread', 'kg_mark', 'kg_lookup', 'kg_getd', 'kg_fmap', 'kg_replace', 'kg_forget', 'kg_above', 'kg_step'], # Mutant at kg_above.

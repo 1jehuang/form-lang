@@ -17,6 +17,13 @@ python3 -B scripts/test-kernel-head.py
 python3 -B scripts/test-form-head.py
 python3 -B scripts/test-form-diagnostics.py
 python3 -B scripts/test-program-bounds.py
+# Check the same model as system publication, not a separately maintained
+# inventory. Exercise both the CLI and the Form witness rejection paths.
+bash scripts/kernel/check-model.sh --preflight
+python3 -B scripts/test-model.py
+python3 -B scripts/test-prefix.py
+python3 -B scripts/test-work.py
+python3 -B scripts/kernel/test_model.py
 python3 -B scripts/check-native-encoding.py
 ./form --check FormLang/ReleaseArchitectureControls.form
 ./form --check FormLang/ReleaseAddControls.form

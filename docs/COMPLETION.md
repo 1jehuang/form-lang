@@ -39,6 +39,12 @@ and progress before comparing policies or optimizing an implementation.
     [every successful prefix](../FormLang/ProgramVisitBound.form). Recover
     the exact bill on the same image for [machine transfer](MACHINE-PROOFS.md#costed-program-transfer).
     This does not cover faulting attempts, scheduling or hardware cycles.
+  - [x] [Derived prefix accounting](FORM-LANGUAGE.md#read-a-checked-model-07):
+    link the result, price, operand uses, traffic and chosen live measure to
+    a single execution. Failed attempts are distinct from successful work.
+    The [system proof](../FormLang/SystemAccount.form) includes fault and
+    interrupt steps under the supplied transition rules. A settled dependency
+    charge requires zero cuts, not a promise of future progress.
   - [x] [SERVICE reset](FORM-MATH.md#reset-a-range-of-words): require a Form
     proof of termination, memory and register effects and exact cost for
     the emitted ISA. The [288-byte component proof](RUNTIME-RELEASE.md#what-the-kernel-reset-proof-covers) also covers decoded store attempts and the dirty-range single-word store minimum. Other leaves and general native lowering remain open.
@@ -106,7 +112,7 @@ runs [workstation applications](RESIDENT.md#what-runs-and-what-is-checked)
 and [matched benchmarks](RESIDENT.md#compare-this-workload). This is execution
 evidence, not an extension of the fixed resident witness to arbitrary programs.
 
-The [machine proofs](MACHINE-PROOFS.md) concern the 41-module `form-kernel.elf`,
+The [machine proofs](MACHINE-PROOFS.md) concern the supervisor `form-kernel.elf`,
 not the fixed service image `resident.elf`. The [full gate](../scripts/check-resident.sh)
 checks the linked translation. The Lean reference derives a stack bound
 from local recursion and write conditions. The full chain is not yet
@@ -122,6 +128,10 @@ requirements below.
     enforce the pin in the host build and check dynamic fetch for the print path.
     In the four decoded calling procedures, every reached print argument has
     an earlier LEA, save and reload on the same path in the caller model.
+  - [x] Require the [linked work and image checks](MACHINE-PROOFS.md#linked-work-evidence)
+    before publishing the supervisor, host, FIP and tenant. Form checks
+    the encoded text and accounting for arbitrary surrounding code. ELF
+    extraction, raw behavior and the actual devices are not thereby proved.
 - [ ] M2.2 Compose CPU, byte RAM, paging, caches, faults and invalidation.
 - [ ] M2.3 Compile boot, trap, context and privilege procedures from Sys.
 - [ ] M2.4 Connect MMIO, CSR and port operations to checked lowering.

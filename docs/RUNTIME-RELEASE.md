@@ -11,6 +11,13 @@ This checkout approves **six specs and seven exact images** in the
 [registry](../config/runtime-policies.json). A static work report, successful
 development build, search or benchmark is not approval.
 
+The [development kit](FORM-HOST.md#package-a-development-kit) checks the
+[execution model](../FormLang/ModelIndex.form) and ships it with the compiler.
+`--model` exposes the checked program image or system assembly and work report.
+This does not extend the registry. For example, accounting for the supervisor's
+linked instructions does not certify its response to every possible device
+or make a kernel image eligible for `--publish`.
+
 | `--spec` | `--certificate` | Exactly what is priced |
 | --- | --- | --- |
 | `form-isa/add-u64/v1` | `ReleaseAdd.addLiteral` or `ReleaseAdd.swapLiteral` | r0 + r1 into r2 in either operand order, 1 executed ADD record, 32 bytes |

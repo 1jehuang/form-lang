@@ -23,6 +23,12 @@ See the [language guide](docs/FORM-LANGUAGE.md) for syntax and the
   the compiler. Test with the rebuilt compiler, not just the bundled `./form`.
   For a checker fix, include a valid input and a nearby invalid one. Check
   that the latter fails for the intended reason.
+- **Execution model:** Run `python3 -B scripts/test-model.py` for image and
+  assembly readback, `python3 -B scripts/test-prefix.py` for semantics and
+  refusal controls, and `python3 -B scripts/kernel/test_model.py` for linked
+  byte witnesses. The [release suite](scripts/check-release.sh) also checks
+  the pinned [model inventory](FormLang/ModelIndex.form). Review changes to
+  the imported proofs and adapters before changing pins or rebuilding.
 - **Work reports:** Run `python3 -B scripts/test-work.py` and
   `python3 -B scripts/kernel/test_work.py`. Exercise both a repriced body
   and a stale claim on the same binary. Distinguish static counts from

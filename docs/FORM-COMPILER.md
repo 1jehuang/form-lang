@@ -258,14 +258,34 @@ recovers a `Satisfies` theorem on the same `@image`. This is the bill
 used by the [machine proof path](MACHINE-PROOFS.md#costed-program-transfer),
 not the permitted maximum.
 
+### Program model and proof closure
+
+`--model` expands the cost report with the admitted `@image` rows. Decode
+its four words per PC as unsigned 64-bit values, little-endian on disk.
+[ProgramAccount](../FormLang/ProgramAccount.form) relates a fuel-limited
+trace from PC zero to the decoded image, traffic, live bounds and operand
+uses. Only successful visits enter the prefix bill. A failed attempt is
+separate, and running out of fuel does not establish termination or failure.
+This is modeled work, not a measurement of physical traffic or time.
+
+[ModelIndex](../FormLang/ModelIndex.form) lists the proof imports covered by
+[the audit seal](../bootstrap/audit.form). The index and indexed sources
+are bound by a compiler-pinned SHA-256, not just a user-supplied manifest.
+That check identifies the reviewed proof inputs, not a proof that every
+physical effect is modeled or that a printed report is a certificate.
+
 ### From a system statement to a work graph
 
 The [procedure pass](../bootstrap/procs.form) retains the emitted template
 ticks used by the charged `ArchRun_` proofs, the resolved targets and
 actual frame allocation. The [driver](../bootstrap/driver.form) answers
-[`--cost`](FORM-HOST.md#system-work) after architecture checks. With the
-full ordered link plan it checks each module once. A changed or missing
-peer fails rather than giving the caller a partial numeric bill.
+[`--cost`](FORM-HOST.md#system-work) after architecture checks. Since 0.7.0, even without
+`--architecture`, the driver pins the parsed v2 profile and ordered names
+for peer replay. A missing or invalid sibling blocks even a query that never
+calls it. This applies to checking, frame export, assembly and reporting.
+`--assembly-set` requires an explicit v2 pin and emits the checked modules
+in one invocation. [`--model`](FORM-HOST.md#system-work) exposes the assembly
+bytes before the ledger, not a proof of external assembly or linking.
 
 Each row contributes its local instructions plus its callee (if any)
 and one successor, or no successor at return. Postorder evaluation shares

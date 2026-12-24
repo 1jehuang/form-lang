@@ -2053,10 +2053,15 @@ not been ported remain open in Form.
 
 ## Linked work evidence
 
-The [normal host publisher](../scripts/kernel/build.sh) passes the same
-`Build.form` profile and ordered module list to the same compiler that
-generated the supervisor. Before replacing the ELF and [work report](RESIDENT.md#inspect-kernel-work),
-it requires three different checks:
+The [0.7 publisher](../scripts/kernel/build.sh) pins the host and evidence,
+runs [model preflight](../scripts/kernel/check-model.sh) on `ModelIndex.form`
+and extracts `form-kernel.work` from the same Build log as the assembly.
+After supervisor layout and link checks it runs `check-model.sh ELF WORK MODEL`.
+FIP and tenant links also use this gate. The protected host launcher uses
+[Linux event admission](../scripts/kernel/check-linux-events.sh) with its own
+raw layout and the same final image pass. See [published files](RESIDENT.md#native-applications-in-form-os).
+
+`check-work.sh` alone covers only the ordinary part:
 
 1. The existing source and linked-image evidence must still pass. Independently,
    [the work adapter](../scripts/kernel/Work.awk) uses GNU `nm` and `objdump`
@@ -2064,7 +2069,7 @@ it requires three different checks:
    frame prologues, instruction counts and matching calls, branch destinations,
    fallthroughs and returns. The wrapped ELF32 contains x86-64 code. The
    adapter does **not** establish operand semantics or replace the machine
-   check. Raw entries delimit unpriced regions.
+   check. Raw entries delimit regions outside these summaries.
 2. Using the same validated edges, the adapter quotes the claims into
    [SystemWork](../FormLang/SystemWork.form). `WRange` bounds a run for
    every preorder with an extensive, monotone tick. `wJoin` composes runs;
@@ -2080,11 +2085,29 @@ it requires three different checks:
    per numeric stack bound. Their statements use the **printed** numbers,
    not replacement bounds. Symbolic fields assert no numeric bound.
 
-The trusted boundary includes the Form checker and the pinned quotation
-and layout code, including binutils' decoding. This is a proof **of the
-quoted work expressions** plus a structural link check, not a verified
-disassembler or proof of termination, branch feasibility, interrupt-stack
-safety or hardware timing. The report is not a runtime release certificate.
+The full supervisor gate also checks raw machine tapes against linked
+instructions and checks effect projections. [Image assembly](../scripts/kernel/check-image.sh)
+merges both site plans with extracted text (excluding the Multiboot header).
+The `form-model 1` map binds ELF and work digests, text base, length, entry
+ordinal and ordered instruction sites. A second byte decoder checks operands
+and relative targets. The map is generated, never accepted as proof input
+from the caller.
+
+For each [quoted chunk](../scripts/kernel/QuoteModel.awk), the gate requires
+ordered by-term receipts. `imBytes` equates encoded text with independently
+quoted octets. `imLink` preserves those bytes at any base. `imRun` relates
+reported and machine histories for every finite prefix with arbitrary left
+and right image context. [imAccount](../FormLang/SystemAccount.form) uses
+that equality for space, byte, resource and dependency accounting on the
+same history. A bill may still contain unresolved dependencies.
+[Settlement](../FormLang/SystemSettlement.form) requires zero cuts before
+`sdCharge` can be used, not merely a finite prefix or a stable expansion.
+
+The checker, extraction, decoding, layout and quotation adapters (including
+binutils) remain trusted. Permissions, raw evaluation, interrupts, environment,
+plans and tariffs are parameters, not verified hardware behavior. This does
+not establish termination, branch feasibility, interrupt-stack safety or
+cycles. The report is not a runtime release certificate.
 
 ```sh
 python3 -B scripts/test-work.py

@@ -51,7 +51,8 @@ Row `015` of `bootstrap/host.txt` defines `./form --version`:
 Form 0.7.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
 ```
 
-The 0.7.0 checkout accepts [bounded program contracts](FORM-LANGUAGE.md#set-one-budget-for-different-paths)
+Form 0.7.0 adds `--model`, `--assembly-set` and mandatory v2 peer checks.
+The checkout accepts [bounded program contracts](FORM-LANGUAGE.md#set-one-budget-for-different-paths)
 and reports the file, line and declaration for errors in ordinary source,
 including imports. It retains 0.6.0's [cross-procedure work reports](#system-work)
 and [checked kernel work bounds](MACHINE-PROOFS.md#linked-work-evidence).
@@ -63,7 +64,7 @@ can rebuild this host directly with `--rebuild OUT --reference form`
 in this checkout. The combined self-host bundle has room for 589,824 cells,
 up from 524,288 in 0.5.0. To start with 0.5.0 rather than
 [cold sources](FORM-COLD.md), first rebuild at `b9bfcfdf`, then use that
-intermediate to rebuild 0.6.0. The intermediate is a bootstrap step only.
+intermediate to rebuild 0.6.0, then rebuild 0.7.0 as above. The intermediate is a bootstrap step only.
 
 The kit's `REVISION` is a separate manifest digest. Before 1.0, bump minor for
 new features or incompatible grammar, proof or ABI changes and patch for
@@ -97,10 +98,11 @@ not a general guarantee about emitted code or external assemblers.
 
 [Architecture checks](FORM-LANGUAGE.md#checking-a-system-against-an-architecture)
 run automatically on `system implements Model` for `--check`, `--proof-frame`,
-`--cost` and `--assembly`. A builder can also require a strict profile, its SHA-256
+`--cost`, `--model`, `--assembly` and `--assembly-set`. A builder can also require a strict profile, its SHA-256
 (`pin`) and the full ordered module list:
-`./form --check --architecture "2:$pin A B" A.form`. Repeat for each linked
-root. A missing marker, stale import or downgrade to a partial v1 profile
+`./form --check --architecture "2:$pin A B" A.form`. Even without an explicit pin, v2 checks every listed module,
+including unqueried siblings. The explicit pin also guards against changing
+the profile itself. A missing marker, stale import or downgrade to a partial v1 profile
 now stops the build. The [kernel builder](RESIDENT.md#what-the-builder-requires)
 requires this on every assembly input. The [kit example](FORM-KIT.md#require-an-architecture-check)
 shows how a changed load fails even when both hashes are updated.
@@ -111,7 +113,7 @@ Plain systems and `architecture 1` require the flag. For v1 use
 an unprefixed digest if pinning. The option cannot accompany a `2:` pin,
 weaken v2, bypass supplied proofs or remove the declaration requirement
 for `--check`. It is unavailable for `--build`, `--port`, `--rebuild`,
-`--bare-request`, `--cost` and control modes. Bare requests only transport input,
+`--bare-request`, `--cost`, `--model`, `--assembly-set` and control modes. Bare requests only transport input,
 and bare execution has no opt-out. Internal trusted modules in `--rebuild`
 are an exception to ordinary admission.
 
@@ -215,12 +217,25 @@ claim is implied.
   `stack_bytes` bounds the simultaneous stack on a nested call chain, including
   the return address and saved RBP (16 bytes per activation). It is **not**
   the leaf-object field above. Sequential calls need only their maximum.
-* A plain query checks one module and includes a local source listing. A
-  callee in another module is `external`. For the entire checked link plan
-  pass the ordered names as well as the digest:
-  `./form --cost --architecture "2:$pin A B" A.form`. This checks **both**
-  roots before printing any prices. Raw machine interfaces stay unpriced.
+* Only a single-module plan includes the annotated source listing. Both
+  `./form --cost A.form` and `./form --cost --architecture "2:$pin A B" A.form`
+  check the entire v2 plan before reporting. Raw instruction effects are
+  recorded, but work in the environment has no implicit price.
   See the [kernel invocation](RESIDENT.md#inspect-kernel-work).
+
+To export the whole plan, create an empty directory `out` and run
+`./form --assembly-set --architecture "2:$pin A B" A.form out`.
+The explicit v2 pin is required. Expect `out/A.s` and `out/B.s` and a work
+report on stdout. Files are created without replacement, not as one atomic
+transaction. Discard the directory on failure.
+
+`./form --model A.form` writes the same system work report **after** the
+ordered assembly records. Read `assembly INDEX BYTES` through LF (decimal,
+one-based module index), then exactly `BYTES` raw bytes as emitted by
+`--assembly`. Do not split the payload on lines or skip an extra delimiter.
+For programs instead, replace `--cost` with `--model` to include every PC
+and its four hexadecimal image words after ` | `, even for compact summaries.
+These are Form rows, not native opcodes, even with native costing options.
 
 The report alone is not a certificate. It does not model cache misses,
 speculation or elapsed time. See [the proof boundary](FORM-COMPILER.md#static-work-from-the-image)
@@ -555,7 +570,10 @@ PATH='' ./form --package kit.sha256 form-linux-x86_64.tar.gz
    bytes are compared, never used to choose paths. A new manifest cannot
    override the sealed proof, comparator or registry pins. The packager
    checks every registered proof closure against the inventory, even for
-   a spec not used in this build. The included
+   a spec not used in this build. The [native seal](../bootstrap/audit.form)
+   also binds `FormLang/ModelIndex.form`, `FormLang/AccountSum.form` and
+   each indexed source in import order. Removing one or substituting an
+   unrelated valid proof fails even when making a new snapshot. The included
    `form` must match `/proc/self/exe` in full.
 2. `KIT.sha256` contains the reviewed manifest. `REVISION` is its SHA-256
    plus LF. Neither file appears in the manifest. This identifies contents, not authorship.

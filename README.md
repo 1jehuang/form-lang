@@ -9,7 +9,7 @@
 
 **Write low-level code. Prove what it does and what it costs.**
 
-[Quickstart](#quickstart) · [Download](https://github.com/1jehuang/form-lang/releases/tag/v0.6.0) · [Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-MATH.md) · [Form Kernel](#run-linux-programs-in-form-kernel) · [Website](https://jcode.sh/form-lang)
+[Quickstart](#quickstart) · [Download](https://github.com/1jehuang/form-lang/releases/tag/v0.7.0) · [Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-MATH.md) · [Form Kernel](#run-linux-programs-in-form-kernel) · [Website](https://jcode.sh/form-lang)
 
 </div>
 
@@ -53,7 +53,7 @@ state should be after `result = x + y`. Form uses the actual lowered
 instructions for both the [proof](docs/FORM-LANGUAGE.md#executable-semantics)
 and the [static work report](docs/FORM-HOST.md#inspect-work-without-running-a-program).
 If the price is also a requirement, prove an [exact bill](FormLang/ProgramSum.form).
-In the 0.7.0 checkout, you can also set [one ceiling for different paths](docs/FORM-LANGUAGE.md#set-one-budget-for-different-paths).
+You can also set [one ceiling for different paths](docs/FORM-LANGUAGE.md#set-one-budget-for-different-paths).
 Form derives the work from the actual program, including [repeated visits](FormLang/BoundLoop.form).
 [Target costs](docs/MACHINE-PROOFS.md#costed-program-transfer)
 are separate: the same two Form instructions can cost 16 or 38 x86-64
@@ -101,28 +101,33 @@ An ordinary build checks its source proofs. **Certified publication also require
 
 On **Linux x86-64**, the compiler runs directly from the development kit or a trusted checkout. You don’t need Lean, Python or a system compiler to check your first proof.
 
-**Development kit:** Download the [Form 0.6.0 archive](https://github.com/1jehuang/form-lang/releases/download/v0.6.0/form-0.6.0-linux-x86_64.tar.gz) and [SHA256SUMS](https://github.com/1jehuang/form-lang/releases/download/v0.6.0/SHA256SUMS) into a fresh directory. Verify the checksum before unpacking:
+**Development kit:** Download the [Form 0.7.0 archive](https://github.com/1jehuang/form-lang/releases/download/v0.7.0/form-0.7.0-linux-x86_64.tar.gz) and [SHA256SUMS](https://github.com/1jehuang/form-lang/releases/download/v0.7.0/SHA256SUMS) into a fresh directory. Verify the checksum before unpacking:
 
 ```sh
-sha256sum -c SHA256SUMS && tar -xzf form-0.6.0-linux-x86_64.tar.gz
+sha256sum -c SHA256SUMS && tar -xzf form-0.7.0-linux-x86_64.tar.gz
 cd form-linux-x86_64
 ./form --version
 ```
 
-**Full checkout (Form 0.7.0 development):** Use this repository for `Within`, source locations in errors and Form Kernel. From its root, run `sha256sum -c bootstrap/form.sha256` and `./form --version`. Checksums detect changed files, not who published them. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
+**Full checkout:** The kit and the repository use the same Form 0.7.0 executable. Use this repository to build Form Kernel and verify the linked images. From its root, run `sha256sum -c bootstrap/form.sha256` and `./form --version`. Checksums detect changed files, not who published them. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
 
 ### Inspect the work before running the program
 
 ```sh
-./form --cost FormLang/ResultSum.form
+./form --model FormLang/ResultSum.form
+./form --check FormLang/AccountSum.form
 ./form --cost FormLang/ResultLoop.form
 ./form --cost --object leaf --return 6 --homes 6:rax,7:r10 FormLang/ProgramLeaf.form
 ./form --cost --object leaf --return 6 --homes stack FormLang/ProgramLeaf.form
 ```
 
-The first program costs one Form instruction. For a countdown from input
-`n` the second costs **7 + 8n instructions and 2 + 3n branches**. Neither
-program has a handwritten resource contract. The [optional exact-price
+The first command shows one Form instruction and the four words that encode
+it. [AccountSum](FormLang/AccountSum.form) proves the result for every input
+and derives the bill and register uses from that same instruction. Change
+`x + y` to `x + x`: it still costs one instruction but fails the result proof.
+
+For a countdown from input `n`, [ResultLoop](FormLang/ResultLoop.form) costs **7 + 8n instructions and 2 + 3n branches**. Neither `ResultSum` nor
+`ResultLoop` needs a handwritten resource contract. The [optional exact-price
 proof](FormLang/ProgramLoopCost.form) checks that formula for every input.
 The two object reports include ABI work and stack traffic. Counts describe
 successful paths, not elapsed time. For more complex control flow Form can
@@ -253,10 +258,12 @@ scripts/kernel/build.sh form-kernel
 .lake/serverless/form-kernel --file /form ./form --tree /examples "$PWD/examples" -- /form --check /examples/image.form
 ```
 
-The builder requires all 41 supervisor modules to [implement the same pinned architecture](docs/RESIDENT.md#what-the-builder-requires). Each of the 273 procedures needs both effect bounds and a checked computation model or result equation. For example, changing a page copy from 4,096 to 4,095 bytes can satisfy the same permissions but fails the model check, even after updating the source hash. Try `./form --check scripts/kernel/Pages.form` in the full checkout.
+The builder requires every supervisor module to [implement the same pinned architecture](docs/RESIDENT.md#what-the-builder-requires). Each ordinary procedure needs both effect bounds and a checked computation model or result equation. For example, changing a page copy from 4,096 to 4,095 bytes can satisfy the same permissions but fails the model check, even after updating the source hash. Try `./form --check scripts/kernel/Pages.form` in the full checkout.
 
-The host build pins the [x86 translation](docs/RESIDENT.md#verify-the-linked-supervisor)
-and also publishes [`.lake/serverless/form-kernel.work`](docs/RESIDENT.md#inspect-kernel-work).
+The build checks the [linked x86 instructions](docs/RESIDENT.md#verify-the-linked-supervisor)
+against the compiler’s operations and effects. It publishes the
+[work report](docs/RESIDENT.md#inspect-kernel-work) and the corresponding
+instruction map as `.lake/serverless/form-kernel.work` and `form-kernel.model`.
 For example, `nsLen` costs **22 + 12k** emitted instructions for `k` choices
 of its repeat edge, with a 48-byte stack bound. The report includes calls
 and both branch alternatives. Where a numeric bound isn't available it
@@ -297,7 +304,15 @@ Bootstrap compares three generations byte for byte. The audit checks every top-l
 
 ## What remains open
 
-The kernel’s source checks stop at a return or loop boundary and trust 23 raw interfaces in `Entry.form`. A separate [Lean proof](FormLang/Machine/FullImage.lean#L89-L110) connects accepted supervisor images to a model CPU. It covers runs of arbitrary length if every step meets the stack depth and memory access conditions. It doesn’t establish every syscall guarantee or isolation on physical hardware.
+[Form’s execution model](FormLang/SystemAccount.form) relates register use,
+byte traffic, live space and dependency charges to the same finite history,
+including faults. This is not a proof that every loop terminates. The kernel's
+source checks still trust raw interfaces in `Entry.form`. Their instructions
+are accounted for, but permissions, device behavior, interrupts and work
+performed by the environment need explicit inputs. A [settled total](FormLang/SystemSettlement.form)
+requires proof that no dependency was cut off.
+
+A separate, frozen [Lean proof](FormLang/Machine/FullImage.lean#L89-L110) connects accepted supervisor images to a model CPU. It covers runs of arbitrary length if every step meets the stack depth and memory access conditions. It doesn’t establish every syscall guarantee or isolation on physical hardware.
 
 [Release certification](docs/RUNTIME-RELEASE.md) applies only within each listed spec. The [kernel reset proof](docs/RUNTIME-RELEASE.md#what-the-kernel-reset-proof-covers) covers a 288-byte image, including every reachable store and a minimum number of single-word writes when all target words start nonzero. This is a component proof, not release approval. Neither the whole kernel nor the compiler has passed all release gates, and instruction counts are not hardware timings.
 
