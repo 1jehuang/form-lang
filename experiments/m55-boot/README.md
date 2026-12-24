@@ -76,6 +76,9 @@ Form 0.5.0, QEMU 11.1.4 and Renode 1.17.1. The observed image SHA-256 was
 **G2 firmware version:** `2.5.1.1.2` (user-reported on December 24, 2026).
 Neither QEMU nor Renode ran this firmware.
 
+See [G2 recovery](RECOVERY.md) for the vendor evidence, question for Even
+Support and offline Form checks for left, right and simultaneous failures.
+
 **G2 decision: do not flash.** This test does not exercise the x86 Multiboot
 entry or provide a G2 loader. Each virtual cold start loads RAM again.
 Neither emulator establishes execution on a retail pair, survival of a
