@@ -1,0 +1,55 @@
+import ProgramResult
+import ProgramWalkLaws
+import TsoPool
+import BulkCopyNat
+
+theorem pucEndGet : forall (p : Program), Eq ProgFetch (prGet p (prLen p)) prNone :=
+  prInd (fun (p : Program) => Eq ProgFetch (prGet p (prLen p)) prNone) (eq_refl prNone)
+    (fun (r : ProgRow) (p : Program) (ih : Eq ProgFetch (prGet p (prLen p)) prNone) => ih)
+
+theorem prEndStuck (p : Program) (s : ProgState) : Eq ProgStep (prStep p (prLen p) s) prStuck :=
+  @eq_congr ProgFetch ProgStep (prGet p (prLen p)) prNone
+    (prFetchRec (fun (f : ProgFetch) => ProgStep) prStuck (fun (r : ProgRow) => prAction (prLen p) r s)) (pucEndGet p)
+
+def pucFault : ProgStep -> Prop := prStepRec (fun (v : ProgStep) => Prop) Truth
+  (fun (j : Nat) (t : ProgState) (a : Cost) => Falsity)
+
+theorem pucAway (p : Program) (i j : Nat) (s t : ProgState) (a : Cost)
+    (h : Eq ProgStep (prStep p i s) (prGo j t a)) : Eq Bit (beq i (prLen p)) no :=
+  beq_no i (prLen p) (fun (e : Eq Nat i (prLen p)) =>
+    e (fun (x : Nat) => Eq ProgStep (prStep p x s) (prGo j t a)) h pucFault
+      (@eq_symm ProgStep (prStep p (prLen p) s) prStuck (prEndStuck p s) pucFault truth))
+
+# Keep the exit equality as a premise so the path motive covers every endpoint.
+def PucPath (p : Program) : PwRel := fun (n i : Nat) (s : ProgState) (k : Nat) (u : ProgState) (c : Cost) =>
+  Eq Nat k (prLen p) -> forall (fuel : Nat), Le n fuel -> Eq ProgStep (prUntil p fuel i s) (prGo k u c)
+
+theorem pucStop (i : Nat) (s : ProgState) (v : ProgStep) (k : Nat) (e : Eq Nat i k) :
+    Eq ProgStep (pick ProgStep (beq i k) (prGo i s c0) v) (prGo i s c0) :=
+  @eq_congr Bit ProgStep (beq i k) yes (fun (b : Bit) => pick ProgStep b (prGo i s c0) v) (beq_complete i k e)
+
+theorem pucNil (p : Program) : PwNil (PucPath p) :=
+  fun (i : Nat) (s : ProgState) (e : Eq Nat i (prLen p)) =>
+    natInd (fun (f : Nat) => Le zero f -> Eq ProgStep (prUntil p f i s) (prGo i s c0))
+      (fun (h : Le zero zero) => pucStop i s prStuck (prLen p) e)
+      (fun (f : Nat) (ih : Le zero f -> Eq ProgStep (prUntil p f i s) (prGo i s c0)) (h : Le zero (succ f)) =>
+        pucStop i s (prExtend (prUntil p f) (prStep p i s)) (prLen p) e)
+
+theorem pucCons (p : Program) : PwCons (prStep p) (PucPath p) :=
+  fun (n i j k : Nat) (s t u : ProgState) (a b : Cost) (h : Eq ProgStep (prStep p i s) (prGo j t a))
+      (tail : PucPath p n j t k u b) (e : Eq Nat k (prLen p)) =>
+    natInd (fun (f : Nat) => Le (succ n) f -> Eq ProgStep (prUntil p f i s) (prGo k u (costAdd a b)))
+      (fun (bad : Le (succ n) zero) => @bn_no_holds no (eq_refl no) bad
+        (Eq ProgStep (prUntil p zero i s) (prGo k u (costAdd a b))))
+      (fun (f : Nat) (ih : Le (succ n) f -> Eq ProgStep (prUntil p f i s) (prGo k u (costAdd a b)))
+          (enough : Le (succ n) (succ f)) =>
+        @eq_symm Bit (beq i (prLen p)) no (pucAway p i j s t a h)
+          (fun (d : Bit) => Eq ProgStep (pick ProgStep d (prGo i s c0) (prExtend (prUntil p f) (prStep p i s))) (prGo k u (costAdd a b)))
+          (@eq_symm ProgStep (prStep p i s) (prGo j t a) h
+            (fun (v : ProgStep) => Eq ProgStep (prExtend (prUntil p f) v) (prGo k u (costAdd a b)))
+            (@eq_congr ProgStep ProgStep (prUntil p f j t) (prGo k u b) (prPay a) (tail e f enough))))
+
+theorem prUntilComplete (p : Program) (n i : Nat) (s t : ProgState) (c : Cost)
+    (run : PwRun (prStep p) n i s (prLen p) t c) (fuel : Nat) (enough : Le n fuel) :
+    Eq ProgStep (prUntil p fuel i s) (prGo (prLen p) t c) :=
+  prRunPath (prStep p) n i s (prLen p) t c run (PucPath p) (pucNil p) (pucCons p) (eq_refl (prLen p)) fuel enough
