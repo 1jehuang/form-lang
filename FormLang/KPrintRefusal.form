@@ -1,0 +1,54 @@
+import KPrintPartition
+
+theorem kj_neg : forall (b : Bit), (Holds b -> Holds no) -> Holds (notB b) :=
+  bitInd (fun (b : Bit) => (Holds b -> Holds no) -> Holds (notB b))
+    (fun (f : Holds yes -> Holds no) => f holds_yes) (fun (f : Holds no -> Holds no) => holds_yes)
+theorem kj_clash : forall (b : Bit), Holds (notB b) -> Holds b -> Holds no :=
+  bitInd (fun (b : Bit) => Holds (notB b) -> Holds b -> Holds no)
+    (fun (n : Holds no) (h : Holds yes) => n) (fun (n : Holds yes) (h : Holds no) => h)
+
+theorem kj_missing (S : List KsSlice) (sz : N) (rows : List KrRowN) (t : KgCaller)
+  (mem : Mem KgCaller t kcBodiesN) (absent : Holds (notB (kjPresent (krTableN S sz t rows)))) :
+  Holds (notB (krCheckN S sz rows)) :=
+  kj_neg (krCheckN S sz rows) (fun (h : Holds (krCheckN S sz rows)) =>
+    kj_clash (kjOk S sz rows t) absent (kr_all KgCaller (kjOk S sz rows) kcBodiesN
+      (kr_and1 (all KgCaller (kjOk S sz rows) kcBodiesN)
+        (all KrRowN (kjBoth (kpAcceptsN S sz) (kjFound S sz rows)) rows) h) t mem))
+
+# Reverse the witness conjunction permutation used by kj_old.
+theorem kj_new (S : List KsSlice) (sz : N) (t : KgCaller) (r : KrRowN) : forall (o : KgTable), Holds (kjOld S sz t r o) -> Holds (kjHit S sz t o r) :=
+  optionInd (List KjNode) (fun (o : KgTable) => Holds (kjOld S sz t r o) -> Holds (kjHit S sz t o r)) (fun (h : Holds no) => h)
+    (kj_flip (krPrintsN (kcDecodeE S sz)) (fun (n : KjNode) => krCarriesN n (bV t) r))
+
+theorem kj_skip (a b : Bit) (f : Holds a -> Holds no) (h : Holds (orB a b)) : Holds b :=
+  mp (Holds (orB a b)) (Or (Holds a) (Holds b)) (holds_orB a b) h (Holds b)
+    (fun (x : Holds a) => holds_no (f x) (Holds b)) (fun (y : Holds b) => y)
+theorem kj_none (p : KgCaller -> Bit)
+  (a : Holds (p kjT0) -> Holds no) (b : Holds (p kjT1) -> Holds no)
+  (c : Holds (p kjT2) -> Holds no) (d : Holds (p kjT3) -> Holds no)
+  (h : Holds (any KgCaller p kcBodiesN)) : Holds no :=
+  kj_skip (p kjT3) no d (kj_skip (p kjT2) (orB (p kjT3) no) c
+    (kj_skip (p kjT1) (orB (p kjT2) (orB (p kjT3) no)) b
+      (kj_skip (p kjT0) (orB (p kjT1) (orB (p kjT2) (orB (p kjT3) no))) a h)))
+
+theorem kj_miss (S : List KsSlice) (sz : N) (rows : List KrRowN) (r : KrRowN) (t : KgCaller)
+  (n : Holds (notB (kjHit S sz t (krTableN S sz t rows) r))) (h : Holds (krHitN S sz rows r t)) : Holds no :=
+  kj_clash (kjHit S sz t (krTableN S sz t rows) r) n (kj_new S sz t r (krTableN S sz t rows) h)
+
+theorem kj_dead (S : List KsSlice) (sz : N) (r : KrRowN) (rows : List KrRowN)
+  (h0 : Holds (notB (kjHit S sz kjT0 (krTableN S sz kjT0 (consL KrRowN r rows)) r)))
+  (h1 : Holds (notB (kjHit S sz kjT1 (krTableN S sz kjT1 (consL KrRowN r rows)) r)))
+  (h2 : Holds (notB (kjHit S sz kjT2 (krTableN S sz kjT2 (consL KrRowN r rows)) r)))
+  (h3 : Holds (notB (kjHit S sz kjT3 (krTableN S sz kjT3 (consL KrRowN r rows)) r)))
+  : Holds (notB (krCheckN S sz (consL KrRowN r rows))) :=
+  kj_neg (krCheckN S sz (consL KrRowN r rows)) (fun (h : Holds (krCheckN S sz (consL KrRowN r rows))) =>
+    kj_none (krHitN S sz (consL KrRowN r rows) r)
+      (kj_miss S sz (consL KrRowN r rows) r kjT0 h0)
+      (kj_miss S sz (consL KrRowN r rows) r kjT1 h1)
+      (kj_miss S sz (consL KrRowN r rows) r kjT2 h2)
+      (kj_miss S sz (consL KrRowN r rows) r kjT3 h3)
+      (kr_and2 (kpAcceptsN S sz r) (kjFound S sz (consL KrRowN r rows) r)
+        (kr_all KrRowN (kjBoth (kpAcceptsN S sz) (kjFound S sz (consL KrRowN r rows))) (consL KrRowN r rows)
+          (kr_and2 (all KgCaller (kjOk S sz (consL KrRowN r rows)) kcBodiesN)
+            (all KrRowN (kjBoth (kpAcceptsN S sz) (kjFound S sz (consL KrRowN r rows))) (consL KrRowN r rows)) h)
+          r (@or_inl (Eq KrRowN r r) (Mem KrRowN r rows) (eq_refl r)))))
