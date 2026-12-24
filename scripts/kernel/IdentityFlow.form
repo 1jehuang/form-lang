@@ -61,19 +61,16 @@ def PIC3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
     (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
+    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
     (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
-    (job lookup scan : V -> V -> V -> R) (frame : V) : R :=
+    (job lookup scan ids : V -> V -> V -> R) (previous : V -> R) (priority : V -> V -> R) (frame : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
-  let four := lit 0x4;
   let size := lit 0x10;
   let mask := lit 0xffffffff;
   let limit := lit 0x7fffffff;
-  let credential := lit 0x3e8;
   let done := ret z;
-  let missing := ret (wrap z (lit 0x3));
   let invalid := ret (wrap z (lit 0x16));
   let fault := ret (wrap z (lit 0xe));
   read64 frame (lit 0x70) (fun (nr : V) =>
@@ -85,18 +82,12 @@ def PIC3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let query := lookup nr ident b;
     let bounded := fun (result : R) => lt limit ident invalid result;
     let scheduler := bounded query;
-    # A later fault preserves writes already made to earlier credential pointers.
-    let put := fun (ptr : V) (rest : R) => user ptr four one (fun (ok : V) =>
-      eq ok z fault (write32 ptr z credential rest));
-    let ids := read64 frame (lit 0x58) (fun (c : V) => put a (put b (put c done)));
-    let nice := ret (lit 0x14);
-    let exists := fun (ok : V) => eq ok z missing nice;
-    let priority := lt (lit 0x2) ident invalid (eq who z nice
-      (eq ident z (task who exists)
-        (eq ident one (group who z exists) (eq who credential nice missing))));
+    let resCred := ids frame a b;
+    let prev := previous nr;
+    let nice := priority ident b;
     let realtime := eq nr (lit 0x92) (ret (lit 0x63)) (ret one);
     let bounds := eq ident one realtime (eq ident (lit 0x2) realtime
-      (eq ident four invalid (lt (lit 0x6) ident invalid done)));
+      (eq ident (lit 0x4) invalid (lt (lit 0x6) ident invalid done)));
     let names := current (fun (self : V) =>
       let name := plus self (lit 0x68);
       let get := user b size one (fun (ok : V) =>
@@ -111,8 +102,8 @@ def PIC3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let extra := dispatch 0x87 policy (dispatch 0xfb policy
       (dispatch 0xfc policy (ret (wrap z (lit 0x26)))));
     let rest := dispatch 0x6d jobs (dispatch 0x6f jobs (dispatch 0x70 jobs
-    (dispatch 0x73 (bounded done) (dispatch 0x76 ids (dispatch 0x78 ids
-    (dispatch 0x79 query (dispatch 0x7c query (dispatch 0x8c priority
+    (dispatch 0x73 (bounded done) (dispatch 0x76 resCred (dispatch 0x78 resCred
+    (dispatch 0x79 query (dispatch 0x7c query (dispatch 0x8c nice
     (dispatch 0x8f (eq b z invalid scheduler) (dispatch 0x91 scheduler
     (dispatch 0x92 bounds (dispatch 0x93 bounds (dispatch 0x94 scheduler
     (dispatch 0x9d control extra))))))))))))));
@@ -121,11 +112,10 @@ def PIC3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let pair := ask b mask;
     let triple := read64 frame (lit 0x58) (fun (c : V) => ask b (band c mask));
     let denied := ret (wrap z one);
-    let previous := ret credential;
     let capability := caps nr a b ret;
     dispatch 0x69 single (dispatch 0x6a single (dispatch 0x71 pair (dispatch 0x72 pair
     (dispatch 0x74 denied (dispatch 0x75 triple (dispatch 0x77 triple
-    (dispatch 0x7a previous (dispatch 0x7b previous (dispatch 0x7d capability
+    (dispatch 0x7a prev (dispatch 0x7b prev (dispatch 0x7d capability
     (dispatch 0x7e capability rest)))))))))))))
 
 def JIC_job (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -136,10 +126,10 @@ def JIC_job (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
     (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
+    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
     (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
-    (job lookup scan : V -> V -> V -> R) (nr ident requested : V) : R :=
+    (job lookup scan ids : V -> V -> V -> R) (previous : V -> R) (priority : V -> V -> R) (nr ident requested : V) : R :=
   let z := lit 0x0;
   let pidField := lit 0x8;
   let leaderField := lit 0x10;
@@ -180,10 +170,10 @@ def JIC_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
     (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
+    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
     (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
-    (job lookup scan : V -> V -> V -> R) (nr ident out : V) : R :=
+    (job lookup scan ids : V -> V -> V -> R) (previous : V -> R) (priority : V -> V -> R) (nr ident out : V) : R :=
   let z := lit 0x0;
   let done := ret z;
   let writable := fun (size : V) (result : R) => user out size (lit 0x1) (fun (ok : V) =>
@@ -206,10 +196,10 @@ def JIC_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
     (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
+    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
     (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
-    (job lookup scan : V -> V -> V -> R) (name src len : V) : R :=
+    (job lookup scan ids : V -> V -> V -> R) (previous : V -> R) (priority : V -> V -> R) (name src len : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let fault := ret (wrap z (lit 0xe));
@@ -227,11 +217,12 @@ def PIS2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (real effective saved : V) : R :=
+    (imageUid : (V -> R) -> R) (real effective saved : V) : R :=
+  imageUid (fun (own : V) =>
   let z := lit 0x0;
   let denied := ret (wrap z (lit 0x1));
-  let allow := fun (x : V) (next : R) => eq x (lit 0x3e8) next (eq x (lit 0xffffffff) next denied);
-  allow real (allow effective (allow saved (ret z)))
+  let allow := fun (x : V) (next : R) => eq x own next (eq x (lit 0xffffffff) next denied);
+  allow real (allow effective (allow saved (ret z))))
 
 # identityCaps
 def PIC2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -285,8 +276,8 @@ def PIE3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 
 # Interpret eq by case elimination. Rel need only be sound on the true
 # branch. Even adversarial effect handlers cannot contribute a result.
-def IdentitySlot (V : Type1) (lit : W64 -> V) (Rel : V -> V -> Prop) (x : V) : Prop :=
-  forall (Q : Prop), (Rel x (lit 0x3e8) -> Q) -> (Rel x (lit 0xffffffff) -> Q) -> Q
+def IdentitySlot (V : Type1) (lit : W64 -> V) (Rel : V -> V -> Prop) (own x : V) : Prop :=
+  forall (Q : Prop), (Rel x own -> Q) -> (Rel x (lit 0xffffffff) -> Q) -> Q
 
 def IdentityNoGrant : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -297,10 +288,10 @@ def IdentityNoGrant : Prop :=
     (Rel : V -> V -> Prop) (P : R -> Prop)
     (branch : forall (x y : V) (yes no : R), (Rel x y -> P yes) -> P no -> P (eq x y yes no))
     (deny : P (ret (wrap (lit 0x0) (lit 0x1))))
-    (a b c : V)
-    (ok : IdentitySlot V lit Rel a -> IdentitySlot V lit Rel b -> IdentitySlot V lit Rel c -> P (ret (lit 0x0))),
+    (own a b c : V)
+    (ok : IdentitySlot V lit Rel own a -> IdentitySlot V lit Rel own b -> IdentitySlot V lit Rel own c -> P (ret (lit 0x0))),
     P (PIS2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-      quot rem read8 read16 read32 read64 write8 write16 write32 write64 a b c)
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 (fun (k : V -> R) => k own) a b c)
 
 theorem identityNoGrant : IdentityNoGrant := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -310,20 +301,19 @@ theorem identityNoGrant : IdentityNoGrant := fun (V R : Type1) (lit : W64 -> V) 
     (Rel : V -> V -> Prop) (P : R -> Prop)
     (branch : forall (x y : V) (yes no : R), (Rel x y -> P yes) -> P no -> P (eq x y yes no))
     (deny : P (ret (wrap (lit 0x0) (lit 0x1))))
-    (a b c : V)
-    (ok : IdentitySlot V lit Rel a -> IdentitySlot V lit Rel b -> IdentitySlot V lit Rel c -> P (ret (lit 0x0))) =>
+    (own a b c : V)
+    (ok : IdentitySlot V lit Rel own a -> IdentitySlot V lit Rel own b -> IdentitySlot V lit Rel own c -> P (ret (lit 0x0))) =>
   let denied := ret (wrap (lit 0x0) (lit 0x1));
-  let own := lit 0x3e8;
   let skip := lit 0xffffffff;
   let step := fun (x : V) (next : R) => eq x own next (eq x skip next denied);
-  let prove := fun (x : V) (next : R) (k : IdentitySlot V lit Rel x -> P next) =>
+  let prove := fun (x : V) (next : R) (k : IdentitySlot V lit Rel own x -> P next) =>
     branch x own next (eq x skip next denied)
       (fun (h : Rel x own) => k (fun (Q : Prop) (l : Rel x own -> Q) (r : Rel x skip -> Q) => l h))
       (branch x skip next denied
         (fun (h : Rel x skip) => k (fun (Q : Prop) (l : Rel x own -> Q) (r : Rel x skip -> Q) => r h)) deny);
   let done := ret (lit 0x0);
-  prove a (step b (step c done)) (fun (ha : IdentitySlot V lit Rel a) =>
-    prove b (step c done) (fun (hb : IdentitySlot V lit Rel b) => prove c done (ok ha hb)))
+  prove a (step b (step c done)) (fun (ha : IdentitySlot V lit Rel own a) =>
+    prove b (step c done) (fun (hb : IdentitySlot V lit Rel own b) => prove c done (ok ha hb)))
 
 # If OR can only be zero for two zero operands, success requires every
 # supplied chunk to be zero, including the upper capability words.
@@ -627,3 +617,193 @@ theorem identitySecuritySafe : IdentitySecuritySafe := fun (V R : Type1) (lit : 
                 branch b z (current read) invalid (fun (hb : Same b z) =>
                   here read (fun (t : V) (own : Own t) => load t bit own
                     (fun (x : V) (hx : Observed t x) => fetch t x own hx h hb hc hd he))) bad) bad)) bad)) bad) bad)))
+
+# Validate each destination in order. A later fault preserves prior writes.
+def RI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (abi : V -> V -> V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (security : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
+    (job lookup scan ids : V -> V -> V -> R) (previous : V -> R) (priority : V -> V -> R) (frame a b : V) : R :=
+  imageUid (fun (credential : V) =>
+    let z := lit 0x0;
+    let fault := ret (wrap z (lit 0xe));
+    let put := fun (ptr : V) (rest : R) => user ptr (lit 0x4) (lit 0x1) (fun (ok : V) =>
+      eq ok z fault (write32 ptr z credential rest));
+    read64 frame (lit 0x58) (fun (c : V) => put a (put b (put c (ret z)))))
+
+def RV (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (abi : V -> V -> V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (security : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
+    (job lookup scan ids : V -> V -> V -> R) (previous : V -> R) (priority : V -> V -> R) (nr : V) : R :=
+  imageUid ret
+
+def RG (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (abi : V -> V -> V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (security : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
+    (job lookup scan ids : V -> V -> V -> R) (previous : V -> R) (priority : V -> V -> R) (ident b : V) : R :=
+  let z := lit 0x0;
+  let who := band b (lit 0xffffffff);
+  let missing := ret (wrap z (lit 0x3));
+  let invalid := ret (wrap z (lit 0x16));
+  let nice := ret (lit 0x14);
+  let exists := fun (ok : V) => eq ok z missing nice;
+  lt (lit 0x2) ident invalid (eq who z nice
+    (eq ident z (task who exists)
+      (eq ident (lit 0x1) (group who z exists)
+        (imageUid (fun (owner : V) => eq who owner nice missing)))))
+
+# Each checked four-byte write uses the same owner. The invariant includes every fault prefix.
+def ResIdsLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (abi : V -> V -> V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (security : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
+    (job lookup scan ids : V -> V -> V -> R) (previous : V -> R) (priority : V -> V -> R) (frame a b : V) (owner : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let put := fun (p : V) (r : R) => user p (lit 0x4) (lit 0x1) (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe))) (write32 p z owner r));
+  forall (done : P (ret z))
+    (step : forall (p : V) (r : R), P r -> P (put p r))
+    (third : forall (k : V -> R), (forall (p : V), P (k p)) -> P (read64 frame (lit 0x58) k)),
+  P (RI V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    abi caps group security request task
+    (fun (k : V -> R) => k owner) copy clear current user job lookup scan ids previous priority frame a b)
+
+theorem ResIds : ResIdsLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (abi : V -> V -> V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (security : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
+    (job lookup scan ids : V -> V -> V -> R) (previous : V -> R) (priority : V -> V -> R) (frame a b : V) (owner : V) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let put := fun (p : V) (r : R) => user p (lit 0x4) (lit 0x1) (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe))) (write32 p z owner r));
+  fun (done : P (ret z))
+    (step : forall (p : V) (r : R), P r -> P (put p r))
+    (third : forall (k : V -> R), (forall (p : V), P (k p)) -> P (read64 frame (lit 0x58) k)) =>
+  third (fun (p : V) => put a (put b (put p (ret z)))) (fun (p : V) =>
+    step a (put b (put p (ret z))) (step b (put p (ret z)) (step p (ret z) done)))
+
+# Even a refused filesystem identity change returns precisely the prior owner.
+def PrevIdLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (abi : V -> V -> V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (security : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
+    (job lookup scan ids : V -> V -> V -> R) (previous : V -> R) (priority : V -> V -> R) (nr : V) (owner : V) (P : R -> Prop),
+  forall (old : P (ret owner)),
+  P (RV V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    abi caps group security request task
+    (fun (k : V -> R) => k owner) copy clear current user job lookup scan ids previous priority nr)
+
+theorem PrevId : PrevIdLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (abi : V -> V -> V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (security : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
+    (job lookup scan ids : V -> V -> V -> R) (previous : V -> R) (priority : V -> V -> R) (nr : V) (owner : V) (P : R -> Prop) =>
+  fun (old : P (ret owner)) =>
+  old
+
+# PRIO_USER accepts only the current selector or the VM owner. Preserve task and group lookup.
+def GetNiceLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (abi : V -> V -> V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (security : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
+    (job lookup scan ids : V -> V -> V -> R) (previous : V -> R) (priority : V -> V -> R) (ident b : V) (owner : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let nice := ret (lit 0x14);
+  let miss := ret (wrap z (lit 0x3));
+  let selected := band b (lit 0xffffffff);
+  let found := fun (v : V) => eq v z miss nice;
+  let resolve := eq ident z (task selected found) (eq ident (lit 0x1)
+    (group selected z found) (eq selected owner nice miss));
+  forall (policy : P (lt (lit 0x2) ident (ret (wrap z (lit 0x16))) (eq selected z nice resolve))),
+  P (RG V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    abi caps group security request task
+    (fun (k : V -> R) => k owner) copy clear current user job lookup scan ids previous priority ident b)
+
+theorem GetNice : GetNiceLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (abi : V -> V -> V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (security : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
+    (job lookup scan ids : V -> V -> V -> R) (previous : V -> R) (priority : V -> V -> R) (ident b : V) (owner : V) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let nice := ret (lit 0x14);
+  let miss := ret (wrap z (lit 0x3));
+  let selected := band b (lit 0xffffffff);
+  let found := fun (v : V) => eq v z miss nice;
+  let resolve := eq ident z (task selected found) (eq ident (lit 0x1)
+    (group selected z found) (eq selected owner nice miss));
+  fun (policy : P (lt (lit 0x2) ident (ret (wrap z (lit 0x16))) (eq selected z nice resolve))) =>
+  policy

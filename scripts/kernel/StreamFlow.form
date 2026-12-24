@@ -114,6 +114,8 @@ def PFT3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (storageRing : V -> (V -> R) -> R)
     (copyBytes advance : V -> V -> V -> (V -> R) -> R)
     (limitBytes : V -> V -> (V -> R) -> R)
+    (sameWriter : V -> V -> V -> (V -> R) -> R)
+    (stamp : V -> V -> V -> V -> (V -> R) -> R)
     (uplink : V -> V -> V -> V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jResult : V -> V -> V -> R)
@@ -144,12 +146,13 @@ def PFT3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         let receive := eq count z (ret z) (read64 socket (lit 0x40) (fun (used : V) =>
           eq used z (eq (band flags (lit 0x5)) z wait (ret z))
           (read64 socket (lit 0x30) (fun (ring : V) =>
-          limitBytes (sat ring (lit 0x840)) count (fun (target : V) =>
+          limitBytes (sat ring (lit 0x840)) count (fun (through : V) =>
+          sameWriter socket through used (fun (target : V) =>
           let partial := jPartial socket peer used buf target writing msg;
           let more := read64 desc (lit 0x10) (fun (mode : V) =>
             eq (band mode (lit 0x800)) z (ret (lit 0xfffffffffffff000)) partial);
           let short := eq used cap partial (eq (band flags (lit 0x5)) z more partial);
-          eq (band msg (lit 0x140)) (lit 0x100) (lt used target short partial) partial)))));
+          eq (band msg (lit 0x140)) (lit 0x100) (lt used target short partial) partial))))));
         let enqueue := read64 peer (lit 0x40) (fun (used : V) =>
           let room := sat cap used;
           eq room z wait (read64 peer (lit 0x38) (fun (head : V) =>
@@ -177,6 +180,8 @@ def JFT2_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (storageRing : V -> (V -> R) -> R)
     (copyBytes advance : V -> V -> V -> (V -> R) -> R)
     (limitBytes : V -> V -> (V -> R) -> R)
+    (sameWriter : V -> V -> V -> (V -> R) -> R)
+    (stamp : V -> V -> V -> V -> (V -> R) -> R)
     (uplink : V -> V -> V -> V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jResult : V -> V -> V -> R)
@@ -200,6 +205,8 @@ def JFT2_split (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (storageRing : V -> (V -> R) -> R)
     (copyBytes advance : V -> V -> V -> (V -> R) -> R)
     (limitBytes : V -> V -> (V -> R) -> R)
+    (sameWriter : V -> V -> V -> (V -> R) -> R)
+    (stamp : V -> V -> V -> V -> (V -> R) -> R)
     (uplink : V -> V -> V -> V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jResult : V -> V -> V -> R)
@@ -221,6 +228,8 @@ def JFT2_copy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (storageRing : V -> (V -> R) -> R)
     (copyBytes advance : V -> V -> V -> (V -> R) -> R)
     (limitBytes : V -> V -> (V -> R) -> R)
+    (sameWriter : V -> V -> V -> (V -> R) -> R)
+    (stamp : V -> V -> V -> V -> (V -> R) -> R)
     (uplink : V -> V -> V -> V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jResult : V -> V -> V -> R)
@@ -245,7 +254,10 @@ def JFT2_copy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (copyBytes dstTail srcTail rest (fun (ignoredTail : V) => finish)));
   let ptr := plus ring pos;
   let tail := plus buf first;
-  eq writing z (move buf ptr tail ring consume) (move ptr buf ring tail publish)
+  eq writing z (move buf ptr tail ring consume)
+    (read64 queue (lit 0x8) (fun (sender : V) =>
+      stamp sender queue pos n (fun (result : V) =>
+        eq result z (move ptr buf ring tail publish) (ret result))))
 
 # Only sendto, recvfrom and shutdown reach descriptor lookup.
 # flowCall
@@ -544,7 +556,7 @@ def PFR6 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let z := lit 0x0;
   let slot := lit 0x30;
   read64 queue slot (fun (old : V) => eq old z
-    (alloc (lit 0x10840) (fun (p : V) =>
+    (alloc (lit 0x10850) (fun (p : V) =>
       let data := plus p (lit 0x840);
       eq p z (ret p) (write64 p (lit 0x40) z (write64 queue slot data
         (write64 (sat data (lit 0x840)) (lit 0x38) data (ret data)))))) (ret old))
@@ -611,12 +623,15 @@ def JFU_receive (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (commit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (desc hdr writing flags s count total ctrl size : V) : R :=
   let z := lit 0x0;
-  let cap := lit 0x408;
-  let bounded := fun (room : V) =>
-    let ready := commit desc hdr writing flags s count total ctrl room;
-    lt room (lit 0x14) ready (valid ctrl room (lit 0x1) (fun (ok : V) =>
-      eq ok z (ret (wrap z (lit 0xe))) ready));
-  lt cap size (bounded cap) (bounded size)
+  let ready := fun (room : V) => commit desc hdr writing flags s count total ctrl room;
+  let bounded := fun (minimum room : V) =>
+    lt room minimum (ready room) (valid ctrl room (lit 0x1) (fun (ok : V) =>
+      eq ok z (ret (wrap z (lit 0xe))) (ready room)));
+  let window := fun (cap minimum : V) =>
+    lt cap size (bounded minimum cap) (bounded minimum size);
+  read64 s (lit 0xc8) (fun (enabled : V) =>
+    eq enabled z (window (lit 0x408) (lit 0x14))
+      (eq ctrl z (ready z) (window (lit 0x428) (lit 0x10))))
 
 def JFU_ready (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -638,8 +653,7 @@ def JFU_ready (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       let opts := band flags (lit 0x40000002);
       let empty := write32 hdr (lit 0x8) z (write64 hdr (lit 0x28) z
         (write32 hdr (lit 0x30) (band opts (lit 0x40000000)) done));
-      let deliver := read64 s (lit 0x30) (fun (data : V) =>
-        receive (sat data (lit 0x840)) ctrl room opts rc hdr (fun (ignored : V) => done));
+      let deliver := receive s ctrl room opts rc hdr (fun (ignored : V) => done);
       lt total rc done (move count rc writing (fun (ignored : V) => eq rc z empty deliver)))
 
 def JFT2_partial (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -650,6 +664,8 @@ def JFT2_partial (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (storageRing : V -> (V -> R) -> R)
     (copyBytes advance : V -> V -> V -> (V -> R) -> R)
     (limitBytes : V -> V -> (V -> R) -> R)
+    (sameWriter : V -> V -> V -> (V -> R) -> R)
+    (stamp : V -> V -> V -> V -> (V -> R) -> R)
     (uplink : V -> V -> V -> V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jResult : V -> V -> V -> R)
@@ -670,6 +686,8 @@ def JFT2_result (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (storageRing : V -> (V -> R) -> R)
     (copyBytes advance : V -> V -> V -> (V -> R) -> R)
     (limitBytes : V -> V -> (V -> R) -> R)
+    (sameWriter : V -> V -> V -> (V -> R) -> R)
+    (stamp : V -> V -> V -> V -> (V -> R) -> R)
     (uplink : V -> V -> V -> V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (jResult : V -> V -> V -> R)

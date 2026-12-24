@@ -162,3 +162,182 @@ theorem UnixMasksChecked : UnixMasksLaw :=
   let rest := fun (nr : V) => eq nr (lit 0x2f) rx fail;
   input (fun (nr : V) => eq nr (lit 0x2e) tx (rest nr)) (fun (nr : V) =>
     branch nr (lit 0x2e) tx (rest nr) send (branch nr (lit 0x2f) rx fail receive reject))
+
+# On writes a failed stamp returns its errno before the first copy or count update.
+def UnixStampLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (storageRing : V -> (V -> R) -> R)
+    (copyBytes advance : V -> V -> V -> (V -> R) -> R)
+    (limitBytes : V -> V -> (V -> R) -> R)
+    (sameWriter : V -> V -> V -> (V -> R) -> R)
+    (stamp : V -> V -> V -> V -> (V -> R) -> R)
+    (uplink : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jResult : V -> V -> V -> R)
+    (jPartial : V -> V -> V -> V -> V -> V -> V -> R)
+    (jCheck : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSplit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jCopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (signals stage : V) (queue peer pos used buf n writing msg ring first : V)
+    (P : R -> Prop)
+    (guard : forall (read success : R), P (eq writing (lit 0x0) read
+      (read64 queue (lit 0x8) (fun (source : V) =>
+        stamp source queue pos n (fun (rc : V) => eq rc (lit 0x0) success (ret rc)))))),
+  P (JFT2_copy V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 storageRing copyBytes advance limitBytes sameWriter stamp uplink userOk jResult jPartial jCheck jSplit jCopy signals stage queue peer pos used buf n writing msg ring first)
+
+theorem UnixStampChecked : UnixStampLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (storageRing : V -> (V -> R) -> R)
+    (copyBytes advance : V -> V -> V -> (V -> R) -> R)
+    (limitBytes : V -> V -> (V -> R) -> R)
+    (sameWriter : V -> V -> V -> (V -> R) -> R)
+    (stamp : V -> V -> V -> V -> (V -> R) -> R)
+    (uplink : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jResult : V -> V -> V -> R)
+    (jPartial : V -> V -> V -> V -> V -> V -> V -> R)
+    (jCheck : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSplit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jCopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (signals stage : V) (queue peer pos used buf n writing msg ring first : V)
+    (P : R -> Prop)
+    (guard : forall (read success : R), P (eq writing (lit 0x0) read
+      (read64 queue (lit 0x8) (fun (source : V) =>
+        stamp source queue pos n (fun (rc : V) => eq rc (lit 0x0) success (ret rc)))))) =>
+  let z := lit 0x0;
+  let cap := lit 0x10000;
+  let done := ret n;
+  let bump := fun (sock off : V) => read64 sock off (fun (old : V) =>
+    write64 sock off (plus old (lit 0x1)) done);
+  let wake := eq used cap (eq peer z done (bump peer (lit 0x28))) done;
+  let consumed := eq (band msg (lit 0x2)) z
+    (advance (sat ring (lit 0x840)) n msg (fun (x : V) =>
+      rem (plus pos n) cap (fun (head : V) =>
+        write64 queue (lit 0x38) head (write64 queue (lit 0x40) (sat used n) wake)))) done;
+  let published := write64 queue (lit 0x40) (plus used n) (bump queue (lit 0x20));
+  let split := fun (a b c d : V) (next : R) =>
+    copyBytes a b first (fun (x : V) => eq (sat n first) z next
+      (copyBytes c d (sat n first) (fun (y : V) => next)));
+  guard (split buf (plus ring pos) (plus buf first) ring consumed)
+    (split (plus ring pos) buf ring (plus buf first) published)
+
+# Only a successful positive transfer can deliver metadata; use the bounded span and the original receiving socket.
+def UnixDeliveryLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (publish : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ring : V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (parse : V -> V -> V -> (V -> R) -> R)
+    (receive : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (move gather valid : V -> V -> V -> (V -> R) -> R)
+    (recv : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (desc hdr writing flags s count total ctrl room : V)
+    (P : R -> Prop) (Q : V -> R -> Prop)
+    (start : forall (k : V -> R), (forall (rc : V), Q rc (k rc)) ->
+      P (transfer desc (lit 0x0) total writing flags k))
+    (exact : forall (rc : V) (empty : R), Q rc (lt total rc (ret rc)
+      (move count rc writing (fun (x : V) => eq rc (lit 0x0) empty
+        (receive s ctrl room (band flags (lit 0x40000002)) rc hdr (fun (y : V) => ret rc)))))),
+  P (JFU_ready V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 publish ring transfer parse receive move gather valid recv commit desc hdr writing flags s count total ctrl room)
+
+theorem UnixDeliveryChecked : UnixDeliveryLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (publish : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ring : V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (parse : V -> V -> V -> (V -> R) -> R)
+    (receive : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (move gather valid : V -> V -> V -> (V -> R) -> R)
+    (recv : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (desc hdr writing flags s count total ctrl room : V)
+    (P : R -> Prop) (Q : V -> R -> Prop)
+    (start : forall (k : V -> R), (forall (rc : V), Q rc (k rc)) ->
+      P (transfer desc (lit 0x0) total writing flags k))
+    (exact : forall (rc : V) (empty : R), Q rc (lt total rc (ret rc)
+      (move count rc writing (fun (x : V) => eq rc (lit 0x0) empty
+        (receive s ctrl room (band flags (lit 0x40000002)) rc hdr (fun (y : V) => ret rc)))))) =>
+  let z := lit 0x0;
+  let opts := band flags (lit 0x40000002);
+  let zero := fun (rc : V) => write32 hdr (lit 0x8) z (write64 hdr (lit 0x28) z
+    (write32 hdr (lit 0x30) (band opts (lit 0x40000000)) (ret rc)));
+  start (fun (rc : V) => lt total rc (ret rc)
+    (move count rc writing (fun (ignored : V) => eq rc z (zero rc)
+      (receive s ctrl room opts rc hdr (fun (x : V) => ret rc)))))
+    (fun (rc : V) => exact rc (zero rc))
+
+# With credentials enabled, require space for a cmsg header and check the complete bounded window before consuming.
+def UnixWindowLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (publish : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ring : V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (parse : V -> V -> V -> (V -> R) -> R)
+    (receive : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (move gather valid : V -> V -> V -> (V -> R) -> R)
+    (recv : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (desc hdr writing flags s count total ctrl size : V)
+    (P : R -> Prop) (Q : V -> R -> Prop)
+    (option : forall (legacy clipped direct : R), Q (lit 0x428) clipped -> Q size direct ->
+      P (read64 s (lit 0xc8) (fun (enabled : V) => eq enabled (lit 0x0) legacy
+        (eq ctrl (lit 0x0) (commit desc hdr writing flags s count total ctrl (lit 0x0))
+          (lt (lit 0x428) size clipped direct)))))
+    (access : forall (n : V), Q n (lt n (lit 0x10)
+      (commit desc hdr writing flags s count total ctrl n)
+      (valid ctrl n (lit 0x1) (fun (ok : V) => eq ok (lit 0x0)
+        (ret (wrap (lit 0x0) (lit 0xe))) (commit desc hdr writing flags s count total ctrl n))))),
+  P (JFU_receive V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 publish ring transfer parse receive move gather valid recv commit desc hdr writing flags s count total ctrl size)
+
+theorem UnixWindowChecked : UnixWindowLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (publish : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ring : V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (parse : V -> V -> V -> (V -> R) -> R)
+    (receive : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (move gather valid : V -> V -> V -> (V -> R) -> R)
+    (recv : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (desc hdr writing flags s count total ctrl size : V)
+    (P : R -> Prop) (Q : V -> R -> Prop)
+    (option : forall (legacy clipped direct : R), Q (lit 0x428) clipped -> Q size direct ->
+      P (read64 s (lit 0xc8) (fun (enabled : V) => eq enabled (lit 0x0) legacy
+        (eq ctrl (lit 0x0) (commit desc hdr writing flags s count total ctrl (lit 0x0))
+          (lt (lit 0x428) size clipped direct)))))
+    (access : forall (n : V), Q n (lt n (lit 0x10)
+      (commit desc hdr writing flags s count total ctrl n)
+      (valid ctrl n (lit 0x1) (fun (ok : V) => eq ok (lit 0x0)
+        (ret (wrap (lit 0x0) (lit 0xe))) (commit desc hdr writing flags s count total ctrl n))))) =>
+  let z := lit 0x0;
+  let ready := fun (room : V) => commit desc hdr writing flags s count total ctrl room;
+  let check := fun (n min : V) => lt n min (ready n)
+    (valid ctrl n (lit 0x1) (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) (ready n)));
+  let old := fun (n : V) => check n (lit 0x14);
+  option (lt (lit 0x408) size (old (lit 0x408)) (old size))
+    (check (lit 0x428) (lit 0x10)) (check size (lit 0x10)) (access (lit 0x428)) (access size)

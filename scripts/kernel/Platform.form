@@ -1,3 +1,4 @@
+import CoreLimitLaw
 import SchedulerLaw
 import Capacity
 import PlatformFlow
@@ -226,7 +227,7 @@ return err
 end
 
 # Unlimited means no per-process rlimit, not infinite physical capacity.
-# CPU, FSIZE, DATA, RSS, AS, LOCKS, RTTIME have no additional quota. Core,
+# CPU, FSIZE, DATA, RSS, AS, LOCKS, RTTIME have no additional quota.
 # memory locking, message queues, nice and real-time privileges are unavailable.
 proc platformLimit resource src dst
 local ok soft hard ceiling err
@@ -293,16 +294,17 @@ rest:
 c = load64 frame Frame_rdx
 d = load64 frame Frame_r10
 id = a & 0xffffffff
+if nr == 97 goto getlimit
+if nr == 160 goto setlimit
+if nr == 302 goto prlimit
 if nr == 63 goto uname
 if nr == 96 goto timeval
-if nr == 97 goto getlimit
 if nr == 98 goto usage
 if nr == 99 goto info
 if nr == 100 goto times
 if nr == 141 goto priority
 if nr == 142 goto param
 if nr == 144 goto policy
-if nr == 160 goto setlimit
 if nr == 203 goto pin
 if nr == 314 goto tune
 if nr == 315 goto attr
@@ -310,7 +312,6 @@ if nr == 201 goto unix
 if nr == 204 goto affinity
 if nr == 228 goto clock
 if nr == 229 goto clock
-if nr == 302 goto prlimit
 if nr == 309 goto cpu
 if nr == 318 goto random
 if nr == 159 goto adjtime
@@ -348,7 +349,8 @@ ok = call identityGroup value 0
 if ok == 0 goto missing
 goto own
 user:
-if value != 1000 goto missing
+ok = call imageUid
+if value != ok goto missing
 own:
 value = c & 0xffffffff
 if value > 0x7fffffff goto denied
@@ -378,14 +380,27 @@ value = call platformAttr id b c d
 return value
 setlimit:
 if b == 0 goto fault
+if id == 4 goto coreSet
 value = call platformLimit id b 0
+return value
+coreSet:
+value = call platformCore 0 b 0
 return value
 getlimit:
 d = b
 if d == 0 goto fault
+if id == 4 goto coreGet
 c = 0
 goto query
+coreGet:
+value = call platformCore 0 0 b
+return value
+corePr:
+value = call platformCore id c d
+return value
 prlimit:
+value = b & 0xffffffff
+if value == 4 goto corePr
 if id == 0 goto current
 value = call taskPid
 if id == value goto current
@@ -657,4 +672,54 @@ return x
 unsupported:
 x = 0 -% 95
 return x
+end
+
+# Group leader +1216..1471 is procCapture. The following three words
+# (soft, hard, initialized) precede signals at +2048, within the fork
+# copy [1024,8192). Threads share the leader. No core file emission.
+proc platformCore who src dst
+local task leader uid oldSoft oldHard set soft hard ok err
+task = call identityTask who
+if task == 0 goto missing
+leader = load64 task 16
+uid = call imageUid
+oldSoft = load64 leader CoreBank_soft
+oldHard = load64 leader CoreBank_hard
+set = load64 leader CoreBank_valid
+if set != 0 goto input
+if uid != 0 goto input
+oldHard = 0xffffffffffffffff
+input:
+if src == 0 goto output
+ok = call userOk src 16 0
+if ok == 0 goto fault
+soft = load64 src
+hard = load64 src 8
+if soft > hard goto invalid
+if uid == 0 goto commit
+if hard > oldHard goto denied
+commit:
+store64 leader soft CoreBank_soft
+store64 leader hard CoreBank_hard
+store64 leader 1 CoreBank_valid
+output:
+if dst == 0 goto done
+ok = call userOk dst 16 1
+if ok == 0 goto fault
+store64 dst oldSoft
+store64 dst oldHard 8
+done:
+return 0
+missing:
+err = 0 -% 3
+return err
+fault:
+err = 0 -% 14
+return err
+invalid:
+err = 0 -% 22
+return err
+denied:
+err = 0 -% 1
+return err
 end

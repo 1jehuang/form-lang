@@ -10,12 +10,12 @@ def PAF (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (base : V) : R :=
   let bad := ret (lit 0x0);
   let one := lit 0x1;
+  let image := read64 base (lit 0x10) (fun (count : V) => eq count one (ret (lit 0x2)) bad);
   read64 base (lit 0x0) (fun (tag : V) => eq tag (lit 0x314942414d524f46) (ret one)
-    (eq tag (lit 0x324942414d524f46)
-      (read64 base (lit 0x10) (fun (count : V) => eq count one (ret (lit 0x2)) bad)) bad))
+    (eq tag (lit 0x324942414d524f46) image (eq tag (lit 0x524942414d524f46) image bad)))
 
 # Parametric observer over the actual format discriminator. Under faithful
-# loads/equality, returning 2 requires both the v2 tag and singleton count.
+# loads/equality, returning 2 requires either image tag and a singleton count.
 def ImageChoice : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -28,7 +28,8 @@ def ImageChoice : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (records : forall (k : V -> R), P (k count) -> P (read64 base (lit 0x10) k))
     (deny : P (ret (lit 0x0)))
     (flat : E tag (lit 0x314942414d524f46) -> P (ret (lit 0x1)))
-    (image : E tag (lit 0x324942414d524f46) -> E count (lit 0x1) -> P (ret (lit 0x2))),
+    (image : E tag (lit 0x324942414d524f46) -> E count (lit 0x1) -> P (ret (lit 0x2)))
+    (boot : E tag (lit 0x524942414d524f46) -> E count (lit 0x1) -> P (ret (lit 0x2))),
   P (PAF V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 store base)
 
@@ -44,7 +45,8 @@ theorem ImageChoiceChecked : ImageChoice := fun (V R : Type1) (lit : W64 -> V) (
     (records : forall (k : V -> R), P (k count) -> P (read64 base (lit 0x10) k))
     (deny : P (ret (lit 0x0)))
     (flat : E tag (lit 0x314942414d524f46) -> P (ret (lit 0x1)))
-    (image : E tag (lit 0x324942414d524f46) -> E count (lit 0x1) -> P (ret (lit 0x2))) =>
+    (image : E tag (lit 0x324942414d524f46) -> E count (lit 0x1) -> P (ret (lit 0x2)))
+    (boot : E tag (lit 0x524942414d524f46) -> E count (lit 0x1) -> P (ret (lit 0x2))) =>
   let old := lit 0x314942414d524f46;
   let new := lit 0x324942414d524f46;
   let one := lit 0x1;
@@ -52,8 +54,63 @@ theorem ImageChoiceChecked : ImageChoice := fun (V R : Type1) (lit : W64 -> V) (
   let yes := ret (lit 0x2);
   let select := fun (n : V) => eq n one yes no;
   let load := read64 base (lit 0x10) select;
-  header (fun (t : V) => eq t old (ret one) (eq t new load no))
-    (branch tag old (ret one) (eq tag new load no) flat (fun (a : Not (E tag old)) =>
-      branch tag new load no (fun (b : E tag new) => records select
-        (branch count one yes no (image b) (fun (c : Not (E count one)) => deny)))
-        (fun (d : Not (E tag new)) => deny)))
+  let sys := lit 0x524942414d524f46;
+  let accepted := fun (k : E count one -> P yes) => records select
+    (branch count one yes no k (fun (c : Not (E count one)) => deny));
+  let probe := fun (t : V) => eq t sys load no;
+  header (fun (t : V) => eq t old (ret one) (eq t new load (probe t)))
+    (branch tag old (ret one) (eq tag new load (probe tag)) flat (fun (a : Not (E tag old)) =>
+      branch tag new load (probe tag) (fun (b : E tag new) => accepted (image b))
+        (fun (d : Not (E tag new)) => branch tag sys load no
+          (fun (e : E tag sys) => accepted (boot e)) (fun (f : Not (E tag sys)) => deny))))
+
+# Values from the image are arbitrary: publication and the exact boot
+# marker are both necessary for a zero identity. No ordinary or unpublished
+# case can select zero, and an unpublished pointer is never followed.
+def BootID (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (state : V) : R :=
+  let z := lit 0x0;
+  let fallback := ret (lit 0x3e8);
+  read64 state z (fun (ptr : V) => eq ptr z fallback
+    (read64 ptr z (fun (tag : V) => eq tag (lit 0x524942414d524f46) (ret z) fallback)))
+
+def OwnerLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (state ptr tag : V) (P : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R),
+      (E x y -> P t) -> (Not (E x y) -> P f) -> P (eq x y t f))
+    (published : forall (k : V -> R), P (k ptr) -> P (read64 state (lit 0x0) k))
+    (header : Not (E ptr (lit 0x0)) -> forall (k : V -> R), P (k tag) -> P (read64 ptr (lit 0x0) k))
+    (empty : E ptr (lit 0x0) -> P (ret (lit 0x3e8)))
+    (regular : Not (E tag (lit 0x524942414d524f46)) -> P (ret (lit 0x3e8)))
+    (boot : Not (E ptr (lit 0x0)) -> E tag (lit 0x524942414d524f46) -> P (ret (lit 0x0))),
+  P (BootID V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store state)
+
+theorem ownerChecked : OwnerLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (state ptr tag : V) (P : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R),
+      (E x y -> P t) -> (Not (E x y) -> P f) -> P (eq x y t f))
+    (published : forall (k : V -> R), P (k ptr) -> P (read64 state (lit 0x0) k))
+    (header : Not (E ptr (lit 0x0)) -> forall (k : V -> R), P (k tag) -> P (read64 ptr (lit 0x0) k))
+    (empty : E ptr (lit 0x0) -> P (ret (lit 0x3e8)))
+    (regular : Not (E tag (lit 0x524942414d524f46)) -> P (ret (lit 0x3e8)))
+    (boot : Not (E ptr (lit 0x0)) -> E tag (lit 0x524942414d524f46) -> P (ret (lit 0x0))) =>
+  let z := lit 0x0;
+  let root := lit 0x524942414d524f46;
+  let user := ret (lit 0x3e8);
+  let choice := fun (t : V) => eq t root (ret z) user;
+  published (fun (p : V) => eq p z user (read64 p z choice))
+    (branch ptr z user (read64 ptr z choice) empty (fun (ok : Not (E ptr z)) =>
+      header ok choice (branch tag root (ret z) user (boot ok) regular)))

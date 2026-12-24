@@ -136,8 +136,8 @@ def P_signalQueue (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (recordAt : V -> V -> (V -> R) -> R)
     (stateOf : V -> V -> (V -> R) -> R)
     (jdisposition : V -> V -> V -> V -> V -> V -> V -> R)
-    (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jwake : V -> V -> V -> V -> R)
+    (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwake : V -> V -> V -> V -> V -> V -> R)
     (t sig code detail sender current : V) : R :=
   # KILL and CONT clear group stop even before checking the disposition.
   let z := lit 0x0;
@@ -157,8 +157,8 @@ def JSQ_disposition (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (recordAt : V -> V -> (V -> R) -> R)
     (stateOf : V -> V -> (V -> R) -> R)
     (jdisposition : V -> V -> V -> V -> V -> V -> V -> R)
-    (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jwake : V -> V -> V -> V -> R)
+    (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwake : V -> V -> V -> V -> V -> V -> R)
     (t sig code detail sender current g : V) : R :=
   # Ignored but blocked signals still enter the queue.
   let z := lit 0x0;
@@ -168,7 +168,7 @@ def JSQ_disposition (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     ignores h sig (fun (ignored : V) => stateOf t current (fun (s : V) =>
       load s z (fun (blocked : V) =>
         let mask := band blocked bit;
-        let accept := jenqueue t sig code detail sender current s bit mask;
+        let accept := jenqueue t sig code detail sender current s bit mask action h;
         eq ignored z accept (eq mask z (ret z) accept))))))
 
 def JSQ_enqueue (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -182,13 +182,13 @@ def JSQ_enqueue (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (recordAt : V -> V -> (V -> R) -> R)
     (stateOf : V -> V -> (V -> R) -> R)
     (jdisposition : V -> V -> V -> V -> V -> V -> V -> R)
-    (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jwake : V -> V -> V -> V -> R)
-    (t sig code detail sender current s bit mask : V) : R :=
+    (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwake : V -> V -> V -> V -> V -> V -> R)
+    (t sig code detail sender current s bit mask action handler : V) : R :=
   # Publish all metadata before the bit. Standard duplicates retain the
   # original record. Real-time duplicates report EAGAIN without waking.
   let z := lit 0x0;
-  let wake := jwake t current mask bit;
+  let wake := jwake t current mask bit action handler;
   load s (lit 0x8) (fun (flags : V) =>
     let publish := recordAt t sig (fun (p : V) =>
       store p z code (store p (lit 0x8) detail (store p (lit 0x10) sender
@@ -206,15 +206,24 @@ def JSQ_wake (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (recordAt : V -> V -> (V -> R) -> R)
     (stateOf : V -> V -> (V -> R) -> R)
     (jdisposition : V -> V -> V -> V -> V -> V -> V -> R)
-    (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jwake : V -> V -> V -> V -> R)
-    (t current mask bit : V) : R :=
+    (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwake : V -> V -> V -> V -> V -> V -> R)
+    (t current mask bit action handler : V) : R :=
   let z := lit 0x0;
   let done := ret z;
-  let interrupt := store t (lit 0x170) (wrap z (lit 0x4))
-    (store t (lit 0x38) z (store t z (lit 0x1) done));
-  let cancel := abort t (fun (rc : V) => interrupt);
-  let retry := load t (lit 0x170) (fun (nr : V) => eq nr (lit 0x82) done
+  let run := store t (lit 0x38) z (store t z (lit 0x1) done);
+  let interrupt := store t (lit 0x170) (wrap z (lit 0x4)) run;
+  let rewind := load t (lit 0x188) (fun (ip : V) =>
+    lt ip (lit 0x400002) interrupt (lt ip (lit 0x800000000000)
+      (store t (lit 0x188) (sat ip (lit 0x2)) run) interrupt));
+  let user := load t (lit 0x178) (fun (vector : V) => eq vector (lit 0x100)
+    (load t (lit 0x190) (fun (cs : V) => eq cs (lit 0x23) rewind interrupt)) interrupt);
+  let waiting := lt handler (lit 0x2) interrupt (load action (lit 0x8) (fun (flags : V) =>
+    eq (band flags (lit 0x10000000)) z interrupt user));
+  let retry := load t (lit 0x170) (fun (nr : V) =>
+    let cancel := abort t (fun (rc : V) => eq nr (lit 0x3d) waiting
+      (eq nr (lit 0xf7) waiting interrupt));
+    eq nr (lit 0x82) done
     (eq nr (lit 0x80) (load t (lit 0xf8) (fun (wanted : V) =>
       eq (band wanted bit) z cancel done)) cancel));
   eq mask z (eq t current done (load t z (fun (status : V) =>
@@ -470,8 +479,8 @@ def PendingProbe : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (recordAt : V -> V -> (V -> R) -> R)
     (stateOf : V -> V -> (V -> R) -> R)
     (jdisposition : V -> V -> V -> V -> V -> V -> V -> R)
-    (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jwake : V -> V -> V -> V -> R)
+    (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwake : V -> V -> V -> V -> V -> V -> R)
     (t code detail sender current : V)
     (P : R -> Prop)
     (zero : forall (other : R), P (ret (lit 0x0)) ->
@@ -493,8 +502,8 @@ theorem pendingProbe : PendingProbe := fun (V R : Type1) (lit : W64 -> V) (ret :
     (recordAt : V -> V -> (V -> R) -> R)
     (stateOf : V -> V -> (V -> R) -> R)
     (jdisposition : V -> V -> V -> V -> V -> V -> V -> R)
-    (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jwake : V -> V -> V -> V -> R)
+    (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwake : V -> V -> V -> V -> V -> V -> R)
     (t code detail sender current : V)
     (P : R -> Prop)
     (zero : forall (other : R), P (ret (lit 0x0)) ->
@@ -511,6 +520,7 @@ def P_signalQueued (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (imageUid : (V -> R) -> R)
     (sendSig : V -> V -> V -> V -> V -> (V -> R) -> R)
     (target : V -> V -> V -> (V -> R) -> R)
     (pidOf : (V -> R) -> R)
@@ -530,6 +540,7 @@ def JSQ2_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (imageUid : (V -> R) -> R)
     (sendSig : V -> V -> V -> V -> V -> (V -> R) -> R)
     (target : V -> V -> V -> (V -> R) -> R)
     (pidOf : (V -> R) -> R)
@@ -549,6 +560,7 @@ def JSQ2_fields (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (imageUid : (V -> R) -> R)
     (sendSig : V -> V -> V -> V -> V -> (V -> R) -> R)
     (target : V -> V -> V -> (V -> R) -> R)
     (pidOf : (V -> R) -> R)
@@ -569,7 +581,7 @@ def JSQ2_fields (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     eq code (lit 0xffffffff)
       (read32 info (lit 0x4) (fun (e : V) => eq e z
         (read32 info (lit 0x10) (fun (sender : V) => read32 info (lit 0x14) (fun (uid : V) =>
-          eq uid (lit 0x3e8) (pidOf (fun (own : V) => eq sender own (publish sender) unsupported)) unsupported)))
+          imageUid (fun (actual : V) => eq uid actual (pidOf (fun (own : V) => eq sender own (publish sender) unsupported)) unsupported))))
         unsupported)) other))
 
 def P_signalConsume (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -577,6 +589,7 @@ def P_signalConsume (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (imageUid : (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
     (priority : V -> (V -> R) -> R)
     (recordAt : V -> V -> (V -> R) -> R)
@@ -592,6 +605,7 @@ def JSC4_rank (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (imageUid : (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
     (priority : V -> (V -> R) -> R)
     (recordAt : V -> V -> (V -> R) -> R)
@@ -612,6 +626,7 @@ def JSC4_copy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (imageUid : (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
     (priority : V -> (V -> R) -> R)
     (recordAt : V -> V -> (V -> R) -> R)
@@ -626,8 +641,8 @@ def JSC4_copy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     load p z (fun (code : V) => load p (lit 0x8) (fun (detail : V) =>
     load p (lit 0x10) (fun (sender : V) => zero info (lit 0x80) (fun (unused : V) =>
     write32 info z sig (write32 info (lit 0x8) code (eq code (lit 0x80) done
-      (write32 info (lit 0x10) sender (write32 info (lit 0x14) (lit 0x3e8)
-        (store info (lit 0x18) detail done)))))))))))
+      (write32 info (lit 0x10) sender (imageUid (fun (actual : V) => write32 info (lit 0x14) actual
+        (store info (lit 0x18) detail done))))))))))))
 
 def P_signalTimed (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)

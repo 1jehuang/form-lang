@@ -1,0 +1,198 @@
+import StreamTagFlow
+
+def TagStampLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (stamp : V -> V -> V -> V -> R)
+    (s q pos n : V)
+    (P : R -> Prop)
+    (inspect : forall (k : V -> V -> V -> V -> R), (forall (v t a b : V), P (k v t a b)) ->
+      P (read64 q (lit 0x30) (fun (r : V) => read64 (sat r (lit 0x840)) (lit 0x0) (fun (t : V) =>
+        read64 s (lit 0xc8) (fun (a : V) => read64 q (lit 0xc8) (fun (b : V) => k (sat r (lit 0x840)) t a b))))))
+    (mode : forall (t a b : V) (k : V -> R), (forall (p : V), P (k p)) -> P (eq (bor a b) (lit 0x0)
+      (eq t (lit 0x0) (ret (lit 0x0)) (stamp pos n t (lit 0x0))) (current k)))
+    (reuse : forall (t p : V) (r : R), P r -> P (eq t (lit 0x0) r (stamp pos n t p)))
+    (reserve : forall (v p : V), P (alloc (lit 0x40000) (fun (a : V) =>
+      eq a (lit 0x0) (ret (wrap (lit 0x0) (lit 0x69)))
+        (write64 v (lit 0x0) a (stamp pos n a p))))),
+  P (PSTTag V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 alloc current stamp s q pos n)
+
+theorem TagStampChecked : TagStampLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (stamp : V -> V -> V -> V -> R)
+    (s q pos n : V)
+    (P : R -> Prop)
+    (inspect : forall (k : V -> V -> V -> V -> R), (forall (v t a b : V), P (k v t a b)) ->
+      P (read64 q (lit 0x30) (fun (r : V) => read64 (sat r (lit 0x840)) (lit 0x0) (fun (t : V) =>
+        read64 s (lit 0xc8) (fun (a : V) => read64 q (lit 0xc8) (fun (b : V) => k (sat r (lit 0x840)) t a b))))))
+    (mode : forall (t a b : V) (k : V -> R), (forall (p : V), P (k p)) -> P (eq (bor a b) (lit 0x0)
+      (eq t (lit 0x0) (ret (lit 0x0)) (stamp pos n t (lit 0x0))) (current k)))
+    (reuse : forall (t p : V) (r : R), P r -> P (eq t (lit 0x0) r (stamp pos n t p)))
+    (reserve : forall (v p : V), P (alloc (lit 0x40000) (fun (a : V) =>
+      eq a (lit 0x0) (ret (wrap (lit 0x0) (lit 0x69)))
+        (write64 v (lit 0x0) a (stamp pos n a p))))) =>
+  let z := lit 0x0;
+  let fresh := fun (v p : V) => alloc (lit 0x40000) (fun (a : V) =>
+    eq a z (ret (wrap z (lit 0x69))) (write64 v z a (stamp pos n a p)));
+  let post := fun (v t p : V) => eq t z (fresh v p) (stamp pos n t p);
+  inspect (fun (v t a b : V) => eq (bor a b) z (eq t z (ret z) (stamp pos n t z)) (current (post v t)))
+    (fun (v t a b : V) => mode t a b (post v t) (fun (p : V) => reuse t p (fresh v p) (reserve v p)))
+
+def TagWriteLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (stamp : V -> V -> V -> V -> R)
+    (pos n tags pid : V)
+    (P : R -> Prop)
+    (publish : forall (r : R), P r -> P (write32 (plus tags (shl (band pos (lit 0xffff)) (lit 0x2))) (lit 0x0) pid r))
+    (advance : P (eq (sat n (lit 0x1)) (lit 0x0) (ret (lit 0x0))
+      (stamp (plus pos (lit 0x1)) (sat n (lit 0x1)) tags pid))),
+  P (JSTTag V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 alloc current stamp pos n tags pid)
+
+theorem TagWriteChecked : TagWriteLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (stamp : V -> V -> V -> V -> R)
+    (pos n tags pid : V)
+    (P : R -> Prop)
+    (publish : forall (r : R), P r -> P (write32 (plus tags (shl (band pos (lit 0xffff)) (lit 0x2))) (lit 0x0) pid r))
+    (advance : P (eq (sat n (lit 0x1)) (lit 0x0) (ret (lit 0x0))
+      (stamp (plus pos (lit 0x1)) (sat n (lit 0x1)) tags pid))) =>
+  let left := sat n (lit 0x1);
+  publish (eq left (lit 0x0) (ret (lit 0x0)) (stamp (plus pos (lit 0x1)) left tags pid)) advance
+
+def TagLimitLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (q n used : V)
+    (P : R -> Prop)
+    (admit : forall (k : V -> R), (forall (t : V), P (k t)) ->
+      P (read64 q (lit 0xc8) (fun (rx : V) => eq rx (lit 0x0) (ret n)
+        (read64 q (lit 0x30) (fun (r : V) => read64 (sat r (lit 0x840)) (lit 0x0)
+          (fun (t : V) => eq t (lit 0x0) (ret n) (k t)))))))
+    (first : forall (t : V), P (read64 q (lit 0x38) (fun (h : V) =>
+      read32 (plus t (shl (band h (lit 0xffff)) (lit 0x2))) (lit 0x0)
+        (fun (p : V) => scan n used t h p (lit 0x1))))),
+  P (PSLTag V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 scan q n used)
+
+theorem TagLimitChecked : TagLimitLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (q n used : V)
+    (P : R -> Prop)
+    (admit : forall (k : V -> R), (forall (t : V), P (k t)) ->
+      P (read64 q (lit 0xc8) (fun (rx : V) => eq rx (lit 0x0) (ret n)
+        (read64 q (lit 0x30) (fun (r : V) => read64 (sat r (lit 0x840)) (lit 0x0)
+          (fun (t : V) => eq t (lit 0x0) (ret n) (k t)))))))
+    (first : forall (t : V), P (read64 q (lit 0x38) (fun (h : V) =>
+      read32 (plus t (shl (band h (lit 0xffff)) (lit 0x2))) (lit 0x0)
+        (fun (p : V) => scan n used t h p (lit 0x1))))) =>
+  admit (fun (t : V) => read64 q (lit 0x38) (fun (h : V) =>
+    read32 (plus t (shl (band h (lit 0xffff)) (lit 0x2))) (lit 0x0)
+      (fun (p : V) => scan n used t h p (lit 0x1)))) first
+
+def TagScanLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (n used tags head pid i : V)
+    (P : R -> Prop)
+    (within : forall (r : R), P r -> P (lt i n (lt i used r (ret n)) (ret n)))
+    (compare : P (read32 (plus tags (shl (band (plus head i) (lit 0xffff)) (lit 0x2))) (lit 0x0)
+      (fun (p : V) => eq p pid (scan n used tags head pid (plus i (lit 0x1))) (ret i)))),
+  P (JSLTag V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 scan n used tags head pid i)
+
+theorem TagScanChecked : TagScanLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (n used tags head pid i : V)
+    (P : R -> Prop)
+    (within : forall (r : R), P r -> P (lt i n (lt i used r (ret n)) (ret n)))
+    (compare : P (read32 (plus tags (shl (band (plus head i) (lit 0xffff)) (lit 0x2))) (lit 0x0)
+      (fun (p : V) => eq p pid (scan n used tags head pid (plus i (lit 0x1))) (ret i)))) =>
+  let slot := shl (band (plus head i) (lit 0xffff)) (lit 0x2);
+  within (read32 (plus tags slot) (lit 0x0) (fun (p : V) =>
+    eq p pid (scan n used tags head pid (plus i (lit 0x1))) (ret i))) compare
+
+def TagDeliverLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (s ctrl size opts span hdr : V)
+    (P : R -> Prop)
+    (dispatch : forall (k : V -> V -> R -> R), (forall (b d : V) (r : R), P (k b d r)) ->
+      P (read64 s (lit 0x30) (fun (b : V) =>
+        let send := deliver (sat b (lit 0x840)) ctrl size opts span hdr (fun (u : V) => ret (lit 0x0));
+        read64 s (lit 0xc8) (fun (x : V) => write64 b (lit 0x10000) x
+          (eq x (lit 0x0) send (eq (band opts (lit 0x2)) (lit 0x0) (k b span send) (k b (lit 0x0) send)))))))
+    (cursor : forall (b d : V) (k : V -> R), (forall (t : V), P (k t)) ->
+      P (write64 (sat b (lit 0x840)) (lit 0x8) d (read64 (sat b (lit 0x840)) (lit 0x0) k)))
+    (sender : forall (b d t : V) (r : R), P (eq t (lit 0x0) (write32 b (lit 0x10008) (lit 0x0) r)
+      (read64 s (lit 0x38) (fun (h : V) =>
+        read32 (plus t (shl (band (sat (plus h (lit 0x10000)) d) (lit 0xffff)) (lit 0x2))) (lit 0x0)
+          (fun (p : V) => write32 b (lit 0x10008) p r))))),
+  P (PSDTag V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 deliver s ctrl size opts span hdr)
+
+theorem TagDeliverChecked : TagDeliverLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (s ctrl size opts span hdr : V)
+    (P : R -> Prop)
+    (dispatch : forall (k : V -> V -> R -> R), (forall (b d : V) (r : R), P (k b d r)) ->
+      P (read64 s (lit 0x30) (fun (b : V) =>
+        let send := deliver (sat b (lit 0x840)) ctrl size opts span hdr (fun (u : V) => ret (lit 0x0));
+        read64 s (lit 0xc8) (fun (x : V) => write64 b (lit 0x10000) x
+          (eq x (lit 0x0) send (eq (band opts (lit 0x2)) (lit 0x0) (k b span send) (k b (lit 0x0) send)))))))
+    (cursor : forall (b d : V) (k : V -> R), (forall (t : V), P (k t)) ->
+      P (write64 (sat b (lit 0x840)) (lit 0x8) d (read64 (sat b (lit 0x840)) (lit 0x0) k)))
+    (sender : forall (b d t : V) (r : R), P (eq t (lit 0x0) (write32 b (lit 0x10008) (lit 0x0) r)
+      (read64 s (lit 0x38) (fun (h : V) =>
+        read32 (plus t (shl (band (sat (plus h (lit 0x10000)) d) (lit 0xffff)) (lit 0x2))) (lit 0x0)
+          (fun (p : V) => write32 b (lit 0x10008) p r))))) =>
+  let z := lit 0x0;
+  let select := fun (b d : V) (r : R) (t : V) => eq t z (write32 b (lit 0x10008) z r)
+    (read64 s (lit 0x38) (fun (h : V) =>
+      let slot := shl (band (sat (plus h (lit 0x10000)) d) (lit 0xffff)) (lit 0x2);
+      read32 (plus t slot) z (fun (p : V) => write32 b (lit 0x10008) p r)));
+  dispatch (fun (b d : V) (r : R) => write64 (sat b (lit 0x840)) (lit 0x8) d
+    (read64 (sat b (lit 0x840)) z (select b d r)))
+    (fun (b d : V) (r : R) => cursor b d (select b d r) (fun (t : V) => sender b d t r))

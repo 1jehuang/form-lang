@@ -199,6 +199,8 @@ available:
 ring = load64 q 48
 ptr = ring - 2112
 n = call msgLimit ptr n
+# Do not coalesce credentials across writers, including MSG_PEEK.
+n = call scLimit q n used
 # WAITALL may wait only while the target still fits the ring. Never
 # withhold queued bytes on EOF, nonblocking reads or a full queue.
 rc = msg & 320
@@ -271,6 +273,11 @@ store64 peer gen 40
 done:
 return n
 append:
+# q is the receiving socket. Its live peer is the writer. Reserve
+# sender metadata before touching either span or publishing the count.
+peer = load64 q 8
+rc = call scStamp peer q pos n
+if rc != 0 goto tagError
 call kCopy ptr buf first
 if rest == 0 goto publish
 call kCopy ring tail rest
@@ -281,6 +288,8 @@ gen = load64 q 32
 gen = gen + 1
 store64 q gen 32
 return n
+tagError:
+return rc
 block:
 rc = load64 desc 16
 rc = rc & 2048
@@ -552,12 +561,14 @@ return 0
 end
 
 # Reserve a Local-compatible queue view followed by its 2048-byte rights
-# box. Only the ring pointer and published count are live on initialization.
+# box. After the payload reserve a private credential selector and
+# a single staged sender for pairDeliver. kAlloc clears both and the
+# optional tag pointer at view +0. No metadata is part of the payload.
 proc flowRing q
 local ring
 ring = load64 q 48
 if ring != 0 goto done
-ring = call kAlloc 67648
+ring = call kAlloc 67664
 if ring == 0 goto done
 store64 ring 0 64
 ring = ring + 2112
@@ -632,10 +643,24 @@ nomem:
 rc = 0 -% 105
 return rc
 receive:
+# Preflight the combined credential and rights window before draining.
+rc = load64 s 200
+if rc == 0 goto rights
+if ctrl == 0 goto absent
+if size <= 1064 goto prefix
+size = 1064
+prefix:
+if size < 16 goto ready
+goto access
+absent:
+size = 0
+goto ready
+rights:
 if size <= 1032 goto check
 size = 1032
 check:
 if size < 20 goto ready
+access:
 rc = call userOk ctrl size 1
 if rc == 0 goto fault
 ready:
@@ -644,9 +669,7 @@ if total < rc goto done
 call namedCopy count rc writing
 flags = flags & 0x40000002
 if rc == 0 goto empty
-q = load64 s 48
-q = q - 2112
-call msgReceive q ctrl size flags rc hdr
+call scDeliver s ctrl size flags rc hdr
 return rc
 empty:
 flags = flags & 0x40000000

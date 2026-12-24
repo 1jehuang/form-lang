@@ -142,7 +142,7 @@ class SocketCred(unittest.TestCase):
             (b'ArchFlow_optionCall_select', 'if family != 0 goto unsupported',
              'if family == 0 goto unsupported', None, None),
             (b'ArchFlow_optionCall_select', 'value = 6\n', 'value = 7\n', None, None),
-            (b'ArchFlow_optionCall_credential', 'store8 buf 232 4', 'store8 buf 233 4', None, None),
+            (b'ArchFlow_optionCall_credential', 'store8 buf value 4', 'store8 buf 233 4', None, None),
             (b'SocketCredSource', 'pid = load64 sock 264', 'pid = load64 sock 256',
              'read64 sock (lit 0x108)', 'read64 sock (lit 0x100)'),
             (b'SocketCredSource', 'if family == 0 goto unsupported', 'if family == 1 goto unsupported',

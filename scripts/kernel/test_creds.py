@@ -163,12 +163,12 @@ class Credentials(unittest.TestCase):
             ('ArchFlow_identityCaps', b'pid != t goto denied', b'pid == t goto denied', None),
             ('ArchFlow_identityCaps', b'identityEmpty a b c d\nreturn err',
              b'identityEmpty a b c c\nreturn err', None),
-            ('ArchFlow_identitySet', b'saved == 1000', b'saved == 0', None),
+            ('ArchFlow_identitySet', b'saved == err', b'saved == 0', None),
             ('ArchFlow_identityEmpty', b'bits = bits | d', b'bits = bits | c', None),
             # Change the implementation AND its exact plan. Only the independent
             # authorization laws now distinguish these from a legitimate edit.
-            ('identityNoGrant', b'saved == 1000 goto done\nif saved !=',
-             b'effective == 1000 goto done\nif effective !=',
+            ('identityNoGrant', b'saved == err goto done\nif saved !=',
+             b'effective == err goto done\nif effective !=',
              (b'allow saved (ret z)', b'allow effective (ret z)')),
             ('identityNoBits', b'bits = bits | d', b'bits = bits | c',
              (b'eq (bor (bor (bor a b) c) d) z', b'eq (bor (bor (bor a b) c) c) z')),

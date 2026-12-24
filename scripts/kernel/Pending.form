@@ -140,7 +140,7 @@ return 0
 end
 
 proc signalQueue t sig code detail sender current
-local g action handler ignored s flags bit old mask ptr state value
+local g action handler ignored s flags bit old mask ptr state value ip
 if sig == 0 goto done
 g = load64 t 16
 if sig == 9 goto resume
@@ -184,17 +184,35 @@ if state != 2 goto done
 value = load64 t 368
 if value == 130 goto done
 if value != 128 goto cancel
-value = load64 t 248
-value = value & bit
-if value != 0 goto done
+old = load64 t 248
+old = old & bit
+if old != 0 goto done
 cancel:
 # Drop any provisional FIFO endpoint before publishing EINTR and TASK_RUN.
 call fifoAbort t
+# Only parked waits before any result or reap. Preserve RAX and arguments.
+# Delivery saves the rewound IP in ucontext. Only CPL3 fetches the bytes.
+if value == 61 goto waiting
+if value != 247 goto interrupt
+waiting:
+if handler < 2 goto interrupt
+flags = load64 action 8
+flags = flags & 0x10000000
+if flags == 0 goto interrupt
+old = load64 t 376
+if old != 256 goto interrupt
+old = load64 t 400
+if old != 35 goto interrupt
+ip = load64 t 392
+if ip < 0x400002 goto interrupt
+if ip >= 0x800000000000 goto interrupt
+ip = ip - 2
+store64 t ip 392
+goto runnable
 interrupt:
-# A sleeping call has no committed partial transfer. We interrupt rather
-# than re-execute a potentially changed instruction at an old user RIP.
 value = 0 -% 4
 store64 t value 368
+runnable:
 store64 t 0 56
 store64 t 1
 done:
@@ -454,7 +472,8 @@ ok = load32 info 4
 if ok != 0 goto unsupported
 sender = load32 info 16
 uid = load32 info 20
-if uid != 1000 goto unsupported
+ok = call imageUid
+if uid != ok goto unsupported
 ok = call taskPid
 if sender != ok goto unsupported
 value = load64 info 24
@@ -548,7 +567,8 @@ store32 info sig
 store32 info code 8
 if code == 128 goto done
 store32 info sender 16
-store32 info 1000 20
+ok = call imageUid
+store32 info ok 20
 store64 info detail 24
 done:
 return sig

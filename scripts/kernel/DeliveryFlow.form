@@ -66,6 +66,7 @@ def PDF (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (w8 w16 w32 wr : V -> V -> V -> R -> R)
     (clean initFP : V -> (V -> R) -> R)
     (original : V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (loadFP saveFP : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -87,6 +88,7 @@ def JDF_snapshot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (w8 w16 w32 wr : V -> V -> V -> R -> R)
     (clean initFP : V -> (V -> R) -> R)
     (original : V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (loadFP saveFP : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -128,6 +130,7 @@ def JDF_layoutFrame (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (w8 w16 w32 wr : V -> V -> V -> R -> R)
     (clean initFP : V -> (V -> R) -> R)
     (original : V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (loadFP saveFP : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -156,9 +159,9 @@ def JDF_layoutFrame (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   (w32 uc (lit 0x18) status (wr uc (lit 0x20) size (rd s z (fun (mask : V) =>
     let done := saved frame sig s action flags handler idx start uc info fp mask status;
     let child := fun (yes no : R) => eq sig (lit 0x11) yes no;
-    let sent := w32 info (lit 0x10) sender (w32 info (lit 0x14) (lit 0x3e8)
+    let sent := w32 info (lit 0x10) sender (imageUid (fun (actual : V) => w32 info (lit 0x14) actual
       (eq code (lit 0xffffffff) (wr info (lit 0x18) detail done)
-        (child (w32 info (lit 0x18) detail done) done)));
+        (child (w32 info (lit 0x18) detail done) done))));
     let err := rd frame (lit 0x80) (fun (v : V) => wr mc (lit 0x98) v done);
     let fault := wr info (lit 0x10) detail (rd frame (lit 0x78) (fun (vec : V) =>
       lt vec (lit 0x20) (wr mc (lit 0xa0) vec
@@ -178,6 +181,7 @@ def JDF_saved (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (w8 w16 w32 wr : V -> V -> V -> R -> R)
     (clean initFP : V -> (V -> R) -> R)
     (original : V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (loadFP saveFP : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -207,6 +211,7 @@ def JDF_setMask (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (w8 w16 w32 wr : V -> V -> V -> R -> R)
     (clean initFP : V -> (V -> R) -> R)
     (original : V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (loadFP saveFP : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -362,6 +367,7 @@ def DeliveryGateLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> 
     (w8 w16 w32 wr : V -> V -> V -> R -> R)
     (clean initFP : V -> (V -> R) -> R)
     (original : V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (loadFP saveFP : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -378,7 +384,7 @@ def DeliveryGateLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> 
     (guard : forall (rc : V), Q rc (eq rc (lit 0x0)
       (snapshot frame sig code detail sender) (ret (lit 0x0)))),
   P (PDF V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem r8 r16 r32 rd w8 w16 w32 wr clean initFP original copy loadFP saveFP zero
+    quot rem r8 r16 r32 rd w8 w16 w32 wr clean initFP original imageUid copy loadFP saveFP zero
     interrupt userOk snapshot layout saved setMask state scratch frame sig code detail sender)
 
 theorem DeliveryGate : DeliveryGateLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -388,6 +394,7 @@ theorem DeliveryGate : DeliveryGateLaw := fun (V R : Type1) (lit : W64 -> V) (re
     (w8 w16 w32 wr : V -> V -> V -> R -> R)
     (clean initFP : V -> (V -> R) -> R)
     (original : V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (loadFP saveFP : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -404,3 +411,74 @@ theorem DeliveryGate : DeliveryGateLaw := fun (V R : Type1) (lit : W64 -> V) (re
     (guard : forall (rc : V), Q rc (eq rc (lit 0x0)
       (snapshot frame sig code detail sender) (ret (lit 0x0)))) =>
   first (fun (rc : V) => eq rc (lit 0x0) (snapshot frame sig code detail sender) (ret (lit 0x0))) guard
+
+# Project 32-bit frame writes, erasing selector and register saves but retaining fault guards.
+def FrameUidLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 : V -> V -> (V -> R) -> R)
+    (w8 w32 : V -> V -> V -> R -> R)
+    (clean initFP : V -> (V -> R) -> R)
+    (original : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (loadFP saveFP : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (interrupt : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (snapshot : V -> V -> V -> V -> V -> R)
+    (layout : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (saved : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (setMask : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state scratch : V)
+    (frame sig code detail sender s action flags handler rest idx top floor base status size : V)
+    (word : V -> V -> V) (identity : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let bad := ret z;
+  let fp := band (sat top (lit 0x200)) (lit 0xffffffffffffffc0);
+  let start := sat fp (lit 0x1b8);
+  let uc := plus start (lit 0x8);
+  let info := plus start (lit 0x138);
+  let put := w32 info;
+  let mask := word s z;
+  let done := saved frame sig s action flags handler idx start uc info fp mask status;
+  let child := eq sig (lit 0x11);
+  let payload := eq code (lit 0xffffffff) done (child (put (lit 0x18) detail done) done);
+  let sent := put (lit 0x10) sender (put (lit 0x14) identity payload);
+  let vec := word frame (lit 0x78);
+  let fault := lt vec (lit 0x20) (eq vec (lit 0xe) done done) done;
+  let fields := eq code z sent (lt (lit 0x7fffffff) code sent (child sent fault));
+  let emit := original s mask (fun (prior : V) => put z sig (put (lit 0x8) code fields));
+  let clear := zero start (lit 0x1b8) (fun (rc : V) => w32 uc (lit 0x18) status emit);
+  let checked := userOk start (lit 0x3b8) (lit 0x1) (fun (ok : V) => eq ok z bad clear);
+  let expected := lt (lit 0x800000000000) top bad (lt start floor bad checked);
+  P expected ->
+  P (JDF_layoutFrame V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem r8 r16 r32
+    (fun (a b : V) (k : V -> R) => k (word a b)) w8 (fun (a b c : V) (k : R) => k) w32 (fun (a b c
+    : V) (k : R) => k) clean initFP original (fun (k : V -> R) => k identity) copy loadFP saveFP
+    zero interrupt userOk snapshot layout saved setMask state scratch frame sig code detail sender
+    s action flags handler rest idx top floor base status size)
+
+theorem FrameUid : FrameUidLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 : V -> V -> (V -> R) -> R)
+    (w8 w32 : V -> V -> V -> R -> R)
+    (clean initFP : V -> (V -> R) -> R)
+    (original : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (loadFP saveFP : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (interrupt : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (snapshot : V -> V -> V -> V -> V -> R)
+    (layout : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (saved : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (setMask : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state scratch : V)
+    (frame sig code detail sender s action flags handler rest idx top floor base status size : V)
+    (word : V -> V -> V) (identity : V) (P : R -> Prop) =>
+  fun (h : P (JDF_layoutFrame V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem r8 r16 r32
+    (fun (a b : V) (k : V -> R) => k (word a b)) w8 (fun (a b c : V) (k : R) => k) w32 (fun (a b c
+    : V) (k : R) => k) clean initFP original (fun (k : V -> R) => k identity) copy loadFP saveFP
+    zero interrupt userOk snapshot layout saved setMask state scratch frame sig code detail sender
+    s action flags handler rest idx top floor base status size)) => h

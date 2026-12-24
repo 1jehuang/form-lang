@@ -201,7 +201,7 @@ def PSW (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : StatBinary V)
     (quot rem read8 read16 read32 read64 : StatCall2 V R)
     (write8 write16 write32 write64 : StatWriteOp V R)
-    (zeroBytes : StatCall2 V R)
+    (imageUid : StatCall0 V R) (zeroBytes : StatCall2 V R)
     (writable : StatCall3 V R)
     (jaligned : StatJump7 V R)
     (jlayout : StatJump8 V R)
@@ -218,7 +218,7 @@ def JSW_aligned (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : StatBinary V)
     (quot rem read8 read16 read32 read64 : StatCall2 V R)
     (write8 write16 write32 write64 : StatWriteOp V R)
-    (zeroBytes : StatCall2 V R)
+    (imageUid : StatCall0 V R) (zeroBytes : StatCall2 V R)
     (writable : StatCall3 V R)
     (jaligned : StatJump7 V R)
     (jlayout : StatJump8 V R)
@@ -243,14 +243,14 @@ def JSW_layout (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : StatBinary V)
     (quot rem read8 read16 read32 read64 : StatCall2 V R)
     (write8 write16 write32 write64 : StatWriteOp V R)
-    (zeroBytes : StatCall2 V R)
+    (imageUid : StatCall0 V R) (zeroBytes : StatCall2 V R)
     (writable : StatCall3 V R)
     (jaligned : StatJump7 V R)
     (jlayout : StatJump8 V R)
     (dst extended mode ino bytes rdev blocks links : V) : R :=
   let z := lit StatZero;
   let one := lit StatOne;
-  let owner := lit 0x3e8;
+  imageUid (fun (owner : V) =>
   let page := lit 0x1000;
   let prepare := fun (size : V) => fun (fields : R) =>
     writable dst size one (fun (ok : V) =>
@@ -268,7 +268,7 @@ def JSW_layout (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (q (lit 0x20) ino (q (lit 0x28) bytes (q (lit 0x30) blocks
           (w (lit 0x80) (shr rdev (lit 0x8))
             (w (lit 0x84) (band rdev (lit 0xff)) (w (lit 0x8c) one (ret z)))))))))))));
-  eq extended (lit 0x14c) wide plain
+  eq extended (lit 0x14c) wide plain)
 
 # Interpret reads only for a live regular or symlink node and a present owner. Base and
 # Count are arbitrary predicates closed under the namespace accounting rules.
@@ -278,7 +278,7 @@ def StatCounts : Prop :=
     (plus sat wrap mul band bor bxor shl shr : StatBinary V)
     (quot rem read8 read16 read32 read64 : StatCall2 V R)
     (write8 write16 write32 write64 : StatWriteOp V R)
-    (zeroBytes : StatCall2 V R)
+    (imageUid : StatCall0 V R) (zeroBytes : StatCall2 V R)
     (writable : StatCall3 V R)
     (jaligned : StatJump7 V R)
     (jlayout : StatJump8 V R)
@@ -300,7 +300,7 @@ def StatCounts : Prop :=
     (other : N (band mode (lit StatMask)) (lit StatLink) ->
       N (band mode (lit StatMask)) (lit StatRegular) -> S (jlayout dst extended mode ino bytes rdev blocks (lit StatOne)))
     (null : E rdev (lit StatZero) -> S (jlayout dst extended mode ino bytes rdev blocks (lit StatOne))),
-    S (JSW_aligned V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 zeroBytes writable jaligned jlayout dst extended mode ino bytes rdev blocks)
+    S (JSW_aligned V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 imageUid zeroBytes writable jaligned jlayout dst extended mode ino bytes rdev blocks)
 
 theorem StatCountsChecked : StatCounts :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -308,7 +308,7 @@ theorem StatCountsChecked : StatCounts :=
     (plus sat wrap mul band bor bxor shl shr : StatBinary V)
     (quot rem read8 read16 read32 read64 : StatCall2 V R)
     (write8 write16 write32 write64 : StatWriteOp V R)
-    (zeroBytes : StatCall2 V R)
+    (imageUid : StatCall0 V R) (zeroBytes : StatCall2 V R)
     (writable : StatCall3 V R)
     (jaligned : StatJump7 V R)
     (jlayout : StatJump8 V R)
@@ -367,7 +367,6 @@ theorem StatCountsChecked : StatCounts :=
           (fun (f : E kind reg) => eligible (fun (P : Prop) (a : E kind reg -> P) (b : E kind sym -> P) => a f))
           (other ns)))
 
-def StatOwner : W64 := 0x3e8
 def StatPage : W64 := 0x1000
 def StatNlinkOff : W64 := 0x10
 def StatLegacySize : W64 := 0x90
@@ -388,12 +387,13 @@ def StatRecords : Prop :=
     (plus sat wrap mul band bor bxor shl shr : StatBinary V)
     (quot rem read8 read16 read32 read64 : StatCall2 V R)
     (write8 write16 write32 write64 : StatWriteOp V R)
-    (zeroBytes : StatCall2 V R)
+    (imageUid : StatCall0 V R) (zeroBytes : StatCall2 V R)
     (writable : StatCall3 V R)
     (jaligned : StatJump7 V R)
     (jlayout : StatJump8 V R)
     (dst extended mode ino bytes rdev blocks links : V)
     (S : R -> Prop) (Ready Valid : V -> R -> Prop)
+    (uid : V) (identity : forall (k : V -> R), S (k uid) -> S (imageUid k))
     (publish : forall (size : V) (fields : R), Ready size fields ->
       Valid size (writable dst size (lit StatOne) (fun (ok : V) => eq ok (lit StatZero)
         (ret (wrap (lit StatZero) (lit 0xe))) (zeroBytes dst size (fun (ignored : V) => fields)))))
@@ -401,16 +401,16 @@ def StatRecords : Prop :=
       S (eq extended (lit 0x14c) a b))
     (legacy : Ready (lit StatLegacySize)
       (write64 dst (lit StatZero) (lit StatOne) (write64 dst (lit Stat8) ino (write64 dst (lit StatNlinkOff) links
-        (write32 dst (lit StatOff24) mode (write32 dst (lit StatOff28) (lit StatOwner) (write32 dst (lit StatOff32) (lit StatOwner)
+        (write32 dst (lit StatOff24) mode (write32 dst (lit StatOff28) uid (write32 dst (lit StatOff32) uid
           (write64 dst (lit StatOff40) rdev (write64 dst (lit StatOff48) bytes (write64 dst (lit 0x38) (lit StatPage)
             (write64 dst (lit 0x40) blocks (ret (lit StatZero)))))))))))))
     (statx : Ready (lit StatWideSize)
       (write32 dst (lit StatZero) (lit 0x7ff) (write32 dst (lit 0x4) (lit StatPage) (write32 dst (lit StatNlinkOff) links
-        (write32 dst (lit 0x14) (lit StatOwner) (write32 dst (lit StatOff24) (lit StatOwner) (write16 dst (lit StatOff28) mode
+        (write32 dst (lit 0x14) uid (write32 dst (lit StatOff24) uid (write16 dst (lit StatOff28) mode
           (write64 dst (lit StatOff32) ino (write64 dst (lit StatOff40) bytes (write64 dst (lit StatOff48) blocks
             (write32 dst (lit 0x80) (shr rdev (lit Stat8)) (write32 dst (lit 0x84) (band rdev (lit 0xff))
               (write32 dst (lit 0x8c) (lit StatOne) (ret (lit StatZero))))))))))))))),
-    S (JSW_layout V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 zeroBytes writable jaligned jlayout dst extended mode ino bytes rdev blocks links)
+    S (JSW_layout V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 imageUid zeroBytes writable jaligned jlayout dst extended mode ino bytes rdev blocks links)
 
 theorem StatRecordsChecked : StatRecords :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -418,12 +418,13 @@ theorem StatRecordsChecked : StatRecords :=
     (plus sat wrap mul band bor bxor shl shr : StatBinary V)
     (quot rem read8 read16 read32 read64 : StatCall2 V R)
     (write8 write16 write32 write64 : StatWriteOp V R)
-    (zeroBytes : StatCall2 V R)
+    (imageUid : StatCall0 V R) (zeroBytes : StatCall2 V R)
     (writable : StatCall3 V R)
     (jaligned : StatJump7 V R)
     (jlayout : StatJump8 V R)
     (dst extended mode ino bytes rdev blocks links : V)
     (S : R -> Prop) (Ready Valid : V -> R -> Prop)
+    (uid : V) (identity : forall (k : V -> R), S (k uid) -> S (imageUid k))
     (publish : forall (size : V) (fields : R), Ready size fields ->
       Valid size (writable dst size (lit StatOne) (fun (ok : V) => eq ok (lit StatZero)
         (ret (wrap (lit StatZero) (lit 0xe))) (zeroBytes dst size (fun (ignored : V) => fields)))))
@@ -431,12 +432,12 @@ theorem StatRecordsChecked : StatRecords :=
       S (eq extended (lit 0x14c) a b))
     (legacy : Ready (lit StatLegacySize)
       (write64 dst (lit StatZero) (lit StatOne) (write64 dst (lit Stat8) ino (write64 dst (lit StatNlinkOff) links
-        (write32 dst (lit StatOff24) mode (write32 dst (lit StatOff28) (lit StatOwner) (write32 dst (lit StatOff32) (lit StatOwner)
+        (write32 dst (lit StatOff24) mode (write32 dst (lit StatOff28) uid (write32 dst (lit StatOff32) uid
           (write64 dst (lit StatOff40) rdev (write64 dst (lit StatOff48) bytes (write64 dst (lit 0x38) (lit StatPage)
             (write64 dst (lit 0x40) blocks (ret (lit StatZero)))))))))))))
     (statx : Ready (lit StatWideSize)
       (write32 dst (lit StatZero) (lit 0x7ff) (write32 dst (lit 0x4) (lit StatPage) (write32 dst (lit StatNlinkOff) links
-        (write32 dst (lit 0x14) (lit StatOwner) (write32 dst (lit StatOff24) (lit StatOwner) (write16 dst (lit StatOff28) mode
+        (write32 dst (lit 0x14) uid (write32 dst (lit StatOff24) uid (write16 dst (lit StatOff28) mode
           (write64 dst (lit StatOff32) ino (write64 dst (lit StatOff40) bytes (write64 dst (lit StatOff48) blocks
             (write32 dst (lit 0x80) (shr rdev (lit Stat8)) (write32 dst (lit 0x84) (band rdev (lit 0xff))
               (write32 dst (lit 0x8c) (lit StatOne) (ret (lit StatZero))))))))))))))) =>
@@ -445,17 +446,18 @@ theorem StatRecordsChecked : StatRecords :=
   let end := ret z;
   let w := write32 dst;
   let q := write64 dst;
-  let uid := lit StatOwner;
   let page := lit StatPage;
   let small := lit StatLegacySize;
   let large := lit StatWideSize;
   let plainDev := q (lit StatOff40) rdev (q (lit StatOff48) bytes (q (lit 0x38) page (q (lit 0x40) blocks end)));
   let wideDev := w (lit 0x80) (shr rdev (lit Stat8)) (w (lit 0x84) (band rdev (lit 0xff)) (w (lit 0x8c) one end));
-  let plain := q z one (q (lit Stat8) ino (q (lit StatNlinkOff) links
-    (w (lit StatOff24) mode (w (lit StatOff28) uid (w (lit StatOff32) uid plainDev)))));
-  let wide := w z (lit 0x7ff) (w (lit 0x4) page (w (lit StatNlinkOff) links
-    (w (lit 0x14) uid (w (lit StatOff24) uid (write16 dst (lit StatOff28) mode
-      (q (lit StatOff32) ino (q (lit StatOff40) bytes (q (lit StatOff48) blocks wideDev))))))));
   let checked := fun (size : V) (r : R) => writable dst size one (fun (ok : V) =>
     eq ok z (ret (wrap z (lit 0xe))) (zeroBytes dst size (fun (ignored : V) => r)));
-  select (checked large wide) (checked small plain) (publish large wide statx) (publish small plain legacy)
+  let plain := fun (id : V) => q z one (q (lit Stat8) ino (q (lit StatNlinkOff) links
+    (w (lit StatOff24) mode (w (lit StatOff28) id (w (lit StatOff32) id plainDev)))));
+  let wide := fun (id : V) => w z (lit 0x7ff) (w (lit 0x4) page (w (lit StatNlinkOff) links
+    (w (lit 0x14) id (w (lit StatOff24) id (write16 dst (lit StatOff28) mode
+      (q (lit StatOff32) ino (q (lit StatOff40) bytes (q (lit StatOff48) blocks wideDev))))))));
+  identity (fun (id : V) => eq extended (lit 0x14c) (checked large (wide id)) (checked small (plain id)))
+    (select (checked large (wide uid)) (checked small (plain uid))
+      (publish large (wide uid) statx) (publish small (plain uid) legacy))

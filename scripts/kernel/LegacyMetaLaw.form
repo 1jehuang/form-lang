@@ -12,7 +12,7 @@ def MetaOwnership : Prop :=
     (write8 write16 write32 write64 : StatWriteOp V R)
     (execPath : StatCall0 V R)
     (fsCwd : StatCall0 V R) (fsNoFollow : StatCall3 V R)
-    (fsNode : StatCall1 V R) (fsPath kCopy : StatCall3 V R)
+    (fsNode : StatCall1 V R) (fsPath : StatCall3 V R) (imageUid : StatCall0 V R) (kCopy : StatCall3 V R)
     (kStrEq : StatCall2 V R) (linkRead stampSet : StatCall3 V R)
     (statDents : StatCall4 V R)
     (statDevice : StatCall3 V R)
@@ -30,12 +30,13 @@ def MetaOwnership : Prop :=
     (statExe nsState dst access mode : V)
     (S : R -> Prop) (E : V -> V -> Prop) (Allowed : V -> Prop)
     (branch : StatCase V R eq S E)
-    (mine : forall (x : V), E (band x (lit 0xffffffff)) (lit 0x3e8) -> Allowed x)
+    (uid : V) (identity : forall (k : V -> R), S (k uid) -> S (imageUid k))
+    (mine : forall (x : V), E (band x (lit 0xffffffff)) uid -> Allowed x)
     (keep : forall (x : V), E (band x (lit 0xffffffff)) (lit 0xffffffff) -> Allowed x)
     (denied : S (ret (wrap (lit 0x0) (lit 0x1))))
     (refused : S (ret (wrap (lit 0x0) (lit 0x5f))))
     (success : Allowed dst -> Allowed access -> E (band mode (lit 0xc00)) (lit 0x0) -> S (ret (lit 0x0))),
-    S (JSC2_owner V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 execPath fsCwd fsNoFollow fsNode fsPath kCopy kStrEq linkRead stampSet statDents statDevice statHandle statIndex statLen statMount statRdev statSelect statWrite userOk jlookup jscan jgotpath jsupported jdescriptor jvnode jfinish jowner jpermissions statExe nsState dst access mode)
+    S (JSC2_owner V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 execPath fsCwd fsNoFollow fsNode fsPath imageUid kCopy kStrEq linkRead stampSet statDents statDevice statHandle statIndex statLen statMount statRdev statSelect statWrite userOk jlookup jscan jgotpath jsupported jdescriptor jvnode jfinish jowner jpermissions statExe nsState dst access mode)
 
 theorem MetaOwnershipChecked : MetaOwnership :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -45,7 +46,7 @@ theorem MetaOwnershipChecked : MetaOwnership :=
     (write8 write16 write32 write64 : StatWriteOp V R)
     (execPath : StatCall0 V R)
     (fsCwd : StatCall0 V R) (fsNoFollow : StatCall3 V R)
-    (fsNode : StatCall1 V R) (fsPath kCopy : StatCall3 V R)
+    (fsNode : StatCall1 V R) (fsPath : StatCall3 V R) (imageUid : StatCall0 V R) (kCopy : StatCall3 V R)
     (kStrEq : StatCall2 V R) (linkRead stampSet : StatCall3 V R)
     (statDents : StatCall4 V R)
     (statDevice : StatCall3 V R)
@@ -63,7 +64,8 @@ theorem MetaOwnershipChecked : MetaOwnership :=
     (statExe nsState dst access mode : V)
     (S : R -> Prop) (E : V -> V -> Prop) (Allowed : V -> Prop)
     (branch : StatCase V R eq S E)
-    (mine : forall (x : V), E (band x (lit 0xffffffff)) (lit 0x3e8) -> Allowed x)
+    (uid : V) (identity : forall (k : V -> R), S (k uid) -> S (imageUid k))
+    (mine : forall (x : V), E (band x (lit 0xffffffff)) uid -> Allowed x)
     (keep : forall (x : V), E (band x (lit 0xffffffff)) (lit 0xffffffff) -> Allowed x)
     (denied : S (ret (wrap (lit 0x0) (lit 0x1))))
     (refused : S (ret (wrap (lit 0x0) (lit 0x5f))))
@@ -72,16 +74,19 @@ theorem MetaOwnershipChecked : MetaOwnership :=
   let fail := ret (wrap z (lit 0x1));
   let low := fun (x : V) => band x (lit 0xffffffff);
   let permit := fun (x : V) (r : R) (h : Allowed x -> S r) =>
-    branch (low x) (lit 0x3e8) r (eq (low x) (lit 0xffffffff) r fail)
-      (fun (e : E (low x) (lit 0x3e8)) => h (mine x e))
+    branch (low x) uid r (eq (low x) (lit 0xffffffff) r fail)
+      (fun (e : E (low x) uid) => h (mine x e))
       (branch (low x) (lit 0xffffffff) r fail
         (fun (e : E (low x) (lit 0xffffffff)) => h (keep x e)) denied);
   let no := ret (wrap z (lit 0x5f));
   let bits := band mode (lit 0xc00);
   let result := eq bits z (ret z) no;
-  permit dst (eq (low access) (lit 0x3e8) result (eq (low access) (lit 0xffffffff) result fail))
+  identity (fun (id : V) =>
+    let check := fun (x : V) (r : R) => eq (low x) id r (eq (low x) (lit 0xffffffff) r fail);
+    check dst (check access result))
+  (permit dst (eq (low access) uid result (eq (low access) (lit 0xffffffff) result fail))
     (fun (u : Allowed dst) => permit access result (fun (g : Allowed access) =>
-      branch bits z (ret z) no (success u g) refused))
+      branch bits z (ret z) no (success u g) refused)))
 
 # Legacy publication needs all four guards, tail type and name at +18 before advancing the cookie.
 def MetaLegacy : Prop :=

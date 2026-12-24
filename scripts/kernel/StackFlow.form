@@ -43,6 +43,41 @@ def JSV_nextByte (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (byteStep vec count slot cursor limit (plus src one)))))
     (ret z)
 
+# One credential read supplies all four complete key/value pairs. No
+# other load, store or callback can intervene in this section of PBS.
+def stackIDs (V R : Type1) (lit : W64 -> V)
+    (write : V -> V -> V -> R -> R) (owner : (V -> R) -> R) (aux : V) (rest : R) : R :=
+  owner (fun (uid : V) =>
+    let pair := fun (keyOff valOff key : V) (tail : R) =>
+      write aux keyOff key (write aux valOff uid tail);
+    pair (lit 0x60) (lit 0x68) (lit 0xb)
+    (pair (lit 0x70) (lit 0x78) (lit 0xc)
+    (pair (lit 0x80) (lit 0x88) (lit 0xd)
+    (pair (lit 0x90) (lit 0x98) (lit 0xe) rest))))
+
+def AuxLaw : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (write : V -> V -> V -> R -> R) (owner : (V -> R) -> R) (aux : V) (rest : R)
+    (value : V) (P : R -> Prop)
+    (select : forall (k : V -> R), P (k value) -> P (owner k))
+    (commit : P (write aux (lit 0x60) (lit 0xb) (write aux (lit 0x68) value
+      (write aux (lit 0x70) (lit 0xc) (write aux (lit 0x78) value
+      (write aux (lit 0x80) (lit 0xd) (write aux (lit 0x88) value
+      (write aux (lit 0x90) (lit 0xe) (write aux (lit 0x98) value rest))))))))),
+  P (stackIDs V R lit write owner aux rest)
+
+theorem auxChecked : AuxLaw := fun (V R : Type1) (lit : W64 -> V)
+    (write : V -> V -> V -> R -> R) (owner : (V -> R) -> R) (aux : V) (rest : R)
+    (value : V) (P : R -> Prop)
+    (select : forall (k : V -> R), P (k value) -> P (owner k))
+    (commit : P (write aux (lit 0x60) (lit 0xb) (write aux (lit 0x68) value
+      (write aux (lit 0x70) (lit 0xc) (write aux (lit 0x78) value
+      (write aux (lit 0x80) (lit 0xd) (write aux (lit 0x88) value
+      (write aux (lit 0x90) (lit 0xe) (write aux (lit 0x98) value rest))))))))) =>
+  select (fun (u : V) => write aux (lit 0x60) (lit 0xb) (write aux (lit 0x68) u
+    (write aux (lit 0x70) (lit 0xc) (write aux (lit 0x78) u
+    (write aux (lit 0x80) (lit 0xd) (write aux (lit 0x88) u
+    (write aux (lit 0x90) (lit 0xe) (write aux (lit 0x98) u rest)))))))) commit
+
 # buildStack
 def PBS (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -50,6 +85,7 @@ def PBS (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (entropy : V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (vector : V -> V -> V -> V -> V -> (V -> R) -> R)
     (writable : V -> V -> V -> (V -> R) -> R)
@@ -78,7 +114,6 @@ def PBS (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   # Both offsets are literals because handlers obey no assumed arithmetic laws.
   let pair := fun (keyOff valOff key value : V) (rest : R) =>
     write64 aux keyOff key (write64 aux valOff value rest);
-  let identity := lit 0x3e8;
   let failed := ret z;
   let release := free bottom bytes (fun (ignored : V) => failed);
   let finish := fun (middle last : V) =>
@@ -93,11 +128,7 @@ def PBS (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (pair (lit 0xd0) (lit 0xd8) (lit 0x19) random
       (pair (lit 0xe0) (lit 0xe8) (lit 0x1f) strings
       (pair (lit 0xf0) (lit 0xf8) (lit 0x0) z publish)))));
-    let credentials :=
-      pair (lit 0x60) (lit 0x68) (lit 0xb) identity
-      (pair (lit 0x70) (lit 0x78) (lit 0xc) identity
-      (pair (lit 0x80) (lit 0x88) (lit 0xd) identity
-      (pair (lit 0x90) (lit 0x98) (lit 0xe) identity tailAux)));
+    let credentials := stackIDs V R lit write64 imageUid aux tailAux;
     let auxiliary :=
       read64 ctx (lit 0x8) (fun (phdr : V) =>
       read64 ctx (lit 0x10) (fun (phnum : V) =>

@@ -49,6 +49,7 @@ def PostMsgControlLaw : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : (V -> R) -> R)
     (check : V -> V -> V -> (V -> R) -> R)
     (buf d slot ctrl room : V)
     (P : R -> Prop) (Writable : V -> R -> Prop)
@@ -62,9 +63,9 @@ def PostMsgControlLaw : Prop :=
     (credentials : forall (n : V) (next : R), P next -> Writable n
       (write64 buf (lit 0x0) n (write32 buf (lit 0x8) (lit 0x1) (write32 buf (lit 0xc) (lit 0x2)
         (read64 slot (lit 0x10) (fun (pid : V) => write32 buf (lit 0x10) pid
-          (write32 buf (lit 0x14) (lit 0x3e8) (write32 buf (lit 0x18) (lit 0x3e8) next))))))))
+          (owner (fun (uid : V) => write32 buf (lit 0x14) uid (write32 buf (lit 0x18) uid next)))))))))
     (align : P (lt room (lit 0x20) (ret room) (ret (lit 0x20)))),
-  P (PPC21 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 check buf d slot ctrl room)
+  P (PPC21 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 owner check buf d slot ctrl room)
 
 theorem PostMsgControlChecked : PostMsgControlLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -72,6 +73,7 @@ theorem PostMsgControlChecked : PostMsgControlLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : (V -> R) -> R)
     (check : V -> V -> V -> (V -> R) -> R)
     (buf d slot ctrl room : V)
     (P : R -> Prop) (Writable : V -> R -> Prop)
@@ -85,14 +87,14 @@ theorem PostMsgControlChecked : PostMsgControlLaw :=
     (credentials : forall (n : V) (next : R), P next -> Writable n
       (write64 buf (lit 0x0) n (write32 buf (lit 0x8) (lit 0x1) (write32 buf (lit 0xc) (lit 0x2)
         (read64 slot (lit 0x10) (fun (pid : V) => write32 buf (lit 0x10) pid
-          (write32 buf (lit 0x14) (lit 0x3e8) (write32 buf (lit 0x18) (lit 0x3e8) next))))))))
+          (owner (fun (uid : V) => write32 buf (lit 0x14) uid (write32 buf (lit 0x18) uid next)))))))))
     (align : P (lt room (lit 0x20) (ret room) (ret (lit 0x20)))) =>
   let z := lit 0x0;
   let one := lit 0x1;
   let endSpace := lt room (lit 0x20) (ret room) (ret (lit 0x20));
   let fill := fun (n : V) => write64 buf z n (write32 buf (lit 0x8) one (write32 buf (lit 0xc) (lit 0x2)
     (read64 slot (lit 0x10) (fun (pid : V) => write32 buf (lit 0x10) pid
-      (write32 buf (lit 0x14) (lit 0x3e8) (write32 buf (lit 0x18) (lit 0x3e8) endSpace))))));
+      (owner (fun (uid : V) => write32 buf (lit 0x14) uid (write32 buf (lit 0x18) uid endSpace)))))));
   let valid := fun (n : V) => check ctrl n one (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) (fill n));
   enabled (eq ctrl z (ret one) (lt room (lit 0x10) (ret one)
     (lt (lit 0x1c) room (valid (lit 0x1c)) (valid room))))
@@ -432,6 +434,7 @@ def PairPrefixLaw : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (buf p base ctrl size opts span : V)
     (Safe : R -> Prop) (AtHead : V -> R -> Prop) (Cred : V -> V -> R -> Prop)
@@ -441,15 +444,16 @@ def PairPrefixLaw : Prop :=
       AtHead pos b -> Safe (eq (band opts (lit 0x2)) (lit 0x0) a b))
     (sender : forall (head : V) (k : V -> R), (forall (id : V), Safe (k id)) ->
       AtHead head (read32 (plus base head) (lit 0x10008) k))
-    (identity : forall (id : V) (a b : R), Cred id (lit 0xfffe) a -> Cred id (lit 0x3e8) b ->
-      Safe (eq id (lit 0x0) a b))
+    (identity : forall (id : V) (a : R) (k : V -> R), Cred id (lit 0xfffe) a ->
+      (forall (uid : V), Cred id uid (k uid)) ->
+      Safe (owner (fun (uid : V) => eq id (lit 0x0) a (k uid))))
     (bound : forall (id uid : V) (k : V -> R), (forall (n : V), Staged id uid n (k n)) ->
       Cred id uid (lt (lit 0x1c) size (k (lit 0x1c)) (k size)))
     (bytes : forall (id uid n : V), Staged id uid n (write64 buf (lit 0x0) n
       (write32 buf (lit 0x8) (lit 0x1) (write32 buf (lit 0xc) (lit 0x2)
       (write32 buf (lit 0x10) id (write32 buf (lit 0x14) uid (write32 buf (lit 0x18) uid
         (copy ctrl buf n (fun (u : V) => ret (lit 0x0)))))))))),
-  Safe (PPP8 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy buf p base ctrl size opts span)
+  Safe (PPP8 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 owner copy buf p base ctrl size opts span)
 
 theorem PairPrefixChecked : PairPrefixLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -457,6 +461,7 @@ theorem PairPrefixChecked : PairPrefixLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (buf p base ctrl size opts span : V)
     (Safe : R -> Prop) (AtHead : V -> R -> Prop) (Cred : V -> V -> R -> Prop)
@@ -466,8 +471,9 @@ theorem PairPrefixChecked : PairPrefixLaw :=
       AtHead pos b -> Safe (eq (band opts (lit 0x2)) (lit 0x0) a b))
     (sender : forall (head : V) (k : V -> R), (forall (id : V), Safe (k id)) ->
       AtHead head (read32 (plus base head) (lit 0x10008) k))
-    (identity : forall (id : V) (a b : R), Cred id (lit 0xfffe) a -> Cred id (lit 0x3e8) b ->
-      Safe (eq id (lit 0x0) a b))
+    (identity : forall (id : V) (a : R) (k : V -> R), Cred id (lit 0xfffe) a ->
+      (forall (uid : V), Cred id uid (k uid)) ->
+      Safe (owner (fun (uid : V) => eq id (lit 0x0) a (k uid))))
     (bound : forall (id uid : V) (k : V -> R), (forall (n : V), Staged id uid n (k n)) ->
       Cred id uid (lt (lit 0x1c) size (k (lit 0x1c)) (k size)))
     (bytes : forall (id uid n : V), Staged id uid n (write64 buf (lit 0x0) n
@@ -480,11 +486,11 @@ theorem PairPrefixChecked : PairPrefixLaw :=
     (write32 buf (lit 0x10) id (write32 buf (lit 0x14) uid (write32 buf (lit 0x18) uid
       (copy ctrl buf n (fun (u : V) => ret z)))))));
   let clip := fun (id uid : V) => lt (lit 0x1c) size (emit id uid (lit 0x1c)) (emit id uid size);
-  let classify := fun (id : V) => eq id z (clip id (lit 0xfffe)) (clip id (lit 0x3e8));
+  let classify := fun (id : V) => owner (fun (uid : V) => eq id z (clip id (lit 0xfffe)) (clip id uid));
   let access := fun (head : V) => read32 (plus base head) (lit 0x10008) classify;
   let valid := fun (id uid : V) => bound id uid (emit id uid) (bytes id uid);
   let checked := fun (head : V) => sender head classify (fun (id : V) => identity id
-    (clip id (lit 0xfffe)) (clip id (lit 0x3e8)) (valid id (lit 0xfffe)) (valid id (lit 0x3e8)));
+    (clip id (lit 0xfffe)) (clip id) (valid id (lit 0xfffe)) (valid id));
   let prev := fun (pos : V) => band (sat (plus pos (lit 0x10000)) span) (lit 0xffff);
   position (fun (pos : V) => eq (band opts (lit 0x2)) z (access (prev pos)) (access pos))
     (fun (pos : V) => peek pos (access (prev pos)) (access pos) (checked (prev pos)) (checked pos))
