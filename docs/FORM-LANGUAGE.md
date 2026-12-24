@@ -70,6 +70,34 @@ one per line. Indent continuations. `#` starts a comment.
 
 ## Executable semantics
 
+### Read a checked model (0.7)
+
+Run `./form --model FormLang/AccountSum.form`. The report gives the
+successful-path work equation and every PC, not a sampled execution.
+For this addition `pc=0: 1 0 0 0 0 0 0 -> 1` means one instruction,
+no memory traffic, branch or flush, then exit. After `|` come the four
+64-bit image words in hexadecimal (here 1, 2, 0, 1). For a loop, multiply
+each row by its actual visit count, not by one.
+
+[AccountSum](../FormLang/AccountSum.form) separates two questions.
+`theorem account : Accounted @image := paAccounted @image` derives
+accounting from the image. `resultCorrect` separately specifies what it
+should do. Change just the assignment to `result = x + x` and `--model`
+rejects `resultCorrect`, even though the instruction count is unchanged.
+
+For initial state `s` and visit allowance `n`, `paRun @image n s` starts
+at PC zero. The same successful prefix determines the bill, operand uses
+by role and index, and word reads and writes matching loads and stores.
+Here `paReadY` and `paWriteResult` each count one use at allowance one.
+The stop retains the PC, state, fetch and unused allowance. A failed attempt
+is not billed as a successful visit. Space needs a function from state to
+live units: net increases and decreases balance, and the peak bounds each
+observed state. This is not a measurement of resident memory.
+
+See [ModelIndex](../FormLang/ModelIndex.form) for the Form dependencies.
+A prefix does not imply termination. Add a result, exact price or budget
+claim when needed, as below.
+
 ### Specify the result, derive the work
 
 Check [ResultSum](../FormLang/ResultSum.form) with
@@ -414,10 +442,34 @@ Form generates the comparison from the **implementation it is compiling**.
 For each ordinary procedure it compares the entry and cut bodies with the
 named plans or inline contracts. For each reflected word it checks the named proof against the
 actual function and the specified result. A new source hash cannot discharge
-either comparison. Checking one root validates the profile inventory but
-not the bodies of its peers. A system builder must check every linked root
-against the same pinned profile. These checks enforce the stated models,
-not that their composition satisfies an unstated system-wide property.
+either comparison. On the verified path Form checks the root's membership
+and every listed peer, even unused and raw modules. An edit to an uncalled
+peer can therefore reject the root with `architecture source closure differs`.
+Without `--architecture` the source chooses the profile. Checking membership
+does not establish that this is the profile you intended. Pin it independently
+when that matters. Neither check proves an unstated system-wide property.
+
+Try `./form --model examples/flow/composed/Composed.form`. Each module's
+assembly follows an `assembly INDEX BYTE_COUNT` header in profile order,
+starting at 1. The system work report follows the assembly. For separate
+files use `./form --assembly-set --architecture "$pin" A.form out` with
+a v2 pin as below and an existing empty directory. For inventory `A B`
+this writes `A.s` and `B.s`, not just the requested root.
+
+Read `ops=` and `effects=` together, one character from each per emitted
+instruction in order. For example `ops=kOy effects=rlt` pairs `k` with
+`r`, `O` with `l` and `y` with `t`. The raw catalog lists each machine
+body once in module order, with exports locating entries by zero-based
+instruction index. Recording instructions does not prove raw behavior.
+Work summaries concern finite returning paths, not cycles or termination.
+
+[SystemAccount](../FormLang/SystemAccount.form) relates uses, byte traffic,
+space and dependency costs to one linked execution prefix. Supply the input,
+permissions, raw behavior, interrupts and environment. External accesses,
+live units and prices also need policies. Unresolved dependencies remain
+visible as cuts: `sdCharge` requires proof of settlement. Infinite execution
+implies unbounded work in the model, not eventual return, a numeric system
+budget or coverage of unspecified hardware.
 
 The production [builder](../scripts/kernel/Build.form) uses the form
 `--architecture '2:SHA256 Entry Supervisor ...'`. Replace `SHA256` with the

@@ -106,14 +106,19 @@ implementation it prices. Each Form `pc=` row ends with all four unsigned
 initial state, one step gives one successful instruction and no loads,
 stores, branches or flushes. More generally, `paRun` computes a prefix
 from the image, step budget and state. `paAccounted` proves exact prefix
-accounting, including read and write totals. A failing attempt is separate.
-The budget is not a termination proof, and resource units are inputs, not
-measured prices.
+accounting, including read and write totals, successful visits by register
+and role, and peak live units for a supplied state measurement. A failing
+attempt is separate. The budget is not a termination proof.
 
-`ModelIndex` checks the installed program and kernel model library together,
-including fault and resource conservation proofs. This checks definitions
-and theorems, not a running kernel. Device responses, external code and
-hardware timing still depend on the environment.
+`ModelIndex` checks the program and system model libraries together, not a
+running kernel. For linked system code, `sqFrom` and `sqAccounted` connect
+execution, traffic, register use, live space and dependencies to one history.
+The permission policy, external and interrupt behavior, dependency witnesses
+and their prices are inputs. `sdBill` counts known work; inspect `sdCuts` for
+unresolved dependencies. `sdCharge` requires a proof of zero cuts. In
+`SystemSettlementLaws`, `sdDemoCharge` includes a child and a world event
+(1 + 2 + 4 = 7). Settlement concerns the chosen prefix, not termination,
+physical memory, device latency or processor cycles.
 
 ## Prove a work limit
 
@@ -276,14 +281,19 @@ For branching or looping code, add the called work and follow one successor
 per visit. Ranges are structural bounds, not necessarily attainable extrema.
 These figures describe finite returning paths, not termination or elapsed time.
 
-With multiple modules, pass the same ordered profile to `--cost` to check
-and price the whole list, once per module. Without it, a query for one
-module leaves calls into its peers symbolic. A row's `call=` names the
-callee, not a second flat fee. `repeat=2:next` means `k` counts selections
-of row 2's fallthrough edge. For `symbolic`, no number is claimed; use
-the row graph with the actual call and branch counts. Raw interfaces
-remain unpriced. These procedures use native x86-64 counts, not Form ISA
-instructions or clock cycles.
+For a multi-module version 2 architecture, all declared peers must pass,
+even when checking one module and even if a peer is unused. Use the same
+ordered pin for `--cost` and `--model`. To emit the whole set at once, run
+`./form --assembly-set --architecture "$pin" A.form out` with that explicit
+pin and a fresh empty directory `out`. This checks the set before emitting
+one assembly file per module and reports the work for the set.
+
+A row's `call=` names the callee, not a second flat fee. `repeat=2:next`
+means `k` counts selections of row 2's fallthrough edge. For `symbolic`, no
+number is claimed; use the graph with the actual call and branch counts.
+Raw instruction effects are explicit; the work they cause outside this
+machine needs an environment model. These procedures use native x86-64
+counts, not Form ISA instructions or clock cycles.
 
 The builder pins the profile version, SHA-256 of `Model.form` and ordered
 module names. For this single module with no imports, the profile pins the

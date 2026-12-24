@@ -81,6 +81,14 @@ MUTATIONS = {
     'AccountSum': [
         ('ProgramCharge', 'pcPlain : Cost := mk one', 'pcPlain : Cost := mk two', 'pcScalarLaw'),
         ('AccountSum', 'result = x + y', 'result = x + x', 'resultCorrect'),
+        ('AccountSum', 'Eq Nat one (puCount puScalarRead', 'Eq Nat two (puCount puScalarRead', 'paReadY'),
+    ],
+    'SystemSettlementLaws': [
+        ('SystemSettlement', 'sdBill f g t', 'sdBill f (fun (id : Nat) (a : NList) => zero) t', 'sdDemoCharge'),
+        ('SystemSettlementLaws', '(sdDemo three) sdDemoClosed', '(sdDemo two) sdDemoClosed', 'sdDemoCharge'),
+    ],
+    'SystemAccount': [
+        ('SystemAccount', 'sdConserve f g plan d code h', 'sdConserve f g plan d code (spRun step zero c)', 'sqDerive'),
     ],
     'ProgramUseLaws': [
         ('ProgramUse', 'add (puHit role k f) r', 'add (puHit role zero f) r', 'puRoleReplayCorrect'),
@@ -203,7 +211,7 @@ def main():
                 check(form, directory, root)
         for root in ('ProgramPrefixContracts', 'SystemWord', 'SystemBits', 'SystemRam', 'SystemExec', 'SystemModel',
                      'SystemProgress', 'SystemRegisters', 'SystemImage', 'ProgramFootprint',
-                     'SystemUse', 'SystemDependency', 'ProgramUse', 'ProgramProgress',
+                     'SystemUse', 'SystemDependency', 'SystemSettlement', 'ProgramUse', 'ProgramProgress',
                      'SystemRelative', 'SystemLink', 'SystemEncoding'):
             stage(directory, root)
             check(form, directory, root)

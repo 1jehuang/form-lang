@@ -316,8 +316,9 @@ def model_inventory(kit, gate):
 
 
 def model_control(work, kit):
-    for root, witnesses in [('AccountSum', ('account', 'paUsage', 'paPrice')),
-                            ('ModelIndex', ('paAccounted', 'exDeniedFault', 'pxConservation'))]:
+    for root, witnesses in [('AccountSum', ('account', 'paUsage', 'paPrice', 'paReadY', 'paWriteResult')),
+                            ('ModelIndex', ('paAccounted', 'exDeniedFault', 'pxConservation',
+                                            'sqFrom', 'sqAccounted', 'sdStable', 'sdDemoCharge'))]:
         checked = run(kit, '--check', f'FormLang/{root}.form').splitlines()
         for name in witnesses:
             if checked.count(f'checked {name} by term') != 1:
@@ -336,7 +337,11 @@ def model_control(work, kit):
 
 
 def model_refusal(kit, candidate):
-    path = kit/'FormLang/SystemExample.form'
+    for name in ('SystemExample', 'SystemAccount'):
+        reject_model_change(kit, candidate, kit/f'FormLang/{name}.form')
+
+
+def reject_model_change(kit, candidate, path):
     original = path.read_bytes()
     try:
         path.unlink()
@@ -526,6 +531,13 @@ def architecture_control(work, kit):
     pin, ledger = assemble(model)
     expected = assembly.read_bytes()
     args = ('--architecture', pin, 'A.form')
+    batch = root/'out'
+    batch.mkdir()
+    receipt = run(root, '--assembly-set', *args, 'out', executable=kit/'form')
+    if (list(batch.iterdir()) != [batch/'A.s'] or (batch/'A.s').read_bytes() != expected
+            or not receipt.endswith(ledger)):
+        raise AssertionError('batch differs from assembly or work ledger')
+    (batch/'A.s').unlink()
     combined = run(root, '--model', *args, executable=kit/'form').encode()
     if combined != f'assembly 1 {len(expected)}\n'.encode() + expected + ledger.encode():
         raise AssertionError('system model differs from assembly or work ledger')
@@ -536,7 +548,11 @@ def architecture_control(work, kit):
     for plan, error in ((model, 'architecture source closure differs'),
                         (model.replace(digest(source), digest(changed)),
                          'declaration ArchFlow_readSlot failed type checking')):
-        assemble(plan, error)
+        changed_pin, _ = assemble(plan, error)
+        run(root, '--assembly-set', '--architecture', changed_pin, 'A.form', 'out',
+            executable=kit/'form', error=error)
+        if list(batch.iterdir()):
+            raise AssertionError('rejected set emitted assembly')
         if assembly.read_bytes() != expected:
             raise AssertionError('rejected tutorial build overwrote the original assembly')
     print('PASS pinned kit example, stale source and re-pinned wrong load rejected', flush=True)

@@ -1,0 +1,70 @@
+import SystemLink
+import SystemUse
+import SystemAccessLaws
+import SystemSpaceLaws
+import SystemSettlementLaws
+import SystemProgressLaws
+
+# One history for a particular linked image, input and environment. A
+# report is an observation of the machine, not a separately executed tape.
+def sqReport (b : Nat) (l : SiImage) (p : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) : SpStep :=
+  let code := siCode l;
+  spMachine (sxReport code) (sxEval code (siIp b l) p (siRaw raw)) irq env
+
+def sqBytes (code : SxCode) (p : SxPermit) (outside : SaResolve) (h : SpHistory) : SaTrace :=
+  saPrefix (saObserve (sxResolve code p outside)) h saEnd
+
+def sqDeps (code : SxCode) (h : SpHistory) (plan : SdPlan) (d : Nat) : SdTrace :=
+  sdWalk plan (sdExpand plan d) code h
+
+# These are simultaneous facts about the same prefix. In particular a
+# resource at a world edge is priced by the declared contract; unresolved
+# dependencies are still visible to sdCuts. sdCharge requires settlement.
+def SqFacts (code : SxCode) (p : SxPermit) (step : SpStep) (n : Nat) (c : SpConfig)
+    (h : SpHistory) (G : Prop) : Prop :=
+  Eq SpHistory (spRun step n c) h ->
+  (forall (live : SpacePolicy), spaceBalance live h) ->
+  (forall (live : SpacePolicy) (i : Nat), spaceBound live h i) ->
+  (forall (outside : SaResolve), saBalance (sqBytes code p outside h)) ->
+  (forall (r a : SuExternal) (rd : Bit) (k : Nat),
+    Eq Nat (suCount (suVisit code r a) rd k h)
+      (spStream Nat suEnd (suJoin (suVisit code r a) rd k) step n c)) ->
+  (forall (f : SdPrice) (g : SdWorldPrice) (plan : SdPlan) (d : Nat), SdExact f g plan d code h) ->
+  (forall (f : SdPrice) (g : SdWorldPrice) (plan : SdPlan) (d : Nat),
+    Le (spTotal f h) (sdBill f g (sqDeps code h plan d))) ->
+  (forall (plan : SdPlan) (d : Nat), SdFixed (sqDeps code h plan d) (sqDeps code h plan (succ d))) ->
+  (spInfinite step c -> spUnbounded step c) -> G
+
+def SqAccounted (b : Nat) (l : SiImage) : Prop :=
+  forall (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+      (n : Nat) (c : SpConfig) (G : Prop),
+    SqFacts (siCode l) p (siMachine b l p raw irq env) n c (spRun (sqReport b l p raw irq env) n c) G -> G
+
+theorem sqDerive (code : SxCode) (p : SxPermit) (step : SpStep) (n : Nat) (c : SpConfig) (G : Prop) :
+    SqFacts code p step n c (spRun step n c) G -> G :=
+  let h := spRun step n c;
+  fun (use : SqFacts code p step n c h G) =>
+    use (eq_refl h)
+      (fun (live : SpacePolicy) => spaceConservation live h)
+      (fun (live : SpacePolicy) => spaceUpper live h)
+      (fun (outside : SaResolve) => saConservation (sqBytes code p outside h))
+      (fun (r a : SuExternal) (rd : Bit) (k : Nat) =>
+        spProjection Nat suEnd (suJoin (suVisit code r a) rd k) step n c)
+      (fun (f : SdPrice) (g : SdWorldPrice) (plan : SdPlan) (d : Nat) => sdConserve f g plan d code h)
+      (fun (f : SdPrice) (g : SdWorldPrice) (plan : SdPlan) (d : Nat) => sdBound f g plan d code h)
+      (fun (plan : SdPlan) (d : Nat) =>
+        sdFixedWalk plan (sdExpand plan d) (sdExpand plan (succ d)) (sdStable plan d) code h)
+      (spInfiniteWork step c)
+
+# Consume exactly the quantified execution equality proved by imRun for
+# each emitted page in *any* context. Transport includes fault and IRQ edges.
+theorem sqFrom (b : Nat) (l : SiImage) (seen : SiObserved b l) : SqAccounted b l :=
+  fun (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+      (n : Nat) (c : SpConfig) (G : Prop) =>
+    let step := siMachine b l p raw irq env;
+    seen p raw irq env n c (fun (h : SpHistory) => SqFacts (siCode l) p step n c h G -> G)
+      (sqDerive (siCode l) p step n c G)
+
+theorem sqAccounted (b : Nat) (im : SeImage) : SqAccounted b (seLink b im) :=
+  sqFrom b (seLink b im) (seObserved b im)

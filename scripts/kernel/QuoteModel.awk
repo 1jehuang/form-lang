@@ -55,20 +55,22 @@ function page(   i,s,n,h,text,proof) {
     proof="def " h " : SeImage := " s "\ndef imText" n " : NList := " text "\n" \
           "theorem imBytes" n " : Eq NList (seText " h ") imText" n " := refl NList imText" n "\n" \
           "theorem imLink" n " (b : Nat) : Eq NList (siText (seLink b " h ")) imText" n " := seLinkedText b " h "\n" \
-          "theorem imRun" n " (b : Nat) (l r : SeImage) : SiObserved b (seLink b (seAppend l (seAppend " h " r))) := seObserved b (seAppend l (seAppend " h " r))\n"
+          "theorem imRun" n " (b : Nat) (l r : SeImage) : SiObserved b (seLink b (seAppend l (seAppend " h " r))) := seObserved b (seAppend l (seAppend " h " r))\n" \
+          "theorem imAccount" n " (b : Nat) (l r : SeImage) : SqAccounted b (seLink b (seAppend l (seAppend " h " r))) := sqFrom b (seLink b (seAppend l (seAppend " h " r))) (imRun" n " b l r)\n"
     if (!file || size+length(proof)>98000) {
         if (file) close(file)
         file="BoundPage" n ".form"; size=0; print "import BoundDigits" > file
         print file > "pages"
     }
     printf "%s",proof > file; size+=length(proof)
-    print "imBytes" n > "expected"; print "imLink" n > "expected"; print "imRun" n > "expected"
+    print "imBytes" n > "expected"; print "imLink" n > "expected"; print "imRun" n > "expected"; print "imAccount" n > "expected"
     lo+=used; used=0; section=""
 }
 BEGIN {
     rows=row=0
     lib="BoundDigits.form"
     print "import SystemEncoding" > lib
+    print "import SystemAccount" > lib
     print "def iDigit (hi lo : Nat) : Nat := add (mul n256 hi) lo" > lib
     for (i=0;i<256;i++) {
         b=sprintf("%02x",i)

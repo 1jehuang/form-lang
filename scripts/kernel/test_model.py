@@ -66,11 +66,12 @@ def exercise(d, form):
     def check(reject=None):
         log = run(form, '--check', page, reject=reject)
         if not reject:
-            for name in ('imBytes0', 'imLink0', 'imRun0'):
+            for name in ('imBytes0', 'imLink0', 'imRun0', 'imAccount0'):
                 if f'checked {name} by term' not in log:
                     raise AssertionError(log[-500:])
 
     check()
+
     def reject_edits(*edits):
         path = d / page
         source = path.read_text()
@@ -107,8 +108,17 @@ def exercise(d, form):
     (d / 'image').write_text(awk('Model', tiny))
     awk('QuoteModel', 'c3\n', 'image', '-')
     check()
-    source = (d / page).read_text()
-    (d / page).write_text(source.replace('icc3', 'ic00', 1))
+    # Same tiny return, but with an execution proof for the wrong context.
+    path = d / page
+    source = path.read_text()
+    changed = source.replace('(imRun0 b l r)', '(imRun0 b r l)')
+    if changed == source:
+        raise AssertionError('missing execution receipt')
+    path.write_text(changed)
+    check('declaration imAccount0 failed type checking')
+    path.write_text(source)
+    check()
+    path.write_text(source.replace('icc3', 'ic00', 1))
     check("declaration imBytes0 failed type checking")
     (d / page).write_text(source)
     check()
