@@ -41,6 +41,16 @@ BAD = {
     'Opaque': ': Holds (keep truth (flip folded)) by term decide',
 }
 
+# These proofs now have symbolic implementations in the library. Also run
+# the original computations: sharing delayed *arguments* in the head machine
+# alone can repeat the same applications until the declaration runs out of
+# fuel. This is not a request to evaluate a value outside the kernel.
+REPLAY = '''import RamReplayMissQ
+theorem replayFresh : Holds (rfrChk rfr213) := decide
+theorem replayMiss : Holds (rqChk rfr213) := decide
+theorem replayPast : Holds (notB (rfrChk (succ rfr213))) := decide
+'''
+
 
 def main(checker):
     with tempfile.TemporaryDirectory() as tmp:
@@ -49,7 +59,7 @@ def main(checker):
             path = Path(tmp) / f'{name}.form'
             reject = name in BAD
             path.write_text(BASE + ('theorem rejected ' + body + '\n' if reject else body))
-            result = subprocess.run([checker, '--check', path.name], cwd=tmp,
+            result = subprocess.run([checker, '--check', path.name], cwd=tmp, env={'PATH': ''},
                                     text=True, capture_output=True, timeout=30)
             if reject:
                 expected = f'{path.name}:{len(BASE.splitlines()) + 1}: declaration rejected failed type checking'
@@ -59,7 +69,16 @@ def main(checker):
                       'checked checkBig by term' in result.stdout.splitlines())
             if not ok:
                 raise SystemExit(f'{name}: unexpected exit {result.returncode}\n{result.stdout[-300:]}{result.stderr}')
-    print('PASS: closed head conversion, fallback and mismatch controls')
+        for source in (ROOT / 'FormLang').glob('*.form'):
+            shutil.copyfile(source, Path(tmp) / source.name)
+        (Path(tmp) / 'Replay.form').write_text(REPLAY)
+        result = subprocess.run([checker, '--check', 'Replay.form'], cwd=tmp, env={'PATH': ''},
+                                text=True, capture_output=True, timeout=180)
+        if (result.returncode or result.stderr or
+                any(f'checked {goal} by term' not in result.stdout.splitlines()
+                    for goal in ('replayFresh', 'replayMiss', 'replayPast'))):
+            raise SystemExit(f'replay: unexpected exit {result.returncode}\n{result.stdout[-300:]}{result.stderr}')
+    print('PASS: closed head conversion, shared application fallback, replay and mismatch controls')
 
 
 if __name__ == '__main__':
