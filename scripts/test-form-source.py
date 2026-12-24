@@ -14,7 +14,7 @@ def declarations(text):
     return sum(line.lstrip().startswith(('theorem ', 'def ')) for line in text.splitlines())
 
 
-def flow_cases(case, start, header):
+def flow_cases(case, start, header, tmp):
     # Profile order differs from execution order for both calls and addresses.
     source = 'import Words\n' + header + '''space src 16
 space dst 16
@@ -70,10 +70,10 @@ def Route (V R : Type1) (lit : W64 -> V) (ret : V -> R)
              '--check', reject=True)
     loop = source.replace('if z', 'again:\nif z').replace('skip:\nreturn x', 'skip:\ngoto again')
     case(loop, profile, '--check', reject=True)
-    cut_cases(case, start, header)
+    cut_cases(case, start, header, tmp)
 
 
-def cut_cases(case, start, header):
+def cut_cases(case, start, header, tmp):
     # Entry falls through. Backedges pass the *new* x and y; the call
     # reads the old x even though it assigns to x. The done edge exits.
     run = 'import Words\n' + header + '''const last 18446744073709551615
@@ -134,8 +134,15 @@ def Step {args}
     sealed = (profile.replace('architecture 1', 'architecture 2')
               .replace('module A -', f'module A {a}').replace('module B -', f'module B {b}')
               .replace('-----', '-----/-----') + 'flow tick Last\n')
+    # Strict closure checks every peer, even when only A emits a frame.
+    pin = sha256(sealed.encode()).hexdigest() + ' A B'
+    sibling = tmp/'B.form'
+    sibling.write_text(peer.replace('return f', 'return e'))
+    case(run, sealed, '--proof-frame', pin=pin, reject=b'architecture source closure differs')
+    sibling.unlink()
+    case(run, sealed, '--proof-frame', pin=pin, reject=b'could not read regular source file')
+    sibling.write_text(peer)
     for name, text in [('A', run), ('B', peer)]:
-        pin = sha256(sealed.encode()).hexdigest() + ' A B'
         case(text, sealed, '--proof-frame', name=name, pin=pin)
         for skip in (first + cut, 'flow tick Last\n', '-----/'):
             reduced = sealed.replace(skip, '')
@@ -284,7 +291,7 @@ def architecture_cases(tmp):
          reject=b'declaration ArchLocal_bar failed type checking')
 
     (tmp/'Words.form').write_bytes((ROOT/'scripts/kernel/Words.form').read_bytes())
-    flow_cases(case, start, header)
+    flow_cases(case, start, header, tmp)
     word_relation_cases(case, header)
     # Reflected words are the entire program; no placeholder data or proc.
     words = 'import Words\n' + header
@@ -339,6 +346,7 @@ def architecture_cases(tmp):
     partial = profile.replace('module A -', f'module A {a}')
     pinned = partial.replace('module B -', f'module B {b}')
     pin = digest(pinned)
+    (tmp/'B.form').write_text(callee)
     assembly = case(imported, pinned, pin=pin)
     case(callee, pinned, name='B', pin=pin)
     assert case(imported, pinned, pin=pin + ' A B') == assembly
