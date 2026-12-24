@@ -1,0 +1,73 @@
+import KernelHeadBoundary
+
+def keBranch (ok : N -> Bit) (x : N) (r : ProgRow) : Bit :=
+  pick Bit (neq (prOp r) (n1 (n1 (n1 nz)))) (ok (keJump x (prD r) (prA r)))
+    (pick Bit (neq (prOp r) (n0 (n1 (n1 nz)))) (ok (keJump x (prA r) (prB r))) yes)
+
+theorem ke_branch (ok : N -> Bit) (P : Nat -> Prop) (sound : KeRefines ok P) (x : N) (r : ProgRow)
+    (next : P (succ (val x))) :
+    Holds (keBranch ok x r) -> khEdges P (val x) r :=
+  let u := keJump x (prD r) (prA r);
+  let v := keJump x (prA r) (prB r);
+  let j := khTarget (val x) (prD r) (prA r);
+  let c := khTarget (val x) (prA r) (prB r);
+  let branch := neq (prOp r) (n0 (n1 (n1 nz)));
+  let b := pick Bit branch (ok v) yes;
+  let L := P (succ (val x));
+  let R := pick Prop branch (P c) Truth;
+  ke_if (ok u) b (P j) (And L R)
+    (fun (h : Holds (ok u)) => ke_jump x (prD r) (prA r) P (sound u h))
+    (fun (t : Holds b) => @and_intro L R next
+      (ke_if (ok v) yes (P c) Truth
+        (fun (z : Holds (ok v)) => ke_jump x (prA r) (prB r) P (sound v z))
+        (fun (z : Holds yes) => truth) branch t))
+    (neq (prOp r) (n1 (n1 (n1 nz))))
+
+# A single bound covers every implicit successor, including the guard entry.
+def KeNext (P : Nat -> Prop) (p : Program) (x : N) : Prop :=
+  forall (i : Nat), Lt i (prLen p) -> P (add (val x) (succ i))
+def keBranches (ok : N -> Bit) : Program -> N -> Bit :=
+  prRec (fun (p : Program) => N -> Bit) (fun (x : N) => yes)
+    (fun (r : ProgRow) (p : Program) (tail : N -> Bit) (x : N) =>
+      andB (keBranch ok x r) (tail (bnInc x)))
+
+theorem ke_branch_region (ok : N -> Bit) (P : Nat -> Prop) (sound : KeRefines ok P) :
+    forall (code : Program) (x : N), KeNext P code x -> Holds (keBranches ok code x) -> KeRegion P code (val x) :=
+  let C := fun (code : Program) => forall (x : N), KeNext P code x -> Holds (keBranches ok code x) -> KeRegion P code (val x);
+  prInd C
+    (fun (x : N) (n : KeNext P prNil x) (u : Holds yes) (i : Nat) (s : ProgState) (h : Lt i zero) =>
+      holds_no h (khAt P (prScalar (add (val x) i) (khRow prNil i) s)))
+    (fun (r : ProgRow) (p : Program) (ih : C p) (x : N) (n : KeNext P (prCons r p) x) (h : Holds (keBranches ok (prCons r p) x)) =>
+      ke_and (keBranch ok x r) (keBranches ok p (bnInc x)) h (KeRegion P (prCons r p) (val x))
+        (fun (a : Holds (keBranch ok x r)) (b : Holds (keBranches ok p (bnInc x))) =>
+          ke_cons P r p x (ke_branch ok P sound x r (n zero decide) a)
+            (ih (bnInc x) (fun (i : Nat) (l : Lt i (prLen p)) =>
+              @eq_symm Nat (add (val (bnInc x)) (succ i)) (add (val x) (succ (succ i)))
+                (ke_shift x (succ i)) P (n (succ i) l)) b)))
+
+theorem ke_branches (code : Program) (f g d r pop : N)
+    (start : Lt (val pop) (val f)) (bad : Lt (val pop) (val d)) (back : Lt (val pop) (val r))
+    (size : Eq Nat (add (val f) (prLen code)) (val g))
+    (check : Holds (keBranches (keAllow f g d r) code f)) :
+    KeRegion (fun (i : Nat) => And (Lt (val pop) i) (KeDest (val f) (val g) (val d) (val r) i)) code (val f) :=
+  let P := KeDest (val f) (val g) (val d) (val r);
+  let past := fun (i : Nat) => Lt (val pop) i;
+  ke_branch_region (keAllow f g d r) (fun (i : Nat) => And (past i) (P i))
+    (fun (x : N) (h : Holds (keAllow f g d r x)) =>
+      let i := val x;
+      let t := ke_dest f g d r x h;
+      @and_intro (past i) (P i)
+        (t (past i)
+          (fun (v : And (Le (val f) i) (Le i (val g))) => v (past i)
+            (fun (a : Le (val f) i) (b : Le i (val g)) => le_trans (succ (val pop)) (val f) i start a))
+          (fun (v : Or (Eq Nat i (val d)) (Eq Nat i (val r))) => v (past i)
+            (fun (e : Eq Nat i (val d)) => @eq_symm Nat i (val d) e past bad)
+            (fun (e : Eq Nat i (val r)) => @eq_symm Nat i (val r) e past back))) t)
+    code f
+    (fun (i : Nat) (h : Lt i (prLen code)) =>
+      let j := add (val f) (succ i);
+      let l := le_add_r (val f) (succ i);
+      let u := size (fun (k : Nat) => Le j k) (add_le_add_l (succ i) (prLen code) (val f) h);
+      @and_intro (past j) (P j) (le_trans (succ (val pop)) (val f) j start l)
+        (@or_inl (And (Le (val f) j) (Le j (val g))) (Or (Eq Nat j (val d)) (Eq Nat j (val r)))
+          (@and_intro (Le (val f) j) (Le j (val g)) l u))) check
