@@ -2,7 +2,8 @@
 # Input: count followed by (action, operand) pairs. Each declaration builds its
 # target and witness separately. No inferred types or equality answers are input.
 # Output: (declaration count, 1) or (first failed declaration, 0).
-registers pc end sp floor ctx globals heap fuel op arg tag a b node sub cut lift k p q slots
+# Put common local names in the one-digit homes of the serialized ISA.
+registers p k q node sub b a cut lift tag sp arg heap fuel op hp pc ctx globals slots floor end lim
 
 # Memory addresses are word offsets. Context frames contain (prior floor,
 # domain, domain sort). Operand stack carries (normal term, normal type).
@@ -1072,6 +1073,7 @@ goto checked
 # the attempt and normalize both original sides with delta (memoized per
 # node), then run the same eta and proof-irrelevant comparison once more.
 convert_nf:
+[1596508] = 0
 if [9928] != 0 goto reject
 [9939] = [9908]
 [9940] = [9903]
@@ -1107,6 +1109,12 @@ node = [k - 2]
 [9941] = [k - 1]
 k = k - 2
 if node == [9941] goto lazy_pop
+# A literal constructor on one side gives a particularly cheap demand:
+# only the other side's head is needed. This is independent of names,
+# the surface tactic and the spelling of the enclosing predicate.
+if [node] == 8 goto wh_left
+p = [9941]
+if [p] == 8 goto wh_right
 # Spines: a = left head, sub = left length; b = right head, cut = right.
 lazy_spines:
 a = node
@@ -2112,6 +2120,418 @@ goto memo_resume
 proposal_ready:
 [9961] = node
 goto halt
+# Closed head conversion. Only compare to the identical argument-free
+# constructor after ordinary delta, beta and non-indexed iota. Never
+# inspect an opaque body, erase an argument, or equate two closures.
+# Unsupported heads and resource pressure go back to lazy_spines.
+# The immutable kernel nodes are below heap. Scratch above heap is
+# discarded on every exit, including failure. k grows only above the
+# pending comparison. 1596464..1596509 are above the quotient tables.
+wh_left:
+p = node
+q = [9941]
+goto wh_start
+wh_right:
+q = node
+wh_start:
+# For a literal function argument the ordinary hash-consed converter
+# can share *applications* of that function as well as its arguments.
+# Prefer it for this comparison, without committing the retry to it.
+if [9966] != 0 goto wh_try
+if [1596508] != 0 goto lazy_spines
+if [q] < 4 goto wh_try
+if [q] > 5 goto wh_try
+sub = [q + 2]
+if [sub] != 3 goto wh_try
+[1596508] = 1
+goto lazy_spines
+wh_try:
+if [q + 5] != 1048576 goto lazy_spines
+sub = [p + 2]
+if [sub] != 0 goto lazy_spines
+sub = [sub + 3]
+if [sub + 2] != 0 goto lazy_spines
+if heap > 16000000 goto lazy_spines
+if k + globals >= 2499800 goto lazy_spines
+# Save most of a speculative choice point for other ways of resolving
+# the pair. Outside a choice, or on retry, use its ordinary fuel floor.
+[1596509] = [9932]
+if [9932] == 0 goto wh_floor
+if [9966] != 0 goto wh_floor
+if [1596509] >= fuel - 200000 goto wh_floor
+[1596509] = fuel - 200000
+wh_floor:
+[1596464] = node
+[1596465] = k
+[1596466] = arg
+[1596467] = p
+# Two equal semispaces, each holding records of four words.
+hp = heap
+cut = 300000
+wh_size:
+if heap + cut + cut + cut + cut > 16600000 goto wh_space
+cut = cut + cut
+goto wh_size
+wh_space:
+lim = hp + cut
+[1596468] = cut
+[1596469] = lim
+# A folded global always denotes the same closed term for the duration
+# of this comparison. Share its thunk across environments, not across
+# comparisons. Zero slots before use, even on dirty memory. They are
+# roots in precisely the same range as the continuation entries.
+[1596507] = k + globals
+wh_clear:
+if k == [1596507] goto wh_run
+[k] = 0
+k = k + 1
+goto wh_clear
+wh_run:
+[k] = 0
+k = k + 1
+node = q
+a = 0
+# node with environment a. An environment is a list of cells
+# (argument, tail, shared subterms, 0), newest binder first. Pending
+# arguments are on k with the first argument on top. The only other
+# entries end in 0 (done), 1 (save forced head) or 2 (iota major).
+wh_expr:
+if k >= 2499800 goto wh_drop
+if hp + 160 > lim goto wh_collect_expr
+if fuel <= [1596509] goto wh_drop
+fuel = fuel - 1
+tag = [node]
+if tag == 4 goto wh_app
+if tag == 5 goto wh_app
+if tag == 1 goto wh_local
+if tag == 3 goto wh_lambda
+if tag == 10 goto wh_global
+if tag == 8 goto wh_literal
+if tag != 9 goto wh_drop
+wh_literal:
+a = 0
+b = 0
+goto wh_value
+wh_global:
+p = [node + 1]
+node = [9998 + p + p]
+if node == 0 goto wh_drop
+a = 0
+if [node] < 4 goto wh_expr
+if [node] > 5 goto wh_expr
+q = [1596465] + p - 1
+p = [q]
+if p != 0 goto wh_force
+p = hp
+hp = hp + 4
+[q] = p
+[p] = node
+[p + 1] = 0
+[p + 2] = 0
+[p + 3] = 0
+goto wh_force
+wh_local:
+q = [node + 1]
+p = a
+wh_local_walk:
+if p == 0 goto wh_drop
+if q == 1 goto wh_local_found
+p = [p + 1]
+q = q - 1
+goto wh_local_walk
+wh_local_found:
+p = [p]
+goto wh_force
+wh_app:
+q = [node + 2]
+if [q] != 1 goto wh_delay
+sub = [q + 1]
+p = a
+wh_var_walk:
+if p == 0 goto wh_drop
+if sub == 1 goto wh_var_found
+p = [p + 1]
+sub = sub - 1
+goto wh_var_walk
+wh_var_found:
+p = [p]
+goto wh_push
+# Beta-normal input can use one let-bound expression many times. Reuse
+# its thunk only at the identical node in the identical environment.
+wh_delay:
+if [q] >= 8 goto wh_direct
+if [q + 5] == 0 goto wh_direct
+if a == 0 goto wh_new
+lift = [a + 2]
+sub = 64
+wh_lookup:
+if lift == 0 goto wh_new
+if [lift] == q goto wh_hit
+sub = sub - 1
+if sub == 0 goto wh_new
+lift = [lift + 2]
+goto wh_lookup
+wh_hit:
+p = [lift + 1]
+goto wh_push
+wh_direct:
+p = q
+goto wh_push
+wh_new:
+p = hp
+hp = hp + 4
+[p] = q
+[p + 1] = a
+[p + 2] = 0
+[p + 3] = 0
+if [q + 5] != 1048576 goto wh_remember
+[p + 1] = 0
+wh_remember:
+if a == 0 goto wh_push
+[hp] = q
+[hp + 1] = p
+[hp + 2] = [a + 2]
+[hp + 3] = 0
+[a + 2] = hp
+hp = hp + 4
+wh_push:
+[k] = p
+k = k + 1
+node = [node + 1]
+goto wh_expr
+# A thunk (term, env, 0, 0) updates to a lambda with its environment
+# or a constructor/recursor with its reversed spine and exact length b.
+# A nonzero last word delays an application to a recursive field.
+wh_force:
+if k >= 2499800 goto wh_drop
+if fuel <= [1596509] goto wh_drop
+fuel = fuel - 1
+if p >= heap goto wh_thunk
+# Immutable closed nodes can serve directly as thunks.
+node = p
+a = 0
+goto wh_expr
+wh_thunk:
+node = [p]
+a = [p + 1]
+b = [p + 2]
+if [p + 3] != 0 goto wh_hyp
+if [node] == 3 goto wh_value
+if [node] == 8 goto wh_spine
+if [node] == 9 goto wh_spine
+[k] = p
+[k + 1] = 1
+k = k + 2
+goto wh_expr
+wh_spine:
+if b != 0 goto wh_value
+a = 0
+goto wh_value
+wh_hyp:
+[k] = p
+[k + 1] = 1
+[k + 2] = [p + 3]
+k = k + 3
+goto wh_value
+wh_value:
+if k >= 2499800 goto wh_drop
+if hp + 160 > lim goto wh_collect_value
+p = [k - 1]
+if p == 0 goto wh_answer
+if p == 1 goto wh_update
+if p == 2 goto wh_iota
+if [node] == 3 goto wh_beta
+if [node] == 8 goto wh_extend
+if [node] != 9 goto wh_drop
+q = [node + 1]
+# The ordinary rewriter instantiates separate indices in recursive
+# calls. Never reuse the parent's indices for a recursive field.
+if [q + 3] != 0 goto wh_drop
+sub = [q] + [q + 2] + 1
+if b == sub goto wh_major
+if b > sub goto wh_drop
+wh_extend:
+[hp] = p
+[hp + 1] = a
+[hp + 2] = 0
+[hp + 3] = 0
+a = hp
+hp = hp + 4
+k = k - 1
+b = b + 1
+goto wh_value
+wh_lambda:
+b = 0
+p = [k - 1]
+if p <= 2 goto wh_value
+wh_beta:
+[hp] = p
+[hp + 1] = a
+[hp + 2] = 0
+[hp + 3] = 0
+a = hp
+hp = hp + 4
+k = k - 1
+node = [node + 2]
+goto wh_expr
+wh_update:
+k = k - 2
+p = [k]
+[p] = node
+[p + 1] = a
+[p + 2] = b
+[p + 3] = 0
+goto wh_value
+wh_major:
+[k - 1] = node
+[k] = a
+[k + 1] = 2
+k = k + 2
+goto wh_force
+wh_iota:
+k = k - 3
+if [node] != 8 goto wh_drop
+p = [node + 2]
+q = [k]
+q = [q + 1]
+if [p + 3] != q goto wh_drop
+if [q + 3] != 0 goto wh_drop
+if [p] + [q + 2] != b goto wh_drop
+if [p] > 32 goto wh_drop
+# Same minor and recursive field test as iota_head / iota_family.
+sub = [q] - [p + 2] - 1
+lift = [k + 1]
+wh_minor:
+if lift == 0 goto wh_drop
+if sub == 0 goto wh_selected
+lift = [lift + 1]
+sub = sub - 1
+goto wh_minor
+wh_selected:
+[1596470] = [lift]
+if [p] == 0 goto wh_apply_minor
+[1596471] = [k]
+[1596472] = [k + 1]
+[1596473] = [q] + [q + 2] + 1
+arg = [q + 1]
+arg = [9998 + arg + arg]
+tag = [p + 1]
+tag = [9999 + tag + tag]
+sub = [q + 2]
+wh_params:
+if sub == 0 goto wh_fields
+tag = [tag + 2]
+sub = sub - 1
+goto wh_params
+wh_fields:
+sub = 0
+wh_field:
+if sub == [p] goto wh_hyps
+lift = [tag + 1]
+wh_domain:
+if [lift] != 4 goto wh_mark
+lift = [lift + 1]
+goto wh_domain
+wh_mark:
+[1596474 + sub] = lift
+tag = [tag + 2]
+sub = sub + 1
+goto wh_field
+# Last to first on the stack, so the minor sees fields in order,
+# followed by exactly one recursive call per recursive field in order.
+wh_hyps:
+lift = a
+wh_next_hyp:
+if sub == 0 goto wh_args
+if lift == 0 goto wh_drop
+sub = sub - 1
+if [1596474 + sub] != arg goto wh_skip_hyp
+[hp] = [1596471]
+[hp + 1] = [1596472]
+[hp + 2] = [1596473]
+[hp + 3] = [lift]
+[k] = hp
+hp = hp + 4
+k = k + 1
+wh_skip_hyp:
+lift = [lift + 1]
+goto wh_next_hyp
+wh_args:
+sub = [p]
+wh_arg:
+if sub == 0 goto wh_apply_minor
+[k] = [a]
+k = k + 1
+a = [a + 1]
+sub = sub - 1
+goto wh_arg
+wh_apply_minor:
+p = [1596470]
+goto wh_force
+
+# The only live scratch pointers at a safe point are a and the stack
+# suffix. Every field in every four-word record is initialized. Kernel
+# addresses, lengths and continuation tags are all strictly below heap.
+# No field points into the old space after Cheney's scan reaches hp.
+wh_collect_expr:
+[1596506] = 0
+goto wh_collect
+wh_collect_value:
+[1596506] = 1
+wh_collect:
+[k] = a
+hp = [1596469]
+[1596469] = lim - [1596468]
+lim = hp + [1596468]
+cut = hp
+sub = [1596465]
+wh_roots:
+if sub <= k goto wh_forward
+sub = cut
+wh_scan:
+if sub == hp goto wh_collected
+wh_forward:
+p = [sub]
+if p < heap goto wh_next
+if [p] == 1 goto wh_forwarded
+if hp >= lim goto wh_drop
+[hp] = [p]
+[hp + 1] = [p + 1]
+[hp + 2] = [p + 2]
+# A pointer here only ever heads an environment's optional sharing
+# list. Dropping it does not drop any actual binder or pending thunk.
+if [hp + 2] < heap goto wh_copy
+[hp + 2] = 0
+wh_copy:
+[hp + 3] = [p + 3]
+[p] = 1
+[p + 1] = hp
+hp = hp + 4
+wh_forwarded:
+[sub] = [p + 1]
+wh_next:
+sub = sub + 1
+if sub <= heap goto wh_roots
+goto wh_scan
+wh_collected:
+# Avoid copying the entire live set for a handful of allocations.
+if hp + 64000 > lim goto wh_drop
+a = [k]
+if [1596506] == 0 goto wh_expr
+goto wh_value
+wh_answer:
+if b != 0 goto wh_drop
+if node != [1596467] goto wh_drop
+if k != [1596507] + 1 goto wh_drop
+k = [1596465]
+arg = [1596466]
+goto lazy_pop
+wh_drop:
+node = [1596464]
+k = [1596465]
+arg = [1596466]
+goto lazy_spines
+
 eval_start:
 # Evaluation is untrusted and never re-enters the checker. A separate
 # call-by-need machine evaluates the closed checked value with the same
