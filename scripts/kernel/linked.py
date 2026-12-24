@@ -477,7 +477,7 @@ def check(image, directory=HERE):
 if __name__ == '__main__':
     import argparse
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('--print-sites', action='store_true', help='emit rows for PrintCheck.lean')
+    cli.add_argument('--print-sites', action='store_true', help='emit linked origins for the Form print checks')
     cli.add_argument('image', nargs='?', default=IMAGE, type=Path)
     args = cli.parse_args()
     result = check(args.image.read_bytes())

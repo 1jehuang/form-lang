@@ -279,13 +279,27 @@ It does not bind optional trailing GNU property information, ELF section
 names or the symbol table. It applies to the normal host build, not to a
 standalone invocation of Build in a guest or an image swapped after the build.
 
+Before publication the [print gate](../scripts/kprint/check.sh) checks the
+**actual linked bytes** with the pinned Form host. A fresh directory contains
+only the reviewed imports, proof templates, origin list and byte adapter.
+`od` and [the adapter](../scripts/kprint/quote.awk) are trusted to quote octets
+and offsets for the two callees, four callers and literal range.
+[Form](../FormLang/KPrintWindow.form) reconstructs the lookup tables and
+proves their size and agreement with the file for **every** filling of the gaps.
+The [resident root](../scripts/kprint/Resident.form) checks the four state
+tables, coverage and all origins together, derives `k_check` for each such
+file, and proves the [file-backed trace](../FormLang/KPrintTrace.form) for
+every listed row, including failure when the NUL is unavailable. The gate
+requires complete axiom-free receipts, re-quotes the bytes and rechecks the
+input digests. This complements the full link pin.
+
 From the repository root, after building, run:
 
 ```sh
 python3 -B scripts/kernel/linked.py
 python3 -B scripts/kernel/test_linked.py -v
-lake build FormLang.Backend.X64KernelPrintFrame
-lake env lean --run scripts/kernel/PrintCheck.lean .lake/serverless/form-kernel.elf
+./form --check FormLang/KPrintFrameUse.form
+python3 -B -Werror scripts/kprint/test_print.py .lake/serverless/form-kernel.elf
 ```
 
 The independent checker reads the pinned .form files, not generated assembly.
@@ -303,46 +317,50 @@ For each of six calls to `kPuts`, a backwards walk through every predecessor
 requires an immutable string definition. It checks the linked terminators and
 the loop shape. Across those calls the largest input including NUL is 43 bytes.
 The checker emits **all ten** reaching definitions with `--print-sites`,
-including five feeding one shared error call. For each, the Lean
-[site checker](../FormLang/Backend/X64KernelPrintSites.lean) reads the
+including five feeding one shared error call. The controls compare that report
+with the [reviewed inventory](../scripts/kprint/sites.txt). For each, the Form
+[site checker](../FormLang/KPrintSites.form) reads the
 RIP-relative LEA, stack store and argument reload, checks the same frame
 slot and signed CALL target, then compares the payload and NUL with the
-read-only file image. `Site.checked` obtains the input precondition and
+read-only file image. `kp_checked` obtains the input precondition and
 43-read bound from these checks under the named data mapping. The regression
 rejects 468 one-byte mutations across the ten rows (some offsets recur).
-The source walk proposes rows. The following independent Lean check derives
+The source walk proposes rows. The following independent Form check derives
 their coverage and the value passed in RDI from the intervening caller bytes.
 
-* [Caller](../FormLang/Backend/X64KernelPrintCaller.lean) decodes `kExit`,
+* [Caller](../FormLang/KPrintCaller.form) decodes `kExit`,
   `kernelStart`, `kCheckBudget` and `kernelTrap` at fixed RX offsets. It checks
   four prologues, the bounds and alignment of frame slots, all branch targets
   and both directions of an inventory of 53 direct CALL sites and targets.
-* [Flow](../FormLang/Backend/X64KernelPrintFlow.lean) tracks RAX, RDI and
+* [Flow](../FormLang/KPrintFlow.form) tracks RAX, RDI and
   initially uninitialized locals. Either conditional successor is possible.
   A returning call preserves the private frame, RSP and RBP but can replace
   both volatile registers. An indirect store not shown clear of the locals
   can overwrite **every** initialized local with an arbitrary value.
-* [Reach](../FormLang/Backend/X64KernelPrintReach.lean) checks the entry,
+* [Reach](../FormLang/KPrintReach.form) checks the entry,
   successor closure and definite initialization of every local read separately
-  from the bounded search. `every_call` covers any finite prefix reaching
+  from the bounded search. `kr_every_call` covers any finite prefix reaching
   `kPuts`: RDI is the row's pointer and the same path contains the LEA,
-  save and matching reload, in order. Conversely `every_row` supplies a
+  save and matching reload, in order. Conversely `kr_every_row` supplies a
   path for each row, not just some row with equal bytes. These are paths
   in the effect model, not proofs that particular branches occur at boot.
 
-[PrintCheck](../scripts/kernel/PrintCheck.lean) visited all 580 decoded
-blocks in 1,150 tagged states, including 21 states at the six print sites.
-It rejected 14 isolated byte changes that still passed the snippet checks,
-each of ten omitted definitions and a banner overwritten before the shared
-call. Changing an irrelevant immediate can pass this check. Keep the full
-link pin and independent translation check.
+[Coverage](../FormLang/KPrintCoverage.form) checks all 580 decoded PCs in
+1,150 tagged states, including 21 states at the six print sites. The
+[controls](../scripts/kprint/test_print.py) prove that the executable
+`krCheckN` refuses 14 isolated byte changes that still pass the snippet
+checks, each of ten omitted definitions and a banner overwritten before
+the shared call. A timeout is not a refusal proof. Changing an irrelevant
+immediate passes this check. Keep the full link pin and independent
+translation check.
 
-[KernelPrint](../FormLang/Backend/X64KernelPrint.lean) models the 78 bytes of
-`kPuts` and 17 bytes of `putByte`. `PrintCheck` compares both ranges in this
+[KernelPrint](../FormLang/KPrintCore.form) models the 78 bytes of
+`kPuts` and 17 bytes of `putByte`. Form compares both ranges in this
 ELF and rejects a low-bit flip at each of the 95 offsets. For any accepted
-image, `fetch_at` establishes the exact file slice for each dynamic fetch.
+image, [`kp_fetch_at`](../FormLang/KPrintFile.form) establishes the exact file
+slice for each dynamic fetch.
 Given a stable readable NUL-terminated input of length *n* excluding NUL,
-[linked](../FormLang/Backend/X64KernelPrintCost.lean) proves return with
+[`kp_linked`](../FormLang/KPrintLinked.form) proves return with
 RAX zero and restored frame after 23*n* + 14 modeled instructions. It reads
 exactly *n* + 1 input bytes, stays in bounds at every prefix and writes
 `[3, 1, 0, b]` to port 0xe9 per payload byte. Assumptions include the stated
@@ -350,33 +368,35 @@ long-mode instruction meanings, fixed mappings, a private five-word stack
 window with a valid return, no interference or faults and successful OUT.
 It does not prove device delivery or infer safety for arbitrary pointers.
 
-[Ram.installed_safe](../FormLang/Backend/X64KernelPrintMemory.lean) checks
-`Runtime.Memory.Valid` for **every attempted RAM operation** in those two
-bodies, including stack reads and writes from PUSH, CALL, LEAVE and both
-returns. An attempt is selected before the step succeeds. `first_probe`
-exhibits a first-byte attempt even on missing input, and `invalid_first`
+[`km_installed_safe`](../FormLang/KPrintMemoryUse.form) checks
+[`kmValid`](../FormLang/KPrintMemory.form) for **every attempted RAM operation**
+in those two bodies, including stack reads and writes from PUSH, CALL, LEAVE
+and both returns. An attempt is selected before the step succeeds.
+[`km_first_probe`](../FormLang/KPrintMemoryProbe.form)
+exhibits a first-byte attempt even on missing input, and `km_invalid_first`
 rules out a stale token, dead region or uninitialized first byte. The caller
 must supply live nonoverlapping storage, correct tokens, permissions, a
 readable initialized string span and an aligned 40-byte private stack window.
 Only the caller return is initially present on that stack. A concrete model
 grant is possible for every accepted row, not proof of the machine's mappings.
 
-[Caller.Frame](../FormLang/Backend/X64KernelPrintFrame.lean) requires a live
+[Caller frame](../FormLang/KPrintFrame.form) requires a live
 private stack with an incoming return word, room for the saved BP and local
-frame, and 40 bytes below the post-prologue SP. `header_write` and
-`every_stack_attempt` cover the prologue push, local reads and writes,
+frame, and 40 bytes below the post-prologue SP. `kfr_header_write` and
+`kfr_every_stack_attempt` cover the prologue push, local reads and writes,
 every direct call's return-address write and the LEAVE/RET reads. Given
-one stable mapping and grant for the named read-only data, `installed_safe`
+one stable mapping and grant for the named read-only data,
+[`kfr_installed_safe`](../FormLang/KPrintFrameUse.form)
 restricts the stack grant to the five words below SP and supplies the
 **reached** RDI, BP and decoded continuation to the nested print proof.
-`resume` returns to a checked caller boundary with restored frame registers,
-RAX zero and the observed print results. `row_safe` supplies a model witness
+`kfr_resume` returns to a checked caller boundary with restored frame registers,
+RAX zero and the observed print results. `kfr_row_safe` supplies a model witness
 for each row with a common data and stack grant. The private-frame ABI,
 fixed mappings and projection of instruction effects remain assumptions.
 This does **not** validate unrelated pointer accesses, prove the bodies of
 opaque callees or cover every CPU effect of the four callers.
 
-`Ram.safe_replacement` supplies the same safe implementation across inputs.
+`km_safe_replacement` supplies the same safe implementation across inputs.
 Its **input-byte count** is minimal on each input for any reader correct
 on every terminated string at the given address whose output depends only
 on bytes it probes. The proof changes an unseen byte to shorten or extend

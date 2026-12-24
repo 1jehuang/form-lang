@@ -5,8 +5,10 @@ cd "$(dirname "$0")/.."
 unset FORM_ANCHOR_ROOT
 scripts/kernel/build.sh
 python3 -B -Werror scripts/kernel/test_linked.py -v
-lake build FormLang.Backend.X64KernelPrintFrame
-lake env lean --run scripts/kernel/PrintCheck.lean .lake/serverless/form-kernel.elf
+# The build checked the actual linked image. Check the general frame
+# contracts and prove refusals on individual mutations of that image.
+./form --check FormLang/KPrintFrameUse.form >/dev/null
+python3 -B -Werror scripts/kprint/test_print.py .lake/serverless/form-kernel.elf
 python3 -B -Werror scripts/kernel/test_linked_bytes.py -v
 python3 -B -Werror scripts/kernel/test_object_bytes.py -v
 python3 -B -Werror scripts/kernel/test_rv_bytes.py -v
