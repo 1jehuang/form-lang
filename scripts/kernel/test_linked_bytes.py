@@ -2093,10 +2093,16 @@ class LinkedBytes(unittest.TestCase):
         # Check a source-only change, then change the plan in lockstep.
         trial = self.admitted_binder(self.proof_order('BindLower'), [
             'ArchFlow_blrJob', 'ArchFlow_bindLower_next', 'ArchLaw_dqReady'])
-        source = ('BindLower', 'call bindSubmit source out 0', 'call bindSubmit source source 0')
+        # The first slot submits a directory, no longer one .s per job.
+        source = ('BindLower', 'call bindSubmit source p 0', 'call bindSubmit source source 0')
         trial('ArchFlow_blrJob', source)
         trial('dqRelayStep', source,
-              ('BindLowerFlow', 'use_bindSubmit in_source v_out6', 'use_bindSubmit in_source in_source'))
+              ('BindLowerFlow', 'use_bindSubmit in_source at_blrDirectory', 'use_bindSubmit in_source in_source'))
+        # Compare the input buffer instead of the output against the first
+        # slot. Even a matching flow plan must not let the submission vanish.
+        trial('dqRelayStep',
+              ('BindLower', 'if out != p goto added', 'if source != p goto added'),
+              ('BindLowerFlow', 'eq v_out6 at_blrOutputs', 'eq in_source at_blrOutputs'))
         # The existing outer lower theorem sees this change first.
         trial('bcLower',
               ('BindLower', 'ok = call bindDrain\nif ok != 1', 'ok = call bindDrain\nif ok != 0'),
@@ -2716,7 +2722,7 @@ class LinkedBytes(unittest.TestCase):
         # Make source and ELF agree on a changed dispatch (39 <-> 186).
         # Source equality alone is no longer enough for acceptance.
         script = self.staged_checker()
-        routes = self.work / 'Routes.form'
+        routes = script.parent.parent / 'Routes.form'
         text = routes.read_text()
         marker = 'pid : 39;\n  tid : 186;'
         self.assertEqual(text.count(marker), 1)
@@ -2803,11 +2809,28 @@ class LinkedBytes(unittest.TestCase):
         # omitting the application to the actual code must fail closed.
         self.missing_receipt('Visited', 'installedTraps', 'installedCall')
 
+    def stage_work_gate(self, src):
+        # Let Bash expand the actual pin list, including newly staged inputs.
+        model = src / 'check-model.sh'
+        shutil.copyfile(CHECK.parent.parent / model.name, model)
+        inputs = model.read_text().split('inputs() (', 1)[1].split('\n)', 1)[0]
+        args = inputs.split('sha256sum -- ', 1)[1].rsplit('| sha256sum', 1)[0]
+        paths = subprocess.check_output(['bash', '-c', r"printf '%s\n' " + args], text=True)
+        for item in map(Path, paths.splitlines()):
+            target = self.work / item
+            target.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(item, target)
+        return model
+
     def staged_checker(self):
-        script = self.work / 'machine' / CHECK.name
+        # The linked Binder now has to pass the same work and model checks
+        # even when the kernel source or machine library is the mutant.
+        script = self.work / CHECK
         shutil.copytree(CHECK.parent, script.parent)
+        self.stage_work_gate(script.parent.parent)
+        shutil.copy2('form', self.work / 'form')
         for src in CHECK.parent.parent.glob('*.form'):
-            shutil.copyfile(src, self.work / src.name)
+            shutil.copyfile(src, script.parent.parent / src.name)
         return script
 
     def interpose(self, *, lowering=False, root='', file='', edits=(), control=False, snapshot=False,
@@ -2842,9 +2865,12 @@ def change():
     file.write_text(text)
 
 
-if {lowering!r} and args[1:3] == ['--assembly', '--architecture'] and Path(args[4]).is_absolute():
-    args[4] = str(Path({str(CHECK.parent.parent.resolve())!r}) / Path(args[4]).name)
-    if args[5] == str(file):
+if {lowering!r} and args[1:3] == ['--assembly-set', '--architecture'] and Path(args[4]).is_absolute():
+    # Only the guest set has an absolute source. Do not intercept the
+    # compiler's own Binder. The set writes every .s into this private cwd.
+    assert Path(args[4]).name == 'Entry.form' and args[5] == '.'
+    args[4] = str(Path({str(CHECK.parent.parent.resolve())!r}) / 'Entry.form')
+    if edits:
         subprocess.run(args, check=True)
         change()
         sys.exit(0)
@@ -2951,7 +2977,7 @@ os.execv(form, args)
 
         # The source and the ELF still agree. Starting the real walk at
         # bit 38 instead of 39 must conflict with the four-level profile.
-        src = self.work / 'Pages.form'
+        src = script.parent.parent / 'Pages.form'
         original = src.read_text()
         proc = original.index('proc pgWalk va create\n')
         stmt = original.index('shift = 39\n', proc, original.index('\nend\n', proc))
@@ -3195,16 +3221,7 @@ os.execv(form, args)
         for name in ('build.sh', 'Build.form'):
             shutil.copyfile(CHECK.parent.parent / name, src / name)
 
-        # Let Bash expand the actual pin list, including newly staged inputs.
-        model = src / 'check-model.sh'
-        shutil.copyfile(CHECK.parent.parent / model.name, model)
-        inputs = model.read_text().split('inputs() (', 1)[1].split('\n)', 1)[0]
-        args = inputs.split('sha256sum -- ', 1)[1].rsplit('| sha256sum', 1)[0]
-        paths = subprocess.check_output(['bash', '-c', r"printf '%s\n' " + args], text=True)
-        for item in map(Path, paths.splitlines()):
-            target = self.work / item
-            target.parent.mkdir(exist_ok=True, parents=True)
-            shutil.copyfile(item, target)
+        model = self.stage_work_gate(src)
         adapters = src / 'fip'
         adapters.mkdir()
         for name in ('build.sh', 'link.sh', 'form-os.sh'):
@@ -3299,7 +3316,7 @@ os.execv(form, args)
         # Match a larger kernelStart declaration and a real SUB rsp,imm32.
         # Adding unused slots changes no other offsets, but the entire
         # call tree below this entry now exceeds the fresh-root budget.
-        source = self.work / 'Supervisor.form'
+        source = script.parent.parent / 'Supervisor.form'
         original = source.read_text()
         start = original.index('proc kernelStart mbi\n')
         at = original.index('msg = addr banner\n', start)
@@ -3345,7 +3362,7 @@ os.execv(form, args)
         # Even a correct translation of the wrong message must not
         # satisfy the independent startup postcondition.
         script = self.staged_checker()
-        source = self.work / 'Supervisor.form'
+        source = script.parent.parent / 'Supervisor.form'
         original = source.read_text()
         candidate = self.work / KERNEL.name
         for symbol, text in [('banner', 'Form Kernel: x86_64'),
