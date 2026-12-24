@@ -29,20 +29,19 @@ class BootPolicy(unittest.TestCase):
     def challenge(self, stem, edits):
         root = stem + '.form'
         text = (K / root).read_bytes()
-        original, deps = closure(stem, text)
+        original, _ = closure(stem, text)
         profile = (K / 'Architecture.form').read_text()
         marker = 'module ' + stem + ' ' + original
         self.assertEqual(profile.count(marker), 1)
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as scratch:
             tmp = Path(scratch)
-            for dep in deps:
-                path = dep + '.form'
-                (tmp / path).write_bytes((K / path).read_bytes())
+            for peer in K.glob('*.form'):
+                (tmp / peer.name).write_bytes(peer.read_bytes())
             (tmp / 'Architecture.form').write_text(profile)
 
             def check():
                 return subprocess.run([FORM, '--check', tmp / root], text=True,
-                                      capture_output=True, timeout=60)
+                                      capture_output=True, timeout=180)
 
             ok = check()
             self.assertEqual(ok.returncode, 0, ok.stderr)

@@ -29,12 +29,19 @@ class Newc(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
         cls.addClassCleanup(tmp.cleanup)
         cls.d = Path(tmp.name)
+        for peer in K.glob('*.form'):
+            (cls.d / peer.name).write_bytes(peer.read_bytes())
+        request, = re.findall(r'^string modules "(2:[0-9a-f]{64} .+)"$',
+                              (cls.d / 'Build.form').read_text(), re.M)
+        out = cls.d / 'assembly'
+        out.mkdir()
+        subprocess.run([FORM, '--assembly-set', '--architecture', request, 'Archive.form', out],
+                       cwd=cls.d, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([FORM, '--unverified', '--assembly', cls.d / 'NewcFixture.form',
+                        out / 'NewcFixture.s'], check=True, stdout=subprocess.DEVNULL)
         objects = []
         for stem in ('Archive', 'Names', 'NewcFixture'):
-            flags = ['--unverified'] if stem == 'NewcFixture' else []
-            asm = cls.d / (stem + '.s')
-            subprocess.run([FORM, *flags, '--assembly', K / (stem + '.form'), asm],
-                           check=True, stdout=subprocess.DEVNULL)
+            asm = out / (stem + '.s')
             objects.append(asm.with_suffix('.o'))
             subprocess.run(['as', '-o', objects[-1], asm], check=True)
         cls.exe = cls.d / 'fixture'
@@ -108,8 +115,6 @@ class Newc(unittest.TestCase):
         # Refresh only the private source pin. The independent flow must reject.
         source = (K / 'Archive.form').read_text()
         profile = (K / 'Architecture.form').read_text()
-        for stem in ('Words', 'ArchiveFlow', 'NewcFlow'):
-            (self.d / (stem + '.form')).write_bytes((K / (stem + '.form')).read_bytes())
         for old, new, cut in [('x < 110', 'x < 109', 'record'), ('newcClear next x', 'newcClear next 0', 'record'),
                               ('entries == 8192', 'entries == 8193', 'ordinary'),
                               ('kind != 8192', 'kind != 40960', 'indexName'), ('x = x & 73', 'x = x & 511', 'indexName')]:
@@ -124,7 +129,7 @@ class Newc(unittest.TestCase):
                                                              'module Archive ' + h.hexdigest(), profile))
             r = subprocess.run([FORM, '--check', path], text=True, capture_output=True)
             self.assertNotEqual(r.returncode, 0)
-            self.assertIn('ArchFlow_newcBoot_' + cut, r.stderr + r.stdout)
+            self.assertIn('ArchFlow_newcBoot_' + cut + ' failed', r.stderr + r.stdout)
 
 
 if __name__ == '__main__':
