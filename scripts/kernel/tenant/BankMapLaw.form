@@ -276,8 +276,8 @@ def BankPreflight (V : Type1) (lit : W64 -> V) (plus band bor : V -> V -> V)
   pair a b top -> pair a image top -> pair b image top -> T
 
 # Inline BOTH checked helper plans at their call sites. The only slot rules
-# are boot, read-only archive, private low, private high. Only after all four
-# succeed may we set the paired bit, store the launch state and publish left.
+# are read-only low, writable boot, read-only archive, private low, private
+# high. All five must succeed before setting paired and publishing left.
 def BankMountSpec : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -285,10 +285,11 @@ def BankMountSpec : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (map : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (state vm a b image limit top : V)
-    (same less : V -> V -> Prop) (P Boot Empty Low Both Paired Right Limit Top Vm Live : R -> Prop),
+    (same less : V -> V -> Prop) (P Code Boot Empty Low Both Paired Right Limit Top Vm Live : R -> Prop),
     let z := lit 0x0;
     let one := lit 0x1;
     let start := lit 0x16d000;
+    let split := lit 0x122000;
     let archive := lit 0x400000;
     let separate := fun (x y t : V) (k : V -> R) => Plan_bankSeparate V R lit k eq lt
       plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y t;
@@ -300,7 +301,8 @@ def BankMountSpec : Prop :=
     PortSplit V R same eq P -> PortSplit V R less lt P -> PortSplit V R same eq Both ->
     same one one -> PortNot (same z one) -> P (ret z) ->
     ready (forall (k : V -> R), (forall (v : V), P (k v)) -> P (read64 state (lit 0x10) k)) ->
-    ready (forall (v : V), same v z -> gate P Boot (map vm z z z start a)) ->
+    ready (forall (v : V), same v z -> gate P Code (map vm z (lit 0x2) z split a)) ->
+    gate Code Boot (map vm (lit 0x4) z split (lit 0x4b000) (plus a split)) ->
     gate Boot Empty (map vm (lit 0x2) (lit 0x2) archive (sat limit archive) image) ->
     gate Empty Low (map vm one z start (lit 0x293000) (plus a start)) ->
     gate Low Both (map vm (lit 0x3) z limit (sat top limit) (plus a limit)) ->
@@ -318,10 +320,11 @@ theorem bankPublishLast : BankMountSpec :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (map : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (state vm a b image limit top : V)
-    (same less : V -> V -> Prop) (P Boot Empty Low Both Paired Right Limit Top Vm Live : R -> Prop) =>
+    (same less : V -> V -> Prop) (P Code Boot Empty Low Both Paired Right Limit Top Vm Live : R -> Prop) =>
     let z := lit 0x0;
     let one := lit 0x1;
     let start := lit 0x16d000;
+    let split := lit 0x122000;
     let archive := lit 0x400000;
     let cap := lit 0x40400000;
     let max := lit 0xc0000000;
@@ -331,12 +334,14 @@ theorem bankPublishLast : BankMountSpec :=
     let ready := BankPreflight V lit plus band bor same less a b image limit top;
     let gate := BankGate V R same eq z bad;
     let put := BankWrite V R write64;
-    let slot0 := map vm z z z start a;
+    let slot0 := map vm z (lit 0x2) z split a;
+    let slot4 := map vm (lit 0x4) z split (lit 0x4b000) (plus a split);
     let slot2 := map vm (lit 0x2) (lit 0x2) archive (sat limit archive) image;
     fun (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
       (finish : PortSplit V R same eq Both) (yes : same one one) (diff : PortNot (same z one)) (reject : P bad)
       (read : ready (forall (k : V -> R), (forall (v : V), P (k v)) -> P (read64 state (lit 0x10) k)))
-      (first : ready (forall (v : V), same v z -> gate P Boot slot0)) (shared : gate Boot Empty slot2)
+      (first : ready (forall (v : V), same v z -> gate P Code slot0))
+      (tail : gate Code Boot slot4) (shared : gate Boot Empty slot2)
       (low : gate Empty Low (map vm one z start (lit 0x293000) (plus a start)))
       (high : gate Low Both (map vm (lit 0x3) z limit (sat top limit) (plus a limit)))
       (flag : put (plus a start) (lit 0x30) one Both Paired)
@@ -360,14 +365,16 @@ theorem bankPublishLast : BankMountSpec :=
       let privateOK := bankGuard V R same eq one bad Empty Both install installOK publish saved;
       let fixed := slot2 (guard z private);
       let fixedOK := bankGuard V R same eq z bad Boot Empty slot2 shared private privateOK;
-      let boot := slot0 (guard z fixed);
+      let writable := slot4 (guard z fixed);
+      let writableOK := bankGuard V R same eq z bad Code Boot slot4 tail fixed fixedOK;
+      let boot := slot0 (guard z writable);
       let vacant := read64 state (lit 0x10) (guard z boot);
       let enter := fun (ht : PortNot (less max top)) (hl : less limit top) (ha : less archive limit)
           (hc : PortNot (less cap limit)) (hm : same mask z)
           (ab : pair a b top) (ai : pair a image top) (bi : pair b image top) =>
         read ht hl ha hc hm ab ai bi (guard z boot) (fun (v : V) => test v z boot bad
-          (fun (empty : same v z) => bankGuard V R same eq z bad P Boot slot0
-            (first ht hl ha hc hm ab ai bi v empty) fixed fixedOK)
+          (fun (empty : same v z) => bankGuard V R same eq z bad P Code slot0
+            (first ht hl ha hc hm ab ai bi v empty) writable writableOK)
           (fun (busy : PortNot (same v z)) => reject));
       let separate := fun (x y : V) (next : R) => Plan_bankSeparate V R lit (guard one next) eq lt
         plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y top;

@@ -54,7 +54,7 @@ theorem bfTraceFrame (V : Type1) (permit : V -> Prop) (p : V)
         bfChain D (initial p) (mem p) (bfPut V D choose mem h value p) inv
           (bfPutOther V D choose decide mem h value p (away h ok)))
 
-# Two distinct store sets. BFWriteAt includes fixed boot writes. BFLocal
+# Two distinct store sets. BFWriteAt includes slot 4 boot writes. BFLocal
 # has only translated private addresses, including both low and high.
 def BFWriteAt (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
     (boot ram image limit top h : V) : Prop :=
@@ -70,7 +70,7 @@ def BFCover (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V
     BFHit V lit plus sat less boot ram image limit top g (plus ram g) (lit 0x0)
 
 # BFLocal is exact: every private hit is local and every local address
-# can actually be targeted through a writable hit in these four slots.
+# can actually be targeted through a writable hit in these five slots.
 theorem bfHitLocal (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
     (boot ram image limit top : V) (own : BFOwn V lit plus sat less boot ram image limit top)
     (g h f : V) (private : BFPrivate V lit less limit top g) (hit : BFHit V lit plus sat less boot ram image limit top g h f) :
@@ -114,12 +114,29 @@ theorem bfReadView (V D : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less
     (shared : forall (i : V), less i (sat limit (lit 0x400000)) -> BFEq D (l (plus image i)) (r (plus image i)))
     (g h f : V) (hit : BFHit V lit plus sat less boot ram image limit top g h f) : BFEq D (l h) (r h) :=
   let m := lit 0x400000;
-  decode g h f hit (fun (q p mode : V) => BFEq D (l p) (r p)) fixed own
+  decode g h f hit (fun (q p mode : V) => BFEq D (l p) (r p))
+    (fun (i : V) (code : less i (lit 0x122000)) => fixed i)
+    (fun (i : V) (tail : PortNot (less i (lit 0x122000))) => fixed i) own
     (fun (i : V) (small : less i (sat limit m)) (gap : BFIn V less m limit (plus m i)) => shared i small)
 
-# All permitted stores preserve peer private RAM and the image. The
-# stronger private-only trace preserves the peer's entire read view,
-# including slot 0. No preservation of slot 0 is claimed for boot writes.
+# Even a trace including arbitrary writes to slot 4 preserves every host
+# byte backing slot 0. No agreement on the writable tail is required.
+def BFCodeTrace (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) : Prop :=
+  forall (i : V), less i (lit 0x122000) ->
+    BFPreserves V (BFWriteAt V lit plus sat less boot ram image limit top) (plus boot i)
+
+theorem bfCodeTrace (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) (code : BFNoCode V lit plus sat less boot ram image limit top) :
+    BFCodeTrace V lit plus sat less boot ram image limit top :=
+  let writes := BFWriteAt V lit plus sat less boot ram image limit top;
+  let active := BFHit V lit plus sat less boot ram image limit top;
+  fun (i : V) (small : less i (lit 0x122000)) => bfTraceFrame V writes (plus boot i) (fun (h : V) (ok : writes h) =>
+    ok (PortNot (BFEq V h (plus boot i))) (fun (g : V) (hit : active g h (lit 0x0)) => code g h hit i small))
+
+# All permitted stores also preserve peer private RAM and the image.
+# The private-only trace preserves the peer's entire read view, including
+# slot 4. That last guarantee does not extend to slot 4 writes themselves.
 def BFTraceLaw (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
     (boot ram peer image limit top : V) : Prop :=
   let writes := BFWriteAt V lit plus sat less boot ram image limit top;

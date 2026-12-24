@@ -1,5 +1,6 @@
 import BankABI
 import BankIOLaw
+import BankQuantum
 system implements BanksProfile
 
 # Dedicated paired run, diagnostic debugcon can only carry the supervisor's
@@ -81,6 +82,30 @@ bad:
 return 257
 end
 
+# A slow slot replacement can take longer than one PIT period. A tick may
+# then be pending at every IRET, preventing *both* workers from making any
+# user progress. Grant at most one extra nonterminal cut per rotation. It
+# consumes the credit, never changes mappings or carries a caller-supplied
+# selection. A sticky endpoint failure and every retirement still go
+# straight to the ordinary, checked rotation.
+proc bankQuantum cpu run owner code
+local s rc
+s = addr bankState
+if code != 0 goto turn
+rc = load64 s Bank_credit
+if rc != 1 goto turn
+rc = call portStatus owner
+if rc > 1 goto turn
+store64 s 0 Bank_credit
+return 0
+turn:
+rc = call bankRotate cpu run owner code
+if rc != 0 goto done
+store64 s 1 Bank_credit
+done:
+return rc
+end
+
 proc bankBurst cpu run cmd
 local s armed owner base rc
 s = addr bankState
@@ -96,7 +121,7 @@ call portPump 1
 if cmd < 0xf0000000 goto data
 if cmd > 0xf0000100 goto data
 cmd = cmd - 0xf0000000
-rc = call bankRotate cpu run owner cmd
+rc = call bankQuantum cpu run owner cmd
 return rc
 data:
 if owner == 0 goto first

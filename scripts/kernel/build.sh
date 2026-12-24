@@ -36,7 +36,7 @@ check_inputs() (
   # Seal the launcher's exact proof closure as well as the publisher.
   # Independent roots must see the very same guest and host plans.
   if ! launcher=$(sha256sum -- scripts/kernel/tenant/{launcher.sh,launcher.sha256} | sha256sum) ||
-     [[ ${launcher%% *} != 6b4e809c8f48b6abaa80941bde3d4268ff7a58ad48f6e68e4d25bb637b6bbe53 ]] ||
+     [[ ${launcher%% *} != 00876b57ed3d26806e838a34efbeec3ca2ae6b087afa326f94e5f6da6c19acb2 ]] ||
      ! sha256sum --strict --check --status scripts/kernel/tenant/launcher.sha256; then
     echo 'Form Kernel: missing or changed launcher evidence' >&2; exit 1
   fi
