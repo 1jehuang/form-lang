@@ -1,0 +1,48 @@
+import BankLiveGate
+
+# There are two owners, not an arbitrary host-chosen next owner. The
+# failure mask is always a subset of closed. Only an unclosed owner can
+# occur here. In particular closed = 3 has no live representative.
+def BLLive (o m f : W64) : Prop := forall (I : W64 -> W64 -> W64 -> Prop),
+  I 0x0 0x0 0x0 -> I 0x1 0x0 0x0 ->
+  I 0x0 0x2 0x0 -> I 0x0 0x2 0x2 ->
+  I 0x1 0x1 0x0 -> I 0x1 0x1 0x1 -> I o m f
+
+def BLBits (f : W64) : Prop := forall (I : W64 -> Prop), I 0x0 -> I 0x1 -> I 0x2 -> I 0x3 -> I f
+
+# A caller invariant need only be closed under live switches FROM both
+# open. If one owner has retired, the only possible successful transition
+# is identity on all three coordinates. No closure rule for failure.
+def BLAdvance (I : W64 -> W64 -> W64 -> Prop) : Prop :=
+  forall (o n m f : W64), BLPeer o n -> BLLive n m f -> I o 0x0 0x0 -> I n m f
+
+def BLStops (S : Type1) (ret : W64 -> BLR S) : Prop := forall (Q : Prop),
+  (BLAll S (ret 0x1) -> BLAll S (ret 0x2) -> BLAll S (ret 0x3) ->
+   BLAll S (ret 0x4) -> BLAll S (ret 0x101) -> Q) -> Q
+
+def BLDrain (S : Type1) (Held : BLR S) (drain : (W64 -> BLR S) -> BLR S) : Prop :=
+  forall (o f : W64), BLBits f -> forall (ret : W64 -> BLR S), BLStops S ret ->
+    BLAt S Held o 0x3 f (drain ret)
+
+# Test both arms of all unknown scalar comparisons. The exact observable
+# equalities in BLSchedule already fix WHICH arm is selected at each test.
+def BLBranch (S : Type1) (branch : W64 -> W64 -> BLR S -> BLR S -> BLR S) (P : BLR S -> Prop) : Prop :=
+  forall (x y : W64) (a b : BLR S), P a -> P b -> P (branch x y a b)
+
+# A port call may reply with any word. It must not modify the two masks,
+# owner or installed mapping. No end-success or status assumption.
+def BLPort (S : Type1) (Held : BLR S) (port : W64 -> (W64 -> BLR S) -> BLR S) : Prop :=
+  forall (o m f : W64), BLLive o m f -> forall (k : W64 -> BLR S),
+    (forall (v : W64), BLAt S Held o m f (k v)) -> BLAt S Held o m f (port o k)
+
+def BLExchange (S : Type1) (Held Pending : BLR S) (same : W64 -> W64 -> Prop)
+    (eq : W64 -> W64 -> BLR S -> BLR S -> BLR S)
+    (exchange : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S) (cpu run : W64) : Prop :=
+  forall (o n m f : W64), BLPeer o n -> BLLive n m f ->
+    BLSwitchGate S same eq (BLAt S Held o m f) (BLAt S Pending n m f) (exchange cpu run o)
+
+def BLReset (S : Type1) (Pending Held : BLR S) (same : W64 -> W64 -> Prop)
+    (eq : W64 -> W64 -> BLR S -> BLR S -> BLR S)
+    (reset : W64 -> W64 -> (W64 -> BLR S) -> BLR S) (cpu : W64) : Prop :=
+  forall (n m f code : W64), BLLive n m f ->
+    BLSwitchGate S same eq (BLAt S Pending n m f) (BLAt S Held n m f) (reset cpu code)

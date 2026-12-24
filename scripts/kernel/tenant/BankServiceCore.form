@@ -1,0 +1,129 @@
+import BankIOFlow
+import TenantTrace
+
+# Share literal nodes. Keep the already-sealed BDT mailbox proof as a
+# separate native root, using the same TAction and TIsolated interfaces.
+def bsZero : W64 := 0x0
+def bsOne : W64 := 0x1
+def bsTwo : W64 := 0x2
+def bsThree : W64 := 0x3
+def bsFour : W64 := 0x4
+def bsEight : W64 := 0x8
+def bsSixteen : W64 := 0x10
+def bsRight : W64 := 0x18
+def bsPage : W64 := 0x1000
+def bsBad : W64 := 0x101
+def bsRetry : W64 := 0xfffffffffffffff5
+def bsIntr : W64 := 0xfffffffffffffffc
+
+# Positive, paired partial correctness for the existing TAction semantics.
+# P and Q may differ. Give any two finite witnesses, including different
+# approximants of the driver. We return a common scalar and the required
+# relation on the resulting worlds, retaining BOTH witnesses. No totality
+# assumption, no implication that a prefix which has not returned can run.
+def BSPair (V S : Type1) (pre : S -> S -> Prop) (post : V -> S -> S -> Prop)
+    (left right : TAction V S) : Prop :=
+  forall (s t : S), pre s t -> forall (P Q : V -> S -> Prop), left s P -> right t Q ->
+    forall (Z : Prop), (forall (v : V) (x y : S), post v x y -> P v x -> Q v y -> Z) -> Z
+
+def BSRun (V S : Type1) (pre : S -> S -> Prop) (post : V -> S -> S -> Prop)
+    (op : TAction V S) : Prop := BSPair V S pre post op op
+
+def BSRead (V S : Type1) (pre : S -> S -> Prop) (op : TAction V S) : Prop :=
+  BSRun V S pre (fun (v : V) => pre) op
+
+# Only the specified word can flow to the continuation. Unlike BSRead this
+# also binds ghost indices to the actual reads of armed, owner and backing.
+def BSKnown (V S : Type1) (pre : S -> S -> Prop) (v : V) (op : TAction V S) : Prop :=
+  forall (s t : S), pre s t -> forall (P Q : V -> S -> Prop), op s P -> op t Q ->
+    forall (Z : Prop), (forall (x y : S), pre x y -> P v x -> Q v y -> Z) -> Z
+
+# Stores and the two independent pumps discard their scalars. In particular
+# a coupled prefix need NOT get the same peer pump result or peer contents.
+def BSSilent (V S : Type1) (pre after : S -> S -> Prop) (op : TAction V S) : Prop :=
+  forall (s t : S), pre s t -> forall (P Q : V -> S -> Prop), op s P -> op t Q ->
+    forall (Z : Prop), (forall (u : V) (x : S) (v : V) (y : S), after x y -> P u x -> Q v y -> Z) -> Z
+
+def BSIdent (V : Type1) (x y : V) : Prop := forall (P : V -> Prop), P x -> P y
+
+theorem bsSame (V : Type1) (x : V) : BSIdent V x x := fun (P : V -> Prop) (h : P x) => h
+
+def BSTest (V S : Type1) (same : V -> V -> Prop) (eq : TBranch V S) : Prop :=
+  forall (P : TAction V S -> Prop), PortSplit V (TAction V S) same eq P
+
+theorem bsPure (V S : Type1) (pre : S -> S -> Prop) (post : V -> S -> S -> Prop)
+    (v : V) (give : forall (s t : S), pre s t -> post v s t) : BSRun V S pre post (tPure V S v) :=
+  fun (s t : S) (h : pre s t) (P Q : V -> S -> Prop) (l : P v s) (r : Q v t)
+    (Z : Prop) (use : forall (w : V) (x y : S), post w x y -> P w x -> Q w y -> Z) =>
+    use v s t (give s t h) l r
+
+theorem bsThen (V S : Type1) (pre : S -> S -> Prop) (mid post : V -> S -> S -> Prop)
+    (op : TAction V S) (k j : V -> TAction V S) (first : BSRun V S pre mid op)
+    (next : forall (v : V), BSPair V S (mid v) post (k v) (j v)) :
+    BSPair V S pre post (tThen V S op k) (tThen V S op j) :=
+  fun (s t : S) (h : pre s t) (P Q : V -> S -> Prop)
+    (l : tThen V S op k s P) (r : tThen V S op j t Q) (Z : Prop)
+    (use : forall (w : V) (x y : S), post w x y -> P w x -> Q w y -> Z) =>
+    first s t h (fun (v : V) (a : S) => k v a P) (fun (v : V) (b : S) => j v b Q) l r Z
+      (fun (v : V) (a b : S) (ab : mid v a b) (ka : k v a P) (jb : j v b Q) =>
+        next v a b ab P Q ka jb Z use)
+
+theorem bsLoad (V S : Type1) (pre : S -> S -> Prop) (post : V -> S -> S -> Prop)
+    (op : TAction V S) (read : BSRead V S pre op) :
+    forall (k : V -> TAction V S), (forall (v : V), BSRun V S pre post (k v)) -> BSRun V S pre post (tThen V S op k) :=
+  fun (k : V -> TAction V S) => bsThen V S pre (fun (v : V) => pre) post op k k read
+
+theorem bsExpect (V S : Type1) (pre : S -> S -> Prop) (post : V -> S -> S -> Prop)
+    (v : V) (op : TAction V S) (exact : BSKnown V S pre v op) (k : V -> TAction V S)
+    (next : BSRun V S pre post (k v)) : BSRun V S pre post (tThen V S op k) :=
+  fun (s t : S) (h : pre s t) (P Q : V -> S -> Prop)
+    (l : tThen V S op k s P) (r : tThen V S op k t Q) (Z : Prop)
+    (use : forall (w : V) (x y : S), post w x y -> P w x -> Q w y -> Z) =>
+    exact s t h (fun (w : V) (a : S) => k w a P) (fun (w : V) (b : S) => k w b Q) l r Z
+      (fun (a b : S) (ab : pre a b) (ka : k v a P) (kb : k v b Q) => next a b ab P Q ka kb Z use)
+
+theorem bsIgnore (V S : Type1) (pre after : S -> S -> Prop) (post : V -> S -> S -> Prop)
+    (op : TAction V S) (silent : BSSilent V S pre after op) (next : TAction V S)
+    (safe : BSRun V S after post next) : BSRun V S pre post (tThen V S op (fun (ignored : V) => next)) :=
+  fun (s t : S) (h : pre s t) (P Q : V -> S -> Prop)
+    (l : op s (fun (v : V) (a : S) => next a P)) (r : op t (fun (v : V) (b : S) => next b Q)) (Z : Prop)
+    (use : forall (w : V) (x y : S), post w x y -> P w x -> Q w y -> Z) =>
+    silent s t h (fun (v : V) (a : S) => next a P) (fun (v : V) (b : S) => next b Q) l r Z
+      (fun (u : V) (a : S) (v : V) (b : S) (ab : after a b) (na : next a P) (nb : next b Q) =>
+        safe a b ab P Q na nb Z use)
+
+# Paired tests are needed for TWO independently chosen finite unfoldings.
+# PortSplit for all predicates ensures that unequal arms are impossible.
+theorem bsBranch (V S : Type1) (same : V -> V -> Prop) (eq : TBranch V S) (split : BSTest V S same eq)
+    (pre : S -> S -> Prop) (post : V -> S -> S -> Prop) (x y : V) (a b c d : TAction V S)
+    (yes : same x y -> BSPair V S pre post a c) (no : PortNot (same x y) -> BSPair V S pre post b d) :
+    BSPair V S pre post (eq x y a b) (eq x y c d) :=
+  let pair := BSPair V S pre post;
+  split (fun (l : TAction V S) => pair l (eq x y c d)) x y a b
+    (fun (ok : same x y) => split (pair a) x y c d (fun (again : same x y) => yes ok)
+      (fun (bad : PortNot (same x y)) => bad ok (pair a d)))
+    (fun (bad : PortNot (same x y)) => split (pair b) x y c d
+      (fun (ok : same x y) => bad ok (pair b c)) (fun (again : PortNot (same x y)) => no bad))
+
+# Concretize the two observations. Equality is by substitution, so this
+# identifies both returned scalars and both actual resulting worlds.
+def BSTwoRun (V S : Type1) (pre : S -> S -> Prop) (post : V -> S -> S -> Prop) (op : TAction V S) : Prop :=
+  forall (s t : S), pre s t -> forall (u : V) (x : S) (v : V) (y : S),
+    TObserved V S op s u x -> TObserved V S op t v y -> forall (C : V -> S -> V -> S -> Prop),
+    (forall (w : V) (a b : S), post w a b -> C w a w b) -> C u x v y
+
+theorem bsObserve (V S : Type1) (pre : S -> S -> Prop) (post : V -> S -> S -> Prop)
+    (op : TAction V S) (paired : BSRun V S pre post op) : BSTwoRun V S pre post op :=
+  fun (s t : S) (h : pre s t) (u : V) (x : S) (v : V) (y : S)
+    (left : TObserved V S op s u x) (right : TObserved V S op t v y) (C : V -> S -> V -> S -> Prop)
+    (give : forall (w : V) (a b : S), post w a b -> C w a w b) =>
+    let L := fun (i : V) (a : S) => forall (P : V -> S -> Prop), P i a -> P u x;
+    let R := fun (j : V) (b : S) => forall (P : V -> S -> Prop), P j b -> P v y;
+    left (C u x v y) (fun (inL : forall (P : V -> S -> Prop), P u x -> op s P)
+      (outL : forall (P : V -> S -> Prop), op s P -> P u x) =>
+    right (C u x v y) (fun (inR : forall (P : V -> S -> Prop), P v y -> op t P)
+      (outR : forall (P : V -> S -> Prop), op t P -> P v y) =>
+      paired s t h L R (inL L (fun (P : V -> S -> Prop) (p : P u x) => p))
+        (inR R (fun (P : V -> S -> Prop) (p : P v y) => p)) (C u x v y)
+        (fun (w : V) (a b : S) (done : post w a b) (l : L w a) (r : R w b) =>
+          r (C u x) (l (fun (i : V) (d : S) => C i d w b) (give w a b done)))))

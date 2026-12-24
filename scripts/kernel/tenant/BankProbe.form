@@ -1,0 +1,297 @@
+system
+# Standalone x86-64 test guest. No worker identifier or private data in the ELF.
+space pages 65536
+space tls 64
+space action 32
+space signals 24
+space report 40
+
+machine .text
+machine .globl _start
+machine _start:
+machine mov %rsp, %rdi
+machine call probe
+machine mov %eax, %edi
+machine test %edi, %edi
+machine jz done
+# One diagnostic byte on the failing worker's stderr only.
+machine push %rdi
+machine mov %rsp, %rsi
+machine mov $2, %edi
+machine mov $1, %edx
+machine mov $1, %eax
+machine syscall
+machine pop %rdi
+machine done:
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine syscall
+machine ret
+
+machine restore:
+machine mov $15, %eax
+machine syscall
+machine ud2
+machine handle:
+machine xor %r9d, %r9d
+machine pxor %xmm15, %xmm15
+machine fninit
+machine jmp recordSignal
+
+# Force a turn with a live signal frame. The interrupted checkpoint then
+# requires rt_sigreturn to restore the deliberately overwritten registers.
+proc recordSignal sig
+local s rc
+s = addr signals
+rc = call raw 24 0 0 0 0
+if rc == 0 goto record
+sig = 255
+record:
+store64 s sig 16
+return 0
+end
+
+# checkpoint(tag, mask): sched_yield if mask is null, otherwise unblock
+# the queued signal. SYSCALL consumes RAX, RCX and R11. Preserve CF, two
+# full XMM lanes, x87 integer and control state, FS/GS data and stack tags.
+machine .text
+machine fk_2_checkpoint:
+machine push %r12
+machine push %r13
+machine sub $56, %rsp
+machine mov %rdi, %r12
+machine mov %rdi, %r13
+machine not %r13
+machine mov %r13, %r9
+machine mov %r12, (%rsp)
+machine mov %r13, 8(%rsp)
+machine movdqu (%rsp), %xmm0
+machine pshufd $78, %xmm0, %xmm15
+machine movl $0x1f80, 16(%rsp)
+machine movw $0x037f, 20(%rsp)
+machine test $1, %r12b
+machine jz loadControl
+machine movl $0x3f80, 16(%rsp)
+machine movw $0x077f, 20(%rsp)
+machine loadControl:
+machine ldmxcsr 16(%rsp)
+machine fldcw 20(%rsp)
+machine fildq (%rsp)
+machine mov $24, %eax
+machine test %rsi, %rsi
+machine jz invoke
+machine mov $14, %eax
+machine mov $1, %edi
+machine xor %edx, %edx
+machine mov $8, %r10d
+machine invoke:
+machine bt $0, %r12
+machine syscall
+machine setc %cl
+machine test %rax, %rax
+machine mov $11, %eax
+machine jne leaveCheck
+machine xor %r12b, %cl
+machine test $1, %cl
+machine jne leaveCheck
+machine cmp %r12, (%rsp)
+machine jne leaveCheck
+machine cmp %r13, 8(%rsp)
+machine jne leaveCheck
+machine cmp %r13, %r9
+machine jne leaveCheck
+machine mov $12, %eax
+# cmpq %fs:0,%r12 and cmpq %gs:0,%r13 (machine disallows segment colons).
+machine .byte 0x64,0x4c,0x3b,0x24,0x25,0,0,0,0
+machine jne leaveCheck
+machine .byte 0x65,0x4c,0x3b,0x2c,0x25,0,0,0,0
+machine jne leaveCheck
+machine mov $13, %eax
+machine stmxcsr 24(%rsp)
+machine fnstcw 28(%rsp)
+machine fistpq 32(%rsp)
+machine cmp %r12, 32(%rsp)
+machine jne leaveCheck
+machine mov 16(%rsp), %edx
+machine cmp %edx, 24(%rsp)
+machine jne leaveCheck
+machine mov 20(%rsp), %dx
+machine cmp %dx, 28(%rsp)
+machine jne leaveCheck
+machine mov $14, %eax
+machine movdqu %xmm0, 24(%rsp)
+machine movdqu %xmm15, 40(%rsp)
+machine cmp %r12, 24(%rsp)
+machine jne leaveCheck
+machine cmp %r13, 32(%rsp)
+machine jne leaveCheck
+machine cmp %r13, 40(%rsp)
+machine jne leaveCheck
+machine cmp %r12, 48(%rsp)
+machine jne leaveCheck
+machine xor %eax, %eax
+machine leaveCheck:
+machine add $56, %rsp
+machine pop %r13
+machine pop %r12
+machine ret
+
+proc epoch pid out
+local seed bit fs gs s sig mask pending i p v rc nonce
+seed = load64 out
+bit = seed & 1
+fs = addr tls
+i = bit * 16
+fs = fs + i
+gs = fs + 32
+rc = call raw 158 0x1002 fs 0 0
+if rc != 0 goto badTLS
+rc = call raw 158 0x1001 gs 0 0
+if rc != 0 goto badTLS
+s = addr signals
+pending = s + 8
+store64 s 0 16
+i = bit * 2
+sig = i + 10
+i = sig - 1
+mask = 1 << i
+store64 s mask
+rc = call raw 14 2 s 0 8
+if rc != 0 goto badSignal
+rc = call raw 62 pid sig 0 0
+if rc != 0 goto badSignal
+p = addr pages
+i = 0
+fill:
+v = seed ^ i
+store64 p v
+i = i + 1
+p = p + 4096
+if i < 16 goto fill
+i = 0
+turn:
+v = i * 2
+v = v ^ seed
+store64 fs v
+v = v ^ 0xffffffffffffffff
+store64 gs v
+v = load64 fs
+rc = call checkpoint v 0
+if rc != 0 goto fail
+i = i + 1
+if i < 64 goto turn
+store64 out i 8
+rc = call raw 127 pending 8 0 0
+if rc != 0 goto badSignal
+v = load64 pending
+if v != mask goto badSignal
+v = load64 s 16
+if v != 0 goto badSignal
+v = load64 fs
+rc = call checkpoint v s
+if rc != 0 goto fail
+v = load64 s 16
+if v != sig goto badSignal
+store64 out v 16
+rc = call raw 127 pending 8 0 0
+if rc != 0 goto badSignal
+v = load64 pending
+if v != 0 goto badSignal
+p = addr pages
+i = 0
+check:
+v = seed ^ i
+rc = load64 p
+if rc != v goto badMemory
+i = i + 1
+p = p + 4096
+if i < 16 goto check
+nonce = out + 24
+rc = call raw 318 nonce 16 0 0
+if rc != 16 goto badEntropy
+return 0
+fail:
+return rc
+badTLS:
+return 21
+badSignal:
+return 22
+badMemory:
+return 23
+badEntropy:
+return 24
+end
+
+proc probe sp
+local p v a out rc pid previous
+# Skip argc, argv[], NULL and envp[] to find the initial AT_RANDOM.
+p = load64 sp
+p = p * 8
+p = sp + p
+p = p + 16
+env:
+v = load64 p
+p = p + 8
+if v != 0 goto env
+aux:
+v = load64 p
+if v == 0 goto bad
+if v == 25 goto found
+p = p + 16
+goto aux
+found:
+p = load64 p 8
+if p == 0 goto bad
+out = addr report
+v = addr handle
+store64 out v
+v = addr pages
+store64 out v 8
+store64 out sp 16
+previous = load64 p
+store64 out previous 24
+v = load64 p 8
+store64 out v 32
+a = addr action
+v = addr handle
+store64 a v
+store64 a 0x04000000 8
+v = addr restore
+store64 a v 16
+rc = call raw 13 10 a 0 8
+if rc != 0 goto bad
+rc = call raw 13 12 a 0 8
+if rc != 0 goto bad
+pid = call raw 39 0 0 0 0
+if pid == 0 goto bad
+if pid > 0x7fffffff goto bad
+send:
+rc = call raw 1 1 out 40 0
+if rc != 40 goto bad
+rc = call raw 0 0 out 8 0
+if rc == 0 goto eof
+if rc != 8 goto bad
+rc = call epoch pid out
+if rc != 0 goto fail
+# Bind the reply to this same owner's history across blocking reads.
+# This is an equality canary, not authentication.
+v = load64 out
+p = v ^ previous
+store64 out p
+previous = v
+goto send
+fail:
+return rc
+eof:
+return 0
+bad:
+return 30
+end

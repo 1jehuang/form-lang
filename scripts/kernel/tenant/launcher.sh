@@ -62,6 +62,15 @@ prove BankFrame bfMount bfMounted bfInstall bfSeparate bfPrivateMapped bfNoPeer 
 prove BankSwap bswExchangeChecked
 prove BankSwapTrace bswExactTrace
 prove BankDataTrace bdtMailbox bdtTwoRun
+prove BankService bankService bsGuardedCut
+prove BankServiceData bdtTwoRun bsMailboxLeaf
+prove BankServicePump bsPumpTwoRun bsPumpLeaf
+prove BankServiceQuantum BQQuantumChecked BQRequiredChecked bqRearm bqStay bsQuantumLeaf
+prove BankLive blFrozenStep blNoRestore blInduct bankLiveRuns bankLiveSuffix
+prove BankLiveReset bankLiveReset
+prove BankLiveSwap bankLiveExchange
+prove BankLiveQuantum blqStops blqLift bankQuantumRuns blqSpent blqNoDouble blqPair
+prove BankCold bcVia bcStop bcWindow bcLedger bankColdChecked
 
 # The independently pinned manifest, not the file being compiled, supplies
 # the profile digest. Module order is identical for compilation and link.

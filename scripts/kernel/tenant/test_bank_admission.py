@@ -1,0 +1,281 @@
+"""No KVM needed. Verify the actual --pair artifacts and reject detached variants.
+
+Run after scripts/kernel/build.sh form-kernel. Changes stay inside a fresh
+scratch directory. No changed code or changed image is ever executed.
+"""
+
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+IMAGES = ('form-kernel', 'form-kernel.elf', 'seal', 'pack')
+
+
+def run(directory, *cmd, data=None, bad=None, timeout=40):
+    # Verified architecture commands now replay the complete 33-module set,
+    # including peers not referenced by the root under test.
+    if '--architecture' in cmd:
+        timeout = max(timeout, 300)
+    result = subprocess.run(cmd, cwd=directory, input=data, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, timeout=timeout,
+                            env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
+    log = result.stdout.decode()
+    if bad is None:
+        if result.returncode != 0:
+            raise AssertionError((cmd[0], result.returncode, log[-500:]))
+    elif result.returncode <= 0 or bad not in log:
+        raise AssertionError((cmd[0], result.returncode, bad, log[-500:]))
+    return log
+
+
+def change(path, old, new):
+    text = path.read_text()
+    if text.count(old) != 1:
+        raise ValueError((path, old))
+    path.write_text(text.replace(old, new))
+
+
+def closure(directory, module):
+    # Test only. Remove the *pin* as an explanation of semantic rejection.
+    todo, seen, h = [module], set(), hashlib.sha256()
+    while todo:
+        name = todo.pop(0)
+        if name in seen:
+            continue
+        seen.add(name)
+        data = (directory / (name + '.form')).read_bytes()
+        h.update(name.encode() + b'\0' + data + b'\0')
+        todo.extend(re.findall(r'^import (\w+)$', data.decode(), re.M))
+    return h.hexdigest()
+
+
+def repin(directory):
+    profile = directory / 'BanksProfile.form'
+    modules = re.findall(r'^module (\w+) ([a-f0-9]+)$', profile.read_text(), re.M)
+    for module, old in modules:
+        new = closure(directory, module)
+        if old != new:
+            change(profile, f'module {module} {old}', f'module {module} {new}')
+    return '2:' + hashlib.sha256(profile.read_bytes()).hexdigest() + ' ' + ' '.join(m for m, _ in modules)
+
+
+class Admission(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
+        cls.addClassCleanup(tmp.cleanup)
+        cls.dir = Path(tmp.name)
+        cls.stage = cls.dir / 'launcher'
+        cls.src = cls.stage / 'src'
+        cls.compiler = cls.stage / 'form'
+        shutil.copyfile(OUT / IMAGES[1], cls.dir / IMAGES[1])
+        # The same checked publication stage is also the positive control.
+        run(cls.dir, 'bash', HERE / 'launcher.sh', cls.dir, timeout=300)
+        for file in (*IMAGES, 'form-kernel.host.work'):
+            if (cls.dir / file).read_bytes() != (OUT / file).read_bytes():
+                raise AssertionError(f'stale publication: {file}')
+
+    def fresh(self):
+        tmp = tempfile.TemporaryDirectory(dir=self.dir)
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name)
+
+    def test_required_inputs(self):
+        # Use the *normal* entry point with a local sentinel standing in
+        # for a previous publication. Omit unrelated later-stage inputs.
+        tree = self.fresh()
+        kernel = tree / 'scripts/kernel'
+        host = kernel / 'tenant'
+        host.mkdir(parents=True)
+        (kernel / 'machine').symlink_to(HERE.parent / 'machine')
+        (tree / 'bootstrap').symlink_to(ROOT / 'bootstrap')
+        (tree / 'form').symlink_to(ROOT / 'form')
+        for p in (HERE.parent / 'build.sh', HERE.parent / 'check-model.sh',
+                  HERE / 'launcher.sh', HERE / 'launcher.sha256'):
+            shutil.copy2(p, tree / p.relative_to(ROOT))
+        for line in (host / 'launcher.sha256').read_text().splitlines():
+            path = Path(line.split()[1])
+            (tree / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / path, tree / path)
+        prior = tree / '.lake/serverless/form-kernel'
+        prior.parent.mkdir(parents=True)
+        prior.write_bytes(b'prior')
+        run(tree, 'sha256sum', '-c', '--strict', '--status', host / 'launcher.sha256')
+        for path in (host / 'BankSwapTrace.form', host / 'BankClean.form', kernel / 'HandoffContext.form',
+                     host / 'BankService.form', host / 'BankServiceData.form', host / 'BankServicePump.form',
+                     host / 'BankServiceQuantum.form', host / 'LaunchTimer.form', host / 'BankQuantum.form',
+                     host / 'bank-quote.awk', host / 'launcher.sh', host / 'launcher.sha256'):
+            with self.subTest(file=path.name):
+                original = path.read_bytes()
+                if path.suffix == '.form':
+                    path.unlink()
+                else:
+                    path.write_bytes(original + b'# stale\n')
+                run(tree, 'bash', kernel / 'build.sh', 'form-kernel', bad='missing or changed launcher evidence')
+                self.assertEqual(prior.read_bytes(), b'prior')
+                path.write_bytes(original)
+
+    def test_semantics_not_only_digests(self):
+        cases = [
+            ('BankMatch', 'i = 0', 'i = 1', 'BankMatchFlow',
+             'scan image reference (lit 0x0)', 'scan image reference (lit 0x1)', 'bmEnter'),
+            ('BankCut', 'x = x & 0x700', 'x = x & 0x500', 'BankCutFlow',
+             'band f (lit 0x700)', 'band f (lit 0x500)', 'BankPointChecked'),
+            ('BankClean', 'call bankCopy base blank 0x4b000', 'call bankCopy base blank 0x4afff',
+             'BankCleanFlow', 'copy base blank (lit 0x4b000)', 'copy base blank (lit 0x4afff)', 'BankRebuildChecked'),
+            ('BankCpu', 'call bankCopy to from 0xb000', 'call bankCopy to from 0xafff',
+             'BankCpuFlow', '0xb000', '0xafff', 'BankSeedChecked'),
+            ('BankIO', 'base = load64 s Bank_right', 'base = load64 s Bank_left', 'BankIOFlow',
+             'select (lit 0x18)', 'select (lit 0x10)', 'bankFixedDispatch'),
+            ('BankTurn', 'call bankReset cpu code', 'call bankReset run code', 'BankTurnFlow',
+             'let clean := reset cpu code', 'let clean := reset run code', 'bankGuardedExchange'),
+            ('Monitor', 't = call bankMatch\nif t != 1', 't = call bankMatch\nif t != 0', 'LaunchCutVmFlow',
+             'eq ok one second bad', 'eq ok (lit 0x0) second bad', 'lcLayoutChecked'),
+        ]
+        for module, old, new, flow, text, mutation, law in cases:
+            with self.subTest(module=module):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / (module + '.form'), old, new)
+                change(src / (flow + '.form'), text, mutation)
+                run(src, self.compiler, '--check', flow + '.form')
+                run(src, self.compiler, '--assembly', '--architecture', repin(src), module + '.form',
+                    'wrong.s', bad='declaration ' + law + ' failed type checking')
+                self.assertFalse((src / 'wrong.s').exists())
+        # An unpaired executable change, even with fresh source pins, must
+        # fail the actual control-flow correspondence, not a lower law.
+        src = self.fresh() / 'src'
+        shutil.copytree(self.src, src)
+        change(src / 'BankMap.form', 'vm 0 2 0 0x123000 a', 'vm 0 0 0 0x123000 a')
+        run(src, self.compiler, '--assembly', '--architecture', repin(src), 'BankMap.form',
+            'wrong.s', bad='declaration ArchFlow_bankMount failed type checking')
+        self.assertFalse((src / 'wrong.s').exists())
+        change(src / 'ScheduleFlow.form', 'loadFP (plus thread (lit 0x200))', 'loadFP (plus thread (lit 0x100))')
+        run(src, self.compiler, '--check', 'ScheduleFlow.form')
+        run(src, self.compiler, '--check', 'HandoffContext.form', bad='declaration HCRestoreChecked failed type checking')
+
+    def test_scheduler(self):
+        # Mutate the live implementation AND the exact registered plan.
+        # Here the plan shares a file with the theorem it must violate.
+        for name, code, old, new, target, replacement, law in [
+            ('BankIO', 'BankQuantum', 'store64 s 0 Bank_credit', 'store64 s 1 Bank_credit',
+             'let spend := write64 s z z', 'let spend := write64 s z one', 'BQQuantumChecked'),
+            ('BankIO', 'BankQuantum', 'if rc > 1 goto turn', 'if rc > 2 goto turn',
+             'lt one v turn spend', 'lt (lit 0x2) v turn spend', 'BQQuantumChecked'),
+            ('Monitor', 'LaunchTimer', 'vm 0xae71 p', 'vm 0xae70 p',
+             'let submit := ioctl (lit 0xae71)', 'let submit := ioctl (lit 0xae70)', 'lcTimerChecked'),
+        ]:
+            with self.subTest(mutation=new):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / (name + '.form'), old, new)
+                change(src / (code + '.form'), target, replacement)
+                run(src, self.compiler, '--assembly', '--architecture', repin(src), name + '.form',
+                    'wrong.s', bad='declaration ' + law + ' failed type checking')
+                self.assertFalse((src / 'wrong.s').exists())
+
+    def test_service_composition(self):
+        # Change all three layers together. Old architecture laws still
+        # check after repinning. The independent service proof must not.
+        src = self.fresh() / 'src'
+        shutil.copytree(self.src, src)
+        change(src / 'BankIO.form', 'call portPump 0\ncall portPump 1', 'call portPump 1\ncall portPump 0')
+        for name, count in [('BankIOFlow', 1), ('BankIOLaw', 2)]:
+            path = src / (name + '.form')
+            text = path.read_text()
+            old = 'pump z (fun (a : V) => pump one'
+            self.assertEqual(text.count(old), count)
+            path.write_text(text.replace(old, 'pump one (fun (a : V) => pump z'))
+        run(src, self.compiler, '--check', '--architecture', repin(src), 'BankIO.form')
+        run(src, self.compiler, '--check', 'BankServiceBurst.form',
+            bad='declaration bsBurstCoupled failed type checking')
+
+    def quote(self, edits=(), symbols=None, lengths=None, *, bad=None):
+        root = self.fresh()
+        for name in ('BankImage', 'BankCapacity', 'TenantTransferFlow', 'BinNatLeaf', 'Native',
+                     'TsoLogic', 'Equality'):
+            shutil.copyfile(self.src / (name + '.form'), root / (name + '.form'))
+        inputs = []
+        for name in IMAGES:
+            inputs.extend((name + '.hex', name + '.nm'))
+            image = bytearray((self.dir / name).read_bytes())
+            for target, offset in edits:
+                if target == name:
+                    image[offset] ^= 1
+            (root / (name + '.hex')).write_text(run(root, 'od', '-An', '-v', '-tx1', data=image))
+            shutil.copyfile(self.stage / (name + '.nm'), root / (name + '.nm'))
+        shutil.copyfile(self.stage / 'spaces', root / 'spaces')
+        if symbols:
+            change(root / 'form-kernel.nm', *symbols)
+        if lengths:
+            change(root / 'spaces', *lengths)
+        text = run(root, 'awk', '-v', 'layout=Storage.form', '-f', self.src / 'bank-quote.awk',
+                   *inputs, 'spaces', bad=bad)
+        (root / 'Linked.form').write_text(text)
+        return root
+
+    def test_machine_contracts(self):
+        base = self.quote()
+        run(base, self.compiler, '--check', 'Linked.form')
+        run(base, self.compiler, '--check', 'Storage.form')
+        host, guest, seal, pack = IMAGES
+        blob = (self.dir / host).read_bytes()
+        sibling = (self.dir / guest).read_bytes()
+        reference = blob.index(sibling)
+        self.quote([(host, reference + len(sibling) - 1)], bad='different embedded guest')
+        self.quote([(host, 176 + 4)], bad='reference bounds')  # add X to the read-only LOAD
+        # Supply named helper offsets from each artifact's independent nm
+        # record. Always change actual linked text, never the input source.
+        for name, sym, offset, law in [
+            (host, '_start', 10, 'biRun'), (host, 'fk_1_bindOpen', 0, 'biBind'),
+            (host, 'fk_3_vmMapHost', 0, 'biMap'), (host, 'fk_3_bankCopy', 3, 'biBank'),
+            (host, 'fk_0_bankReference', 3, 'biBank'), (host, 'sealStart', 5, 'biSeal'),
+            (host, 'packStart', 10, 'biPack'), (seal, '_start', 5, 'biStandaloneSeal'),
+            (pack, 'fk_0_blockPipe', 1, 'biStandalonePack'),
+        ]:
+            with self.subTest(image=name, sym=sym):
+                data = (self.dir / name).read_bytes()
+                pos, addr = struct.unpack_from('<QQ', data, 120 + 8)
+                table = (self.stage / (name + '.nm')).read_text()
+                pc = int(re.search(r'^([a-f0-9]+) T ' + sym + '$', table, re.M)[1], 16)
+                q = self.quote([(name, pos + pc - addr + offset)])
+                run(q, self.compiler, '--check', 'Linked.form', bad=f'declaration {law} failed type checking')
+        # A coordinated change in both images defeats a stand-alone equality
+        # test. Require the independent call/frame and entry-point witnesses.
+        for pc, law in [(0x117BFC, 'biChain'), (0x100430, 'biSyscall'), (0x1005C3, 'biNeutral')]:
+            with self.subTest(pc=hex(pc)):
+                offset = pc - 0x100000 + 0x1000
+                q = self.quote([(guest, offset), (host, reference + offset)])
+                run(q, self.compiler, '--check', 'Linked.form', bad=f'declaration {law} failed type checking')
+
+    def test_storage(self):
+        q = self.quote(lengths=('space bankBlank 307200', 'space bankBlank 307199'))
+        run(q, self.compiler, '--check', 'Linked.form', bad='declaration biSizes5 failed type checking')
+        self.quote(lengths=('space bankBlank 307200', 'space bankBlank 307201'), bad='non-natural extent')
+        table = (self.stage / 'form-kernel.nm').read_text()
+        start = re.search(r'^([a-f0-9]+) B bankObserved$', table, re.M)[1]
+        after = f'{int(start, 16) + 1:016x}'
+        q = self.quote(symbols=(start + ' B bankObserved', after + ' B bankObserved'))
+        run(q, self.compiler, '--check', 'Storage.form', bad='bound46')
+        # A corrupted slack witness also fails, even when all ELF symbols
+        # have their correct values and the adapter has already succeeded.
+        q = self.quote()
+        change(q / 'Storage.form', 'bcFits ba1 bn1 bz1 bp1 bg1)', 'bcFits ba1 bn1 bz1 bp1 nz)')
+        run(q, self.compiler, '--check', 'Storage.form', bad='bound1')
+
+
+if __name__ == '__main__':
+    if len(sys.argv) < 2:
+        raise SystemExit('usage: python3 -IBS test_bank_admission.py PATH/TO/form-kernel [-v]')
+    OUT = Path(sys.argv.pop(1)).resolve(strict=True).parent
+    unittest.main()

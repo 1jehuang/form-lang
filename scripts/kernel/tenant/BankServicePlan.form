@@ -1,0 +1,60 @@
+import BankServiceCore
+import BankDriveFlow
+
+# One interpretation of the checked plans. Arbitrary unused operators are
+# kept distinct. This is call wiring, not a replacement decoder. The exit
+# helpers get their caller's actual continuation as the return operation.
+def bsGet (V S : Type1) (read : V -> V -> TAction V S) : TLoad V S :=
+  fun (a b : V) => tThen V S (read a b)
+
+def bsPut (V S : Type1) (write : V -> V -> V -> TAction V S) : TStore V S :=
+  fun (a b v : V) (r : TAction V S) => tThen V S (write a b v) (fun (ignored : V) => r)
+
+def bsClock (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem : TLoad V S) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (put8 put64 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (state selector clock data port d : V) (ret : V -> TAction V S) : TAction V S :=
+  Plan_bankClock V (TAction V S) lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S get64)
+    (bsPut V S put8) write16 write32 (bsPut V S put64) state selector clock data port d
+
+def bsDebug (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem : TLoad V S) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (put8 put64 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (state value : V) (ret : V -> TAction V S) : TAction V S :=
+  Plan_bankDebug V (TAction V S) lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S get64)
+    (bsPut V S put8) write16 write32 (bsPut V S put64) state value
+
+def bsBurst (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem : TLoad V S) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (put8 put64 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
+    (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+    (state cpu run cmd : V) (ret : V -> TAction V S) : TAction V S :=
+  Plan_bankBurst V (TAction V S) lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S get64)
+    (bsPut V S put8) write16 write32 (bsPut V S put64)
+    (fun (who : V) => tThen V S (pump who)) (fun (c r who n : V) => tThen V S (rotate c r who n))
+    (fun (who base n : V) => tThen V S (data who base n)) (fun (c r : V) => tThen V S (seed c r))
+    state cpu run cmd
+
+def bsExit (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem : TLoad V S) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (put8 put64 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
+    (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+    (state selector cpu run length clock : V) : TAction V S :=
+  let rtc := bsClock V S lit eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem get8 get16 get32 get64 put8 put64 write16 write32 state selector;
+  let debug := bsDebug V S lit eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem get8 get16 get32 get64 put8 put64 write16 write32 state;
+  let burst := bsBurst V S lit eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem get8 get16 get32 get64 put8 put64 write16 write32 pump rotate data seed state;
+  Plan_bankExit V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S get64)
+    (bsPut V S put8) write16 write32 (bsPut V S put64) rtc debug burst cpu run length clock

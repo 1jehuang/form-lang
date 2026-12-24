@@ -1,0 +1,180 @@
+import BankLiveEffects
+import BankSwap
+
+# A slot path is owed only under its exact peer index. Proving both
+# cases does NOT assume either owner can be installed arbitrarily.
+def blFor (S : Type1) (n : W64) (F : W64 -> BLR S -> Prop) (i : W64) (r : BLR S) : Prop :=
+  BLSame n i -> F i r
+
+# All from the same stop/map/replace/segments/exchange algebra as
+# bswExchangeChecked. In particular the old owner, not the scheduler
+# reply, is passed to Plan_bankExchange.
+def blExchange (S : Type1) (eq lt : W64 -> W64 -> BLR S -> BLR S -> BLR S)
+    (plus sat op : W64 -> W64 -> W64) (load r16 r64 : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (w8 w16 w32 w64 : W64 -> W64 -> W64 -> BLR S -> BLR S)
+    (copy : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (sys : W64 -> W64 -> W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (region s regs segA segB cpu run owner : W64) (k : W64 -> BLR S) : BLR S :=
+  let R := BLR S;
+  let lit := fun (w : W64) => w;
+  let map := fun (m id flags gpa span base : W64) (f : W64 -> R) =>
+    Plan_bankMap W64 R lit f eq lt plus sat op op op op op op op load load load r16 load r64
+      w8 w16 w32 w64 sys region m id flags gpa span base;
+  let install := fun (m p l t : W64) (f : W64 -> R) =>
+    Plan_bankInstall W64 R lit f eq lt plus sat op op op op op op op load load load r16 load r64
+      w8 w16 w32 w64 map m p l t;
+  let replace := fun (m p l t : W64) (f : W64 -> R) =>
+    Plan_bankReplace W64 R lit f eq lt plus sat op op op op op op op load load load r16 load r64
+      w8 w16 w32 w64 map install m p l t;
+  let stop := fun (c r g : W64) (f : W64 -> R) =>
+    Plan_bankStop W64 R lit f eq lt plus sat op op op op op op op load load load r16 load r64
+      w8 w16 w32 w64 sys c r g;
+  let segments := fun (c g old fresh : W64) (f : W64 -> R) =>
+    Plan_bankSegments W64 R lit f eq lt plus sat op op op op op op op load load load r16 load r64
+      w8 w16 w32 w64 copy sys c g old fresh;
+  Plan_bankExchange W64 R lit k eq lt plus sat op op op op op op op load load load r16 load r64
+    w8 w16 w32 w64 stop replace segments s regs segA segB cpu run owner
+
+# Primitive frame and device assumptions for a particular switch. The
+# conditional stages from the memory region operations onward carry the
+# selected index as a logical guard. There is no premise for a whole
+# exchange, stop, replace or install, nor a premise selecting the peer.
+def BLSwapParts (S : Type1) (Held Pending : BLR S) (same : W64 -> W64 -> Prop)
+    (eq : W64 -> W64 -> BLR S -> BLR S -> BLR S) (plus sat : W64 -> W64 -> W64)
+    (r16 r64 : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (w8 w32 w64 : W64 -> W64 -> W64 -> BLR S -> BLR S)
+    (copy : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (sys : W64 -> W64 -> W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (region s regs segA segB cpu run : W64) : Prop :=
+  forall (o n m f : W64), BLPeer o n -> BLLive n m f -> forall (bad : BLR S), BLAll S bad ->
+  let R := BLR S;
+  let z := 0x0;
+  let one := 0x1;
+  let three := 0x3;
+  let intr := 0xfffffffffffffffc;
+  let start := 0x16e000;
+  let size := 0x292000;
+  let ptr := plus regs 0x18;
+  let len := 0x60;
+  let gate := BankGate W64 R same eq;
+  let known := BankKnown W64 R r64 s;
+  let slot := BSWSlot W64 R (fun (w : W64) => w) same eq w32 w64 sys region;
+  let move := BankCopyRule W64 R copy;
+  let write := BankWrite W64 R;
+  let test := PortSplit W64 R same eq;
+  let on := blFor S n;
+  let dest := fun (i : W64) => BLAt S Pending i m f;
+  forall (Q : Prop), (forall (vm limit top a b : W64)
+      (Out Fetch CS CR4 Stopped Neutral VM Limit Select : R -> Prop)
+      (Ran Reset Old High Empty Low Both Saved Loaded Cleared Restored : W64 -> R -> Prop),
+    write w8 run one one (BLAt S Held o m f) Out ->
+    (forall (k : W64 -> R), (forall (rc : W64), Ran rc (k rc)) -> Out (sys cpu 0xae80 z z 0x10 k)) ->
+    (forall (rc : W64), write w8 run one z (Ran rc) (Reset rc)) ->
+    (forall (rc : W64), test (Reset rc)) ->
+    (forall (rc : W64), same rc intr -> forall (r : R), Fetch r -> Reset rc r) ->
+    (forall (rc : W64), PortNot (same rc intr) -> Reset rc bad) ->
+    gate z bad Fetch CS (sys cpu 0x8138ae83 regs z 0x10) ->
+    gate 0x8 bad CS CR4 (r16 regs 0xc) -> gate 0x630 bad CR4 Stopped (r64 regs 0xf8) -> test Stopped ->
+    gate 0x125000 bad Stopped Neutral (r64 regs 0xf0) ->
+    known 0x30 vm Neutral VM -> known 0x20 limit VM Limit -> known 0x28 top Limit Select -> test Select ->
+    (same o one -> known 0x10 a Select (Old z)) -> (same o z -> known 0x18 b Select (Old one)) ->
+    (forall (i : W64), slot vm bad one z z z (on Old i) (on High i)) ->
+    (forall (i : W64), slot vm bad three z z z (on High i) (on Empty i)) ->
+    slot vm bad one start size (plus a start) (on Empty z) (on Low z) ->
+    slot vm bad three limit (sat top limit) (plus a limit) (on Low z) (on Both z) ->
+    slot vm bad one start size (plus b start) (on Empty one) (on Low one) ->
+    slot vm bad three limit (sat top limit) (plus b limit) (on Low one) (on Both one) ->
+    (forall (i : W64), test (on Both i)) ->
+    move segB ptr len (on Both z) (on Saved z) -> move ptr segA len (on Saved z) (on Loaded z) ->
+    move segA ptr len (on Both one) (on Saved one) -> move ptr segB len (on Saved one) (on Loaded one) ->
+    (forall (i : W64), write w64 regs 0xe8 z (on Loaded i) (on Cleared i)) ->
+    (forall (i : W64), gate z bad (on Cleared i) (on Restored i) (sys cpu 0x4138ae84 regs z 0x10)) ->
+    (forall (i : W64), write w64 s 0x8 i (on Restored i) (on dest i)) -> Q) -> Q
+
+# Only the branch matching the outgoing owner can reach the selected
+# path. This is why the physical publication at +8 yields Pending at n,
+# rather than at some freshly chosen or even already retired index.
+theorem bankLiveExchange (S : Type1) (Held Pending : BLR S) (same : W64 -> W64 -> Prop)
+    (eq lt : W64 -> W64 -> BLR S -> BLR S -> BLR S)
+    (plus sat op : W64 -> W64 -> W64) (load r16 r64 : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (w8 w16 w32 w64 : W64 -> W64 -> W64 -> BLR S -> BLR S)
+    (copy : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (sys : W64 -> W64 -> W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (region s regs segA segB cpu run : W64)
+    (zz : same 0x0 0x0) (yes : same 0x1 0x1) (no : PortNot (same 0x0 0x1)) (nz : PortNot (same 0x1 0x0))
+    (split : PortSplit W64 (BLR S) same eq (BLAll S))
+    (test : forall (n m f : W64), BLLive n m f -> PortSplit W64 (BLR S) same eq (BLAt S Pending n m f))
+    (parts : BLSwapParts S Held Pending same eq plus sat r16 r64 w8 w32 w64 copy sys region s regs segA segB cpu run) :
+    BLExchange S Held Pending same eq
+      (blExchange S eq lt plus sat op load r16 r64 w8 w16 w32 w64 copy sys region s regs segA segB) cpu run :=
+  let R := BLR S;
+  let lit := fun (w : W64) => w;
+  let z := 0x0;
+  let one := 0x1;
+  let three := 0x3;
+  let intr := 0xfffffffffffffffc;
+  let start := 0x16e000;
+  let size := 0x292000;
+  let ptr := plus regs 0x18;
+  let len := 0x60;
+  let gate := BankGate W64 R same eq;
+  let known := BankKnown W64 R r64 s;
+  let slot := BSWSlot W64 R lit same eq w32 w64 sys region;
+  let move := BankCopyRule W64 R copy;
+  let write := BankWrite W64 R;
+  let branch := PortSplit W64 R same eq;
+  let exchange := blExchange S eq lt plus sat op load r16 r64 w8 w16 w32 w64 copy sys region s regs segA segB cpu run;
+  fun (o n m f : W64) (peer : BLPeer o n) (live : BLLive n m f) =>
+    let on := blFor S n;
+    let entry := BLAt S Held o m f;
+    let dest := fun (i : W64) => BLAt S Pending i m f;
+    let toA := peer (fun (a b : W64) => same a one -> BLSame b z)
+      (fun (h : same z one) => no h (BLSame one z))
+      (fun (h : same one one) (P : W64 -> Prop) (p : P z) => p);
+    let toB := peer (fun (a b : W64) => same a z -> BLSame b one)
+      (fun (h : same z z) (P : W64 -> Prop) (p : P one) => p)
+      (fun (h : same one z) => nz h (BLSame z one));
+    let valid := peer (fun (a b : W64) => PortNot (same a z) -> PortNot (same a one) -> forall (Q : Prop), Q)
+      (fun (h : PortNot (same z z)) (g : PortNot (same z one)) => h zz)
+      (fun (h : PortNot (same one z)) (g : PortNot (same one one)) => g yes);
+    blUnwrap S same eq entry (dest n) (exchange o) yes no split (test n m f live)
+      (fun (k : W64 -> R) (stop : BLAll S (k z)) (ok : dest n (k one)) =>
+        let bad := k z;
+        parts o n m f peer live bad stop (entry (exchange o k))
+          (fun (vm limit top a b : W64)
+            (Out Fetch CS CR4 Stopped Neutral VM Limit Select : R -> Prop)
+            (Ran Reset Old High Empty Low Both Saved Loaded Cleared Restored : W64 -> R -> Prop)
+            (set : write w8 run one one entry Out)
+            (call : forall (g : W64 -> R), (forall (rc : W64), Ran rc (g rc)) -> Out (sys cpu 0xae80 z z 0x10 g))
+            (clear : forall (rc : W64), write w8 run one z (Ran rc) (Reset rc))
+            (reply : forall (rc : W64), branch (Reset rc))
+            (pass : forall (rc : W64), same rc intr -> forall (r : R), Fetch r -> Reset rc r)
+            (reject : forall (rc : W64), PortNot (same rc intr) -> Reset rc bad)
+            (get : gate z bad Fetch CS (sys cpu 0x8138ae83 regs z 0x10))
+            (kernel : gate 0x8 bad CS CR4 (r16 regs 0xc)) (policy : gate 0x630 bad CR4 Stopped (r64 regs 0xf8))
+            (check : branch Stopped) (root : gate 0x125000 bad Stopped Neutral (r64 regs 0xf0))
+            (fd : known 0x30 vm Neutral VM) (begin : known 0x20 limit VM Limit) (ceiling : known 0x28 top Limit Select)
+            (choose : branch Select) (left : same o one -> known 0x10 a Select (Old z))
+            (right : same o z -> known 0x18 b Select (Old one))
+            (dropL : forall (i : W64), slot vm bad one z z z (on Old i) (on High i))
+            (dropH : forall (i : W64), slot vm bad three z z z (on High i) (on Empty i))
+            (lowA : slot vm bad one start size (plus a start) (on Empty z) (on Low z))
+            (highA : slot vm bad three limit (sat top limit) (plus a limit) (on Low z) (on Both z))
+            (lowB : slot vm bad one start size (plus b start) (on Empty one) (on Low one))
+            (highB : slot vm bad three limit (sat top limit) (plus b limit) (on Low one) (on Both one))
+            (mapped : forall (i : W64), branch (on Both i))
+            (saveB : move segB ptr len (on Both z) (on Saved z)) (loadA : move ptr segA len (on Saved z) (on Loaded z))
+            (saveA : move segA ptr len (on Both one) (on Saved one)) (loadB : move ptr segB len (on Saved one) (on Loaded one))
+            (zero : forall (i : W64), write w64 regs 0xe8 z (on Loaded i) (on Cleared i))
+            (put : forall (i : W64), gate z bad (on Cleared i) (on Restored i) (sys cpu 0x4138ae84 regs z 0x10))
+            (publish : forall (i : W64), write w64 s 0x8 i (on Restored i) (on dest i)) =>
+            bswExchangeChecked W64 R lit k eq lt plus sat op op op op op op op load load load r16 load r64
+              w8 w16 w32 w64 copy sys region s regs segA segB cpu run o vm limit top a b same
+              entry Out Fetch CS CR4 Stopped Neutral VM Limit Select Ran Reset
+              (on Old) (on High) (on Empty) (on Low) (on Both) (on Saved) (on Loaded) (on Cleared) (on Restored) (on dest)
+              yes no set call clear reply pass reject get kernel policy check root fd begin ceiling choose
+              (fun (u : PortNot (same o z)) (v : PortNot (same o one)) => valid u v (Select bad))
+              (fun (h : same o one) (g : W64 -> R) (p : on Old z (g a)) => left h g (p (toA h)))
+              (fun (h : same o z) (g : W64 -> R) (p : on Old one (g b)) => right h g (p (toB h)))
+              dropL dropH lowA highA lowB highB mapped saveB loadA saveA loadB zero put publish
+              (fun (i : W64) (matches : BLSame n i) => matches (fun (j : W64) => dest j (k one)) ok)))

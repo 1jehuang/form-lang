@@ -1,0 +1,41 @@
+import BankRules
+
+def BLR (S : Type1) : Type1 := W64 -> W64 -> W64 -> S -> Prop
+
+# The three explicit state coordinates are owner, closed and failed. S
+# contains everything else, including the installed mappings. A world in
+# Held must represent the indicated words with that owner still installed.
+# This need not imply the owner is live mid-turn: the close store precedes
+# the exchange. A world in Pending has the new mapping but may not resume.
+def BLAt (S : Type1) (Held : BLR S) (o m f : W64) (op : BLR S) : Prop :=
+  forall (s : S), Held o m f s -> op o m f s
+
+def BLAll (S : Type1) (op : BLR S) : Prop := forall (o m f : W64) (s : S), op o m f s
+
+def BLSame (v w : W64) : Prop := forall (P : W64 -> Prop), P v -> P w
+
+def BLPeer (o n : W64) : Prop := forall (I : W64 -> W64 -> Prop), I 0x0 0x1 -> I 0x1 0x0 -> I o n
+
+# A checked helper returns one on transition to After. Failure need
+# only satisfy a terminal independent of world, never a rollback rule.
+def BLSwitchGate (S : Type1) (same : W64 -> W64 -> Prop)
+    (eq : W64 -> W64 -> BLR S -> BLR S -> BLR S) (Before After : BLR S -> Prop)
+    (op : (W64 -> BLR S) -> BLR S) : Prop :=
+  forall (bad : BLR S), BLAll S bad -> BankGate W64 (BLR S) same eq 0x1 bad Before After op
+
+# The caller actually tests rc == 1. To discharge its gate using a
+# callee that can return only zero or one we derive, rather than assume,
+# the two corresponding continuation obligations.
+theorem blUnwrap (S : Type1) (same : W64 -> W64 -> Prop)
+    (eq : W64 -> W64 -> BLR S -> BLR S -> BLR S) (Before After : BLR S -> Prop)
+    (op : (W64 -> BLR S) -> BLR S) (yes : same 0x1 0x1) (no : PortNot (same 0x0 0x1))
+    (split : PortSplit W64 (BLR S) same eq (BLAll S)) (test : PortSplit W64 (BLR S) same eq After)
+    (body : forall (k : W64 -> BLR S), BLAll S (k 0x0) -> After (k 0x1) -> Before (op k)) :
+    BLSwitchGate S same eq Before After op :=
+  fun (bad : BLR S) (abort : BLAll S bad) (k : W64 -> BLR S)
+      (safe : BankReply W64 (BLR S) same eq 0x1 bad After k) =>
+    body k (safe 0x0 (BLAll S) split
+      (fun (h : same 0x0 0x1) (r : BLR S) (ok : After r) => no h (BLAll S r))
+      (fun (h : PortNot (same 0x0 0x1)) => abort))
+      (safe 0x1 After test (fun (h : same 0x1 0x1) (r : BLR S) (ok : After r) => ok)
+        (fun (h : PortNot (same 0x1 0x1)) => h yes (After bad)))

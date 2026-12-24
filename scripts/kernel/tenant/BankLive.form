@@ -1,0 +1,110 @@
+import BankLiveStep
+import BankLiveDrain
+
+# An observation is a completed return of the indicated command. It has
+# to meet EVERY predicate established by that command, not a test vector
+# or a separately implemented trace relation. No totality is claimed.
+def BLReturned (S : Type1) (turn : BLProgram S) (o m f code : W64) (s : S)
+    (rc n u v : W64) (t : S) : Prop :=
+  forall (ret : W64 -> BLR S), turn o m f code ret o m f s -> ret rc n u v t
+
+# Least closure of completed zero returns. Other work between rotations
+# may alter the world but must preserve the represented owner, installed
+# mapping and both masks. A nonzero return is not a back edge.
+def BLPrefix (S : Type1) (Held : BLR S) (turn : BLProgram S)
+    (a b c : W64) (x : S) (n u v : W64) (y : S) : Prop :=
+  forall (I : BLR S), I a b c x ->
+    (forall (o m f : W64) (s t : S), I o m f s -> (Held o m f s -> Held o m f t) -> I o m f t) ->
+    (forall (o m f code : W64) (s : S) (p q r : W64) (t : S), I o m f s ->
+      BLReturned S turn o m f code s 0x0 p q r t -> I p q r t) -> I n u v y
+
+# Once a bit is set the only future successful labels are the very same
+# owner, closed and failed. Unlike a statement restricted to boot, this
+# applies starting at any suffix of a finite execution.
+def BLFrozen (a b c n u v : W64) : Prop :=
+  forall (I : W64 -> W64 -> W64 -> Prop), I a b c -> (BLSame 0x0 b -> I n u v) -> I n u v
+
+theorem blFrozenStep (a b c : W64) : BLAdvance (BLFrozen a b c) :=
+  fun (o n m f : W64) (peer : BLPeer o n) (live : BLLive n m f) (h : BLFrozen a b c o 0x0 0x0)
+      (I : W64 -> W64 -> W64 -> Prop) (init : I a b c) (open : BLSame 0x0 b -> I n m f) =>
+    open (h (fun (p q r : W64) => BLSame q b)
+      (fun (P : W64 -> Prop) (v : P b) => v) (fun (z : BLSame 0x0 b) => z))
+
+theorem blNoRestore (a b c n u v : W64) (lock : BLFrozen a b c n u v) (retired : PortNot (BLSame 0x0 b)) :
+    forall (I : W64 -> W64 -> W64 -> Prop), I a b c -> I n u v :=
+  fun (I : W64 -> W64 -> W64 -> Prop) (h : I a b c) => lock I h (fun (z : BLSame 0x0 b) => retired z (I n u v))
+
+def BLAssert (S : Type1) (Held : BLR S) (I : W64 -> W64 -> W64 -> Prop) : BLR S :=
+  fun (o m f : W64) (s : S) => forall (Q : Prop), (Held o m f s -> BLLive o m f -> I o m f -> Q) -> Q
+
+def BLRuns (S : Type1) (Held : BLR S) (turn : BLProgram S) : Prop :=
+  forall (a b c : W64) (x : S) (n u v : W64) (y : S), Held a b c x -> BLLive a b c ->
+    BLPrefix S Held turn a b c x n u v y -> BLAssert S Held (BLFrozen a b c) n u v y
+
+# Induct directly over zero observations. The observer used below asks
+# for the full invariant on zero and nothing at all on nonzero. In
+# particular a failed scrub need not restore the old memory slots.
+theorem blInduct (S : Type1) (Held : BLR S) (turn : BLProgram S) (step : BLStep S Held turn) : BLRuns S Held turn :=
+  fun (a b c : W64) (x : S) (n u v : W64) (y : S) (start : Held a b c x) (live : BLLive a b c)
+      (prefix : BLPrefix S Held turn a b c x n u v y) =>
+    let I := BLFrozen a b c;
+    let valid := BLAssert S Held I;
+    let halt := fun (o m f : W64) (s : S) => forall (Q : Prop), Q -> Q;
+    let done := fun (o m f : W64) (s : S) (Q : Prop) (h : Q) => h;
+    let ret := fun (rc : W64) => blEq S rc 0x0 valid halt;
+    let stops := fun (Q : Prop) (k : BLAll S (ret 0x1) -> BLAll S (ret 0x2) -> BLAll S (ret 0x3) ->
+      BLAll S (ret 0x4) -> BLAll S (ret 0x101) -> Q) => k done done done done done;
+    let add := fun (o m f : W64) (l : BLLive o m f) (i : I o m f) (s : S) (held : Held o m f s)
+        (Q : Prop) (k : Held o m f s -> BLLive o m f -> I o m f -> Q) => k held l i;
+    let initial := fun (J : W64 -> W64 -> W64 -> Prop) (h : J a b c) (open : BLSame 0x0 b -> J a b c) => h;
+    let safe := step I (blFrozenStep a b c) ret stops add;
+    prefix valid (add a b c live initial x start)
+      (fun (o m f : W64) (s t : S) (h : valid o m f s) (frame : Held o m f s -> Held o m f t) =>
+        h (valid o m f t) (fun (rep : Held o m f s) (l : BLLive o m f) (i : I o m f) => add o m f l i t (frame rep)))
+      (fun (o m f code : W64) (s : S) (p q r : W64) (t : S) (h : valid o m f s)
+          (observed : BLReturned S turn o m f code s 0x0 p q r t) =>
+        observed ret (h (turn o m f code ret o m f s)
+          (fun (rep : Held o m f s) (l : BLLive o m f) (i : I o m f) => safe o m f code l i s rep)))
+
+# Public induction theorem. Assumptions are on scalar/test interpretation,
+# addressable cells, ports, checked exchange/scrub gates and poll frame. No
+# assumption selects the next owner or grants a resumed state on failure.
+theorem bankLiveRuns (S : Type1) (Held Pending : BLR S) (same : W64 -> W64 -> Prop)
+    (sat other : W64 -> W64 -> W64) (load read64 : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (store read write : W64 -> W64 -> W64 -> BLR S -> BLR S)
+    (status finish pump : W64 -> (W64 -> BLR S) -> BLR S)
+    (exchange : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (reset : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (sys : W64 -> W64 -> W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (state cpu run : W64) (frame : BLFrame S Held state read write status finish)
+    (swap : BLExchange S Held Pending same (blEq S) exchange cpu run)
+    (scrub : BLReset S Pending Held same (blEq S) reset cpu)
+    (poll : BLDrainFrame S Held same (blEq S) read64 pump status sys state) :
+    BLRuns S Held (blProgram S other load store read write status finish exchange reset
+      (blDrain S (blEq S) (blLt S) sat other load read64 store pump status sys state) state cpu run) :=
+  let drain := blDrain S (blEq S) (blLt S) sat other load read64 store pump status sys state;
+  let halt := bankLiveDrain S Held same (blEq S) (blLt S) sat other load read64 store pump status sys state poll;
+  blInduct S Held (blProgram S other load store read write status finish exchange reset drain state cpu run)
+    (bankLiveStep S Held Pending same other load store read write status finish exchange reset drain
+      state cpu run frame swap scrub halt)
+
+# Explicit two-prefix consequence: take any earlier return at which a
+# bank has retired. Every successful suffix has the very same survivor,
+# closed mask and failure mask, regardless of code or poll sequence.
+theorem bankLiveSuffix (S : Type1) (Held : BLR S) (turn : BLProgram S) (safe : BLRuns S Held turn)
+    (a b c : W64) (x : S) (o m f : W64) (s : S) (n u v : W64) (t : S)
+    (start : Held a b c x) (live : BLLive a b c) (prefix : BLPrefix S Held turn a b c x o m f s)
+    (closed : forall (P : W64 -> Prop), P 0x1 -> P 0x2 -> P m)
+    (suffix : BLPrefix S Held turn o m f s n u v t) :
+    forall (I : W64 -> W64 -> W64 -> Prop), I o m f -> I n u v :=
+  let empty := fun (w : W64) => turnCompare Prop w 0x0 (forall (P : Prop), P)
+    (forall (P : Prop), P -> P) (forall (P : Prop), P);
+  let yes := fun (P : Prop) (p : P) => p;
+  let retired := closed (fun (w : W64) => PortNot (BLSame 0x0 w))
+    (fun (h : BLSame 0x0 0x1) => h empty yes) (fun (h : BLSame 0x0 0x2) => h empty yes);
+  fun (I : W64 -> W64 -> W64 -> Prop) (h : I o m f) =>
+    safe a b c x o m f s start live prefix (I n u v)
+      (fun (rep : Held o m f s) (awake : BLLive o m f) (first : BLFrozen a b c o m f) =>
+        safe o m f s n u v t rep awake suffix (I n u v)
+          (fun (end : Held n u v t) (ok : BLLive n u v) (last : BLFrozen o m f n u v) =>
+            blNoRestore o m f n u v last retired I h))

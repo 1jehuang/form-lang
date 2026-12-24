@@ -1,0 +1,232 @@
+import BankServicePlan
+import BankServicePorts
+import BankDataTraceOutput
+import PortFlow
+
+# A pump's metadata frame cannot be proved just from equality on matching
+# views: a foreign pump can take a DIFFERENT path in each run. Establish an
+# independent per-world frame, stable, for each permitted primitive. This
+# also proves deterministic completion of the whole pump from the leaves.
+def BSLocal (V S : Type1) (stable : S -> S -> Prop) (op : TAction V S) : Prop :=
+  forall (s : S) (P : V -> S -> Prop), op s P -> forall (Z : Prop),
+    (forall (u : V) (a : S), TObserved V S op s u a -> stable s a -> P u a -> Z) -> Z
+
+def BSPrivate (V S : Type1) (own peer stable : S -> S -> Prop) (op : TAction V S) : Prop :=
+  BSAnd (TIsolated V S own peer op) (BSLocal V S stable op)
+
+theorem bsObservedThen (V S : Type1) (op : TAction V S) (k : V -> TAction V S)
+    (s : S) (u : V) (a : S) (v : V) (b : S) (first : TObserved V S op s u a)
+    (second : TObserved V S (k u) a v b) : TObserved V S (tThen V S op k) s v b :=
+  let f := tThen V S op k;
+  fun (Z : Prop) (give : (forall (P : V -> S -> Prop), P v b -> f s P) ->
+    (forall (P : V -> S -> Prop), f s P -> P v b) -> Z) =>
+    first Z (fun (inL : forall (P : V -> S -> Prop), P u a -> op s P)
+      (outL : forall (P : V -> S -> Prop), op s P -> P u a) =>
+    second Z (fun (inR : forall (P : V -> S -> Prop), P v b -> k u a P)
+      (outR : forall (P : V -> S -> Prop), k u a P -> P v b) =>
+      let rest := fun (P : V -> S -> Prop) (i : V) (x : S) => k i x P;
+      give (fun (P : V -> S -> Prop) (p : P v b) => inL (rest P) (inR P p))
+        (fun (P : V -> S -> Prop) (p : f s P) => outR P (outL (rest P) p))))
+
+theorem bsPumpPure (V S : Type1) (own peer stable : S -> S -> Prop)
+    (refl : TReflexive S peer) (same : TReflexive S stable) (v : V) :
+    BSPrivate V S own peer stable (tPure V S v) :=
+  let op := tPure V S v;
+  let here := fun (s : S) (Z : Prop) (use : (forall (P : V -> S -> Prop), P v s -> op s P) ->
+      (forall (P : V -> S -> Prop), op s P -> P v s) -> Z) =>
+    let id := fun (P : V -> S -> Prop) (p : P v s) => p;
+    use id id;
+  bsAnd (TIsolated V S own peer op) (BSLocal V S stable op) (tenantPure V S own peer refl v)
+    (fun (s : S) (P : V -> S -> Prop) (p : op s P) (Z : Prop)
+      (use : forall (u : V) (a : S), TObserved V S op s u a -> stable s a -> P u a -> Z) =>
+      use v s (here s) (same s) p)
+
+theorem bsPumpBind (V S : Type1) (own peer stable : S -> S -> Prop)
+    (trans : TTransitive S peer) (join : TTransitive S stable) (op : TAction V S)
+    (private : BSPrivate V S own peer stable op) (k : V -> TAction V S)
+    (next : forall (v : V), BSPrivate V S own peer stable (k v)) :
+    BSPrivate V S own peer stable (tThen V S op k) :=
+  let frame := BSLocal V S stable;
+  let iso := TIsolated V S own peer;
+  let f := tThen V S op k;
+  let right := fun (v : V) => next v (iso (k v)) (fun (h : iso (k v)) (g : frame (k v)) => h);
+  let local := fun (v : V) => next v (frame (k v)) (fun (h : iso (k v)) (g : frame (k v)) => g);
+  private (BSPrivate V S own peer stable f) (fun (left : iso op) (old : frame op) =>
+    bsAnd (iso f) (frame f) (tenantThen V S own peer trans op k left right)
+      (fun (s : S) (P : V -> S -> Prop) (p : f s P) (Z : Prop)
+        (give : forall (v : V) (b : S), TObserved V S f s v b -> stable s b -> P v b -> Z) =>
+        old s (fun (u : V) (a : S) => k u a P) p Z
+          (fun (u : V) (a : S) (first : TObserved V S op s u a) (sa : stable s a) (rest : k u a P) =>
+            local u a P rest Z (fun (v : V) (b : S) (second : TObserved V S (k u) a v b)
+              (ab : stable a b) (pb : P v b) => give v b (bsObservedThen V S op k s u a v b first second)
+                (join s a b sa ab) pb))))
+
+theorem bsLocalFrame (V S : Type1) (stable : S -> S -> Prop) (op : TAction V S)
+    (local : BSLocal V S stable op) (s : S) (v : V) (a : S) (seen : TObserved V S op s v a) : stable s a :=
+  let exact := fun (u : V) (b : S) => forall (P : V -> S -> Prop), P u b -> P v a;
+  seen (stable s a) (fun (intro : forall (P : V -> S -> Prop), P v a -> op s P)
+    (elim : forall (P : V -> S -> Prop), op s P -> P v a) =>
+    local s exact (intro exact (fun (P : V -> S -> Prop) (p : P v a) => p)) (stable s a)
+      (fun (u : V) (b : S) (run : TObserved V S op s u b) (h : stable s b) (id : exact u b) =>
+        id (fun (i : V) (x : S) => stable s x) h))
+
+# Instantiate with bsPumpTwoRun below in the two orientations, once at
+# literal zero and once at literal one. The result is the precise BSPort
+# interface used in bsBurstCoupled, including both noninterference cases.
+theorem bsPumpLeaf (V S : Type1) (meta own peer stable : S -> S -> Prop)
+    (same : V -> V -> Prop) (eq : TBranch V S) (split : BSTest V S same eq) (watch who : V)
+    (op : TAction V S) (preserve : forall (s t a b : S), meta s t -> stable s a -> stable t b -> meta a b)
+    (here : same who watch -> BSPrivate V S own peer stable op)
+    (there : PortNot (same who watch) -> BSPrivate V S peer own stable op) : BSPort V S meta own peer same watch who op :=
+  let local := BSLocal V S stable op;
+  let ownOp := TIsolated V S own peer op;
+  let peerOp := TIsolated V S peer own op;
+  let done := split (fun (r : TAction V S) => local) who watch op op
+    (fun (yes : same who watch) => here yes local (fun (iso : ownOp) (h : local) => h))
+    (fun (no : PortNot (same who watch)) => there no local (fun (iso : peerOp) (h : local) => h));
+  let keep := bsLocalFrame V S stable op done;
+  fun (Z : Prop) (give : BSPoint V S op -> BSFrame V S meta op -> (same who watch -> ownOp) ->
+    (PortNot (same who watch) -> peerOp) -> Z) =>
+    give (fun (s : S) (P : V -> S -> Prop) (p : op s P) (C : Prop)
+      (use : forall (u : V) (a : S), TObserved V S op s u a -> P u a -> C) =>
+      done s P p C (fun (u : V) (a : S) (seen : TObserved V S op s u a) (sa : stable s a) => use u a seen))
+    (fun (s t : S) (st : meta s t) (u : V) (a : S) (v : V) (b : S)
+      (l : TObserved V S op s u a) (r : TObserved V S op t v b) =>
+      preserve s t a b st (keep s u a l) (keep t v b r))
+    (fun (yes : same who watch) => here yes ownOp (fun (iso : ownOp) (h : local) => iso))
+    (fun (no : PortNot (same who watch)) => there no peerOp (fun (iso : peerOp) (h : local) => iso))
+
+# The independent pump uses the very same closed call graph as the pump
+# inside bdtAction. No abstract cycle, arbitrary extra fd or mailbox access.
+def bsPumpAction (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem : TLoad V S) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (put8 put64 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (call : V -> V -> V -> V -> V -> TAction V S) (a b ao ae bo be who : V) : TAction V S :=
+  let R := TAction V S;
+  let read8 := bsGet V S get8;
+  let read16 := bsGet V S get16;
+  let read32 := bsGet V S get32;
+  let read64 := bsGet V S get64;
+  let write8 := bsPut V S put8;
+  let write64 := bsPut V S put64;
+  let sys := fun (x y w d code : V) => tThen V S (call x y w d code);
+  let flush := fun (q fd : V) (k : V -> R) =>
+    Plan_portFlush V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys q fd;
+  let close := fun (x q fd : V) (k : V -> R) =>
+    Plan_portClose V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys x q fd;
+  let finish := fun (x q fd : V) (k : V -> R) =>
+    Plan_portFinish V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 close x q fd;
+  let cycle := fun (x o e i f g : V) (k : V -> R) =>
+    Plan_portCycle V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 flush finish close x o e i f g;
+  Plan_portPump V R lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 cycle a b ao ae bo be who
+
+# Discharge the side pumps by the same BDT primitives as bankData. All
+# calls, including the close path on fault, are pinned to the selected
+# triple. Neither port requires the other endpoint's primitive guarantees.
+theorem bsPumpTwoRun (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem : TLoad V S) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (put8 put64 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (call : V -> V -> V -> V -> V -> TAction V S) (a b ao ae bo be who : V)
+    (same less : V -> V -> Prop) (own peer stable : S -> S -> Prop) (slot : V -> Prop) (stream : V -> V -> Prop)
+    (refl : TReflexive S peer) (trans : TTransitive S peer)
+    (idle : TReflexive S stable) (join : TTransitive S stable)
+    (equal : BSTest V S same eq) (below : BSTest V S less lt)
+    (acctA : same who (lit bdtZero) -> slot a) (acctB : same who (lit bdtOne) -> slot b)
+    (outA : same who (lit bdtZero) -> stream ao (lit bdtOne)) (errA : same who (lit bdtZero) -> stream ae (lit bdtFive))
+    (outB : same who (lit bdtOne) -> stream bo (lit bdtFour)) (errB : same who (lit bdtOne) -> stream be (lit bdtSix))
+    (queue : forall (q f : V), stream q f -> slot q)
+    (phase : forall (q : V), slot q -> BSPrivate V S own peer stable (get64 q (lit bdtZero)))
+    (head : forall (q : V), slot q -> BSPrivate V S own peer stable (get64 q (lit bdtEight)))
+    (used : forall (q : V), slot q -> BSPrivate V S own peer stable (get64 q (lit bdtSixteen)))
+    (consume : forall (q : V), slot q -> BSPrivate V S own peer stable (put64 q (lit bdtZero) (lit bdtTwo)))
+    (setHead : forall (q : V), slot q -> forall (v : V), BSPrivate V S own peer stable (put64 q (lit bdtEight) v))
+    (setUsed : forall (q : V), slot q -> forall (v : V), BSPrivate V S own peer stable (put64 q (lit bdtSixteen) v))
+    (edge : forall (q f : V), stream q f -> forall (h : V), less h (lit bdtCapacity) ->
+      BSPrivate V S own peer stable (call f (plus (plus q (lit bdtData)) h) (sat (lit bdtCapacity) h) (lit bdtZero) (lit bdtOne)))
+    (slice : forall (q f : V), stream q f -> forall (h u : V), less h (lit bdtCapacity) -> PortNot (same u (lit bdtZero)) ->
+      PortNot (less (lit bdtCapacity) u) -> PortNot (less (sat (lit bdtCapacity) h) u) ->
+      BSPrivate V S own peer stable (call f (plus (plus q (lit bdtData)) h) u (lit bdtZero) (lit bdtOne)))
+    (inA : same who (lit bdtZero) -> BSPrivate V S own peer stable
+      (call (lit bdtZero) (lit bdtZero) (lit bdtZero) (lit bdtZero) (lit bdtThree)))
+    (inB : same who (lit bdtOne) -> BSPrivate V S own peer stable
+      (call (lit bdtThree) (lit bdtZero) (lit bdtZero) (lit bdtZero) (lit bdtThree)))
+    (closeOut : forall (q f : V), stream q f -> BSPrivate V S own peer stable
+      (call f (lit bdtZero) (lit bdtZero) (lit bdtZero) (lit bdtThree))) :
+    BSPrivate V S own peer stable (bsPumpAction V S lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem get8 get16 get32 get64 put8 put64 write16 write32 call a b ao ae bo be who) :=
+  let R := TAction V S;
+  let read8 := bsGet V S get8;
+  let read16 := bsGet V S get16;
+  let read32 := bsGet V S get32;
+  let read64 := bsGet V S get64;
+  let write8 := bsPut V S put8;
+  let write64 := bsPut V S put64;
+  let sys := fun (x y w d code : V) => tThen V S (call x y w d code);
+  let flush := fun (q fd : V) (k : V -> R) =>
+    Plan_portFlush V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys q fd;
+  let close := fun (x q fd : V) (k : V -> R) =>
+    Plan_portClose V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys x q fd;
+  let finish := fun (x q fd : V) (k : V -> R) =>
+    Plan_portFinish V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 close x q fd;
+  let cycle := fun (x o e i f g : V) (k : V -> R) =>
+    Plan_portCycle V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 flush finish close x o e i f g;
+  let z := lit bdtZero;
+  let one := lit bdtOne;
+  let three := lit bdtThree;
+  let eight := lit bdtEight;
+  let pending := lit bdtSixteen;
+  let cap := lit bdtCapacity;
+  let data := lit bdtData;
+  let private := BSPrivate V S own peer stable;
+  let pure := bsPumpPure V S own peer stable refl idle;
+  let test := equal private;
+  let bind := bsPumpBind V S own peer stable trans join;
+  let ignore := fun (op : R) (h : private op) (r : R) (hr : private r) =>
+    bind op h (fun (ignored : V) => r) (fun (v : V) => hr);
+  let state := fun (x : V) (h : slot x) => bind (get64 x z) (phase x h);
+  let pendingAt := fun (x : V) (h : slot x) => bind (get64 x pending) (used x h);
+  let save := fun (x : V) (h : slot x) (v : V) => ignore (put64 x pending v) (setUsed x h v);
+  let send := fun (q f : V) (dst : stream q f) (k : V -> R) (next : forall (v : V), private (k v)) =>
+    let ring := queue q f dst;
+    bdtFlush V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys q f same less private next test (below private)
+      (pendingAt q ring) (state q ring) (bind (get64 q eight) (head q ring))
+      (fun (v : V) => ignore (put64 q eight v) (setHead q ring v)) (save q ring)
+      (fun (h : V) (valid : less h cap) => bind (call f (plus (plus q data) h) (sat cap h) z one) (edge q f dst h valid))
+      (fun (h u : V) (valid : less h cap) (nz : PortNot (same u z)) (fit : PortNot (less cap u))
+        (room : PortNot (less (sat cap h) u)) => bind (call f (plus (plus q data) h) u z one) (slice q f dst h u valid nz fit room));
+  let shut := fun (x q f : V) (meta : slot x) (handle : slot q) (ok : private (call f z z z three))
+      (k : V -> R) (next : forall (v : V), private (k v)) =>
+    bdtClose V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys x q f same private next test
+      (state q handle) (ignore (put64 q z (lit bdtTwo)) (consume q handle)) (save x meta one) (bind (call f z z z three) ok);
+  let stop := fun (x q f : V) (meta : slot x) (dst : stream q f) =>
+    shut x q f meta (queue q f dst) (closeOut q f dst);
+  let drain := fun (x q f : V) (meta : slot x) (dst : stream q f) (k : V -> R) (next : forall (v : V), private (k v)) =>
+    bdtFinish V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 close x q f same private next test
+      (pendingAt q (queue q f dst)) (stop x q f meta dst);
+  let ret := tPure V S;
+  let sweep := fun (x o e i f g : V) (meta : slot x) (out : stream o f) (err : stream e g) (input : private (call i z z z three)) =>
+    bdtCycle V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 flush finish close x o e i f g same private pure test
+      (state x meta) (pendingAt x meta) (save x meta one) (send o f out) (send e g err)
+      (drain x o f meta out) (drain x e g meta err) (shut x x i meta meta input) (stop x o f meta out) (stop x e g meta err);
+  let left := cycle a ao ae z one (lit bdtFive) ret;
+  let right := cycle b bo be three (lit bdtFour) (lit bdtSix) ret;
+  test who z left (eq who one right (ret z))
+    (fun (yes : same who z) => sweep a ao ae z one (lit bdtFive) (acctA yes) (outA yes) (errA yes) (inA yes))
+    (fun (no : PortNot (same who z)) => test who one right (ret z)
+      (fun (yes : same who one) => sweep b bo be three (lit bdtFour) (lit bdtSix) (acctB yes) (outB yes) (errB yes)
+        (inB yes)) (fun (invalid : PortNot (same who one)) => pure z))

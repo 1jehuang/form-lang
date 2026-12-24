@@ -1,0 +1,239 @@
+import BankServiceAgain
+import BankServiceExit
+
+# Native service root. Scope is the actual CPS plans and their TAction
+# interpretation, including every finite driver back edge. No hardware or
+# syscall implementation is assumed to follow from checking these terms.
+#
+# Read same/less and the scalar operations as their unsigned machine-word
+# interpretations. S includes host metadata, memory, endpoint histories,
+# OS inputs, and the guest and KVM state. meta p i couples valid hosts with
+# common armed word p and owner i. It must supply stable, disjoint backing
+# and run mappings, honest reads, the public initialization clock, the same
+# KVM schedule/exit fields, coupled entropy and protected input/readiness.
+# own is equality of the watched tenant's projection (watch = 0 or 1), peer
+# the other projection. Include read/output histories in the observations.
+# The theorem does not equate peer states, or the ignored pump replies.
+#
+# Leaf equations only: a successful seed publishes armed once, a successful
+# scheduler call obeys the host turn relation and reestablishes validity
+# (including any required exchange and sanitization). The rotate argument
+# is the bankQuantum/bankRotate boundary: turn may allow a host-authorized
+# stutter, not a request for a particular peer. Selected bankData and each pump
+# supply their respective BDT isolation, deterministic-completion and host
+# frame facts. A foreign bankData exit, rotation, seed or KVM global outcome
+# must couple. Their terminal states need not be valid. This is NOT progress,
+# independence of global failure, scheduling, timing or side channels.
+
+def BSMapping (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (run length : V) : Prop :=
+  forall (Z : Prop), (PortNot (less length (lit 0x2000)) -> PortNot (less (lit 0x100000) length) ->
+    less run (plus run length) -> Z) -> Z
+
+# Exactly the primitive/leaf hypotheses needed at an admitted mapping and
+# reachable phase/owner. No capability to run on a rejected mapping. No
+# assumption of a service, exit, burst, clock, debug or loop result.
+def BSEnvironment (V S : Type1) (lit : W64 -> V) (plus sat band shl : V -> V -> V)
+    (get8 get16 get32 get64 : V -> V -> TAction V S) (put8 put64 : V -> V -> V -> TAction V S)
+    (call : V -> V -> V -> V -> V -> TAction V S)
+    (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
+    (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+    (state selector cpu run length clock left right watch p i : V) (same less turn : V -> V -> Prop)
+    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop) : Prop :=
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let next := BSNext V less turn one;
+  BSMapping V lit plus less run length -> forall (q j : V), BSReach V same next z one p i q j ->
+    let pre := BSReady V S meta own q j;
+    forall (Z : Prop), (BSRun V S pre (BSKernel V S same z (lit bsIntr) (lit bsRetry) pre own)
+      (call cpu (lit 0xae80) z z (lit bsSixteen)) ->
+      (forall (rc : V), same rc z -> BSRead V S pre (get32 run (lit bsEight))) ->
+      (forall (n : V), same n (lit bsTwo) -> BSExitInputs V S lit plus sat band shl
+        get8 get16 get32 get64 put8 put64 pump rotate data seed state selector cpu run length clock
+        left right watch q j same less turn meta own peer) -> Z) -> Z
+
+def BSChecked (V S : Type1) (pre : S -> S -> Prop) (post : V -> S -> S -> Prop) (op : TAction V S) : Prop :=
+  BSAnd (BSRun V S pre post op) (BSTwoRun V S pre post op)
+
+# First component: all real finite completions starting at Plan_bankDrive.
+# Second: for every number of KVM_RUN iterations, either a terminal status
+# or a valid pair at the next RUN. The zero marker exists ONLY at a cut.
+def BSCertificate (V S : Type1) (entry step : BSDriver V S -> BSDriver V S)
+    (same next : V -> V -> Prop) (z one : V) (ready : V -> V -> S -> S -> Prop) (own : S -> S -> Prop)
+    (p i cpu run length clock : V) : Prop :=
+  let check := BSChecked V S (ready p i);
+  let drive := fun (f : BSDriver V S) => entry f cpu run length clock;
+  let whole := check (BSHalt V S same z own) (drive (bsLoop V S step));
+  let cuts := forall (f : BSDriver V S), BSFinite V S step (bsCut V S z) f ->
+    check (BSCheckpoint V S same next z one ready own p i) (drive f);
+  BSAnd whole cuts
+
+theorem bsOpen (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : TLoad V S) (write8 write16 write32 write64 : TStore V S)
+    (call : V -> V -> V -> V -> V -> TAction V S) (handle : BSDriver V S)
+    (cpu run length clock : V) (same less : V -> V -> Prop) (meta own : S -> S -> Prop)
+    (bound : BSTest V S less lt) (badCode : PortNot (same (lit bsBad) (lit bsZero)))
+    (post : V -> S -> S -> Prop) (stop : BSStopRule V S same (lit bsZero) own post) (f : BSDriver V S)
+    (allow : BSMapping V lit plus less run length -> BSRun V S (BSLive S meta own) post (f cpu run length clock)) :
+    BSChecked V S (BSLive S meta own) post (bsEntry V S lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 call handle f cpu run length clock) :=
+  let pre := BSLive S meta own;
+  let P := BSRun V S pre post;
+  let op := bsEntry V S lit eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 call handle f cpu run length clock;
+  let fail := bsStopAt V S same (lit bsZero) own post stop pre (lit bsBad) badCode
+    (fun (s t : S) (h : pre s t) => h (own s t) (fun (host : meta s t) (view : own s t) => view));
+  let check := BankDriveChecked V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    (fun (a b c d n : V) => tThen V S (call a b c d n)) (fun (a b c d : V) => tThen V S (handle a b c d))
+    f cpu run length clock less P (bound P) fail
+    (fun (low : PortNot (less length (lit 0x2000))) (high : PortNot (less (lit 0x100000) length))
+      (nowrap : less run (plus run length)) => allow (fun (Z : Prop)
+        (give : PortNot (less length (lit 0x2000)) -> PortNot (less (lit 0x100000) length) ->
+          less run (plus run length) -> Z) => give low high nowrap));
+  bsAnd (P op) (BSTwoRun V S pre post op) check (bsObserve V S pre post op check)
+
+def BankServiceSpec : Prop :=
+  forall (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem : TLoad V S) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (put8 put64 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (call : V -> V -> V -> V -> V -> TAction V S)
+    (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
+    (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+    (state selector cpu run length clock left right watch p i : V) (same less turn : V -> V -> Prop)
+    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop),
+    let handle := bsExit V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
+      put8 put64 write16 write32 pump rotate data seed state selector;
+    let entry := bsEntry V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem
+      (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S get64)
+      (bsPut V S put8) write16 write32 (bsPut V S put64) call handle;
+    let step := bsAgain V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem
+      (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S get64)
+      (bsPut V S put8) write16 write32 (bsPut V S put64) call handle;
+    BSTest V S same eq -> BSTest V S less lt -> PortNot (same (lit bsBad) (lit bsZero)) ->
+    TReflexive S peer -> (forall (a b c : S), own a b -> own a c -> own b c) ->
+    BSEnvironment V S lit plus sat band shl get8 get16 get32 get64 put8 put64 call pump rotate data seed
+      state selector cpu run length clock left right watch p i same less turn meta own peer ->
+    BSCertificate V S entry step same (BSNext V less turn (lit bsOne)) (lit bsZero) (lit bsOne)
+      (BSReady V S meta own) own p i cpu run length clock
+
+theorem bankService : BankServiceSpec :=
+  fun (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem : TLoad V S) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (put8 put64 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (call : V -> V -> V -> V -> V -> TAction V S)
+    (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
+    (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+    (state selector cpu run length clock left right watch p i : V) (same less turn : V -> V -> Prop)
+    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop)
+    (split : BSTest V S same eq) (bound : BSTest V S less lt) (badCode : PortNot (same (lit bsBad) (lit bsZero)))
+    (refl : TReflexive S peer) (couple : forall (a b c : S), own a b -> own a c -> own b c)
+    (world : BSEnvironment V S lit plus sat band shl get8 get16 get32 get64 put8 put64 call pump rotate data seed
+      state selector cpu run length clock left right watch p i same less turn meta own peer) =>
+    let handle := bsExit V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
+      put8 put64 write16 write32 pump rotate data seed state selector;
+    let read8 := bsGet V S get8;
+    let read16 := bsGet V S get16;
+    let read32 := bsGet V S get32;
+    let read64 := bsGet V S get64;
+    let write8 := bsPut V S put8;
+    let write64 := bsPut V S put64;
+    let entry := bsEntry V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem
+      read8 read16 read32 read64 write8 write16 write32 write64 call handle;
+    let step := bsAgain V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem
+      read8 read16 read32 read64 write8 write16 write32 write64 call handle;
+    let F := BSDriver V S;
+    let z := lit bsZero;
+    let one := lit bsOne;
+    let next := BSNext V less turn one;
+    let ready := BSReady V S meta own;
+    let reach := BSReach V same next z one p i;
+    let valid := BSMapping V lit plus less run length;
+    let across := BSAcross V S reach ready cpu run length clock;
+    let start := fun (I : V -> V -> Prop) (h : I p i) (init : forall (a b : V), I a b -> same a z -> I one b)
+      (move : forall (a b c : V), I a b -> same a one -> next b c -> I a c) => h;
+    let advance := fun (mapping : valid) (post : V -> S -> S -> Prop) (stop : BSStopRule V S same z own post)
+        (f g : F) (ih : across post f g) (q j : V) (path : reach q j) =>
+      let pre := ready q j;
+      let kvm := BSKernel V S same z (lit bsIntr) (lit bsRetry) pre own;
+      let inputs := BSExitInputs V S lit plus sat band shl get8 get16 get32 get64 put8 put64 pump rotate data seed
+        state selector cpu run length clock left right watch q j same less turn meta own peer;
+      world mapping q j path (BSPair V S pre post (step f cpu run length clock) (step g cpu run length clock))
+        (fun (runSys : BSRun V S pre kvm (call cpu (lit 0xae80) z z (lit bsSixteen)))
+          (reason : forall (rc : V), same rc z -> BSRead V S pre (get32 run (lit bsEight)))
+          (io : forall (n : V), same n (lit bsTwo) -> inputs) =>
+          bsAgainPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 get32 read64
+            write8 write16 write32 write64 call handle f g cpu run length clock p i q j same next meta own post
+            split badCode stop ih path runSys reason (fun (n : V) (ok : same n (lit bsTwo)) =>
+              bsExitCoupled V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
+                put8 put64 write16 write32 pump rotate data seed state selector cpu run length clock left right watch q j
+                same less turn meta own peer split bound badCode refl couple (io n ok)));
+    let enter := bsOpen V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem
+      read8 read16 read32 read64 write8 write16 write32 write64 call handle cpu run length clock
+      same less (meta p i) own bound badCode;
+    let halt := BSHalt V S same z own;
+    let checkpoint := BSCheckpoint V S same next z one ready own p i;
+    let halted := fun (rc : V) (s t : S) (nz : PortNot (same rc z)) (view : own s t) =>
+      bsAnd (PortNot (same rc z)) (own s t) nz view;
+    let stop := fun (rc : V) (s t : S) (nz : PortNot (same rc z)) (view : own s t)
+      (Z : Prop) (finish : halt rc s t -> Z) (cut : BSIdent V z rc -> forall (q j : V), reach q j -> ready q j s t -> Z) =>
+      finish (halted rc s t nz view);
+    let whole := enter halt halted (bsLoop V S step) (fun (mapping : valid) =>
+      bsAllRuns V S step reach ready cpu run length clock halt (advance mapping halt halted) p i start);
+    let cuts := fun (f : F) (depth : BSFinite V S step (bsCut V S z) f) =>
+      enter checkpoint stop f (fun (mapping : valid) =>
+        bsAllCuts V S step same next z one ready own p i cpu run length clock
+          (advance mapping checkpoint stop) f depth p i start);
+    let check := fun (post : V -> S -> S -> Prop) (f : F) => BSChecked V S (ready p i) post (entry f cpu run length clock);
+    bsAnd (check halt (bsLoop V S step)) (forall (f : F), BSFinite V S step (bsCut V S z) f -> check checkpoint f)
+      whole cuts
+
+# Read the successful-cut component directly from the certificate, not
+# from a separately assumed transition system. In particular an armed
+# suffix can never pass a cold guard, and a cold prefix retains its owner.
+theorem bsGuardedCut (V S : Type1) (entry step : BSDriver V S -> BSDriver V S)
+    (same less turn : V -> V -> Prop) (z one : V) (ready : V -> V -> S -> S -> Prop) (own : S -> S -> Prop)
+    (p i cpu run length clock : V) (zz : same z z) (distinct : PortNot (same one z))
+    (apart : forall (a : V), same a one -> PortNot (same a z)) (valid : PortNot (less one i))
+    (cert : BSCertificate V S entry step same (BSNext V less turn one) z one ready own p i cpu run length clock)
+    (f : BSDriver V S) (depth : BSFinite V S step (bsCut V S z) f)
+    (s t : S) (pre : ready p i s t) (x y : S)
+    (left : TObserved V S (entry f cpu run length clock) s z x)
+    (right : TObserved V S (entry f cpu run length clock) t z y) :
+    forall (Z : Prop), (forall (q j : V), BSReach V same (BSNext V less turn one) z one p i q j -> ready q j x y ->
+      (forall (legal : V -> Prop), legal p -> legal one -> legal q) -> PortNot (less one j) ->
+      (same q z -> BSIdent V i j) -> (BSIdent V p one -> PortNot (same q z)) -> Z) -> Z :=
+  let F := BSDriver V S;
+  let next := BSNext V less turn one;
+  let reach := BSReach V same next z one p i;
+  let halt := BSHalt V S same z own;
+  let post := BSCheckpoint V S same next z one ready own p i;
+  let drive := fun (g : F) => entry g cpu run length clock;
+  let check := BSChecked V S (ready p i);
+  let observe := BSTwoRun V S (ready p i) post (drive f);
+  let paired := cert observe (fun (whole : check halt (drive (bsLoop V S step)))
+    (cuts : forall (g : F), BSFinite V S step (bsCut V S z) g -> check post (drive g)) =>
+    cuts f depth observe (fun (safe : BSRun V S (ready p i) post (drive f)) (seen : observe) => seen));
+  let result := fun (a b : S) => forall (Z : Prop),
+    (forall (q j : V), reach q j -> ready q j a b -> (forall (legal : V -> Prop), legal p -> legal one -> legal q) ->
+      PortNot (less one j) -> (same q z -> BSIdent V i j) -> (BSIdent V p one -> PortNot (same q z)) -> Z) -> Z;
+  paired s t pre z x z y left right (fun (u : V) (a : S) (v : V) (b : S) => same u z -> result a b)
+    (fun (v : V) (a b : S) (h : post v a b) (ok : same v z) => h (result a b)
+      (fun (end : halt v a b) => end (result a b)
+        (fun (no : PortNot (same v z)) (view : own a b) => no ok (result a b)))
+      (fun (mark : BSIdent V z v) (q j : V) (path : reach q j) (current : ready q j a b)
+        (Z : Prop) (give : forall (r k : V), reach r k -> ready r k a b ->
+          (forall (legal : V -> Prop), legal p -> legal one -> legal r) -> PortNot (less one k) ->
+          (same r z -> BSIdent V i k) -> (BSIdent V p one -> PortNot (same r z)) -> Z) =>
+        give q j path current
+          (fun (legal : V -> Prop) (initial : legal p) (armed : legal one) =>
+            path (fun (r k : V) => legal r) initial
+              (fun (r k : V) (old : legal r) (off : same r z) => armed)
+              (fun (r k n : V) (old : legal r) (on : same r one) (allowed : next k n) => old))
+          (bsOwnerBound V same less turn z one p i q j valid path)
+          (bsBeforeSeed V same next z one p i q j distinct apart path)
+          (fun (hot : BSIdent V p one) => bsSeedOnce V same next z one i q j distinct
+            (hot (fun (r : V) => BSReach V same next z one r i q j) path)))) zz

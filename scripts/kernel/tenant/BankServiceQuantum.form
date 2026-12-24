@@ -1,0 +1,143 @@
+import BankQuantum
+import BankServicePhase
+import BankServicePlan
+
+# Interpret exactly the scheduler call in bsBurst. No input stream or
+# user memory holds the credit. The call implemented by bankRotate is
+# still responsible for the installed owner and all exchange side effects.
+def bqAction (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : TLoad V S) (get : V -> V -> TAction V S)
+    (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
+    (status : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
+    (state cpu run owner code : V) : TAction V S :=
+  Plan_bankQuantum V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 (bsGet V S get) write8 write16 write32 (bsPut V S put)
+    (fun (i : V) => tThen V S (status i))
+    (fun (c r i n : V) => tThen V S (rotate c r i n)) state cpu run owner code
+
+# Credit can be replenished only when the installed state is already
+# safe. Use the frame of a single eight-byte store at the resulting owner,
+# not an assumption about the entire scheduling or exchange procedure.
+theorem bqRearm (V S : Type1) (same next : V -> V -> Prop) (z p i rc : V)
+    (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (store : TAction V S)
+    (ok : same rc z)
+    (frame : forall (j : V), next i j -> BSSilent V S (BSReady V S meta own p j) (BSReady V S meta own p j) store) :
+    BSRun V S (BSMoved V S same next z (BSReady V S meta own) own p i rc)
+      (BSMoved V S same next z (BSReady V S meta own) own p i) (tThen V S store (fun (ignored : V) => tPure V S rc)) :=
+  let ready := BSReady V S meta own;
+  let moved := BSMoved V S same next z ready own p i;
+  let installed := fun (s t : S) (Z : Prop) => forall (j : V), next i j -> ready p j s t -> Z;
+  let safe := fun (s t : S) (h : moved rc s t) (P Q : V -> S -> Prop)
+    (l : store s (fun (v : V) => P rc)) (r : store t (fun (v : V) => Q rc)) (Z : Prop)
+    (use : forall (w : V) (a b : S), moved w a b -> P w a -> Q w b -> Z) =>
+    h Z (fun (prior : own s t) (success : same rc z -> forall (U : Prop), installed s t U -> U) =>
+      success ok Z (fun (j : V) (turn : next i j) (current : ready p j s t) =>
+        frame j turn s t current (fun (u : V) => P rc) (fun (v : V) => Q rc) l r Z
+          (fun (u : V) (a : S) (v : V) (b : S) (after : ready p j a b) (pa : P rc a) (qb : Q rc b) =>
+            after Z (fun (host : meta p j a b) (equal : own a b) => use rc a b
+              (bsAnd (own a b) (same rc z -> forall (U : Prop), installed a b U -> U) equal
+                (fun (again : same rc z) (U : Prop) (give : installed a b U) => give j turn after)) pa qb))));
+  safe
+
+# A deferral keeps the current owner. It cannot grant a different owner,
+# even if a looser schedule relation would allow one.
+theorem bqStay (V S : Type1) (same next : V -> V -> Prop) (z p i : V)
+    (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (allowed : next i i) :
+    BSRun V S (BSReady V S meta own p i) (BSMoved V S same next z (BSReady V S meta own) own p i) (tPure V S z) :=
+  let ready := BSReady V S meta own;
+  let moved := BSMoved V S same next z ready own p i;
+  bsPure V S (ready p i) moved z (fun (s t : S) (h : ready p i s t) =>
+    h (moved z s t) (fun (host : meta p i s t) (view : own s t) =>
+      bsAnd (own s t) (same z z -> forall (Z : Prop), (forall (j : V), next i j -> ready p j s t -> Z) -> Z)
+        view (fun (ok : same z z) (Z : Prop) (k : forall (j : V), next i j -> ready p j s t -> Z) =>
+          k i allowed h)))
+
+# Different reachable histories can have different credit and port words.
+# Only require common read values for this pair of worlds. A run in which
+# the guard is enabled must authorize staying on i, not every i -> i.
+def BQReadCase (V S : Type1) (same less : V -> V -> Prop) (stay : Prop) (z one code : V)
+    (pre : S -> S -> Prop) (read observe : TAction V S) (s t : S) : Prop :=
+  forall (Z : Prop), (forall (at : S -> S -> Prop) (credit health : V), at s t ->
+    (forall (a b : S), at a b -> pre a b) -> BSKnown V S at credit read -> BSKnown V S at health observe ->
+    (same code z -> same credit one -> PortNot (less one health) -> stay) -> Z) -> Z
+
+def BSQuantumSpec : Prop :=
+  forall (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : TLoad V S) (get : V -> V -> TAction V S)
+    (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
+    (status : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
+    (state cpu run i code : V)
+    (p : V) (same less turn : V -> V -> Prop) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop),
+    let z := lit bsZero;
+    let one := lit bsOne;
+    let ready := BSReady V S meta own;
+    let next := BSNext V less turn one;
+    let moved := BSMoved V S same next z ready own p i;
+    let pre := ready p i;
+    let cases := BQReadCase V S same less (next i i) z one code pre (get state z) (status i);
+    (BSTest V S same eq) ->
+    (BSTest V S less lt) ->
+    (forall (s t : S), pre s t -> cases s t) ->
+    (BSSilent V S pre pre (put state z z)) ->
+    (forall (j : V), next i j -> BSSilent V S (ready p j) (ready p j) (put state z one)) ->
+    (BSRun V S pre moved (rotate cpu run i code)) ->
+    BSRun V S pre moved (bqAction V S lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 get write8 write16 write32 put status rotate state cpu run i code)
+
+theorem bsQuantumLeaf : BSQuantumSpec :=
+  fun (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : TLoad V S) (get : V -> V -> TAction V S)
+    (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
+    (status : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
+    (state cpu run i code : V)
+    (p : V) (same less turn : V -> V -> Prop) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) =>
+    let z := lit bsZero;
+    let one := lit bsOne;
+    let ready := BSReady V S meta own;
+    let next := BSNext V less turn one;
+    let moved := BSMoved V S same next z ready own p i;
+    let pre := ready p i;
+    let cases := BQReadCase V S same less (next i i) z one code pre (get state z) (status i);
+    fun (split : BSTest V S same eq)
+      (bound : BSTest V S less lt)
+      (views : forall (s t : S), pre s t -> cases s t)
+      (store : BSSilent V S pre pre (put state z z))
+      (renew : forall (j : V), next i j -> BSSilent V S (ready p j) (ready p j) (put state z one))
+      (safe : BSRun V S pre moved (rotate cpu run i code)) =>
+      let R := TAction V S;
+      let checked := fun (at : S -> S -> Prop) (credit health : V)
+        (sub : forall (a b : S), at a b -> pre a b) (load : BSKnown V S at credit (get state z))
+        (observe : BSKnown V S at health (status i))
+        (stay : same code z -> same credit one -> PortNot (less one health) -> next i i) =>
+        let P := BSRun V S at moved;
+        let Reply := fun (rc : V) => BSRun V S (moved rc) moved;
+        let restrict := fun (op : R) (proof : BSRun V S pre moved op)
+          (s t : S) (here : at s t) => proof s t (sub s t here);
+        let turn := rotate cpu run i code;
+        let jump := fun (k : V -> R) (all : forall (rc : V), Reply rc (k rc)) =>
+          restrict (tThen V S turn k) (bsThen V S pre moved moved turn k k safe all);
+        let spend := fun (empty : same code z) (armed : same credit one) (healthy : PortNot (less one health)) =>
+          restrict (bsPut V S put state z z (tPure V S z))
+            (bsIgnore V S pre pre moved (put state z z) store (tPure V S z)
+              (bqStay V S same next z p i meta own (stay empty armed healthy)));
+        BQQuantumChecked V R lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+          quot rem read8 read16 read32 (bsGet V S get) write8 write16 write32 (bsPut V S put)
+          (fun (j : V) => tThen V S (status j)) (fun (c r j n : V) => tThen V S (rotate c r j n))
+          state cpu run i code credit health same less P Reply (split P) (bound P)
+          (bsExpect V S at moved credit (get state z) load) (bsExpect V S at moved health (status i) observe)
+          jump (fun (rc : V) => split (Reply rc))
+          (fun (rc : V) (ok : same rc z) => bqRearm V S same next z p i rc meta own (put state z one) ok renew)
+          (fun (rc : V) (bad : PortNot (same rc z)) => bsPure V S (moved rc) moved rc
+            (fun (a b : S) (h : moved rc a b) => h)) spend;
+      let action := bqAction V S lit eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 get write8 write16 write32 put status rotate state cpu run i code;
+      fun (s t : S) (started : pre s t) (P Q : V -> S -> Prop) (l : action s P) (r : action t Q) (Z : Prop)
+        (use : forall (w : V) (x y : S), moved w x y -> P w x -> Q w y -> Z) =>
+        views s t started Z (fun (at : S -> S -> Prop) (credit health : V) (here : at s t)
+          (sub : forall (a b : S), at a b -> pre a b) (load : BSKnown V S at credit (get state z))
+          (observe : BSKnown V S at health (status i))
+          (stay : same code z -> same credit one -> PortNot (less one health) -> next i i) =>
+          checked at credit health sub load observe stay s t here P Q l r Z use)
