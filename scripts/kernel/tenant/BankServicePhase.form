@@ -1,0 +1,108 @@
+import BankServicePorts
+
+# meta p i ties two host worlds to the common armed word p and current
+# owner i. It can include any stronger invariant, for example valid slots,
+# live masks, a sanitized vCPU, schedule and histories. We keep the watched
+# tenant projection separate. We do not require valid slots after failure.
+def BSReady (V S : Type1) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop)
+    (p i : V) : S -> S -> Prop := BSLive S (meta p i) own
+
+def BSNext (V : Type1) (less turn : V -> V -> Prop) (one i j : V) : Prop :=
+  BSAnd (PortNot (less one j)) (turn i j)
+
+# Leaf postconditions. A successful seed publishes one without changing
+# owner. A successful rotation keeps the armed phase and returns a live,
+# host-selected owner. The other bank-live, context and scrub obligations
+# belong at this boundary. Neither leaf need recover valid state on failure.
+def BSSeeded (V S : Type1) (same : V -> V -> Prop) (one : V)
+    (ready : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (i rc : V) (s t : S) : Prop :=
+  BSAnd (own s t) (same rc one -> ready one i s t)
+
+def BSMoved (V S : Type1) (same next : V -> V -> Prop) (z : V)
+    (ready : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (p i rc : V) (s t : S) : Prop :=
+  BSAnd (own s t) (same rc z -> forall (Z : Prop), (forall (j : V), next i j -> ready p j s t -> Z) -> Z)
+
+# Exhaustive resumption alternatives. Neither a guest-supplied pointer nor
+# a command supplies an incoming owner. Only the rotate leaf can change it.
+def BSAdvance (V S : Type1) (same next : V -> V -> Prop) (z one : V)
+    (ready : V -> V -> S -> S -> Prop) (p i : V) (s t : S) : Prop :=
+  forall (Z : Prop), (ready p i s t -> Z) -> (same p z -> ready one i s t -> Z) ->
+    (same p one -> forall (j : V), next i j -> ready p j s t -> Z) -> Z
+
+def BSEvent (V S : Type1) (same next : V -> V -> Prop) (z one : V)
+    (ready : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (p i rc : V) (s t : S) : Prop :=
+  BSAnd (own s t) (same rc z -> BSAdvance V S same next z one ready p i s t)
+
+theorem bsStay (V S : Type1) (same next : V -> V -> Prop) (z one : V)
+    (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (p i rc : V) :
+    BSRun V S (BSReady V S meta own p i) (BSEvent V S same next z one (BSReady V S meta own) own p i)
+      (tPure V S rc) :=
+  let ready := BSReady V S meta own;
+  let post := BSEvent V S same next z one ready own p i;
+  bsPure V S (ready p i) post rc (fun (s t : S) (h : ready p i s t) =>
+    h (post rc s t) (fun (m : meta p i s t) (view : own s t) =>
+      bsAnd (own s t) (same rc z -> BSAdvance V S same next z one ready p i s t) view
+        (fun (ok : same rc z) (Z : Prop) (stay : ready p i s t -> Z)
+          (seed : same p z -> ready one i s t -> Z)
+          (turn : same p one -> forall (j : V), next i j -> ready p j s t -> Z) => stay h)))
+
+theorem bsAfterSeed (V S : Type1) (same next : V -> V -> Prop) (z one : V)
+    (ready : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (p i rc : V)
+    (cold : same p z) (code : V)
+    (published : same code z -> same rc one) :
+    BSRun V S (BSSeeded V S same one ready own i rc) (BSEvent V S same next z one ready own p i)
+      (tPure V S code) :=
+  let result := BSSeeded V S same one ready own i rc;
+  let post := BSEvent V S same next z one ready own p i;
+  bsPure V S result post code (fun (s t : S) (h : result s t) =>
+    h (post code s t) (fun (view : own s t) (armed : same rc one -> ready one i s t) =>
+      bsAnd (own s t) (same code z -> BSAdvance V S same next z one ready p i s t) view
+        (fun (ok : same code z) (Z : Prop) (stay : ready p i s t -> Z)
+          (seed : same p z -> ready one i s t -> Z)
+          (turn : same p one -> forall (j : V), next i j -> ready p j s t -> Z) =>
+          seed cold (armed (published ok)))))
+
+theorem bsAfterTurn (V S : Type1) (same next : V -> V -> Prop) (z one : V)
+    (ready : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (p i : V)
+    (hot : same p one) (op : TAction V S)
+    (moved : BSRun V S (ready p i) (BSMoved V S same next z ready own p i) op) :
+    BSRun V S (ready p i) (BSEvent V S same next z one ready own p i) (tThen V S op (tPure V S)) :=
+  let result := BSMoved V S same next z ready own p i;
+  let post := BSEvent V S same next z one ready own p i;
+  bsThen V S (ready p i) result post op (tPure V S) (tPure V S) moved (fun (rc : V) =>
+    bsPure V S (result rc) post rc (fun (s t : S) (h : result rc s t) =>
+      h (post rc s t) (fun (view : own s t)
+        (live : same rc z -> forall (Z : Prop), (forall (j : V), next i j -> ready p j s t -> Z) -> Z) =>
+        bsAnd (own s t) (same rc z -> BSAdvance V S same next z one ready p i s t) view
+          (fun (ok : same rc z) (Z : Prop) (stay : ready p i s t -> Z)
+            (seed : same p z -> ready one i s t -> Z)
+            (turn : same p one -> forall (j : V), next i j -> ready p j s t -> Z) => live ok Z (turn hot)))))
+
+# Least closure of successful changes of phase/owner. Unchanged steps need
+# no constructor. Every armed suffix excludes a second call of the seeder.
+def BSReach (V : Type1) (same next : V -> V -> Prop) (z one p i q j : V) : Prop :=
+  forall (I : V -> V -> Prop), I p i -> (forall (a b : V), I a b -> same a z -> I one b) ->
+    (forall (a b c : V), I a b -> same a one -> next b c -> I a c) -> I q j
+
+theorem bsSeedOnce (V : Type1) (same next : V -> V -> Prop) (z one i q j : V)
+    (distinct : PortNot (same one z)) (path : BSReach V same next z one one i q j) : PortNot (same q z) :=
+  path (fun (a b : V) => PortNot (same a z)) distinct
+    (fun (a b : V) (no : PortNot (same a z)) (cold : same a z) => distinct)
+    (fun (a b c : V) (no : PortNot (same a z)) (hot : same a one) (allowed : next b c) => no)
+
+theorem bsOwnerBound (V : Type1) (same less turn : V -> V -> Prop) (z one p i q j : V)
+    (valid : PortNot (less one i)) (path : BSReach V same (BSNext V less turn one) z one p i q j) :
+    PortNot (less one j) :=
+  path (fun (a b : V) => PortNot (less one b)) valid
+    (fun (a b : V) (live : PortNot (less one b)) (cold : same a z) => live)
+    (fun (a b c : V) (live : PortNot (less one b)) (hot : same a one) (allowed : BSNext V less turn one b c) =>
+      allowed (PortNot (less one c)) (fun (bound : PortNot (less one c)) (host : turn b c) => bound))
+
+theorem bsBeforeSeed (V : Type1) (same next : V -> V -> Prop) (z one p i q j : V)
+    (distinct : PortNot (same one z)) (apart : forall (a : V), same a one -> PortNot (same a z))
+    (path : BSReach V same next z one p i q j) : same q z -> BSIdent V i j :=
+  let cold := fun (a b : V) => same a z -> BSIdent V i b;
+  path cold (fun (off : same p z) => bsSame V i)
+    (fun (a b : V) (h : cold a b) (off : same a z) (again : same one z) => distinct again (BSIdent V i b))
+    (fun (a b c : V) (h : cold a b) (on : same a one) (ok : next b c) (off : same a z) =>
+      apart a on off (BSIdent V i c))

@@ -1,0 +1,340 @@
+import BankColdBytes
+import BankCpuFlow
+
+def BCKnown (V R : Type1) (load : V -> V -> (V -> R) -> R) (ptr off v : V)
+    (Before After : R -> Prop) : Prop :=
+  forall (k : V -> R), After (k v) -> Before (load ptr off k)
+
+# A failed stop check reaches the caller as status zero. The caller then
+# compares zero with one. Both comparisons are decided here for EVERY
+# reply, so a failure in either plan can only return the bad terminal.
+theorem bcVia (V R : Type1) (same : V -> V -> Prop) (eq : V -> V -> R -> R -> R)
+    (z one wanted : V) (failed win : R) (Before After : R -> Prop) (op : (V -> R) -> R)
+    (diff : PortNot (same z one)) (step : BankGate V R same eq wanted failed Before After op)
+    (next : R) (safe : After next) :
+    Before (op (fun (rc : V) => eq rc wanted next (eq z one win failed))) :=
+  let lost := eq z one win failed;
+  step (fun (rc : V) => eq rc wanted next lost)
+    (fun (rc : V) (Q : R -> Prop) (test : PortSplit V R same eq Q)
+      (pass : same rc wanted -> forall (r : R), After r -> Q r)
+      (stop : PortNot (same rc wanted) -> Q failed) =>
+      test rc wanted next lost (fun (ok : same rc wanted) => pass ok next safe)
+        (fun (no : PortNot (same rc wanted)) => test z one win failed
+          (fun (e : same z one) => diff e (Q win)) (fun (u : PortNot (same z one)) => stop no)))
+
+# The actual stop plan, called with the comparison its caller really makes.
+# One pending OUT is completed, immediate_exit is reset for EVERY status,
+# and only EINTR plus a successful GET_SREGS with kernel CS and the exact
+# CR4 can reach the winning continuation.
+theorem bcStop (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (cpu run regs : V) (win bad : R)
+    (same : V -> V -> Prop) (Ready Pending Fetch CS CR4 Stopped : R -> Prop) (Ran Reset : V -> R -> Prop) :
+    (let z := lit 0x0;
+    let one := lit 0x1;
+    let intr := lit 0xfffffffffffffffc;
+    let gate := BankGate V R same eq;
+    (same one one) ->
+    (PortNot (same z one)) ->
+    (PortSplit V R same eq Stopped) ->
+    (BankWrite V R write8 run one one Ready Pending) ->
+    (forall (k : V -> R), (forall (rc : V), Ran rc (k rc)) -> Pending (sys cpu (lit 0xae80) z z (lit 0x10) k)) ->
+    (forall (rc : V), BankWrite V R write8 run one z (Ran rc) (Reset rc)) ->
+    (forall (rc : V), PortSplit V R same eq (Reset rc)) ->
+    (forall (rc : V), same rc intr -> forall (r : R), Fetch r -> Reset rc r) ->
+    (forall (rc : V), PortNot (same rc intr) -> Reset rc bad) ->
+    (gate z bad Fetch CS (sys cpu (lit 0x8138ae83) regs z (lit 0x10))) ->
+    (gate (lit 0x8) bad CS CR4 (read16 regs (lit 0xc))) ->
+    (gate (lit 0x630) bad CR4 Stopped (read64 regs (lit 0xf8))) ->
+    (Stopped win) ->
+    Ready (Plan_bankStop V R lit (fun (v : V) => eq v one win bad) eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys cpu run regs)) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let intr := lit 0xfffffffffffffffc;
+  let gate := BankGate V R same eq;
+  fun (yes : same one one)
+    (diff : PortNot (same z one))
+    (test : PortSplit V R same eq Stopped)
+    (set : BankWrite V R write8 run one one Ready Pending)
+    (out : forall (k : V -> R), (forall (rc : V), Ran rc (k rc)) -> Pending (sys cpu (lit 0xae80) z z (lit 0x10) k))
+    (clear : forall (rc : V), BankWrite V R write8 run one z (Ran rc) (Reset rc))
+    (reply : forall (rc : V), PortSplit V R same eq (Reset rc))
+    (pass : forall (rc : V), same rc intr -> forall (r : R), Fetch r -> Reset rc r)
+    (reject : forall (rc : V), PortNot (same rc intr) -> Reset rc bad)
+    (get : gate z bad Fetch CS (sys cpu (lit 0x8138ae83) regs z (lit 0x10)))
+    (kernel : gate (lit 0x8) bad CS CR4 (read16 regs (lit 0xc)))
+    (policy : gate (lit 0x630) bad CR4 Stopped (read64 regs (lit 0xf8)))
+    (safe : Stopped win) =>
+    let lost := eq z one win bad;
+    let check := fun (n : V) (next : R) (v : V) => eq v n next lost;
+    let via := fun (n : V) (Before After : R -> Prop) (op : (V -> R) -> R) (step : gate n bad Before After op) =>
+      bcVia V R same eq z one n bad win Before After op diff step;
+    let won := eq one one win bad;
+    let cr4 := read64 regs (lit 0xf8) (check (lit 0x630) won);
+    let cs := read16 regs (lit 0xc) (check (lit 0x8) cr4);
+    let fetch := sys cpu (lit 0x8138ae83) regs z (lit 0x10) (check z cs);
+    let fetched := via z Fetch CS (sys cpu (lit 0x8138ae83) regs z (lit 0x10)) get cs
+      (via (lit 0x8) CS CR4 (read16 regs (lit 0xc)) kernel cr4
+        (via (lit 0x630) CR4 Stopped (read64 regs (lit 0xf8)) policy won
+          (test one one win bad (fun (u : same one one) => safe)
+            (fun (no : PortNot (same one one)) => no yes (Stopped bad)))));
+    let after := fun (rc : V) => write8 run one z (check intr fetch rc);
+    set (sys cpu (lit 0xae80) z z (lit 0x10) after) (out after (fun (rc : V) =>
+      clear rc (check intr fetch rc) (reply rc rc intr fetch lost
+        (fun (hit : same rc intr) => pass rc hit fetch fetched)
+        (fun (no : PortNot (same rc intr)) => reply rc z one win bad
+          (fun (e : same z one) => diff e (Reset rc win)) (fun (u : PortNot (same z one)) => reject rc no)))))
+
+# Everything after a successful stop. The untrusted frontier is bounded
+# above and below and aligned before it sizes any copy, both fixed words are
+# compared, and only then may the four copies and the publication happen.
+theorem bcWindow (V D R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (plus sat band : V -> V -> V) (read64 : V -> V -> (V -> R) -> R) (write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (s regs segB blank a b limit top endp : V) (less : V -> V -> Prop)
+    (zero : D) (public initial : V -> D) (Stopped Span Mode : R -> Prop) (Q Armed : (V -> D) -> R -> Prop) :
+    (let z := lit 0x0;
+    let one := lit 0x1;
+    let low := lit 0x16e000;
+    let from := plus a low;
+    let bad := ret z;
+    let same := BFEq V;
+    let gate := BankGate V R same eq;
+    let send := BCCopy V D R plus less copy Q;
+    let bytes := BCBytes V D lit plus sat less a b limit top endp regs segB blank zero public initial;
+    let mark := write64 s (lit 0x48) one (ret one);
+    let require := fun (n : V) (r : R) (v : V) => eq v n r bad;
+    let all := fun (x y l n : V) => copy (plus y low) (plus x low) (lit 0x292000) (fun (u : V) =>
+      copy (plus y l) (plus x l) (sat n l) (fun (u : V) =>
+      copy segB (plus regs (lit 0x18)) (lit 0x60) (fun (u : V) =>
+      copy blank (plus x (lit 0x123000)) (lit 0xb000) (fun (u : V) => mark))));
+    let mode := fun (x y l n : V) => read64 (plus x low) (lit 0x30) (require one (all x y l n));
+    let fits := fun (x y l t n : V) => read64 (plus x low) (lit 0x8) (require t (mode x y l n));
+    let span := fun (x y l t n : V) => lt n l bad (lt t n bad
+      (eq (band n (lit 0xfff)) z (fits x y l t n) bad));
+    (BCLayout V lit plus sat less a b limit top regs segB blank) ->
+    (BCStart V D lit plus sat less a b limit top endp regs blank zero public initial) ->
+    (BCKnown V R read64 from z endp Stopped Span) ->
+    (PortSplit V R less lt Span) ->
+    (PortSplit V R same eq Span) ->
+    (Span bad) ->
+    (gate top bad Span Mode (read64 from (lit 0x8))) ->
+    (gate one bad Mode (Q initial) (read64 from (lit 0x30))) ->
+    (send (plus b low) from (lit 0x292000)) ->
+    (send (plus b limit) (plus a limit) (sat endp limit)) ->
+    (send segB (plus regs (lit 0x18)) (lit 0x60)) ->
+    (send blank (plus a (lit 0x123000)) (lit 0xb000)) ->
+    (forall (m : V -> D), bytes m -> BankWrite V R write64 s (lit 0x48) one (Q m) (Armed m)) ->
+    (forall (m : V -> D), bytes m -> Armed m (ret one)) ->
+    Stopped (read64 from z (span a b limit top))) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let low := lit 0x16e000;
+  let from := plus a low;
+  let bad := ret z;
+  let same := BFEq V;
+  let gate := BankGate V R same eq;
+  let send := BCCopy V D R plus less copy Q;
+  let bytes := BCBytes V D lit plus sat less a b limit top endp regs segB blank zero public initial;
+  let mark := write64 s (lit 0x48) one (ret one);
+  let require := fun (n : V) (r : R) (v : V) => eq v n r bad;
+  let all := fun (x y l n : V) => copy (plus y low) (plus x low) (lit 0x292000) (fun (u : V) =>
+      copy (plus y l) (plus x l) (sat n l) (fun (u : V) =>
+      copy segB (plus regs (lit 0x18)) (lit 0x60) (fun (u : V) =>
+      copy blank (plus x (lit 0x123000)) (lit 0xb000) (fun (u : V) => mark))));
+    let mode := fun (x y l n : V) => read64 (plus x low) (lit 0x30) (require one (all x y l n));
+    let fits := fun (x y l t n : V) => read64 (plus x low) (lit 0x8) (require t (mode x y l n));
+    let span := fun (x y l t n : V) => lt n l bad (lt t n bad
+      (eq (band n (lit 0xfff)) z (fits x y l t n) bad));
+  fun (layout : BCLayout V lit plus sat less a b limit top regs segB blank)
+    (start : BCStart V D lit plus sat less a b limit top endp regs blank zero public initial)
+    (heap : BCKnown V R read64 from z endp Stopped Span)
+    (cmp : PortSplit V R less lt Span)
+    (align : PortSplit V R same eq Span)
+    (short : Span bad)
+    (size : gate top bad Span Mode (read64 from (lit 0x8)))
+    (enabled : gate one bad Mode (Q initial) (read64 from (lit 0x30)))
+    (globals : send (plus b low) from (lit 0x292000))
+    (prefix : send (plus b limit) (plus a limit) (sat endp limit))
+    (selectors : send segB (plus regs (lit 0x18)) (lit 0x60))
+    (capture : send blank (plus a (lit 0x123000)) (lit 0xb000))
+    (publish : forall (m : V -> D), bytes m -> BankWrite V R write64 s (lit 0x48) one (Q m) (Armed m))
+    (done : forall (m : V -> D), bytes m -> Armed m (ret one)) =>
+    let guard := bankGuard V R same eq;
+    let moved := fun (lo : PortNot (less endp limit)) (hi : PortNot (less top endp)) =>
+      bcTransferred V D R lit plus sat less a b limit top endp regs segB blank zero public initial
+        copy Q mark layout start lo hi globals prefix selectors capture
+        (fun (m : V -> D) (h : bytes m) => publish m h (ret one) (done m h));
+    let checked := fun (lo : PortNot (less endp limit)) (hi : PortNot (less top endp)) =>
+      guard top bad Span Mode (read64 from (lit 0x8)) size (mode a b limit endp)
+        (guard one bad Mode (Q initial) (read64 from (lit 0x30)) enabled (all a b limit endp) (moved lo hi));
+    let mask := band endp (lit 0xfff);
+    let ok := fits a b limit top endp;
+    let multiple := eq mask z ok bad;
+    let range := cmp endp limit bad (lt top endp bad multiple) (fun (u : less endp limit) => short)
+      (fun (lo : PortNot (less endp limit)) => cmp top endp bad multiple (fun (u : less top endp) => short)
+        (fun (hi : PortNot (less top endp)) => align mask z ok bad
+          (fun (u : same mask z) => checked lo hi) (fun (u : PortNot (same mask z)) => short)));
+    heap (span a b limit top) range
+
+# The four ledger words are read in order, slot A is refused when null, and
+# the rest of the plan runs at exactly the values the ledger holds.
+theorem bcLedger (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read64 : V -> V -> (V -> R) -> R) (s a b limit top : V) (bad : R)
+    (issue : V -> V -> V -> V -> R) (Entry Cold Ready : R -> Prop) :
+    (let z := lit 0x0;
+    let same := BFEq V;
+    let gate := BankGate V R same eq;
+    let known := BCKnown V R read64 s;
+    gate z bad Entry Cold (read64 s (lit 0x48)) ->
+    known (lit 0x10) a Cold Cold -> PortSplit V R same eq Cold -> Cold bad ->
+    known (lit 0x18) b Cold Cold -> known (lit 0x20) limit Cold Cold -> known (lit 0x28) top Cold Ready ->
+    Ready (issue a b limit top) ->
+    Entry (read64 s (lit 0x48) (fun (v : V) => eq v z (read64 s (lit 0x10) (fun (x : V) =>
+      eq x z bad (read64 s (lit 0x18) (fun (y : V) => read64 s (lit 0x20) (fun (l : V) =>
+        read64 s (lit 0x28) (issue x y l)))))) bad))) :=
+  let z := lit 0x0;
+  let same := BFEq V;
+  let gate := BankGate V R same eq;
+  let known := BCKnown V R read64 s;
+  fun (once : gate z bad Entry Cold (read64 s (lit 0x48)))
+    (left : known (lit 0x10) a Cold Cold) (null : PortSplit V R same eq Cold) (refuse : Cold bad)
+    (right : known (lit 0x18) b Cold Cold) (floor : known (lit 0x20) limit Cold Cold)
+    (roof : known (lit 0x28) top Cold Ready) (next : Ready (issue a b limit top)) =>
+    let readTop := fun (x y l : V) => read64 s (lit 0x28) (issue x y l);
+    let readLimit := fun (x y : V) => read64 s (lit 0x20) (readTop x y);
+    let readB := fun (x : V) => read64 s (lit 0x18) (readLimit x);
+    let readA := fun (x : V) => eq x z bad (readB x);
+    let rest := right (readLimit a) (floor (readTop a b) (roof (issue a b limit) next));
+    bankGuard V R same eq z bad Entry Cold (read64 s (lit 0x48)) once (read64 s (lit 0x10) readA)
+      (left readA (null a z bad (readB a) (fun (u : same a z) => refuse)
+        (fun (u : PortNot (same a z)) => rest)))
+
+# A cold pre-service cut, not an execution or input capability. Entry
+# tests the armed word. Only the mounted left/right/limit/top reads are
+# granted. The actual stop plan has one pending OUT completion with
+# immediate_exit asserted, then a reset for EVERY status, followed by
+# GET_SREGS and two checks. These primitive rules require a quiescent
+# public boot snapshot and the KVM no-guest-instruction condition.
+#
+# Q m is unarmed with payload m. Armed m is armed with the SAME payload.
+# Publication is permitted only after the caller has been given the full
+# BCBytes proof, and the only continuation after publication is return 1.
+# The separate status word, scratch and all endpoint state must be disjoint
+# from the flat payload. The load values for the mounted record and the
+# frontier are parameters, not a claim that the frontier is in bounds.
+theorem bankColdChecked (V D R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (s regs segB blank cpu run a b limit top endp : V) (less : V -> V -> Prop)
+    (zero : D) (public initial : V -> D)
+    (Entry Cold Ready Pending Fetch CS CR4 Stopped Span Mode : R -> Prop)
+    (Ran Reset : V -> R -> Prop) (Q Armed : (V -> D) -> R -> Prop) :
+    (let z := lit 0x0;
+    let one := lit 0x1;
+    let intr := lit 0xfffffffffffffffc;
+    let low := lit 0x16e000;
+    let from := plus a low;
+    let bad := ret z;
+    let same := BFEq V;
+    let gate := BankGate V R same eq;
+    let known := BCKnown V R read64 s;
+    let send := BCCopy V D R plus less copy Q;
+    let bytes := BCBytes V D lit plus sat less a b limit top endp regs segB blank zero public initial;
+    let stop := fun (c r g : V) (k : V -> R) =>
+      Plan_bankStop V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys c r g;
+    BCLayout V lit plus sat less a b limit top regs segB blank ->
+    BCStart V D lit plus sat less a b limit top endp regs blank zero public initial ->
+    gate z bad Entry Cold (read64 s (lit 0x48)) ->
+    known (lit 0x10) a Cold Cold -> PortSplit V R same eq Cold -> Cold bad ->
+    known (lit 0x18) b Cold Cold -> known (lit 0x20) limit Cold Cold -> known (lit 0x28) top Cold Ready ->
+    same one one -> PortNot (same z one) -> PortSplit V R same eq Stopped ->
+    BankWrite V R write8 run one one Ready Pending ->
+    (forall (k : V -> R), (forall (rc : V), Ran rc (k rc)) -> Pending (sys cpu (lit 0xae80) z z (lit 0x10) k)) ->
+    (forall (rc : V), BankWrite V R write8 run one z (Ran rc) (Reset rc)) ->
+    (forall (rc : V), PortSplit V R same eq (Reset rc)) ->
+    (forall (rc : V), same rc intr -> forall (r : R), Fetch r -> Reset rc r) ->
+    (forall (rc : V), PortNot (same rc intr) -> Reset rc bad) ->
+    gate z bad Fetch CS (sys cpu (lit 0x8138ae83) regs z (lit 0x10)) ->
+    gate (lit 0x8) bad CS CR4 (read16 regs (lit 0xc)) ->
+    gate (lit 0x630) bad CR4 Stopped (read64 regs (lit 0xf8)) ->
+    BCKnown V R read64 from z endp Stopped Span ->
+    PortSplit V R less lt Span -> PortSplit V R same eq Span -> Span bad ->
+    gate top bad Span Mode (read64 from (lit 0x8)) ->
+    gate one bad Mode (Q initial) (read64 from (lit 0x30)) ->
+    send (plus b low) from (lit 0x292000) ->
+    send (plus b limit) (plus a limit) (sat endp limit) ->
+    send segB (plus regs (lit 0x18)) (lit 0x60) ->
+    send blank (plus a (lit 0x123000)) (lit 0xb000) ->
+    (forall (m : V -> D), bytes m -> BankWrite V R write64 s (lit 0x48) one (Q m) (Armed m)) ->
+    (forall (m : V -> D), bytes m -> Armed m (ret one)) ->
+    Entry (Plan_bankSeed V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 stop copy s regs segB blank cpu run)) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let intr := lit 0xfffffffffffffffc;
+  let low := lit 0x16e000;
+  let from := plus a low;
+  let bad := ret z;
+  let same := BFEq V;
+  let gate := BankGate V R same eq;
+  let known := BCKnown V R read64 s;
+  let send := BCCopy V D R plus less copy Q;
+  let bytes := BCBytes V D lit plus sat less a b limit top endp regs segB blank zero public initial;
+  let stop := fun (c r g : V) (k : V -> R) =>
+    Plan_bankStop V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys c r g;
+  let mark := write64 s (lit 0x48) one (ret one);
+  fun (layout : BCLayout V lit plus sat less a b limit top regs segB blank)
+    (start : BCStart V D lit plus sat less a b limit top endp regs blank zero public initial)
+    (once : gate z bad Entry Cold (read64 s (lit 0x48)))
+    (left : known (lit 0x10) a Cold Cold) (null : PortSplit V R same eq Cold) (refuse : Cold bad)
+    (right : known (lit 0x18) b Cold Cold) (floor : known (lit 0x20) limit Cold Cold)
+    (roof : known (lit 0x28) top Cold Ready)
+    (yes : same one one) (diff : PortNot (same z one)) (test : PortSplit V R same eq Stopped)
+    (set : BankWrite V R write8 run one one Ready Pending)
+    (out : forall (k : V -> R), (forall (rc : V), Ran rc (k rc)) -> Pending (sys cpu (lit 0xae80) z z (lit 0x10) k))
+    (clear : forall (rc : V), BankWrite V R write8 run one z (Ran rc) (Reset rc))
+    (reply : forall (rc : V), PortSplit V R same eq (Reset rc))
+    (pass : forall (rc : V), same rc intr -> forall (r : R), Fetch r -> Reset rc r)
+    (reject : forall (rc : V), PortNot (same rc intr) -> Reset rc bad)
+    (get : gate z bad Fetch CS (sys cpu (lit 0x8138ae83) regs z (lit 0x10)))
+    (kernel : gate (lit 0x8) bad CS CR4 (read16 regs (lit 0xc)))
+    (policy : gate (lit 0x630) bad CR4 Stopped (read64 regs (lit 0xf8)))
+    (heap : BCKnown V R read64 from z endp Stopped Span)
+    (cmp : PortSplit V R less lt Span) (align : PortSplit V R same eq Span) (short : Span bad)
+    (size : gate top bad Span Mode (read64 from (lit 0x8)))
+    (enabled : gate one bad Mode (Q initial) (read64 from (lit 0x30)))
+    (globals : send (plus b low) from (lit 0x292000))
+    (prefix : send (plus b limit) (plus a limit) (sat endp limit))
+    (selectors : send segB (plus regs (lit 0x18)) (lit 0x60))
+    (capture : send blank (plus a (lit 0x123000)) (lit 0xb000))
+    (publish : forall (m : V -> D), bytes m -> BankWrite V R write64 s (lit 0x48) one (Q m) (Armed m))
+    (done : forall (m : V -> D), bytes m -> Armed m (ret one)) =>
+    let require := fun (n : V) (r : R) (v : V) => eq v n r bad;
+    let all := fun (x y l n : V) => copy (plus y low) (plus x low) (lit 0x292000) (fun (u : V) =>
+      copy (plus y l) (plus x l) (sat n l) (fun (u : V) =>
+      copy segB (plus regs (lit 0x18)) (lit 0x60) (fun (u : V) =>
+      copy blank (plus x (lit 0x123000)) (lit 0xb000) (fun (u : V) => mark))));
+    let mode := fun (x y l n : V) => read64 (plus x low) (lit 0x30) (require one (all x y l n));
+    let fits := fun (x y l t n : V) => read64 (plus x low) (lit 0x8) (require t (mode x y l n));
+    let span := fun (x y l t n : V) => lt n l bad (lt t n bad
+      (eq (band n (lit 0xfff)) z (fits x y l t n) bad));
+    let window := fun (x y l t : V) => read64 (plus x low) z (span x y l t);
+    let issue := fun (x y l t : V) => stop cpu run regs (require one (window x y l t));
+    let win := window a b limit top;
+    let stopped := bcStop V R lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys cpu run regs win bad
+      same Ready Pending Fetch CS CR4 Stopped Ran Reset yes diff test set out clear reply pass reject get kernel policy
+      (bcWindow V D R lit ret eq lt plus sat band read64 write64 copy s regs segB blank a b limit top endp less
+        zero public initial Stopped Span Mode Q Armed layout start heap cmp align short size enabled
+        globals prefix selectors capture publish done);
+    bcLedger V R lit eq read64 s a b limit top bad issue Entry Cold Ready
+      once left null refuse right floor roof stopped

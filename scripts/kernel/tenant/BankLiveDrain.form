@@ -1,0 +1,141 @@
+import BankLiveWord
+
+# Addition is used only to increment a two-bit mask. Preserve the full
+# arithmetic handler on every other input. Neither the failed mask nor
+# the final two replies are assumed to be zero.
+def blPlus (other : W64 -> W64 -> W64) (a b : W64) : W64 :=
+  fun (X : Type) (i j k m n o : X -> X -> X) (t f : X) =>
+    let bit := fun (v : W64) => v X i j k m n o t f;
+    let raw := bit (other a b);
+    let low := fun (x y : X) => x;
+    let high := fun (x y : X) => y;
+    let first := a X low low low low low low;
+    let second := a X low low low low low high;
+    let small := second (first (bit 0x4) (bit 0x3)) (first (bit 0x2) (bit 0x1));
+    let inc := turnCompare X a 0x3 small small raw;
+    turnCompare X b 0x1 raw inc raw
+
+theorem blSetA (f : W64) (bits : BLBits f) : BLBits (blOr f 0x1) :=
+  let one := fun (P : W64 -> Prop) (a : P 0x0) (b : P 0x1) (c : P 0x2) (d : P 0x3) => b;
+  let both := fun (P : W64 -> Prop) (a : P 0x0) (b : P 0x1) (c : P 0x2) (d : P 0x3) => d;
+  bits (fun (v : W64) => BLBits (blOr v 0x1)) one one both both
+
+theorem blSetB (f : W64) (bits : BLBits f) : BLBits (blOr f 0x2) :=
+  let two := fun (P : W64 -> Prop) (a : P 0x0) (b : P 0x1) (c : P 0x2) (d : P 0x3) => c;
+  let both := fun (P : W64 -> Prop) (a : P 0x0) (b : P 0x1) (c : P 0x2) (d : P 0x3) => d;
+  bits (fun (v : W64) => BLBits (blOr v 0x2)) two both two both
+
+theorem blReport (S : Type1) (other : W64 -> W64 -> W64) (ret : W64 -> BLR S)
+    (stops : BLStops S ret) (f : W64) (bits : BLBits f) : BLAll S (ret (blPlus other f 0x1)) :=
+  let goal := fun (v : W64) => BLAll S (ret (blPlus other v 0x1));
+  stops (goal f) (fun (a : BLAll S (ret 0x1)) (b : BLAll S (ret 0x2)) (c : BLAll S (ret 0x3))
+    (d : BLAll S (ret 0x4)) (bad : BLAll S (ret 0x101)) => bits goal a b c d)
+
+# All finite unrollings at the actual budget cut. The empty suffix has
+# no completed outcomes, so it imposes no obligation on the postcondition.
+# This is partial correctness, not termination of the external polls.
+def blCut (S : Type1) (n o m f : W64) (s : S) : Prop := forall (P : Prop), P -> P
+
+def BLUnroll (S : Type1) (step : (W64 -> BLR S) -> W64 -> BLR S) (again : W64 -> BLR S) : Prop :=
+  forall (I : (W64 -> BLR S) -> Prop), I (blCut S) -> (forall (k : W64 -> BLR S), I k -> I (step k)) -> I again
+
+def blDrain (S : Type1) (eq lt : W64 -> W64 -> BLR S -> BLR S -> BLR S)
+    (sat op : W64 -> W64 -> W64) (load read64 : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (store : W64 -> W64 -> W64 -> BLR S -> BLR S) (pump status : W64 -> (W64 -> BLR S) -> BLR S)
+    (sys : W64 -> W64 -> W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (state : W64) (ret : W64 -> BLR S) : BLR S :=
+  let R := BLR S;
+  let lit := fun (v : W64) => v;
+  let step := fun (k : W64 -> R) => Plan_bankDrain_again W64 R lit ret eq lt (blPlus op) sat op op op blOr op op op
+    load load load load load read64 store store store store pump status sys k state;
+  fun (o m f : W64) (s : S) => forall (k : W64 -> R), BLUnroll S step k ->
+    Plan_bankDrain W64 R lit ret eq lt (blPlus op) sat op op op blOr op op op
+      load load load load load read64 store store store store pump status sys (step k) state o m f s
+
+# Pump, port observations and the timeout syscall have arbitrary replies,
+# but preserve the terminal masks and the interpretation of the bank state.
+def BLDrainFrame (S : Type1) (Held : BLR S) (same : W64 -> W64 -> Prop)
+    (eq : W64 -> W64 -> BLR S -> BLR S -> BLR S) (read64 : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (pump status : W64 -> (W64 -> BLR S) -> BLR S)
+    (sys : W64 -> W64 -> W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S) (state : W64) : Prop :=
+  forall (o f : W64), BLBits f ->
+    let at := BLAt S Held o 0x3 f;
+    let call := fun (p : (W64 -> BLR S) -> BLR S) =>
+      forall (k : W64 -> BLR S), (forall (v : W64), at (k v)) -> at (p k);
+    forall (Q : Prop), (PortSplit W64 (BLR S) same eq at ->
+      call (pump 0x0) -> call (pump 0x1) -> call (status 0x0) -> call (status 0x1) ->
+      call (sys 0x0 0x0 0x1 0x0 0x7) ->
+      (forall (k : W64 -> BLR S), at (k f) -> at (read64 state 0x58 k)) -> Q) -> Q
+
+# The sealed cut proof picks 5000 and restricts the back edge to timeout
+# or EINTR. At every terminal we discharge the nonzero result, including
+# poll failure and both sticky errors, for *all* failed masks in 0..3.
+theorem bankLiveDrain (S : Type1) (Held : BLR S) (same : W64 -> W64 -> Prop)
+    (eq lt : W64 -> W64 -> BLR S -> BLR S -> BLR S)
+    (sat op : W64 -> W64 -> W64) (load read64 : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (store : W64 -> W64 -> W64 -> BLR S -> BLR S) (pump status : W64 -> (W64 -> BLR S) -> BLR S)
+    (sys : W64 -> W64 -> W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S) (state : W64)
+    (frame : BLDrainFrame S Held same eq read64 pump status sys state) :
+    BLDrain S Held (blDrain S eq lt sat op load read64 store pump status sys state) :=
+  let R := BLR S;
+  let lit := fun (v : W64) => v;
+  let z := 0x0;
+  let one := 0x1;
+  let three := 0x3;
+  let intr := 0xfffffffffffffffc;
+  fun (o f : W64) (bits : BLBits f) (ret : W64 -> R) (stops : BLStops S ret) =>
+    let at := BLAt S Held o three f;
+    let step := fun (k : W64 -> R) => Plan_bankDrain_again W64 R lit ret eq lt (blPlus op) sat op op op blOr op op op
+      load load load load load read64 store store store store pump status sys k state;
+    let start := fun (k : W64 -> R) => Plan_bankDrain W64 R lit ret eq lt (blPlus op) sat op op op blOr op op op
+      load load load load load read64 store store store store pump status sys (step k) state;
+    let call := fun (p : (W64 -> R) -> R) => forall (k : W64 -> R), (forall (v : W64), at (k v)) -> at (p k);
+    let checked := fun (k : W64 -> R) => forall (n : W64), at (k n);
+    let report := fun (v : W64) (small : BLBits v) (w : S) (h : Held o three f w) =>
+      blReport S op ret stops v small o three f w;
+    let abort := stops (BLAll S (ret 0x101)) (fun (a : BLAll S (ret one)) (b : BLAll S (ret 0x2))
+      (c : BLAll S (ret three)) (d : BLAll S (ret 0x4)) (e : BLAll S (ret 0x101)) => e);
+    let drain := blDrain S eq lt sat op load read64 store pump status sys state ret;
+    frame o f bits (at drain) (fun (test : PortSplit W64 R same eq at)
+        (pumpA : call (pump z)) (pumpB : call (pump one)) (readA : call (status z)) (readB : call (status one))
+        (poll : call (sys z z one z 0x7)) (read : forall (k : W64 -> R), at (k f) -> at (read64 state 0x58 k)) =>
+      let sweep := fun (n : W64) (k : W64 -> W64 -> R) (ready : forall (a b : W64), at (k a b)) =>
+        let sample := status z (fun (a : W64) => status one (k a));
+        let sampleOK := readA (fun (a : W64) => status one (k a)) (fun (a : W64) => readB (k a) (ready a));
+        pumpA (fun (i : W64) => pump one (fun (j : W64) => sample))
+          (fun (i : W64) => pumpB (fun (j : W64) => sample) (fun (j : W64) => sampleOK));
+      let done := fun (k : W64 -> R) (ok : forall (v : W64), BLBits v -> at (k v)) => read k (ok f bits);
+      let proof := fun (k : W64 -> R) (ih : checked k) =>
+        bankDrainBudget W64 R lit ret eq lt (blPlus op) sat op op op blOr op op op
+          load load load load load read64 store store store store pump status sys k state same
+          (fun (n : W64) => at) (fun (n a b : W64) => at) (fun (n rc : W64) => at)
+          (fun (a b v : W64) (r : R) => BLBits v -> at r)
+          sweep (fun (n a b : W64) => test)
+          (fun (n a b : W64) (g : W64 -> R) (h : same n z) => done g)
+          (fun (n a b : W64) (g : W64 -> R) (h : PortNot (same n z)) (u : PortNot (same a one))
+            (v : PortNot (same b one)) => done g)
+          (fun (n a b : W64) (g : W64 -> R) (h : PortNot (same n z)) (u : same a one) => poll g)
+          (fun (n a b : W64) (g : W64 -> R) (h : PortNot (same n z)) (u : PortNot (same a one))
+            (v : same b one) => poll g)
+          (fun (n rc : W64) => test)
+          (fun (n rc : W64) (h : PortNot (same n z)) (u : same rc z) => ih (sat n one))
+          (fun (n rc : W64) (h : PortNot (same n z)) (u : same rc intr) => ih (sat n one))
+          (fun (n rc : W64) (h : PortNot (same rc z)) (u : PortNot (same rc intr))
+             (w : S) (rep : Held o three f w) => abort o three f w)
+          (fun (a b v x y : W64) (l r : R)
+              (yes : same x y -> BLBits v -> at l) (no : PortNot (same x y) -> BLBits v -> at r)
+              (small : BLBits v) => test x y l r (fun (h : same x y) => yes h small)
+                (fun (h : PortNot (same x y)) => no h small))
+          (fun (a b v : W64) (h : same a z) (u : same b z) => report v)
+          (fun (a b v : W64) (h : same a z) (u : PortNot (same b z)) (small : BLBits v) =>
+            report (blOr v 0x2) (blSetB v small))
+          (fun (a b v : W64) (h : PortNot (same a z)) (u : same b z) (small : BLBits v) =>
+            report (blOr v one) (blSetA v small))
+          (fun (a b v : W64) (h : PortNot (same a z)) (u : PortNot (same b z)) (small : BLBits v) =>
+            report (blOr (blOr v one) 0x2) (blSetB (blOr v one) (blSetA v small)));
+      let base := fun (n : W64) (w : S) (rep : Held o three f w) (P : Prop) (p : P) => p;
+      let next := fun (k : W64 -> R) (ih : checked k) => proof k ih (checked (step k))
+        (fun (all : checked (step k)) (entry : at (start k)) => all);
+      fun (w : S) (rep : Held o three f w) (k : W64 -> R) (finite : BLUnroll S step k) =>
+        proof k (finite checked base next) (start k o three f w)
+          (fun (all : checked (step k)) (entry : at (start k)) => entry w rep))

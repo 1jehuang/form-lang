@@ -1,0 +1,264 @@
+import BankFrameBounds
+
+# Flat host byte observations. The control word, run page and other KVM
+# scratch are separate components. The DS..GS source window in this map
+# denotes the public saved SREGS bytes at the completed stop. No read from
+# an endpoint, a worker, or an old B image supplies a template byte.
+def BCOutside (V : Type1) (plus : V -> V -> V) (less : V -> V -> Prop) (base n p : V) : Prop :=
+  forall (j : V), less j n -> PortNot (BFEq V p (plus base j))
+
+def BCDisjoint (V : Type1) (plus : V -> V -> V) (less : V -> V -> Prop) (x n y k : V) : Prop :=
+  forall (i : V), less i n -> BCOutside V plus less y k (plus x i)
+
+def BCWithin (V : Type1) (plus : V -> V -> V) (less : V -> V -> Prop) (base n ptr size : V) : Prop :=
+  forall (i : V), less i size -> forall (P : V -> Prop), (forall (j : V), less j n -> P (plus base j)) -> P (plus ptr i)
+
+def BCEqual (V D : Type1) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (to from n : V) (after before : V -> D) : Prop :=
+  forall (i : V), less i n -> BFEq D (after (plus to i)) (before (plus from i))
+
+def BCZero (V D : Type1) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (base used total : V) (m : V -> D) (zero : D) : Prop :=
+  forall (i : V), PortNot (less i used) -> less i total -> BFEq D (m (plus base i)) zero
+
+def BCFrame (V D : Type1) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (to n : V) (after before : V -> D) : Prop :=
+  forall (p : V), BCOutside V plus less to n p -> BFEq D (after p) (before p)
+
+# Primitive CLD/REP MOVSB contract for disjoint, mapped, nonwrapping
+# spans. No destination contents or return value are assumed beforehand.
+def BCMove (V D : Type1) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (to from n : V) (before after : V -> D) : Prop :=
+  forall (T : Prop), (BCEqual V D plus less to from n after before -> BCFrame V D plus less to n after before -> T) -> T
+
+theorem bcSwapApart (V : Type1) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (x n y k : V) (apart : BCDisjoint V plus less x n y k) : BCDisjoint V plus less y k x n :=
+  fun (i : V) (hi : less i k) (j : V) (hj : less j n) (e : BFEq V (plus y i) (plus x j)) =>
+    apart j hj i hi (bfSym V (plus y i) (plus x j) e)
+
+theorem bcTail (V : Type1) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (cancel : BFCancel V plus) (x n i : V) (out : PortNot (less i n)) : BCOutside V plus less x n (plus x i) :=
+  fun (j : V) (hj : less j n) (e : BFEq V (plus x i) (plus x j)) =>
+    out (bfSym V i j (cancel x i j e) (fun (v : V) => less v n) hj)
+
+# Separation is quantified over arbitrary offsets, not only equal GPAs.
+# Each A source lies inside the original mapping. The high window is
+# sized by top, not by the untrusted frontier. These are layout conditions
+# only, independent of RAM and the values found there.
+def BCLayout (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (a b limit top regs segB blank : V) : Prop :=
+  let low := lit 0x16e000;
+  let globals := plus b low;
+  let high := plus b limit;
+  let selectors := plus regs (lit 0x18);
+  let size := lit 0x292000;
+  let cap := sat top limit;
+  let ds := lit 0x60;
+  let total := lit 0x4b000;
+  let apart := BCDisjoint V plus less;
+  let inside := BCWithin V plus less;
+  forall (T : Prop),
+    (BFCancel V plus -> (forall (endp i : V), PortNot (less endp limit) -> PortNot (less top endp) ->
+      less i (sat endp limit) -> less i cap) ->
+     inside a top (plus a low) size -> inside a top (plus a limit) cap ->
+     inside a top (plus a (lit 0x123000)) (lit 0xb000) ->
+     inside b top globals size -> inside b top high cap ->
+     BFApart V plus less a b top -> apart a top segB ds -> apart a top blank total ->
+     apart globals size high cap -> apart globals size segB ds -> apart globals size blank total ->
+     apart high cap segB ds -> apart high cap blank total -> apart segB ds blank total ->
+     apart selectors ds globals size -> apart selectors ds high cap -> apart selectors ds segB ds ->
+     (forall (i : V), less i (lit 0xb000) -> less i total) -> T) -> T
+
+# Public is an independently fixed reference. It need only match the
+# actual source windows. The boot entropy in them is PUBLIC to both
+# accounts. Private AT_RANDOM for A must be refreshed after this cut.
+# Only the untouched suffixes require fresh zero pages.
+def BCStart (V D : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (a b limit top endp regs blank : V) (zero : D) (public initial : V -> D) : Prop :=
+  let low := plus a (lit 0x16e000);
+  let high := plus a limit;
+  let selectors := plus regs (lit 0x18);
+  let meta := plus a (lit 0x123000);
+  let used := sat endp limit;
+  let n := lit 0xb000;
+  let same := BCEqual V D plus less;
+  let tail := BCZero V D plus less;
+  forall (T : Prop),
+    (same low low (lit 0x292000) initial public -> same high high used initial public ->
+     same selectors selectors (lit 0x60) initial public -> same meta meta n initial public ->
+     tail (plus b limit) used (sat top limit) initial zero -> tail blank n (lit 0x4b000) initial zero -> T) -> T
+
+# All offsets, including the live arena at offset zero of B.low. The
+# final frame is also at arbitrary host addresses, not just guest GPAs.
+def BCBytes (V D : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (a b limit top endp regs segB blank : V) (zero : D) (public initial final : V -> D) : Prop :=
+  let low := lit 0x16e000;
+  let globals := plus b low;
+  let high := plus b limit;
+  let size := lit 0x292000;
+  let used := sat endp limit;
+  let ds := lit 0x60;
+  let n := lit 0xb000;
+  let same := BCEqual V D plus less;
+  let tail := BCZero V D plus less;
+  let out := BCOutside V plus less;
+  forall (T : Prop),
+    (same globals (plus a low) size final public -> same high (plus a limit) used final public ->
+     tail high used (sat top limit) final zero -> same segB (plus regs (lit 0x18)) ds final public ->
+     same blank (plus a (lit 0x123000)) n final public -> tail blank n (lit 0x4b000) final zero ->
+     same a a top final initial ->
+     (forall (p : V), out globals size p -> out high used p -> out segB ds p -> out blank n p ->
+       BFEq D (final p) (initial p)) -> T) -> T
+
+# Use a containing mapping to separate a subspan. This gives the full A
+# frame, including offsets in the archive gap never read by this seed.
+theorem bcSlice (V : Type1) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (base n x k y m : V) (inside : BCWithin V plus less base n x k)
+    (apart : BCDisjoint V plus less base n y m) : BCDisjoint V plus less x k y m :=
+  fun (i : V) (hi : less i k) => inside i hi (BCOutside V plus less y m) apart
+
+# Copy is authorized only for the indicated arguments and only with
+# proved separation. Accept every ignored return value and every memory
+# satisfying the single primitive move effect.
+def BCCopy (V D R : Type1) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (copy : V -> V -> V -> (V -> R) -> R) (Q : (V -> D) -> R -> Prop) (to from n : V) : Prop :=
+  BCDisjoint V plus less from n to n -> forall (m : V -> D) (k : V -> R),
+    (forall (x : V) (t : V -> D), BCMove V D plus less to from n m t -> Q t (k x)) -> Q m (copy to from n k)
+
+theorem bcTransferred (V D R : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (a b limit top endp regs segB blank : V) (zero : D) (public initial : V -> D)
+    (copy : V -> V -> V -> (V -> R) -> R) (Q : (V -> D) -> R -> Prop) (next : R)
+    (layout : BCLayout V lit plus sat less a b limit top regs segB blank)
+    (start : BCStart V D lit plus sat less a b limit top endp regs blank zero public initial)
+    (lo : PortNot (less endp limit)) (hi : PortNot (less top endp)) :
+    (let low := lit 0x16e000;
+    let size := lit 0x292000;
+    let used := sat endp limit;
+    let ds := lit 0x60;
+    let n := lit 0xb000;
+    let send := BCCopy V D R plus less copy Q;
+    send (plus b low) (plus a low) size -> send (plus b limit) (plus a limit) used ->
+    send segB (plus regs (lit 0x18)) ds -> send blank (plus a (lit 0x123000)) n ->
+    (forall (m : V -> D), BCBytes V D lit plus sat less a b limit top endp regs segB blank zero public initial m -> Q m next) ->
+    Q initial (copy (plus b low) (plus a low) size (fun (x : V) =>
+      copy (plus b limit) (plus a limit) used (fun (y : V) =>
+      copy segB (plus regs (lit 0x18)) ds (fun (z : V) =>
+      copy blank (plus a (lit 0x123000)) n (fun (w : V) => next)))))) :=
+  let low := lit 0x16e000;
+  let globals := plus b low;
+  let high := plus b limit;
+  let origin := plus a low;
+  let heap := plus a limit;
+  let selectors := plus regs (lit 0x18);
+  let meta := plus a (lit 0x123000);
+  let size := lit 0x292000;
+  let cap := sat top limit;
+  let used := sat endp limit;
+  let ds := lit 0x60;
+  let n := lit 0xb000;
+  let total := lit 0x4b000;
+  let apart := BCDisjoint V plus less;
+  let inside := BCWithin V plus less;
+  let out := BCOutside V plus less;
+  let same := BCEqual V D plus less;
+  let tail := BCZero V D plus less;
+  let frame := BCFrame V D plus less;
+  let move := BCMove V D plus less;
+  let send := BCCopy V D R plus less copy Q;
+  let bytes := BCBytes V D lit plus sat less a b limit top endp regs segB blank zero public initial;
+  let capture := copy blank meta n (fun (w : V) => next);
+  let save := copy segB selectors ds (fun (z : V) => capture);
+  let prefix := copy high heap used (fun (y : V) => save);
+  let result := Q initial (copy globals origin size (fun (x : V) => prefix));
+  fun (first : send globals origin size) (second : send high heap used) (third : send segB selectors ds)
+    (fourth : send blank meta n) (finish : forall (m : V -> D), bytes m -> Q m next) =>
+  layout result (fun (cancel : BFCancel V plus)
+    (fit : forall (e i : V), PortNot (less e limit) -> PortNot (less top e) -> less i (sat e limit) -> less i cap)
+    (aLow : inside a top origin size) (aHigh : inside a top heap cap) (aMeta : inside a top meta n)
+    (bLow : inside b top globals size) (bHigh : inside b top high cap)
+    (ab : BFApart V plus less a b top) (as : apart a top segB ds) (aw : apart a top blank total)
+    (lh : apart globals size high cap) (ls : apart globals size segB ds) (lw : apart globals size blank total)
+    (hs : apart high cap segB ds) (hw : apart high cap blank total) (sw : apart segB ds blank total)
+    (rl : apart selectors ds globals size) (rh : apart selectors ds high cap) (rs : apart selectors ds segB ds)
+    (within : forall (i : V), less i n -> less i total) =>
+  start result (fun (bootLow : same origin origin size initial public) (bootHigh : same heap heap used initial public)
+    (bootRegs : same selectors selectors ds initial public) (bootMeta : same meta meta n initial public)
+    (zeroHigh : tail high used cap initial zero) (zeroBlank : tail blank n total initial zero) =>
+    let flip := bcSwapApart V plus less;
+    let slice := bcSlice V plus less;
+    let ba := fun (i : V) (hi : less i top) (j : V) (hj : less j top) => bfFlip V plus less a b top ab i j hi hj;
+    let al := flip globals size a top (slice b top globals size a top bLow ba);
+    let ah := flip high cap a top (slice b top high cap a top bHigh ba);
+    let withinHigh := fun (i : V) (h : less i used) => fit endp i lo hi h;
+    let cutHigh := fun (p : V) (h : out high cap p) (i : V) (small : less i used) => h i (withinHigh i small);
+    let cutBlank := fun (p : V) (h : out blank total p) (i : V) (small : less i n) => h i (within i small);
+    let awayHeap := slice a top heap cap high cap aHigh ah;
+    let awayMeta := slice a top meta n blank total aMeta aw;
+    let heapSafe := fun (i : V) (small : less i used) => cutHigh (plus heap i) (awayHeap i (withinHigh i small));
+    let metaSafe := fun (i : V) (small : less i n) => cutBlank (plus meta i) (awayMeta i small);
+    first (slice a top origin size globals size aLow al) initial (fun (x : V) => prefix)
+      (fun (x : V) (l : V -> D) (lowStep : move globals origin size initial l) =>
+    second heapSafe l (fun (y : V) => save) (fun (y : V) (h : V -> D) (highStep : move high heap used l h) =>
+    third rs h (fun (z : V) => capture) (fun (z : V) (s : V -> D) (regStep : move segB selectors ds h s) =>
+    fourth metaSafe s (fun (w : V) => next) (fun (w : V) (m : V -> D) (blankStep : move blank meta n s m) =>
+    finish m (lowStep (bytes m) (fun (lowData : same globals origin size l initial) (lowKeep : frame globals size l initial) =>
+    highStep (bytes m) (fun (highData : same high heap used h l) (highKeep : frame high used h l) =>
+    regStep (bytes m) (fun (regData : same segB selectors ds s h) (regKeep : frame segB ds s h) =>
+    blankStep (bytes m) (fun (blankData : same blank meta n m s) (blankKeep : frame blank n m s) =>
+      let chain := bfChain D;
+      let stack := fun (p : V) (free : out blank total p) => blankKeep p (cutBlank p free);
+      let preserve := fun (p : V) (outsideLow : out globals size p) (outsideHigh : out high used p)
+          (outsideReg : out segB ds p) (outsideBlank : out blank n p) =>
+        chain (m p) (s p) (initial p) (blankKeep p outsideBlank)
+          (chain (s p) (h p) (initial p) (regKeep p outsideReg)
+            (chain (h p) (l p) (initial p) (highKeep p outsideHigh) (lowKeep p outsideLow)));
+      let original := fun (i : V) (small : less i top) =>
+        let p := plus a i;
+        preserve p (al i small) (cutHigh p (ah i small)) (as i small) (cutBlank p (aw i small));
+      let atLow := fun (i : V) (small : less i size) =>
+        let p := plus globals i;
+        let q := plus origin i;
+        chain (m p) (s p) (public q) (stack p (lw i small))
+          (chain (s p) (h p) (public q) (regKeep p (ls i small))
+            (chain (h p) (l p) (public q) (highKeep p (cutHigh p (lh i small)))
+              (chain (l p) (initial q) (public q) (lowData i small) (bootLow i small))));
+      let highStill := fun (i : V) (small : less i cap) =>
+        let p := plus high i;
+        chain (m p) (s p) (h p) (stack p (hw i small)) (regKeep p (hs i small));
+      let atHigh := fun (i : V) (small : less i used) =>
+        let p := plus high i;
+        let q := plus heap i;
+        let ok := withinHigh i small;
+        chain (m p) (h p) (public q) (highStill i ok)
+          (chain (h p) (l q) (public q) (highData i small)
+            (chain (l q) (initial q) (public q) (lowKeep q (aHigh i ok (out globals size) al)) (bootHigh i small)));
+      let atHighZero := fun (i : V) (past : PortNot (less i used)) (small : less i cap) =>
+        let p := plus high i;
+        chain (m p) (initial p) zero (preserve p (flip globals size high cap lh i small)
+          (bcTail V plus less cancel high used i past) (hs i small) (cutBlank p (hw i small))) (zeroHigh i past small);
+      let atReg := fun (i : V) (small : less i ds) =>
+        let p := plus segB i;
+        let q := plus selectors i;
+        chain (m p) (s p) (public q) (stack p (sw i small))
+          (chain (s p) (h q) (public q) (regData i small)
+            (chain (h q) (l q) (public q) (highKeep q (cutHigh q (rh i small)))
+              (chain (l q) (initial q) (public q) (lowKeep q (rl i small)) (bootRegs i small))));
+      let atMeta := fun (i : V) (small : less i n) =>
+        let p := plus blank i;
+        let q := plus meta i;
+        let free := aMeta i small;
+        chain (m p) (s q) (public q) (blankData i small)
+          (chain (s q) (h q) (public q) (regKeep q (free (out segB ds) as))
+            (chain (h q) (l q) (public q) (highKeep q (cutHigh q (free (out high cap) ah)))
+              (chain (l q) (initial q) (public q) (lowKeep q (free (out globals size) al)) (bootMeta i small))));
+      let atBlankZero := fun (i : V) (past : PortNot (less i n)) (small : less i total) =>
+        let p := plus blank i;
+        chain (m p) (initial p) zero (preserve p (flip globals size blank total lw i small)
+          (cutHigh p (flip high cap blank total hw i small)) (flip segB ds blank total sw i small)
+          (bcTail V plus less cancel blank n i past)) (zeroBlank i past small);
+      fun (T : Prop) (take : same globals origin size m public -> same high heap used m public ->
+          tail high used cap m zero -> same segB selectors ds m public -> same blank meta n m public ->
+          tail blank n total m zero -> same a a top m initial ->
+          (forall (p : V), out globals size p -> out high used p -> out segB ds p -> out blank n p ->
+            BFEq D (m p) (initial p)) -> T) =>
+        take atLow atHigh atHighZero atReg atMeta atBlankZero original preserve)))))))))))

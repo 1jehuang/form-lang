@@ -1,0 +1,106 @@
+import BankServicePhase
+
+# The four live slots at bankDrive.again. The step used below is always
+# the actual Plan_bankDrive_again with the concrete checked exit installed.
+def BSDriver (V S : Type1) : Type1 := V -> V -> V -> V -> TAction V S
+
+def BSFinite (V S : Type1) (step : BSDriver V S -> BSDriver V S) (base f : BSDriver V S) : Prop :=
+  forall (I : BSDriver V S -> Prop), I base -> (forall (g : BSDriver V S), I g -> I (step g)) -> I f
+
+# No fabricated success on fuel exhaustion. A real completion must have
+# stopped before reaching this empty approximation. bsCut is only for a
+# separately identified observation at a back edge, never for completion.
+def bsEmpty (V S : Type1) : BSDriver V S :=
+  fun (cpu run length clock : V) (s : S) (P : V -> S -> Prop) => forall (Z : Prop), Z
+
+def bsCut (V S : Type1) (z : V) : BSDriver V S := fun (cpu run length clock : V) => tPure V S z
+
+def bsLoop (V S : Type1) (step : BSDriver V S -> BSDriver V S) : BSDriver V S :=
+  fun (cpu run length clock : V) (s : S) (P : V -> S -> Prop) =>
+    forall (Z : Prop), (forall (f : BSDriver V S), BSFinite V S step (bsEmpty V S) f ->
+      f cpu run length clock s P -> Z) -> Z
+
+# Paired induction for different, arbitrary finite depths. The empty cases
+# discharge unequal bounds, NOT a hypothesis that executions used one bound.
+theorem bsDepths (V S : Type1) (step : BSDriver V S -> BSDriver V S)
+    (I : BSDriver V S -> BSDriver V S -> Prop)
+    (left : forall (g : BSDriver V S), I (bsEmpty V S) g)
+    (right : forall (f : BSDriver V S), I f (bsEmpty V S))
+    (advance : forall (f g : BSDriver V S), I f g -> I (step f) (step g))
+    (f : BSDriver V S) (finite : BSFinite V S step (bsEmpty V S) f) :
+    forall (g : BSDriver V S), BSFinite V S step (bsEmpty V S) g -> I f g :=
+  let F := BSDriver V S;
+  let empty := bsEmpty V S;
+  let depth := BSFinite V S step empty;
+  let base := fun (K : F -> Prop) (seed : K empty) (go : forall (a : F), K a -> K (step a)) => seed;
+  let add := fun (g : F) (d : depth g) (K : F -> Prop) (seed : K empty)
+    (go : forall (a : F), K a -> K (step a)) => go g (d K seed go);
+  let all := fun (a : F) => forall (b : F), depth b -> I a b;
+  finite all (fun (b : F) (d : depth b) => left b) (fun (a : F) (prev : all a) (b : F) (d : depth b) =>
+    let pair := fun (g : F) => BSAnd (depth g) (I (step a) g);
+    let start := bsAnd (depth empty) (I (step a) empty) base (right (step a));
+    let more := fun (g : F) (old : pair g) => old (pair (step g))
+      (fun (index : depth g) (older : I (step a) g) =>
+        bsAnd (depth (step g)) (I (step a) (step g)) (add g index) (advance a g (prev g index)));
+    d pair start more (I (step a) b) (fun (index : depth b) (proof : I (step a) b) => proof))
+
+def BSHalt (V S : Type1) (same : V -> V -> Prop) (z : V) (own : S -> S -> Prop)
+    (rc : V) (s t : S) : Prop := BSAnd (PortNot (same rc z)) (own s t)
+
+# A prefix either encountered a real terminal status, or reached its cut
+# in a valid pair of worlds with the phase/owner reachable from the input.
+def BSCheckpoint (V S : Type1) (same next : V -> V -> Prop) (z one : V)
+    (ready : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (p i rc : V) (s t : S) : Prop :=
+  forall (Z : Prop), (BSHalt V S same z own rc s t -> Z) ->
+    (BSIdent V z rc -> forall (q j : V), BSReach V same next z one p i q j -> ready q j s t -> Z) -> Z
+
+def BSStopRule (V S : Type1) (same : V -> V -> Prop) (z : V)
+    (own : S -> S -> Prop) (post : V -> S -> S -> Prop) : Prop :=
+  forall (rc : V) (s t : S), PortNot (same rc z) -> own s t -> post rc s t
+
+def BSAcross (V S : Type1) (reach : V -> V -> Prop) (ready : V -> V -> S -> S -> Prop)
+    (cpu run length clock : V) (post : V -> S -> S -> Prop) (f g : BSDriver V S) : Prop :=
+  forall (p i : V), reach p i -> BSPair V S (ready p i) post (f cpu run length clock) (g cpu run length clock)
+
+theorem bsAllRuns (V S : Type1) (step : BSDriver V S -> BSDriver V S) (reach : V -> V -> Prop)
+    (ready : V -> V -> S -> S -> Prop) (cpu run length clock : V) (post : V -> S -> S -> Prop)
+    (advance : forall (f g : BSDriver V S), BSAcross V S reach ready cpu run length clock post f g ->
+      BSAcross V S reach ready cpu run length clock post (step f) (step g)) :
+    BSAcross V S reach ready cpu run length clock post (bsLoop V S step) (bsLoop V S step) :=
+  let F := BSDriver V S;
+  let depth := BSFinite V S step (bsEmpty V S);
+  let I := BSAcross V S reach ready cpu run length clock post;
+  let loop := bsLoop V S step cpu run length clock;
+  let left := fun (g : F) (p i : V) (path : reach p i) (s t : S) (h : ready p i s t)
+    (P Q : V -> S -> Prop) (never : forall (Z : Prop), Z) (r : g cpu run length clock t Q) (Z : Prop)
+    (use : forall (v : V) (x y : S), post v x y -> P v x -> Q v y -> Z) => never Z;
+  let right := fun (f : F) (p i : V) (path : reach p i) (s t : S) (h : ready p i s t)
+    (P Q : V -> S -> Prop) (l : f cpu run length clock s P) (never : forall (Z : Prop), Z) (Z : Prop)
+    (use : forall (v : V) (x y : S), post v x y -> P v x -> Q v y -> Z) => never Z;
+  let pair := bsDepths V S step I left right advance;
+  fun (p i : V) (path : reach p i) (s t : S) (h : ready p i s t) (P Q : V -> S -> Prop)
+    (l : loop s P) (r : loop t Q) (Z : Prop) (use : forall (v : V) (x y : S), post v x y -> P v x -> Q v y -> Z) =>
+    l Z (fun (f : F) (df : depth f) (lf : f cpu run length clock s P) =>
+    r Z (fun (g : F) (dg : depth g) (rg : g cpu run length clock t Q) =>
+      pair f df g dg p i path s t h P Q lf rg Z use))
+
+theorem bsAllCuts (V S : Type1) (step : BSDriver V S -> BSDriver V S)
+    (same next : V -> V -> Prop) (z one : V) (ready : V -> V -> S -> S -> Prop) (own : S -> S -> Prop)
+    (p i cpu run length clock : V)
+    (advance : forall (f g : BSDriver V S),
+      BSAcross V S (BSReach V same next z one p i) ready cpu run length clock
+        (BSCheckpoint V S same next z one ready own p i) f g ->
+      BSAcross V S (BSReach V same next z one p i) ready cpu run length clock
+        (BSCheckpoint V S same next z one ready own p i) (step f) (step g))
+    (f : BSDriver V S) (depth : BSFinite V S step (bsCut V S z) f) :
+    BSAcross V S (BSReach V same next z one p i) ready cpu run length clock
+      (BSCheckpoint V S same next z one ready own p i) f f :=
+  let F := BSDriver V S;
+  let reach := BSReach V same next z one p i;
+  let post := BSCheckpoint V S same next z one ready own p i;
+  let I := BSAcross V S reach ready cpu run length clock post;
+  let base := fun (q j : V) (path : reach q j) => bsPure V S (ready q j) post z
+    (fun (s t : S) (live : ready q j s t) (Z : Prop) (stop : BSHalt V S same z own z s t -> Z)
+      (cut : BSIdent V z z -> forall (a b : V), reach a b -> ready a b s t -> Z) =>
+      cut (bsSame V z) q j path live);
+  depth (fun (g : F) => I g g) base (fun (g : F) (h : I g g) => advance g g h)

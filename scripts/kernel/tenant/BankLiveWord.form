@@ -1,0 +1,43 @@
+import BankTurnLaw
+import BankLiveEffects
+
+# W64 is a selector tree. Keep the full-width word outside 0..3, and use
+# the literal spelling inside this range so selected masks can also be
+# compared intensionally by later event handlers, not just bitwise.
+def blMask (w : W64) : W64 := fun (X : Type) (i j k m n o : X -> X -> X) (t f : X) =>
+  let bit := fun (v : W64) => v X i j k m n o t f;
+  let low := fun (a b : X) => a;
+  let high := fun (a b : X) => b;
+  let first := w X low low low low low low;
+  let second := w X low low low low low high;
+  let small := second (first (bit 0x3) (bit 0x2)) (first (bit 0x1) (bit 0x0));
+  turnCompare X w 0x3 small small (bit w)
+
+def blAnd (a b : W64) : W64 := fun (X : Type) (i j k m n o : X -> X -> X) (t f : X) =>
+  a X i j k m n o (b X i j k m n o t f) f
+
+def blOr (a b : W64) : W64 := blMask (fun (X : Type) (i j k m n o : X -> X -> X) (t f : X) =>
+  a X i j k m n o t (b X i j k m n o t f))
+
+# The two shifts used by the live scheduler. The rest are left to the
+# arbitrary scalar handler, as are the arithmetic operations not taken.
+def blShift (other : W64 -> W64 -> W64) (a b : W64) : W64 :=
+  fun (X : Type) (i j k m n o : X -> X -> X) (t f : X) =>
+    let bit := fun (v : W64) => v X i j k m n o t f;
+    let raw := bit (other a b);
+    let set := turnCompare X b 0x1 (bit 0x1) (bit 0x2) raw;
+    turnCompare X a 0x1 raw set raw
+
+# Select a branch before supplying the programs to avoid duplicating
+# large continuations in the sixty-four comparisons.
+def blEq (S : Type1) (x y : W64) (yes no : BLR S) : BLR S :=
+  fun (o m f : W64) (s : S) =>
+    let take := fun (a b : Prop) => a;
+    let skip := fun (a b : Prop) => b;
+    turnCompare (Prop -> Prop -> Prop) x y skip take skip (yes o m f s) (no o m f s)
+
+def blLt (S : Type1) (x y : W64) (yes no : BLR S) : BLR S :=
+  fun (o m f : W64) (s : S) =>
+    let take := fun (a b : Prop) => a;
+    let skip := fun (a b : Prop) => b;
+    turnCompare (Prop -> Prop -> Prop) x y take skip skip (yes o m f s) (no o m f s)

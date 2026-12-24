@@ -1,0 +1,137 @@
+import BankServicePlan
+import BankDriveLaw
+import BankIOLaw
+
+# Branch-indexed primitive capabilities. Even granting no selector, clock
+# or data access to an armed pair suffices: the first arm read rejects it.
+def BSClockInputs (V S : Type1) (lit : W64 -> V) (plus band shl : V -> V -> V)
+    (get8 get64 : V -> V -> TAction V S) (put8 : V -> V -> V -> TAction V S)
+    (state selector clock data port d p : V) (same less : V -> V -> Prop) (pre : S -> S -> Prop) : Prop :=
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let last := lit 0xd;
+  let mask := fun (v : V) => band (shl one v) (lit 0x2f95);
+  let input := fun (T : Prop) => same p z -> same d z -> same port (lit 0x71) -> T;
+  let output := fun (T : Prop) => same p z -> same d one -> same port (lit 0x70) -> T;
+  let index := fun (v : V) (T : Prop) => PortNot (less last v) -> PortNot (same (mask v) z) -> T;
+  forall (Z : Prop), (BSKnown V S pre p (get64 state (lit 0x48)) ->
+    input (BSRead V S pre (get8 selector z)) -> output (BSRead V S pre (get8 data z)) ->
+    (forall (v : V), PortNot (less last v) -> output (BSSilent V S pre pre (put8 selector z v))) ->
+    (forall (v : V), index v (input (BSRead V S pre (get8 (plus clock v) z)))) ->
+    (forall (v : V), index v (input (forall (n : V), BSSilent V S pre pre (put8 data z n)))) -> Z) -> Z
+
+theorem bsClockRead (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem : TLoad V S) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (put8 put64 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (state selector clock data port d p : V) (same less : V -> V -> Prop) (pre : S -> S -> Prop)
+    (split : BSTest V S same eq) (bound : BSTest V S less lt)
+    (inputs : BSClockInputs V S lit plus band shl get8 get64 put8 state selector clock data port d p same less pre) :
+    BSRead V S pre (bsClock V S lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem get8 get16 get32 get64 put8 put64 write16 write32 state selector clock data port d (tPure V S)) :=
+  let R := TAction V S;
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let last := lit 0xd;
+  let mask := fun (v : V) => band (shl one v) (lit 0x2f95);
+  let input := fun (T : Prop) => same p z -> same d z -> same port (lit 0x71) -> T;
+  let output := fun (T : Prop) => same p z -> same d one -> same port (lit 0x70) -> T;
+  let index := fun (v : V) (T : Prop) => PortNot (less last v) -> PortNot (same (mask v) z) -> T;
+  let post := fun (v : V) => pre;
+  let P := BSRead V S pre;
+  let Cold := fun (r : R) => same p z -> P r;
+  let Byte := fun (r : R) => output (P r);
+  let Index := fun (r : R) => input (P r);
+  let done := tPure V S z;
+  let bad := tPure V S (lit bsBad);
+  let pure := fun (v : V) => bsPure V S pre post v (fun (s t : S) (h : pre s t) => h);
+  let fail := pure (lit bsBad);
+  let load := bsLoad V S pre post;
+  let store := bsIgnore V S pre pre post;
+  let action := bsClock V S lit eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem get8 get16 get32 get64 put8 put64 write16 write32 state selector clock data port d (tPure V S);
+  inputs (P action) (fun (armed : BSKnown V S pre p (get64 state (lit 0x48)))
+    (select : input (BSRead V S pre (get8 selector z))) (byte : output (BSRead V S pre (get8 data z)))
+    (save : forall (v : V), PortNot (less last v) -> output (BSSilent V S pre pre (put8 selector z v)))
+    (time : forall (v : V), index v (input (BSRead V S pre (get8 (plus clock v) z))))
+    (send : forall (v : V), index v (input (forall (n : V), BSSilent V S pre pre (put8 data z n)))) =>
+    BankClockChecked V R lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S get64)
+      (bsPut V S put8) write16 write32 (bsPut V S put64) state selector clock data port d
+      same less P Cold (fun (v : V) => Byte) (fun (v : V) => Index)
+      (fun (k : V -> R) (gate : BankReply V R same eq z bad Cold k) =>
+        bsExpect V S pre post p (get64 state (lit 0x48)) armed k (gate p P (split P)
+          (fun (cold : same p z) (r : R) (next : Cold r) => next cold) (fun (hot : PortNot (same p z)) => fail)))
+      (split Cold) (fun (cold : same p z) => fail)
+      (fun (dir : same d z) (tag : same port (lit 0x71)) (k : V -> R) (go : forall (v : V), Index (k v))
+        (cold : same p z) => load (get8 selector z) (select cold dir tag) k (fun (v : V) => go v cold dir tag))
+      (fun (dir : same d one) (tag : same port (lit 0x70)) (k : V -> R) (go : forall (v : V), Byte (k v))
+        (cold : same p z) => load (get8 data z) (byte cold dir tag) k (fun (v : V) => go v cold dir tag))
+      (fun (v : V) => bound Byte) (fun (v : V) => bound Index) (fun (v : V) => split Index)
+      (fun (v : V) (cold : same p z) (dir : same d one) (tag : same port (lit 0x70)) => fail)
+      (fun (v : V) (cold : same p z) (dir : same d z) (tag : same port (lit 0x71)) => fail)
+      (fun (v : V) (fit : PortNot (less last v)) (cold : same p z) (dir : same d one) (tag : same port (lit 0x70)) =>
+        store (put8 selector z v) (save v fit cold dir tag) done (pure z))
+      (fun (v : V) (fit : PortNot (less last v)) (allowed : PortNot (same (mask v) z))
+        (cold : same p z) (dir : same d z) (tag : same port (lit 0x71)) =>
+        load (get8 (plus clock v) z) (time v fit allowed cold dir tag)
+          (fun (n : V) => bsPut V S put8 data z n done)
+          (fun (n : V) => store (put8 data z n) (send v fit allowed cold dir tag n) done (pure z))))
+
+# Diagnostic state alone is updated. The fourth byte, including any private
+# value, is not used as a store value, address, port or owner selector.
+def BSDebugInputs (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
+    (state value : V) (same : V -> V -> Prop) (pre : S -> S -> Prop) : Prop :=
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let diag := lit 0x60;
+  let write := fun (v : V) => BSSilent V S pre pre (put64 state diag v);
+  let next := fun (v : V) => write (plus v one);
+  forall (Z : Prop), (BSRead V S pre (get64 state diag) ->
+    (forall (v : V), same v z -> same value (lit bsThree) -> next v) ->
+    (forall (v : V), same v one -> same value one -> next v) ->
+    (forall (v : V), same v (lit bsTwo) -> same value z -> next v) ->
+    (forall (v : V), same v (lit bsThree) -> write z) -> Z) -> Z
+
+theorem bsDebugRead (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem : TLoad V S) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (put8 put64 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (state value : V) (same : V -> V -> Prop) (pre : S -> S -> Prop) (split : BSTest V S same eq)
+    (inputs : BSDebugInputs V S lit plus get64 put64 state value same pre) :
+    BSRead V S pre (bsDebug V S lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem get8 get16 get32 get64 put8 put64 write16 write32 state value (tPure V S)) :=
+  let R := TAction V S;
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let two := lit bsTwo;
+  let three := lit bsThree;
+  let diag := lit 0x60;
+  let write := fun (v : V) => BSSilent V S pre pre (put64 state diag v);
+  let next := fun (v : V) => write (plus v one);
+  let post := fun (v : V) => pre;
+  let P := BSRead V S pre;
+  let pure := fun (v : V) => bsPure V S pre post v (fun (s t : S) (h : pre s t) => h);
+  let fail := pure (lit bsBad);
+  let save := fun (v : V) (h : write v) => bsIgnore V S pre pre post (put64 state diag v) h (tPure V S z) (pure z);
+  let action := bsDebug V S lit eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem get8 get16 get32 get64 put8 put64 write16 write32 state value (tPure V S);
+  inputs (P action) (fun (read : BSRead V S pre (get64 state diag))
+    (tag : forall (v : V), same v z -> same value three -> next v)
+    (size : forall (v : V), same v one -> same value one -> next v)
+    (high : forall (v : V), same v two -> same value z -> next v)
+    (reset : forall (v : V), same v three -> write z) =>
+    bankDiagnosticFrame V R lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S get64)
+      (bsPut V S put8) write16 write32 (bsPut V S put64) state value same P (fun (v : V) => P)
+      (bsLoad V S pre post (get64 state diag) read) (fun (v : V) => split P)
+      (fun (v : V) (start : same v z) (ok : same value three) => save (plus v one) (tag v start ok))
+      (fun (v : V) (len : same v one) (ok : same value one) => save (plus v one) (size v len ok))
+      (fun (v : V) (msb : same v two) (ok : same value z) => save (plus v one) (high v msb ok))
+      (fun (v : V) (last : same v three) => save z (reset v last))
+      (fun (v : V) (start : same v z) (bad : PortNot (same value three)) => fail)
+      (fun (v : V) (len : same v one) (bad : PortNot (same value one)) => fail)
+      (fun (v : V) (msb : same v two) (bad : PortNot (same value z)) => fail)
+      (fun (v : V) (a : PortNot (same v z)) (b : PortNot (same v one))
+        (c : PortNot (same v two)) (d : PortNot (same v three)) => fail))

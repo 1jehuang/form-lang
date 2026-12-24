@@ -1,0 +1,162 @@
+import BankServiceFinite
+import BankServicePlan
+
+# These are precisely the two checked driver plans. Keep a live cut of
+# arity four so that changing even one argument at re-entry is detectable.
+def bsAgain (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : TLoad V S) (write8 write16 write32 write64 : TStore V S)
+    (call : V -> V -> V -> V -> V -> TAction V S) (handle : BSDriver V S) : BSDriver V S -> BSDriver V S :=
+  Plan_bankDrive_again V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    (fun (a b c d n : V) => tThen V S (call a b c d n)) (fun (a b c d : V) => tThen V S (handle a b c d))
+
+def bsEntry (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : TLoad V S) (write8 write16 write32 write64 : TStore V S)
+    (call : V -> V -> V -> V -> V -> TAction V S) (handle : BSDriver V S) : BSDriver V S -> BSDriver V S :=
+  Plan_bankDrive V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    (fun (a b c d n : V) => tThen V S (call a b c d n)) (fun (a b c d : V) => tThen V S (handle a b c d))
+
+# KVM_RUN must preserve the watched projection even on a fatal error.
+# Validity, however, is needed only at EINTR/EAGAIN or status zero. Nothing
+# in this interface authorizes a retry after any other kernel failure.
+def BSKernel (V S : Type1) (same : V -> V -> Prop) (z intr retry : V) (pre own : S -> S -> Prop)
+    (rc : V) (s t : S) : Prop :=
+  forall (Z : Prop), (own s t -> (same rc intr -> pre s t) -> (same rc retry -> pre s t) ->
+    (same rc z -> pre s t) -> Z) -> Z
+
+theorem bsNarrow (V S : Type1) (R T : S -> S -> Prop) (post : V -> S -> S -> Prop) (f g : TAction V S)
+    (use : forall (s t : S), R s t -> T s t) (ok : BSPair V S T post f g) : BSPair V S R post f g :=
+  fun (s t : S) (h : R s t) => ok s t (use s t h)
+
+theorem bsStopAt (V S : Type1) (same : V -> V -> Prop) (z : V) (own : S -> S -> Prop)
+    (post : V -> S -> S -> Prop) (stop : BSStopRule V S same z own post)
+    (pre : S -> S -> Prop) (rc : V) (nonzero : PortNot (same rc z)) (view : forall (s t : S), pre s t -> own s t) :
+    BSRun V S pre post (tPure V S rc) :=
+  bsPure V S pre post rc (fun (s t : S) (h : pre s t) => stop rc s t nonzero (view s t h))
+
+theorem bsSeedReach (V : Type1) (same next : V -> V -> Prop) (z one p i q j : V)
+    (path : BSReach V same next z one p i q j) (cold : same q z) : BSReach V same next z one p i one j :=
+  fun (I : V -> V -> Prop) (start : I p i) (seed : forall (a b : V), I a b -> same a z -> I one b)
+    (turn : forall (a b c : V), I a b -> same a one -> next b c -> I a c) =>
+    seed q j (path I start seed turn) cold
+
+theorem bsTurnReach (V : Type1) (same next : V -> V -> Prop) (z one p i q j k : V)
+    (path : BSReach V same next z one p i q j) (hot : same q one) (allowed : next j k) :
+    BSReach V same next z one p i q k :=
+  fun (I : V -> V -> Prop) (start : I p i) (seed : forall (a b : V), I a b -> same a z -> I one b)
+    (turn : forall (a b c : V), I a b -> same a one -> next b c -> I a c) =>
+    turn q j k (path I start seed turn) hot allowed
+
+# The back edge after an IO exit consumes the actual zero-return proof.
+# Neither a failed seed nor a failed rotation has to supply a live state.
+theorem bsResume (V S : Type1) (same next : V -> V -> Prop) (z one : V)
+    (ready : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (p i q j cpu run length clock : V)
+    (post : V -> S -> S -> Prop) (f g : BSDriver V S)
+    (rest : BSAcross V S (BSReach V same next z one p i) ready cpu run length clock post f g)
+    (path : BSReach V same next z one p i q j) (rc : V) (ok : same rc z) :
+    BSPair V S (BSEvent V S same next z one ready own q j rc) post
+      (f cpu run length clock) (g cpu run length clock) :=
+  let reach := BSReach V same next z one p i;
+  let status := BSEvent V S same next z one ready own q j rc;
+  fun (s t : S) (h : status s t) (P Q : V -> S -> Prop)
+    (l : f cpu run length clock s P) (r : g cpu run length clock t Q) (Z : Prop)
+    (use : forall (w : V) (x y : S), post w x y -> P w x -> Q w y -> Z) =>
+    let go := fun (a b : V) (history : reach a b) (valid : ready a b s t) =>
+      rest a b history s t valid P Q l r Z use;
+    h Z (fun (view : own s t) (accept : same rc z -> BSAdvance V S same next z one ready q j s t) =>
+      accept ok Z (go q j path)
+        (fun (cold : same q z) => go one j (bsSeedReach V same next z one p i q j path cold))
+        (fun (hot : same q one) (k : V) (allowed : next j k) =>
+          go q k (bsTurnReach V same next z one p i q j k path hot allowed)))
+
+# Paired elimination of one actual back-edge plan. There are two possibly
+# different recursive continuations, but the same checked IO action. The
+# root discharges service using bsExitCoupled, never a driver assumption.
+theorem bsAgainPair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 : TLoad V S) (get32 : V -> V -> TAction V S) (read64 : TLoad V S)
+    (write8 write16 write32 write64 : TStore V S)
+    (call : V -> V -> V -> V -> V -> TAction V S) (handle f g : BSDriver V S)
+    (cpu run length clock p i q j : V) (same next : V -> V -> Prop)
+    (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (post : V -> S -> S -> Prop)
+    (split : BSTest V S same eq) (badCode : PortNot (same (lit bsBad) (lit bsZero)))
+    (stop : BSStopRule V S same (lit bsZero) own post)
+    (rest : BSAcross V S (BSReach V same next (lit bsZero) (lit bsOne) p i) (BSReady V S meta own)
+      cpu run length clock post f g)
+    (path : BSReach V same next (lit bsZero) (lit bsOne) p i q j)
+    (hardware : BSRun V S (BSReady V S meta own q j)
+      (BSKernel V S same (lit bsZero) (lit bsIntr) (lit bsRetry) (BSReady V S meta own q j) own)
+      (call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen)))
+    (reason : forall (rc : V), same rc (lit bsZero) ->
+      BSRead V S (BSReady V S meta own q j) (get32 run (lit bsEight)))
+    (service : forall (n : V), same n (lit bsTwo) -> BSRun V S (BSReady V S meta own q j)
+      (BSEvent V S same next (lit bsZero) (lit bsOne) (BSReady V S meta own) own q j)
+      (handle cpu run length clock)) :
+    BSPair V S (BSReady V S meta own q j) post
+      (bsAgain V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 (bsGet V S get32) read64
+        write8 write16 write32 write64 call handle f cpu run length clock)
+      (bsAgain V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 (bsGet V S get32) read64
+        write8 write16 write32 write64 call handle g cpu run length clock) :=
+  let R := TAction V S;
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let intr := lit bsIntr;
+  let retry := lit bsRetry;
+  let irq := lit 0xa;
+  let io := lit bsTwo;
+  let ret := tPure V S;
+  let bad := ret (lit bsBad);
+  let ready := BSReady V S meta own;
+  let pre := ready q j;
+  let event := BSEvent V S same next z one ready own q j;
+  let answer := BSKernel V S same z intr retry pre own;
+  let close := bsStopAt V S same z own post stop;
+  let denied := close pre (lit bsBad) badCode (fun (s t : S) (h : pre s t) =>
+    h (own s t) (fun (valid : meta q j s t) (view : own s t) => view));
+  let choose := bsBranch V S same eq split;
+  let l := f cpu run length clock;
+  let r := g cpu run length clock;
+  let go := rest q j path;
+  let code := fun (k : R) (rc : V) => eq rc z k (ret rc);
+  let handleIO := fun (k : R) => tThen V S (handle cpu run length clock) (code k);
+  let accepted := fun (rc : V) => choose (event rc) post rc z l (ret rc) r (ret rc)
+    (bsResume V S same next z one ready own p i q j cpu run length clock post f g rest path rc)
+    (fun (no : PortNot (same rc z)) => close (event rc) rc no (fun (s t : S) (h : event rc s t) =>
+      h (own s t) (fun (view : own s t) (live : same rc z -> BSAdvance V S same next z one ready q j s t) => view)));
+  let inspect := fun (k : R) (n : V) => eq n irq k (eq n io (handleIO k) bad);
+  let dispatch := fun (n : V) => choose pre post n irq l (eq n io (handleIO l) bad) r (eq n io (handleIO r) bad)
+    (fun (pause : same n irq) => go) (fun (other : PortNot (same n irq)) =>
+      choose pre post n io (handleIO l) bad (handleIO r) bad
+        (fun (yes : same n io) => bsThen V S pre event post (handle cpu run length clock) (code l) (code r)
+          (service n yes) accepted) (fun (no : PortNot (same n io)) => denied));
+  let page := get32 run (lit bsEight);
+  let read := fun (k : R) => tThen V S page (inspect k);
+  let narrow := fun (rc : V) => bsNarrow V S (answer rc) pre post;
+  let inspectOK := fun (rc : V) (ok : same rc z) => narrow rc (read l) (read r)
+    (fun (s t : S) (h : answer rc s t) => h (pre s t)
+      (fun (view : own s t) (a : same rc intr -> pre s t) (b : same rc retry -> pre s t)
+        (success : same rc z -> pre s t) => success ok))
+    (bsThen V S pre (fun (v : V) => pre) post page (inspect l) (inspect r) (reason rc ok) dispatch);
+  let interrupted := fun (rc : V) (ok : same rc intr) => narrow rc l r
+    (fun (s t : S) (h : answer rc s t) => h (pre s t)
+      (fun (view : own s t) (a : same rc intr -> pre s t) (b : same rc retry -> pre s t)
+        (success : same rc z -> pre s t) => a ok)) go;
+  let later := fun (rc : V) (ok : same rc retry) => narrow rc l r
+    (fun (s t : S) (h : answer rc s t) => h (pre s t)
+      (fun (view : own s t) (a : same rc intr -> pre s t) (b : same rc retry -> pre s t)
+        (success : same rc z -> pre s t) => b ok)) go;
+  let fatal := fun (rc : V) (failed : PortNot (same rc z)) => close (answer rc) (lit bsBad) badCode
+    (fun (s t : S) (h : answer rc s t) => h (own s t)
+      (fun (view : own s t) (a : same rc intr -> pre s t) (b : same rc retry -> pre s t)
+        (success : same rc z -> pre s t) => view));
+  let good := fun (k : R) (rc : V) => eq rc z (read k) bad;
+  let pause := fun (k : R) (rc : V) => eq rc retry k (good k rc);
+  let check := fun (k : R) (rc : V) => eq rc intr k (pause k rc);
+  bsThen V S pre answer post (call cpu (lit 0xae80) z z (lit bsSixteen)) (check l) (check r) hardware
+    (fun (rc : V) => choose (answer rc) post rc intr l (pause l rc) r (pause r rc) (interrupted rc)
+      (fun (notIntr : PortNot (same rc intr)) => choose (answer rc) post rc retry l (good l rc) r (good r rc) (later rc)
+        (fun (notRetry : PortNot (same rc retry)) => choose (answer rc) post rc z (read l) bad (read r) bad
+          (inspectOK rc) (fatal rc))))

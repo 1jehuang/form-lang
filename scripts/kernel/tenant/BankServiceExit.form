@@ -1,0 +1,147 @@
+import BankServiceDevices
+import BankServiceBurst
+
+# Public/schedule coupling at the KVM run page. NO blanket load capability:
+# the byte or dword payload is available only at plus run offset, with a
+# fitting width after the header checks. Coupling includes command and
+# diagnostic bytes. Empty and out-of-bounds accesses have no such premise.
+def BSExitInputs (V S : Type1) (lit : W64 -> V) (plus sat band shl : V -> V -> V)
+    (get8 get16 get32 get64 : V -> V -> TAction V S) (put8 put64 : V -> V -> V -> TAction V S)
+    (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
+    (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+    (state selector cpu run length clock left right watch p i : V) (same less turn : V -> V -> Prop)
+    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop) : Prop :=
+  let pre := BSReady V S meta own p i;
+  let read := BSRead V S pre;
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let floor := lit bsPage;
+  let fits := fun (o w : V) (T : Prop) => PortNot (less o floor) -> less o length ->
+    PortNot (less (sat length o) w) -> T;
+  forall (Z : Prop), (read (get16 run (lit 0xe)) -> read (get32 run (lit 0x24)) -> read (get64 run (lit 0x28)) ->
+    (forall (o : V), PortNot (less o floor) -> less o length -> read (get8 run (lit 0x21))) ->
+    (forall (o w : V), fits o w (read (get8 run (lit 0x20)))) ->
+    (forall (o w : V), fits o w (read (get16 run (lit 0x22)))) ->
+    (forall (o w d port : V), fits o w (same port (lit 0xe8) -> same d one -> same w (lit bsFour) ->
+      read (get32 (plus run o) z))) ->
+    (forall (o w d port : V), fits o w (same w one -> same port (lit 0xe9) -> same d one ->
+      read (get8 (plus run o) z))) ->
+    (forall (o w d port : V), fits o w (same w one -> PortNot (same port (lit 0xe8)) ->
+      PortNot (same port (lit 0xe9)) -> BSClockInputs V S lit plus band shl get8 get64 put8
+        state selector clock (plus run o) port d p same less pre)) ->
+    (forall (v : V), BSDebugInputs V S lit plus get64 put64 state v same pre) ->
+    (forall (cmd : V), BSBurstInputs V S lit sat get64 pump rotate data seed state cpu run cmd left right watch p i
+      same less turn meta own peer) -> Z) -> Z
+
+theorem bsGateRead (V S : Type1) (same : V -> V -> Prop) (eq : TBranch V S) (split : BSTest V S same eq)
+    (pre : S -> S -> Prop) (post : V -> S -> S -> Prop) (bad : TAction V S) (fail : BSRun V S pre post bad)
+    (value : V) (op : TAction V S) (safe : BSRead V S pre op) :
+    BankGate V (TAction V S) same eq value bad (BSRun V S pre post) (BSRun V S pre post) (tThen V S op) :=
+  let R := TAction V S;
+  let P := BSRun V S pre post;
+  fun (k : V -> R) (gate : BankReply V R same eq value bad P k) =>
+    bsLoad V S pre post op safe k (fun (v : V) => gate v P (split P)
+      (fun (ok : same v value) (r : R) (give : P r) => give) (fun (no : PortNot (same v value)) => fail))
+
+theorem bsUnchanged (V S : Type1) (pre : S -> S -> Prop) (post : V -> S -> S -> Prop)
+    (stay : forall (v : V), BSRun V S pre post (tPure V S v)) (op : TAction V S) (safe : BSRead V S pre op) :
+    BSRun V S pre post op :=
+  fun (s t : S) (h : pre s t) (P Q : V -> S -> Prop) (l : op s P) (r : op t Q) (Z : Prop)
+    (use : forall (w : V) (x y : S), post w x y -> P w x -> Q w y -> Z) =>
+    safe s t h P Q l r Z (fun (v : V) (a b : S) (ab : pre a b) (pa : P v a) (qb : Q v b) =>
+      stay v a b ab P Q pa qb Z use)
+
+# The unprojected exit, not a choice of three pre-verified whole actions.
+# bankCommand is eliminated inside BankExitChecked. Its three continuations
+# below consume the concrete device and burst proofs at the offset read.
+theorem bsExitCoupled (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem : TLoad V S) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (put8 put64 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
+    (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+    (state selector cpu run length clock left right watch p i : V) (same less turn : V -> V -> Prop)
+    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop)
+    (split : BSTest V S same eq) (bound : BSTest V S less lt) (badCode : PortNot (same (lit bsBad) (lit bsZero)))
+    (refl : TReflexive S peer) (couple : forall (a b c : S), own a b -> own a c -> own b c)
+    (inputs : BSExitInputs V S lit plus sat band shl get8 get16 get32 get64 put8 put64 pump rotate data seed
+      state selector cpu run length clock left right watch p i same less turn meta own peer) :
+    BSRun V S (BSReady V S meta own p i)
+      (BSEvent V S same (BSNext V less turn (lit bsOne)) (lit bsZero) (lit bsOne) (BSReady V S meta own) own p i)
+      (bsExit V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put64
+        write16 write32 pump rotate data seed state selector cpu run length clock) :=
+  let R := TAction V S;
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let floor := lit bsPage;
+  let e8 := lit 0xe8;
+  let e9 := lit 0xe9;
+  let four := lit bsFour;
+  let bad := tPure V S (lit bsBad);
+  let next := BSNext V less turn one;
+  let ready := BSReady V S meta own;
+  let pre := ready p i;
+  let post := BSEvent V S same next z one ready own p i;
+  let P := BSRun V S pre post;
+  let stay := bsStay V S same next z one meta own p i;
+  let sameState := bsUnchanged V S pre post stay;
+  let fail := stay (lit bsBad);
+  let gate := bsGateRead V S same eq split pre post bad fail;
+  let read := BSRead V S pre;
+  let load := bsLoad V S pre post;
+  let fits := fun (o w : V) (T : Prop) => PortNot (less o floor) -> less o length ->
+    PortNot (less (sat length o) w) -> T;
+  let rtc := bsClock V S lit eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem get8 get16 get32 get64 put8 put64 write16 write32 state selector;
+  let debug := bsDebug V S lit eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem get8 get16 get32 get64 put8 put64 write16 write32 state;
+  let burst := bsBurst V S lit eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem get8 get16 get32 get64 put8 put64 write16 write32 pump rotate data seed state;
+  let action := bsExit V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
+    put8 put64 write16 write32 pump rotate data seed state selector cpu run length clock;
+  inputs (P action) (fun (flags : read (get16 run (lit 0xe))) (count : read (get32 run (lit 0x24)))
+    (offset : read (get64 run (lit 0x28)))
+    (width : forall (o : V), PortNot (less o floor) -> less o length -> read (get8 run (lit 0x21)))
+    (direction : forall (o w : V), fits o w (read (get8 run (lit 0x20))))
+    (port : forall (o w : V), fits o w (read (get16 run (lit 0x22))))
+    (word : forall (o w d tag : V), fits o w (same tag e8 -> same d one -> same w four -> read (get32 (plus run o) z)))
+    (byte : forall (o w d tag : V), fits o w (same w one -> same tag e9 -> same d one -> read (get8 (plus run o) z)))
+    (time : forall (o w d tag : V), fits o w (same w one -> PortNot (same tag e8) -> PortNot (same tag e9) ->
+      BSClockInputs V S lit plus band shl get8 get64 put8 state selector clock (plus run o) tag d p same less pre))
+    (frame : forall (v : V), BSDebugInputs V S lit plus get64 put64 state v same pre)
+    (io : forall (cmd : V), BSBurstInputs V S lit sat get64 pump rotate data seed state cpu run cmd left right watch p i
+      same less turn meta own peer) =>
+    let control := fun (cmd : V) => bsBurstCoupled V S lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem get8 get16 get32 get64 put8 put64 write16 write32 pump rotate data seed state cpu run cmd
+      left right watch p i same less turn meta own peer split bound badCode refl couple (io cmd);
+    let diagnostic := fun (v : V) => sameState (debug v (tPure V S))
+      (bsDebugRead V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
+        put8 put64 write16 write32 state v same pre split (frame v));
+    BankExitChecked V R lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S get64)
+      (bsPut V S put8) write16 write32 (bsPut V S put64) rtc debug burst cpu run length clock same less
+      P P P (fun (o : V) => P) (fun (o w : V) => P) (fun (o w d tag : V) => P)
+      (gate z (get16 run (lit 0xe)) flags) (gate one (get32 run (lit 0x24)) count)
+      (load (get64 run (lit 0x28)) offset) (fun (o : V) => bound P) (fun (o : V) => fail)
+      (fun (o : V) (lo : PortNot (less o floor)) (hi : less o length) => load (get8 run (lit 0x21)) (width o lo hi))
+      (fun (o w : V) => bound P) (fun (o w : V) => fail)
+      (fun (o w : V) (k : V -> V -> R) (lo : PortNot (less o floor)) (hi : less o length)
+        (room : PortNot (less (sat length o) w)) (go : forall (d tag : V), P (k d tag)) =>
+        load (get8 run (lit 0x20)) (direction o w lo hi room)
+          (fun (d : V) => bsGet V S get16 run (lit 0x22) (k d))
+          (fun (d : V) => load (get16 run (lit 0x22)) (port o w lo hi room) (k d) (go d)))
+      (fun (o w d tag : V) => split P) (fun (o w d tag : V) => fail)
+      (fun (o w d tag : V) (lo : PortNot (less o floor)) (hi : less o length)
+        (room : PortNot (less (sat length o) w)) (cmd : same tag e8) (out : same d one) (size : same w four) =>
+        load (get32 (plus run o) z) (word o w d tag lo hi room cmd out size)
+          (fun (v : V) => burst cpu run v (tPure V S)) control)
+      (fun (o w d tag : V) (lo : PortNot (less o floor)) (hi : less o length)
+        (room : PortNot (less (sat length o) w)) (size : same w one) (dbg : same tag e9) (out : same d one) =>
+        load (get8 (plus run o) z) (byte o w d tag lo hi room size dbg out)
+          (fun (v : V) => debug v (tPure V S)) diagnostic)
+      (fun (o w d tag : V) (lo : PortNot (less o floor)) (hi : less o length)
+        (room : PortNot (less (sat length o) w)) (size : same w one) (a : PortNot (same tag e8))
+        (b : PortNot (same tag e9)) => sameState (rtc clock (plus run o) tag d (tPure V S))
+        (bsClockRead V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
+          put8 put64 write16 write32 state selector clock (plus run o) tag d p same less pre split bound
+          (time o w d tag lo hi room size a b))))

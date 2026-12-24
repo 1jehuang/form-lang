@@ -1,0 +1,154 @@
+import BankServicePlan
+import BankServicePhase
+import BankIOLaw
+
+# Only these leaf and metadata equations are used for a burst. The exact
+# arm, current owner and base words must be obtained from host state, even
+# when the guest supplied an invalid command. No leaf premise for a peer
+# base, a caller-controlled owner, a post-arm seed or an unarmed pump.
+def BSBurstInputs (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V) (get64 : V -> V -> TAction V S)
+    (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
+    (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+    (state cpu run cmd left right watch p i : V) (same less turn : V -> V -> Prop)
+    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop) : Prop :=
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let low := lit 0xf0000000;
+  let high := lit 0xf0000100;
+  let ready := BSReady V S meta own;
+  let pre := ready p i;
+  let active := fun (who : V) (T : Prop) => same p one -> BSIdent V who i -> PortNot (less one who) -> T;
+  let outside := forall (T : Prop), (less cmd low -> T) -> (less high cmd -> T) -> T;
+  let send := fun (who addr field : V) => BSDataAt V S (meta p i) own peer same watch who addr
+    (get64 state field) (data who addr cmd);
+  let side := fun (who : V) => BSPort V S (meta p i) own peer same watch who (pump who);
+  forall (Z : Prop), (BSRead V S pre (get64 state (lit 0x60)) ->
+    BSKnown V S pre p (get64 state (lit 0x48)) ->
+    (same p z -> same cmd (lit 0xf2000000) -> BSRun V S pre (BSSeeded V S same one ready own i) (seed cpu run)) ->
+    (same p one -> BSKnown V S pre i (get64 state (lit bsEight))) ->
+    (forall (who : V), active who (side z)) -> (forall (who : V), active who (side one)) ->
+    (forall (who : V), active who (outside -> same who z -> send who left (lit bsSixteen))) ->
+    (forall (who : V), active who (outside -> PortNot (same who z) -> send who right (lit bsRight))) ->
+    (forall (who : V), active who (PortNot (less cmd low) -> PortNot (less high cmd) ->
+      BSRun V S pre (BSMoved V S same (BSNext V less turn one) z ready own p i)
+        (rotate cpu run who (sat cmd low)))) -> Z) -> Z
+
+# Invoked only after a bounded, non-rotation command and a fixed-side test.
+theorem bsSelect (V S : Type1) (meta own peer : S -> S -> Prop) (same : V -> V -> Prop)
+    (eq : TBranch V S) (split : BSTest V S same eq) (watch who base cmd : V)
+    (refl : TReflexive S peer) (couple : forall (a b c : S), own a b -> own a c -> own b c)
+    (load : TAction V S) (data : V -> V -> V -> TAction V S) (post : V -> S -> S -> Prop)
+    (stay : forall (v : V), BSRun V S (BSLive S meta own) post (tPure V S v))
+    (cap : BSDataAt V S meta own peer same watch who base load (data who base cmd)) :
+    BSRun V S (BSLive S meta own) post
+      (tThen V S load (fun (addr : V) => tThen V S (data who addr cmd) (tPure V S))) :=
+  let pre := BSLive S meta own;
+  let body := fun (addr : V) => tThen V S (data who addr cmd) (tPure V S);
+  let io := data who base cmd;
+  cap (BSRun V S pre post (tThen V S load body)) (fun (known : BSKnown V S pre base load)
+    (port : BSPort V S meta own peer same watch who io)
+    (global : PortNot (same who watch) -> BSGlobal V S pre io) =>
+    let private := bsProject V S meta own peer same eq split watch who refl couple io port;
+    let read := bsDataProjection V S pre same watch who io private global;
+    bsExpect V S pre post base load known body (bsLoad V S pre post io read (tPure V S) stay))
+
+# bankFixedDispatch eliminates Plan_bankBurst. Phase and Owner are indexed
+# by the actual scalar offered by that plan. Both pump outcomes are ignored,
+# but BOTH state changes precede selection of either mailbox or rotation.
+theorem bsBurstCoupled (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem : TLoad V S) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (put8 put64 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
+    (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+    (state cpu run cmd left right watch p i : V) (same less turn : V -> V -> Prop)
+    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop)
+    (split : BSTest V S same eq) (bound : BSTest V S less lt) (badCode : PortNot (same (lit bsBad) (lit bsZero)))
+    (refl : TReflexive S peer) (couple : forall (a b c : S), own a b -> own a c -> own b c)
+    (inputs : BSBurstInputs V S lit sat get64 pump rotate data seed state cpu run cmd left right watch p i
+      same less turn meta own peer) :
+    BSRun V S (BSReady V S meta own p i)
+      (BSEvent V S same (BSNext V less turn (lit bsOne)) (lit bsZero) (lit bsOne) (BSReady V S meta own) own p i)
+      (bsBurst V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put64
+        write16 write32 pump rotate data seed state cpu run cmd (tPure V S)) :=
+  let R := TAction V S;
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let bad := lit bsBad;
+  let low := lit 0xf0000000;
+  let high := lit 0xf0000100;
+  let start := lit 0xf2000000;
+  let next := BSNext V less turn one;
+  let ready := BSReady V S meta own;
+  let pre := ready p i;
+  let post := BSEvent V S same next z one ready own p i;
+  let P := BSRun V S pre post;
+  let seeded := BSSeeded V S same one ready own i;
+  let moved := BSMoved V S same next z ready own p i;
+  let Phase := fun (a : V) (r : R) => BSIdent V a p -> P r;
+  let Seed := fun (v : V) (r : R) => same p z -> BSRun V S (seeded v) post r;
+  let Owner := fun (who : V) (r : R) => same p one -> BSIdent V who i -> P r;
+  let stay := bsStay V S same next z one meta own p i;
+  let reject := stay bad;
+  let active := fun (who : V) (T : Prop) => same p one -> BSIdent V who i -> PortNot (less one who) -> T;
+  let outside := forall (T : Prop), (less cmd low -> T) -> (less high cmd -> T) -> T;
+  let send := fun (who addr field : V) => BSDataAt V S (meta p i) own peer same watch who addr
+    (get64 state field) (data who addr cmd);
+  let side := fun (who : V) => BSPort V S (meta p i) own peer same watch who (pump who);
+  let action := bsBurst V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
+    put8 put64 write16 write32 pump rotate data seed state cpu run cmd (tPure V S);
+  inputs (P action) (fun (diag : BSRead V S pre (get64 state (lit 0x60)))
+    (armed : BSKnown V S pre p (get64 state (lit 0x48)))
+    (init : same p z -> same cmd start -> BSRun V S pre seeded (seed cpu run))
+    (identity : same p one -> BSKnown V S pre i (get64 state (lit bsEight)))
+    (first : forall (who : V), active who (side z)) (second : forall (who : V), active who (side one))
+    (a : forall (who : V), active who (outside -> same who z -> send who left (lit bsSixteen)))
+    (b : forall (who : V), active who (outside -> PortNot (same who z) -> send who right (lit bsRight)))
+    (change : forall (who : V), active who (PortNot (less cmd low) -> PortNot (less high cmd) ->
+      BSRun V S pre moved (rotate cpu run who (sat cmd low)))) =>
+    let project := bsProject V S (meta p i) own peer same eq split watch;
+    let pumpOK := fun (who : V) (cap : side who) => bsIgnore V S pre pre post (pump who)
+      (bsPumpProjection V S pre same watch who (pump who) (project who refl couple (pump who) cap));
+    let selected := fun (who base off : V) => bsSelect V S (meta p i) own peer same eq split watch who base cmd
+      refl couple (get64 state off) data post stay;
+    let result := bsAfterSeed V S same next z one ready own p i;
+    bankFixedDispatch V R lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S get64)
+      (bsPut V S put8) write16 write32 (bsPut V S put64)
+      (fun (who : V) => tThen V S (pump who)) (fun (c r who n : V) => tThen V S (rotate c r who n))
+      (fun (who base n : V) => tThen V S (data who base n)) (fun (c r : V) => tThen V S (seed c r))
+      state cpu run cmd same less P (fun (d : V) => P) Phase Seed Owner Owner
+      (bsLoad V S pre post (get64 state (lit 0x60)) diag)
+      (fun (d : V) => split P) (fun (d : V) (partial : PortNot (same d z)) => reject)
+      (fun (d : V) (k : V -> R) (clear : same d z) (go : forall (v : V), Phase v (k v)) =>
+        bsExpect V S pre post p (get64 state (lit 0x48)) armed k (go p (bsSame V p)))
+      (fun (v : V) => split (Phase v))
+      (fun (v : V) (off : PortNot (same v z)) (on : PortNot (same v one)) (id : BSIdent V v p) => reject)
+      (fun (v : V) (off : same v z) (wrong : PortNot (same cmd start)) (id : BSIdent V v p) => reject)
+      (fun (v : V) (k : V -> R) (off : same v z) (tag : same cmd start)
+        (go : forall (rc : V), Seed rc (k rc)) (id : BSIdent V v p) =>
+        let cold := id (fun (q : V) => same q z) off;
+        bsThen V S pre seeded post (seed cpu run) k k (init cold tag) (fun (rc : V) => go rc cold))
+      (fun (rc : V) => split (Seed rc))
+      (fun (rc : V) (yes : same rc one) (cold : same p z) => result rc cold z (fun (ok : same z z) => yes))
+      (fun (rc : V) (no : PortNot (same rc one)) (cold : same p z) => result rc cold bad
+        (fun (ok : same bad z) => badCode ok (same rc one)))
+      (fun (v : V) (k : V -> R) (on : same v one) (go : forall (who : V), Owner who (k who)) (id : BSIdent V v p) =>
+        let hot := id (fun (q : V) => same q one) on;
+        bsExpect V S pre post i (get64 state (lit bsEight)) (identity hot) k (go i hot (bsSame V i)))
+      (fun (who : V) => bound (Owner who))
+      (fun (who : V) (unknown : less one who) (hot : same p one) (id : BSIdent V who i) => reject)
+      (fun (who : V) (r : R) (valid : PortNot (less one who)) (go : Owner who r)
+        (hot : same p one) (id : BSIdent V who i) =>
+        pumpOK z (first who hot id valid) (tThen V S (pump one) (fun (ignored : V) => r))
+          (pumpOK one (second who hot id valid) r (go hot id)))
+      (fun (who : V) => split (Owner who)) (fun (who : V) => bound (Owner who))
+      (fun (who : V) (valid : PortNot (less one who)) (out : outside) (yes : same who z)
+        (hot : same p one) (id : BSIdent V who i) =>
+        selected who left (lit bsSixteen) (a who hot id valid out yes))
+      (fun (who : V) (valid : PortNot (less one who)) (out : outside) (no : PortNot (same who z))
+        (hot : same p one) (id : BSIdent V who i) =>
+        selected who right (lit bsRight) (b who hot id valid out no))
+      (fun (who : V) (valid : PortNot (less one who)) (lo : PortNot (less cmd low)) (hi : PortNot (less high cmd))
+        (hot : same p one) (id : BSIdent V who i) => bsAfterTurn V S same next z one ready own p i hot
+        (rotate cpu run who (sat cmd low)) (change who hot id valid lo hi)))

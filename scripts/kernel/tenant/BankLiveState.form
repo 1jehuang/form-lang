@@ -1,0 +1,31 @@
+import BankLiveTurn
+
+def BLFrame (S : Type1) (Held : BLR S) (state : W64)
+    (read write : W64 -> W64 -> W64 -> BLR S -> BLR S)
+    (status finish : W64 -> (W64 -> BLR S) -> BLR S) : Prop :=
+  let at := BLAt S Held;
+  forall (Q : Prop),
+  ((forall (o m f : W64), BLBranch S (blEq S) (at o m f)) ->
+   (forall (o m f : W64), BLBranch S (blLt S) (at o m f)) ->
+   (forall (o m f : W64) (r : BLR S), at o m f r -> at o m f (read state 0x50 m r)) ->
+   (forall (o m f : W64) (r : BLR S), at o m f r -> at o m f (read state 0x58 f r)) ->
+   (forall (o m f v : W64) (r : BLR S), at o v f r -> at o m f (write state 0x50 v r)) ->
+   (forall (o m f v : W64) (r : BLR S), at o m v r -> at o m f (write state 0x58 v r)) ->
+   BLPort S Held status -> BLPort S Held finish -> Q) -> Q
+
+# No success rule from Pending. A failed scrub may leave the new owner
+# stored and a failed exchange may have changed slots. Neither can resume.
+theorem blCrossSafe (S : Type1) (Held Pending : BLR S) (same : W64 -> W64 -> Prop)
+    (exchange : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (reset : W64 -> W64 -> (W64 -> BLR S) -> BLR S) (cpu run : W64)
+    (swap : BLExchange S Held Pending same (blEq S) exchange cpu run)
+    (scrub : BLReset S Pending Held same (blEq S) reset cpu) (ret : W64 -> BLR S) (stop : BLAll S (ret 0x101))
+    (o n m f code : W64) (peer : BLPeer o n) (live : BLLive n m f)
+    (ready : BLAt S Held n m f (ret 0x0)) :
+    BLAt S Held o m f (blCross S ret exchange reset cpu run o code) :=
+  let bad := ret 0x101;
+  let pass := bankGuard W64 (BLR S) same (blEq S) 0x1 bad;
+  let installed := BLAt S Pending n m f;
+  let clean := reset cpu code (fun (v : W64) => blEq S v 0x1 (ret 0x0) bad);
+  pass (BLAt S Held o m f) installed (exchange cpu run o) (swap o n m f peer live bad stop) clean
+    (pass installed (BLAt S Held n m f) (reset cpu code) (scrub n m f code live bad stop) (ret 0x0) ready)
