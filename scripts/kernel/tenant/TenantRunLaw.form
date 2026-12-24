@@ -1,0 +1,127 @@
+import TenantRunFlow
+
+# The two possible initial states are independent of user bytes. There is
+# no path through the startup code to an IO operation before this cut.
+def TenantStartSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (turn : V -> V -> V -> V -> (V -> R) -> R) (idle : (V -> R) -> R)
+    (sweep : V -> V -> V -> V -> R) (inA outA inB outB count argv : V) (P : R -> Prop),
+    (forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b)) ->
+    (forall (k : V -> R), (forall (p : V), P (k p)) -> P (read64 argv (lit 0x8) k)) ->
+    (forall (p : V) (k : V -> R), (forall (v : V), P (k v)) -> P (read8 p (lit 0x0) k)) ->
+    (forall (p : V) (k : V -> R), (forall (v : V), P (k v)) -> P (read8 p (lit 0x1) k)) ->
+    P (ret (lit 0x40)) -> P (sweep (lit 0x2) (lit 0x2) (lit 0x0) (lit 0x0)) ->
+    P (sweep (lit 0x2) (lit 0x2) (lit 0x2) (lit 0x2)) ->
+    P (Plan_tenantMain V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 turn idle sweep
+      inA outA inB outB count argv)
+
+theorem tenantStartsEmpty : TenantStartSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (turn : V -> V -> V -> V -> (V -> R) -> R) (idle : (V -> R) -> R)
+    (sweep : V -> V -> V -> V -> R) (inA outA inB outB count argv : V) (P : R -> Prop)
+    (test : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (arg : forall (k : V -> R), (forall (p : V), P (k p)) -> P (read64 argv (lit 0x8) k))
+    (first : forall (p : V) (k : V -> R), (forall (v : V), P (k v)) -> P (read8 p (lit 0x0) k))
+    (tail : forall (p : V) (k : V -> R), (forall (v : V), P (k v)) -> P (read8 p (lit 0x1) k))
+    (bad : P (ret (lit 0x40))) (single : P (sweep (lit 0x2) (lit 0x2) (lit 0x0) (lit 0x0)))
+    (dual : P (sweep (lit 0x2) (lit 0x2) (lit 0x2) (lit 0x2))) =>
+    let z := lit 0x0;
+    let two := lit 0x2;
+    let usage := ret (lit 0x40);
+    let both := sweep two two two two;
+    let end := fun (v : V) => eq v z both usage;
+    let check := fun (p v : V) => eq v (lit 0x32) (read8 p (lit 0x1) end) usage;
+    let name := fun (p : V) => read8 p z (check p);
+    let option := read64 argv (lit 0x8) name;
+    test count (lit 0x1) (sweep two two z z) (eq count two option usage) single
+      (test count two option usage (arg name (fun (p : V) => first p (check p) (fun (v : V) =>
+        test v (lit 0x32) (read8 p (lit 0x1) end) usage
+          (tail p end (fun (n : V) => test n z both usage dual bad)) bad))) bad)
+
+# Every property which holds after exactly these four calls, in this order,
+# also holds on the reflected cut. Even a nondeterministic result from one
+# call cannot select the page, input, output or suspended state of another.
+# The continuation carries the four fresh results in their original order.
+def TenantSweepSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (turn : V -> V -> V -> V -> (V -> R) -> R) (idle : (V -> R) -> R)
+    (sweep : V -> V -> V -> V -> R) (inA outA inB outB a b c d : V)
+    (closed : V -> Prop) (P : R -> Prop) (afterA : V -> R -> Prop) (afterB : V -> V -> R -> Prop)
+    (afterC : V -> V -> V -> R -> Prop) (afterD : V -> V -> V -> V -> R -> Prop),
+    (forall (k : V -> R), (forall (u : V), afterA u (k u)) -> P (turn (lit 0x0) (lit 0x4) inA a k)) ->
+    (forall (u : V) (k : V -> R), (forall (v : V), afterB u v (k v)) -> afterA u (turn (lit 0x3) (lit 0x1) outA b k)) ->
+    (forall (u v : V) (k : V -> R), (forall (w : V), afterC u v w (k w)) -> afterB u v (turn (lit 0x5) (lit 0x8) inB c k)) ->
+    (forall (u v w : V) (k : V -> R), (forall (x : V), afterD u v w x (k x)) -> afterC u v w (turn (lit 0x7) (lit 0x6) outB d k)) ->
+    (forall (u v w x : V), afterD u v w x (sweep u v w x)) ->
+    (forall (u v w x i j : V) (l r : R), afterD u v w x l -> afterD u v w x r -> afterD u v w x (eq i j l r)) ->
+    (forall (u v w x i : V) (l r : R), (closed i -> afterD u v w x l) -> afterD u v w x r -> afterD u v w x (lt i (lit 0x2) l r)) ->
+    (forall (u v w x : V) (r : R), afterD u v w x r -> afterD u v w x (idle (fun (unused : V) => r))) ->
+    (forall (u v w x : V), closed u -> closed v -> closed w -> closed x ->
+      afterD u v w x (ret (bor (bor u v) (shl (bor w x) (lit 0x1))))) ->
+    P (Plan_tenantMain_sweep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 turn idle sweep
+      inA outA inB outB a b c d)
+
+theorem tenantSweepConfined : TenantSweepSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (turn : V -> V -> V -> V -> (V -> R) -> R) (idle : (V -> R) -> R)
+    (sweep : V -> V -> V -> V -> R) (inA outA inB outB a b c d : V)
+    (closed : V -> Prop) (P : R -> Prop) (afterA : V -> R -> Prop) (afterB : V -> V -> R -> Prop)
+    (afterC : V -> V -> V -> R -> Prop) (afterD : V -> V -> V -> V -> R -> Prop)
+    (requestA : forall (k : V -> R), (forall (u : V), afterA u (k u)) -> P (turn (lit 0x0) (lit 0x4) inA a k))
+    (replyA : forall (u : V) (k : V -> R), (forall (v : V), afterB u v (k v)) -> afterA u (turn (lit 0x3) (lit 0x1) outA b k))
+    (requestB : forall (u v : V) (k : V -> R), (forall (w : V), afterC u v w (k w)) -> afterB u v (turn (lit 0x5) (lit 0x8) inB c k))
+    (replyB : forall (u v w : V) (k : V -> R), (forall (x : V), afterD u v w x (k x)) -> afterC u v w (turn (lit 0x7) (lit 0x6) outB d k))
+    (repeat : forall (u v w x : V), afterD u v w x (sweep u v w x))
+    (test : forall (u v w x i j : V) (l r : R), afterD u v w x l -> afterD u v w x r -> afterD u v w x (eq i j l r))
+    (split : forall (u v w x i : V) (l r : R), (closed i -> afterD u v w x l) -> afterD u v w x r -> afterD u v w x (lt i (lit 0x2) l r))
+    (wait : forall (u v w x : V) (r : R), afterD u v w x r -> afterD u v w x (idle (fun (unused : V) => r)))
+    (exit : forall (u v w x : V), closed u -> closed v -> closed w -> closed x ->
+      afterD u v w x (ret (bor (bor u v) (shl (bor w x) (lit 0x1))))) =>
+    let two := lit 0x2;
+    let finish := fun (u v w x : V) =>
+      let next := sweep u v w x;
+      let pause := idle (fun (ignored : V) => next);
+      let live := eq a u (eq b v (eq c w (eq d x pause next) next) next) next;
+      let done := ret (bor (bor u v) (shl (bor w x) (lit 0x1)));
+      lt u two (lt v two (lt w two (lt x two done live) live) live) live;
+    let fourth := fun (u v w : V) => turn (lit 0x7) (lit 0x6) outB d (finish u v w);
+    let third := fun (u v : V) => turn (lit 0x5) (lit 0x8) inB c (fourth u v);
+    let second := fun (u : V) => turn (lit 0x3) (lit 0x1) outA b (third u);
+    requestA second (fun (u : V) => replyA u (third u) (fun (v : V) =>
+      requestB u v (fourth u v) (fun (w : V) => replyB u v w (finish u v w) (fun (x : V) =>
+        let next := sweep u v w x;
+        let ok := repeat u v w x;
+        let pause := idle (fun (ignored : V) => next);
+        let t := test u v w x;
+        let s := split u v w x;
+        let l3 := eq d x pause next;
+        let l2 := eq c w l3 next;
+        let l1 := eq b v l2 next;
+        let live := eq a u l1 next;
+        let safe := t a u l1 next (t b v l2 next (t c w l3 next
+          (t d x pause next (wait u v w x next ok) ok) ok) ok) ok;
+        let done := ret (bor (bor u v) (shl (bor w x) (lit 0x1)));
+        let e3 := lt x two done live;
+        let e2 := lt w two e3 live;
+        let e1 := lt v two e2 live;
+        s u e1 live (fun (hu : closed u) => s v e2 live (fun (hv : closed v) =>
+          s w e3 live (fun (hw : closed w) => s x done live (exit u v w x hu hv hw) safe)
+            safe) safe) safe))))

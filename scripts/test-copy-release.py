@@ -17,6 +17,13 @@ CERT = 'ReleaseCopy.copyLiteral'
 BRIDGE = '''
 theorem emittedCopy : copySpec (copyOctets reflectedPayload)
   by term copyReflected reflectedPayload reflected_payload
+
+theorem emittedCopyShortest (b : RBytes) (task : CopyTask b)
+    (short : RLe (rLength b) (rLength (copyOctets reflectedPayload))) :
+    REq RBytes (copyOctets reflectedPayload) b :=
+  copyOnly (copyOctets reflectedPayload) emittedCopy
+    (fun (image : RBytes) => RLe (rLength b) (rLength image) -> REq RBytes image b)
+    (copyShortest b task) short
 '''
 
 
@@ -45,7 +52,7 @@ def test(root, work):
                 f'{args}: exit {p.returncode}: {p.stdout[-800:]!r}')
         return p.stdout
 
-    source = 'import ReleaseCopy\n' + (modules / 'ReflectedCopy.form').read_text() + BRIDGE
+    source = 'import ReleaseCopyControls\n' + (modules / 'ReflectedCopy.form').read_text() + BRIDGE
     fixture = modules / 'CopyMatrix.form'
     fixture.write_text(source)
     elf = work / 'copy.elf'

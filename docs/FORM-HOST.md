@@ -4,6 +4,27 @@ Use a trusted, stable checkout or unpacked kit. `form` is a static Linux
 executable. Normal builds need no compiler cache, external checker or `PATH`
 tools. Compiling never runs the user's program. Run `./form --help` for syntax.
 
+## Declaration diagnostics
+
+Direct CLI checks and builds can report the start of a failing `def` or
+`theorem`, including in an imported sibling:
+
+```text
+lib/Numbers.form:17: declaration two unknown term name
+  def two : Nat := succ one
+```
+
+The line number is one-based, counts CRLF as one break and points to the
+header even when a continuation fails. For unknown names, the second line
+shows up to 160 bytes of the normalized term job, not a guessed token or
+column. This may include expanded syntax. The resolver records positions
+from the input snapshot. The host matches expanded row offsets in actual
+term-job order, without reopening files or changing the checked frame.
+Generated declarations without a matching source row, sealed snapshots and
+architecture obligation jobs can omit locations. Run
+`python3 scripts/test-form-diagnostics.py` to exercise rejection with an
+empty `PATH`.
+
 ## Language version and release
 
 Row `015` of `bootstrap/host.txt` defines `./form --version`:
@@ -255,7 +276,9 @@ are distinct failures. In the checkout, run the admission and fault tests:
 
 ```sh
 python3 scripts/test-verified-default.py
+python3 scripts/test-form-diagnostics.py
 python3 scripts/test-program.py
+python3 scripts/test-program-bounds.py
 python3 scripts/test-cost.py
 python3 scripts/test-cost-native.py
 python3 scripts/test-work.py

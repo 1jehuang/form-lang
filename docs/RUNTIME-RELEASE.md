@@ -25,6 +25,33 @@ For ADD it means executed records. None certifies physical timing. The
 AVX2 and RV64 certificates use explicit instruction and environment models,
 not an approval of the CPU, loader, caller or application.
 
+## Can one image satisfy two specs?
+
+**No, for these six specs.** [rPolicyUnique](../FormLang/ReleaseSeparation.form)
+proves this for arbitrary complete byte strings, not just the seven images
+in the registry. Assign any labels to the six predicates. If two proofs
+apply to the same bytes, their labels must agree. Giving any two predicates
+different labels rules out that pair.
+
+The toy, arithmetic and RV64 proofs identify exact images. The
+[AVX2 controls](../FormLang/ReleaseVectorControls.form) show that every
+admissible inline block is 12 bytes and every admissible callable leaf
+is 17 bytes. The registered witnesses attain both cost minima, so a longer
+encoding cannot pass the Pareto requirement. This also excludes the
+18-byte `vLongBytes` variant despite its correct result. It does not prove
+that each AVX2 spec has only one possible encoding.
+
+Two pairs share a length. The 32-byte ADD records differ in their source
+fields. The 12-byte RV64 copy starts with `93` (hex), while the inline
+decoder requires a VEX prefix (`c4` or `c5`) for nonempty code. These
+observations distinguish already proved images. They cannot certify a new
+image or replace `--spec`.
+
+Run `./form --check FormLang/ReleaseSeparation.form` for the theorem.
+[The release regression](../scripts/test-release-form.py) checks the registry
+against this list and applies the theorem to all 15 pairs in a single proof
+frame. Review this scope when adding a spec.
+
 ## One decision about final bytes
 
 The [four levels](../README.md#four-levels-one-release-contract) do not have
@@ -123,9 +150,18 @@ relates whole-program evaluation to sequential execution in both directions
 and gives the exact step count. Both operand orders for sum attain one
 record and 32 bytes. Swapping requires `ReleaseAdd.swapLiteral`. Doubling
 uses `r0` twice, so use the separate doubling spec, not the sum spec.
-[Repeating a correct ADD](../FormLang/ReleaseAddControls.form) still gives
-the right answer but is strictly dominated. There is no data memory or
-wrapper here. Only records, not CPU cycles, are charged as runtime.
+There is no data memory or wrapper here. Only records, not CPU cycles, are
+charged as runtime.
+
+[The arithmetic controls](../FormLang/ReleaseAddControls.form) prove both
+directions for arbitrary byte strings. `aAddExact` admits exactly the packed
+rows `(1,2,0,1)` and `(1,2,1,0)`. `aDoubleExact` admits only `(1,2,0,0)`.
+Each field is a little-endian u64. The empty program leaves `r2` unchanged,
+and even a correct program with two or more records loses on cost. For one
+record, input `(r0,r1,r2) = (0,1,0)` distinguishes all three possible sums:
+0, 1 and 2. The converse uses the three registered literal proofs, not just
+that test input. Run `./form --check FormLang/ReleaseAddControls.form` to
+check the classification, distinct operand orders and disjoint specs.
 
 `--build` takes only `form-isa/` keys. It checks the 42,700-byte RV64 compiler
 seed against its pin. The full checkout supplies `bootstrap/native.elf`.
@@ -161,11 +197,22 @@ This certifies the complete payload from offset `0x5000`, not the ELF.
 The [spec](../FormLang/ReleaseCopy.form) compares all finite streams over
 `ADDI x7,x0,0` and `ADD x6,x5,x7` followed by ECALL, starting from an
 arbitrary register file. The model requires the right operand of ADD to be
-zero. Both updates are necessary. Instruction bytes are immutable and
-executable; handling the trap and loading the ELF are outside the contract.
-[The regression](../scripts/test-copy-release.py) also applies `copyReflected`
-to the compiler's own `@payload` proof, checks the emitted suffix and rejects
-a changed program and a changed byte.
+zero. Instruction bytes are immutable and executable. Handling the trap
+and loading the ELF are outside the contract.
+
+[The copy controls](../FormLang/ReleaseCopyControls.form) prove why the
+12-byte payload is unique without assuming the fixed fetch image. Start
+with `x5 = x7 = 1` and `x6 = 0`. Changing `x6` requires ADD, which first
+requires clearing `x7`. Induction on `CopyRun` shows that any `CopyTask`
+solution is the exact clear, ADD, ECALL sequence or at least 16 bytes.
+`copySpecExact` excludes the longer case by comparing byte counts and
+uses `copyLiteral` for the converse. This is a result about that instruction
+alphabet, not arbitrary RV64 code.
+
+[The regression](../scripts/test-copy-release.py) applies `copyReflected`
+to the compiler's `@payload` proof. `emittedCopyShortest` shows that every
+solution no larger than the emitted payload has those same bytes. The test
+also checks the ELF suffix and rejects a changed program and a changed byte.
 
 ## Publish and replay the toy
 

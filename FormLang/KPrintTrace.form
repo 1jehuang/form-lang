@@ -1,0 +1,85 @@
+import KPrintSites
+import KPrintReach
+
+# The only visible data are the bytes of this literal and its NUL.
+def ktWindow : KpMem -> Nat -> Nat -> KpMem := fun (dt : KpMem) (p stop a : Nat) =>
+  pick (Option Nat) (andB (leb p a) (leb a stop)) (dt a) (none Nat)
+def ktInitial : Nat -> Nat -> KpSt := fun (u p : Nat) =>
+  klStart (val (n1 (n1 (n0 (n1 (n1 (n1 (n1 nz)))))))) zero zero p no (add u (val ks9N)) (none Nat) (none Nat) (none Nat) (none Nat)
+def ktBP : Nat := val (n1 (n1 (n0 (n1 (n1 (n1 (n1 nz)))))))
+# KpRes fixes both reverse accumulators, including the final read at p+len.
+# KlPost additionally gives chronological packet equality and the cost bound.
+def KtDone : KB -> KpMem -> Nat -> Nat -> List Nat -> Prop := fun (b : KB) (m : KpMem) (u p : Nat) (xs : List Nat) =>
+  Ex KpSt (fun (t : KpSt) => And (Eq (Option KpSt) (kpFileRun b m (klCost xs) (ktInitial u p)) (some KpSt t))
+    (And (KpRes t (add u (val ks9N)) ktBP p xs (nilL Nat) (nilL Nat)) (KlPost m (add u (val ks9N)) ktBP p xs t)))
+theorem kt_done (b : KB) (ha : Holds (kpAdmit b)) (m : KpMem) (u p : Nat) (xs : List Nat)
+    (room : Lt (succ (add p (kpLen xs))) (pow2 kc64)) (hl : KpLit m xs p) : KtDone b m u p xs :=
+  have hb : Lt (add p (kpLen xs)) (pow2 kc64) := le_trans (succ (add p (kpLen xs))) (succ (succ (add p (kpLen xs)))) (pow2 kc64) (le_succ (succ (add p (kpLen xs)))) room;
+  kp_execute m xs (ktInitial u p) hb hl (KtDone b m u p xs)
+    (fun (t : KpSt) (h : And (Eq (Option KpSt) (kpRun m (klCost xs) (ktInitial u p)) (some KpSt t)) (KpRes t (add u (val ks9N)) ktBP p xs (nilL Nat) (nilL Nat))) =>
+      h (KtDone b m u p xs) (fun (e : Eq (Option KpSt) (kpRun m (klCost xs) (ktInitial u p)) (some KpSt t)) (r : KpRes t (add u (val ks9N)) ktBP p xs (nilL Nat) (nilL Nat)) =>
+        ex_intro (fun (x : KpSt) => And (Eq (Option KpSt) (kpFileRun b m (klCost xs) (ktInitial u p)) (some KpSt x)) (And (KpRes x (add u (val ks9N)) ktBP p xs (nilL Nat) (nilL Nat)) (KlPost m (add u (val ks9N)) ktBP p xs x))) t
+          (and_intro (@eq_trans (Option KpSt) (kpFileRun b m (klCost xs) (ktInitial u p)) (kpRun m (klCost xs) (ktInitial u p)) (some KpSt t) (kp_file_run b ha m (klCost xs) (ktInitial u p)) e)
+            (and_intro r (kl_post m (add u (val ks9N)) ktBP p xs t hl room r)))))
+
+def ktCut : KpMem -> Nat -> KpMem := fun (m : KpMem) (stop a : Nat) => pick (Option Nat) (beq a stop) (none Nat) (m a)
+theorem kt_before (m : KpMem) (stop a : Nat) (h : Lt a stop) : Eq (Option Nat) (ktCut m stop a) (m a) :=
+  bit_split (beq a stop) (fun (z : Bit) => Eq (Option Nat) (pick (Option Nat) z (none Nat) (m a)) (m a))
+    (fun (hy : Holds (beq a stop)) => lt_irrefl stop (Eq (Option Nat) (none Nat) (m a)) (@eq_subst Nat a stop (fun (x : Nat) => Lt x stop) (beq_sound a stop hy) h))
+    (fun (hn : Same (beq a stop) no) => eq_refl (m a))
+theorem kt_missing (m : KpMem) (ax cx di : Nat) (zf : Bit) (back sv : Nat) (ch link : Option Nat) (reads port : List Nat) (p : Nat) (hm : Eq (Option Nat) (m p) (none Nat)) :
+  Eq (Option KpSt) (kpRun m kc10 (kpHead ax cx di zf back sv ch link reads port p)) (none KpSt) :=
+  @eq_congr (Option Nat) (Option KpSt) (m p) (none Nat) (fun (o : Option Nat) => kobind KpSt (kobind Nat o (fun (v : Nat) => some KpSt (kpst (add kpPuts (val (n0 (n0 (n1 (n0 (n1 nz))))))) kc8 kc24 (natMod v kc256) cx di zf back (some Nat sv) (some Nat p) ch link (consL Nat p reads) port))) (kpRun m kc8)) hm
+def KtFailP : KpMem -> Nat -> List Nat -> Prop := fun (m : KpMem) (stop : Nat) (xs : List Nat) => forall (ax cx di : Nat) (zf : Bit) (back sv : Nat) (ch link : Option Nat) (reads port : List Nat) (p : Nat),
+  Lt (add p (kpLen xs)) (pow2 kc64) -> KpLit m xs p -> Eq Nat (add p (kpLen xs)) stop ->
+  Eq (Option KpSt) (kpRun (ktCut m stop) (add (mul kc23 (kpLen xs)) kc10) (kpHead ax cx di zf back sv ch link reads port p)) (none KpSt)
+theorem kt_fail (m : KpMem) (stop : Nat) : forall (xs : List Nat), KtFailP m stop xs :=
+  lind Nat (fun (xs : List Nat) => KtFailP m stop xs)
+    (fun (ax cx di : Nat) (zf : Bit) (back sv : Nat) (ch link : Option Nat) (reads port : List Nat) (p : Nat) (hb : Lt (add p zero) (pow2 kc64)) (hl : KpLit m (nilL Nat) p) (e : Eq Nat p stop) =>
+      kt_missing (ktCut m stop) ax cx di zf back sv ch link reads port p
+        (@eq_congr Bit (Option Nat) (beq p stop) yes (fun (z : Bit) => pick (Option Nat) z (none Nat) (m p)) (beq_complete p stop e)))
+    (fun (b : Nat) (xs : List Nat) (ih : KtFailP m stop xs) (ax cx di : Nat) (zf : Bit) (back sv : Nat) (ch link : Option Nat) (reads port : List Nat) (p : Nat) (hb : Lt (add p (succ (kpLen xs))) (pow2 kc64)) (hl : (KpLit m (consL Nat b xs) p)) (e : Eq Nat (succ (add p (kpLen xs))) stop) =>
+      have hm : (Eq (Option Nat) (m p) (some Nat b)) := @and_left (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p)))) hl;
+      have hnz : Not (Eq Nat b zero) := @and_left (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p))) (@and_right (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p)))) hl);
+      have hlt : Lt b kc256 := @and_left (Lt b kc256) (KpLit m xs (succ p)) (@and_right (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p))) (@and_right (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p)))) hl));
+      have ht : KpLit m xs (succ p) := @and_right (Lt b kc256) (KpLit m xs (succ p)) (@and_right (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p))) (@and_right (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p)))) hl));
+      have hb2 : Lt (add (succ p) (kpLen xs)) (pow2 kc64) := @eq_subst Nat (succ (add p (kpLen xs))) (add (succ p) (kpLen xs)) (fun (z : Nat) => Lt z (pow2 kc64)) (@eq_symm Nat (add (succ p) (kpLen xs)) (succ (add p (kpLen xs))) (succ_add (kpLen xs) p)) hb;
+      have hroom : Lt (succ p) (pow2 kc64) := le_trans (succ (succ p)) (succ (succ (add p (kpLen xs)))) (pow2 kc64) (le_add_r p (kpLen xs)) hb;
+      have es : Eq Nat (add (succ p) (kpLen xs)) stop := @eq_trans Nat (add (succ p) (kpLen xs)) (succ (add p (kpLen xs))) stop (succ_add (kpLen xs) p) e;
+      have lt : Lt p stop := @eq_subst Nat (succ (add p (kpLen xs))) stop (fun (x : Nat) => Lt p x) e (le_add_r p (kpLen xs));
+      have hit : Eq (Option Nat) (ktCut m stop p) (some Nat b) := @eq_trans (Option Nat) (ktCut m stop p) (m p) (some Nat b) (kt_before m stop p lt) hm;
+      have it : Eq (Option KpSt) (kpRun (ktCut m stop) (add (add (mul kc23 (kpLen xs)) kc10) kc23) (kpHead ax cx di zf back sv ch link reads port p)) (kpRun (ktCut m stop) (add (mul kc23 (kpLen xs)) kc10) (kpHead (succ p) kc1 b no back sv (some Nat b) (some Nat (add kpPuts (val (n1 (n0 (n0 (n0 (n1 (n1 nz))))))))) (consL Nat p reads) (consL Nat b (consL Nat zero (consL Nat kc1 (consL Nat kc3 port)))) (succ p))) := kp_iter (ktCut m stop) ax cx di zf back sv ch link reads port p b (add (mul kc23 (kpLen xs)) kc10) hit hnz hlt hroom;
+      @eq_trans (Option KpSt) (kpRun (ktCut m stop) (add (add (mul kc23 (kpLen xs)) kc10) kc23) (kpHead ax cx di zf back sv ch link reads port p)) (kpRun (ktCut m stop) (add (mul kc23 (kpLen xs)) kc10) (kpHead (succ p) kc1 b no back sv (some Nat b) (some Nat (add kpPuts (val (n1 (n0 (n0 (n0 (n1 (n1 nz))))))))) (consL Nat p reads) (consL Nat b (consL Nat zero (consL Nat kc1 (consL Nat kc3 port)))) (succ p))) (none KpSt) it (ih (succ p) kc1 b no back sv (some Nat b) (some Nat (add kpPuts (val (n1 (n0 (n0 (n0 (n1 (n1 nz))))))))) (consL Nat p reads) (consL Nat b (consL Nat zero (consL Nat kc1 (consL Nat kc3 port)))) (succ p) hb2 ht es))
+
+def KtTrace : KB -> Nat -> Nat -> List Nat -> Prop := fun (b : KB) (u p : Nat) (xs : List Nat) =>
+  And (KtDone b (ktWindow (kpData b) p (add p (kpLen xs))) u p xs)
+    (Eq (Option KpSt) (kpFileRun b (ktCut (ktWindow (kpData b) p (add p (kpLen xs))) (add p (kpLen xs))) (klCost xs) (ktInitial u p)) (none KpSt))
+theorem kt_reject (b : KB) (ha : Holds (kpAdmit b)) (m : KpMem) (u ptr : Nat) (bs : List Nat)
+    (hb : Lt (add ptr (kpLen bs)) (pow2 kc64)) (lit : KpLit m bs ptr) :
+    Eq (Option KpSt) (kpFileRun b (ktCut m (add ptr (kpLen bs))) (klCost bs) (ktInitial u ptr)) (none KpSt) :=
+  @eq_trans (Option KpSt) (kpFileRun b (ktCut m (add ptr (kpLen bs))) (klCost bs) (ktInitial u ptr)) (kpRun (ktCut m (add ptr (kpLen bs))) (klCost bs) (ktInitial u ptr)) (none KpSt)
+      (kp_file_run b ha (ktCut m (add ptr (kpLen bs))) (klCost bs) (ktInitial u ptr))
+      (@eq_trans (Option KpSt) (kpRun (ktCut m (add ptr (kpLen bs))) (klCost bs) (ktInitial u ptr))
+        (kpRun (ktCut m (add ptr (kpLen bs))) (add (mul kc23 (kpLen bs)) kc10) (kpHead zero zero ptr no (add u (val ks9N)) ktBP (none Nat) (none Nat) (nilL Nat) (nilL Nat) ptr)) (none KpSt)
+        (kp_enter2 (ktCut m (add ptr (kpLen bs))) (mul kc23 (kpLen bs)) ktBP zero zero ptr no (add u (val ks9N)) (none Nat) (none Nat) (none Nat) (none Nat) (nilL Nat) (nilL Nat))
+        (kt_fail m (add ptr (kpLen bs)) bs zero zero ptr no (add u (val ks9N)) ktBP (none Nat) (none Nat) (nilL Nat) (nilL Nat) ptr hb lit (eq_refl (add ptr (kpLen bs)))))
+
+theorem kt_site (b : KB) (d u ptr : Nat) (bs : List Nat) (ok : Holds (kpAccepts b d u ptr bs)) : KtTrace b u ptr bs :=
+  have h1 : Holds (KsX1 b d u ptr bs) := kand_r (KsX1 b d u ptr bs) (kpAdmit b) ok;
+  have h2 : Holds (KsX2 b ptr bs) := kand_r (KsX2 b ptr bs) (ksOptEq (kpArg b d u) ptr) h1;
+  have h3 : Holds (KsX3 b ptr bs) := kand_r (KsX3 b ptr bs) (leb ksRo ptr) h2;
+  have h4 : Holds (KsX4 b ptr bs) := kand_r (KsX4 b ptr bs) (ksLtB (add ptr (kpLen bs)) ksRoEnd) h3;
+  have hi : Lt (add ptr (kpLen bs)) ksRoEnd := kand_l (KsX4 b ptr bs) (ksLtB (add ptr (kpLen bs)) ksRoEnd) h3;
+  have ha : Holds (kpAdmit b) := kand_l (KsX1 b d u ptr bs) (kpAdmit b) ok;
+  have maps : forall (a : Nat), Le ptr a -> Lt a (succ (add ptr (kpLen bs))) -> Eq (Option Nat) ((ktWindow (kpData b) ptr (add ptr (kpLen bs))) a) (kpData b a) :=
+    fun (a : Nat) (l : Le ptr a) (r : Lt a (succ (add ptr (kpLen bs)))) =>
+      @eq_congr Bit (Option Nat) (andB (leb ptr a) (leb a (add ptr (kpLen bs)))) yes (fun (z : Bit) => pick (Option Nat) z (kpData b a) (none Nat)) (kp_and_i (leb ptr a) (leb a (add ptr (kpLen bs))) l r);
+  have lit : KpLit (ktWindow (kpData b) ptr (add ptr (kpLen bs))) bs ptr := ks_literal (kpData b) (ktWindow (kpData b) ptr (add ptr (kpLen bs))) ptr (succ (add ptr (kpLen bs))) maps bs ptr (le_refl ptr) (le_refl (add ptr (kpLen bs))) (kand_r (KsX5 b ptr bs) (leb (kpLen bs) (val ks42N)) h4);
+  have hb : Lt (add ptr (kpLen bs)) (pow2 kc64) := le_trans (succ (add ptr (kpLen bs))) (succ (succ (add ptr (kpLen bs)))) (pow2 kc64) (le_succ (succ (add ptr (kpLen bs)))) (ks_room (add ptr (kpLen bs)) ksRoEnd (pow2 kc64) hi ks_end_lt);
+  and_intro (kt_done b ha (ktWindow (kpData b) ptr (add ptr (kpLen bs))) u ptr bs (ks_room (add ptr (kpLen bs)) ksRoEnd (pow2 kc64) hi ks_end_lt) lit)
+    (kt_reject b ha (ktWindow (kpData b) ptr (add ptr (kpLen bs))) u ptr bs hb lit)
+
+theorem kt_checked_row (img : KB) (rows : List KrRow) (r : KrRow) (ok : Holds (krCheck img rows)) (row : Mem KrRow r rows) :
+    KtTrace img (rUse r) (rPtr r) (rBytes r) :=
+  kt_site img (rDef r) (rUse r) (rPtr r) (rBytes r)
+    (@and_left (Holds (krAccepts img r)) (Ex KcBody (fun (b : KcBody) => And (Mem KcBody b kcBodies) (KrHit img b rows r))) (kr_checked_row img rows r ok row))

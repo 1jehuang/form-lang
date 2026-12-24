@@ -178,7 +178,7 @@ def main(binary=ROOT/'form'):
         # One more row overflows with a distinct message naming the culprit.
         r = check(many + NAT + REC + 'def T : Type := %type\ndef c : T := %ctor\n')
         assert r.returncode == 1, r
-        assert r.stderr.strip() == ('declaration T failed: too many inductive types '
+        assert r.stderr.strip() == (f'{source}:2501: declaration T failed: too many inductive types '
                                     '(at most 2499 native types and constructors)'), r.stderr
         # decide checks exactly the iota-true instances.
         r = check(native + 'theorem t : Holds (beq two two) by decide\n')
@@ -199,7 +199,7 @@ def main(binary=ROOT/'form'):
         assert r.returncode == 0, r
         r = check(full + 'def T2499 : Type := %type\n')
         assert r.returncode == 1, r
-        assert r.stderr.strip() == ('declaration T2499 failed: too many inductive types '
+        assert r.stderr.strip() == (f'{source}:2500: declaration T2499 failed: too many inductive types '
                                     '(at most 2499 native types and constructors)'), r
         r = check(''.join(f'def T{i} : Type := %type\n' for i in range(2498)) + 'def c : T2497 := %ctor\ndef d : T2497 := %ctor\n')
         assert r.returncode == 1 and 'declaration d failed: too many inductive types' in r.stderr, r

@@ -1,0 +1,117 @@
+import KPrintDecE
+
+# Each entry quotes the gap length before a contiguous byte string.
+# Filler receives the gap start and index counted from the right.
+def Kw : Type := Prod N KB
+def KwFill : Type := N -> Nat -> N
+def kwGap : Kw -> N := fst N KB
+def kwBytes : Kw -> KB := snd N KB
+def kwLen : KB -> N := kbRec (fun (l : KB) => N) nz (fun (x : N) (t : KB) (r : N) => bnInc r)
+def kwBase : N -> Kw -> N := fun (a : N) (w : Kw) => bnPlus a (kwGap w)
+def kwNext : N -> Kw -> N := fun (a : N) (w : Kw) => bnPlus (kwBase a w) (kwLen (kwBytes w))
+def kwSlices : Nat -> List Kw -> N -> List KsSlice := fun (d : Nat) =>
+  lrec Kw (fun (W : List Kw) => N -> List KsSlice) (fun (a : N) => nilL KsSlice)
+    (fun (w : Kw) (W : List Kw) (r : N -> List KsSlice) (a : N) =>
+      consL KsSlice (kss (kwBase a w) (kwLen (kwBytes w)) (ktBuild d (kwBytes w))) (r (kwNext a w)))
+def kwSize : List Kw -> N -> N -> N := lrec Kw (fun (W : List Kw) => N -> N -> N) bnPlus
+  (fun (w : Kw) (W : List Kw) (r : N -> N -> N) (a : N) => r (kwNext a w))
+def kwPad : (Nat -> N) -> Nat -> KB := fun (f : Nat -> N) => natRec (fun (j : Nat) => KB) kbnil
+  (fun (j : Nat) (r : KB) => kbcons (f j) r)
+def kwImage : List Kw -> N -> N -> KwFill -> KB := lrec Kw (fun (W : List Kw) => N -> N -> KwFill -> KB)
+  (fun (a z : N) (f : KwFill) => kwPad (f a) (val z))
+  (fun (w : Kw) (W : List Kw) (r : N -> N -> KwFill -> KB) (a z : N) (f : KwFill) =>
+    kpApp (kwPad (f a) (val (kwGap w))) (kpApp (kwBytes w) (r (kwNext a w) z f)))
+
+theorem kw_len : forall (l : KB), Eq Nat (val (kwLen l)) (kpSz l) :=
+  kbInd (fun (l : KB) => Eq Nat (val (kwLen l)) (kpSz l)) (eq_refl zero)
+    (fun (x : N) (t : KB) (ih : Eq Nat (val (kwLen t)) (kpSz t)) =>
+      @eq_trans Nat (val (bnInc (kwLen t))) (succ (val (kwLen t))) (succ (kpSz t)) (bn_inc (kwLen t)) (@eq_congr Nat Nat (val (kwLen t)) (kpSz t) succ ih))
+theorem kw_pad (f : Nat -> N) : forall (j : Nat), Eq Nat j (kpSz (kwPad f j)) :=
+  natInd (fun (j : Nat) => Eq Nat j (kpSz (kwPad f j))) (eq_refl zero)
+    (fun (j : Nat) (ih : Eq Nat j (kpSz (kwPad f j))) => @eq_congr Nat Nat j (kpSz (kwPad f j)) succ ih)
+theorem kw_right (t : KB) (j : Nat) : forall (l : KB), Eq Nat (kbget (kpApp l t) (add j (kpSz l))) (kbget t j) :=
+  kbInd (fun (l : KB) => Eq Nat (kbget (kpApp l t) (add j (kpSz l))) (kbget t j)) (eq_refl (kbget t j))
+    (fun (x : N) (l : KB) (ih : Eq Nat (kbget (kpApp l t) (add j (kpSz l))) (kbget t j)) => ih)
+def KwLeft : KB -> KB -> Prop := fun (t l : KB) => forall (j : Nat), Le (succ j) (kpSz l) -> Eq Nat (kbget (kpApp l t) j) (kbget l j)
+theorem kw_left (t : KB) : forall (l : KB), KwLeft t l := kbInd (KwLeft t)
+  (fun (j : Nat) (h : Le (succ j) zero) => holds_no h (Eq Nat (kbget t j) zero))
+  (fun (x : N) (l : KB) (ih : KwLeft t l) => natInd (fun (j : Nat) => Le (succ j) (succ (kpSz l)) -> Eq Nat (kbget (kbcons x (kpApp l t)) j) (kbget (kbcons x l) j))
+    (fun (h : Le one (succ (kpSz l))) => eq_refl (val (lowK eight x)))
+    (fun (j : Nat) (u : Le (succ j) (succ (kpSz l)) -> Eq Nat (kbget (kbcons x (kpApp l t)) j) (kbget (kbcons x l) j)) => ih j))
+
+theorem kw_shift (a n : N) (l : KB) (e : Eq Nat (val n) (kpSz l)) (j : Nat) :
+  Eq Nat (add j (val (bnPlus a n))) (add (add j (kpSz l)) (val a)) :=
+  @eq_trans Nat (add j (val (bnPlus a n))) (add j (add (kpSz l) (val a))) (add (add j (kpSz l)) (val a))
+    (@eq_congr Nat Nat (val (bnPlus a n)) (add (kpSz l) (val a)) (add j)
+      (@eq_trans Nat (val (bnPlus a n)) (add (val a) (kpSz l)) (add (kpSz l) (val a))
+        (kd_vadd a n (val a) (kpSz l) (eq_refl (val a)) e) (add_comm (val a) (kpSz l))))
+    (@eq_symm Nat (add (add j (kpSz l)) (val a)) (add j (add (kpSz l) (val a))) (add_assoc j (kpSz l) (val a)))
+def KwAt : KB -> N -> KB -> Prop := fun (img : KB) (a : N) (l : KB) =>
+  forall (j : Nat), Eq Nat (kbget img (add j (val a))) (kbget l j)
+theorem kw_skip (img : KB) (a n : N) (l t : KB) (e : Eq Nat (val n) (kpSz l)) (h : KwAt img a (kpApp l t)) : KwAt img (bnPlus a n) t :=
+  fun (j : Nat) => @eq_trans Nat (kbget img (add j (val (bnPlus a n)))) (kbget img (add (add j (kpSz l)) (val a))) (kbget t j)
+    (@eq_congr Nat Nat (add j (val (bnPlus a n))) (add (add j (kpSz l)) (val a)) (kbget img) (kw_shift a n l e j))
+    (@eq_trans Nat (kbget img (add (add j (kpSz l)) (val a))) (kbget (kpApp l t) (add j (kpSz l))) (kbget t j) (h (add j (kpSz l))) (kw_right t j l))
+theorem kw_bound (a j o n : Nat) (e : Eq Nat (add j a) o) (h : Lt o (add a n)) : Lt j n :=
+  add_le_cancel_r (succ j) n a (rw_le (succ o) (add a n) (add (succ j) a) (add n a)
+    (@eq_symm Nat (add (succ j) a) (succ o) (@eq_trans Nat (add (succ j) a) (succ (add j a)) (succ o) (succ_add a j) (@eq_congr Nat Nat (add j a) o succ e))) (add_comm a n) h)
+theorem kw_read (img : KB) (a : N) (l t : KB) (h : KwAt img a (kpApp l t)) (o : N) (j : Nat)
+  (e : Eq Nat (add j (val a)) (val o)) (hi : Lt (val o) (add (val a) (kpSz l))) : Eq Nat (kbget img (val o)) (kbget l j) :=
+  @eq_trans Nat (kbget img (val o)) (kbget img (add j (val a))) (kbget l j)
+    (@eq_congr Nat Nat (val o) (add j (val a)) (kbget img) (@eq_symm Nat (add j (val a)) (val o) e))
+    (@eq_trans Nat (kbget img (add j (val a))) (kbget (kpApp l t) j) (kbget l j) (h j) (kw_left t l j (kw_bound (val a) j (val o) (kpSz l) e hi)))
+theorem kw_offset (a o : N) (h : Holds (kb_nle a o)) : Eq Nat (add (val (bnMinus o a)) (val a)) (val o) :=
+  @eq_trans Nat (add (val (bnMinus o a)) (val a)) (add (natSub (val o) (val a)) (val a)) (val o)
+    (@eq_congr Nat Nat (val (bnMinus o a)) (natSub (val o) (val a)) (fun (j : Nat) => add j (val a)) (bn_minus o a))
+    (sub_add_le (val a) (val o) (kb_leb a o (val a) (val o) (eq_refl (val a)) (eq_refl (val o)) Holds h))
+def kwIn : N -> KB -> N -> Bit := fun (a : N) (l : KB) (o : N) => andB (kb_nle a o) (kdLt o (bnPlus a (kwLen l)))
+theorem kw_hit (d : Nat) (img : KB) (a : N) (l t : KB) (h : KwAt img a (kpApp l t)) (o : N) (ok : Holds (kwIn a l o)) :
+  Eq Nat (kbget img (val o)) (ktGet (ktBuild d l) (bnMinus o a)) :=
+  @eq_trans Nat (kbget img (val o)) (kbget l (val (bnMinus o a))) (ktGet (ktBuild d l) (bnMinus o a))
+    (kw_read img a l t h o (val (bnMinus o a)) (kw_offset a o (land_l (kb_nle a o) (kdLt o (bnPlus a (kwLen l))) ok))
+      (kd_lt o (bnPlus a (kwLen l)) (val o) (add (val a) (kpSz l)) (eq_refl (val o)) (kd_vadd a (kwLen l) (val a) (kpSz l) (eq_refl (val a)) (kw_len l)) Holds
+        (land_r (kb_nle a o) (kdLt o (bnPlus a (kwLen l))) ok)))
+    (@eq_symm Nat (ktGet (ktBuild d l) (bnMinus o a)) (kbget l (val (bnMinus o a))) (kt_get d l (bnMinus o a)))
+
+theorem kw_pick (v : Nat) (y x : N) (r : Option N) (tail : Eq (Option N) r (some N x) -> Eq Nat v (val x)) :
+  forall (b : Bit), (Holds b -> Eq Nat v (val y)) -> Eq (Option N) (pick (Option N) b (some N y) r) (some N x) -> Eq Nat v (val x) :=
+  bitInd (fun (b : Bit) => (Holds b -> Eq Nat v (val y)) -> Eq (Option N) (pick (Option N) b (some N y) r) (some N x) -> Eq Nat v (val x))
+    (fun (hit : Holds yes -> Eq Nat v (val y)) (e : Eq (Option N) (some N y) (some N x)) =>
+      opt_some_inj N y x e (fun (u : N) => Eq Nat v (val u)) (hit decide))
+    (fun (hit : Holds no -> Eq Nat v (val y)) => tail)
+theorem kw_cons (d : Nat) (img : KB) (a : N) (l t : KB) (S : List KsSlice) (h : KwAt img a (kpApp l t))
+  (ih : KwAt img (bnPlus a (kwLen l)) t -> KsAgree S img) : KsAgree (consL KsSlice (kss a (kwLen l) (ktBuild d l)) S) img :=
+  fun (o x : N) => kw_pick (kbget img (val o)) (ktGetN (ktBuild d l) (bnMinus o a)) x (spLook S o)
+    (ih (kw_skip img a (kwLen l) l t (kw_len l) h) o x) (kwIn a l o) (kw_hit d img a l t h o)
+def KwAgreeP : Nat -> KB -> N -> KwFill -> List Kw -> Prop := fun (d : Nat) (img : KB) (z : N) (f : KwFill) (W : List Kw) =>
+  forall (a : N), KwAt img a (kwImage W a z f) -> KsAgree (kwSlices d W a) img
+theorem kw_agree_at (d : Nat) (img : KB) (z : N) (f : KwFill) : forall (W : List Kw), KwAgreeP d img z f W :=
+  lind Kw (KwAgreeP d img z f)
+    (fun (a : N) (h : KwAt img a (kwPad (f a) (val z))) (o x : N) (e : Eq (Option N) (none N) (some N x)) =>
+      opt_none_ne_some N x e (Eq Nat (kbget img (val o)) (val x)))
+    (fun (w : Kw) (W : List Kw) (ih : KwAgreeP d img z f W) (a : N) (h : KwAt img a (kwImage (consL Kw w W) a z f)) =>
+      kw_cons d img (kwBase a w) (kwBytes w) (kwImage W (kwNext a w) z f) (kwSlices d W (kwNext a w))
+        (kw_skip img a (kwGap w) (kwPad (f a) (val (kwGap w))) (kpApp (kwBytes w) (kwImage W (kwNext a w) z f)) (kw_pad (f a) (val (kwGap w))) h)
+        (ih (kwNext a w)))
+theorem kw_agree (d : Nat) (W : List Kw) (z : N) (f : KwFill) : KsAgree (kwSlices d W nz) (kwImage W nz z f) :=
+  kw_agree_at d (kwImage W nz z f) z f W nz (fun (j : Nat) => eq_refl (kbget (kwImage W nz z f) j))
+
+theorem kw_app_size (t : KB) : forall (l : KB), Eq Nat (add (kpSz t) (kpSz l)) (kpSz (kpApp l t)) :=
+  kbInd (fun (l : KB) => Eq Nat (add (kpSz t) (kpSz l)) (kpSz (kpApp l t))) (eq_refl (kpSz t))
+    (fun (x : N) (l : KB) (ih : Eq Nat (add (kpSz t) (kpSz l)) (kpSz (kpApp l t))) =>
+      @eq_congr Nat Nat (add (kpSz t) (kpSz l)) (kpSz (kpApp l t)) succ ih)
+theorem kw_extend (a n : N) (l t : KB) (e : Eq Nat (val n) (kpSz l)) (s : N)
+  (ih : Eq Nat (val s) (add (kpSz t) (val (bnPlus a n)))) : Eq Nat (val s) (add (kpSz (kpApp l t)) (val a)) :=
+  @eq_trans Nat (val s) (add (kpSz t) (val (bnPlus a n))) (add (kpSz (kpApp l t)) (val a)) ih
+    (@eq_trans Nat (add (kpSz t) (val (bnPlus a n))) (add (add (kpSz t) (kpSz l)) (val a)) (add (kpSz (kpApp l t)) (val a))
+      (kw_shift a n l e (kpSz t)) (@eq_congr Nat Nat (add (kpSz t) (kpSz l)) (kpSz (kpApp l t)) (fun (j : Nat) => add j (val a)) (kw_app_size t l)))
+def KwSizeP : N -> KwFill -> List Kw -> Prop := fun (z : N) (f : KwFill) (W : List Kw) =>
+  forall (a : N), Eq Nat (val (kwSize W a z)) (add (kpSz (kwImage W a z f)) (val a))
+theorem kw_size_at (z : N) (f : KwFill) : forall (W : List Kw), KwSizeP z f W := lind Kw (KwSizeP z f)
+  (fun (a : N) => @eq_trans Nat (val (bnPlus a z)) (add (val a) (kpSz (kwPad (f a) (val z)))) (add (kpSz (kwPad (f a) (val z))) (val a))
+    (kd_vadd a z (val a) (kpSz (kwPad (f a) (val z))) (eq_refl (val a)) (kw_pad (f a) (val z))) (add_comm (val a) (kpSz (kwPad (f a) (val z)))))
+  (fun (w : Kw) (W : List Kw) (ih : KwSizeP z f W) (a : N) =>
+    kw_extend a (kwGap w) (kwPad (f a) (val (kwGap w))) (kpApp (kwBytes w) (kwImage W (kwNext a w) z f)) (kw_pad (f a) (val (kwGap w))) (kwSize W (kwNext a w) z)
+      (kw_extend (kwBase a w) (kwLen (kwBytes w)) (kwBytes w) (kwImage W (kwNext a w) z f) (kw_len (kwBytes w)) (kwSize W (kwNext a w) z) (ih (kwNext a w))))
+theorem kw_size (W : List Kw) (z : N) (f : KwFill) : Eq Nat (val (kwSize W nz z)) (kpSz (kwImage W nz z f)) :=
+  kw_size_at z f W nz

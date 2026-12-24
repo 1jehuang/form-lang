@@ -52,6 +52,7 @@ DIRECTIVES = set(""".balign 16
 .globl fk_0_kIdle
 .globl fk_0_kRoot
 .globl fk_0_readFault
+.globl fk_0_tenantIdle
 .globl fk_1_burstBytes
 .globl fk_1_kEnter
 .globl fk_1_kHalt
@@ -63,6 +64,7 @@ DIRECTIVES = set(""".balign 16
 .globl fk_1_kSwitch
 .globl fk_1_putByte
 .globl fk_1_wallRead
+.globl fk_1_tenantClose
 .globl fk_2_fpRawRead
 .globl fk_2_fpRawWrite
 .globl fk_2_getEntropy
@@ -72,6 +74,8 @@ DIRECTIVES = set(""".balign 16
 .globl fk_3_kFill
 .globl fk_3_kPrefix
 .globl fk_3_kSetWords
+.globl fk_3_tenantRead
+.globl fk_3_tenantWrite
 .globl fk_4_bindIO
 .globl form_copy_from_user
 .long 0x1badb002,3,0xe4524ffb
@@ -216,6 +220,7 @@ movw $104,bootTSS+102""")
 add(64, "c", """call fk_0_relay
 call fk_1_inspect
 call fk_2_bindMain
+call fk_2_tenantMain
 call fk_2_fpDispatch
 call fk_2_fpMain
 call form_page
@@ -255,6 +260,9 @@ mov $0xe9,%edx
 mov $0xffffffff,%eax
 mov $1,%al
 mov $1,%eax
+mov $3,%eax
+mov $7,%eax
+mov $1,%edx
 mov $1,%edi
 mov $10,%ecx
 mov $126,%edx
@@ -330,6 +338,7 @@ vpandn %ymm0,%ymm1,%ymm0
 vpandn %ymm2,%ymm0,%ymm3
 vpandn %ymm2,%ymm1,%ymm1
 xor %eax,%eax
+xor %esi,%esi
 xor %edi,%edi
 xor %edx,%edx
 xor %r10d,%r10d

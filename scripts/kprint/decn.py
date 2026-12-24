@@ -26,7 +26,7 @@ def big(x):
     if isinstance(x, list) and x[0] == 'bt': return '(bn %s)' % emit(x[1]), '(hb %s)' % emit(x[1])
     if isinstance(x, list) and x[0] == 'add':
         (a, pa), (b, pb) = big(x[1]), big(x[2])
-        return '(nadd %s %s)' % (a, b), '(kd_vadd %s %s %s %s %s %s)' % (a, b, nat(x[1]), nat(x[2]), pa, pb)
+        return '(bnPlus %s %s)' % (a, b), '(kd_vadd %s %s %s %s %s %s)' % (a, b, nat(x[1]), nat(x[2]), pa, pb)
     if isinstance(x, list) and x[0] == 'ksLe32':
         r = [big(y) for y in x[1:]]
         return ('(ksLe32N %s)' % ' '.join(a for a, _ in r),

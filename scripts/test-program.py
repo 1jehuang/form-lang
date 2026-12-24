@@ -94,7 +94,10 @@ def library(work, compiler):
     assert result.startswith(base)
     total = prefix(work, compiler, 'ProgramTotal', 'Finishes', 32765, 412, 768)
     assert total.startswith(result)
+    bound = prefix(work, compiler, 'ProgramBound', 'Within', 33032, 424, 769)
+    assert bound.startswith(total)
     for unit, markers in [
+        ('Bound', 'prExactWithin prWithinFinishes prLoosen prDerivedWithin'),
         ('Result', 'returnsSatisfies'),
         ('Total', 'prHalt prBefore prReturnsFinish pcFinishes'),
         ('Charge', 'pcScalarLaw pcVectorLaw pcStep pcEdge pcComplete pcSound pcReturns'),

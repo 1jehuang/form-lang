@@ -1,0 +1,40 @@
+import ProgramBoundLaws
+
+# Skip the addition when x is zero. One budget covers both paths.
+A 2
+6 0 0 2
+1 1 0 1
+
+def boundResult (s : ProgState) (skip : Bit) : ProgState :=
+  pick ProgState skip s (prSet s one (prAdd (prRead s zero) (prRead s one)))
+def boundCap : Cost := mk two zero zero one zero
+def boundSpec : ProgSpec := prCeiling
+  (fun (s : ProgState) => boundResult s (neq (prRead s zero) nz)) (fun (s : ProgState) => boundCap)
+
+# Use the ISA charge of the optional operation, not a price per path.
+def addPrice : Cost := bcost (iadd one zero one)
+def pathPrice (b : Bit) : Cost := costAdd brC (pick Cost b c0 addPrice)
+
+theorem boundPrices : forall (b : Bit), prBelow (pathPrice b) boundCap :=
+  bitInd (fun (b : Bit) => prBelow (pathPrice b) boundCap)
+    (rixInd (fun (r : RIx) => Holds (leb (cget r (pathPrice yes)) (cget r boundCap))) decide decide decide decide decide)
+    (rixInd (fun (r : RIx) => Holds (leb (cget r (pathPrice no)) (cget r boundCap))) decide decide decide decide decide)
+
+def boundPath (step : ProgTransition) (s : ProgState) (b : Bit) : Prop :=
+  Eq ProgStep (prExtend (prWalkSteps step (pick Nat b zero one)) (prGo (pick Nat b two one) s brC))
+    (prGo two (boundResult s b) (pathPrice b))
+
+theorem boundCases (step : ProgTransition) (s : ProgState)
+    (hit : Eq ProgStep (step one s) (prGo two (boundResult s no) addPrice)) :
+    forall (b : Bit), boundPath step s b :=
+  bitInd (boundPath step s) (eq_refl (prGo two s brC))
+    (@eq_congr ProgStep ProgStep (step one s) (prGo two (boundResult s no) addPrice)
+      (fun (t : ProgStep) => prPay brC (prExtend (prWalkSteps step zero) t)) hit)
+
+theorem boundCorrect : Within boundSpec @image :=
+  fun (s : ProgState) (G : Prop) (k : forall (n : Nat) (c : Cost),
+      prExit (prDecode @image) s (prFinal (boundSpec s)) n c -> prBelow c boundCap -> G) =>
+    let b := neq (prRead s zero) nz;
+    k (succ (pick Nat b zero one)) (pathPrice b)
+      (boundCases (prStep (prDecode @image)) s (eq_refl (prGo two (boundResult s no) addPrice)) b)
+      (boundPrices b)

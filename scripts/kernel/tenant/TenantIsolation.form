@@ -1,0 +1,127 @@
+import TenantTransferLaw
+
+# State-passing interpretation of the checked CPS terms. S includes both
+# pages and the syscall environment (queues, workers, output histories).
+# For a deterministic operation with result v and next world t, its action
+# maps initial s and postcondition P to P v t. No equality on functions.
+def TAction (V S : Type1) : Type1 := S -> (V -> S -> Prop) -> Prop
+def tPure (V S : Type1) (v : V) : TAction V S := fun (s : S) (k : V -> S -> Prop) => k v s
+def tThen (V S : Type1) (op : TAction V S) (k : V -> TAction V S) : TAction V S :=
+  fun (s : S) (post : V -> S -> Prop) => op s (fun (v : V) (a : S) => k v a post)
+
+def TReflexive (S : Type1) (r : S -> S -> Prop) : Prop := forall (s : S), r s s
+def TTransitive (S : Type1) (r : S -> S -> Prop) : Prop := forall (a b c : S), r a b -> r b c -> r a c
+
+# If the private views agree, any postcondition can be transferred with
+# the SAME returned value, related private views and both foreign views
+# preserved. The two postconditions need not themselves be identical.
+def TIsolated (V S : Type1) (own other : S -> S -> Prop) (op : TAction V S) : Prop :=
+  forall (s t : S), own s t -> forall (P Q : V -> S -> Prop),
+    (forall (v : V) (a b : S), own a b -> other s a -> other t b -> P v a -> Q v b) ->
+    op s P -> op t Q
+
+theorem tenantPure (V S : Type1) (own other : S -> S -> Prop) (refl : TReflexive S other) (v : V) :
+    TIsolated V S own other (tPure V S v) :=
+  fun (s t : S) (h : own s t) (P Q : V -> S -> Prop)
+    (k : forall (w : V) (a b : S), own a b -> other s a -> other t b -> P w a -> Q w b) =>
+    k v s t h (refl s) (refl t)
+
+theorem tenantThen (V S : Type1) (own other : S -> S -> Prop) (trans : TTransitive S other)
+    (op : TAction V S) (k : V -> TAction V S) (left : TIsolated V S own other op)
+    (right : forall (v : V), TIsolated V S own other (k v)) :
+    TIsolated V S own other (tThen V S op k) :=
+  fun (s t : S) (h : own s t) (P Q : V -> S -> Prop)
+    (done : forall (w : V) (a b : S), own a b -> other s a -> other t b -> P w a -> Q w b) =>
+    left s t h (fun (v : V) (a : S) => k v a P) (fun (v : V) (b : S) => k v b Q)
+      (fun (v : V) (a b : S) (ab : own a b) (sa : other s a) (tb : other t b) =>
+        right v a b ab P Q (fun (w : V) (x y : S) (xy : own x y) (ax : other a x) (byy : other b y) =>
+          done w x y xy (trans s a x sa ax) (trans t b y tb byy)))
+
+# The only external effects in the turn: three specific syscall capabilities.
+# Any direct effect would need a proof valid for ARBITRARY handlers below.
+def THandler (V S : Type1) : Type1 := V -> V -> V -> TAction V S
+def tCall (V S : Type1) (f : THandler V S) (d p n : V) : (V -> TAction V S) -> TAction V S :=
+  tThen V S (f d p n)
+def TBranch (V S : Type1) : Type1 := V -> V -> TAction V S -> TAction V S -> TAction V S
+def TLoad (V S : Type1) : Type1 := V -> V -> (V -> TAction V S) -> TAction V S
+def TStore (V S : Type1) : Type1 := V -> V -> V -> TAction V S -> TAction V S
+
+def tStop (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : TLoad V S)
+    (write8 write16 write32 write64 : TStore V S) (close : V -> TAction V S)
+    (src dst code : V) (k : V -> TAction V S) : TAction V S :=
+  Plan_tenantStop V (TAction V S) lit k eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    (fun (fd : V) => tThen V S (close fd)) src dst code
+
+def tTurn (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : TLoad V S)
+    (write8 write16 write32 write64 : TStore V S)
+    (input output : THandler V S) (close : V -> TAction V S) (src dst page state : V) : TAction V S :=
+  Plan_tenantTurn V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    (tCall V S input) (tCall V S output)
+    (tStop V S lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 close) src dst page state
+
+# Equality selects either continuation on these identical scalars. Unsigned
+# less-than additionally certifies the branch fact used for the output span.
+# The OS assumptions concern only a read at this source, writes to this
+# destination in this page, and closing this exact pair. They are not
+# assumptions that all IO or all kernel handlers respect our boundaries.
+def TenantIsolationSpec : Prop :=
+  forall (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : TLoad V S)
+    (write8 write16 write32 write64 : TStore V S)
+    (input output : THandler V S) (close : V -> TAction V S)
+    (src dst page state : V) (less : V -> V -> Prop) (own other : S -> S -> Prop),
+    let private := TIsolated V S own other;
+    TReflexive S other -> TTransitive S other ->
+    (forall (x y : V) (a b : TAction V S) (P : TAction V S -> Prop), P a -> P b -> P (eq x y a b)) ->
+    (forall (x y : V) (a b : TAction V S) (P : TAction V S -> Prop),
+      (less x y -> P a) -> ((less x y -> TenantVoid) -> P b) -> P (lt x y a b)) ->
+    private (input src page (lit 0x1000)) ->
+    (forall (lo hi : V), less lo hi -> (less (lit 0x1000) hi -> TenantVoid) ->
+      private (output dst (plus page lo) (sat hi lo))) ->
+    private (close src) -> private (close dst) ->
+    private (tTurn V S lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 input output close src dst page state)
+
+theorem tenantTurnIsolation : TenantIsolationSpec :=
+  fun (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : TLoad V S)
+    (write8 write16 write32 write64 : TStore V S)
+    (input output : THandler V S) (close : V -> TAction V S)
+    (src dst page state : V) (less : V -> V -> Prop) (own other : S -> S -> Prop) =>
+    let private := TIsolated V S own other;
+    fun (refl : TReflexive S other) (trans : TTransitive S other)
+      (test : forall (x y : V) (a b : TAction V S) (P : TAction V S -> Prop), P a -> P b -> P (eq x y a b))
+      (split : forall (x y : V) (a b : TAction V S) (P : TAction V S -> Prop),
+        (less x y -> P a) -> ((less x y -> TenantVoid) -> P b) -> P (lt x y a b))
+      (get : private (input src page (lit 0x1000)))
+      (put : forall (lo hi : V), less lo hi -> (less (lit 0x1000) hi -> TenantVoid) ->
+        private (output dst (plus page lo) (sat hi lo)))
+      (first : private (close src)) (last : private (close dst)) =>
+      let pure := tenantPure V S own other refl;
+      let bind := tenantThen V S own other trans;
+      let choose := fun (x y : V) (a b : TAction V S) => test x y a b private;
+      let stop := tStop V S lit eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 close;
+      let safe := fun (code : V) => tenantStopConfined V (TAction V S) lit (tPure V S)
+        eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+        write8 write16 write32 write64 (fun (fd : V) => tThen V S (close fd)) src dst code private choose
+        (fun (k : V -> TAction V S) => bind (close src) k first)
+        (fun (k : V -> TAction V S) => bind (close dst) k last) (pure code) (pure (lit 0x1));
+      tenantTurnConfined V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        (tCall V S input) (tCall V S output) stop src dst page state less private pure choose
+        (fun (x y : V) (a b : TAction V S) => split x y a b private)
+        (fun (k : V -> TAction V S) => bind (input src page (lit 0x1000)) k get)
+        (fun (lo hi : V) (k : V -> TAction V S) (inside : less lo hi)
+          (bound : less (lit 0x1000) hi -> TenantVoid) =>
+          bind (output dst (plus page lo) (sat hi lo)) k (put lo hi inside bound))
+        (safe (lit 0x0)) (safe (lit 0x1))

@@ -1,0 +1,136 @@
+import TenantTransferFlow
+
+# Interpret P as a safety predicate or a logical relation on paired runs.
+# There is intentionally no rule for an arbitrary load/store or a syscall
+# on an arbitrary handle. Close is instantiated with the actual stop plan.
+def TenantVoid : Prop := forall (P : Prop), P
+
+def TenantStopSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (close : V -> (V -> R) -> R) (src dst status : V) (P : R -> Prop),
+    (forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b)) ->
+    (forall (k : V -> R), (forall (v : V), P (k v)) -> P (close src k)) ->
+    (forall (k : V -> R), (forall (v : V), P (k v)) -> P (close dst k)) ->
+    P (ret status) -> P (ret (lit 0x1)) ->
+    P (Plan_tenantStop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 close src dst status)
+
+theorem tenantStopConfined : TenantStopSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (close : V -> (V -> R) -> R) (src dst status : V) (P : R -> Prop)
+    (test : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (first : forall (k : V -> R), (forall (v : V), P (k v)) -> P (close src k))
+    (last : forall (k : V -> R), (forall (v : V), P (k v)) -> P (close dst k))
+    (ok : P (ret status)) (error : P (ret (lit 0x1))) =>
+    let z := lit 0x0;
+    let bad := ret (lit 0x1);
+    let decide := fun (a b : V) => eq a z (eq b z (ret status) bad) bad;
+    first (fun (a : V) => close dst (decide a)) (fun (a : V) => last (decide a)
+      (fun (b : V) => test a z (eq b z (ret status) bad) bad (test b z (ret status) bad ok error) error))
+
+# The write rule grants exactly [page+lo, page+hi) with lo < hi <= 4096.
+# This holds even when the suspended state was not produced by a prior turn.
+# A retry cannot pick another descriptor, page or continuation. No property
+# of the input bytes or of the value returned from a data syscall is needed.
+def TenantTurnSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (input output stop : V -> V -> V -> (V -> R) -> R)
+    (src dst page state : V) (less : V -> V -> Prop) (P : R -> Prop),
+    (forall (v : V), P (ret v)) ->
+    (forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b)) ->
+    (forall (x y : V) (a b : R), (less x y -> P a) -> ((less x y -> TenantVoid) -> P b) -> P (lt x y a b)) ->
+    (forall (k : V -> R), (forall (v : V), P (k v)) -> P (input src page (lit 0x1000) k)) ->
+    (forall (lo hi : V) (k : V -> R), less lo hi -> (less (lit 0x1000) hi -> TenantVoid) ->
+      (forall (v : V), P (k v)) -> P (output dst (plus page lo) (sat hi lo) k)) ->
+    P (stop src dst (lit 0x0) ret) -> P (stop src dst (lit 0x1) ret) ->
+    P (Plan_tenantTurn V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 input output stop src dst page state)
+
+theorem tenantTurnConfined : TenantTurnSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (input output stop : V -> V -> V -> (V -> R) -> R)
+    (src dst page state : V) (less : V -> V -> Prop) (P : R -> Prop)
+    (pure : forall (v : V), P (ret v))
+    (test : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (split : forall (x y : V) (a b : R), (less x y -> P a) -> ((less x y -> TenantVoid) -> P b) -> P (lt x y a b))
+    (get : forall (k : V -> R), (forall (v : V), P (k v)) -> P (input src page (lit 0x1000) k))
+    (put : forall (lo hi : V) (k : V -> R), less lo hi -> (less (lit 0x1000) hi -> TenantVoid) ->
+      (forall (v : V), P (k v)) -> P (output dst (plus page lo) (sat hi lo) k))
+    (eof : P (stop src dst (lit 0x0) ret)) (fail : P (stop src dst (lit 0x1) ret)) =>
+    let z := lit 0x0;
+    let empty := lit 0x2;
+    let max := lit 0x1000;
+    let intr := lit 0xfffffffffffffffc;
+    let again := lit 0xfffffffffffffff5;
+    let same := ret state;
+    let bad := stop src dst (lit 0x1) ret;
+    let retry := fun (n : V) (r : R) => eq n intr same (eq n again same r);
+    let resume := fun (n : V) (r : R) (h : P r) =>
+      test n intr same (eq n again same r) (pure state) (test n again same r (pure state) h);
+    let count := shr state (lit 0x10);
+    let sent := band state (lit 0xffff);
+    let left := sat count sent;
+    let got := fun (n : V) => ret (shl n (lit 0x10));
+    let end := stop src dst z ret;
+    let afterRead := fun (n : V) => eq n z end (lt max n bad (got n));
+    let receive := fun (n : V) => retry n (afterRead n);
+    let progress := fun (n : V) => eq n left (ret empty) (ret (plus state n));
+    let afterWrite := fun (n : V) => eq n z bad (lt left n bad (progress n));
+    let send := fun (n : V) => retry n (afterWrite n);
+    let read := input src page max receive;
+    let write := output dst (plus page sent) left send;
+    let flush := lt max count bad (lt sent count write bad);
+    let readOk := get receive (fun (n : V) => resume n (afterRead n)
+      (test n z end (lt max n bad (got n)) eof (split max n bad (got n)
+        (fun (over : less max n) => fail) (fun (ok : less max n -> TenantVoid) => pure (shl n (lit 0x10))))));
+    let sendOk := fun (n : V) => resume n (afterWrite n)
+      (test n z bad (lt left n bad (progress n)) fail (split left n bad (progress n)
+        (fun (over : less left n) => fail) (fun (ok : less left n -> TenantVoid) =>
+          test n left (ret empty) (ret (plus state n)) (pure empty) (pure (plus state n)))));
+    let flushOk := split max count bad (lt sent count write bad) (fun (over : less max count) => fail)
+      (fun (bound : less max count -> TenantVoid) => split sent count write bad
+        (fun (inside : less sent count) => put sent count send inside bound sendOk)
+        (fun (outside : less sent count -> TenantVoid) => fail));
+    split state empty same (eq state empty read flush) (fun (closed : less state empty) => pure state)
+      (fun (active : less state empty -> TenantVoid) => test state empty read flush readOk flushOk)
+
+# Terminal means absorbing, not a spare descriptor. In particular the
+# single-account launch never touches 5, 6, 7 or 8 even if they are open.
+def TenantClosedSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (input output stop : V -> V -> V -> (V -> R) -> R)
+    (src dst page state : V) (P : R -> Prop),
+    (forall (yes no : R), P yes -> P (lt state (lit 0x2) yes no)) -> P (ret state) ->
+    P (Plan_tenantTurn V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 input output stop src dst page state)
+
+theorem tenantClosed : TenantClosedSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (input output stop : V -> V -> V -> (V -> R) -> R)
+    (src dst page state : V) (P : R -> Prop)
+    (closed : forall (yes no : R), P yes -> P (lt state (lit 0x2) yes no)) (same : P (ret state)) =>
+    closed (ret state) (tenantActive V R lit ret eq lt plus sat band shl shr input output stop src dst page state) same

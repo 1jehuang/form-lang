@@ -1,0 +1,102 @@
+import ProgramLoopLaws
+import ProgramScalar
+import NatLin
+
+# The emitted equality test adds the two saturating differences. One is
+# zero in either ordering, so even wrapping addition cannot hide a mismatch.
+def khDiff (x y : N) : N := prWord (prWord (prSub x y))
+def khTest (x y : N) : N := prWord (prWord (prAdd (khDiff x y) (khDiff y x)))
+def khV (x : N) : Nat := val (prWord x)
+theorem khDiffVal (x y : N) : Eq Nat (khV (khDiff x y)) (natSub (khV x) (khV y)) :=
+  @eq_trans Nat (khV (khDiff x y)) (val (prSub x y)) (natSub (khV x) (khV y))
+    (@eq_trans Nat (khV (khDiff x y)) (val (khDiff x y)) (val (prSub x y))
+      (loopNorm (prWord (prSub x y))) (loopNorm3 (nsub (prWord x) (prWord y)))) (prSubSound x y)
+
+theorem khBound (x y : N) : Below (add (khV (khDiff x y)) (khV (khDiff y x))) (pow2 pr64) :=
+  let a := khV (khDiff x y);
+  let b := khV (khDiff y x);
+  let p := pow2 pr64;
+  le_total (khV x) (khV y) (Below (add a b) p)
+    (fun (h : Le (khV x) (khV y)) =>
+      let z := @eq_trans Nat a (natSub (khV x) (khV y)) zero (khDiffVal x y) (sub_eq_zero (khV y) (khV x) h);
+      @eq_symm Nat a zero z (fun (i : Nat) => Below (add i b) p)
+        (@eq_symm Nat (add zero b) b (zero_add b) (fun (i : Nat) => Below i p) (prWordBelow (khDiff y x))))
+    (fun (h : Le (khV y) (khV x)) =>
+      let z := @eq_trans Nat b (natSub (khV y) (khV x)) zero (khDiffVal y x) (sub_eq_zero (khV x) (khV y) h);
+      @eq_symm Nat b zero z (fun (i : Nat) => Below (add a i) p) (prWordBelow (khDiff x y)))
+
+theorem khLe (x y : N) (h : Le (khV (khDiff x y)) zero) : Le (khV x) (khV y) :=
+  let a := khV x;
+  let b := khV y;
+  let z := khDiffVal x y (fun (i : Nat) => Le i zero) h;
+  le_trans a (add (natSub a b) b) b (le_sub_add a b)
+    (zero_add b (fun (j : Nat) => Le (add (natSub a b) b) j) (add_le_add_r (natSub a b) zero z b))
+
+theorem khEqual (x y : N) (h : Holds (neq (khTest x y) nz)) : Eq Nat (khV x) (khV y) :=
+  let a := khDiff x y;
+  let b := khDiff y x;
+  let n := add (khV a) (khV b);
+  let raw := nadd (prWord a) (prWord b);
+  let z := loopNorm3 raw (fun (i : Nat) => Eq Nat i zero) (neq_sound (khTest x y) nz h);
+  let e := prNoWrap n (val (prAdd a b)) (pow2 pr64) (khBound x y) (val (shrK pr64 raw)) (prAddSplit a b);
+  let t := e (fun (i : Nat) => Eq Nat i zero) z;
+  le_antisymm (khV x) (khV y)
+    (khLe x y (t (fun (i : Nat) => Le (khV a) i) (le_add_r (khV a) (khV b))))
+    (khLe y x (t (fun (i : Nat) => Le (khV b) i) (le_add_l (khV a) (khV b))))
+
+# Forward induction principle for the slice, indexed by absolute PC.
+# P may in particular be reachability from the entry. No successor can
+# be inferred from stuck. Costs are projected out, not constrained.
+def KhPred : Type := Nat -> ProgState -> Prop
+def khPost (P : KhPred) : ProgStep -> Prop := prStepRec (fun (t : ProgStep) => Prop) Truth
+  (fun (p : Nat) (s : ProgState) (c : Cost) => P p s)
+def khFetch : ProgFetch -> ProgRow := prFetchRec (fun (u : ProgFetch) => ProgRow)
+  (prRow nz nz nz nz) (fun (r : ProgRow) => r)
+def khRow (code : Program) (i : Nat) : ProgRow := khFetch (prGet code i)
+def khClosed (code : Program) (base : Nat) (P : KhPred) : Prop :=
+  forall (i : Nat) (s : ProgState), Lt i (prLen code) -> P (add base i) s ->
+    khPost P (prScalar (add base i) (khRow code i) s)
+
+def khFits (m : N) : Bit := orB (leb (nlen (prTrim m)) (succ (mul four four))) (neq m prScLimit)
+def khMag (m : N) : Nat := val (pick N (khFits m) (prTrim m) nz)
+theorem khJump (P : KhPred) (s : ProgState) (pc pop : Nat) (m : N)
+    (fit : Holds (khFits m)) (pos : Holds (notB (isZero (khMag m))))
+    (layout : Eq Nat pc (add pop (khMag m)))
+    (step : khPost P (prScBranch pc s yes (n1 nz) m)) : P pop s :=
+  let k := khMag m;
+  let p := add pop k;
+  let go := layout (fun (i : Nat) => khPost P (prScBranch i s yes (n1 nz) m)) step;
+  let ok := andB (khFits m) (andB (notB (isZero k)) (leb k p));
+  let valid := tb_holds_and (khFits m) (andB (notB (isZero k)) (leb k p)) fit
+    (tb_holds_and (notB (isZero k)) (leb k p) pos (leb_add_r pop k));
+  let t := prGo (natSub p k) s brC;
+  add_sub_cancel pop k (fun (i : Nat) => P i s)
+    (pick_t ProgStep ok t prStuck valid (khPost P) go)
+
+def khInc (x : N) : N := prAdd (prWord (prWord x)) (n1 nz)
+theorem khIncVal (x : N) : Eq Nat (khV (khInc x)) (val (prAdd x (n1 nz))) :=
+  let f := fun (a : N) => val (prWord (nadd a (prWord (n1 nz))));
+  let a := prWord (prWord (prWord x));
+  let e := @eq_trans N a (prWord (prWord x)) (prWord x) (prWordIdem (prWord x)) (prWordIdem x);
+  @eq_trans Nat (khV (khInc x)) (val (khInc x)) (val (prAdd x (n1 nz)))
+    (loopNorm (nadd a (prWord (n1 nz)))) (@eq_congr N Nat a (prWord x) f e)
+
+theorem khCaseRaw (P : KhPred) (s : ProgState) (next miss : Nat) (x y : N) (Z : Prop)
+    (step : P (pick Nat (neq (khTest (prWord x) (prWord y)) nz) next miss) s)
+    (ok : P next s -> Eq Nat (khV x) (khV y) -> Z) (bad : P miss s -> Z) : Z :=
+  let b := neq (khTest (prWord x) (prWord y)) nz;
+  bit_cases b Z (fun (h : Holds b) => ok (pick_t Nat b next miss h (fun (j : Nat) => P j s) step)
+    (loopNorm y (fun (j : Nat) => Eq Nat (khV x) j)
+      (loopNorm x (fun (i : Nat) => Eq Nat i (khV (prWord y)))
+        (khEqual (prWord x) (prWord y) h))))
+    (fun (h : Same b no) => bad (pick_f Nat b next miss h (fun (j : Nat) => P j s) step))
+
+# Eliminate redundant word normalizations on addresses before accessing RAM.
+theorem khLoadAt (s : ProgState) (a : N) (r : Nat) (P : ProgState -> Prop)
+    (h : P (prSet s r (prLoad s (prWord (prWord a))))) : P (prSet s r (prLoad s a)) :=
+  let Q := fun (i : N) => P (prSet s r (prWord (prMem s i)));
+  prWordIdem a Q (prWordIdem (prWord a) Q h)
+
+theorem khRestore (s : ProgState) (a : N) : Eq N (prWord (prWord (prLoad s a))) (prLoad s a) :=
+  @eq_trans N (prWord (prWord (prLoad s a))) (prWord (prLoad s a)) (prLoad s a)
+    (prWordIdem (prLoad s a)) (prWordIdem (prMem s (prWord a)))

@@ -37,6 +37,13 @@ check_inputs() (
   work=$(sha256sum -- "$src/check-model.sh")
   [[ $work == a5857533d9888c1e57ab1d450994143f30e27955546091d0e8f57f9e185c0fed* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
   bash "$src/check-model.sh" --preflight
+  # Pin the entire print proof closure and the transport, not an answer
+  # computed for some previous ELF. Recheck both before publication.
+  if ! printer=$(sha256sum -- scripts/kprint/inputs.sha256) ||
+     [[ ${printer%% *} != 4a3c9d59bd26595cb0cf0a38349f1af465ff80f84c54c33b994bbc4f4cd51d93 ]] ||
+     ! sha256sum --strict --check --status scripts/kprint/inputs.sha256; then
+    echo 'Form Kernel: missing or changed print evidence' >&2; exit 1
+  fi
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
@@ -144,6 +151,7 @@ build_abi() (
   sed -n '/^target=x86-64-system /,$p' kernel.log > form-kernel.work
   measured=$(sha256sum -- form-kernel.elf form-kernel.work)
   TMPDIR="$d" bash "$src/check-model.sh" form-kernel.elf form-kernel.work
+  TMPDIR="$d" bash "$root/scripts/kprint/check.sh" form-kernel.elf
   assemble_unlinked Pack
   assemble_unlinked Run
   assemble_unlinked Bind

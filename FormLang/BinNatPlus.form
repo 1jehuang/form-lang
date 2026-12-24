@@ -1,0 +1,81 @@
+import BinNatLeaf
+
+def bnInc : N -> N := nRec (fun (a : N) => N) (n1 nz)
+  (fun (a r : N) => n1 a) (fun (a r : N) => n0 r)
+
+theorem bn_inc : forall (a : N), Eq Nat (val (bnInc a)) (succ (val a)) :=
+  nInd (fun (a : N) => Eq Nat (val (bnInc a)) (succ (val a))) (eq_refl one)
+    (fun (a : N) (ih : Eq Nat (val (bnInc a)) (succ (val a))) => eq_refl (val (n1 a)))
+    (fun (a : N) (ih : Eq Nat (val (bnInc a)) (succ (val a))) =>
+      @eq_trans Nat (twice (val (bnInc a))) (twice (succ (val a))) (succ (succ (twice (val a))))
+        (@eq_congr Nat Nat (val (bnInc a)) (succ (val a)) twice ih)
+        (@eq_congr Nat Nat (add (succ (val a)) (val a)) (succ (twice (val a))) succ (bn_nat_succ_add (val a) (val a))))
+
+# Stop at either empty spine, preserving any untouched high bits.
+def bnPlusC : N -> N -> Bit -> N := nRec (fun (a : N) => N -> Bit -> N)
+  (fun (b : N) (c : Bit) => pick N c (bnInc b) b)
+  (fun (a : N) (r : N -> Bit -> N) => nRec (fun (b : N) => Bit -> N)
+    (fun (c : Bit) => pick N c (bnInc (n0 a)) (n0 a))
+    (fun (b : N) (u : Bit -> N) (c : Bit) => pick N c (n1 (r b no)) (n0 (r b no)))
+    (fun (b : N) (u : Bit -> N) (c : Bit) => pick N c (n0 (r b yes)) (n1 (r b no))))
+  (fun (a : N) (r : N -> Bit -> N) => nRec (fun (b : N) => Bit -> N)
+    (fun (c : Bit) => pick N c (bnInc (n1 a)) (n1 a))
+    (fun (b : N) (u : Bit -> N) (c : Bit) => pick N c (n0 (r b yes)) (n1 (r b no)))
+    (fun (b : N) (u : Bit -> N) (c : Bit) => pick N c (n1 (r b yes)) (n0 (r b yes))))
+
+def bnPlus : N -> N -> N := fun (a b : N) => bnPlusC a b no
+
+def bnColumn : N -> N -> Bit -> Prop := fun (a b : N) (c : Bit) =>
+  Eq Nat (val (bnPlusC a b c)) (add (add (val a) (val b)) (bval c))
+
+theorem bnStep (a b : N) (x y c : Bit) (ih : bnColumn a b (maj x y c)) :
+    Eq Nat (val (ncons (xor3 x y c) (bnPlusC a b (maj x y c)))) (add (add (val (ncons x a)) (val (ncons y b))) (bval c)) :=
+      @eq_trans Nat (val (ncons (xor3 x y c) (bnPlusC a b (maj x y c))))
+        (add (bval (xor3 x y c)) (twice (val (bnPlusC a b (maj x y c)))))
+        (add (add (val (ncons x a)) (val (ncons y b))) (bval c))
+        (val_cons (xor3 x y c) (bnPlusC a b (maj x y c)))
+        (@eq_subst Nat (add (add (val a) (val b)) (bval (maj x y c))) (val (bnPlusC a b (maj x y c)))
+          (fun (z : Nat) => Eq Nat (add (bval (xor3 x y c)) (twice z)) (add (add (val (ncons x a)) (val (ncons y b))) (bval c)))
+          (@eq_symm Nat (val (bnPlusC a b (maj x y c))) (add (add (val a) (val b)) (bval (maj x y c)))
+            ih)
+          (@eq_subst Nat (add (bval x) (twice (val a))) (val (ncons x a))
+            (fun (z : Nat) => Eq Nat (add (bval (xor3 x y c)) (twice (add (add (val a) (val b)) (bval (maj x y c))))) (add (add z (val (ncons y b))) (bval c)))
+            (@eq_symm Nat (val (ncons x a)) (add (bval x) (twice (val a))) (val_cons x a))
+            (@eq_subst Nat (add (bval y) (twice (val b))) (val (ncons y b))
+              (fun (z : Nat) => Eq Nat (add (bval (xor3 x y c)) (twice (add (add (val a) (val b)) (bval (maj x y c))))) (add (add (add (bval x) (twice (val a))) z) (bval c)))
+              (@eq_symm Nat (val (ncons y b)) (add (bval y) (twice (val b))) (val_cons y b))
+              (@eq_symm Nat (add (add (add (bval x) (twice (val a))) (add (bval y) (twice (val b)))) (bval c))
+                (add (bval (xor3 x y c)) (twice (add (add (val a) (val b)) (bval (maj x y c)))))
+                (carry_step (bval x) (bval y) (bval c) (bval (xor3 x y c)) (bval (maj x y c)) (val a) (val b)
+                  (bit_full x y c))))))
+
+theorem bn_plus_c : forall (a b : N) (c : Bit), bnColumn a b c :=
+  nInd (fun (a : N) => forall (b : N) (c : Bit), bnColumn a b c)
+    (fun (b : N) => bitInd (fun (c : Bit) => bnColumn nz b c)
+      (@eq_trans Nat (val (bnInc b)) (succ (val b)) (succ (add zero (val b))) (bn_inc b)
+        (@eq_congr Nat Nat (val b) (add zero (val b)) succ (@eq_symm Nat (add zero (val b)) (val b) (bn_nat_zero_add (val b)))))
+      (@eq_symm Nat (add zero (val b)) (val b) (bn_nat_zero_add (val b))))
+    (fun (a : N) (ih : forall (b : N) (c : Bit), bnColumn a b c) =>
+      nInd (fun (b : N) => forall (c : Bit), bnColumn (n0 a) b c)
+        (bitInd (fun (c : Bit) => bnColumn (n0 a) nz c) (bn_inc (n0 a)) (eq_refl (val (n0 a))))
+        (fun (b : N) (u : forall (c : Bit), bnColumn (n0 a) b c) =>
+          bitInd (fun (c : Bit) => bnColumn (n0 a) (n0 b) c)
+            (bnStep a b no no yes (ih b (maj no no yes)))
+            (bnStep a b no no no (ih b (maj no no no))))
+        (fun (b : N) (u : forall (c : Bit), bnColumn (n0 a) b c) =>
+          bitInd (fun (c : Bit) => bnColumn (n0 a) (n1 b) c)
+            (bnStep a b no yes yes (ih b (maj no yes yes)))
+            (bnStep a b no yes no (ih b (maj no yes no)))))
+    (fun (a : N) (ih : forall (b : N) (c : Bit), bnColumn a b c) =>
+      nInd (fun (b : N) => forall (c : Bit), bnColumn (n1 a) b c)
+        (bitInd (fun (c : Bit) => bnColumn (n1 a) nz c) (bn_inc (n1 a)) (eq_refl (val (n1 a))))
+        (fun (b : N) (u : forall (c : Bit), bnColumn (n1 a) b c) =>
+          bitInd (fun (c : Bit) => bnColumn (n1 a) (n0 b) c)
+            (bnStep a b yes no yes (ih b (maj yes no yes)))
+            (bnStep a b yes no no (ih b (maj yes no no))))
+        (fun (b : N) (u : forall (c : Bit), bnColumn (n1 a) b c) =>
+          bitInd (fun (c : Bit) => bnColumn (n1 a) (n1 b) c)
+            (bnStep a b yes yes yes (ih b (maj yes yes yes)))
+            (bnStep a b yes yes no (ih b (maj yes yes no)))))
+
+theorem bn_plus (a b : N) : Eq Nat (val (bnPlus a b)) (add (val a) (val b)) := bn_plus_c a b no

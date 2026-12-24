@@ -1,0 +1,53 @@
+import BinNat
+
+# Process one column per constructor of the longer operand. In particular,
+# extra high bits on the right participate in the final borrow decision.
+def bmPush : Bit -> SR -> SR := fun (d : Bit) (q : SR) => mkSR (ncons d (sres q)) (sbor q)
+def bmCol : Bit -> Bit -> (Bit -> SR) -> Bit -> SR := fun (x y : Bit) (r : Bit -> SR) (c : Bit) =>
+  bmPush (xor3 x y c) (r (bor x y c))
+def bmRun : N -> N -> Bit -> SR := nRec (fun (a : N) => N -> Bit -> SR)
+  (nRec (fun (b : N) => Bit -> SR) (mkSR nz)
+    (fun (b : N) (r : Bit -> SR) => bmCol no no r)
+    (fun (b : N) (r : Bit -> SR) => bmCol no yes r))
+  (fun (a : N) (r : N -> Bit -> SR) (b : N) => bmCol no (low b) (r (shr b)))
+  (fun (a : N) (r : N -> Bit -> SR) (b : N) => bmCol yes (low b) (r (shr b)))
+def bmFinish : SR -> N := fun (q : SR) => pick N (sbor q) nz (sres q)
+def bnMinus : N -> N -> N := fun (a b : N) => bmFinish (bmRun a b no)
+
+# Supply a sufficient fuel witness only to the proof, never to evaluation.
+def BmOk : N -> N -> Bit -> SR -> Prop := fun (a b : N) (c : Bit) (q : SR) =>
+  forall (P : Prop), (forall (k : Nat), LenOk k a -> LenOk k b -> Eq SR (subF k a b c) q -> P) -> P
+def BmLift : N -> Prop := fun (a : N) => forall (k : Nat), LenOk k (shr a) -> LenOk (succ k) a
+theorem bm_lift : forall (a : N), BmLift a := nInd BmLift
+  (fun (k : Nat) (h : Holds yes) => holds_yes)
+  (fun (a : N) (ih : BmLift a) (k : Nat) (h : LenOk k a) => h)
+  (fun (a : N) (ih : BmLift a) (k : Nat) (h : LenOk k a) => h)
+def BmSound : N -> N -> Prop := fun (a b : N) => forall (c : Bit), BmOk a b c (bmRun a b c)
+theorem bm_step (a b : N) (ih : BmSound (shr a) (shr b)) (c : Bit) :
+    BmOk a b c (bmCol (low a) (low b) (bmRun (shr a) (shr b)) c) :=
+  fun (P : Prop) (f : forall (k : Nat), LenOk k a -> LenOk k b -> Eq SR (subF k a b c) (bmCol (low a) (low b) (bmRun (shr a) (shr b)) c) -> P) =>
+    ih (bor (low a) (low b) c) P
+      (fun (k : Nat) (ha : LenOk k (shr a)) (hb : LenOk k (shr b))
+        (e : Eq SR (subF k (shr a) (shr b) (bor (low a) (low b) c)) (bmRun (shr a) (shr b) (bor (low a) (low b) c))) =>
+        f (succ k) (bm_lift a k ha) (bm_lift b k hb)
+          (@eq_congr SR SR (subF k (shr a) (shr b) (bor (low a) (low b) c)) (bmRun (shr a) (shr b) (bor (low a) (low b) c))
+            (bmPush (xor3 (low a) (low b) c)) e))
+theorem bm_sound : forall (a b : N), BmSound a b :=
+  nInd (fun (a : N) => forall (b : N), BmSound a b)
+    (nInd (BmSound nz)
+      (fun (c : Bit) (P : Prop) (f : forall (k : Nat), LenOk k nz -> LenOk k nz -> Eq SR (subF k nz nz c) (mkSR nz c) -> P) =>
+        f zero holds_yes holds_yes (eq_refl (mkSR nz c)))
+      (fun (b : N) (ih : BmSound nz b) => bm_step nz (n0 b) ih)
+      (fun (b : N) (ih : BmSound nz b) => bm_step nz (n1 b) ih))
+    (fun (a : N) (ih : forall (b : N), BmSound a b) (b : N) => bm_step (n0 a) b (ih (shr b)))
+    (fun (a : N) (ih : forall (b : N), BmSound a b) (b : N) => bm_step (n1 a) b (ih (shr b)))
+theorem bn_minus (a b : N) : Eq Nat (val (bnMinus a b)) (natSub (val a) (val b)) :=
+  bm_sound a b no (Eq Nat (val (bnMinus a b)) (natSub (val a) (val b)))
+    (fun (k : Nat) (ha : LenOk k a) (hb : LenOk k b) (e : Eq SR (subF k a b no) (bmRun a b no)) =>
+      @eq_subst SR (subF k a b no) (bmRun a b no) (fun (q : SR) => Eq Nat (val (bmFinish q)) (natSub (val a) (val b))) e
+        (@eq_trans Nat (val (bmFinish (subF k a b no)))
+          (pick Nat (sbor (subF k a b no)) zero (val (sres (subF k a b no)))) (natSub (val a) (val b))
+          (val_pick (sres (subF k a b no)) (sbor (subF k a b no)))
+          (sub_final (val (sres (subF k a b no))) (val b) (val a) (pow2 k)
+            (len_below k (sres (subF k a b no)) (subF_len k a b no))
+            (sbor (subF k a b no)) (subF_sound k a b no ha hb))))

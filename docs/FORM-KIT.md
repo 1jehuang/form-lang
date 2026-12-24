@@ -26,8 +26,10 @@ requires a declaration. For executable input, ordinary modes (including
 - For a full-state guarantee, use `Returns expected @image` (import
   `ProgramResult` first). This computes the price rather than asking you
   to supply one. For loops, `Finishes expected @image` (import `ProgramTotal`)
-  lets you prove a finite run for each input without a visit bound. To
-  guarantee a particular price too, use `Satisfies spec @image` (import
+  lets you prove a finite run for each input without a visit bound. To cap
+  instructions, loads, stores, branches and flushes separately, use
+  `Within spec @image` (import `ProgramBound`, see `FormLang/BoundBranch.form`).
+  To guarantee an exact price, use `Satisfies spec @image` (import
   `Program`). In each case define the result or specification before the
   theorem, use the literal type with no earlier program quotes, and give
   an axiom-free proof. The compiler authenticates the interpreter.

@@ -1,0 +1,57 @@
+import TenantIsolation
+system implements TenantProfile
+
+# Direction state: 0 drained, 1 failed, 2 empty, otherwise (end << 16)
+# plus the transferred prefix. A ready direction gets one data syscall
+# per sweep. Each endpoint belongs to exactly one direction, for life.
+const interrupted 0xfffffffffffffffc
+const wouldBlock 0xfffffffffffffff5
+
+proc tenantStop src dst status
+local a b
+a = call tenantClose src
+b = call tenantClose dst
+if a != 0 goto failed
+if b != 0 goto failed
+return status
+failed:
+return 1
+end
+
+proc tenantTurn src dst page state
+local count sent left p n result
+if state < 2 goto same
+if state != 2 goto flush
+n = call tenantRead src page 4096
+if n == interrupted goto same
+if n == wouldBlock goto same
+if n == 0 goto eof
+if n > 4096 goto failed
+result = n << 16
+return result
+flush:
+count = state >> 16
+sent = state & 65535
+if count > 4096 goto failed
+if sent >= count goto failed
+left = count - sent
+p = page + sent
+n = call tenantWrite dst p left
+if n == interrupted goto same
+if n == wouldBlock goto same
+if n == 0 goto failed
+if n > left goto failed
+if n == left goto complete
+result = state + n
+return result
+complete:
+return 2
+same:
+return state
+eof:
+result = call tenantStop src dst 0
+return result
+failed:
+result = call tenantStop src dst 1
+return result
+end

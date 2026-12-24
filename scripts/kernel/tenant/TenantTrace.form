@@ -1,0 +1,78 @@
+import TenantIsolation
+import TenantRunLaw
+
+# One completed command. The two implications say its postcondition
+# transformer really returns v in world t, not that it must succeed.
+def TObserved (V S : Type1) (op : TAction V S) (s : S) (v : V) (t : S) : Prop :=
+  forall (Z : Prop), ((forall (P : V -> S -> Prop), P v t -> op s P) ->
+    (forall (P : V -> S -> Prop), op s P -> P v t) -> Z) -> Z
+
+def TMatches (V S : Type1) (own other : S -> S -> Prop) (s t : S) (u : V) (x : S) (v : V) (y : S) : Prop :=
+  forall (P : V -> S -> V -> S -> Prop),
+    (forall (w : V) (a b : S), own a b -> other s a -> other t b -> P w a w b) -> P u x v y
+
+theorem tenantObservation (V S : Type1) (own other : S -> S -> Prop) (op : TAction V S)
+    (private : TIsolated V S own other op) (s t : S) (h : own s t) (u : V) (x : S) (v : V) (y : S)
+    (left : TObserved V S op s u x) (right : TObserved V S op t v y) :
+    TMatches V S own other s t u x v y :=
+  fun (P : V -> S -> V -> S -> Prop)
+    (agree : forall (w : V) (a b : S), own a b -> other s a -> other t b -> P w a w b) =>
+    let exact := fun (i : V) (a : S) => forall (Q : V -> S -> Prop), Q i a -> Q u x;
+    left (P u x v y) (fun (intro : forall (Q : V -> S -> Prop), Q u x -> op s Q)
+      (elim : forall (Q : V -> S -> Prop), op s Q -> Q u x) =>
+    right (P u x v y) (fun (introR : forall (Q : V -> S -> Prop), Q v y -> op t Q)
+      (elimR : forall (Q : V -> S -> Prop), op t Q -> Q v y) =>
+      elimR (P u x) (private s t h exact (P u x)
+        (fun (i : V) (a b : S) (ab : own a b) (sa : other s a) (tb : other t b) (e : exact i a) =>
+          e (fun (j : V) (d : S) => P j d i b) (agree i a b ab sa tb))
+        (intro exact (fun (Q : V -> S -> Prop) (q : Q u x) => q)))))
+
+# Remove arbitrary foreign transfers, not just whole completed batches.
+# Remaining calls use the same private direction and suspended cursor in
+# each run. Their two actual return values can be compared by the caller.
+# The cut law fixes the four capabilities and reinstalls the returned
+# cursors, not any values obtained from the other partition.
+def TProjection (V S : Type1) (own other : S -> S -> Prop) (l r : S) : Prop :=
+  forall (I : S -> S -> Prop),
+    (forall (a b : S), own a b -> I a b) ->
+    (forall (a b : S), I a b -> forall (op : TAction V S), TIsolated V S own other op ->
+      forall (u : V) (x : S) (v : V) (y : S), TObserved V S op a u x -> TObserved V S op b v y -> I x y) ->
+    (forall (a b : S), I a b -> forall (op : TAction V S), TIsolated V S other own op ->
+      forall (u : V) (x : S), TObserved V S op a u x -> I x b) -> I l r
+
+def TenantPurgeSpec : Prop :=
+  forall (V S : Type1) (own other : S -> S -> Prop), TReflexive S other ->
+    (forall (a b c : S), own a b -> own a c -> own b c) ->
+    forall (l r : S), TProjection V S own other l r -> own l r
+
+theorem tenantPurge : TenantPurgeSpec :=
+  fun (V S : Type1) (own other : S -> S -> Prop) (refl : TReflexive S other)
+    (couple : forall (a b c : S), own a b -> own a c -> own b c)
+    (l r : S) (prefix : TProjection V S own other l r) =>
+    prefix own (fun (a b : S) (h : own a b) => h)
+      (fun (a b : S) (h : own a b) (op : TAction V S) (iso : TIsolated V S own other op)
+        (u : V) (x : S) (v : V) (y : S) (left : TObserved V S op a u x) (right : TObserved V S op b v y) =>
+        tenantObservation V S own other op iso a b h u x v y left right
+          (fun (j : V) (p : S) (k : V) (q : S) => own p q)
+          (fun (w : V) (p q : S) (pq : own p q) (ap : other a p) (bq : other b q) => pq))
+      (fun (a b : S) (h : own a b) (op : TAction V S) (iso : TIsolated V S other own op)
+        (u : V) (x : S) (left : TObserved V S op a u x) =>
+        tenantObservation V S other own op iso a a (refl a) u x u x left left
+          (fun (j : V) (p : S) (k : V) (q : S) => own p b)
+          (fun (w : V) (p q : S) (pq : other p q) (ap : own a p) (aq : own a q) => couple a p b ap h))
+
+# The next observation after any such pair of prefixes agrees. Instantiating
+# P to equality of cursors allows the SAME turn to be selected next time.
+def TenantNextSpec : Prop :=
+  forall (V S : Type1) (own other : S -> S -> Prop), TReflexive S other ->
+    (forall (a b c : S), own a b -> own a c -> own b c) ->
+    forall (l r : S), TProjection V S own other l r ->
+      forall (op : TAction V S), TIsolated V S own other op ->
+      forall (u : V) (x : S) (v : V) (y : S), TObserved V S op l u x -> TObserved V S op r v y ->
+      TMatches V S own other l r u x v y
+
+theorem tenantNext : TenantNextSpec :=
+  fun (V S : Type1) (own other : S -> S -> Prop) (refl : TReflexive S other)
+    (couple : forall (a b c : S), own a b -> own a c -> own b c)
+    (l r : S) (prefix : TProjection V S own other l r) (op : TAction V S) (iso : TIsolated V S own other op) =>
+    tenantObservation V S own other op iso l r (tenantPurge V S own other refl couple l r prefix)

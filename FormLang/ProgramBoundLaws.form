@@ -1,0 +1,36 @@
+import ProgramBound
+import NatLin
+
+def prCeiling (expected : ProgState -> ProgState) (cap : ProgState -> Cost) : ProgSpec :=
+  fun (s : ProgState) => prOutcome (expected s) (cap s)
+
+def prExit (p : Program) (s u : ProgState) (n : Nat) (c : Cost) : Prop :=
+  Eq ProgStep (prWalk p n zero s) (prGo (prLen p) u c)
+
+theorem prExactWithin (spec : ProgSpec) (im : ImageFold) (h : Satisfies spec im) : Within spec im :=
+  fun (s : ProgState) (G : Prop) (k : forall (n : Nat) (c : Cost),
+      prExit (prDecode im) s (prFinal (spec s)) n c -> prBelow c (prBill (spec s)) -> G) =>
+    let a := prBill (spec s);
+    k (cInstr a) a (h s) (fun (r : RIx) => leb_refl (cget r a))
+
+theorem prWithinFinishes (spec : ProgSpec) (im : ImageFold) (h : Within spec im) :
+    Finishes (fun (s : ProgState) => prFinal (spec s)) im :=
+  fun (s : ProgState) (G : Prop) (k : forall (n : Nat) (c : Cost),
+      prExit (prDecode im) s (prFinal (spec s)) n c -> G) =>
+    h s G (fun (n : Nat) (c : Cost) (run : prExit (prDecode im) s (prFinal (spec s)) n c)
+      (bound : prBelow c (prBill (spec s))) => k n c run)
+
+theorem prLoosen (spec : ProgSpec) (im : ImageFold) (cap : ProgState -> Cost)
+    (h : Within spec im) (larger : forall (s : ProgState), prBelow (prBill (spec s)) (cap s)) :
+    Within (prCeiling (fun (s : ProgState) => prFinal (spec s)) cap) im :=
+  fun (s : ProgState) (G : Prop) (k : forall (n : Nat) (c : Cost),
+      prExit (prDecode im) s (prFinal (spec s)) n c -> prBelow c (cap s) -> G) =>
+    h s G (fun (n : Nat) (c : Cost) (run : prExit (prDecode im) s (prFinal (spec s)) n c)
+      (bound : prBelow c (prBill (spec s))) => k n c run (fun (r : RIx) =>
+        le_trans (cget r c) (cget r (prBill (spec s))) (cget r (cap s)) (bound r) (larger s r)))
+
+theorem prDerivedWithin (expected : ProgState -> ProgState) (im : ImageFold) (cap : ProgState -> Cost)
+    (h : Returns expected im)
+    (bound : forall (s : ProgState), prBelow (prActualBill (prDecode im) s) (cap s)) :
+    Within (prCeiling expected cap) im :=
+  prLoosen (prDerived expected im) im cap (prExactWithin (prDerived expected im) im h) bound

@@ -1,0 +1,126 @@
+import ReleaseCopy
+
+# Classify arbitrary CopyRun traces BEFORE applying the release boundary.
+# CopyExec already specifies a fixed fetch image. It would not explain why
+# that image is the unique shortest solution in the competitor language.
+def CopyGap (best h : HBytes) : Prop :=
+  ROr (HEq best h) (RLe (copy4 (copyLen best)) (copyLen h))
+theorem copyGapSame (h : HBytes) : CopyGap h h :=
+  fun (P : Prop) (same : HEq h h -> P) (long : RLe (copy4 (copyLen h)) (copyLen h) -> P) =>
+    same (hRefl h)
+theorem copyGapLong (best h : HBytes) (more : RLe (copy4 (copyLen best)) (copyLen h)) : CopyGap best h :=
+  fun (P : Prop) (same : HEq best h -> P) (long : RLe (copy4 (copyLen best)) (copyLen h) -> P) => long more
+theorem copyRoom (n : RNum) : RLe n (copy4 n) :=
+  fun (P : RNum -> Prop) (s : forall (x : RNum), P x -> P (rSucc x)) (p : P n) =>
+    s (rSucc (rSucc (rSucc n))) (s (rSucc (rSucc n)) (s (rSucc n) (s n p)))
+theorem copyAtLeast (best h : HBytes) (gap : CopyGap best h) : RLe (copyLen best) (copyLen h) :=
+  gap (RLe (copyLen best) (copyLen h))
+    (fun (same : HEq best h) => same (fun (t : HBytes) => RLe (copyLen best) (copyLen t)) (rLeRefl (copyLen best)))
+    (rLeTrans (copyLen best) (copy4 (copyLen best)) (copyLen h) (copyRoom (copyLen best)))
+
+# Each caller supplies the length step for its actual four-octet prefix.
+theorem copyGapPrefix (p best h : HBytes) (gap : CopyGap best h)
+    (lift : RLe (copy4 (copyLen best)) (copyLen h) ->
+      RLe (copy4 (copyLen (hCat p best))) (copyLen (hCat p h))) : CopyGap (hCat p best) (hCat p h) :=
+  gap (CopyGap (hCat p best) (hCat p h))
+    (fun (same : HEq best h) => same (fun (t : HBytes) => CopyGap (hCat p best) (hCat p t))
+      (copyGapSame (hCat p best)))
+    (fun (long : RLe (copy4 (copyLen best)) (copyLen h)) =>
+      copyGapLong (hCat p best) (hCat p h) (lift long))
+
+# ECALL alone is shortest. Changing x6 requires ADD as well. If x7 starts
+# nonzero, the ADD rule further requires a preceding clear of x7.
+def copyTail : HBytes := hCat copyAddBytes copyStopBytes
+def CopyDirty (r : RvRegs) : Prop := RNot (EqN (rvReadReg r rvCopyTmp) zeroN)
+def CopyShapes : CopyRel := fun (h : HBytes) (r t : RvRegs) => forall (P : Prop),
+  (CopyGap copyStopBytes h -> (CopyDiff r t rvCopyDst -> CopyGap copyTail h) ->
+    (CopyDiff r t rvCopyDst -> CopyDirty r -> CopyGap rvCopyBytes h) -> P) -> P
+theorem copyShapesEnd : CopyEnd CopyShapes :=
+  fun (r : RvRegs) (P : Prop) (k : CopyGap copyStopBytes copyStopBytes ->
+    (CopyDiff r r rvCopyDst -> CopyGap copyTail copyStopBytes) ->
+    (CopyDiff r r rvCopyDst -> CopyDirty r -> CopyGap rvCopyBytes copyStopBytes) -> P) =>
+    k (copyGapSame copyStopBytes)
+      (fun (diff : CopyDiff r r rvCopyDst) => diff (nat_refl (rvReadReg r rvCopyDst)) (CopyGap copyTail copyStopBytes))
+      (fun (diff : CopyDiff r r rvCopyDst) (dirty : CopyDirty r) =>
+        diff (nat_refl (rvReadReg r rvCopyDst)) (CopyGap rvCopyBytes copyStopBytes))
+theorem copyShapesLi : CopyLi CopyShapes :=
+  fun (h : HBytes) (r t : RvRegs) (ih : CopyShapes h (rvCopyMid r) t) (P : Prop)
+    (k : CopyGap copyStopBytes (hCat copyLiBytes h) ->
+      (CopyDiff r t rvCopyDst -> CopyGap copyTail (hCat copyLiBytes h)) ->
+      (CopyDiff r t rvCopyDst -> CopyDirty r -> CopyGap rvCopyBytes (hCat copyLiBytes h)) -> P) =>
+    ih P (fun (stop : CopyGap copyStopBytes h) (write : CopyDiff (rvCopyMid r) t rvCopyDst -> CopyGap copyTail h)
+      (both : CopyDiff (rvCopyMid r) t rvCopyDst -> CopyDirty (rvCopyMid r) -> CopyGap rvCopyBytes h) =>
+      k (copyGapLong copyStopBytes (hCat copyLiBytes h) (copyLift rFour (copyLen h) (copyAtLeast copyStopBytes h stop)))
+        (fun (diff : CopyDiff r t rvCopyDst) => copyGapLong copyTail (hCat copyLiBytes h)
+          (copyLift copy8 (copyLen h) (copyAtLeast copyTail h (write diff))))
+        (fun (diff : CopyDiff r t rvCopyDst) (dirty : CopyDirty r) =>
+          copyGapPrefix copyLiBytes copyTail h (write diff) (copyLift copy12 (copyLen h))))
+theorem copyShapesAdd : CopyAdd CopyShapes :=
+  fun (h : HBytes) (r t : RvRegs) (zero : EqN (rvReadReg r rvCopyTmp) zeroN)
+    (ih : CopyShapes h (copyPlus r) t) (P : Prop)
+    (k : CopyGap copyStopBytes (hCat copyAddBytes h) ->
+      (CopyDiff r t rvCopyDst -> CopyGap copyTail (hCat copyAddBytes h)) ->
+      (CopyDiff r t rvCopyDst -> CopyDirty r -> CopyGap rvCopyBytes (hCat copyAddBytes h)) -> P) =>
+    ih P (fun (stop : CopyGap copyStopBytes h) (write : CopyDiff (copyPlus r) t rvCopyDst -> CopyGap copyTail h)
+      (both : CopyDiff (copyPlus r) t rvCopyDst -> CopyDirty (copyPlus r) -> CopyGap rvCopyBytes h) =>
+      k (copyGapLong copyStopBytes (hCat copyAddBytes h) (copyLift rFour (copyLen h) (copyAtLeast copyStopBytes h stop)))
+        (fun (diff : CopyDiff r t rvCopyDst) => copyGapPrefix copyAddBytes copyStopBytes h stop (copyLift copy8 (copyLen h)))
+        (fun (diff : CopyDiff r t rvCopyDst) (dirty : CopyDirty r) => dirty zero (CopyGap rvCopyBytes (hCat copyAddBytes h))))
+
+# copyProbe has x6 = 0 and x5 = x7 = 1. One run already forces the
+# complete byte sequence or a cost gap of at least one instruction.
+theorem copyTaskGap (b : RBytes) (task : CopyTask b) :
+    ROr (REq RBytes copyActual b) (RLe rSixteen (rLength b)) :=
+  fun (P : Prop) (same : REq RBytes copyActual b -> P) (long : RLe rSixteen (rLength b) -> P) =>
+    task P (fun (h : HBytes) (bytes : REq RBytes (copyOctets h) b)
+      (runs : forall (r : RvRegs), CopyRun h r (rvCopyOut r))
+      (post : forall (r : RvRegs), RvCopyPost r (rvReadReg r rvCopySrc)) =>
+      runs copyProbe CopyShapes copyShapesEnd copyShapesLi copyShapesAdd P
+        (fun (stop : CopyGap copyStopBytes h)
+          (write : CopyDiff copyProbe (rvCopyOut copyProbe) rvCopyDst -> CopyGap copyTail h)
+          (both : CopyDiff copyProbe (rvCopyOut copyProbe) rvCopyDst -> CopyDirty copyProbe -> CopyGap rvCopyBytes h) =>
+          both (fun (e : EqN zeroN rvI) => nat_symm zeroN rvI e NonzeroN (fun (v : VoidP) => v))
+            (fun (e : EqN rvI zeroN) => e NonzeroN (fun (v : VoidP) => v)) P
+            (fun (eq : HEq rvCopyBytes h) => same (bytes (REq RBytes copyActual) (copyProjected h eq)))
+            (fun (more : RLe rSixteen (copyLen h)) => long (bytes (fun (s : RBytes) => RLe rSixteen (rLength s)) more))))
+
+# 16 <= 12 would imply 256 <= 255 by weakening to 15 and adding 240.
+theorem copyNotShorter (bad : RLe rSixteen copy12) : RFalse :=
+  vBelow (vLeftMono (rMul vnF rSixteen) (rIsMul vnF rSixteen vNatF vNat10) rSixteen vnF
+    (rLeTrans rSixteen vnC vnF bad vNibC))
+theorem copyShortest (b : RBytes) (task : CopyTask b) (short : RLe (rLength b) copy12) : REq RBytes copyActual b :=
+  copyTaskGap b task (REq RBytes copyActual b) (fun (eq : REq RBytes copyActual b) => eq)
+    (fun (more : RLe rSixteen (rLength b)) => copyNotShorter (rLeTrans rSixteen (rLength b) copy12 more short)
+      (REq RBytes copyActual b))
+
+# Pareto optimality on the sole metric excludes the long case. This proof
+# uses neither the fixed fetch relation nor the machine boundary witness.
+def CopyOptimal (b : RBytes) : Prop := RPareto RNum RNum CopyTag CopyTag copySize CopyOk b
+theorem copyParetoUnique (b : RBytes) (task : CopyTask b) (opt : CopyOptimal b) : REq RBytes copyActual b :=
+  copyTaskGap b task (REq RBytes copyActual b) (fun (eq : REq RBytes copyActual b) => eq)
+    (fun (more : RLe rSixteen (rLength b)) =>
+      opt rZero (rRefl RNum rZero) copyActual copyOk
+        (fun (m : RNum) (hm : CopyTag m) => copyBound b task) rZero (rRefl RNum rZero)
+        (rPair (RLe copy12 (rLength b)) (RNot (RLe (rLength b) copy12)) (copyBound b task)
+          (fun (back : RLe (rLength b) copy12) => copyNotShorter (rLeTrans rSixteen (rLength b) copy12 more back)))
+        (REq RBytes copyActual b))
+
+theorem copyOnly (b : RBytes) (cert : copySpec b) : REq RBytes copyActual b :=
+  rReferenceRelease RNum RNum CopyTag CopyTag copyModel CopyReference copyArch RFalse b cert copyView
+    (fun (P : RView RNum -> Prop) (h : P copyView) => h) (REq RBytes copyActual b)
+    (fun (cases : RExists RNum CopyTag) (limit : RIsNum rZero) (cy : RNaturalCycles RNum CopyTag copyCycles)
+      (co : RNaturalCost RNum RNum CopyTag CopyTag copySize) (bo : RNaturalCost RNum RNum CopyTag CopyTag copySize)
+      (gl : RNaturalCost RNum RNum CopyTag CopyTag copyGlue)
+      (ob : RObligations RNum RNum CopyTag CopyTag RFalse b CopyFun CopySafe copyCycles copySize copySize copyGlue CopyBoundary) =>
+      ob (REq RBytes copyActual b) (fun (ok : CopyOk b) (opt : CopyOptimal b)
+        (boundary : forall (i : RNum), CopyTag i -> CopyBoundary i b)
+        (ac : RAccounted RNum RNum CopyTag CopyTag copySize copySize copyGlue b)
+        (fast : RFalse -> RFastest RNum CopyTag copyCycles CopyOk b)
+        (free : RSafetyZeroCost RNum RNum CopyTag CopyTag copySize copyCycles CopyFun CopyOk) =>
+        copyParetoUnique b (rLeft (CopyTask b) (forall (i : RNum), CopyTag i -> CopyTask b)
+          (rRight (RArtifact b) (RAnd (CopyTask b) (forall (i : RNum), CopyTag i -> CopyTask b))
+            (rLeft (CopyFun b) (CopySafe b) ok))) opt))
+theorem copySpecExact (b : RBytes) : RAnd (copySpec b -> REq RBytes copyActual b)
+    (REq RBytes copyActual b -> copySpec b) :=
+  rPair (copySpec b -> REq RBytes copyActual b) (REq RBytes copyActual b -> copySpec b)
+    (copyOnly b) (fun (eq : REq RBytes copyActual b) => eq copySpec copyLiteral)

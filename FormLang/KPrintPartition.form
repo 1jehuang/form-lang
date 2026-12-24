@@ -1,0 +1,109 @@
+import KPrintShared
+# One table computed against ALL rows. Only witnesses use the assigned sublist.
+def KjNode : Type := Prod N KfMarksN
+def kjPresent : KgTable -> Bit := optionRec (List KjNode) (fun (z : KgTable) => Bit) no (fun (ns : List KjNode) => yes)
+def kjFirst : List KsSlice -> N -> KgCaller -> KrRowN -> KjNode -> Bit := fun (S : List KsSlice) (sz : N) (t : KgCaller) (r : KrRowN) (n : KjNode) =>
+  andB (krCarriesN n (bV t) r) (krPrintsN (kcDecodeE S sz) n)
+def kjHit : List KsSlice -> N -> KgCaller -> KgTable -> KrRowN -> Bit := fun (S : List KsSlice) (sz : N) (t : KgCaller) (o : KgTable) (r : KrRowN) =>
+  optionRec (List KjNode) (fun (z : KgTable) => Bit) no (any KjNode (kjFirst S sz t r)) o
+def kjCached : List KsSlice -> N -> KgCaller -> List KrRowN -> KgTable -> Bit := fun (S : List KsSlice) (sz : N) (t : KgCaller) (xs : List KrRowN) (o : KgTable) =>
+  andB (kjPresent o) (all KrRowN (kjHit S sz t o) xs)
+def kjBody : List KsSlice -> N -> List KrRowN -> KgCaller -> List KrRowN -> Bit := fun (S : List KsSlice) (sz : N) (rows : List KrRowN) (t : KgCaller) (xs : List KrRowN) =>
+  kjCached S sz t xs (krTableN S sz t rows)
+def kjAdmission : List KsSlice -> N -> List KrRowN -> Bit := fun (S : List KsSlice) (sz : N) (rows : List KrRowN) =>
+  all KrRowN (kgAccept S sz (kpAdmitN S sz)) rows
+
+theorem kj_and (a b : Bit) (x : Holds a) (y : Holds b) : Holds (andB a b) :=
+  mpr (Holds (andB a b)) (And (Holds a) (Holds b)) (holds_andB a b) (@and_intro (Holds a) (Holds b) x y)
+theorem kj_left (a b : Bit) (x : Holds a) : Holds (orB a b) :=
+  mpr (Holds (orB a b)) (Or (Holds a) (Holds b)) (holds_orB a b) (@or_inl (Holds a) (Holds b) x)
+theorem kj_right (a b : Bit) (y : Holds b) : Holds (orB a b) :=
+  mpr (Holds (orB a b)) (Or (Holds a) (Holds b)) (holds_orB a b) (@or_inr (Holds a) (Holds b) y)
+theorem kj_step (a b c d : Bit) (f : Holds a -> Holds b) (g : Holds c -> Holds d) (h : Holds (orB a c)) : Holds (orB b d) :=
+  mp (Holds (orB a c)) (Or (Holds a) (Holds c)) (holds_orB a c) h (Holds (orB b d))
+    (fun (x : Holds a) => kj_left b d (f x)) (fun (y : Holds c) => kj_right b d (g y))
+def kjPair : (KjNode -> Bit) -> (KjNode -> Bit) -> KjNode -> Bit := fun (p q : KjNode -> Bit) (n : KjNode) => andB (p n) (q n)
+theorem kj_flip (p q : KjNode -> Bit) : forall (xs : List KjNode), Holds (any KjNode (kjPair p q) xs) -> Holds (any KjNode (kjPair q p) xs) :=
+  lind KjNode (fun (xs : List KjNode) => Holds (any KjNode (kjPair p q) xs) -> Holds (any KjNode (kjPair q p) xs)) (fun (h : Holds no) => h)
+    (fun (x : KjNode) (xs : List KjNode) (ih : Holds (any KjNode (kjPair p q) xs) -> Holds (any KjNode (kjPair q p) xs)) =>
+      kj_step (kjPair p q x) (kjPair q p x) (any KjNode (kjPair p q) xs) (any KjNode (kjPair q p) xs)
+        (fun (k : Holds (andB (p x) (q x))) => kj_and (q x) (p x) (kr_and2 (p x) (q x) k) (kr_and1 (p x) (q x) k)) ih)
+def kjOld : List KsSlice -> N -> KgCaller -> KrRowN -> KgTable -> Bit := fun (S : List KsSlice) (sz : N) (t : KgCaller) (r : KrRowN) =>
+  optionRec (List KjNode) (fun (z : KgTable) => Bit) no (fun (ns : List KjNode) => any KjNode (fun (n : KjNode) => andB (krPrintsN (kcDecodeE S sz) n) (krCarriesN n (bV t) r)) ns)
+theorem kj_old (S : List KsSlice) (sz : N) (t : KgCaller) (r : KrRowN) : forall (o : KgTable), Holds (kjHit S sz t o r) -> Holds (kjOld S sz t r o) :=
+  optionInd (List KjNode) (fun (o : KgTable) => Holds (kjHit S sz t o r) -> Holds (kjOld S sz t r o)) (fun (h : Holds no) => h)
+    (kj_flip (fun (n : KjNode) => krCarriesN n (bV t) r) (krPrintsN (kcDecodeE S sz)))
+
+theorem kj_prepend (p q : KrRowN -> Bit) (f : forall (x : KrRowN), Holds (p x) -> Holds (q x)) (ys : List KrRowN) (hy : Holds (all KrRowN q ys)) : forall (xs : List KrRowN), Holds (all KrRowN p xs) -> Holds (all KrRowN q (append KrRowN xs ys)) :=
+  lind KrRowN (fun (xs : List KrRowN) => Holds (all KrRowN p xs) -> Holds (all KrRowN q (append KrRowN xs ys))) (fun (h : Holds yes) => hy)
+    (fun (x : KrRowN) (xs : List KrRowN) (ih : Holds (all KrRowN p xs) -> Holds (all KrRowN q (append KrRowN xs ys))) (h : Holds (andB (p x) (all KrRowN p xs))) =>
+      kj_and (q x) (all KrRowN q (append KrRowN xs ys)) (f x (kr_and1 (p x) (all KrRowN p xs) h)) (ih (kr_and2 (p x) (all KrRowN p xs) h)))
+def kjBoth : (KrRowN -> Bit) -> (KrRowN -> Bit) -> KrRowN -> Bit := fun (p q : KrRowN -> Bit) (x : KrRowN) => andB (p x) (q x)
+theorem kj_zip (p q : KrRowN -> Bit) : forall (xs : List KrRowN), Holds (all KrRowN p xs) -> Holds (all KrRowN q xs) -> Holds (all KrRowN (kjBoth p q) xs) :=
+  lind KrRowN (fun (xs : List KrRowN) => Holds (all KrRowN p xs) -> Holds (all KrRowN q xs) -> Holds (all KrRowN (kjBoth p q) xs)) (fun (a b : Holds yes) => a)
+    (fun (x : KrRowN) (xs : List KrRowN) (ih : Holds (all KrRowN p xs) -> Holds (all KrRowN q xs) -> Holds (all KrRowN (kjBoth p q) xs)) (a : Holds (andB (p x) (all KrRowN p xs))) (b : Holds (andB (q x) (all KrRowN q xs))) =>
+      kj_and (andB (p x) (q x)) (all KrRowN (kjBoth p q) xs)
+        (kj_and (p x) (q x) (kr_and1 (p x) (all KrRowN p xs) a) (kr_and1 (q x) (all KrRowN q xs) b))
+        (ih (kr_and2 (p x) (all KrRowN p xs) a) (kr_and2 (q x) (all KrRowN q xs) b)))
+
+def kjFound : List KsSlice -> N -> List KrRowN -> KrRowN -> Bit := fun (S : List KsSlice) (sz : N) (rows : List KrRowN) (r : KrRowN) =>
+  any KgCaller (krHitN S sz rows r) kcBodiesN
+def kjOk : List KsSlice -> N -> List KrRowN -> KgCaller -> Bit := fun (S : List KsSlice) (sz : N) (rows : List KrRowN) (t : KgCaller) => kjPresent (krTableN S sz t rows)
+theorem kj_ok (S : List KsSlice) (sz : N) (rows : List KrRowN) (t : KgCaller) (xs : List KrRowN) (h : Holds (kjBody S sz rows t xs)) : Holds (kjOk S sz rows t) :=
+  kr_and1 (kjOk S sz rows t) (all KrRowN (kjHit S sz t (krTableN S sz t rows)) xs) h
+theorem kj_add (S : List KsSlice) (sz : N) (rows : List KrRowN) (t : KgCaller)
+  (inc : forall (p : KgCaller -> Bit), Holds (p t) -> Holds (any KgCaller p kcBodiesN))
+  (xs ys : List KrRowN) (h : Holds (kjBody S sz rows t xs)) (hy : Holds (all KrRowN (kjFound S sz rows) ys)) :
+  Holds (all KrRowN (kjFound S sz rows) (append KrRowN xs ys)) :=
+  kj_prepend (kjHit S sz t (krTableN S sz t rows)) (kjFound S sz rows)
+    (fun (r : KrRowN) (k : Holds (kjHit S sz t (krTableN S sz t rows) r)) => inc (krHitN S sz rows r) (kj_old S sz t r (krTableN S sz t rows) k)) ys hy xs
+    (kr_and2 (kjOk S sz rows t) (all KrRowN (kjHit S sz t (krTableN S sz t rows)) xs) h)
+
+# Project the four callers from the same deployed interface as krCheckN.
+# The final conjunction checks the entire spine, including the empty tail.
+def kjHead : List KgCaller -> KgCaller := lrec KgCaller (fun (xs : List KgCaller) => KgCaller) (pair N (Prod N N) nz (pair N N nz nz)) (fun (x : KgCaller) (xs : List KgCaller) (z : KgCaller) => x)
+def kjTail : List KgCaller -> List KgCaller := lrec KgCaller (fun (xs : List KgCaller) => List KgCaller) (nilL KgCaller) (fun (x : KgCaller) (xs z : List KgCaller) => xs)
+def kjT0 : KgCaller := kjHead kcBodiesN
+def kjT1 : KgCaller := kjHead (kjTail kcBodiesN)
+def kjT2 : KgCaller := kjHead (kjTail (kjTail kcBodiesN))
+def kjT3 : KgCaller := kjHead (kjTail (kjTail (kjTail kcBodiesN)))
+theorem kj_in0 (p : KgCaller -> Bit) (h : Holds (p kjT0)) : Holds (any KgCaller p kcBodiesN) :=
+  kj_left (p kjT0) (orB (p kjT1) (orB (p kjT2) (orB (p kjT3) no))) h
+theorem kj_in1 (p : KgCaller -> Bit) (h : Holds (p kjT1)) : Holds (any KgCaller p kcBodiesN) :=
+  kj_right (p kjT0) (orB (p kjT1) (orB (p kjT2) (orB (p kjT3) no)))
+    (kj_left (p kjT1) (orB (p kjT2) (orB (p kjT3) no)) h)
+theorem kj_in2 (p : KgCaller -> Bit) (h : Holds (p kjT2)) : Holds (any KgCaller p kcBodiesN) :=
+  kj_right (p kjT0) (orB (p kjT1) (orB (p kjT2) (orB (p kjT3) no)))
+    (kj_right (p kjT1) (orB (p kjT2) (orB (p kjT3) no))
+    (kj_left (p kjT2) (orB (p kjT3) no) h))
+theorem kj_in3 (p : KgCaller -> Bit) (h : Holds (p kjT3)) : Holds (any KgCaller p kcBodiesN) :=
+  kj_right (p kjT0) (orB (p kjT1) (orB (p kjT2) (orB (p kjT3) no)))
+    (kj_right (p kjT1) (orB (p kjT2) (orB (p kjT3) no))
+    (kj_right (p kjT2) (orB (p kjT3) no)
+    (kj_left (p kjT3) no h)))
+theorem kj_four (p : KgCaller -> Bit) (a : Holds (p kjT0)) (b : Holds (p kjT1)) (c : Holds (p kjT2)) (d : Holds (p kjT3)) : Holds (all KgCaller p kcBodiesN) :=
+  kj_and (p kjT0) (andB (p kjT1) (andB (p kjT2) (andB (p kjT3) yes))) a
+    (kj_and (p kjT1) (andB (p kjT2) (andB (p kjT3) yes)) b
+      (kj_and (p kjT2) (andB (p kjT3) yes) c (kj_and (p kjT3) yes d holds_yes)))
+def kjRows : List KrRowN -> List KrRowN -> List KrRowN -> List KrRowN -> List KrRowN := fun (a b c d : List KrRowN) =>
+  append KrRowN a (append KrRowN b (append KrRowN c (append KrRowN d (nilL KrRowN))))
+theorem kj_cover (S : List KsSlice) (sz : N) (rows a b c d : List KrRowN)
+  (ha : Holds (kjBody S sz rows kjT0 a)) (hb : Holds (kjBody S sz rows kjT1 b))
+  (hc : Holds (kjBody S sz rows kjT2 c)) (hd : Holds (kjBody S sz rows kjT3 d)) :
+  Holds (all KrRowN (kjFound S sz rows) (kjRows a b c d)) :=
+  kj_add S sz rows kjT0 kj_in0 a (append KrRowN b (append KrRowN c (append KrRowN d (nilL KrRowN)))) ha
+    (kj_add S sz rows kjT1 kj_in1 b (append KrRowN c (append KrRowN d (nilL KrRowN))) hb
+      (kj_add S sz rows kjT2 kj_in2 c (append KrRowN d (nilL KrRowN)) hc
+        (kj_add S sz rows kjT3 kj_in3 d (nilL KrRowN) hd holds_yes)))
+theorem kj_partition (S : List KsSlice) (sz : N) (a b c d : List KrRowN)
+  (adm : Holds (kjAdmission S sz (kjRows a b c d)))
+  (ha : Holds (kjBody S sz (kjRows a b c d) kjT0 a)) (hb : Holds (kjBody S sz (kjRows a b c d) kjT1 b))
+  (hc : Holds (kjBody S sz (kjRows a b c d) kjT2 c)) (hd : Holds (kjBody S sz (kjRows a b c d) kjT3 d)) :
+  Holds (krCheckN S sz (kjRows a b c d)) :=
+  kj_and (all KgCaller (kjOk S sz (kjRows a b c d)) kcBodiesN)
+    (all KrRowN (kjBoth (kpAcceptsN S sz) (kjFound S sz (kjRows a b c d))) (kjRows a b c d))
+    (kj_four (kjOk S sz (kjRows a b c d))
+      (kj_ok S sz (kjRows a b c d) kjT0 a ha) (kj_ok S sz (kjRows a b c d) kjT1 b hb)
+      (kj_ok S sz (kjRows a b c d) kjT2 c hc) (kj_ok S sz (kjRows a b c d) kjT3 d hd))
+    (kj_zip (kpAcceptsN S sz) (kjFound S sz (kjRows a b c d)) (kjRows a b c d) adm
+      (kj_cover S sz (kjRows a b c d) a b c d ha hb hc hd))
