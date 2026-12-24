@@ -105,7 +105,7 @@ ELF; only the publisher can also compare the actual assembler inputs.
    The two raw calls and every generated row enter
    [one ordered script](../scripts/kernel/machine/BoundRows.form).
 
-Example counts for the 273-procedure build, not substitutes for proofs:
+Historical counts for the 273-procedure build, not substitutes for proofs:
 
 | What the gate checks | Count |
 | --- | ---: |
@@ -191,8 +191,9 @@ supervisor's loaded-execution result.
 ### From checked declarations to one loaded execution
 
 [BindLoaded](../scripts/kernel/machine/BindLoaded.form) uses the four load
-segments, not just `.text`. In the example the header contributes 276
-file bytes, executable memory 133,323, read-only data 912 and initialized
+segments, not just `.text`. In the [278-procedure build](RESIDENT.md#verify-the-linked-supervisor)
+the header contributes 276 file bytes, executable memory 134,569,
+read-only data 912 and initialized
 writable data 88. The zero-fill obligation extends to `0x1b7008`. The
 1,727-byte prefix and the generated body join at `0x1006bf`. The first
 CALL at `0x100206` targets `0x100da5`.
