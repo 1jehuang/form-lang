@@ -1,0 +1,255 @@
+import SleepLayout
+import DevicePlans
+system implements DeviceContract
+space lineBuf 64
+space delay 16
+string doneMsg "FORM CONTROL DONE"
+string alphabet "0123456789abcdef"
+
+proc record key value
+local base p b table count digit n r
+base = addr lineBuf
+p = base
+copy:
+b = load8 key
+if b == 0 goto number
+store8 p b
+p = p + 1
+key = key + 1
+goto copy
+number:
+table = addr alphabet
+count = 16
+digits:
+digit = value >> 60
+digit = table + digit
+b = load8 digit
+store8 p b
+p = p + 1
+value = value << 4
+count = count - 1
+if count != 0 goto digits
+store8 p 10
+p = p + 1
+n = p - base
+r = call raw 1 1 base n 0
+if r != n goto bad
+return 0
+bad:
+return 1
+end
+
+space info 256
+space fdPath 32
+string filePath "/dev/shm/form-check"
+string payload "Form"
+string sysPath "/sys"
+string sysType "sysfs"
+string procPath "/proc"
+string procType "proc"
+string devPath "/dev"
+string devType "devtmpfs"
+string devOpts "mode=0755,size=4m"
+string shmPath "/dev/shm"
+string tmpType "tmpfs"
+string shmOpts "mode=01777"
+string runPath "/run"
+string runOpts "mode=0755,size=20%,nr_inodes=800k"
+string cgPath "/sys/fs/cgroup"
+string cgType "cgroup2"
+string cgOpts "nsdelegate,memory_recursiveprot"
+
+# Build backwards from NUL. Signed-int fd needs at most ten digits.
+proc descriptor n
+local p d
+p = addr fdPath
+p = p + 31
+store8 p 0
+digits:
+d = n % 10
+n = n / 10
+d = d + 48
+p = p - 1
+store8 p d
+if n != 0 goto digits
+p = p - 2
+store16 p 0x2f64
+p = p - 4
+store32 p 0x662f666c
+p = p - 8
+store64 p 0x65732f636f72702f
+return p
+end
+
+proc mounted kind target flags opts path expected
+local r buf v
+r = call attach kind target flags opts
+if r != 0 goto bad
+buf = addr info
+store64 buf 0
+r = call raw 137 path buf 0 0
+if r != 0 goto bad
+v = load64 buf
+if v != expected goto bad
+return 1
+bad:
+return 0
+end
+
+proc endpoint target
+local buf r v
+buf = addr info
+store64 buf 0
+r = call raw 89 target buf 5 0
+if r != 4 goto bad
+v = load32 buf
+if v != 0x7379732f goto bad
+return 1
+bad:
+return 0
+end
+
+proc expired fd target
+local buf r missing
+r = call raw 3 fd 0 0 0
+if r != 0 goto bad
+buf = addr info
+r = call raw 89 target buf 5 0
+missing = 0 -% 2
+if r != missing goto bad
+return 1
+bad:
+return 0
+end
+proc roundTrip
+local cwd path text buf fd n r v
+cwd = 0 -% 100
+path = addr filePath
+text = addr payload
+buf = addr info
+fd = call raw 257 cwd path 193 384
+if fd > 0x7fffffff goto bad
+n = call raw 1 fd text 4 0
+r = call raw 3 fd 0 0 0
+if n != 4 goto bad
+if r != 0 goto bad
+store64 buf 0
+fd = call raw 257 cwd path 0 0
+if fd > 0x7fffffff goto bad
+store64 buf 0
+n = call raw 0 fd buf 5 0
+r = call raw 3 fd 0 0 0
+if n != 4 goto bad
+if r != 0 goto bad
+v = load32 buf
+if v != 0x6d726f46 goto bad
+r = call raw 263 cwd path 0 0
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+string kpid "DEVICE pid="
+string kuid "DEVICE uid="
+string kproc "DEVICE proc="
+string klink "DEVICE link="
+string ksys "DEVICE sys="
+string kdev "DEVICE dev="
+string kshm "DEVICE shm="
+string krun "DEVICE run="
+string kcg "DEVICE cgroup="
+string kstale "DEVICE stale="
+
+proc shared
+local path kind opts r ok
+path = addr shmPath
+call raw 83 path 1023 0 0
+kind = addr tmpType
+opts = addr shmOpts
+r = call mounted kind path 16777222 opts path 0x1021994
+if r != 1 goto bad
+ok = call roundTrip
+return ok
+bad:
+return 0
+end
+
+proc observe
+local pid uid cwd key r path kind opts value fd target link sys stale base p
+pid = call raw 39 0 0 0 0
+if pid != 1 goto refuse
+uid = call raw 102 0 0 0 0
+if uid != 0 goto refuse
+key = addr kpid
+r = call record key pid
+if r != 0 goto refuse
+key = addr kuid
+r = call record key uid
+if r != 0 goto refuse
+path = addr procPath
+kind = addr procType
+value = call mounted kind path 0 0 path 0x9fa0
+key = addr kproc
+r = call record key value
+if r != 0 goto refuse
+path = addr sysPath
+kind = addr sysType
+cwd = 0 -% 100
+fd = call raw 257 cwd path 0x2a0000 0
+if fd > 0x7fffffff goto refuse
+target = call descriptor fd
+link = call endpoint target
+sys = call mounted kind target 0 0 path 0x62656572
+stale = call expired fd target
+key = addr klink
+r = call record key link
+if r != 0 goto refuse
+key = addr ksys
+r = call record key sys
+if r != 0 goto refuse
+path = addr devPath
+kind = addr devType
+opts = addr devOpts
+value = call mounted kind path 16777218 opts path 0x1021994
+key = addr kdev
+r = call record key value
+if r != 0 goto refuse
+value = call shared
+key = addr kshm
+r = call record key value
+if r != 0 goto refuse
+path = addr runPath
+kind = addr tmpType
+opts = addr runOpts
+value = call mounted kind path 16777222 opts path 0x1021994
+key = addr krun
+r = call record key value
+if r != 0 goto refuse
+path = addr cgPath
+kind = addr cgType
+opts = addr cgOpts
+value = call mounted kind path 14 opts path 0x63677270
+key = addr kcg
+r = call record key value
+if r != 0 goto refuse
+key = addr kstale
+r = call record key stale
+if r != 0 goto refuse
+base = addr lineBuf
+key = addr doneMsg
+r = call raw 1 1 key 17 0
+if r != 17 goto refuse
+store8 base 10
+r = call raw 1 1 base 1 0
+if r != 1 goto refuse
+p = addr delay
+store64 p 1
+p = p + 8
+store64 p 0
+p = addr delay
+call raw 35 p 0 0 0
+return 0
+refuse:
+return 1
+end

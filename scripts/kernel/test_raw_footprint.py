@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from raw_footprint import EFI, MOUNT, SOCKET, ROOT, audit, collect, packed, quote, stage_banks
+from raw_footprint import DEVICE, EFI, MOUNT, SOCKET, ROOT, audit, collect, packed, quote, stage_banks
 
 SEED = ROOT / 'form'
 
@@ -22,7 +22,7 @@ class RawFootprint(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit(bad, catalog)
         audit(rows, catalog)
-        self.assertEqual(len(rows), 19)
+        self.assertEqual(len(rows), 20)
         boot = rows[16]
         self.assertEqual(boot['path'], 'scripts/xps/BootEntry.form')
         self.assertEqual(boot['tape'], 'ciixZiiiiiiixt')
@@ -32,11 +32,15 @@ class RawFootprint(unittest.TestCase):
         self.assertEqual(rows[17]['path'], 'scripts/xps/MountEntry.form')
         self.assertEqual(rows[17]['tape'], 'ciixZiiiiiiixtiiiiiixt')
         with self.assertRaises(ValueError):
-            audit(rows[:17] + [dict(rows[17], tape=boot['tape']), rows[18]], catalog)
+            audit(rows[:17] + [dict(rows[17], tape=boot['tape']), *rows[18:]], catalog)
         self.assertEqual(rows[18]['path'], str(SOCKET))
         self.assertEqual(rows[18]['tape'], 'ciixZiiiiiiixtiixt')
         with self.assertRaises(ValueError):
-            audit(rows[:17] + [rows[18], rows[17]], catalog)
+            audit(rows[:17] + [rows[18], rows[17], rows[19]], catalog)
+        self.assertEqual(rows[19]['path'], str(DEVICE))
+        self.assertEqual(rows[19]['tape'], 'ciixZiiiiiiixtiiiixt')
+        with self.assertRaises(ValueError):
+            audit(rows[:18] + [rows[19], rows[18]], catalog)
         self.assertEqual(rows[15]['path'], 'scripts/kernel/EfiEntry.form')
         self.assertEqual([Path(r['path']).stem for r in rows[9:15]],
                          ['RunHost', 'BindHost', 'MonitorHost', 'SealHost', 'PackHost', 'BankHost'])
@@ -65,6 +69,24 @@ class RawFootprint(unittest.TestCase):
                           ('lidt bootIDTR', 'T'), ('iretq', 'L'), ('hlt', 'H'),
                           ('rdtsc', 'K'), ('mov 160-120(%rsp),%rsp', 'W')]:
             self.assertEqual(effects[line], tag)
+
+    def test_device(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'device.s'
+            subprocess.run([SEED, '--assembly', DEVICE, out], cwd=ROOT, check=True,
+                           stdout=subprocess.DEVNULL)
+            data = out.read_bytes()
+        row = quote(DEVICE, data)
+        self.assertEqual(row['tape'], 'ciixZiiiiiiixtiiiixt')
+        self.assertEqual(row['exports'], {'deviceEntry': 0, 'raw': 5, 'attach': 14})
+        packed(row)
+        with self.assertRaisesRegex(ValueError, 'changed device probe assembly'):
+            quote(DEVICE, data.replace(b'$165, %eax', b'$60, %eax'))
+        with self.assertRaises(ValueError):
+            quote(DEVICE, data.replace(b'mov %rdx, %r10', b'mov %rcx, %r10'))
+        with self.assertRaisesRegex(ValueError, 'unexpected'):
+            quote(DEVICE, data.replace(b'$165, %eax', b'$165, %rax'))
+        self.assertEqual(quote(DEVICE, data), row)
 
     def test_socket(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -24,6 +24,7 @@ MOUNTS = dict(pid=1, uid=0, **{'mount_' + fs: 0 for fs in MAGIC},
               **{call + '_' + fs: magic for fs, magic in MAGIC.items() for call in ('statfs', 'fstatfs')},
               ids=1, status=1, mounts=1, procs=1, run=1, proc_create=-2)
 SOCKETS = dict(pid=1, uid=0, names=1, data=1, reuse=1, path=1, netlink=1, event=1)
+DEVICES = dict(pid=1, uid=0, proc=1, link=1, sys=1, dev=1, shm=1, run=1, cgroup=1, stale=1)
 ARCH_INIT = br'''#!/bin/sh
 set -eu
 printf 'ARCH PID=%s\n' "$$"
@@ -107,6 +108,10 @@ def sockets(data):
     return _records(data, b'SOCKET ', SOCKETS)
 
 
+def devices(data):
+    return _records(data, b'DEVICE ', DEVICES)
+
+
 def shell(data):
     clean = normalize(data)
     markers = (b'ARCH PID=1', b'ARCH CONSOLE', b'ARCH PIPE', b'FORM CONTROL DONE')
@@ -131,12 +136,13 @@ def service(data):
 
 def _inputs(work, pkg):
     root = pkg.parents[1]
-    for name in ('loader', 'observer', 'mounts', 'sockets'):
+    for name in ('loader', 'observer', 'mounts', 'sockets', 'devices'):
         (work / name).mkdir()
     loader = efi_kernel.loader(root, work / 'loader')
     observer = efi_kernel.observer(root, work / 'observer')
     client = efi_kernel.mount_observer(root, work / 'mounts')
     ipc = efi_kernel.socket_observer(root, work / 'sockets')
+    devices_init = efi_kernel.device_observer(root, work / 'devices')
     flat = efi_kernel.supervisor(pkg)
     arch = arch_userspace.files()
     # Seed only directories. No positive evidence file or mock devices.
@@ -144,6 +150,7 @@ def _inputs(work, pkg):
     cases = {'abi': ({'/init': observer, **dirs}, records),
              'mounts': ({'/init': client, **dirs}, mounts),
              'sockets': ({'/init': ipc, '/tmp': None, **dirs}, sockets),
+             'devices': ({'/init': devices_init, '/proc': None, '/sys': None, '/run': None}, devices),
              'arch': ({'/init': ARCH_INIT, **arch}, shell),
              'systemd': (init_files(arch), service)}
     return loader, flat, cases
@@ -167,6 +174,7 @@ def check(work, pkg):
                 (name == 'abi' and (want['pid'] != 1 or any(want[k] for k in KEYS[1:]))) or
                 (name == 'mounts' and want != MOUNTS) or
                 (name == 'sockets' and want != SOCKETS) or
+                (name == 'devices' and want != DEVICES) or
                 (name == 'arch' and (want['release'] != host or want['uid'] != 0))):
             raise RuntimeError(f'Linux control failed: {name} {want}')
         status, out, err, log = efi_guest.boot(work, loader, flat, initrd)
@@ -183,7 +191,7 @@ def check(work, pkg):
             failures.append(f'{name}: Form guest exited {status}')
         else:
             got = parse(out)
-            if name in ('abi', 'mounts', 'sockets'):
+            if name in ('abi', 'mounts', 'sockets', 'devices'):
                 failures.extend(f'{name}.{k}: Linux={want[k]} Form={got[k]}' for k in want if want[k] != got[k])
             elif (want['uid'], want['systemd']) != (got['uid'], got['systemd']):
                 failures.append('Arch init identity or systemd binary mismatch')

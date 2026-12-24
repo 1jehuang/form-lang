@@ -33,6 +33,7 @@ WORK = {
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
     'MountContract': '4d189b3138416fcb6e65b70c67c4a99588955ba0ae163a26e73ddf81274633df',
     'SocketContract': 'd6c9f3bd204ebee15a5d881093f2f99a0559671d8f4a84aa9231ec9de09e4fa9',
+    'DeviceContract': '1e3777bb3f23d5842479ea9773f947499a6b482042c78d6b70ee7828b87f1ae4',
 }
 DATA = b'''
 .section .rodata
@@ -194,6 +195,16 @@ def socket_observer(root, work):
                    ('SocketEntry', 'SocketProbe'), ('XpsWords', 'SleepLayout', 'SocketPlans'), 282)
     require(digest(elf) == '896c525b04768919950f6aee6a92fe2a7c78623d09cdb6ca89922386fb3f51da',
             'unreviewed socket probe ELF')
+    return elf
+
+
+def device_observer(root, work):
+    """Return the machine-checked Device workload as inert bytes."""
+    pin = '8f6bcac42853e1fc726996527befa86304222e06406f29b7ed05b17fd264c322'
+    elf, _ = _link(root, work, Path(__file__).resolve().parent, 'DeviceContract', pin,
+                   ('DeviceEntry', 'DeviceProbe'), ('XpsWords', 'SleepLayout', 'DevicePlans'), 221)
+    require(digest(elf) == 'dc9efb317cbe972d6d61a8e789952a3750245f88fbd7a30f9124908fddb73aa6',
+            'unreviewed device probe ELF')
     return elf
 
 
