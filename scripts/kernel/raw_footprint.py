@@ -540,6 +540,21 @@ mov %rcx, %rdx
 mov %r8, %r10
 xor %r8d, %r8d""", BOOT_EFFECTS)
 
+NOTICE = Path('scripts/xps/NoticeEntry.form')
+NOTICE_EFFECTS = {(64, op): BOOT_EFFECTS[64, op] for op in """call fk_0_observe
+mov %rax, %rdi
+mov $60, %eax
+syscall
+ud2
+mov %rdi, %rax
+mov %rsi, %rdi
+mov %rdx, %rsi
+mov %rcx, %rdx
+mov %r8, %r10
+xor %r8d, %r8d
+xor %r9d, %r9d
+ret""".splitlines()}
+
 DEVICE = Path("scripts/xps/DeviceEntry.form")
 DEVICE_EFFECTS = BOOT_EFFECTS.copy()
 add(64, "i", """mov %rcx, %r8
@@ -643,7 +658,8 @@ jz efiUnsupported""", EFI_EFFECTS)
 def quote(path, data):
     efi = Path(path) == EFI
     effects = {EFI: EFI_EFFECTS, BOOT: BOOT_EFFECTS, MOUNT: MOUNT_EFFECTS,
-               SOCKET: SOCKET_EFFECTS, DEVICE: DEVICE_EFFECTS}.get(Path(path), EFFECTS)
+               SOCKET: SOCKET_EFFECTS, DEVICE: DEVICE_EFFECTS,
+               NOTICE: NOTICE_EFFECTS}.get(Path(path), EFFECTS)
     labels, exports, instructions, tags = {}, {}, [], []
     section, bits = '.text', 64  # GNU as initial section
     for line in data.decode('ascii').splitlines():
@@ -690,6 +706,8 @@ def quote(path, data):
         raise ValueError(f'{path}: changed device probe assembly')
     if Path(path) == SOCKET and digest != 'fb642b5a1344fcc54f8d6af98314024c33308870418926c532f6d97c12b4478f':
         raise ValueError(f'{path}: changed socket probe assembly')
+    if Path(path) == NOTICE and digest != 'c0c98acd996adaf81bc4560bac2827f2e6ce5627fc1230d6c0ce5408f1836927':
+        raise ValueError(f'{path}: changed notice probe assembly')
     return dict(path=str(path), sha256=digest, tape=''.join(tags),
                 exports=exports, labels=labels, instructions=instructions)
 
@@ -763,7 +781,8 @@ def collect(seed):
         paths.remove(MOUNT)
         paths.remove(SOCKET)
         paths.remove(DEVICE)
-        for index, path in enumerate([*paths, *banks, EFI, BOOT, MOUNT, SOCKET, DEVICE]):
+        paths.remove(NOTICE)
+        for index, path in enumerate([*paths, *banks, EFI, BOOT, MOUNT, SOCKET, DEVICE, NOTICE]):
             if path in banks and batch.exists():
                 out = batch / (path.stem + '.s')
             else:

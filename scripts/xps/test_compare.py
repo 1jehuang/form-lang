@@ -101,22 +101,26 @@ class Receipts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare.sockets(bad)
 
-    def test_devices(self):
+    def test_required_fields(self):
         done = b'FORM CONTROL DONE\n'
-        lines = [f'DEVICE {k}={v:016x}\n'.encode() for k, v in compare.DEVICES.items()]
-        out = b''.join(lines)
-        self.assertEqual(compare.devices(out + done), compare.DEVICES)
-        for row in lines:
-            with self.assertRaises(ValueError):
-                compare.devices(out.replace(row, b'') + done)
-            self.assertNotEqual(compare.devices(out.replace(row, row[:-2] + b'2\n') + done), compare.DEVICES)
+        for name, prefix in [('devices', 'DEVICE'), ('notices', 'NOTICE')]:
+            _, _, parse, expected = compare.PROBES[name]
+            lines = [f'{prefix} {k}={v:016x}\n'.encode() for k, v in expected.items()]
+            out = b''.join(lines)
+            self.assertEqual(parse(out + done), expected)
+            for row in lines:
+                with self.assertRaises(ValueError):
+                    parse(out.replace(row, b'') + done)
+                self.assertNotEqual(parse(out.replace(row, row[:-2] + b'2\n') + done), expected)
 
     def test_observer(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             work = Path(tmp)
             root = guest_build.snapshot(work)
-            for stem, observer, entry in [('Socket', efi.socket_observer, 'receive'),
-                                          ('Device', efi.device_observer, 'attach')]:
+            probes = [('Socket', efi.socket_observer, 'receive', 14),
+                      ('Device', efi.device_observer, 'attach', 14),
+                      ('Notice', efi.notice_observer, 'raw', 5)]
+            for stem, observer, entry, pc in probes:
                 with self.subTest(probe=stem), tempfile.TemporaryDirectory(dir=tmp) as d:
                     directory = Path(d)
                     data = observer(root, directory)
@@ -126,10 +130,10 @@ class Receipts(unittest.TestCase):
                              for unit in ('Entry', 'Probe')]
                     report = (directory / 'boot.work').read_bytes()
                     # Changing one opcode, deleting the syscall effect or moving
-                    # the second adapter must all invalidate the linked witness.
+                    # the exported adapter must all invalidate the linked witness.
                     export = f'raw {entry} module=1 pc='.encode()
                     for old, new in [(b'ops=xQz', b'ops=xRz'), (b'xt\nraw ', b'it\nraw '),
-                                     (export + b'14', export + b'13')]:
+                                     (export + str(pc).encode(), export + str(pc - 1).encode())]:
                         with self.subTest(old=old):
                             self.assertIn(old, report)
                             with self.assertRaisesRegex(ValueError, 'wrong boot'):
@@ -149,6 +153,8 @@ class Receipts(unittest.TestCase):
                 ('Socket', 'SocketProbe', 'if r != busy', 'if r == busy', 'names'),
                 ('Device', 'DeviceProbe', 'if r != missing', 'if r == missing', 'expired'),
                 ('Device', 'DeviceProbe', '0x2a0000', '0x20000', 'observe'),
+                ('Notice', 'NoticeProbe', 'store64 mask 512', 'store64 mask 256', 'signals'),
+                ('Notice', 'NoticeProbe', 'fd wd 32768', 'fd wd 2', 'changes'),
             ]:
                 with self.subTest(old=old), tempfile.TemporaryDirectory(dir=tmp) as d:
                     stage = Path(d)

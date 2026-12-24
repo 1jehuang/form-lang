@@ -34,6 +34,7 @@ WORK = {
     'MountContract': '4d189b3138416fcb6e65b70c67c4a99588955ba0ae163a26e73ddf81274633df',
     'SocketContract': 'd6c9f3bd204ebee15a5d881093f2f99a0559671d8f4a84aa9231ec9de09e4fa9',
     'DeviceContract': '1e3777bb3f23d5842479ea9773f947499a6b482042c78d6b70ee7828b87f1ae4',
+    'NoticeContract': '353d58399d393db6c6a631ebbf68254174ac0e45d8d462cf101ead1334fdb7ee',
 }
 DATA = b'''
 .section .rodata
@@ -205,6 +206,16 @@ def device_observer(root, work):
                    ('DeviceEntry', 'DeviceProbe'), ('XpsWords', 'SleepLayout', 'DevicePlans'), 221)
     require(digest(elf) == 'dc9efb317cbe972d6d61a8e789952a3750245f88fbd7a30f9124908fddb73aa6',
             'unreviewed device probe ELF')
+    return elf
+
+
+def notice_observer(root, work):
+    """Return the machine-checked Notice workload as inert bytes."""
+    pin = '730a09667cfe31240b19867d9136459dbbda28c681a4f82697d49ae968318853'
+    elf, _ = _link(root, work, Path(__file__).resolve().parent, 'NoticeContract', pin,
+                   ('NoticeEntry', 'NoticeProbe'), ('XpsWords', 'SleepLayout', 'NoticePlans'), 171)
+    require(digest(elf) == '6fbb8fa6de4f8474d87902b44f40f526b2efb13d51f108e1bddbde993ff617f5',
+            'unreviewed notice probe ELF')
     return elf
 
 

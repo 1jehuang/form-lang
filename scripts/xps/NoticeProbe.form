@@ -1,0 +1,184 @@
+import SleepLayout
+import NoticePlans
+system implements NoticeContract
+space lineBuf 64
+string doneMsg "FORM CONTROL DONE"
+string key0 "NOTICE pid="
+string key1 "NOTICE uid="
+string sigKey "NOTICE signalfd="
+string fileKey "NOTICE inotify="
+string item "/tmp/item"
+string alphabet "0123456789abcdef"
+space pollBuf 8
+space maskBuf 8
+space oldMask 8
+space info 128
+space change 16
+
+proc record key value
+local base p b table count digit n r
+base = addr lineBuf
+p = base
+copy:
+b = load8 key
+if b == 0 goto number
+store8 p b
+p = p + 1
+key = key + 1
+goto copy
+number:
+table = addr alphabet
+count = 16
+digits:
+digit = value >> 60
+digit = table + digit
+b = load8 digit
+store8 p b
+p = p + 1
+value = value << 4
+count = count - 1
+if count != 0 goto digits
+store8 p 10
+p = p + 1
+n = p - base
+r = call raw 1 1 base n 0
+if r != n goto bad
+return 0
+bad:
+return 1
+end
+
+proc ready fd
+local p r v
+p = addr pollBuf
+store32 p fd
+p = p + 4
+store32 p 1
+p = addr pollBuf
+r = call raw 7 p 1 0 0
+if r != 1 goto bad
+p = p + 6
+v = load16 p
+if v != 1 goto bad
+return 1
+bad:
+return 0
+end
+
+# Block bit 9 before sending SIGUSR1 to ourselves.
+proc signals pid
+local mask old fd buf r v neg again
+mask = addr maskBuf
+old = addr oldMask
+store64 mask 512
+r = call raw 14 0 mask old 8
+if r != 0 goto bad
+neg = 0 -% 1
+fd = call raw 289 neg mask 8 2048
+if fd > 2147483647 goto bad
+r = call raw 62 pid 10 0 0
+if r != 0 goto bad
+r = call ready fd
+if r != 1 goto bad
+buf = addr info
+r = call raw 0 fd buf 128 0
+if r != 128 goto bad
+v = load32 buf
+if v != 10 goto bad
+again = 0 -% 11
+r = call raw 0 fd buf 128 0
+if r != again goto bad
+r = call raw 3 fd 0 0 0
+if r != 0 goto bad
+r = call raw 14 2 old 0 8
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# File watches have no name, even for IN_IGNORED.
+proc notice fd wd expected
+local buf p r v
+buf = addr change
+r = call raw 0 fd buf 16 0
+if r != 16 goto bad
+v = load32 buf
+if v != wd goto bad
+p = buf + 4
+v = load32 p
+if v != expected goto bad
+p = buf + 12
+v = load32 p
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc changes
+local fd path f wd r buf again
+fd = call raw 294 2048 0 0 0
+if fd > 2147483647 goto bad
+path = addr item
+f = call raw 2 path 193 384 0
+if f > 2147483647 goto bad
+wd = call raw 254 fd path 2 0
+if wd > 2147483647 goto bad
+if wd == 0 goto bad
+r = call raw 1 f path 1 0
+if r != 1 goto bad
+r = call ready fd
+if r != 1 goto bad
+r = call notice fd wd 2
+if r != 1 goto bad
+r = call raw 255 fd wd 0 0
+if r != 0 goto bad
+r = call notice fd wd 32768
+if r != 1 goto bad
+buf = addr change
+again = 0 -% 11
+r = call raw 0 fd buf 16 0
+if r != again goto bad
+r = call raw 3 f 0 0 0
+if r != 0 goto bad
+r = call raw 3 fd 0 0 0
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc observe
+local pid uid r key v base
+pid = call raw 39 0 0 0 0
+if pid != 1 goto refuse
+uid = call raw 102 0 0 0 0
+if uid != 0 goto refuse
+key = addr key0
+r = call record key pid
+if r != 0 goto refuse
+key = addr key1
+r = call record key uid
+if r != 0 goto refuse
+v = call signals pid
+if v != 1 goto refuse
+key = addr sigKey
+r = call record key v
+if r != 0 goto refuse
+v = call changes
+if v != 1 goto refuse
+key = addr fileKey
+r = call record key v
+if r != 0 goto refuse
+key = addr doneMsg
+r = call raw 1 1 key 17 0
+if r != 17 goto refuse
+base = addr lineBuf
+store8 base 10
+r = call raw 1 1 base 1 0
+if r != 1 goto refuse
+return 0
+refuse:
+return 1
+end
