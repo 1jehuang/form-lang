@@ -1,0 +1,78 @@
+import NativeLiteralExpand
+import BitVec
+import Rv64Sem
+import X86Core
+
+# Reflect the two signed fit checks and rounded division in binary.
+theorem ld_pow : forall (k : Nat), Eq Nat (val (pow2N k)) (r6p k) :=
+  fun (k : Nat) => @eq_trans Nat (val (pow2N k)) (pow2 k) (r6p k)
+    (natInd (fun (j : Nat) => Eq Nat (val (pow2N j)) (pow2 j)) (eq_refl one)
+      (fun (j : Nat) (ih : Eq Nat (val (pow2N j)) (pow2 j)) => @eq_congr Nat Nat (val (pow2N j)) (pow2 j) twice ih) k)
+    (@eq_symm Nat (r6p k) (pow2 k) (nle_r6p_pow2 k))
+theorem ld_lt (x : N) (k : Nat) (h : LenOk k x) : Lt (val x) (r6p k) :=
+  @eq_subst Nat (pow2 k) (r6p k) (fun (p : Nat) => Lt (val x) p) (@eq_symm Nat (r6p k) (pow2 k) (nle_r6p_pow2 k))
+    (bn_below_lt (val x) (pow2 k) (len_below k x h))
+theorem ld_ge (x : N) (k : Nat) (h : Holds (xle (pow2N k) x)) : Le (r6p k) (val x) :=
+  @eq_subst Nat (val (pow2N k)) (r6p k) (fun (p : Nat) => Le p (val x)) (ld_pow k)
+    (@eq_subst Bit (xle (pow2N k) x) (leb (val (pow2N k)) (val x)) Holds (xle_val (pow2N k) x) h)
+theorem ld_no (x p : Nat) (h : Le p x) : Eq Bit (leb (succ x) p) no :=
+  bit_split (leb (succ x) p) (fun (b : Bit) => Eq Bit b no)
+    (fun (y : Lt x p) => lt_irrefl x (Eq Bit yes no) (le_trans (succ x) p x y h))
+    (fun (n : Same (leb (succ x) p) no) => eq_refl no)
+def ldSum : N -> N := fun (x : N) => nadd x (pow2N r6n11)
+theorem ld_round (x q : N) (h : Holds (neq (shrK r6n12 (ldSum x)) q)) : Eq Nat (nleR0 (val x)) (val q) :=
+  let a := ldSum x;
+  let k := r6n12;
+  have e : Eq Nat (val a) (add (val x) r6H) := @eq_trans Nat (val a) (add (val x) (val (pow2N r6n11))) (add (val x) r6H)
+    (nadd_sound x (pow2N r6n11)) (@eq_congr Nat Nat (val (pow2N r6n11)) r6H (add (val x)) (ld_pow r6n11));
+  @eq_subst Nat (val a) (add (val x) r6H) (fun (t : Nat) => Eq Nat (natDiv t r6K) (val q)) e
+    (@eq_subst Nat (pow2 k) r6K (fun (p : Nat) => Eq Nat (natDiv (val a) p) (val q)) (@eq_symm Nat r6K (pow2 k) (nle_r6p_pow2 k))
+      (@eq_trans Nat (natDiv (val a) (pow2 k)) (val (shrK k a)) (val q)
+        (@and_left (Eq Nat (natDiv (val a) (pow2 k)) (val (shrK k a))) (Eq Nat (natMod (val a) (pow2 k)) (val (lowK k a))) (bn_dm k a))
+        (neq_sound (shrK k a) q h)))
+theorem ld_zero (x : N) (b : Bit) (h : Eq Bit (beq (val (lowK c12 x)) zero) b) : Eq Bit (beq (riMod (ofNat (val x)) r6K) zero) b :=
+  let k := c12;
+  @eq_subst Nat (val (lowK k x)) (natMod (val x) (pow2 k)) (fun (t : Nat) => Eq Bit (beq t zero) b)
+    (@eq_symm Nat (natMod (val x) (pow2 k)) (val (lowK k x))
+      (@and_right (Eq Nat (natDiv (val x) (pow2 k)) (val (shrK k x))) (Eq Nat (natMod (val x) (pow2 k)) (val (lowK k x))) (bn_dm k x))) h
+
+# Expose just the branches, without evaluating a unary immediate.
+def ldBranch : Nat -> Nat -> Int -> Bit -> R6L := fun (d f : Nat) (v : Int) (b : Bit) =>
+  pick (Bit -> R6L) b (fun (u : Bit) => r6cons (rlui d (r6hi32 v)) (r6opt d (r6lo32 v)))
+    (fun (u : Bit) => r6app (liS d f (r6hiS v)) (r6cons (rslli d d r6n12) (r6optA d (r6loS v)))) yes
+def ldLen : Nat -> Nat -> Int -> Nat -> Prop := fun (d f : Nat) (v : Int) (n : Nat) => Eq Nat (r6len (liS d f v)) n
+theorem ld_branch (d f x : Nat) (s b : Bit) (n : Nat) (h : Le r6H x) (t : Eq Bit (leb (succ x) r6h31) b)
+    (e : Eq Nat (r6len (ldBranch d f (nleView s x) b)) n) : ldLen d (succ f) (nleView s x) n :=
+  let v := nleView s x;
+  @eq_subst Bit no (r6fits v r6n12) (fun (z : Bit) => Eq Nat (r6len (r6liPick d (liS d f) v z)) n)
+    (@eq_symm Bit (r6fits v r6n12) no (@eq_trans Bit (r6fits v r6n12) (leb (succ x) r6H) no (nle_fits r6n12 x s) (ld_no x r6H h)))
+    (@eq_subst Bit b (r6fits v r6n32) (fun (z : Bit) => Eq Nat (r6len (ldBranch d f v z)) n)
+      (@eq_symm Bit (r6fits v r6n32) b (@eq_trans Bit (r6fits v r6n32) (leb (succ x) r6h31) b (nle_fits r6n32 x s) t)) e)
+def ldCost : Bit -> Nat := fun (b : Bit) => succ (pick Nat b zero one)
+theorem ld_opt (i : RI) : forall (b : Bit), Eq Nat (succ (r6len (pick R6L b r6nil (r61 i)))) (ldCost b) :=
+  bitInd (fun (b : Bit) => Eq Nat (succ (r6len (pick R6L b r6nil (r61 i)))) (ldCost b)) (eq_refl one) (eq_refl two)
+theorem ld_mid (d f x : Nat) (s b : Bit) (h : Le r6H x) (t : Lt x r6h31) (z : Eq Bit (beq (riMod (nleView s x) r6K) zero) b) :
+    ldLen d (succ f) (nleView s x) (ldCost b) :=
+  let v := nleView s x;
+  let l := r6lo32 v;
+  ld_branch d f x s yes (ldCost b) h (t (fun (u : Bit) => Eq Bit (leb (succ x) r6h31) u) (eq_refl (leb (succ x) r6h31)))
+    (@eq_subst Bit (zeqb l (ofNat zero)) b (fun (u : Bit) => Eq Nat (succ (r6len (r6opt d l))) (ldCost u))
+      (@eq_trans Bit (zeqb l (ofNat zero)) (beq (riMod v r6K) zero) b (nle_lo32_zeq v) z) (ld_opt (raddiw d d l) (zeqb l (ofNat zero))))
+theorem ld_big (d f x : Nat) (s b : Bit) (n : Nat) (h : Le r6H x) (t : Le r6h31 x) (m : Lt x nleM)
+    (z : Eq Bit (beq (riMod (nleView s x) r6K) zero) b) (q : Nat) (r : Eq Nat (nleR0 x) q)
+    (ih : ldLen d f (nleView s (pick Nat s (pred q) q)) n) : ldLen d (succ f) (nleView s x) (add (ldCost b) n) :=
+  let v := nleView s x;
+  let l := r6loS v;
+  let a := liS d f (r6hiS v);
+  let c := r6cons (rslli d d r6n12) (r6optA d l);
+  have ea : Eq Nat (r6len a) n := @eq_subst Int (nleView s (nleNext nleR0 s x)) (r6hiS v) (fun (u : Int) => ldLen d f u n)
+    (@eq_symm Int (r6hiS v) (nleView s (nleNext nleR0 s x)) (nle_hiS_next nleR0 nle_r0_spec s x h m))
+    (@eq_subst Nat q (nleR0 x) (fun (u : Nat) => ldLen d f (nleView s (pick Nat s (pred u) u)) n) (@eq_symm Nat (nleR0 x) q r) ih);
+  have ec : Eq Nat (r6len c) (ldCost b) := @eq_subst Bit (zeqb l (ofNat zero)) b (fun (u : Bit) => Eq Nat (r6len c) (ldCost u))
+    (@eq_trans Bit (zeqb l (ofNat zero)) (beq (riMod v r6K) zero) b (nle_loS_zeq v) z) (ld_opt (raddi d d l) (zeqb l (ofNat zero)));
+  ld_branch d f x s no (add (ldCost b) n) h (ld_no x r6h31 t)
+    (@eq_trans Nat (r6len (r6app a c)) (add (r6len c) (r6len a)) (add (ldCost b) n) (r6len_app c a) (cong_add ec ea))
+
+theorem ld_pos (d x n : Nat) (h : Lt x nleM) (e : ldLen d r6n12 (ofNat x) n) : ldLen d r6n12 (r6toS64 x) n :=
+  @eq_subst Bit yes (leb (succ x) nleM) (fun (b : Bit) => ldLen d r6n12 (pick Int b (ofNat x) (subNN x r6W)) n)
+    (h (fun (b : Bit) => Eq Bit b (leb (succ x) nleM)) (eq_refl (leb (succ x) nleM))) e
