@@ -1,5 +1,7 @@
 """Run from repo root after building public artifacts. Never execute a candidate."""
+from functools import lru_cache
 import hashlib
+import os
 from pathlib import Path
 import re
 import shutil
@@ -31,6 +33,33 @@ def locate(path, symbol):
         if kind == 1 and va <= addr < va + size:
             return off + addr - va, p + (24 if small else 4)
     raise AssertionError(symbol)
+
+
+@lru_cache(maxsize=1)
+def binder_baseline(pid, compiler, digest, arch, sources):
+    # Cache only a complete successful run. The exact source snapshot
+    # includes LinkProfile and every transitive proof. The PID forces
+    # fresh admission after a fork. Never compile mutations here.
+    modules = arch.split()[1:]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for name, data in sources:
+            (root / name).write_bytes(data)
+        out = root / 'assembly'
+        out.mkdir()
+        good = subprocess.run([compiler, '--assembly-set', '--architecture', arch,
+                               'BindArguments.form', out], cwd=root, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if good.returncode or 'target=x86-64-system' not in good.stdout:
+            raise AssertionError(good.stdout)
+        if hashlib.sha256(compiler.read_bytes()).digest() != digest:
+            raise AssertionError('compiler changed during admission')
+        if sorted(p.name for p in out.iterdir()) != sorted(m + '.s' for m in modules):
+            raise AssertionError('assembly set does not match production modules')
+        assembly = {m: (out / (m + '.s')).read_bytes() for m in modules}
+        if not all(assembly.values()):
+            raise AssertionError('empty binder assembly')
+        return frozenset(good.stdout.splitlines()), assembly
 
 
 class LinkedBytes(unittest.TestCase):
@@ -172,39 +201,47 @@ class LinkedBytes(unittest.TestCase):
         # plan. Acknowledge each new hash in this disposable fixture only:
         # rejection must come from the actual proof, not a stale hash.
         target = order[0]
+        sources = tuple((p.name, p.read_bytes()) for p in sorted(CHECK.parent.glob('*.form')))
+        snapshot = dict(sources)
         for stem in (*order, 'LinkProfile'):
             file = stem + '.form'
-            shutil.copyfile(CHECK.parent / file, self.work / file)
+            (self.work / file).write_bytes(snapshot[file])
         arch, = re.findall(r"^    architecture='(2:[^']+)'$", CHECK.read_text(), re.M)
         profile = self.work / 'LinkProfile.form'
         template = profile.read_text()
+        self.assertEqual(arch.split()[1:], re.findall(r'^module (\w+) ', template, re.M))
+        compiler = Path('form').resolve()
+        digest = hashlib.sha256(compiler.read_bytes()).digest()
         # Several independent modules can be challenged in the same test.
         out = self.work / (target + '.checked.s')
 
-        def compile_binder(*, baseline=False):
+        def revised_profile():
             # The import order is deliberate. Check the positive control
             # against the actual production pin before exercising changes.
             h = hashlib.sha256()
             for stem in order:
                 h.update(stem.encode() + b'\0' + (self.work / (stem + '.form')).read_bytes() + b'\0')
-            revised = re.sub(r'^module ' + target + r' [0-9a-f]{64}$',
-                             'module ' + target + ' ' + h.hexdigest(),
-                             template, flags=re.M)
-            profile.write_text(revised)
+            revised, count = re.subn(r'^module ' + target + r' [0-9a-f]{64}$',
+                                     'module ' + target + ' ' + h.hexdigest(),
+                                     template, flags=re.M)
+            self.assertEqual(count, 1)
+            return revised
+
+        self.assertEqual(template, revised_profile())
+        self.assertEqual(arch.split()[0], '2:' + hashlib.sha256(profile.read_bytes()).hexdigest())
+        checked, assembly = binder_baseline(os.getpid(), compiler, digest, arch, sources)
+        for receipt in receipts:
+            self.assertTrue(f'checked {receipt} by term' in checked, receipt)
+        saved = assembly[target]
+        out.write_bytes(saved)
+
+        def compile_binder():
+            profile.write_text(revised_profile())
             key = '2:' + hashlib.sha256(profile.read_bytes()).hexdigest()
-            if baseline:
-                self.assertEqual(template, revised)
-                self.assertEqual(arch.split()[0], key)
-            return subprocess.run([Path('form').resolve(), '--assembly', '--architecture',
+            self.assertEqual(hashlib.sha256(compiler.read_bytes()).digest(), digest)
+            return subprocess.run([compiler, '--assembly', '--architecture',
                                    key + ' ' + arch.split(' ', 1)[1], target + '.form', out],
                                   cwd=self.work, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-
-        good = compile_binder(baseline=True)
-        self.assertEqual(good.returncode, 0, good.stdout)
-        for receipt in receipts:
-            self.assertIn(f'checked {receipt} by term', good.stdout)
-        saved = out.read_bytes()
-        self.assertTrue(saved)
 
         def challenge(theorem, *changes):
             # Re-pin every altered file, including any locally adjusted
@@ -226,6 +263,7 @@ class LinkedBytes(unittest.TestCase):
                 self.assertIn(f'declaration {theorem} failed type checking', run.stdout)
                 self.assertEqual(out.read_bytes(), saved)
             finally:
+                profile.write_text(template)
                 for file, original in originals.items():
                     file.write_text(original)
 

@@ -1,0 +1,93 @@
+"""Run with python3 -B scripts/kernel/test_raw_footprint.py PATH_TO_FORM."""
+import hashlib
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from raw_footprint import ROOT, audit, collect, quote
+
+SEED = ROOT / 'form'
+
+
+class RawFootprint(unittest.TestCase):
+    def test_actual(self):
+        rows = collect(SEED)
+        catalog = (ROOT / 'bootstrap/architecture.form').read_text()
+        audit(rows, catalog)
+        changed = dict(rows[0], tape='Z' + rows[0]['tape'][1:])
+        for bad in (rows[:-1], rows + rows[:1], [changed, *rows[1:]]):
+            with self.assertRaises(ValueError):
+                audit(bad, catalog)
+        audit(rows, catalog)
+        modules = {Path(row['path']).stem: row for row in rows}
+        self.assertTrue({'Vertical', 'Entry', 'FpEntry', 'BindHost', 'form_copy_from_user',
+                         'HandoffEntry', 'MapEntry', 'ProbeEntry'} <= modules.keys())
+        for row in rows:
+            self.assertEqual(len(row['tape']), len(row['instructions']))
+            self.assertNotIn('@{', ''.join(row['instructions']))
+        copy = modules['form_copy_from_user']
+        self.assertEqual(copy['exports'], {'copyUser': 0})
+        self.assertEqual(copy['labels']['userLoad'], 4)
+        self.assertEqual(copy['labels']['userTable'], 12)
+        self.assertEqual(copy['instructions'][0], 'movabs $8, %r8')
+        self.assertEqual(copy['tape'], 'iiiq8heeijit')
+        self.assertEqual(modules['Vertical']['tape'], 'iiiYt')
+        self.assertEqual(modules['ProbeEntry']['tape'].count('A'), 2)
+        entry = modules['Entry']
+        effects = dict(zip(entry['instructions'], entry['tape']))
+        for line, tag in [('rep movsb', 'M'), ('rep stosb', 'B'), ('rep stosq', 'Q'),
+                          ('repe scasq', 'R'), ('rep outsb', 'O'), ('lgdt bootGDTR', 'D'),
+                          ('lidt bootIDTR', 'T'), ('iretq', 'L'), ('hlt', 'H'),
+                          ('rdtsc', 'K'), ('mov 160-120(%rsp),%rsp', 'W')]:
+            self.assertEqual(effects[line], tag)
+
+    def test_reject(self):
+        prefix = b'.text\nfk_0_example:\n'
+        for bad in [b'.byte 0x90', b'.code32\nret', b'lgdt bootGDTR', b'rep movsq',
+                    b'call *(%rdi)', b'pop %rsp', b'ret; syscall', b'fk_1_example:\nret',
+                    b'.data\nret', b'ret\nfk_1_end:', b'.long 0x1f80', b'']:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                quote('example', prefix + bad)
+
+    def test_source_binding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'Vertical.form'
+            for name in ('Vertical.form', 'VerticalBounds.form'):
+                shutil.copyfile(ROOT / 'examples/levenshtein' / name, Path(tmp) / name)
+            original = source.read_bytes()
+            results = []
+            profile = source.with_name('VerticalBounds.form')
+            template = profile.read_bytes()
+            changed = original.replace(b'machine ret', b'machine ud2')
+
+            def pin(data):
+                return hashlib.sha256(b'Vertical\0' + data + b'\0').hexdigest().encode()
+
+            self.assertIn(pin(original), template)
+            for i, content in enumerate([original, changed, changed, original]):
+                profile.write_bytes(template.replace(pin(original), pin(content)) if i == 2 else template)
+                source.write_bytes(content)
+                out = Path(tmp) / f'{i}.s'
+                run = subprocess.run([SEED, '--assembly', source, out], capture_output=True)
+                if i in (1, 2):
+                    self.assertNotEqual(run.returncode, 0)
+                    error = (b'architecture source closure differs' if i == 1 else
+                             b'invalid, cyclic or excessive architecture flow')
+                    self.assertIn(error, run.stdout + run.stderr)
+                    self.assertFalse(out.exists())
+                    continue
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                data = out.read_bytes()
+                row = quote(source.name, data)
+                self.assertEqual(row['sha256'], hashlib.sha256(data).hexdigest())
+                results.append(row)
+            self.assertEqual(results[0], results[1])
+
+
+if __name__ == '__main__':
+    if len(sys.argv) > 1:
+        SEED = Path(sys.argv.pop(1)).resolve()
+    unittest.main()

@@ -1,0 +1,594 @@
+"""Independent audit of expanded architecture-2 raw assembly, not a verifier.
+
+Tags describe explicit effects on successful execution, not timings or bounds.
+Register operations i, address e, branch j/q, call c, return t, divide v.
+Data reads 1/2/4/8, stores a/b/d/h, stack slots r/w, qword RMW m/u
+(data/stack), push p, pop o, memory push P, stack adjust S, pivot N or W
+(from stack). D/T descriptor reads 6/10, F/G FP write/read 512, Y store 32.
+M/B/Q/R/O repeat copy bytes/store bytes/store qwords/scan qwords/output bytes
+for actual completed count. I/U/V port in8/out8/out32. K environment, A
+indirect call, J far jump, L iretq (five words), x/X syscall/sysret, H halt,
+Z invalid opcode. Faults, interrupts and world responses remain external.
+"""
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+# Deliberately finite: new operand forms require review, even for known opcodes.
+EFFECTS = {}
+
+
+def add(bits, tag, lines):
+    for line in lines.splitlines():
+        if (bits, line) in EFFECTS:
+            raise ValueError(f'ambiguous instruction: {line}')
+        EFFECTS[bits, line] = tag
+
+
+DIRECTIVES = set(""".balign 16
+.balign 4
+.balign 4096
+.balign 8
+.bss
+.data
+.globl _start
+.globl bootDir
+.globl bootHigh
+.globl bootLeaves
+.globl bootLow
+.globl bootMap
+.globl bootRoot
+.globl bootStack
+.globl cpuSignature
+.globl efi_main
+.globl fk_0_kClock
+.globl fk_0_kGetFS
+.globl fk_0_kGetGS
+.globl fk_0_kIdle
+.globl fk_0_kRoot
+.globl fk_0_readFault
+.globl fk_1_burstBytes
+.globl fk_1_kEnter
+.globl fk_1_kHalt
+.globl fk_1_kInvalidate
+.globl fk_1_kLoadFP
+.globl fk_1_kSaveFP
+.globl fk_1_kSetFS
+.globl fk_1_kSetGS
+.globl fk_1_kSwitch
+.globl fk_1_putByte
+.globl fk_1_wallRead
+.globl fk_2_fpRawRead
+.globl fk_2_fpRawWrite
+.globl fk_2_getEntropy
+.globl fk_3_debugBytes
+.globl fk_3_fpOnStack
+.globl fk_3_kCopy
+.globl fk_3_kFill
+.globl fk_3_kPrefix
+.globl fk_3_kSetWords
+.globl fk_4_bindIO
+.globl form_copy_from_user
+.long 0x1badb002,3,0xe4524ffb
+.long 0x1f80
+.long userDone - (userTable + 4)
+.long userLoad - (userTable + 0)
+.quad 0
+.quad 0,0x00af9a000000ffff,0x00cf92000000ffff
+.quad 0x0000890000000067,0
+.quad 0x00cff2000000ffff,0x00affa000000ffff
+.quad bootGDT
+.quad bootIDT
+.quad reply
+.text
+.word 527
+.word 55
+.zero 104
+.zero 12 - 8
+.zero 12288
+.zero 256
+.zero 262144
+.zero 32
+.zero 4096
+.zero 528
+.zero 65536
+.zero 8192""".splitlines())
+add(32, "D", """lgdt bootGDTR""")
+add(32, "J", """ljmp $8,$bootLong""")
+add(32, "K", """cli
+mov %cr0,%eax
+mov %eax,%cr0
+mov %eax,%cr3
+mov %eax,%cr4
+rdmsr
+wrmsr""")
+add(32, "d", """mov %eax,(%edi)
+mov %edx,4(%edi)
+movl $0x80000000,4(%edi)
+movl $0x80000000,bootMap+12
+movl $0x80000000,bootMap+4
+movl $bootDir+7,bootLow
+movl $bootHigh+3,bootRoot+2048
+movl $bootLeaves+3,bootDir
+movl $bootLeaves+3,bootMap
+movl $bootLeaves+4099,bootDir+8
+movl $bootLeaves+4099,bootMap+8
+movl $bootLow+7,bootRoot
+movl $bootMap+3,bootHigh
+movl $bootMap+4099,bootHigh+8
+movl $bootMap+8195,bootHigh+16""")
+add(32, "e", """lea 1(%esi),%eax""")
+add(32, "i", """add $0x200000,%eax
+add $4096,%esi
+add $8,%edi
+and $0xfffffff3,%eax
+cld
+cmp $0x100000,%esi
+cmp $__fk_ro,%esi
+cmp $__fk_rw,%esi
+mov $0x400083,%eax
+mov $0x630,%eax
+mov $0x80000000,%edx
+mov $0xc0000080,%ecx
+mov $1024,%ecx
+mov $1534,%ecx
+mov $bootLeaves,%edi
+mov $bootMap+16,%edi
+mov $bootRoot,%eax
+or $0x80010023,%eax
+or $0x901,%eax
+or $2,%eax
+xor %edx,%edx
+xor %esi,%esi""")
+add(32, "j", """jmp bootLeafStore""")
+add(32, "q", """jae bootLeafData
+jb bootLeafStore
+loop bootLeaf
+loop bootPages""")
+add(64, "4", """ldmxcsr bootMX""")
+add(64, "8", """mov (%rsi), %rax
+movq replyAddress(%rip),%rax""")
+add(64, "A", """call *%rdi""")
+add(64, "B", """rep stosb""")
+add(64, "F", """fxsave64 (%rdi)""")
+add(64, "G", """fxrstor64 (%rdi)""")
+add(64, "H", """hlt""")
+add(64, "I", """inb $0x71,%al""")
+add(64, "K", """cli
+cpuid
+fninit
+invlpg (%rdi)
+ltr %ax
+mov %ax,%ds
+mov %ax,%es
+mov %ax,%fs
+mov %ax,%gs
+mov %ax,%ss
+mov %cr2,%rax
+mov %cr3,%rax
+mov %rdi,%cr3
+rdmsr
+rdrand %rax
+rdtsc
+sti
+wrmsr""")
+add(64, "L", """iretq""")
+add(64, "M", """rep movsb""")
+add(64, "N", """mov $bootStack+262144,%esp
+mov %rdi,%rsp""")
+add(64, "O", """rep outsb""")
+add(64, "P", """pushq bootUserSP""")
+add(64, "Q", """rep stosq""")
+add(64, "R", """repe scasq""")
+add(64, "S", """add $16,%rsp
+addq $40,%rsp
+addq $8,%rsp
+sub $8,%rsp
+subq $40,%rsp
+subq $8,%rsp""")
+add(64, "T", """lidt bootIDTR""")
+add(64, "U", """out %al,$0xe9
+out %al,$160
+out %al,$161
+out %al,$32
+out %al,$33
+out %al,$64
+out %al,$67
+outb %al,$0x70""")
+add(64, "V", """out %eax,$0xe8
+out %eax,$0xf4""")
+add(64, "W", """mov 160-120(%rsp),%rsp
+mov 8(%rsp),%rsp""")
+add(64, "X", """sysretq""")
+add(64, "Y", """vmovdqu %ymm3,(%rdi)""")
+add(64, "Z", """ud2""")
+add(64, "a", """mov %al,(%rdi)
+mov %al,bootDesc+4""")
+add(64, "b", """mov %ax,(%rdi)
+mov %ax,bootDesc+2
+mov %dx,6(%rdi)
+movw $104,bootTSS+102""")
+add(64, "c", """call fk_0_relay
+call fk_1_inspect
+call fk_2_bindMain
+call fk_2_fpDispatch
+call fk_2_fpMain
+call form_page
+call kernelStart
+call kernelTrap""")
+add(64, "d", """movl $0x8e000008,2(%rdi)""")
+add(64, "e", """lea (%rdi,%r8), %rdi
+lea (%rsi,%r8), %rsi
+lea 8(%rsp),%rsi
+leaq 16(%rsi),%r9
+leaq 24(%rsi),%rax
+leaq 8(%rsi),%r8
+leaq message(%rip),%rax
+leaq snapshot(%rip),%rax""")
+add(64, "h", """mov %rax, (%rdi)
+mov %rsp,bootTSS+4
+mov %rsp,bootUserSP""")
+add(64, "i", """add $16,%eax
+add $16,%edi
+clc
+cld
+cmova %edx,%eax
+cmp $256,%r12
+cmp %edx,%eax
+cmp %rdx,%r15
+dec %rsi
+inc %eax
+inc %ecx
+inc %rcx
+inc %rdi
+mov $0x130008,%edx
+mov $0xc0000081,%ecx
+mov $0xc0000084,%ecx
+mov $0xc0000100,%ecx
+mov $0xc0000101,%ecx
+mov $0xe9,%edx
+mov $0xffffffff,%eax
+mov $1,%al
+mov $1,%eax
+mov $1,%edi
+mov $10,%ecx
+mov $126,%edx
+mov $127,%edi
+mov $156,%al
+mov $16,%eax
+mov $17,%al
+mov $2,%al
+mov $254,%al
+mov $255,%al
+mov $3,%al
+mov $32,%al
+mov $33,%ecx
+mov $4,%al
+mov $40,%al
+mov $40,%eax
+mov $46,%al
+mov $52,%al
+mov $60,%eax
+mov $8,%ecx
+mov $bootIDT,%edi
+mov $bootSys,%eax
+mov $bootTSS,%eax
+mov $bootVectors,%eax
+mov %eax,%edx
+mov %ebx,%ebx
+mov %edi,%eax
+mov %edx,%eax
+mov %edx,%ecx
+mov %esi,%eax
+mov %rax,%rdi
+mov %rbx,%rdi
+mov %rcx,%rax
+mov %rcx,%rdx
+mov %rdi,%rax
+mov %rdi,%rdx
+mov %rdi,%rsi
+mov %rdx, %rax
+mov %rdx,%rax
+mov %rdx,%rcx
+mov %rdx,%rsi
+mov %rsi,%rax
+mov %rsi,%rcx
+mov %rsi,%rdi
+mov %rsi,%rdx
+mov %rsp,%r11
+mov %rsp,%rdi
+movabs $1, %r9
+movabs $8, %r8
+movl $1,%eax
+movq %rdx,%rdi
+movq %rsi,%rcx
+movzbl %dil,%eax
+or %rdx,%rax
+orq %rdx,%rax
+shl $32,%rdx
+shlq $32,%rdx
+shr $16,%eax
+shr $16,%edx
+shr $32,%rdx
+shr $47,%rax
+shr $8,%eax
+shr $8,%rax
+stc
+sub %r9, %rdx
+sub %rcx,%rax
+test $0x40000000,%ecx
+test $~0xad7,%r15
+test %rdx, %rdx
+test %rsi,%rsi
+testl %eax,%eax
+vpandn %ymm0,%ymm1,%ymm0
+vpandn %ymm2,%ymm0,%ymm3
+vpandn %ymm2,%ymm1,%ymm1
+xor %eax,%eax
+xor %edi,%edi
+xor %edx,%edx
+xor %r10d,%r10d
+xor %r12d,%r12d
+xorl %eax,%eax
+xorl %ecx,%ecx""")
+add(64, "j", """jmp bootIret
+jmp bootJoin
+jmp bootPop
+jmp bootStop
+jmp bootTrap
+jmp bootValidate
+jmp entropyWord
+jmp fk_1_kHalt
+jmp fk_4_mapSummary
+jmp kSetBase
+{disp32} jmp userLoop""")
+add(64, "m", """incq arena+32(%rip)""")
+add(64, "o", """pop %r10
+pop %r11
+pop %r12
+pop %r13
+pop %r14
+pop %r15
+pop %r8
+pop %r9
+pop %rax
+pop %rbp
+pop %rbx
+pop %rcx
+pop %rdi
+pop %rdx
+pop %rsi
+popq %rbx
+popq %rdi
+popq %rsi""")
+add(64, "p", """push %r10
+push %r11
+push %r12
+push %r13
+push %r14
+push %r15
+push %r8
+push %r9
+push %rax
+push %rbp
+push %rbx
+push %rcx
+push %rdi
+push %rdx
+push %rsi
+pushq $0
+pushq $1
+pushq $10
+pushq $11
+pushq $12
+pushq $13
+pushq $14
+pushq $15
+pushq $16
+pushq $17
+pushq $18
+pushq $19
+pushq $2
+pushq $20
+pushq $21
+pushq $22
+pushq $23
+pushq $24
+pushq $25
+pushq $256
+pushq $26
+pushq $27
+pushq $28
+pushq $29
+pushq $3
+pushq $30
+pushq $31
+pushq $32
+pushq $35
+pushq $4
+pushq $5
+pushq $6
+pushq $7
+pushq $8
+pushq $9
+pushq %rbx
+pushq %rdi
+pushq %rsi""")
+add(64, "q", """jc entropyHave
+je kPrefixDone
+jnc bootSlowReturn
+jne bootDispatch
+jne bootFatal
+jne bootIret
+jne bootSnapshot
+jnz bootFatal
+jnz bootIret
+jz entropyBad
+jz entropyOK
+jz noSignature
+loop bootGate
+loop entropyByte
+loop entropyTry
+{disp32} jz userDone""")
+add(64, "r", """cmp 136(%rsp),%r13
+cmp 152(%rsp),%r15
+cmp 160(%rsp),%r14
+cmp 32(%rsp),%r15
+cmp 96(%rsp),%r13
+cmpq $15,112(%rsp)
+cmpq $256,120(%rsp)
+cmpq $32,120(%rsp)
+cmpq $35,144(%rsp)
+cmpq $8,144(%rsp)
+mov (%rsp),%rdi
+mov 0(%rsp),%rdi
+mov 120(%rsp),%r12
+mov 136(%rsp),%r13
+mov 136(%rsp),%rax
+mov 152(%rsp),%r15
+mov 152(%rsp),%rdx
+mov 160(%rsp),%r14
+or 160(%rsp),%rax""")
+add(64, "t", """ret""")
+add(64, "u", """andq $0x250dd5,152(%rsp)
+orq $0x202,152(%rsp)""")
+add(64, "w", """movq $27,168(%rsp)
+movq $35,144(%rsp)
+movq %rax,32(%rsp)""")
+add(64, "x", """syscall""")
+DIRECTIVES.add('.long userReturn - (userTable + 4)')  # x64 badLanding control
+
+
+def quote(path, data):
+    labels, exports, instructions, tags = {}, {}, [], []
+    section, bits = None, 64
+    for line in data.decode('ascii').splitlines():
+        if line in ('.text', '.data', '.bss'):
+            section = line
+        elif line in ('.code32', '.code64') and section == '.text':
+            bits = int(line[-2:])
+        elif line in DIRECTIVES and line.startswith(('.globl ', '.balign ')):
+            continue
+        elif line == '.long 0x1badb002,3,0xe4524ffb' and bits == 32 and not tags:
+            continue
+        elif section in ('.data', '.bss') and line in DIRECTIVES and line.startswith(
+                ('.long ', '.quad ', '.word ', '.zero ')):
+            continue
+        elif section and re.fullmatch(r'[A-Za-z_]\w*:', line):
+            name = line[:-1]
+            if name in labels:
+                raise ValueError(f'duplicate label {name}')
+            labels[name] = len(tags)
+            if name.startswith('fk_'):
+                match = re.fullmatch(r'fk_\d+_([A-Za-z_]\w*)', name)
+                if not match or section != '.text' or match[1] in exports:
+                    raise ValueError(f'invalid export {name}')
+                exports[match[1]] = len(tags)
+        elif section == '.text' and (bits, line) in EFFECTS:
+            tags.append(EFFECTS[bits, line])
+            instructions.append(line)
+        else:
+            raise ValueError(f'{path}: unexpected {section} code{bits} line: {line}')
+    if not tags or not exports or max(exports.values()) >= len(tags):
+        raise ValueError(f'missing instructions or entry: {path}')
+    return dict(path=str(path), sha256=hashlib.sha256(data).hexdigest(), tape=''.join(tags),
+                exports=exports, labels=labels, instructions=instructions)
+
+
+def sources():
+    roots = ('examples', 'scripts')
+    for path in sorted(p for root in roots for p in (ROOT / root).rglob('*.form')
+                       if not any(d.startswith('.') or d in ('build', 'target', 'dist', 'out')
+                                  for d in p.relative_to(ROOT).parts)):
+        text = path.read_bytes()
+        if not re.search(rb'^machine ', text, re.M):
+            continue
+        match = re.search(rb'^system implements (\w+)', text, re.M)
+        if match:
+            profile = path.with_name(match[1].decode() + '.form').read_bytes()
+            if re.search(rb'^architecture 2$', profile, re.M):
+                yield path.relative_to(ROOT)
+
+
+def collect(seed):
+    rows = []
+    with tempfile.TemporaryDirectory() as directory:
+        for index, path in enumerate(sources()):
+            out = Path(directory) / f'{index}.s'
+            subprocess.run([Path(seed).resolve(), '--assembly', path, out], cwd=ROOT,
+                           check=True, stdout=subprocess.DEVNULL)
+            rows.append(quote(path, out.read_bytes()))
+    if not rows:
+        raise ValueError('no raw modules')
+    return rows
+
+
+def packed(row):
+    path = ROOT / row['path']
+    name = re.search(r'^system implements (\w+)', path.read_text(), re.M)[1]
+    profile = path.with_name(name + '.form').read_text()
+    section = profile.split('\nmodule ' + path.stem + ' ')[1].split('\nmodule ')[0]
+    entries = re.findall(r'^trust (\w+) ([0-6])$', section, re.M)
+    if sorted(n for n, _ in entries) != sorted(row['exports']):
+        raise ValueError(f'{path}: export inventory')
+    data = row['sha256'] + row['tape'] + '\0'
+    for symbol, arity in entries:
+        pc = row['exports'][symbol]
+        if row['labels'].get(f'fk_{arity}_{symbol}') != pc or not 0 <= pc < min(1000, len(row['tape'])):
+            raise ValueError(f'{path}: invalid entry {symbol}')
+        data += f'{symbol}\0{arity}{pc:03}'
+    data += '\0'
+    for op in row['instructions']:
+        if not op.startswith('call ') or op.startswith('call *') or op == 'call form_page':
+            continue  # form_page is a cross-architecture leaf checked at XPS link time.
+        target = op[5:]
+        match = re.fullmatch(r'fk_([0-6])_(\w+)', target)
+        symbol = match[2] if match else target
+        arities = re.findall(r'^proc ' + re.escape(symbol) + r' ([0-6]) ', profile, re.M)
+        if len(arities) != 1 or match and match[1] != arities[0]:
+            raise ValueError(f'{path}: invalid import {target}')
+        data += symbol + '\0' + arities[0]
+    return (data + '\0').encode('ascii')
+
+
+def audit(rows, text):
+    # Compare executable assignments, including dispatch and final word padding.
+    start = 'if [9002] != 1 goto halt\n'
+    block = text.split('charged:\n', 1)[1].split(start, 1)[1].split('raw_match:\n', 1)[0]
+    actual = [line.split('#')[0].strip() for line in block.splitlines()]
+    actual = [line for line in actual if line]
+    expected = []
+    prefixes = set()
+    for index, row in enumerate(rows):
+        data = packed(row)
+        if data[:8] in prefixes:
+            raise ValueError('ambiguous dispatch')
+        prefixes.add(data[:8])
+        jump = f'raw{index + 1}' if index + 1 < len(rows) else 'halt'
+        expected.append(f'raw{index}:')
+        expected.extend(f'if [{9010+i}] != {byte} goto {jump}' for i, byte in enumerate(data[:8]))
+        for i in range(0, len(data), 8):
+            word = int.from_bytes(data[i:i+8], 'little')
+            expected.append(f'[{20000+i//8}] = {word}')
+        expected.extend([f'n = {len(data)}', 'goto raw_match'])
+    if not rows or expected != actual:
+        raise ValueError('raw catalog differs from expanded assembly inventory')
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('seed')
+    parser.add_argument('--audit', action='store_true')
+    args = parser.parse_args()
+    rows = collect(args.seed)
+    if args.audit:
+        audit(rows, (ROOT / 'bootstrap/architecture.form').read_text())
+        print(f'checked {len(rows)} raw catalogs')
+    else:
+        print(json.dumps(rows, sort_keys=True))

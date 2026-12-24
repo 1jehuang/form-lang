@@ -202,7 +202,9 @@ class StaticCost(unittest.TestCase):
         pin = '2:' + sha256(profile.read_bytes()).hexdigest() + ' Count'
         out = self.invoke('--cost', '--architecture', pin, src)
         self.assertEqual(out, self.invoke('--cost', src))
-        self.assertIn('raw machine interfaces unpriced', out)
+        self.assertIn('ordered effects for each prefix including raw bodies', out)
+        self.assertIn('row 2 instructions=4 next=3 branch=5 effects=riiq', out)
+        self.assertNotIn('unpriced', out)
         self.assertIn('work count instructions=11+9*k local_frame_bytes=16 stack_bytes=32 repeat=2:next', out)
         self.assertIn('instructions=4 local_frame_bytes=16 proc count x', out)
         self.assertEqual([int(x) for x in re.findall(r'^instructions=(\d+)', out, re.M)], [4, 0, 4, 4, 1, 0, 3])

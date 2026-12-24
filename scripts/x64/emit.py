@@ -49,7 +49,18 @@ def assemble_user(directory, source, entry):
     pin = USER_PIN if name == USER else CONTROL_PIN
     assembly = directory / f'{name}.s'
     obj = directory / f'{name}.gas.o'
-    run('./form', '--assembly', '--architecture', pin, source, assembly)
+    options = ['--assembly', '--architecture']
+    if name in (f'{USER}_mut_notable', f'{USER}_mut_land'):
+        refused = directory / f'{name}.rejected.s'
+        result = subprocess.run(['./form', *options, pin, source, refused], cwd=ROOT,
+                                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if (result.returncode != 1 or refused.exists() or
+                'invalid, cyclic or excessive architecture flow' not in result.stdout):
+            raise RuntimeError(f'{name}: expected fixup admission rejection: {result}')
+        # Forge only the broken tables for x64obj's independent negative controls.
+        options.insert(0, '--unverified')
+        pin = pin.removeprefix('2:')
+    run('./form', *options, pin, source, assembly)
     run('as', '--64', '--fatal-warnings', '-o', obj, assembly)
     if run('nm', '-g', obj).split() != ['0000000000000000', 'T', USER]:
         raise ValueError(f'{obj}: expected only {USER} at .text+0')

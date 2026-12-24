@@ -23,7 +23,7 @@ TOY = "demo-copy/toy-v6/exact-scope"
 
 
 def machine_image(repo, work, pointer):
-    # Local admission checks the layout law, not the store destination or translation.
+    # Resealing the layout law must not authorize a different store destination.
     leaf = work / pointer
     leaf.mkdir()
     source = leaf / "Vertical.form"
@@ -48,8 +48,18 @@ trust vertical 1
 law outputSize : At Out_size 32
 """)
     pin = f"2:{hashlib.sha256(model.read_bytes()).hexdigest()} Vertical"
-    sp.run([repo / "form", "--assembly", "--architecture", pin, "Vertical.form", "raw.s"],
-           cwd=leaf, check=True, timeout=60)
+    compiler = repo / "form"
+    options = ["--assembly", "--architecture"]
+    if pointer == "rsi":
+        rejected = sp.run([compiler, *options, pin, source.name, "rejected.s"], cwd=leaf,
+                          capture_output=True, text=True, timeout=60)
+        if (rejected.returncode != 1 or (leaf / "rejected.s").exists() or
+                "invalid, cyclic or excessive architecture flow" not in rejected.stdout + rejected.stderr):
+            raise AssertionError(f"expected wrong-pointer admission rejection: {rejected}")
+        # Forge only the negative input for the independent publication check.
+        options.insert(0, "--unverified")
+        pin = pin.removeprefix("2:")
+    sp.run([compiler, *options, pin, source.name, "raw.s"], cwd=leaf, check=True, timeout=60)
     sp.run(["as", "--64", "-o", "raw.o", "raw.s"], cwd=leaf, check=True)
     sp.run(["objcopy", "-O", "binary", "-j", ".text", "raw.o", "raw.bin"], cwd=leaf, check=True)
     return (leaf / "raw.bin").read_bytes()

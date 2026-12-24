@@ -97,6 +97,24 @@ last = 0
 [3118] = 0
 [1761] = 3110
 [2761] = 8
+# Same verified closure as --assembly; one non-replacing write per module.
+[3120] = 45
+[3121] = 45
+[3122] = 97
+[3123] = 115
+[3124] = 115
+[3125] = 101
+[3126] = 109
+[3127] = 98
+[3128] = 108
+[3129] = 121
+[3130] = 45
+[3131] = 115
+[3132] = 101
+[3133] = 116
+[3134] = 0
+[1899] = 3120
+[2899] = 14
 next:
 if pos > argc goto ready
 arg = [pos]
@@ -135,6 +153,7 @@ if stop == 740 goto architecture_option
 if stop == 747 goto unverified_option
 if stop == 993 goto eval_option
 if stop == 762 goto cost_option
+if stop == 765 goto set_option
 if stop == 12 goto check_kind
 if stop == 139 goto kit_options
 if stop != 9 goto usage
@@ -156,6 +175,10 @@ goto match
 eval_option:
 id = 760
 stop = 762
+goto match
+set_option:
+id = 899
+stop = id
 goto match
 cost_option:
 id = 765
@@ -262,6 +285,7 @@ pinned:
 if mode == 765 goto cost_pin
 if mode == 1 goto standard_options
 if mode == 726 goto standard_options
+if mode == 899 goto standard_options
 if mode != 740 goto usage
 goto standard_options
 cost_pin:
@@ -293,6 +317,7 @@ if [133] != 0 goto usage
 if mode == 0 goto normal
 if mode == 725 goto port
 if mode == 726 goto assembly
+if mode == 899 goto assembly_set
 if mode == 740 goto proof_frame
 if mode == 760 goto evaluate
 if mode == 761 goto filter
@@ -457,6 +482,12 @@ filter_message:
 [9999] = 3
 goto halt
 
+assembly_set:
+if ref != 0 goto usage
+p = [747]
+if p == 0 goto usage
+if [p] != 50 goto usage
+if [p + 1] != 58 goto usage
 assembly:
 if out == 0 goto usage
 if kind != 0 goto usage
@@ -702,9 +733,21 @@ if [p] != 44 goto fail
 p = p + 1
 goto choice
 compile:
+# 16736 arms collection ONLY upon entry to a system implementation.
+# Do not turn a scalar check into --kind form or quiet a proof error.
+[16736] = 0
+# A set returns all checked declarations and one complete ledger.
+[16740] = 0
+if mode != 899 goto arm_work
+[16740] = 1
+[79] = 1
+arm_work:
+if [993] == 1 goto compile_root
+[16736] = 1
+[14408] = 16000000
+[16735] = 16525000
 if mode != 765 goto compile_root
 [14409] = 1
-[14408] = 16000000
 [79] = 1
 compile_root:
 [70] = src
@@ -712,6 +755,10 @@ compile_root:
 [9999] = 23
 err = [75]
 if err != 0 goto fail
+if [16700] != 1 goto not_system
+if [16736] == 1 goto cost_system
+not_system:
+if mode == 899 goto usage
 if mode != 765 goto compiled_root
 if [720] == 0 goto cost_report
 compiled_root:
@@ -1271,13 +1318,7 @@ cost_clear:
 [p] = 0
 p = p + 1
 if p < 14260 goto cost_clear
-p = 14580
-cost_regs:
-[p] = 0
-p = p + 1
-if p < 14670 goto cost_regs
-[14413] = 0
-[14412] = 0
+if [14419] == 0 goto fail
 if [720] != 0 goto cost_abi
 if kind != 1 goto cost_begin
 # Scalar RV64 payload: the validator at rv_check left a fresh relocation
@@ -1300,131 +1341,13 @@ cost_fixed:
 [14260 + n] = [14200 + n]
 n = n + 1
 if n < [14410] goto cost_fixed
-# One 16-cell record per PC, bounded above by 14097152 (exclusive):
-# 0..4 Form Cost, 5..6 logical bytes, 7..10 optional target work,
-# 11 successor (zero successor on tests), 12 walk stamp, 13 scalar
-# destination + 1 or 0, 14 memory address register, 15 opcode.
+# The logical table was required and sealed at common admission. Attach
+# the target columns from the actual lowering decoder if requested.
 p = 2100000
 q = 12000000
 argc = 0
-cost_row:
-if p == 2100000 + [76] goto cost_targets
-if p + 4 > 2100000 + [76] goto fail
-id = [p]
-arg = [p + 1]
-pos = [p + 2]
-req = [p + 3]
-ch = 1
-cost_zero:
-[q + ch] = 0
-ch = ch + 1
-if ch < 15 goto cost_zero
-[q] = 1
-[q + 11] = argc + 1
-[q + 15] = id
-if id >= 16 goto cost_vector
-if id > 9 goto fail
-if id == 7 goto cost_jump
-if id == 5 goto cost_fence
-if arg > 26 goto fail
-[14580 + arg] = 1
-if id == 6 goto cost_target
-if id == 0 goto cost_literal
-if pos > 26 goto fail
-[14580 + pos] = 1
-if id >= 8 goto cost_width
-if id >= 3 goto cost_word
-if req > 26 goto fail
-[14580 + req] = 1
-goto cost_dest
-cost_literal:
-if req != 0 goto fail
-cost_dest:
-[q + 13] = arg + 1
-goto cost_native
-cost_fence:
-if arg != 0 goto fail
-if pos != 0 goto fail
-if req != 0 goto fail
-[q + 4] = 1
-goto cost_native
-cost_jump:
-if req != 0 goto fail
-req = pos
-pos = arg
-cost_target:
-# Branch displacements are signed magnitudes in *rows*, relative to PC.
-[q + 3] = 1
-if req > 131072 goto fail
-if pos == 0 goto cost_forward
-if pos != 1 goto fail
-if req == 0 goto fail
-if req > argc goto fail
-[q + 11] = argc - req
-goto cost_back
-cost_forward:
-[q + 11] = argc + req
-if req != 0 goto cost_native
-cost_back:
-[14413] = 1
-goto cost_native
-cost_word:
-if req != 0 goto fail
-width = 8
-goto cost_memory
-cost_width:
-width = 1
-if req == 0 goto cost_memory
-width = 2
-if req == 1 goto cost_memory
-width = 4
-if req != 2 goto fail
-cost_memory:
-if id == 3 goto cost_load
-if id == 8 goto cost_load
-[q + 2] = 1
-[q + 6] = width
-[q + 14] = arg
-goto cost_native
-cost_load:
-[q + 1] = 1
-[q + 5] = width
-[q + 14] = pos
-goto cost_dest
-cost_vector:
-if id > 29 goto fail
-if id != 16 goto cost_group
-if argc != 0 goto fail
-if arg == 0 goto fail
-if arg > 16 goto fail
-if pos != 0 goto fail
-if req != 0 goto fail
-[14412] = arg
-goto cost_native
-cost_group:
-if arg >= [14412] goto fail
-if id >= 22 goto cost_pair
-if req != 0 goto fail
-if id >= 19 goto cost_scalar_addr
-if pos >= [14412] goto fail
-goto cost_native
-cost_pair:
-if pos >= [14412] goto fail
-if req >= [14412] goto fail
-goto cost_native
-cost_scalar_addr:
-if pos > 26 goto fail
-[14580 + pos] = 1
-if id == 19 goto cost_native
-[q + 14] = pos
-if id == 20 goto cost_vec_load
-[q + 2] = 4
-[q + 6] = 32
-goto cost_native
-cost_vec_load:
-[q + 1] = 4
-[q + 5] = 32
 cost_native:
+if p == 2100000 + [76] goto cost_targets
 if [720] != 0 goto cost_x86
 if kind != 1 goto cost_advance
 n = [1900004 + p] - [1900000 + p]
@@ -1445,14 +1368,9 @@ cost_advance:
 p = p + 4
 q = q + 16
 argc = argc + 1
-goto cost_row
+goto cost_native
 cost_targets:
-[14411] = 0
-p = 0
-cost_use:
-[14411] = [14411] + [14580 + p]
-p = p + 1
-if p < 27 goto cost_use
+if argc != [14419] goto fail
 # Turn row PCs into offsets into the 16-cell record table. Check the
 # terminal PC too. The column-wise shortest/longest DP uses the offsets.
 stop = q
@@ -1934,20 +1852,64 @@ goto cost_detail
 # System --cost. A pinned ordered link request means the whole build:
 # check every listed peer exactly once, even an unused or raw peer. The
 # same architecture pin binds every signature, edge and module closure.
-# A root-only query never silently loads unrequested code. Cross-module
-# costs then stay symbolic. Nothing is printed until all checks succeed.
+# Also close an unpinned query: host 62 has parsed the complete ordered
+# profile. Save its digest and module names in a private pin for all peer
+# reads, so replacing even an unused peer cannot give a partial answer.
 cost_system:
+err = 731
 if [16700] != 1 goto fail
 if [16722] != 2 goto fail
+if [14409] != 1 goto fail
+[16737] = ref
+[16738] = [16731]
+[16739] = 8210000
+[12050] = 0
+[79] = 1
+arg = 0
+if kind == 10 goto save_part
+work_plan:
 ref = 0
-if [16732] == 1 goto work_begin
-pos = [747]
-if pos == 0 goto work_begin
-if [pos + 1] != 58 goto work_digest
-pos = pos + 2
-work_digest:
-pos = pos + 64
-if [pos] == 0 goto work_begin
+if [16732] != 1 goto work_profile
+if mode != 899 goto work_begin
+work_profile:
+p = 9000000
+work_size:
+if [p] == 0 goto work_seal
+p = p + 1
+if p <= 9131072 goto work_size
+goto fail
+work_seal:
+[9000] = 9000000
+[9001] = p - 9000000
+[9999] = 27
+if [9002] != 1 goto fail
+[230000] = 50
+[230001] = 58
+q = 230002
+work_save:
+[q] = [q - 220992]
+q = q + 1
+if q < 230066 goto work_save
+pos = q
+p = 9000000
+work_declaration:
+if [p] == 0 goto work_frozen
+# Only the validated 'module STEM DIGEST' line starts with m.
+if [p] != 109 goto work_eol
+p = p + 6
+work_word:
+if q >= 299990 goto fail
+[q] = [p]
+q = q + 1
+p = p + 1
+if [p] != 32 goto work_word
+work_eol:
+p = p + 1
+if [p - 1] != 10 goto work_eol
+goto work_declaration
+work_frozen:
+[q] = 0
+[747] = 230000
 ref = 1
 last = [16731]
 # [pos] starts the exact ordered list already matched in host 62.
@@ -1999,6 +1961,37 @@ err = 731
 if [16700] != 1 goto fail
 if [16722] != 2 goto fail
 if [16731] != arg goto fail
+if mode == 899 goto save_part
+goto work_member
+
+# The callee deliberately reuses the lowering arena. Retain the bytes it
+# checked (not a later reread), in packed words between the root table and
+# the scalar plan. One directory pair per ordinal, at most 4166 modules.
+save_part:
+if [72] != 5500000 goto fail
+if [74] != 1 goto fail
+if [73] == 0 goto fail
+if [73] > 1500000 goto fail
+ptr = [16731]
+if ptr == 0 goto fail
+if ptr > 4166 goto fail
+ptr = ptr + ptr + 8200000
+[ptr] = [16739]
+[ptr + 1] = [73]
+p = 0
+q = [ptr]
+work_pack_size:
+q = q + 1
+p = p + 8
+if p < [73] goto work_pack_size
+if q > 8500000 goto fail
+[16739] = q
+[9995] = [ptr]
+[9996] = [72]
+[9997] = [73]
+[9998] = 1
+[9999] = 5
+if arg == 0 goto work_plan
 goto work_member
 work_skip:
 if [pos] == 0 goto work_checked
@@ -2009,10 +2002,97 @@ work_checked:
 if arg != [16732] goto fail
 
 work_begin:
-[16734] = 1 + ref
+[16734] = 2
 [9999] = 55
 [16734] = 0
 if [75] != 0 goto fail
+if mode == 765 goto work_output
+# No verdict or output until the complete closure has passed.
+if kind == 4 goto success
+ref = [16737]
+if kind == 12 goto work_frame
+if kind != 10 goto fail
+arg = [16738]
+if mode != 899 goto load_part
+# All stems come from the checked manifest. One file per checked global
+# module. Use only a fresh output directory: never replace an older set.
+p = out
+q = 220000
+work_dest:
+if q >= 223900 goto fail
+if [p] == 0 goto work_slash
+[q] = [p]
+p = p + 1
+q = q + 1
+goto work_dest
+work_slash:
+if [q - 1] == 47 goto work_ready
+[q] = 47
+q = q + 1
+work_ready:
+stop = q
+pos = 230066
+arg = 0
+work_file:
+if [pos] == 0 goto work_finish
+if [pos] != 32 goto fail
+arg = arg + 1
+if arg > [16732] goto fail
+pos = pos + 1
+q = stop
+work_stem_out:
+if q >= 224090 goto fail
+if [pos] == 32 goto work_s
+if [pos] == 0 goto work_s
+[q] = [pos]
+q = q + 1
+pos = pos + 1
+goto work_stem_out
+work_s:
+if q == stop goto fail
+[q] = 46
+[q + 1] = 115
+[q + 2] = 0
+load_part:
+ptr = 8200000 + arg + arg
+if [ptr] < 8210000 goto fail
+if [ptr] >= [16739] goto fail
+[72] = 5500000
+[73] = [ptr + 1]
+[74] = 1
+[9995] = [72]
+[9996] = [ptr]
+[9997] = [73]
+[9998] = 1
+[9999] = 6
+if mode != 899 goto artifact
+[50000] = 5
+[50001] = 220000
+[50002] = [72]
+[50003] = [73]
+[50004] = 1
+[9999] = 20
+err = 63
+if [50005] != 1 goto fail
+goto work_file
+work_finish:
+if arg != [16732] goto fail
+err = 731
+goto work_output
+work_frame:
+# A peer can consume the entire checked frame arena. Restore the root by
+# rechecking under the same closure pin; never export a peer's words.
+if [16732] == 1 goto artifact
+[16736] = 0
+[14409] = 0
+[70] = src
+[71] = 12
+[9999] = 23
+err = [75]
+if err != 0 goto fail
+err = 731
+if [16731] != [16738] goto fail
+goto artifact
 
 # Emit one closed system of equations in signature order. Even when a
 # summary is symbolic, row numbers + target names fully specify the
@@ -2021,24 +2101,61 @@ work_output:
 out = 5000000
 [out] = 76
 out = out + 1
+# Each machine body occurs once in module order, followed later by its
+# exact exports. PC is a zero-based index into this instruction tape.
+req = 9300000
+last = 0
+work_catalog:
+if req == [16730] goto work_ordinary
+if [req + 3] == 0 goto work_later
+if last == [req + 22] goto work_later
+last = [req + 22]
+p = [req - 1199998]
+if p < 16525000 goto fail
+if out >= 7999900 goto fail
+[out] = 85
+[out + 1] = 100 + last
+[out + 2] = 90
+out = out + 3
+q = p + 64
+work_ascii:
+if p >= [16735] goto fail
+if out >= 7999900 goto fail
+if [p] == 0 goto work_separator
+if p != q goto work_one
+[out] = 91
+out = out + 1
+work_one:
+[out] = 99
+[out + 1] = [p]
+out = out + 2
+p = p + 1
+goto work_ascii
+work_separator:
+if p <= q goto fail
+[out] = 4
+out = out + 1
+work_later:
+req = req + 24
+goto work_catalog
+work_ordinary:
 req = 9300000
 work_show:
 if req == [16730] goto work_details
 if out >= 7999900 goto fail
 row = [req - 1200000]
 if row != 0 goto work_title
-if ref != 0 goto work_unknown
-if [req + 22] == [16731] goto work_unknown
-if [req - 1199999] == 0 goto work_more
-work_unknown:
+if [req + 3] != 1 goto fail
+if [req - 1199998] < 16525000 goto fail
 [out] = 84
-if [req + 3] != 0 goto work_name
-[out] = 85
-work_name:
 [out + 1] = 0
 [out + 2] = req
 [out + 3] = 86
-out = out + 4
+[out + 4] = 100 + [req + 22]
+[out + 5] = 72
+[out + 6] = 100 + [req - 1199997]
+[out + 7] = 4
+out = out + 8
 goto work_more
 work_title:
 [out] = 83
@@ -2114,6 +2231,50 @@ if p == 0 goto work_endline
 [out + 1] = [p + 7] + 100
 out = out + 2
 work_endline:
+[out] = 91
+out = out + 1
+p = [row + 1]
+n = [row + 2]
+if n > 9 goto fail
+if n != 0 goto work_align
+if p != 0 goto fail
+[out] = 99
+[out + 1] = 45
+out = out + 2
+goto work_eor
+# Unpack exactly n 7-bit digits, most significant instruction first.
+work_align:
+if n == 9 goto work_character
+p = p + p
+p = p + p
+p = p + p
+p = p + p
+p = p + p
+p = p + p
+p = p + p
+n = n + 1
+goto work_align
+work_character:
+ch = 0
+width = 7
+work_bit:
+ch = ch + ch
+if p < 4611686018427387904 goto work_shift
+p = p - 4611686018427387904
+ch = ch + 1
+work_shift:
+p = p + p
+width = width - 1
+if width != 0 goto work_bit
+if ch < 48 goto fail
+if ch > 122 goto fail
+[out] = 99
+[out + 1] = ch
+out = out + 2
+n = n - 1
+if n + [row + 2] != 9 goto work_character
+if p != 0 goto fail
+work_eor:
 [out] = 4
 out = out + 1
 row = row + 8
@@ -2126,7 +2287,7 @@ goto work_show
 # Single-module queries retain the annotated source listing. Peer replay
 # reuses the normalized text arena, so never print stale source spans.
 work_details:
-if ref != 0 goto cost_print
+if [16732] != 1 goto cost_print
 p = 16000000
 if p < [14408] goto work_source
 [out] = 79
@@ -2138,10 +2299,15 @@ out = out + 1
 cost_line:
 if p == [14408] goto cost_print
 q = [p]
-stop = [p + 1]
 if q < 3500000 goto fail
+stop = q
+work_find_end:
 if stop > 3500000 + [12013] goto fail
-if q > stop goto fail
+if stop == 3500000 + [12013] goto work_found
+if [stop] == 10 goto work_found
+stop = stop + 1
+goto work_find_end
+work_found:
 [out] = 77
 [out + 1] = 100 + [p + 2]
 out = out + 2
@@ -2479,7 +2645,7 @@ cost_print:
 # 75 ":x"
 [20575] = 23248
 [20156] = 30778
-# 76 "target=x86-64-system (not cycles)\nfinite returning paths; add call and one successor per visit; raw machine interfaces unpriced\nranges = structural bounds; stack includes return addresses; k = selections of repeat edge\n"
+# 76 "target=x86-64-system (not cycles)\nfinite returning summaries; ordered effects for each prefix including raw bodies\nranges = structural bounds; stack includes return addresses; k = selections of repeat edge\n"
 [20576] = 23256
 [20157] = 8664209237006770548
 [20158] = 8751388203181487672
@@ -2487,111 +2653,120 @@ cost_print:
 [20160] = 8315171461503590516
 [20161] = 7310584018064771625
 [20162] = 7597135470210150944
-[20163] = 8316024673781442414
-[20164] = 7017488259926270011
-[20165] = 8007510562703436908
-[20166] = 7305792376618902894
-[20167] = 8243117977632732019
-[20168] = 2322578029096302112
-[20169] = 7521962923962884466
-[20170] = 7310589492923297385
-[20171] = 8439872580988528242
-[20172] = 748834915695620206
-[20173] = 4404647314932523378
-[20174] = 8463498955818562336
-[20175] = 7959390383688671602
-[20176] = 7161132920306627428
-[20177] = 7238811150377885803
-[20178] = 8247626271654179685
-[20179] = 8315178062515871854
-[20180] = 4404638221748888947
-[20181] = 7598807758542304032
-[20182] = 8223685547050364527
-[20183] = 7234224060662902885
-[20184] = 681319
+[20163] = 7020387745350575982
+[20164] = 8245844882449852786
+[20165] = 7378339180087240036
+[20166] = 8027139066080486758
+[20167] = 8079572507547738226
+[20168] = 7955925918263174514
+[20169] = 2334956330750930019
+[20170] = 7594317338895671666
+[20171] = 7306930285236089701
+[20172] = 8462954687593521267
+[20173] = 7070770580759606371
+[20174] = 8295695880408692079
+[20175] = 7164779645154582900
+[20176] = 7309940825170146668
+[20177] = 7234013693383701876
+[20178] = 2322576912405456242
+[20179] = 7308327840451993707
+[20180] = 8007527055617520739
+[20181] = 8386095514553294950
+[20182] = 11430642607392
 # 77 "instructions="
-[20577] = 23480
-[20185] = 8386676065534439017
-[20186] = 263929622377
+[20577] = 23464
+[20183] = 8386676065534439017
+[20184] = 263929622377
 # 78 " local_frame_bytes="
-[20578] = 23496
-[20187] = 7376733880192035872
-[20188] = 8392847542444712306
-[20189] = 4027237
+[20578] = 23480
+[20185] = 7376733880192035872
+[20186] = 8392847542444712306
+[20187] = 4027237
 # 79 "no ordinary procedures to price\n"
-[20579] = 23520
-[20190] = 7956000659380137838
-[20191] = 7165071358076482145
-[20192] = 8367814987203568741
-[20193] = 749114217569722479
-[20194] = 0
+[20579] = 23504
+[20188] = 7956000659380137838
+[20189] = 7165071358076482145
+[20190] = 8367814987203568741
+[20191] = 749114217569722479
+[20192] = 0
 # 80 "\n  spill_read_bytes="
-[20580] = 23560
-[20195] = 7812735385269706762
-[20196] = 8746658311042331231
-[20197] = 1030972788
+[20580] = 23544
+[20193] = 7812735385269706762
+[20194] = 8746658311042331231
+[20195] = 1030972788
 # 81 " spill_write_bytes="
-[20581] = 23584
-[20198] = 8601713026182181664
-[20199] = 8392847542445173106
-[20200] = 4027237
+[20581] = 23568
+[20196] = 8601713026182181664
+[20197] = 8392847542445173106
+[20198] = 4027237
 # 82 ":slot"
-[20582] = 23608
-[20201] = 500085584698
+[20582] = 23592
+[20199] = 500085584698
 # 83 "work "
-[20583] = 23616
-[20202] = 139241615223
+[20583] = 23600
+[20200] = 139241615223
 # 84 "raw "
-[20584] = 23624
-[20203] = 544694642
-# 85 "external "
-[20585] = 23632
-[20204] = 7809644666444609637
-[20205] = 32
-# 86 " unpriced\n"
-[20586] = 23648
-[20206] = 7305798960758551840
-[20207] = 2660
+[20584] = 23608
+[20201] = 544694642
+# 85 "machine module="
+[20585] = 23616
+[20202] = 2334393380863435117
+[20203] = 17281490079739757
+# 86 " module="
+[20586] = 23632
+[20204] = 4424061460413377824
+[20205] = 0
 # 87 " instructions="
-[20587] = 23664
-[20208] = 7166760226508400928
-[20209] = 67565983328628
+[20587] = 23648
+[20206] = 7166760226508400928
+[20207] = 67565983328628
 # 88 "local instructions per visit:\n"
-[20588] = 23680
-[20210] = 7955925866589155180
-[20211] = 8028075781285639283
-[20212] = 8511929075728675694
-[20213] = 11246177448809
+[20588] = 23664
+[20208] = 7955925866589155180
+[20209] = 8028075781285639283
+[20210] = 8511929075728675694
+[20211] = 11246177448809
 # 89 "symbolic"
-[20589] = 23712
-[20214] = 7163375907957995891
-[20215] = 0
+[20589] = 23696
+[20212] = 7163375907957995891
+[20213] = 0
 # 92 " repeat="
-[20592] = 23728
-[20216] = 4428271421917327904
-[20217] = 0
+[20592] = 23712
+[20214] = 4428271421917327904
+[20215] = 0
 # 93 ":next"
-[20593] = 23744
-[20218] = 500236119610
+[20593] = 23728
+[20216] = 500236119610
 # 94 ":branch"
-[20594] = 23752
-[20219] = 29382723310346810
+[20594] = 23736
+[20217] = 29382723310346810
 # 95 "row "
-[20595] = 23760
-[20220] = 544698226
+[20595] = 23744
+[20218] = 544698226
 # 96 " call="
-[20596] = 23768
-[20221] = 67535884084000
+[20596] = 23752
+[20219] = 67535884084000
 # 97 " next="
-[20597] = 23776
-[20222] = 67570445413920
+[20597] = 23760
+[20220] = 67570445413920
 # 98 " branch="
-[20598] = 23784
-[20223] = 4424895959623950880
+[20598] = 23768
+[20221] = 4424895959623950880
+[20222] = 0
+# 90 " sha256="
+[20590] = 23784
+[20223] = 4410771375554851616
 [20224] = 0
+# 91 " effects="
+[20591] = 23800
+[20225] = 8319383698820982048
+[20226] = 61
+# 72 " pc="
+[20572] = 23816
+[20227] = 1029926944
 [9995] = 22000
 [9996] = 20000
-[9997] = 1800
+[9997] = 1824
 [9998] = 1
 [9999] = 6
 src = 5000000

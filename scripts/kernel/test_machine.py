@@ -781,6 +781,11 @@ class FormDirect(FormKernel):
 class FormArchitecture(unittest.TestCase):
     """Host-only checks of the supervisor's required implementation proofs."""
 
+    @classmethod
+    def setUpClass(cls):
+        cls.healthy_outputs = {}
+        cls.addClassCleanup(cls.healthy_outputs.clear)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
         self.addCleanup(tmp.cleanup)
@@ -803,10 +808,21 @@ class FormArchitecture(unittest.TestCase):
             return subprocess.run([machine.ROOT / 'form', mode, '--architecture', request,
                                    module + '.form', frame], cwd=self.cwd, capture_output=True, timeout=120)
 
-        valid = check()
-        self.assertEqual(valid.returncode, 0, valid.stderr)
-        good = frame.read_bytes()
-        self.assertTrue(good)
+        # Each healthy invocation checks every peer. Reuse only the exact
+        # root's output for the same mode and inputs, never a rejection.
+        inputs = tuple((p.name, hashlib.sha256(p.read_bytes()).digest())
+                       for p in sorted(self.cwd.glob('*.form')))
+        key = (module, mode, hashlib.sha256((machine.ROOT / 'form').read_bytes()).digest(), inputs)
+        if key in self.healthy_outputs:
+            good = self.healthy_outputs[key]
+            frame.write_bytes(good)
+        else:
+            frame.unlink(missing_ok=True)
+            valid = check()
+            self.assertEqual(valid.returncode, 0, valid.stderr)
+            good = frame.read_bytes()
+            self.assertTrue(good)
+            self.healthy_outputs[key] = good
         return module.encode(), check, frame, good
 
     def _assert_repinned_rejected(self, baseline, declaration):
@@ -860,6 +876,19 @@ class FormArchitecture(unittest.TestCase):
                     self.assertEqual(raw.count(old.encode()), 1, source)
                     path.write_bytes(raw.replace(old.encode(), new.encode()))
                 self._assert_repinned_rejected(baseline, (law + 'Checked').encode())
+
+    def test_pages_requires_unused_entry_peer(self):
+        # Pages does not import the boot entry. Both outputs still require
+        # its pinned source, even when the requested root is unchanged.
+        for mode in ('--proof-frame', '--assembly'):
+            with self.subTest(mode=mode):
+                _, check, frame, good = self._valid_frame('Pages', mode)
+                entry = self.cwd / 'Entry.form'
+                entry.write_bytes(entry.read_bytes() + b'# stale boot peer\n')
+                stale = check()
+                self.assertEqual(stale.returncode, 1, stale.stderr)
+                self.assertRegex(stale.stderr, rb'^architecture source closure differs; computed SHA256: [0-9a-f]{64}\n\Z')
+                self.assertEqual(frame.read_bytes(), good)
 
     def test_pages_requires_publish_result(self):
         theorem = (b'theorem Result_pgPublish (phys perms prior : W64) : '

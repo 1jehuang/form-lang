@@ -14,6 +14,7 @@ registers path name p q ch stem ext free left n w base serial start last limit c
 [74] = 8
 [75] = 21
 [76] = 0
+[14419] = 0
 [77] = 0
 [8500000] = 0
 [12010] = 0
@@ -236,8 +237,6 @@ resolved:
 if w < 2 goto halt
 if w > budget + 2 goto halt
 if [serial + w - 1] != 0 goto halt
-if [12600] == 1 goto cache_lookup
-cache_done:
 if kind == 10 goto contract
 if kind >= 6 goto export_request
 if kind != 4 goto expansion
@@ -251,6 +250,12 @@ contract:
 [16720] = 1
 [9999] = 62
 if [75] != 0 goto halt
+if [12600] != 1 goto expansion
+# An architecture is a sibling file, not a resolved import. Its complete
+# ordered closure must be checked afresh, never a cached module verdict.
+if [16700] == 0 goto cache_lookup
+[12600] = 0
+cache_done:
 expansion:
 # Only rewrite whole, resolved declaration lines. Preserve the import/root
 # NUL boundary, even when either side is empty. Expansions must fit the
@@ -762,6 +767,9 @@ obligations:
 [75] = 749
 if [12015] != 3 goto halt
 if n == 0 goto halt
+if [16736] != 1 goto system_lower
+[14409] = 1
+system_lower:
 # Lower ONCE. Check all signatures and edges, then submit the inferred
 # obligations with the original declarations in the same term job.
 [9999] = 55
@@ -883,6 +891,165 @@ if i > 26 goto halt
 if [12020 + i] != 2 goto halt
 admitted:
 if [993] == 1 goto publish
+if [12013] == 0 goto publish
+if [12015] == 3 goto publish
+# A checked instruction image always has an operational tariff, even on
+# --check, bare requests and proof-frame export. The report consumes this
+# same table, not a second parser. The declaration checker is finished;
+# this reuses its dead scratch, excluding the retained proof frame.
+[75] = 710
+if [76] == 0 goto halt
+if [76] > 524288 goto halt
+p = 14580
+cost_regs:
+[p] = 0
+p = p + 1
+if p < 14670 goto cost_regs
+[14413] = 0
+[14412] = 0
+# One 16-cell record per PC, bounded above by 14097152 (exclusive):
+# 0..4 Form Cost, 5..6 logical bytes, 7..10 optional target work,
+# 11 successor (zero successor on tests), 12 walk stamp, 13 scalar
+# destination + 1 or 0, 14 memory address register, 15 opcode.
+p = 2100000
+q = 12000000
+i = 0
+cost_row:
+if p == 2100000 + [76] goto cost_targets
+if p + 4 > 2100000 + [76] goto halt
+code = [p]
+dst = [p + 1]
+left = [p + 2]
+last = [p + 3]
+ch = 1
+cost_zero:
+[q + ch] = 0
+ch = ch + 1
+if ch < 15 goto cost_zero
+[q] = 1
+[q + 11] = i + 1
+[q + 15] = code
+if code >= 16 goto cost_vector
+if code > 9 goto halt
+if code == 7 goto cost_jump
+if code == 5 goto cost_fence
+if dst > 26 goto halt
+[14580 + dst] = 1
+if code == 6 goto cost_target
+if code == 0 goto cost_literal
+if left > 26 goto halt
+[14580 + left] = 1
+if code >= 8 goto cost_width
+if code >= 3 goto cost_word
+if last > 26 goto halt
+[14580 + last] = 1
+goto cost_dest
+cost_literal:
+if last != 0 goto halt
+cost_dest:
+[q + 13] = dst + 1
+goto cost_advance
+cost_fence:
+if dst != 0 goto halt
+if left != 0 goto halt
+if last != 0 goto halt
+[q + 4] = 1
+goto cost_advance
+cost_jump:
+if last != 0 goto halt
+last = left
+left = dst
+cost_target:
+# Branch displacements are signed magnitudes in *rows*, relative to PC.
+[q + 3] = 1
+if last > 131072 goto halt
+if left == 0 goto cost_forward
+if left != 1 goto halt
+if last == 0 goto halt
+if last > i goto halt
+[q + 11] = i - last
+goto cost_back
+cost_forward:
+[q + 11] = i + last
+if last != 0 goto cost_advance
+cost_back:
+[14413] = 1
+goto cost_advance
+cost_word:
+if last != 0 goto halt
+n = 8
+goto cost_memory
+cost_width:
+n = 1
+if last == 0 goto cost_memory
+n = 2
+if last == 1 goto cost_memory
+n = 4
+if last != 2 goto halt
+cost_memory:
+if code == 3 goto cost_load
+if code == 8 goto cost_load
+[q + 2] = 1
+[q + 6] = n
+[q + 14] = dst
+goto cost_advance
+cost_load:
+[q + 1] = 1
+[q + 5] = n
+[q + 14] = left
+goto cost_dest
+cost_vector:
+if code > 29 goto halt
+if code != 16 goto cost_group
+if i != 0 goto halt
+if dst == 0 goto halt
+if dst > 16 goto halt
+if left != 0 goto halt
+if last != 0 goto halt
+[14412] = dst
+goto cost_advance
+cost_group:
+if dst >= [14412] goto halt
+if code >= 22 goto cost_pair
+if last != 0 goto halt
+if code >= 19 goto cost_scalar_addr
+if left >= [14412] goto halt
+goto cost_advance
+cost_pair:
+if left >= [14412] goto halt
+if last >= [14412] goto halt
+goto cost_advance
+cost_scalar_addr:
+if left > 26 goto halt
+[14580 + left] = 1
+if code == 19 goto cost_advance
+[q + 14] = left
+if code == 20 goto cost_vec_load
+[q + 2] = 4
+[q + 6] = 32
+goto cost_advance
+cost_vec_load:
+[q + 1] = 4
+[q + 5] = 32
+cost_advance:
+p = p + 4
+q = q + 16
+i = i + 1
+goto cost_row
+cost_targets:
+# There is one legal terminal PC. Reject unreachable malformed edges too.
+[14419] = i
+p = 12000000
+cost_edge:
+if [p + 11] > i goto halt
+p = p + 16
+if p < q goto cost_edge
+[14411] = 0
+p = 0
+cost_use:
+[14411] = [14411] + [14580 + p]
+p = p + 1
+if p < 27 goto cost_use
 if kind == 1 goto rv_check
 publish:
 if [71] == 12 goto export_terms
