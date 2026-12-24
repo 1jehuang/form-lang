@@ -154,6 +154,16 @@ def mount_observer(root, work):
     return elf
 
 
+def socket_observer(root, work):
+    """Check the inert socket client once for both guests, including its send/receive adapters."""
+    pin = 'f792d72529540292d0f014701ef26a30b2e39e698e5ee6f1bfe35f2933d8dea0'
+    elf, _ = _link(root, work, Path(__file__).resolve().parent, 'SocketContract', pin,
+                   ('SocketEntry', 'SocketProbe'), ('XpsWords', 'SleepLayout', 'SocketPlans'), 282)
+    require(digest(elf) == '896c525b04768919950f6aee6a92fe2a7c78623d09cdb6ca89922386fb3f51da',
+            'unreviewed socket probe ELF')
+    return elf
+
+
 def supervisor(pkg):
     """Materialize exactly the normal builder's low 1 MiB supervisor, including zero BSS."""
     path = pkg / 'form-kernel.elf'
