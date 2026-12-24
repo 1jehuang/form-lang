@@ -25,26 +25,45 @@ architecture obligation jobs can omit locations. Run
 `python3 scripts/test-form-diagnostics.py` to exercise rejection with an
 empty `PATH`.
 
+### Fresh checks and the local cache
+
+A plain `./form --check` can reuse a successful report in `.form-cache/`
+under the working directory. A hit requires the same host file identity
+and byte-for-byte equality of the resolved source closure. This detects
+stale imports, **not** a deliberately edited report. Treat the cache like
+local build output. To avoid using an existing cache, start in a fresh
+private directory and pass absolute paths to the trusted compiler and root:
+
+```sh
+root=$PWD
+work=$(mktemp -d)
+(cd "$work" && PATH='' "$root/form" --check "$root/FormLang/BoundLoop.form")
+```
+
+Ordinary compilation, `--cost`, `--proof-frame` and `--audit` do not use a
+cached verdict. See the [cache controls](../scripts/test-form-cache.py).
+
 ## Language version and release
 
 Row `015` of `bootstrap/host.txt` defines `./form --version`:
 
 ```text
-Form 0.6.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
+Form 0.7.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
 ```
 
-Form 0.6.0 adds [cross-procedure work reports](#system-work) and
-[checked kernel work bounds](MACHINE-PROOFS.md#linked-work-evidence).
-It retains the proof defaults and [result-only contracts](FORM-LANGUAGE.md#executable-semantics)
-of 0.5.0. This is a development kit version, not certification of the kernel,
-host or real hardware. Pin the compiler independently.
+The 0.7.0 checkout accepts [bounded program contracts](FORM-LANGUAGE.md#set-one-budget-for-different-paths)
+and reports the file, line and declaration for errors in ordinary source,
+including imports. It retains 0.6.0's [cross-procedure work reports](#system-work)
+and [checked kernel work bounds](MACHINE-PROOFS.md#linked-work-evidence).
+The version identifies the development kit, not a certification of the
+kernel, host or real hardware. Pin the compiler independently.
 
-Use the compiler and `bootstrap/` from one revision. The combined self-host
-bundle now has room for 589,824 cells, up from 524,288; individual input
-and proof budgets have not changed. To reproduce from the 0.5.0 executable
-rather than [cold sources](FORM-COLD.md), rebuild at `b9bfcfdf` first, then
-use that intermediate executable in the 0.6.0 checkout. The intermediate
-is a bootstrap step only, not the compiler used by the kernel.
+Use the compiler and `bootstrap/` from one revision. The 0.6.0 executable
+can rebuild this host directly with `--rebuild OUT --reference form`
+in this checkout. The combined self-host bundle has room for 589,824 cells,
+up from 524,288 in 0.5.0. To start with 0.5.0 rather than
+[cold sources](FORM-COLD.md), first rebuild at `b9bfcfdf`, then use that
+intermediate to rebuild 0.6.0. The intermediate is a bootstrap step only.
 
 The kit's `REVISION` is a separate manifest digest. Before 1.0, bump minor for
 new features or incompatible grammar, proof or ABI changes and patch for
@@ -53,7 +72,7 @@ compatible fixes. Never replace released bytes.
 From a trusted, clean checkout of the reviewed commit, run
 `scripts/test-native-kit.py --dist NEW_DIRECTORY` under a stable private
 parent for the destination. Only after two archives match does it retain
-`form-0.6.0-linux-x86_64.tar.gz` and `SHA256SUMS`. In that directory,
+`form-0.7.0-linux-x86_64.tar.gz` and `SHA256SUMS`. In that directory,
 `sha256sum -c SHA256SUMS` checks integrity, not authenticity.
 
 ## Choose an output
@@ -72,7 +91,7 @@ parent for the destination. Only after two archives match does it retain
 
 All ordinary modes require [proof linkage](FORM-LANGUAGE.md)
 for executable input: a strict v2 system, an affine result check, a
-whole-ISA image theorem or a [full-state proof, with optional exact cost](FORM-LANGUAGE.md#executable-semantics).
+whole-ISA image theorem or a [full-state proof, with optional exact or bounded cost](FORM-LANGUAGE.md#executable-semantics).
 Declaration libraries need no such link. This is
 not a general guarantee about emitted code or external assemblers.
 
@@ -429,7 +448,7 @@ It spells out the mount, instruction-audit and local storage assumptions.
 | --- | ---: | ---: |
 | Total source including imports | 1 MiB | 128 KiB |
 | Term actions | 524288 | 131072 |
-| Reduction fuel | 192000000 | 48000000 |
+| Reduction fuel per declaration | 192000000 | 48000000 |
 
 Other limits include 128 KiB per file, import depth 64, 1100000 words of expanded jobs
 and 16384 explicit declarations. The live term parser and declaration

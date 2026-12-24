@@ -2114,11 +2114,13 @@ python3 -B scripts/kernel/test_object_homes.py
 ```
 
 The first command is required by the normal kernel publisher. It checks
-ten builds: sum, branch and store on both scalar targets, two placements
-of the same SysV leaf, and two vector programs. It pins the library and
-examples, compiles the original, generates evidence from **that build**,
-and recompiles the same source with the evidence. Form must check the
-required declarations and the two artifacts must be **byte-identical**.
+fourteen builds: sum, branch and store on both scalar targets, two
+placements of the same SysV leaf, two vector programs, and the four
+[bounded examples](FORM-LANGUAGE.md#set-one-budget-for-different-paths)
+below. It pins the library and examples, compiles the original, generates
+evidence from **that build**, and recompiles the same source with the
+evidence. It uses a private working directory for proof reports. Form must
+check the required declarations and the artifacts must be **byte-identical**.
 The quotation scripts propose terms, not facts: the regression suite
 changes a proposed operand, drops a high byte, undercharges a load and
 omits a required proof, without changing the implementation.
@@ -2127,6 +2129,10 @@ To check a different contract, use one of these forms from the repo root:
 
 ```sh
 gate=scripts/kernel/machine/check.sh
+bash "$gate" ./form program rv64 FormLang/BoundBranch.form
+bash "$gate" ./form program rv64 FormLang/BoundLoop.form
+bash "$gate" ./form program object FormLang/BoundMemory.form leaf 0 2
+bash "$gate" ./form program rvv FormLang/BoundVector.form
 bash "$gate" ./form program rv64 FormLang/ProgramSum.form
 bash "$gate" ./form program object FormLang/ProgramLeaf.form leaf 0 6 '6:rax,7:r10'
 bash "$gate" ./form program object FormLang/ProgramLeaf.form leaf 0 6 stack
@@ -2135,13 +2141,24 @@ bash "$gate" ./form program rvv scripts/kernel/machine/ProgramWindow.form
 
 Here the input is a source file, **not** a binary plus a separately
 written model. Use one import and one literal theorem header with simple
-identifiers on a single line. Supported pairs are `import Program` with
-`theorem NAME : Satisfies SPEC @image :=` and `import ProgramResult` with
-`theorem NAME : Returns EXPECTED @image :=`. The latter supplies the
-computed `prDerived` spec on the same image. This machine transfer tool
-needs a `ProgSpec` and does not accept `Finishes` alone. For `object`,
-follow the filename with
-the symbol, numeric base, return register(s) or `void`, and optional
+identifiers on a single line. The selector accepts:
+
+| Import | Theorem header | Source bill used for transfer |
+| --- | --- | --- |
+| `Program` | `theorem NAME : Satisfies SPEC @image :=` | The exact bill of `SPEC`. |
+| `ProgramResult` | `theorem NAME : Returns EXPECTED @image :=` | `prDerived` on that image. |
+| `ProgramBudget`, `ProgramBoundLaws` or `ProgramBound` | `theorem NAME : Within SPEC @image :=` | [`prTight`](../FormLang/ProgramTight.form) on that image, not the ceiling. |
+
+With `Within` the transfer must check both `selectedCorrect` (the exact
+walk) and `selectedBelow` (its five charges meet the ceiling). For example,
+the [backedge test](../scripts/kernel/test_program_bytes.py) allows six
+instructions for a four-row loop that makes five visits. Using six as the
+actual bill fails at `selectedCorrect`. The ceiling applies to the Form
+ISA. It is **not** the number of target instructions, memory transactions
+or cycles. `Finishes` alone supplies neither a bill nor a replay bound.
+
+For `object`, follow the filename with the symbol, numeric base, return
+register(s) or `void`, and optional
 [homes](FORM-HOST.md#sysv-leaf-objects). These commands check in temporary
 directories; they do not publish the user's artifact or replace the
 publisher's fixed inventory. They fail rather than skip unsupported cases

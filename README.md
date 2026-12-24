@@ -45,15 +45,16 @@ For example, a [loop](FormLang/SnapshotClients.form#L60-L93) checks twice whethe
 
 ### Tie proofs to the implementation
 
-**Form 0.6.0 requires a linked proof for executable input by default.** An unrelated theorem won’t do. A proof can inspect the normalized source (`@source`), Form instructions (`@image`) or RISC-V payload bytes (`@payload`) [from the current build](docs/FORM-COMPILER.md#image-reflection). The [quickstart](#quickstart) shows how swapping two operands preserves the answer but breaks a proof about the instruction.
+**Form requires a linked proof for executable input by default.** An unrelated theorem won’t do. A proof can inspect the normalized source (`@source`), Form instructions (`@image`) or RISC-V payload bytes (`@payload`) [from the current build](docs/FORM-COMPILER.md#image-reflection). The [quickstart](#quickstart) shows how swapping two operands preserves the answer but breaks a proof about the instruction.
 
 You can specify **the result without writing a price**. In
 [ResultSum](FormLang/ResultSum.form), the proof says what the complete
 state should be after `result = x + y`. Form uses the actual lowered
 instructions for both the [proof](docs/FORM-LANGUAGE.md#executable-semantics)
 and the [static work report](docs/FORM-HOST.md#inspect-work-without-running-a-program).
-If the price is also a requirement, prove an [exact bill](FormLang/ProgramSum.form)
-or a [common upper bound for different paths](FormLang/BoundBranch.form).
+If the price is also a requirement, prove an [exact bill](FormLang/ProgramSum.form).
+In the 0.7.0 checkout, you can also set [one ceiling for different paths](docs/FORM-LANGUAGE.md#set-one-budget-for-different-paths).
+Form derives the work from the actual program, including [repeated visits](FormLang/BoundLoop.form).
 [Target costs](docs/MACHINE-PROOFS.md#costed-program-transfer)
 are separate: the same two Form instructions can cost 16 or 38 x86-64
 instructions depending on [register placement](docs/FORM-HOST.md#sysv-leaf-objects).
@@ -108,7 +109,7 @@ cd form-linux-x86_64
 ./form --version
 ```
 
-**Full checkout:** For Form Kernel and the Lean reference proofs, use this repository instead. From its root, run `sha256sum -c bootstrap/form.sha256` and `./form --version`. Checksums detect changed files, not who published them. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
+**Full checkout (Form 0.7.0 development):** Use this repository for `Within`, source locations in errors and Form Kernel. From its root, run `sha256sum -c bootstrap/form.sha256` and `./form --version`. Checksums detect changed files, not who published them. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
 
 ### Inspect the work before running the program
 
@@ -168,11 +169,11 @@ sed 's/result = x + y/result = y + x/' examples/image.form > "$work/swapped.form
 ./form "$work/swapped.form" "$work/sum.elf"
 ```
 
-The build fails:
+The build fails. In the checkout the error includes the source path and line:
 
 ```text
 checked sum by affine
-declaration exact_row failed type checking
+…/swapped.form:15: declaration exact_row failed type checking
 ```
 
 Addition commutes, so `sum` still holds. But `exact_row` compares the expected instruction with `@image` from **this build**. The operands changed places, so the proof fails and Form leaves the original `sum.elf` untouched.

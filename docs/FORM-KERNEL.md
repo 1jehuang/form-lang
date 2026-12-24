@@ -377,12 +377,14 @@ checked two by term axioms: Quot.sound propext
 ```
 
 A declaration that uses neither axiom prints exactly the old line.
-`scripts/check-form-audit.py` fails if a mapped audit theorem reports an
-axiom not listed in `scripts/form-axiom-allow.tsv`. Rows there name
-`Quot.sound` for theorems that use `funext` through `Ext.form`. Its
-self-test adds a propext-using and a Quot.sound-using `drive_fits` and
-must see both refusals, and it accepts a file that only declares the
-quotient constants.
+The [service audit](SERVICE-PROOFS.md#development-gate) matches each
+report to its commit in a freshly checked frame and rejects unlisted
+dependencies. [Allowed uses](../scripts/form-axiom-allow.tsv) include
+`Quot.sound` via `funext` in `Ext.form`. Run
+`python3 scripts/check-form-audit.py --self-test`. It rejects malformed
+reports, missing mappings, a weaker but well-typed `drive_fits` and
+unapproved uses of `propext` and `Quot.sound`. Merely declaring quotient
+constants adds no axiom to a theorem.
 
 ### Quotients
 
@@ -624,26 +626,55 @@ L 26 0
 theorem claim : out26 = 18446744073709551615 + 1 by affine
 ```
 
-## Lazy delta (design, not yet in production)
+## Lazy delta in the native checker
 
-Status: design approved for the budget split. The kernel change itself is
-pending review. All numbers below come from an untrusted Python replay of
-real `--proof-frame` streams
-([experiments/lazy-delta/proto.py](../experiments/lazy-delta/proto.py)).
-The replay is a measurement harness only. It is not part of any gate and
-its fuel unit is not term.form's.
+[The checker](../bootstrap/term.form) keeps definitions folded until
+conversion needs them. For example, `def big : Nat := pow2 n47` need not
+materialize its unary normal form. Forcing the entire number can still
+exhaust a declaration's budget. Diagnostic 301 means incomplete checking,
+not a refutation. [Budget tests](../scripts/test-form-budget.py) cover
+both outcomes.
 
-### Problem
+### Closed constructor comparisons
 
-`term.form` keeps every term in beta/iota normal form with transparent
-globals, so a global action pushes its stored normal value. Any closed
-constant whose normal form is large can't be stated, even if no check ever
-looks inside it. `def big : Nat := pow2 n47` alone exhausts the budget.
-Fuel is also set once per frame (48M, or 192M for large frames), so it is
-cumulative over the module and its import closure, and a cheap
-declaration fails late in a big file. Running out was reported as a type
-error until a62c96fa. It now reports 301 "checker budget exhausted",
-which is not a refutation.
+When one side is a literal constructor, `wh_left` or `wh_right` can
+compare the head of a closed expression to it. The reducer delays
+arguments in environments and shares demanded global applications within
+this comparison. It uses two scratch spaces above the immutable nodes.
+It does not compare closures for equality. Unsupported heads, indexed
+iota and scratch pressure go back to ordinary comparison, which can also
+share repeated applications of the same function.
+
+On a first attempt, the initial trial normally spends at most 500,000
+fuel. After 16 distinct first demands for folded global applications it
+can continue under the declaration limit. Inside a choice the trial is
+at most 200,000 and cannot spend the enclosing choice's reserved fuel.
+A retry removes the trial limit, not the declaration limit. These choices
+affect work and completeness, not the required return test.
+
+[The build check](../scripts/check-kernel-head.py) reads module 11 from
+the actual rebuilt ISA bundle. A relocation probe must reproduce every
+row after removal of the probe prefix. Form checks these properties:
+
+* For [every `prAction` successor](../FormLang/KernelHeadAction.form) in
+  the 1,144 rows from `wh_left` up to `wh_answer`, control stays in that
+  region or goes to `wh_answer`, `wh_drop` or `lazy_spines`. No direct
+  jump to the success continuation `lazy_pop` is possible there.
+* At [the 27-row guard](../FormLang/KernelHeadGuardRows.form), success
+  requires zero arguments, the target node pointer and the stack pointer
+  at the saved globals boundary plus one, with word arithmetic. It restores
+  `k` and `arg`. On mismatch [the seven-row fallback](../FormLang/KernelHeadReturn.form)
+  also restores `node` and returns to `lazy_spines`. RAM is preserved from
+  guard entry through either return.
+
+These are control-flow and return properties. They do **not** show that
+all heap records are well formed, that collection preserves the candidate,
+or that it really is a reduct of the original term. The reducer remains
+part of the trusted checker. The [rebuild](../scripts/check-lean-free.py)
+and [release](../scripts/check-release.sh) gates require this evidence.
+[Row mutations](../scripts/test-kernel-head.py) exercise stale source, a
+bypass and corrupted comparison and restoration. [Conversion tests](../scripts/test-form-head.py)
+exercise constructor mismatches, fallback and shared replay.
 
 ### Rules
 
@@ -771,12 +802,10 @@ which is not a refutation.
    exhausted, while with the memo it checks in milliseconds. Regression:
    `test-form-budget.py` `iota_memo()`, including a mutant without the
    memo, which must exhaust.
-7. *Budget.* Fuel resets at each commit, with a per-frame cap so the
-   total stays bounded. The heap stays shared, because hash-consed nodes
-   outlive declarations. Exhaustion of fuel, heap or stack always takes
-   `exhausted:` and reports 301. Fuel only limits completeness. A larger
-   or smaller budget can turn acceptance into 301 or back, but it can never
-   turn a rejection into acceptance.
+7. *Budget.* Fuel resets at each commit. Interned nodes outlive
+   declarations, so the heap stays shared. After any allowed backtracking
+   and [retry](#per-declaration-budget), running out of fuel, heap or
+   stack reports 301. It cannot serve as evidence of a false claim.
 
 ### Invariants that change
 
@@ -800,12 +829,10 @@ which is not a refutation.
 
 ### Soundness
 
-The new conversion is the usual algorithmic beta-delta-iota-eta conversion
-with proof irrelevance. Every step either replaces a term by a definitional
-reduct (delta, beta, iota) or compares structurally, so acceptance implies
-the declarative judgment the eager kernel decided. Non-termination isn't a
-soundness issue because fuel bounds every path. The obligations that must
-be ported to Form proofs are:
+The intended argument for beta-delta-iota-eta conversion with proof
+irrelevance is that reducts preserve definitional equality and structural
+comparisons only accept convertible terms. This is not yet a refinement
+proof of the entire implementation. Open obligations in Form include:
 
 * each reduct is definitionally equal to its source (delta by the stored
   value, iota by the existing recursor rule);
@@ -846,6 +873,10 @@ reject a stale ledger.
   The eager kernel paid the full normalization up front.
 
 ### Measurements (proto fuel, eager → lazy with call-by-need majors)
+
+These are historical numbers from the [prototype](../experiments/lazy-delta/proto.py)
+on term frames. Its fuel unit is not the native checker's. The prototype
+is not used by the build.
 
 | case | eager | lazy | note |
 |---|---|---|---|
@@ -912,18 +943,19 @@ programs copied in) also exits 1, so the failure predates the cap change.
 As implemented (bootstrap/term.form). Every commit resets `fuel` to the
 per-declaration limit [9933]. There is no frame-wide cap, so the import
 closure spends no budget of later declarations. Collection charges no
-fuel. On exhaustion with a dirty heap ([9944]=0) and no native inductive
-action in the declaration ([9946]=0), the kernel sets retry [9945], drops
-stacks, context and flags, collects, and re-checks the declaration once
-from its first action [9943] with fresh fuel. Folded constants (10,g)
-live in 4096 buckets at 42770 + g mod 4096.
+fuel. A lazy choice ([9949] nonzero) backtracks first. Otherwise an
+ordinary declaration ([9946]=0) gets a retry even on a clean heap.
+The kernel sets [9945] and [9966], restores the saved stack and floor,
+collects, and rechecks from the first action [9943] with fresh fuel.
+The second attempt can peel folded binders and is not subject to the
+short head trial. Native inductive registration is not replayed. Folded
+constants (10,g) live in 4096 buckets at 42770 + g mod 4096.
 
 What is and is not determined (status):
 
-* Proved by construction: retry only re-runs actions already in the
-  stream on a collected heap. Collection preserves decoding
-  (`heap_root`, `ram_collect_term`), so acceptance and refutation are
-  unaffected. Only *whether* fuel runs out can change.
+* Retry reuses actions in the stream. The collection results
+  (`heap_root`, `ram_collect_term`) concern decoding in the RAM model,
+  not a full instruction-level proof of the live retry path.
 * Observed: after collection the live set is the hash-consed closure of
   the environment, a function of the environment alone. Its slot order
   follows allocation history, so chain walk positions, and hence fuel,
@@ -946,9 +978,10 @@ What is and is not determined (status):
   table below, which makes the chain an environment-only function
   modulo order, plus a fuel charge per chain step that is order-free
   (charge the bucket length, not the position).
-* OPEN: `walk_example_1g` passes alone (15 s) but exhausts after the
-  other walk examples, even on a collected heap. It passes with 8x fuel.
-  Suspected cause: per-child chains grow with the live set.
+* Checked together in [X86Ex](../FormLang/X86Ex.form): `walk_example_2m`,
+  `walk_example_1g` and `walk_example_xd_pk` use padding-aware binary
+  equality on the actual walk. `noptw_pt_native` uses the symbolic bound
+  `Le (val PT) (val a)` rather than expanding the page address.
 
 ### Hash bucket table (design)
 
