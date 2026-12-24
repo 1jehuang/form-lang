@@ -109,12 +109,12 @@ class PairStamp(unittest.TestCase):
 
     def test_repinned(self):
         cases = [
-            ('PairStorage', 'p = call kAlloc 266400', 'p = call kAlloc 266392',
-             'alloc (lit 0x410a0)', 'alloc (lit 0x41098)'),
-            ('PairReset', 'r = r + 131080', 'r = r + 131072',
-             'plus ring (lit 0x20008)', 'plus ring (lit 0x20000)'),
+            ('PairStorage', 'p = call kAlloc 266416', 'p = call kAlloc 266392',
+             'alloc (lit 0x410b0)', 'alloc (lit 0x41098)'),
+            ('PairReset', 'r = r + 131088', 'r = r + 131072',
+             'plus ring (lit 0x20010)', 'plus ring (lit 0x20000)'),
             ('PairReset', 'store64 q r 56\nstore64 r 0', 'store64 q r 56\nstore64 r 1',
-             'write64 peerRing (lit 0x10000) z first', 'write64 peerRing (lit 0x10000) (lit 0x1) first'),
+             'write64 peerRing (lit 0x10000) z', 'write64 peerRing (lit 0x10000) (lit 0x1)'),
             ('PairTagged', 'call pairStamp p q head', 'call pairStamp q p head',
              'pairStamp p q head', 'pairStamp q p head'),
             ('PairPreflight', 'if size < 16 goto ready', 'if size < 17 goto ready',
@@ -124,52 +124,56 @@ class PairStamp(unittest.TestCase):
             ('PairDrain', 'n = len + 7\nn = n &', 'n = len + 6\nn = n &',
              'plus len10 (lit 0x7)', 'plus len10 (lit 0x6)'),
         ]
-        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
-            d = Path(tmp)
-            for name in ('Architecture', 'Words', 'Frame', 'Local', 'ChannelFlow', 'LocalFlow',
-                         'MultiMsg', 'MultiMsgFlow', 'MultiMsgLaw', 'MessageFlow', 'MessageLaw'):
-                shutil.copyfile(HERE / (name + '.form'), d / (name + '.form'))
-            profile = d / 'Architecture.form'
-            pinned = profile.read_text()
-            frame = d / 'proof'
-            for unit, plan in [('Local', 'ChannelFlow'), ('MultiMsg', 'MessageFlow')]:
-                code = d / (unit + '.form')
-                model = d / (plan + '.form')
-                source, flow = code.read_text(), model.read_text()
-                original, mark, laws = flow.partition('# Packet credential obligations' if unit == 'Local'
-                                                      else '# No dequeue without')
-                self.assertTrue(mark)
+        check_repinned(self, cases, [('Local', 'ChannelFlow'), ('MultiMsg', 'MessageFlow')])
 
-                def check():
-                    return subprocess.run([FORM, '--proof-frame', code.name, frame], cwd=d,
-                                          capture_output=True, timeout=30)
 
-                profile.write_text(pinned)
-                valid = check()
-                self.assertEqual(valid.returncode, 0, valid.stderr)
-                keep = frame.read_bytes()
-                for law, old, new, before, after in cases:
-                    if (unit == 'MultiMsg') != (law in ('PairPreflight', 'PairDrain')):
-                        continue
-                    with self.subTest(law=law, code=old):
-                        self.assertEqual(source.count(old), 1)
-                        self.assertEqual(original.count(before), 2 if 'len10' in before else 1)
-                        code.write_text(source.replace(old, new))
-                        model.write_text(original.replace(before, after) + mark + laws)
-                        profile.write_text(pinned)
-                        stale = check()
-                        self.assertEqual(stale.returncode, 1)
-                        digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n',
-                                              stale.stderr)
-                        self.assertIsNotNone(digest, stale.stderr)
-                        updated, count = re.subn(r'(?m)^module ' + unit + r' [0-9a-f]{64}$',
-                                                 'module ' + unit + ' ' + digest[1].decode(), pinned)
-                        self.assertEqual(count, 1)
-                        profile.write_text(updated)
-                        bad = check()
-                        self.assertEqual(bad.returncode, 1)
-                        self.assertEqual(bad.stderr, f'declaration {law} failed type checking\n'.encode())
-                        self.assertEqual(frame.read_bytes(), keep)
+def check_repinned(self, cases, units):
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+        d = Path(tmp)
+        for name in ('Architecture', 'Words', 'Frame', 'Local', 'ChannelFlow', 'LocalFlow',
+                     'MultiMsg', 'MultiMsgFlow', 'MultiMsgLaw', 'MessageFlow', 'MessageLaw'):
+            shutil.copyfile(HERE / (name + '.form'), d / (name + '.form'))
+        profile = d / 'Architecture.form'
+        pinned = profile.read_text()
+        frame = d / 'proof'
+        for unit, plan in units:
+            code = d / (unit + '.form')
+            model = d / (plan + '.form')
+            source, flow = code.read_text(), model.read_text()
+            original, mark, laws = flow.partition('# Packet credential obligations' if unit == 'Local'
+                                                  else '# No dequeue without')
+            self.assertTrue(mark)
+
+            def check():
+                return subprocess.run([FORM, '--proof-frame', code.name, frame], cwd=d,
+                                      capture_output=True, timeout=30)
+
+            profile.write_text(pinned)
+            valid = check()
+            self.assertEqual(valid.returncode, 0, valid.stderr)
+            keep = frame.read_bytes()
+            for law, old, new, before, after in cases:
+                if (unit == 'MultiMsg') != (law in ('PairPreflight', 'PairDrain')):
+                    continue
+                with self.subTest(law=law, change=new):
+                    self.assertEqual(source.count(old), 1)
+                    self.assertEqual(original.count(before), 2 if 'len10' in before else 1)
+                    code.write_text(source.replace(old, new))
+                    model.write_text(original.replace(before, after) + mark + laws)
+                    profile.write_text(pinned)
+                    stale = check()
+                    self.assertEqual(stale.returncode, 1)
+                    digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n',
+                                          stale.stderr)
+                    self.assertIsNotNone(digest, stale.stderr)
+                    updated, count = re.subn(r'(?m)^module ' + unit + r' [0-9a-f]{64}$',
+                                             'module ' + unit + ' ' + digest[1].decode(), pinned)
+                    self.assertEqual(count, 1)
+                    profile.write_text(updated)
+                    bad = check()
+                    self.assertEqual(bad.returncode, 1)
+                    self.assertEqual(bad.stderr, f'declaration {law} failed type checking\n'.encode())
+                    self.assertEqual(frame.read_bytes(), keep)
 
 
 if __name__ == '__main__':

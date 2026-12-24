@@ -2852,12 +2852,12 @@ class LinkedBytes(unittest.TestCase):
         # Reject the former top even if the downward stride is unchanged,
         # and reject reading the next slot in place of the bottom slot.
         self.check_mutations([
-            ('RequireVisitStorage', 'VisitPosition', 'sub b00 b00 b08 bf8',
-             'sub b00 be0 b08 bf8', 'qFrame1'),
-            ('RequireVisitStorage', 'HeadStack', '(b1a T f z o) (b19 T f z o)',
-             '(b19 T f z o) (b19 T f z o)', 'hPoint'),
-            ('RequireVisitStorage', 'VisitPosition', 'add b50 bff b00',
-             'add b50 bff b08', 'qShifted22'),
+            ('RequireVisitStorage', 'VisitPosition', 'sub b00 b10 b08 bf8',
+             'sub b00 b00 b08 bf8', 'qFrame1'),
+            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 b10 b1a;',
+             'let top := lit b00 b00 b1a;', 'hPoint'),
+            ('RequireVisitStorage', 'VisitPosition', 'add b50 b0f b00',
+             'add b50 b0f b08', 'qShifted22'),
         ])
 
     def test_trap_execution(self):

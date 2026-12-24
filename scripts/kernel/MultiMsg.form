@@ -128,8 +128,9 @@ end
 # vectors. Like localScalar, this assumes serialized, nonreentrant syscalls.
 space msgVectors 16384
 
-# Mirror fdDrop for regular files, console and anonymous pipe ends.
-# Held descriptions cannot themselves own queued rights.
+# A queued description has one reference per occurrence. Release the
+# endpoint loan even for a nonfinal reference. Held socketpair endpoints
+# cannot own pending rights, so their final shutdown is nonrecursive.
 proc msgDrop box
 local n ptr d refs
 n = load64 box
@@ -143,6 +144,7 @@ d = load64 ptr 24
 refs = load64 d 32
 refs = refs - 1
 store64 d refs 32
+call loanDrop d refs
 if refs != 0 goto release
 call flockDrop d
 call eventForget d
@@ -216,7 +218,7 @@ return err
 end
 
 # Serialized lookup makes fallback stable, including EBADF.
-proc msgShare num
+proc msgShare num box
 local d kind
 d = call fdEntry num
 if d == 0 goto file
@@ -225,9 +227,13 @@ if kind == 1 goto share
 if kind == 2 goto share
 if kind == 5 goto share
 if kind == 6 goto share
+if kind == 9 goto pair
 file:
 d = call msgFile num
 share:
+return d
+pair:
+d = call loanAllow d box
 return d
 end
 
@@ -263,7 +269,7 @@ scan:
 ptr = i * 4
 ptr = control + ptr
 num = load32 ptr 16
-d = call msgShare num
+d = call msgShare num box
 if d >= 0x8000000000000000 goto failed
 ptr = i * 8
 ptr = box + ptr
@@ -303,6 +309,7 @@ d = load64 ptr 24
 refs = load64 d 32
 refs = refs + 1
 store64 d refs 32
+call loanTake d
 i = i + 1
 goto acquire
 commit:
@@ -449,10 +456,16 @@ proc msgSend desc hdr vec slots opts total
 local p q box control size count skip rc last
 p = load64 desc 8
 q = load64 p
-box = load64 q 56
-box = box - 2048
+p = load64 q 56
+box = p - 2048
 control = load64 hdr 32
 size = load64 hdr 40
+# A borrowed endpoint may receive plain data, but not other descriptions.
+# Combined with loanAllow, every queued edge points to an empty inbox.
+p = load64 p 131080
+if p == 0 goto parse
+if size != 0 goto blocked
+parse:
 count = call msgParse box control size
 if count > 253 goto failed
 skip = load64 q 16
@@ -466,6 +479,8 @@ done:
 return rc
 failed:
 return count
+blocked:
+return 0xffffffffffffffa1
 end
 
 # n is the actual number of ring bytes traversed, including packet padding.
