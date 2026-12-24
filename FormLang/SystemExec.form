@@ -1,0 +1,189 @@
+import SystemInstruction
+import SystemRam
+import SystemBits
+import SystemWord
+
+# Architectural values are unsigned 64-bit naturals, memory is byte-valued.
+# Registers 0..8 are rax rcx rdx rsi rdi r8 r9 rsp rbp. 9 and 10 are
+# scratch CF/ZF for CMP and unsigned subtraction, only observed by the
+# consuming conditional. Non-observable hardware flags are not state here.
+# x is a resolved operand: literal, magnitude of a frame displacement,
+# word-encoded memory displacement, resolved LEA address or target PC.
+# pc is an instruction ordinal. The return slot holds its linked address.
+# A transition cannot read or write any bytes except through its own tag.
+
+def SxChange : Type := %type
+def sxChange : SpMap -> Nat -> Nat -> Bit -> Bit -> SxChange := %ctor
+def sxChangeRec : forall (C : SxChange -> Type),
+  (forall (r : SpMap) (store target : Nat) (taken trap : Bit), C (sxChange r store target taken trap)) ->
+  forall (x : SxChange), C x := %rec
+
+def SxAddr : Type := Nat -> SpMap -> Nat
+# operand, frame bytes, next linked IP, registers, one loaded word
+def SxBody : Type := Nat -> Nat -> Nat -> SpMap -> Nat -> SxChange
+def SxAction : Type := %type
+def sxAction : MeTag -> SxAddr -> SxBody -> SxAction := %ctor
+def sxActionRec : forall (C : SxAction -> Type),
+  (forall (t : MeTag) (addr : SxAddr) (body : SxBody), C (sxAction t addr body)) ->
+  forall (x : SxAction), C x := %rec
+def sxTag : SxAction -> MeTag := sxActionRec (fun (a : SxAction) => MeTag)
+  (fun (t : MeTag) (addr : SxAddr) (body : SxBody) => t)
+
+def sxNone : SxAddr := fun (x : Nat) (r : SpMap) => zero
+def sxSlot : SxAddr := fun (x : Nat) (r : SpMap) => swSub (r eight) x
+def sxData : SxAddr := fun (x : Nat) (r : SpMap) => swAdd (r zero) x
+def sxNew : SxAddr := fun (x : Nat) (r : SpMap) => swSub (r seven) eight
+def sxKeep (r : SpMap) : SxChange := sxChange r zero zero no no
+def sxPure (f : Nat -> Nat -> SpMap -> SpMap) : SxAction := sxAction me_i sxNone
+  (fun (x frame ip : Nat) (r : SpMap) (w : Nat) => sxKeep (f x frame r))
+def sxBinary (f : Nat -> Nat -> Nat) : SxAction :=
+  sxPure (fun (x frame : Nat) (r : SpMap) => upd r zero (f (r zero) (r one)))
+def sxImm (dst : Nat) : SxAction :=
+  sxPure (fun (x frame : Nat) (r : SpMap) => upd r dst x)
+def sxLoad (t : MeTag) (where : SxAddr) (dst : Nat) : SxAction := sxAction t where
+  (fun (x frame ip : Nat) (r : SpMap) (w : Nat) => sxKeep (upd r dst w))
+def sxStore (t : MeTag) (where : SxAddr) (src : Nat) : SxAction := sxAction t where
+  (fun (x frame ip : Nat) (r : SpMap) (w : Nat) => sxChange r (r src) zero no no)
+def sxHome (src : Nat) (slot : Nat) : SxAction :=
+  sxStore me_w (fun (x : Nat) (r : SpMap) => sxSlot (mul slot eight) r) src
+
+def sxCarry : Nat := succ eight
+def sxZero : Nat := succ sxCarry
+def sxFlags (r : SpMap) : SpMap :=
+  let a := r zero;
+  let b := r one;
+  upd (upd r sxCarry (pick Nat (leb b a) zero one)) sxZero (pick Nat (beq a b) one zero)
+def sxCond (test : Bit -> Bit -> Bit) : SxAction := sxAction me_q sxNone
+  (fun (x frame ip : Nat) (r : SpMap) (w : Nat) =>
+    sxChange r zero x (test (beq (r sxCarry) one) (beq (r sxZero) one)) no)
+# DIV consumes rdx:rax; the lowering clears edx. The general action also
+# handles a nonzero high half, including quotient overflow and zero divisor.
+def sxDivide : SxAction := sxAction me_v sxNone
+  (fun (x frame ip : Nat) (r : SpMap) (w : Nat) =>
+    let d := r one;
+    let hi := r two;
+    let lo := r zero;
+    let high := natRec (fun (k : Nat) => Nat) hi (fun (k v : Nat) => add v v) swWidth;
+    let n := add lo high;
+    pick SxChange (leb d hi) (sxChange r zero zero no yes)
+      (sxKeep (upd (upd r zero (natDiv n d)) two (natMod n d))))
+
+def sxDispatch : SoOp -> SxAction := soRec (fun (op : SoOp) => SxAction)
+  # A addq %rcx,%rax
+  (sxBinary swAdd)
+  # B andq %rcx,%rax
+  (sxBinary swAnd)
+  # C call fk_#_@
+  (sxAction me_c sxNew (fun (x frame ip : Nat) (r : SpMap) (w : Nat) =>
+    sxChange (upd r seven (sxNew x r)) ip x no no))
+  # D cmpq %rcx,%rax
+  (sxPure (fun (x f : Nat) (r : SpMap) => sxFlags r))
+  # E cmovbq %rdx,%rax
+  (sxPure (fun (x f : Nat) (r : SpMap) => pick SpMap (beq (r sxCarry) one) (upd r zero (r two)) r))
+  # F divq %rcx
+  sxDivide
+  # G imulq %rcx,%rax
+  (sxBinary swMul)
+  # H jmp .L#_@
+  (sxAction me_j sxNone (fun (x frame ip : Nat) (r : SpMap) (w : Nat) => sxChange r zero x no no))
+  # I je .L#_@
+  (sxCond (fun (c z : Bit) => z))
+  # J jne .L#_@
+  (sxCond (fun (c z : Bit) => notB z))
+  # K jb .L#_@
+  (sxCond (fun (c z : Bit) => c))
+  # L ja .L#_@
+  (sxCond (fun (c z : Bit) => notB (orB c z)))
+  # M jbe .L#_@
+  (sxCond (fun (c z : Bit) => orB c z))
+  # N jae .L#_@
+  (sxCond (fun (c z : Bit) => notB c))
+  # O leave
+  (sxAction me_l (fun (x : Nat) (r : SpMap) => r eight)
+    (fun (x frame ip : Nat) (r : SpMap) (w : Nat) => sxKeep (upd (upd r seven (swAdd (r eight) eight)) eight w)))
+  # P leaq @(%rip),%rax
+  (sxAction me_e sxNone (fun (x frame ip : Nat) (r : SpMap) (w : Nat) => sxKeep (upd r zero x)))
+  # Q movq %rsp,%rbp
+  (sxPure (fun (x f : Nat) (r : SpMap) => upd r eight (r seven)))
+  # R movq %rdx,%rax
+  (sxPure (fun (x f : Nat) (r : SpMap) => upd r zero (r two)))
+  # S movq -#(%rbp),%rdi
+  (sxLoad me_r sxSlot four)
+  # T movq $~,%rdi
+  (sxImm four)
+  # U movq %rdi,-8(%rbp)
+  (sxHome four one)
+  # V movq -#(%rbp),%rsi
+  (sxLoad me_r sxSlot three)
+  # W movq $~,%rsi
+  (sxImm three)
+  # X movq %rsi,-16(%rbp)
+  (sxHome three two)
+  # Y movq -#(%rbp),%rdx
+  (sxLoad me_r sxSlot two)
+  # Z movq $~,%rdx
+  (sxImm two)
+  # a movq %rdx,-24(%rbp)
+  (sxHome two three)
+  # b movq -#(%rbp),%rcx
+  (sxLoad me_r sxSlot one)
+  # c movq $~,%rcx
+  (sxImm one)
+  # d movq %rcx,-32(%rbp)
+  (sxHome one four)
+  # e movq -#(%rbp),%r8
+  (sxLoad me_r sxSlot five)
+  # f movq $~,%r8
+  (sxImm five)
+  # g movq %r8,-40(%rbp)
+  (sxHome five five)
+  # h movq -#(%rbp),%r9
+  (sxLoad me_r sxSlot six)
+  # i movq $~,%r9
+  (sxImm six)
+  # j movq %r9,-48(%rbp)
+  (sxHome six six)
+  # k movq -#(%rbp),%rax
+  (sxLoad me_r sxSlot zero)
+  # l movq $~,%rax
+  (sxImm zero)
+  # m movq %rax,-#(%rbp)
+  (sxStore me_w sxSlot zero)
+  # n movzbq ~(%rax),%rax
+  (sxLoad me_1 sxData zero)
+  # o movzwq ~(%rax),%rax
+  (sxLoad me_2 sxData zero)
+  # p movl ~(%rax),%eax
+  (sxLoad me_4 sxData zero)
+  # q movq ~(%rax),%rax
+  (sxLoad me_8 sxData zero)
+  # r movb %cl,~(%rax)
+  (sxStore me_a sxData one)
+  # s movw %cx,~(%rax)
+  (sxStore me_b sxData one)
+  # t movl %ecx,~(%rax)
+  (sxStore me_d sxData one)
+  # u movq %rcx,~(%rax)
+  (sxStore me_h sxData one)
+  # v nop
+  (sxPure (fun (x f : Nat) (r : SpMap) => r))
+  # w orq %rcx,%rax
+  (sxBinary swOr)
+  # x pushq %rbp
+  (sxAction me_p sxNew (fun (x frame ip : Nat) (r : SpMap) (w : Nat) =>
+    sxChange (upd r seven (sxNew x r)) (r eight) zero no no))
+  # y ret
+  (sxAction me_t (fun (x : Nat) (r : SpMap) => r seven)
+    (fun (x frame ip : Nat) (r : SpMap) (w : Nat) => sxChange (upd r seven (swAdd (r seven) eight)) zero w no no))
+  # z subq $960,%rsp
+  (sxAction me_s sxNone (fun (x frame ip : Nat) (r : SpMap) (w : Nat) => sxKeep (upd r seven (swSub (r seven) frame))))
+  # 0 subq %rcx,%rax
+  (sxPure (fun (x f : Nat) (r : SpMap) => upd (sxFlags r) zero (swSub (r zero) (r one))))
+  # 1 salq %cl,%rax
+  (sxBinary swLeft)
+  # 2 shrq %cl,%rax
+  (sxBinary swRight)
+  # 3 xorq %rcx,%rax
+  (sxBinary swXor)
+  # 4 xorl %edx,%edx
+  (sxPure (fun (x f : Nat) (r : SpMap) => upd r two zero))

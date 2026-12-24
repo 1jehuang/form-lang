@@ -1,0 +1,58 @@
+import SystemWord
+
+theorem sw_inc_val : forall (b : N), Eq Nat (val (swInc b)) (succ (val b)) :=
+  nInd (fun (b : N) => Eq Nat (val (swInc b)) (succ (val b))) (eq_refl one)
+    (fun (k : N) (ih : Eq Nat (val (swInc k)) (succ (val k))) => eq_refl (succ (twice (val k))))
+    (fun (k : N) (ih : Eq Nat (val (swInc k)) (succ (val k))) =>
+      eq_trans (eq_congr twice ih) (eq_congr succ (bn_nat_succ_add (val k) (val k))))
+theorem sw_bits_val : forall (x : Nat), Eq Nat (val (swBits x)) x :=
+  natInd (fun (x : Nat) => Eq Nat (val (swBits x)) x) (eq_refl zero)
+    (fun (k : Nat) (ih : Eq Nat (val (swBits k)) k) =>
+      eq_trans (sw_inc_val (swBits k)) (eq_congr succ ih))
+theorem sw_fits (x : Nat) (h : Holds (leb (nlen (swBits x)) swWidth)) : Eq Nat (swWord x) x :=
+  eq_trans (h (fun (b : Bit) => Eq Nat (swWord x) (val (pick (N -> N) b (fun (v : N) => v) (lowK swWidth) (swBits x)))) (eq_refl (swWord x))) (sw_bits_val x)
+
+theorem sw_add_comm (x y : Nat) : Eq Nat (swAdd x y) (swAdd y x) :=
+  eq_congr swWord (bn_nat_add_comm x y)
+theorem sw_mul_one (x : Nat) : Eq Nat (swMul x one) (swWord x) :=
+  eq_congr swWord (bn_nat_zero_add x)
+theorem sw_sub_wrap (x y : Nat) (h : Eq Nat (swSub x y) zero) :
+    Eq Nat (swSub x (succ y)) (pred swBase) := eq_congr swPred h
+theorem sw_sub_dec (x y k : Nat) (h : Eq Nat (swSub x y) (succ k)) :
+    Eq Nat (swSub x (succ y)) k := eq_congr swPred h
+
+# Quotient/remainder conservation across both branches of the counting division.
+theorem sw_count_step (d q r : Nat) : forall (b : Bit), Same b (beq (succ r) d) ->
+    Eq Nat (add (mul d (pick Nat b (succ q) q)) (pick Nat b zero (succ r)))
+      (succ (add (mul d q) r)) :=
+  bitInd (fun (b : Bit) => Same b (beq (succ r) d) ->
+    Eq Nat (add (mul d (pick Nat b (succ q) q)) (pick Nat b zero (succ r)))
+      (succ (add (mul d q) r)))
+    (fun (e : Same yes (beq (succ r) d)) =>
+      beq_sound (succ r) d (e Holds decide)
+        (fun (n : Nat) => Eq Nat (add (mul d q) n) (succ (add (mul d q) r)))
+        (eq_refl (succ (add (mul d q) r))))
+    (fun (e : Same no (beq (succ r) d)) => eq_refl (succ (add (mul d q) r)))
+theorem sw_count (d : Nat) : forall (x : Nat), Eq Nat (add (mul d (natDiv x d)) (natMod x d)) x :=
+  natInd (fun (x : Nat) => Eq Nat (add (mul d (natDiv x d)) (natMod x d)) x) (eq_refl zero)
+    (fun (k : Nat) (ih : Eq Nat (add (mul d (natDiv k d)) (natMod k d)) k) =>
+      eq_trans (sw_count_step d (natDiv k d) (natMod k d) (beq (succ (natMod k d)) d)
+        (fun (P : Bit -> Prop) (p : P (beq (succ (natMod k d)) d)) => p)) (eq_congr succ ih))
+theorem sw_divmod (x y : Nat) : Eq Nat (add (mul (swWord y) (swDiv x y)) (swMod x y)) (swWord x) :=
+  sw_count (swWord y) (swWord x)
+
+theorem sw_reg_add : Holds (beq (swAdd three four) seven) by decide
+theorem sw_reg_mul : Holds (beq (swMul three two) six) by decide
+theorem sw_reg_sub : Holds (beq (swSub seven three) four) by decide
+theorem sw_reg_div : Holds (beq (swDiv seven three) two) by decide
+theorem sw_reg_mod : Holds (beq (swMod seven three) one) by decide
+
+# Totalization only, not permission for the caller to execute DIV by zero.
+theorem sw_zero_q : forall (x : Nat), Eq Nat (natDiv x zero) zero :=
+  natInd (fun (x : Nat) => Eq Nat (natDiv x zero) zero) (eq_refl zero)
+    (fun (k : Nat) (ih : Eq Nat (natDiv k zero) zero) => ih)
+theorem sw_zero_r : forall (x : Nat), Eq Nat (natMod x zero) x :=
+  natInd (fun (x : Nat) => Eq Nat (natMod x zero) x) (eq_refl zero)
+    (fun (k : Nat) (ih : Eq Nat (natMod k zero) k) => eq_congr succ ih)
+theorem sw_div_zero (x : Nat) : Eq Nat (swDiv x zero) zero := sw_zero_q (swWord x)
+theorem sw_mod_zero (x : Nat) : Eq Nat (swMod x zero) (swWord x) := sw_zero_r (swWord x)

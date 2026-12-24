@@ -1,0 +1,58 @@
+import SystemModel
+
+# Decoded examples only: identity IP map, empty byte annotations, zero frame,
+# no interrupts or boundary sites. RAM and world start zero, SP starts at 8.
+def exBlank : SpMap := fun (i : Nat) => zero
+def exStart (a b : Nat) (stack : NList) : SpConfig :=
+  spconfig zero stack (spstate (upd (upd (upd exBlank seven eight) zero a) one b) exBlank exBlank) no no
+def exPermit (ok : Bit) : SxPermit := fun (c : SpConfig) (w : Bit) (p n : Nat) => ok
+def exRun (ok : Bit) (code : SxCode) : Nat -> SpConfig -> SpHistory :=
+  spRun (sxMachine code (fun (i : Nat) => i) (exPermit ok)
+    (fun (c : SpConfig) (t : MeTag) (a : NList) => spresult (spstate exBlank exBlank exBlank) zero zero no yes no)
+    (fun (c : SpConfig) => no) (fun (c : SpConfig) => spIdle))
+def exOp (op : SoOp) (x : Nat) : SxSite := sxOrd op x zero nil
+def exOne (ok : Bit) (op : SoOp) : SpConfig -> SpHistory := exRun ok (fun (i : Nat) => exOp op zero) one
+def exTwo (a b : SxSite) : SpConfig -> SpHistory :=
+  exRun yes (fun (i : Nat) => pick SxSite (isZero i) a b) two
+def exThree (a b c : SxSite) : SpConfig -> SpHistory :=
+  exRun yes (fun (i : Nat) => pick SxSite (isZero i) a (pick SxSite (beq i one) b c)) three
+
+def exFinal : SpHistory -> SpConfig := spFold SpConfig (fun (c : SpConfig) => c)
+  (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => d)
+def exView (f : Nat -> NList -> SpMap -> SpMap -> Bit -> Nat) (h : SpHistory) : Nat :=
+  spconfigRec (fun (c : SpConfig) => Nat)
+    (fun (pc : Nat) (l : NList) (s : SpState) (stop bad : Bit) =>
+      spstateRec (fun (u : SpState) => Nat) (fun (r m w : SpMap) => f pc l r m bad) s) (exFinal h)
+def exFault : SpHistory -> Nat := exView (fun (i : Nat) (l : NList) (r m : SpMap) (b : Bit) => pick Nat b one zero)
+def exPc : SpHistory -> Nat := exView (fun (i : Nat) (l : NList) (r m : SpMap) (b : Bit) => i)
+def exReg (n : Nat) : SpHistory -> Nat := exView (fun (i : Nat) (l : NList) (r m : SpMap) (b : Bit) => r n)
+
+# Only PC 3 returns. A wrong target cannot silently run the same RET.
+def exCallCode : SxCode := fun (i : Nat) => pick SxSite (isZero i) (exOp so_C three)
+  (pick SxSite (beq i three) (exOp so_y zero) (exOp so_v zero))
+def exCall : SpHistory := exRun yes exCallCode two (exStart zero zero nil)
+theorem exReturned : Eq Nat (exPc exCall) one := eq_refl one
+theorem exRestored : Eq Nat (exReg seven exCall) eight := eq_refl eight
+theorem exPushPrice : Eq Nat (spTotal meWrite exCall) eight := eq_refl eight
+theorem exPopPrice : Eq Nat (spTotal meRead exCall) eight := eq_refl eight
+# Logical continuation 1 conflicts with the zero word at SP.
+theorem exCorrupt : Eq Nat (exFault (exOne yes so_y (exStart zero zero (cons one nil)))) one := eq_refl one
+theorem exZeroDiv : Eq Nat (exFault (exOne yes so_F (exStart two zero nil))) one := eq_refl one
+
+def exBranch (a : Nat) : SpHistory := exTwo (exOp so_D zero) (exOp so_I five) (exStart a two nil)
+theorem exTaken : Eq Nat (exPc (exBranch two)) five := eq_refl five
+theorem exFall : Eq Nat (exPc (exBranch one)) two := eq_refl two
+# Store a word at 3, reload it, then add the source register.
+def exRam : SpHistory := exThree (exOp so_s one) (exOp so_o one) (exOp so_A zero) (exStart two three nil)
+theorem exSum : Eq Nat (exReg zero exRam) six := eq_refl six
+theorem exStoreWidth : Eq Nat (spTotal meWrite exRam) two := eq_refl two
+theorem exLoadWidth : Eq Nat (spTotal meRead exRam) two := eq_refl two
+theorem exEndian : Eq Nat (srLoad (upd exBlank one one) zero two) n256 := eq_refl n256
+
+def exDeniedCode : SxCode := fun (i : Nat) => exOp so_o zero
+def exDenied : SpHistory := exRun no exDeniedCode one (exStart two zero nil)
+def exDeniedTrace : SaTrace := saPrefix (saObserve (sxResolve exDeniedCode (exPermit no)
+  (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) =>
+    saDone (fun (i w : Bit) (p : Nat) => zero)))) exDenied saEnd
+theorem exDeniedFault : Eq Nat (exFault exDenied) one := eq_refl one
+theorem exAttempt : Eq SaTrace exDeniedTrace (saByte no no two no saEnd) := eq_refl (saByte no no two no saEnd)

@@ -1,0 +1,78 @@
+import SystemModel
+import SystemPrefixLaws
+
+# First bridge: every priced template has the event that actually selects
+# its state transition and its read and write widths. Checked by cases.
+theorem sxMeter : forall (op : SoOp), Eq MeTag (sxTag (sxDispatch op)) (soTag op) :=
+  soInd (fun (op : SoOp) => Eq MeTag (sxTag (sxDispatch op)) (soTag op))
+    (refl MeTag me_i) (refl MeTag me_i) (refl MeTag me_c)
+    (refl MeTag me_i) (refl MeTag me_i) (refl MeTag me_v)
+    (refl MeTag me_i) (refl MeTag me_j) (refl MeTag me_q)
+    (refl MeTag me_q) (refl MeTag me_q) (refl MeTag me_q)
+    (refl MeTag me_q) (refl MeTag me_q) (refl MeTag me_l)
+    (refl MeTag me_e) (refl MeTag me_i) (refl MeTag me_i)
+    (refl MeTag me_r) (refl MeTag me_i) (refl MeTag me_w)
+    (refl MeTag me_r) (refl MeTag me_i) (refl MeTag me_w)
+    (refl MeTag me_r) (refl MeTag me_i) (refl MeTag me_w)
+    (refl MeTag me_r) (refl MeTag me_i) (refl MeTag me_w)
+    (refl MeTag me_r) (refl MeTag me_i) (refl MeTag me_w)
+    (refl MeTag me_r) (refl MeTag me_i) (refl MeTag me_w)
+    (refl MeTag me_r) (refl MeTag me_i) (refl MeTag me_w)
+    (refl MeTag me_1) (refl MeTag me_2) (refl MeTag me_4)
+    (refl MeTag me_8) (refl MeTag me_a) (refl MeTag me_b)
+    (refl MeTag me_d) (refl MeTag me_h) (refl MeTag me_i)
+    (refl MeTag me_i) (refl MeTag me_p) (refl MeTag me_t)
+    (refl MeTag me_s) (refl MeTag me_i) (refl MeTag me_i)
+    (refl MeTag me_i) (refl MeTag me_i) (refl MeTag me_i)
+
+def sxSiteInd : forall (C : SxSite -> Prop),
+  (forall (op : SoOp) (x frame : Nat) (bytes : NList), C (sxOrd op x frame bytes)) ->
+  (forall (t : MeTag) (bytes : NList), C (sxBoundary t bytes)) -> forall (s : SxSite), C s := %rec
+
+def sxReport (code : SxCode) (pc : Nat) : SpIns :=
+  sxSiteRec (fun (x : SxSite) => SpIns)
+    (fun (op : SoOp) (x frame : Nat) (a : NList) => spins (soTag op) a) spins (code pc)
+
+theorem sxReadback (code : SxCode) (pc : Nat) : Eq SpIns (sxFetch code pc) (sxReport code pc) :=
+  sxSiteInd (fun (site : SxSite) =>
+      let get := fun (i : Nat) => site;
+      Eq SpIns (sxFetch get pc) (sxReport get pc))
+    (fun (op : SoOp) (x frame : Nat) (bytes : NList) =>
+      congr MeTag SpIns (fun (t : MeTag) => spins t bytes) (sxTag (sxDispatch op)) (soTag op) (sxMeter op))
+    (fun (t : MeTag) (bytes : NList) => refl SpIns (spins t bytes)) (code pc)
+
+def sxConfigInd : forall (C : SpConfig -> Prop),
+  (forall (pc : Nat) (stack : NList) (s : SpState) (end fail : Bit), C (spconfig pc stack s end fail)) ->
+  forall (c : SpConfig), C c := %rec
+
+theorem sxOne (code : SxCode) (ev : SpEval) (interrupt : SpConfig -> Bit) (env : SpEnv) :
+    forall (c : SpConfig), Eq SpTick (spMachine (sxFetch code) ev interrupt env c) (spMachine (sxReport code) ev interrupt env c) :=
+  sxConfigInd (fun (c : SpConfig) => Eq SpTick (spMachine (sxFetch code) ev interrupt env c) (spMachine (sxReport code) ev interrupt env c))
+    (fun (pc : Nat) (stack : NList) (s : SpState) (end fail : Bit) =>
+      let c := spconfig pc stack s end fail;
+      congr SpIns SpTick (fun (ins : SpIns) => spMachine (fun (i : Nat) => ins) ev interrupt env c)
+        (sxFetch code pc) (sxReport code pc) (sxReadback code pc))
+
+# No function extensionality: relate the actual tick used at the visited PC,
+# then the prefix starting at its exact successor. No finiteness assumption.
+theorem sxRelated (left right : SpStep) (agree : forall (c : SpConfig), Eq SpTick (left c) (right c)) :
+    forall (n : Nat) (c : SpConfig), Eq SpHistory (spRun left n c) (spRun right n c) :=
+  natInd (fun (n : Nat) => forall (c : SpConfig), Eq SpHistory (spRun left n c) (spRun right n c))
+    (fun (c : SpConfig) => refl SpHistory (spEnd c))
+    (fun (n : Nat) (ih : forall (c : SpConfig), Eq SpHistory (spRun left n c) (spRun right n c)) (c : SpConfig) =>
+      let run := fun (step : SpStep) => spTickRec (fun (t : SpTick) => SpHistory) (spEnd c)
+        (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => spMore c b t a k (spRun step n d));
+      agree c (fun (t : SpTick) => Eq SpHistory (run left (left c)) (run right t))
+        (spTickInd (fun (t : SpTick) => Eq SpHistory (run left t) (run right t)) (refl SpHistory (spEnd c))
+          (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) =>
+            congr SpHistory SpHistory (spMore c b t a k) (spRun left n d) (spRun right n d) (ih d)) (left c)))
+
+# Replacing actual transition events with read-back ledger events preserves
+# the entire history (states, boundaries, failures and charges), not only a sum.
+theorem sxExact (code : SxCode) (ip : SpMap) (permit : SxPermit) (raw : SpEval)
+    (interrupt : SpConfig -> Bit) (env : SpEnv) (n : Nat) (c : SpConfig) :
+    Eq SpHistory (spRun (sxMachine code ip permit raw interrupt env) n c)
+      (spRun (spMachine (sxReport code) (sxEval code ip permit raw) interrupt env) n c) :=
+  let ev := sxEval code ip permit raw;
+  sxRelated (sxMachine code ip permit raw interrupt env) (spMachine (sxReport code) ev interrupt env)
+    (sxOne code ev interrupt env) n c

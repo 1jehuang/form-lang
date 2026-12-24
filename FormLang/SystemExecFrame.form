@@ -1,0 +1,82 @@
+import SystemModel
+import SystemRamLaws
+
+def sfActionInd : forall (C : SxAction -> Prop),
+  (forall (t : MeTag) (loc : SxAddr) (body : SxBody), C (sxAction t loc body)) ->
+  forall (a : SxAction), C a := %rec
+def sfChangeInd : forall (C : SxChange -> Prop),
+  (forall (r : SpMap) (v d : Nat) (b f : Bit), C (sxChange r v d b f)) ->
+  forall (u : SxChange), C u := %rec
+
+def sfBase : SxAction -> SxAddr := sxActionRec (fun (a : SxAction) => SxAddr)
+  (fun (t : MeTag) (loc : SxAddr) (body : SxBody) => loc)
+def sfRam : SpState -> SpMap := spstateRec (fun (s : SpState) => SpMap)
+  (fun (r m w : SpMap) => m)
+def sfAfter : SpResult -> SpMap := spresultRec (fun (z : SpResult) => SpMap)
+  (fun (s : SpState) (k d : Nat) (b f retry : Bit) => sfRam s)
+
+theorem sfPick (P : SpResult -> Prop) (a b : SpResult) (ha : P a) (hb : P b) :
+    forall (c : Bit), P (pick SpResult c a b) :=
+  bitInd (fun (c : Bit) => P (pick SpResult c a b)) ha hb
+
+# Both trap and failed return validation select the untouched state.
+# Abstract the body result so no instruction arithmetic has to normalize.
+theorem sfCommit (r m world : SpMap) (k base n p : Nat) (resume allowed : Bit)
+    (h : SrOutside p base n) :
+    forall (u : SxChange), Eq Nat
+      (sfAfter (pick SpResult allowed (sxChangeRec (fun (z : SxChange) => SpResult)
+        (fun (out : SpMap) (v d : Nat) (take trap : Bit) =>
+          pick SpResult (andB (notB trap) resume)
+            (spresult (spstate out (srStore m base n v) world) k d take no no)
+            (spresult (spstate r m world) k zero no yes no)) u)
+        (spresult (spstate r m world) k zero no yes no)) p) (m p) :=
+  let fail := spresult (spstate r m world) k zero no yes no;
+  let P := fun (z : SpResult) => Eq Nat (sfAfter z p) (m p);
+  let ok := fun (out : SpMap) (v d : Nat) (take : Bit) =>
+    spresult (spstate out (srStore m base n v) world) k d take no no;
+  let finish := fun (out : SpMap) (v d : Nat) (take trap : Bit) =>
+    pick SpResult (andB (notB trap) resume) (ok out v d take) fail;
+  sfChangeInd (fun (u : SxChange) => P (pick SpResult allowed
+      (sxChangeRec (fun (z : SxChange) => SpResult) finish u) fail))
+    (fun (out : SpMap) (v d : Nat) (take trap : Bit) =>
+      sfPick P (finish out v d take trap) fail
+        (sfPick P (ok out v d take) fail (srStore_outside m p n base v h)
+          (eq_refl (m p)) (andB (notB trap) resume)) (eq_refl (m p)) allowed)
+
+theorem sxOn_frame (permit : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList)
+    (r m world : SpMap) (x k p : Nat) : forall (a : SxAction),
+    SrOutside p (sfBase a x r) (meWrite (sxTag a) k) ->
+    Eq Nat (sfAfter (sxOn permit ip c pc stack (spstate r m world) x k a) p) (m p) :=
+  sfActionInd (fun (a : SxAction) => SrOutside p (sfBase a x r) (meWrite (sxTag a) k) ->
+    Eq Nat (sfAfter (sxOn permit ip c pc stack (spstate r m world) x k a) p) (m p))
+    (fun (t : MeTag) (loc : SxAddr) (body : SxBody) (h : SrOutside p (loc x r) (meWrite t k)) =>
+      let w := srLoad m (loc x r) (meRead t k);
+      sfCommit r m world k (loc x r) (meWrite t k) p (sxResume ip stack t w)
+        (sxAllows permit c (loc x r) t k) h (body x k (ip (succ pc)) r w))
+
+# A call writes only its return slot.
+theorem sxCall_frame (permit : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList)
+    (r m world : SpMap) (x k p : Nat) (h : SrOutside p (sxNew x r) (meWrite me_c k)) :
+    Eq Nat (sfAfter (sxOn permit ip c pc stack (spstate r m world) x k (sxDispatch so_C)) p) (m p) :=
+  sxOn_frame permit ip c pc stack r m world x k p (sxDispatch so_C) h
+
+# Denial fixes the complete result, including registers, RAM and world.
+theorem sxOn_denied (permit : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList)
+    (r m world : SpMap) (x k : Nat) : forall (a : SxAction),
+    Same (sxAllows permit c (sfBase a x r) (sxTag a) k) no ->
+    Eq SpResult (sxOn permit ip c pc stack (spstate r m world) x k a)
+      (spresult (spstate r m world) k zero no yes no) :=
+  let s := spstate r m world;
+  let fail := spresult s k zero no yes no;
+  sfActionInd (fun (a : SxAction) => Same (sxAllows permit c (sfBase a x r) (sxTag a) k) no ->
+    Eq SpResult (sxOn permit ip c pc stack s x k a) fail)
+    (fun (t : MeTag) (loc : SxAddr) (body : SxBody) (h : Same (sxAllows permit c (loc x r) t k) no) =>
+      let p := loc x r;
+      let w := srLoad m p (meRead t k);
+      let commit := sxChangeRec (fun (u : SxChange) => SpResult)
+        (fun (out : SpMap) (v dest : Nat) (take trap : Bit) =>
+          pick SpResult (andB (notB trap) (sxResume ip stack t w))
+            (spresult (spstate out (srStore m p (meWrite t k) v) world) k dest take no no) fail)
+        (body x k (ip (succ pc)) r w);
+      let result := sxOn permit ip c pc stack s x k (sxAction t loc body);
+      h (fun (b : Bit) => Eq SpResult result (pick SpResult b commit fail)) (eq_refl result))

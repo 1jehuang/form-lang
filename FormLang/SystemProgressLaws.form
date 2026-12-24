@@ -1,0 +1,49 @@
+import SystemProgress
+
+def spExtend (step : SpStep) (n : Nat) (c : SpConfig) : SpTick -> SpHistory :=
+  spTickRec (fun (x : SpTick) => SpHistory) (spEnd c)
+    (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => spMore c b t a k (spRun step n d))
+
+theorem spPrefixTicks (step : SpStep) (I : SpConfig -> Prop) (live : spProductive step I) :
+    forall (n : Nat) (c : SpConfig), I c -> Eq Nat (spTicks (spRun step n c)) n :=
+  natInd (fun (n : Nat) => forall (c : SpConfig), I c -> Eq Nat (spTicks (spRun step n c)) n)
+    (fun (c : SpConfig) (h : I c) => eq_refl zero)
+    (fun (n : Nat) (ih : forall (d : SpConfig), I d -> Eq Nat (spTicks (spRun step n d)) n)
+      (c : SpConfig) (h : I c) => live c h (Eq Nat (spTicks (spRun step (succ n) c)) (succ n))
+        (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig)
+          (e : Eq SpTick (spEdge b t a k d) (step c)) (hd : I d) =>
+          e (fun (x : SpTick) => Eq Nat (spTicks (spExtend step n c x)) (succ n))
+            (@eq_congr Nat Nat (spTicks (spRun step n d)) n succ (ih d hd))))
+
+theorem spInfiniteWork (step : SpStep) (c : SpConfig) (h : spInfinite step c) : spUnbounded step c :=
+  h (spUnbounded step c) (fun (I : SpConfig -> Prop) (live : spProductive step I) (hc : I c) (n : Nat) =>
+    spPrefixTicks step I live (succ n) c hc)
+
+theorem spStable (step : SpStep) (c : SpConfig) (h : spTerminal step c) :
+    forall (n : Nat), Eq SpHistory (spRun step n c) (spEnd c) :=
+  natInd (fun (n : Nat) => Eq SpHistory (spRun step n c) (spEnd c)) (eq_refl (spEnd c))
+    (fun (n : Nat) (ih : Eq SpHistory (spRun step n c) (spEnd c)) =>
+      h (fun (x : SpTick) => Eq SpHistory (spExtend step n c x) (spEnd c)) (eq_refl (spEnd c)))
+
+# Synthetic self-jump with no interrupts. Only the initial config is reachable.
+def spLoopStart : SpConfig := spconfig zero nil spEmpty no no
+def spLoopStep : SpStep := spMachine (fun (pc : Nat) => spins me_j nil)
+  (fun (c : SpConfig) (t : MeTag) (a : NList) => spresult spEmpty zero zero yes no no)
+  (fun (c : SpConfig) => no) (fun (c : SpConfig) => spIdle)
+def spAtStart : SpConfig -> Prop := Eq SpConfig spLoopStart
+
+theorem spLoopLive : spProductive spLoopStep spAtStart :=
+  fun (c : SpConfig) (h : spAtStart c) (P : Prop)
+    (use : forall (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig),
+      Eq SpTick (spEdge b t a k d) (spLoopStep c) -> spAtStart d -> P) =>
+    use no me_j nil zero spLoopStart
+      (h (fun (d : SpConfig) => Eq SpTick (spLoopStep spLoopStart) (spLoopStep d))
+        (eq_refl (spLoopStep spLoopStart))) (eq_refl spLoopStart)
+
+theorem spLoopWork : spUnbounded spLoopStep spLoopStart :=
+  spInfiniteWork spLoopStep spLoopStart
+    (fun (P : Prop) (use : forall (I : SpConfig -> Prop), spProductive spLoopStep I -> I spLoopStart -> P) =>
+      use spAtStart spLoopLive (eq_refl spLoopStart))
+
+# The REP fault is one edge, not two iterations or three units of fuel.
+theorem spFaultTicks : Holds (beq (spTicks spSample) one) by decide

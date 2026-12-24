@@ -1,0 +1,112 @@
+import SystemInstruction
+import PList
+
+# Static may-use sets per instruction, not ABI summaries or execution counts.
+# 0..8 = rax rcx rdx rsi rdi r8 r9 rsp rbp. c=CF (9), z=ZF (10).
+# No other implicit registers. PC and continuation are separate in SpConfig.
+# Writes include clobbers (even undefined DIV/IMUL flags), conditional
+# destinations and shifts that can leave flags unchanged. Only consume
+# scratch conditions after CMP or SUB. CMOV merges old destination and
+# source. XOR-zero reads its named operand but has no old-value dependency.
+# Subregisters count once at parent width. CALL/RET include stack traffic,
+# not the callee body. LEAVE derives the pop address from the incoming RBP.
+
+def sorg_none : Nat -> Bit := fun (r : Nat) => no
+def sorg_0 : Nat -> Bit := fun (r : Nat) => beq zero r
+def sorg_01 : Nat -> Bit := fun (r : Nat) => orB (beq zero r) (beq one r)
+def sorg_012 : Nat -> Bit := fun (r : Nat) => orB (beq zero r) (orB (beq one r) (beq two r))
+def sorg_02c : Nat -> Bit := fun (r : Nat) => orB (beq zero r) (orB (beq two r) (beq (succ (succ seven)) r))
+def sorg_02cz : Nat -> Bit := fun (r : Nat) => orB (beq zero r) (orB (beq two r) (orB (beq (succ (succ seven)) r) (beq (succ (succ (succ seven))) r)))
+def sorg_08 : Nat -> Bit := fun (r : Nat) => orB (beq zero r) (beq (succ seven) r)
+def sorg_0cz : Nat -> Bit := fun (r : Nat) => orB (beq zero r) (orB (beq (succ (succ seven)) r) (beq (succ (succ (succ seven))) r))
+def sorg_1 : Nat -> Bit := fun (r : Nat) => beq one r
+def sorg_18 : Nat -> Bit := fun (r : Nat) => orB (beq one r) (beq (succ seven) r)
+def sorg_2 : Nat -> Bit := fun (r : Nat) => beq two r
+def sorg_28 : Nat -> Bit := fun (r : Nat) => orB (beq two r) (beq (succ seven) r)
+def sorg_2cz : Nat -> Bit := fun (r : Nat) => orB (beq two r) (orB (beq (succ (succ seven)) r) (beq (succ (succ (succ seven))) r))
+def sorg_3 : Nat -> Bit := fun (r : Nat) => beq three r
+def sorg_38 : Nat -> Bit := fun (r : Nat) => orB (beq three r) (beq (succ seven) r)
+def sorg_4 : Nat -> Bit := fun (r : Nat) => beq four r
+def sorg_48 : Nat -> Bit := fun (r : Nat) => orB (beq four r) (beq (succ seven) r)
+def sorg_5 : Nat -> Bit := fun (r : Nat) => beq five r
+def sorg_58 : Nat -> Bit := fun (r : Nat) => orB (beq five r) (beq (succ seven) r)
+def sorg_6 : Nat -> Bit := fun (r : Nat) => beq six r
+def sorg_68 : Nat -> Bit := fun (r : Nat) => orB (beq six r) (beq (succ seven) r)
+def sorg_7 : Nat -> Bit := fun (r : Nat) => beq seven r
+def sorg_78 : Nat -> Bit := fun (r : Nat) => orB (beq seven r) (beq (succ seven) r)
+def sorg_7cz : Nat -> Bit := fun (r : Nat) => orB (beq seven r) (orB (beq (succ (succ seven)) r) (beq (succ (succ (succ seven))) r))
+def sorg_8 : Nat -> Bit := fun (r : Nat) => beq (succ seven) r
+def sorg_c : Nat -> Bit := fun (r : Nat) => beq (succ (succ seven)) r
+def sorg_cz : Nat -> Bit := fun (r : Nat) => orB (beq (succ (succ seven)) r) (beq (succ (succ (succ seven))) r)
+def sorg_z : Nat -> Bit := fun (r : Nat) => beq (succ (succ (succ seven))) r
+
+# Each row selects read set, then write/clobber set.
+def sorgUse : Bit -> SoOp -> Nat -> Bit := fun (read : Bit) =>
+  let row := pick (Nat -> Bit) read;
+  soRec (fun (op : SoOp) => Nat -> Bit)
+    (row sorg_01 sorg_0cz)  # A
+    (row sorg_01 sorg_0cz)  # B
+    (row sorg_7 sorg_7)  # C
+    (row sorg_01 sorg_cz)  # D
+    (row sorg_02c sorg_0)  # E
+    (row sorg_012 sorg_02cz)  # F
+    (row sorg_01 sorg_0cz)  # G
+    (row sorg_none sorg_none)  # H
+    (row sorg_z sorg_none)  # I
+    (row sorg_z sorg_none)  # J
+    (row sorg_c sorg_none)  # K
+    (row sorg_cz sorg_none)  # L
+    (row sorg_cz sorg_none)  # M
+    (row sorg_c sorg_none)  # N
+    (row sorg_8 sorg_78)  # O
+    (row sorg_none sorg_0)  # P
+    (row sorg_7 sorg_8)  # Q
+    (row sorg_2 sorg_0)  # R
+    (row sorg_8 sorg_4)  # S
+    (row sorg_none sorg_4)  # T
+    (row sorg_48 sorg_none)  # U
+    (row sorg_8 sorg_3)  # V
+    (row sorg_none sorg_3)  # W
+    (row sorg_38 sorg_none)  # X
+    (row sorg_8 sorg_2)  # Y
+    (row sorg_none sorg_2)  # Z
+    (row sorg_28 sorg_none)  # a
+    (row sorg_8 sorg_1)  # b
+    (row sorg_none sorg_1)  # c
+    (row sorg_18 sorg_none)  # d
+    (row sorg_8 sorg_5)  # e
+    (row sorg_none sorg_5)  # f
+    (row sorg_58 sorg_none)  # g
+    (row sorg_8 sorg_6)  # h
+    (row sorg_none sorg_6)  # i
+    (row sorg_68 sorg_none)  # j
+    (row sorg_8 sorg_0)  # k
+    (row sorg_none sorg_0)  # l
+    (row sorg_08 sorg_none)  # m
+    (row sorg_0 sorg_0)  # n
+    (row sorg_0 sorg_0)  # o
+    (row sorg_0 sorg_0)  # p
+    (row sorg_0 sorg_0)  # q
+    (row sorg_01 sorg_none)  # r
+    (row sorg_01 sorg_none)  # s
+    (row sorg_01 sorg_none)  # t
+    (row sorg_01 sorg_none)  # u
+    (row sorg_none sorg_none)  # v
+    (row sorg_01 sorg_0cz)  # w
+    (row sorg_78 sorg_7)  # x
+    (row sorg_7 sorg_7)  # y
+    (row sorg_7 sorg_7cz)  # z
+    (row sorg_01 sorg_0cz)  # 0
+    (row sorg_01 sorg_0cz)  # 1
+    (row sorg_01 sorg_0cz)  # 2
+    (row sorg_01 sorg_0cz)  # 3
+    (row sorg_2 sorg_2cz)  # 4
+
+def soReads : SoOp -> Nat -> Bit := sorgUse yes
+def soWrites : SoOp -> Nat -> Bit := sorgUse no
+
+# Count instructions touching r under the chosen predicate.
+def sorgCount : (SoOp -> Nat -> Bit) -> Nat -> List SoOp -> Nat :=
+  fun (use : SoOp -> Nat -> Bit) (r : Nat) =>
+    lrec SoOp (fun (xs : List SoOp) => Nat) zero
+      (fun (x : SoOp) (xs : List SoOp) (n : Nat) => add n (pick Nat (use x r) one zero))

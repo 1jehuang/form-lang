@@ -1,0 +1,40 @@
+import ProgramTotal
+import ProgramPrefixLaws
+
+# Successful erasure determines every field, including unused budget.
+def PxMatch (t : PxTrace) (j : Nat) (u : ProgState) (c : Cost) : Prop :=
+  forall (G : Prop), (Eq Nat (pxLeft t) zero -> Eq Nat (pxPC t) j ->
+    Eq ProgState (pxFinal t) u -> Eq Cost (pxBill t) c -> G) -> G
+
+def pxReadback (t : PxTrace) : ProgStep -> Prop :=
+  prStepRec (fun (v : ProgStep) => Prop) Truth (PxMatch t)
+
+theorem pxReadErase (t : PxTrace) : forall (m : Nat), Eq Nat (pxLeft t) m ->
+    pxReadback t (pxErase m (pxPC t) (pxFinal t) (pxBill t)) :=
+  natInd (fun (m : Nat) => Eq Nat (pxLeft t) m -> pxReadback t (pxErase m (pxPC t) (pxFinal t) (pxBill t)))
+    (fun (h : Eq Nat (pxLeft t) zero) (G : Prop) (k : Eq Nat (pxLeft t) zero -> Eq Nat (pxPC t) (pxPC t) ->
+        Eq ProgState (pxFinal t) (pxFinal t) -> Eq Cost (pxBill t) (pxBill t) -> G) =>
+      k h (eq_refl (pxPC t)) (eq_refl (pxFinal t)) (eq_refl (pxBill t)))
+    (fun (m : Nat) (ih : Eq Nat (pxLeft t) m -> pxReadback t (pxErase m (pxPC t) (pxFinal t) (pxBill t)))
+      (h : Eq Nat (pxLeft t) (succ m)) => truth)
+
+theorem pxSuccessful (p : Program) (n i : Nat) (s : ProgState) (j : Nat) (u : ProgState) (c : Cost)
+    (run : PwRun (prStep p) n i s j u c) : PxMatch (pxObserve p n i s) j u c :=
+  let t := pxObserve p n i s;
+  run (pxReadback t) (@eq_symm ProgStep (prWalk p n i s) (pxErase (pxLeft t) (pxPC t) (pxFinal t) (pxBill t))
+    (pxExact p n i s) (pxReadback t) (pxReadErase t (pxLeft t) (eq_refl (pxLeft t))))
+
+theorem pxSatisfies (spec : ProgSpec) (im : ImageFold) (h : Satisfies spec im) (s : ProgState) :
+    PxMatch (pxImage im (cInstr (prBill (spec s))) s) (prLen (prDecode im)) (prFinal (spec s)) (prBill (spec s)) :=
+  pxSuccessful (prDecode im) (cInstr (prBill (spec s))) zero s (prLen (prDecode im)) (prFinal (spec s)) (prBill (spec s)) (h s)
+
+theorem pxReturns (expected : ProgState -> ProgState) (im : ImageFold) (h : Returns expected im) (s : ProgState) :
+    PxMatch (pxImage im (cInstr (prActualBill (prDecode im) s)) s) (prLen (prDecode im)) (expected s) (prActualBill (prDecode im) s) :=
+  pxSatisfies (prDerived expected im) im h s
+
+# Keep the original existential witnesses, not an arbitrary fuel cap.
+theorem pxFinishes (expected : ProgState -> ProgState) (im : ImageFold) (h : Finishes expected im) (s : ProgState)
+    (G : Prop) (k : forall (n : Nat) (c : Cost), PxMatch (pxImage im n s) (prLen (prDecode im)) (expected s) c -> G) : G :=
+  let p := prDecode im;
+  h s G (fun (n : Nat) (c : Cost) (run : PwRun (prStep p) n zero s (prLen p) (expected s) c) =>
+    k n c (pxSuccessful p n zero s (prLen p) (expected s) c run))

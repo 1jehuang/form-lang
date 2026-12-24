@@ -1,0 +1,85 @@
+import SystemExec
+import SystemAccess
+
+# Injected external interfaces are limited to marked machine blocks,
+# interrupt edges, and a memory permission policy, never ordinary opcodes.
+# Each site carries its original byte sequence as well as decoded operands.
+# Raw action results have an explicit environment contract (SpEval).
+def SxSite : Type := %type
+def sxOrd : SoOp -> Nat -> Nat -> NList -> SxSite := %ctor
+def sxBoundary : MeTag -> NList -> SxSite := %ctor
+def sxSiteRec : forall (C : SxSite -> Type),
+  (forall (op : SoOp) (x frame : Nat) (bytes : NList), C (sxOrd op x frame bytes)) ->
+  (forall (t : MeTag) (bytes : NList), C (sxBoundary t bytes)) -> forall (s : SxSite), C s := %rec
+
+def SxCode : Type := Nat -> SxSite
+# True means all bytes of this operand can be accessed. The policy includes
+# address canonicality and no span wrap. A denial faults before any transfer.
+def SxPermit : Type := SpConfig -> Bit -> Nat -> Nat -> Bit
+def sxAllows (permit : SxPermit) (c : SpConfig) (p : Nat) (t : MeTag) (k : Nat) : Bit :=
+  let check := fun (b : Bit) (n : Nat) => pick Bit (isZero n) yes (permit c b p n);
+  andB (check no (meRead t k)) (check yes (meWrite t k))
+
+def sxFetch (code : SxCode) (pc : Nat) : SpIns :=
+  sxSiteRec (fun (x : SxSite) => SpIns)
+    (fun (op : SoOp) (x frame : Nat) (a : NList) => spins (sxTag (sxDispatch op)) a)
+    spins (code pc)
+
+# Return to an unknown caller terminates this segment. For internal returns
+# the saved IP must be the linked address of the logical continuation.
+def sxResume (ip : SpMap) (stack : NList) (t : MeTag) (word : Nat) : Bit :=
+  let valid := listRec (fun (l : NList) => Bit) yes
+    (fun (i : Nat) (tail : NList) (r : Bit) => beq (ip i) word) stack;
+  meRec (fun (z : MeTag) => Bit)
+    yes yes yes yes yes yes yes yes yes yes yes yes valid
+    yes yes yes yes yes yes yes yes yes yes yes yes yes yes
+    yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes t
+
+def sxOn (permit : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList)
+    (s : SpState) (x k : Nat) (action : SxAction) : SpResult :=
+  spstateRec (fun (state : SpState) => SpResult)
+    (fun (r m world : SpMap) =>
+      sxActionRec (fun (a : SxAction) => SpResult)
+        (fun (t : MeTag) (loc : SxAddr) (body : SxBody) =>
+          let p := loc x r;
+          let fail := spresult s k zero no yes no;
+          pick SpResult (sxAllows permit c p t k)
+            (let w := srLoad m p (meRead t k);
+            sxChangeRec (fun (u : SxChange) => SpResult)
+              (fun (out : SpMap) (v dest : Nat) (take trap : Bit) =>
+                pick SpResult (andB (notB trap) (sxResume ip stack t w))
+                  (spresult (spstate out (srStore m p (meWrite t k) v) world) k dest take no no) fail)
+              (body x k (ip (succ pc)) r w)) fail) action) s
+
+def sxEval (code : SxCode) (ip : SpMap) (permit : SxPermit) (raw : SpEval) : SpEval :=
+  fun (c : SpConfig) (tag : MeTag) (bytes : NList) =>
+  spconfigRec (fun (cfg : SpConfig) => SpResult)
+    (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+      sxSiteRec (fun (site : SxSite) => SpResult)
+        (fun (op : SoOp) (x k : Nat) (a : NList) => sxOn permit ip c pc stack s x k (sxDispatch op))
+        (raw c) (code pc)) c
+
+def sxMachine (code : SxCode) (ip : SpMap) (permit : SxPermit) (raw : SpEval)
+    (interrupt : SpConfig -> Bit) (env : SpEnv) : SpStep :=
+  spMachine (sxFetch code) (sxEval code ip permit raw) interrupt env
+
+# Use the very same operation, address, policy decision and widths to trace
+# actual operands. A denied operand contributes a failed attempt, not bytes
+# completed. A bad return target is discovered after reading its saved IP.
+def sxResolve (code : SxCode) (permit : SxPermit) (world : SaResolve) : SaResolve :=
+  fun (c : SpConfig) (async : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) =>
+  let outside := world c async t a k d;
+  pick SaProgress async outside
+    (spconfigRec (fun (cfg : SpConfig) => SaProgress)
+      (fun (pc : Nat) (stack : NList) (s : SpState) (end bad : Bit) =>
+        sxSiteRec (fun (site : SxSite) => SaProgress)
+          (fun (op : SoOp) (x frame : Nat) (bytes : NList) =>
+            spstateRec (fun (state : SpState) => SaProgress)
+              (fun (r m w : SpMap) =>
+                sxActionRec (fun (u : SxAction) => SaProgress)
+                  (fun (key : MeTag) (loc : SxAddr) (body : SxBody) =>
+                    let p := loc x r;
+                    let at := fun (io write : Bit) (i : Nat) => add p i;
+                    pick SaProgress (sxAllows permit c p key frame)
+                      (saDone at) (saStop at zero yes)) (sxDispatch op)) s)
+          (fun (key : MeTag) (bytes : NList) => outside) (code pc)) c)
