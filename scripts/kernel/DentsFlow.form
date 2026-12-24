@@ -113,13 +113,15 @@ def Plan_statDents (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let notDir := fail (lit 0x14);
   descriptor fd (fun (entry : V) =>
     eq entry z (fail (lit 0x9))
+      (read64 entry (lit 0x10) (fun (flags : V) =>
+       eq (band flags (lit 0x200000)) z
       (read64 entry z (fun (dir : V) =>
         eq dir z notDir (read64 dir (lit 0x20) (fun (mode : V) =>
           eq (band mode (lit 0xf000)) (lit 0x4000)
             (read64 dir z (fun (path : V) =>
               eq path z (fail (lit 0x2)) (read64 entry (lit 0x8) (fun (pos : V) =>
                 jloop entry dir path buf (band count (lit 0xffffffff)) pos z))))
-            notDir)))))
+            notDir)))) (fail (lit 0x9)))))
 
 # Skipping advances only the local cookie. Slots zero and one are synthetic.
 def Plan_statDents_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -216,7 +218,7 @@ def Plan_statWrite_layout (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (credential : (V -> R) -> R) (zeroBytes : V -> V -> (V -> R) -> R)
     (writable : V -> V -> V -> (V -> R) -> R)
     (jlayout : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (dst extended mode ino bytes rdev blocks links : V) : R :=
+    (dst extended mode ino bytes packed blocks links : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let page := lit 0x1000;
@@ -225,15 +227,23 @@ def Plan_statWrite_layout (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       eq ok z (ret (wrap z (lit 0xe))) (zeroBytes dst size (fun (ignored : V) => fields)));
   let w := write32 dst;
   let q := write64 dst;
+  let rdev := band packed (lit 0xffff);
+  let mount := band (shr packed (lit 0x10)) (lit 0xff);
+  let attributes := shl (shr packed (lit 0x18)) (lit 0xd);
+  let device := eq mount z (q z one (ret z)) (q z mount (ret z));
+  let identity := eq mount z
+    (w z (lit 0x7ff) (w (lit 0x8c) one (ret z)))
+    (w z (lit 0x17ff) (q (lit 0x8) attributes (q (lit 0x38) (lit 0x2000)
+      (w (lit 0x8c) mount (q (lit 0x90) mount (ret z))))));
   let plain := fun (owner : V) => prepare (lit 0x90)
-    (q z one (q (lit 0x8) ino (q (lit 0x10) links
+    (q (lit 0x8) ino (q (lit 0x10) links
       (w (lit 0x18) mode (w (lit 0x1c) owner (w (lit 0x20) owner
         (q (lit 0x28) rdev (q (lit 0x30) bytes (q (lit 0x38) page
-          (q (lit 0x40) blocks (ret z)))))))))));
+          (q (lit 0x40) blocks device)))))))));
   let wide := fun (owner : V) => prepare (lit 0x100)
-    (w z (lit 0x7ff) (w (lit 0x4) page (w (lit 0x10) links
+    (w (lit 0x4) page (w (lit 0x10) links
       (w (lit 0x14) owner (w (lit 0x18) owner (write16 dst (lit 0x1c) mode
         (q (lit 0x20) ino (q (lit 0x28) bytes (q (lit 0x30) blocks
           (w (lit 0x80) (shr rdev (lit 0x8))
-            (w (lit 0x84) (band rdev (lit 0xff)) (w (lit 0x8c) one (ret z)))))))))))));
+            (w (lit 0x84) (band rdev (lit 0xff)) identity))))))))));
   credential (fun (owner : V) => eq extended (lit 0x14c) (wide owner) (plain owner))

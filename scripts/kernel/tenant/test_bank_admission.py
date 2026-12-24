@@ -151,7 +151,7 @@ class Admission(unittest.TestCase):
         # fail the actual control-flow correspondence, not a lower law.
         src = self.fresh() / 'src'
         shutil.copytree(self.src, src)
-        change(src / 'BankMap.form', 'vm 0 2 0 0x123000 a', 'vm 0 0 0 0x123000 a')
+        change(src / 'BankMap.form', 'vm 0 2 0 0x126000 a', 'vm 0 0 0 0x126000 a')
         run(src, self.compiler, '--assembly', '--architecture', repin(src), 'BankMap.form',
             'wrong.s', bad='declaration ArchFlow_bankMount failed type checking')
         self.assertFalse((src / 'wrong.s').exists())
@@ -261,7 +261,7 @@ class Admission(unittest.TestCase):
                 run(q, self.compiler, '--check', 'Linked.form', bad=f'declaration {law} failed type checking')
         # A coordinated change in both images defeats a stand-alone equality
         # test. Require the independent call/frame and entry-point witnesses.
-        for pc, law in [(0x117BFC, 'biChain'), (0x100430, 'biSyscall'), (0x1005C3, 'biNeutral')]:
+        for pc, law in [(0x118805, 'biChain'), (0x100430, 'biSyscall'), (0x1005C3, 'biNeutral')]:
             with self.subTest(pc=hex(pc)):
                 offset = pc - 0x100000 + 0x1000
                 q = self.quote([(guest, offset), (host, reference + offset)])

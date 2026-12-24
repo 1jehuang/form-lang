@@ -7,12 +7,14 @@ def Plan_kCredential (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (arena : V) : R :=
+  let single := ret (lit 0x3e8);
   read64 arena (lit 0x30) (fun (mode : V) =>
-    eq mode (lit 0x1) (ret (lit 0x2711)) (ret (lit 0x3e8)))
+    eq mode (lit 0x1) (ret (lit 0x2711)) (
+    eq mode (lit 0x0) (read64 arena (lit 0x48) (fun (boot : V) =>
+      eq boot (lit 0x1) (ret (lit 0x0)) single)) single))
 
-# Given the host's mode word at arena + 48 and ordinary equality branching,
-# every observation of the actual plan reduces to 10001 iff mode = 1,
-# otherwise 1000. No premise about any other memory or service is needed.
+# The control word is supplied by the loader. The checked archive path
+# alone sets the independent initramfs word. A paired worker does not read it.
 def CredEq (V : Type1) (x y : V) : Prop := forall (Q : V -> Prop), Q x -> Q y
 
 def CredentialLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -20,12 +22,15 @@ def CredentialLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (arena mode : V) (P : R -> Prop)
+    (arena mode boot : V) (P : R -> Prop)
     (load : forall (k : V -> R), P (k mode) -> P (read64 arena (lit 0x30) k))
+    (initrd : forall (k : V -> R), P (k boot) -> P (read64 arena (lit 0x48) k))
     (branch : forall (x y : V) (a b : R),
       (CredEq V x y -> P a) -> (Not (CredEq V x y) -> P b) -> P (eq x y a b))
     (worker : CredEq V mode (lit 0x1) -> P (ret (lit 0x2711)))
-    (single : Not (CredEq V mode (lit 0x1)) -> P (ret (lit 0x3e8))),
+    (other : Not (CredEq V mode (lit 0x1)) -> Not (CredEq V mode (lit 0x0)) -> P (ret (lit 0x3e8)))
+    (single : CredEq V mode (lit 0x0) -> Not (CredEq V boot (lit 0x1)) -> P (ret (lit 0x3e8)))
+    (root : CredEq V mode (lit 0x0) -> CredEq V boot (lit 0x1) -> P (ret (lit 0x0))),
   P (Plan_kCredential V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64 arena)
 
@@ -34,15 +39,27 @@ theorem CredentialChecked : CredentialLaw := fun (V R : Type1) (lit : W64 -> V) 
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (arena mode : V) (P : R -> Prop)
+    (arena mode boot : V) (P : R -> Prop)
     (load : forall (k : V -> R), P (k mode) -> P (read64 arena (lit 0x30) k))
+    (initrd : forall (k : V -> R), P (k boot) -> P (read64 arena (lit 0x48) k))
     (branch : forall (x y : V) (a b : R),
       (CredEq V x y -> P a) -> (Not (CredEq V x y) -> P b) -> P (eq x y a b))
     (worker : CredEq V mode (lit 0x1) -> P (ret (lit 0x2711)))
-    (single : Not (CredEq V mode (lit 0x1)) -> P (ret (lit 0x3e8))) =>
-  let yes := ret (lit 0x2711);
-  let no := ret (lit 0x3e8);
-  load (fun (m : V) => eq m (lit 0x1) yes no) (branch mode (lit 0x1) yes no worker single)
+    (other : Not (CredEq V mode (lit 0x1)) -> Not (CredEq V mode (lit 0x0)) -> P (ret (lit 0x3e8)))
+    (single : CredEq V mode (lit 0x0) -> Not (CredEq V boot (lit 0x1)) -> P (ret (lit 0x3e8)))
+    (root : CredEq V mode (lit 0x0) -> CredEq V boot (lit 0x1) -> P (ret (lit 0x0))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let paired := ret (lit 0x2711);
+  let job := ret (lit 0x3e8);
+  let check := fun (x : V) => eq x one (ret z) job;
+  let normal := read64 arena (lit 0x48) check;
+  load (fun (m : V) => eq m one paired (eq m z normal job))
+    (branch mode one paired (eq mode z normal job) worker
+      (fun (unpaired : Not (CredEq V mode one)) =>
+       branch mode z normal job (fun (ordinary : CredEq V mode z) =>
+         initrd check (branch boot one (ret z) job (root ordinary) (single ordinary)))
+        (other unpaired)))
 
 def Plan_identityTask (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)

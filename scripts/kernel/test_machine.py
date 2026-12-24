@@ -486,6 +486,11 @@ class FormKernel(unittest.TestCase):
                     args, expected = ('guest',), b'FORM CALLS PASS\n'
                 self.guest('--file', '/probe', path, '--', '/probe', *args, output=expected)
 
+    def test_path_descriptor(self):
+        # The probe creates a symlink and must never run natively.
+        probe = self.artifacts / 'PathProbe'
+        self.guest('--file', '/probe', probe, '--file', '/path-fixture/item', probe, '--', '/probe')
+
     def test_console(self):
         # This probe opens /dev/console. Only pass it as opaque guest data.
         probe = self.artifacts / 'ConsoleProbe'

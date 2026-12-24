@@ -2,7 +2,12 @@ system
 # Linux test driver only. Feed stdin to the checked Archive object including
 # its newc entry point. No guest bytes are ever executed. Write the accepted ABI.
 space fixtureInput 2097153
-space fixtureArena 4194304
+space fixtureArena 16777216
+space arena 88
+space linkScratch 4096
+string fdNullPath "/dev/null"
+string fdRandomPath "/dev/urandom"
+string fdConsolePath "/dev/console"
 space fixtureUsed 8
 machine .text
 machine .globl _start
@@ -29,9 +34,9 @@ proc kAlloc n
 local state cursor endp p
 state = addr fixtureUsed
 cursor = load64 state
-if n > 4194304 goto bad
+if n > 16777216 goto bad
 endp = cursor + n
-if endp > 4194304 goto bad
+if endp > 16777216 goto bad
 store64 state endp
 p = addr fixtureArena
 p = p + cursor
@@ -40,23 +45,20 @@ bad:
 return 0
 end
 
-proc kVacant p n
-local x
-scan:
-if n == 0 goto ok
-x = load8 p
-if x != 0 goto bad
-p = p + 1
-n = n - 1
-goto scan
-bad:
+proc fdEntry x
 return 0
-ok:
-return 1
+end
+
+proc userOk a b c
+return 0
+end
+
+proc userText a b c
+return 0
 end
 
 proc fixture
-local base p n room got image size
+local base p n room got image size state meta mode kind node actual
 base = addr fixtureInput
 base = base + 1
 n = 0
@@ -70,6 +72,35 @@ n = n + got
 if got != 0 goto readMore
 image = call imageBoot base n
 if image == 0 goto invalid
+state = addr arena
+meta = load64 state 80
+got = load64 state 72
+if image == base goto legacy
+if got != 1 goto failure
+if meta == 0 goto failure
+goto populate
+legacy:
+if got != 0 goto failure
+if meta != 0 goto failure
+populate:
+got = call fsInit
+if got != 1 goto invalid
+if meta == 0 goto emit
+verify:
+p = load64 meta
+if p == 0 goto emit
+mode = load64 meta 8
+node = call fsNode p
+if node == 0 goto failure
+actual = load64 node 32
+kind = mode & 61440
+if kind != 8192 goto exact
+mode = 0x21b6
+exact:
+if actual != mode goto failure
+meta = meta + 16
+goto verify
+emit:
 size = load64 image 8
 got = call fixtureIO 1 1 image size
 if got != size goto failure

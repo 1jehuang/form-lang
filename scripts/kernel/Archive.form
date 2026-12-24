@@ -305,6 +305,30 @@ missing:
 return 0
 end
 
+# newc padding is byte-counted, unlike the qword kVacant used by the
+# page table code. Never read through a padding boundary, including at EOF.
+proc newcClear p n
+local word
+scan:
+if n == 0 goto clear
+if n < 8 goto tail
+word = load64 p
+if word != 0 goto bad
+p = p + 8
+n = n - 8
+goto scan
+tail:
+word = load8 p
+if word != 0 goto bad
+p = p + 1
+n = n - 1
+goto scan
+clear:
+return 1
+bad:
+return 0
+end
+
 # Uncompressed newc. All addresses below the module limit come from the
 # boot loader, not userspace. Feed only the canonical result to imageInit.
 # Caller supplies 110 readable bytes and 104 writable scratch bytes.
@@ -404,7 +428,7 @@ local total base slots f limit p ok n len name stop data next x kind links out p
 if size >= 1073741824 goto bad
 total = size + 262256
 if total > 1073741824 goto bad
-x = total + 131176
+x = total + 262256
 base = call kAlloc x
 if base == 0 goto bad
 slots = base + total
@@ -436,11 +460,11 @@ x = x & 0xfffffffffffffffc
 next = ptr + x
 if next > limit goto bad
 x = data - stop
-ok = call kVacant stop x
+ok = call newcClear stop x
 if ok == 0 goto bad
 x = data + len
 n = next - x
-ok = call kVacant x n
+ok = call newcClear x n
 if ok == 0 goto bad
 n = stop - name
 if n != 11 goto ordinary
@@ -453,7 +477,7 @@ if x != 0 goto bad
 if len != 0 goto bad
 if found == 0 goto bad
 x = limit - next
-ok = call kVacant next x
+ok = call newcClear next x
 if ok == 0 goto bad
 store64 base 0x314942414d524f46
 store64 base total 8
@@ -528,11 +552,19 @@ checkInit:
 if n != 5 goto publish
 x = load32 name
 if x != 0x74696e69 goto publish
+x = load64 f 8
+x = x & 73
+if x == 0 goto bad
 found = 1
 publish:
 x = path - base
 store64 rec x
 store64 slot rec
+x = entries * 16
+x = f + x
+store64 x path 88
+kind = load64 f 8
+store64 x kind 96
 p = next
 goto record
 bad:
@@ -542,7 +574,10 @@ end
 # Return the validated archive base, never the original pointer after
 # conversion. No fallback to another format after a recognized header.
 proc imageBoot ptr size
-local magic ok
+local magic ok state meta
+state = addr arena
+store64 state 0 72
+store64 state 0 80
 if size < 8 goto bad
 magic = load64 ptr
 if magic == 0x314942414d524f46 goto validate
@@ -552,6 +587,12 @@ size = load64 ptr 8
 validate:
 ok = call imageInit ptr size
 if ok != 1 goto bad
+if magic == 0x314942414d524f46 goto ready
+meta = ptr + size
+meta = meta + 131176
+store64 state meta 80
+store64 state 1 72
+ready:
 return ptr
 bad:
 return 0

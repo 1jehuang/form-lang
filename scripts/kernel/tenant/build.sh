@@ -28,7 +28,7 @@ check_inputs() {
     fi
     cmp -s "$work/form" "$root/form" || fail 'compiler changed'
     proof=$(cd "$work/q/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-    [[ ${proof%% *} == 79edf08bc0e0b9deb8d340f9431e6af947adab600a65d6094380d47fc318a401 ]] || fail 'machine evidence changed'
+    [[ ${proof%% *} == 9c41454580f2094f4f22cf1f2e28317b0bf8e6eda7e4754b5919e9b0859be89e ]] || fail 'machine evidence changed'
     [[ $(sha256sum -- TenantProfile.form) == "$profile  TenantProfile.form" ]] || fail 'unreviewed architecture'
     adapter=$(sha256sum -- TenantImage.form quote.awk | sha256sum)
     [[ ${adapter%% *} == 72d75184d1581f8266d4a313ac4c2d3c0e67fa02528dbf4cd25539394001c879 ]] || fail 'image witness changed'

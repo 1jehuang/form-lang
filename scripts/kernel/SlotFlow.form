@@ -33,7 +33,12 @@ def Plan_fdData (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (entry : V -> (V -> R) -> R) (num : V) : R :=
-  SlotField V R (lit 0x0) (lit 0x8) ret eq read64 entry num
+  let z := lit 0x0;
+  entry num (fun (desc : V) => eq desc z (ret desc)
+    (read64 desc (lit 0x10) (fun (flags : V) =>
+      eq (band flags (lit 0x200000)) z
+        (read64 desc z (fun (node : V) => eq node z (ret node)
+          (read64 node (lit 0x8) (fun (p : V) => ret p)))) (ret z))))
 
 def Plan_fdSize (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -150,6 +155,7 @@ def Plan_fdInstall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (assign : V -> V -> V -> (V -> R) -> R)
+    (snapshot : V -> V -> (V -> R) -> R)
     (scan : V -> V -> V -> V -> V -> V -> R) (base num node flags kind : V) : R :=
   scan num node flags kind (plus base (lit 0x1000)) (lit 0x0)
 
@@ -160,16 +166,20 @@ def Plan_fdInstall_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (assign : V -> V -> V -> (V -> R) -> R)
+    (snapshot : V -> V -> (V -> R) -> R)
     (scan : V -> V -> V -> V -> V -> V -> R) (base num node flags kind d index : V) : R :=
   let z := lit 0x0;
   let clo := shr (band flags (lit 0x80000)) (lit 0x13);
   let publish := assign num d clo (fun (result : V) => ret result);
-  let prepare := write64 d z node (write64 d (lit 0x8) z
-    (write64 d (lit 0x10) (band flags (lit 0x119c03)) (write64 d (lit 0x18) kind publish)));
+  let save := fun (resolved status : V) => write64 d z resolved (write64 d (lit 0x8) z
+    (write64 d (lit 0x10) status (write64 d (lit 0x18) kind publish)));
+  let prepare := fun (resolved : V) => eq (band flags (lit 0x200000)) z
+    (save resolved (band flags (lit 0x119c03))) (save resolved (band flags (lit 0x230000)));
+  let select := eq kind z (snapshot node index prepare) (prepare node);
   let successor := plus index (lit 0x1);
   let advance := lt successor (lit 0x100)
     (scan num node flags kind (plus d (lit 0x28)) successor) (ret (wrap z (lit 0x18)));
-  read64 d (lit 0x20) (fun (refs : V) => eq refs z prepare advance)
+  read64 d (lit 0x20) (fun (refs : V) => eq refs z select advance)
 
 # Output channel identity belongs to the description, not to its initial slot.
 def Plan_fdInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
