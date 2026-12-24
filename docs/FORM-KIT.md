@@ -16,7 +16,7 @@ bare-metal RV64 ELF respectively.
 
 ## What Form accepts
 
-Form 0.6.0 checks declaration-only libraries as before. `--check` still
+Form 0.7.0 checks declaration-only libraries as before. `--check` still
 requires a declaration. For executable input, ordinary modes (including
 `--check`) require one of these links by default:
 
@@ -28,7 +28,7 @@ requires a declaration. For executable input, ordinary modes (including
   to supply one. For loops, `Finishes expected @image` (import `ProgramTotal`)
   lets you prove a finite run for each input without a visit bound. To cap
   instructions, loads, stores, branches and flushes separately, use
-  `Within spec @image` (import `ProgramBound`, see `FormLang/BoundBranch.form`).
+  `Within spec @image` (import `ProgramBudget` first).
   To guarantee an exact price, use `Satisfies spec @image` (import
   `Program`). In each case define the result or specification before the
   theorem, use the literal type with no earlier program quotes, and give
@@ -90,12 +90,28 @@ visits. A per-visit charge does not prove termination. For a checked system,
 example below). Raw machine interfaces are unpriced. The report is not a
 release certificate.
 
+## Prove a work limit
+
+```sh
+./form --check FormLang/BoundLoop.form
+./form --cost FormLang/BoundBranch.form
+./form --kind form FormLang/BoundVector.form bounds.bin
+```
+
+`prReplayWithin` checks the full final state and all five limits for every
+initial state. It counts visits, not rows: the four-row loop visits its
+zero test twice and takes five instructions. Reducing `mk five` to `mk four`
+in a copy of `BoundLoop.form` beside its imports fails at `boundCorrect`.
+The diagnostic includes the source file and line. The branch example has
+one cap for two paths. The vector example allows five instructions but
+needs only four. A spare instruction cannot pay for a load. These are Form
+ISA charges, not processor cycles. The work report is not itself a proof.
+
 ## Language version and release
 
-
-Beside `form-0.6.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
+Beside `form-0.7.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
 before unpacking. This checks integrity, not authenticity. In the kit,
-`./form --version` reports Form 0.6.0. Version 0.5.0 introduced indexed Church
+`./form --version` reports Form 0.7.0. Version 0.5.0 introduced indexed Church
 data, result-driven inference and scoped `assumption` to the proof language.
 The explicit third-argument memory base for x86-64 leaves is also available:
 
