@@ -48,6 +48,47 @@ class Receipts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare.mounts(bad)
 
+    def test_mount_observer(self):
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            work = Path(tmp)
+            root = guest_build.snapshot(work)
+            image = efi.mount_observer(root, work)
+            self.assertEqual(image, (work / 'boot.elf').read_bytes())
+            self.assertFalse((work / 'boot.elf').stat().st_mode & 0o111)
+            parts = [(work / 'checked' / (m + '.s')).read_bytes()
+                     for m in ('MountEntry', 'MountProbe')]
+            report = (work / 'boot.work').read_bytes()
+            for old, new in [(b'ops=xQz', b'ops=xRz'), (b'ciixZ', b'ciiiZ'),
+                             (b'raw statMount module=1 pc=14', b'raw statMount module=1 pc=13')]:
+                with self.subTest(old=old):
+                    self.assertIn(old, report)
+                    with self.assertRaisesRegex(ValueError, 'wrong boot'):
+                        efi._work('MountContract', parts, report.replace(old, new, 1))
+            with self.assertRaisesRegex(ValueError, 'wrong boot'):
+                efi._work('BootContract', parts, report)
+            efi._work('MountContract', parts, report)
+
+            # Change getpid to getuid without changing the call shape. Only
+            # refresh the source pin; the observation plan is independent.
+            src = Path(__file__).resolve().parent
+            stage = work / 'bad'
+            stage.mkdir()
+            for name in ('MountEntry', 'MountProbe', 'MountContract', 'MountPlans',
+                         'SleepLayout', 'XpsWords'):
+                shutil.copy(src / (name + '.form'), stage)
+            item = stage / 'MountProbe.form'
+            self.assertEqual(item.read_text().count('pid = call raw 39 '), 1)
+            item.write_text(item.read_text().replace('pid = call raw 39 ', 'pid = call raw 102 '))
+            profile = stage / 'MountContract.form'
+            profile.write_text(profile.read_text().replace(closure(src, 'MountProbe'),
+                                                          closure(stage, 'MountProbe')))
+            pin = '2:' + efi.digest(profile.read_bytes()) + ' MountEntry MountProbe'
+            res = subprocess.run([root / 'form', '--assembly', '--architecture', pin,
+                                  'MountProbe.form', 'bad.s'], cwd=stage, capture_output=True, timeout=30)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn(b'ArchFlow_observe', res.stderr + res.stdout)
+            self.assertFalse((stage / 'bad.s').exists())
+
     def test_observer(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             work = Path(tmp)

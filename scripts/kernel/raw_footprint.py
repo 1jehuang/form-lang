@@ -540,6 +540,14 @@ mov %rcx, %rdx
 mov %r8, %r10
 xor %r8d, %r8d""", BOOT_EFFECTS)
 
+MOUNT = Path('scripts/xps/MountEntry.form')
+MOUNT_EFFECTS = BOOT_EFFECTS.copy()
+add(64, "i", """mov %rsi, %r8
+mov %rdi, %rsi
+mov $-100, %rdi
+mov $0x1001, %r10d
+mov $332, %eax""", MOUNT_EFFECTS)
+
 EFI = Path('scripts/kernel/EfiEntry.form')
 EFI_GLOBALS = {'.globl fk_5_efiCall', '.globl fk_3_efiReadMap', '.globl fk_3_efiCopy',
                '.globl fk_0_efiStop', '.globl fk_1_efiJump'}
@@ -600,7 +608,7 @@ jz efiUnsupported""", EFI_EFFECTS)
 
 def quote(path, data):
     efi = Path(path) == EFI
-    effects = {EFI: EFI_EFFECTS, BOOT: BOOT_EFFECTS}.get(Path(path), EFFECTS)
+    effects = {EFI: EFI_EFFECTS, BOOT: BOOT_EFFECTS, MOUNT: MOUNT_EFFECTS}.get(Path(path), EFFECTS)
     labels, exports, instructions, tags = {}, {}, [], []
     section, bits = '.text', 64  # GNU as initial section
     for line in data.decode('ascii').splitlines():
@@ -641,6 +649,8 @@ def quote(path, data):
         raise ValueError(f'{path}: changed EFI assembly')
     if Path(path) == BOOT and digest != 'ccf1a5e2119ac16e16aa786d97055765d489ac86bdbabd28ca2de4e9d44853e4':
         raise ValueError(f'{path}: changed boot probe assembly')
+    if Path(path) == MOUNT and digest != 'e327bc8bd301e48e41ece9ee830806f331bbf9154f31f3c604c7c050b14c314c':
+        raise ValueError(f'{path}: changed mount probe assembly')
     return dict(path=str(path), sha256=digest, tape=''.join(tags),
                 exports=exports, labels=labels, instructions=instructions)
 
@@ -708,10 +718,11 @@ def collect(seed):
             if {p.name for p in batch.iterdir()} != {m + '.s' for m in identity.split()[1:]}:
                 raise ValueError('wrong BanksProfile assembly inventory')
         paths = list(sources(banks))
-        # Keep raw0..raw14 stable. Both boot boundaries are required.
+        # Keep raw0..raw16 stable. Require each appended boundary.
         paths.remove(EFI)
         paths.remove(BOOT)
-        for index, path in enumerate([*paths, *banks, EFI, BOOT]):
+        paths.remove(MOUNT)
+        for index, path in enumerate([*paths, *banks, EFI, BOOT, MOUNT]):
             if path in banks and batch.exists():
                 out = batch / (path.stem + '.s')
             else:

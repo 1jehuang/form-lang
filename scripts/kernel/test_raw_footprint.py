@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from raw_footprint import EFI, ROOT, audit, collect, packed, quote, stage_banks
+from raw_footprint import EFI, MOUNT, ROOT, audit, collect, packed, quote, stage_banks
 
 SEED = ROOT / 'form'
 
@@ -22,13 +22,17 @@ class RawFootprint(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit(bad, catalog)
         audit(rows, catalog)
-        self.assertEqual(len(rows), 17)
+        self.assertEqual(len(rows), 18)
         boot = rows[16]
         self.assertEqual(boot['path'], 'scripts/xps/BootEntry.form')
         self.assertEqual(boot['tape'], 'ciixZiiiiiiixt')
         self.assertEqual(boot['exports'], {'bootEntry': 0, 'raw': 5})
         with self.assertRaises(ValueError):
-            audit(rows[:16] + [dict(boot, tape='i' + boot['tape'][1:])], catalog)
+            audit(rows[:16] + [dict(boot, tape='i' + boot['tape'][1:]), rows[17]], catalog)
+        self.assertEqual(rows[17]['path'], 'scripts/xps/MountEntry.form')
+        self.assertEqual(rows[17]['tape'], 'ciixZiiiiiiixtiiiiiixt')
+        with self.assertRaises(ValueError):
+            audit(rows[:17] + [dict(rows[17], tape=boot['tape'])], catalog)
         self.assertEqual(rows[15]['path'], 'scripts/kernel/EfiEntry.form')
         self.assertEqual([Path(r['path']).stem for r in rows[9:15]],
                          ['RunHost', 'BindHost', 'MonitorHost', 'SealHost', 'PackHost', 'BankHost'])
@@ -57,6 +61,22 @@ class RawFootprint(unittest.TestCase):
                           ('lidt bootIDTR', 'T'), ('iretq', 'L'), ('hlt', 'H'),
                           ('rdtsc', 'K'), ('mov 160-120(%rsp),%rsp', 'W')]:
             self.assertEqual(effects[line], tag)
+
+    def test_mount(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'mount.s'
+            subprocess.run([SEED, '--assembly', MOUNT, out], cwd=ROOT, check=True,
+                           stdout=subprocess.DEVNULL)
+            data = out.read_bytes()
+        row = quote(MOUNT, data)
+        self.assertEqual(row['tape'], 'ciixZiiiiiiixtiiiiiixt')
+        self.assertEqual(row['exports'], {'mountEntry': 0, 'raw': 5, 'statMount': 14})
+        self.assertTrue(packed(row).endswith(b'observe\x000\x00'))
+        with self.assertRaisesRegex(ValueError, 'changed mount probe assembly'):
+            quote(MOUNT, data.replace(b'mov $332, %eax', b'mov $60, %eax'))
+        with self.assertRaisesRegex(ValueError, 'unexpected'):
+            quote(MOUNT, data.replace(b'$0x1001', b'$0x1002'))
+        self.assertEqual(quote(MOUNT, data), row)
 
     def test_efi(self):
         with tempfile.TemporaryDirectory() as tmp:

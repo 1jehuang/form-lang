@@ -18,6 +18,7 @@ MODULES = ('EfiEntry', 'EfiLoad')
 WORK = {
     'EfiProfile': '343377b598f5f456c5ee6969abc0f8af20c5d54ea731047262674a51c499090f',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
+    'MountContract': '4d189b3138416fcb6e65b70c67c4a99588955ba0ae163a26e73ddf81274633df',
 }
 # The compiler translates the five procedures, not the hand-written ABI.
 # Pin the reviewed adapter *after* relocation, including its direct/RIP
