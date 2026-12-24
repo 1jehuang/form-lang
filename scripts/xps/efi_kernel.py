@@ -10,26 +10,26 @@ if __package__:
 else:
     from guest_build import run
 
-PROFILE = 'd52ebf2002eaa7f82558a8f0f00544afa9822dc1ff1ada0f98ad3f26c27af85f'
-MODULES = ('EfiEntry', 'EfiLoad', 'NvQueue', 'NvController', 'RootGpt', 'BtMap', 'BtFile', 'RootDigest', 'RootBoot')
-DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiLayout', 'NvQueuePlan', 'NvPlan', 'RootGptPlan',
+PROFILE = 'a552e2cc70f6cebdbe55101df5a110f3eca61691ffecb490c4829463d39250ad'
+MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'NvQueue', 'NvController', 'RootGpt', 'BtMap', 'BtFile', 'RootDigest', 'RootBoot')
+DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiLayout', 'EfiRamPlan', 'NvQueuePlan', 'NvPlan', 'RootGptPlan',
         'BtMapFlow', 'BtFilePlan', 'RootDigestPlan', 'RootPlan')
 # After relocation, only the pointer at .rodata+0 must be fixed up by
 # firmware. The RIP-relative load at RVA 0x1075 targets RVA 0x8000.
 # Trust the reviewed x64 firmware and fixed PCI I/O boundary, not the
 # instructions checked by Form. The full RX bytes must agree in ELF/PE.
-ADAPTER = '81ac05223de3d5d624213caaae9457196b58f51f2fbfa2469da1e5baad164d01'
-RAW_SIZE = 413
-RX_SIZE = 25886
-RX_FILE = 0x6600
+ADAPTER = 'a09919165ee5a0c08ed0cb3b57648a81b981ed92b885d597347ce5143d5dd2d0'
+RAW_SIZE = 381
+RX_SIZE = 26896
+RX_FILE = 0x6a00
 DATA_RVA = 0x8000
-DATA_FILE = 0x6a00
-LINKED = 1719
+DATA_FILE = 0x6e00
+LINKED = 1778
 # Hash the ordered assembly files and the complete operation/effect
 # report together, separated by NULs (none of the parts are binary).
 # The independently checked ELF, ABI relocation and PE links still apply.
 WORK = {
-    'EfiProfile': '29cd0a1aabee6004daa3dfde6f704b08709e7a59a9f27c17303af14dadde8bb7',
+    'EfiProfile': '285f74f86cd0759e65ada1b5c239adc2b22c603ca7a1c39a738c97117c85e6ee',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
     'MountContract': '4d189b3138416fcb6e65b70c67c4a99588955ba0ae163a26e73ddf81274633df',
     'SocketContract': 'd6c9f3bd204ebee15a5d881093f2f99a0559671d8f4a84aa9231ec9de09e4fa9',

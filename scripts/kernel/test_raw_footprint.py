@@ -173,11 +173,15 @@ class RawFootprint(unittest.TestCase):
                            stdout=subprocess.DEVNULL)
             data = out.read_bytes()
         row = quote(EFI, data)
-        self.assertEqual(row['tape'], 'pppSiieiqKiqiKiqiKiqiqiqiKiqiKiiq8iicjiSoootSiiiAStSeeeewASt'
+        self.assertEqual(row['tape'], 'pppSiieiqKiqiKiqiKiqiqiqiKiqiKiiq8iicjiSoootSwiiiASt'
                          'iiMtKHjKiiepCESpepkiKKKKiKiKiKiiJ'
                          'KiiiQtiiiiVi3tiiViiii5tKtKtiUUj')
+        self.assertIn('efiInvoke', row['exports'])
+        self.assertNotIn('efiReadMap', row['exports'])
         self.assertTrue(packed(row).endswith(b'\0efiLoad\0004\0'))
-        for old, new in [(b'pushw $23', b'pushq $23'), (b'lretq', b'ret'),
+        for old, new in [(b'movq %r9,32(%rsp)', b'movq %r9,24(%rsp)'),
+                         (b'movq %r9,32(%rsp)', b'movq %rax,32(%rsp)'),
+                         (b'pushw $23', b'pushq $23'), (b'lretq', b'ret'),
                          (b'lgdt (%rsp)', b'lgdt 8(%rsp)'), (b'.code32', b'.code64'),
                          (b'.code64', b''), (b'.balign 8', b'.balign 4'),
                          (b'00cf9300', b'00cf9200'), (b'.globl _start', b''),

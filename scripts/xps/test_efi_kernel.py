@@ -48,6 +48,7 @@ class Loader(unittest.TestCase):
         report = (self.work / 'boot.work').read_bytes()
         efi._work('EfiProfile', parts, report)
         for old, new in [(b'ops=xQz', b'ops=xRz'), (b'CESpep', b'pESpep'),
+                         (b'SwiiiASt', b'SriiiASt'),
                          (b'branch=16', b'branch=15'), (b'Vi3t', b'ViIt'), (b'i5tK', b'iUtK')]:
             with self.subTest(old=old):
                 self.assertIn(old, report)
@@ -114,6 +115,16 @@ class Loader(unittest.TestCase):
             ('EfiLoad', 'efiEnd', 'if status == 0 goto admit', 'if status != 0 goto admit'),
             ('EfiLoad', 'efiLoad', 'if base > 0xb4000000', 'if base > 0xb4001000'),
             ('EfiLoad', 'efiStage', 'module = base + 0x111000', 'module = base + 0x11000'),
+            ('EfiLoad', 'efiSnapshot', 'get size buffer key width version',
+             'get size buffer key version width'),
+            ('EfiLoad', 'efiLoad', 'store64 base status 160', 'store64 base 0 160'),
+            ('EfiRamdisk', 'efiRamdisk', '0x5568e42700140304', '0x5568e42700140303'),
+            ('EfiRamdisk', 'efiRamdisk', '0x800000000000000e', '0x8000000000000003'),
+            ('EfiRamdisk', 'efiRamdisk', 'if path != x', 'if path == x'),
+            ('EfiRamdisk', 'efiRamdisk', 'iface path 0 n dst', 'iface path 1 n dst'),
+            ('EfiRamdisk', 'efiRamdisk', 'if x != len goto bad', 'if x > len goto bad'),
+            ('RootBoot', 'rootLoad', 'if source == 1 goto verify', 'if source == 2 goto verify'),
+            ('RootBoot', 'rootLoad', 'if source != 0 goto protocol', 'if source == 0 goto protocol'),
             ('NvQueue', 'nvEncode', 'store32 p 2 0', 'store32 p 1 0'),
             ('NvQueue', 'nvEncode', 'store32 p 7 48', 'store32 p 8 48'),
             ('NvQueue', 'nvWait_poll', 'call efiFail 73', 'call efiFail 74'),

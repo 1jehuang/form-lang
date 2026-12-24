@@ -7,6 +7,9 @@ The Linux and virtual firmware runs below are observations. They do not
 establish a physical Dell firmware return, silicon conformance or release
 readiness.
 
+For the separate supervisor boot and Arch Linux comparison, see
+[XPS Linux compatibility](XPS-LINUX.md).
+
 ## Reproduce
 
 Run from a trusted checkout on x86-64 Linux as an ordinary user. The

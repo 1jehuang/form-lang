@@ -33,8 +33,9 @@ return 0
 end
 
 # The whole arena belongs to this loader. The first page holds the MBI,
-# then sixteen map pages, a 1 MiB disk IO context, the disk module,
-# then the supervisor allocator. +128 holds only the expected digest.
+# then sixteen map pages, a 1 MiB IO context, the archive module,
+# then the supervisor allocator. +128 holds the 32-byte expected digest.
+# +160 is the independent firmware delivery result, not guest-controlled.
 # Nothing between the low image and this window is offered to kAlloc.
 proc efiStage base bundle len
 local src module table endp upper
@@ -63,12 +64,16 @@ end
 
 # Only a complete, nonempty version-1 snapshot may supply a map key.
 proc efiSnapshot get work buffer
-local status n stride x
+local status n stride x size key width version
 store64 work EfiMapCapacity EfiWork_bytes
 store64 work 0 EfiWork_key
 store64 work 0 EfiWork_stride
 store32 work 0 EfiWork_version
-status = call efiReadMap get work buffer
+size = work + EfiWork_bytes
+key = work + EfiWork_key
+width = work + EfiWork_stride
+version = work + EfiWork_version
+status = call efiInvoke get size buffer key width version
 if status != 0 goto bad
 x = load32 work EfiWork_version
 if x != 1 goto bad
@@ -94,13 +99,13 @@ buffer = base + 4096
 ok = call efiSnapshot get work buffer
 if ok == 0 goto before
 key = load64 work EfiWork_key
-status = call efiCall leave handle key 0 0
+status = call efiInvoke leave handle key 0 0 0
 if status == 0 goto enter
 if status != EfiBad goto stop
 ok = call efiSnapshot get work buffer
 if ok == 0 goto stop
 key = load64 work EfiWork_key
-status = call efiCall leave handle key 0 0
+status = call efiInvoke leave handle key 0 0 0
 if status != 0 goto stop
 enter:
 status = call rootLoad base
@@ -143,13 +148,13 @@ if get == 0 goto bad
 leave = load64 boot EfiFinal_leave
 if leave == 0 goto bad
 store64 work 0x100000 EfiWork_low
-status = call efiCall alloc 2 2 256 work
+status = call efiInvoke alloc 2 2 256 work 0
 if status != 0 goto noRoom
 ptr = load64 work EfiWork_low
 if ptr != 0x100000 goto releaseLow
 store64 work 0xbfffffff EfiWork_high
 ptr = work + EfiWork_high
-status = call efiCall alloc 1 2 EfiPageCount ptr
+status = call efiInvoke alloc 1 2 EfiPageCount ptr 0
 if status != 0 goto releaseLow
 base = load64 work EfiWork_high
 if base < 0x400000 goto release
@@ -157,12 +162,18 @@ if base > 0xb4000000 goto release
 ok = base & 4095
 if ok != 0 goto release
 call efiStage base bundle len
+# A Linux boot manager can supply the RAM disk via LoadFile2. Finish
+# all file work before taking the final memory map and obtaining its key.
+ptr = base + 0x11000
+src = base + 0x111000
+status = call efiRamdisk boot ptr src len
+store64 base status 160
 call efiEnd handle work base get leave
 release:
-call efiCall free base EfiPageCount 0 0
+call efiInvoke free base EfiPageCount 0 0 0
 releaseLow:
 ptr = load64 work EfiWork_low
-call efiCall free ptr 256 0 0
+call efiInvoke free ptr 256 0 0 0
 noRoom:
 return EfiNoRoom
 bad:

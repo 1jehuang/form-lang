@@ -1,61 +1,30 @@
 """A single TCG-only XPS boot fixture. No physical disks, flash, network or host shares."""
 from pathlib import Path
 import subprocess
-from struct import pack, unpack_from
+from struct import unpack_from
 import tempfile
-from uuid import UUID
-from zlib import crc32
 
 if __package__:
+    from .boot_volume import NVME, ROOT_BYTES, _gpt, populate
     from .efi_kernel import application, require
     from .guest_build import run
     from .linux_control import _OVMF
 else:
+    from boot_volume import NVME, ROOT_BYTES, _gpt, populate
     from efi_kernel import application, require
     from guest_build import run
     from linux_control import _OVMF
 
 
-ROOT_BYTES = 256 << 20
 ROOT_ERRORS = ('PCI slot', 'controller', 'namespace', 'GPT', 'Btrfs', 'file', 'quiesce', 'digest',
-               'NVMe completion wait exhausted', 'NVMe malformed or error completion')
+               'NVMe completion wait exhausted', 'NVMe malformed or error completion',
+               'Linux EFI RAM disk protocol')
 
 
-def _gpt(disk):
-    # Primary & backup tables each have 128 slots of 128 bytes.
-    first = 2048
-    count = 96 * 2048
-    root = first + count
-    sectors = ROOT_BYTES // 512
-    n = count + sectors + 4096
-    mbr = bytearray(512)
-    mbr[446:462] = pack('<B3sB3sII', 0, b'\0\x02\0', 0xee, b'\xff'*3, 1, n-1)
-    mbr[510:] = b'\x55\xaa'
-    table = bytearray(128 * 128)
-    table[:128] = pack('<16s16sQQQ72s', UUID('C12A7328-F81F-11D2-BA4B-00A0C93EC93B').bytes_le,
-                       UUID('f4983a21-084f-48c1-8f77-1110bb2bcae4').bytes_le,
-                       first, first + count - 1, 0, 'FORM'.encode('utf-16-le'))
-
-    table[128:256] = pack('<16s16sQQQ72s', UUID('4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709').bytes_le,
-                          UUID('587e3ae9-3423-4db2-ab6c-12015391a569').bytes_le,
-                          root, root + sectors - 1, 0, 'root'.encode('utf-16-le'))
-
-    def header(here, twin, entries):
-        hdr = pack('<8sIIIIQQQQ16sQIII', b'EFI PART', 65536, 92, 0, 0, here,
-                   twin, 34, n-34, UUID('9c8bc42a-5a71-4cb7-bcd3-b6c5698a2166').bytes_le,
-                   entries, 128, 128, crc32(table))
-        return hdr[:16] + pack('<I', crc32(hdr)) + hdr[20:]
-
-    with disk.open('xb') as f:
-        f.truncate(n * 512)
-        f.write(mbr)
-        f.write(header(1, n-1, 2))
-        f.seek(2 * 512)
-        f.write(table)
-        f.seek((n-33) * 512)
-        f.write(table)
-        f.write(header(n-1, 1, n-33))
-    return first, count
+def _bls(d, image, initrd):
+    # No disk-root fallback is possible here: partition two stays empty.
+    _gpt(d / 'nvme.raw')
+    populate(d, image, initrd)
 
 
 def media(d, image, initrd):
@@ -113,11 +82,20 @@ def decode(wire, code):
 
 
 def boot(work, loader, supervisor, initrd):
-    """Boot a verified test kernel with trusted synthetic guest input only."""
+    """Same unmodified boot manager, Type 1 entry and initrd as the Linux control."""
+    return _guest(work, loader, supervisor, initrd, _bls)
+
+
+def disk_boot(work, loader, supervisor, initrd):
+    """No vendor RAM disk. Exercise the same loader on a bare Btrfs fixture."""
+    return _guest(work, loader, supervisor, initrd, media)
+
+
+def _guest(work, loader, supervisor, initrd, volume):
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         d = Path(tmp)
         image = application(d, loader, supervisor, initrd)
-        media(d, image, initrd)
+        volume(d, image, initrd)
         # A read-only namespace causes controller I/O errors during firmware
         # discovery. QEMU's upper layer is disposable, as is the GPT below it.
         cmd = ['/usr/bin/qemu-system-x86_64', '-no-user-config', '-nodefaults', '-no-reboot',
@@ -125,8 +103,7 @@ def boot(work, loader, supervisor, initrd):
                '-smp', '1', '-bios', _OVMF, '-display', 'none', '-nic', 'none', '-monitor', 'none',
                '-serial', 'file:serial', '-debugcon', 'file:wire',
                '-device', 'isa-debug-exit,iobase=0xf4,iosize=4',
-               '-drive', 'file=nvme.raw,format=raw,if=none,id=boot,snapshot=on',
-               '-device', 'nvme,drive=boot,serial=FORMTCG,bootindex=1,bus=pcie.0,addr=0x5']
+               *NVME]
         # Synchronous PRP reads up to 64 KiB plus a complete file digest under
         # TCG. Bound wall time as well as the separate guest polling budget.
         seconds = min(600, 90 + len(initrd) // (128 << 10))

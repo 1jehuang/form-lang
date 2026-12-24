@@ -56,13 +56,35 @@ def challenge(work, loader, flat, initrd):
     for stage in ('GPT', 'Btrfs', 'file', 'digest'):
         with patch.object(efi_guest, 'media', corrupt):
             try:
-                efi_guest.boot(work, loader, flat, initrd)
+                efi_guest.disk_boot(work, loader, flat, initrd)
             except ValueError as exc:
                 if str(exc) != 'Form root rejected: ' + stage:
                     raise
             else:
                 raise AssertionError('entered the supervisor with a bad ' + stage)
         print('Rejected before supervisor:', stage, flush=True)
+
+
+def firmware_challenge(work, loader, flat, initrd):
+    """Keep the PE, entry and supervisor fixed. Mutate only the ESP RAM disk."""
+    write = efi_guest.populate
+
+    def corrupt(d, image, data):
+        if data != initrd:
+            raise AssertionError('RAM disk changed before boot manager')
+        write(d, image, replacement)
+
+    for stage, replacement in [('Linux EFI RAM disk protocol', initrd[:-4]),
+                               ('digest', initrd[:-1] + bytes([initrd[-1] ^ 1]))]:
+        with patch.object(efi_guest, 'populate', corrupt):
+            try:
+                efi_guest.boot(work, loader, flat, initrd)
+            except ValueError as exc:
+                if str(exc) != 'Form root rejected: ' + stage:
+                    raise
+            else:
+                raise AssertionError('booted with a mismatched ' + stage)
+        print('Rejected boot manager delivery:', stage, flush=True)
 
 
 def main():
@@ -73,10 +95,13 @@ def main():
         loader, flat, cases = compare._inputs(work, pkg)
         files, parse = cases['mounts']
         initrd = linux_control.newc(files)
-        status, out, _, _ = efi_guest.boot(work, loader, flat, initrd)
+        status, out, _, _ = efi_guest.disk_boot(work, loader, flat, initrd)
         receipt = parse(out)
         if status or receipt.get('pid') != 1 or receipt.get('uid') != 0:
             raise AssertionError('healthy image did not start the PID 1 client')
+        if efi_guest.boot(work, loader, flat, initrd)[:2] != (status, out):
+            raise AssertionError('different boot manager and bare disk results')
+        firmware_challenge(work, loader, flat, initrd)
         challenge(work, loader, flat, initrd)
 
 

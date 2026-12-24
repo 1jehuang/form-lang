@@ -49,7 +49,8 @@ class LinuxControl(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             output = control.boot(control._KERNEL, control.newc(files), Path(work))
             self.assertEqual([], list(Path(work).iterdir()))
-        for marker in (os.uname().release.encode(), b'efi: EFI v', b'GUEST-OK', control._DONE):
+        for marker in (os.uname().release.encode(), b'efi: EFI v', b'/NVMe(',
+                       b'initrd=\\initramfs-linux.img', control._CMDLINE.encode(), b'GUEST-OK', control._DONE):
             self.assertTrue(marker in output, marker)
 
 

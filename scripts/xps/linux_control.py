@@ -7,14 +7,16 @@ import subprocess
 import tempfile
 import time
 
+if __package__:
+    from .boot_volume import CMDLINE as _CMDLINE, NVME, _gpt, populate
+else:
+    from boot_volume import CMDLINE as _CMDLINE, NVME, _gpt, populate
+
 _LIMIT = 64 << 20
 _KERNEL = Path('/usr/lib/modules') / os.uname().release / 'vmlinuz'
 _DONE = b'FORM CONTROL DONE'
 _TERMINAL = re.compile(rb'(?m)^' + re.escape(_DONE) + rb'\r*\n')
 _OVMF = Path('/usr/share/edk2/x64/OVMF.4m.fd')
-# The other single-CPU guest uses the emulated PIC. Avoid the Linux
-# IO-APIC timer calibration race under contended TCG, not a panic retry.
-_CMDLINE = 'console=ttyS0,115200 loglevel=7 rdinit=/init panic=1 noapic'
 
 
 def newc(files: dict[str, bytes | None]) -> bytes:
@@ -108,18 +110,21 @@ def boot(kernel: Path, initrd: bytes, work: Path) -> bytes:
             image = source.read(_LIMIT + 1)
         if not image or len(image) > _LIMIT:
             raise ValueError('invalid kernel size')
-        (Path(tmp) / 'linux').write_bytes(image)
-        (Path(tmp) / 'initrd').write_bytes(initrd)
+        _gpt(Path(tmp) / 'nvme.raw')
+        populate(Path(tmp), image, initrd)
         cmd = ['/usr/bin/qemu-system-x86_64', '-no-user-config', '-nodefaults',
                '-machine', 'q35', '-accel', 'tcg,thread=single', '-cpu', 'max',
                '-smp', '1', '-m', '512M', '-nic', 'none', '-display', 'none',
                '-monitor', 'none', '-serial', 'stdio', '-no-reboot',
-               '-bios', _OVMF,
-               '-kernel', 'linux', '-initrd', 'initrd', '-append', _CMDLINE]
-        with subprocess.Popen(cmd, cwd=tmp, env={'LC_ALL': 'C'}, stdin=subprocess.DEVNULL,
+               '-bios', _OVMF, *NVME]
+        with subprocess.Popen(cmd, cwd=tmp, env={'LC_ALL': 'C', 'TMPDIR': tmp}, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE) as child:
             try:
                 output = _serial(child.stdout)
+                entry = b'Kernel command line: initrd=\\initramfs-linux.img ' + _CMDLINE.encode()
+                if (b'BdsDxe: starting Boot' not in output or b'/NVMe(' not in output
+                        or entry not in output or b'Freeing initrd memory:' not in output):
+                    raise RuntimeError('missing NVMe, boot entry or ramdisk evidence')
                 if (b'Linux version ' + os.uname().release.encode() + b' ' not in output
                         or b'efi: EFI v' not in output or b'Run /init as init process' not in output):
                     raise RuntimeError('missing matching Linux version, EFI or /init evidence')

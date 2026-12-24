@@ -1,13 +1,21 @@
 import RootPlan
 system implements EfiProfile
-# Disk and controller trust boundary: one disposable QEMU namespace, no
-# media writes or firmware services. The first stage has copied only the
-# expected SHA-256, length, and flat supervisor. The archive itself must
-# come from the selected Btrfs root. A failure is terminal, not a fallback.
+# No firmware services after ExitBootServices. The RAM disk delivered by
+# the boot manager and the bare-media case share the same authenticated
+# handoff. Only an absent vendor device permits the fresh NVMe lookup.
+# A failed protocol, short file or wrong digest is terminal.
 proc rootLoad base
-local ctx bar ok path module limit n size expected
+local ctx bar ok path module limit n size expected source
 ctx = base + 0x11000
 call efiQuiet ctx
+module = base + 0x111000
+limit = load32 base 68
+n = limit - module
+if n == 0 goto file
+if n > 0x4000000 goto file
+source = load64 base 160
+if source == 1 goto verify
+if source != 0 goto protocol
 bar = call nvBar
 if bar == 0 goto device
 call nvCommand 4
@@ -21,16 +29,12 @@ ok = call btOpen ctx
 if ok != 1 goto filesystem
 path = ctx + 0x86000
 store64 path 0x647274696e69
-module = base + 0x111000
-limit = load32 base 68
-n = limit - module
-if n == 0 goto file
-if n > 0x4000000 goto file
 size = call btFile ctx path 6 module n
 if size != n goto file
 ok = call nvOff bar
 if ok != 1 goto stop
 call nvCommand 0
+verify:
 expected = base + 128
 ok = call rootMatch ctx module n expected
 if ok != 1 goto digest
@@ -51,4 +55,6 @@ stop:
 return 71
 digest:
 return 72
+protocol:
+return 75
 end

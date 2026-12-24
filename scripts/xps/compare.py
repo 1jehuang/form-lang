@@ -13,9 +13,9 @@ import sys
 import tempfile
 
 if __package__:
-    from . import arch_userspace, efi_guest, efi_kernel, guest_build, linux_control
+    from . import arch_userspace, boot_volume, efi_guest, efi_kernel, guest_build, linux_control
 else:
-    import arch_userspace, efi_guest, efi_kernel, guest_build, linux_control
+    import arch_userspace, boot_volume, efi_guest, efi_kernel, guest_build, linux_control
 
 KEYS = ('pid uid opath_sys mount_proc mount_sysfs mount_tmpfs mount_cgroup2 self_status mounts '
         'block controllers unix_dgram uevent inet_stream newroot_dir').split()
@@ -187,8 +187,10 @@ def check(work, pkg):
     host = os.uname().release
     linux = linux_control._KERNEL
     kernel = pkg / 'form-kernel.elf'
-    fingerprints = {str(path.name): efi_kernel.digest(path.read_bytes())
-                    for path in (linux, kernel, linux_control._OVMF)}
+    images = (linux, kernel, linux_control._OVMF, boot_volume._BOOT)
+    fingerprints = {path.name: efi_kernel.digest(path.read_bytes()) for path in images}
+    if fingerprints[boot_volume._BOOT.name] != boot_volume._DIGEST:
+        raise RuntimeError('unreviewed systemd-boot image')
     loader, flat, cases = _inputs(work, pkg)
     results = {}
     failures = []
@@ -222,10 +224,11 @@ def check(work, pkg):
         result['form'] = got
         if got is None or (name == 'systemd' and not got):
             result['guest_tail'] = normalize(out + err + log)[-768:].decode(errors='replace')
-    for path in (linux, kernel, linux_control._OVMF):
+    for path in images:
         if efi_kernel.digest(path.read_bytes()) != fingerprints[path.name]:
             raise RuntimeError(f'changed during comparison: {path.name}')
     return dict(running_release=host, linux_cmdline=linux_control._CMDLINE,
+                boot='OVMF, systemd-boot, Type #1, one TCG vCPU',
                 images=fingerprints, cases=results, incompatibilities=failures,
                 qualification='blocked' if failures else 'guest tests only', physical_boot=False,
                 untested=['physical EFI and secure boot policy', 'physical NVMe and installed Btrfs root, recovery and writes',

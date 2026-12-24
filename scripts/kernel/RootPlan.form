@@ -1,7 +1,7 @@
 import Words
 
-# The only success path runs after firmware exit. The exact disk output is
-# authenticated after controller shutdown, before the Multiboot transfer.
+# The only success path runs after firmware exit. A delivered file must be
+# verified directly. Ordinary disk reads additionally require shutdown.
 def Plan_rootLoad (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -19,19 +19,19 @@ def Plan_rootLoad (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let name := plus ctx (lit 0x86000);
   let receipt := plus base (lit 0x80);
   let step := fun (error : V) (next : R) (ok : V) => eq ok one next (ret error);
-  let match := fun (n : V) => command z (fun (ignored : V) =>
-    verify ctx dst n receipt (step (lit 0x48) (ret z)));
-  let read := fun (port limit : V) =>
-    let n := sat limit dst;
-    let finish := off port (step (lit 0x47) (match n));
-    let bad := ret (lit 0x46);
-    let fetch := file ctx name (lit 0x6) dst n (fun (size : V) => eq size n finish bad);
-    eq n z bad (lt (lit 0x4000000) n bad fetch);
-  let acquire := fun (port : V) =>
-    let fetch := write64 name z (lit 0x647274696e69) (read32 base (lit 0x44) (read port));
-    let mount := open ctx (step (lit 0x45) fetch);
+  let bad := ret (lit 0x46);
+  let acquire := fun (n : V) (match : R) (port : V) =>
+    let finish := off port (step (lit 0x47) (command z (fun (ignored : V) => match)));
+    let read := file ctx name (lit 0x6) dst n (fun (size : V) => eq size n finish bad);
+    let mount := open ctx (step (lit 0x45) (write64 name z (lit 0x647274696e69) read));
     let select := partition ctx (step (lit 0x44) mount);
     let identify := setup ctx (step (lit 0x43) select);
     let start := enable ctx port (step (lit 0x42) identify);
     eq port z (ret (lit 0x41)) (command (lit 0x4) (fun (ignored : V) => start));
-  quiet ctx (fun (ignored : V) => bar acquire)
+  let handoff := fun (limit : V) =>
+    let n := sat limit dst;
+    let match := verify ctx dst n receipt (step (lit 0x48) (ret z));
+    let choose := fun (source : V) => eq source one match
+      (eq source z (bar (acquire n match)) (ret (lit 0x4b)));
+    eq n z bad (lt (lit 0x4000000) n bad (read64 base (lit 0xa0) choose));
+  quiet ctx (fun (ignored : V) => read32 base (lit 0x44) handoff)

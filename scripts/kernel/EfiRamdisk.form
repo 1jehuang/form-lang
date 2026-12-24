@@ -1,0 +1,54 @@
+import EfiRamPlan
+system implements EfiProfile
+# UEFI 2.11 x64 before ExitBootServices. Caller supplies valid aligned
+# Boot Services (>=240 bytes), private aligned 4 KiB ctx and writable dst
+# of trusted len 1..64 MiB, all disjoint and nonwrapping. Firmware honors
+# ABI, buffer bounds, pointer lifetimes and output contracts. Caller must
+# authenticate dst separately and discard it on any failure.
+proc efiRamdisk boot ctx dst len
+local fn path cursor handle iface n status x
+fn = load64 boot RamLocate_fn
+if fn == 0 goto bad
+store64 ctx 0x403efcb34006c0c1 Ram_guid
+store64 ctx 0x6de024876c4a6d99 Ram_tail
+store64 ctx 0x5568e42700140304 Ram_path
+store64 ctx 0x55ca74ac4f3d68fc Ram_vendor
+store32 ctx 0x68cc3152 Ram_last
+store32 ctx 0x0004ff7f Ram_stop
+path = ctx + Ram_path
+store64 ctx path Ram_cursor
+store64 ctx 0 Ram_handle
+cursor = ctx + Ram_cursor
+handle = ctx + Ram_handle
+status = call efiInvoke fn ctx cursor handle 0 0
+if status == 0x800000000000000e goto absent
+if status != 0 goto bad
+path = load64 ctx Ram_cursor
+x = ctx + Ram_stop
+if path != x goto bad
+x = load32 ctx Ram_stop
+if x != 0x0004ff7f goto bad
+handle = load64 ctx Ram_handle
+if handle == 0 goto bad
+fn = load64 boot RamProtocol_fn
+if fn == 0 goto bad
+store64 ctx 0 Ram_iface
+iface = ctx + Ram_iface
+status = call efiInvoke fn handle ctx iface 0 0
+if status != 0 goto bad
+iface = load64 ctx Ram_iface
+if iface == 0 goto bad
+fn = load64 iface 0
+if fn == 0 goto bad
+store64 ctx len Ram_count
+n = ctx + Ram_count
+status = call efiInvoke fn iface path 0 n dst
+if status != 0 goto bad
+x = load64 ctx Ram_count
+if x != len goto bad
+return 1
+absent:
+return 0
+bad:
+return 2
+end

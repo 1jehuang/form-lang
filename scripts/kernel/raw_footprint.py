@@ -576,7 +576,7 @@ mov $0x1001, %r10d
 mov $332, %eax""", MOUNT_EFFECTS)
 
 EFI = Path('scripts/kernel/EfiEntry.form')
-EFI_GLOBALS = {'.globl fk_5_efiCall', '.globl fk_3_efiReadMap', '.globl fk_3_efiCopy',
+EFI_GLOBALS = {'.globl fk_6_efiInvoke', '.globl fk_3_efiCopy',
                '.globl fk_0_efiStop', '.globl fk_1_efiJump',
                '.globl fk_1_efiQuiet', '.globl fk_1_nvConfig', '.globl fk_1_nvCommand',
                '.globl fk_0_nvYield', '.globl fk_0_nvFence', '.globl fk_1_efiFail'}
@@ -624,11 +624,8 @@ add(64, "S", """addq $10,%rsp
 addq $48,%rsp
 subq $48,%rsp""", EFI_EFFECTS)
 add(64, "c", """call fk_4_efiLoad""", EFI_EFFECTS)
-add(64, "e", """leaq 16(%rsi),%rcx
-leaq 24(%rsi),%r8
-leaq 32(%rsi),%r9
-leaq 40(%rsi),%rax
-leaq efiCompat(%rip),%rax
+add(64, "w", """movq %r9,32(%rsp)""", EFI_EFFECTS)
+add(64, "e", """leaq efiCompat(%rip),%rax
 leaq efiGdt(%rip),%rax""", EFI_EFFECTS)
 add(64, "i", """andl $0x100800,%edx
 cmpl $0x100800,%edx
@@ -697,7 +694,7 @@ def quote(path, data):
     digest = hashlib.sha256(data).hexdigest()
     # Pin even otherwise valid substitutions and the exact placement of mode
     # switches, global declarations and the non-executable inline GDT.
-    if efi and digest != '89ab8bbd5e8cacec4921c10c5cadabadac517badfe95dec7b04fc8817ac4b10b':
+    if efi and digest != '0d5e7705142fc9a9ab6e66caec3223fab35363f83575d8bf0e11c1344e318f14':
         raise ValueError(f'{path}: changed EFI assembly')
     if Path(path) == BOOT and digest != 'ccf1a5e2119ac16e16aa786d97055765d489ac86bdbabd28ca2de4e9d44853e4':
         raise ValueError(f'{path}: changed boot probe assembly')

@@ -1,0 +1,76 @@
+# Can Form boot Arch userspace on this XPS?
+
+**Not a drop-in replacement. Keep the installed kernel and recovery path.**
+This is a differential boot test, not an installer. It is separate from the
+[returning scanner](XPS-UEFI.md).
+
+## Reproduce without a host reboot
+
+From a trusted checkout on x86-64 Arch, as an ordinary user:
+
+```sh
+python3 -B scripts/xps/compare.py
+```
+
+Allow time for a full checked kernel build. This needs a private executable
+temporary directory (optional `JCODE_SCRATCH_DIR`), the usual build tools,
+Python 3, GNU binutils, mtools, QEMU x86-64 with TCG, OVMF at
+`/usr/share/edk2/x64/OVMF.4m.fd` and public Arch binaries. This profile uses
+`/usr/lib/modules/$(uname -r)/vmlinuz` and pins the tested systemd-boot
+EFI binary by content in `boot_volume.py`. An upgrade requires review, not
+fallback to an unrelated image. No host ESP, existing initramfs, root
+device, user files or installed units are copied. No root privileges,
+mounting, KVM, persistent firmware variable store, pass-through, network or
+host share are required.
+
+* Exit **1**: JSON lists differences from a working Linux control.
+* Exit **2**: a prerequisite, verification step or measurement failed.
+* Exit **0**: only the listed guests matched. Even then, `physical_boot`
+  is false. This cannot establish support for the installed desktop.
+
+## What runs
+
+Each side gets new scratch files and one 512 MiB, single-vCPU Q35 VM per
+case. OVMF starts the packaged systemd-boot on a disposable emulated NVMe
+namespace. The FAT partition contains one Boot Loader Specification Type #1
+entry. The paths, options, boot manager and newly constructed RAM disk are
+identical between the pair. Only `/vmlinuz-linux` changes. The second GPT
+partition stays empty. The entry selects `/init`, not a physical root. This
+checks the handoff, not support for every Linux command-line option.
+
+The initial controls run Form-built user programs and compare ordered,
+signed syscall results. Subsequent guests run the packaged shell, pipes,
+console and systemd binary. The last fixture uses real systemd as PID 1,
+a minimal private target and a oneshot service. Success requires the
+manager's target message and the service's own receipt with PID above 1,
+parent PID 1, process status and cgroup files. Printing a version, a lone
+completion marker or reaching the tick limit is insufficient.
+
+## Evidence and limits
+
+The normal publisher checks the supervisor before use. Form checks the
+loader's declared flows, effects, metering and linked machine code. The
+packager compares the complete executable text of the EFI application to
+its checked ELF twin and checks the data and relocation layout. The x64
+firmware ABI, mode switch, port I/O and fixed copy routines are explicit,
+pinned machine boundaries. These checks are not a proof of firmware, QEMU,
+external packages, hardware behavior or complete Linux semantics.
+
+With the Linux EFI initrd vendor path present, the loader uses UEFI 2.11
+LoadFile2 before ExitBootServices. It checks the returned path, status and
+exact length. After exit it compares the archive with the SHA-256 digest in
+the same boot package before handoff. This binds the fixture, not the
+publisher's identity. It does **not** implement Secure Boot. Only absence
+of the vendor device permits looking for an archive on disk. A malformed
+response or substituted archive is terminal.
+
+`python3 -B scripts/xps/test_root_media.py` also exercises the bare-media
+case on fresh scratch images. The bounded reader is specific to the QEMU
+controller, namespace 1, 512-byte blocks, a narrow GPT layout and a clean,
+single-device Btrfs image with an uncompressed `/initrd`. It is not a root
+mount, a general filesystem driver, a write path or recovery support.
+
+The Dell XPS 14 DA14260 needs its physical firmware, NVMe and installed
+Btrfs layout, multicore and power management, graphics, input, networking
+and audio to work together. None follows from these VM tests. The EFI
+entry requires an emulated environment.
