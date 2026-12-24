@@ -52,8 +52,9 @@ You can specify **the result without writing a price**. In
 state should be after `result = x + y`. Form uses the actual lowered
 instructions for both the [proof](docs/FORM-LANGUAGE.md#executable-semantics)
 and the [static work report](docs/FORM-HOST.md#inspect-work-without-running-a-program).
-If the price is also a requirement, [ProgramSum](FormLang/ProgramSum.form)
-shows how to prove it. [Target costs](docs/MACHINE-PROOFS.md#costed-program-transfer)
+If the price is also a requirement, prove an [exact bill](FormLang/ProgramSum.form)
+or a [common upper bound for different paths](FormLang/BoundBranch.form).
+[Target costs](docs/MACHINE-PROOFS.md#costed-program-transfer)
 are separate: the same two Form instructions can cost 16 or 38 x86-64
 instructions depending on [register placement](docs/FORM-HOST.md#sysv-leaf-objects).
 

@@ -276,7 +276,9 @@ are distinct failures. In the checkout, run the admission and fault tests:
 
 ```sh
 python3 scripts/test-verified-default.py
+python3 scripts/test-form-diagnostics.py
 python3 scripts/test-program.py
+python3 scripts/test-program-bounds.py
 python3 scripts/test-cost.py
 python3 scripts/test-cost-native.py
 python3 scripts/test-work.py

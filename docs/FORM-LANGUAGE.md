@@ -9,8 +9,8 @@ including checking and proof export, requires a link to executable input:
 * For systems, use [architecture 2](#checking-a-system-against-an-architecture)
   with explicit trust confined to separate modules.
 * For Form ISA programs, [specify the full result](#executable-semantics)
-  with `Returns` or `Finishes`. Add an exact price with `Satisfies` if
-  the price itself must be a checked requirement.
+  with `Returns` or `Finishes`. Use `Within` to cap the work or `Satisfies`
+  to require an exact price.
 * For Sys or registers, prove the final value of the last destination with
   `by affine`. With `--object --return`, prove every returned register this
   way and include at least one register the program writes.
@@ -87,6 +87,7 @@ Choose the link according to what you need to prove:
 | --- | --- | --- |
 | [ProgramResult](../FormLang/ProgramResult.form) | `Returns expected @image` | Reach the image end in at most the number of rows, with the specified state. Useful for straight-line code and forward branches. |
 | [ProgramTotal](../FormLang/ProgramTotal.form) | `Finishes expected @image` | Reach the same end with the specified state in some finite number of visits. No bound or bill in the statement. |
+| [ProgramBound](../FormLang/ProgramBound.form) | `Within spec @image` | Reach the end with the specified state in a finite run whose five charges are each at most the corresponding limit. |
 | [Program](../FormLang/Program.form) | `Satisfies spec @image` | Reach the end with the stated state **and** exact five-component price. |
 
 `Returns` computes the bill with `prUntil`, then uses `Satisfies` to
@@ -99,6 +100,23 @@ stronger price claim for that same countdown: `7 + 8n` instructions,
 `2 + 3n` branches and no loads, stores or flushes, with `n` the initial
 r0. These proofs reduce symbolic transitions and can take several seconds;
 they don't execute a countdown for sampled inputs.
+
+### Set one budget for different paths
+
+Run `./form --cost FormLang/BoundBranch.form`. The [branch](../FormLang/BoundBranch.form)
+skips an addition when register zero is zero. The two paths cost one and
+two instructions, respectively, and both execute one branch. The proof
+`boundCorrect : Within boundSpec @image` covers both with
+`mk two zero zero one zero`: at most two instructions, no loads or stores,
+at most one branch and no flushes. A spare instruction cannot pay for an
+extra branch. These are Form ISA charges, not target cycles.
+
+The specification can also depend on the initial state. Import
+[ProgramBoundLaws](../FormLang/ProgramBoundLaws.form) first to use `prCeiling`
+with separate result and budget functions. The proof must exhibit the
+finite run that delivers **both** the state and the bounded bill. Tightening
+either nonzero limit in the example breaks `boundPrices`, even in `--check`
+mode. The static `--cost` report is not itself a proof of the ceiling.
 
 ### Require an exact price
 

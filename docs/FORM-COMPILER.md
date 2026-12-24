@@ -141,6 +141,7 @@ the actions up to and including `Returns`.
 | `Satisfies` | 406 | 32,466 | 764 |
 | `Returns` | 410 | 32,665 | 766 |
 | `Finishes` | 412 | 32,765 | 768 |
+| `Within` | 424 | 33,032 | 769 |
 
 An action `(tag, arg)` encodes as two bytes `(tag + 32*(arg >> 8), arg & 255)`,
 with checked tags at most 20 and operands below 512. Each digest covers
