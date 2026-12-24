@@ -13,6 +13,7 @@ prints the marker, a recheck prints the real report.
 usage: test-form-cache.py [BINARY]
 """
 import os, shutil, subprocess, sys, tempfile, time
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'form'))
@@ -33,13 +34,13 @@ def entries(cwd):
 
 def mark(path):
     """Overwrite the last report byte with 'Z'. Key fields are untouched."""
-    data = bytearray(open(path, 'rb').read())
+    data = bytearray(Path(path).read_bytes())
     n = int.from_bytes(data[72:80], 'little')
     assert n > 0
     w = int.from_bytes(data[64:72], 'little')
     off = 80 + 8 * ((w + 7) // 8) + n - 1
     data[off] = ord('Z')
-    open(path, 'wb').write(bytes(data))
+    Path(path).write_bytes(data)
 
 
 def main():
@@ -87,44 +88,47 @@ def main():
         rc, out, _, _ = run(binary, work, src)
         assert out == cold
         mark(entry)
-        data = bytearray(open(entry, 'rb').read())
+        data = bytearray(Path(entry).read_bytes())
         data[80] ^= 1
-        open(entry, 'wb').write(bytes(data))
+        Path(entry).write_bytes(data)
         rc, out, _, _ = run(binary, work, src)
         assert rc == 0 and out == cold, 'forged closure accepted'
 
         # Truncated or garbage entries recheck.
-        for junk in (b'', b'\0' * 80, open(entry, 'rb').read()[:-1]):
-            open(entry, 'wb').write(junk)
+        for junk in (b'', b'\0' * 80, Path(entry).read_bytes()[:-1]):
+            Path(entry).write_bytes(junk)
             rc, out, _, _ = run(binary, work, src)
             assert rc == 0 and out == cold, ('junk entry', len(junk))
 
         # Tampered import: the closure changes, so a false lemma in an
         # imported module is found despite every cached entry.
         rc, out, _, _ = run(binary, work, src)
-        imports = [l.split()[1] for l in open(src) if l.startswith('import ')]
+        imports = [l.split()[1] for l in Path(src).read_text().splitlines() if l.startswith('import ')]
         assert imports, 'root has no imports'
-        dep = os.path.join(lib, imports[-1] + '.form')
-        text = open(dep).read()
+        dep = Path(lib) / (imports[-1] + '.form')
+        text = dep.read_text()
         bad = text + '\ntheorem cacheTamper : forall (A : Type), A := fun A => A\n'
-        open(dep, 'w').write(bad)
+        dep.write_text(bad)
         rc, out, err, _ = run(binary, work, src)
-        assert rc != 0, 'tampered import accepted'
-        open(dep, 'w').write(text + '\n')
+        location = f'{dep}:{len(bad.splitlines())}: declaration cacheTamper'
+        assert rc == 1 and location.encode() in err, (rc, err)
+        dep.write_text(text + '\n')
         rc, out, _, _ = run(binary, work, src)
         assert rc == 0 and out == cold, 'whitespace import edit'
-        open(dep, 'w').write(text)
+        dep.write_text(text)
 
         # Failures are never cached, and a cached root is rechecked when
         # its own text changes.
-        root_text = open(src).read()
-        open(src, 'w').write(root_text + '\ntheorem cacheBad : forall (A : Type), A := fun A => A\n')
+        root_text = Path(src).read_text()
+        bad = root_text + '\ntheorem cacheBad : forall (A : Type), A := fun A => A\n'
+        Path(src).write_text(bad)
         before = entries(work)
-        rc, _, _, _ = run(binary, work, src)
-        assert rc != 0
+        rc, _, err, _ = run(binary, work, src)
+        location = f'{src}:{len(bad.splitlines())}: declaration cacheBad'
+        assert rc == 1 and location.encode() in err, (rc, err)
         rc, _, _, _ = run(binary, work, src)
         assert rc != 0 and entries(work) == before, 'failure cached'
-        open(src, 'w').write(root_text)
+        Path(src).write_text(root_text)
 
         # --unverified never reads the cache.
         names = entries(work)
