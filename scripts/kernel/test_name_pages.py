@@ -36,7 +36,19 @@ void *fk_1_kAlloc(U n) {
 U fk_2_kStrEq(char *a,char *b) { return !strcmp(a,b); }
 void fk_2_kZero(void *dst,U n) { memset(dst,0,n); }
 void *fk_3_kCopy(void *d,void *s,U n) { return memcpy(d,s,n); }
-U fk_1_imagePath(U i) { assert(!i); return 0; }
+static unsigned boot;
+U fk_0_procBoot(void) {
+    assert(!boot && !nsState[5] && fsNode("/proc/self/fd"));
+    boot = 1;
+    return 1;
+}
+U fk_0_rdBoot(void) {
+    assert(boot == 1 && nsState[5] == 1);
+    boot = 2;
+    return 1; /* ordinary bindings, empty image list */
+}
+void fk_1_rdParents(void) { abort(); }
+U fk_1_imagePath(U i) { assert(boot == 2 && !i); boot = 3; return 0; }
 void fk_1_imageSize(void) { abort(); }
 void fk_1_imageFile(void) { abort(); }
 void fk_1_fdLookup(void) { abort(); }
@@ -47,12 +59,8 @@ U fk_0_ptyNodes(void) {
     assert(!nsState[5] && fsNode("/dev/shm") && !fsNode("/proc"));
     return 1;
 }
-U fk_0_procBoot(void) {
-    assert(!nsState[5] && fsNode("/proc/self/fd"));
-    return 1;
-}
 int main(void) {
-    assert(fsInit() && nsState[1]==12 && slabs==1);
+    assert(fsInit() && boot == 3 && nsState[1]==12 && slabs==1);
     assert(mntEdge("/proc",5,256,0) && !mntEdge("/pro",4,256,0));
     assert(!mntEdge("/process",8,256,1) && !mntEdge("/proc",5,0,0));
     assert(mntEdge("/proc/self",10,256,1) && !mntEdge("/proc/self",10,256,0));

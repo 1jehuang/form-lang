@@ -1,0 +1,94 @@
+import Words
+
+# evNest
+def PEN (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (row : V -> V -> V -> V -> R)
+    (slot : V -> V -> V -> V -> V -> V -> R)
+    (base p q : V) : R :=
+  row p q base (plus base (lit 0x3000))
+
+def JEN_rows (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (row : V -> V -> V -> V -> R)
+    (slot : V -> V -> V -> V -> V -> V -> R)
+    (base p q r stop : V) : R :=
+  let next := plus r (lit 0x30);
+  read64 r (lit 0x0) (fun (kind : V) => eq kind (lit 0x8)
+    (read64 r (lit 0x18) (fun (w : V) => slot p q r stop w (plus w (lit 0x3000))))
+    (lt next stop (row p q next stop) (ret (lit 0x1))))
+
+def JEN_slots (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (row : V -> V -> V -> V -> R)
+    (slot : V -> V -> V -> V -> V -> V -> R)
+    (base p q r stop w limit : V) : R :=
+  let next := plus r (lit 0x30);
+  let step := plus w (lit 0x30);
+  let skip := lt step limit (slot p q r stop step limit)
+    (lt next stop (row p q next stop) (ret (lit 0x1)));
+  let reject := ret (lit 0x0);
+  read64 w (lit 0x0) (fun (d : V) => eq d (lit 0x0) skip
+    (read64 d (lit 0x18) (fun (kind : V) => eq kind (lit 0x8)
+      (eq r q reject (read64 d (lit 0x8) (fun (t : V) => eq t p reject skip))) skip)))
+
+# Contextual equality for every interpretation, including arbitrary cut continuations.
+def NestLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (row : V -> V -> V -> V -> R)
+    (slot : V -> V -> V -> V -> V -> V -> R)
+    (base p q r stop w limit : V) (P : R -> R -> R -> Prop)
+    (spec :
+      let zero := lit 0x0;
+      let deny := ret zero;
+      let advance := fun (x : V) => plus x (lit 0x30);
+      let bound := fun (x : V) => plus x (lit 0x3000);
+      let more := lt (advance r) stop (row p q (advance r) stop) (ret (lit 0x1));
+      let pass := lt (advance w) limit (slot p q r stop (advance w) limit) more;
+      let parent := fun (child : V) => eq child p deny pass;
+      let edge := fun (desc : V) => eq r q deny (read64 desc (lit 0x8) parent);
+      let watch := fun (desc : V) => eq desc zero pass
+        (read64 desc (lit 0x18) (fun (tag : V) => eq tag (lit 0x8) (edge desc) pass));
+      let table := fun (start : V) => slot p q r stop start (bound start);
+      let record := fun (tag : V) => eq tag (lit 0x8) (read64 r (lit 0x18) table) more;
+      P (row p q base (bound base)) (read64 r zero record) (read64 w zero watch)),
+    P (PEN V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 row slot base p q)
+      (JEN_rows V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 row slot base p q r stop)
+      (JEN_slots V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 row slot base p q r stop w limit)
+
+theorem NestChecked : NestLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (row : V -> V -> V -> V -> R)
+    (slot : V -> V -> V -> V -> V -> V -> R)
+    (base p q r stop w limit : V) (P : R -> R -> R -> Prop)
+    (spec :
+      let zero := lit 0x0;
+      let deny := ret zero;
+      let advance := fun (x : V) => plus x (lit 0x30);
+      let bound := fun (x : V) => plus x (lit 0x3000);
+      let more := lt (advance r) stop (row p q (advance r) stop) (ret (lit 0x1));
+      let pass := lt (advance w) limit (slot p q r stop (advance w) limit) more;
+      let parent := fun (child : V) => eq child p deny pass;
+      let edge := fun (desc : V) => eq r q deny (read64 desc (lit 0x8) parent);
+      let watch := fun (desc : V) => eq desc zero pass
+        (read64 desc (lit 0x18) (fun (tag : V) => eq tag (lit 0x8) (edge desc) pass));
+      let table := fun (start : V) => slot p q r stop start (bound start);
+      let record := fun (tag : V) => eq tag (lit 0x8) (read64 r (lit 0x18) table) more;
+      P (row p q base (bound base)) (read64 r zero record) (read64 w zero watch)) => spec

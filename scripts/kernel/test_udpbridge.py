@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+from mutation_plan import plan_name
+
 HERE = Path(__file__).resolve().parent
 FORM = HERE.parents[1] / "form"
 KERNEL = Path(__file__).resolve().parents[2] / '.lake/serverless/form-kernel'
@@ -115,11 +117,12 @@ class UDPBridge(unittest.TestCase):
                     prefix, source = (HERE / 'UDP.form').read_text().split('proc udpStageTarget')
                     self.assertEqual(source.count(before), 1)
                     (root / 'UDP.form').write_text(prefix + 'proc udpStageTarget' + source.replace(before, after))
-                    base, plan = (HERE / 'UDPFlow.form').read_text().split('def P_udpStageTarget')
+                    start = 'def ' + plan_name(pinned.decode(), 'udpStageTarget') + ' '
+                    base, plan = (HERE / 'UDPFlow.form').read_text().split(start)
                     if old:
                         self.assertEqual(plan.count(old), 2 if after == 'v = flags & 4' else 1)
                         plan = plan.replace(old, new)
-                    (root / 'UDPFlow.form').write_text(base + 'def P_udpStageTarget' + plan)
+                    (root / 'UDPFlow.form').write_text(base + start + plan)
                     stale = check()
                     self.assertEqual(stale.returncode, 1)
                     digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n',

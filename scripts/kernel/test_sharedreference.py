@@ -55,9 +55,10 @@ class SharedProof(unittest.TestCase):
             ):
                 with self.subTest(change=after):
                     profile.write_bytes(pinned)
+                    plan = plan_name(pinned.decode(), proc)
                     for file, prefix, end, a, b in (
                         ('Shared.form', 'proc ' + proc.split('_')[0], '\nend', before, after),
-                        ('SharedFlow.form', 'def ' + plan_name(pinned.decode(), proc), '\ndef ', old, new),
+                        ('SharedFlow.form', 'def ' + plan, '\ndef ', old, new),
                     ):
                         text = (HERE / file).read_text()
                         start = text.index(prefix + ' ')

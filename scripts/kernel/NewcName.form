@@ -1,0 +1,78 @@
+import NewcNameLaw
+system implements Architecture
+# Disjoint nonwrapping spans: n stable input bytes, 4096 scratch bytes.
+# Scratch is meaningful only on return 1. Name length includes final NUL.
+proc rdName src n dst
+local rdNameEnd rdNameByte rdNameOut rdNameLen
+if n < 2 goto rdNameBad
+if n > 4096 goto rdNameBad
+rdNameEnd = n - 1
+rdNameEnd = src + rdNameEnd
+rdNameByte = load8 rdNameEnd
+if rdNameByte != 0 goto rdNameBad
+if n != 11 goto rdNamePrefix
+# Little endian, unaligned reads within the checked 11-byte span.
+rdNameByte = load64 src
+if rdNameByte != 0x2152454c49415254 goto rdNamePrefix
+rdNameByte = load16 src 8
+if rdNameByte == 0x2121 goto rdNameTrailer
+rdNamePrefix:
+rdNameByte = load8 src
+if rdNameByte != 46 goto rdNameStart
+if n == 2 goto rdNameRoot
+rdNameByte = load8 src 1
+if rdNameByte != 47 goto rdNameStart
+src = src + 2
+n = n - 2
+rdNameStart:
+if n >= 4096 goto rdNameBad
+store8 dst 47
+rdNameOut = dst + 1
+rdNameLen = 0
+rdNameScan:
+if src == rdNameEnd goto rdNameFinish
+rdNameByte = load8 src
+if rdNameByte == 0 goto rdNameBad
+store8 rdNameOut rdNameByte
+rdNameOut = rdNameOut + 1
+src = src + 1
+if rdNameByte == 47 goto rdNameReset
+rdNameLen = rdNameLen + 1
+if rdNameLen > 255 goto rdNameBad
+goto rdNameScan
+rdNameReset:
+rdNameLen = 0
+goto rdNameScan
+rdNameFinish:
+store8 rdNameOut 0
+rdNameOut = rdNameOut + 1
+rdNameByte = call archivePathOk dst rdNameOut
+return rdNameByte
+rdNameRoot:
+return 2
+rdNameTrailer:
+return 3
+rdNameBad:
+return 0
+end
+
+# Guest-only target bytes, no path interpretation. Length excludes NUL.
+proc rdLink src n dst
+local rdLinkByte
+if n == 0 goto rdLinkBad
+if n >= 4096 goto rdLinkBad
+rdLinkScan:
+if n == 0 goto rdLinkFinish
+rdLinkByte = load8 src
+if rdLinkByte == 0 goto rdLinkBad
+store8 dst rdLinkByte
+src = src + 1
+dst = dst + 1
+n = n - 1
+goto rdLinkScan
+rdLinkFinish:
+store8 dst 0
+return 1
+rdLinkBad:
+return 0
+end

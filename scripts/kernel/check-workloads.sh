@@ -56,6 +56,15 @@ python3 -B -Werror -m unittest -v \
     test_unixmessages test_unixnames test_unixpaths test_unixrights test_unnamed test_userattrs \
     test_vectoradvice test_vectorstaging test_vmaguards test_waitdescriptor test_watchfile \
     test_watchnames test_wayland test_waylandpath test_workstationapps test_zeromap
+# Boot images, PTY conformance, application and installed-agent scenarios.
+python3 -B -Werror -m unittest -v \
+    test_image_laws test_image_source test_newc_name test_newc_extent \
+    test_initramfs test_distro_boot test_audio_image test_session_bus_image \
+    test_large_maps test_foot_surface test_editor_pty \
+    test_browser_jobs test_alpm_transaction test_oci_bundle \
+    test_niri_image test_jstack_workspace test_jstack_status test_jstack_image \
+    test_socket_activation test_tmux_session test_openbox_image test_epoll_tree \
+    test_stream_prefix test_nvim_image test_niri_session
 python3 -B -Werror test_differential.py
 python3 -B -Werror test_app_matrix.py
 python3 -B -Werror -m unittest -v \

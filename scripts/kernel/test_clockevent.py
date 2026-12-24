@@ -139,9 +139,9 @@ class ClockEventProof(unittest.TestCase):
                     plan = (HERE / 'ClockEventFlow.form').read_text()
                     declaration = 'ArchFlow_' + segment
                     if segment == 'both':
-                        prefix, lookup = plan.split('def P_ceFind ')
+                        prefix, lookup = plan.split('def PCF ')
                         self.assertEqual(lookup.count(spec), 1)
-                        plan = prefix + 'def P_ceFind ' + lookup.replace(spec, change)
+                        plan = prefix + 'def PCF ' + lookup.replace(spec, change)
                         declaration = 'CEAdmitted'
                     (root / 'ClockEventFlow.form').write_text(plan)
                     stale = check()

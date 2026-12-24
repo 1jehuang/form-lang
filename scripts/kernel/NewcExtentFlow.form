@@ -1,0 +1,99 @@
+import Words
+
+# rdHex
+def PRH (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> R)
+    (rdP : V) : R :=
+  again rdP (lit 0x8) (lit 0x0)
+
+def Plan_rdHex_rdLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> R)
+    (rdP rdN rdV : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret (lit 0x100000000);
+  let step := fun (digit : V) =>
+    let value := plus (mul rdV (lit 0x10)) digit;
+    let count := wrap rdN one;
+    eq count z (ret value) (again (plus rdP one) count value);
+  read8 rdP z (fun (c : V) =>
+    let lower := bor c (lit 0x20);
+    let digit := wrap c (lit 0x30);
+    lt digit (lit 0xa) (step digit)
+      (lt lower (lit 0x61) bad (lt (lit 0x66) lower bad (step (wrap lower (lit 0x57))))))
+
+# rdHeader
+def PRH2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (hex : V -> (V -> R) -> R)
+    (fetch : V -> V -> V -> R)
+    (field : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (finish : V -> V -> V -> V -> V -> V -> R)
+    (p left info : V) : R :=
+  lt left (lit 0x6e) (ret (lit 0x0)) (fetch p left info)
+
+def Plan_rdHeader_rdRead (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (hex : V -> (V -> R) -> R)
+    (fetch : V -> V -> V -> R)
+    (field : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (finish : V -> V -> V -> V -> V -> V -> R)
+    (p left info : V) : R :=
+  let bad := ret (lit 0x0);
+  let z := lit 0x0;
+  read32 p z (fun (lo : V) => eq lo (lit 0x37303730)
+    (read16 p (lit 0x4) (fun (hi : V) => eq hi (lit 0x3130)
+      (field p left info (lit 0x6) z z z z) bad)) bad)
+
+def Plan_rdHeader_rdField (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (hex : V -> (V -> R) -> R)
+    (fetch : V -> V -> V -> R)
+    (field : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (finish : V -> V -> V -> V -> V -> V -> R)
+    (p left info off mode links size name : V) : R :=
+  let bad := ret (lit 0x0);
+  let next := field p left info (plus off (lit 0x8));
+  hex (plus p off) (fun (v : V) => eq v (lit 0x100000000) bad
+    (eq off (lit 0x36) (next mode links v name)
+    (eq off (lit 0xe) (next v links size name)
+    (eq off (lit 0x26) (next mode v size name)
+    (eq off (lit 0x5e) (next mode links size v)
+    (eq off (lit 0x66) (eq v (lit 0x0) (finish left info mode links size name) bad)
+      (next mode links size name)))))))
+
+def Plan_rdHeader_rdFinish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (hex : V -> (V -> R) -> R)
+    (fetch : V -> V -> V -> R)
+    (field : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (finish : V -> V -> V -> V -> V -> V -> R)
+    (left info rdMode rdLinks rdSize rdName : V) : R :=
+  let mask := lit 0xfffffffffffffffc;
+  let data := band (plus rdName (lit 0x71)) mask;
+  let total := band (plus (plus data rdSize) (lit 0x3)) mask;
+  let bad := ret (lit 0x0);
+  eq rdName (lit 0x0) bad (lt (lit 0x1000) rdName bad
+    (lt left total bad (store info (lit 0x0) rdMode
+      (store info (lit 0x8) rdName (store info (lit 0x10) rdSize
+      (store info (lit 0x18) data (store info (lit 0x20) rdLinks (ret total))))))))

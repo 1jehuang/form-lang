@@ -22,7 +22,7 @@ esac
 builder=$(sha256sum -- form)
 # Require the reviewed policy, device and synchronization flows. As for
 # the guest, neither the module inventory nor the pin comes from input.
-host_modules='2:dff68cf2f79938a0be8e10326553714d7fece7d64b7fc83e12ffee13cba45656 HostSys Vault Egress HostFork PeerWorker PeerReturn PeerFloat Portal Peer Policy PeerSites'
+host_modules='2:270070c683026fc6c8c8c8f49e029aa13fd3cad12ee807f60fe734af849669fb HostSys Vault Egress HostFork PeerWorker PeerReturn PeerFloat Portal Peer Policy PeerSites ImageSource'
 host_list=${host_modules#* }
 check_inputs() (
   cd "$root"
@@ -39,7 +39,7 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == d0302fbe834a173653f2a8b2eff36f7a4a2817d196aa472c85c19cbccb9704de ]] || {
+  [[ ${evidence%% *} == 23888cbf9a1a9d7654dd3ccc6ddee6309d105424ac7e7f6e8ddda6b87ade7816 ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
 )
@@ -158,10 +158,10 @@ build_abi() (
   assemble_unlinked Vcpu
   assemble_unlinked PeerBoot
   objcopy --redefine-sym _start=sealStart Seal.o SealLib.o
-  ld -z noexecstack -o pack Pack.o
+  ld -z noexecstack -o pack Pack.o ImageSource.o
   objcopy --redefine-sym _start=packStart Pack.o PackLib.o
   ld -z noexecstack -o form-kernel Run.o Bind.o Tree.o Watch.o Monitor.o Rtc.o Console.o Burst.o Stream.o Relay.o Vcpu.o PeerBoot.o "${host_objects[@]}" SealLib.o PackLib.o
-  linux=("$d/abi/pack" Pack "$d/abi/form-kernel" Run,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,PeerBoot,"${host_list// /,}",Seal,Pack)
+  linux=("$d/abi/pack" Pack,ImageSource "$d/abi/form-kernel" Run,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,PeerBoot,"${host_list// /,}",Seal,Pack)
   probes=(Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe AlarmProbe CpuTimerProbe
     ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RouteProbe WordProbe
     LeafProbe RollbackProbe CloseProbe AccountProbe DemandProbe RunProbe FaultProbe

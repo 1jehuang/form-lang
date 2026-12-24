@@ -11,6 +11,11 @@ Linux ABI. It is not a Linux distribution, a hardened sandbox or the
 [Form proof checker](FORM-KERNEL.md). The [fixed resident service](#fixed-resident-service)
 later on this page has a different image and evidence.
 
+To run several programs together, [boot an application image](#boot-a-linux-userspace-image).
+The [nested Jstack example](#run-the-nested-jstack-desktop) runs a complete
+terminal job and compares a screenshot with Linux. See the [ABI limits](LINUX-SYSCALLS.md)
+for what is and isn't supported.
+
 From a trusted Linux x86-64 checkout, use Bash, GNU binutils, coreutils
 and awk. You need procfs, pidfds, an executable workspace and either
 `/dev/kvm` or `/usr/bin/qemu-system-x86_64` with TCG. The application
@@ -95,8 +100,8 @@ frequency or arguments. The strict v2 profile also requires:
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
 
-That totals **3,446 required witnesses**: 1,532 effect bounds, 1,327 flow
-comparisons (756 entries and 571 cuts), 577 laws and ten result equations. The generated packing
+That totals **3,592 required witnesses**: 1,584 effect bounds, 1,371 flow
+comparisons (782 entries and 589 cuts), 627 laws and ten result equations. The generated packing
 definitions are not additional witnesses. The regular machine test suite
 includes the host-side architecture tests. After building, run them alone
 without KVM or QEMU:
@@ -349,8 +354,9 @@ cwd or host environment. Host paths, ancestors and library directories must
 be trusted and stable through packing. Bind only public fixtures: a binding
 is permission to read its bytes.
 
-* The main program defaults to `--elf /guest/exe /guest/exe` unless explicitly
-  bound. `--elf GUEST HOST` discovers the interpreter and transitive
+* Without a [root image](#boot-a-linux-userspace-image), the main program
+  defaults to `--elf /guest/exe /guest/exe` unless explicitly bound.
+  `--elf GUEST HOST` discovers the interpreter and transitive
   `DT_NEEDED` libraries. The real loader runs in the guest.
   [Bind](../scripts/kernel/Bind.form) searches explicit `--dir GUEST HOST`
   prefixes and conventional x86-64 library directories. These are **search
@@ -366,14 +372,62 @@ is permission to read its bytes.
   on stdout; there is no writeback to the input paths.
 * `--env NAME=value` adds or replaces a variable. Defaults: `PATH=/usr/bin:/bin`,
   `LANG=C` and `HOME=/tmp`. Up to 1,024 arguments and 1,024 environment
-  strings share 128 KiB including terminators. Up to 8,192 files and optional
-  stdin must fit the 1 GiB archive and guest RAM.
+  strings share 128 KiB including terminators. Up to 8,192 individual file
+  bindings and optional stdin must fit the 1 GiB archive and guest RAM.
 * Stdin defaults to EOF. `--stdin` collects up to 16 MiB **before boot**;
   it isn't an interactive terminal. By default binary stdout and stderr are
   separate and the launcher returns the guest exit status. `--report` merges
   both with boot diagnostics on stdout; `--trace` adds syscall tracing.
   Neither is suitable for extracting binaries. Status 124 can mean timeout
   and 126 infrastructure or load failure; programs can also return either.
+
+### Boot a Linux userspace image
+
+Use `--initramfs /absolute/root.cpio` instead of individual bindings. Supply
+**one trusted, uncompressed newc archive** and an explicit guest command. The
+same supervisor runs on KVM and TCG. This example uses the checkout's static
+compiler and GNU cpio; the launcher does not run cpio or a host shell:
+
+```bash
+(
+  set -euo pipefail
+  image=$(mktemp)
+  trap 'rm -f -- "$image"' EXIT
+  printf '%s\0' form examples/image.form | cpio --null -o -H newc >"$image"
+  .lake/serverless/form-kernel --initramfs "$image" -- /form --check /examples/image.form
+)
+```
+
+For a dynamically linked program, include its interpreter, libraries and any
+symlink prefixes in the image. For instance, the [distro test](../scripts/kernel/test_distro_boot.py)
+starts a shell script as `/init`, follows `/bin` and `/lib64` and runs an actual
+pipeline. Omitting the loader must fail even if it exists on the host. There
+is no host filesystem fallback, mount, or writeback. The image cannot be
+repeated or combined with `--dir`, `--elf`, `--file` or `--tree`. Arguments,
+environment, stdin and the separate job grants still work as above.
+
+* Use `070701` with zero check fields, four-byte alignment, one empty
+  `TRAILER!!!` record and only zero padding after it. Use relative names
+  (optional leading `./`), at most 255 bytes per component and 4,095 bytes
+  for the resulting absolute guest path. One `.` directory record is allowed.
+  Implicit parents and empty directories work. Empty components, traversal
+  and installing through a symlink are refused.
+* Use directories, regular files and symbolic links. No device nodes,
+  FIFOs, hard-linked files or duplicate non-directory paths. File bytes are
+  read-only. Regular files and imported directories keep the low nine mode
+  bits; the image cannot assign host IDs, set-ID bits or change synthetic
+  directories' modes. Symlinks resolve inside the guest, with a 40-hop limit.
+* Allow at most 65,536 non-trailer records, 16 MiB of record names and
+  65,536 total nodes **including** synthetic entries and implicit parents.
+  The whole input, including metadata and stdin, must fit 1 GiB and guest
+  memory. An invalid record after the program still prevents launch.
+
+[ImageSource](../scripts/kernel/ImageSource.form) selects a distinct, single-record
+boot format. [Ramdisk](../scripts/kernel/Ramdisk.form) decodes it before exec.
+Form checks the actual control-flow plans and conditional laws for the format,
+header bounds, name terminators, cursor advance, node installation and boot
+success. These rely on the specified memory, arithmetic, branch and callee
+contracts; they do not prove Linux equivalence or make untrusted images safe.
 
 ### Job limits and grants
 
@@ -550,14 +604,100 @@ starts a private foreground server, exchanges input with a detached shell
 pane, checks the captured output and shuts the server down. Its Linux
 reference requires `bwrap` with unprivileged user namespaces and `taskset`;
 the guest uses the installed tmux and glibc C.UTF-8 character table.
-The suite also checks Niri configuration parsing and
-systemd unit validation without starting the compositor or the init system.
+The suite validates systemd units without booting the init system.
+It tests Niri configuration parsing separately from the
+[nested session](#run-the-nested-jstack-desktop).
 For example, to compare two mount-query paths, exercise shell job control
 and check spawn and unnamed file behavior without the full run:
 
 ```sh
 (cd scripts/kernel && python3 -B -Werror -m unittest -v test_mountapps test_shellsessionapp test_spawnattr test_spawnhandle test_unnamed)
 ```
+
+#### Run the nested Jstack desktop
+
+After the regular kernel build, run this from the checkout on a Linux KVM
+host with the Arch/Jstack packages below. Choose a **new** output filename.
+
+```sh
+python3 -B -Werror scripts/kernel/test_niri_session.py --screenshot form-desktop.png -v
+```
+
+The [session test](../scripts/kernel/test_niri_session.py) stages a private
+image and runs it twice: in isolated Linux namespaces, then in a 3 GiB Form
+guest. Each run starts its own Xvfb server, Mesa software renderer, Niri
+compositor, Waybar with Jstack's workspace program, and Foot. A shell on
+Foot's PTY runs the **packaged Jcode CLI**. An offline provider requests a
+real compile, assemble, link and execute job, and checks the tool response.
+The shell runs the generated program again. The probe, unlike the supervisor,
+is ordinary application code, not a verified build.
+
+The test checks the focused window's title, changes workspaces through Niri
+IPC, checks that the painted workspace label changes and returns to its
+initial pixels, and asks Niri to quit. It compares the entire 1280×800 PNG
+against Linux and saves the **guest** image. Controls remove the IPC endpoint,
+change the shell result and freeze the panel's input. None can pass as a
+successful session.
+
+This is a reproducible headless session with fixed configuration, not a
+login, an interactive display connection or a hardware driver test. It
+uses no host desktop socket, user profile, credentials or external model.
+It requires Niri, Foot, Waybar, grim, Xvfb, Mesa with softpipe, and the Jstack
+agent and workspace helper in addition to the workstation dependencies.
+
+#### Other workstation cases
+
+The image and workstation tests use the installed applications, not test
+replacements for their programs. The workloads have specific boundaries:
+
+* [Foot](../scripts/kernel/test_foot_surface.py) starts a real shell on a PTY.
+  A test Wayland server checks two titles and compares the dimensions and RGB
+  checksums of two different frames with Linux. Both runs disable speculative
+  shared-memory pooling. [Nano](../scripts/kernel/test_editor_pty.py) edits
+  and saves a file through a PTY. [Neovim](../scripts/kernel/test_nvim_image.py)
+  edits a writable project copy with Lua, reopens the file and compares its
+  buffer with bytes read by a child process. [tmux](../scripts/kernel/test_tmux_session.py)
+  runs an interactive Bash pane, accepts typed commands and captures the
+  results. Its detached control clients use regular files for stdio because
+  the guest does not grant arbitrary console descriptors over SCM_RIGHTS.
+* [Openbox](../scripts/kernel/test_openbox_image.py) runs in the guest
+  with its own Xvfb display. After Openbox signals that it has started,
+  an Xlib client switches workspaces and checks that its window actually
+  disappears and reappears. The Linux control
+  uses a private network, PID and mount namespace. Neither run attaches to
+  the host display.
+* [Niri](../scripts/kernel/test_niri_image.py) validates good and bad KDL and
+  its IPC client queries a controlled socket for the installed Jstack workspace
+  organizer's dry run. [Fish and the Waybar battery helper](../scripts/kernel/test_jstack_status.py)
+  run on the guest, with synthetic AC and battery data for the latter. These
+  tests also check the [Waybar workspace helper](../scripts/kernel/test_jstack_workspace.py)
+  changes its active indicator on a synthetic Niri event stream. The IPC
+  fixtures do **not** run the compositor or power-management drivers.
+* [D-Bus](../scripts/kernel/test_session_bus_image.py) permits and rejects
+  calls under a private bus policy. [systemd-socket-activate](../scripts/kernel/test_socket_activation.py)
+  passes a listening UNIX socket to a service on fd 3. A ping/pong exchange
+  checks activation; the service rejects a wrong LISTEN_PID. This does not
+  boot systemd as PID 1. [FLAC](../scripts/kernel/test_audio_image.py)
+  round-trips PCM data and rejects damaged input, without an audio device.
+  [Lynx](../scripts/kernel/test_browser_jobs.py) fetches a local site, renders
+  links and forms, and handles a 404. The stock WebKit JavaScriptCore shell
+  runs typed-array and promise jobs without JIT. Neither check establishes
+  that a full graphical browser runs. In a separate trial, headless Firefox
+  exited in the guest before producing a screenshot of a local HTML page.
+* [libalpm](../scripts/kernel/test_alpm_transaction.py) installs, upgrades and
+  removes a package in a disposable root. The [OCI workload](../scripts/kernel/test_oci_bundle.py)
+  extracts a layer with bsdtar and checks the configuration generated by
+  `runc spec --rootless`. A second test extracts a trusted application layer
+  in one guest and uses GNU find and cpio there to export a bootable image.
+  A fresh guest runs the extracted program through a symlink and cannot
+  access the first guest's conversion tools. This is **not** a container
+  runtime or a test of Linux namespace isolation.
+
+These cases expect GNU cpio, binutils, the Arch CPython 3.14 layout, C.UTF-8,
+Wayland protocols and scanner, Liberation Mono, xterm terminfo, libalpm and
+Xlib headers, bubblewrap with user namespaces, WebKitGTK 6.0’s jsc shell,
+the named programs and Jstack packages. They use local fixtures rather than
+copying a user profile or reaching an external service.
 
 The [application cases](../scripts/kernel/test_machine.py)
 cover Git, Make, GCC, a parallel Ninja/C++ build, offline Cargo/rustc, CPython
@@ -590,6 +730,19 @@ just this case with KVM and an installed `~/.local/bin/jcode`:
 
 ```sh
 (cd scripts/kernel && python3 -B -Werror -m unittest -v test_machine.FormApplications.test_jcode_tool)
+```
+
+The [Jstack image test](../scripts/kernel/test_jstack_image.py) starts
+`/usr/bin/jcode` through the installed symlink, launcher scripts and packaged
+binary inside a newc image. It imports one synthetic memory with
+`HOME=/persist` and a private `--volume`, then boots a fresh VM with that grant
+and exports the same record. A third VM without the grant sees neither
+`/persist` nor the memory. The positive and negative tool jobs use a
+throwaway home, with no credentials or external connection.
+To run just the Jstack cases after building:
+
+```sh
+(cd scripts/kernel && python3 -B -Werror -m unittest -v test_jstack_image test_jstack_status test_jstack_workspace test_niri_image)
 ```
 
 The [dispatch compiler](FORM-LANGUAGE.md#dispatch-by-numeric-key) produces a

@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+from mutation_plan import plan_name
+
 KERNEL = Path(__file__).resolve().parents[2] / '.lake/serverless/form-kernel'
 HERE = Path(__file__).resolve().parent
 FORM = HERE.parents[1] / 'form'
@@ -109,12 +111,12 @@ class TtyJob(unittest.TestCase):
                     profile.write_bytes(pinned)
                     declaration = 'Tty' + law + 'Checked'
                     for name, prefix, before, after in (
-                        ('TtyJob.form', 'proc pty', old, new),
-                        ('TtyJobFlow.form', 'def P_pty', plan, repl),
+                        ('TtyJob.form', 'proc pty' + law, old, new),
+                        ('TtyJobFlow.form', 'def ' + plan_name(pinned.decode(), 'pty' + law), plan, repl),
                     ):
-                        left, right = (HERE / name).read_text().split(prefix + law, 1)
+                        left, right = (HERE / name).read_text().split(prefix, 1)
                         self.assertIn(before, right)
-                        (root / name).write_text(left + prefix + law + right.replace(before, after, 1))
+                        (root / name).write_text(left + prefix + right.replace(before, after, 1))
                     stale = check()
                     self.assertEqual(stale.returncode, 1)
                     digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n',

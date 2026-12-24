@@ -1,0 +1,80 @@
+import NestLaw
+import LeafLaw
+system implements Architecture
+
+# Serialized epoll records and watch tables. No recursion, consumption,
+# or new mutable state. Never pass another epoll down to fdReady.
+# Adding p -> q would extend a chain or form a cycle if p is already
+# watched, or q already has an epoll child. Include disabled one-shot
+# watches: a later MOD can rearm them without adding a new edge.
+proc evNest p q
+local r stop w limit d t
+r = addr evRecords
+stop = r + 12288
+rows:
+t = load64 r
+if t != 8 goto next
+w = load64 r 24
+limit = w + 12288
+slots:
+d = load64 w
+if d == 0 goto skip
+t = load64 d 24
+if t != 8 goto skip
+if r == q goto reject
+t = load64 d 8
+if t == p goto reject
+skip:
+w = w + 48
+if w < limit goto slots
+next:
+r = r + 48
+if r < stop goto rows
+return 1
+reject:
+return 0
+end
+
+# Nested readiness is existential. Observe generations without acknowledging them.
+proc evWatch desc
+local w left d mask bits r q rg wg
+r = load64 desc 24
+if r == 8 goto nested
+r = call fdReady desc
+return r
+nested:
+q = load64 desc 8
+w = load64 q 24
+left = 256
+loop:
+d = load64 w
+if d == 0 goto next
+mask = load64 w 16
+if mask == 0 goto next
+r = load64 d 24
+if r == 8 goto next
+bits = call fdReady d
+bits = bits & mask
+if bits == 0 goto next
+r = mask & 0x80000000
+if r == 0 goto deliver
+q = load64 d 8
+rg = load64 q 32
+wg = load64 q 40
+r = bits & 0x2019
+if r == 0 goto writable
+r = load64 w 32
+if r != rg goto deliver
+writable:
+r = bits & 4
+if r == 0 goto next
+r = load64 w 40
+if r == wg goto next
+deliver:
+return 1
+next:
+w = w + 48
+left = left - 1
+if left != 0 goto loop
+return 0
+end

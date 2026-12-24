@@ -1,0 +1,85 @@
+import BindSegmentFlow
+import BindPass
+
+# A successful emission must cover one range, or consecutive ranges
+# on the same sector table, before passing the length check.
+# Handlers describe possible replies, not total or deterministic calls.
+def SGSplit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (header : V -> V -> (V -> R) -> R)
+    (emit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dependency first second out sectors n : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (divide : V -> V -> V -> Prop)
+    (divides : forall (x y : V), BCReply V R ok (quot x y) (divide x y))
+    (bounded below : V -> V -> Prop)
+    (reject : forall (x y : V) (r : R) (P : Prop), (bounded x y -> ok r -> P) ->
+       ok (lt x y (ret (lit 0x0)) r) -> P)
+    (limit : forall (p : V) (P : Prop), (below (sat p out) (lit 0x20000) -> ok (ret p) -> P) ->
+       ok (lt (sat p out) (lit 0x20000) (ret p) (ret (lit 0x0))) -> P)
+    (opened : V -> Prop) (start : BCReply V R ok (header out dependency) opened)
+    (cut : V -> V -> V -> V -> V -> Prop)
+    (produces : forall (p lo hi tag : V), BCReply V R ok (emit p sectors lo hi tag) (cut p lo hi tag))
+    (P : Prop)
+    (single : bounded n (lit 0x1) -> bounded (lit 0x100) n -> BCIdent V n (lit 0x1) ->
+      forall (a m b : V), opened a -> divide (plus n (lit 0x1)) (lit 0x2) m ->
+      cut a (lit 0x1) m first b -> below (sat b out) (lit 0x20000) -> ok (ret b) -> P)
+    (both : bounded n (lit 0x1) -> bounded (lit 0x100) n -> BCDiff V n (lit 0x1) ->
+      forall (a m b c : V), opened a -> divide (plus n (lit 0x1)) (lit 0x2) m ->
+      cut a (lit 0x1) m first b -> cut b (plus m (lit 0x1)) n second c ->
+      below (sat c out) (lit 0x20000) -> ok (ret c) -> P),
+    ok (CutSegment V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      header emit dependency first second out sectors n) -> P
+
+theorem sgSplit : SGSplit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (header : V -> V -> (V -> R) -> R)
+    (emit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dependency first second out sectors n : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (divide : V -> V -> V -> Prop)
+    (divides : forall (x y : V), BCReply V R ok (quot x y) (divide x y))
+    (bounded below : V -> V -> Prop)
+    (reject : forall (x y : V) (r : R) (P : Prop), (bounded x y -> ok r -> P) ->
+       ok (lt x y (ret (lit 0x0)) r) -> P)
+    (limit : forall (p : V) (P : Prop), (below (sat p out) (lit 0x20000) -> ok (ret p) -> P) ->
+       ok (lt (sat p out) (lit 0x20000) (ret p) (ret (lit 0x0))) -> P)
+    (opened : V -> Prop) (start : BCReply V R ok (header out dependency) opened)
+    (cut : V -> V -> V -> V -> V -> Prop)
+    (produces : forall (p lo hi tag : V), BCReply V R ok (emit p sectors lo hi tag) (cut p lo hi tag))
+    (P : Prop)
+    (single : bounded n (lit 0x1) -> bounded (lit 0x100) n -> BCIdent V n (lit 0x1) ->
+      forall (a m b : V), opened a -> divide (plus n (lit 0x1)) (lit 0x2) m ->
+      cut a (lit 0x1) m first b -> below (sat b out) (lit 0x20000) -> ok (ret b) -> P)
+    (both : bounded n (lit 0x1) -> bounded (lit 0x100) n -> BCDiff V n (lit 0x1) ->
+      forall (a m b c : V), opened a -> divide (plus n (lit 0x1)) (lit 0x2) m ->
+      cut a (lit 0x1) m first b -> cut b (plus m (lit 0x1)) n second c ->
+      below (sat c out) (lit 0x20000) -> ok (ret c) -> P) =>
+  let one := lit 0x1;
+  let cap := lit 0x100;
+  let finish := fun (p : V) => lt (sat p out) (lit 0x20000) (ret p) (ret (lit 0x0));
+  let rhs := fun (m b : V) => emit b sectors (plus m one) n second finish;
+  let more := fun (m b : V) => eq n one (finish b) (rhs m b);
+  let lhs := fun (a m : V) => emit a sectors one m first (more m);
+  let split := fun (a : V) => quot (plus n one) (lit 0x2) (lhs a);
+  let begin := header out dependency split;
+  reject n one (lt cap n (ret (lit 0x0)) begin) P (fun (lo : bounded n one) =>
+    reject cap n begin P (fun (hi : bounded cap n) =>
+      start split P (fun (a : V) (ha : opened a) =>
+        divides (plus n one) (lit 0x2) (lhs a) P
+          (fun (m : V) (hm : divide (plus n one) (lit 0x2) m) =>
+            produces a one m first (more m) P (fun (b : V) (hb : cut a one m first b) =>
+              cases n one (finish b) (rhs m b) P
+                (fun (only : BCIdent V n one) => limit b P (single lo hi only a m b ha hm hb))
+                (fun (multi : BCDiff V n one) =>
+                  produces b (plus m one) n second finish P
+                    (fun (c : V) (hc : cut b (plus m one) n second c) =>
+                      limit c P (both lo hi multi a m b c ha hm hb hc))))))))

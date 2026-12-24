@@ -1,7 +1,8 @@
 import Words
 
 # Placement is separate from backing. Only plain FIXED may replace.
-def P_memMap (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# memMap
+def PMM (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -23,7 +24,7 @@ def P_memMap (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let oom := ret (wrap z (lit 0xc));
   let kind := band flags (lit 0xf);
   let fixed := band flags (lit 0x100010);
-  eq len z invalid (lt (lit 0x40000000) len oom (roundUp len (fun (n : V) =>
+  let extent := roundUp len (fun (n : V) =>
     let backing := fun (a replace : V) => jsource a n prot flags fd off fixed replace;
     let choose := place hint n (fun (a : V) => eq a z oom (backing a z));
     let vacant := used hint n (fun (busy : V) => eq busy z (backing hint z) (ret (wrap z (lit 0x11))));
@@ -35,7 +36,9 @@ def P_memMap (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let supported := eq (band flags (lit 0x12d833)) flags (eq fixed z choose exactAddr) unsupported;
     lt (lit 0x7) prot invalid (allowed prot (fun (ok : V) =>
       eq ok z denied (eq (band off (lit 0xfff)) z
-        (eq kind z invalid (lt (lit 0x3) kind unsupported supported)) invalid))))))
+        (eq kind z invalid (lt (lit 0x3) kind unsupported supported)) invalid))));
+  eq len z invalid (lt (lit 0x40000000) len
+    (lt (lit 0x80000000) len oom (eq (band flags (lit 0x2f)) (lit 0x22) extent oom)) extent)
 
 # Beyond EOF retain the original base with no bytes. Otherwise clip to
 # the rounded mapping length and reject a wrapped source pointer.
@@ -133,7 +136,8 @@ def JMM_done (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (store state (lit 0x10) (plus a n) success)))) success
 
 # Saved RAX, RDI, RSI, RDX. Only mmap reads R10, R8, R9.
-def P_memCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# memCall
+def PMC (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -199,7 +203,7 @@ def JMC_range (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         eq t z (protectError a n p (fun (e : V) => ret e)) (ret z)))))));
     lt (sat top a) n oom (eq nr (lit 0xb) release (eq nr (lit 0x1c) advice change)));
   eq (band a (lit 0xfff)) z (lt a (lit 0x400000) oom
-    (lt a top (lt (lit 0x40000000) len oom bounded) oom)) invalid
+    (lt a top (lt (lit 0x80000000) len oom bounded) oom)) invalid
 
 def JMC_walk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -238,7 +242,7 @@ def MapRegisterOrder : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V ->
     (jrange : V -> V -> V -> V -> R) (jwalk : V -> V -> R) (frame : V) (P : R -> Prop),
   P (mapPages (lit 0x48) (lit 0x50) (lit 0x58) (lit 0x28) (lit 0x38) (lit 0x30)
     (fun (v : V) => ret v)) ->
-  P (P_memCall V R lit ret (fun (x y : V) (yes no : R) => yes) lt
+  P (PMC V R lit ret (fun (x y : V) (yes no : R) => yes) lt
     plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
     (fun (base disp : V) (k : V -> R) => k disp) write8 write16 write32 store
     allowed heap mapPages roundUp move residency protectError discard freePages protect used forbidden locked seal jrange jwalk frame)
@@ -342,8 +346,9 @@ def MapPrefix (V R : Type1) (lit : W64 -> V) (error : V -> R)
   let typeBits := mask flags (lit 0xf);
   let admit := eq typeBits z bad (lt (lit 0x3) typeBits no
     (eq (mask flags (lit 0x12d833)) flags (eq fixed z choose exact) no));
-  eq len z bad (lt (lit 0x40000000) len oom (lt (lit 0x7) prot bad
-    (eq ok z deny (eq (mask off (lit 0xfff)) z admit bad))))
+  let route := lt (lit 0x7) prot bad (eq ok z deny (eq (mask off (lit 0xfff)) z admit bad));
+  let sparse := eq (mask flags (lit 0x2f)) (lit 0x22) route oom;
+  eq len z bad (lt (lit 0x40000000) len (lt (lit 0x80000000) len oom sparse) route)
 
 def MapPrefixLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (error : V -> R)
     (eq lt : V -> V -> R -> R -> R) (mask sub minus : V -> V -> V)
@@ -355,7 +360,7 @@ def MapPrefixLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (error : V -> R
   let map := fun (x y p q u v : V) (k : V -> R) => fail;
   P (MapPrefix V R lit error eq lt mask sub minus choose check
     (locked a n (fun (busy : V) => eq busy (lit 0x0) overwrite (error (minus (lit 0x0) (lit 0x1))))) a len prot flags off n ok) ->
-  P (P_memMap V R lit error eq lt sub sub minus sub mask sub sub sub sub
+  P (PMM V R lit error eq lt sub sub minus sub mask sub sub sub sub
     stop stop stop stop stop stop put put put put
     (fun (x : V) (k : V -> R) => k ok) skip skip skip
     (fun (x y : V) (k : V -> R) => choose) (fun (x : V) (k : V -> R) => k n)

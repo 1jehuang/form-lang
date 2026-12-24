@@ -327,6 +327,31 @@ class LinkedBytes(unittest.TestCase):
         trial('qcExpand', ('Octets', 'XTape := x8 a b c b00 b00 b00 b00 b00',
                            'XTape := x8 a b c b01 b00 b00 b00 b00'))
 
+    def test_sector_split(self):
+        # Keep the plans in sync with deliberate off-by-one and duplicate
+        # halves. The independent emission and application laws must reject
+        # them, before checking any generated theorem or writing assembly.
+        emit = self.admitted_binder(self.proof_order('BindSegment'), [
+            'ArchFlow_bindSegment', 'ArchLaw_sgSplit'])
+        gap = ('BindSegment', 'm = m + 1\ns = addr bsgRight', 'm = m + 2\ns = addr bsgRight')
+        emit('ArchFlow_bindSegment', gap)
+        emit('sgSplit', gap, ('BindSegmentFlow', 'plus m7 (lit 0x1)', 'plus m7 (lit 0x2)'))
+        emit('sgSplit', ('BindSegment', 'bsgPart p sectors 1 m s', 'bsgPart p sectors 1 count s'),
+             ('BindSegmentFlow', 'm7 bsgHead', 'count bsgHead'))
+        emit('sgSplit', ('BindSegment', 'if count == 1 goto finish', 'if count == 2 goto finish'),
+             ('BindSegmentFlow', 'eq count (lit 0x1)', 'eq count (lit 0x2)'))
+
+        use = self.admitted_binder(self.proof_order('BindUnified'), [
+            'ArchFlow_bcuPhysical', 'ArchLaw_cuSplit'])
+        overlap = ('BindUnified', 'm = m + 1\ns = addr bcuRight', 'm = m + 0\ns = addr bcuRight')
+        use('ArchFlow_bcuPhysical', overlap)
+        use('cuSplit', overlap, ('BindUnifiedFlow', 'plus m4 (lit 0x1)', 'plus m4 (lit 0x0)'))
+        use('cuSplit', ('BindUnified', 'bsgJoinHead out sectors 1 m n', 'bsgJoinHead out sectors 1 n n'),
+            ('BindUnifiedFlow', 'm4 n (fun (out5', 'n n (fun (out5'))
+        use('cuSplit', ('BindUnified', 'bcuUse out sectors m n s', 'bcuUse out sectors 1 n s'),
+            ('BindUnifiedFlow', 'out8 sectors (plus m4 (lit 0x1)) n bcuRight',
+             'out8 sectors (lit 0x1) n bcuRight'))
+
     def test_binder_implementation(self):
         order = self.proof_order('BindMain')
         challenge = self.admitted_binder(order, ['ArchFlow_bindMain_direct', 'ArchLaw_bcPublish'])
@@ -2183,6 +2208,28 @@ class LinkedBytes(unittest.TestCase):
             ('BindReviewLaw', 'BindReviewFlow', 'use_bnsSubmit at_brvHost',
              'use_bnsSubmit at_brvJournal', 'brReview')])
 
+    def test_kernel_manifest(self):
+        # The builder and the independent binder must request the same
+        # complete order. The path buffers and argc guard cover it exactly.
+        builder = (CHECK.parent.parent / 'Build.form').read_text()
+        lowerer = (CHECK.parent / 'BindLower.form').read_text()
+        expected, = re.findall(r'^string modules "([^"]+)"$', builder, re.M)
+        observed, = re.findall(r'^string blrArchitecture "([^"]+)"$', lowerer, re.M)
+        self.assertEqual(observed, expected)
+        pin, *roots = observed.split()
+        profile = (CHECK.parent.parent / 'Architecture.form').read_bytes()
+        self.assertEqual(pin, '2:' + hashlib.sha256(profile).hexdigest())
+        self.assertEqual(roots, re.findall(r'^module (\w+) ', profile.decode(), re.M))
+        for name in ('blrSources', 'blrOutputs'):
+            self.assertIn(f'space {name} {len(roots) * 4096}\n', lowerer)
+        challenge = self.admitted_binder(self.proof_order('BindLower'),
+                                         ['ArchLaw_bcLower', 'ArchFlow_bindLower_next', 'ArchLaw_dqReady'])
+        limit = len(roots) + 2
+        short = ('BindLower', f'if argc != {limit} goto bad', f'if argc != {limit-1} goto bad')
+        challenge('ArchFlow_bindLower_next', short)
+        challenge('bcLower', short, ('BindLowerFlow', f'eq in_argc (lit {limit:#x})',
+                                    f'eq in_argc (lit {limit-1:#x})'))
+
     def test_binder_trust_boundary(self):
         # A fresh profile pin can authenticate an expanded trust list. Check
         # the allowed exception independently, on the modules actually linked.
@@ -2780,6 +2827,19 @@ class LinkedBytes(unittest.TestCase):
             ('ReturnFast', 'ReturnPop', 'b7b b05) xTrue', 'b7b b05) xFalse', 'yFast'),
             ('ReturnSlow', 'ReturnPop', 'field m sp xFalse)', 'field m sp xTrue)', 'ySlow'),
             ('ReturnPanic', 'ReturnDead', 'go (hHere W M e m bp sp', 'go (hHere W M e m bp bp', 'yPanic'),
+        ])
+
+    def test_interrupt_frame_position(self):
+        # The frame spans 22 words below the linked top of the boot stack.
+        # Reject the former top even if the downward stride is unchanged,
+        # and reject reading the next slot in place of the bottom slot.
+        self.check_mutations([
+            ('RequireVisitStorage', 'VisitPosition', 'sub b00 b00 b08 bf8',
+             'sub b00 be0 b08 bf8', 'qFrame1'),
+            ('RequireVisitStorage', 'HeadStack', '(b1a T f z o) (b19 T f z o)',
+             '(b19 T f z o) (b19 T f z o)', 'hPoint'),
+            ('RequireVisitStorage', 'VisitPosition', 'add b50 bff b00',
+             'add b50 bff b08', 'qShifted22'),
         ])
 
     def test_trap_execution(self):

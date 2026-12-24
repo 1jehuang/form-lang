@@ -106,10 +106,19 @@ class NamedMessages(unittest.TestCase):
              'read64 socket (lit 0xa0) (fun (device'),
             ('NamedIsolationChecked', 'x = load64 hdr 40', 'x = load64 hdr 32',
              'read64 hdr (lit 0x28) (fun (control', 'read64 hdr (lit 0x20) (fun (control'),
-            ('NamedRangeChecked', 'if size > room goto large', 'if size > FLOW_CAP goto large',
-             'lt (sat (lit 0x10000) total) size', 'lt (lit 0x10000) size'),
+            ('NamedRangeChecked', 'if size <= room goto span', 'if size <= FLOW_CAP goto span',
+             'lt room size', 'lt (lit 0x10000) size'),
             ('NamedRangeChecked', 'call userOk base size access', 'call userOk base size 0',
              'userOk base size access', 'userOk base size (lit 0x0)'),
+            ('NamedRangeChecked', 'if access == 0 goto large', 'if access == 1 goto large',
+             'eq access z large', 'eq access (lit 0x1) large'),
+            ('NamedRangeChecked', 'if size >= 0x8000000000000000 goto large',
+             'if size >= 0x4000000000000000 goto large',
+             'lt size (lit 0x8000000000000000)', 'lt size (lit 0x4000000000000000)'),
+            ('NamedPrefixChecked', 'size = room\nspan:', 'size = FLOW_CAP\nspan:',
+             '(span room)', '(span (lit 0x10000))'),
+            ('NamedPrefixChecked', 'total = total + size\nnext:', 'total = size\nnext:',
+             'next (plus total size)', 'next size'),
             ('NamedRetryChecked', 'if rc > total goto done', 'if rc > FLOW_CAP goto done',
              'lt total rc (ret rc)', 'lt (lit 0x10000) rc (ret rc)'),
             ('ArchFlow_flowMessages_payload', 'if rc > total goto done', 'if rc == total goto done', None, None),
@@ -124,6 +133,20 @@ class NamedMessages(unittest.TestCase):
                         text = src.read_text()
                         self.assertEqual(text.count(before), 1)
                         src.write_text(text.replace(before, after))
+                # The permission theorem comes first and also fixes the
+                # checked continuation. Verify the positive prefix theorem
+                # independently on the same two corrupted plans as well.
+                if expected == 'NamedPrefixChecked':
+                    law = (self.cwd / 'NamedLaw.form').read_text()
+                    start = law.index('def NamedPrefixLaw ')
+                    end = law.index('def NamedRetryLaw ')
+                    probe = self.cwd / 'Prefix.form'
+                    probe.write_text('import StreamFlow\n' + law[start:end])
+                    result = subprocess.run([test_machine.machine.ROOT / 'form', '--check', probe.name],
+                                            cwd=self.cwd, capture_output=True, timeout=30)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(result.stderr, b'declaration NamedPrefixChecked failed type checking\n')
+                    expected = 'NamedRangeChecked'
                 helper._assert_repinned_rejected(self, baseline, expected.encode())
 
 

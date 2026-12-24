@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+from mutation_plan import plan_name
+
 HERE = Path(__file__).resolve().parent
 FORM = HERE.parents[1] / 'form'
 KERNEL = HERE.parents[1] / '.lake/serverless/form-kernel'
@@ -179,15 +181,9 @@ class SignalWait(unittest.TestCase):
                 self.assertEqual(good.returncode, 0, good.stderr)
                 verified = frame.read_bytes()
                 self.assertTrue(verified)
-                if segment == proc:
-                    head = rf'^flow {proc} (\w+)'
-                else:
-                    cut = segment.removeprefix(proc + '_')
-                    head = rf'^cut {proc} {cut} (\w+)'
-                model, = re.findall(head, pinned, re.M)
                 for path, label, old, new in (
                     (source, 'proc ' + proc + ' ', before, after),
-                    (flow, 'def ' + model + ' ', plan, changed),
+                    (flow, 'def ' + plan_name(pinned, segment) + ' ', plan, changed),
                 ):
                     if old is not None:
                         prefix, marker, tail = path.read_text().partition(label)

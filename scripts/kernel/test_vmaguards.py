@@ -98,6 +98,11 @@ class VmaGuards(unittest.TestCase):
             good = frame.read_bytes()
             self.assertTrue(good)
             for plan, law, old, new, guard, change in (
+                ('MapFlow', 'mapPrefixChecked', 'if t != 0x22 goto oom',
+                 'if t != 0x21 goto oom', '(lit 0x22) extent oom', '(lit 0x21) extent oom'),
+                ('MapFlow', 'checkedGuardRange', 'if a >= MEM_TOP goto oom\nif n > MEM_SPAN',
+                 'if a >= MEM_TOP goto oom\nif n > MEM_LIMIT',
+                 'lt (lit 0x80000000) len oom bounded', 'lt (lit 0x40000000) len oom bounded'),
                 ('HeapFlow', 'checkedGuardBreak', 'vmaLocked b n', 'vmaLocked a n',
                  'locked b (sat a b)', 'locked a (sat a b)'),
                 ('MapFlow', 'mapPrefixChecked', 'overwrite:\nt = call vmaLocked a n',

@@ -88,7 +88,8 @@ class EventWait(unittest.TestCase):
     def test_repinned(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             root = Path(tmp)
-            for name in ('Architecture', 'Event', 'EventFlow', 'EventWaitLaw', 'Frame', 'ProbeDepth', 'Words'):
+            for name in ('Architecture', 'Event', 'EventFlow', 'EventWaitLaw',
+                         'EpLinkLaw', 'Frame', 'ProbeDepth', 'Words'):
                 shutil.copyfile(HERE / (name + '.form'), root / (name + '.form'))
             profile = root / 'Architecture.form'
             pinned = profile.read_bytes()
