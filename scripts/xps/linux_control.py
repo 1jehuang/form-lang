@@ -12,30 +12,36 @@ _KERNEL = Path('/usr/lib/modules') / os.uname().release / 'vmlinuz'
 _DONE = b'FORM CONTROL DONE'
 _TERMINAL = re.compile(rb'(?m)^' + re.escape(_DONE) + rb'\r*\n')
 _OVMF = Path('/usr/share/edk2/x64/OVMF.4m.fd')
+# The other single-CPU guest uses the emulated PIC. Avoid the Linux
+# IO-APIC timer calibration race under contended TCG, not a panic retry.
+_CMDLINE = 'console=ttyS0,115200 loglevel=7 rdinit=/init panic=1 noapic'
 
 
-def newc(files: dict[str, bytes]) -> bytes:
-    """Encode absolute guest paths as relative newc entries, never extracting them."""
+def newc(files: dict[str, bytes | None]) -> bytes:
+    """Encode guest paths without extracting them. None is an explicit directory."""
     dirs = {'/dev'}
     devices = {'/dev/console': (5, 1), '/dev/null': (1, 3)}
     if not isinstance(files, dict) or len(files) > 4096:
         raise ValueError('expected at most 4096 files')
     for path, data in files.items():
         if (not isinstance(path, str) or not path.startswith('/') or len(path) > 4095
-                or not path.isascii() or not path.isprintable() or not isinstance(data, bytes)):
+                or not path.isascii() or not path.isprintable() or not isinstance(data, (bytes, type(None)))):
             raise ValueError('expected absolute printable ASCII path and bytes')
         parts = path[1:].split('/')
         if (any(p in ('', '.', '..') or len(p) > 255 for p in parts)
                 or parts[0] == 'TRAILER!!!' or path in devices):
             raise ValueError('invalid or reserved guest path')
-        parent = path.rpartition('/')[0]
+        parent = path if data is None else path.rpartition('/')[0]
         while parent and parent not in dirs:
             dirs.add(parent)
             if len(dirs) > 4096:
                 raise ValueError('too many directories')
             parent = parent.rpartition('/')[0]
-    if dirs.intersection(files) or dirs.intersection(devices):
+    regular = [name for name, data in files.items() if data is not None]
+    if dirs.intersection(regular) or dirs.intersection(devices):
         raise ValueError('non-directory parent')
+    if len(dirs) + len(regular) + len(devices) > 8192:
+        raise ValueError('too many archive entries')
 
     out = bytearray()
     ino = 0
@@ -57,7 +63,7 @@ def newc(files: dict[str, bytes]) -> bytes:
         emit(path, 0o40755)
     for path, dev in devices.items():
         emit(path, 0o20600, b'', *dev)
-    for path in sorted(files):
+    for path in sorted(regular):
         mode = 0o100755 if files[path].startswith((b'\x7fELF', b'#!')) else 0o100644
         emit(path, mode, files[path])
     emit('/TRAILER!!!', 0)
@@ -109,8 +115,7 @@ def boot(kernel: Path, initrd: bytes, work: Path) -> bytes:
                '-smp', '1', '-m', '512M', '-nic', 'none', '-display', 'none',
                '-monitor', 'none', '-serial', 'stdio', '-no-reboot',
                '-bios', _OVMF,
-               '-kernel', 'linux', '-initrd', 'initrd', '-append',
-               'console=ttyS0,115200 loglevel=7 rdinit=/init panic=1']
+               '-kernel', 'linux', '-initrd', 'initrd', '-append', _CMDLINE]
         with subprocess.Popen(cmd, cwd=tmp, env={'LC_ALL': 'C'}, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE) as child:
             try:
