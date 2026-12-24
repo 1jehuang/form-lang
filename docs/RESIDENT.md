@@ -88,23 +88,23 @@ Even a re-pinned v1 profile fails. Each root must declare
 changing an imported file or editing the profile without updating its pin
 stops the build. No previous proof frame can substitute for a fresh check.
 
-Form checks arities and the exact direct callee sets (753 distinct
+Form checks arities and the exact direct callee sets (775 distinct
 caller/callee pairs). Matching those sets alone says nothing about call order,
 frequency or arguments. The strict v2 profile also requires:
 
-* For each of 273 regular procedures, one bound for its direct effects
+* For each of 278 regular procedures, one bound for its direct effects
   and one including callees’ bounds. [Authority](../FormLang/Authority.form)
   proves preservation over finite traces **if** each allowed step preserves
   the invariant. This is not memory safety. For example, permission to load
   says nothing about whether a particular address is valid.
-* 263 entry plans (252 handwritten bodies, ten generated policies and
-  generated `Gate`) and 246 cut plans. Each reflected segment must match
+* 268 entry plans (257 handwritten bodies, ten generated policies and
+  generated `Gate`) and 248 cut plans. Each reflected segment must match
   its plan up to return or the next cut, including call arguments and result
   continuations, for arbitrary handlers. For example, the
   [loop plan](../scripts/kernel/AdapterFlow.form) for `kPuts` at `again`
   passes a nonzero byte to `putByte` and resumes at `p + 1`, not `p + 2`.
   This checks one step, not handler behavior, pointer safety or termination.
-* 99 named laws with required types. These include the exact syscall
+* 113 named laws with required types. These include the exact syscall
   catalog and compatibility subset. Laws about branches in the actual
   procedure plans cover syscall lookup and refusal, ELF loader recursion,
   page-table descent, write denial, nested event probes, the scheduler
@@ -260,11 +260,11 @@ with its **own** count. For `vmZero` add 14 instructions to the call to
 `pgBytes`, whose control flow needs more than one count. `symbolic` is not
 a zero cost. See [how to read rows](FORM-HOST.md#system-work).
 
-On the 0.6.0 supervisor, 273 generated procedures account for 30,198
+On the 278-procedure supervisor, the generated rows account for 30,584
 x86-64 instructions when each static row is counted **once**. This is not
-a run. Form checks 80 fixed or interval bills, two repeat formulas and
-124 stack bounds against the [linked work graph](MACHINE-PROOFS.md#linked-work-evidence).
-The other 191 instruction summaries remain symbolic. All 23 raw interfaces
+a run. Form checks 81 fixed or interval bills, two repeat formulas and
+125 stack bounds against the [linked work graph](MACHINE-PROOFS.md#linked-work-evidence).
+The other 195 instruction summaries remain symbolic. All 23 raw interfaces
 are unpriced. None of this bounds user programs, asynchronous entries,
 I/O latency, VM exits or cycles for a kernel operation.
 
@@ -303,8 +303,8 @@ python3 -B -Werror scripts/kprint/test_print.py .lake/serverless/form-kernel.elf
 ```
 
 The independent checker reads the pinned .form files, not generated assembly.
-It accounts for all **131,596 bytes** after the **1,727-byte trusted Entry**
-(including boot code and header), 273 regular procedures, 1,006 call sites
+It accounts for all **132,842 bytes** after the **1,727-byte trusted Entry**
+(including boot code and header), 278 regular procedures, 1,031 call sites
 including the two boot/trap callbacks, and every local branch target. It checks
 stack slots, arguments, widths and immediates, reconstructs the policy, word
 and dispatch expansions and resolves addresses from source object layout.

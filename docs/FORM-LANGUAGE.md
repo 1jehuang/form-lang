@@ -3,7 +3,7 @@
 From a trusted Linux x86-64 checkout, `./form FILE.form OUT.elf` checks
 all declarations before writing a bare-metal RV64 image. Use a fresh output
 name. `./form --check FILE.form` requires declarations and writes no binary.
-Declaration-only libraries are unchanged. In Form 0.6.0 every ordinary mode,
+Declaration-only libraries are unchanged. In this checkout every ordinary mode,
 including checking and proof export, requires a link to executable input:
 
 * For systems, use [architecture 2](#checking-a-system-against-an-architecture)
@@ -31,6 +31,20 @@ Native and Assembly use the same proof requirements on the final artifact.
 Neither inline instructions nor an explicitly trusted machine interface
 exempt any part of the reviewed boundary. [Compare a Sys ADD with its
 assembly record](RUNTIME-RELEASE.md#one-add-two-surfaces).
+
+### Read a declaration error
+
+In ordinary source, a message like `Library.form:5: declaration broken
+unknown term name` points to the start of the declaration in the original
+file, including an imported module. Unknown names can include a shortened
+excerpt, not a token position. Form omits the location when it cannot map
+a generated declaration back to a single source line. [Examples and
+controls](../scripts/test-form-diagnostics.py) cover multiline input,
+changed imports and preserved output on failure.
+
+`checker budget exhausted` means the checker could not decide in its
+[resource limits](FORM-KERNEL.md#per-declaration-budget). It does not
+prove a statement false.
 
 ## Registers
 
@@ -87,7 +101,7 @@ Choose the link according to what you need to prove:
 | --- | --- | --- |
 | [ProgramResult](../FormLang/ProgramResult.form) | `Returns expected @image` | Reach the image end in at most the number of rows, with the specified state. Useful for straight-line code and forward branches. |
 | [ProgramTotal](../FormLang/ProgramTotal.form) | `Finishes expected @image` | Reach the same end with the specified state in some finite number of visits. No bound or bill in the statement. |
-| [ProgramBound](../FormLang/ProgramBound.form) | `Within spec @image` | Reach the end with the specified state in a finite run whose five charges are each at most the corresponding limit. |
+| [ProgramBudget](../FormLang/ProgramBudget.form) | `Within spec @image` | Reach the end with the specified state in a finite run whose five charges are each at most the corresponding limit. |
 | [Program](../FormLang/Program.form) | `Satisfies spec @image` | Reach the end with the stated state **and** exact five-component price. |
 
 `Returns` computes the bill with `prUntil`, then uses `Satisfies` to
@@ -111,12 +125,47 @@ two instructions, respectively, and both execute one branch. The proof
 at most one branch and no flushes. A spare instruction cannot pay for an
 extra branch. These are Form ISA charges, not target cycles.
 
-The specification can also depend on the initial state. Import
-[ProgramBoundLaws](../FormLang/ProgramBoundLaws.form) first to use `prCeiling`
-with separate result and budget functions. The proof must exhibit the
-finite run that delivers **both** the state and the bounded bill. Tightening
-either nonzero limit in the example breaks `boundPrices`, even in `--check`
-mode. The static `--cost` report is not itself a proof of the ceiling.
+Import [ProgramBudget](../FormLang/ProgramBudget.form) first. Use
+`prCeiling` to give the final state and the budget as separate functions
+of the initial state. You do **not** have to supply path lengths or prices.
+For example, [BoundLoop](../FormLang/BoundLoop.form) visits PCs 0, 1, 2,
+3 and 1 before reaching PC 4. Its full proof is:
+
+```text
+theorem boundCorrect : Within boundSpec @image :=
+  prReplayWithin boundSpec @image (fun (s : ProgState) => eq_refl (boundResult s))
+```
+
+`prReplayWithin` uses the **instruction ceiling**, not the image length,
+as fuel for [the real interpreter](../FormLang/ProgramResult.form). A stuck
+step, running out before the exit, or exceeding any one of the five limits
+leaves an impossible goal. On success you prove equality of the complete
+final state. The loop needs five visits and three branches. Allowing six
+visits works too. Four visits or two branches fail at `boundCorrect`.
+
+When the initial state selects a path, use case analysis. Both the addition
+and [conditional word copy with a fence](../FormLang/BoundMemory.form) use
+`bitInd` with `PrBudgetSkip` to split on the first branch. The copy fits
+`mk four one one one one`. Reducing **any** coordinate breaks the proof.
+The [vector example](../FormLang/BoundVector.form) reads words 2 through 5
+and broadcasts the base. Setup counts as a visit. Four visits fit under
+five, but the four loads cannot fit under three.
+
+[Soundness](../FormLang/ProgramUntilSound.form) recovers the exact walk
+that delivers both the state and the charge. [Completeness](../FormLang/ProgramBudgetLaws.form)
+proves every `Within` witness can be replayed, even with backedges, because
+each successful visit charges [one instruction](../FormLang/ProgramVisits.form).
+[prVisitBound](../FormLang/ProgramVisitBound.form) bounds every successful
+prefix from the same input without assuming how long it runs. For large
+symbolic bounds you can still prove `Within` by induction or use
+[prExactWithin and prLoosen](../FormLang/ProgramBoundLaws.form). The static
+`--cost` report is not itself a proof.
+
+For a [machine transfer](MACHINE-PROOFS.md#costed-program-transfer),
+[prTightExact](../FormLang/ProgramTight.form) recovers the exact bill of
+the same walk, and `prTightBound` proves it fits the cap. An unused
+instruction allowance is not charged as work. These are still source ISA
+limits, not bounds on the target's instruction count or hardware time.
 
 ### Require an exact price
 
@@ -379,9 +428,10 @@ v1 and recomputes the digest. A v1 pin requires an unprefixed digest and `--unve
 `--unverified` with a `2:` pin. It cannot relax v2 checks.
 
 The [kernel profile](../scripts/kernel/Architecture.form) spans 41 modules.
-[Entry](../scripts/kernel/Entry.form) isolates 23 raw interfaces. Of 273
-procedures, 252 are handwritten and 11 generated (ten policy procedures and
-Gate). There are 263 flows with 246 cuts and ten reflected word results.
+[Entry](../scripts/kernel/Entry.form) isolates 23 raw interfaces. The 278
+ordinary procedures comprise 257 handwritten bodies, ten generated policies,
+`Gate` and ten reflected word functions. There are 268 flows with 248 cuts
+and ten result equations.
 
 **What `ArchProc_NAME` proves.** For any state model and five step relations,
 if each permitted relation preserves an invariant (`ArchSafe`), every finite

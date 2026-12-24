@@ -1,0 +1,50 @@
+import Rv64BranchWord
+import BitVec
+
+# Evaluate only the binary slice, never the unary instruction word.
+def brSlice : Nat -> Nat -> Nat -> Nat := fun (i k w : Nat) => natMod (natDiv i (pow2 k)) (pow2 w)
+
+theorem br_slice (a : N) (i k w v : Nat) (hi : Eq Nat i (val a)) (hv : Eq Nat (val (lowK w (shrK k a))) v) :
+    Eq Nat (brSlice i k w) v :=
+  let q := shrK k a;
+  let hd := @and_left (Eq Nat (natDiv (val a) (pow2 k)) (val q)) (Eq Nat (natMod (val a) (pow2 k)) (val (lowK k a))) (bn_dm k a);
+  let hm := @and_right (Eq Nat (natDiv (val q) (pow2 w)) (val (shrK w q))) (Eq Nat (natMod (val q) (pow2 w)) (val (lowK w q))) (bn_dm w q);
+  @eq_subst Nat (val a) i (fun (x : Nat) => Eq Nat (brSlice x k w) v) (@eq_symm Nat i (val a) hi)
+    (@eq_subst Nat (val q) (natDiv (val a) (pow2 k)) (fun (x : Nat) => Eq Nat (natMod x (pow2 w)) v)
+      (@eq_symm Nat (natDiv (val a) (pow2 k)) (val q) hd)
+      (@eq_trans Nat (natMod (val q) (pow2 w)) (val (lowK w q)) v hm hv))
+
+theorem br_power (k : Nat) : Eq Nat (pow2 k) (val (shlK k bnOne)) :=
+  @eq_trans Nat (pow2 k) (mul (pow2 k) one) (val (shlK k bnOne))
+    (@eq_symm Nat (mul (pow2 k) one) (pow2 k) (zero_add (pow2 k)))
+    (@eq_symm Nat (val (shlK k bnOne)) (mul (pow2 k) one) (shlK_sound k bnOne))
+
+def brBias : Nat -> Nat -> Nat := fun (k pc : Nat) => mul four (natMod (natSub (add zero (pow2 k)) pc) (pow2 k))
+
+theorem br_bias (k pc : Nat) (a : N) (hp : Le one pc) (e : Eq Nat (pow2 k) (add (val a) pc)) :
+    Eq Nat (brBias k pc) (val (shlK two a)) :=
+  let x := val a;
+  let p := pow2 k;
+  let h : Lt x p := @eq_subst Nat (add x pc) p (fun (z : Nat) => Lt x z) (@eq_symm Nat p (add x pc) e) (add_le_add_l one pc x hp);
+  let s := @eq_trans Nat (natSub (add zero p) pc) (natSub (add x pc) pc) x
+    (@eq_congr Nat Nat (add zero p) (add x pc) (fun (z : Nat) => natSub z pc) (@eq_trans Nat (add zero p) p (add x pc) (zero_add p) e)) (add_sub_cancel x pc);
+  let m := @and_right (Eq Nat (natDiv x p) zero) (Eq Nat (natMod x p) x) (mod_small x p h);
+  @eq_trans Nat (brBias k pc) (mul four x) (val (shlK two a))
+    (@eq_congr Nat Nat (natMod (natSub (add zero p) pc) p) x (fun (z : Nat) => mul four z)
+      (@eq_subst Nat x (natSub (add zero p) pc) (fun (z : Nat) => Eq Nat (natMod z p) x) (@eq_symm Nat (natSub (add zero p) pc) x s) m))
+    (@eq_symm Nat (val (shlK two a)) (mul four x) (shlK_sound two a))
+
+theorem br_min_bias (k : Nat) : Eq Nat (brBias (succ k) (pow2 k)) (val (shlK two (shlK k bnOne))) :=
+  br_bias (succ k) (pow2 k) (shlK k bnOne) (pow2_pos k)
+    (@eq_congr Nat Nat (pow2 k) (val (shlK k bnOne)) (fun (z : Nat) => add z (pow2 k)) (br_power k))
+
+theorem br_back_bias (k : Nat) (a : N) (e : Eq Bit (neq (shlK k bnOne) (nadd a bnOne)) yes) :
+    Eq Nat (brBias k one) (val (shlK two a)) :=
+  br_bias k one a (le_refl one)
+    (@eq_trans Nat (pow2 k) (val (shlK k bnOne)) (add (val a) one) (br_power k)
+      (@eq_trans Nat (val (shlK k bnOne)) (val (nadd a bnOne)) (add (val a) one)
+        (neq_sound (shlK k bnOne) (nadd a bnOne) e) (nadd_sound a bnOne)))
+
+theorem br_bound (pc k : Nat) (h : Le pc (pow2 k)) : Le pc (add zero (pow2 k)) :=
+  @eq_subst Nat (pow2 k) (add zero (pow2 k)) (fun (z : Nat) => Le pc z)
+    (@eq_symm Nat (add zero (pow2 k)) (pow2 k) (zero_add (pow2 k))) h

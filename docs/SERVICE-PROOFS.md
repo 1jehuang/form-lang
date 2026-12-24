@@ -9,7 +9,32 @@ contract or authorizes deployment.
 
 ## Development gate
 
-From a trusted repository root with Bash, Python 3 and pinned Lean:
+Run the native stage from a trusted checkout with Bash, Python 3 and the
+pinned Form host:
+
+```sh
+bash scripts/check-service-form.sh
+```
+
+This checks the ported modules and rejection controls, not a supplied ELF.
+The [audit](../scripts/check-form-audit.py) currently maps **40 of 2,233**
+legacy service roots to Form. Of those, **17** have reviewed statements.
+The other 23 are name matches, not claims of equivalence. Each mapped
+name must be a theorem in a fresh `--proof-frame` run and pass the
+[axiom policy](../scripts/form-axiom-allow.tsv).
+
+A [review pin](../scripts/form-audit-prefixes.tsv) binds the mapping, the
+ordered declaration reports and the kernel actions through the last
+reviewed theorem in each module. This includes imported definitions and
+the proofs themselves. Replacing a theorem with an unrelated proof of
+`Truth` cannot retain its review. Appending an unrelated declaration
+after the prefix need not invalidate it. Running
+`python3 scripts/gen-form-audit-manifest.py` regenerates the mapping only.
+Inspect the changed statements, dependencies and proofs before updating
+a review pin. Matching a digest does not prove the original review sound.
+
+The broader gate runs this native stage first. It still needs the pinned
+legacy toolchain for unported obligations:
 
 ```sh
 export PATH="$HOME/.elan/bin:$PATH"

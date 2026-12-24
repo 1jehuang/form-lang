@@ -1,0 +1,64 @@
+import Rv64Li
+import Rv64Run
+import NativePassSel
+
+# Two words for the signed 32-bit leaf and at most two per high-part step.
+def lcExtra : Nat -> Nat := natRec (fun (f : Nat) => Nat) zero (fun (f r : Nat) => add two r)
+def lcCap : Nat -> Nat := fun (f : Nat) => add two (lcExtra f)
+def lcFits : Nat -> R6L -> Prop := fun (f : Nat) (p : R6L) => Le (r6len p) (lcCap f)
+
+theorem lcPair (i j : RI) (b : Bit) : Le (r6len (r6cons i (pick R6L b r6nil (r61 j)))) two :=
+  bit_split b (fun (c : Bit) => Le (r6len (r6cons i (pick R6L c r6nil (r61 j)))) two)
+    (fun (h : Holds b) => decide) (fun (h : Same b no) => decide)
+
+theorem lcAppend (f rd : Nat) (v : Int) (p : R6L) (h : lcFits f p) :
+    lcFits (succ f) (r6app p (r6tail rd v)) :=
+  @eq_subst Nat (add (r6len (r6tail rd v)) (r6len p)) (r6len (r6app p (r6tail rd v)))
+    (fun (z : Nat) => Le z (lcCap (succ f)))
+    (@eq_symm Nat (r6len (r6app p (r6tail rd v))) (add (r6len (r6tail rd v)) (r6len p)) (r6len_app (r6tail rd v) p))
+    (add_le_add (r6len (r6tail rd v)) two (r6len p) (lcCap f)
+      (lcPair (rslli rd rd r6n12) (raddi rd rd (r6loS v)) (zeqb (r6loS v) (ofNat zero))) h)
+
+# Only the recursive branch consumes a unit of the signed range index.
+def lcM : Nat -> Nat -> Prop := fun (rd fuel : Nat) => forall (f : Nat) (v : Int),
+  Lt f fuel -> InB (Bn f) v -> lcFits f (liS rd fuel v)
+theorem lcBound (rd : Nat) : forall (fuel : Nat), lcM rd fuel :=
+  natInd (lcM rd)
+    (fun (f : Nat) (v : Int) (hf : Lt f zero) (hb : InB (Bn f) v) =>
+      no_not_holds (leb (succ f) zero) (fun (P : Bit -> Prop) (p : P (leb (succ f) zero)) => p) hf (lcFits f (liS rd zero v)))
+    (fun (fuel : Nat) (ih : lcM rd fuel) (f : Nat) (v : Int) (hf : Lt f (succ fuel)) (hb : InB (Bn f) v) =>
+      r6pick_split (Bit -> R6L) (r6fits v r6n12) (fun (u : Bit) => r61 (raddi rd zero v))
+        (pick (Bit -> R6L) (r6fits v r6n32) (fun (u : Bit) => r6cons (rlui rd (r6hi32 v)) (r6opt rd (r6lo32 v)))
+          (fun (u : Bit) => r6app (liS rd fuel (r6hiS v)) (r6tail rd v)))
+        (fun (k : Bit -> R6L) => lcFits f (k yes))
+        (fun (h12 : Holds (r6fits v r6n12)) => le_trans one two (lcCap f) decide (le_add_r two (lcExtra f)))
+        (fun (n12 : Same (r6fits v r6n12) no) =>
+          r6pick_split (Bit -> R6L) (r6fits v r6n32) (fun (u : Bit) => r6cons (rlui rd (r6hi32 v)) (r6opt rd (r6lo32 v)))
+            (fun (u : Bit) => r6app (liS rd fuel (r6hiS v)) (r6tail rd v))
+            (fun (k : Bit -> R6L) => lcFits f (k yes))
+            (fun (h32 : Holds (r6fits v r6n32)) =>
+              le_trans (r6len (r6cons (rlui rd (r6hi32 v)) (r6opt rd (r6lo32 v)))) two (lcCap f)
+                (lcPair (rlui rd (r6hi32 v)) (raddiw rd rd (r6lo32 v)) (zeqb (r6lo32 v) (ofNat zero))) (le_add_r two (lcExtra f)))
+            (fun (n32 : Same (r6fits v r6n32) no) =>
+              nat_cases f
+                (fun (g : Nat) => Lt g (succ fuel) -> InB (Bn g) v -> lcFits g (r6app (liS rd fuel (r6hiS v)) (r6tail rd v)))
+                (fun (hf0 : Lt zero (succ fuel)) (hb0 : InB (Bn zero) v) =>
+                  no_not_holds (r6fits v r6n32) n32 (fits_of_inb r6h31 v hb0)
+                    (lcFits zero (r6app (liS rd fuel (r6hiS v)) (r6tail rd v))))
+                (fun (g : Nat) (hg : Lt (succ g) (succ fuel)) (hbg : InB (Bn (succ g)) v) =>
+                  lcAppend g rd v (liS rd fuel (r6hiS v)) (ih g (r6hiS v) hg (hiS_bound g v hbg)))
+                hf hb)))
+
+theorem liS_length (rd n : Nat) (hn : Lt n r6W) :
+    And (Le one (r6len (liS rd r6n12 (r6toS64 n)))) (Le (r6len (liS rd r6n12 (r6toS64 n))) eight) :=
+  and_intro (r6liS_len_pos rd r6n11 (r6toS64 n))
+    (tos_gen (Bn three) n r6W_dbl bn3_ge hn (lcFits three (liS rd r6n12 (r6toS64 n)))
+      (fun (hb : InB (Bn three) (r6toS64 n)) (hw : Eq Nat (wr (r6toS64 n)) n) =>
+        lcBound rd r6n12 three (r6toS64 n) decide hb))
+
+theorem li_length (rd n : Nat) (hn : Lt n r6W) :
+    And (Le one (nrWLen (liW rd n))) (Le (nrWLen (liW rd n)) eight) :=
+  @eq_subst Nat (r6len (liS rd r6n12 (r6toS64 n))) (nrWLen (liW rd n))
+    (fun (z : Nat) => And (Le one z) (Le z eight))
+    (@eq_symm Nat (nrWLen (liW rd n)) (r6len (liS rd r6n12 (r6toS64 n))) (npp_wl_enc (liS rd r6n12 (r6toS64 n))))
+    (liS_length rd n hn)

@@ -226,8 +226,11 @@ static analysis, not a proof-producing optimizer. [Tests](../scripts/test-cost.p
 feed the printed logical fees back through the Form checker for all 24 opcodes.
 [Object tests](../scripts/test-cost-native.py) independently check disassembly.
 Those tests do not prove the reporter or every target decoder correct.
-Use a `Satisfies` theorem for a required price and the [machine proof
-path](MACHINE-PROOFS.md#costed-program-transfer) for covered target claims.
+Use `Satisfies` to require an exact price or [`Within`](FORM-LANGUAGE.md#set-one-budget-for-different-paths)
+to bound each charge. For a bounded program [`prTightExact`](../FormLang/ProgramTight.form)
+recovers a `Satisfies` theorem on the same `@image`. This is the bill
+used by the [machine proof path](MACHINE-PROOFS.md#costed-program-transfer),
+not the permitted maximum.
 
 ### From a system statement to a work graph
 

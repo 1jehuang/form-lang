@@ -34,6 +34,11 @@ and progress before comparing policies or optimizing an implementation.
 
 - [x] M5.1 Inventory generated contracts, linked bytes and assembly gaps (`873996e`, `583d9eb`, `0cfc9c9`).
 - [ ] M5.2 Expose architecture contracts in Form source with checked lowering.
+  - [x] [Program budgets](FORM-LANGUAGE.md#set-one-budget-for-different-paths):
+    prove one five-component `Within` bound for all initial states and
+    [every successful prefix](../FormLang/ProgramVisitBound.form). Recover
+    the exact bill on the same image for [machine transfer](MACHINE-PROOFS.md#costed-program-transfer).
+    This does not cover faulting attempts, scheduling or hardware cycles.
   - [x] [SERVICE reset](FORM-MATH.md#reset-a-range-of-words): require a Form
     proof of termination, memory and register effects and exact cost for
     the emitted ISA. The [288-byte component proof](RUNTIME-RELEASE.md#what-the-kernel-reset-proof-covers) also covers decoded store attempts and the dirty-range single-word store minimum. Other leaves and general native lowering remain open.
@@ -145,6 +150,10 @@ requirements below.
   - [ ] Extend the process result to other CLI and publication modes. Justify
     deployed path, descriptor, snapshot and syscall behavior against the contract.
 - [ ] M1.5 Connect encoding, ELF and runtime through the actual host and target beyond the scalar machine contracts.
+  - [x] [Closed head conversion](FORM-KERNEL.md#closed-constructor-comparisons):
+    bind control-flow confinement, the success guard and fallback restoration
+    to the actual rebuilt checker rows. Full reduction and heap refinement
+    remain open.
   - [x] [Symbolic Sort frames](FORM-KERNEL.md#symbolic-level-conversion):
     prove universal level comparison, declaration commit and previous-slot
     preservation in the block model. Check the native RV64 pool and globals
@@ -170,6 +179,10 @@ Lean is frozen ([policy](../AGENTS.md#form-end-to-end-lean-is-frozen)). Every cl
 
 - [x] M5.1 Freeze Lean: reject new or changed `.lean` files (`scripts/check-lean-frozen.py`, baseline `config/lean-frozen.sha256`).
 - [ ] M5.2 Port every gate that calls `lake` to Form checks (M4, boot refinement, resident, serverless, service proofs, KVM, mailbox, release, TSO scripts).
+  - [x] [Native service stage](SERVICE-PROOFS.md#development-gate): check 40
+    mappings against fresh kernel frames and preserve the reviewed prefixes
+    of 17 statements. The rest of the 2,233-root inventory and legacy image
+    obligations are not certified by this check.
 - [ ] M5.3 Port the Lean library (`FormLang/**/*.lean`, `scripts/*.lean`, `Audit.lean`) to Form, adding the proving abilities Form lacks, and delete each ported file.
 - [ ] M5.4 Remove `lakefile.toml`, `lean-toolchain` and `FormLang.lean` once the baseline is empty.
 
