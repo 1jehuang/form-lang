@@ -177,7 +177,9 @@ and [conditional word copy with a fence](../FormLang/BoundMemory.form) use
 `mk four one one one one`. Reducing **any** coordinate breaks the proof.
 The [vector example](../FormLang/BoundVector.form) reads words 2 through 5
 and broadcasts the base. Setup counts as a visit. Four visits fit under
-five, but the four loads cannot fit under three.
+five, but the four loads cannot fit under three. Run
+`./form --cost FormLang/BoundVector.form` to see the four visits, four
+loads and 32 bytes read, rather than the five visits allowed by the cap.
 
 [Soundness](../FormLang/ProgramUntilSound.form) recovers the exact walk
 that delivers both the state and the charge. [Completeness](../FormLang/ProgramBudgetLaws.form)

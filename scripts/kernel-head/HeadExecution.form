@@ -1,0 +1,104 @@
+import HeadApproach
+import HeadInstall
+import HeadVisits
+import KernelHeadReturn
+
+# A successful first return requires a strict prefix of the very same
+# walk, not just a state satisfying the guard somewhere in the module.
+def HeUse (p : Program) (n i : Nat) (s : ProgState) (g : Nat) (t : ProgState) (Z : Prop) : Prop :=
+  forall (m : Nat) (v : ProgState) (c : Cost), Lt m n ->
+    Eq ProgStep (prWalk p m i s) (prGo g v c) -> khB v -> khNode v -> khK v -> khRam v t ->
+    Eq N (prRead t one) (prLoad v kw1596465) -> Eq N (prRead t kh11) (prLoad v kw1596466) -> Z
+def HePass (p : Program) (n i : Nat) (s : ProgState) (g : Nat) (t : ProgState) : Prop :=
+  forall (Z : Prop), HeUse p n i s g t Z -> Z
+
+def HeFrom (p : Program) (f g pop retry i : Nat) : Prop :=
+  forall (n : Nat) (s : ProgState) (o : Nat) (t : ProgState) (a : Cost),
+    Eq ProgStep (prWalk p n i s) (prGo o t a) -> HvFirst p f n i s -> Lt o f ->
+    Or (Eq Nat retry o) (And (Eq Nat pop o) (HePass p n i s g t))
+def HeExecution (p : Program) (f g pop retry : Nat) : Prop :=
+  forall (i : Nat), Le f i -> Lt i g -> HeFrom p f g pop retry i
+
+# Only the first exit below the entry counts. Its continuation can
+# later revisit the reducer or reach pop in a different comparison.
+def HeAccept (p : Program) (f g pop i : Nat) : Prop :=
+  forall (n : Nat) (s t : ProgState) (a : Cost),
+    Eq ProgStep (prWalk p n i s) (prGo pop t a) -> HvFirst p f n i s -> HePass p n i s g t
+
+theorem he_accept (p : Program) (f g pop retry i : Nat) (sep : Lt pop retry)
+    (low : Lt pop f) (check : HeFrom p f g pop retry i) : HeAccept p f g pop i :=
+  fun (n : Nat) (s t : ProgState) (a : Cost) (run : PwRun (prStep p) n i s pop t a)
+      (first : HvFirst p f n i s) =>
+    let Z := HePass p n i s g t;
+    check n s pop t a run first low Z
+      (fun (e : Eq Nat retry pop) => not_lt_le pop retry sep (le_of_eq retry pop e) Z)
+      (@and_right (Eq Nat pop pop) Z)
+
+theorem he_closed (p code : Program) (f base : Nat) (P : KhPred) (above : Le f base)
+    (at : HiAt p code base) (closed : HvClosed p f P) : KaClosed code base P :=
+  fun (i : Nat) (s : ProgState) (lt : Lt i (prLen code)) (hit : P (add base i) s) =>
+    at i s lt (khPost P) (closed (add base i) s (le_trans f base (add base i) above (le_add_r base i)) hit)
+
+# The visit to g cannot be the final visit because the run ends below f.
+theorem he_pass (p : Program) (f g n i : Nat) (s : ProgState) (o : Nat) (t : ProgState) (a : Cost)
+    (run : PwRun (prStep p) n i s o t a) (low : Lt o f) (fg : Le f g)
+    (v u : ProgState) (hit : HvSeen p n i s g v) (mem : khRam v u) (b : khB v) (node : khNode v)
+    (k : khK v) (saved : Eq N (prRead u one) (prLoad v kw1596465))
+    (arg : Eq N (prRead u kh11) (prLoad v kw1596466)) : HePass p n i s g u :=
+  fun (Z : Prop) (use : HeUse p n i s g u Z) =>
+    hit Z (fun (m : Nat) (c : Cost) (bound : Le m n) (visit : PwRun (prStep p) m i s g v c) =>
+      hv_cases (prStep p) n i s o t a run m g v c bound visit Z
+        (fun (lt : Lt m n) => use m v c lt visit b node k mem saved arg)
+        (fun (e : Eq Nat g o) (same : Eq ProgState v t) => not_lt_le o f low (e (Le f) fg) Z))
+
+# From the boundary the row contracts force a visit to a low PC.
+# The first-exit invariant identifies its exact PC and state.
+theorem he_finish (p guard miss : Program) (f g d pop r : Nat) (popLow : Lt pop f) (retryLow : Lt r f)
+    (fg : Le f g) (small : Holds (kaScalar miss)) (check : KhReturn guard miss g d pop r)
+    (restore : khRestoreContract miss d r) (n i : Nat) (s : ProgState) (o : Nat) (t : ProgState) (a : Cost)
+    (run : PwRun (prStep p) n i s o t a) (first : HvFirst p f n i s) (low : Lt o f)
+    (step : KaClosed guard g (HvSeen p n i s)) (back : KaClosed miss d (HvSeen p n i s))
+    (reach : HaAt (HvSeen p n i s) g d r) :
+    Or (Eq Nat r o) (And (Eq Nat pop o) (HePass p n i s g t)) :=
+  let P := HvSeen p n i s;
+  let good := HePass p n i s g t;
+  let ok := And (Eq Nat pop o) good;
+  let Z := Or (Eq Nat r o) ok;
+  let quit := hv_exit p f n i s o t a run first;
+  let retry := fun (u : ProgState) (h : P r u) => @or_inl (Eq Nat r o) ok
+    (@and_left (Eq Nat r o) (Eq ProgState u t) (quit r u retryLow h));
+  let fail := fun (v u : ProgState) (h : P r u) (node : Eq N (prRead u three) (prLoad v kw1596464))
+      (k : Eq N (prRead u one) (prLoad v kw1596465)) (arg : Eq N (prRead u kh11) (prLoad v kw1596466))
+      (mem : khRam v u) => retry u h;
+  reach Z
+    (fun (v : ProgState) (at : P g v) => check v P step back at Z (fail v)
+      (fun (u : ProgState) (h : P pop u) (mem : khRam v u) (b : khB v) (node : khNode v) (k : khK v)
+          (x : Eq N (prRead u one) (prLoad v kw1596465)) (y : Eq N (prRead u kh11) (prLoad v kw1596466)) =>
+        quit pop u popLow h Z (fun (pc : Eq Nat pop o) (state : Eq ProgState u t) =>
+          @or_inr (Eq Nat r o) ok (@and_intro (Eq Nat pop o) good pc
+            (state (HePass p n i s g) (he_pass p f g n i s o t a run low fg v u at mem b node k x y))))))
+    (fun (v : ProgState) (at : P d v) => restore v P (ka_closed miss d P small back) at Z (fail v)) retry
+
+# Only the length of the preceding code matters. Neither the surrounding
+# rows, registers, heap nor number of prefix iterations are constrained.
+theorem he_execution (pre code guard miss post : Program) (f g d pop r : Nat)
+    (hf : Eq Nat (prLen pre) f) (hg : Eq Nat (add f (prLen code)) g)
+    (hd : Eq Nat (add g (prLen guard)) d) (popLow : Lt pop f) (retryLow : Lt r f)
+    (small : Holds (kaScalar miss))
+    (edges : KaRegion (fun (j : Nat) => And (Lt pop j) (KeDest f g d r j)) code f)
+    (check : KhReturn guard miss g d pop r) (restore : khRestoreContract miss d r) :
+    HeExecution (prAppend pre (prAppend code (prAppend guard (prAppend miss post)))) f g pop r :=
+  let p := prAppend pre (prAppend code (prAppend guard (prAppend miss post)));
+  let fg := hg (Le f) (le_add_r f (prLen code));
+  let fd := le_trans f g d fg (hd (Le g) (le_add_r g (prLen guard)));
+  hi_install pre code guard miss post f g d hf hg hd (HeExecution p f g pop r)
+    (fun (entry : HiAt p code f) (rest : And (HiAt p guard g) (HiAt p miss d)) =>
+      rest (HeExecution p f g pop r) (fun (step : HiAt p guard g) (back : HiAt p miss d)
+          (i : Nat) (left : Le f i) (right : Lt i g) (n : Nat) (s : ProgState) (o : Nat) (t : ProgState)
+          (a : Cost) (run : PwRun (prStep p) n i s o t a) (first : HvFirst p f n i s) (low : Lt o f) =>
+        let P := HvSeen p n i s;
+        let closed := hv_closed p f n i s o t a run low;
+        he_finish p guard miss f g d pop r popLow retryLow fg small check restore n i s o t a run first low
+          (he_closed p guard f g P fg step closed) (he_closed p miss f d P fd back closed)
+          (ha_boundary p code f g d r pop hg entry edges P closed n i s o t a run low left right
+            (hv_start p n i s))))
