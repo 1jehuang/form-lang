@@ -1,0 +1,39 @@
+import SystemModel
+
+# Pages contain sites, not independently supplied addresses or PC maps.
+def SiImage : Type := %type
+def siEnd : SiImage := %ctor
+def siPush : SxSite -> SiImage -> SiImage := %ctor
+def siRec : forall (C : SiImage -> Type), C siEnd ->
+  (forall (s : SxSite) (l : SiImage), C l -> C (siPush s l)) -> forall (l : SiImage), C l := %rec
+
+def siAppend (l r : SiImage) : SiImage := siRec (fun (p : SiImage) => SiImage) r
+  (fun (s : SxSite) (p q : SiImage) => siPush s q) l
+
+def siBytes : SxSite -> NList := sxSiteRec (fun (s : SxSite) => NList)
+  (fun (op : SoOp) (x k : Nat) (a : NList) => a) (fun (t : MeTag) (a : NList) => a)
+def siNext (base : Nat) (s : SxSite) : Nat := listRec (fun (a : NList) => Nat) base
+  (fun (b : Nat) (a : NList) (n : Nat) => succ n) (siBytes s)
+
+def siTerminal : SxSite := sxBoundary me_Z nil
+def siCode : SiImage -> SxCode := siRec (fun (l : SiImage) => SxCode)
+  (fun (pc : Nat) => siTerminal)
+  (fun (s : SxSite) (l : SiImage) (tail : SxCode) => natRec (fun (i : Nat) => SxSite) s
+    (fun (i : Nat) (prev : SxSite) => tail i))
+
+# Saturate at the byte just past the image, including a final call's return IP.
+def siIp (base : Nat) (l : SiImage) : SpMap := siRec (fun (p : SiImage) => Nat -> SpMap)
+  (fun (b pc : Nat) => b)
+  (fun (s : SxSite) (p : SiImage) (tail : Nat -> SpMap) (b : Nat) => natRec (fun (i : Nat) => Nat) b
+    (fun (i prev : Nat) => tail (siNext b s) i)) l base
+
+# Reserve empty boundary payloads for invalid fetch. Never consult raw there.
+def siRaw (raw : SpEval) (c : SpConfig) (t : MeTag) (a : NList) : SpResult :=
+  listRec (fun (bytes : NList) => SpResult)
+    (spconfigRec (fun (cfg : SpConfig) => SpResult)
+      (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) => spresult s zero zero no yes no) c)
+    (fun (b : Nat) (tail : NList) (prev : SpResult) => raw c t a) a
+
+def siMachine (base : Nat) (l : SiImage) (permit : SxPermit) (raw : SpEval)
+    (interrupt : SpConfig -> Bit) (env : SpEnv) : SpStep :=
+  sxMachine (siCode l) (siIp base l) permit (siRaw raw) interrupt env

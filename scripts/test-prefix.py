@@ -69,6 +69,34 @@ theorem rgSuccessor (resolve : SaResolve) (c d : SpConfig) (b : Bit) (t : MeTag)
 '''
 
 MUTATIONS = {
+    'ProgramPrefixBounds': [
+        ('ProgramPrefixContracts', 'Eq Cost (pxBill t) c -> G', 'Eq Cost (pxBill t) (pxBill t) -> G', 'pxWithin'),
+        ('ProgramPrefixBounds', 'pxBill (pxImage im n s)', 'pxBill (pxImage im zero s)', 'pxWithin'),
+    ],
+    'SystemWordLaws': [
+        ('SystemWord', '=> swInc r', '=> r', 'sw_bits_val'),
+    ],
+    'SystemBitsLaws': [
+        ('SystemBits', 'natMod n sbxWidth', 'natMod n seven', 'sbxPeriod'),
+    ],
+    'SystemRamLaws': [
+        ('SystemRam', 'shrK eight', 'shrK seven', 'srHigh'),
+    ],
+    'SystemModelLaws': [
+        ('SystemExec', 'sxStore me_a sxData one', 'sxStore me_j sxData one', 'sxMeter'),
+    ],
+    'SystemExample': [
+        ('SystemModel', 'spstate out (srStore', 'spstate r (srStore', 'exReturned'),
+    ],
+    'SystemExecFrame': [
+        ('SystemModel', 'srStore m p (meWrite t k)', 'srStore m p (meRead t k)', 'sxOn_frame'),
+    ],
+    'SystemProgressLaws': [
+        ('SystemProgress', 'spTotal meStep', 'spTotal meRead', 'spPrefixTicks'),
+    ],
+    'SystemRegistersLaws': [
+        ('SystemRegisters', 'row sorg_012 sorg_02cz)  # F', 'row sorg_01 sorg_02cz)  # F', 'sorgDivHigh'),
+    ],
     'RegressionObservation': [
         ('SystemSpace', 'natSub y x', 'natSub x y', 'spaceConservation'),
         ('SystemSpace', '=> r i))', '=> r zero))', 'spaceUpper'),
@@ -108,7 +136,8 @@ def check(form, directory, root, failure=None):
     result = subprocess.run([form, '--check', root + '.form'], cwd=directory,
                             capture_output=True, text=True, timeout=120)
     expected = f'declaration {failure} failed type checking\n' if failure else ''
-    if result.returncode != int(bool(failure)) or result.stderr != expected:
+    if result.returncode != int(bool(failure)) or not re.fullmatch(
+            (r'(?:\w+\.form:[1-9]\d*: )?' if failure else '') + re.escape(expected), result.stderr):
         raise SystemExit(f'{root}: expected {failure or "acceptance"}, got {result.returncode}: {result.stderr}')
     print(f'{root}: {failure or "accepted"} ({time.monotonic() - start:.3f}s)')
 
@@ -122,9 +151,14 @@ def main():
             for root in (model, model + 'Laws'):
                 stage(directory, root)
                 check(form, directory, root)
-        for root, text in [('RegressionProgram', PROGRAM), ('RegressionSystem', SYSTEM),
-                           ('RegressionObservation', OBSERVATION)]:
-            stage(directory, root, text)
+        for root in ('ProgramPrefixContracts', 'SystemWord', 'SystemBits', 'SystemRam', 'SystemExec', 'SystemModel',
+                     'SystemProgress', 'SystemRegisters'):
+            stage(directory, root)
+            check(form, directory, root)
+        fixtures = {'RegressionProgram': PROGRAM, 'RegressionSystem': SYSTEM,
+                    'RegressionObservation': OBSERVATION}
+        for root in MUTATIONS:
+            stage(directory, root, fixtures.get(root))
             check(form, directory, root)
             for module, before, after, failure in MUTATIONS[root]:
                 path = directory / (module + '.form')

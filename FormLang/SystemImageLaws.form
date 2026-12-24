@@ -1,0 +1,82 @@
+import SystemImage
+import SystemModelLaws
+
+theorem siExact (base : Nat) (l : SiImage) (permit : SxPermit) (raw : SpEval)
+    (interrupt : SpConfig -> Bit) (env : SpEnv) (n : Nat) (c : SpConfig) :
+    Eq SpHistory (spRun (siMachine base l permit raw interrupt env) n c)
+      (spRun (spMachine (sxReport (siCode l)) (sxEval (siCode l) (siIp base l) permit (siRaw raw)) interrupt env) n c) :=
+  sxExact (siCode l) (siIp base l) permit (siRaw raw) interrupt env n c
+
+theorem siHead (s : SxSite) (l : SiImage) : Eq SxSite (siCode (siPush s l) zero) s := refl SxSite s
+theorem siTail (s : SxSite) (l : SiImage) (i : Nat) :
+    Eq SxSite (siCode (siPush s l) (succ i)) (siCode l i) := refl SxSite (siCode l i)
+theorem siBase (b : Nat) (s : SxSite) (l : SiImage) : Eq Nat (siIp b (siPush s l) zero) b := refl Nat b
+theorem siAdvance (b : Nat) (s : SxSite) (l : SiImage) (i : Nat) :
+    Eq Nat (siIp b (siPush s l) (succ i)) (siIp (siNext b s) l i) := refl Nat (siIp (siNext b s) l i)
+
+theorem siNonempty (raw : SpEval) (c : SpConfig) (t : MeTag) (b : Nat) (a : NList) :
+    Eq SpResult (siRaw raw c t (cons b a)) (raw c t (cons b a)) := refl SpResult (raw c t (cons b a))
+
+def siInd : forall (C : SiImage -> Prop), C siEnd ->
+  (forall (s : SxSite) (l : SiImage), C l -> C (siPush s l)) -> forall (l : SiImage), C l := %rec
+
+# Shift an ordinal past a page. Use its one-past IP for the byte shift.
+def siShift : SiImage -> Nat -> Nat := siRec (fun (p : SiImage) => Nat -> Nat)
+  (fun (i : Nat) => i) (fun (s : SxSite) (p : SiImage) (f : Nat -> Nat) (i : Nat) => succ (f i))
+
+theorem siAppendCode (r : SiImage) (i : Nat) : forall (l : SiImage),
+    Eq SxSite (siCode (siAppend l r) (siShift l i)) (siCode r i) :=
+  siInd (fun (l : SiImage) => Eq SxSite (siCode (siAppend l r) (siShift l i)) (siCode r i))
+    (refl SxSite (siCode r i)) (fun (s : SxSite) (l : SiImage)
+      (ih : Eq SxSite (siCode (siAppend l r) (siShift l i)) (siCode r i)) => ih)
+
+def SiPageIp (r : SiImage) (i : Nat) (l : SiImage) : Prop := forall (b : Nat),
+  Eq Nat (siIp b (siAppend l r) (siShift l i)) (siIp (siIp b l (siShift l zero)) r i)
+theorem siAppendIp (r : SiImage) (i : Nat) : forall (l : SiImage), SiPageIp r i l :=
+  siInd (SiPageIp r i) (fun (b : Nat) => refl Nat (siIp b r i))
+    (fun (s : SxSite) (l : SiImage) (ih : SiPageIp r i l) (b : Nat) => ih (siNext b s))
+
+theorem siMissing (i : Nat) : forall (l : SiImage), Eq SxSite (siCode l (siShift l i)) siTerminal :=
+  siInd (fun (l : SiImage) => Eq SxSite (siCode l (siShift l i)) siTerminal)
+    (refl SxSite siTerminal) (fun (s : SxSite) (l : SiImage)
+      (ih : Eq SxSite (siCode l (siShift l i)) siTerminal) => ih)
+
+theorem siFault (base : Nat) (l : SiImage) (permit : SxPermit) (raw : SpEval)
+    (env : SpEnv) (i : Nat) (stack : NList) (state : SpState) (bad : Bit) :
+    Eq SpTick (siMachine base l permit raw (fun (c : SpConfig) => no) env (spconfig (siShift l i) stack state no bad))
+      (spEdge no me_Z nil zero (spconfig (siShift l i) stack state yes yes)) :=
+  let pc := siShift l i;
+  let run := fun (s : SxSite) => sxMachine (fun (j : Nat) => s) (siIp base l) permit (siRaw raw)
+    (fun (c : SpConfig) => no) env (spconfig pc stack state no bad);
+  congr SxSite SpTick run (siCode l pc) siTerminal (siMissing i l)
+
+# E8 01 00 00 00, C3, C3 at base 2. Call ordinal 2, resume at
+# ordinal 1 (linked address 7). Initial RSP 8, writable slot at 0.
+def siCallBytes : NList := cons (add (mul eight (add three (mul three eight))) (mul two eight))
+  (cons one (cons zero (cons zero (cons zero nil))))
+def siRetBytes : NList := cons (add (mul (mul eight eight) three) three) nil
+def siPair : SiImage := siPush (sxOrd so_C two zero siCallBytes)
+  (siPush (sxOrd so_y zero zero siRetBytes) (siPush (sxOrd so_y zero zero siRetBytes) siEnd))
+def siDemo (raw : SpEval) (env : SpEnv) : SpStep := siMachine two siPair
+  (fun (c : SpConfig) (write : Bit) (p n : Nat) => yes) raw (fun (c : SpConfig) => no) env
+def siBlank : SpMap := fun (i : Nat) => zero
+def siRegs : SpMap := upd siBlank seven eight
+def siSaved (ip : Nat) : SpConfig := spconfig two (cons one nil)
+  (spstate (upd siRegs seven zero) (srStore siBlank zero eight ip) siBlank) no no
+
+theorem siCall (raw : SpEval) (env : SpEnv) :
+    Eq SpTick (siDemo raw env (spconfig zero nil (spstate siRegs siBlank siBlank) no no))
+      (spEdge no me_c siCallBytes zero (siSaved seven)) :=
+  refl SpTick (spEdge no me_c siCallBytes zero (siSaved seven))
+
+def siReturned : SpConfig := spconfig one nil (spstate (upd (upd siRegs seven zero) seven eight)
+  (srStore siBlank zero eight seven) siBlank) no no
+theorem siReturn (raw : SpEval) (env : SpEnv) :
+    Eq SpTick (siDemo raw env (siSaved seven)) (spEdge no me_t siRetBytes zero siReturned) :=
+  refl SpTick (spEdge no me_t siRetBytes zero siReturned)
+
+def siCorrupt : SpConfig := spconfig two (cons one nil)
+  (spstate (upd siRegs seven zero) (srStore siBlank zero eight six) siBlank) yes yes
+theorem siBadReturn (raw : SpEval) (env : SpEnv) :
+    Eq SpTick (siDemo raw env (siSaved six)) (spEdge no me_t siRetBytes zero siCorrupt) :=
+  refl SpTick (spEdge no me_t siRetBytes zero siCorrupt)
