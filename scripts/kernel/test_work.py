@@ -92,6 +92,39 @@ class Work(unittest.TestCase):
                         self.assertRegex(error, r'declaration kernel(Bill|Stack)_\w+ failed type checking')
             check(text, True)
 
+    def test_sheets(self):
+        # More than 128 KiB of Form terms, sharing proof nodes across
+        # sheets. A missing receipt or a wrong bound on either sheet fails.
+        names = [f'leaf{i:04d}' for i in range(1152)]
+        asm = ''.join(f'.globl fk_0_{n}\nfk_0_{n}:\n'
+                      ' push %rbp\n mov %rsp,%rbp\n sub $16,%rsp\n mov $0,%rax\n leave\n ret\n'
+                      for n in names)
+        report = ''.join(f'work {n} instructions=6 local_frame_bytes=16 stack_bytes=32\n'
+                         'row 0 instructions=3 next=1 ops=xQz effects=pis\n'
+                         'row 1 instructions=3 ops=lOy effects=ilt\n' for n in names)
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            subprocess.run(['as', '--64', '-o', 'leaves.o'], input=asm, text=True,
+                           cwd=d, check=True)
+            subprocess.run(['ld', '-e', 'fk_0_' + names[0], '-o', 'leaves', 'leaves.o'],
+                           cwd=d, check=True)
+
+            def check(text):
+                (work / 'graph').write_text(text)
+                return subprocess.run(['bash', CHECK, work / 'leaves', work / 'graph'],
+                                      cwd=d, capture_output=True, text=True)
+
+            ok = check(report)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertIn(f'{len(names)} instruction and {len(names)} stack proofs', ok.stdout)
+            for name in [names[0], names[-1]]:
+                with self.subTest(name=name):
+                    wrong = report.replace(name + ' instructions=6', name + ' instructions=5')
+                    bad = check(wrong)
+                    self.assertNotEqual(bad.returncode, 0)
+                    self.assertIn(f'kernelBill_{name} failed type checking', bad.stderr)
+            self.assertNotEqual(check(report[:report.index('work ' + names[-1])]).returncode, 0)
+
     def test_link(self):
         with tempfile.TemporaryDirectory() as d:
             report = Path(d) / 'report'
