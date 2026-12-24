@@ -3161,6 +3161,11 @@ os.execv(form, args)
         work_law = self.work / 'FormLang/SystemWork.form'
         work_law.parent.mkdir(exist_ok=True)
         shutil.copyfile('FormLang/SystemWork.form', work_law)
+        printer = Path('scripts/kprint/inputs.sha256')
+        for item in [printer, *(Path(line.split()[1]) for line in printer.read_text().splitlines())]:
+            target = self.work / item
+            target.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(item, target)
         shutil.copy2('form', self.work / 'form')
         (self.work / 'bootstrap').mkdir()
         shutil.copyfile('bootstrap/form.sha256', self.work / 'bootstrap/form.sha256')
@@ -3201,6 +3206,15 @@ os.execv(form, args)
             before = item.read_bytes()
             item.write_bytes(before + b'# changed\n')
             reject('missing or changed native OS adapters')
+            item.write_bytes(before)
+        for item in (self.work / printer, self.work / 'FormLang/KPrintTrace.form',
+                     self.work / 'scripts/kprint/quote.awk', self.work / 'scripts/kprint/sites.txt',
+                     self.work / 'scripts/kprint/Resident.form'):
+            before = item.read_bytes()
+            item.unlink()
+            reject('missing or changed print evidence')
+            item.write_bytes(before + b'# changed\n')
+            reject('missing or changed print evidence')
             item.write_bytes(before)
         pin = digest()
         law = proofs / 'EnterRows.form'
