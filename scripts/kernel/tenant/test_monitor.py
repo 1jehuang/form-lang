@@ -131,7 +131,12 @@ class Monitor(unittest.TestCase):
         src.mkdir(parents=True)
         for path in [*HERE.glob('Tenant*.form'), HERE / 'quote.awk', HERE / 'build.sh']:
             shutil.copy(path, src)
+        # The real model gate seals FormLang and its adapters before checking
+        # the tenant profile. Stage the unchanged closure, not a dummy gate.
+        for path in [*HERE.parent.glob('*.awk'), *HERE.parent.glob('check-*.sh')]:
+            (src.parent / path.name).symlink_to(path)
         for dest, real in [(src.parent / 'machine', HERE.parent / 'machine'),
+                           (src.parents[2] / 'FormLang', ROOT / 'FormLang'),
                            (src.parents[2] / 'form', ROOT / 'form'),
                            (src.parents[2] / 'bootstrap', ROOT / 'bootstrap')]:
             dest.symlink_to(real)
@@ -139,7 +144,7 @@ class Monitor(unittest.TestCase):
         source = src / 'TenantRun.form'
         source.write_text(source.read_text().replace('tenantTurn 0 4', 'tenantTurn 0 8'))
         result = subprocess.run([src / 'build.sh', self.out], text=True, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, timeout=30)
+                                stderr=subprocess.STDOUT, timeout=120)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('architecture source closure differs', result.stdout)
         self.assertEqual(self.binary.read_bytes(), previous)

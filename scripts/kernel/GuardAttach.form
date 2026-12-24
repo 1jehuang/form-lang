@@ -1,0 +1,130 @@
+import Frame
+import GuardAttachLaw
+system implements Architecture
+# Serialized supervisor. Pool base and committed byte count, initially zero.
+# Never recycle: immutable chains can be shared across fork and exec.
+space guardPool 16
+
+proc guardReserve
+local p b
+p = addr guardPool
+b = load64 p
+if b != 0 goto done
+b = call kAlloc 1048576
+if b == 0 goto done
+store64 p b
+done:
+return b
+end
+
+# Only called after checking both spans, length and privilege. A failed
+# candidate occupies only uncommitted scratch, never a live chain node.
+proc guardPublish t prev n src charge
+local p base used size next node code x
+if charge >= 32769 goto full
+base = call guardReserve
+if base == 0 goto full
+p = addr guardPool
+used = load64 p 8
+size = n * 8
+next = used + 24
+next = next + size
+if next >= 1048577 goto full
+node = base + used
+code = node + 24
+call kCopy code src size
+x = call guardValid code n
+if x != 1 goto invalid
+# The BSP alone updates this mode, after joining any peer. Once a chain
+# might exist, never take the filter-free path again, even after exec/exit.
+code = addr arena
+x = load64 code 24
+x = x | 2
+store64 code x 24
+store64 node prev
+store64 node n 8
+store64 node charge 16
+store64 p next 8
+x = node | 1
+store64 t x 496
+return 0
+invalid:
+x = 0 -% 22
+return x
+full:
+x = 0 -% 12
+return x
+end
+
+proc guardInstall arg
+local t prev n src x charge
+x = call userOk arg 16 0
+if x == 0 goto fault
+n = load16 arg
+if n == 0 goto invalid
+if n >= 4097 goto invalid
+t = call taskSelf
+prev = load64 t 496
+x = prev & 1
+if x == 0 goto denied
+prev = prev & 0xfffffffffffffff8
+src = load64 arg 8
+x = n * 8
+x = call userOk src x 0
+if x == 0 goto fault
+charge = n
+if prev == 0 goto publish
+x = load64 prev 16
+charge = charge + x
+charge = charge + 4
+publish:
+x = call guardPublish t prev n src charge
+return x
+denied:
+x = 0 -% 13
+return x
+fault:
+x = 0 -% 14
+return x
+invalid:
+x = 0 -% 22
+return x
+end
+
+proc guardAdmin op flags arg
+local x
+flags = flags & 0xffffffff
+if flags != 0 goto invalid
+op = op & 0xffffffff
+if op == 1 goto install
+if op != 2 goto invalid
+x = call userOk arg 4 0
+if x == 0 goto fault
+x = load32 arg
+if x == 0 goto yes
+if x == 0x80000000 goto yes
+if x == 0x50000 goto yes
+if x == 0x7fff0000 goto yes
+x = 0 -% 95
+return x
+yes:
+return 0
+install:
+x = call guardInstall arg
+return x
+fault:
+x = 0 -% 14
+return x
+invalid:
+x = 0 -% 22
+return x
+end
+
+proc guardCall frame
+local op flags arg
+op = load64 frame Frame_rdi
+flags = load64 frame Frame_rsi
+arg = load64 frame Frame_rdx
+op = call guardAdmin op flags arg
+return op
+end

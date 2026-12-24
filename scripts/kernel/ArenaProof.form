@@ -1,0 +1,89 @@
+import AdapterFlow
+
+# Observers distinguish untouched failure, publication, clearing and return.
+# Less/Le are unsigned. The arena limit leaves rounding headroom.
+# ArenaLaw
+def LAr : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clear : V -> V -> (V -> R) -> R) (arenaBase requested : V)
+    (cursor limit : V) (Le Less : V -> V -> Prop) (Aligned : V -> Prop)
+    (front : Aligned cursor) (owned : Le cursor limit)
+    (trans : forall (x y z : V), Less x y -> Le y z -> Less x z)
+    (strict : forall (x : V), Less x x -> forall (Q : Prop), Q)
+    (advance : forall (x n : V), Less (lit 0x0) n -> Le n (sat limit x) -> Le x limit -> Less x (plus x n))
+    (bound : forall (x n : V), Le x limit -> Le n (sat limit x) -> Le (plus x n) limit)
+    (roundUp : forall (n : V), Le n (sat limit cursor) ->
+      Le n (band (plus n (lit 0xfff)) (lit 0xfffffffffffff000)))
+    (alignedAdd : forall (x n : V), Aligned x -> Le (band (plus n (lit 0xfff)) (lit 0xfffffffffffff000)) (sat limit x) ->
+      Aligned (plus x (band (plus n (lit 0xfff)) (lit 0xfffffffffffff000))))
+    (P Zeroed : R -> Prop) (Stored : V -> R -> Prop)
+    (zeroCase : forall (a b : R), P a -> (Less (lit 0x0) requested -> P b) -> P (eq requested (lit 0x0) a b))
+    (compare : forall (x y : V) (a b : R), P a -> (Le y x -> P b) -> P (lt x y a b))
+    (loadCursor : forall (k : V -> R), P (k cursor) -> P (read64 arenaBase (lit 0x0) k))
+    (loadLimit : forall (k : V -> R), P (k limit) -> P (read64 arenaBase (lit 0x8) k))
+    (failure : P (ret (lit 0x0)))
+    (store : forall (next : V) (a : R), Less cursor next -> Le next limit -> Aligned next ->
+      (forall (byte later : V), Less byte next -> Le next later -> forall (Q : Prop), Le later byte -> Q) ->
+      Stored next a -> P (write64 arenaBase (lit 0x0) next a))
+    (zero : forall (n : V) (k : V -> R), Le requested n -> Le n (sat limit cursor) ->
+      (forall (v : V), Zeroed (k v)) -> Stored (plus cursor n) (clear (plus cursor (lit 0xffff800000000000)) n k))
+    (success : Zeroed (ret (plus cursor (lit 0xffff800000000000)))),
+  P (P_kAlloc V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 clear arenaBase requested)
+
+theorem ArenaChecked : LAr := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clear : V -> V -> (V -> R) -> R) (arenaBase requested : V)
+    (cursor limit : V) (Le Less : V -> V -> Prop) (Aligned : V -> Prop)
+    (front : Aligned cursor) (owned : Le cursor limit)
+    (trans : forall (x y z : V), Less x y -> Le y z -> Less x z)
+    (strict : forall (x : V), Less x x -> forall (Q : Prop), Q)
+    (advance : forall (x n : V), Less (lit 0x0) n -> Le n (sat limit x) -> Le x limit -> Less x (plus x n))
+    (bound : forall (x n : V), Le x limit -> Le n (sat limit x) -> Le (plus x n) limit)
+    (roundUp : forall (n : V), Le n (sat limit cursor) ->
+      Le n (band (plus n (lit 0xfff)) (lit 0xfffffffffffff000)))
+    (alignedAdd : forall (x n : V), Aligned x -> Le (band (plus n (lit 0xfff)) (lit 0xfffffffffffff000)) (sat limit x) ->
+      Aligned (plus x (band (plus n (lit 0xfff)) (lit 0xfffffffffffff000))))
+    (P Zeroed : R -> Prop) (Stored : V -> R -> Prop)
+    (zeroCase : forall (a b : R), P a -> (Less (lit 0x0) requested -> P b) -> P (eq requested (lit 0x0) a b))
+    (compare : forall (x y : V) (a b : R), P a -> (Le y x -> P b) -> P (lt x y a b))
+    (loadCursor : forall (k : V -> R), P (k cursor) -> P (read64 arenaBase (lit 0x0) k))
+    (loadLimit : forall (k : V -> R), P (k limit) -> P (read64 arenaBase (lit 0x8) k))
+    (failure : P (ret (lit 0x0)))
+    (store : forall (next : V) (a : R), Less cursor next -> Le next limit -> Aligned next ->
+      (forall (byte later : V), Less byte next -> Le next later -> forall (Q : Prop), Le later byte -> Q) ->
+      Stored next a -> P (write64 arenaBase (lit 0x0) next a))
+    (zero : forall (n : V) (k : V -> R), Le requested n -> Le n (sat limit cursor) ->
+      (forall (v : V), Zeroed (k v)) -> Stored (plus cursor n) (clear (plus cursor (lit 0xffff800000000000)) n k))
+    (success : Zeroed (ret (plus cursor (lit 0xffff800000000000)))) =>
+  let z := lit 0x0;
+  let fail := ret z;
+  let rounded := band (plus requested (lit 0xfff)) (lit 0xfffffffffffff000);
+  let tail := fun (x l : V) =>
+    let room := sat l x;
+    let ptr := plus x (lit 0xffff800000000000);
+    lt room requested fail (lt room rounded fail
+      (write64 arenaBase z (plus x rounded) (clear ptr rounded (fun (v : V) => ret ptr))));
+  let readEnd := fun (x : V) => read64 arenaBase (lit 0x8) (tail x);
+  let room := sat limit cursor;
+  let next := plus cursor rounded;
+  let ptr := plus cursor (lit 0xffff800000000000);
+  let k := fun (v : V) => ret ptr;
+  let wipe := clear ptr rounded k;
+  let publish := write64 arenaBase z next wipe;
+  zeroCase fail (read64 arenaBase z readEnd) failure (fun (positive : Less z requested) =>
+    loadCursor readEnd (loadLimit (tail cursor)
+      (compare room requested fail (lt room rounded fail publish) failure (fun (raw : Le requested room) =>
+        compare room rounded fail publish failure (fun (fits : Le rounded room) =>
+          let covers := roundUp requested raw;
+          store next wipe (advance cursor rounded (trans z requested rounded positive covers) fits owned)
+            (bound cursor rounded owned fits) (alignedAdd cursor requested front fits)
+            (fun (byte later : V) (inside : Less byte next) (after : Le next later) (Q : Prop) (back : Le later byte) =>
+              strict byte (trans byte later byte (trans byte next later inside after) back) Q)
+            (zero rounded k covers fits (fun (v : V) => success)))))))

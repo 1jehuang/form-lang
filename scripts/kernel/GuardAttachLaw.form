@@ -1,0 +1,323 @@
+import GuardAttachFlow
+
+# Every boot mode is mapped to a nonzero mode with the trace bit intact.
+# GuardModes
+def LGM : Prop := forall (X : Type) (yes no : X) (P : X -> Prop) (ok : P yes),
+  let B := X -> X -> X;
+  let any := fun (l h : B) (t f : X) => l t (h t f);
+  let check := fun (mode expected : W64) (next : X) =>
+    let stored := GuardSet W64 (fun (x : W64) => x) wOr mode;
+    wPack (wXor stored expected) B any any any any any any
+      (fun (t f : X) => t) (fun (t f : X) => f) no next;
+  P (check 0x0 0x2 (check 0x1 0x3 (check 0x2 0x2 (check 0x3 0x3 yes))))
+
+theorem GuardModesChecked : LGM := fun (X : Type) (yes no : X)
+    (P : X -> Prop) (ok : P yes) => ok
+
+# Trace induction with distinct pre-copy, copied and validated phases.
+# No generic write or success rule. Only the complete mode/header/cursor/tag
+# sequence is admissible, under both bounds and positive validation.
+# GuardPublishLaw
+def LGP : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (reserve : (V -> R) -> R) (valid : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (pool arena t prev n src charge : V)
+    (S Copied Checked : R -> Prop) (E N L : V -> V -> Prop)
+    (base used ignored ok : V)
+    (full : S (ret (wrap (lit 0x0) (lit 0xc))))
+    (bad : Checked (ret (wrap (lit 0x0) (lit 0x16))))
+    (bound : forall (x y : V) (a b : R), (L x y -> S a) -> S b -> S (lt x y a b))
+    (take : forall (k : V -> R), S (k base) -> S (reserve k))
+    (nonnull : forall (a b : R), S a -> (N base (lit 0x0) -> S b) -> S (eq base (lit 0x0) a b))
+    (cursor : forall (k : V -> R), S (k used) -> S (read64 pool (lit 0x8) k))
+    (snapshot : L charge (lit 0x8001) -> N base (lit 0x0) ->
+      L (plus (plus used (lit 0x18)) (mul n (lit 0x8))) (lit 0x100001) ->
+      forall (k : V -> R), Copied (k ignored) ->
+      S (copy (plus (plus base used) (lit 0x18)) src (mul n (lit 0x8)) k))
+    (inspect : forall (k : V -> R), Checked (k ok) ->
+      Copied (valid (plus (plus base used) (lit 0x18)) n k))
+    (verdict : forall (a b : R), (E ok (lit 0x1) -> Checked a) -> Checked b ->
+      Checked (eq ok (lit 0x1) a b))
+    (commit : E ok (lit 0x1) ->
+      Checked (read64 arena (lit 0x18) (fun (mode : V) =>
+        store arena (lit 0x18) (bor mode (lit 0x2))
+        (store (plus base used) (lit 0x0) prev
+        (store (plus base used) (lit 0x8) n (store (plus base used) (lit 0x10) charge
+          (store pool (lit 0x8) (plus (plus used (lit 0x18)) (mul n (lit 0x8)))
+            (store t (lit 0x1f0) (bor (plus base used) (lit 0x1)) (ret (lit 0x0)))))))))),
+    S (PGP V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store reserve valid copy pool arena t prev n src charge)
+
+theorem GuardPublishChecked : LGP := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (reserve : (V -> R) -> R) (valid : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (pool arena t prev n src charge : V)
+    (S Copied Checked : R -> Prop) (E N L : V -> V -> Prop)
+    (base used ignored ok : V)
+    (full : S (ret (wrap (lit 0x0) (lit 0xc))))
+    (bad : Checked (ret (wrap (lit 0x0) (lit 0x16))))
+    (bound : forall (x y : V) (a b : R), (L x y -> S a) -> S b -> S (lt x y a b))
+    (take : forall (k : V -> R), S (k base) -> S (reserve k))
+    (nonnull : forall (a b : R), S a -> (N base (lit 0x0) -> S b) -> S (eq base (lit 0x0) a b))
+    (cursor : forall (k : V -> R), S (k used) -> S (read64 pool (lit 0x8) k))
+    (snapshot : L charge (lit 0x8001) -> N base (lit 0x0) ->
+      L (plus (plus used (lit 0x18)) (mul n (lit 0x8))) (lit 0x100001) ->
+      forall (k : V -> R), Copied (k ignored) ->
+      S (copy (plus (plus base used) (lit 0x18)) src (mul n (lit 0x8)) k))
+    (inspect : forall (k : V -> R), Checked (k ok) ->
+      Copied (valid (plus (plus base used) (lit 0x18)) n k))
+    (verdict : forall (a b : R), (E ok (lit 0x1) -> Checked a) -> Checked b ->
+      Checked (eq ok (lit 0x1) a b))
+    (commit : E ok (lit 0x1) ->
+      Checked (read64 arena (lit 0x18) (fun (mode : V) =>
+        store arena (lit 0x18) (bor mode (lit 0x2))
+        (store (plus base used) (lit 0x0) prev
+        (store (plus base used) (lit 0x8) n (store (plus base used) (lit 0x10) charge
+          (store pool (lit 0x8) (plus (plus used (lit 0x18)) (mul n (lit 0x8)))
+            (store t (lit 0x1f0) (bor (plus base used) (lit 0x1)) (ret (lit 0x0)))))))))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let word := lit 0x8;
+  let header := lit 0x18;
+  let limit := lit 0x100001;
+  let cap := lit 0x8001;
+  let fail := ret (wrap z (lit 0xc));
+  let invalid := ret (wrap z (lit 0x16));
+  let size := mul n word;
+  let endAt := fun (u : V) => plus (plus u header) size;
+  let stores := fun (node next : V) => read64 arena header (fun (mode : V) =>
+    store arena header (bor mode (lit 0x2)) (store node z prev (store node word n
+    (store node (lit 0x10) charge (store pool word next (store t (lit 0x1f0) (bor node one) (ret z)))))));
+  let decision := fun (p u v : V) => eq v one (stores (plus p u) (endAt u)) invalid;
+  let bytes := fun (p u : V) => plus (plus p u) header;
+  let check := fun (p u unused : V) => valid (bytes p u) n (decision p u);
+  let stage := fun (p u : V) => copy (bytes p u) src size (check p u);
+  let room := fun (p u : V) => lt (endAt u) limit (stage p u) fail;
+  let start := fun (p : V) => eq p z fail (read64 pool word (room p));
+  bound charge cap (reserve start) fail (fun (cost : L charge cap) =>
+    take start (nonnull fail (read64 pool word (room base)) full (fun (live : N base z) =>
+      cursor (room base) (bound (endAt used) limit (stage base used) fail
+        (fun (fits : L (endAt used) limit) => snapshot cost live fits (check base used)
+          (inspect (decision base used) (verdict (stores (plus base used) (endAt used)) invalid commit bad)))
+        full)))) full
+
+# Every publication requires a readable fprog, bounded positive count,
+# NNP, and a readable body. The previous charge is read only for a non-null
+# untagged predecessor and only that branch pays the four-insn surcharge.
+# GuardInstallLaw
+def LGI2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (publish : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R) (arg : V)
+    (S : R -> Prop) (E N L : V -> V -> Prop) (Ready : Prop) (Cost : V -> Prop)
+    (h n t tag src b old : V)
+    (branch : forall (x y : V) (a c : R), (E x y -> S a) -> (N x y -> S c) -> S (eq x y a c))
+    (bound : forall (x y : V) (a c : R), (L x y -> S a) -> S c -> S (lt x y a c))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (denied : S (ret (wrap (lit 0x0) (lit 0xd))))
+    (header : forall (k : V -> R), S (k h) -> S (probe arg (lit 0x10) (lit 0x0) k))
+    (count : N h (lit 0x0) -> forall (k : V -> R), S (k n) -> S (read16 arg (lit 0x0) k))
+    (thread : forall (k : V -> R), S (k t) -> S (self k))
+    (state : forall (k : V -> R), S (k tag) -> S (read64 t (lit 0x1f0) k))
+    (pointer : N h (lit 0x0) -> forall (k : V -> R), S (k src) -> S (read64 arg (lit 0x8) k))
+    (body : forall (k : V -> R), S (k b) -> S (probe src (mul n (lit 0x8)) (lit 0x0) k))
+    (admit : N h (lit 0x0) -> N n (lit 0x0) -> L n (lit 0x1001) ->
+      N (band tag (lit 0x1)) (lit 0x0) -> N b (lit 0x0) -> Ready)
+    (first : E (band tag (lit 0xfffffffffffffff8)) (lit 0x0) -> Cost n)
+    (prior : N (band tag (lit 0xfffffffffffffff8)) (lit 0x0) -> forall (k : V -> R),
+      (Cost (plus (plus n old) (lit 0x4)) -> S (k old)) ->
+      S (read64 (band tag (lit 0xfffffffffffffff8)) (lit 0x10) k))
+    (send : Ready -> forall (c : V), Cost c -> S (publish t (band tag (lit 0xfffffffffffffff8))
+      n src c (fun (v : V) => ret v))),
+    S (PGI V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store publish self probe arg)
+
+theorem GuardInstallChecked : LGI2 := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (publish : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R) (arg : V)
+    (S : R -> Prop) (E N L : V -> V -> Prop) (Ready : Prop) (Cost : V -> Prop)
+    (h n t tag src b old : V)
+    (branch : forall (x y : V) (a c : R), (E x y -> S a) -> (N x y -> S c) -> S (eq x y a c))
+    (bound : forall (x y : V) (a c : R), (L x y -> S a) -> S c -> S (lt x y a c))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (denied : S (ret (wrap (lit 0x0) (lit 0xd))))
+    (header : forall (k : V -> R), S (k h) -> S (probe arg (lit 0x10) (lit 0x0) k))
+    (count : N h (lit 0x0) -> forall (k : V -> R), S (k n) -> S (read16 arg (lit 0x0) k))
+    (thread : forall (k : V -> R), S (k t) -> S (self k))
+    (state : forall (k : V -> R), S (k tag) -> S (read64 t (lit 0x1f0) k))
+    (pointer : N h (lit 0x0) -> forall (k : V -> R), S (k src) -> S (read64 arg (lit 0x8) k))
+    (body : forall (k : V -> R), S (k b) -> S (probe src (mul n (lit 0x8)) (lit 0x0) k))
+    (admit : N h (lit 0x0) -> N n (lit 0x0) -> L n (lit 0x1001) ->
+      N (band tag (lit 0x1)) (lit 0x0) -> N b (lit 0x0) -> Ready)
+    (first : E (band tag (lit 0xfffffffffffffff8)) (lit 0x0) -> Cost n)
+    (prior : N (band tag (lit 0xfffffffffffffff8)) (lit 0x0) -> forall (k : V -> R),
+      (Cost (plus (plus n old) (lit 0x4)) -> S (k old)) ->
+      S (read64 (band tag (lit 0xfffffffffffffff8)) (lit 0x10) k))
+    (send : Ready -> forall (c : V), Cost c -> S (publish t (band tag (lit 0xfffffffffffffff8))
+      n src c (fun (v : V) => ret v))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let limit := lit 0x1001;
+  let word := lit 0x8;
+  let fail := ret (wrap z (lit 0xe));
+  let bad := ret (wrap z (lit 0x16));
+  let deny := ret (wrap z (lit 0xd));
+  let prev := fun (a : V) => band a (lit 0xfffffffffffffff8);
+  let emit := fun (m u a p c : V) => publish u (prev a) m p c (fun (x : V) => ret x);
+  let total := fun (m v : V) => plus (plus m v) (lit 0x4);
+  let extend := fun (m u a p v : V) => emit m u a p (total m v);
+  let chain := fun (m u a p : V) => read64 (prev a) (lit 0x10) (extend m u a p);
+  let choose := fun (m u a p : V) => eq (prev a) z (emit m u a p m) (chain m u a p);
+  let checked := fun (m u a p r : V) => eq r z fail (choose m u a p);
+  let span := fun (m u a p : V) => probe p (mul m word) z (checked m u a p);
+  let privileged := fun (m u a : V) => eq (band a one) z deny (read64 arg word (span m u a));
+  let fetch := fun (m u : V) => read64 u (lit 0x1f0) (privileged m u);
+  let range := fun (m : V) => lt m limit (self (fetch m)) bad;
+  let length := fun (m : V) => eq m z bad (range m);
+  let start := fun (v : V) => eq v z fail (read16 arg z length);
+  let finish := fun (r : Ready) => branch (prev tag) z (emit n t tag src n) (chain n t tag src)
+    (fun (x : E (prev tag) z) => send r n (first x))
+    (fun (x : N (prev tag) z) => prior x (extend n t tag src) (send r (total n old)));
+  header start (branch h z fail (read16 arg z length) (fun (x : E h z) => fault)
+    (fun (input : N h z) => count input length (branch n z bad (range n)
+      (fun (x : E n z) => invalid) (fun (positive : N n z) => bound n limit (self (fetch n)) bad
+        (fun (fits : L n limit) => thread (fetch n) (state (privileged n t)
+          (branch (band tag one) z deny (read64 arg word (span n t tag))
+            (fun (x : E (band tag one) z) => denied) (fun (nnp : N (band tag one) z) =>
+              pointer input (span n t tag) (body (checked n t tag src)
+                (branch b z fail (choose n t tag src) (fun (x : E b z) => fault)
+                  (fun (readable : N b z) => finish (admit input positive fits nnp readable)))))))) invalid))))
+
+# Only the zero-flag filter operation may install. A query must
+# read a checked u32 and can succeed only for one of four exact actions.
+# GuardAdminLaw
+def LGA : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (install : V -> (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (op flags arg : V)
+    (S : R -> Prop) (E N : V -> V -> Prop) (Supported : Prop) (ok a : V)
+    (branch : forall (x y : V) (u v : R), (E x y -> S u) -> (N x y -> S v) -> S (eq x y u v))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (attach : E (band flags (lit 0xffffffff)) (lit 0x0) -> E (band op (lit 0xffffffff)) (lit 0x1) ->
+      S (install arg (fun (x : V) => ret x)))
+    (query : E (band flags (lit 0xffffffff)) (lit 0x0) -> E (band op (lit 0xffffffff)) (lit 0x2) ->
+      forall (k : V -> R), S (k ok) -> S (probe arg (lit 0x4) (lit 0x0) k))
+    (load : N ok (lit 0x0) -> forall (k : V -> R), S (k a) -> S (read32 arg (lit 0x0) k))
+    (thread : E a (lit 0x0) -> Supported) (process : E a (lit 0x80000000) -> Supported)
+    (errno : E a (lit 0x50000) -> Supported) (allow : E a (lit 0x7fff0000) -> Supported)
+    (success : Supported -> S (ret (lit 0x0))),
+    S (PGA V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store install probe op flags arg)
+
+theorem GuardAdminChecked : LGA := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (install : V -> (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (op flags arg : V)
+    (S : R -> Prop) (E N : V -> V -> Prop) (Supported : Prop) (ok a : V)
+    (branch : forall (x y : V) (u v : R), (E x y -> S u) -> (N x y -> S v) -> S (eq x y u v))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (attach : E (band flags (lit 0xffffffff)) (lit 0x0) -> E (band op (lit 0xffffffff)) (lit 0x1) ->
+      S (install arg (fun (x : V) => ret x)))
+    (query : E (band flags (lit 0xffffffff)) (lit 0x0) -> E (band op (lit 0xffffffff)) (lit 0x2) ->
+      forall (k : V -> R), S (k ok) -> S (probe arg (lit 0x4) (lit 0x0) k))
+    (load : N ok (lit 0x0) -> forall (k : V -> R), S (k a) -> S (read32 arg (lit 0x0) k))
+    (thread : E a (lit 0x0) -> Supported) (process : E a (lit 0x80000000) -> Supported)
+    (errno : E a (lit 0x50000) -> Supported) (allow : E a (lit 0x7fff0000) -> Supported)
+    (success : Supported -> S (ret (lit 0x0))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let mask := lit 0xffffffff;
+  let f := band flags mask;
+  let kind := band op mask;
+  let yes := ret z;
+  let bad := ret (wrap z (lit 0x16));
+  let fail := ret (wrap z (lit 0xe));
+  let no := ret (wrap z (lit 0x5f));
+  let p := lit 0x80000000;
+  let e := lit 0x50000;
+  let l := lit 0x7fff0000;
+  let last := fun (x : V) => eq x l yes no;
+  let errors := fun (x : V) => eq x e yes (last x);
+  let kills := fun (x : V) => eq x p yes (errors x);
+  let actions := fun (x : V) => eq x z yes (kills x);
+  let fetch := read32 arg z actions;
+  let guard := fun (x : V) => eq x z fail fetch;
+  let ask := probe arg (lit 0x4) z guard;
+  let set := install arg (fun (x : V) => ret x);
+  let found := branch a z yes (kills a) (fun (h : E a z) => success (thread h))
+    (fun (h : N a z) => branch a p yes (errors a) (fun (i : E a p) => success (process i))
+      (fun (i : N a p) => branch a e yes (last a) (fun (j : E a e) => success (errno j))
+        (fun (j : N a e) => branch a l yes no (fun (k : E a l) => success (allow k))
+          (fun (k : N a l) => unsupported))));
+  let readable := branch ok z fail fetch (fun (h : E ok z) => fault) (fun (h : N ok z) => load h actions found);
+  branch f z (eq kind one set (eq kind two ask bad)) bad
+    (fun (clean : E f z) => branch kind one set (eq kind two ask bad) (attach clean)
+      (fun (h : N kind one) => branch kind two ask bad (fun (i : E kind two) => query clean i guard readable)
+        (fun (i : N kind two) => invalid))) (fun (h : N f z) => invalid)
+
+# Reuse every nonzero base. Allocate only from empty and cache
+# only a successful allocation. No cursor update here.
+# GuardReserveLaw
+def LGR : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (pool : V)
+    (S : R -> Prop) (E N : V -> V -> Prop) (base ptr : V)
+    (read : forall (k : V -> R), S (k base) -> S (read64 pool (lit 0x0) k))
+    (branch : forall (x : V) (u v : R), (E x (lit 0x0) -> S u) -> (N x (lit 0x0) -> S v) ->
+      S (eq x (lit 0x0) u v))
+    (reuse : N base (lit 0x0) -> S (ret base))
+    (fresh : E base (lit 0x0) -> forall (k : V -> R), S (k ptr) -> S (alloc (lit 0x100000) k))
+    (empty : E ptr (lit 0x0) -> S (ret ptr))
+    (cache : N ptr (lit 0x0) -> S (store pool (lit 0x0) ptr (ret ptr))),
+    S (PGR2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store alloc pool)
+
+theorem GuardReserveChecked : LGR := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (pool : V)
+    (S : R -> Prop) (E N : V -> V -> Prop) (base ptr : V)
+    (read : forall (k : V -> R), S (k base) -> S (read64 pool (lit 0x0) k))
+    (branch : forall (x : V) (u v : R), (E x (lit 0x0) -> S u) -> (N x (lit 0x0) -> S v) ->
+      S (eq x (lit 0x0) u v))
+    (reuse : N base (lit 0x0) -> S (ret base))
+    (fresh : E base (lit 0x0) -> forall (k : V -> R), S (k ptr) -> S (alloc (lit 0x100000) k))
+    (empty : E ptr (lit 0x0) -> S (ret ptr))
+    (cache : N ptr (lit 0x0) -> S (store pool (lit 0x0) ptr (ret ptr))) =>
+  let z := lit 0x0;
+  let save := fun (x : V) => store pool z x (ret x);
+  let finish := fun (x : V) => eq x z (ret x) (save x);
+  let create := alloc (lit 0x100000) finish;
+  read (fun (x : V) => eq x z create (ret x)) (branch base create (ret base)
+    (fun (h : E base z) => fresh h finish (branch ptr (ret ptr) (save ptr) empty cache)) reuse)

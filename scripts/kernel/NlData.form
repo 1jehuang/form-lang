@@ -1,0 +1,227 @@
+import Frame
+import NlDataLaw
+
+system implements Architecture
+# Serialized, live kind 25 only. Kernel sender with zero port and groups.
+space nlSender 16
+
+proc nlSubmit h buf n
+local x
+x = load64 h 24
+if x != 0 goto busy
+x = call nlAuto h
+if x != 0 goto done
+x = call nlQuery h buf n
+done:
+return x
+busy:
+x = 0 -% 16
+return x
+end
+
+proc nlSend desc buf n opts name size
+local x
+x = opts & 0xffffbfbf
+if x != 0 goto deny
+if name == 0 goto kernel
+size = size & 0xffffffff
+if size != 12 goto invalid
+x = call userOk name 12 0
+if x == 0 goto fault
+x = load16 name
+if x != 16 goto invalid
+x = load64 name 4
+if x != 0 goto deny
+kernel:
+x = load64 desc 8
+x = call nlSubmit x buf n
+return x
+invalid:
+x = 0 -% 22
+return x
+fault:
+x = 0 -% 14
+return x
+deny:
+x = 0 -% 95
+return x
+end
+
+proc nlPop h opts
+local x p
+x = opts & 2
+if x != 0 goto done
+x = load64 h 56
+if x == 0 goto empty
+x = h + 384
+p = h + 64
+call kCopy p x 20
+store64 h 0 56
+store64 h 20 24
+return 0
+empty:
+store64 h 0 24
+done:
+return 0
+end
+
+# cap captured before payload copy. Never reload a user pointer after copy.
+proc nlSource name size cap
+local x
+if name == 0 goto ok
+if cap > 0x7fffffff goto invalid
+if cap < 12 goto bounded
+cap = 12
+bounded:
+if cap == 0 goto length
+x = call userOk name cap 1
+if x == 0 goto fault
+x = addr nlSender
+store32 x 16
+store64 x 0 4
+call kCopy name x cap
+length:
+store32 size 12
+ok:
+return 0
+invalid:
+x = 0 -% 22
+return x
+fault:
+x = 0 -% 14
+return x
+end
+
+proc nlReceive desc buf n opts name size
+local h full x cap
+x = opts & 0xffffff9d
+if x != 0 goto deny
+h = load64 desc 8
+full = load64 h 24
+if full == 0 goto wait
+if full > 288 goto corrupt
+cap = 0
+if name == 0 goto payload
+x = call userOk size 4 1
+if x == 0 goto fault
+cap = load32 size
+payload:
+if n < full goto bounded
+n = full
+bounded:
+if n == 0 goto source
+x = call userOk buf n 1
+if x == 0 goto fault
+x = h + 64
+call kCopy buf x n
+source:
+x = call nlSource name size cap
+call nlPop h opts
+if x != 0 goto done
+x = opts & 32
+if x != 0 goto trunc
+return n
+trunc:
+return full
+wait:
+x = opts & 64
+if x != 0 goto again
+x = load64 desc 16
+x = x & 2048
+if x != 0 goto again
+return 0xfffffffffffff000
+again:
+x = 0 -% 11
+return x
+fault:
+call nlPop h opts
+x = 0 -% 14
+done:
+return x
+corrupt:
+x = 0 -% 5
+return x
+deny:
+x = 0 -% 95
+return x
+end
+
+proc nlIO desc buf count writing
+local x
+if writing == 0 goto read
+x = load64 desc 8
+x = call nlSubmit x buf count
+return x
+read:
+if count == 0 goto empty
+x = call nlReceive desc buf count 0 0 0
+return x
+empty:
+return 0
+end
+
+proc nlData frame desc
+local nr buf n opts name size hdr x
+nr = load64 frame Frame_rax
+buf = load64 frame Frame_rsi
+n = load64 frame Frame_rdx
+if nr > 47 goto deny
+if nr > 45 goto message
+opts = load64 frame Frame_r10
+name = load64 frame Frame_r8
+size = load64 frame Frame_r9
+if nr == 45 goto receive
+if nr != 44 goto deny
+send:
+x = call nlSend desc buf n opts name size
+return x
+receive:
+x = call nlReceive desc buf n opts name size
+return x
+message:
+hdr = buf
+opts = n
+x = call userOk hdr 56 0
+if x == 0 goto fault
+x = load64 hdr 24
+if x == 0 goto noVec
+if x != 1 goto deny
+size = load64 hdr 16
+x = call userOk size 16 0
+if x == 0 goto fault
+buf = load64 size
+n = load64 size 8
+name = load64 hdr
+if nr == 47 goto recvmsg
+x = load64 hdr 40
+if x != 0 goto deny
+size = load32 hdr 8
+goto send
+noVec:
+if nr != 47 goto deny
+buf = 0
+n = 0
+name = load64 hdr
+recvmsg:
+x = call userOk hdr 56 1
+if x == 0 goto fault
+size = hdr + 8
+nr = load64 desc 8
+nr = load64 nr 24
+x = call nlReceive desc buf n opts name size
+if x > 0xffffffffffffefff goto done
+store64 hdr 0 40
+if n < nr goto truncated
+store32 hdr 0 48
+return x
+truncated:
+store32 hdr 32 48
+done:
+return x
+fault:
+x = 0 -% 14
+return x
+deny:
+x = 0 -% 95
+return x
+end

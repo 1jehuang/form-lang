@@ -21,22 +21,22 @@ function chunk(a,b,prefix,    last,i,j,n,part,name) {
     return last
 }
 BEGIN {
-    # putByte, kPuts, all four callers, and the range through the last
+    # putByte, kPuts, all five callers, and the range through the last
     # printed terminator. The remaining bytes are arbitrary in Form.
     emit=5552; emitEnd=5569; scan=6387; scanEnd=6465
-    lo=7488; hi=10256; ro=155648; stop=ro; size=0
-    edge[0]=3392; edge[1]=3493; edge[2]=4868; edge[3]=4977; edge[4]=6160
-    for (i=0;i<4;i++) group[i]="(nilL KrRowN)"
+    lo=7702; hi=10944; ro=376832; stop=ro; size=0
+    edge[0]=3606; edge[1]=3759; edge[2]=5182; edge[3]=5291; edge[4]=5477; edge[5]=6832
+    for (i=0;i<5;i++) group[i]="(nilL KrRowN)"
 }
 FILENAME!="-" {
     if (NF<4 || NF>45) fail("bad site length")
     for (i=1;i<=NF;i++) if ($i !~ /^[0-9]+$/ || $i>=4294967296 || (i>3 && $i>255)) fail("bad site field")
-    if ($1 >= $2 || $1<=previous || $3<1200128 || $3+NF-3>=1201692) fail("bad site location")
+    if ($1 >= $2 || $1<=previous || $3<1421312 || $3+NF-3>=1424493) fail("bad site location")
     previous=$1
-    end=ro+$3-1200128+NF-3+1
+    end=ro+$3-1421312+NF-3+1
     if (end>stop) stop=end
-    while (g<4 && $1>=edge[g+1]) g++
-    if (g>=4 || $1<edge[g+0] || $2+9>edge[g+1]) fail("site crosses a caller boundary")
+    while (g<5 && $1>=edge[g+1]) g++
+    if (g>=5 || $1<edge[g+0] || (g==3 && $1<5352) || $2+9>edge[g+1]) fail("site crosses a caller boundary")
     if (!uses[$2]++) calls++
     bs="(nilL N)"
     for (i=NF;i>=4;i--) bs="(consL N " byte($i) " " bs ")"
@@ -49,7 +49,7 @@ FILENAME!="-" {
     for (i=1;i<=NF;i++) {
         if ($i !~ /^[0-9]+$/ || $i>255) fail("non-byte data")
         if ((size>=emit && size<emitEnd) || (size>=scan && size<scanEnd) ||
-            (size>=lo && size<hi) || (size>=ro && size<stop)) data[size]=$i
+            (size>=lo && size<hi) || (size>=ro && size<stop)) { data[size]=$i; needed[$i]=1 }
         size++
     }
 }
@@ -62,7 +62,7 @@ END {
     # linked proof and its dependencies inside the ordinary import limit.
     print "def y0:N:=nz"
     for (i=1;i<256;i++) print "def " byte(i) ":N:=n" i%2 " " byte(int(i/2))
-    for (i=0;i<256;i++) print "def " put(i) ":KB->KB:=kbcons " byte(i)
+    for (i=0;i<256;i++) if (needed[i]) print "def " put(i) ":KB->KB:=kbcons " byte(i)
     putByte=chunk(emit,emitEnd,"kEmit")
     puts=chunk(scan,scanEnd,"kScan")
     text=chunk(lo,hi,"kText")
@@ -74,5 +74,5 @@ END {
     for (i=sites;i>=1;i--) {
         g=owner[i]; group[g]="(consL KrRowN " id[i] " " group[g] ")"
     }
-    for (i=0;i<4;i++) print "def kGroup" i " : List KrRowN := " group[i]
+    for (i=0;i<5;i++) print "def kGroup" i " : List KrRowN := " group[i]
 }

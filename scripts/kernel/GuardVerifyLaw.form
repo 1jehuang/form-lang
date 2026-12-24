@@ -1,0 +1,233 @@
+import GuardVerifyFlow
+
+# Continuation rule: no first read until both length bounds hold.
+# GVEntryLaw
+def LGVE : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (scan : V -> V -> R) (code len : V)
+    (P : R -> Prop) (Same Other Less Ge : V -> V -> Prop)
+    (reject : P (ret (lit 0x0)))
+    (test : forall (a b : V) (x y : R), (Same a b -> P x) -> (Other a b -> P y) -> P (eq a b x y))
+    (order : forall (a b : V) (x y : R), (Less a b -> P x) -> (Ge a b -> P y) -> P (lt a b x y))
+    (start : Other len (lit 0x0) -> Ge (lit 0x1000) len -> P (scan code len)),
+    P (PGV V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store scan code len)
+
+theorem GVEntryChecked : LGVE :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (scan : V -> V -> R) (code len : V)
+    (P : R -> Prop) (Same Other Less Ge : V -> V -> Prop)
+    (reject : P (ret (lit 0x0)))
+    (test : forall (a b : V) (x y : R), (Same a b -> P x) -> (Other a b -> P y) -> P (eq a b x y))
+    (order : forall (a b : V) (x y : R), (Less a b -> P x) -> (Ge a b -> P y) -> P (lt a b x y))
+    (start : Other len (lit 0x0) -> Ge (lit 0x1000) len -> P (scan code len)) =>
+  let z := lit 0x0;
+  let limit := lit 0x1000;
+  let bad := ret z;
+  test len z bad (lt limit len bad (scan code len)) (fun (empty : Same len z) => reject)
+    (fun (positive : Other len z) => order limit len bad (scan code len)
+      (fun (over : Less limit len) => reject) (fun (fits : Ge limit len) => start positive fits))
+
+# One scan step on an immutable image. The only successful exit requires
+# RET K, a whitelisted class and zero remaining rows. Every continuation
+# consumes exactly one row (including early RET), with opcode-specific
+# evidence. Offsets must each be strictly below the remaining row count.
+# GVStepLaw
+def LGVS : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (scan : V -> V -> R) (code len : V)
+    (P : R -> Prop) (Same Other Less Ge : V -> V -> Prop)
+    (reject : P (ret (lit 0x0)))
+    (test : forall (a b : V) (x y : R), (Same a b -> P x) -> (Other a b -> P y) -> P (eq a b x y))
+    (order : forall (a b : V) (x y : R), (Less a b -> P x) -> (Ge a b -> P y) -> P (lt a b x y))
+    (byte half word : V -> V -> V)
+    (get8 : forall (a b : V) (f : V -> R), P (f (byte a b)) -> P (read8 a b f))
+    (get16 : forall (a b : V) (f : V -> R), P (f (half a b)) -> P (read16 a b f))
+    (get32 : forall (a b : V) (f : V -> R), P (f (word a b)) -> P (read32 a b f))
+    (row0 : Same (half code (lit 0x0)) (lit 0x0) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row128 : Same (half code (lit 0x0)) (lit 0x80) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row84 : Same (half code (lit 0x0)) (lit 0x54) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row68 : Same (half code (lit 0x0)) (lit 0x44) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row164 : Same (half code (lit 0x0)) (lit 0xa4) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row32 : Same (half code (lit 0x0)) (lit 0x20) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      Ge (lit 0x3c) (word code (lit 0x4)) -> Same (band (word code (lit 0x4)) (lit 0x3)) (lit 0x0) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row5 : Same (half code (lit 0x0)) (lit 0x5) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      Less (word code (lit 0x4)) (sat len (lit 0x1)) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row21 : Same (half code (lit 0x0)) (lit 0x15) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      Less (byte code (lit 0x2)) (sat len (lit 0x1)) -> Less (byte code (lit 0x3)) (sat len (lit 0x1)) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row37 : Same (half code (lit 0x0)) (lit 0x25) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      Less (byte code (lit 0x2)) (sat len (lit 0x1)) -> Less (byte code (lit 0x3)) (sat len (lit 0x1)) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row53 : Same (half code (lit 0x0)) (lit 0x35) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      Less (byte code (lit 0x2)) (sat len (lit 0x1)) -> Less (byte code (lit 0x3)) (sat len (lit 0x1)) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row69 : Same (half code (lit 0x0)) (lit 0x45) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      Less (byte code (lit 0x2)) (sat len (lit 0x1)) -> Less (byte code (lit 0x3)) (sat len (lit 0x1)) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (Class : V -> Prop)
+    (thread : Class (lit 0x0)) (process : Class (lit 0x80000000))
+    (deny : Class (lit 0x50000)) (allow : Class (lit 0x7fff0000))
+    (early : forall (a : V), Same (half code (lit 0x0)) (lit 0x6) -> Class a ->
+      Same (band (word code (lit 0x4)) (lit 0xffff0000)) a -> Other (sat len (lit 0x1)) (lit 0x0) -> P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (finish : forall (a : V), Same (half code (lit 0x0)) (lit 0x6) -> Class a ->
+      Same (band (word code (lit 0x4)) (lit 0xffff0000)) a -> Same (sat len (lit 0x1)) (lit 0x0) -> P (ret (lit 0x1))),
+    P (JGVs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store scan code len)
+
+theorem GVStepChecked : LGVS :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (scan : V -> V -> R) (code len : V)
+    (P : R -> Prop) (Same Other Less Ge : V -> V -> Prop)
+    (reject : P (ret (lit 0x0)))
+    (test : forall (a b : V) (x y : R), (Same a b -> P x) -> (Other a b -> P y) -> P (eq a b x y))
+    (order : forall (a b : V) (x y : R), (Less a b -> P x) -> (Ge a b -> P y) -> P (lt a b x y))
+    (byte half word : V -> V -> V)
+    (get8 : forall (a b : V) (f : V -> R), P (f (byte a b)) -> P (read8 a b f))
+    (get16 : forall (a b : V) (f : V -> R), P (f (half a b)) -> P (read16 a b f))
+    (get32 : forall (a b : V) (f : V -> R), P (f (word a b)) -> P (read32 a b f))
+    (row0 : Same (half code (lit 0x0)) (lit 0x0) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row128 : Same (half code (lit 0x0)) (lit 0x80) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row84 : Same (half code (lit 0x0)) (lit 0x54) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row68 : Same (half code (lit 0x0)) (lit 0x44) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row164 : Same (half code (lit 0x0)) (lit 0xa4) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row32 : Same (half code (lit 0x0)) (lit 0x20) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      Ge (lit 0x3c) (word code (lit 0x4)) -> Same (band (word code (lit 0x4)) (lit 0x3)) (lit 0x0) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row5 : Same (half code (lit 0x0)) (lit 0x5) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      Less (word code (lit 0x4)) (sat len (lit 0x1)) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row21 : Same (half code (lit 0x0)) (lit 0x15) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      Less (byte code (lit 0x2)) (sat len (lit 0x1)) -> Less (byte code (lit 0x3)) (sat len (lit 0x1)) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row37 : Same (half code (lit 0x0)) (lit 0x25) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      Less (byte code (lit 0x2)) (sat len (lit 0x1)) -> Less (byte code (lit 0x3)) (sat len (lit 0x1)) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row53 : Same (half code (lit 0x0)) (lit 0x35) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      Less (byte code (lit 0x2)) (sat len (lit 0x1)) -> Less (byte code (lit 0x3)) (sat len (lit 0x1)) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (row69 : Same (half code (lit 0x0)) (lit 0x45) -> Other (sat len (lit 0x1)) (lit 0x0) ->
+      Less (byte code (lit 0x2)) (sat len (lit 0x1)) -> Less (byte code (lit 0x3)) (sat len (lit 0x1)) ->
+      P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (Class : V -> Prop)
+    (thread : Class (lit 0x0)) (process : Class (lit 0x80000000))
+    (deny : Class (lit 0x50000)) (allow : Class (lit 0x7fff0000))
+    (early : forall (a : V), Same (half code (lit 0x0)) (lit 0x6) -> Class a ->
+      Same (band (word code (lit 0x4)) (lit 0xffff0000)) a -> Other (sat len (lit 0x1)) (lit 0x0) -> P (scan (plus code (lit 0x8)) (sat len (lit 0x1))))
+    (finish : forall (a : V), Same (half code (lit 0x0)) (lit 0x6) -> Class a ->
+      Same (band (word code (lit 0x4)) (lit 0xffff0000)) a -> Same (sat len (lit 0x1)) (lit 0x0) -> P (ret (lit 0x1))) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let left := sat len (lit 0x1);
+  let next := scan (plus code (lit 0x8)) left;
+  let op := half code z;
+  let k := word code (lit 0x4);
+  let jt := byte code (lit 0x2);
+  let jf := byte code (lit 0x3);
+  let targets := fun (t f : V) => lt t left (lt f left next bad) bad;
+  let offsets := fun (t : V) => read8 code (lit 0x3) (targets t);
+  let branch := read8 code (lit 0x2) offsets;
+  let checked := fun (both : Less jt left -> Less jf left -> P next) =>
+    get8 code (lit 0x2) offsets (get8 code (lit 0x3) (targets jt)
+      (order jt left (lt jf left next bad) bad
+        (fun (t : Less jt left) => order jf left next bad (both t) (fun (f : Ge jf left) => reject))
+        (fun (t : Ge jt left) => reject)));
+  let absolute := fun (v : V) => lt (lit 0x3c) v bad (eq (band v (lit 0x3)) z next bad);
+  let jump := fun (v : V) => lt v left next bad;
+  let allowed := eq left z (ret (lit 0x1)) next;
+  let action := band k (lit 0xffff0000);
+  let accepted := fun (r : Same op (lit 0x6)) (a : V) (h : Class a) (e : Same action a) =>
+    test left z (ret (lit 0x1)) next (finish a r h e) (early a r h e);
+  let cases69 := fun (u v : V) => eq u (lit 0x45) branch bad;
+  let cases53 := fun (u v : V) => eq u (lit 0x35) branch (cases69 u v);
+  let cases37 := fun (u v : V) => eq u (lit 0x25) branch (cases53 u v);
+  let cases21 := fun (u v : V) => eq u (lit 0x15) branch (cases37 u v);
+  let cases5 := fun (u v : V) => eq u (lit 0x5) (jump v) (cases21 u v);
+  let cases32 := fun (u v : V) => eq u (lit 0x20) (absolute v) (cases5 u v);
+  let cases164 := fun (u v : V) => eq u (lit 0xa4) next (cases32 u v);
+  let cases68 := fun (u v : V) => eq u (lit 0x44) next (cases164 u v);
+  let cases84 := fun (u v : V) => eq u (lit 0x54) next (cases68 u v);
+  let cases128 := fun (u v : V) => eq u (lit 0x80) next (cases84 u v);
+  let cases0 := fun (u v : V) => eq u (lit 0x0) next (cases128 u v);
+  let safe0 := fun (more : Other left z) => test op (lit 0x0) next (cases128 op k)
+    (fun (hit : Same op (lit 0x0)) => row0 hit more)
+      (fun (miss : Other op (lit 0x0)) =>
+      test op (lit 0x80) next (cases84 op k)
+    (fun (hit : Same op (lit 0x80)) => row128 hit more)
+      (fun (miss : Other op (lit 0x80)) =>
+      test op (lit 0x54) next (cases68 op k)
+    (fun (hit : Same op (lit 0x54)) => row84 hit more)
+      (fun (miss : Other op (lit 0x54)) =>
+      test op (lit 0x44) next (cases164 op k)
+    (fun (hit : Same op (lit 0x44)) => row68 hit more)
+      (fun (miss : Other op (lit 0x44)) =>
+      test op (lit 0xa4) next (cases32 op k)
+    (fun (hit : Same op (lit 0xa4)) => row164 hit more)
+      (fun (miss : Other op (lit 0xa4)) =>
+      test op (lit 0x20) (absolute k) (cases5 op k)
+    (fun (hit : Same op (lit 0x20)) => order (lit 0x3c) k bad (eq (band k (lit 0x3)) z next bad)
+          (fun (high : Less (lit 0x3c) k) => reject)
+          (fun (low : Ge (lit 0x3c) k) => test (band k (lit 0x3)) z next bad
+            (row32 hit more low) (fun (odd : Other (band k (lit 0x3)) z) => reject)))
+      (fun (miss : Other op (lit 0x20)) =>
+      test op (lit 0x5) (jump k) (cases21 op k)
+    (fun (hit : Same op (lit 0x5)) => order k left next bad (row5 hit more) (fun (high : Ge k left) => reject))
+      (fun (miss : Other op (lit 0x5)) =>
+      test op (lit 0x15) branch (cases37 op k)
+    (fun (hit : Same op (lit 0x15)) => checked (row21 hit more))
+      (fun (miss : Other op (lit 0x15)) =>
+      test op (lit 0x25) branch (cases53 op k)
+    (fun (hit : Same op (lit 0x25)) => checked (row37 hit more))
+      (fun (miss : Other op (lit 0x25)) =>
+      test op (lit 0x35) branch (cases69 op k)
+    (fun (hit : Same op (lit 0x35)) => checked (row53 hit more))
+      (fun (miss : Other op (lit 0x35)) =>
+      test op (lit 0x45) branch bad
+    (fun (hit : Same op (lit 0x45)) => checked (row69 hit more))
+      (fun (miss : Other op (lit 0x45)) => reject)))))))))));
+  let classes0 := fun (a : V) => eq a (lit 0x7fff0000) allowed bad;
+  let classes1 := fun (a : V) => eq a (lit 0x50000) allowed (classes0 a);
+  let classes2 := fun (a : V) => eq a (lit 0x80000000) allowed (classes1 a);
+  let classes3 := fun (a : V) => eq a (lit 0x0) allowed (classes2 a);
+  let returns3 := fun (r : Same op (lit 0x6)) => test action (lit 0x0) allowed (classes2 action)
+    (accepted r (lit 0x0) thread)
+      (fun (miss : Other action (lit 0x0)) =>
+      test action (lit 0x80000000) allowed (classes1 action)
+    (accepted r (lit 0x80000000) process)
+      (fun (miss : Other action (lit 0x80000000)) =>
+      test action (lit 0x50000) allowed (classes0 action)
+    (accepted r (lit 0x50000) deny)
+      (fun (miss : Other action (lit 0x50000)) =>
+      test action (lit 0x7fff0000) allowed bad
+    (accepted r (lit 0x7fff0000) allow)
+      (fun (miss : Other action (lit 0x7fff0000)) => reject))));
+  let decode := fun (u v : V) => eq u (lit 0x6) (classes3 (band v (lit 0xffff0000))) (eq left z bad (cases0 u v));
+  let fetch := fun (u : V) => read32 code (lit 0x4) (decode u);
+  get16 code z fetch (get32 code (lit 0x4) (decode op)
+    (test op (lit 0x6) (classes3 action) (eq left z bad (cases0 op k)) returns3
+      (fun (ordinary : Other op (lit 0x6)) => test left z bad (cases0 op k)
+        (fun (last : Same left z) => reject) safe0)))

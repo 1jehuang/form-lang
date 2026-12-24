@@ -1,0 +1,287 @@
+import VaultLayout
+
+import VaultLaw
+import VaultStage
+
+system implements BanksProfile
+# Linux AMD64. One launcher child, one volume, one opener. The host grants
+# an existing stable private directory, reserving exactly these two names.
+# Requires cooperating flock users and local atomic rename + durable fsync.
+string volImage "form.volume"
+string volPending "form.pending"
+const volLimit 67108864
+const volMagic 0x314b5349444d5246
+const volMissing 0xfffffffffffffffe
+const volBad 0xffffffffffffffea
+const volFault 0xfffffffffffffffb
+# status (0 absent, 1 ready, 2 poisoned), dirfd, reader, size,
+# writing, writer, staged length, rolling checksum
+space volState 64
+space volHow 24
+space volStat 144
+space volHeader 24
+space volBlock 16384
+
+# fstat/newfstatat struct stat. Never open a special file even for reading.
+proc volOwned mode
+local p uid t
+p = addr volStat
+uid = call runSys 0 0 0 0 107
+t = load32 p VaultStat_uid
+if uid != t goto bad
+t = load32 p VaultStat_mode
+if t != mode goto bad
+return 1
+bad:
+return 0
+end
+
+proc volInspect dir name
+local p t
+p = addr volStat
+t = call runSys dir name p 256 262
+if t == volMissing goto missing
+if t != 0 goto bad
+t = call volOwned 0x8180
+if t == 0 goto bad
+t = load64 p VaultStat_links
+if t != 1 goto bad
+t = load64 p VaultStat_length
+if t > 67108888 goto bad
+return 1
+missing:
+return 0
+bad:
+return 2
+end
+
+# Polynomial mod 2^32. The masked accumulator keeps multiplication and
+# addition in range. Detects accidental damage, not hostile substitution.
+proc volSum h p n
+local c
+loop:
+if n == 0 goto done
+c = load8 p
+h = h * 65599
+h = h + c
+h = h & 0xffffffff
+p = p + 1
+n = n - 1
+goto loop
+done:
+return h
+end
+
+proc volRecover s dir
+local name fd p size t h n left off
+name = addr volImage
+t = call volInspect dir name
+if t == 0 goto fresh
+if t != 1 goto bad
+p = addr volStat
+size = load64 p VaultStat_length
+if size <= VaultDisk_size goto bad
+size = size - VaultDisk_size
+fd = call runSys dir name 0xa0800 0 257
+if fd > 2147483647 goto bad
+p = addr volHeader
+t = call runSys fd p VaultDisk_size 0 17
+if t != VaultDisk_size goto bad
+t = load64 p VaultDisk_magic
+if t != volMagic goto bad
+t = load64 p VaultDisk_length
+if t != size goto bad
+left = size
+off = VaultDisk_size
+h = 1
+p = addr volBlock
+loop:
+n = left
+if n <= 16384 goto read
+n = 16384
+read:
+t = call runSys fd p n off 17
+if t != n goto bad
+h = call volSum h p n
+off = off + n
+left = left - n
+if left != 0 goto loop
+p = addr volHeader
+t = load64 p VaultDisk_checksum
+if t != h goto bad
+store64 s fd 16
+store64 s size 24
+fresh:
+return 1
+bad:
+return 0
+end
+
+proc volOpen path
+local s dir p t name
+s = addr volState
+t = load64 s
+if t != 0 goto bad
+store64 s 2
+t = load8 path
+if t != 47 goto bad
+# openat2(O_DIRECTORY | O_CLOEXEC, RESOLVE_NO_SYMLINKS)
+p = addr volHow
+store64 p 0x90000 VaultOpen_flags
+store64 p 4 VaultOpen_resolve
+dir = call runSys 0 path p VaultOpen_size 437
+if dir > 2147483647 goto bad
+p = addr volStat
+t = call runSys dir p 0 0 5
+if t != 0 goto bad
+t = call volOwned 0x41c0
+if t == 0 goto bad
+t = call runSys dir 6 0 0 73
+if t != 0 goto bad
+t = call volRecover s dir
+if t == 0 goto bad
+# A pending file never constitutes a commit, even with a complete header.
+name = addr volPending
+t = call volInspect dir name
+if t == 0 goto ready
+if t != 1 goto bad
+t = call runSys dir name 0 0 263
+if t != 0 goto bad
+ready:
+t = call runSys dir 0 0 0 74
+if t != 0 goto bad
+store64 s dir 8
+store64 s 1
+return 1
+bad:
+return 0
+end
+
+proc volBegin s dir
+local name t fd
+name = addr volPending
+t = load64 s 32
+if t == 0 goto create
+fd = load64 s 40
+t = call runSys fd 0 0 0 3
+if t != 0 goto bad
+t = call runSys dir name 0 0 263
+if t != 0 goto bad
+create:
+# O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
+fd = call runSys dir name 0xa00c2 384 257
+if fd > 2147483647 goto bad
+t = call runSys fd 384 0 0 91
+if t != 0 goto bad
+store64 s 1 32
+store64 s fd 40
+store64 s 0 48
+store64 s 1 56
+return 0
+bad:
+store64 s 2
+return volFault
+end
+
+# No publication before complete header and successful file fsync. Rename
+# is the visibility point. A crash before directory fsync may recover old
+# or new. Acknowledgement requires directory fsync. Never retry uncertainty.
+proc volPublish s dir fd size
+local p h t from dest old
+p = addr volHeader
+h = load64 s 56
+store64 p volMagic VaultDisk_magic
+store64 p size VaultDisk_length
+store64 p h VaultDisk_checksum
+t = call runSys fd p VaultDisk_size 0 18
+if t != VaultDisk_size goto bad
+t = call runSys fd 0 0 0 74
+if t != 0 goto bad
+from = addr volPending
+dest = addr volImage
+t = call runSys dir from dir dest 264
+if t != 0 goto bad
+t = call runSys dir 0 0 0 74
+if t != 0 goto bad
+t = load64 s 24
+if t == 0 goto ready
+old = load64 s 16
+t = call runSys old 0 0 0 3
+if t != 0 goto bad
+ready:
+store64 s fd 16
+store64 s size 24
+store64 s 0 32
+return 0
+bad:
+store64 s 2
+return volFault
+end
+
+proc volIO op a b n buf
+local s t dir size fd off h
+s = addr volState
+t = load64 s
+if t == 0 goto absent
+if t != 1 goto fault
+if b != 0 goto invalid
+if n > 16384 goto invalid
+dir = load64 s 8
+size = load64 s 24
+if op == 2 goto read
+if op == 4 goto append
+if n != 0 goto invalid
+if op == 5 goto commit
+if a != 0 goto invalid
+if op == 1 goto query
+if op != 3 goto invalid
+t = call volBegin s dir
+return t
+query:
+return size
+read:
+if n == 0 goto invalid
+if a >= size goto invalid
+t = size - a
+if n > t goto invalid
+fd = load64 s 16
+off = a + VaultDisk_size
+t = call runSys fd buf n off 17
+if t != n goto poison
+return n
+append:
+if n == 0 goto invalid
+t = load64 s 32
+if t != 1 goto invalid
+t = load64 s 48
+if a != t goto invalid
+t = volLimit - a
+if n > t goto invalid
+fd = load64 s 40
+off = a + VaultDisk_size
+t = call runSys fd buf n off 18
+if t != n goto poison
+h = load64 s 56
+h = call volSum h buf n
+t = a + n
+store64 s t 48
+store64 s h 56
+return n
+commit:
+if a == 0 goto invalid
+t = load64 s 32
+if t != 1 goto invalid
+t = load64 s 48
+if a != t goto invalid
+fd = load64 s 40
+t = call volPublish s dir fd a
+return t
+absent:
+return 0xffffffffffffffed
+invalid:
+return volBad
+poison:
+store64 s 2
+fault:
+return volFault
+end

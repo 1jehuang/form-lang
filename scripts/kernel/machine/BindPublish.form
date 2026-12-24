@@ -1,5 +1,6 @@
 import BindUniverseProof
 import BindCommonProof
+import BindPanels
 system implements LinkProfile
 
 # Every file records its own end ordinal. The same monotone sequence
@@ -9,7 +10,8 @@ system implements LinkProfile
 # checking one sector never needs the proof terms of two whole panels.
 space bpIndex 262144
 space bpTail 8
-space bpStep 8
+string bpRows "Cells"
+string bpCells "import Cells"
 string bpMarks "Marks"
 string bpImport "import Marks"
 string bpStock "import GatherStock"
@@ -43,8 +45,6 @@ q = call bpLine q t
 t = addr bpStock
 q = call bpLine q t
 t = addr bpTail
-store64 t q
-t = addr bpStep
 store64 t q
 p = addr bpPart
 t = addr bpImport
@@ -106,8 +106,10 @@ store8 p 0
 return name
 end
 
-# Reserve room for the join, paired relocation tree and startup lenses;
-# always enforce the actual module and proof closure bounds as well.
+# Cells contains the row proofs, Proof their join, including relocation
+# and startup lenses. Imported as a unit, they are checked together: no
+# opaque proof exports and no dependency on another panel's conclusions.
+# Test each finished file before publishing it to the checked closure.
 proc bpClose s
 local out first last part base size name ok
 out = load64 s 56
@@ -125,6 +127,17 @@ name = addr bpMarks
 name = call bphFile name part
 ok = call bindFile name base size
 if ok == 0 goto bad
+base = addr bpPart
+size = out - base
+if size > 131072 goto bad
+name = addr bpRows
+name = call bphFile name part
+ok = call bindFile name base size
+if ok == 0 goto bad
+name = addr bpCells
+out = call bindText base name
+out = call bpStem out part
+out = call brLF out
 out = call bvtFinish out first last part
 if out == 0 goto bad
 base = addr bpPart
@@ -152,7 +165,11 @@ last = load64 s 40
 first = load64 s 64
 if first == 0 goto write
 size = last - first
-if size >= 95 goto flush
+# Plain panels are usually limited by row count, not source bytes.
+# Bound both: at most 144 rows (including this one). Retain the
+# 64-row first plain panel for its entry witnesses. Focus, sheet,
+# order and relocation consumers reject trees above 144 rows.
+if size >= 143 goto flush
 # The first plain panel carries eight entry membership proofs too.
 if paid != 0 goto normal
 base = load64 s 8
@@ -163,14 +180,24 @@ normal:
 base = addr bpPart
 out = load64 s 56
 size = out - base
-# Reserve the imported row definitions in the same closure budget.
-base = addr bpTail
-out = load64 base
-base = addr bpStep
-base = load64 base
-out = out - base
-size = size + out
-if size <= 84500 goto write
+# Keep headroom for a final complete instruction. File sizes are
+# checked again at close; the combined expansion limit also applies.
+# Charged panels import the stack ledger as well. Budget the pair
+# against that larger closure without dropping any row or grade.
+pass = load64 s 24
+if pass == 0 goto free
+if size > 105500 goto flush
+# Grant22 imports the first two closed panels plus entry evidence.
+# Give that pair additional headroom without fragmenting later sheets.
+out = load64 s 48
+if out >= 2 goto write
+if size > 88000 goto flush
+goto write
+free:
+# Keep the plain target at 120 KiB. Moving these cuts also changes
+# where physical sectors meet charged and plain panel boundaries.
+# Increasing the charged target instead can overflow a joined job.
+if size <= 122880 goto write
 flush:
 ok = call bpClose s
 if ok == 0 goto bad

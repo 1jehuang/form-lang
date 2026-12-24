@@ -21,16 +21,16 @@ cp "$root/FormLang/SystemWork.form" "$d/"
   echo DISASSEMBLY
   objdump -m i386:x86-64 -d -z -j .text --no-show-raw-insn -- "$1"
 } | awk -v plan="$plan" -f "$root/scripts/kernel/Templates.awk" -f "$root/scripts/kernel/Work.awk" "$2" - > "$d/WorkProof.form"
-(
-# The proof graph shares earlier lemmas. Do not split a theorem RHS or
-# repeat dependencies: import each preceding chunk and check one root.
+# Independent graphs, each with its own chain of declaration chunks.
 cd "$d"
-awk 'BEGIN {name="WorkPart0"}
+awk '/^import SystemWork$/ {batch++; used=0; name="WorkPart" ++i}
      /^[a-z]/ && used>110000 {older=name; name="WorkPart" ++i; used=0; print "import " older > (name ".form")}
-     {used+=length+1; print > (name ".form")}
-     END {if (!used) exit 1; print name ".form"}' WorkProof.form > root
-"$root/form" --check "$(cat root)"
-) > "$d/check" || { tail -5 "$d/check" >&2; exit 1; }
+     {used+=length+1; print > (name ".form"); roots[batch]=name}
+     END {if (!batch) exit 1; for (j=1;j<=batch;j++) print roots[j] ".form"}' WorkProof.form > root
+while IFS= read -r proof; do
+  "$root/form" --check "$proof" >> check || { tail -5 check >&2; exit 1; }
+done < root
+cd - >/dev/null
 # Do not accept an incomplete quotation, even when the fragment checks.
 awk '$1=="work" {
        if ($3!="instructions=symbolic") print "kernelBill_" $2

@@ -1,0 +1,228 @@
+import Words
+
+# memName checks each byte separately so an unterminated 250-byte name
+# and a fault before that point have different errno results.
+# memName
+def PMN (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (user : V -> V -> V -> (V -> R) -> R) (scan : V -> V -> R) (p : V) : R :=
+  scan p (lit 0xfa)
+
+# memName / scan
+def JMNs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (user : V -> V -> V -> (V -> R) -> R) (scan : V -> V -> R) (p left : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let next := sat left one;
+  user p one z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
+    (read8 p z (fun (ch : V) => eq ch z (ret z)
+      (eq next z (ret (wrap z (lit 0x16))) (scan (plus p one) next)))))
+
+# memFile
+def PMF (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (free : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (alloc nameOk : V -> (V -> R) -> R) (serial frame : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let page := lit 0x1000;
+  let oom := ret (wrap z (lit 0xc));
+  let publish := fun (flags num node data count : V) =>
+    let meta := plus node (lit 0x40);
+    let ino := plus count one;
+    let seals := bxor (shr (band flags (lit 0x2)) one) one;
+    let mode := bor (shl (band flags one) (lit 0x13)) (lit 0x8002);
+    write64 serial z ino (write64 meta z one (write64 meta (lit 0x8) seals
+      (write64 node (lit 0x8) data (write64 node (lit 0x18) page
+        (write64 node (lit 0x20) (lit 0x81ff) (write64 node (lit 0x28) (plus ino (lit 0x10000))
+          (write64 node (lit 0x38) meta (install num node mode z (fun (fd : V) => ret fd)))))))));
+  let reserve := fun (flags num : V) => lt num (lit 0x100)
+    (alloc (lit 0x80) (fun (node : V) => eq node z oom
+      (alloc page (fun (data : V) => eq data z oom (read64 serial z (publish flags num node data)))))) (ret num);
+  read64 frame (lit 0x48) (fun (name : V) => read64 frame (lit 0x50) (fun (flags : V) =>
+    eq (band flags (lit 0xfffffffc)) z
+      (nameOk name (fun (rc : V) => eq rc z (free z (reserve flags)) (ret rc)))
+      (ret (wrap z (lit 0x16)))))
+
+# memAdd
+def PMA (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (meta raw : V) : R :=
+  let z := lit 0x0;
+  let value := band raw (lit 0xffffffff);
+  let slot := lit 0x8;
+  eq (band value (lit 0xffffffe0)) z
+    (read64 meta slot (fun (old : V) =>
+      let commit := write64 meta slot (bor old value) (ret z);
+      eq (band old (lit 0x1)) z
+        (eq (band value slot) z commit
+          (read64 meta (lit 0x18) (fun (writers : V) => eq writers z commit (ret (wrap z (lit 0x10))))))
+        (ret (wrap z (lit 0x1)))))
+    (ret (wrap z (lit 0x16)))
+
+# memSeals
+def PMS (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (add : V -> V -> (V -> R) -> R) (desc cmd value : V) : R :=
+  let z := lit 0x0;
+  let bad := ret (wrap z (lit 0x16));
+  let done := fun (v : V) => ret v;
+  let operate := fun (meta : V) => eq cmd (lit 0x40a) (read64 meta (lit 0x8) done)
+    (eq cmd (lit 0x409) (add meta value done) bad);
+  let check := fun (meta : V) => eq meta z bad
+    (read64 meta z (fun (kind : V) => eq kind (lit 0x1) (operate meta) bad));
+  read64 desc (lit 0x18) (fun (kind : V) => eq kind z
+    (read64 desc z (fun (node : V) => eq node z bad (read64 node (lit 0x38) check))) bad)
+
+# memWrite
+def PMW (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V) : R :=
+  let z := lit 0x0;
+  read64 node (lit 0x38) (fun (meta : V) => eq meta z (ret z)
+    (read64 meta (lit 0x8) (fun (seals : V) =>
+      eq (band seals (lit 0x18)) z (ret z) (ret (wrap z (lit 0x1))))))
+
+# memResize
+def PMR2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node size : V) : R :=
+  let z := lit 0x0;
+  let ok := ret z;
+  let denied := ret (wrap z (lit 0x1));
+  let limit := fun (prev seals aliases : V) =>
+    let movable := eq aliases z ok (ret (wrap z (lit 0x10)));
+    lt size prev (eq (band seals (lit 0x2)) z movable denied)
+      (eq (band seals (lit 0x4)) z
+        (read64 node (lit 0x18) (fun (cap : V) => lt cap size movable ok)) denied);
+  read64 node (lit 0x38) (fun (meta : V) => eq meta z ok
+    (read64 node (lit 0x10) (fun (prev : V) => eq size prev ok
+      (read64 meta (lit 0x8) (fun (seals : V) => read64 meta (lit 0x10) (limit prev seals))))))
+
+# memIssue
+def PMI2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R) (serial num flags mode : V) : R :=
+  let z := lit 0x0;
+  let page := lit 0x1000;
+  let fail := ret (wrap z (lit 0xc));
+  alloc (lit 0x80) (fun (node : V) => eq node z fail
+    (alloc page (fun (data : V) => eq data z fail
+      (read64 serial z (fun (count : V) =>
+        let index := plus count (lit 0x1);
+        write64 serial z index (write64 node (lit 0x8) data
+          (write64 node (lit 0x18) page (write64 node (lit 0x20) mode
+            (write64 node (lit 0x28) (plus index (lit 0x10000))
+              (write64 (plus node (lit 0x40)) z (bxor (band flags (lit 0x80)) (lit 0x80))
+                (write64 node (lit 0x38) (plus node (lit 0x40))
+                  (install num node (bor flags (lit 0x8000)) z (fun (rc : V) => ret rc)))))))))))))
+
+# memTemp
+def PMT (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (side : V -> (V -> R) -> R) (issue : V -> V -> V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R) (reserved : V -> (V -> R) -> R)
+    (persist state num dir flags mode : V) : R :=
+  let z := lit 0x0;
+  let denied := ret (wrap z (lit 0xd));
+  let unsup := ret (wrap z (lit 0x5f));
+  let use := fun (mask : V) =>
+    let rights := band (band mode (lit 0x1ff)) (bxor mask (lit 0x1ff));
+    issue num flags (bor rights (lit 0x8000)) (fun (rc : V) => ret rc);
+  let region := fun (bits path : V) => eq path z unsup
+    (side path (fun (zone : V) => eq zone z
+      (eq (band bits (lit 0xc0)) (lit 0xc0) (reserved path (fun (seal : V) => eq seal z
+      (inside persist path (fun (durable : V) => eq durable z
+        (eq (band mode (lit 0xe00)) z (read64 state (lit 0x20) use) unsup) unsup)) denied)) denied) unsup));
+  eq dir z (ret (wrap z (lit 0x2))) (read64 dir (lit 0x20) (fun (bits : V) =>
+    eq (band bits (lit 0xf000)) (lit 0x4000)
+      (read64 dir z (region bits))
+      (ret (wrap z (lit 0x14)))))
+
+# memPublish
+def PMP2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R)
+    (bind resolve : V -> V -> V -> V -> (V -> R) -> R)
+    (state fd dir name : V) : R :=
+  let z := lit 0x0;
+  let no := ret (wrap z (lit 0x2));
+  let cross := ret (wrap z (lit 0x12));
+  let fail := read64 state (lit 0x40) (fun (err : V) => ret (wrap z err));
+  let apply := fun (nd bits info place : V) => eq place z fail
+    (bind place nd bits info (fun (rc : V) => eq rc z (write64 info z z (ret rc)) (ret rc)));
+  let auth := fun (nd bits info : V) =>
+    let place := resolve dir name (lit 0x1) (lit 0x2) (apply nd bits info);
+    let alias := read64 info (lit 0x38) (fun (count : V) => eq count z no place);
+    eq info z no (read64 info z (fun (tag : V) => eq tag (lit 0x1) cross
+      (eq tag (lit 0x80) place (eq tag z alias no))));
+  let regular := fun (nd bits : V) => eq (band bits (lit 0xf000)) (lit 0x8000)
+    (read64 nd (lit 0x38) (auth nd bits)) no;
+  let detached := fun (nd : V) => eq nd z no
+    (read64 nd z (fun (path : V) => eq path z (read64 nd (lit 0x20) (regular nd)) no));
+  lookup fd (fun (file : V) => eq file z no
+    (read64 file (lit 0x18) (fun (kind : V) => eq kind z (read64 file z detached) no)))
+
+# memBind
+def PMB2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (side find : V -> (V -> R) -> R)
+    (commit : V -> V -> V -> V -> (V -> R) -> R)
+    (identity : (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R)
+    (size reserved : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
+    (persist buffers dst node mode meta : V) : R :=
+  let z := lit 0x0;
+  let scratch := plus buffers (lit 0x2000);
+  let deny := ret (wrap z (lit 0xd));
+  let missing := ret (wrap z (lit 0x2));
+  let inspect := commit dst node mode meta (fun (rc : V) => ret rc);
+  let cross := ret (wrap z (lit 0x12));
+  let grant := read64 meta z (fun (tag : V) => eq tag (lit 0x80) inspect cross);
+  let emit := identity (fun (uid : V) => eq uid z grant inspect);
+  let check := fun (base : V) => eq base z missing (read64 base (lit 0x20)
+    (fun (perms : V) => eq (band perms (lit 0xf0c0)) (lit 0x40c0) emit deny));
+  let parent := fun (n : V) => copy scratch dst n (fun (ignored : V) =>
+    write8 (plus scratch n) z z (find scratch check));
+  let locate := size dst (fun (len : V) => up dst len parent);
+  let allowed := reserved dst (fun (sealed : V) => eq sealed z locate deny);
+  let search := find dst (fun (entry : V) => eq entry z
+    (inside persist dst (fun (hit : V) => eq hit z allowed (ret (wrap z (lit 0x12)))))
+    (ret (wrap z (lit 0x11))));
+  side dst (fun (zone : V) => eq zone z search cross)

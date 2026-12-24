@@ -1,0 +1,299 @@
+import StorageFlow
+
+# Arbitrary observations of guard results, assuming only the comparison
+# decisions on each path. In particular neither negative-offset rejection
+# depends on flags, and only a v2 writer may gain an append overlay.
+# StorageAdmission
+def LSA : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (op pos flags : V) (P : R -> Prop),
+  let run := PSG V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 op pos flags;
+  let legacy := lt op (lit 0x147);
+  let sequential := eq pos (lit 0xffffffffffffffff);
+  let positive := lt pos (lit 0x8000000000000000);
+  let empty := eq flags (lit 0x0);
+  let append := eq flags (lit 0x10);
+  let writer := eq op (lit 0x148);
+  let plain := ret (lit 0x0);
+  let overlay := ret (lit 0x400);
+  let invalid := ret (wrap (lit 0x0) (lit 0x16));
+  let refused := ret (wrap (lit 0x0) (lit 0x5f));
+  let yes := fun (branch : R -> R -> R) => forall (a b : R), P a -> P (branch a b);
+  let no := fun (branch : R -> R -> R) => forall (a b : R), P b -> P (branch a b);
+  forall (Goal : Prop) (join :
+    (yes legacy -> no positive -> P invalid -> P run) ->
+    (yes legacy -> yes positive -> P plain -> P run) ->
+    (no legacy -> no sequential -> no positive -> P invalid -> P run) ->
+    (no legacy -> yes sequential -> yes empty -> P plain -> P run) ->
+    (no legacy -> no sequential -> yes positive -> no empty -> no append -> P refused -> P run) ->
+    (no legacy -> yes sequential -> no empty -> yes append -> yes writer -> P overlay -> P run) ->
+    (no legacy -> no sequential -> yes positive -> no empty -> yes append -> no writer -> P refused -> P run) -> Goal), Goal
+
+theorem StorageAdmitted : LSA :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (op pos flags : V) (P : R -> Prop) =>
+  let run := PSG V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 op pos flags;
+  let legacy := lt op (lit 0x147);
+  let sequential := eq pos (lit 0xffffffffffffffff);
+  let positive := lt pos (lit 0x8000000000000000);
+  let empty := eq flags (lit 0x0);
+  let append := eq flags (lit 0x10);
+  let writer := eq op (lit 0x148);
+  let plain := ret (lit 0x0);
+  let overlay := ret (lit 0x400);
+  let invalid := ret (wrap (lit 0x0) (lit 0x16));
+  let refused := ret (wrap (lit 0x0) (lit 0x5f));
+  let yes := fun (branch : R -> R -> R) => forall (a b : R), P a -> P (branch a b);
+  let no := fun (branch : R -> R -> R) => forall (a b : R), P b -> P (branch a b);
+  fun (Goal : Prop) (join :
+    (yes legacy -> no positive -> P invalid -> P run) ->
+    (yes legacy -> yes positive -> P plain -> P run) ->
+    (no legacy -> no sequential -> no positive -> P invalid -> P run) ->
+    (no legacy -> yes sequential -> yes empty -> P plain -> P run) ->
+    (no legacy -> no sequential -> yes positive -> no empty -> no append -> P refused -> P run) ->
+    (no legacy -> yes sequential -> no empty -> yes append -> yes writer -> P overlay -> P run) ->
+    (no legacy -> no sequential -> yes positive -> no empty -> yes append -> no writer -> P refused -> P run) -> Goal) =>
+  let old := positive plain invalid;
+  let action := writer overlay refused;
+  let other := append action refused;
+  let opts := empty plain other;
+  let explicitIO := positive opts invalid;
+  let modern := sequential opts explicitIO;
+  join
+    (fun (l : yes legacy) (p : no positive) (h : P invalid) =>
+      l old modern (p plain invalid h))
+    (fun (l : yes legacy) (p : yes positive) (h : P plain) =>
+      l old modern (p plain invalid h))
+    (fun (l : no legacy) (s : no sequential) (p : no positive) (h : P invalid) =>
+      l old modern (s opts explicitIO (p opts invalid h)))
+    (fun (l : no legacy) (s : yes sequential) (e : yes empty) (h : P plain) =>
+      l old modern (s opts explicitIO (e plain other h)))
+    (fun (l : no legacy) (s : no sequential) (p : yes positive) (e : no empty) (a : no append) (h : P refused) =>
+      l old modern (s opts explicitIO (p opts invalid (e plain other (a action refused h)))))
+    (fun (l : no legacy) (s : yes sequential) (e : no empty) (a : yes append) (w : yes writer) (h : P overlay) =>
+      l old modern (s opts explicitIO (e plain other (a action refused (w overlay refused h)))))
+    (fun (l : no legacy) (s : no sequential) (p : yes positive) (e : no empty) (a : yes append) (w : no writer) (h : P refused) =>
+      l old modern (s opts explicitIO (p opts invalid (e plain other (a action refused (w overlay refused h))))))
+
+# No observation rule for resize, transfer, offset writes or commit. Only
+# the destination seal query and its nonzero test can justify returning error.
+# StorageSealRefusal
+def LSSR : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (moveBytes : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (slot : V -> V -> (V -> R) -> R)
+    (bounded chunk : V -> V -> V -> V -> V -> V -> V -> R)
+    (src dst p q x y count : V) (error : V) (P : R -> Prop)
+    (deny : forall (k : V -> R), P (k error) -> P (memWrite dst k))
+    (nonzero : forall (a b : R), P b -> P (eq error (lit 0x0) a b))
+    (returned : P (ret error)),
+    P (JSC5c V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+      read64 write8 write16 write32 write64 lookup resize moveBytes memWrite slot bounded
+      chunk src dst p q x y count)
+
+theorem StorageSealed : LSSR :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (moveBytes : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (slot : V -> V -> (V -> R) -> R)
+    (bounded chunk : V -> V -> V -> V -> V -> V -> V -> R)
+    (src dst p q x y count : V) (error : V) (P : R -> Prop)
+    (deny : forall (k : V -> R), P (k error) -> P (memWrite dst k))
+    (nonzero : forall (a b : R), P b -> P (eq error (lit 0x0) a b))
+    (returned : P (ret error)) =>
+  let cap := lit 0x100000;
+  let z := lit 0x0;
+  let run := fun (n : V) =>
+    read64 dst (lit 0x10) (fun (size : V) =>
+    let finish := plus y n;
+    let transfer :=
+      read64 src (lit 0x8) (fun (fromBase : V) =>
+      read64 dst (lit 0x8) (fun (toBase : V) =>
+      moveBytes (plus toBase y) (plus fromBase x) n (fun (ignored : V) =>
+      write64 p z (plus x n) (write64 q z finish (ret n)))));
+    lt size finish
+      (resize dst finish (fun (status : V) => eq status z transfer (ret status)))
+      transfer);
+  let permitted := (lt cap count (run cap) (run count));
+  deny (fun (rc : V) => eq rc (lit 0x0) permitted (ret rc))
+    (nonzero permitted (ret error) returned)
+
+# Arbitrary observations of each path. Neither invalid nor fault outcomes
+# need a write observation. Success emits exactly the clipped page count.
+# CacheAdmission
+def LCA : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (permit : V -> V -> V -> (V -> R) -> R) (range out flags size : V) (i off len w : V) (P : R -> Prop),
+  let run := PSR5 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 permit range out flags size;
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fault := ret (wrap z (lit 0xe));
+  let invalid := ret (wrap z (lit 0x16));
+  let yes := fun (b : R -> R -> R) => forall (x y : R), P x -> P (b x y);
+  let no := fun (b : R -> R -> R) => forall (x y : R), P y -> P (b x y);
+  let seen := fun (v : V) (op : (V -> R) -> R) => forall (k : V -> R), P (k v) -> P (op k);
+  let start := seen i (permit range (lit 0x10) z);
+  let input := eq i z;
+  let fields := forall (k : V -> V -> R), P (k off len) ->
+    P (read64 range z (fun (a : V) => read64 range (lit 0x8) (k a)));
+  let clean := eq (band flags (lit 0xffffffff)) z;
+  let overflow := lt (sat (lit 0xffffffffffffffff) off) (sat len one);
+  let output := seen w (permit out (lit 0x28) one);
+  let denied := eq w z;
+  let whole := eq len z;
+  let page := fun (n : V) => shr n (lit 0xc);
+  let eof := page (plus size (lit 0xfff));
+  let stop := plus (page (plus off (sat len one))) one;
+  let short := lt stop eof;
+  let result := fun (n : V) => write64 out z (sat n (page off)) (
+    write64 out (lit 0x8) z (write64 out (lit 0x10) z (
+    write64 out (lit 0x18) z (write64 out (lit 0x20) z (ret z)))));
+  start -> forall (Goal : Prop) (join :
+    (yes input -> P fault -> P run) ->
+    (no input -> fields -> no clean -> P invalid -> P run) ->
+    (no input -> fields -> yes clean -> yes overflow -> P invalid -> P run) ->
+    (no input -> fields -> yes clean -> no overflow -> output -> yes denied -> P fault -> P run) ->
+    (no input -> fields -> yes clean -> no overflow -> output -> no denied -> yes whole -> P (result eof) -> P run) ->
+    (no input -> fields -> yes clean -> no overflow -> output -> no denied -> no whole -> yes short -> P (result stop) -> P run) ->
+    (no input -> fields -> yes clean -> no overflow -> output -> no denied -> no whole -> no short -> P (result eof) -> P run) -> Goal), Goal
+
+theorem CacheAdmitted : LCA :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (permit : V -> V -> V -> (V -> R) -> R) (range out flags size : V) (i off len w : V) (P : R -> Prop) =>
+  let run := PSR5 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 permit range out flags size;
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fault := ret (wrap z (lit 0xe));
+  let invalid := ret (wrap z (lit 0x16));
+  let yes := fun (b : R -> R -> R) => forall (x y : R), P x -> P (b x y);
+  let no := fun (b : R -> R -> R) => forall (x y : R), P y -> P (b x y);
+  let seen := fun (v : V) (op : (V -> R) -> R) => forall (k : V -> R), P (k v) -> P (op k);
+  let start := seen i (permit range (lit 0x10) z);
+  let input := eq i z;
+  let fields := forall (k : V -> V -> R), P (k off len) ->
+    P (read64 range z (fun (a : V) => read64 range (lit 0x8) (k a)));
+  let clean := eq (band flags (lit 0xffffffff)) z;
+  let overflow := lt (sat (lit 0xffffffffffffffff) off) (sat len one);
+  let output := seen w (permit out (lit 0x28) one);
+  let denied := eq w z;
+  let whole := eq len z;
+  let page := fun (n : V) => shr n (lit 0xc);
+  let eof := page (plus size (lit 0xfff));
+  let stop := plus (page (plus off (sat len one))) one;
+  let short := lt stop eof;
+  let result := fun (n : V) => write64 out z (sat n (page off)) (
+    write64 out (lit 0x8) z (write64 out (lit 0x10) z (
+    write64 out (lit 0x18) z (write64 out (lit 0x20) z (ret z)))));
+  fun (beginRead : start) (Goal : Prop) (join :
+    (yes input -> P fault -> P run) ->
+    (no input -> fields -> no clean -> P invalid -> P run) ->
+    (no input -> fields -> yes clean -> yes overflow -> P invalid -> P run) ->
+    (no input -> fields -> yes clean -> no overflow -> output -> yes denied -> P fault -> P run) ->
+    (no input -> fields -> yes clean -> no overflow -> output -> no denied -> yes whole -> P (result eof) -> P run) ->
+    (no input -> fields -> yes clean -> no overflow -> output -> no denied -> no whole -> yes short -> P (result stop) -> P run) ->
+    (no input -> fields -> yes clean -> no overflow -> output -> no denied -> no whole -> no short -> P (result eof) -> P run) -> Goal) =>
+  let endpoint := fun (a b : V) => plus (page (plus a (sat b one))) one;
+  let pack := fun (a n : V) => write64 out z (sat n (page a)) (
+    write64 out (lit 0x8) z (write64 out (lit 0x10) z (
+    write64 out (lit 0x18) z (write64 out (lit 0x20) z (ret z)))));
+  let send := fun (a b : V) => eq b z (pack a eof)
+    (lt (endpoint a b) eof (pack a (endpoint a b)) (pack a eof));
+  let check := fun (a b v : V) => eq v z fault (send a b);
+  let dst := fun (a b : V) => permit out (lit 0x28) one (check a b);
+  let bound := fun (a b : V) => lt (sat (lit 0xffffffffffffffff) a) (sat b one) invalid (dst a b);
+  let options := fun (a b : V) => clean (bound a b) invalid;
+  let load := read64 range z (fun (a : V) => read64 range (lit 0x8) (options a));
+  let read := fun (v : V) => eq v z fault load;
+  let clipped := short (result stop) (result eof);
+  (fun (got : no input -> fields -> P (options off len) -> P run) =>
+  (fun (ok : no input -> fields -> yes clean -> no overflow -> output -> P (check off len w) -> P run) =>
+  join
+    (fun (a : yes input) (p : P fault) => beginRead read (a fault load p))
+    (fun (a : no input) (b : fields) (c : no clean) (p : P invalid) => got a b (c (bound off len) invalid p))
+    (fun (a : no input) (b : fields) (c : yes clean) (d : yes overflow) (p : P invalid) =>
+      got a b (c (bound off len) invalid (d invalid (dst off len) p)))
+    (fun (a : no input) (b : fields) (c : yes clean) (d : no overflow) (e : output) (f : yes denied) (p : P fault) =>
+      ok a b c d e (f fault (send off len) p))
+    (fun (a : no input) (b : fields) (c : yes clean) (d : no overflow) (e : output) (f : no denied)
+         (g : yes whole) (p : P (result eof)) => ok a b c d e (f fault (send off len) (g (result eof) clipped p)))
+    (fun (a : no input) (b : fields) (c : yes clean) (d : no overflow) (e : output) (f : no denied)
+         (g : no whole) (j : yes short) (p : P (result stop)) =>
+      ok a b c d e (f fault (send off len) (g (result eof) clipped (j (result stop) (result eof) p))))
+    (fun (a : no input) (b : fields) (c : yes clean) (d : no overflow) (e : output) (f : no denied)
+         (g : no whole) (j : no short) (p : P (result eof)) =>
+      ok a b c d e (f fault (send off len) (g (result eof) clipped (j (result stop) (result eof) p)))))
+  (fun (a : no input) (b : fields) (c : yes clean) (d : no overflow) (e : output)
+      (p : P (check off len w)) => got a b (c (bound off len) invalid
+      (d invalid (dst off len) (e (check off len) p)))))
+  (fun (a : no input) (b : fields) (p : P (options off len)) =>
+    beginRead read (a fault load (b options p)))
+
+# The first branch routes exactly syscall 165, independent of the fallback.
+def LBMR : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup resolve : V -> (V -> R) -> R)
+    (pathAt : V -> V -> V -> (V -> R) -> R)
+    (mount : V -> (V -> R) -> R) (advice : V -> V -> (V -> R) -> R) (cache copyRange : V -> (V -> R) -> R)
+    (selfIO : V -> V -> (V -> R) -> R)
+    (report : V -> V -> V -> (V -> R) -> R)
+    (vectors : V -> V -> (V -> R) -> R) (ns frame : V) (P : R -> Prop)
+    (route : forall (other : V -> R), P (read64 frame (lit 0x70) (fun (op : V) =>
+      eq op (lit 0xa5) (mount frame ret) (other op)))),
+  P (PSC5 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    lookup resolve pathAt mount advice cache copyRange selfIO report vectors ns frame)
+
+theorem BootMountRoute : LBMR :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup resolve : V -> (V -> R) -> R)
+    (pathAt : V -> V -> V -> (V -> R) -> R)
+    (mount : V -> (V -> R) -> R) (advice : V -> V -> (V -> R) -> R) (cache copyRange : V -> (V -> R) -> R)
+    (selfIO : V -> V -> (V -> R) -> R)
+    (report : V -> V -> V -> (V -> R) -> R)
+    (vectors : V -> V -> (V -> R) -> R) (ns frame : V) (P : R -> Prop)
+    (route : forall (other : V -> R), P (read64 frame (lit 0x70) (fun (op : V) =>
+      eq op (lit 0xa5) (mount frame ret) (other op)))) =>
+  route (StoreOther V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    lookup resolve pathAt advice cache copyRange selfIO report vectors ns frame)

@@ -1,0 +1,285 @@
+import Frame
+import AioLaw
+
+system implements Architecture
+# Serialized calls. Opaque syscall handles only (no userspace ring mapping).
+# Sequence then 24 slots: pid, token, head, used, 16 io_events.
+space aioPool 13064
+
+proc aioFind pid token
+local p stop v
+p = addr aioPool
+stop = p + 13064
+p = p + 8
+scan:
+if p >= stop goto absent
+v = load64 p
+if v != pid goto next
+v = load64 p 8
+if v == token goto found
+next:
+p = p + 544
+goto scan
+found:
+return p
+absent:
+return 0
+end
+
+proc aioDrop pid
+local p stop v
+p = addr aioPool
+stop = p + 13064
+p = p + 8
+scan:
+if p >= stop goto done
+v = load64 p
+if v != pid goto next
+store64 p 0
+store64 p 0 8
+next:
+p = p + 544
+goto scan
+done:
+return 0
+end
+
+proc aioSetup n out
+local p pool id t
+n = n & 0xffffffff
+t = call userOk out 8 0
+if t == 0 goto fault
+t = load64 out
+if t != 0 goto bad
+if n == 0 goto bad
+if n > 16 goto full
+t = call userOk out 8 1
+if t == 0 goto fault
+p = call aioFind 0 0
+if p == 0 goto full
+pool = addr aioPool
+id = load64 pool
+if id >= 0x7fffffffffffffff goto full
+id = id + 1
+store64 pool id
+t = call taskPid
+store64 p t
+store64 p id 8
+store64 p 0 16
+store64 p 0 24
+store64 out id
+return 0
+bad:
+return 0xffffffffffffffea
+full:
+return 0xfffffffffffffff5
+fault:
+return 0xfffffffffffffff2
+end
+
+# Access errors reject submission. Transfer errors are completion results.
+proc aioTransfer cb op event
+local t desc buf n pos
+t = load32 cb 20
+desc = call fdEntry t
+if desc == 0 goto badfd
+t = load64 desc 24
+if t != 0 goto unsupported
+t = load64 desc
+t = load64 t 8
+if t == 0 goto unsupported
+t = load64 desc 16
+t = t & 3
+if t == 2 goto ok
+if t != op goto badfd
+ok:
+buf = load64 cb 24
+n = load64 cb 32
+if n >= 0x8000000000000000 goto bad
+pos = load64 cb 40
+if pos >= 0x8000000000000000 goto bad
+t = load64 cb
+store64 event t
+store64 event cb 8
+store32 cb 0 8
+op = op + 17
+t = call fdIO desc op buf n pos
+store64 event t 16
+store64 event 0 24
+return 0
+badfd:
+return 0xfffffffffffffff7
+unsupported:
+return 0xffffffffffffffa1
+bad:
+return 0xffffffffffffffea
+end
+
+proc aioPush p cb
+local used t op
+used = load64 p 24
+if used >= 16 goto full
+t = call userOk cb 64 0
+if t == 0 goto fault
+t = call userOk cb 64 1
+if t == 0 goto fault
+t = load64 cb 48
+if t != 0 goto bad
+t = load32 cb 12
+if t != 0 goto unsupported
+t = load32 cb 56
+if t != 0 goto unsupported
+op = load16 cb 16
+if op > 1 goto unsupported
+t = load64 p 16
+t = t + used
+t = t & 15
+t = t * 32
+t = t + 32
+t = p + t
+t = call aioTransfer cb op t
+if t != 0 goto failed
+used = used + 1
+store64 p used 24
+failed:
+return t
+bad:
+return 0xffffffffffffffea
+unsupported:
+return 0xffffffffffffffa1
+fault:
+return 0xfffffffffffffff2
+full:
+return 0xfffffffffffffff5
+end
+
+proc aioSubmit p n vec
+local i t
+if n >= 0x8000000000000000 goto bad
+i = 0
+scan:
+if i >= n goto done
+t = call userOk vec 8 0
+if t == 0 goto fault
+t = load64 vec
+t = call aioPush p t
+if t != 0 goto failed
+vec = vec + 8
+i = i + 1
+goto scan
+fault:
+t = 0xfffffffffffffff2
+failed:
+if i == 0 goto error
+done:
+return i
+error:
+return t
+bad:
+return 0xffffffffffffffea
+end
+
+proc aioDrain p n out
+local head used t i
+used = load64 p 24
+if n <= used goto ready
+n = used
+ready:
+if n == 0 goto done
+t = n * 32
+t = call userOk out t 1
+if t == 0 goto fault
+head = load64 p 16
+i = 0
+scan:
+t = head * 32
+t = t + 32
+t = p + t
+call kCopy out t 32
+out = out + 32
+head = head + 1
+head = head & 15
+i = i + 1
+if i < n goto scan
+used = used - n
+store64 p head 16
+store64 p used 24
+done:
+return n
+fault:
+return 0xfffffffffffffff2
+end
+
+proc aioGet p low n frame
+local t time ns
+if n >= 0x8000000000000000 goto bad
+if low > n goto bad
+time = load64 frame Frame_r8
+if time == 0 goto wait
+t = call userOk time 16 0
+if t == 0 goto fault
+ns = load64 time 8
+if ns >= 1000000000 goto bad
+t = load64 time
+if t >= 0x8000000000000000 goto bad
+if t != 0 goto wait
+if ns == 0 goto drain
+wait:
+t = load64 p 24
+if low > t goto unsupported
+drain:
+t = load64 frame Frame_r10
+t = call aioDrain p n t
+return t
+unsupported:
+return 0xffffffffffffffa1
+bad:
+return 0xffffffffffffffea
+fault:
+return 0xfffffffffffffff2
+end
+
+proc aioCall frame
+local op a b c p t
+op = load64 frame Frame_rax
+a = load64 frame Frame_rdi
+b = load64 frame Frame_rsi
+if op == 206 goto setup
+t = call taskPid
+p = call aioFind t a
+if p == 0 goto bad
+if op == 207 goto destroy
+c = load64 frame Frame_rdx
+if op == 209 goto submit
+if op == 210 goto cancel
+if op == 208 goto get
+if op != 333 goto unknown
+t = load64 frame Frame_r9
+if t != 0 goto unsupported
+get:
+t = call aioGet p b c frame
+return t
+submit:
+t = call aioSubmit p b c
+return t
+setup:
+t = call aioSetup a b
+return t
+destroy:
+store64 p 0
+store64 p 0 8
+return 0
+cancel:
+# All accepted operations have already completed, none are pending.
+t = b + 8
+t = call userOk t 4 0
+if t == 0 goto fault
+bad:
+return 0xffffffffffffffea
+fault:
+return 0xfffffffffffffff2
+unsupported:
+return 0xffffffffffffffa1
+unknown:
+return 0xffffffffffffffda
+end

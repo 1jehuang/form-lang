@@ -1,29 +1,77 @@
-import PollFlow
+import PollHandleLaw
+import SelectLaw
+import PollMaskLaw
 import Frame
 
 system implements Architecture
-# Single CPU, interrupts disabled. Stage outputs until success, never across retries.
+# Serialized supervisor, interrupts disabled. Stage outputs until success, never across retries.
 space pollResults 512
 const pollForever 0xffffffffffffffff
 
 proc fdReady desc
 local kind bits access
 if desc == 0 goto invalid
-access = load64 desc 16
-access = access & 0x200000
-if access != 0 goto invalid
 kind = load64 desc 24
+if kind == 17 goto ready
+if kind == 18 goto ready
+if kind == 4 goto randomReady
+if kind == 12 goto signalReady
+if kind == 13 goto processReady
+if kind == 14 goto notifyReady
+if kind == 15 goto queueReady
+if kind == 24 goto postReady
+if kind == 25 goto nlReady
+if kind == 16 goto udpReady
 if kind == 11 goto loopback
 if kind == 10 goto clock
 if kind == 9 goto stream
+if kind == 19 goto ringFd
+if kind == 20 goto ttyFd
+if kind == 21 goto ttyFd
+if kind == 22 goto ready
+if kind == 23 goto fifoFd
 if kind >= 7 goto eventFd
 if kind >= 5 goto pipeFd
 if kind == 1 goto input
 if kind == 2 goto output
 # Files and null/random devices: IN | RDNORM | OUT | WRNORM
+ready:
 return 0x145
+randomReady:
+bits = load64 desc 8
+if bits != 0 goto randomInput
+goto ready
+randomInput:
+return 0x41
 output:
 return 0x104
+ttyFd:
+bits = call ptyReady desc
+return bits
+ringFd:
+bits = call ringReady desc
+return bits
+signalReady:
+bits = call sdReady desc
+return bits
+notifyReady:
+bits = call watchReady desc
+return bits
+postReady:
+bits = call postReady desc
+return bits
+nlReady:
+bits = call nlReady desc
+return bits
+udpReady:
+bits = call udpReady desc
+return bits
+queueReady:
+bits = call mqReady desc
+return bits
+processReady:
+bits = call pdReady desc
+return bits
 loopback:
 bits = call flowReady desc
 return bits
@@ -35,6 +83,9 @@ bits = call localReady desc
 return bits
 pipeFd:
 bits = call pipeReady desc
+return bits
+fifoFd:
+bits = call fifoReady desc
 return bits
 input:
 # Opened console descriptions share the input cursor. A write-only
@@ -53,9 +104,9 @@ call burstBytes 0xf1000000
 bits = addr burstRecord
 bits = load64 bits
 consoleReady:
-if access != 2 goto ready
+if access != 2 goto consoleDone
 bits = bits | 0x104
-ready:
+consoleDone:
 return bits
 eventFd:
 bits = call eventReady desc
@@ -128,6 +179,22 @@ ok = 0 -% 14
 return ok
 end
 
+# Both select and pselect6 use syscall arguments 2, 3 and 4. The
+# fourth is R10, not RCX (which SYSCALL overwrites with the return PC).
+proc pollPick frame i
+local ptr
+if i == 0 goto reader
+if i == 1 goto writer
+ptr = load64 frame Frame_r10
+return ptr
+reader:
+ptr = load64 frame Frame_rsi
+return ptr
+writer:
+ptr = load64 frame Frame_rdx
+return ptr
+end
+
 # Kernel scratch holds three 256-bit sets, initially copied from userspace.
 proc pollSets frame n ticks
 local bytes base slot ptr i ok fd bit p requested desc bits count mask word
@@ -139,16 +206,7 @@ call kZero base 96
 i = 0
 prepare:
 if i == 3 goto prepared
-if i == 0 goto prepareRead
-if i == 1 goto prepareWrite
-ptr = load64 frame Frame_r10
-goto preparePtr
-prepareRead:
-ptr = load64 frame Frame_rsi
-goto preparePtr
-prepareWrite:
-ptr = load64 frame Frame_rdx
-preparePtr:
+ptr = call pollPick frame i
 if ptr == 0 goto nextSet
 ok = call pollBuffer ptr bytes
 if ok == 0 goto fault
@@ -179,7 +237,6 @@ if requested != 0 goto ready
 desc = call fdEntry fd
 if desc == 0 goto badFd
 bits = call fdReady desc
-if bits == 32 goto badFd
 requested = 1
 ready:
 # read: IN, RDNORM, RDBAND, HUP, ERR. write: OUT, WRNORM, WRBAND, ERR.
@@ -210,16 +267,7 @@ publish:
 i = 0
 copySet:
 if i == 3 goto done
-if i == 0 goto publishRead
-if i == 1 goto publishWrite
-ptr = load64 frame Frame_r10
-goto publishPtr
-publishRead:
-ptr = load64 frame Frame_rsi
-goto publishPtr
-publishWrite:
-ptr = load64 frame Frame_rdx
-publishPtr:
+ptr = call pollPick frame i
 if ptr == 0 goto skip
 slot = i * 32
 slot = slot + base
@@ -239,8 +287,65 @@ ok = 0 -% 14
 return ok
 end
 
+# The saved mask is per task. Never reread a user mask on a retry.
+proc pollMask frame nr
+local sig r state current pair size
+state = addr sigState
+r = load64 state 40
+if r != 0 goto accept
+if nr == 271 goto direct
+if nr != 270 goto accept
+pair = load64 frame Frame_r9
+if pair == 0 goto accept
+r = call userOk pair 16 0
+if r == 0 goto fault
+sig = load64 pair
+if sig == 0 goto accept
+size = load64 pair 8
+goto validate
+direct:
+sig = load64 frame Frame_r10
+if sig == 0 goto accept
+size = load64 frame Frame_r8
+validate:
+if size != 8 goto invalid
+r = call userOk sig 8 0
+if r == 0 goto fault
+r = load64 sig
+r = r & 0xfffffffffffbfeff
+current = load64 state
+store64 state current 48
+store64 state 1 40
+store64 state r
+accept:
+return 0
+invalid:
+r = 0 -% 22
+return r
+fault:
+r = 0 -% 14
+return r
+end
+
+# Only an armed TASK_RETRY enters signalSuspend. Delivery owns EINTR.
+proc pollEnd frame r
+local p t
+p = addr sigState
+t = load64 p 40
+if t == 0 goto report
+if r == 0xfffffffffffff000 goto rescan
+t = load64 p 48
+store64 p t
+store64 p 0 40
+report:
+return r
+rescan:
+r = call signalSuspend frame
+return r
+end
+
 proc pollCall frame
-local nr n ptr timeout ticks mask size ok sec frac unit limit result
+local nr n ptr timeout ticks ok sec frac unit limit result
 nr = load64 frame Frame_rax
 ptr = load64 frame Frame_rdi
 n = load64 frame Frame_rsi
@@ -264,28 +369,12 @@ goto array
 ppollArgs:
 if n > 256 goto invalid
 timeout = load64 frame Frame_rdx
-mask = load64 frame Frame_r10
-size = load64 frame Frame_r8
-goto checkMask
+goto checkTime
 selectArgs:
 n = load64 frame Frame_rdi
 n = n & 0xffffffff
 if n > 256 goto invalid
 timeout = load64 frame Frame_r8
-if nr == 23 goto checkTime
-mask = load64 frame Frame_r9
-if mask == 0 goto checkTime
-ok = call userOk mask 16 0
-if ok == 0 goto fault
-size = load64 mask 8
-mask = load64 mask
-checkMask:
-if mask == 0 goto checkTime
-if size != 8 goto invalid
-ok = call userOk mask 8 0
-if ok == 0 goto fault
-mask = load64 mask
-if mask != 0 goto unsupported
 checkTime:
 if timeout == 0 goto dispatch
 ok = call userOk timeout 16 0
@@ -311,6 +400,8 @@ fits:
 ticks = sec * 100
 ticks = ticks + frac
 dispatch:
+result = call pollMask frame nr
+if result != 0 goto done
 if nr == 271 goto array
 result = call pollSets frame n ticks
 goto finish
@@ -324,14 +415,12 @@ ok = call userOk timeout 16 1
 if ok == 0 goto done
 call kZero timeout 16
 done:
+result = call pollEnd frame result
 return result
 invalid:
 result = 0 -% 22
-return result
+goto done
 fault:
 result = 0 -% 14
-return result
-unsupported:
-result = 0 -% 95
-return result
+goto done
 end

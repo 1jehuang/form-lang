@@ -2,9 +2,10 @@ import IdentityFlow
 import Samples
 
 system implements Architecture
-# Only a checked initramfs in an ordinary VM starts with guest uid/gid 0.
-# The paired mode always has priority, including over a stale marker.
-proc kCredential
+# Paired workers must never inherit the archive's boot identity. All UID
+# and GID consumers (including signal metadata and SO_PEERCRED) use this
+# same path. Only an ordinary VM delegates to the checked image header.
+proc imageUid
 local p mode initrd
 p = addr arena
 mode = load64 p 48
@@ -13,7 +14,8 @@ if mode != 0 goto single
 initrd = load64 p 72
 if initrd == 1 goto boot
 single:
-return 1000
+mode = call imageOwner
+return mode
 worker:
 return 10001
 boot:
@@ -33,7 +35,7 @@ v = load64 t 8
 if v == tid goto yes
 next:
 i = i + 1
-if i < 64 goto scan
+if i < 256 goto scan
 return 0
 current:
 t = call taskSelf
@@ -59,10 +61,109 @@ v = load64 t Job_sid
 if v == sid goto found
 next:
 i = i + 1
-if i < 64 goto scan
+if i < 256 goto scan
 return 0
 found:
 return 1
+end
+
+# The real, effective and saved slots coincide. No namespace remapping.
+proc identitySet real effective saved
+local err
+err = call imageUid
+if real == err goto second
+if real != 0xffffffff goto denied
+second:
+if effective == err goto third
+if effective != 0xffffffff goto denied
+third:
+if saved == err goto done
+if saved != 0xffffffff goto denied
+done:
+return 0
+denied:
+err = 0 -% 1
+return err
+end
+
+proc identityEmpty a b c d
+local bits err
+bits = a | b
+bits = bits | c
+bits = bits | d
+if bits == 0 goto empty
+err = 0 -% 1
+return err
+empty:
+return 0
+end
+
+# Linux capability ABI v1 (one triple), v2/v3 (two triples).
+# Every task starts and remains without effective, permitted or inheritable
+# capabilities. Reject nonempty requests, including reserved high bits.
+proc identityCaps n header data
+local ok version len pid t a b c d err
+ok = call userOk header 4 0
+if ok == 0 goto fault
+version = load32 header
+len = 12
+if version == 0x19980330 goto known
+len = 24
+if version == 0x20071026 goto known
+if version == 0x20080522 goto known
+ok = call userOk header 4 1
+if ok == 0 goto fault
+store32 header 0x20080522
+if n != 125 goto invalid
+if data == 0 goto done
+goto invalid
+known:
+if n != 125 goto target
+if data == 0 goto done
+target:
+ok = call userOk header 8 0
+if ok == 0 goto fault
+pid = load32 header 4
+if n == 125 goto get
+if pid == 0 goto inspect
+t = call taskSelf
+t = load64 t 8
+if pid != t goto denied
+inspect:
+ok = call userOk data len 0
+if ok == 0 goto fault
+a = load64 data
+b = load32 data 8
+c = 0
+d = 0
+if len == 12 goto decide
+c = load32 data 12
+d = load64 data 16
+decide:
+err = call identityEmpty a b c d
+return err
+done:
+return 0
+get:
+if pid > 0x7fffffff goto invalid
+t = call identityTask pid
+if t == 0 goto missing
+ok = call userOk data len 1
+if ok == 0 goto fault
+call kZero data len
+return 0
+missing:
+err = 0 -% 3
+return err
+denied:
+err = 0 -% 1
+return err
+invalid:
+err = 0 -% 22
+return err
+fault:
+err = 0 -% 14
+return err
 end
 
 proc identityCall frame
@@ -71,6 +172,17 @@ n = load64 frame Frame_rax
 a = load64 frame Frame_rdi
 b = load64 frame Frame_rsi
 id = a & 0xffffffff
+if n == 105 goto single
+if n == 106 goto single
+if n == 113 goto pair
+if n == 114 goto pair
+if n == 116 goto denied
+if n == 117 goto triple
+if n == 119 goto triple
+if n == 122 goto previous
+if n == 123 goto previous
+if n == 125 goto caps
+if n == 126 goto caps
 if n == 109 goto job
 if n == 111 goto job
 if n == 112 goto job
@@ -86,7 +198,38 @@ if n == 146 goto bounds
 if n == 147 goto bounds
 if n == 148 goto sched
 if n == 157 goto control
+if n == 135 goto abi
+if n == 251 goto abi
+if n == 252 goto abi
 err = 0 -% 38
+return err
+
+abi:
+b = b & 0xffffffff
+c = load64 frame Frame_rdx
+c = c & 0xffffffff
+err = call identityAbi n id b c
+return err
+
+# setfsuid/setfsgid always return the previous value, even on refusal.
+previous:
+err = call imageUid
+return err
+single:
+if id == 0xffffffff goto invalid
+b = 0xffffffff
+pair:
+c = 0xffffffff
+goto request
+triple:
+c = load64 frame Frame_rdx
+c = c & 0xffffffff
+request:
+b = b & 0xffffffff
+err = call identitySet id b c
+return err
+caps:
+err = call identityCaps n a b
 return err
 
 job:
@@ -146,17 +289,17 @@ groups:
 if id > 0x7fffffff goto invalid
 return 0
 ids:
+p = call imageUid
 c = load64 frame Frame_rdx
-id = call kCredential
 ok = call userOk a 4 1
 if ok == 0 goto fault
-store32 a id
+store32 a p
 ok = call userOk b 4 1
 if ok == 0 goto fault
-store32 b id
+store32 b p
 ok = call userOk c 4 1
 if ok == 0 goto fault
-store32 c id
+store32 c p
 return 0
 
 priority:
@@ -165,8 +308,8 @@ if id > 2 goto invalid
 if b == 0 goto nice
 if id == 0 goto process
 if id == 1 goto pg
-id = call kCredential
-if b != id goto missing
+p = call imageUid
+if b != p goto missing
 goto nice
 pg:
 ok = call identityGroup b 0
@@ -220,6 +363,10 @@ store64 b 10000000 8
 return 0
 
 control:
+# PR_GET_KEEPCAPS and PR_GET_SECUREBITS
+if id == 7 goto done
+if id == 27 goto done
+if id > 16 goto security
 t = call taskSelf
 t = t + 104
 if id == 15 goto setName
@@ -228,6 +375,12 @@ ok = call userOk b 16 1
 if ok == 0 goto fault
 call kCopy b t 16
 return 0
+security:
+c = load64 frame Frame_rdx
+p = load64 frame Frame_r10
+t = load64 frame Frame_r8
+err = call identitySecurity id b c p t
+return err
 setName:
 # Validate through NUL or truncation before modifying the task.
 len = 0
@@ -255,4 +408,100 @@ return err
 fault:
 err = 0 -% 14
 return err
+end
+
+# Personality zero only. Priority is per-thread metadata, not a service
+# guarantee. Clone copies this word between the saved frame and FXSAVE.
+proc identityAbi nr which who value
+local target self base err
+if nr == 135 goto personality
+if which == 2 goto unsupported
+if which == 3 goto unsupported
+if which != 1 goto invalid
+target = call identityTask who
+if target == 0 goto missing
+self = call taskSelf
+if target != self goto denied
+if nr == 252 goto get
+if nr != 251 goto invalid
+if value == 0 goto set
+if value < 8192 goto invalid
+if value < 16384 goto denied
+if value > 32767 goto invalid
+# Only the low three level bits of BE and IDLE. No I/O hints.
+base = value & 0xfffffff8
+if base == 16384 goto set
+if base != 24576 goto unsupported
+set:
+store64 self value 488
+return 0
+get:
+base = load64 self 488
+return base
+personality:
+if which == 0 goto unchanged
+if which != 0xffffffff goto denied
+unchanged:
+return 0
+missing:
+err = 0 -% 3
+return err
+denied:
+err = 0 -% 1
+return err
+unsupported:
+err = 0 -% 95
+return err
+invalid:
+err = 0 -% 22
+return err
+end
+
+# Immutable empty bounding and ambient sets through CAP_CHECKPOINT_RESTORE.
+# Only IS_SET for ambient. The aligned policy pointer shares a word with NNP.
+# Clone copies [128,1024), including this thread word beyond the saved frame.
+proc identitySecurity op b c d e
+local t result
+if op == 21 goto mode
+if op == 22 goto filter
+if op == 23 goto bounding
+if d != 0 goto invalid
+if e != 0 goto invalid
+if op == 47 goto ambient
+if c != 0 goto invalid
+if op == 38 goto enable
+if op != 39 goto invalid
+if b != 0 goto invalid
+t = call taskSelf
+result = load64 t 496
+result = result & 1
+return result
+enable:
+if b != 1 goto invalid
+t = call taskSelf
+result = load64 t 496
+result = result | 1
+store64 t result 496
+return 0
+mode:
+t = call taskSelf
+result = load64 t 496
+if result > 1 goto filtered
+return 0
+filtered:
+return 2
+filter:
+if b != 2 goto invalid
+result = call guardAdmin 1 0 c
+return result
+ambient:
+if b != 1 goto invalid
+if c > 40 goto invalid
+return 0
+bounding:
+if b > 40 goto invalid
+return 0
+invalid:
+result = 0 -% 22
+return result
 end

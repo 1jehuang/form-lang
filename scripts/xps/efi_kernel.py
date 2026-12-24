@@ -10,10 +10,14 @@ if __package__:
 else:
     from guest_build import run
 
-PROFILE = '782e18b495ee3fcc4a42ef2215dc9987da1d2c400f0a8df57e12b9ddd4c2c68e'
+# Match the checked EfiLoad low reservation. The separate 192 MiB high
+# arena is not part of the firmware image and starts at or above 4 MiB.
+LOW_BASE = 0x100000
+LOW_BYTES = 512 * 4096
+PROFILE = '3974d24d8afa48bd1f36098c5ced9fc0f53d81bab6033c66d04c7e49778fd376'
 MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'NvQueue', 'NvController', 'RootGpt', 'BtMap', 'BtFile', 'RootDigest',
            'ZBits', 'ZFse', 'ZTables', 'ZTree', 'ZLiterals', 'ZEmit', 'ZSequences', 'ZContent', 'ZFrame', 'RootBoot')
-DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiLayout', 'EfiRamPlan', 'NvQueuePlan', 'NvPlan', 'RootGptPlan',
+DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiWindow', 'EfiLayout', 'EfiRamPlan', 'NvQueuePlan', 'NvPlan', 'RootGptPlan',
         'BtMapFlow', 'BtFilePlan', 'RootDigestPlan', 'ZBitsPlan', 'ZFsePlan', 'ZTablesPlan', 'ZTreePlan',
         'ZLiteralsPlan', 'ZEmitPlan', 'ZSequencesPlan', 'ZContentPlan', 'ZFramePlan', 'RootPlan')
 # After relocation, only the pointer at .rodata+0 must be fixed up by
@@ -31,7 +35,7 @@ LINKED = 2927
 # report together, separated by NULs (none of the parts are binary).
 # The independently checked ELF, ABI relocation and PE links still apply.
 WORK = {
-    'EfiProfile': 'f6bb321854319b408f484fbe6c9a720e27943f67a757871e3d4d5e00020d7817',
+    'EfiProfile': '89450300ad27f2dc05e4e8b1bbb238610d8ede3e4ed8ed2b0ea5059063812d65',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
     'MountContract': '4d189b3138416fcb6e65b70c67c4a99588955ba0ae163a26e73ddf81274633df',
     'SocketContract': 'd6c9f3bd204ebee15a5d881093f2f99a0559671d8f4a84aa9231ec9de09e4fa9',
@@ -260,21 +264,26 @@ def runtime_observer(root, work):
 
 
 def supervisor(pkg):
-    """Materialize exactly the normal builder's low 1 MiB supervisor, including zero BSS."""
+    """Materialize exactly the normal builder's low 2 MiB supervisor, including zero BSS."""
     path = pkg / 'form-kernel.elf'
     image = path.read_bytes()
     boundaries = tuple(map(int, run(pkg, pkg / 'seal', data=image).split()))
     run(pkg, 'bash', pkg.parents[1] / 'scripts/kernel/check-link.sh', path)
     require(path.read_bytes() == image and unpack_from('<I', image, 24)[0] == 0x10000c,
             'changed supervisor or wrong Multiboot entry')
-    flat = bytearray(0x100000)
-    end = 0x100000
+    return _flat_image(image, boundaries)
+
+
+def _flat_image(image, boundaries):
+    # Include the full memory extent, not just the small file-backed prefix.
+    flat = bytearray(LOW_BYTES)
+    end = LOW_BASE
     for slot, flags in enumerate((5, 4, 6), 1):
         kind, off, va, pa, size, mem, mode, align = unpack_from('<8I', image, 52 + 32 * slot)
         require(kind == 1 and va == pa == (end + 4095) & ~4095 and mode == flags and
                 align == 4096 and 0 < size <= mem and off + size <= len(image) and
-                pa + mem <= 0x200000, 'supervisor cannot fit the reserved window')
-        start = pa - 0x100000
+                pa + mem <= LOW_BASE + LOW_BYTES, 'supervisor cannot fit the reserved window')
+        start = pa - LOW_BASE
         flat[start:start+size] = image[off:off+size]
         end = pa + mem
         if slot == 2:
@@ -319,7 +328,7 @@ def check_pe(image, text, bundle):
 
 
 def application(d, checked_loader, flat, initrd, *, expanded=None):
-    require(len(flat) == 0x100000 and 0 < len(initrd) <= 64 << 20, 'invalid EFI payload length')
+    require(len(flat) == LOW_BYTES and 0 < len(initrd) <= 64 << 20, 'invalid EFI payload length')
     text, asm = checked_loader
     # Both boot transports authenticate the exact carrier. A compressed
     # fixture must also match the independently generated newc bytes.
@@ -329,7 +338,7 @@ def application(d, checked_loader, flat, initrd, *, expanded=None):
     if compressed:
         require(type(expanded) is bytes and 0 < len(expanded) <= 64 << 20, 'invalid expanded length')
         extra = pack('<Q', len(expanded)) + sha256(expanded).digest()
-    bundle = pack('<QQ', len(initrd), 0x100058) + flat + sha256(initrd).digest() + extra
+    bundle = pack('<QQ', len(initrd), 16 + LOW_BYTES + 72) + flat + sha256(initrd).digest() + extra
     (d / 'boot.s').write_bytes(asm)
     (d / 'payload.bin').write_bytes(bundle)
     run(d, 'clang', '-target', 'x86_64-pc-win32', '-c', 'boot.s', '-o', 'boot.obj')

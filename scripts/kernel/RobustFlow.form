@@ -2,7 +2,8 @@ import Words
 
 # Reject signed displacement overflow before checking alignment and read access.
 # Only an owner match permits the separately guarded OWNER_DIED write.
-def Plan_robustDeath (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# robustDeath
+def PRD (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -35,7 +36,8 @@ def Plan_robustDeath (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (lt node magnitude done (inspect (sat node magnitude)))
 
 # Detach before validation. The single 24-byte check covers all three header fields.
-def Plan_robustExit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# robustExit
+def PRE (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -55,7 +57,8 @@ def Plan_robustExit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (access head (lit 0x18) z (fun (ok : V) => eq ok z done start))))
 
 # Every stop, including an unreadable link, still considers the untagged pending node.
-def Plan_robustExit_walk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# robustExit / walk
+def JREw (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -81,7 +84,8 @@ def Plan_robustExit_walk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   eq left z finish (eq node head finish (readable node finish advance))
 
 # Zero and explicit self use TLS, never the saved head in the task table.
-def Plan_robustGet (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# robustGet
+def PRG (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -98,7 +102,8 @@ def Plan_robustGet (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         eq tid mine localHead (read64 self (lit 0x10) (fun (group : V) => scan frame tid group z))))))
 
 # A live matching task outside the caller's group is denied, not skipped.
-def Plan_robustGet_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# robustGet / scan
+def JRGs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -109,7 +114,7 @@ def Plan_robustGet_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let z := lit 0x0;
   let missing := ret (lit 0xfffffffffffffffd);
   let skip := scan frame tid group (plus i (lit 0x1));
-  lt i (lit 0x40) (atIndex i (fun (task : V) =>
+  lt i (lit 0x100) (atIndex i (fun (task : V) =>
     let authorize := read64 task (lit 0x10) (fun (peer : V) =>
       eq peer group (read64 task (lit 0x88) (fun (head : V) => output frame head))
         (ret (lit 0xffffffffffffffff)));
@@ -118,7 +123,8 @@ def Plan_robustGet_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       eq state z skip (eq state (lit 0x4) skip (eq state (lit 0x5) skip identify)))))) missing
 
 # Length is committed even if the second destination subsequently faults.
-def Plan_robustGet_output (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# robustGet / output
+def JRGo (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -132,3 +138,70 @@ def Plan_robustGet_output (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     access ptr (lit 0x8) (lit 0x1) (fun (ok : V) => eq ok z fault (write64 ptr z value rest));
   read64 frame (lit 0x58) (fun (len : V) =>
     read64 frame (lit 0x50) (fun (out : V) => put len (lit 0x18) (put out head (ret z))))
+
+# Linux x86-64 legacy register/unregister. Reject extensions before reading TLS.
+# rseqCall
+def PRC2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpus current : (V -> R) -> R) (access : V -> V -> V -> (V -> R) -> R)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let size := lit 0x20;
+  let low := fun (x : V) => band x (lit 0xffffffff);
+  let invalid := ret (lit 0xffffffffffffffea);
+  let fault := ret (lit 0xfffffffffffffff2);
+  let change := fun (flags area sig t : V) =>
+    let checked := fun (next : R) => access area size one (fun (ok : V) => eq ok z fault next);
+    let fresh := eq flags z (eq (band area (lit 0x1f)) z
+      (checked (write64 area (lit 0x8) z (write64 area (lit 0x10) z
+        (write32 area (lit 0x18) z (write64 area z z
+          (write64 t (lit 0x1d0) sig (write64 t (lit 0x1c8) area (ret z)))))))) invalid) invalid;
+    let reset := checked (write64 area z (lit 0xffffffff00000000)
+      (write32 area (lit 0x14) z (write32 area (lit 0x18) z
+        (write64 t (lit 0x1c8) z (write64 t (lit 0x1d0) z (ret z))))));
+    read64 t (lit 0x1c8) (fun (prior : V) => eq prior z fresh
+      (eq prior area (read64 t (lit 0x1d0) (fun (saved : V) => eq saved sig
+        (eq flags z (ret (lit 0xfffffffffffffff0)) reset) (ret (lit 0xffffffffffffffff)))) invalid));
+  cpus (fun (n : V) => eq n one (read64 frame (lit 0x50) (fun (len : V) =>
+    eq (low len) size (read64 frame (lit 0x58) (fun (bits : V) =>
+      lt one (low bits) invalid (read64 frame (lit 0x48) (fun (area : V) =>
+        read64 frame (lit 0x28) (fun (sig : V) => current (change (low bits) area (low sig))))))) invalid))
+    (ret (lit 0xffffffffffffffda)))
+
+# rseqInterrupt
+def PRI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (access : V -> V -> V -> (V -> R) -> R)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let top := lit 0x800000000000;
+  let ip := lit 0x88;
+  let done := ret z;
+  let bad := ret one;
+  let checked := fun (addr size mode : V) (next : R) =>
+    access addr size mode (fun (ok : V) => eq ok z bad next);
+  let validate := fun (t area start span target : V) =>
+    let stop := plus start span;
+    let fix := write64 area (lit 0x8) z (read64 frame ip (fun (pc : V) =>
+      lt pc start done (lt pc stop (write64 frame ip target done) done)));
+    let sig := sat target (lit 0x4);
+    let outside := lt target (lit 0x4) bad (checked sig (lit 0x5) z
+      (read32 sig z (fun (actual : V) => read64 t (lit 0x1d0) (fun (saved : V) =>
+        eq actual saved fix bad))));
+    lt start (lit 0x400000) bad (lt start top (lt span (sat top start)
+      (lt target start outside (lt target stop bad outside)) bad) bad);
+  let inspect := fun (t area cs : V) => eq cs z done (eq (band cs (lit 0x1f)) z
+    (checked cs (lit 0x20) z (read64 cs z (fun (version : V) => eq version z
+      (read64 cs (lit 0x8) (fun (start : V) => read64 cs (lit 0x10) (fun (span : V) =>
+        read64 cs (lit 0x18) (validate t area start span)))) bad))) bad);
+  current (fun (t : V) => read64 t (lit 0x1c8) (fun (area : V) => eq area z done
+    (checked area (lit 0x20) one (read32 area (lit 0x10) (fun (flags : V) =>
+      eq flags z (read64 area (lit 0x8) (inspect t area)) bad)))))

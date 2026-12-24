@@ -1,0 +1,609 @@
+import PostFlow
+
+# Trace safety of the actual architecture plans, for any interpreter
+# supporting these branch refinements. Assume serialization, stable reads,
+# trusted kernel addresses, zeroed fresh allocations, monotone generations,
+# and the fd, user-span, byte comparison and copy contracts. These laws
+# do not postulate progress of a blocking peer or Linux-wide equivalence.
+
+# A peer pointer is returned only with a matching, live lifetime stamp.
+# PostPairedLaw
+def LPP3 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (postForget : V -> (V -> R) -> R)
+    (s : V)
+    (S : R -> Prop) (p expected now : V) (Link Nonzero Equal : Prop)
+    (link : forall (k : V -> R), S (k p) -> S (read64 s (lit 0x8) k))
+    (present : forall (a : R), (Link -> S a) -> S (eq p (lit 0x0) (ret (wrap (lit 0x0) (lit 0x6b))) a))
+    (saved : forall (k : V -> R), Link -> S (k expected) -> S (read64 s (lit 0x10) k))
+    (current : forall (k : V -> R), Link -> S (k now) -> S (read64 p (lit 0x0) k))
+    (live : forall (a b : R), S a -> (Nonzero -> S b) -> S (eq now (lit 0x0) a b))
+    (matches : forall (a b : R), (Equal -> S a) -> S b -> S (eq now expected a b))
+    (paired : Link -> Nonzero -> Equal -> S (ret p))
+    (stale : Link -> S (postForget s (fun (v : V) => ret (wrap (lit 0x0) (lit 0x6f))))),
+    S (PPP6 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      postForget s)
+
+theorem PostPaired : LPP3 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (postForget : V -> (V -> R) -> R)
+    (s : V)
+    (S : R -> Prop) (p expected now : V) (Link Nonzero Equal : Prop)
+    (link : forall (k : V -> R), S (k p) -> S (read64 s (lit 0x8) k))
+    (present : forall (a : R), (Link -> S a) -> S (eq p (lit 0x0) (ret (wrap (lit 0x0) (lit 0x6b))) a))
+    (saved : forall (k : V -> R), Link -> S (k expected) -> S (read64 s (lit 0x10) k))
+    (current : forall (k : V -> R), Link -> S (k now) -> S (read64 p (lit 0x0) k))
+    (live : forall (a b : R), S a -> (Nonzero -> S b) -> S (eq now (lit 0x0) a b))
+    (matches : forall (a b : R), (Equal -> S a) -> S b -> S (eq now expected a b))
+    (paired : Link -> Nonzero -> Equal -> S (ret p))
+    (stale : Link -> S (postForget s (fun (v : V) => ret (wrap (lit 0x0) (lit 0x6f))))) =>
+    let lost := postForget s (fun (v : V) => ret (wrap (lit 0x0) (lit 0x6f)));
+    let check := fun (q stamp v : V) => eq v (lit 0x0) lost (eq v stamp (ret q) lost);
+    let test := fun (q stamp : V) => read64 q (lit 0x0) (check q stamp);
+    let next := fun (q : V) => read64 s (lit 0x10) (test q);
+    link (fun (q : V) => eq q (lit 0x0) (ret (wrap (lit 0x0) (lit 0x6b))) (next q))
+      (present (next p) (fun (l : Link) => saved (test p) l (current (check p expected) l
+        (live lost (eq now expected (ret p) lost) (stale l) (fun (z : Nonzero) =>
+          matches (ret p) lost (fun (e : Equal) => paired l z e) (stale l))))))
+
+# Revoke the readable prefix before making storage reusable.
+# PostReclaimLaw
+def LPR3 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (desc : V)
+    (S : R -> Prop) (owner : V) (Drained : Prop)
+    (lookup : forall (k : V -> R), S (k owner) -> S (read64 desc (lit 0x8) k))
+    (drain : forall (a : R), (Drained -> S a) -> S (write64 owner (lit 0x20) (lit 0x0) a))
+    (release : Drained -> S (write64 owner (lit 0x0) (lit 0x0) (ret (lit 0x0)))),
+    S (PPC16 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      desc)
+
+theorem PostReclaim : LPR3 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (desc : V)
+    (S : R -> Prop) (owner : V) (Drained : Prop)
+    (lookup : forall (k : V -> R), S (k owner) -> S (read64 desc (lit 0x8) k))
+    (drain : forall (a : R), (Drained -> S a) -> S (write64 owner (lit 0x20) (lit 0x0) a))
+    (release : Drained -> S (write64 owner (lit 0x0) (lit 0x0) (ret (lit 0x0)))) =>
+    lookup (fun (p : V) => write64 p (lit 0x20) (lit 0x0) (write64 p (lit 0x0) (lit 0x0) (ret (lit 0x0))))
+      (drain (write64 owner (lit 0x0) (lit 0x0) (ret (lit 0x0))) release)
+
+# Stage a complete name, then its length and generation, before publishing the pointer.
+def PostPublishLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (postAuto : V -> (V -> R) -> R)
+    (postForget : V -> (V -> R) -> R)
+    (postResolve : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> R)
+    (accept : V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (s p id : V)
+    (S : R -> Prop) (n : V) (Copied Named Stamped : Prop)
+    (extent : forall (k : V -> R), S (k n) -> S (read64 p (lit 0xb0) k))
+    (snapshot : forall (a : R), (Copied -> S a) -> S (kCopy (plus s (lit 0x180)) (plus p (lit 0x110)) n (fun (v : V) => a)))
+    (length : forall (a : R), Copied -> (Named -> S a) -> S (write64 s (lit 0xb8) n a))
+    (stamp : forall (a : R), Named -> (Stamped -> S a) -> S (write64 s (lit 0x10) id a))
+    (peer : Copied -> Named -> Stamped -> S (write64 s (lit 0x8) p (ret (lit 0x0)))),
+    S (JPC6p V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      kCopy postAuto postForget postResolve userOk resolve accept publish s p id)
+
+theorem PostPublish : PostPublishLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (postAuto : V -> (V -> R) -> R)
+    (postForget : V -> (V -> R) -> R)
+    (postResolve : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> R)
+    (accept : V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (s p id : V)
+    (S : R -> Prop) (n : V) (Copied Named Stamped : Prop)
+    (extent : forall (k : V -> R), S (k n) -> S (read64 p (lit 0xb0) k))
+    (snapshot : forall (a : R), (Copied -> S a) -> S (kCopy (plus s (lit 0x180)) (plus p (lit 0x110)) n (fun (v : V) => a)))
+    (length : forall (a : R), Copied -> (Named -> S a) -> S (write64 s (lit 0xb8) n a))
+    (stamp : forall (a : R), Named -> (Stamped -> S a) -> S (write64 s (lit 0x10) id a))
+    (peer : Copied -> Named -> Stamped -> S (write64 s (lit 0x8) p (ret (lit 0x0)))) =>
+    let done := write64 s (lit 0x8) p (ret (lit 0x0));
+    let save := write64 s (lit 0x10) id done;
+    let name := fun (v : V) => write64 s (lit 0xb8) v save;
+    extent (fun (v : V) => kCopy (plus s (lit 0x180)) (plus p (lit 0x110)) v (fun (w : V) => name v))
+      (snapshot (name n) (fun (c : Copied) => length save c (fun (w : Named) => stamp done w (peer c w))))
+
+# User receives at most the checked extent; truncation still reports the full size.
+# PostCopyLaw
+def LPC6 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (length : V -> V -> V -> V -> R)
+    (copy : V -> V -> V -> V -> V -> R)
+    (buf size name n len : V)
+    (S : R -> Prop) (rc : V) (Nonempty Writable : Prop)
+    (empty : forall (a : R), (Nonempty -> S a) -> S (eq len (lit 0x0) (write32 size (lit 0x0) n (ret (lit 0x0))) a))
+    (span : forall (k : V -> R), Nonempty -> S (k rc) -> S (userOk buf len (lit 0x1) k))
+    (valid : forall (a : R), (Writable -> S a) -> S (eq rc (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) a))
+    (transfer : Nonempty -> Writable -> S (kCopy buf name len (fun (w : V) => write32 size (lit 0x0) n (ret (lit 0x0))))),
+    S (JPN3c V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      kCopy userOk length copy buf size name n len)
+
+theorem PostCopy : LPC6 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (length : V -> V -> V -> V -> R)
+    (copy : V -> V -> V -> V -> V -> R)
+    (buf size name n len : V)
+    (S : R -> Prop) (rc : V) (Nonempty Writable : Prop)
+    (empty : forall (a : R), (Nonempty -> S a) -> S (eq len (lit 0x0) (write32 size (lit 0x0) n (ret (lit 0x0))) a))
+    (span : forall (k : V -> R), Nonempty -> S (k rc) -> S (userOk buf len (lit 0x1) k))
+    (valid : forall (a : R), (Writable -> S a) -> S (eq rc (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) a))
+    (transfer : Nonempty -> Writable -> S (kCopy buf name len (fun (w : V) => write32 size (lit 0x0) n (ret (lit 0x0))))) =>
+    let full := write32 size (lit 0x0) n (ret (lit 0x0));
+    let send := kCopy buf name len (fun (w : V) => full);
+    let check := fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) send;
+    empty (userOk buf len (lit 0x1) check) (fun (z : Nonempty) => span check z (valid send (transfer z)))
+
+# Only a complete, readable AF_UNIX address can reach the abstract or inode lookup.
+# PostResolveLaw
+def LPR4 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (postMatch : V -> V -> V -> (V -> R) -> R)
+    (unixPath : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (search : V -> V -> V -> R)
+    (s buf n : V)
+    (S : R -> Prop) (rc family first inode : V)
+    (Min Max Span Unix Abstract Path Exists Address : Prop)
+    (short : forall (a : R), (Min -> S a) -> S (lt n (lit 0x3) (ret (wrap (lit 0x0) (lit 0x16))) a))
+    (long : forall (a : R), (Max -> S a) -> S (lt (lit 0x6e) n (ret (wrap (lit 0x0) (lit 0x16))) a))
+    (checked : forall (k : V -> R), Min -> Max -> S (k rc) -> S (userOk buf n (lit 0x0) k))
+    (fault : forall (a : R), (Span -> S a) -> S (eq rc (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) a))
+    (head : forall (k : V -> R), Span -> S (k family) -> S (read16 buf (lit 0x0) k))
+    (domain : forall (a : R), (Unix -> S a) -> S (eq family (lit 0x1) a (ret (wrap (lit 0x0) (lit 0x16)))))
+    (prefix : forall (k : V -> R), Min -> Span -> Unix -> S (k first) -> S (read8 buf (lit 0x2) k))
+    (kind : forall (a b : R), (Abstract -> S a) -> (Path -> S b) -> S (eq first (lit 0x0) a b))
+    (names : Span -> Unix -> Abstract -> S (search buf n (lit 0x0)))
+    (resolve : forall (k : V -> R), Span -> Unix -> Path -> S (k inode) -> S (unixPath s (lit 0x2c) buf n (lit 0x0) k))
+    (some : forall (a : R), (Exists -> S a) -> S (eq inode (lit 0x0) (ret (wrap (lit 0x0) (lit 0x6f))) a))
+    (addressable : forall (a : R), (Address -> S a) -> S (lt (lit 0xffffffffffffefff) inode (ret inode) a))
+    (paths : Span -> Unix -> Path -> Exists -> Address -> S (search buf n inode)),
+    S (PPR12 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      postMatch unixPath userOk search s buf n)
+
+theorem PostResolve : LPR4 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (postMatch : V -> V -> V -> (V -> R) -> R)
+    (unixPath : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (search : V -> V -> V -> R)
+    (s buf n : V)
+    (S : R -> Prop) (rc family first inode : V)
+    (Min Max Span Unix Abstract Path Exists Address : Prop)
+    (short : forall (a : R), (Min -> S a) -> S (lt n (lit 0x3) (ret (wrap (lit 0x0) (lit 0x16))) a))
+    (long : forall (a : R), (Max -> S a) -> S (lt (lit 0x6e) n (ret (wrap (lit 0x0) (lit 0x16))) a))
+    (checked : forall (k : V -> R), Min -> Max -> S (k rc) -> S (userOk buf n (lit 0x0) k))
+    (fault : forall (a : R), (Span -> S a) -> S (eq rc (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) a))
+    (head : forall (k : V -> R), Span -> S (k family) -> S (read16 buf (lit 0x0) k))
+    (domain : forall (a : R), (Unix -> S a) -> S (eq family (lit 0x1) a (ret (wrap (lit 0x0) (lit 0x16)))))
+    (prefix : forall (k : V -> R), Min -> Span -> Unix -> S (k first) -> S (read8 buf (lit 0x2) k))
+    (kind : forall (a b : R), (Abstract -> S a) -> (Path -> S b) -> S (eq first (lit 0x0) a b))
+    (names : Span -> Unix -> Abstract -> S (search buf n (lit 0x0)))
+    (resolve : forall (k : V -> R), Span -> Unix -> Path -> S (k inode) -> S (unixPath s (lit 0x2c) buf n (lit 0x0) k))
+    (some : forall (a : R), (Exists -> S a) -> S (eq inode (lit 0x0) (ret (wrap (lit 0x0) (lit 0x6f))) a))
+    (addressable : forall (a : R), (Address -> S a) -> S (lt (lit 0xffffffffffffefff) inode (ret inode) a))
+    (paths : Span -> Unix -> Path -> Exists -> Address -> S (search buf n inode)) =>
+    let no := ret (wrap (lit 0x0) (lit 0x16));
+    let miss := ret (wrap (lit 0x0) (lit 0x6f));
+    let test := fun (v : V) => lt (lit 0xffffffffffffefff) v (ret v) (search buf n v);
+    let use := fun (v : V) => eq v (lit 0x0) miss (test v);
+    let file := unixPath s (lit 0x2c) buf n (lit 0x0) use;
+    let branch := fun (v : V) => eq v (lit 0x0) (search buf n (lit 0x0)) file;
+    let choose := read8 buf (lit 0x2) branch;
+    let select := fun (v : V) => eq v (lit 0x1) choose no;
+    let read := read16 buf (lit 0x0) select;
+    let probe := fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) read;
+    let inspect := userOk buf n (lit 0x0) probe;
+    short (lt (lit 0x6e) n no inspect) (fun (m : Min) => long inspect (fun (l : Max) =>
+      checked probe m l (fault read (fun (r : Span) => head select r (domain choose (fun (u : Unix) =>
+        prefix branch m r u (kind (search buf n (lit 0x0)) file (names r u) (fun (p : Path) =>
+          resolve use r u p (some (test inode) (fun (e : Exists) => addressable (search buf n inode) (paths r u p e)))))))))))
+
+# A missing destination cannot be handed to the queue code.
+# PostFoundLaw
+def LPF4 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (postMatch : V -> V -> V -> (V -> R) -> R)
+    (unixPath : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (search : V -> V -> V -> R)
+    (buf n node : V)
+    (S : R -> Prop) (p : V) (Found : Prop)
+    (match : forall (k : V -> R), S (k p) -> S (postMatch node buf n k))
+    (guard : forall (a : R), (Found -> S a) -> S (eq p (lit 0x0) (ret (wrap (lit 0x0) (lit 0x6f))) a))
+    (deliver : Found -> S (ret p)),
+    S (JPR6s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      postMatch unixPath userOk search buf n node)
+
+theorem PostFound : LPF4 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (postMatch : V -> V -> V -> (V -> R) -> R)
+    (unixPath : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (search : V -> V -> V -> R)
+    (buf n node : V)
+    (S : R -> Prop) (p : V) (Found : Prop)
+    (match : forall (k : V -> R), S (k p) -> S (postMatch node buf n k))
+    (guard : forall (a : R), (Found -> S a) -> S (eq p (lit 0x0) (ret (wrap (lit 0x0) (lit 0x6f))) a))
+    (deliver : Found -> S (ret p)) =>
+    match (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0x6f))) (ret v)) (guard (ret p) deliver)
+
+# A live inode suffices only for pathname sockets; abstract names must match length and every byte.
+# PostMatchLaw
+def LPM : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (unixSame : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (next : V -> V -> V -> V -> V -> R)
+    (postTable node buf n p endPos : V)
+    (S : R -> Prop) (id binding len rc : V)
+    (Live Bound Path Abstract Length Same : Prop)
+    (skip : S (next node buf n p endPos))
+    (owner : forall (k : V -> R), S (k id) -> S (read64 p (lit 0x0) k))
+    (alive : forall (a b : R), S a -> (Live -> S b) -> S (eq id (lit 0x0) a b))
+    (inode : forall (k : V -> R), Live -> S (k binding) -> S (read64 p (lit 0xc0) k))
+    (check : forall (a b : R), (Bound -> S a) -> S b -> S (eq binding node a b))
+    (kind : forall (a b : R), (Abstract -> S a) -> (Path -> S b) -> S (eq node (lit 0x0) a b))
+    (size : forall (k : V -> R), Abstract -> S (k len) -> S (read64 p (lit 0xb0) k))
+    (count : forall (a b : R), (Length -> S a) -> S b -> S (eq len n a b))
+    (bytes : forall (k : V -> R), Abstract -> Length -> S (k rc) -> S (unixSame (plus p (lit 0x110)) buf n k))
+    (test : forall (a b : R), S a -> (Same -> S b) -> S (eq rc (lit 0x0) a b))
+    (file : Live -> Bound -> Path -> S (ret p))
+    (name : Live -> Bound -> Abstract -> Length -> Same -> S (ret p)),
+    S (JPM4s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      unixSame scan next postTable node buf n p endPos)
+
+theorem PostMatch : LPM :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (unixSame : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (next : V -> V -> V -> V -> V -> R)
+    (postTable node buf n p endPos : V)
+    (S : R -> Prop) (id binding len rc : V)
+    (Live Bound Path Abstract Length Same : Prop)
+    (skip : S (next node buf n p endPos))
+    (owner : forall (k : V -> R), S (k id) -> S (read64 p (lit 0x0) k))
+    (alive : forall (a b : R), S a -> (Live -> S b) -> S (eq id (lit 0x0) a b))
+    (inode : forall (k : V -> R), Live -> S (k binding) -> S (read64 p (lit 0xc0) k))
+    (check : forall (a b : R), (Bound -> S a) -> S b -> S (eq binding node a b))
+    (kind : forall (a b : R), (Abstract -> S a) -> (Path -> S b) -> S (eq node (lit 0x0) a b))
+    (size : forall (k : V -> R), Abstract -> S (k len) -> S (read64 p (lit 0xb0) k))
+    (count : forall (a b : R), (Length -> S a) -> S b -> S (eq len n a b))
+    (bytes : forall (k : V -> R), Abstract -> Length -> S (k rc) -> S (unixSame (plus p (lit 0x110)) buf n k))
+    (test : forall (a b : R), S a -> (Same -> S b) -> S (eq rc (lit 0x0) a b))
+    (file : Live -> Bound -> Path -> S (ret p))
+    (name : Live -> Bound -> Abstract -> Length -> Same -> S (ret p)) =>
+    let step := next node buf n p endPos;
+    let result := fun (v : V) => eq v (lit 0x0) step (ret p);
+    let compare := unixSame (plus p (lit 0x110)) buf n result;
+    let extent := fun (v : V) => eq v n compare step;
+    let take := read64 p (lit 0xb0) extent;
+    let route := eq node (lit 0x0) take (ret p);
+    let match := fun (v : V) => eq v node route step;
+    let find := read64 p (lit 0xc0) match;
+    owner (fun (v : V) => eq v (lit 0x0) step find) (alive step find skip (fun (l : Live) =>
+      inode match l (check route step (fun (b : Bound) => kind take (ret p) (fun (a : Abstract) =>
+        size extent a (count compare step (fun (w : Length) => bytes result a w
+          (test step (ret p) skip (name l b a w))) skip)) (file l b)) skip)))
+
+# The destination is unfiltered or its recorded identity refers back to this exact caller.
+# PostConnectLaw
+def LPC2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (postAuto : V -> (V -> R) -> R)
+    (postForget : V -> (V -> R) -> R)
+    (postResolve : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> R)
+    (accept : V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (s buf n : V)
+    (S : R -> Prop) (peer target stamp now : V)
+    (Found Open Back Same : Prop)
+    (query : forall (k : V -> R), S (k peer) -> S (postResolve s buf n k))
+    (checked : forall (a : R), (Found -> S a) -> S (lt (lit 0xffffffffffffefff) peer (ret peer) a))
+    (link : forall (k : V -> R), Found -> S (k target) -> S (read64 peer (lit 0x8) k))
+    (empty : forall (a b : R), (Open -> S a) -> S b -> S (eq target (lit 0x0) a b))
+    (ptr : forall (a : R), (Back -> S a) -> S (eq target s a (ret (wrap (lit 0x0) (lit 0x1)))))
+    (saved : forall (k : V -> R), Found -> Back -> S (k stamp) -> S (read64 peer (lit 0x10) k))
+    (current : forall (k : V -> R), S (k now) -> S (read64 s (lit 0x0) k))
+    (generation : forall (a : R), (Same -> S a) -> S (eq now stamp a (ret (wrap (lit 0x0) (lit 0x1)))))
+    (free : Found -> Open -> S (accept s peer))
+    (paired : Found -> Back -> Same -> S (accept s peer)),
+    S (JPC6r V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      kCopy postAuto postForget postResolve userOk resolve accept publish s buf n)
+
+theorem PostConnect : LPC2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (postAuto : V -> (V -> R) -> R)
+    (postForget : V -> (V -> R) -> R)
+    (postResolve : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> R)
+    (accept : V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (s buf n : V)
+    (S : R -> Prop) (peer target stamp now : V)
+    (Found Open Back Same : Prop)
+    (query : forall (k : V -> R), S (k peer) -> S (postResolve s buf n k))
+    (checked : forall (a : R), (Found -> S a) -> S (lt (lit 0xffffffffffffefff) peer (ret peer) a))
+    (link : forall (k : V -> R), Found -> S (k target) -> S (read64 peer (lit 0x8) k))
+    (empty : forall (a b : R), (Open -> S a) -> S b -> S (eq target (lit 0x0) a b))
+    (ptr : forall (a : R), (Back -> S a) -> S (eq target s a (ret (wrap (lit 0x0) (lit 0x1)))))
+    (saved : forall (k : V -> R), Found -> Back -> S (k stamp) -> S (read64 peer (lit 0x10) k))
+    (current : forall (k : V -> R), S (k now) -> S (read64 s (lit 0x0) k))
+    (generation : forall (a : R), (Same -> S a) -> S (eq now stamp a (ret (wrap (lit 0x0) (lit 0x1)))))
+    (free : Found -> Open -> S (accept s peer))
+    (paired : Found -> Back -> Same -> S (accept s peer)) =>
+    let denied := ret (wrap (lit 0x0) (lit 0x1));
+    let test := fun (q id v : V) => eq v id (accept s q) denied;
+    let own := fun (q id : V) => read64 s (lit 0x0) (test q id);
+    let savedId := fun (q : V) => read64 q (lit 0x10) (own q);
+    let filter := fun (q v : V) => eq v (lit 0x0) (accept s q) (eq v s (savedId q) denied);
+    let observe := fun (q : V) => read64 q (lit 0x8) (filter q);
+    query (fun (q : V) => lt (lit 0xffffffffffffefff) q (ret q) (observe q))
+      (checked (observe peer) (fun (f : Found) => link (filter peer) f
+        (empty (accept s peer) (eq target s (savedId peer) denied) (free f) (ptr (savedId peer)
+          (fun (b : Back) => saved (own peer) f b (current (test peer stamp) (generation (accept s peer) (paired f b))))))))
+
+# Only an unused slot, a fresh nonzero generation and a successful installation allow reset and publication.
+# PostCreateLaw
+def LPC3 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (kAlloc : V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (ready : V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (postTable num flags base s limit : V)
+    (S : R -> Prop) (seen last result d ring : V) (Free Fresh Installed InRange : Prop)
+    (take : forall (k : V -> R), S (k seen) -> S (read64 s (lit 0x0) k))
+    (empty : forall (a b : R), (Free -> S a) -> S b -> S (eq seen (lit 0x0) a b))
+    (next : forall (a : R), (InRange -> S a) -> S (lt (plus s (lit 0x200)) limit a (ret (wrap (lit 0x0) (lit 0x69)))))
+    (more : InRange -> S (scan num flags base (plus s (lit 0x200)) limit))
+    (old : forall (k : V -> R), Free -> S (k last) -> S (read64 base (lit 0x8) k))
+    (room : forall (a : R), (Fresh -> S a) -> S (eq last (lit 0xffffffffffffffff) (ret (wrap (lit 0x0) (lit 0x69))) a))
+    (claim : forall (k : V -> R), Free -> Fresh -> S (k result) ->
+      S (fdInstall num (lit 0x0) (bor (band flags (lit 0x80800)) (lit 0x2)) (lit 0x18) k))
+    (valid : forall (a : R), (Installed -> S a) -> S (lt result (lit 0x100) a (ret result)))
+    (live : forall (k : V -> R), Installed -> S (k d) -> S (fdEntry num k))
+    (retain : forall (k : V -> R), Free -> S (k ring) -> S (read64 s (lit 0x28) k))
+    (reset : Free -> Fresh -> Installed -> S (kZero s (lit 0x200) (fun (v : V) =>
+      write64 s (lit 0x28) ring (write16 s (lit 0x110) (lit 0x1) (write64 s (lit 0xb0) (lit 0x2)
+        (write64 base (lit 0x8) (plus last (lit 0x1)) (write64 s (lit 0x0) (plus last (lit 0x1))
+          (write64 d (lit 0x8) s (ret result))))))))),
+    S (JPC5s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      fdEntry fdFree fdInstall kAlloc kZero ready scan postTable num flags base s limit)
+
+theorem PostCreate : LPC3 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (kAlloc : V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (ready : V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (postTable num flags base s limit : V)
+    (S : R -> Prop) (seen last result d ring : V) (Free Fresh Installed InRange : Prop)
+    (take : forall (k : V -> R), S (k seen) -> S (read64 s (lit 0x0) k))
+    (empty : forall (a b : R), (Free -> S a) -> S b -> S (eq seen (lit 0x0) a b))
+    (next : forall (a : R), (InRange -> S a) -> S (lt (plus s (lit 0x200)) limit a (ret (wrap (lit 0x0) (lit 0x69)))))
+    (more : InRange -> S (scan num flags base (plus s (lit 0x200)) limit))
+    (old : forall (k : V -> R), Free -> S (k last) -> S (read64 base (lit 0x8) k))
+    (room : forall (a : R), (Fresh -> S a) -> S (eq last (lit 0xffffffffffffffff) (ret (wrap (lit 0x0) (lit 0x69))) a))
+    (claim : forall (k : V -> R), Free -> Fresh -> S (k result) ->
+      S (fdInstall num (lit 0x0) (bor (band flags (lit 0x80800)) (lit 0x2)) (lit 0x18) k))
+    (valid : forall (a : R), (Installed -> S a) -> S (lt result (lit 0x100) a (ret result)))
+    (live : forall (k : V -> R), Installed -> S (k d) -> S (fdEntry num k))
+    (retain : forall (k : V -> R), Free -> S (k ring) -> S (read64 s (lit 0x28) k))
+    (reset : Free -> Fresh -> Installed -> S (kZero s (lit 0x200) (fun (v : V) =>
+      write64 s (lit 0x28) ring (write16 s (lit 0x110) (lit 0x1) (write64 s (lit 0xb0) (lit 0x2)
+        (write64 base (lit 0x8) (plus last (lit 0x1)) (write64 s (lit 0x0) (plus last (lit 0x1))
+          (write64 d (lit 0x8) s (ret result))))))))) =>
+    let full := ret (wrap (lit 0x0) (lit 0x69));
+    let step := scan num flags base (plus s (lit 0x200)) limit;
+    let advance := lt (plus s (lit 0x200)) limit step full;
+    let link := fun (id r e : V) => write64 base (lit 0x8) id (write64 s (lit 0x0) id (write64 e (lit 0x8) s (ret r)));
+    let clear := fun (v r e b : V) => kZero s (lit 0x200) (fun (w : V) => write64 s (lit 0x28) b
+      (write16 s (lit 0x110) (lit 0x1) (write64 s (lit 0xb0) (lit 0x2) (link (plus v (lit 0x1)) r e))));
+    let queue := fun (v r e : V) => read64 s (lit 0x28) (clear v r e);
+    let status := fun (v r : V) => lt r (lit 0x100) (fdEntry num (queue v r)) (ret r);
+    let install := fun (v : V) => fdInstall num (lit 0x0) (bor (band flags (lit 0x80800)) (lit 0x2)) (lit 0x18) (status v);
+    let guard := fun (v : V) => eq v (lit 0xffffffffffffffff) full (install v);
+    let fresh := read64 base (lit 0x8) guard;
+    take (fun (v : V) => eq v (lit 0x0) fresh advance)
+      (empty fresh advance (fun (f : Free) => old guard f (room (install last) (fun (z : Fresh) =>
+        claim (status last) f z (valid (fdEntry num (queue last result)) (fun (l : Installed) =>
+          live (queue last result) l (retain (clear last result d) f (reset f z l))))))) (next step more))
+
+# Autobind advances by one byte, placing a decimal digit or a lowercase A-F offset.
+# PostNibbleLaw
+def LPN : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (postMatch : V -> V -> V -> (V -> R) -> R)
+    (candidate : V -> V -> V -> R)
+    (hexDigit : V -> V -> V -> V -> V -> V -> R)
+    (decimal : V -> V -> V -> V -> V -> V -> V -> R)
+    (s key stop buf p value : V)
+    (S : R -> Prop) (Digit Alpha : Prop)
+    (select : forall (a b : R), (Digit -> S a) -> (Alpha -> S b) -> S (lt (band value (lit 0xf)) (lit 0xa) a b))
+    (digit : Digit -> S (decimal s key stop buf (sat p (lit 0x1)) value (band value (lit 0xf))))
+    (alpha : Alpha -> S (decimal s key stop buf (sat p (lit 0x1)) value (plus (band value (lit 0xf)) (lit 0x27)))),
+    S (JPA2h V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      postMatch candidate hexDigit decimal s key stop buf p value)
+
+theorem PostNibble : LPN :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (postMatch : V -> V -> V -> (V -> R) -> R)
+    (candidate : V -> V -> V -> R)
+    (hexDigit : V -> V -> V -> V -> V -> V -> R)
+    (decimal : V -> V -> V -> V -> V -> V -> V -> R)
+    (s key stop buf p value : V)
+    (S : R -> Prop) (Digit Alpha : Prop)
+    (select : forall (a b : R), (Digit -> S a) -> (Alpha -> S b) -> S (lt (band value (lit 0xf)) (lit 0xa) a b))
+    (digit : Digit -> S (decimal s key stop buf (sat p (lit 0x1)) value (band value (lit 0xf))))
+    (alpha : Alpha -> S (decimal s key stop buf (sat p (lit 0x1)) value (plus (band value (lit 0xf)) (lit 0x27)))) =>
+    select (decimal s key stop buf (sat p (lit 0x1)) value (band value (lit 0xf)))
+      (decimal s key stop buf (sat p (lit 0x1)) value (plus (band value (lit 0xf)) (lit 0x27))) digit alpha
+
+# A full five-digit candidate must be vacant before changing the visible length.
+# PostUniqueLaw
+def LPU : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (postMatch : V -> V -> V -> (V -> R) -> R)
+    (candidate : V -> V -> V -> R)
+    (hexDigit : V -> V -> V -> V -> V -> V -> R)
+    (decimal : V -> V -> V -> V -> V -> V -> V -> R)
+    (s key stop buf p value digit : V)
+    (S : R -> Prop) (rc : V) (Last More Unbound Retry : Prop)
+    (emit : forall (a : R), S a -> S (write8 p (lit 0x0) (plus digit (lit 0x30)) a))
+    (left : forall (a b : R), (Last -> S a) -> (More -> S b) -> S (eq p (plus buf (lit 0x3)) a b))
+    (shift : More -> S (hexDigit s key stop buf p (shr value (lit 0x4))))
+    (find : forall (k : V -> R), Last -> S (k rc) -> S (postMatch (lit 0x0) buf (lit 0x8) k))
+    (free : forall (a b : R), (Unbound -> S a) -> S b -> S (eq rc (lit 0x0) a b))
+    (bind : Last -> Unbound -> S (write64 s (lit 0xb0) (lit 0x8) (ret (lit 0x0))))
+    (limited : forall (a : R), (Retry -> S a) -> S (eq (plus key (lit 0x1)) stop (ret (wrap (lit 0x0) (lit 0x62))) a))
+    (next : Retry -> S (candidate s (plus key (lit 0x1)) stop)),
+    S (JPA2d V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      postMatch candidate hexDigit decimal s key stop buf p value digit)
+
+theorem PostUnique : LPU :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (postMatch : V -> V -> V -> (V -> R) -> R)
+    (candidate : V -> V -> V -> R)
+    (hexDigit : V -> V -> V -> V -> V -> V -> R)
+    (decimal : V -> V -> V -> V -> V -> V -> V -> R)
+    (s key stop buf p value digit : V)
+    (S : R -> Prop) (rc : V) (Last More Unbound Retry : Prop)
+    (emit : forall (a : R), S a -> S (write8 p (lit 0x0) (plus digit (lit 0x30)) a))
+    (left : forall (a b : R), (Last -> S a) -> (More -> S b) -> S (eq p (plus buf (lit 0x3)) a b))
+    (shift : More -> S (hexDigit s key stop buf p (shr value (lit 0x4))))
+    (find : forall (k : V -> R), Last -> S (k rc) -> S (postMatch (lit 0x0) buf (lit 0x8) k))
+    (free : forall (a b : R), (Unbound -> S a) -> S b -> S (eq rc (lit 0x0) a b))
+    (bind : Last -> Unbound -> S (write64 s (lit 0xb0) (lit 0x8) (ret (lit 0x0))))
+    (limited : forall (a : R), (Retry -> S a) -> S (eq (plus key (lit 0x1)) stop (ret (wrap (lit 0x0) (lit 0x62))) a))
+    (next : Retry -> S (candidate s (plus key (lit 0x1)) stop)) =>
+    let again := candidate s (plus key (lit 0x1)) stop;
+    let other := eq (plus key (lit 0x1)) stop (ret (wrap (lit 0x0) (lit 0x62))) again;
+    let save := write64 s (lit 0xb0) (lit 0x8) (ret (lit 0x0));
+    let check := fun (v : V) => eq v (lit 0x0) save other;
+    let full := postMatch (lit 0x0) buf (lit 0x8) check;
+    let more := hexDigit s key stop buf p (shr value (lit 0x4));
+    emit (eq p (plus buf (lit 0x3)) full more) (left full more
+      (fun (l : Last) => find check l (free save other (bind l) (limited again next))) shift)

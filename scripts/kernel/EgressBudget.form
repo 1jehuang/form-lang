@@ -1,0 +1,104 @@
+import EgressFlow
+
+# At bounded entry: serialized private count, disjoint slot, message and
+# buffer, initialized single-iovec header, valid fd. Assume unsigned tests,
+# saturating subtraction and exact addition within ceiling. P observes allowed
+# traces at each stage (syscalls start with the prepared n-byte iovec).
+# Linux must transfer at most that length, report actual bytes, and transfer
+# none on errno. Zero rewrites the same count. Peek charges reported bytes
+# too. Oversize reports invalidate the slot, not a rollback of external IO.
+# This cut contract assumes the upstream clamp and excludes wire overhead.
+def EgressBudgetLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (doNetAllowed : V -> (V -> R) -> R)
+    (doNetTransfer : V -> (V -> R) -> R)
+    (dongConnect : V -> V -> (V -> R) -> R)
+    (dongReady : V -> V -> V -> (V -> R) -> R)
+    (dorunSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (steploop : V -> V -> V -> V -> V -> V -> V -> R)
+    (stepbounded : V -> V -> V -> V -> V -> V -> V -> R)
+    (stepcharge : V -> V -> V -> V -> V -> V -> R),
+  forall (count msg pool op buf slot fd used n : V)
+    (le : V -> V -> Prop) (P : R -> Prop),
+  let z := lit 0x0;
+  let ceiling := lit 0x1000000;
+  let vec := plus msg (lit 0x38);
+  let charge := fun (s d r c u len : V) =>
+    Plan_netIO_charge V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 doNetAllowed doNetTransfer dongConnect dongReady dorunSys steploop stepbounded stepcharge count msg pool s d r c u len;
+  forall (before : le used ceiling)
+    (chunk : le n (lit 0x4000)) (fits : le n (sat ceiling used))
+    (arith : forall (r : V), le used ceiling -> le n (sat ceiling used) -> le r n -> le (plus used r) ceiling)
+    (branch : forall (x y : V) (t f : R), P t -> P f -> P (eq x y t f))
+    (errno : forall (r : V) (t : R), P t -> P (lt r (lit 0xfffffffffffff001) t (ret r)))
+    (size : forall (r : V) (t f : R), P t -> (le r n -> P f) -> P (lt n r t f))
+    (store : forall (r : V), le r n -> le (plus used r) ceiling ->
+      P (write64 count z (plus used r) (ret r)))
+    (broken : P (write64 slot z z (dorunSys fd z z z (lit 0x3)
+      (fun (ignored : V) => ret (wrap z (lit 0x5))))))
+    (send : forall (k : V -> R), (forall (r : V), P (k r)) -> P (dorunSys fd msg (lit 0x4040) z (lit 0x2e) k))
+    (recv : forall (k : V -> R), (forall (r : V), P (k r)) -> P (dorunSys fd msg (lit 0x40) z (lit 0x2f) k))
+    (peek : forall (k : V -> R), (forall (r : V), P (k r)) -> P (dorunSys fd msg (lit 0x42) z (lit 0x2f) k))
+    (invalid : P (ret (wrap z (lit 0x16))))
+    (setup : forall (k : R), le n (lit 0x4000) -> le n (sat ceiling used) -> P k ->
+      P (write64 vec z buf (write64 vec (lit 0x8) n
+        (write64 msg (lit 0x10) vec (write64 msg (lit 0x18) (lit 0x1)
+          (write64 msg (lit 0x30) z k)))))),
+  P (Plan_netIO_bounded V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 doNetAllowed doNetTransfer dongConnect dongReady dorunSys steploop stepbounded charge count msg pool op buf slot fd count used n)
+
+theorem EgressBudgetChecked : EgressBudgetLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (doNetAllowed : V -> (V -> R) -> R)
+    (doNetTransfer : V -> (V -> R) -> R)
+    (dongConnect : V -> V -> (V -> R) -> R)
+    (dongReady : V -> V -> V -> (V -> R) -> R)
+    (dorunSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (steploop : V -> V -> V -> V -> V -> V -> V -> R)
+    (stepbounded : V -> V -> V -> V -> V -> V -> V -> R)
+    (stepcharge : V -> V -> V -> V -> V -> V -> R) =>
+  fun (count msg pool op buf slot fd used n : V)
+    (le : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let ceiling := lit 0x1000000;
+  let vec := plus msg (lit 0x38);
+  let charge := fun (s d r c u len : V) =>
+    Plan_netIO_charge V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 doNetAllowed doNetTransfer dongConnect dongReady dorunSys steploop stepbounded stepcharge count msg pool s d r c u len;
+  let issue := fun (flags number : V) => dorunSys fd msg flags z number
+    (fun (r : V) => charge slot fd r count used n);
+  fun (before : le used ceiling)
+    (chunk : le n (lit 0x4000)) (fits : le n (sat ceiling used))
+    (arith : forall (r : V), le used ceiling -> le n (sat ceiling used) -> le r n -> le (plus used r) ceiling)
+    (branch : forall (x y : V) (t f : R), P t -> P f -> P (eq x y t f))
+    (errno : forall (r : V) (t : R), P t -> P (lt r (lit 0xfffffffffffff001) t (ret r)))
+    (size : forall (r : V) (t f : R), P t -> (le r n -> P f) -> P (lt n r t f))
+    (store : forall (r : V), le r n -> le (plus used r) ceiling ->
+      P (write64 count z (plus used r) (ret r)))
+    (broken : P (write64 slot z z (dorunSys fd z z z (lit 0x3)
+      (fun (ignored : V) => ret (wrap z (lit 0x5))))))
+    (send : forall (k : V -> R), (forall (r : V), P (k r)) -> P (dorunSys fd msg (lit 0x4040) z (lit 0x2e) k))
+    (recv : forall (k : V -> R), (forall (r : V), P (k r)) -> P (dorunSys fd msg (lit 0x40) z (lit 0x2f) k))
+    (peek : forall (k : V -> R), (forall (r : V), P (k r)) -> P (dorunSys fd msg (lit 0x42) z (lit 0x2f) k))
+    (invalid : P (ret (wrap z (lit 0x16))))
+    (setup : forall (k : R), le n (lit 0x4000) -> le n (sat ceiling used) -> P k ->
+      P (write64 vec z buf (write64 vec (lit 0x8) n
+        (write64 msg (lit 0x10) vec (write64 msg (lit 0x18) (lit 0x1)
+          (write64 msg (lit 0x30) z k)))))) =>
+  let k := fun (r : V) => charge slot fd r count used n;
+  let ok := fun (r : V) =>
+    let fail := write64 slot z z (dorunSys fd z z z (lit 0x3) (fun (ignored : V) => ret (wrap z (lit 0x5))));
+    let success := write64 count z (plus used r) (ret r);
+    errno r (lt n r fail success) (size r fail success broken
+      (fun (h : le r n) => store r h (arith r before fits h)));
+  let last := eq op (lit 0x16) (issue (lit 0x42) (lit 0x2f)) (ret (wrap z (lit 0x16)));
+  let rest := eq op (lit 0x12) (issue (lit 0x40) (lit 0x2f)) last;
+  setup (eq op (lit 0x11) (issue (lit 0x4040) (lit 0x2e)) rest) chunk fits
+    (branch op (lit 0x11) (issue (lit 0x4040) (lit 0x2e)) rest (send k ok)
+      (branch op (lit 0x12) (issue (lit 0x40) (lit 0x2f)) last (recv k ok)
+        (branch op (lit 0x16) (issue (lit 0x42) (lit 0x2f)) (ret (wrap z (lit 0x16))) (peek k ok) invalid)))

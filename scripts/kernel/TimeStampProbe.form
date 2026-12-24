@@ -1,0 +1,147 @@
+system
+# Standalone Linux ABI fixture. Run in a private writable directory.
+space pair 32
+space report 256
+string archive "payload.tar"
+string empty ""
+string image "/fixture"
+
+machine .text
+machine .globl _start
+machine _start:
+machine mov (%rsp), %rdi
+machine call probe
+machine mov %eax, %edi
+machine mov $60, %eax
+machine syscall
+machine ud2
+machine fk_6_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine mov %r9, %r8
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+proc probe argc
+local fd p t s r a b c d cwd bad
+p = addr archive
+t = addr pair
+s = addr report
+cwd = 0xffffff9c
+fd = call raw 2 p 194 420 0 0
+if fd > 4096 goto openFail
+# gzip-style descriptor restore, including pre-epoch and post-2038.
+store64 t 0xfffffffffffffffe
+store64 t 999999999 8
+store64 t 4102444800 16
+store64 t 123456789 24
+r = call raw 280 fd 0 t 0 0
+if r != 0 goto restoreFail
+r = call raw 4 p s 0 0 0
+if r != 0 goto restoreFail
+a = load64 s 72
+b = load64 s 80
+c = load64 s 88
+d = load64 s 96
+if a != 0xfffffffffffffffe goto restoreFail
+if b != 999999999 goto restoreFail
+if c != 4102444800 goto restoreFail
+if d != 123456789 goto restoreFail
+# A malformed second entry must not change the first.
+store64 t 17
+store64 t 1000000000 24
+bad = 0 -% 22
+r = call raw 280 cwd p t 0 0
+if r != bad goto invalidFail
+store64 t 1073741822 8
+store64 t 777 24
+r = call raw 280 cwd p t 1 0
+if r != bad goto invalidFail
+r = call raw 280 cwd p t 256 0
+if r != 0 goto wideFail
+r = call raw 332 cwd p 0 2047 s
+if r != 0 goto wideFail
+a = load64 s 64
+b = load32 s 72
+c = load64 s 112
+d = load32 s 120
+if a != 0xfffffffffffffffe goto wideFail
+if b != 999999999 goto wideFail
+if c != 4102444800 goto wideFail
+if d != 777 goto wideFail
+p = addr empty
+store64 t 1073741823 8
+store64 t 1073741822 24
+r = call raw 280 fd p t 4096 0
+if r != 0 goto clockFail
+r = call raw 5 fd s 0 0 0
+if r != 0 goto clockFail
+a = load64 s 72
+b = load64 s 80
+c = load64 s 88
+d = load64 s 96
+if a == 0 goto clockFail
+if a == 0xfffffffffffffffe goto clockFail
+if b >= 1000000000 goto clockFail
+if c != 4102444800 goto clockFail
+if d != 777 goto clockFail
+p = addr archive
+store64 t 11
+store64 t 22 8
+r = call raw 132 p t 0 0 0
+if r != 0 goto legacyFail
+r = call raw 5 fd s 0 0 0
+a = load64 s 72
+c = load64 s 88
+if a != 11 goto legacyFail
+if c != 22 goto legacyFail
+store64 t 999999 8
+store64 t 33 16
+store64 t 7 24
+r = call raw 235 p t 0 0 0
+if r != 0 goto legacyFail
+r = call raw 261 fd 0 t 0 0
+if r != 0 goto legacyFail
+r = call raw 5 fd s 0 0 0
+if r != 0 goto legacyFail
+b = load64 s 80
+c = load64 s 88
+d = load64 s 96
+if b != 999999000 goto legacyFail
+if c != 33 goto legacyFail
+if d != 7000 goto legacyFail
+r = call raw 280 fd 0 1 0 0
+bad = 0 -% 14
+if r != bad goto errnoFail
+r = call raw 280 99999 0 t 0 0
+bad = 0 -% 9
+if r != bad goto errnoFail
+r = call raw 280 cwd p 0 0 0
+if r != 0 goto clockFail
+if argc == 1 goto done
+# The archive loader maps /fixture as an immutable image entry.
+p = addr image
+r = call raw 280 cwd p t 0 0
+bad = 0 -% 30
+if r != bad goto errnoFail
+done:
+return 0
+openFail:
+return 1
+restoreFail:
+return 2
+invalidFail:
+return 3
+wideFail:
+return 4
+clockFail:
+return 5
+legacyFail:
+return 6
+errnoFail:
+return 7
+end

@@ -18,9 +18,9 @@ payload() {
     # Bind all named read-only data. Omit only trailing alignment and GNU
     # property metadata which depend on the linker, not the Form program.
     if (( i == 2 )); then
-      (( files >= 1564 ))
-      files=1564
-      mem=1564
+      (( files >= 3181 ))
+      files=3181
+      mem=3181
     fi
     printf '%u %u %u %u %u %u %u %u\n' "$kind" "$off" "$va" "$pa" "$files" "$mem" "$flags" "$align"
     dd if="$image" iflag=skip_bytes,count_bytes skip="$off" count="$files" status=none

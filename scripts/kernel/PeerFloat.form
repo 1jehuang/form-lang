@@ -1,0 +1,47 @@
+import PeerFloatFlow
+system implements BanksProfile
+# Single stopped AP. SET has private zero BSS for reserved bytes and
+# extended state (require VM CAP_XSAVE2 size <= 65536). GET never aliases
+# it. Standard-format xstate, x87 and SSE present, no compacted features.
+space peerFpSet 65536
+space peerFpGet 4096
+
+# Only bytes 0..415 are architectural. Do not import software-reserved
+# XSAVE metadata at 464 or overwrite the mailbox's software-owned tail.
+proc peerFpCopy dst src
+local i word
+i = 0
+walk:
+word = load64 src
+store64 dst word
+src = src + 8
+dst = dst + 8
+i = i + 8
+if i < 416 goto walk
+return 0
+end
+
+proc peerFpIn cpu buf
+local p r
+p = addr peerFpSet
+buf = buf + 512
+call peerFpCopy p buf
+store64 p 3 512
+r = call runSys cpu 0x5000aea5 p 0 16
+if r == 0 goto ok
+return 0
+ok:
+return 1
+end
+
+proc peerFpOut cpu buf
+local p r
+p = addr peerFpGet
+r = call runSys cpu 0x9000aea4 p 0 16
+if r == 0 goto ok
+return 0
+ok:
+buf = buf + 512
+call peerFpCopy buf p
+return 1
+end

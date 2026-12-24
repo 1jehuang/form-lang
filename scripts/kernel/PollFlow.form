@@ -1,36 +1,50 @@
 import Words
 
 # Special kinds precede the open-ended event range. Null descriptors report NVAL.
-def Plan_fdReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# fdReady
+def PFR3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (burst event flow localSocket pipe timer : V -> (V -> R) -> R)
+    (burst event fifo flow localSocket queue nl process pipe post tty ring signal timer udp watch : V -> (V -> R) -> R)
     (arena burstRecord desc : V) : R :=
   let finish := fun (bits : V) => ret bits;
   let out := lit 0x104;
   let input := read64 desc (lit 0x10) (fun (flags : V) =>
     let access := band flags (lit 0x3);
-    let ready := fun (bits : V) => eq access (lit 0x2) (ret (bor bits out)) (ret bits);
-    let query := burst (lit 0xf1000000) (fun (ignored : V) => read64 burstRecord (lit 0x0) ready);
+    let consoleDone := fun (bits : V) => eq access (lit 0x2) (ret (bor bits out)) (ret bits);
+    let query := burst (lit 0xf1000000) (fun (ignored : V) => read64 burstRecord (lit 0x0) consoleDone);
     eq access (lit 0x1) (ret out) (read64 arena (lit 0x30) (fun (mode : V) =>
-      eq mode (lit 0x1) query (ready (lit 0x41)))));
+      eq mode (lit 0x1) query (consoleDone (lit 0x41)))));
   eq desc (lit 0x0) (ret (lit 0x20))
-    (read64 desc (lit 0x10) (fun (flags : V) => eq (band flags (lit 0x200000)) (lit 0x0)
     (read64 desc (lit 0x18) (fun (kind : V) =>
-      eq kind (lit 0xb) (flow desc finish)
+      let ready := ret (lit 0x145);
+      let random := read64 desc (lit 0x8) (fun (marker : V) => eq marker (lit 0x0) ready (ret (lit 0x41)));
+      eq kind (lit 0x11) ready (eq kind (lit 0x12) ready (eq kind (lit 0x4) random
+      (eq kind (lit 0xc) (signal desc finish)
+      (eq kind (lit 0xd) (process desc finish)
+      (eq kind (lit 0xe) (watch desc finish)
+      (eq kind (lit 0xf) (queue desc finish)
+      (eq kind (lit 0x18) (post desc finish) (eq kind (lit 0x19) (nl desc finish) (eq kind (lit 0x10) (udp desc finish)
+      (eq kind (lit 0xb) (flow desc finish)
       (eq kind (lit 0xa) (timer desc finish)
       (eq kind (lit 0x9) (localSocket desc finish)
+      (eq kind (lit 0x13) (ring desc finish)
+      (eq kind (lit 0x14) (tty desc finish)
+      (eq kind (lit 0x15) (tty desc finish)
+      (eq kind (lit 0x16) ready
+      (eq kind (lit 0x17) (fifo desc finish)
       (lt kind (lit 0x7)
         (lt kind (lit 0x5)
           (eq kind (lit 0x1) input
             (eq kind (lit 0x2) (ret (lit 0x104)) (ret (lit 0x145))))
           (pipe desc finish))
-        (event desc finish)))))) (ret (lit 0x20))))
+        (event desc finish)))))))))))))))))))))
 
 # Empty buffers need no access. Read permission gates the write probe.
-def Plan_pollBuffer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pollBuffer
+def PPB2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -44,7 +58,8 @@ def Plan_pollBuffer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       eq ok z (ret z) (userOk ptr bytes one (fun (writable : V) => ret writable))))
 
 # Reserve one scratch halfword per eight-byte record.
-def Plan_pollArray (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pollArray
+def PPA2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -59,7 +74,8 @@ def Plan_pollArray (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     eq ok z (ret (wrap z (lit 0xe))) (jscan ptr n ticks scratch z ptr scratch z))
 
 # Negative descriptors contribute zero. ERR, HUP and NVAL bypass the requested mask.
-def Plan_pollArray_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pollArray / scan
+def JPAs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -84,7 +100,8 @@ def Plan_pollArray_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (save z count)))
 
 # Publish only revents, leaving the input fields untouched.
-def Plan_pollArray_copyLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pollArray / copyLoop
+def JPAc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -98,8 +115,19 @@ def Plan_pollArray_copyLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (read16 out (lit 0x0) (fun (bits : V) => write16 ptr (lit 0x6) bits
       (jcopyLoop (plus ptr (lit 0x8)) n (plus out (lit 0x2)) (plus i (lit 0x1)) count)))
 
+# pollPick
+def PPP4 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (frame i : V) : R :=
+  eq i (lit 0x0) (read64 frame (lit 0x50) ret)
+    (eq i (lit 0x1) (read64 frame (lit 0x58) ret) (read64 frame (lit 0x28) ret))
+
 # Round to whole words. Zero all three sets, including absent sets and padding.
-def Plan_pollSets (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pollSets
+def PPS2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -107,7 +135,7 @@ def Plan_pollSets (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (entry ready : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (sleep : V -> (V -> R) -> R)
-    (zero buffer : V -> V -> (V -> R) -> R)
+    (zero buffer pick : V -> V -> (V -> R) -> R)
     (jprepare : V -> V -> V -> V -> V -> V -> R)
     (jscan : V -> V -> V -> V -> V -> V -> V -> R)
     (jcheckSet : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -118,13 +146,8 @@ def Plan_pollSets (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       jprepare frame n ticks (mul words (lit 0x8)) scratch (lit 0x0)))
 
 # Each non-null set must be both readable and writable before staging.
-# Linux arg2, arg3 and arg4. Frame.offset_rsi/rdx/r10 pin these displacements.
-def selectPointer (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
-    (read64 : V -> V -> (V -> R) -> R) (frame i : V) (k : V -> R) : R :=
-  eq i (lit 0x0) (read64 frame (lit 0x50) k)
-    (eq i (lit 0x1) (read64 frame (lit 0x58) k) (read64 frame (lit 0x28) k))
-
-def Plan_pollSets_prepare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pollSets / prepare
+def JPSp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -132,7 +155,7 @@ def Plan_pollSets_prepare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (entry ready : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (sleep : V -> (V -> R) -> R)
-    (zero buffer : V -> V -> (V -> R) -> R)
+    (zero buffer pick : V -> V -> (V -> R) -> R)
     (jprepare : V -> V -> V -> V -> V -> V -> R)
     (jscan : V -> V -> V -> V -> V -> V -> V -> R)
     (jcheckSet : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -141,13 +164,14 @@ def Plan_pollSets_prepare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let z := lit 0x0;
   let next := jprepare frame n ticks bytes base (plus i (lit 0x1));
   eq i (lit 0x3) (jscan frame n ticks bytes base z z)
-    (selectPointer V R lit eq read64 frame i (fun (ptr : V) =>
+    (pick frame i (fun (ptr : V) =>
       eq ptr z next (buffer ptr bytes (fun (ok : V) =>
         eq ok z (ret (wrap z (lit 0xe)))
           (copy (plus (mul i (lit 0x20)) base) ptr bytes (fun (ignored : V) => next))))))
 
 # One readiness cache per descriptor, shared by its three set memberships.
-def Plan_pollSets_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pollSets / scan
+def JPSs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -155,7 +179,7 @@ def Plan_pollSets_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (entry ready : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (sleep : V -> (V -> R) -> R)
-    (zero buffer : V -> V -> (V -> R) -> R)
+    (zero buffer pick : V -> V -> (V -> R) -> R)
     (jprepare : V -> V -> V -> V -> V -> V -> R)
     (jscan : V -> V -> V -> V -> V -> V -> V -> R)
     (jcheckSet : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -166,7 +190,8 @@ def Plan_pollSets_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     jcheckSet frame n ticks bytes base fd count (plus offset base) (shl (lit 0x1) shift) z z z))
 
 # Count matching memberships, not distinct descriptors. Clear padding without lookup.
-def Plan_pollSets_checkSet (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pollSets / checkSet
+def JPSc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -174,7 +199,7 @@ def Plan_pollSets_checkSet (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (entry ready : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (sleep : V -> (V -> R) -> R)
-    (zero buffer : V -> V -> (V -> R) -> R)
+    (zero buffer pick : V -> V -> (V -> R) -> R)
     (jprepare : V -> V -> V -> V -> V -> V -> R)
     (jscan : V -> V -> V -> V -> V -> V -> V -> R)
     (jcheckSet : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -201,12 +226,13 @@ def Plan_pollSets_checkSet (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (lt fd n
           (eq requested z
             (entry fd (fun (desc : V) => eq desc z (ret (wrap z (lit 0x9)))
-              (ready desc (fun (events : V) => eq events (lit 0x20) (ret (wrap z (lit 0x9))) (test one events)))))
+              (ready desc (fun (events : V) => test one events))))
             (test requested bits))
           (clear requested bits))))
 
 # Re-read destinations at publication, copying just the rounded prefix.
-def Plan_pollSets_copySet (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pollSets / copySet
+def JPSc2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -214,7 +240,7 @@ def Plan_pollSets_copySet (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (entry ready : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (sleep : V -> (V -> R) -> R)
-    (zero buffer : V -> V -> (V -> R) -> R)
+    (zero buffer pick : V -> V -> (V -> R) -> R)
     (jprepare : V -> V -> V -> V -> V -> V -> R)
     (jscan : V -> V -> V -> V -> V -> V -> V -> R)
     (jcheckSet : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -222,26 +248,69 @@ def Plan_pollSets_copySet (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (scratch frame bytes base i count : V) : R :=
   let next := jcopySet frame bytes base (plus i (lit 0x1)) count;
   eq i (lit 0x3) (ret count)
-    (selectPointer V R lit eq read64 frame i (fun (ptr : V) =>
+    (pick frame i (fun (ptr : V) =>
       eq ptr (lit 0x0) next
         (copy ptr (plus (mul i (lit 0x20)) base) bytes (fun (ignored : V) => next))))
 
-# poll uses signed milliseconds. ppoll passes a mask directly, pselect indirectly.
-def Plan_pollCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pollMask
+def PPM (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (state frame nr : V) : R :=
+  let z := lit 0x0;
+  let err := fun (e : W64) => ret (wrap z (lit e));
+  let install := fun (raw current : V) =>
+    write64 state (lit 0x30) current
+      (write64 state (lit 0x28) (lit 0x1)
+        (write64 state z (band raw (lit 0xfffffffffffbfeff)) (ret z)));
+  let load := fun (sig ok : V) => eq ok z (err 0xe)
+    (read64 sig z (fun (raw : V) => read64 state z (install raw)));
+  let validate := fun (sig size : V) => eq size (lit 0x8)
+    (userOk sig (lit 0x8) z (load sig)) (err 0x16);
+  let start := fun (base off sig : V) => eq sig z (ret z) (read64 base off (validate sig));
+  let direct := read64 frame (lit 0x28) (start frame (lit 0x38));
+  let pair := read64 frame (lit 0x30) (fun (p : V) => eq p z (ret z)
+    (userOk p (lit 0x10) z (fun (ok : V) => eq ok z (err 0xe)
+      (read64 p z (start p (lit 0x8))))));
+  let fresh := eq nr (lit 0x10f) direct (eq nr (lit 0x10e) pair (ret z));
+  read64 state (lit 0x28) (fun (active : V) => eq active z fresh (ret z))
+
+# pollEnd
+def PPE (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (suspend : V -> (V -> R) -> R)
+    (state : V)
+    (frame result : V) : R :=
+  let z := lit 0x0;
+  read64 state (lit 0x28) (fun (armed : V) => eq armed z (ret result)
+    (eq result (lit 0xfffffffffffff000) (suspend frame (fun (v : V) => ret v))
+      (read64 state (lit 0x30) (fun (old : V) =>
+        write64 state z old (write64 state (lit 0x28) z (ret result))))))
+
+# pollCall
+def PPC3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (zero : V -> V -> (V -> R) -> R)
-    (array sets userOk : V -> V -> V -> (V -> R) -> R)
-    (jcheckMask : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (array : V -> V -> V -> (V -> R) -> R)
+    (finish arm : V -> V -> (V -> R) -> R)
+    (sets userOk : V -> V -> V -> (V -> R) -> R)
     (jcheckTime : V -> V -> V -> V -> V -> V -> R)
     (jdispatch : V -> V -> V -> V -> V -> V -> R)
-    (jarray : V -> V -> V -> V -> V -> R)
-    (jfinish : V -> V -> R)
+    (jarray : V -> V -> V -> V -> V -> V -> R)
+    (jfinish : V -> V -> V -> R)
+    (jdone : V -> V -> R)
     (frame : V) : R :=
   let z := lit 0x0;
-  let invalid := ret (wrap z (lit 0x16));
+  let invalid := jdone frame (wrap z (lit 0x16));
   let forever := lit 0xffffffffffffffff;
   let low := fun (v : V) => band v (lit 0xffffffff);
   read64 frame (lit 0x70) (fun (nr : V) =>
@@ -251,69 +320,44 @@ def Plan_pollCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let millis := lt (lit 0x100) n invalid
       (read64 frame (lit 0x58) (fun (raw : V) =>
         let ms := low raw;
-        let run := fun (ticks : V) => jarray nr ptr n z ticks;
+        let run := fun (ticks : V) => jarray frame nr ptr n z ticks;
         lt ms (lit 0x80000000) (quot (plus ms (lit 0x9)) (lit 0xa) run)
           (run forever)));
     let ppoll := lt (lit 0x100) n invalid
       (read64 frame (lit 0x58) (fun (timeout : V) =>
-       read64 frame (lit 0x28) (fun (mask : V) =>
-       read64 frame (lit 0x38) (fun (size : V) =>
-         jcheckMask frame nr ptr n timeout mask size forever))));
+       jcheckTime frame nr ptr n timeout forever));
     let selectArgs := read64 frame (lit 0x48) (fun (nfds : V) =>
       let width := low nfds;
       lt (lit 0x100) width invalid
         (read64 frame (lit 0x38) (fun (timeout : V) =>
-          let time := jcheckTime frame nr ptr width timeout forever;
-          eq nr (lit 0x17) time
-            (read64 frame (lit 0x30) (fun (pair : V) => eq pair z time
-              (userOk pair (lit 0x10) z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
-                (read64 pair (lit 0x8) (fun (size : V) => read64 pair z (fun (mask : V) =>
-                  jcheckMask frame nr ptr width timeout mask size forever))))))))));
+          jcheckTime frame nr ptr width timeout forever)));
     eq nr (lit 0x7) millis (eq nr (lit 0x10f) ppoll
       (eq nr (lit 0x17) selectArgs (eq nr (lit 0x10e) selectArgs (ret (wrap z (lit 0x26)))))))))
 
-# Only an absent or readable, empty, eight-byte signal mask is supported.
-def Plan_pollCall_checkMask (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (zero : V -> V -> (V -> R) -> R)
-    (array sets userOk : V -> V -> V -> (V -> R) -> R)
-    (jcheckMask : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jcheckTime : V -> V -> V -> V -> V -> V -> R)
-    (jdispatch : V -> V -> V -> V -> V -> V -> R)
-    (jarray : V -> V -> V -> V -> V -> R)
-    (jfinish : V -> V -> R)
-    (frame nr ptr n timeout mask size forever : V) : R :=
-  let z := lit 0x0;
-  let time := jcheckTime frame nr ptr n timeout forever;
-  eq mask z time (eq size (lit 0x8)
-    (userOk mask (lit 0x8) z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
-      (read64 mask z (fun (signals : V) => eq signals z time (ret (wrap z (lit 0x5f)))))))
-    (ret (wrap z (lit 0x16))))
-
 # Round fractions up to 10 ms. The last finite tick lies 14 ticks into its second.
-def Plan_pollCall_checkTime (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pollCall / checkTime
+def JPC2c (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (zero : V -> V -> (V -> R) -> R)
-    (array sets userOk : V -> V -> V -> (V -> R) -> R)
-    (jcheckMask : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (array : V -> V -> V -> (V -> R) -> R)
+    (finish arm : V -> V -> (V -> R) -> R)
+    (sets userOk : V -> V -> V -> (V -> R) -> R)
     (jcheckTime : V -> V -> V -> V -> V -> V -> R)
     (jdispatch : V -> V -> V -> V -> V -> V -> R)
-    (jarray : V -> V -> V -> V -> V -> R)
-    (jfinish : V -> V -> R)
+    (jarray : V -> V -> V -> V -> V -> V -> R)
+    (jfinish : V -> V -> V -> R)
+    (jdone : V -> V -> R)
     (frame nr ptr n timeout forever : V) : R :=
   let z := lit 0x0;
-  let invalid := ret (wrap z (lit 0x16));
+  let invalid := jdone frame (wrap z (lit 0x16));
   let run := fun (ticks : V) => jdispatch frame nr ptr n timeout ticks;
   let capped := run (lit 0xfffffffffffffffe);
   let bound := lit 0x28f5c28f5c28f5c;
   eq timeout z (run forever)
-    (userOk timeout (lit 0x10) z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
+    (userOk timeout (lit 0x10) z (fun (ok : V) => eq ok z (jdone frame (wrap z (lit 0xe)))
       (read64 timeout z (fun (sec : V) => read64 timeout (lit 0x8) (fun (frac : V) =>
         let convert := fun (unit : V) => lt frac (mul unit (lit 0x64))
           (quot (sat (plus frac unit) (lit 0x1)) unit (fun (part : V) =>
@@ -323,55 +367,83 @@ def Plan_pollCall_checkTime (V R : Type1) (lit : W64 -> V) (ret : V -> R)
           (eq nr (lit 0x17) (convert (lit 0x2710)) (convert (lit 0x989680))) invalid)))))
 
 # Only ppoll uses an array on the structured-timeout path.
-def Plan_pollCall_dispatch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pollCall / dispatch
+def JPC2d (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (zero : V -> V -> (V -> R) -> R)
-    (array sets userOk : V -> V -> V -> (V -> R) -> R)
-    (jcheckMask : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (array : V -> V -> V -> (V -> R) -> R)
+    (finish arm : V -> V -> (V -> R) -> R)
+    (sets userOk : V -> V -> V -> (V -> R) -> R)
     (jcheckTime : V -> V -> V -> V -> V -> V -> R)
     (jdispatch : V -> V -> V -> V -> V -> V -> R)
-    (jarray : V -> V -> V -> V -> V -> R)
-    (jfinish : V -> V -> R)
+    (jarray : V -> V -> V -> V -> V -> V -> R)
+    (jfinish : V -> V -> V -> R)
+    (jdone : V -> V -> R)
     (frame nr ptr n timeout ticks : V) : R :=
-  eq nr (lit 0x10f) (jarray nr ptr n timeout ticks)
-    (sets frame n ticks (fun (result : V) => jfinish timeout result))
+  arm frame nr (fun (r : V) => eq r (lit 0x0)
+    (eq nr (lit 0x10f) (jarray frame nr ptr n timeout ticks)
+    (sets frame n ticks (fun (result : V) => jfinish frame timeout result))) (jdone frame r))
 
 # Plain poll has no timeout destination.
-def Plan_pollCall_array (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pollCall / array
+def JPC2a (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (zero : V -> V -> (V -> R) -> R)
-    (array sets userOk : V -> V -> V -> (V -> R) -> R)
-    (jcheckMask : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (array : V -> V -> V -> (V -> R) -> R)
+    (finish arm : V -> V -> (V -> R) -> R)
+    (sets userOk : V -> V -> V -> (V -> R) -> R)
     (jcheckTime : V -> V -> V -> V -> V -> V -> R)
     (jdispatch : V -> V -> V -> V -> V -> V -> R)
-    (jarray : V -> V -> V -> V -> V -> R)
-    (jfinish : V -> V -> R)
-    (nr ptr n timeout ticks : V) : R :=
+    (jarray : V -> V -> V -> V -> V -> V -> R)
+    (jfinish : V -> V -> V -> R)
+    (jdone : V -> V -> R)
+    (frame nr ptr n timeout ticks : V) : R :=
   array ptr n ticks (fun (result : V) =>
-    eq nr (lit 0x7) (ret result) (jfinish timeout result))
+    eq nr (lit 0x7) (jdone frame result) (jfinish frame timeout result))
 
 # Expiry clears a writable timeout. Failure of this final probe preserves the result.
-def Plan_pollCall_finish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pollCall / finish
+def JPC2f (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (zero : V -> V -> (V -> R) -> R)
-    (array sets userOk : V -> V -> V -> (V -> R) -> R)
-    (jcheckMask : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (array : V -> V -> V -> (V -> R) -> R)
+    (finish arm : V -> V -> (V -> R) -> R)
+    (sets userOk : V -> V -> V -> (V -> R) -> R)
     (jcheckTime : V -> V -> V -> V -> V -> V -> R)
     (jdispatch : V -> V -> V -> V -> V -> V -> R)
-    (jarray : V -> V -> V -> V -> V -> R)
-    (jfinish : V -> V -> R)
-    (timeout result : V) : R :=
+    (jarray : V -> V -> V -> V -> V -> V -> R)
+    (jfinish : V -> V -> V -> R)
+    (jdone : V -> V -> R)
+    (frame timeout result : V) : R :=
   let z := lit 0x0;
-  let done := ret result;
+  let done := jdone frame result;
   eq result z (eq timeout z done
     (userOk timeout (lit 0x10) (lit 0x1) (fun (ok : V) => eq ok z done
       (zero timeout (lit 0x10) (fun (ignored : V) => done))))) done
+
+# pollCall / done
+def JPC2d2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (array : V -> V -> V -> (V -> R) -> R)
+    (finish arm : V -> V -> (V -> R) -> R)
+    (sets userOk : V -> V -> V -> (V -> R) -> R)
+    (jcheckTime : V -> V -> V -> V -> V -> V -> R)
+    (jdispatch : V -> V -> V -> V -> V -> V -> R)
+    (jarray : V -> V -> V -> V -> V -> V -> R)
+    (jfinish : V -> V -> V -> R)
+    (jdone : V -> V -> R)
+    (frame result : V) : R :=
+  finish frame result (fun (r : V) => ret r)

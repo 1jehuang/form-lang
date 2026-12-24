@@ -1,0 +1,249 @@
+import Words
+
+# pdState
+def PPS5 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (taskAt : V -> (V -> R) -> R)
+    (scan : V -> V -> R)
+    (pid : V) : R :=
+  scan pid (lit 0x0)
+
+# pdState / scan
+def JPS2s (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (taskAt : V -> (V -> R) -> R)
+    (scan : V -> V -> R)
+    (pid i : V) : R :=
+  let z := lit 0x0;
+  let j := plus i (lit 0x1);
+  let next := lt j (lit 0x100) (scan pid j) (ret z);
+  taskAt i (fun (t : V) => read64 t z (fun (state : V) =>
+    eq state z next (read64 t (lit 0x10) (fun (owner : V) =>
+      eq owner t (read64 t (lit 0x8) (fun (id : V) =>
+        eq id pid (ret state) next)) next))))
+
+# pdReady
+def PPR5 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pdState : V -> (V -> R) -> R)
+    (desc : V) : R :=
+  read64 desc (lit 0x8) (fun (pid : V) => pdState pid (fun (state : V) =>
+    eq state (lit 0x0) (ret (lit 0x51))
+      (eq state (lit 0x4) (ret (lit 0x41)) (ret (lit 0x0)))))
+
+# pdClose
+def PPC6 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (desc : V) : R :=
+  ret (lit 0x0)
+
+# pdOpen
+def PPO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (pdState : V -> (V -> R) -> R)
+    (pid flags : V) : R :=
+  let z := lit 0x0;
+  let cap := lit 0x100;
+  let invalid := ret (wrap z (lit 0x16));
+  let valid := pdState pid (fun (state : V) =>
+    eq state z (ret (wrap z (lit 0x3)))
+      (fdFree z (fun (slot : V) => lt slot cap
+        (fdInstall slot z (bor flags (lit 0x80002)) (lit 0xd) (fun (num : V) =>
+          lt num cap (fdEntry num (fun (desc : V) =>
+            write64 desc (lit 0x8) pid (ret num))) (ret num))) (ret slot))));
+  eq pid z invalid (lt pid (lit 0x80000000)
+    (eq flags z valid (eq flags (lit 0x800) valid invalid)) invalid)
+
+# pdSend
+def PPS6 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pdState : V -> (V -> R) -> R)
+    (signalSend : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (signalTarget : V -> V -> V -> (V -> R) -> R)
+    (taskPid : (V -> R) -> R)
+    (pid sig : V) : R :=
+  let z := lit 0x0;
+  lt (lit 0x40) sig (ret (wrap z (lit 0x16)))
+    (signalTarget pid z sig (fun (t : V) => eq t z
+      (pdState pid (fun (state : V) => eq state (lit 0x4) (ret z) (ret (wrap z (lit 0x3)))))
+      (taskPid (fun (sender : V) => signalSend t sig z z sender ret))))
+
+# pdDup
+def PPD (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdAssign : V -> V -> V -> (V -> R) -> R)
+    (fdFree fdLookup : V -> (V -> R) -> R)
+    (pdState : V -> (V -> R) -> R)
+    (taskPid : (V -> R) -> R)
+    (pid target : V) : R :=
+  let z := lit 0x0;
+  taskPid (fun (self : V) => eq self pid
+    (fdLookup target (fun (desc : V) => eq desc z (ret (wrap z (lit 0x9)))
+      (fdFree z (fun (num : V) => lt num (lit 0x100)
+        (fdAssign num desc (lit 0x1) ret) (ret num)))))
+    (pdState pid (fun (state : V) => eq state z (ret (wrap z (lit 0x3))) (ret (wrap z (lit 0x1))))))
+
+# pdCall
+def PPC7 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (pdDup : V -> V -> (V -> R) -> R)
+    (pdOpen : V -> V -> (V -> R) -> R)
+    (pdSend : V -> V -> (V -> R) -> R)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  let refused := ret (wrap z (lit 0x26));
+  let bad := ret (wrap z (lit 0x9));
+  let invalid := ret (wrap z (lit 0x16));
+  read64 frame (lit 0x70) (fun (nr : V) =>
+  read64 frame (lit 0x48) (fun (rawarg : V) => let arg := band rawarg (lit 0xffffffff);
+  read64 frame (lit 0x50) (fun (rawvalue : V) => let value := band rawvalue (lit 0xffffffff);
+    eq nr (lit 0x1b2) (pdOpen arg value ret)
+      (read64 frame (lit 0x58) (fun (extra : V) =>
+        let lookup := fdEntry arg (fun (desc : V) => eq desc z bad
+          (read64 desc (lit 0x18) (fun (kind : V) => eq kind (lit 0xd)
+            (read64 desc (lit 0x8) (fun (pid : V) => eq nr (lit 0x1b6)
+              (pdDup pid value ret) (eq extra z (pdSend pid value ret) refused))) bad)));
+        eq nr (lit 0x1b6) (eq (band extra (lit 0xffffffff)) z lookup invalid)
+          (eq nr (lit 0x1a8) (read64 frame (lit 0x28) (fun (rawflags : V) => let flags := band rawflags (lit 0xffffffff);
+            eq flags z lookup invalid)) refused))))))
+
+# pdClone
+def PPC8 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (spaceDrop : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (address : V -> V -> V -> V -> R)
+    (failed : V -> V -> V -> R)
+    (frame flags tid root old : V) : R :=
+    (eq (band flags (lit 0x1000)) (lit 0x0)
+    (ret (lit 0x0))
+    (eq (band flags (lit 0x10000)) (lit 0x0)
+    (read64 frame (lit 0x70) (fun (nr6 : V) =>
+    (eq nr6 (lit 0x1b3)
+    (read64 frame (lit 0x48) (fun (args14 : V) =>
+    (userOk args14 (lit 0x40) (lit 0x0) (fun (x15 : V) =>
+    (eq x15 (lit 0x0)
+    (failed root old (wrap (lit 0x0) (lit 0xe)))
+    (read64 args14 (lit 0x8) (fun (ptr17 : V) =>
+    (eq (band flags (lit 0x100000)) (lit 0x0)
+    (address tid root old ptr17)
+    (read64 args14 (lit 0x18) (fun (x20 : V) =>
+    (eq x20 ptr17
+    (failed root old (wrap (lit 0x0) (lit 0x16)))
+    (address tid root old ptr17))))))))))))
+    (eq nr6 (lit 0x38)
+    (eq (band flags (lit 0x100000)) (lit 0x0)
+    (read64 frame (lit 0x58) (fun (ptr11 : V) =>
+    (address tid root old ptr11)))
+    (failed root old (wrap (lit 0x0) (lit 0x16))))
+    (failed root old (wrap (lit 0x0) (lit 0x16)))))))
+    (failed root old (wrap (lit 0x0) (lit 0x26)))))
+
+# pdClone / address
+def JPCa (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (spaceDrop : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (address : V -> V -> V -> V -> R)
+    (failed : V -> V -> V -> R)
+    (tid root old ptr : V) : R :=
+    (userOk ptr (lit 0x4) (lit 0x1) (fun (x23 : V) =>
+    (eq x23 (lit 0x0)
+    (failed root old (wrap (lit 0x0) (lit 0xe)))
+    (fdFree (lit 0x0) (fun (num25 : V) =>
+    (lt num25 (lit 0x100)
+    (fdInstall num25 (lit 0x0) (lit 0x80002) (lit 0xd) (fun (num27 : V) =>
+    (lt num27 (lit 0x100)
+    (fdEntry num27 (fun (x29 : V) =>
+    (write64 x29 (lit 0x8) tid
+    (write32 ptr (lit 0x0) num27
+    (ret (lit 0x0))))))
+    (failed root old num27))))
+    (failed root old num25)))))))
+
+# pdClone / failed
+def JPCf (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (spaceDrop : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (address : V -> V -> V -> V -> R)
+    (failed : V -> V -> V -> R)
+    (root old num : V) : R :=
+    (eq root old
+    (ret num)
+    (spaceDrop root (fun (ignored44 : V) =>
+    (ret num))))
+
+# pdInfo
+def PDI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (identityTask : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (desc request arg : V) : R :=
+  let z := lit 0x0;
+  let unknown := ret (wrap z (lit 0x19));
+  let missing := ret (wrap z (lit 0x3));
+  let n := band (shr request (lit 0x10)) (lit 0x3fff);
+  let publish := fun (pid parent uid : V) => kZero arg n (fun (unused : V) =>
+    write64 arg z (lit 0x3) (write32 arg (lit 0x10) pid (write32 arg (lit 0x14) pid
+    (write32 arg (lit 0x18) parent (write32 arg (lit 0x1c) uid (write32 arg (lit 0x20) uid
+    (write32 arg (lit 0x24) uid (write32 arg (lit 0x28) uid (write32 arg (lit 0x2c) uid
+    (write32 arg (lit 0x30) uid (write32 arg (lit 0x34) uid (write32 arg (lit 0x38) uid
+    (ret z)))))))))))));
+  let lookup := read64 desc (lit 0x8) (fun (pid : V) => identityTask pid (fun (t : V) =>
+    eq t z missing (read64 t (lit 0x10) (fun (owner : V) => eq owner t
+      (read64 t (lit 0x8) (fun (generation : V) => eq generation pid
+        (read64 t (lit 0x20) (fun (parent : V) => imageUid (publish pid parent))) missing)) missing))));
+  eq (band request (lit 0xc000ffff)) (lit 0xc000ff0b)
+    (lt n (lit 0x40) unknown (lt (lit 0x58) n unknown
+      (eq arg z (ret (wrap z (lit 0x16))) (userOk arg n (lit 0x1) (fun (ok : V) =>
+        eq ok z (ret (wrap z (lit 0xe))) lookup))))) unknown

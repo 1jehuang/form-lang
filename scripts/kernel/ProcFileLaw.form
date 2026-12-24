@@ -1,0 +1,786 @@
+import ProcFileFlow
+
+# Predicates below range over observations of the actual CPS cuts. The
+# table is disjoint from user memory and stable under serialized calls.
+# The scan invariant supplies aligned in-table h or the one-past end.
+# IO starts on a live immutable snapshot. The span, unsigned comparison,
+# validated-memory and sequential store rules are explicit hypotheses.
+
+# Check the limit before loading the exact owner or moving one header.
+def ProcMatchedLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R)
+    (procTable desc h stop : V)
+    (S : R -> Prop) (Before : Prop) (Owns : V -> Prop)
+    (gate : forall (a b : R), (Before -> S a) -> S b -> S (lt h stop a b))
+    (fetch : forall (k : V -> R), Before -> (forall (x : V), Owns x -> S (k x)) -> S (read64 h (lit 0x10) k))
+    (match : forall (x : V) (a b : R), Owns x -> (Owns desc -> S a) -> S b -> S (eq x desc a b))
+    (found : Before -> Owns desc -> S (ret h))
+    (step : Before -> S (scan desc (plus h (lit 0x20)) stop)) (miss : S (ret (lit 0x0))),
+    S (JPS4_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 scan procTable desc h stop)
+
+theorem ProcMatched : ProcMatchedLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R)
+    (procTable desc h stop : V)
+    (S : R -> Prop) (Before : Prop) (Owns : V -> Prop)
+    (gate : forall (a b : R), (Before -> S a) -> S b -> S (lt h stop a b))
+    (fetch : forall (k : V -> R), Before -> (forall (x : V), Owns x -> S (k x)) -> S (read64 h (lit 0x10) k))
+    (match : forall (x : V) (a b : R), Owns x -> (Owns desc -> S a) -> S b -> S (eq x desc a b))
+    (found : Before -> Owns desc -> S (ret h))
+    (step : Before -> S (scan desc (plus h (lit 0x20)) stop)) (miss : S (ret (lit 0x0))) =>
+    let next := scan desc (plus h (lit 0x20)) stop;
+    let hit := fun (x : V) => eq x desc (ret h) next;
+    gate (read64 h (lit 0x10) hit) (ret (lit 0x0)) (fun (ok : Before) =>
+      fetch hit ok (fun (x : V) (own : Owns x) =>
+        match x (ret h) next own (found ok) (step ok))) miss
+
+# Only a successful fresh render and live installed fd give a nonempty owner.
+def ProcPublishedLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (kAlloc : V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (procRender : V -> V -> V -> (V -> R) -> R)
+    (procSlot : V -> (V -> R) -> R)
+    (render : V -> V -> V -> V -> V -> R)
+    (arena num node flags tag h : V)
+    (S : R -> Prop) (Reset Rendered : Prop) (Live : V -> Prop) (Slot : V -> V -> Prop)
+    (clean : forall (r : R), (Reset -> S r) -> S (write64 h (lit 0x8) (lit 0x0) r))
+    (fill : forall (k : V -> R), Reset -> (forall (x : V), S (k x)) -> S (procRender h tag node k))
+    (gate : forall (x : V) (a b : R), (Rendered -> S a) -> S b -> S (eq x (lit 0x1) a b))
+    (offer : forall (k : V -> R), Rendered -> (forall (fd : V), S (k fd)) -> S (fdInstall num node flags (lit 0x16) k))
+    (low : forall (fd : V) (a b : R), (Live fd -> S a) -> S b -> S (lt fd (lit 0x100) a b))
+    (get : forall (fd : V) (k : V -> R), Live fd -> (forall (d : V), Slot fd d -> S (k d)) -> S (fdEntry fd k))
+    (commit : forall (fd d : V), Rendered -> Live fd -> Slot fd d -> S (write64 h (lit 0x10) d (ret fd)))
+    (failed : forall (fd : V), S (ret fd)),
+    S (JPF2_render V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdInstall kAlloc kZero procRender procSlot render arena num node flags tag h)
+
+theorem ProcPublished : ProcPublishedLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (kAlloc : V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (procRender : V -> V -> V -> (V -> R) -> R)
+    (procSlot : V -> (V -> R) -> R)
+    (render : V -> V -> V -> V -> V -> R)
+    (arena num node flags tag h : V)
+    (S : R -> Prop) (Reset Rendered : Prop) (Live : V -> Prop) (Slot : V -> V -> Prop)
+    (clean : forall (r : R), (Reset -> S r) -> S (write64 h (lit 0x8) (lit 0x0) r))
+    (fill : forall (k : V -> R), Reset -> (forall (x : V), S (k x)) -> S (procRender h tag node k))
+    (gate : forall (x : V) (a b : R), (Rendered -> S a) -> S b -> S (eq x (lit 0x1) a b))
+    (offer : forall (k : V -> R), Rendered -> (forall (fd : V), S (k fd)) -> S (fdInstall num node flags (lit 0x16) k))
+    (low : forall (fd : V) (a b : R), (Live fd -> S a) -> S b -> S (lt fd (lit 0x100) a b))
+    (get : forall (fd : V) (k : V -> R), Live fd -> (forall (d : V), Slot fd d -> S (k d)) -> S (fdEntry fd k))
+    (commit : forall (fd d : V), Rendered -> Live fd -> Slot fd d -> S (write64 h (lit 0x10) d (ret fd)))
+    (failed : forall (fd : V), S (ret fd)) =>
+    let z := lit 0x0;
+    let bad := wrap z (lit 0x5);
+    let bind := fun (fd d : V) => write64 h (lit 0x10) d (ret fd);
+    let after := fun (fd : V) => lt fd (lit 0x100) (fdEntry fd (bind fd)) (ret fd);
+    let install := fdInstall num node flags (lit 0x16) after;
+    let checked := fun (x : V) => eq x (lit 0x1) install (ret bad);
+    clean (procRender h tag node checked) (fun (clear : Reset) =>
+      fill checked clear (fun (x : V) => gate x install (ret bad) (fun (ok : Rendered) =>
+        offer after ok (fun (fd : V) => low fd (fdEntry fd (bind fd)) (ret fd)
+          (fun (inside : Live fd) => get fd (bind fd) inside (fun (d : V) (same : Slot fd d) =>
+            commit fd d ok inside same)) (failed fd))) (failed bad)))
+
+# A last close clears length before ownership and cannot free another slot.
+def ProcReleasedLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (procSlot : V -> (V -> R) -> R)
+    (desc : V)
+    (S : R -> Prop) (Owner : V -> Prop) (Empty : V -> Prop)
+    (scan : forall (k : V -> R), (forall (h : V), S (k h)) -> S (procSlot desc k))
+    (bound : forall (h : V) (a b : R), S a -> (Owner h -> S b) -> S (eq h (lit 0x0) a b))
+    (clear : forall (h : V) (r : R), Owner h -> (Empty h -> S r) -> S (write64 h (lit 0x8) (lit 0x0) r))
+    (free : forall (h : V), Owner h -> Empty h -> S (write64 h (lit 0x10) (lit 0x0) (ret (lit 0x0))))
+    (skip : S (ret (lit 0x0))),
+    S (PPC14 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 procSlot desc)
+
+theorem ProcReleased : ProcReleasedLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (procSlot : V -> (V -> R) -> R)
+    (desc : V)
+    (S : R -> Prop) (Owner : V -> Prop) (Empty : V -> Prop)
+    (scan : forall (k : V -> R), (forall (h : V), S (k h)) -> S (procSlot desc k))
+    (bound : forall (h : V) (a b : R), S a -> (Owner h -> S b) -> S (eq h (lit 0x0) a b))
+    (clear : forall (h : V) (r : R), Owner h -> (Empty h -> S r) -> S (write64 h (lit 0x8) (lit 0x0) r))
+    (free : forall (h : V), Owner h -> Empty h -> S (write64 h (lit 0x10) (lit 0x0) (ret (lit 0x0))))
+    (skip : S (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let release := fun (h : V) => write64 h (lit 0x10) z (ret z);
+    let detach := fun (h : V) => write64 h (lit 0x8) z (release h);
+    scan (fun (h : V) => eq h z (ret z) (detach h)) (fun (h : V) =>
+      bound h (ret z) (detach h) skip (fun (own : Owner h) => clear h (release h) own (free h own)))
+
+# A non-write with a matching slot uses either the supplied position or the current shared position.
+def ProcPositionLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (procPush : V -> V -> V -> V -> (V -> R) -> R)
+    (procSlot : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (read : V -> V -> V -> V -> V -> V -> R)
+    (copy : V -> V -> V -> V -> V -> V -> R)
+    (desc buf count writing pos : V)
+    (S : R -> Prop) (Read : Prop) (Attached : V -> Prop) (At : V -> Prop)
+    (admit : forall (a b : R), (Read -> S a) -> S b -> S (eq writing (lit 0x0) a b))
+    (find : forall (k : V -> R), Read -> (forall (h : V), S (k h)) -> S (procSlot desc k))
+    (gate : forall (h : V) (a b : R), S a -> (Attached h -> S b) -> S (eq h (lit 0x0) a b))
+    (pick : forall (a b : R), (At pos -> S a) -> S b -> S (lt pos (lit 0x8000000000000000) a b))
+    (position : forall (k : V -> R), (forall (x : V), At x -> S (k x)) -> S (read64 desc (lit 0x8) k))
+    (use : forall (h x : V), Read -> Attached h -> At x -> S (read desc buf count pos h x))
+    (push : S (procPush desc buf count pos (fun (v : V) => ret v)))
+    (deny : S (ret (wrap (lit 0x0) (lit 0x9)))),
+    S (PPIO2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 kCopy procPush procSlot userOk read copy desc buf count writing pos)
+
+theorem ProcPosition : ProcPositionLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (procPush : V -> V -> V -> V -> (V -> R) -> R)
+    (procSlot : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (read : V -> V -> V -> V -> V -> V -> R)
+    (copy : V -> V -> V -> V -> V -> V -> R)
+    (desc buf count writing pos : V)
+    (S : R -> Prop) (Read : Prop) (Attached : V -> Prop) (At : V -> Prop)
+    (admit : forall (a b : R), (Read -> S a) -> S b -> S (eq writing (lit 0x0) a b))
+    (find : forall (k : V -> R), Read -> (forall (h : V), S (k h)) -> S (procSlot desc k))
+    (gate : forall (h : V) (a b : R), S a -> (Attached h -> S b) -> S (eq h (lit 0x0) a b))
+    (pick : forall (a b : R), (At pos -> S a) -> S b -> S (lt pos (lit 0x8000000000000000) a b))
+    (position : forall (k : V -> R), (forall (x : V), At x -> S (k x)) -> S (read64 desc (lit 0x8) k))
+    (use : forall (h x : V), Read -> Attached h -> At x -> S (read desc buf count pos h x))
+    (push : S (procPush desc buf count pos (fun (v : V) => ret v)))
+    (deny : S (ret (wrap (lit 0x0) (lit 0x9)))) =>
+    let z := lit 0x0;
+    let bad := ret (wrap z (lit 0x9));
+    let start := fun (h : V) => read desc buf count pos h;
+    let current := fun (h : V) => read64 desc (lit 0x8) (start h);
+    let mode := fun (h : V) => lt pos (lit 0x8000000000000000) (start h pos) (current h);
+    let choose := fun (h : V) => eq h z bad (mode h);
+    admit (procSlot desc choose) (procPush desc buf count pos (fun (v : V) => ret v)) (fun (ok : Read) => find choose ok (fun (h : V) =>
+      gate h bad (mode h) deny (fun (live : Attached h) =>
+        pick (start h pos) (current h) (use h pos ok live)
+          (position (start h) (fun (x : V) => use h x ok live))))) push
+
+# Every copy is the minimum of the request and the bounded readable suffix.
+def ProcSpanLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (procPush : V -> V -> V -> V -> (V -> R) -> R)
+    (procSlot : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (read : V -> V -> V -> V -> V -> V -> R)
+    (copy : V -> V -> V -> V -> V -> V -> R)
+    (desc buf count pos h offset : V)
+    (S : R -> Prop) (Size Fits Inside Span : V -> Prop)
+    (size : forall (k : V -> R), (forall (n : V), Size n -> S (k n)) -> S (read64 h (lit 0x8) k))
+    (limit : forall (n : V) (a b : R), S a -> (Fits n -> S b) -> S (lt (lit 0x20000) n a b))
+    (avail : forall (n : V) (a b : R), (Inside n -> S a) -> S b -> S (lt offset n a b))
+    (minimum : forall (n : V) (a b : R), Size n -> Fits n -> Inside n ->
+      (Span count -> S a) -> (Span (sat n offset) -> S b) -> S (lt count (sat n offset) a b))
+    (issue : forall (n : V), Span n -> S (copy desc buf pos h offset n))
+    (end : S (ret (lit 0x0))) (bad : S (ret (wrap (lit 0x0) (lit 0x9)))),
+    S (JPIO2_read V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 kCopy procPush procSlot userOk read copy desc buf count pos h offset)
+
+theorem ProcSpan : ProcSpanLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (procPush : V -> V -> V -> V -> (V -> R) -> R)
+    (procSlot : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (read : V -> V -> V -> V -> V -> V -> R)
+    (copy : V -> V -> V -> V -> V -> V -> R)
+    (desc buf count pos h offset : V)
+    (S : R -> Prop) (Size Fits Inside Span : V -> Prop)
+    (size : forall (k : V -> R), (forall (n : V), Size n -> S (k n)) -> S (read64 h (lit 0x8) k))
+    (limit : forall (n : V) (a b : R), S a -> (Fits n -> S b) -> S (lt (lit 0x20000) n a b))
+    (avail : forall (n : V) (a b : R), (Inside n -> S a) -> S b -> S (lt offset n a b))
+    (minimum : forall (n : V) (a b : R), Size n -> Fits n -> Inside n ->
+      (Span count -> S a) -> (Span (sat n offset) -> S b) -> S (lt count (sat n offset) a b))
+    (issue : forall (n : V), Span n -> S (copy desc buf pos h offset n))
+    (end : S (ret (lit 0x0))) (bad : S (ret (wrap (lit 0x0) (lit 0x9)))) =>
+    let z := lit 0x0;
+    let denied := ret (wrap z (lit 0x9));
+    let send := copy desc buf pos h offset;
+    let clamp := fun (n : V) => lt count (sat n offset) (send count) (send (sat n offset));
+    let slice := fun (n : V) => lt offset n (clamp n) (ret z);
+    size (fun (n : V) => lt (lit 0x20000) n denied (slice n)) (fun (n : V) (seen : Size n) =>
+      limit n denied (slice n) bad (fun (safe : Fits n) =>
+        avail n (clamp n) (ret z) (fun (left : Inside n) =>
+          minimum n (send count) (send (sat n offset)) seen safe left
+            (issue count) (issue (sat n offset))) end))
+
+# Writable validation dominates copying; advancement follows a sequential transfer only.
+def ProcCopyLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (procPush : V -> V -> V -> V -> (V -> R) -> R)
+    (procSlot : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (read : V -> V -> V -> V -> V -> V -> R)
+    (copy : V -> V -> V -> V -> V -> V -> R)
+    (desc buf pos h offset n : V)
+    (S : R -> Prop) (Nonempty Writable Copied Sequential : Prop) (Data : V -> Prop)
+    (skip : forall (a b : R), S a -> (Nonempty -> S b) -> S (eq n (lit 0x0) a b))
+    (verify : forall (k : V -> R), Nonempty -> (forall (x : V), S (k x)) -> S (userOk buf n (lit 0x1) k))
+    (gate : forall (x : V) (a b : R), S a -> (Writable -> S b) -> S (eq x (lit 0x0) a b))
+    (lookup : forall (k : V -> R), (forall (p : V), Data p -> S (k p)) -> S (read64 h (lit 0x0) k))
+    (send : forall (p : V) (k : V -> R), Nonempty -> Writable -> Data p -> (forall (x : V), Copied -> S (k x)) ->
+      S (kCopy buf (plus p offset) n k))
+    (kind : forall (a b : R), S a -> (Sequential -> S b) -> S (lt pos (lit 0x8000000000000000) a b))
+    (done : Copied -> S (ret n))
+    (advance : Copied -> Sequential -> S (write64 desc (lit 0x8) (plus offset n) (ret n)))
+    (empty : S (ret (lit 0x0))) (fault : S (ret (wrap (lit 0x0) (lit 0xe)))),
+    S (JPIO2_copy V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 kCopy procPush procSlot userOk read copy desc buf pos h offset n)
+
+theorem ProcCopy : ProcCopyLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (procPush : V -> V -> V -> V -> (V -> R) -> R)
+    (procSlot : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (read : V -> V -> V -> V -> V -> V -> R)
+    (copy : V -> V -> V -> V -> V -> V -> R)
+    (desc buf pos h offset n : V)
+    (S : R -> Prop) (Nonempty Writable Copied Sequential : Prop) (Data : V -> Prop)
+    (skip : forall (a b : R), S a -> (Nonempty -> S b) -> S (eq n (lit 0x0) a b))
+    (verify : forall (k : V -> R), Nonempty -> (forall (x : V), S (k x)) -> S (userOk buf n (lit 0x1) k))
+    (gate : forall (x : V) (a b : R), S a -> (Writable -> S b) -> S (eq x (lit 0x0) a b))
+    (lookup : forall (k : V -> R), (forall (p : V), Data p -> S (k p)) -> S (read64 h (lit 0x0) k))
+    (send : forall (p : V) (k : V -> R), Nonempty -> Writable -> Data p -> (forall (x : V), Copied -> S (k x)) ->
+      S (kCopy buf (plus p offset) n k))
+    (kind : forall (a b : R), S a -> (Sequential -> S b) -> S (lt pos (lit 0x8000000000000000) a b))
+    (done : Copied -> S (ret n))
+    (advance : Copied -> Sequential -> S (write64 desc (lit 0x8) (plus offset n) (ret n)))
+    (empty : S (ret (lit 0x0))) (fault : S (ret (wrap (lit 0x0) (lit 0xe)))) =>
+    let z := lit 0x0;
+    let denied := ret (wrap z (lit 0xe));
+    let bump := write64 desc (lit 0x8) (plus offset n) (ret n);
+    let after := fun (x : V) => lt pos (lit 0x8000000000000000) (ret n) bump;
+    let push := fun (p : V) => kCopy buf (plus p offset) n after;
+    let data := read64 h z push;
+    let check := fun (x : V) => eq x z denied data;
+    skip (ret z) (userOk buf n (lit 0x1) check) empty (fun (nz : Nonempty) =>
+      verify check nz (fun (x : V) => gate x denied data fault (fun (valid : Writable) =>
+        lookup push (fun (p : V) (src : Data p) =>
+          send p after nz valid src (fun (v : V) (sent : Copied) =>
+            kind (ret n) bump (done sent) (advance sent))))))
+
+# Except for the live cgroup.procs entry, only read-only opens can render.
+# Both paths require a fresh or fully scrubbed private buffer.
+def ProcPrivateLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (kAlloc : V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (procRender : V -> V -> V -> (V -> R) -> R)
+    (procSlot : V -> (V -> R) -> R)
+    (render : V -> V -> V -> V -> V -> R)
+    (arena num node flags tag : V)
+    (S : R -> Prop) (Reader : Prop) (Live Free Fresh Clean : V -> Prop) (Stored : V -> V -> Prop)
+    (procs : forall (a b : R), S a -> S b -> S (eq tag (lit 0x18) a b))
+    (mode : forall (k : V -> R), (forall (m : V), S (k m)) -> S (read64 arena (lit 0x48) k))
+    (raw : forall (m : V) (a b : R), S a -> (Reader -> S b) -> S (eq m (lit 0x1) a b))
+    (permit : forall (a b : R), (Reader -> S a) -> S b -> S (eq (band flags (lit 0x203)) (lit 0x0) a b))
+    (reserve : forall (k : V -> R), Reader -> (forall (h : V), Free h -> S (k h)) -> S (procSlot (lit 0x0) k))
+    (valid : forall (x : V) (a b : R), S a -> (Live x -> S b) -> S (eq x (lit 0x0) a b))
+    (old : forall (h : V) (k : V -> R), Free h -> Live h -> (forall (p : V), Stored h p -> S (k p)) -> S (read64 h (lit 0x0) k))
+    (new : forall (k : V -> R), (forall (p : V), Fresh p -> S (k p)) -> S (kAlloc (lit 0x20000) k))
+    (record : forall (h p : V) (r : R), Fresh p -> Live p -> (Clean h -> S r) -> S (write64 h (lit 0x0) p r))
+    (wipe : forall (h p : V) (k : V -> R), Stored h p -> Live p -> (forall (x : V), Clean h -> S (k x)) -> S (kZero p (lit 0x20000) k))
+    (enter : forall (h : V), Reader -> Free h -> Live h -> Clean h -> S (render num node flags tag h))
+    (deny : S (ret (wrap (lit 0x0) (lit 0xd))))
+    (none : S (ret (wrap (lit 0x0) (lit 0x17)))) (oom : S (ret (wrap (lit 0x0) (lit 0xc)))),
+    S (PPF4 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdInstall kAlloc kZero procRender procSlot render arena num node flags tag)
+
+theorem ProcPrivate : ProcPrivateLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (kAlloc : V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (procRender : V -> V -> V -> (V -> R) -> R)
+    (procSlot : V -> (V -> R) -> R)
+    (render : V -> V -> V -> V -> V -> R)
+    (arena num node flags tag : V)
+    (S : R -> Prop) (Reader : Prop) (Live Free Fresh Clean : V -> Prop) (Stored : V -> V -> Prop)
+    (procs : forall (a b : R), S a -> S b -> S (eq tag (lit 0x18) a b))
+    (mode : forall (k : V -> R), (forall (m : V), S (k m)) -> S (read64 arena (lit 0x48) k))
+    (raw : forall (m : V) (a b : R), S a -> (Reader -> S b) -> S (eq m (lit 0x1) a b))
+    (permit : forall (a b : R), (Reader -> S a) -> S b -> S (eq (band flags (lit 0x203)) (lit 0x0) a b))
+    (reserve : forall (k : V -> R), Reader -> (forall (h : V), Free h -> S (k h)) -> S (procSlot (lit 0x0) k))
+    (valid : forall (x : V) (a b : R), S a -> (Live x -> S b) -> S (eq x (lit 0x0) a b))
+    (old : forall (h : V) (k : V -> R), Free h -> Live h -> (forall (p : V), Stored h p -> S (k p)) -> S (read64 h (lit 0x0) k))
+    (new : forall (k : V -> R), (forall (p : V), Fresh p -> S (k p)) -> S (kAlloc (lit 0x20000) k))
+    (record : forall (h p : V) (r : R), Fresh p -> Live p -> (Clean h -> S r) -> S (write64 h (lit 0x0) p r))
+    (wipe : forall (h p : V) (k : V -> R), Stored h p -> Live p -> (forall (x : V), Clean h -> S (k x)) -> S (kZero p (lit 0x20000) k))
+    (enter : forall (h : V), Reader -> Free h -> Live h -> Clean h -> S (render num node flags tag h))
+    (deny : S (ret (wrap (lit 0x0) (lit 0xd))))
+    (none : S (ret (wrap (lit 0x0) (lit 0x17)))) (oom : S (ret (wrap (lit 0x0) (lit 0xc)))) =>
+    let z := lit 0x0;
+    let denied := ret (wrap z (lit 0xd));
+    let full := ret (wrap z (lit 0x17));
+    let failed := ret (wrap z (lit 0xc));
+    let start := render num node flags tag;
+    let store := fun (h p : V) => write64 h z p (start h);
+    let take := fun (h p : V) => eq p z failed (store h p);
+    let alloc := fun (h : V) => kAlloc (lit 0x20000) (take h);
+    let next := fun (h x : V) => start h;
+    let scrub := fun (h p : V) => kZero p (lit 0x20000) (next h);
+    let data := fun (h p : V) => eq p z (alloc h) (scrub h p);
+    let get := fun (h : V) => read64 h z (data h);
+    let open := fun (h : V) => eq h z full (get h);
+    let enterOpen := fun (rd : Reader) => reserve open rd (fun (h : V) (free : Free h) =>
+      valid h full (get h) none (fun (live : Live h) =>
+        old h (data h) free live (fun (p : V) (was : Stored h p) =>
+          valid p (alloc h) (scrub h p)
+            (new (take h) (fun (q : V) (f : Fresh q) =>
+              valid q failed (store h q) oom (fun (ok : Live q) =>
+                record h q (start h) f ok (enter h rd free live))))
+            (fun (ok : Live p) => wipe h p (next h) was ok (fun (x : V) => enter h rd free live)))));
+    let can := procSlot z open;
+    let ro := eq (band flags (lit 0x203)) z can denied;
+    let ok := permit can denied enterOpen deny;
+    let gate := fun (m : V) => eq m (lit 0x1) ro can;
+    procs (read64 arena (lit 0x48) gate) ro (mode gate (fun (m : V) => raw m ro can ok enterOpen)) ok
+
+# Trace T distinguishes text from bytes. Each tag requires its entire ordered trace. Failed prefix, tab and
+# row emissions must abort. Only a successful final newline permits the image-specific suffix.
+def ProcMountLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (procApi : V -> V -> (V -> R) -> R)
+    (procArgs : V -> V -> (V -> R) -> R)
+    (procByte : V -> V -> (V -> R) -> R)
+    (procIdentity : V -> V -> (V -> R) -> R)
+    (procMaps : V -> V -> (V -> R) -> R)
+    (procSystem : V -> V -> (V -> R) -> R)
+    (procText : V -> V -> (V -> R) -> R)
+    (pfMountinfo pfMounts pfNodev pfProcInfo pfProcMount pfProcType pfType h tag : V)
+    (S : R -> Prop) (T : Type1) (E : T -> R -> Prop)
+    (txt byte : V -> T -> T) (endLine : T)
+    (bad : S (ret (lit 0x0)))
+    (args : S (procArgs h tag ret)) (ident : S (procIdentity h tag ret))
+    (maps : S (procMaps h tag ret))
+    (systemRange : S (lt (lit 0x10) tag (ret (lit 0x0)) (procSystem h tag ret)))
+    (range : forall (v : V) (a b : R), S a -> S b -> S (lt tag v a b))
+    (zero : forall (v : V) (b : R), S (ret (lit 0x0)) -> S b -> S (eq tag v (ret (lit 0x0)) b))
+    (info : forall (a b : R), E (txt pfMountinfo (byte (lit 0xa) (txt pfProcInfo (byte (lit 0xa) endLine)))) a -> S b -> S (eq tag (lit 0x11) a b))
+    (mounts : forall (a b : R), E (txt pfMounts (byte (lit 0xa) (txt pfProcMount (byte (lit 0xa) endLine)))) a -> S b -> S (eq tag (lit 0x12) a b))
+    (types : forall (a b : R), E (txt pfNodev (byte (lit 0x9) (txt pfType (byte (lit 0xa)
+      (txt pfNodev (byte (lit 0x9) (txt pfProcType (byte (lit 0xa) endLine)))))))) a -> S b -> S (eq tag (lit 0x13) a b))
+    (text : forall (p : V) (t : T) (k : V -> R), (forall (x : V), E t (k x)) -> E (txt p t) (procText h p k))
+    (put : forall (p : V) (t : T) (k : V -> R), (forall (x : V), E t (k x)) -> E (byte p t) (procByte h p k))
+    (guard : forall (t : T) (x : V) (r : R), E t r -> E t (eq x (lit 0x0) (ret (lit 0x0)) r))
+    (suffix : E endLine (procApi h tag ret)),
+  S (PPR11 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 procApi procArgs procByte procIdentity procMaps procSystem procText pfMountinfo pfMounts pfNodev pfProcInfo pfProcMount pfProcType pfType h tag)
+
+theorem ProcMountChecked : ProcMountLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (procApi : V -> V -> (V -> R) -> R)
+    (procArgs : V -> V -> (V -> R) -> R)
+    (procByte : V -> V -> (V -> R) -> R)
+    (procIdentity : V -> V -> (V -> R) -> R)
+    (procMaps : V -> V -> (V -> R) -> R)
+    (procSystem : V -> V -> (V -> R) -> R)
+    (procText : V -> V -> (V -> R) -> R)
+    => fun (pfMountinfo pfMounts pfNodev pfProcInfo pfProcMount pfProcType pfType h tag : V) => fun (S : R -> Prop) (T : Type1) (E : T -> R -> Prop)
+    (txt byte : V -> T -> T) (endLine : T)
+    (bad : S (ret (lit 0x0)))
+    (args : S (procArgs h tag ret)) (ident : S (procIdentity h tag ret))
+    (maps : S (procMaps h tag ret))
+    (systemRange : S (lt (lit 0x10) tag (ret (lit 0x0)) (procSystem h tag ret)))
+    (range : forall (v : V) (a b : R), S a -> S b -> S (lt tag v a b))
+    (zero : forall (v : V) (b : R), S (ret (lit 0x0)) -> S b -> S (eq tag v (ret (lit 0x0)) b))
+    (info : forall (a b : R), E (txt pfMountinfo (byte (lit 0xa) (txt pfProcInfo (byte (lit 0xa) endLine)))) a -> S b -> S (eq tag (lit 0x11) a b))
+    (mounts : forall (a b : R), E (txt pfMounts (byte (lit 0xa) (txt pfProcMount (byte (lit 0xa) endLine)))) a -> S b -> S (eq tag (lit 0x12) a b))
+    (types : forall (a b : R), E (txt pfNodev (byte (lit 0x9) (txt pfType (byte (lit 0xa)
+      (txt pfNodev (byte (lit 0x9) (txt pfProcType (byte (lit 0xa) endLine)))))))) a -> S b -> S (eq tag (lit 0x13) a b))
+    (text : forall (p : V) (t : T) (k : V -> R), (forall (x : V), E t (k x)) -> E (txt p t) (procText h p k))
+    (put : forall (p : V) (t : T) (k : V -> R), (forall (x : V), E t (k x)) -> E (byte p t) (procByte h p k))
+    (guard : forall (t : T) (x : V) (r : R), E t r -> E t (eq x (lit 0x0) (ret (lit 0x0)) r))
+    (suffix : E endLine (procApi h tag ret)) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let checked := fun (r : R) (x : V) => eq x z no r;
+  let nl := procByte h (lit 0xa) (checked (procApi h tag ret));
+  let line := fun (p : V) => procText h p (checked nl);
+  let row := fun (p : V) => text p (byte (lit 0xa) endLine) (checked nl) (fun (x : V) => guard (byte (lit 0xa) endLine) x nl
+    (put (lit 0xa) endLine (checked (procApi h tag ret)) (fun (y : V) => guard endLine y (procApi h tag ret) suffix)));
+  let pair := fun (p sep : V) (r : R) => procText h p (checked (procByte h sep (checked r)));
+  let pairOK := fun (p sep : V) (t : T) (r : R) (ok : E t r) =>
+    let k := procByte h sep (checked r);
+    text p (byte sep t) (checked k) (fun (x : V) => guard (byte sep t) x k
+      (put sep t (checked r) (fun (y : V) => guard t y r ok)));
+  let first := fun (p : V) => pair p (lit 0xa);
+  let prefix := pair pfNodev (lit 0x9);
+  let tail := prefix (line pfProcType);
+  let tailT := txt pfNodev (byte (lit 0x9) (txt pfProcType (byte (lit 0xa) endLine)));
+  let tailOK := pairOK pfNodev (lit 0x9) (txt pfProcType (byte (lit 0xa) endLine)) (line pfProcType) (row pfProcType);
+  let fs := prefix (first pfType tail);
+  let fsOK := pairOK pfNodev (lit 0x9) (txt pfType (byte (lit 0xa) tailT)) (first pfType tail)
+    (pairOK pfType (lit 0xa) tailT tail tailOK);
+  let both := fun (p q : V) => pairOK p (lit 0xa) (txt q (byte (lit 0xa) endLine)) (line q) (row q);
+  let rest := lt (lit 0x10) tag no (procSystem h tag ret);
+  let a := eq tag (lit 0x13) fs rest;
+  let b := eq tag (lit 0x12) (first pfMounts (line pfProcMount)) a;
+  let c := eq tag (lit 0x11) (first pfMountinfo (line pfProcInfo)) b;
+  let d := lt tag (lit 0x9) (procMaps h tag ret) c;
+  let e := eq tag (lit 0x6) no d;
+  let f := lt tag (lit 0x6) (procIdentity h tag ret) e;
+  zero z (lt tag (lit 0x4) (procArgs h tag ret) f) bad
+    (range (lit 0x4) (procArgs h tag ret) f args
+    (range (lit 0x6) (procIdentity h tag ret) e ident
+    (zero (lit 0x6) d bad
+    (range (lit 0x9) (procMaps h tag ret) c maps
+    (info (first pfMountinfo (line pfProcInfo)) b (both pfMountinfo pfProcInfo)
+    (mounts (first pfMounts (line pfProcMount)) a (both pfMounts pfProcMount)
+    (types fs rest fsOK systemRange)))))))
+
+# API suffix is an ordered trace of checked text/separator pairs. Only
+# imageUid zero takes the dispatch. The last newline propagates failure.
+def PFTrace (V T : Type1) (lit : W64 -> V) (step : V -> V -> T -> T) (final : V -> T)
+    (opt : V -> T -> T -> T) (alt : T -> T -> T) (dev shm run sys cg pts rs rc : V) : T :=
+  let row := fun (p : V) => step p (lit 0xa);
+  let mount := fun (z p raw : V) (t : T) => opt z t (alt (row raw t) (row p t));
+  let tail := mount (lit 0x5) sys rs (mount (lit 0x6) cg rc (final pts));
+  row dev (row shm (opt (lit 0x4) tail (row run tail)))
+
+def PFKeep (V R T : Type1) (lit : W64 -> V)
+    (add : V -> V -> R -> R) (endRow : V -> R) (showRow : V -> R -> R -> R) (choose : R -> R -> R)
+    (E : T -> R -> Prop) (step : V -> V -> T -> T) (final : V -> T) (opt : V -> T -> T -> T) (alt : T -> T -> T)
+    (finish : forall (p : V), E (final p) (endRow p))
+    (push : forall (p sep : V) (t : T) (r : R), E t r -> E (step p sep t) (add p sep r))
+    (visible : forall (z : V) (u v : T) (a b : R), E u a -> E v b -> E (opt z u v) (showRow z a b))
+    (kind : forall (u v : T) (a b : R), E u a -> E v b -> E (alt u v) (choose a b))
+    (a3 a4 a5 a6 a7 a8 b6 b7 : V) :
+    E (PFTrace V T lit step final opt alt a3 a4 a5 a6 a7 a8 b6 b7)
+      (PFTrace V R lit add endRow showRow choose a3 a4 a5 a6 a7 a8 b6 b7) :=
+  let lf := lit 0xa;
+  let i4T := (opt (lit 0x6) (final a8) (alt (step b7 lf (final a8)) (step a7 lf (final a8))));
+  let i4 := (showRow (lit 0x6) (endRow a8) (choose (add b7 lf (endRow a8)) (add a7 lf (endRow a8))));
+  let i4OK := (visible (lit 0x6) (final a8) (alt (step b7 lf (final a8)) (step a7 lf (final a8))) (endRow a8) (choose (add b7 lf (endRow a8)) (add a7 lf (endRow a8))) (finish a8) (kind (step b7 lf (final a8)) (step a7 lf (final a8)) (add b7 lf (endRow a8)) (add a7 lf (endRow a8)) (push b7 lf (final a8) (endRow a8) (finish a8)) (push a7 lf (final a8) (endRow a8) (finish a8))));
+  let i3T := (opt (lit 0x5) i4T (alt (step b6 lf i4T) (step a6 lf i4T)));
+  let i3 := (showRow (lit 0x5) i4 (choose (add b6 lf i4) (add a6 lf i4)));
+  let i3OK := (visible (lit 0x5) i4T (alt (step b6 lf i4T) (step a6 lf i4T)) i4 (choose (add b6 lf i4) (add a6 lf i4)) i4OK (kind (step b6 lf i4T) (step a6 lf i4T) (add b6 lf i4) (add a6 lf i4) (push b6 lf i4T i4 i4OK) (push a6 lf i4T i4 i4OK)));
+  let i2T := (opt (lit 0x4) i3T (step a5 lf i3T));
+  let i2 := (showRow (lit 0x4) i3 (add a5 lf i3));
+  let i2OK := (visible (lit 0x4) i3T (step a5 lf i3T) i3 (add a5 lf i3) i3OK (push a5 lf i3T i3 i3OK));
+  let i1T := (step a4 lf i2T);
+  let i1 := (add a4 lf i2);
+  let i1OK := (push a4 lf i2T i2 i2OK);
+  push a3 lf i1T i1 i1OK
+
+def ProcApiLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (active : V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (procByte : V -> V -> (V -> R) -> R)
+    (procText : V -> V -> (V -> R) -> R)
+    (arena pfCgroup pfI3 pfI4 pfI5 pfI6 pfI7 pfI8 pfM3 pfM4 pfM5 pfM6 pfM7 pfM8 pfNodev pfPts prI6 prI7 prM6 prM7 h tag : V)
+    (S : R -> Prop) (T : Type1) (E : T -> R -> Prop)
+    (step : V -> V -> T -> T) (final : V -> T)
+    (finish : forall (p : V), E (final p) (procText h p (fun (x : V) =>
+      eq x (lit 0x0) (ret (lit 0x0)) (procByte h (lit 0xa) ret))))
+    (push : forall (p sep : V) (t : T) (r : R), E t r -> E (step p sep t)
+      (procText h p (fun (x : V) => eq x (lit 0x0) (ret (lit 0x0))
+        (procByte h sep (fun (y : V) => eq y (lit 0x0) (ret (lit 0x0)) r)))))
+    (opt : V -> T -> T -> T)
+    (alt : T -> T -> T)
+    (visible : forall (z : V) (u v : T) (a b : R), E u a -> E v b -> E (opt z u v)
+      (active z (fun (x : V) => eq x (lit 0x0) a b)))
+    (kind : forall (u v : T) (a b : R), E u a -> E v b -> E (alt u v)
+      (read64 arena (lit 0x48) (fun (m : V) => eq m (lit 0x1) a b)))
+    (select : forall (a b c : R),
+      E (PFTrace V T lit step final opt alt pfI3 pfI4 pfI5 pfI6 pfI7 pfI8 prI6 prI7) a ->
+      E (PFTrace V T lit step final opt alt pfM3 pfM4 pfM5 pfM6 pfM7 pfM8 prM6 prM7) b ->
+      E (step pfNodev (lit 0x9) (step pfCgroup (lit 0xa) (step pfNodev (lit 0x9) (final pfPts)))) c ->
+      S (eq tag (lit 0x11) a (eq tag (lit 0x12) b c)))
+    (root : forall (r : R), S r -> S (imageUid (fun (u : V) => eq u (lit 0x0) r (ret (lit 0x1))))),
+  S (ProcApiPlan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 active imageUid procByte procText arena pfCgroup pfI3 pfI4 pfI5 pfI6 pfI7 pfI8 pfM3 pfM4 pfM5 pfM6 pfM7 pfM8 pfNodev pfPts prI6 prI7 prM6 prM7 h tag)
+
+theorem ProcApiChecked : ProcApiLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    => fun (active : V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (procByte : V -> V -> (V -> R) -> R)
+    (procText : V -> V -> (V -> R) -> R)
+    => fun (arena pfCgroup pfI3 pfI4 pfI5 pfI6 pfI7 pfI8 : V) => fun (pfM3 pfM4 pfM5 pfM6 pfM7 pfM8 pfNodev pfPts prI6 prI7 prM6 prM7 h tag : V)
+    => fun (S : R -> Prop) (T : Type1) (E : T -> R -> Prop)
+    (step : V -> V -> T -> T) (final : V -> T)
+    (finish : forall (p : V), E (final p) (procText h p (fun (x : V) =>
+      eq x (lit 0x0) (ret (lit 0x0)) (procByte h (lit 0xa) ret))))
+    (push : forall (p sep : V) (t : T) (r : R), E t r -> E (step p sep t)
+      (procText h p (fun (x : V) => eq x (lit 0x0) (ret (lit 0x0))
+        (procByte h sep (fun (y : V) => eq y (lit 0x0) (ret (lit 0x0)) r)))))
+    (opt : V -> T -> T -> T)
+    (alt : T -> T -> T)
+    (visible : forall (z : V) (u v : T) (a b : R), E u a -> E v b -> E (opt z u v)
+      (active z (fun (x : V) => eq x (lit 0x0) a b)))
+    (kind : forall (u v : T) (a b : R), E u a -> E v b -> E (alt u v)
+      (read64 arena (lit 0x48) (fun (m : V) => eq m (lit 0x1) a b)))
+    (select : forall (a b c : R),
+      E (PFTrace V T lit step final opt alt pfI3 pfI4 pfI5 pfI6 pfI7 pfI8 prI6 prI7) a ->
+      E (PFTrace V T lit step final opt alt pfM3 pfM4 pfM5 pfM6 pfM7 pfM8 prM6 prM7) b ->
+      E (step pfNodev (lit 0x9) (step pfCgroup (lit 0xa) (step pfNodev (lit 0x9) (final pfPts)))) c ->
+      S (eq tag (lit 0x11) a (eq tag (lit 0x12) b c)))
+    (root : forall (r : R), S r -> S (imageUid (fun (u : V) => eq u (lit 0x0) r (ret (lit 0x1))))) =>
+  let checked := fun (r : R) (x : V) => eq x (lit 0x0) (ret (lit 0x0)) r;
+  let endRow := fun (p : V) => procText h p (checked (procByte h (lit 0xa) ret));
+  let add := fun (p sep : V) (r : R) => procText h p (checked (procByte h sep (checked r)));
+  let lf := lit 0xa;
+  let tab := lit 0x9;
+  let showRow := fun (z : V) (a b : R) => active z (fun (x : V) => eq x (lit 0x0) a b);
+  let choose := fun (a b : R) => read64 arena (lit 0x48) (fun (m : V) => eq m (lit 0x1) a b);
+  let rows := PFTrace V R lit add endRow showRow choose;
+  let keep := PFKeep V R T lit add endRow showRow choose E step final opt alt finish push visible kind;
+  let i0 := rows pfI3 pfI4 pfI5 pfI6 pfI7 pfI8 prI6 prI7;
+  let i0OK := keep pfI3 pfI4 pfI5 pfI6 pfI7 pfI8 prI6 prI7;
+  let m0 := rows pfM3 pfM4 pfM5 pfM6 pfM7 pfM8 prM6 prM7;
+  let m0OK := keep pfM3 pfM4 pfM5 pfM6 pfM7 pfM8 prM6 prM7;
+  let t2 := add pfNodev tab (endRow pfPts);
+  let t2OK := push pfNodev tab (final pfPts) (endRow pfPts) (finish pfPts);
+  let t1 := add pfCgroup lf t2;
+  let t1OK := push pfCgroup lf (step pfNodev tab (final pfPts)) t2 t2OK;
+  let t0 := add pfNodev tab t1;
+  let t0OK := push pfNodev tab (step pfCgroup lf (step pfNodev tab (final pfPts))) t1 t1OK;
+  root (eq tag (lit 0x11) i0 (eq tag (lit 0x12) m0 t0))
+    (select i0 m0 t0 i0OK m0OK t0OK)
+
+def CPTagLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> (V -> R) -> R)
+    (numeric boot : V -> (V -> R) -> R)
+    (node : V)
+    (S : R -> Prop) (Absent : Prop)
+    (first : forall (k : V -> R), (forall (p : V), S (k p)) -> S (boot node k))
+    (miss : forall (p : V) (a : R), (Absent -> S a) -> S (eq p (lit 0x0) a (ret p)))
+    (cell : forall (k : V -> R), Absent -> (forall (tag : V), S (k tag)) -> S (inspect node (lit 0x0) k))
+    (pid : Absent -> S (numeric node (fun (x : V) => ret x))),
+  S (CPTag V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 inspect numeric boot node)
+
+theorem CPTagChecked : CPTagLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> (V -> R) -> R)
+    (numeric boot : V -> (V -> R) -> R)
+    (node : V)
+    (S : R -> Prop) (Absent : Prop)
+    (first : forall (k : V -> R), (forall (p : V), S (k p)) -> S (boot node k))
+    (miss : forall (p : V) (a : R), (Absent -> S a) -> S (eq p (lit 0x0) a (ret p)))
+    (cell : forall (k : V -> R), Absent -> (forall (tag : V), S (k tag)) -> S (inspect node (lit 0x0) k))
+    (pid : Absent -> S (numeric node (fun (x : V) => ret x))) =>
+    let last := numeric node (fun (x : V) => ret x);
+    let second := fun (t : V) => eq t (lit 0x0) last (ret t);
+    let cells := inspect node (lit 0x0) second;
+    first (fun (p : V) => eq p (lit 0x0) cells (ret p)) (fun (p : V) =>
+      miss p cells (fun (no : Absent) => cell second no (fun (t : V) => miss t last pid)))
+
+def CPNodeLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> (V -> R) -> R)
+    (leader : V -> (V -> R) -> R)
+    (view status : V -> V -> V -> (V -> R) -> R)
+    (base : V -> V -> (V -> R) -> R)
+    (h tag node : V)
+    (S : R -> Prop) (Extra : Prop) (File : Prop) (Key : V -> Prop)
+    (split : forall (a b : R), S a -> S b -> S (eq tag (lit 0x17) a b))
+    (findInit : forall (k : V -> R), (forall (t : V), S (k t)) -> S (leader (lit 0x1) k))
+    (Live : V -> Prop)
+    (alive : forall (t : V) (r : R), (Live t -> S r) -> S (eq t (lit 0x0) (ret (lit 0x0)) r))
+    (report : forall (t : V), Live t -> S (status h t t (fun (x : V) => ret x)))
+    (legacy : forall (r : R), (Extra -> S r) -> S (lt tag (lit 0x14) (base h tag (fun (x : V) => ret x)) r))
+    (range : forall (r : R), Extra -> (File -> S r) ->
+      S (lt tag (lit 0x18) (view h tag (lit 0x0) (fun (x : V) => ret x))
+        (lt tag (lit 0x20) r (view h tag (lit 0x0) (fun (x : V) => ret x)))))
+    (lookup : forall (k : V -> R), File -> (forall (key : V), S (k key)) -> S (inspect node (lit 0x1) k))
+    (guard : forall (key : V) (r : R), (Key key -> S r) ->
+      S (eq key (lit 0xffffffffffffffff) (ret (lit 0x0)) r))
+    (render : forall (key : V), File -> Key key -> S (view h tag key (fun (x : V) => ret x))),
+  S (CPNode V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 inspect leader view status base h tag node)
+
+theorem CPNodeChecked : CPNodeLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> (V -> R) -> R)
+    (leader : V -> (V -> R) -> R)
+    (view status : V -> V -> V -> (V -> R) -> R)
+    (base : V -> V -> (V -> R) -> R)
+    (h tag node : V)
+    (S : R -> Prop) (Extra : Prop) (File : Prop) (Key : V -> Prop)
+    (split : forall (a b : R), S a -> S b -> S (eq tag (lit 0x17) a b))
+    (findInit : forall (k : V -> R), (forall (t : V), S (k t)) -> S (leader (lit 0x1) k))
+    (Live : V -> Prop)
+    (alive : forall (t : V) (r : R), (Live t -> S r) -> S (eq t (lit 0x0) (ret (lit 0x0)) r))
+    (report : forall (t : V), Live t -> S (status h t t (fun (x : V) => ret x)))
+    (legacy : forall (r : R), (Extra -> S r) -> S (lt tag (lit 0x14) (base h tag (fun (x : V) => ret x)) r))
+    (range : forall (r : R), Extra -> (File -> S r) ->
+      S (lt tag (lit 0x18) (view h tag (lit 0x0) (fun (x : V) => ret x))
+        (lt tag (lit 0x20) r (view h tag (lit 0x0) (fun (x : V) => ret x)))))
+    (lookup : forall (k : V -> R), File -> (forall (key : V), S (k key)) -> S (inspect node (lit 0x1) k))
+    (guard : forall (key : V) (r : R), (Key key -> S r) ->
+      S (eq key (lit 0xffffffffffffffff) (ret (lit 0x0)) r))
+    (render : forall (key : V), File -> Key key -> S (view h tag key (fun (x : V) => ret x))) =>
+    let done := fun (x : V) => ret x;
+    let empty := view h tag (lit 0x0) done;
+    let use := fun (id : V) => view h tag id done;
+    let check := fun (id : V) => eq id (lit 0xffffffffffffffff) (ret (lit 0x0)) (use id);
+    let find := inspect node (lit 0x1) check;
+    let init := fun (t : V) => eq t (lit 0x0) (ret (lit 0x0)) (status h t t done);
+    let rest := lt tag (lit 0x18) empty (lt tag (lit 0x20) find empty);
+    split (leader (lit 0x1) init) (lt tag (lit 0x14) (base h tag done) rest)
+      (findInit init (fun (t : V) => alive t (status h t t done) (report t)))
+      (legacy (lt tag (lit 0x18) empty (lt tag (lit 0x20) find empty)) (fun (extra : Extra) =>
+      range find extra (fun (file : File) => lookup check file (fun (id : V) =>
+        guard id (use id) (render id file)))))
+
+def CPPushLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> (V -> R) -> R)
+    (move : V -> V -> V -> (V -> R) -> R)
+    (find : V -> (V -> R) -> R)
+    (desc buf count pos : V)
+    (S : R -> Prop) (Start : Prop) (Live : Prop) (Node Procs Here : V -> Prop)
+    (offset : forall (r : R), (Start -> S r) -> S (eq pos (lit 0x0) r
+      (eq pos (lit 0xffffffffffffffff) r (ret (lit 0xfffffffffffffff7)))))
+    (slot : forall (k : V -> R), Start -> (forall (h : V), S (k h)) -> S (find desc k))
+    (bound : forall (h : V) (r : R), (Live -> S r) -> S (eq h (lit 0x0) (ret (lit 0xfffffffffffffff7)) r))
+    (fetch : forall (k : V -> R), Live -> (forall (n : V), Node n -> S (k n)) -> S (read64 desc (lit 0x0) k))
+    (role : forall (n : V) (r : R), Node n -> (Procs n -> S r) -> S (inspect n (lit 0x0)
+      (fun (t : V) => eq t (lit 0x18) r (ret (lit 0xfffffffffffffff7)))))
+    (home : forall (n : V) (k : V -> R), Procs n -> (forall (id : V), S (k id)) -> S (inspect n (lit 0x1) k))
+    (valid : forall (id : V) (r : R), (Here id -> S r) ->
+      S (eq id (lit 0xffffffffffffffff) (ret (lit 0xfffffffffffffff7)) r))
+    (migrate : forall (n id : V), Start -> Live -> Node n -> Procs n -> Here id ->
+      S (move id buf count (fun (x : V) => ret x))),
+  S (CPPush V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 inspect move find desc buf count pos)
+
+theorem CPPushChecked : CPPushLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> (V -> R) -> R)
+    (move : V -> V -> V -> (V -> R) -> R)
+    (find : V -> (V -> R) -> R)
+    (desc buf count pos : V)
+    (S : R -> Prop) (Start : Prop) (Live : Prop) (Node Procs Here : V -> Prop)
+    (offset : forall (r : R), (Start -> S r) -> S (eq pos (lit 0x0) r
+      (eq pos (lit 0xffffffffffffffff) r (ret (lit 0xfffffffffffffff7)))))
+    (slot : forall (k : V -> R), Start -> (forall (h : V), S (k h)) -> S (find desc k))
+    (bound : forall (h : V) (r : R), (Live -> S r) -> S (eq h (lit 0x0) (ret (lit 0xfffffffffffffff7)) r))
+    (fetch : forall (k : V -> R), Live -> (forall (n : V), Node n -> S (k n)) -> S (read64 desc (lit 0x0) k))
+    (role : forall (n : V) (r : R), Node n -> (Procs n -> S r) -> S (inspect n (lit 0x0)
+      (fun (t : V) => eq t (lit 0x18) r (ret (lit 0xfffffffffffffff7)))))
+    (home : forall (n : V) (k : V -> R), Procs n -> (forall (id : V), S (k id)) -> S (inspect n (lit 0x1) k))
+    (valid : forall (id : V) (r : R), (Here id -> S r) ->
+      S (eq id (lit 0xffffffffffffffff) (ret (lit 0xfffffffffffffff7)) r))
+    (migrate : forall (n id : V), Start -> Live -> Node n -> Procs n -> Here id ->
+      S (move id buf count (fun (x : V) => ret x))) =>
+    let bad := ret (lit 0xfffffffffffffff7);
+    let issue := fun (id : V) => move id buf count (fun (x : V) => ret x);
+    let check := fun (id : V) => eq id (lit 0xffffffffffffffff) bad (issue id);
+    let dest := fun (n : V) => inspect n (lit 0x1) check;
+    let classify := fun (n : V) => inspect n (lit 0x0) (fun (t : V) => eq t (lit 0x18) (dest n) bad);
+    let owner := read64 desc (lit 0x0) classify;
+    let k := fun (h : V) => eq h (lit 0x0) bad owner;
+    offset (find desc k) (fun (admitted : Start) => slot k admitted (fun (h : V) =>
+      bound h owner (fun (live : Live) => fetch classify live (fun (n : V) (node : Node n) =>
+        role n (dest n) node (fun (procs : Procs n) => home n check procs (fun (id : V) =>
+          valid id (issue id) (migrate n id admitted live node procs)))))))

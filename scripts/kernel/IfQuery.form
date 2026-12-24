@@ -1,0 +1,102 @@
+import IfQueryLaw
+
+system implements Architecture
+# Serialized live socket ioctl only. Caller filters 8915/891b to AF_INET.
+# No aliases. Preserve input bytes outside the Linux result fields.
+proc ifResult request arg
+local v
+if request == 0x8910 goto name
+v = load32 arg
+v = v & 0xffffff
+if v != 0x6f6c goto missing
+store8 arg 0 15
+if request == 0x8933 goto index
+if request == 0x8913 goto flags
+if request == 0x8921 goto mtu
+if request == 0x8927 goto hardware
+if request == 0x8915 goto address
+store64 arg 0xff00000002 16
+store64 arg 0 24
+return 0
+address:
+store64 arg 0x100007f00000002 16
+store64 arg 0 24
+return 0
+hardware:
+store64 arg 772 16
+return 0
+mtu:
+store32 arg 65536 16
+return 0
+flags:
+store16 arg 73 16
+return 0
+index:
+store32 arg 1 16
+return 0
+name:
+v = load32 arg 16
+if v != 1 goto missing
+store16 arg 0x6f6c
+store8 arg 0 2
+store8 arg 0 15
+return 0
+missing:
+return 0xffffffffffffffed
+end
+
+proc ifSingle request arg
+local rc
+rc = call userOk arg 40 1
+if rc == 0 goto fault
+rc = call ifResult request arg
+return rc
+fault:
+return 0xfffffffffffffff2
+end
+
+# Read both header fields before copying any record, including when aliased.
+proc ifConf arg
+local rc n buf
+rc = call userOk arg 16 1
+if rc == 0 goto fault
+n = load32 arg
+buf = load64 arg 8
+if buf == 0 goto full
+if n < 40 goto empty
+if n > 0x7fffffff goto empty
+rc = call userOk buf 40 1
+if rc == 0 goto fault
+store64 buf 0x6f6c
+store64 buf 0 8
+store64 buf 0x100007f00000002 16
+store64 buf 0 24
+store64 buf 0 32
+full:
+store32 arg 40
+return 0
+empty:
+store32 arg 0
+return 0
+fault:
+return 0xfffffffffffffff2
+end
+
+proc ifQuery request arg
+local rc
+if request == 0x8912 goto list
+if request == 0x8910 goto single
+if request == 0x8933 goto single
+if request == 0x8913 goto single
+if request == 0x8921 goto single
+if request == 0x8927 goto single
+if request == 0x8915 goto single
+if request == 0x891b goto single
+return 0xffffffffffffffe7
+single:
+rc = call ifSingle request arg
+return rc
+list:
+rc = call ifConf arg
+return rc
+end

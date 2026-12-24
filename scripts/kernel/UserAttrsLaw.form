@@ -1,0 +1,200 @@
+import LinksFlow
+import UserAttrsFlow
+
+# Both get and list share this boundary. For arbitrary replies and branch
+# predicates, discharge a copy only on the nonempty, fitting path after
+# a successful write probe of exactly the returned length.
+def XaVoid : Prop := forall (P : Prop), P
+# XaBound
+def LXB : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy check : V -> V -> V -> (V -> R) -> R)
+    (dst cap src n : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), S a -> ((E x y -> XaVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), S a -> ((L x y -> XaVoid) -> S b) -> S (lt x y a b))
+    (probe : forall (k : V -> R), (forall (v : V), S (k v)) -> S (check dst n (lit 0x1) k))
+    (visible : forall (ok : V), (E cap (lit 0x0) -> XaVoid) -> (L cap n -> XaVoid) ->
+      (E n (lit 0x0) -> XaVoid) -> (E ok (lit 0x0) -> XaVoid) ->
+      S (copy dst src n (fun (ignored : V) => ret n))),
+    S (PXO V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem
+      read8 read16 read32 read64 write8 write16 write32 store copy check dst cap src n)
+
+theorem XaVisible : LXB :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy check : V -> V -> V -> (V -> R) -> R)
+    (dst cap src n : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), S a -> ((E x y -> XaVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), S a -> ((L x y -> XaVoid) -> S b) -> S (lt x y a b))
+    (probe : forall (k : V -> R), (forall (v : V), S (k v)) -> S (check dst n (lit 0x1) k))
+    (visible : forall (ok : V), (E cap (lit 0x0) -> XaVoid) -> (L cap n -> XaVoid) ->
+      (E n (lit 0x0) -> XaVoid) -> (E ok (lit 0x0) -> XaVoid) ->
+      S (copy dst src n (fun (ignored : V) => ret n))) =>
+    let z := lit 0x0;
+    let fault := wrap z (lit 0xe);
+    let range := wrap z (lit 0x22);
+    let emit := copy dst src n (fun (ignored : V) => ret n);
+    let reply := fun (ok : V) => eq ok z (ret fault) emit;
+    let checked := check dst n (lit 0x1) reply;
+    let nonempty := eq n z (ret n) checked;
+    branch cap z (ret n) (lt cap n (ret range) nonempty) (finish n)
+      (fun (positive : E cap z -> XaVoid) =>
+        order cap n (ret range) nonempty (finish range) (fun (fits : L cap n -> XaVoid) =>
+          branch n z (ret n) checked (finish n) (fun (bytes : E n z -> XaVoid) =>
+            probe reply (fun (ok : V) => branch ok z (ret fault) emit (finish fault)
+              (visible ok positive fits bytes)))))
+
+# A nonempty value reaches the installation routine only after the row
+# size bound and a successful read probe, with all five arguments intact.
+# XaAdmission
+def LXA : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (check : V -> V -> V -> (V -> R) -> R)
+    (admit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (node count src size flags : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> XaVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), S a -> ((L x y -> XaVoid) -> S b) -> S (lt x y a b))
+    (probe : forall (k : V -> R), (forall (v : V), S (k v)) -> S (check src size (lit 0x0) k))
+    (empty : E size (lit 0x0) -> S (admit node count src size flags (fun (rc : V) => ret rc)))
+    (valid : forall (ok : V), (L (lit 0x1000) size -> XaVoid) -> (E ok (lit 0x0) -> XaVoid) ->
+      S (admit node count src size flags (fun (rc : V) => ret rc))),
+    S (PXP V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem
+      read8 read16 read32 read64 write8 write16 write32 store check admit node count src size flags)
+
+theorem XaAdmitted : LXA :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (check : V -> V -> V -> (V -> R) -> R)
+    (admit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (node count src size flags : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> XaVoid) -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), S a -> ((L x y -> XaVoid) -> S b) -> S (lt x y a b))
+    (probe : forall (k : V -> R), (forall (v : V), S (k v)) -> S (check src size (lit 0x0) k))
+    (empty : E size (lit 0x0) -> S (admit node count src size flags (fun (rc : V) => ret rc)))
+    (valid : forall (ok : V), (L (lit 0x1000) size -> XaVoid) -> (E ok (lit 0x0) -> XaVoid) ->
+      S (admit node count src size flags (fun (rc : V) => ret rc))) =>
+    let z := lit 0x0;
+    let fault := wrap z (lit 0xe);
+    let full := wrap z (lit 0x1c);
+    let huge := wrap z (lit 0x7);
+    let install := admit node count src size flags (fun (rc : V) => ret rc);
+    let reply := fun (ok : V) => eq ok z (ret fault) install;
+    let checked := check src size z reply;
+    let attempt := eq size z install checked;
+    order (lit 0x10000) size (ret huge) (lt (lit 0x1000) size (ret full) attempt) (finish huge)
+      (fun (below : L (lit 0x10000) size -> XaVoid) =>
+        order (lit 0x1000) size (ret full) attempt (finish full)
+          (fun (fits : L (lit 0x1000) size -> XaVoid) =>
+            branch size z install checked empty (fun (positive : E size z -> XaVoid) =>
+              probe reply (fun (ok : V) => branch ok z (ret fault) install
+                (fun (failed : E ok z) => finish fault) (valid ok fits)))))
+
+# The tail walker is entered only within both size bounds and after a full read probe.
+# XaEnvelopeGuard
+def LXEG : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> R) (arg len : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (order : forall (x y : V) (a b : R), S a -> ((L x y -> XaVoid) -> S b) -> S (lt x y a b))
+    (branch : forall (x y : V) (a b : R), S a -> ((E x y -> XaVoid) -> S b) -> S (eq x y a b))
+    (check : forall (k : V -> R), (forall (ok : V), S (k ok)) -> S (probe arg len (lit 0x0) k))
+    (enter : forall (ok : V), (L (lit 0x1000) len -> XaVoid) -> (L len (lit 0x10) -> XaVoid) ->
+      (E ok (lit 0x0) -> XaVoid) -> S (scan (plus arg (lit 0x10)) (sat len (lit 0x10)))),
+    S (PXE V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem
+      read8 read16 read32 read64 write8 write16 write32 store probe scan arg len)
+
+theorem XaEnvelopeChecked : LXEG :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> R) (arg len : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (order : forall (x y : V) (a b : R), S a -> ((L x y -> XaVoid) -> S b) -> S (lt x y a b))
+    (branch : forall (x y : V) (a b : R), S a -> ((E x y -> XaVoid) -> S b) -> S (eq x y a b))
+    (check : forall (k : V -> R), (forall (ok : V), S (k ok)) -> S (probe arg len (lit 0x0) k))
+    (enter : forall (ok : V), (L (lit 0x1000) len -> XaVoid) -> (L len (lit 0x10) -> XaVoid) ->
+      (E ok (lit 0x0) -> XaVoid) -> S (scan (plus arg (lit 0x10)) (sat len (lit 0x10)))) =>
+    let z := lit 0x0;
+    let hi := lit 0x1000;
+    let lo := lit 0x10;
+    let big := wrap z (lit 0x7);
+    let small := wrap z (lit 0x16);
+    let fault := wrap z (lit 0xe);
+    let walk := scan (plus arg lo) (sat len lo);
+    let resume := fun (ok : V) => eq ok z (ret fault) walk;
+    let tested := probe arg len z resume;
+    order hi len (ret big) (lt len lo (ret small) tested) (finish big)
+      (fun (upper : L hi len -> XaVoid) => order len lo (ret small) tested (finish small)
+        (fun (lower : L len lo -> XaVoid) => check resume (fun (ok : V) =>
+          branch ok z (ret fault) walk (finish fault) (enter ok upper lower))))
+
+# A tail step reads only with bytes left and advances by one only across a zero byte.
+# XaTailGuard
+def LXTG : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> R) (p len : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> XaVoid) -> S b) -> S (eq x y a b))
+    (fetch : forall (k : V -> R), (E len (lit 0x0) -> XaVoid) -> (forall (b : V), S (k b)) -> S (read8 p (lit 0x0) k))
+    (next : forall (b : V), E b (lit 0x0) -> S (scan (plus p (lit 0x1)) (sat len (lit 0x1)))),
+    S (JXEs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem
+      read8 read16 read32 read64 write8 write16 write32 store probe scan p len)
+
+theorem XaTailChecked : LXTG :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> R) (p len : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> XaVoid) -> S b) -> S (eq x y a b))
+    (fetch : forall (k : V -> R), (E len (lit 0x0) -> XaVoid) -> (forall (b : V), S (k b)) -> S (read8 p (lit 0x0) k))
+    (next : forall (b : V), E b (lit 0x0) -> S (scan (plus p (lit 0x1)) (sat len (lit 0x1)))) =>
+    let z := lit 0x0;
+    let big := wrap z (lit 0x7);
+    let step := scan (plus p (lit 0x1)) (sat len (lit 0x1));
+    let inspect := fun (b : V) => eq b z step (ret big);
+    branch len z (ret z) (read8 p z inspect) (fun (done : E len z) => finish z)
+      (fun (left : E len z -> XaVoid) => fetch inspect left (fun (b : V) =>
+        branch b z step (ret big) (next b) (fun (extra : E b z -> XaVoid) => finish big)))

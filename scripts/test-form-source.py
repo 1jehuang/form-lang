@@ -306,6 +306,24 @@ def architecture_cases(tmp):
     case(words, results)
     word_hash = digest(f'A\0{words}\0Words\0' + (tmp/'Words.form').read_text() + '\0')
     strict = results.replace(start, f'architecture 2\nmodule A {word_hash}\n')
+    # Exercise both the pinned read and automatic closure sealing, which
+    # rechecks the peer even when the root never calls it.
+    peer = words.replace('pick', 'fetch')
+    (tmp/'C.form').write_text(peer)
+    peer_hash = digest(f'C\0{peer}\0Words\0' + (tmp/'Words.form').read_text() + '\0')
+    sized = strict + 'law other : forall (a b : W64), WSame a a\n'
+    sized += results.replace(start, f'module C {peer_hash}\n').replace('pick', 'fetch')
+    sized = sized.replace('WSame a', 'WSame' + ' ' * (136 * 1024 - len(sized)) + ' a')
+    assert len(sized) == 136 * 1024
+    pin = '2:' + digest(sized) + ' A C'
+    case(words, sized, '--proof-frame', pin=pin)
+    # Without an explicit pin, lowering must seal the same complete profile
+    # before rechecking its peers and emitting the work report.
+    case(words, sized, '--assembly')
+    case(words, sized, '--proof-frame', pin='2:' + digest(strict) + ' A C', reject=True)
+    over = sized.replace('WSame ', 'WSame  ')
+    case(words, over, '--proof-frame', pin='2:' + digest(over) + ' A C', reject=True)
+    case(words, over, '--assembly', reject=True)
     case(words, strict)
     case(words, strict.replace('result pick1 spec1 eqn1\n', ''), reject=b'architecture 2 requires')
     case(words, results + 'flow pick1 spec1\n', reject=True)

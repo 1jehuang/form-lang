@@ -1,0 +1,96 @@
+import EventFlow
+
+# Under the typed epoll lookup, only a distinct record AND a successful
+# graph check authorize the ordinary ADD search. Aliases of the same
+# epoll are refused before the graph scan, and a conflict before any
+# table access by the controller. The two refusals have different errno.
+def EpApart (V : Type1) (q p : V) : Prop :=
+  (forall (F : V -> Prop), F q -> F p) -> (forall (A : Prop), A)
+
+def EpLinkLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nest : V -> V -> (V -> R) -> R)
+    (entry : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (search : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (setup : V -> V -> V -> V -> V -> R)
+    (p fd arg d q : V) (P : R -> Prop) (clear : Prop)
+    (lookup : forall (k : V -> R), P (k d) -> P (entry fd k))
+    (nonzero : forall (a b : R), P b -> P (eq d (lit 0x0) a b))
+    (tag : forall (k : V -> R), P (k (lit 0x8)) -> P (read64 d (lit 0x18) k))
+    (target : forall (k : V -> R), P (k q) -> P (read64 d (lit 0x8) k))
+    (same : forall (x : V) (a b : R), P a -> P (eq x x a b))
+    (distinct : forall (a b : R), P a -> (EpApart V q p -> P b) -> P (eq q p a b))
+    (audit : forall (k : V -> R), P (k (lit 0x0)) -> (clear -> P (k (lit 0x1))) -> P (nest p q k))
+    (zero : forall (a b : R), P b -> P (eq (lit 0x0) (lit 0x1) a b))
+    (epoll : forall (a b : R), P b -> P (eq (lit 0x8) (lit 0x0) a b))
+    (min : forall (a b : R), P b -> P (lt (lit 0x1) (lit 0x1) a b))
+    (max : forall (a b : R), P b -> P (lt (lit 0x3) (lit 0x1) a b))
+    (table : forall (k : V -> R), (forall (v : V), P (k v)) -> P (read64 p (lit 0x18) k))
+    (self : P (ret (wrap (lit 0x0) (lit 0x16))))
+    (loop : P (ret (wrap (lit 0x0) (lit 0x28))))
+    (begin : EpApart V q p -> clear -> forall (v : V),
+       P (search (lit 0x1) fd arg d (lit 0x8) v (plus v (lit 0x3000)) (lit 0x0))),
+  P (PEC3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+     write8 write16 write32 write64 nest entry userOk search setup p (lit 0x1) fd arg)
+
+theorem EpLinkChecked : EpLinkLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nest : V -> V -> (V -> R) -> R)
+    (entry : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (search : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (setup : V -> V -> V -> V -> V -> R)
+    (p fd arg d q : V) (P : R -> Prop) (clear : Prop)
+    (lookup : forall (k : V -> R), P (k d) -> P (entry fd k))
+    (nonzero : forall (a b : R), P b -> P (eq d (lit 0x0) a b))
+    (tag : forall (k : V -> R), P (k (lit 0x8)) -> P (read64 d (lit 0x18) k))
+    (target : forall (k : V -> R), P (k q) -> P (read64 d (lit 0x8) k))
+    (same : forall (x : V) (a b : R), P a -> P (eq x x a b))
+    (distinct : forall (a b : R), P a -> (EpApart V q p -> P b) -> P (eq q p a b))
+    (audit : forall (k : V -> R), P (k (lit 0x0)) -> (clear -> P (k (lit 0x1))) -> P (nest p q k))
+    (zero : forall (a b : R), P b -> P (eq (lit 0x0) (lit 0x1) a b))
+    (epoll : forall (a b : R), P b -> P (eq (lit 0x8) (lit 0x0) a b))
+    (min : forall (a b : R), P b -> P (lt (lit 0x1) (lit 0x1) a b))
+    (max : forall (a b : R), P b -> P (lt (lit 0x3) (lit 0x1) a b))
+    (table : forall (k : V -> R), (forall (v : V), P (k v)) -> P (read64 p (lit 0x18) k))
+    (self : P (ret (wrap (lit 0x0) (lit 0x16))))
+    (loop : P (ret (wrap (lit 0x0) (lit 0x28))))
+    (begin : EpApart V q p -> clear -> forall (v : V),
+       P (search (lit 0x1) fd arg d (lit 0x8) v (plus v (lit 0x3000)) (lit 0x0))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let eight := lit 0x8;
+  let invalid := ret (wrap z (lit 0x16));
+  let deep := ret (wrap z (lit 0x28));
+  let denied := ret (wrap z one);
+  let enter := fun (desc kind v : V) => search one fd arg desc kind v (plus v (lit 0x3000)) z;
+  let into := fun (desc kind : V) => read64 p (lit 0x18) (enter desc kind);
+  let bounds := fun (desc kind : V) => lt (lit 0x3) one invalid (into desc kind);
+  let normal := fun (desc kind : V) => eq kind z denied (lt one one invalid (bounds desc kind));
+  let decision := fun (desc kind ok : V) => eq ok one (normal desc kind) deep;
+  let add := fun (desc kind child : V) => eq one one (nest p child (decision desc kind)) (normal desc kind);
+  let verify := fun (desc kind child : V) => eq child p invalid (add desc kind child);
+  let nested := fun (desc kind : V) => read64 desc eight (verify desc kind);
+  let dispatch := fun (desc kind : V) => eq kind eight (nested desc kind) (normal desc kind);
+  let get := fun (desc : V) => read64 desc (lit 0x18) (dispatch desc);
+  let bad := ret (wrap z (lit 0x9));
+  let start := fun (apart : EpApart V q p) (ok : clear) =>
+    epoll denied (lt one one invalid (bounds d eight))
+      (min invalid (bounds d eight) (max invalid (into d eight) (table (enter d eight) (begin apart ok))));
+  let good := fun (apart : EpApart V q p) =>
+    same one (nest p q (decision d eight)) (normal d eight)
+      (audit (decision d eight) (zero (normal d eight) deep loop)
+        (fun (ok : clear) => same one (normal d eight) deep (start apart ok)));
+  lookup (fun (desc : V) => eq desc z bad (get desc))
+    (nonzero bad (get d) (tag (dispatch d)
+      (same eight (nested d eight) (normal d eight)
+        (target (verify d eight) (distinct invalid (add d eight q) self good)))))

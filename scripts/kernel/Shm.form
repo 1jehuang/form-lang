@@ -1,0 +1,267 @@
+import ShmLaw
+import Frame
+
+system implements Architecture
+# Serialized fixed-credential guest. 32 stable kind-3 owners, each with
+# a dedicated lazy 64 KiB extent. Layout: kind, id, leaves, writers,
+# data, requested bytes, key, mode, removed. Retire lazily after last leaf.
+space segmentRows 2304
+space segmentNext 8
+const SEG_BAD 0xffffffffffffffea
+const SEG_DENY 0xfffffffffffffff3
+const SEG_UNSUPPORTED 0xffffffffffffffa1
+const SEG_FULL 0xffffffffffffffe4
+const SEG_OOM 0xfffffffffffffff4
+
+# Queries: free (0), id (8), first data page (32), public key (48).
+proc segmentMatch p query value
+local t
+t = load64 p 8
+if t == 0 goto vacant
+t = load64 p 64
+if t == 0 goto live
+t = load64 p 16
+if t == 0 goto vacant
+live:
+if query == 0 goto miss
+if query == 8 goto byid
+if query == 32 goto bydata
+t = load64 p 48
+goto compare
+byid:
+t = load64 p 8
+goto compare
+bydata:
+t = load64 p 32
+compare:
+if t != value goto miss
+return p
+vacant:
+if query == 0 goto found
+miss:
+return 0
+found:
+return p
+end
+
+proc segmentFind query value
+local p n hit
+p = addr segmentRows
+n = 32
+scan:
+hit = call segmentMatch p query value
+if hit != 0 goto done
+p = p + 72
+n = n - 1
+if n != 0 goto scan
+done:
+return hit
+end
+
+proc segmentCreate key size flags
+local p s id data t
+if size == 0 goto bad
+if size > 65536 goto bad
+p = call segmentFind 0 0
+if p == 0 goto full
+s = addr segmentNext
+id = load64 s
+if id >= 0x7fffffff goto full
+id = id + 1
+data = load64 p 32
+if data != 0 goto reuse
+data = call kAlloc 65536
+if data == 0 goto oom
+goto publish
+reuse:
+call kZero data 65536
+publish:
+store64 s id
+store64 p 3
+store64 p id 8
+store64 p data 32
+store64 p size 40
+store64 p key 48
+t = flags & 448
+store64 p t 56
+store64 p 0 64
+return id
+bad:
+return SEG_BAD
+full:
+return SEG_FULL
+oom:
+return SEG_OOM
+end
+
+proc segmentGet key size flags
+local p t need id
+if flags >= 2048 goto unsupported
+if key == 0 goto create
+p = call segmentFind 48 key
+if p == 0 goto missing
+t = flags & 1536
+if t == 1536 goto exists
+t = load64 p 40
+if size > t goto bad
+t = flags << 3
+need = flags | t
+t = flags << 6
+need = need | t
+need = need & 448
+t = load64 p 56
+t = t & need
+if t != need goto denied
+id = load64 p 8
+return id
+missing:
+t = flags & 512
+if t == 0 goto absent
+create:
+id = call segmentCreate key size flags
+return id
+unsupported:
+return SEG_UNSUPPORTED
+bad:
+return SEG_BAD
+exists:
+return 0xffffffffffffffef
+absent:
+return 0xfffffffffffffffe
+denied:
+return SEG_DENY
+end
+
+proc segmentRights mode flags
+local t
+t = mode & 256
+if t == 0 goto denied
+if flags == 4096 goto readonly
+if flags != 0 goto denied
+t = mode & 128
+if t == 0 goto denied
+return 3
+readonly:
+return 1
+denied:
+return 0
+end
+
+proc segmentAttach p hint flags
+local perms mode n start data rc
+if flags == 0 goto check
+if flags != 4096 goto unsupported
+check:
+mode = load64 p 56
+perms = call segmentRights mode flags
+if perms == 0 goto denied
+if hint != 0 goto unsupported
+n = load64 p 40
+n = call memRound n
+start = call memPlace 0 n
+if start == 0 goto oom
+data = load64 p 32
+mode = perms & 2
+rc = call shBind start n perms mode data p
+if rc != 0 goto failed
+return start
+failed:
+return rc
+oom:
+return SEG_OOM
+denied:
+return SEG_DENY
+unsupported:
+return SEG_UNSUPPORTED
+end
+
+# Return a kernel direct-map address only for tagged shared leaves.
+proc segmentPage a
+local slot bits tag
+slot = call pgWalk a 0
+if slot < 0xffff800000000000 goto missing
+bits = load64 slot
+tag = bits & 0x70000000000000
+if tag != 0x70000000000000 goto missing
+bits = bits & 0x000ffffffffff000
+bits = bits | 0xffff800000000000
+return bits
+missing:
+return 0
+end
+
+# Validate the entire consecutive extent before touching any PTE.
+proc segmentDrop a data n
+local off va want got rc
+off = 0
+scan:
+va = a + off
+want = data + off
+got = call segmentPage va
+if got != want goto bad
+off = off + 4096
+if off < n goto scan
+rc = call vmaLocked a n
+if rc != 0 goto sealed
+rc = call vmFree a n
+if rc == 0 goto bad
+return 0
+sealed:
+return 0xffffffffffffffff
+bad:
+return SEG_BAD
+end
+
+proc segmentDetach a
+local data p n rc
+if a < 0x400000 goto bad
+if a >= 0x800000000000 goto bad
+n = a & 4095
+if n != 0 goto bad
+data = call segmentPage a
+if data == 0 goto bad
+p = call segmentFind 32 data
+if p == 0 goto bad
+n = load64 p 40
+n = call memRound n
+rc = 0x800000000000 - n
+if a > rc goto bad
+rc = call segmentDrop a data n
+return rc
+bad:
+return SEG_BAD
+end
+
+proc segmentCall frame
+local nr id arg flags p rc
+nr = load64 frame Frame_rax
+id = load64 frame Frame_rdi
+if nr == 67 goto detach
+id = id & 0xffffffff
+arg = load64 frame Frame_rsi
+flags = load64 frame Frame_rdx
+flags = flags & 0xffffffff
+if nr == 29 goto get
+p = call segmentFind 8 id
+if p == 0 goto bad
+if nr == 30 goto attach
+if nr != 31 goto unsupported
+arg = arg & 0xffffffff
+if arg != 0 goto unsupported
+store64 p 0 48
+store64 p 1 64
+return 0
+attach:
+rc = call segmentAttach p arg flags
+return rc
+get:
+rc = call segmentGet id arg flags
+return rc
+detach:
+rc = call segmentDetach id
+return rc
+bad:
+return SEG_BAD
+unsupported:
+return SEG_UNSUPPORTED
+end

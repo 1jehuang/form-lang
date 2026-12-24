@@ -1,0 +1,95 @@
+import Words
+# guardReserve
+def PGR2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (pool : V) : R :=
+  let z := lit 0x0;
+  read64 pool z (fun (base : V) => eq base z
+    (alloc (lit 0x100000) (fun (p : V) => eq p z (ret p) (store pool z p (ret p))))
+    (ret base))
+
+def GuardSet (V : Type1) (lit : W64 -> V) (bor : V -> V -> V) (mode : V) : V :=
+  bor mode (lit 0x2)
+
+# guardPublish
+def PGP (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (reserve : (V -> R) -> R) (valid : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (pool arena t prev n src charge : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let word := lit 0x8;
+  let header := lit 0x18;
+  let full := ret (wrap z (lit 0xc));
+  let bad := ret (wrap z (lit 0x16));
+  lt charge (lit 0x8001) (reserve (fun (base : V) => eq base z full
+    (read64 pool word (fun (used : V) =>
+      let size := mul n word;
+      let next := plus (plus used header) size;
+      let node := plus base used;
+      let code := plus node header;
+      lt next (lit 0x100001)
+        (copy code src size (fun (ignored : V) => valid code n (fun (ok : V) =>
+          eq ok one (read64 arena header (fun (mode : V) =>
+            store arena header (GuardSet V lit bor mode)
+            (store node z prev (store node word n (store node (lit 0x10) charge
+            (store pool word next (store t (lit 0x1f0) (bor node one) (ret z)))))))) bad)))
+        full)))) full
+
+# guardInstall
+def PGI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (publish : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R) (arg : V) : R :=
+  let z := lit 0x0;
+  let word := lit 0x8;
+  let fault := ret (wrap z (lit 0xe));
+  let invalid := ret (wrap z (lit 0x16));
+  let denied := ret (wrap z (lit 0xd));
+  probe arg (lit 0x10) z (fun (h : V) => eq h z fault
+    (read16 arg z (fun (n : V) => eq n z invalid
+      (lt n (lit 0x1001) (self (fun (t : V) => read64 t (lit 0x1f0) (fun (tag : V) =>
+        let prev := band tag (lit 0xfffffffffffffff8);
+        let emit := fun (src charge : V) => publish t prev n src charge (fun (x : V) => ret x);
+        eq (band tag (lit 0x1)) z denied (read64 arg word (fun (src : V) =>
+          probe src (mul n word) z (fun (b : V) => eq b z fault
+            (eq prev z (emit src n) (read64 prev (lit 0x10) (fun (old : V) =>
+              emit src (plus (plus n old) (lit 0x4))))))))))) invalid))))
+
+# guardAdmin
+def PGA (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (install : V -> (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (op flags arg : V) : R :=
+  let z := lit 0x0;
+  let mask := lit 0xffffffff;
+  let kind := band op mask;
+  let yes := ret z;
+  let bad := ret (wrap z (lit 0x16));
+  let query := probe arg (lit 0x4) z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
+    (read32 arg z (fun (a : V) => eq a z yes (eq a (lit 0x80000000) yes
+      (eq a (lit 0x50000) yes (eq a (lit 0x7fff0000) yes (ret (wrap z (lit 0x5f)))))))));
+  eq (band flags mask) z (eq kind (lit 0x1) (install arg (fun (x : V) => ret x))
+    (eq kind (lit 0x2) query bad)) bad
+
+# guardCall
+def PGC (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (admin : V -> V -> V -> (V -> R) -> R) (frame : V) : R :=
+  read64 frame (lit 0x48) (fun (op : V) => read64 frame (lit 0x50) (fun (flags : V) =>
+    read64 frame (lit 0x58) (fun (arg : V) => admin op flags arg (fun (x : V) => ret x))))

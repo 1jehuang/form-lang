@@ -1,0 +1,166 @@
+import SelfVectorsLaw
+import Frame
+
+system implements Architecture
+# Serialized calls only. Freeze both tables before touching payloads.
+# Two private 256-row tables and a short-transfer budget of 8192 bytes.
+space selfRows 8192
+space selfStage 8192
+proc storageSelf frame op
+local pid flags a b me rc x y rows other
+pid = load64 frame Frame_rdi
+pid = pid & 0xffffffff
+flags = load64 frame Frame_r9
+a = load64 frame Frame_rdx
+b = load64 frame Frame_r8
+me = call taskPid
+rc = call selfAdmission pid me flags a b
+if rc != 0 goto done
+if a == 0 goto done
+x = load64 frame Frame_rsi
+y = load64 frame Frame_r10
+rows = addr selfRows
+other = rows + 4096
+flags = a << 4
+rc = call userOk x flags 0
+if rc == 0 goto fault
+call kCopy rows x flags
+rc = call selfLengths rows a
+if rc == 2 goto invalid
+if rc == 0 goto done
+if b == 0 goto empty
+flags = b << 4
+rc = call userOk y flags 0
+if rc == 0 goto fault
+call kCopy other y flags
+rc = call selfLengths other b
+if rc == 2 goto invalid
+if rc == 0 goto done
+if op == 310 goto reading
+rc = call selfTransfer rows a other b
+return rc
+empty:
+return 0
+invalid:
+rc = 0 -% 22
+return rc
+reading:
+rc = call selfTransfer other b rows a
+done:
+return rc
+fault:
+rc = 0 -% 14
+return rc
+end
+
+proc selfAdmission pid me flags a b
+local rc
+if flags != 0 goto invalid
+if a > 1024 goto invalid
+if b > 1024 goto invalid
+if pid != me goto foreign
+if a > 256 goto unsupported
+if b > 256 goto unsupported
+return 0
+foreign:
+rc = 0 -% 3
+return rc
+unsupported:
+rc = 0 -% 95
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+end
+
+proc selfLimit x y room
+if x > y goto smaller
+if x > room goto cap
+return x
+smaller:
+if y > room goto cap
+return y
+cap:
+return room
+end
+
+# Each positive step exhausts a row or the short-transfer budget.
+# Bounce through private memory even for aliased guest mappings.
+proc selfTransfer src a dst b
+local total x y p q n ok
+total = 0
+step:
+if a == 0 goto done
+if b == 0 goto done
+if total >= 8192 goto done
+x = load64 src 8
+if x == 0 goto nextSrc
+y = load64 dst 8
+if y == 0 goto nextDst
+n = 8192 - total
+n = call selfLimit x y n
+p = load64 src
+q = load64 dst
+ok = call selfMove p q n
+if ok == 0 goto fault
+p = p + n
+q = q + n
+x = x - n
+y = y - n
+store64 src p
+store64 src x 8
+store64 dst q
+store64 dst y 8
+total = total + n
+goto step
+nextSrc:
+src = src + 16
+a = a - 1
+goto step
+nextDst:
+dst = dst + 16
+b = b - 1
+goto step
+fault:
+if total != 0 goto done
+total = 0 -% 14
+done:
+return total
+end
+
+# Reject signed lengths before any payload effects, even on a later row.
+# Zero means an empty stream, one means nonempty, two means invalid.
+proc selfLengths rows count
+local any len
+any = 0
+scan:
+if count == 0 goto done
+len = load64 rows 8
+if len >= 0x8000000000000000 goto invalid
+if len == 0 goto next
+any = 1
+next:
+rows = rows + 16
+count = count - 1
+goto scan
+invalid:
+return 2
+done:
+return any
+end
+
+# Both payload checks must succeed before either copy. Staging also covers
+# distinct virtual addresses which alias the same physical page.
+proc selfMove p q n
+local ok stage
+ok = call userOk p n 0
+if ok == 0 goto fault
+ok = call userOk q n 1
+if ok == 0 goto fault
+stage = addr selfStage
+call kCopy stage p n
+call kCopy q stage n
+return 1
+fault:
+return 0
+end

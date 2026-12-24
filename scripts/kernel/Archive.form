@@ -1,4 +1,5 @@
 import ArchiveFlow
+import ArchiveFormat
 import NewcFlow
 system implements Architecture
 # Published base, records, argv, env, hash slots. Base is the ready marker.
@@ -86,6 +87,24 @@ found:
 return slot
 end
 
+# Read only after the fixed header is in bounds. No mixing a root
+# image with ordinary bindings. Unknown versions are not executable.
+proc archiveFormat base
+local value
+value = load64 base
+if value == 0x314942414d524f46 goto files
+if value == 0x324942414d524f46 goto image
+if value != 0x524942414d524f46 goto bad
+image:
+value = load64 base 16
+if value != 1 goto bad
+return 2
+files:
+return 1
+bad:
+return 0
+end
+
 proc imageInit ptr size
 local state limit x files argc envc count table body vec env out budget i p off rec slots name slot remaining
 state = addr archiveState
@@ -95,8 +114,8 @@ if size < 64 goto bad
 if size > 1073741824 goto bad
 limit = ptr + size
 if limit < ptr goto bad
-x = load64 ptr
-if x != 0x314942414d524f46 goto bad
+x = call archiveFormat ptr
+if x == 0 goto bad
 x = load64 ptr 8
 if x != size goto bad
 files = load64 ptr 16
@@ -202,6 +221,21 @@ store64 state ptr
 return 1
 bad:
 return 0
+end
+
+# One fixed guest owner, chosen by the launcher, outside the newc data.
+# Read the header only after imageInit has published the whole envelope.
+# No UID transition and no host credentials, devices or other capabilities.
+proc imageOwner
+local state ptr tag
+state = addr archiveState
+ptr = load64 state
+if ptr == 0 goto ordinary
+tag = load64 ptr
+if tag != 0x524942414d524f46 goto ordinary
+return 0
+ordinary:
+return 1000
 end
 
 proc imageArgv
@@ -581,6 +615,8 @@ store64 state 0 80
 if size < 8 goto bad
 magic = load64 ptr
 if magic == 0x314942414d524f46 goto validate
+if magic == 0x324942414d524f46 goto validate
+if magic == 0x524942414d524f46 goto validate
 ptr = call newcBoot ptr size
 if ptr == 0 goto bad
 size = load64 ptr 8
@@ -588,6 +624,8 @@ validate:
 ok = call imageInit ptr size
 if ok != 1 goto bad
 if magic == 0x314942414d524f46 goto ready
+if magic == 0x324942414d524f46 goto ready
+if magic == 0x524942414d524f46 goto ready
 meta = ptr + size
 meta = meta + 131176
 store64 state meta 80

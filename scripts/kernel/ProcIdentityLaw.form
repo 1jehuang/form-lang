@@ -1,0 +1,338 @@
+import ProcIdentityFlow
+
+# Only the comm and status tags may reach their respective renderers.
+# Both obtain the leader through current + 16 before any output.
+# PiAdmittedLaw
+def LPA2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (comm status : V -> V -> V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (out tag : V) (P : R -> Prop) (matches : V -> Prop),
+  let z := lit 0x0;
+  let four := lit 0x4;
+  let five := lit 0x5;
+  let owner := lit 0x10;
+  forall (branch : forall (k : V) (a b : R), (matches k -> P a) -> P b -> P (eq tag k a b))
+    (here : forall (f : V -> R), (forall (t : V), P (f t)) -> P (current f))
+    (follow : forall (t : V) (f : V -> R), (forall (g : V), P (f g)) -> P (read64 t owner f))
+    (raw : matches four -> forall (g : V), P (comm out g z ret))
+    (report : matches five -> forall (t g : V), P (status out g t ret)) (deny : P (ret z)),
+  P (PPI3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 comm status current out tag)
+
+theorem PiAdmitted : LPA2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (comm status : V -> V -> V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (out tag : V) (P : R -> Prop) (matches : V -> Prop) =>
+  let z := lit 0x0;
+  let four := lit 0x4;
+  let five := lit 0x5;
+  let owner := lit 0x10;
+  fun (branch : forall (k : V) (a b : R), (matches k -> P a) -> P b -> P (eq tag k a b))
+    (here : forall (f : V -> R), (forall (t : V), P (f t)) -> P (current f))
+    (follow : forall (t : V) (f : V -> R), (forall (g : V), P (f g)) -> P (read64 t owner f))
+    (raw : matches four -> forall (g : V), P (comm out g z ret))
+    (report : matches five -> forall (t g : V), P (status out g t ret)) (deny : P (ret z)) =>
+  let a := fun (t : V) (g : V) => comm out g z ret;
+  let b := fun (t g : V) => status out g t ret;
+  let run := fun (f : V -> V -> R) (t : V) => read64 t owner (f t);
+  branch four (current (run a)) (eq tag five (current (run b)) (ret z))
+    (fun (yes : matches four) => here (run a) (fun (t : V) => follow t (a t) (raw yes)))
+    (branch five (current (run b)) (ret z)
+      (fun (yes : matches five) => here (run b) (fun (t : V) => follow t (b t) (report yes t))) deny)
+
+# One roster step: advancing is permitted only below 64; increasing the
+# count requires evidence of all three exclusions and leader equality.
+# PiLiveLaw
+def LPL3 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (scan : V -> V -> V -> R) (leader i n : V)
+    (P : R -> Prop) (same diff below : V -> V -> Prop),
+  let z := lit 0x0;
+  let zombie := lit 0x4;
+  let drain := lit 0x5;
+  let cap := lit 0x100;
+  let j := plus i (lit 0x1);
+  let inc := plus n (lit 0x1);
+  let allowed := fun (m : V) => forall (within : below j cap), P (scan leader j m);
+  forall (fetch : forall (f : V -> R), (forall (t : V), P (f t)) -> P (slot i f))
+    (read : forall (t off : V) (f : V -> R), (forall (s : V), P (f s)) -> P (read64 t off f))
+    (branch : forall (x y : V) (a b : R), (same x y -> P a) -> (diff x y -> P b) -> P (eq x y a b))
+    (bound : forall (x y : V) (a b : R), (below x y -> P a) -> P b -> P (lt x y a b))
+    (keep : allowed n) (stop : P (ret n))
+    (add : forall (s g : V), diff s z -> diff s zombie -> diff s drain -> same g leader -> allowed inc)
+    (last : forall (s g : V), diff s z -> diff s zombie -> diff s drain -> same g leader -> P (ret inc)),
+  P (JPC4s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 slot scan leader i n)
+
+theorem PiLive : LPL3 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (scan : V -> V -> V -> R) (leader i n : V)
+    (P : R -> Prop) (same diff below : V -> V -> Prop) =>
+  let z := lit 0x0;
+  let zombie := lit 0x4;
+  let drain := lit 0x5;
+  let cap := lit 0x100;
+  let j := plus i (lit 0x1);
+  let inc := plus n (lit 0x1);
+  let allowed := fun (m : V) => forall (within : below j cap), P (scan leader j m);
+  fun (fetch : forall (f : V -> R), (forall (t : V), P (f t)) -> P (slot i f))
+    (read : forall (t off : V) (f : V -> R), (forall (s : V), P (f s)) -> P (read64 t off f))
+    (branch : forall (x y : V) (a b : R), (same x y -> P a) -> (diff x y -> P b) -> P (eq x y a b))
+    (bound : forall (x y : V) (a b : R), (below x y -> P a) -> P b -> P (lt x y a b))
+    (keep : allowed n) (stop : P (ret n))
+    (add : forall (s g : V), diff s z -> diff s zombie -> diff s drain -> same g leader -> allowed inc)
+    (last : forall (s g : V), diff s z -> diff s zombie -> diff s drain -> same g leader -> P (ret inc)) =>
+  let step := fun (m : V) => lt j cap (scan leader j m) (ret m);
+  let skip := step n;
+  let safe := bound j cap (scan leader j n) (ret n) keep stop;
+  let count := fun (g : V) => eq g leader (step inc) skip;
+  let check := fun (t : V) => read64 t (lit 0x10) count;
+  let d := fun (t s : V) => eq s drain skip (check t);
+  let b := fun (t s : V) => eq s zombie skip (d t s);
+  let a := fun (t s : V) => eq s z skip (b t s);
+  fetch (fun (t : V) => read64 t z (a t)) (fun (t : V) => read t z (a t) (fun (s : V) =>
+    branch s z skip (b t s) (fun (h : same s z) => safe) (fun (u : diff s z) =>
+    branch s zombie skip (d t s) (fun (h : same s zombie) => safe) (fun (v : diff s zombie) =>
+    branch s drain skip (check t) (fun (h : same s drain) => safe) (fun (w : diff s drain) =>
+    read t (lit 0x10) count (fun (g : V) => branch g leader (step inc) skip
+      (fun (m : same g leader) => bound j cap (scan leader j inc) (ret inc)
+        (add s g u v w m) (last s g u v w m)) (fun (h : diff g leader) => safe)))))))
+
+# From an in-range cursor, each further read is gated by the next index.
+# Every intermediate append has to branch on failure before continuing.
+# PiBoundedLaw
+def LPB3 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (byte : V -> V -> (V -> R) -> R) (scan : V -> V -> V -> V -> R)
+    (out escaped p i : V) (P : R -> Prop) (below : V -> V -> Prop),
+  let z := lit 0x0;
+  let cap := lit 0xf;
+  let j := plus i (lit 0x1);
+  let advance := scan out escaped (plus p (lit 0x1)) j;
+  let done := byte out (lit 0xa) ret;
+  let checked := fun (x : V) (rest : R) => byte out x (fun (ok : V) => eq ok z (ret z) rest);
+  forall (fetch : forall (f : V -> R), (forall (c : V), P (f c)) -> P (read8 p z f))
+    (test : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (limit : forall (a : R), (below j cap -> P a) -> P done -> P (lt j cap a done))
+    (send : forall (x : V) (rest : R), P rest -> P (checked x rest))
+    (again : below j cap -> P advance) (finish : P done),
+  P (JPC3s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 byte scan out escaped p i)
+
+theorem PiBounded : LPB3 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (byte : V -> V -> (V -> R) -> R) (scan : V -> V -> V -> V -> R)
+    (out escaped p i : V) (P : R -> Prop) (below : V -> V -> Prop) =>
+  let z := lit 0x0;
+  let cap := lit 0xf;
+  let j := plus i (lit 0x1);
+  let advance := scan out escaped (plus p (lit 0x1)) j;
+  let done := byte out (lit 0xa) ret;
+  let checked := fun (x : V) (rest : R) => byte out x (fun (ok : V) => eq ok z (ret z) rest);
+  fun (fetch : forall (f : V -> R), (forall (c : V), P (f c)) -> P (read8 p z f))
+    (test : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (limit : forall (a : R), (below j cap -> P a) -> P done -> P (lt j cap a done))
+    (send : forall (x : V) (rest : R), P rest -> P (checked x rest))
+    (again : below j cap -> P advance) (finish : P done) =>
+  let lf := lit 0xa;
+  let slash := lit 0x5c;
+  let next := lt j cap advance done;
+  let emit := fun (c : V) => checked c next;
+  let safe := fun (c : V) => send c next (limit advance again finish);
+  let quoted := fun (x : V) => checked slash (emit x);
+  let prefixed := fun (x : V) => send slash (emit x) (safe x);
+  let newline := quoted (lit 0x6e);
+  let tail := fun (c : V) => eq c lf newline (emit c);
+  let body := fun (c : V) => eq c slash (quoted c) (tail c);
+  let choose := fun (c : V) => eq escaped z (emit c) (body c);
+  fetch (fun (c : V) => eq c z done (choose c)) (fun (c : V) =>
+    test c z done (choose c) finish (test escaped z (emit c) (body c) (safe c)
+      (test c slash (quoted c) (tail c) (prefixed c)
+        (test c lf newline (emit c) (prefixed (lit 0x6e)) (safe c)))))
+
+# Under arbitrary serialized memory, signal-state and roster observations,
+# every field preserves any invariant closed under the indicated *checked*
+# emission of that field from its designated source and format.
+# PiSourcesLaw
+def LPS6 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : V) (comm : V -> V -> V -> (V -> R) -> R) (threads : V -> V) (guard : V -> V -> (V -> R) -> R)
+    (line : V -> V -> V -> V -> (V -> R) -> R)
+    (byte text : V -> V -> (V -> R) -> R) (state mem : V -> V -> V)
+    (resume : V -> V -> V -> V -> R)
+    (piName piState piRun piSleep piDead piTgid piPid piParent piUid piGid piGroup piSession piThreads piPending piBlocked out leader self label : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let ids := lit 0x1;
+  let bits := lit 0x2;
+  let pid := mem leader (lit 0x8);
+  let sig := state leader self;
+  let check := fun (r : R) (ok : V) => eq ok z (ret z) r;
+  let prefix := fun (r : R) => text out label (check (byte out (lit 0xa) (check r)));
+  let field := fun (key v kind : V) (r : R) => line out key v kind (check r);
+  let emits := fun (key v kind : V) => forall (r : R), P r -> P (field key v kind r);
+  forall (title : forall (r : R), P r -> P (prefix r))
+    (tg : emits piTgid pid z) (id : emits piPid pid z)
+    (parent : emits piParent (mem leader (lit 0x20)) z)
+    (uid : emits piUid owner ids) (gid : emits piGid owner ids)
+    (group : emits piGroup (mem leader (lit 0x458)) z)
+    (session : emits piSession (mem leader (lit 0x460)) z)
+    (roster : emits piThreads (threads leader) z)
+    (pending : emits piPending (mem sig (lit 0x8)) bits)
+    (blocked : emits piBlocked (mem sig z) bits) (tail : P (guard out leader ret)),
+  P (JPS3s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 (fun (a b : V) (k : V -> R) => k (mem a b)) write8 write16 write32 write64 (fun (k : V -> R) => k owner) comm (fun (t : V) (k : V -> R) => k (threads t)) guard line byte text
+    (fun (a b : V) (k : V -> R) => k (state a b)) resume
+    piName piState piRun piSleep piDead piTgid piPid piParent piUid piGid piGroup piSession piThreads piPending piBlocked out leader self label)
+
+theorem PiSources : LPS6 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : V) (comm : V -> V -> V -> (V -> R) -> R) (threads : V -> V) (guard : V -> V -> (V -> R) -> R)
+    (line : V -> V -> V -> V -> (V -> R) -> R)
+    (byte text : V -> V -> (V -> R) -> R) (state mem : V -> V -> V)
+    (resume : V -> V -> V -> V -> R)
+    (piName piState piRun piSleep piDead piTgid piPid piParent piUid piGid piGroup piSession piThreads piPending piBlocked out leader self label : V) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let ids := lit 0x1;
+  let bits := lit 0x2;
+  let pid := mem leader (lit 0x8);
+  let sig := state leader self;
+  let check := fun (r : R) (ok : V) => eq ok z (ret z) r;
+  let prefix := fun (r : R) => text out label (check (byte out (lit 0xa) (check r)));
+  let field := fun (key v kind : V) (r : R) => line out key v kind (check r);
+  let emits := fun (key v kind : V) => forall (r : R), P r -> P (field key v kind r);
+  fun (title : forall (r : R), P r -> P (prefix r))
+    (tg : emits piTgid pid z) (id : emits piPid pid z)
+    (parent : emits piParent (mem leader (lit 0x20)) z)
+    (uid : emits piUid owner ids) (gid : emits piGid owner ids)
+    (group : emits piGroup (mem leader (lit 0x458)) z)
+    (session : emits piSession (mem leader (lit 0x460)) z)
+    (roster : emits piThreads (threads leader) z)
+    (pending : emits piPending (mem sig (lit 0x8)) bits)
+    (blocked : emits piBlocked (mem sig z) bits) (tail : P (guard out leader ret)) =>
+  let endRow := field piBlocked (mem sig z) bits (guard out leader ret);
+  let mask := field piPending (mem sig (lit 0x8)) bits endRow;
+  let count := field piThreads (threads leader) z mask;
+  let sid := field piSession (mem leader (lit 0x460)) z count;
+  let pg := field piGroup (mem leader (lit 0x458)) z sid;
+  let g := field piGid owner ids pg;
+  let u := field piUid owner ids g;
+  let pp := field piParent (mem leader (lit 0x20)) z u;
+  let p := field piPid pid z pp;
+  title (field piTgid pid z p) (tg p (id pp (parent u (uid g (gid pg
+    (group sid (session count (roster mask (pending endRow (blocked (guard out leader ret) tail))))))))))
+
+# Only the tag and presence bit reach the first two checked decimal rows.
+# PiProjectionLaw
+def LPP2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (line : V -> V -> V -> V -> (V -> R) -> R) (walk : V -> V -> V -> R)
+    (piNNP piMode piFilters out leader : V) (P : R -> Prop) (empty live : V -> Prop),
+  let z := lit 0x0;
+  let send := fun (key v : V) (r : R) => line out key v z (fun (ok : V) => eq ok z (ret z) r);
+  let head := fun (raw : V) => band raw (lit 0xfffffffffffffffe);
+  let start := fun (raw : V) => walk out (head raw) z;
+  forall (fetch : forall (f : V -> R), (forall (raw : V), P (f raw)) -> P (read64 leader (lit 0x1f0) f))
+    (tag : forall (raw : V) (r : R), P r -> P (send piNNP (band raw (lit 0x1)) r))
+    (split : forall (ptr : V) (a b : R), (empty ptr -> P a) -> (live ptr -> P b) -> P (eq ptr z a b))
+    (off : forall (raw : V), empty (head raw) -> P (send piMode z (start raw)))
+    (on : forall (raw : V), live (head raw) -> P (send piMode (lit 0x2) (start raw))),
+  P (PPG2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 line walk piNNP piMode piFilters out leader)
+
+theorem PiProjection : LPP2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (line : V -> V -> V -> V -> (V -> R) -> R) (walk : V -> V -> V -> R)
+    (piNNP piMode piFilters out leader : V) (P : R -> Prop) (empty live : V -> Prop) =>
+  let z := lit 0x0;
+  let send := fun (key v : V) (r : R) => line out key v z (fun (ok : V) => eq ok z (ret z) r);
+  let head := fun (raw : V) => band raw (lit 0xfffffffffffffffe);
+  let start := fun (raw : V) => walk out (head raw) z;
+  fun (fetch : forall (f : V -> R), (forall (raw : V), P (f raw)) -> P (read64 leader (lit 0x1f0) f))
+    (tag : forall (raw : V) (r : R), P r -> P (send piNNP (band raw (lit 0x1)) r))
+    (split : forall (ptr : V) (a b : R), (empty ptr -> P a) -> (live ptr -> P b) -> P (eq ptr z a b))
+    (off : forall (raw : V), empty (head raw) -> P (send piMode z (start raw)))
+    (on : forall (raw : V), live (head raw) -> P (send piMode (lit 0x2) (start raw))) =>
+  let modes := fun (raw : V) => eq (head raw) z (send piMode z (start raw)) (send piMode (lit 0x2) (start raw));
+  fetch (fun (raw : V) => send piNNP (band raw (lit 0x1)) (modes raw))
+    (fun (raw : V) => tag raw (modes raw) (split (head raw) (send piMode z (start raw))
+      (send piMode (lit 0x2) (start raw)) (off raw) (on raw)))
+
+# n links consumed. Only null publishes, only live below cap reads previous.
+# PiTraversalLaw
+def LPT : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (line : V -> V -> V -> V -> (V -> R) -> R) (walk : V -> V -> V -> R)
+    (piNNP piMode piFilters out node n : V) (P : R -> Prop) (empty live : V -> Prop) (below full : V -> V -> Prop),
+  let z := lit 0x0;
+  let cap := lit 0x199a;
+  let next := fun (prev : V) => walk out prev (plus n (lit 0x1));
+  forall (split : forall (a b : R), (empty node -> P a) -> (live node -> P b) -> P (eq node z a b))
+    (bound : forall (a b : R), (below n cap -> P a) -> (full n cap -> P b) -> P (lt n cap a b))
+    (publish : empty node -> P (line out piFilters n z ret))
+    (step : live node -> below n cap -> P (read64 node z next))
+    (abort : live node -> full n cap -> P (ret z)),
+  P (JPGw V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 line walk piNNP piMode piFilters out node n)
+
+theorem PiTraversal : LPT :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (line : V -> V -> V -> V -> (V -> R) -> R) (walk : V -> V -> V -> R)
+    (piNNP piMode piFilters out node n : V) (P : R -> Prop) (empty live : V -> Prop) (below full : V -> V -> Prop) =>
+  let z := lit 0x0;
+  let cap := lit 0x199a;
+  let next := fun (prev : V) => walk out prev (plus n (lit 0x1));
+  fun (split : forall (a b : R), (empty node -> P a) -> (live node -> P b) -> P (eq node z a b))
+    (bound : forall (a b : R), (below n cap -> P a) -> (full n cap -> P b) -> P (lt n cap a b))
+    (publish : empty node -> P (line out piFilters n z ret))
+    (step : live node -> below n cap -> P (read64 node z next))
+    (abort : live node -> full n cap -> P (ret z)) =>
+  split (line out piFilters n z ret) (lt n cap (read64 node z next) (ret z)) publish
+    (fun (h : live node) => bound (read64 node z next) (ret z) (step h) (abort h))

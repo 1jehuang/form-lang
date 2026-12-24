@@ -1,0 +1,161 @@
+system
+# Standalone Linux ABI workload. argv[0] is the executable itself.
+space state 64
+string childArg "exec"
+const MiB 1048576
+
+machine .text
+machine .globl _start
+machine _start:
+machine mov 8(%rsp), %rdi
+machine mov 16(%rsp), %rsi
+machine call probe
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine syscall
+machine ret
+machine fk_5_map:
+machine mov %rcx, %r10
+machine xor %r9d, %r9d
+machine mov $9, %eax
+machine syscall
+machine ret
+
+proc waitFor pid
+local p r
+if pid > 0x7fffffff goto bad
+p = addr state
+store32 p 1
+r = call raw 61 pid p 0 0
+if r != pid goto bad
+r = load32 p
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# On the minimum 128 MiB guest a second live 72 MiB image cannot fit.
+# Shrink to 40 MiB after two failures. A leaked partial copy prevents retry.
+proc pressure
+local span keep base stop pos r pid expected
+span = MiB * 72
+keep = MiB * 40
+base = call map 0 span 3 34 0xffffffffffffffff
+if base >= 0xfffffffffffff001 goto bad
+stop = base + span
+pos = base
+fill:
+store64 pos pos
+pos = pos + 4096
+if pos < stop goto fill
+expected = 0 -% 12
+pid = call raw 57 0 0 0 0
+if pid != expected goto bad
+pid = call raw 57 0 0 0 0
+if pid != expected goto bad
+pos = base
+verify:
+r = load64 pos
+if r != pos goto bad
+pos = pos + 4096
+if pos < stop goto verify
+pos = base + keep
+span = span - keep
+r = call raw 11 pos span 0 0
+if r != 0 goto bad
+pid = call raw 57 0 0 0 0
+if pid == 0 goto child
+r = call waitFor pid
+if r != 1 goto bad
+r = load64 base
+if r != base goto bad
+return 0
+child:
+r = load64 base
+if r != base goto bad
+store64 base 1
+return 0
+bad:
+return 10
+end
+
+proc probe path arg
+local file view other data p pid r marker argv env
+if arg == 0 goto start
+r = load8 arg
+if r == 112 goto stress
+# The replaced image has fresh zeroed BSS, not the child's canary.
+p = addr state
+r = load64 p 48
+if r != 0 goto bad
+goto start
+stress:
+r = call pressure
+return r
+start:
+file = call raw 2 path 0 0 0
+if file > 0x7fffffff goto bad
+view = call map 0 4096 1 2 file
+if view >= 0xfffffffffffff001 goto bad
+other = call map 0 4096 1 2 file
+if other >= 0xfffffffffffff001 goto bad
+r = call raw 3 file 0 0 0
+if r != 0 goto bad
+marker = load32 view
+if marker != 0x464c457f goto bad
+if arg != 0 goto success
+data = call map 0 8192 3 34 0xffffffffffffffff
+if data >= 0xfffffffffffff001 goto bad
+store64 data 123
+r = call raw 10 data 4096 0 0
+if r != 0 goto bad
+pid = call raw 57 0 0 0 0
+if pid == 0 goto child
+r = call waitFor pid
+if r != 1 goto bad
+r = call raw 10 data 4096 1 0
+if r != 0 goto bad
+r = load64 data
+if r != 123 goto bad
+r = load64 data 4096
+if r != 0 goto bad
+r = load32 view
+if r != marker goto bad
+r = load32 other
+if r != marker goto bad
+success:
+return 0
+child:
+r = call raw 10 data 4096 3 0
+if r != 0 goto bad
+r = load64 data
+if r != 123 goto bad
+store64 data 456
+store64 data 789 4096
+r = call raw 10 view 4096 3 0
+if r != 0 goto bad
+store32 view 1
+r = load32 other
+if r != marker goto bad
+r = call raw 11 other 4096 0 0
+if r != 0 goto bad
+p = addr state
+store64 p 1 48
+argv = p + 8
+env = p + 32
+store64 argv path
+r = addr childArg
+store64 argv r 8
+r = call raw 59 path argv env 0
+bad:
+return 11
+end

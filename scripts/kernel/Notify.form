@@ -1,0 +1,434 @@
+import Frame
+import NotifyLaw
+
+system implements Architecture
+# Serialized. Six instances, each: owner, last wd, head, count, then
+# eight (stable node, wd, filter) at +32 and eight 272-byte records at
+# +256. The eighth record is reserved for IN_Q_OVERFLOW. Cleared on reuse.
+space notifyPool 15360
+
+proc watchReady desc
+local s n
+s = load64 desc 8
+n = load64 s 24
+if n == 0 goto empty
+return 1
+empty:
+return 0
+end
+
+proc watchClose desc
+local s
+s = load64 desc 8
+store64 s 0
+return 0
+end
+
+proc watchInit flags
+local fd s stop rc
+flags = flags & 0xffffffff
+rc = flags & 0xfff7f7ff
+if rc != 0 goto invalid
+fd = call fdFree 0
+if fd >= 256 goto full
+s = addr notifyPool
+stop = s + 15360
+scan:
+rc = load64 s
+if rc == 0 goto found
+s = s + 2560
+if s < stop goto scan
+full:
+rc = 0 -% 24
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+found:
+rc = call fdInstall fd 0 flags 14
+if rc != fd goto fail
+call kZero s 2560
+rc = call fdEntry fd
+store64 rc s 8
+store64 s rc
+return fd
+fail:
+return rc
+end
+
+proc watchCall frame
+local nr fd arg mask s rc
+nr = load64 frame Frame_rax
+fd = load64 frame Frame_rdi
+if nr == 253 goto legacy
+if nr == 294 goto init
+lookup:
+s = call fdEntry fd
+if s == 0 goto bad
+rc = load64 s 24
+if rc != 14 goto invalid
+s = load64 s 8
+owned:
+arg = load64 frame Frame_rsi
+if nr == 255 goto remove
+mask = load64 frame Frame_rdx
+mask = mask & 0xffffffff
+rc = call watchAdd s arg mask
+return rc
+remove:
+arg = arg & 0xffffffff
+rc = call watchRemove s arg
+return rc
+legacy:
+fd = 0
+init:
+rc = call watchInit fd
+return rc
+bad:
+rc = 0 -% 9
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+end
+
+proc watchAdd s path mask
+local node rc kind
+rc = mask & 0x0fff
+if rc == 0 goto invalid
+rc = mask & 0x30000000
+if rc == 0x30000000 goto invalid
+rc = mask & 0x40fff000
+if rc != 0 goto invalid
+rc = mask & 0x0e0008f8
+if rc != 0 goto unsupported
+node = call fsPath 0xffffff9c path 0
+if node == 0 goto pathError
+node = call fsNode node
+if node == 0 goto missing
+kind = load64 node 32
+rc = kind & 256
+if rc == 0 goto denied
+kind = kind & 0xf000
+if kind == 0x4000 goto attach
+rc = mask & 0x1000000
+if rc != 0 goto notdir
+if kind != 0x8000 goto unsupported
+attach:
+rc = call watchAttach s node mask
+return rc
+pathError:
+rc = addr nsState
+rc = load64 rc 64
+rc = 0 -% rc
+return rc
+missing:
+rc = 0 -% 2
+return rc
+denied:
+rc = 0 -% 13
+return rc
+notdir:
+rc = 0 -% 20
+return rc
+unsupported:
+rc = 0 -% 95
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+end
+
+proc watchAttach s node mask
+local p stop vacant wd tmp
+p = s + 32
+stop = s + 224
+vacant = 0
+scan:
+tmp = load64 p
+if tmp == node goto update
+if tmp != 0 goto next
+vacant = p
+next:
+p = p + 24
+if p < stop goto scan
+if vacant == 0 goto full
+wd = load64 s 8
+if wd >= 0x7fffffff goto full
+wd = wd + 1
+store64 s wd 8
+store64 vacant node
+store64 vacant wd 8
+store64 vacant mask 16
+return wd
+update:
+tmp = mask & 0x10000000
+if tmp != 0 goto exists
+tmp = mask & 0x20000000
+if tmp == 0 goto replace
+tmp = load64 p 16
+mask = mask | tmp
+replace:
+store64 p mask 16
+wd = load64 p 8
+return wd
+exists:
+tmp = 0 -% 17
+return tmp
+full:
+tmp = 0 -% 28
+return tmp
+end
+
+proc watchRemove s wd
+local p stop tmp
+p = s + 32
+stop = s + 224
+scan:
+tmp = load64 p
+if tmp == 0 goto next
+tmp = load64 p 8
+if tmp == wd goto drop
+next:
+p = p + 24
+if p < stop goto scan
+tmp = 0 -% 22
+return tmp
+drop:
+store64 p 0
+call watchPush s wd 32768 0
+return 0
+end
+
+# Compare canonical paths up to the separator, not a textual prefix.
+proc watchChild dir path
+local c d
+if dir == 0 goto no
+dir = dir + 1
+path = path + 1
+compare:
+c = load8 dir
+if c == 0 goto root
+d = load8 path
+if c != d goto no
+dir = dir + 1
+path = path + 1
+c = load8 dir
+if c != 0 goto compare
+c = load8 path
+if c != 47 goto no
+path = path + 1
+root:
+c = load8 path
+if c == 0 goto no
+dir = path
+scan:
+c = load8 dir
+if c == 47 goto no
+dir = dir + 1
+if c != 0 goto scan
+return path
+no:
+return 0
+end
+
+proc watchEvent node mask
+local s stop tmp
+if node == 0 goto done
+tmp = load64 node
+if tmp == 0 goto done
+s = addr notifyPool
+stop = s + 15360
+scan:
+tmp = load64 s
+if tmp == 0 goto next
+call watchDispatch s node mask
+next:
+s = s + 2560
+if s < stop goto scan
+done:
+return 0
+end
+
+proc watchDispatch s node mask
+local p stop other name event direct
+# Linux queues parent notifications before inode notifications even when
+# the inode watch was attached later and occupies an earlier slot.
+direct = 0
+p = s + 32
+stop = s + 224
+scan:
+other = load64 p
+if other == 0 goto next
+if other == node goto defer
+other = load64 other
+name = load64 node
+name = call watchChild other name
+if name == 0 goto next
+event = mask
+other = load64 node 32
+other = other & 0xf000
+if other != 0x4000 goto emit
+event = event | 0x40000000
+emit:
+call watchEmit s p event name
+goto next
+defer:
+direct = p
+next:
+p = p + 24
+if p < stop goto scan
+if direct == 0 goto done
+if mask == 512 goto deleted
+other = load64 node 32
+other = other & 0xf000
+if other != 0x4000 goto send
+mask = mask | 0x40000000
+goto send
+deleted:
+mask = 1024
+send:
+call watchEmit s direct mask 0
+done:
+return 0
+end
+
+proc watchEmit s p event name
+local filter wd test
+filter = load64 p 16
+wd = load64 p 8
+test = event & filter
+if test == 0 goto check
+call watchPush s wd event name
+test = filter & 0x80000000
+if test != 0 goto drop
+check:
+if event != 1024 goto done
+drop:
+store64 p 0
+call watchPush s wd 32768 0
+done:
+return 0
+end
+
+proc watchSlot s index
+index = index & 7
+index = index * 272
+index = index + 256
+index = index + s
+return index
+end
+
+proc watchPush s wd event name
+local n tail p tmp
+n = load64 s 24
+if n >= 8 goto done
+admitted:
+tail = load64 s 16
+tail = tail + n
+if n == 0 goto append
+tmp = tail - 1
+p = call watchSlot s tmp
+tmp = load32 p
+if tmp != wd goto capacity
+tmp = load32 p 4
+if tmp != event goto capacity
+tmp = load32 p 12
+if name == 0 goto unnamed
+if tmp == 0 goto capacity
+p = p + 16
+tmp = call kStrEq p name
+if tmp != 0 goto done
+goto capacity
+unnamed:
+if tmp == 0 goto done
+capacity:
+if n < 7 goto append
+wd = 0xffffffff
+event = 16384
+name = 0
+append:
+p = call watchSlot s tail
+call watchPack p wd event name
+n = n + 1
+store64 s n 24
+done:
+return 0
+end
+
+proc watchPack p wd event name
+local len dst
+call kZero p 272
+if name == 0 goto header
+len = call nsLen name
+if len >= 256 goto overflow
+dst = p + 16
+call kCopy dst name len
+len = len + 16
+len = len & 0x1f0
+store32 p len 12
+goto header
+overflow:
+wd = 0xffffffff
+event = 16384
+header:
+store32 p wd
+store32 p event 4
+return 0
+end
+
+proc watchIO desc buf count writing
+local s done n head p size rc
+if writing != 0 goto invalid
+s = load64 desc 8
+done = 0
+scan:
+n = load64 s 24
+if n == 0 goto empty
+head = load64 s 16
+p = call watchSlot s head
+size = load32 p 12
+size = size + 16
+if size > count goto short
+head = head + 1
+head = head & 7
+store64 s head 16
+n = n - 1
+store64 s n 24
+rc = call watchCopy buf p size
+if rc != 0 goto fail
+done = done + size
+buf = buf + size
+count = count - size
+goto scan
+empty:
+if done != 0 goto finish
+rc = load64 desc 16
+rc = rc & 2048
+if rc == 0 goto blocking
+rc = 0 -% 11
+return rc
+blocking:
+rc = 0 -% 95
+return rc
+short:
+if done != 0 goto finish
+invalid:
+rc = 0 -% 22
+fail:
+return rc
+finish:
+return done
+end
+
+proc watchCopy buf p size
+local ok
+if size > 272 goto fault
+ok = call userOk buf size 1
+if ok == 0 goto fault
+call kCopy buf p size
+return 0
+fault:
+ok = 0 -% 14
+return ok
+end

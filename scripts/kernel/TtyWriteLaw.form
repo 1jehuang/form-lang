@@ -1,0 +1,267 @@
+import TtyWriteFlow
+
+# Every emit continuation requires nonzero bounded size, valid usage and sufficient room.
+# TtyReservationLaw
+def LTR2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (emit : V -> V -> V -> V -> V -> R) (h data size : V)
+    (P : R -> Prop) (Different AtMost : V -> V -> Prop)
+    (load : forall (a b : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read64 a b k))
+    (nz : forall (a b : V) (r : R), (Different a b -> P r) -> P (eq a b (ret (lit 0x0)) r))
+    (le : forall (a b : V) (r : R), (AtMost b a -> P r) -> P (lt a b (ret (lit 0x0)) r))
+    (reserve : forall (used head : V), Different size (lit 0x0) -> AtMost size (lit 0x6) ->
+      AtMost used (lit 0x1000) -> AtMost size (sat (lit 0x1000) used) ->
+      P (emit h data size (plus used size) (plus head used))),
+    P (PPE2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 emit h data size)
+
+theorem TtyReservationChecked : LTR2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (emit : V -> V -> V -> V -> V -> R) (h data size : V)
+    (P : R -> Prop) (Different AtMost : V -> V -> Prop)
+    (load : forall (a b : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read64 a b k))
+    (nz : forall (a b : V) (r : R), (Different a b -> P r) -> P (eq a b (ret (lit 0x0)) r))
+    (le : forall (a b : V) (r : R), (AtMost b a -> P r) -> P (lt a b (ret (lit 0x0)) r))
+    (reserve : forall (used head : V), Different size (lit 0x0) -> AtMost size (lit 0x6) ->
+      AtMost used (lit 0x1000) -> AtMost size (sat (lit 0x1000) used) ->
+      P (emit h data size (plus used size) (plus head used))) =>
+  let z := lit 0x0;
+  let limit := lit 0x1000;
+  let fail := ret z;
+  let send := fun (u a : V) => emit h data size (plus u size) (plus a u);
+  let ready := fun (u : V) => read64 h (lit 0x70) (send u);
+  let room := fun (u : V) => lt (sat limit u) size fail (ready u);
+  let fit := fun (u : V) => lt limit u fail (room u);
+  let start := read64 h (lit 0x78) fit;
+  nz size z (lt (lit 0x6) size fail start) (fun (n : Different size z) =>
+  le (lit 0x6) size start (fun (s : AtMost size (lit 0x6)) =>
+  load h (lit 0x78) fit (fun (u : V) =>
+  le limit u (room u) (fun (valid : AtMost u limit) =>
+  le (sat limit u) size (ready u) (fun (ok : AtMost size (sat limit u)) =>
+  load h (lit 0x70) (send u) (fun (a : V) => reserve u a n s valid ok))))))
+
+# Only raw mode or a delimiter publishes +144. Data, mark and total precede it, under capacity.
+# TtyPublicationLaw
+def LTP3 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (echo : V -> V -> V -> (V -> R) -> R) (h c mark canon : V)
+    (P : R -> Prop) (Less Same Diff : V -> V -> Prop)
+    (load : forall (a b : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read64 a b k))
+    (branch : forall (a b : V) (r s : R), (Same a b -> P r) -> (Diff a b -> P s) -> P (eq a b r s))
+    (test : forall (a b : V) (r s : R), (Less a b -> P r) -> P s -> P (lt a b r s))
+    (echoed : forall (k : V -> R), (forall (x : V), P (k x)) -> P (echo h c (lit 0x1) k))
+    (fail : P (ret (lit 0x0))) (ok : P (ret (lit 0x1)))
+    (raw : forall (n : V), Same canon (lit 0x0) -> P (write64 h (lit 0x90) n (ret (lit 0x1))))
+    (line : forall (n : V), Diff mark (lit 0x0) -> P (write64 h (lit 0x90) n (ret (lit 0x1))))
+    (slot : forall (u a p : V) (r : R), Less u (lit 0x1000) -> P r ->
+      P (write8 (plus p (band (plus a u) (lit 0xfff))) (lit 0x1000) c
+        (write8 (plus p (band (plus a u) (lit 0xfff))) (lit 0x2000) mark
+          (write64 h (lit 0x88) (plus u (lit 0x1)) r)))),
+    P (PPA4 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 echo h c mark canon)
+
+theorem TtyPublicationChecked : LTP3 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (echo : V -> V -> V -> (V -> R) -> R) (h c mark canon : V)
+    (P : R -> Prop) (Less Same Diff : V -> V -> Prop)
+    (load : forall (a b : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read64 a b k))
+    (branch : forall (a b : V) (r s : R), (Same a b -> P r) -> (Diff a b -> P s) -> P (eq a b r s))
+    (test : forall (a b : V) (r s : R), (Less a b -> P r) -> P s -> P (lt a b r s))
+    (echoed : forall (k : V -> R), (forall (x : V), P (k x)) -> P (echo h c (lit 0x1) k))
+    (fail : P (ret (lit 0x0))) (ok : P (ret (lit 0x1)))
+    (raw : forall (n : V), Same canon (lit 0x0) -> P (write64 h (lit 0x90) n (ret (lit 0x1))))
+    (line : forall (n : V), Diff mark (lit 0x0) -> P (write64 h (lit 0x90) n (ret (lit 0x1))))
+    (slot : forall (u a p : V) (r : R), Less u (lit 0x1000) -> P r ->
+      P (write8 (plus p (band (plus a u) (lit 0xfff))) (lit 0x1000) c
+        (write8 (plus p (band (plus a u) (lit 0xfff))) (lit 0x2000) mark
+          (write64 h (lit 0x88) (plus u (lit 0x1)) r)))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let lim := lit 0x1000;
+  let yes := ret one;
+  let no := ret z;
+  let usedStep := fun (u : V) =>
+    let n := plus u one;
+    let publish := write64 h (lit 0x90) n yes;
+    let commit := eq canon z publish (eq mark z yes publish);
+    let put := fun (a p : V) =>
+      let ptr := plus p (band (plus a u) (lit 0xfff));
+      write8 ptr lim c (write8 ptr (lit 0x2000) mark (write64 h (lit 0x88) n commit));
+    let append := read64 h (lit 0x80) (fun (a : V) => read64 h (lit 0x28) (put a));
+    let after := fun (x : V) => eq x one append no;
+    let room := eq mark (lit 0x2) append (echo h c one after);
+    let exhausted := read64 h (lit 0x90) (fun (x : V) => eq x z yes no);
+    let text := lt u (lit 0xfff) room exhausted;
+    lt u lim (eq mark z (eq canon z room text) room) no;
+  load h (lit 0x88) usedStep (fun (u : V) =>
+    let n := plus u one;
+    let publish := write64 h (lit 0x90) n yes;
+    let commit := eq canon z publish (eq mark z yes publish);
+    let put := fun (a p : V) =>
+      let ptr := plus p (band (plus a u) (lit 0xfff));
+      write8 ptr lim c (write8 ptr (lit 0x2000) mark (write64 h (lit 0x88) n commit));
+    let atHead := fun (a : V) => read64 h (lit 0x28) (put a);
+    let append := read64 h (lit 0x80) atHead;
+    let after := fun (x : V) => eq x one append no;
+    let room := eq mark (lit 0x2) append (echo h c one after);
+    let overflow := fun (x : V) => eq x z yes no;
+    let exhausted := read64 h (lit 0x90) overflow;
+    let text := lt u (lit 0xfff) room exhausted;
+    test u lim (eq mark z (eq canon z room text) room) no (fun (space : Less u lim) =>
+      let guarded := branch canon z publish (eq mark z yes publish) (raw n)
+        (fun (canonical : Diff canon z) => branch mark z yes publish (fun (plain : Same mark z) => ok) (line n));
+      let safe := load h (lit 0x80) atHead (fun (a : V) =>
+        load h (lit 0x28) (put a) (fun (p : V) => slot u a p commit space guarded));
+      let admitted := branch mark (lit 0x2) append (echo h c one after)
+        (fun (eof : Same mark (lit 0x2)) => safe)
+        (fun (data : Diff mark (lit 0x2)) => echoed after (fun (x : V) =>
+          branch x one append no (fun (sent : Same x one) => safe) (fun (blocked : Diff x one) => fail)));
+      let full := load h (lit 0x90) overflow (fun (x : V) =>
+        branch x z yes no (fun (drop : Same x z) => ok) (fun (wait : Diff x z) => fail));
+      branch mark z (eq canon z room text) room
+        (fun (plain : Same mark z) => branch canon z room text (fun (r : Same canon z) => admitted)
+          (fun (canonical : Diff canon z) => test u (lit 0xfff) room exhausted
+            (fun (extra : Less u (lit 0xfff)) => admitted) full))
+        (fun (special : Diff mark z) => admitted)) fail)
+
+# Cut invariant: Inside means [base,used]. Only a strict guard permits
+# a predecessor. Both the wrapped peek and continuation require Inside,
+# and the orphan exit returns the original cursor without consuming input.
+# TtyEraseLaw
+def LTE2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> R) (h used base pos utf : V)
+    (P : R -> Prop) (Inside : V -> Prop) (Before : V -> V -> Prop)
+    (cursor : Inside pos) (origin : Inside used)
+    (guard : forall (a b : V) (yes no : R), (Before a b -> P yes) -> P no -> P (lt a b yes no))
+    (step : forall (i : V), Inside i -> Before base i -> Inside (sat i (lit 0x1)))
+    (finish : forall (i : V), Inside i -> P (ret i))
+    (mode : forall (r : R), P (ret (sat pos (lit 0x1))) -> P r ->
+      P (eq utf (lit 0x0) (ret (sat pos (lit 0x1))) r))
+    (load : forall (a b : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read64 a b k))
+    (peek : forall (head data i : V) (k : V -> R), Inside i ->
+      (forall (x : V), P (k x)) -> P (read8 (plus data (band (plus head i) (lit 0xfff))) (lit 0x1000) k))
+    (continuation : forall (x i : V), Inside i -> P (ret i) ->
+      P (eq (band x (lit 0xc0)) (lit 0x80) (scan h used base i utf) (ret i))),
+    P (P_ptyPrev_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 scan h used base pos utf)
+
+theorem TtyEraseChecked : LTE2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> R) (h used base pos utf : V)
+    (P : R -> Prop) (Inside : V -> Prop) (Before : V -> V -> Prop)
+    (cursor : Inside pos) (origin : Inside used)
+    (guard : forall (a b : V) (yes no : R), (Before a b -> P yes) -> P no -> P (lt a b yes no))
+    (step : forall (i : V), Inside i -> Before base i -> Inside (sat i (lit 0x1)))
+    (finish : forall (i : V), Inside i -> P (ret i))
+    (mode : forall (r : R), P (ret (sat pos (lit 0x1))) -> P r ->
+      P (eq utf (lit 0x0) (ret (sat pos (lit 0x1))) r))
+    (load : forall (a b : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read64 a b k))
+    (peek : forall (head data i : V) (k : V -> R), Inside i ->
+      (forall (x : V), P (k x)) -> P (read8 (plus data (band (plus head i) (lit 0xfff))) (lit 0x1000) k))
+    (continuation : forall (x i : V), Inside i -> P (ret i) ->
+      P (eq (band x (lit 0xc0)) (lit 0x80) (scan h used base i utf) (ret i))) =>
+  let i := sat pos (lit 0x1);
+  let byte := fun (x : V) => eq (band x (lit 0xc0)) (lit 0x80) (scan h used base i utf) (ret i);
+  let ring := fun (head data : V) => read8 (plus data (band (plus head i) (lit 0xfff))) (lit 0x1000) byte;
+  let fetch := fun (head : V) => read64 h (lit 0x28) (ring head);
+  let tail := read64 h (lit 0x80) fetch;
+  guard base pos (eq utf (lit 0x0) (ret i) tail) (ret used)
+    (fun (ok : Before base pos) =>
+      let safe := step pos cursor ok;
+      mode tail (finish i safe) (load h (lit 0x80) fetch (fun (head : V) =>
+        load h (lit 0x28) (ring head) (fun (data : V) =>
+          peek head data i byte safe (fun (x : V) => continuation x i safe (finish i safe))))))
+    (finish used origin)
+
+# Master writes with an admitted termios snapshot (including IUTF8) and
+# readable nonempty buffer reach the input loop at byte zero. This is a
+# property of the write path, not just of the preceding TCSETS operation.
+# TtyWriteMaskLaw
+def LTWM : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ptyEcho : V -> V -> V -> (V -> R) -> R)
+    (ptyInput : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (gonext : V -> V -> V -> V -> V -> V -> R)
+    (gofinish : V -> R)
+    (desc h master buf n : V)
+    (outFlags inFlags localFlags ok : V) (P : R -> Prop)
+    (nonzero : forall (a b : R), P b -> P (eq n (lit 0x0) a b))
+    (fromMaster : forall (a b : R), P b -> P (eq master (lit 0x0) a b))
+    (readOut : forall (k : V -> R), P (k outFlags) -> P (read32 h (lit 0x44) k))
+    (readIn : forall (k : V -> R), P (k inFlags) -> P (read32 h (lit 0x40) k))
+    (readLocal : forall (k : V -> R), P (k localFlags) -> P (read32 h (lit 0x4c) k))
+    (validOut : forall (a b : R), P a -> P (eq outFlags (band outFlags (lit 0x5)) a b))
+    (validIn : forall (a b : R), P a -> P (eq inFlags (band inFlags (lit 0x45e0)) a b))
+    (validLocal : forall (a b : R), P a -> P (eq localFlags (band localFlags (lit 0x8afb)) a b))
+    (buffer : forall (k : V -> R), P (k ok) -> P (userOk buf n (lit 0x0) k))
+    (readable : forall (a b : R), P b -> P (eq ok (lit 0x0) a b))
+    (start : P (gonext desc h master buf n (lit 0x0))),
+    P (PPW V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      ptyEcho ptyInput userOk gonext gofinish desc h master buf n)
+
+theorem TtyWriteMaskChecked : LTWM :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ptyEcho : V -> V -> V -> (V -> R) -> R)
+    (ptyInput : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (gonext : V -> V -> V -> V -> V -> V -> R)
+    (gofinish : V -> R)
+    (desc h master buf n : V)
+    (outFlags inFlags localFlags ok : V) (P : R -> Prop)
+    (nonzero : forall (a b : R), P b -> P (eq n (lit 0x0) a b))
+    (fromMaster : forall (a b : R), P b -> P (eq master (lit 0x0) a b))
+    (readOut : forall (k : V -> R), P (k outFlags) -> P (read32 h (lit 0x44) k))
+    (readIn : forall (k : V -> R), P (k inFlags) -> P (read32 h (lit 0x40) k))
+    (readLocal : forall (k : V -> R), P (k localFlags) -> P (read32 h (lit 0x4c) k))
+    (validOut : forall (a b : R), P a -> P (eq outFlags (band outFlags (lit 0x5)) a b))
+    (validIn : forall (a b : R), P a -> P (eq inFlags (band inFlags (lit 0x45e0)) a b))
+    (validLocal : forall (a b : R), P a -> P (eq localFlags (band localFlags (lit 0x8afb)) a b))
+    (buffer : forall (k : V -> R), P (k ok) -> P (userOk buf n (lit 0x0) k))
+    (readable : forall (a b : R), P b -> P (eq ok (lit 0x0) a b))
+    (start : P (gonext desc h master buf n (lit 0x0))) =>
+  let z := lit 0x0;
+  let unsupported := ret (wrap z (lit 0x5f));
+  let fault := ret (wrap z (lit 0xe));
+  let first := gonext desc h master buf n z;
+  let consume := fun (x : V) => eq x z fault first;
+  let check := userOk buf n z consume;
+  let slave := read64 h z (fun (x : V) => eq x z (ret (wrap z (lit 0x5))) check);
+  let localTest := fun (x : V) => eq x (band x (lit 0x8afb)) check unsupported;
+  let locals := read32 h (lit 0x4c) localTest;
+  let inputTest := fun (x : V) => eq x (band x (lit 0x45e0)) locals unsupported;
+  let input := read32 h (lit 0x40) inputTest;
+  let route := eq master z slave input;
+  let outputTest := fun (x : V) => eq x (band x (lit 0x5)) route unsupported;
+  let ready := buffer consume (readable fault first start);
+  let localOK := readLocal localTest (validLocal check unsupported ready);
+  let inputOK := readIn inputTest (validIn locals unsupported localOK);
+  nonzero (ret z) (read32 h (lit 0x44) outputTest)
+    (readOut outputTest (validOut route unsupported (fromMaster slave input inputOK)))

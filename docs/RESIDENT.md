@@ -5,11 +5,16 @@
 ## Linux applications
 
 Form Kernel boots an x86-64 supervisor written in Form and runs a Linux
-ELF at user privilege in a fresh single-vCPU VM. **Development use with
+ELF at user privilege in a fresh VM (one vCPU by default). **Development use with
 trusted programs and public inputs only.** It implements a subset of the
 Linux ABI. It is not a Linux distribution, a hardened sandbox or the
 [Form proof checker](FORM-KERNEL.md). The [fixed resident service](#fixed-resident-service)
 later on this page has a different image and evidence.
+
+To run several programs together, [boot an application image](#boot-a-linux-userspace-image).
+The [nested Jstack example](#run-the-nested-jstack-desktop) runs a complete
+terminal job and compares a screenshot with Linux. See the [ABI limits](LINUX-SYSCALLS.md)
+for what is and isn't supported.
 
 From a trusted Linux x86-64 checkout, use Bash, GNU binutils, coreutils
 and awk. You need procfs, pidfds, an executable workspace and either
@@ -50,7 +55,8 @@ these nine siblings against its embedded digest before launch:
 The publisher rechecks staged products and runs `form-os check` before
 installing the adapter last. `check` verifies pairing, not proofs or the
 adapter itself. `form-tenant`, `form-tenant.work` and `form-tenant.model`
-are published separately from this seal.
+are published separately from this seal. Trust the installed adapter.
+This check does not verify arbitrary downloaded binaries.
 
 ```sh
 os=.lake/serverless/form-os
@@ -67,6 +73,54 @@ ELFs never become native actors. The original low-level `form-kernel`
 interface is unchanged. See the [native guide](../scripts/kernel/fip/README.md)
 for program installation, scheduler weights, the virtual keyboard example,
 proof limitations and deliberately dishonest service tests.
+
+### Tenant streams
+
+**Ordinary mode** runs one job. The image, task, CPU and device options
+below extend that job, not the paired interface. **`form-kernel --pair`**
+selects direct KVM with one vCPU and two banks for the same public job.
+It is not two independent VMs. Supply one command and public bindings.
+[Run](../scripts/kernel/Run.form) rejects another backend selector (even
+`--kvm` or a repeated `--pair`), `--stdin`, `--report`, `--trace`, `--root`,
+`--initramfs`, `--tasks`, `--cpus`, `--volume` and `--allow-tcp` in either
+order, even for `--tasks 64` or `--cpus 1`. There is no TCG fallback.
+
+The paired header fixes the task limit at 64 and the CPU count at one.
+The [guest entry guards](../scripts/kernel/DeviceLaw.form) disable the
+optional device and second-CPU portals for a banked job, **not** its
+standard streams. The [mailbox address](../scripts/kernel/tenant/BankMailbox.form)
+in the checked host transfer plan must match the guest ELF’s `burstRecord`
+symbol. A valid proof for another kernel layout cannot supply that address.
+
+Before exec, a trusted parent must authenticate both parties and supply
+six distinct ordinary Linux anonymous pipes. In **stdin, stdout, stderr**
+order use host fds **0, 1, 5** for A and **3, 4, 6** for B. Reserve fd 2
+for separate trusted diagnostics. Use exactly nonblocking read ends for
+input and nonblocking write ends for output. Keep both ends in byte mode,
+not packet or notification mode. The paired child ignores SIGPIPE.
+[Port](../scripts/kernel/tenant/Port.form)
+validates before arming either account. Each gets its own `--output-bytes`
+credit shared by its two output streams. Keep endpoints exclusive and
+stable, with independent consumers, producers and buffers. Pipe identity
+checks cannot establish those conditions. The [mailbox trace](../scripts/kernel/tenant/BankDataTrace.form)
+assumes local primitive effects, not isolation of arbitrary guest steps,
+KVM, timing or the shared watchdog. The launcher also requires Form
+checks for mailbox service and pump traces, quantum accounting, live
+reset and exchange, and cold-start accounting. These are separate from
+the launcher profile's law count.
+
+**Standalone `form-tenant`** uses a different ABI. The [Linux stream monitor](../scripts/kernel/tenant/README.md)
+relays streams without booting a guest. No argument selects A (requests
+0 to 4, responses 3 to 1). Argument `2` adds B (5 to 8 and 7 to 6).
+Supply exclusive nonblocking one-way descriptors, close unrelated fds
+and ignore SIGPIPE before exec.
+The trusted parent authenticates peers and supplies independent endpoints.
+Under local primitive effects, deleting finitely many peer steps preserves
+one tenant's view and next coupled observation. Distinct descriptor numbers
+alone are insufficient. This does not isolate workers or guarantee timing
+or availability.
+
+### Compile in the Linux guest
 
 To compile, link and run [a Form program](../scripts/kernel/Probe.form)
 entirely in the guest, give it the compiler, source and both tools:
@@ -91,34 +145,46 @@ libraries are guest inputs. The generated files disappear on exit.
 
 The [builder](../scripts/kernel/Build.form) passes `--architecture` a `2:`-prefixed SHA-256 of
 [Architecture.form](../scripts/kernel/Architecture.form) and the **same
-ordered list of 41 modules it links** to one `--assembly-set` invocation.
-Even a re-pinned v1 profile fails. Each root must declare
-`system implements Architecture`. Removing that line,
-changing an imported file or editing the profile without updating its pin
-stops the build. No previous proof frame can substitute for a fresh check.
+ordered list of modules it links** to one `--assembly-set` invocation
+rooted at `Entry.form`. The guest profile names **114 modules and 773 law
+requirements**. The [launcher stage](../scripts/kernel/tenant/launcher.sh)
+uses a separate `--assembly-set` rooted at `RunHost.form` with the v2
+[BanksProfile](../scripts/kernel/tenant/BanksProfile.form) inventory of
+**46 modules and 101 law requirements**. These are counts of `module` and
+`law` rows, not counts of all proofs or of raw interfaces.
+Even a re-pinned v1 profile fails. [Entry](../scripts/kernel/Entry.form)
+declares `system implements Architecture`, while
+[RunHost](../scripts/kernel/RunHost.form) declares `system implements BanksProfile`.
+Dropping either declaration, changing an imported file or editing the
+profile without updating its pin stops the build. No previous proof frame can substitute for a fresh check.
 
-Form checks arities and the exact direct callee sets. Matching those sets
-alone says nothing about call order, frequency or arguments. For example,
-the v2 profile at `d8d55fc1` has 829 distinct caller/callee pairs. It also
-requires:
+`--check`, `--proof-frame`, `--cost`, `--assembly` and `--assembly-set` all enforce the
+architecture declaration. `--unverified` cannot accompany a strict v2 pin.
 
-* For each of 302 regular procedures, one bound for its direct effects
+The supervisor and launcher each use a closed, statically linked module set.
+This restriction does not apply to Linux programs loaded inside the guest.
+Form checks arities and the exact direct callee sets.
+Matching those sets alone says nothing about call order,
+frequency or arguments. The strict v2 profile also requires:
+
+* For each regular procedure, one bound for its direct effects
   and one including callees’ bounds. [Authority](../FormLang/Authority.form)
   proves preservation over finite traces **if** each allowed step preserves
   the invariant. This is not memory safety. For example, permission to load
   says nothing about whether a particular address is valid.
-* 292 entry plans (281 handwritten bodies, ten generated policies and
-  generated `Gate`) and 261 cut plans. Each reflected segment must match
+* Whole-behavior models for individual segments: entry plans for handwritten and generated procedures, plus a plan for
+  each control-flow cut. Each reflected segment must match
   its plan up to return or the next cut, including call arguments and result
   continuations, for arbitrary handlers. For example, the
   [loop plan](../scripts/kernel/AdapterFlow.form) for `kPuts` at `again`
   passes a nonzero byte to `putByte` and resumes at `p + 1`, not `p + 2`.
   This checks one step, not handler behavior, pointer safety or termination.
-* 115 named laws with required types. These include the exact syscall
+* Named laws with required types. These include the exact syscall
   catalog and compatibility subset. Laws about branches in the actual
   procedure plans cover syscall lookup and refusal, ELF loader recursion,
   page-table descent, write denial, nested event probes, the scheduler
-  sweep and timer expiry.
+  sweep, timer expiry, shared mapping references, descriptor and syscall
+  permissions, and preemption of restartable sequences.
   They quantify over handlers satisfying explicit branch, read or effect
   contracts. These local laws do not imply a global recursion bound,
   fairness or process isolation. An unrelated true theorem does not suffice.
@@ -131,18 +197,19 @@ requires:
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
 
-That totals **1,282 required witnesses**: 604 effect bounds, 553 flow
-comparisons, 115 laws and ten result equations. Generated packing
-definitions are not additional witnesses. To count the obligations in
-your checkout, run this from the repository root. Counting records does
-not replace checking the proofs.
+The guest profile requires **3,961 witnesses**: 1,708 effect bounds for
+854 procedures, 844 entry plans, 626 cut plans, 773 laws and ten result
+equations. Generated packing definitions are not additional witnesses.
+To count profile records with these weights, run this from the repository
+root. This does not check proofs. Form must still check each linked module.
 
 ```sh
 awk '$1 == "proc" {n += 2} $1 ~ /^(flow|cut|law|result)$/ {n++} END {print n}' scripts/kernel/Architecture.form
 ```
 
-The regular machine test suite includes the host-side architecture tests.
-After building, run them alone without KVM or QEMU:
+The regular machine test suite
+includes the host-side architecture tests. After building, run them alone
+without KVM or QEMU:
 
 ```sh
 (cd scripts/kernel && python3 -B -Werror -m unittest -v test_machine.FormArchitecture)
@@ -156,9 +223,8 @@ must fail `ArchResult_pgPublish` without replacing good assembly or proof bytes.
 
 [Entry](../scripts/kernel/Entry.form) contains all 23 raw interfaces and
 no regular procedures. Architecture layout laws alone do not verify their
-code. Raw calls carry all five effects. In this profile, 168 procedures
-allow all five effects through their total bounds, but their direct bounds
-still apply.
+code. Raw calls carry all five effects. Some transitive bounds allow
+all five, but direct bounds still apply.
 
 Both builds run the [native machine gate](../scripts/kernel/machine/check.sh).
 For the supervisor a [Form binder](../scripts/kernel/machine/BindMain.form)
@@ -233,14 +299,14 @@ are empty. The plans constrain calls and arguments, not the semantics of
 have a runtime cost. As before, use serialized entry, valid spans and stack,
 DF clear and PCID disabled.
 
-The no-argument build also runs a frozen legacy cross-check of those 41 modules
+The no-argument build also requests a frozen legacy cross-check of the modules
 in `form-kernel.elf` with [MachineCode](../scripts/MachineCode.lean) in
 `kernel` mode. `build.sh form-kernel` skips that reference check. The
 [resident gate](../scripts/check-resident.sh) uses the full build and runs
 fault and execution tests. The exact witness for `resident.elf` belongs to
 the separate [fixed resident service](#fixed-resident-service).
 
-Given [admission](../FormLang/Machine/Admission.lean),
+In that legacy model, given [admission](../FormLang/Machine/Admission.lean),
 [Running.execution](../FormLang/Machine/Running.lean) proves refinement of
 an open execution in the machine model, assuming depth limits and address
 separation at every source step. [PagedUser.execution](../FormLang/Machine/PagedUser.lean)
@@ -250,22 +316,23 @@ user writes and uses local caller values and write ranges in the supervisor.
 Trap events remain external. Neither theorem establishes scheduler correctness,
 process isolation or raw hardware behavior. See [machine proofs](MACHINE-PROOFS.md).
 
-For the earlier 0.5.0 profile we checked all 1,153 then-required witnesses with the same
-`--architecture` argument on Linux and inside fresh KVM and QEMU TCG
-guests. All 41 `--proof-frame` outputs (78,410,360 bytes in link order)
-matched byte for byte, including against 0.4.0. Asking for v1 or omitting
-`Alarm` failed on all three backends without replacing the 3,041,592-byte
-`Supervisor` frame. This tests reproducibility, not the trust assumptions.
-
 ### Inspect kernel work
 
 The normal host build uses the checked-in `./form` for assembly, work
 analysis **and** proof checking. It verifies `bootstrap/form.sha256`
-before and after the build. The report for that link is
-`.lake/serverless/form-kernel.work`. To reproduce it without booting a VM:
+before and after the build. Under `.lake/serverless/`, the publisher extracts
+`form-kernel.work` from the guest assembly-set log and `form-kernel.host.work`
+from the launcher log. It checks the guest ELF and ledger with the
+[model gate](../scripts/kernel/check-model.sh) to produce `form-kernel.model`.
+The [Linux event gate](../scripts/kernel/check-linux-events.sh) produces
+`form-kernel.host.model` for the launcher. `form-fip.work` and `form-fip.model`
+cover the FIP application. `form-tenant.work` and
+`form-tenant.model` belong to the standalone relay. The publisher rechecks
+product digests before installation. To compare an independent guest cost
+report and regenerate the guest model without booting a VM:
 
 ```sh
-d=$(mktemp -d)
+d=$(mktemp -d "$PWD/.lake/serverless/review.XXXXXXXX")
 profile=$(awk -F'"' '/^string modules / {print $2}' scripts/kernel/Build.form)
 ./form --cost --architecture "$profile" scripts/kernel/Entry.form > "$d/kernel.work"
 cmp "$d/kernel.work" .lake/serverless/form-kernel.work
@@ -293,14 +360,8 @@ sites and ordered effects even where no numeric returning summary exists.
 `imAccount` transfers accounting to those prefixes. Settlement requires no
 unresolved cuts. Replay trusts the byte and layout adapters and does not
 replace source admission, establish raw hardware semantics or bound VM exits,
-I/O latency or cycles.
-
-For example, the `d8d55fc1` supervisor sources built with this gate
-produce 33,515 ordinary x86-64 instructions in 302 procedures, counting
-each static instruction **once**, not a run. Form checks 85 instruction
-summaries and 134 stack bounds. The remaining procedures still have
-per-visit evidence. The 23 machine entries include ordered effects but
-require the declared environment for their behavior.
+I/O latency or cycles. Ordinary summaries do not bound user programs,
+asynchronous entries or raw interfaces.
 
 ### Verify the linked supervisor
 
@@ -312,6 +373,12 @@ initial writable segment and zero-fill length, with their load addresses.
 It does not bind optional trailing GNU property information, ELF section
 names or the symbol table. It applies to the normal host build, not to a
 standalone invocation of Build in a guest or an image swapped after the build.
+
+The SHA gate compares a reviewed commitment. It neither runs `linked.py`
+nor proves execution semantics. The independent translation check below
+is a review tool. The native machine and model gates check separate Form
+claims under their stated premises, not a theorem about every byte covered
+by the digest or every possible guest execution.
 
 Before publication the [print gate](../scripts/kprint/check.sh) checks the
 **actual linked bytes** with the pinned Form host. A fresh directory contains
@@ -337,10 +404,9 @@ python3 -B -Werror scripts/kprint/test_print.py .lake/serverless/form-kernel.elf
 ```
 
 The independent checker reads the pinned `.form` files, not generated assembly.
-The [inventory test](../scripts/kernel/test_linked.py) gives the expected
-totals for the checked-out image. For example, at `014d7305` the checker
-accounted for all **132,842 bytes** after the **1,727-byte trusted Entry**
-(including boot code and header), 278 regular procedures, 1,031 call sites
+See the [inventory test](../scripts/kernel/test_linked.py) for the checked-out image.
+It accounts for the entire generated body after the **1,727-byte trusted
+Entry** (including boot code and header), all regular procedures, every call
 including the two boot/trap callbacks, and every local branch target. It checks
 stack slots, arguments, widths and immediates, reconstructs the policy, word
 and dispatch expansions and resolves addresses from source object layout.
@@ -454,14 +520,16 @@ derive a replacement pin in a production build.
 
 ### Supplying a job
 
+The examples below describe ordinary jobs, not [paired streams](#tenant-streams).
 Use `"$k" --help` for the option list. After `--` give an absolute guest path
 and its arguments, not a shell command. The guest does not inherit your home,
 cwd or host environment. Host paths, ancestors and library directories must
 be trusted and stable through packing. Bind only public fixtures: a binding
 is permission to read its bytes.
 
-* The main program defaults to `--elf /guest/exe /guest/exe` unless explicitly
-  bound. `--elf GUEST HOST` discovers the interpreter and transitive
+* Without a [root image](#boot-a-linux-userspace-image), the main program
+  defaults to `--elf /guest/exe /guest/exe` unless explicitly bound.
+  `--elf GUEST HOST` discovers the interpreter and transitive
   `DT_NEEDED` libraries. The real loader runs in the guest.
   [Bind](../scripts/kernel/Bind.form) searches explicit `--dir GUEST HOST`
   prefixes and conventional x86-64 library directories. These are **search
@@ -474,11 +542,11 @@ is permission to read its bytes.
   symlinks at or below the root, special files, duplicate destinations and
   more than 32 directory levels. Empty directories aren't materialized.
   Input files are read-only. Create outputs in guest scratch and return them
-  on stdout; there is no host writeback.
+  on stdout; there is no writeback to the input paths.
 * `--env NAME=value` adds or replaces a variable. Defaults: `PATH=/usr/bin:/bin`,
   `LANG=C` and `HOME=/tmp`. Up to 1,024 arguments and 1,024 environment
-  strings share 128 KiB including terminators. Up to 8,192 files and optional
-  stdin must fit the 1 GiB archive and guest RAM.
+  strings share 128 KiB including terminators. Up to 8,192 individual file
+  bindings and optional stdin must fit the 1 GiB archive and guest RAM.
 * Stdin defaults to EOF. `--stdin` collects up to 16 MiB **before boot**;
   it isn't an interactive terminal. By default binary stdout and stderr are
   separate and the launcher returns the guest exit status. `--report` merges
@@ -486,30 +554,268 @@ is permission to read its bytes.
   Neither is suitable for extracting binaries. Status 124 can mean timeout
   and 126 infrastructure or load failure; programs can also return either.
 
+Opening `/dev/console` does not make stdin interactive. Ordinary unpaired
+file bindings (`FORMABI1`, UID 1000) give access to snapshot stdin and
+send console writes to stdout. Paired jobs and root images restrict data
+opens to guest UID 0. With `--initramfs`, the default UID 1000 gets
+`EACCES`; `--root` gives EOF on reads and sends writes to stderr before
+any `--report` merging.
+
+### Boot a Linux userspace image
+
+Use `--initramfs /absolute/root.cpio` instead of individual bindings. Supply
+**one trusted, uncompressed newc archive** and an explicit guest command. The
+same supervisor runs on KVM and TCG. This example uses the checkout's static
+compiler and GNU cpio; the launcher does not run cpio or a host shell:
+
+```bash
+(
+  set -euo pipefail
+  image=$(mktemp)
+  trap 'rm -f -- "$image"' EXIT
+  printf '%s\0' form examples/image.form | cpio --null -o -H newc >"$image"
+  .lake/serverless/form-kernel --initramfs "$image" -- /form --check /examples/image.form
+)
+```
+
+For a dynamically linked program, include its interpreter, libraries and any
+symlink prefixes in the image. For instance, the [distro test](../scripts/kernel/test_distro_boot.py)
+starts a shell script as `/init`, follows `/bin` and `/lib64` and runs an actual
+pipeline. Omitting the loader must fail even if it exists on the host. There
+is no host filesystem fallback, mount, or writeback. The image cannot be
+repeated or combined with `--dir`, `--elf`, `--file` or `--tree`. Arguments,
+environment, stdin and the separate job grants still work as above.
+
+The [direct boot module reader](../scripts/kernel/Archive.form) is different
+from this launcher option. It translates raw newc regular files to
+`FORMABI1` bindings for `/init`, not a full root image. It accepts empty
+`dev/console` (5:1) and `dev/null` (1:3) character records as markers,
+not device grants. Omit them from `--initramfs` images. The Arch converter
+skips the `dev` and `proc` directory entries and rejects their children.
+The guest supplies its own virtual entries in both cases.
+
+Only a successful direct raw newc conversion marks the guest as booting
+from an initramfs. Its PID 1 starts as guest UID 0. That marker permits
+[limited mount activation](../scripts/kernel/ApiMount.form) for proc,
+sysfs, tmpfs at an empty `/run` and cgroup2 beneath an active sysfs.
+Neither launcher `--initramfs` nor `--root` sets the marker. The paired
+service still uses guest UID 10001. None of these guest identities or
+mounts grants access to the host filesystem.
+
+For the launcher’s `--initramfs` option:
+
+* Use `070701` with zero check fields, four-byte alignment, one empty
+  `TRAILER!!!` record and only zero padding after it. Use relative names
+  (optional leading `./`), at most 255 bytes per component and 4,095 bytes
+  for the resulting absolute guest path. One `.` directory record is allowed.
+  Implicit parents and empty directories work. Empty components, traversal
+  and installing through a symlink are refused.
+* Use directories, regular files and symbolic links. No device nodes,
+  FIFOs, hard-linked files or duplicate non-directory paths. File bytes are
+  read-only. Regular files and imported directories keep the low nine mode
+  bits; the image cannot assign host IDs, set-ID bits or change synthetic
+  directories' modes. Symlinks resolve inside the guest, with a 40-hop limit.
+* Allow at most 65,536 non-trailer records, 16 MiB of record names and
+  65,536 total nodes **including** synthetic entries and implicit parents.
+  The whole input, including metadata and stdin, must fit 1 GiB and guest
+  memory. An invalid record after the program still prevents launch.
+
+[ImageSource](../scripts/kernel/ImageSource.form) selects a distinct, single-record
+boot format. [Ramdisk](../scripts/kernel/Ramdisk.form) decodes it before exec.
+Form checks the actual control-flow plans and conditional laws for the format,
+header bounds, name terminators, cursor advance, node installation and boot
+success. These rely on the specified memory, arithmetic, branch and callee
+contracts; they do not prove Linux equivalence or make untrusted images safe.
+
+### Boot and check the Arch bootstrap
+
+After the normal build, use a verified **2026.12.01** Arch x86-64 bootstrap
+archive. [arch_root.py](../scripts/kernel/arch_root.py) lists the release,
+key fingerprint and hashes. Verify the detached signature with a trusted
+Arch keyring first. Run as an ordinary user with Python 3.14, GNU cpio,
+unprivileged bubblewrap, KVM and QEMU available:
+
+```sh
+archive=/absolute/path/to/archlinux-bootstrap-x86_64.tar.zst
+python3 -B scripts/kernel/check_arch.py "$archive"
+```
+
+This checks both the archive and the generated newc digest. The converter
+keeps the stock program bytes and symlink targets; hard links become
+independent copies. The pinned image has 33,413 entries and 570,171,572
+bytes. It does not use the host's installed root as a fallback.
+
+* On both KVM and TCG, stock Bash runs as PID 1, checks the distribution
+  and executes a pipeline. The default identity is 1000:1000. With a newc
+  image only, `--root` selects guest 0:0. This changes guest identity, not
+  the host process or its authority.
+* [The terminal test](../scripts/kernel/test_archlogin.py) runs stock
+  `script` and `agetty` on a private PTY. It checks the login prompt, types
+  and erases a character, then verifies alarm teardown. It never submits a
+  username or password and does not test PAM authentication.
+* With guest `--root`, the stock `/usr/lib/systemd/systemd` runs as PID 1 in
+  container mode. The tests install their own units in guest RAM, select
+  one target explicitly and disable generators. [Two services](../scripts/kernel/test_system_units.py)
+  verify parentage and pass state through `/run`. [Stop and failure tests](../scripts/kernel/test_system_stop.py)
+  check reverse stop order, cleanup and suppression of a dependent after
+  its prerequisite fails. A [supervised terminal](../scripts/kernel/test_system_login.py)
+  exercises the stock prompt under the manager and checks distinct PTY,
+  service and manager statuses.
+* The [soft reboot](../scripts/kernel/test_system_soft.py) starts with no
+  state file, requests a userspace reboot and checks the manager's
+  serialization/restart messages, state surviving in `/run` and a different
+  service on the next pass. Both passes occur in **one** VM. This is not
+  a hardware reset or a kernel reboot.
+* [The package test](../scripts/kernel/test_archtransaction.py) queries
+  the stock package database and exercises local install, a refused
+  dependency break, upgrade, byte checks and removal with stock `pacman`.
+  It uses a separate writable root and database under guest `/tmp`. This
+  is offline; it does not update the host or the immutable input image.
+
+Each scenario starts a fresh VM. This does not boot the distribution’s
+default target, authenticate users or exercise a hardware shutdown.
+To reproduce the userspace probe without the other checks, choose a fresh
+output path on the host:
+
+```sh
+python3 -B scripts/kernel/arch_root.py "$archive" "$PWD/arch.cpio"
+.lake/serverless/form-kernel --kvm --report --initramfs "$PWD/arch.cpio" -- \
+    /bin/bash --noprofile --norc -c 'echo "PID $$ UID $UID"; cat /etc/os-release'
+```
+
+For a separate upstream ABI sample, build the ten unmodified LTP 20240524
+cases listed in [ltp_checks.py](../scripts/kernel/ltp_checks.py). Run
+`python3 -B scripts/kernel/ltp_checks.py --extended --bin-dir /path/to/bin --backend linux`,
+then repeat with `kvm` and `tcg`. The checker compares individual results
+and rejects warnings, skipped tests and cleanup failures. This is not a
+full LTP run or a proof of compatibility.
+
+### Job limits and grants
+
 | Option | Default | Accepted range and scope |
 | --- | ---: | --- |
 | `--memory` | 2048 | 128–3072 MiB |
 | `--ticks` | 3000 | 1–360000 guest PIT ticks, nominally 100 Hz |
 | `--wall-ms` | 60000 | 1–3600000 ms, host watchdog from binding resolution through exit |
 | `--output-bytes` | 67108864 | 1–1073741824 bytes of combined stdout and stderr payload, excluding monitor diagnostics |
+| `--tasks` | 64 | 1–256 live or unreaped task slots including threads; setting this option requires KVM |
+| `--cpus` | 1 | 1 or 2 vCPUs |
+| `--volume` | none | One absolute path to a private host directory; exposes a snapshot at `/persist` |
+| `--allow-tcp` | none | Up to eight distinct numeric `IPv4:PORT` destinations for outbound TCP |
+
+An explicit task limit, a second CPU or a device grant requires KVM. The
+launcher rejects `--tcg` with any of these, in either option order. It never
+silently drops a limit or retries the job on an emulator. These values
+come from the launcher, not the program's environment or file archive.
+
+**Storage.** Use a dedicated, stable directory owned by the invoking user,
+mode `0700`, without symlinks in its path. Linux `openat2`, exclusive advisory
+locking, atomic same-directory replacement, and reliable file and directory
+`fsync` are required. The guest cannot name host files. The directory is
+**not** a mount: reserve `form.volume` and `form.pending` for the monitor.
+Do not edit them, share the directory with other writers, or put secrets in it.
+
+```sh
+v=$(mktemp -d)
+"$k" --volume "$v" -- /bin/sh -c 'echo saved > /persist/item'
+"$k" --volume "$v" -- /usr/bin/cat /persist/item
+```
+
+A job starts with the last committed snapshot or an empty `/persist`.
+The root cannot be replaced. A conflicting input or invalid snapshot stops
+boot. The bounded stream holds regular files, directories, symlinks, modes
+and access/modification timestamps. Names, metadata and contents must fit
+**together** in 64 MiB. This is not a block device or a general host filesystem.
+A successful `fsync`/`fdatasync` on a file node publishes the whole subtree;
+a zero-status exit also commits, returning 126 on failure. A nonzero exit
+does not perform the final commit or undo an earlier sync.
+
+[Vault](../scripts/kernel/Vault.form) writes an exclusive staging file,
+checks lengths, writes the header and checksum, syncs the file, renames it,
+then syncs the directory **before** acknowledging. Given the host guarantees
+above, interruption before rename leaves the old image; between rename and
+directory sync either complete image can survive. Acknowledged changes survive
+reopening. Recovery ignores unfinished staging files and rejects a damaged
+commit rather than quietly starting empty. I/O failure can make the result
+uncertain; the monitor stops accepting updates. The checksum detects damage,
+not malicious replacement. [The durability law](../scripts/kernel/VaultLaw.form)
+is conditional on the staged data and filesystem contract, not a proof of
+Linux, the physical disk or crash-free execution.
+
+**Snapshot format (v1).** All integer fields are little-endian 64-bit words.
+The [24-byte header](../scripts/kernel/VaultLayout.form) contains the eight
+bytes `FRMDISK1`, the exact payload length and the checksum. Start at 1 and,
+for each payload byte, set `h = (65599 * h + byte) mod 2^32`. The
+[writer](../scripts/kernel/VolumeWrite.form) emits the following payload:
+
+1. The six bytes `FORMV1` and two zero bytes.
+2. Zero or more records. Each has seven words (name length, mode, data
+   length, atime seconds and nanoseconds, mtime seconds and nanoseconds),
+   followed immediately by the name and data, with no padding or terminators.
+3. Seven zero words and end of input.
+
+The root is implicit. The [reader](../scripts/kernel/VolumeRead.form)
+requires distinct absolute names under `/persist/`, at most 4,095 bytes each.
+Components are 1–255 bytes with no NUL, `.` or `..` components. Parent
+records must describe directories, not links; they can follow their children.
+Directory data is empty. Link targets are 1–4,095 bytes without NUL; regular
+file data is binary. A valid checksum does not bypass these checks.
+
+**Network.** Guest-local sockets and `127.0.0.1` stay inside the VM. For
+example, `--allow-tcp 127.0.0.2:8080` lets the job connect to a **host**
+listener at exactly that endpoint. This is the sole grantable loopback
+address. Grant only services you would allow the job to use directly.
+No wildcard, DNS, inbound forwarding or external UDP is provided. The host
+[checks the endpoint](../scripts/kernel/EgressGuard.form) before connecting
+and confirms the connected peer. Per job: at most 16 live external sockets,
+64 connection attempts, a one-second connect poll, 16 KiB per device transfer
+and [16 MiB total](../scripts/kernel/EgressBudget.form) sent and received
+(including successful peeks). Neither a guest handle nor an address is a host
+file descriptor or pointer.
+
+**Parallelism and isolation.** `--cpus 2` runs a second runnable task in
+user mode when available, not two copies of the supervisor. The main CPU
+[joins the peer](../scripts/kernel/TrapBarrier.form) before servicing traps.
+The peer stops on a system call, exception or interrupt. Its private frame
+and fault address return through a bounded mailbox; unfinished calls and
+faults are handled by the main CPU before that task resumes. See the
+[selection and join rules](../scripts/kernel/TwinLaw.form) and
+[worker handoff](../scripts/kernel/PeerReceipt.form). The [peer gate check](../scripts/kernel/PeerSites.form)
+also checks the linked entry and exit sites before sealing the image.
+The monitor requires KVM interrupt delivery, immediate exit and XSAVE support. The design depends
+on KVM register and interrupt semantics and Linux eventfd visibility. It is
+not general SMP, a fairness guarantee or a multicore hardware refinement proof.
+
+[Task reservation](../scripts/kernel/TaskBounds.form) counts occupied slots;
+reaping makes a slot available again. [Arena allocation](../scripts/kernel/ArenaProof.form)
+and [fork](../scripts/kernel/ForkSafety.form) check local extent, copy,
+read-only borrowing, failure rollback and release obligations. Namespace
+records use a lazy two-level table: an 8 KiB directory and 4 KiB per 64
+allocated records instead of eagerly clearing 4 MiB. The proofs assume valid
+initial ownership, truthful memory operations and serialized updates. They
+do not establish noninterference between arbitrary programs or a security
+boundary for untrusted tenants.
 
 ### What runs and what is checked
 
 [Entry](../scripts/kernel/Entry.form) sets up paging, interrupts and the
 privilege transition. [Linux](../scripts/kernel/Linux.form) uses one
-[dispatch declaration](../scripts/kernel/Routes.form) to route 151 x86-64
-syscall numbers to 34 handler groups. The [syscall policy](LINUX-SYSCALLS.md)
-lists 113 core and 38 compatibility-only **routes**, not complete semantics
-for every flag. Unknown numbers return raw `-ENOSYS` (`-38`).
-The guest implements processes, threads,
-pipes, signals, poll/epoll, futexes, private mappings, a temporary filesystem,
-local sockets and IPv4 loopback. It has 64 task slots, 256 descriptors per
-table and a 64 MiB writable-file limit. CPU timers sample user execution,
-so profiling and virtual timers use the same clock. There is no external
-network or host disk access. Mappings that request write and execute
+[dispatch declaration](../scripts/kernel/Routes.form) to select one of
+34 handler groups covering 312 syscall numbers. The service group selects
+its implementation using the full syscall number. The [syscall catalog](LINUX-SYSCALLS.md) lists exact
+routes and restrictions. Unless denied by a [per-thread filter](LINUX-SYSCALLS.md#per-thread-syscall-filters),
+unknown numbers return raw `-ENOSYS` (`-38`).
+The guest implements processes, threads, pipes, signals, poll/epoll,
+futexes, private and shared mappings, RAM files, local sockets and IPv4
+loopback. It defaults to 64 task slots, with 256 descriptors per table and a 64 MiB
+writable-file limit. CPU timers sample user execution, so profiling and
+virtual timers use the same clock. External TCP and durable storage need
+explicit launcher grants. Mappings that request write and execute
 permission together are refused.
-The tested Node workload uses `--jitless`; normal V8 JIT and OpenJDK 21
-startup did not work here.
+The tested Node workload uses `--jitless`. In separate startup probes,
+normal V8 and OpenJDK 21 (even with `-Xint`) both requested
+`mprotect(PROT_READ | PROT_WRITE | PROT_EXEC)`. The guest returned
+`EACCES` and neither program completed startup.
 
 The [application tests](../scripts/kernel/test_machine.py) use installed
 Linux programs, not substitutes in the dispatcher. After building:
@@ -519,11 +825,149 @@ Linux programs, not substitutes in the dispatcher. After building:
 (cd scripts/kernel && python3 -B -Werror -m unittest -v test_machine.FormDirect test_machine.FormApplications)
 ```
 
+To run both plus the workload regressions in one command, run
+[check-workloads.sh](../scripts/kernel/check-workloads.sh) from this checkout
+after the build. It checks raw archive admission, paired launch policy and
+[pidfd edge notifications](../scripts/kernel/test_pid_edge.py) on Linux, KVM
+and TCG, including nested epoll and rearming after a child exits. It also
+runs mutation controls, a paired Linux/KVM [syscall
+comparison](../scripts/kernel/test_differential.py), and [2,048 real
+jobs](../scripts/kernel/test_app_matrix.py) across 16 GNU tools, including
+invalid arguments and binary inputs. The comparisons check results, not full
+Linux semantics. The TCP tests need no Internet access.
+
+The workstation gate also compiles small programs with the host C toolchain,
+Wayland client/server, GTK3, Cairo, libsystemd, liburing, libseccomp and
+libpng development files. The process tests require a native Linux host
+that permits `clone3` and provides glibc's `pidfd_spawn`. The native
+file comparisons need `O_TMPFILE` support in `/tmp` and in the test
+scratch directory. The tests compare
+a shared buffer over a socketpair and a named UNIX stream, a local
+D-Bus method/reply exchange and a shared image transfer. No running
+compositor, display hardware or system bus is needed. These cases do not
+establish that a complete desktop or init system runs.
+
 The first suite uses TCG; the second requires KVM. The workstation cases
-also assume local Arch toolchains, library paths and installed Jcode. They
+also assume local Arch toolchains, library paths and installed Jcode. The
+workload gate uses a private D-Bus daemon, GTK3 and Xvfb, Bash on a
+pseudo-terminal, Vim, tar/gzip, curl over loopback, iproute2, findmnt and
+an offline package database. The [deployment and rollback comparison](../scripts/kernel/test_swapapps.py)
+requires GNU `mv -T --exchange --no-copy` and util-linux `exch`. It checks
+that open descriptors retain their contents across the exchange and that
+rolling back restores the original directory and file identities. A
+[separate link test](../scripts/kernel/test_symlinkalias.py) compares
+relative symlinks in different parents and checks held descriptors after
+the last name disappears. The
+[stock tool comparisons](../scripts/kernel/test_workstationapps.py)
+use GNU `cp -a`, `tar` and `mv` to track hard-linked symlinks across copies,
+archive extraction and a directory exchange. They also use rsync to check link
+preservation and stale file deletion in a local mirror, and FFmpeg with the
+lavfi test source to check every byte of a generated RGB frame. No host media files or devices are
+required. The [tmux comparison](../scripts/kernel/test_tmuxapp.py)
+starts a private foreground server, exchanges input with a detached shell
+pane, checks the captured output and shuts the server down. Its Linux
+reference requires `bwrap` with unprivileged user namespaces and `taskset`;
+the guest uses the installed tmux and glibc C.UTF-8 character table.
+The workstation suite validates unit files offline. The separate
+[Arch check](#boot-and-check-the-arch-bootstrap) also boots systemd as PID 1.
+It tests Niri configuration parsing separately from the
+[nested session](#run-the-nested-jstack-desktop).
+For example, to compare two mount-query paths, exercise shell job control
+and check spawn and unnamed file behavior without the full run:
+
+```sh
+(cd scripts/kernel && python3 -B -Werror -m unittest -v test_mountapps test_shellsessionapp test_spawnattr test_spawnhandle test_unnamed)
+```
+
+#### Run the nested Jstack desktop
+
+After the regular kernel build, run this from the checkout on a Linux KVM
+host with the Arch/Jstack packages below. Choose a **new** output filename.
+
+```sh
+python3 -B -Werror scripts/kernel/test_niri_session.py --screenshot form-desktop.png -v
+```
+
+The [session test](../scripts/kernel/test_niri_session.py) stages a private
+image and runs it twice: in isolated Linux namespaces, then in a 3 GiB Form
+guest. Each run starts its own Xvfb server, Mesa software renderer, Niri
+compositor, Waybar with Jstack's workspace program, and Foot. A shell on
+Foot's PTY runs the **packaged Jcode CLI**. An offline provider requests a
+real compile, assemble, link and execute job, and checks the tool response.
+The shell runs the generated program again. The probe, unlike the supervisor,
+is ordinary application code, not a verified build.
+
+The test checks the focused window's title, changes workspaces through Niri
+IPC, checks that the painted workspace label changes and returns to its
+initial pixels, and asks Niri to quit. It compares the entire 1280×800 PNG
+against Linux and saves the **guest** image. Controls remove the IPC endpoint,
+change the shell result and freeze the panel's input. None can pass as a
+successful session.
+
+This is a reproducible headless session with fixed configuration, not a
+login, an interactive display connection or a hardware driver test. It
+uses no host desktop socket, user profile, credentials or external model.
+It requires Niri, Foot, Waybar, grim, Xvfb, Mesa with softpipe, and the Jstack
+agent and workspace helper in addition to the workstation dependencies.
+
+#### Other workstation cases
+
+The image and workstation tests use the installed applications, not test
+replacements for their programs. The workloads have specific boundaries:
+
+* [Foot](../scripts/kernel/test_foot_surface.py) starts a real shell on a PTY.
+  A test Wayland server checks two titles and compares the dimensions and RGB
+  checksums of two different frames with Linux. Both runs disable speculative
+  shared-memory pooling. [Nano](../scripts/kernel/test_editor_pty.py) edits
+  and saves a file through a PTY. [Neovim](../scripts/kernel/test_nvim_image.py)
+  edits a writable project copy with Lua, reopens the file and compares its
+  buffer with bytes read by a child process. [tmux](../scripts/kernel/test_tmux_session.py)
+  runs an interactive Bash pane, accepts typed commands and captures the
+  results. Its detached control clients use regular files for stdio because
+  the guest does not grant arbitrary console descriptors over SCM_RIGHTS.
+* [Openbox](../scripts/kernel/test_openbox_image.py) runs in the guest
+  with its own Xvfb display. After Openbox signals that it has started,
+  an Xlib client switches workspaces and checks that its window actually
+  disappears and reappears. The Linux control
+  uses a private network, PID and mount namespace. Neither run attaches to
+  the host display.
+* [Niri](../scripts/kernel/test_niri_image.py) validates good and bad KDL and
+  its IPC client queries a controlled socket for the installed Jstack workspace
+  organizer's dry run. [Fish and the Waybar battery helper](../scripts/kernel/test_jstack_status.py)
+  run on the guest, with synthetic AC and battery data for the latter. These
+  tests also check the [Waybar workspace helper](../scripts/kernel/test_jstack_workspace.py)
+  changes its active indicator on a synthetic Niri event stream. The IPC
+  fixtures do **not** run the compositor or power-management drivers.
+* [D-Bus](../scripts/kernel/test_session_bus_image.py) permits and rejects
+  calls under a private bus policy. [systemd-socket-activate](../scripts/kernel/test_socket_activation.py)
+  passes a listening UNIX socket to a service on fd 3. A ping/pong exchange
+  checks activation; the service rejects a wrong LISTEN_PID. This does not
+  boot systemd as PID 1. [FLAC](../scripts/kernel/test_audio_image.py)
+  round-trips PCM data and rejects damaged input, without an audio device.
+  [Lynx](../scripts/kernel/test_browser_jobs.py) fetches a local site, renders
+  links and forms, and handles a 404. The stock WebKit JavaScriptCore shell
+  runs typed-array and promise jobs without JIT. Neither check establishes
+  that a full graphical browser runs. In a separate trial, headless Firefox
+  exited in the guest before producing a screenshot of a local HTML page.
+* [libalpm](../scripts/kernel/test_alpm_transaction.py) installs, upgrades and
+  removes a package in a disposable root. The [OCI workload](../scripts/kernel/test_oci_bundle.py)
+  extracts a layer with bsdtar and checks the configuration generated by
+  `runc spec --rootless`. A second test extracts a trusted application layer
+  in one guest and uses GNU find and cpio there to export a bootable image.
+  A fresh guest runs the extracted program through a symlink and cannot
+  access the first guest's conversion tools. This is **not** a container
+  runtime or a test of Linux namespace isolation.
+
+These cases expect GNU cpio, binutils, the Arch CPython 3.14 layout, C.UTF-8,
+Wayland protocols and scanner, Liberation Mono, xterm terminfo, libalpm and
+Xlib headers, bubblewrap with user namespaces, WebKitGTK 6.0’s jsc shell,
+the named programs and Jstack packages. They use local fixtures rather than
+copying a user profile or reaching an external service.
+
+The [application cases](../scripts/kernel/test_machine.py)
 cover Git, Make, GCC, a parallel Ninja/C++ build, offline Cargo/rustc, CPython
-subprocesses, timers and sockets, SQLite transactions across processes, and
-Node loopback. One case rebuilds the compiler twice, then the builder and
+subprocesses, unnamed temporary files, timers and sockets, SQLite transactions
+across processes, and Node loopback. One case rebuilds the compiler twice, then the builder and
 supervisor inside the VM, and compares the returned artifacts byte-for-byte.
 Another runs Form on [two migrated theorem inventories](LEAN-REFERENCE.md#port-a-theorem-inventory).
 The KVM guest returned the same proof frames as Linux (49,000 bytes for
@@ -532,9 +976,9 @@ witness the guest rejected the proof and preserved the last good frame.
 For a larger check, [export the matched inventories](LEAN-REFERENCE.md#port-a-collection)
 and recheck all the generated sources in one guest without Lean.
 
-Linux, TCG and KVM returned byte-identical 1,599,128-byte proof frames for
-[Pages](../scripts/kernel/Pages.form). On both guest backends Form rejected
-three edits and preserved the last good frame each time: carrying the borrowed
+The Pages test compares Linux, TCG and KVM proof frames for
+[Pages](../scripts/kernel/Pages.form). On both guest backends it requires
+rejection of three edits without replacing the last good frame: carrying the borrowed
 tag instead of the file tag (`pgPublishedFields`), replacing OR with AND
 (`pgJoinedRights`), and marking W plus X as W alone (`LeafPairCases`).
 On the host, even after re-pinning the edited source, changing the required
@@ -551,6 +995,19 @@ just this case with KVM and an installed `~/.local/bin/jcode`:
 
 ```sh
 (cd scripts/kernel && python3 -B -Werror -m unittest -v test_machine.FormApplications.test_jcode_tool)
+```
+
+The [Jstack image test](../scripts/kernel/test_jstack_image.py) starts
+`/usr/bin/jcode` through the installed symlink, launcher scripts and packaged
+binary inside a newc image. It imports one synthetic memory with
+`HOME=/persist` and a private `--volume`, then boots a fresh VM with that grant
+and exports the same record. A third VM without the grant sees neither
+`/persist` nor the memory. The positive and negative tool jobs use a
+throwaway home, with no credentials or external connection.
+To run just the Jstack cases after building:
+
+```sh
+(cd scripts/kernel && python3 -B -Werror -m unittest -v test_jstack_image test_jstack_status test_jstack_workspace test_niri_image)
 ```
 
 The [dispatch compiler](FORM-LANGUAGE.md#dispatch-by-numeric-key) produces a

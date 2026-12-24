@@ -1,21 +1,62 @@
 import BindLoadedFlow
 system implements LinkProfile
 
-string bldxJoin "(dFiniteJoin "
-string bldxLeaf "(dFinite"
-string bldxConcat "(rxConcat "
-string bldxEmpty " rxNone rxNone rxNone rxNone "
-# Share the exact leaf tape between rxPartAt and saSlice. The let reduces
-# by definition, keeping both arguments identical without quoting it twice.
-string bldxLet "(let u := "
-string bldxPart "; rxPartAt "
-string bldxArg " u "
-string bldxSlice " (saSlice"
-string bldxCount " u raCount"
-string bldxBefore " (saBefore"
+string lxJoin "(dFiniteJoin "
+string lxLeaf "(dFinite"
+string lxConcat "(rxConcat "
+string lxEmpty " rxNone rxNone rxNone rxNone "
+string lxPart "(rxPartAt "
+string lxSlice " (saSlice"
+string lxCount " raCount"
+string lxBefore " (saBefore"
 
-proc bldxFinite p t n
-local s l r q v
+# The file proof used to spell out every byte at every level of the
+# dyadic copy and finiteness trees. Name each interior node by the VA of
+# its split. Disjoint segments and strict interior splits give distinct
+# names. These are transparent Form definitions, not axioms: the proof
+# must still match the independently written LoadIndex at the root.
+string lxName "def "
+string lxTree " : XTape := (xJoin "
+
+proc lxRef p a t n
+local m
+if a == 0 goto leaf
+if n <= 10 goto leaf
+m = n / 2
+m = a + m
+p = call bgChar p 76
+p = call bindNumber p m
+return p
+leaf:
+p = call bgTape p t n
+return p
+end
+
+proc lxDefs p a t n
+local m q l r s
+if n <= 10 goto done
+l = n / 2
+r = n - l
+m = a + l
+q = t + l
+p = call lxDefs p a t l
+p = call lxDefs p m q r
+s = addr lxName
+p = call bindText p s
+p = call lxRef p a t n
+s = addr lxTree
+p = call bindText p s
+p = call lxRef p a t l
+p = call bgChar p 32
+p = call lxRef p m q r
+p = call bgChar p 41
+p = call bgChar p 10
+done:
+return p
+end
+
+proc lxFinite p a t n
+local s l r q v m
 if n == 0 goto bad
 if n > 2048 goto bad
 if t == 0 goto bad
@@ -25,18 +66,22 @@ if n <= 10 goto leaf
 l = n / 2
 r = n - l
 q = t + l
-s = addr bldxJoin
+m = a + l
+if a != 0 goto joined
+m = 0
+joined:
+s = addr lxJoin
 p = call bindText p s
-p = call bgTape p t l
+p = call lxRef p a t l
 p = call bgChar p 32
-p = call bgTape p q r
+p = call lxRef p m q r
 p = call bgChar p 32
-p = call bldxFinite p t l
+p = call lxFinite p a t l
 p = call bgChar p 32
-p = call bldxFinite p q r
+p = call lxFinite p m q r
 goto close
 leaf:
-s = addr bldxLeaf
+s = addr lxLeaf
 p = call bindText p s
 p = call bindNumber p n
 again:
@@ -51,31 +96,37 @@ bad:
 return 0
 end
 
-proc bldxTriple p a
+# Keep standalone finiteness callers independent of load-specific names.
+proc bldxFinite p t n
+p = call lxFinite p 0 t n
+return p
+end
+
+proc lxTriple p a
 p = call bgBytes p a 3
 p = p - 1
 return p
 end
 
-proc bldxSmall p a t n
+proc lxSmall p a t n
 local s b
 b = a + n
-s = addr bldxLet
-p = call bindText p s
-p = call bgTape p t n
-s = addr bldxPart
+s = addr lxPart
 p = call bindText p s
 p = call bindWord a 8 p
-s = addr bldxArg
-p = call bindText p s
+p = call bgChar p 32
+p = call lxRef p a t n
+p = call bgChar p 32
 p = call bindWord b 8 p
 p = call bgChar p 32
-p = call bldxFinite p t n
-s = addr bldxSlice
+p = call lxFinite p a t n
+s = addr lxSlice
 p = call bindText p s
-p = call bldxTriple p a
+p = call lxTriple p a
 p = call bgByte p n
-s = addr bldxCount
+p = call bgChar p 32
+p = call lxRef p a t n
+s = addr lxCount
 p = call bindText p s
 p = call bindNumber p n
 p = call bgChar p 41
@@ -83,18 +134,22 @@ p = call bgChar p 41
 return p
 end
 
-proc bldxChain p a t n
-local s l r q m b
+# Only the constants root supplies an explicit split (the 51-byte label
+# prefix). Every other segment and all descendants use dyadic splits.
+proc lxChain p a t n l
+local s r q m b
+if l != 0 goto compose
 if n > 80 goto split
-p = call bldxSmall p a t n
+p = call lxSmall p a t n
 return p
 split:
 l = n / 2
+compose:
 r = n - l
 q = t + l
 m = a + l
 b = a + n
-s = addr bldxConcat
+s = addr lxConcat
 p = call bindText p s
 p = call bindWord a 8 p
 p = call bgChar p 32
@@ -102,186 +157,218 @@ p = call bindWord m 8 p
 p = call bgChar p 32
 p = call bindWord b 8 p
 p = call bgChar p 32
-p = call bgTape p t l
+p = call lxRef p a t l
 p = call bgChar p 32
-p = call bgTape p q r
-s = addr bldxEmpty
+p = call lxRef p m q r
+s = addr lxEmpty
 p = call bindText p s
-p = call bldxChain p a t l
+p = call lxChain p a t l 0
 p = call bgChar p 32
-p = call bldxChain p m q r
+p = call lxChain p m q r 0
 p = call bgChar p 41
 return p
 end
 
-string bldxOct "import Octets"
-string bldxRange "import LoadRangePC"
-string bldxIndex "import LoadIndex"
-string bldxMap "import LoadMap"
-string bldxLit "import LitIndex"
-string bldxSeen "theorem seenText : LBLabels ldRO ldConstants := lbLabels "
-string bldxHead "def ldHead : XTape := "
-string bldxHE "def ldHE : XTape := "
-string bldxRO "def ldRO : XTape := "
-string bldxRE "def ldRE : XTape := "
-string bldxRW "def ldRW : XTape := "
-string bldxZ "def ldZ : XTape := "
-string bldxEnd "def ldEnd : XTape := "
-string bldxPC "def endPC : XTape := "
-string bldxHeader "def ldHeader : XTape := "
-string bldxConstants "def ldConstants : XTape := "
-string bldxSeed "def ldSeed : XTape := "
-string bldxHC "theorem ldHeaderCopied : RXChain ldHead ldHeader ldHE rxNone rxNone := "
-string bldxRC "theorem ldConstantsCopied : RXChain ldRO ldConstants ldRE rxNone rxNone := "
-string bldxWC "theorem ldSeedCopied : RXChain ldRW ldSeed ldZ rxNone rxNone := "
+string lxOct "import Octets"
+string lxRange "import LoadRangePC"
+string lxIndex "import LoadIndex"
+string lxMap "import LoadMap"
+string lxLit "import LitIndex"
+string lxSeen "theorem seenText : LBLabels ldRO ldConstants := lbLabels ldSuffix"
+string lxHead "def ldHead : XTape := "
+string lxHE "def ldHE : XTape := "
+string lxRO "def ldRO : XTape := "
+string lxRE "def ldRE : XTape := "
+string lxRW "def ldRW : XTape := "
+string lxZ "def ldZ : XTape := "
+string lxEnd "def ldEnd : XTape := "
+string lxPC "def endPC : XTape := "
+string lxHeader "def ldHeader : XTape := "
+string lxConstants "def ldConstants : XTape := (xJoin "
+string lxSeed "def ldSeed : XTape := "
+string lxHC "theorem ldHeaderCopied : RXChain ldHead ldHeader ldHE rxNone rxNone := "
+string lxRC "theorem ldConstantsCopied : RXChain ldRO ldConstants ldRE rxNone rxNone := "
+string lxWC "theorem ldSeedCopied : RXChain ldRW ldSeed ldZ rxNone rxNone := "
 
-proc bldxDef p s a
+proc lxDef p s a
 p = call bindText p s
 p = call bindWord a 8 p
 p = call bgChar p 10
 return p
 end
 
-proc bldxRanges p c a b
+proc lxRanges p c a b
 local s v
-s = addr bldxOct
+s = addr lxOct
 p = call brHeaderLine p s
-s = addr bldxHead
-p = call bldxDef p s a
-s = addr bldxHE
-p = call bldxDef p s b
-s = addr bldxRO
+s = addr lxHead
+p = call lxDef p s a
+s = addr lxHE
+p = call lxDef p s b
+s = addr lxRO
 v = load64 c 40
-p = call bldxDef p s v
-s = addr bldxRE
+p = call lxDef p s v
+s = addr lxRE
 v = load64 c 48
-p = call bldxDef p s v
-s = addr bldxRW
+p = call lxDef p s v
+s = addr lxRW
 v = load64 c 64
-p = call bldxDef p s v
-s = addr bldxZ
+p = call lxDef p s v
+s = addr lxZ
 v = load64 c 72
-p = call bldxDef p s v
-s = addr bldxEnd
+p = call lxDef p s v
+s = addr lxEnd
 v = load64 c 80
-p = call bldxDef p s v
-s = addr bldxPC
+p = call lxDef p s v
+s = addr lxPC
 v = load64 c 24
-p = call bldxDef p s v
+p = call lxDef p s v
 return p
 end
 
-proc bldxRow p mode s a t n
-p = call bindText p s
+# Share the actual tail with the label theorem. The prefix still comes
+# from the file, not the expected text. bindLoaded checked 51 < nr and
+# the full range. lxChain proves the same tape with a balanced copy tree.
+string lxTail "def ldSuffix : XTape := "
+string lxEndRO " ldSuffix)"
+proc lxRow p mode s a t n
+local tag q m
 if mode == 3 goto chain
+tag = addr lxConstants
+if s == tag goto ro
+p = call bindText p s
 p = call bgTape p t n
 goto done
+ro:
+tag = addr lxTail
+p = call bindText p tag
+q = t + 51
+m = n - 51
+p = call bgTape p q m
+p = call bgChar p 10
+p = call bindText p s
+p = call bgTape p t 51
+tag = addr lxEndRO
+p = call bindText p tag
+goto done
 chain:
-p = call bldxChain p a t n
+tag = addr lxRC
+if s == tag goto constants
+p = call lxDefs p a t n
+p = call bindText p s
+p = call lxChain p a t n 0
+goto done
+constants:
+# Mirror the label/suffix partition above. This also lets the independent
+# replay compare the two balanced subtrees without reassociating all bytes.
+p = call lxDefs p a t 51
+q = t + 51
+m = n - 51
+tag = a + 51
+p = call lxDefs p tag q m
+p = call bindText p s
+p = call lxChain p a t n 51
 done:
 p = call bgChar p 10
 return p
 end
 
-proc bldxRows p mode c a nr nw
+proc lxRows p mode c a nr nw
 local s h r w t n
 if mode == 3 goto proof
-s = addr bldxRange
+s = addr lxRange
 p = call brHeaderLine p s
-h = addr bldxHeader
-r = addr bldxConstants
-w = addr bldxSeed
+h = addr lxHeader
+r = addr lxConstants
+w = addr lxSeed
 goto rows
 proof:
-s = addr bldxIndex
+s = addr lxIndex
 p = call brHeaderLine p s
-s = addr bldxMap
+s = addr lxMap
 p = call brHeaderLine p s
-h = addr bldxHC
-r = addr bldxRC
-w = addr bldxWC
+h = addr lxHC
+r = addr lxRC
+w = addr lxWC
 rows:
 t = load64 c
 n = load64 c 104
-p = call bldxRow p mode h a t n
+p = call lxRow p mode h a t n
 a = load64 c 40
 t = load64 c 56
-p = call bldxRow p mode r a t nr
+p = call lxRow p mode r a t nr
 a = load64 c 64
 t = load64 c 88
-p = call bldxRow p mode w a t nw
+p = call lxRow p mode w a t nw
 return p
 end
 
-string bldxPrepared "theorem prepared : LDData "
-string bldxParams "ldHead ldHeader ldHE ldRO ldConstants ldRE ldRW ldSeed ldZ ldEnd endPC"
-string bldxData " := ldData "
-string bldxCopied " ldHeaderCopied ldConstantsCopied ldSeedCopied"
-string bldxAt "theorem preparedAt (P : XTape -> XTape -> XTape -> Prop)"
-string bldxUse "    (use : forall (x y v : XTape), LDData ldHead x ldHE ldRO y ldRE ldRW v ldZ ldEnd endPC -> P x y v) :"
-string bldxApply "    P ldHeader ldConstants ldSeed := use ldHeader ldConstants ldSeed prepared"
+string lxPrepared "theorem prepared : LDData "
+string lxParams "ldHead ldHeader ldHE ldRO ldConstants ldRE ldRW ldSeed ldZ ldEnd endPC"
+string lxData " := ldData "
+string lxCopied " ldHeaderCopied ldConstantsCopied ldSeedCopied"
+string lxAt "theorem preparedAt (P : XTape -> XTape -> XTape -> Prop)"
+string lxUse "    (use : forall (x y v : XTape), LDData ldHead x ldHE ldRO y ldRE ldRW v ldZ ldEnd endPC -> P x y v) :"
+string lxApply "    P ldHeader ldConstants ldSeed := use ldHeader ldConstants ldSeed prepared"
 
-proc bldxGap p a b
+proc lxGap p a b
 local s n
 n = b - a
 n = n - 1
-s = addr bldxBefore
+s = addr lxBefore
 p = call bindText p s
-p = call bldxTriple p a
+p = call lxTriple p a
 p = call bgBytes p n 3
 return p
 end
 
-proc bldxFinish p c he
+proc lxFinish p c he
 local s args a b
-s = addr bldxPrepared
+s = addr lxPrepared
 p = call bindText p s
-args = addr bldxParams
+args = addr lxParams
 p = call bindText p args
-s = addr bldxData
+s = addr lxData
 p = call bindText p s
 p = call bindText p args
-s = addr bldxCopied
+s = addr lxCopied
 p = call bindText p s
 b = load64 c 16
-p = call bldxGap p he b
+p = call lxGap p he b
 a = load64 c 24
 b = load64 c 40
-p = call bldxGap p a b
+p = call lxGap p a b
 a = load64 c 48
 b = load64 c 64
-p = call bldxGap p a b
+p = call lxGap p a b
 a = load64 c 72
 b = load64 c 80
-p = call bldxGap p a b
+p = call lxGap p a b
 a = load64 c 48
-p = call bldxGap p a 0x126000
+p = call lxGap p a 0x15c000
 p = call bgChar p 10
-s = addr bldxAt
+s = addr lxAt
 p = call brHeaderLine p s
-s = addr bldxUse
+s = addr lxUse
 p = call brHeaderLine p s
-s = addr bldxApply
+s = addr lxApply
 p = call brHeaderLine p s
 return p
 end
 
-proc bldxLabel p t n
+proc lxLabel p t n
 local s
-s = addr bldxIndex
+s = addr lxIndex
 p = call brHeaderLine p s
-s = addr bldxLit
+s = addr lxLit
 p = call brHeaderLine p s
-s = addr bldxSeen
+s = addr lxSeen
 p = call bindText p s
-t = t + 51
-n = n - 51
-p = call bgTape p t n
 p = call bgChar p 10
 return p
 end
 
-proc bldxFits c t n
+proc lxFits c t n
 local base size off room
 base = load64 c
 size = load64 c 8
@@ -295,7 +382,7 @@ bad:
 return 0
 end
 
-proc bldxHeadVA c
+proc lxHeadVA c
 local t size n x
 t = load64 c
 if t == 0 goto bad
@@ -332,7 +419,7 @@ proc bindLoaded c mode p
 local a he lo hi ro re rw z stop nr nw t ok
 if mode < 1 goto bad
 if mode > 4 goto bad
-a = call bldxHeadVA c
+a = call lxHeadVA c
 if a == 0 goto bad
 he = load64 c 104
 he = he + a
@@ -347,7 +434,7 @@ if he >= lo goto bad
 if lo >= hi goto bad
 if hi >= ro goto bad
 if ro >= re goto bad
-if re >= 0x126000 goto bad
+if re >= 0x15c000 goto bad
 if re >= rw goto bad
 if rw >= z goto bad
 if z >= stop goto bad
@@ -355,26 +442,28 @@ if stop > 0xffffff goto bad
 nr = re - ro
 nw = z - rw
 if nr <= 51 goto bad
-if nr > 2048 goto bad
+# Keep a nonempty suffix after the labels and a strict gap to RW.
+# lxChain splits the complete constant tape into <=80-byte leaves.
+if nr > 4095 goto bad
 if nw > 256 goto bad
 t = load64 c 88
-ok = call bldxFits c t nw
+ok = call lxFits c t nw
 if ok == 0 goto bad
 t = load64 c 56
-ok = call bldxFits c t nr
+ok = call lxFits c t nr
 if ok == 0 goto bad
 if mode == 4 goto labelout
 if mode == 1 goto ranges
-p = call bldxRows p mode c a nr nw
+p = call lxRows p mode c a nr nw
 if mode == 2 goto done
-p = call bldxFinish p c he
+p = call lxFinish p c he
 done:
 return p
 ranges:
-p = call bldxRanges p c a he
+p = call lxRanges p c a he
 return p
 labelout:
-p = call bldxLabel p t nr
+p = call lxLabel p t nr
 return p
 bad:
 return 0

@@ -1,0 +1,226 @@
+import Words
+
+# postMessages
+def PPM7 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (address receive check : V -> V -> V -> (V -> R) -> R)
+    (frame d : V) : R :=
+  let z := lit 0x0;
+  let deny := ret (wrap z (lit 0x5f));
+  let fault := ret (wrap z (lit 0xe));
+  read64 frame (lit 0x50) (fun (h : V) =>
+  read64 frame (lit 0x58) (fun (raw : V) =>
+  read64 frame (lit 0x70) (fun (nr : V) =>
+    let f := band raw (lit 0xffffffff);
+    let guard := fun (mode : V) (next : R) => check h (lit 0x38) mode (fun (x : V) => eq x z fault next);
+    guard z (eq nr (lit 0x2e)
+      (eq (band f (lit 0x4040)) f (read64 h (lit 0x28) (fun (n : V) => eq n z
+        (address d h f (fun (r : V) => ret r)) deny)) deny)
+      (eq nr (lit 0x2f) (eq (band f (lit 0x40004162)) f
+        (guard (lit 0x1) (receive d h f (fun (r : V) => ret r))) deny) deny)))))
+
+# postAddress
+def PPA8 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (gather : V -> V -> V -> V -> (V -> R) -> R)
+    (peer : V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> (V -> R) -> R)
+    (d h f : V) : R :=
+  let z := lit 0x0;
+  let ready := fun (dest : V) => lt (lit 0xffffffffffffefff) dest (ret dest)
+    (gather d h f dest (fun (r : V) => ret r));
+  read64 d (lit 0x8) (fun (s : V) => read64 h z (fun (a : V) =>
+  read32 h (lit 0x8) (fun (n : V) => eq a z (peer s ready)
+    (eq n z (peer s ready) (resolve s a n ready)))))
+
+# postGather
+def PPG3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (move snapshot : V -> V -> V -> (V -> R) -> R)
+    (commit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (stage d h f dest : V) : R :=
+  let one := lit 0x1;
+  read64 h (lit 0x10) (fun (v : V) => read64 h (lit 0x18) (fun (c : V) =>
+    snapshot v c one (fun (t : V) => lt (lit 0x10000) t (ret t)
+      (lt (lit 0x1000) t (ret (wrap (lit 0x0) (lit 0x5a)))
+        (move c t one (fun (u : V) => commit d dest stage t f (fun (r : V) => ret r)))))))
+
+# postControl
+def PPC21 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : (V -> R) -> R)
+    (check : V -> V -> V -> (V -> R) -> R)
+    (buf d slot ctrl room : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let short := ret one;
+  let full := lit 0x1c;
+  let aligned := lit 0x20;
+  let prepare := fun (n : V) => check ctrl n one (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
+    (write64 buf z n (write32 buf (lit 0x8) one (write32 buf (lit 0xc) (lit 0x2)
+      (read64 slot (lit 0x10) (fun (pid : V) => write32 buf (lit 0x10) pid
+        (owner (fun (uid : V) => write32 buf (lit 0x14) uid (write32 buf (lit 0x18) uid
+          (lt room aligned (ret room) (ret aligned)))))))))));
+  read64 d (lit 0x8) (fun (s : V) => read64 s (lit 0x40) (fun (enabled : V) =>
+    eq enabled z (ret z) (eq ctrl z short (lt room (lit 0x10) short
+      (lt full room (prepare full) (prepare room))))))
+
+# postRecvMsg
+def PPRM (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy snapshot : V -> V -> V -> (V -> R) -> R)
+    (consume : V -> V -> (V -> R) -> R)
+    (control : V -> V -> V -> V -> (V -> R) -> R)
+    (peek : V -> V -> (V -> R) -> R)
+    (scatter check : V -> V -> V -> (V -> R) -> R)
+    (jumpControl jumpAnc : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (buf d h f : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fault := ret (wrap z (lit 0xe));
+  let name := fun (slot c total a n : V) =>
+    let next := jumpControl d h f slot c total a n;
+    eq n z next (check a n one (fun (ok : V) => eq ok z fault next));
+  peek d f (fun (slot : V) => eq slot z (ret slot) (lt (lit 0xffffffffffffefff) slot (ret slot)
+    (read64 h (lit 0x10) (fun (v : V) => read64 h (lit 0x18) (fun (c : V) =>
+      snapshot v c z (fun (total : V) => lt (lit 0x10000) total (ret total)
+        (read64 h z (fun (a : V) => read32 h (lit 0x8) (fun (room : V) =>
+          lt (lit 0x7fffffff) room (ret (wrap z (lit 0x16)))
+            (read64 slot (lit 0x8) (fun (len : V) =>
+              let bounded := fun (n : V) => eq a z (name slot c total a z) (name slot c total a n);
+              lt len room (bounded len) (bounded room))))))))))))
+
+# postRecvMsg / control
+def JPRMc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy snapshot : V -> V -> V -> (V -> R) -> R)
+    (consume : V -> V -> (V -> R) -> R)
+    (control : V -> V -> V -> V -> (V -> R) -> R)
+    (peek : V -> V -> (V -> R) -> R)
+    (scatter check : V -> V -> V -> (V -> R) -> R)
+    (jumpControl jumpAnc : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (buf d h f slot c total a n : V) : R :=
+  let z := lit 0x0;
+  let trunc := lit 0x20;
+  let publish := fun (slot a size cap ctrl used flags : V) =>
+    let next := jumpAnc d h f size cap ctrl used flags;
+    eq a z next (read64 slot (lit 0x8) (fun (len : V) => write32 h (lit 0x8) len next));
+  let deliver := fun (slot c total a n ctrl used : V) => read64 slot z (fun (size : V) =>
+    let send := fun (cap bits : V) => scatter slot c cap (fun (u : V) =>
+      let next := publish slot a size cap ctrl used bits;
+      eq n z next (copy a (plus slot (lit 0x18)) n (fun (x : V) => next)));
+    let flags := band f (lit 0x40000000);
+    lt total size (send total (bor flags trunc)) (send size flags));
+  read64 h (lit 0x20) (fun (ctrl : V) => read64 h (lit 0x28) (fun (room : V) =>
+      control d slot ctrl room (fun (used : V) => lt trunc used (ret used)
+        (deliver slot c total a n ctrl used))))
+
+# postRecvMsg / ancillary
+def JPRMa (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy snapshot : V -> V -> V -> (V -> R) -> R)
+    (consume : V -> V -> (V -> R) -> R)
+    (control : V -> V -> V -> V -> (V -> R) -> R)
+    (peek : V -> V -> (V -> R) -> R)
+    (scatter check : V -> V -> V -> (V -> R) -> R)
+    (jumpControl jumpAnc : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (buf d h f size cap ctrl used flags : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let trunc := lit 0x20;
+  let finish := fun (size cap used flags : V) => write64 h (lit 0x28) used
+    (write32 h (lit 0x30) flags (consume d f (fun (x : V) =>
+      eq (band f trunc) z (ret cap) (ret size))));
+    let emit := fun (n bits : V) => copy ctrl buf n (fun (x : V) => finish size cap used bits);
+    let partial := bor flags (lit 0x8);
+    eq used z (finish size cap used flags)
+      (lt used (lit 0x1c) (eq used one (finish size cap z partial) (emit used partial))
+        (emit (lit 0x1c) flags))
+
+# postScatter
+def PPS19 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy move : V -> V -> V -> (V -> R) -> R)
+    (stage slot count cap : V) : R :=
+  copy stage (plus slot (lit 0x90)) cap (fun (u : V) =>
+    move count cap (lit 0x0) (fun (x : V) => ret (lit 0x0)))
+
+# pairStamp
+def PPS18 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (p q head : V) : R :=
+  let z := lit 0x0;
+  read64 q (lit 0x38) (fun (b : V) =>
+  read64 p (lit 0x38) (fun (a : V) =>
+  read64 a (lit 0x10000) (fun (tx : V) =>
+  read64 b (lit 0x10000) (fun (rx : V) =>
+    let save := fun (id : V) => write32 (plus b head) (lit 0x10008) id (ret z);
+    eq (bor tx rx) z (save z) (current save)))))
+
+# pairPrefix
+def PPP8 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (buf p base ctrl size opts span : V) : R :=
+  let z := lit 0x0;
+  let full := lit 0x1c;
+  let lookup := fun (head : V) => read32 (plus base head) (lit 0x10008) (fun (id : V) =>
+    let clip := fun (uid : V) =>
+      let emit := fun (n : V) => write64 buf z n
+        (write32 buf (lit 0x8) (lit 0x1) (write32 buf (lit 0xc) (lit 0x2)
+        (write32 buf (lit 0x10) id (write32 buf (lit 0x14) uid (write32 buf (lit 0x18) uid
+          (copy ctrl buf n (fun (u : V) => ret z)))))));
+      lt full size (emit full) (emit size);
+    owner (fun (uid : V) => eq id z (clip (lit 0xfffe)) (clip uid)));
+  read64 p (lit 0x8) (fun (pos : V) => eq (band opts (lit 0x2)) z
+    (lookup (band (sat (plus pos (lit 0x10000)) span) (lit 0xffff))) (lookup pos))
+
+# pairDeliver
+def PPD7 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rights prefix : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (p ctrl size opts span hdr : V) : R :=
+  let z := lit 0x0;
+  let done := ret z;
+  let report := fun (used : V) => rights p (plus ctrl used) (sat size used) opts span hdr (fun (u : V) =>
+    read64 hdr (lit 0x28) (fun (n : V) => write64 hdr (lit 0x28) (plus n used)
+      (lt size (lit 0x1c) (read32 hdr (lit 0x30) (fun (flags : V) =>
+        write32 hdr (lit 0x30) (bor flags (lit 0x8)) done)) done)));
+  read64 p (lit 0x38) (fun (base : V) => read64 base (lit 0x10000) (fun (pass : V) =>
+    eq pass z (rights p ctrl size opts span hdr (fun (u : V) => done))
+      (lt size (lit 0x10) (report z) (prefix p base ctrl size opts span (fun (u : V) =>
+        lt (lit 0x20) size (report (lit 0x20)) (report size))))))

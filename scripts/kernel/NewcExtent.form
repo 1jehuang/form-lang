@@ -1,0 +1,89 @@
+import NewcExtentFlow
+import NewcExtentLaw
+
+system implements Architecture
+# Exactly eight bytes. Invalid digits yield a sentinel outside u32.
+proc rdHex rdP
+local rdN rdV rdC rdD
+rdN = 8
+rdV = 0
+rdLoop:
+rdC = load8 rdP
+# Unsigned wrap puts bytes below ASCII zero above the digit range.
+rdD = rdC -% 48
+if rdD < 10 goto rdStep
+rdC = rdC | 32
+if rdC < 97 goto rdBad
+if rdC > 102 goto rdBad
+rdD = rdC -% 87
+rdStep:
+rdV = rdV * 16
+rdV = rdV + rdD
+rdP = rdP + 1
+rdN = rdN -% 1
+if rdN != 0 goto rdLoop
+return rdV
+rdBad:
+return 4294967296
+end
+
+# Stable readable input (<= 1 GiB), separate writable 40-byte result.
+# Name contents, payload, types and trailer are checked by the caller.
+proc rdHeader p left info
+local rdTmp rdAt rdOff rdMode rdLinks rdSize rdName rdData rdTotal
+if left < 110 goto rdBad
+rdRead:
+rdTmp = load32 p
+if rdTmp != 0x37303730 goto rdBad
+rdTmp = load16 p 4
+if rdTmp != 0x3130 goto rdBad
+# Offsets 6,14,...,102 cover bytes [6,110). Keep results private
+# until the final check field and both extent guards pass.
+rdOff = 6
+rdMode = 0
+rdLinks = 0
+rdSize = 0
+rdName = 0
+rdField:
+rdAt = p + rdOff
+rdTmp = call rdHex rdAt
+if rdTmp == 4294967296 goto rdBad
+if rdOff == 54 goto rdFileSize
+if rdOff == 14 goto rdFileMode
+if rdOff == 38 goto rdFileLinks
+if rdOff == 94 goto rdFileName
+if rdOff != 102 goto rdNext
+if rdTmp != 0 goto rdBad
+goto rdFinish
+rdFileSize:
+rdSize = rdTmp
+goto rdNext
+rdFileMode:
+rdMode = rdTmp
+goto rdNext
+rdFileLinks:
+rdLinks = rdTmp
+goto rdNext
+rdFileName:
+rdName = rdTmp
+rdNext:
+rdOff = rdOff + 8
+goto rdField
+rdFinish:
+if rdName == 0 goto rdBad
+if rdName > 4096 goto rdBad
+rdData = rdName + 113
+rdData = rdData & 0xfffffffffffffffc
+rdTotal = rdData + rdSize
+rdTotal = rdTotal + 3
+rdTotal = rdTotal & 0xfffffffffffffffc
+if left < rdTotal goto rdBad
+store64 info rdMode
+store64 info rdName 8
+store64 info rdSize 16
+store64 info rdData 24
+store64 info rdLinks 32
+return rdTotal
+rdBad:
+return 0
+end

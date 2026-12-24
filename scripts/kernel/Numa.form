@@ -1,0 +1,357 @@
+import Frame
+import NumaLaw
+
+system implements Architecture
+# One online, allowed memory node (0). Task word 504 is zero-filled by
+# taskInit and inherited by Clone's private 128..1023 copy. No VMA has
+# explicit policy: refuse non-default bindings and physical migration.
+# The only supported nonempty input bitmap is node zero with zero padding.
+# Linux counts maxnode - 1 bits. A null pointer means empty regardless.
+proc numaInput ptr count
+local ok word n pos limit
+if ptr == 0 goto empty
+if count == 0 goto bad
+if count == 1 goto empty
+if count > 32769 goto bad
+n = count + 62
+n = n >> 6
+n = n << 3
+ok = call userOk ptr n 0
+if ok == 0 goto fault
+word = load64 ptr
+if word > 1 goto bad
+pos = ptr + 8
+limit = ptr + n
+scan:
+if pos >= limit goto done
+ok = load64 pos
+if ok != 0 goto bad
+pos = pos + 8
+goto scan
+done:
+return word
+empty:
+return 0
+fault:
+return 0xfffffffffffffff2
+bad:
+return 0xffffffffffffffea
+end
+
+# Preferred without nodes canonicalizes to local. Bind, interleave,
+# preferred-many and weighted interleave all select node zero here.
+proc numaMode mode ptr count
+# Static/relative node zero coincide with a fixed online set {0}.
+# Preserve the selector on query. No automatic NUMA balancing engine.
+local bit kind
+mode = mode & 0xffffffff
+if mode >= 0xc000 goto bad
+kind = mode & 0x3fff
+if kind == 8194 goto unsupported
+if kind == 8197 goto unsupported
+if kind > 6 goto bad
+bit = call numaInput ptr count
+if bit > 1 goto error
+if bit == 1 goto node
+if mode == 1 goto localMode
+if kind == 0 goto defaultMode
+if mode != 4 goto bad
+localMode:
+return 4
+defaultMode:
+return 0
+node:
+if kind == 0 goto bad
+if kind == 4 goto bad
+return mode
+unsupported:
+return 0xffffffffffffffa1
+error:
+return bit
+bad:
+return 0xffffffffffffffea
+end
+
+# A nonempty range is supported for contiguous mappings up to 1 GiB.
+proc numaBind base len mode flags
+local t limit
+flags = flags & 0xffffffff
+if flags > 7 goto bad
+t = base & 4095
+if t != 0 goto bad
+if mode > 0x8006 goto error
+if flags > 1 goto unsupported
+if len == 0 goto done
+limit = call pgLimit base len
+if limit == 0 goto fault
+if len > 1073741824 goto unsupported
+scan:
+t = call residencyLeaf base
+if t == 0 goto fault
+if mode != 0 goto unsupported
+base = base + 4096
+if base < limit goto scan
+done:
+return 0
+error:
+return mode
+fault:
+return 0xfffffffffffffff2
+unsupported:
+return 0xffffffffffffffa1
+bad:
+return 0xffffffffffffffea
+end
+
+# Mode precedes bitmap, including partial success on a bitmap fault.
+proc numaOutput out ptr count value bit
+local n ok
+if out == 0 goto mask
+ok = call userOk out 4 1
+if ok == 0 goto fault
+store32 out value
+mask:
+if ptr == 0 goto done
+if count < 2 goto done
+if count > 32769 goto bad
+n = count + 62
+n = n >> 6
+n = n << 3
+ok = call userOk ptr n 1
+if ok == 0 goto fault
+call kZero ptr n
+store64 ptr bit
+done:
+return 0
+fault:
+return 0xfffffffffffffff2
+bad:
+return 0xffffffffffffffea
+end
+
+proc numaGet out ptr count va flags
+local t mode bit
+if ptr == 0 goto query
+if count == 0 goto bad
+query:
+if flags > 4 goto bad
+if flags == 4 goto allowed
+if flags >= 2 goto mapped
+if va != 0 goto bad
+t = call taskSelf
+mode = load64 t 504
+bit = 1
+if mode == 0 goto empty
+if mode == 4 goto empty
+if flags == 0 goto emit
+t = mode & 0x3fff
+if t == 3 goto node
+if t != 6 goto bad
+node:
+mode = 0
+goto emit
+empty:
+if flags != 0 goto bad
+bit = 0
+goto emit
+mapped:
+t = call pgLimit va 1
+if t == 0 goto fault
+t = call residencyLeaf va
+if t == 0 goto fault
+if flags == 2 goto address
+t = call userOk va 1 0
+if t == 0 goto fault
+address:
+mode = 0
+bit = 0
+goto emit
+allowed:
+mode = 0
+bit = 1
+emit:
+t = call numaOutput out ptr count mode bit
+return t
+fault:
+return 0xfffffffffffffff2
+bad:
+return 0xffffffffffffffea
+end
+
+# Snapshot sixteen statuses before output (including aliased vectors).
+# Serialized, non-reentrant calls. Only the vector accesses may fault in pages.
+space numaVec 64
+
+proc numaStatus va
+local bits
+bits = call pgLimit va 1
+if bits == 0 goto hole
+bits = call residencyLeaf va
+if bits == 0 goto hole
+bits = bits & 0x000ffffffffff000
+if bits == 0 goto absent
+return 0
+absent:
+return 0xfffffffffffffffe
+hole:
+return 0xfffffffffffffff2
+end
+
+# A failed Linux copy_to_user may already have published the writable
+# first-page prefix. A chunk is <=64 bytes so at most one boundary.
+proc numaPrefix out buf size
+local n ok
+ok = call pgLimit out size
+if ok == 0 goto fault
+n = out & 4095
+n = 4096 - n
+if n >= size goto fault
+ok = call userOk out n 1
+if ok == 0 goto fault
+call kCopy out buf n
+fault:
+return 0xfffffffffffffff2
+end
+
+proc numaPages count pages out
+local buf n dst t
+if count == 0 goto done
+buf = addr numaVec
+n = 0
+scan:
+t = call userOk pages 8 0
+if t == 0 goto fault
+t = load64 pages
+t = call numaStatus t
+dst = buf + n
+store32 dst t
+n = n + 4
+pages = pages + 8
+count = count - 1
+if count == 0 goto send
+if n < 64 goto scan
+send:
+t = call userOk out n 1
+if t == 0 goto partial
+call kCopy out buf n
+if count == 0 goto done
+out = out + n
+n = 0
+goto scan
+partial:
+t = call numaPrefix out buf n
+return t
+fault:
+return 0xfffffffffffffff2
+done:
+return 0
+end
+
+# Single allowed node. Empty source or identical masks require no moves.
+proc numaMigrate pid count old new
+local t me
+t = call numaInput old count
+if t > 1 goto error
+t = call numaInput new count
+if t > 1 goto error
+pid = pid & 0xffffffff
+if pid == 0 goto self
+me = call taskPid
+if pid != me goto other
+self:
+# Reuse destination result without another bitmap access.
+if t == 0 goto bad
+return 0
+other:
+return 0xfffffffffffffffd
+bad:
+return 0xffffffffffffffea
+error:
+return t
+end
+
+proc numaMove pid count pages nodes out flags
+local t
+flags = flags & 0xffffffff
+t = flags & 0xfffffff9
+if t != 0 goto bad
+if flags >= 4 goto denied
+pid = pid & 0xffffffff
+if pid == 0 goto self
+t = call taskPid
+if pid != t goto other
+self:
+if nodes != 0 goto unsupported
+t = call numaPages count pages out
+return t
+other:
+return 0xfffffffffffffffd
+unsupported:
+return 0xffffffffffffffa1
+denied:
+return 0xffffffffffffffff
+bad:
+return 0xffffffffffffffea
+end
+
+# No explicit bind or preferred-many VMAs exist in this profile.
+proc numaHome base len node flags
+local t
+if flags != 0 goto bad
+t = base & 4095
+if t != 0 goto bad
+if node != 0 goto bad
+len = len + 4095
+len = len & 0xfffffffffffff000
+t = base + len
+if t < base goto bad
+if len == 0 goto done
+return 0xfffffffffffffffe
+done:
+return 0
+bad:
+return 0xffffffffffffffea
+end
+
+proc numaCall frame
+local op a b c d e r t
+op = load64 frame Frame_rax
+a = load64 frame Frame_rdi
+b = load64 frame Frame_rsi
+c = load64 frame Frame_rdx
+if op == 238 goto set
+d = load64 frame Frame_r10
+e = load64 frame Frame_r8
+if op == 239 goto get
+if op == 256 goto migrate
+if op == 279 goto move
+if op == 450 goto home
+if op != 237 goto unknown
+r = call numaMode c d e
+t = load64 frame Frame_r9
+r = call numaBind a b r t
+return r
+get:
+r = call numaGet a b c d e
+return r
+set:
+r = call numaMode a b c
+if r > 0x8006 goto error
+t = call taskSelf
+store64 t r 504
+return 0
+error:
+return r
+migrate:
+r = call numaMigrate a b c d
+return r
+move:
+t = load64 frame Frame_r9
+r = call numaMove a b c d e t
+return r
+home:
+r = call numaHome a b c d
+return r
+unknown:
+return 0xffffffffffffffda
+end

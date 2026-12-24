@@ -1,0 +1,220 @@
+import TtySettingsFlow
+
+# Safety eliminator for the actual ioctl plan. S holds before validation.
+# A n d holds only under a successful whole-range check of arg, width n,
+# direction d. No weakening or conversion between access modes is needed.
+
+# TtyAccess
+def LTA3 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy flush : V -> V -> V -> (V -> R) -> R)
+    (raise : V -> V -> (V -> R) -> R)
+    (set : V -> V -> V -> (V -> R) -> R)
+    (visible : V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (h master request arg : V)
+    (S : R -> Prop) (A : V -> V -> R -> Prop)
+    (choose : forall (tag : V) (a b : R), S a -> S b -> S (eq request tag a b))
+    (grant : forall (n d : V) (op : R), A n d op ->
+      S (valid arg n d (fun (ok : V) => eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) op)))
+    (exported : A (lit 0x24) (lit 0x1)
+      (copy arg (plus h (lit 0x40)) (lit 0x24) (fun (v : V) => ret (lit 0x0))))
+    (rates : A (lit 0x2c) (lit 0x1)
+      (copy arg (plus h (lit 0x40)) (lit 0x24) (fun (v : V) =>
+        write32 arg (lit 0x24) (lit 0x9600) (write32 arg (lit 0x28) (lit 0x9600) (ret (lit 0x0))))))
+    (window : A (lit 0x8) (lit 0x1)
+      (read64 h (lit 0x68) (fun (v : V) => write64 arg (lit 0x0) v (ret (lit 0x0)))))
+    (rows : A (lit 0x4) (lit 0x1)
+      (visible h master (fun (v : V) => write32 arg (lit 0x0) v (ret (lit 0x0)))))
+    (resize : A (lit 0x8) (lit 0x0)
+      (read64 arg (lit 0x0) (fun (v : V) => read64 h (lit 0x68) (fun (old : V) =>
+        eq v old (ret (lit 0x0)) (write64 h (lit 0x68) v
+          (raise h (lit 0x1c) (fun (r : V) => ret (lit 0x0))))))))
+    (delegate : S (set h request arg (fun (v : V) => ret v)))
+    (discard : S (flush h master arg (fun (v : V) => ret v)))
+    (unknown : S (ret (wrap (lit 0x0) (lit 0x19)))),
+    S (PPS8 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy flush raise set visible valid h master request arg)
+
+theorem TtyAccessChecked : LTA3 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy flush : V -> V -> V -> (V -> R) -> R)
+    (raise : V -> V -> (V -> R) -> R)
+    (set : V -> V -> V -> (V -> R) -> R)
+    (visible : V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (h master request arg : V)
+    (S : R -> Prop) (A : V -> V -> R -> Prop)
+    (choose : forall (tag : V) (a b : R), S a -> S b -> S (eq request tag a b))
+    (grant : forall (n d : V) (op : R), A n d op ->
+      S (valid arg n d (fun (ok : V) => eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) op)))
+    (exported : A (lit 0x24) (lit 0x1)
+      (copy arg (plus h (lit 0x40)) (lit 0x24) (fun (v : V) => ret (lit 0x0))))
+    (rates : A (lit 0x2c) (lit 0x1)
+      (copy arg (plus h (lit 0x40)) (lit 0x24) (fun (v : V) =>
+        write32 arg (lit 0x24) (lit 0x9600) (write32 arg (lit 0x28) (lit 0x9600) (ret (lit 0x0))))))
+    (window : A (lit 0x8) (lit 0x1)
+      (read64 h (lit 0x68) (fun (v : V) => write64 arg (lit 0x0) v (ret (lit 0x0)))))
+    (rows : A (lit 0x4) (lit 0x1)
+      (visible h master (fun (v : V) => write32 arg (lit 0x0) v (ret (lit 0x0)))))
+    (resize : A (lit 0x8) (lit 0x0)
+      (read64 arg (lit 0x0) (fun (v : V) => read64 h (lit 0x68) (fun (old : V) =>
+        eq v old (ret (lit 0x0)) (write64 h (lit 0x68) v
+          (raise h (lit 0x1c) (fun (r : V) => ret (lit 0x0))))))))
+    (delegate : S (set h request arg (fun (v : V) => ret v)))
+    (discard : S (flush h master arg (fun (v : V) => ret v)))
+    (unknown : S (ret (wrap (lit 0x0) (lit 0x19)))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let checked := fun (n dir : V) (body : R) =>
+    valid arg n dir (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) body);
+  let get := copy arg (plus h (lit 0x40)) (lit 0x24) (fun (r : V) => ret z);
+  let size := read64 h (lit 0x68) (fun (v : V) => write64 arg z v (ret z));
+  let change := read64 arg z (fun (v : V) => read64 h (lit 0x68) (fun (old : V) =>
+    eq v old (ret z) (write64 h (lit 0x68) v (raise h (lit 0x1c) (fun (r : V) => ret z)))));
+  let count := visible h master (fun (v : V) => write32 arg z v (ret z));
+  let put := set h request arg (fun (r : V) => ret r);
+  let drop := flush h master arg (fun (r : V) => ret r);
+  let no := ret (wrap z (lit 0x19));
+  let last := eq request (lit 0x541b) (checked (lit 0x4) one count) no;
+  let sizes := eq request (lit 0x5414) (checked (lit 0x8) z change) last;
+  let wins := eq request (lit 0x5413) (checked (lit 0x8) one size) sizes;
+  let rest := eq request (lit 0x540b) drop wins;
+  let after := eq request (lit 0x5404) put rest;
+  let drain := eq request (lit 0x5403) put after;
+  let now := eq request (lit 0x5402) put drain;
+  let legacy := eq request (lit 0x5401) (checked (lit 0x24) one get) now;
+  let f := eq request (lit 0x402c542d) put legacy;
+  let w := eq request (lit 0x402c542c) put f;
+  let n := eq request (lit 0x402c542b) put w;
+  let wide := copy arg (plus h (lit 0x40)) (lit 0x24) (fun (v : V) =>
+    write32 arg (lit 0x24) (lit 0x9600) (write32 arg (lit 0x28) (lit 0x9600) (ret z)));
+  choose (lit 0x802c542a) (checked (lit 0x2c) one wide) n (grant (lit 0x2c) one wide rates) (
+  choose (lit 0x402c542b) put w delegate (
+  choose (lit 0x402c542c) put f delegate (
+  choose (lit 0x402c542d) put legacy delegate (
+  choose (lit 0x5401) (checked (lit 0x24) one get) now (grant (lit 0x24) one get exported) (
+  choose (lit 0x5402) put drain delegate (
+  choose (lit 0x5403) put after delegate (
+  choose (lit 0x5404) put rest delegate (
+  choose (lit 0x540b) drop wins discard (
+  choose (lit 0x5413) (checked (lit 0x8) one size) sizes (grant (lit 0x8) one size window) (
+  choose (lit 0x5414) (checked (lit 0x8) z change) last (grant (lit 0x8) z change resize) (
+  choose (lit 0x541b) (checked (lit 0x4) one count) no (grant (lit 0x4) one count rows) unknown)))))))))))
+
+# Indexed guard protocol. Every guest inspection requires a readable 36 or 44
+# byte span. Each permitted read advances one stage only on success.
+# No queue mutation or publication is admitted until the final stage P.
+
+def TtyPublish : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy flush : V -> V -> V -> (V -> R) -> R)
+    (transition : V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (h request arg : V)
+    (S I O C L D T M P : R -> Prop)
+    (permit : forall (body : R), I body -> S (lt (lit 0x5404) request
+      (valid arg (lit 0x2c) (lit 0x0)
+        (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) body))
+      (valid arg (lit 0x24) (lit 0x0)
+      (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) body))))
+    (flags : forall (k : V -> R), (forall (x : V), O (k x)) ->
+      I (read32 arg (lit 0x0) (fun (x : V) => eq (band x (lit 0xffffba1f)) (lit 0x0)
+        (k x) (ret (wrap (lit 0x0) (lit 0x5f))))))
+    (output : forall (a : R), C a -> O (read32 arg (lit 0x4) (fun (v : V) =>
+      eq (band v (lit 0xfffffffa)) (lit 0x0) a (ret (wrap (lit 0x0) (lit 0x5f))))))
+    (control : forall (a : R), L a -> C (read32 arg (lit 0x8) (fun (v : V) =>
+      eq (band v (lit 0xfffff3ff)) (lit 0xbf) a (eq (band v (lit 0xfffff3ff)) (lit 0xf00bf) a (ret (wrap (lit 0x0) (lit 0x5f)))))))
+    (localFlags : forall (k : V -> R), (forall (v : V), D (k v)) ->
+      L (read32 arg (lit 0xc) (fun (v : V) => eq (band v (lit 0xffff7504)) (lit 0x0)
+        (k v) (ret (wrap (lit 0x0) (lit 0x5f))))))
+    (line : forall (a : R), T a -> D (read8 arg (lit 0x10) (fun (v : V) =>
+      eq v (lit 0x0) a (ret (wrap (lit 0x0) (lit 0x5f))))))
+    (timer : forall (a : R), M a -> T (read8 arg (lit 0x16) (fun (v : V) =>
+      eq v (lit 0x0) a (ret (wrap (lit 0x0) (lit 0x5f))))))
+    (minimum : forall (a : R), P a -> M (read8 arg (lit 0x17) (fun (v : V) =>
+      lt (lit 0x1) v (ret (wrap (lit 0x0) (lit 0x5f))) a)))
+    (branch : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (inspect : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read32 h (lit 0x4c) k))
+    (release : forall (a : R), P a -> P (write64 h (lit 0x98) (lit 0x0) a))
+    (drop : forall (a : R), P a -> P (flush h (lit 0x0) (lit 0x0) (fun (r : V) => a)))
+    (mode : forall (x : V) (a : R), P a -> P (transition h (band x (lit 0x2)) (fun (r : V) => a)))
+    (commit : P (copy (plus h (lit 0x40)) arg (lit 0x24) (fun (r : V) => ret (lit 0x0)))),
+    S (PPS7 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy flush transition valid h request arg)
+
+theorem TtyPublishChecked : TtyPublish :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy flush : V -> V -> V -> (V -> R) -> R)
+    (transition : V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (h request arg : V)
+    (S I O C L D T M P : R -> Prop)
+    (permit : forall (body : R), I body -> S (lt (lit 0x5404) request
+      (valid arg (lit 0x2c) (lit 0x0)
+        (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) body))
+      (valid arg (lit 0x24) (lit 0x0)
+      (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) body))))
+    (flags : forall (k : V -> R), (forall (x : V), O (k x)) ->
+      I (read32 arg (lit 0x0) (fun (x : V) => eq (band x (lit 0xffffba1f)) (lit 0x0)
+        (k x) (ret (wrap (lit 0x0) (lit 0x5f))))))
+    (output : forall (a : R), C a -> O (read32 arg (lit 0x4) (fun (v : V) =>
+      eq (band v (lit 0xfffffffa)) (lit 0x0) a (ret (wrap (lit 0x0) (lit 0x5f))))))
+    (control : forall (a : R), L a -> C (read32 arg (lit 0x8) (fun (v : V) =>
+      eq (band v (lit 0xfffff3ff)) (lit 0xbf) a (eq (band v (lit 0xfffff3ff)) (lit 0xf00bf) a (ret (wrap (lit 0x0) (lit 0x5f)))))))
+    (localFlags : forall (k : V -> R), (forall (v : V), D (k v)) ->
+      L (read32 arg (lit 0xc) (fun (v : V) => eq (band v (lit 0xffff7504)) (lit 0x0)
+        (k v) (ret (wrap (lit 0x0) (lit 0x5f))))))
+    (line : forall (a : R), T a -> D (read8 arg (lit 0x10) (fun (v : V) =>
+      eq v (lit 0x0) a (ret (wrap (lit 0x0) (lit 0x5f))))))
+    (timer : forall (a : R), M a -> T (read8 arg (lit 0x16) (fun (v : V) =>
+      eq v (lit 0x0) a (ret (wrap (lit 0x0) (lit 0x5f))))))
+    (minimum : forall (a : R), P a -> M (read8 arg (lit 0x17) (fun (v : V) =>
+      lt (lit 0x1) v (ret (wrap (lit 0x0) (lit 0x5f))) a)))
+    (branch : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (inspect : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read32 h (lit 0x4c) k))
+    (release : forall (a : R), P a -> P (write64 h (lit 0x98) (lit 0x0) a))
+    (drop : forall (a : R), P a -> P (flush h (lit 0x0) (lit 0x0) (fun (r : V) => a)))
+    (mode : forall (x : V) (a : R), P a -> P (transition h (band x (lit 0x2)) (fun (r : V) => a)))
+    (commit : P (copy (plus h (lit 0x40)) arg (lit 0x24) (fun (r : V) => ret (lit 0x0)))) =>
+  let z := lit 0x0;
+  let bad := ret (wrap z (lit 0x5f));
+  let publish := copy (plus h (lit 0x40)) arg (lit 0x24) (fun (r : V) => ret z);
+  let apply := fun (x : V) => eq (band x (lit 0x400)) z (write64 h (lit 0x98) z publish) publish;
+  let allowed := fun (x : V) => branch (band x (lit 0x400)) z (write64 h (lit 0x98) z publish)
+    publish (release publish commit) commit;
+  let convert := fun (x y : V) => transition h (band y (lit 0x2)) (fun (r : V) => apply x);
+  let old := fun (x y v : V) => eq (band v (lit 0x2)) (band y (lit 0x2)) (apply x) (convert x y);
+  let legacy := fun (x y : V) => eq request (lit 0x5404) (flush h z z (fun (r : V) => apply x))
+    (read32 h (lit 0x4c) (old x y));
+  let guarded := fun (x y : V) => branch request (lit 0x5404) (flush h z z (fun (r : V) => apply x))
+    (read32 h (lit 0x4c) (old x y)) (drop (apply x) (allowed x))
+    (inspect (old x y) (fun (v : V) => branch (band v (lit 0x2)) (band y (lit 0x2))
+      (apply x) (convert x y) (allowed x) (mode y (apply x) (allowed x))));
+  let discard := fun (x : V) => flush h z z (fun (r : V) => apply x);
+  let change := fun (x y : V) => eq request (lit 0x402c542d) (discard x) (legacy x y);
+  let changed := fun (x y : V) => branch request (lit 0x402c542d) (discard x) (legacy x y)
+    (drop (apply x) (allowed x)) (guarded x y);
+  let min := fun (x y : V) => read8 arg (lit 0x17) (fun (v : V) => lt (lit 0x1) v bad (change x y));
+  let time := fun (x y : V) => read8 arg (lit 0x16) (fun (v : V) => eq v z (min x y) bad);
+  let cc := fun (x y : V) => read8 arg (lit 0x10) (fun (v : V) => eq v z (time x y) bad);
+  let lf := fun (x : V) => read32 arg (lit 0xc) (fun (y : V) => eq (band y (lit 0xffff7504)) z (cc x y) bad);
+  let cf := fun (x : V) => read32 arg (lit 0x8) (fun (v : V) => eq (band v (lit 0xfffff3ff)) (lit 0xbf) (lf x) (eq (band v (lit 0xfffff3ff)) (lit 0xf00bf) (lf x) bad));
+  let ofl := fun (x : V) => read32 arg (lit 0x4) (fun (v : V) => eq (band v (lit 0xfffffffa)) z (cf x) bad);
+  permit (read32 arg z (fun (x : V) => eq (band x (lit 0xffffba1f)) z (ofl x) bad))
+    (flags ofl (fun (x : V) => output (cf x) (control (lf x) (localFlags (cc x) (fun (y : V) =>
+      line (time x y) (timer (min x y) (minimum (change x y) (changed x y))))))))

@@ -1,19 +1,22 @@
-import BindSegmentFlow
+import BindSegmentLaw
 system implements LinkProfile
 
 string bsgImport "import InstallChain"
 string bsgHead "theorem Assembled ("
+string bsgRight "theorem AssembledNext ("
 string bsgTape ": XTape) ("
 string bsgList ": RXList)"
-string bsgHyp "    (Covered"
+string bsgHyp "    (qC"
 string bsgChain " : RXChain "
 string bsgResult "    : RXChain "
 string bsgDef " := "
-string bsgCov "Covered"
+string bsgCov "qC"
 string bsgNone "rxNone"
 string bsgJoin "(xJoin "
-string bsgCat "(rxCat "
-string bsgConcat "(rxConcat "
+string bsgCat "(rC "
+# Also starts the application line in Unified; column zero is reserved
+# for declarations in imported Form sources.
+string bsgConcat "    (rxConcat "
 
 proc bsgName p i c
 p = call bgChar p c
@@ -77,11 +80,11 @@ bad:
 return 0
 end
 
-proc bsgQueues p a n
-local i r v
-if n < 1 goto bad
+proc bsgQueues p a i n
+local r v
+if i < 1 goto bad
+if i > n goto bad
 if n > 256 goto bad
-i = 1
 loop:
 r = i * 48
 r = a + r
@@ -122,11 +125,10 @@ p = call bsgBranch p a lo hi 3
 return p
 end
 
-proc bsgProof p a lo hi
-local m k s
-if lo == hi goto leaf
-m = lo + hi
-m = m / 2
+# The same boundary and tape/queue indices for internal nodes of the
+# two certificates and for their sole join in Unified.
+proc bsgJoinHead p a lo m hi
+local k s
 k = m + 1
 s = addr bsgConcat
 p = call bindText p s
@@ -141,6 +143,16 @@ p = call bsgPair p a lo m
 p = call bgChar p 32
 p = call bsgPair p a k hi
 p = call bgChar p 32
+return p
+end
+
+proc bsgProof p a lo hi
+local m k s
+if lo == hi goto leaf
+m = lo + hi
+m = m / 2
+k = m + 1
+p = call bsgJoinHead p a lo m hi
 p = call bsgProof p a lo m
 p = call bgChar p 32
 p = call bsgProof p a k hi
@@ -162,9 +174,7 @@ p = call bsgPair p a lo hi
 return p
 end
 
-proc bsgTapes p n
-local i
-i = 1
+proc bsgTapes p i n
 loop:
 p = call bsgName p i 116
 p = call bgChar p 32
@@ -173,24 +183,8 @@ if i <= n goto loop
 return p
 end
 
-proc bsgIntro p a n
+proc bsgHypotheses p sectors i count
 local s
-s = addr bsgImport
-p = call brHeaderLine p s
-s = addr bsgHead
-p = call bindText p s
-p = call bsgTapes p n
-s = addr bsgTape
-p = call bindText p s
-p = call bsgQueues p a n
-s = addr bsgList
-p = call brHeaderLine p s
-return p
-end
-
-proc bsgHypotheses p sectors count
-local i s
-i = 1
 loop:
 s = addr bsgHyp
 p = call bindText p s
@@ -205,19 +199,44 @@ if i <= count goto loop
 return p
 end
 
-proc bindSegment out sectors count
-local p s size
-if count < 1 goto bad
-if count > 256 goto bad
-p = call bsgIntro out sectors count
-p = call bsgHypotheses p sectors count
+proc bsgPart p sectors lo hi label
+local s
+p = call bindText p label
+p = call bsgTapes p lo hi
+s = addr bsgTape
+p = call bindText p s
+p = call bsgQueues p sectors lo hi
+s = addr bsgList
+p = call brHeaderLine p s
+p = call bsgHypotheses p sectors lo hi
 s = addr bsgResult
 p = call bindText p s
-p = call bsgType p sectors 1 count
+p = call bsgType p sectors lo hi
 s = addr bsgDef
 p = call bindText p s
-p = call bsgProof p sectors 1 count
+p = call bsgProof p sectors lo hi
 p = call bgChar p 10
+return p
+end
+
+# Applying one theorem over every sector requires repeated substitution
+# through the whole dependent telescope. Factor it at its existing root:
+# the two halves still use the original, contiguous sector numbers.
+proc bindSegment out sectors count
+local p s size m
+if count < 1 goto bad
+if count > 256 goto bad
+s = addr bsgImport
+p = call brHeaderLine out s
+m = count + 1
+m = m / 2
+s = addr bsgHead
+p = call bsgPart p sectors 1 m s
+if count == 1 goto finish
+m = m + 1
+s = addr bsgRight
+p = call bsgPart p sectors m count s
+finish:
 size = p - out
 if size >= 131072 goto bad
 return p

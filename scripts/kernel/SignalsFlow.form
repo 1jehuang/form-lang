@@ -1,7 +1,8 @@
 import Words
 
 # Start with an empty table and a disabled alternate stack.
-def Plan_sigInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# sigInit
+def PSI2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -11,23 +12,34 @@ def Plan_sigInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     store state (lit 0x18) (lit 0x2) (ret (lit 0x0)))
 
 # Exec keeps the blocked and pending sets intact.
-def Plan_sigExec (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# sigExec
+def PSE2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (again : V -> V -> R) (state : V) : R :=
+    (flush : V -> (V -> R) -> R) (state : V) : R :=
   let z := lit 0x0;
   store state (lit 0x10) z (store state (lit 0x18) (lit 0x2)
-    (store state (lit 0x20) z (again (plus state (lit 0x40)) (lit 0x40))))
+    (store state (lit 0x20) z (flush (plus state (lit 0x40)) ret)))
 
-# Only SIG_IGN survives. Even an ignored action loses its auxiliary fields.
-def Plan_sigExec_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# sigDefaults
+def PSD4 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (again : V -> V -> R) (state entry count : V) : R :=
+    (again : V -> V -> R) (entry : V) : R :=
+  again entry (lit 0x40)
+
+# Only SIG_IGN survives. Even an ignored action loses its auxiliary fields.
+# sigDefaults / again
+def JSEa (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (again : V -> V -> R) (entry count : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let left := sat count one;
@@ -36,7 +48,8 @@ def Plan_sigExec_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (store entry (lit 0x18) z advance));
   read64 entry z (fun (handler : V) => eq handler one clear (store entry z z clear))
 
-def Plan_signalCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# signalCall
+def PSC4 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -72,7 +85,8 @@ def Plan_signalCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (eq nr (lit 0xd) sizedCall (eq nr (lit 0xe) sizedCall (ret (wrap z (lit 0x26))))))))))
 
 # The set width is mandatory even for queries. Only low 32 bits select the operation.
-def Plan_signalCall_sized (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# signalCall / sized
+def JSC3s (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -122,7 +136,8 @@ def Plan_signalCall_sized (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 
 # Export before installing. Explicit ignore, or default ignore for CHLD, CONT,
 # URG and WINCH, also removes just this signal from the pending set.
-def Plan_signalCall_getAction (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# signalCall / getAction
+def JSC3g (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -151,7 +166,8 @@ def Plan_signalCall_getAction (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     eq ok z (ret (wrap z (lit 0xe))) (copy dst entry bytes (fun (ignored : V) => commit))))
 
 # Short pending queries expose the least significant bytes first.
-def Plan_signalCall_copyByte (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# signalCall / copyByte
+def JSC3c (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -169,7 +185,8 @@ def Plan_signalCall_copyByte (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 
 # Reject changes on an active stack. For enabled replacements bound the length
 # by the remaining address range rather than adding an unchecked length.
-def Plan_signalCall_readStack (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# signalCall / readStack
+def JSC3r (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -207,3 +224,67 @@ def Plan_signalCall_readStack (V R : Type1) (lit : W64 -> V) (ret : V -> R)
           (lt size (lit 0x800) (ret (wrap z (lit 0xc))) bounded)))));
   eq src z (exchange base status len)
     (checked src z (eq status one (ret (wrap z one)) replace))
+
+# Under the primitive load/store contracts a reset starts at the supplied
+# table (no header) and processes exactly 64 records of four words each.
+# SigResetHead
+def LSRH : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (b w d q : V -> V -> V -> R -> R) (step : V -> V -> R) (p : V) (P : R -> Prop),
+    P (step p (lit 0x40)) -> P (PSD4 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 b w d q step p)
+
+theorem checkedResetHead : LSRH := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (b w d q : V -> V -> V -> R -> R) (step : V -> V -> R) (p : V) (P : R -> Prop)
+    (h : P (step p (lit 0x40))) => h
+
+# The only branch allowed to skip clearing word zero is handler == SIG_IGN.
+# Clear all auxiliary fields in both branches before the only continuation.
+# SigResetStep
+def LSRS : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (b w d q : V -> V -> V -> R -> R) (step : V -> V -> R) (p count : V)
+    (P Q Done : R -> Prop) (Is : V -> V -> Prop) (Void : Prop)
+    (next : Done (eq (sat count (lit 0x1)) (lit 0x0) (ret (lit 0x0))
+      (step (plus p (lit 0x20)) (sat count (lit 0x1)))))
+    (aux : forall (r : R), Done r -> Q (q p (lit 0x8) (lit 0x0)
+      (q p (lit 0x10) (lit 0x0) (q p (lit 0x18) (lit 0x0) r))))
+    (inspect : forall (k : V -> R), (forall (h : V), P (k h)) -> P (read64 p (lit 0x0) k))
+    (choose : forall (h : V) (a b : R), (Is h (lit 0x1) -> P a) ->
+      ((Is h (lit 0x1) -> Void) -> P b) -> P (eq h (lit 0x1) a b))
+    (ignore : forall (h : V) (r : R), Is h (lit 0x1) -> Q r -> P r)
+    (clear : forall (h : V) (r : R), (Is h (lit 0x1) -> Void) -> Q r -> P (q p (lit 0x0) (lit 0x0) r)),
+    P (JSEa V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 b w d q step p count)
+
+theorem checkedResetStep : LSRS := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (b w d q : V -> V -> V -> R -> R) (step : V -> V -> R) (p count : V)
+    (P Q Done : R -> Prop) (Is : V -> V -> Prop) (Void : Prop)
+    (next : Done (eq (sat count (lit 0x1)) (lit 0x0) (ret (lit 0x0))
+      (step (plus p (lit 0x20)) (sat count (lit 0x1)))))
+    (aux : forall (r : R), Done r -> Q (q p (lit 0x8) (lit 0x0)
+      (q p (lit 0x10) (lit 0x0) (q p (lit 0x18) (lit 0x0) r))))
+    (inspect : forall (k : V -> R), (forall (h : V), P (k h)) -> P (read64 p (lit 0x0) k))
+    (choose : forall (h : V) (a b : R), (Is h (lit 0x1) -> P a) ->
+      ((Is h (lit 0x1) -> Void) -> P b) -> P (eq h (lit 0x1) a b))
+    (ignore : forall (h : V) (r : R), Is h (lit 0x1) -> Q r -> P r)
+    (clear : forall (h : V) (r : R), (Is h (lit 0x1) -> Void) -> Q r -> P (q p (lit 0x0) (lit 0x0) r)) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let left := sat count one;
+  let advance := eq left z (ret z) (step (plus p (lit 0x20)) left);
+  let rest := q p (lit 0x8) z (q p (lit 0x10) z (q p (lit 0x18) z advance));
+  let reset := q p z z rest;
+  inspect (fun (h : V) => eq h one rest reset) (fun (h : V) =>
+    choose h rest reset (fun (yes : Is h one) => ignore h rest yes (aux advance next))
+      (fun (no : Is h one -> Void) => clear h rest no (aux advance next)))

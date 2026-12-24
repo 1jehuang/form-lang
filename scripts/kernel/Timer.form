@@ -1,14 +1,14 @@
-import TimerFlow
+import TimerLaw
 import Frame
 
 system implements Architecture
-# Live marker, first unread deadline (zero disarmed), period. Nanoseconds
+# Clock + 1 (zero free), first unread deadline (zero disarmed), period. Nanoseconds
 # preserve sub-tick phase even though observations happen at 100 Hz.
 space timerRecords 6144
 const timerMax 0x7fffffffffffffff
 const timerSecond 1000000000
 
-proc timerCreate flags
+proc timerCreate flags marker
 local fd p stop r d
 fd = call fdFree 0
 if fd > 255 goto full
@@ -28,7 +28,7 @@ r = call fdInstall fd 0 flags 10
 if r > 255 goto done
 d = call fdEntry fd
 store64 d p 8
-store64 p 1
+store64 p marker
 store64 p 0 8
 store64 p 0 16
 done:
@@ -57,7 +57,7 @@ local p due now
 p = load64 desc 8
 due = load64 p 8
 if due == 0 goto no
-now = call timerNow
+now = call timerClock p
 if due > now goto no
 return 1
 no:
@@ -71,7 +71,7 @@ if count < 8 goto invalid
 p = load64 desc 8
 due = load64 p 8
 if due == 0 goto wait
-now = call timerNow
+now = call timerClock p
 if due > now goto wait
 r = call userOk buf 8 1
 if r == 0 goto fault
@@ -160,10 +160,16 @@ if op == 287 goto lookup
 r = 0 -% 38
 return r
 create:
-if a != 1 goto invalid
+if a == 1 goto accepted
+if a == 7 goto accepted
+if a != 0 goto invalid
+r = call wallSeconds
+if r == 0 goto invalid
+accepted:
 r = flags & 0xfff7f7ff
 if r != 0 goto invalid
-r = call timerCreate flags
+a = a + 1
+r = call timerCreate flags a
 return r
 lookup:
 d = call fdEntry a
@@ -171,9 +177,9 @@ if d == 0 goto badfd
 r = load64 d 24
 if r != 10 goto invalid
 p = load64 d 8
-now = call timerNow
+now = call timerClock p
 if op == 287 goto get
-if flags > 1 goto invalid
+if flags > 3 goto invalid
 src = load64 frame Frame_rdx
 out = load64 frame Frame_r10
 r = call userOk src 32 0
@@ -183,6 +189,7 @@ src = src + 16
 due = call timerParse src
 if period > timerMax goto invalid
 if due > timerMax goto invalid
+flags = flags & 1
 if flags == 1 goto snapshot
 if due == 0 goto snapshot
 due = due + now
@@ -211,4 +218,34 @@ return r
 fault:
 r = 0 -% 14
 return r
+end
+
+# Wall publishes one immutable validated epoch before realtime creation.
+# Use wallSeconds' carry rule and Platform's fraction on the SAME tick.
+# Without suspend or time setting there is no discontinuity to cancel
+# and CLOCK_BOOTTIME follows CLOCK_MONOTONIC.
+proc timerClock p
+local marker state epoch start ticks sec ns
+marker = load64 p
+if marker == 1 goto real
+ns = call timerNow
+return ns
+real:
+state = addr wallState
+epoch = load64 state
+start = load64 state 8
+ticks = call kTicks
+start = start / 100
+sec = ticks / 100
+sec = sec - start
+sec = epoch + sec
+if sec > 9223372036 goto cap
+sec = sec * timerSecond
+ns = ticks % 100
+ns = ns * 10000000
+ns = sec + ns
+if ns > timerMax goto cap
+return ns
+cap:
+return timerMax
 end

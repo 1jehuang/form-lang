@@ -1,4 +1,4 @@
-import PipeFlow
+import PipeLaw
 import Frame
 import PipeEdge
 
@@ -17,7 +17,7 @@ nr = load64 frame Frame_rax
 flags = 0
 if nr == 22 goto create
 if nr == 293 goto options
-rc = 0 -% 38
+rc = call pipeRoute frame
 return rc
 options:
 flags = load64 frame Frame_rsi
@@ -135,8 +135,16 @@ end
 proc pipeIO desc buf count writing
 local p kind head used peer room pos n first rest ring ptr tail ok rc access gen
 kind = load64 desc 24
+if kind == 23 goto named
 access = 5 + writing
 if kind != access goto bad
+goto permitted
+named:
+access = load64 desc 16
+access = access & 0x200003
+if access == 2 goto permitted
+if access != writing goto bad
+permitted:
 if count == 0 goto zero
 p = load64 desc 8
 head = load64 p
@@ -222,5 +230,332 @@ rc = 0 -% 32
 return rc
 fault:
 rc = 0 -% 14
+return rc
+end
+
+# A transfer commits one contiguous prefix (short at either ring edge).
+# Serialized like fdTransfer. Only regular file slots may be user addresses,
+# validated for both read and write by storageSlot before any mutation.
+proc pipeMin count room
+if count > room goto short
+return count
+short:
+return room
+end
+
+# Shared permission gate before either endpoint's backing object is used.
+proc pipeAccess a b
+local flags mode
+flags = load64 a 16
+mode = flags & 0x200003
+if mode == 1 goto bad
+if mode > 2 goto bad
+flags = load64 b 16
+mode = flags & 0x200003
+if mode == 0 goto bad
+if mode > 2 goto bad
+mode = flags & 1024
+if mode != 0 goto append
+return 0
+bad:
+mode = 0 -% 9
+return mode
+append:
+mode = 0 -% 22
+return mode
+end
+
+proc pipeRoute frame
+local nr a b p q n flags rc
+nr = load64 frame Frame_rax
+a = load64 frame Frame_rdi
+b = load64 frame Frame_rsi
+p = load64 frame Frame_rdx
+q = load64 frame Frame_r10
+if nr == 278 goto vector
+if nr == 40 goto send
+if nr == 276 goto tee
+if nr != 275 goto unknown
+n = load64 frame Frame_r8
+flags = load64 frame Frame_r9
+rc = b
+b = p
+p = rc
+goto options
+tee:
+n = p
+flags = q
+p = 0
+q = 0
+options:
+if n == 0 goto zero
+flags = flags & 0xffffffff
+if flags > 15 goto invalid
+goto lookup
+send:
+rc = a
+a = b
+b = rc
+n = q
+q = 0
+flags = 0
+lookup:
+a = call fdEntry a
+b = call fdEntry b
+if a == 0 goto bad
+if b == 0 goto bad
+rc = call pipeAccess a b
+if rc != 0 goto done
+rc = load64 a 24
+if nr == 40 goto file
+if nr == 276 goto duplicate
+if rc == 23 goto move
+if rc == 5 goto move
+rc = load64 b 24
+if rc == 23 goto move
+if rc != 6 goto invalid
+goto move
+duplicate:
+if rc == 23 goto pair
+if rc != 5 goto invalid
+pair:
+rc = load64 b 24
+if rc == 23 goto mark
+if rc != 6 goto invalid
+mark:
+flags = flags | 16
+goto move
+file:
+if rc != 0 goto invalid
+move:
+rc = call pipeMove a b p q n flags
+done:
+return rc
+bad:
+rc = 0 -% 9
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+vector:
+rc = call pipeVector a b p q
+return rc
+unknown:
+rc = 0 -% 38
+return rc
+zero:
+return 0
+end
+
+proc pipeMove a b p q n flags
+local src dst x y avail room tmp kind rc data out peer used
+if n > 0x7fffffffffffffff goto invalid
+kind = load64 a 24
+if kind == 23 goto reader
+if kind == 5 goto reader
+if kind != 0 goto invalid
+src = load64 a
+if src == 0 goto invalid
+tmp = load64 src 32
+tmp = tmp & 0xf000
+if tmp != 0x8000 goto invalid
+p = call storageSlot a p
+if p == 0 goto fault
+x = load64 p
+if x > 0x7fffffffffffffff goto invalid
+avail = load64 src 16
+avail = avail - x
+data = load64 src 8
+data = data + x
+goto sink
+reader:
+if p != 0 goto seek
+src = load64 a 8
+x = load64 src
+avail = load64 src 8
+tmp = PIPE_SIZE - x
+avail = call pipeMin avail tmp
+data = src + 48
+data = data + x
+sink:
+n = call pipeMin n avail
+kind = load64 b 24
+if kind == 23 goto writer
+if kind == 6 goto writer
+if kind == 2 goto console
+if kind == 3 goto discard
+if kind != 0 goto invalid
+dst = load64 b
+if dst == 0 goto invalid
+# Reject same-inode sendfile, including aliases: resize can move data.
+if src == dst goto unsupported
+tmp = load64 dst 32
+tmp = tmp & 0xf000
+if tmp != 0x8000 goto invalid
+tmp = load64 dst 24
+if tmp == 0 goto ro
+q = call storageSlot b q
+if q == 0 goto fault
+y = load64 q
+if y > 0x7fffffffffffffff goto invalid
+if n == 0 goto empty
+sealedTarget:
+rc = call memWrite dst
+if rc != 0 goto done
+# Bound regular-to-regular work per invocation like storageCopy.
+n = call pipeMin n 1048576
+room = 67108864 - y
+if room == 0 goto large
+n = call pipeMin n room
+room = load64 dst 16
+tmp = y + n
+if tmp <= room goto regular
+rc = call fdResize dst tmp
+if rc != 0 goto done
+regular:
+out = load64 dst 8
+out = out + y
+call kCopy out data n
+tmp = y + n
+store64 q tmp
+goto commit
+console:
+if q != 0 goto seek
+if n == 0 goto empty
+y = load64 b 8
+tmp = call PayloadChannel y
+if tmp == 0 goto unsupported
+n = call pipeMin n 16384
+call emitBytes y data n
+goto commit
+discard:
+if q != 0 goto unsupported
+if n == 0 goto empty
+goto commit
+writer:
+if q != 0 goto seek
+dst = load64 b 8
+if src == dst goto invalid
+distinct:
+if n == 0 goto empty
+peer = load64 dst 16
+if peer == 0 goto broken
+used = load64 dst 8
+room = PIPE_SIZE - used
+if room == 0 goto full
+y = load64 dst
+y = y + used
+y = y % PIPE_SIZE
+tmp = PIPE_SIZE - y
+room = call pipeMin room tmp
+n = call pipeMin n room
+out = dst + 48
+out = out + y
+call kCopy out data n
+tmp = load64 dst 32
+tmp = tmp + 1
+store64 dst tmp 32
+used = used + n
+store64 dst used 8
+commit:
+if p == 0 goto consume
+x = x + n
+store64 p x
+return n
+consume:
+tmp = flags & 16
+if tmp != 0 goto copied
+x = x + n
+x = x % PIPE_SIZE
+used = load64 src 8
+if used <= PIPE_ATOMIC_LIMIT goto consumed
+tmp = load64 src 40
+tmp = tmp + 1
+store64 src tmp 40
+consumed:
+used = used - n
+store64 src x
+store64 src used 8
+copied:
+return n
+empty:
+if p != 0 goto zero
+peer = load64 src 24
+if peer == 0 goto zero
+tmp = load64 a 16
+goto block
+full:
+tmp = load64 b 16
+block:
+tmp = tmp & 2048
+if tmp != 0 goto again
+tmp = flags & 2
+if tmp != 0 goto again
+return 0xfffffffffffff000
+zero:
+return 0
+again:
+rc = 0 -% 11
+return rc
+seek:
+rc = 0 -% 29
+return rc
+broken:
+rc = 0 -% 32
+return rc
+fault:
+rc = 0 -% 14
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+unsupported:
+rc = 0 -% 95
+return rc
+ro:
+rc = 0 -% 30
+return rc
+large:
+rc = 0 -% 27
+done:
+return rc
+end
+
+# Snapshot vectors through the existing bounded readv/writev path. This
+# copies data rather than loaning pages, so refuse page ownership gifts.
+proc pipeVector fd vec count flags
+local d kind op rc
+flags = flags & 0xffffffff
+if flags > 15 goto invalid
+d = call fdEntry fd
+if d == 0 goto bad
+kind = load64 d 24
+op = 19
+if kind == 5 goto transfer
+if kind == 6 goto output
+if kind != 23 goto bad
+rc = load64 d 16
+rc = rc & 0x200003
+if rc == 0 goto transfer
+if rc > 2 goto bad
+output:
+op = 20
+transfer:
+if flags >= 8 goto gift
+rc = call fdIO d op vec count 0
+if rc != 0xfffffffffffff000 goto done
+flags = flags & 2
+if flags == 0 goto done
+rc = 0 -% 11
+done:
+return rc
+gift:
+rc = 0 -% 95
+return rc
+bad:
+rc = 0 -% 9
+return rc
+invalid:
+rc = 0 -% 22
 return rc
 end

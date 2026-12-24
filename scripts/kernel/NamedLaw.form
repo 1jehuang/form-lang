@@ -1,0 +1,267 @@
+import StreamFlow
+
+# Abstract safety stages: acceptance is available only after three successful
+# zero checks. No assumption about read64 at any other address or offset.
+# NamedIsolationLaw
+def LNI : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (socket hdr : V)
+    (P Q S T : R -> Prop)
+    (accept : T (ret (lit 0x1)))
+    (device : forall (next : R), Q next -> P (read64 socket (lit 0x98)
+      (fun (x : V) => eq x (lit 0x0) next (ret (lit 0x0)))))
+    (control : forall (next : R), S next -> Q (read64 hdr (lit 0x28)
+      (fun (x : V) => eq x (lit 0x0) next (ret (lit 0x0)))))
+    (name : forall (next : R), T next -> S (read64 hdr (lit 0x0)
+      (fun (x : V) => eq x (lit 0x0) next (ret (lit 0x0))))),
+  P (PNA2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    socket hdr)
+
+theorem NamedIsolationChecked : LNI :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (socket hdr : V)
+    (P Q S T : R -> Prop)
+    (accept : T (ret (lit 0x1)))
+    (device : forall (next : R), Q next -> P (read64 socket (lit 0x98)
+      (fun (x : V) => eq x (lit 0x0) next (ret (lit 0x0)))))
+    (control : forall (next : R), S next -> Q (read64 hdr (lit 0x28)
+      (fun (x : V) => eq x (lit 0x0) next (ret (lit 0x0)))))
+    (name : forall (next : R), T next -> S (read64 hdr (lit 0x0)
+      (fun (x : V) => eq x (lit 0x0) next (ret (lit 0x0))))) =>
+  let z := lit 0x0;
+  let yes := ret (lit 0x1);
+  let anonymous := read64 hdr z (fun (x : V) => eq x z yes (ret z));
+  let plain := read64 hdr (lit 0x28) (fun (x : V) => eq x z anonymous (ret z));
+  device plain (control anonymous (name yes accept))
+
+# Sends must fit the remaining budget. Receives may check a smaller span.
+# Reject oversized sends and invalid signed lengths before the pointer is
+# loaded. If its permission check fails, the only permitted leaf is EFAULT.
+# The empty-vector successor may advance the row but not the total.
+# NamedRangeLaw
+def LNR : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (vectors : V) (row count total access : V)
+    (P : R -> Prop)
+    (done : P (ret total))
+    (skip : P (scan (plus row (lit 0x10)) (sat count (lit 0x1)) total access))
+    (fault : P (ret (wrap (lit 0x0) (lit 0xe))))
+    (zero : forall (t f : R), P t -> P (eq (lit 0x0) (lit 0x0) t f))
+    (branch : forall (x : V) (t f : R), P t -> P f -> P (eq x (lit 0x0) t f))
+    (length : forall (k : V -> R), (forall (n : V), P (k n)) -> P (read64 row (lit 0x8) k))
+    (bound : forall (n : V) (t f : R), P t -> P f -> P (lt (sat (lit 0x10000) total) n t f))
+    (send : forall (next : R), P next -> P (eq access (lit 0x0)
+      (ret (wrap (lit 0x0) (lit 0x5a))) next))
+    (signed : forall (n : V) (next : R), P next -> P (lt n (lit 0x8000000000000000) next
+      (ret (wrap (lit 0x0) (lit 0x5a)))))
+    (base : forall (k : V -> R), (forall (ptr : V), P (k ptr)) -> P (read64 row (lit 0x0) k))
+    (invalid : forall (ptr n : V) (k : V -> R), P (k (lit 0x0)) -> P (userOk ptr n access k)),
+  P (JNI2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    copyBytes userOk scan vectors row count total access)
+
+theorem NamedRangeChecked : LNR :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (vectors : V) (row count total access : V)
+    (P : R -> Prop)
+    (done : P (ret total))
+    (skip : P (scan (plus row (lit 0x10)) (sat count (lit 0x1)) total access))
+    (fault : P (ret (wrap (lit 0x0) (lit 0xe))))
+    (zero : forall (t f : R), P t -> P (eq (lit 0x0) (lit 0x0) t f))
+    (branch : forall (x : V) (t f : R), P t -> P f -> P (eq x (lit 0x0) t f))
+    (length : forall (k : V -> R), (forall (n : V), P (k n)) -> P (read64 row (lit 0x8) k))
+    (bound : forall (n : V) (t f : R), P t -> P f -> P (lt (sat (lit 0x10000) total) n t f))
+    (send : forall (next : R), P next -> P (eq access (lit 0x0)
+      (ret (wrap (lit 0x0) (lit 0x5a))) next))
+    (signed : forall (n : V) (next : R), P next -> P (lt n (lit 0x8000000000000000) next
+      (ret (wrap (lit 0x0) (lit 0x5a)))))
+    (base : forall (k : V -> R), (forall (ptr : V), P (k ptr)) -> P (read64 row (lit 0x0) k))
+    (invalid : forall (ptr n : V) (k : V -> R), P (k (lit 0x0)) -> P (userOk ptr n access k)) =>
+  let z := lit 0x0;
+  let error := ret (wrap z (lit 0xe));
+  let advance := fun (sum : V) => scan (plus row (lit 0x10)) (sat count (lit 0x1)) sum access;
+  let checked := fun (n ok : V) => eq ok z error (advance (plus total n));
+  let validate := fun (n ptr : V) => userOk ptr n access (checked n);
+  let load := fun (n : V) => read64 row z (validate n);
+  let room := sat (lit 0x10000) total;
+  let large := ret (wrap z (lit 0x5a));
+  let clip := eq room z (advance total) (load room);
+  let valid := fun (n : V) => lt n (lit 0x8000000000000000) clip large;
+  let overflow := fun (n : V) => eq access z large (valid n);
+  let limit := fun (n : V) => lt room n (overflow n) (load n);
+  let stepN := fun (n : V) => eq n z (advance total) (limit n);
+  let guard := fun (n : V) => base (validate n) (fun (ptr : V) =>
+    invalid ptr n (checked n) (zero error (advance (plus total n)) fault));
+  let clipped := branch room (advance total) (load room) skip (guard room);
+  branch count (ret total) (read64 row (lit 0x8) stepN) done
+    (length stepN (fun (n : V) => branch n (advance total) (limit n) skip
+      (bound n (overflow n) (load n) (send (valid n) (signed n clip clipped)) (guard n))))
+
+# A nonempty valid receive row larger than the positive residual budget
+# checks exactly that remainder for write access. On success the next row
+# starts at the old total plus that remainder. No assumption for userOk
+# on the requested size, any other address, or a read-only permission.
+def NamedPrefixLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (vectors row count total n ptr : V) (P : R -> Prop)
+    (resume : P (scan (plus row (lit 0x10)) (sat count (lit 0x1))
+      (plus total (sat (lit 0x10000) total)) (lit 0x1)))
+    (more : forall (t f : R), P f -> P (eq count (lit 0x0) t f))
+    (length : forall (k : V -> R), P (k n) -> P (read64 row (lit 0x8) k))
+    (nonempty : forall (t f : R), P f -> P (eq n (lit 0x0) t f))
+    (wide : forall (t f : R), P t -> P (lt (sat (lit 0x10000) total) n t f))
+    (nonzero : forall (t f : R), P f -> P (eq (lit 0x1) (lit 0x0) t f))
+    (positive : forall (t f : R), P t -> P (lt n (lit 0x8000000000000000) t f))
+    (space : forall (t f : R), P f -> P (eq (sat (lit 0x10000) total) (lit 0x0) t f))
+    (base : forall (k : V -> R), P (k ptr) -> P (read64 row (lit 0x0) k))
+    (writable : forall (k : V -> R), P (k (lit 0x1)) ->
+      P (userOk ptr (sat (lit 0x10000) total) (lit 0x1) k)),
+  P (JNI2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    copyBytes userOk scan vectors row count total (lit 0x1))
+
+theorem NamedPrefixChecked : NamedPrefixLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (vectors row count total n ptr : V) (P : R -> Prop)
+    (resume : P (scan (plus row (lit 0x10)) (sat count (lit 0x1))
+      (plus total (sat (lit 0x10000) total)) (lit 0x1)))
+    (more : forall (t f : R), P f -> P (eq count (lit 0x0) t f))
+    (length : forall (k : V -> R), P (k n) -> P (read64 row (lit 0x8) k))
+    (nonempty : forall (t f : R), P f -> P (eq n (lit 0x0) t f))
+    (wide : forall (t f : R), P t -> P (lt (sat (lit 0x10000) total) n t f))
+    (nonzero : forall (t f : R), P f -> P (eq (lit 0x1) (lit 0x0) t f))
+    (positive : forall (t f : R), P t -> P (lt n (lit 0x8000000000000000) t f))
+    (space : forall (t f : R), P f -> P (eq (sat (lit 0x10000) total) (lit 0x0) t f))
+    (base : forall (k : V -> R), P (k ptr) -> P (read64 row (lit 0x0) k))
+    (writable : forall (k : V -> R), P (k (lit 0x1)) ->
+      P (userOk ptr (sat (lit 0x10000) total) (lit 0x1) k)) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let room := sat (lit 0x10000) total;
+  let large := ret (wrap z (lit 0x5a));
+  let fault := ret (wrap z (lit 0xe));
+  let next := fun (sum : V) => scan (plus row (lit 0x10)) (sat count one) sum one;
+  let check := fun (size ok : V) => eq ok z fault (next (plus total size));
+  let address := fun (size p : V) => userOk p size one (check size);
+  let span := fun (size : V) => read64 row z (address size);
+  let clip := eq room z (next total) (span room);
+  let valid := fun (size : V) => lt size (lit 0x8000000000000000) clip large;
+  let over := fun (size : V) => eq one z large (valid size);
+  let pick := fun (size : V) => lt room size (over size) (span size);
+  let step := fun (size : V) => eq size z (next total) (pick size);
+  let checked := writable (check room) (nonzero fault (next (plus total room)) resume);
+  let clipped := space (next total) (span room) (base (address room) checked);
+  more (ret total) (read64 row (lit 0x8) step) (length step
+    (nonempty (next total) (pick n) (wide (over n) (span n)
+      (nonzero large (valid n) (positive clip large clipped)))))
+
+# Once the transfer reports an error or retry (unsigned result above total),
+# no scatter or output field writes are needed to establish P. The only
+# copy rule admitted is the pre-transfer gather in the send branch.
+def NamedRetryLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (gate : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (unixMsg : V -> V -> V -> V -> (V -> R) -> R)
+    (move gather userOk : V -> V -> V -> (V -> R) -> R)
+    (lookup : V -> V -> V -> R)
+    (payload : V -> V -> V -> V -> R)
+    (desc hdr writing flags : V)
+    (P : R -> Prop)
+    (input : forall (offset : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read64 hdr offset k))
+    (snapshot : forall (vec count : V) (k : V -> R), (forall (n : V), P (k n)) ->
+      P (gather vec count writing k))
+    (bounded : forall (n : V) (next : R), P next ->
+      P (lt (lit 0x10000) n (ret n) next))
+    (prepare : forall (count n : V) (next : R), P next ->
+      P (eq writing (lit 0x0) next (move count n writing (fun (ignored : V) => next))))
+    (above : V -> V -> Prop)
+    (result : forall (rc : V), P (ret rc))
+    (short : forall (n rc : V) (t f : R), above rc n -> P t -> P (lt n rc t f))
+    (failed : forall (n : V) (k : V -> R), (forall (rc : V), above rc n -> P (k rc)) ->
+      P (transfer desc (lit 0x0) n writing (bor flags (lit 0x80000000)) k)),
+  P (JFM2p V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    fdEntry gate transfer unixMsg move gather userOk lookup payload desc hdr writing flags)
+
+theorem NamedRetryChecked : NamedRetryLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (gate : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (unixMsg : V -> V -> V -> V -> (V -> R) -> R)
+    (move gather userOk : V -> V -> V -> (V -> R) -> R)
+    (lookup : V -> V -> V -> R)
+    (payload : V -> V -> V -> V -> R)
+    (desc hdr writing flags : V)
+    (P : R -> Prop)
+    (input : forall (offset : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read64 hdr offset k))
+    (snapshot : forall (vec count : V) (k : V -> R), (forall (n : V), P (k n)) ->
+      P (gather vec count writing k))
+    (bounded : forall (n : V) (next : R), P next ->
+      P (lt (lit 0x10000) n (ret n) next))
+    (prepare : forall (count n : V) (next : R), P next ->
+      P (eq writing (lit 0x0) next (move count n writing (fun (ignored : V) => next))))
+    (above : V -> V -> Prop)
+    (result : forall (rc : V), P (ret rc))
+    (short : forall (n rc : V) (t f : R), above rc n -> P t -> P (lt n rc t f))
+    (failed : forall (n : V) (k : V -> R), (forall (rc : V), above rc n -> P (k rc)) ->
+      P (transfer desc (lit 0x0) n writing (bor flags (lit 0x80000000)) k)) =>
+  let z := lit 0x0;
+  let success := fun (count rc : V) => eq writing z
+    (move count rc writing (fun (ignored : V) =>
+      write64 hdr (lit 0x28) z (write32 hdr (lit 0x30) z (ret rc)))) (ret rc);
+  let finish := fun (count n rc : V) => lt n rc (ret rc) (success count rc);
+  let exchange := fun (count n : V) => transfer desc z n writing (bor flags (lit 0x80000000))
+    (finish count n);
+  let ready := fun (count n : V) => eq writing z (exchange count n)
+    (move count n writing (fun (ignored : V) => exchange count n));
+  let route := fun (count n : V) => lt (lit 0x10000) n (ret n) (ready count n);
+  let freeze := fun (vec count : V) => gather vec count writing (route count);
+  input (lit 0x10) (fun (vec : V) => read64 hdr (lit 0x18) (freeze vec))
+    (fun (vec : V) => input (lit 0x18) (freeze vec) (fun (count : V) =>
+      snapshot vec count (route count) (fun (n : V) => bounded n (ready count n)
+        (prepare count n (exchange count n) (failed n (finish count n)
+          (fun (rc : V) (h : above rc n) => short n rc (ret rc) (success count rc) h (result rc)))))))

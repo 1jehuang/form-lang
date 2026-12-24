@@ -1,0 +1,327 @@
+import FdHandleLaw
+import FdSealLaw
+import LiveInput
+import DeviceLaw
+
+system implements Architecture
+# Serialized kernel callers supply a disjoint, validated kernel span for n > 0.
+space twinPage 16384
+space deviceRecord 16432
+
+proc devIO op a b n buf
+local p v data rc
+p = addr burstEnabled
+v = load8 p
+if v == 0 goto disabled
+p = addr arena
+v = load64 p 48
+if v != 0 goto disabled
+if n > 16384 goto invalid
+if n == 0 goto header
+if buf == 0 goto invalid
+if op == 2 goto header
+if op == 18 goto header
+if op == 22 goto header
+if op == 4 goto header
+if op != 17 goto invalid
+header:
+p = addr deviceRecord
+v = 0x314f49444d524f46
+store64 p v
+store64 p op 8
+store64 p a 16
+store64 p b 24
+store64 p n 32
+v = 0 -% 5
+store64 p v 40
+data = p + 48
+if n == 0 goto send
+if op == 4 goto stage
+if op != 17 goto send
+stage:
+call kCopy data buf n
+send:
+v = p | 0x80000000
+call burstBytes v
+rc = load64 p 40
+if op == 2 goto receive
+if op == 18 goto receive
+if op != 22 goto done
+receive:
+if rc == 0 goto done
+if rc > 0x7fffffffffffffff goto done
+if rc > n goto excessive
+call kCopy buf data rc
+done:
+return rc
+excessive:
+v = 0 -% 5
+return v
+invalid:
+v = 0 -% 22
+return v
+disabled:
+v = 0 -% 38
+return v
+end
+
+proc twinDoor op
+local p v
+p = addr burstEnabled
+v = load8 p
+if v == 0 goto disabled
+p = addr arena
+v = load64 p 48
+if v != 0 goto disabled
+p = addr twinPage
+store64 p op
+store64 p 0 32
+v = p | 0xc0000000
+call burstBytes v
+v = load64 p 32
+return v
+disabled:
+return 0
+end
+
+# pos == UINT64_MAX denotes sequential I/O. Caller rejects negative offsets.
+proc fdTransfer desc buf count writing pos
+local kind node off data size next tmp err flags
+kind = load64 desc 24
+if kind == 22 goto procTransfer
+if kind != 19 goto ordinaryIO
+if pos < 0x8000000000000000 goto pipe
+goto invalid
+procTransfer:
+err = call procIO desc buf count writing pos
+return err
+ordinaryIO:
+if kind == 13 goto invalid
+if kind == 15 goto invalid
+node = load64 desc
+off = pos
+if pos < 0x8000000000000000 goto positioned
+off = load64 desc 8
+goto start
+positioned:
+if kind == 17 goto start
+if kind == 18 goto start
+if kind >= 5 goto pipe
+if kind == 1 goto pipe
+if kind == 2 goto pipe
+start:
+if kind != 0 goto device
+data = load64 node 8
+if data == 0 goto isdir
+if count == 0 goto eof
+size = load64 node 16
+if writing != 0 goto output
+source:
+if off >= size goto eof
+tmp = size - off
+if count <= tmp goto input
+count = tmp
+input:
+tmp = call userOk buf count 1
+if tmp == 0 goto fault
+data = data + off
+call kCopy buf data count
+call watchEvent node 1
+goto advance
+output:
+err = call memWrite node
+if err != 0 goto failure
+flags = load64 desc 16
+tmp = flags & 1024
+if tmp == 0 goto checksize
+off = size
+checksize:
+if off >= 67108864 goto large
+tmp = 67108864 - off
+if count <= tmp goto validate
+count = tmp
+validate:
+tmp = call userOk buf count 0
+if tmp == 0 goto fault
+next = off + count
+if next <= size goto copy
+err = call fdResize node next
+if err != 0 goto failure
+data = load64 node 8
+copy:
+data = data + off
+call kCopy data buf count
+call watchEvent node 2
+advance:
+if pos < 0x8000000000000000 goto done
+next = off + count
+store64 desc next 8
+done:
+return count
+device:
+if kind == 23 goto pipeIO
+if kind == 20 goto ttyIO
+if kind == 21 goto ttyIO
+if kind == 17 goto zeros
+if kind == 18 goto fullIO
+if kind == 12 goto signalIO
+if kind == 14 goto notifyIO
+if kind == 24 goto postIO
+if kind == 25 goto nlIO
+if kind == 16 goto udpIO
+if kind == 11 goto loopback
+if kind == 10 goto clock
+if kind == 9 goto stream
+if kind >= 7 goto eventIO
+if kind >= 5 goto pipeIO
+if count == 0 goto eof
+if writing != 0 goto send
+if kind == 1 goto stdin
+if kind != 4 goto eof
+tmp = call userOk buf count 1
+if tmp == 0 goto fault
+tmp = call getEntropy buf count
+if tmp != 0 goto done
+ioError:
+err = 0 -% 5
+return err
+fullIO:
+if writing == 0 goto zeros
+err = 0 -% 28
+return err
+zeros:
+if count == 0 goto eof
+if writing != 0 goto send
+tmp = call userOk buf count 1
+if tmp == 0 goto fault
+call kZero buf count
+return count
+stdin:
+tmp = addr arena
+tmp = load64 tmp 48
+if tmp == 1 goto live
+size = call imageInputSize
+data = call imageInput
+goto source
+send:
+tmp = call userOk buf count 0
+if tmp == 0 goto fault
+if kind == 3 goto done
+if kind == 17 goto done
+# Never use the console read cursor as a channel. fdIO checks write access.
+if kind == 2 goto consoleEmit
+if kind != 1 goto unsupported
+off = 1
+consoleEmit:
+if count > 16384 goto unsupported
+tmp = call PayloadChannel off
+if tmp == 0 goto unsupported
+call emitBytes off buf count
+return count
+invalid:
+err = 0 -% 22
+return err
+postIO:
+err = call postIO desc buf count writing
+return err
+nlIO:
+err = call nlIO desc buf count writing
+return err
+udpIO:
+err = call udpIO desc buf count writing
+return err
+ttyIO:
+err = call ptyIO desc buf count writing
+return err
+notifyIO:
+err = call watchIO desc buf count writing
+return err
+signalIO:
+err = call sdIO desc buf count writing
+return err
+loopback:
+err = call flowIO desc buf count writing
+return err
+clock:
+err = call timerIO desc buf count writing
+return err
+stream:
+err = call localIO desc buf count writing
+return err
+eventIO:
+err = call eventIO desc buf count writing
+return err
+pipeIO:
+err = call pipeIO desc buf count writing
+return err
+eof:
+return 0
+pipe:
+err = 0 -% 29
+return err
+unsupported:
+err = 0 -% 95
+return err
+large:
+err = 0 -% 27
+return err
+fault:
+err = 0 -% 14
+return err
+isdir:
+err = 0 -% 21
+failure:
+return err
+live:
+# A nonempty sequential read only. Validate the entire requested prefix
+# before consuming input. The monitor fills burstRecord while the CPU is stopped.
+if count <= 4096 goto request
+count = 4096
+request:
+tmp = call userOk buf count 1
+if tmp == 0 goto fault
+tmp = 0xf1000000 + count
+call burstBytes tmp
+data = addr burstRecord
+err = load64 data
+# An unsigned comparison also excludes all errors from kCopy.
+if err > count goto liveError
+if err == 0 goto received
+data = data + 8
+call kCopy buf data err
+received:
+return err
+liveError:
+if err != 0xfffffffffffffff5 goto ioError
+flags = load64 desc 16
+tmp = flags & 2048
+if tmp != 0 goto received
+return 0xfffffffffffff000
+end
+
+proc fdInputCount desc dst
+local p value ok
+ok = call userOk dst 4 1
+if ok == 0 goto fault
+p = addr arena
+p = load64 p 48
+if p == 1 goto live
+value = call imageInputSize
+p = load64 desc 8
+value = value - p
+goto publish
+live:
+call burstBytes 0xf1100000
+p = addr burstRecord
+value = load64 p
+if value > 0x7fffffff goto io
+publish:
+store32 dst value
+return 0
+io:
+value = 0 -% 5
+return value
+fault:
+value = 0 -% 14
+return value
+end

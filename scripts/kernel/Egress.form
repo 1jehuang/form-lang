@@ -1,0 +1,306 @@
+import EgressLaw
+import EgressGuard
+import EgressBudget
+system implements BanksProfile
+# Single-threaded Linux x86-64 monitor, one process lifetime per guest.
+# No guest address is a host pointer. Grants are immutable after argv.
+space ngGrants 64
+space ngParse 4
+space ngPool 256
+space ngAttempts 8
+space ngBytes 8
+space ngPeer 16
+space ngActual 24
+space ngPoll 8
+space ngMsg 72
+
+proc ngValid ip port
+local first
+if ip > 0xffffffff goto bad
+if port == 0 goto bad
+if port > 65535 goto bad
+first = ip & 255
+if first == 0 goto bad
+if first >= 224 goto bad
+if first != 127 goto ok
+if ip != 0x0200007f goto bad
+ok:
+return 1
+bad:
+return 0
+end
+
+# Find exact match or (only at startup) append to dense grant prefix.
+proc ngPermit ip port add
+local p i t diff
+t = call ngValid ip port
+if t == 0 goto bad
+p = addr ngGrants
+i = 0
+loop:
+t = load32 p
+if t == 0 goto empty
+diff = t ^ ip
+t = load32 p 4
+t = t ^ port
+diff = diff | t
+t = call NetMatch diff
+if t == 0 goto next
+if add != 0 goto bad
+return 1
+next:
+p = p + 8
+i = i + 1
+if i < 8 goto loop
+bad:
+return 0
+empty:
+if add != 1 goto bad
+store32 p ip
+store32 p port 4
+return 1
+end
+
+proc netGrant text
+local i c value p ip t
+p = addr ngParse
+i = 0
+field:
+c = load8 text
+if c < 48 goto bad
+if c > 57 goto bad
+value = c - 48
+text = text + 1
+more:
+c = load8 text
+if c < 48 goto delim
+if c > 57 goto delim
+if value == 0 goto bad
+value = value * 10
+c = c - 48
+value = value + c
+if value > 65535 goto bad
+text = text + 1
+goto more
+delim:
+if i == 4 goto port
+if value > 255 goto bad
+store8 p value
+p = p + 1
+i = i + 1
+text = text + 1
+if i == 4 goto colon
+if c == 46 goto field
+goto bad
+colon:
+if c == 58 goto field
+bad:
+return 0
+port:
+if c != 0 goto bad
+p = addr ngParse
+ip = load32 p
+t = call ngPermit ip value 1
+return t
+end
+
+# POLLIN|POLLOUT|POLLRDHUP for normal polls; only POLLOUT on connect.
+proc ngReady fd events ms
+local p r t
+p = addr ngPoll
+store32 p fd
+store32 p events 4
+r = call runSys p 1 ms 0 7
+if r == 0 goto done
+if r >= 0xfffffffffffff001 goto done
+if r != 1 goto bad
+r = load16 p 6
+if r == 0 goto bad
+t = events | 24
+t = t & r
+if t == r goto done
+bad:
+r = 0 -% 5
+done:
+return r
+end
+
+proc ngConnect ip port
+local slot i t count handle fd p q r u
+r = call ngPermit ip port 0
+if r == 0 goto denied
+authorized:
+slot = addr ngPool
+i = 0
+loop:
+t = load64 slot
+if t == 0 goto found
+slot = slot + 16
+i = i + 1
+if i < 16 goto loop
+full:
+r = 0 -% 24
+return r
+denied:
+r = 0 -% 101
+return r
+found:
+count = addr ngAttempts
+handle = load64 count
+if handle >= 64 goto full
+handle = handle + 1
+store64 count handle
+fd = call runSys 2 0x80801 6 0 41
+if fd > 2147483647 goto failed
+# Verify O_NONBLOCK and FD_CLOEXEC independently.
+t = call runSys fd 3 0 0 72
+if t > 2147483647 goto broken
+t = t & 2048
+if t == 0 goto broken
+t = call runSys fd 1 0 0 72
+if t != 1 goto broken
+p = addr ngPeer
+store16 p 2
+t = port >> 8
+store8 p t 2
+store8 p port 3
+store32 p ip 4
+r = call runSys fd p 16 0 42
+if r == 0 goto verify
+t = 0 -% 115
+if r != t goto closeIt
+r = call ngReady fd 4 1000
+if r >= 0xfffffffffffff001 goto closeIt
+if r == 0 goto timeout
+if r != 4 goto refused
+verify:
+# Four-argument runSys cannot use getsockopt. Require connected state
+# and the exact family, port and address from getpeername instead.
+q = addr ngActual
+u = q + 16
+store32 u 16
+r = call runSys fd q u 0 52
+if r != 0 goto closeIt
+t = load32 u
+if t != 16 goto broken
+t = load64 q
+u = load64 p
+if t != u goto broken
+store64 slot fd 8
+store64 slot handle
+return handle
+failed:
+if fd >= 0xfffffffffffff001 goto errno
+fd = 0 -% 5
+errno:
+return fd
+refused:
+r = 0 -% 111
+goto closeIt
+timeout:
+r = 0 -% 110
+goto closeIt
+broken:
+r = 0 -% 5
+closeIt:
+# Never turn a malformed positive syscall result into a live handle.
+if r >= 0xfffffffffffff001 goto cleanup
+r = 0 -% 5
+cleanup:
+call runSys fd 0 0 0 3
+return r
+end
+
+proc netIO op a b n buf
+local slot i t fd r count used msg vec flags
+t = call NetAllowed op
+if t == 0 goto invalid
+if op == 16 goto connect
+if a == 0 goto stale
+slot = addr ngPool
+i = 0
+loop:
+t = load64 slot
+if t == a goto found
+slot = slot + 16
+i = i + 1
+if i < 16 goto loop
+stale:
+r = 0 -% 9
+return r
+connect:
+if n != 0 goto invalid
+r = call ngConnect a b
+return r
+found:
+fd = load64 slot 8
+t = call NetTransfer op
+if t != 0 goto transfer
+if n != 0 goto invalid
+if op == 20 goto shutdown
+if b != 0 goto invalid
+if op == 21 goto release
+if op != 19 goto invalid
+r = call ngReady fd 8197 0
+if r >= 0xfffffffffffff001 goto releaseError
+return r
+shutdown:
+if b > 2 goto invalid
+r = call runSys fd b 0 0 48
+return r
+release:
+store64 slot 0
+r = call runSys fd 0 0 0 3
+return r
+releaseError:
+store64 slot 0
+call runSys fd 0 0 0 3
+return r
+invalid:
+r = 0 -% 22
+return r
+transfer:
+if b != 0 goto invalid
+if n == 0 goto invalid
+if n > 16384 goto invalid
+if buf == 0 goto invalid
+count = addr ngBytes
+used = load64 count
+t = 16777216 - used
+if t == 0 goto quota
+if n <= t goto bounded
+n = t
+bounded:
+# Linux msghdr with one fixed iovec. No address or ancillary data.
+msg = addr ngMsg
+vec = msg + 56
+store64 vec buf
+store64 vec n 8
+store64 msg vec 16
+store64 msg 1 24
+store64 msg 0 48
+if op == 17 goto send
+flags = 64
+if op == 18 goto receive
+if op != 22 goto invalid
+flags = 66
+receive:
+r = call runSys fd msg flags 0 47
+goto charge
+send:
+# MSG_NOSIGNAL | MSG_DONTWAIT
+r = call runSys fd msg 16448 0 46
+charge:
+if r >= 0xfffffffffffff001 goto done
+if r > n goto broken
+used = used + r
+store64 count used
+done:
+return r
+broken:
+r = 0 -% 5
+goto releaseError
+quota:
+r = 0 -% 122
+return r
+end

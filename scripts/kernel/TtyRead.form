@@ -1,0 +1,139 @@
+import TtyReadLaw
+
+system implements Architecture
+# desc+8 is private, initialized by ptyOpen. Master hangup is reversible
+# on slave reopen. Never-opened is not hung up. Slave hangup is final.
+proc ptyReady desc
+local h kind mask x
+h = load64 desc 8
+kind = load64 desc 24
+mask = 0
+if kind == 20 goto master
+x = load64 h
+if x == 0 goto hung
+x = load64 h 144
+if x == 0 goto output
+mask = 0x41
+output:
+x = load64 h 152
+if x != 0 goto done
+x = load64 h 120
+if x >= 4096 goto done
+goto writable
+hung:
+return 0x15d
+master:
+x = load64 h 8
+if x != 0 goto input
+x = load64 h 16
+if x == 0 goto input
+mask = 16
+input:
+x = load64 h 120
+if x == 0 goto room
+mask = mask | 0x41
+room:
+x = load64 h 136
+if x >= 4096 goto done
+writable:
+mask = mask | 0x104
+done:
+return mask
+end
+
+# q points at the selected head/count pair. committed includes VEOF.
+# Scan without mutation, including a one-slot lookahead at exactly n:
+# an invisible EOF completes this record without a spurious empty read.
+proc ptyRead desc h master buf n
+local q ring avail head len take x y
+if n == 0 goto zero
+ring = load64 h 40
+if master == 0 goto slave
+q = h + 112
+avail = load64 q 8
+if avail != 0 goto stream
+x = load64 h 8
+if x != 0 goto wait
+x = load64 h 16
+if x == 0 goto wait
+x = 0 -% 5
+return x
+slave:
+x = load64 h
+if x == 0 goto zero
+q = h + 128
+ring = ring + 4096
+avail = load64 q 16
+if avail != 0 goto marked
+x = load8 h 76
+x = x & 2
+if x != 0 goto wait
+x = load8 h 87
+if x == 0 goto zero
+wait:
+x = load64 desc 16
+x = x & 2048
+if x == 0 goto block
+x = 0 -% 11
+return x
+block:
+return 0xfffffffffffff000
+zero:
+return 0
+stream:
+len = n
+if n <= avail goto plain
+len = avail
+plain:
+take = len
+goto deliver
+marked:
+head = load64 q
+len = 0
+scan:
+take = len
+if len >= avail goto deliver
+x = head + len
+x = x & 4095
+x = ring + x
+x = load8 x 4096
+if x == 2 goto eof
+if len >= n goto deliver
+len = len + 1
+if x == 0 goto scan
+take = len
+goto deliver
+eof:
+take = len + 1
+deliver:
+head = load64 q
+if len == 0 goto consume
+x = call userOk buf len 1
+if x == 0 goto fault
+x = 4096 - head
+if x <= len goto split
+x = len
+split:
+y = ring + head
+call kCopy buf y x
+if x == len goto consume
+y = buf + x
+x = len - x
+call kCopy y ring x
+consume:
+head = head + take
+head = head & 4095
+store64 q head
+x = load64 q 8
+x = x - take
+store64 q x 8
+if master != 0 goto done
+x = load64 q 16
+x = x - take
+store64 q x 16
+done:
+return len
+fault:
+x = 0 -% 14
+return x
+end

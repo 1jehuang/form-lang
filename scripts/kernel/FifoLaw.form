@@ -1,0 +1,476 @@
+import FifoFlow
+
+# Guarded traces of the checked procedures, not of a separate queue model.
+# Judgments are abstract over the memory and task interpreters. Assume
+# serialized execution, positive unique inode handles, live task slots,
+# nonwrapping partner epochs, correct fdInstall/fdEntry and ref counts.
+# In particular a pending open holds one counted reservation until either
+# cancellation, failure to install, or transfer to a live description.
+
+# The read, write and bidirectional routes carry their owner checks into lookup.
+# FifoAdmissionLaw
+def LFA : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fifoArrive : V -> V -> V -> (V -> R) -> R)
+    (fifoBind : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fifoFind : V -> (V -> R) -> R)
+    (fifoWaitSlot : V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (lookup : V -> V -> V -> V -> R)
+    (block : V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> R)
+    (num node flags : V)
+    (S : R -> Prop) (bits : V) (File Mode Writer Reading Reader Both MayRead MayWrite : Prop)
+    (directory : forall (a b : R), (File -> S a) -> S b -> S (eq (band flags (lit 0x10000)) (lit 0x0) a b))
+    (access : forall (a b : R), S a -> (Mode -> S b) -> S (eq (band flags (lit 0x3)) (lit 0x3) a b))
+    (inode : forall (k : V -> R), S (k bits) -> S (read64 node (lit 0x20) k))
+    (writing : forall (a b : R), (Writer -> S a) -> (Reading -> S b) -> S (eq (band flags (lit 0x3)) (lit 0x1) a b))
+    (reading : forall (a b : R), (Reader -> S a) -> (Both -> S b) -> S (eq (band flags (lit 0x3)) (lit 0x0) a b))
+    (readable : forall (a b : R), S a -> (MayRead -> S b) -> S (eq (band bits (lit 0x100)) (lit 0x0) a b))
+    (writable : forall (a b : R), S a -> (MayWrite -> S b) -> S (eq (band bits (lit 0x80)) (lit 0x0) a b))
+    (deny : S (ret (wrap (lit 0x0) (lit 0xd)))) (badMode : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (notDir : S (ret (wrap (lit 0x0) (lit 0x14))))
+    (r : File -> Mode -> Reading -> MayRead -> Reader -> S (lookup num node flags (band flags (lit 0x3))))
+    (w : File -> Mode -> Writer -> MayWrite -> S (lookup num node flags (band flags (lit 0x3))))
+    (rw : File -> Mode -> Reading -> MayRead -> Both -> MayWrite -> S (lookup num node flags (band flags (lit 0x3)))),
+    S (PFO3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      fifoArrive fifoBind fifoFind fifoWaitSlot taskSelf lookup block publish num node flags)
+
+theorem FifoAdmission : LFA :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fifoArrive : V -> V -> V -> (V -> R) -> R)
+    (fifoBind : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fifoFind : V -> (V -> R) -> R)
+    (fifoWaitSlot : V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (lookup : V -> V -> V -> V -> R)
+    (block : V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> R)
+    (num node flags : V)
+    (S : R -> Prop) (bits : V) (File Mode Writer Reading Reader Both MayRead MayWrite : Prop)
+    (directory : forall (a b : R), (File -> S a) -> S b -> S (eq (band flags (lit 0x10000)) (lit 0x0) a b))
+    (access : forall (a b : R), S a -> (Mode -> S b) -> S (eq (band flags (lit 0x3)) (lit 0x3) a b))
+    (inode : forall (k : V -> R), S (k bits) -> S (read64 node (lit 0x20) k))
+    (writing : forall (a b : R), (Writer -> S a) -> (Reading -> S b) -> S (eq (band flags (lit 0x3)) (lit 0x1) a b))
+    (reading : forall (a b : R), (Reader -> S a) -> (Both -> S b) -> S (eq (band flags (lit 0x3)) (lit 0x0) a b))
+    (readable : forall (a b : R), S a -> (MayRead -> S b) -> S (eq (band bits (lit 0x100)) (lit 0x0) a b))
+    (writable : forall (a b : R), S a -> (MayWrite -> S b) -> S (eq (band bits (lit 0x80)) (lit 0x0) a b))
+    (deny : S (ret (wrap (lit 0x0) (lit 0xd)))) (badMode : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (notDir : S (ret (wrap (lit 0x0) (lit 0x14))))
+    (r : File -> Mode -> Reading -> MayRead -> Reader -> S (lookup num node flags (band flags (lit 0x3))))
+    (w : File -> Mode -> Writer -> MayWrite -> S (lookup num node flags (band flags (lit 0x3))))
+    (rw : File -> Mode -> Reading -> MayRead -> Both -> MayWrite -> S (lookup num node flags (band flags (lit 0x3)))) =>
+    let z := lit 0x0;
+    let m := band flags (lit 0x3);
+    let denied := ret (wrap z (lit 0xd));
+    let run := lookup num node flags m;
+    let write := fun (v : V) => eq (band v (lit 0x80)) z denied run;
+    let read := fun (v : V) => eq (band v (lit 0x100)) z denied (eq m z run (write v));
+    let guard := fun (v : V) => eq m (lit 0x1) (write v) (read v);
+    let open := read64 node (lit 0x20) guard;
+    let bad := ret (wrap z (lit 0x16));
+    directory (eq m (lit 0x3) bad open) (ret (wrap z (lit 0x14))) (fun (f : File) =>
+      access bad open badMode (fun (mOk : Mode) => inode guard (writing (write bits) (read bits)
+        (fun (wr : Writer) => writable denied run deny (w f mOk wr))
+        (fun (rd : Reading) => readable denied (eq m z run (write bits)) deny (fun (mr : MayRead) =>
+          reading run (write bits) (r f mOk rd mr) (fun (b : Both) => writable denied run deny (rw f mOk rd mr b))))))) notDir
+
+# Save the peer epoch and flags after reserving, before publishing the nonzero wait slot.
+# FifoPendingLaw
+def LFP3 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fifoArrive : V -> V -> V -> (V -> R) -> R)
+    (fifoBind : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fifoFind : V -> (V -> R) -> R)
+    (fifoWaitSlot : V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (lookup : V -> V -> V -> V -> R)
+    (block : V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> R)
+    (node flags mode p now : V)
+    (S Charged Saved Snapshot Visible : R -> Prop) (self slot : V)
+    (owner : forall (k : V -> R), S (k self) -> S (taskSelf k))
+    (locate : forall (k : V -> R), S (k slot) -> S (fifoWaitSlot self k))
+    (reserve : forall (a : R), Charged a -> S (fifoArrive p node mode (fun (u : V) => a)))
+    (save : forall (a : R), Saved a -> Charged (write64 slot (lit 0x8) flags a))
+    (snap : forall (a : R), Snapshot a -> Saved (write64 slot (lit 0x10) now a))
+    (mark : forall (a : R), Visible a -> Snapshot (write64 slot (lit 0x0) p a))
+    (sleep : Visible (ret (lit 0xfffffffffffff000))),
+    S (JFO2b V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      fifoArrive fifoBind fifoFind fifoWaitSlot taskSelf lookup block publish node flags mode p now)
+
+theorem FifoPending : LFP3 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fifoArrive : V -> V -> V -> (V -> R) -> R)
+    (fifoBind : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fifoFind : V -> (V -> R) -> R)
+    (fifoWaitSlot : V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (lookup : V -> V -> V -> V -> R)
+    (block : V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> R)
+    (node flags mode p now : V)
+    (S Charged Saved Snapshot Visible : R -> Prop) (self slot : V)
+    (owner : forall (k : V -> R), S (k self) -> S (taskSelf k))
+    (locate : forall (k : V -> R), S (k slot) -> S (fifoWaitSlot self k))
+    (reserve : forall (a : R), Charged a -> S (fifoArrive p node mode (fun (u : V) => a)))
+    (save : forall (a : R), Saved a -> Charged (write64 slot (lit 0x8) flags a))
+    (snap : forall (a : R), Snapshot a -> Saved (write64 slot (lit 0x10) now a))
+    (mark : forall (a : R), Visible a -> Snapshot (write64 slot (lit 0x0) p a))
+    (sleep : Visible (ret (lit 0xfffffffffffff000))) =>
+    let wait := ret (lit 0xfffffffffffff000);
+    let set := fun (s : V) => write64 s (lit 0x0) p wait;
+    let stamp := fun (s : V) => write64 s (lit 0x10) now (set s);
+    let record := fun (s : V) => write64 s (lit 0x8) flags (stamp s);
+    let hold := fun (s : V) => fifoArrive p node mode (fun (ignored : V) => record s);
+    owner (fun (t : V) => fifoWaitSlot t hold) (locate hold
+      (reserve (record slot) (save (stamp slot) (snap (set slot) (mark wait sleep)))))
+
+# Only a successful direct install can charge a reader or writer.
+# FifoImmediateLaw
+def LFI2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fifoArrive : V -> V -> V -> (V -> R) -> R)
+    (fifoBind : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fifoFind : V -> (V -> R) -> R)
+    (fifoWaitSlot : V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (lookup : V -> V -> V -> V -> R)
+    (block : V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> R)
+    (num node flags mode p now : V)
+    (S : R -> Prop) (rc : V) (OK Err : Prop)
+    (attempt : forall (k : V -> R), S (k rc) -> S (fifoBind num node flags p now k))
+    (test : forall (a b : R), (OK -> S a) -> (Err -> S b) -> S (lt rc (lit 0x100) a b))
+    (live : OK -> S (fifoArrive p node mode (fun (u : V) => ret rc))) (error : Err -> S (ret rc)),
+    S (JFO2p V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      fifoArrive fifoBind fifoFind fifoWaitSlot taskSelf lookup block publish num node flags mode p now)
+
+theorem FifoImmediate : LFI2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fifoArrive : V -> V -> V -> (V -> R) -> R)
+    (fifoBind : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fifoFind : V -> (V -> R) -> R)
+    (fifoWaitSlot : V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (lookup : V -> V -> V -> V -> R)
+    (block : V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> R)
+    (num node flags mode p now : V)
+    (S : R -> Prop) (rc : V) (OK Err : Prop)
+    (attempt : forall (k : V -> R), S (k rc) -> S (fifoBind num node flags p now k))
+    (test : forall (a b : R), (OK -> S a) -> (Err -> S b) -> S (lt rc (lit 0x100) a b))
+    (live : OK -> S (fifoArrive p node mode (fun (u : V) => ret rc))) (error : Err -> S (ret rc)) =>
+    let add := fun (v : V) => fifoArrive p node mode (fun (u : V) => ret v);
+    attempt (fun (v : V) => lt v (lit 0x100) (add v) (ret v)) (test (add rc) (ret rc) live error)
+
+# The ring and poll epoch are written only after successful kind-23 creation in a bounded slot.
+# FifoInstalledLaw
+def LFI3 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (fifoCookie : V -> (V -> R) -> R)
+    (num node flags p epoch : V)
+    (S : R -> Prop) (rc desc cell : V) (Free Live : Prop)
+    (bound : forall (a : R), (Free -> S a) -> S (lt num (lit 0x100) a (ret num)))
+    (install : forall (k : V -> R), Free -> S (k rc) -> S (fdInstall num node flags (lit 0x17) k))
+    (status : forall (a : R), (Live -> S a) -> S (lt rc (lit 0x100) a (ret rc)))
+    (entry : forall (k : V -> R), Free -> Live -> S (k desc) -> S (fdEntry num k))
+    (link : forall (a : R), Live -> S a -> S (write64 desc (lit 0x8) p a))
+    (observe : forall (k : V -> R), Live -> S (k cell) -> S (fifoCookie desc k))
+    (stamp : Live -> S (write64 cell (lit 0x0) epoch (ret rc))),
+    S (PFB V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      fdEntry fdInstall fifoCookie num node flags p epoch)
+
+theorem FifoInstalled : LFI3 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (fifoCookie : V -> (V -> R) -> R)
+    (num node flags p epoch : V)
+    (S : R -> Prop) (rc desc cell : V) (Free Live : Prop)
+    (bound : forall (a : R), (Free -> S a) -> S (lt num (lit 0x100) a (ret num)))
+    (install : forall (k : V -> R), Free -> S (k rc) -> S (fdInstall num node flags (lit 0x17) k))
+    (status : forall (a : R), (Live -> S a) -> S (lt rc (lit 0x100) a (ret rc)))
+    (entry : forall (k : V -> R), Free -> Live -> S (k desc) -> S (fdEntry num k))
+    (link : forall (a : R), Live -> S a -> S (write64 desc (lit 0x8) p a))
+    (observe : forall (k : V -> R), Live -> S (k cell) -> S (fifoCookie desc k))
+    (stamp : Live -> S (write64 cell (lit 0x0) epoch (ret rc))) =>
+    let save := fun (v c : V) => write64 c (lit 0x0) epoch (ret v);
+    let hold := fun (v d : V) => write64 d (lit 0x8) p (fifoCookie d (save v));
+    let result := fun (v : V) => lt v (lit 0x100) (fdEntry num (hold v)) (ret v);
+    bound (fdInstall num node flags (lit 0x17) result) (fun (f : Free) =>
+      install result f (status (fdEntry num (hold rc)) (fun (l : Live) =>
+        entry (hold rc) f l (link (fifoCookie desc (save rc)) l (observe (save rc) l (stamp l))))))
+
+# An unchanged peer epoch sleeps. Otherwise clear once, preserve the inode and undo only a failed bind.
+# FifoTransferLaw
+def LFT : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fifoBind : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fifoLeave : V -> V -> (V -> R) -> R)
+    (fifoWaitSlot : V -> (V -> R) -> R)
+    (compare : V -> V -> V -> V -> V -> R)
+    (slot p flags before now : V)
+    (S Consume : R -> Prop) (node num rc : V) (Changed Success Failed : Prop)
+    (gate : forall (a : R), (Changed -> S a) -> S (eq now before (ret (lit 0xfffffffffffff000)) a))
+    (clear : forall (a : R), Changed -> Consume a -> S (write64 slot (lit 0x0) (lit 0x0) a))
+    (identity : forall (k : V -> R), Consume (k node) -> Consume (read64 p (lit 0x10038) k))
+    (fresh : forall (k : V -> R), Consume (k num) -> Consume (fdFree (lit 0x0) k))
+    (bind : forall (k : V -> R), Consume (k rc) -> Consume (fifoBind num node flags p (lit 0x0) k))
+    (branch : forall (a b : R), (Success -> Consume a) -> (Failed -> Consume b) -> Consume (lt rc (lit 0x100) a b))
+    (commit : Success -> Consume (ret rc))
+    (rollback : Failed -> Consume (fifoLeave p flags (fun (u : V) => ret rc))),
+    S (JFR4c V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      fdFree fifoBind fifoLeave fifoWaitSlot compare slot p flags before now)
+
+theorem FifoTransfer : LFT :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fifoBind : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fifoLeave : V -> V -> (V -> R) -> R)
+    (fifoWaitSlot : V -> (V -> R) -> R)
+    (compare : V -> V -> V -> V -> V -> R)
+    (slot p flags before now : V)
+    (S Consume : R -> Prop) (node num rc : V) (Changed Success Failed : Prop)
+    (gate : forall (a : R), (Changed -> S a) -> S (eq now before (ret (lit 0xfffffffffffff000)) a))
+    (clear : forall (a : R), Changed -> Consume a -> S (write64 slot (lit 0x0) (lit 0x0) a))
+    (identity : forall (k : V -> R), Consume (k node) -> Consume (read64 p (lit 0x10038) k))
+    (fresh : forall (k : V -> R), Consume (k num) -> Consume (fdFree (lit 0x0) k))
+    (bind : forall (k : V -> R), Consume (k rc) -> Consume (fifoBind num node flags p (lit 0x0) k))
+    (branch : forall (a b : R), (Success -> Consume a) -> (Failed -> Consume b) -> Consume (lt rc (lit 0x100) a b))
+    (commit : Success -> Consume (ret rc))
+    (rollback : Failed -> Consume (fifoLeave p flags (fun (u : V) => ret rc))) =>
+    let z := lit 0x0;
+    let undo := fun (r : V) => fifoLeave p flags (fun (ignored : V) => ret r);
+    let status := fun (r : V) => lt r (lit 0x100) (ret r) (undo r);
+    let put := fun (n fd : V) => fifoBind fd n flags p z status;
+    let get := fun (n : V) => fdFree z (put n);
+    let run := read64 p (lit 0x10038) get;
+    gate (write64 slot z z run) (fun (c : Changed) => clear run c (identity get
+      (fresh (put node) (bind status (branch (ret rc) (undo rc) commit rollback)))))
+
+# A pending slot is disarmed before dropping its count. No action at all on an empty slot.
+# FifoCancelledLaw
+def LFC2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fifoLeave : V -> V -> (V -> R) -> R)
+    (fifoWaitSlot : V -> (V -> R) -> R)
+    (t : V)
+    (S : R -> Prop) (slot p flags : V) (Live : Prop)
+    (owner : forall (k : V -> R), S (k slot) -> S (fifoWaitSlot t k))
+    (get : forall (k : V -> R), S (k p) -> S (read64 slot (lit 0x0) k))
+    (pending : forall (a : R), (Live -> S a) -> S (eq p (lit 0x0) (ret (lit 0x0)) a))
+    (saved : forall (k : V -> R), Live -> S (k flags) -> S (read64 slot (lit 0x8) k))
+    (drop : Live -> S (write64 slot (lit 0x0) (lit 0x0) (fifoLeave p flags (fun (u : V) => ret (lit 0x0))))),
+    S (PFA5 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      fifoLeave fifoWaitSlot t)
+
+theorem FifoCancelled : LFC2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fifoLeave : V -> V -> (V -> R) -> R)
+    (fifoWaitSlot : V -> (V -> R) -> R)
+    (t : V)
+    (S : R -> Prop) (slot p flags : V) (Live : Prop)
+    (owner : forall (k : V -> R), S (k slot) -> S (fifoWaitSlot t k))
+    (get : forall (k : V -> R), S (k p) -> S (read64 slot (lit 0x0) k))
+    (pending : forall (a : R), (Live -> S a) -> S (eq p (lit 0x0) (ret (lit 0x0)) a))
+    (saved : forall (k : V -> R), Live -> S (k flags) -> S (read64 slot (lit 0x8) k))
+    (drop : Live -> S (write64 slot (lit 0x0) (lit 0x0) (fifoLeave p flags (fun (u : V) => ret (lit 0x0))))) =>
+    let z := lit 0x0;
+    let undo := fun (s r f : V) => write64 s z z (fifoLeave r f (fun (u : V) => ret z));
+    let check := fun (s r : V) => eq r z (ret z) (read64 s (lit 0x8) (undo s r));
+    owner (fun (s : V) => read64 s z (check s)) (get (check slot)
+      (pending (read64 slot (lit 0x8) (undo slot p)) (fun (l : Live) => saved (undo slot p) l (drop l))))
+
+# The ring owner can disappear only after both counts reach zero and the byte and epoch state resets.
+# FifoReclaimedLaw
+def LFR3 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (check : V -> R)
+    (p : V)
+    (S : R -> Prop) (r w : V) (NoReaders NoWriters : Prop)
+    (readers : forall (k : V -> R), S (k r) -> S (read64 p (lit 0x10) k))
+    (writers : forall (k : V -> R), NoReaders -> S (k w) -> S (read64 p (lit 0x18) k))
+    (first : forall (a : R), (NoReaders -> S a) -> S (eq r (lit 0x0) a (ret (lit 0x0))))
+    (last : forall (a : R), (NoWriters -> S a) -> S (eq w (lit 0x0) a (ret (lit 0x0))))
+    (release : NoReaders -> NoWriters -> S (write64 p (lit 0x0) (lit 0x0)
+      (write64 p (lit 0x8) (lit 0x0) (write64 p (lit 0x10040) (lit 0x0)
+        (write64 p (lit 0x10048) (lit 0x0) (write64 p (lit 0x10038) (lit 0x0) (ret (lit 0x0)))))))),
+    S (JFLc V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      check p)
+
+theorem FifoReclaimed : LFR3 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (check : V -> R)
+    (p : V)
+    (S : R -> Prop) (r w : V) (NoReaders NoWriters : Prop)
+    (readers : forall (k : V -> R), S (k r) -> S (read64 p (lit 0x10) k))
+    (writers : forall (k : V -> R), NoReaders -> S (k w) -> S (read64 p (lit 0x18) k))
+    (first : forall (a : R), (NoReaders -> S a) -> S (eq r (lit 0x0) a (ret (lit 0x0))))
+    (last : forall (a : R), (NoWriters -> S a) -> S (eq w (lit 0x0) a (ret (lit 0x0))))
+    (release : NoReaders -> NoWriters -> S (write64 p (lit 0x0) (lit 0x0)
+      (write64 p (lit 0x8) (lit 0x0) (write64 p (lit 0x10040) (lit 0x0)
+        (write64 p (lit 0x10048) (lit 0x0) (write64 p (lit 0x10038) (lit 0x0) (ret (lit 0x0)))))))) =>
+    let z := lit 0x0;
+    let clear := fun (off : W64) (a : R) => write64 p (lit off) z a;
+    let recycle := clear 0x0 (clear 0x8 (clear 0x10040 (clear 0x10048 (clear 0x10038 (ret z)))));
+    let test := fun (n : V) => eq n z recycle (ret z);
+    let sink := read64 p (lit 0x18) test;
+    readers (fun (n : V) => eq n z sink (ret z)) (first sink (fun (none : NoReaders) =>
+      writers test none (last recycle (release none))))
+
+# A readable endpoint reports HUP only after losing its writers and observing a distinct epoch.
+# FifoHangupLaw
+def LFH : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fifoCookie : V -> (V -> R) -> R)
+    (hangup : V -> V -> V -> V -> R)
+    (output : V -> V -> R)
+    (desc p mode mask : V)
+    (S : R -> Prop) (w cell old now : V) (Empty Live Same Changed : Prop)
+    (count : forall (k : V -> R), S (k w) -> S (read64 p (lit 0x18) k))
+    (guard : forall (a b : R), (Empty -> S a) -> (Live -> S b) -> S (eq w (lit 0x0) a b))
+    (cookie : forall (k : V -> R), Empty -> S (k cell) -> S (fifoCookie desc k))
+    (observed : forall (k : V -> R), S (k old) -> S (read64 cell (lit 0x0) k))
+    (current : forall (k : V -> R), S (k now) -> S (read64 p (lit 0x10048) k))
+    (epoch : forall (a b : R), (Same -> S a) -> (Changed -> S b) -> S (eq old now a b))
+    (online : Live -> S (eq mode (lit 0x0) (ret mask) (output p mask)))
+    (waiting : Same -> S (eq mode (lit 0x0) (ret mask) (output p mask)))
+    (closed : Empty -> Changed -> S (eq mode (lit 0x0) (ret (bor mask (lit 0x10))) (output p (bor mask (lit 0x10))))),
+    S (JFR3h V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      fifoCookie hangup output desc p mode mask)
+
+theorem FifoHangup : LFH :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fifoCookie : V -> (V -> R) -> R)
+    (hangup : V -> V -> V -> V -> R)
+    (output : V -> V -> R)
+    (desc p mode mask : V)
+    (S : R -> Prop) (w cell old now : V) (Empty Live Same Changed : Prop)
+    (count : forall (k : V -> R), S (k w) -> S (read64 p (lit 0x18) k))
+    (guard : forall (a b : R), (Empty -> S a) -> (Live -> S b) -> S (eq w (lit 0x0) a b))
+    (cookie : forall (k : V -> R), Empty -> S (k cell) -> S (fifoCookie desc k))
+    (observed : forall (k : V -> R), S (k old) -> S (read64 cell (lit 0x0) k))
+    (current : forall (k : V -> R), S (k now) -> S (read64 p (lit 0x10048) k))
+    (epoch : forall (a b : R), (Same -> S a) -> (Changed -> S b) -> S (eq old now a b))
+    (online : Live -> S (eq mode (lit 0x0) (ret mask) (output p mask)))
+    (waiting : Same -> S (eq mode (lit 0x0) (ret mask) (output p mask)))
+    (closed : Empty -> Changed -> S (eq mode (lit 0x0) (ret (bor mask (lit 0x10))) (output p (bor mask (lit 0x10))))) =>
+    let z := lit 0x0;
+    let pass := fun (v : V) => eq mode z (ret v) (output p v);
+    let hup := pass (bor mask (lit 0x10));
+    let seen := fun (v n : V) => eq v n (pass mask) hup;
+    let probe := fun (v : V) => read64 p (lit 0x10048) (seen v);
+    let cellRead := fun (c : V) => read64 c z probe;
+    let check := fifoCookie desc cellRead;
+    count (fun (v : V) => eq v z check (pass mask)) (guard check (pass mask) (fun (e : Empty) =>
+      cookie cellRead e (observed probe (current (seen old) (epoch (pass mask) hup waiting (closed e))))) online)
+
+# With stable taskAt(0), ordered live 8 KiB records give disjoint
+# 24-byte waits. Assume exact task decoding and nonwrapping layout.
+# FifoSlotsLaw
+def LFS6 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (u : V) (at : V -> V)
+    (fifoWaits t : V)
+    (Ordered : V -> V -> Prop) (Pair : R -> R -> Prop)
+    (decode : Ordered (shr (sat t (at (lit 0x0))) (lit 0xd)) (shr (sat u (at (lit 0x0))) (lit 0xd)))
+    (stride : forall (i j : V), Ordered i j ->
+      Pair (ret (plus (mul i (lit 0x18)) fifoWaits)) (ret (plus (mul j (lit 0x18)) fifoWaits))),
+    Pair (PFWS V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 (fun (i : V) (k : V -> R) => k (at i)) fifoWaits t)
+      (PFWS V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 (fun (i : V) (k : V -> R) => k (at i)) fifoWaits u)
+
+theorem FifoSlotsSafe : LFS6 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (u : V) (at : V -> V)
+    (fifoWaits t : V)
+    (Ordered : V -> V -> Prop) (Pair : R -> R -> Prop)
+    (decode : Ordered (shr (sat t (at (lit 0x0))) (lit 0xd)) (shr (sat u (at (lit 0x0))) (lit 0xd)))
+    (stride : forall (i j : V), Ordered i j ->
+      Pair (ret (plus (mul i (lit 0x18)) fifoWaits)) (ret (plus (mul j (lit 0x18)) fifoWaits))) =>
+    stride (shr (sat t (at (lit 0x0))) (lit 0xd)) (shr (sat u (at (lit 0x0))) (lit 0xd)) decode

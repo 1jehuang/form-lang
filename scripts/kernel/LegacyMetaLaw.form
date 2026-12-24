@@ -1,0 +1,201 @@
+import StatFlow
+import DentsFlow
+
+def MetaFalse : Prop := forall (P : Prop), P
+
+# Any success requires both IDs admissible and no special bits. No memory rule is available.
+# MetaOwnership
+def LMO : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : StatBranch V R)
+    (plus sat wrap mul band bor bxor shl shr : StatBinary V)
+    (quot rem read8 read16 read32 read64 : StatCall2 V R)
+    (write8 write16 write32 write64 : StatWriteOp V R)
+    (execPath : StatCall0 V R)
+    (fsCwd : StatCall0 V R) (fsNoFollow : StatCall3 V R)
+    (fsNode : StatCall1 V R) (fsPath : StatCall3 V R) (imageUid : StatCall0 V R) (kCopy : StatCall3 V R)
+    (kStrEq : StatCall2 V R) (linkRead stampSet : StatCall3 V R)
+    (statDents : StatCall4 V R)
+    (statDevice : StatCall3 V R)
+    (statHandle statIndex statLen : StatCall1 V R)
+    (statMount : StatCall4 V R) (statRdev : StatCall3 V R) (statSelect : StatCall2 V R) (statWrite : StatCall6 V R)
+    (userOk : StatCall3 V R)
+    (jlookup : StatJump7 V R)
+    (jscan : StatJump8 V R)
+    (jgotpath : StatJump6 V R)
+    (jsupported : StatJump6 V R)
+    (jdescriptor : StatJump4 V R)
+    (jvnode : StatJump4 V R)
+    (jfinish : StatJump8 V R)
+    (jowner jpermissions : StatJump3 V R)
+    (statExe nsState dst access mode : V)
+    (S : R -> Prop) (E : V -> V -> Prop) (Allowed : V -> Prop)
+    (branch : StatCase V R eq S E)
+    (uid : V) (identity : forall (k : V -> R), S (k uid) -> S (imageUid k))
+    (mine : forall (x : V), E (band x (lit 0xffffffff)) uid -> Allowed x)
+    (keep : forall (x : V), E (band x (lit 0xffffffff)) (lit 0xffffffff) -> Allowed x)
+    (denied : S (ret (wrap (lit 0x0) (lit 0x1))))
+    (refused : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (success : Allowed dst -> Allowed access -> E (band mode (lit 0xc00)) (lit 0x0) -> S (ret (lit 0x0))),
+    S (JSC2o V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 execPath fsCwd fsNoFollow fsNode fsPath imageUid kCopy kStrEq linkRead stampSet statDents statDevice statHandle statIndex statLen statMount statRdev statSelect statWrite userOk jlookup jscan jgotpath jsupported jdescriptor jvnode jfinish jowner jpermissions statExe nsState dst access mode)
+
+theorem MetaOwnershipChecked : LMO :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : StatBranch V R)
+    (plus sat wrap mul band bor bxor shl shr : StatBinary V)
+    (quot rem read8 read16 read32 read64 : StatCall2 V R)
+    (write8 write16 write32 write64 : StatWriteOp V R)
+    (execPath : StatCall0 V R)
+    (fsCwd : StatCall0 V R) (fsNoFollow : StatCall3 V R)
+    (fsNode : StatCall1 V R) (fsPath : StatCall3 V R) (imageUid : StatCall0 V R) (kCopy : StatCall3 V R)
+    (kStrEq : StatCall2 V R) (linkRead stampSet : StatCall3 V R)
+    (statDents : StatCall4 V R)
+    (statDevice : StatCall3 V R)
+    (statHandle statIndex statLen : StatCall1 V R)
+    (statMount : StatCall4 V R) (statRdev : StatCall3 V R) (statSelect : StatCall2 V R) (statWrite : StatCall6 V R)
+    (userOk : StatCall3 V R)
+    (jlookup : StatJump7 V R)
+    (jscan : StatJump8 V R)
+    (jgotpath : StatJump6 V R)
+    (jsupported : StatJump6 V R)
+    (jdescriptor : StatJump4 V R)
+    (jvnode : StatJump4 V R)
+    (jfinish : StatJump8 V R)
+    (jowner jpermissions : StatJump3 V R)
+    (statExe nsState dst access mode : V)
+    (S : R -> Prop) (E : V -> V -> Prop) (Allowed : V -> Prop)
+    (branch : StatCase V R eq S E)
+    (uid : V) (identity : forall (k : V -> R), S (k uid) -> S (imageUid k))
+    (mine : forall (x : V), E (band x (lit 0xffffffff)) uid -> Allowed x)
+    (keep : forall (x : V), E (band x (lit 0xffffffff)) (lit 0xffffffff) -> Allowed x)
+    (denied : S (ret (wrap (lit 0x0) (lit 0x1))))
+    (refused : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (success : Allowed dst -> Allowed access -> E (band mode (lit 0xc00)) (lit 0x0) -> S (ret (lit 0x0))) =>
+  let z := lit 0x0;
+  let fail := ret (wrap z (lit 0x1));
+  let low := fun (x : V) => band x (lit 0xffffffff);
+  let permit := fun (x : V) (r : R) (h : Allowed x -> S r) =>
+    branch (low x) uid r (eq (low x) (lit 0xffffffff) r fail)
+      (fun (e : E (low x) uid) => h (mine x e))
+      (branch (low x) (lit 0xffffffff) r fail
+        (fun (e : E (low x) (lit 0xffffffff)) => h (keep x e)) denied);
+  let no := ret (wrap z (lit 0x5f));
+  let bits := band mode (lit 0xc00);
+  let result := eq bits z (ret z) no;
+  identity (fun (id : V) =>
+    let check := fun (x : V) (r : R) => eq (low x) id r (eq (low x) (lit 0xffffffff) r fail);
+    check dst (check access result))
+  (permit dst (eq (low access) uid result (eq (low access) (lit 0xffffffff) result fail))
+    (fun (u : Allowed dst) => permit access result (fun (g : Allowed access) =>
+      branch bits z (ret z) no (success u g) refused)))
+
+# Legacy publication needs all four guards, tail type and name at +18 before advancing the cookie.
+# MetaLegacy
+def LML : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : StatBranch V R)
+    (plus sat wrap mul band bor bxor shl shr : StatBinary V)
+    (quot rem read8 read16 read32 read64 : StatCall2 V R)
+    (write8 write16 write32 write64 : StatWriteOp V R)
+    (hidden descriptor atIndex : StatCall1 V R)
+    (copyBytes : StatCall3 V R)
+    (zeroBytes child : StatCall2 V R)
+    (lengthOf : StatCall1 V R)
+    (parent : StatCall2 V R)
+    (writable : StatCall3 V R)
+    (jloop : StatJump8 V R)
+    (jemit : StatJump10 V R)
+    (statDot statUp : V)
+    (entry dir path buf count pos used node name : V)
+    (S : R -> Prop) (L E : V -> V -> Prop)
+    (finish : forall (x : V), S (ret x))
+    (partial : forall (a b : R), S a -> S b -> S (eq used (lit 0x0) a b))
+    (order : forall (x y : V) (a b : R), S a -> ((L x y -> MetaFalse) -> S b) -> S (lt x y a b))
+    (measure : forall (k : V -> R), (forall (n : V), S (k n)) -> S (lengthOf name k))
+    (check : forall (size : V) (k : V -> R), (forall (ok : V), S (k ok)) -> S (writable (plus buf used) size (lit 0x1) k))
+    (valid : forall (ok : V) (a b : R), S a -> ((E ok (lit 0x0) -> MetaFalse) -> S b) -> S (eq ok (lit 0x0) a b))
+    (legacy : forall (a b : R), S a -> S (eq (lit 0x4e) (lit 0x4e) a b))
+    (fetch : forall (off : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 node off k))
+    (header : forall (size ino : V) (r : R), S r ->
+      let d := plus buf used;
+      S (zeroBytes d size (fun (x : V) => write64 d (lit 0x0) ino
+        (write64 d (lit 0x8) (plus pos (lit 0x1)) (write16 d (lit 0x10) size r)))))
+    (publish : forall (n mode ok : V),
+      let d := plus buf used;
+      let size := band (plus n (lit 0x1b)) (lit 0xfff8);
+      let cookie := plus pos (lit 0x1);
+      (L (lit 0xfff) n -> MetaFalse) -> (L count size -> MetaFalse) ->
+      (L d buf -> MetaFalse) -> (E ok (lit 0x0) -> MetaFalse) ->
+      S (write8 (plus d (sat size (lit 0x1))) (lit 0x0) (shr mode (lit 0xc))
+        (copyBytes (plus d (lit 0x12)) name n (fun (x : V) => write64 entry (lit 0x8) cookie
+          (jloop (lit 0x4e) entry dir path buf (sat count size) cookie (plus used size)))))),
+    S (JSDe V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 hidden descriptor atIndex copyBytes zeroBytes child lengthOf parent writable jloop jemit statDot statUp (lit 0x4e) entry dir path buf count pos used node name)
+
+theorem MetaLegacyChecked : LML :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : StatBranch V R)
+    (plus sat wrap mul band bor bxor shl shr : StatBinary V)
+    (quot rem read8 read16 read32 read64 : StatCall2 V R)
+    (write8 write16 write32 write64 : StatWriteOp V R)
+    (hidden descriptor atIndex : StatCall1 V R)
+    (copyBytes : StatCall3 V R)
+    (zeroBytes child : StatCall2 V R)
+    (lengthOf : StatCall1 V R)
+    (parent : StatCall2 V R)
+    (writable : StatCall3 V R)
+    (jloop : StatJump8 V R)
+    (jemit : StatJump10 V R)
+    (statDot statUp : V)
+    (entry dir path buf count pos used node name : V)
+    (S : R -> Prop) (L E : V -> V -> Prop)
+    (finish : forall (x : V), S (ret x))
+    (partial : forall (a b : R), S a -> S b -> S (eq used (lit 0x0) a b))
+    (order : forall (x y : V) (a b : R), S a -> ((L x y -> MetaFalse) -> S b) -> S (lt x y a b))
+    (measure : forall (k : V -> R), (forall (n : V), S (k n)) -> S (lengthOf name k))
+    (check : forall (size : V) (k : V -> R), (forall (ok : V), S (k ok)) -> S (writable (plus buf used) size (lit 0x1) k))
+    (valid : forall (ok : V) (a b : R), S a -> ((E ok (lit 0x0) -> MetaFalse) -> S b) -> S (eq ok (lit 0x0) a b))
+    (legacy : forall (a b : R), S a -> S (eq (lit 0x4e) (lit 0x4e) a b))
+    (fetch : forall (off : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 node off k))
+    (header : forall (size ino : V) (r : R), S r ->
+      let d := plus buf used;
+      S (zeroBytes d size (fun (x : V) => write64 d (lit 0x0) ino
+        (write64 d (lit 0x8) (plus pos (lit 0x1)) (write16 d (lit 0x10) size r)))))
+    (publish : forall (n mode ok : V),
+      let d := plus buf used;
+      let size := band (plus n (lit 0x1b)) (lit 0xfff8);
+      let cookie := plus pos (lit 0x1);
+      (L (lit 0xfff) n -> MetaFalse) -> (L count size -> MetaFalse) ->
+      (L d buf -> MetaFalse) -> (E ok (lit 0x0) -> MetaFalse) ->
+      S (write8 (plus d (sat size (lit 0x1))) (lit 0x0) (shr mode (lit 0xc))
+        (copyBytes (plus d (lit 0x12)) name n (fun (x : V) => write64 entry (lit 0x8) cookie
+          (jloop (lit 0x4e) entry dir path buf (sat count size) cookie (plus used size)))))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let d := plus buf used;
+  let cookie := plus pos one;
+  let err := fun (x : V) => eq used z (ret (wrap z x)) (ret used);
+  let stop := fun (x : V) => partial (ret (wrap z x)) (ret used) (finish (wrap z x)) (finish used);
+  let fault := err (lit 0xe);
+  let invalid := err (lit 0x16);
+  let sizeOf := fun (n : V) => band (plus n (lit 0x1b)) (lit 0xfff8);
+  let payload := fun (n offset : V) => copyBytes (plus d offset) name n (fun (x : V) =>
+    write64 entry (lit 0x8) cookie (jloop (lit 0x4e) entry dir path buf (sat count (sizeOf n)) cookie (plus used (sizeOf n))));
+  let old := fun (n mode : V) => write8 (plus d (sat (sizeOf n) one)) z (shr mode (lit 0xc)) (payload n (lit 0x12));
+  let wide := fun (n mode : V) => write8 d (lit 0x12) (shr mode (lit 0xc)) (payload n (lit 0x13));
+  let body := fun (n ino mode : V) => zeroBytes d (sizeOf n) (fun (x : V) => write64 d z ino
+    (write64 d (lit 0x8) cookie (write16 d (lit 0x10) (sizeOf n)
+      (eq (lit 0x4e) (lit 0x4e) (old n mode) (wide n mode)))));
+  let fields := fun (n ino : V) => read64 node (lit 0x20) (body n ino);
+  let guarded := fun (n ok : V) => eq ok z fault (read64 node (lit 0x28) (fields n));
+  let span := fun (n : V) => writable d (sizeOf n) one (guarded n);
+  let address := fun (n : V) => lt d buf fault (span n);
+  let room := fun (n : V) => lt count (sizeOf n) invalid (address n);
+  measure (fun (n : V) => lt (lit 0xfff) n invalid (room n)) (fun (n : V) =>
+    order (lit 0xfff) n invalid (room n) (stop (lit 0x16)) (fun (short : L (lit 0xfff) n -> MetaFalse) =>
+    order count (sizeOf n) invalid (address n) (stop (lit 0x16)) (fun (fits : L count (sizeOf n) -> MetaFalse) =>
+    order d buf fault (span n) (stop (lit 0xe)) (fun (safe : L d buf -> MetaFalse) =>
+    check (sizeOf n) (guarded n) (fun (ok : V) =>
+    valid ok fault (read64 node (lit 0x28) (fields n)) (stop (lit 0xe)) (fun (yes : E ok z -> MetaFalse) =>
+    fetch (lit 0x28) (fields n) (fun (ino : V) => fetch (lit 0x20) (body n ino) (fun (mode : V) =>
+    header (sizeOf n) ino (eq (lit 0x4e) (lit 0x4e) (old n mode) (wide n mode))
+      (legacy (old n mode) (wide n mode) (publish n mode ok short fits safe yes))))))))))

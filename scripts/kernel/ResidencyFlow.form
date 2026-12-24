@@ -1,0 +1,279 @@
+import Words
+
+# residencyLeaf
+def PRL2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (allowed decode : V -> (V -> R) -> R)
+    (walk : V -> V -> (V -> R) -> R) (va : V) : R :=
+  let z := lit 0x0;
+  let gap := ret z;
+  walk va z (fun (slot : V) =>
+    lt slot (lit 0xffff800000000000) gap
+      (read64 slot z (fun (bits : V) =>
+        eq (band bits (lit 0x4)) z gap
+          (decode bits (fun (rights : V) =>
+            allowed rights (fun (ok : V) => eq ok z gap (ret bits)))))))
+
+# residencyRead
+def PRR2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (leaf : V -> (V -> R) -> R)
+    (user : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R) (base : V)
+    (pos limit vec : V) : R :=
+  let z := lit 0x0;
+  scan pos limit vec base z
+
+# residencyRead / scan
+def JRR2s (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (leaf : V -> (V -> R) -> R)
+    (user : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R) (base : V)
+    (pos limit vec buf n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let page := lit 0x1000;
+  let gap := ret (wrap z (lit 0xc));
+  let send := fun (count : V) (next : R) =>
+    user vec count one (fun (ok : V) =>
+      eq ok z (ret (wrap z (lit 0xe))) (copy vec buf count (fun (ignore : V) => next)));
+  leaf pos (fun (bits : V) =>
+    let after := plus pos page;
+    let size := plus n one;
+    let output := send size (lt after limit (scan after limit (plus vec size) buf z) (ret z));
+    let advance := lt after limit (lt size page (scan after limit vec buf size) output) output;
+    let emit := fun (value : V) => write8 (plus buf n) z value advance;
+    eq bits z (eq n z gap (send n gap))
+      (eq (band bits (lit 0xffffffffff000)) z (emit z) (emit one)))
+
+# residencySync
+def PRS (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (leaf : V -> (V -> R) -> R) (sync : (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (pos limit flags : V) : R :=
+  let z := lit 0x0;
+  scan pos limit flags z z
+
+# residencySync / scan
+def JRSs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (leaf : V -> (V -> R) -> R) (sync : (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (pos limit flags missing flush : V) : R :=
+  let z := lit 0x0;
+  let both := lit 0x50000000000000;
+  let after := plus pos (lit 0x1000);
+  let gap := wrap z (lit 0xc);
+  let step := fun (err dirty : V) =>
+    lt after limit (scan after limit flags err dirty)
+      (eq dirty z (ret err) (sync (fun (rc : V) => eq rc z (ret err) (ret rc))));
+  leaf pos (fun (bits : V) => eq bits z
+    (eq (band flags (lit 0x1)) z (step gap flush) (ret gap))
+    (eq (band bits both) both (step missing (band flags (lit 0x4))) (step missing flush)))
+
+# residencyCall
+def PRC4 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : V -> V -> (V -> R) -> R)
+    (query sync : V -> V -> V -> (V -> R) -> R) (frame : V) : R :=
+  let z := lit 0x0;
+  let top := lit 0x800000000000;
+  let invalid := ret (wrap z (lit 0x16));
+  let gap := ret (wrap z (lit 0xc));
+  read64 frame (lit 0x70) (fun (nr : V) =>
+  read64 frame (lit 0x48) (fun (a : V) =>
+  read64 frame (lit 0x50) (fun (n : V) =>
+  read64 frame (lit 0x58) (fun (arg : V) =>
+    let flags := band arg (lit 0xffffffff);
+    let fault := ret (wrap z (lit 0xe));
+    let count := shr (plus n (lit 0xfff)) (lit 0xc);
+    let valid := eq n z (ret z)
+      (lt a (lit 0x400000) gap (query a (plus a n) arg (fun (rc : V) => ret rc)));
+    let core := lt a top (lt (sat top a) n gap
+      (lt arg top (lt (sat top arg) count fault valid) fault)) gap;
+    let bounded := bound a n (fun (limit : V) => eq limit z gap
+      (lt (lit 0x40000000) n (ret (wrap z (lit 0x5f)))
+        (sync a limit flags (fun (rc : V) => ret rc))));
+    let write := lt (lit 0x7) flags invalid (eq (band flags (lit 0x5)) (lit 0x5) invalid
+      (lt (lit 0xfffffffffffff000) n (ret z) (eq n z (ret z) bounded)));
+    eq (band a (lit 0xfff)) z (eq nr (lit 0x1b) core
+      (eq nr (lit 0x1a) write (ret (wrap z (lit 0x26))))) invalid))))
+
+
+# rangeUnlock
+def PRU (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : V -> V -> (V -> R) -> R) (leaf : V -> (V -> R) -> R)
+    (scan : V -> V -> R) (a n : V) : R :=
+  let z := lit 0x0;
+  let mask := lit 0xfffffffffffff000;
+  let pos := band a mask;
+  let tail := lit 0xfff;
+  let size := band (wrap n (wrap z (plus (band a tail) tail))) mask;
+  eq size z (ret z) (lt pos (wrap z size)
+    (bound pos size (fun (limit : V) => eq limit z (ret (wrap z (lit 0xc))) (scan pos limit)))
+    (ret (wrap z (lit 0x16))))
+
+# rangeUnlock / scan
+def JRUs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : V -> V -> (V -> R) -> R) (leaf : V -> (V -> R) -> R)
+    (scan : V -> V -> R) (pos limit : V) : R :=
+  let z := lit 0x0;
+  let next := plus pos (lit 0x1000);
+  leaf pos (fun (bits : V) => eq bits z (ret (wrap z (lit 0xc)))
+    (lt next limit (scan next limit) (ret z)))
+
+# rangeHintsCall
+def PRHC (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (unlock : V -> V -> (V -> R) -> R) (vector : V -> (V -> R) -> R) (frame : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let invalid := ret (wrap z (lit 0x16));
+  let denied := ret (wrap z one);
+  let low := fun (x : V) => band x (lit 0xffffffff);
+  read64 frame (lit 0x70) (fun (nr : V) =>
+    eq nr (lit 0x1b8) (vector frame ret) (eq nr (lit 0x95) denied (eq nr (lit 0x98) (ret z)
+      (eq nr (lit 0x145)
+        (read64 frame (lit 0x58) (fun (flags : V) => lt one (low flags) invalid denied))
+        (read64 frame (lit 0x48) (fun (a : V) =>
+          eq nr (lit 0x96) (read64 frame (lit 0x50) (fun (n : V) => unlock a n (fun (rc : V) => ret rc)))
+            (eq nr (lit 0x97) (lt (lit 0x7) (low a) invalid
+              (eq (band (low a) (lit 0x3)) z invalid denied)) (ret (wrap z (lit 0x26))))))))))
+
+# vaImport
+def PVI2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy permit : V -> V -> V -> (V -> R) -> R)
+    (authorize : V -> V -> V -> V -> (V -> R) -> R)
+    (lengths : V -> V -> (V -> R) -> R) (rows frame : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  read64 frame (lit 0x38) (fun (flags : V) => eq (band flags (lit 0xffffffff)) z
+    (read64 frame (lit 0x58) (fun (count : V) =>
+      let checked := lengths rows count (fun (total : V) =>
+        lt (lit 0x7ffff000) total (ret total) (authorize frame rows count total ret));
+      let size := shl count (lit 0x4);
+      lt (lit 0x400) count invalid (eq count z checked
+        (read64 frame (lit 0x50) (fun (src : V) => permit src size z (fun (ok : V) =>
+          eq ok z (ret (wrap z (lit 0xe))) (copy rows src size (fun (ignored : V) => checked)))))))) invalid)
+
+# vaLengths
+def PVL (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (row count : V) : R :=
+  scan row count (lit 0x0)
+
+# vaLengths / scan
+def JVLs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (row count total : V) : R :=
+  let z := lit 0x0;
+  let top := lit 0x7ffffffff000;
+  let fault := ret (wrap z (lit 0xe));
+  let off := lit 0x8;
+  let room := sat (lit 0x7ffff000) total;
+  let next := fun (n : V) => scan (plus row (lit 0x10)) (sat count (lit 0x1)) (plus total n);
+  eq count z (ret total) (read64 row off (fun (n : V) =>
+    lt n (lit 0x8000000000000000)
+      (read64 row z (fun (a : V) => lt top a fault (lt (sat top a) n fault
+        (lt room n (write64 row off room (next room)) (next n))))) (ret (wrap z (lit 0x16)))))
+
+# vaAuthorize
+def PVA (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry state : V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (run : V -> V -> V -> V -> (V -> R) -> R) (frame rows count total : V) : R :=
+  let z := lit 0x0;
+  let bad := ret (wrap z (lit 0x9));
+  let absent := ret (wrap z (lit 0x3));
+  read64 frame (lit 0x48) (fun (fd : V) => entry fd (fun (d : V) => eq d z bad
+    (read64 d (lit 0x18) (fun (kind : V) => eq kind (lit 0xd)
+      (read64 d (lit 0x8) (fun (pid : V) => state pid (fun (s : V) =>
+        eq s z absent (eq s (lit 0x4) absent (current (fun (me : V) => eq pid me
+          (read64 frame (lit 0x28) (fun (arg : V) =>
+            let mode := band arg (lit 0xffffffff);
+            lt (lit 0x4) mode (ret (wrap z (lit 0x16))) (run rows count total mode ret)))
+          (ret (wrap z (lit 0x1))))))))) bad))))
+
+# vaRun
+def PVR3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (one : V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> R) (row count total mode : V) : R :=
+  step row count total mode (lit 0x0)
+
+# vaRun / step
+def JVR3s (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (one : V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> R) (row count total mode progress : V) : R :=
+  let z := lit 0x0;
+  let done := ret progress;
+  eq progress total done (eq count z done (read64 row z (fun (a : V) =>
+    read64 row (lit 0x8) (fun (n : V) => one a n mode (fun (rc : V) => eq rc z
+      (step (plus row (lit 0x10)) (sat count (lit 0x1)) total mode (plus progress n))
+      (eq progress z (ret rc) done))))))
+
+# vaOne
+def PVO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (round : V -> (V -> R) -> R) (hint discard sealed : V -> V -> (V -> R) -> R)
+    (a n mode : V) : R :=
+  let z := lit 0x0;
+  let gap := ret (wrap z (lit 0xc));
+  eq (band a (lit 0xfff)) z (lt (lit 0x40000000) n gap (eq n z (ret z)
+    (lt a (lit 0x400000) gap (eq mode (lit 0x4)
+      (round n (fun (size : V) => sealed a size (fun (blocked : V) => eq blocked z
+        (discard a size ret) (ret (wrap z (lit 0x1)))))) (hint a n ret))))) (ret (wrap z (lit 0x16)))

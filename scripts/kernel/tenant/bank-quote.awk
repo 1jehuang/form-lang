@@ -66,7 +66,7 @@ function reference(    p,a,b,start,n,i) {
     a=address(1,"bankReferenceBytes","R"); b=address(1,"bankReferenceEnd","R")
     start=value(1,p+16,8); n=extent[2]
     if (value(1,p,4)!=1 || value(1,p+4,4)!=4 || a<start || b!=start+value(1,p+32,8) ||
-        n!=178796 || b-a!=n || address(1,"bankReferenceSize","A")!=n) fail("reference bounds")
+        n!=429408 || b-a!=n || address(1,"bankReferenceSize","A")!=n) fail("reference bounds")
     a=a-start+value(1,p+8,8)
     for (i=0;i<n;i++) if (("h" data[1,a+i])!=("h" data[2,i])) fail("different embedded guest")
     p+=56
@@ -81,6 +81,9 @@ function host(    i,first) {
         "fk_1_bindClose 13 fk_2_bindStat 21 fk_2_bindMap 29 fk_2_bindUnmap 56")
     island(1,"Map","fk_3_vmMapHost","fk_0_vmDevice","8 8 8 3","")
     island(1,"Bank","fk_3_bankCopy","fk_2_portProbe","7 3 4 1","fk_0_bankReference 7","bankReferenceBytes",14)
+    island(1,"Fork","fk_1_peerFork","fk_2_peerThread","8 8 8 8 2 4 8 6","","fk_0_peerLoop",38)
+    if (address(1,"peerChild","t")!=address(1,"fk_1_peerFork","T")+33 ||
+        address(1,"peerLoop","T")!=address(1,"fk_0_peerLoop","T")) fail("worker entries")
     for (i=1;i<=3;i+=2) {
         island(i,"Seal",i==1?"sealStart":"_start","fk_2_decimal","5 4 8 4 5 8 6 6",
             "fk_3_fetch 21 fk_3_sendBytes 26 fk_3_sealSys 34 fk_3_sealCopy 40","fk_1_seal",9)
@@ -89,7 +92,7 @@ function host(    i,first) {
             "fk_0_blockPipe 26 fk_2_pathStat 53 fk_2_fileStat 61 fk_1_openInput 69 fk_1_finishFd 82 fk_3_readInput 90 fk_3_writeOutput 95",
             "fk_2_packMain",14)
     }
-    if (raw[1]!=290 || raw[3]!=46 || raw[4]!=103) fail("assembly coverage")
+    if (raw[1]!=342 || raw[3]!=46 || raw[4]!=103) fail("assembly coverage")
 }
 function fields(tag,labels,    a,i,n,s) {
     n=split(labels,a," ")
@@ -110,8 +113,8 @@ function guest(    p,s,t,k,q,h,trap,restore,sweep,leave,frame,bp,sp) {
     s=block(2,address(2,"fk_1_burstBytes"),"5")
     s=s block(2,address(2,"fk_1_kSwitch"),"8 6"); proof("Neutral","Neutral",s)
     k=address(2,"fk_1_kernelTrap"); q=address(2,"fk_1_taskSchedule"); h=address(2,"fk_1_taskHandoff")
-    s=block(2,k,"8 4"); s=s block(2,k+337,"8 1"); restore=endBlock
-    s=s block(2,q,"8 4"); s=s block(2,q+156,"8 1"); sweep=endBlock
+    s=block(2,k,"8 4"); s=s block(2,k+347,"8 1"); restore=endBlock
+    s=s block(2,q,"8 4"); s=s block(2,q+206,"8 1"); sweep=endBlock
     s=s block(2,h,"8 4"); s=s block(2,h+131,"8 8 2"); leave=endBlock
     proof("Chain","Chain",s)
     # 176-byte trap, CALL+PUSH pairs, actual SUB imm8 sizes, final CALL.
@@ -129,15 +132,18 @@ function binary(n,    s,tail) {
     return s "nz" tail
 }
 function capacities(    i,n,keys,names,a,b,k,sizes,args) {
-    names=names "runKernel runFd runNumbers runEnvironment runBindings runPack runCommand runSignals bindState"
+    names=names "runPolicy runKernel runFd runNumbers runEnvironment runBindings runPack runCommand runSignals bindState"
     names=names " bindInfo bindDirs bindRecords bindIndex bindQueue bindPaths bindGuest bindHost treeState"
     names=names " treeFiles treeOrder treeFrames treeStat watchData vmSlot vmIdentity vmTimer vmApic"
     names=names " rtcData vmCmosSelector wireState wireRecord relayPipe relayBuffer vrSupported vrGuest vrSpecial"
     names=names " vrGeneral image line sealStat sealRanges packStdin archive metadata probe"
     names=names " bankObserved bankBlank bankGeneral bankFloat portDiag portWork portA portB portAOut"
     names=names " portAErr portBOut portBErr bankState bankRegion bankRegisters bankSegmentsA bankSegmentsB bankRegister"
+    names=names " peerSetup peerMsrs peerMp volState volHow volStat volHeader volBlock ngGrants"
+    names=names " ngParse ngPool ngAttempts ngBytes ngPeer ngActual ngPoll ngMsg peerState"
+    names=names " peerFpSet peerFpGet peerConfig peerLapic peerSregs peerRegs imgSource"
     n=split(names,keys," ")
-    if (n!=63 || count!=n) fail("reservation count")
+    if (n!=89 || count!=n) fail("reservation count")
     keys[n+1]="_end"
     print "import BankCapacity" > layout
     for (i=1;i<=n;i++) {
@@ -145,9 +151,12 @@ function capacities(    i,n,keys,names,a,b,k,sizes,args) {
         if (key[i]!=k) fail("reservation order at " k)
         a=address(1,k,"B"); b=address(1,keys[i+1],"B")
         if (i==1 && a!=address(1,"__bss_start","B")) fail("first reservation")
-        sizes=sizes hex(bytes[i])
-        if (i%9==0) {
-            proof("Sizes" (i/9-1),"Sizes" (i/9-1),sizes); sizes=""
+        if (i==1) proof("Policy","Policy",hex(bytes[i]))
+        else {
+            sizes=sizes hex(bytes[i])
+            if ((i-1)%9==0 || i==n) {
+                proof("Sizes" int((i-2)/9),"Sizes" int((i-2)/9),sizes); sizes=""
+            }
         }
         print "def ba" i " : N := " binary(a) > layout
         print "def bn" i " : N := " binary(bytes[i]) > layout

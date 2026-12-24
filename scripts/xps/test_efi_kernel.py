@@ -10,11 +10,12 @@ import tempfile
 import unittest
 
 if __package__:
-    from . import efi_guest, efi_kernel as efi, guest_build
+    from . import efi_guest, efi_kernel as efi, guest_build, linux_control
 else:
     import efi_guest
     import efi_kernel as efi
     import guest_build
+    import linux_control
 
 
 def closure(d, name):
@@ -63,15 +64,15 @@ class Loader(unittest.TestCase):
 
     def test_pe(self):
         # Decoy data for link tests only. Never put this on a guest drive.
-        app = efi.application(self.work, self.loader, bytes(1 << 20), b'X' * 512)
+        app = efi.application(self.work, self.loader, bytes(2 << 20), b'X' * 512)
         payload = (self.work / 'payload.bin').read_bytes()
         text, _ = self.loader
-        self.assertEqual(payload, pack('<QQ', 512, 0x100058) + bytes(1 << 20) +
+        self.assertEqual(payload, pack('<QQ', 512, 0x200058) + bytes(2 << 20) +
                          sha256(b'X' * 512).digest() + bytes(40))
         marker = b'\x28\xb5\x2f\xfd'
         for carrier, plain in ((marker, b''), (marker, None), (b'raw', b'plain')):
             with self.assertRaises(ValueError):
-                efi.application(self.work, self.loader, bytes(1 << 20), carrier, expanded=plain)
+                efi.application(self.work, self.loader, bytes(2 << 20), carrier, expanded=plain)
         self.assertNotIn(b'X' * 512, app)
         for pos in (0, 128, 160, 212, 296, 384, 424, 460, 512, 1024, 1400,
                     efi.DATA_FILE, efi.DATA_FILE + 8, efi.DATA_FILE + 7 + len(payload), -512, -504, -1):
@@ -83,7 +84,39 @@ class Loader(unittest.TestCase):
         with self.assertRaises(ValueError):
             efi.check_pe(app, text, payload[:-1])
         with self.assertRaises(ValueError):
-            efi.application(self.work, self.loader, bytes(1 << 20), b'')
+            efi.application(self.work, self.loader, bytes(2 << 20), b'')
+
+        for size in (1 << 20, (2 << 20) - 1, (2 << 20) + 1):
+            with self.subTest(size=size), self.assertRaisesRegex(ValueError, 'payload length'):
+                efi.application(self.work, self.loader, bytes(size), b'X')
+
+    def test_compressed_receipt(self):
+        expanded = linux_control.newc({'/init': b'fixture'})
+        carrier = linux_control.zstd(self.work, expanded)
+        flat = bytes(2 << 20)
+        efi.application(self.work, self.loader, flat, carrier, expanded=expanded)
+        self.assertEqual((self.work / 'payload.bin').read_bytes(),
+                         pack('<QQ', len(carrier), 0x200058) + flat + sha256(carrier).digest() +
+                         pack('<Q', len(expanded)) + sha256(expanded).digest())
+
+    def test_low_window(self):
+        # A tiny file-backed prefix with BSS extending right to the end of
+        # the allocation is valid. One more byte must never be truncated.
+        def flatten(end):
+            data = pack('<3I', 0x1badb002, 3, 0xe4524ffb) + b'RW'
+            ranges = ((0x100000, 0, 12, 12, 5), (0x101000, 12, 1, 1, 4),
+                      (0x102000, 13, 1, end - 0x102000, 6))
+            headers = b''.join(pack('<8I', 1, 180 + offset, base, base, length,
+                                    size, flags, 4096)
+                               for base, offset, length, size, flags in ranges)
+            return efi._flat_image(bytes(84) + headers + data, (0x101000, 0x102000, end))
+
+        flat = flatten(0x300000)
+        self.assertEqual(len(flat), 2 << 20)
+        self.assertEqual(flat[0x1000:0x2001:0x1000], b'RW')
+        self.assertFalse(any(flat[0x2001:]))
+        with self.assertRaisesRegex(ValueError, 'reserved window'):
+            flatten(0x300001)
 
     def test_twin(self):
         elf = bytearray((self.work / 'boot.elf').read_bytes())
@@ -114,6 +147,11 @@ class Loader(unittest.TestCase):
         # A new digest is not a proof of the changed semantics. Each test
         # reaches the specified independent procedure or cut obligation.
         cases = [
+            ('EfiLoad', 'efiStage', '0x100000 src EfiImageBytes', '0x100000 src 0x100000'),
+            ('EfiLoad', 'efiStage', 'src = src + EfiImageBytes', 'src = src + 0x100000'),
+            ('EfiLoad', 'efiLoad', 'expected = 0x200058', 'expected = 0x100058'),
+            ('EfiLoad', 'efiLoad', 'alloc 2 2 EfiImagePages', 'alloc 2 2 256'),
+            ('EfiLoad', 'efiLoad', 'free ptr EfiImagePages', 'free ptr 256'),
             ('EfiLoad', 'efiSnapshot', 'if stride < 40', 'if stride < 32'),
             ('EfiLoad', 'efiEnd', 'key = load64 work EfiWork_key', 'key = load64 work EfiWork_bytes'),
             ('EfiLoad', 'efiEnd', 'if status != 0 goto stop', 'if status != 0 goto enter'),
@@ -192,6 +230,42 @@ class Loader(unittest.TestCase):
                 self.assertNotEqual(res.returncode, 0)
                 self.assertFalse((d / 'test.s').exists())
                 self.assertIn(('ArchFlow_' + claim + ' failed').encode(), res.stderr + res.stdout)
+
+    def test_coordinated_stale_window(self):
+        # The changed source and plan agree. Repin their closure so that
+        # only the independent admission or copy obligation can catch it.
+        for law, body, plan in (
+            ('efiWindowCopies', ('EfiImageBytes 0x200000', 'EfiImageBytes 0x100000'),
+             ('imageBytes := lit 0x200000', 'imageBytes := lit 0x100000')),
+            ('efiWindowAdmission', ('EfiImagePages 512', 'EfiImagePages 256'),
+             ('lowPages := lit 0x200', 'lowPages := lit 0x100')),
+            ('efiWindowCopies', ('efiCopy table src 72', 'efiCopy table src 32'),
+             ('imageBytes) (lit 0x48)', 'imageBytes) (lit 0x20)')),
+            ('efiWindowAdmission', ('store64 base status 200', 'store64 base status 160'),
+             ('write64 base (lit 0xc8) result', 'write64 base (lit 0xa0) result')),
+            ('efiWindowAdmission', ('expected = 0x200058', 'expected = 0x200030'),
+             ('eq extent (lit 0x200058)', 'eq extent (lit 0x200030)')),
+        ):
+            with self.subTest(law=law), tempfile.TemporaryDirectory(dir=self.work) as tmp:
+                d = Path(tmp)
+                for mod in (*efi.MODULES, *efi.DEPS, 'EfiProfile'):
+                    shutil.copy(self.k / (mod + '.form'), d)
+                profile = d / 'EfiProfile.form'
+                pin = closure(d, 'EfiLoad')
+                self.assertIn(pin, profile.read_text())
+                for mod, (before, after) in [('EfiLoad', body), ('EfiPlan', plan)]:
+                    source = d / (mod + '.form')
+                    code = source.read_text()
+                    self.assertEqual(code.count(before), 1)
+                    source.write_text(code.replace(before, after))
+                profile.write_text(profile.read_text().replace(pin, closure(d, 'EfiLoad')))
+                arg = '2:' + efi.digest(profile.read_bytes()) + ' ' + ' '.join(efi.MODULES)
+                res = subprocess.run([self.root / 'form', '--assembly', '--architecture', arg,
+                                      'EfiLoad.form', 'test.s'], cwd=d, capture_output=True, timeout=60)
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn(('declaration ' + law + ' failed type checking').encode(),
+                              res.stderr + res.stdout)
+                self.assertFalse((d / 'test.s').exists())
 
     def test_frames(self):
         for result, name in enumerate(efi_guest.ROOT_ERRORS, 65):

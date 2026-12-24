@@ -1,0 +1,335 @@
+import SharedLaw
+import SharedRefLaw
+
+system implements Architecture
+# Shared owners live outside user-addressable storage. 4-level x86 without
+# protection keys: software bits 52/53 (file, borrowed), 54 (shared), 55
+# (MAYWRITE, independent of current protection). Supervisor caps RAM at
+# 3 GiB. One sparse page of 512 owner pointers per used 2 MiB region.
+# All edits, releases and fork walks run with the peer stopped. Frames
+# come from the monotone arena, never from the private page pool.
+space shRows 12288
+space shFree 8
+const shBase 0xffff800000000000
+const shFrame 0x000ffffffffff000
+const shRight 0x80000000000000
+const shAlias 0x70000000000000
+
+# Data is page-aligned and nonempty; replace is policy bit 0. No shared
+# execute permission, even for read-only files. Check the extent by
+# subtraction before translating any physical page into a table index.
+proc shCheck phys n perms policy limit
+local t err
+if perms >= 4 goto denied
+t = perms & 2
+if t == 0 goto extent
+t = policy & 2
+if t == 0 goto denied
+extent:
+if phys < 0x400000 goto bad
+if limit > 0xc0000000 goto bad
+if n == 0 goto bad
+t = phys | n
+t = t & 4095
+if t != 0 goto bad
+t = limit - phys
+if n > t goto bad
+return 0
+denied:
+err = 0 -% 13
+return err
+bad:
+err = 0 -% 22
+return err
+end
+
+# Partial registration on allocation failure is harmless: no leaf has
+# been changed and arena storage never gets a different backing owner.
+proc shMark phys n owner
+local row p slot old off
+again:
+row = addr shRows
+off = phys >> 21
+off = off << 3
+row = row + off
+p = load64 row
+if p != 0 goto ready
+p = call kAlloc 4096
+if p == 0 goto bad
+store64 row p
+ready:
+off = phys >> 9
+off = off & 4088
+slot = p + off
+old = load64 slot
+if old == 0 goto put
+if old != owner goto bad
+put:
+store64 slot owner
+phys = phys + 4096
+n = n - 4096
+if n != 0 goto again
+return 1
+bad:
+return 0
+end
+
+# Only a last alias of an anonymous allocation can release storage. A
+# file owner stays on its inode regardless of open descriptor count.
+proc shIdle owner
+local kind head next
+kind = load64 owner
+if kind != 2 goto done
+head = addr shFree
+next = load64 head
+store64 owner next 48
+store64 head owner
+done:
+return 0
+end
+
+# One count per live leaf, not per mmap call. Includes fork copies,
+# read-only MAYWRITE leaves and PROT_NONE. The guest's bounded frame
+# count bounds the total number of PTEs well below unsigned overflow.
+proc shareRef bits add
+local phys row off owner total writers may
+phys = bits & shFrame
+if phys >= 0xc0000000 goto bad
+row = addr shRows
+off = phys >> 21
+off = off << 3
+row = row + off
+row = load64 row
+if row == 0 goto bad
+off = phys >> 9
+off = off & 4088
+row = row + off
+owner = load64 row
+if owner == 0 goto bad
+total = load64 owner 16
+writers = load64 owner 24
+may = bits & shRight
+may = may >> 55
+if add == 0 goto drop
+total = total + 1
+writers = writers + may
+goto save
+drop:
+if total == 0 goto bad
+if writers < may goto bad
+total = total - 1
+writers = writers - may
+save:
+store64 owner total 16
+store64 owner writers 24
+if total != 0 goto done
+call shIdle owner
+done:
+return 1
+bad:
+return 0
+end
+
+# vmDemand preflights the complete range, including replacements. After
+# this succeeds all page tables exist, shMark has registered every owner
+# and the remainder neither allocates nor yields to user code.
+proc shBind start n perms policy data owner
+local phys limit rc replace tag va bits slot
+if data < shBase goto bad
+phys = data - shBase
+limit = call kMemory
+rc = call shCheck phys n perms policy limit
+if rc != 0 goto fail
+rc = call shMark phys n owner
+if rc == 0 goto oom
+replace = policy & 1
+rc = call vmDemand start n perms replace
+if rc == 0 goto oom
+tag = policy & 2
+tag = tag << 54
+tag = tag | shAlias
+va = start
+page:
+slot = call pgWalk va 0
+bits = call pgEntry phys perms
+bits = bits | tag
+call shareRef bits 1
+store64 slot bits
+phys = phys + 4096
+va = va + 4096
+n = n - 4096
+if n != 0 goto page
+call kFlush
+return 0
+bad:
+rc = 0 -% 22
+goto fail
+oom:
+rc = 0 -% 12
+fail:
+return rc
+end
+
+# Keep the allocator header on its own page. Only reuse entire extents
+# of the same length, zeroed before being exposed to a new caller.
+proc shNew n
+local link owner data t
+link = addr shFree
+find:
+owner = load64 link
+if owner == 0 goto fresh
+t = load64 owner 40
+if t == n goto reuse
+link = owner + 48
+goto find
+reuse:
+t = load64 owner 48
+store64 link t
+store64 owner 0 48
+data = load64 owner 32
+call kZero data n
+return owner
+fresh:
+t = n + 4096
+owner = call kAlloc t
+if owner == 0 goto done
+data = owner + 4096
+store64 owner 2
+store64 owner data 32
+store64 owner n 40
+done:
+return owner
+end
+
+# An immutable, unaligned archive slice uses a non-upgradable copy with
+# a zero tail. The zero source is a writable anonymous shared extent.
+proc shAnon start n perms replace src count
+local owner data policy rc
+if perms >= 4 goto denied
+if count > n goto bad
+owner = call shNew n
+if owner == 0 goto oom
+data = load64 owner 32
+policy = replace
+if src == 0 goto writable
+call kCopy data src count
+goto bind
+writable:
+policy = policy | 2
+bind:
+rc = call shBind start n perms policy data owner
+if rc == 0 goto done
+call shIdle owner
+done:
+return rc
+denied:
+rc = 0 -% 13
+return rc
+bad:
+rc = 0 -% 22
+return rc
+oom:
+rc = 0 -% 12
+return rc
+end
+
+# A resident mutable regular file aliases its actual bytes. Resizing
+# cannot invalidate pinned addresses. No automatic growth or access to
+# pages wholly beyond EOF; the final partial page is zero padded.
+proc shFile start n perms replace fd off
+local d node mode data count cap owner policy t rc
+d = call fdEntry fd
+if d == 0 goto badfd
+t = load64 d 24
+if t != 0 goto nodev
+mode = load64 d 16
+mode = mode & 3
+if mode == 1 goto denied
+node = load64 d
+if node == 0 goto nodev
+t = load64 node 32
+t = t & 0xf000
+if t != 0x8000 goto nodev
+count = load64 node 16
+if off >= count goto unsupported
+count = count - off
+t = n - 4096
+if count <= t goto unsupported
+data = load64 node 8
+if data == 0 goto nodev
+t = data + off
+if t < data goto unsupported
+data = t
+cap = load64 node 24
+if cap == 0 goto archive
+owner = load64 node 56
+if owner != 0 goto access
+owner = call kAlloc 64
+if owner == 0 goto oom
+store64 node owner 56
+access:
+policy = replace
+if mode != 2 goto bind
+rc = call memWrite node
+if rc != 0 goto sealed
+policy = policy | 2
+goto bind
+sealed:
+t = perms & 2
+if t != 0 goto fail
+bind:
+rc = call shBind start n perms policy data owner
+return rc
+archive:
+t = perms & 2
+if t != 0 goto denied
+if count <= n goto copy
+count = n
+copy:
+rc = call shAnon start n perms replace data count
+return rc
+badfd:
+rc = 0 -% 9
+return rc
+nodev:
+rc = 0 -% 19
+return rc
+denied:
+rc = 0 -% 13
+return rc
+unsupported:
+rc = 0 -% 95
+return rc
+oom:
+rc = 0 -% 12
+fail:
+return rc
+end
+
+# Classify a failed protection change without weakening pgEdit's all-or-
+# nothing publication. Its preflight also prevents a mixed-range upgrade.
+proc shProtectError a n perms
+local slot bits t err
+scan:
+slot = call pgWalk a 0
+if slot < shBase goto hole
+bits = load64 slot
+if bits == 0 goto hole
+t = bits & 0x40000000000000
+if t == 0 goto advance
+if perms >= 4 goto denied
+t = perms & 2
+if t == 0 goto advance
+t = bits & shRight
+if t == 0 goto denied
+advance:
+a = a + 4096
+n = n - 4096
+if n != 0 goto scan
+hole:
+err = 0 -% 12
+return err
+denied:
+err = 0 -% 13
+return err
+end

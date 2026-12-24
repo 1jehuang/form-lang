@@ -154,9 +154,19 @@ END {
                               target[k]!=pc[p,start[p,jump[k]]])) fail("branch target mismatch row " r)
         }
     }
-    print "import SystemWork"
-    print "theorem d0 : WLE 0 0 := wRefl 0"
-    for (i=1;i<=priced;i++) quote(name[i])
+    # Soft declaration target. Finish each procedure before resetting only
+    # proof caches, preserving the entire validated graph across batches.
+    for (i=1;i<=priced;i++) {
+        if (i==1 || 2*nodes+extra>=3500) {
+            delete unit; delete expr; delete lo; delete hi
+            delete memo; delete active; delete depth; delete entered
+            delete literal; delete delta
+            nodes=0; extra=1
+            print "import SystemWork"
+            print "theorem d0 : WLE 0 0 := wRefl 0"
+        }
+        quote(name[i])
+    }
 }
 
 # Quote exactly the linked rows as SystemWork terms. No source-level price
@@ -172,7 +182,7 @@ function num(n) {
     if (n<=8) return n
     if (!(n in literal)) {
         print "def n" n " : WN := " n
-        literal[n]=1
+        literal[n]=1; extra++
     }
     return "n" n
 }
@@ -183,7 +193,7 @@ function inc(d,  u,v) {
         u=int(d/2); v=d-u; inc(u); inc(v)
         print "theorem d" d " : WLE 0 " num(d) " := wLeSum " num(u) " " num(v) " d" u " d" v
     }
-    delta[d]=1
+    delta[d]=1; extra++
 }
 function le(a,b,  d) {
     if (a==b) return "(wRefl " num(a) ")"
@@ -277,6 +287,7 @@ function stack(f,  i,k,a,b) {
     b=exact(frame[f]+16); depth[f]=compose(b,a,0); return depth[f]
 }
 function quote(f,  a) {
+    extra+=((f in base) || (f in test))+(f in peak)
     if (f in test) linear(f)
     else if (f in base) {
         a=path(f,0)

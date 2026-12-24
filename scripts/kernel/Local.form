@@ -5,7 +5,13 @@ import Frame
 system implements Architecture
 # Each pool slot retains two endpoint headers followed by their receive rings.
 # Header: peer, head, used, shutdown bits (read=1/write=2), read/write
-# generations, live socket type (0 when closed), ring base. Only recycle after both drops.
+# generations, live socket type (0 when closed), ring base, creator PID.
+# After each 2048-byte rights box and 65536-byte ring: 8-byte
+# SO_PASSCRED then one u32 sender PID per possible aligned packet head,
+# then a u64 queued-reference count and an exclusive descriptor pointer.
+# 2 * 72 + 2 * (2048 + 65536 + 8 + 65536 + 8 + 8) = 266432. Reuse after
+# both drops; clear policy and both counts and the pointer per endpoint. Only a committed packet can
+# expose a PID; the matching cell is overwritten on every commit.
 space localPool 2048
 const LOCAL_CAP 65536
 
@@ -16,6 +22,7 @@ if protocol != 0 goto proto
 flags = style & 0x80800
 style = style ^ flags
 if style == 1 goto supported
+if style == 2 goto supported
 if style != 5 goto invalid
 supported:
 flags = flags | 2
@@ -32,7 +39,7 @@ scan:
 p = load64 slot
 if p == 0 goto allocate
 x = load64 p 48
-y = load64 p 112
+y = load64 p 120
 x = x | y
 if x == 0 goto init
 slot = slot + 8
@@ -40,18 +47,31 @@ n = n - 1
 if n != 0 goto scan
 goto memory
 allocate:
-p = call kAlloc 131200
+p = call kAlloc 266432
 if p == 0 goto memory
 store64 slot p
 init:
-call kZero p 128
-q = p + 64
+call kZero p 144
+q = p + 72
+x = call taskPid
+store64 p x 64
+store64 q x 64
 store64 p q
 store64 q p
-r = p + 128
+r = p + 144
+store64 r 0
+r = r + 2048
 store64 p r 56
-r = r + LOCAL_CAP
+store64 r 0 65536
+store64 r 0 131080
+store64 r 0 131088
+r = r + 131096
+store64 r 0
+r = r + 2048
 store64 q r 56
+store64 r 0 65536
+store64 r 0 131080
+store64 r 0 131088
 err = call fdInstall a 0 flags 9
 if err != a goto failed
 x = call fdEntry a
@@ -117,7 +137,7 @@ done:
 return mask
 end
 
-# Shutdown is mirrored: shutting down reads disables writes at the peer.
+# Stream and seqpacket shutdown is mirrored: shutting down reads disables writes at the peer.
 # A terminal direction stays poll-ready (EOF or EPIPE), even if full.
 proc localStop p bits
 local prev state delta gen
@@ -149,24 +169,31 @@ if bits == 3 goto apply
 mirror = 3 - bits
 apply:
 call localStop p bits
+bits = load64 p 48
+if bits == 2 goto stopped
 call localStop q mirror
+stopped:
 return 0
 end
 
 proc localClose desc
-local p
+local p box
 p = load64 desc 8
 call localShutdown p 3
+box = load64 p 56
+box = box - 2048
+call msgDrop box
 store64 p 0 48
+store64 p 0 16
 return 0
 end
 
-# SOCK_SEQPACKET: one aligned 32-bit length and a padded payload. Padding
+# SOCK_SEQPACKET and SOCK_DGRAM: one aligned 32-bit length and a padded payload. Padding
 # is never exposed; an empty message is still distinct from an empty queue.
 # vec is a supervisor snapshot so a readv can overlap its original iovec.
 space localScalar 16
 proc localPacket desc vec slots writing opts
-local p q state bit used head base pos len span ptr count i total copied part first rest from to n gen err
+local p q state bit used head base pos len span ptr count i total copied part first rest from to n
 p = load64 desc 8
 q = load64 p
 state = load64 p 24
@@ -187,6 +214,14 @@ checked:
 if writing == 0 goto receive
 bit = state & 2
 if bit != 0 goto broken
+bit = load64 p 48
+if bit != 2 goto sizeCheck
+bit = load64 q 48
+if bit == 0 goto disconnected
+bit = load64 q 24
+bit = bit & 1
+if bit != 0 goto broken
+sizeCheck:
 if total > 65532 goto large
 len = total
 used = load64 q 16
@@ -200,6 +235,14 @@ used = load64 p 16
 if used != 0 goto pending
 bit = state & 1
 if bit == 0 goto waitIO
+bit = load64 p 48
+if bit != 2 goto eof
+bit = opts & 64
+if bit != 0 goto again
+bit = load64 desc 16
+bit = bit & 0x800
+if bit != 0 goto again
+eof:
 return 0
 pending:
 head = load64 p 8
@@ -263,12 +306,13 @@ finish:
 if writing == 0 goto drain
 ptr = base + head
 store32 ptr len
+call pairStamp p q head
 n = used + span
 store64 q n 16
 if used != 0 goto done
-gen = load64 q 32
-gen = gen + 1
-store64 q gen 32
+n = load64 q 32
+n = n + 1
+store64 q n 32
 return total
 drain:
 bit = opts & 32
@@ -277,14 +321,15 @@ total = len
 peek:
 bit = opts & 2
 if bit != 0 goto done
+call msgAdvance p span opts
 head = head + span
 head = head % LOCAL_CAP
 store64 p head 8
 n = used - span
 store64 p n 16
-gen = load64 q 40
-gen = gen + 1
-store64 q gen 40
+n = load64 q 40
+n = n + 1
+store64 q n 40
 done:
 return total
 waitIO:
@@ -295,20 +340,30 @@ bit = bit & 0x800
 if bit != 0 goto again
 return 0xfffffffffffff000
 again:
-err = 0 -% 11
-return err
+n = 0 -% 11
+return n
 broken:
-err = 0 -% 32
-return err
+n = 0 -% 32
+return n
 fault:
-err = 0 -% 14
-return err
+n = 0 -% 14
+return n
 invalid:
-err = 0 -% 22
-return err
+n = 0 -% 22
+return n
+# Dead peer remains reserved until both endpoints close.
+disconnected:
+bit = load64 q 24
+if bit == 7 goto unconnected
+store64 q 7 24
+n = 0 -% 111
+return n
+unconnected:
+n = 0 -% 107
+return n
 large:
-err = 0 -% 90
-return err
+n = 0 -% 90
+return n
 end
 
 proc localQueued p
@@ -325,28 +380,29 @@ done:
 return n
 end
 
+# Shared slots (disjoint lifetimes): cursor for head/next/gen, spaceLeft for room/rest, tmp for bit/ptr.
 proc localTransfer desc buf count writing opts
-local p q state bit head used room pos n base first rest ptr next gen err
+local p q state tmp cursor used spaceLeft pos n base first
 p = load64 desc 8
-bit = load64 p 48
-if bit == 1 goto stream
-ptr = addr localScalar
-store64 ptr buf
-store64 ptr count 8
-err = call localPacket desc ptr 1 writing opts
-return err
+tmp = load64 p 48
+if tmp == 1 goto stream
+tmp = addr localScalar
+store64 tmp buf
+store64 tmp count 8
+tmp = call localPacket desc tmp 1 writing opts
+return tmp
 stream:
 q = load64 p
 state = load64 p 24
 if writing == 0 goto receive
-bit = state & 2
-if bit != 0 goto broken
+tmp = state & 2
+if tmp != 0 goto broken
 if count == 0 goto empty
 used = load64 q 16
-room = LOCAL_CAP - used
-if room == 0 goto waitIO
-head = load64 q 8
-pos = head + used
+spaceLeft = LOCAL_CAP - used
+if spaceLeft == 0 goto waitIO
+cursor = load64 q 8
+pos = cursor + used
 pos = pos % LOCAL_CAP
 base = load64 q 56
 goto size
@@ -354,77 +410,78 @@ receive:
 if count == 0 goto empty
 used = load64 p 16
 if used != 0 goto available
-bit = state & 1
-if bit == 0 goto waitIO
+tmp = state & 1
+if tmp == 0 goto waitIO
 empty:
 return 0
 available:
-room = used
+spaceLeft = call msgLimit p used
 pos = load64 p 8
 base = load64 p 56
 size:
-n = room
-if count >= room goto check
+n = spaceLeft
+if count >= spaceLeft goto check
 n = count
 check:
-bit = writing ^ 1
-bit = call userOk buf n bit
-if bit == 0 goto fault
+tmp = writing ^ 1
+tmp = call userOk buf n tmp
+if tmp == 0 goto fault
 first = LOCAL_CAP - pos
 if first <= n goto copy
 first = n
 copy:
-rest = n - first
-ptr = base + pos
-next = buf + first
+spaceLeft = n - first
+tmp = base + pos
+cursor = buf + first
 if writing == 0 goto drain
-call kCopy ptr buf first
-if rest == 0 goto publish
-call kCopy base next rest
+call kCopy tmp buf first
+if spaceLeft == 0 goto publish
+call kCopy base cursor spaceLeft
 publish:
-room = used + n
-store64 q room 16
+spaceLeft = used + n
+store64 q spaceLeft 16
 if used != 0 goto done
-gen = load64 q 32
-gen = gen + 1
-store64 q gen 32
+cursor = load64 q 32
+cursor = cursor + 1
+store64 q cursor 32
 return n
 drain:
-call kCopy buf ptr first
-if rest == 0 goto consume
-call kCopy next base rest
+call kCopy buf tmp first
+if spaceLeft == 0 goto consume
+call kCopy cursor base spaceLeft
 consume:
-bit = opts & 2
-if bit != 0 goto done
-head = pos + n
-head = head % LOCAL_CAP
-store64 p head 8
-room = used - n
-store64 p room 16
+tmp = opts & 2
+if tmp != 0 goto done
+call msgAdvance p n opts
+cursor = pos + n
+cursor = cursor % LOCAL_CAP
+store64 p cursor 8
+spaceLeft = used - n
+store64 p spaceLeft 16
 if used != LOCAL_CAP goto done
-bit = state & 1
-if bit != 0 goto done
-gen = load64 q 40
-gen = gen + 1
-store64 q gen 40
+tmp = state & 1
+if tmp != 0 goto done
+cursor = load64 q 40
+cursor = cursor + 1
+store64 q cursor 40
 done:
 return n
 waitIO:
-bit = opts & 64
-if bit != 0 goto again
-bit = load64 desc 16
-bit = bit & 0x800
-if bit != 0 goto again
+tmp = opts & 64
+if tmp != 0 goto again
+tmp = load64 desc 16
+tmp = tmp & 0x800
+if tmp != 0 goto again
 return 0xfffffffffffff000
 again:
-err = 0 -% 11
-return err
+tmp = 0 -% 11
+return tmp
 broken:
-err = 0 -% 32
-return err
+tmp = 0 -% 32
+return tmp
 fault:
-err = 0 -% 14
-return err
+tmp = 0 -% 14
+return tmp
 end
 
 proc localIO desc buf count writing
@@ -444,6 +501,8 @@ d = load64 frame Frame_r10
 if nr == 53 goto pair
 if nr == 44 goto socket
 if nr == 45 goto socket
+if nr == 46 goto socket
+if nr == 47 goto socket
 if nr == 48 goto socket
 result = 0 -% 38
 return result
@@ -456,6 +515,11 @@ socket:
 desc = call fdEntry a
 if desc == 0 goto badfd
 kind = load64 desc 24
+if kind == 25 goto netlink
+if kind == 16 goto datagram
+if kind == 24 goto post
+if nr == 46 goto message
+if nr == 47 goto message
 if kind == 11 goto loopback
 if kind != 9 goto notsocket
 if nr == 48 goto shutdownSide
@@ -479,6 +543,33 @@ if e == 0 goto send
 if f != 0 goto connected
 send:
 result = call localTransfer desc b c 1 d
+return result
+message:
+if kind == 11 goto messages
+if kind != 9 goto notsocket
+result = call msgCall desc b c nr
+return result
+netlink:
+result = call nlData frame desc
+return result
+post:
+if nr == 46 goto postVector
+if nr == 47 goto postVector
+result = call postData frame desc
+return result
+postVector:
+result = call postMessages frame desc
+return result
+datagram:
+if nr == 46 goto packet
+if nr == 47 goto packet
+result = call udpCall frame
+return result
+packet:
+result = call udpMessages frame
+return result
+messages:
+result = call flowMessages frame
 return result
 loopback:
 result = call flowCall frame
@@ -524,4 +615,11 @@ return result
 fault:
 result = 0 -% 14
 return result
+end
+
+# Caller supplies a live kind-9 endpoint, not a user pointer.
+proc localCredential sock
+local pid
+pid = load64 sock 64
+return pid
 end

@@ -1,0 +1,175 @@
+import Words
+
+# Controller phase and eventfd operations in the actual CPS flow signature.
+def Plan_peerThread (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (fork : V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (p cpu run : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let err := lit 0xfffffffffffff001;
+  let create := sys z (lit 0x80000) z z (lit 0x122);
+  read64 p z (fun (phase : V) => eq phase z
+    (store p z (lit 0x3)
+    (store p (lit 0x8) cpu
+    (store p (lit 0x10) run
+    (store p (lit 0x28) one
+    (store p (lit 0x48) (lit 0xfee01000)
+    (store p (lit 0x50) (lit 0x20)
+    (create (fun (start : V) => lt start err
+      (store p (lit 0x18) start
+      (create (fun (done : V) => lt done err
+        (store p (lit 0x20) done
+        (fork (plus p (lit 0x10070)) (fun (tid : V) => eq tid z bad
+          (lt tid err (store p z one (ret one)) bad)))) bad))) bad)))))))) bad)
+
+# Only parked may post. Reserve before write, poison on failure.
+def Plan_peerStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (p : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := store p z (lit 0x3) (ret z);
+  read64 p z (fun (phase : V) => eq phase one
+    (store p z (lit 0x2)
+      (read64 p (lit 0x18) (fun (fd : V) =>
+        sys fd (plus p (lit 0x28)) (lit 0x8) z one (fun (n : V) =>
+          eq n (lit 0x8) (ret one) bad)))) bad)
+
+# The unique rearm follows MSI, full read, unit token and worker success.
+def Plan_peerJoin (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (p vm : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := store p z (lit 0x3) (ret z);
+  let accept := store p z one (ret one);
+  read64 p z (fun (phase : V) => eq phase (lit 0x2)
+    (sys vm (lit 0x4020aea5) (plus p (lit 0x48)) z (lit 0x10) (fun (rc : V) =>
+      lt rc (lit 0xfffffffffffff001)
+        (read64 p (lit 0x20) (fun (fd : V) =>
+          sys fd (plus p (lit 0x38)) (lit 0x8) z z (fun (n : V) =>
+            eq n (lit 0x8)
+              (read64 p (lit 0x38) (fun (token : V) => eq token one
+                (read64 p (lit 0x40) (fun (result : V) => eq result one accept bad)) bad)) bad))) bad)) bad)
+
+def Plan_peerRun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> R) (cpu run : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let complete := finish cpu run;
+  write8 run one z
+    (sys cpu (lit 0xae80) z z (lit 0x10) (fun (rc : V) => eq rc z
+      (read32 run (lit 0x8) (fun (reason : V) => eq reason (lit 0x2)
+        (read8 run (lit 0x20) (fun (direction : V) => eq direction one
+          (read32 run (lit 0x24) (fun (count : V) => eq count one
+            (read8 run (lit 0x21) (fun (width : V) => eq width one complete
+              (eq width (lit 0x2) complete (eq width (lit 0x4) complete bad)))) bad)) bad)) bad)) bad))
+
+def Plan_peerRun_finish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> R) (cpu run : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  write8 run one one
+    (sys cpu (lit 0xae80) z z (lit 0x10) (fun (rc : V) =>
+      write8 run one z (eq rc (lit 0xfffffffffffffffc) (ret one) (ret z))))
+
+def Plan_peerLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (work : V -> V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (park : V -> R) (base : V) : R :=
+  park base
+
+def Plan_peerLoop_park (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (work : V -> V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (park : V -> R) (base p : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  read64 p (lit 0x18) (fun (start : V) =>
+    sys start (plus p (lit 0x30)) (lit 0x8) z z (fun (n : V) => eq n (lit 0x8)
+      (read64 p (lit 0x30) (fun (token : V) => eq token one
+        (read64 p (lit 0x8) (fun (cpu : V) =>
+          read64 p (lit 0x10) (fun (run : V) =>
+            work cpu run (fun (result : V) => store p (lit 0x40) result
+              (read64 p (lit 0x20) (fun (done : V) =>
+                sys done (plus p (lit 0x28)) (lit 0x8) z one (fun (m : V) =>
+                  eq m (lit 0x8) (park p) bad))))))) bad)) bad))
+
+# Specialize the actual entry flow at the forbidden controller phase.
+theorem PeerNoDoubleStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (p : V) (P : R -> Prop)
+    (observe : forall (k : V -> R), P (k (lit 0x2)) -> P (read64 p (lit 0x0) k))
+    (distinct : forall (yes no : R), P no -> P (eq (lit 0x2) (lit 0x1) yes no))
+    (fatal : P (store p (lit 0x0) (lit 0x3) (ret (lit 0x0)))) :
+    P (Plan_peerStart V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store sys p) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := store p z (lit 0x3) (ret z);
+  observe (fun (phase : V) => eq phase one
+    (store p z (lit 0x2)
+      (read64 p (lit 0x18) (fun (fd : V) =>
+        sys fd (plus p (lit 0x28)) (lit 0x8) z one (fun (n : V) =>
+          eq n (lit 0x8) (ret one) bad)))) bad)
+    (distinct (store p z (lit 0x2)
+      (read64 p (lit 0x18) (fun (fd : V) =>
+        sys fd (plus p (lit 0x28)) (lit 0x8) z one (fun (n : V) =>
+          eq n (lit 0x8) (ret one) bad)))) bad fatal)
+
+# Specialize the actual entry flow at the forbidden controller phase.
+theorem PeerNoEarlyJoin (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (p vm : V) (P : R -> Prop)
+    (observe : forall (k : V -> R), P (k (lit 0x1)) -> P (read64 p (lit 0x0) k))
+    (distinct : forall (yes no : R), P no -> P (eq (lit 0x1) (lit 0x2) yes no))
+    (fatal : P (store p (lit 0x0) (lit 0x3) (ret (lit 0x0)))) :
+    P (Plan_peerJoin V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store sys p vm) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := store p z (lit 0x3) (ret z);
+  let accept := store p z one (ret one);
+  observe (fun (phase : V) => eq phase (lit 0x2)
+    (sys vm (lit 0x4020aea5) (plus p (lit 0x48)) z (lit 0x10) (fun (rc : V) =>
+      lt rc (lit 0xfffffffffffff001)
+        (read64 p (lit 0x20) (fun (fd : V) =>
+          sys fd (plus p (lit 0x38)) (lit 0x8) z z (fun (n : V) =>
+            eq n (lit 0x8)
+              (read64 p (lit 0x38) (fun (token : V) => eq token one
+                (read64 p (lit 0x40) (fun (result : V) => eq result one accept bad)) bad)) bad))) bad)) bad)
+    (distinct (sys vm (lit 0x4020aea5) (plus p (lit 0x48)) z (lit 0x10) (fun (rc : V) =>
+      lt rc (lit 0xfffffffffffff001)
+        (read64 p (lit 0x20) (fun (fd : V) =>
+          sys fd (plus p (lit 0x38)) (lit 0x8) z z (fun (n : V) =>
+            eq n (lit 0x8)
+              (read64 p (lit 0x38) (fun (token : V) => eq token one
+                (read64 p (lit 0x40) (fun (result : V) => eq result one accept bad)) bad)) bad))) bad)) bad fatal)

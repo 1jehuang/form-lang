@@ -1,7 +1,58 @@
-import Words
+import NamespaceFlow
+import ResolveFlow
+import DirHandlesLaw
+
+# Share repeated Church word expansions across plans.
+def NamesZero : W64 := 0x0
+def NamesOne : W64 := 0x1
+def NodExists : W64 := 0x11
+def NodUnsupported : W64 := 0x5f
+def NodInvalid : W64 := 0x16
+def NodType : W64 := 0xf000
+def NodFifo : W64 := 0x1000
+def NodSpecial : W64 := 0xe00
+def NodPermissions : W64 := 0x1ff
+def NodNoSpace : W64 := 0x1c
+def NodRegular : W64 := 0x8000
+def NodSocket : W64 := 0xc000
+def NodDirectory : W64 := 0x4000
+def NodBlock : W64 := 0x6000
+def NodChar : W64 := 0x2000
+def NodModeOffset : W64 := 0x20
+
+# Shared continuations of the actual v2 plans, not separate event models.
+def CreationResult (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (event : V -> V -> (V -> R) -> R) (node : V) : R :=
+  let z := lit NamesZero;
+  eq node z (ret z) (event node (lit 0x100) (fun (ignored : V) => ret node))
+
+def DetachNamed (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (store : V -> V -> V -> R -> R) (event : V -> V -> (V -> R) -> R) (node : V) : R :=
+  let z := lit NamesZero;
+  event node (lit 0x200) (fun (ignored : V) => store node z z (ret z))
+
+# Actual post-parent continuation of fsCreate. Directory data was checked null.
+def InstallNamed (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (band bor bxor : V -> V -> V)
+    (store : V -> V -> V -> R -> R) (alloc : V -> (V -> R) -> R)
+    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (event : V -> V -> (V -> R) -> R) (path mode data mask : V) : R :=
+  let z := lit NamesZero;
+  let bad := ret z;
+  let page := lit 0x1000;
+  let typ := band mode (lit 0xf000);
+  let perms := bor (band mode (bxor mask (lit 0x1ff))) typ;
+  let add := fun (ptr : V) => fun (cap : V) =>
+    insert path perms ptr z cap (CreationResult V R lit ret eq event);
+  eq typ (lit 0x4000) (add data z)
+    (eq typ (lit 0x1000)
+      (alloc (lit 0x8) (fun (ptr : V) => eq ptr z bad (store ptr z z (add ptr z))))
+      (eq typ (lit 0x8000)
+        (alloc page (fun (ptr : V) => eq ptr z bad (add ptr page))) bad))
 
 # Even canonical names require a missing leaf and a live directory parent.
-def Plan_fsCreate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# fsCreate
+def PFC2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -12,25 +63,18 @@ def Plan_fsCreate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
     (length : V -> (V -> R) -> R)
     (up : V -> V -> (V -> R) -> R)
+    (event : V -> V -> (V -> R) -> R)
     (state buffers path mode : V) : R :=
-  let z := lit 0x0;
+  let z := lit NamesZero;
   let bad := ret z;
   let page := lit 0x1000;
   let buf := plus buffers (lit 0x2000);
-  let typ := band mode (lit 0xf000);
-  let install := fun (mount : V) => fun (data : V) => fun (mask : V) =>
-    let perms := bor (band mode (bxor mask (lit 0x1ff))) typ;
-    let add := fun (ptr : V) => fun (cap : V) =>
-      insert path perms ptr z cap (fun (node : V) => eq node z bad (store node (lit 0x30) mount (ret node)));
-    eq typ (lit 0x4000) (add data z)
-      (eq typ (lit 0x8000)
-        (alloc page (fun (ptr : V) => eq ptr z bad (add ptr page))) bad);
+  let install := InstallNamed V R lit ret eq band bor bxor store alloc insert event path mode;
   let parent := fun (n : V) =>
     copy buf path n (fun (ignored : V) =>
       write8 (plus buf n) z z (lookup buf (fun (dir : V) =>
         eq dir z bad (read64 dir (lit 0x8) (fun (data : V) =>
-          eq data z (read64 dir (lit 0x30) (fun (mount : V) =>
-      eq mount (lit 0x2) bad (eq mount (lit 0x3) bad (eq mount (lit 0x5) bad (read64 state (lit 0x20) (install mount data)))))) bad)))));
+          eq data z (read64 state (lit 0x20) (install data)) bad)))));
   read64 state (lit 0x8) (fun (count : V) =>
     lt count (lit 0x10000)
       (lookup path (fun (node : V) => eq node z
@@ -38,7 +82,8 @@ def Plan_fsCreate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
           (lt n (lit 0x2) bad (up path n parent)) bad)) bad)) bad)
 
 # Skip deleted records. Only a slash after the entire prefix witnesses a child.
-def Plan_nsEmpty (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# nsEmpty
+def PNE (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -47,9 +92,9 @@ def Plan_nsEmpty (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (again : V -> V -> R)
     (compare : V -> V -> V -> V -> R)
     (path : V) : R :=
-  again path (lit 0x0)
+  again path (lit NamesZero)
 
-def Plan_nsEmpty_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JNE_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -58,14 +103,14 @@ def Plan_nsEmpty_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (again : V -> V -> R)
     (compare : V -> V -> V -> V -> R)
     (path index : V) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
+  let z := lit NamesZero;
+  let one := lit NamesOne;
   let next := plus index one;
   rowAt index (fun (row : V) => eq row z (ret one)
     (read64 row z (fun (name : V) =>
       eq name z (again path next) (compare path next path name))))
 
-def Plan_nsEmpty_compare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JNE_compare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -74,15 +119,16 @@ def Plan_nsEmpty_compare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (again : V -> V -> R)
     (compare : V -> V -> V -> V -> R)
     (path next prefix candidate : V) : R :=
-  let z := lit 0x0;
-  let advance := fun (p : V) => plus p (lit 0x1);
+  let z := lit NamesZero;
+  let advance := fun (p : V) => plus p (lit NamesOne);
   let skip := again path next;
   read8 prefix z (fun (a : V) => read8 candidate z (fun (b : V) =>
     eq a z (eq b (lit 0x2f) (ret z) skip)
       (eq a b (compare path next (advance prefix) (advance candidate)) skip)))
 
 # Subtree membership also includes the directory itself.
-def Plan_nsInside (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# nsInside
+def PNI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -91,170 +137,99 @@ def Plan_nsInside (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (dir path : V) : R :=
   recur dir path
 
-def Plan_nsInside_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JNI_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (recur : V -> V -> R)
     (dir path : V) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
+  let z := lit NamesZero;
+  let one := lit NamesOne;
   let yes := ret one;
   let no := ret z;
   read8 dir z (fun (a : V) => read8 path z (fun (b : V) =>
     eq a z (eq b z yes (eq b (lit 0x2f) yes no))
       (eq a b (recur (plus dir one) (plus path one)) no)))
 
-# No-replace takes precedence even over identity. Replacing a distinct inode
-# requires mutability, matching directory status and an empty directory victim.
-def Plan_nsMove (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (rowAt : V -> (V -> R) -> R)
-    (lookup : V -> (V -> R) -> R)
-    (alloc : V -> (V -> R) -> R)
-    (copy : V -> V -> V -> (V -> R) -> R)
-    (emptyDir : V -> (V -> R) -> R)
-    (inside : V -> V -> (V -> R) -> R)
-    (length : V -> (V -> R) -> R)
-    (saveName : V -> (V -> R) -> R)
-    (slot : V -> (V -> R) -> R)
-    (up : V -> V -> (V -> R) -> R)
-    (prepare : V -> V -> V -> V -> V -> V -> R)
-    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state buffers node dest flags : V) : R :=
-  let z := lit 0x0;
-  let fail := fun (code : W64) => ret (wrap z (lit code));
-  let bad := fail 0x1e;
-  let buf := plus buffers (lit 0x2000);
-  let proceed :=
-  read64 node z (fun (old : V) => read64 node (lit 0x8) (fun (data : V) =>
-    read64 state (lit 0x28) (fun (limit : V) => lookup dest (fun (target : V) =>
-      let allow := prepare node dest old data limit target;
-      let compatible := fun (other : V) => eq data z
-        (eq other z (emptyDir dest (fun (ok : V) => eq ok z (fail 0x27) allow)) (fail 0x14))
-        (eq other z (fail 0x15) allow);
-      eq target z allow (eq flags z (eq target node (ret z)
-        (read64 target (lit 0x28) (fun (ino : V) =>
-          lt limit ino (read64 target (lit 0x38) (fun (root : V) => eq root z (read64 target (lit 0x30) (fun (mount : V) =>
-      eq mount (lit 0x2) (fail 0x1e) (eq mount (lit 0x3) (fail 0x1e) (eq mount (lit 0x5) (fail 0x1e) (read64 target (lit 0x8) compatible))))) (fail 0x1e))) (fail 0x1e)))) (fail 0x11))))));
-  read64 node (lit 0x38) (fun (root : V) => eq root z (read64 node (lit 0x30) (fun (mount : V) =>
-      eq mount (lit 0x2) bad (eq mount (lit 0x3) bad (eq mount (lit 0x5) bad (length dest (fun (n : V) => lt n (lit 0x1000) (lt n (lit 0x2) bad
-    (up dest n (fun (k : V) => copy buf dest k (fun (ignored : V) =>
-      write8 (plus buf k) z z (lookup buf (fun (dir : V) => eq dir z bad
-        (read64 dir (lit 0x8) (fun (kind : V) => eq kind z
-          (read64 dir (lit 0x30) (fun (other : V) => eq mount other proceed (fail 0x12))) bad)))))))) bad)))))) bad)
-
-def Plan_nsMove_prepare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (rowAt : V -> (V -> R) -> R)
-    (lookup : V -> (V -> R) -> R)
-    (alloc : V -> (V -> R) -> R)
-    (copy : V -> V -> V -> (V -> R) -> R)
-    (emptyDir : V -> (V -> R) -> R)
-    (inside : V -> V -> (V -> R) -> R)
-    (length : V -> (V -> R) -> R)
-    (saveName : V -> (V -> R) -> R)
-    (slot : V -> (V -> R) -> R)
-    (up : V -> V -> (V -> R) -> R)
-    (prepare : V -> V -> V -> V -> V -> V -> R)
-    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state buffers node dest old data limit target : V) : R :=
-  let z := lit 0x0;
-  let fail := fun (code : W64) => ret (wrap z (lit code));
-  let tree := inside old dest (fun (cycle : V) => eq cycle z
-    (length old (fun (stem : V) => length dest (fun (base : V) =>
-      scan dest old limit target stem base z z z))) (fail 0x16));
-  let done := ret z;
-  let retire := eq target z done (store target z z done);
-  eq data z tree (saveName dest (fun (saved : V) => eq saved z (fail 0xc)
-    (slot old (fun (src : V) => slot dest (fun (dst : V) =>
-      store src z (lit 0x1) (store node z saved (store dst z node retire)))))))
-
-# A null pool selects preflight. Count the terminating NUL for each replacement.
-# Only after allocation detach the victim and restart at record zero to publish.
-def Plan_nsMove_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (rowAt : V -> (V -> R) -> R)
-    (lookup : V -> (V -> R) -> R)
-    (alloc : V -> (V -> R) -> R)
-    (copy : V -> V -> V -> (V -> R) -> R)
-    (emptyDir : V -> (V -> R) -> R)
-    (inside : V -> V -> (V -> R) -> R)
-    (length : V -> (V -> R) -> R)
-    (saveName : V -> (V -> R) -> R)
-    (slot : V -> (V -> R) -> R)
-    (up : V -> V -> (V -> R) -> R)
-    (prepare : V -> V -> V -> V -> V -> V -> R)
-    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state buffers dest old limit target stem base pool bytes index : V) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
-  let fail := fun (code : W64) => ret (wrap z (lit code));
-  let resume := scan dest old limit target stem base;
-  let finish := eq pool z (alloc bytes (fun (block : V) =>
-    let restart := resume block bytes z;
-    eq block z (fail 0xc) (eq target z restart
-      (slot dest (fun (dst : V) => store dst z one (store target z z restart)))))) (ret z);
-  let next := plus index one;
-  let skip := resume pool bytes next;
-  let charge := fun (size : V) => lt limit next
-    (lt (lit 0x1000) size (fail 0x24) (resume pool (plus bytes size) next)) (fail 0x1e);
-  let publish := fun (row : V) => fun (name : V) => fun (size : V) =>
-    let suffix := plus pool base;
-    slot name (fun (src : V) => store src z one
-      (copy pool dest base (fun (ignored : V) =>
-        copy suffix (plus name stem) size (fun (copied : V) =>
-          slot pool (fun (dst : V) => store row z pool (store dst z row
-            (resume (plus suffix size) bytes next)))))));
-  rowAt index (fun (row : V) => eq row z finish
-    (read64 row z (fun (name : V) => eq name z skip
-      (inside old name (fun (member : V) => eq member z skip
-        (length name (fun (n : V) =>
-          let size := plus (sat n stem) one;
-          eq pool z (read64 row (lit 0x38) (fun (root : V) => eq root z (read64 row (lit 0x30) (fun (mount : V) =>
-      eq mount (lit 0x2) (fail 0x1e) (eq mount (lit 0x3) (fail 0x1e) (eq mount (lit 0x5) (fail 0x1e) (charge (plus base size)))))) (fail 0x1e))) (publish row name size))))))))
-
 # Decode legacy and *at requests into the same two-path interface. Only
 # renameat2 reads r8. Only unlinkat interprets the third argument as flags.
-def Plan_fsMeta (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def RenameInput (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (lt : V -> V -> R -> R -> R) (band wrap : V -> V -> V)
+    (read64 : V -> V -> (V -> R) -> R)
+    (relative : V -> V -> R) (frame : V) : R :=
+  let two := lit 0x2;
+  read64 frame (lit 0x38) (fun (raw : V) =>
+    let flags := band raw (lit 0xffffffff);
+    lt two flags (ret (wrap (lit NamesZero) (lit 0x16))) (relative flags two))
+
+def RenameTarget (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (cross : V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> (V -> R) -> R)
+    (exchange : V -> V -> (V -> R) -> R)
+    (move : V -> V -> V -> (V -> R) -> R)
+    (path node dir name flags : V) (pathError wrongDevice : R) : R :=
+  walk dir name (lit NamesOne) (lit 0x2) (fun (dest : V) => eq dest (lit NamesZero) pathError
+    (cross path dest (fun (zone : V) => eq zone (lit NamesZero)
+      (eq flags (lit 0x2) (exchange node dest (fun (result : V) => ret result))
+        (move node dest flags (fun (result : V) => ret result))) wrongDevice)))
+
+def RootGate (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (length : V -> (V -> R) -> R) (zone : V -> V -> V -> (V -> R) -> R)
+    (path : V) (next busy : R) : R :=
+  length path (fun (n : V) => zone path n (lit NamesOne)
+    (fun (i : V) => eq i (lit NamesZero) next busy))
+
+def CreateGate (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (side : V -> (V -> R) -> R) (path : V) (next denied group : R) : R :=
+  side path (fun (i : V) => eq i (lit 0x5) denied (eq i (lit 0x6) group next))
+
+def GroupGate (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq : V -> V -> R -> R -> R)
+    (side prune : V -> (V -> R) -> R) (path node nr : V) (ordinary denied detach : R) : R :=
+  let clear := prune node (fun (status : V) => eq status (lit 0x0) detach (ret status));
+  side path (fun (i : V) => eq i (lit 0x6) (eq nr (lit 0x54) clear denied) ordinary)
+
+# fsMeta
+def PFM (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (fdEntry : V -> (V -> R) -> R)
+    (cross : V -> V -> (V -> R) -> R)
+    (side : V -> (V -> R) -> R)
+    (zone : V -> V -> V -> (V -> R) -> R)
+    (make : V -> V -> (V -> R) -> R)
+    (prune : V -> (V -> R) -> R)
+    (fdLookup : V -> (V -> R) -> R)
     (create : V -> V -> (V -> R) -> R)
     (getCwd : (V -> R) -> R)
     (lookup : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (emptyDir : V -> (V -> R) -> R)
+    (exchange : V -> V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R)
     (length : V -> (V -> R) -> R)
     (move : V -> V -> V -> (V -> R) -> R)
+    (release : V -> (V -> R) -> R)
     (walk : V -> V -> V -> V -> (V -> R) -> R)
     (slot : V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
+    (event : V -> V -> (V -> R) -> R)
+    (nod : V -> V -> V -> R)
     (resolve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state frame : V) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
+    (state root arena frame : V) : R :=
+  let z := lit NamesZero;
+  let one := lit NamesOne;
   let two := lit 0x2;
   let cwd := lit 0xffffff9c;
   let low := fun (x : V) => band x (lit 0xffffffff);
   let fail := fun (code : W64) => ret (wrap z (lit code));
-  let change := fun (fd : V) => fdEntry (low fd) (fun (entry : V) =>
-    eq entry z (fail 0x9) (read64 entry z (fun (node : V) =>
-      eq node z (fail 0x14) (read64 node z (fun (path : V) =>
-        eq path z (fail 0x2) (read64 node (lit 0x8) (fun (data : V) =>
-          eq data z (store state (lit 0x18) node (ret z)) (fail 0x14))))))));
+  let change := fun (fd : V) => HandleNode V R lit eq read64 fdLookup
+    (low fd) (fail 0x9) (fail 0x14) (fun (node : V) =>
+      HandleDirectory V R lit eq read64 node (fail 0x14)
+        (read64 node z (fun (path : V) => eq path z (fail 0x2)
+          (store state (lit 0x18) node (ret z)))));
   let get := fun (buf : V) => fun (cap : V) => getCwd (fun (path : V) =>
     eq path z (fail 0x2) (length path (fun (len : V) =>
       let n := plus len one;
@@ -269,62 +244,439 @@ def Plan_fsMeta (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         let relative := fun (op : V) => resolve state op a b c d c;
         let unlink := eq (low c) z (relative (lit 0x57) z two)
           (eq (low c) (lit 0x200) (relative (lit 0x54) z two) (fail 0x16));
-        let rename := read64 frame (lit 0x38) (fun (raw : V) =>
-          lt one (low raw) (fail 0x16) (relative nr (low raw) two));
+        let rename := RenameInput V R lit ret lt band wrap read64 (relative nr) frame;
         eq nr (lit 0x4f) (get a b)
         (eq nr (lit 0x5f) mask
         (eq nr (lit 0x51) (change a)
         (eq nr (lit 0x50) (legacy z)
         (eq nr (lit 0x52) (legacy two)
+        (eq nr (lit 0x85) (legacy two)
         (eq nr (lit 0x53) (legacy one)
         (eq nr (lit 0x54) (legacy two)
         (eq nr (lit 0x57) (legacy two)
+        (eq nr (lit 0x103) (relative nr z two)
         (eq nr (lit 0x102) (relative nr z one)
         (eq nr (lit 0x107) unlink
         (eq nr (lit 0x108) (relative nr z two)
-        (eq nr (lit 0x13c) rename (fail 0x26)))))))))))))))))
+        (eq nr (lit 0x13c) rename (fail 0x26)))))))))))))))))))
 
 # Creation needs absence. Chdir needs a directory but not a mutable inode.
 # Every removal and rename must clear the immutable prefix check first.
-def Plan_fsMeta_resolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# Only a directory with no children may reach detach, regardless of cwd.
+def RemoveEmpty (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (empty : V -> (V -> R) -> R)
+    (node path : V) (other busy detach : R) : R :=
+  HandleDirectory V R lit eq read node other
+    (empty path (fun (ok : V) => eq ok (lit NamesZero) busy detach))
+
+def RemoveEmptyLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (empty : V -> (V -> R) -> R)
+    (node path : V) (other busy detach : R)
+    (P : R -> Prop)
+    (directory : forall (k : V -> R), P (k (lit NamesZero)) -> P (read node (lit 0x8) k))
+    (children : forall (k : V -> R), P (k (lit NamesZero)) -> P (empty path k))
+    (zero : forall (y n : R), P y -> P (eq (lit NamesZero) (lit NamesZero) y n))
+    (deny : P busy),
+  P (RemoveEmpty V R lit eq read empty node path other busy detach)
+
+theorem RemoveEmptyChecked : RemoveEmptyLaw := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (empty : V -> (V -> R) -> R)
+    (node path : V) (other busy detach : R)
+    (P : R -> Prop)
+    (directory : forall (k : V -> R), P (k (lit NamesZero)) -> P (read node (lit 0x8) k))
+    (children : forall (k : V -> R), P (k (lit NamesZero)) -> P (empty path k))
+    (zero : forall (y n : R), P y -> P (eq (lit NamesZero) (lit NamesZero) y n))
+    (deny : P busy) =>
+  let guard := fun (ok : V) => eq ok (lit NamesZero) busy detach;
+  directory (fun (data : V) => eq data (lit NamesZero) (empty path guard) other)
+    (zero (empty path guard) other (children guard (zero busy detach deny)))
+
+# Shared authority split. For arbitrary observations of either continuation,
+# only the checked direct-newc tag selects metadata and denies subgroup creation.
+def RawGate (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (load : V -> V -> (V -> R) -> R) (arena : V) (raw ordinary : R) : R :=
+  load arena (lit 0x48) (fun (flag : V) => eq flag (lit 0x1) raw ordinary)
+
+def JFM_resolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (fdEntry : V -> (V -> R) -> R)
+    (cross : V -> V -> (V -> R) -> R)
+    (side : V -> (V -> R) -> R)
+    (zone : V -> V -> V -> (V -> R) -> R)
+    (make : V -> V -> (V -> R) -> R)
+    (prune : V -> (V -> R) -> R)
+    (fdLookup : V -> (V -> R) -> R)
     (create : V -> V -> (V -> R) -> R)
     (getCwd : (V -> R) -> R)
     (lookup : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (emptyDir : V -> (V -> R) -> R)
+    (exchange : V -> V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R)
     (length : V -> (V -> R) -> R)
     (move : V -> V -> V -> (V -> R) -> R)
+    (release : V -> (V -> R) -> R)
     (walk : V -> V -> V -> V -> (V -> R) -> R)
     (slot : V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
+    (event : V -> V -> (V -> R) -> R)
+    (nod : V -> V -> V -> R)
     (resolve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state s nr fd src fd2 src2 mode flags kind : V) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
+    (state root arena s nr fd src fd2 src2 mode flags kind : V) : R :=
+  let z := lit NamesZero;
+  let one := lit NamesOne;
   let done := ret z;
   let fail := fun (code : W64) => ret (wrap z (lit code));
   let pathError := read64 s (lit 0x40) (fun (err : V) => ret (wrap z err));
   walk fd src z kind (fun (path : V) => eq path z pathError
     (lookup path (fun (node : V) =>
       let perms := bor (band mode (lit 0x1ff)) (lit 0x4000);
-      let mkdir := eq node z
-        (create path perms (fun (newNode : V) => eq newNode z (fail 0x1c) done)) (fail 0x11);
-      let change := read64 node (lit 0x8) (fun (data : V) =>
-        eq data z (store s (lit 0x18) node done) (fail 0x14));
-      let detach := slot path (fun (cell : V) => store cell z one (store node z z done));
-      let removeDir := read64 node (lit 0x8) (fun (data : V) => eq data z
-        (read64 s (lit 0x18) (fun (cwd : V) => eq cwd node (fail 0x10)
-          (emptyDir path (fun (ok : V) => eq ok z (fail 0x27) detach)))) (fail 0x14));
+      let attempt := create path perms (fun (newNode : V) => eq newNode z (fail 0x1c) done);
+      let group := RawGate V R lit eq read64 arena (fail 0x1e) (make path perms (fun (status : V) => ret status));
+      let mkdir := eq node z (CreateGate V R lit eq side path attempt (fail 0x1e) group) (fail 0x11);
+      let change := HandleDirectory V R lit eq read64 node (fail 0x14)
+        (read64 node z (fun (name : V) => eq name z (fail 0x2)
+          (store s (lit 0x18) node done)));
+      let detach := slot path (fun (cell : V) => store cell z one
+        (release node (fun (ignored : V) => DetachNamed V R lit ret store event node)));
+      let removeDir := RemoveEmpty V R lit eq read64 emptyDir node path (fail 0x14) (fail 0x27) detach;
       let unlink := read64 node (lit 0x8) (fun (data : V) => eq data z (fail 0x15) detach);
-      let rename := walk fd2 src2 one (lit 0x2) (fun (dest : V) => eq dest z pathError
-        (move node dest flags (fun (result : V) => ret result)));
+      let rename := RenameTarget V R lit ret eq cross walk exchange move path node fd2 src2 flags pathError (fail 0x12);
       let mutate := read64 node (lit 0x28) (fun (ino : V) =>
         read64 s (lit 0x28) (fun (limit : V) => lt limit ino
-          (read64 node (lit 0x38) (fun (root : V) => eq root z (read64 node (lit 0x30) (fun (mount : V) =>
-      eq mount (lit 0x2) (fail 0x1e) (eq mount (lit 0x3) (fail 0x1e) (eq mount (lit 0x5) (fail 0x1e) (eq nr (lit 0x54) removeDir (eq nr (lit 0x57) unlink rename)))))) (fail 0x1e))) (fail 0x1e)));
-      eq kind one mkdir (eq node z (fail 0x2) (eq nr (lit 0x50) change mutate)))))
+          (eq nr (lit 0x54) removeDir (eq nr (lit 0x57) unlink rename)) (fail 0x1e)));
+      let allowed := GroupGate V R lit ret eq side prune path node nr mutate (fail 0x1) detach;
+      let edit := RootGate V R lit eq length zone path allowed (fail 0x10);
+      eq nr (lit 0x85) (nod path node mode)
+        (eq nr (lit 0x103) (nod path node mode)
+          (eq kind one mkdir (eq node z (fail 0x2) (eq nr (lit 0x50) change edit)))))))
+
+# nsSocketBlocked
+def PNSB (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (inside : V -> V -> (V -> R) -> R)
+    (root node dest : V) : R :=
+  read64 node (lit 0x20) (fun (mode : V) =>
+    eq (band mode (lit 0xf000)) (lit 0x1000) (inside root dest ret)
+      (eq (band mode (lit 0xf000)) (lit 0xc000) (inside root dest ret) (ret (lit NamesZero))))
+
+def JFM_nod (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (cross : V -> V -> (V -> R) -> R)
+    (side : V -> (V -> R) -> R)
+    (zone : V -> V -> V -> (V -> R) -> R)
+    (make : V -> V -> (V -> R) -> R)
+    (prune : V -> (V -> R) -> R)
+    (fdLookup : V -> (V -> R) -> R)
+    (create : V -> V -> (V -> R) -> R)
+    (getCwd : (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (emptyDir : V -> (V -> R) -> R)
+    (exchange : V -> V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R)
+    (length : V -> (V -> R) -> R)
+    (move : V -> V -> V -> (V -> R) -> R)
+    (release : V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (event : V -> V -> (V -> R) -> R)
+    (nod : V -> V -> V -> R)
+    (resolve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state root arena path node mode : V) : R :=
+  let z := lit NamesZero;
+  let fail := fun (code : W64) => ret (wrap z (lit code));
+  let typ := band mode (lit 0xf000);
+  let fifo := eq (band mode (lit 0xe00)) z
+    (inside root path (fun (hit : V) => eq hit z
+      (create path (bor (band mode (lit 0x1ff)) (lit 0x1000))
+        (fun (v : V) => eq v z (fail 0x1c) (ret z))) (fail 0x5f))) (fail 0x5f);
+  let regular := eq (band mode (lit 0xe00)) z
+    (create path (bor (band mode (lit 0x1ff)) (lit 0x8000))
+    (fun (v : V) => eq v z (fail 0x1c) (ret z))) (fail 0x5f);
+  eq node z (eq typ z regular (eq typ (lit 0x8000) regular
+    (eq typ (lit 0x2000) (fail NamesOne)
+    (eq typ (lit 0x6000) (fail NamesOne)
+    (eq typ (lit 0x4000) (fail NamesOne)
+    (eq typ (lit 0x1000) fifo
+    (eq typ (lit 0xc000) (fail 0x5f) (fail 0x16)))))))) (fail 0x11)
+
+# fsInit
+def PFI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apiBoot seed : (V -> R) -> R)
+    (imageData : V -> (V -> R) -> R)
+    (imageName : V -> (V -> R) -> R)
+    (imageLength : V -> (V -> R) -> R)
+    (allocate : V -> (V -> R) -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (directory : V -> V -> (V -> R) -> R)
+    (measure : V -> (V -> R) -> R)
+    (procBoot ptyNodes rdBoot : (V -> R) -> R)
+    (parents : V -> (V -> R) -> R)
+    (jfileLoop : V -> V -> V -> R)
+    (nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsShm nsProc nsSelf nsDescriptor nsBuffers arena : V) : R :=
+  let z := lit 0x0;
+  let failure := ret z;
+  let requireNode := fun (node : V) (rest : R) => eq node z failure rest;
+  let systemDir := fun (path : V) (rest : R) =>
+    directory path (lit 0x416d) (fun (node : V) => requireNode node rest);
+  let device := fun (path mode : V) (rest : R) =>
+    insert path mode path z z (fun (node : V) => requireNode node rest);
+  let ingest := write64 nsState (lit 0x28) (lit 0x1)
+    (rdBoot (fun (mode : V) => requireNode mode (jfileLoop nsState nsBuffers (sat mode (lit 0x1)))));
+  let groups := seed (fun (ready : V) => requireNode ready ingest);
+  let start := apiBoot (fun (mounted : V) => requireNode mounted groups);
+  let registered := procBoot (fun (ok : V) => requireNode ok start);
+  let procDirs := systemDir nsProc (systemDir nsSelf (systemDir nsDescriptor registered));
+  let terminals := ptyNodes (fun (ok : V) => requireNode ok procDirs);
+  let scratch := directory nsShm (lit 0x43ff) (fun (node : V) => requireNode node terminals);
+  let rw := lit 0x21b6;
+  let ro := lit 0x2124;
+  let populate := systemDir nsDev (device fdNullPath rw
+    (device fdRandomPath ro (device fdBlockingRandom ro
+    (device fdZeroPath rw (device fdFullPath rw scratch)))));
+  let bootstrap := directory nsRoot (lit 0x41ed) (fun (root : V) =>
+    requireNode root (write64 nsState (lit 0x18) root
+      (directory nsTmp (lit 0x43ff) (fun (tmp : V) => requireNode tmp populate))));
+  allocate (lit 0x2000) (fun (records : V) =>
+    requireNode records (write64 nsState z records
+      (allocate (lit 0x100000) (fun (table : V) =>
+        requireNode table (write64 nsState (lit 0x10) table
+          (write64 nsState (lit 0x20) (lit 0x12) bootstrap))))))
+
+# Both formats use the same checked, non-following parent traversal. Only
+# the end of the image list publishes the final read-only boundary.
+def P_bootNames_fileLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apiBoot seed : (V -> R) -> R)
+    (imageData : V -> (V -> R) -> R)
+    (imageName : V -> (V -> R) -> R)
+    (imageLength : V -> (V -> R) -> R)
+    (allocate : V -> (V -> R) -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (directory : V -> V -> (V -> R) -> R)
+    (measure : V -> (V -> R) -> R)
+    (procBoot ptyNodes rdBoot : (V -> R) -> R)
+    (parents : V -> (V -> R) -> R)
+    (jfileLoop : V -> V -> V -> R)
+    (nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsShm nsProc nsSelf nsDescriptor nsBuffers arena
+     state buffer index : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret z;
+  let seal := read64 state (lit 0x8) (fun (count : V) =>
+    write64 state (lit 0x28) count (ret one));
+  let next := jfileLoop state buffer (plus index one);
+  let added := fun (node : V) => eq node z fail next;
+  let prepare := fun (path mode kind : V) =>
+    let regular := imageData path (fun (payload : V) =>
+      eq payload z fail (imageLength path (fun (size : V) =>
+        insert path mode payload size z added)));
+    let install := eq kind (lit 0x2000) next (eq kind (lit 0x4000) (directory path mode added) regular);
+    measure path (fun (length : V) => lt length (lit 0x1000)
+      (copyBytes buffer path (plus length one) (fun (ignored : V) =>
+        parents buffer (fun (ok : V) => eq ok z fail install))) fail);
+  let legacy := imageName index (fun (path : V) => eq path z seal (prepare path (lit 0x81ed) (lit 0x8000)));
+  let raw := read64 arena (lit 0x50) (fun (base : V) =>
+    let record := plus base (mul index (lit 0x10));
+    eq base z fail (read64 record z (fun (path : V) => eq path z seal
+      (read64 record (lit 0x8) (fun (mode : V) =>
+        let kind := band mode (lit 0xf000);
+        prepare path (bor (band mode (lit 0x1ff)) kind) kind)))));
+  RawGate V R lit eq read64 arena raw legacy
+
+# Observe the actual entry plan with successful allocation and device
+# creation. Keep every directory path, the protection store, pty call,
+# return code and transfer to image processing as arbitrary trace events.
+def BootTrace (result registration api group image : W64) (dir : W64 -> W64 -> W64)
+    (tty register mount init seal : W64 -> W64) (loop fail other : W64)
+    (root tmp dev shm procDir self descriptor : W64) : W64 :=
+  let z := NamesZero;
+  let one := NamesOne;
+  let eq := ScopeWordEq;
+  let keep := fun (a b : W64) => a;
+  let load := fun (a b : W64) (k : W64 -> W64) => other;
+  let store := fun (a b v r : W64) => other;
+  let write := fun (a b v r : W64) => eq b 0x28 (eq a z (eq v one (seal r) other) other) r;
+  let unused := fun (a : W64) (k : W64 -> W64) => other;
+  PFI W64 W64 (fun (v : W64) => v) (fun (v : W64) => eq v z fail other)
+    eq eq keep keep keep keep keep keep keep keep keep
+    load load load load load load store store store write
+    (fun (k : W64 -> W64) => mount (k api))
+    (fun (k : W64 -> W64) => init (k group))
+    unused unused unused (fun (n : W64) (k : W64 -> W64) => k one)
+    (fun (a b c : W64) (k : W64 -> W64) => other)
+    (fun (a b c d e : W64) (k : W64 -> W64) => k one)
+    (fun (path mode : W64) (k : W64 -> W64) => dir path (k one)) unused
+    (fun (k : W64 -> W64) => register (k registration))
+    (fun (k : W64 -> W64) => tty (k result))
+    (fun (k : W64 -> W64) => k image)
+    unused (fun (a b c : W64) => loop)
+    z root tmp dev one one one one one shm procDir self descriptor one one
+
+def BootStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
+    (loop fail other root tmp dev shm procDir self descriptor : W64),
+  ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty fail)))))
+    (BootTrace NamesZero NamesOne NamesOne NamesOne NamesOne dir tty register mount init seal loop fail other root tmp dev shm procDir self descriptor)
+theorem BootStopChecked : BootStopLaw := fun (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
+    (loop fail other root tmp dev shm procDir self descriptor : W64) =>
+  scopeRefl (dir root (dir tmp (dir dev (dir shm (tty fail)))))
+
+def BootOrderLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
+    (loop fail other root tmp dev shm procDir self descriptor : W64),
+  ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount (init (seal loop))))))))))))
+    (BootTrace NamesOne NamesOne NamesOne NamesOne NamesOne dir tty register mount init seal loop fail other root tmp dev shm procDir self descriptor)
+theorem BootOrderChecked : BootOrderLaw := fun (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
+    (loop fail other root tmp dev shm procDir self descriptor : W64) =>
+  scopeRefl (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount (init (seal loop))))))))))))
+
+def ProcStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
+    (loop fail other root tmp dev shm procDir self descriptor : W64),
+  ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register fail)))))))))
+    (BootTrace NamesOne NamesZero NamesOne NamesOne NamesOne dir tty register mount init seal loop fail other root tmp dev shm procDir self descriptor)
+theorem ProcStopChecked : ProcStopLaw := fun (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
+    (loop fail other root tmp dev shm procDir self descriptor : W64) =>
+  scopeRefl (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register fail)))))))))
+
+def ApiStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
+    (loop fail other root tmp dev shm procDir self descriptor : W64),
+  ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount fail))))))))))
+    (BootTrace NamesOne NamesOne NamesZero NamesOne NamesOne dir tty register mount init seal loop fail other root tmp dev shm procDir self descriptor)
+theorem ApiStopChecked : ApiStopLaw := fun (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
+    (loop fail other root tmp dev shm procDir self descriptor : W64) =>
+  scopeRefl (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount fail))))))))))
+
+def GroupStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
+    (loop fail other root tmp dev shm procDir self descriptor : W64),
+  ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount (init fail)))))))))))
+    (BootTrace NamesOne NamesOne NamesOne NamesZero NamesOne dir tty register mount init seal loop fail other root tmp dev shm procDir self descriptor)
+theorem GroupStopChecked : GroupStopLaw := fun (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
+    (loop fail other root tmp dev shm procDir self descriptor : W64) =>
+  scopeRefl (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount (init fail)))))))))))
+
+# The two actual rename continuations. Integer flags are 32-bit and only
+# 0, NOREPLACE and EXCHANGE reach the walk. Resolution errors cannot select
+# either publication; the two commit paths are mutually exclusive under eq.
+def RenameBitsLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (lt : V -> V -> R -> R -> R) (band wrap : V -> V -> V)
+    (read64 : V -> V -> (V -> R) -> R)
+    (relative : V -> V -> R) (frame : V)
+    (P : R -> Prop) (raw : V) (Allowed : Prop)
+    (inspect : forall (k : V -> R), P (k raw) -> P (read64 frame (lit 0x38) k))
+    (valid : forall (b : R), (Allowed -> P b) -> P (lt (lit 0x2) (band raw (lit 0xffffffff))
+      (ret (wrap (lit NamesZero) (lit 0x16))) b))
+    (admit : Allowed -> P (relative (band raw (lit 0xffffffff)) (lit 0x2))), P (RenameInput V R lit ret lt band wrap read64 relative frame)
+
+theorem RenameBitsChecked : RenameBitsLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (lt : V -> V -> R -> R -> R) (band wrap : V -> V -> V)
+    (read64 : V -> V -> (V -> R) -> R)
+    (relative : V -> V -> R) (frame : V)
+    (P : R -> Prop) (raw : V) (Allowed : Prop)
+    (inspect : forall (k : V -> R), P (k raw) -> P (read64 frame (lit 0x38) k))
+    (valid : forall (b : R), (Allowed -> P b) -> P (lt (lit 0x2) (band raw (lit 0xffffffff))
+      (ret (wrap (lit NamesZero) (lit 0x16))) b))
+    (admit : Allowed -> P (relative (band raw (lit 0xffffffff)) (lit 0x2))) =>
+    let two := lit 0x2;
+    let invalid := ret (wrap (lit NamesZero) (lit 0x16));
+    let decide := fun (x : V) =>
+      let flags := band x (lit 0xffffffff);
+      lt two flags invalid (relative flags two);
+    inspect decide (valid (relative (band raw (lit 0xffffffff)) two) admit)
+
+def RenameDispatchLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (cross : V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> (V -> R) -> R)
+    (exchange : V -> V -> (V -> R) -> R)
+    (move : V -> V -> V -> (V -> R) -> R)
+    (path node dir name flags : V) (pathError wrongDevice : R)
+    (P : R -> Prop) (dest : V) (Found Same Swap Other : Prop)
+    (resolve : forall (k : V -> R), P (k dest) -> P (walk dir name (lit NamesOne) (lit 0x2) k))
+    (exists : forall (b : R), (Found -> P b) -> P (eq dest (lit NamesZero) pathError b))
+    (guard : forall (a : R), Found -> (Same -> P a) -> P (cross path dest
+      (fun (zone : V) => eq zone (lit NamesZero) a wrongDevice)))
+    (choice : forall (a b : R), (Swap -> P a) -> (Other -> P b) -> P (eq flags (lit 0x2) a b))
+    (both : Found -> Same -> Swap -> P (exchange node dest (fun (x : V) => ret x)))
+    (single : Found -> Same -> Other -> P (move node dest flags (fun (x : V) => ret x))), P (RenameTarget V R lit ret eq cross walk exchange move path node dir name flags pathError wrongDevice)
+
+theorem RenameDispatchChecked : RenameDispatchLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (cross : V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> (V -> R) -> R)
+    (exchange : V -> V -> (V -> R) -> R)
+    (move : V -> V -> V -> (V -> R) -> R)
+    (path node dir name flags : V) (pathError wrongDevice : R)
+    (P : R -> Prop) (dest : V) (Found Same Swap Other : Prop)
+    (resolve : forall (k : V -> R), P (k dest) -> P (walk dir name (lit NamesOne) (lit 0x2) k))
+    (exists : forall (b : R), (Found -> P b) -> P (eq dest (lit NamesZero) pathError b))
+    (guard : forall (a : R), Found -> (Same -> P a) -> P (cross path dest
+      (fun (zone : V) => eq zone (lit NamesZero) a wrongDevice)))
+    (choice : forall (a b : R), (Swap -> P a) -> (Other -> P b) -> P (eq flags (lit 0x2) a b))
+    (both : Found -> Same -> Swap -> P (exchange node dest (fun (x : V) => ret x)))
+    (single : Found -> Same -> Other -> P (move node dest flags (fun (x : V) => ret x))) =>
+    let publish := fun (x : V) => exchange node x (fun (v : V) => ret v);
+    let replace := fun (x : V) => move node x flags (fun (v : V) => ret v);
+    let select := fun (x : V) => eq flags (lit 0x2) (publish x) (replace x);
+    let admit := fun (x : V) => cross path x (fun (i : V) => eq i (lit NamesZero) (select x) wrongDevice);
+    resolve (fun (x : V) => eq x (lit NamesZero) pathError (admit x))
+      (exists (admit dest) (fun (live : Found) => guard (select dest) live (fun (same : Same) =>
+        choice (publish dest) (replace dest) (both live same) (single live same))))
+
+# Instantiate the real gates as branch observations, with abstract length,
+# path and branch values. All deletions and renames use the exact-root classifier.
+def RootGateLaw : Prop := forall (path n i normal busy : W64),
+  ScopeObservation (ScopeWordEq i NamesZero normal busy)
+    (RootGate W64 W64 (fun (w : W64) => w) ScopeWordEq
+      (fun (p : W64) (k : W64 -> W64) => k n)
+      (fun (p q exact : W64) (k : W64 -> W64) => ScopeWordEq exact NamesOne (k i) normal)
+      path normal busy)
+theorem RootGateChecked : RootGateLaw := fun (path n i normal busy : W64) =>
+  scopeRefl (ScopeWordEq i NamesZero normal busy)
+
+def CreateGateLaw : Prop := forall (path i normal ro group : W64),
+  ScopeObservation (ScopeWordEq i 0x5 ro (ScopeWordEq i 0x6 group normal))
+    (CreateGate W64 W64 (fun (w : W64) => w) ScopeWordEq (fun (p : W64) (k : W64 -> W64) => k i) path normal ro group)
+theorem CreateGateChecked : CreateGateLaw := fun (path i normal ro group : W64) =>
+  scopeRefl (ScopeWordEq i 0x5 ro (ScopeWordEq i 0x6 group normal))
+
+# On failed import, neither a partial namespace nor a flat fallback is used.
+def ImageStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
+    (loop fail other root tmp dev shm procDir self descriptor : W64),
+  ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount (init (seal fail))))))))))))
+    (BootTrace NamesOne NamesOne NamesOne NamesOne NamesZero dir tty register mount init seal loop fail other root tmp dev shm procDir self descriptor)
+theorem ImageStopChecked : ImageStopLaw := fun (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
+    (loop fail other root tmp dev shm procDir self descriptor : W64) =>
+  scopeRefl (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (mount (init (seal fail))))))))))))
+
+# The only mutation within this mount is a successful prune followed by
+# normal namespace detach. A busy control or ordinary name cannot use it.
+def GroupGateLaw : Prop := forall (path node i nr status next denied detach : W64),
+  ScopeObservation (ScopeWordEq i 0x6 (ScopeWordEq nr 0x54 (ScopeWordEq status 0x0 detach status) denied) next)
+    (GroupGate W64 W64 (fun (w : W64) => w) (fun (v : W64) => v) ScopeWordEq
+      (fun (p : W64) (k : W64 -> W64) => k i)
+      (fun (v : W64) (k : W64 -> W64) => k status)
+      path node nr next denied detach)
+theorem GroupGateChecked : GroupGateLaw := fun (path node i nr status next denied detach : W64) =>
+  scopeRefl (ScopeWordEq i 0x6 (ScopeWordEq nr 0x54 (ScopeWordEq status 0x0 detach status) denied) next)

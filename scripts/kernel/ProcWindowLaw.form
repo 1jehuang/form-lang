@@ -1,0 +1,95 @@
+import ProcWindowFlow
+
+# A renderer can discharge its only user copy from nonempty, ordered,
+# arena-contained bounds and a successful read probe for those exact bytes.
+def WindowFalse : Prop := forall (P : Prop), P
+# WindowReadableLaw
+def LWR2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (emit check : V -> V -> V -> (V -> R) -> R) (out start stop : V)
+    (S : R -> Prop) (L E : V -> V -> Prop) (Observed : V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (order : forall (x y : V) (a b : R), S a -> ((L x y -> WindowFalse) -> S b) -> S (lt x y a b))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> WindowFalse) -> S b) -> S (eq x y a b))
+    (probe : forall (k : V -> R), (forall (ok : V), Observed ok -> S (k ok)) -> S (check start (sat stop start) (lit 0x0) k))
+    (permit : forall (ok : V), Observed ok -> (L start (lit 0x7fffffedffe0) -> WindowFalse) ->
+      (L (lit 0x7fffffefffe0) stop -> WindowFalse) -> (L stop start -> WindowFalse) ->
+      (E start stop -> WindowFalse) -> E ok (lit 0x1) ->
+      S (emit out start (sat stop start) (fun (rc : V) => ret rc))),
+    S (PPR10 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 emit check out start stop)
+
+theorem WindowReadable : LWR2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (emit check : V -> V -> V -> (V -> R) -> R) (out start stop : V)
+    (S : R -> Prop) (L E : V -> V -> Prop) (Observed : V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (order : forall (x y : V) (a b : R), S a -> ((L x y -> WindowFalse) -> S b) -> S (lt x y a b))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> WindowFalse) -> S b) -> S (eq x y a b))
+    (probe : forall (k : V -> R), (forall (ok : V), Observed ok -> S (k ok)) -> S (check start (sat stop start) (lit 0x0) k))
+    (permit : forall (ok : V), Observed ok -> (L start (lit 0x7fffffedffe0) -> WindowFalse) ->
+      (L (lit 0x7fffffefffe0) stop -> WindowFalse) -> (L stop start -> WindowFalse) ->
+      (E start stop -> WindowFalse) -> E ok (lit 0x1) ->
+      S (emit out start (sat stop start) (fun (rc : V) => ret rc))) =>
+    let lo := lit 0x7fffffedffe0;
+    let hi := lit 0x7fffffefffe0;
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let fail := ret z;
+    let n := sat stop start;
+    let send := emit out start n (fun (rc : V) => ret rc);
+    let resume := fun (ok : V) => eq ok one send fail;
+    let body := check start n z resume;
+    let distinct := eq start stop (ret one) body;
+    let ordered := lt stop start fail distinct;
+    order start lo fail (lt hi stop fail ordered) (finish z) (fun (low : L start lo -> WindowFalse) =>
+      order hi stop fail ordered (finish z) (fun (high : L hi stop -> WindowFalse) =>
+        order stop start fail distinct (finish z) (fun (forward : L stop start -> WindowFalse) =>
+          branch start stop (ret one) body (fun (empty : E start stop) => finish one)
+            (fun (ne : E start stop -> WindowFalse) => probe resume (fun (ok : V) (seen : Observed ok) =>
+              branch ok one send fail (permit ok seen low high forward ne) (fun (bad : E ok one -> WindowFalse) => finish z))))))
+
+# Execute under arbitrary deterministic reads of current, leader and aux.
+# Copies are opaque, including their return values. Their ordered destination,
+# provenance and exact widths must suffice to establish S.
+# WindowSnapshotLaw
+def LWS : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (current : (V -> R) -> R) (pending : V)
+    (S : R -> Prop) (self g src : V)
+    (here : forall (k : V -> R), S (k self) -> S (current k))
+    (leader : forall (k : V -> R), S (k g) -> S (read64 self (lit 0x10) k))
+    (pointer : forall (k : V -> R), S (k src) -> S (read64 pending (lit 0x18) k))
+    (bounds : forall (k : V -> R), (forall (v : V), S (k v)) -> S (copy (plus g (lit 0x4a8)) pending (lit 0x18) k))
+    (image : S (copy (plus g (lit 0x4c0)) src (lit 0x100) (fun (v : V) => ret (lit 0x0)))),
+    S (PPC11 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy current pending)
+
+theorem WindowSnapshot : LWS :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (current : (V -> R) -> R) (pending : V)
+    (S : R -> Prop) (self g src : V)
+    (here : forall (k : V -> R), S (k self) -> S (current k))
+    (leader : forall (k : V -> R), S (k g) -> S (read64 self (lit 0x10) k))
+    (pointer : forall (k : V -> R), S (k src) -> S (read64 pending (lit 0x18) k))
+    (bounds : forall (k : V -> R), (forall (v : V), S (k v)) -> S (copy (plus g (lit 0x4a8)) pending (lit 0x18) k))
+    (image : S (copy (plus g (lit 0x4c0)) src (lit 0x100) (fun (v : V) => ret (lit 0x0)))) =>
+    let save := fun (p : V) (v : V) => copy (plus p (lit 0x4c0)) v (lit 0x100) (fun (r : V) => ret (lit 0x0));
+    let next := fun (p ignored : V) => read64 pending (lit 0x18) (save p);
+    let commit := fun (p : V) => copy (plus p (lit 0x4a8)) pending (lit 0x18) (next p);
+    here (fun (t : V) => read64 t (lit 0x10) commit)
+      (leader commit (bounds (next g) (fun (v : V) => pointer (save g) image)))

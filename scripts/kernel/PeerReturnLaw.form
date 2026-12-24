@@ -1,0 +1,172 @@
+import PeerReturnFlow
+
+# A predicate closed under only the six named fixed mailbox reads,
+# failure and the validated publication inherits the entire IDT cut.
+# No rule for dereferencing the captured SP or the supplied GPA.
+def PeerStackLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (trap : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (save : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (buf gpa regs special fs gs sp vec action size : V) (P : R -> Prop)
+    (fail : P (ret (lit 0x0)))
+    (stack : forall (t f : R), P t -> P f -> P (eq sp (sat (plus gpa (lit 0x4000)) size) t f))
+    (code : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read64 buf (lit 0x3fe0) k))
+    (cs : forall (x : V) (t f : R), P t -> P f -> P (eq x (lit 0x23) t f))
+    (data : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read64 buf (lit 0x3ff8) k))
+    (ss : forall (x : V) (t f : R), P t -> P f -> P (eq x (lit 0x1b) t f))
+    (pc : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read64 buf (lit 0x3fd8) k))
+    (fl : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read64 buf (lit 0x3fe8) k))
+    (usp : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read64 buf (lit 0x3ff0) k))
+    (plain : forall (t f : R), P t -> P f -> P (eq size (lit 0x28) t f))
+    (error : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read64 buf (lit 0x3fd0) k))
+    (publish : forall (ip flags userSp err : V), P (save buf regs special fs gs userSp vec err action ip flags)),
+  P (Plan_peerReturn_trap V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store trap save buf gpa regs special fs gs sp vec action size)
+
+theorem PeerStackChecked : PeerStackLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (trap : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (save : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (buf gpa regs special fs gs sp vec action size : V) (P : R -> Prop)
+    (fail : P (ret (lit 0x0)))
+    (stack : forall (t f : R), P t -> P f -> P (eq sp (sat (plus gpa (lit 0x4000)) size) t f))
+    (code : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read64 buf (lit 0x3fe0) k))
+    (cs : forall (x : V) (t f : R), P t -> P f -> P (eq x (lit 0x23) t f))
+    (data : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read64 buf (lit 0x3ff8) k))
+    (ss : forall (x : V) (t f : R), P t -> P f -> P (eq x (lit 0x1b) t f))
+    (pc : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read64 buf (lit 0x3fd8) k))
+    (fl : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read64 buf (lit 0x3fe8) k))
+    (usp : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read64 buf (lit 0x3ff0) k))
+    (plain : forall (t f : R), P t -> P f -> P (eq size (lit 0x28) t f))
+    (error : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read64 buf (lit 0x3fd0) k))
+    (publish : forall (ip flags userSp err : V), P (save buf regs special fs gs userSp vec err action ip flags)) =>
+  let finish := fun (ip flags userSp : V) => save buf regs special fs gs userSp vec;
+  let outcome := fun (ip flags userSp err : V) => finish ip flags userSp err action ip flags;
+  let result := fun (ip flags userSp : V) => eq size (lit 0x28) (outcome ip flags userSp (lit 0x0))
+    (read64 buf (lit 0x3fd0) (outcome ip flags userSp));
+  let tail := fun (ip flags : V) => read64 buf (lit 0x3ff0) (result ip flags);
+  let body := fun (ip : V) => read64 buf (lit 0x3fe8) (tail ip);
+  let bad := ret (lit 0x0);
+  let segment := fun (s : V) => eq s (lit 0x1b) (read64 buf (lit 0x3fd8) body) bad;
+  let entry := fun (c : V) => eq c (lit 0x23) (read64 buf (lit 0x3ff8) segment) bad;
+  stack (read64 buf (lit 0x3fe0) entry) bad
+    (code entry (fun (c : V) => cs c (read64 buf (lit 0x3ff8) segment) bad
+      (data segment (fun (s : V) => ss s (read64 buf (lit 0x3fd8) body) bad
+        (pc body (fun (ip : V) => fl (tail ip) (fun (flags : V) => usp (result ip flags) (fun (u : V) =>
+          plain (outcome ip flags u (lit 0x0)) (read64 buf (lit 0x3fd0) (outcome ip flags u))
+            (publish ip flags u (lit 0x0)) (error (outcome ip flags u) (publish ip flags u)))))) fail)) fail)) fail
+
+# Exhaustive continuation bound independent of the values returned by KVM reads.
+def PeerDispatchLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (trap : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (save : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (buf gpa regs special : V) (P : R -> Prop)
+    (reject : P (ret (lit 0x0)))
+    (beq : forall (x y : V) (t f : R), P t -> P f -> P (eq x y t f))
+    (blt : forall (x y : V) (t f : R), P t -> P f -> P (lt x y t f))
+    (byte : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read8 special (lit 0x10) k))
+    (half : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read16 special (lit 0xc) k))
+    (base : forall (off : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read64 special off k))
+    (reg : forall (off : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read64 regs off k))
+    (sys : forall (fs gs sp ip flags : V), P (save buf regs special fs gs sp (lit 0x100) (lit 0x0) (lit 0x1) ip flags))
+    (divide : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0x0) (lit 0x2) (lit 0x28)))
+    (debug : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0x1) (lit 0x2) (lit 0x28)))
+    (breakpoint : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0x3) (lit 0x2) (lit 0x28)))
+    (invalid : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0x6) (lit 0x2) (lit 0x28)))
+    (other : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0xd) (lit 0x2) (lit 0x28)))
+    (irq : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0x20) (lit 0x0) (lit 0x28)))
+    (fault : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0xd) (lit 0x2) (lit 0x30)))
+    (page : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0xe) (lit 0x2) (lit 0x30)))
+    (align : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0x11) (lit 0x2) (lit 0x30))),
+  P (Plan_peerReturn V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store trap save buf gpa regs special)
+
+theorem PeerDispatchChecked : PeerDispatchLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (trap : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (save : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (buf gpa regs special : V) (P : R -> Prop)
+    (reject : P (ret (lit 0x0)))
+    (beq : forall (x y : V) (t f : R), P t -> P f -> P (eq x y t f))
+    (blt : forall (x y : V) (t f : R), P t -> P f -> P (lt x y t f))
+    (byte : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read8 special (lit 0x10) k))
+    (half : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read16 special (lit 0xc) k))
+    (base : forall (off : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read64 special off k))
+    (reg : forall (off : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read64 regs off k))
+    (sys : forall (fs gs sp ip flags : V), P (save buf regs special fs gs sp (lit 0x100) (lit 0x0) (lit 0x1) ip flags))
+    (divide : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0x0) (lit 0x2) (lit 0x28)))
+    (debug : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0x1) (lit 0x2) (lit 0x28)))
+    (breakpoint : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0x3) (lit 0x2) (lit 0x28)))
+    (invalid : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0x6) (lit 0x2) (lit 0x28)))
+    (other : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0xd) (lit 0x2) (lit 0x28)))
+    (irq : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0x20) (lit 0x0) (lit 0x28)))
+    (fault : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0xd) (lit 0x2) (lit 0x30)))
+    (page : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0xe) (lit 0x2) (lit 0x30)))
+    (align : forall (fs gs sp : V), P (trap buf gpa regs special fs gs sp (lit 0x11) (lit 0x2) (lit 0x30))) =>
+  let z := lit 0x0;
+  let limit := lit 0x800000000000;
+  let bad := ret z;
+  let call := fun (fs gs sp ip : V) => save buf regs special fs gs sp (lit 0x100) z (lit 0x1) ip;
+  let flags := fun (fs gs sp ip : V) => read64 regs (lit 0x58) (call fs gs sp ip);
+  let syscall := fun (fs gs sp : V) => read64 regs (lit 0x10) (flags fs gs sp);
+  let cases := fun (fs gs pc sp : V) =>
+    let enter := trap buf gpa regs special fs gs sp;
+    let branch17x48 := eq pc (lit 0x1005d0) (enter (lit 0x11) (lit 0x2) (lit 0x30)) bad;
+    let branch14x48 := eq pc (lit 0x1005ca) (enter (lit 0xe) (lit 0x2) (lit 0x30)) branch17x48;
+    let branch13x48 := eq pc (lit 0x1005e3) (enter (lit 0xd) (lit 0x2) (lit 0x30)) branch14x48;
+    let branch32x40 := eq pc (lit 0x1005d5) (enter (lit 0x20) (lit 0x0) (lit 0x28)) branch13x48;
+    let branch13x40 := eq pc (lit 0x1005e7) (enter (lit 0xd) (lit 0x2) (lit 0x28)) branch32x40;
+    let branch6x40 := eq pc (lit 0x1005c0) (enter (lit 0x6) (lit 0x2) (lit 0x28)) branch13x40;
+    let branch3x40 := eq pc (lit 0x1005bc) (enter (lit 0x3) (lit 0x2) (lit 0x28)) branch6x40;
+    let branch1x40 := eq pc (lit 0x1005b8) (enter (lit 0x1) (lit 0x2) (lit 0x28)) branch3x40;
+    let branch0x40 := eq pc (lit 0x1005b4) (enter (lit 0x0) (lit 0x2) (lit 0x28)) branch1x40;
+    eq pc (lit 0x1005c5) (syscall fs gs sp) branch0x40;
+  let choose := fun (fs gs pc : V) => read64 regs (lit 0x30) (cases fs gs pc);
+  let checkGs := fun (fs gs : V) => lt gs limit (read64 regs (lit 0x80) (choose fs gs)) bad;
+  let checkFs := fun (fs : V) => lt fs limit (read64 special (lit 0x60) (checkGs fs)) bad;
+  let checkDpl := fun (x : V) => eq x z (read64 special (lit 0x48) checkFs) bad;
+  let checkCs := fun (x : V) => eq x (lit 0x8) (read8 special (lit 0x10) checkDpl) bad;
+  let dispatch := fun (fs gs pc sp : V) =>
+    let enter := trap buf gpa regs special fs gs sp;
+    let branch17x48 := eq pc (lit 0x1005d0) (enter (lit 0x11) (lit 0x2) (lit 0x30)) bad;
+    let branch14x48 := eq pc (lit 0x1005ca) (enter (lit 0xe) (lit 0x2) (lit 0x30)) branch17x48;
+    let branch13x48 := eq pc (lit 0x1005e3) (enter (lit 0xd) (lit 0x2) (lit 0x30)) branch14x48;
+    let branch32x40 := eq pc (lit 0x1005d5) (enter (lit 0x20) (lit 0x0) (lit 0x28)) branch13x48;
+    let branch13x40 := eq pc (lit 0x1005e7) (enter (lit 0xd) (lit 0x2) (lit 0x28)) branch32x40;
+    let branch6x40 := eq pc (lit 0x1005c0) (enter (lit 0x6) (lit 0x2) (lit 0x28)) branch13x40;
+    let branch3x40 := eq pc (lit 0x1005bc) (enter (lit 0x3) (lit 0x2) (lit 0x28)) branch6x40;
+    let branch1x40 := eq pc (lit 0x1005b8) (enter (lit 0x1) (lit 0x2) (lit 0x28)) branch3x40;
+    let branch0x40 := eq pc (lit 0x1005b4) (enter (lit 0x0) (lit 0x2) (lit 0x28)) branch1x40;
+    beq pc (lit 0x1005c5) (syscall fs gs sp) branch0x40
+    (reg (lit 0x10) (flags fs gs sp) (fun (ip : V) => reg (lit 0x58) (call fs gs sp ip) (sys fs gs sp ip)))
+    (beq pc (lit 0x1005b4) (enter (lit 0x0) (lit 0x2) (lit 0x28)) branch1x40 (divide fs gs sp)
+    (beq pc (lit 0x1005b8) (enter (lit 0x1) (lit 0x2) (lit 0x28)) branch3x40 (debug fs gs sp)
+    (beq pc (lit 0x1005bc) (enter (lit 0x3) (lit 0x2) (lit 0x28)) branch6x40 (breakpoint fs gs sp)
+    (beq pc (lit 0x1005c0) (enter (lit 0x6) (lit 0x2) (lit 0x28)) branch13x40 (invalid fs gs sp)
+    (beq pc (lit 0x1005e7) (enter (lit 0xd) (lit 0x2) (lit 0x28)) branch32x40 (other fs gs sp)
+    (beq pc (lit 0x1005d5) (enter (lit 0x20) (lit 0x0) (lit 0x28)) branch13x48 (irq fs gs sp)
+    (beq pc (lit 0x1005e3) (enter (lit 0xd) (lit 0x2) (lit 0x30)) branch14x48 (fault fs gs sp)
+    (beq pc (lit 0x1005ca) (enter (lit 0xe) (lit 0x2) (lit 0x30)) branch17x48 (page fs gs sp)
+    (beq pc (lit 0x1005d0) (enter (lit 0x11) (lit 0x2) (lit 0x30)) bad (align fs gs sp)
+    reject)))))))));
+  half checkCs (fun (c : V) => beq c (lit 0x8) (read8 special (lit 0x10) checkDpl) bad
+    (byte checkDpl (fun (d : V) => beq d z (read64 special (lit 0x48) checkFs) bad
+      (base (lit 0x48) checkFs (fun (fs : V) => blt fs limit (read64 special (lit 0x60) (checkGs fs)) bad
+        (base (lit 0x60) (checkGs fs) (fun (gs : V) => blt gs limit (read64 regs (lit 0x80) (choose fs gs)) bad
+          (reg (lit 0x80) (choose fs gs) (fun (pc : V) => reg (lit 0x30) (cases fs gs pc) (dispatch fs gs pc)))
+          reject)) reject)) reject)) reject)

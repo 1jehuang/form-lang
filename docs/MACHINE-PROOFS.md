@@ -77,8 +77,8 @@ proof directory, checker transcript or hash in place of the kernel. The
 independent command above re-lowers the sources and checks the supplied
 ELF; only the publisher can also compare the actual assembler inputs.
 
-1. [BindLower](../scripts/kernel/machine/BindLower.form) submits all 41
-   ordered modules to `form --assembly --architecture` with the pinned
+1. [BindLower](../scripts/kernel/machine/BindLower.form) submits all 114
+   ordered modules to `form --assembly-set --architecture` with the pinned
    profile. [BindRetain](../scripts/kernel/machine/BindRetain.form) requires
    the same inventory as [Build](../scripts/kernel/Build.form) and, during
    publication, byte equality with every `.s` file given to the assembler.
@@ -105,7 +105,24 @@ ELF; only the publisher can also compare the actual assembler inputs.
    The two raw calls and every generated row enter
    [one ordered script](../scripts/kernel/machine/BoundRows.form).
 
-Historical counts for the 273-procedure build, not substitutes for proofs:
+The supervisor and its host launcher have separate machine checks. For
+example, the combined Arch/FIP build with PID 1 support reported 854
+supervisor procedures, 87,251 instruction sites and 371,573 instruction
+bytes. Of these sites, 86,780 passed ordinary operand checks. The separate
+effect report covered 28,686 rows and 435 raw instructions, including five
+symbolic REP sites. On that build the binder checked 26,872 linked machine
+propositions and 3,805 stack charges in 253 joined proof sheets. These
+figures are build-specific observations,
+not quotas, bounds on dynamic work, or a substitute for a fresh check.
+
+The [image gate](../scripts/kernel/check-image.sh) requires Form receipts
+for the quoted bytes, link, run and resource accounting of each part of the
+image. The [model gate](../scripts/kernel/check-model.sh) combines the
+guest ledger with ordinary and raw sites. It does not identify host execution
+with guest execution: the launcher, FIP and relay have separate reports
+and separate linked models. See [inspect kernel work](RESIDENT.md#inspect-kernel-work).
+
+Historical example counts for the 273-procedure build, not substitutes for proofs:
 
 | What the gate checks | Count |
 | --- | ---: |
@@ -122,6 +139,13 @@ Linux tools and PortCode still use [source](../scripts/kernel/machine/QuoteSourc
 [ELF](../scripts/kernel/machine/QuoteElf.awk) and [image](../scripts/kernel/machine/QuoteImage.awk)
 quotation scripts. They share the ordinary statement rules, **not** the
 supervisor's loaded-execution result.
+
+For Linux host tools the publisher also runs the [event gate](../scripts/kernel/check-linux-events.sh)
+after checking linked bytes. It matches a reviewed digest over the ELF and
+annotated disassembly, checks ordinary rows and sites, then requires Form
+effect proofs for the generated traffic. The host quotation tools and raw
+assembly remain trusted. Entry into Linux does not prove syscall results,
+fault handling, signal delivery or a return to the caller.
 
 ### What each instruction proof says
 
@@ -191,12 +215,13 @@ supervisor's loaded-execution result.
 ### From checked declarations to one loaded execution
 
 [BindLoaded](../scripts/kernel/machine/BindLoaded.form) uses the four load
-segments, not just `.text`. In the [278-procedure build](RESIDENT.md#verify-the-linked-supervisor)
-at `014d7305`, the header contributes 276 file bytes, executable memory
-134,569, read-only data 912 and initialized writable data 88. The zero-fill
-obligation extends to `0x1b7008`. The
-1,727-byte prefix and the generated body join at `0x1006bf`. The first
-CALL at `0x100206` targets `0x100da5`.
+segments, not just `.text`. In the expanded example the header contributes
+276 file bytes, executable memory 366,516 (including the 12-byte Multiboot
+header), read-only data 2,856 and initialized writable data 88. The zero-fill
+obligation extends to `0x2c4030`. The 1,727-byte prefix and the generated
+body join at `0x1006bf`. The first CALL at `0x100206` targets `0x100eaf`.
+The gate takes the intervals and call targets from the linked image, not
+from this example.
 
 [BLBody](../scripts/kernel/machine/LiveBody.form) requires a chain of byte
 ranges without gaps, the order connecting those ranges to the table, the
@@ -233,12 +258,30 @@ supplies the actual claim and proof for each provider check and builds
 the applications.
 [BindPorts](../scripts/kernel/machine/BindPorts.form) records the source
 head for each argument. It reserves a separate slot for its checked global.
-Every binder proof job uses `--proof-frame`. In this build 231 jobs
-supply the cross-frame comparison: 22 grants, 56 more bundles (`Grant22`
-imports `Bundle1`), 150 sectors and the three consumers. Another 152
-jobs check machine obligations without exporting terms. The last 17 jobs
-check the binder's own laws. **All 400** require source reconstruction
-and type inference, not just a status code or a list of theorem names.
+[BindJobs](../scripts/kernel/machine/BindJobs.form) reads a nonempty log
+into a 3 MiB plus one byte buffer and requires successful job status.
+[BindLog](../scripts/kernel/machine/BindLog.form) rejects logs above 3 MiB.
+Only the private `bjInfer` address selects the assembly batch: it requires
+114 `ArchInfer` hits, one expected per module. This is a count, not a proof
+of module identity. Even a byte-identical name in a proof request stays
+under the 1 MiB limit and needs exactly one hit per requested name.
+[BindBatch](../scripts/kernel/machine/BindBatch.form) proves the final
+row distinction given the observed count and non-null indexed name.
+
+Every binder proof job uses `--proof-frame`. The grant, bundle, sector,
+consumer and review counts depend on the linked program. **All** require
+source reconstruction and type inference, not just a status code or a list
+of theorem names.
+
+The [rate ledger](../scripts/kernel/machine/BindRateParts.form) can span two
+sources. It splits only at a complete line and requires both parts to be
+written and read back. The application still imports the entire ledger.
+Short local names and transparent constructor abbreviations in generated
+proof sheets do not remove instruction rows or relax equality. A larger
+certificate also needs room in the **host** checker: the [scratch arena](../scripts/kernel/machine/BindFresh.form)
+reserves 576 MiB on demand, with a 100,663,296-step work counter; the source
+retention budget is 96 MiB. These are rejection limits, not extra guest
+memory or a change to the supervisor stack contract.
 
 1. [BindFrames](../scripts/kernel/machine/BindFrames.form) checks the job's
    report, filename and byte count. [BindTape](../scripts/kernel/machine/BindTape.form)
@@ -270,8 +313,8 @@ and type inference, not just a status code or a list of theorem names.
    match, recursively including referenced globals. A hash selects a
    bucket, not equality. [BindExports](../scripts/kernel/machine/BindExports.form)
    requires each slot to be filled once by its prescribed producer.
-5. [BindVerify](../scripts/kernel/machine/BindVerify.form) checks 1,495
-   arguments in this build: 1,359 for `BLBring`, 22 grants and 57 pairs
+5. [BindVerify](../scripts/kernel/machine/BindVerify.form) checks the complete
+   argument vector for `BLBring`, the 22 grants and the generated pairs
    of blocks and `Packed` proofs. `installedExecution` applies
    `linkedExecution` to the first eight grants. `auditedKernel` applies
    `physicalExecution` to all 22. Both must give the expected result at
@@ -405,6 +448,23 @@ fixed across the handoff. Mode and instruction availability, mapped RAM,
 port and register semantics are still explicit platform contracts. The
 proof does not establish that the loader met them, that all the installed
 mappings implement a security policy or that every request has a safe path.
+
+### Linked print callers
+
+The publisher runs the [print gate](../scripts/kprint/check.sh) on the
+sealed ELF. Six `kPuts` calls in [Supervisor](../scripts/kernel/Supervisor.form)
+have ten literal origins: `kernelStart` has the banner and a shared refusal
+call with five reaching definitions. `kExit`, `kCheckBudget`, `trapTrace`
+and `kernelTrap` each contribute one call and one origin. Counting distinct
+strings would miss repeated definitions at the refusal join.
+
+The gate quotes the image with the [site list](../scripts/kprint/sites.txt),
+checks [Resident](../scripts/kprint/Resident.form) with the pinned proof
+closure and requires term receipts for ten sites, five bodies, admission,
+totals, `k_checkN`, `k_check` and `k_trace`. It repeats the quotation and
+checks input stability. The linked trace report counts 670 PCs, 1,188 states
+and 23 printing states. This is not a run of the guest or a guarantee that
+a physical console delivers the bytes.
 
 ### From kernelStart through the first boot test
 
@@ -2138,13 +2198,11 @@ python3 -B scripts/kernel/test_object_homes.py
 ```
 
 The first command is required by the normal kernel publisher. It checks
-fourteen builds: sum, branch and store on both scalar targets, two
-placements of the same SysV leaf, two vector programs, and the four
-[bounded examples](FORM-LANGUAGE.md#set-one-budget-for-different-paths)
-below. It pins the library and examples, compiles the original, generates
-evidence from **that build**, and recompiles the same source with the
-evidence. It uses a private working directory for proof reports. Form must
-check the required declarations and the artifacts must be **byte-identical**.
+ten builds: sum, branch and store on both scalar targets, two placements
+of the same SysV leaf, and two vector programs. It pins the library and
+examples, compiles the original, generates evidence from **that build**,
+and recompiles the same source with the evidence. Form must check the
+required declarations and the two artifacts must be **byte-identical**.
 The quotation scripts propose terms, not facts: the regression suite
 changes a proposed operand, drops a high byte, undercharges a load and
 omits a required proof, without changing the implementation.
@@ -2153,10 +2211,6 @@ To check a different contract, use one of these forms from the repo root:
 
 ```sh
 gate=scripts/kernel/machine/check.sh
-bash "$gate" ./form program rv64 FormLang/BoundBranch.form
-bash "$gate" ./form program rv64 FormLang/BoundLoop.form
-bash "$gate" ./form program object FormLang/BoundMemory.form leaf 0 2
-bash "$gate" ./form program rvv FormLang/BoundVector.form
 bash "$gate" ./form program rv64 FormLang/ProgramSum.form
 bash "$gate" ./form program object FormLang/ProgramLeaf.form leaf 0 6 '6:rax,7:r10'
 bash "$gate" ./form program object FormLang/ProgramLeaf.form leaf 0 6 stack
@@ -2165,24 +2219,13 @@ bash "$gate" ./form program rvv scripts/kernel/machine/ProgramWindow.form
 
 Here the input is a source file, **not** a binary plus a separately
 written model. Use one import and one literal theorem header with simple
-identifiers on a single line. The selector accepts:
-
-| Import | Theorem header | Source bill used for transfer |
-| --- | --- | --- |
-| `Program` | `theorem NAME : Satisfies SPEC @image :=` | The exact bill of `SPEC`. |
-| `ProgramResult` | `theorem NAME : Returns EXPECTED @image :=` | `prDerived` on that image. |
-| `ProgramBudget`, `ProgramBoundLaws` or `ProgramBound` | `theorem NAME : Within SPEC @image :=` | [`prTight`](../FormLang/ProgramTight.form) on that image, not the ceiling. |
-
-With `Within` the transfer must check both `selectedCorrect` (the exact
-walk) and `selectedBelow` (its five charges meet the ceiling). For example,
-the [backedge test](../scripts/kernel/test_program_bytes.py) allows six
-instructions for a four-row loop that makes five visits. Using six as the
-actual bill fails at `selectedCorrect`. The ceiling applies to the Form
-ISA. It is **not** the number of target instructions, memory transactions
-or cycles. `Finishes` alone supplies neither a bill nor a replay bound.
-
-For `object`, follow the filename with the symbol, numeric base, return
-register(s) or `void`, and optional
+identifiers on a single line. Supported pairs are `import Program` with
+`theorem NAME : Satisfies SPEC @image :=` and `import ProgramResult` with
+`theorem NAME : Returns EXPECTED @image :=`. The latter supplies the
+computed `prDerived` spec on the same image. This machine transfer tool
+needs a `ProgSpec` and does not accept `Finishes` alone. For `object`,
+follow the filename with
+the symbol, numeric base, return register(s) or `void`, and optional
 [homes](FORM-HOST.md#sysv-leaf-objects). These commands check in temporary
 directories; they do not publish the user's artifact or replace the
 publisher's fixed inventory. They fail rather than skip unsupported cases
@@ -2634,7 +2677,7 @@ frontend's language to every input accepted by the shipped CLI.
 ## From a kernel ELF to a running CPU
 
 [FullImage.verified](../FormLang/Machine/FullImage.lean) starts with
-`Kernel.admit inputs file = .ok image`. This is the 41-module application
+`Kernel.admit inputs file = .ok image`. This legacy result concerns the earlier 41-module application
 supervisor `form-kernel.elf`, **not** the separate service fixture
 `resident.elf` or the host launcher. It uses the following layers:
 

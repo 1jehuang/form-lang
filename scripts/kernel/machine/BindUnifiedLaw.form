@@ -1,0 +1,81 @@
+import BindUnifiedFlow
+import BindPass
+
+# Before visiting the logical order, the application consumes both
+# cuts under exactly the same join boundary, or only the singleton.
+# Handlers describe possible replies, not total or deterministic calls.
+def CUSplit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (join use : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (put : V -> V -> (V -> R) -> R) (nl : V -> (V -> R) -> R)
+    (text : V -> V -> (V -> R) -> R) (panels : V -> V -> V -> (V -> R) -> R)
+    (queues names : V -> V -> V -> V -> (V -> R) -> R)
+    (line : V -> V -> (V -> R) -> R) (order : V -> V -> V -> V -> R)
+    (first second organize calls sorted close out parts sectors n : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (divide : V -> V -> V -> Prop)
+    (divides : forall (x y : V), BCReply V R ok (quot x y) (divide x y))
+    (indexed : V -> V -> Prop)
+    (joins : forall (m : V), BCReply V R ok (join out sectors (lit 0x1) m n) (indexed m))
+    (cut : V -> V -> V -> V -> V -> Prop)
+    (uses : forall (p lo hi tag : V), BCReply V R ok (use p sectors lo hi tag) (cut p lo hi tag))
+    (char : V -> V -> V -> Prop) (puts : forall (p c : V), BCReply V R ok (put p c) (char p c))
+    (P : Prop)
+    (single : BCIdent V n (lit 0x1) -> forall (a : V), cut out (lit 0x1) n first a ->
+      ok (order a parts sectors n) -> P)
+    (both : BCDiff V n (lit 0x1) -> forall (m a b c d e : V),
+      divide (plus n (lit 0x1)) (lit 0x2) m -> indexed m a ->
+      cut a (lit 0x1) m first b -> char b (lit 0x20) c -> cut c (plus m (lit 0x1)) n second d ->
+      char d (lit 0x29) e -> ok (order e parts sectors n) -> P),
+    ok (CUPhysical V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      join use put nl text panels queues names line order first second organize calls sorted close out parts sectors n) -> P
+
+theorem cuSplit : CUSplit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (join use : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (put : V -> V -> (V -> R) -> R) (nl : V -> (V -> R) -> R)
+    (text : V -> V -> (V -> R) -> R) (panels : V -> V -> V -> (V -> R) -> R)
+    (queues names : V -> V -> V -> V -> (V -> R) -> R)
+    (line : V -> V -> (V -> R) -> R) (order : V -> V -> V -> V -> R)
+    (first second organize calls sorted close out parts sectors n : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (divide : V -> V -> V -> Prop)
+    (divides : forall (x y : V), BCReply V R ok (quot x y) (divide x y))
+    (indexed : V -> V -> Prop)
+    (joins : forall (m : V), BCReply V R ok (join out sectors (lit 0x1) m n) (indexed m))
+    (cut : V -> V -> V -> V -> V -> Prop)
+    (uses : forall (p lo hi tag : V), BCReply V R ok (use p sectors lo hi tag) (cut p lo hi tag))
+    (char : V -> V -> V -> Prop) (puts : forall (p c : V), BCReply V R ok (put p c) (char p c))
+    (P : Prop)
+    (single : BCIdent V n (lit 0x1) -> forall (a : V), cut out (lit 0x1) n first a ->
+      ok (order a parts sectors n) -> P)
+    (both : BCDiff V n (lit 0x1) -> forall (m a b c d e : V),
+      divide (plus n (lit 0x1)) (lit 0x2) m -> indexed m a ->
+      cut a (lit 0x1) m first b -> char b (lit 0x20) c -> cut c (plus m (lit 0x1)) n second d ->
+      char d (lit 0x29) e -> ok (order e parts sectors n) -> P) =>
+  let one := lit 0x1;
+  let next := fun (p : V) => order p parts sectors n;
+  let suffix := fun (d : V) => put d (lit 0x29) next;
+  let rhs := fun (m c : V) => use c sectors (plus m one) n second suffix;
+  let space := fun (m b : V) => put b (lit 0x20) (rhs m);
+  let lhs := fun (m a : V) => use a sectors one m first (space m);
+  let make := fun (m : V) => join out sectors one m n (lhs m);
+  cases n one (use out sectors one n first next) (quot (plus n one) (lit 0x2) make) P
+    (fun (only : BCIdent V n one) => uses out one n first next P (single only))
+    (fun (multi : BCDiff V n one) =>
+      divides (plus n one) (lit 0x2) make P
+        (fun (m : V) (hm : divide (plus n one) (lit 0x2) m) =>
+          joins m (lhs m) P (fun (a : V) (ha : indexed m a) =>
+            uses a one m first (space m) P (fun (b : V) (hb : cut a one m first b) =>
+              puts b (lit 0x20) (rhs m) P (fun (c : V) (hc : char b (lit 0x20) c) =>
+                uses c (plus m one) n second suffix P (fun (d : V) (hd : cut c (plus m one) n second d) =>
+                  puts d (lit 0x29) next P (fun (e : V) (he : char d (lit 0x29) e) =>
+                    both multi m a b c d e hm ha hb hc hd he)))))))

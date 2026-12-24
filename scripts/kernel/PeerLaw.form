@@ -1,0 +1,242 @@
+import PeerFlow
+
+# The only two admissible calls sit behind distinct active-slot tests.
+# Each call receives the same success-only acknowledgment continuation.
+
+def PeerExclusiveLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (launch capture : V -> V -> (V -> R) -> R) (cfg buf gpa : V)
+    (P : R -> Prop) (fail : P (ret (lit 0x0)))
+    (enabled : forall (k : V -> R), P (k (lit 0x1)) -> P (read64 cfg (lit 0x30) k))
+    (same : forall (x : V) (t f : R), P t -> P (eq x x t f))
+    (valid : forall (t f : R), P f -> P (eq gpa (lit 0x0) t f))
+    (clear : forall (k : V -> R), P (k (lit 0x0)) -> P (read64 buf (lit 0x20) k))
+    (slot : forall (k : V -> R), (forall (a : V), P (k a)) -> P (read64 cfg (lit 0x28) k))
+    (command : forall (k : V -> R), (forall (op : V), P (k op)) -> P (read64 buf (lit 0x0) k))
+    (branch : forall (x y : V) (t f : R), P t -> P f -> P (eq x y t f))
+    (idle : forall (a : V), P (eq a (lit 0x0) (launch buf gpa (fun (r : V) =>
+      eq r (lit 0x1) (store buf (lit 0x20) (lit 0x1) (ret (lit 0x1))) (ret (lit 0x0)))) (ret (lit 0x0))))
+    (owner : forall (a : V), P (eq a gpa (capture buf gpa (fun (r : V) =>
+      eq r (lit 0x1) (store buf (lit 0x20) (lit 0x1) (ret (lit 0x1))) (ret (lit 0x0)))) (ret (lit 0x0)))),
+  P (Plan_peerPortal V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store launch capture cfg buf gpa)
+
+theorem PeerExclusiveChecked : PeerExclusiveLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (launch capture : V -> V -> (V -> R) -> R) (cfg buf gpa : V)
+    (P : R -> Prop) (fail : P (ret (lit 0x0)))
+    (enabled : forall (k : V -> R), P (k (lit 0x1)) -> P (read64 cfg (lit 0x30) k))
+    (same : forall (x : V) (t f : R), P t -> P (eq x x t f))
+    (valid : forall (t f : R), P f -> P (eq gpa (lit 0x0) t f))
+    (clear : forall (k : V -> R), P (k (lit 0x0)) -> P (read64 buf (lit 0x20) k))
+    (slot : forall (k : V -> R), (forall (a : V), P (k a)) -> P (read64 cfg (lit 0x28) k))
+    (command : forall (k : V -> R), (forall (op : V), P (k op)) -> P (read64 buf (lit 0x0) k))
+    (branch : forall (x y : V) (t f : R), P t -> P f -> P (eq x y t f))
+    (idle : forall (a : V), P (eq a (lit 0x0) (launch buf gpa (fun (r : V) =>
+      eq r (lit 0x1) (store buf (lit 0x20) (lit 0x1) (ret (lit 0x1))) (ret (lit 0x0)))) (ret (lit 0x0))))
+    (owner : forall (a : V), P (eq a gpa (capture buf gpa (fun (r : V) =>
+      eq r (lit 0x1) (store buf (lit 0x20) (lit 0x1) (ret (lit 0x1))) (ret (lit 0x0)))) (ret (lit 0x0)))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let ack := fun (r : V) => eq r one (store buf (lit 0x20) one (ret one)) bad;
+  let start := fun (a : V) => eq a z (launch buf gpa ack) bad;
+  let finish := fun (a : V) => eq a gpa (capture buf gpa ack) bad;
+  let other := fun (a op : V) => eq op (lit 0x2) (finish a) bad;
+  let dispatch := fun (a op : V) => eq op one (start a) (other a op);
+  let select := fun (a : V) => read64 buf z (dispatch a);
+  let ready := read64 cfg (lit 0x28) select;
+  let status := fun (x : V) => eq x z ready bad;
+  let check := read64 buf (lit 0x20) status;
+  enabled (fun (e : V) => eq e one (eq gpa z bad check) bad)
+    (same one (eq gpa z bad check) bad (valid bad check (clear status (same z ready bad
+      (slot select (fun (a : V) => command (dispatch a) (fun (op : V) =>
+        branch op one (start a) (other a op) (idle a)
+          (branch op (lit 0x2) (finish a) bad (owner a) fail))))))))
+
+# Backward authorization: each stage accepts only the exact success gate
+# with terminal failure otherwise. No snapshot operation precedes join.
+
+def PeerJoinedLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (join : V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fp : V -> V -> (V -> R) -> R) (save : V -> V -> V -> V -> (V -> R) -> R)
+    (cfg regs s buf gpa : V)
+    (P Q : R -> Prop)
+    (vmRead : forall (k : V -> R), (forall (v : V), P (k v)) -> P (read64 cfg (lit 0x0) k))
+    (cpuRead : forall (k : V -> R), (forall (c : V), P (k c)) -> P (read64 cfg (lit 0x10) k))
+    (wait : forall (vm : V) (next : R), Q next -> P (join vm (fun (r : V) => eq r (lit 0x1) next (ret (lit 0x0)))))
+    (get : forall (cpu op p : V) (next : R), Q next -> Q (sys cpu op p (lit 0x0) (lit 0x10)
+      (fun (r : V) => eq r (lit 0x0) next (ret (lit 0x0)))))
+    (float : forall (cpu : V) (next : R), Q next -> Q (fp cpu buf (fun (r : V) => eq r (lit 0x1) next (ret (lit 0x0)))))
+    (commit : Q (save buf gpa regs s (fun (r : V) => eq r (lit 0x1)
+      (store cfg (lit 0x28) (lit 0x0) (ret (lit 0x1))) (ret (lit 0x0))))),
+  P (Plan_peerCapture V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store join sys fp save cfg regs s buf gpa)
+
+theorem PeerJoinedChecked : PeerJoinedLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (join : V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fp : V -> V -> (V -> R) -> R) (save : V -> V -> V -> V -> (V -> R) -> R)
+    (cfg regs s buf gpa : V)
+    (P Q : R -> Prop)
+    (vmRead : forall (k : V -> R), (forall (v : V), P (k v)) -> P (read64 cfg (lit 0x0) k))
+    (cpuRead : forall (k : V -> R), (forall (c : V), P (k c)) -> P (read64 cfg (lit 0x10) k))
+    (wait : forall (vm : V) (next : R), Q next -> P (join vm (fun (r : V) => eq r (lit 0x1) next (ret (lit 0x0)))))
+    (get : forall (cpu op p : V) (next : R), Q next -> Q (sys cpu op p (lit 0x0) (lit 0x10)
+      (fun (r : V) => eq r (lit 0x0) next (ret (lit 0x0)))))
+    (float : forall (cpu : V) (next : R), Q next -> Q (fp cpu buf (fun (r : V) => eq r (lit 0x1) next (ret (lit 0x0)))))
+    (commit : Q (save buf gpa regs s (fun (r : V) => eq r (lit 0x1)
+      (store cfg (lit 0x28) (lit 0x0) (ret (lit 0x1))) (ret (lit 0x0))))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let ok := fun (x : V) (next : R) (r : V) => eq r x next (ret z);
+  let publish := save buf gpa regs s (ok one (store cfg (lit 0x28) z (ret one)));
+  let copy := fun (c : V) => fp c buf (ok one publish);
+  let special := fun (c : V) => sys c (lit 0x8138ae83) s z (lit 0x10) (ok z (copy c));
+  let snapshot := fun (c : V) => sys c (lit 0x8090ae81) regs z (lit 0x10) (ok z (special c));
+  let body := fun (v c : V) => join v (ok one (snapshot c));
+  vmRead (fun (v : V) => read64 cfg (lit 0x10) (body v)) (fun (v : V) =>
+    cpuRead (body v) (fun (c : V) => wait v (snapshot c)
+      (get c (lit 0x8090ae81) regs (special c)
+        (get c (lit 0x8138ae83) s (copy c) (float c publish commit)))))
+
+# Busy slot, launch requested. Even with no rule for either call or any
+# write, a predicate of the failure return lifts through this path.
+
+def PeerBusyLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (launch capture : V -> V -> (V -> R) -> R) (cfg buf gpa : V)
+    (active : V) (P : R -> Prop) (fail : P (ret (lit 0x0)))
+    (enabled : forall (k : V -> R), P (k (lit 0x1)) -> P (read64 cfg (lit 0x30) k))
+    (same : forall (x : V) (t f : R), P t -> P (eq x x t f))
+    (valid : forall (t f : R), P f -> P (eq gpa (lit 0x0) t f))
+    (clear : forall (k : V -> R), P (k (lit 0x0)) -> P (read64 buf (lit 0x20) k))
+    (slot : forall (k : V -> R), P (k active) -> P (read64 cfg (lit 0x28) k))
+    (command : forall (k : V -> R), P (k (lit 0x1)) -> P (read64 buf (lit 0x0) k))
+    (busy : forall (t f : R), P f -> P (eq active (lit 0x0) t f)),
+  P (Plan_peerPortal V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store launch capture cfg buf gpa)
+
+theorem PeerBusyChecked : PeerBusyLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (launch capture : V -> V -> (V -> R) -> R) (cfg buf gpa : V)
+    (active : V) (P : R -> Prop) (fail : P (ret (lit 0x0)))
+    (enabled : forall (k : V -> R), P (k (lit 0x1)) -> P (read64 cfg (lit 0x30) k))
+    (same : forall (x : V) (t f : R), P t -> P (eq x x t f))
+    (valid : forall (t f : R), P f -> P (eq gpa (lit 0x0) t f))
+    (clear : forall (k : V -> R), P (k (lit 0x0)) -> P (read64 buf (lit 0x20) k))
+    (slot : forall (k : V -> R), P (k active) -> P (read64 cfg (lit 0x28) k))
+    (command : forall (k : V -> R), P (k (lit 0x1)) -> P (read64 buf (lit 0x0) k))
+    (busy : forall (t f : R), P f -> P (eq active (lit 0x0) t f)) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let ack := fun (r : V) => eq r one (store buf (lit 0x20) one (ret one)) bad;
+  let start := fun (a : V) => eq a z (launch buf gpa ack) bad;
+  let finish := fun (a : V) => eq a gpa (capture buf gpa ack) bad;
+  let other := fun (a op : V) => eq op (lit 0x2) (finish a) bad;
+  let dispatch := fun (a op : V) => eq op one (start a) (other a op);
+  let select := fun (a : V) => read64 buf z (dispatch a);
+  let ready := read64 cfg (lit 0x28) select;
+  let status := fun (x : V) => eq x z ready bad;
+  let check := read64 buf (lit 0x20) status;
+  enabled (fun (e : V) => eq e one (eq gpa z bad check) bad)
+    (same one (eq gpa z bad check) bad (valid bad check (clear status (same z ready bad
+      (slot select (command (dispatch active) (same one (start active) (other active one)
+        (busy (launch buf gpa ack) bad fail))))))))
+
+# Every IDT store after the private TSS setup must satisfy the gate
+# predicate. Only vector 3 permits ring-3 INT. The gate slots are 16
+# bytes wide; upper words and unselected slots are initially zero.
+def PeerGatesLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (buf gpa s : V) (P : R -> Prop) (Gate : V -> V -> Prop)
+    (setup : forall (x : R), P x ->
+      P (store (plus buf (lit 0x1000)) (lit 0x4) (plus gpa (lit 0x4000))
+        (write16 (plus buf (lit 0x1000)) (lit 0x66) (lit 0x68)
+        (store s (lit 0x90) (plus gpa (lit 0x1000))
+        (store s (lit 0xd0) (plus gpa (lit 0x2000))
+        (write16 s (lit 0xd8) (lit 0x20f) x))))))
+    (put : forall (slot entry : V) (x : R), Gate slot entry -> P x ->
+      P (store (plus buf (lit 0x2000)) slot entry x))
+    (finish : P (ret (lit 0x0)))
+    (v0 : Gate (lit 0x0) (lit 0x108e00000805b2))
+    (v1 : Gate (lit 0x10) (lit 0x108e00000805b6))
+    (v3 : Gate (lit 0x30) (lit 0x10ee00000805ba))
+    (v6 : Gate (lit 0x60) (lit 0x108e00000805be))
+    (v13 : Gate (lit 0xd0) (lit 0x108e00000805e1))
+    (v14 : Gate (lit 0xe0) (lit 0x108e00000805c8))
+    (v17 : Gate (lit 0x110) (lit 0x108e00000805ce))
+    (v32 : Gate (lit 0x200) (lit 0x108e00000805d3)),
+    P (Plan_peerTables V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store buf gpa s)
+
+theorem PeerGatesChecked : PeerGatesLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (buf gpa s : V) (P : R -> Prop) (Gate : V -> V -> Prop)
+    (setup : forall (x : R), P x ->
+      P (store (plus buf (lit 0x1000)) (lit 0x4) (plus gpa (lit 0x4000))
+        (write16 (plus buf (lit 0x1000)) (lit 0x66) (lit 0x68)
+        (store s (lit 0x90) (plus gpa (lit 0x1000))
+        (store s (lit 0xd0) (plus gpa (lit 0x2000))
+        (write16 s (lit 0xd8) (lit 0x20f) x))))))
+    (put : forall (slot entry : V) (x : R), Gate slot entry -> P x ->
+      P (store (plus buf (lit 0x2000)) slot entry x))
+    (finish : P (ret (lit 0x0)))
+    (v0 : Gate (lit 0x0) (lit 0x108e00000805b2))
+    (v1 : Gate (lit 0x10) (lit 0x108e00000805b6))
+    (v3 : Gate (lit 0x30) (lit 0x10ee00000805ba))
+    (v6 : Gate (lit 0x60) (lit 0x108e00000805be))
+    (v13 : Gate (lit 0xd0) (lit 0x108e00000805e1))
+    (v14 : Gate (lit 0xe0) (lit 0x108e00000805c8))
+    (v17 : Gate (lit 0x110) (lit 0x108e00000805ce))
+    (v32 : Gate (lit 0x200) (lit 0x108e00000805d3)) =>
+    let p := plus buf (lit 0x2000);
+    let done := ret (lit 0x0);
+    let step32 := store p (lit 0x200) (lit 0x108e00000805d3) done;
+    let step17 := store p (lit 0x110) (lit 0x108e00000805ce) step32;
+    let step14 := store p (lit 0xe0) (lit 0x108e00000805c8) step17;
+    let step13 := store p (lit 0xd0) (lit 0x108e00000805e1) step14;
+    let step6 := store p (lit 0x60) (lit 0x108e00000805be) step13;
+    let step3 := store p (lit 0x30) (lit 0x10ee00000805ba) step6;
+    let step1 := store p (lit 0x10) (lit 0x108e00000805b6) step3;
+    let step0 := store p (lit 0x0) (lit 0x108e00000805b2) step1;
+    setup step0 (put (lit 0x0) (lit 0x108e00000805b2) step1 v0 (
+      put (lit 0x10) (lit 0x108e00000805b6) step3 v1 (
+      put (lit 0x30) (lit 0x10ee00000805ba) step6 v3 (
+      put (lit 0x60) (lit 0x108e00000805be) step13 v6 (
+      put (lit 0xd0) (lit 0x108e00000805e1) step14 v13 (
+      put (lit 0xe0) (lit 0x108e00000805c8) step17 v14 (
+      put (lit 0x110) (lit 0x108e00000805ce) step32 v17 (
+      put (lit 0x200) (lit 0x108e00000805d3) done v32 (
+      finish)))))))))

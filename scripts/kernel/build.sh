@@ -30,30 +30,30 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == 93ef14dfe3737e49141d959cd00c2ef36ff4d619e9d839ade5951545f3580b35 ]] || {
+  [[ ${evidence%% *} == eceec72a67fe18fda00cc254c9159d9e624c53a92adc98c752484348fa5b61a5 ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
   # Pin the entire work gate, including the models and all its adapters.
   work=$(sha256sum -- "$src/check-model.sh")
-  [[ $work == 2cf5cf1a0206e29140b1babc5107fcc636c21f35e3e11b872f7a5d3a3e57aea8* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
+  [[ $work == 7e9b2d8eae20396649e27770f0eec310e5222e7cad5c4bd4e673585edc1b2f6b* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
   # Seal the launcher's exact proof closure as well as the publisher.
   # Independent roots must see the very same guest and host plans.
   if ! launcher=$(sha256sum -- scripts/kernel/tenant/{launcher.sh,launcher.sha256} | sha256sum) ||
-     [[ ${launcher%% *} != 439a23f7f03b47e5d312e366d23ba9b0018cf66a0e60181ae3d24700b27caab1 ]] ||
+     [[ ${launcher%% *} != 213160694594c52f0f5b5c38c5ea1094581827912d0663cfbe78703c69cf12d5 ]] ||
      ! sha256sum --strict --check --status scripts/kernel/tenant/launcher.sha256; then
     echo 'Form Kernel: missing or changed launcher evidence' >&2; exit 1
   fi
   # Pin the entire print proof closure and the transport, not an answer
   # computed for some previous ELF. Recheck both before publication.
   if ! printer=$(sha256sum -- scripts/kprint/inputs.sha256) ||
-     [[ ${printer%% *} != 20ea5ec78c93a1b5020667d407585c15c129b261b3bd1a9f9201ac514ebc92ff ]] ||
+     [[ ${printer%% *} != 841d5c82ebd44655d3ac4830216298fbcac271ff3e85b950fe41ad7d0237adc5 ]] ||
      ! sha256sum --strict --check --status scripts/kprint/inputs.sha256; then
     echo 'Form Kernel: missing or changed print evidence' >&2; exit 1
   fi
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != 49f241f3e03fa8facefe62127573524087c85491ce0b49411e83e888e40a8b71 ]]; then
+     [[ ${adapters%% *} != 0187c4eeafea3ad19f59680faad8690e84c3236ac2d4e68848241eebaf305305 ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
   # Avoid invoking the proof checker for manifests we already reject.
@@ -147,9 +147,9 @@ build_abi() (
   # of them. The image is only inert data until guest admission also passes.
   bash "$src/tenant/launcher.sh" "$d/abi"
   TMPDIR="$d" bash "$src/check-linux-events.sh" --launcher "$d/abi/form-kernel.host.model" \
-    "$d/abi/seal" Seal "$d/abi/pack" Pack "$d/abi/form-kernel" "$(<launcher/roots)"
+    "$d/abi/seal" Seal,PeerSites "$d/abi/pack" Pack,ImageSource "$d/abi/form-kernel" "$(<launcher/roots)"
   [[ -s form-kernel.host.work && -s form-kernel.host.model ]]
-  reference_systems "$d/abi/launcher/q" "$d/abi/seal" Seal "$d/abi/pack" Pack \
+  reference_systems "$d/abi/launcher/q" "$d/abi/seal" Seal,PeerSites "$d/abi/pack" Pack,ImageSource \
     "$d/abi/form-kernel" "$(<launcher/roots)"
   sha256sum --strict --check --status launcher/products.sha256
   ro=$(nm -n kernel | awk '$3 == "__fk_ro" {print $1}')
@@ -174,6 +174,7 @@ build_abi() (
   probes=(Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe AlarmProbe CpuTimerProbe
     ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RouteProbe SelectProbe ConsoleProbe PathProbe WordProbe
     LeafProbe RollbackProbe CloseProbe AccountProbe DemandProbe RunProbe FaultProbe
+    TaskBoundProbe TimeStampProbe ForkProbe
     PrivateProbe EofProbe SessionProbe StreamProbe ToolService Bench BuildBench)
   for name in "${probes[@]}"; do
     assemble_unlinked "$name"

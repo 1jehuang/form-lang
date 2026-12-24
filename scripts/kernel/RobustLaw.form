@@ -1,0 +1,304 @@
+import RobustFlow
+
+# Name shared literal trees once to bound the combined architecture proof frame.
+def rqHex0 : W64 := 0x0
+def rqHex1 : W64 := 0x1
+def rqHex10 : W64 := 0x10
+def rqHex14 : W64 := 0x14
+def rqHex18 : W64 := 0x18
+def rqHex1c8 : W64 := 0x1c8
+def rqHex1d0 : W64 := 0x1d0
+def rqHex1f : W64 := 0x1f
+def rqHex20 : W64 := 0x20
+def rqHex28 : W64 := 0x28
+def rqHex4 : W64 := 0x4
+def rqHex400000 : W64 := 0x400000
+def rqHex48 : W64 := 0x48
+def rqHex5 : W64 := 0x5
+def rqHex50 : W64 := 0x50
+def rqHex58 : W64 := 0x58
+def rqHex8 : W64 := 0x8
+def rqHex800000000000 : W64 := 0x800000000000
+def rqHex88 : W64 := 0x88
+def rqHexffffffff : W64 := 0xffffffff
+def rqHexffffffff00000000 : W64 := 0xffffffff00000000
+
+# All-paths write admission. Abstract observations of the entry snapshot
+# (no other writer, private frame/task, no read of mutated user bytes).
+# Neither comparison nor access answers are assumed successful. Each branch
+# contributes only its own fact. Unused effects have no introduction rule.
+def RqPred (V : Type1) : Type1 := V -> Prop
+def RqUnit : Prop := forall (P : Prop), P -> P
+def rqOK : RqUnit := fun (P : Prop) (p : P) => p
+def RqBoth (A B : Prop) : Prop := forall (P : Prop), (A -> B -> P) -> P
+def rqPair (A B : Prop) (a : A) (b : B) : RqBoth A B :=
+  fun (P : Prop) (k : A -> B -> P) => k a b
+def rqTest (V : Type1) (Y N : V -> V -> Prop) (x y : V) (a b : RqPred V) (i : V) : Prop :=
+  RqBoth (Y x y -> a i) (N x y -> b i)
+def rqBlock (V : Type1) (x y : V) (k : V -> RqPred V) (i : V) : Prop := forall (P : Prop), P
+def rqDeny (V : Type1) (x y v : V) (k : RqPred V) (i : V) : Prop := forall (P : Prop), P
+def rqRead (V : Type1) (peek : V -> V -> V) (x y : V) (k : V -> RqPred V) : RqPred V := k (peek x y)
+def rqCheck (V : Type1) (ask : V -> V -> V -> V) (x y m : V) (k : V -> RqPred V) : RqPred V := k (ask x y m)
+# Thread the value of the preceding store so that redirection must follow clearing.
+def rqStore (V : Type1) (allow : V -> V -> V -> V -> Prop) (x y v : V) (k : RqPred V) (i : V) : Prop :=
+  RqBoth (allow x y v i) (k v)
+
+# W and D describe permitted 64- and 32-bit stores. Even granting all the
+# install/reset stores under their respective guards, the interpretation
+# must prove every store permitted on every branch, including failures.
+# RqCallLaw
+def LRC : Prop := forall (V : Type1) (lit : W64 -> V)
+    (plus sat band op peek small : V -> V -> V) (ask : V -> V -> V -> V)
+    (E N L G : V -> V -> Prop) (frame task cpu initial : V)
+    (W D : V -> V -> V -> V -> Prop),
+  let z := lit rqHex0;
+  let one := lit rqHex1;
+  let prior := peek task (lit rqHex1c8);
+  let saved := peek task (lit rqHex1d0);
+  let area := peek frame (lit rqHex48);
+  let len := band (peek frame (lit rqHex50)) (lit rqHexffffffff);
+  let flags := band (peek frame (lit rqHex58)) (lit rqHexffffffff);
+  let sig := band (peek frame (lit rqHex28)) (lit rqHexffffffff);
+  let writable := ask area (lit rqHex20) one;
+  let install5Post := RqBoth (W task (lit rqHex1c8) area sig) RqUnit;
+  let install4Post := RqBoth (W task (lit rqHex1d0) sig z) install5Post;
+  let install3Post := RqBoth (W area z z z) install4Post;
+  let install2Post := RqBoth (D area (lit rqHex18) z z) install3Post;
+  let install1Post := RqBoth (W area (lit rqHex10) z z) install2Post;
+  let install0Post := RqBoth (W area (lit rqHex8) z initial) install1Post;
+  let remove4Post := RqBoth (W task (lit rqHex1d0) z z) RqUnit;
+  let remove3Post := RqBoth (W task (lit rqHex1c8) z z) remove4Post;
+  let remove2Post := RqBoth (D area (lit rqHex18) z z) remove3Post;
+  let remove1Post := RqBoth (D area (lit rqHex14) z (lit rqHexffffffff00000000)) remove2Post;
+  let remove0Post := RqBoth (W area z (lit rqHexffffffff00000000) initial) remove1Post;
+  forall (install : E cpu one -> E len (lit rqHex20) -> G one flags -> E prior z -> E flags z -> E (band area (lit rqHex1f)) z -> N writable z -> install0Post)
+    (remove : E cpu one -> E len (lit rqHex20) -> G one flags -> N prior z -> E prior area -> E saved sig -> N flags z -> N writable z -> remove0Post),
+  PRC2 V (RqPred V) lit (fun (x i : V) => RqUnit) (rqTest V E N) (rqTest V L G)
+    plus sat op op band op op op op (rqBlock V) (rqBlock V) (rqBlock V) (rqBlock V)
+    (rqRead V small) (rqRead V peek) (rqDeny V) (rqDeny V) (rqStore V D) (rqStore V W)
+    (fun (k : V -> RqPred V) => k cpu) (fun (k : V -> RqPred V) => k task) (rqCheck V ask) frame initial
+
+theorem RqCallGuard : LRC := fun (V : Type1) (lit : W64 -> V)
+    (plus sat band op peek small : V -> V -> V) (ask : V -> V -> V -> V)
+    (E N L G : V -> V -> Prop) (frame task cpu initial : V)
+    (W D : V -> V -> V -> V -> Prop) =>
+  let z := lit rqHex0;
+  let one := lit rqHex1;
+  let prior := peek task (lit rqHex1c8);
+  let saved := peek task (lit rqHex1d0);
+  let area := peek frame (lit rqHex48);
+  let len := band (peek frame (lit rqHex50)) (lit rqHexffffffff);
+  let flags := band (peek frame (lit rqHex58)) (lit rqHexffffffff);
+  let sig := band (peek frame (lit rqHex28)) (lit rqHexffffffff);
+  let writable := ask area (lit rqHex20) one;
+  let install5Post := RqBoth (W task (lit rqHex1c8) area sig) RqUnit;
+  let install4Post := RqBoth (W task (lit rqHex1d0) sig z) install5Post;
+  let install3Post := RqBoth (W area z z z) install4Post;
+  let install2Post := RqBoth (D area (lit rqHex18) z z) install3Post;
+  let install1Post := RqBoth (W area (lit rqHex10) z z) install2Post;
+  let install0Post := RqBoth (W area (lit rqHex8) z initial) install1Post;
+  let remove4Post := RqBoth (W task (lit rqHex1d0) z z) RqUnit;
+  let remove3Post := RqBoth (W task (lit rqHex1c8) z z) remove4Post;
+  let remove2Post := RqBoth (D area (lit rqHex18) z z) remove3Post;
+  let remove1Post := RqBoth (D area (lit rqHex14) z (lit rqHexffffffff00000000)) remove2Post;
+  let remove0Post := RqBoth (W area z (lit rqHexffffffff00000000) initial) remove1Post;
+  let installStep := RqBoth (E writable z -> RqUnit) (N writable z -> install0Post);
+  let alignedStep := RqBoth (E (band area (lit rqHex1f)) z -> installStep) (N (band area (lit rqHex1f)) z -> RqUnit);
+  let registerStep := RqBoth (E flags z -> alignedStep) (N flags z -> RqUnit);
+  let permitStep := RqBoth (E writable z -> RqUnit) (N writable z -> remove0Post);
+  let unregisterStep := RqBoth (E flags z -> RqUnit) (N flags z -> permitStep);
+  let matchesStep := RqBoth (E saved sig -> unregisterStep) (N saved sig -> RqUnit);
+  let sameStep := RqBoth (E prior area -> matchesStep) (N prior area -> RqUnit);
+  let state := RqBoth (E prior z -> registerStep) (N prior z -> sameStep);
+  let validStep := RqBoth (L one flags -> RqUnit) (G one flags -> state);
+  let legacyStep := RqBoth (E len (lit rqHex20) -> validStep) (N len (lit rqHex20) -> RqUnit);
+  fun (install : E cpu one -> E len (lit rqHex20) -> G one flags -> E prior z -> E flags z -> E (band area (lit rqHex1f)) z -> N writable z -> install0Post)
+    (remove : E cpu one -> E len (lit rqHex20) -> G one flags -> N prior z -> E prior area -> E saved sig -> N flags z -> N writable z -> remove0Post) =>
+  rqPair (E cpu one -> legacyStep) (N cpu one -> RqUnit)
+    (fun (single : E cpu one) =>
+    rqPair (E len (lit rqHex20) -> validStep) (N len (lit rqHex20) -> RqUnit)
+    (fun (legacy : E len (lit rqHex20)) =>
+    rqPair (L one flags -> RqUnit) (G one flags -> state)
+    (fun (skip : L one flags) => rqOK)
+    (fun (valid : G one flags) =>
+    rqPair (E prior z -> registerStep) (N prior z -> sameStep)
+    (fun (empty : E prior z) =>
+    rqPair (E flags z -> alignedStep) (N flags z -> RqUnit)
+    (fun (register : E flags z) =>
+    rqPair (E (band area (lit rqHex1f)) z -> installStep) (N (band area (lit rqHex1f)) z -> RqUnit)
+    (fun (aligned : E (band area (lit rqHex1f)) z) =>
+    rqPair (E writable z -> RqUnit) (N writable z -> install0Post)
+    (fun (skip : E writable z) => rqOK)
+    (fun (permit : N writable z) =>
+    install single legacy valid empty register aligned permit))
+    (fun (skip : N (band area (lit rqHex1f)) z) => rqOK))
+    (fun (skip : N flags z) => rqOK))
+    (fun (active : N prior z) =>
+    rqPair (E prior area -> matchesStep) (N prior area -> RqUnit)
+    (fun (same : E prior area) =>
+    rqPair (E saved sig -> unregisterStep) (N saved sig -> RqUnit)
+    (fun (matches : E saved sig) =>
+    rqPair (E flags z -> RqUnit) (N flags z -> permitStep)
+    (fun (skip : E flags z) => rqOK)
+    (fun (unregister : N flags z) =>
+    rqPair (E writable z -> RqUnit) (N writable z -> remove0Post)
+    (fun (skip : E writable z) => rqOK)
+    (fun (permit : N writable z) =>
+    remove single legacy valid active same matches unregister permit)))
+    (fun (skip : N saved sig) => rqOK))
+    (fun (skip : N prior area) => rqOK))))
+    (fun (skip : N len (lit rqHex20)) => rqOK))
+    (fun (skip : N cpu one) => rqOK)
+
+def rqApart (A B C D R : Prop)
+    (authorize : (forall (P : Prop), (A -> P) -> (D -> P) -> P) -> R) :
+    RqBoth (A -> R) (B -> RqBoth (C -> RqUnit) (D -> R)) :=
+  rqPair (A -> R) (B -> RqBoth (C -> RqUnit) (D -> R))
+    (fun (a : A) => authorize (fun (P : Prop) (l : A -> P) (r : D -> P) => l a))
+    (fun (b : B) => rqPair (C -> RqUnit) (D -> R) (fun (c : C) => rqOK)
+      (fun (d : D) => authorize (fun (P : Prop) (l : A -> P) (r : D -> P) => r d)))
+
+# No instruction-pointer store except to the signed target outside the
+# checked interval, after clearing TLS and only from an in-range saved PC.
+# E/N and L/G are the positive/negative eq and unsigned lt branch facts.
+# W must hold of each write given the last written word (initial at entry).
+# RqInterruptLaw
+def LRI : Prop := forall (V : Type1) (lit : W64 -> V)
+    (plus sat band op peek small : V -> V -> V) (ask : V -> V -> V -> V)
+    (E N L G : V -> V -> Prop) (frame task initial : V)
+    (W : V -> V -> V -> V -> Prop),
+  let z := lit rqHex0;
+  let one := lit rqHex1;
+  let prior := peek task (lit rqHex1c8);
+  let saved := peek task (lit rqHex1d0);
+  let cs := peek prior (lit rqHex8);
+  let start := peek cs (lit rqHex8);
+  let span := peek cs (lit rqHex10);
+  let target := peek cs (lit rqHex18);
+  let top := lit rqHex800000000000;
+  let stop := plus start span;
+  let sig := sat target (lit rqHex4);
+  let pc := peek frame (lit rqHex88);
+  let outside := forall (P : Prop), (L target start -> P) -> (G target stop -> P) -> P;
+  forall (clear : N (ask prior (lit rqHex20) one) z -> W prior (lit rqHex8) z initial)
+    (redirect : N prior z ->
+      N (ask prior (lit rqHex20) one) z ->
+      E (small prior (lit rqHex10)) z ->
+      N cs z ->
+      E (band cs (lit rqHex1f)) z ->
+      N (ask cs (lit rqHex20) z) z ->
+      E (peek cs z) z ->
+      G start (lit rqHex400000) ->
+      L start top ->
+      L span (sat top start) ->
+      outside ->
+      G target (lit rqHex4) ->
+      N (ask sig (lit rqHex5) z) z ->
+      E (small sig z) saved ->
+      G pc start -> L pc stop -> W frame (lit rqHex88) target z),
+  PRI V (RqPred V) lit (fun (x i : V) => RqUnit) (rqTest V E N) (rqTest V L G)
+    plus sat op op band op op op op (rqBlock V) (rqBlock V) (rqBlock V) (rqBlock V)
+    (rqRead V small) (rqRead V peek) (rqDeny V) (rqDeny V) (rqDeny V) (rqStore V W)
+    (fun (k : V -> RqPred V) => k task) (rqCheck V ask) frame initial
+
+theorem RqInterruptGuard : LRI := fun (V : Type1) (lit : W64 -> V)
+    (plus sat band op peek small : V -> V -> V) (ask : V -> V -> V -> V)
+    (E N L G : V -> V -> Prop) (frame task initial : V)
+    (W : V -> V -> V -> V -> Prop) =>
+  let z := lit rqHex0;
+  let one := lit rqHex1;
+  let prior := peek task (lit rqHex1c8);
+  let saved := peek task (lit rqHex1d0);
+  let cs := peek prior (lit rqHex8);
+  let start := peek cs (lit rqHex8);
+  let span := peek cs (lit rqHex10);
+  let target := peek cs (lit rqHex18);
+  let top := lit rqHex800000000000;
+  let stop := plus start span;
+  let sig := sat target (lit rqHex4);
+  let pc := peek frame (lit rqHex88);
+  let outside := forall (P : Prop), (L target start -> P) -> (G target stop -> P) -> P;
+  let jump := RqBoth (W frame (lit rqHex88) target z) RqUnit;
+  let pendingStep := RqBoth (L pc stop -> jump) (G pc stop -> RqUnit);
+  let begunStep := RqBoth (L pc start -> RqUnit) (G pc start -> pendingStep);
+  let update := RqBoth (W prior (lit rqHex8) z initial) begunStep;
+  let matchesStep := RqBoth (E (small sig z) saved -> update) (N (small sig z) saved -> RqUnit);
+  let rangeStep := RqBoth (E (ask sig (lit rqHex5) z) z -> RqUnit) (N (ask sig (lit rqHex5) z) z -> matchesStep);
+  let safeStep := RqBoth (L target (lit rqHex4) -> RqUnit) (G target (lit rqHex4) -> rangeStep);
+  let afterStep := RqBoth (L target stop -> RqUnit) (G target stop -> safeStep);
+  let apartStep := RqBoth (L target start -> safeStep) (G target start -> afterStep);
+  let roomStep := RqBoth (L span (sat top start) -> apartStep) (G span (sat top start) -> RqUnit);
+  let lowStep := RqBoth (L start top -> roomStep) (G start top -> RqUnit);
+  let floorStep := RqBoth (L start (lit rqHex400000) -> RqUnit) (G start (lit rqHex400000) -> lowStep);
+  let versionStep := RqBoth (E (peek cs z) z -> floorStep) (N (peek cs z) z -> RqUnit);
+  let readableStep := RqBoth (E (ask cs (lit rqHex20) z) z -> RqUnit) (N (ask cs (lit rqHex20) z) z -> versionStep);
+  let alignedStep := RqBoth (E (band cs (lit rqHex1f)) z -> readableStep) (N (band cs (lit rqHex1f)) z -> RqUnit);
+  let liveStep := RqBoth (E cs z -> RqUnit) (N cs z -> alignedStep);
+  let flagsStep := RqBoth (E (small prior (lit rqHex10)) z -> liveStep) (N (small prior (lit rqHex10)) z -> RqUnit);
+  let writableStep := RqBoth (E (ask prior (lit rqHex20) one) z -> RqUnit) (N (ask prior (lit rqHex20) one) z -> flagsStep);
+  fun (clear : N (ask prior (lit rqHex20) one) z -> W prior (lit rqHex8) z initial)
+    (redirect : N prior z ->
+      N (ask prior (lit rqHex20) one) z ->
+      E (small prior (lit rqHex10)) z ->
+      N cs z ->
+      E (band cs (lit rqHex1f)) z ->
+      N (ask cs (lit rqHex20) z) z ->
+      E (peek cs z) z ->
+      G start (lit rqHex400000) ->
+      L start top ->
+      L span (sat top start) ->
+      outside ->
+      G target (lit rqHex4) ->
+      N (ask sig (lit rqHex5) z) z ->
+      E (small sig z) saved ->
+      G pc start -> L pc stop -> W frame (lit rqHex88) target z) =>
+  rqPair (E prior z -> RqUnit) (N prior z -> writableStep)
+    (fun (skip : E prior z) => rqOK)
+    (fun (active : N prior z) =>
+    rqPair (E (ask prior (lit rqHex20) one) z -> RqUnit) (N (ask prior (lit rqHex20) one) z -> flagsStep)
+    (fun (skip : E (ask prior (lit rqHex20) one) z) => rqOK)
+    (fun (writable : N (ask prior (lit rqHex20) one) z) =>
+    rqPair (E (small prior (lit rqHex10)) z -> liveStep) (N (small prior (lit rqHex10)) z -> RqUnit)
+    (fun (flags : E (small prior (lit rqHex10)) z) =>
+    rqPair (E cs z -> RqUnit) (N cs z -> alignedStep)
+    (fun (skip : E cs z) => rqOK)
+    (fun (live : N cs z) =>
+    rqPair (E (band cs (lit rqHex1f)) z -> readableStep) (N (band cs (lit rqHex1f)) z -> RqUnit)
+    (fun (aligned : E (band cs (lit rqHex1f)) z) =>
+    rqPair (E (ask cs (lit rqHex20) z) z -> RqUnit) (N (ask cs (lit rqHex20) z) z -> versionStep)
+    (fun (skip : E (ask cs (lit rqHex20) z) z) => rqOK)
+    (fun (readable : N (ask cs (lit rqHex20) z) z) =>
+    rqPair (E (peek cs z) z -> floorStep) (N (peek cs z) z -> RqUnit)
+    (fun (version : E (peek cs z) z) =>
+    rqPair (L start (lit rqHex400000) -> RqUnit) (G start (lit rqHex400000) -> lowStep)
+    (fun (skip : L start (lit rqHex400000)) => rqOK)
+    (fun (floor : G start (lit rqHex400000)) =>
+    rqPair (L start top -> roomStep) (G start top -> RqUnit)
+    (fun (low : L start top) =>
+    rqPair (L span (sat top start) -> apartStep) (G span (sat top start) -> RqUnit)
+    (fun (room : L span (sat top start)) =>
+    rqApart (L target start) (G target start) (L target stop) (G target stop) safeStep
+    (fun (apart : outside) =>
+    rqPair (L target (lit rqHex4) -> RqUnit) (G target (lit rqHex4) -> rangeStep)
+    (fun (skip : L target (lit rqHex4)) => rqOK)
+    (fun (safe : G target (lit rqHex4)) =>
+    rqPair (E (ask sig (lit rqHex5) z) z -> RqUnit) (N (ask sig (lit rqHex5) z) z -> matchesStep)
+    (fun (skip : E (ask sig (lit rqHex5) z) z) => rqOK)
+    (fun (range : N (ask sig (lit rqHex5) z) z) =>
+    rqPair (E (small sig z) saved -> update) (N (small sig z) saved -> RqUnit)
+    (fun (matches : E (small sig z) saved) =>
+    rqPair (W prior (lit rqHex8) z initial) begunStep (clear writable)
+    (rqPair (L pc start -> RqUnit) (G pc start -> pendingStep)
+    (fun (skip : L pc start) => rqOK)
+    (fun (begun : G pc start) =>
+    rqPair (L pc stop -> jump) (G pc stop -> RqUnit)
+    (fun (pending : L pc stop) =>
+    rqPair (W frame (lit rqHex88) target z) RqUnit
+      (redirect active writable flags live aligned readable version floor low room apart safe range matches begun pending) rqOK)
+    (fun (skip : G pc stop) => rqOK))))
+    (fun (skip : N (small sig z) saved) => rqOK)))))
+    (fun (skip : G span (sat top start)) => rqOK))
+    (fun (skip : G start top) => rqOK)))
+    (fun (skip : N (peek cs z) z) => rqOK)))
+    (fun (skip : N (band cs (lit rqHex1f)) z) => rqOK)))
+    (fun (skip : N (small prior (lit rqHex10)) z) => rqOK)))

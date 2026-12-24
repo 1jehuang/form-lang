@@ -2,11 +2,12 @@ import HandoffContextRestore
 
 # All continuations beyond the first possible user-context consumption.
 # In particular, the syscall and completion effects are completely opaque.
-# A retry can reschedule, save and skip, or return, but the first syscall
+# A retry can reschedule, save and skip, or return, but the first handler
 # itself already gets the new context. No assumption about its result.
 def hcConsume (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq : V -> V -> R -> R -> R) (read64 : V -> V -> (V -> R) -> R)
-    (syscall : V -> (V -> R) -> R) (complete save : V -> V -> (V -> R) -> R)
+    (store : V -> V -> V -> R -> R)
+    (fifo syscall : V -> (V -> R) -> R) (complete save : V -> V -> (V -> R) -> R)
     (jsweep : V -> V -> R) (jskip : V -> V -> V -> V -> R)
     (frame index remaining now thread state : V) : R :=
   let z := lit 0x0;
@@ -15,7 +16,10 @@ def hcConsume (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let retry := fun (s : V) => eq s z sweep (eq s (lit 0x4) sweep
     (save thread frame (fun (b : V) => skip)));
   let finish := fun (again : V) => eq again z (ret z) (read64 thread z retry);
-  eq state (lit 0x1) (ret z) (syscall frame (fun (value : V) => complete frame value finish))
+  let done := fun (value : V) => complete frame value finish;
+  eq state (lit 0x7) (store thread z (lit 0x1) (ret (lit 0x1)))
+    (eq state (lit 0x1) (ret z) (fifo thread (fun (pending : V) =>
+      eq pending (lit 0xffffffffffffeffc) (syscall frame done) (done pending))))
 
 # On a veto even the old root survives to the next cut. On admission no
 # earlier live field survives into the consumer. The second conjunct makes
@@ -54,9 +58,42 @@ theorem hcAdmission (V B A : Type1) (eq : V -> V -> HCView V B A -> HCView V B A
     (HCSame V loan z -> HCSame V stop z -> HCNoCarry V B A lo hi tail code) -> Q) =>
     join decision admitted
 
+theorem hcGuards (V B A : Type1) (lit : W64 -> V)
+    (eq : V -> V -> HCView V B A -> HCView V B A -> HCView V B A)
+    (read64 : V -> V -> (V -> HCView V B A) -> HCView V B A)
+    (word : V -> V -> V) (thread leader : V) (lo hi tail : B)
+    (answer : B -> B -> B -> A) (enter skip : HCView V B A)
+    (compare : HCCompare V (HCView V B A) eq)
+    (owner : HCInput V (HCView V B A) (read64 thread (lit 0x10)) leader)
+    (stopped : HCInput V (HCView V B A) (read64 leader (lit 0x440)) (word leader (lit 0x440)))
+    (borrower : HCInput V (HCView V B A) (read64 leader (lit 0x448)) (word leader (lit 0x448)))
+    (ready : forall (r : V), HCSame (HCView V B A) (hcUniform V B A answer) (hcRoot V B A r enter)) :
+    HCAdmission V B A eq (word leader (lit 0x448)) (word leader (lit 0x440)) (lit 0x0) lo hi tail answer skip
+      (read64 thread (lit 0x10) (fun (g : V) => read64 g (lit 0x448) (fun (b : V) => eq b (lit 0x0)
+        (read64 g (lit 0x440) (fun (s : V) => eq s (lit 0x0) enter skip)) skip))) :=
+  let R := HCView V B A;
+  let z := lit 0x0;
+  let checkStop := fun (s : V) => eq s z enter skip;
+  let group := fun (g : V) => read64 g (lit 0x440) checkStop;
+  let checkBorrow := fun (g b : V) => eq b z (group g) skip;
+  let allow := fun (g : V) => read64 g (lit 0x448) (checkBorrow g);
+  let suspended := word leader (lit 0x440);
+  let waiting := word leader (lit 0x448);
+  let decision := fun (prior : V) =>
+    let start := hcRoot V B A prior;
+    let veto := hcSelf R (start skip);
+    let eligible := eq suspended z (hcUniform V B A answer) (start skip);
+    let testStop := hcBranchUnder V R eq (hcUniform V B A answer) (start skip) compare start suspended z enter skip (ready prior) veto;
+    let found := hcReadUnder V R (read64 leader (lit 0x440)) suspended eligible stopped start checkStop testStop;
+    let testLoan := hcBranchUnder V R eq eligible (start skip) compare start waiting z (group leader) skip found veto;
+    hcReadUnder V R (read64 thread (lit 0x10)) leader (eq waiting z eligible (start skip)) owner start allow
+      (hcReadUnder V R (read64 leader (lit 0x448)) waiting (eq waiting z eligible (start skip)) borrower start (checkBorrow leader) testLoan);
+  hcAdmission V B A eq waiting suspended z lo hi tail
+    answer skip (read64 thread (lit 0x10) allow) compare decision
+
 # Either veto goes directly to the same skip cut. Otherwise the precise
-# context reaches BOTH possible consumers: a runnable return and a retry
-# of linuxCall. No restore hypothesis: instantiate HCRestoreChecked on
+# context reaches the deferred actor transition, ordinary return or FIFO
+# retry dispatch. No restore hypothesis: instantiate HCRestoreChecked on
 # this exact continuation of the actual scheduler cut.
 def HCActiveLaw : Prop :=
   forall (V B A : Type1),
@@ -106,23 +143,23 @@ def HCActiveLaw : Prop :=
       (hcCopy V R copy files (plus leader (lit 0x1000)) (lit 0x1000)))
     (borrower : HCInput V R (read64 leader (lit 0x448)) (word leader (lit 0x448)))
     (stopped : HCInput V R (read64 leader (lit 0x440)) (word leader (lit 0x440)))
-    (poll : V -> (V -> R) -> R) (budget idle clock : (V -> R) -> R)
+    (poll fifo interrupt : V -> (V -> R) -> R) (budget idle clock : (V -> R) -> R)
     (syscall slot : V -> (V -> R) -> R) (complete : V -> V -> (V -> R) -> R)
-    (handoff : V -> (V -> R) -> R) (save : V -> V -> (V -> R) -> R)
+    (handoff : V -> (V -> R) -> R) (retire save : V -> V -> (V -> R) -> R)
     (self : (V -> R) -> R) (jsweep jscan : V -> V -> R)
     (jnext : V -> V -> V -> V -> R) (jactive : V -> V -> V -> V -> V -> V -> R)
     (jskip : V -> V -> V -> V -> R)
     (index remaining now state : V),
-    let consume := hcConsume V R lit ret eq read64 syscall complete save jsweep jskip
+    let consume := hcConsume V R lit ret eq read64 store fifo syscall complete save jsweep jskip
       frame index remaining now thread state;
     let answer := hcImage V B A lit plus word block thread leader consume thread root;
-    let code := Plan_taskSchedule_active V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-        quot rem read8 read16 read32 read64 write8 write16 write32 store poll budget idle clock
-        syscall slot complete handoff
-        (fun (t f : V) (k : V -> R) => Plan_taskRestore V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+    let code := JTSa V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 store poll fifo budget clock
+        syscall idle interrupt slot complete handoff
+        (fun (t f : V) (k : V -> R) => PTR V R lit k eq lt plus sat wrap mul band bor bxor shl shr
           quot rem read8 read16 read32 read64 write8 write16 write32 store
           copy loadFP currentRoot setFS setGS switchRoot tasks tls signals heap ns arena files t f)
-        save self jsweep jscan jnext jactive jskip tasks frame index remaining now thread state;
+        retire save self jsweep jscan jnext jactive jskip tasks frame index remaining now thread state;
     HCAdmission V B A eq (word leader (lit 0x448)) (word leader (lit 0x440)) (lit 0x0)
       (block ns (lit 0x18)) (block (plus ns (lit 0x28)) (lit 0x20))
       (block (plus files (lit 0x1000)) (lit 0x6800))
@@ -142,14 +179,13 @@ theorem HCActiveChecked : HCActiveLaw :=
     (tasks tls signals heap ns arena files thread frame : V)
     (word : V -> V -> V) (block : V -> V -> B) =>
   let leader := word thread (lit 0x10);
-  let root := word leader (lit 0x18);
   fun (select : forall (x : V), HCLocal R (hcTask V B A x) (store tasks (lit 0x8) x))
     (owner : HCInput V R (read64 thread (lit 0x10)) leader)
-    (space : HCInput V R (read64 leader (lit 0x18)) root)
+    (space : HCInput V R (read64 leader (lit 0x18)) (word leader (lit 0x18)))
     (current : forall (prior : V) (k : V -> R), HCSame R (hcRoot V B A prior (k prior))
       (hcRoot V B A prior (currentRoot k)))
     (compare : HCCompare V R eq)
-    (activate : HCLocal R (hcRoot V B A root) (hcCall V R switchRoot root))
+    (activate : HCLocal R (hcRoot V B A (word leader (lit 0x18))) (hcCall V R switchRoot (word leader (lit 0x18))))
     (readFS : HCInput V R (read64 thread (lit 0x50)) (word thread (lit 0x50)))
     (readGS : HCInput V R (read64 thread (lit 0x58)) (word thread (lit 0x58)))
     (pullFS : HCLocal R (hcFS V B A (word thread (lit 0x50)))
@@ -175,56 +211,28 @@ theorem HCActiveChecked : HCActiveLaw :=
     (pullFiles : HCLocal R (hcFiles V B A (block (plus leader (lit 0x1000)) (lit 0x1000)))
       (hcCopy V R copy files (plus leader (lit 0x1000)) (lit 0x1000)))
     (borrower : HCInput V R (read64 leader (lit 0x448)) (word leader (lit 0x448)))
-    (stopped : HCInput V R (read64 leader (lit 0x440)) (word leader (lit 0x440)))
-    (poll : V -> (V -> R) -> R) (budget idle clock : (V -> R) -> R)
+    (stopped : HCInput V R (read64 leader (lit 0x440)) (word leader (lit 0x440))) =>
+  fun (poll fifo interrupt : V -> (V -> R) -> R) (budget idle clock : (V -> R) -> R)
     (syscall slot : V -> (V -> R) -> R) (complete : V -> V -> (V -> R) -> R)
-    (handoff : V -> (V -> R) -> R) (save : V -> V -> (V -> R) -> R)
+    (handoff : V -> (V -> R) -> R) (retire save : V -> V -> (V -> R) -> R)
     (self : (V -> R) -> R) (jsweep jscan : V -> V -> R)
     (jnext : V -> V -> V -> V -> R) (jactive : V -> V -> V -> V -> V -> V -> R)
     (jskip : V -> V -> V -> V -> R)
     (index remaining now state : V) =>
-  let z := lit 0x0;
-  let skip := jskip frame index remaining now;
-  let consume := hcConsume V R lit ret eq read64 syscall complete save jsweep jskip
+  let consume := hcConsume V R lit ret eq read64 store fifo syscall complete save jsweep jskip
     frame index remaining now thread state;
-  let resume := fun (ignored : V) => consume;
-  let enter := Plan_taskRestore V R lit resume eq lt plus sat wrap mul band bor bxor shl shr
+  let enter := PTR V R lit (fun (ignored : V) => consume) eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 store
     copy loadFP currentRoot setFS setGS switchRoot tasks tls signals heap ns arena files thread frame;
-  let exact := HCRestoreChecked V B A lit resume eq lt plus sat wrap mul band bor bxor shl shr
+  let restored := HCRestoreChecked V B A lit (fun (ignored : V) => consume) eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 store
     copy loadFP currentRoot setFS setGS switchRoot tasks tls signals heap ns arena files thread frame
     word block select owner space current compare activate readFS readGS pullFS pullGS
     pullTLS pullPending pullFrame pullFP pullHeap pullCwd getPath pullPath pullActions pullFiles;
-  let answer := hcImage V B A lit plus word block thread leader consume thread root;
-  let incoming := hcUniform V B A answer;
-  let ready := exact (forall (r : V), HCSame R incoming (hcRoot V B A r enter))
-    (fun (install : forall (r : V), HCSame R incoming (hcRoot V B A r enter))
+  let answer := hcImage V B A lit plus word block thread leader consume thread (word leader (lit 0x18));
+  hcGuards V B A lit eq read64 word thread leader (block ns (lit 0x18))
+    (block (plus ns (lit 0x28)) (lit 0x20)) (block (plus files (lit 0x1000)) (lit 0x6800))
+    answer enter (jskip frame index remaining now) compare owner stopped borrower (restored (forall (r : V), HCSame R (hcUniform V B A answer) (hcRoot V B A r enter))
+    (fun (install : forall (r : V), HCSame R (hcUniform V B A answer) (hcRoot V B A r enter))
       (independent : HCNoCarry V B A (block ns (lit 0x18)) (block (plus ns (lit 0x28)) (lit 0x20))
-      (block (plus files (lit 0x1000)) (lit 0x6800)) enter) => install);
-  let checkStop := fun (s : V) => eq s z enter skip;
-  let group := fun (g : V) => read64 g (lit 0x440) checkStop;
-  let checkBorrow := fun (g b : V) => eq b z (group g) skip;
-  let allow := fun (g : V) => read64 g (lit 0x448) (checkBorrow g);
-  let suspended := word leader (lit 0x440);
-  let waiting := word leader (lit 0x448);
-  let decision := fun (prior : V) =>
-    let start := hcRoot V B A prior;
-    let veto := hcSelf R (start skip);
-    let eligible := eq suspended z incoming (start skip);
-    let desired := eq waiting z eligible (start skip);
-    let testStop := hcBranchUnder V R eq incoming (start skip) compare start suspended z enter skip (ready prior) veto;
-    let found := hcReadUnder V R (read64 leader (lit 0x440)) suspended eligible stopped start checkStop testStop;
-    let testLoan := hcBranchUnder V R eq eligible (start skip) compare start waiting z (group leader) skip found veto;
-    hcReadUnder V R (read64 thread (lit 0x10)) leader desired owner start allow
-      (hcReadUnder V R (read64 leader (lit 0x448)) waiting desired borrower start (checkBorrow leader) testLoan);
-  let code := Plan_taskSchedule_active V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-        quot rem read8 read16 read32 read64 write8 write16 write32 store poll budget idle clock
-        syscall slot complete handoff
-        (fun (t f : V) (k : V -> R) => Plan_taskRestore V R lit k eq lt plus sat wrap mul band bor bxor shl shr
-          quot rem read8 read16 read32 read64 write8 write16 write32 store
-          copy loadFP currentRoot setFS setGS switchRoot tasks tls signals heap ns arena files t f)
-        save self jsweep jscan jnext jactive jskip tasks frame index remaining now thread state;
-  hcAdmission V B A eq waiting suspended z (block ns (lit 0x18)) (block (plus ns (lit 0x28)) (lit 0x20))
-      (block (plus files (lit 0x1000)) (lit 0x6800))
-    answer skip code compare decision
+      (block (plus files (lit 0x1000)) (lit 0x6800)) enter) => install))

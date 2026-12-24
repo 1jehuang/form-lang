@@ -1,0 +1,268 @@
+import AioFlow
+
+# A successful slot lookup requires both owner and generation matches in bounds.
+# AioOwnerLaw
+def LAO : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (aioPool p stop pid token : V)
+    (S : R -> Prop)
+    (L E : V -> V -> Prop)
+    (Seen : V -> V -> Prop)
+    (order : forall (a b : R), (L p stop -> S a) -> S b -> S (lt p stop a b))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> S b -> S (eq x y a b))
+    (fetch : forall (off : V) (k : V -> R), L p stop -> (forall (v : V), Seen off v -> S (k v)) -> S (read64 p off k))
+    (found : forall (x y : V), Seen (lit 0x0) x -> E x pid -> Seen (lit 0x8) y -> E y token -> S (ret p))
+    (skip : S (scan (plus p (lit 0x220)) stop pid token))
+    (miss : S (ret (lit 0x0))),
+    S (JAFs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 scan aioPool p stop pid token)
+
+theorem AioOwner : LAO :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (aioPool p stop pid token : V)
+    (S : R -> Prop)
+    (L E : V -> V -> Prop)
+    (Seen : V -> V -> Prop)
+    (order : forall (a b : R), (L p stop -> S a) -> S b -> S (lt p stop a b))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> S b -> S (eq x y a b))
+    (fetch : forall (off : V) (k : V -> R), L p stop -> (forall (v : V), Seen off v -> S (k v)) -> S (read64 p off k))
+    (found : forall (x y : V), Seen (lit 0x0) x -> E x pid -> Seen (lit 0x8) y -> E y token -> S (ret p))
+    (skip : S (scan (plus p (lit 0x220)) stop pid token))
+    (miss : S (ret (lit 0x0))) =>
+    let next := scan (plus p (lit 0x220)) stop pid token;
+    let key := fun (v : V) => eq v token (ret p) next;
+    let check := read64 p (lit 0x8) key;
+    let owner := fun (v : V) => eq v pid check next;
+    order (read64 p (lit 0x0) owner) (ret (lit 0x0)) (fun (h : L p stop) =>
+      fetch (lit 0x0) owner h (fun (x : V) (a : Seen (lit 0x0) x) =>
+        branch x pid check next (fun (b : E x pid) =>
+          fetch (lit 0x8) key h (fun (y : V) (c : Seen (lit 0x8) y) =>
+            branch y token (ret p) next (found x y a b c) skip)) skip)) miss
+
+# A checked IOCB issues only at a free circular tail, publication requires successful transfer admission.
+# AioPublishLaw
+def LAP : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (aioTransfer : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (p cb : V)
+    (S : R -> Prop)
+    (E NE L LE : V -> V -> Prop) (Seen Checked : V -> V -> Prop) (Done : V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (NE x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> (LE y x -> S b) -> S (lt x y a b))
+    (slot : forall (off : V) (k : V -> R), (forall (v : V), Seen off v -> S (k v)) -> S (read64 p off k))
+    (check : forall (mode : V) (k : V -> R), (forall (v : V), Checked mode v -> S (k v)) -> S (userOk cb (lit 0x40) mode k))
+    (reserved : forall (x y : V) (k : V -> R), Checked (lit 0x0) x -> NE x (lit 0x0) -> Checked (lit 0x1) y -> NE y (lit 0x0) ->
+      (forall (v : V), S (k v)) -> S (read64 cb (lit 0x30) k))
+    (readField : forall (off : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read32 cb off k))
+    (opcode : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read16 cb (lit 0x10) k))
+    (issue : forall (u h op : V) (k : V -> R), Seen (lit 0x18) u -> L u (lit 0x10) -> Seen (lit 0x10) h -> LE op (lit 0x1) ->
+      (forall (v : V), Done v -> S (k v)) -> S (aioTransfer cb op (plus p (plus (mul (band (plus h u) (lit 0xf)) (lit 0x20)) (lit 0x20))) k))
+    (publish : forall (u v : V), Seen (lit 0x18) u -> L u (lit 0x10) -> Done v -> E v (lit 0x0) ->
+      S (write64 p (lit 0x18) (plus u (lit 0x1)) (ret v))),
+    S (PAP3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 aioTransfer userOk p cb)
+
+theorem AioPublish : LAP :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (aioTransfer : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (p cb : V)
+    (S : R -> Prop)
+    (E NE L LE : V -> V -> Prop) (Seen Checked : V -> V -> Prop) (Done : V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (NE x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> (LE y x -> S b) -> S (lt x y a b))
+    (slot : forall (off : V) (k : V -> R), (forall (v : V), Seen off v -> S (k v)) -> S (read64 p off k))
+    (check : forall (mode : V) (k : V -> R), (forall (v : V), Checked mode v -> S (k v)) -> S (userOk cb (lit 0x40) mode k))
+    (reserved : forall (x y : V) (k : V -> R), Checked (lit 0x0) x -> NE x (lit 0x0) -> Checked (lit 0x1) y -> NE y (lit 0x0) ->
+      (forall (v : V), S (k v)) -> S (read64 cb (lit 0x30) k))
+    (readField : forall (off : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read32 cb off k))
+    (opcode : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read16 cb (lit 0x10) k))
+    (issue : forall (u h op : V) (k : V -> R), Seen (lit 0x18) u -> L u (lit 0x10) -> Seen (lit 0x10) h -> LE op (lit 0x1) ->
+      (forall (v : V), Done v -> S (k v)) -> S (aioTransfer cb op (plus p (plus (mul (band (plus h u) (lit 0xf)) (lit 0x20)) (lit 0x20))) k))
+    (publish : forall (u v : V), Seen (lit 0x18) u -> L u (lit 0x10) -> Done v -> E v (lit 0x0) ->
+      S (write64 p (lit 0x18) (plus u (lit 0x1)) (ret v))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let cap := lit 0x10;
+    let count := lit 0x18;
+    let fault := lit 0xfffffffffffffff2;
+    let no := lit 0xffffffffffffffa1;
+    let bad := lit 0xffffffffffffffea;
+    let full := lit 0xfffffffffffffff5;
+    let put := fun (u h op : V) =>
+      let k := fun (v : V) => eq v z (write64 p count (plus u one) (ret v)) (ret v);
+      aioTransfer cb op (plus p (plus (mul (band (plus h u) (lit 0xf)) (lit 0x20)) (lit 0x20))) k;
+    let head := fun (u op h : V) => put u h op;
+    let code := fun (u op : V) => lt one op (ret no) (read64 p cap (head u op));
+    let flags := fun (u v : V) => eq v z (read16 cb cap (code u)) (ret no);
+    let rw := fun (u v : V) => eq v z (read32 cb (lit 0x38) (flags u)) (ret no);
+    let extra := fun (u v : V) => eq v z (read32 cb (lit 0xc) (rw u)) (ret bad);
+    let writable := fun (u v : V) => eq v z (ret fault) (read64 cb (lit 0x30) (extra u));
+    let readable := fun (u v : V) => eq v z (ret fault) (userOk cb (lit 0x40) one (writable u));
+    let enter := fun (u : V) => lt u cap (userOk cb (lit 0x40) z (readable u)) (ret full);
+    slot count enter (fun (u : V) (a : Seen count u) =>
+      order u cap (userOk cb (lit 0x40) z (readable u)) (ret full) (fun (b : L u cap) =>
+        check z (readable u) (fun (x : V) (cx : Checked z x) =>
+          branch x z (ret fault) (userOk cb (lit 0x40) one (writable u)) (fun (unused : E x z) => finish fault) (fun (dx : NE x z) =>
+            check one (writable u) (fun (y : V) (cy : Checked one y) =>
+              branch y z (ret fault) (read64 cb (lit 0x30) (extra u)) (fun (unused : E y z) => finish fault) (fun (dy : NE y z) =>
+                reserved x y (extra u) cx dx cy dy (fun (r : V) =>
+                  branch r z (read32 cb (lit 0xc) (rw u)) (ret bad) (fun (unused : E r z) =>
+                    readField (lit 0xc) (rw u) (fun (w : V) =>
+                      branch w z (read32 cb (lit 0x38) (flags u)) (ret no) (fun (unused : E w z) =>
+                        readField (lit 0x38) (flags u) (fun (f : V) =>
+                          branch f z (read16 cb cap (code u)) (ret no) (fun (unused : E f z) =>
+                            opcode (code u) (fun (op : V) =>
+                              order one op (ret no) (read64 p cap (head u op)) (fun (unused : L one op) => finish no) (fun (ok : LE op one) =>
+                                slot cap (head u op) (fun (h : V) (at : Seen cap h) =>
+                                  issue u h op (fun (v : V) => eq v z (write64 p count (plus u one) (ret v)) (ret v)) a b at ok
+                                    (fun (v : V) (d : Done v) => branch v z (write64 p count (plus u one) (ret v)) (ret v)
+                                      (publish u v a b d) (fun (unused : NE v z) => finish v)))))) (fun (unused : NE f z) => finish no)))
+                        (fun (unused : NE w z) => finish no))) (fun (unused : NE r z) => finish bad))))))) (fun (unused : LE cap u) => finish full))
+
+
+# Every drain step copies one head record before advancing, committing only at the end.
+# AioConsumeLaw
+def LAC : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (p n out used head i : V)
+    (S : R -> Prop)
+    (L GE : V -> V -> Prop) (Copied : Prop)
+    (emit : forall (k : V -> R), (forall (v : V), Copied -> S (k v)) ->
+      S (kCopy out (plus p (plus (mul head (lit 0x20)) (lit 0x20))) (lit 0x20) k))
+    (choose : forall (x y : V) (a b : R), (L x y -> S a) -> (GE x y -> S b) -> S (lt x y a b))
+    (advance : Copied -> L (plus i (lit 0x1)) n ->
+      S (scan p n (plus out (lit 0x20)) used (band (plus head (lit 0x1)) (lit 0xf)) (plus i (lit 0x1))))
+    (commit : Copied -> GE (plus i (lit 0x1)) n ->
+      S (write64 p (lit 0x10) (band (plus head (lit 0x1)) (lit 0xf))
+        (write64 p (lit 0x18) (sat used n) (ret n)))),
+    S (JAD2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 kCopy userOk scan p n out used head i)
+
+theorem AioConsume : LAC :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (p n out used head i : V)
+    (S : R -> Prop)
+    (L GE : V -> V -> Prop) (Copied : Prop)
+    (emit : forall (k : V -> R), (forall (v : V), Copied -> S (k v)) ->
+      S (kCopy out (plus p (plus (mul head (lit 0x20)) (lit 0x20))) (lit 0x20) k))
+    (choose : forall (x y : V) (a b : R), (L x y -> S a) -> (GE x y -> S b) -> S (lt x y a b))
+    (advance : Copied -> L (plus i (lit 0x1)) n ->
+      S (scan p n (plus out (lit 0x20)) used (band (plus head (lit 0x1)) (lit 0xf)) (plus i (lit 0x1))))
+    (commit : Copied -> GE (plus i (lit 0x1)) n ->
+      S (write64 p (lit 0x10) (band (plus head (lit 0x1)) (lit 0xf))
+        (write64 p (lit 0x18) (sat used n) (ret n)))) =>
+    let next := band (plus head (lit 0x1)) (lit 0xf);
+    let j := plus i (lit 0x1);
+    let more := scan p n (plus out (lit 0x20)) used next j;
+    let done := write64 p (lit 0x10) next (write64 p (lit 0x18) (sat used n) (ret n));
+    emit (fun (v : V) => lt j n more done) (fun (v : V) (h : Copied) =>
+      choose j n more done (advance h) (commit h))
+
+
+# Only an open resident regular description with matching access or O_RDWR reaches the transfer cut.
+# AioResidentLaw
+def LAR : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdIO : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (cb op event : V)
+    (S : R -> Prop)
+    (E NE : V -> V -> Prop) (Field : V -> V -> V -> Prop) (Entry : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (NE x y -> S b) -> S (eq x y a b))
+    (finish : forall (v : V), S (ret v))
+    (number : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read32 cb (lit 0x14) k))
+    (lookup : forall (fd : V) (k : V -> R), (forall (d : V), Entry d -> S (k d)) -> S (fdEntry fd k))
+    (field : forall (p off : V) (k : V -> R), (forall (v : V), Field p off v -> S (k v)) -> S (read64 p off k))
+    (allow : forall (d kind node data flags mode : V), Entry d -> NE d (lit 0x0) ->
+      Field d (lit 0x18) kind -> E kind (lit 0x0) -> Field d (lit 0x0) node -> Field node (lit 0x8) data ->
+      NE data (lit 0x0) -> Field d (lit 0x10) flags -> E (band flags (lit 0x3)) mode ->
+      (forall (P : V -> Prop), P (lit 0x2) -> P op -> P mode) -> S (scan cb op event d)),
+    S (PAT V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdIO scan cb op event)
+
+theorem AioResident : LAR :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdIO : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (cb op event : V)
+    (S : R -> Prop)
+    (E NE : V -> V -> Prop) (Field : V -> V -> V -> Prop) (Entry : V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (NE x y -> S b) -> S (eq x y a b))
+    (finish : forall (v : V), S (ret v))
+    (number : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read32 cb (lit 0x14) k))
+    (lookup : forall (fd : V) (k : V -> R), (forall (d : V), Entry d -> S (k d)) -> S (fdEntry fd k))
+    (field : forall (p off : V) (k : V -> R), (forall (v : V), Field p off v -> S (k v)) -> S (read64 p off k))
+    (allow : forall (d kind node data flags mode : V), Entry d -> NE d (lit 0x0) ->
+      Field d (lit 0x18) kind -> E kind (lit 0x0) -> Field d (lit 0x0) node -> Field node (lit 0x8) data ->
+      NE data (lit 0x0) -> Field d (lit 0x10) flags -> E (band flags (lit 0x3)) mode ->
+      (forall (P : V -> Prop), P (lit 0x2) -> P op -> P mode) -> S (scan cb op event d)) =>
+    let z := lit 0x0;
+    let both := lit 0x2;
+    let bad := lit 0xfffffffffffffff7;
+    let no := lit 0xffffffffffffffa1;
+    let access := fun (f : V) => band f (lit 0x3);
+    let run := fun (d : V) => scan cb op event d;
+    let single := fun (d f : V) => eq (access f) op (run d) (ret bad);
+    let modes := fun (d f : V) => eq (access f) both (run d) (single d f);
+    let resident := fun (d v : V) => eq v z (ret no) (read64 d (lit 0x10) (modes d));
+    let backing := fun (d node : V) => read64 node (lit 0x8) (resident d);
+    let regular := fun (d k : V) => eq k z (read64 d z (backing d)) (ret no);
+    let valid := fun (d : V) => eq d z (ret bad) (read64 d (lit 0x18) (regular d));
+    number (fun (fd : V) => fdEntry fd valid) (fun (fd : V) =>
+      lookup fd valid (fun (d : V) (a : Entry d) =>
+        branch d z (ret bad) (read64 d (lit 0x18) (regular d)) (fun (u : E d z) => finish bad) (fun (b : NE d z) =>
+          field d (lit 0x18) (regular d) (fun (k : V) (c : Field d (lit 0x18) k) =>
+            branch k z (read64 d z (backing d)) (ret no) (fun (r : E k z) =>
+              field d z (backing d) (fun (node : V) (e : Field d z node) =>
+                field node (lit 0x8) (resident d) (fun (data : V) (g : Field node (lit 0x8) data) =>
+                  branch data z (ret no) (read64 d (lit 0x10) (modes d)) (fun (u : E data z) => finish no) (fun (h : NE data z) =>
+                    field d (lit 0x10) (modes d) (fun (f : V) (i : Field d (lit 0x10) f) =>
+                      branch (access f) both (run d) (single d f)
+                        (fun (j : E (access f) both) => allow d k node data f both a b c r e g h i j
+                          (fun (P : V -> Prop) (x : P both) (y : P op) => x))
+                        (fun (u : NE (access f) both) => branch (access f) op (run d) (ret bad)
+                          (fun (j : E (access f) op) => allow d k node data f op a b c r e g h i j
+                            (fun (P : V -> Prop) (x : P both) (y : P op) => y))
+                          (fun (w : NE (access f) op) => finish bad))))))) (fun (u : NE k z) => finish no)))))

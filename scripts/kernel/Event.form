@@ -1,8 +1,9 @@
+import EpLinkLaw
 import EventFlow
 import Frame
 
 import ProbeDepth
-import PipeWatch
+import EventWaitLaw
 
 system implements Architecture
 # Reusable records: kind, count or scan cursor, semaphore, watch storage,
@@ -143,11 +144,16 @@ proc evCtl p op fd arg
 local d kind w limit freeSlot r mask data q gen
 d = call fdEntry fd
 if d == 0 goto badfd
-kind = load64 d 16
-kind = kind & 0x200000
-if kind != 0 goto badfd
 kind = load64 d 24
-if kind == 8 goto invalid
+# One epoll can watch another for readability. Check a new edge using
+# record identity, not the descriptor number, so dup cannot hide a loop.
+if kind != 8 goto ordinary
+q = load64 d 8
+if q == p goto invalid
+if op != 1 goto ordinary
+r = call evNest p q
+if r != 1 goto deep
+ordinary:
 if kind == 0 goto denied
 if op < 1 goto invalid
 if op > 3 goto invalid
@@ -188,7 +194,12 @@ if kind == 11 goto edge
 if kind == 9 goto edge
 if kind == 5 goto edge
 if kind == 6 goto edge
-if kind != 7 goto invalid
+if kind == 7 goto edge
+if kind != 13 goto invalid
+# A pidfd holds a numeric identity, not a generation record.
+store64 w 0 32
+store64 w 0 40
+goto save
 edge:
 q = load64 d 8
 gen = load64 q 32
@@ -204,6 +215,9 @@ store64 w fd 8
 store64 w mask 16
 store64 w data 24
 return 0
+deep:
+r = 0 -% 40
+return r
 missing:
 r = 0 -% 2
 return r
@@ -245,14 +259,22 @@ d = load64 w
 if d == 0 goto next
 mask = load64 w 16
 if mask == 0 goto next
-bits = call fdReady d
+bits = call evWatch d
 bits = bits & mask
 if bits == 0 goto next
 r = mask & 0x80000000
 if r == 0 goto deliver
+q = load64 d 24
+if q != 13 goto recordEdge
+# Masked exit and reap readiness are successive read generations.
+rg = bits
+wg = 0
+goto testRead
+recordEdge:
 q = load64 d 8
 rg = load64 q 32
 wg = load64 q 40
+testRead:
 r = bits & 0x2019
 if r == 0 goto writable
 r = load64 w 32
@@ -313,8 +335,37 @@ n = call evScan p 0 0
 return n
 end
 
+# Reuse the installed mask across retries.
+proc evMask frame
+local sig r state current
+state = addr sigState
+r = load64 state 40
+if r != 0 goto accept
+sig = load64 frame Frame_r8
+if sig == 0 goto accept
+r = load64 frame Frame_r9
+if r != 8 goto invalid
+r = call userOk sig 8 0
+if r == 0 goto fault
+r = load64 sig
+r = r & 0xfffffffffffbfeff
+current = load64 state
+store64 state current 48
+store64 state 1 40
+store64 state r
+accept:
+return 0
+invalid:
+r = 0 -% 22
+return r
+fault:
+r = 0 -% 14
+return r
+end
+
 proc eventCall frame
-local nr a b c t d p r flags sig
+local nr a b c t d p r flags ticks
+ticks = evInf
 nr = load64 frame Frame_rax
 a = load64 frame Frame_rdi
 a = a & 0xffffffff
@@ -325,20 +376,21 @@ if nr == 213 goto oldpoll
 if nr == 291 goto newpoll
 if nr == 232 goto lookup
 if nr == 233 goto lookup
-if nr != 281 goto unsupported
-sig = load64 frame Frame_r8
-if sig == 0 goto lookup
-r = load64 frame Frame_r9
-if r != 8 goto invalid
-r = call userOk sig 8 0
-if r == 0 goto fault
-goto unsupported
+if nr == 281 goto mask
+if nr != 441 goto unsupported
+# Shared relative timespec decoder returns finite ticks or negative errno.
+t = load64 frame Frame_r10
+if t == 0 goto mask
+ticks = call fxTime t
+if ticks < 0x8000000000000000 goto mask
+r = ticks
+goto done
+mask:
+r = call evMask frame
+if r != 0 goto done
 lookup:
 d = call fdEntry a
 if d == 0 goto badfd
-r = load64 d 16
-r = r & 0x200000
-if r != 0 goto badfd
 r = load64 d 24
 if r != 8 goto invalid
 p = load64 d 8
@@ -350,6 +402,11 @@ if c == 0 goto invalid
 if c > 178956970 goto invalid
 r = call evScan p b c
 if r != 0 goto done
+if nr != 441 goto millis
+if ticks == 0 goto done
+t = ticks
+goto sleep
+millis:
 t = t & 0xffffffff
 if t == 0 goto done
 if t >= 0x80000000 goto forever
@@ -360,7 +417,7 @@ forever:
 t = evInf
 sleep:
 r = call kSleep t
-return r
+goto done
 ctl:
 b = b & 0xffffffff
 r = call evCtl p b c t
@@ -382,16 +439,25 @@ r = flags & 0xfff7f7fe
 if r != 0 goto invalid
 r = call evCreate 7 a flags
 done:
+# Only an armed sleep delegates to suspend. EINTR hands restoration to delivery.
+p = addr sigState
+t = load64 p 40
+if t == 0 goto report
+if r == 0xfffffffffffff000 goto rescan
+t = load64 p 48
+store64 p t
+store64 p 0 40
+report:
+return r
+rescan:
+r = call signalSuspend frame
 return r
 badfd:
 r = 0 -% 9
-return r
+goto done
 invalid:
 r = 0 -% 22
-return r
-fault:
-r = 0 -% 14
-return r
+goto done
 unsupported:
 r = 0 -% 38
 return r

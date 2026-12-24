@@ -17,10 +17,10 @@ def hcCandidate (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
     (store thread (lit 0x170) (wrap z (lit 0x6e)) (test run)));
   let futex := read64 thread (lit 0x38) (fun (due : V) => eq due z skip (lt now due skip wake));
   read64 thread z (fun (state : V) => eq state run (test state)
-    (eq state (lit 0x2) (test state) (eq state (lit 0x3) futex skip)))
+    (eq state (lit 0x2) (test state) (eq state (lit 0x7) (test state) (eq state (lit 0x3) futex skip))))
 
-# The cuts below pin the entire pre-consumption call surface. There is no
-# return, syscall, completion or live-frame load along the scan edges.
+# The cuts below pin the entire pre-consumption call surface. Entry checks the interrupt frame before save or retirement.
+# Scan edges themselves perform no live-frame loads.
 # taskSelf, taskAt and kTicks are the real plans. Only the bounded mask
 # test is simplified. read64 and store remain fully arbitrary handlers.
 # These are individual cuts, not an assumption that both banks have the
@@ -31,17 +31,17 @@ def HCQueueLaw : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (poll : V -> (V -> R) -> R) (budget idle clock : (V -> R) -> R)
+    (poll fifo interrupt : V -> (V -> R) -> R) (budget idle clock : (V -> R) -> R)
     (syscall slot : V -> (V -> R) -> R) (complete : V -> V -> (V -> R) -> R)
-    (handoff : V -> (V -> R) -> R) (restore save : V -> V -> (V -> R) -> R)
+    (handoff : V -> (V -> R) -> R) (restore retire save : V -> V -> (V -> R) -> R)
     (self : (V -> R) -> R) (jsweep jscan : V -> V -> R)
     (jnext : V -> V -> V -> V -> R) (jactive : V -> V -> V -> V -> V -> V -> R)
     (jskip : V -> V -> V -> V -> R)
     (tasks arena frame i remaining now : V)
-    (masked : forall (x : V) (yes no : R), HCSame R yes (lt (band x (lit 0x3f)) (lit 0x40) yes no)),
+    (masked : forall (x : V) (yes no : R), HCSame R yes (lt (band x (lit 0xff)) (lit 0x100) yes no)),
   let z := lit 0x0;
   let one := lit 0x1;
-  let index := band (plus i one) (lit 0x3f);
+  let index := band (plus i one) (lit 0xff);
   let next := hcCandidate V R lit eq lt wrap read64 store jactive jskip frame index remaining now;
   let candidate := fun (base : V) => next (plus (mul index (lit 0x2000)) base);
   let left := sat remaining one;
@@ -49,37 +49,40 @@ def HCQueueLaw : Prop :=
     quot (sat t base) (lit 0x2000) (fun (cursor : V) =>
       let sweep := jsweep frame cursor;
       read64 t z (fun (s : V) => eq s z sweep (eq s (lit 0x4) sweep (eq s (lit 0x5) sweep
-        (save t frame (fun (ignored : V) => sweep))))))));
+        (interrupt frame (fun (valid : V) => eq valid z
+          (save t frame (fun (ignored : V) => sweep))
+          (retire (lit 0xb) one (fun (ignored : V) => sweep))))))))));
   let hand := handoff i (fun (incoming : V) => jscan frame incoming);
-  let scan := read64 arena (lit 0x20) (fun (time : V) =>
-    poll time (fun (ignored : V) => jnext frame i (lit 0x40) time));
+  let scan := read64 arena (lit 0x20) (fun (ticks : V) =>
+    let time := plus ticks one;
+    poll time (fun (ignored : V) => jnext frame i (lit 0x100) time));
   let skip := eq left z (idle (fun (a : V) => budget (fun (b : V) => jsweep frame i)))
     (jnext frame i left now);
-  let getSelf := fun (k : V -> R) => Plan_taskSelf V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+  let getSelf := fun (k : V -> R) => PTS V R lit k eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 store tasks;
-  let getClock := fun (k : V -> R) => Plan_kTicks V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+  let getClock := fun (k : V -> R) => P_kTicks V R lit k eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 store arena;
-  let getSlot := fun (x : V) (k : V -> R) => Plan_taskAt V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+  let getSlot := fun (x : V) (k : V -> R) => PTA V R lit k eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 store tasks x;
   HCBoth
-    (HCSame R entry (Plan_taskSchedule V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-      quot rem read8 read16 read32 read64 write8 write16 write32 store poll budget idle clock
-      syscall slot complete handoff restore save getSelf jsweep jscan jnext jactive jskip tasks frame))
+    (HCSame R entry (PTS4 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store poll fifo budget clock
+      syscall idle interrupt slot complete handoff restore retire save getSelf jsweep jscan jnext jactive jskip tasks frame))
   (HCBoth
-    (HCSame R hand (Plan_taskSchedule_sweep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-      quot rem read8 read16 read32 read64 write8 write16 write32 store poll budget idle clock
-      syscall slot complete handoff restore save self jsweep jscan jnext jactive jskip tasks frame i))
+    (HCSame R hand (JTSs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store poll fifo budget clock
+      syscall idle interrupt slot complete handoff restore retire save self jsweep jscan jnext jactive jskip tasks frame i))
   (HCBoth
-    (HCSame R scan (Plan_taskSchedule_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-      quot rem read8 read16 read32 read64 write8 write16 write32 store poll budget idle getClock
-      syscall slot complete handoff restore save self jsweep jscan jnext jactive jskip tasks frame i))
+    (HCSame R scan (P_taskSchedule_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store poll fifo budget getClock
+      syscall idle interrupt slot complete handoff restore retire save self jsweep jscan jnext jactive jskip tasks frame i))
   (HCBoth
-    (HCSame R (read64 tasks z candidate) (Plan_taskSchedule_next V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-      quot rem read8 read16 read32 read64 write8 write16 write32 store poll budget idle clock
-      syscall getSlot complete handoff restore save self jsweep jscan jnext jactive jskip tasks frame i remaining now))
-    (HCSame R skip (Plan_taskSchedule_skip V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-      quot rem read8 read16 read32 read64 write8 write16 write32 store poll budget idle clock
-      syscall slot complete handoff restore save self jsweep jscan jnext jactive jskip tasks frame i remaining now)))))
+    (HCSame R (read64 tasks z candidate) (JTSn V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store poll fifo budget clock
+      syscall idle interrupt getSlot complete handoff restore retire save self jsweep jscan jnext jactive jskip tasks frame i remaining now))
+    (HCSame R skip (JTSs2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store poll fifo budget clock
+      syscall idle interrupt slot complete handoff restore retire save self jsweep jscan jnext jactive jskip tasks frame i remaining now)))))
 
 theorem HCQueueChecked : HCQueueLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -87,17 +90,17 @@ theorem HCQueueChecked : HCQueueLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (poll : V -> (V -> R) -> R) (budget idle clock : (V -> R) -> R)
+    (poll fifo interrupt : V -> (V -> R) -> R) (budget idle clock : (V -> R) -> R)
     (syscall slot : V -> (V -> R) -> R) (complete : V -> V -> (V -> R) -> R)
-    (handoff : V -> (V -> R) -> R) (restore save : V -> V -> (V -> R) -> R)
+    (handoff : V -> (V -> R) -> R) (restore retire save : V -> V -> (V -> R) -> R)
     (self : (V -> R) -> R) (jsweep jscan : V -> V -> R)
     (jnext : V -> V -> V -> V -> R) (jactive : V -> V -> V -> V -> V -> V -> R)
     (jskip : V -> V -> V -> V -> R)
     (tasks arena frame i remaining now : V)
-    (masked : forall (x : V) (yes no : R), HCSame R yes (lt (band x (lit 0x3f)) (lit 0x40) yes no)) =>
+    (masked : forall (x : V) (yes no : R), HCSame R yes (lt (band x (lit 0xff)) (lit 0x100) yes no)) =>
   let z := lit 0x0;
   let one := lit 0x1;
-  let index := band (plus i one) (lit 0x3f);
+  let index := band (plus i one) (lit 0xff);
   let next := hcCandidate V R lit eq lt wrap read64 store jactive jskip frame index remaining now;
   let candidate := fun (base : V) => next (plus (mul index (lit 0x2000)) base);
   let left := sat remaining one;
@@ -105,10 +108,13 @@ theorem HCQueueChecked : HCQueueLaw :=
     quot (sat t base) (lit 0x2000) (fun (cursor : V) =>
       let sweep := jsweep frame cursor;
       read64 t z (fun (s : V) => eq s z sweep (eq s (lit 0x4) sweep (eq s (lit 0x5) sweep
-        (save t frame (fun (ignored : V) => sweep))))))));
+        (interrupt frame (fun (valid : V) => eq valid z
+          (save t frame (fun (ignored : V) => sweep))
+          (retire (lit 0xb) one (fun (ignored : V) => sweep))))))))));
   let hand := handoff i (fun (incoming : V) => jscan frame incoming);
-  let scan := read64 arena (lit 0x20) (fun (time : V) =>
-    poll time (fun (ignored : V) => jnext frame i (lit 0x40) time));
+  let scan := read64 arena (lit 0x20) (fun (ticks : V) =>
+    let time := plus ticks one;
+    poll time (fun (ignored : V) => jnext frame i (lit 0x100) time));
   let skip := eq left z (idle (fun (a : V) => budget (fun (b : V) => jsweep frame i)))
     (jnext frame i left now);
   hcBoth (hcSelf R entry) (hcBoth (hcSelf R hand) (hcBoth (hcSelf R scan)

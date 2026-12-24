@@ -1,0 +1,342 @@
+import Frame
+import MemFileLaw
+
+system implements Architecture
+# Serialized, zero-initialized arena. The counter cannot overflow: each
+# successful creation consumes two non-reclaimable pages before increment.
+space memSerial 8
+
+# Linux permits 249 bytes in addition to the terminating NUL. The name
+# is diagnostic only (no procfs descriptor name interface here).
+proc memName p
+local left ok ch err
+left = 250
+scan:
+ok = call userOk p 1 0
+if ok == 0 goto fault
+ch = load8 p
+if ch == 0 goto done
+p = p + 1
+left = left - 1
+if left != 0 goto scan
+err = 0 -% 22
+return err
+fault:
+err = 0 -% 14
+return err
+done:
+return 0
+end
+
+proc memFile frame
+local name flags bits rc num node data meta counter ino seals clo
+name = load64 frame Frame_rdi
+flags = load64 frame Frame_rsi
+bits = flags & 0xfffffffc
+if bits != 0 goto invalid
+rc = call memName name
+if rc != 0 goto done
+num = call fdFree 0
+if num >= 256 goto full
+node = call kAlloc 128
+if node == 0 goto exhausted
+data = call kAlloc 4096
+if data == 0 goto exhausted
+counter = addr memSerial
+ino = load64 counter
+ino = ino + 1
+store64 counter ino
+ino = ino + 65536
+meta = node + 64
+seals = flags & 2
+seals = seals >> 1
+seals = seals ^ 1
+store64 meta 1
+store64 meta seals 8
+store64 node data 8
+store64 node 4096 24
+store64 node 0x81ff 32
+store64 node ino 40
+store64 node meta 56
+clo = flags & 1
+clo = clo << 19
+clo = clo | 0x8002
+rc = call fdInstall num node clo 0
+done:
+return rc
+full:
+return num
+invalid:
+rc = 0 -% 22
+return rc
+exhausted:
+rc = 0 -% 12
+return rc
+end
+
+# Only memSeals calls this helper, with kind 1 metadata for an O_RDWR
+# description. All checks precede the single commit, including on retries.
+proc memAdd meta value
+local old bits writers err
+value = value & 0xffffffff
+bits = value & 0xffffffe0
+if bits != 0 goto invalid
+old = load64 meta 8
+bits = old & 1
+if bits != 0 goto denied
+bits = value & 8
+if bits == 0 goto commit
+writers = load64 meta 24
+if writers != 0 goto busy
+commit:
+bits = old | value
+store64 meta bits 8
+return 0
+invalid:
+err = 0 -% 22
+return err
+denied:
+err = 0 -% 1
+return err
+busy:
+err = 0 -% 16
+return err
+end
+
+proc memSeals desc cmd value
+local kind node meta rc
+kind = load64 desc 24
+if kind != 0 goto invalid
+node = load64 desc
+if node == 0 goto invalid
+meta = load64 node 56
+if meta == 0 goto invalid
+kind = load64 meta
+if kind != 1 goto invalid
+if cmd == 1034 goto get
+if cmd != 1033 goto invalid
+rc = call memAdd meta value
+return rc
+get:
+rc = load64 meta 8
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+end
+
+# Caller supplies a regular file node. Non-memfd metadata has zero seals.
+proc memWrite node
+local meta seals bits err
+meta = load64 node 56
+if meta == 0 goto ok
+seals = load64 meta 8
+bits = seals & 24
+if bits == 0 goto ok
+err = 0 -% 1
+return err
+ok:
+return 0
+end
+
+proc memResize node size
+local meta seals prev aliases cap bits err
+meta = load64 node 56
+if meta == 0 goto ok
+prev = load64 node 16
+if size == prev goto ok
+seals = load64 meta 8
+aliases = load64 meta 16
+if size < prev goto shrink
+bits = seals & 4
+if bits != 0 goto denied
+cap = load64 node 24
+if size <= cap goto ok
+goto check
+shrink:
+bits = seals & 2
+if bits != 0 goto denied
+check:
+if aliases != 0 goto busy
+ok:
+return 0
+denied:
+err = 0 -% 1
+return err
+busy:
+err = 0 -% 16
+return err
+end
+
+# kAlloc supplies fresh zeroed pages. No primary name and no aliases yet.
+# The private file metadata kind is 128 (one link grant), 1 (memfd) or
+# 0 (ordinary, including O_EXCL). The grant belongs to the inode, not to
+# a file descriptor, and does not depend on later status-flag changes.
+proc memIssue num flags mode
+local node buf counter ino info grant err
+node = call kAlloc 128
+if node == 0 goto exhausted
+buf = call kAlloc 4096
+if buf == 0 goto exhausted
+counter = addr memSerial
+ino = load64 counter
+ino = ino + 1
+store64 counter ino
+ino = ino + 65536
+store64 node buf 8
+store64 node 4096 24
+store64 node mode 32
+store64 node ino 40
+info = node + 64
+grant = flags & 128
+grant = grant ^ 128
+store64 info grant
+store64 node info 56
+flags = flags | 0x8000
+err = call fdInstall num node flags 0
+return err
+exhausted:
+err = 0 -% 12
+return err
+end
+
+# fdOpen has checked O_TMPFILE, O_DIRECTORY and write access, reserved num,
+# and resolved the directory under the requested scope. Only volatile RAM
+# directories with owner search and write permission are supported.
+proc memTemp num dir flags mode
+local p field ok err
+if dir == 0 goto missing
+field = load64 dir 32
+ok = field & 0xf000
+if ok != 0x4000 goto notdir
+p = load64 dir
+if p == 0 goto unsupported
+ok = call apiSide p
+if ok != 0 goto unsupported
+ok = field & 0xc0
+if ok != 0xc0 goto denied
+ok = call nsReserved p
+if ok != 0 goto denied
+field = addr nsPersist
+ok = call nsInside field p
+if ok != 0 goto unsupported
+ok = mode & 0xe00
+if ok != 0 goto unsupported
+field = addr nsState
+field = load64 field 32
+field = field ^ 511
+mode = mode & 511
+mode = mode & field
+mode = mode | 0x8000
+err = call memIssue num flags mode
+return err
+missing:
+err = 0 -% 2
+return err
+notdir:
+err = 0 -% 20
+return err
+denied:
+err = 0 -% 13
+return err
+unsupported:
+err = 0 -% 95
+return err
+end
+
+# Only hardPaths calls this fallback, for an empty source name on a live
+# file with no verified primary name. Look it up again rather than passing
+# a pointer through the path/error discriminator. A detached regular file
+# requires a fresh O_TMPFILE grant or at least one surviving alias. A memfd
+# belongs to a different filesystem. All grant checks and reuse of nsBuffers
+# are serialized with hardCommit and nsRelease.
+proc memPublish fd dir name
+local desc node mode meta v dst rc
+desc = call fdLookup fd
+if desc == 0 goto missing
+v = load64 desc 24
+if v != 0 goto missing
+node = load64 desc
+if node == 0 goto missing
+v = load64 node
+if v != 0 goto missing
+mode = load64 node 32
+v = mode & 0xf000
+if v != 0x8000 goto missing
+meta = load64 node 56
+if meta == 0 goto missing
+v = load64 meta
+if v == 1 goto cross
+if v == 128 goto resolve
+if v != 0 goto missing
+v = load64 meta 56
+if v == 0 goto missing
+resolve:
+dst = call nsResolve dir name 1 2
+if dst == 0 goto failed
+rc = call memBind dst node mode meta
+if rc != 0 goto done
+# Only success consumes the grant. Unlink of the last alias cannot renew it.
+store64 meta 0
+done:
+return rc
+failed:
+v = addr nsState
+v = load64 v 64
+rc = 0 -% v
+return rc
+missing:
+rc = 0 -% 2
+return rc
+cross:
+rc = 0 -% 18
+return rc
+end
+
+# Canonical destination is in the second path slot. The third slot is
+# scratch after nsResolve; nsUp returns at most the canonical length (<4096).
+proc memBind dst node mode meta
+local v p n rc
+v = call apiSide dst
+if v != 0 goto cross
+v = call fsNode dst
+if v != 0 goto exists
+p = addr nsPersist
+v = call nsInside p dst
+if v != 0 goto cross
+v = call nsReserved dst
+if v != 0 goto denied
+n = call nsLen dst
+n = call nsUp dst n
+p = addr nsBuffers
+p = p + 8192
+call kCopy p dst n
+v = p + n
+store8 v 0
+v = call fsNode p
+if v == 0 goto missing
+v = load64 v 32
+v = v & 0xf0c0
+if v != 0x40c0 goto denied
+# memPublish verified meta. With private mounts a link count alone cannot
+# identify the device. Only an unused root tmpfile grant can.
+v = call imageUid
+if v != 0 goto inspect
+v = load64 meta
+if v != 128 goto cross
+inspect:
+rc = call hardCommit dst node mode meta
+return rc
+missing:
+rc = 0 -% 2
+return rc
+exists:
+rc = 0 -% 17
+return rc
+denied:
+rc = 0 -% 13
+return rc
+cross:
+rc = 0 -% 18
+return rc
+end

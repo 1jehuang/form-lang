@@ -1,0 +1,317 @@
+import SelfVectorsFlow
+
+# Success requires equal pid, clear flags and two bounded counts in any guard interpretation.
+# SelfConfinedLaw
+def LSC3 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pid me flags a b : V) (P : R -> Prop) (same le : V -> V -> Prop),
+  let z := lit 0x0;
+  let max := lit 0x400;
+  let cap := lit 0x100;
+  let invalid := ret (wrap z (lit 0x16));
+  let missing := ret (wrap z (lit 0x3));
+  let unsupported := ret (wrap z (lit 0x5f));
+  forall (matchEq : forall (x y : V) (s t : R), (same x y -> P s) -> P t -> P (eq x y s t))
+    (limit : forall (x y : V) (s t : R), P s -> (le y x -> P t) -> P (lt x y s t))
+    (bad : P invalid) (foreign : P missing) (large : P unsupported)
+    (ok : same pid me -> same flags z -> le a max -> le b max -> le a cap -> le b cap -> P (ret z)),
+  P (PSA7 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 pid me flags a b)
+
+theorem SelfConfined : LSC3 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pid me flags a b : V) (P : R -> Prop) (same le : V -> V -> Prop) =>
+  let z := lit 0x0;
+  let max := lit 0x400;
+  let cap := lit 0x100;
+  let invalid := ret (wrap z (lit 0x16));
+  let missing := ret (wrap z (lit 0x3));
+  let unsupported := ret (wrap z (lit 0x5f));
+  fun (matchEq : forall (x y : V) (s t : R), (same x y -> P s) -> P t -> P (eq x y s t))
+    (limit : forall (x y : V) (s t : R), P s -> (le y x -> P t) -> P (lt x y s t))
+    (bad : P invalid) (foreign : P missing) (large : P unsupported)
+    (ok : same pid me -> same flags z -> le a max -> le b max -> le a cap -> le b cap -> P (ret z)) =>
+  let accept := lt cap b unsupported (ret z);
+  let bounded := lt cap a unsupported accept;
+  let identity := eq pid me bounded missing;
+  let remote := lt max b invalid identity;
+  matchEq flags z (lt max a invalid remote) invalid (fun (f : same flags z) =>
+    limit max a invalid remote bad (fun (u : le a max) =>
+    limit max b invalid identity bad (fun (v : le b max) =>
+    matchEq pid me bounded missing (fun (m : same pid me) =>
+    limit cap a unsupported accept large (fun (l : le a cap) =>
+    limit cap b unsupported (ret z) large (ok m f u v l))) foreign))) bad
+
+# Every selected length fits both rows and the remaining stage budget, assuming a transitive order.
+# SelfBoundedLaw
+def LSB2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (x y room : V) (P : R -> Prop) (le : V -> V -> Prop),
+  forall (refl : forall (u : V), le u u)
+    (trans : forall (u v w : V), le u v -> le v w -> le u w)
+    (split : forall (u v : V) (s t : R), (le u v -> P s) -> (le v u -> P t) -> P (lt u v s t))
+    (fits : forall (n : V), le n x -> le n y -> le n room -> P (ret n)),
+  P (PSL4 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y room)
+
+theorem SelfBounded : LSB2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (x y room : V) (P : R -> Prop) (le : V -> V -> Prop) =>
+  fun (refl : forall (u : V), le u u)
+    (trans : forall (u v w : V), le u v -> le v w -> le u w)
+    (split : forall (u v : V) (s t : R), (le u v -> P s) -> (le v u -> P t) -> P (lt u v s t))
+    (fits : forall (n : V), le n x -> le n y -> le n room -> P (ret n)) =>
+  let capped := fun (v : V) => lt room v (ret room) (ret v);
+  let finish := fun (v : V) (vx : le v x) (vy : le v y) =>
+    split room v (ret room) (ret v)
+      (fun (rv : le room v) => fits room (trans room v x rv vx) (trans room v y rv vy) (refl room))
+      (fits v vx vy);
+  split y x (capped y) (capped x)
+    (fun (yx : le y x) => finish y yx (refl y))
+    (fun (xy : le x y) => finish x (refl x) xy)
+
+# No copy hypothesis is required on either denied path. Successful effects are ordered via the stage.
+# SelfCheckedLaw
+def LSC4 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy permit : V -> V -> V -> (V -> R) -> R)
+    (stage p q n r w : V) (P : R -> Prop),
+  let run := PSM5 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy permit stage p q n;
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fault := ret z;
+  let yes := fun (branch : R -> R -> R) => forall (a b : R), P a -> P (branch a b);
+  let no := fun (branch : R -> R -> R) => forall (a b : R), P b -> P (branch a b);
+  let seen := fun (v : V) (op : (V -> R) -> R) => forall (k : V -> R), P (k v) -> P (op k);
+  let src := seen r (permit p n z);
+  let dst := seen w (permit q n one);
+  let read := eq r z;
+  let write := eq w z;
+  let stageIn := fun (value : R) => copy stage p n (fun (ignored : V) => value);
+  let stageOut := copy q stage n (fun (ignored : V) => ret one);
+  forall (goal : Prop) (join :
+    (src -> yes read -> P fault -> P run) ->
+    (src -> no read -> dst -> yes write -> P fault -> P run) ->
+    (src -> no read -> dst -> no write -> P (stageIn stageOut) -> P run) -> goal),
+  goal
+
+theorem SelfChecked : LSC4 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy permit : V -> V -> V -> (V -> R) -> R)
+    (stage p q n r w : V) (P : R -> Prop) =>
+  let run := PSM5 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy permit stage p q n;
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fault := ret z;
+  let yes := fun (branch : R -> R -> R) => forall (a b : R), P a -> P (branch a b);
+  let no := fun (branch : R -> R -> R) => forall (a b : R), P b -> P (branch a b);
+  let seen := fun (v : V) (op : (V -> R) -> R) => forall (k : V -> R), P (k v) -> P (op k);
+  let src := seen r (permit p n z);
+  let dst := seen w (permit q n one);
+  let read := eq r z;
+  let write := eq w z;
+  let stageIn := fun (value : R) => copy stage p n (fun (ignored : V) => value);
+  let stageOut := copy q stage n (fun (ignored : V) => ret one);
+  fun (goal : Prop) (join :
+    (src -> yes read -> P fault -> P run) ->
+    (src -> no read -> dst -> yes write -> P fault -> P run) ->
+    (src -> no read -> dst -> no write -> P (stageIn stageOut) -> P run) -> goal) =>
+  let move := stageIn stageOut;
+  let output := fun (v : V) => eq v z fault move;
+  let check := permit q n one output;
+  let input := fun (v : V) => eq v z fault check;
+  join
+    (fun (s : src) (denied : yes read) (h : P fault) => s input (denied fault check h))
+    (fun (s : src) (ok : no read) (d : dst) (denied : yes write) (h : P fault) =>
+      s input (ok fault check (d output (denied fault move h))))
+    (fun (s : src) (ok : no read) (d : dst) (pass : no write) (h : P move) =>
+      s input (ok fault check (d output (pass fault move h))))
+
+# A step preserves the budget. Instantiate the limit call with its proved plan and arbitrary continuation.
+# SelfProgressLaw
+def LSP3 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R),
+  forall (move : V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> R)
+    (src a dst b total : V) (P : R -> Prop) (le : V -> V -> Prop),
+  let z := lit 0x0;
+  let budget := lit 0x2000;
+  let room := sat budget total;
+  let limit := fun (x y r : V) (k : V -> R) =>
+    PSL4 V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y r;
+  forall (refl : forall (u : V), le u u)
+    (trans : forall (u v w : V), le u v -> le v w -> le u w)
+    (split : forall (u v : V) (s t : R), (le u v -> P s) -> (le v u -> P t) -> P (lt u v s t))
+    (both : forall (u v : V) (s t : R), P s -> P t -> P (eq u v s t))
+    (load : forall (p o : V) (k : V -> R), (forall (v : V), P (k v)) -> P (read64 p o k))
+    (store : forall (p o v : V) (r : R), P r -> P (write64 p o v r)),
+  forall (boundedMove : forall (p q n : V) (k : V -> R), le n room -> (forall (v : V), P (k v)) -> P (move p q n k))
+    (continue : forall (s i d j t : V), le t budget -> P (step s i d j t))
+    (sum : forall (n : V), le total budget -> le n room -> le (plus total n) budget)
+    (start : le total budget) (stop : P (ret total)) (bad : P (ret (wrap z (lit 0xe)))),
+  P (JST2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 limit move step src a dst b total)
+
+theorem SelfProgress : LSP3 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) =>
+  fun (move : V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> R)
+    (src a dst b total : V) (P : R -> Prop) (le : V -> V -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let budget := lit 0x2000;
+  let room := sat budget total;
+  let limit := fun (x y r : V) (k : V -> R) =>
+    PSL4 V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y r;
+  fun (refl : forall (u : V), le u u)
+    (trans : forall (u v w : V), le u v -> le v w -> le u w)
+    (split : forall (u v : V) (s t : R), (le u v -> P s) -> (le v u -> P t) -> P (lt u v s t))
+    (both : forall (u v : V) (s t : R), P s -> P t -> P (eq u v s t))
+    (load : forall (p o : V) (k : V -> R), (forall (v : V), P (k v)) -> P (read64 p o k))
+    (store : forall (p o v : V) (r : R), P r -> P (write64 p o v r)) =>
+  fun (boundedMove : forall (p q n : V) (k : V -> R), le n room -> (forall (v : V), P (k v)) -> P (move p q n k))
+    (continue : forall (s i d j t : V), le t budget -> P (step s i d j t))
+    (sum : forall (n : V), le total budget -> le n room -> le (plus total n) budget)
+    (start : le total budget) (stop : P (ret total)) (bad : P (ret (wrap z (lit 0xe)))) =>
+  let done := ret total;
+  let fault := eq total z (ret (wrap z (lit 0xe))) done;
+  let skipSrc := step (plus src (lit 0x10)) (sat a one) dst b total;
+  let skipDst := step src a (plus dst (lit 0x10)) (sat b one) total;
+  let advance := fun (row base len n : V) (rest : R) =>
+    write64 row z (plus base n) (write64 row (lit 0x8) (sat len n) rest);
+  let commit := fun (x y n p q : V) =>
+    advance src p x n (advance dst q y n (step src a dst b (plus total n)));
+  let result := fun (x y n p q ok : V) => eq ok z fault (commit x y n p q);
+  let copy := fun (x y n p q : V) => move p q n (result x y n p q);
+  let to := fun (x y n p : V) => read64 dst z (copy x y n p);
+  let from := fun (x y n : V) => read64 src z (to x y n);
+  let take := fun (x y : V) => limit x y room (from x y);
+  let dest := fun (x y : V) => eq y z skipDst (take x y);
+  let source := fun (x : V) => eq x z skipSrc (read64 dst (lit 0x8) (dest x));
+  let rows := read64 src (lit 0x8) source;
+  let run := lt total budget rows done;
+  let write := fun (row base len n : V) (r : R) (h : P r) =>
+    store row z (plus base n) (write64 row (lit 0x8) (sat len n) r)
+      (store row (lit 0x8) (sat len n) r h);
+  let commitOk := fun (x y n p q : V) (fits : le n room) =>
+    let next := step src a dst b (plus total n);
+    write src p x n (advance dst q y n next)
+      (write dst q y n next (continue src a dst b (plus total n) (sum n start fits)));
+  let safe := fun (x y n : V) (left : le n x) (right : le n y) (fits : le n room) =>
+    load src z (to x y n) (fun (p : V) => load dst z (copy x y n p) (fun (q : V) =>
+    boundedMove p q n (result x y n p q) fits (fun (ok : V) =>
+      both ok z fault (commit x y n p q) (both total z (ret (wrap z (lit 0xe))) done bad stop)
+        (commitOk x y n p q fits))));
+  let takeOk := fun (x y : V) =>
+    SelfBounded V R lit (from x y) eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y room P le
+      refl trans split (safe x y);
+  let rowsOk := load src (lit 0x8) source (fun (x : V) =>
+    both x z skipSrc (read64 dst (lit 0x8) (dest x))
+      (continue (plus src (lit 0x10)) (sat a one) dst b total start)
+      (load dst (lit 0x8) (dest x) (fun (y : V) => both y z skipDst (take x y)
+        (continue src a (plus dst (lit 0x10)) (sat b one) total start) (takeOk x y))));
+  both a z done (eq b z done run) stop (both b z done run stop
+    (split total budget rows done (fun (h : le total budget) => rowsOk) (fun (h : le budget total) => stop)))
+
+# A refused admission cannot require any vector header read, length walk, payload check or copy.
+# SelfEntryLaw
+def LSE4 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (admit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (lengths : V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R)
+    (permit : V -> V -> V -> (V -> R) -> R)
+    (rows frame op pid flags a b me err : V) (P : R -> Prop),
+  let seen := fun (v : V) (action : (V -> R) -> R) => forall (k : V -> R), P (k v) -> P (action k);
+  let at := fun (offset : V) => read64 frame offset;
+  let check := admit (band pid (lit 0xffffffff)) me flags a b;
+  forall (leader : seen pid (at (lit 0x48))) (opts : seen flags (at (lit 0x30)))
+    (localCount : seen a (at (lit 0x58))) (remoteCount : seen b (at (lit 0x38)))
+    (self : seen me current) (denied : seen err check)
+    (reject : forall (x y : R), P y -> P (eq err (lit 0x0) x y)) (returned : P (ret err)),
+  P (PSS9 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy admit lengths transfer current permit rows frame op)
+
+theorem SelfEntry : LSE4 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (admit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (lengths : V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R)
+    (permit : V -> V -> V -> (V -> R) -> R)
+    (rows frame op pid flags a b me err : V) (P : R -> Prop) =>
+  let seen := fun (v : V) (action : (V -> R) -> R) => forall (k : V -> R), P (k v) -> P (action k);
+  let at := fun (offset : V) => read64 frame offset;
+  let check := admit (band pid (lit 0xffffffff)) me flags a b;
+  fun (leader : seen pid (at (lit 0x48))) (opts : seen flags (at (lit 0x30)))
+    (localCount : seen a (at (lit 0x58))) (remoteCount : seen b (at (lit 0x38)))
+    (self : seen me current) (denied : seen err check)
+    (reject : forall (x y : R), P y -> P (eq err (lit 0x0) x y)) (returned : P (ret err)) =>
+  let z := lit 0x0;
+  let other := plus rows (lit 0x1000);
+  let stage := fun (ptr user count : V) (next : R) =>
+    let size := shl count (lit 0x4);
+    let copyIn := copy ptr user size (fun (ignored : V) =>
+      lengths ptr count (fun (v : V) => eq v (lit 0x2) (ret (wrap z (lit 0x16))) (eq v z (ret v) next)));
+    permit user size z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) copyIn);
+  let allowed := fun (u v rc : V) => eq u z (ret rc) (
+    at (lit 0x50) (fun (x : V) => at (lit 0x28) (fun (y : V) =>
+      stage rows x u (eq v z (ret z) (stage other y v
+        (eq op (lit 0x136) (transfer other v rows u ret) (transfer rows u other v ret)))))));
+  let result := fun (u v rc : V) => eq rc z (allowed u v rc) (ret rc);
+  let request := fun (p f u v t : V) => admit (band p (lit 0xffffffff)) t f u v (result u v);
+  let identify := fun (p f u v : V) => current (request p f u v);
+  let remote := fun (p f u : V) => at (lit 0x38) (identify p f u);
+  let local := fun (p f : V) => at (lit 0x58) (remote p f);
+  let options := fun (p : V) => at (lit 0x30) (local p);
+  leader options (opts (local pid) (localCount (remote pid flags)
+    (remoteCount (identify pid flags a) (self (request pid flags a b)
+      (denied (result a b) (reject (allowed a b err) (ret err) returned))))))

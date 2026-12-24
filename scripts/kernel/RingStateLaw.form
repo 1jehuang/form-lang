@@ -1,0 +1,174 @@
+import RingStateFlow
+
+# Only return an in-bounds slot seen inactive and alias-free.
+# RingReusableLaw
+def LRR2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> R)
+    (ringPool h stop : V)
+    (S : R -> Prop) (Before : V -> V -> Prop) (Zero : V -> Prop) (Seen : V -> V -> Prop)
+    (order : forall (a b : R), (Before h stop -> S a) -> S b -> S (lt h stop a b))
+    (branch : forall (x : V) (a b : R), (Zero x -> S a) -> S b -> S (eq x (lit 0x0) a b))
+    (fetch : forall (off : V) (k : V -> R), Before h stop -> (forall (v : V), Seen off v -> S (k v)) -> S (read64 h off k))
+    (found : forall (x y : V), Before h stop -> Seen (lit 0x8) x -> Zero x -> Seen (lit 0x10) y -> Zero y -> S (ret h))
+    (skip : S (scan (plus h (lit 0x50)) stop)) (miss : S (ret (lit 0x0))),
+    S (JRS2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 scan ringPool h stop)
+
+theorem RingReusable : LRR2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> R)
+    (ringPool h stop : V)
+    (S : R -> Prop) (Before : V -> V -> Prop) (Zero : V -> Prop) (Seen : V -> V -> Prop)
+    (order : forall (a b : R), (Before h stop -> S a) -> S b -> S (lt h stop a b))
+    (branch : forall (x : V) (a b : R), (Zero x -> S a) -> S b -> S (eq x (lit 0x0) a b))
+    (fetch : forall (off : V) (k : V -> R), Before h stop -> (forall (v : V), Seen off v -> S (k v)) -> S (read64 h off k))
+    (found : forall (x y : V), Before h stop -> Seen (lit 0x8) x -> Zero x -> Seen (lit 0x10) y -> Zero y -> S (ret h))
+    (skip : S (scan (plus h (lit 0x50)) stop)) (miss : S (ret (lit 0x0))) =>
+    let next := scan (plus h (lit 0x50)) stop;
+    let aliases := fun (v : V) => eq v (lit 0x0) (ret h) next;
+    let check := read64 h (lit 0x10) aliases;
+    let active := fun (v : V) => eq v (lit 0x0) check next;
+    order (read64 h (lit 0x8) active) (ret (lit 0x0)) (fun (ok : Before h stop) =>
+      fetch (lit 0x8) active ok (fun (x : V) (a : Seen (lit 0x8) x) =>
+        branch x check next (fun (b : Zero x) =>
+          fetch (lit 0x10) aliases ok (fun (y : V) (c : Seen (lit 0x10) y) =>
+            branch y (ret h) next (found x y ok a b c) skip)) skip)) miss
+
+# Every rounding entry has nonzero bounded entries and a checked parameter block with zero flags and reserved words.
+# RingBoundedLaw
+def LRB : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (ringInit : V -> V -> (V -> R) -> R)
+    (ringParams : V -> V -> (V -> R) -> R)
+    (ringSlot : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (round : V -> V -> V -> R)
+    (frame : V)
+    (S : R -> Prop) (Zero NZ Small Readable : V -> Prop) (Seen : V -> V -> V -> Prop)
+    (branch : forall (x : V) (a b : R), (Zero x -> S a) -> (NZ x -> S b) -> S (eq x (lit 0x0) a b))
+    (limit : forall (x : V) (a b : R), S a -> (Small x -> S b) -> S (lt (lit 0x40) x a b))
+    (arg : forall (off : V) (k : V -> R), (forall (x : V), S (k x)) -> S (read64 frame off k))
+    (probe : forall (p : V) (k : V -> R), (forall (x : V), (NZ x -> Readable p) -> S (k x)) -> S (userOk p (lit 0x78) (lit 0x0) k))
+    (word : forall (p off : V) (k : V -> R), Readable p -> (forall (v : V), Seen p off v -> S (k v)) -> S (read32 p off k))
+    (wide : forall (p : V) (k : V -> R), Readable p -> (forall (v : V), Seen p (lit 0x20) v -> S (k v)) -> S (read64 p (lit 0x20) k))
+    (admit : forall (p n f a b : V), Readable p -> Seen p (lit 0x8) f -> Zero f -> Seen p (lit 0x1c) a -> Zero a -> Seen p (lit 0x20) b -> Zero b -> NZ n -> Small n -> S (round p n (lit 0x1)))
+    (bad : S (ret (lit 0xffffffffffffffea))) (fault : S (ret (lit 0xfffffffffffffff2))),
+    S (PRS3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdFree fdInstall ringInit ringParams ringSlot userOk round frame)
+
+theorem RingBounded : LRB :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (ringInit : V -> V -> (V -> R) -> R)
+    (ringParams : V -> V -> (V -> R) -> R)
+    (ringSlot : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (round : V -> V -> V -> R)
+    (frame : V)
+    (S : R -> Prop) (Zero NZ Small Readable : V -> Prop) (Seen : V -> V -> V -> Prop)
+    (branch : forall (x : V) (a b : R), (Zero x -> S a) -> (NZ x -> S b) -> S (eq x (lit 0x0) a b))
+    (limit : forall (x : V) (a b : R), S a -> (Small x -> S b) -> S (lt (lit 0x40) x a b))
+    (arg : forall (off : V) (k : V -> R), (forall (x : V), S (k x)) -> S (read64 frame off k))
+    (probe : forall (p : V) (k : V -> R), (forall (x : V), (NZ x -> Readable p) -> S (k x)) -> S (userOk p (lit 0x78) (lit 0x0) k))
+    (word : forall (p off : V) (k : V -> R), Readable p -> (forall (v : V), Seen p off v -> S (k v)) -> S (read32 p off k))
+    (wide : forall (p : V) (k : V -> R), Readable p -> (forall (v : V), Seen p (lit 0x20) v -> S (k v)) -> S (read64 p (lit 0x20) k))
+    (admit : forall (p n f a b : V), Readable p -> Seen p (lit 0x8) f -> Zero f -> Seen p (lit 0x1c) a -> Zero a -> Seen p (lit 0x20) b -> Zero b -> NZ n -> Small n -> S (round p n (lit 0x1)))
+    (bad : S (ret (lit 0xffffffffffffffea))) (fault : S (ret (lit 0xfffffffffffffff2))) =>
+    let err := ret (lit 0xffffffffffffffea);
+    let stop := fun (x : V) (nz : NZ x) => bad;
+    let go := fun (p n : V) => round p n (lit 0x1);
+    let bound := fun (p n : V) => lt (lit 0x40) n err (go p n);
+    let size := fun (p n : V) => eq n (lit 0x0) err (bound p n);
+    let high := fun (p n b : V) => eq b (lit 0x0) (size p n) err;
+    let low := fun (p n a : V) => eq a (lit 0x0) (read64 p (lit 0x20) (high p n)) err;
+    let flags := fun (p n f : V) => eq f (lit 0x0) (read32 p (lit 0x1c) (low p n)) err;
+    let valid := fun (p n x : V) => eq x (lit 0x0) (ret (lit 0xfffffffffffffff2)) (read32 p (lit 0x8) (flags p n));
+    let count := fun (p raw : V) => userOk p (lit 0x78) (lit 0x0) (valid p (band raw (lit 0xffffffff)));
+    arg (lit 0x50) (fun (p : V) => read64 frame (lit 0x48) (count p)) (fun (p : V) =>
+      arg (lit 0x48) (count p) (fun (raw : V) =>
+        let n := band raw (lit 0xffffffff);
+        probe p (valid p n) (fun (x : V) (safe : NZ x -> Readable p) =>
+          branch x (ret (lit 0xfffffffffffffff2)) (read32 p (lit 0x8) (flags p n)) (fun (z : Zero x) => fault) (fun (nz : NZ x) =>
+            let ok := safe nz;
+            word p (lit 0x8) (flags p n) ok (fun (f : V) (sf : Seen p (lit 0x8) f) =>
+              branch f (read32 p (lit 0x1c) (low p n)) err (fun (zf : Zero f) =>
+                word p (lit 0x1c) (low p n) ok (fun (a : V) (sa : Seen p (lit 0x1c) a) =>
+                  branch a (read64 p (lit 0x20) (high p n)) err (fun (za : Zero a) =>
+                    wide p (high p n) ok (fun (b : V) (sb : Seen p (lit 0x20) b) =>
+                      branch b (size p n) err (fun (zb : Zero b) =>
+                        branch n err (bound p n) (fun (zero : Zero n) => bad) (fun (nn : NZ n) =>
+                          limit n err (go p n) bad (admit p n f a b ok sf zf sa za sb zb nn))) (stop b))) (stop a))) (stop f))))))
+
+# Binding requires a single page and a recognized offset, and uses the description owner and its exact backing.
+# RingMapOnlyLaw
+def LRMO : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (shBind : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (va n prot replace desc off : V)
+    (S : R -> Prop) (E : V -> V -> Prop) (Live : V -> Prop)
+    (Header : V -> Prop) (Backing : V -> V -> Prop)
+    (test : forall (x y : V) (a b : R), (E x y -> S a) -> S b -> S (eq x y a b))
+    (nonnull : forall (h : V) (a b : R), S a -> (Live h -> S b) -> S (eq h (lit 0x0) a b))
+    (get : forall (k : V -> R), (forall (h : V), Header h -> S (k h)) -> S (read64 desc (lit 0x8) k))
+    (page : forall (h : V) (k : V -> R), Header h -> Live h -> (forall (d : V), Backing h d -> S (k d)) -> S (read64 h (lit 0x40) k))
+    (sq : forall (h d : V), E n (lit 0x1000) -> Backing h d -> E off (lit 0x0) -> S (shBind va n prot (bor replace (lit 0x2)) d h (fun (v : V) => ret v)))
+    (cq : forall (h d : V), E n (lit 0x1000) -> Backing h d -> E off (lit 0x8000000) -> S (shBind va n prot (bor replace (lit 0x2)) d h (fun (v : V) => ret v)))
+    (entries : forall (h d : V), E n (lit 0x1000) -> Backing h d -> E off (lit 0x10000000) -> S (shBind va n prot (bor replace (lit 0x2)) (plus d (lit 0x1000)) h (fun (v : V) => ret v)))
+    (bad : S (ret (lit 0xffffffffffffffea))),
+    S (PRM V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 shBind va n prot replace desc off)
+
+theorem RingMapOnly : LRMO :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (shBind : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (va n prot replace desc off : V)
+    (S : R -> Prop) (E : V -> V -> Prop) (Live : V -> Prop)
+    (Header : V -> Prop) (Backing : V -> V -> Prop)
+    (test : forall (x y : V) (a b : R), (E x y -> S a) -> S b -> S (eq x y a b))
+    (nonnull : forall (h : V) (a b : R), S a -> (Live h -> S b) -> S (eq h (lit 0x0) a b))
+    (get : forall (k : V -> R), (forall (h : V), Header h -> S (k h)) -> S (read64 desc (lit 0x8) k))
+    (page : forall (h : V) (k : V -> R), Header h -> Live h -> (forall (d : V), Backing h d -> S (k d)) -> S (read64 h (lit 0x40) k))
+    (sq : forall (h d : V), E n (lit 0x1000) -> Backing h d -> E off (lit 0x0) -> S (shBind va n prot (bor replace (lit 0x2)) d h (fun (v : V) => ret v)))
+    (cq : forall (h d : V), E n (lit 0x1000) -> Backing h d -> E off (lit 0x8000000) -> S (shBind va n prot (bor replace (lit 0x2)) d h (fun (v : V) => ret v)))
+    (entries : forall (h d : V), E n (lit 0x1000) -> Backing h d -> E off (lit 0x10000000) -> S (shBind va n prot (bor replace (lit 0x2)) (plus d (lit 0x1000)) h (fun (v : V) => ret v)))
+    (bad : S (ret (lit 0xffffffffffffffea))) =>
+    let err := ret (lit 0xffffffffffffffea);
+    let bind := fun (h d : V) => shBind va n prot (bor replace (lit 0x2)) d h (fun (v : V) => ret v);
+    let second := fun (h d : V) => eq off (lit 0x10000000) (bind h (plus d (lit 0x1000))) err;
+    let alias := fun (h d : V) => eq off (lit 0x8000000) (bind h d) (second h d);
+    let choose := fun (h d : V) => eq off (lit 0x0) (bind h d) (alias h d);
+    let check := fun (h : V) => eq h (lit 0x0) err (read64 h (lit 0x40) (choose h));
+    test n (lit 0x1000) (read64 desc (lit 0x8) check) err (fun (size : E n (lit 0x1000)) =>
+      get check (fun (h : V) (hdr : Header h) =>
+        nonnull h err (read64 h (lit 0x40) (choose h)) bad (fun (live : Live h) =>
+          page h (choose h) hdr live (fun (d : V) (base : Backing h d) =>
+            test off (lit 0x0) (bind h d) (alias h d) (sq h d size base)
+              (test off (lit 0x8000000) (bind h d) (second h d) (cq h d size base)
+                (test off (lit 0x10000000) (bind h (plus d (lit 0x1000))) err (entries h d size base) bad)))))) bad

@@ -1,0 +1,274 @@
+import Words
+
+# One non-stacking mount of each kind. A type is never a pathname alias.
+def BMC (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kStrEq : V -> V -> (V -> R) -> R)
+    (nsProc mtSys mtRun mtCg mtProcType mtSysType mtRunType mtCgType path typ : V) : R :=
+  let bad := ret (lit 0x0);
+  let allowed := fun (p t id : V) (other : R) =>
+    kStrEq path p (fun (here : V) => eq here (lit 0x0) other
+      (kStrEq typ t (fun (match : V) => eq match (lit 0x0) bad (ret id))));
+  allowed nsProc mtProcType (lit 0x1)
+    (allowed mtSys mtSysType (lit 0x5)
+      (allowed mtRun mtRunType (lit 0x4) (allowed mtCg mtCgType (lit 0x6) bad)))
+# This is not a general Linux mount option parser. No bind, remount or
+# propagation changes. Read-only virtual files cannot be executed. /run
+# remains writable and executable, so reject requests to restrict either.
+def BMO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kStrEq : V -> V -> (V -> R) -> R)
+    (userText : V -> V -> V -> (V -> R) -> R)
+    (linkPayload mtMode dev flags arg : V) : R :=
+  let z := lit 0x0;
+  let ok := ret z;
+  let bad := ret (wrap z (lit 0x16));
+  let run := lit 0x4;
+  let mode := kStrEq linkPayload mtMode (fun (same : V) => eq same z bad ok);
+  let data := eq arg z ok (userText arg linkPayload (lit 0x1000) (fun (n : V) =>
+    eq n z (ret (wrap z (lit 0xe))) (eq n (lit 0x1) ok (eq dev run mode bad))));
+  eq flags (band flags (lit 0x120800f))
+    (eq dev run (eq (band flags (lit 0x9)) z data bad) data) bad
+
+# Virtual filesystems only. Do not dereference the source field: it has
+# no device authority. Resolve the target and copy the type using checked
+# user access. Never hide a nonempty tree or stack mounts.
+def BMM (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fsNode : V -> (V -> R) -> R)
+    (fsPath : V -> V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (mtClass : V -> V -> (V -> R) -> R)
+    (mtInstall : V -> V -> V -> (V -> R) -> R)
+    (mtOptions : V -> V -> V -> (V -> R) -> R)
+    (userText : V -> V -> V -> (V -> R) -> R)
+    (arena nsState linkPayload frame : V) : R :=
+  let z := lit 0x0;
+  let reject := fun (reason : V) => ret (wrap z reason);
+  let mount := fun (path node flags arg : V) =>
+    mtClass path linkPayload (fun (dev : V) => eq dev z (reject (lit 0x13))
+      (mtOptions dev flags arg (fun (rc : V) => eq rc z
+        (mtInstall path dev flags ret) (ret rc))));
+  let check := fun (path typ flags arg : V) => fsNode path (fun (node : V) =>
+    eq node z (reject (lit 0x2)) (read64 node (lit 0x8) (fun (file : V) => eq file z
+      (userText typ linkPayload (lit 0x1000) (fun (size : V) => eq size z
+        (reject (lit 0xe)) (mount path node flags arg))) (reject (lit 0x14)))));
+  read64 arena (lit 0x48) (fun (raw : V) => eq raw (lit 0x1)
+  (imageUid (fun (uid : V) => eq uid z
+    (read64 frame (lit 0x50) (fun (target : V) =>
+     read64 frame (lit 0x58) (fun (typ : V) =>
+     read64 frame (lit 0x28) (fun (flags : V) =>
+     read64 frame (lit 0x38) (fun (arg : V) =>
+     fsPath (lit 0xffffff9c) target z (fun (path : V) =>
+     read64 nsState (lit 0x40) (fun (reason : V) =>
+       eq path z (reject reason) (check path typ flags arg)))))))) (reject (lit 0x1)))) (reject (lit 0x26)))
+
+def BMI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nsEmpty : V -> (V -> R) -> R) (arena path dev flags : V) : R :=
+  let z := lit 0x0;
+  let busy := ret (wrap z (lit 0x10));
+  let activate := fun (off : V) =>
+    let slot := plus arena off;
+    read64 slot z (fun (old : V) => eq old z
+      (write64 slot z (bor flags (lit 0x100000000)) (ret z)) busy);
+  eq dev (lit 0x1) (activate (lit 0x60)) (
+  eq dev (lit 0x5) (activate (lit 0x68)) (
+  eq dev (lit 0x4) (nsEmpty path (fun (empty : V) => eq empty z busy (activate (lit 0x70)))) (
+  eq dev (lit 0x6) (read64 arena (lit 0x68) (fun (parent : V) => eq parent z busy (activate (lit 0x78)))) busy)))
+
+
+def BMCSpec (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kStrEq : V -> V -> (V -> R) -> R)
+    (nsProc mtSys mtRun mtCg mtProcType mtSysType mtRunType mtCgType path typ : V) : R :=
+  let z := lit 0x0;
+  let pair := fun (root kind : V) (zone : W64) (rest : R) =>
+    kStrEq path root (fun (v : V) => eq v z rest
+      (kStrEq typ kind (fun (t : V) => eq t z (ret z) (ret (lit zone)))));
+  let nested := pair mtCg mtCgType 0x6 (ret z);
+  let writable := pair mtRun mtRunType 0x4 nested;
+  pair nsProc mtProcType 0x1 (pair mtSys mtSysType 0x5 writable)
+
+def BMCL : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kStrEq : V -> V -> (V -> R) -> R)
+    (nsProc mtSys mtRun mtCg mtProcType mtSysType mtRunType mtCgType path typ : V) (P : R -> Prop),
+  P (BMCSpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 kStrEq nsProc mtSys mtRun mtCg mtProcType mtSysType mtRunType mtCgType path typ) ->
+  P (BMC V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 kStrEq nsProc mtSys mtRun mtCg mtProcType mtSysType mtRunType mtCgType path typ)
+
+theorem BMCChecked : BMCL :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kStrEq : V -> V -> (V -> R) -> R)
+    (nsProc mtSys mtRun mtCg mtProcType mtSysType mtRunType mtCgType path typ : V) (P : R -> Prop)
+    (proof : P (BMCSpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 kStrEq nsProc mtSys mtRun mtCg mtProcType mtSysType mtRunType mtCgType path typ)) => proof
+
+
+def BMOSpec (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kStrEq : V -> V -> (V -> R) -> R)
+    (userText : V -> V -> V -> (V -> R) -> R)
+    (linkPayload mtMode dev flags arg : V) : R :=
+  let z := lit 0x0;
+  let deny := ret (wrap z (lit 0x16));
+  let good := ret z;
+  let writable := eq dev (lit 0x4);
+  let exact := kStrEq linkPayload mtMode (fun (v : V) => eq v z deny good);
+  let option := userText arg linkPayload (lit 0x1000) (fun (size : V) =>
+    eq size z (ret (wrap z (lit 0xe))) (eq size (lit 0x1) good (writable exact deny)));
+  let check := eq arg z good option;
+  let rwExec := eq (band flags (lit 0x9)) z check deny;
+  eq flags (band flags (lit 0x120800f)) (writable rwExec check) deny
+
+def BMOL : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kStrEq : V -> V -> (V -> R) -> R)
+    (userText : V -> V -> V -> (V -> R) -> R)
+    (linkPayload mtMode dev flags arg : V) (P : R -> Prop),
+  P (BMOSpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 kStrEq userText linkPayload mtMode dev flags arg) ->
+  P (BMO V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 kStrEq userText linkPayload mtMode dev flags arg)
+
+theorem BMOChecked : BMOL :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kStrEq : V -> V -> (V -> R) -> R)
+    (userText : V -> V -> V -> (V -> R) -> R)
+    (linkPayload mtMode dev flags arg : V) (P : R -> Prop)
+    (proof : P (BMOSpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 kStrEq userText linkPayload mtMode dev flags arg)) => proof
+
+
+def BMISpec (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nsEmpty : V -> (V -> R) -> R) (arena path dev flags : V) : R :=
+  let z := lit 0x0;
+  let busy := ret (wrap z (lit 0x10));
+  let marked := bor flags (lit 0x100000000);
+  let once := fun (offset : W64) =>
+    let slot := plus arena (lit offset);
+    let publish := write64 slot z marked (ret z);
+    read64 slot z (fun (word : V) => eq word z publish busy);
+  let nested := read64 arena (lit 0x68) (fun (sys : V) => eq sys z busy (once 0x78));
+  let vacant := nsEmpty path (fun (ok : V) => eq ok z busy (once 0x70));
+  let other := eq dev (lit 0x4) vacant (eq dev (lit 0x6) nested busy);
+  eq dev (lit 0x1) (once 0x60) (eq dev (lit 0x5) (once 0x68) other)
+
+def BMIL : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nsEmpty : V -> (V -> R) -> R) (arena path dev flags : V) (P : R -> Prop),
+  P (BMISpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 nsEmpty arena path dev flags) ->
+  P (BMI V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 nsEmpty arena path dev flags)
+
+theorem BMIChecked : BMIL :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nsEmpty : V -> (V -> R) -> R) (arena path dev flags : V) (P : R -> Prop)
+    (proof : P (BMISpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 nsEmpty arena path dev flags)) => proof
+
+
+def BMMSpec (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fsNode : V -> (V -> R) -> R)
+    (fsPath : V -> V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (mtClass : V -> V -> (V -> R) -> R)
+    (mtInstall : V -> V -> V -> (V -> R) -> R)
+    (mtOptions : V -> V -> V -> (V -> R) -> R)
+    (userText : V -> V -> V -> (V -> R) -> R)
+    (arena nsState linkPayload frame : V) : R :=
+  let z := lit 0x0;
+  let fail := fun (e : W64) => ret (wrap z (lit e));
+  let admitted := fun (path flags arg : V) =>
+    mtClass path linkPayload (fun (zone : V) => eq zone z (fail 0x13)
+      (mtOptions zone flags arg (fun (err : V) => eq err z
+        (mtInstall path zone flags ret) (ret err))));
+  let target := fun (src typ flags arg : V) =>
+    fsPath (lit 0xffffff9c) src z (fun (path : V) =>
+    read64 nsState (lit 0x40) (fun (err : V) => eq path z (ret (wrap z err)) (
+    fsNode path (fun (node : V) => eq node z (fail 0x2) (
+    read64 node (lit 0x8) (fun (data : V) => eq data z
+      (userText typ linkPayload (lit 0x1000) (fun (n : V) => eq n z (fail 0xe)
+        (admitted path flags arg))) (fail 0x14)))))));
+  let argAt := fun (off : W64) => read64 frame (lit off);
+  let request := argAt 0x50 (fun (src : V) => argAt 0x58 (fun (typ : V) =>
+    argAt 0x28 (fun (flags : V) => argAt 0x38 (target src typ flags))));
+  let root := imageUid (fun (uid : V) => eq uid z request (fail 0x1));
+  read64 arena (lit 0x48) (fun (mode : V) => eq mode (lit 0x1) root (fail 0x26))
+
+def BMML : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fsNode : V -> (V -> R) -> R)
+    (fsPath : V -> V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (mtClass : V -> V -> (V -> R) -> R)
+    (mtInstall : V -> V -> V -> (V -> R) -> R)
+    (mtOptions : V -> V -> V -> (V -> R) -> R)
+    (userText : V -> V -> V -> (V -> R) -> R)
+    (arena nsState linkPayload frame : V) (P : R -> Prop),
+  P (BMMSpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fsNode fsPath imageUid mtClass mtInstall mtOptions userText arena nsState linkPayload frame) ->
+  P (BMM V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fsNode fsPath imageUid mtClass mtInstall mtOptions userText arena nsState linkPayload frame)
+
+theorem BMMChecked : BMML :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fsNode : V -> (V -> R) -> R)
+    (fsPath : V -> V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (mtClass : V -> V -> (V -> R) -> R)
+    (mtInstall : V -> V -> V -> (V -> R) -> R)
+    (mtOptions : V -> V -> V -> (V -> R) -> R)
+    (userText : V -> V -> V -> (V -> R) -> R)
+    (arena nsState linkPayload frame : V) (P : R -> Prop)
+    (proof : P (BMMSpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fsNode fsPath imageUid mtClass mtInstall mtOptions userText arena nsState linkPayload frame)) => proof

@@ -1,0 +1,164 @@
+import ProcMapsLaw
+
+system implements Architecture
+# Snapshot under syscall serialization. No VMA names, offsets or inode
+# provenance in page leaves. Present a nameless projection.
+string pmTail "p 00000000 00:00 0"
+string pmShared "s 00000000 00:00 0"
+string pmZeros " 0 0 0 0 0"
+
+# pgWalk returns only a direct slot, zero (collision), or a missing
+# subtree shift. Never skip unexamined leaves on an unexpected value.
+proc pmNext va slot
+local shift n
+shift = slot
+if slot == 21 goto step
+if slot == 30 goto step
+if slot == 39 goto step
+shift = 12
+step:
+n = va >> shift
+n = n + 1
+n = n << shift
+if n <= va goto bad
+if n > 0x800000000000 goto bad
+return n
+bad:
+return 0
+end
+
+proc pmLeaf slot
+local bits t
+if slot < 0xffff800000000000 goto gap
+bits = load64 slot
+t = bits & 4
+if t == 0 goto gap
+t = call pgDecode bits
+t = call PageAllowed t
+if t == 0 goto gap
+return bits
+gap:
+return 0
+end
+
+proc pmFlag out mask ch
+local ok
+if mask != 0 goto send
+ch = 45
+send:
+ok = call procByte out ch
+return ok
+end
+
+# Bit 54 is Shared.shBind's alias marker, not a hardware permission.
+proc pmSuffix out rights
+local t ok
+t = rights & 0x40000000000000
+if t == 0 goto privateMap
+t = addr pmShared
+goto send
+privateMap:
+t = addr pmTail
+send:
+ok = call procText out t
+return ok
+end
+
+proc pmLine out start limit rights
+local t ok
+ok = call procHex out start
+if ok == 0 goto fail
+ok = call procByte out 45
+if ok == 0 goto fail
+ok = call procHex out limit
+if ok == 0 goto fail
+ok = call procByte out 32
+if ok == 0 goto fail
+t = rights & 1
+ok = call pmFlag out t 114
+if ok == 0 goto fail
+t = rights & 2
+ok = call pmFlag out t 119
+if ok == 0 goto fail
+t = rights & 4
+ok = call pmFlag out t 120
+if ok == 0 goto fail
+ok = call pmSuffix out rights
+if ok == 0 goto fail
+ok = call procByte out 10
+return ok
+fail:
+return 0
+end
+
+proc pmStat out total resident
+local t ok
+ok = call procNumber out total
+if ok == 0 goto fail
+ok = call procByte out 32
+if ok == 0 goto fail
+ok = call procNumber out resident
+if ok == 0 goto fail
+t = addr pmZeros
+ok = call procText out t
+if ok == 0 goto fail
+ok = call procByte out 10
+return ok
+fail:
+return 0
+end
+
+# 8 is outside the decoded rights domain, including PROT_NONE (0).
+proc procMaps out tag
+local va slot next bits rights prior start total resident t
+if tag == 7 goto init
+if tag != 8 goto fail
+init:
+va = 0x400000
+start = va
+prior = 8
+total = 0
+resident = 0
+scan:
+if va == 0x800000000000 goto finish
+slot = call pgWalk va 0
+next = call pmNext va slot
+if next == 0 goto fail
+bits = call pmLeaf slot
+if tag == 7 goto maps
+if bits == 0 goto advance
+total = total + 1
+t = bits & 0x000ffffffffff000
+if t == 0 goto advance
+resident = resident + 1
+advance:
+va = next
+goto scan
+maps:
+rights = 8
+if bits == 0 goto compare
+rights = call pgDecode bits
+t = bits & 0x40000000000000
+rights = rights | t
+compare:
+if rights == prior goto advance
+if prior == 8 goto beginRun
+t = call pmLine out start va prior
+if t == 0 goto fail
+beginRun:
+start = va
+prior = rights
+goto advance
+finish:
+if tag == 8 goto stat
+if prior == 8 goto done
+t = call pmLine out start va prior
+return t
+stat:
+t = call pmStat out total resident
+return t
+done:
+return 1
+fail:
+return 0
+end

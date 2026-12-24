@@ -1,0 +1,369 @@
+import TtyWriteLaw
+
+system implements Architecture
+# Internal results: 1 accepted, 0 backpressure, 2 unsupported.
+# Reserve an entire little-endian echo/output atom before touching the ring.
+proc ptyEmit h packed size
+local used pos p c
+if size == 0 goto full
+if size > 6 goto full
+used = load64 h 120
+if used > 4096 goto full
+p = 4096 - used
+if size > p goto full
+pos = load64 h 112
+pos = pos + used
+used = used + size
+emit:
+pos = pos & 4095
+p = load64 h 40
+p = p + pos
+c = packed & 255
+store8 p c
+packed = packed >> 8
+pos = pos + 1
+size = size - 1
+if size != 0 goto emit
+store64 h used 120
+return 1
+full:
+return 0
+end
+
+# mode 0 slave, 1 input, 2 signal (ECHONL does not apply).
+proc ptyEcho h c mode
+local x flags
+if mode == 0 goto output
+flags = load32 h 76
+x = flags & 8
+if x != 0 goto echo
+if mode != 1 goto silent
+x = flags & 66
+if x != 66 goto silent
+if c == 10 goto output
+silent:
+return 1
+echo:
+x = flags & 512
+if x == 0 goto output
+if c == 9 goto output
+if c == 10 goto output
+if c == 127 goto caret
+if c >= 32 goto output
+caret:
+x = c ^ 64
+x = x << 8
+x = x + 94
+x = call ptyEmit h x 2
+return x
+output:
+if c != 10 goto single
+x = load32 h 68
+x = x & 5
+if x != 5 goto single
+x = call ptyEmit h 2573 2
+return x
+single:
+x = call ptyEmit h c 1
+return x
+end
+
+# Canonical overflow discards additional text, retaining a delimiter slot.
+# Raw bytes commit immediately. Marks 1 and 2 publish the whole line.
+proc ptyAppend h c mark canon
+local used pos p x
+used = load64 h 136
+if used >= 4096 goto full
+if mark != 0 goto room
+if canon == 0 goto room
+if used < 4095 goto room
+x = load64 h 144
+if x != 0 goto full
+return 1
+room:
+if mark == 2 goto append
+x = call ptyEcho h c 1
+if x != 1 goto full
+append:
+pos = load64 h 128
+pos = pos + used
+pos = pos & 4095
+p = load64 h 40
+p = p + pos
+store8 p c 4096
+store8 p mark 8192
+used = used + 1
+store64 h used 136
+if canon == 0 goto publish
+if mark == 0 goto done
+publish:
+store64 h used 144
+done:
+return 1
+full:
+return 0
+end
+
+# N_TTY groups trailing 10xxxxxx bytes with the first non-continuation,
+# without validating scalar values. An orphan run leaves the cursor unchanged.
+proc ptyPrev h used base
+local pos utf x p
+utf = load32 h 64
+utf = utf & 16384
+pos = used
+scan:
+if pos <= base goto orphan
+pos = pos - 1
+if utf == 0 goto found
+x = load64 h 128
+x = x + pos
+x = x & 4095
+p = load64 h 40
+p = p + x
+x = load8 p 4096
+x = x & 192
+if x == 128 goto scan
+found:
+return pos
+orphan:
+return used
+end
+
+# Never edit committed input. Refuse visual tab erasure (no column state).
+proc ptyRub h c kill
+local used base flags x p size need prev
+used = load64 h 136
+base = load64 h 144
+if used <= base goto done
+flags = load32 h 76
+x = flags & 8
+if x == 0 goto quiet
+x = flags & 16
+if x == 0 goto literal
+need = 0
+if kill == 0 goto visual
+x = flags & 2080
+if x != 2080 goto unsupported
+visual:
+prev = call ptyPrev h used base
+if prev == used goto orphan
+used = prev
+x = load64 h 128
+x = x + used
+x = x & 4095
+p = load64 h 40
+p = p + x
+x = load8 p 4096
+if x == 9 goto unsupported
+size = 3
+p = flags & 512
+if p == 0 goto rub
+if x == 127 goto wide
+if x >= 32 goto rub
+wide:
+size = 6
+rub:
+# Preflight the entire visual edit before emitting any backspaces.
+need = need + size
+if need > 4096 goto unsupported
+if kill == 0 goto reserve
+if used > base goto visual
+goto reserve
+orphan:
+if need == 0 goto done
+reserve:
+x = load64 h 120
+x = 4096 - x
+if need > x goto blocked
+repeat:
+x = call ptyEmit h 0x082008 3
+if x == 0 goto blocked
+need = need - 3
+if need != 0 goto repeat
+store64 h used 136
+goto done
+literal:
+if kill != 0 goto unsupported
+base = call ptyPrev h used base
+if base == used goto done
+x = call ptyEcho h c 1
+if x == 0 goto blocked
+goto clear
+quiet:
+if kill != 0 goto clear
+base = call ptyPrev h used base
+clear:
+store64 h base 136
+done:
+return 1
+unsupported:
+return 2
+blocked:
+return 0
+end
+
+proc ptyInput h c
+local flags x y sig canon mark
+flags = load32 h 64
+x = flags & 32
+if x == 0 goto control
+c = c & 127
+control:
+y = load32 h 76
+canon = y & 2
+if c == 0 goto ordinary
+x = flags & 1024
+if x == 0 goto signals
+x = load8 h 90
+if x == c goto stop
+x = load8 h 89
+if x != c goto signals
+store64 h 0 152
+return 1
+stop:
+store64 h 1 152
+return 1
+signals:
+x = y & 1
+if x == 0 goto map
+sig = 2
+x = load8 h 81
+if x == c goto raiseIt
+sig = 3
+x = load8 h 82
+if x == c goto raiseIt
+sig = 20
+x = load8 h 91
+if x != c goto map
+raiseIt:
+x = call ptyEcho h c 2
+if x == 0 goto blocked
+x = y & 128
+if x != 0 goto signalEcho
+store64 h 0 136
+store64 h 0 144
+signalEcho:
+store64 h 0 152
+call ptyRaise h sig
+return 1
+map:
+if c != 13 goto nl
+x = flags & 128
+if x != 0 goto ignored
+x = flags & 256
+if x == 0 goto edit
+c = 10
+goto edit
+nl:
+if c != 10 goto edit
+x = flags & 64
+if x == 0 goto edit
+c = 13
+edit:
+if canon == 0 goto ordinary
+x = load8 h 83
+if x == c goto erase
+x = load8 h 84
+if x == c goto killLine
+x = y & 32768
+if x == 0 goto delimit
+x = load8 h 93
+if x == c goto unsupported
+x = load8 h 95
+if x == c goto unsupported
+x = load8 h 96
+if x == c goto unsupported
+x = load8 h 97
+if x == c goto line
+delimit:
+if c == 10 goto line
+x = load8 h 85
+if x == c goto eof
+x = load8 h 92
+if x == c goto line
+ordinary:
+mark = 0
+goto queue
+line:
+mark = 1
+goto queue
+eof:
+mark = 2
+queue:
+x = call ptyAppend h c mark canon
+return x
+erase:
+x = call ptyRub h c 0
+return x
+killLine:
+x = call ptyRub h c 1
+return x
+ignored:
+return 1
+unsupported:
+return 2
+blocked:
+return 0
+end
+
+proc ptyWrite desc h master buf n
+local i x c
+if n == 0 goto zero
+x = load32 h 68
+c = x & 5
+if x != c goto unsupported
+if master == 0 goto slave
+x = load32 h 64
+c = x & 0x45e0
+if x != c goto unsupported
+x = load32 h 76
+c = x & 0x8afb
+if x != c goto unsupported
+goto check
+slave:
+x = load64 h
+if x == 0 goto hung
+check:
+x = call userOk buf n 0
+if x == 0 goto fault
+i = 0
+next:
+x = buf + i
+c = load8 x
+if master == 0 goto out
+x = call ptyInput h c
+if x == 2 goto refused
+goto result
+out:
+x = load64 h 152
+if x != 0 goto block
+x = call ptyEcho h c 0
+result:
+if x == 0 goto block
+i = i + 1
+if i < n goto next
+finish:
+return i
+block:
+if i != 0 goto finish
+x = load64 desc 16
+x = x & 2048
+if x != 0 goto again
+return 0xfffffffffffff000
+again:
+x = 0 -% 11
+return x
+refused:
+if i != 0 goto finish
+unsupported:
+x = 0 -% 95
+return x
+hung:
+x = 0 -% 5
+return x
+fault:
+x = 0 -% 14
+return x
+zero:
+return 0
+end

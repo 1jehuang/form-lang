@@ -1,0 +1,213 @@
+import TtySettingsLaw
+
+system implements Architecture
+# Linux x86-64 N_TTY. The header is private, initialized before publication.
+proc ptyDefault h
+store64 h 0x500000500 64
+store64 h 0x8a3b000000bf 72
+store64 h 0x10004157f1c0300 80
+store64 h 0x170f12001a131100 88
+store32 h 22 96
+store64 h 0 104
+return 0
+end
+
+# All transmitted bytes are already in the peer line discipline. There
+# is no driver output backlog for TCOFLUSH or drain to discard or wait on.
+proc ptyFlush h master which
+local e
+if which > 2 goto bad
+if which == 1 goto done
+if master == 0 goto slave
+store64 h 0 120
+return 0
+slave:
+store64 h 0 136
+store64 h 0 144
+done:
+return 0
+bad:
+e = 0 -% 22
+return e
+end
+
+# Count only visible committed slave bytes, excluding canonical EOF.
+proc ptyVisible h master
+local n data pos count p mark
+if master == 0 goto slave
+n = load64 h 120
+return n
+slave:
+n = load64 h 144
+data = load64 h 40
+pos = load64 h 128
+count = 0
+scan:
+if n == 0 goto done
+pos = pos & 4095
+p = data + pos
+mark = load8 p 8192
+if mark == 2 goto next
+count = count + 1
+next:
+pos = pos + 1
+n = n - 1
+goto scan
+done:
+return count
+end
+
+# Crossing ICANON publishes the entire pending prefix. Raw exposes old
+# EOF slots as zero bytes. Entering canonical synthesizes a boundary on
+# the last existing byte, without inserting a character.
+proc ptyTransition h canon
+local n data pos p mark
+n = load64 h 136
+store64 h n 144
+data = load64 h 40
+pos = load64 h 128
+walk:
+if n == 0 goto done
+pos = pos & 4095
+p = data + pos
+mark = load8 p 8192
+if mark != 2 goto clear
+store8 p 0 4096
+clear:
+store8 p 0 8192
+if canon == 0 goto next
+if n != 1 goto next
+store8 p 1 8192
+next:
+pos = pos + 1
+n = n - 1
+goto walk
+done:
+return 0
+end
+
+# Source validated for all 36 or 44 bytes before inspecting any field. Only
+# N_TTY, fixed PTY control flags, implemented translations and timing.
+proc ptySet h request arg
+local v input canon old
+# Extended requests require the full tail even though fixed B38400
+# derives both speeds from c_cflag. BOTHER is refused below.
+if request > 0x5404 goto extended
+v = call userOk arg 36 0
+goto validated
+extended:
+v = call userOk arg 44 0
+validated:
+if v == 0 goto fault
+input = load32 arg
+v = input & 0xffffba1f
+if v != 0 goto unsupported
+v = load32 arg 4
+v = v & 0xfffffffa
+if v != 0 goto unsupported
+v = load32 arg 8
+# Equal B38400 input/output speeds, implicit or explicitly mirrored.
+# Linux v6.12 pty_set_termios retains HUPCL and CLOCAL. Ignore only
+# these bits for admission, then publish the original bytes (no modem).
+v = v & 0xfffff3ff
+if v == 191 goto localFlags
+if v != 0xf00bf goto unsupported
+localFlags:
+canon = load32 arg 12
+v = canon & 0xffff7504
+if v != 0 goto unsupported
+v = load8 arg 16
+if v != 0 goto unsupported
+v = load8 arg 22
+if v != 0 goto unsupported
+v = load8 arg 23
+if v > 1 goto unsupported
+if request == 0x402c542d goto discard
+if request != 0x5404 goto check
+discard:
+call ptyFlush h 0 0
+goto apply
+check:
+old = load32 h 76
+old = old & 2
+canon = canon & 2
+if old == canon goto apply
+call ptyTransition h canon
+apply:
+v = input & 1024
+if v != 0 goto publish
+store64 h 0 152
+publish:
+v = h + 64
+call kCopy v arg 36
+return 0
+unsupported:
+v = 0 -% 95
+return v
+fault:
+v = 0 -% 14
+return v
+end
+
+proc ptySettings h master request arg
+local v old
+if request == 0x802c542a goto getExtended
+if request == 0x402c542b goto set
+if request == 0x402c542c goto set
+if request == 0x402c542d goto set
+if request == 0x5401 goto get
+if request == 0x5402 goto set
+if request == 0x5403 goto set
+if request == 0x5404 goto set
+if request == 0x540b goto flush
+if request == 0x5413 goto size
+if request == 0x5414 goto resize
+if request == 0x541b goto count
+v = 0 -% 25
+return v
+getExtended:
+v = call userOk arg 44 1
+if v == 0 goto fault
+v = h + 64
+call kCopy arg v 36
+store32 arg 38400 36
+store32 arg 38400 40
+return 0
+get:
+v = call userOk arg 36 1
+if v == 0 goto fault
+v = h + 64
+call kCopy arg v 36
+return 0
+set:
+v = call ptySet h request arg
+return v
+flush:
+v = call ptyFlush h master arg
+return v
+size:
+v = call userOk arg 8 1
+if v == 0 goto fault
+v = load64 h 104
+store64 arg v
+return 0
+resize:
+v = call userOk arg 8 0
+if v == 0 goto fault
+v = load64 arg
+old = load64 h 104
+if v == old goto done
+store64 h v 104
+call ptyRaise h 28
+done:
+return 0
+count:
+v = call userOk arg 4 1
+if v == 0 goto fault
+v = call ptyVisible h master
+store32 arg v
+return 0
+fault:
+v = 0 -% 14
+return v
+end

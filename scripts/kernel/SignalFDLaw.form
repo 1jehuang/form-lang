@@ -1,0 +1,97 @@
+import SignalFDFlow
+
+# Stable entry and kind observations. Both fresh and existing descriptions
+# require non-null lookup before inspection and kind 12 before mutation.
+def SDVoid : Prop := forall (P : Prop), P
+# SDAdmissionSpec
+def LSDAS : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry free : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (update : V -> V -> R)
+    (num mask desc kind : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SDVoid) -> S b) -> S (eq x y a b))
+    (lookup : forall (k : V -> R), S (k desc) -> S (entry num k))
+    (inspect : forall (k : V -> R), (E desc (lit 0x0) -> SDVoid) -> S (k kind) -> S (read64 desc (lit 0x18) k))
+    (reject : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (publish : (E desc (lit 0x0) -> SDVoid) -> E kind (lit 0xc) -> S (write64 desc (lit 0x8) mask (ret num))),
+    S (JSS5u V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 entry free install update num mask)
+
+theorem SDAdmission : LSDAS :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry free : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (update : V -> V -> R)
+    (num mask desc kind : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> SDVoid) -> S b) -> S (eq x y a b))
+    (lookup : forall (k : V -> R), S (k desc) -> S (entry num k))
+    (inspect : forall (k : V -> R), (E desc (lit 0x0) -> SDVoid) -> S (k kind) -> S (read64 desc (lit 0x18) k))
+    (reject : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (publish : (E desc (lit 0x0) -> SDVoid) -> E kind (lit 0xc) -> S (write64 desc (lit 0x8) mask (ret num))) =>
+    let z := lit 0x0;
+    let bad := ret (wrap z (lit 0x9));
+    let wrong := ret (wrap z (lit 0x16));
+    let commit := fun (d : V) => write64 d (lit 0x8) mask (ret num);
+    let test := fun (d v : V) => eq v (lit 0xc) (commit d) wrong;
+    let load := fun (d : V) => read64 d (lit 0x18) (test d);
+    lookup (fun (d : V) => eq d z bad (load d))
+      (branch desc z bad (load desc) (fun (missing : E desc z) => reject (lit 0x9))
+        (fun (live : E desc z -> SDVoid) => inspect (test desc) live
+          (branch kind (lit 0xc) (commit desc) wrong (publish live)
+            (fun (other : E kind (lit 0xc) -> SDVoid) => reject (lit 0x16)))))
+
+# Snapshot projection: the sender pair precedes queue or child payload, never SI_KERNEL.
+# FdUidLaw
+def LFU2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (zero record : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (user : V -> V -> V -> (V -> R) -> R)
+    (buf sig : V)
+    (word wide : V -> V -> V) (identity : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let endRecord := ret z;
+  let put := write32 buf;
+  let size := lit 0x80;
+  let emit := fun (p : V) =>
+    let code := word p z;
+    let data := wide p (lit 0x8);
+    let queued := put (lit 0x2c) data (write64 buf (lit 0x30) data endRecord);
+    let child := eq sig (lit 0x11) (eq code z endRecord (eq code (lit 0xfffffffa) endRecord
+      (put (lit 0x28) data endRecord))) endRecord;
+    let sent := put (lit 0xc) (word p (lit 0x10)) (put (lit 0x10) identity
+      (eq code (lit 0xffffffff) queued child));
+    zero buf size (fun (rc : V) => put z sig (put (lit 0x8) code (eq code size endRecord sent)));
+  let expected := user buf size (lit 0x1) (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
+    (self (fun (t : V) => record t sig emit)));
+  P expected ->
+  P (PSC11 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 (fun (a
+    b : V) (k : V -> R) => k (word a b)) (fun (a b : V) (k : V -> R) => k (wide a b)) write8
+    write16 write32 write64 (fun (k : V -> R) => k identity) zero record self user buf sig)
+
+theorem FdUid : LFU2 := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (zero record : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (user : V -> V -> V -> (V -> R) -> R)
+    (buf sig : V)
+    (word wide : V -> V -> V) (identity : V) (P : R -> Prop) =>
+  fun (h : P (PSC11 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 (fun (a
+    b : V) (k : V -> R) => k (word a b)) (fun (a b : V) (k : V -> R) => k (wide a b)) write8
+    write16 write32 write64 (fun (k : V -> R) => k identity) zero record self user buf sig)) => h

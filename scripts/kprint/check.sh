@@ -43,7 +43,7 @@ cp -- form "$d/"
        {seen[$2]++}
        $2 ~ /^kSite[0-9]+$/ {sites++}
        END {
-         n=split("k_size kv_totals k_admission k_body0 k_body1 k_body2 k_body3 k_checkN k_check k_trace",names)
+         n=split("k_size kv_totals k_admission k_body0 k_body1 k_body2 k_body3 k_body4 k_checkN k_check k_trace",names)
          for (i=1;i<=n;i++) if (seen[names[i]]!=1) bad=1
          exit bad || sites!=10
        }' receipt || { echo 'print: incomplete or axiomatic evidence' >&2; exit 1; }
@@ -55,4 +55,4 @@ cp -- form "$d/"
 )
 sha256sum --strict --check --status "$manifest"
 [[ $(inputs) == "$seal" ]] || { echo 'print: evidence or image changed' >&2; exit 1; }
-echo 'Form: linked print traces, 6 calls, 10 origins, 580 PCs, 1150 states, 21 printing states'
+echo 'Form: linked print traces, 6 calls, 10 origins, 670 PCs, 1188 states, 23 printing states'

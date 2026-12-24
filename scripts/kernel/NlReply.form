@@ -1,0 +1,145 @@
+import NlReplyPublish
+import NlReplyLaw
+
+system implements Architecture
+# Called only after 17 <= n <= validated span. Return the exact first
+# datagram size, or zero for unsupported requests. Ignore rtgenmsg padding.
+proc nlShape buf n
+local tag f x
+tag = load32 buf 4
+f = load8 buf 16
+if tag == 0x3010016 goto address
+if tag != 0x3010012 goto reject
+if n == 20 goto generic
+if n == 32 goto link
+if n != 40 goto reject
+x = load32 buf 32
+if x != 0x1d0008 goto reject
+x = load32 buf 36
+if x == 1 goto link
+if x == 8 goto link
+if x != 9 goto reject
+link:
+# ifi_pad is not a filter.
+x = load16 buf 18
+if x != 0 goto reject
+x = load32 buf 20
+if x != 0 goto reject
+x = load64 buf 24
+if x != 0 goto reject
+if f == 17 goto device
+if f == 2 goto device
+if f == 10 goto device
+generic:
+if f != 0 goto reject
+device:
+return 100
+address:
+if n == 20 goto family
+if n != 24 goto reject
+x = load32 buf 16
+if x != f goto reject
+x = load32 buf 20
+if x != 0 goto reject
+family:
+if f == 10 goto empty
+if f == 0 goto inet
+if f != 2 goto reject
+inet:
+return 48
+empty:
+return 20
+reject:
+return 0
+end
+
+# h is a private 512-byte bound socket with no pending datagram.
+# Clear both spans before filling either. Publish pending length last.
+proc nlPublish h seq size
+local p d port
+p = h + 64
+d = h + 384
+call kZero p size
+call kZero d 20
+port = load32 h 8
+store32 p size
+store32 p seq 8
+store32 p port 12
+if size == 20 goto empty
+store64 d 0x2000300000014
+store32 d seq 8
+store32 d port 12
+if size == 48 goto inet
+# NEWLINK, ifinfomsg, IFLA_IFNAME, MTU, ADDRESS, BROADCAST,
+# TXQLEN, OPERSTATE, QDISC. Zero padding includes both hardware addresses.
+store32 p 0x20010 4
+store32 p 0x3040000 16
+store32 p 1 20
+store32 p 0x10049 24
+store32 p 0x30007 32
+store16 p 0x6f6c 36
+store32 p 0x40008 40
+store32 p 65536 44
+store32 p 0x1000a 48
+store32 p 0x2000a 60
+store32 p 0xd0008 72
+store32 p 1000 76
+store32 p 0x100005 80
+store32 p 0x6000c 88
+store64 p 0x65756575716f6e 92
+goto multi
+inet:
+# NEWADDR, AF_INET /8 permanent host, index 1, ADDRESS, LOCAL, LABEL.
+store32 p 0x20014 4
+store32 p 0xfe800802 16
+store32 p 1 20
+store32 p 0x10008 24
+store32 p 0x100007f 28
+store32 p 0x20008 32
+store32 p 0x100007f 36
+store32 p 0x30007 40
+store16 p 0x6f6c 44
+multi:
+store64 h 1 56
+goto publish
+empty:
+store32 p 0x20003 4
+store64 h 0 56
+publish:
+store64 h size 24
+return 0
+end
+
+proc nlQuery h buf count
+local n i x size
+if count < 17 goto invalid
+if count > 256 goto invalid
+x = call userOk buf count 0
+if x == 0 goto fault
+n = load32 buf
+if n < 17 goto invalid
+if n > count goto invalid
+size = call nlShape buf n
+if size == 0 goto unsupported
+i = n
+padding:
+if i == count goto ready
+x = buf + i
+x = load8 x
+if x != 0 goto unsupported
+i = i + 1
+goto padding
+ready:
+x = load32 buf 8
+call nlPublish h x size
+return count
+unsupported:
+x = 0 -% 95
+return x
+invalid:
+x = 0 -% 22
+return x
+fault:
+x = 0 -% 14
+return x
+end

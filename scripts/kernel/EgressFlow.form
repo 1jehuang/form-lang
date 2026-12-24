@@ -1,0 +1,437 @@
+import PolicyFlow
+
+def Plan_NetAllowed : PolicyPlan := PolicyBit 0x7f0000
+def Plan_NetTransfer : PolicyPlan := PolicyBit 0x460000
+def Plan_NetMatch : PolicyPlan := PolicyBit 0x1
+
+def Plan_ngValid (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ip port : V) : R :=
+  lt (lit 0xffffffff) ip
+    (ret (lit 0x0))
+    (eq port (lit 0x0)
+      (ret (lit 0x0))
+      (lt (lit 0xffff) port
+        (ret (lit 0x0))
+        (eq (band ip (lit 0xff)) (lit 0x0)
+          (ret (lit 0x0))
+          (lt (band ip (lit 0xff)) (lit 0xe0)
+            (eq (band ip (lit 0xff)) (lit 0x7f)
+              (eq ip (lit 0x200007f)
+                (ret (lit 0x1))
+                (ret (lit 0x0)))
+              (ret (lit 0x1)))
+            (ret (lit 0x0))))))
+
+def Plan_ngPermit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (doNetMatch : V -> (V -> R) -> R)
+    (dongValid : V -> V -> (V -> R) -> R)
+    (steploop : V -> V -> V -> V -> V -> R)
+    (ngGrants ip port add : V) : R :=
+  dongValid ip port (fun (t1 : V) =>
+    eq t1 (lit 0x0)
+      (ret (lit 0x0))
+      (steploop ip port add ngGrants (lit 0x0)))
+
+def Plan_ngPermit_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (doNetMatch : V -> (V -> R) -> R)
+    (dongValid : V -> V -> (V -> R) -> R)
+    (steploop : V -> V -> V -> V -> V -> R)
+    (ngGrants ip port add p i : V) : R :=
+  read32 p (lit 0x0) (fun (t6 : V) =>
+    eq t6 (lit 0x0)
+      (eq add (lit 0x1)
+        (write32 p (lit 0x0) ip
+          (write32 p (lit 0x4) port
+            (ret (lit 0x1))))
+        (ret (lit 0x0)))
+      (read32 p (lit 0x4) (fun (t9 : V) =>
+        doNetMatch (bor (bxor t6 ip) (bxor t9 port)) (fun (t12 : V) =>
+          eq t12 (lit 0x0)
+            (lt (plus i (lit 0x1)) (lit 0x8)
+              (steploop ip port add (plus p (lit 0x8)) (plus i (lit 0x1)))
+              (ret (lit 0x0)))
+            (eq add (lit 0x0)
+              (ret (lit 0x1))
+              (ret (lit 0x0)))))))
+
+def Plan_netGrant (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dongPermit : V -> V -> V -> (V -> R) -> R)
+    (stepfield : V -> V -> V -> R)
+    (stepmore : V -> V -> V -> V -> R)
+    (ngParse text : V) : R :=
+  stepfield text (lit 0x0) ngParse
+
+def Plan_netGrant_field (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dongPermit : V -> V -> V -> (V -> R) -> R)
+    (stepfield : V -> V -> V -> R)
+    (stepmore : V -> V -> V -> V -> R)
+    (ngParse text i p : V) : R :=
+  read8 text (lit 0x0) (fun (c4 : V) =>
+    lt c4 (lit 0x30)
+      (ret (lit 0x0))
+      (lt (lit 0x39) c4
+        (ret (lit 0x0))
+        (stepmore (plus text (lit 0x1)) i p (sat c4 (lit 0x30)))))
+
+def Plan_netGrant_more (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dongPermit : V -> V -> V -> (V -> R) -> R)
+    (stepfield : V -> V -> V -> R)
+    (stepmore : V -> V -> V -> V -> R)
+    (ngParse text i p value : V) : R :=
+  read8 text (lit 0x0) (fun (c10 : V) =>
+    lt c10 (lit 0x30)
+      (eq i (lit 0x4)
+        (eq c10 (lit 0x0)
+          (read32 ngParse (lit 0x0) (fun (ip37 : V) =>
+            dongPermit ip37 value (lit 0x1) (fun (t38 : V) =>
+              ret t38)))
+          (ret (lit 0x0)))
+        (lt (lit 0xff) value
+          (ret (lit 0x0))
+          (write8 p (lit 0x0) value
+            (eq (plus i (lit 0x1)) (lit 0x4)
+              (eq c10 (lit 0x3a)
+                (stepfield (plus text (lit 0x1)) (plus i (lit 0x1)) (plus p (lit 0x1)))
+                (ret (lit 0x0)))
+              (eq c10 (lit 0x2e)
+                (stepfield (plus text (lit 0x1)) (plus i (lit 0x1)) (plus p (lit 0x1)))
+                (ret (lit 0x0)))))))
+      (lt (lit 0x39) c10
+        (eq i (lit 0x4)
+          (eq c10 (lit 0x0)
+            (read32 ngParse (lit 0x0) (fun (ip37 : V) =>
+              dongPermit ip37 value (lit 0x1) (fun (t38 : V) =>
+                ret t38)))
+            (ret (lit 0x0)))
+          (lt (lit 0xff) value
+            (ret (lit 0x0))
+            (write8 p (lit 0x0) value
+              (eq (plus i (lit 0x1)) (lit 0x4)
+                (eq c10 (lit 0x3a)
+                  (stepfield (plus text (lit 0x1)) (plus i (lit 0x1)) (plus p (lit 0x1)))
+                  (ret (lit 0x0)))
+                (eq c10 (lit 0x2e)
+                  (stepfield (plus text (lit 0x1)) (plus i (lit 0x1)) (plus p (lit 0x1)))
+                  (ret (lit 0x0)))))))
+        (eq value (lit 0x0)
+          (ret (lit 0x0))
+          (lt (lit 0xffff) (plus (mul value (lit 0xa)) (sat c10 (lit 0x30)))
+            (ret (lit 0x0))
+            (stepmore (plus text (lit 0x1)) i p (plus (mul value (lit 0xa)) (sat c10 (lit 0x30))))))))
+
+def Plan_ngReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dorunSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ngPoll fd events ms : V) : R :=
+  write32 ngPoll (lit 0x0) fd
+    (write32 ngPoll (lit 0x4) events
+      (dorunSys ngPoll (lit 0x1) ms (lit 0x0) (lit 0x7) (fun (r4 : V) =>
+        eq r4 (lit 0x0)
+          (ret r4)
+          (lt r4 (lit 0xfffffffffffff001)
+            (eq r4 (lit 0x1)
+              (read16 ngPoll (lit 0x6) (fun (r8 : V) =>
+                eq r8 (lit 0x0)
+                  (ret (wrap (lit 0x0) (lit 0x5)))
+                  (eq (band (bor events (lit 0x18)) r8) r8
+                    (ret r8)
+                    (ret (wrap (lit 0x0) (lit 0x5))))))
+              (ret (wrap (lit 0x0) (lit 0x5))))
+            (ret r4)))))
+
+def Plan_ngConnect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dongPermit : V -> V -> V -> (V -> R) -> R)
+    (dongReady : V -> V -> V -> (V -> R) -> R)
+    (dorunSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (stepauthorized : V -> V -> R)
+    (steploop : V -> V -> V -> V -> R)
+    (stepverify : V -> V -> V -> V -> R)
+    (stepcloseIt : V -> V -> R)
+    (ngActual ngAttempts ngPeer ngPool ip port : V) : R :=
+  dongPermit ip port (lit 0x0) (fun (r1 : V) =>
+    eq r1 (lit 0x0)
+      (ret (wrap (lit 0x0) (lit 0x65)))
+      (stepauthorized ip port))
+
+def Plan_ngConnect_authorized (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dongPermit : V -> V -> V -> (V -> R) -> R)
+    (dongReady : V -> V -> V -> (V -> R) -> R)
+    (dorunSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (stepauthorized : V -> V -> R)
+    (steploop : V -> V -> V -> V -> R)
+    (stepverify : V -> V -> V -> V -> R)
+    (stepcloseIt : V -> V -> R)
+    (ngActual ngAttempts ngPeer ngPool ip port : V) : R :=
+  steploop ip port ngPool (lit 0x0)
+
+def Plan_ngConnect_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dongPermit : V -> V -> V -> (V -> R) -> R)
+    (dongReady : V -> V -> V -> (V -> R) -> R)
+    (dorunSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (stepauthorized : V -> V -> R)
+    (steploop : V -> V -> V -> V -> R)
+    (stepverify : V -> V -> V -> V -> R)
+    (stepcloseIt : V -> V -> R)
+    (ngActual ngAttempts ngPeer ngPool ip port slot i : V) : R :=
+  read64 slot (lit 0x0) (fun (t7 : V) =>
+    eq t7 (lit 0x0)
+      (read64 ngAttempts (lit 0x0) (fun (handle20 : V) =>
+        lt handle20 (lit 0x40)
+          (write64 ngAttempts (lit 0x0) (plus handle20 (lit 0x1))
+            (dorunSys (lit 0x2) (lit 0x80801) (lit 0x6) (lit 0x0) (lit 0x29) (fun (fd24 : V) =>
+              lt (lit 0x7fffffff) fd24
+                (lt fd24 (lit 0xfffffffffffff001)
+                  (ret (wrap (lit 0x0) (lit 0x5)))
+                  (ret fd24))
+                (dorunSys fd24 (lit 0x3) (lit 0x0) (lit 0x0) (lit 0x48) (fun (t26 : V) =>
+                  lt (lit 0x7fffffff) t26
+                    (stepcloseIt fd24 (wrap (lit 0x0) (lit 0x5)))
+                    (eq (band t26 (lit 0x800)) (lit 0x0)
+                      (stepcloseIt fd24 (wrap (lit 0x0) (lit 0x5)))
+                      (dorunSys fd24 (lit 0x1) (lit 0x0) (lit 0x0) (lit 0x48) (fun (t30 : V) =>
+                        eq t30 (lit 0x1)
+                          (write16 ngPeer (lit 0x0) (lit 0x2)
+                            (write8 ngPeer (lit 0x2) (shr port (lit 0x8))
+                              (write8 ngPeer (lit 0x3) port
+                                (write32 ngPeer (lit 0x4) ip
+                                  (dorunSys fd24 ngPeer (lit 0x10) (lit 0x0) (lit 0x2a) (fun (r38 : V) =>
+                                    eq r38 (lit 0x0)
+                                      (stepverify slot (plus handle20 (lit 0x1)) fd24 ngPeer)
+                                      (eq r38 (wrap (lit 0x0) (lit 0x73))
+                                        (dongReady fd24 (lit 0x4) (lit 0x3e8) (fun (r42 : V) =>
+                                          lt r42 (lit 0xfffffffffffff001)
+                                            (eq r42 (lit 0x0)
+                                              (stepcloseIt fd24 (wrap (lit 0x0) (lit 0x6e)))
+                                              (eq r42 (lit 0x4)
+                                                (stepverify slot (plus handle20 (lit 0x1)) fd24 ngPeer)
+                                                (stepcloseIt fd24 (wrap (lit 0x0) (lit 0x6f)))))
+                                            (stepcloseIt fd24 r42)))
+                                        (stepcloseIt fd24 r38))))))))
+                          (stepcloseIt fd24 (wrap (lit 0x0) (lit 0x5)))))))))))
+          (ret (wrap (lit 0x0) (lit 0x18)))))
+      (lt (plus i (lit 0x1)) (lit 0x10)
+        (steploop ip port (plus slot (lit 0x10)) (plus i (lit 0x1)))
+        (ret (wrap (lit 0x0) (lit 0x18)))))
+
+def Plan_ngConnect_verify (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dongPermit : V -> V -> V -> (V -> R) -> R)
+    (dongReady : V -> V -> V -> (V -> R) -> R)
+    (dorunSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (stepauthorized : V -> V -> R)
+    (steploop : V -> V -> V -> V -> R)
+    (stepverify : V -> V -> V -> V -> R)
+    (stepcloseIt : V -> V -> R)
+    (ngActual ngAttempts ngPeer ngPool slot handle fd p : V) : R :=
+  write32 (plus ngActual (lit 0x10)) (lit 0x0) (lit 0x10)
+    (dorunSys fd ngActual (plus ngActual (lit 0x10)) (lit 0x0) (lit 0x34) (fun (r50 : V) =>
+      eq r50 (lit 0x0)
+        (read32 (plus ngActual (lit 0x10)) (lit 0x0) (fun (t52 : V) =>
+          eq t52 (lit 0x10)
+            (read64 ngActual (lit 0x0) (fun (t54 : V) =>
+              read64 p (lit 0x0) (fun (u55 : V) =>
+                eq t54 u55
+                  (write64 slot (lit 0x8) fd
+                    (write64 slot (lit 0x0) handle
+                      (ret handle)))
+                  (stepcloseIt fd (wrap (lit 0x0) (lit 0x5))))))
+            (stepcloseIt fd (wrap (lit 0x0) (lit 0x5)))))
+        (stepcloseIt fd r50)))
+
+def Plan_ngConnect_closeIt (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dongPermit : V -> V -> V -> (V -> R) -> R)
+    (dongReady : V -> V -> V -> (V -> R) -> R)
+    (dorunSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (stepauthorized : V -> V -> R)
+    (steploop : V -> V -> V -> V -> R)
+    (stepverify : V -> V -> V -> V -> R)
+    (stepcloseIt : V -> V -> R)
+    (ngActual ngAttempts ngPeer ngPool fd r : V) : R :=
+  lt r (lit 0xfffffffffffff001)
+    (dorunSys fd (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3) (fun (ignored77 : V) =>
+      ret (wrap (lit 0x0) (lit 0x5))))
+    (dorunSys fd (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3) (fun (ignored77 : V) =>
+      ret r))
+
+def Plan_netIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (doNetAllowed : V -> (V -> R) -> R)
+    (doNetTransfer : V -> (V -> R) -> R)
+    (dongConnect : V -> V -> (V -> R) -> R)
+    (dongReady : V -> V -> V -> (V -> R) -> R)
+    (dorunSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (steploop : V -> V -> V -> V -> V -> V -> V -> R)
+    (stepbounded : V -> V -> V -> V -> V -> V -> V -> R)
+    (stepcharge : V -> V -> V -> V -> V -> V -> R)
+    (ngBytes ngMsg ngPool op a b n buf : V) : R :=
+  doNetAllowed op (fun (t1 : V) =>
+    eq t1 (lit 0x0)
+      (ret (wrap (lit 0x0) (lit 0x16)))
+      (eq op (lit 0x10)
+        (eq n (lit 0x0)
+          (dongConnect a b (fun (r18 : V) =>
+            ret r18))
+          (ret (wrap (lit 0x0) (lit 0x16))))
+        (eq a (lit 0x0)
+          (ret (wrap (lit 0x0) (lit 0x9)))
+          (steploop op a b n buf ngPool (lit 0x0)))))
+
+def Plan_netIO_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (doNetAllowed : V -> (V -> R) -> R)
+    (doNetTransfer : V -> (V -> R) -> R)
+    (dongConnect : V -> V -> (V -> R) -> R)
+    (dongReady : V -> V -> V -> (V -> R) -> R)
+    (dorunSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (steploop : V -> V -> V -> V -> V -> V -> V -> R)
+    (stepbounded : V -> V -> V -> V -> V -> V -> V -> R)
+    (stepcharge : V -> V -> V -> V -> V -> V -> R)
+    (ngBytes ngMsg ngPool op a b n buf slot i : V) : R :=
+  read64 slot (lit 0x0) (fun (t8 : V) =>
+    eq t8 a
+      (read64 slot (lit 0x8) (fun (fd21 : V) =>
+        doNetTransfer op (fun (t22 : V) =>
+          eq t22 (lit 0x0)
+            (eq n (lit 0x0)
+              (eq op (lit 0x14)
+                (lt (lit 0x2) b
+                  (ret (wrap (lit 0x0) (lit 0x16)))
+                  (dorunSys fd21 b (lit 0x0) (lit 0x0) (lit 0x30) (fun (r34 : V) =>
+                    ret r34)))
+                (eq b (lit 0x0)
+                  (eq op (lit 0x15)
+                    (write64 slot (lit 0x0) (lit 0x0)
+                      (dorunSys fd21 (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3) (fun (r38 : V) =>
+                        ret r38)))
+                    (eq op (lit 0x13)
+                      (dongReady fd21 (lit 0x2005) (lit 0x0) (fun (r29 : V) =>
+                        lt r29 (lit 0xfffffffffffff001)
+                          (ret r29)
+                          (write64 slot (lit 0x0) (lit 0x0)
+                            (dorunSys fd21 (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3) (fun (ignored42 : V) =>
+                              ret r29)))))
+                      (ret (wrap (lit 0x0) (lit 0x16)))))
+                  (ret (wrap (lit 0x0) (lit 0x16)))))
+              (ret (wrap (lit 0x0) (lit 0x16))))
+            (eq b (lit 0x0)
+              (eq n (lit 0x0)
+                (ret (wrap (lit 0x0) (lit 0x16)))
+                (lt (lit 0x4000) n
+                  (ret (wrap (lit 0x0) (lit 0x16)))
+                  (eq buf (lit 0x0)
+                    (ret (wrap (lit 0x0) (lit 0x16)))
+                    (read64 ngBytes (lit 0x0) (fun (used53 : V) =>
+                      eq (sat (lit 0x1000000) used53) (lit 0x0)
+                        (ret (wrap (lit 0x0) (lit 0x7a)))
+                        (lt (sat (lit 0x1000000) used53) n
+                          (stepbounded op buf slot fd21 ngBytes used53 (sat (lit 0x1000000) used53))
+                          (stepbounded op buf slot fd21 ngBytes used53 n)))))))
+              (ret (wrap (lit 0x0) (lit 0x16)))))))
+      (lt (plus i (lit 0x1)) (lit 0x10)
+        (steploop op a b n buf (plus slot (lit 0x10)) (plus i (lit 0x1)))
+        (ret (wrap (lit 0x0) (lit 0x9)))))
+
+def Plan_netIO_bounded (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (doNetAllowed : V -> (V -> R) -> R)
+    (doNetTransfer : V -> (V -> R) -> R)
+    (dongConnect : V -> V -> (V -> R) -> R)
+    (dongReady : V -> V -> V -> (V -> R) -> R)
+    (dorunSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (steploop : V -> V -> V -> V -> V -> V -> V -> R)
+    (stepbounded : V -> V -> V -> V -> V -> V -> V -> R)
+    (stepcharge : V -> V -> V -> V -> V -> V -> R)
+    (ngBytes ngMsg ngPool op buf slot fd count used n : V) : R :=
+  write64 (plus ngMsg (lit 0x38)) (lit 0x0) buf
+    (write64 (plus ngMsg (lit 0x38)) (lit 0x8) n
+      (write64 ngMsg (lit 0x10) (plus ngMsg (lit 0x38))
+        (write64 ngMsg (lit 0x18) (lit 0x1)
+          (write64 ngMsg (lit 0x30) (lit 0x0)
+            (eq op (lit 0x11)
+              (dorunSys fd ngMsg (lit 0x4040) (lit 0x0) (lit 0x2e) (fun (r75 : V) =>
+                stepcharge slot fd r75 count used n))
+              (eq op (lit 0x12)
+                (dorunSys fd ngMsg (lit 0x40) (lit 0x0) (lit 0x2f) (fun (r72 : V) =>
+                  stepcharge slot fd r72 count used n))
+                (eq op (lit 0x16)
+                  (dorunSys fd ngMsg (lit 0x42) (lit 0x0) (lit 0x2f) (fun (r72 : V) =>
+                    stepcharge slot fd r72 count used n))
+                  (ret (wrap (lit 0x0) (lit 0x16))))))))))
+
+def Plan_netIO_charge (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (doNetAllowed : V -> (V -> R) -> R)
+    (doNetTransfer : V -> (V -> R) -> R)
+    (dongConnect : V -> V -> (V -> R) -> R)
+    (dongReady : V -> V -> V -> (V -> R) -> R)
+    (dorunSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (steploop : V -> V -> V -> V -> V -> V -> V -> R)
+    (stepbounded : V -> V -> V -> V -> V -> V -> V -> R)
+    (stepcharge : V -> V -> V -> V -> V -> V -> R)
+    (ngBytes ngMsg ngPool slot fd r count used n : V) : R :=
+  lt r (lit 0xfffffffffffff001)
+    (lt n r
+      (write64 slot (lit 0x0) (lit 0x0)
+          (dorunSys fd (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3) (fun (ignored42 : V) =>
+            ret (wrap (lit 0x0) (lit 0x5)))))
+      (write64 count (lit 0x0) (plus used r)
+        (ret r)))
+    (ret r)

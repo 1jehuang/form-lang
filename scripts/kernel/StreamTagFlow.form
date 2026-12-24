@@ -1,0 +1,81 @@
+import Words
+
+def PSTTag (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (stamp : V -> V -> V -> V -> R)
+    (s q pos n : V) : R :=
+  let z := lit 0x0;
+  read64 q (lit 0x30) (fun (ring : V) =>
+  let v := sat ring (lit 0x840);
+  read64 v z (fun (tags : V) =>
+  read64 s (lit 0xc8) (fun (tx : V) =>
+  read64 q (lit 0xc8) (fun (rx : V) =>
+    eq (bor tx rx) z (eq tags z (ret z) (stamp pos n tags z))
+      (current (fun (pid : V) => eq tags z
+        (alloc (lit 0x40000) (fun (fresh : V) => eq fresh z
+          (ret (wrap z (lit 0x69))) (write64 v z fresh (stamp pos n fresh pid))))
+        (stamp pos n tags pid)))))))
+
+def JSTTag (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (stamp : V -> V -> V -> V -> R)
+    (pos n tags pid : V) : R :=
+  let z := lit 0x0;
+  let left := sat n (lit 0x1);
+  write32 (plus tags (shl (band pos (lit 0xffff)) (lit 0x2))) z pid
+    (eq left z (ret z) (stamp (plus pos (lit 0x1)) left tags pid))
+
+def PSLTag (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (q n used : V) : R :=
+  let z := lit 0x0;
+  read64 q (lit 0xc8) (fun (rx : V) => eq rx z (ret n)
+    (read64 q (lit 0x30) (fun (ring : V) =>
+    read64 (sat ring (lit 0x840)) z (fun (tags : V) => eq tags z (ret n)
+      (read64 q (lit 0x38) (fun (head : V) =>
+      read32 (plus tags (shl (band head (lit 0xffff)) (lit 0x2))) z (fun (pid : V) =>
+        scan n used tags head pid (lit 0x1))))))))
+
+def JSLTag (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (n used tags head pid i : V) : R :=
+  lt i n (lt i used
+    (read32 (plus tags (shl (band (plus head i) (lit 0xffff)) (lit 0x2))) (lit 0x0)
+      (fun (tag : V) => eq tag pid (scan n used tags head pid (plus i (lit 0x1))) (ret i)))
+    (ret n)) (ret n)
+
+def PSDTag (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (s ctrl size opts span hdr : V) : R :=
+  let z := lit 0x0;
+  read64 s (lit 0x30) (fun (ring : V) =>
+  let v := sat ring (lit 0x840);
+  let send := deliver v ctrl size opts span hdr (fun (u : V) => ret z);
+  let stage := fun (pid : V) => write32 ring (lit 0x10008) pid send;
+  let lookup := fun (delta : V) => write64 v (lit 0x8) delta
+    (read64 v z (fun (tags : V) => eq tags z (stage z)
+      (read64 s (lit 0x38) (fun (head : V) =>
+        let start := sat (plus head (lit 0x10000)) delta;
+        read32 (plus tags (shl (band start (lit 0xffff)) (lit 0x2))) z (fun (pid : V) => stage pid)))));
+  read64 s (lit 0xc8) (fun (rx : V) => write64 ring (lit 0x10000) rx
+    (eq rx z send (eq (band opts (lit 0x2)) z (lookup span) (lookup z)))))

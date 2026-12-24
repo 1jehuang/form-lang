@@ -1,27 +1,34 @@
-import Words
+import DirHandlesLaw
+
+# Any interpretation respecting the one-bit mask maps every control
+# word into the original two slots, even before reserved-bit rejection.
+def ScopeOutput (V : Type1) (lit : W64 -> V) (plus mul band : V -> V -> V) (buffers which : V) : V :=
+  plus buffers (mul (band which (lit 0x1)) (lit 0x1000))
 
 # Stage the NUL-inclusive path at the right edge of scratch. Kernel input
 # (mode 4) becomes a normal follow request after its separate length check.
-def Plan_nsResolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# nsResolve
+def PNR3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (entry : V -> (V -> R) -> R) (cwd : (V -> R) -> R)
     (nodeAt : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (edge : V -> V -> V -> V -> (V -> R) -> R)
     (length : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
     (userText : V -> V -> V -> (V -> R) -> R)
-    (jComponent : V -> V -> V -> V -> V -> V -> V -> R)
-    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jComponent : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (state buffers scratch : V) (fd src which kind : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let page := lit 0x1000;
   let stage := plus buffers (lit 0x2000);
-  let out := plus buffers (mul which page);
+  let out := ScopeOutput V lit plus mul band buffers which;
   let fail := fun (code : V) => write64 state (lit 0x40) code (ret z);
   let fault := fail (lit 0xe);
   let missing := fail (lit 0x2);
@@ -29,143 +36,155 @@ def Plan_nsResolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let lowFd := band fd (lit 0xffffffff);
   let start := fun (mode : V) => fun (size : V) =>
     let cursor := sat (plus scratch page) size;
-    let resume := fun (used : V) => jComponent state out scratch mode z used cursor;
+    let resume := fun (used : V) => jComponent state out scratch mode z which used used cursor;
     let relative := fun (base : V) => eq base z missing
       (length base (fun (used : V) => copy out base used (fun (ignored : V) => resume used)));
-    let viaFd := entry lowFd (fun (slot : V) => eq slot z (fail (lit 0x9))
-      (read64 slot z (fun (node : V) => eq node z notDir
-        (read64 node (lit 0x8) (fun (data : V) => eq data z
-          (read64 node z relative) notDir)))));
+    let viaFd := HandleNode V R lit eq read64 entry lowFd (fail (lit 0x9)) notDir
+      (fun (node : V) => HandleDirectory V R lit eq read64 node notDir (read64 node z relative));
+    let anchored := eq lowFd (lit 0xffffff9c) (cwd relative) viaFd;
+    let scope := band which (lit 0x1800);
     eq size one missing (copy cursor stage size (fun (ignored : V) =>
       read8 cursor z (fun (head : V) => eq head (lit 0x2f)
-        (write8 out z (lit 0x2f) (resume one))
-        (eq lowFd (lit 0xffffff9c) (cwd relative) viaFd))));
-  lt one which fault (eq kind (lit 0x4)
+        (eq scope (lit 0x800) (fail (lit 0x12)) (eq scope z (write8 out z (lit 0x2f) (resume one)) anchored))
+        anchored)));
+  eq (band which (lit 0xffffffffffffe0fe)) z (eq (band which (lit 0x1800)) (lit 0x1800) fault (eq kind (lit 0x4)
     (length src (fun (size : V) => lt size page
       (copy stage src (plus size one) (fun (ignored : V) => start z (plus size one)))
       (fail (lit 0x24))))
-    (userText src stage page (fun (size : V) => eq size z fault (start kind size))))
+    (userText src stage page (fun (size : V) => eq size z fault (start kind size))))) fault
 
 # Empty suffix succeeds. Repeated separators leave the output untouched.
-def Plan_nsResolve_component (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JNR_component (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (entry : V -> (V -> R) -> R) (cwd : (V -> R) -> R)
     (nodeAt : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (edge : V -> V -> V -> V -> (V -> R) -> R)
     (length : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
     (userText : V -> V -> V -> (V -> R) -> R)
-    (jComponent : V -> V -> V -> V -> V -> V -> V -> R)
-    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state buffers scratch : V) (s buf work kind hops n p : V) : R :=
+    (jComponent : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state buffers scratch : V) (s buf work kind hops which floor n p : V) : R :=
   let z := lit 0x0;
   read8 p z (fun (head : V) => eq head z (write8 (plus buf n) z z (ret buf))
-    (eq head (lit 0x2f) (jComponent s buf work kind hops n (plus p (lit 0x1)))
-      (jScan s buf work kind hops n p p)))
+    (eq head (lit 0x2f) (jComponent s buf work kind hops which floor n (plus p (lit 0x1)))
+      (jScan s buf work kind hops which floor n p p)))
 
 # Preserve the original boundary even while skipping separators: a link
 # target must be spliced before them, not before the next component.
-def Plan_nsResolve_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JNR_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (entry : V -> (V -> R) -> R) (cwd : (V -> R) -> R)
     (nodeAt : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (edge : V -> V -> V -> V -> (V -> R) -> R)
     (length : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
     (userText : V -> V -> V -> (V -> R) -> R)
-    (jComponent : V -> V -> V -> V -> V -> V -> V -> R)
-    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state buffers scratch : V) (s buf work kind hops n p first : V) : R :=
+    (jComponent : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state buffers scratch : V) (s buf work kind hops which floor n p first : V) : R :=
   let z := lit 0x0;
   let next := plus p (lit 0x1);
   read8 next z (fun (ch : V) =>
-    let boundary := jSkip s buf work kind hops n next first next ch (sat next first);
-    eq ch z boundary (eq ch (lit 0x2f) boundary (jScan s buf work kind hops n next first)))
+    let boundary := jSkip s buf work kind hops which floor n next first next ch (sat next first);
+    eq ch z boundary (eq ch (lit 0x2f) boundary (jScan s buf work kind hops which floor n next first)))
 
 # A terminal dot or parent is invalid outside follow and mode 3.
-def Plan_nsResolve_skip (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JNR_skip (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (entry : V -> (V -> R) -> R) (cwd : (V -> R) -> R)
     (nodeAt : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (edge : V -> V -> V -> V -> (V -> R) -> R)
     (length : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
     (userText : V -> V -> V -> (V -> R) -> R)
-    (jComponent : V -> V -> V -> V -> V -> V -> V -> R)
-    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state buffers scratch : V) (s buf work kind hops n p first boundary separator size : V) : R :=
+    (jComponent : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state buffers scratch : V) (s buf work kind hops which floor n p first boundary separator size : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let period := lit 0x2e;
   read8 p z (fun (ch : V) => eq ch (lit 0x2f)
-    (jSkip s buf work kind hops n (plus p one) first boundary separator size)
+    (jSkip s buf work kind hops which floor n (plus p one) first boundary separator size)
     (read8 first z (fun (head : V) =>
-      let ordinary := jAppend s buf work kind hops n p first boundary separator size ch;
+      let ordinary := jAppend s buf work kind hops which floor n p first boundary separator size ch;
       let special := fun (used : V) =>
-        let resume := jComponent s buf work kind hops used p;
+        let resume := jComponent s buf work kind hops which floor used p;
         eq kind z resume (eq kind (lit 0x3) resume
           (eq ch z (write64 s (lit 0x40) (lit 0x16) (ret z)) resume));
+      let ascend := edge buf n which z (fun (hit : V) =>
+        eq hit z (up buf n special) (write64 s (lit 0x40) (lit 0x12) (ret z)));
       eq head period (eq size one (special n) (eq size (lit 0x2)
-        (read8 first one (fun (second : V) => eq second period (up buf n special) ordinary))
+        (read8 first one (fun (second : V) => eq second period (eq n floor
+          (eq (band which (lit 0x1800)) (lit 0x800) (write64 s (lit 0x40) (lit 0x12) (ret z))
+            (eq (band which (lit 0x1800)) (lit 0x1000) (special n) ascend))
+          ascend) ordinary))
         ordinary)) ordinary)))
 
 # Reserve a terminator and add a separator only beyond the root prefix.
-def Plan_nsResolve_append (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JNR_append (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (entry : V -> (V -> R) -> R) (cwd : (V -> R) -> R)
     (nodeAt : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (edge : V -> V -> V -> V -> (V -> R) -> R)
     (length : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
     (userText : V -> V -> V -> (V -> R) -> R)
-    (jComponent : V -> V -> V -> V -> V -> V -> V -> R)
-    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state buffers scratch : V) (s buf work kind hops n p first boundary separator size ch : V) : R :=
+    (jComponent : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state buffers scratch : V) (s buf work kind hops which floor n p first boundary separator size ch : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let tooLong := write64 s (lit 0x40) (lit 0x24) (ret z);
   let tail := plus buf n;
   let extend := fun (dst : V) => fun (used : V) =>
     let total := plus used size;
-    let lookup := jLookup s buf work kind hops total p boundary separator ch n;
+    let lookup := jLookup s buf work kind hops which floor total p boundary separator ch n;
+    let finish := eq separator z (eq kind z lookup (write8 (plus buf total) z z (ret buf))) lookup;
     lt total (lit 0x1000) (copy dst first size (fun (ignored : V) =>
-      eq separator z (eq kind z lookup (write8 (plus buf total) z z (ret buf))) lookup)) tooLong;
+      edge buf total which z (fun (hit : V) =>
+        eq hit z finish (write64 s (lit 0x40) (lit 0x12) (ret z))))) tooLong;
   lt (lit 0xff) size tooLong (eq n one (extend tail n)
     (write8 tail z (lit 0x2f) (extend (plus tail one) (plus n one))))
 
 # A trailing slash alone must not redirect unlink/rename through a link.
 # Relative targets restore the parent prefix, absolute targets reset to root.
-def Plan_nsResolve_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JNR_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (entry : V -> (V -> R) -> R) (cwd : (V -> R) -> R)
     (nodeAt : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (edge : V -> V -> V -> V -> (V -> R) -> R)
     (length : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
     (userText : V -> V -> V -> (V -> R) -> R)
-    (jComponent : V -> V -> V -> V -> V -> V -> V -> R)
-    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state buffers scratch : V) (s buf work kind hops n p boundary separator ch parent : V) : R :=
+    (jComponent : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state buffers scratch : V) (s buf work kind hops which floor n p boundary separator ch parent : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let tail := plus buf n;
@@ -178,14 +197,257 @@ def Plan_nsResolve_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (read64 node (lit 0x20) (fun (mode : V) =>
       let tag := band mode (lit 0xf000);
       let directory := eq separator z done
-        (eq tag (lit 0x4000) (jComponent s buf work kind hops n p) notDir);
-      let expand := lt hops (lit 0x28)
+        (eq tag (lit 0x4000) (jComponent s buf work kind hops which floor n p) notDir);
+      let expand := eq (band which (lit 0x400)) z (lt hops (lit 0x28)
         (read64 node (lit 0x8) (fun (target : V) => read64 node (lit 0x10) (fun (size : V) =>
           let cursor := sat boundary size;
-          let resume := fun (used : V) => jComponent s buf work kind (plus hops one) used cursor;
+          let resume := fun (used : V) => jComponent s buf work kind (plus hops one) which floor used cursor;
           lt (sat boundary work) size (fail (lit 0x24))
             (copy cursor target size (fun (ignored : V) => read8 cursor z (fun (head : V) =>
-              eq head (lit 0x2f) (write8 buf z (lit 0x2f) (resume one)) (resume parent)))))))
-        (fail (lit 0x28));
+              eq head (lit 0x2f) (eq (band which (lit 0x1800)) (lit 0x800) (fail (lit 0x12))
+                (eq (band which (lit 0x1800)) z
+                  (edge buf parent which one (fun (hit : V) => eq hit z (write8 buf z (lit 0x2f)
+                    (jComponent s buf work kind (plus hops one) which one one cursor)) (fail (lit 0x12))))
+                  (resume floor))) (resume parent)))))))
+        (fail (lit 0x28))) (fail (lit 0x28));
       eq tag (lit 0xa000)
         (eq ch z (eq kind z expand (eq kind (lit 0x3) expand notDir)) expand) directory))))
+
+# Independent cut observations. Fold mismatching bits into a constant
+# rejection function; equal bits contribute the identity.
+def ScopeEq (X : Type) (a b : W64) (yes no : X) : X :=
+  let compose := fun (f g : X -> X) => fun (v : X) => f (g v);
+  wPack (wXor a b) (X -> X) compose compose compose compose compose compose
+    (fun (v : X) => no) (fun (v : X) => v) yes
+
+def ScopeWordEq (l r yes no : W64) : W64 := fun (X : Type) (a b c d e f : X -> X -> X) (t n : X) =>
+  ScopeEq X l r (yes X a b c d e f t n) (no X a b c d e f t n)
+
+def ScopeParent (escape clamp ascend other : W64) (flags used : W64) : W64 :=
+  let eq := ScopeWordEq;
+  let keep := fun (a b : W64) => a;
+  let load := fun (a b : W64) (k : W64 -> W64) => k 0x2e;
+  let store := fun (a b v : W64) (r : W64) => r;
+  let jump := fun (s buf work kind hops mask floor n p : W64) => eq n 0x5 clamp other;
+  JNR_skip W64 W64 (fun (a : W64) => a) (fun (a : W64) => other)
+    eq eq keep keep keep keep wAnd keep keep keep keep
+    load load load load load load store store store
+    (fun (a b v : W64) (r : W64) => eq v 0x12 escape other)
+    (fun (a : W64) (k : W64 -> W64) => other) (fun (k : W64 -> W64) => other)
+    (fun (a : W64) (k : W64 -> W64) => other)
+    (fun (a b c : W64) (k : W64 -> W64) => other)
+    (fun (p m w r : W64) (k : W64 -> W64) => k (eq p 0x0 (eq m 0x5 (eq w 0x100 (eq r 0x0 0x1 0x0) 0x0) 0x0) 0x0))
+    (fun (a : W64) (k : W64 -> W64) => other)
+    (fun (a b : W64) (k : W64 -> W64) => ascend)
+    (fun (a b c : W64) (k : W64 -> W64) => other)
+    jump (fun (a b c d e f g h i j : W64) => other)
+    (fun (a b c d e f g h i j k l m : W64) => other)
+    (fun (a b c d e f g h i j k l m n : W64) => other)
+    (fun (a b c d e f g h i j k l m : W64) => other)
+    0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 flags 0x5 used 0x0 0x0 0x0 0x0 0x2
+
+def ScopeObservation (x y : W64) : Prop := forall (X : Type) (a b c d e f : X -> X -> X) (t n : X) (P : X -> Prop),
+  P (x X a b c d e f t n) -> P (y X a b c d e f t n)
+theorem scopeRefl (x : W64) : ScopeObservation x x := fun (X : Type) (a b c d e f : X -> X -> X) (t n : X) (P : X -> Prop) (h : P (x X a b c d e f t n)) => h
+
+def ScopeOutputLaw : Prop := forall (V : Type1) (lit : W64 -> V) (plus mul band : V -> V -> V) (buffers which : V)
+    (P : V -> Prop)
+    (mask : forall (Q : V -> Prop), Q (lit 0x0) -> Q (lit 0x1) -> Q (band which (lit 0x1)))
+    (left : P (plus buffers (mul (lit 0x0) (lit 0x1000))))
+    (right : P (plus buffers (mul (lit 0x1) (lit 0x1000)))),
+  P (ScopeOutput V lit plus mul band buffers which)
+theorem ScopeOutputChecked : ScopeOutputLaw := fun (V : Type1) (lit : W64 -> V) (plus mul band : V -> V -> V) (buffers which : V)
+    (P : V -> Prop)
+    (mask : forall (Q : V -> Prop), Q (lit 0x0) -> Q (lit 0x1) -> Q (band which (lit 0x1)))
+    (left : P (plus buffers (mul (lit 0x0) (lit 0x1000))))
+    (right : P (plus buffers (mul (lit 0x1) (lit 0x1000)))) =>
+  mask (fun (slot : V) => P (plus buffers (mul slot (lit 0x1000)))) left right
+
+# Model one existing link, successful splice and available hop budget.
+# Only terminal error code and cursor restart lengths are observed.
+def ScopeLink (escape loop root other flags head : W64) : W64 :=
+  let eq := ScopeWordEq;
+  let keep := fun (a b : W64) => a;
+  let load := fun (a b : W64) (k : W64 -> W64) => k head;
+  let store := fun (a b v : W64) (r : W64) => r;
+  let jump := fun (s buf work kind hops mask floor n p : W64) => eq n 0x5 (eq floor 0x5 root other) other;
+  JNR_lookup W64 W64 (fun (a : W64) => a) (fun (a : W64) => other)
+    eq (fun (a b y n : W64) => eq b 0x28 y n) keep keep keep keep wAnd keep keep keep keep
+    load load load load load (fun (a b : W64) (k : W64 -> W64) => k 0xa000)
+    store store store (fun (a b v r : W64) => eq v 0x12 escape (eq v 0x28 loop other))
+    (fun (a : W64) (k : W64 -> W64) => other) (fun (k : W64 -> W64) => other)
+    (fun (a : W64) (k : W64 -> W64) => k 0x1)
+    (fun (a b c : W64) (k : W64 -> W64) => k 0x0)
+    (fun (p m w r : W64) (k : W64 -> W64) => k (eq p 0x0 (eq m 0x8 (eq w 0x100 (eq r 0x1 0x1 0x0) 0x0) 0x0) 0x0))
+    (fun (a : W64) (k : W64 -> W64) => other)
+    (fun (a b : W64) (k : W64 -> W64) => other)
+    (fun (a b c : W64) (k : W64 -> W64) => other)
+    jump (fun (a b c d e f g h i j : W64) => other)
+    (fun (a b c d e f g h i j k l m : W64) => other)
+    (fun (a b c d e f g h i j k l m n : W64) => other)
+    (fun (a b c d e f g h i j k l m : W64) => other)
+    0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 flags 0x5 0xc 0x0 0x0 0x0 0x0 0x8
+
+# Absolute user input, AT_FDCWD, accessible five-byte cwd. Observe
+# whether resolution starts there, rejects the scope or falls through.
+def ScopeStart (escape fault anchored other flags : W64) : W64 :=
+  let eq := ScopeWordEq;
+  let keep := fun (a b : W64) => a;
+  let load := fun (a b : W64) (k : W64 -> W64) => k 0x2f;
+  let store := fun (a b v : W64) (r : W64) => r;
+  let jump := fun (s buf work kind hops mask floor n p : W64) => eq n 0x5 (eq floor 0x5 anchored other) other;
+  PNR3 W64 W64 (fun (a : W64) => a) (fun (a : W64) => other)
+    eq eq keep keep keep keep wAnd keep keep keep keep
+    load load load load load load store store store
+    (fun (a b v r : W64) => eq v 0x12 escape (eq v 0xe fault other))
+    (fun (a : W64) (k : W64 -> W64) => other) (fun (k : W64 -> W64) => k 0x1)
+    (fun (a : W64) (k : W64 -> W64) => other)
+    (fun (a b c : W64) (k : W64 -> W64) => k 0x0)
+    (fun (p m w r : W64) (k : W64 -> W64) => k (0x0))
+    (fun (a : W64) (k : W64 -> W64) => k 0x5)
+    (fun (a b : W64) (k : W64 -> W64) => other)
+    (fun (a b c : W64) (k : W64 -> W64) => k 0x2)
+    jump (fun (a b c d e f g h i j : W64) => other)
+    (fun (a b c d e f g h i j k l m : W64) => other)
+    (fun (a b c d e f g h i j k l m n : W64) => other)
+    (fun (a b c d e f g h i j k l m : W64) => other)
+    0x0 0x0 0x0 0xffffffffffffff9c 0x0 flags 0x0
+
+def ScopeFloorLaw : Prop := forall (a b c d : W64), ScopeObservation a (ScopeParent a b c d 0x800 0x5)
+theorem ScopeFloorChecked : ScopeFloorLaw := fun (a b c d : W64) => scopeRefl a
+
+def ScopeClampLaw : Prop := forall (a b c d : W64), ScopeObservation b (ScopeParent a b c d 0x1000 0x5)
+theorem ScopeClampChecked : ScopeClampLaw := fun (a b c d : W64) => scopeRefl b
+
+def ScopeAboveLaw : Prop := forall (a b c d : W64), ScopeObservation c (ScopeParent a b c d 0x800 0x8)
+theorem ScopeAboveChecked : ScopeAboveLaw := fun (a b c d : W64) => scopeRefl c
+
+def ScopeLegacyLaw : Prop := forall (a b c d : W64), ScopeObservation c (ScopeParent a b c d 0x1 0x5)
+theorem ScopeLegacyChecked : ScopeLegacyLaw := fun (a b c d : W64) => scopeRefl c
+
+def ScopeLinkEscapeLaw : Prop := forall (a b c d : W64), ScopeObservation a (ScopeLink a b c d 0x800 0x2f)
+theorem ScopeLinkEscapeChecked : ScopeLinkEscapeLaw := fun (a b c d : W64) => scopeRefl a
+
+def ScopeLinkLoopLaw : Prop := forall (a b c d : W64), ScopeObservation b (ScopeLink a b c d 0xc00 0x2f)
+theorem ScopeLinkLoopChecked : ScopeLinkLoopLaw := fun (a b c d : W64) => scopeRefl b
+
+def ScopeLinkRootLaw : Prop := forall (a b c d : W64), ScopeObservation c (ScopeLink a b c d 0x1201 0x2f)
+theorem ScopeLinkRootChecked : ScopeLinkRootLaw := fun (a b c d : W64) => scopeRefl c
+
+def ScopeAbsoluteLaw : Prop := forall (a b c d : W64), ScopeObservation a (ScopeStart a b c d 0x800)
+theorem ScopeAbsoluteChecked : ScopeAbsoluteLaw := fun (a b c d : W64) => scopeRefl a
+
+def ScopeConflictLaw : Prop := forall (a b c d : W64), ScopeObservation b (ScopeStart a b c d 0x1800)
+theorem ScopeConflictChecked : ScopeConflictLaw := fun (a b c d : W64) => scopeRefl b
+
+def ScopeReservedLaw : Prop := forall (a b c d : W64), ScopeObservation b (ScopeStart a b c d 0x8000000000000000)
+theorem ScopeReservedChecked : ScopeReservedLaw := fun (a b c d : W64) => scopeRefl b
+
+def ScopeOldBoundLaw : Prop := forall (a b c d : W64), ScopeObservation b (ScopeStart a b c d 0x2)
+theorem ScopeOldBoundChecked : ScopeOldBoundLaw := fun (a b c d : W64) => scopeRefl b
+
+def ScopeRootLaw : Prop := forall (a b c d : W64), ScopeObservation c (ScopeStart a b c d 0x1601)
+theorem ScopeRootChecked : ScopeRootLaw := fun (a b c d : W64) => scopeRefl c
+
+def ScopeExitLaw : Prop := forall (a b c d : W64), ScopeObservation a (ScopeParent a b c d 0x100 0x5)
+theorem ScopeExitChecked : ScopeExitLaw := fun (a b c d : W64) => scopeRefl a
+
+def ScopeJumpLaw : Prop := forall (a b c d : W64), ScopeObservation a (ScopeLink a b c d 0x100 0x2f)
+theorem ScopeJumpChecked : ScopeJumpLaw := fun (a b c d : W64) => scopeRefl a
+
+def ScopeDeviceLaw : Prop := forall (a b c d : W64), ScopeObservation a (ScopeStart a b c d 0x900)
+theorem ScopeDeviceChecked : ScopeDeviceLaw := fun (a b c d : W64) => scopeRefl a
+
+# Both root and non-root extensions check the *new* total after a bounded
+# copy. A nonzero edge result prevents lookup and final no-follow success.
+def ScopeEnterLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R) (cwd : (V -> R) -> R)
+    (nodeAt : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (edge : V -> V -> V -> V -> (V -> R) -> R)
+    (length : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
+    (userText : V -> V -> V -> (V -> R) -> R)
+    (jComponent : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state buffers scratch : V) (s buf work kind hops which floor n p first boundary separator size ch : V)
+    (S : R -> Prop) (Fits : V -> Prop) (Sized : Prop) (hit : V)
+    (bound : forall (b : R), (Sized -> S b) -> S (lt (lit 0xff) size (write64 s (lit 0x40) (lit 0x24) (ret (lit 0x0))) b))
+    (prefix : forall (a b : R), S a -> S b -> S (eq n (lit 0x1) a b))
+    (slash : forall (a : R), S a -> S (write8 (plus buf n) (lit 0x0) (lit 0x2f) a))
+    (room : forall (total : V) (a : R), (Fits total -> S a) ->
+      S (lt total (lit 0x1000) a (write64 s (lit 0x40) (lit 0x24) (ret (lit 0x0)))))
+    (copied : forall (dst used : V) (k : V -> R), Sized -> Fits (plus used size) ->
+      (forall (v : V), S (k v)) -> S (copy dst first size k))
+    (probe : forall (total : V) (k : V -> R), Fits total -> S (k hit) -> S (edge buf total which (lit 0x0) k))
+    (dispatch : forall (total : V), Fits total -> S (eq hit (lit 0x0)
+      (eq separator (lit 0x0) (eq kind (lit 0x0)
+        (jLookup s buf work kind hops which floor total p boundary separator ch n)
+        (write8 (plus buf total) (lit 0x0) (lit 0x0) (ret buf)))
+        (jLookup s buf work kind hops which floor total p boundary separator ch n))
+      (write64 s (lit 0x40) (lit 0x12) (ret (lit 0x0))))),
+    S (JNR_append V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      entry cwd nodeAt copy edge length up userText jComponent jScan jSkip jAppend jLookup
+      state buffers scratch s buf work kind hops which floor n p first boundary separator size ch)
+
+theorem ScopeEnterChecked : ScopeEnterLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R) (cwd : (V -> R) -> R)
+    (nodeAt : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (edge : V -> V -> V -> V -> (V -> R) -> R)
+    (length : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
+    (userText : V -> V -> V -> (V -> R) -> R)
+    (jComponent : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state buffers scratch : V) (s buf work kind hops which floor n p first boundary separator size ch : V)
+    (S : R -> Prop) (Fits : V -> Prop) (Sized : Prop) (hit : V)
+    (bound : forall (b : R), (Sized -> S b) -> S (lt (lit 0xff) size (write64 s (lit 0x40) (lit 0x24) (ret (lit 0x0))) b))
+    (prefix : forall (a b : R), S a -> S b -> S (eq n (lit 0x1) a b))
+    (slash : forall (a : R), S a -> S (write8 (plus buf n) (lit 0x0) (lit 0x2f) a))
+    (room : forall (total : V) (a : R), (Fits total -> S a) ->
+      S (lt total (lit 0x1000) a (write64 s (lit 0x40) (lit 0x24) (ret (lit 0x0)))))
+    (copied : forall (dst used : V) (k : V -> R), Sized -> Fits (plus used size) ->
+      (forall (v : V), S (k v)) -> S (copy dst first size k))
+    (probe : forall (total : V) (k : V -> R), Fits total -> S (k hit) -> S (edge buf total which (lit 0x0) k))
+    (dispatch : forall (total : V), Fits total -> S (eq hit (lit 0x0)
+      (eq separator (lit 0x0) (eq kind (lit 0x0)
+        (jLookup s buf work kind hops which floor total p boundary separator ch n)
+        (write8 (plus buf total) (lit 0x0) (lit 0x0) (ret buf)))
+        (jLookup s buf work kind hops which floor total p boundary separator ch n))
+      (write64 s (lit 0x40) (lit 0x12) (ret (lit 0x0))))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let tooLong := write64 s (lit 0x40) (lit 0x24) (ret z);
+    let tail := plus buf n;
+    let conclude := fun (total current : V) =>
+      let lookup := jLookup s buf work kind hops which floor total p boundary separator ch n;
+      let resume := eq separator z (eq kind z lookup (write8 (plus buf total) z z (ret buf))) lookup;
+      eq current z resume (write64 s (lit 0x40) (lit 0x12) (ret z));
+    let guard := fun (total ignored : V) => edge buf total which z (conclude total);
+    let extend := fun (dst used : V) =>
+      let total := plus used size;
+      lt total (lit 0x1000) (copy dst first size (guard total)) tooLong;
+    let check := fun (safe : Sized) (dst used : V) =>
+      let total := plus used size;
+      room total (copy dst first size (guard total)) (fun (fits : Fits total) =>
+        copied dst used (guard total) safe fits (fun (x : V) => probe total (conclude total) fits (dispatch total fits)));
+    let next := plus tail one;
+    let count := plus n one;
+    let extra := extend next count;
+    let separated := write8 tail z (lit 0x2f) extra;
+    bound (eq n one (extend tail n) separated) (fun (safe : Sized) =>
+      prefix (extend tail n) separated (check safe tail n) (slash extra (check safe next count)))

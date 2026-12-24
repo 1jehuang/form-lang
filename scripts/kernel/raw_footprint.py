@@ -530,6 +530,20 @@ xor %r9d,%r9d""")
 add(64, "r", """mov (%rsp), %rdi""")
 add(64, "p", """push $4096""")
 
+# Keep worker-only operands out of the other profiles, including boot.
+FORK = Path('scripts/kernel/HostFork.form')
+FORK_EFFECTS = EFFECTS.copy()
+add(64, "c", "call peerLoop", FORK_EFFECTS)
+add(64, "q", "jz peerChild", FORK_EFFECTS)
+add(64, "i", """and $-16, %rsi
+mov $0x50f00, %edi
+mov $126, %edi
+mov $56, %eax
+mov %rdi, %rsi
+test %rax, %rax
+xor %r10d, %r10d
+xor %r8d, %r8d""", FORK_EFFECTS)
+
 BOOT = Path('scripts/xps/BootEntry.form')
 BOOT_EFFECTS = EFFECTS.copy()
 add(64, "c", "call fk_0_observe", BOOT_EFFECTS)
@@ -657,7 +671,8 @@ def quote(path, data):
     efi = Path(path) == EFI
     effects = {EFI: EFI_EFFECTS, BOOT: BOOT_EFFECTS, MOUNT: MOUNT_EFFECTS,
                SOCKET: SOCKET_EFFECTS, DEVICE: DEVICE_EFFECTS,
-               NOTICE: NOTICE_EFFECTS, GROUP: NOTICE_EFFECTS}.get(Path(path), EFFECTS)
+               NOTICE: NOTICE_EFFECTS, GROUP: NOTICE_EFFECTS,
+               FORK: FORK_EFFECTS}.get(Path(path), EFFECTS)
     labels, exports, instructions, tags = {}, {}, [], []
     section, bits = '.text', 64  # GNU as initial section
     for line in data.decode('ascii').splitlines():
@@ -665,6 +680,8 @@ def quote(path, data):
             section = line
         elif line in ('.code32', '.code64') and section == '.text':
             bits = int(line[-2:])
+        elif Path(path) == FORK and section == '.text' and bits == 64 and line == '.globl fk_1_peerFork':
+            continue
         elif efi and section == '.text' and bits == 64 and (line in EFI_GLOBALS or line == EFI_GDT):
             continue
         elif line in DIRECTIVES and line.startswith(('.globl ', '.balign ')):
@@ -696,10 +713,10 @@ def quote(path, data):
     # switches, global declarations and the non-executable inline GDT.
     if efi and digest != '0d5e7705142fc9a9ab6e66caec3223fab35363f83575d8bf0e11c1344e318f14':
         raise ValueError(f'{path}: changed EFI assembly')
-    if Path(path) == BOOT and digest != 'ccf1a5e2119ac16e16aa786d97055765d489ac86bdbabd28ca2de4e9d44853e4':
-        raise ValueError(f'{path}: changed boot probe assembly')
     if Path(path) == MOUNT and digest != 'e327bc8bd301e48e41ece9ee830806f331bbf9154f31f3c604c7c050b14c314c':
         raise ValueError(f'{path}: changed mount probe assembly')
+    if Path(path) == BOOT and digest != 'ccf1a5e2119ac16e16aa786d97055765d489ac86bdbabd28ca2de4e9d44853e4':
+        raise ValueError(f'{path}: changed boot probe assembly')
     if Path(path) == DEVICE and digest != 'e81545269c24134005171a855d29f2f83ae6aebffcbfdf494c254a085d382b40':
         raise ValueError(f'{path}: changed device probe assembly')
     if Path(path) == SOCKET and digest != 'fb642b5a1344fcc54f8d6af98314024c33308870418926c532f6d97c12b4478f':
@@ -775,7 +792,8 @@ def collect(seed):
             if {p.name for p in batch.iterdir()} != {m + '.s' for m in identity.split()[1:]}:
                 raise ValueError('wrong BanksProfile assembly inventory')
         paths = list(sources(banks))
-        # Keep raw0..raw16 stable. Require each appended boundary.
+        # Keep raw0..raw21 stable, including the boot and device probes.
+        # The final launcher module is still part of the same closed batch.
         paths.remove(EFI)
         paths.remove(BOOT)
         paths.remove(MOUNT)
@@ -783,7 +801,10 @@ def collect(seed):
         paths.remove(DEVICE)
         paths.remove(NOTICE)
         paths.remove(GROUP)
-        for index, path in enumerate([*paths, *banks, EFI, BOOT, MOUNT, SOCKET, DEVICE, NOTICE, GROUP]):
+        if banks[-1:] != [FORK]:
+            raise ValueError('missing final HostFork entry')
+        for index, path in enumerate([*paths, *banks[:-1], EFI, BOOT, MOUNT,
+                                      SOCKET, DEVICE, NOTICE, GROUP, FORK]):
             if path in banks and batch.exists():
                 out = batch / (path.stem + '.s')
             else:

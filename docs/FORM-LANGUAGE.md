@@ -481,12 +481,18 @@ alone. The literal `2:` requires v2 even if someone changes the header to
 v1 and recomputes the digest. A v1 pin requires an unprefixed digest and `--unverified`. Never combine
 `--unverified` with a `2:` pin. It cannot relax v2 checks.
 
-For example, the [kernel profile](../scripts/kernel/Architecture.form) at
-`d8d55fc1` spans 41 modules. [Entry](../scripts/kernel/Entry.form) isolates
-23 raw interfaces. The 302 ordinary procedures comprise 281 handwritten
-bodies, ten generated policies, `Gate` and ten reflected word functions.
-The [required witnesses](RESIDENT.md#what-the-builder-requires) include
-292 entry flows, 261 cuts and ten result equations.
+The architecture profile can contain up to 136 KiB (139,264 bytes),
+independent of the 128 KiB limit on an individual source module. Both
+explicit and implicit profile loading check the full profile before use.
+
+The combined [kernel profile](../scripts/kernel/Architecture.form) spans
+114 modules. [Entry](../scripts/kernel/Entry.form) isolates 23 raw interfaces.
+Of its 854 ordinary procedures, 844 have flow plans with 626 cuts in total,
+and ten have result equations. The [required witnesses](RESIDENT.md#what-the-builder-requires)
+also include 773 named laws. The
+[host launcher](../scripts/kernel/tenant/BanksProfile.form) and
+[FIP group](../scripts/kernel/fip/FipProfile.form) use separate profiles;
+the guest profile does not grant them access to guest internals.
 
 **What `ArchProc_NAME` proves.** For any state model and five step relations,
 if each permitted relation preserves an invariant (`ArchSafe`), every finite

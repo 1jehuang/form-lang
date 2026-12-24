@@ -1,0 +1,110 @@
+import Frame
+import TreeOpenLaw
+system implements Architecture
+
+# fhText validates through NUL, including the first byte even for EMPTY_PATH.
+# Serialized syscall: the validated name and borrowed node remain stable.
+proc treeNode frame flags
+local fd src t
+fd = load64 frame Frame_rdi
+fd = fd & 0xffffffff
+src = load64 frame Frame_rsi
+t = call fhText src
+if t != 0 goto done
+t = load8 src
+if t != 0 goto named
+t = flags & 4096
+if t == 0 goto missing
+if fd == 0xffffff9c goto cwd
+t = call fdLookup fd
+if t == 0 goto badfd
+t = load64 t
+if t == 0 goto unsupported
+return t
+cwd:
+t = addr nsState
+t = load64 t 24
+return t
+named:
+t = flags & 256
+if t != 0 goto nofollow
+t = call fsPath fd src 0
+goto resolved
+nofollow:
+t = call fsNoFollow fd src 0
+resolved:
+if t == 0 goto failed
+t = call fsNode t
+if t == 0 goto missing
+done:
+return t
+failed:
+t = addr nsState
+t = load64 t 64
+t = 0 -% t
+return t
+missing:
+t = 0 -% 2
+return t
+badfd:
+t = 0 -% 9
+return t
+unsupported:
+t = 0 -% 95
+return t
+end
+
+# No automounters. No CAP_SYS_ADMIN. Never dereference uattr: Linux
+# checks its size and mount privilege after lookup and before copying it.
+proc treeCall frame
+local flags attr size num t
+attr = 0
+size = 0
+t = load64 frame Frame_rax
+if t == 428 goto admit
+if t != 467 goto unknown
+attr = load64 frame Frame_r10
+size = load64 frame Frame_r8
+if attr != 0 goto admit
+if size != 0 goto invalid
+admit:
+flags = load64 frame Frame_rdx
+t = flags & 0xfff766fc
+if t != 0 goto invalid
+t = flags & 3
+if t == 3 goto invalid
+if t != 0 goto denied
+t = flags & 32768
+if t != 0 goto invalid
+num = call fdFree 0
+if num >= 256 goto full
+t = call treeNode frame flags
+if t >= 0xfffffffffffff001 goto done
+if t == 0 goto unsupported
+if attr == 0 goto publish
+if size > 4096 goto large
+if size < 32 goto invalid
+denied:
+t = 0 -% 1
+return t
+publish:
+flags = flags & 0x80000
+flags = flags | 0x200000
+t = call fdInstall num t flags 0
+done:
+return t
+full:
+return num
+large:
+t = 0 -% 7
+return t
+invalid:
+t = 0 -% 22
+return t
+unknown:
+t = 0 -% 38
+return t
+unsupported:
+t = 0 -% 95
+return t
+end

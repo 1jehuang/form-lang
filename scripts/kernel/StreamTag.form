@@ -1,0 +1,100 @@
+import StreamTagLaw
+
+system implements Architecture
+# Serialized. The retained queue view precedes the rights box by 64 bytes.
+# Stamp only after admission, before making the new bytes readable.
+proc scStamp s q pos n
+local v tags pid t
+v = load64 q 48
+v = v - 2112
+tags = load64 v
+pid = load64 s 200
+t = load64 q 200
+pid = pid | t
+if pid != 0 goto enabled
+if tags == 0 goto done
+pid = 0
+goto stamp
+enabled:
+pid = call taskPid
+if tags != 0 goto stamp
+tags = call kAlloc 262144
+if tags == 0 goto fail
+store64 v tags
+stamp:
+t = pos & 65535
+t = t << 2
+t = tags + t
+store32 t pid
+pos = pos + 1
+n = n - 1
+if n != 0 goto stamp
+done:
+return 0
+fail:
+t = 0 -% 105
+return t
+end
+
+# Keep the original request on exhaustion, even if larger than used.
+proc scLimit q n used
+local tags head pid i t
+t = load64 q 200
+if t == 0 goto done
+tags = load64 q 48
+tags = tags - 2112
+tags = load64 tags
+if tags == 0 goto done
+head = load64 q 56
+t = head & 65535
+t = t << 2
+t = tags + t
+pid = load32 t
+i = 1
+scan:
+if i >= n goto done
+if i >= used goto done
+t = head + i
+t = t & 65535
+t = t << 2
+t = tags + t
+t = load32 t
+if t != pid goto split
+i = i + 1
+goto scan
+split:
+return i
+done:
+return n
+end
+
+# Synthetic cursor makes pairPrefix use the single staged u32 at offset zero.
+proc scDeliver s ctrl size opts span hdr
+local ring v t tags pid delta
+ring = load64 s 48
+v = ring - 2112
+t = load64 s 200
+store64 ring t 65536
+if t == 0 goto deliver
+delta = 0
+t = opts & 2
+if t != 0 goto lookup
+delta = span
+lookup:
+store64 v delta 8
+pid = 0
+tags = load64 v
+if tags == 0 goto stage
+t = load64 s 56
+t = t + 65536
+t = t - delta
+t = t & 65535
+t = t << 2
+t = tags + t
+pid = load32 t
+stage:
+store32 ring pid 65544
+deliver:
+call pairDeliver v ctrl size opts span hdr
+return 0
+end

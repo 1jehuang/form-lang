@@ -1,0 +1,1622 @@
+import MountFlow
+
+# Conditional safety of the actual query, publication and selection plans.
+# Assumes serialized calls, stable frame and private records, faithful
+# branch refinements, userOk/copy/clear contracts and checked word offsets.
+# A root-only parent and LSMT_ROOT have different traversal semantics.
+# This does not claim a namespace creation or propagation implementation.
+
+# A checked full span precedes zeroing and both bounded copy cases.
+# MtSnapshotLaw
+def LMS5 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> R)
+    (mtReq req : V)
+    (S : R -> Prop) (hdr size valid : V)
+    (Header Min Page Full Clear Tail Fits : Prop)
+    (check : forall (k : V -> R), S (k hdr) -> S (userOk req (lit 0x4) (lit 0x0) k))
+    (header : forall (b : R), (Header -> S b) -> S (eq hdr (lit 0x0) (ret (lit 0xfffffffffffffff2)) b))
+    (read : forall (k : V -> R), Header -> S (k size) -> S (read32 req (lit 0x0) k))
+    (min : forall (b : R), (Min -> S b) -> S (lt size (lit 0x18) (ret (lit 0xffffffffffffffea)) b))
+    (page : forall (b : R), (Page -> S b) -> S (lt (lit 0x1000) size (ret (lit 0xfffffffffffffff9)) b))
+    (whole : forall (k : V -> R), Min -> Page -> S (k valid) -> S (userOk req size (lit 0x0) k))
+    (full : forall (b : R), (Full -> S b) -> S (eq valid (lit 0x0) (ret (lit 0xfffffffffffffff2)) b))
+    (clear : forall (k : V -> R), Full -> (forall (x : V), Clear -> S (k x)) -> S (kZero mtReq (lit 0x20) k))
+    (split : forall (a b : R), (Tail -> S a) -> (Fits -> S b) -> S (lt (lit 0x20) size a b))
+    (extended : Full -> Clear -> Tail -> S (kCopy mtReq req (lit 0x20) (fun (x : V) => scan (plus req (lit 0x20)) (plus req size))))
+    (bounded : Full -> Clear -> Fits -> S (kCopy mtReq req size (fun (x : V) => ret (lit 0x0)))),
+    S (PMI6 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      kCopy kZero userOk scan mtReq req)
+
+theorem MtSnapshot : LMS5 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> R)
+    (mtReq req : V)
+    (S : R -> Prop) (hdr size valid : V)
+    (Header Min Page Full Clear Tail Fits : Prop)
+    (check : forall (k : V -> R), S (k hdr) -> S (userOk req (lit 0x4) (lit 0x0) k))
+    (header : forall (b : R), (Header -> S b) -> S (eq hdr (lit 0x0) (ret (lit 0xfffffffffffffff2)) b))
+    (read : forall (k : V -> R), Header -> S (k size) -> S (read32 req (lit 0x0) k))
+    (min : forall (b : R), (Min -> S b) -> S (lt size (lit 0x18) (ret (lit 0xffffffffffffffea)) b))
+    (page : forall (b : R), (Page -> S b) -> S (lt (lit 0x1000) size (ret (lit 0xfffffffffffffff9)) b))
+    (whole : forall (k : V -> R), Min -> Page -> S (k valid) -> S (userOk req size (lit 0x0) k))
+    (full : forall (b : R), (Full -> S b) -> S (eq valid (lit 0x0) (ret (lit 0xfffffffffffffff2)) b))
+    (clear : forall (k : V -> R), Full -> (forall (x : V), Clear -> S (k x)) -> S (kZero mtReq (lit 0x20) k))
+    (split : forall (a b : R), (Tail -> S a) -> (Fits -> S b) -> S (lt (lit 0x20) size a b))
+    (extended : Full -> Clear -> Tail -> S (kCopy mtReq req (lit 0x20) (fun (x : V) => scan (plus req (lit 0x20)) (plus req size))))
+    (bounded : Full -> Clear -> Fits -> S (kCopy mtReq req size (fun (x : V) => ret (lit 0x0)))) =>
+    let z := lit 0x0;
+    let fault := ret (lit 0xfffffffffffffff2);
+    let longer := fun (n : V) => kCopy mtReq req (lit 0x20) (fun (x : V) => scan (plus req (lit 0x20)) (plus req n));
+    let short := fun (n : V) => kCopy mtReq req n (fun (x : V) => ret z);
+    let choose := fun (n x : V) => lt (lit 0x20) n (longer n) (short n);
+    let wipe := fun (n : V) => kZero mtReq (lit 0x20) (choose n);
+    let good := fun (n v : V) => eq v z fault (wipe n);
+    let test := fun (n : V) => userOk req n z (good n);
+    let upper := fun (n : V) => lt (lit 0x1000) n (ret (lit 0xfffffffffffffff9)) (test n);
+    let lower := fun (n : V) => lt n (lit 0x18) (ret (lit 0xffffffffffffffea)) (upper n);
+    let first := read32 req z lower;
+    check (fun (v : V) => eq v z fault first) (header first (fun (h : Header) =>
+      read lower h (min (upper size) (fun (lo : Min) => page (test size) (fun (hi : Page) =>
+        whole (good size) lo hi (full (wipe size) (fun (f : Full) => clear (choose size) f
+          (fun (x : V) (c : Clear) => split (longer size) (short size) (extended f c) (bounded f c)))))))))
+
+# Only a successful snapshot authorizes dispatch on the original arguments.
+# MtAdmitLaw
+def LMA3 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mtInput : V -> (V -> R) -> R)
+    (mtQuery : V -> V -> V -> (V -> R) -> R)
+    (input : V -> V -> V -> R)
+    (frame nr flags : V)
+    (S : R -> Prop) (req result : V) (Valid : Prop)
+    (saved : forall (k : V -> R), S (k req) -> S (read64 frame (lit 0x48) k))
+    (snapshot : forall (k : V -> R), S (k result) -> S (mtInput req k))
+    (admits : forall (a : R), (Valid -> S a) -> S (eq result (lit 0x0) a (ret result)))
+    (dispatch : Valid -> S (mtQuery frame nr flags (fun (v : V) => ret v))),
+    S (JMC8i V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      mtInput mtQuery input frame nr flags)
+
+theorem MtAdmit : LMA3 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mtInput : V -> (V -> R) -> R)
+    (mtQuery : V -> V -> V -> (V -> R) -> R)
+    (input : V -> V -> V -> R)
+    (frame nr flags : V)
+    (S : R -> Prop) (req result : V) (Valid : Prop)
+    (saved : forall (k : V -> R), S (k req) -> S (read64 frame (lit 0x48) k))
+    (snapshot : forall (k : V -> R), S (k result) -> S (mtInput req k))
+    (admits : forall (a : R), (Valid -> S a) -> S (eq result (lit 0x0) a (ret result)))
+    (dispatch : Valid -> S (mtQuery frame nr flags (fun (v : V) => ret v))) =>
+    let run := mtQuery frame nr flags (fun (v : V) => ret v);
+    let guard := fun (v : V) => eq v (lit 0x0) run (ret v);
+    saved (fun (p : V) => mtInput p guard) (snapshot guard (admits run dispatch))
+
+# Guard the cursor, emit only requested text, then expose its offset before advancing.
+# MtAppendLaw
+def LMA4 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p want bit slot text len : V)
+    (S : R -> Prop) (cursor : V) (Chosen Low High Copied Indexed : Prop)
+    (request : forall (b : R), (Chosen -> S b) -> S (eq (band want bit) (lit 0x0) (ret (lit 0x1)) b))
+    (read : forall (k : V -> R), Chosen -> S (k cursor) -> S (read32 p (lit 0x0) k))
+    (lower : forall (b : R), (Low -> S b) -> S (lt cursor (lit 0x201) (ret (lit 0x0)) b))
+    (upper : forall (b : R), (High -> S b) -> S (lt (lit 0x20e) cursor (ret (lit 0x0)) b))
+    (emit : forall (b : R), Chosen -> Low -> High -> (Copied -> S b) -> S (write64 (plus p cursor) (lit 0x0) text b))
+    (index : forall (b : R), Copied -> (Indexed -> S b) -> S (write32 slot (lit 0x0) (sat cursor (lit 0x200)) b))
+    (publish : Copied -> Indexed -> S (write32 p (lit 0x0) (plus cursor len) (ret (lit 0x1)))),
+    S (PMT2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      p want bit slot text len)
+
+theorem MtAppend : LMA4 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p want bit slot text len : V)
+    (S : R -> Prop) (cursor : V) (Chosen Low High Copied Indexed : Prop)
+    (request : forall (b : R), (Chosen -> S b) -> S (eq (band want bit) (lit 0x0) (ret (lit 0x1)) b))
+    (read : forall (k : V -> R), Chosen -> S (k cursor) -> S (read32 p (lit 0x0) k))
+    (lower : forall (b : R), (Low -> S b) -> S (lt cursor (lit 0x201) (ret (lit 0x0)) b))
+    (upper : forall (b : R), (High -> S b) -> S (lt (lit 0x20e) cursor (ret (lit 0x0)) b))
+    (emit : forall (b : R), Chosen -> Low -> High -> (Copied -> S b) -> S (write64 (plus p cursor) (lit 0x0) text b))
+    (index : forall (b : R), Copied -> (Indexed -> S b) -> S (write32 slot (lit 0x0) (sat cursor (lit 0x200)) b))
+    (publish : Copied -> Indexed -> S (write32 p (lit 0x0) (plus cursor len) (ret (lit 0x1)))) =>
+    let z := lit 0x0;
+    let advance := fun (n : V) => write32 p z (plus n len) (ret (lit 0x1));
+    let point := fun (n : V) => write32 slot z (sat n (lit 0x200)) (advance n);
+    let put := fun (n : V) => write64 (plus p n) z text (point n);
+    let guard := fun (n : V) => lt (lit 0x20e) n (ret z) (put n);
+    let check := fun (n : V) => lt n (lit 0x201) (ret z) (guard n);
+    request (read32 p z check) (fun (wantIt : Chosen) => read check wantIt
+      (lower (guard cursor) (fun (lo : Low) => upper (put cursor) (fun (hi : High) =>
+        emit (point cursor) wantIt lo hi (fun (c : Copied) => index (advance cursor) c (publish c))))))
+
+# Cap both copies; a length mismatch can only trim the fixed header.
+# MtSpaceLaw
+def LMS6 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> R)
+    (frame p : V)
+    (S : R -> Prop) (dst cap n : V) (Bound Fits Short Header : Prop)
+    (target : forall (k : V -> R), S (k dst) -> S (read64 frame (lit 0x50) k))
+    (capacity : forall (k : V -> R), S (k cap) -> S (read64 frame (lit 0x58) k))
+    (size : forall (k : V -> R), S (k n) -> S (read32 p (lit 0x0) k))
+    (bounded : forall (a : R), (Bound -> S a) -> S (lt (lit 0x213) n (ret (lit 0xffffffffffffffb5)) a))
+    (room : forall (a b : R), (Short -> S a) -> (Fits -> S b) -> S (lt cap n a b))
+    (fixed : forall (a : R), (Header -> S a) -> S (lt (lit 0x200) n (ret (lit 0xffffffffffffffb5)) a))
+    (trim : Bound -> Short -> Header -> S (write32 p (lit 0x0) cap (copy dst p cap)))
+    (normal : Bound -> Fits -> S (copy dst p n)),
+    S (PMC8 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      kCopy userOk copy frame p)
+
+theorem MtSpace : LMS6 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> R)
+    (frame p : V)
+    (S : R -> Prop) (dst cap n : V) (Bound Fits Short Header : Prop)
+    (target : forall (k : V -> R), S (k dst) -> S (read64 frame (lit 0x50) k))
+    (capacity : forall (k : V -> R), S (k cap) -> S (read64 frame (lit 0x58) k))
+    (size : forall (k : V -> R), S (k n) -> S (read32 p (lit 0x0) k))
+    (bounded : forall (a : R), (Bound -> S a) -> S (lt (lit 0x213) n (ret (lit 0xffffffffffffffb5)) a))
+    (room : forall (a b : R), (Short -> S a) -> (Fits -> S b) -> S (lt cap n a b))
+    (fixed : forall (a : R), (Header -> S a) -> S (lt (lit 0x200) n (ret (lit 0xffffffffffffffb5)) a))
+    (trim : Bound -> Short -> Header -> S (write32 p (lit 0x0) cap (copy dst p cap)))
+    (normal : Bound -> Fits -> S (copy dst p n)) =>
+    let overflow := ret (lit 0xffffffffffffffb5);
+    let smaller := fun (d c : V) => write32 p (lit 0x0) c (copy d p c);
+    let part := fun (d c m : V) => lt (lit 0x200) m overflow (smaller d c);
+    let choose := fun (d c m : V) => lt c m (part d c m) (copy d p m);
+    let check := fun (d c m : V) => lt (lit 0x213) m overflow (choose d c m);
+    let read := fun (d c : V) => read32 p (lit 0x0) (check d c);
+    target (fun (d : V) => read64 frame (lit 0x58) (read d)) (capacity (read dst) (size (check dst cap)
+      (bounded (choose dst cap n) (fun (b : Bound) => room (part dst cap n) (copy dst p n)
+        (fun (small : Short) => fixed (smaller dst cap) (trim b small)) (normal b)))))
+
+# Only a nonempty validated writable prefix can receive statmount bytes.
+# MtTransferLaw
+def LMT : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> R)
+    (dst p n : V)
+    (S : R -> Prop) (ok : V) (Nonzero Writable : Prop)
+    (empty : forall (b : R), (Nonzero -> S b) -> S (eq n (lit 0x0) (ret (lit 0x0)) b))
+    (check : forall (k : V -> R), Nonzero -> S (k ok) -> S (userOk dst n (lit 0x1) k))
+    (writable : forall (b : R), (Writable -> S b) -> S (eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2)) b))
+    (publish : Nonzero -> Writable -> S (kCopy dst p n (fun (v : V) => ret (lit 0x0)))),
+    S (JMC7c V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      kCopy userOk copy dst p n)
+
+theorem MtTransfer : LMT :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> R)
+    (dst p n : V)
+    (S : R -> Prop) (ok : V) (Nonzero Writable : Prop)
+    (empty : forall (b : R), (Nonzero -> S b) -> S (eq n (lit 0x0) (ret (lit 0x0)) b))
+    (check : forall (k : V -> R), Nonzero -> S (k ok) -> S (userOk dst n (lit 0x1) k))
+    (writable : forall (b : R), (Writable -> S b) -> S (eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2)) b))
+    (publish : Nonzero -> Writable -> S (kCopy dst p n (fun (v : V) => ret (lit 0x0)))) =>
+    let send := kCopy dst p n (fun (v : V) => ret (lit 0x0));
+    let guard := fun (v : V) => eq v (lit 0x0) (ret (lit 0xfffffffffffffff2)) send;
+    empty (userOk dst n (lit 0x1) guard) (fun (nonempty : Nonzero) =>
+      check guard nonempty (writable send (publish nonempty)))
+
+# Both the node and its canonical name must be live before checking proc membership.
+# MtPathLaw
+def LMP5 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apiZone : V -> V -> V -> (V -> R) -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (nsInside : V -> V -> (V -> R) -> R)
+    (nsLen : V -> (V -> R) -> R)
+    (nsProc node : V)
+    (S : R -> Prop) (path : V) (Node Named : Prop)
+    (nodeLive : forall (b : R), (Node -> S b) -> S (eq node (lit 0x0) (ret (lit 0x0)) b))
+    (read : forall (k : V -> R), Node -> S (k path) -> S (read64 node (lit 0x0) k))
+    (named : forall (b : R), (Named -> S b) -> S (eq path (lit 0x0) (ret (lit 0x0)) b))
+    (insideCheck : forall (k : V -> R), Node -> Named -> (forall (x : V), S (k x)) -> S (nsInside nsProc path k))
+    (classify : forall (x : V) (b : R), S b -> S (eq x (lit 0x0) b (bootActive (lit 0x1) ret)))
+    (length : forall (k : V -> R), Named -> (forall (n : V), S (k n)) -> S (nsLen path k))
+    (zone : forall (n : V), Named -> S (apiZone path n (lit 0x0) (fun (z : V) => bootActive z (fun (on : V) => eq on (lit 0x0)
+      (eq z (lit 0x6) (bootActive (lit 0x5) (fun (sys : V) => eq sys (lit 0x0) (ret (lit 0x0)) (ret (lit 0x5)))) (ret (lit 0x0))) (ret z))))),
+    S (PMP7 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      apiZone bootActive nsInside nsLen nsProc node)
+
+theorem MtPath : LMP5 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apiZone : V -> V -> V -> (V -> R) -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (nsInside : V -> V -> (V -> R) -> R)
+    (nsLen : V -> (V -> R) -> R)
+    (nsProc node : V)
+    (S : R -> Prop) (path : V) (Node Named : Prop)
+    (nodeLive : forall (b : R), (Node -> S b) -> S (eq node (lit 0x0) (ret (lit 0x0)) b))
+    (read : forall (k : V -> R), Node -> S (k path) -> S (read64 node (lit 0x0) k))
+    (named : forall (b : R), (Named -> S b) -> S (eq path (lit 0x0) (ret (lit 0x0)) b))
+    (insideCheck : forall (k : V -> R), Node -> Named -> (forall (x : V), S (k x)) -> S (nsInside nsProc path k))
+    (classify : forall (x : V) (b : R), S b -> S (eq x (lit 0x0) b (bootActive (lit 0x1) ret)))
+    (length : forall (k : V -> R), Named -> (forall (n : V), S (k n)) -> S (nsLen path k))
+    (zone : forall (n : V), Named -> S (apiZone path n (lit 0x0) (fun (z : V) => bootActive z (fun (on : V) => eq on (lit 0x0)
+      (eq z (lit 0x6) (bootActive (lit 0x5) (fun (sys : V) => eq sys (lit 0x0) (ret (lit 0x0)) (ret (lit 0x5)))) (ret (lit 0x0))) (ret z))))) =>
+    let lookup := fun (v n : V) => apiZone v n (lit 0x0) (fun (z : V) => bootActive z (fun (on : V) => eq on (lit 0x0)
+      (eq z (lit 0x6) (bootActive (lit 0x5) (fun (sys : V) => eq sys (lit 0x0) (ret (lit 0x0)) (ret (lit 0x5)))) (ret (lit 0x0))) (ret z)));
+    let probe := fun (v x : V) => eq x (lit 0x0) (nsLen v (lookup v)) (bootActive (lit 0x1) ret);
+    let inside := fun (v : V) => nsInside nsProc v (probe v);
+    let name := fun (v : V) => eq v (lit 0x0) (ret (lit 0x0)) (inside v);
+    nodeLive (read64 node (lit 0x0) name) (fun (n : Node) => read name n (named (inside path) (fun (ok : Named) =>
+      insideCheck (probe path) n ok (fun (x : V) => classify x (nsLen path (lookup path))
+        (length (lookup path) ok (fun (size : V) => zone size ok))))))
+
+# Only LSMT_ROOT includes the visible root. A proc parent has no descendants.
+# MtChildrenLaw
+def LMC : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (mtPage : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mtShow : V -> V -> V -> V -> (V -> R) -> R)
+    (start : V -> V -> V -> V -> V -> R)
+    (filter : V -> V -> V -> V -> V -> R)
+    (order : V -> V -> V -> V -> V -> R)
+    (dst count parent last reverse : V)
+    (S : R -> Prop) (Parent Top : Prop)
+    (uid : forall (k : V -> R), (forall (x : V), S (k x)) -> S (imageUid k))
+    (route : forall (x : V) (b : R), S b -> S (eq x (lit 0x0) (mtPage dst count parent last reverse ret) b))
+    (leaf : forall (b : R), S b -> S (eq parent (lit 0x80000002) (ret (lit 0x0)) b))
+    (base : forall (a b : R), (Parent -> S a) -> S b -> S (eq parent (lit 0x80000001) a b))
+    (top : forall (a : R), (Top -> S a) -> S (eq parent (lit 0xffffffffffffffff) a (ret (lit 0xfffffffffffffffe))))
+    (below : Parent -> S (filter dst count (lit 0x0) last reverse))
+    (all : Top -> S (filter dst count (lit 0x80000001) last reverse)),
+    S (JMLs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      bootActive imageUid mtPage mtShow start filter order dst count parent last reverse)
+
+theorem MtChildren : LMC :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (mtPage : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mtShow : V -> V -> V -> V -> (V -> R) -> R)
+    (start : V -> V -> V -> V -> V -> R)
+    (filter : V -> V -> V -> V -> V -> R)
+    (order : V -> V -> V -> V -> V -> R)
+    (dst count parent last reverse : V)
+    (S : R -> Prop) (Parent Top : Prop)
+    (uid : forall (k : V -> R), (forall (x : V), S (k x)) -> S (imageUid k))
+    (route : forall (x : V) (b : R), S b -> S (eq x (lit 0x0) (mtPage dst count parent last reverse ret) b))
+    (leaf : forall (b : R), S b -> S (eq parent (lit 0x80000002) (ret (lit 0x0)) b))
+    (base : forall (a b : R), (Parent -> S a) -> S b -> S (eq parent (lit 0x80000001) a b))
+    (top : forall (a : R), (Top -> S a) -> S (eq parent (lit 0xffffffffffffffff) a (ret (lit 0xfffffffffffffffe))))
+    (below : Parent -> S (filter dst count (lit 0x0) last reverse))
+    (all : Top -> S (filter dst count (lit 0x80000001) last reverse)) =>
+    let child := filter dst count (lit 0x0) last reverse;
+    let both := filter dst count (lit 0x80000001) last reverse;
+    let choose := eq parent (lit 0xffffffffffffffff) both (ret (lit 0xfffffffffffffffe));
+    let select := eq parent (lit 0x80000001) child choose;
+    let ordinary := eq parent (lit 0x80000002) (ret (lit 0x0)) select;
+    uid (fun (x : V) => eq x (lit 0x0) (mtPage dst count parent last reverse ret) ordinary)
+      (fun (x : V) => route x ordinary (leaf select (base child choose below (top both all))))
+
+# After validating the cursor, filter by strict comparison in either direction.
+# MtNextLaw
+def LMN : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (mtPage : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mtShow : V -> V -> V -> V -> (V -> R) -> R)
+    (start : V -> V -> V -> V -> V -> R)
+    (filter : V -> V -> V -> V -> V -> R)
+    (order : V -> V -> V -> V -> V -> R)
+    (dst count root last reverse : V)
+    (S : R -> Prop) (Start Continue Forward Reverse Below Over Beyond Equal : Prop)
+    (initial : forall (a b : R), (Start -> S a) -> (Continue -> S b) -> S (eq last (lit 0x0) a b))
+    (direction : forall (a b : R), Continue -> (Forward -> S a) -> (Reverse -> S b) -> S (eq reverse (lit 0x0) a b))
+    (below : forall (a : R), (Below -> S a) -> S (lt last (lit 0x80000002) a (ret (lit 0x0))))
+    (over : forall (a : R), (Over -> S a) -> S (lt (lit 0x80000001) last a (ret (lit 0x0))))
+    (beyond : forall (a b : R), Over -> (Beyond -> S a) -> (Equal -> S b) -> S (lt (lit 0x80000002) last a b))
+    (first : Start -> S (order dst count root (lit 0x80000002) reverse))
+    (next : Forward -> Below -> S (order dst count (lit 0x0) (lit 0x80000002) reverse))
+    (again : Reverse -> Beyond -> S (order dst count root (lit 0x80000002) reverse))
+    (prev : Reverse -> Equal -> S (order dst count root (lit 0x0) reverse)),
+    S (JMLf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      bootActive imageUid mtPage mtShow start filter order dst count root last reverse)
+
+theorem MtNext : LMN :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (mtPage : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mtShow : V -> V -> V -> V -> (V -> R) -> R)
+    (start : V -> V -> V -> V -> V -> R)
+    (filter : V -> V -> V -> V -> V -> R)
+    (order : V -> V -> V -> V -> V -> R)
+    (dst count root last reverse : V)
+    (S : R -> Prop) (Start Continue Forward Reverse Below Over Beyond Equal : Prop)
+    (initial : forall (a b : R), (Start -> S a) -> (Continue -> S b) -> S (eq last (lit 0x0) a b))
+    (direction : forall (a b : R), Continue -> (Forward -> S a) -> (Reverse -> S b) -> S (eq reverse (lit 0x0) a b))
+    (below : forall (a : R), (Below -> S a) -> S (lt last (lit 0x80000002) a (ret (lit 0x0))))
+    (over : forall (a : R), (Over -> S a) -> S (lt (lit 0x80000001) last a (ret (lit 0x0))))
+    (beyond : forall (a b : R), Over -> (Beyond -> S a) -> (Equal -> S b) -> S (lt (lit 0x80000002) last a b))
+    (first : Start -> S (order dst count root (lit 0x80000002) reverse))
+    (next : Forward -> Below -> S (order dst count (lit 0x0) (lit 0x80000002) reverse))
+    (again : Reverse -> Beyond -> S (order dst count root (lit 0x80000002) reverse))
+    (prev : Reverse -> Equal -> S (order dst count root (lit 0x0) reverse)) =>
+    let z := lit 0x0;
+    let both := order dst count root (lit 0x80000002) reverse;
+    let one := order dst count root z reverse;
+    let two := order dst count z (lit 0x80000002) reverse;
+    let forward := lt last (lit 0x80000002) two (ret z);
+    let choose := lt (lit 0x80000002) last both one;
+    let back := lt (lit 0x80000001) last choose (ret z);
+    initial both (eq reverse z forward back) first (fun (c : Continue) =>
+      direction forward back c (fun (f : Forward) => below two (next f)) (fun (r : Reverse) =>
+        over choose (fun (h : Over) => beyond both one h (again r) (prev r))))
+
+# Reversal swaps candidates but never the address, capacity or return value.
+# MtOrderLaw
+def LMO3 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (mtPage : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mtShow : V -> V -> V -> V -> (V -> R) -> R)
+    (start : V -> V -> V -> V -> V -> R)
+    (filter : V -> V -> V -> V -> V -> R)
+    (order : V -> V -> V -> V -> V -> R)
+    (dst count root child reverse : V)
+    (S : R -> Prop) (Forward Reverse : Prop)
+    (active : forall (k : V -> R), (forall (v : V), S (k v)) -> S (bootActive (lit 0x1) k))
+    (direction : forall (a b : R), (Forward -> S a) -> (Reverse -> S b) -> S (eq reverse (lit 0x0) a b))
+    (normal : forall (v : V), Forward -> S (mtShow dst count root (mul child v) (fun (x : V) => ret x)))
+    (back : forall (v : V), Reverse -> S (mtShow dst count (mul child v) root (fun (x : V) => ret x))),
+    S (JMLo V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      bootActive imageUid mtPage mtShow start filter order dst count root child reverse)
+
+theorem MtOrder : LMO3 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (mtPage : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mtShow : V -> V -> V -> V -> (V -> R) -> R)
+    (start : V -> V -> V -> V -> V -> R)
+    (filter : V -> V -> V -> V -> V -> R)
+    (order : V -> V -> V -> V -> V -> R)
+    (dst count root child reverse : V)
+    (S : R -> Prop) (Forward Reverse : Prop)
+    (active : forall (k : V -> R), (forall (v : V), S (k v)) -> S (bootActive (lit 0x1) k))
+    (direction : forall (a b : R), (Forward -> S a) -> (Reverse -> S b) -> S (eq reverse (lit 0x0) a b))
+    (normal : forall (v : V), Forward -> S (mtShow dst count root (mul child v) (fun (x : V) => ret x)))
+    (back : forall (v : V), Reverse -> S (mtShow dst count (mul child v) root (fun (x : V) => ret x))) =>
+    let emit := fun (a b : V) => mtShow dst count a b (fun (x : V) => ret x);
+    active (fun (v : V) => eq reverse (lit 0x0) (emit root (mul child v)) (emit (mul child v) root))
+      (fun (v : V) => direction (emit root (mul child v)) (emit (mul child v) root) (normal v) (back v))
+
+# Empty results do not touch userspace. A missing first candidate may expose only the second.
+# MtPresentLaw
+def LMP6 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (first : V -> V -> V -> V -> R)
+    (one : V -> V -> R)
+    (dst count a b : V)
+    (S : R -> Prop) (Room Absent Live Another : Prop)
+    (counted : forall (r : R), (Room -> S r) -> S (eq count (lit 0x0) (ret (lit 0x0)) r))
+    (test : forall (r s : R), (Absent -> S r) -> (Live -> S s) -> S (eq a (lit 0x0) r s))
+    (other : forall (r : R), (Another -> S r) -> S (eq b (lit 0x0) (ret (lit 0x0)) r))
+    (second : Room -> Absent -> Another -> S (one dst b))
+    (normal : Room -> Live -> S (first dst count a b)),
+    S (PMS7 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      userOk first one dst count a b)
+
+theorem MtPresent : LMP6 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (first : V -> V -> V -> V -> R)
+    (one : V -> V -> R)
+    (dst count a b : V)
+    (S : R -> Prop) (Room Absent Live Another : Prop)
+    (counted : forall (r : R), (Room -> S r) -> S (eq count (lit 0x0) (ret (lit 0x0)) r))
+    (test : forall (r s : R), (Absent -> S r) -> (Live -> S s) -> S (eq a (lit 0x0) r s))
+    (other : forall (r : R), (Another -> S r) -> S (eq b (lit 0x0) (ret (lit 0x0)) r))
+    (second : Room -> Absent -> Another -> S (one dst b))
+    (normal : Room -> Live -> S (first dst count a b)) =>
+    let tail := eq b (lit 0x0) (ret (lit 0x0)) (one dst b);
+    let some := first dst count a b;
+    counted (eq a (lit 0x0) tail some) (fun (c : Room) => test tail some
+      (fun (m : Absent) => other (one dst b) (second c m)) (normal c))
+
+# With a nonempty first slot, require a second candidate, capacity and complete write access for two.
+# MtPairLaw
+def LMP7 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (first : V -> V -> V -> V -> R)
+    (one : V -> V -> R)
+    (dst count a b : V)
+    (S : R -> Prop) (ok : V) (Many Two Writable Sent : Prop)
+    (capacity : forall (r : R), (Many -> S r) -> S (eq count (lit 0x1) (one dst a) r))
+    (both : forall (r : R), (Two -> S r) -> S (eq b (lit 0x0) (one dst a) r))
+    (span : forall (k : V -> R), Many -> Two -> S (k ok) -> S (userOk dst (lit 0x10) (lit 0x1) k))
+    (writable : forall (r : R), (Writable -> S r) -> S (eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2)) r))
+    (leading : forall (r : R), Writable -> (Sent -> S r) -> S (write64 dst (lit 0x0) a r))
+    (entry : Writable -> Sent -> S (write64 dst (lit 0x8) b (ret (lit 0x2)))),
+    S (JMS4f V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      userOk first one dst count a b)
+
+theorem MtPair : LMP7 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (first : V -> V -> V -> V -> R)
+    (one : V -> V -> R)
+    (dst count a b : V)
+    (S : R -> Prop) (ok : V) (Many Two Writable Sent : Prop)
+    (capacity : forall (r : R), (Many -> S r) -> S (eq count (lit 0x1) (one dst a) r))
+    (both : forall (r : R), (Two -> S r) -> S (eq b (lit 0x0) (one dst a) r))
+    (span : forall (k : V -> R), Many -> Two -> S (k ok) -> S (userOk dst (lit 0x10) (lit 0x1) k))
+    (writable : forall (r : R), (Writable -> S r) -> S (eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2)) r))
+    (leading : forall (r : R), Writable -> (Sent -> S r) -> S (write64 dst (lit 0x0) a r))
+    (entry : Writable -> Sent -> S (write64 dst (lit 0x8) b (ret (lit 0x2)))) =>
+    let tail := write64 dst (lit 0x8) b (ret (lit 0x2));
+    let emit := write64 dst (lit 0x0) a tail;
+    let check := fun (v : V) => eq v (lit 0x0) (ret (lit 0xfffffffffffffff2)) emit;
+    let query := userOk dst (lit 0x10) (lit 0x1) check;
+    capacity (eq b (lit 0x0) (one dst a) query) (fun (m : Many) => both query (fun (h : Two) =>
+      span check m h (writable emit (fun (w : Writable) => leading tail w (entry w)))))
+
+# The single list entry is eight checked bytes of the selected unique ID.
+# MtRootLaw
+def LMR4 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (first : V -> V -> V -> V -> R)
+    (one : V -> V -> R)
+    (dst a : V)
+    (S : R -> Prop) (ok : V) (Writable : Prop)
+    (span : forall (k : V -> R), S (k ok) -> S (userOk dst (lit 0x8) (lit 0x1) k))
+    (writable : forall (r : R), (Writable -> S r) -> S (eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2)) r))
+    (entry : Writable -> S (write64 dst (lit 0x0) a (ret (lit 0x1)))),
+    S (JMS4o V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      userOk first one dst a)
+
+theorem MtRoot : LMR4 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (first : V -> V -> V -> V -> R)
+    (one : V -> V -> R)
+    (dst a : V)
+    (S : R -> Prop) (ok : V) (Writable : Prop)
+    (span : forall (k : V -> R), S (k ok) -> S (userOk dst (lit 0x8) (lit 0x1) k))
+    (writable : forall (r : R), (Writable -> S r) -> S (eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2)) r))
+    (entry : Writable -> S (write64 dst (lit 0x0) a (ret (lit 0x1)))) =>
+    let emit := write64 dst (lit 0x0) a (ret (lit 0x1));
+    span (fun (v : V) => eq v (lit 0x0) (ret (lit 0xfffffffffffffff2)) emit) (writable emit entry)
+
+# Only requested mount fields expose IDs. Both mounts are noatime; only proc is ro,nosuid,nodev,noexec.
+# MtIdentityLaw
+def LMI2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (mtCopy : V -> V -> (V -> R) -> R)
+    (mtExtra : V -> V -> V -> V -> (V -> R) -> R)
+    (mtText : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mount : V -> V -> V -> V -> R)
+    (ns : V -> V -> V -> V -> R)
+    (supported : V -> V -> V -> V -> R)
+    (strings : V -> V -> V -> V -> R)
+    (append : V -> V -> V -> V -> V -> V -> V -> R)
+    (finish : V -> V -> R)
+    (mtResult frame want id p : V)
+    (S : R -> Prop) (Chosen Child Parent : Prop)
+    (asked : forall (r : R), (Chosen -> S r) -> S (eq (band want (lit 0x2)) (lit 0x0) (ns frame want id p) r))
+    (ids : forall (r : R), Chosen -> S r -> S (write64 p (lit 0x28) id (write64 p (lit 0x30) (lit 0x80000001) r)))
+    (private : forall (r : R), Chosen -> S r -> S (write32 p (lit 0x3c) (lit 0x1) (write64 p (lit 0x48) (lit 0x40000) r)))
+    (classify : forall (a b : R), (Child -> S a) -> (Parent -> S b) -> S (eq id (lit 0x80000002) a b))
+    (sealed : Child -> S (write32 p (lit 0x38) (lit 0x2) (write64 p (lit 0x40) (lit 0x1f) (ns frame want id p))))
+    (ordinary : Parent -> S (write32 p (lit 0x38) (lit 0x1) (write64 p (lit 0x40) (lit 0x10) (ns frame want id p)))),
+    S (JMS5m V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      kZero mtCopy mtExtra mtText mount ns supported strings append finish mtResult frame want id p)
+
+theorem MtIdentity : LMI2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (mtCopy : V -> V -> (V -> R) -> R)
+    (mtExtra : V -> V -> V -> V -> (V -> R) -> R)
+    (mtText : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mount : V -> V -> V -> V -> R)
+    (ns : V -> V -> V -> V -> R)
+    (supported : V -> V -> V -> V -> R)
+    (strings : V -> V -> V -> V -> R)
+    (append : V -> V -> V -> V -> V -> V -> V -> R)
+    (finish : V -> V -> R)
+    (mtResult frame want id p : V)
+    (S : R -> Prop) (Chosen Child Parent : Prop)
+    (asked : forall (r : R), (Chosen -> S r) -> S (eq (band want (lit 0x2)) (lit 0x0) (ns frame want id p) r))
+    (ids : forall (r : R), Chosen -> S r -> S (write64 p (lit 0x28) id (write64 p (lit 0x30) (lit 0x80000001) r)))
+    (private : forall (r : R), Chosen -> S r -> S (write32 p (lit 0x3c) (lit 0x1) (write64 p (lit 0x48) (lit 0x40000) r)))
+    (classify : forall (a b : R), (Child -> S a) -> (Parent -> S b) -> S (eq id (lit 0x80000002) a b))
+    (sealed : Child -> S (write32 p (lit 0x38) (lit 0x2) (write64 p (lit 0x40) (lit 0x1f) (ns frame want id p))))
+    (ordinary : Parent -> S (write32 p (lit 0x38) (lit 0x1) (write64 p (lit 0x40) (lit 0x10) (ns frame want id p)))) =>
+    let next := ns frame want id p;
+    let root := write32 p (lit 0x38) (lit 0x1) (write64 p (lit 0x40) (lit 0x10) next);
+    let child := write32 p (lit 0x38) (lit 0x2) (write64 p (lit 0x40) (lit 0x1f) next);
+    let select := eq id (lit 0x80000002) child root;
+    let parent := write32 p (lit 0x3c) (lit 0x1) (write64 p (lit 0x48) (lit 0x40000) select);
+    asked (write64 p (lit 0x28) id (write64 p (lit 0x30) (lit 0x80000001) parent))
+      (fun (c : Chosen) => ids parent c (private select c (classify child root sealed ordinary)))
+
+# Read a canonical n-byte prefix, not necessarily a string. Given faithful
+# guard and load refinements, even the sixth byte requires both n > 5 and
+# a reset. A non-reset walk into /proc/self already crossed at /proc.
+# MtEdgeLaw
+def LME2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apiZone : V -> V -> V -> (V -> R) -> R)
+    (path n which reset : V)
+    (S : R -> Prop) (prefix c sep : V)
+    (Enabled Span Stem Proc Longer Restart : Prop)
+    (flag : forall (b : R), (Enabled -> S b) -> S (eq (band which (lit 0x100)) (lit 0x0) (ret (lit 0x0)) b))
+    (lookup : forall (k : V -> R), Enabled -> (forall (i : V), S (k i)) -> S (apiZone path n (sat (lit 0x1) reset) k))
+    (zone : forall (i : V) (b : R), Enabled -> S b -> S (eq i (lit 0x0) b (ret (lit 0x1))))
+    (size : forall (b : R), (Span -> S b) -> S (lt n (lit 0x5) (ret (lit 0x0)) b))
+    (first : forall (k : V -> R), Enabled -> Span -> S (k prefix) -> S (read32 path (lit 0x0) k))
+    (match4 : forall (a : R), (Stem -> S a) -> S (eq prefix (lit 0x6f72702f) a (ret (lit 0x0))))
+    (last : forall (k : V -> R), Span -> Stem -> S (k c) -> S (read8 path (lit 0x4) k))
+    (match5 : forall (a : R), (Proc -> S a) -> S (eq c (lit 0x63) a (ret (lit 0x0))))
+    (exact : forall (b : R), Enabled -> Span -> Stem -> Proc -> (Longer -> S b) -> S (eq n (lit 0x5) (ret (lit 0x1)) b))
+    (jump : forall (b : R), (Restart -> S b) -> S (eq reset (lit 0x0) (ret (lit 0x0)) b))
+    (tail : forall (k : V -> R), Span -> Longer -> Restart -> S (k sep) -> S (read8 path (lit 0x5) k))
+    (slash : Enabled -> Span -> Stem -> Proc -> Longer -> Restart ->
+      S (eq sep (lit 0x2f) (ret (lit 0x1)) (ret (lit 0x0)))),
+    S (PME3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 apiZone path n which reset)
+
+theorem MtEdge : LME2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apiZone : V -> V -> V -> (V -> R) -> R)
+    (path n which reset : V)
+    (S : R -> Prop) (prefix c sep : V)
+    (Enabled Span Stem Proc Longer Restart : Prop)
+    (flag : forall (b : R), (Enabled -> S b) -> S (eq (band which (lit 0x100)) (lit 0x0) (ret (lit 0x0)) b))
+    (lookup : forall (k : V -> R), Enabled -> (forall (i : V), S (k i)) -> S (apiZone path n (sat (lit 0x1) reset) k))
+    (zone : forall (i : V) (b : R), Enabled -> S b -> S (eq i (lit 0x0) b (ret (lit 0x1))))
+    (size : forall (b : R), (Span -> S b) -> S (lt n (lit 0x5) (ret (lit 0x0)) b))
+    (first : forall (k : V -> R), Enabled -> Span -> S (k prefix) -> S (read32 path (lit 0x0) k))
+    (match4 : forall (a : R), (Stem -> S a) -> S (eq prefix (lit 0x6f72702f) a (ret (lit 0x0))))
+    (last : forall (k : V -> R), Span -> Stem -> S (k c) -> S (read8 path (lit 0x4) k))
+    (match5 : forall (a : R), (Proc -> S a) -> S (eq c (lit 0x63) a (ret (lit 0x0))))
+    (exact : forall (b : R), Enabled -> Span -> Stem -> Proc -> (Longer -> S b) -> S (eq n (lit 0x5) (ret (lit 0x1)) b))
+    (jump : forall (b : R), (Restart -> S b) -> S (eq reset (lit 0x0) (ret (lit 0x0)) b))
+    (tail : forall (k : V -> R), Span -> Longer -> Restart -> S (k sep) -> S (read8 path (lit 0x5) k))
+    (slash : Enabled -> Span -> Stem -> Proc -> Longer -> Restart ->
+      S (eq sep (lit 0x2f) (ret (lit 0x1)) (ret (lit 0x0)))) =>
+    let z := lit 0x0;
+    let five := lit 0x5;
+    let pass := ret z;
+    let cross := ret (lit 0x1);
+    let classify := fun (x : V) => eq x (lit 0x2f) cross pass;
+    let next := read8 path five classify;
+    let under := eq reset z pass next;
+    let hit := eq n five cross under;
+    let complete := fun (x : V) => eq x (lit 0x63) hit pass;
+    let suffix := read8 path (lit 0x4) complete;
+    let probe := fun (x : V) => eq x (lit 0x6f72702f) suffix pass;
+    let read := read32 path z probe;
+    let ordinary := lt n five pass read;
+    let branch := fun (i : V) => eq i z ordinary cross;
+    flag (apiZone path n (sat (lit 0x1) reset) branch) (fun (enabled : Enabled) =>
+      lookup branch enabled (fun (i : V) => zone i ordinary enabled
+        (size read (fun (span : Span) =>
+        first probe enabled span (match4 suffix (fun (stem : Stem) =>
+          last complete span stem (match5 hit (fun (proc : Proc) =>
+            exact under enabled span stem proc (fun (longer : Longer) =>
+              jump next (fun (restart : Restart) =>
+                tail classify span longer restart (slash enabled span stem proc longer restart)))))))))))
+
+# Only shm and pts are under dev. Only the cgroup mount is under sys.
+# MtParentLaw
+def LMP11 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (minor : V)
+    (S : R -> Prop) (Other4 Other8 Other7 : Prop)
+    (shm : forall (b : R), (Other4 -> S b) -> S (eq minor (lit 0x4) (ret (lit 0x3)) b))
+    (pts : forall (b : R), Other4 -> (Other8 -> S b) -> S (eq minor (lit 0x8) (ret (lit 0x3)) b))
+    (group : forall (b : R), Other8 -> (Other7 -> S b) -> S (eq minor (lit 0x7) (ret (lit 0x6)) b))
+    (root : Other4 -> Other8 -> Other7 -> S (ret (lit 0x1))),
+    S (PApiParent V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      minor)
+
+theorem MtParent : LMP11 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (minor : V)
+    (S : R -> Prop) (Other4 Other8 Other7 : Prop)
+    (shm : forall (b : R), (Other4 -> S b) -> S (eq minor (lit 0x4) (ret (lit 0x3)) b))
+    (pts : forall (b : R), Other4 -> (Other8 -> S b) -> S (eq minor (lit 0x8) (ret (lit 0x3)) b))
+    (group : forall (b : R), Other8 -> (Other7 -> S b) -> S (eq minor (lit 0x7) (ret (lit 0x6)) b))
+    (root : Other4 -> Other8 -> Other7 -> S (ret (lit 0x1))) =>
+    let rootId := ret (lit 0x1);
+    let sys := eq minor (lit 0x7) (ret (lit 0x6)) rootId;
+    shm (eq minor (lit 0x8) (ret (lit 0x3)) sys) (fun (a : Other4) =>
+      pts sys a (fun (b : Other8) => group rootId b (root a b)))
+
+# After the common lower bound, reject IDs above pts except LSMT_ROOT.
+# MtPageLaw
+def LMP10 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (init : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (member : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (keep : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (mtResult dst count parent last reverse : V)
+    (S : R -> Prop) (Top Valid : Prop)
+    (root : forall (a b : R), (Top -> S a) -> S b -> S (eq parent (lit 0xffffffffffffffff) a b))
+    (limit : forall (b : R), (Valid -> S b) -> S (lt (lit 0x80000008) parent (ret (lit 0xfffffffffffffffe)) b))
+    (all : Top -> S (init dst count parent last reverse))
+    (below : Valid -> S (init dst count parent last reverse)),
+    S (PApiPage V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      bootActive kCopy mtParent userOk init scan member keep advance publish mtResult dst count parent last reverse)
+
+theorem MtPage : LMP10 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (init : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (member : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (keep : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (mtResult dst count parent last reverse : V)
+    (S : R -> Prop) (Top Valid : Prop)
+    (root : forall (a b : R), (Top -> S a) -> S b -> S (eq parent (lit 0xffffffffffffffff) a b))
+    (limit : forall (b : R), (Valid -> S b) -> S (lt (lit 0x80000008) parent (ret (lit 0xfffffffffffffffe)) b))
+    (all : Top -> S (init dst count parent last reverse))
+    (below : Valid -> S (init dst count parent last reverse)) =>
+    let start := init dst count parent last reverse;
+    root start (lt (lit 0x80000008) parent (ret (lit 0xfffffffffffffffe)) start) all (limit start below)
+
+# Both directions start with empty scratch at the inclusive endpoint.
+# MtFirstLaw
+def LMF : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (init : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (member : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (keep : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (mtResult dst count parent last reverse : V)
+    (S : R -> Prop) (Forward Reverse : Prop)
+    (order : forall (a b : R), (Forward -> S a) -> (Reverse -> S b) -> S (eq reverse (lit 0x0) a b))
+    (low : Forward -> S (scan dst count parent last reverse mtResult (lit 0x0) (lit 0x80000001)))
+    (high : Reverse -> S (scan dst count parent last reverse mtResult (lit 0x0) (lit 0x80000008))),
+    S (JApiInit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      bootActive kCopy mtParent userOk init scan member keep advance publish mtResult dst count parent last reverse)
+
+theorem MtFirst : LMF :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (init : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (member : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (keep : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (mtResult dst count parent last reverse : V)
+    (S : R -> Prop) (Forward Reverse : Prop)
+    (order : forall (a b : R), (Forward -> S a) -> (Reverse -> S b) -> S (eq reverse (lit 0x0) a b))
+    (low : Forward -> S (scan dst count parent last reverse mtResult (lit 0x0) (lit 0x80000001)))
+    (high : Reverse -> S (scan dst count parent last reverse mtResult (lit 0x0) (lit 0x80000008))) =>
+    let begin := scan dst count parent last reverse mtResult (lit 0x0);
+    order (begin (lit 0x80000001)) (begin (lit 0x80000008)) low high
+
+# No acceptance without scratch space, unfilled request and strict directional progress.
+# MtCursorLaw
+def LMC2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (init : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (member : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (keep : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (mtResult dst count parent last reverse buf used id : V)
+    (S : R -> Prop) (Space Room Start Forward Reverse Later Earlier : Prop)
+    (bound : forall (a : R), (Space -> S a) -> S (lt used (lit 0x40) a (publish dst buf used)))
+    (cap : forall (a : R), (Room -> S a) -> S (lt (shr used (lit 0x3)) count a (publish dst buf used)))
+    (zero : forall (a b : R), (Start -> S a) -> S b -> S (eq last (lit 0x0) a b))
+    (order : forall (a b : R), (Forward -> S a) -> (Reverse -> S b) -> S (eq reverse (lit 0x0) a b))
+    (after : forall (a : R), (Later -> S a) -> S (lt last id a (advance dst count parent last reverse buf used id)))
+    (before : forall (a : R), (Earlier -> S a) -> S (lt id last a (advance dst count parent last reverse buf used id)))
+    (first : Space -> Room -> Start -> S (member dst count parent last reverse buf used id))
+    (next : Space -> Room -> Forward -> Later -> S (member dst count parent last reverse buf used id))
+    (prev : Space -> Room -> Reverse -> Earlier -> S (member dst count parent last reverse buf used id)),
+    S (JApiScan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      bootActive kCopy mtParent userOk init scan member keep advance publish mtResult dst count parent last reverse buf used id)
+
+theorem MtCursor : LMC2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (init : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (member : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (keep : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (mtResult dst count parent last reverse buf used id : V)
+    (S : R -> Prop) (Space Room Start Forward Reverse Later Earlier : Prop)
+    (bound : forall (a : R), (Space -> S a) -> S (lt used (lit 0x40) a (publish dst buf used)))
+    (cap : forall (a : R), (Room -> S a) -> S (lt (shr used (lit 0x3)) count a (publish dst buf used)))
+    (zero : forall (a b : R), (Start -> S a) -> S b -> S (eq last (lit 0x0) a b))
+    (order : forall (a b : R), (Forward -> S a) -> (Reverse -> S b) -> S (eq reverse (lit 0x0) a b))
+    (after : forall (a : R), (Later -> S a) -> S (lt last id a (advance dst count parent last reverse buf used id)))
+    (before : forall (a : R), (Earlier -> S a) -> S (lt id last a (advance dst count parent last reverse buf used id)))
+    (first : Space -> Room -> Start -> S (member dst count parent last reverse buf used id))
+    (next : Space -> Room -> Forward -> Later -> S (member dst count parent last reverse buf used id))
+    (prev : Space -> Room -> Reverse -> Earlier -> S (member dst count parent last reverse buf used id)) =>
+    let candidate := member dst count parent last reverse buf used id;
+    let skip := advance dst count parent last reverse buf used id;
+    let fwd := lt last id candidate skip;
+    let back := lt id last candidate skip;
+    let choose := eq reverse (lit 0x0) fwd back;
+    let filter := eq last (lit 0x0) candidate choose;
+    bound (lt (shr used (lit 0x3)) count filter (publish dst buf used)) (fun (s : Space) =>
+      cap filter (fun (r : Room) => zero candidate choose (first s r)
+        (order fwd back (fun (f : Forward) => after candidate (next s r f))
+          (fun (b : Reverse) => before candidate (prev s r b)))))
+
+# Explicit parents exclude the root, then select every descendant or the matching direct children.
+# MtMemberLaw
+def LMM : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (init : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (member : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (keep : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (mtResult dst count parent last reverse buf used id : V)
+    (S : R -> Prop) (All Child Root : Prop) (Parent : V -> Prop)
+    (top : forall (a b : R), (All -> S a) -> S b -> S (eq parent (lit 0xffffffffffffffff) a b))
+    (exclude : forall (b : R), (Child -> S b) -> S (eq id (lit 0x80000001) (advance dst count parent last reverse buf used id) b))
+    (base : forall (a b : R), (Root -> S a) -> S b -> S (eq parent (lit 0x80000001) a b))
+    (lookup : forall (k : V -> R), (forall (p : V), S (k p)) -> S (mtParent (sat id (lit 0x80000000)) k))
+    (match : forall (p : V) (a : R), (Parent p -> S a) -> S (eq parent (plus p (lit 0x80000000)) a (advance dst count parent last reverse buf used id)))
+    (all : All -> S (keep dst count parent last reverse buf used id))
+    (below : Child -> Root -> S (keep dst count parent last reverse buf used id))
+    (direct : forall (p : V), Child -> Parent p -> S (keep dst count parent last reverse buf used id)),
+    S (JApiMember V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      bootActive kCopy mtParent userOk init scan member keep advance publish mtResult dst count parent last reverse buf used id)
+
+theorem MtMember : LMM :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (init : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (member : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (keep : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (mtResult dst count parent last reverse buf used id : V)
+    (S : R -> Prop) (All Child Root : Prop) (Parent : V -> Prop)
+    (top : forall (a b : R), (All -> S a) -> S b -> S (eq parent (lit 0xffffffffffffffff) a b))
+    (exclude : forall (b : R), (Child -> S b) -> S (eq id (lit 0x80000001) (advance dst count parent last reverse buf used id) b))
+    (base : forall (a b : R), (Root -> S a) -> S b -> S (eq parent (lit 0x80000001) a b))
+    (lookup : forall (k : V -> R), (forall (p : V), S (k p)) -> S (mtParent (sat id (lit 0x80000000)) k))
+    (match : forall (p : V) (a : R), (Parent p -> S a) -> S (eq parent (plus p (lit 0x80000000)) a (advance dst count parent last reverse buf used id)))
+    (all : All -> S (keep dst count parent last reverse buf used id))
+    (below : Child -> Root -> S (keep dst count parent last reverse buf used id))
+    (direct : forall (p : V), Child -> Parent p -> S (keep dst count parent last reverse buf used id)) =>
+    let add := keep dst count parent last reverse buf used id;
+    let skip := advance dst count parent last reverse buf used id;
+    let compare := fun (p : V) => eq parent (plus p (lit 0x80000000)) add skip;
+    let probe := mtParent (sat id (lit 0x80000000)) compare;
+    let select := eq parent (lit 0x80000001) add probe;
+    top add (eq id (lit 0x80000001) skip select) all (exclude select (fun (c : Child) =>
+      base add probe (below c) (lookup compare (fun (p : V) => match p add (direct p c)))))
+
+# One accepted ID consumes exactly one aligned scratch slot.
+# MtKeepLaw
+def LMK : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (init : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (member : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (keep : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (mtResult dst count parent last reverse buf used id : V)
+    (S : R -> Prop) (Written : Prop)
+    (skip : S (advance dst count parent last reverse buf used id))
+    (active : forall (k : V -> R), (forall (v : V), S (k v)) -> S (bootActive (sat id (lit 0x80000001)) k))
+    (guard : forall (v : V) (a b : R), S a -> S b -> S (eq v (lit 0x0) a b))
+    (put : forall (r : R), (Written -> S r) -> S (write64 (plus buf used) (lit 0x0) id r))
+    (next : Written -> S (advance dst count parent last reverse buf (plus used (lit 0x8)) id)),
+    S (JApiKeep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      bootActive kCopy mtParent userOk init scan member keep advance publish mtResult dst count parent last reverse buf used id)
+
+theorem MtKeep : LMK :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (init : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (member : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (keep : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (mtResult dst count parent last reverse buf used id : V)
+    (S : R -> Prop) (Written : Prop)
+    (skip : S (advance dst count parent last reverse buf used id))
+    (active : forall (k : V -> R), (forall (v : V), S (k v)) -> S (bootActive (sat id (lit 0x80000001)) k))
+    (guard : forall (v : V) (a b : R), S a -> S b -> S (eq v (lit 0x0) a b))
+    (put : forall (r : R), (Written -> S r) -> S (write64 (plus buf used) (lit 0x0) id r))
+    (next : Written -> S (advance dst count parent last reverse buf (plus used (lit 0x8)) id)) =>
+    let more := advance dst count parent last reverse buf (plus used (lit 0x8)) id;
+    let emit := write64 (plus buf used) (lit 0x0) id more;
+    let omit := advance dst count parent last reverse buf used id;
+    active (fun (v : V) => eq v (lit 0x0) omit emit) (fun (v : V) => guard v omit emit skip (put more next))
+
+# Stop before leaving the interval. Otherwise move exactly one ID without changing the output count.
+# MtStepLaw
+def LMS10 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (init : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (member : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (keep : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (mtResult dst count parent last reverse buf used id : V)
+    (S : R -> Prop) (Forward Reverse Below Above : Prop)
+    (order : forall (a b : R), (Forward -> S a) -> (Reverse -> S b) -> S (eq reverse (lit 0x0) a b))
+    (end : forall (b : R), (Below -> S b) -> S (eq id (lit 0x80000008) (publish dst buf used) b))
+    (start : forall (b : R), (Above -> S b) -> S (eq id (lit 0x80000001) (publish dst buf used) b))
+    (up : Forward -> Below -> S (scan dst count parent last reverse buf used (plus id (lit 0x1))))
+    (down : Reverse -> Above -> S (scan dst count parent last reverse buf used (sat id (lit 0x1)))),
+    S (JApiAdvance V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      bootActive kCopy mtParent userOk init scan member keep advance publish mtResult dst count parent last reverse buf used id)
+
+theorem MtStep : LMS10 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (init : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (member : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (keep : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (mtResult dst count parent last reverse buf used id : V)
+    (S : R -> Prop) (Forward Reverse Below Above : Prop)
+    (order : forall (a b : R), (Forward -> S a) -> (Reverse -> S b) -> S (eq reverse (lit 0x0) a b))
+    (end : forall (b : R), (Below -> S b) -> S (eq id (lit 0x80000008) (publish dst buf used) b))
+    (start : forall (b : R), (Above -> S b) -> S (eq id (lit 0x80000001) (publish dst buf used) b))
+    (up : Forward -> Below -> S (scan dst count parent last reverse buf used (plus id (lit 0x1))))
+    (down : Reverse -> Above -> S (scan dst count parent last reverse buf used (sat id (lit 0x1)))) =>
+    let next := scan dst count parent last reverse buf used (plus id (lit 0x1));
+    let prev := scan dst count parent last reverse buf used (sat id (lit 0x1));
+    let done := publish dst buf used;
+    order (eq id (lit 0x80000008) done next) (eq id (lit 0x80000001) done prev)
+      (fun (f : Forward) => end next (up f)) (fun (r : Reverse) => start prev (down r))
+
+# The full write span must be nonempty and validated before any output.
+# MtPublishLaw
+def LMP9 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (init : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (member : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (keep : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (mtResult dst buf used : V)
+    (S : R -> Prop) (Nonempty Writable : Prop) (ok : V)
+    (zero : forall (b : R), (Nonempty -> S b) -> S (eq used (lit 0x0) (ret (lit 0x0)) b))
+    (check : forall (k : V -> R), Nonempty -> S (k ok) -> S (userOk dst used (lit 0x1) k))
+    (valid : forall (b : R), (Writable -> S b) -> S (eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2)) b))
+    (copy : Nonempty -> Writable -> S (kCopy dst buf used (fun (x : V) => ret (shr used (lit 0x3))))),
+    S (JApiPublish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      bootActive kCopy mtParent userOk init scan member keep advance publish mtResult dst buf used)
+
+theorem MtPublish : LMP9 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (init : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (member : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (keep : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (mtResult dst buf used : V)
+    (S : R -> Prop) (Nonempty Writable : Prop) (ok : V)
+    (zero : forall (b : R), (Nonempty -> S b) -> S (eq used (lit 0x0) (ret (lit 0x0)) b))
+    (check : forall (k : V -> R), Nonempty -> S (k ok) -> S (userOk dst used (lit 0x1) k))
+    (valid : forall (b : R), (Writable -> S b) -> S (eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2)) b))
+    (copy : Nonempty -> Writable -> S (kCopy dst buf used (fun (x : V) => ret (shr used (lit 0x3))))) =>
+    let send := kCopy dst buf used (fun (x : V) => ret (shr used (lit 0x3)));
+    let branch := fun (t : V) => eq t (lit 0x0) (ret (lit 0xfffffffffffffff2)) send;
+    zero (userOk dst used (lit 0x1) branch) (fun (n : Nonempty) => check branch n (valid send (copy n)))
+
+# On the live BY_FD path, carry the requested fields and full index into the unique ID.
+# MtDescriptorLaw
+def LMD2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (fdLookup : V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (mntProc : V -> (V -> R) -> R)
+    (mtList : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mtStat : V -> V -> V -> (V -> R) -> R)
+    (byId : V -> V -> V -> V -> V -> V -> V -> R)
+    (selected : V -> V -> V -> V -> V -> R)
+    (stat : V -> V -> V -> R)
+    (mtReq frame nr flags : V)
+    (S : R -> Prop) (id want fd ns desc node index : V)
+    (arg : forall (k : V -> R), S (k id) -> S (read64 mtReq (lit 0x8) k))
+    (mask : forall (k : V -> R), S (k want) -> S (read64 mtReq (lit 0x10) k))
+    (handle : forall (k : V -> R), S (k fd) -> S (read32 mtReq (lit 0x4) k))
+    (space : forall (k : V -> R), S (k ns) -> S (read64 mtReq (lit 0x18) k))
+    (query : forall (a b : R), S b -> S (eq nr (lit 0x1ca) a b))
+    (byFd : forall (a b : R), S b -> S (eq flags (lit 0x0) a b))
+    (noId : forall (a : R), S a -> S (eq id (lit 0x0) a (ret (lit 0xffffffffffffffea))))
+    (noNs : forall (a : R), S a -> S (eq ns (lit 0x0) a (ret (lit 0xffffffffffffffea))))
+    (lookup : forall (k : V -> R), S (k desc) -> S (fdLookup fd k))
+    (valid : forall (b : R), S b -> S (eq desc (lit 0x0) (ret (lit 0xfffffffffffffff7)) b))
+    (file : forall (k : V -> R), S (k node) -> S (read64 desc (lit 0x0) k))
+    (live : forall (b : R), S b -> S (eq node (lit 0x0) (ret (lit 0xffffffffffffffa1)) b))
+    (zone : forall (k : V -> R), S (k index) -> S (mntProc node k))
+    (send : S (stat frame want (plus index (lit 0x80000001)))),
+    S (PMQ V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      bootActive fdLookup imageUid mntProc mtList mtStat byId selected stat mtReq frame nr flags)
+
+theorem MtDescriptor : LMD2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (fdLookup : V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (mntProc : V -> (V -> R) -> R)
+    (mtList : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mtStat : V -> V -> V -> (V -> R) -> R)
+    (byId : V -> V -> V -> V -> V -> V -> V -> R)
+    (selected : V -> V -> V -> V -> V -> R)
+    (stat : V -> V -> V -> R)
+    (mtReq frame nr flags : V)
+    (S : R -> Prop) (id want fd ns desc node index : V)
+    (arg : forall (k : V -> R), S (k id) -> S (read64 mtReq (lit 0x8) k))
+    (mask : forall (k : V -> R), S (k want) -> S (read64 mtReq (lit 0x10) k))
+    (handle : forall (k : V -> R), S (k fd) -> S (read32 mtReq (lit 0x4) k))
+    (space : forall (k : V -> R), S (k ns) -> S (read64 mtReq (lit 0x18) k))
+    (query : forall (a b : R), S b -> S (eq nr (lit 0x1ca) a b))
+    (byFd : forall (a b : R), S b -> S (eq flags (lit 0x0) a b))
+    (noId : forall (a : R), S a -> S (eq id (lit 0x0) a (ret (lit 0xffffffffffffffea))))
+    (noNs : forall (a : R), S a -> S (eq ns (lit 0x0) a (ret (lit 0xffffffffffffffea))))
+    (lookup : forall (k : V -> R), S (k desc) -> S (fdLookup fd k))
+    (valid : forall (b : R), S b -> S (eq desc (lit 0x0) (ret (lit 0xfffffffffffffff7)) b))
+    (file : forall (k : V -> R), S (k node) -> S (read64 desc (lit 0x0) k))
+    (live : forall (b : R), S b -> S (eq node (lit 0x0) (ret (lit 0xffffffffffffffa1)) b))
+    (zone : forall (k : V -> R), S (k index) -> S (mntProc node k))
+    (send : S (stat frame want (plus index (lit 0x80000001)))) =>
+    let z := lit 0x0;
+    let bad := ret (lit 0xffffffffffffffea);
+    let output := fun (w i : V) => stat frame w (plus i (lit 0x80000001));
+    let classify := fun (w v : V) => eq v z (ret (lit 0xffffffffffffffa1)) (mntProc v (output w));
+    let read := fun (w d : V) => eq d z (ret (lit 0xfffffffffffffff7)) (read64 d z (classify w));
+    let access := fun (i w f n : V) => eq i z (eq n z (fdLookup f (read w)) bad) bad;
+    let other := fun (i w f n : V) => byId frame nr flags i w f n;
+    let select := fun (i w f n : V) => eq nr (lit 0x1ca) (other i w f n)
+      (eq flags z (other i w f n) (access i w f n));
+    let readNs := fun (i w f : V) => read64 mtReq (lit 0x18) (select i w f);
+    let readFd := fun (i w : V) => read32 mtReq (lit 0x4) (readNs i w);
+    let readMask := fun (i : V) => read64 mtReq (lit 0x10) (readFd i);
+    let fallback := other id want fd ns;
+    let run := access id want fd ns;
+    arg readMask (mask (readFd id) (handle (readNs id want) (space (select id want fd)
+      (query fallback (eq flags z fallback run) (byFd fallback run
+        (noId (eq ns z (fdLookup fd (read want)) bad) (noNs (fdLookup fd (read want))
+          (lookup (read want) (valid (read64 desc z (classify want))
+            (file (classify want) (live (mntProc node (output want)) (zone (output want) send))))))))))))
+
+# Stat admits the extended interval only on root images. List preserves parent, cursor and direction.
+# MtSelectLaw
+def LMS9 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (fdLookup : V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (mntProc : V -> (V -> R) -> R)
+    (mtList : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mtStat : V -> V -> V -> (V -> R) -> R)
+    (byId : V -> V -> V -> V -> V -> V -> V -> R)
+    (selected : V -> V -> V -> V -> V -> R)
+    (stat : V -> V -> V -> R)
+    (mtReq frame nr flags id param : V)
+    (S : R -> Prop) (List Base Extra Root : Prop)
+    (active : forall (k : V -> R), (forall (v : V), S (k v)) -> S (bootActive (sat id (lit 0x80000001)) k))
+    (guard : forall (v : V) (a : R), S a -> S (eq v (lit 0x0) (ret (lit 0xfffffffffffffffe)) a))
+    (kind : forall (a b : R), (List -> S a) -> S b -> S (eq nr (lit 0x1ca) a b))
+    (range : forall (a b : R), S a -> (Base -> S b) -> S (lt (lit 0x80000002) id a b))
+    (bound : forall (b : R), (Extra -> S b) -> S (lt (lit 0x80000008) id (ret (lit 0xfffffffffffffffe)) b))
+    (image : forall (k : V -> R), (forall (u : V), S (k u)) -> S (imageUid k))
+    (root : forall (u : V) (a : R), (Root -> S a) -> S (eq u (lit 0x0) a (ret (lit 0xfffffffffffffffe))))
+    (basic : Base -> S (stat frame param id))
+    (extra : Extra -> Root -> S (stat frame param id))
+    (dest : forall (k : V -> R), (forall (d : V), S (k d)) -> S (read64 frame (lit 0x50) k))
+    (capacity : forall (k : V -> R), (forall (n : V), S (k n)) -> S (read64 frame (lit 0x58) k))
+    (page : forall (d n : V), List -> S (mtList d n id param flags ret)),
+    S (JMQs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      bootActive fdLookup imageUid mntProc mtList mtStat byId selected stat mtReq frame nr flags id param)
+
+theorem MtSelect : LMS9 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bootActive : V -> (V -> R) -> R)
+    (fdLookup : V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
+    (mntProc : V -> (V -> R) -> R)
+    (mtList : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mtStat : V -> V -> V -> (V -> R) -> R)
+    (byId : V -> V -> V -> V -> V -> V -> V -> R)
+    (selected : V -> V -> V -> V -> V -> R)
+    (stat : V -> V -> V -> R)
+    (mtReq frame nr flags id param : V)
+    (S : R -> Prop) (List Base Extra Root : Prop)
+    (active : forall (k : V -> R), (forall (v : V), S (k v)) -> S (bootActive (sat id (lit 0x80000001)) k))
+    (guard : forall (v : V) (a : R), S a -> S (eq v (lit 0x0) (ret (lit 0xfffffffffffffffe)) a))
+    (kind : forall (a b : R), (List -> S a) -> S b -> S (eq nr (lit 0x1ca) a b))
+    (range : forall (a b : R), S a -> (Base -> S b) -> S (lt (lit 0x80000002) id a b))
+    (bound : forall (b : R), (Extra -> S b) -> S (lt (lit 0x80000008) id (ret (lit 0xfffffffffffffffe)) b))
+    (image : forall (k : V -> R), (forall (u : V), S (k u)) -> S (imageUid k))
+    (root : forall (u : V) (a : R), (Root -> S a) -> S (eq u (lit 0x0) a (ret (lit 0xfffffffffffffffe))))
+    (basic : Base -> S (stat frame param id))
+    (extra : Extra -> Root -> S (stat frame param id))
+    (dest : forall (k : V -> R), (forall (d : V), S (k d)) -> S (read64 frame (lit 0x50) k))
+    (capacity : forall (k : V -> R), (forall (n : V), S (k n)) -> S (read64 frame (lit 0x58) k))
+    (page : forall (d n : V), List -> S (mtList d n id param flags ret)) =>
+    let send := stat frame param id;
+    let missing := ret (lit 0xfffffffffffffffe);
+    let gate := fun (u : V) => eq u (lit 0x0) send missing;
+    let extended := lt (lit 0x80000008) id missing (imageUid gate);
+    let list := fun (d n : V) => mtList d n id param flags ret;
+    let count := fun (d : V) => read64 frame (lit 0x58) (list d);
+    let route := eq nr (lit 0x1ca) (read64 frame (lit 0x50) count) (lt (lit 0x80000002) id extended send);
+    active (fun (v : V) => eq v (lit 0x0) missing route) (fun (v : V) => guard v route (
+    kind (read64 frame (lit 0x50) count) (lt (lit 0x80000002) id extended send)
+      (fun (q : List) => dest count (fun (d : V) => capacity (list d) (fun (n : V) => page d n q)))
+      (range extended send (bound (imageUid gate) (fun (e : Extra) =>
+        image gate (fun (u : V) => root u send (extra e)))) basic)))
+
+# Only IDs above proc use fixed-field stat. For this branch pass the original mask and private result buffer.
+# MtExtendedLaw
+def LME3 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (mtCopy : V -> V -> (V -> R) -> R)
+    (mtExtra : V -> V -> V -> V -> (V -> R) -> R)
+    (mtText : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mount : V -> V -> V -> V -> R)
+    (ns : V -> V -> V -> V -> R)
+    (supported : V -> V -> V -> V -> R)
+    (strings : V -> V -> V -> V -> R)
+    (append : V -> V -> V -> V -> V -> V -> V -> R)
+    (finish : V -> V -> R)
+    (mtResult frame want id : V)
+    (S : R -> Prop) (extended : forall (a b : R), S a -> S (lt (lit 0x80000002) id a b))
+    (describe : S (mtExtra frame want id mtResult ret)),
+    S (PMS8 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      kZero mtCopy mtExtra mtText mount ns supported strings append finish mtResult frame want id)
+
+theorem MtExtended : LME3 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (mtCopy : V -> V -> (V -> R) -> R)
+    (mtExtra : V -> V -> V -> V -> (V -> R) -> R)
+    (mtText : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (mount : V -> V -> V -> V -> R)
+    (ns : V -> V -> V -> V -> R)
+    (supported : V -> V -> V -> V -> R)
+    (strings : V -> V -> V -> V -> R)
+    (append : V -> V -> V -> V -> V -> V -> V -> R)
+    (finish : V -> V -> R)
+    (mtResult frame want id : V)
+    (S : R -> Prop) (extended : forall (a b : R), S a -> S (lt (lit 0x80000002) id a b))
+    (describe : S (mtExtra frame want id mtResult ret)) =>
+    let p := mtResult;
+    let next := mount frame want id p;
+    let tmpfs := write32 p (lit 0x14) (lit 0x1) (write64 p (lit 0x18) (lit 0x1021994) next);
+    let proc := write32 p (lit 0x14) (lit 0x2) (write64 p (lit 0x18) (lit 0x9fa0)
+      (write32 p (lit 0x20) (lit 0x1) next));
+    let details := eq (band want (lit 0x1)) (lit 0x0) next (eq id (lit 0x80000002) proc tmpfs);
+    let ordinary := kZero p (lit 0x220) (fun (x : V) => write64 p (lit 0x8) (band want (lit 0x127f)) details);
+    extended (mtExtra frame want id p ret) ordinary describe
+
+# Clear the whole buffer and restrict returned bits before any requested superblock fields.
+# MtSuperLaw
+def LMS8 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (mtCopy : V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (basic : V -> V -> V -> V -> V -> R)
+    (namespace : V -> V -> V -> R)
+    (support : V -> V -> V -> R)
+    (frame want id p : V)
+    (S : R -> Prop) (Clean Header Asked : Prop)
+    (clear : forall (k : V -> R), (forall (x : V), Clean -> S (k x)) -> S (kZero p (lit 0x220) k))
+    (size : forall (r : R), Clean -> S r -> S (write32 p (lit 0x0) (lit 0x200) r))
+    (mask : forall (r : R), Clean -> (Header -> S r) -> S (write64 p (lit 0x8) (band want (lit 0x1047)) r))
+    (basicOnly : Header -> S (basic frame want id p (sat id (lit 0x80000000))))
+    (request : forall (a b : R), S a -> (Asked -> S b) -> S (eq (band want (lit 0x1)) (lit 0x0) a b))
+    (dev : forall (r : R), Asked -> S r -> S (write32 p (lit 0x14) (sat id (lit 0x80000000)) r))
+    (group : forall (a b : R), Asked -> S a -> S b -> S (eq (sat id (lit 0x80000000)) (lit 0x7) (write64 p (lit 0x18) (lit 0x63677270) a) b))
+    (pts : forall (a b : R), Asked -> S a -> S b -> S (eq (sat id (lit 0x80000000)) (lit 0x8) (write64 p (lit 0x18) (lit 0x1cd1) a) b))
+    (tmpfs : forall (r : R), Asked -> S r -> S (write64 p (lit 0x18) (lit 0x1021994) r))
+    (ro : forall (r : R), Asked -> S r -> S (eq (sat id (lit 0x80000000)) (lit 0x6) (write32 p (lit 0x20) (lit 0x1) r) r)),
+    S (PApiExtra V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      kZero mtCopy mtParent basic namespace support frame want id p)
+
+theorem MtSuper : LMS8 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (mtCopy : V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (basic : V -> V -> V -> V -> V -> R)
+    (namespace : V -> V -> V -> R)
+    (support : V -> V -> V -> R)
+    (frame want id p : V)
+    (S : R -> Prop) (Clean Header Asked : Prop)
+    (clear : forall (k : V -> R), (forall (x : V), Clean -> S (k x)) -> S (kZero p (lit 0x220) k))
+    (size : forall (r : R), Clean -> S r -> S (write32 p (lit 0x0) (lit 0x200) r))
+    (mask : forall (r : R), Clean -> (Header -> S r) -> S (write64 p (lit 0x8) (band want (lit 0x1047)) r))
+    (basicOnly : Header -> S (basic frame want id p (sat id (lit 0x80000000))))
+    (request : forall (a b : R), S a -> (Asked -> S b) -> S (eq (band want (lit 0x1)) (lit 0x0) a b))
+    (dev : forall (r : R), Asked -> S r -> S (write32 p (lit 0x14) (sat id (lit 0x80000000)) r))
+    (group : forall (a b : R), Asked -> S a -> S b -> S (eq (sat id (lit 0x80000000)) (lit 0x7) (write64 p (lit 0x18) (lit 0x63677270) a) b))
+    (pts : forall (a b : R), Asked -> S a -> S b -> S (eq (sat id (lit 0x80000000)) (lit 0x8) (write64 p (lit 0x18) (lit 0x1cd1) a) b))
+    (tmpfs : forall (r : R), Asked -> S r -> S (write64 p (lit 0x18) (lit 0x1021994) r))
+    (ro : forall (r : R), Asked -> S r -> S (eq (sat id (lit 0x80000000)) (lit 0x6) (write32 p (lit 0x20) (lit 0x1) r) r)) =>
+    let m := sat id (lit 0x80000000);
+    let next := basic frame want id p m;
+    let flags := eq m (lit 0x6) (write32 p (lit 0x20) (lit 0x1) next) next;
+    let ram := write64 p (lit 0x18) (lit 0x1021994) flags;
+    let terminal := eq m (lit 0x8) (write64 p (lit 0x18) (lit 0x1cd1) next) ram;
+    let kind := eq m (lit 0x7) (write64 p (lit 0x18) (lit 0x63677270) next) terminal;
+    let sb := write32 p (lit 0x14) m kind;
+    let select := eq (band want (lit 0x1)) (lit 0x0) next sb;
+    let header := write64 p (lit 0x8) (band want (lit 0x1047)) select;
+    clear (fun (x : V) => write32 p (lit 0x0) (lit 0x200) header) (fun (x : V) (c : Clean) =>
+      size header c (mask select c (fun (h : Header) => request next sb (basicOnly h) (fun (q : Asked) =>
+        dev kind q (group next terminal q (basicOnly h) (pts next ram q (basicOnly h)
+          (tmpfs flags q (ro next q (basicOnly h)))))))))
+
+# One parent lookup supplies both ID formats. Attribute slot is the zero-based index times eight bits.
+# MtPrivateLaw
+def LMP8 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (mtCopy : V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (basic : V -> V -> V -> V -> V -> R)
+    (namespace : V -> V -> V -> R)
+    (support : V -> V -> V -> R)
+    (frame want id p minor : V)
+    (S : R -> Prop) (Requested : Prop) (Parent : V -> Prop)
+    (request : forall (b : R), (Requested -> S b) -> S (eq (band want (lit 0x2)) (lit 0x0) (namespace frame want p) b))
+    (lookup : forall (k : V -> R), Requested -> (forall (v : V), Parent v -> S (k v)) -> S (mtParent minor k))
+    (ids : forall (v : V) (r : R), Parent v -> S r -> S (write64 p (lit 0x28) id (write64 p (lit 0x30) (plus v (lit 0x80000000)) r)))
+    (legacy : forall (v : V) (r : R), Parent v -> S r -> S (write32 p (lit 0x38) minor (write32 p (lit 0x3c) v r)))
+    (attr : forall (r : R), Requested -> S r -> S (write64 p (lit 0x40)
+      (band (shr (lit 0x121e1f1616121f10) (shl (sat minor (lit 0x1)) (lit 0x3))) (lit 0xff)) r))
+    (private : Requested -> S (write64 p (lit 0x48) (lit 0x40000) (namespace frame want p))),
+    S (JApiBasic V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      kZero mtCopy mtParent basic namespace support frame want id p minor)
+
+theorem MtPrivate : LMP8 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (mtCopy : V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (basic : V -> V -> V -> V -> V -> R)
+    (namespace : V -> V -> V -> R)
+    (support : V -> V -> V -> R)
+    (frame want id p minor : V)
+    (S : R -> Prop) (Requested : Prop) (Parent : V -> Prop)
+    (request : forall (b : R), (Requested -> S b) -> S (eq (band want (lit 0x2)) (lit 0x0) (namespace frame want p) b))
+    (lookup : forall (k : V -> R), Requested -> (forall (v : V), Parent v -> S (k v)) -> S (mtParent minor k))
+    (ids : forall (v : V) (r : R), Parent v -> S r -> S (write64 p (lit 0x28) id (write64 p (lit 0x30) (plus v (lit 0x80000000)) r)))
+    (legacy : forall (v : V) (r : R), Parent v -> S r -> S (write32 p (lit 0x38) minor (write32 p (lit 0x3c) v r)))
+    (attr : forall (r : R), Requested -> S r -> S (write64 p (lit 0x40)
+      (band (shr (lit 0x121e1f1616121f10) (shl (sat minor (lit 0x1)) (lit 0x3))) (lit 0xff)) r))
+    (private : Requested -> S (write64 p (lit 0x48) (lit 0x40000) (namespace frame want p))) =>
+    let propagation := write64 p (lit 0x48) (lit 0x40000) (namespace frame want p);
+    let shift := shl (sat minor (lit 0x1)) (lit 0x3);
+    let fields := write64 p (lit 0x40) (band (shr (lit 0x121e1f1616121f10) shift) (lit 0xff)) propagation;
+    let old := fun (v : V) => write32 p (lit 0x38) minor (write32 p (lit 0x3c) v fields);
+    let pair := fun (v : V) => write64 p (lit 0x28) id (write64 p (lit 0x30) (plus v (lit 0x80000000)) (old v));
+    request (mtParent minor pair) (fun (q : Requested) => lookup pair q (fun (v : V) (h : Parent v) =>
+      ids v (old v) h (legacy v fields h (attr propagation q (private q)))))
+
+# Write the fixed namespace field only if explicitly selected.
+# MtNamespaceLaw
+def LMN2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (mtCopy : V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (basic : V -> V -> V -> V -> V -> R)
+    (namespace : V -> V -> V -> R)
+    (support : V -> V -> V -> R)
+    (frame want p : V)
+    (S : R -> Prop) (Asked : Prop)
+    (request : forall (a b : R), S a -> (Asked -> S b) -> S (eq (band want (lit 0x40)) (lit 0x0) a b))
+    (pass : S (support frame want p))
+    (field : forall (r : R), Asked -> S r -> S (write64 p (lit 0x70) (lit 0x100000001) r)),
+    S (JApiNamespace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      kZero mtCopy mtParent basic namespace support frame want p)
+
+theorem MtNamespace : LMN2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (mtCopy : V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (basic : V -> V -> V -> V -> V -> R)
+    (namespace : V -> V -> V -> R)
+    (support : V -> V -> V -> R)
+    (frame want p : V)
+    (S : R -> Prop) (Asked : Prop)
+    (request : forall (a b : R), S a -> (Asked -> S b) -> S (eq (band want (lit 0x40)) (lit 0x0) a b))
+    (pass : S (support frame want p))
+    (field : forall (r : R), Asked -> S r -> S (write64 p (lit 0x70) (lit 0x100000001) r)) =>
+    let next := support frame want p;
+    request next (write64 p (lit 0x70) (lit 0x100000001) next) pass (fun (q : Asked) => field next q pass)
+
+# Write the fixed support field only if explicitly selected.
+# MtSupportLaw
+def LMS7 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (mtCopy : V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (basic : V -> V -> V -> V -> V -> R)
+    (namespace : V -> V -> V -> R)
+    (support : V -> V -> V -> R)
+    (frame want p : V)
+    (S : R -> Prop) (Asked : Prop)
+    (request : forall (a b : R), S a -> (Asked -> S b) -> S (eq (band want (lit 0x1000)) (lit 0x0) a b))
+    (pass : S (mtCopy frame p ret))
+    (field : forall (r : R), Asked -> S r -> S (write64 p (lit 0x90) (lit 0x1047) r)),
+    S (JApiSupport V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      kZero mtCopy mtParent basic namespace support frame want p)
+
+theorem MtSupport : LMS7 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (mtCopy : V -> V -> (V -> R) -> R)
+    (mtParent : V -> (V -> R) -> R)
+    (basic : V -> V -> V -> V -> V -> R)
+    (namespace : V -> V -> V -> R)
+    (support : V -> V -> V -> R)
+    (frame want p : V)
+    (S : R -> Prop) (Asked : Prop)
+    (request : forall (a b : R), S a -> (Asked -> S b) -> S (eq (band want (lit 0x1000)) (lit 0x0) a b))
+    (pass : S (mtCopy frame p ret))
+    (field : forall (r : R), Asked -> S r -> S (write64 p (lit 0x90) (lit 0x1047) r)) =>
+    let next := mtCopy frame p ret;
+    request next (write64 p (lit 0x90) (lit 0x1047) next) pass (fun (q : Asked) => field next q pass)

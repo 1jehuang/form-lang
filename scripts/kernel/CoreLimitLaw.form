@@ -1,0 +1,192 @@
+import Frame
+import PlatformFlow
+
+def CoreHex0 : W64 := 0x0
+def CoreHex10 : W64 := 0x10
+def CoreHex8 : W64 := 0x8
+def CoreHex1 : W64 := 0x1
+def CoreHexe : W64 := 0xe
+def CoreHex5c0 : W64 := 0x5c0
+def CoreHex5c8 : W64 := 0x5c8
+def CoreHex5d0 : W64 := 0x5d0
+def CoreHexffffffffffffffff : W64 := 0xffffffffffffffff
+def CoreHex3 : W64 := 0x3
+def CoreHex16 : W64 := 0x16
+
+# Consecutive cells within the inherited leader range. The first field
+# follows procCapture, the last ends before signal state at 2048.
+layout CoreBank at 1472 where soft : 8; hard : 8; valid : 8
+theorem CoreSoft : At CoreBank_soft 1472 := by rfl
+theorem CoreHard : At CoreBank_hard 1480 := by rfl
+theorem CoreValid : At CoreBank_valid 1488 := by rfl
+theorem CoreBoundary : At CoreBank_size 1496 := by rfl
+
+# The legacy pair needs RSI, while prlimit takes two optional pointers.
+# No fallback is constrained. The resource and pid are low 32-bit IDs.
+# CoreRouteLaw
+def LCR2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (wrap band : V -> V -> V)
+    (core : V -> V -> V -> (V -> R) -> R) (nr a b c d : V)
+    (get set pr other : R) (P : R -> Prop),
+  let zero := lit CoreHex0;
+  let key := band a (lit 0xffffffff);
+  let call := fun (pid input output : V) => core pid input output (fun (rc : V) => ret rc);
+  let legacy := fun (action fallback : R) => eq b zero (ret (wrap zero (lit CoreHexe)))
+    (eq key (lit 0x4) action fallback);
+  let exchange := eq (band b (lit 0xffffffff)) (lit 0x4) (call key c d) pr;
+  let expected := eq nr (lit 0x61) (legacy (call zero zero b) get)
+    (eq nr (lit 0xa0) (legacy (call zero b zero) set) (eq nr (lit 0x12e) exchange other));
+  P expected -> P (CoreRoutes V R lit ret eq wrap band core nr a b c d get set pr other)
+
+theorem CoreRouteChecked : LCR2 := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (wrap band : V -> V -> V)
+    (core : V -> V -> V -> (V -> R) -> R) (nr a b c d : V)
+    (get set pr other : R) (P : R -> Prop) =>
+  let zero := lit CoreHex0;
+  let key := band a (lit 0xffffffff);
+  let call := fun (pid input output : V) => core pid input output (fun (rc : V) => ret rc);
+  let legacy := fun (action fallback : R) => eq b zero (ret (wrap zero (lit CoreHexe)))
+    (eq key (lit 0x4) action fallback);
+  let exchange := eq (band b (lit 0xffffffff)) (lit 0x4) (call key c d) pr;
+  let expected := eq nr (lit 0x61) (legacy (call zero zero b) get)
+    (eq nr (lit 0xa0) (legacy (call zero b zero) set) (eq nr (lit 0x12e) exchange other));
+  fun (h : P expected) => h
+
+# Any observations, even stale nonzero data in a marked bank. Missing
+# tasks short-circuit before dereferencing the leader. Only an unmarked
+# root bank substitutes infinity for its zero-initialized hard word.
+# CoreOwnerLaw
+def LCO : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (image : (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> R) (who src dst : V)
+    (task leader uid soft hard mark : V) (P : R -> Prop)
+    (find : forall (k : V -> R), P (k task) -> P (lookup who k))
+    (live : forall (r : R), P r -> P (eq task (lit CoreHex0) (ret (wrap (lit CoreHex0) (lit CoreHex3))) r))
+    (owner : forall (k : V -> R), P (k leader) -> P (read64 task (lit CoreHex10) k))
+    (user : forall (k : V -> R), P (k uid) -> P (image k))
+    (first : forall (k : V -> R), P (k soft) -> P (read64 leader (lit CoreHex5c0) k))
+    (second : forall (k : V -> R), P (k hard) -> P (read64 leader (lit CoreHex5c8) k))
+    (flag : forall (k : V -> R), P (k mark) -> P (read64 leader (lit CoreHex5d0) k))
+    (choose : P (eq mark (lit CoreHex0) (eq uid (lit CoreHex0)
+      (transfer src dst leader uid soft (lit CoreHexffffffffffffffff))
+      (transfer src dst leader uid soft hard)) (transfer src dst leader uid soft hard))),
+  P (CorePlan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 lookup image probe transfer who src dst)
+
+theorem CoreOwnerChecked : LCO := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (image : (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> R) (who src dst : V)
+    (task leader uid soft hard mark : V) (P : R -> Prop)
+    (find : forall (k : V -> R), P (k task) -> P (lookup who k))
+    (live : forall (r : R), P r -> P (eq task (lit CoreHex0) (ret (wrap (lit CoreHex0) (lit CoreHex3))) r))
+    (owner : forall (k : V -> R), P (k leader) -> P (read64 task (lit CoreHex10) k))
+    (user : forall (k : V -> R), P (k uid) -> P (image k))
+    (first : forall (k : V -> R), P (k soft) -> P (read64 leader (lit CoreHex5c0) k))
+    (second : forall (k : V -> R), P (k hard) -> P (read64 leader (lit CoreHex5c8) k))
+    (flag : forall (k : V -> R), P (k mark) -> P (read64 leader (lit CoreHex5d0) k))
+    (choose : P (eq mark (lit CoreHex0) (eq uid (lit CoreHex0)
+      (transfer src dst leader uid soft (lit CoreHexffffffffffffffff))
+      (transfer src dst leader uid soft hard)) (transfer src dst leader uid soft hard))) =>
+  let z := lit CoreHex0;
+  let decide := fun (g u x y m : V) =>
+    let run := transfer src dst g u x;
+    eq m z (eq u z (run (lit CoreHexffffffffffffffff)) (run y)) (run y);
+  let valid := fun (g u x y : V) => read64 g (lit CoreHex5d0) (decide g u x y);
+  let max := fun (g u x : V) => read64 g (lit CoreHex5c8) (valid g u x);
+  let min := fun (g u : V) => read64 g (lit CoreHex5c0) (max g u);
+  let group := fun (g : V) => image (min g);
+  let bank := fun (t : V) => read64 t (lit CoreHex10) group;
+  find (fun (t : V) => eq t z (ret (wrap z (lit CoreHex3))) (bank t))
+    (live (bank task) (owner group (user (min leader) (first (max leader uid)
+      (second (valid leader uid soft) (flag (decide leader uid soft hard) choose))))))
+
+# Observe the copyout and publication as complete effects. Only a
+# validated pair may precede copyout. Unprivileged updates must also
+# respect the previous hard ceiling. Input is snapshotted before writes.
+# CorePairLaw
+def LCP : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (image : (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> R) (src dst g uid lo cap : V)
+    (P : R -> Prop) (rd soft hard : V)
+    (input : forall (k : V -> R), P (k rd) -> P (probe src (lit CoreHex10) (lit CoreHex0) k))
+    (first : forall (k : V -> R), P (k soft) -> P (read64 src (lit CoreHex0) k))
+    (second : forall (k : V -> R), P (k hard) -> P (read64 src (lit CoreHex8) k))
+    (readable : forall (r : R), P r -> P (eq rd (lit CoreHex0) (ret (wrap (lit CoreHex0) (lit CoreHexe))) r))
+    (copy : forall (r : R), P r -> P (eq src (lit CoreHex0)
+      (eq dst (lit CoreHex0) (ret (lit CoreHex0)) (probe dst (lit CoreHex10) (lit CoreHex1) (fun (w : V) =>
+        eq w (lit CoreHex0) (ret (wrap (lit CoreHex0) (lit CoreHexe)))
+          (write64 dst (lit CoreHex0) lo (write64 dst (lit CoreHex8) cap (ret (lit CoreHex0))))))) r))
+    (Ordered Allowed : Prop)
+    (ordered : forall (r : R), (Ordered -> P r) ->
+      P (lt hard soft (ret (wrap (lit CoreHex0) (lit CoreHex16))) r))
+    (root : forall (r s : R), (Allowed -> P r) -> P s -> P (eq uid (lit CoreHex0) r s))
+    (ceiling : forall (r : R), (Allowed -> P r) ->
+      P (lt cap hard (ret (wrap (lit CoreHex0) (lit CoreHex1))) r))
+    (save : Ordered -> Allowed -> let z := lit CoreHex0;
+      let err := fun (e : V) => ret (wrap z e);
+      let old := eq dst z (ret z) (probe dst (lit CoreHex10) (lit CoreHex1) (fun (w : V) =>
+        eq w z (err (lit CoreHexe)) (write64 dst z lo (write64 dst (lit CoreHex8) cap (ret z)))));
+      P (write64 g (lit CoreHex5c0) soft (write64 g (lit CoreHex5c8) hard (write64 g (lit CoreHex5d0) (lit CoreHex1) old)))),
+  P (CoreInput V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 lookup image probe transfer src dst g uid lo cap)
+
+theorem CorePairChecked : LCP := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (image : (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> R) (src dst g uid lo cap : V)
+    (P : R -> Prop) (rd soft hard : V)
+    (input : forall (k : V -> R), P (k rd) -> P (probe src (lit CoreHex10) (lit CoreHex0) k))
+    (first : forall (k : V -> R), P (k soft) -> P (read64 src (lit CoreHex0) k))
+    (second : forall (k : V -> R), P (k hard) -> P (read64 src (lit CoreHex8) k))
+    (readable : forall (r : R), P r -> P (eq rd (lit CoreHex0) (ret (wrap (lit CoreHex0) (lit CoreHexe))) r))
+    (copy : forall (r : R), P r -> P (eq src (lit CoreHex0)
+      (eq dst (lit CoreHex0) (ret (lit CoreHex0)) (probe dst (lit CoreHex10) (lit CoreHex1) (fun (w : V) =>
+        eq w (lit CoreHex0) (ret (wrap (lit CoreHex0) (lit CoreHexe)))
+          (write64 dst (lit CoreHex0) lo (write64 dst (lit CoreHex8) cap (ret (lit CoreHex0))))))) r))
+    (Ordered Allowed : Prop)
+    (ordered : forall (r : R), (Ordered -> P r) ->
+      P (lt hard soft (ret (wrap (lit CoreHex0) (lit CoreHex16))) r))
+    (root : forall (r s : R), (Allowed -> P r) -> P s -> P (eq uid (lit CoreHex0) r s))
+    (ceiling : forall (r : R), (Allowed -> P r) ->
+      P (lt cap hard (ret (wrap (lit CoreHex0) (lit CoreHex1))) r))
+    (save : Ordered -> Allowed -> let z := lit CoreHex0;
+      let err := fun (e : V) => ret (wrap z e);
+      let old := eq dst z (ret z) (probe dst (lit CoreHex10) (lit CoreHex1) (fun (w : V) =>
+        eq w z (err (lit CoreHexe)) (write64 dst z lo (write64 dst (lit CoreHex8) cap (ret z)))));
+      P (write64 g (lit CoreHex5c0) soft (write64 g (lit CoreHex5c8) hard (write64 g (lit CoreHex5d0) (lit CoreHex1) old)))) =>
+  let z := lit CoreHex0;
+  let one := lit CoreHex1;
+  let err := fun (e : V) => ret (wrap z e);
+  let out := eq dst z (ret z) (probe dst (lit CoreHex10) one (fun (w : V) =>
+    eq w z (err (lit CoreHexe)) (write64 dst z lo (write64 dst (lit CoreHex8) cap (ret z)))));
+  let update := fun (x y : V) =>
+    let save := write64 g (lit CoreHex5c0) x (write64 g (lit CoreHex5c8) y (write64 g (lit CoreHex5d0) one out));
+    lt y x (err (lit CoreHex16)) (eq uid z save (lt cap y (err one) save));
+  let fetch := fun (x : V) => read64 src (lit CoreHex8) (update x);
+  let pair := read64 src z fetch;
+  let check := fun (v : V) => eq v z (err (lit CoreHexe)) pair;
+  let publish := write64 g (lit CoreHex5c0) soft (write64 g (lit CoreHex5c8) hard (write64 g (lit CoreHex5d0) one out));
+  let unprivileged := lt cap hard (err one) publish;
+  let policy := ordered (eq uid z publish unprivileged) (fun (ok : Ordered) =>
+    root publish unprivileged (save ok) (ceiling publish (save ok)));
+  copy (probe src (lit CoreHex10) z check) (input check (readable pair
+    (first fetch (second (update soft) policy))))

@@ -1,0 +1,526 @@
+import OpenFlow
+import OpenHowFlow
+
+# Share expanded word trees to keep the generated frame within checker limits.
+# Remove only NOATIME and __O_TMPFILE from the previous refusal set.
+def oaReject : W64 := wAnd 0xffe4603c (wFlip 0x440000)
+def oaTmp : W64 := 0x400000
+def oaDirectory : W64 := 0x10000
+
+def oaMask : W64 := 0xffa0603c
+def oaMutation : W64 := 0x400240
+def oaCached : W64 := 0x20
+def oaWalk : W64 := 0x1f
+def oaEight : W64 := 0x8
+def oaSixteen : W64 := 0x10
+def oaConflict : W64 := 0x18
+def oaScopes : W64 := 0x3f
+def oaPerms : W64 := 0x1ff
+def oaCreating : W64 := 0x400040
+def oaPathReject : W64 := 0xffd4ffff
+def oaMode : W64 := 0xfff
+def oaInvalid : W64 := 0x16
+def oaCombo : W64 := 0x10040
+def oaPath : W64 := 0x200000
+def oaWidth : W64 := 0xffffffff
+def oaAccess : W64 := 0x3
+def oaZero : W64 := 0x0
+
+# Both branches must preserve any continuation. At the first path effect
+# require the original operands and exactly the shifted walk bits, for any slot.
+# Require the full unmasked policy and canonical result at the lookup cut.
+def WalkPost (V : Type1) : Type1 := V -> Prop -> Prop
+def WalkScope : Prop := forall (V : Type1) (lit : W64 -> V)
+    (op band shl : V -> V -> V) (dir path flags mode scope slot canon : V)
+    (allow forward : V -> V -> V -> Prop),
+  let pass := fun (i : V) (P : Prop) => P;
+  let branch := fun (x y : V) (a b : WalkPost V) (i : V) (P : Prop) => a i (b i P);
+  let block := fun (i : V) (P : Prop) => forall (Q : Prop), Q;
+  let f1 := fun (x : V) (k : V -> WalkPost V) => block;
+  let f2 := fun (x : V) => f1;
+  let f4 := fun (x y : V) => f2;
+  let store := fun (x y z : V) (r : WalkPost V) => block;
+  let jump := fun (x y z w : V) => block;
+  let lookup := fun (n p f m s i : V) (P : Prop) => forall (B : Prop), (forward n p s -> P -> B) -> B;
+  let walk := fun (x y z : V) (k : V -> WalkPost V) (i : V) (P : Prop) => forall (B : Prop), (allow x y z -> k i i P -> B) -> B;
+  allow dir path (shl (band scope (lit oaWalk)) (lit oaEight)) -> forward slot canon scope -> forall (Q : Prop), Q ->
+  PFO V (WalkPost V) lit (fun (x : V) => pass) branch branch
+    op op op op band op op shl op f2 f2 f2 f2 f2 f2 store store store store f1
+    (fun (x : V) (k : V -> WalkPost V) => k slot) f4 f2 (fun (x : V) => f2) f2 walk f1 walk f2 f4 f4 f1 (fun (x : V) => f2) f1 f1 f2
+    lookup jump jump jump slot slot slot slot slot slot dir path flags mode scope canon Q
+
+theorem WalkScopeChecked : WalkScope := fun (V : Type1) (lit : W64 -> V)
+    (op band shl : V -> V -> V) (dir path flags mode scope slot canon : V)
+    (allow forward : V -> V -> V -> Prop) =>
+  let A := allow dir path (shl (band scope (lit oaWalk)) (lit oaEight));
+  let F := forward slot canon scope;
+  let inner := fun (P : Prop) => forall (B : Prop), (F -> P -> B) -> B;
+  let step := fun (P : Prop) => forall (B : Prop), (A -> inner P -> B) -> B;
+  fun (ok : A) (raw : F) (Q : Prop) (q : Q) =>
+  let once := fun (P : Prop) (p : P) (B : Prop) (k : A -> inner P -> B) =>
+    k ok (fun (C : Prop) (h : F -> P -> C) => h raw p);
+  let three := fun (P : Prop) (p : P) => once (step (step P)) (once (step P) (once P p));
+  let six := fun (P : Prop) (p : P) => three (step (step (step P))) (three P p);
+  six (step (step (step Q))) (three Q q)
+
+# Field reads see an arbitrary stable snapshot. Ignore unrelated guards by
+# exploring both sides. Only the matching comparison can supply a premise
+# required to authorize opening the exact snapshot with all five walk bits.
+# Permission evidence must come from a zero mode or a creation request.
+def HowPost (V : Type1) : Type1 := V -> Prop
+def HowPair (A B : Prop) : Prop := forall (P : Prop), (A -> B -> P) -> P
+def howBoth (A B : Prop) (a : A) (b : B) : HowPair A B :=
+  fun (P : Prop) (k : A -> B -> P) => k a b
+def HowDone : Prop := forall (P : Prop), P -> P
+def howDone : HowDone := fun (P : Prop) (p : P) => p
+def howTest (V : Type1) (Y N : V -> V -> Prop) (x y : V) (a b : HowPost V) (i : V) : Prop :=
+  HowPair (Y x y -> a i) (N x y -> b i)
+
+# Every cached mutation arm terminates without invoking the opener.
+def MutationPost (V : Type1) (lit : W64 -> V) (band : V -> V -> V) (flags z : V) (E N : V -> V -> Prop) : Prop :=
+  let directoryPost := HowPair (E (band flags (lit oaDirectory)) z -> HowDone) (N (band flags (lit oaDirectory)) z -> HowDone);
+  let writablePost := HowPair (E (band flags (lit oaAccess)) z -> HowDone) (N (band flags (lit oaAccess)) z -> directoryPost);
+  let anonymousPost := HowPair (E (band flags (lit oaTmp)) z -> HowDone) (N (band flags (lit oaTmp)) z -> writablePost);
+  let comboPost := HowPair (E (band flags (lit oaCombo)) (lit oaCombo) -> HowDone) (N (band flags (lit oaCombo)) (lit oaCombo) -> anonymousPost);
+  let maskPost := HowPair (E (band flags (lit oaMask)) z -> comboPost) (N (band flags (lit oaMask)) z -> HowDone);
+  let mutationPost := HowPair (E (band flags (lit oaAccess)) (lit oaAccess) -> HowDone) (N (band flags (lit oaAccess)) (lit oaAccess) -> maskPost);
+  mutationPost
+
+def mutationClosed (V : Type1) (lit : W64 -> V) (band : V -> V -> V) (flags z : V) (E N : V -> V -> Prop) : MutationPost V lit band flags z E N :=
+  let directoryPost := HowPair (E (band flags (lit oaDirectory)) z -> HowDone) (N (band flags (lit oaDirectory)) z -> HowDone);
+  let directoryOK := howBoth (E (band flags (lit oaDirectory)) z -> HowDone) (N (band flags (lit oaDirectory)) z -> HowDone)
+    (fun (unused : E (band flags (lit oaDirectory)) z) => howDone) (fun (other : N (band flags (lit oaDirectory)) z) => howDone);
+  let writablePost := HowPair (E (band flags (lit oaAccess)) z -> HowDone) (N (band flags (lit oaAccess)) z -> directoryPost);
+  let writableOK := howBoth (E (band flags (lit oaAccess)) z -> HowDone) (N (band flags (lit oaAccess)) z -> directoryPost)
+    (fun (unused : E (band flags (lit oaAccess)) z) => howDone) (fun (other : N (band flags (lit oaAccess)) z) => directoryOK);
+  let anonymousPost := HowPair (E (band flags (lit oaTmp)) z -> HowDone) (N (band flags (lit oaTmp)) z -> writablePost);
+  let anonymousOK := howBoth (E (band flags (lit oaTmp)) z -> HowDone) (N (band flags (lit oaTmp)) z -> writablePost)
+    (fun (unused : E (band flags (lit oaTmp)) z) => howDone) (fun (other : N (band flags (lit oaTmp)) z) => writableOK);
+  let comboPost := HowPair (E (band flags (lit oaCombo)) (lit oaCombo) -> HowDone) (N (band flags (lit oaCombo)) (lit oaCombo) -> anonymousPost);
+  let comboOK := howBoth (E (band flags (lit oaCombo)) (lit oaCombo) -> HowDone) (N (band flags (lit oaCombo)) (lit oaCombo) -> anonymousPost)
+    (fun (unused : E (band flags (lit oaCombo)) (lit oaCombo)) => howDone) (fun (other : N (band flags (lit oaCombo)) (lit oaCombo)) => anonymousOK);
+  let maskPost := HowPair (E (band flags (lit oaMask)) z -> comboPost) (N (band flags (lit oaMask)) z -> HowDone);
+  let maskOK := howBoth (E (band flags (lit oaMask)) z -> comboPost) (N (band flags (lit oaMask)) z -> HowDone)
+    (fun (unused : E (band flags (lit oaMask)) z) => comboOK) (fun (other : N (band flags (lit oaMask)) z) => howDone);
+  let mutationOK := howBoth (E (band flags (lit oaAccess)) (lit oaAccess) -> HowDone) (N (band flags (lit oaAccess)) (lit oaAccess) -> maskPost)
+    (fun (unused : E (band flags (lit oaAccess)) (lit oaAccess)) => howDone) (fun (other : N (band flags (lit oaAccess)) (lit oaAccess)) => maskOK);
+  mutationOK
+
+def HowEither (U S : Prop) : Prop := forall (Q : Prop), (U -> Q) -> (S -> Q) -> Q
+def howCases (U S C M A B : Prop) (admit : HowEither U S -> A) (deny : B) :
+    HowPair (U -> A) (C -> HowPair (S -> A) (M -> B)) :=
+  howBoth (U -> A) (C -> HowPair (S -> A) (M -> B))
+    (fun (u : U) => admit (fun (Q : Prop) (l : U -> Q) (r : S -> Q) => l u))
+    (fun (h : C) => howBoth (S -> A) (M -> B)
+      (fun (s : S) => admit (fun (Q : Prop) (l : U -> Q) (r : S -> Q) => r s))
+      (fun (m : M) => deny))
+
+def HowScope : Prop := forall (V : Type1) (lit : W64 -> V)
+    (op band peek : V -> V -> V) (dir path ptr : V)
+    (E N L G : V -> V -> Prop) (allow : V -> V -> V -> V -> V -> Prop),
+  let z := lit oaZero;
+  let flags := peek ptr z;
+  let mode := peek ptr (lit oaEight);
+  let scope := peek ptr (lit oaSixteen);
+  let width := G (lit oaWidth) flags;
+  let known := G (lit oaScopes) scope;
+  let compatible := N (band scope (lit oaConflict)) (lit oaConflict);
+  let uncached := E (band scope (lit oaCached)) z;
+  let stable := E (band flags (lit oaMutation)) z;
+  let supported := HowEither uncached stable;
+  let perms := G (lit oaPerms) mode;
+  let permitted := allow dir path flags mode (band scope (lit oaWalk));
+  let resident := allow dir path flags mode scope;
+  let block := fun (i : V) => forall (P : Prop), P;
+  let f1 := fun (x : V) (k : V -> HowPost V) => block;
+  let f2 := fun (x : V) => f1;
+  let f3 := fun (x : V) => f2;
+  let f4 := fun (x : V) => f3;
+  let store := fun (x y z : V) (r : HowPost V) => block;
+  let request := fun (x y f m s : V) (k : V -> HowPost V) (i : V) => allow x y f m s;
+  forall (permission : Prop) (zeroMode : E mode z -> permission)
+      (creating : N (band flags (lit oaCreating)) z -> permission)
+      (grant : permission -> width -> known -> compatible -> supported -> perms -> permitted)
+      (cachedGrant : permission -> width -> known -> compatible -> N (band scope (lit oaCached)) z -> stable -> perms -> resident),
+  JOHCf V (HowPost V) lit (fun (x i : V) => HowDone)
+    (howTest V E N) (howTest V L G) op op op op band op op op op f2 f2 f2 f2 f2
+    (fun (x y : V) (k : V -> HowPost V) => k (peek x y)) store store store store
+    f4 request f2 f1 f3 f3 f2 (fun (a b c d e : V) => block) (fun (a b c : V) => block)
+    ptr dir path ptr ptr
+
+theorem HowScopeChecked : HowScope := fun (V : Type1) (lit : W64 -> V)
+    (op band peek : V -> V -> V) (dir path ptr : V)
+    (E N L G : V -> V -> Prop) (allow : V -> V -> V -> V -> V -> Prop) =>
+  let z := lit oaZero;
+  let flags := peek ptr z;
+  let mode := peek ptr (lit oaEight);
+  let scope := peek ptr (lit oaSixteen);
+  let width := G (lit oaWidth) flags;
+  let known := G (lit oaScopes) scope;
+  let compatible := N (band scope (lit oaConflict)) (lit oaConflict);
+  let uncached := E (band scope (lit oaCached)) z;
+  let stable := E (band flags (lit oaMutation)) z;
+  let supported := HowEither uncached stable;
+  let perms := G (lit oaPerms) mode;
+  let permitted := allow dir path flags mode (band scope (lit oaWalk));
+  let resident := allow dir path flags mode scope;
+  fun (permission : Prop) (zeroMode : E mode z -> permission)
+      (creating : N (band flags (lit oaCreating)) z -> permission)
+      (grant : permission -> width -> known -> compatible -> supported -> perms -> permitted)
+      (cachedGrant : permission -> width -> known -> compatible -> N (band scope (lit oaCached)) z -> stable -> perms -> resident) =>
+  let modeOKPost := HowPair (L (lit oaPerms) mode -> HowDone) (perms -> permitted);
+  let mutationPost := MutationPost V lit band flags z E N;
+  let mutationOK := mutationClosed V lit band flags z E N;
+  let cached := N (band scope (lit oaCached)) z;
+  let changing := N (band flags (lit oaMutation)) z;
+  let residentPost := HowPair (L (lit oaPerms) mode -> HowDone) (perms -> resident);
+  let cachedPost := HowPair (stable -> residentPost) (changing -> mutationPost);
+  let supportedOKPost := HowPair (uncached -> modeOKPost) (cached -> cachedPost);
+  let combinedPost := HowPair (E (band scope (lit oaConflict)) (lit oaConflict) -> HowDone) (compatible -> supportedOKPost);
+  let knownOKPost := HowPair (L (lit oaScopes) scope -> HowDone) (known -> combinedPost);
+  let withoutCreatePost := HowPair (E mode z -> knownOKPost) (N mode z -> HowDone);
+  let creationPost := HowPair (E (band flags (lit oaCreating)) z -> withoutCreatePost) (N (band flags (lit oaCreating)) z -> knownOKPost);
+  let permissionsPost := HowPair (L (lit oaMode) mode -> HowDone) (G (lit oaMode) mode -> creationPost);
+  let pathOKPost := HowPair (E (band flags (lit oaPathReject)) z -> permissionsPost) (N (band flags (lit oaPathReject)) z -> HowDone);
+  let variantsPost := HowPair (E (band flags (lit oaPath)) z -> permissionsPost) (N (band flags (lit oaPath)) z -> pathOKPost);
+  let modeOK := fun (auth : permission) (w : width) (k : known) (c : compatible) (s : supported) =>
+    howBoth (L (lit oaPerms) mode -> HowDone) (perms -> permitted)
+      (fun (unused : L (lit oaPerms) mode) => howDone) (grant auth w k c s);
+  let supportedOK := fun (auth : permission) (w : width) (k : known) (c : compatible) =>
+    howBoth (uncached -> modeOKPost) (cached -> cachedPost)
+      (fun (u : uncached) => modeOK auth w k c (fun (Q : Prop) (l : uncached -> Q) (r : stable -> Q) => l u))
+      (fun (h : cached) => howBoth (stable -> residentPost) (changing -> mutationPost)
+        (fun (s : stable) => howBoth (L (lit oaPerms) mode -> HowDone) (perms -> resident)
+          (fun (unused : L (lit oaPerms) mode) => howDone) (cachedGrant auth w k c h s))
+        (fun (m : changing) => mutationOK));
+  let combined := fun (auth : permission) (w : width) (k : known) =>
+    howBoth (E (band scope (lit oaConflict)) (lit oaConflict) -> HowDone) (compatible -> supportedOKPost)
+      (fun (unused : E (band scope (lit oaConflict)) (lit oaConflict)) => howDone) (fun (c : compatible) => supportedOK auth w k c);
+  let knownOK := fun (auth : permission) (w : width) =>
+    howBoth (L (lit oaScopes) scope -> HowDone) (known -> combinedPost)
+      (fun (unused : L (lit oaScopes) scope) => howDone) (fun (k : known) => combined auth w k);
+  let withoutCreate := fun (w : width) =>
+    howBoth (E mode z -> knownOKPost) (N mode z -> HowDone)
+      (fun (empty : E mode z) => knownOK (zeroMode empty) w) (fun (unused : N mode z) => howDone);
+  let creation := fun (w : width) =>
+    howBoth (E (band flags (lit oaCreating)) z -> withoutCreatePost) (N (band flags (lit oaCreating)) z -> knownOKPost)
+      (fun (unused : E (band flags (lit oaCreating)) z) => withoutCreate w)
+      (fun (create : N (band flags (lit oaCreating)) z) => knownOK (creating create) w);
+  let permissions := fun (w : width) =>
+    howBoth (L (lit oaMode) mode -> HowDone) (G (lit oaMode) mode -> creationPost)
+      (fun (unused : L (lit oaMode) mode) => howDone) (fun (unused : G (lit oaMode) mode) => creation w);
+  let pathOK := fun (w : width) =>
+    howBoth (E (band flags (lit oaPathReject)) z -> permissionsPost) (N (band flags (lit oaPathReject)) z -> HowDone)
+      (fun (unused : E (band flags (lit oaPathReject)) z) => permissions w) (fun (unused : N (band flags (lit oaPathReject)) z) => howDone);
+  let variants := fun (w : width) =>
+    howBoth (E (band flags (lit oaPath)) z -> permissionsPost) (N (band flags (lit oaPath)) z -> pathOKPost)
+      (fun (unused : E (band flags (lit oaPath)) z) => permissions w) (fun (unused : N (band flags (lit oaPath)) z) => pathOK w);
+  howBoth (L (lit oaWidth) flags -> HowDone) (width -> variantsPost)
+      (fun (unused : L (lit oaWidth) flags) => howDone) (fun (w : width) => variants w)
+
+# Track branch evidence along every possible execution. Ordinary returns
+# discharge the trivial postcondition. PTY and FIFO must instead forward their
+# arbitrary result unchanged and justify the call with the mode read.
+def TerminalPost (V : Type1) : Type1 := (V -> Prop) -> Prop
+# TerminalRoute
+def LTR3 : Prop := forall (V : Type1) (lit : W64 -> V)
+    (op band : V -> V -> V) (num node flags kind result : V)
+    (Yes No : V -> V -> Prop) (Seen Call Pipe : V -> V -> V -> Prop)
+    (P : V -> Prop) (Q Regular : Prop),
+  let branch := fun (x y : V) (a b : TerminalPost V) (p : V -> Prop) =>
+    HowPair (Yes x y -> a p) (No x y -> b p);
+  let pass := fun (p : V -> Prop) => Q;
+  let block := fun (p : V -> Prop) => forall (B : Prop), B;
+  let f1 := fun (x : V) (k : V -> TerminalPost V) => block;
+  let f2 := fun (x : V) => f1;
+  let f3 := fun (x : V) => f2;
+  let store := fun (x y z : V) (r : TerminalPost V) => block;
+  let jump := fun (x y z w : V) => block;
+  let read := fun (x off : V) (k : V -> TerminalPost V) (p : V -> Prop) =>
+    forall (v : V), Seen x off v -> k v p;
+  let endpoint := fun (ask : V -> V -> V -> Prop) (x y z : V) (k : V -> TerminalPost V) (p : V -> Prop) =>
+    HowPair (ask x y z) (k result P);
+  Q -> P result -> (forall (m : V), No (band flags (lit 0xc0)) (lit 0xc0) -> Yes kind (lit oaZero) ->
+    Seen node (lit oaCached) m -> Yes (band m (lit 0xf000)) (lit 0x2000) -> Call num node flags) ->
+  (forall (m : V), No (band flags (lit 0xc0)) (lit 0xc0) -> Yes kind (lit oaZero) ->
+      Seen node (lit oaCached) m -> No (band m (lit 0xf000)) (lit 0xa000) ->
+      Yes (band m (lit 0xf000)) (lit 0x1000) -> Yes (band flags (lit oaDirectory)) (lit oaZero) -> Pipe num node flags) ->
+  (forall (m : V), Seen node (lit oaCached) m -> No (band m (lit 0xf000)) (lit 0x1000) -> Regular) ->
+  JFOe V (TerminalPost V) lit (fun (v : V) (p : V -> Prop) => p v) branch branch
+    op op op op band op op op op f2 f2 f2 f2 f2 read store store store store f1 f1
+    (fun (x y z w : V) (k : V -> TerminalPost V) => pass) f2
+    (endpoint Pipe) f2 f3 f1 f3 f2 (fun (x : V) => f3) (fun (x : V) => f3) f1 (endpoint Call) f1 f1 f2
+    (fun (unused : V) => jump) jump (fun (x y z w : V) (p : V -> Prop) => Regular) jump num num num num num num num node flags kind (fun (v : V) => Q)
+
+theorem TerminalRouteChecked : LTR3 := fun (V : Type1) (lit : W64 -> V)
+    (op band : V -> V -> V) (num node flags kind result : V)
+    (Yes No : V -> V -> Prop) (Seen Call Pipe : V -> V -> V -> Prop)
+    (P : V -> Prop) (Q Regular : Prop) (q : Q) (ok : P result)
+    (admit : forall (m : V), No (band flags (lit 0xc0)) (lit 0xc0) -> Yes kind (lit oaZero) ->
+      Seen node (lit oaCached) m -> Yes (band m (lit 0xf000)) (lit 0x2000) -> Call num node flags)
+    (openPipe : forall (m : V), No (band flags (lit 0xc0)) (lit 0xc0) -> Yes kind (lit oaZero) ->
+      Seen node (lit oaCached) m -> No (band m (lit 0xf000)) (lit 0xa000) ->
+      Yes (band m (lit 0xf000)) (lit 0x1000) -> Yes (band flags (lit oaDirectory)) (lit oaZero) -> Pipe num node flags)
+    (ordinary : forall (m : V), Seen node (lit oaCached) m -> No (band m (lit 0xf000)) (lit 0x1000) -> Regular) =>
+  let z := lit oaZero;
+  let split := fun (x y : V) (A B : Prop) => howBoth (Yes x y -> A) (No x y -> B);
+  let both := fun (x y : V) (A B : Prop) => HowPair (Yes x y -> A) (No x y -> B);
+  let dir := both (band flags (lit 0x243)) z Q Q;
+  let rest := forall (d : V), Seen node (lit oaEight) d -> both d z dir Regular;
+  let fallback := fun (safe : Regular) (d : V) (s : Seen node (lit oaEight) d) => split d z dir Regular
+    (fun (h : Yes d z) => split (band flags (lit 0x243)) z Q Q
+      (fun (a : Yes (band flags (lit 0x243)) z) => q) (fun (a : No (band flags (lit 0x243)) z) => q))
+    (fun (h : No d z) => safe);
+  let req := HowPair (Call num node flags) (P result);
+  let dflag := band flags (lit oaDirectory);
+  let allowed := HowPair (Pipe num node flags) (P result);
+  let pipe := both dflag z allowed Q;
+  let nonchar := fun (t : V) => both t (lit 0x1000) pipe rest;
+  let charCase := fun (t : V) => both t (lit 0x2000) req (nonchar t);
+  let sock := fun (t : V) => both t (lit 0xc000) Q (charCase t);
+  let inspect := forall (m : V), Seen node (lit oaCached) m -> both (band m (lit 0xf000)) (lit 0xa000) Q (sock (band m (lit 0xf000)));
+  let f := band flags (lit 0xc0);
+  split f (lit 0xc0) Q (both kind z inspect Q) (fun (h : Yes f (lit 0xc0)) => q)
+    (fun (a : No f (lit 0xc0)) => split kind z inspect Q
+      (fun (b : Yes kind z) (m : V) (c : Seen node (lit oaCached) m) =>
+        let t := band m (lit 0xf000);
+        split t (lit 0xa000) Q (sock t) (fun (h : Yes t (lit 0xa000)) => q)
+          (fun (h : No t (lit 0xa000)) => split t (lit 0xc000) Q (charCase t)
+            (fun (i : Yes t (lit 0xc000)) => q) (fun (i : No t (lit 0xc000)) =>
+              split t (lit 0x2000) req (nonchar t)
+                (fun (d : Yes t (lit 0x2000)) => howBoth (Call num node flags) (P result) (admit m a b c d) ok)
+                (fun (d : No t (lit 0x2000)) => split t (lit 0x1000) pipe rest
+                  (fun (e : Yes t (lit 0x1000)) => split dflag z allowed Q
+                    (fun (u : Yes dflag z) => howBoth (Pipe num node flags) (P result) (openPipe m a b c h e u) ok) (fun (u : No dflag z) => q))
+                  (fun (e : No t (lit 0x1000)) => fallback (ordinary m c e))))))
+      (fun (b : No kind z) => q))
+
+# Observe the first two decisions and first ordinary guard. The ordinary
+# subtree is opaque below that guard. Every other effect is forbidden here.
+def POStage : Type1 := W64 -> W64 -> W64 -> W64
+def POTrace : Type1 := POStage -> W64
+# ProcOpenRoute
+def LPOR : Prop := forall (V : Type1) (lit : W64 -> V)
+    (op band wrap : V -> V -> V) (num node flags kind tag result : V)
+    (guard : V -> V -> W64 -> W64 -> W64) (ordinary : V -> V -> W64)
+    (lookup : V -> W64 -> W64) (render : V -> V -> V -> V -> W64 -> W64)
+    (post : V -> W64),
+  let z := lit oaZero;
+  let first := fun (a b c : W64) => a;
+  let second := fun (a b c : W64) => b;
+  let third := fun (a b c : W64) => c;
+  let branch := fun (x y : V) (a b : POTrace) (s : POStage) =>
+    s (guard x y (a second) (b second)) (guard x y (a third) (b third)) (ordinary x y);
+  let block := fun (s : POStage) => 0x0;
+  let f1 := fun (x : V) (k : V -> POTrace) => block;
+  let f2 := fun (x : V) => f1;
+  let f3 := fun (x : V) => f2;
+  let store := fun (x y z : V) (a : POTrace) => block;
+  let jump := fun (x y z w : V) => block;
+  let classify := fun (x : V) (k : V -> POTrace) (s : POStage) => lookup x (k tag s);
+  let snapshot := fun (a b c d : V) (k : V -> POTrace) (s : POStage) => render a b c d (k result s);
+  forall (P : W64 -> Prop), P (guard (band flags (lit oaDirectory)) z
+    (lookup node (guard tag z (ordinary (band flags (lit 0x203)) z)
+      (render num node flags tag (post result)))) (post (wrap z (lit 0x14)))) ->
+  P (JFOr V POTrace lit (fun (x : V) (s : POStage) => post x) branch
+    (fun (x y : V) (a b : POTrace) => block) op op wrap op band op op op op
+    f2 f2 f2 f2 f2 f2 store store store store f1 f1 (fun (x : V) => f3) f2 f3 f2 f3 f1 f3 f2
+    (fun (x : V) => f3) snapshot classify f3 f1 f1 f2 (fun (unused : V) => jump) jump jump jump num num num num num num num node flags kind first)
+
+theorem ProcOpenRouteChecked : LPOR := fun (V : Type1) (lit : W64 -> V)
+    (op band wrap : V -> V -> V) (num node flags kind tag result : V)
+    (guard : V -> V -> W64 -> W64 -> W64) (ordinary : V -> V -> W64)
+    (lookup : V -> W64 -> W64) (render : V -> V -> V -> V -> W64 -> W64)
+    (post : V -> W64) =>
+  let z := lit oaZero;
+  fun (P : W64 -> Prop) (h : P (guard (band flags (lit oaDirectory)) z
+    (lookup node (guard tag z (ordinary (band flags (lit 0x203)) z)
+      (render num node flags tag (post result)))) (post (wrap z (lit 0x14))))) => h
+
+# Preserve the NOATIME reservation witness for ordinary opens. The
+# previously implicit absence of __O_TMPFILE is now a separate test.
+def NoAtime : Prop := forall (V : Type1) (word : W64 -> V)
+    (band : V -> V -> V) (flags : V) (P : Prop)
+    (eq : V -> V -> HowPost V -> HowPost V -> HowPost V),
+  let lit := fun (x : W64) => word (wPack x);
+  let z := lit oaZero;
+  let f := band flags (lit oaWidth);
+  let bad := lit oaReject;
+  let yes := fun (x y : V) => forall (a b : HowPost V), a z -> eq x y a b z;
+  let no := fun (x y : V) => forall (a b : HowPost V), b z -> eq x y a b z;
+  let block := fun (i : V) => forall (Q : Prop), Q;
+  let f1 := fun (x : V) (k : V -> HowPost V) => block;
+  let f2 := fun (x : V) => f1;
+  let f3 := fun (x : V) => f2;
+  let f4 := fun (x : V) => f3;
+  let store := fun (x y z : V) (r : HowPost V) => block;
+  let jump := fun (x y z w : V) => block;
+  yes (band f (lit oaPath)) z -> no (band f (lit oaAccess)) (lit oaAccess) ->
+  yes (band f bad) z -> no (band f (lit oaCombo)) (lit oaCombo) ->
+  yes (band f (lit oaTmp)) z -> P ->
+  PFO V (HowPost V) lit (fun (x : V) => block) eq eq
+    band band band band band band band band band f2 f2 f2 f2 f2 f2 store store store store f1
+    (fun (x : V) (k : V -> HowPost V) (i : V) => P) f4 f2 f3 f2 f3 f1 f3 f2 f4 f4 f1 f3 f1 f1 f2
+    (fun (unused : V) => jump) jump jump jump z z z z z z z z flags z z z
+
+theorem NoAtimeChecked : NoAtime := fun (V : Type1) (word : W64 -> V)
+    (band : V -> V -> V) (flags : V) (P : Prop)
+    (eq : V -> V -> HowPost V -> HowPost V -> HowPost V) =>
+  let lit := fun (x : W64) => word (wPack x);
+  let z := lit oaZero;
+  let f := band flags (lit oaWidth);
+  let bad := lit oaReject;
+  let yes := fun (x y : V) => forall (a b : HowPost V), a z -> eq x y a b z;
+  let no := fun (x y : V) => forall (a b : HowPost V), b z -> eq x y a b z;
+  let block := fun (i : V) => forall (Q : Prop), Q;
+  let reserve := fun (i : V) => P;
+  let directory := eq (band f (lit oaDirectory)) z block reserve;
+  let writable := eq (band f (lit oaAccess)) z block directory;
+  let temp := eq (band f (lit oaTmp)) z reserve writable;
+  let combination := eq (band f (lit oaCombo)) (lit oaCombo) block temp;
+  let known := eq (band f bad) z combination block;
+  let normal := eq (band f (lit oaAccess)) (lit oaAccess) block known;
+  fun (ordinary : yes (band f (lit oaPath)) z) (access : no (band f (lit oaAccess)) (lit oaAccess))
+      (supported : yes (band f bad) z) (valid : no (band f (lit oaCombo)) (lit oaCombo))
+      (plain : yes (band f (lit oaTmp)) z) (p : P) =>
+    ordinary normal reserve (access block known (supported combination block (valid block temp (plain reserve writable p))))
+
+# Observe the entire admission decision up to fdFree, including every
+# EINVAL exit. Arbitrary guard and result observers distinguish both arms.
+# AnonymousAdmission
+def LAA : Prop := forall (V : Type1) (word : W64 -> V)
+    (band wrap : V -> V -> V) (flags : V) (ret free : V -> W64)
+    (eq : V -> V -> W64 -> W64 -> W64),
+  let lit := fun (x : W64) => word (wPack x);
+  let z := lit oaZero;
+  let f := band flags (lit oaWidth);
+  let bad := ret (wrap z (lit oaInvalid));
+  let slot := free z;
+  let access := band f (lit oaAccess);
+  let directory := eq (band f (lit oaDirectory)) z bad slot;
+  let writable := eq access z bad directory;
+  let tmp := eq (band f (lit oaTmp)) z slot writable;
+  let combo := eq (band f (lit oaCombo)) (lit oaCombo) bad tmp;
+  let known := eq (band f (lit oaReject)) z combo bad;
+  let normal := eq access (lit oaAccess) bad known;
+  let f1 := fun (x : V) (k : V -> W64) => 0x0;
+  let f2 := fun (x : V) => f1;
+  let f3 := fun (x : V) => f2;
+  let f4 := fun (x : V) => f3;
+  let store := fun (x y z : V) (r : W64) => 0x0;
+  let jump := fun (x y z w : V) => 0x0;
+  forall (P : W64 -> Prop), P (eq (band f (lit oaPath)) z normal slot) ->
+  P (PFO V W64 lit ret eq (fun (x y : V) (a b : W64) => 0x0)
+    band band wrap band band band band band band f2 f2 f2 f2 f2 f2 store store store store f1
+    (fun (x : V) (k : V -> W64) => free x) f4 f2 f3 f2 f3 f1 f3 f2 f4 f4 f1 f3 f1 f1 f2
+    (fun (unused : V) => jump) jump jump jump z z z z z z z z flags z z)
+
+theorem AnonymousAdmissionChecked : LAA := fun (V : Type1) (word : W64 -> V)
+    (band wrap : V -> V -> V) (flags : V) (ret free : V -> W64)
+    (eq : V -> V -> W64 -> W64 -> W64) =>
+  let lit := fun (x : W64) => word (wPack x);
+  let z := lit oaZero;
+  let f := band flags (lit oaWidth);
+  let bad := ret (wrap z (lit oaInvalid));
+  let slot := free z;
+  let access := band f (lit oaAccess);
+  let directory := eq (band f (lit oaDirectory)) z bad slot;
+  let writable := eq access z bad directory;
+  let tmp := eq (band f (lit oaTmp)) z slot writable;
+  let combo := eq (band f (lit oaCombo)) (lit oaCombo) bad tmp;
+  let known := eq (band f (lit oaReject)) z combo bad;
+  let normal := eq access (lit oaAccess) bad known;
+  fun (P : W64 -> Prop) (h : P (eq (band f (lit oaPath)) z normal slot)) => h
+
+# Track the non-null canonical path and normal (non-PATH) arm. Inspect
+# both sides of the temporary-file guard. The ordinary arm starts device
+# classification, the anonymous arm passes even a missing node unchanged.
+def AoPick : Type1 := W64 -> W64
+def AoTrace : Type1 := AoPick -> AoPick -> AoPick -> AoPick -> W64
+# AnonymousRoute
+def LAR2 : Prop := forall (V : Type1) (lit : W64 -> V)
+    (op band : V -> V -> V) (num canon flags mode node result nullPath : V)
+    (guard : V -> V -> W64 -> W64 -> W64) (find : V -> W64 -> W64)
+    (device : V -> V -> W64) (create : V -> V -> V -> V -> W64 -> W64) (post : V -> W64),
+  let z := lit oaZero;
+  let keep := fun (a : W64) => a;
+  let drop := fun (a : W64) => 0x0;
+  let route := guard (band flags (lit oaTmp)) z (device canon nullPath)
+    (create num node flags mode (post result));
+  let normal := guard (band flags (lit oaPath)) z route 0x0;
+  let endTrace := fun (x : W64) (a b c d : AoPick) => x;
+  let block := endTrace 0x0;
+  let branch := fun (x y : V) (l r : AoTrace) (a b c d : AoPick) =>
+    guard x y (a (l c d keep keep)) (b (r c d keep keep));
+  let f1 := fun (x : V) (k : V -> AoTrace) => block;
+  let f2 := fun (x : V) => f1;
+  let f3 := fun (x : V) => f2;
+  let f4 := fun (x : V) => f3;
+  let store := fun (x y z : V) (r : AoTrace) => block;
+  let jump := fun (x y z w : V) => block;
+  let lookup := fun (x : V) (k : V -> AoTrace) (a b c d : AoPick) => find x (k node a b c d);
+  let same := fun (x y : V) (k : V -> AoTrace) => endTrace (device x y);
+  let temp := fun (x y f m : V) (k : V -> AoTrace) (a b c d : AoPick) => create x y f m (k result a b c d);
+  forall (P : W64 -> Prop), P (guard canon z 0x0 (find canon normal)) ->
+  P (JFOl V AoTrace lit (fun (x : V) => endTrace (post x)) branch
+    (fun (x y : V) (l r : AoTrace) => block) op op op op band op op op op
+    f2 f2 f2 f2 f2 f2 store store store store f1 f1 f4 f2 f3 f2 f3 lookup f3 same temp f4 f1 f3 f1 f1 f2
+    (fun (unused : V) => jump) jump jump jump nullPath z z z z z num canon flags mode z drop keep keep drop)
+
+theorem AnonymousRouteChecked : LAR2 := fun (V : Type1) (lit : W64 -> V)
+    (op band : V -> V -> V) (num canon flags mode node result nullPath : V)
+    (guard : V -> V -> W64 -> W64 -> W64) (find : V -> W64 -> W64)
+    (device : V -> V -> W64) (create : V -> V -> V -> V -> W64 -> W64) (post : V -> W64) =>
+  let z := lit oaZero;
+  let route := guard (band flags (lit oaTmp)) z (device canon nullPath)
+    (create num node flags mode (post result));
+  let normal := guard (band flags (lit oaPath)) z route 0x0;
+  fun (P : W64 -> Prop) (h : P (guard canon z 0x0 (find canon normal))) => h
+
+# Error precedence for arbitrary stable fields. Observe both arms of each
+# guard, every errno and the exact call, stopping at the first open effect.
+def cacheDecision (V : Type1) (lit : W64 -> V) (band wrap : V -> V -> V)
+    (eq lt : V -> V -> W64 -> W64 -> W64) (ret : V -> W64)
+    (request : V -> V -> V -> V -> V -> W64) (dir path f mode s : V) : W64 :=
+  let z := lit oaZero;
+  let bad := ret (wrap z (lit oaInvalid));
+  let retry := ret (wrap z (lit 0xb));
+  let access := band f (lit oaAccess);
+  let directory := eq (band f (lit oaDirectory)) z bad retry;
+  let writable := eq access z bad directory;
+  let temporary := eq (band f (lit oaTmp)) z retry writable;
+  let combo := eq (band f (lit oaCombo)) (lit oaCombo) bad temporary;
+  let known := eq (band f (lit oaMask)) z combo bad;
+  let mutation := eq access (lit oaAccess) bad known;
+  let walk := request dir path f mode (band s (lit oaWalk));
+  let allowed := lt (lit oaPerms) mode (ret (wrap z (lit 0x5f))) walk;
+  let resident := lt (lit oaPerms) mode (ret (wrap z (lit 0x5f))) (request dir path f mode s);
+  let cached := eq (band f (lit oaMutation)) z resident mutation;
+  let route := eq (band s (lit oaCached)) z allowed cached;
+  let compatible := eq (band s (lit oaConflict)) (lit oaConflict) bad route;
+  let scoped := lt (lit oaScopes) s bad compatible;
+  let creating := eq (band f (lit oaCreating)) z (eq mode z scoped bad) scoped;
+  let valid := lt (lit oaMode) mode bad creating;
+  let handle := eq (band f (lit oaPathReject)) z valid bad;
+  lt (lit oaWidth) f bad (eq (band f (lit oaPath)) z valid handle)
+
+# CacheDecision
+def LCD2 : Prop := forall (V : Type1) (lit : W64 -> V) (band wrap peek : V -> V -> V)
+    (eq lt : V -> V -> W64 -> W64 -> W64) (ret : V -> W64)
+    (request : V -> V -> V -> V -> V -> W64) (dir path ptr : V),
+  let f1 := fun (x : V) (k : V -> W64) => oaZero;
+  let f2 := fun (x : V) => f1;
+  let f3 := fun (x : V) => f2;
+  let store := fun (x y z : V) (r : W64) => oaZero;
+  forall (P : W64 -> Prop), P (cacheDecision V lit band wrap eq lt ret request dir path
+    (peek ptr (lit oaZero)) (peek ptr (lit oaEight)) (peek ptr (lit oaSixteen))) ->
+  P (JOHCf V W64 lit ret eq lt band band wrap band band band band band band
+    f2 f2 f2 f2 f2 (fun (x y : V) (k : V -> W64) => k (peek x y)) store store store store
+    (fun (x : V) => f3) (fun (a b c d e : V) (k : V -> W64) => request a b c d e)
+    f2 f1 f3 f3 f2 (fun (a b c d e : V) => oaZero) (fun (a b c : V) => oaZero) ptr dir path ptr)
+
+theorem CacheDecisionChecked : LCD2 := fun (V : Type1) (lit : W64 -> V) (band wrap peek : V -> V -> V)
+    (eq lt : V -> V -> W64 -> W64 -> W64) (ret : V -> W64)
+    (request : V -> V -> V -> V -> V -> W64) (dir path ptr : V)
+    (P : W64 -> Prop) (h : P (cacheDecision V lit band wrap eq lt ret request dir path
+      (peek ptr (lit oaZero)) (peek ptr (lit oaEight)) (peek ptr (lit oaSixteen)))) => h

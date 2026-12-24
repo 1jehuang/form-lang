@@ -1,0 +1,236 @@
+import NotifyFlow
+
+# Parametric safety rules over the checked plan operations. Predicate S
+# and observation relations are arbitrary. No assumptions on failing
+# copies or saturated queues can justify any copy or publication.
+def NotifyVoid : Prop := forall (P : Prop), P
+
+# Copy needs both the 272-byte record bound and successful write validation.
+# NotifyReadableSpec
+def LNRS : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (buf p size : V)
+    (S : R -> Prop) (L E : V -> V -> Prop) (ok : V)
+    (bound : forall (a b : R), S a -> ((L (lit 0x110) size -> NotifyVoid) -> S b) -> S (lt (lit 0x110) size a b))
+    (branch : forall (a b : R), S a -> ((E ok (lit 0x0) -> NotifyVoid) -> S b) -> S (eq ok (lit 0x0) a b))
+    (validate : forall (k : V -> R), S (k ok) -> S (userOk buf size (lit 0x1) k))
+    (reject : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (copy : (L (lit 0x110) size -> NotifyVoid) -> (E ok (lit 0x0) -> NotifyVoid) ->
+      S (kCopy buf p size (fun (ignored : V) => ret (lit 0x0)))),
+    S (PWC6 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 kCopy userOk buf p size)
+
+theorem NotifyReadable : LNRS :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (buf p size : V)
+    (S : R -> Prop) (L E : V -> V -> Prop) (ok : V)
+    (bound : forall (a b : R), S a -> ((L (lit 0x110) size -> NotifyVoid) -> S b) -> S (lt (lit 0x110) size a b))
+    (branch : forall (a b : R), S a -> ((E ok (lit 0x0) -> NotifyVoid) -> S b) -> S (eq ok (lit 0x0) a b))
+    (validate : forall (k : V -> R), S (k ok) -> S (userOk buf size (lit 0x1) k))
+    (reject : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (copy : (L (lit 0x110) size -> NotifyVoid) -> (E ok (lit 0x0) -> NotifyVoid) ->
+      S (kCopy buf p size (fun (ignored : V) => ret (lit 0x0)))) =>
+    let z := lit 0x0;
+    let fail := ret (wrap z (lit 0xe));
+    let send := kCopy buf p size (fun (ignored : V) => ret z);
+    let decide := fun (v : V) => eq v z fail send;
+    bound fail (userOk buf size (lit 0x1) decide) reject
+      (fun (fits : L (lit 0x110) size -> NotifyVoid) =>
+        validate decide (branch fail send reject (copy fits)))
+
+# Admission requires an observation of count below eight at the owner count field.
+# NotifyAdmissionSpec
+def LNAS : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kStrEq : V -> V -> (V -> R) -> R)
+    (watchPack : V -> V -> V -> V -> (V -> R) -> R)
+    (watchSlot : V -> V -> (V -> R) -> R)
+    (admitted : V -> V -> V -> V -> V -> R)
+    (capacity : V -> V -> V -> V -> V -> V -> R)
+    (append : V -> V -> V -> V -> V -> V -> R)
+    (s wd event name : V)
+    (S : R -> Prop) (L : V -> V -> Prop) (depth : V)
+    (observe : forall (k : V -> R), S (k depth) -> S (read64 s (lit 0x18) k))
+    (branch : forall (a b : R), (L depth (lit 0x8) -> S a) -> S b -> S (lt depth (lit 0x8) a b))
+    (full : S (ret (lit 0x0)))
+    (enter : L depth (lit 0x8) -> S (admitted s wd event name depth)),
+    S (PWP V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 kStrEq watchPack watchSlot admitted capacity append s wd event name)
+
+theorem NotifyAdmission : LNAS :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kStrEq : V -> V -> (V -> R) -> R)
+    (watchPack : V -> V -> V -> V -> (V -> R) -> R)
+    (watchSlot : V -> V -> (V -> R) -> R)
+    (admitted : V -> V -> V -> V -> V -> R)
+    (capacity : V -> V -> V -> V -> V -> V -> R)
+    (append : V -> V -> V -> V -> V -> V -> R)
+    (s wd event name : V)
+    (S : R -> Prop) (L : V -> V -> Prop) (depth : V)
+    (observe : forall (k : V -> R), S (k depth) -> S (read64 s (lit 0x18) k))
+    (branch : forall (a b : R), (L depth (lit 0x8) -> S a) -> S b -> S (lt depth (lit 0x8) a b))
+    (full : S (ret (lit 0x0)))
+    (enter : L depth (lit 0x8) -> S (admitted s wd event name depth)) =>
+    let done := ret (lit 0x0);
+    let push := admitted s wd event name;
+    observe (fun (n : V) => lt n (lit 0x8) (push n) done)
+      (branch (push depth) done enter full)
+
+# Only an anonymous overflow notification may consume the reserved slot.
+# NotifyReserveSpec
+def LNRS2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kStrEq : V -> V -> (V -> R) -> R)
+    (watchPack : V -> V -> V -> V -> (V -> R) -> R)
+    (watchSlot : V -> V -> (V -> R) -> R)
+    (admitted : V -> V -> V -> V -> V -> R)
+    (capacity : V -> V -> V -> V -> V -> V -> R)
+    (append : V -> V -> V -> V -> V -> V -> R)
+    (s wd event name n tail : V)
+    (S : R -> Prop) (L : V -> V -> Prop)
+    (branch : forall (a b : R), (L n (lit 0x7) -> S a) -> ((L n (lit 0x7) -> NotifyVoid) -> S b) -> S (lt n (lit 0x7) a b))
+    (room : L n (lit 0x7) -> S (append s wd event name n tail))
+    (overflow : (L n (lit 0x7) -> NotifyVoid) -> S (append s (lit 0xffffffff) (lit 0x4000) (lit 0x0) n tail)),
+    S (JWPc V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 kStrEq watchPack watchSlot admitted capacity append s wd event name n tail)
+
+theorem NotifyReserve : LNRS2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kStrEq : V -> V -> (V -> R) -> R)
+    (watchPack : V -> V -> V -> V -> (V -> R) -> R)
+    (watchSlot : V -> V -> (V -> R) -> R)
+    (admitted : V -> V -> V -> V -> V -> R)
+    (capacity : V -> V -> V -> V -> V -> V -> R)
+    (append : V -> V -> V -> V -> V -> V -> R)
+    (s wd event name n tail : V)
+    (S : R -> Prop) (L : V -> V -> Prop)
+    (branch : forall (a b : R), (L n (lit 0x7) -> S a) -> ((L n (lit 0x7) -> NotifyVoid) -> S b) -> S (lt n (lit 0x7) a b))
+    (room : L n (lit 0x7) -> S (append s wd event name n tail))
+    (overflow : (L n (lit 0x7) -> NotifyVoid) -> S (append s (lit 0xffffffff) (lit 0x4000) (lit 0x0) n tail)) =>
+    branch (append s wd event name n tail)
+      (append s (lit 0xffffffff) (lit 0x4000) (lit 0x0) n tail) room overflow
+
+# The next depth may be published only after packing the actual tail cell.
+# NotifyPublicationSpec
+def LNPS : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kStrEq : V -> V -> (V -> R) -> R)
+    (watchPack : V -> V -> V -> V -> (V -> R) -> R)
+    (watchSlot : V -> V -> (V -> R) -> R)
+    (admitted : V -> V -> V -> V -> V -> R)
+    (capacity : V -> V -> V -> V -> V -> V -> R)
+    (append : V -> V -> V -> V -> V -> V -> R)
+    (s wd event name n tail : V)
+    (S : R -> Prop) (Packed : V -> Prop) (cell : V)
+    (select : forall (k : V -> R), S (k cell) -> S (watchSlot s tail k))
+    (pack : forall (k : V -> R), (forall (v : V), Packed cell -> S (k v)) -> S (watchPack cell wd event name k))
+    (publish : Packed cell -> S (write64 s (lit 0x18) (plus n (lit 0x1)) (ret (lit 0x0)))),
+    S (JWPa2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 kStrEq watchPack watchSlot admitted capacity append s wd event name n tail)
+
+theorem NotifyPublication : LNPS :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kStrEq : V -> V -> (V -> R) -> R)
+    (watchPack : V -> V -> V -> V -> (V -> R) -> R)
+    (watchSlot : V -> V -> (V -> R) -> R)
+    (admitted : V -> V -> V -> V -> V -> R)
+    (capacity : V -> V -> V -> V -> V -> V -> R)
+    (append : V -> V -> V -> V -> V -> V -> R)
+    (s wd event name n tail : V)
+    (S : R -> Prop) (Packed : V -> Prop) (cell : V)
+    (select : forall (k : V -> R), S (k cell) -> S (watchSlot s tail k))
+    (pack : forall (k : V -> R), (forall (v : V), Packed cell -> S (k v)) -> S (watchPack cell wd event name k))
+    (publish : Packed cell -> S (write64 s (lit 0x18) (plus n (lit 0x1)) (ret (lit 0x0)))) =>
+    let commit := fun (v : V) => write64 s (lit 0x18) (plus n (lit 0x1)) (ret (lit 0x0));
+    select (fun (p : V) => watchPack p wd event name commit)
+      (pack commit (fun (v : V) => publish))
+
+# State lookup requires a live description and exact inotify kind.
+# NotifyOwnerSpec
+def LNOS : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (watchAdd : V -> V -> V -> (V -> R) -> R)
+    (watchInit : V -> (V -> R) -> R)
+    (watchRemove : V -> V -> (V -> R) -> R)
+    (lookup : V -> V -> V -> R)
+    (owned : V -> V -> V -> R)
+    (init : V -> R)
+    (frame nr fd : V)
+    (S : R -> Prop) (E : V -> V -> Prop) (desc kind : V)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> NotifyVoid) -> S b) -> S (eq x y a b))
+    (entry : forall (k : V -> R), S (k desc) -> S (fdEntry fd k))
+    (inspect : forall (k : V -> R), (E desc (lit 0x0) -> NotifyVoid) -> S (k kind) -> S (read64 desc (lit 0x18) k))
+    (reject : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (state : (E desc (lit 0x0) -> NotifyVoid) -> E kind (lit 0xe) ->
+      S (read64 desc (lit 0x8) (fun (v : V) => owned frame nr v))),
+    S (JWC2l V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry watchAdd watchInit watchRemove lookup owned init frame nr fd)
+
+theorem NotifyOwner : LNOS :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (watchAdd : V -> V -> V -> (V -> R) -> R)
+    (watchInit : V -> (V -> R) -> R)
+    (watchRemove : V -> V -> (V -> R) -> R)
+    (lookup : V -> V -> V -> R)
+    (owned : V -> V -> V -> R)
+    (init : V -> R)
+    (frame nr fd : V)
+    (S : R -> Prop) (E : V -> V -> Prop) (desc kind : V)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> NotifyVoid) -> S b) -> S (eq x y a b))
+    (entry : forall (k : V -> R), S (k desc) -> S (fdEntry fd k))
+    (inspect : forall (k : V -> R), (E desc (lit 0x0) -> NotifyVoid) -> S (k kind) -> S (read64 desc (lit 0x18) k))
+    (reject : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (state : (E desc (lit 0x0) -> NotifyVoid) -> E kind (lit 0xe) ->
+      S (read64 desc (lit 0x8) (fun (v : V) => owned frame nr v))) =>
+    let z := lit 0x0;
+    let bad := ret (wrap z (lit 0x9));
+    let wrong := ret (wrap z (lit 0x16));
+    let access := fun (d : V) => read64 d (lit 0x8) (fun (v : V) => owned frame nr v);
+    let test := fun (d v : V) => eq v (lit 0xe) (access d) wrong;
+    let load := fun (d : V) => read64 d (lit 0x18) (test d);
+    entry (fun (d : V) => eq d z bad (load d))
+      (branch desc z bad (load desc) (fun (missing : E desc z) => reject (lit 0x9))
+        (fun (live : E desc z -> NotifyVoid) => inspect (test desc) live
+          (branch kind (lit 0xe) (access desc) wrong (state live)
+            (fun (other : E kind (lit 0xe) -> NotifyVoid) => reject (lit 0x16)))))

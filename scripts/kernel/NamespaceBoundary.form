@@ -1,0 +1,114 @@
+import NamesFlow
+import Logic
+
+# prefix d p witnesses equal non-NUL bytes consumed from root and name.
+# Partial correctness only: stable readable strings, literal equality,
+# byte-successor arithmetic and invariant-preserving cut interpretation.
+def NsEqual (V : Type1) (a b : V) : Prop := forall (Q : V -> Prop), Q a -> Q b
+
+def NamespaceBoundaryLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (recur : V -> V -> R)
+    (root name dir path : V) (byte : V -> V) (prefix : V -> V -> Prop)
+    (P : R -> Prop)
+    (start : prefix root name)
+    (jump : forall (d p : V), prefix d p -> P (recur d p))
+    (matched : prefix dir path)
+    (load : forall (p : V) (k : V -> R), P (k (byte p)) -> P (read8 p (lit 0x0) k))
+    (branch : forall (a b : V) (y n : R), (NsEqual V a b -> P y) ->
+      (Not (NsEqual V a b) -> P n) -> P (eq a b y n))
+    (advance : prefix dir path -> Not (NsEqual V (byte dir) (lit 0x0)) ->
+      NsEqual V (byte dir) (byte path) -> prefix (plus dir (lit 0x1)) (plus path (lit 0x1)))
+    (accept : prefix dir path -> NsEqual V (byte dir) (lit 0x0) ->
+      Or (NsEqual V (byte path) (lit 0x0)) (NsEqual V (byte path) (lit 0x2f)) -> P (ret (lit 0x1)))
+    (reject : P (ret (lit 0x0))),
+  And (P (PNI V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store recur root name))
+    (P (JNI_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store recur dir path))
+
+theorem NamespaceBoundaryChecked : NamespaceBoundaryLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (recur : V -> V -> R)
+    (root name dir path : V) (byte : V -> V) (prefix : V -> V -> Prop)
+    (P : R -> Prop)
+    (start : prefix root name)
+    (jump : forall (d p : V), prefix d p -> P (recur d p))
+    (matched : prefix dir path)
+    (load : forall (p : V) (k : V -> R), P (k (byte p)) -> P (read8 p (lit 0x0) k))
+    (branch : forall (a b : V) (y n : R), (NsEqual V a b -> P y) ->
+      (Not (NsEqual V a b) -> P n) -> P (eq a b y n))
+    (advance : prefix dir path -> Not (NsEqual V (byte dir) (lit 0x0)) ->
+      NsEqual V (byte dir) (byte path) -> prefix (plus dir (lit 0x1)) (plus path (lit 0x1)))
+    (accept : prefix dir path -> NsEqual V (byte dir) (lit 0x0) ->
+      Or (NsEqual V (byte path) (lit 0x0)) (NsEqual V (byte path) (lit 0x2f)) -> P (ret (lit 0x1)))
+    (reject : P (ret (lit 0x0))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let slash := lit 0x2f;
+  let yes := ret one;
+  let no := ret z;
+  let next := recur (plus dir one) (plus path one);
+  let body := fun (a b : V) => eq a z (eq b z yes (eq b slash yes no)) (eq a b next no);
+  let a := byte dir;
+  let b := byte path;
+  fun (T : Prop) (combine : P (PNI V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store recur root name) ->
+    P (JNI_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store recur dir path) -> T) =>
+  combine (jump root name start)
+    (load dir (fun (u : V) => read8 path z (body u)) (load path (body a)
+      (branch a z (eq b z yes (eq b slash yes no)) (eq a b next no)
+        (fun (endDir : NsEqual V a z) => branch b z yes (eq b slash yes no)
+          (fun (endPath : NsEqual V b z) => accept matched endDir
+            (fun (U : Prop) (l : NsEqual V b z -> U) (r : NsEqual V b slash -> U) => l endPath))
+          (fun (more : Not (NsEqual V b z)) => branch b slash yes no
+            (fun (sep : NsEqual V b slash) => accept matched endDir
+              (fun (U : Prop) (l : NsEqual V b z -> U) (r : NsEqual V b slash -> U) => r sep))
+            (fun (other : Not (NsEqual V b slash)) => reject)))
+        (fun (more : Not (NsEqual V a z)) => branch a b next no
+          (fun (same : NsEqual V a b) => jump (plus dir one) (plus path one) (advance matched more same))
+          (fun (different : Not (NsEqual V a b)) => reject)))))
+
+# For every result predicate and equality interpreter respecting case analysis,
+# failure needs only a zero return. Success must notify the non-null inserted
+# node and preserve that node independently of the callback result.
+def CreationNoticeLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (event : V -> V -> (V -> R) -> R) (node : V)
+    (P : R -> Prop)
+    (branch : forall (y n : R), (NsEqual V node (lit 0x0) -> P y) ->
+      (Not (NsEqual V node (lit 0x0)) -> P n) -> P (eq node (lit 0x0) y n))
+    (failed : P (ret (lit 0x0)))
+    (publish : forall (k : V -> R), Not (NsEqual V node (lit 0x0)) ->
+      (forall (x : V), NsEqual R (ret node) (k x)) -> P (event node (lit 0x100) k)),
+  P (CreationResult V R lit ret eq event node)
+
+theorem CreationNoticeChecked : CreationNoticeLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (event : V -> V -> (V -> R) -> R) (node : V)
+    (P : R -> Prop)
+    (branch : forall (y n : R), (NsEqual V node (lit 0x0) -> P y) ->
+      (Not (NsEqual V node (lit 0x0)) -> P n) -> P (eq node (lit 0x0) y n))
+    (failed : P (ret (lit 0x0)))
+    (publish : forall (k : V -> R), Not (NsEqual V node (lit 0x0)) ->
+      (forall (x : V), NsEqual R (ret node) (k x)) -> P (event node (lit 0x100) k)) =>
+  branch (ret (lit 0x0)) (event node (lit 0x100) (fun (ignored : V) => ret node))
+    (fun (zero : NsEqual V node (lit 0x0)) => failed)
+    (fun (live : Not (NsEqual V node (lit 0x0))) => publish (fun (ignored : V) => ret node) live
+      (fun (x : V) (Q : R -> Prop) (same : Q (ret node)) => same))
+
+def DetachNoticeLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (store : V -> V -> V -> R -> R) (event : V -> V -> (V -> R) -> R) (node : V)
+    (before after : R -> Prop)
+    (notify : forall (k : V -> R), (forall (x : V), after (k x)) -> before (event node (lit 0x200) k))
+    (clear : after (store node (lit 0x0) (lit 0x0) (ret (lit 0x0)))),
+  before (DetachNamed V R lit ret store event node)
+
+theorem DetachNoticeChecked : DetachNoticeLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (store : V -> V -> V -> R -> R) (event : V -> V -> (V -> R) -> R) (node : V)
+    (before after : R -> Prop)
+    (notify : forall (k : V -> R), (forall (x : V), after (k x)) -> before (event node (lit 0x200) k))
+    (clear : after (store node (lit 0x0) (lit 0x0) (ret (lit 0x0)))) =>
+  let z := lit 0x0;
+  notify (fun (ignored : V) => store node z z (ret z)) (fun (x : V) => clear)

@@ -1,0 +1,222 @@
+import Frame
+import FileFlagsLaw
+
+system implements Architecture
+# nsAdd allocates monotonically numbered canonical nodes, never recycled.
+# One zero-initialized bit per namespace inode. Serialized guest calls.
+space attrBits 8192
+
+# Return a boolean or negative errno. Only NODUMP is mutable. Ignore
+# read-only nextents, require zero future extensions and policy fields.
+proc attrInput buf size
+local x pos
+x = call userOk buf size 0
+if x == 0 goto fault
+if size == 4 goto legacy
+pos = 24
+scan:
+if pos >= size goto fields
+x = buf + pos
+x = load8 x
+if x != 0 goto big
+pos = pos + 1
+goto scan
+fields:
+x = load32 buf 8
+if x != 0 goto refuse
+x = load64 buf 16
+if x != 0 goto refuse
+x = load64 buf
+if x == 128 goto yes
+if x != 0 goto refuse
+return 0
+legacy:
+x = load32 buf
+if x == 64 goto yes
+if x != 0 goto refuse
+return 0
+yes:
+return 1
+refuse:
+x = 0 -% 95
+return x
+big:
+x = 0 -% 7
+return x
+fault:
+x = 0 -% 14
+return x
+end
+
+# action = 2 reads. Only the sole guest owner (uid 1000) exists.
+proc attrNode node buf size action
+local index p x mask old
+if node == 0 goto refuse
+index = load64 node 40
+if index > 65536 goto refuse
+p = addr nsState
+x = load64 p 40
+if index <= x goto refuse
+index = index - 1
+x = call fsAt index
+if x != node goto refuse
+p = load64 node
+if p == 0 goto refuse
+x = addr nsPersist
+x = call nsInside x p
+if x != 0 goto refuse
+x = load64 node 32
+x = x & 0xf000
+if x == 0x4000 goto ready
+if x != 0x8000 goto refuse
+ready:
+p = addr attrBits
+x = index >> 3
+p = p + x
+x = index & 7
+mask = 1 << x
+old = load8 p
+if action == 2 goto get
+x = mask ^ 255
+x = old & x
+mask = mask * action
+x = x | mask
+store8 p x
+call watchEvent node 4
+return 0
+get:
+x = call userOk buf size 1
+if x == 0 goto fault
+x = old & mask
+if x == 0 goto output
+x = 128
+if size != 4 goto output
+x = 64
+output:
+call kZero buf size
+store32 buf x
+return 0
+refuse:
+x = 0 -% 95
+return x
+fault:
+x = 0 -% 14
+return x
+end
+
+proc attrTarget fd path flags buf size action
+local x p
+x = flags & 4096
+if x == 0 goto resolve
+if path == 0 goto empty
+x = call userOk path 1 0
+if x == 0 goto fault
+x = load8 path
+if x != 0 goto resolve
+empty:
+if fd != 0xffffff9c goto handle
+p = call fsCwd
+goto lookup
+handle:
+p = call fdLookup fd
+if p == 0 goto bad
+x = load64 p 24
+if x != 0 goto refuse
+p = load64 p
+goto apply
+resolve:
+x = flags & 256
+if x != 0 goto link
+p = call fsPath fd path 0
+goto resolved
+link:
+p = call fsNoFollow fd path 0
+resolved:
+if p == 0 goto failed
+lookup:
+p = call fsNode p
+if p == 0 goto absent
+apply:
+x = call attrNode p buf size action
+return x
+failed:
+p = addr nsState
+x = load64 p 64
+x = 0 -% x
+return x
+absent:
+x = 0 -% 2
+return x
+fault:
+x = 0 -% 14
+return x
+bad:
+x = 0 -% 9
+return x
+refuse:
+x = 0 -% 95
+return x
+end
+
+proc attrGuard nr fd path flags buf size
+local x
+x = flags & 0xffffeeff
+if x != 0 goto invalid
+if size > 4096 goto big
+if size < 24 goto invalid
+if nr == 468 goto get
+if nr != 469 goto invalid
+x = call attrInput buf size
+if x > 1 goto done
+x = call attrTarget fd path flags buf size x
+done:
+return x
+get:
+x = call attrTarget fd path flags buf size 2
+return x
+invalid:
+x = 0 -% 22
+return x
+big:
+x = 0 -% 7
+return x
+end
+
+proc attrCall frame
+local nr fd path flags buf size
+nr = load64 frame Frame_rax
+fd = load64 frame Frame_rdi
+fd = fd & 0xffffffff
+path = load64 frame Frame_rsi
+flags = load64 frame Frame_r8
+buf = load64 frame Frame_rdx
+size = load64 frame Frame_r10
+nr = call attrGuard nr fd path flags buf size
+return nr
+end
+
+# Live description, not a slot. ioctl has already excluded O_PATH.
+proc attrCtl desc request arg
+local x p
+if desc == 0 goto bad
+x = load64 desc 24
+if x != 0 goto other
+p = load64 desc
+request = request & 0xffffffff
+if request == 0x80086601 goto get
+if request != 0x40086602 goto other
+x = call attrInput arg 4
+if x > 1 goto done
+x = call attrNode p arg 4 x
+done:
+return x
+get:
+x = call attrNode p arg 4 2
+return x
+bad:
+x = 0 -% 9
+return x
+other:
+x = 0 -% 25
+return x
+end

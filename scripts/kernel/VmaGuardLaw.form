@@ -1,0 +1,136 @@
+import HeapFlow
+import MapFlow
+
+# Observe release status. Stop at other mutations. Probes are arbitrary functions of both
+# endpoints (base and rounded length). Preserve all symbolic branches,
+# including zero lengths and protection failures before the probe.
+def RangeEffects (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (sub neg mask : V -> V -> V)
+    (fail : R)
+    (lock advice : V -> V -> (V -> R) -> R)
+    (drop : V -> V -> R) (release : V -> V -> (V -> R) -> R) (change : V -> V -> V -> R)
+    (nr a len p n ok : V) : R :=
+  let z := lit 0x0;
+  let err := fun (code : W64) => ret (neg z (lit code));
+  let allow := fun (op : R) (flag : V) => eq flag z op (err 0x1);
+  let freed := release a n (fun (status : V) => eq status z (err 0xc) (ret z));
+  let unmap := eq n z (err 0x16) (lock a n (allow freed));
+  let advise := eq p (lit 0x4) (advice a n (allow (drop a n)))
+    (lt (lit 0x3) p (err 0x5f) fail);
+  let protect := lt (lit 0x7) p (err 0x16) (eq ok z (err 0xd)
+    (eq n z (ret z) (lock a n (allow (change a n p)))));
+  let action := eq nr (lit 0xb) unmap (lt (lit 0x80000000) n (err 0xc) (eq nr (lit 0x1c) advise protect));
+  let top := lit 0x800000000000;
+  let oom := err 0xc;
+  eq (mask a (lit 0xfff)) z (lt a (lit 0x400000) oom
+    (lt a top (lt (lit 0x400000000) len oom (lt (sub top a) n oom action)) oom)) (err 0x16)
+
+# GuardRange
+def LGR2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (sub neg mask : V -> V -> V)
+    (fail : R)
+    (lock advice : V -> V -> (V -> R) -> R)
+    (drop : V -> V -> R) (release : V -> V -> (V -> R) -> R) (change : V -> V -> V -> R)
+    (nr a len p n ok : V) (P : R -> Prop),
+  let stop := fun (x y : V) (k : V -> R) => fail;
+  let put := fun (x y v : V) (r : R) => fail;
+  let skip := fun (x : V) (k : V -> R) => fail;
+  P (RangeEffects V R lit ret eq lt sub neg mask fail lock advice drop release change nr a len p n ok) ->
+  P (JMCr V R lit ret eq lt sub sub neg sub mask sub sub sub sub
+    stop stop stop stop stop stop put put put put
+    (fun (x : V) (k : V -> R) => k ok) skip
+    (fun (x y p q u v : V) (k : V -> R) => fail)
+    (fun (x : V) (k : V -> R) => k n) skip skip
+    (fun (x y v : V) (k : V -> R) => fail)
+    (fun (x y : V) (k : V -> R) => drop x y)
+    release
+    (fun (x y v : V) (k : V -> R) => change x y v) stop advice lock
+    (fun (x y v : V) (k : V -> R) => fail)
+    (fun (x y u v : V) => fail) (fun (x y : V) => fail) nr a len p)
+
+theorem checkedGuardRange : LGR2 := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (sub neg mask : V -> V -> V)
+    (fail : R)
+    (lock advice : V -> V -> (V -> R) -> R)
+    (drop : V -> V -> R) (release : V -> V -> (V -> R) -> R) (change : V -> V -> V -> R)
+    (nr a len p n ok : V) (P : R -> Prop)
+    (h : P (RangeEffects V R lit ret eq lt sub neg mask fail lock advice drop release change nr a len p n ok)) => h
+
+# Observe break writes, growth and releases as distinct terminal events.
+# A denied shrink may only reply with the old unrounded break.
+def BreakEffects (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (sub field : V -> V -> V)
+    (round : V -> V) (lock : V -> V -> (V -> R) -> R)
+    (release : V -> V -> R) (commit grow : R) (state target : V) : R :=
+    let floor := field state (lit 0x0);
+    let old := field state (lit 0x8);
+    let deny := ret old;
+    let hi := round old;
+    let lo := round target;
+    let n := sub hi lo;
+    let cap := fun (size : V) (effect : R) => lt (lit 0x40000000) size deny effect;
+    let shrink := cap n (lock lo n (fun (busy : V) => eq busy (lit 0x0) (release lo n) deny));
+    lt floor (lit 0x400000) deny (lt target floor deny (lt target (lit 0x100000000)
+      (eq hi lo commit (lt lo hi shrink (cap (sub lo hi) grow))) deny))
+
+# GuardBreak
+def LGB : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (sub neg mask : V -> V -> V)
+    (fail : R)
+    (field : V -> V -> V) (round : V -> V) (lock : V -> V -> (V -> R) -> R)
+    (release : V -> V -> R) (commit grow : R) (state target : V) (P : R -> Prop),
+  let stop := fun (x y : V) (k : V -> R) => fail;
+  let put := fun (x y v : V) (r : R) => fail;
+  P (BreakEffects V R lit ret eq lt sub field round lock release commit grow state target) ->
+  P (PMB V R lit ret eq lt sub sub neg sub mask sub sub sub sub
+    stop stop stop stop stop (fun (x y : V) (k : V -> R) => k (field x y))
+    put put put (fun (x y v : V) (r : R) => commit)
+    (fun (x : V) (k : V -> R) => k (round x))
+    (fun (x y u v : V) (k : V -> R) => grow)
+    (fun (x y : V) (k : V -> R) => release x y) lock state target)
+
+theorem checkedGuardBreak : LGB := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (sub neg mask : V -> V -> V)
+    (fail : R)
+    (field : V -> V -> V) (round : V -> V) (lock : V -> V -> (V -> R) -> R)
+    (release : V -> V -> R) (commit grow : R) (state target : V) (P : R -> Prop)
+    (h : P (BreakEffects V R lit ret eq lt sub field round lock release commit grow state target)) => h
+
+# Treat earlier dispatch arms as misses only when the symbolic equality
+# says so. Observe R10 truncation, range forwarding and raw seal arguments.
+def GuardRoute (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (mask neg field : V -> V -> V)
+    (other : R) (seal : V -> V -> V -> R) (range : V -> V -> V -> V -> R) (frame : V) : R :=
+  let reg := fun (off : W64) => field frame (lit off);
+  let nr := reg 0x70;
+  let a := reg 0x48;
+  let n := reg 0x50;
+  let p := reg 0x58;
+  let go := range nr a n p;
+  let key := mask (reg 0x28) (lit 0xffffffff);
+  let error := fun (code : W64) => ret (neg (lit 0x0) (lit code));
+  let admit := eq key (lit 0x0) go (eq key (lit 0xffffffff) go (error 0x16));
+  let pick := fun (id : W64) => eq nr (lit id);
+  let tail := pick 0x1ce (seal a n p) (pick 0x149 admit (error 0x26));
+  pick 0x9 other (pick 0xc other (pick 0x19 other (pick 0x1a other
+    (pick 0x1b other (pick 0xa go (pick 0xb go (pick 0x1c go tail)))))))
+
+# GuardDispatch
+def LGD : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (mask neg field : V -> V -> V)
+    (other : R) (seal : V -> V -> V -> R) (range : V -> V -> V -> V -> R) (frame : V) (P : R -> Prop),
+  let stop := fun (x y : V) (k : V -> R) => other;
+  let put := fun (x y v : V) (r : R) => other;
+  let skip := fun (x : V) (k : V -> R) => other;
+  let ignore := fun (x y v : V) (k : V -> R) => other;
+  P (GuardRoute V R lit ret eq mask neg field other seal range frame) ->
+  P (PMC V R lit ret eq eq field field neg field mask field field field field
+    stop stop stop stop stop (fun (x y : V) (k : V -> R) => k (field x y)) put put put put
+    skip skip (fun (x y p q u v : V) (k : V -> R) => other)
+    skip skip skip ignore stop stop ignore stop stop stop
+    (fun (x y v : V) (k : V -> R) => seal x y v) range (fun (x y : V) => other) frame)
+
+theorem checkedGuardDispatch : LGD := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (mask neg field : V -> V -> V)
+    (other : R) (seal : V -> V -> V -> R) (range : V -> V -> V -> V -> R) (frame : V) (P : R -> Prop)
+    (h : P (GuardRoute V R lit ret eq mask neg field other seal range frame)) => h

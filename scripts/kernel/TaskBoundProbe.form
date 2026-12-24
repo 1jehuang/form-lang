@@ -1,0 +1,90 @@
+system
+# With no argument expect only the root. One argument selects two slots.
+space childStack 32768
+space info 128
+machine .text
+machine .globl _start
+machine _start:
+machine mov (%rsp), %rdi
+machine call probe
+machine mov %rax, %rdi
+machine mov $231, %eax
+machine syscall
+machine ud2
+
+machine fk_6_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine mov %r9, %r8
+machine syscall
+machine ret
+
+# No child touches the parent's stack. Threads remain live until exit_group.
+machine fk_3_spawn:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine syscall
+machine test %rax, %rax
+machine jnz parentReturn
+machine test %rsi, %rsi
+machine jnz holdThread
+machine xor %edi, %edi
+machine mov $60, %eax
+machine syscall
+machine ud2
+machine holdThread:
+machine mov $24, %eax
+machine syscall
+machine jmp holdThread
+machine parentReturn:
+machine ret
+
+proc full stack
+local r again
+again = 0 -% 11
+r = call spawn 57 0 0
+if r != again goto fail
+r = call spawn 58 0 0
+if r != again goto fail
+r = call spawn 56 0x10f00 stack
+if r != again goto fail
+return 0
+fail:
+return 1
+end
+
+proc probe argc
+local stack r pid out nr
+stack = addr childStack
+stack = stack + 32768
+if argc != 1 goto processes
+r = call full stack
+return r
+processes:
+out = addr info
+nr = 57
+repeat:
+pid = call spawn nr 0 0
+if pid >= 0xfffffffffffff000 goto fail
+# WEXITED | WNOWAIT guarantees an unreaped zombie, independent of timing.
+r = call raw 247 1 pid out 0x1000004 0
+if r != 0 goto fail
+r = call full stack
+if r != 0 goto fail
+r = call raw 61 pid 0 0 0 0
+if r != pid goto fail
+if nr == 58 goto thread
+nr = 58
+goto repeat
+thread:
+pid = call spawn 56 0x10f00 stack
+if pid >= 0xfffffffffffff000 goto fail
+r = call full stack
+return r
+fail:
+return 2
+end

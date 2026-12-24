@@ -22,7 +22,8 @@ class RawFootprint(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit(bad, catalog)
         audit(rows, catalog)
-        self.assertEqual(len(rows), 22)
+        self.assertEqual(len(rows), 23)
+        self.assertEqual(rows[22]['path'], 'scripts/kernel/HostFork.form')
         boot = rows[16]
         self.assertEqual(boot['path'], 'scripts/xps/BootEntry.form')
         self.assertEqual(boot['tape'], 'ciixZiiiiiiixt')
@@ -48,7 +49,9 @@ class RawFootprint(unittest.TestCase):
         self.assertEqual(rows[21]['path'], str(GROUP))
         self.assertEqual(rows[21]['tape'], 'ciixZiiiiiiixt')
         with self.assertRaises(ValueError):
-            audit(rows[:20] + [rows[21], rows[20]], catalog)
+            audit(rows[:20] + [rows[21], rows[20], rows[22]], catalog)
+        with self.assertRaises(ValueError):
+            audit(rows[:21] + [rows[22], rows[21]], catalog)
         self.assertEqual(rows[15]['path'], 'scripts/kernel/EfiEntry.form')
         self.assertEqual([Path(r['path']).stem for r in rows[9:15]],
                          ['RunHost', 'BindHost', 'MonitorHost', 'SealHost', 'PackHost', 'BankHost'])
@@ -62,6 +65,24 @@ class RawFootprint(unittest.TestCase):
         for row in rows:
             self.assertEqual(len(row['tape']), len(row['instructions']))
             self.assertNotIn('@{', ''.join(row['instructions']))
+        syscall = modules['RunHost']
+        self.assertEqual(syscall['exports'], {'runSys': 7})
+        self.assertEqual(syscall['instructions'][7:], [
+            'mov %rcx, %r10', 'mov %r8, %rax', 'syscall', 'ret'])
+        self.assertEqual(syscall['tape'], 'reciixZiixt')
+        self.assertEqual(packed(syscall)[64:], b'reciixZiixt\0runSys\x005007\0runMain\x002\0')
+        fork = modules['HostFork']
+        self.assertEqual(fork['exports'], {'peerFork': 0})
+        self.assertEqual(fork['labels']['peerChild'], 11)
+        self.assertEqual(fork['instructions'], [
+            'mov %rdi, %rsi', 'and $-16, %rsi', 'mov $0x50f00, %edi',
+            'xor %edx, %edx', 'xor %r10d, %r10d', 'xor %r8d, %r8d',
+            'mov $56, %eax', 'syscall', 'test %rax, %rax', 'jz peerChild',
+            'ret', 'call peerLoop', 'mov $126, %edi', 'mov $231, %eax',
+            'syscall', 'ud2'])
+        self.assertEqual(fork['tape'], 'iiiiiiixiqtciixZ')
+        self.assertEqual(packed(fork)[64:],
+                         b'iiiiiiixiqtciixZ\0peerFork\x001000\0peerLoop\x000\0')
         copy = modules['form_copy_from_user']
         self.assertEqual(copy['exports'], {'copyUser': 0})
         self.assertEqual(copy['labels']['userLoad'], 4)
@@ -224,10 +245,45 @@ class RawFootprint(unittest.TestCase):
     def test_reject(self):
         prefix = b'.text\nfk_0_example:\n'
         for bad in [b'push $4097', b'mov $232, %eax', b'.byte 0x90', b'.code32\nret', b'lgdt bootGDTR', b'rep movsq',
+                    b'call peerLoop', b'jz peerChild', b'mov $0x50f00, %edi',
                     b'call *(%rdi)', b'pop %rsp', b'ret; syscall', b'fk_1_example:\nret',
                     b'.data\nret', b'ret\nfk_1_end:', b'.long 0x1f80', b'']:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 quote('example', prefix + bad)
+
+    def test_host_catalog_binding(self):
+        # Change and re-pin the entire Form closure; the compiler's separate
+        # assembly inventory must still reject both raw host authorities.
+        for name, before, after, imports in (
+                ('RunHost', b'machine mov %r8, %rax', b'machine mov %rax, %rdi',
+                 ('LaunchABI', 'TenantBoot')),
+                ('HostFork', b'machine call peerLoop', b'machine ret', ('Frame',))):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                stage = Path(tmp)
+                stage_banks(stage)
+                source = stage / (name + '.form')
+                profile = stage / 'BanksProfile.form'
+                original = source.read_bytes()
+                template = profile.read_bytes()
+                self.assertEqual(original.count(before), 1)
+                changed = original.replace(before, after)
+
+                def pin(data):
+                    h = hashlib.sha256(name.encode() + b'\0' + data + b'\0')
+                    for unit in imports:
+                        h.update(unit.encode() + b'\0' + (stage / (unit + '.form')).read_bytes() + b'\0')
+                    return h.hexdigest().encode()
+
+                self.assertEqual(template.count(pin(original)), 1)
+                source.write_bytes(changed)
+                profile.write_bytes(template.replace(pin(original), pin(changed)))
+                out = stage / 'changed.s'
+                run = subprocess.run([SEED, '--assembly', source, out], cwd=stage, capture_output=True)
+                self.assertNotEqual(run.returncode, 0)
+                error = run.stdout + run.stderr
+                self.assertNotIn(b'architecture source closure differs', error)
+                self.assertIn(b'invalid, cyclic or excessive architecture flow', error)
+                self.assertFalse(out.exists())
 
     def test_source_binding(self):
         with tempfile.TemporaryDirectory() as tmp:

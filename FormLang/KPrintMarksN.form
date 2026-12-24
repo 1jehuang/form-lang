@@ -113,6 +113,11 @@ def kfForgetN : List (Prod N (Option KfOriginN)) -> List (Prod N (Option KfOrigi
 def kc8N : N := n0 (n0 (n0 (n1 nz)))
 def kfAboveLN : N -> N -> Option KfOriginN -> N -> Bit := fun (st lim : N) (t : Option KfOriginN) (d : N) =>
   optionRec KfOriginN (fun (z : Option KfOriginN) => Bit) no (fun (x : KfOriginN) => andB (kb_nle st (bnPlus (oPtrN x) d)) (kb_nle (bnPlus (bnPlus (oPtrN x) d) kc8N) lim)) t
+def KgSlotList : Type := List (Prod N (Option KfOriginN))
+def kgOne : Option (Option KfOriginN) -> KgSlotList := optionRec (Option KfOriginN) (fun (o : Option (Option KfOriginN)) => KgSlotList) (nilL (Prod N (Option KfOriginN)))
+  (fun (t : Option KfOriginN) => consL (Prod N (Option KfOriginN)) (pair N (Option KfOriginN) kc8N t) (nilL (Prod N (Option KfOriginN))))
+def kgJoinPc (pc : N) : Bit := orB (knEq pc kfSchedN) (knEq pc kfSignalN)
+def kgResumeSlots (sl : KgSlotList) (pc : N) : KgSlotList := pick KgSlotList (kgJoinPc pc) (kgOne (kfLookupN sl kc8N)) sl
 def kfMStepLN : N -> N -> KfMarksN -> N -> KcActionN -> KfMarksN := fun (st lim : N) (a : KfMarksN) (pc : N) =>
   kcnActRec (fun (o : KcActionN) => KfMarksN)
     (fun (r : KcReg) (k : N) => kfMSetN a r (kfMarkN (pair N KcActionN pc (kcn_load r k)) (kfGetD (Option KfOriginN) (kfLookupN (mSlN a) k) (none KfOriginN))))
@@ -120,7 +125,7 @@ def kfMStepLN : N -> N -> KfMarksN -> N -> KcActionN -> KfMarksN := fun (st lim 
     (fun (p : N) => kfmarksN (some KfOriginN (kforiginN p (consL (Prod N KcActionN) (pair N KcActionN pc (kcn_lea p)) (nilL (Prod N KcActionN))))) (mDiN a) (mSlN a))
     (fun (r : KcReg) => kfMSetN a r (none KfOriginN))
     (fun (d : N) => pick KfMarksN (kfAboveLN st lim (mAxN a) d) a (kfmarksN (mAxN a) (mDiN a) (kfForgetN (mSlN a))))
-    (fun (d : N) => kfmarksN (none KfOriginN) (none KfOriginN) (mSlN a))
+    (fun (d : N) => kfmarksN (none KfOriginN) (none KfOriginN) (kgResumeSlots (mSlN a) pc))
     (fun (d : N) => a) (fun (d : N) => a) a
 theorem kg_mset (ax di : Option KfOriginN) (sl : List (Prod N (Option KfOriginN))) (t : Option KfOriginN) : forall (r : KcReg), Eq KfMarks (mV (kfMSetN (kfmarksN ax di sl) r t)) (kfMSet (mV (kfmarksN ax di sl)) r (tgV t)) :=
   kcRegInd (fun (r : KcReg) => Eq KfMarks (mV (kfMSetN (kfmarksN ax di sl) r t)) (kfMSet (mV (kfmarksN ax di sl)) r (tgV t)))
@@ -170,6 +175,16 @@ theorem kg_above (st lim : N) (s l : Nat) (es : Eq Nat (val st) s) (el : Eq Nat 
           (@eq_symm Bit (kb_nle (bnPlus (bnPlus p d) kc8N) lim) (leb (add (add (val p) (val d)) kc8) l) (kb_leb (bnPlus (bnPlus p d) kc8N) lim (add (add (val p) (val d)) kc8) l (kd_vadd (bnPlus p d) kc8N (add (val p) (val d)) kc8 ea (eq_refl kc8)) el))))
 def KgStep : N -> N -> Nat -> Nat -> KfMarksN -> N -> KcActionN -> Prop := fun (st lim : N) (s l : Nat) (a : KfMarksN) (pc : N) (o : KcActionN) =>
   Eq KfMarks (mV (kfMStepLN st lim a pc o)) (kfMStepL s l (mV a) (val pc) (kcActV o))
+theorem kg_one : forall (o : Option (Option KfOriginN)), Eq KfSlots (slV (kgOne o)) (kfOne (kfMap (Option KfOriginN) (Option KfOrigin) tgV o)) :=
+  optionInd (Option KfOriginN) (fun (o : Option (Option KfOriginN)) => Eq KfSlots (slV (kgOne o)) (kfOne (kfMap (Option KfOriginN) (Option KfOrigin) tgV o)))
+    (eq_refl (nilL (Prod Nat (Option KfOrigin)))) (fun (t : Option KfOriginN) => eq_refl (kfOne (some (Option KfOrigin) (tgV t))))
+theorem kg_resume (sl : KgSlotList) (pc : N) : Eq KfSlots (slV (kgResumeSlots sl pc)) (kfResumeSlots (slV sl) (val pc)) :=
+  @eq_trans KfSlots (slV (kgResumeSlots sl pc)) (pick KfSlots (kgJoinPc pc) (slV (kgOne (kfLookupN sl kc8N))) (slV sl)) (kfResumeSlots (slV sl) (val pc))
+    (kg_pick KgSlotList KfSlots slV (kgOne (kfLookupN sl kc8N)) sl (kgJoinPc pc))
+    (kr_cong2 Bit KfSlots KfSlots (fun (b : Bit) (l : KfSlots) => pick KfSlots b l (slV sl)) (kgJoinPc pc) (kfJoinPc (val pc)) (slV (kgOne (kfLookupN sl kc8N))) (kfOne (kfLookup (slV sl) kc8))
+      (@eq_symm Bit (kfJoinPc (val pc)) (kgJoinPc pc) (kr_cong2 Bit Bit Bit orB (beq (val pc) (val kfSchedN)) (knEq pc kfSchedN) (beq (val pc) (val kfSignalN)) (knEq pc kfSignalN) (kn_val_eq pc kfSchedN) (kn_val_eq pc kfSignalN)))
+      (@eq_trans KfSlots (slV (kgOne (kfLookupN sl kc8N))) (kfOne (kfMap (Option KfOriginN) (Option KfOrigin) tgV (kfLookupN sl kc8N))) (kfOne (kfLookup (slV sl) kc8)) (kg_one (kfLookupN sl kc8N))
+        (@eq_congr (Option (Option KfOrigin)) KfSlots (kfMap (Option KfOriginN) (Option KfOrigin) tgV (kfLookupN sl kc8N)) (kfLookup (slV sl) kc8) kfOne (kg_lookup kc8N sl))))
 theorem kg_step (st lim : N) (s l : Nat) (es : Eq Nat (val st) s) (el : Eq Nat (val lim) l) (pc : N) : forall (a : KfMarksN) (o : KcActionN), KgStep st lim s l a pc o :=
   kfmarksNInd (fun (a : KfMarksN) => forall (o : KcActionN), KgStep st lim s l a pc o) (fun (ax di : Option KfOriginN) (sl : List (Prod N (Option KfOriginN))) =>
     kcnActInd (fun (o : KcActionN) => KgStep st lim s l (kfmarksN ax di sl) pc o)
@@ -209,5 +224,5 @@ theorem kg_step (st lim : N) (s l : Nat) (es : Eq Nat (val st) s) (el : Eq Nat (
           (kr_cong2 Bit (List (Prod Nat (Option KfOrigin))) KfMarks (fun (b : Bit) (w : List (Prod Nat (Option KfOrigin))) => pick KfMarks b (mV (kfmarksN ax di sl)) (kfmarks (tgV ax) (tgV di) w))
             (kfAboveLN st lim ax d) (kfAboveL s l (tgV ax) (val d)) (slV (kfForgetN sl)) (kfForget (slV sl))
             (@eq_symm Bit (kfAboveL s l (tgV ax) (val d)) (kfAboveLN st lim ax d) (kg_above st lim s l es el d ax)) (kg_forget sl)))
-      (fun (d : N) => eq_refl (kfmarks (none KfOrigin) (none KfOrigin) (slV sl)))
+      (fun (d : N) => @eq_congr KfSlots KfMarks (slV (kgResumeSlots sl pc)) (kfResumeSlots (slV sl) (val pc)) (kfmarks (none KfOrigin) (none KfOrigin)) (kg_resume sl pc))
       (fun (d : N) => eq_refl (mV (kfmarksN ax di sl))) (fun (d : N) => eq_refl (mV (kfmarksN ax di sl))) (eq_refl (mV (kfmarksN ax di sl))))

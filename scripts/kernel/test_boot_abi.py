@@ -11,83 +11,119 @@ K = Path(__file__).resolve().parent
 FORM = K.parents[1] / 'form'
 
 
-def closure(name, source):
-    """The Form module pin in breadth-first import order, with one edited root."""
-    h = sha256()
-    order, seen = [name], set()
-    for current in order:
-        if current in seen:
-            continue
-        seen.add(current)
-        data = source if current == name else (K / (current + '.form')).read_bytes()
-        h.update(current.encode() + b'\0' + data + b'\0')
-        order.extend(re.findall(r'^import (\w+)$', data.decode(), re.M))
-    return h.hexdigest(), seen
-
-
 class BootPolicy(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Check the intact production profile once. Each negative below must
+        # then fail at its own named gate, not a missing or stale peer.
+        profile = (K / 'Architecture.form').read_bytes()
+        modules = re.findall(r'^module (\w+) ', profile.decode(), re.M)
+        request, = re.findall(r'^string modules "(2:[0-9a-f]{64} .+)"$',
+                              (K / 'Build.form').read_text(), re.M)
+        if request != '2:' + sha256(profile).hexdigest() + ' ' + ' '.join(modules):
+            raise AssertionError('builder and production profile differ')
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as out:
+            result = subprocess.run([FORM, '--assembly-set', '--architecture', request,
+                                     K / 'Entry.form', out], cwd=K, text=True,
+                                    capture_output=True, timeout=1200)
+            if result.returncode or {f.name for f in Path(out).iterdir()} != {m + '.s' for m in modules}:
+                raise AssertionError((result.returncode, result.stderr[-1024:]))
+            cls.checked = set((result.stdout + result.stderr).splitlines())
+
     def challenge(self, stem, edits):
         root = stem + '.form'
         text = (K / root).read_bytes()
-        original, _ = closure(stem, text)
         profile = (K / 'Architecture.form').read_text()
-        marker = 'module ' + stem + ' ' + original
-        self.assertEqual(profile.count(marker), 1)
+        self.assertTrue(profile.startswith('architecture 2\nmodule Entry '))
+        original, = re.findall(rf'^module {stem} ([0-9a-f]{{64}})$', profile, re.M)
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as scratch:
             tmp = Path(scratch)
             for peer in K.glob('*.form'):
                 (tmp / peer.name).write_bytes(peer.read_bytes())
-            (tmp / 'Architecture.form').write_text(profile)
+            stale = 'architecture source closure differs; computed SHA256: '
 
             def check():
-                return subprocess.run([FORM, '--check', tmp / root], text=True,
-                                      capture_output=True, timeout=180)
+                return subprocess.run([FORM, '--check', root], cwd=tmp, text=True,
+                                      capture_output=True, timeout=600)
 
-            ok = check()
-            self.assertEqual(ok.returncode, 0, ok.stderr)
             for proc, old, new, proof in edits:
                 with self.subTest(proc=proc, change=new):
                     decl = 'ArchFlow_' + proof
-                    self.assertIn('checked ' + decl + ' by term', ok.stdout + ok.stderr)
+                    self.assertIn('checked ' + decl + ' by term', self.checked)
                     head, rest = text.decode().split('\nproc ' + proc, 1)
                     body, tail = rest.split('\nend\n', 1)
                     self.assertEqual(body.count(old), 1)
                     mutated = (head + '\nproc ' + proc + body.replace(old, new) + '\nend\n' + tail).encode()
-                    digest, _ = closure(stem, mutated)
                     (tmp / root).write_bytes(mutated)
-                    (tmp / 'Architecture.form').write_text(profile.replace(original, digest))
+                    pin = tmp / 'Architecture.form'
+                    pin.write_text(profile)
+                    mismatch = check()
+                    self.assertEqual(mismatch.returncode, 1)
+                    match = re.fullmatch(stale + r'([0-9a-f]{64})\n', mismatch.stderr)
+                    self.assertIsNotNone(match, mismatch.stderr)
+                    digest = match[1]
+                    self.assertNotEqual(digest, original)
+                    pin.write_text(profile.replace(original, digest))
                     bad = check()
-                    self.assertNotEqual(bad.returncode, 0)
-                    self.assertIn(decl + ' failed', bad.stdout + bad.stderr)
+                    self.assertEqual(bad.returncode, 1, bad.stderr)
+                    self.assertEqual(bad.stderr, f'declaration {decl} failed type checking\n')
 
     def test_boot(self):
         self.challenge('Archive', [
+            ('imageBoot', 'store64 state 1 72', 'store64 state 0 72', 'imageBoot'),
             ('newcClear', 'n < 8', 'n < 7', 'newcClear_scan'),
         ])
         self.challenge('Identity', [
-            ('kCredential', 'initrd == 1', 'initrd == 0', 'kCredential'),
-            ('kCredential', 'return 10001', 'return 0', 'kCredential'),
+            ('imageUid', 'initrd == 1', 'initrd == 0', 'imageUid'),
+            ('imageUid', 'return 10001', 'return 0', 'imageUid'),
         ])
 
     def test_descriptors(self):
-        self.challenge('Fd', [
+        self.challenge('Open', [
             ('fdOpen', 'flags & 0x2b0000', 'flags & 0x290000', 'fdOpen'),
-            ('fdInstall', 'mtSnapshot node idx', 'mtSnapshot node 0', 'fdInstall_scan'),
+        ])
+        self.challenge('Fd', [
+            ('fdEntry', 'num & 0x200000', 'num & 0x100000', 'fdEntry'),
         ])
         self.challenge('Event', [
-            ('evCtl', 'kind & 0x200000', 'kind & 0x100000', 'evCtl'),
+            ('evCtl', 'fdEntry fd', 'fdEntry p', 'evCtl'),
         ])
         self.challenge('Stat', [
-            ('statCall', 'tmp = load64 node 56', 'tmp = load64 node 48', 'statCall_vnode'),
+            ('statCall', 'ino = load64 node 40', 'ino = load64 node 32', 'statCall_vnode'),
+            ('statWrite', 'ok = load64 kind 56', 'ok = load64 kind 48', 'statWrite_aligned'),
         ])
 
     def test_mounts(self):
-        self.challenge('Storage', [
+        self.challenge('ApiMount', [
             ('mtMount', 'uid != 0', 'uid == 0', 'mtMount'),
-            ('mtInstall', 'id != 3', 'id != 0', 'mtInstall'),
-            ('mtSnapshot', 'idx * 4160', 'idx * 4096', 'mtSnapshot'),
-            ('viewStatus', 'pid = load64 g 8', 'pid = load64 g 32', 'viewStatus'),
-            ('viewProcs', 'state == 4', 'state == 5', 'viewProcs_scan'),
+            ('mtInstall', 'dev != 6', 'dev != 0', 'mtInstall'),
+            ('mtInstall', 'old == 0 goto busy\nslot = a + 120', 'old != 0 goto busy\nslot = a + 120', 'mtInstall'),
+        ])
+        # Snapshots now belong to open descriptions, not fd indices.
+        self.challenge('ProcFile', [
+            ('procFile', 'store64 h desc 16', 'store64 h node 16', 'procFile_render'),
+            ('procSlot', 'h = h + 32', 'h = h + 16', 'procSlot_scan'),
+        ])
+        self.challenge('ProcIdentity', [
+            ('piStatus', 'load64 leader 8', 'load64 leader 32', 'piStatus_show'),
+            ('piCount', 's == 4', 's == 5', 'piCount_scan'),
+        ])
+
+    def test_cgroup_procs(self):
+        self.challenge('GroupTask', [
+            ('cgLive', 'x == 4', 'x == 5', 'cgLive'),
+        ])
+        self.challenge('GroupView', [
+            ('cgView', 'x = call cgLive t\nif x == 0 goto skip',
+             'x = call cgLive t\nif x != 0 goto skip', 'cgView_list'),
+        ])
+
+    def test_pid1(self):
+        self.challenge('Task', [
+            ('taskInit', 'store64 t 1 8', 'store64 t 2 8', 'taskInit'),
+            ('taskRetire', 'pid != 1', 'pid != 2', 'taskRetire_next'),
+            ('taskRetire', 'status >> 8', 'status >> 7', 'taskRetire_next'),
+            ('taskRetire', 'result + 128', 'result + 127', 'taskRetire_next'),
         ])
 
 

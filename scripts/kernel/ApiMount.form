@@ -1,0 +1,338 @@
+import BootMountFlow
+import Frame
+import ApiMountLaw
+
+system implements Architecture
+# Canonical kernel prefix, not necessarily terminated. Packed literals are
+# little endian. A near miss on a nested name stays on the outer mount.
+proc apiZone path n exact
+local x
+x = call imageUid
+if x != 0 goto none
+if n < 4 goto none
+x = load32 path
+if x == 0x7665642f goto dev
+if x == 0x7379732f goto sys
+if x != 0x6e75722f goto none
+if n == 4 goto runRoot
+if exact != 0 goto none
+x = load8 path 4
+if x != 47 goto none
+runRoot:
+return 4
+dev:
+if n == 4 goto devRoot
+x = load8 path 4
+if x != 47 goto none
+if n < 8 goto devChild
+x = load32 path 4
+if x == 0x6d68732f goto shm
+if x != 0x7374702f goto devChild
+if n == 8 goto ptsRoot
+if exact != 0 goto none
+x = load8 path 8
+if x == 47 goto ptsRoot
+return 2
+ptsRoot:
+return 7
+shm:
+if n == 8 goto shmRoot
+if exact != 0 goto none
+x = load8 path 8
+if x == 47 goto shmRoot
+return 2
+shmRoot:
+return 3
+devChild:
+if exact != 0 goto none
+devRoot:
+return 2
+sys:
+if n == 4 goto sysRoot
+x = load8 path 4
+if x != 47 goto none
+if n < 14 goto sysChild
+x = load32 path 4
+if x != 0x2f73662f goto sysChild
+x = load32 path 8
+if x != 0x6f726763 goto sysChild
+x = load16 path 12
+if x != 0x7075 goto sysChild
+if n == 14 goto groupRoot
+if exact != 0 goto none
+x = load8 path 14
+if x == 47 goto groupRoot
+return 5
+groupRoot:
+return 6
+sysChild:
+if exact != 0 goto none
+sysRoot:
+return 5
+none:
+return 0
+end
+
+# Canonical NUL-terminated kernel names only. /proc has its own guards.
+proc apiSide path
+local n v
+n = call nsLen path
+v = call apiZone path n 0
+return v
+end
+
+proc apiCross src dst
+local a b
+a = call apiSide src
+b = call apiSide dst
+if a == b goto same
+return 1
+same:
+return 0
+end
+
+string apiRun "/run"
+string apiSys "/sys"
+string apiFs "/sys/fs"
+string apiGroup "/sys/fs/cgroup"
+
+string avClass "/sys/class"
+string avBlock "/sys/class/block"
+string avDevices "/sys/devices"
+
+# Before sealing, parent first. A failed registration aborts boot.
+proc apiBoot
+local p v
+v = call imageUid
+if v != 0 goto done
+p = addr apiRun
+v = call nsDir p 0x41ed
+if v == 0 goto bad
+p = addr apiSys
+v = call nsDir p 0x416d
+if v == 0 goto bad
+p = addr apiFs
+v = call nsDir p 0x416d
+if v == 0 goto bad
+p = addr apiGroup
+v = call nsDir p 0x41ed
+if v == 0 goto bad
+p = addr arena
+v = load64 p 72
+if v != 1 goto done
+p = addr avClass
+v = call nsDir p 0x416d
+if v == 0 goto bad
+p = addr avBlock
+v = call nsDir p 0x416d
+if v == 0 goto bad
+p = addr avDevices
+v = call nsDir p 0x416d
+if v == 0 goto bad
+done:
+return 1
+bad:
+return 0
+end
+
+proc bootActive zone
+local p v
+p = addr arena
+v = load64 p 72
+if v != 1 goto yes
+if zone == 1 goto procView
+if zone == 4 goto runView
+if zone == 5 goto sysView
+if zone != 6 goto yes
+v = load64 p 120
+goto check
+procView:
+v = load64 p 96
+goto check
+runView:
+v = load64 p 112
+goto check
+sysView:
+v = load64 p 104
+check:
+if v == 0 goto no
+yes:
+return 1
+no:
+return 0
+end
+
+proc bootHidden path
+local p v
+if path == 0 goto show
+p = addr arena
+v = load64 p 72
+if v != 1 goto show
+p = addr nsState
+v = load64 p 40
+if v == 0 goto show
+p = addr nsProc
+v = call nsInside p path
+if v == 0 goto sys
+v = load8 path 5
+if v == 0 goto show
+v = call bootActive 1
+if v == 0 goto hide
+goto show
+sys:
+p = addr apiSys
+v = call nsInside p path
+if v == 0 goto show
+v = load8 path 4
+if v == 0 goto show
+v = call bootActive 5
+if v == 0 goto hide
+p = addr apiGroup
+v = call nsInside p path
+if v == 0 goto show
+v = load8 path 14
+if v == 0 goto show
+v = call bootActive 6
+if v == 0 goto hide
+show:
+return 0
+hide:
+return 1
+end
+
+string mtProcType "proc"
+string mtSysType "sysfs"
+string mtRunType "tmpfs"
+string mtCgType "cgroup2"
+string mtMode "mode=0755"
+proc mtClass path typ
+local p ok
+p = addr nsProc
+ok = call kStrEq path p
+if ok != 0 goto procfs
+p = addr apiSys
+ok = call kStrEq path p
+if ok != 0 goto sysfs
+p = addr apiRun
+ok = call kStrEq path p
+if ok != 0 goto tmpfs
+p = addr apiGroup
+ok = call kStrEq path p
+if ok == 0 goto invalid
+p = addr mtCgType
+ok = call kStrEq typ p
+if ok == 0 goto invalid
+return 6
+procfs:
+p = addr mtProcType
+ok = call kStrEq typ p
+if ok == 0 goto invalid
+return 1
+sysfs:
+p = addr mtSysType
+ok = call kStrEq typ p
+if ok == 0 goto invalid
+return 5
+tmpfs:
+p = addr mtRunType
+ok = call kStrEq typ p
+if ok == 0 goto invalid
+return 4
+invalid:
+return 0
+end
+proc mtOptions dev flags arg
+local mask ok buf p n err
+mask = flags & 0x120800f
+if flags != mask goto invalid
+if dev != 4 goto check
+mask = flags & 9
+if mask != 0 goto invalid
+check:
+if arg == 0 goto valid
+buf = addr linkPayload
+n = call userText arg buf 4096
+if n == 0 goto fault
+if n == 1 goto valid
+if dev != 4 goto invalid
+p = addr mtMode
+ok = call kStrEq buf p
+if ok == 0 goto invalid
+valid:
+return 0
+fault:
+err = 0 -% 14
+return err
+invalid:
+err = 0 -% 22
+return err
+end
+
+# Serialized syscall. Only /run may contain user-created descendants.
+proc mtInstall path dev flags
+local a slot old err
+a = addr arena
+slot = a + 96
+if dev == 1 goto check
+slot = a + 104
+if dev == 5 goto check
+if dev == 4 goto run
+if dev != 6 goto busy
+old = load64 a 104
+if old == 0 goto busy
+slot = a + 120
+goto check
+run:
+old = call nsEmpty path
+if old == 0 goto busy
+slot = a + 112
+check:
+old = load64 slot
+if old != 0 goto busy
+flags = flags | 0x100000000
+store64 slot flags
+return 0
+busy:
+err = 0 -% 16
+return err
+end
+
+proc mtMount frame
+local uid target typ flags arg temp path node dev s ok err
+s = addr arena
+ok = load64 s 72
+err = 38
+if ok != 1 goto fail
+uid = call imageUid
+err = 1
+if uid != 0 goto fail
+target = load64 frame Frame_rsi
+typ = load64 frame Frame_rdx
+flags = load64 frame Frame_r10
+arg = load64 frame Frame_r8
+path = call fsPath 0xffffff9c target 0
+s = addr nsState
+err = load64 s 64
+if path == 0 goto fail
+node = call fsNode path
+err = 2
+if node == 0 goto fail
+ok = load64 node 8
+err = 20
+if ok != 0 goto fail
+temp = addr linkPayload
+ok = call userText typ temp 4096
+err = 14
+if ok == 0 goto fail
+dev = call mtClass path temp
+err = 19
+if dev == 0 goto fail
+ok = call mtOptions dev flags arg
+if ok != 0 goto done
+ok = call mtInstall path dev flags
+done:
+return ok
+fail:
+err = 0 -% err
+return err
+end

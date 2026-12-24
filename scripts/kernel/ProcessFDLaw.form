@@ -1,0 +1,784 @@
+import ProcessFDFlow
+
+# Predicate preservation on the actual CPS plans. E and L interpret equality
+# and unsigned less-than. Read rules assume stable serialized observations.
+# No assumption that the table slot permanently belongs to this process.
+def PDVoid : Prop := forall (P : Prop), P
+
+# Returning the observed state requires a live slot, leader identity and matching generation.
+def PDGenerationSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (taskAt : V -> (V -> R) -> R)
+    (scan : V -> V -> R)
+    (pid i : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PDVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PDVoid) -> S b) -> S (lt x y a b))
+    (t state owner id : V)
+    (slot : forall (k : V -> R), S (k t) -> S (taskAt i k))
+    (status : forall (k : V -> R), S (k state) -> S (read64 t (lit 0x0) k))
+    (leader : forall (k : V -> R), S (k owner) -> S (read64 t (lit 0x10) k))
+    (generation : forall (k : V -> R), S (k id) -> S (read64 t (lit 0x8) k))
+    (empty : S (ret (lit 0x0)))
+    (resume : L (plus i (lit 0x1)) (lit 0x100) -> S (scan pid (plus i (lit 0x1))))
+    (accept : (E state (lit 0x0) -> PDVoid) -> E owner t -> E id pid -> S (ret state)),
+    S (JPS2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 taskAt scan pid i)
+
+theorem PDGeneration : PDGenerationSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (taskAt : V -> (V -> R) -> R)
+    (scan : V -> V -> R)
+    (pid i : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PDVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PDVoid) -> S b) -> S (lt x y a b))
+    (t state owner id : V)
+    (slot : forall (k : V -> R), S (k t) -> S (taskAt i k))
+    (status : forall (k : V -> R), S (k state) -> S (read64 t (lit 0x0) k))
+    (leader : forall (k : V -> R), S (k owner) -> S (read64 t (lit 0x10) k))
+    (generation : forall (k : V -> R), S (k id) -> S (read64 t (lit 0x8) k))
+    (empty : S (ret (lit 0x0)))
+    (resume : L (plus i (lit 0x1)) (lit 0x100) -> S (scan pid (plus i (lit 0x1))))
+    (accept : (E state (lit 0x0) -> PDVoid) -> E owner t -> E id pid -> S (ret state)) =>
+    let z := lit 0x0;
+    let j := plus i (lit 0x1);
+    let next := lt j (lit 0x100) (scan pid j) (ret z);
+    let skip := less j (lit 0x100) (scan pid j) (ret z) resume
+      (fun (endScan : L j (lit 0x100) -> PDVoid) => empty);
+    let matchId := fun (v : V) => eq v pid (ret state) next;
+    let inspect := read64 t (lit 0x8) matchId;
+    let matchOwner := fun (v : V) => eq v t inspect next;
+    let check := read64 t (lit 0x10) matchOwner;
+    let active := fun (s : V) => eq s z next (read64 t (lit 0x10) (fun (o : V) => eq o t (read64 t (lit 0x8) (fun (v : V) => eq v pid (ret s) next)) next));
+    slot (fun (p : V) => read64 p z (fun (s : V) => eq s z next
+      (read64 p (lit 0x10) (fun (o : V) => eq o p (read64 p (lit 0x8) (fun (v : V) => eq v pid (ret s) next)) next))))
+      (status active (branch state z next check (fun (dead : E state z) => skip)
+        (fun (live : E state z -> PDVoid) => leader matchOwner
+          (branch owner t inspect next (fun (own : E owner t) => generation matchId
+            (branch id pid (ret state) next (accept live own)
+              (fun (stale : E id pid -> PDVoid) => skip)))
+            (fun (thread : E owner t -> PDVoid) => skip)))))
+
+# Only a bounded signal to a non-null selection of this PID may reach signalSend.
+def PDSignalSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pdState : V -> (V -> R) -> R)
+    (signalSend : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (signalTarget : V -> V -> V -> (V -> R) -> R)
+    (taskPid : (V -> R) -> R)
+    (pid sig : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PDVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PDVoid) -> S b) -> S (lt x y a b))
+    (t sender state : V)
+    (select : forall (k : V -> R), S (k t) -> S (signalTarget pid (lit 0x0) sig k))
+    (current : forall (k : V -> R), S (k sender) -> S (taskPid k))
+    (lookup : forall (k : V -> R), S (k state) -> S (pdState pid k))
+    (fail : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (inert : E state (lit 0x4) -> S (ret (lit 0x0)))
+    (deliver : (L (lit 0x40) sig -> PDVoid) -> (E t (lit 0x0) -> PDVoid) ->
+      S (signalSend t sig (lit 0x0) (lit 0x0) sender ret)),
+    S (PPS6 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 pdState signalSend signalTarget taskPid pid sig)
+
+theorem PDSignal : PDSignalSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pdState : V -> (V -> R) -> R)
+    (signalSend : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (signalTarget : V -> V -> V -> (V -> R) -> R)
+    (taskPid : (V -> R) -> R)
+    (pid sig : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PDVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PDVoid) -> S b) -> S (lt x y a b))
+    (t sender state : V)
+    (select : forall (k : V -> R), S (k t) -> S (signalTarget pid (lit 0x0) sig k))
+    (current : forall (k : V -> R), S (k sender) -> S (taskPid k))
+    (lookup : forall (k : V -> R), S (k state) -> S (pdState pid k))
+    (fail : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (inert : E state (lit 0x4) -> S (ret (lit 0x0)))
+    (deliver : (L (lit 0x40) sig -> PDVoid) -> (E t (lit 0x0) -> PDVoid) ->
+      S (signalSend t sig (lit 0x0) (lit 0x0) sender ret)) =>
+    let z := lit 0x0;
+    let missing := ret (wrap z (lit 0x3));
+    let exited := fun (v : V) => eq v (lit 0x4) (ret z) missing;
+    let absent := pdState pid exited;
+    let send := fun (p s : V) => signalSend p sig z z s ret;
+    let attempt := fun (p : V) => eq p z absent (taskPid (send p));
+    less (lit 0x40) sig (ret (wrap z (lit 0x16))) (signalTarget pid z sig attempt)
+      (fun (invalid : L (lit 0x40) sig) => fail (lit 0x16))
+      (fun (valid : L (lit 0x40) sig -> PDVoid) => select attempt
+        (branch t z absent (taskPid (send t))
+          (fun (none : E t z) => lookup exited (branch state (lit 0x4) (ret z) missing inert
+            (fun (gone : E state (lit 0x4) -> PDVoid) => fail (lit 0x3))))
+          (fun (live : E t z -> PDVoid) => current (send t) (deliver valid live))))
+
+# Publication requires self identity, an existing target and a bounded free slot. Always CLOEXEC.
+def PDSelfSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdAssign : V -> V -> V -> (V -> R) -> R)
+    (fdFree fdLookup : V -> (V -> R) -> R)
+    (pdState : V -> (V -> R) -> R)
+    (taskPid : (V -> R) -> R)
+    (pid target : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PDVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PDVoid) -> S b) -> S (lt x y a b))
+    (self desc num state : V)
+    (current : forall (k : V -> R), S (k self) -> S (taskPid k))
+    (entry : forall (k : V -> R), S (k desc) -> S (fdLookup target k))
+    (free : forall (k : V -> R), S (k num) -> S (fdFree (lit 0x0) k))
+    (lookup : forall (k : V -> R), S (k state) -> S (pdState pid k))
+    (fail : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (full : (L num (lit 0x100) -> PDVoid) -> S (ret num))
+    (install : E self pid -> (E desc (lit 0x0) -> PDVoid) -> L num (lit 0x100) ->
+      S (fdAssign num desc (lit 0x1) ret)),
+    S (PPD V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdAssign fdFree fdLookup pdState taskPid pid target)
+
+theorem PDSelf : PDSelfSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdAssign : V -> V -> V -> (V -> R) -> R)
+    (fdFree fdLookup : V -> (V -> R) -> R)
+    (pdState : V -> (V -> R) -> R)
+    (taskPid : (V -> R) -> R)
+    (pid target : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PDVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PDVoid) -> S b) -> S (lt x y a b))
+    (self desc num state : V)
+    (current : forall (k : V -> R), S (k self) -> S (taskPid k))
+    (entry : forall (k : V -> R), S (k desc) -> S (fdLookup target k))
+    (free : forall (k : V -> R), S (k num) -> S (fdFree (lit 0x0) k))
+    (lookup : forall (k : V -> R), S (k state) -> S (pdState pid k))
+    (fail : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (full : (L num (lit 0x100) -> PDVoid) -> S (ret num))
+    (install : E self pid -> (E desc (lit 0x0) -> PDVoid) -> L num (lit 0x100) ->
+      S (fdAssign num desc (lit 0x1) ret)) =>
+    let z := lit 0x0;
+    let cap := lit 0x100;
+    let bad := ret (wrap z (lit 0x9));
+    let missing := ret (wrap z (lit 0x3));
+    let denied := ret (wrap z (lit 0x1));
+    let refuse := fun (v : V) => eq v z missing denied;
+    let put := fun (d n : V) => lt n cap (fdAssign n d (lit 0x1) ret) (ret n);
+    let fetch := fun (d : V) => eq d z bad (fdFree z (put d));
+    current (fun (p : V) => eq p pid (fdLookup target fetch) (pdState pid refuse))
+      (branch self pid (fdLookup target fetch) (pdState pid refuse)
+        (fun (own : E self pid) => entry fetch (branch desc z bad (fdFree z (put desc))
+          (fun (closed : E desc z) => fail (lit 0x9))
+          (fun (open : E desc z -> PDVoid) => free (put desc)
+            (less num cap (fdAssign num desc (lit 0x1) ret) (ret num) (install own open) full))))
+        (fun (foreign : E self pid -> PDVoid) => lookup refuse (branch state z missing denied
+          (fun (gone : E state z) => fail (lit 0x3)) (fun (exists : E state z -> PDVoid) => fail (lit 0x1)))))
+
+# Installation requires positive signed pid, admitted flags, existing generation and a free slot.
+def PDAdmissionSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (pdState : V -> (V -> R) -> R)
+    (pid flags : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PDVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PDVoid) -> S b) -> S (lt x y a b))
+    (state slot num desc : V)
+    (lookup : forall (k : V -> R), S (k state) -> S (pdState pid k))
+    (free : forall (k : V -> R), S (k slot) -> S (fdFree (lit 0x0) k))
+    (install : forall (k : V -> R), (E pid (lit 0x0) -> PDVoid) -> L pid (lit 0x80000000) ->
+      ((E flags (lit 0x0) -> PDVoid) -> E flags (lit 0x800)) -> (E state (lit 0x0) -> PDVoid) ->
+      L slot (lit 0x100) -> S (k num) -> S (fdInstall slot (lit 0x0) (bor flags (lit 0x80002)) (lit 0xd) k))
+    (entry : forall (k : V -> R), S (k desc) -> S (fdEntry num k))
+    (fail : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (full : forall (n : V), (L n (lit 0x100) -> PDVoid) -> S (ret n))
+    (commit : L num (lit 0x100) -> S (write64 desc (lit 0x8) pid (ret num))),
+    S (PPO V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdFree fdInstall pdState pid flags)
+
+theorem PDAdmission : PDAdmissionSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (pdState : V -> (V -> R) -> R)
+    (pid flags : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PDVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PDVoid) -> S b) -> S (lt x y a b))
+    (state slot num desc : V)
+    (lookup : forall (k : V -> R), S (k state) -> S (pdState pid k))
+    (free : forall (k : V -> R), S (k slot) -> S (fdFree (lit 0x0) k))
+    (install : forall (k : V -> R), (E pid (lit 0x0) -> PDVoid) -> L pid (lit 0x80000000) ->
+      ((E flags (lit 0x0) -> PDVoid) -> E flags (lit 0x800)) -> (E state (lit 0x0) -> PDVoid) ->
+      L slot (lit 0x100) -> S (k num) -> S (fdInstall slot (lit 0x0) (bor flags (lit 0x80002)) (lit 0xd) k))
+    (entry : forall (k : V -> R), S (k desc) -> S (fdEntry num k))
+    (fail : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (full : forall (n : V), (L n (lit 0x100) -> PDVoid) -> S (ret n))
+    (commit : L num (lit 0x100) -> S (write64 desc (lit 0x8) pid (ret num))) =>
+    let z := lit 0x0;
+    let cap := lit 0x100;
+    let limit := lit 0x80000000;
+    let nb := lit 0x800;
+    let invalid := ret (wrap z (lit 0x16));
+    let missing := ret (wrap z (lit 0x3));
+    let put := fun (n d : V) => write64 d (lit 0x8) pid (ret n);
+    let publish := fun (n : V) => lt n cap (fdEntry n (put n)) (ret n);
+    let make := fun (s : V) => fdInstall s z (bor flags (lit 0x80002)) (lit 0xd) publish;
+    let vacant := fun (s : V) => lt s cap (make s) (ret s);
+    let found := fun (v : V) => eq v z missing (fdFree z vacant);
+    let valid := pdState pid found;
+    let supported := eq flags nb valid invalid;
+    let check := eq flags z valid supported;
+    let reject := fail (lit 0x16);
+    let accept := fun (positive : E pid z -> PDVoid) (small : L pid limit)
+      (allowed : (E flags z -> PDVoid) -> E flags nb) =>
+      lookup found (branch state z missing (fdFree z vacant)
+        (fun (gone : E state z) => fail (lit 0x3))
+        (fun (live : E state z -> PDVoid) => free vacant (less slot cap (make slot) (ret slot)
+          (fun (room : L slot cap) => install publish positive small allowed live room
+            (less num cap (fdEntry num (put num)) (ret num)
+              (fun (ok : L num cap) => entry (put num) (commit ok)) (full num))) (full slot))));
+    branch pid z invalid (lt pid limit check invalid) (fun (zero : E pid z) => reject)
+      (fun (positive : E pid z -> PDVoid) => less pid limit check invalid
+        (fun (small : L pid limit) => branch flags z valid supported
+          (fun (plain : E flags z) => accept positive small
+            (fun (other : E flags z -> PDVoid) => other plain (E flags nb)))
+          (fun (other : E flags z -> PDVoid) => branch flags nb valid invalid
+            (fun (nonblock : E flags nb) => accept positive small
+              (fun (unused : E flags z -> PDVoid) => nonblock))
+            (fun (unknown : E flags nb -> PDVoid) => reject)))
+        (fun (negative : L pid limit -> PDVoid) => reject))
+
+# Both privileged actions need a non-null pidfd. Sending also requires null info and zero flags.
+def PDDispatchSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (pdDup : V -> V -> (V -> R) -> R)
+    (pdOpen : V -> V -> (V -> R) -> R)
+    (pdSend : V -> V -> (V -> R) -> R)
+    (frame : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PDVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PDVoid) -> S b) -> S (lt x y a b))
+    (nr arg value extra flags desc kind pid : V)
+    (sys : forall (k : V -> R), S (k nr) -> S (read64 frame (lit 0x70) k))
+    (first : forall (k : V -> R), S (k arg) -> S (read64 frame (lit 0x48) k))
+    (second : forall (k : V -> R), S (k value) -> S (read64 frame (lit 0x50) k))
+    (third : forall (k : V -> R), S (k extra) -> S (read64 frame (lit 0x58) k))
+    (fourth : forall (k : V -> R), S (k flags) -> S (read64 frame (lit 0x28) k))
+    (entry : forall (k : V -> R), S (k desc) -> S (fdEntry (band arg (lit 0xffffffff)) k))
+    (tag : forall (k : V -> R), S (k kind) -> S (read64 desc (lit 0x18) k))
+    (identity : forall (k : V -> R), S (k pid) -> S (read64 desc (lit 0x8) k))
+    (fail : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (create : E nr (lit 0x1b2) -> S (pdOpen (band arg (lit 0xffffffff)) (band value (lit 0xffffffff)) ret))
+    (duplicate : E nr (lit 0x1b6) -> E (band extra (lit 0xffffffff)) (lit 0x0) ->
+      (E desc (lit 0x0) -> PDVoid) -> E kind (lit 0xd) -> S (pdDup pid (band value (lit 0xffffffff)) ret))
+    (send : E nr (lit 0x1a8) -> E (band flags (lit 0xffffffff)) (lit 0x0) -> E extra (lit 0x0) ->
+      (E desc (lit 0x0) -> PDVoid) -> E kind (lit 0xd) -> S (pdSend pid (band value (lit 0xffffffff)) ret)),
+    S (PPC7 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry pdDup pdOpen pdSend frame)
+
+theorem PDDispatch : PDDispatchSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (pdDup : V -> V -> (V -> R) -> R)
+    (pdOpen : V -> V -> (V -> R) -> R)
+    (pdSend : V -> V -> (V -> R) -> R)
+    (frame : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PDVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PDVoid) -> S b) -> S (lt x y a b))
+    (nr arg value extra flags desc kind pid : V)
+    (sys : forall (k : V -> R), S (k nr) -> S (read64 frame (lit 0x70) k))
+    (first : forall (k : V -> R), S (k arg) -> S (read64 frame (lit 0x48) k))
+    (second : forall (k : V -> R), S (k value) -> S (read64 frame (lit 0x50) k))
+    (third : forall (k : V -> R), S (k extra) -> S (read64 frame (lit 0x58) k))
+    (fourth : forall (k : V -> R), S (k flags) -> S (read64 frame (lit 0x28) k))
+    (entry : forall (k : V -> R), S (k desc) -> S (fdEntry (band arg (lit 0xffffffff)) k))
+    (tag : forall (k : V -> R), S (k kind) -> S (read64 desc (lit 0x18) k))
+    (identity : forall (k : V -> R), S (k pid) -> S (read64 desc (lit 0x8) k))
+    (fail : forall (n : V), S (ret (wrap (lit 0x0) n)))
+    (create : E nr (lit 0x1b2) -> S (pdOpen (band arg (lit 0xffffffff)) (band value (lit 0xffffffff)) ret))
+    (duplicate : E nr (lit 0x1b6) -> E (band extra (lit 0xffffffff)) (lit 0x0) ->
+      (E desc (lit 0x0) -> PDVoid) -> E kind (lit 0xd) -> S (pdDup pid (band value (lit 0xffffffff)) ret))
+    (send : E nr (lit 0x1a8) -> E (band flags (lit 0xffffffff)) (lit 0x0) -> E extra (lit 0x0) ->
+      (E desc (lit 0x0) -> PDVoid) -> E kind (lit 0xd) -> S (pdSend pid (band value (lit 0xffffffff)) ret)) =>
+    let z := lit 0x0;
+    let mask := lit 0xffffffff;
+    let get := lit 0x1b6;
+    let signal := lit 0x1a8;
+    let open := lit 0x1b2;
+    let bad := ret (wrap z (lit 0x9));
+    let invalid := ret (wrap z (lit 0x16));
+    let refused := ret (wrap z (lit 0x26));
+    let action := fun (n v x p : V) => eq n get (pdDup p (band v mask) ret)
+      (eq x z (pdSend p (band v mask) ret) refused);
+    let check := fun (n v x d k : V) => eq k (lit 0xd) (read64 d (lit 0x8) (action n v x)) bad;
+    let verify := fun (n v x d : V) => eq d z bad (read64 d (lit 0x18) (check n v x d));
+    let lookup := fun (n a v x : V) => fdEntry (band a mask) (verify n v x);
+    let admit := fun (n a v x f : V) => eq (band f mask) z (lookup n a v x) invalid;
+    let route := fun (n a v x : V) => eq n get (admit n a v x x)
+      (eq n signal (read64 frame (lit 0x28) (admit n a v x)) refused);
+    let start := fun (n a v : V) => eq n open (pdOpen (band a mask) (band v mask) ret)
+      (read64 frame (lit 0x58) (route n a v));
+    let arg2 := fun (n a : V) => read64 frame (lit 0x50) (start n a);
+    let arg1 := fun (n : V) => read64 frame (lit 0x48) (arg2 n);
+    let guarded := fun (dupOK : E nr get -> E (band extra mask) z)
+      (sigOK : (E nr get -> PDVoid) -> E nr signal)
+      (flagOK : (E nr get -> PDVoid) -> E (band flags mask) z) =>
+      entry (verify nr value extra) (branch desc z bad (read64 desc (lit 0x18) (check nr value extra desc))
+        (fun (closed : E desc z) => fail (lit 0x9))
+        (fun (live : E desc z -> PDVoid) => tag (check nr value extra desc)
+          (branch kind (lit 0xd) (read64 desc (lit 0x8) (action nr value extra)) bad
+            (fun (typed : E kind (lit 0xd)) => identity (action nr value extra)
+              (branch nr get (pdDup pid (band value mask) ret) (eq extra z (pdSend pid (band value mask) ret) refused)
+                (fun (yes : E nr get) => duplicate yes (dupOK yes) live typed)
+                (fun (no : E nr get -> PDVoid) => branch extra z (pdSend pid (band value mask) ret) refused
+                  (fun (null : E extra z) => send (sigOK no) (flagOK no) null live typed)
+                  (fun (custom : E extra z -> PDVoid) => fail (lit 0x26)))))
+            (fun (wrong : E kind (lit 0xd) -> PDVoid) => fail (lit 0x9)))));
+    let run := lookup nr arg value extra;
+    let readFlags := read64 frame (lit 0x28) (admit nr arg value extra);
+    sys arg1 (first (arg2 nr) (second (start nr arg)
+      (branch nr open (pdOpen (band arg mask) (band value mask) ret)
+        (read64 frame (lit 0x58) (route nr arg value)) create
+        (fun (other : E nr open -> PDVoid) => third (route nr arg value)
+          (branch nr get (admit nr arg value extra extra) (eq nr signal readFlags refused)
+            (fun (yes : E nr get) => branch (band extra mask) z run invalid
+              (fun (ok : E (band extra mask) z) => guarded (fun (h : E nr get) => ok)
+                (fun (no : E nr get -> PDVoid) => no yes (E nr signal))
+                (fun (no : E nr get -> PDVoid) => no yes (E (band flags mask) z)))
+              (fun (err : E (band extra mask) z -> PDVoid) => fail (lit 0x16)))
+            (fun (no : E nr get -> PDVoid) => branch nr signal readFlags refused
+              (fun (sig : E nr signal) => fourth (admit nr arg value extra)
+                (branch (band flags mask) z run invalid
+                  (fun (ok : E (band flags mask) z) => guarded
+                    (fun (yes : E nr get) => no yes (E (band extra mask) z))
+                    (fun (h : E nr get -> PDVoid) => sig) (fun (h : E nr get -> PDVoid) => ok))
+                  (fun (err : E (band flags mask) z -> PDVoid) => fail (lit 0x16))))
+              (fun (unknown : E nr signal -> PDVoid) => fail (lit 0x26))))))))
+
+# Only a missing generation reports HUP. A zombie reports readable without HUP.
+def PDReadinessSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pdState : V -> (V -> R) -> R)
+    (desc : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PDVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PDVoid) -> S b) -> S (lt x y a b))
+    (pid state : V)
+    (identity : forall (k : V -> R), S (k pid) -> S (read64 desc (lit 0x8) k))
+    (lookup : forall (k : V -> R), S (k state) -> S (pdState pid k))
+    (reaped : E state (lit 0x0) -> S (ret (lit 0x51)))
+    (zombie : (E state (lit 0x0) -> PDVoid) -> E state (lit 0x4) -> S (ret (lit 0x41)))
+    (running : (E state (lit 0x0) -> PDVoid) -> (E state (lit 0x4) -> PDVoid) -> S (ret (lit 0x0))),
+    S (PPR5 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 pdState desc)
+
+theorem PDReadiness : PDReadinessSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pdState : V -> (V -> R) -> R)
+    (desc : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PDVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PDVoid) -> S b) -> S (lt x y a b))
+    (pid state : V)
+    (identity : forall (k : V -> R), S (k pid) -> S (read64 desc (lit 0x8) k))
+    (lookup : forall (k : V -> R), S (k state) -> S (pdState pid k))
+    (reaped : E state (lit 0x0) -> S (ret (lit 0x51)))
+    (zombie : (E state (lit 0x0) -> PDVoid) -> E state (lit 0x4) -> S (ret (lit 0x41)))
+    (running : (E state (lit 0x0) -> PDVoid) -> (E state (lit 0x4) -> PDVoid) -> S (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let exited := lit 0x4;
+    let hup := ret (lit 0x51);
+    let readable := ret (lit 0x41);
+    let observe := fun (s : V) => eq s z hup (eq s exited readable (ret z));
+    identity (fun (p : V) => pdState p observe)
+      (lookup observe (branch state z hup (eq state exited readable (ret z)) reaped
+        (fun (present : E state z -> PDVoid) => branch state exited readable (ret z)
+          (zombie present) (running present))))
+
+# Never release the borrowed root. Only roll back a distinct private copy.
+# PDAbortSpec
+def LPDAS : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (spaceDrop : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (address : V -> V -> V -> V -> R)
+    (failed : V -> V -> V -> R)
+    (root old num : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (equal : forall (x y : V) (t f : R), (E x y -> S t) -> ((E x y -> PDVoid) -> S f) -> S (eq x y t f))
+    (same : E root old -> S (ret num))
+    (drop : (E root old -> PDVoid) -> S (spaceDrop root (fun (ignored : V) => ret num))),
+  S (JPCf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 fdEntry fdFree fdInstall
+      spaceDrop userOk address failed root old num)
+
+theorem PDAbort : LPDAS :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (spaceDrop : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (address : V -> V -> V -> V -> R)
+    (failed : V -> V -> V -> R)
+    (root old num : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (equal : forall (x y : V) (t f : R), (E x y -> S t) -> ((E x y -> PDVoid) -> S f) -> S (eq x y t f))
+    (same : E root old -> S (ret num))
+    (drop : (E root old -> PDVoid) -> S (spaceDrop root (fun (ignored : V) => ret num))) =>
+  equal root old (ret num) (spaceDrop root (fun (ignored : V) => ret num)) same drop
+
+# A checked user word and two in-range results are mandatory for the paired stores.
+# PDCommitSpec
+def LPDCS : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (spaceDrop : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (address : V -> V -> V -> V -> R)
+    (failed : V -> V -> V -> R)
+    (tid root old ptr : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (equal : forall (x y : V) (t f : R), (E x y -> S t) -> ((E x y -> PDVoid) -> S f) -> S (eq x y t f))
+    (below : forall (x y : V) (t f : R), (L x y -> S t) -> ((L x y -> PDVoid) -> S f) -> S (lt x y t f))
+    (ok slot fd desc : V)
+    (check : forall (k : V -> R), S (k ok) -> S (userOk ptr (lit 0x4) (lit 0x1) k))
+    (fault : E ok (lit 0x0) -> S (failed root old (wrap (lit 0x0) (lit 0xe))))
+    (room : forall (k : V -> R), (E ok (lit 0x0) -> PDVoid) -> S (k slot) -> S (fdFree (lit 0x0) k))
+    (full : (L slot (lit 0x100) -> PDVoid) -> S (failed root old slot))
+    (open : forall (k : V -> R), L slot (lit 0x100) -> S (k fd) ->
+      S (fdInstall slot (lit 0x0) (lit 0x80002) (lit 0xd) k))
+    (refused : (L fd (lit 0x100) -> PDVoid) -> S (failed root old fd))
+    (lookup : forall (k : V -> R), L fd (lit 0x100) -> S (k desc) -> S (fdEntry fd k))
+    (stamp : (E ok (lit 0x0) -> PDVoid) -> L slot (lit 0x100) -> L fd (lit 0x100) ->
+      S (write64 desc (lit 0x8) tid (write32 ptr (lit 0x0) fd (ret (lit 0x0))))),
+  S (JPCa V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 fdEntry fdFree fdInstall
+      spaceDrop userOk address failed tid root old ptr)
+
+theorem PDCommit : LPDCS :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (spaceDrop : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (address : V -> V -> V -> V -> R)
+    (failed : V -> V -> V -> R)
+    (tid root old ptr : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (equal : forall (x y : V) (t f : R), (E x y -> S t) -> ((E x y -> PDVoid) -> S f) -> S (eq x y t f))
+    (below : forall (x y : V) (t f : R), (L x y -> S t) -> ((L x y -> PDVoid) -> S f) -> S (lt x y t f))
+    (ok slot fd desc : V)
+    (check : forall (k : V -> R), S (k ok) -> S (userOk ptr (lit 0x4) (lit 0x1) k))
+    (fault : E ok (lit 0x0) -> S (failed root old (wrap (lit 0x0) (lit 0xe))))
+    (room : forall (k : V -> R), (E ok (lit 0x0) -> PDVoid) -> S (k slot) -> S (fdFree (lit 0x0) k))
+    (full : (L slot (lit 0x100) -> PDVoid) -> S (failed root old slot))
+    (open : forall (k : V -> R), L slot (lit 0x100) -> S (k fd) ->
+      S (fdInstall slot (lit 0x0) (lit 0x80002) (lit 0xd) k))
+    (refused : (L fd (lit 0x100) -> PDVoid) -> S (failed root old fd))
+    (lookup : forall (k : V -> R), L fd (lit 0x100) -> S (k desc) -> S (fdEntry fd k))
+    (stamp : (E ok (lit 0x0) -> PDVoid) -> L slot (lit 0x100) -> L fd (lit 0x100) ->
+      S (write64 desc (lit 0x8) tid (write32 ptr (lit 0x0) fd (ret (lit 0x0))))) =>
+  let z := lit 0x0;
+  let cap := lit 0x100;
+  let paint := fun (n v : V) => write64 v (lit 0x8) tid (write32 ptr z n (ret z));
+  let use := fun (n : V) => fdEntry n (paint n);
+  let issue := fun (i : V) => fdInstall i z (lit 0x80002) (lit 0xd)
+    (fun (n : V) => lt n cap (use n) (failed root old n));
+  let choose := fun (i : V) => lt i cap (issue i) (failed root old i);
+  let bad := failed root old (wrap z (lit 0xe));
+  check (fun (v : V) => eq v z bad (fdFree z choose))
+    (equal ok z bad (fdFree z choose) fault (fun (w : E ok z -> PDVoid) =>
+      room choose w (below slot cap (issue slot) (failed root old slot)
+        (fun (a : L slot cap) => open (fun (n : V) => lt n cap (use n) (failed root old n)) a
+          (below fd cap (use fd) (failed root old fd)
+            (fun (b : L fd cap) => lookup (paint fd) b (stamp w a b)) refused)) full)))
+
+# On a leader request, the output is RDX only for legacy clone, never an active parent_tid.
+# PDOriginSpec
+def LPDOS : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (spaceDrop : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (address : V -> V -> V -> V -> R)
+    (failed : V -> V -> V -> R)
+    (frame flags tid root old : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (equal : forall (x y : V) (t f : R), (E x y -> S t) -> ((E x y -> PDVoid) -> S f) -> S (eq x y t f))
+    (nr args readable pointer parent : V)
+    (skip : E (band flags (lit 0x1000)) (lit 0x0) -> S (ret (lit 0x0)))
+    (unsupported : (E (band flags (lit 0x10000)) (lit 0x0) -> PDVoid) ->
+      S (failed root old (wrap (lit 0x0) (lit 0x26))))
+    (number : forall (k : V -> R), (E (band flags (lit 0x1000)) (lit 0x0) -> PDVoid) ->
+      E (band flags (lit 0x10000)) (lit 0x0) -> S (k nr) -> S (read64 frame (lit 0x70) k))
+    (bad : S (failed root old (wrap (lit 0x0) (lit 0x16))))
+    (oldSlot : E nr (lit 0x38) -> E (band flags (lit 0x100000)) (lit 0x0) ->
+      S (read64 frame (lit 0x58) (fun (p : V) => address tid root old p)))
+    (newArgs : forall (k : V -> R), E nr (lit 0x1b3) -> S (k args) -> S (read64 frame (lit 0x48) k))
+    (prefix : forall (k : V -> R), S (k readable) -> S (userOk args (lit 0x40) (lit 0x0) k))
+    (fault : E readable (lit 0x0) -> S (failed root old (wrap (lit 0x0) (lit 0xe))))
+    (load : forall (k : V -> R), (E readable (lit 0x0) -> PDVoid) -> S (k pointer) -> S (read64 args (lit 0x8) k))
+    (compare : forall (k : V -> R), S (k parent) -> S (read64 args (lit 0x18) k))
+    (unique : E (band flags (lit 0x100000)) (lit 0x0) -> S (address tid root old pointer))
+    (separate : (E parent pointer -> PDVoid) -> S (address tid root old pointer)),
+  S (PPC8 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 fdEntry fdFree fdInstall
+      spaceDrop userOk address failed frame flags tid root old)
+
+theorem PDOrigin : LPDOS :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (spaceDrop : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (address : V -> V -> V -> V -> R)
+    (failed : V -> V -> V -> R)
+    (frame flags tid root old : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (equal : forall (x y : V) (t f : R), (E x y -> S t) -> ((E x y -> PDVoid) -> S f) -> S (eq x y t f))
+    (nr args readable pointer parent : V)
+    (skip : E (band flags (lit 0x1000)) (lit 0x0) -> S (ret (lit 0x0)))
+    (unsupported : (E (band flags (lit 0x10000)) (lit 0x0) -> PDVoid) ->
+      S (failed root old (wrap (lit 0x0) (lit 0x26))))
+    (number : forall (k : V -> R), (E (band flags (lit 0x1000)) (lit 0x0) -> PDVoid) ->
+      E (band flags (lit 0x10000)) (lit 0x0) -> S (k nr) -> S (read64 frame (lit 0x70) k))
+    (bad : S (failed root old (wrap (lit 0x0) (lit 0x16))))
+    (oldSlot : E nr (lit 0x38) -> E (band flags (lit 0x100000)) (lit 0x0) ->
+      S (read64 frame (lit 0x58) (fun (p : V) => address tid root old p)))
+    (newArgs : forall (k : V -> R), E nr (lit 0x1b3) -> S (k args) -> S (read64 frame (lit 0x48) k))
+    (prefix : forall (k : V -> R), S (k readable) -> S (userOk args (lit 0x40) (lit 0x0) k))
+    (fault : E readable (lit 0x0) -> S (failed root old (wrap (lit 0x0) (lit 0xe))))
+    (load : forall (k : V -> R), (E readable (lit 0x0) -> PDVoid) -> S (k pointer) -> S (read64 args (lit 0x8) k))
+    (compare : forall (k : V -> R), S (k parent) -> S (read64 args (lit 0x18) k))
+    (unique : E (band flags (lit 0x100000)) (lit 0x0) -> S (address tid root old pointer))
+    (separate : (E parent pointer -> PDVoid) -> S (address tid root old pointer)) =>
+  let z := lit 0x0;
+  let legacy := lit 0x38;
+  let modern := lit 0x1b3;
+  let want := band flags (lit 0x1000);
+  let thread := band flags (lit 0x10000);
+  let pt := band flags (lit 0x100000);
+  let stop := fun (v : V) => failed root old (wrap z v);
+  let invalid := stop (lit 0x16);
+  let denied := stop (lit 0x26);
+  let missing := stop (lit 0xe);
+  let pass := fun (v : V) => address tid root old v;
+  let reject := fun (p q : V) => eq q p invalid (pass p);
+  let distinct := fun (a p : V) => eq pt z (pass p) (read64 a (lit 0x18) (reject p));
+  let probe := fun (a v : V) => eq v z missing (read64 a (lit 0x8) (distinct a));
+  let fields := fun (a : V) => userOk a (lit 0x40) z (probe a);
+  let input := read64 frame (lit 0x48) fields;
+  let classic := read64 frame (lit 0x58) pass;
+  let other := eq pt z classic invalid;
+  let route := fun (id : V) => eq id modern input (eq id legacy other invalid);
+  let inspect := read64 frame (lit 0x70) route;
+  equal want z (ret z) (eq thread z inspect denied) skip (fun (asked : E want z -> PDVoid) =>
+    equal thread z inspect denied (fun (leader : E thread z) => number route asked leader
+      (equal nr modern input (eq nr legacy other invalid)
+        (fun (new : E nr modern) => newArgs fields new (prefix (probe args)
+          (equal readable z missing (read64 args (lit 0x8) (distinct args)) fault
+            (fun (live : E readable z -> PDVoid) => load (distinct args) live
+              (equal pt z (pass pointer) (read64 args (lit 0x18) (reject pointer)) unique
+                (fun (both : E pt z -> PDVoid) => compare (reject pointer)
+                  (equal parent pointer invalid (pass pointer) (fun (alias : E parent pointer) => bad) separate)))))))
+        (fun (otherNr : E nr modern -> PDVoid) => equal nr legacy other invalid
+          (fun (oldNr : E nr legacy) => equal pt z classic invalid (oldSlot oldNr)
+            (fun (both : E pt z -> PDVoid) => bad)) (fun (unused : E nr legacy -> PDVoid) => bad)))) unsupported)
+
+# Only the bounded, writable request for the observed leader generation
+# can publish. The sole allowed write trace clears exactly the span, then
+# fills PID/TGID, PPID and four uid/gid pairs. Reads assume serialized
+# helper results, including identityTask's exclusion of free slots.
+def LPDI : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (identityTask : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (desc request arg : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PDVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PDVoid) -> S b) -> S (lt x y a b))
+    (ok pid t owner generation parent uid : V)
+    (probe : forall (k : V -> R), S (k ok) -> S (userOk arg (band (shr request (lit 0x10)) (lit 0x3fff)) (lit 0x1) k))
+    (target : forall (k : V -> R), S (k pid) -> S (read64 desc (lit 0x8) k))
+    (find : forall (k : V -> R), S (k t) -> S (identityTask pid k))
+    (leader : forall (k : V -> R), (E t (lit 0x0) -> PDVoid) -> S (k owner) -> S (read64 t (lit 0x10) k))
+    (number : forall (k : V -> R), E owner t -> S (k generation) -> S (read64 t (lit 0x8) k))
+    (father : forall (k : V -> R), E generation pid -> S (k parent) -> S (read64 t (lit 0x20) k))
+    (credentials : forall (k : V -> R), S (k uid) -> S (imageUid k))
+    (unknown : S (ret (wrap (lit 0x0) (lit 0x19))))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (missing : S (ret (wrap (lit 0x0) (lit 0x3))))
+    (commit : E (band request (lit 0xc000ffff)) (lit 0xc000ff0b) ->
+      (L (band (shr request (lit 0x10)) (lit 0x3fff)) (lit 0x40) -> PDVoid) ->
+      (L (lit 0x58) (band (shr request (lit 0x10)) (lit 0x3fff)) -> PDVoid) ->
+      (E arg (lit 0x0) -> PDVoid) -> (E ok (lit 0x0) -> PDVoid) ->
+      (E t (lit 0x0) -> PDVoid) -> E owner t -> E generation pid ->
+      S (kZero arg (band (shr request (lit 0x10)) (lit 0x3fff)) (fun (unused : V) =>
+        write64 arg (lit 0x0) (lit 0x3)
+          (write32 arg (lit 0x10) pid (write32 arg (lit 0x14) pid (write32 arg (lit 0x18) parent
+          (write32 arg (lit 0x1c) uid (write32 arg (lit 0x20) uid
+          (write32 arg (lit 0x24) uid (write32 arg (lit 0x28) uid
+          (write32 arg (lit 0x2c) uid (write32 arg (lit 0x30) uid
+          (write32 arg (lit 0x34) uid (write32 arg (lit 0x38) uid (ret (lit 0x0)))))))))))))))),
+    S (PDI V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 identityTask imageUid kZero userOk desc request arg)
+
+theorem PDInfo : LPDI :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (identityTask : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (desc request arg : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PDVoid) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PDVoid) -> S b) -> S (lt x y a b))
+    (ok pid t owner generation parent uid : V)
+    (probe : forall (k : V -> R), S (k ok) -> S (userOk arg (band (shr request (lit 0x10)) (lit 0x3fff)) (lit 0x1) k))
+    (target : forall (k : V -> R), S (k pid) -> S (read64 desc (lit 0x8) k))
+    (find : forall (k : V -> R), S (k t) -> S (identityTask pid k))
+    (leader : forall (k : V -> R), (E t (lit 0x0) -> PDVoid) -> S (k owner) -> S (read64 t (lit 0x10) k))
+    (number : forall (k : V -> R), E owner t -> S (k generation) -> S (read64 t (lit 0x8) k))
+    (father : forall (k : V -> R), E generation pid -> S (k parent) -> S (read64 t (lit 0x20) k))
+    (credentials : forall (k : V -> R), S (k uid) -> S (imageUid k))
+    (unknown : S (ret (wrap (lit 0x0) (lit 0x19))))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (missing : S (ret (wrap (lit 0x0) (lit 0x3))))
+    (commit : E (band request (lit 0xc000ffff)) (lit 0xc000ff0b) ->
+      (L (band (shr request (lit 0x10)) (lit 0x3fff)) (lit 0x40) -> PDVoid) ->
+      (L (lit 0x58) (band (shr request (lit 0x10)) (lit 0x3fff)) -> PDVoid) ->
+      (E arg (lit 0x0) -> PDVoid) -> (E ok (lit 0x0) -> PDVoid) ->
+      (E t (lit 0x0) -> PDVoid) -> E owner t -> E generation pid ->
+      S (kZero arg (band (shr request (lit 0x10)) (lit 0x3fff)) (fun (unused : V) =>
+        write64 arg (lit 0x0) (lit 0x3)
+          (write32 arg (lit 0x10) pid (write32 arg (lit 0x14) pid (write32 arg (lit 0x18) parent
+          (write32 arg (lit 0x1c) uid (write32 arg (lit 0x20) uid
+          (write32 arg (lit 0x24) uid (write32 arg (lit 0x28) uid
+          (write32 arg (lit 0x2c) uid (write32 arg (lit 0x30) uid
+          (write32 arg (lit 0x34) uid (write32 arg (lit 0x38) uid (ret (lit 0x0)))))))))))))))) =>
+  let z := lit 0x0;
+  let n := band (shr request (lit 0x10)) (lit 0x3fff);
+  let cmd := band request (lit 0xc000ffff);
+  let op := lit 0xc000ff0b;
+  let lo := lit 0x40;
+  let hi := lit 0x58;
+  let no := ret (wrap z (lit 0x19));
+  let bad := ret (wrap z (lit 0x16));
+  let err := ret (wrap z (lit 0xe));
+  let gone := ret (wrap z (lit 0x3));
+  let pair := fun (a b u : V) (k : R) => write32 arg a u (write32 arg b u k);
+  let send := fun (p f u : V) => kZero arg n (fun (unused : V) =>
+    write64 arg z (lit 0x3) (pair (lit 0x10) (lit 0x14) p (write32 arg (lit 0x18) f
+      (pair (lit 0x1c) (lit 0x20) u (pair (lit 0x24) (lit 0x28) u
+        (pair (lit 0x2c) (lit 0x30) u (pair (lit 0x34) (lit 0x38) u (ret z))))))));
+  let report := fun (p f : V) => imageUid (send p f);
+  let matchId := fun (p q v : V) => eq v p (read64 q (lit 0x20) (report p)) gone;
+  let matchOwner := fun (p q v : V) => eq v q (read64 q (lit 0x8) (matchId p q)) gone;
+  let found := fun (p q : V) => eq q z gone (read64 q (lit 0x10) (matchOwner p q));
+  let resolve := fun (p : V) => identityTask p (found p);
+  let lookup := read64 desc (lit 0x8) resolve;
+  let valid := fun (v : V) => eq v z err lookup;
+  let check := userOk arg n (lit 0x1) valid;
+  let pointer := eq arg z bad check;
+  let upper := lt hi n no pointer;
+  branch cmd op (lt n lo no upper) no (fun (right : E cmd op) =>
+    less n lo no upper (fun (short : L n lo) => unknown) (fun (low : L n lo -> PDVoid) =>
+      less hi n no pointer (fun (long : L hi n) => unknown) (fun (high : L hi n -> PDVoid) =>
+        branch arg z bad check (fun (null : E arg z) => invalid) (fun (ptr : E arg z -> PDVoid) =>
+          probe valid (branch ok z err lookup (fun (failed : E ok z) => fault) (fun (span : E ok z -> PDVoid) =>
+            target resolve (find (found pid) (branch t z gone (read64 t (lit 0x10) (matchOwner pid t))
+              (fun (absent : E t z) => missing) (fun (live : E t z -> PDVoid) =>
+                leader (matchOwner pid t) live (branch owner t (read64 t (lit 0x8) (matchId pid t)) gone
+                  (fun (own : E owner t) => number (matchId pid t) own
+                    (branch generation pid (read64 t (lit 0x20) (report pid)) gone
+                      (fun (same : E generation pid) => father (report pid) same (credentials (send pid parent)
+                        (commit right low high ptr span live own same)))
+                      (fun (stale : E generation pid -> PDVoid) => missing)))
+                  (fun (thread : E owner t -> PDVoid) => missing)))))))))))
+    (fun (other : E cmd op -> PDVoid) => unknown)

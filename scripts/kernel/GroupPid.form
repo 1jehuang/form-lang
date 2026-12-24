@@ -1,0 +1,149 @@
+import GroupPidLaw
+
+system implements Architecture
+string gpProc "/proc"
+string gpTail "/cgroup"
+# taskAt spans 256 consecutive 8192-byte slots. Keep a private witness
+# per slot so even a garbage or inherited bank word cannot be followed.
+space gpSlots 2048
+
+proc pgParse path file
+local p x pid t
+if path == 0 goto bad
+x = call imageUid
+if x != 0 goto bad
+p = addr gpProc
+x = call nsInside p path
+if x == 0 goto bad
+x = load8 path 5
+if x == 0 goto bad
+p = path + 6
+x = load8 p
+if x == 48 goto bad
+pid = 0
+digit:
+x = load8 p
+if x < 48 goto done
+if x > 57 goto done
+x = x - 48
+pid = pid * 10
+pid = pid + x
+if pid > 2147483647 goto bad
+p = p + 1
+goto digit
+done:
+if pid < 2 goto bad
+if file == 0 goto dir
+t = addr gpTail
+x = call kStrEq p t
+if x == 0 goto bad
+goto resolve
+dir:
+if x != 0 goto bad
+resolve:
+t = call cgLeader pid
+if t == 0 goto bad
+x = load64 t 8
+if x != pid goto bad
+return t
+bad:
+return 0
+end
+
+proc pgSlot t
+local s i
+s = addr gpSlots
+i = t >> 10
+i = i & 2040
+s = s + i
+return s
+end
+
+proc pgPair t
+local s v x pid
+if t == 0 goto bad
+v = load64 t 1504
+if v == 0 goto bad
+s = call pgSlot t
+x = load64 s
+if x != v goto bad
+pid = load64 t 8
+x = load64 v 128
+if x != pid goto bad
+return v
+bad:
+return 0
+end
+
+proc pgFind path
+local t v
+t = call pgParse path 0
+if t == 0 goto file
+v = call pgPair t
+return v
+file:
+t = call pgParse path 1
+v = call pgPair t
+if v == 0 goto bad
+v = v + 64
+return v
+bad:
+return 0
+end
+
+proc pgTag node
+local path t v pid
+if node == 0 goto bad
+path = load64 node
+t = call pgParse path 1
+v = call pgPair t
+if v == 0 goto bad
+v = v + 64
+if node != v goto bad
+pid = load64 t 8
+pid = pid + 32
+return pid
+bad:
+return 0
+end
+
+# kAlloc returns fresh zeroed memory. The two 64-byte nodes precede
+# the owner PID and two independent strings (16+1 and 16+7+1 max).
+proc fsProbe path
+local v t pid n d f p x s
+v = call fsNode path
+if v != 0 goto found
+t = call pgParse path 0
+if t == 0 goto bad
+v = call pgPair t
+if v != 0 goto found
+v = call kAlloc 192
+if v == 0 goto bad
+pid = load64 t 8
+store64 v pid 128
+n = call nsLen path
+d = v + 136
+f = v + 160
+call kCopy d path n
+call kCopy f path n
+p = f + n
+x = addr gpTail
+call kCopy p x 8
+store64 v d
+store64 v 0x416d 32
+x = pid * 2
+x = x + 65536
+store64 v x 40
+store64 v f 64
+store64 v f 72
+store64 v 0x8124 96
+x = x + 1
+store64 v x 104
+s = call pgSlot t
+store64 s v
+store64 t v 1504
+found:
+return v
+bad:
+return 0
+end

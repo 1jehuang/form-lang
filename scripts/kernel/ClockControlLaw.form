@@ -1,0 +1,202 @@
+import ClockControlFlow
+
+# In any CPS interpretation closed under these rules, only the guarded
+# realtime snapshot may write. No arbitrary store or return rule. Probe
+# observations, tick remainder, and read results are parameters.
+# TimexGuardLaw
+def LTG : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ticks : (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (wall : (V -> R) -> R) (id p : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (denied : S (ret (wrap (lit 0x0) (lit 0x1))))
+    (rd wr mode sec t sub : V) (Allowed : Prop)
+    (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (range : forall (x y : V) (a b : R), S a -> S b -> S (lt x y a b))
+    (input : forall (k : V -> R), S (k rd) -> S (probe p (lit 0xd0) (lit 0x0) k))
+    (fetch : N rd (lit 0x0) -> forall (k : V -> R), S (k mode) -> S (read32 p (lit 0x0) k))
+    (plain : E mode (lit 0x0) -> Allowed)
+    (single : E mode (lit 0xa001) -> Allowed)
+    (output : forall (k : V -> R), S (k wr) -> S (probe p (lit 0xd0) (lit 0x1) k))
+    (epoch : forall (k : V -> R), S (k sec) -> S (wall k))
+    (sample : forall (k : V -> R), S (k t) -> S (ticks k))
+    (fraction : forall (k : V -> R), S (k sub) -> S (rem t (lit 0x64) k))
+    (publish : E id (lit 0x0) -> Allowed -> N wr (lit 0x0) -> N sec (lit 0x0) ->
+      S (clear p (lit 0xd0) (fun (v : V) =>
+        write32 p (lit 0x0) mode (write32 p (lit 0x28) (lit 0x40)
+        (write64 p (lit 0x38) (lit 0x2710) (write64 p (lit 0x48) sec
+        (write64 p (lit 0x50) (mul sub (lit 0x2710))
+        (write64 p (lit 0x58) (lit 0x2710) (ret (lit 0x5)))))))))),
+    S (PPCA V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 ticks clear probe wall id p)
+
+theorem TimexGuardChecked : LTG := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ticks : (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (wall : (V -> R) -> R) (id p : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (denied : S (ret (wrap (lit 0x0) (lit 0x1))))
+    (rd wr mode sec t sub : V) (Allowed : Prop)
+    (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (range : forall (x y : V) (a b : R), S a -> S b -> S (lt x y a b))
+    (input : forall (k : V -> R), S (k rd) -> S (probe p (lit 0xd0) (lit 0x0) k))
+    (fetch : N rd (lit 0x0) -> forall (k : V -> R), S (k mode) -> S (read32 p (lit 0x0) k))
+    (plain : E mode (lit 0x0) -> Allowed)
+    (single : E mode (lit 0xa001) -> Allowed)
+    (output : forall (k : V -> R), S (k wr) -> S (probe p (lit 0xd0) (lit 0x1) k))
+    (epoch : forall (k : V -> R), S (k sec) -> S (wall k))
+    (sample : forall (k : V -> R), S (k t) -> S (ticks k))
+    (fraction : forall (k : V -> R), S (k sub) -> S (rem t (lit 0x64) k))
+    (publish : E id (lit 0x0) -> Allowed -> N wr (lit 0x0) -> N sec (lit 0x0) ->
+      S (clear p (lit 0xd0) (fun (v : V) =>
+        write32 p (lit 0x0) mode (write32 p (lit 0x28) (lit 0x40)
+        (write64 p (lit 0x38) (lit 0x2710) (write64 p (lit 0x48) sec
+        (write64 p (lit 0x50) (mul sub (lit 0x2710))
+        (write64 p (lit 0x58) (lit 0x2710) (ret (lit 0x5)))))))))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let fail := fun (x : V) => ret (wrap z x);
+    let bad := fail (lit 0x16);
+    let err := fail (lit 0xe);
+    let perm := fail one;
+    let no := fail (lit 0x5f);
+    let size := lit 0xd0;
+    let us := lit 0x2710;
+    let emit := fun (m s r : V) => clear p size (fun (v : V) =>
+      write32 p z m (write32 p (lit 0x28) (lit 0x40)
+      (write64 p (lit 0x38) us (write64 p (lit 0x48) s
+      (write64 p (lit 0x50) (mul r us) (write64 p (lit 0x58) us (ret (lit 0x5))))))));
+    let readTick := fun (m s tick : V) => rem tick (lit 0x64) (emit m s);
+    let readWall := fun (m s : V) => eq s z no (ticks (readTick m s));
+    let writable := fun (m ok : V) => eq ok z err (wall (readWall m));
+    let query := fun (m : V) => probe p size one (writable m);
+    let guarded := fun (real : E id z) (allow : Allowed) =>
+      output (writable mode) (branch wr z err (wall (readWall mode)) (fun (h : E wr z) => fault)
+        (fun (w : N wr z) => epoch (readWall mode)
+          (branch sec z no (ticks (readTick mode sec)) (fun (h : E sec z) => unsupported)
+            (fun (s : N sec z) => sample (readTick mode sec)
+              (fraction (emit mode sec) (publish real allow w s))))));
+    let old := fun (m : V) => band m (lit 0x8000);
+    let off := fun (m : V) => band m one;
+    let ro := lit 0xa001;
+    let last := fun (m : V) => eq m ro (query m) perm;
+    let offset := fun (m : V) => eq (off m) z bad (last m);
+    let legacy := fun (m : V) => eq (old m) z perm (offset m);
+    let select := fun (m : V) => eq m z (query m) (legacy m);
+    let realCase := fun (r : N rd z) (real : E id z) => fetch r select
+      (branch mode z (query mode) (legacy mode) (fun (h : E mode z) => guarded real (plain h))
+        (fun (h : N mode z) => branch (old mode) z perm (offset mode)
+          (fun (u : E (old mode) z) => denied) (fun (u : N (old mode) z) =>
+            branch (off mode) z bad (last mode) (fun (v : E (off mode) z) => invalid)
+              (fun (v : N (off mode) z) => branch mode ro (query mode) perm
+                (fun (w : E mode ro) => guarded real (single w))
+                (fun (w : N mode ro) => denied)))));
+    let dynamic := lt id (lit 0x80000000) bad no;
+    let known := lt id (lit 0xc) no dynamic;
+    let other := eq id (lit 0xa) bad known;
+    let dispatch := eq id z (read32 p z select) other;
+    input (fun (ok : V) => eq ok z err dispatch)
+      (branch rd z err dispatch (fun (h : E rd z) => fault)
+        (fun (r : N rd z) => branch id z (read32 p z select) other (realCase r)
+          (fun (h : N id z) => branch id (lit 0xa) bad known (fun (u : E id (lit 0xa)) => invalid)
+            (fun (u : N id (lit 0xa)) => range id (lit 0xc) no dynamic unsupported
+              (range id (lit 0x80000000) bad no invalid unsupported)))))
+
+# No success, write, or clock operation in the induction rules. Each
+# load needs the token obtained from the 16-byte read check. Bounds are
+# fixed by the permitted microsecond, nanosecond and seconds rules.
+# ClockSetterLaw
+def LCS3 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (nr a b : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (denied : S (ret (wrap (lit 0x0) (lit 0x1))))
+    (Ready : V -> Prop)
+    (pair : forall (p : V) (next : R), (Ready p -> S next) ->
+      S (probe p (lit 0x10) (lit 0x0) (fun (ok : V) =>
+        eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) next)))
+    (zoneRead : forall (next : R), S next -> S (probe b (lit 0x8) (lit 0x0) (fun (ok : V) =>
+      eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) next)))
+    (first : forall (p : V) (k : V -> R), Ready p -> (forall (x : V), S (k x)) -> S (read64 p (lit 0x0) k))
+    (second : forall (p : V) (k : V -> R), Ready p -> (forall (x : V), S (k x)) -> S (read64 p (lit 0x8) k))
+    (bound : forall (x : V) (t f : R), S t -> S f -> S (lt x (lit 0x1ed5d7404) t f))
+    (micros : forall (x : V) (t f : R), S t -> S f -> S (lt x (lit 0xf4240) t f))
+    (nanos : forall (x : V) (t f : R), S t -> S f -> S (lt x (lit 0x3b9aca00) t f))
+    (absent : E a (lit 0x0) -> N a (lit 0x0) -> Ready a),
+    S (PPCS V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 probe nr a b)
+
+theorem ClockSetterChecked : LCS3 := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (nr a b : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (denied : S (ret (wrap (lit 0x0) (lit 0x1))))
+    (Ready : V -> Prop)
+    (pair : forall (p : V) (next : R), (Ready p -> S next) ->
+      S (probe p (lit 0x10) (lit 0x0) (fun (ok : V) =>
+        eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) next)))
+    (zoneRead : forall (next : R), S next -> S (probe b (lit 0x8) (lit 0x0) (fun (ok : V) =>
+      eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) next)))
+    (first : forall (p : V) (k : V -> R), Ready p -> (forall (x : V), S (k x)) -> S (read64 p (lit 0x0) k))
+    (second : forall (p : V) (k : V -> R), Ready p -> (forall (x : V), S (k x)) -> S (read64 p (lit 0x8) k))
+    (bound : forall (x : V) (t f : R), S t -> S f -> S (lt x (lit 0x1ed5d7404) t f))
+    (micros : forall (x : V) (t f : R), S t -> S f -> S (lt x (lit 0xf4240) t f))
+    (nanos : forall (x : V) (t f : R), S t -> S f -> S (lt x (lit 0x3b9aca00) t f))
+    (absent : E a (lit 0x0) -> N a (lit 0x0) -> Ready a) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let fail := fun (x : V) => ret (wrap z x);
+    let bad := fail (lit 0x16);
+    let err := fail (lit 0xe);
+    let perm := fail one;
+    let word := lit 0x8;
+    let span := lit 0x10;
+    let seconds := fun (x : V) => lt x (lit 0x1ed5d7404) perm bad;
+    let stamp := fun (p : V) => read64 p z seconds;
+    let safe := fun (p : V) (r : Ready p) => first p seconds r
+      (fun (x : V) => bound x perm bad denied invalid);
+    let finish := eq a z perm (stamp a);
+    let check := fun (p n : V) (next : R) => probe p n z (fun (ok : V) => eq ok z err next);
+    let zone := eq b z finish (check b word finish);
+    let zoneSafe := fun (get : N a z -> Ready a) =>
+      let done := branch a z perm (stamp a) (fun (h : E a z) => denied)
+        (fun (h : N a z) => safe a (get h));
+      branch b z finish (check b word finish) (fun (h : E b z) => done)
+        (fun (h : N b z) => zoneRead finish done);
+    let us := fun (x : V) => lt x (lit 0xf4240) zone bad;
+    let ns := fun (x : V) => lt x (lit 0x3b9aca00) (stamp b) bad;
+    let timeval := check a span (read64 a word us);
+    let timespec := check b span (read64 b word ns);
+    let tod := branch a z zone timeval (fun (h : E a z) => zoneSafe (absent h))
+      (fun (h : N a z) => pair a (read64 a word us) (fun (r : Ready a) =>
+        second a us r (fun (x : V) => micros x zone bad (zoneSafe (fun (u : N a z) => r)) invalid)));
+    let id := band a (lit 0xffffffff);
+    let clock := branch id z timespec bad (fun (h : E id z) =>
+      pair b (read64 b word ns) (fun (r : Ready b) => second b ns r
+        (fun (x : V) => nanos x (stamp b) bad (safe b r) invalid))) (fun (h : N id z) => invalid);
+    branch nr (lit 0xa4) (eq a z zone timeval) (eq id z timespec bad)
+      (fun (h : E nr (lit 0xa4)) => tod) (fun (h : N nr (lit 0xa4)) => clock)

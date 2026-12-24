@@ -1,0 +1,60 @@
+import StreamFlow
+
+# For any interpretation of device and copy effects, a failed permission
+# check in the required direction needs only EFAULT (or zero for empty).
+# No closure of P under either effect is assumed, even above the cap.
+# UplinkFaultLaw
+def LUF : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (device : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (copyBytes userOk : V -> V -> V -> (V -> R) -> R)
+    (tmp h buf count writing msg : V)
+    (P : R -> Prop)
+    (empty : P (ret (lit 0x0)))
+    (fault : P (ret (wrap (lit 0x0) (lit 0xe))))
+    (zero : forall (t f : R), P t -> P (eq (lit 0x0) (lit 0x0) t f))
+    (branch : forall (t f : R), P t -> P f -> P (eq count (lit 0x0) t f))
+    (limit : forall (t f : R), P t -> P f -> P (lt (lit 0x4000) count t f))
+    (invalid : forall (n : V) (k : V -> R), P (k (lit 0x0)) ->
+      P (userOk buf n (sat (lit 0x1) writing) k)),
+  P (PUIO V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    device copyBytes userOk tmp h buf count writing msg)
+
+theorem UplinkFaultChecked : LUF :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (device : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (copyBytes userOk : V -> V -> V -> (V -> R) -> R)
+    (tmp h buf count writing msg : V)
+    (P : R -> Prop)
+    (empty : P (ret (lit 0x0)))
+    (fault : P (ret (wrap (lit 0x0) (lit 0xe))))
+    (zero : forall (t f : R), P t -> P (eq (lit 0x0) (lit 0x0) t f))
+    (branch : forall (t f : R), P t -> P f -> P (eq count (lit 0x0) t f))
+    (limit : forall (t f : R), P t -> P f -> P (lt (lit 0x4000) count t f))
+    (invalid : forall (n : V) (k : V -> R), P (k (lit 0x0)) ->
+      P (userOk buf n (sat (lit 0x1) writing) k)) =>
+  let z := lit 0x0;
+  let cap := lit 0x4000;
+  let error := ret (wrap z (lit 0xe));
+  let authorized := fun (n : V) =>
+    let send := copyBytes tmp buf n (fun (ignored : V) =>
+      device (lit 0x11) h z n tmp (fun (rc : V) => ret rc));
+    let receive := fun (op : V) => device op h z n tmp (fun (rc : V) =>
+      lt n rc (ret rc) (eq rc z (ret z)
+        (copyBytes buf tmp rc (fun (ignored : V) => ret rc))));
+    let read := eq (band msg (lit 0x2)) z (receive (lit 0x12)) (receive (lit 0x16));
+    eq writing z read send;
+  let continuation := fun (n ok : V) => eq ok z error (authorized n);
+  let checked := fun (n : V) => userOk buf n (sat (lit 0x1) writing) (continuation n);
+  let reject := fun (n : V) => invalid n (continuation n) (zero error (authorized n) fault);
+  branch (ret z) (lt cap count (checked cap) (checked count)) empty
+    (limit (checked cap) (checked count) (reject cap) (reject count))

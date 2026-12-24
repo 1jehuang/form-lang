@@ -1,0 +1,49 @@
+import PortalLaw
+system implements BanksProfile
+# ram maps 4 MiB without wrap. sealRanges is the trusted host snapshot.
+# Both slots must be entirely inside the writable suffix.
+proc vmPortal ram value
+local ranges rw limit twin device cmd p t buf op a b n data rc
+if value > 0xffffffff goto bad
+ranges = addr sealRanges
+rw = load64 ranges 8
+limit = load64 ranges 16
+if rw < 0x100000 goto bad
+if limit > 0x400000 goto bad
+device = limit - 16432
+twin = device - 16384
+if twin < rw goto bad
+p = value & 0x3fffffff
+t = p & 4095
+if t != 0 goto bad
+cmd = value >> 30
+buf = ram + p
+if cmd != 3 goto request
+if p != twin goto bad
+rc = call peerPortal buf p
+return rc
+request:
+if cmd != 2 goto bad
+if p != device goto bad
+t = load64 buf
+if t != 0x314f49444d524f46 goto bad
+op = load64 buf 8
+a = load64 buf 16
+b = load64 buf 24
+n = load64 buf 32
+if n > 16384 goto bad
+data = buf + 48
+if op < 1 goto bad
+if op > 5 goto network
+rc = call volIO op a b n data
+goto reply
+network:
+if op < 16 goto bad
+if op > 22 goto bad
+rc = call netIO op a b n data
+reply:
+store64 buf rc 40
+return 1
+bad:
+return 0
+end

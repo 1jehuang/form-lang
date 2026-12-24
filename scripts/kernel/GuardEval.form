@@ -1,0 +1,85 @@
+import GuardEvalLaw
+
+system implements Architecture
+# code is a validated immutable array of len sock_filter records. data is
+# the supervisor's private 64-byte seccomp_data, never a guest pointer.
+proc guardRun code len data
+local pc acc p op k jt jf v
+if len == 0 goto bad
+if len > 4096 goto bad
+pc = 0
+acc = 0
+fetch:
+if pc >= len goto bad
+p = pc * 8
+p = code + p
+op = load16 p
+jt = load8 p 2
+jf = load8 p 3
+k = load32 p 4
+pc = pc + 1
+if op == 6 goto result
+if op == 0 goto imm
+if op == 128 goto size
+if op == 32 goto absolute
+if op == 84 goto mask
+if op == 68 goto merge
+if op == 164 goto flip
+if op == 5 goto jump
+if op == 21 goto equal
+if op == 37 goto greater
+if op == 53 goto atLeast
+if op != 69 goto bad
+v = acc & k
+if v != 0 goto yes
+goto no
+equal:
+if acc == k goto yes
+goto no
+greater:
+if acc > k goto yes
+goto no
+atLeast:
+if acc >= k goto yes
+no:
+pc = pc + jf
+goto fetch
+yes:
+pc = pc + jt
+goto fetch
+jump:
+pc = pc + k
+goto fetch
+imm:
+acc = k
+goto fetch
+size:
+acc = 64
+goto fetch
+absolute:
+if k > 60 goto bad
+v = k & 3
+if v != 0 goto bad
+p = data + k
+acc = load32 p
+goto fetch
+mask:
+acc = acc & k
+goto fetch
+merge:
+acc = acc | k
+goto fetch
+flip:
+acc = acc ^ k
+goto fetch
+result:
+v = k & 0xffff0000
+if v == 0 goto ok
+if v == 0x80000000 goto ok
+if v == 0x50000 goto ok
+if v != 0x7fff0000 goto bad
+ok:
+return k
+bad:
+return 0x80000000
+end

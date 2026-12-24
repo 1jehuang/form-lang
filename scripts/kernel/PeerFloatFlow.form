@@ -1,0 +1,83 @@
+import Words
+
+def Plan_peerFpCopy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (walk : V -> V -> V -> R) (dst src : V) : R :=
+  walk dst src (lit 0x0)
+
+def Plan_peerFpCopy_walk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (walk : V -> V -> V -> R) (dst src i : V) : R :=
+  let z := lit 0x0;
+  let step := lit 0x8;
+  let next := plus i step;
+  read64 src z (fun (word : V) => store dst z word
+    (lt next (lit 0x1a0) (walk (plus dst step) (plus src step) next) (ret z)))
+
+def Plan_peerFpIn (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (p : V) (cpu buf : V) : R :=
+  let z := lit 0x0;
+  let off := lit 0x200;
+  copy p (plus buf off) (fun (ignored : V) => store p off (lit 0x3)
+    (sys cpu (lit 0x5000aea5) p z (lit 0x10) (fun (rc : V) => eq rc z (ret (lit 0x1)) (ret z))))
+
+def Plan_peerFpOut (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (p : V) (cpu buf : V) : R :=
+  let z := lit 0x0;
+  sys cpu (lit 0x9000aea4) p z (lit 0x10) (fun (rc : V) => eq rc z
+    (copy (plus buf (lit 0x200)) p (fun (ignored : V) => ret (lit 0x1))) (ret z))
+
+# Compositional authorization for the actual output plan. Safe is arbitrary:
+# e.g. every write targets this task's FP window after successful GET only.
+# The ioctl and comparison rules must hold for arbitrary continuations.
+def PeerFpAuthorized : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (rd : V -> V -> (V -> R) -> R)
+    (wr : V -> V -> V -> R -> R)
+    (copy : V -> V -> (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (p cpu buf : V) (Safe Ready Failed : R -> Prop) (Checked : V -> R -> Prop),
+  let z := lit 0x0;
+  let publish := copy (plus buf (lit 0x200)) p (fun (ignored : V) => ret (lit 0x1));
+  (forall (k : V -> R), (forall (rc : V), Checked rc (k rc)) ->
+    Safe (sys cpu (lit 0x9000aea4) p z (lit 0x10) k)) ->
+  (forall (rc : V) (yes no : R), Ready yes -> Failed no -> Checked rc (eq rc z yes no)) ->
+  Ready publish -> Failed (ret z) ->
+  Safe (Plan_peerFpOut V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    rd rd rd rd rd rd wr wr wr wr copy sys p cpu buf)
+
+theorem peerFpAuthorization : PeerFpAuthorized :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (rd : V -> V -> (V -> R) -> R)
+    (wr : V -> V -> V -> R -> R)
+    (copy : V -> V -> (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (p cpu buf : V) (Safe Ready Failed : R -> Prop) (Checked : V -> R -> Prop) =>
+  let z := lit 0x0;
+  let publish := copy (plus buf (lit 0x200)) p (fun (ignored : V) => ret (lit 0x1));
+  fun (get : forall (k : V -> R), (forall (rc : V), Checked rc (k rc)) ->
+    Safe (sys cpu (lit 0x9000aea4) p z (lit 0x10) k))
+    (guard : forall (rc : V) (yes no : R), Ready yes -> Failed no -> Checked rc (eq rc z yes no))
+    (success : Ready publish) (failure : Failed (ret z)) =>
+  get (fun (rc : V) => eq rc z publish (ret z))
+    (fun (rc : V) => guard rc publish (ret z) success failure)

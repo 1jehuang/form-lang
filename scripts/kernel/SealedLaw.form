@@ -1,0 +1,441 @@
+import SealedFlow
+
+# The checked branches interpret unsigned comparisons, stable reads and
+# return values. Each cut has an observation predicate S so these laws do
+# not prescribe a particular store model. The client supplies aligned,
+# nonwrapping endpoints and an invariant for the dense ledger and page
+# scan. The supervisor serializes changes. No termination is assumed.
+
+# A nonempty query must visit precisely the leader ledger, never the thread scratch.
+# SealOwnerLaw
+def LSO2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (taskSelf : (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (a n : V)
+    (S : R -> Prop) (self owner : V) (Empty Nonempty : Prop)
+    (split : forall (x y : R), (Empty -> S x) -> (Nonempty -> S y) -> S (eq n (lit 0x0) x y))
+    (empty : Empty -> S (ret (lit 0x0)))
+    (current : forall (k : V -> R), S (k self) -> S (taskSelf k))
+    (group : forall (k : V -> R), S (k owner) -> S (read64 self (lit 0x10) k))
+    (begin : Nonempty -> S (scan a (plus a n) (plus owner (lit 0x600)) (plus owner (lit 0x800)))),
+    S (PVL2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      taskSelf scan a n)
+
+theorem SealOwner : LSO2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (taskSelf : (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (a n : V)
+    (S : R -> Prop) (self owner : V) (Empty Nonempty : Prop)
+    (split : forall (x y : R), (Empty -> S x) -> (Nonempty -> S y) -> S (eq n (lit 0x0) x y))
+    (empty : Empty -> S (ret (lit 0x0)))
+    (current : forall (k : V -> R), S (k self) -> S (taskSelf k))
+    (group : forall (k : V -> R), S (k owner) -> S (read64 self (lit 0x10) k))
+    (begin : Nonempty -> S (scan a (plus a n) (plus owner (lit 0x600)) (plus owner (lit 0x800)))) =>
+    let run := fun (v : V) => scan a (plus a n) (plus v (lit 0x600)) (plus v (lit 0x800));
+    let load := fun (t : V) => read64 t (lit 0x10) run;
+    split (ret (lit 0x0)) (taskSelf load) empty (fun (non : Nonempty) =>
+      current load (group run (begin non)))
+
+# Hit requires strict overlap on both ends. A step is allowed only on disjoint records.
+# SealIntersectsLaw
+def LSI : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (taskSelf : (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (a endVA slot stop : V)
+    (S : R -> Prop) (lo hi : V)
+    (Inside End Empty Live Left Right Beyond Below : Prop)
+    (bounds : forall (x y : R), (Inside -> S x) -> (End -> S y) -> S (lt slot stop x y))
+    (low : forall (k : V -> R), Inside -> S (k lo) -> S (read64 slot (lit 0x0) k))
+    (high : forall (k : V -> R), Inside -> Live -> S (k hi) -> S (read64 slot (lit 0x8) k))
+    (occupied : forall (x y : R), (Empty -> S x) -> (Live -> S y) -> S (eq lo (lit 0x0) x y))
+    (left : forall (x y : R), (Left -> S x) -> (Beyond -> S y) -> S (lt lo endVA x y))
+    (right : forall (x y : R), (Right -> S x) -> (Below -> S y) -> S (lt a hi x y))
+    (hit : Inside -> Live -> Left -> Right -> S (ret (lit 0x1)))
+    (over : Beyond -> S (scan a endVA (plus slot (lit 0x10)) stop))
+    (under : Below -> S (scan a endVA (plus slot (lit 0x10)) stop))
+    (tail : End -> S (ret (lit 0x0))) (free : Empty -> S (ret (lit 0x0))),
+    S (JVL2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      taskSelf scan a endVA slot stop)
+
+theorem SealIntersects : LSI :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (taskSelf : (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (a endVA slot stop : V)
+    (S : R -> Prop) (lo hi : V)
+    (Inside End Empty Live Left Right Beyond Below : Prop)
+    (bounds : forall (x y : R), (Inside -> S x) -> (End -> S y) -> S (lt slot stop x y))
+    (low : forall (k : V -> R), Inside -> S (k lo) -> S (read64 slot (lit 0x0) k))
+    (high : forall (k : V -> R), Inside -> Live -> S (k hi) -> S (read64 slot (lit 0x8) k))
+    (occupied : forall (x y : R), (Empty -> S x) -> (Live -> S y) -> S (eq lo (lit 0x0) x y))
+    (left : forall (x y : R), (Left -> S x) -> (Beyond -> S y) -> S (lt lo endVA x y))
+    (right : forall (x y : R), (Right -> S x) -> (Below -> S y) -> S (lt a hi x y))
+    (hit : Inside -> Live -> Left -> Right -> S (ret (lit 0x1)))
+    (over : Beyond -> S (scan a endVA (plus slot (lit 0x10)) stop))
+    (under : Below -> S (scan a endVA (plus slot (lit 0x10)) stop))
+    (tail : End -> S (ret (lit 0x0))) (free : Empty -> S (ret (lit 0x0))) =>
+    let skip := scan a endVA (plus slot (lit 0x10)) stop;
+    let miss := ret (lit 0x0);
+    let yes := ret (lit 0x1);
+    let upper := fun (u : V) => lt a u yes skip;
+    let read := read64 slot (lit 0x8) upper;
+    let lower := fun (v : V) => eq v (lit 0x0) miss (lt v endVA read skip);
+    bounds (read64 slot (lit 0x0) lower) miss (fun (ok : Inside) =>
+      low lower ok (occupied miss (lt lo endVA read skip) free (fun (live : Live) =>
+        left read skip (fun (l : Left) => high upper ok live (right yes skip (hit ok live l) under)) over))) tail
+
+# Insertion starts at the same two descriptor-relative boundaries.
+# SealOriginLaw
+def LSO : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (leader a endVA : V)
+    (S : R -> Prop) (base : S (scan (plus leader (lit 0x600)) (plus leader (lit 0x800)) a endVA)),
+    S (PVI3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scan publish leader a endVA)
+
+theorem SealOrigin : LSO :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (leader a endVA : V)
+    (S : R -> Prop) (base : S (scan (plus leader (lit 0x600)) (plus leader (lit 0x800)) a endVA)) =>
+    base
+
+# An existing row can only grow to the exact union of intersecting or adjacent ranges.
+# SealUnionLaw
+def LSU : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (slot stop a endVA : V)
+    (S : R -> Prop) (lo hi : V)
+    (Inside Full Vacant Live Above Below TouchL TouchR : Prop) (Lower Upper : V -> Prop)
+    (bounds : forall (x y : R), (Inside -> S x) -> (Full -> S y) -> S (lt slot stop x y))
+    (low : forall (k : V -> R), Inside -> S (k lo) -> S (read64 slot (lit 0x0) k))
+    (high : forall (k : V -> R), Inside -> Live -> S (k hi) -> S (read64 slot (lit 0x8) k))
+    (occupied : forall (x y : R), (Vacant -> S x) -> (Live -> S y) -> S (eq lo (lit 0x0) x y))
+    (beyond : forall (x y : R), (Above -> S x) -> (TouchL -> S y) -> S (lt endVA lo x y))
+    (before : forall (x y : R), (Below -> S x) -> (TouchR -> S y) -> S (lt hi a x y))
+    (min : forall (x y : R), (Lower lo -> S x) -> (Lower a -> S y) -> S (lt lo a x y))
+    (max : forall (x y : R), (Upper hi -> S x) -> (Upper endVA -> S y) -> S (lt endVA hi x y))
+    (new : Inside -> Vacant -> S (publish slot a endVA))
+    (union : forall (x y : V), Inside -> Live -> TouchL -> TouchR -> Lower x -> Upper y -> S (publish slot x y))
+    (over : Above -> S (scan (plus slot (lit 0x10)) stop a endVA))
+    (under : Below -> S (scan (plus slot (lit 0x10)) stop a endVA))
+    (out : Full -> S (ret (wrap (lit 0x0) (lit 0xc)))),
+    S (JVI2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scan publish slot stop a endVA)
+
+theorem SealUnion : LSU :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (slot stop a endVA : V)
+    (S : R -> Prop) (lo hi : V)
+    (Inside Full Vacant Live Above Below TouchL TouchR : Prop) (Lower Upper : V -> Prop)
+    (bounds : forall (x y : R), (Inside -> S x) -> (Full -> S y) -> S (lt slot stop x y))
+    (low : forall (k : V -> R), Inside -> S (k lo) -> S (read64 slot (lit 0x0) k))
+    (high : forall (k : V -> R), Inside -> Live -> S (k hi) -> S (read64 slot (lit 0x8) k))
+    (occupied : forall (x y : R), (Vacant -> S x) -> (Live -> S y) -> S (eq lo (lit 0x0) x y))
+    (beyond : forall (x y : R), (Above -> S x) -> (TouchL -> S y) -> S (lt endVA lo x y))
+    (before : forall (x y : R), (Below -> S x) -> (TouchR -> S y) -> S (lt hi a x y))
+    (min : forall (x y : R), (Lower lo -> S x) -> (Lower a -> S y) -> S (lt lo a x y))
+    (max : forall (x y : R), (Upper hi -> S x) -> (Upper endVA -> S y) -> S (lt endVA hi x y))
+    (new : Inside -> Vacant -> S (publish slot a endVA))
+    (union : forall (x y : V), Inside -> Live -> TouchL -> TouchR -> Lower x -> Upper y -> S (publish slot x y))
+    (over : Above -> S (scan (plus slot (lit 0x10)) stop a endVA))
+    (under : Below -> S (scan (plus slot (lit 0x10)) stop a endVA))
+    (out : Full -> S (ret (wrap (lit 0x0) (lit 0xc)))) =>
+    let skip := scan (plus slot (lit 0x10)) stop a endVA;
+    let fresh := publish slot a endVA;
+    let join := fun (x y : V) => lt endVA y (publish slot x y) (publish slot x endVA);
+    let choose := fun (x y : V) => lt x a (join x y) (join a y);
+    let upper := fun (x y : V) => lt y a skip (choose x y);
+    let read := fun (x : V) => read64 slot (lit 0x8) (upper x);
+    let lower := fun (x : V) => eq x (lit 0x0) fresh (lt endVA x skip (read x));
+    bounds (read64 slot (lit 0x0) lower) (ret (wrap (lit 0x0) (lit 0xc))) (fun (ok : Inside) =>
+      low lower ok (occupied fresh (lt endVA lo skip (read lo)) (new ok) (fun (live : Live) =>
+        beyond skip (read lo) over (fun (l : TouchL) =>
+          high (upper lo) ok live (before skip (choose lo hi) under (fun (r : TouchR) =>
+            let keep := fun (x : V) (minX : Lower x) =>
+              max (publish slot x hi) (publish slot x endVA)
+                (union x hi ok live l r minX) (union x endVA ok live l r minX);
+            min (join lo hi) (join a hi) (keep lo) (keep a))))))) out
+
+# Write the bound before the base and only report success after both stores.
+# SealPublishLaw
+def LSP4 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (slot a endVA : V)
+    (S Bound Complete : R -> Prop)
+    (reserve : forall (k : R), Bound k -> S (write64 slot (lit 0x8) endVA k))
+    (commit : forall (k : R), Complete k -> Bound (write64 slot (lit 0x0) a k))
+    (done : Complete (ret (lit 0x0))),
+    S (JVI2p V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scan publish slot a endVA)
+
+theorem SealPublish : LSP4 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> R)
+    (slot a endVA : V)
+    (S Bound Complete : R -> Prop)
+    (reserve : forall (k : R), Bound k -> S (write64 slot (lit 0x8) endVA k))
+    (commit : forall (k : R), Complete k -> Bound (write64 slot (lit 0x0) a k))
+    (done : Complete (ret (lit 0x0))) =>
+    let ok := ret (lit 0x0);
+    reserve (write64 slot (lit 0x0) a ok) (commit ok done)
+
+# The next invariant requires a mapped leaf. Only the exact end permits insertion.
+# SealProbeLaw
+def LSP6 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (memRound : V -> (V -> R) -> R)
+    (pgLimit : V -> V -> (V -> R) -> R)
+    (residencyLeaf : V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (vmaInsert : V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> V -> R)
+    (leader a pos limit : V)
+    (S : R -> Prop) (Done More : Prop) (Missing Present : V -> Prop)
+    (end : forall (x y : R), (Done -> S x) -> (More -> S y) -> S (eq pos limit x y))
+    (insert : Done -> S (vmaInsert leader a limit (fun (rc : V) => ret rc)))
+    (inspect : forall (k : V -> R), More -> (forall (bits : V), S (k bits)) -> S (residencyLeaf pos k))
+    (branch : forall (b : V) (x y : R), (Missing b -> S x) -> (Present b -> S y) -> S (eq b (lit 0x0) x y))
+    (advance : forall (b : V), More -> Present b -> S (probe leader a (plus pos (lit 0x1000)) limit))
+    (gap : forall (b : V), Missing b -> S (ret (wrap (lit 0x0) (lit 0xc)))),
+    S (JVS2p V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      memRound pgLimit residencyLeaf taskSelf vmaInsert probe leader a pos limit)
+
+theorem SealProbe : LSP6 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (memRound : V -> (V -> R) -> R)
+    (pgLimit : V -> V -> (V -> R) -> R)
+    (residencyLeaf : V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (vmaInsert : V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> V -> R)
+    (leader a pos limit : V)
+    (S : R -> Prop) (Done More : Prop) (Missing Present : V -> Prop)
+    (end : forall (x y : R), (Done -> S x) -> (More -> S y) -> S (eq pos limit x y))
+    (insert : Done -> S (vmaInsert leader a limit (fun (rc : V) => ret rc)))
+    (inspect : forall (k : V -> R), More -> (forall (bits : V), S (k bits)) -> S (residencyLeaf pos k))
+    (branch : forall (b : V) (x y : R), (Missing b -> S x) -> (Present b -> S y) -> S (eq b (lit 0x0) x y))
+    (advance : forall (b : V), More -> Present b -> S (probe leader a (plus pos (lit 0x1000)) limit))
+    (gap : forall (b : V), Missing b -> S (ret (wrap (lit 0x0) (lit 0xc)))) =>
+    let fail := ret (wrap (lit 0x0) (lit 0xc));
+    let next := probe leader a (plus pos (lit 0x1000)) limit;
+    let step := fun (b : V) => eq b (lit 0x0) fail next;
+    end (vmaInsert leader a limit (fun (rc : V) => ret rc)) (residencyLeaf pos step)
+      insert (fun (more : More) => inspect step more (fun (b : V) => branch b fail next (gap b) (advance b more)))
+
+# Only a valid, complete and bounded range reaches preflight, never from a vfork borrower.
+# SealAdmitLaw
+def LSA5 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (memRound : V -> (V -> R) -> R)
+    (pgLimit : V -> V -> (V -> R) -> R)
+    (residencyLeaf : V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (vmaInsert : V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> V -> R)
+    (a n flags : V)
+    (S : R -> Prop) (Zero Nonzero : V -> Prop) (Le : V -> V -> Prop)
+    (span top self owner parent : V)
+    (test : forall (v : V) (x y : R), (Zero v -> S x) -> (Nonzero v -> S y) -> S (eq v (lit 0x0) x y))
+    (bound : forall (v w : V) (x y : R), S x -> (Le w v -> S y) -> S (lt v w x y))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16)))) (empty : Zero n -> S (ret (lit 0x0)))
+    (gap : S (ret (wrap (lit 0x0) (lit 0xc)))) (refuse : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (round : forall (k : V -> R), Nonzero n -> Le n (lit 0xfffffffffffff000) -> S (k span) -> S (memRound n k))
+    (range : forall (k : V -> R), Le a (plus a span) -> Le span (lit 0x40000000) -> S (k top) -> S (pgLimit a span k))
+    (get : forall (k : V -> R), S (k self) -> S (taskSelf k))
+    (lead : forall (k : V -> R), S (k owner) -> S (read64 self (lit 0x10) k))
+    (borrow : forall (k : V -> R), S (k parent) -> S (read64 owner (lit 0x30) k))
+    (start : Zero flags -> Zero (band a (lit 0xfff)) -> Nonzero top -> Zero parent -> S (probe owner a a top)),
+    S (PVS4 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      memRound pgLimit residencyLeaf taskSelf vmaInsert probe a n flags)
+
+theorem SealAdmit : LSA5 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (memRound : V -> (V -> R) -> R)
+    (pgLimit : V -> V -> (V -> R) -> R)
+    (residencyLeaf : V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (vmaInsert : V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> V -> R)
+    (a n flags : V)
+    (S : R -> Prop) (Zero Nonzero : V -> Prop) (Le : V -> V -> Prop)
+    (span top self owner parent : V)
+    (test : forall (v : V) (x y : R), (Zero v -> S x) -> (Nonzero v -> S y) -> S (eq v (lit 0x0) x y))
+    (bound : forall (v w : V) (x y : R), S x -> (Le w v -> S y) -> S (lt v w x y))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16)))) (empty : Zero n -> S (ret (lit 0x0)))
+    (gap : S (ret (wrap (lit 0x0) (lit 0xc)))) (refuse : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (round : forall (k : V -> R), Nonzero n -> Le n (lit 0xfffffffffffff000) -> S (k span) -> S (memRound n k))
+    (range : forall (k : V -> R), Le a (plus a span) -> Le span (lit 0x40000000) -> S (k top) -> S (pgLimit a span k))
+    (get : forall (k : V -> R), S (k self) -> S (taskSelf k))
+    (lead : forall (k : V -> R), S (k owner) -> S (read64 self (lit 0x10) k))
+    (borrow : forall (k : V -> R), S (k parent) -> S (read64 owner (lit 0x30) k))
+    (start : Zero flags -> Zero (band a (lit 0xfff)) -> Nonzero top -> Zero parent -> S (probe owner a a top)) =>
+    let z := lit 0x0;
+    let no := ret (wrap z (lit 0x16));
+    let big := ret (wrap z (lit 0x5f));
+    let miss := ret (wrap z (lit 0xc));
+    let page := band a (lit 0xfff);
+    let max := lit 0xfffffffffffff000;
+    let cap := lit 0x40000000;
+    let use := fun (l x p : V) => eq p z (probe x a a l) big;
+    let load := fun (l x : V) => read64 x (lit 0x30) (use l x);
+    let read := fun (l t : V) => read64 t (lit 0x10) (load l);
+    let limit := fun (l : V) => eq l z miss (taskSelf (read l));
+    let size := fun (b : V) => lt (plus a b) a no (lt cap b big (pgLimit a b limit));
+    let bytes := lt max n no (memRound n size);
+    let nonzero := eq n z (ret z) bytes;
+    test flags (eq page z nonzero no) no (fun (f : Zero flags) =>
+      test page nonzero no (fun (p : Zero page) =>
+        test n (ret z) bytes empty (fun (live : Nonzero n) =>
+          bound max n no (memRound n size) invalid (fun (m : Le n max) =>
+            round size live m (bound (plus a span) a no (lt cap span big (pgLimit a span limit)) invalid
+              (fun (ok : Le a (plus a span)) => bound cap span big (pgLimit a span limit) refuse
+                (fun (c : Le span cap) => range limit ok c
+                  (test top miss (taskSelf (read top)) (fun (gapAt : Zero top) => gap)
+                    (fun (hit : Nonzero top) => get (read top) (lead (load top) (borrow (use top owner)
+                      (test parent (probe owner a a top) big (start f p hit) (fun (busy : Nonzero parent) => refuse))))))))))))
+        (fun (unaligned : Nonzero page) => invalid)) (fun (bad : Nonzero flags) => invalid)
+
+# A sealed range only admits discarding leaves outside the read-only anonymous intersection.
+# SealDiscardLaw
+def LSD2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pgDecode : V -> (V -> R) -> R)
+    (residencyLeaf : V -> (V -> R) -> R)
+    (vmaLocked : V -> V -> (V -> R) -> R)
+    (walk : V -> V -> R)
+    (pos limit : V)
+    (S : R -> Prop) (bits prot sealed : V) (Zero NZ : V -> Prop) (More Done : Prop)
+    (bound : forall (x y : R), (More -> S x) -> (Done -> S y) -> S (lt pos limit x y))
+    (test : forall (v : V) (x y : R), (Zero v -> S x) -> (NZ v -> S y) -> S (eq v (lit 0x0) x y))
+    (leaf : forall (k : V -> R), More -> S (k bits) -> S (residencyLeaf pos k))
+    (decode : forall (k : V -> R), NZ bits -> S (k prot) -> S (pgDecode bits k))
+    (check : forall (k : V -> R), S (k sealed) -> S (vmaLocked pos (lit 0x1000) k))
+    (empty : Zero bits -> S (walk (plus pos (lit 0x1000)) limit))
+    (file : NZ (band bits (lit 0x30000000000000)) -> S (walk (plus pos (lit 0x1000)) limit))
+    (write : NZ (band prot (lit 0x2)) -> S (walk (plus pos (lit 0x1000)) limit))
+    (free : Zero sealed -> S (walk (plus pos (lit 0x1000)) limit))
+    (deny : NZ bits -> Zero (band bits (lit 0x30000000000000)) -> Zero (band prot (lit 0x2)) -> NZ sealed -> S (ret (lit 0x1)))
+    (stop : Done -> S (ret (lit 0x0))),
+    S (JVD3w V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      pgDecode residencyLeaf vmaLocked walk pos limit)
+
+theorem SealDiscard : LSD2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pgDecode : V -> (V -> R) -> R)
+    (residencyLeaf : V -> (V -> R) -> R)
+    (vmaLocked : V -> V -> (V -> R) -> R)
+    (walk : V -> V -> R)
+    (pos limit : V)
+    (S : R -> Prop) (bits prot sealed : V) (Zero NZ : V -> Prop) (More Done : Prop)
+    (bound : forall (x y : R), (More -> S x) -> (Done -> S y) -> S (lt pos limit x y))
+    (test : forall (v : V) (x y : R), (Zero v -> S x) -> (NZ v -> S y) -> S (eq v (lit 0x0) x y))
+    (leaf : forall (k : V -> R), More -> S (k bits) -> S (residencyLeaf pos k))
+    (decode : forall (k : V -> R), NZ bits -> S (k prot) -> S (pgDecode bits k))
+    (check : forall (k : V -> R), S (k sealed) -> S (vmaLocked pos (lit 0x1000) k))
+    (empty : Zero bits -> S (walk (plus pos (lit 0x1000)) limit))
+    (file : NZ (band bits (lit 0x30000000000000)) -> S (walk (plus pos (lit 0x1000)) limit))
+    (write : NZ (band prot (lit 0x2)) -> S (walk (plus pos (lit 0x1000)) limit))
+    (free : Zero sealed -> S (walk (plus pos (lit 0x1000)) limit))
+    (deny : NZ bits -> Zero (band bits (lit 0x30000000000000)) -> Zero (band prot (lit 0x2)) -> NZ sealed -> S (ret (lit 0x1)))
+    (stop : Done -> S (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let page := lit 0x1000;
+    let step := walk (plus pos page) limit;
+    let hit := ret (lit 0x1);
+    let mask := fun (b : V) => band b (lit 0x30000000000000);
+    let guard := fun (f : V) => eq f z step hit;
+    let call := vmaLocked pos page guard;
+    let access := fun (p : V) => eq (band p (lit 0x2)) z call step;
+    let mapped := fun (b : V) => eq (mask b) z (pgDecode b access) step;
+    let sample := fun (b : V) => eq b z step (mapped b);
+    bound (residencyLeaf pos sample) (ret z) (fun (more : More) =>
+      leaf sample more (test bits step (mapped bits) empty (fun (valid : NZ bits) =>
+        test (mask bits) (pgDecode bits access) step (fun (anon : Zero (mask bits)) =>
+          decode access valid (test (band prot (lit 0x2)) call step (fun (ro : Zero (band prot (lit 0x2))) =>
+            check guard (test sealed step hit free (deny valid anon ro))) write)) file))) stop

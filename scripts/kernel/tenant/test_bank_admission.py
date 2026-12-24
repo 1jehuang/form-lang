@@ -22,8 +22,7 @@ IMAGES = ('form-kernel', 'form-kernel.elf', 'seal', 'pack')
 
 
 def run(directory, *cmd, data=None, bad=None, timeout=40):
-    # Verified architecture commands now replay the complete 33-module set,
-    # including peers not referenced by the root under test.
+    # Strict architecture checks replay every peer in the 46-module profile.
     if '--architecture' in cmd:
         timeout = max(timeout, 300)
     result = subprocess.run(cmd, cwd=directory, input=data, stdout=subprocess.PIPE,
@@ -47,16 +46,28 @@ def change(path, old, new):
 
 def closure(directory, module):
     # Test only. Remove the *pin* as an explanation of semantic rejection.
-    todo, seen, h = [module], set(), hashlib.sha256()
-    while todo:
-        name = todo.pop(0)
+    # As in linked.py, walk known imports depth first, deferring traversal
+    # of newly requested modules to the following pass. A direct import
+    # can also be a transitive one; FIFO order would give the wrong digest.
+    imports, h = {}, hashlib.sha256()
+
+    def visit(name):
         if name in seen:
-            continue
+            return
         seen.add(name)
-        data = (directory / (name + '.form')).read_bytes()
-        h.update(name.encode() + b'\0' + data + b'\0')
-        todo.extend(re.findall(r'^import (\w+)$', data.decode(), re.M))
-    return h.hexdigest()
+        if name in imports:
+            for child in imports[name]:
+                visit(child)
+        else:
+            data = (directory / (name + '.form')).read_bytes()
+            h.update(name.encode() + b'\0' + data + b'\0')
+            imports[name] = re.findall(r'^import (\w+)$', data.decode(), re.M)
+
+    while True:
+        before, seen = len(imports), set()
+        visit(module)
+        if len(imports) == before:
+            return h.hexdigest()
 
 
 def repin(directory):
@@ -90,6 +101,13 @@ class Admission(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         return Path(tmp.name)
 
+    def test_profile_closures(self):
+        profile = (self.src / "BanksProfile.form").read_text()
+        modules = re.findall(r"^module (\w+) ([a-f0-9]+)$", profile, re.M)
+        self.assertEqual(len(modules), 46)
+        for name, digest in modules:
+            self.assertEqual(closure(self.src, name), digest, name)
+
     def test_required_inputs(self):
         # Use the *normal* entry point with a local sentinel standing in
         # for a previous publication. Omit unrelated later-stage inputs.
@@ -111,9 +129,10 @@ class Admission(unittest.TestCase):
         prior.parent.mkdir(parents=True)
         prior.write_bytes(b'prior')
         run(tree, 'sha256sum', '-c', '--strict', '--status', host / 'launcher.sha256')
-        for path in (host / 'BankSwapTrace.form', host / 'BankClean.form', kernel / 'HandoffContext.form',
+        for path in (host / 'BankMailbox.form', host / 'BankSwapTrace.form', host / 'BankClean.form', kernel / 'HandoffContext.form',
                      host / 'BankService.form', host / 'BankServiceData.form', host / 'BankServicePump.form',
-                     host / 'BankServiceQuantum.form', host / 'LaunchTimer.form', host / 'BankQuantum.form', host / 'BankNeutral.form',
+                     host / 'BankServiceQuantum.form', host / 'LaunchTimer.form', host / 'BankQuantum.form',
+                     host / 'BankNeutral.form',
                      host / 'bank-quote.awk', host / 'launcher.sh', host / 'launcher.sha256'):
             with self.subTest(file=path.name):
                 original = path.read_bytes()
@@ -156,7 +175,8 @@ class Admission(unittest.TestCase):
         # fail the actual control-flow correspondence, not a lower law.
         src = self.fresh() / 'src'
         shutil.copytree(self.src, src)
-        change(src / 'BankMap.form', 'vm 0 2 0 0x126000 a', 'vm 0 0 0 0x126000 a')
+        mount = re.search(r'vm 0 2 0 0x[0-9a-f]+ a', (src / 'BankMap.form').read_text())[0]
+        change(src / 'BankMap.form', mount, mount.replace('vm 0 2', 'vm 0 0'))
         run(src, self.compiler, '--assembly', '--architecture', repin(src), 'BankMap.form',
             'wrong.s', bad='declaration ArchFlow_bankMount failed type checking')
         self.assertFalse((src / 'wrong.s').exists())
@@ -216,7 +236,7 @@ class Admission(unittest.TestCase):
 
     def quote(self, edits=(), symbols=None, lengths=None, *, bad=None):
         root = self.fresh()
-        for name in ('BankImage', 'BankCapacity', 'TenantTransferFlow', 'BinNatLeaf', 'Native',
+        for name in ('BankImage', 'BankMailbox', 'BankCapacity', 'TenantTransferFlow', 'BinNatLeaf', 'Native',
                      'TsoLogic', 'Equality'):
             shutil.copyfile(self.src / (name + '.form'), root / (name + '.form'))
         inputs = []
@@ -266,11 +286,26 @@ class Admission(unittest.TestCase):
                 run(q, self.compiler, '--check', 'Linked.form', bad=f'declaration {law} failed type checking')
         # A coordinated change in both images defeats a stand-alone equality
         # test. Require the independent call/frame and entry-point witnesses.
-        for pc, law in [(0x118805, 'biChain'), (0x100430, 'biSyscall'), (0x1005C3, 'biNeutral')]:
-            with self.subTest(pc=hex(pc)):
-                offset = pc - 0x100000 + 0x1000
+        table = (self.stage / (guest + '.nm')).read_text()
+        pos, addr = struct.unpack_from('<II', sibling, 84 + 4)
+        for sym, delta, law in [('fk_1_kernelTrap', 0, 'biChain'), ('bootSys', 0, 'biSyscall'),
+                                ('fk_1_burstBytes', 2, 'biNeutral')]:
+            with self.subTest(sym=sym):
+                pc = int(re.search(r'^([a-f0-9]+) [Tt] ' + sym + '$', table, re.M)[1], 16)
+                offset = pos + pc - addr + delta
                 q = self.quote([(guest, offset), (host, reference + offset)])
                 run(q, self.compiler, '--check', 'Linked.form', bad=f'declaration {law} failed type checking')
+
+    def test_stale_mailbox(self):
+        q = self.quote()
+        log = run(q, self.compiler, '--check', 'Linked.form')
+        self.assertIn('checked biRegions by term', log.splitlines())
+        # Freeze the real guest receipt and move only the host plan one page.
+        table = (self.stage / 'form-kernel.elf.nm').read_text()
+        record = int(re.search(r'^([a-f0-9]+) B burstRecord$', table, re.M)[1], 16)
+        change(q / 'BankMailbox.form', f'def bdtOffset : W64 := {record:#x}',
+               f'def bdtOffset : W64 := {record + 4096:#x}')
+        run(q, self.compiler, '--check', 'Linked.form', bad='declaration biRegions failed type checking')
 
     def test_storage(self):
         q = self.quote(lengths=('space bankBlank 307200', 'space bankBlank 307199'))
@@ -280,7 +315,7 @@ class Admission(unittest.TestCase):
         start = re.search(r'^([a-f0-9]+) B bankObserved$', table, re.M)[1]
         after = f'{int(start, 16) + 1:016x}'
         q = self.quote(symbols=(start + ' B bankObserved', after + ' B bankObserved'))
-        run(q, self.compiler, '--check', 'Storage.form', bad='bound46')
+        run(q, self.compiler, '--check', 'Storage.form', bad='bound47')
         # A corrupted slack witness also fails, even when all ELF symbols
         # have their correct values and the adapter has already succeeded.
         q = self.quote()

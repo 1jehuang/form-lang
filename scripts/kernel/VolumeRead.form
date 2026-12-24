@@ -1,0 +1,177 @@
+import RestoreLaw
+import VolumeReadFlow
+
+system implements Architecture
+# kAlloc rounds up to pages. Pack 128 restored timestamp tuples per page.
+space volumeStamps 16
+proc volumeStamp src
+local s left p q
+s = addr volumeStamps
+left = load64 s 8
+p = load64 s
+if left != 0 goto copy
+p = call kAlloc 4096
+if p == 0 goto bad
+left = 4096
+copy:
+call kCopy p src 32
+q = p + 32
+left = left - 32
+store64 s q
+store64 s left 8
+return p
+bad:
+return 0
+end
+
+# All rows are installed before checking parents. No user task exists yet.
+proc volumeTree i
+local node path n ok
+again:
+node = call fsAt i
+if node == 0 goto good
+path = load64 node
+n = call nsLen path
+ok = call volumeParent path n
+if ok == 0 goto bad
+i = i + 1
+goto again
+good:
+return 1
+bad:
+return 0
+end
+
+# Allocate independent backing, including a byte for empty regular files
+# and the link terminator. nsAdd rejects duplicates and exhausted tables.
+proc volumeInstall h path off
+local size mode kind data cap ok node times src
+size = load64 h 16
+mode = load64 h 8
+kind = mode & 0xf000
+data = 0
+cap = 0
+if kind == 0x4000 goto insert
+cap = size
+if kind == 0xa000 goto extra
+if size != 0 goto alloc
+extra:
+cap = size + 1
+alloc:
+data = call kAlloc cap
+if data == 0 goto bad
+ok = call volumeBytes 2 off size data
+if ok == 0 goto bad
+if kind != 0xa000 goto insert
+ok = call nsLen data
+if ok != size goto bad
+cap = 1
+insert:
+node = call nsAdd path mode data size cap
+if node == 0 goto bad
+src = h + 24
+times = call volumeStamp src
+if times == 0 goto bad
+store64 node times 48
+return 1
+bad:
+return 0
+end
+
+# A footer has seven zero fields, not just a zero path length.
+proc volumeEnd h
+local x
+x = load64 h 8
+if x != 0 goto bad
+x = load64 h 16
+if x != 0 goto bad
+x = load64 h 24
+if x != 0 goto bad
+x = load64 h 32
+if x != 0 goto bad
+x = load64 h 40
+if x != 0 goto bad
+x = load64 h 48
+if x != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Subtract before addition. Every row consumes its header, name and data
+# from one bounded remaining budget, including the mandatory terminal row.
+proc volumeRestore total first
+local off left h path ok n size q
+if total < 64 goto bad
+h = addr volumeHeader
+path = addr volumeName
+ok = call volumeBytes 2 0 8 h
+if ok == 0 goto bad
+ok = load64 h
+if ok != 0x31564d524f46 goto bad
+off = 8
+again:
+left = total - off
+if left < 56 goto bad
+ok = call volumeBytes 2 off 56 h
+if ok == 0 goto bad
+off = off + 56
+n = load64 h
+if n == 0 goto footer
+if n >= 4096 goto bad
+ok = call volumeShape h
+if ok == 0 goto bad
+left = total - off
+if n > left goto bad
+ok = call volumeBytes 2 off n path
+if ok == 0 goto bad
+q = path + n
+store8 q 0
+ok = call nsLen path
+if ok != n goto bad
+ok = call volumePath path n
+if ok == 0 goto bad
+off = off + n
+left = total - off
+size = load64 h 16
+if size > left goto bad
+ok = call volumeInstall h path off
+if ok == 0 goto bad
+off = off + size
+goto again
+footer:
+if off != total goto bad
+ok = call volumeEnd h
+if ok == 0 goto bad
+ok = call volumeTree first
+return ok
+bad:
+return 0
+end
+
+proc volumeMount
+local total err root node s first live ok
+live = addr volumeLive
+store64 live 0
+total = call devIO 1 0 0 0 0
+err = 0 -% 19
+if total == err goto done
+err = 0 -% 38
+if total == err goto done
+if total > 67108864 goto bad
+root = addr volumeRoot
+node = call nsAdd root 0x41ed 0 0 0
+if node == 0 goto bad
+s = addr nsState
+first = load64 s 8
+store64 s first 40
+if total == 0 goto enable
+ok = call volumeRestore total first
+if ok == 0 goto bad
+enable:
+store64 live 1
+done:
+return 1
+bad:
+return 0
+end

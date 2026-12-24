@@ -1,0 +1,67 @@
+import Words
+# ringEnter
+def PRE2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ringOp : V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (frame h : V) : R :=
+  let mask := lit 0xffffffff;
+  read64 frame (lit 0x28) (fun (raw : V) =>
+  let flags := band raw mask;
+  lt (lit 0x1) flags (ret (lit 0xffffffffffffffea)) (
+  read64 frame (lit 0x38) (fun (sig : V) =>
+  eq sig (lit 0x0) (
+  read64 frame (lit 0x50) (fun (want : V) =>
+  read64 frame (lit 0x58) (fun (minimum : V) =>
+  read64 h (lit 0x40) (fun (p : V) =>
+  read64 h (lit 0x20) (fun (n : V) =>
+  read64 h (lit 0x28) (fun (cap : V) =>
+  read64 h (lit 0x30) (fun (head : V) =>
+  read64 h (lit 0x38) (fun (tail : V) =>
+  read32 p (lit 0x4) (fun (posted : V) =>
+  read32 p (lit 0x140) (fun (taken : V) =>
+  let used := (band (sat (plus tail (lit 0x100000000)) taken) mask);
+  lt cap used (ret (lit 0xffffffffffffffea)) (
+  walk h flags (band want mask) (band minimum mask) p n cap head tail
+    (band (sat (plus posted (lit 0x100000000)) head) mask)
+    used (lit 0x0))))))))))))
+  (ret (lit 0xffffffffffffffa1)))))
+# ringEnter / walk
+def JRE2w (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ringOp : V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (h flags want minimum p n cap head tail pending used done : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let mask := lit 0xffffffff;
+  let finish := eq done z (eq flags z (ret done)
+    (lt used minimum (ret (lit 0xffffffffffffffa1)) (ret done))) (ret done);
+  let busy := eq done z (ret (lit 0xfffffffffffffff0)) (ret done);
+  let slot := plus p (mul (band head (sat n one)) (lit 0x4));
+  let next := band (plus head one) mask;
+  let publish := fun (k : R) => write64 h (lit 0x30) next (write32 p z next k);
+  let drop := read64 h (lit 0x48) (fun (old : V) =>
+    let count := band (plus old one) mask;
+    write64 h (lit 0x48) count (write32 p (lit 0x14) count (publish finish)));
+  lt done want (lt done pending (lt done n (lt used cap (
+    read32 slot (lit 0x40) (fun (idx : V) =>
+    lt idx n (
+      let sqe := plus (plus p (mul idx (lit 0x40))) (lit 0x1000);
+      read64 sqe (lit 0x20) (fun (tag : V) =>
+      ringOp sqe (fun (result : V) =>
+      let dest := plus p (mul (band tail (sat cap one)) (lit 0x10));
+      let endPos := band (plus tail one) mask;
+      write64 dest (lit 0x180) tag (
+      write32 dest (lit 0x188) result (
+      write32 dest (lit 0x18c) z (
+      write64 h (lit 0x38) endPos (
+      write32 p (lit 0x144) endPos (publish (
+      walk h flags want minimum p n cap next endPos pending (plus used one) (plus done one))))))))))
+    drop)) busy) finish) finish) finish

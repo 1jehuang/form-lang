@@ -1,12 +1,16 @@
-import EfiPlan
+import EfiWindow
 import EfiLayout
 system implements EfiProfile
-# The image gate authenticates (lengths, 1 MiB linked load image, receipts).
+# The image gate authenticates (lengths, 2 MiB linked load image, receipts).
 # Precondition: the firmware loaded that exact image, supplied readable
 # tables and honors the UEFI x64 service contracts. These checks are not
 # pointer authentication. We never allocate from a memory-map observation.
 const EfiBad 0x8000000000000002
 const EfiNoRoom 0x8000000000000009
+# The checked low window is [1 MiB, 3 MiB), 512 UEFI pages. It includes
+# the zero-initialized region. Neither the entry nor the high arena moves.
+const EfiImageBytes 0x200000
+const EfiImagePages 512
 const EfiPageCount 49152
 const EfiTop 0xc0000000
 const EfiMapCapacity 65536
@@ -41,8 +45,8 @@ end
 proc efiStage base bundle len
 local src module table endp upper
 src = bundle + EfiBundle_size
-call efiCopy 0x100000 src 0x100000
-src = src + 0x100000
+call efiCopy 0x100000 src EfiImageBytes
+src = src + EfiImageBytes
 module = base + 0x111000
 table = base + 128
 call efiCopy table src 72
@@ -130,7 +134,7 @@ len = load64 bundle EfiBundle_moduleSize
 if len == 0 goto bad
 if len > 0x4000000 goto bad
 extent = load64 bundle EfiBundle_extent
-expected = 0x100058
+expected = 0x200058
 if extent != expected goto bad
 src = bundle + extent
 if src < bundle goto bad
@@ -149,7 +153,7 @@ if get == 0 goto bad
 leave = load64 boot EfiFinal_leave
 if leave == 0 goto bad
 store64 work 0x100000 EfiWork_low
-status = call efiInvoke alloc 2 2 256 work 0
+status = call efiInvoke alloc 2 2 EfiImagePages work 0
 if status != 0 goto noRoom
 ptr = load64 work EfiWork_low
 if ptr != 0x100000 goto releaseLow
@@ -174,7 +178,7 @@ release:
 call efiInvoke free base EfiPageCount 0 0 0
 releaseLow:
 ptr = load64 work EfiWork_low
-call efiInvoke free ptr 256 0 0 0
+call efiInvoke free ptr EfiImagePages 0 0 0
 noRoom:
 return EfiNoRoom
 bad:

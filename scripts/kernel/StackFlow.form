@@ -1,6 +1,7 @@
 import Words
 
-def Plan_stackVector (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# stackVector
+def PSV (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -10,7 +11,8 @@ def Plan_stackVector (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (vec count slot text limit : V) : R :=
   item vec count slot text limit
 
-def Plan_stackVector_nextItem (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# stackVector / nextItem
+def JSVn (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -23,7 +25,8 @@ def Plan_stackVector_nextItem (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (read64 vec z (fun (src : V) =>
       write64 slot z text (byteStep vec count slot text limit src)))
 
-def Plan_stackVector_nextByte (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# stackVector / nextByte
+def JSVn2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -42,19 +45,55 @@ def Plan_stackVector_nextByte (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (byteStep vec count slot cursor limit (plus src one)))))
     (ret z)
 
-def Plan_buildStack (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# One credential read supplies all four complete key/value pairs. No
+# other load, store or callback can intervene in this section of PBS.
+def stackIDs (V R : Type1) (lit : W64 -> V)
+    (write : V -> V -> V -> R -> R) (owner : (V -> R) -> R) (aux : V) (rest : R) : R :=
+  owner (fun (uid : V) =>
+    let pair := fun (keyOff valOff key : V) (tail : R) =>
+      write aux keyOff key (write aux valOff uid tail);
+    pair (lit 0x60) (lit 0x68) (lit 0xb)
+    (pair (lit 0x70) (lit 0x78) (lit 0xc)
+    (pair (lit 0x80) (lit 0x88) (lit 0xd)
+    (pair (lit 0x90) (lit 0x98) (lit 0xe) rest))))
+
+def AuxLaw : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (write : V -> V -> V -> R -> R) (owner : (V -> R) -> R) (aux : V) (rest : R)
+    (value : V) (P : R -> Prop)
+    (select : forall (k : V -> R), P (k value) -> P (owner k))
+    (commit : P (write aux (lit 0x60) (lit 0xb) (write aux (lit 0x68) value
+      (write aux (lit 0x70) (lit 0xc) (write aux (lit 0x78) value
+      (write aux (lit 0x80) (lit 0xd) (write aux (lit 0x88) value
+      (write aux (lit 0x90) (lit 0xe) (write aux (lit 0x98) value rest))))))))),
+  P (stackIDs V R lit write owner aux rest)
+
+theorem auxChecked : AuxLaw := fun (V R : Type1) (lit : W64 -> V)
+    (write : V -> V -> V -> R -> R) (owner : (V -> R) -> R) (aux : V) (rest : R)
+    (value : V) (P : R -> Prop)
+    (select : forall (k : V -> R), P (k value) -> P (owner k))
+    (commit : P (write aux (lit 0x60) (lit 0xb) (write aux (lit 0x68) value
+      (write aux (lit 0x70) (lit 0xc) (write aux (lit 0x78) value
+      (write aux (lit 0x80) (lit 0xd) (write aux (lit 0x88) value
+      (write aux (lit 0x90) (lit 0xe) (write aux (lit 0x98) value rest))))))))) =>
+  select (fun (u : V) => write aux (lit 0x60) (lit 0xb) (write aux (lit 0x68) u
+    (write aux (lit 0x70) (lit 0xc) (write aux (lit 0x78) u
+    (write aux (lit 0x80) (lit 0xd) (write aux (lit 0x88) u
+    (write aux (lit 0x90) (lit 0xe) (write aux (lit 0x98) u rest)))))))) commit
+
+# buildStack
+def PBS (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (entropy : V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
-    (credential : (V -> R) -> R)
     (vector : V -> V -> V -> V -> V -> (V -> R) -> R)
     (writable : V -> V -> V -> (V -> R) -> R)
     (demand : V -> V -> V -> V -> (V -> R) -> R)
     (free used : V -> V -> (V -> R) -> R)
-    (platformSrc ctx argv argc env envc : V) : R :=
+    (platformSrc pending ctx argv argc env envc : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let word := lit 0x8;
@@ -77,40 +116,38 @@ def Plan_buildStack (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   # Both offsets are literals because handlers obey no assumed arithmetic laws.
   let pair := fun (keyOff valOff key value : V) (rest : R) =>
     write64 aux keyOff key (write64 aux valOff value rest);
-  let publish := write64 ctx (lit 0x30) sp (write64 ctx (lit 0x38) strings
-    (write64 ctx (lit 0x40) random (ret one)));
-  let tailAux :=
-    pair (lit 0xa0) (lit 0xa8) (lit 0xf) platform
-    (pair (lit 0xb0) (lit 0xb8) (lit 0x11) (lit 0x64)
-    (pair (lit 0xc0) (lit 0xc8) (lit 0x17) z
-    (pair (lit 0xd0) (lit 0xd8) (lit 0x19) random
-    (pair (lit 0xe0) (lit 0xe8) (lit 0x1f) strings
-    (pair (lit 0xf0) (lit 0xf8) (lit 0x0) z publish)))));
-  let credentials := credential (fun (identity : V) =>
-    pair (lit 0x60) (lit 0x68) (lit 0xb) identity
-    (pair (lit 0x70) (lit 0x78) (lit 0xc) identity
-    (pair (lit 0x80) (lit 0x88) (lit 0xd) identity
-    (pair (lit 0x90) (lit 0x98) (lit 0xe) identity tailAux))));
-  let auxiliary :=
-    read64 ctx (lit 0x8) (fun (phdr : V) =>
-    read64 ctx (lit 0x10) (fun (phnum : V) =>
-    read64 ctx (lit 0x18) (fun (entry : V) =>
-    read64 ctx (lit 0x20) (fun (bias : V) =>
-    pair (lit 0x0) (lit 0x8) (lit 0x3) phdr
-    (pair (lit 0x10) (lit 0x18) (lit 0x4) (lit 0x38)
-    (pair (lit 0x20) (lit 0x28) (lit 0x5) phnum
-    (pair (lit 0x30) (lit 0x38) (lit 0x6) page
-    (pair (lit 0x40) (lit 0x48) (lit 0x7) bias
-    (pair (lit 0x50) (lit 0x58) (lit 0x9) entry credentials)))))))));
-  # Only failures after successful reservation release the mapping.
   let failed := ret z;
   let release := free bottom bytes (fun (ignored : V) => failed);
-  let metadata := copy platform platformSrc (lit 0x7) (fun (ignored : V) =>
-    entropy random block (fun (ok : V) => eq ok one auxiliary release));
+  let finish := fun (middle last : V) =>
+    let publish := write64 ctx (lit 0x30) sp (write64 ctx (lit 0x38) strings
+      (write64 ctx (lit 0x40) random (write64 pending z strings
+        (write64 pending word middle (write64 pending block last
+          (write64 pending (lit 0x18) aux (ret one)))))));
+    let tailAux :=
+      pair (lit 0xa0) (lit 0xa8) (lit 0xf) platform
+      (pair (lit 0xb0) (lit 0xb8) (lit 0x11) (lit 0x64)
+      (pair (lit 0xc0) (lit 0xc8) (lit 0x17) z
+      (pair (lit 0xd0) (lit 0xd8) (lit 0x19) random
+      (pair (lit 0xe0) (lit 0xe8) (lit 0x1f) strings
+      (pair (lit 0xf0) (lit 0xf8) (lit 0x0) z publish)))));
+    let credentials := stackIDs V R lit write64 imageUid aux tailAux;
+    let auxiliary :=
+      read64 ctx (lit 0x8) (fun (phdr : V) =>
+      read64 ctx (lit 0x10) (fun (phnum : V) =>
+      read64 ctx (lit 0x18) (fun (entry : V) =>
+      read64 ctx (lit 0x20) (fun (bias : V) =>
+      pair (lit 0x0) (lit 0x8) (lit 0x3) phdr
+      (pair (lit 0x10) (lit 0x18) (lit 0x4) (lit 0x38)
+      (pair (lit 0x20) (lit 0x28) (lit 0x5) phnum
+      (pair (lit 0x30) (lit 0x38) (lit 0x6) page
+      (pair (lit 0x40) (lit 0x48) (lit 0x7) bias
+      (pair (lit 0x50) (lit 0x58) (lit 0x9) entry credentials)))))))));
+    copy platform platformSrc (lit 0x7) (fun (ignored : V) =>
+      entropy random block (fun (ok : V) => eq ok one auxiliary release));
   let vectors := write64 sp z argc
     (vector argv argc args strings platform (fun (cursor : V) => eq cursor z release
       (vector env envc environ cursor platform (fun (endText : V) =>
-        eq endText z release metadata))));
+        eq endText z release (finish cursor endText)))));
   let populate := lt sp bottom release
     (writable sp (sat top sp) one (fun (ok : V) => eq ok one vectors release));
   let reserve := used (sat bottom page) page (fun (busy : V) => eq busy z

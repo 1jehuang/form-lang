@@ -1,0 +1,420 @@
+import NumaFlow
+
+# Arbitrary interpretations of the CPS actions. NE and LE denote evidence
+# supplied by the negative arms of equality and unsigned comparison.
+# No read permission is assumed without an affirmative span check.
+# NumaInputLaw
+def LNI3 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (user : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> R) (ptr count : V)
+    (S : R -> Prop) (NE LE : V -> V -> Prop) (Checked : V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), S a -> (NE x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), S a -> (LE y x -> S b) -> S (lt x y a b))
+    (check : forall (k : V -> R), NE ptr (lit 0x0) -> NE count (lit 0x0) -> NE count (lit 0x1) ->
+      LE count (lit 0x8001) -> (forall (ok : V), Checked ok -> S (k ok)) ->
+      S (user ptr (shl (shr (plus count (lit 0x3e)) (lit 0x6)) (lit 0x3)) (lit 0x0) k))
+    (fetch : forall (ok : V) (k : V -> R), Checked ok -> NE ok (lit 0x0) -> (forall (word : V), S (k word)) ->
+      S (read64 ptr (lit 0x0) k))
+    (admit : forall (word : V), LE word (lit 0x1) -> S (scan (plus ptr (lit 0x8))
+      (plus ptr (shl (shr (plus count (lit 0x3e)) (lit 0x6)) (lit 0x3))) word)),
+    S (PNI3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 user scan ptr count)
+
+theorem NumaInputSafe : LNI3 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (user : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> R) (ptr count : V)
+    (S : R -> Prop) (NE LE : V -> V -> Prop) (Checked : V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), S a -> (NE x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), S a -> (LE y x -> S b) -> S (lt x y a b))
+    (check : forall (k : V -> R), NE ptr (lit 0x0) -> NE count (lit 0x0) -> NE count (lit 0x1) ->
+      LE count (lit 0x8001) -> (forall (ok : V), Checked ok -> S (k ok)) ->
+      S (user ptr (shl (shr (plus count (lit 0x3e)) (lit 0x6)) (lit 0x3)) (lit 0x0) k))
+    (fetch : forall (ok : V) (k : V -> R), Checked ok -> NE ok (lit 0x0) -> (forall (word : V), S (k word)) ->
+      S (read64 ptr (lit 0x0) k))
+    (admit : forall (word : V), LE word (lit 0x1) -> S (scan (plus ptr (lit 0x8))
+      (plus ptr (shl (shr (plus count (lit 0x3e)) (lit 0x6)) (lit 0x3))) word)) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let top := lit 0x8001;
+    let bad := lit 0xffffffffffffffea;
+    let fault := lit 0xfffffffffffffff2;
+    let n := shl (shr (plus count (lit 0x3e)) (lit 0x6)) (lit 0x3);
+    let advance := scan (plus ptr (lit 0x8)) (plus ptr n);
+    let take := fun (word : V) => lt one word (ret bad) (advance word);
+    let after := fun (ok : V) => eq ok z (ret fault) (read64 ptr z take);
+    let probe := user ptr n z after;
+    let bounded := lt top count (ret bad) probe;
+    let nonempty := eq count one (ret z) bounded;
+    branch ptr z (ret z) (eq count z (ret bad) nonempty) (finish z) (fun (p : NE ptr z) =>
+      branch count z (ret bad) nonempty (finish bad) (fun (c : NE count z) =>
+        branch count one (ret z) bounded (finish z) (fun (d : NE count one) =>
+          order top count (ret bad) probe (finish bad) (fun (bound : LE count top) =>
+            check after p c d bound (fun (ok : V) (h : Checked ok) =>
+              branch ok z (ret fault) (read64 ptr z take) (finish fault) (fun (valid : NE ok z) =>
+                fetch ok take h valid (fun (word : V) =>
+                  order one word (ret bad) (advance word) (finish bad) (admit word))))))))
+# A successful mode write needs a checked four-byte destination. A
+# bitmap publication requires the entire rounded range, count in [2,32769],
+# zero-fill before the first word, and the caller's actual bit value.
+# NumaOutputLaw
+def LNO : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clear : V -> V -> (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
+    (out ptr count value bit : V)
+    (S : R -> Prop) (NE LE : V -> V -> Prop) (Checked : V -> V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), S a -> (NE x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), S a -> (LE y x -> S b) -> S (lt x y a b))
+    (probe : forall (p n : V) (k : V -> R), (forall (ok : V), Checked p n ok -> S (k ok)) -> S (user p n (lit 0x1) k))
+    (mode : forall (ok : V) (next : R), Checked out (lit 0x4) ok -> NE ok (lit 0x0) -> S next -> S (write32 out (lit 0x0) value next))
+    (publish : forall (ok : V), Checked ptr (shl (shr (plus count (lit 0x3e)) (lit 0x6)) (lit 0x3)) ok ->
+      NE ptr (lit 0x0) -> LE (lit 0x2) count -> LE count (lit 0x8001) ->
+      NE ok (lit 0x0) -> S (clear ptr (shl (shr (plus count (lit 0x3e)) (lit 0x6)) (lit 0x3))
+        (fun (ignored : V) => write64 ptr (lit 0x0) bit (ret (lit 0x0))))),
+    S (PNO V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 clear user out ptr count value bit)
+
+theorem NumaOutputSafe : LNO :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clear : V -> V -> (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
+    (out ptr count value bit : V)
+    (S : R -> Prop) (NE LE : V -> V -> Prop) (Checked : V -> V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (a b : R), S a -> (NE x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), S a -> (LE y x -> S b) -> S (lt x y a b))
+    (probe : forall (p n : V) (k : V -> R), (forall (ok : V), Checked p n ok -> S (k ok)) -> S (user p n (lit 0x1) k))
+    (mode : forall (ok : V) (next : R), Checked out (lit 0x4) ok -> NE ok (lit 0x0) -> S next -> S (write32 out (lit 0x0) value next))
+    (publish : forall (ok : V), Checked ptr (shl (shr (plus count (lit 0x3e)) (lit 0x6)) (lit 0x3)) ok ->
+      NE ptr (lit 0x0) -> LE (lit 0x2) count -> LE count (lit 0x8001) ->
+      NE ok (lit 0x0) -> S (clear ptr (shl (shr (plus count (lit 0x3e)) (lit 0x6)) (lit 0x3))
+        (fun (ignored : V) => write64 ptr (lit 0x0) bit (ret (lit 0x0))))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let top := lit 0x8001;
+    let bad := lit 0xffffffffffffffea;
+    let fault := lit 0xfffffffffffffff2;
+    let n := shl (shr (plus count (lit 0x3e)) (lit 0x6)) (lit 0x3);
+    let move := clear ptr n (fun (ignored : V) => write64 ptr z bit (ret z));
+    let issue := fun (ok : V) => eq ok z (ret fault) move;
+    let check := user ptr n one issue;
+    let bounded := lt top count (ret bad) check;
+    let sized := lt count two (ret z) bounded;
+    let mask := eq ptr z (ret z) sized;
+    let safe := branch ptr z (ret z) sized (finish z) (fun (p : NE ptr z) =>
+      order count two (ret z) bounded (finish z) (fun (lo : LE two count) =>
+        order top count (ret bad) check (finish bad) (fun (hi : LE count top) =>
+          probe ptr n issue (fun (ok : V) (h : Checked ptr n ok) =>
+            branch ok z (ret fault) move (finish fault) (publish ok h p lo hi)))));
+    let put := write32 out z value mask;
+    let after := fun (ok : V) => eq ok z (ret fault) put;
+    branch out z mask (user out (lit 0x4) one after) safe (fun (p : NE out z) =>
+      probe out (lit 0x4) after (fun (ok : V) (h : Checked out (lit 0x4) ok) =>
+        branch ok z (ret fault) put (finish fault) (fun (valid : NE ok z) => mode ok mask h valid safe)))
+
+# Both a successful finish and any continued walk require a mapped leaf
+# and default policy. The next page must remain below the exclusive limit.
+# NumaRangeLaw
+def LNR2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : V -> V -> (V -> R) -> R) (leaf : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> R) (base limit mode : V)
+    (S : R -> Prop) (E NE L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (NE x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> S b -> S (lt x y a b))
+    (probe : forall (k : V -> R), (forall (bits : V), S (k bits)) -> S (leaf base k))
+    (fault : S (ret (lit 0xfffffffffffffff2))) (unsupported : S (ret (lit 0xffffffffffffffa1)))
+    (step : forall (bits : V), NE bits (lit 0x0) -> E mode (lit 0x0) -> L (plus base (lit 0x1000)) limit ->
+      S (scan (plus base (lit 0x1000)) limit mode))
+    (success : forall (bits : V), NE bits (lit 0x0) -> E mode (lit 0x0) -> S (ret (lit 0x0))),
+    S (JNBs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 bound leaf scan base limit mode)
+
+theorem NumaRangeSafe : LNR2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : V -> V -> (V -> R) -> R) (leaf : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> R) (base limit mode : V)
+    (S : R -> Prop) (E NE L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (NE x y -> S b) -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> S b -> S (lt x y a b))
+    (probe : forall (k : V -> R), (forall (bits : V), S (k bits)) -> S (leaf base k))
+    (fault : S (ret (lit 0xfffffffffffffff2))) (unsupported : S (ret (lit 0xffffffffffffffa1)))
+    (step : forall (bits : V), NE bits (lit 0x0) -> E mode (lit 0x0) -> L (plus base (lit 0x1000)) limit ->
+      S (scan (plus base (lit 0x1000)) limit mode))
+    (success : forall (bits : V), NE bits (lit 0x0) -> E mode (lit 0x0) -> S (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let next := plus base (lit 0x1000);
+    let fail := ret (lit 0xfffffffffffffff2);
+    let refuse := ret (lit 0xffffffffffffffa1);
+    let advance := lt next limit (scan next limit mode) (ret z);
+    let policy := eq mode z advance refuse;
+    probe (fun (bits : V) => eq bits z fail policy) (fun (bits : V) =>
+      branch bits z fail policy (fun (gap : E bits z) => fault) (fun (mapped : NE bits z) =>
+        branch mode z advance refuse (fun (defaultMode : E mode z) =>
+          order next limit (scan next limit mode) (ret z)
+            (step bits mapped defaultMode) (success bits mapped defaultMode))
+          (fun (other : NE mode z) => unsupported)))
+
+# In the validated, word-sized span a tail read requires pos < limit.
+# Only a zero word permits advancing, preserving the first word and end.
+# NumaTailLaw
+def LNT : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (user : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> R) (pos limit word : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> S b -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> S b -> S (lt x y a b))
+    (read : forall (k : V -> R), L pos limit -> (forall (v : V), S (k v)) -> S (read64 pos (lit 0x0) k))
+    (advance : forall (v : V), E v (lit 0x0) -> S (scan (plus pos (lit 0x8)) limit word))
+    (reject : S (ret (lit 0xffffffffffffffea))) (done : S (ret word)),
+    S (JNI3s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 user scan pos limit word)
+
+theorem NumaTailSafe : LNT :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (user : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> R) (pos limit word : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> S b -> S (eq x y a b))
+    (order : forall (x y : V) (a b : R), (L x y -> S a) -> S b -> S (lt x y a b))
+    (read : forall (k : V -> R), L pos limit -> (forall (v : V), S (k v)) -> S (read64 pos (lit 0x0) k))
+    (advance : forall (v : V), E v (lit 0x0) -> S (scan (plus pos (lit 0x8)) limit word))
+    (reject : S (ret (lit 0xffffffffffffffea))) (done : S (ret word)) =>
+    let z := lit 0x0;
+    let next := scan (plus pos (lit 0x8)) limit word;
+    let bad := ret (lit 0xffffffffffffffea);
+    let check := fun (v : V) => eq v z next bad;
+    order pos limit (read64 pos z check) (ret word) (fun (h : L pos limit) =>
+      read check h (fun (v : V) => branch v z next bad (advance v) reject)) done
+
+# Page location: returning node zero requires an in-range, mapped leaf
+# with frame bits. No user read, fault-in or write rule is supplied.
+# NumaLocationLaw
+def LNL : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (limit : V -> V -> (V -> R) -> R) (leaf : V -> (V -> R) -> R) (va : V)
+    (S : R -> Prop) (NZ Zero Range Leaf : V -> Prop)
+    (branch : forall (x : V) (a b : R), (Zero x -> S a) -> (NZ x -> S b) -> S (eq x (lit 0x0) a b))
+    (span : forall (k : V -> R), (forall (endp : V), Range endp -> S (k endp)) -> S (limit va (lit 0x1) k))
+    (walk : forall (endp : V) (k : V -> R), Range endp -> NZ endp ->
+      (forall (bits : V), Leaf bits -> S (k bits)) -> S (leaf va k))
+    (hole : S (ret (lit 0xfffffffffffffff2)))
+    (absent : forall (bits : V), Leaf bits -> NZ bits -> Zero (band bits (lit 0xffffffffff000)) ->
+      S (ret (lit 0xfffffffffffffffe)))
+    (resident : forall (bits : V), Leaf bits -> NZ bits -> NZ (band bits (lit 0xffffffffff000)) ->
+      S (ret (lit 0x0))),
+    S (PNS3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 limit leaf va)
+
+theorem NumaLocationSafe : LNL :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (limit : V -> V -> (V -> R) -> R) (leaf : V -> (V -> R) -> R) (va : V)
+    (S : R -> Prop) (NZ Zero Range Leaf : V -> Prop)
+    (branch : forall (x : V) (a b : R), (Zero x -> S a) -> (NZ x -> S b) -> S (eq x (lit 0x0) a b))
+    (span : forall (k : V -> R), (forall (endp : V), Range endp -> S (k endp)) -> S (limit va (lit 0x1) k))
+    (walk : forall (endp : V) (k : V -> R), Range endp -> NZ endp ->
+      (forall (bits : V), Leaf bits -> S (k bits)) -> S (leaf va k))
+    (hole : S (ret (lit 0xfffffffffffffff2)))
+    (absent : forall (bits : V), Leaf bits -> NZ bits -> Zero (band bits (lit 0xffffffffff000)) ->
+      S (ret (lit 0xfffffffffffffffe)))
+    (resident : forall (bits : V), Leaf bits -> NZ bits -> NZ (band bits (lit 0xffffffffff000)) ->
+      S (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let err := ret (lit 0xfffffffffffffff2);
+    let miss := ret (lit 0xfffffffffffffffe);
+    let mask := fun (b : V) => band b (lit 0xffffffffff000);
+    let classify := fun (b : V) => eq (mask b) z miss (ret z);
+    let check := fun (b : V) => eq b z err (classify b);
+    span (fun (e : V) => eq e z err (leaf va check)) (fun (e : V) (r : Range e) =>
+      branch e err (leaf va check) (fun (h : Zero e) => hole) (fun (ok : NZ e) =>
+        walk e check r ok (fun (b : V) (l : Leaf b) =>
+          branch b err (classify b) (fun (h : Zero b) => hole) (fun (mapped : NZ b) =>
+            branch (mask b) miss (ret z) (absent b l mapped) (resident b l mapped)))))
+
+# One scan step. The input slot is checked before reading and only its
+# status reaches scratch. Every publication has the exact checked size.
+# The scratch offset starts at zero and only recurs below 64 (or resets).
+# NumaPublishLaw
+def LNP : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy prefix : V -> V -> V -> (V -> R) -> R) (status : V -> (V -> R) -> R)
+    (user : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R) (base : V)
+    (count pages out buf n : V)
+    (S : R -> Prop) (NZ In Out Address Result Small : V -> Prop)
+    (branch : forall (x : V) (a b : R), S a -> (NZ x -> S b) -> S (eq x (lit 0x0) a b))
+    (order : forall (x : V) (a b : R), (Small x -> S a) -> S b -> S (lt x (lit 0x40) a b))
+    (input : forall (k : V -> R), (forall (v : V), In v -> S (k v)) -> S (user pages (lit 0x8) (lit 0x0) k))
+    (fetch : forall (ok : V) (k : V -> R), In ok -> NZ ok ->
+      (forall (va : V), Address va -> S (k va)) -> S (read64 pages (lit 0x0) k))
+    (lookup : forall (va : V) (k : V -> R), Address va ->
+      (forall (v : V), Result v -> S (k v)) -> S (status va k))
+    (stage : forall (v : V) (r : R), Result v -> S r -> S (write32 (plus buf n) (lit 0x0) v r))
+    (partial : S (prefix out buf (plus n (lit 0x4)) (fun (v : V) => ret v)))
+    (output : forall (k : V -> R), (forall (v : V), Out v -> S (k v)) ->
+      S (user out (plus n (lit 0x4)) (lit 0x1) k))
+    (publish : forall (ok : V) (k : V -> R), Out ok -> NZ ok ->
+      (forall (v : V), S (k v)) -> S (copy out buf (plus n (lit 0x4)) k))
+    (more : NZ (sat count (lit 0x1)) -> Small (plus n (lit 0x4)) ->
+      S (scan (sat count (lit 0x1)) (plus pages (lit 0x8)) out buf (plus n (lit 0x4))))
+    (reset : NZ (sat count (lit 0x1)) ->
+      S (scan (sat count (lit 0x1)) (plus pages (lit 0x8)) (plus out (plus n (lit 0x4))) buf (lit 0x0)))
+    (fault : S (ret (lit 0xfffffffffffffff2))) (done : S (ret (lit 0x0))),
+    S (JNPs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy prefix status user scan base count pages out buf n)
+
+theorem NumaPublishSafe : LNP :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy prefix : V -> V -> V -> (V -> R) -> R) (status : V -> (V -> R) -> R)
+    (user : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R) (base : V)
+    (count pages out buf n : V)
+    (S : R -> Prop) (NZ In Out Address Result Small : V -> Prop)
+    (branch : forall (x : V) (a b : R), S a -> (NZ x -> S b) -> S (eq x (lit 0x0) a b))
+    (order : forall (x : V) (a b : R), (Small x -> S a) -> S b -> S (lt x (lit 0x40) a b))
+    (input : forall (k : V -> R), (forall (v : V), In v -> S (k v)) -> S (user pages (lit 0x8) (lit 0x0) k))
+    (fetch : forall (ok : V) (k : V -> R), In ok -> NZ ok ->
+      (forall (va : V), Address va -> S (k va)) -> S (read64 pages (lit 0x0) k))
+    (lookup : forall (va : V) (k : V -> R), Address va ->
+      (forall (v : V), Result v -> S (k v)) -> S (status va k))
+    (stage : forall (v : V) (r : R), Result v -> S r -> S (write32 (plus buf n) (lit 0x0) v r))
+    (partial : S (prefix out buf (plus n (lit 0x4)) (fun (v : V) => ret v)))
+    (output : forall (k : V -> R), (forall (v : V), Out v -> S (k v)) ->
+      S (user out (plus n (lit 0x4)) (lit 0x1) k))
+    (publish : forall (ok : V) (k : V -> R), Out ok -> NZ ok ->
+      (forall (v : V), S (k v)) -> S (copy out buf (plus n (lit 0x4)) k))
+    (more : NZ (sat count (lit 0x1)) -> Small (plus n (lit 0x4)) ->
+      S (scan (sat count (lit 0x1)) (plus pages (lit 0x8)) out buf (plus n (lit 0x4))))
+    (reset : NZ (sat count (lit 0x1)) ->
+      S (scan (sat count (lit 0x1)) (plus pages (lit 0x8)) (plus out (plus n (lit 0x4))) buf (lit 0x0)))
+    (fault : S (ret (lit 0xfffffffffffffff2))) (done : S (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let err := ret (lit 0xfffffffffffffff2);
+    let size := plus n (lit 0x4);
+    let next := plus pages (lit 0x8);
+    let left := sat count one;
+    let restart := scan left next (plus out size) buf z;
+    let after := fun (x : V) => eq left z (ret z) restart;
+    let send := copy out buf size after;
+    let fail := prefix out buf size (fun (v : V) => ret v);
+    let guard := fun (ok : V) => eq ok z fail send;
+    let emit := user out size one guard;
+    let safe := output guard (fun (ok : V) (o : Out ok) =>
+      branch ok fail send partial (fun (g : NZ ok) => publish ok after o g
+        (fun (x : V) => branch left (ret z) restart done reset)));
+    let again := scan left next out buf size;
+    let tail := lt size (lit 0x40) again emit;
+    let advance := eq left z emit tail;
+    let step := branch left emit tail safe (fun (h : NZ left) => order size again emit (more h) safe);
+    let put := fun (v : V) => write32 (plus buf n) z v advance;
+    let classify := fun (va : V) => status va put;
+    let read := read64 pages z classify;
+    input (fun (ok : V) => eq ok z err read) (fun (ok : V) (i : In ok) =>
+      branch ok err read fault (fun (h : NZ ok) => fetch ok classify i h
+        (fun (va : V) (a : Address va) => lookup va put a
+          (fun (v : V) (r : Result v) => stage v advance r step))))
+
+# Even on a partial fault, publish only a checked strict prefix and fail.
+# NumaPrefixLaw
+def LNP2 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (limit : V -> V -> (V -> R) -> R)
+    (user : V -> V -> V -> (V -> R) -> R) (out buf size : V)
+    (S : R -> Prop) (NZ Valid : V -> Prop) (LT : V -> V -> Prop)
+    (fault : S (ret (lit 0xfffffffffffffff2)))
+    (branch : forall (x : V) (a b : R), S a -> (NZ x -> S b) -> S (eq x (lit 0x0) a b))
+    (order : forall (x : V) (a b : R), (LT x size -> S a) -> S b -> S (lt x size a b))
+    (range : forall (k : V -> R), (forall (v : V), S (k v)) -> S (limit out size k))
+    (check : forall (n : V) (k : V -> R), LT n size ->
+      (forall (ok : V), Valid ok -> S (k ok)) -> S (user out n (lit 0x1) k))
+    (publish : forall (ok : V), Valid ok -> NZ ok ->
+      S (copy out buf (sat (lit 0x1000) (band out (lit 0xfff))) (fun (v : V) => ret (lit 0xfffffffffffffff2)))),
+    S (PNP V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy limit user out buf size)
+
+theorem NumaPrefixSafe : LNP2 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (limit : V -> V -> (V -> R) -> R)
+    (user : V -> V -> V -> (V -> R) -> R) (out buf size : V)
+    (S : R -> Prop) (NZ Valid : V -> Prop) (LT : V -> V -> Prop)
+    (fault : S (ret (lit 0xfffffffffffffff2)))
+    (branch : forall (x : V) (a b : R), S a -> (NZ x -> S b) -> S (eq x (lit 0x0) a b))
+    (order : forall (x : V) (a b : R), (LT x size -> S a) -> S b -> S (lt x size a b))
+    (range : forall (k : V -> R), (forall (v : V), S (k v)) -> S (limit out size k))
+    (check : forall (n : V) (k : V -> R), LT n size ->
+      (forall (ok : V), Valid ok -> S (k ok)) -> S (user out n (lit 0x1) k))
+    (publish : forall (ok : V), Valid ok -> NZ ok ->
+      S (copy out buf (sat (lit 0x1000) (band out (lit 0xfff))) (fun (v : V) => ret (lit 0xfffffffffffffff2)))) =>
+    let z := lit 0x0;
+    let err := ret (lit 0xfffffffffffffff2);
+    let n := sat (lit 0x1000) (band out (lit 0xfff));
+    let send := copy out buf n (fun (v : V) => err);
+    let guard := fun (ok : V) => eq ok z err send;
+    let write := user out n (lit 0x1) guard;
+    let attempt := lt n size write err;
+    range (fun (v : V) => eq v z err attempt) (fun (v : V) =>
+      branch v err attempt fault (fun (h : NZ v) => order n write err
+        (fun (small : LT n size) => check n guard small (fun (ok : V) (g : Valid ok) =>
+          branch ok err send fault (publish ok g))) fault))

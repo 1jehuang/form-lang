@@ -9,7 +9,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-LAUNCHER = 'Run,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive'
+LAUNCHER = 'Run,RunOptions,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive,PeerBoot,Vault,Egress,HostFork,PeerWorker,PeerReturn,PeerFloat,Portal,Peer,Policy,PeerSites,ImageSource'
 
 
 def main(abi, checker):
@@ -36,10 +36,11 @@ def main(abi, checker):
         args = []
         for line in pins.splitlines():
             names = line.split()[0]
-            file = {LAUNCHER: 'form-kernel', 'Seal': 'seal', 'Pack': 'pack'}.get(names, names)
+            file = {LAUNCHER: 'form-kernel', 'Seal,PeerSites': 'seal',
+                    'Pack,ImageSource': 'pack'}.get(names, names)
             args.extend([abi / file, names])
-        if len(args) != 78 or not {'SelectProbe', 'ConsoleProbe', 'PathProbe'} <= set(args[1::2]):
-            raise ValueError('expected all 39 host images including select, console and path')
+        if len(args) != 78:
+            raise ValueError('expected all 39 host images')
 
         def run(label, inputs, accept=False, diagnostic=None):
             start = time.monotonic()

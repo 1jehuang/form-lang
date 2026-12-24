@@ -1,0 +1,771 @@
+import ResidencyFlow
+
+# An all-paths interpretation. Unknown tests explore both successors,
+# recording the corresponding fact. Unused effects are impossible.
+def ResNo : Prop := forall (P : Prop), P
+def ResYes : Prop := forall (P : Prop), P -> P
+def ResUnit : ResYes := fun (P : Prop) (p : P) => p
+def ResPair (A B : Prop) : Prop := forall (P : Prop), (A -> B -> P) -> P
+def resBoth (A B : Prop) (a : A) (b : B) : ResPair A B :=
+  fun (P : Prop) (k : A -> B -> P) => k a b
+
+def ResPred (V : Type1) : Type1 := V -> Prop
+
+def ResBranch (V : Type1) (Y N : V -> V -> Prop) (x y : V) (a b : ResPred V) (i : V) : Prop :=
+  ResPair (Y x y -> a i) (N x y -> b i)
+def ResBlock (V : Type1) (x y : V) (k : V -> ResPred V) (i : V) : Prop := ResNo
+def ResDeny (V : Type1) (x y v : V) (k : ResPred V) (i : V) : Prop := ResNo
+
+# No slot dereference without a direct-map address. No positive
+# observation without U and successful admission of the decoded rights.
+# ResLeafLaw
+def LRL : Prop := forall (V : Type1) (lit : W64 -> V)
+    (op band : V -> V -> V) (decode allow : V -> V) (va slot bits : V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop)
+    (Walk : V -> V -> Prop) (peek : Walk va (lit 0x0))
+    (zero : Good (lit 0x0))
+    (issue : Ge slot (lit 0xffff800000000000) -> N (band bits (lit 0x4)) (lit 0x0) ->
+      N (allow (decode bits)) (lit 0x0) -> Good bits),
+  PRL2 V (ResPred V) lit (fun (x i : V) => Good x) (ResBranch V E N) (ResBranch V L Ge)
+    op op op op band op op op op (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V)
+    (fun (s off : V) (k : V -> ResPred V) (i : V) => ResPair (Ge s (lit 0xffff800000000000)) (k bits i))
+    (ResDeny V) (ResDeny V) (ResDeny V) (ResDeny V)
+    (fun (p : V) (k : V -> ResPred V) => k (allow p))
+    (fun (b : V) (k : V -> ResPred V) => k (decode b))
+    (fun (a create : V) (k : V -> ResPred V) (i : V) => ResPair (Walk a create) (k slot i)) va va
+
+theorem ResLeafGuard : LRL :=
+  fun (V : Type1) (lit : W64 -> V)
+    (op band : V -> V -> V) (decode allow : V -> V) (va slot bits : V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop)
+    (Walk : V -> V -> Prop) (peek : Walk va (lit 0x0))
+    (zero : Good (lit 0x0))
+    (issue : Ge slot (lit 0xffff800000000000) -> N (band bits (lit 0x4)) (lit 0x0) ->
+      N (allow (decode bits)) (lit 0x0) -> Good bits) =>
+  let z := lit 0x0;
+  let base := lit 0xffff800000000000;
+  let u := band bits (lit 0x4);
+  let p := allow (decode bits);
+  let permit := ResPair (E p z -> Good z) (N p z -> Good bits);
+  let user := ResPair (E u z -> Good z) (N u z -> permit);
+  let check := ResPair (L slot base -> Good z) (Ge slot base -> ResPair (Ge slot base) user);
+  resBoth (Walk va z) check peek
+    (resBoth (L slot base -> Good z) (Ge slot base -> ResPair (Ge slot base) user)
+    (fun (bad : L slot base) => zero)
+    (fun (safe : Ge slot base) => resBoth (Ge slot base) user safe
+      (resBoth (E u z -> Good z) (N u z -> permit) (fun (hole : E u z) => zero)
+        (fun (ok : N u z) => resBoth (E p z -> Good z) (N p z -> Good bits)
+          (fun (denied : E p z) => zero) (issue safe ok)))))
+
+# One mincore cut. Arbitrary user-buffer results, including denial.
+# Copy requires the exact writable span. Emission requires a mapped leaf,
+# the frame observation and a bounded index. The next cut retains that bound.
+# ResReadLaw
+def LRR3 : Prop := forall (V : Type1) (lit : W64 -> V)
+    (plus op band : V -> V -> V) (writable : V -> V -> V -> V)
+    (pos limit vec buf n bits : V) (E N L Ge : V -> V -> Prop)
+    (inside : L n (lit 0x1000)) (first : L (lit 0x0) (lit 0x1000))
+    (Report : V -> V -> V -> Prop)
+    (cold : L n (lit 0x1000) -> N bits (lit 0x0) -> E (band bits (lit 0xffffffffff000)) (lit 0x0) ->
+      Report (plus buf n) (lit 0x0) (lit 0x0))
+    (hot : L n (lit 0x1000) -> N bits (lit 0x0) -> N (band bits (lit 0xffffffffff000)) (lit 0x0) ->
+      Report (plus buf n) (lit 0x0) (lit 0x1)),
+  JRR2s V (ResPred V) lit (fun (x i : V) => ResYes)
+    (ResBranch V E N) (ResBranch V L Ge) plus op op op band op op op op
+    (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V)
+    (fun (dst off v : V) (k : ResPred V) (i : V) => ResPair (Report dst off v) (k i))
+    (ResDeny V) (ResDeny V) (ResDeny V)
+    (fun (dst src count : V) (k : V -> ResPred V) (i : V) =>
+      ResPair (N (writable dst count (lit 0x1)) (lit 0x0)) (k i i))
+    (fun (a : V) (k : V -> ResPred V) => k bits)
+    (fun (dst count mode : V) (k : V -> ResPred V) => k (writable dst count mode))
+    (fun (a endPos dst base index i : V) => L index (lit 0x1000)) buf pos limit vec buf n pos
+
+theorem ResReadGuard : LRR3 :=
+  fun (V : Type1) (lit : W64 -> V)
+    (plus op band : V -> V -> V) (writable : V -> V -> V -> V)
+    (pos limit vec buf n bits : V) (E N L Ge : V -> V -> Prop)
+    (inside : L n (lit 0x1000)) (first : L (lit 0x0) (lit 0x1000))
+    (Report : V -> V -> V -> Prop)
+    (cold : L n (lit 0x1000) -> N bits (lit 0x0) -> E (band bits (lit 0xffffffffff000)) (lit 0x0) ->
+      Report (plus buf n) (lit 0x0) (lit 0x0))
+    (hot : L n (lit 0x1000) -> N bits (lit 0x0) -> N (band bits (lit 0xffffffffff000)) (lit 0x0) ->
+      Report (plus buf n) (lit 0x0) (lit 0x1)) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let page := lit 0x1000;
+  let size := plus n one;
+  let after := plus pos page;
+  let frame := band bits (lit 0xffffffffff000);
+  let out := fun (c : V) (P : Prop) =>
+    let ok := writable vec c one;
+    ResPair (E ok z -> ResYes) (N ok z -> ResPair (N ok z) P);
+  let send := fun (c : V) (P : Prop) (p : P) =>
+    let ok := writable vec c one;
+    resBoth (E ok z -> ResYes) (N ok z -> ResPair (N ok z) P)
+      (fun (bad : E ok z) => ResUnit) (fun (yes : N ok z) => resBoth (N ok z) P yes p);
+  let cont := ResPair (L after limit -> L z page) (Ge after limit -> ResYes);
+  let output := out size cont;
+  let flush := send size cont (resBoth (L after limit -> L z page) (Ge after limit -> ResYes)
+    (fun (more : L after limit) => first) (fun (last : Ge after limit) => ResUnit));
+  let growing := ResPair (L size page -> L size page) (Ge size page -> output);
+  let advance := ResPair (L after limit -> growing) (Ge after limit -> output);
+  let step := resBoth (L after limit -> growing) (Ge after limit -> output)
+    (fun (more : L after limit) => resBoth (L size page -> L size page) (Ge size page -> output)
+      (fun (small : L size page) => small) (fun (full : Ge size page) => flush))
+    (fun (last : Ge after limit) => flush);
+  let gap := ResPair (E n z -> ResYes) (N n z -> out n ResYes);
+  let emit := fun (v : V) => ResPair (Report (plus buf n) z v) advance;
+  let present := ResPair (E frame z -> emit z) (N frame z -> emit one);
+  resBoth (E bits z -> gap) (N bits z -> present)
+    (fun (hole : E bits z) => resBoth (E n z -> ResYes) (N n z -> out n ResYes)
+      (fun (none : E n z) => ResUnit) (fun (some : N n z) => send n ResYes ResUnit))
+    (fun (valid : N bits z) => resBoth (E frame z -> emit z) (N frame z -> emit one)
+      (fun (empty : E frame z) => resBoth (Report (plus buf n) z z) advance (cold inside valid empty) step)
+      (fun (full : N frame z) => resBoth (Report (plus buf n) z one) advance (hot inside valid full) step))
+
+# Pending is the inductive flush obligation after this leaf. It can be
+# discharged only by carrying a nonzero flag to the next cut or calling
+# volumeSync. Flags are fixed over the walk. Async cannot have pending IO.
+# ResSyncLaw
+def LRS4 : Prop := forall (V : Type1) (lit : W64 -> V)
+    (op band : V -> V -> V) (pos limit flags missing flush bits rc : V)
+    (E N L Ge : V -> V -> Prop) (Pending : Prop)
+    (async : E bits (lit 0x0) -> N (band flags (lit 0x1)) (lit 0x0) -> Pending -> ResNo)
+    (hole : E bits (lit 0x0) -> Pending -> N flush (lit 0x0))
+    (other : N (band bits (lit 0x50000000000000)) (lit 0x50000000000000) -> Pending -> N flush (lit 0x0))
+    (shared : E (band bits (lit 0x50000000000000)) (lit 0x50000000000000) -> Pending ->
+      N (band flags (lit 0x4)) (lit 0x0))
+    (apart : forall (v : V), N v (lit 0x0) -> E v (lit 0x0) -> ResNo),
+  JRSs V (ResPred V) lit (fun (x i : V) => Pending -> ResNo)
+    (ResBranch V E N) (ResBranch V L Ge) op op op op band op op op op
+    (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V)
+    (ResDeny V) (ResDeny V) (ResDeny V) (ResDeny V)
+    (fun (a : V) (k : V -> ResPred V) => k bits)
+    (fun (k : V -> ResPred V) (i : V) => ResYes)
+    (fun (a endPos f err dirty i : V) => Pending -> N dirty (lit 0x0)) pos limit flags missing flush rc
+
+theorem ResSyncGuard : LRS4 :=
+  fun (V : Type1) (lit : W64 -> V)
+    (op band : V -> V -> V) (pos limit flags missing flush bits rc : V)
+    (E N L Ge : V -> V -> Prop) (Pending : Prop)
+    (async : E bits (lit 0x0) -> N (band flags (lit 0x1)) (lit 0x0) -> Pending -> ResNo)
+    (hole : E bits (lit 0x0) -> Pending -> N flush (lit 0x0))
+    (other : N (band bits (lit 0x50000000000000)) (lit 0x50000000000000) -> Pending -> N flush (lit 0x0))
+    (shared : E (band bits (lit 0x50000000000000)) (lit 0x50000000000000) -> Pending ->
+      N (band flags (lit 0x4)) (lit 0x0))
+    (apart : forall (v : V), N v (lit 0x0) -> E v (lit 0x0) -> ResNo) =>
+  let z := lit 0x0;
+  let after := op pos (lit 0x1000);
+  let both := lit 0x50000000000000;
+  let tag := band bits both;
+  let quick := band flags (lit 0x1);
+  let wait := band flags (lit 0x4);
+  let done := Pending -> ResNo;
+  let finish := fun (d : V) => ResPair (E d z -> done) (N d z -> ResYes);
+  let step := fun (d : V) => ResPair (L after limit -> Pending -> N d z) (Ge after limit -> finish d);
+  let keep := fun (d : V) (dirty : Pending -> N d z) =>
+    resBoth (L after limit -> Pending -> N d z) (Ge after limit -> finish d)
+      (fun (more : L after limit) => dirty)
+      (fun (last : Ge after limit) => resBoth (E d z -> done) (N d z -> ResYes)
+        (fun (off : E d z) (p : Pending) => apart d (dirty p) off) (fun (on : N d z) => ResUnit));
+  let gap := ResPair (E quick z -> step flush) (N quick z -> done);
+  let valid := ResPair (E tag both -> step wait) (N tag both -> step flush);
+  resBoth (E bits z -> gap) (N bits z -> valid)
+    (fun (absent : E bits z) => resBoth (E quick z -> step flush) (N quick z -> done)
+      (fun (slow : E quick z) => keep flush (hole absent)) (async absent))
+    (fun (mapped : N bits z) => resBoth (E tag both -> step wait) (N tag both -> step flush)
+      (fun (yes : E tag both) => keep wait (shared yes)) (fun (no : N tag both) => keep flush (other no)))
+
+# All syscall argument values. Access requires independent premises for
+# alignment, lower/upper bounds, output span, flag conflict and pgLimit.
+# ResCallLaw
+def LRC2 : Prop := forall (V : Type1) (lit : W64 -> V)
+    (plus sat op band shr bound : V -> V -> V) (frame : V)
+    (E N L Ge : V -> V -> Prop) (Query Sync : V -> V -> V -> Prop)
+    (read : forall (a n vec : V), E (band a (lit 0xfff)) (lit 0x0) ->
+      Ge a (lit 0x400000) -> L a (lit 0x800000000000) -> N n (lit 0x0) ->
+      Ge (sat (lit 0x800000000000) a) n -> L vec (lit 0x800000000000) ->
+      Ge (sat (lit 0x800000000000) vec) (shr (plus n (lit 0xfff)) (lit 0xc)) ->
+      Query a (plus a n) vec)
+    (sync : forall (a n f : V), E (band a (lit 0xfff)) (lit 0x0) ->
+      N (bound a n) (lit 0x0) -> Ge (lit 0x40000000) n ->
+      Ge (lit 0x7) f -> N (band f (lit 0x5)) (lit 0x5) -> Sync a (bound a n) f),
+  PRC4 V (ResPred V) lit (fun (x i : V) => ResYes)
+    (ResBranch V E N) (ResBranch V L Ge) plus sat op op band op op op shr
+    (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V)
+    (fun (addr off : V) (k : V -> ResPred V) (i : V) => forall (v : V), k v i)
+    (ResDeny V) (ResDeny V) (ResDeny V) (ResDeny V)
+    (fun (a n : V) (k : V -> ResPred V) => k (bound a n))
+    (fun (a limit vec : V) (k : V -> ResPred V) (i : V) => Query a limit vec)
+    (fun (a limit f : V) (k : V -> ResPred V) (i : V) => Sync a limit f) frame frame
+
+theorem ResCallGuard : LRC2 :=
+  fun (V : Type1) (lit : W64 -> V)
+    (plus sat op band shr bound : V -> V -> V) (frame : V)
+    (E N L Ge : V -> V -> Prop) (Query Sync : V -> V -> V -> Prop)
+    (read : forall (a n vec : V), E (band a (lit 0xfff)) (lit 0x0) ->
+      Ge a (lit 0x400000) -> L a (lit 0x800000000000) -> N n (lit 0x0) ->
+      Ge (sat (lit 0x800000000000) a) n -> L vec (lit 0x800000000000) ->
+      Ge (sat (lit 0x800000000000) vec) (shr (plus n (lit 0xfff)) (lit 0xc)) ->
+      Query a (plus a n) vec)
+    (sync : forall (a n f : V), E (band a (lit 0xfff)) (lit 0x0) ->
+      N (bound a n) (lit 0x0) -> Ge (lit 0x40000000) n ->
+      Ge (lit 0x7) f -> N (band f (lit 0x5)) (lit 0x5) -> Sync a (bound a n) f) (nr a n vec : V) =>
+  let z := lit 0x0;
+  let top := lit 0x800000000000;
+  let f := band vec (lit 0xffffffff);
+  let count := shr (plus n (lit 0xfff)) (lit 0xc);
+  let query0 := ResPair (L a (lit 0x400000) -> ResYes) (Ge a (lit 0x400000) -> Query a (plus a n) vec);
+  let query1 := ResPair (E n z -> ResYes) (N n z -> query0);
+  let query2 := ResPair (L (sat top vec) count -> ResYes) (Ge (sat top vec) count -> query1);
+  let query3 := ResPair (L vec top -> query2) (Ge vec top -> ResYes);
+  let query4 := ResPair (L (sat top a) n -> ResYes) (Ge (sat top a) n -> query3);
+  let query5 := ResPair (L a top -> query4) (Ge a top -> ResYes);
+  let write0 := ResPair (L (lit 0x40000000) n -> ResYes) (Ge (lit 0x40000000) n -> Sync a (bound a n) f);
+  let write1 := ResPair (E (bound a n) z -> ResYes) (N (bound a n) z -> write0);
+  let write2 := ResPair (E n z -> ResYes) (N n z -> write1);
+  let write3 := ResPair (L (lit 0xfffffffffffff000) n -> ResYes) (Ge (lit 0xfffffffffffff000) n -> write2);
+  let write4 := ResPair (E (band f (lit 0x5)) (lit 0x5) -> ResYes) (N (band f (lit 0x5)) (lit 0x5) -> write3);
+  let write5 := ResPair (L (lit 0x7) f -> ResYes) (Ge (lit 0x7) f -> write4);
+  let write6 := ResPair (E nr (lit 0x1a) -> write5) (N nr (lit 0x1a) -> ResYes);
+  let dispatch := ResPair (E nr (lit 0x1b) -> query5) (N nr (lit 0x1b) -> write6);
+  resBoth (E (band a (lit 0xfff)) z -> dispatch) (N (band a (lit 0xfff)) z -> ResYes)
+    (fun (aligned : E (band a (lit 0xfff)) z) =>
+      resBoth (E nr (lit 0x1b) -> query5) (N nr (lit 0x1b) -> write6)
+        (fun (core : E nr (lit 0x1b)) => resBoth (L a top -> query4) (Ge a top -> ResYes)
+          (fun (high : L a top) => resBoth (L (sat top a) n -> ResYes) (Ge (sat top a) n -> query3)
+            (fun (skip : L (sat top a) n) => ResUnit)
+            (fun (room : Ge (sat top a) n) => resBoth (L vec top -> query2) (Ge vec top -> ResYes)
+              (fun (dest : L vec top) => resBoth (L (sat top vec) count -> ResYes) (Ge (sat top vec) count -> query1)
+                (fun (skip : L (sat top vec) count) => ResUnit)
+                (fun (space : Ge (sat top vec) count) => resBoth (E n z -> ResYes) (N n z -> query0)
+                  (fun (skip : E n z) => ResUnit)
+                  (fun (nonempty : N n z) => resBoth (L a (lit 0x400000) -> ResYes) (Ge a (lit 0x400000) -> Query a (plus a n) vec)
+                    (fun (skip : L a (lit 0x400000)) => ResUnit)
+                    (fun (low : Ge a (lit 0x400000)) => read a n vec aligned low high nonempty room dest space))))
+              (fun (skip : Ge vec top) => ResUnit)))
+          (fun (skip : Ge a top) => ResUnit))
+        (fun (other : N nr (lit 0x1b)) => resBoth (E nr (lit 0x1a) -> write5) (N nr (lit 0x1a) -> ResYes)
+          (fun (ms : E nr (lit 0x1a)) => resBoth (L (lit 0x7) f -> ResYes) (Ge (lit 0x7) f -> write4)
+            (fun (skip : L (lit 0x7) f) => ResUnit)
+            (fun (flags : Ge (lit 0x7) f) => resBoth (E (band f (lit 0x5)) (lit 0x5) -> ResYes) (N (band f (lit 0x5)) (lit 0x5) -> write3)
+              (fun (skip : E (band f (lit 0x5)) (lit 0x5)) => ResUnit)
+              (fun (modes : N (band f (lit 0x5)) (lit 0x5)) => resBoth (L (lit 0xfffffffffffff000) n -> ResYes) (Ge (lit 0xfffffffffffff000) n -> write2)
+                (fun (skip : L (lit 0xfffffffffffff000) n) => ResUnit)
+                (fun (round : Ge (lit 0xfffffffffffff000) n) => resBoth (E n z -> ResYes) (N n z -> write1)
+                  (fun (skip : E n z) => ResUnit)
+                  (fun (positive : N n z) => resBoth (E (bound a n) z -> ResYes) (N (bound a n) z -> write0)
+                    (fun (skip : E (bound a n) z) => ResUnit)
+                    (fun (ok : N (bound a n) z) => resBoth (L (lit 0x40000000) n -> ResYes) (Ge (lit 0x40000000) n -> Sync a (bound a n) f)
+                      (fun (skip : L (lit 0x40000000) n) => ResUnit)
+                      (fun (cap : Ge (lit 0x40000000) n) => sync a n f aligned ok cap flags modes)))))))
+          (fun (skip : N nr (lit 0x1a)) => ResUnit)))
+      (fun (bad : N (band a (lit 0xfff)) z) => ResUnit)
+# Range guards: interpret both edges for arbitrary observations and
+# branch facts. Only the specified call and return obligations exist.
+
+# RangeStartLaw
+def LRS : Prop := forall (V : Type1) (lit : W64 -> V) (plus wrap band op : V -> V -> V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop) (a n : V) (bound : V -> V -> V) (Scan : V -> V -> Prop),
+  let z := lit 0x0;
+  let mask := lit 0xfffffffffffff000;
+  let pos := band a mask;
+  let tail := lit 0xfff;
+  let size := band (wrap n (wrap z (plus (band a tail) tail))) mask;
+  let limit := bound pos size;
+  let gap := wrap z (lit 0xc);
+  let bad := wrap z (lit 0x16);
+  forall (empty : E size z -> Good z)
+    (invalid : Ge pos (wrap z size) -> Good bad)
+    (missing : E limit z -> Good gap)
+    (start : N size z -> L pos (wrap z size) -> N limit z -> Scan pos limit),
+  PRU V (ResPred V) lit (fun (v i : V) => Good v)
+    (ResBranch V E N) (ResBranch V L Ge) plus op wrap op band op op op op
+    (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V)
+    (ResBlock V) (ResDeny V) (ResDeny V) (ResDeny V) (ResDeny V)
+    (fun (x y : V) (k : V -> ResPred V) => k (bound x y)) (fun (v : V) (k : V -> ResPred V) (i : V) => ResNo)
+    (fun (x y i : V) => Scan x y) a n a
+
+theorem RangeStartGuard : LRS :=
+  fun (V : Type1) (lit : W64 -> V) (plus wrap band op : V -> V -> V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop) (a n : V) (bound : V -> V -> V) (Scan : V -> V -> Prop) =>
+  let z := lit 0x0;
+  let mask := lit 0xfffffffffffff000;
+  let pos := band a mask;
+  let tail := lit 0xfff;
+  let size := band (wrap n (wrap z (plus (band a tail) tail))) mask;
+  let limit := bound pos size;
+  let gap := wrap z (lit 0xc);
+  let bad := wrap z (lit 0x16);
+  fun (empty : E size z -> Good z)
+    (invalid : Ge pos (wrap z size) -> Good bad)
+    (missing : E limit z -> Good gap)
+    (start : N size z -> L pos (wrap z size) -> N limit z -> Scan pos limit) =>
+  let edge0 := ResPair (E limit z -> Good gap) (N limit z -> Scan pos limit);
+  let edge1 := ResPair (L pos (wrap z size) -> edge0) (Ge pos (wrap z size) -> Good bad);
+  resBoth (E size z -> Good z) (N size z -> edge1)
+    (fun (h4 : E size z) => empty h4)
+    (fun (h4 : N size z) => resBoth (L pos (wrap z size) -> edge0) (Ge pos (wrap z size) -> Good bad)
+      (fun (h6 : L pos (wrap z size)) => resBoth (E limit z -> Good gap) (N limit z -> Scan pos limit)
+        (fun (h8 : E limit z) => missing h8)
+        (fun (h8 : N limit z) => start h4 h6 h8))
+      (fun (h6 : Ge pos (wrap z size)) => invalid h6))
+
+# RangeStepLaw
+def LRS3 : Prop := forall (V : Type1) (lit : W64 -> V) (plus wrap band op : V -> V -> V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop) (pos limit : V) (page : V -> V) (Scan : V -> V -> Prop),
+  let z := lit 0x0;
+  let bits := page pos;
+  let next := plus pos (lit 0x1000);
+  let gap := wrap z (lit 0xc);
+  forall (missing : E bits z -> Good gap)
+    (advance : N bits z -> L next limit -> Scan next limit)
+    (finish : N bits z -> Ge next limit -> Good z),
+  JRUs V (ResPred V) lit (fun (v i : V) => Good v)
+    (ResBranch V E N) (ResBranch V L Ge) plus op wrap op band op op op op
+    (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V)
+    (ResBlock V) (ResDeny V) (ResDeny V) (ResDeny V) (ResDeny V)
+    (ResBlock V) (fun (x : V) (k : V -> ResPred V) => k (page x))
+    (fun (x y i : V) => Scan x y) pos limit pos
+
+theorem RangeStepGuard : LRS3 :=
+  fun (V : Type1) (lit : W64 -> V) (plus wrap band op : V -> V -> V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop) (pos limit : V) (page : V -> V) (Scan : V -> V -> Prop) =>
+  let z := lit 0x0;
+  let bits := page pos;
+  let next := plus pos (lit 0x1000);
+  let gap := wrap z (lit 0xc);
+  fun (missing : E bits z -> Good gap)
+    (advance : N bits z -> L next limit -> Scan next limit)
+    (finish : N bits z -> Ge next limit -> Good z) =>
+  let edge0 := ResPair (L next limit -> Scan next limit) (Ge next limit -> Good z);
+  resBoth (E bits z -> Good gap) (N bits z -> edge0)
+    (fun (h4 : E bits z) => missing h4)
+    (fun (h4 : N bits z) => resBoth (L next limit -> Scan next limit) (Ge next limit -> Good z)
+      (fun (h6 : L next limit) => advance h4 h6)
+      (fun (h6 : Ge next limit) => finish h4 h6))
+
+# RangePolicyLaw
+def LRP : Prop := forall (V : Type1) (lit : W64 -> V) (plus wrap band op : V -> V -> V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop) (frame rc : V) (get : V -> V -> V) (Unlock : V -> V -> Prop) (Vector : V -> Prop),
+  let z := lit 0x0;
+  let nr := get frame (lit 0x70);
+  let a := get frame (lit 0x48);
+  let n := get frame (lit 0x50);
+  let flags := band (get frame (lit 0x58)) (lit 0xffffffff);
+  let mode := band a (lit 0xffffffff);
+  let sel := band mode (lit 0x3);
+  let one := lit 0x1;
+  let deny := wrap z one;
+  let bad := wrap z (lit 0x16);
+  let unknown := wrap z (lit 0x26);
+  forall (vector : E nr (lit 0x1b8) -> ResPair (Vector frame) (Good rc))
+    (lock : E nr (lit 0x95) -> Good deny)
+    (clear : E nr (lit 0x98) -> Good z)
+    (faultBad : E nr (lit 0x145) -> L one flags -> Good bad)
+    (fault : E nr (lit 0x145) -> Ge one flags -> Good deny)
+    (release : E nr (lit 0x96) -> ResPair (Unlock a n) (Good rc))
+    (high : E nr (lit 0x97) -> L (lit 0x7) mode -> Good bad)
+    (none : E nr (lit 0x97) -> E sel z -> Good bad)
+    (allModes : E nr (lit 0x97) -> Ge (lit 0x7) mode -> N sel z -> Good deny)
+    (other : N nr (lit 0x1b8) -> N nr (lit 0x95) -> N nr (lit 0x98) -> N nr (lit 0x145) -> N nr (lit 0x96) -> N nr (lit 0x97) -> Good unknown),
+  PRHC V (ResPred V) lit (fun (v i : V) => Good v)
+    (ResBranch V E N) (ResBranch V L Ge) plus op wrap op band op op op op
+    (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V)
+    (fun (x y : V) (k : V -> ResPred V) => k (get x y)) (ResDeny V) (ResDeny V) (ResDeny V) (ResDeny V)
+    (fun (x y : V) (k : V -> ResPred V) (i : V) => ResPair (Unlock x y) (k rc i))
+    (fun (x : V) (k : V -> ResPred V) (i : V) => ResPair (Vector x) (k rc i)) frame frame
+
+theorem RangePolicyGuard : LRP :=
+  fun (V : Type1) (lit : W64 -> V) (plus wrap band op : V -> V -> V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop) (frame rc : V) (get : V -> V -> V) (Unlock : V -> V -> Prop) (Vector : V -> Prop) =>
+  let z := lit 0x0;
+  let nr := get frame (lit 0x70);
+  let a := get frame (lit 0x48);
+  let n := get frame (lit 0x50);
+  let flags := band (get frame (lit 0x58)) (lit 0xffffffff);
+  let mode := band a (lit 0xffffffff);
+  let sel := band mode (lit 0x3);
+  let one := lit 0x1;
+  let deny := wrap z one;
+  let bad := wrap z (lit 0x16);
+  let unknown := wrap z (lit 0x26);
+  fun (vector : E nr (lit 0x1b8) -> ResPair (Vector frame) (Good rc))
+    (lock : E nr (lit 0x95) -> Good deny)
+    (clear : E nr (lit 0x98) -> Good z)
+    (faultBad : E nr (lit 0x145) -> L one flags -> Good bad)
+    (fault : E nr (lit 0x145) -> Ge one flags -> Good deny)
+    (release : E nr (lit 0x96) -> ResPair (Unlock a n) (Good rc))
+    (high : E nr (lit 0x97) -> L (lit 0x7) mode -> Good bad)
+    (none : E nr (lit 0x97) -> E sel z -> Good bad)
+    (allModes : E nr (lit 0x97) -> Ge (lit 0x7) mode -> N sel z -> Good deny)
+    (other : N nr (lit 0x1b8) -> N nr (lit 0x95) -> N nr (lit 0x98) -> N nr (lit 0x145) -> N nr (lit 0x96) -> N nr (lit 0x97) -> Good unknown) =>
+  let edge0 := ResPair (E sel z -> Good bad) (N sel z -> Good deny);
+  let edge1 := ResPair (L (lit 0x7) mode -> Good bad) (Ge (lit 0x7) mode -> edge0);
+  let edge2 := ResPair (E nr (lit 0x97) -> edge1) (N nr (lit 0x97) -> Good unknown);
+  let edge3 := ResPair (E nr (lit 0x96) -> ResPair (Unlock a n) (Good rc)) (N nr (lit 0x96) -> edge2);
+  let edge4 := ResPair (L one flags -> Good bad) (Ge one flags -> Good deny);
+  let edge5 := ResPair (E nr (lit 0x145) -> edge4) (N nr (lit 0x145) -> edge3);
+  let edge6 := ResPair (E nr (lit 0x98) -> Good z) (N nr (lit 0x98) -> edge5);
+  let edge7 := ResPair (E nr (lit 0x95) -> Good deny) (N nr (lit 0x95) -> edge6);
+  resBoth (E nr (lit 0x1b8) -> ResPair (Vector frame) (Good rc)) (N nr (lit 0x1b8) -> edge7)
+    (fun (yes : E nr (lit 0x1b8)) => vector yes)
+    (fun (no : N nr (lit 0x1b8)) =>
+  resBoth (E nr (lit 0x95) -> Good deny) (N nr (lit 0x95) -> edge6)
+    (fun (h4 : E nr (lit 0x95)) => lock h4)
+    (fun (h4 : N nr (lit 0x95)) => resBoth (E nr (lit 0x98) -> Good z) (N nr (lit 0x98) -> edge5)
+      (fun (h6 : E nr (lit 0x98)) => clear h6)
+      (fun (h6 : N nr (lit 0x98)) => resBoth (E nr (lit 0x145) -> edge4) (N nr (lit 0x145) -> edge3)
+        (fun (h8 : E nr (lit 0x145)) => resBoth (L one flags -> Good bad) (Ge one flags -> Good deny)
+          (fun (h10 : L one flags) => faultBad h8 h10)
+          (fun (h10 : Ge one flags) => fault h8 h10))
+        (fun (h8 : N nr (lit 0x145)) => resBoth (E nr (lit 0x96) -> ResPair (Unlock a n) (Good rc)) (N nr (lit 0x96) -> edge2)
+          (fun (h10 : E nr (lit 0x96)) => release h10)
+          (fun (h10 : N nr (lit 0x96)) => resBoth (E nr (lit 0x97) -> edge1) (N nr (lit 0x97) -> Good unknown)
+            (fun (h12 : E nr (lit 0x97)) => resBoth (L (lit 0x7) mode -> Good bad) (Ge (lit 0x7) mode -> edge0)
+              (fun (h14 : L (lit 0x7) mode) => high h12 h14)
+              (fun (h14 : Ge (lit 0x7) mode) => resBoth (E sel z -> Good bad) (N sel z -> Good deny)
+                (fun (h16 : E sel z) => none h12 h16)
+                (fun (h16 : N sel z) => allModes h12 h14 h16)))
+            (fun (h12 : N nr (lit 0x97)) => other no h4 h6 h8 h10 h12))))))
+
+# Vector advice: interpret both branches, with unrelated predicates for
+# complements. All memory reads and effect results are symbolic. The
+# hypotheses specify permitted outcomes and necessary facts per effect.
+
+# VaSelfLaw
+def LVS3 : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat wrap band shl op : V -> V -> V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop) (fetchWord : V -> V -> V)
+    (frame rows count total rc me : V) (entry state : V -> V)
+    (Run : V -> V -> V -> V -> Prop),
+  let z := lit 0x0;
+  let d := entry (fetchWord frame (lit 0x48));
+  let kind := fetchWord d (lit 0x18);
+  let pid := fetchWord d (lit 0x8);
+  let st := state pid;
+  let mode := band (fetchWord frame (lit 0x28)) (lit 0xffffffff);
+  let four := lit 0x4;
+  let bad := wrap z (lit 0x9);
+  let absent := wrap z (lit 0x3);
+  let foreign := wrap z (lit 0x1);
+  let invalid := wrap z (lit 0x16);
+  forall (badFd : Good bad)
+    (gone : Good absent)
+    (deny : N pid me -> Good foreign)
+    (unsupported : L four mode -> Good invalid)
+    (self : N d z -> E kind (lit 0xd) -> N st z -> N st four -> E pid me -> Ge four mode -> ResPair (Run rows count total mode) (Good rc)),
+  PVA V (ResPred V) lit (fun (x i : V) => Good x)
+    (ResBranch V E N) (ResBranch V L Ge) plus sat wrap op band op op shl op
+    (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V)
+    (fun (x y : V) (k : V -> ResPred V) => k (fetchWord x y))
+    (ResDeny V) (ResDeny V) (ResDeny V) (ResDeny V)
+    (fun (fd : V) (k : V -> ResPred V) => k (entry fd))
+    (fun (p : V) (k : V -> ResPred V) => k (state p))
+    (fun (k : V -> ResPred V) => k me)
+    (fun (x y u v : V) (k : V -> ResPred V) (i : V) => ResPair (Run x y u v) (k rc i)) frame rows count total z
+
+theorem VaSelfGuard : LVS3 :=
+  fun (V : Type1) (lit : W64 -> V) (plus sat wrap band shl op : V -> V -> V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop) (fetchWord : V -> V -> V)
+    (frame rows count total rc me : V) (entry state : V -> V)
+    (Run : V -> V -> V -> V -> Prop) =>
+  let z := lit 0x0;
+  let d := entry (fetchWord frame (lit 0x48));
+  let kind := fetchWord d (lit 0x18);
+  let pid := fetchWord d (lit 0x8);
+  let st := state pid;
+  let mode := band (fetchWord frame (lit 0x28)) (lit 0xffffffff);
+  let four := lit 0x4;
+  let bad := wrap z (lit 0x9);
+  let absent := wrap z (lit 0x3);
+  let foreign := wrap z (lit 0x1);
+  let invalid := wrap z (lit 0x16);
+  fun (badFd : Good bad)
+    (gone : Good absent)
+    (deny : N pid me -> Good foreign)
+    (unsupported : L four mode -> Good invalid)
+    (self : N d z -> E kind (lit 0xd) -> N st z -> N st four -> E pid me -> Ge four mode -> ResPair (Run rows count total mode) (Good rc)) =>
+  let path0 := ResPair (L four mode -> Good invalid) (Ge four mode -> ResPair (Run rows count total mode) (Good rc));
+  let path1 := ResPair (E pid me -> path0) (N pid me -> Good foreign);
+  let path2 := ResPair (E st four -> Good absent) (N st four -> path1);
+  let path3 := ResPair (E st z -> Good absent) (N st z -> path2);
+  let path4 := ResPair (E kind (lit 0xd) -> path3) (N kind (lit 0xd) -> Good bad);
+  resBoth (E d z -> Good bad) (N d z -> path4)
+    (fun (h0 : E d z) => badFd)
+    (fun (h0 : N d z) => resBoth (E kind (lit 0xd) -> path3) (N kind (lit 0xd) -> Good bad)
+      (fun (h1 : E kind (lit 0xd)) => resBoth (E st z -> Good absent) (N st z -> path2)
+        (fun (h2 : E st z) => gone)
+        (fun (h2 : N st z) => resBoth (E st four -> Good absent) (N st four -> path1)
+          (fun (h3 : E st four) => gone)
+          (fun (h3 : N st four) => resBoth (E pid me -> path0) (N pid me -> Good foreign)
+            (fun (h4 : E pid me) => resBoth (L four mode -> Good invalid) (Ge four mode -> ResPair (Run rows count total mode) (Good rc))
+              (fun (h5 : L four mode) => unsupported h5)
+              (fun (h5 : Ge four mode) => self h0 h1 h2 h3 h4 h5))
+            (fun (h4 : N pid me) => deny h4))))
+      (fun (h1 : N kind (lit 0xd)) => badFd))
+
+# VaProgressLaw
+def LVP : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat wrap band shl op : V -> V -> V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop) (fetchWord : V -> V -> V)
+    (cursor count total mode progress rc : V)
+    (Apply : V -> V -> V -> Prop) (Next : V -> V -> V -> V -> V -> Prop),
+  let z := lit 0x0;
+  let a := fetchWord cursor z;
+  let n := fetchWord cursor (lit 0x8);
+  let advance := Next (plus cursor (lit 0x10)) (sat count (lit 0x1)) total mode (plus progress n);
+  forall (finish : E progress total -> Good progress)
+    (empty : E count z -> Good progress)
+    (applyOk : N progress total -> N count z -> Apply a n mode)
+    (success : N progress total -> N count z -> E rc z -> advance)
+    (first : N rc z -> E progress z -> Good rc)
+    (prefixOk : N rc z -> N progress z -> Good progress),
+  JVR3s V (ResPred V) lit (fun (x i : V) => Good x)
+    (ResBranch V E N) (ResBranch V L Ge) plus sat wrap op band op op shl op
+    (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V)
+    (fun (x y : V) (k : V -> ResPred V) => k (fetchWord x y))
+    (ResDeny V) (ResDeny V) (ResDeny V) (ResDeny V)
+    (fun (x y m : V) (k : V -> ResPred V) (i : V) => ResPair (Apply x y m) (k rc i))
+    (fun (x y u v w i : V) => Next x y u v w) cursor count total mode progress z
+
+theorem VaProgressGuard : LVP :=
+  fun (V : Type1) (lit : W64 -> V) (plus sat wrap band shl op : V -> V -> V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop) (fetchWord : V -> V -> V)
+    (cursor count total mode progress rc : V)
+    (Apply : V -> V -> V -> Prop) (Next : V -> V -> V -> V -> V -> Prop) =>
+  let z := lit 0x0;
+  let a := fetchWord cursor z;
+  let n := fetchWord cursor (lit 0x8);
+  let advance := Next (plus cursor (lit 0x10)) (sat count (lit 0x1)) total mode (plus progress n);
+  let failed := ResPair (E progress z -> Good rc) (N progress z -> Good progress);
+  let result := ResPair (E rc z -> advance) (N rc z -> failed);
+  fun (finish : E progress total -> Good progress)
+    (empty : E count z -> Good progress)
+    (applyOk : N progress total -> N count z -> Apply a n mode)
+    (success : N progress total -> N count z -> E rc z -> advance)
+    (first : N rc z -> E progress z -> Good rc)
+    (prefixOk : N rc z -> N progress z -> Good progress) =>
+  let path0 := ResPair (E count z -> Good progress) (N count z -> ResPair (Apply a n mode) result);
+  resBoth (E progress total -> Good progress) (N progress total -> path0)
+    (fun (h0 : E progress total) => finish h0)
+    (fun (h0 : N progress total) => resBoth (E count z -> Good progress) (N count z -> ResPair (Apply a n mode) result)
+      (fun (h1 : E count z) => empty h1)
+      (fun (h1 : N count z) => resBoth (Apply a n mode) result (applyOk h0 h1)
+        (resBoth (E rc z -> advance) (N rc z -> failed)
+          (fun (ok : E rc z) => success h0 h1 ok)
+          (fun (err : N rc z) => resBoth (E progress z -> Good rc) (N progress z -> Good progress)
+            (fun (start : E progress z) => first err start)
+            (fun (later : N progress z) => prefixOk err later)))))
+
+# VaSealLaw
+def LVS4 : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat wrap band shl op : V -> V -> V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop) (fetchWord : V -> V -> V)
+    (a n mode rc : V) (round : V -> V) (locked : V -> V -> V)
+    (Drop Hint : V -> V -> Prop),
+  let z := lit 0x0;
+  let offset := band a (lit 0xfff);
+  let cap := lit 0x40000000;
+  let floor := lit 0x400000;
+  let four := lit 0x4;
+  let size := round n;
+  let block := locked a size;
+  let gap := wrap z (lit 0xc);
+  let invalid := wrap z (lit 0x16);
+  let deny := wrap z (lit 0x1);
+  forall (misaligned : N offset z -> Good invalid)
+    (missing : Good gap)
+    (empty : E n z -> Good z)
+    (sealed : N block z -> Good deny)
+    (allowed : E offset z -> Ge cap n -> N n z -> Ge a floor -> E mode four -> E block z -> ResPair (Drop a size) (Good rc))
+    (passive : E offset z -> Ge cap n -> N n z -> Ge a floor -> N mode four -> ResPair (Hint a n) (Good rc)),
+  PVO V (ResPred V) lit (fun (x i : V) => Good x)
+    (ResBranch V E N) (ResBranch V L Ge) plus sat wrap op band op op shl op
+    (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V)
+    (fun (x y : V) (k : V -> ResPred V) => k (fetchWord x y))
+    (ResDeny V) (ResDeny V) (ResDeny V) (ResDeny V)
+    (fun (x : V) (k : V -> ResPred V) => k (round x))
+    (fun (x y : V) (k : V -> ResPred V) (i : V) => ResPair (Hint x y) (k rc i))
+    (fun (x y : V) (k : V -> ResPred V) (i : V) => ResPair (Drop x y) (k rc i))
+    (fun (x y : V) (k : V -> ResPred V) => k (locked x y)) a n mode z
+
+theorem VaSealGuard : LVS4 :=
+  fun (V : Type1) (lit : W64 -> V) (plus sat wrap band shl op : V -> V -> V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop) (fetchWord : V -> V -> V)
+    (a n mode rc : V) (round : V -> V) (locked : V -> V -> V)
+    (Drop Hint : V -> V -> Prop) =>
+  let z := lit 0x0;
+  let offset := band a (lit 0xfff);
+  let cap := lit 0x40000000;
+  let floor := lit 0x400000;
+  let four := lit 0x4;
+  let size := round n;
+  let block := locked a size;
+  let gap := wrap z (lit 0xc);
+  let invalid := wrap z (lit 0x16);
+  let deny := wrap z (lit 0x1);
+  fun (misaligned : N offset z -> Good invalid)
+    (missing : Good gap)
+    (empty : E n z -> Good z)
+    (sealed : N block z -> Good deny)
+    (allowed : E offset z -> Ge cap n -> N n z -> Ge a floor -> E mode four -> E block z -> ResPair (Drop a size) (Good rc))
+    (passive : E offset z -> Ge cap n -> N n z -> Ge a floor -> N mode four -> ResPair (Hint a n) (Good rc)) =>
+  let path0 := ResPair (E block z -> ResPair (Drop a size) (Good rc)) (N block z -> Good deny);
+  let path1 := ResPair (E mode four -> path0) (N mode four -> ResPair (Hint a n) (Good rc));
+  let path2 := ResPair (L a floor -> Good gap) (Ge a floor -> path1);
+  let path3 := ResPair (E n z -> Good z) (N n z -> path2);
+  let path4 := ResPair (L cap n -> Good gap) (Ge cap n -> path3);
+  resBoth (E offset z -> path4) (N offset z -> Good invalid)
+    (fun (h0 : E offset z) => resBoth (L cap n -> Good gap) (Ge cap n -> path3)
+      (fun (h1 : L cap n) => missing)
+      (fun (h1 : Ge cap n) => resBoth (E n z -> Good z) (N n z -> path2)
+        (fun (h2 : E n z) => empty h2)
+        (fun (h2 : N n z) => resBoth (L a floor -> Good gap) (Ge a floor -> path1)
+          (fun (h3 : L a floor) => missing)
+          (fun (h3 : Ge a floor) => resBoth (E mode four -> path0) (N mode four -> ResPair (Hint a n) (Good rc))
+            (fun (h4 : E mode four) => resBoth (E block z -> ResPair (Drop a size) (Good rc)) (N block z -> Good deny)
+              (fun (h5 : E block z) => allowed h0 h1 h2 h3 h4 h5)
+              (fun (h5 : N block z) => sealed h5))
+            (fun (h4 : N mode four) => passive h0 h1 h2 h3 h4)))))
+    (fun (h0 : N offset z) => misaligned h0)
+
+# VaLengthsLaw
+def LVL : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat wrap band shl op : V -> V -> V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop) (fetchWord : V -> V -> V)
+    (cursor count total : V) (Clip : V -> V -> V -> Prop)
+    (Next : V -> V -> V -> Prop),
+  let z := lit 0x0;
+  let n := fetchWord cursor (lit 0x8);
+  let a := fetchWord cursor z;
+  let sign := lit 0x8000000000000000;
+  let top := lit 0x7ffffffff000;
+  let room := sat (lit 0x7ffff000) total;
+  let advance := fun (len : V) => Next (plus cursor (lit 0x10)) (sat count (lit 0x1)) (plus total len);
+  let clipped := ResPair (Clip cursor (lit 0x8) room) (advance room);
+  let invalid := wrap z (lit 0x16);
+  let fault := wrap z (lit 0xe);
+  forall (finish : E count z -> Good total)
+    (negative : Ge n sign -> Good invalid)
+    (address : L top a -> Good fault)
+    (span : L (sat top a) n -> Good fault)
+    (clip : N count z -> L n sign -> Ge top a -> Ge (sat top a) n -> L room n -> clipped)
+    (keep : N count z -> L n sign -> Ge top a -> Ge (sat top a) n -> Ge room n -> advance n),
+  JVLs V (ResPred V) lit (fun (x i : V) => Good x)
+    (ResBranch V E N) (ResBranch V L Ge) plus sat wrap op band op op shl op
+    (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V)
+    (fun (x y : V) (k : V -> ResPred V) => k (fetchWord x y))
+    (ResDeny V) (ResDeny V) (ResDeny V) (fun (x y u : V) (k : ResPred V) (i : V) => ResPair (Clip x y u) (k i))
+    (fun (x y u i : V) => Next x y u) cursor count total z
+
+theorem VaLengthsGuard : LVL :=
+  fun (V : Type1) (lit : W64 -> V) (plus sat wrap band shl op : V -> V -> V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop) (fetchWord : V -> V -> V)
+    (cursor count total : V) (Clip : V -> V -> V -> Prop)
+    (Next : V -> V -> V -> Prop) =>
+  let z := lit 0x0;
+  let n := fetchWord cursor (lit 0x8);
+  let a := fetchWord cursor z;
+  let sign := lit 0x8000000000000000;
+  let top := lit 0x7ffffffff000;
+  let room := sat (lit 0x7ffff000) total;
+  let advance := fun (len : V) => Next (plus cursor (lit 0x10)) (sat count (lit 0x1)) (plus total len);
+  let clipped := ResPair (Clip cursor (lit 0x8) room) (advance room);
+  let invalid := wrap z (lit 0x16);
+  let fault := wrap z (lit 0xe);
+  fun (finish : E count z -> Good total)
+    (negative : Ge n sign -> Good invalid)
+    (address : L top a -> Good fault)
+    (span : L (sat top a) n -> Good fault)
+    (clip : N count z -> L n sign -> Ge top a -> Ge (sat top a) n -> L room n -> clipped)
+    (keep : N count z -> L n sign -> Ge top a -> Ge (sat top a) n -> Ge room n -> advance n) =>
+  let path0 := ResPair (L room n -> clipped) (Ge room n -> advance n);
+  let path1 := ResPair (L (sat top a) n -> Good fault) (Ge (sat top a) n -> path0);
+  let path2 := ResPair (L top a -> Good fault) (Ge top a -> path1);
+  let path3 := ResPair (L n sign -> path2) (Ge n sign -> Good invalid);
+  resBoth (E count z -> Good total) (N count z -> path3)
+    (fun (h0 : E count z) => finish h0)
+    (fun (h0 : N count z) => resBoth (L n sign -> path2) (Ge n sign -> Good invalid)
+      (fun (h1 : L n sign) => resBoth (L top a -> Good fault) (Ge top a -> path1)
+        (fun (h2 : L top a) => address h2)
+        (fun (h2 : Ge top a) => resBoth (L (sat top a) n -> Good fault) (Ge (sat top a) n -> path0)
+          (fun (h3 : L (sat top a) n) => span h3)
+          (fun (h3 : Ge (sat top a) n) => resBoth (L room n -> clipped) (Ge room n -> advance n)
+            (fun (h4 : L room n) => clip h0 h1 h2 h3 h4)
+            (fun (h4 : Ge room n) => keep h0 h1 h2 h3 h4))))
+      (fun (h1 : Ge n sign) => negative h1))
+
+# VaSnapshotLaw
+def LVS2 : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat wrap band shl op : V -> V -> V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop) (fetchWord : V -> V -> V)
+    (rows frame rc : V) (permit : V -> V -> V -> V) (lengths : V -> V -> V)
+    (Copy : V -> V -> V -> Prop) (Authorize : V -> V -> V -> V -> Prop),
+  let z := lit 0x0;
+  let flags := band (fetchWord frame (lit 0x38)) (lit 0xffffffff);
+  let count := fetchWord frame (lit 0x58);
+  let src := fetchWord frame (lit 0x50);
+  let size := shl count (lit 0x4);
+  let ok := permit src size z;
+  let max := lit 0x400;
+  let cap := lit 0x7ffff000;
+  let total := lengths rows count;
+  let ready := ResPair (Authorize frame rows count total) (Good rc);
+  let invalid := wrap z (lit 0x16);
+  let fault := wrap z (lit 0xe);
+  forall (badFlags : N flags z -> Good invalid)
+    (oversized : L max count -> Good invalid)
+    (badTable : E ok z -> Good fault)
+    (reject : L cap total -> Good total)
+    (empty : E flags z -> Ge max count -> E count z -> Ge cap total -> ready)
+    (freeze : E flags z -> Ge max count -> N count z -> N ok z -> Copy rows src size)
+    (admit : E flags z -> Ge max count -> N count z -> N ok z -> Ge cap total -> ready),
+  PVI2 V (ResPred V) lit (fun (x i : V) => Good x)
+    (ResBranch V E N) (ResBranch V L Ge) plus sat wrap op band op op shl op
+    (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V)
+    (fun (x y : V) (k : V -> ResPred V) => k (fetchWord x y))
+    (ResDeny V) (ResDeny V) (ResDeny V) (ResDeny V)
+    (fun (x y u : V) (k : V -> ResPred V) (i : V) => ResPair (Copy x y u) (k z i))
+    (fun (x y u : V) (k : V -> ResPred V) => k (permit x y u))
+    (fun (x y u v : V) (k : V -> ResPred V) (i : V) => ResPair (Authorize x y u v) (k rc i))
+    (fun (x y : V) (k : V -> ResPred V) => k (lengths x y)) rows frame z
+
+theorem VaSnapshotGuard : LVS2 :=
+  fun (V : Type1) (lit : W64 -> V) (plus sat wrap band shl op : V -> V -> V)
+    (E N L Ge : V -> V -> Prop) (Good : V -> Prop) (fetchWord : V -> V -> V)
+    (rows frame rc : V) (permit : V -> V -> V -> V) (lengths : V -> V -> V)
+    (Copy : V -> V -> V -> Prop) (Authorize : V -> V -> V -> V -> Prop) =>
+  let z := lit 0x0;
+  let flags := band (fetchWord frame (lit 0x38)) (lit 0xffffffff);
+  let count := fetchWord frame (lit 0x58);
+  let src := fetchWord frame (lit 0x50);
+  let size := shl count (lit 0x4);
+  let ok := permit src size z;
+  let max := lit 0x400;
+  let cap := lit 0x7ffff000;
+  let total := lengths rows count;
+  let ready := ResPair (Authorize frame rows count total) (Good rc);
+  let invalid := wrap z (lit 0x16);
+  let fault := wrap z (lit 0xe);
+  let checked := ResPair (L cap total -> Good total) (Ge cap total -> ready);
+  fun (badFlags : N flags z -> Good invalid)
+    (oversized : L max count -> Good invalid)
+    (badTable : E ok z -> Good fault)
+    (reject : L cap total -> Good total)
+    (empty : E flags z -> Ge max count -> E count z -> Ge cap total -> ready)
+    (freeze : E flags z -> Ge max count -> N count z -> N ok z -> Copy rows src size)
+    (admit : E flags z -> Ge max count -> N count z -> N ok z -> Ge cap total -> ready) =>
+  let path0 := ResPair (L cap total -> Good total) (Ge cap total -> ready);
+  let path1 := ResPair (E ok z -> Good fault) (N ok z -> ResPair (Copy rows src size) checked);
+  let path2 := ResPair (E count z -> path0) (N count z -> path1);
+  let path3 := ResPair (L max count -> Good invalid) (Ge max count -> path2);
+  resBoth (E flags z -> path3) (N flags z -> Good invalid)
+    (fun (h0 : E flags z) => resBoth (L max count -> Good invalid) (Ge max count -> path2)
+      (fun (h1 : L max count) => oversized h1)
+      (fun (h1 : Ge max count) => resBoth (E count z -> path0) (N count z -> path1)
+        (fun (h2 : E count z) => resBoth (L cap total -> Good total) (Ge cap total -> ready)
+          (fun (h3 : L cap total) => reject h3)
+          (fun (h3 : Ge cap total) => empty h0 h1 h2 h3))
+        (fun (h2 : N count z) => resBoth (E ok z -> Good fault) (N ok z -> ResPair (Copy rows src size) checked)
+          (fun (h3 : E ok z) => badTable h3)
+          (fun (h3 : N ok z) => resBoth (Copy rows src size) checked (freeze h0 h1 h2 h3)
+            (resBoth (L cap total -> Good total) (Ge cap total -> ready) reject
+              (fun (valid : Ge cap total) => admit h0 h1 h2 h3 valid))))))
+    (fun (h0 : N flags z) => badFlags h0)

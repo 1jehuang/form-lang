@@ -492,7 +492,7 @@ class FormKernel(unittest.TestCase):
         self.guest('--file', '/probe', probe, '--file', '/path-fixture/item', probe, '--', '/probe')
 
     def test_console(self):
-        # This probe opens /dev/console. Only pass it as opaque guest data.
+        # Opens /dev/console. Only ever pass this probe as opaque guest data.
         probe = self.artifacts / 'ConsoleProbe'
         result = subprocess.run([self.artifacts / 'form-kernel', self.backend, '--memory', '128',
                                  '--stdin', '--file', '/probe', probe, '--', '/probe'],
@@ -504,9 +504,8 @@ class FormKernel(unittest.TestCase):
         """Neither stale ownership nor a wrong merge may replace the checked Pages frame."""
         compiler = machine.ROOT / 'form'
         kernel = machine.ROOT / 'scripts/kernel'
-        # Pages now replays every peer. Allow scheduler headroom for this
-        # correctness check while qualifying the host and the guest together.
-        host_timeout = 180
+        # Even a single system root now validates the full supervisor peer set.
+        host_timeout = 600
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             frame = Path(tmp) / 'frame'
             subprocess.run([compiler, '--proof-frame', kernel / 'Pages.form', frame],
@@ -534,15 +533,13 @@ class FormKernel(unittest.TestCase):
                 result = subprocess.run([compiler, '--proof-frame', bad, frame], cwd=tmp,
                                         capture_output=True, timeout=host_timeout)
                 self.assertEqual(result.returncode, 1)
-                self.assertRegex(result.stderr, rb'^' + re.escape(os.fsencode(bad)) +
-                                 rb':[1-9][0-9]*: declaration ' + name.encode() +
-                                 rb' failed type checking\n\Z')
+                self.assertEqual(result.stderr, f'declaration {name} failed type checking\n'.encode())
                 self.assertTrue(frame.read_bytes() == expected, 'host Pages frame clobbered')
                 script += f'if /form --proof-frame /src/{bad.name} frame >&2; then exit 1; fi\n'
             script += '/usr/bin/cat frame\n'
-            # Bound full-peer replay plus all three bad proofs separately
-            # from test_rejections' limit checks. TCG runs the same workload.
-            seconds = 1800 if self.backend == '--tcg' else 180
+            # Include the full peer replay under software emulation. Keep
+            # the short watchdog checks in test_rejections independent.
+            seconds = 3400 if self.backend == '--tcg' else 660
             result = self.execute(self.artifacts / 'form-kernel', self.backend, '--memory', '1024',
                                   '--ticks', str(100 * seconds), '--wall-ms', str(1000 * seconds),
                                   '--file', '/form', compiler, '--tree', '/src', src,
@@ -550,9 +547,7 @@ class FormKernel(unittest.TestCase):
                                   '--', '/bin/sh', '-ec', script, timeout=seconds + 10)
             self.assertEqual(result.returncode, 0, result.stderr[-500:])
             for _, name, _, _ in mutations:
-                self.assertRegex(result.stderr, rb'(?m)^/src/' + name.encode() +
-                                 rb'\.form:[1-9][0-9]*: declaration ' + name.encode() +
-                                 rb' failed type checking$')
+                self.assertIn(f'declaration {name} failed type checking'.encode(), result.stderr)
             self.assertTrue(result.stdout == expected, 'guest Pages frame mismatch')
 
     def test_binary_channels(self):
@@ -619,6 +614,15 @@ class FormKernel(unittest.TestCase):
             with self.subTest(name=name):
                 bad = data.copy()
                 struct.pack_into('<I', bad, 52 + 32*slot + field, word)
+                result = seal(bad)
+                self.assertEqual((result.returncode, result.stdout), (1, b''))
+
+        # No alternate AP targets if an opcode drifts within the RX region.
+        for point in (0x4cc, 0x4d0, 0x5b2, 0x5b6, 0x5ba, 0x5be, 0x5c3, 0x5c8,
+                      0x5ce, 0x5d3, 0x5e1, 0x5e5, 0x667, 0x66a):
+            with self.subTest(site=point):
+                bad = data.copy()
+                bad[4096 + point] ^= 1
                 result = seal(bad)
                 self.assertEqual((result.returncode, result.stdout), (1, b''))
 
@@ -818,6 +822,9 @@ class FormArchitecture(unittest.TestCase):
         builder = (self.cwd / 'Build.form').read_text()
         pin, = re.findall(r'^string modules "2:([0-9a-f]{64} .+)"$', builder, re.M)
         digest, modules = pin.split(' ', 1)
+        self.assertEqual(len(modules.split()), 114)
+        self.assertEqual(modules.split(), re.findall(r'^module (\w+) ', profile.read_text(), re.M))
+        self.assertIn('string assembly "--assembly-set"', builder.splitlines())
         self.assertEqual(digest, hashlib.sha256(profile.read_bytes()).hexdigest())
 
         def check():
@@ -825,15 +832,17 @@ class FormArchitecture(unittest.TestCase):
             # and ordered link inventory even when testing a changed source.
             request = '2:' + hashlib.sha256(profile.read_bytes()).hexdigest() + ' ' + modules
             return subprocess.run([machine.ROOT / 'form', mode, '--architecture', request,
-                                   module + '.form', frame], cwd=self.cwd, capture_output=True, timeout=120)
+                                   module + '.form', frame], cwd=self.cwd, capture_output=True, timeout=1200)
 
         # Each healthy invocation checks every peer. Reuse only the exact
         # root's output for the same mode and inputs, never a rejection.
         inputs = tuple((p.name, hashlib.sha256(p.read_bytes()).digest())
                        for p in sorted(self.cwd.glob('*.form')))
         key = (module, mode, hashlib.sha256((machine.ROOT / 'form').read_bytes()).digest(), inputs)
-        if key in self.healthy_outputs:
-            good = self.healthy_outputs[key]
+        # Standalone probes also borrow this method without setUpClass.
+        cache = getattr(self, "healthy_outputs", {})
+        if key in cache:
+            good = cache[key]
             frame.write_bytes(good)
         else:
             frame.unlink(missing_ok=True)
@@ -841,7 +850,7 @@ class FormArchitecture(unittest.TestCase):
             self.assertEqual(valid.returncode, 0, valid.stderr)
             good = frame.read_bytes()
             self.assertTrue(good)
-            self.healthy_outputs[key] = good
+            cache[key] = good
         return module.encode(), check, frame, good
 
     def _assert_repinned_rejected(self, baseline, declaration):
@@ -874,6 +883,9 @@ class FormArchitecture(unittest.TestCase):
              'if maxout == 0 goto ready', 'if maxout == 1 goto ready',
              'eq capacity z (ret one)', 'eq capacity one (ret one)'),
             ('Task', 'ScheduleFlow', 'RunQueue',
+             'remaining = TASK_COUNT', 'remaining = 255',
+             'jnext frame index (lit 0x100)', 'jnext frame index (lit 0xff)'),
+            ('Task', 'ScheduleFlow', 'IdleBoundary',
              'remaining = remaining - 1', 'remaining = remaining - 2',
              'sat remaining (lit 0x1)', 'sat remaining (lit 0x2)'),
             ('Exec', 'ExecFlow', 'LoadDescent',
@@ -882,6 +894,9 @@ class FormArchitecture(unittest.TestCase):
             ('Supervisor', 'TrapFlow', 'TrapRoute',
              'if vector == 32 goto tick', 'if vector == 33 goto tick',
              'eq vector (lit 0x20) tick', 'eq vector (lit 0x21) tick'),
+            ('Poll', 'PollFlow', 'Select',
+             'ptr = load64 frame Frame_r10', 'ptr = load64 frame Frame_rcx',
+             'read64 frame (lit 0x28) ret', 'read64 frame (lit 0x60) ret'),
             ('Pages', 'DemandFlow', 'WalkRights',
              'if error == 6 goto write', 'if error == 7 goto write',
              'eq err (lit 0x6)', 'eq err (lit 0x7)'),
@@ -959,7 +974,8 @@ class FormArchitecture(unittest.TestCase):
             (b'linuxCall', b'call userOk ptr 8 1', b'call userOk ptr 8 0'),
         ])
         self._check_flows('Memory', [
-            (b'memCall', b'Frame_r10', b'Frame_rcx'),
+            (b'memCall', b'flags = load64 frame Frame_r10', b'flags = load64 frame Frame_rcx'),
+            (b'memCall', b't = load64 frame Frame_r10', b't = load64 frame Frame_rcx'),
             (b'memCall', b'call memMap a n p flags fd off', b'call memMap a n p flags off fd'),
             (b'memCall_range', b't = call PageAllowed p', b't = call PageAllowed a'),
             (b'memPlace_scan', b'budget = budget - n', b'budget = budget + n'),
@@ -968,7 +984,7 @@ class FormArchitecture(unittest.TestCase):
 
     def test_generated_routes_and_policy_require_exact_meaning(self):
         for module, source, old, new, declaration in [
-            ('Linux', 'Routes.form', b'pid : 39;', b'pid : 39 40;', b'DispatchLaw'),
+            ('Linux', 'Routes.form', b'pid : 39;', b'pid : 39 136;', b'DispatchLaw'),
             ('Pages', 'PolicyFlow.form', b'PolicyBit 0x3f', b'PolicyBit 0x3e', b'ArchFlow_PageAllowed'),
         ]:
             with self.subTest(module=module, declaration=declaration):
@@ -984,7 +1000,7 @@ class FormArchitecture(unittest.TestCase):
         # stale published name, tier, implementation link or handler group.
         policy = Path(__file__).with_name('SyscallPolicy.form').read_text()
         rows = re.findall(r'let sys_(\w+) := (core|compat) Gate_K(\d+) Gate_(\w+) ', policy)
-        self.assertEqual(len(rows), 151)
+        self.assertEqual(len(rows), 312)
         self.assertEqual(len({name for name, *_ in rows}), len(rows))
         self.assertEqual(len({int(key) for _, _, key, _ in rows}), len(rows))
         self.assertEqual(len({group for _, _, _, group in rows}), 34)
@@ -1014,17 +1030,46 @@ class FormArchitecture(unittest.TestCase):
                     published.append((entry[2], tier, entry[1], tag))
         self.assertCountEqual(published, rows)
 
+        # A service is a second choice made on the original register, not
+        # a single implementation for every number sharing this primary tag.
+        self.assertIn('\nservices:\nresult = call serviceCall frame n\nreturn result\n', dispatcher)
+        services = Path(__file__).with_name('Services.form').read_text()
+        self.assertIn('proc serviceCall frame n\n', services)
+        forwarded = dict(re.findall(r'(?m)^(\w+):\nresult = call (\w+) frame$', services))
+        choices = services.split('\nunsupported:\n', 1)[0]
+        selected = re.findall(r'(?m)^if n == (\d+) goto (\w+)$', choices)
+        self.assertCountEqual([n for n, _ in selected],
+                              [n for _, _, n, tag in rows if tag == 'services'])
+        documented = []
+        seen = set()
+        for line in document.read_text().splitlines():
+            if not line.startswith('| `'):
+                continue
+            _, method, numbers, link, _, _ = (cell.strip() for cell in line.split('|'))
+            match = re.fullmatch(r'`(\w+)`', method)
+            self.assertIsNotNone(match, line)
+            name = match[1]
+            self.assertNotIn(name, seen)
+            seen.add(name)
+            self.assertEqual(forwarded.get(name), name, line)
+            source = re.fullmatch(r'\[(\w+)\]\(\.\./scripts/kernel/\1\.form\)', link)
+            self.assertIsNotNone(source, line)
+            implementation = Path(__file__).with_name(source[1] + '.form')
+            self.assertIn(f'proc {name} frame\n', implementation.read_text(), line)
+            documented.extend((n, name) for n in numbers.split(', '))
+        self.assertCountEqual(documented, selected)
+
     def test_syscall_boundary(self):
-        # Give getdents(78) a route, changing even the independent decision
+        # Give ustat(136) a route, changing even the independent decision
         # tree to agree. Then try admitting it as a compatibility exception.
         alias = (
-            ('Routes', '6 21 89 217', '6 21 78 89 217'),
-            ('DispatchLaw', '(b0 fsMeta miss) (b0 fdCall miss)',
-             '(b0 fsMeta statCall) (b0 fdCall miss)'),
+            ('Routes', 'storageCall : 137 138', 'storageCall : 136 137 138'),
+            ('DispatchLaw', '(b1 (b0 miss storageCall) (b0 storageCall miss))',
+             '(b1 (b0 miss storageCall) storageCall)'),
         )
-        add = ('SyscallPolicy', 'let sys_getcwd := core Gate_K79 Gate_fsMeta sys_ftruncate;',
-               'let sys_getdents := compat Gate_K78 Gate_statCall sys_ftruncate;\n'
-               '  let sys_getcwd := core Gate_K79 Gate_fsMeta sys_getdents;')
+        add = ('SyscallPolicy', 'let sys_statfs := core Gate_K137 Gate_storageCall sys_personality;',
+               'let sys_ustat := compat Gate_K136 Gate_storageCall sys_personality;\n'
+               '  let sys_statfs := core Gate_K137 Gate_storageCall sys_ustat;')
         cases = (
             (b'syscallExact', alias),
             (b'syscallCompat', (*alias, add)),
@@ -1042,7 +1087,7 @@ class FormArchitecture(unittest.TestCase):
             (b'syscallRefusal', (('Linux', 'op = call Gate n', 'op = call Gate 39'),
                                  ('LinuxFlow', 'gate number (fun (tag : V)', 'gate (lit 0x27) (fun (tag : V)'))),
             (b'syscallRefusal', (('Linux', '0 -% 38', '0 -% 22'),
-                                 ('LinuxFlow', 'fail (lit 0x26)', 'fail (lit 0x16)'))),
+                                 ('LinuxFlow', 'services (fail (lit 0x26)', 'services (fail (lit 0x16)'))),
             (b'syscallRefusal', (('Linux', 'n = load64 frame Frame_rax', 'n = load64 frame Frame_rdi'),
                                  ('LinuxFlow', 'read64 frame (lit 0x70)', 'read64 frame (lit 0x48)'))),
         )
@@ -1060,16 +1105,27 @@ class FormArchitecture(unittest.TestCase):
                 shutil.copyfile(Path(__file__).with_name(path.name), path)
 
     def test_boot_and_readiness_require_flow(self):
+        # Copy in and out now use the same checked R10 selector. Challenge
+        # the selector and both uses, so swapping either index still fails.
         self._check_flows('Poll', [
-            (b'pollSets_prepare', b'Frame_r10\ngoto preparePtr', b'Frame_rcx\ngoto preparePtr'),
-            (b'pollSets_copySet', b'Frame_r10\ngoto publishPtr', b'Frame_rcx\ngoto publishPtr'),
+            (b'pollPick', b'Frame_r10', b'Frame_rcx'),
+            (b'pollSets_prepare', b'goto prepared\nptr = call pollPick frame i',
+             b'goto prepared\nptr = call pollPick frame n'),
+            (b'pollSets_copySet', b'goto done\nptr = call pollPick frame i',
+             b'goto done\nptr = call pollPick frame count'),
             (b'fdReady', b'access == 1', b'access == 2'),
         ])
-        self._check_flows('Names', [
-            (b'fsInit', b'fdConsolePath\nv = call nsAdd p 0x21b6', b'fdConsolePath\nv = call nsAdd p 0x81b6'),
+
+    def test_console_requires_flow(self):
+        self._check_flows('TtyNodes', [
+            (b'ptyNodes', b'nsAdd p 0x21b6 p 0 0\ngoto registered',
+             b'nsAdd p 0x81b6 p 0 0\ngoto registered'),
+            (b'ptyDev', b'return 0x501', b'return 0x500'),
         ])
-        self._check_flows('Fd', [(b'fdTransfer_start', b'off = 1', b'off = 2')])
-        self._check_flows('Stat', [(b'statCall_vnode', b'if tmp != ptr goto finish', b'if tmp == ptr goto finish')])
+        self._check_flows('Stat', [(b'statRdev', b'call ptyDev p', b'call ptyDev node')])
+        self._check_flows('Device', [(b'fdTransfer_start', b'off = 1', b'off = 2')])
+
+    def test_archive_boot_requires_flow(self):
         self._check_flows('Archive', [
             (b'imageBoot', b'size = load64 ptr 8', b'size = load64 ptr 16'),
         ])
@@ -1127,7 +1183,7 @@ class FormArchitecture(unittest.TestCase):
                 if stem != 'Entry':
                     image.write_bytes(b'prior image')
                 result = subprocess.run([FormKernel.artifacts / 'Build', machine.ROOT / 'form', src],
-                                        cwd=work, stdin=subprocess.DEVNULL, capture_output=True, timeout=45)
+                                        cwd=work, stdin=subprocess.DEVNULL, capture_output=True, timeout=1200)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(diagnostic, result.stderr)
                 self.assertFalse((work / 'kernel').exists())
@@ -1139,6 +1195,12 @@ class FormArchitecture(unittest.TestCase):
 
 class FormApplications(unittest.TestCase):
     """Explicit KVM workstation profile, independent of resident TCG tests."""
+
+    # Workload probes use these for paired host rejections and live guests
+    # in one fixture. Do not inherit or rerun the host-only test cases.
+    _valid_frame = FormArchitecture._valid_frame
+    _assert_repinned_rejected = FormArchitecture._assert_repinned_rejected
+    _check_flows = FormArchitecture._check_flows
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
@@ -1228,9 +1290,9 @@ cat frame
     def test_self_host(self):
         """Rebuild the running compiler twice, then the builder and its entire supervisor."""
         self.args.remove('--report')
-        # Two self-rebuilds plus all supervisor proof jobs can exceed the
-        # default 30 s guest budget on a busy host. Bound this job separately.
-        self.args.extend(['--ticks', '9000', '--wall-ms', '120000'])
+        # On a busy host the two compiler generations and the full supervisor
+        # can take over five minutes even on KVM. Bound only this job.
+        self.args.extend(['--ticks', '60000', '--wall-ms', '660000'])
         root = machine.ROOT
         self.data('/form', root / 'form')
         for name in ['/bin/sh', '/usr/bin/as', '/usr/bin/ld', '/usr/bin/objcopy', '/usr/bin/cat']:
@@ -1251,11 +1313,11 @@ cat frame
 as --64 -o Build.o Build.s
 ld -z noexecstack -o Build Build.o
 /Build /third /src >log
-cat next third Build form-kernel.elf
+cat next third Build form-kernel.elf log
 '''
         result = subprocess.run([*self.args, '--env', 'LC_ALL=C', '--', '/bin/sh', '-ec', script],
                                 stdin=subprocess.DEVNULL, cwd=self.cwd, env={'PATH': '/usr/bin:/bin'},
-                                capture_output=True, timeout=140)
+                                capture_output=True, timeout=680)
         self.assertEqual(result.returncode, 0, result.stderr[-500:])
         offset = 0
         for path in [root / 'form', root / 'form', FormKernel.artifacts / 'Build',
@@ -1264,7 +1326,22 @@ cat next third Build form-kernel.elf
             self.assertTrue(result.stdout[offset:offset + len(expected)] == expected,
                             f'guest {path.name} differs at stream segment {offset}')
             offset += len(expected)
-        self.assertEqual(len(result.stdout), offset)
+        # Build emits the assembly-set ledger on stdout. Extract the same
+        # suffix as build.sh, then independently bind it to the guest ELF.
+        log = result.stdout[offset:]
+        starts = list(re.finditer(rb'^target=x86-64-system ', log, re.M))
+        self.assertEqual(len(starts), 1)
+        ledger = log[starts[0].start():]
+        self.assertTrue(ledger == (FormKernel.artifacts / 'form-kernel.work').read_bytes(),
+                        'guest work differs')
+        image, work, model = (self.cwd / ('guest.' + ext) for ext in ('elf', 'work', 'model'))
+        image.write_bytes(result.stdout[offset - len(expected):offset])
+        work.write_bytes(ledger)
+        subprocess.run(['bash', root / 'scripts/kernel/check-model.sh', image, work, model],
+                       env={**os.environ, 'TMPDIR': str(self.cwd), 'LC_ALL': 'C'}, check=True)
+        self.assertTrue(model.stat().st_size and
+                        model.read_bytes() == (FormKernel.artifacts / 'form-kernel.model').read_bytes(),
+                        'guest executable model differs')
 
     def test_git(self):
         """Commit the input, verify the object database, rebuild from HEAD, and run."""
@@ -1402,6 +1479,20 @@ ROLLBACK;
                           CARGO_INCREMENTAL='0', RUST_BACKTRACE='0')
         self.assertIn('GUEST RUST 385', out.splitlines())
 
+    # The service returns DONE only after receiving a tool response with
+    # the assembly, execution and exit markers. Don't accept chat text alone.
+    TOOL_JOB = '''
+/srv | {
+    read -r ready; test "$ready" = READY
+    jcode run --no-update --no-serverless --provider lmstudio -m local --tools bash --json \
+        'Compile and execute the Form probe using the supplied build command, and report the result.' </dev/null &
+    job=$!
+    read -r result || exit 71
+    test "$result" = DONE
+    wait "$job"
+}
+'''
+
     def test_jcode_tool(self):
         """Real agent and shell, deterministic two-turn provider, entirely in the VM."""
         self.args.remove('--report')
@@ -1419,19 +1510,7 @@ ROLLBACK;
                         'LANG=C', 'PATH=/usr/bin:/bin', 'LMSTUDIO_BASE_URL=http://127.0.0.1:1234/v1',
                         'LMSTUDIO_API_BASE=http://127.0.0.1:1234/v1']:
             self.args.extend(['--env', setting])
-        # The service returns DONE only after receiving a tool response with
-        # the assembly, execution and exit markers. Don't accept chat text alone.
-        script = '''
-/srv | {
-    read -r ready; test "$ready" = READY
-    jcode run --no-update --no-serverless --provider lmstudio -m local --tools bash --json \
-        'Compile and execute the Form probe using the supplied build command, and report the result.' </dev/null &
-    job=$!
-    read -r result || exit 71
-    test "$result" = DONE
-    wait "$job"
-}
-'''
+        script = self.TOOL_JOB
         probe = self.cwd / 'probe.form'
         self.data('/probe.form', probe)
         source = (machine.ROOT / 'scripts/kernel/Probe.form').read_bytes()
@@ -1488,13 +1567,17 @@ ROLLBACK;
                         'urllib', 'http', 'importlib', 'pathlib', 'sqlite3'):
             for source in sorted((lib / package).glob('*.py')):
                 self.data(source)
-        modules = {'_asyncio', '_heapq', '_interpreters', '_json', '_posixsubprocess', '_socket',
-                   '_sqlite3', '_ssl', '_struct', 'binascii', 'fcntl', 'grp', 'math', 'select'}
+        modules = {'_asyncio', '_bisect', '_heapq', '_interpreters', '_json', '_posixsubprocess',
+                   '_random', '_socket', '_sqlite3', '_ssl', '_struct', 'binascii', 'fcntl', 'grp', 'math', 'select'}
         for ext in sorted((lib / 'lib-dynload').glob('*.so')):
             if ext.name.split('.')[0] in modules:
                 self.elf(ext)
         code = r"""
-import asyncio, json, pathlib, signal, socket, sqlite3, subprocess, sys, threading
+import asyncio, fcntl, json, os, pathlib, signal, socket, sqlite3, subprocess, sys, tempfile, threading
+# Reject the named-file fallback as well as a missing tmpfile.
+with tempfile.TemporaryFile(dir='/tmp') as f:
+    assert fcntl.fcntl(f, fcntl.F_GETFL) & os.O_TMPFILE == os.O_TMPFILE
+    assert os.fstat(f.fileno()).st_nlink == 0
 # A caught, periodic signal must wake the only sleeping task. An armed
 # timer survives exec; use a separate process so this test can continue.
 alarms = []

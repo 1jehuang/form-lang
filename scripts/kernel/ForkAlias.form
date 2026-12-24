@@ -1,0 +1,229 @@
+import ForkSafety
+def ForkRights (V : Type1) (lit : W64 -> V) (band : V -> V -> V) (bits : V) : Prop := Or (PageDescentEq V (band bits (lit 0x80f0000000000800)) (lit 0x80f0000000000000)) (PageDescentEq V (band bits (lit 0x80f0000000000c02)) (lit 0x8070000000000000))
+# A ref call has no fallible result under serialized registry ownership.
+def ForkDone (V R : Type1) (next : R) (ignored : V) : R := next
+
+# Any bit 54 or 55 requires the complete shared tag. On success there is
+# exactly one ref call and no path to the private allocator or free list.
+# ForkAliasLaw
+def LFA2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copyBytes prefixWords : V -> V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (fillWords : V -> V -> V -> (V -> R) -> R)
+    (take : (V -> R) -> R) (refOp frame : V -> V -> (V -> R) -> R)
+    (leafOk put : V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (resume : V -> V -> V -> V -> V -> V -> V -> R)
+    (backed : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (visit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (src dst level low fresh limit off : V)
+    (bits : V) (P : R -> Prop) (allocated canonical : V -> Prop)
+    (inRange : ForkYes R (lt off limit))
+    (read : forall (k : V -> R), P (k bits) -> P (read64 (plus src off) (lit 0x0) k))
+    (nonempty : ForkNo R (eq bits (lit 0x0)))
+    (leaf : ForkYes R (eq level (lit 0x1)))
+    (notDir : ForkNo R (eq level (lit 0x2)))
+    (large : ForkNo R (lt bits (lit 0x1000)))
+    (special : ForkNo R (eq (band bits (lit 0xc0000000000000)) (lit 0x0)))
+    (zero : ForkYes R (eq (lit 0x0) (lit 0x0)))
+    (one : ForkNo R (eq (lit 0x1) (lit 0x0)))
+    (branch : forall (x y : V) (a b : R), (PageDescentEq V x y -> P a) -> (ForkNe V x y -> P b) -> P (eq x y a b))
+    (canonicalCall : forall (k : V -> R), (canonical bits -> P (k (lit 0x1))) -> P (k (lit 0x0)) -> P (leafOk bits k))
+    (allocatedCall : forall (x : V) (k : V -> R), (allocated x -> P (k (lit 0x1))) -> P (k (lit 0x0)) -> P (frame x (lit 0x0) k))
+    (fail : P (ret (lit 0x0)))
+    (dropRef : canonical bits -> allocated (plus (band bits (lit 0xffffffffff000)) (lit 0xffff800000000000)) ->
+      ForkRights V lit band bits ->
+      PageDescentEq V dst (lit 0x0) -> P (refOp bits (lit 0x0) (ForkDone V R (resume src dst level low fresh limit (plus off (lit 0x8))))))
+    (addRef : canonical bits -> allocated (plus (band bits (lit 0xffffffffff000)) (lit 0xffff800000000000)) ->
+      ForkRights V lit band bits ->
+      ForkNe V dst (lit 0x0) -> P (store (plus dst off) (lit 0x0) bits (refOp bits (lit 0x1) (ForkDone V R (resume src dst level low fresh limit (plus off (lit 0x8))))))),
+  P (JSW2l V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store copyBytes prefixWords current fillWords
+    take refOp frame leafOk put walk resume backed visit src dst level low fresh limit off)
+
+theorem ForkRightsSplit (V R : Type1) (eq : V -> V -> R -> R -> R) (P : R -> Prop)
+    (branch : forall (x y : V) (a b : R), (PageDescentEq V x y -> P a) -> (ForkNe V x y -> P b) -> P (eq x y a b))
+    (x y a b : V) (ok bad : R) (fail : P bad)
+    (valid : Or (PageDescentEq V x y) (PageDescentEq V a b) -> P ok) : P (eq x y ok (eq a b ok bad)) :=
+  branch x y ok (eq a b ok bad)
+    (fun (h : PageDescentEq V x y) => valid (Or_inl (PageDescentEq V x y) (PageDescentEq V a b) h))
+    (fun (h : ForkNe V x y) => branch a b ok bad
+      (fun (k : PageDescentEq V a b) => valid (Or_inr (PageDescentEq V x y) (PageDescentEq V a b) k))
+      (fun (k : ForkNe V a b) => fail))
+
+def ForkRefGoal (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band : V -> V -> V) (store : V -> V -> V -> R -> R)
+    (frame refOp : V -> V -> (V -> R) -> R) (bits dst addr target : V) (next bad : R)
+    (P : R -> Prop) : Prop :=
+    let z := lit 0x0;
+    let doneRef := fun (ignored : V) => next;
+    let publish := eq dst z (refOp bits z doneRef)
+      (store target z bits (refOp bits (lit 0x1) doneRef));
+    let registered := frame addr z
+      (fun (ok : V) => eq ok z bad publish);
+    let alias := eq (band bits (lit 0x80f0000000000800)) (lit 0x80f0000000000000) registered
+      (eq (band bits (lit 0x80f0000000000c02)) (lit 0x8070000000000000) registered bad);
+    P alias
+
+theorem ForkRefEffect (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band : V -> V -> V) (store : V -> V -> V -> R -> R)
+    (frame refOp : V -> V -> (V -> R) -> R) (bits dst addr target : V) (next bad : R)
+    (P : R -> Prop) (allocated : V -> Prop)
+    (zero : ForkYes R (eq (lit 0x0) (lit 0x0)))
+    (one : ForkNo R (eq (lit 0x1) (lit 0x0)))
+    (branch : forall (x y : V) (a b : R), (PageDescentEq V x y -> P a) -> (ForkNe V x y -> P b) -> P (eq x y a b))
+    (allocatedCall : forall (x : V) (k : V -> R), (allocated x -> P (k (lit 0x1))) -> P (k (lit 0x0)) -> P (frame x (lit 0x0) k))
+    (fail : P bad)
+    (dropRef : allocated addr -> ForkRights V lit band bits -> PageDescentEq V dst (lit 0x0) -> P (refOp bits (lit 0x0) (ForkDone V R next)))
+    (addRef : allocated addr -> ForkRights V lit band bits -> ForkNe V dst (lit 0x0) -> P (store target (lit 0x0) bits (refOp bits (lit 0x1) (ForkDone V R next)))) :
+    ForkRefGoal V R lit eq band store frame refOp bits dst addr target next bad P :=
+    let z := lit 0x0;
+    let doneRef := ForkDone V R next;
+    let publish := eq dst z (refOp bits z doneRef) (store target z bits (refOp bits (lit 0x1) doneRef));
+    let guard := fun (ok : V) => eq ok z bad publish;
+    let registered := frame addr z guard;
+    let valid := fun (h : ForkRights V lit band bits) => allocatedCall addr guard
+            (fun (pin : allocated addr) => one P bad publish
+              (branch dst z (refOp bits z doneRef) (store target z bits (refOp bits (lit 0x1) doneRef))
+                (dropRef pin h) (addRef pin h))) (zero P bad publish fail);
+    ForkRightsSplit V R eq P branch (band bits (lit 0x80f0000000000800)) (lit 0x80f0000000000000)
+            (band bits (lit 0x80f0000000000c02)) (lit 0x8070000000000000) registered bad fail valid
+
+theorem ForkAliasChecked : LFA2 := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copyBytes prefixWords : V -> V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (fillWords : V -> V -> V -> (V -> R) -> R)
+    (take : (V -> R) -> R) (refOp frame : V -> V -> (V -> R) -> R)
+    (leafOk put : V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (resume : V -> V -> V -> V -> V -> V -> V -> R)
+    (backed : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (visit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (src dst level low fresh limit off : V)
+    (bits : V) (P : R -> Prop) (allocated canonical : V -> Prop)
+    (inRange : ForkYes R (lt off limit))
+    (read : forall (k : V -> R), P (k bits) -> P (read64 (plus src off) (lit 0x0) k))
+    (nonempty : ForkNo R (eq bits (lit 0x0)))
+    (leaf : ForkYes R (eq level (lit 0x1)))
+    (notDir : ForkNo R (eq level (lit 0x2)))
+    (large : ForkNo R (lt bits (lit 0x1000)))
+    (special : ForkNo R (eq (band bits (lit 0xc0000000000000)) (lit 0x0)))
+    (zero : ForkYes R (eq (lit 0x0) (lit 0x0)))
+    (one : ForkNo R (eq (lit 0x1) (lit 0x0)))
+    (branch : forall (x y : V) (a b : R), (PageDescentEq V x y -> P a) -> (ForkNe V x y -> P b) -> P (eq x y a b))
+    (canonicalCall : forall (k : V -> R), (canonical bits -> P (k (lit 0x1))) -> P (k (lit 0x0)) -> P (leafOk bits k))
+    (allocatedCall : forall (x : V) (k : V -> R), (allocated x -> P (k (lit 0x1))) -> P (k (lit 0x0)) -> P (frame x (lit 0x0) k))
+    (fail : P (ret (lit 0x0)))
+    (dropRef : canonical bits -> allocated (plus (band bits (lit 0xffffffffff000)) (lit 0xffff800000000000)) ->
+      ForkRights V lit band bits ->
+      PageDescentEq V dst (lit 0x0) -> P (refOp bits (lit 0x0) (ForkDone V R (resume src dst level low fresh limit (plus off (lit 0x8))))))
+    (addRef : canonical bits -> allocated (plus (band bits (lit 0xffffffffff000)) (lit 0xffff800000000000)) ->
+      ForkRights V lit band bits ->
+      ForkNe V dst (lit 0x0) -> P (store (plus dst off) (lit 0x0) bits (refOp bits (lit 0x1) (ForkDone V R (resume src dst level low fresh limit (plus off (lit 0x8))))))) =>
+  let z := lit 0x0;
+  let success := ret (lit 0x1);
+  let finish := eq dst z (put src (fun (ignored : V) => success)) success;
+  let step := fun (bytes : V) => resume src dst level low fresh limit (plus off bytes);
+  let slot := plus src off;
+  let target := plus dst off;
+  let scan := ForkScan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store copyBytes prefixWords current fillWords
+    take refOp frame leafOk put walk resume backed visit src dst level low fresh limit off;
+    # Coalesce holes and reservations. Holes need no write into zeroed memory.
+    let runWords := prefixWords slot (shr (sat limit off) (lit 0x3)) bits (fun (n : V) =>
+      let skip := step (shl n (lit 0x3));
+      eq bits z skip (eq dst z skip (fillWords target bits n (fun (ignored : V) => skip))));
+    # Identity PTs and archive views are copied without taking a registry reference.
+    let next := step (lit 0x8);
+    let shared := eq dst z next (store target z bits next);
+    let owned := backed src dst level low fresh limit off bits;
+    let bad := ret z;
+    let flags := band bits (lit 0xfff0000000000f9f);
+    let phys := band bits (lit 0xffffffffff000);
+    let identity := eq flags (lit 0x3) (lt phys (lit 0x100000) bad
+      (lt phys (lit 0x400000) shared bad)) bad;
+    let view := eq (band bits (lit 0x10000000000402)) (lit 0x10000000000000)
+      (frame (plus phys (lit 0xffff800000000000)) (lit 0x1)
+        (fun (ok : V) => eq ok z bad shared)) bad;
+    let alias := ForkMarked V R lit eq plus band store frame refOp bits dst phys target next bad;
+    let ordinary := eq (band bits (lit 0x20000000000000)) z owned view;
+    let choose := eq (band bits (lit 0xc0000000000000)) z ordinary alias;
+    let size := lt bits (lit 0x1000) runWords choose;
+    let validate := fun (ok : V) => eq ok z bad size;
+    let table := eq flags (lit 0x7) owned bad;
+    let classify := eq level (lit 0x1) (leafOk bits validate) table;
+    let safe := leaf P (leafOk bits validate) table
+      (canonicalCall validate (fun (c : canonical bits) => one P bad size
+        (large P runWords choose (special P ordinary alias
+          (ForkRefEffect V R lit eq band store frame refOp bits dst (plus phys (lit 0xffff800000000000)) target next bad
+            P allocated zero one branch allocatedCall fail (dropRef c) (addRef c))))) (zero P bad size fail));
+    let lowDir := lt off (lit 0x10) identity classify;
+    let lowCase := eq level (lit 0x2) lowDir classify;
+    inRange P (read64 slot z scan) finish (read scan
+      (nonempty P runWords (eq low z classify lowCase)
+        (ForkLow V R lit eq lt P low level off identity classify branch notDir safe)))
+
+# A backed success requires a legal decoded permission and exact equality
+# to its rebuilt entry outside A/D and the four separately checked tags.
+# ForkEncodingLaw
+def LFE : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed decode : V -> (V -> R) -> R) (entry : V -> V -> (V -> R) -> R)
+    (bits : V) (P : R -> Prop) (legal : V -> Prop) (rights : V -> V) (rebuild : V -> V -> V)
+    (large : ForkNo R (lt bits (lit 0x1000)))
+    (zero : ForkYes R (eq (lit 0x0) (lit 0x0)))
+    (one : ForkNo R (eq (lit 0x1) (lit 0x0)))
+    (branch : forall (x y : V) (a b : R), (PageDescentEq V x y -> P a) -> (ForkNe V x y -> P b) -> P (eq x y a b))
+    (dec : forall (k : V -> R), P (k (rights bits)) -> P (decode bits k))
+    (allow : forall (p : V) (k : V -> R), (legal p -> P (k (lit 0x1))) -> P (k (lit 0x0)) -> P (allowed p k))
+    (build : forall (x p : V) (k : V -> R), P (k (rebuild x p)) -> P (entry x p k))
+    (fail : P (ret (lit 0x0)))
+    (pass : legal (rights bits) -> PageDescentEq V (band bits (lit 0xff0fffffffffff9f))
+      (rebuild (band bits (lit 0xffffffffff000)) (rights bits)) -> P (ret (lit 0x1))),
+  P (PSL2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store allowed decode entry bits)
+
+theorem ForkEncodingChecked : LFE := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed decode : V -> (V -> R) -> R) (entry : V -> V -> (V -> R) -> R)
+    (bits : V) (P : R -> Prop) (legal : V -> Prop) (rights : V -> V) (rebuild : V -> V -> V)
+    (large : ForkNo R (lt bits (lit 0x1000)))
+    (zero : ForkYes R (eq (lit 0x0) (lit 0x0)))
+    (one : ForkNo R (eq (lit 0x1) (lit 0x0)))
+    (branch : forall (x y : V) (a b : R), (PageDescentEq V x y -> P a) -> (ForkNe V x y -> P b) -> P (eq x y a b))
+    (dec : forall (k : V -> R), P (k (rights bits)) -> P (decode bits k))
+    (allow : forall (p : V) (k : V -> R), (legal p -> P (k (lit 0x1))) -> P (k (lit 0x0)) -> P (allowed p k))
+    (build : forall (x p : V) (k : V -> R), P (k (rebuild x p)) -> P (entry x p k))
+    (fail : P (ret (lit 0x0)))
+    (pass : legal (rights bits) -> PageDescentEq V (band bits (lit 0xff0fffffffffff9f))
+      (rebuild (band bits (lit 0xffffffffff000)) (rights bits)) -> P (ret (lit 0x1))) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let good := ret (lit 0x1);
+  let phys := band bits (lit 0xffffffffff000);
+  let stable := band bits (lit 0xff0fffffffffff9f);
+  let marker := eq (band bits (lit 0xff)) (lit 0x4) good bad;
+  let check := fun (v : V) => eq stable v good bad;
+  let backed := fun (p : V) => entry phys p check;
+  let choose := fun (p : V) => lt bits (lit 0x1000) marker (backed p);
+  let valid := fun (p ok : V) => eq ok z bad (choose p);
+  let perm := rights bits;
+  let expected := rebuild phys perm;
+  dec (fun (p : V) => allowed p (valid p))
+    (allow perm (valid perm)
+      (fun (h : legal perm) => one P bad (choose perm)
+        (large P marker (backed perm) (build phys perm check
+          (branch stable expected good bad (pass h) (fun (n : ForkNe V stable expected) => fail)))))
+      (zero P bad (choose perm) fail))

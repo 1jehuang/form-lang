@@ -1,6 +1,7 @@
 import Words
 
-def Plan_pipeCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pipeCall
+def PPC4 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -8,7 +9,7 @@ def Plan_pipeCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (assign : V -> V -> V -> (V -> R) -> R)
     (entry free : V -> (V -> R) -> R)
     (install : V -> V -> V -> V -> (V -> R) -> R)
-    (alloc : V -> (V -> R) -> R) (valid : V -> V -> V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R) (route : V -> (V -> R) -> R) (valid : V -> V -> V -> (V -> R) -> R)
     (pool frame : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
@@ -60,9 +61,10 @@ def Plan_pipeCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (read64 frame (lit 0x50) (fun (raw : V) =>
           let flags := band raw (lit 0xffffffff);
           eq (band flags (lit 0x80800)) flags (create flags) (error (lit 0x16))))
-        (error (lit 0x26))))
+        (route frame (fun (rc : V) => ret rc))))
 
-def Plan_pipeClose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pipeClose
+def PPC5 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -80,7 +82,8 @@ def Plan_pipeClose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
             write64 p (lit 0x20) (plus gen (lit 0x1)) (ret z)))));
     eq kind (lit 0x6) (closeEnd (lit 0x18) (lit 0x10)) (closeEnd (lit 0x10) (lit 0x18))))
 
-def Plan_pipeReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pipeReady
+def PPR (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -100,12 +103,33 @@ def Plan_pipeReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (poll (lit 0x10) (lit 0x8) (lit 0x10000) (lit 0x104))
       (poll (lit 0x18) (lit 0x10) z (lit 0x41)))))
 
-def Plan_pipeIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pipeIO
+def PPIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (copy valid : V -> V -> V -> (V -> R) -> R)
+    (permitted : V -> V -> V -> V -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> V -> R)
+    (desc buf count writing : V) : R :=
+  let ok := permitted desc buf count writing;
+  let bad := ret (wrap (lit 0x0) (lit 0x9));
+  read64 desc (lit 0x18) (fun (kind : V) =>
+    eq kind (lit 0x17)
+      (read64 desc (lit 0x10) (fun (f : V) =>
+        let mode := band f (lit 0x200003);
+        eq mode (lit 0x2) ok (eq mode writing ok bad)))
+      (eq kind (plus (lit 0x5) writing) ok bad))
+
+# pipeIO / permitted
+def JPIOp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (permitted : V -> V -> V -> V -> R)
     (transfer : V -> V -> V -> V -> V -> V -> V -> R)
     (desc buf count writing : V) : R :=
   let z := lit 0x0;
@@ -113,9 +137,7 @@ def Plan_pipeIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let error := fun (code : V) => ret (wrap z code);
   let wait := read64 desc (lit 0x10) (fun (flags : V) =>
     eq (band flags (lit 0x800)) z (ret (lit 0xfffffffffffff000)) (error (lit 0xb)));
-  read64 desc (lit 0x18) (fun (kind : V) =>
-    eq kind (plus (lit 0x5) writing)
-      (eq count z (ret z) (
+  (eq count z (ret z) (
        read64 desc (lit 0x8) (fun (p : V) =>
        read64 p z (fun (head : V) =>
        read64 p (lit 0x8) (fun (used : V) =>
@@ -131,14 +153,15 @@ def Plan_pipeIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
                lt room count (lt (lit 0x1000) count (move pos room) wait)
                  (move pos count)))));
          eq writing z consume append)))))
-      (error (lit 0x9)))
 
-def Plan_pipeIO_transfer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# pipeIO / transfer
+def JPIOt (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (copy valid : V -> V -> V -> (V -> R) -> R)
+    (permitted : V -> V -> V -> V -> R)
     (transfer : V -> V -> V -> V -> V -> V -> V -> R)
     (p buf writing head used pos n : V) : R :=
   let z := lit 0x0;
@@ -163,3 +186,566 @@ def Plan_pipeIO_transfer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   valid buf n (sat (lit 0x1) writing) (fun (ok : V) =>
     let contiguous := sat size pos;
     eq ok z (ret (wrap z (lit 0xe))) (lt n contiguous (split n) (split contiguous)))
+
+# pipeMin
+def PPM3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (count room : V) : R :=
+  lt room count
+  (ret room)
+  (ret count)
+
+# pipeAccess
+def PPA3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a b : V) : R :=
+  read64 a (lit 0x10) (fun (flags0 : V) =>
+  let mode1 := band flags0 (lit 0x200003);
+  eq mode1 (lit 0x1)
+  (let mode12 := wrap (lit 0x0) (lit 0x9);
+  ret mode12)
+  (lt (lit 0x2) mode1
+    (let mode12 := wrap (lit 0x0) (lit 0x9);
+    ret mode12)
+    (read64 b (lit 0x10) (fun (flags4 : V) =>
+      let mode5 := band flags4 (lit 0x200003);
+      eq mode5 (lit 0x0)
+      (let mode12 := wrap (lit 0x0) (lit 0x9);
+      ret mode12)
+      (lt (lit 0x2) mode5
+        (let mode12 := wrap (lit 0x0) (lit 0x9);
+        ret mode12)
+        (let mode8 := band flags4 (lit 0x400);
+          eq mode8 (lit 0x0)
+          (ret (lit 0x0))
+          (let mode15 := wrap (lit 0x0) (lit 0x16);
+          ret mode15)))))))
+
+# pipeRoute
+def PPR2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (pipeAccess : V -> V -> (V -> R) -> R)
+    (pipeMove : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (pipeVector : V -> V -> V -> V -> (V -> R) -> R)
+    (options : V -> V -> V -> V -> V -> V -> V -> R)
+    (lookup : V -> V -> V -> V -> V -> V -> V -> R)
+    (move : V -> V -> V -> V -> V -> V -> R)
+    (frame : V) : R :=
+  read64 frame (lit 0x70) (fun (nr0 : V) =>
+  read64 frame (lit 0x48) (fun (a1 : V) =>
+  read64 frame (lit 0x50) (fun (b2 : V) =>
+  read64 frame (lit 0x58) (fun (p3 : V) =>
+  read64 frame (lit 0x28) (fun (q4 : V) =>
+  eq nr0 (lit 0x116)
+  (pipeVector a1 b2 p3 q4 (fun (rc65 : V) =>
+  ret rc65))
+  (eq nr0 (lit 0x28)
+    (lookup b2 a1 p3 (lit 0x0) q4 (lit 0x0) nr0)
+    (eq nr0 (lit 0x114)
+      (options a1 b2 (lit 0x0) (lit 0x0) p3 q4 nr0)
+      (eq nr0 (lit 0x113)
+        (read64 frame (lit 0x38) (fun (n9 : V) =>
+          read64 frame (lit 0x30) (fun (flags10 : V) =>
+          options a1 p3 b2 q4 n9 flags10 nr0)))
+        (let rc68 := wrap (lit 0x0) (lit 0x26);
+        ret rc68)))))))))
+
+# pipeRoute / options
+def JPR2o (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (pipeAccess : V -> V -> (V -> R) -> R)
+    (pipeMove : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (pipeVector : V -> V -> V -> V -> (V -> R) -> R)
+    (options : V -> V -> V -> V -> V -> V -> V -> R)
+    (lookup : V -> V -> V -> V -> V -> V -> V -> R)
+    (move : V -> V -> V -> V -> V -> V -> R)
+    (a b p q n flags nr : V) : R :=
+  eq n (lit 0x0)
+  (ret (lit 0x0))
+  (let flags22 := band flags (lit 0xffffffff);
+    lt (lit 0xf) flags22
+    (let rc62 := wrap (lit 0x0) (lit 0x16);
+    ret rc62)
+    (lookup a b p q n flags22 nr))
+
+# pipeRoute / lookup
+def JPR2l (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (pipeAccess : V -> V -> (V -> R) -> R)
+    (pipeMove : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (pipeVector : V -> V -> V -> V -> (V -> R) -> R)
+    (options : V -> V -> V -> V -> V -> V -> V -> R)
+    (lookup : V -> V -> V -> V -> V -> V -> V -> R)
+    (move : V -> V -> V -> V -> V -> V -> R)
+    (a b p q n flags nr : V) : R :=
+  fdEntry a (fun (a33 : V) =>
+  fdEntry b (fun (b34 : V) =>
+  eq a33 (lit 0x0)
+  (let rc59 := wrap (lit 0x0) (lit 0x9);
+  ret rc59)
+  (eq b34 (lit 0x0)
+    (let rc59 := wrap (lit 0x0) (lit 0x9);
+    ret rc59)
+    (pipeAccess a33 b34 (fun (rc37 : V) =>
+      eq rc37 (lit 0x0)
+      (read64 a33 (lit 0x18) (fun (tmp39 : V) =>
+        eq nr (lit 0x28)
+        (eq tmp39 (lit 0x0)
+        (move a33 b34 p q n flags)
+        (let rc62 := wrap (lit 0x0) (lit 0x16);
+        ret rc62))
+        (let bad := ret (wrap (lit 0x0) (lit 0x16));
+         let run := move a33 b34 p q n flags;
+         let tee := move a33 b34 p q n (bor flags (lit 0x10));
+         let target := fun (k : R) => read64 b34 (lit 0x18) (fun (t : V) =>
+           eq t (lit 0x17) k (eq t (lit 0x6) k bad));
+         eq nr (lit 0x114)
+           (eq tmp39 (lit 0x17) (target tee) (eq tmp39 (lit 0x5) (target tee) bad))
+           (eq tmp39 (lit 0x17) run (eq tmp39 (lit 0x5) run (target run))))))
+      (ret rc37))))))
+
+# pipeRoute / move
+def JPR2m (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (pipeAccess : V -> V -> (V -> R) -> R)
+    (pipeMove : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (pipeVector : V -> V -> V -> V -> (V -> R) -> R)
+    (options : V -> V -> V -> V -> V -> V -> V -> R)
+    (lookup : V -> V -> V -> V -> V -> V -> V -> R)
+    (move : V -> V -> V -> V -> V -> V -> R)
+    (a b p q n flags : V) : R :=
+  pipeMove a b p q n flags (fun (rc55 : V) =>
+  ret rc55)
+
+# pipeMove
+def PPM2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (PayloadChannel : V -> (V -> R) -> R)
+    (emitBytes : V -> V -> V -> (V -> R) -> R)
+    (fdResize : V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (pipeMin : V -> V -> (V -> R) -> R)
+    (storageSlot : V -> V -> (V -> R) -> R)
+    (sink : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sealedTarget regular : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (empty : V -> V -> V -> V -> R)
+    (block : V -> V -> R)
+    (writer distinct : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a b p q n flags : V) : R :=
+  lt (lit 0x7fffffffffffffff) n
+  (let rc142 := wrap (lit 0x0) (lit 0x16);
+  ret rc142)
+  (read64 a (lit 0x18) (fun (kind1 : V) =>
+    let reader := (eq p (lit 0x0)
+    (read64 a (lit 0x8) (fun (src20 : V) =>
+      read64 src20 (lit 0x0) (fun (x21 : V) =>
+      read64 src20 (lit 0x8) (fun (avail22 : V) =>
+      let tmp23 := sat (lit 0x10000) x21;
+      pipeMin avail22 tmp23 (fun (avail24 : V) =>
+      let data25 := plus src20 (lit 0x30);
+      let data26 := plus data25 x21;
+      sink a b p q n flags src20 x21 avail24 data26)))))
+    (let rc133 := wrap (lit 0x0) (lit 0x1d);
+    ret rc133));
+    eq kind1 (lit 0x17) reader (eq kind1 (lit 0x5) reader
+    (eq kind1 (lit 0x0)
+      (read64 a (lit 0x0) (fun (src4 : V) =>
+        eq src4 (lit 0x0)
+        (let rc142 := wrap (lit 0x0) (lit 0x16);
+        ret rc142)
+        (read64 src4 (lit 0x20) (fun (tmp6 : V) =>
+          let tmp7 := band tmp6 (lit 0xf000);
+          eq tmp7 (lit 0x8000)
+          (storageSlot a p (fun (p9 : V) =>
+            eq p9 (lit 0x0)
+            (let rc139 := wrap (lit 0x0) (lit 0xe);
+            ret rc139)
+            (read64 p9 (lit 0x0) (fun (x11 : V) =>
+              lt (lit 0x7fffffffffffffff) x11
+              (let rc142 := wrap (lit 0x0) (lit 0x16);
+              ret rc142)
+              (read64 src4 (lit 0x10) (fun (avail13 : V) =>
+                let avail14 := sat avail13 x11;
+                read64 src4 (lit 0x8) (fun (data15 : V) =>
+                let data16 := plus data15 x11;
+                sink a b p9 q n flags src4 x11 avail14 data16)))))))
+          (let rc142 := wrap (lit 0x0) (lit 0x16);
+          ret rc142)))))
+      (let rc142 := wrap (lit 0x0) (lit 0x16);
+      ret rc142)))))
+
+# pipeMove / sink
+def JPMs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (PayloadChannel : V -> (V -> R) -> R)
+    (emitBytes : V -> V -> V -> (V -> R) -> R)
+    (fdResize : V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (pipeMin : V -> V -> (V -> R) -> R)
+    (storageSlot : V -> V -> (V -> R) -> R)
+    (sink : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sealedTarget regular : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (empty : V -> V -> V -> V -> R)
+    (block : V -> V -> R)
+    (writer distinct : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a b p q n flags src x avail data : V) : R :=
+  pipeMin n avail (fun (n28 : V) =>
+  read64 b (lit 0x18) (fun (kind29 : V) =>
+  let send := writer a b p q n28 flags src x data;
+  eq kind29 (lit 0x17) send (eq kind29 (lit 0x6) send
+  (eq kind29 (lit 0x2)
+    (eq q (lit 0x0)
+    (eq n28 (lit 0x0)
+      (empty a p flags src)
+      (read64 b (lit 0x8) (fun (y66 : V) =>
+        PayloadChannel y66 (fun (tmp67 : V) =>
+        eq tmp67 (lit 0x0)
+        (let rc145 := wrap (lit 0x0) (lit 0x5f);
+        ret rc145)
+        (pipeMin n28 (lit 0x4000) (fun (n69 : V) =>
+          emitBytes y66 data n69 (fun (ignored70 : V) =>
+          commit p n69 flags src x)))))))
+    (let rc133 := wrap (lit 0x0) (lit 0x1d);
+    ret rc133))
+    (eq kind29 (lit 0x3)
+      (eq q (lit 0x0)
+      (eq n28 (lit 0x0)
+        (empty a p flags src)
+        (commit p n28 flags src x))
+      (let rc145 := wrap (lit 0x0) (lit 0x5f);
+      ret rc145))
+      (eq kind29 (lit 0x0)
+        (read64 b (lit 0x0) (fun (dst34 : V) =>
+          eq dst34 (lit 0x0)
+          (let rc142 := wrap (lit 0x0) (lit 0x16);
+          ret rc142)
+          (eq src dst34
+            (let rc145 := wrap (lit 0x0) (lit 0x5f);
+            ret rc145)
+            (read64 dst34 (lit 0x20) (fun (tmp37 : V) =>
+              let tmp38 := band tmp37 (lit 0xf000);
+              eq tmp38 (lit 0x8000)
+              (read64 dst34 (lit 0x18) (fun (tmp40 : V) =>
+                eq tmp40 (lit 0x0)
+                (let rc148 := wrap (lit 0x0) (lit 0x1e);
+                ret rc148)
+                (storageSlot b q (fun (q42 : V) =>
+                  eq q42 (lit 0x0)
+                  (let rc139 := wrap (lit 0x0) (lit 0xe);
+                  ret rc139)
+                  (read64 q42 (lit 0x0) (fun (y44 : V) =>
+                    lt (lit 0x7fffffffffffffff) y44
+                    (let rc142 := wrap (lit 0x0) (lit 0x16);
+                    ret rc142)
+                    (eq n28 (lit 0x0)
+                      (empty a p flags src)
+                      (sealedTarget p q42 n28 flags src dst34 x y44 data))))))))
+              (let rc142 := wrap (lit 0x0) (lit 0x16);
+              ret rc142))))))
+        (let rc142 := wrap (lit 0x0) (lit 0x16);
+        ret rc142)))))))
+
+# pipeMove / sealedTarget
+def JPMs2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (PayloadChannel : V -> (V -> R) -> R)
+    (emitBytes : V -> V -> V -> (V -> R) -> R)
+    (fdResize : V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (pipeMin : V -> V -> (V -> R) -> R)
+    (storageSlot : V -> V -> (V -> R) -> R)
+    (sink : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sealedTarget regular : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (empty : V -> V -> V -> V -> R)
+    (block : V -> V -> R)
+    (writer distinct : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p q n flags src dst x y data : V) : R :=
+  memWrite dst (fun (status : V) => eq status (lit 0x0)
+    (pipeMin n (lit 0x100000) (fun (n47 : V) =>
+      let room48 := sat (lit 0x4000000) y;
+      eq room48 (lit 0x0)
+      (let rc151 := wrap (lit 0x0) (lit 0x1b);
+      ret rc151)
+      (pipeMin n47 room48 (fun (n50 : V) =>
+        read64 dst (lit 0x10) (fun (room51 : V) =>
+        let tmp52 := plus y n50;
+        lt room51 tmp52
+        (fdResize dst tmp52 (fun (rc54 : V) =>
+          eq rc54 (lit 0x0)
+          (regular p q n50 flags src dst x y data)
+          (ret rc54)))
+        (regular p q n50 flags src dst x y data)))))) (ret status))
+
+# pipeMove / regular
+def JPMr (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (PayloadChannel : V -> (V -> R) -> R)
+    (emitBytes : V -> V -> V -> (V -> R) -> R)
+    (fdResize : V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (pipeMin : V -> V -> (V -> R) -> R)
+    (storageSlot : V -> V -> (V -> R) -> R)
+    (sink : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sealedTarget regular : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (empty : V -> V -> V -> V -> R)
+    (block : V -> V -> R)
+    (writer distinct : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p q n flags src dst x y data : V) : R :=
+  read64 dst (lit 0x8) (fun (out57 : V) =>
+  let out58 := plus out57 y;
+  kCopy out58 data n (fun (ignored59 : V) =>
+  let tmp60 := plus y n;
+  write64 q (lit 0x0) tmp60 (
+  commit p n flags src x)))
+
+# pipeMove / commit
+def JPMc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (PayloadChannel : V -> (V -> R) -> R)
+    (emitBytes : V -> V -> V -> (V -> R) -> R)
+    (fdResize : V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (pipeMin : V -> V -> (V -> R) -> R)
+    (storageSlot : V -> V -> (V -> R) -> R)
+    (sink : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sealedTarget regular : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (empty : V -> V -> V -> V -> R)
+    (block : V -> V -> R)
+    (writer distinct : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p n flags src x : V) : R :=
+  eq p (lit 0x0)
+  (let tmp103 := band flags (lit 0x10);
+  eq tmp103 (lit 0x0)
+  (let x105 := plus x n;
+    rem x105 (lit 0x10000) (fun (x106 : V) =>
+    read64 src (lit 0x8) (fun (used107 : V) =>
+    let consumed := write64 src (lit 0x0) x106 (write64 src (lit 0x8) (sat used107 n) (ret n));
+    lt (lit 0xf000) used107 (read64 src (lit 0x28) (fun (gen : V) =>
+      write64 src (lit 0x28) (plus gen (lit 0x1)) consumed)) consumed)))
+  (ret n))
+  (let x99 := plus x n;
+    write64 p (lit 0x0) x99 (
+    ret n))
+
+# pipeMove / empty
+def JPMe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (PayloadChannel : V -> (V -> R) -> R)
+    (emitBytes : V -> V -> V -> (V -> R) -> R)
+    (fdResize : V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (pipeMin : V -> V -> (V -> R) -> R)
+    (storageSlot : V -> V -> (V -> R) -> R)
+    (sink : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sealedTarget regular : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (empty : V -> V -> V -> V -> R)
+    (block : V -> V -> R)
+    (writer distinct : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a p flags src : V) : R :=
+  eq p (lit 0x0)
+  (read64 src (lit 0x18) (fun (peer115 : V) =>
+    eq peer115 (lit 0x0)
+    (ret (lit 0x0))
+    (read64 a (lit 0x10) (fun (tmp117 : V) =>
+      block tmp117 flags))))
+  (ret (lit 0x0))
+
+# pipeMove / block
+def JPMb (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (PayloadChannel : V -> (V -> R) -> R)
+    (emitBytes : V -> V -> V -> (V -> R) -> R)
+    (fdResize : V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (pipeMin : V -> V -> (V -> R) -> R)
+    (storageSlot : V -> V -> (V -> R) -> R)
+    (sink : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sealedTarget regular : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (empty : V -> V -> V -> V -> R)
+    (block : V -> V -> R)
+    (writer distinct : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (tmp flags : V) : R :=
+  let tmp122 := band tmp (lit 0x800);
+  eq tmp122 (lit 0x0)
+  (let tmp124 := band flags (lit 0x2);
+    eq tmp124 (lit 0x0)
+    (ret (lit 0xfffffffffffff000))
+    (let rc130 := wrap (lit 0x0) (lit 0xb);
+    ret rc130))
+  (let rc130 := wrap (lit 0x0) (lit 0xb);
+  ret rc130)
+
+# pipeVector
+def PPV (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdIO : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fd vec count flags : V) : R :=
+  let flags0 := band flags (lit 0xffffffff);
+  lt (lit 0xf) flags0
+  (let rc25 := wrap (lit 0x0) (lit 0x16);
+  ret rc25)
+  (fdEntry fd (fun (d2 : V) =>
+    eq d2 (lit 0x0)
+    (let rc22 := wrap (lit 0x0) (lit 0x9);
+    ret rc22)
+    (read64 d2 (lit 0x18) (fun (kind4 : V) =>
+      let input := (lt flags0 (lit 0x8)
+      (fdIO d2 (lit 0x13) vec count (lit 0x0) (fun (rc11 : V) =>
+        eq rc11 (lit 0xfffffffffffff000)
+        (let tmp13 := band flags0 (lit 0x2);
+          eq tmp13 (lit 0x0)
+          (ret rc11)
+          (let rc15 := wrap (lit 0x0) (lit 0xb);
+            ret rc15))
+        (ret rc11)))
+      (let rc19 := wrap (lit 0x0) (lit 0x5f);
+      ret rc19));
+      let output := (lt flags0 (lit 0x8)
+          (fdIO d2 (lit 0x14) vec count (lit 0x0) (fun (rc11 : V) =>
+            eq rc11 (lit 0xfffffffffffff000)
+            (let tmp13 := band flags0 (lit 0x2);
+              eq tmp13 (lit 0x0)
+              (ret rc11)
+              (let rc15 := wrap (lit 0x0) (lit 0xb);
+                ret rc15))
+            (ret rc11)))
+          (let rc19 := wrap (lit 0x0) (lit 0x5f);
+          ret rc19));
+      let bad := ret (wrap (lit 0x0) (lit 0x9));
+      eq kind4 (lit 0x5) input (eq kind4 (lit 0x6) output
+        (eq kind4 (lit 0x17) (read64 d2 (lit 0x10) (fun (f : V) =>
+          let mode := band f (lit 0x200003);
+          eq mode (lit 0x0) input (lt (lit 0x2) mode bad output))) bad))))))
+
+# pipeMove / writer
+def JPMw (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (PayloadChannel : V -> (V -> R) -> R)
+    (emitBytes : V -> V -> V -> (V -> R) -> R)
+    (fdResize : V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (pipeMin : V -> V -> (V -> R) -> R)
+    (storageSlot : V -> V -> (V -> R) -> R)
+    (sink : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sealedTarget regular : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (empty : V -> V -> V -> V -> R)
+    (block : V -> V -> R)
+    (writer distinct : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a b p q n flags src x data : V) : R :=
+  eq q (lit 0x0)
+    (read64 b (lit 0x8) (fun (dst : V) =>
+      eq src dst (ret (wrap (lit 0x0) (lit 0x16)))
+        (distinct a b p n flags src dst x data)))
+    (ret (wrap (lit 0x0) (lit 0x1d)))
+
+# pipeMove / distinct
+def JPMd (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (PayloadChannel : V -> (V -> R) -> R)
+    (emitBytes : V -> V -> V -> (V -> R) -> R)
+    (fdResize : V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (pipeMin : V -> V -> (V -> R) -> R)
+    (storageSlot : V -> V -> (V -> R) -> R)
+    (sink : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sealedTarget regular : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (empty : V -> V -> V -> V -> R)
+    (block : V -> V -> R)
+    (writer distinct : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a b p n flags src dst x data : V) : R :=
+    (eq n (lit 0x0)
+      (empty a p flags src)
+      (read64 dst (lit 0x10) (fun (peer81 : V) =>
+        eq peer81 (lit 0x0)
+        (let rc136 := wrap (lit 0x0) (lit 0x20);
+        ret rc136)
+        (read64 dst (lit 0x8) (fun (used83 : V) =>
+          let room84 := sat (lit 0x10000) used83;
+          eq room84 (lit 0x0)
+          (read64 b (lit 0x10) (fun (tmp120 : V) =>
+          block tmp120 flags))
+          (read64 dst (lit 0x0) (fun (y86 : V) =>
+            let y87 := plus y86 used83;
+            rem y87 (lit 0x10000) (fun (y88 : V) =>
+            let tmp89 := sat (lit 0x10000) y88;
+            pipeMin room84 tmp89 (fun (room90 : V) =>
+            pipeMin n room90 (fun (n91 : V) =>
+            let out92 := plus dst (lit 0x30);
+            let out93 := plus out92 y88;
+            kCopy out93 data n91 (fun (ignored94 : V) =>
+            read64 dst (lit 0x20) (fun (gen : V) =>
+            write64 dst (lit 0x20) (plus gen (lit 0x1)) (
+            let used95 := plus used83 n91;
+            write64 dst (lit 0x8) used95 (
+            commit p n91 flags src x))))))))))))))

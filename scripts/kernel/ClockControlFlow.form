@@ -1,0 +1,52 @@
+import Words
+
+# platformClockAdjust
+def PPCA (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ticks : (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (wall : (V -> R) -> R) (id p : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let size := lit 0xd0;
+  let fail := fun (n : V) => ret (wrap z n);
+  let fault := fail (lit 0xe);
+  let invalid := fail (lit 0x16);
+  let denied := fail one;
+  let unsupported := fail (lit 0x5f);
+  let check := fun (access : V) (next : R) => probe p size access (fun (ok : V) => eq ok z fault next);
+  let tick := lit 0x2710;
+  let emit := fun (mode sec sub : V) => clear p size (fun (ignored : V) =>
+    write32 p z mode (write32 p (lit 0x28) (lit 0x40)
+    (write64 p (lit 0x38) tick (write64 p (lit 0x48) sec
+    (write64 p (lit 0x50) (mul sub tick) (write64 p (lit 0x58) tick (ret (lit 0x5))))))));
+  let query := fun (mode : V) => check one (wall (fun (sec : V) => eq sec z unsupported
+    (ticks (fun (t : V) => rem t (lit 0x64) (emit mode sec)))));
+  let realtime := read32 p z (fun (mode : V) => eq mode z (query mode)
+    (eq (band mode (lit 0x8000)) z denied (eq (band mode one) z invalid
+    (eq mode (lit 0xa001) (query mode) denied))));
+  check z (eq id z realtime (eq id (lit 0xa) invalid (lt id (lit 0xc) unsupported
+    (lt id (lit 0x80000000) invalid unsupported))))
+
+# platformClockSet
+def PPCS (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (nr a b : V) : R :=
+  let z := lit 0x0;
+  let fail := fun (n : V) => ret (wrap z n);
+  let fault := fail (lit 0xe);
+  let invalid := fail (lit 0x16);
+  let denied := fail (lit 0x1);
+  let check := fun (p n : V) (next : R) => probe p n z (fun (ok : V) => eq ok z fault next);
+  let seconds := fun (p : V) => read64 p z (fun (s : V) => lt s (lit 0x1ed5d7404) denied invalid);
+  let time := fun (p limit : V) (next : R) => check p (lit 0x10)
+    (read64 p (lit 0x8) (fun (sub : V) => lt sub limit next invalid));
+  let finish := eq a z denied (seconds a);
+  let zone := eq b z finish (check b (lit 0x8) finish);
+  eq nr (lit 0xa4) (eq a z zone (time a (lit 0xf4240) zone))
+    (eq (band a (lit 0xffffffff)) z (time b (lit 0x3b9aca00) (seconds b)) invalid)

@@ -1,0 +1,145 @@
+import GroupIndexLaw
+
+system implements Architecture
+# Serialized registration. Vnodes are stable, rows reusable. Only the
+# registrar may install a directory or its synthetic children here.
+space cgRows 8192
+
+proc cgFind dir
+local row limit v
+row = addr cgRows
+limit = row + 8192
+scan:
+if row == limit goto miss
+v = load64 row
+if v == dir goto found
+row = row + 64
+goto scan
+found:
+return row
+miss:
+return 0
+end
+
+# A nonempty cell denotes an installed child, even during rollback.
+proc cgErase row
+local cell limit node path slot
+cell = row + 8
+limit = row + 48
+walk:
+if cell == limit goto finish
+node = load64 cell
+if node == 0 goto next
+path = load64 node
+slot = call nsSlot path
+store64 slot 1
+store64 node 0
+store64 cell 0
+next:
+cell = cell + 8
+goto walk
+finish:
+store64 row 0
+return 0
+end
+
+# The supplied vnode (or null) is kernel-owned. Never trust its data
+# as a cell pointer until both the range and role have been checked.
+proc cgInspect node mode
+local path cell base limit delta role x row dir
+if node == 0 goto bad
+path = load64 node
+if path == 0 goto bad
+cell = load64 node 8
+base = addr cgRows
+if cell < base goto bad
+limit = base + 8192
+if cell >= limit goto bad
+delta = cell - base
+x = delta & 7
+if x != 0 goto bad
+role = delta & 63
+if role == 0 goto bad
+if role >= 48 goto bad
+x = load64 cell
+if x != node goto bad
+row = cell - role
+dir = load64 row
+if dir == 0 goto bad
+path = load64 dir
+if path == 0 goto bad
+if row != base goto valid
+if role == 24 goto bad
+if role == 40 goto bad
+dir = 0
+valid:
+if mode != 0 goto key
+x = role >> 3
+x = x + 23
+return x
+key:
+return dir
+bad:
+if mode != 0 goto invalid
+return 0
+invalid:
+return 0xffffffffffffffff
+end
+
+proc cgPrune dir
+local row p limit name child path x
+row = call cgFind dir
+if row == 0 goto denied
+p = addr cgRows
+if row == p goto busy
+x = call cgBusy dir
+if x != 0 goto busy
+name = load64 dir
+limit = p + 8192
+scan:
+if p == limit goto erase
+child = load64 p
+if child == 0 goto next
+if child == dir goto next
+path = load64 child
+x = call nsInside name path
+if x != 0 goto busy
+next:
+p = p + 64
+goto scan
+erase:
+x = call cgErase row
+return x
+busy:
+return 0xfffffffffffffff0
+denied:
+return 0xffffffffffffffff
+end
+
+# Raw lookup includes O_PATH. Only a nonempty installed row grants
+# permission to read a vnode, never a descriptor's arbitrary payload.
+proc cgTarget fd
+local uid desc kind node row base name
+uid = call imageUid
+if uid != 0 goto denied
+if fd >= 0x100000000 goto bad
+desc = call fdLookup fd
+if desc == 0 goto bad
+kind = load64 desc 24
+if kind != 0 goto bad
+node = load64 desc
+if node == 0 goto bad
+row = call cgFind node
+if row == 0 goto bad
+name = load64 node
+if name == 0 goto bad
+base = addr cgRows
+if row == base goto root
+return node
+root:
+return 0
+bad:
+return 0xfffffffffffffff7
+denied:
+return 0xffffffffffffffff
+end

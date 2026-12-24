@@ -31,7 +31,7 @@ def HandoffLaw : Prop :=
     (resume : forall (k : V -> R), (forall (s : V), live (k s)) -> live (read64 arena (lit 0x40) k))
     (clean : forall (s : V), live (eq s (lit 0x0) (read64 arena (lit 0x38) ret)
       (halt (lit 0x7d) (fun (h : V) => ret (lit 0x0))))),
-    before (Plan_taskHandoff V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    before (P_taskHandoff V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 store out halt switch arena root i)
 
 theorem HandoffChecked : HandoffLaw :=
@@ -85,6 +85,8 @@ def HandoffTurnLaw : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (poll : V -> (V -> R) -> R)
+    (fifo : V -> (V -> R) -> R)
+    (interrupt : V -> (V -> R) -> R)
     (budget : (V -> R) -> R)
     (idle : (V -> R) -> R)
     (clock : (V -> R) -> R)
@@ -92,7 +94,7 @@ def HandoffTurnLaw : Prop :=
     (slot : V -> (V -> R) -> R)
     (complete : V -> V -> (V -> R) -> R)
     (handoff : V -> (V -> R) -> R)
-    (restore : V -> V -> (V -> R) -> R)
+    (restore retire : V -> V -> (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R)
     (self : (V -> R) -> R)
     (jsweep jscan : V -> V -> R)
@@ -102,9 +104,9 @@ def HandoffTurnLaw : Prop :=
     (tasks frame index : V)
     (P : R -> Prop)
     (step : P (handoff index (fun (incoming : V) => jscan frame incoming))),
-    P (Plan_taskSchedule_sweep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-      quot rem read8 read16 read32 read64 write8 write16 write32 store poll budget idle clock
-      syscall slot complete handoff restore save self jsweep jscan jnext jactive jskip tasks frame index)
+    P (JTSs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store poll fifo budget clock
+      syscall idle interrupt slot complete handoff restore retire save self jsweep jscan jnext jactive jskip tasks frame index)
 
 theorem HandoffTurnChecked : HandoffTurnLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -113,6 +115,8 @@ theorem HandoffTurnChecked : HandoffTurnLaw :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (poll : V -> (V -> R) -> R)
+    (fifo : V -> (V -> R) -> R)
+    (interrupt : V -> (V -> R) -> R)
     (budget : (V -> R) -> R)
     (idle : (V -> R) -> R)
     (clock : (V -> R) -> R)
@@ -120,7 +124,7 @@ theorem HandoffTurnChecked : HandoffTurnLaw :=
     (slot : V -> (V -> R) -> R)
     (complete : V -> V -> (V -> R) -> R)
     (handoff : V -> (V -> R) -> R)
-    (restore : V -> V -> (V -> R) -> R)
+    (restore retire : V -> V -> (V -> R) -> R)
     (save : V -> V -> (V -> R) -> R)
     (self : (V -> R) -> R)
     (jsweep jscan : V -> V -> R)
@@ -153,7 +157,7 @@ def HandoffSeedLaw : Prop :=
     (fresh : forall (p : V) (k : V -> R), (forall (ok : V), F (k ok)) -> U (random p (lit 0x10) k))
     (checked : forall (ok : V), F (eq ok (lit 0x1) (enter frame (fun (v : V) => ret (lit 0x0)))
       (halt (lit 0x7e) (fun (v : V) => ret (lit 0x0))))),
-    P (Plan_kBegin V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    P (P_kBegin V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 store out random enter halt save self arena context frame)
 
 theorem HandoffSeedChecked : HandoffSeedLaw :=
@@ -199,7 +203,7 @@ def HandoffExitLaw : Prop :=
     (on : forall (k : V -> R), P (k (lit 0x1)) -> P (read64 arena (lit 0x30) k))
     (paired : forall (a b : R), P a -> P (eq (lit 0x1) (lit 0x1) a b))
     (retire : P (store arena (lit 0x40) (plus (band status (lit 0xff)) (lit 0x1)) (ret (lit 0x0)))),
-    P (Plan_kFinish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    P (P_kFinish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 store halt arena status)
 
 theorem HandoffExitChecked : HandoffExitLaw :=
@@ -227,7 +231,7 @@ def HandoffRetireLaw : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (sweepFiles : V -> (V -> R) -> R)
+    (discard expire sweepFiles abort : V -> (V -> R) -> R)
     (wake : V -> V -> V -> V -> (V -> R) -> R)
     (exitKernel : V -> (V -> R) -> R)
     (switchRoot : V -> (V -> R) -> R)
@@ -251,9 +255,9 @@ def HandoffRetireLaw : Prop :=
     (finish : forall (v : V) (k : V -> R), (forall (r : V), P (k r)) -> P (exitKernel v k))
     (split : forall (a b : V) (x y : R), P x -> P y -> P (eq a b x y))
     (bound : forall (a b : V) (x y : R), P x -> P y -> P (lt a b x y)),
-    P (Plan_taskRetire_next V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    P (JTRn V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 store
-      sweepFiles wake exitKernel switchRoot robust notify dropSpace alone slot publish release self canAccess
+      discard expire sweepFiles abort wake exitKernel switchRoot robust notify dropSpace alone slot publish release self canAccess
       jalone jgroup jscan jnext tls boot leader pid status index)
 
 theorem HandoffRetireChecked : HandoffRetireLaw :=
@@ -262,7 +266,7 @@ theorem HandoffRetireChecked : HandoffRetireLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (sweepFiles : V -> (V -> R) -> R)
+    (discard expire sweepFiles abort : V -> (V -> R) -> R)
     (wake : V -> V -> V -> V -> (V -> R) -> R)
     (exitKernel : V -> (V -> R) -> R)
     (switchRoot : V -> (V -> R) -> R)
@@ -295,7 +299,7 @@ theorem HandoffRetireChecked : HandoffRetireLaw :=
   let leave := eq why (lit 0x0) (exitKernel clean after) (exitKernel cause after);
   let retire := split why (lit 0x0) (exitKernel clean after) (exitKernel cause after)
     (finish clean after (fun (r : V) => yield)) (finish cause after (fun (r : V) => yield));
-  bound next (lit 0x40) (jscan leader pid status next) (eq pid (lit 0x1) leave handoff)
+  bound next (lit 0x100) (jscan leader pid status next) (eq pid (lit 0x1) leave handoff)
     step (split pid (lit 0x1) leave handoff retire yield)
 
 # The same terminal symbol at syscall completion goes to the switch cut,
@@ -309,7 +313,7 @@ def HandoffCompletionLaw : Prop :=
     (pipe : V -> (V -> R) -> R) (self : (V -> R) -> R) (frame : V)
     (P : R -> Prop) (pick : forall (k : V -> R), (forall (t : V), P (k t)) -> P (self k))
     (match : forall (v : V) (a b : R), P a -> P (eq v v a b)) (switch : P (ret (lit 0x1))),
-    P (Plan_taskComplete V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    P (PTC2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 store pipe self frame (lit 0xffffffffffffefff))
 
 theorem HandoffCompletionChecked : HandoffCompletionLaw :=

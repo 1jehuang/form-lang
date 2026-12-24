@@ -1,0 +1,120 @@
+import Words
+
+# attrInput
+def PAI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (scan : V -> V -> V -> R) (buf size : V) : R :=
+  let z := lit 0x0;
+  probe buf size z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
+    (eq size (lit 0x4) (read32 buf z (fun (x : V) => eq x (lit 0x40) (ret (lit 0x1))
+      (eq x z (ret z) (ret (wrap z (lit 0x5f)))))) (scan buf size (lit 0x18))))
+
+# attrInput / scan
+def JAIs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (scan : V -> V -> V -> R) (buf size pos : V) : R :=
+  let z := lit 0x0;
+  let no := ret (wrap z (lit 0x5f));
+  lt pos size (read8 (plus buf pos) z (fun (x : V) => eq x z (scan buf size (plus pos (lit 0x1))) (ret (wrap z (lit 0x7)))))
+    (read32 buf (lit 0x8) (fun (a : V) => eq a z (read64 buf (lit 0x10) (fun (b : V) => eq b z
+      (read64 buf z (fun (x : V) => eq x (lit 0x80) (ret (lit 0x1)) (eq x z (ret z) no))) no)) no))
+
+# attrNode
+def PAN (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (atNode : V -> (V -> R) -> R) (zero inside : V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (event : V -> V -> (V -> R) -> R)
+    (bits root state node buf size action : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret (wrap z (lit 0x5f));
+  let output := fun (x : V) => zero buf size (fun (ignored : V) => write32 buf z x (ret z));
+  let ready := fun (i : V) =>
+    let p := plus bits (shr i (lit 0x3));
+    let mask := shl one (band i (lit 0x7));
+    read8 p z (fun (old : V) =>
+      let bit := band old mask;
+      eq action (lit 0x2) (probe buf size one (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
+        (eq bit z (output bit) (eq size (lit 0x4) (output (lit 0x40)) (output (lit 0x80))))))
+        (write8 p z (bor (band old (bxor mask (lit 0xff))) (mul mask action)) (event node (lit 0x4) (fun (ignored : V) => ret z))));
+  eq node z no (read64 node (lit 0x28) (fun (n : V) => lt (lit 0x10000) n no
+    (read64 state (lit 0x28) (fun (limit : V) => lt limit n
+      (let i := sat n one;
+       atNode i (fun (v : V) => eq v node (read64 node z (fun (path : V) => eq path z no
+         (inside root path (fun (hit : V) => eq hit z (read64 node (lit 0x20) (fun (mode : V) =>
+           let kind := band mode (lit 0xf000);
+           eq kind (lit 0x4000) (ready i) (eq kind (lit 0x8000) (ready i) no))) no)))) no)) no)) ))
+
+# attrTarget
+def PAT2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apply : V -> V -> V -> V -> (V -> R) -> R) (lookup : V -> (V -> R) -> R)
+    (cwd : (V -> R) -> R) (link : V -> V -> V -> (V -> R) -> R) (find : V -> (V -> R) -> R)
+    (follow probe : V -> V -> V -> (V -> R) -> R) (state fd path flags buf size action : V) : R :=
+  let z := lit 0x0;
+  let fail := fun (e : V) => ret (wrap z e);
+  let run := fun (node : V) => apply node buf size action (fun (rc : V) => ret rc);
+  let byName := fun (p : V) => find p (fun (n : V) => eq n z (fail (lit 0x2)) (run n));
+  let resolved := fun (p : V) => eq p z (read64 state (lit 0x40) fail) (byName p);
+  let resolve := eq (band flags (lit 0x100)) z (follow fd path z resolved) (link fd path z resolved);
+  let empty := eq fd (lit 0xffffff9c) (cwd byName) (lookup fd (fun (d : V) => eq d z (fail (lit 0x9))
+    (read64 d (lit 0x18) (fun (k : V) => eq k z (read64 d z run) (fail (lit 0x5f))))));
+  eq (band flags (lit 0x1000)) z resolve (eq path z empty (probe path (lit 0x1) z (fun (ok : V) =>
+    eq ok z (fail (lit 0xe)) (read8 path z (fun (c : V) => eq c z empty resolve)))))
+
+# attrGuard
+def PAG2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (input : V -> V -> (V -> R) -> R) (target : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (nr fd path flags buf size : V) : R :=
+  let z := lit 0x0;
+  let bad := ret (wrap z (lit 0x16));
+  let run := fun (a : V) => target fd path flags buf size a (fun (rc : V) => ret rc);
+  eq (band flags (lit 0xffffeeff)) z
+    (lt (lit 0x1000) size (ret (wrap z (lit 0x7))) (lt size (lit 0x18) bad
+      (eq nr (lit 0x1d4) (run (lit 0x2)) (eq nr (lit 0x1d5)
+        (input buf size (fun (a : V) => lt (lit 0x1) a (ret a) (run a))) bad)))) bad
+
+# attrCall
+def PAC4 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (guard : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (frame : V) : R :=
+  read64 frame (lit 0x70) (fun (nr : V) => read64 frame (lit 0x48) (fun (fd : V) =>
+    read64 frame (lit 0x50) (fun (path : V) => read64 frame (lit 0x38) (fun (flags : V) =>
+      read64 frame (lit 0x58) (fun (buf : V) => read64 frame (lit 0x28) (fun (size : V) =>
+        guard nr (band fd (lit 0xffffffff)) path flags buf size (fun (rc : V) => ret rc)))))))
+
+# attrCtl
+def PAC5 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (input : V -> V -> (V -> R) -> R) (apply : V -> V -> V -> V -> (V -> R) -> R)
+    (desc request arg : V) : R :=
+  let z := lit 0x0;
+  let no := ret (wrap z (lit 0x19));
+  let req := band request (lit 0xffffffff);
+  eq desc z (ret (wrap z (lit 0x9))) (read64 desc (lit 0x18) (fun (kind : V) => eq kind z
+    (read64 desc z (fun (p : V) =>
+      let run := fun (a : V) => apply p arg (lit 0x4) a (fun (rc : V) => ret rc);
+      eq req (lit 0x80086601) (run (lit 0x2)) (eq req (lit 0x40086602)
+        (input arg (lit 0x4) (fun (a : V) => lt (lit 0x1) a (ret a) (run a))) no))) no))

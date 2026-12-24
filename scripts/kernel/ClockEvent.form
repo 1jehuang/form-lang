@@ -1,0 +1,196 @@
+import ClockEventLaw
+import Frame
+
+system implements Architecture
+# Serialized process timers. Owner (zero means free), due/interval in
+# timerSnapshot layout, generation, clock. Low eight id bits select slot.
+space ceSlots 10240
+
+proc clockExit pid
+local p stop owner
+p = addr ceSlots
+stop = p + 10240
+scan:
+owner = load64 p
+if owner != pid goto next
+store64 p 0
+next:
+p = p + 40
+if p < stop goto scan
+return 0
+end
+
+proc ceNew pid kind event out
+local r p i
+if kind > 1 goto invalid
+if event == 0 goto unsupported
+r = call userOk event 64 0
+if r == 0 goto fault
+r = load32 event 12
+if r == 0 goto unsupported
+if r == 4 goto unsupported
+if r != 1 goto invalid
+r = call userOk out 4 1
+if r == 0 goto fault
+p = addr ceSlots
+i = 0
+scan:
+r = load64 p
+if r == 0 goto found
+p = p + 40
+i = i + 1
+if i < 256 goto scan
+r = 0 -% 11
+return r
+found:
+r = load64 p 24
+r = r + 256
+r = r & 0x7fffff00
+store64 p r 24
+r = r + i
+store32 out r
+store64 p kind 32
+store64 p 0 8
+store64 p 0 16
+store64 p pid
+return 0
+unsupported:
+r = 0 -% 95
+return r
+invalid:
+r = 0 -% 22
+return r
+fault:
+r = 0 -% 14
+return r
+end
+
+proc ceFind pid id
+local p r
+p = addr ceSlots
+r = id & 255
+r = r * 40
+p = p + r
+r = load64 p
+if r != pid goto bad
+r = load64 p 24
+id = id & 0xffffff00
+if r != id goto bad
+return p
+bad:
+return 0
+end
+
+# Same fixed wall epoch and tick fraction as clock_gettime.
+proc ceNow p
+local kind now sec
+kind = load64 p 32
+now = call timerNow
+if kind == 1 goto done
+sec = call wallSeconds
+if sec == 0 goto unavailable
+if sec > 9223372036 goto cap
+sec = sec * 1000000000
+now = now % 1000000000
+now = now + sec
+if now > 0x7fffffffffffffff goto cap
+done:
+return now
+cap:
+return 0x7fffffffffffffff
+unavailable:
+return 0xffffffffffffffff
+end
+
+proc ceSet pid id frame flags
+local src out period due r p now
+# Linux consumes only TIMER_ABSTIME. Copy in before id lookup.
+flags = flags & 1
+src = load64 frame Frame_rdx
+out = load64 frame Frame_r10
+r = call userOk src 32 0
+if r == 0 goto fault
+period = call timerParse src
+src = src + 16
+due = call timerParse src
+if period > 0x7fffffffffffffff goto invalid
+if due > 0x7fffffffffffffff goto invalid
+p = call ceFind pid id
+if p == 0 goto invalid
+now = call ceNow p
+if now > 0x7fffffffffffffff goto unsupported
+if due != 0 goto active
+period = 0
+goto snapshot
+active:
+if flags == 1 goto snapshot
+due = due + now
+if due <= 0x7fffffffffffffff goto snapshot
+due = 0x7fffffffffffffff
+snapshot:
+if out == 0 goto arm
+r = call userOk out 32 1
+if r == 0 goto lateFault
+call timerSnapshot p now out
+arm:
+store64 p due 8
+store64 p period 16
+return 0
+# Late copy-out failure does not roll back a successful Linux timer_settime.
+lateFault:
+store64 p due 8
+store64 p period 16
+goto fault
+unsupported:
+r = 0 -% 95
+return r
+invalid:
+r = 0 -% 22
+return r
+fault:
+r = 0 -% 14
+return r
+end
+
+proc clockEvent frame
+local op pid id b p now r
+op = load64 frame Frame_rax
+pid = call taskPid
+id = load64 frame Frame_rdi
+id = id & 0xffffffff
+b = load64 frame Frame_rsi
+if op == 222 goto create
+if op == 223 goto set
+p = call ceFind pid id
+if p == 0 goto invalid
+if op == 226 goto remove
+# SIGEV_NONE never delivers a notification, hence no delivered overruns.
+if op == 225 goto done
+now = call ceNow p
+if now > 0x7fffffffffffffff goto unsupported
+if op != 224 goto unsupported
+r = call userOk b 32 1
+if r == 0 goto fault
+call timerSnapshot p now b
+return 0
+set:
+r = call ceSet pid id frame b
+return r
+remove:
+store64 p 0
+done:
+return 0
+create:
+p = load64 frame Frame_rdx
+r = call ceNew pid id b p
+return r
+invalid:
+r = 0 -% 22
+return r
+fault:
+r = 0 -% 14
+return r
+unsupported:
+r = 0 -% 95
+return r
+end

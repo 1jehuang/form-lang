@@ -3,11 +3,16 @@ system
 # its newc entry point. No guest bytes are ever executed. Write the accepted ABI.
 space fixtureInput 2097153
 space fixtureArena 16777216
-space arena 88
+space arena 128
+space linkPayload 4096
 space linkScratch 4096
 string fdNullPath "/dev/null"
 string fdRandomPath "/dev/urandom"
-string fdConsolePath "/dev/console"
+string fdBlockingRandom "/dev/random"
+string fdZeroPath "/dev/zero"
+string fdFullPath "/dev/full"
+string fixtureDev "/dev"
+string fixtureBin "/bin"
 space fixtureUsed 8
 machine .text
 machine .globl _start
@@ -45,17 +50,40 @@ bad:
 return 0
 end
 
-proc fdEntry x
-return 0
-end
-
-proc userOk a b c
-return 0
-end
-
-proc userText a b c
-return 0
-end
+# Non-boot imports are unreachable. Trap even on negative tests.
+machine .globl fk_0_taskSelf
+machine fk_0_taskSelf:
+machine .globl fk_1_cgBusy
+machine fk_1_cgBusy:
+machine .globl fk_1_cgLeader
+machine fk_1_cgLeader:
+machine .globl fk_1_fdLookup
+machine fk_1_fdLookup:
+machine .globl fk_1_taskAt
+machine fk_1_taskAt:
+machine .globl fk_2_kZero
+machine fk_2_kZero:
+machine .globl fk_2_nsExchange
+machine fk_2_nsExchange:
+machine .globl fk_2_watchEvent
+machine fk_2_watchEvent:
+machine .globl fk_3_guardAdmin
+machine fk_3_guardAdmin:
+machine .globl fk_3_nsMove
+machine fk_3_nsMove:
+machine .globl fk_3_rdHeader
+machine fk_3_rdHeader:
+machine .globl fk_3_rdLink
+machine fk_3_rdLink:
+machine .globl fk_3_rdName
+machine fk_3_rdName:
+machine .globl fk_3_userOk
+machine fk_3_userOk:
+machine .globl fk_3_userText
+machine fk_3_userText:
+machine .globl fk_4_mntEdge
+machine fk_4_mntEdge:
+machine ud2
 
 proc fixture
 local base p n room got image size state meta mode kind node actual
@@ -82,6 +110,9 @@ goto populate
 legacy:
 if got != 0 goto failure
 if meta != 0 goto failure
+# Tagged dispatch probes contain dummy root bytes, not nested archives.
+got = call archiveFormat image
+if got == 2 goto emit
 populate:
 got = call fsInit
 if got != 1 goto invalid
@@ -94,6 +125,21 @@ node = call fsNode p
 if node == 0 goto failure
 actual = load64 node 32
 kind = mode & 61440
+# Bootstrap /dev and an implicit parent created before its explicit
+# marker retain their original modes. All other markers must match.
+if kind != 16384 goto device
+got = addr fixtureDev
+got = call kStrEq p got
+if got == 0 goto parent
+mode = 0x416d
+goto exact
+parent:
+got = addr fixtureBin
+got = call kStrEq p got
+if got == 0 goto exact
+mode = 0x41ed
+goto exact
+device:
 if kind != 8192 goto exact
 mode = 0x21b6
 exact:

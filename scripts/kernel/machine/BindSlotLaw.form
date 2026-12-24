@@ -1,0 +1,122 @@
+import BindGlobalsFlow
+
+# A first-exact-match fold, independent of the branch layout. Thresholds
+# are 256 times strides 1536, 24, 256, 8, 8 and 32 respectively.
+
+def DGWidths : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bdPrefix : V -> V -> V -> (V -> R) -> R)
+    (bsSig bsFifo bsFx bsSem bsSm bsMq : V)
+    (name n size : V)
+    (accept : R -> Prop),
+  let endName := plus name n;
+  let yes := ret (lit 0x1);
+  let test := fun (key : V) (minimum : W64) (otherwise : R) =>
+    use_bdPrefix name endName key (fun (matched : V) =>
+      eq matched endName (lt size (lit minimum) (ret (lit 0x0)) yes) otherwise);
+  let table := test bsSig 0x60000 (test bsFifo 0x1800 (test bsFx 0x10000
+    (test bsSem 0x800 (test bsSm 0x800 (test bsMq 0x2000 yes)))));
+  forall (P : Prop), (accept table -> P) ->
+  accept (DGSlots V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bdPrefix bsSig bsFifo bsFx bsSem bsSm bsMq name n size) -> P
+
+theorem dgWidths : DGWidths :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bdPrefix : V -> V -> V -> (V -> R) -> R)
+    (bsSig bsFifo bsFx bsSem bsSm bsMq : V)
+    (name n size : V)
+    (accept : R -> Prop) (P : Prop) (consume : accept (DGSlots V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bdPrefix bsSig bsFifo bsFx bsSem bsSm bsMq name n size) -> P) => consume
+
+# Factor the declaration scanner into its three exits. In any interpretation
+# the BSS exit must sequence a successful parse, the post-parse cursor read,
+# and approval of this very symbol and span before resuming at .text.
+
+def DGSlotRoute : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bdPrefix : V -> V -> V -> (V -> R) -> R)
+    (use_bindSymbol : V -> V -> V -> (V -> R) -> R)
+    (use_bdLabel : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bdString : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (use_bdSpace : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (use_bdSlots : V -> V -> V -> (V -> R) -> R)
+    (use_bdLine : V -> V -> V -> (V -> R) -> R)
+    (use_bindText : V -> V -> (V -> R) -> R)
+    (use_bgText : V -> V -> V -> (V -> R) -> R)
+    (use_brLF : V -> (V -> R) -> R)
+    (use_bindWrite : V -> V -> V -> (V -> R) -> R)
+    (to_loop : V -> V -> V -> V -> V -> V -> R)
+    (to_next : V -> V -> V -> V -> V -> V -> R)
+    (to_finish : V -> V -> R)
+    (at_bdGlobal at_bdText at_bdMismatch at_bdError at_bsTwin at_bsDevice : V)
+    (in_ctx in_state in_p in_stop in_kind in_name : V)
+    (accept : R -> Prop),
+  let z := lit 0x0;
+  let reject := ret z;
+  let n := sat in_p in_name;
+  let advance := to_next in_ctx in_state in_p in_stop in_kind in_name;
+  let classify := fun (c : V) =>
+    let lower := lt c (lit 0x61) reject (lt (lit 0x7a) c reject advance);
+    let letter := lt c (lit 0x41) reject (lt (lit 0x5a) c lower advance);
+    let digit := eq in_p in_name reject advance;
+    eq c (lit 0x5f) advance (lt c (lit 0x30) reject (lt (lit 0x39) c letter digit));
+  let report := eq n z reject (lt (lit 0xff) n reject
+    (use_bindText at_bdError at_bdMismatch (fun (a : V) =>
+      use_bgText a in_name n (fun (b : V) => use_brLF b (fun (c : V) =>
+        use_bindWrite (lit 0x2) at_bdError (sat c at_bdError) (fun (r : V) => reject))))));
+  let literal := fun (start va : V) =>
+    use_bdString in_ctx in_state start in_stop va (fun (after : V) =>
+      eq after z report (to_finish after in_stop));
+  # Full-name matches require both exact extent and exact distance to RW end.
+  let portal := fun (va width : V) (resume : R) =>
+    let endName := plus in_name n;
+    read64 in_ctx (lit 0x50) (fun (rwEnd : V) =>
+      let require := fun (key : V) (bytes distance : W64) (other : R) =>
+        use_bdPrefix in_name endName key (fun (hit : V) =>
+          eq hit endName (eq width (lit bytes)
+            (eq (plus va (lit distance)) rwEnd resume reject) reject) other);
+      require at_bsTwin 0x4000 0x8030 (require at_bsDevice 0x4030 0x4030 resume));
+  let reserve := fun (start va : V) =>
+    use_bdSpace in_ctx in_state start in_stop va (fun (after : V) =>
+      eq after z reject (read64 in_state (lit 0x8) (fun (endVA : V) =>
+        use_bdSlots in_name n (sat endVA va) (fun (ok : V) =>
+          eq ok z reject (portal va (sat endVA va) (to_finish after in_stop))))));
+  let declare := use_bindSymbol in_ctx in_name n (fun (va : V) =>
+    eq va z reject (use_bdLabel (plus in_p (lit 0x1)) in_stop in_name n (fun (start : V) =>
+      eq start z reject (eq in_kind (lit 0x1) (reserve start va) (literal start va)))));
+  let scan := lt in_p in_stop (read8 in_p z (fun (c : V) =>
+    eq c (lit 0xa) declare (classify c))) reject;
+  forall (P : Prop), (accept scan -> P) ->
+  accept (DGDecll V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bdPrefix use_bindSymbol use_bdLabel use_bdString use_bdSpace use_bdSlots use_bdLine use_bindText use_bgText use_brLF use_bindWrite to_loop to_next to_finish at_bdGlobal at_bdText at_bdMismatch at_bdError at_bsTwin at_bsDevice in_ctx in_state in_p in_stop in_kind in_name) -> P
+
+theorem dgSlotRoute : DGSlotRoute :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bdPrefix : V -> V -> V -> (V -> R) -> R)
+    (use_bindSymbol : V -> V -> V -> (V -> R) -> R)
+    (use_bdLabel : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bdString : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (use_bdSpace : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (use_bdSlots : V -> V -> V -> (V -> R) -> R)
+    (use_bdLine : V -> V -> V -> (V -> R) -> R)
+    (use_bindText : V -> V -> (V -> R) -> R)
+    (use_bgText : V -> V -> V -> (V -> R) -> R)
+    (use_brLF : V -> (V -> R) -> R)
+    (use_bindWrite : V -> V -> V -> (V -> R) -> R)
+    (to_loop : V -> V -> V -> V -> V -> V -> R)
+    (to_next : V -> V -> V -> V -> V -> V -> R)
+    (to_finish : V -> V -> R)
+    (at_bdGlobal at_bdText at_bdMismatch at_bdError at_bsTwin at_bsDevice : V)
+    (in_ctx in_state in_p in_stop in_kind in_name : V)
+    (accept : R -> Prop) (P : Prop) (consume : accept (DGDecll V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bdPrefix use_bindSymbol use_bdLabel use_bdString use_bdSpace use_bdSlots use_bdLine use_bindText use_bgText use_brLF use_bindWrite to_loop to_next to_finish at_bdGlobal at_bdText at_bdMismatch at_bdError at_bsTwin at_bsDevice in_ctx in_state in_p in_stop in_kind in_name) -> P) => consume

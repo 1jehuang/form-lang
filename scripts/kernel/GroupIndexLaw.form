@@ -1,0 +1,292 @@
+import GroupIndexFlow
+
+# Predicate transfer for arbitrary effects and loop continuations. Each
+# specification exposes only the operations allowed on that segment.
+def CIFRule (V R : Type1)
+    (lit : W64 -> V)
+    (plus : V -> V -> V)
+    (step : V -> V -> V -> R)
+    (base dir : V) : R :=
+  step dir base (plus base (lit 0x2000))
+
+def CIFLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> R) (base dir : V) (P : R -> Prop),
+  P (CIFRule V R lit plus step base dir) ->
+  P (CIF V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 step base dir)
+
+theorem CIFChecked : CIFLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> R) (base dir : V) (P : R -> Prop)
+    (h : P (CIFRule V R lit plus step base dir)) => h
+
+def CIFStepRule (V R : Type1)
+    (lit : W64 -> V)
+    (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (plus : V -> V -> V)
+    (read64 : V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> R)
+    (dir row limit : V) : R :=
+  let visit := fun (owner : V) => eq owner dir (ret row) (step dir (plus row (lit 0x40)) limit);
+  eq row limit (ret (lit 0x0)) (read64 row (lit 0x0) visit)
+
+def CIFStepLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> R) (base dir row limit : V) (P : R -> Prop),
+  P (CIFStepRule V R lit ret eq plus read64 step dir row limit) ->
+  P (CIFStep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 step base dir row limit)
+
+theorem CIFStepChecked : CIFStepLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> R) (base dir row limit : V) (P : R -> Prop)
+    (h : P (CIFStepRule V R lit ret eq plus read64 step dir row limit)) => h
+
+def CIERule (V R : Type1)
+    (lit : W64 -> V)
+    (plus : V -> V -> V)
+    (step : V -> V -> V -> R)
+    (row : V) : R :=
+  step row (plus row (lit 0x8)) (plus row (lit 0x30))
+
+def CIELaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (step : V -> V -> V -> R) (row : V) (P : R -> Prop),
+  P (CIERule V R lit plus step row) ->
+  P (CIE V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 slot step row)
+
+theorem CIEChecked : CIELaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (step : V -> V -> V -> R) (row : V) (P : R -> Prop)
+    (h : P (CIERule V R lit plus step row)) => h
+
+def CIEStepRule (V R : Type1)
+    (lit : W64 -> V)
+    (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (plus : V -> V -> V)
+    (read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R)
+    (step : V -> V -> V -> R)
+    (row cell limit : V) : R :=
+  let zero := lit 0x0;
+  let clear := fun (ptr : V) => write64 ptr zero zero;
+  let advance := step row (plus cell (lit 0x8)) limit;
+  let remove := fun (file : V) => read64 file zero (fun (name : V) =>
+    slot name (fun (entry : V) => write64 entry zero (lit 0x1) (clear file (clear cell advance))));
+  eq cell limit (clear row (ret zero))
+    (read64 cell zero (fun (file : V) => eq file zero advance (remove file)))
+
+def CIEStepLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (step : V -> V -> V -> R) (row cell limit : V) (P : R -> Prop),
+  P (CIEStepRule V R lit ret eq plus read64 write64 slot step row cell limit) ->
+  P (CIEStep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 slot step row cell limit)
+
+theorem CIEStepChecked : CIEStepLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (step : V -> V -> V -> R) (row cell limit : V) (P : R -> Prop)
+    (h : P (CIEStepRule V R lit ret eq plus read64 write64 slot step row cell limit)) => h
+
+def CIIRule (V R : Type1)
+    (lit : W64 -> V)
+    (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat band shr : V -> V -> V)
+    (read64 : V -> V -> (V -> R) -> R)
+    (base node mode : V) : R :=
+  let zero := lit 0x0;
+  let answer := fun (tag key : V) => eq mode zero (ret tag) (ret key);
+  let reject := answer zero (lit 0xffffffffffffffff);
+  let live := fun (v : V) (yes : R) => eq v zero reject
+    (read64 v zero (fun (name : V) => eq name zero reject yes));
+  let identify := fun (cell offset : V) =>
+    let group := sat cell offset;
+    let emit := answer (plus (shr offset (lit 0x3)) (lit 0x17));
+    let except := fun (n : W64) => eq offset (lit n) reject;
+    let root := except 0x18 (except 0x28 (emit zero));
+    let resolve := read64 group zero (fun (owner : V) =>
+      live owner (eq group base root (emit owner)));
+    read64 cell zero (fun (back : V) => eq back node resolve reject);
+  let within := fun (ptr : V) (yes : R) => lt ptr base reject
+    (lt ptr (plus base (lit 0x2000)) yes reject);
+  live node (read64 node (lit 0x8) (fun (ptr : V) =>
+    let low := fun (mask : W64) => band (sat ptr base) (lit mask);
+    let pos := low 0x3f;
+    within ptr (eq (low 0x7) zero (eq pos zero reject (lt pos (lit 0x30)
+      (identify ptr pos) reject)) reject)))
+
+def CIILaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base node mode : V) (P : R -> Prop),
+  P (CIIRule V R lit ret eq lt plus sat band shr read64 base node mode) ->
+  P (CII V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 base node mode)
+
+theorem CIIChecked : CIILaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base node mode : V) (P : R -> Prop)
+    (h : P (CIIRule V R lit ret eq lt plus sat band shr read64 base node mode)) => h
+
+def CIPRule (V R : Type1)
+    (lit : W64 -> V)
+    (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (plus : V -> V -> V)
+    (read64 : V -> V -> (V -> R) -> R)
+    (busy find : V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> R)
+    (base dir : V) : R :=
+  let blocked := ret (lit 0xfffffffffffffff0);
+  let inspect := fun (r : V) => read64 dir (lit 0x0) (fun (prefix : V) =>
+    step dir r base (plus base (lit 0x2000)) prefix);
+  let empty := fun (r : V) => busy dir (fun (n : V) => eq n (lit 0x0) (inspect r) blocked);
+  find dir (fun (r : V) => eq r (lit 0x0) (ret (lit 0xffffffffffffffff))
+    (eq r base blocked (empty r)))
+
+def CIPLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (busy erase find : V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R) (step : V -> V -> V -> V -> V -> R) (base dir : V) (P : R -> Prop),
+  P (CIPRule V R lit ret eq plus read64 busy find step base dir) ->
+  P (CIP V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 busy erase find inside step base dir)
+
+theorem CIPChecked : CIPLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (busy erase find : V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R) (step : V -> V -> V -> V -> V -> R) (base dir : V) (P : R -> Prop)
+    (h : P (CIPRule V R lit ret eq plus read64 busy find step base dir)) => h
+
+def CIPStepRule (V R : Type1)
+    (lit : W64 -> V)
+    (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (plus : V -> V -> V)
+    (read64 : V -> V -> (V -> R) -> R)
+    (erase : V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> R)
+    (dir row p limit name : V) : R :=
+  let advance := step dir row (plus p (lit 0x40)) limit name;
+  let test := fun (path : V) => inside name path (fun (hit : V) =>
+    eq hit (lit 0x0) advance (ret (lit 0xfffffffffffffff0)));
+  let visit := fun (other : V) => eq other (lit 0x0) advance
+    (eq other dir advance (read64 other (lit 0x0) test));
+  eq p limit (erase row ret) (read64 p (lit 0x0) visit)
+
+def CIPStepLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (busy erase find : V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R) (step : V -> V -> V -> V -> V -> R) (base dir row p limit name : V) (P : R -> Prop),
+  P (CIPStepRule V R lit ret eq plus read64 erase inside step dir row p limit name) ->
+  P (CIPStep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 busy erase find inside step base dir row p limit name)
+
+theorem CIPStepChecked : CIPStepLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (busy erase find : V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R) (step : V -> V -> V -> V -> V -> R) (base dir row p limit name : V) (P : R -> Prop)
+    (h : P (CIPStepRule V R lit ret eq plus read64 erase inside step dir row p limit name)) => h
+
+# Factor the admissible reads into a description gate and a membership
+# gate. Only installed, linked owners may be translated to task keys.
+def CITRule (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (read64 : V -> V -> (V -> R) -> R)
+    (find lookup : V -> (V -> R) -> R) (image : (V -> R) -> R)
+    (base fd : V) : R :=
+  let zero := lit 0x0;
+  let reject := ret (lit 0xfffffffffffffff7);
+  let require := fun (x : V) => eq x zero reject;
+  let installed := fun (owner : V) => require owner (find owner (fun (slot : V) =>
+    let key := eq slot base (ret zero) (ret owner);
+    require slot (read64 owner zero (fun (path : V) => require path key))));
+  let ordinary := fun (handle : V) => require handle
+    (read64 handle (lit 0x18) (fun (tag : V) => eq tag zero
+      (read64 handle zero installed) reject));
+  let resolve := lt fd (lit 0x100000000) (lookup fd ordinary) reject;
+  image (fun (user : V) => eq user zero resolve (ret (lit 0xffffffffffffffff)))
+
+def CITLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (find lookup : V -> (V -> R) -> R) (image : (V -> R) -> R)
+    (base fd : V) (P : R -> Prop),
+  P (CITRule V R lit ret eq lt read64 find lookup image base fd) ->
+  P (CIT V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 find lookup image base fd)
+
+theorem CITChecked : CITLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (find lookup : V -> (V -> R) -> R) (image : (V -> R) -> R)
+    (base fd : V) (P : R -> Prop)
+    (h : P (CITRule V R lit ret eq lt read64 find lookup image base fd)) => h

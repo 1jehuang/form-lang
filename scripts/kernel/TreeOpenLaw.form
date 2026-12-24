@@ -1,0 +1,86 @@
+import TreeOpenFlow
+
+# Abstract safety induction. Walk requires all three flag guards. Publication
+# requires the null-attr branch, a free slot and a non-null, non-error node.
+# TreeAdmissionLaw
+def LTA : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (free : V -> (V -> R) -> R) (install : V -> V -> V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> (V -> R) -> R) (frame : V)
+    (S : R -> Prop) (Zero Nonzero : V -> Prop) (Below : V -> V -> Prop)
+    (pure : forall (v : V), S (ret v))
+    (load : forall (off : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 frame off k))
+    (split : forall (x y : V) (a b : R), S a -> S b -> S (eq x y a b))
+    (test : forall (x : V) (a b : R), (Zero x -> S a) -> (Nonzero x -> S b) -> S (eq x (lit 0x0) a b))
+    (bound : forall (x y : V) (a b : R), (Below x y -> S a) -> S b -> S (lt x y a b))
+    (reserve : forall (k : V -> R), (forall (v : V), S (k v)) -> S (free (lit 0x0) k))
+    (walk : forall (f : V) (k : V -> R), Zero (band f (lit 0xfff766fc)) -> Zero (band f (lit 0x3)) ->
+      Zero (band f (lit 0x8000)) -> (forall (v : V), S (k v)) -> S (resolve frame f k))
+    (publish : forall (f a n v : V) (other : R), S other -> Below n (lit 0x100) -> Below v (lit 0xfffffffffffff001) -> Nonzero v ->
+      S (eq a (lit 0x0) (install n v (bor (band f (lit 0x80000)) (lit 0x200000)) (lit 0x0) (fun (r : V) => ret r)) other)),
+    S (PTC6 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store free install resolve frame)
+
+theorem TreeAdmissionChecked : LTA :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (free : V -> (V -> R) -> R) (install : V -> V -> V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> (V -> R) -> R) (frame : V)
+    (S : R -> Prop) (Zero Nonzero : V -> Prop) (Below : V -> V -> Prop)
+    (pure : forall (v : V), S (ret v))
+    (load : forall (off : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 frame off k))
+    (split : forall (x y : V) (a b : R), S a -> S b -> S (eq x y a b))
+    (test : forall (x : V) (a b : R), (Zero x -> S a) -> (Nonzero x -> S b) -> S (eq x (lit 0x0) a b))
+    (bound : forall (x y : V) (a b : R), (Below x y -> S a) -> S b -> S (lt x y a b))
+    (reserve : forall (k : V -> R), (forall (v : V), S (k v)) -> S (free (lit 0x0) k))
+    (walk : forall (f : V) (k : V -> R), Zero (band f (lit 0xfff766fc)) -> Zero (band f (lit 0x3)) ->
+      Zero (band f (lit 0x8000)) -> (forall (v : V), S (k v)) -> S (resolve frame f k))
+    (publish : forall (f a n v : V) (other : R), S other -> Below n (lit 0x100) -> Below v (lit 0xfffffffffffff001) -> Nonzero v ->
+      S (eq a (lit 0x0) (install n v (bor (band f (lit 0x80000)) (lit 0x200000)) (lit 0x0) (fun (r : V) => ret r)) other)) =>
+  let z := lit 0x0;
+  let err := fun (n : W64) => ret (wrap z (lit n));
+  let safe := fun (n : W64) => pure (wrap z (lit n));
+  let bad := err 0x16;
+  let reject := safe 0x16;
+  let other := fun (s : V) => lt (lit 0x1000) s (err 0x7) (lt s (lit 0x20) bad (err 0x1));
+  let commit := fun (a s f n v : V) => eq a z (install n v (bor (band f (lit 0x80000)) (lit 0x200000)) z (fun (r : V) => ret r)) (other s);
+  let valid := fun (a s f n v : V) => eq v z (err 0x5f) (commit a s f n v);
+  let result := fun (a s f n v : V) => lt v (lit 0xfffffffffffff001) (valid a s f n v) (ret v);
+  let slot := fun (a s f n : V) => lt n (lit 0x100) (resolve frame f (result a s f n)) (ret n);
+  let ordinary := fun (a s f : V) => eq (band f (lit 0x8000)) z (free z (slot a s f)) bad;
+  let mode := fun (a s f : V) => eq (band f (lit 0x3)) z (ordinary a s f) (err 0x1);
+  let legal := fun (a s f : V) => eq (band f (lit 0x3)) (lit 0x3) bad (mode a s f);
+  let flags := fun (a s f : V) => eq (band f (lit 0xfff766fc)) z (legal a s f) bad;
+  let admit := fun (a s : V) => read64 frame (lit 0x58) (flags a s);
+  let check := fun (a s : V) => eq a z (eq s z (admit a s) bad) (admit a s);
+  let attr := fun (a : V) => read64 frame (lit 0x38) (check a);
+  let ext := read64 frame (lit 0x28) attr;
+  let dispatch := fun (op : V) => eq op (lit 0x1d3) ext (err 0x26);
+  let checked := fun (a s : V) => load (lit 0x58) (flags a s) (fun (f : V) =>
+    test (band f (lit 0xfff766fc)) (legal a s f) bad (fun (ok : Zero (band f (lit 0xfff766fc))) =>
+      split (band f (lit 0x3)) (lit 0x3) bad (mode a s f) reject
+        (test (band f (lit 0x3)) (ordinary a s f) (err 0x1) (fun (m : Zero (band f (lit 0x3))) =>
+          test (band f (lit 0x8000)) (free z (slot a s f)) bad (fun (r : Zero (band f (lit 0x8000))) =>
+            reserve (slot a s f) (fun (n : V) => bound n (lit 0x100) (resolve frame f (result a s f n)) (ret n)
+              (fun (room : Below n (lit 0x100)) => walk f (result a s f n) ok m r (fun (v : V) =>
+                bound v (lit 0xfffffffffffff001) (valid a s f n v) (ret v)
+                  (fun (live : Below v (lit 0xfffffffffffff001)) => test v (err 0x5f) (commit a s f n v)
+                    (fun (h : Zero v) => safe 0x5f) (fun (nz : Nonzero v) =>
+                      publish f a n v (other s) (bound (lit 0x1000) s (err 0x7) (lt s (lit 0x20) bad (err 0x1))
+                        (fun (h : Below (lit 0x1000) s) => safe 0x7)
+                        (bound s (lit 0x20) bad (err 0x1) (fun (h : Below s (lit 0x20)) => reject) (safe 0x1))) room live nz))
+                  (pure v))) (pure n))) (fun (h : Nonzero (band f (lit 0x8000))) => reject))
+          (fun (h : Nonzero (band f (lit 0x3))) => safe 0x1)))
+      (fun (h : Nonzero (band f (lit 0xfff766fc))) => reject));
+  load (lit 0x70) (fun (op : V) => eq op (lit 0x1ac) (admit z z) (dispatch op))
+    (fun (op : V) => split op (lit 0x1ac) (admit z z) (dispatch op) (checked z z)
+      (split op (lit 0x1d3) ext (err 0x26) (load (lit 0x28) attr (fun (a : V) => load (lit 0x38) (check a)
+        (fun (s : V) => split a z (eq s z (admit a s) bad) (admit a s)
+          (split s z (admit a s) bad (checked a s) reject) (checked a s)))) (safe 0x26)))

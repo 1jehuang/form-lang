@@ -1,0 +1,78 @@
+import NlReplyObserver
+
+# Publication protocol. Interpret clears and 64-bit stores as arbitrary
+# trace updates. Short fields require a packet base in the current phase.
+# No short-field permission is supplied after either metadata write.
+# Port must be read from h+8 after clearing both spans. Exactly one flag
+# write precedes the final length write, with no intervening packet effects.
+def nlrField (V : Type1) (Field : V -> V -> Prop) (p off data : V)
+    (k : NlrPred V) (i : V) : Prop := NlrBoth (Field p i) (k i)
+
+# NlrPublishLaw
+def LNP5 : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (clear : V -> V -> V -> V) (push : V -> V -> V -> V -> V)
+    (Read : V -> V -> V -> Prop) (Field E N Final : V -> V -> Prop)
+    (h seq size port initial : V),
+  let z := lit NlrW0x0;
+  let p := plus h (lit 0x40);
+  let d := plus h (lit 0x180);
+  let clean := clear d (lit NlrW0x14) (clear p size initial);
+  let done := push d z (lit 0x2000300000014) clean;
+  let device := push p (lit 0x5c) (lit 0x65756575716f6e) done;
+  forall (read : Read h (lit NlrW0x8) clean) (header : Field p clean)
+    (deferred : Field d done) (body : Field p done)
+    (empty : E size (lit NlrW0x14) -> Final z (push h (lit NlrW0x18) size (push h (lit NlrW0x38) z clean)))
+    (address : N size (lit NlrW0x14) -> E size (lit NlrW0x30) -> Final z (push h (lit NlrW0x18) size (push h (lit NlrW0x38) (lit NlrW0x1) done)))
+    (link : N size (lit NlrW0x14) -> N size (lit NlrW0x30) -> Final z (push h (lit NlrW0x18) size (push h (lit NlrW0x38) (lit NlrW0x1) device))),
+  PNP4 V (NlrPred V) lit Final (nlrBranch V E N) (nlrBranch V E N)
+    plus plus plus plus plus plus plus plus plus
+    (nlrStop V) (nlrStop V) (nlrStop V) (nlrStop V)
+    (fun (a o : V) (k : V -> NlrPred V) (i : V) => NlrBoth (Read a o i) (k port i)) (nlrStop V)
+    (nlrDeny V) (nlrField V Field) (nlrField V Field)
+    (fun (a o v : V) (k : NlrPred V) (i : V) => k (push a o v i))
+    (fun (a n : V) (k : V -> NlrPred V) (i : V) => k z (clear a n i)) h seq size initial
+
+theorem NlrPublishChecked : LNP5 :=
+  fun (V : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (clear : V -> V -> V -> V) (push : V -> V -> V -> V -> V)
+    (Read : V -> V -> V -> Prop) (Field E N Final : V -> V -> Prop)
+    (h seq size port initial : V) =>
+  let z := lit NlrW0x0;
+  let p := plus h (lit 0x40);
+  let d := plus h (lit 0x180);
+  let clean := clear d (lit NlrW0x14) (clear p size initial);
+  let done := push d z (lit 0x2000300000014) clean;
+  let device := push p (lit 0x5c) (lit 0x65756575716f6e) done;
+  fun (read : Read h (lit NlrW0x8) clean) (header : Field p clean)
+    (deferred : Field d done) (body : Field p done)
+    (empty : E size (lit NlrW0x14) -> Final z (push h (lit NlrW0x18) size (push h (lit NlrW0x38) z clean)))
+    (address : N size (lit NlrW0x14) -> E size (lit NlrW0x30) -> Final z (push h (lit NlrW0x18) size (push h (lit NlrW0x38) (lit NlrW0x1) done)))
+    (link : N size (lit NlrW0x14) -> N size (lit NlrW0x30) -> Final z (push h (lit NlrW0x18) size (push h (lit NlrW0x38) (lit NlrW0x1) device))) =>
+  let H := Field p clean;
+  let D := Field d done;
+  let B := Field p done;
+  let two := fun (X Y : Prop) => NlrBoth X (NlrBoth X Y);
+  let four := fun (X Y : Prop) => two X (two X Y);
+  let eight := fun (X Y : Prop) => four X (four X Y);
+  let pair := fun (X Y : Prop) (x : X) (y : Y) => nlrPair X (NlrBoth X Y) x (nlrPair X Y x y);
+  let quad := fun (X Y : Prop) (x : X) (y : Y) => pair X (two X Y) x (pair X Y x y);
+  let oct := fun (X Y : Prop) (x : X) (y : Y) => quad X (four X Y) x (quad X Y x y);
+  let only := E size (lit NlrW0x14);
+  let many := N size (lit NlrW0x14);
+  let ip := E size (lit NlrW0x30);
+  let lo := N size (lit NlrW0x30);
+  let A := Final z (push h (lit NlrW0x18) size (push h (lit NlrW0x38) (lit NlrW0x1) done));
+  let L := Final z (push h (lit NlrW0x18) size (push h (lit NlrW0x38) (lit NlrW0x1) device));
+  let first := Final z (push h (lit NlrW0x18) size (push h (lit NlrW0x38) z clean));
+  let addr := ip -> eight B (NlrBoth B A);
+  let dev := lo -> eight B (four B (two B L));
+  let split := NlrBoth addr dev;
+  let pick := NlrBoth (only -> NlrBoth H first) (many -> two D split);
+  nlrPair (Read h (lit NlrW0x8) clean) (two H (NlrBoth H pick)) read (
+    pair H (NlrBoth H pick) header (nlrPair H pick header (
+    nlrPair (only -> NlrBoth H first) (many -> two D split)
+    (fun (x : only) => nlrPair H first header (empty x))
+    (fun (x : many) => pair D split deferred (nlrPair addr dev
+      (fun (y : ip) => oct B (NlrBoth B A) body (nlrPair B A body (address x y)))
+      (fun (y : lo) => oct B (four B (two B L)) body (
+        quad B (two B L) body (pair B L body (link x y)))))))))

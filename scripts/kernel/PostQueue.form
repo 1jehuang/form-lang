@@ -1,0 +1,154 @@
+import PostQueueLaw
+
+system implements Architecture
+# Live private endpoints, stable for the syscall. data is checked by caller.
+# Slab survives endpoint reuse. Only count publishes initialized records.
+proc postCommit desc dst data bytes opts
+local s x depth p len
+if bytes > 4096 goto large
+s = load64 desc 8
+x = load64 s 56
+if x != 0 goto pipe
+x = load64 dst 8
+if x == 0 goto allowed
+if x != s goto denied
+x = load64 dst 16
+p = load64 s
+if x != p goto denied
+allowed:
+# postAuto preserves named endpoints. Sample length only after success.
+x = load64 s 64
+if x == 0 goto reserve
+x = call postAuto s
+if x == 0 goto reserve
+return x
+reserve:
+x = load64 dst 48
+if x != 0 goto pipe
+depth = load64 dst 32
+if depth >= 8 goto full
+len = load64 s 176
+if len > 111 goto large
+p = load64 dst 40
+if p != 0 goto allocated
+p = call kAlloc 34816
+if p == 0 goto memory
+store64 dst p 40
+allocated:
+x = load64 dst 24
+x = x + depth
+x = x & 7
+x = x * 4352
+p = p + x
+store64 p bytes
+x = call taskPid
+store64 p x 16
+if len < 3 goto anonymous
+store64 p len 8
+x = p + 24
+s = s + 272
+call kCopy x s len
+goto payload
+anonymous:
+store64 p 0 8
+payload:
+if bytes == 0 goto publish
+p = p + 144
+call kCopy p data bytes
+publish:
+depth = depth + 1
+store64 dst depth 32
+return bytes
+full:
+x = opts & 64
+if x != 0 goto again
+x = load64 desc 16
+x = x & 2048
+if x != 0 goto again
+return 0xfffffffffffff000
+again:
+x = 0 -% 11
+return x
+large:
+x = 0 -% 90
+return x
+pipe:
+x = 0 -% 32
+return x
+denied:
+x = 0 -% 1
+return x
+memory:
+x = 0 -% 105
+return x
+end
+
+proc postPeek desc opts
+local s x p
+s = load64 desc 8
+x = load64 s 32
+if x == 0 goto empty
+x = load64 s 24
+x = x & 7
+x = x * 4352
+p = load64 s 40
+p = p + x
+return p
+empty:
+x = load64 s 48
+if x != 0 goto eof
+x = opts & 64
+if x != 0 goto again
+x = load64 desc 16
+x = x & 2048
+if x != 0 goto again
+return 0xfffffffffffff000
+again:
+x = 0 -% 11
+return x
+eof:
+return 0
+end
+
+proc postConsume desc opts
+local s x n
+x = opts & 2
+if x != 0 goto done
+s = load64 desc 8
+n = load64 s 32
+if n == 0 goto done
+x = load64 s 24
+x = x + 1
+x = x & 7
+store64 s x 24
+n = n - 1
+store64 s n 32
+done:
+return 0
+end
+
+# Errors complete immediately. Only inspect occupancy for a live matching peer.
+proc postReady desc
+local s x p mask id
+s = load64 desc 8
+mask = 0
+x = load64 s 32
+if x != 0 goto readable
+x = load64 s 48
+if x == 0 goto output
+readable:
+mask = 65
+output:
+p = load64 s 8
+if p == 0 goto writable
+id = load64 s 16
+if id == 0 goto writable
+x = load64 p
+if x != id goto writable
+x = load64 p 32
+if x >= 8 goto done
+writable:
+mask = mask | 260
+done:
+return mask
+end

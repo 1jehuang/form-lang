@@ -1,0 +1,69 @@
+system implements BanksProfile
+# Linux x86 KVM API v12. Configure the secondary before either vCPU runs.
+# The BSP alone routes the PIT and performs all supervisor work. The AP
+# has a separate LAPIC, a fixed syscall exit and no guest device routes.
+space peerSetup 312
+space peerMsrs 56
+space peerMp 8
+
+proc peerBoot kvm vm bsp length top
+local cfg p x ap run r
+p = addr runPolicy
+x = load64 p 16
+if x == 1 goto ok
+if x != 2 goto fail
+r = call runSys kvm 0xae03 136 0 16
+if r != 1 goto fail
+r = call runSys kvm 0xae03 77 0 16
+if r != 1 goto fail
+r = call runSys kvm 0xae03 55 0 16
+if r != 1 goto fail
+# SET_XSAVE may read KVM_CAP_XSAVE2 bytes, even with legacy GET_XSAVE.
+r = call runSys vm 0xae03 208 0 16
+if r == 0 goto create
+if r < 4096 goto fail
+if r > 65536 goto fail
+create:
+ap = call runSys vm 0xae41 1 0 16
+if ap > 2147483647 goto fail
+r = call vrFeatures kvm ap 1
+if r != 1 goto fail
+run = call vmMapHost length 1 ap
+if run == 0 goto fail
+if run >= 0xfffffffffffff001 goto fail
+cfg = addr peerConfig
+store64 cfg vm
+store64 cfg bsp 8
+store64 cfg ap 16
+store64 cfg top 24
+p = addr peerSetup
+r = call runSys ap 0x8138ae83 p 0 16
+if r != 0 goto fail
+x = load64 p 272
+x = x & 0xfffffffffffffeff
+store64 cfg x 32
+p = addr peerMp
+store32 p 0
+r = call runSys ap 0x4004ae99 p 0 16
+if r != 0 goto fail
+p = addr peerLapic
+r = call runSys ap 0x8400ae8e p 0 16
+if r != 0 goto fail
+store32 p 0x01000000 0x20
+store32 p 0 0x80
+store32 p 0x1ff 0xf0
+store32 p 0x10000 0x320
+store32 p 0x10000 0x350
+store32 p 0x10000 0x360
+p = addr peerMsrs
+call peerMsrTable p
+r = call runSys ap 0x4008ae89 p 0 16
+if r != 3 goto fail
+r = call peerThread ap run
+if r != 1 goto fail
+store64 cfg 1 48
+ok:
+return 1
+fail:
+return 0
+end

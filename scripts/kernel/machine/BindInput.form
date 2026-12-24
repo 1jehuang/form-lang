@@ -1,3 +1,4 @@
+import BindRateParts
 import BindInputLaw
 import BindReadLaw
 system implements LinkProfile
@@ -8,7 +9,7 @@ system implements LinkProfile
 space lvAsm 8388609
 space lvImage 8388609
 space lvGlobals 128
-space lvRates 131072
+space lvRates 245760
 string lvNames "Rates.form"
 
 space lvStem 256
@@ -106,10 +107,50 @@ fail:
 return 0
 end
 
+# A larger program can require more than one Form source for its ledger.
+# Every price is a single LF-terminated declaration. Keep the first part
+# intact, and start the root module with an import of those same receipts.
+# Both files go through exclusive creation, retention and final comparison.
+string lvFirst "RatePrefix.form"
+string lvOpen "import RatePrefix"
+space lvTail 131072
+
+proc lvSplit name p size
+local first n v next ok tail open endp
+if size <= 126976 goto straight
+if size > 245760 goto bad
+n = 126976
+cut:
+if n < 122880 goto bad
+v = p + n
+next = v - 1
+next = load8 next
+if next == 10 goto split
+n = n - 1
+goto cut
+split:
+first = addr lvFirst
+ok = call bindFile first p n
+if ok == 0 goto bad
+tail = addr lvTail
+open = addr lvOpen
+endp = call brHeaderLine tail open
+size = size - n
+endp = call bgText endp v size
+size = endp - tail
+ok = call bindFile name tail size
+return ok
+straight:
+ok = call bindFile name p size
+return ok
+bad:
+return 0
+end
+
 proc bindInput ctx records argc argv dir
 local image file size ok count rates
 if argc < 4 goto fail
-if argc > 66 goto fail
+if argc > 130 goto fail
 image = addr lvImage
 file = load64 argv 8
 size = call bstRead file image 8388609
@@ -127,11 +168,11 @@ if ok == 0 goto fail
 ok = call bindLedger ctx records count
 if ok == 0 goto fail
 rates = addr lvRates
-size = call bindRates ctx records count rates 131072
+size = call bindRates ctx records count rates 245760
 if size == 0 goto fail
 size = size - rates
 file = addr lvNames
-ok = call bindFile file rates size
+ok = call lvSplit file rates size
 if ok == 0 goto fail
 return count
 fail:

@@ -23,10 +23,12 @@ printf '++?-7-!x\n' | "$os" call 3:counter               # 1221760?
 printf '\013\010\017\017\022\050\004' | "$os" 4:keys 2:first upper  # HELLO
 ```
 
-`form-os` is a small trusted host adapter. It snapshots its four sibling
-artifacts in a fresh private directory, checks their combined digest, then
-boots the admitted `form-fip` ELF as `/init`. The other files are the launcher
-`form-kernel`, the supervisor `form-kernel.elf` and its report `form-kernel.work`.
+`form-os` is a small trusted host adapter. It snapshots nine sibling files
+in a fresh private directory, checks their combined digest, then boots the
+admitted `form-fip` ELF as `/init`. The stamp binds the launcher `form-kernel`,
+the supervisor `form-kernel.elf` and the application `form-fip` to their
+`.work` and `.model` files, with prefixes `form-kernel.host`, `form-kernel`
+and `form-fip` respectively.
 The normal publisher checks that combination before installing the adapter
 last. `check` verifies consistency with the installed adapter, not a signature,
 a new proof run or protection from someone who can replace the adapter too.

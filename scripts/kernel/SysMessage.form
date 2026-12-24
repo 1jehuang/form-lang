@@ -1,0 +1,326 @@
+import SysMessageLaw
+import Frame
+
+system implements Architecture
+# Serialized, guest-only namespace. 16 headers of 48 bytes: positive id
+# (0 is unused), key, mode, used records, used text, private record array.
+# Records hold length, signed-positive type and at most 8192 text bytes.
+# Arrays survive removal, but only newly published records become visible.
+space smTable 768
+space smSequence 8
+space smPending 2048
+
+proc smGet key flags
+local p left free v mode
+v = flags & 2047
+if v != flags goto unsupported
+p = addr smTable
+left = 16
+free = 0
+scan:
+v = load64 p
+if v == 0 goto vacant
+if key == 0 goto next
+v = load64 p 8
+if v == key goto found
+goto next
+vacant:
+free = p
+next:
+p = p + 48
+left = left - 1
+if left != 0 goto scan
+if key == 0 goto create
+v = flags & 512
+if v == 0 goto missing
+create:
+if free == 0 goto full
+p = addr smSequence
+v = load64 p
+if v >= 0x7fffffff goto full
+v = v + 1
+store64 p v
+store64 free v
+store64 free key 8
+mode = flags & 511
+store64 free mode 16
+store64 free 0 24
+store64 free 0 32
+return v
+found:
+v = flags & 1536
+if v == 1536 goto exists
+# Identity is fixed at uid=gid=1000. Linux folds requested access
+# across the three classes, then checks the owner's bits only.
+v = flags >> 3
+v = v | flags
+flags = flags >> 6
+v = v | flags
+v = v & 7
+mode = load64 p 16
+mode = mode >> 6
+mode = mode & v
+if mode != v goto denied
+v = load64 p
+return v
+missing:
+return 0xfffffffffffffffe
+full:
+return 0xffffffffffffffe4
+exists:
+return 0xffffffffffffffef
+denied:
+return 0xfffffffffffffff3
+unsupported:
+return 0xffffffffffffffa1
+end
+
+# Keep a private snapshot across TASK_RETRY. A fresh call always imports
+# again, including after signal interruption or task slot reuse.
+proc smSnapshot buf n
+local t slot p v
+if n > 8192 goto invalid
+t = call taskSelf
+slot = call taskAt 0
+slot = t - slot
+if slot >= 2097152 goto invalid
+slot = slot >> 13
+slot = slot << 3
+p = addr smPending
+slot = p + slot
+p = load64 slot
+v = load64 t
+if v == 2 goto retry
+v = n + 8
+v = call userOk buf v 0
+if v == 0 goto fault
+v = load64 buf
+if v == 0 goto invalid
+if v >= 0x8000000000000000 goto invalid
+if p != 0 goto save
+p = call kAlloc 8208
+if p == 0 goto oom
+store64 slot p
+save:
+store64 p n
+v = p + 8
+n = n + 8
+call kCopy v buf n
+retry:
+if p == 0 goto invalid
+return p
+invalid:
+return 0xffffffffffffffea
+fault:
+return 0xfffffffffffffff2
+oom:
+return 0xfffffffffffffff4
+end
+
+proc smSend q src flags
+local n count used p v
+v = load64 q 16
+v = v & 128
+if v == 0 goto denied
+count = load64 q 24
+if count >= 16 goto full
+n = load64 src
+used = load64 q 32
+used = used + n
+if used > 16384 goto full
+p = load64 q 40
+if p != 0 goto append
+p = call kAlloc 131328
+if p == 0 goto oom
+store64 q p 40
+append:
+v = count * 8208
+p = p + v
+n = n + 16
+call kCopy p src n
+count = count + 1
+store64 q count 24
+store64 q used 32
+return 0
+full:
+if flags == 0 goto wait
+return 0xfffffffffffffff5
+wait:
+return 0xfffffffffffff000
+denied:
+return 0xfffffffffffffff3
+oom:
+return 0xfffffffffffffff4
+end
+
+# For negative selectors keep the earliest minimum <= abs(selector).
+# LONG_MIN wraps to 2^63, above every valid type. EXCEPT is only
+# meaningful for positive selectors.
+proc smPick p count want flags
+local best bound kind
+best = 0
+bound = 0 -% want
+scan:
+if count == 0 goto done
+if want == 0 goto match
+kind = load64 p 8
+if want >= 0x8000000000000000 goto priority
+if flags == 0 goto exact
+if kind != want goto match
+goto next
+exact:
+if kind == want goto match
+goto next
+priority:
+if kind > bound goto next
+best = p
+bound = kind - 1
+next:
+p = p + 8208
+count = count - 1
+goto scan
+match:
+return p
+done:
+return best
+end
+
+# Remove even after a failed copy-out, as Linux does. Shift disjoint
+# records one at a time so no overlap semantics are required of kCopy.
+proc smDrop q p n
+local last count v
+v = load64 q 32
+v = v - n
+store64 q v 32
+count = load64 q 24
+count = count - 1
+store64 q count 24
+last = load64 q 40
+v = count * 8208
+last = last + v
+shift:
+if p >= last goto done
+v = p + 8208
+call kCopy p v 8208
+p = v
+goto shift
+done:
+return 0
+end
+
+proc smOut buf src n
+local extent ok
+extent = n + 8
+ok = call userOk buf extent 1
+if ok == 0 goto fault
+call kCopy buf src extent
+return n
+fault:
+return 0xfffffffffffffff2
+end
+
+proc smReceive q frame
+local flags n v p size
+flags = load64 frame Frame_r8
+flags = flags & 0xffffffff
+v = flags & 14336
+if v != flags goto unsupported
+n = load64 frame Frame_rdx
+if n >= 0x8000000000000000 goto invalid
+v = load64 q 16
+v = v & 256
+if v == 0 goto denied
+p = load64 q 40
+size = load64 q 24
+v = load64 frame Frame_r10
+flags = flags & 8192
+p = call smPick p size v flags
+flags = load64 frame Frame_r8
+if p == 0 goto empty
+size = load64 p
+if size <= n goto fits
+v = flags & 4096
+if v == 0 goto large
+goto copy
+fits:
+n = size
+copy:
+v = load64 frame Frame_rsi
+flags = p + 8
+v = call smOut v flags n
+call smDrop q p size
+return v
+empty:
+v = flags & 2048
+if v == 0 goto wait
+return 0xffffffffffffffd6
+wait:
+return 0xfffffffffffff000
+large:
+return 0xfffffffffffffff9
+invalid:
+return 0xffffffffffffffea
+denied:
+return 0xfffffffffffffff3
+unsupported:
+return 0xffffffffffffffa1
+end
+
+proc sysMessage frame
+local nr id arg flags q v
+nr = load64 frame Frame_rax
+id = load64 frame Frame_rdi
+id = id & 0xffffffff
+arg = load64 frame Frame_rsi
+if nr == 68 goto get
+if id >= 0x80000000 goto invalid
+flags = 0
+if nr != 69 goto lookup
+flags = load64 frame Frame_r10
+flags = flags & 0xffffffff
+v = flags & 2048
+if v != flags goto unsupported
+v = load64 frame Frame_rdx
+arg = call smSnapshot arg v
+if arg >= 0xfffffffffffff000 goto result
+lookup:
+if id == 0 goto invalid
+q = addr smTable
+v = 16
+scan:
+nr = load64 q
+if nr == id goto found
+q = q + 48
+v = v - 1
+if v != 0 goto scan
+v = call taskSelf
+v = load64 v
+if v == 2 goto removed
+goto invalid
+found:
+nr = load64 frame Frame_rax
+if nr == 69 goto send
+if nr == 70 goto receive
+if nr != 71 goto unsupported
+arg = arg & 0xffffffff
+if arg != 0 goto unsupported
+store64 q 0
+return 0
+get:
+arg = arg & 0xffffffff
+arg = call smGet id arg
+return arg
+send:
+arg = call smSend q arg flags
+return arg
+receive:
+arg = call smReceive q frame
+result:
+return arg
+removed:
+return 0xffffffffffffffd5
+invalid:
+return 0xffffffffffffffea
+unsupported:
+return 0xffffffffffffffa1
+end

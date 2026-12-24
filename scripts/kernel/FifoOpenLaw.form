@@ -1,0 +1,121 @@
+import OpenAdmission
+
+# Supplementary path witnesses over the same production plans.
+# Explicit execution witnesses independent of the admission proof. Each
+# choice consumes one guard, demanding its actual operands as evidence.
+# Unused choices are immaterial. Unspecified effects have no witness.
+def FoPick : Type := Prop -> Prop -> Prop
+def foYes (A B : Prop) : Prop := A
+def foNo (A B : Prop) : Prop := B
+def FoPath : Type1 := W64 -> FoPick -> FoPick -> FoPick -> FoPick -> FoPick -> FoPick -> FoPick -> Prop
+def foEnd (P : Prop) : FoPath := fun (i : W64) (a b c d e f g : FoPick) => P
+def foBlocked : FoPath := foEnd (forall (B : Prop), B)
+def foTest (V : Type1) (Y N : V -> V -> Prop) (x y : V) (l r : FoPath) : FoPath :=
+  fun (i : W64) (a b c d e f g : FoPick) =>
+    a (Y x y -> l i b c d e f g foNo) (N x y -> r i b c d e f g foNo)
+
+# Successful path lookup, nonnegative size, non-directory non-regular
+# mode (in particular S_IFIFO): return -EINVAL with no calls to resize.
+def FoTruncate : Prop := forall (V : Type1) (lit : W64 -> V)
+    (op band wrap peek : V -> V -> V) (frame path node : V)
+    (Y N L G : V -> V -> Prop) (post : V -> Prop),
+  let z := lit 0x0;
+  let t := band (peek node (lit 0x20)) (lit 0xf000);
+  let f1 := fun (x : V) (k : V -> FoPath) => foBlocked;
+  let f2 := fun (x : V) => f1;
+  let f3 := fun (x : V) => f2;
+  let f4 := fun (x : V) => f3;
+  let store := fun (x y z : V) (r : FoPath) => foBlocked;
+  let read := fun (x y : V) (k : V -> FoPath) => k (peek x y);
+  let find := fun (x : V) (k : V -> FoPath) => k node;
+  let resolve := fun (x y z : V) (k : V -> FoPath) => k path;
+  let run := POHC V FoPath lit (fun (x : V) => foEnd (post x))
+    (foTest V Y N) (foTest V L G) op op wrap op band op op op op
+    f2 f2 f2 f2 f2 read store store store store f4 (fun (x : V) => f4)
+    f2 find resolve f3 f2 (fun (a b c d e : V) => foBlocked) (fun (a b c : V) => foBlocked)
+    frame frame;
+  forall (P : Prop -> Prop),
+    P (Y (peek frame (lit 0x70)) (lit 0x4c) -> L (peek frame (lit 0x50)) (lit 0x8000000000000000) ->
+      N path z -> N node z -> N t (lit 0x4000) -> N t (lit 0x8000) -> post (wrap z (lit 0x16))) ->
+    P (run 0x0 foYes foYes foNo foNo foNo foNo foNo)
+
+theorem FoTruncateChecked : FoTruncate := fun (V : Type1) (lit : W64 -> V)
+    (op band wrap peek : V -> V -> V) (frame path node : V)
+    (Y N L G : V -> V -> Prop) (post : V -> Prop) (P : Prop -> Prop) =>
+  let z := lit 0x0;
+  let t := band (peek node (lit 0x20)) (lit 0xf000);
+  fun (h : P (Y (peek frame (lit 0x70)) (lit 0x4c) -> L (peek frame (lit 0x50)) (lit 0x8000000000000000) ->
+    N path z -> N node z -> N t (lit 0x4000) -> N t (lit 0x8000) -> post (wrap z (lit 0x16)))) => h
+
+# Two final outcomes after the same six tests: one endpoint call and
+# return, or ENOTDIR without any endpoint. No regular jump is available.
+def FoEndpoints : Prop := forall (V : Type1) (lit : W64 -> V)
+    (op band wrap peek : V -> V -> V) (num node flags kind result : V)
+    (Y N : V -> V -> Prop) (called : V -> V -> V -> Prop) (post : V -> Prop),
+  let z := lit 0x0;
+  let t := band (peek node (lit 0x20)) (lit 0xf000);
+  let f1 := fun (x : V) (k : V -> FoPath) => foBlocked;
+  let f2 := fun (x : V) => f1;
+  let f3 := fun (x : V) => f2;
+  let f4 := fun (x : V) => f3;
+  let store := fun (x y z : V) (r : FoPath) => foBlocked;
+  let read := fun (x y : V) (k : V -> FoPath) => k (peek x y);
+  let jump := fun (x y z w : V) => foBlocked;
+  let endpoint := fun (x y z : V) (k : V -> FoPath) (i : W64) (a b c d e f g : FoPick) =>
+    called x y z -> k result i a b c d e f g;
+  let run := JFOe V FoPath lit (fun (x : V) => foEnd (post x))
+    (foTest V Y N) (fun (x y : V) (l r : FoPath) => foBlocked) op op wrap op band op op op op
+    f2 f2 f2 f2 f2 read store store store store f1 f1 f4 f2 endpoint f2 f3 f1 f3 f2 f4 f4 f1 f3 f1 f1 f2
+    (fun (unused : V) => jump) jump jump jump num num num num num num num node flags kind 0x0 foNo foYes foNo foNo foNo foYes;
+  let guarded := fun (R : Prop) => N (band flags (lit 0xc0)) (lit 0xc0) -> Y kind z ->
+    N t (lit 0xa000) -> N t (lit 0xc000) -> N t (lit 0x2000) -> Y t (lit 0x1000) -> R;
+  let d := band flags (lit 0x10000);
+  forall (P : Prop -> Prop -> Prop),
+    P (guarded (Y d z -> called num node flags -> post result)) (guarded (N d z -> post (wrap z (lit 0x14)))) ->
+    P (run foYes) (run foNo)
+
+theorem FoEndpointsChecked : FoEndpoints := fun (V : Type1) (lit : W64 -> V)
+    (op band wrap peek : V -> V -> V) (num node flags kind result : V)
+    (Y N : V -> V -> Prop) (called : V -> V -> V -> Prop) (post : V -> Prop) (P : Prop -> Prop -> Prop) =>
+  let z := lit 0x0;
+  let t := band (peek node (lit 0x20)) (lit 0xf000);
+  let guarded := fun (R : Prop) => N (band flags (lit 0xc0)) (lit 0xc0) -> Y kind z ->
+    N t (lit 0xa000) -> N t (lit 0xc000) -> N t (lit 0x2000) -> Y t (lit 0x1000) -> R;
+  let d := band flags (lit 0x10000);
+  fun (h : P (guarded (Y d z -> called num node flags -> post result)) (guarded (N d z -> post (wrap z (lit 0x14))))) => h
+
+# Existing O_PATH handles bypass the endpoint and all classification cuts.
+def FoHandle : Prop := forall (V : Type1) (lit : W64 -> V)
+    (op band wrap peek : V -> V -> V) (num canon flags node result : V)
+    (Y N : V -> V -> Prop) (install : V -> V -> V -> V -> Prop) (post : V -> Prop),
+  let z := lit 0x0;
+  let f1 := fun (x : V) (k : V -> FoPath) => foBlocked;
+  let f2 := fun (x : V) => f1;
+  let f3 := fun (x : V) => f2;
+  let store := fun (x y z : V) (r : FoPath) => foBlocked;
+  let read := fun (x y : V) (k : V -> FoPath) => k (peek x y);
+  let jump := fun (x y z w : V) => foBlocked;
+  let find := fun (x : V) (k : V -> FoPath) => k node;
+  let handle := fun (x y z w : V) (k : V -> FoPath) (i : W64) (a b c d e f g : FoPick) =>
+    install x y z w -> k result i a b c d e f g;
+  let run := JFOl V FoPath lit (fun (x : V) => foEnd (post x))
+    (foTest V Y N) (fun (x y : V) (l r : FoPath) => foBlocked) op op wrap op band op op op op
+    f2 f2 f2 f2 f2 read store store store store f1 f1 handle f2 f3 f2 f3 find f3 f2 (fun (x : V) => f3) (fun (x : V) => f3) f1 f3 f1 f1 f2
+    (fun (unused : V) => jump) jump jump jump num num num num num num num canon flags num num 0x0 foNo foNo foNo;
+  let guarded := fun (R : Prop) => N canon z -> N (band flags (lit 0x200000)) z -> N node z -> R;
+  let d := band flags (lit 0x10000);
+  let t := band (peek node (lit 0x20)) (lit 0xf000);
+  forall (P : Prop -> Prop -> Prop),
+    P (guarded (Y d z -> install num node flags z -> post result))
+      (guarded (N d z -> N t (lit 0x4000) -> post (wrap z (lit 0x14)))) ->
+    P (run foYes foNo foNo foNo) (run foNo foNo foNo foNo)
+
+theorem FoHandleChecked : FoHandle := fun (V : Type1) (lit : W64 -> V)
+    (op band wrap peek : V -> V -> V) (num canon flags node result : V)
+    (Y N : V -> V -> Prop) (install : V -> V -> V -> V -> Prop) (post : V -> Prop) (P : Prop -> Prop -> Prop) =>
+  let z := lit 0x0;
+  let guarded := fun (R : Prop) => N canon z -> N (band flags (lit 0x200000)) z -> N node z -> R;
+  let d := band flags (lit 0x10000);
+  let t := band (peek node (lit 0x20)) (lit 0xf000);
+  fun (h : P (guarded (Y d z -> install num node flags z -> post result))
+      (guarded (N d z -> N t (lit 0x4000) -> post (wrap z (lit 0x14))))) => h

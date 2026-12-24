@@ -1,0 +1,120 @@
+import ComparisonFlow
+
+# ComparisonAccessSpec
+def LCAS : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op plus wrap band reg : V -> V -> V)
+    (fd : V -> V) (scan : V -> V -> V -> R) (me : V)
+    (P : R -> Prop) (E N L G : V -> V -> Prop)
+    (branch : forall (x y : V) (s t : R), (E x y -> P s) -> (N x y -> P t) -> P (eq x y s t))
+    (bound : forall (x y : V) (s t : R), (L x y -> P s) -> (G x y -> P t) -> P (lt x y s t)) (frame : V),
+  let read := fun (x y : V) (c : V -> R) => c (reg x y);
+  let store := fun (x y v : V) (r : R) => r;
+  let z := lit 0x0;
+  let low := fun (offset : V) => band (reg frame offset) (lit 0xffffffff);
+  let x := low (lit 0x48);
+  let y := low (lit 0x50);
+  let k := low (lit 0x58);
+  let a := fd (reg frame (lit 0x28));
+  let b := fd (reg frame (lit 0x38));
+  let own := E x me;
+  let both := E y me;
+  let file := E k z;
+  let missing := ret (wrap z (lit 0x3));
+  let invalid := ret (wrap z (lit 0x16));
+  let unsupported := ret (wrap z (lit 0x5f));
+  let bad := ret (wrap z (lit 0x9));
+  forall (left : N x me -> P missing) (right : own -> N y me -> P missing)
+    (unknown : G k (lit 0x8) -> P invalid) (epoll : E k (lit 0x7) -> P unsupported)
+    (resource : own -> both -> L k (lit 0x8) -> N k (lit 0x7) -> N k z -> P (ret z))
+    (absent : file -> E a z -> P bad) (closed : file -> E b z -> P bad)
+    (alias : own -> both -> file -> N a z -> N b z -> E a b -> P (ret z))
+    (order : own -> both -> file -> N a z -> N b z -> N a b -> P (scan a b z)),
+  P (PCC3 V R lit ret eq lt plus op wrap op band op op op op
+    read read read read read read store store store store
+    (fun (x : V) (c : V -> R) => c (fd x)) (fun (c : V -> R) => c me) scan frame)
+
+theorem ComparisonAccess : LCAS :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op plus wrap band reg : V -> V -> V)
+    (fd : V -> V) (scan : V -> V -> V -> R) (me : V)
+    (P : R -> Prop) (E N L G : V -> V -> Prop)
+    (branch : forall (x y : V) (s t : R), (E x y -> P s) -> (N x y -> P t) -> P (eq x y s t))
+    (bound : forall (x y : V) (s t : R), (L x y -> P s) -> (G x y -> P t) -> P (lt x y s t)) (frame : V) =>
+  let z := lit 0x0;
+  let low := fun (offset : V) => band (reg frame offset) (lit 0xffffffff);
+  let x := low (lit 0x48);
+  let y := low (lit 0x50);
+  let k := low (lit 0x58);
+  let a := fd (reg frame (lit 0x28));
+  let b := fd (reg frame (lit 0x38));
+  let own := E x me;
+  let both := E y me;
+  let file := E k z;
+  let missing := ret (wrap z (lit 0x3));
+  let invalid := ret (wrap z (lit 0x16));
+  let unsupported := ret (wrap z (lit 0x5f));
+  let bad := ret (wrap z (lit 0x9));
+  fun (left : N x me -> P missing) (right : own -> N y me -> P missing)
+    (unknown : G k (lit 0x8) -> P invalid) (epoll : E k (lit 0x7) -> P unsupported)
+    (resource : own -> both -> L k (lit 0x8) -> N k (lit 0x7) -> N k z -> P (ret z))
+    (absent : file -> E a z -> P bad) (closed : file -> E b z -> P bad)
+    (alias : own -> both -> file -> N a z -> N b z -> E a b -> P (ret z))
+    (order : own -> both -> file -> N a z -> N b z -> N a b -> P (scan a b z)) =>
+  let same := ret z;
+  let live := eq a b same (scan a b z);
+  let files := eq a z bad (eq b z bad live);
+  let resources := eq k z files same;
+  let known := eq k (lit 0x7) unsupported resources;
+  let dispatch := lt k (lit 0x8) known invalid;
+  branch x me (eq y me dispatch missing) missing (fun (u : own) =>
+    branch y me dispatch missing (fun (v : both) =>
+      bound k (lit 0x8) known invalid (fun (l : L k (lit 0x8)) =>
+        branch k (lit 0x7) unsupported resources epoll (fun (n : N k (lit 0x7)) =>
+          branch k z files same (fun (f : file) =>
+            branch a z bad (eq b z bad live) (absent f) (fun (p : N a z) =>
+              branch b z bad live (closed f) (fun (q : N b z) =>
+                branch a b same (scan a b z) (alias u v f p q) (order u v f p q))))
+            (resource u v l n))) unknown) (right u)) left
+
+# ComparisonFirstSpec
+def LCFS : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op plus wrap band reg : V -> V -> V)
+    (fd : V -> V) (scan : V -> V -> V -> R) (me : V)
+    (P : R -> Prop) (E N L G : V -> V -> Prop)
+    (branch : forall (x y : V) (s t : R), (E x y -> P s) -> (N x y -> P t) -> P (eq x y s t))
+    (bound : forall (x y : V) (s t : R), (L x y -> P s) -> (G x y -> P t) -> P (lt x y s t)) (a b i : V),
+  let read := fun (x y : V) (c : V -> R) => c (reg x y);
+  let store := fun (x y v : V) (r : R) => r;
+  let p := fd i;
+  let cap := lit 0x100;
+  let next := scan a b (plus i (lit 0x1));
+  forall (first : L i cap -> E p a -> P (ret (lit 0x1)))
+    (second : L i cap -> N p a -> E p b -> P (ret (lit 0x2)))
+    (advance : L i cap -> N p a -> N p b -> P next)
+    (stop : G i cap -> P (ret (lit 0x3))),
+  P (JCC2s V R lit ret eq lt plus op wrap op band op op op op
+    read read read read read read store store store store
+    (fun (x : V) (c : V -> R) => c (fd x)) (fun (c : V -> R) => c me) scan a b i)
+
+theorem ComparisonFirst : LCFS :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op plus wrap band reg : V -> V -> V)
+    (fd : V -> V) (scan : V -> V -> V -> R) (me : V)
+    (P : R -> Prop) (E N L G : V -> V -> Prop)
+    (branch : forall (x y : V) (s t : R), (E x y -> P s) -> (N x y -> P t) -> P (eq x y s t))
+    (bound : forall (x y : V) (s t : R), (L x y -> P s) -> (G x y -> P t) -> P (lt x y s t)) (a b i : V) =>
+  let p := fd i;
+  let cap := lit 0x100;
+  let next := scan a b (plus i (lit 0x1));
+  fun (first : L i cap -> E p a -> P (ret (lit 0x1)))
+    (second : L i cap -> N p a -> E p b -> P (ret (lit 0x2)))
+    (advance : L i cap -> N p a -> N p b -> P next)
+    (stop : G i cap -> P (ret (lit 0x3))) =>
+  let one := ret (lit 0x1);
+  let two := ret (lit 0x2);
+  let other := eq p b two next;
+  bound i cap (eq p a one other) (ret (lit 0x3)) (fun (l : L i cap) =>
+    branch p a one other (first l) (fun (n : N p a) =>
+      branch p b two next (second l n) (advance l n))) stop

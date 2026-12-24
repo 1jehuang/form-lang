@@ -270,7 +270,19 @@ and both branch alternatives. Where a numeric bound isn't available it
 prints the graph and says `symbolic`. It does not give a wall-clock time or
 a single price for running the OS.
 
-The second job runs Form itself in the guest. The [application tests](docs/RESIDENT.md#what-runs-and-what-is-checked) also run build tools and Jcode against a local scripted provider. Use trusted programs and public data only. This is not a production isolation boundary.
+The second job runs Form itself in the guest. By default a job has one CPU, temporary storage and no external network. On KVM you can [bound tasks, use two CPUs, persist a private volume or grant individual TCP destinations](docs/RESIDENT.md#job-limits-and-grants). For example:
+
+```sh
+volume=$(mktemp -d)
+.lake/serverless/form-kernel --kvm --tasks 4 --volume "$volume" -- /bin/sh -c 'echo retained > /persist/example'
+.lake/serverless/form-kernel --kvm --volume "$volume" -- /usr/bin/cat /persist/example
+```
+
+To run a set of programs together, [boot a Linux userspace image](docs/RESIDENT.md#boot-a-linux-userspace-image) with `--initramfs`. The [nested desktop example](docs/RESIDENT.md#run-the-nested-jstack-desktop) runs Niri, Waybar and Foot, has Jcode build and run a Form program with a local scripted provider, and compares the guest screenshot with Linux.
+
+With ordinary unpaired file bindings, `/dev/console` reads the stdin snapshot and writes to stdout. With `--initramfs`, only guest root can open it for I/O. Reads return EOF and writes go to stderr. `--report` merges both streams.
+
+See the [Arch bootstrap instructions](docs/RESIDENT.md#boot-and-check-the-arch-bootstrap) and [application limits](docs/RESIDENT.md#what-runs-and-what-is-checked). Use trusted programs and public data only. This is not a production isolation boundary.
 
 The same build publishes [Form OS](scripts/kernel/fip/README.md). Its native application model is a group of checked Form-isolated processes (FIP) inside the guest. Programs transfer ownership of buffers, not arbitrary pointers. Applications that need the Linux ABI stay in separate address spaces. This is a development runtime, not a desktop image or a hostile-tenant boundary.
 
@@ -282,7 +294,9 @@ printf '++?\n' | "$os" call counter             # 122
 "$os" linux -- /usr/bin/echo ordinary          # ordinary
 ```
 
-The [Linux syscall policy](docs/LINUX-SYSCALLS.md) selects 113 x86-64 routes for new code and freezes 38 more for existing binaries. Unlisted numbers return `-ENOSYS`. The build checks the exact set and the refusal path, not every Linux flag or handler behavior.
+The separate [tenant stream monitor](scripts/kernel/tenant/README.md) requires independent endpoints and a trusted parent. It is not an execution sandbox.
+
+The [Linux syscall policy](docs/LINUX-SYSCALLS.md) lists the supported x86-64 routes and important limits. Form Kernel is not a Linux replacement. The kernel checks the exact set and the refusal path. Running ordinary Linux binaries does not mean every flag, device or operating-system service is implemented. Unless denied by a per-thread syscall filter, unlisted numbers return `-ENOSYS`.
 
 The [fixed serial service](docs/RESIDENT.md#reproduce) and [paired demo](docs/SERVERLESS.md) are separate kernels. Run `./form --check FormLang/KernelReset.form` to prove in Form that their [reset loop](docs/FORM-MATH.md#reset-a-range-of-words) clears exactly the requested words in `5 + 5n` Form instructions. Lean independently checks the [emitted Form instructions](docs/LEAN-REFERENCE.md#kernel-programs-and-their-proofs) against behavioral contracts, and each complete x86 object must match its reference. To check a [ported pair of systems proofs](docs/LEAN-REFERENCE.md#port-a-theorem-inventory) without Lean, run `./form --check FormLang/ResidentAgenda.form`.
 

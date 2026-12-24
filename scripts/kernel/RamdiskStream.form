@@ -1,0 +1,100 @@
+import RamdiskFlow
+import Logic
+
+# Arbitrary observer closed under faithful loads, calls and branches.
+# Only padding can authorize completion. Non-root loops need install success.
+# ImageStream
+def LIS2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (header : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (name : V -> V -> V -> (V -> R) -> R)
+    (padding : V -> V -> (V -> R) -> R)
+    (record : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (decode : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p left info floor path bytes count seen step : V) (n kind size at mode v : V)
+    (P : R -> Prop) (E L : V -> V -> Prop)
+    (test : forall (x y : V) (t f : R), (E x y -> P t) -> (Not (E x y) -> P f) -> P (eq x y t f))
+    (less : forall (x y : V) (t f : R), (L x y -> P t) -> (Not (L x y) -> P f) -> P (lt x y t f))
+    (lengthLoad : forall (k : V -> R), P (k n) -> P (read64 info (lit 0x8) k))
+    (classify : forall (k : V -> R), P (k kind) -> P (name (plus p (lit 0x6e)) n path k))
+    (sizeLoad : forall (k : V -> R), P (k size) -> P (read64 info (lit 0x10) k))
+    (offsetLoad : forall (k : V -> R), P (k at) -> P (read64 info (lit 0x18) k))
+    (modeLoad : forall (k : V -> R), P (k mode) -> P (read64 info (lit 0x0) k))
+    (put : forall (k : V -> R), P (k v) -> P (install path (plus p at) info floor k))
+    (deny : P (ret (lit 0x0)))
+    (finish : E kind (lit 0x3) -> E size (lit 0x0) -> P (padding (plus p step) (sat left step) ret))
+    (resume : Not (E kind (lit 0x0)) -> Not (E kind (lit 0x3)) -> Not (E count (lit 0x0)) -> Not (L bytes n) ->
+      forall (flag : V), Or (E kind (lit 0x2)) (Not (E v (lit 0x0))) ->
+      P (record (plus p step) (sat left step) info floor path (sat bytes n) (sat count (lit 0x1)) flag)),
+  P (RDDecode V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store header install name padding
+    record decode p left info floor path bytes count seen step)
+
+theorem ImageStreamChecked : LIS2 := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (header : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (name : V -> V -> V -> (V -> R) -> R)
+    (padding : V -> V -> (V -> R) -> R)
+    (record : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (decode : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p left info floor path bytes count seen step : V) (n kind size at mode v : V)
+    (P : R -> Prop) (E L : V -> V -> Prop)
+    (test : forall (x y : V) (t f : R), (E x y -> P t) -> (Not (E x y) -> P f) -> P (eq x y t f))
+    (less : forall (x y : V) (t f : R), (L x y -> P t) -> (Not (L x y) -> P f) -> P (lt x y t f))
+    (lengthLoad : forall (k : V -> R), P (k n) -> P (read64 info (lit 0x8) k))
+    (classify : forall (k : V -> R), P (k kind) -> P (name (plus p (lit 0x6e)) n path k))
+    (sizeLoad : forall (k : V -> R), P (k size) -> P (read64 info (lit 0x10) k))
+    (offsetLoad : forall (k : V -> R), P (k at) -> P (read64 info (lit 0x18) k))
+    (modeLoad : forall (k : V -> R), P (k mode) -> P (read64 info (lit 0x0) k))
+    (put : forall (k : V -> R), P (k v) -> P (install path (plus p at) info floor k))
+    (deny : P (ret (lit 0x0)))
+    (finish : E kind (lit 0x3) -> E size (lit 0x0) -> P (padding (plus p step) (sat left step) ret))
+    (resume : Not (E kind (lit 0x0)) -> Not (E kind (lit 0x3)) -> Not (E count (lit 0x0)) -> Not (L bytes n) ->
+      forall (flag : V), Or (E kind (lit 0x2)) (Not (E v (lit 0x0))) ->
+      P (record (plus p step) (sat left step) info floor path (sat bytes n) (sat count (lit 0x1)) flag)) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let three := lit 0x3;
+  let bad := ret z;
+  let pad := padding (plus p step) (sat left step) ret;
+  let again := fun (b : V) => record (plus p step) (sat left step) info floor path (sat bytes b) (sat count one);
+  let mask := fun (m : V) => band m (lit 0xfffffffffffff000);
+  let dir := lit 0x4000;
+  let check := fun (b m : V) => eq (mask m) dir (again b one) bad;
+  let load := fun (b : V) => read64 info z (check b);
+  let root := fun (b s : V) => eq seen z (eq s z (load b) bad) bad;
+  let ok := fun (b r : V) => eq r z bad (again b seen);
+  let file := fun (b a : V) => install path (plus p a) info floor (ok b);
+  let pick := fun (b k s a : V) => eq k two (root b s) (file b a);
+  let budget := fun (b k s a : V) => lt bytes b bad (pick b k s a);
+  let route := fun (b k s a : V) => eq k three (eq s z pad bad) (eq count z bad (budget b k s a));
+  let fields := fun (b k s : V) => read64 info (lit 0x18) (route b k s);
+  let valid := fun (b k : V) => read64 info (lit 0x10) (fields b k);
+  let dispatch := fun (b k : V) => eq k z bad (valid b k);
+  lengthLoad (fun (b : V) => name (plus p (lit 0x6e)) b path (dispatch b))
+    (classify (dispatch n) (test kind z bad (valid n kind) (fun (h : E kind z) => deny)
+    (fun (good : Not (E kind z)) => sizeLoad (fields n kind) (offsetLoad (route n kind size)
+    (test kind three (eq size z pad bad) (eq count z bad (budget n kind size at))
+      (fun (h : E kind three) => test size z pad bad (finish h) (fun (nz : Not (E size z)) => deny))
+      (fun (data : Not (E kind three)) => test count z bad (budget n kind size at)
+        (fun (h : E count z) => deny) (fun (room : Not (E count z)) =>
+        less bytes n bad (pick n kind size at) (fun (h : L bytes n) => deny) (fun (fits : Not (L bytes n)) =>
+        let loop := resume good data room fits;
+        test kind two (root n size) (file n at)
+          (fun (r : E kind two) => test seen z (eq size z (load n) bad) bad
+            (fun (first : E seen z) => test size z (load n) bad (fun (empty : E size z) =>
+              modeLoad (check n) (test (mask mode) dir (again n one) bad
+                (fun (d : E (mask mode) dir) => loop one (Or_inl (E kind two) (Not (E v z)) r))
+                (fun (h : Not (E (mask mode) dir)) => deny))) (fun (h : Not (E size z)) => deny))
+            (fun (h : Not (E seen z)) => deny))
+          (fun (f : Not (E kind two)) => put (ok n) (test v z bad (again n seen) (fun (h : E v z) => deny)
+            (fun (success : Not (E v z)) => loop seen (Or_inr (E kind two) (Not (E v z)) success))))))))))))

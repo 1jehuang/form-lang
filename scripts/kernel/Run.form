@@ -1,14 +1,24 @@
-import LaunchCutChain
+import LaunchCutRunFlow
 system implements BanksProfile
 # Linux AMD64 launcher. The guest vectors only enter Pack, never execve.
 # RunHost handles exit_group (including the PIT worker) and runSys.
-string runUsage "usage: form-kernel [--tcg|--kvm|--pair] [--ticks N] [--wall-ms N] [--stdin] [--output-bytes N] [--report] [--trace] [--memory MIB] [--env NAME=value] [--dir /guest /host] [--file /guest /host] [--elf /guest /host] [--tree /guest /host] -- /guest/exe [args...]"
+# This policy is populated only by the caller, never from the archive.
+# Directory pointer (or 0), total tasks including leader, online CPUs.
+space runPolicy 24
+string runTasks "--tasks"
+string runCpus "--cpus"
+string runVolume "--volume"
+string runTcp "--allow-tcp"
+
+string runUsage "usage: form-kernel [--tcg|--kvm|--pair] [--ticks N] [--wall-ms N] [--stdin] [--output-bytes N] [--report] [--trace] [--memory MIB] [--tasks N] [--cpus 1|2] [--volume /private/dir] [--allow-tcp IPv4:PORT] [--env NAME=value] [[--root] --initramfs /host/root.cpio] [--dir /guest /host] [--file /guest /host] [--elf /guest /host] [--tree /guest /host] -- /guest/exe [args...]"
 string runError "form-kernel: cannot prepare or launch guest"
 string runBad "form-kernel: invalid arguments or bindings (see --help)"
 string runHelp "--help"
 string runEnd "--"
 string runDir "--dir"
 string runTree "--tree"
+string runRoot "--root"
+string runInitramfs "--initramfs"
 string runFile "--file"
 string runElf "--elf"
 string runTicks "--ticks"
@@ -161,6 +171,11 @@ proc runResolve exe count table
 local p guest host elf found rc
 rc = call validPath exe
 if rc == 0 goto bad
+# An image is the complete filesystem input. The entry point is only a
+# guest name, not a host binding, ELF search root or fallback executable.
+rc = call inputResolve exe count table
+if rc == 1 goto image
+if rc != 0 goto bad
 found = 0
 p = addr runBindings
 loop:
@@ -190,13 +205,14 @@ if rc == 0 goto bad
 finish:
 rc = call bindFinish table
 if rc > 8192 goto bad
+image:
 return rc
 bad:
 return 0
 end
 
 proc runMain count args
-local slot opt key rc ticks trace memory accel envc bindings p a b elf mode argsLeft table numbers base seen wall report cap
+local slot opt key rc ticks trace memory accel envc bindings p a b elf mode argsLeft table numbers base seen wall report cap policy
 slot = args + 8
 if count != 2 goto init
 opt = load64 slot
@@ -215,6 +231,9 @@ trace = addr runZero
 memory = 2048
 accel = 0
 seen = 0
+policy = addr runPolicy
+store64 policy 64 8
+store64 policy 1 16
 bindings = 0
 p = addr runEnvironment
 a = addr runPath
@@ -232,7 +251,7 @@ slot = slot + 8
 count = count - 1
 key = addr runEnd
 rc = call sameName opt key
-if rc != 0 goto program
+if rc != 0 goto choose
 key = addr runReport
 rc = call sameName opt key
 if rc != 0 goto reporting
@@ -271,6 +290,13 @@ if rc != 0 goto output
 key = addr runEnv
 rc = call sameName opt key
 if rc != 0 goto environment
+rc = call runOption opt slot seen a
+if rc == 0 goto binding
+if rc == 8192 goto bad
+seen = rc & 4095
+if rc >= 4096 goto parse
+goto single
+binding:
 if count < 2 goto bad
 b = load64 slot 8
 rc = load8 a
@@ -370,6 +396,24 @@ single:
 slot = slot + 8
 count = count - 1
 goto parse
+# Reject ordinary-only options before hardware selection can change
+# the paired selector. Bits 7..11 track even explicit default values.
+choose:
+if accel != 3 goto ordinaryMode
+rc = seen & 3968
+if rc != 0 goto bad
+goto program
+ordinaryMode:
+policy = addr runPolicy
+# Never lose an explicit confinement limit, CPU request or device grant
+# by falling back to the software boot protocol, in either option order.
+rc = seen & 1664
+if rc != 0 goto hardware
+rc = load64 policy 16
+if rc == 1 goto program
+hardware:
+if accel == 1 goto bad
+accel = 2
 program:
 if count == 0 goto bad
 if count > 1024 goto bad

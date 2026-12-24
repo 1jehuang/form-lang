@@ -1,0 +1,440 @@
+import PlatformFlow
+def SchedulerHex0 : W64 := 0x0
+def SchedulerHex1 : W64 := 0x1
+def SchedulerHex10 : W64 := 0x10
+def SchedulerHex1000 : W64 := 0x1000
+def SchedulerHex16 : W64 := 0x16
+def SchedulerHex18 : W64 := 0x18
+def SchedulerHex2 : W64 := 0x2
+def SchedulerHex3 : W64 := 0x3
+def SchedulerHex30 : W64 := 0x30
+def SchedulerHex35 : W64 := 0x35
+def SchedulerHex36 : W64 := 0x36
+def SchedulerHex38 : W64 := 0x38
+def SchedulerHex4 : W64 := 0x4
+def SchedulerHex5 : W64 := 0x5
+def SchedulerHex5f : W64 := 0x5f
+def SchedulerHex6 : W64 := 0x6
+def SchedulerHex63 : W64 := 0x63
+def SchedulerHex7fffffff : W64 := 0x7fffffff
+def SchedulerHex8 : W64 := 0x8
+def SchedulerHex989680 : W64 := 0x989680
+def SchedulerHexe : W64 := 0xe
+def SchedulerHexffffffff : W64 := 0xffffffff
+
+
+# Branch interpretations are arbitrary. These rules give the proof a
+# witness of a taken comparison, not permission to declare any successful
+# return safe. Each contract separately specifies when zero is admissible.
+
+# Only OTHER, priority zero, nice zero and no flags can succeed.
+# FixedPolicyLaw
+def LFP : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (policy priority nice flags : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R), (E x y -> S t) -> (N x y -> S f) -> S (eq x y t f))
+    (order : forall (x y : V) (t f : R), S t -> S f -> S (lt x y t f))
+    (invalid : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex16))))
+    (denied : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex1))))
+    (unsupported : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex5f))))
+    (same : E policy (lit SchedulerHex0) -> E priority (lit SchedulerHex0) -> E nice (lit SchedulerHex0) -> E flags (lit SchedulerHex0) -> S (ret (lit SchedulerHex0))),
+    S (PPP2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      policy priority nice flags)
+
+theorem FixedPolicyChecked : LFP :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (policy priority nice flags : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R), (E x y -> S t) -> (N x y -> S f) -> S (eq x y t f))
+    (order : forall (x y : V) (t f : R), S t -> S f -> S (lt x y t f))
+    (invalid : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex16))))
+    (denied : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex1))))
+    (unsupported : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex5f))))
+    (same : E policy (lit SchedulerHex0) -> E priority (lit SchedulerHex0) -> E nice (lit SchedulerHex0) -> E flags (lit SchedulerHex0) -> S (ret (lit SchedulerHex0))) =>
+    let z := lit SchedulerHex0;
+    let error := fun (n : V) => ret (wrap z n);
+    let bad := error (lit SchedulerHex16);
+    let no := error (lit SchedulerHex1);
+    let refuse := error (lit SchedulerHex5f);
+    let endFlags := eq flags z (ret z) refuse;
+    let checkNice := eq nice z endFlags refuse;
+    let normal := lt (lit SchedulerHex7fffffff) nice no checkNice;
+    let other := eq policy z normal bad;
+    let skip := fun (v : V) (r : R) => eq policy v refuse r;
+    let safeSkip := fun (v : V) (r : R) (h : S r) => branch policy v refuse r
+      (fun (matched : E policy v) => unsupported) (fun (missed : N policy v) => h);
+    let idle := skip (lit SchedulerHex6) other;
+    let batch := skip (lit SchedulerHex5) idle;
+    let ordinary := skip (lit SchedulerHex3) batch;
+    let priorityGate := eq priority z ordinary bad;
+    let safe := branch priority z ordinary bad (fun (p : E priority z) =>
+      safeSkip (lit SchedulerHex3) batch (safeSkip (lit SchedulerHex5) idle (safeSkip (lit SchedulerHex6) other
+        (branch policy z normal bad (fun (o : E policy z) =>
+          order (lit SchedulerHex7fffffff) nice no checkNice denied
+            (branch nice z endFlags refuse (fun (n : E nice z) =>
+              branch flags z (ret z) refuse (same o p n) (fun (x : N flags z) => unsupported))
+              (fun (x : N nice z) => unsupported))) (fun (x : N policy z) => invalid)))))
+      (fun (x : N priority z) => invalid);
+    let high := lt (lit SchedulerHex63) priority bad no;
+    let rt := eq priority z bad high;
+    let rtSafe := branch priority z bad high (fun (p : E priority z) => invalid)
+      (fun (p : N priority z) => order (lit SchedulerHex63) priority bad no invalid denied);
+    let guarded := fun (v : V) (r : R) (h : S r) => branch policy v rt r
+      (fun (x : E policy v) => rtSafe) (fun (x : N policy v) => h);
+    guarded (lit SchedulerHex1) (eq policy (lit SchedulerHex2) rt priorityGate) (guarded (lit SchedulerHex2) priorityGate safe)
+
+# A new pair must match BOTH ceilings before output. For a non-null
+# output require a successful writable probe and both exact stores.
+# ImmutableLimitLaw
+def LIL : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (src dst soft hard ceiling : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R), (E x y -> S t) -> (N x y -> S f) -> S (eq x y t f))
+    (order : forall (x y : V) (t f : R), S t -> S f -> S (lt x y t f))
+    (denied : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex1))))
+    (unsupported : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex5f))))
+    (fault : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHexe))))
+    (Allowed : Prop)
+    (query : E src (lit SchedulerHex0) -> Allowed)
+    (same : E soft ceiling -> E hard ceiling -> Allowed)
+    (omit : Allowed -> E dst (lit SchedulerHex0) -> S (ret (lit SchedulerHex0)))
+    (check : forall (k : V -> R), (forall (ok : V), S (k ok)) -> S (probe dst (lit SchedulerHex10) (lit SchedulerHex1) k))
+    (report : forall (ok : V), Allowed -> N dst (lit SchedulerHex0) -> N ok (lit SchedulerHex0) ->
+      S (write64 dst (lit SchedulerHex0) ceiling (write64 dst (lit SchedulerHex8) ceiling (ret (lit SchedulerHex0))))),
+    S (JPLc V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      bound probe commit src dst soft hard ceiling)
+
+theorem ImmutableLimitChecked : LIL :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (commit : V -> V -> V -> V -> V -> R)
+    (src dst soft hard ceiling : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R), (E x y -> S t) -> (N x y -> S f) -> S (eq x y t f))
+    (order : forall (x y : V) (t f : R), S t -> S f -> S (lt x y t f))
+    (denied : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex1))))
+    (unsupported : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex5f))))
+    (fault : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHexe))))
+    (Allowed : Prop)
+    (query : E src (lit SchedulerHex0) -> Allowed)
+    (same : E soft ceiling -> E hard ceiling -> Allowed)
+    (omit : Allowed -> E dst (lit SchedulerHex0) -> S (ret (lit SchedulerHex0)))
+    (check : forall (k : V -> R), (forall (ok : V), S (k ok)) -> S (probe dst (lit SchedulerHex10) (lit SchedulerHex1) k))
+    (report : forall (ok : V), Allowed -> N dst (lit SchedulerHex0) -> N ok (lit SchedulerHex0) ->
+      S (write64 dst (lit SchedulerHex0) ceiling (write64 dst (lit SchedulerHex8) ceiling (ret (lit SchedulerHex0))))) =>
+    let z := lit SchedulerHex0;
+    let done := ret z;
+    let bad := ret (wrap z (lit SchedulerHexe));
+    let no := ret (wrap z (lit SchedulerHex1));
+    let refuse := ret (wrap z (lit SchedulerHex5f));
+    let stores := write64 dst z ceiling (write64 dst (lit SchedulerHex8) ceiling done);
+    let tested := fun (ok : V) => eq ok z bad stores;
+    let checked := probe dst (lit SchedulerHex10) (lit SchedulerHex1) tested;
+    let output := eq dst z done checked;
+    let emit := fun (a : Allowed) => branch dst z done checked (omit a)
+      (fun (present : N dst z) => check tested (fun (ok : V) =>
+        branch ok z bad stores (fun (x : E ok z) => fault) (report ok a present)));
+    let softGate := eq soft ceiling output refuse;
+    let hardGate := eq hard ceiling softGate refuse;
+    branch src z output (lt ceiling hard no hardGate) (fun (q : E src z) => emit (query q))
+      (fun (w : N src z) => order ceiling hard no hardGate denied
+        (branch hard ceiling softGate refuse (fun (h : E hard ceiling) =>
+          branch soft ceiling output refuse (fun (s : E soft ceiling) => emit (same s h))
+            (fun (x : N soft ceiling) => unsupported)) (fun (x : N hard ceiling) => unsupported)))
+
+# Reads need a nonempty mask and a successful read probe. Success
+# additionally needs a live target and every configured CPU in the mask.
+# In the single CPU case, the one-bit intersection must be nonzero.
+# OnlineMaskLaw
+def LOM : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpus : (V -> R) -> R)
+    (findTask : V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (id size ptr : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R), (E x y -> S t) -> (N x y -> S f) -> S (eq x y t f))
+    (order : forall (x y : V) (t f : R), S t -> S f -> S (lt x y t f))
+    (invalid : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex16))))
+    (unsupported : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex5f))))
+    (missing : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex3))))
+    (fault : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHexe))))
+    (check : forall (n : V) (k : V -> R), (forall (ok : V), S (k ok)) -> S (probe ptr n (lit SchedulerHex0) k))
+    (fetch : forall (ok : V) (k : V -> R), N (band size (lit SchedulerHexffffffff)) (lit SchedulerHex0) -> N ok (lit SchedulerHex0) ->
+      (forall (bits : V), S (k bits)) -> S (read8 ptr (lit SchedulerHex0) k))
+    (lookup : forall (k : V -> R), (forall (task : V), S (k task)) -> S (findTask id k))
+    (configured : forall (k : V -> R), (forall (count : V), S (k count)) -> S (cpus k))
+    (single : forall (task count bits : V), N task (lit SchedulerHex0) -> E count (lit SchedulerHex1) ->
+      N (band bits (lit SchedulerHex1)) (lit SchedulerHex0) -> S (ret (lit SchedulerHex0)))
+    (dual : forall (task count bits : V), N task (lit SchedulerHex0) -> E count (lit SchedulerHex2) ->
+      E (band bits (lit SchedulerHex3)) (lit SchedulerHex3) -> S (ret (lit SchedulerHex0))),
+    S (PPP V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      cpus findTask probe id size ptr)
+
+theorem OnlineMaskChecked : LOM :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpus : (V -> R) -> R)
+    (findTask : V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (id size ptr : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R), (E x y -> S t) -> (N x y -> S f) -> S (eq x y t f))
+    (order : forall (x y : V) (t f : R), S t -> S f -> S (lt x y t f))
+    (invalid : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex16))))
+    (unsupported : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex5f))))
+    (missing : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex3))))
+    (fault : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHexe))))
+    (check : forall (n : V) (k : V -> R), (forall (ok : V), S (k ok)) -> S (probe ptr n (lit SchedulerHex0) k))
+    (fetch : forall (ok : V) (k : V -> R), N (band size (lit SchedulerHexffffffff)) (lit SchedulerHex0) -> N ok (lit SchedulerHex0) ->
+      (forall (bits : V), S (k bits)) -> S (read8 ptr (lit SchedulerHex0) k))
+    (lookup : forall (k : V -> R), (forall (task : V), S (k task)) -> S (findTask id k))
+    (configured : forall (k : V -> R), (forall (count : V), S (k count)) -> S (cpus k))
+    (single : forall (task count bits : V), N task (lit SchedulerHex0) -> E count (lit SchedulerHex1) ->
+      N (band bits (lit SchedulerHex1)) (lit SchedulerHex0) -> S (ret (lit SchedulerHex0)))
+    (dual : forall (task count bits : V), N task (lit SchedulerHex0) -> E count (lit SchedulerHex2) ->
+      E (band bits (lit SchedulerHex3)) (lit SchedulerHex3) -> S (ret (lit SchedulerHex0))) =>
+    let z := lit SchedulerHex0;
+    let one := lit SchedulerHex1;
+    let two := lit SchedulerHex2;
+    let both := lit SchedulerHex3;
+    let done := ret z;
+    let error := fun (x : V) => ret (wrap z x);
+    let bad := error (lit SchedulerHex16);
+    let refuse := error (lit SchedulerHex5f);
+    let absent := error both;
+    let failed := error (lit SchedulerHexe);
+    let online := fun (bits : V) => band bits both;
+    let pair := fun (bits : V) => eq (online bits) both done refuse;
+    let full := fun (bits : V) => eq (online bits) z bad (pair bits);
+    let cpu0 := fun (bits : V) => eq (band bits one) z bad done;
+    let fallback := fun (bits count : V) => eq count one (cpu0 bits) refuse;
+    let choose := fun (bits count : V) => eq count two (full bits) (fallback bits count);
+    let valid := fun (task bits : V) (live : N task z) => configured (choose bits) (fun (count : V) =>
+      branch count two (full bits) (fallback bits count)
+        (fun (twoCPUs : E count two) => branch (online bits) z bad (pair bits)
+          (fun (x : E (online bits) z) => invalid)
+          (fun (x : N (online bits) z) => branch (online bits) both done refuse
+            (dual task count bits live twoCPUs) (fun (y : N (online bits) both) => unsupported)))
+        (fun (x : N count two) => branch count one (cpu0 bits) refuse
+          (fun (oneCPU : E count one) => branch (band bits one) z bad done
+            (fun (y : E (band bits one) z) => invalid) (single task count bits live oneCPU))
+          (fun (y : N count one) => unsupported)));
+    let target := fun (bits task : V) => eq task z absent (cpus (choose bits));
+    let request := fun (bits : V) => findTask id (target bits);
+    let safe := fun (bits : V) => lookup (target bits) (fun (task : V) =>
+      branch task z absent (cpus (choose bits)) (fun (x : E task z) => missing) (valid task bits));
+    let load := read8 ptr z request;
+    let after := fun (ok : V) => eq ok z failed load;
+    let n := band size (lit SchedulerHexffffffff);
+    let short := probe ptr n z after;
+    let wide := probe ptr (lit SchedulerHex8) z after;
+    branch n z bad (lt (lit SchedulerHex8) n wide short) (fun (x : E n z) => invalid)
+      (fun (positive : N n z) =>
+        let checked := fun (ok : V) => branch ok z failed load (fun (x : E ok z) => fault)
+          (fun (readable : N ok z) => fetch ok request positive readable safe);
+        order (lit SchedulerHex8) n wide short (check (lit SchedulerHex8) after checked) (check n after checked))
+
+# No clearing before a live target, flags zero, a 48..4096 extent and
+# successful full-size write probe. Require a 54-byte prefix for byte 53.
+# AttributeExtentLaw
+def LAE : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (findTask : V -> (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (id ptr size flags : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R), (E x y -> S t) -> (N x y -> S f) -> S (eq x y t f))
+    (pidGate : forall (t f : R), S t -> S f -> S (lt (lit SchedulerHex7fffffff) id t f))
+    (shortGate : forall (t f : R), S t -> S f -> S (lt size (lit SchedulerHex30) t f))
+    (longGate : forall (t f : R), S t -> S f -> S (lt (lit SchedulerHex1000) size t f))
+    (truncate : forall (t f : R), S t -> S f -> S (lt (lit SchedulerHex38) size t f))
+    (invalid : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex16))))
+    (missing : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex3))))
+    (fault : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHexe))))
+    (lookup : forall (k : V -> R), (forall (task : V), S (k task)) -> S (findTask id k))
+    (check : forall (k : V -> R), (forall (ok : V), S (k ok)) -> S (probe ptr size (lit SchedulerHex1) k))
+    (wipe : forall (task ok : V) (k : V -> R), N ptr (lit SchedulerHex0) -> E flags (lit SchedulerHex0) ->
+      N task (lit SchedulerHex0) -> N ok (lit SchedulerHex0) -> (forall (v : V), S (k v)) -> S (clear ptr size k))
+    (publish : forall (n : V), S (write32 ptr (lit SchedulerHex0) n
+      (write64 ptr (lit SchedulerHex18) (lit SchedulerHex989680) (lt n (lit SchedulerHex36) (ret (lit SchedulerHex0))
+        (write8 ptr (lit SchedulerHex35) (lit SchedulerHex4) (ret (lit SchedulerHex0))))))),
+    S (PPA V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      findTask clear probe id ptr size flags)
+
+theorem AttributeExtentChecked : LAE :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (findTask : V -> (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (id ptr size flags : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R), (E x y -> S t) -> (N x y -> S f) -> S (eq x y t f))
+    (pidGate : forall (t f : R), S t -> S f -> S (lt (lit SchedulerHex7fffffff) id t f))
+    (shortGate : forall (t f : R), S t -> S f -> S (lt size (lit SchedulerHex30) t f))
+    (longGate : forall (t f : R), S t -> S f -> S (lt (lit SchedulerHex1000) size t f))
+    (truncate : forall (t f : R), S t -> S f -> S (lt (lit SchedulerHex38) size t f))
+    (invalid : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex16))))
+    (missing : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex3))))
+    (fault : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHexe))))
+    (lookup : forall (k : V -> R), (forall (task : V), S (k task)) -> S (findTask id k))
+    (check : forall (k : V -> R), (forall (ok : V), S (k ok)) -> S (probe ptr size (lit SchedulerHex1) k))
+    (wipe : forall (task ok : V) (k : V -> R), N ptr (lit SchedulerHex0) -> E flags (lit SchedulerHex0) ->
+      N task (lit SchedulerHex0) -> N ok (lit SchedulerHex0) -> (forall (v : V), S (k v)) -> S (clear ptr size k))
+    (publish : forall (n : V), S (write32 ptr (lit SchedulerHex0) n
+      (write64 ptr (lit SchedulerHex18) (lit SchedulerHex989680) (lt n (lit SchedulerHex36) (ret (lit SchedulerHex0))
+        (write8 ptr (lit SchedulerHex35) (lit SchedulerHex4) (ret (lit SchedulerHex0))))))) =>
+    let z := lit SchedulerHex0;
+    let error := fun (n : V) => ret (wrap z n);
+    let bad := error (lit SchedulerHex16);
+    let absent := error (lit SchedulerHex3);
+    let failed := error (lit SchedulerHexe);
+    let cap := lit SchedulerHex38;
+    let emit := fun (n : V) => write32 ptr z n (write64 ptr (lit SchedulerHex18) (lit SchedulerHex989680)
+      (lt n (lit SchedulerHex36) (ret z) (write8 ptr (lit SchedulerHex35) (lit SchedulerHex4) (ret z))));
+    let after := fun (ignored : V) => lt cap size (emit cap) (emit size);
+    let zero := clear ptr size after;
+    let tested := fun (ok : V) => eq ok z failed zero;
+    let output := probe ptr size (lit SchedulerHex1) tested;
+    let target := fun (t : V) => eq t z absent output;
+    let found := findTask id target;
+    let max := lit SchedulerHex1000;
+    let min := lit SchedulerHex30;
+    let upper := lt max size bad found;
+    let lower := lt size min bad upper;
+    let clean := eq flags z lower bad;
+    pidGate bad (eq ptr z bad clean) invalid
+      (branch ptr z bad clean (fun (x : E ptr z) => invalid) (fun (p : N ptr z) =>
+        branch flags z lower bad (fun (f : E flags z) =>
+          shortGate bad upper invalid (longGate bad found invalid
+            (lookup target (fun (t : V) => branch t z absent output (fun (x : E t z) => missing)
+              (fun (live : N t z) => check tested (fun (ok : V) => branch ok z failed zero
+                (fun (x : E ok z) => fault) (fun (w : N ok z) => wipe t ok after p f live w
+                  (fun (ignored : V) => truncate (emit cap) (emit size) (publish cap) (publish size)))))))))
+          (fun (x : N flags z) => invalid)))
+
+# The size read itself needs a successful four-byte probe. Before either
+# decoding or beginning an extension walk require a zero syscall flag,
+# a 48..4096-byte record and successful probe of precisely that length.
+# AttributeInputLaw
+def LAI : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (findTask : V -> (V -> R) -> R)
+    (choose : V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (parse : V -> V -> R) (oversize : V -> R)
+    (id ptr extra : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R), (E x y -> S t) -> (N x y -> S f) -> S (eq x y t f))
+    (order : forall (x y : V) (t f : R), S t -> S f -> S (lt x y t f))
+    (invalid : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex16))))
+    (fault : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHexe))))
+    (fits : V -> Prop)
+    (within : forall (n : V) (r : R), (fits n -> S r) ->
+      S (lt n (lit SchedulerHex30) (oversize ptr) (lt (lit SchedulerHex1000) n (oversize ptr) r)))
+    (check : forall (n : V) (k : V -> R), (forall (ok : V), S (k ok)) -> S (probe ptr n (lit SchedulerHex0) k))
+    (header : forall (ok : V) (k : V -> R), E extra (lit SchedulerHex0) -> N ptr (lit SchedulerHex0) -> N ok (lit SchedulerHex0) ->
+      (forall (v : V), S (k v)) -> S (read32 ptr (lit SchedulerHex0) k))
+    (admit : forall (n ok : V), fits n -> N ok (lit SchedulerHex0) ->
+      S (lt (lit SchedulerHex38) n (scan id ptr (plus ptr (lit SchedulerHex38)) (plus ptr n)) (parse id ptr))),
+    S (PPT V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      findTask choose probe scan parse oversize id ptr extra)
+
+theorem AttributeInputChecked : LAI :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (findTask : V -> (V -> R) -> R)
+    (choose : V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (parse : V -> V -> R) (oversize : V -> R)
+    (id ptr extra : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R), (E x y -> S t) -> (N x y -> S f) -> S (eq x y t f))
+    (order : forall (x y : V) (t f : R), S t -> S f -> S (lt x y t f))
+    (invalid : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHex16))))
+    (fault : S (ret (wrap (lit SchedulerHex0) (lit SchedulerHexe))))
+    (fits : V -> Prop)
+    (within : forall (n : V) (r : R), (fits n -> S r) ->
+      S (lt n (lit SchedulerHex30) (oversize ptr) (lt (lit SchedulerHex1000) n (oversize ptr) r)))
+    (check : forall (n : V) (k : V -> R), (forall (ok : V), S (k ok)) -> S (probe ptr n (lit SchedulerHex0) k))
+    (header : forall (ok : V) (k : V -> R), E extra (lit SchedulerHex0) -> N ptr (lit SchedulerHex0) -> N ok (lit SchedulerHex0) ->
+      (forall (v : V), S (k v)) -> S (read32 ptr (lit SchedulerHex0) k))
+    (admit : forall (n ok : V), fits n -> N ok (lit SchedulerHex0) ->
+      S (lt (lit SchedulerHex38) n (scan id ptr (plus ptr (lit SchedulerHex38)) (plus ptr n)) (parse id ptr))) =>
+    let z := lit SchedulerHex0;
+    let min := lit SchedulerHex30;
+    let base := lit SchedulerHex38;
+    let bad := ret (wrap z (lit SchedulerHex16));
+    let failed := ret (wrap z (lit SchedulerHexe));
+    let big := oversize ptr;
+    let action := fun (n : V) => lt base n (scan id ptr (plus ptr base) (plus ptr n)) (parse id ptr);
+    let tested := fun (n ok : V) => eq ok z failed (action n);
+    let inspect := fun (n : V) => probe ptr n z (tested n);
+    let sized := fun (n : V) => lt n min big (lt (lit SchedulerHex1000) n big (inspect n));
+    let bounded := fun (n : V) => within n (inspect n) (fun (inRange : fits n) =>
+      check n (tested n) (fun (ok : V) => branch ok z failed (action n)
+        (fun (x : E ok z) => fault) (admit n ok inRange)));
+    let resolve := fun (n : V) => eq n z (sized min) (sized n);
+    let checked := fun (n : V) => branch n z (sized min) (sized n)
+      (fun (x : E n z) => bounded min) (fun (x : N n z) => bounded n);
+    let load := read32 ptr z resolve;
+    let initial := fun (ok : V) => eq ok z failed load;
+    let start := probe ptr (lit SchedulerHex4) z initial;
+    let valid := eq extra z start bad;
+    order (lit SchedulerHex7fffffff) id bad (eq ptr z bad valid) invalid
+      (branch ptr z bad valid (fun (x : E ptr z) => invalid) (fun (p : N ptr z) =>
+        branch extra z start bad (fun (f : E extra z) => check (lit SchedulerHex4) initial (fun (ok : V) =>
+          branch ok z failed load (fun (x : E ok z) => fault)
+            (fun (r : N ok z) => header ok resolve f p r checked))) (fun (x : N extra z) => invalid)))

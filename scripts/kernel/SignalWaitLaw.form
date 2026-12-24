@@ -1,0 +1,566 @@
+import PendingFlow
+# Share frequently used words to leave headroom for paired rejection checks.
+def pendingZero : W64 := 0x0
+def pendingEight : W64 := 0x8
+def pendingFault : W64 := 0xe
+
+# A failed 128-byte input check reaches only EFAULT, regardless of target.
+# QueuedDeniedLaw
+def LQD : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (imageUid : (V -> R) -> R)
+    (sendSig : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (target : V -> V -> V -> (V -> R) -> R)
+    (pidOf : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> V -> V -> R)
+    (fields : V -> V -> V -> V -> R)
+    (nr pid tid sig info : V)
+    (P : R -> Prop)
+    (deny : forall (k : V -> R), P (k (lit pendingZero)) -> P (userOk info (lit 0x80) (lit pendingZero) k))
+    (zero : forall (other : R), P (ret (wrap (lit pendingZero) (lit pendingFault))) ->
+      P (eq (lit pendingZero) (lit pendingZero) (ret (wrap (lit pendingZero) (lit pendingFault))) other))
+    (fault : P (ret (wrap (lit pendingZero) (lit pendingFault)))),
+  P (JSQ2c V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 load write8 write16 write32 store imageUid sendSig target pidOf userOk check fields nr pid tid sig info)
+
+theorem QueuedDenied : LQD :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (imageUid : (V -> R) -> R)
+    (sendSig : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (target : V -> V -> V -> (V -> R) -> R)
+    (pidOf : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> V -> V -> R)
+    (fields : V -> V -> V -> V -> R)
+    (nr pid tid sig info : V)
+    (P : R -> Prop)
+    (deny : forall (k : V -> R), P (k (lit pendingZero)) -> P (userOk info (lit 0x80) (lit pendingZero) k))
+    (zero : forall (other : R), P (ret (wrap (lit pendingZero) (lit pendingFault))) ->
+      P (eq (lit pendingZero) (lit pendingZero) (ret (wrap (lit pendingZero) (lit pendingFault))) other))
+    (fault : P (ret (wrap (lit pendingZero) (lit pendingFault)))) =>
+  let z := lit pendingZero;
+  let bad := ret (wrap z (lit 0x16));
+  let accept := fields pid tid sig info;
+  let thread := eq tid z bad (lt tid (lit 0x80000000) accept bad);
+  let other := eq pid z bad (lt pid (lit 0x80000000) (eq nr (lit 0x81) accept thread) bad);
+  deny (fun (ok : V) => eq ok z (ret (wrap z (lit pendingFault))) other) (zero other fault)
+
+# Only a readable word reaches the snapshot. Both unmaskable bits are stripped.
+# TimedReadableLaw
+def LTR : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (time sleep : V -> (V -> R) -> R)
+    (consume : V -> V -> V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (input : V -> V -> V -> R)
+    (inspect : V -> V -> V -> V -> R)
+    (state frame s ticks : V)
+    (P : R -> Prop)
+    (Readable : V -> Prop) (Checked : V -> V -> Prop)
+    (arg : forall (k : V -> R), (forall (ptr : V), P (k ptr)) -> P (load frame (lit 0x48) k))
+    (guard : forall (ptr : V) (k : V -> R), (forall (ok : V), Checked ptr ok -> P (k ok)) -> P (userOk ptr (lit pendingEight) (lit pendingZero) k))
+    (tested : forall (ptr ok : V) (a b : R), Checked ptr ok -> P a -> (Readable ptr -> P b) -> P (eq ok (lit pendingZero) a b))
+    (word : forall (ptr : V) (k : V -> R), Readable ptr -> (forall (bits : V), P (k bits)) -> P (load ptr (lit pendingZero) k))
+    (fault : P (ret (wrap (lit pendingZero) (lit pendingFault))))
+    (safe : forall (bits : V), P (inspect frame s ticks (band bits (lit 0xfffffffffffbfeff)))),
+  P (JSTi V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 load write8 write16 write32 store time sleep consume self userOk input inspect state frame s ticks)
+
+theorem TimedReadable : LTR :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (time sleep : V -> (V -> R) -> R)
+    (consume : V -> V -> V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (input : V -> V -> V -> R)
+    (inspect : V -> V -> V -> V -> R)
+    (state frame s ticks : V)
+    (P : R -> Prop)
+    (Readable : V -> Prop) (Checked : V -> V -> Prop)
+    (arg : forall (k : V -> R), (forall (ptr : V), P (k ptr)) -> P (load frame (lit 0x48) k))
+    (guard : forall (ptr : V) (k : V -> R), (forall (ok : V), Checked ptr ok -> P (k ok)) -> P (userOk ptr (lit pendingEight) (lit pendingZero) k))
+    (tested : forall (ptr ok : V) (a b : R), Checked ptr ok -> P a -> (Readable ptr -> P b) -> P (eq ok (lit pendingZero) a b))
+    (word : forall (ptr : V) (k : V -> R), Readable ptr -> (forall (bits : V), P (k bits)) -> P (load ptr (lit pendingZero) k))
+    (fault : P (ret (wrap (lit pendingZero) (lit pendingFault))))
+    (safe : forall (bits : V), P (inspect frame s ticks (band bits (lit 0xfffffffffffbfeff)))) =>
+  let z := lit pendingZero;
+  let err := ret (wrap z (lit pendingFault));
+  let issue := fun (bits : V) => inspect frame s ticks (band bits (lit 0xfffffffffffbfeff));
+  let test := fun (ptr ok : V) => eq ok z err (load ptr z issue);
+  arg (fun (ptr : V) => userOk ptr (lit pendingEight) z (test ptr)) (fun (ptr : V) =>
+    guard ptr (test ptr) (fun (ok : V) (c : Checked ptr ok) => tested ptr ok err (load ptr z issue) c fault
+      (fun (h : Readable ptr) => word ptr issue h safe)))
+
+# Nonempty intersection bypasses sleep and forwards the complete candidate set.
+# TimedHitLaw
+def LTH : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (time sleep : V -> (V -> R) -> R)
+    (consume : V -> V -> V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (input : V -> V -> V -> R)
+    (inspect : V -> V -> V -> V -> R)
+    (state frame s ticks wanted : V)
+    (P : R -> Prop)
+    (pending : V)
+    (snapshot : forall (k : V -> R), P (k pending) -> P (load s (lit pendingEight) k))
+    (hit : forall (a b : R), P b -> P (eq (band pending wanted) (lit pendingZero) a b))
+    (arg : forall (k : V -> R), (forall (ptr : V), P (k ptr)) -> P (load frame (lit 0x50) k))
+    (take : forall (ptr : V), P (consume s pending (band pending wanted) ptr (fun (rc : V) => ret rc))),
+  P (JSTi2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 load write8 write16 write32 store time sleep consume self userOk input inspect state frame s ticks wanted)
+
+theorem TimedHit : LTH :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (time sleep : V -> (V -> R) -> R)
+    (consume : V -> V -> V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (input : V -> V -> V -> R)
+    (inspect : V -> V -> V -> V -> R)
+    (state frame s ticks wanted : V)
+    (P : R -> Prop)
+    (pending : V)
+    (snapshot : forall (k : V -> R), P (k pending) -> P (load s (lit pendingEight) k))
+    (hit : forall (a b : R), P b -> P (eq (band pending wanted) (lit pendingZero) a b))
+    (arg : forall (k : V -> R), (forall (ptr : V), P (k ptr)) -> P (load frame (lit 0x50) k))
+    (take : forall (ptr : V), P (consume s pending (band pending wanted) ptr (fun (rc : V) => ret rc))) =>
+  let z := lit pendingZero;
+  let wait := sleep ticks (fun (rc : V) => eq rc z (ret (wrap z (lit 0xb))) (ret rc));
+  let absent := eq ticks z wait (store s (lit 0x38) wanted wait);
+  let takeAt := fun (bits ptr : V) => consume s bits (band bits wanted) ptr (fun (rc : V) => ret rc);
+  let found := fun (bits : V) => load frame (lit 0x50) (takeAt bits);
+  snapshot (fun (bits : V) => eq (band bits wanted) z absent (found bits))
+    (hit absent (found pending) (arg (takeAt pending) take))
+
+# If no pending bit escapes the temporary mask the only result is retry.
+# SuspendBlockedLaw
+def LSB : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (actionOf ignores : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> R)
+    (jrank : V -> V -> V -> V -> V -> R)
+    (state s : V)
+    (P : R -> Prop)
+    (mask pending : V)
+    (first : forall (k : V -> R), P (k mask) -> P (load s (lit pendingZero) k))
+    (second : forall (k : V -> R), P (k pending) -> P (load s (lit pendingEight) k))
+    (blocked : forall (a b : R), P a -> P (eq (band (bxor mask (lit 0xffffffffffffffff)) pending) (lit pendingZero) a b))
+    (retry : P (ret (lit 0xfffffffffffff000))),
+  P (JSS3s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 load write8 write16 write32 store actionOf ignores self userOk jscan jrank state s)
+
+theorem SuspendBlocked : LSB :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (actionOf ignores : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> R)
+    (jrank : V -> V -> V -> V -> V -> R)
+    (state s : V)
+    (P : R -> Prop)
+    (mask pending : V)
+    (first : forall (k : V -> R), P (k mask) -> P (load s (lit pendingZero) k))
+    (second : forall (k : V -> R), P (k pending) -> P (load s (lit pendingEight) k))
+    (blocked : forall (a b : R), P a -> P (eq (band (bxor mask (lit 0xffffffffffffffff)) pending) (lit pendingZero) a b))
+    (retry : P (ret (lit 0xfffffffffffff000))) =>
+  let wait := ret (lit 0xfffffffffffff000);
+  let active := fun (m bits : V) => band (bxor m (lit 0xffffffffffffffff)) bits;
+  let run := fun (m bits : V) => jrank s bits (active m bits) (lit 0x1) (lit 0x1);
+  let pick := fun (m bits : V) => eq (active m bits) (lit pendingZero) wait (run m bits);
+  first (fun (m : V) => load s (lit pendingEight) (pick m))
+    (second (pick mask) (blocked wait (run mask pending) retry))
+
+# A matching signal with an inaccessible nonnull output is consumed,
+# but copyOut is unreachable. No premise about its behavior is needed.
+# ConsumeDeniedLaw
+def LCD : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (imageUid : (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (priority : V -> (V -> R) -> R)
+    (recordAt : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jrank : V -> V -> V -> V -> V -> V -> R)
+    (copyOut : V -> V -> R)
+    (s pending active info sig bit : V)
+    (P : R -> Prop)
+    (hit : forall (a b : R), P b -> P (eq (band active bit) (lit pendingZero) a b))
+    (take : forall (k : R), P k -> P (store s (lit pendingEight) (bxor pending bit) k))
+    (present : forall (a b : R), P b -> P (eq info (lit pendingZero) a b))
+    (denied : forall (k : V -> R), P (k (lit pendingZero)) -> P (userOk info (lit 0x80) (lit 0x1) k))
+    (failed : forall (a b : R), P a -> P (eq (lit pendingZero) (lit pendingZero) a b))
+    (fault : P (ret (wrap (lit pendingZero) (lit pendingFault)))),
+  P (JSC4r V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 load write8 write16 write32 store imageUid zero priority recordAt
+    self userOk jrank copyOut s pending active info sig bit)
+
+theorem ConsumeDenied : LCD := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (imageUid : (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (priority : V -> (V -> R) -> R)
+    (recordAt : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jrank : V -> V -> V -> V -> V -> V -> R)
+    (copyOut : V -> V -> R)
+    (s pending active info sig bit : V)
+    (P : R -> Prop)
+    (hit : forall (a b : R), P b -> P (eq (band active bit) (lit pendingZero) a b))
+    (take : forall (k : R), P k -> P (store s (lit pendingEight) (bxor pending bit) k))
+    (present : forall (a b : R), P b -> P (eq info (lit pendingZero) a b))
+    (denied : forall (k : V -> R), P (k (lit pendingZero)) -> P (userOk info (lit 0x80) (lit 0x1) k))
+    (failed : forall (a b : R), P a -> P (eq (lit pendingZero) (lit pendingZero) a b))
+    (fault : P (ret (wrap (lit pendingZero) (lit pendingFault)))) =>
+  let z := lit pendingZero;
+  let one := lit 0x1;
+  let err := ret (wrap z (lit pendingFault));
+  let test := fun (ok : V) => eq ok z err (copyOut info sig);
+  let guarded := userOk info (lit 0x80) one test;
+  let after := eq info z (ret sig) guarded;
+  hit (jrank s pending active info (plus sig one) (shl bit one))
+    (store s (lit pendingEight) (bxor pending bit) after)
+    (take after (present (ret sig) guarded (denied test (failed err (copyOut info sig) fault))))
+
+# Fresh, correctly sized suspension under a denied word check yields
+# EFAULT without reading the guest mask or publishing a temporary mask.
+# SuspendDeniedLaw
+def LSD : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (actionOf ignores : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> R)
+    (jrank : V -> V -> V -> V -> V -> R)
+    (s frame : V)
+    (P : R -> Prop)
+    (idle : forall (k : V -> R), P (k (lit pendingZero)) -> P (load s (lit 0x28) k))
+    (same : forall (v : V) (a b : R), P a -> P (eq v v a b))
+    (size : forall (k : V -> R), P (k (lit pendingEight)) -> P (load frame (lit 0x50) k))
+    (pointer : forall (k : V -> R), (forall (ptr : V), P (k ptr)) -> P (load frame (lit 0x48) k))
+    (denied : forall (ptr : V) (k : V -> R), P (k (lit pendingZero)) -> P (userOk ptr (lit pendingEight) (lit pendingZero) k))
+    (fault : P (ret (wrap (lit pendingZero) (lit pendingFault)))),
+  P (P_signalSuspend V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 load write8 write16 write32 store actionOf ignores
+    self userOk jscan jrank s frame)
+
+theorem SuspendDenied : LSD := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (actionOf ignores : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> R)
+    (jrank : V -> V -> V -> V -> V -> R)
+    (s frame : V)
+    (P : R -> Prop)
+    (idle : forall (k : V -> R), P (k (lit pendingZero)) -> P (load s (lit 0x28) k))
+    (same : forall (v : V) (a b : R), P a -> P (eq v v a b))
+    (size : forall (k : V -> R), P (k (lit pendingEight)) -> P (load frame (lit 0x50) k))
+    (pointer : forall (k : V -> R), (forall (ptr : V), P (k ptr)) -> P (load frame (lit 0x48) k))
+    (denied : forall (ptr : V) (k : V -> R), P (k (lit pendingZero)) -> P (userOk ptr (lit pendingEight) (lit pendingZero) k))
+    (fault : P (ret (wrap (lit pendingZero) (lit pendingFault)))) =>
+  let z := lit pendingZero;
+  let word := lit pendingEight;
+  let err := ret (wrap z (lit pendingFault));
+  let invalid := ret (wrap z (lit 0x16));
+  let publish := fun (mask old : V) => store s (lit 0x30) old (store s (lit 0x28) (lit 0x1)
+    (store s z (band mask (lit 0xfffffffffffbfeff)) (jscan s)));
+  let fetch := fun (ptr : V) => load ptr z (fun (mask : V) => load s z (publish mask));
+  let test := fun (ptr ok : V) => eq ok z err (fetch ptr);
+  let check := fun (ptr : V) => userOk ptr word z (test ptr);
+  let arg := load frame (lit 0x48) check;
+  let sized := fun (n : V) => eq n word arg invalid;
+  let start := load frame (lit 0x50) sized;
+  idle (fun (v : V) => eq v z start (jscan s))
+    (same z start (jscan s) (size sized (same word arg invalid
+      (pointer check (fun (ptr : V) => denied ptr (test ptr) (same z err (fetch ptr) fault))))))
+
+# Eliminate every frame effect under stable reads. For arbitrary saved
+# arguments the remaining decision uses fourth on sendto/sendmmsg, third only
+# on sendmsg, and the full signal-send effect on every other EPIPE.
+# PipeFlagsLaw
+def LPF3 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sendSig : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (pidOf : (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (frame : V)
+    (nr fourth third : V) (P : R -> R -> Prop)
+    (same : forall (x : R), P x x)
+    (branch : forall (x y : V) (a b c d : R), P a c -> P b d -> P (eq x y a b) (eq x y c d))
+    (rax : forall (k : V -> R) (r : R), P (k nr) r -> P (load frame (lit 0x70) k) r)
+    (r10 : forall (k : V -> R) (r : R), P (k fourth) r -> P (load frame (lit 0x28) k) r)
+    (rdx : forall (k : V -> R) (r : R), P (k third) r -> P (load frame (lit 0x58) k) r),
+  let z := lit pendingZero;
+  let fire := self (fun (t : V) => pidOf (fun (pid : V) =>
+    sendSig t (lit 0xd) z z pid (fun (rc : V) => ret z)));
+  let select := fun (f : V) => eq (band f (lit 0x4000)) z fire (ret z);
+  let rest := eq nr (lit 0x2e) (select third) fire;
+  P (P_signalPipe V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 load write8 write16 write32 store sendSig pidOf self frame)
+    (eq nr (lit 0x133) (select fourth) (eq nr (lit 0x2c) (select fourth) rest))
+
+theorem PipeFlags : LPF3 := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sendSig : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (pidOf : (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (frame : V)
+    (nr fourth third : V) (P : R -> R -> Prop)
+    (same : forall (x : R), P x x)
+    (branch : forall (x y : V) (a b c d : R), P a c -> P b d -> P (eq x y a b) (eq x y c d))
+    (rax : forall (k : V -> R) (r : R), P (k nr) r -> P (load frame (lit 0x70) k) r)
+    (r10 : forall (k : V -> R) (r : R), P (k fourth) r -> P (load frame (lit 0x28) k) r)
+    (rdx : forall (k : V -> R) (r : R), P (k third) r -> P (load frame (lit 0x58) k) r) =>
+  let z := lit pendingZero;
+  let fire := self (fun (t : V) => pidOf (fun (pid : V) =>
+    sendSig t (lit 0xd) z z pid (fun (rc : V) => ret z)));
+  let select := fun (f : V) => eq (band f (lit 0x4000)) z fire (ret z);
+  let rest := eq nr (lit 0x2e) (select third) fire;
+  let fallback := fun (n : V) => eq n (lit 0x2e) (load frame (lit 0x58) select) fire;
+  let other := fun (n : V) => eq n (lit 0x2c) (load frame (lit 0x28) select) (fallback n);
+  rax (fun (n : V) => eq n (lit 0x133) (load frame (lit 0x28) select) (other n))
+    (eq nr (lit 0x133) (select fourth) (eq nr (lit 0x2c) (select fourth) rest))
+    (branch nr (lit 0x133) (load frame (lit 0x28) select) (other nr) (select fourth)
+      (eq nr (lit 0x2c) (select fourth) rest)
+      (r10 select (select fourth) (same (select fourth)))
+    (branch nr (lit 0x2c) (load frame (lit 0x28) select) (fallback nr) (select fourth) rest
+      (r10 select (select fourth) (same (select fourth)))
+      (branch nr (lit 0x2e) (load frame (lit 0x58) select) fire (select third) fire
+        (rdx select (select third) (same (select third))) (same fire))))
+
+# Observe the entire cancellation suffix after a remote unmasked retry.
+# Abort precedes either publication. Only wait4 and waitid can leave RAX
+# untouched, and only by replacing the user PC with the syscall site.
+def WaitOutcome (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (sub wrap band : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (t action handler nr : V) : R :=
+  let zero := lit 0x0;
+  let publish := write t (lit 0x38) zero (write t zero (lit 0x1) (ret zero));
+  let fail := write t (lit 0x170) (wrap zero (lit 0x4)) publish;
+  let require := fun (off expected : V) (ok : R) =>
+    read t off (fun (v : V) => eq v expected ok fail);
+  let resume := require (lit 0x178) (lit 0x100) (require (lit 0x190) (lit 0x23)
+    (read t (lit 0x188) (fun (pc : V) =>
+      let commit := write t (lit 0x188) (sub pc (lit 0x2)) publish;
+      lt pc (lit 0x400002) fail (lt pc (lit 0x800000000000) commit fail))));
+  let caught := lt handler (lit 0x2) fail (read action (lit pendingEight) (fun (f : V) =>
+    eq (band f (lit 0x10000000)) zero fail resume));
+  eq nr (lit 0x3d) caught (eq nr (lit 0xf7) caught fail)
+
+# RetryAbortLaw
+def LRA : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (abort : V -> (V -> R) -> R)
+    (disposition : V -> V -> V -> (V -> R) -> R)
+    (ignores : V -> V -> (V -> R) -> R)
+    (recordAt : V -> V -> (V -> R) -> R)
+    (stateOf : V -> V -> (V -> R) -> R)
+    (jdisposition : V -> V -> V -> V -> V -> V -> V -> R)
+    (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwake : V -> V -> V -> V -> V -> V -> R)
+    (t current mask bit action handler nr : V) (P : R -> Prop)
+    (clear : forall (a b : R), P a -> P (eq mask (lit 0x0) a b))
+    (remote : forall (a b : R), P b -> P (eq t current a b))
+    (state : forall (k : V -> R), P (k (lit 0x2)) -> P (load t (lit 0x0) k))
+    (notSleep : forall (a b : R), P b -> P (eq (lit 0x2) (lit 0x3) a b))
+    (retrying : forall (a b : R), P a -> P (eq (lit 0x2) (lit 0x2) a b))
+    (saved : forall (k : V -> R), P (k nr) -> P (load t (lit 0x170) k))
+    (notSuspend : forall (a b : R), P b -> P (eq nr (lit 0x82) a b))
+    (notWait : forall (a b : R), P b -> P (eq nr (lit 0x80) a b))
+    (ordered : P (abort t (fun (rc : V) =>
+      WaitOutcome V R lit ret eq lt sat wrap band load store t action handler nr))),
+  P (JSQ_wake V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 load write8 write16 write32 store abort
+    disposition ignores recordAt stateOf jdisposition jenqueue jwake t current mask bit action handler)
+
+theorem RetryAbort : LRA := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (abort : V -> (V -> R) -> R)
+    (disposition : V -> V -> V -> (V -> R) -> R)
+    (ignores : V -> V -> (V -> R) -> R)
+    (recordAt : V -> V -> (V -> R) -> R)
+    (stateOf : V -> V -> (V -> R) -> R)
+    (jdisposition : V -> V -> V -> V -> V -> V -> V -> R)
+    (jenqueue : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwake : V -> V -> V -> V -> V -> V -> R)
+    (t current mask bit action handler nr : V) (P : R -> Prop)
+    (clear : forall (a b : R), P a -> P (eq mask (lit 0x0) a b))
+    (remote : forall (a b : R), P b -> P (eq t current a b))
+    (state : forall (k : V -> R), P (k (lit 0x2)) -> P (load t (lit 0x0) k))
+    (notSleep : forall (a b : R), P b -> P (eq (lit 0x2) (lit 0x3) a b))
+    (retrying : forall (a b : R), P a -> P (eq (lit 0x2) (lit 0x2) a b))
+    (saved : forall (k : V -> R), P (k nr) -> P (load t (lit 0x170) k))
+    (notSuspend : forall (a b : R), P b -> P (eq nr (lit 0x82) a b))
+    (notWait : forall (a b : R), P b -> P (eq nr (lit 0x80) a b))
+    (ordered : P (abort t (fun (rc : V) =>
+      WaitOutcome V R lit ret eq lt sat wrap band load store t action handler nr))) =>
+  let z := lit 0x0;
+  let done := ret z;
+  let wake := store t (lit 0x170) (wrap z (lit 0x4))
+    (store t (lit 0x38) z (store t z (lit 0x1) done));
+  let drop := fun (n : V) => abort t (fun (rc : V) =>
+    WaitOutcome V R lit ret eq lt sat wrap band load store t action handler n);
+  let timed := fun (n : V) => load t (lit 0xf8) (fun (wanted : V) => eq (band wanted bit) z (drop n) done);
+  let choose := fun (n : V) => eq n (lit 0x82) done (eq n (lit 0x80) (timed n) (drop n));
+  let retry := load t (lit 0x170) choose;
+  let branch := fun (v : V) => eq v (lit 0x3) wake (eq v (lit 0x2) retry done);
+  clear (eq t current done (load t z branch)) done
+    (remote done (load t z branch) (state branch
+      (notSleep wake (eq (lit 0x2) (lit 0x2) retry done)
+        (retrying retry done (saved choose
+          (notSuspend done (eq nr (lit 0x80) (timed nr) (drop nr)) (notWait (timed nr) (drop nr) ordered)))))))
+
+# Pure input snapshot: only matching credentials may reach target lookup.
+# QueueUidLaw
+def LQU : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sendSig : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (target : V -> V -> V -> (V -> R) -> R)
+    (pidOf : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> V -> V -> R)
+    (fields : V -> V -> V -> V -> R)
+    (pid tid arg info : V)
+    (word : V -> V -> V) (identity : V) (P : R -> Prop),
+  let z := lit pendingZero;
+  let err := fun (n : V) => ret (wrap z n);
+  let deny := err (lit 0x5f);
+  let sig := band arg (lit 0xffffffff);
+  let field := word info;
+  let code := field (lit pendingEight);
+  let sender := field (lit 0x10);
+  let deliver := load info (lit 0x18) (fun (data : V) => target pid tid sig (fun (t : V) =>
+    eq t z (err (lit 0x3)) (sendSig t sig code data (bor sender (shl tid (lit 0x20))) (fun (rc : V) => ret rc))));
+  let authorized := pidOf (fun (owner : V) => eq sender owner deliver deny);
+  let queued := eq (field (lit 0x4)) z (eq (field (lit 0x14)) identity authorized deny) deny;
+  let restricted := pidOf (fun (owner : V) => eq pid owner deny (err (lit 0x1)));
+  let other := eq code (lit 0xfffffffa) restricted (lt code (lit 0x80000000) restricted deny);
+  let expected := lt (lit 0x40) sig (err (lit 0x16)) (eq code (lit 0xffffffff) queued other);
+  P expected ->
+  P (JSQ2f V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+    (fun (a b : V) (k : V -> R) => k (word a b)) load write8 write16 write32 store (fun (k : V ->
+    R) => k identity) sendSig target pidOf userOk check fields pid tid arg info)
+
+theorem QueueUid : LQU := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sendSig : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (target : V -> V -> V -> (V -> R) -> R)
+    (pidOf : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> V -> V -> R)
+    (fields : V -> V -> V -> V -> R)
+    (pid tid arg info : V)
+    (word : V -> V -> V) (identity : V) (P : R -> Prop) =>
+  fun (h : P (JSQ2f V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+    (fun (a b : V) (k : V -> R) => k (word a b)) load write8 write16 write32 store (fun (k : V ->
+    R) => k identity) sendSig target pidOf userOk check fields pid tid arg info)) => h
+
+# A kernel record omits credentials. All other records publish pid and VM uid together.
+# ConsumeUidLaw
+def LCU : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (priority : V -> (V -> R) -> R)
+    (recordAt : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jrank : V -> V -> V -> V -> V -> V -> R)
+    (copyOut : V -> V -> R)
+    (info sig : V)
+    (word : V -> V -> V) (identity : V) (P : R -> Prop),
+  let z := lit pendingZero;
+  let put := write32 info;
+  let expected := self (fun (t : V) => recordAt t sig (fun (p : V) =>
+    let code := word p z;
+    let payload := store info (lit 0x18) (word p (lit pendingEight)) (ret sig);
+    let sent := put (lit 0x10) (word p (lit 0x10)) (put (lit 0x14) identity payload);
+    zero info (lit 0x80) (fun (rc : V) => put z sig (put (lit pendingEight) code
+      (eq code (lit 0x80) (ret sig) sent)))));
+  P expected ->
+  P (JSC4c V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+    read32 (fun (a b : V) (k : V -> R) => k (word a b)) write8 write16 write32 store (fun (k : V
+    -> R) => k identity) zero priority recordAt self userOk jrank copyOut info sig)
+
+theorem ConsumeUid : LCU := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (priority : V -> (V -> R) -> R)
+    (recordAt : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jrank : V -> V -> V -> V -> V -> V -> R)
+    (copyOut : V -> V -> R)
+    (info sig : V)
+    (word : V -> V -> V) (identity : V) (P : R -> Prop) =>
+  fun (h : P (JSC4c V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+    read32 (fun (a b : V) (k : V -> R) => k (word a b)) write8 write16 write32 store (fun (k : V
+    -> R) => k identity) zero priority recordAt self userOk jrank copyOut info sig)) => h

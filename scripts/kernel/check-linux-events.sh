@@ -23,7 +23,7 @@ while read -r names digest; do pin[$names]=$digest; done <<'PINS'
 AccountProbe 25d65b84a423e05409a1e7f6754ed4ff43a8b523b23c780e4519ef000d7fbb11
 AlarmProbe b49fd95855d8b650b0a752c6fd5bf9188c15fdbacd497d7626383ee8bdc0c953
 Bench ba860f97f4a2cabbb328749be734aff94cfc2abc035b6b0af9550cb430f3ca59
-Build 6d6157370e52f9df74390e290e5702ef6111b4bda25861556ca7970630bcd063
+Build 23c15d6fd9f44790eb2500cd05ad7adde3c5102b0f265b639333a1448eaf1163
 BuildBench b0d9017b062daf890159f3f686ebe5e5d48ee45fd5ee7ddd4241fd7a6161be38
 ByteLockProbe 6a03328f9ddd78a9b99336ec4f8cc0a7fc6943edb206450a356ef81bb9fba870
 ClockProbe b903cd6f592afa215863cdbd8304f9c30f813b1a222dcd64e5c426c306eabb07
@@ -33,12 +33,13 @@ CpuTimerProbe 3b8488361be4a75e48700fa9d12a21501a4876cafbd2bd0035f34f0298f4ea77
 DemandProbe 2c792dfd58440a7563303b704fda882f56d6382872caa41a6ce488a7d02935ab
 EofProbe 7d08ec860b0cdbc040d985bd984c53901b1947d503ed32286eddadfae3425a0a
 FaultProbe 82418e84541cd25eb802a5a7af91d29ae06f78906183836a9f3290d0c774f1d5
-Run,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive 5ef96566ae890a625d7f83f44b92788a59970b3ec663980ffc92941ff35aa985
+ForkProbe 79ee411af5764017db2c83bf156ab8b871c788c1a1f93edf9d367fd61cca1f92
+Run,RunOptions,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive,PeerBoot,Vault,Egress,HostFork,PeerWorker,PeerReturn,PeerFloat,Portal,Peer,Policy,PeerSites,ImageSource 5112a6950aaa09b598913be1188eab63ee3339ace6a600b5e9e85cf8261b1e81
 GuardProbe 912f350e4d57ef5cb50484dd94af5aad82e678b931d41b5a554ae94d332cdce1
 LeafProbe 726e1c414a54d145cd1d9096f7d475bfcb559f99578fa33fa5370e3cf683d3c8
 LoopProbe 0e00d5d08af1e95d7f3ad15a24c2812b90bd9ae63733b0f64a508423615c78e8
 MoveProbe 8fd3df9edc6dc3f601a9fcc13a9bc2a81bb9089277dffe0e28709013dd986462
-Pack b0759bbc3b0913e306e31ceea8e731bdb5a5c7fd5433b2f3744a97059681ce80
+Pack,ImageSource f9cfe3fa612152ed08b330477ea41d6c89bfe44bda35a7be90dfbc34fb65dc25
 PacketProbe 03099a7cc87d5d264ee7f0f99e83a65334f5c31d62e07614876e7872faca1326
 PathProbe aa346b4f15cc57bacb7a3d3d4d6561c97b214b643a7be77a9397491c4893d5aa
 PolicyProbe 512157bbdafbca511bcb41d7cfb676cfbf5647ae6167bd3d3ae2d7850bb8e877
@@ -47,16 +48,18 @@ Probe e866f935a11146c20339f3b716b2c4b3c71c8498b516785241c2a66064afa0ac
 ReserveProbe bd231844bdb63992e23adab0a950d55fd770609cb34180611a837a2640378a97
 ReturnProbe 78a9fa22272b7fd5d839776f8ec89b84c8277800e4ae36bad25fc0074921c574
 RollbackProbe f8313d6ec430e490a3758876f9a7508237b35452c7094b613f5d6e41ddfcaaa6
-RouteProbe ee773be470fc74f348f026298153e2c25f506fd8f3ec1f1a9a949f00e12f0577
+RouteProbe 4d5f05e72d3493902f1922d0f7109d74913970c5c957ebe5bf35e01e5d35144f
 RunProbe 4c8a74a573b62a29377311d56943528e5449a4bbab961ac7b32031ba2f066a65
-Seal e33a53582580ed2a721ca378d3b0f558c923980c83a229a6015960de831bcadc
+Seal,PeerSites e77df3f582d57961909d6189a239856d32d46a502f328cc389e963af92855257
 SelectProbe be78fe3ad4cacb1edc73b0a836a8903c3875fadc110b27b2ae4749f66a49e221
 SessionProbe 99cb11f35674d5a7238eecf56771f580f7c912e2e87c6ceccdb1e92a85156018
 SignalProbe 8f8a98f513f458865a8e840564d8a772090414b512c471d3950bb7eb896caf08
 StorageProbe 6af92fa69710ed855d567b87c8540256486ae1739f271e9e69fcd7a3a4962bf3
 StreamProbe 31e0e91a0e544b8e67fec885a4c59f7e4ebf48f6bd4c2b0854f26b7855080204
 SweepProbe 54f4082078e1a8b968d2981f625260bf8e6e505d46f0d440665cd9ddb4a72dd1
+TaskBoundProbe 9fe01e2796b0267c66e767a7fd45f38d274c8c2db23a8da2c90a191f4878fa1e
 Threads ddb1a4a386e20236b3458d0dff27d2ac49b2864edd07bce2c565b73d94857b3b
+TimeStampProbe 1ea527b1695fa7320e176da3782e56b15afe00938cf43e66628dd37bda754af9
 ToolService 966cd818665214474e38aadb03929096041766bc151ca8e10b1081df048fde8a
 WordProbe afaa8741d13a93d59c62fa99ac5cef8fffb58d256b8bc147368429eff8e64cb6
 PINS
@@ -67,7 +70,7 @@ quote_launcher() (
     mkdir src q
     cp -- "$src/tenant/launcher.sha256" .
     manifest=$(sha256sum -- launcher.sha256)
-    [[ ${manifest%% *} == 4a07fe0d38e492d38c0c1391dc7ec5486d27e045ade0e63097c17faec26de949 ]]
+    [[ ${manifest%% *} == b185e76234672d6b63982c65768860e5ffbd3276c5519ca100dfc4e4c9f4d684 ]]
     while read -r sum path; do
         name=${path##*/}
         [[ ! -e src/$name ]]
@@ -92,7 +95,7 @@ while (( $# )); do
     # The raw gaps are the fixed trusted Linux assembly, never ordinary rows.
     dir=$src
     case $names in
-        Run,*|Seal|Pack)
+        Run,*|Seal,PeerSites|Pack,ImageSource)
             [[ -d $d/q ]] || quote_launcher
             dir=$d/q
             if [[ $names == Run,* ]]; then [[ $names == "$(<"$d/roots")" ]]; fi ;;
@@ -117,7 +120,7 @@ while (( $# )); do
         [[ -f $evidence && ! -L $evidence ]]
         files+=("$evidence")
         receipt=$(sha256sum -- "$evidence")
-        [[ ${receipt%% *} == d5cd86d3768b585b779cd7139cff10e7f1b346e4e046161248c5f7727d47f5e3 ]] || {
+        [[ ${receipt%% *} == 366164e4eb0df9092288a9a7f0b7815d8e901431a70f38d028ef70361846a81a ]] || {
             echo 'LinuxEvents: stale launcher work' >&2; exit 1;
         }
         printf '%s\n' "$receipt" >>"$d/seal"

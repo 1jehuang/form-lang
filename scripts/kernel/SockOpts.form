@@ -1,12 +1,12 @@
-import SockOptsFlow
+import SocketCredLaw
 import Frame
 
 system implements Architecture
 # TCP boolean preferences at +128 reuseaddr, +136 keepalive, +144 nodelay.
-# Advisory only: no port sharing, probes or packet coalescing. Local pairs
-# have no preference storage. Both transports use fixed 64 KiB rings.
+# Advisory only: no port sharing, probes or packet coalescing. Packet pairs
+# keep SO_PASSCRED immediately after their 64 KiB receive ring.
 proc optionCall frame
-local nr fd desc kind sock level opt buf arg n ok cell value state err
+local nr fd desc kind sock level opt buf arg n ok cell value state err family pid
 nr = load64 frame Frame_rax
 if nr == 54 goto lookup
 if nr != 55 goto missing
@@ -16,6 +16,9 @@ fd = fd & 0xffffffff
 desc = call fdEntry fd
 if desc == 0 goto badfd
 kind = load64 desc 24
+if kind == 25 goto socket
+if kind == 24 goto socket
+if kind == 16 goto socket
 if kind == 11 goto socket
 if kind != 9 goto notsock
 socket:
@@ -37,13 +40,19 @@ n = load32 arg
 if n > 0x7fffffff goto invalid
 select:
 value = 0
+if kind == 25 goto netlink
+if kind == 24 goto post
+if kind == 16 goto datagram
 if level == 1 goto sol
 if level != 6 goto unknown
-if kind != 11 goto unknown
+if kind != 11 goto unsupported
+family = load64 sock 176
+if family != 0 goto unsupported
 if opt != 1 goto unknown
 cell = sock + 144
 goto preference
 sol:
+if opt == 16 goto pairPass
 if opt == 2 goto reuse
 if opt == 9 goto keep
 if nr == 54 goto unknown
@@ -52,12 +61,98 @@ if opt == 4 goto output
 if opt == 3 goto style
 if opt == 7 goto capacity
 if opt == 8 goto capacity
+if opt == 17 goto peer
 if opt == 30 goto listening
 if opt == 38 goto protocol
 if opt != 39 goto unknown
 value = 1
 if kind == 9 goto output
+family = load64 sock 176
+if family != 0 goto output
 value = 2
+goto output
+# Route socket metadata only. SOL_NETLINK including CAP_ACK/EXT_ACK refused.
+netlink:
+value = 0
+if level != 0x1 goto unknown
+if opt == 7 goto nlSend
+if opt == 8 goto nlReceive
+if nr == 54 goto unknown
+if opt == 4 goto output
+if opt == 38 goto output
+if opt == 3 goto nlType
+if opt != 39 goto unknown
+value = 16
+goto output
+nlType:
+value = load64 sock 16
+goto output
+# Guest maxima 4 MiB before doubling. Negative ints saturate unsigned.
+nlSend:
+cell = sock + 32
+state = 2304
+goto nlBuffer
+nlReceive:
+cell = sock + 40
+state = 1152
+nlBuffer:
+if nr == 54 goto nlChange
+value = load64 cell
+goto output
+nlChange:
+if n < 0x4 goto invalid
+ok = call userOk buf 0x4 0
+if ok == 0 goto fault
+value = load32 buf
+if value < state goto nlMin
+if value > 4194304 goto nlMax
+goto nlDouble
+nlMin:
+value = state
+goto nlDouble
+nlMax:
+value = 4194304
+nlDouble:
+value = value + value
+goto save
+# AF_UNIX datagrams have one mutable preference, shared by duplicates.
+post:
+if level == 1 goto postSol
+goto unknown
+postSol:
+if opt == 16 goto passcred
+if nr == 54 goto unknown
+if opt == 4 goto output
+if opt == 30 goto output
+if opt == 38 goto output
+if opt == 3 goto udpTwo
+if opt != 39 goto unknown
+value = 1
+goto output
+passcred:
+cell = sock + 64
+if nr == 54 goto change
+value = load64 cell
+goto output
+# Never apply stream offsets or preference writes to a UDP endpoint.
+datagram:
+value = 0
+if level != 1 goto unknown
+if nr == 54 goto unknown
+if opt == 4 goto pending
+if opt == 30 goto output
+if opt == 38 goto udpProtocol
+if opt == 39 goto udpTwo
+if opt != 3 goto unknown
+udpTwo:
+value = 2
+goto output
+udpProtocol:
+value = 17
+goto output
+pending:
+err = call udpError sock
+value = 0 -% err
 goto output
 style:
 value = 1
@@ -75,7 +170,38 @@ value = 1
 goto output
 protocol:
 if kind == 9 goto output
+family = load64 sock 176
+if family != 0 goto output
 value = 6
+goto output
+peer:
+if kind == 9 goto pairPid
+family = load64 sock 176
+if family == 0 goto unsupported
+pid = load64 sock 264
+goto credential
+pairPid:
+pid = call localCredential sock
+goto credential
+# No extended ring access on streams or non-pair descriptions.
+namedPass:
+family = load64 sock 176
+if family == 0 goto unknown
+cell = sock + 200
+if nr == 54 goto change
+value = load64 cell
+goto output
+pairPass:
+if kind == 11 goto namedPass
+if kind != 9 goto unknown
+state = load64 sock 48
+if state == 2 goto packetPass
+if state != 5 goto unknown
+packetPass:
+cell = load64 sock 56
+cell = cell + 65536
+if nr == 54 goto change
+value = load64 cell
 goto output
 reuse:
 cell = sock + 128
@@ -120,6 +246,48 @@ store8 buf value 2
 if n == 3 goto finish
 value = value >> 8
 store8 buf value 3
+goto finish
+# UNIX peer at connection time. Zero denotes no recorded peer.
+credential:
+if pid == 0 goto unsupported
+if pid > 0x7fffffff goto unsupported
+ok = call userOk arg 4 1
+if ok == 0 goto fault
+if n == 0 goto finish
+if n <= 12 goto peerCopy
+n = 12
+peerCopy:
+ok = call userOk buf n 1
+if ok == 0 goto fault
+# struct ucred: little endian pid, uid and gid. Both IDs are below 65536.
+store8 buf pid
+if n == 1 goto finish
+pid = pid >> 8
+store8 buf pid 1
+if n == 2 goto finish
+pid = pid >> 8
+store8 buf pid 2
+if n == 3 goto finish
+pid = pid >> 8
+store8 buf pid 3
+if n == 4 goto finish
+value = call imageUid
+ok = value >> 8
+store8 buf value 4
+if n == 5 goto finish
+store8 buf ok 5
+if n == 6 goto finish
+store8 buf 0 6
+if n == 7 goto finish
+store8 buf 0 7
+if n == 8 goto finish
+store8 buf value 8
+if n == 9 goto finish
+store8 buf ok 9
+if n == 10 goto finish
+store8 buf 0 10
+if n == 11 goto finish
+store8 buf 0 11
 finish:
 store32 arg n
 return 0
@@ -134,6 +302,9 @@ err = 0 -% 22
 return err
 fault:
 err = 0 -% 14
+return err
+unsupported:
+err = 0 -% 95
 return err
 unknown:
 err = 0 -% 92

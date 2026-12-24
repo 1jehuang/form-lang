@@ -1,0 +1,617 @@
+import PosixQueueLaw
+import Frame
+
+system implements Architecture
+# Serialized guest namespace: 16 headers, each followed by 256 name bytes.
+# Offsets: open descriptions, linked, owner bits, maxmsg, msgsize, curmsgs,
+# backing, generation. After the name at +320: notification owner PID or zero.
+# Backing survives reuse. Only published records are read.
+space mqTable 5248
+space mqName 256
+space mqPending 8192
+
+proc mqClose desc
+local q refs
+q = load64 desc 8
+if q == 0 goto done
+refs = load64 q
+refs = refs - 1
+store64 q refs
+store64 desc 0 8
+done:
+return 0
+end
+
+proc mqReady desc
+local q count limit bits
+q = load64 desc 8
+if q == 0 goto empty
+count = load64 q 40
+limit = load64 q 24
+bits = 0
+if count == 0 goto room
+bits = 0x41
+room:
+if count >= limit goto done
+bits = bits | 0x104
+done:
+return bits
+empty:
+return 0
+end
+
+# Raw syscall names have no leading slash. Import through the terminating
+# byte only, so a page boundary after a short string is harmless.
+proc mqImport src dst
+local i p v
+i = 0
+scan:
+p = src + i
+v = call userOk p 1 0
+if v == 0 goto fault
+v = load8 p
+if v == 47 goto denied
+p = dst + i
+store8 p v
+if v == 0 goto finish
+i = i + 1
+if i < 256 goto scan
+return 0xffffffffffffffdc
+finish:
+if i == 0 goto missing
+if i > 2 goto valid
+v = load8 dst
+if v != 46 goto valid
+if i == 1 goto denied
+v = load8 dst 1
+if v == 46 goto denied
+valid:
+return 0
+missing:
+return 0xfffffffffffffffe
+denied:
+return 0xfffffffffffffff3
+fault:
+return 0xfffffffffffffff2
+end
+
+# Keep an unlinked queue until the final open description disappears.
+# For creation, return a vacant header without publishing it.
+proc mqFind name flags
+local q free left v
+q = addr mqTable
+free = 0
+left = 16
+scan:
+v = load64 q 8
+if v == 0 goto vacant
+v = q + 64
+v = call kStrEq v name
+if v != 0 goto found
+goto next
+vacant:
+v = load64 q
+if v != 0 goto next
+free = q
+next:
+q = q + 328
+left = left - 1
+if left != 0 goto scan
+v = flags & 64
+if v == 0 goto missing
+if free == 0 goto full
+return free
+found:
+v = flags & 192
+if v == 192 goto exists
+return q
+exists:
+return 0xffffffffffffffef
+missing:
+return 0xfffffffffffffffe
+full:
+return 0xffffffffffffffe4
+end
+
+# attr, when present, has already passed a 64-byte read probe.
+proc mqCreate q attr mode
+local limit size v
+limit = 10
+size = 8192
+if attr == 0 goto allocate
+limit = load64 attr 8
+size = load64 attr 16
+if limit == 0 goto invalid
+if limit > 10 goto invalid
+if size == 0 goto invalid
+if size > 8192 goto invalid
+allocate:
+v = load64 q 48
+if v != 0 goto init
+v = call kAlloc 82080
+if v == 0 goto oom
+store64 q v 48
+init:
+v = addr nsState
+v = load64 v 32
+v = v ^ 511
+mode = mode & v
+store64 q mode 16
+store64 q limit 24
+store64 q size 32
+store64 q 0 40
+store64 q 0 320
+v = load64 q 56
+v = v + 1
+store64 q v 56
+return 0
+invalid:
+return 0xffffffffffffffea
+oom:
+return 0xfffffffffffffff4
+end
+
+proc mqAttach q flags name
+local num v desc
+num = call fdFree 0
+if num >= 256 goto full
+flags = flags | 524288
+v = call fdInstall num 0 flags 15
+if v != num goto failed
+desc = call fdEntry num
+store64 desc q 8
+v = load64 q
+v = v + 1
+store64 q v
+v = load64 q 8
+if v != 0 goto done
+v = q + 64
+call kCopy v name 256
+store64 q 1 8
+done:
+return num
+full:
+return 0xffffffffffffffe8
+failed:
+return v
+end
+
+proc mqOpen frame nr
+local name flags attr q v mode
+name = addr mqName
+flags = 0
+attr = 0
+if nr == 241 goto lookup
+flags = load64 frame Frame_rsi
+flags = flags & 0xffffffff
+v = flags & 0x808c3
+if v != flags goto unsupported
+v = flags & 3
+if v == 3 goto invalid
+attr = load64 frame Frame_r10
+if attr == 0 goto lookup
+v = call userOk attr 64 0
+if v == 0 goto fault
+lookup:
+v = load64 frame Frame_rdi
+v = call mqImport v name
+if v != 0 goto result
+q = call mqFind name flags
+if q >= 0xfffffffffffff000 goto error
+if nr == 241 goto unlink
+v = load64 q 8
+if v != 0 goto access
+mode = load64 frame Frame_rdx
+v = call mqCreate q attr mode
+if v != 0 goto result
+goto attach
+access:
+mode = load64 q 16
+v = flags & 3
+if v == 1 goto write
+mode = mode & 256
+if mode == 0 goto denied
+if v == 0 goto attach
+write:
+mode = load64 q 16
+mode = mode & 128
+if mode == 0 goto denied
+attach:
+v = call mqAttach q flags name
+result:
+return v
+unlink:
+store64 q 0 8
+return 0
+error:
+return q
+invalid:
+return 0xffffffffffffffea
+fault:
+return 0xfffffffffffffff2
+denied:
+return 0xfffffffffffffff3
+unsupported:
+return 0xffffffffffffffa1
+end
+
+# Linux updates flags before attempting to export the old attributes.
+proc mqAttr desc input out
+local flags q v
+flags = load64 desc 16
+if input == 0 goto export
+v = call userOk input 64 0
+if v == 0 goto fault
+input = load64 input
+v = input & 2048
+if input != v goto invalid
+v = flags & 0xfffffffffffff7ff
+v = v | input
+store64 desc v 16
+export:
+if out == 0 goto done
+v = call userOk out 64 1
+if v == 0 goto fault
+q = load64 desc 8
+flags = flags & 2048
+store64 out flags
+v = load64 q 24
+store64 out v 8
+v = load64 q 32
+store64 out v 16
+v = load64 q 40
+store64 out v 24
+store64 out 0 32
+store64 out 0 40
+store64 out 0 48
+store64 out 0 56
+done:
+return 0
+invalid:
+return 0xffffffffffffffea
+fault:
+return 0xfffffffffffffff2
+end
+
+# Each task owns one immutable send snapshot across scheduler retries.
+# Never follow a replaced fd into another queue on retry.
+proc mqPrepare slot q desc
+local t v
+t = call taskSelf
+v = load64 t
+if v == 2 goto retry
+store64 slot q 8
+v = load64 q 56
+store64 slot v 16
+store64 slot desc 24
+return 0
+retry:
+v = load64 slot 8
+if v != q goto bad
+v = load64 slot 24
+if v != desc goto bad
+v = load64 slot 16
+t = load64 q 56
+if t != v goto bad
+return 1
+bad:
+return 0xfffffffffffffff7
+end
+
+proc mqSnapshot slot src n priority
+local p v
+if n > 8192 goto large
+if priority >= 32768 goto invalid
+if n == 0 goto reserve
+v = call userOk src n 0
+if v == 0 goto fault
+reserve:
+p = load64 slot
+if p != 0 goto fill
+p = call kAlloc 8208
+if p == 0 goto oom
+store64 slot p
+fill:
+store64 p n
+store64 p priority 8
+if n == 0 goto done
+p = p + 16
+call kCopy p src n
+done:
+return 0
+large:
+return 0xffffffffffffffa6
+invalid:
+return 0xffffffffffffffea
+fault:
+return 0xfffffffffffffff2
+oom:
+return 0xfffffffffffffff4
+end
+
+# Count publication follows the complete record copy.
+proc mqAppend q src
+local count limit n p
+count = load64 q 40
+limit = load64 q 24
+if count >= limit goto full
+p = load64 q 48
+limit = count * 8208
+p = p + limit
+n = load64 src
+n = n + 16
+call kCopy p src n
+n = count
+count = count + 1
+store64 q count 40
+if n != 0 goto done
+store64 q 0 320
+done:
+return 0
+full:
+return 0xfffffffffffff000
+end
+
+proc mqSend q slot frame retry
+local n priority v
+n = load64 frame Frame_rdx
+priority = load64 frame Frame_r10
+priority = priority & 0xffffffff
+if priority >= 32768 goto invalid
+v = load64 q 32
+if n > v goto large
+if retry != 0 goto resume
+v = load64 frame Frame_rsi
+v = call mqSnapshot slot v n priority
+if v != 0 goto result
+resume:
+v = load64 slot
+if v == 0 goto invalid
+v = call mqAppend q v
+result:
+return v
+invalid:
+return 0xffffffffffffffea
+large:
+return 0xffffffffffffffa6
+end
+
+# Start with the oldest record. A tie never dislodges the incumbent.
+proc mqPick p count
+local best high priority
+best = p
+high = load64 p 8
+scan:
+count = count - 1
+if count == 0 goto done
+p = p + 8208
+priority = load64 p 8
+if priority <= high goto scan
+best = p
+high = priority
+goto scan
+done:
+return best
+end
+
+proc mqOut buf src n
+local ok
+if n == 0 goto done
+ok = call userOk buf n 1
+if ok == 0 goto fault
+call kCopy buf src n
+done:
+return n
+fault:
+return 0xfffffffffffffff2
+end
+
+proc mqExport frame p
+local ptr v n
+ptr = load64 frame Frame_r10
+if ptr == 0 goto data
+v = call userOk ptr 4 1
+if v == 0 goto fault
+v = load64 p 8
+store32 ptr v
+data:
+n = load64 p
+p = p + 16
+ptr = load64 frame Frame_rsi
+v = call mqOut ptr p n
+return v
+fault:
+return 0xfffffffffffffff2
+end
+
+# Linux consumes the selected message even on EFAULT. Compact in FIFO order.
+proc mqReceive q frame
+local p count last v
+v = load64 frame Frame_rdx
+count = load64 q 32
+if v < count goto small
+count = load64 q 40
+if count == 0 goto empty
+last = load64 q 48
+p = call mqPick last count
+v = call mqExport frame p
+count = count - 1
+store64 q count 40
+count = count * 8208
+last = last + count
+shift:
+if p >= last goto done
+count = p + 8208
+call kCopy p count 8208
+p = count
+goto shift
+done:
+return v
+small:
+return 0xffffffffffffffa6
+empty:
+return 0xfffffffffffff000
+end
+
+# Validate absolute times on entry even if immediately ready. Convert to
+# PIT time only when blocking. kSleep retains its deadline at task+56.
+proc mqWait flags ticks
+local v
+v = flags & 2048
+if v != 0 goto again
+if ticks == 0xffffffffffffffff goto forever
+if ticks == 0 goto sleep
+ticks = call fxAbsolute ticks
+if ticks >= 0x8000000000000000 goto error
+v = call kTicks
+ticks = ticks - v
+sleep:
+v = call kSleep ticks
+if v == 0 goto expired
+return v
+error:
+return ticks
+again:
+return 0xfffffffffffffff5
+forever:
+return 0xfffffffffffff000
+expired:
+return 0xffffffffffffff92
+end
+
+proc mqIO desc frame nr
+local q slot flags retry ticks v
+q = load64 desc 8
+slot = call taskSelf
+v = call taskAt 0
+slot = slot - v
+if slot >= 2097152 goto bad
+slot = slot >> 13
+slot = slot << 5
+v = addr mqPending
+slot = slot + v
+retry = call mqPrepare slot q desc
+if retry > 1 goto bad
+ticks = 0xffffffffffffffff
+v = load64 frame Frame_r8
+if v == 0 goto access
+ticks = 0
+if retry != 0 goto access
+ticks = call fxTime v
+if ticks >= 0x8000000000000000 goto error
+access:
+flags = load64 desc 16
+v = flags & 3
+if nr == 242 goto send
+if v == 1 goto bad
+v = call mqReceive q frame
+goto finish
+send:
+if v == 0 goto bad
+v = call mqSend q slot frame retry
+finish:
+if v != 0xfffffffffffff000 goto done
+v = call mqWait flags ticks
+done:
+return v
+bad:
+return 0xfffffffffffffff7
+error:
+return ticks
+end
+
+# Called on every close by the closing process, including dup aliases.
+proc mqFlush desc
+local q owner pid
+q = load64 desc 8
+if q == 0 goto done
+owner = load64 q 320
+pid = call taskPid
+if owner != pid goto done
+store64 q 0 320
+done:
+return 0
+end
+
+proc mqRegister desc
+local q owner
+q = load64 desc 8
+owner = load64 q 320
+if owner != 0 goto busy
+owner = call taskPid
+store64 q owner 320
+return 0
+busy:
+return 0xfffffffffffffff0
+end
+
+# x86-64 sigevent: only SIGEV_NONE. Validate before descriptor lookup.
+proc mqNotice frame
+local ev v desc
+ev = load64 frame Frame_rsi
+if ev == 0 goto lookup
+v = call userOk ev 64 0
+if v == 0 goto fault
+v = load32 ev 12
+if v == 1 goto lookup
+if v == 2 goto unsupported
+if v != 0 goto invalid
+v = load32 ev 8
+if v > 64 goto invalid
+unsupported:
+return 0xffffffffffffffa1
+invalid:
+return 0xffffffffffffffea
+fault:
+return 0xfffffffffffffff2
+lookup:
+v = load64 frame Frame_rdi
+v = v & 0xffffffff
+desc = call fdEntry v
+if desc == 0 goto bad
+v = load64 desc 24
+if v != 15 goto bad
+if ev == 0 goto remove
+v = call mqRegister desc
+return v
+remove:
+v = call mqFlush desc
+return v
+bad:
+return 0xfffffffffffffff7
+end
+
+proc mqCall frame
+local nr desc v arg
+nr = load64 frame Frame_rax
+if nr == 240 goto open
+if nr == 241 goto open
+if nr == 242 goto lookup
+if nr == 243 goto lookup
+if nr == 244 goto notice
+if nr != 245 goto unsupported
+lookup:
+v = load64 frame Frame_rdi
+desc = call fdEntry v
+if desc == 0 goto bad
+v = load64 desc 24
+if v != 15 goto bad
+if nr == 245 goto attr
+v = call mqIO desc frame nr
+return v
+attr:
+arg = load64 frame Frame_rsi
+v = load64 frame Frame_rdx
+v = call mqAttr desc arg v
+return v
+notice:
+v = call mqNotice frame
+return v
+open:
+v = call mqOpen frame nr
+return v
+bad:
+return 0xfffffffffffffff7
+unsupported:
+return 0xffffffffffffffda
+end

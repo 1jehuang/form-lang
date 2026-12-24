@@ -1,83 +1,285 @@
-# Linux syscalls in Form Kernel
+# Linux userspace ABI in Form Kernel
 
-The [Linux application guest](RESIDENT.md#linux-applications) has a small,
-explicit x86-64 ABI. The goal is to run selected programs, **not** to fill
-in the Linux syscall table. This is not the fixed serial service, the host
-compiler's ABI, or a claim of Linux equivalence.
+The [application guest](RESIDENT.md#linux-applications) runs unmodified
+**x86-64 Linux ELF** programs against Form's own system calls. The guest
+uses the Linux register and error conventions. It does not invoke a host
+syscall by number on the program's behalf. It is **not** a complete Linux
+userspace ABI or a kernel that can boot an arbitrary distribution.
 
-* **Core (114):** the interfaces selected for new guest code, loaders and
-  runtimes, subject to the restrictions below.
-* **Compatibility only (38):** a frozen exception list for existing binaries.
-  Keep working callers running. Do not add older spellings or design new
-  software around these entries. This is a Form design choice, not a list
-  of syscalls deprecated by Linux.
-* **Everything else:** return raw `-ENOSYS` (`-38`). The entire saved RAX
-  matters. There is no truncation, forwarding to the host, x32 translation
-  or alternate legacy dispatch. The 360 holes below 512 and all higher
-  unsigned numbers are misses. This excludes old calls such as `getdents`
-  (78) and `ustat` (136), but also `clone3` (435) and `openat2` (437).
+There are **312 routed numbers**, not 312 claims of full Linux semantics.
+The catalog distinguishes 274 **core** entries from the **38** historically
+frozen **compatibility** entries. Both sets are enabled together. The
+latter is a reviewed list, not a definition of which Linux calls are old.
+No caller has to negotiate a tier. In the absence of an installed filter,
+the remaining **201 holes** below 512,
+and every larger unsigned number (including the x32 bit), return raw
+`-ENOSYS` (-38). Some supported handlers also refuse particular arguments.
+The return value, flags, and side effects matter as much as routing.
 
-These tiers guide what we maintain. They are not separate runtime modes:
-both sets are available to the same guests. Freezing a route is not a
-commitment to implement every historical flag or to keep it forever.
+## Diagnosing a program
 
-## Choosing an interface
+After [building the guest](RESIDENT.md#linux-applications), try
+`.lake/serverless/form-kernel --trace -- /usr/bin/true` or replace
+`/usr/bin/true` with the program under test. The [trap trace](../scripts/kernel/Supervisor.form)
+prints the syscall number and the first three argument registers in hex.
+For example, `sys 0x106` means number 262 (`newfstatat`). The value after
+`=` is the supervisor decision **before** task completion, so a blocking
+call can show an internal wait code. `0xffffffffffffffda` is `-ENOSYS`.
+Check the number against the inventory and look for a successful fallback
+before treating a refusal as a program failure. Trace output shares the
+program's output stream and can expose arguments; use public inputs only.
 
-Prefer one extensible operation per job. For example:
+## What applications can rely on
 
-* Use `openat` with explicit flags, `newfstatat` or `statx`, `faccessat2`,
-  the directory-relative mutation calls and `getdents64` for paths and directories.
-* Use `pipe2`, `dup3`, `accept4`, `eventfd2` and `epoll_create1` for explicit
-  descriptor flags. Prefer `ppoll` or `epoll_pwait` for readiness.
-* Prefer private `mmap`, the supported `clone` modes, `waitid`, `tgkill`,
-  `getpgid` and `prlimit64` for memory, processes and resource queries.
-* Use the clock interfaces for time and sleep, `getrusage` for accounting,
-  and timer descriptors for event loops. A descriptor is not a drop-in
-  replacement for signal delivery. Check argument and error semantics
-  before porting any caller.
+* **Processes and memory.** Up to 256 tasks and 256 descriptors per table,
+  subject to the launch budget (64 tasks by default). Guest identity is
+  1000:1000 or, with an [explicit root-image option](RESIDENT.md#boot-and-check-the-arch-bootstrap),
+  0:0. Neither grants host privileges.
+  The normal profile has one CPU. The opt-in second vCPU can overlap user
+  work; it does not give two CPUs concurrent access to supervisor state.
+  The private rseq and membarrier paths require one CPU. File and anonymous
+  shared mappings use counted page aliases across fork. They are not a
+  general Linux page cache. Some offsets, writable upgrades, resizes and
+  mappings beyond EOF are refused. A page may not be writable and executable.
+  A private anonymous `PROT_NONE` mapping can reserve up to 16 GiB of
+  virtual address space. The private anonymous limit with access is
+  2 GiB. Other `mmap` requests are limited to 1 GiB. The [sparse mapping
+  tests](../scripts/kernel/test_large_maps.py) touch both ends, check
+  collision and refusal behavior and require zeroes after reuse. They run
+  in 256 MiB guests. A reservation does not raise the physical RAM limit.
+* **Process creation.** The process and vfork modes of `clone3` accept
+  `CLONE_CLEAR_SIGHAND`. They clear caught actions in the child's private
+  table before publishing the child, preserve ignored dispositions and the
+  blocked mask, and do not change the parent's actions. Combining this flag
+  with `CLONE_SIGHAND` gives `EINVAL`. See the [direct syscall and libc
+  spawn test](../scripts/kernel/test_spawnattr.py). For leader creation,
+  `clone` and `clone3` also accept `CLONE_PIDFD`. Only the parent receives
+  the close-on-exec descriptor. The child inherits the previous descriptor
+  table. The descriptor can be polled and used with `waitid(P_PIDFD)`.
+  See the [raw and libc pidfd_spawn test](../scripts/kernel/test_spawnhandle.py).
+  [Edge-triggered epoll](../scripts/kernel/test_pid_edge.py) tracks changes
+  in the process descriptor’s readiness at exit and reap, including through
+  a nested epoll set. The stored PID is a number, not a memory address.
+  [PIDFD_GET_INFO](../scripts/kernel/test_pidinfo.py) reports the PID and
+  credential groups (mask 3) on the supported 64–88 byte ioctl layouts,
+  checking the complete output span and rejecting stale identities.
+  In a root image, the process modes of [clone3](../scripts/kernel/test_cgclone.py)
+  can place a child in an existing group with `CLONE_INTO_CGROUP`. The
+  directory descriptor must still identify a registered group. These
+  checks precede child publication. Thread pidfds, arbitrary flag
+  combinations and a full `/proc/self/fdinfo` view are not supported.
+* **Group membership.** The root-image cgroup tree has 128 directory
+  slots including the root. The [membership probe](../scripts/kernel/test_cgprobe.py)
+  exercises `cgroup.procs` moves and membership views, not resource
+  enforcement. Controllers and subtree control are empty. Membership
+  belongs to the process leader. [Lifecycle tests](../scripts/kernel/test_cglifecycle.py)
+  cover inheritance, numeric PID lookup, reap and stale handles. Reads
+  are snapshots, not a continuous event feed. There is no host cgroup
+  access, namespace delegation or process isolation theorem.
+* **Timer descriptors.** [Realtime timers](../scripts/kernel/test_clockchange.py)
+  use the validated boot epoch and the same advancing tick counter as
+  the wall clock. `TFD_TIMER_CANCEL_ON_SET` is accepted. The clock cannot
+  be reset in this profile, so there are no discontinuous clock changes
+  to cancel. Boottime follows monotonic time without suspend.
+* **Filesystem.** RAM files and explicit input snapshots by default. A
+  [newc root image](RESIDENT.md#boot-a-linux-userspace-image) can replace
+  the individual file bindings. Its executable paths, interpreter and
+  symlinks resolve in the guest, without a host lookup on a miss. A separate
+  explicit volume grants a bounded `/persist` subtree, not a host mount.
+  Successful sync for that volume has a separate durable publication
+  protocol. Hard links, socket nodes and user attributes are not a general
+  on-disk inode format. Synthetic `/dev` and `/proc` entries are protected;
+  `/dev/shm` is a guest directory. Do not assume a complete procfs, sysfs,
+  terminal driver, device model or mount namespace.
+* **Console.** The guest supplies `/dev/console` (character 5:1), distinct
+  from `/dev/tty` (5:0). Only an unpaired `FORMABI1` job gets the
+  [simple console](../scripts/kernel/ConsoleProbe.form): mode `0666`,
+  guest UID 1000, snapshot stdin and stdout. Access follows the open mode.
+  Paired jobs and `--initramfs` use the [restricted node](../scripts/kernel/test_console_node.py)
+  (`0600`). UID 1000 can inspect it with `O_PATH` but data opens return
+  `EACCES`. Guest root (`FORMABIR`, not `FORMABI2`) reads EOF and writes
+  to stderr. Fixed terminal queries include an 80×24 window, not a mutable
+  terminal or a host device. See [image loading](RESIDENT.md#boot-a-linux-userspace-image).
+* **Proc descriptors.** A canonical `/proc/self/fd/N` can [reopen](../scripts/kernel/test_procfdopen.py)
+  a supported live linked node with an independent cursor. The original
+  descriptor must still resolve and normal open checks apply. A matching
+  [execution path](../scripts/kernel/test_procfdeexec.py) supports ordinary
+  ELF files, not proc-fd scripts or detached executables. This is not
+  general procfs magic-link traversal.
+* **Scoped lookup.** With `openat2`, `RESOLVE_NO_XDEV` rejects crossing the
+  [proc mount boundary](../scripts/kernel/test_pathmount.py) with `EXDEV`,
+  even if a later component would cross back. This includes walking up from
+  the mount root or following an absolute symlink out of that mount. Staying
+  on the same mount through a directory descriptor is allowed. The guest
+  namespace is resident, not a simulation of Linux cache eviction. With
+  [`RESOLVE_CACHED`](../scripts/kernel/test_cachescope.py), valid creation,
+  truncation and unnamed-file requests return `EAGAIN` without mutation.
+  Unknown resolve bits and combining `BENEATH` with `IN_ROOT` give `EINVAL`.
+* **Hard links.** In mutable RAM, `link` and `linkat` without
+  `AT_SYMLINK_FOLLOW` can name a regular file or the
+  [symlink itself](../scripts/kernel/test_symlinkalias.py), including a
+  dangling symlink. Each name interprets relative target text in its own
+  parent. With `AT_SYMLINK_FOLLOW`, a named source resolves to its target
+  instead. `lstat`, `fstat` on a link descriptor and no-follow `statx`
+  report the same inode and link count for aliases. An
+  `O_PATH | O_NOFOLLOW` descriptor still identifies the link
+  after the last name is removed: the count becomes zero and `readlinkat`
+  with an empty path still reads its text.
+* **Atomic exchange.** `renameat2(RENAME_EXCHANGE)` swaps two existing
+  [names](../scripts/kernel/test_exchange.py) in mutable RAM
+  without following final symlinks. Other hard links and already open
+  descriptors keep their inode. Equal identities are a no-op. Either name
+  can be a [populated directory](../scripts/kernel/test_swapdirs.py). Working
+  directories and directory descriptors follow the moved subtree. Both
+  parents must allow owner write and search, and a directory changing its
+  parent must be writable. Ancestor exchanges give `EINVAL`. All replacement
+  paths, including the terminating NUL, must fit in 4,096 bytes. The guest
+  validates both subtrees and allocates all replacement names before it
+  removes either set of index entries. This is serialized within the guest,
+  not a persistent transaction. Sealed names and `/persist` are excluded.
+  Do not combine with `NOREPLACE`.
+* **Unnamed files.** A writable `O_TMPFILE` open in an ordinary RAM
+  directory requires owner write and search permission. The new regular
+  file starts with zero links, a distinct inode and the requested permission
+  bits filtered by the umask. Duplicates and forked descriptors share the
+  offset. A shared mapping can outlive the last descriptor. See the
+  [glibc tmpfile and lifetime test](../scripts/kernel/test_unnamed.py).
+  Protected directories, `/persist` and special mode bits are excluded.
+  Without `O_EXCL`, `linkat(fd, "", dirfd, name, AT_EMPTY_PATH)` can
+  [publish the file](../scripts/kernel/test_temppublish.py) through any
+  duplicate. A failed attempt leaves the initial link available. Further
+  links share the same inode while at least one name remains; removing the
+  last link does not restore the initial permission. `O_EXCL` prevents
+  publication even after `F_SETFL`. A memfd is on a different filesystem
+  (`EXDEV`). Closing an unnamed file does not reclaim arena pages.
+* **Mounts and process data.** Ordinary guests have a writable RAM
+  root and read-only `/proc` (legacy IDs 1 and 2; unique IDs 0x80000001 and
+  0x80000002). Root images started with `--root` add fixed identities for
+  `/dev`, `/dev/shm`, `/run`, `/sys`, `/sys/fs/cgroup` and `/dev/pts`.
+  [Topology](../scripts/kernel/test_apiprobe.py) and [path mutations](../scripts/kernel/test_apipaths.py)
+  check `statx`, `statfs`, mount queries, `/proc/self/mountinfo`,
+  cross-device refusals and mount root protection. This is not a general
+  mount implementation. For a [direct raw newc boot](../scripts/kernel/Archive.form)
+  only, guest UID 0 can use `mount` (165) to activate the existing virtual
+  views: `proc` on `/proc`, `sysfs` on `/sys`, `tmpfs` on empty `/run` and
+  `cgroup2` on `/sys/fs/cgroup` after `/sys`. A repeated activation returns
+  `EBUSY`; ordinary launcher jobs, even with `--root`, get `ENOSYS` for
+  this call. No host path or block device is mounted. Each supported proc file is
+  a bounded snapshot taken at open. Duplicate descriptors share a snapshot
+  and position. Reopen for fresh data. The guest reports only data it can
+  supply: for example, `maps` lacks Linux backing-file metadata and there
+  is no `/proc/self/stat` with invented accounting counters. Numeric PID
+  directories are not enumerated, so a full `ps` process listing is not
+  available.
+* **Terminals.** Unix98 pseudo-terminals support selected settings,
+  canonical input and echo, raw input, window sizing, foreground process
+  groups and terminal signals. With [`IUTF8`](../scripts/kernel/test_tty_utf8.py), canonical erase scans back
+  over UTF-8 continuation bytes without crossing committed input. This is
+  not Unicode validation or grapheme recognition. The line discipline has
+  finite queues and does not implement arbitrary baud rates, timed input
+  or all editing modes. See the [interactive Bash test](../scripts/kernel/test_shellsessionapp.py).
+* **IPC and networking.** Local UNIX sockets, anonymous pipes, loopback
+  TCP/UDP, selected SysV and POSIX IPC, shared memory, descriptor passing,
+  polling and events are bounded. Socketpairs and named UNIX streams can
+  pass regular files, guest standard I/O and anonymous pipe endpoints via
+  `SCM_RIGHTS`. Each receiver can hold one pending bundle of up to 253
+  descriptors. On socketpairs a busy rights slot blocks or returns
+  `EAGAIN` for nonblocking sends. Transfers of [socketpair endpoints](../scripts/kernel/test_pairtransfer.py)
+  include a [bounded two-level relay](../scripts/kernel/test_pairrelay.py).
+  This is not arbitrary descriptor graph collection: cycles, ambiguous
+  relay ownership and deeper loans are refused. External TCP requires an explicit
+  destination grant. No general network namespace, external UDP or host
+  sockets are exposed. Read-only interface ioctls and selected NETLINK_ROUTE
+  dumps describe guest loopback (`lo`, index 1, 127.0.0.1/8), not the host
+  interfaces. Only 16 route sockets can be open at once.
+* **Named UNIX message vectors.** A large receive buffer is capacity, not
+  the size of the next message. The kernel snapshots at most 1,024 vectors,
+  checks writable spans up to a shared 64 KiB limit per call and copies only
+  the [transferred prefix](../scripts/kernel/test_stream_prefix.py). The
+  remaining stream data can be read later. This does not raise the send or
+  packet limits. Excess vector counts and lengths with the sign bit set
+  still fail with `EMSGSIZE`.
+* **Event loops.** An epoll descriptor can watch another epoll for
+  readability. The parent checks whether the child could deliver an event;
+  it does not consume the child's events, rearm one-shots or advance edge
+  counters. This is [one hop](../scripts/kernel/test_epoll_tree.py), not
+  arbitrary nesting. An alias of the same epoll is rejected (`EINVAL`),
+  a cycle or second hop fails with `ELOOP`, and the parent cannot request
+  `EPOLLET` on its child. Disabled one-shot registrations still count
+  toward the limit until removed. Each epoll holds at most 256 watches.
+* **File I/O.** In addition to native AIO, programs can submit a bounded
+  set of operations through io_uring. There are 16 ring slots, up to 64 SQ
+  entries each, one combined queue mapping and a separate SQE page. Setup
+  requires zero flags. Operations complete during the enter call; this is
+  not an asynchronous worker pool. Unsupported operations fail, rather
+  than appearing in the probe. Only the guest filesystem is accessible.
+* **Not implemented in full.** This includes namespaces, Linux security
+  policy APIs, tracing, kernel modules, raw devices and general io_uring
+  facilities such as registered buffers, SQ polling and linked requests.
+  Programs that require these facilities still need additional work.
 
-Existing users matter. The [guest builder](../scripts/kernel/Build.form)
-uses `fork` and `wait4`. A KVM trace of `sh -c 'printf abc | /usr/bin/cat'`
-used `dup2` as well as `pipe2`. The pipeline completed after `splice` (275)
-returned `-ENOSYS`. A trace includes the loader and children; observing a
-call is not proof that we need it. In particular, do not implement a call
-merely to silence a successful fallback.
+## Per-thread syscall filters
 
-**Readiness:** `select` and `pselect6` share [staged fd-set loops](../scripts/kernel/Poll.form).
-Both input and publication use the [saved frame](../scripts/kernel/Frame.form)
-slots for RSI (80), RDX (88) and R10 (40), not RCX (96).
-[SelectProbe](../scripts/kernel/SelectProbe.form) checks that writable stdout
-counts once and its exceptional bit clears, and that a bad exceptional-set
-pointer leaves the first two sets unchanged. Coverage is limited to zero
-timeout and no signal mask. Prefer `ppoll` for new code.
+The supervisor [checks the caller's policy](../scripts/kernel/Guard.form)
+before dispatching a new syscall, including unknown numbers. In a quiet,
+single-CPU boot the short path is available only until the first filter
+is installed. The supervisor sets a sticky bit **before** publishing the
+chain. All subsequent entries, including deferred peer entries, take the
+policy path, even after the installing task exits. The peer, if present,
+has already joined before any filter lookup or change. A blocked call
+retries its already admitted supervisor frame, not a fresh set of user
+arguments. Filters are inherited at clone and fork and preserved at exec.
+There is no thread synchronization request.
+
+* Set `PR_SET_NO_NEW_PRIVS` before installing a filter. Use `seccomp` with
+  `SET_MODE_FILTER` and zero flags or `PR_SET_SECCOMP` in filter mode.
+  `PR_GET_SECCOMP` and `GET_ACTION_AVAIL` support checking capability.
+* The [validator](../scripts/kernel/GuardVerify.form) accepts 1–4,096
+  classic BPF instructions over the 64-byte x86-64 syscall record. It
+  supports aligned word loads, immediate and length loads, AND/OR/XOR with
+  a constant, in-range forward jumps, unsigned constant comparisons and
+  bit tests, and constant returns. Other programs are refused. Attachment
+  validates a private copy before publishing it. There is a charged path
+  limit of 32,768 instructions and a monotonic 1 MiB pool per boot.
+* Supported actions are `KILL_PROCESS`, `KILL_THREAD`, `ERRNO` and `ALLOW`,
+  in descending precedence. The newest equal-priority decision wins. An
+  errno decision does **not** run the syscall, even for a zero payload.
+  Strict mode, tracing, user notification and logging are not implemented.
+
+See the [native and VM comparisons](../scripts/kernel/test_guard.py) and
+[libseccomp workload](../scripts/kernel/test_libfilter.py). The local
+proofs assume serialized execution, valid private filter chains, and the
+stated helper and instruction semantics. They do not establish a secure
+sandbox or equivalence to every Linux filtering program.
 
 ## Exact route inventory
 
-Each entry gives the **decimal number and name**, using the
-[Linux v6.12 x86-64 table](https://github.com/torvalds/linux/blob/v6.12/arch/x86/entry/syscalls/syscall_64.tbl)
-as a naming reference, not a conformance target. The group links point to
-the guest implementation. A route means the number reaches a particular
-dispatch group. It does **not** promise every flag, error, timeout or
-side effect. Even a routed operation can reject a subcommand. The guest
-has 64 task slots, 256 descriptors per table, RAM files, and no host disk
-or external network access.
+Each number and name below is checked against a named entry in the
+[Form policy](../scripts/kernel/SyscallPolicy.form). The group links
+point to the first implementation reached from the classifier. Numbers
+use the x86-64 table, not the generic Linux or i386 ABIs. The [native
+check](../scripts/kernel/test_abipolicy.py) also compares route names and
+numbers against the installed x86-64 Linux headers, which may predate
+some entries. The 201 holes include unassigned numbers, not just missing
+syscalls. Limits are examples, not an exhaustive description of every
+subcommand.
 
 | Gate group | Core | Compatibility only | Scope and examples of limits |
 | --- | --- | --- | --- |
-| [fdCall](../scripts/kernel/Fd.form) | `0 read`, `1 write`, `3 close`, `8 lseek`, `16 ioctl`, `17 pread64`, `18 pwrite64`, `19 readv`, `20 writev`, `32 dup`, `72 fcntl`, `74 fsync`, `75 fdatasync`, `77 ftruncate`, `91 fchmod`, `257 openat`, `268 fchmodat`, `292 dup3`, `436 close_range` | `2 open`, `33 dup2`, `85 creat`, `90 chmod` | Guest descriptors only. `ioctl` covers queued bytes, nonblocking and close-on-exec controls. Sync does not confer host durability. |
-| [pipeCall](../scripts/kernel/Pipe.form) | `293 pipe2` | `22 pipe` | Bounded in-memory pipes. |
+| [fdCall](../scripts/kernel/Fd.form) | `0 read`, `1 write`, `3 close`, `8 lseek`, `16 ioctl`, `17 pread64`, `18 pwrite64`, `19 readv`, `20 writev`, `32 dup`, `72 fcntl`, `74 fsync`, `75 fdatasync`, `76 truncate`, `77 ftruncate`, `91 fchmod`, `257 openat`, `268 fchmodat`, `292 dup3`, `319 memfd_create`, `436 close_range`, `437 openat2`, `452 fchmodat2` | `2 open`, `33 dup2`, `85 creat`, `90 chmod` | Guest descriptors, memfd seals, O_TMPFILE, O_PATH and selected terminal and device ioctls. openat2 handles BENEATH or IN_ROOT, link restrictions, NO_XDEV and resident CACHED lookups. |
+| [pipeCall](../scripts/kernel/Pipe.form) | `40 sendfile`, `275 splice`, `276 tee`, `278 vmsplice`, `293 pipe2` | `22 pipe` | Bounded pipes and named FIFO rings. Copied vectors, short transfers and same-ring exclusion; no page gifting or general socket splice. |
 | [flockCall](../scripts/kernel/Locks.form) | `73 flock` | — | Locks follow the open description. |
-| [statCall](../scripts/kernel/Stat.form) | `5 fstat`, `217 getdents64`, `262 newfstatat`, `267 readlinkat`, `332 statx`, `439 faccessat2` | `4 stat`, `6 lstat`, `21 access`, `89 readlink`, `269 faccessat` | Guest namespace; synthetic device and timestamps, checked flag subsets. |
-| [fsMeta](../scripts/kernel/Names.form) | `79 getcwd`, `80 chdir`, `81 fchdir`, `95 umask`, `258 mkdirat`, `263 unlinkat`, `316 renameat2` | `82 rename`, `83 mkdir`, `84 rmdir`, `87 unlink`, `264 renameat` | Guest paths only; rename flags are zero or no-replace. |
-| [links](../scripts/kernel/Links.form) | `266 symlinkat` | `88 symlink` | Symlinks inside the guest namespace. |
-| [storageCall](../scripts/kernel/Storage.form) | `137 statfs`, `138 fstatfs`, `165 mount`, `326 copy_file_range` | — | Scratch volume, no host filesystem. Copy flags must be zero. |
-| [memCall](../scripts/kernel/Memory.form) | `9 mmap`, `10 mprotect`, `11 munmap`, `25 mremap`, `28 madvise` | `12 brk` | Private, bounded mappings. No simultaneous write and execute. |
+| [statCall](../scripts/kernel/Stat.form) | `5 fstat`, `78 getdents`, `92 chown`, `93 fchown`, `94 lchown`, `132 utime`, `217 getdents64`, `235 utimes`, `260 fchownat`, `261 futimesat`, `262 newfstatat`, `267 readlinkat`, `280 utimensat`, `332 statx`, `439 faccessat2` | `4 stat`, `6 lstat`, `21 access`, `89 readlink`, `269 faccessat` | Includes time updates, link counts for regular files and symlinks, device identities and live regular-file /proc/self/fd targets. Ownership changes are restricted. |
+| [fsMeta](../scripts/kernel/Names.form) | `79 getcwd`, `80 chdir`, `81 fchdir`, `95 umask`, `133 mknod`, `258 mkdirat`, `259 mknodat`, `263 unlinkat`, `316 renameat2` | `82 rename`, `83 mkdir`, `84 rmdir`, `87 unlink`, `264 renameat` | Guest paths only. Rename flags zero, NOREPLACE or EXCHANGE (mutable RAM only). mknod can create a regular file or FIFO, not a device. |
+| [links](../scripts/kernel/Links.form) | `86 link`, `188 setxattr`, `189 lsetxattr`, `190 fsetxattr`, `191 getxattr`, `192 lgetxattr`, `193 fgetxattr`, `194 listxattr`, `195 llistxattr`, `196 flistxattr`, `197 removexattr`, `198 lremovexattr`, `199 fremovexattr`, `265 linkat`, `266 symlinkat`, `463 setxattrat`, `464 getxattrat`, `465 listxattrat`, `466 removexattrat` | `88 symlink` | Hard links to mutable RAM files and symlinks; up to eight volatile user attributes across the guest, values up to 4096 bytes. |
+| [storageCall](../scripts/kernel/Storage.form) | `137 statfs`, `138 fstatfs`, `162 sync`, `165 mount`, `187 readahead`, `221 fadvise64`, `277 sync_file_range`, `285 fallocate`, `295 preadv`, `296 pwritev`, `306 syncfs`, `310 process_vm_readv`, `311 process_vm_writev`, `326 copy_file_range`, `327 preadv2`, `328 pwritev2`, `451 cachestat` | — | Resident file operations and advice. Mount activates checked API views only on direct raw boot. process_vm vectors are self-only, with up to 256 entries per vector list and an 8 KiB transfer budget. |
+| [memCall](../scripts/kernel/Memory.form) | `9 mmap`, `10 mprotect`, `11 munmap`, `25 mremap`, `26 msync`, `27 mincore`, `28 madvise`, `329 pkey_mprotect`, `462 mseal` | `12 brk` | Guest page tables and shared aliases. No writable executable mapping. pkey_mprotect supports only keys -1 and 0. Up to 32 protected intervals per mseal ledger. |
 | [pid](../scripts/kernel/Linux.form) | `39 getpid` | — | Guest process ID. |
 | [tid](../scripts/kernel/Linux.form) | `186 gettid` | — | Guest thread ID. |
 | [parent](../scripts/kernel/Linux.form) | `110 getppid` | — | Guest parent, not the host launcher. |
-| [cloneCall](../scripts/kernel/Clone.form) | `56 clone` | `57 fork`, `58 vfork` | Only the explicitly supported process, vfork and thread sharing modes. |
-| [replaceCall](../scripts/kernel/Replace.form) | `59 execve` | — | Replace the current guest image, not a host process. |
-| [waitCall](../scripts/kernel/Wait.form) | `247 waitid` | `61 wait4` | Guest children; no pidfd selector. |
+| [cloneCall](../scripts/kernel/Clone.form) | `56 clone`, `272 unshare`, `435 clone3` | `57 fork`, `58 vfork` | Checked process, vfork and thread sharing modes. Restrictions on cloning and unsharing a live thread group; no new namespaces. Unsupported clone3 combinations can return ENOSYS for libc fallback. |
+| [replaceCall](../scripts/kernel/Replace.form) | `59 execve`, `322 execveat` | — | Execute guest images only. Descriptor and relative exec have restrictions on detached files and interpreter scripts. |
+| [waitCall](../scripts/kernel/Wait.form) | `247 waitid` | `61 wait4` | Guest children, including a live guest PID descriptor in waitid. |
 | [exit](../scripts/kernel/Linux.form) | `60 exit`, `231 exit_group` | — | Task or group exit. |
 | [yield](../scripts/kernel/Linux.form) | `24 sched_yield` | — | Reschedule inside the guest. |
 | [arch](../scripts/kernel/Linux.form) | `158 arch_prctl` | — | Checked FS/GS base operations, not general CPU control. |
@@ -86,23 +288,53 @@ or external network access.
 | [robustGet](../scripts/kernel/Robust.form) | `274 get_robust_list` | — | Guest robust-list lookup. |
 | [futexCall](../scripts/kernel/Futex.form) | `202 futex`, `230 clock_nanosleep` | `35 nanosleep` | Wait, wake, bitset and requeue operations; no priority-inheritance contract. |
 | [signalCall](../scripts/kernel/Signals.form) | `13 rt_sigaction`, `14 rt_sigprocmask`, `127 rt_sigpending`, `131 sigaltstack` | — | 64 signals; 8-byte kernel sets for mask operations. |
-| [signalRequest](../scripts/kernel/Pending.form) | `15 rt_sigreturn`, `62 kill`, `234 tgkill` | `200 tkill` | Guest targets and bounded pending queues. |
+| [signalRequest](../scripts/kernel/Pending.form) | `15 rt_sigreturn`, `62 kill`, `128 rt_sigtimedwait`, `129 rt_sigqueueinfo`, `130 rt_sigsuspend`, `234 tgkill`, `297 rt_tgsigqueueinfo` | `200 tkill` | Bounded per-task pending slots. Queued metadata is restricted to the supported sender and SI_QUEUE representation. |
 | [pause](../scripts/kernel/Linux.form) | — | `34 pause` | Legacy interruptible wait. |
 | [alarmCall](../scripts/kernel/Alarm.form) | — | `36 getitimer`, `37 alarm`, `38 setitimer` | Group timers. Virtual and profiling timers count the same user samples. |
 | [timerCall](../scripts/kernel/Timer.form) | `283 timerfd_create`, `286 timerfd_settime`, `287 timerfd_gettime` | — | Monotonic timer descriptors; observed on the guest tick. |
-| [pollCall](../scripts/kernel/Poll.form) | `271 ppoll` | `7 poll`, `23 select`, `270 pselect6` | At most 256 descriptors; no temporary nonempty signal mask. See the select limitation above. |
-| [eventCall](../scripts/kernel/Event.form) | `233 epoll_ctl`, `281 epoll_pwait`, `290 eventfd2`, `291 epoll_create1` | `213 epoll_create`, `232 epoll_wait`, `284 eventfd` | Guest readiness and counters. `epoll_pwait` needs a null mask. |
-| [localCall](../scripts/kernel/Local.form) | `44 sendto`, `45 recvfrom`, `48 shutdown`, `53 socketpair` | — | Local pairs and supported connected I/O. No general datagram network. |
-| [loopCall](../scripts/kernel/Loop.form) | `41 socket`, `42 connect`, `49 bind`, `50 listen`, `51 getsockname`, `52 getpeername`, `288 accept4` | `43 accept` | IPv4 stream loopback, not external networking. |
-| [optionCall](../scripts/kernel/SockOpts.form) | `54 setsockopt`, `55 getsockopt` | — | Selected options only. Recorded TCP preferences do not enable real TCP tuning. |
-| [platformCall](../scripts/kernel/Platform.form) | `63 uname`, `98 getrusage`, `99 sysinfo`, `204 sched_getaffinity`, `228 clock_gettime`, `229 clock_getres`, `302 prlimit64`, `309 getcpu`, `318 getrandom` | `96 gettimeofday`, `97 getrlimit`, `100 times`, `201 time` | One CPU, 100 Hz sampling; fixed stack and descriptor limits, no edits. |
-| [caller](../scripts/kernel/Linux.form) | `102 getuid`, `104 getgid`, `107 geteuid`, `108 getegid` | — | Fixed guest identity 1000. |
-| [identityCall](../scripts/kernel/Identity.form) | `109 setpgid`, `112 setsid`, `115 getgroups`, `118 getresuid`, `120 getresgid`, `121 getpgid`, `124 getsid`, `140 getpriority`, `143 sched_getparam`, `145 sched_getscheduler`, `146 sched_get_priority_max`, `147 sched_get_priority_min`, `148 sched_rr_get_interval`, `157 prctl` | `111 getpgrp` | Guest process groups and sessions, fixed scheduling policy. `prctl` handles task names. |
+| [pollCall](../scripts/kernel/Poll.form) | `271 ppoll` | `7 poll`, `23 select`, `270 pselect6` | Up to 256 descriptors. select and pselect6 read the fourth argument from R10. Temporary nonempty masks are restricted. |
+| [eventCall](../scripts/kernel/Event.form) | `233 epoll_ctl`, `281 epoll_pwait`, `290 eventfd2`, `291 epoll_create1`, `441 epoll_pwait2` | `213 epoll_create`, `232 epoll_wait`, `284 eventfd` | Guest readiness, one level of epoll nesting, counters and temporary epoll wait masks. Timeouts use guest ticks. |
+| [localCall](../scripts/kernel/Local.form) | `44 sendto`, `45 recvfrom`, `46 sendmsg`, `47 recvmsg`, `48 shutdown`, `53 socketpair` | — | UNIX stream, datagram and sequenced-packet socketpairs; bounded message vectors. Bounded SCM_RIGHTS on pairs and named streams. Datagram and sequenced-packet pairs can receive sender credentials. Named datagrams support credentials but not rights. |
+| [loopCall](../scripts/kernel/Loop.form) | `41 socket`, `42 connect`, `49 bind`, `50 listen`, `51 getsockname`, `52 getpeername`, `288 accept4` | `43 accept` | Abstract and pathname UNIX streams and datagrams, IPv4 TCP, guest-only loopback UDP and limited route netlink. UDP queues hold four datagrams of up to 4080 bytes per socket. |
+| [services](../scripts/kernel/Linux.form) | `29 shmget`, `30 shmat`, `31 shmctl`, `54 setsockopt`, `55 getsockopt`, `64 semget`, `65 semop`, `66 semctl`, `67 shmdt`, `68 msgget`, `69 msgsnd`, `70 msgrcv`, `71 msgctl`, `149 mlock`, `150 munlock`, `151 mlockall`, `152 munlockall`, `206 io_setup`, `207 io_destroy`, `208 io_getevents`, `209 io_submit`, `210 io_cancel`, `220 semtimedop`, `222 timer_create`, `223 timer_settime`, `224 timer_gettime`, `225 timer_getoverrun`, `226 timer_delete`, `237 mbind`, `238 set_mempolicy`, `239 get_mempolicy`, `240 mq_open`, `241 mq_unlink`, `242 mq_timedsend`, `243 mq_timedreceive`, `244 mq_notify`, `245 mq_getsetattr`, `253 inotify_init`, `254 inotify_add_watch`, `255 inotify_rm_watch`, `256 migrate_pages`, `279 move_pages`, `282 signalfd`, `289 signalfd4`, `294 inotify_init1`, `299 recvmmsg`, `303 name_to_handle_at`, `304 open_by_handle_at`, `307 sendmmsg`, `312 kcmp`, `317 seccomp`, `325 mlock2`, `333 io_pgetevents`, `334 rseq`, `424 pidfd_send_signal`, `425 io_uring_setup`, `426 io_uring_enter`, `427 io_uring_register`, `428 open_tree`, `434 pidfd_open`, `438 pidfd_getfd`, `440 process_madvise`, `449 futex_waitv`, `450 set_mempolicy_home_node`, `454 futex_wake`, `455 futex_wait`, `456 futex_requeue`, `457 statmount`, `458 listmount`, `467 open_tree_attr`, `468 file_getattr`, `469 file_setattr` | — | Second checked selection by the full syscall number. See the service table below. |
+| [platformCall](../scripts/kernel/Platform.form) | `63 uname`, `98 getrusage`, `99 sysinfo`, `141 setpriority`, `142 sched_setparam`, `144 sched_setscheduler`, `159 adjtimex`, `160 setrlimit`, `164 settimeofday`, `203 sched_setaffinity`, `204 sched_getaffinity`, `227 clock_settime`, `228 clock_gettime`, `229 clock_getres`, `302 prlimit64`, `305 clock_adjtime`, `309 getcpu`, `314 sched_setattr`, `315 sched_getattr`, `318 getrandom`, `324 membarrier` | `96 gettimeofday`, `97 getrlimit`, `100 times`, `201 time` | 100 Hz sampled time, checked affinity, bounded scheduling policy and single-CPU private barriers. Limited timex queries, no privileged clock changes. |
+| [caller](../scripts/kernel/Linux.form) | `102 getuid`, `104 getgid`, `107 geteuid`, `108 getegid` | — | Fixed guest identity (1000, or 0 for an explicit root image). |
+| [identityCall](../scripts/kernel/Identity.form) | `105 setuid`, `106 setgid`, `109 setpgid`, `112 setsid`, `113 setreuid`, `114 setregid`, `115 getgroups`, `116 setgroups`, `117 setresuid`, `118 getresuid`, `119 setresgid`, `120 getresgid`, `121 getpgid`, `122 setfsuid`, `123 setfsgid`, `124 getsid`, `125 capget`, `126 capset`, `135 personality`, `140 getpriority`, `143 sched_getparam`, `145 sched_getscheduler`, `146 sched_get_priority_max`, `147 sched_get_priority_min`, `148 sched_rr_get_interval`, `157 prctl`, `251 ioprio_set`, `252 ioprio_get` | `111 getpgrp` | Guest groups, sessions, capability queries, task names, irreversible no-new-privs and limited seccomp control. I/O priority is metadata, not a disk scheduler. |
+
+### Secondary service table
+
+The `services` tag does not grant access to an arbitrary function. Its
+[second selection](../scripts/kernel/Services.form) reads the preserved number and forwards the same frame.
+These entries are already counted in the inventory above.
+
+| Service | Numbers | Source | Scope |
+| --- | --- | --- | --- |
+| `segmentCall` | 29, 30, 31, 67 | [Shm](../scripts/kernel/Shm.form) | 32 segments up to 64 KiB each. Exact detach, optional read-only attachment, IPC_RMID. |
+| `optionCall` | 54, 55 | [SockOpts](../scripts/kernel/SockOpts.form) | Socket family, type, peer credentials and selected options. Not a full TCP tuning interface. |
+| `semCall` | 64, 65, 66, 220 | [Semaphore](../scripts/kernel/Semaphore.form) | 32 sets of up to 32 semaphores; up to 500 operations. No SEM_UNDO. |
+| `sysMessage` | 68, 69, 70, 71 | [SysMessage](../scripts/kernel/SysMessage.form) | 16 queues of up to 16 messages; 8192 bytes per message, 16384 bytes per queue. |
+| `rangeHintsCall` | 149, 150, 151, 152, 325, 440 | [GuestResidency](../scripts/kernel/GuestResidency.form) | No locked-memory privilege. Self-only process_madvise with bounded vectors and advice 0 to 4. |
+| `aioCall` | 206, 207, 208, 209, 210, 333 | [Aio](../scripts/kernel/Aio.form) | 24 contexts, 16 completions each. Serialized submissions, no user-mapped completion ring. |
+| `clockEvent` | 222, 223, 224, 225, 226 | [ClockEvent](../scripts/kernel/ClockEvent.form) | Realtime and monotonic SIGEV_NONE timers; no signal notification queue. |
+| `numaCall` | 237, 238, 239, 256, 279, 450 | [Numa](../scripts/kernel/Numa.form) | Single-node placement and location queries; no page migration or nondefault VMA binding. |
+| `mqCall` | 240, 241, 242, 243, 244, 245 | [PosixQueue](../scripts/kernel/PosixQueue.form) | Named queues, polling and exclusive SIGEV_NONE registration. Notification signals and threads are not supported. |
+| `watchCall` | 253, 254, 255, 294 | [Notify](../scripts/kernel/Notify.form) | Six instances with eight watches each. Selected access, modify, attribute, create and delete events; no rename cookies. |
+| `sdCall` | 282, 289 | [SignalFD](../scripts/kernel/SignalFD.form) | Guest signal mask, pending slots and descriptor readiness. |
+| `multiCall` | 299, 307 | [MultiMsg](../scripts/kernel/MultiMsg.form) | Bounded batches. Non-null receive timeout not supported. |
+| `fileHandleCall` | 303, 304 | [FileHandle](../scripts/kernel/FileHandle.form) | Guest RAM handles only; procfs cannot export a handle. No authority to open by handle. |
+| `compareCall` | 312 | [Comparison](../scripts/kernel/Comparison.form) | Current TID only, files and selected shared resources. No epoll target comparison. |
+| `guardCall` | 317 | [GuardAttach](../scripts/kernel/GuardAttach.form) | Install a checked seccomp filter with no_new_privs and zero flags, or query actions. No strict mode, TSYNC, tracing or listeners. |
+| `rseqCall` | 334 | [Robust](../scripts/kernel/Robust.form) | Legacy single-CPU registration and checked interruption; not an SMP rseq implementation. |
+| `pdCall` | 424, 434, 438 | [ProcessFD](../scripts/kernel/ProcessFD.form) | Lifetime tracked by guest PID. getfd is self-only; custom siginfo is unsupported. |
+| `ringCall` | 425, 426, 427 | [Ring](../scripts/kernel/Ring.form) | Synchronous NOP, regular-file reads, writes, fsync and a limited probe. No linked, registered or privileged operations. |
+| `treeCall` | 428, 467 | [TreeOpen](../scripts/kernel/TreeOpen.form) | Unprivileged path handles only. No cloning, attribute changes or namespace creation. |
+| `futexVCall` | 449, 454, 455, 456 | [Futex](../scripts/kernel/Futex.form) | Private 32-bit group keys only. At most 32 distinct initial addresses per wait vector. |
+| `mountCall` | 457, 458 | [Mount](../scripts/kernel/Mount.form) | Read-only listmount and statmount queries in the fixed guest mount tree and for eligible O_PATH handles. No namespace changes or ID maps. |
+| `attrCall` | 468, 469 | [FileFlags](../scripts/kernel/FileFlags.form) | Volatile NODUMP on eligible RAM files or directories, including aliases. No persistent policy or statx projection. |
 
 ## What the build enforces
 
-[Routes.form](../scripts/kernel/Routes.form) is the only executable routing
-declaration. [Architecture.form](../scripts/kernel/Architecture.form) pins
+[Routes.form](../scripts/kernel/Routes.form) defines the primary classifier. [Architecture.form](../scripts/kernel/Architecture.form) pins
 the Linux source closure and requires all of these native Form checks:
 
 1. [DispatchLaw](../scripts/kernel/DispatchLaw.form) equates the generated
@@ -127,11 +359,19 @@ the Linux source closure and requires all of these native Form checks:
    [RouteProbe](../scripts/kernel/RouteProbe.form) against the classifier
    and real guest syscall entry. Tests are not general semantic proofs.
 
+4. [ServiceLaw](../scripts/kernel/ServiceLaw.form) checks the actual
+   [secondary plan](../scripts/kernel/Services.form). `serviceCases` fixes
+   the guarded choices for the named keys. `serviceGuarded` transfers the
+   selection to the handler on the same frame. The `serviceRoute` proof
+   checks the caller's tag and original register. The catalog tests check
+   service numbers, actual target calls and source links; coordinated code
+   and plan mutations must still be rejected.
+
 ## Changing the boundary
 
-1. Show a supported workload that cannot use an existing operation or a
-   userspace fallback. Capture the failing request, including flags and
-   expected errors. Prefer one modern interface, not a family of aliases.
+1. Capture the actual Linux request and expected result, including flags,
+   error paths and observable effects. Check the fallback behavior of
+   existing callers before changing an ENOSYS result.
 2. Specify the supported subset, caller permissions, memory and resource
    bounds, effects and failure paths. Add handler evidence and positive and
    negative guest tests. Keep unsupported numbers on the miss path.
@@ -151,7 +391,7 @@ From the full checkout, run the focused checks and the normal build:
 ./form --check scripts/kernel/Linux.form
 bash scripts/kernel/build.sh form-kernel
 cd scripts/kernel
-python3 -B -Werror -m unittest -v test_machine.FormArchitecture.test_syscall_catalog \
+python3 -B -Werror -m unittest -v test_servicekeys test_machine.FormArchitecture.test_syscall_catalog \
   test_machine.FormArchitecture.test_syscall_boundary test_machine.FormArchitecture.test_syscall_requires_flow \
   test_machine.FormArchitecture.test_host_builder_requires_architecture test_machine.FormKernel.test_static
 # Also run test_machine.FormDirect.test_static on a KVM workstation.

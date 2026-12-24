@@ -1,0 +1,100 @@
+import RingDispatch
+
+# Stable register, descriptor and private-header observations during a
+# serialized syscall. There is no permission here to use an arbitrary
+# description as a ring header, or to submit from an inactive ring.
+def RingEmpty : Prop := forall (P : Prop), P
+
+def RingGuard : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (ringEnter : V -> V -> (V -> R) -> R)
+    (ringRegister ringSetup : V -> (V -> R) -> R)
+    (frame : V)
+    (S : R -> Prop) (E : V -> V -> Prop) (nr raw d kind h active : V)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) ->
+      ((E x y -> RingEmpty) -> S b) -> S (eq x y a b))
+    (sysno : forall (k : V -> R), S (k nr) -> S (read64 frame (lit 0x70) k))
+    (arg : forall (k : V -> R), S (k raw) -> S (read64 frame (lit 0x48) k))
+    (lookup : forall (k : V -> R), S (k d) -> S (fdEntry (band raw (lit 0xffffffff)) k))
+    (tag : (E d (lit 0x0) -> RingEmpty) -> forall (k : V -> R),
+      S (k kind) -> S (read64 d (lit 0x18) k))
+    (owner : (E d (lit 0x0) -> RingEmpty) -> E kind (lit 0x13) ->
+      forall (k : V -> R), S (k h) -> S (read64 d (lit 0x8) k))
+    (lease : E kind (lit 0x13) -> (E h (lit 0x0) -> RingEmpty) ->
+      forall (k : V -> R), S (k active) -> S (read64 h (lit 0x8) k))
+    (bad : S (ret (lit 0xfffffffffffffff7)))
+    (wrong : S (ret (lit 0xffffffffffffffa1)))
+    (unsupported : S (ret (lit 0xffffffffffffffda)))
+    (setup : E nr (lit 0x1a9) -> S (ringSetup frame ret))
+    (register : E nr (lit 0x1ab) -> S (ringRegister frame ret))
+    (submit : E nr (lit 0x1aa) -> (E d (lit 0x0) -> RingEmpty) ->
+      E kind (lit 0x13) -> (E h (lit 0x0) -> RingEmpty) -> E active (lit 0x1) ->
+      S (ringEnter frame h ret)),
+    S (PRC6 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      fdEntry ringEnter ringRegister ringSetup frame)
+
+theorem RingGuarded : RingGuard :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (ringEnter : V -> V -> (V -> R) -> R)
+    (ringRegister ringSetup : V -> (V -> R) -> R)
+    (frame : V)
+    (S : R -> Prop) (E : V -> V -> Prop) (nr raw d kind h active : V)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) ->
+      ((E x y -> RingEmpty) -> S b) -> S (eq x y a b))
+    (sysno : forall (k : V -> R), S (k nr) -> S (read64 frame (lit 0x70) k))
+    (arg : forall (k : V -> R), S (k raw) -> S (read64 frame (lit 0x48) k))
+    (lookup : forall (k : V -> R), S (k d) -> S (fdEntry (band raw (lit 0xffffffff)) k))
+    (tag : (E d (lit 0x0) -> RingEmpty) -> forall (k : V -> R),
+      S (k kind) -> S (read64 d (lit 0x18) k))
+    (owner : (E d (lit 0x0) -> RingEmpty) -> E kind (lit 0x13) ->
+      forall (k : V -> R), S (k h) -> S (read64 d (lit 0x8) k))
+    (lease : E kind (lit 0x13) -> (E h (lit 0x0) -> RingEmpty) ->
+      forall (k : V -> R), S (k active) -> S (read64 h (lit 0x8) k))
+    (bad : S (ret (lit 0xfffffffffffffff7)))
+    (wrong : S (ret (lit 0xffffffffffffffa1)))
+    (unsupported : S (ret (lit 0xffffffffffffffda)))
+    (setup : E nr (lit 0x1a9) -> S (ringSetup frame ret))
+    (register : E nr (lit 0x1ab) -> S (ringRegister frame ret))
+    (submit : E nr (lit 0x1aa) -> (E d (lit 0x0) -> RingEmpty) ->
+      E kind (lit 0x13) -> (E h (lit 0x0) -> RingEmpty) -> E active (lit 0x1) ->
+      S (ringEnter frame h ret)) =>
+    let z := lit 0x0;
+    let b := ret (lit 0xfffffffffffffff7);
+    let w := ret (lit 0xffffffffffffffa1);
+    let no := ret (lit 0xffffffffffffffda);
+    let enter := fun (p a : V) => eq a (lit 0x1) (ringEnter frame p ret) b;
+    let present := fun (p : V) => eq p z b (read64 p (lit 0x8) (enter p));
+    let check := fun (p t : V) => eq t (lit 0x13) (read64 p (lit 0x8) present) w;
+    let valid := fun (p : V) => eq p z b (read64 p (lit 0x18) (check p));
+    let slot := fun (f : V) => fdEntry (band f (lit 0xffffffff)) valid;
+    let go := read64 frame (lit 0x48) slot;
+    let last := fun (n : V) => eq n (lit 0x1aa) go no;
+    let other := fun (n : V) => eq n (lit 0x1ab) (ringRegister frame ret) (last n);
+    let root := fun (n : V) => eq n (lit 0x1a9) (ringSetup frame ret) (other n);
+    let run := fun (nrOK : E nr (lit 0x1aa)) =>
+      arg slot (lookup valid
+        (branch d z b (read64 d (lit 0x18) (check d)) (fun (e : E d z) => bad)
+          (fun (live : E d z -> RingEmpty) => tag live (check d)
+            (branch kind (lit 0x13) (read64 d (lit 0x8) present) w
+              (fun (ring : E kind (lit 0x13)) => owner live ring present
+                (branch h z b (read64 h (lit 0x8) (enter h)) (fun (e : E h z) => bad)
+                  (fun (linked : E h z -> RingEmpty) => lease ring linked (enter h)
+                    (branch active (lit 0x1) (ringEnter frame h ret) b
+                      (submit nrOK live ring linked) (fun (e : E active (lit 0x1) -> RingEmpty) => bad)))))
+              (fun (e : E kind (lit 0x13) -> RingEmpty) => wrong)))));
+    sysno root (branch nr (lit 0x1a9) (ringSetup frame ret) (other nr) setup
+      (fun (ns : E nr (lit 0x1a9) -> RingEmpty) =>
+        branch nr (lit 0x1ab) (ringRegister frame ret) (last nr) register
+          (fun (nr2 : E nr (lit 0x1ab) -> RingEmpty) => branch nr (lit 0x1aa) go no run
+            (fun (otherNr : E nr (lit 0x1aa) -> RingEmpty) => unsupported))))

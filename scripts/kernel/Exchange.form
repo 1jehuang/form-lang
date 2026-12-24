@@ -1,0 +1,303 @@
+import ExchangeLaw
+import RenameFlow
+
+system implements Architecture
+# Check the name record, not the inode behind a hard link. Alias data is
+# the inode pointer and +40 is the inherited seal identity.
+proc nsExchangeCheck entry
+local p root x limit err
+p = load64 entry
+root = addr nsState
+limit = load64 root 40
+x = load64 entry 40
+err = 30
+if x <= limit goto bad
+x = call nsReserved p
+if x != 0 goto bad
+err = 95
+root = addr nsPersist
+x = call nsInside root p
+if x != 0 goto bad
+return 0
+bad:
+err = 0 -% err
+return err
+end
+
+# Check the actual canonical parent on both sides. The third resolution
+# buffer is private scratch; neither saved name points into it.
+proc exParent path
+local p n dir x
+n = call nsLen path
+n = call nsUp path n
+p = addr nsBuffers
+p = p + 8192
+call kCopy p path n
+x = p + n
+store8 x 0
+dir = call fsNode p
+if dir == 0 goto deny
+x = load64 dir 32
+x = x & 0xf0c0
+if x != 0x40c0 goto deny
+return dir
+deny:
+return 0
+end
+
+# Serialized, live source and canonical final-component lookup without
+# following symlinks. Both stable names already have occupied slots.
+proc nsExchange entry dest
+local target x y a b left right
+target = call fsName dest
+if target == 0 goto missing
+x = call nsExchangeCheck entry
+if x != 0 goto bad
+x = call nsExchangeCheck target
+if x != 0 goto bad
+x = load64 entry 40
+y = load64 target 40
+if x == y goto done
+a = load64 entry
+b = load64 target
+left = call exParent a
+if left == 0 goto denied
+right = call exParent b
+if right == 0 goto denied
+# A directory changing its parent also needs write access for '..'.
+if left == right goto allowed
+x = load64 entry 32
+x = x & 0xf080
+if x == 0x4000 goto denied
+y = load64 target 32
+y = y & 0xf080
+if y == 0x4000 goto denied
+allowed:
+x = load64 entry 8
+if x == 0 goto trees
+y = load64 target 8
+if y == 0 goto trees
+left = call nsSlot a
+right = call nsSlot b
+store64 entry b
+store64 target a
+store64 left target
+store64 right entry
+done:
+return 0
+trees:
+x = call exTrees a b
+return x
+denied:
+x = 0 -% 13
+return x
+missing:
+x = 0 -% 2
+bad:
+return x
+end
+
+# Both names are stable, distinct, occupied and outside /persist. Reject
+# containment in either direction before allocating. Three serial passes:
+# price both prefix substitutions, detach all affected hash entries, then
+# publish. Removing *both* sets first handles even identical suffixes.
+proc exTrees a b
+local na nb s limit phase pool bytes i row p hit stem dst base len total q slot
+hit = call nsInside a b
+if hit != 0 goto cycle
+hit = call nsInside b a
+if hit != 0 goto cycle
+na = call nsLen a
+nb = call nsLen b
+s = addr nsState
+limit = load64 s 40
+phase = 0
+pool = 0
+bytes = 0
+restart:
+i = 0
+scan:
+row = call fsAt i
+if row == 0 goto finish
+i = i + 1
+p = load64 row
+if p == 0 goto scan
+hit = call nsInside a p
+if hit != 0 goto forward
+hit = call nsInside b p
+if hit == 0 goto scan
+stem = nb
+dst = a
+base = na
+goto chosen
+forward:
+stem = na
+dst = b
+base = nb
+chosen:
+if phase == 1 goto detach
+len = call nsLen p
+len = len - stem
+len = len + 1
+total = base + len
+if phase != 0 goto publish
+hit = load64 row 40
+if hit <= limit goto sealed
+if total > 4096 goto tooLong
+# At most 65536 live rows of at most 4096 bytes each, including NUL.
+bytes = bytes + total
+goto scan
+detach:
+slot = call nsSlot p
+store64 slot 1
+goto scan
+publish:
+# Slab iteration is independent of the index. Unread rows still point to
+# old names. Disjoint prefixes give unique new names in the vacated sets;
+# fewer rows than slots guarantees a fresh or tombstoned slot for each.
+call kCopy pool dst base
+q = pool + base
+p = p + stem
+call kCopy q p len
+slot = call nsSlot pool
+store64 row pool
+store64 slot row
+pool = pool + total
+goto scan
+finish:
+if phase == 2 goto done
+if phase != 0 goto advance
+pool = call kAlloc bytes
+if pool == 0 goto exhausted
+advance:
+phase = phase + 1
+goto restart
+done:
+return 0
+cycle:
+hit = 0 -% 22
+return hit
+sealed:
+hit = 0 -% 30
+return hit
+tooLong:
+hit = 0 -% 36
+return hit
+exhausted:
+hit = 0 -% 12
+return hit
+end
+
+# Rename a mutable tree atomically. Preflight every resulting name and
+# allocate the complete new string pool before publishing anything. No
+# fallible work or rescheduling after detach. Stable old path snapshots
+# remain valid for execPath and the inode itself follows any live dirfd.
+proc nsMove v dest flags
+local s old target limit d data ino err p q n len base stem x i row bytes save slot oldSlot
+x = call nsReserved dest
+err = 30
+if x != 0 goto bad
+s = addr nsState
+old = load64 v
+data = load64 v 8
+limit = load64 s 40
+target = call fsName dest
+if target == 0 goto prepare
+err = 17
+if flags != 0 goto bad
+# Two names for one file are not a replacement, even across directories.
+x = load64 v 40
+ino = load64 target 40
+if ino == x goto done
+err = 30
+if ino <= limit goto bad
+d = load64 target 8
+if data == 0 goto overDir
+err = 21
+if d == 0 goto bad
+goto prepare
+overDir:
+err = 20
+if d != 0 goto bad
+err = 39
+x = call nsEmpty dest
+if x == 0 goto bad
+prepare:
+if data == 0 goto tree
+x = call nsVolumeBlocked v dest
+err = 95
+if x != 0 goto bad
+save = call nsSave dest
+err = 12
+if save == 0 goto bad
+oldSlot = call nsSlot old
+slot = call nsSlot dest
+store64 oldSlot 1
+store64 v save
+store64 slot v
+if target == 0 goto done
+call nsRelease target
+store64 target 0
+goto done
+tree:
+x = call nsInside old dest
+err = 22
+if x != 0 goto bad
+stem = call nsLen old
+base = call nsLen dest
+save = 0
+bytes = 0
+restart:
+i = 0
+scan:
+row = call fsAt i
+if row == 0 goto phase
+i = i + 1
+p = load64 row
+if p == 0 goto scan
+x = call nsInside old p
+if x == 0 goto scan
+n = call nsLen p
+len = n - stem
+len = len + 1
+if save != 0 goto publish
+err = 30
+if i <= limit goto bad
+x = call nsVolumeBlocked row dest
+err = 95
+if x != 0 goto bad
+x = base + len
+err = 36
+if x > 4096 goto bad
+bytes = bytes + x
+goto scan
+phase:
+if save != 0 goto done
+save = call kAlloc bytes
+err = 12
+if save == 0 goto bad
+if target == 0 goto start
+slot = call nsSlot dest
+store64 slot 1
+store64 target 0
+start:
+goto restart
+publish:
+oldSlot = call nsSlot p
+store64 oldSlot 1
+call kCopy save dest base
+p = p + stem
+q = save + base
+call kCopy q p len
+# At most 65536 nodes occupy 131072 slots. Destination subtree is empty.
+slot = call nsSlot save
+store64 row save
+store64 slot row
+save = q + len
+goto scan
+done:
+return 0
+bad:
+err = 0 -% err
+return err
+end

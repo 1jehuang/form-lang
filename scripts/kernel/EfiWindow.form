@@ -1,0 +1,106 @@
+import EfiPlan
+
+# Project away metadata stores only. Both continuations and all possible
+# copy results remain observable. Source arithmetic is left associated:
+# bundle + 16 + 2097152 = bundle + 0x200010 under the admitted bounds.
+def EfiWindowCopies : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (base bundle len : V) (P : R -> Prop),
+  P (copy (lit 0x100000) (plus bundle (lit 0x10)) (lit 0x200000) (fun (a : V) =>
+    copy (plus base (lit 0x80)) (plus (plus bundle (lit 0x10)) (lit 0x200000))
+      (lit 0x48) (fun (b : V) => ret (lit 0x0)))) ->
+  P (Plan_efiStage V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 store store (fun (p i v : V) (r : R) => r)
+    store copy base bundle len)
+
+theorem efiWindowCopies : EfiWindowCopies :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (base bundle len : V) (P : R -> Prop)
+    (h : P (copy (lit 0x100000) (plus bundle (lit 0x10)) (lit 0x200000) (fun (a : V) =>
+    copy (plus base (lit 0x80)) (plus (plus bundle (lit 0x10)) (lit 0x200000))
+      (lit 0x48) (fun (b : V) => ret (lit 0x0))))) => h
+
+# Branch-preserving specification. Neither comparison chooses a fixed arm.
+# Reads supply fresh results (including the pointer on rollback). A returning
+# leave is the recoverable path only. Firmware owns non-returning transfers.
+def EfiWindowTree (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (add mask : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (put : V -> V -> V -> R -> R)
+    (leave : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (call : V ->  V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ramdisk : V -> V -> V -> V -> (V -> R) -> R)
+    (stage table : V -> V -> V -> (V -> R) -> R) (handle system bundle work : V) : R :=
+  let z := lit 0x0;
+  let bad := ret (lit 0x8000000000000002);
+  let full := ret (lit 0x8000000000000009);
+  let low := lit 0x100000;
+  let count := lit 0x200;
+  let slot := lit 0x8;
+  let highPages := lit 0xc000;
+  let allocate := fun (len firmware alloc free get exit : V) =>
+    let undo := read work z (fun (actual : V) =>
+      call free actual count z z z (fun (status : V) => full));
+    let accept := fun (base : V) =>
+      let both := call free base highPages z z z (fun (status : V) => undo);
+      let run := stage base bundle len (fun (a : V) =>
+        ramdisk firmware (add base (lit 0x11000)) (add base (lit 0x111000)) len
+          (fun (result : V) => put base (lit 0xc8) result
+            (leave handle work base get exit (fun (b : V) => both))));
+      lt base (lit 0x400000) both (lt (lit 0xb4000000) base both
+        (eq (mask base (lit 0xfff)) z run both));
+    let high := put work slot (lit 0xbfffffff)
+      (call alloc (lit 0x1) (lit 0x2) highPages (add work slot) z
+        (fun (s : V) => eq s z (read work slot accept) undo));
+    put work z low (call alloc (lit 0x2) (lit 0x2) count work z (fun (s : V) =>
+      eq s z (read work z (fun (p : V) => eq p low high undo)) full));
+  let validated := fun (ptr sig need : V) (next : R) =>
+    table ptr sig need (fun (v : V) => eq v z bad next);
+  let services := fun (len boot : V) =>
+    let require := fun (off : V) (k : V -> R) =>
+      read boot off (fun (p : V) => eq p z bad (k p));
+    validated boot (lit 0x56524553544f4f42) (lit 0xf0)
+      (require (lit 0x28) (fun (a : V) => require (lit 0x30) (fun (f : V) =>
+        require (lit 0x38) (fun (g : V) => require (lit 0xe8) (allocate len boot a f g)))));
+  let header := fun (len extent : V) =>
+    let endPtr := add bundle extent;
+    let start := validated system (lit 0x5453595320494249) (lit 0x68)
+      (read system (lit 0x60) (services len));
+    eq extent (lit 0x200058) (lt endPtr bundle bad
+      (lt (lit 0x100000000) endPtr bad start)) bad;
+  eq handle z bad (read bundle z (fun (len : V) => eq len z bad
+    (lt (lit 0x4000000) len bad (read bundle slot (header len)))))
+
+def EfiWindowAdmission : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (leave : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (invoke : V ->  V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ramdisk : V -> V -> V -> V -> (V -> R) -> R)
+    (stage table : V -> V -> V -> (V -> R) -> R) (handle system bundle work : V) (P : R -> Prop),
+  P (EfiWindowTree V R lit ret eq lt plus band read64 write64 leave invoke ramdisk stage table handle system bundle work) ->
+  P (Plan_efiLoad V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    leave invoke ramdisk stage table handle system bundle work)
+
+theorem efiWindowAdmission : EfiWindowAdmission :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (leave : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (invoke : V ->  V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ramdisk : V -> V -> V -> V -> (V -> R) -> R)
+    (stage table : V -> V -> V -> (V -> R) -> R) (handle system bundle work : V) (P : R -> Prop)
+    (h : P (EfiWindowTree V R lit ret eq lt plus band read64 write64 leave invoke ramdisk stage table handle system bundle work)) => h

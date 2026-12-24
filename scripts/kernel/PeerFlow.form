@@ -1,0 +1,89 @@
+import Words
+
+def Plan_peerTables (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (buf gpa s : V) : R :=
+  let t := plus buf (lit 0x1000);
+  let p := plus buf (lit 0x2000);
+  store t (lit 0x4) (plus gpa (lit 0x4000))
+  (write16 t (lit 0x66) (lit 0x68)
+  (store s (lit 0x90) (plus gpa (lit 0x1000))
+  (store s (lit 0xd0) (plus gpa (lit 0x2000))
+  (write16 s (lit 0xd8) (lit 0x20f)
+  (store p (lit 0x0) (lit 0x108e00000805b2)
+  (store p (lit 0x10) (lit 0x108e00000805b6)
+  (store p (lit 0x30) (lit 0x10ee00000805ba)
+  (store p (lit 0x60) (lit 0x108e00000805be)
+  (store p (lit 0xd0) (lit 0x108e00000805e1)
+  (store p (lit 0xe0) (lit 0x108e00000805c8)
+  (store p (lit 0x110) (lit 0x108e00000805ce)
+  (store p (lit 0x200) (lit 0x108e00000805d3)
+  (ret (lit 0x0))))))))))))))
+
+def Plan_peerLaunch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tables : V -> V -> V -> (V -> R) -> R)
+    (fp : V -> V -> (V -> R) -> R) (start : (V -> R) -> R)
+    (cfg s lap regs buf gpa : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let limit := lit 0x800000000000;
+  read64 cfg (lit 0x10) (fun (cpu : V) => read64 buf (lit 0x8) (fun (root : V) =>
+    let ioctl := fun (fd op p : V) (next : R) => sys fd op p z (lit 0x10) (fun (r : V) => eq r z next bad);
+    let ready := fp cpu buf (fun (r : V) => eq r (lit 0x1)
+      (store cfg (lit 0x28) gpa (start ret)) bad);
+    let init := store regs (lit 0x28) root (store regs (lit 0x30) (plus gpa (lit 0xf8))
+      (store regs (lit 0x60) z (store regs (lit 0x80) (lit 0x100667)
+      (store regs (lit 0x88) (lit 0x2) (store buf (lit 0xf8) (lit 0x1004cc)
+      (ioctl cpu (lit 0x4090ae82) regs ready))))));
+    let install := tables buf gpa s (fun (ignored : V) => ioctl cpu (lit 0x4138ae84) s
+      (ioctl cpu (lit 0x4400ae8f) lap init));
+    let apic := read64 cfg (lit 0x20) (fun (x : V) => store s (lit 0x110) x
+      (store s (lit 0x118) z (store s (lit 0x120) z (store s (lit 0x128) z (store s (lit 0x130) z install)))));
+    let setup := fun (fs gs : V) => read64 cfg (lit 0x8) (fun (bsp : V) => ioctl bsp (lit 0x8138ae83) s
+      (read16 s (lit 0xc) (fun (cs : V) => eq cs (lit 0x8) (store s (lit 0x48) fs
+        (store s (lit 0x60) gs (store s (lit 0xe8) z (store s (lit 0xf0) root apic)))) bad)));
+    eq (band root (lit 0xfff)) z (read64 cfg (lit 0x38) (fun (lo : V) => lt root lo bad
+      (read64 cfg (lit 0x18) (fun (hi : V) => lt root hi
+      (read64 buf (lit 0x50) (fun (fs : V) => lt fs limit
+      (read64 buf (lit 0x58) (fun (gs : V) => lt gs limit (setup fs gs) bad)) bad)) bad)))) bad))
+
+def Plan_peerCapture (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (join : V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fp : V -> V -> (V -> R) -> R) (save : V -> V -> V -> V -> (V -> R) -> R)
+    (cfg regs s buf gpa : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let gate := fun (expected : V) (next : R) (r : V) => eq r expected next (ret z);
+  let release := store cfg (lit 0x28) z (ret one);
+  read64 cfg z (fun (vm : V) => read64 cfg (lit 0x10) (fun (cpu : V) =>
+    let snapshot := fp cpu buf (gate one (save buf gpa regs s (gate one release)));
+    let special := sys cpu (lit 0x8138ae83) s z (lit 0x10) (gate z snapshot);
+    join vm (gate one (sys cpu (lit 0x8090ae81) regs z (lit 0x10) (gate z special)))))
+
+def Plan_peerPortal (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (launch capture : V -> V -> (V -> R) -> R) (cfg buf gpa : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let publish := fun (r : V) => eq r one (store buf (lit 0x20) one (ret one)) bad;
+  read64 cfg (lit 0x30) (fun (enabled : V) => eq enabled one (eq gpa z bad
+    (read64 buf (lit 0x20) (fun (status : V) => eq status z
+      (read64 cfg (lit 0x28) (fun (active : V) => read64 buf z (fun (op : V) =>
+        eq op one (eq active z (launch buf gpa publish) bad)
+          (eq op (lit 0x2) (eq active gpa (capture buf gpa publish) bad) bad)))) bad))) bad)
