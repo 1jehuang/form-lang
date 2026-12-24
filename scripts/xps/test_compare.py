@@ -60,14 +60,25 @@ class Receipts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare.sockets(bad)
 
+    def test_devices(self):
+        done = b'FORM CONTROL DONE\n'
+        lines = [f'DEVICE {k}={v:016x}\n'.encode() for k, v in compare.DEVICES.items()]
+        out = b''.join(lines)
+        self.assertEqual(compare.devices(out + done), compare.DEVICES)
+        for row in lines:
+            with self.assertRaises(ValueError):
+                compare.devices(out.replace(row, b'') + done)
+            self.assertNotEqual(compare.devices(out.replace(row, row[:-2] + b'2\n') + done), compare.DEVICES)
+
     def test_observer(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             work = Path(tmp)
             root = guest_build.snapshot(work)
-            with tempfile.TemporaryDirectory(dir=tmp) as d:
-                data = efi.socket_observer(root, Path(d))
-                self.assertEqual(data, (Path(d) / 'boot.elf').read_bytes())
-                self.assertFalse((Path(d) / 'boot.elf').stat().st_mode & 0o111)
+            for observer in (efi.socket_observer, efi.device_observer):
+                with tempfile.TemporaryDirectory(dir=tmp) as d:
+                    data = observer(root, Path(d))
+                    self.assertEqual(data, (Path(d) / 'boot.elf').read_bytes())
+                    self.assertFalse((Path(d) / 'boot.elf').stat().st_mode & 0o111)
             data = efi.observer(root, work)
             self.assertEqual(data, (work / 'boot.elf').read_bytes())
             self.assertFalse((work / 'boot.elf').stat().st_mode & 0o111)
@@ -78,6 +89,8 @@ class Receipts(unittest.TestCase):
                 ('Boot', 'BootPlans', 'sys (lit 0x66)', 'sys (lit 0x68)', 'observe'),
                 ('Socket', 'SocketProbe', 'receive b buf 4 2', 'receive b buf 4 0', 'delivery'),
                 ('Socket', 'SocketProbe', 'if r != busy', 'if r == busy', 'names'),
+                ('Device', 'DeviceProbe', 'if r != missing', 'if r == missing', 'expired'),
+                ('Device', 'DeviceProbe', '0x2a0000', '0x20000', 'observe'),
             ]:
                 with self.subTest(old=old), tempfile.TemporaryDirectory(dir=tmp) as d:
                     stage = Path(d)

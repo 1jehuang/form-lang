@@ -164,6 +164,16 @@ def socket_observer(root, work):
     return elf
 
 
+def device_observer(root, work):
+    """Return the machine-checked Device workload as inert bytes."""
+    pin = '8f6bcac42853e1fc726996527befa86304222e06406f29b7ed05b17fd264c322'
+    elf, _ = _link(root, work, Path(__file__).resolve().parent, 'DeviceContract', pin,
+                   ('DeviceEntry', 'DeviceProbe'), ('XpsWords', 'SleepLayout', 'DevicePlans'), 221)
+    require(digest(elf) == 'dc9efb317cbe972d6d61a8e789952a3750245f88fbd7a30f9124908fddb73aa6',
+            'unreviewed device probe ELF')
+    return elf
+
+
 def supervisor(pkg):
     """Materialize exactly the normal builder's low 1 MiB supervisor, including zero BSS."""
     path = pkg / 'form-kernel.elf'
