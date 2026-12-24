@@ -1,0 +1,43 @@
+# The same literal representation used by the v2 flow checker.
+def W64 : Type1 := forall (X : Type), (X -> X -> X) -> (X -> X -> X) -> (X -> X -> X) -> (X -> X -> X) -> (X -> X -> X) -> (X -> X -> X) -> X -> X -> X
+
+def Plan_tenantStop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (close : V -> (V -> R) -> R) (src dst status : V) : R :=
+  let z := lit 0x0;
+  let bad := ret (lit 0x1);
+  close src (fun (a : V) => close dst (fun (b : V) =>
+    eq a z (eq b z (ret status) bad) bad))
+
+def tenantActive (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus sat band shl shr : V -> V -> V)
+    (input output stop : V -> V -> V -> (V -> R) -> R)
+    (src dst page state : V) : R :=
+  let z := lit 0x0;
+  let empty := lit 0x2;
+  let max := lit 0x1000;
+  let same := ret state;
+  let bad := stop src dst (lit 0x1) ret;
+  let retry := fun (n : V) (r : R) => eq n (lit 0xfffffffffffffffc) same (eq n (lit 0xfffffffffffffff5) same r);
+  let count := shr state (lit 0x10);
+  let sent := band state (lit 0xffff);
+  let left := sat count sent;
+  eq state empty
+    (input src page max (fun (n : V) => retry n (eq n z (stop src dst z ret)
+      (lt max n bad (ret (shl n (lit 0x10)))))))
+    (lt max count bad (lt sent count
+      (output dst (plus page sent) left (fun (n : V) => retry n (eq n z bad
+        (lt left n bad (eq n left (ret empty) (ret (plus state n))))))) bad))
+
+def Plan_tenantTurn (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (input output stop : V -> V -> V -> (V -> R) -> R)
+    (src dst page state : V) : R :=
+  lt state (lit 0x2) (ret state)
+    (tenantActive V R lit ret eq lt plus sat band shl shr input output stop src dst page state)
