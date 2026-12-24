@@ -10,6 +10,7 @@ import signal
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 from zipfile import ZipFile
 
@@ -202,6 +203,12 @@ def check(kit):
         data = [(kit/name).read_bytes() for name in names]
         if not data[0] or len(set(data)) != 1:
             raise AssertionError(names)
+    # Check the actual third-generation ISA, not a separately assembled
+    # example. The external harness supplies evidence, never a verdict to
+    # the compiler. All invocations of Form still run with an empty PATH.
+    subprocess.run([sys.executable, '-B', ROOT/'scripts/check-kernel-head.py',
+                    kit/'out/form3.isa', kit/'bootstrap/term.form'], cwd=ROOT,
+                   env={'PATH': '', 'JCODE_SCRATCH_DIR': str(kit)}, check=True, timeout=240)
     # Leave the rebuilt hosts only their original text inputs throughout
     # the audit, evidence publication, and invalid-source controls.
     for name in ['native.elf', 'seed.elf', 'registers-seed.form']:
