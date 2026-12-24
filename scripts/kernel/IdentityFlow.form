@@ -1,4 +1,48 @@
 import Words
+import Logic
+
+def Plan_kCredential (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (arena : V) : R :=
+  read64 arena (lit 0x30) (fun (mode : V) =>
+    eq mode (lit 0x1) (ret (lit 0x2711)) (ret (lit 0x3e8)))
+
+# Given the host's mode word at arena + 48 and ordinary equality branching,
+# every observation of the actual plan reduces to 10001 iff mode = 1,
+# otherwise 1000. No premise about any other memory or service is needed.
+def CredEq (V : Type1) (x y : V) : Prop := forall (Q : V -> Prop), Q x -> Q y
+
+def CredentialLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (arena mode : V) (P : R -> Prop)
+    (load : forall (k : V -> R), P (k mode) -> P (read64 arena (lit 0x30) k))
+    (branch : forall (x y : V) (a b : R),
+      (CredEq V x y -> P a) -> (Not (CredEq V x y) -> P b) -> P (eq x y a b))
+    (worker : CredEq V mode (lit 0x1) -> P (ret (lit 0x2711)))
+    (single : Not (CredEq V mode (lit 0x1)) -> P (ret (lit 0x3e8))),
+  P (Plan_kCredential V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 arena)
+
+theorem CredentialChecked : CredentialLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (arena mode : V) (P : R -> Prop)
+    (load : forall (k : V -> R), P (k mode) -> P (read64 arena (lit 0x30) k))
+    (branch : forall (x y : V) (a b : R),
+      (CredEq V x y -> P a) -> (Not (CredEq V x y) -> P b) -> P (eq x y a b))
+    (worker : CredEq V mode (lit 0x1) -> P (ret (lit 0x2711)))
+    (single : Not (CredEq V mode (lit 0x1)) -> P (ret (lit 0x3e8))) =>
+  let yes := ret (lit 0x2711);
+  let no := ret (lit 0x3e8);
+  load (fun (m : V) => eq m (lit 0x1) yes no) (branch mode (lit 0x1) yes no worker single)
 
 def Plan_identityTask (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -56,7 +100,8 @@ def Plan_identityCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (group : V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
-    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (credential : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
     (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
     (job lookup scan : V -> V -> V -> R) (frame : V) : R :=
   let z := lit 0x0;
@@ -65,7 +110,6 @@ def Plan_identityCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let size := lit 0x10;
   let mask := lit 0xffffffff;
   let limit := lit 0x7fffffff;
-  let credential := lit 0x3e8;
   let done := ret z;
   let missing := ret (wrap z (lit 0x3));
   let invalid := ret (wrap z (lit 0x16));
@@ -80,14 +124,15 @@ def Plan_identityCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let bounded := fun (result : R) => lt limit ident invalid result;
     let scheduler := bounded query;
     # A later fault preserves writes already made to earlier credential pointers.
-    let put := fun (ptr : V) (rest : R) => user ptr four one (fun (ok : V) =>
-      eq ok z fault (write32 ptr z credential rest));
-    let ids := read64 frame (lit 0x58) (fun (c : V) => put a (put b (put c done)));
+    let ids := read64 frame (lit 0x58) (fun (c : V) => credential (fun (id : V) =>
+      let put := fun (ptr : V) (rest : R) => user ptr four one (fun (ok : V) =>
+        eq ok z fault (write32 ptr z id rest));
+      put a (put b (put c done))));
     let nice := ret (lit 0x14);
     let exists := fun (ok : V) => eq ok z missing nice;
     let priority := lt (lit 0x2) ident invalid (eq who z nice
       (eq ident z (task who exists)
-        (eq ident one (group who z exists) (eq who credential nice missing))));
+        (eq ident one (group who z exists) (credential (fun (id : V) => eq who id nice missing)))));
     let realtime := eq nr (lit 0x92) (ret (lit 0x63)) (ret one);
     let bounds := eq ident one realtime (eq ident (lit 0x2) realtime
       (eq ident four invalid (lt (lit 0x6) ident invalid done)));
@@ -110,7 +155,8 @@ def Plan_identityCall_job (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (group : V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
-    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (credential : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
     (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
     (job lookup scan : V -> V -> V -> R) (nr ident requested : V) : R :=
   let z := lit 0x0;
@@ -151,7 +197,8 @@ def Plan_identityCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (group : V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
-    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (credential : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
     (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
     (job lookup scan : V -> V -> V -> R) (nr ident out : V) : R :=
   let z := lit 0x0;
@@ -174,7 +221,8 @@ def Plan_identityCall_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (group : V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
-    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (credential : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
     (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
     (job lookup scan : V -> V -> V -> R) (name src len : V) : R :=
   let z := lit 0x0;

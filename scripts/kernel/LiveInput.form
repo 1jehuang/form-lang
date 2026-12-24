@@ -1,0 +1,212 @@
+import FileIOFlow
+import FdFlow
+import Logic
+
+# x is the requested count, y the cap. Keep the branch fact as well as
+# the selected value. Equality with the cap takes the first arm.
+def LiveMinimum (V : Type1) (le : V -> V -> Prop) (x y n : V) : Prop :=
+  forall (P : V -> Prop), (le x y -> P x) -> (Not (le x y) -> P y) -> P n
+
+# An induction rule for the actual stdin cut. E and le interpret equality
+# and unsigned <=. The caller already excluded count zero. The predicates
+# observe successive stages of one serialized transaction, not arbitrary
+# interleavings. In particular a successful check authorizes one command,
+# and only its reply can authorize one copy. No bound on the reply is assumed.
+# userOk, burstBytes and kCopy effects themselves are external contracts.
+def LiveReadLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (channel burst : V -> (V -> R) -> R)
+    (emit : V -> V -> V -> (V -> R) -> R)
+    (event : V -> V -> V -> V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (loopback : V -> V -> V -> V -> (V -> R) -> R)
+    (entropy : V -> V -> (V -> R) -> R)
+    (image imageSize : (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (stream pipe clock : V -> V -> V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (start checksize validate : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (source : V -> V -> V -> V -> V -> V -> V -> R)
+    (stdin : V -> V -> V -> V -> V -> R)
+    (arena record desc buf count pos off : V)
+    (E le : V -> V -> Prop) (before : R -> Prop) (mode sent : V -> R -> Prop)
+    (tested reply blocked : V -> V -> R -> Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let cap := lit 0x1000;
+  let again := lit 0xfffffffffffffff5;
+  forall (nonempty : Not (E count z)) (positive : Not (E cap z))
+    (self : forall (x : V), le x x)
+    (flip : forall (x y : V), Not (le x y) -> le y x)
+    (trans : forall (x y w : V), le x y -> le y w -> le x w)
+    (branch : forall (x y : V) (a b : R) (P : R -> Prop),
+      (E x y -> P a) -> (Not (E x y) -> P b) -> P (eq x y a b))
+    (order : forall (x y : V) (a b : R) (P : R -> Prop),
+      (Not (le y x) -> P a) -> (le y x -> P b) -> P (lt x y a b))
+    (select : forall (k : V -> R), (forall (m : V), mode m (k m)) -> before (read64 arena (lit 0x30) k))
+    (legacy : forall (m : V), Not (E m one) -> mode m (imageSize (fun (s : V) =>
+      image (fun (p : V) => source desc buf count pos off p s))))
+    (probe : forall (m n : V) (k : V -> R), E m one -> LiveMinimum V le count cap n ->
+      (forall (ok : V), tested n ok (k ok)) -> mode m (valid buf n one k))
+    (fault : forall (n ok : V), E ok z -> tested n ok (ret (wrap z (lit 0xe))))
+    (issue : forall (n ok : V) (k : V -> R), Not (E ok z) -> Not (E n z) -> le n count -> le n cap ->
+      (forall (t : V), sent n (k t)) -> tested n ok (burst (plus (lit 0xf1000000) n) k))
+    (fetch : forall (n : V) (k : V -> R), (forall (v : V), reply n v (k v)) -> sent n (read64 record z k))
+    (deliver : forall (n v : V), Not (E v z) -> le v n -> le v count -> le v cap ->
+      reply n v (copy buf (plus record (lit 0x8)) v (fun (ignored : V) => ret v)))
+    (eof : forall (n v : V), E v z -> reply n v (ret v))
+    (bad : forall (n v : V), Not (le v n) -> Not (E v again) -> reply n v (ret (wrap z (lit 0x5))))
+    (flags : forall (n v : V) (k : V -> R), Not (le v n) -> E v again ->
+      (forall (f : V), blocked v f (k f)) -> reply n v (read64 desc (lit 0x10) k))
+    (wait : forall (v f : V), E (band f (lit 0x800)) z -> blocked v f (ret (lit 0xfffffffffffff000)))
+    (retry : forall (v f : V), Not (E (band f (lit 0x800)) z) -> blocked v f (ret v)),
+  before (Plan_fdTransfer_stdin V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 channel burst emit event
+    resize loopback entropy image imageSize copy stream pipe clock valid start source checksize validate
+    stdin arena record desc buf count pos off)
+
+theorem LiveReadChecked : LiveReadLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (channel burst : V -> (V -> R) -> R)
+    (emit : V -> V -> V -> (V -> R) -> R)
+    (event : V -> V -> V -> V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (loopback : V -> V -> V -> V -> (V -> R) -> R)
+    (entropy : V -> V -> (V -> R) -> R)
+    (image imageSize : (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (stream pipe clock : V -> V -> V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (start checksize validate : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (source : V -> V -> V -> V -> V -> V -> V -> R)
+    (stdin : V -> V -> V -> V -> V -> R)
+    (arena record desc buf count pos off : V)
+    (E le : V -> V -> Prop) (before : R -> Prop) (mode sent : V -> R -> Prop)
+    (tested reply blocked : V -> V -> R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let cap := lit 0x1000;
+  let again := lit 0xfffffffffffffff5;
+  fun (nonempty : Not (E count z)) (positive : Not (E cap z))
+    (self : forall (x : V), le x x)
+    (flip : forall (x y : V), Not (le x y) -> le y x)
+    (trans : forall (x y w : V), le x y -> le y w -> le x w)
+    (branch : forall (x y : V) (a b : R) (P : R -> Prop),
+      (E x y -> P a) -> (Not (E x y) -> P b) -> P (eq x y a b))
+    (order : forall (x y : V) (a b : R) (P : R -> Prop),
+      (Not (le y x) -> P a) -> (le y x -> P b) -> P (lt x y a b))
+    (select : forall (k : V -> R), (forall (m : V), mode m (k m)) -> before (read64 arena (lit 0x30) k))
+    (legacy : forall (m : V), Not (E m one) -> mode m (imageSize (fun (s : V) =>
+      image (fun (p : V) => source desc buf count pos off p s))))
+    (probe : forall (m n : V) (k : V -> R), E m one -> LiveMinimum V le count cap n ->
+      (forall (ok : V), tested n ok (k ok)) -> mode m (valid buf n one k))
+    (fault : forall (n ok : V), E ok z -> tested n ok (ret (wrap z (lit 0xe))))
+    (issue : forall (n ok : V) (k : V -> R), Not (E ok z) -> Not (E n z) -> le n count -> le n cap ->
+      (forall (t : V), sent n (k t)) -> tested n ok (burst (plus (lit 0xf1000000) n) k))
+    (fetch : forall (n : V) (k : V -> R), (forall (v : V), reply n v (k v)) -> sent n (read64 record z k))
+    (deliver : forall (n v : V), Not (E v z) -> le v n -> le v count -> le v cap ->
+      reply n v (copy buf (plus record (lit 0x8)) v (fun (ignored : V) => ret v)))
+    (eof : forall (n v : V), E v z -> reply n v (ret v))
+    (bad : forall (n v : V), Not (le v n) -> Not (E v again) -> reply n v (ret (wrap z (lit 0x5))))
+    (flags : forall (n v : V) (k : V -> R), Not (le v n) -> E v again ->
+      (forall (f : V), blocked v f (k f)) -> reply n v (read64 desc (lit 0x10) k))
+    (wait : forall (v f : V), E (band f (lit 0x800)) z -> blocked v f (ret (lit 0xfffffffffffff000)))
+    (retry : forall (v f : V), Not (E (band f (lit 0x800)) z) -> blocked v f (ret v)) =>
+  let sleep := ret (lit 0xfffffffffffff000);
+  let ioError := ret (wrap z (lit 0x5));
+  let deny := ret (wrap z (lit 0xe));
+  let policy := fun (v f : V) => eq (band f (lit 0x800)) z sleep (ret v);
+  let check := fun (v : V) => read64 desc (lit 0x10) (policy v);
+  let put := fun (v : V) => copy buf (plus record (lit 0x8)) v (fun (ignored : V) => ret v);
+  let accept := fun (v : V) => eq v z (ret v) (put v);
+  let refuse := fun (v : V) => eq v again (check v) ioError;
+  let receive := fun (n v : V) => lt n v (refuse v) (accept v);
+  let pull := fun (n t : V) => read64 record z (receive n);
+  let command := fun (n : V) => burst (plus (lit 0xf1000000) n) (pull n);
+  let permit := fun (n ok : V) => eq ok z deny (command n);
+  let request := fun (n : V) => valid buf n one (permit n);
+  let live := lt cap count (request cap) (request count);
+  let old := imageSize (fun (s : V) => image (fun (p : V) => source desc buf count pos off p s));
+  let bounded := fun (m n : V) (paired : E m one) (chosen : LiveMinimum V le count cap n)
+      (nz : Not (E n z)) (within : le n count) (small : le n cap) =>
+    probe m n (permit n) paired chosen (fun (ok : V) =>
+      branch ok z deny (command n) (tested n ok) (fault n ok) (fun (yes : Not (E ok z)) =>
+        issue n ok (pull n) yes nz within small (fun (t : V) => fetch n (receive n) (fun (v : V) =>
+          order n v (refuse v) (accept v) (reply n v)
+            (fun (over : Not (le v n)) => branch v again (check v) ioError (reply n v)
+              (fun (empty : E v again) => flags n v (policy v) over empty (fun (f : V) =>
+                branch (band f (lit 0x800)) z sleep (ret v) (blocked v f) (wait v f) (retry v f)))
+              (bad n v over))
+            (fun (fits : le v n) => branch v z (ret v) (put v) (reply n v) (eof n v)
+              (fun (data : Not (E v z)) => deliver n v data fits
+                (trans v n count fits within) (trans v n cap fits small)))))));
+  select (fun (m : V) => eq m one live old) (fun (m : V) =>
+    branch m one live old (mode m) (fun (paired : E m one) =>
+      order cap count (request cap) (request count) (mode m)
+        (fun (large : Not (le count cap)) => bounded m cap paired
+          (fun (P : V -> Prop) (l : le count cap -> P count) (r : Not (le count cap) -> P cap) => r large)
+          positive (flip count cap large) (self cap))
+        (fun (small : le count cap) => bounded m count paired
+          (fun (P : V -> Prop) (l : le count cap -> P count) (r : Not (le count cap) -> P cap) => l small)
+          nonempty (self count) small)) (legacy m))
+
+# The live ioctl cannot read an archive cursor or a user-selected pipe.
+# Validate the whole int before the fixed query. Only a nonnegative int
+# reply authorizes a store. No write rule is available on the error paths.
+def LiveCountLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (burst : V -> (V -> R) -> R) (size : (V -> R) -> R)
+    (access : V -> V -> V -> (V -> R) -> R) (arena mailbox desc dst : V)
+    (P Q T U : R -> Prop) (small : V -> Prop)
+    (test : forall (k : V -> R), (forall (ok : V), P (k ok)) -> P (access dst (lit 0x4) (lit 0x1) k))
+    (fault : forall (ok : V) (r : R), Q r -> P (eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) r))
+    (mode : forall (k : V -> R), Q (k (lit 0x1)) -> Q (read64 arena (lit 0x30) k))
+    (paired : forall (a b : R), Q a -> Q (eq (lit 0x1) (lit 0x1) a b))
+    (query : forall (k : V -> R), (forall (v : V), T (k v)) -> Q (burst (lit 0xf1100000) k))
+    (receipt : forall (k : V -> R), (forall (v : V), U (k v)) -> T (read64 mailbox (lit 0x0) k))
+    (within : forall (v : V) (r : R), (small v -> U r) ->
+      U (lt (lit 0x7fffffff) v (ret (wrap (lit 0x0) (lit 0x5))) r))
+    (publish : forall (v : V), small v -> U (write32 dst (lit 0x0) v (ret (lit 0x0)))),
+    P (Plan_fdInputCount V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store burst size access arena mailbox desc dst)
+
+theorem LiveCountChecked : LiveCountLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (burst : V -> (V -> R) -> R) (size : (V -> R) -> R)
+    (access : V -> V -> V -> (V -> R) -> R) (arena mailbox desc dst : V)
+    (P Q T U : R -> Prop) (small : V -> Prop)
+    (test : forall (k : V -> R), (forall (ok : V), P (k ok)) -> P (access dst (lit 0x4) (lit 0x1) k))
+    (fault : forall (ok : V) (r : R), Q r -> P (eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) r))
+    (mode : forall (k : V -> R), Q (k (lit 0x1)) -> Q (read64 arena (lit 0x30) k))
+    (paired : forall (a b : R), Q a -> Q (eq (lit 0x1) (lit 0x1) a b))
+    (query : forall (k : V -> R), (forall (v : V), T (k v)) -> Q (burst (lit 0xf1100000) k))
+    (receipt : forall (k : V -> R), (forall (v : V), U (k v)) -> T (read64 mailbox (lit 0x0) k))
+    (within : forall (v : V) (r : R), (small v -> U r) ->
+      U (lt (lit 0x7fffffff) v (ret (wrap (lit 0x0) (lit 0x5))) r))
+    (publish : forall (v : V), small v -> U (write32 dst (lit 0x0) v (ret (lit 0x0)))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let emit := fun (n : V) => write32 dst z n (ret z);
+  let snapshot := size (fun (n : V) => read64 desc (lit 0x8) (fun (p : V) => emit (sat n p)));
+  let result := fun (n : V) => lt (lit 0x7fffffff) n (ret (wrap z (lit 0x5))) (emit n);
+  let poll := fun (v : V) => read64 mailbox z result;
+  let live := burst (lit 0xf1100000) poll;
+  let check := fun (m : V) => eq m one live snapshot;
+  let count := read64 arena (lit 0x30) check;
+  test (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) count) (fun (ok : V) =>
+    fault ok count (mode check (paired live snapshot (query poll (fun (v : V) =>
+      receipt result (fun (n : V) => within n (emit n) (publish n)))))))

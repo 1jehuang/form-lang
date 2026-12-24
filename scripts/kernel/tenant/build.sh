@@ -12,7 +12,7 @@ work=$(mktemp -d "$out/.tenant.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/src" "$work/q" "$work/q/machine"
 cp "$root/form" "$work/form"
-cp "$here"/*.form "$here/quote.awk" "$work/src/"
+cp "$here"/Tenant*.form "$here/quote.awk" "$work/src/"
 cp "$here"/../machine/{*.form,*.awk,check.sh} "$work/q/machine/"
 cd "$work/src"
 fail() { echo "Form tenant: $*" >&2; exit 1; }
@@ -28,7 +28,7 @@ check_inputs() {
     fi
     cmp -s "$work/form" "$root/form" || fail 'compiler changed'
     proof=$(cd "$work/q/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-    [[ ${proof%% *} == e14369ee09b40781d6bf76f5be591981d0248a1c7625deb7f229e95b452794fb ]] || fail 'machine evidence changed'
+    [[ ${proof%% *} == 23412e1684b7074a1ae1aa95b2c9b091af93e5330ed946279b101d2c17fbe512 ]] || fail 'machine evidence changed'
     [[ $(sha256sum -- TenantProfile.form) == "$profile  TenantProfile.form" ]] || fail 'unreviewed architecture'
     adapter=$(sha256sum -- TenantImage.form quote.awk | sha256sum)
     [[ ${adapter%% *} == 72d75184d1581f8266d4a313ac4c2d3c0e67fa02528dbf4cd25539394001c879 ]] || fail 'image witness changed'

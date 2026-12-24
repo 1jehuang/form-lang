@@ -30,7 +30,7 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == e14369ee09b40781d6bf76f5be591981d0248a1c7625deb7f229e95b452794fb ]] || {
+  [[ ${evidence%% *} == 23412e1684b7074a1ae1aa95b2c9b091af93e5330ed946279b101d2c17fbe512 ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
   # Authenticate the work algebra and its ELF/graph adapter separately.
@@ -41,14 +41,14 @@ check_inputs() (
   # Pin the entire print proof closure and the transport, not an answer
   # computed for some previous ELF. Recheck both before publication.
   if ! printer=$(sha256sum -- scripts/kprint/inputs.sha256) ||
-     [[ ${printer%% *} != 4a3c9d59bd26595cb0cf0a38349f1af465ff80f84c54c33b994bbc4f4cd51d93 ]] ||
+     [[ ${printer%% *} != 42539a31b2f40e7f958de2102e152f8473ad30b8db33198aaa3d82461f11ff93 ]] ||
      ! sha256sum --strict --check --status scripts/kprint/inputs.sha256; then
     echo 'Form Kernel: missing or changed print evidence' >&2; exit 1
   fi
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != c3d968cacc7e366b8852d4efcfd3dcc400b9a0091d9e01d1abed0b3f632bfdb5 ]]; then
+     [[ ${adapters%% *} != c3a5d914cb13ffa7972a3366b8b2720f33a23ee80bfdcde9524e52a5ed38ce25 ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
 )
@@ -188,7 +188,8 @@ build_abi() (
   # Separate userspace ELF, not a privilege extension. Finish the FIP
   # admission before publishing any result from this invocation.
   bash "$src/fip/build.sh" --os "$d/abi"
-  native=$(sha256sum -- form-kernel form-fip form-os)
+  bash "$src/tenant/build.sh" "$d/abi"
+  native=$(sha256sum -- form-kernel form-tenant form-fip form-os)
   # Do this last. No guest bytes are run above. Form compares the .s
   # files given to as, the guest sources, the linked file and every
   # generated proof again after all its checker processes have exited.
@@ -197,13 +198,13 @@ build_abi() (
   [[ $(sha256sum -- form-kernel.elf form-kernel.work) == "$measured" ]] || {
     echo 'Form Kernel: linked image or work report changed' >&2; exit 1;
   }
-  [[ $(sha256sum -- form-kernel form-fip form-os) == "$native" ]] || {
+  [[ $(sha256sum -- form-kernel form-tenant form-fip form-os) == "$native" ]] || {
     echo 'Form Kernel: host launcher or native OS changed' >&2; exit 1;
   }
   TMPDIR="$d" ./form-os check
   # Publish the seal last: a partial update cannot be mistaken for a
   # coherent Form OS image by the old or the new adapter.
-  for name in seal pack Build "${probes[@]}" form-fip form-kernel.work form-kernel.elf form-kernel form-os; do
+  for name in seal pack Build "${probes[@]}" form-tenant form-fip form-kernel.work form-kernel.elf form-kernel form-os; do
     mv -T "$name" "$root/.lake/serverless/$name"
   done
 )

@@ -1,11 +1,15 @@
 import PipeFlow
 import Frame
+import PipeEdge
 
 system implements Architecture
-# Live record: head, byte count, reader live, writer live, ring bytes.
+# Live record: head, byte count, reader live, writer live, read/terminal
+# and write generations (same offsets as evScan), then the 64 KiB ring.
 # Free records use head for the next pointer. Only counted bytes are readable.
 space pipePool 8
 const PIPE_SIZE 65536
+# PIPE_SIZE minus the maximum atomic write (4096).
+const PIPE_ATOMIC_LIMIT 61440
 
 proc pipeCall frame
 local nr flags bits out ok rd wr rc pool p d
@@ -34,7 +38,7 @@ if wr >= 256 goto noWrite
 pool = addr pipePool
 p = load64 pool
 if p != 0 goto reuse
-p = call kAlloc 65568
+p = call kAlloc 65584
 if p == 0 goto oom
 store64 pool p
 reuse:
@@ -48,6 +52,8 @@ store64 p 0
 store64 p 0 8
 store64 p 1 16
 store64 p 0 24
+store64 p 0 32
+store64 p 0 40
 flags = flags | 1
 rc = call fdInstall wr 0 flags 6
 if rc >= 256 goto rollback
@@ -75,7 +81,7 @@ end
 
 # fdAssign calls this only at the last reference to an endpoint.
 proc pipeClose desc
-local p kind peer pool next
+local p kind peer pool next gen
 p = load64 desc 8
 kind = load64 desc 24
 if kind == 6 goto writer
@@ -86,12 +92,18 @@ writer:
 store64 p 0 24
 peer = load64 p 16
 check:
-if peer != 0 goto done
+if peer != 0 goto wake
 pool = addr pipePool
 next = load64 pool
 store64 p next
 store64 pool p
-done:
+return 0
+wake:
+# evScan tests HUP and ERR against the read generation, including ERR
+# for a full pipe with no free byte and therefore no writable event.
+gen = load64 p 32
+gen = gen + 1
+store64 p gen 32
 return 0
 end
 
@@ -121,7 +133,7 @@ return mask
 end
 
 proc pipeIO desc buf count writing
-local p kind head used peer room pos n first rest ring ptr tail ok rc access
+local p kind head used peer room pos n first rest ring ptr tail ok rc access gen
 kind = load64 desc 24
 access = 5 + writing
 if kind != access goto bad
@@ -161,7 +173,7 @@ if first <= n goto split
 first = n
 split:
 rest = n - first
-ring = p + 32
+ring = p + 48
 ptr = ring + pos
 tail = buf + first
 if writing != 0 goto append
@@ -172,6 +184,13 @@ consume:
 head = head + n
 head = head % PIPE_SIZE
 store64 p head
+# With fewer than 4096 free bytes, every positive read can unblock a
+# larger atomic write. A full-only edge strands a retry after a short read.
+if used <= PIPE_ATOMIC_LIMIT goto update
+gen = load64 p 40
+gen = gen + 1
+store64 p gen 40
+update:
 used = used - n
 store64 p used 8
 return n
@@ -180,6 +199,10 @@ call kCopy ptr buf first
 if rest == 0 goto publish
 call kCopy ring tail rest
 publish:
+# Each nonempty write wakes a watching reader, even with unread bytes.
+gen = load64 p 32
+gen = gen + 1
+store64 p gen 32
 used = used + n
 store64 p used 8
 return n

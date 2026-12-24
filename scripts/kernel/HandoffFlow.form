@@ -1,0 +1,52 @@
+import Words
+
+# The loader calls this only on its initial, completely public stack.
+# The seeding operation has no data-dependent address or arguments.
+def Plan_kBegin (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (out : V -> (V -> R) -> R) (random : V -> V -> (V -> R) -> R)
+    (enter halt : V -> (V -> R) -> R) (save : V -> V -> (V -> R) -> R) (self : (V -> R) -> R)
+    (arena context frame : V) : R :=
+  let done := fun (v : V) => ret (lit 0x0);
+  let start := enter frame done;
+  read64 arena (lit 0x30) (fun (mode : V) => eq mode (lit 0x1)
+    (self (fun (t : V) => save t frame (fun (a : V) => out (lit 0xf2000000) (fun (b : V) =>
+      read64 context (lit 0x40) (fun (p : V) => random p (lit 0x10) (fun (ok : V) =>
+        eq ok (lit 0x1) start (halt (lit 0x7e) done))))))) start)
+
+# No effect other than the private cursor store, kernel-root switch,
+# bounded port word and checked incoming metadata reads is admitted.
+def Plan_taskHandoff (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (out halt switch : V -> (V -> R) -> R) (arena root i : V) : R :=
+  let one := lit 0x1;
+  let mode := lit 0x30;
+  let cursor := lit 0x38;
+  let status := lit 0x40;
+  let bad := halt (lit 0x7d) (fun (h : V) => ret (lit 0x0));
+  let reload := read64 arena mode (fun (m : V) => eq m one
+    (read64 arena status (fun (s : V) => eq s (lit 0x0) (read64 arena cursor ret) bad)) bad);
+  let issue := fun (c : V) => store arena cursor i
+    (switch root (fun (a : V) => out (plus c (lit 0xf0000000)) (fun (b : V) => reload)));
+  read64 arena mode (fun (m : V) => eq m one
+    (read64 arena status (fun (s : V) => lt (lit 0x100) s bad (issue s))) (ret i))
+
+# Paired completion only marks the private retirement word. The outer
+# trap loop or idle sweep already owns scheduling. Never recurse into it.
+def Plan_kFinish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (halt : V -> (V -> R) -> R) (arena status : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  read64 arena (lit 0x30) (fun (mode : V) => eq mode one
+    (store arena (lit 0x40) (plus (band status (lit 0xff)) one) (ret z))
+    (halt status (fun (x : V) => ret z)))

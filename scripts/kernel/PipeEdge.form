@@ -1,0 +1,208 @@
+import PipeFlow
+
+# Every property of the observed effect must hold on the actual plan.
+def PipeEffect (R : Type1) (x y : R) : Prop := forall (P : R -> Prop), P x -> P y
+
+# Fold both arms of every conditional in source order. Record all allocator
+# sizes and direct 64-bit stores, not return codes or callee side effects.
+# Both pipe and pipe2 expose one fresh and one reuse arm. Reads are arbitrary
+# symbolic inputs; the fold is an inventory, not a sequential execution.
+def PipeRecordTrace (V X : Type1) (lit : W64 -> V)
+    (pool frame desc fresh : V) (read : V -> V -> V)
+    (reserve : V -> X -> X) (store : V -> V -> V -> X -> X) : X -> X :=
+  let z := lit 0x0;
+  let skip := fun (x : V) (s : X) => s;
+  let both := fun (x y : V) (t f : X -> X) (s : X) => t (f s);
+  let get := fun (x y : V) (k : V -> X -> X) => k (read x y);
+  let pass := fun (x y v : V) (next : X -> X) => next;
+  let put := fun (x y v : V) (next : X -> X) (s : X) => store x y v (next s);
+  let call := fun (x y v : V) (k : V -> X -> X) => k z;
+  let fd := fun (x : V) (k : V -> X -> X) => k desc;
+  let install := fun (a b c d : V) (k : V -> X -> X) => k z;
+  let alloc := fun (size : V) (k : V -> X -> X) (s : X) => reserve size (k fresh s);
+  Plan_pipeCall V (X -> X) lit skip both both read read read read read read read read read
+    get get get get get get pass pass pass put call fd fd install alloc call pool frame
+
+def PipeRecordLaw : Prop :=
+  forall (V X : Type1) (lit : W64 -> V)
+    (pool frame desc fresh : V) (read : V -> V -> V)
+    (reserve : V -> X -> X) (store : V -> V -> V -> X -> X) (s : X) (P : X -> Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let init := fun (p : V) (tail : X) =>
+    store desc (lit 0x8) p (store pool z (read p z)
+    (store p z z (store p (lit 0x8) z (store p (lit 0x10) one (store p (lit 0x18) z
+    (store p (lit 0x20) z (store p (lit 0x28) z
+    (store desc (lit 0x8) p (store p (lit 0x18) one tail)))))))));
+  let create := fun (tail : X) => reserve (lit 0x10030)
+    (store pool z fresh (init fresh (init (read pool z) tail)));
+  P (create (create s)) -> P (PipeRecordTrace V X lit pool frame desc fresh read reserve store s)
+
+theorem PipeRecordChecked : PipeRecordLaw :=
+  fun (V X : Type1) (lit : W64 -> V)
+    (pool frame desc fresh : V) (read : V -> V -> V)
+    (reserve : V -> X -> X) (store : V -> V -> V -> X -> X) (s : X) (P : X -> Prop)
+    (h : P (PipeRecordTrace V X lit pool frame desc fresh read reserve store s)) => h
+
+# Complement the commit observation by stopping *at* publication (the
+# head remainder or generation load). Preserve both raw copy actions,
+# including every wrap destination. Neither starts inside the new header
+# when pos is a ring index and p names a live, non-wrapping allocation.
+def PipePayloadLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> V -> R)
+    (p buf writing head used pos n : V),
+  let z := lit 0x0;
+  let start := plus p (lit 0x30);
+  let at := plus start pos;
+  let room := sat (lit 0x10000) pos;
+  let prefix := fun (len : V) =>
+    let rest := sat n len;
+    let tail := plus buf len;
+    let second := fun (dst src : V) => eq rest z (ret n) (copy dst src rest (fun (x : V) => ret n));
+    eq writing z (copy buf at len (fun (x : V) => second tail start))
+                 (copy at buf len (fun (x : V) => second start tail));
+  let stop := fun (x y : V) (k : V -> R) => ret n;
+  PipeEffect R (valid buf n (sat (lit 0x1) writing) (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe))) (lt n room (prefix n) (prefix room))))
+    (Plan_pipeIO_transfer V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot stop read8 read16 read32 stop write8 write16 write32 store copy valid transfer
+      p buf writing head used pos n)
+
+theorem PipePayloadChecked : PipePayloadLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> V -> R)
+    (p buf writing head used pos n : V) =>
+  let stop := fun (x y : V) (k : V -> R) => ret n;
+  let run := Plan_pipeIO_transfer V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot stop read8 read16 read32 stop write8 write16 write32 store copy valid transfer
+    p buf writing head used pos n;
+  fun (P : R -> Prop) (h : P run) => h
+
+# Erase only the copies. Selecting equal alternatives is unobservable.
+# The range check, fault, head, occupancy, and both generation effects stay
+# visible for every direction, occupancy, split point and request length.
+def PipeCommitLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> V -> R)
+    (p buf writing head used pos n : V)
+    (test : forall (x y : V) (r : R), PipeEffect R r (eq x y r r))
+    (split : forall (x y : V) (r : R), PipeEffect R r (lt x y r r)),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let size := lit 0x10000;
+  let consumed := store p (lit 0x8) (sat used n) (ret n);
+  let drain := rem (plus head n) size (fun (next : V) => store p z next
+    (lt (lit 0xf000) used (read64 p (lit 0x28) (fun (g : V) =>
+      store p (lit 0x28) (plus g one) consumed)) consumed));
+  let append := read64 p (lit 0x20) (fun (g : V) => store p (lit 0x20) (plus g one)
+    (store p (lit 0x8) (plus used n) (ret n)));
+  let erase := fun (dst src count : V) (k : V -> R) => k z;
+  PipeEffect R
+    (valid buf n (sat one writing) (fun (ok : V) =>
+      eq ok z (ret (wrap z (lit 0xe))) (eq writing z drain append)))
+    (Plan_pipeIO_transfer V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store erase valid transfer
+      p buf writing head used pos n)
+
+theorem PipeCommitChecked : PipeCommitLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> V -> R)
+    (p buf writing head used pos n : V)
+    (test : forall (x y : V) (r : R), PipeEffect R r (eq x y r r))
+    (split : forall (x y : V) (r : R), PipeEffect R r (lt x y r r)) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let size := lit 0x10000;
+  let publish := fun (u : V) => store p (lit 0x8) u (ret n);
+  let bump := fun (off : V) (r : R) => read64 p off (fun (g : V) => store p off (plus g one) r);
+  let done := publish (sat used n);
+  let drain := rem (plus head n) size (fun (next : V) =>
+    store p z next (lt (lit 0xf000) used (bump (lit 0x28) done) done));
+  let append := bump (lit 0x20) (publish (plus used n));
+  let commit := eq writing z drain append;
+  let tail := fun (first : V) (r : R) => eq (sat n first) z r r;
+  let parts := fun (first : V) => eq writing z (tail first drain) (tail first append);
+  let both := fun (first : V) (P : R -> Prop) (h : P commit) =>
+    test (sat n first) z drain (fun (r : R) => P (eq writing z r (tail first append)))
+      (test (sat n first) z append (fun (r : R) => P (eq writing z drain r)) h);
+  let room := sat size pos;
+  let check := fun (r : R) => valid buf n (sat one writing) (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe))) r);
+  fun (P : R -> Prop) (h : P (check commit)) =>
+    both n (fun (r : R) => P (check (lt n room r (parts room))))
+      (both room (fun (r : R) => P (check (lt n room commit r)))
+        (split n room commit (fun (r : R) => P (check r)) h))
+
+# A last endpoint release with a live peer must advance the read/terminal
+# generation in either direction. In particular a full writer gets ERR
+# without OUT. Only a peerless record may return to the free list.
+def PipeTerminalLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (pool desc p kind : V) (P : R -> Prop)
+    (ptr : forall (k : V -> R), P (k p) -> P (read64 desc (lit 0x8) k))
+    (tag : forall (k : V -> R), P (k kind) -> P (read64 desc (lit 0x18) k))
+    (branch : forall (t f : R), P t -> P f -> P (eq kind (lit 0x6) t f))
+    (writer : forall (k : V -> R), P (k (lit 0x1)) ->
+      P (store p (lit 0x18) (lit 0x0) (read64 p (lit 0x10) k)))
+    (reader : forall (k : V -> R), P (k (lit 0x1)) ->
+      P (store p (lit 0x10) (lit 0x0) (read64 p (lit 0x18) k)))
+    (live : forall (t f : R), P f -> P (eq (lit 0x1) (lit 0x0) t f))
+    (wake : P (read64 p (lit 0x20) (fun (g : V) =>
+      store p (lit 0x20) (plus g (lit 0x1)) (ret (lit 0x0))))),
+  P (Plan_pipeClose V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store pool desc)
+
+theorem PipeTerminalChecked : PipeTerminalLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (pool desc p kind : V) (P : R -> Prop)
+    (ptr : forall (k : V -> R), P (k p) -> P (read64 desc (lit 0x8) k))
+    (tag : forall (k : V -> R), P (k kind) -> P (read64 desc (lit 0x18) k))
+    (branch : forall (t f : R), P t -> P f -> P (eq kind (lit 0x6) t f))
+    (writer : forall (k : V -> R), P (k (lit 0x1)) ->
+      P (store p (lit 0x18) (lit 0x0) (read64 p (lit 0x10) k)))
+    (reader : forall (k : V -> R), P (k (lit 0x1)) ->
+      P (store p (lit 0x10) (lit 0x0) (read64 p (lit 0x18) k)))
+    (live : forall (t f : R), P f -> P (eq (lit 0x1) (lit 0x0) t f))
+    (wake : P (read64 p (lit 0x20) (fun (g : V) =>
+      store p (lit 0x20) (plus g (lit 0x1)) (ret (lit 0x0))))) =>
+  let z := lit 0x0;
+  let notify := fun (x : V) => read64 x (lit 0x20) (fun (g : V) =>
+    store x (lit 0x20) (plus g (lit 0x1)) (ret z));
+  let free := fun (x : V) => read64 pool z (fun (next : V) => store x z next (store pool z x (ret z)));
+  let check := fun (x other : V) => eq other z (free x) (notify x);
+  let close := fun (x own peer : V) => store x own z (read64 x peer (check x));
+  let wr := fun (x : V) => close x (lit 0x18) (lit 0x10);
+  let rd := fun (x : V) => close x (lit 0x10) (lit 0x18);
+  let select := fun (x tag : V) => eq tag (lit 0x6) (wr x) (rd x);
+  let visible := live (free p) (notify p) wake;
+  ptr (fun (x : V) => read64 desc (lit 0x18) (select x))
+    (tag (select p) (branch (wr p) (rd p) (writer (check p) visible) (reader (check p) visible)))
