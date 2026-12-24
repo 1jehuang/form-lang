@@ -54,6 +54,30 @@ class RecoveryTests(unittest.TestCase):
         for name in (*claims, 'independent', 'pairReport', 'normalReturn', 'lateFailure', 'noAppRecovery'):
             self.assertEqual(log.count(f'checked {name} by term'), 1, name)
 
+    def test_interrupted_arm_alone_with_unchanged_peer(self):
+        # Lose the target after a matching report. The peer has no rescue
+        # grant and may itself be down. Its exact phase must be preserved.
+        log = self.check('''
+theorem retryLeft (s : Phase) : Run Yes Never matched s stock s :=
+  finishLeft Yes Never matched s down s
+    (Run_faultL Yes Never matched s matched s (Run_start Yes Never matched s))
+    (Access_rescue Yes down yes)
+theorem retryRight (s : Phase) : Run Never Yes s matched s stock :=
+  finishRight Never Yes s matched s down
+    (Run_faultR Never Yes s matched s matched (Run_start Never Yes s matched))
+    (Access_rescue Yes down yes)
+''')
+        self.assertIn('checked retryLeft by term', log)
+        self.assertIn('checked retryRight by term', log)
+
+    def test_peer_grant_cannot_rescue_target(self):
+        for grants, rule, end in [('Never Yes', 'finishLeft', 'stock down'),
+                                  ('Yes Never', 'finishRight', 'down stock')]:
+            with self.subTest(rule=rule), self.assertRaisesRegex(ValueError, 'wrongSide failed type checking'):
+                self.check(f'theorem wrongSide : Run {grants} down down {end} := '
+                           f'{rule} {grants} down down down down (Run_start {grants} down down) '
+                           '(Access_rescue Yes down yes)')
+
     def test_report_and_one_cold_check_are_not_enough(self):
         for term in ('pairReport', 'Run_coldL Never Never live live matched pairReport',
                      'Run_coldR Never Never live live matched pairReport'):
