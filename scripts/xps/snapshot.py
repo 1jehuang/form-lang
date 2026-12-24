@@ -6,7 +6,7 @@ import struct
 import subprocess as sp
 import tempfile
 
-from native import HERE, INVALID, require
+from native import HERE, INVALID, rejected_at, require
 
 ROOT = HERE.parents[1]
 LO, HI, TOP = 256, 1 << 20, 1 << 34
@@ -159,7 +159,7 @@ def replay(path, transcript):
     bad.write_text(src.replace(before, 'measured nonempty nonempty)'))
     check = sp.run([ROOT / 'form', '--check', bad], cwd=path.parent, env={'PATH': ''},
                    stdout=sp.PIPE, stderr=sp.STDOUT, timeout=120)
-    require(check.returncode == 1 and b'declaration delivered failed type checking' in check.stdout.splitlines(),
+    require(check.returncode == 1 and rejected_at(check.stdout, bad, 'delivered'),
             'wrong packet encoding was not rejected at the delivery theorem')
     return dict(actions=count, declarations=len(lines), theorems=proofs, wrong_witness_rejected=True)
 
@@ -189,7 +189,7 @@ def verify(source, reject=None, reference=None):
                      stdout=sp.PIPE, stderr=sp.STDOUT, timeout=45)
         lines = run.stdout.splitlines()
         if reject:
-            require(run.returncode == 1 and f'declaration {reject} failed type checking'.encode() in lines
+            require(run.returncode == 1 and rejected_at(run.stdout, path, reject)
                     and (reference is None or not output.exists()), 'expected rejection at ' + reject)
             return
         require(run.returncode == 0 and b'checked measured by term' in lines,
@@ -231,8 +231,9 @@ def buffer_layout():
             path.write_text(text)
             p = sp.run([ROOT / 'form', '--check', path], env={'PATH': ''}, cwd=d,
                        stdout=sp.PIPE, stderr=sp.STDOUT, timeout=45)
-            msg = b'declaration checkedLoads failed type checking' if expect else b'checked checkedLoads by term'
-            require(p.returncode == expect and msg in p.stdout, 'descriptor access proof mismatch')
+            matched = (rejected_at(p.stdout, path, 'checkedLoads') if expect else
+                       b'checked checkedLoads by term' in p.stdout.splitlines())
+            require(p.returncode == expect and matched, 'descriptor access proof mismatch')
 
 
 def public_rows():
@@ -261,8 +262,7 @@ def selector_controls():
             path.write_text(source.replace(old, new))
             p = sp.run([ROOT / 'form', '--check', path], cwd=d, env={'PATH': ''},
                        stdout=sp.PIPE, stderr=sp.STDOUT, timeout=45)
-            expected = b'declaration pageSelected failed type checking'
-            require(p.returncode == 1 and expected in p.stdout.splitlines(),
+            require(p.returncode == 1 and rejected_at(p.stdout, path, 'pageSelected'),
                     'wrong selector result was not refused at pageSelected')
     return len(edits)
 

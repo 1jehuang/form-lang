@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import struct
 
 
@@ -18,6 +19,13 @@ BANNER = b'FORM UEFI v1 cpu rows stride pages: '
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def rejected_at(output, source, name):
+    """Accept only the exact failed theorem, with or without its source location."""
+    location = rb'(?:' + re.escape(os.fsencode(source)) + rb':[1-9][0-9]*: )?'
+    error = re.escape(f'declaration {name} failed type checking'.encode())
+    return any(re.fullmatch(location + error, line) for line in output.splitlines())
 
 
 class Span(c.Structure):

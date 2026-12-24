@@ -1,6 +1,7 @@
 """Static scalar ELF and mixed RV64 payload admission. Run from repo root. Never execute candidates."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -118,7 +119,9 @@ class RVBytes(unittest.TestCase):
                     finally:
                         root.write_text(source)
                     self.assertEqual(bad.returncode, 1, bad.stderr)
-                    self.assertEqual(bad.stderr.strip(), f'declaration {theorem} failed type checking')
+                    self.assertRegex(bad.stderr.strip(),
+                                     rf'\A{re.escape(str(root))}:[1-9][0-9]*: '
+                                     rf'declaration {re.escape(theorem)} failed type checking\Z')
 
     def test_mixed_execution(self):
         self.check_mutations({

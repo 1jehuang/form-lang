@@ -1,6 +1,7 @@
 """Static scalar object admission. Run from repo root. Never execute candidates."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -72,7 +73,9 @@ class ObjectBytes(unittest.TestCase):
                 finally:
                     source.write_text(original)
                 self.assertEqual(bad.returncode, 1)
-                self.assertEqual(bad.stderr.strip(), f'declaration {theorem} failed type checking')
+                self.assertRegex(bad.stderr.strip(),
+                                 rf'\A{re.escape(str(source))}:[1-9][0-9]*: '
+                                 rf'declaration {re.escape(theorem)} failed type checking\Z')
 
     def test_virtual_abi(self):
         for src in Path(__file__).with_name('machine').glob('*.form'):

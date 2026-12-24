@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import re
 import selectors
-import shutil
 import struct
 import subprocess as sp
 import sys
@@ -17,6 +16,7 @@ import time
 
 import clients
 import hardware
+from guest_build import kernel_build
 import native
 import scan
 import snapshot
@@ -247,25 +247,6 @@ def build(d):
         require_rejection(validate, bad, text, leaf, offset, label=f'PE mutation at {i}')
     spans = {name: len(record['bytes']) for name, record in adapters.items()}
     return image, text, dict(spans, form_page=len(leaf)), banner
-
-
-def kernel_build(d):
-    # Use the real pinned supervisor builder in a private tree. Do not
-    # replace the developer's .lake/serverless publications or reuse an
-    # unchecked launcher. Keep the supervisor link check and its pin with
-    # the builder; do not synthesize a pin from the freshly linked ELF.
-    root = d / 'guest'
-    src = root / 'scripts/kernel'
-    src.mkdir(parents=True)
-    (root / 'bootstrap').mkdir()
-    shutil.copy(FORM, root)
-    shutil.copy(ROOT / 'bootstrap/form.sha256', root / 'bootstrap')
-    for name in ('build.sh', 'check-link.sh', 'linked.sha256'):
-        shutil.copy(hardware.KERNEL / name, src)
-    for path in hardware.KERNEL.glob('*.form'):
-        shutil.copyfile(path, src / path.name)
-    run(root, 'bash', 'scripts/kernel/build.sh', 'form-kernel', timeout=420)
-    return root / '.lake/serverless'
 
 
 def check_jump(code, start, target):

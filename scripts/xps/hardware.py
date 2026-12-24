@@ -12,7 +12,7 @@ import struct
 import subprocess as sp
 import tempfile
 
-from native import HERE, INVALID, U64, host, require
+from native import HERE, INVALID, U64, host, rejected_at, require
 
 ROOT = HERE.parents[1]
 KERNEL = HERE.parent / 'kernel'
@@ -214,8 +214,7 @@ def attest(d, cores, apics, caches):
     for cpus, ids, declaration in controls:
         bad.write_text(cpu_evidence(cpus, ids, caches))
         p = sp.run([FORM, '--check', bad], cwd=d, capture_output=True, timeout=30)
-        expected = f'declaration {declaration} failed type checking'.encode()
-        require(p.returncode == 1 and expected in p.stderr.splitlines(),
+        require(p.returncode == 1 and rejected_at(p.stderr, bad, declaration),
                 'changed CPU evidence was not rejected at ' + declaration)
     return len(controls)
 

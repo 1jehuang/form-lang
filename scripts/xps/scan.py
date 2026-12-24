@@ -6,7 +6,7 @@ import struct
 import subprocess as sp
 import tempfile
 
-from native import require
+from native import rejected_at, require
 from snapshot import dependencies, ROOT
 
 
@@ -66,8 +66,7 @@ def count_frame(frame, names, last='linked'):
 
 def reject(d, src, name):
     proc = native(d, '--check', src)
-    require(proc.returncode == 1 and
-            f'declaration {name} failed type checking'.encode() in proc.stdout.splitlines(),
+    require(proc.returncode == 1 and rejected_at(proc.stdout, src, name),
             f'{src.stem} accepted or rejected for a different reason than {name}')
 
 
