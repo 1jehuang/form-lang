@@ -1,4 +1,5 @@
 import KPrintDecN
+import BinNatMemo
 import KPrintImgN
 # KPrintDecE: the KPrintDecN decoder over sparse slices of the image, with an
 # escape. A slice kss base len t holds the bytes at file offsets base..base+len-1
@@ -54,14 +55,20 @@ def kdBt : List KsSlice -> N -> Nat -> Nat := fun (S : List KsSlice) (pc : N) (i
 def kdM7 : N -> N -> N -> N -> N -> N -> N -> Nat -> N := fun (b0 b1 b2 b3 b4 b5 b6 : N) (i : Nat) => pick N (beq i zero) b0 (pick N (beq i (val (n1 nz))) b1 (pick N (beq i (val (n0 (n1 nz)))) b2 (pick N (beq i (val (n1 (n1 nz)))) b3 (pick N (beq i (val (n0 (n0 (n1 nz))))) b4 (pick N (beq i (val (n1 (n0 (n1 nz))))) b5 (b6))))))
 def kdMt : (Nat -> N) -> Nat -> Nat := fun (m : Nat -> N) (i : Nat) => val (m i)
 def kdLk : List KsSlice -> N -> Nat -> Option N := fun (S : List KsSlice) (pc : N) (k : Nat) => spLook S (kdAt pc k)
-def kcDecodeE : List KsSlice -> N -> N -> Option (Option KcInsnN) := fun (S : List KsSlice) (sz pc : N) =>
+def kcReadE : List KsSlice -> N -> N -> Option (Option KcInsnN) := fun (S : List KsSlice) (sz pc : N) =>
   kcBind N (Option KcInsnN) (kdLk S pc zero) (fun (x0 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n1 nz))) (fun (x1 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n0 (n1 nz)))) (fun (x2 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n1 (n1 nz)))) (fun (x3 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n0 (n0 (n1 nz))))) (fun (x4 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n1 (n0 (n1 nz))))) (fun (x5 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n0 (n1 (n1 nz))))) (fun (x6 : N) => some (Option KcInsnN) (kcParseN pc (kdHv sz pc) (kdMt (kdM7 x0 x1 x2 x3 x4 x5 x6)) (kdM7 x0 x1 x2 x3 x4 x5 x6)))))))))
+# Tabulate only on demand. A key beyond the chosen depth falls through
+# to the original decoder. Exactness does not assume canonical PCs.
+def KdDecoder : Type := N -> Option (Option KcInsnN)
+def kdDepth : Nat := add (add eight eight) (add eight (add eight eight))
+def kcDecodeE (S : List KsSlice) (sz : N) : KdDecoder :=
+  bnMemo (Option (Option KcInsnN)) kdDepth (kcReadE S sz)
 theorem kd_bx (S : List KsSlice) (img : KB) (pc : N) (ag : KsAgree S img) (k : Nat) (x : N) (e : Eq (Option N) (kdLk S pc k) (some N x)) : Eq Nat (val x) (kdBtI img (val pc) k) :=
   @eq_subst Nat (val (kdAt pc k)) (add (add kcPage (val pc)) k) (fun (z : Nat) => Eq Nat (val x) (kbget img z)) (kd_at pc k)
     (@eq_symm Nat (kbget img (val (kdAt pc k))) (val x) (ag (kdAt pc k) x e))
 # The slice decoder agrees with kcDecode on every image the slices describe.
-theorem kd_decode (S : List KsSlice) (img : KB) (sz pc : N) (o : Option KcInsnN) (ag : KsAgree S img) (es : Eq Nat (val sz) (kpSz img))
-  (h0 : Eq (Option (Option KcInsnN)) (kcDecodeE S sz pc) (some (Option KcInsnN) o)) : Eq (Option KcInsn) (kcOptV o) (kcDecode img (val pc)) :=
+theorem kd_read (S : List KsSlice) (img : KB) (sz pc : N) (o : Option KcInsnN) (ag : KsAgree S img) (es : Eq Nat (val sz) (kpSz img))
+  (h0 : Eq (Option (Option KcInsnN)) (kcReadE S sz pc) (some (Option KcInsnN) o)) : Eq (Option KcInsn) (kcOptV o) (kcDecode img (val pc)) :=
   kc_bind_some N (Option KcInsnN) (fun (x0 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n1 nz))) (fun (x1 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n0 (n1 nz)))) (fun (x2 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n1 (n1 nz)))) (fun (x3 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n0 (n0 (n1 nz))))) (fun (x4 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n1 (n0 (n1 nz))))) (fun (x5 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n0 (n1 (n1 nz))))) (fun (x6 : N) => some (Option KcInsnN) (kcParseN pc (kdHv sz pc) (kdMt (kdM7 x0 x1 x2 x3 x4 x5 x6)) (kdM7 x0 x1 x2 x3 x4 x5 x6))))))))) o (kdLk S pc zero) h0 (Eq (Option KcInsn) (kcOptV o) (kcDecode img (val pc)))
     (fun (x0 : N) (c0 : And (Eq (Option N) (kdLk S pc zero) (some N x0)) (Eq (Option (Option KcInsnN)) (kcBind N (Option KcInsnN) (kdLk S pc (val (n1 nz))) (fun (x1 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n0 (n1 nz)))) (fun (x2 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n1 (n1 nz)))) (fun (x3 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n0 (n0 (n1 nz))))) (fun (x4 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n1 (n0 (n1 nz))))) (fun (x5 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n0 (n1 (n1 nz))))) (fun (x6 : N) => some (Option KcInsnN) (kcParseN pc (kdHv sz pc) (kdMt (kdM7 x0 x1 x2 x3 x4 x5 x6)) (kdM7 x0 x1 x2 x3 x4 x5 x6))))))))) (some (Option KcInsnN) o))) => c0 (Eq (Option KcInsn) (kcOptV o) (kcDecode img (val pc)))
     (fun (e0 : Eq (Option N) (kdLk S pc zero) (some N x0)) (h1 : Eq (Option (Option KcInsnN)) (kcBind N (Option KcInsnN) (kdLk S pc (val (n1 nz))) (fun (x1 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n0 (n1 nz)))) (fun (x2 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n1 (n1 nz)))) (fun (x3 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n0 (n0 (n1 nz))))) (fun (x4 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n1 (n0 (n1 nz))))) (fun (x5 : N) => kcBind N (Option KcInsnN) (kdLk S pc (val (n0 (n1 (n1 nz))))) (fun (x6 : N) => some (Option KcInsnN) (kcParseN pc (kdHv sz pc) (kdMt (kdM7 x0 x1 x2 x3 x4 x5 x6)) (kdM7 x0 x1 x2 x3 x4 x5 x6))))))))) (some (Option KcInsnN) o)) =>
@@ -88,3 +95,9 @@ theorem kd_decode (S : List KsSlice) (img : KB) (sz pc : N) (o : Option KcInsnN)
         (@eq_trans (Option KcInsn) (kcOptV (kcParseN pc (kdHv sz pc) (kdMt (kdM7 x0 x1 x2 x3 x4 x5 x6)) (kdM7 x0 x1 x2 x3 x4 x5 x6))) (kcParse (val pc) (kdHv sz pc) (kdMt (kdM7 x0 x1 x2 x3 x4 x5 x6))) (kcDecode img (val pc))
           (kd_parse pc (kdHv sz pc) (kdMt (kdM7 x0 x1 x2 x3 x4 x5 x6)) (kdM7 x0 x1 x2 x3 x4 x5 x6) (fun (i : Nat) => eq_refl (kdMt (kdM7 x0 x1 x2 x3 x4 x5 x6) i)))
           (kd_cong (val pc) (kdHv sz pc) (kdHvI img (val pc)) (kdMt (kdM7 x0 x1 x2 x3 x4 x5 x6)) (kdBtI img (val pc)) (kd_hv_eq S img sz pc es (val (n0 (n1 nz)))) (kd_hv_eq S img sz pc es (val (n1 (n1 nz)))) (kd_hv_eq S img sz pc es (val (n0 (n0 (n1 nz))))) (kd_hv_eq S img sz pc es (val (n1 (n0 (n1 nz))))) (kd_hv_eq S img sz pc es (val (n0 (n1 (n1 nz))))) (kd_hv_eq S img sz pc es (val (n1 (n1 (n1 nz))))) (kd_hv_eq S img sz pc es (val (n0 (n1 (n0 (n1 nz)))))) (kd_bx S img pc ag zero x0 e0) (kd_bx S img pc ag (val (n1 nz)) x1 e1) (kd_bx S img pc ag (val (n0 (n1 nz))) x2 e2) (kd_bx S img pc ag (val (n1 (n1 nz))) x3 e3) (kd_bx S img pc ag (val (n0 (n0 (n1 nz)))) x4 e4) (kd_bx S img pc ag (val (n1 (n0 (n1 nz)))) x5 e5) (kd_bx S img pc ag (val (n0 (n1 (n1 nz)))) x6 e6)))))))))))))))))
+theorem kd_decode (S : List KsSlice) (img : KB) (sz pc : N) (o : Option KcInsnN) (ag : KsAgree S img) (es : Eq Nat (val sz) (kpSz img))
+  (h : Eq (Option (Option KcInsnN)) (kcDecodeE S sz pc) (some (Option KcInsnN) o)) : Eq (Option KcInsn) (kcOptV o) (kcDecode img (val pc)) :=
+  kd_read S img sz pc o ag es
+    (@eq_subst (Option (Option KcInsnN)) (kcDecodeE S sz pc) (kcReadE S sz pc)
+      (fun (z : Option (Option KcInsnN)) => Eq (Option (Option KcInsnN)) z (some (Option KcInsnN) o))
+      (bn_memo (Option (Option KcInsnN)) kdDepth (kcReadE S sz) pc) h)
