@@ -30,7 +30,7 @@ check_inputs() {
         fail 'missing or changed machine evidence'
     local gate
     gate=$(sha256sum -- "$root/scripts/kernel/check-model.sh")
-    [[ $gate == 83a60fa4341df44ef23c9fcc7dbe3c190fed9aa34372f1c0f5753082160a55ce* ]] || fail 'missing or changed work evidence'
+    [[ $gate == 76f7f2e4658c34971a03ab465e1fe17e1159ba621f171a4103b01a317d5a5890* ]] || fail 'missing or changed work evidence'
     bash "$root/scripts/kernel/check-model.sh" --preflight
     policy=$(sha256sum -- admit.awk quote.awk FpVeneer.form FpWord.form FpAdmission.form | sha256sum)
     [[ ${policy%% *} == 07a4e9ed320af94c667c83ae4efcb85e09ebe4dccd44abb37667050558ebed7b ]] ||
