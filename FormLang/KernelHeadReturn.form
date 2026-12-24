@@ -1,0 +1,51 @@
+import KernelHeadAction
+import KernelHeadRestore
+
+# Both continuations refer to the *original* saved operands, not to
+# whatever happens to be in memory when restoration starts. A predicate
+# closed under actual prAction at these absolute PCs can in particular
+# express reachability. This claim starts at the answer test, not at the
+# start of conversion. It says nothing about the computed candidate.
+def KhReturn (guard miss : Program) (base drop pop retry : Nat) : Prop :=
+  forall (s : ProgState) (P : KhPred), KaClosed guard base P -> KaClosed miss drop P ->
+    P base s -> forall (Z : Prop),
+    (forall (t : ProgState), P retry t -> khRestored s t Z) ->
+    (forall (t : ProgState), P pop t -> khRam s t -> khB s -> khNode s -> khK s ->
+      Eq N (prRead t one) (prLoad s kw1596465) -> Eq N (prRead t kh11) (prLoad s kw1596466) -> Z) -> Z
+
+theorem kh_saved (s v : ProgState) (mem : khRam s v) (a x : N) (h : Eq N x (prLoad v a)) : Eq N x (prLoad s a) :=
+  @eq_trans N x (prLoad v a) (prLoad s a) h
+    (@eq_congr N N (prMem v (prWord a)) (prMem s (prWord a)) prWord (mem (prWord a)))
+
+theorem kh_return (guard miss : Program) (base drop pop retry : Nat)
+    (next : Eq Nat (add base kh27) drop) (g : Holds (kaScalar guard)) (m : Holds (kaScalar miss))
+    (check : khContractRam guard base pop) (restore : khRestoreContract miss drop retry) :
+    KhReturn guard miss base drop pop retry :=
+  fun (s : ProgState) (P : KhPred) (step : KaClosed guard base P) (back : KaClosed miss drop P)
+      (start : P base s) (Z : Prop) (failed : forall (t : ProgState), P retry t -> khRestored s t Z)
+      (ok : forall (t : ProgState), P pop t -> khRam s t -> khB s -> khNode s -> khK s ->
+        Eq N (prRead t one) (prLoad s kw1596465) -> Eq N (prRead t kh11) (prLoad s kw1596466) -> Z) =>
+    check s P (ka_closed guard base P g step) start Z
+      (fun (v : ProgState) (at : P (add base kh27) v) (mem : khRam s v) =>
+        restore v P (ka_closed miss drop P m back) (next (fun (pc : Nat) => P pc v) at) Z
+          (fun (t : ProgState) (end : P retry t)
+              (node : Eq N (prRead t three) (prLoad v kw1596464))
+              (k : Eq N (prRead t one) (prLoad v kw1596465))
+              (arg : Eq N (prRead t kh11) (prLoad v kw1596466)) (same : khRam v t) =>
+            failed t end
+              (kh_saved s v mem kw1596464 (prRead t three) node)
+              (kh_saved s v mem kw1596465 (prRead t one) k)
+              (kh_saved s v mem kw1596466 (prRead t kh11) arg)
+              (fun (a : N) => @eq_trans N (prMem t a) (prMem v a) (prMem s a) (same a) (mem a)))) ok
+
+# A single failed comparison suffices to reach the fallback with all
+# three registers restored. No determinism or successful-exit premise.
+theorem kh_mismatch (guard miss : Program) (base drop pop retry : Nat)
+    (checked : KhReturn guard miss base drop pop retry) (s : ProgState) (P : KhPred)
+    (step : KaClosed guard base P) (back : KaClosed miss drop P) (start : P base s)
+    (wrong : khB s -> khNode s -> khK s -> Falsity) (Z : Prop)
+    (failed : forall (t : ProgState), P retry t -> khRestored s t Z) : Z :=
+  checked s P step back start Z failed
+    (fun (t : ProgState) (h : P pop t) (mem : khRam s t) (b : khB s) (n : khNode s) (k : khK s)
+        (x : Eq N (prRead t one) (prLoad s kw1596465)) (y : Eq N (prRead t kh11) (prLoad s kw1596466)) =>
+      wrong b n k Z)

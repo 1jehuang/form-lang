@@ -2126,7 +2126,7 @@ goto halt
 # Unsupported heads and resource pressure go back to lazy_spines.
 # The immutable kernel nodes are below heap. Scratch above heap is
 # discarded on every exit, including failure. k grows only above the
-# pending comparison. 1596464..1596509 are above the quotient tables.
+# pending comparison. 1596464..1596510 are above the quotient tables.
 wh_left:
 p = node
 q = [9941]
@@ -2153,14 +2153,23 @@ sub = [sub + 3]
 if [sub + 2] != 0 goto lazy_spines
 if heap > 16000000 goto lazy_spines
 if k + globals >= 2499800 goto lazy_spines
-# Save most of a speculative choice point for other ways of resolving
-# the pair. Outside a choice, or on retry, use its ordinary fuel floor.
+# Give a small working set a short trial. A loop over a few definitions
+# may recompute the same application many times: only the ordinary
+# converter shares those applications. Larger computations can keep
+# going once they have shared enough globals (see wh_global). Never
+# borrow from a choice point, and leave the clean-heap retry unrestricted.
 [1596509] = [9932]
-if [9932] == 0 goto wh_floor
 if [9966] != 0 goto wh_floor
+if [9932] != 0 goto wh_small
+if fuel <= 500000 goto wh_floor
+[1596509] = fuel - 500000
+goto wh_floor
+wh_small:
+if fuel <= 200000 goto wh_floor
 if [1596509] >= fuel - 200000 goto wh_floor
 [1596509] = fuel - 200000
 wh_floor:
+[1596510] = 0
 [1596464] = node
 [1596465] = k
 [1596466] = arg
@@ -2198,7 +2207,7 @@ a = 0
 wh_expr:
 if k >= 2499800 goto wh_drop
 if hp + 160 > lim goto wh_collect_expr
-if fuel <= [1596509] goto wh_drop
+if fuel <= [1596509] goto wh_limit
 fuel = fuel - 1
 tag = [node]
 if tag == 4 goto wh_app
@@ -2222,6 +2231,13 @@ if [node] > 5 goto wh_expr
 q = [1596465] + p - 1
 p = [q]
 if p != 0 goto wh_force
+# This is the first demand for this global's folded application. The
+# threshold affects scheduling only, never equality or total fuel.
+[1596510] = [1596510] + 1
+if [1596510] != 16 goto wh_allocate
+if [9932] != 0 goto wh_allocate
+[1596509] = 0
+wh_allocate:
 p = hp
 hp = hp + 4
 [q] = p
@@ -2304,7 +2320,7 @@ goto wh_expr
 # A nonzero last word delays an application to a recursive field.
 wh_force:
 if k >= 2499800 goto wh_drop
-if fuel <= [1596509] goto wh_drop
+if fuel <= [1596509] goto wh_limit
 fuel = fuel - 1
 if p >= heap goto wh_thunk
 # Immutable closed nodes can serve directly as thunks.
@@ -2519,6 +2535,11 @@ if hp + 64000 > lim goto wh_drop
 a = [k]
 if [1596506] == 0 goto wh_expr
 goto wh_value
+wh_limit:
+# Avoid starting the same unsuccessful trial at every unfolded pair.
+if [1596510] >= 16 goto wh_drop
+[1596508] = 1
+goto wh_drop
 wh_answer:
 if b != 0 goto wh_drop
 if node != [1596467] goto wh_drop

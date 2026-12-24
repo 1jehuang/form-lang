@@ -27,13 +27,15 @@ def Plan_pipeCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
           write64 p (lit 0x8) z (
           write64 p (lit 0x10) one (
           write64 p (lit 0x18) z (
+          write64 p (lit 0x20) z (
+          write64 p (lit 0x28) z (
           install wr z (bor flags one) (lit 0x6) (fun (status : V) =>
             lt status limit
               (entry wr (fun (writer : V) =>
                 write64 writer (lit 0x8) p (
                 write64 p (lit 0x18) one (
                 write32 out z rd (write32 out (lit 0x4) wr (ret z))))))
-              (assign rd z z (fun (ignored : V) => ret status))))))))))))
+              (assign rd z z (fun (ignored : V) => ret status))))))))))))))
         (ret rc));
   let create := fun (flags : V) =>
     read64 frame (lit 0x48) (fun (out : V) =>
@@ -46,7 +48,7 @@ def Plan_pipeCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
               (read64 pool z (fun (first : V) =>
                 let attach := connect flags out rd wr;
                 eq first z
-                  (alloc (lit 0x10020) (fun (fresh : V) =>
+                  (alloc (lit 0x10030) (fun (fresh : V) =>
                     eq fresh z (error (lit 0xc)) (write64 pool z fresh (attach fresh))))
                   (attach first)))
               (ret wr)))
@@ -74,7 +76,8 @@ def Plan_pipeClose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       write64 p own z (read64 p other (fun (live : V) =>
         eq live z
           (read64 pool z (fun (next : V) => write64 p z next (write64 pool z p (ret z))))
-          (ret z)));
+          (read64 p (lit 0x20) (fun (gen : V) =>
+            write64 p (lit 0x20) (plus gen (lit 0x1)) (ret z)))));
     eq kind (lit 0x6) (closeEnd (lit 0x18) (lit 0x10)) (closeEnd (lit 0x10) (lit 0x18))))
 
 def Plan_pipeReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -140,12 +143,15 @@ def Plan_pipeIO_transfer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (p buf writing head used pos n : V) : R :=
   let z := lit 0x0;
   let size := lit 0x10000;
-  let ring := plus p (lit 0x20);
+  let ring := plus p (lit 0x30);
   let start := plus ring pos;
   # Validate the entire prefix before either copy. Publish occupancy last.
   let publish := fun (amount : V) => write64 p (lit 0x8) amount (ret n);
+  let wake := fun (offset : V) (done : R) => read64 p offset (fun (gen : V) =>
+    write64 p offset (plus gen (lit 0x1)) done);
+  let consumed := publish (sat used n);
   let consume := rem (plus head n) size (fun (next : V) =>
-    write64 p z next (publish (sat used n)));
+    write64 p z next (lt (lit 0xf000) used (wake (lit 0x28) consumed) consumed));
   let split := fun (first : V) =>
     let rest := sat n first;
     let tail := plus buf first;
@@ -153,7 +159,7 @@ def Plan_pipeIO_transfer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       copy dst src first (fun (ignored : V) =>
         eq rest z done (copy dstTail srcTail rest (fun (ignoredTail : V) => done)));
     eq writing z (pieces buf start tail ring consume)
-      (pieces start buf ring tail (publish (plus used n)));
+      (pieces start buf ring tail (wake (lit 0x20) (publish (plus used n))));
   valid buf n (sat (lit 0x1) writing) (fun (ok : V) =>
     let contiguous := sat size pos;
     eq ok z (ret (wrap z (lit 0xe))) (lt n contiguous (split n) (split contiguous)))

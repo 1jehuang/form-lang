@@ -1,6 +1,7 @@
 import PolicyFlow
 import FdFlow
 import FileIOFlow
+import LiveInput
 import SlotFlow
 import Frame
 import WireTags
@@ -416,12 +417,9 @@ tmp = call userOk buf count 1
 if tmp == 0 goto fault
 tmp = call getEntropy buf count
 if tmp != 0 goto done
+ioError:
 err = 0 -% 5
 return err
-stdin:
-size = call imageInputSize
-data = call imageInput
-goto source
 send:
 tmp = call userOk buf count 0
 if tmp == 0 goto fault
@@ -458,6 +456,13 @@ return err
 large:
 err = 0 -% 27
 return err
+stdin:
+tmp = addr arena
+tmp = load64 tmp 48
+if tmp == 1 goto live
+size = call imageInputSize
+data = call imageInput
+goto source
 fault:
 err = 0 -% 14
 return err
@@ -465,6 +470,31 @@ isdir:
 err = 0 -% 21
 failure:
 return err
+live:
+# A nonempty sequential read only. Validate the entire requested prefix
+# before consuming input. The monitor fills burstRecord while the CPU is stopped.
+if count <= 4096 goto request
+count = 4096
+request:
+tmp = call userOk buf count 1
+if tmp == 0 goto fault
+tmp = 0xf1000000 + count
+call burstBytes tmp
+data = addr burstRecord
+err = load64 data
+# An unsigned comparison also excludes all errors from kCopy.
+if err > count goto liveError
+if err == 0 goto received
+data = data + 8
+call kCopy buf data err
+received:
+return err
+liveError:
+if err != 0xfffffffffffffff5 goto ioError
+flags = load64 desc 16
+tmp = flags & 2048
+if tmp != 0 goto received
+return 0xfffffffffffff000
 end
 
 proc fdIO desc op buf count pos
@@ -839,7 +869,7 @@ if b == 0x5421 goto nonblocking
 if b == 0x5450 goto closeOnExec
 if b == 0x5451 goto closeOnExec
 if b != 0x541b goto notty
-# FIONREAD: remaining snapshot bytes share one cursor across dup and fork.
+# FIONREAD: snapshot and live input both share one stream across aliases.
 if kind == 1 goto queuedInput
 if kind == 0 goto available
 if kind == 5 goto buffered
@@ -853,8 +883,8 @@ tmp = load64 desc 8
 result = load64 tmp 8
 goto count
 queuedInput:
-result = call imageInputSize
-goto remainder
+result = call fdInputCount desc c
+return result
 available:
 tmp = load64 node 8
 if tmp == 0 goto notty
@@ -895,4 +925,33 @@ return result
 invalid:
 result = 0 -% 22
 return result
+end
+
+# FIONREAD on fd 0 and its aliases. In paired mode the descriptor has no
+# archive cursor. Query only its own live endpoint without consuming bytes.
+proc fdInputCount desc dst
+local p value ok
+ok = call userOk dst 4 1
+if ok == 0 goto fault
+p = addr arena
+p = load64 p 48
+if p == 1 goto live
+value = call imageInputSize
+p = load64 desc 8
+value = value - p
+goto publish
+live:
+call burstBytes 0xf1100000
+p = addr burstRecord
+value = load64 p
+if value > 0x7fffffff goto io
+publish:
+store32 dst value
+return 0
+io:
+value = 0 -% 5
+return value
+fault:
+value = 0 -% 14
+return value
 end

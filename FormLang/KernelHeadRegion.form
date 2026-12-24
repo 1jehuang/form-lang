@@ -1,0 +1,43 @@
+import KernelHeadEdges
+import BinNatPlus
+import BinNatMinus
+import PList
+
+# Decide every possible next PC, not just a finite set of observed runs.
+# Keep absolute PCs in binary while computing, then refine khEdges at the
+# actual scalar PC. Invalid instructions and guards have no successor.
+def keOffset (m : N) : N := pick N (khFits m) (prTrim m) nz
+def keJump (x s m : N) : N :=
+  pick N (neq s nz) (bnPlus x (keOffset m)) (bnMinus x (keOffset m))
+theorem ke_jump (x s m : N) : Eq Nat (val (keJump x s m)) (khTarget (val x) s m) :=
+  let k := keOffset m;
+  bitInd (fun (b : Bit) => Eq Nat (val (pick N b (bnPlus x k) (bnMinus x k)))
+    (pick Nat b (add (val x) (val k)) (natSub (val x) (val k))))
+    (bn_plus x k) (bn_minus x k) (neq s nz)
+
+theorem ke_if (a b : Bit) (P Q : Prop) (p : Holds a -> P) (q : Holds b -> Q) :
+    forall (t : Bit), Holds (pick Bit t a b) -> pick Prop t P Q :=
+  bitInd (fun (t : Bit) => Holds (pick Bit t a b) -> pick Prop t P Q) p q
+theorem ke_and (a b : Bit) (h : Holds (andB a b)) : And (Holds a) (Holds b) :=
+  mp (Holds (andB a b)) (And (Holds a) (Holds b)) (holds_andB a b) h
+
+def KeRefines (ok : N -> Bit) (P : Nat -> Prop) : Prop := forall (x : N), Holds (ok x) -> P (val x)
+
+# This postcondition needs no assumptions on data, flags or the current PC
+# beyond its being a valid row offset in the quoted part of the program.
+def KeRegion (P : Nat -> Prop) (code : Program) (base : Nat) : Prop :=
+  forall (i : Nat) (s : ProgState), Lt i (prLen code) ->
+    khAt P (prScalar (add base i) (khRow code i) s)
+theorem ke_shift (x : N) (i : Nat) : Eq Nat (add (val (bnInc x)) i) (add (val x) (succ i)) :=
+  @eq_trans Nat (add (val (bnInc x)) i) (add (succ (val x)) i) (succ (add (val x) i))
+    (@eq_congr Nat Nat (val (bnInc x)) (succ (val x)) (fun (n : Nat) => add n i) (bn_inc x))
+    (succ_add i (val x))
+
+theorem ke_cons (P : Nat -> Prop) (r : ProgRow) (p : Program) (x : N)
+    (first : khEdges P (val x) r) (tail : KeRegion P p (val (bnInc x))) :
+    KeRegion P (prCons r p) (val x) :=
+  let at := fun (i : Nat) => forall (s : ProgState), Lt i (prLen (prCons r p)) ->
+    khAt P (prScalar (add (val x) i) (khRow (prCons r p) i) s);
+  natInd at (fun (s : ProgState) (h : Lt zero (prLen (prCons r p))) => kh_edges P (val x) r s first)
+    (fun (i : Nat) (ih : at i) (s : ProgState) (h : Lt (succ i) (prLen (prCons r p))) =>
+      ke_shift x i (fun (j : Nat) => khAt P (prScalar j (khRow p i) s)) (tail i s h))

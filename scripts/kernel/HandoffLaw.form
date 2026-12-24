@@ -1,0 +1,334 @@
+import HandoffFlow
+import ScheduleFlow
+
+def HandoffVoid : Prop := forall (B : Prop), B
+
+# A phase-sensitive safety rule for a paired worker. A change of owner
+# may occur ONLY from the neutral root, after saving exactly the current
+# cursor. No general memory or call rule. In particular the sole returning
+# continuation after the mode and terminal tests reads the incoming cursor.
+def HandoffLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (out halt switch : V -> (V -> R) -> R) (arena root i : V)
+    (less : V -> V -> Prop) (before staged neutral incoming marked live : R -> Prop)
+    (mode : forall (k : V -> R), before (k (lit 0x1)) -> before (read64 arena (lit 0x30) k))
+    (paired : forall (yes no : R), before yes -> before (eq (lit 0x1) (lit 0x1) yes no))
+    (old : forall (k : V -> R), (forall (s : V), before (k s)) -> before (read64 arena (lit 0x40) k))
+    (bound : forall (s : V) (yes no : R), before yes -> ((less (lit 0x100) s -> HandoffVoid) -> before no) ->
+      before (lt (lit 0x100) s yes no))
+    (reject : before (halt (lit 0x7d) (fun (h : V) => ret (lit 0x0))))
+    (publish : forall (u : R), staged u -> before (store arena (lit 0x38) i u))
+    (flush : forall (k : V -> R), (forall (x : V), neutral (k x)) -> staged (switch root k))
+    (send : forall (s : V) (k : V -> R), (less (lit 0x100) s -> HandoffVoid) ->
+      (forall (x : V), incoming (k x)) -> neutral (out (plus s (lit 0xf0000000)) k))
+    (checkMode : forall (k : V -> R), (forall (m : V), marked (k m)) -> incoming (read64 arena (lit 0x30) k))
+    (guard : forall (m : V) (yes : R), live yes -> marked (eq m (lit 0x1) yes
+      (halt (lit 0x7d) (fun (h : V) => ret (lit 0x0)))))
+    (resume : forall (k : V -> R), (forall (s : V), live (k s)) -> live (read64 arena (lit 0x40) k))
+    (clean : forall (s : V), live (eq s (lit 0x0) (read64 arena (lit 0x38) ret)
+      (halt (lit 0x7d) (fun (h : V) => ret (lit 0x0))))),
+    before (Plan_taskHandoff V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store out halt switch arena root i)
+
+theorem HandoffChecked : HandoffLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (out halt switch : V -> (V -> R) -> R) (arena root i : V)
+    (less : V -> V -> Prop) (before staged neutral incoming marked live : R -> Prop)
+    (mode : forall (k : V -> R), before (k (lit 0x1)) -> before (read64 arena (lit 0x30) k))
+    (paired : forall (yes no : R), before yes -> before (eq (lit 0x1) (lit 0x1) yes no))
+    (old : forall (k : V -> R), (forall (s : V), before (k s)) -> before (read64 arena (lit 0x40) k))
+    (bound : forall (s : V) (yes no : R), before yes -> ((less (lit 0x100) s -> HandoffVoid) -> before no) ->
+      before (lt (lit 0x100) s yes no))
+    (reject : before (halt (lit 0x7d) (fun (h : V) => ret (lit 0x0))))
+    (publish : forall (u : R), staged u -> before (store arena (lit 0x38) i u))
+    (flush : forall (k : V -> R), (forall (x : V), neutral (k x)) -> staged (switch root k))
+    (send : forall (s : V) (k : V -> R), (less (lit 0x100) s -> HandoffVoid) ->
+      (forall (x : V), incoming (k x)) -> neutral (out (plus s (lit 0xf0000000)) k))
+    (checkMode : forall (k : V -> R), (forall (m : V), marked (k m)) -> incoming (read64 arena (lit 0x30) k))
+    (guard : forall (m : V) (yes : R), live yes -> marked (eq m (lit 0x1) yes
+      (halt (lit 0x7d) (fun (h : V) => ret (lit 0x0)))))
+    (resume : forall (k : V -> R), (forall (s : V), live (k s)) -> live (read64 arena (lit 0x40) k))
+    (clean : forall (s : V), live (eq s (lit 0x0) (read64 arena (lit 0x38) ret)
+      (halt (lit 0x7d) (fun (h : V) => ret (lit 0x0))))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let endTurn := lit 0x40;
+  let bad := halt (lit 0x7d) (fun (h : V) => ret z);
+  let ok := fun (s : V) => eq s z (read64 arena (lit 0x38) ret) bad;
+  let allow := fun (m : V) => eq m one (read64 arena endTurn ok) bad;
+  let fresh := read64 arena (lit 0x30) allow;
+  let accepted := checkMode allow (fun (m : V) => guard m (read64 arena endTurn ok) (resume ok clean));
+  let sendWord := fun (s : V) => out (plus s (lit 0xf0000000)) (fun (b : V) => fresh);
+  let activate := fun (s : V) => switch root (fun (a : V) => sendWord s);
+  let rotate := fun (s : V) => store arena (lit 0x38) i (activate s);
+  let limit := fun (s : V) => lt (lit 0x100) s bad (rotate s);
+  let take := read64 arena endTurn limit;
+  mode (fun (m : V) => eq m one take (ret i)) (paired take (ret i) (old limit
+    (fun (s : V) => bound s bad (rotate s) reject (fun (small : less (lit 0x100) s -> HandoffVoid) =>
+      publish (activate s) (flush (fun (a : V) => sendWord s) (fun (a : V) =>
+        send s (fun (b : V) => fresh) small (fun (b : V) => accepted)))))))
+
+# The actual scheduler cut always follows this transition. Only its return
+# value reaches the existing, separately proved bounded RunQueue scan.
+def HandoffTurnLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (poll : V -> (V -> R) -> R)
+    (budget : (V -> R) -> R)
+    (idle : (V -> R) -> R)
+    (clock : (V -> R) -> R)
+    (syscall : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (complete : V -> V -> (V -> R) -> R)
+    (handoff : V -> (V -> R) -> R)
+    (restore : V -> V -> (V -> R) -> R)
+    (save : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (jsweep jscan : V -> V -> R)
+    (jnext : V -> V -> V -> V -> R)
+    (jactive : V -> V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> R)
+    (tasks frame index : V)
+    (P : R -> Prop)
+    (step : P (handoff index (fun (incoming : V) => jscan frame incoming))),
+    P (Plan_taskSchedule_sweep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store poll budget idle clock
+      syscall slot complete handoff restore save self jsweep jscan jnext jactive jskip tasks frame index)
+
+theorem HandoffTurnChecked : HandoffTurnLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (poll : V -> (V -> R) -> R)
+    (budget : (V -> R) -> R)
+    (idle : (V -> R) -> R)
+    (clock : (V -> R) -> R)
+    (syscall : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (complete : V -> V -> (V -> R) -> R)
+    (handoff : V -> (V -> R) -> R)
+    (restore : V -> V -> (V -> R) -> R)
+    (save : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (jsweep jscan : V -> V -> R)
+    (jnext : V -> V -> V -> V -> R)
+    (jactive : V -> V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> R)
+    (tasks frame index : V)
+    (P : R -> Prop)
+    (step : P (handoff index (fun (incoming : V) => jscan frame incoming))) =>
+  step
+
+# No entry before the initial public snapshot, followed by a successful
+# fresh 16-byte randomization. Failure is fatal even if halt could return.
+def HandoffSeedLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (out : V -> (V -> R) -> R) (random : V -> V -> (V -> R) -> R)
+    (enter halt : V -> (V -> R) -> R) (save : V -> V -> (V -> R) -> R) (self : (V -> R) -> R)
+    (arena context frame : V)
+    (P Q T U F : R -> Prop)
+    (enabled : forall (k : V -> R), P (k (lit 0x1)) -> P (read64 arena (lit 0x30) k))
+    (same : forall (yes no : R), P yes -> P (eq (lit 0x1) (lit 0x1) yes no))
+    (snapshot : forall (k : V -> R), (forall (x : V), Q (k x)) ->
+      P (self (fun (t : V) => save t frame k)))
+    (fork : forall (k : V -> R), (forall (x : V), T (k x)) -> Q (out (lit 0xf2000000) k))
+    (address : forall (k : V -> R), (forall (p : V), U (k p)) -> T (read64 context (lit 0x40) k))
+    (fresh : forall (p : V) (k : V -> R), (forall (ok : V), F (k ok)) -> U (random p (lit 0x10) k))
+    (checked : forall (ok : V), F (eq ok (lit 0x1) (enter frame (fun (v : V) => ret (lit 0x0)))
+      (halt (lit 0x7e) (fun (v : V) => ret (lit 0x0))))),
+    P (Plan_kBegin V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store out random enter halt save self arena context frame)
+
+theorem HandoffSeedChecked : HandoffSeedLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (out : V -> (V -> R) -> R) (random : V -> V -> (V -> R) -> R)
+    (enter halt : V -> (V -> R) -> R) (save : V -> V -> (V -> R) -> R) (self : (V -> R) -> R)
+    (arena context frame : V)
+    (P Q T U F : R -> Prop)
+    (enabled : forall (k : V -> R), P (k (lit 0x1)) -> P (read64 arena (lit 0x30) k))
+    (same : forall (yes no : R), P yes -> P (eq (lit 0x1) (lit 0x1) yes no))
+    (snapshot : forall (k : V -> R), (forall (x : V), Q (k x)) ->
+      P (self (fun (t : V) => save t frame k)))
+    (fork : forall (k : V -> R), (forall (x : V), T (k x)) -> Q (out (lit 0xf2000000) k))
+    (address : forall (k : V -> R), (forall (p : V), U (k p)) -> T (read64 context (lit 0x40) k))
+    (fresh : forall (p : V) (k : V -> R), (forall (ok : V), F (k ok)) -> U (random p (lit 0x10) k))
+    (checked : forall (ok : V), F (eq ok (lit 0x1) (enter frame (fun (v : V) => ret (lit 0x0)))
+      (halt (lit 0x7e) (fun (v : V) => ret (lit 0x0))))) =>
+  let done := fun (v : V) => ret (lit 0x0);
+  let start := enter frame done;
+  let result := fun (ok : V) => eq ok (lit 0x1) start (halt (lit 0x7e) done);
+  let sample := fun (p : V) => random p (lit 0x10) result;
+  let lookup := read64 context (lit 0x40) sample;
+  let seed := out (lit 0xf2000000) (fun (x : V) => lookup);
+  let initial := self (fun (t : V) => save t frame (fun (x : V) => seed));
+  enabled (fun (m : V) => eq m (lit 0x1) initial start) (same initial start
+    (snapshot (fun (x : V) => seed) (fun (x : V) => fork (fun (y : V) => lookup)
+      (fun (y : V) => address sample (fun (p : V) => fresh p result checked)))))
+
+# The private status store is the entire effect in paired mode. Rescheduling
+# is performed by the outer trap loop, with no additional kernel stack frame.
+def HandoffExitLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (halt : V -> (V -> R) -> R) (arena status : V)
+    (P : R -> Prop)
+    (on : forall (k : V -> R), P (k (lit 0x1)) -> P (read64 arena (lit 0x30) k))
+    (paired : forall (a b : R), P a -> P (eq (lit 0x1) (lit 0x1) a b))
+    (retire : P (store arena (lit 0x40) (plus (band status (lit 0xff)) (lit 0x1)) (ret (lit 0x0)))),
+    P (Plan_kFinish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store halt arena status)
+
+theorem HandoffExitChecked : HandoffExitLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (halt : V -> (V -> R) -> R) (arena status : V)
+    (P : R -> Prop)
+    (on : forall (k : V -> R), P (k (lit 0x1)) -> P (read64 arena (lit 0x30) k))
+    (paired : forall (a b : R), P a -> P (eq (lit 0x1) (lit 0x1) a b))
+    (retire : P (store arena (lit 0x40) (plus (band status (lit 0xff)) (lit 0x1)) (ret (lit 0x0)))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let single := halt status (fun (x : V) => ret z);
+  let publish := store arena (lit 0x40) (plus (band status (lit 0xff)) one) (ret z);
+  on (fun (m : V) => eq m one publish single) (paired publish single retire)
+
+# Every terminal edge out of the retirement scan requires a switch, even
+# after the process leader exits by signal. No user success path is allowed.
+def HandoffRetireLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sweepFiles : V -> (V -> R) -> R)
+    (wake : V -> V -> V -> V -> (V -> R) -> R)
+    (exitKernel : V -> (V -> R) -> R)
+    (switchRoot : V -> (V -> R) -> R)
+    (robust : (V -> R) -> R)
+    (notify : V -> V -> (V -> R) -> R)
+    (dropSpace : V -> (V -> R) -> R)
+    (alone : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (publish : V -> (V -> R) -> R)
+    (release : V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (canAccess : V -> V -> V -> (V -> R) -> R)
+    (jalone : V -> V -> V -> V -> R)
+    (jgroup : V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> R)
+    (jnext : V -> V -> V -> V -> R)
+    (tls boot leader pid status index : V)
+    (P : R -> Prop)
+    (step : P (jscan leader pid status (plus index (lit 0x1))))
+    (yield : P (ret (lit 0xffffffffffffefff)))
+    (finish : forall (v : V) (k : V -> R), (forall (r : V), P (k r)) -> P (exitKernel v k))
+    (split : forall (a b : V) (x y : R), P x -> P y -> P (eq a b x y))
+    (bound : forall (a b : V) (x y : R), P x -> P y -> P (lt a b x y)),
+    P (Plan_taskRetire_next V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store
+      sweepFiles wake exitKernel switchRoot robust notify dropSpace alone slot publish release self canAccess
+      jalone jgroup jscan jnext tls boot leader pid status index)
+
+theorem HandoffRetireChecked : HandoffRetireLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sweepFiles : V -> (V -> R) -> R)
+    (wake : V -> V -> V -> V -> (V -> R) -> R)
+    (exitKernel : V -> (V -> R) -> R)
+    (switchRoot : V -> (V -> R) -> R)
+    (robust : (V -> R) -> R)
+    (notify : V -> V -> (V -> R) -> R)
+    (dropSpace : V -> (V -> R) -> R)
+    (alone : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (publish : V -> (V -> R) -> R)
+    (release : V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (canAccess : V -> V -> V -> (V -> R) -> R)
+    (jalone : V -> V -> V -> V -> R)
+    (jgroup : V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> R)
+    (jnext : V -> V -> V -> V -> R)
+    (tls boot leader pid status index : V)
+    (P : R -> Prop)
+    (step : P (jscan leader pid status (plus index (lit 0x1))))
+    (yield : P (ret (lit 0xffffffffffffefff)))
+    (finish : forall (v : V) (k : V -> R), (forall (r : V), P (k r)) -> P (exitKernel v k))
+    (split : forall (a b : V) (x y : R), P x -> P y -> P (eq a b x y))
+    (bound : forall (a b : V) (x y : R), P x -> P y -> P (lt a b x y)) =>
+  let next := plus index (lit 0x1);
+  let why := band status (lit 0x7f);
+  let handoff := ret (lit 0xffffffffffffefff);
+  let after := fun (r : V) => handoff;
+  let clean := shr status (lit 0x8);
+  let cause := plus why (lit 0x80);
+  let leave := eq why (lit 0x0) (exitKernel clean after) (exitKernel cause after);
+  let retire := split why (lit 0x0) (exitKernel clean after) (exitKernel cause after)
+    (finish clean after (fun (r : V) => yield)) (finish cause after (fun (r : V) => yield));
+  bound next (lit 0x40) (jscan leader pid status next) (eq pid (lit 0x1) leave handoff)
+    step (split pid (lit 0x1) leave handoff retire yield)
+
+# The same terminal symbol at syscall completion goes to the switch cut,
+# never the register-report or retry path.
+def HandoffCompletionLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (pipe : V -> (V -> R) -> R) (self : (V -> R) -> R) (frame : V)
+    (P : R -> Prop) (pick : forall (k : V -> R), (forall (t : V), P (k t)) -> P (self k))
+    (match : forall (v : V) (a b : R), P a -> P (eq v v a b)) (switch : P (ret (lit 0x1))),
+    P (Plan_taskComplete V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store pipe self frame (lit 0xffffffffffffefff))
+
+theorem HandoffCompletionChecked : HandoffCompletionLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (pipe : V -> (V -> R) -> R) (self : (V -> R) -> R) (frame : V)
+    (P : R -> Prop) (pick : forall (k : V -> R), (forall (t : V), P (k t)) -> P (self k))
+    (match : forall (v : V) (a b : R), P a -> P (eq v v a b)) (switch : P (ret (lit 0x1))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let code := lit 0xffffffffffffefff;
+  let rest := fun (thread : V) =>
+    let ready := store thread z one (store thread (lit 0x38) z (ret z));
+    let report := store frame (lit 0x70) code ready;
+    eq code (lit 0xffffffffffffeffe) ready (
+      eq code (lit 0xfffffffffffff000) (store thread z (lit 0x2) (ret one)) (
+      eq code (lit 0xffffffffffffffe0) (pipe frame (fun (ignored : V) => report)) report));
+  pick (fun (t : V) => eq code code (ret one) (rest t))
+    (fun (t : V) => match code (ret one) (rest t) switch)

@@ -43,8 +43,10 @@ theorem resetEmittedImage : REq RBytes resetEmitted (rsBytes @image) := rRefl RB
     result = form("--check", path)
     log = result.stdout
     if reject:
-        expected = "declaration resetEmittedExecution failed type checking"
-        if result.returncode <= 0 or expected not in log.splitlines():
+        line = next(i for i, text in enumerate(path.read_text().splitlines(), 1)
+                    if text.startswith("theorem resetEmittedExecution :"))
+        expected = f"{path}:{line}: declaration resetEmittedExecution failed type checking"
+        if result.returncode != 1 or expected not in log.splitlines():
             raise RuntimeError("expected emitted execution mismatch:\n" + log[-800:])
     elif result.returncode or "checked resetEmittedImage by term" not in log:
         raise RuntimeError(log[-800:])

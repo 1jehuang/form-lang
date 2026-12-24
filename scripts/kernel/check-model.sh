@@ -13,14 +13,14 @@ inputs() (
 verify() {
   local work
   work=$(inputs)
-  [[ ${work%% *} == a085301888d67752f4c82b738db82a073b179dcb2c263911080422998d4183e6 ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
+  [[ ${work%% *} == 4c5aeff0828d6f125c5c68c3ea1402a946fa30cbb938661acdcdc3ecbe1fced6 ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
 }
 verify
 if [[ $# == 1 && $1 == --preflight ]]; then
   for name in ProgramPrefixBounds ProgramTrafficLaws MachineEventLaws EffectTapeLaws SystemAccessLaws SystemSpaceLaws SystemModelLaws SystemProgressLaws SystemRegistersLaws SystemRamLaws SystemWordLaws SystemBitsLaws SystemExecFrame SystemExample SystemText; do
     "$root/form" --check "$root/FormLang/$name.form"
   done | awk '$1=="checked" && $3=="by" && $4=="term" {got[$2]=1}
-     END {split("pxExact pxReadsBill pxWritesBill meImageBytes etSteps etReads etWrites spProjection saComposition saConservation spaceConservation sxMeter sxExact sxOn_frame sxOn_denied sw_sub_wrap sbxPeriod srStore_outside sorgAppend spInfiniteWork spStable srSplit srByte_bound siExact siAppendIp siFault siReturn siBadReturn siTextAppend siTextAddress siObserved exReturned exDeniedFault pxSatisfies pxReturns pxFinishes pxWithin",req)
+     END {split("pxExact pxReadsBill pxWritesBill meImageBytes meWidth_f meWidth_g meWidth_y meWidth_z meWidth_n etSteps etReads etWrites spProjection saComposition saConservation spaceConservation sxMeter sxExact sxOn_frame sxOn_denied sw_sub_wrap sbxPeriod srStore_outside sorgAppend spInfiniteWork spStable srSplit srByte_bound siExact siAppendIp siFault siReturn siBadReturn siTextAppend siTextAddress siObserved exReturned exDeniedFault pxSatisfies pxReturns pxFinishes pxWithin",req)
           for (i in req) if (!got[req[i]]) {print "missing model proof " req[i] > "/dev/stderr"; exit 1}}'
 else
   # check-model.sh ELF WORK [NEW-MODEL [NEW-SOURCE-DIRECTORY]]

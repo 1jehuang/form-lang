@@ -1,0 +1,90 @@
+import EventFlow
+
+# Observable registration: initialize both generations to the predecessor
+# of the current source, keep the opaque token and force ERR and HUP.
+def PipeWatchEffect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (wrap bor : V -> V -> V) (load : V -> V -> (V -> R) -> R)
+    (store : V -> V -> V -> R -> R) (fd desc w mask token : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  load desc (lit 0x8) (fun (p : V) =>
+    load p (lit 0x20) (fun (read : V) => store w (lit 0x20) (wrap read one)
+    (load p (lit 0x28) (fun (write : V) => store w (lit 0x28) (wrap write one)
+    (store w z desc (store w (lit 0x8) fd (store w (lit 0x10) (bor mask (lit 0x18))
+    (store w (lit 0x18) token (ret z)))))))))
+
+# Both endpoints admit every valid edge interest. Assume only a readable
+# user record, the two mask tests and ordinary conditional elimination.
+def PipeWatchLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R) (valid : V -> V -> V -> (V -> R) -> R)
+    (search : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (setup : V -> V -> V -> V -> V -> R)
+    (fd arg desc w mask token : V) (P : R -> Prop)
+    (check : forall (k : V -> R), P (k (lit 0x1)) -> P (valid arg (lit 0xc) (lit 0x0) k))
+    (tested : forall (t f : R), P f -> P (eq (lit 0x1) (lit 0x0) t f))
+    (header : forall (k : V -> R), P (k mask) -> P (read32 arg (lit 0x0) k))
+    (data : forall (k : V -> R), P (k token) -> P (read64 arg (lit 0x4) k))
+    (allowed : forall (t f : R), P t -> P (eq (band mask (lit 0x3fffdfc0)) (lit 0x0) t f))
+    (edge : forall (t f : R), P f -> P (eq (band mask (lit 0x80000000)) (lit 0x0) t f))
+    (choose : forall (x y : V) (t f : R), P t -> P f -> P (eq x y t f))
+    (same : forall (x : V) (t f : R), P t -> P (eq x x t f))
+    (ready : P (PipeWatchEffect V R lit ret wrap bor read64 store fd desc w mask token))
+    (Goal : Prop),
+  let watch := fun (kind : V) => Plan_evCtl_setup V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store entry valid search setup fd arg desc kind w;
+  (P (watch (lit 0x5)) -> P (watch (lit 0x6)) -> Goal) -> Goal
+
+theorem PipeWatchChecked : PipeWatchLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R) (valid : V -> V -> V -> (V -> R) -> R)
+    (search : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (setup : V -> V -> V -> V -> V -> R)
+    (fd arg desc w mask token : V) (P : R -> Prop)
+    (check : forall (k : V -> R), P (k (lit 0x1)) -> P (valid arg (lit 0xc) (lit 0x0) k))
+    (tested : forall (t f : R), P f -> P (eq (lit 0x1) (lit 0x0) t f))
+    (header : forall (k : V -> R), P (k mask) -> P (read32 arg (lit 0x0) k))
+    (data : forall (k : V -> R), P (k token) -> P (read64 arg (lit 0x4) k))
+    (allowed : forall (t f : R), P t -> P (eq (band mask (lit 0x3fffdfc0)) (lit 0x0) t f))
+    (edge : forall (t f : R), P f -> P (eq (band mask (lit 0x80000000)) (lit 0x0) t f))
+    (choose : forall (x y : V) (t f : R), P t -> P f -> P (eq x y t f))
+    (same : forall (x : V) (t f : R), P t -> P (eq x x t f))
+    (ready : P (PipeWatchEffect V R lit ret wrap bor read64 store fd desc w mask token))
+    (Goal : Prop) =>
+  let watch := fun (kind : V) => Plan_evCtl_setup V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store entry valid search setup fd arg desc kind w;
+  let z := lit 0x0;
+  let reader := lit 0x5;
+  let writer := lit 0x6;
+  let invalid := ret (wrap z (lit 0x16));
+  let fault := ret (wrap z (lit 0xe));
+  let save := fun (m t : V) => store w z desc (store w (lit 0x8) fd
+    (store w (lit 0x10) (bor m (lit 0x18)) (store w (lit 0x18) t (ret z))));
+  let effect := PipeWatchEffect V R lit ret wrap bor read64 store fd desc w;
+  let other := fun (k : V) (r : R) => eq k (lit 0x7) r invalid;
+  let send := fun (k : V) (r : R) => eq k writer r (other k r);
+  let pipe := fun (k : V) (r : R) => eq k reader r (send k r);
+  let local := fun (k : V) (r : R) => eq k (lit 0x9) r (pipe k r);
+  let kind := fun (k : V) (r : R) => eq k (lit 0xb) r (local k r);
+  let select := fun (k m t : V) => eq (band m (lit 0x80000000)) z (save m t) (kind k (effect m t));
+  let chooseMask := fun (k m t : V) => eq (band m (lit 0x3fffdfc0)) z (select k m t) invalid;
+  let readData := fun (k m : V) => read64 arg (lit 0x4) (chooseMask k m);
+  let packet := fun (k : V) => read32 arg z (readData k);
+  let result := effect mask token;
+  let admit := fun (k : V) (yes : P (pipe k result)) =>
+    check (fun (ok : V) => eq ok z fault (packet k)) (tested fault (packet k)
+    (header (readData k) (data (chooseMask k mask) (allowed (select k mask token) invalid
+    (edge (save mask token) (kind k result) (choose k (lit 0xb) result (local k result) ready
+    (choose k (lit 0x9) result (pipe k result) ready yes)))))));
+  fun (join : P (watch reader) -> P (watch writer) -> Goal) =>
+    join (admit reader (same reader result (send reader result) ready))
+      (admit writer (choose writer reader result (send writer result) ready
+        (same writer result (other writer result) ready)))

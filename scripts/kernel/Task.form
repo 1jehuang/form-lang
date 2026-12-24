@@ -3,6 +3,7 @@ import TaskFlow
 import Samples
 
 import RunQueue
+import HandoffLaw
 
 system implements Architecture
 # Single CPU. Slots are reused only after reaping; IDs never wrap. An
@@ -406,11 +407,10 @@ result = status & 127
 if result != 0 goto signal
 result = status >> 8
 call kExit result
-return 0
+goto switch
 signal:
 result = result + 128
 call kExit result
-return 0
 switch:
 return K_SCHEDULE
 end
@@ -430,6 +430,8 @@ if state == TASK_ZOMBIE goto sweep
 if state == TASK_DRAIN goto sweep
 call taskSave t frame
 sweep:
+i = call taskHandoff i
+scan:
 remaining = TASK_COUNT
 now = call kTicks
 call alarmPoll now
@@ -461,6 +463,10 @@ if state == TASK_RUN goto done
 value = call linuxCall frame
 value = call taskComplete frame value
 if value == 0 goto done
+# Do not resave or continue scanning after a retry retired this task.
+p = load64 t
+if p == 0 goto sweep
+if p == TASK_ZOMBIE goto sweep
 call taskSave t frame
 skip:
 remaining = remaining - 1
@@ -469,5 +475,72 @@ call kIdle
 call kCheckBudget
 goto sweep
 done:
+return 0
+end
+
+# Only the initial, public image can be copied. Publish the initial task
+# record before the OUT. The second bank keeps the original AT_RANDOM and
+# the first receives new entropy before either sees a single user byte.
+proc kBegin frame
+local p paired t ok
+p = addr arena
+paired = load64 p 48
+if paired != 1 goto start
+t = call taskSelf
+call taskSave t frame
+call burstBytes 0xf2000000
+p = addr runContext
+p = load64 p 64
+ok = call getEntropy p 16
+if ok == 1 goto start
+call kHalt 126
+return 0
+start:
+call kEnter frame
+return 0
+end
+
+# No worker translation may survive a handoff. This runs with IF clear,
+# PCID and global pages disabled. The single supervisor stack, boot root
+# and code are outside both bank windows. The OUT can only request a turn
+# or retire the active bank, never select or supply an incoming bank.
+proc taskHandoff i
+local p mode code root
+p = addr arena
+mode = load64 p 48
+if mode != 1 goto done
+code = load64 p 64
+if code > 256 goto bad
+code = code + 0xf0000000
+store64 p i 56
+root = addr bootRoot
+call kSwitch root
+call burstBytes code
+# Incoming bank. Reload rather than carry the departing worker's cursor.
+mode = load64 p 48
+if mode != 1 goto bad
+code = load64 p 64
+if code != 0 goto bad
+i = load64 p 56
+done:
+return i
+bad:
+call kHalt 125
+return 0
+end
+
+# Request retirement without calling the scheduler recursively. A PID 1
+# exit returns K_SCHEDULE. A tick or idle expiry already enters the sweep.
+proc kFinish status
+local p mode
+p = addr arena
+mode = load64 p 48
+if mode != 1 goto single
+status = status & 255
+status = status + 1
+store64 p status 64
+return 0
+single:
+call kHalt status
 return 0
 end

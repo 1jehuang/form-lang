@@ -78,22 +78,12 @@ END {
     for(target in edge) if(!(target in start)) reject()
 }
 
-# Quote ordered chunks once, keeping independent symbolic REP counts. The
-# Linux-only singleton rows use MachineEvent's MeRow directly: f/g push/pop
-# flags, y/z unaligned vector load/stack store, n byte stack store.
+# Keep REP counts independent and host flags, XMM and byte slots singleton.
 BEGIN {
     if(quote) {
         split("zero one two three four five six seven",small)
         store["a"]=1; store["b"]=2; store["d"]=4; store["h"]=store["m"]=8
         print "import EffectTape"
-        print "def linuxProject (row : MeRow) (P : EtPredicate) : Prop :="
-        print "  P one (row (fun (a b r w i o j z d u : Nat) => add a r)) (row (fun (a b r w i o j z d u : Nat) => add b w)) (row (fun (a b r w i o j z d u : Nat) => r)) (row (fun (a b r w i o j z d u : Nat) => w)) (row (fun (a b r w i o j z d u : Nat) => i)) (row (fun (a b r w i o j z d u : Nat) => o)) (row (fun (a b r w i o j z d u : Nat) => j)) (row (fun (a b r w i o j z d u : Nat) => z))"
-        print "def linuxCheck (row : MeRow) (rd wr pop push world : Nat) : Prop := forall (P : EtPredicate), linuxProject row P -> P one rd wr pop push zero zero zero world"
-        row["f"]="zero zero zero meWord zero zero zero one meWord zero"
-        row["g"]="zero zero meWord zero zero zero zero one zero meWord"
-        row["y"]="(add meWord meWord) zero zero zero zero zero zero zero zero zero"
-        row["z"]="zero zero zero (add meWord meWord) zero zero zero zero zero zero"
-        row["n"]="zero zero zero one zero zero zero zero zero zero"
     }
 }
 function nat(v) {
@@ -102,7 +92,7 @@ function nat(v) {
 }
 function consume(tag) {
     if(tag=="padding") return
-    if(tag=="end" || tag=="M" || tag in row) {
+    if(tag=="end" || tag=="M" || tag~/^[fgyzn]$/) {
         emit(chunk); chunk=""
         if(tag!="end") emit(tag)
     } else {
@@ -112,22 +102,19 @@ function consume(tag) {
 }
 function emit(t,    n,i,x,r,w,p,s,c,d,literal,k,rd,wr) {
     if(t=="" || uses[t]++) return
-    if(t in row) {
-        p=(t=="g"?8:0); s=(t=="f"?8:(t=="n"?1:(t=="z"?16:0)))
-        print "def linux_" t " : MeRow := meRow " row[t]
-        print "theorem traffic_" t " : linuxCheck linux_" t,nat(t=="y"?16:p),nat(s),nat(p),nat(s),nat(t~/[fg]/),":= fun (P : EtPredicate) (h : linuxProject linux_" t " P) => h"
-        return
-    }
     literal="etNil"; n=length(t)
     for(i=n;i;i--) {
         x=substr(t,i,1); literal="(etCons me_" x " " literal ")"
         if(x~/[1248]/) r+=x
+        if(x=="y") r+=16
+        if(x=="z") s+=16
+        if(x=="n") s++
         if(x=="m") r+=8
         w+=store[x]
-        if(x~/[rtlou]/) p+=8
-        if(x~/[wcpu]/) s+=8
+        if(x~/[rtloug]/) p+=8
+        if(x~/[wcpuf]/) s+=8
         if(x~/[ctjqx]/) c++
-        if(x~/[xZK]/) d++
+        if(x~/[xZKfg]/) d++
     }
     k=(t=="M"?"k":"zero"); rd=nat(r+p); wr=nat(w+s)
     if(t=="M") rd=wr="(add zero k)"

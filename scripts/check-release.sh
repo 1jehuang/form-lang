@@ -12,6 +12,11 @@ work=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-release.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 ./form --rebuild "$work/form"
 cmp form "$work/form"
+python3 -B scripts/check-kernel-head.py "$work/form.isa" bootstrap/term.form
+python3 -B scripts/test-kernel-head.py
+python3 -B scripts/test-form-head.py
+python3 -B scripts/test-form-diagnostics.py
+python3 -B scripts/test-program-bounds.py
 ./form --check FormLang/ReleaseArchitectureControls.form
 ./form --check FormLang/ReleaseAddControls.form
 python3 scripts/test-release-form.py

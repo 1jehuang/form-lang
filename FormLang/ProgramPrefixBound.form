@@ -1,0 +1,34 @@
+import ProgramBoundLaws
+import ProgramWalkLaws
+
+def PrPrefix (limit : Cost) : ProgStep -> Prop :=
+  prStepRec (fun (v : ProgStep) => Prop) Falsity
+    (fun (j : Nat) (t : ProgState) (c : Cost) => prBelow c limit)
+
+theorem prPrefixCharge (a b : Cost) : prBelow a (costAdd a b) :=
+  rixInd (fun (r : RIx) => Le (cget r a) (cget r (costAdd a b)))
+    (le_add_r (cInstr a) (cInstr b)) (le_add_r (cLoad a) (cLoad b))
+    (le_add_r (cStore a) (cStore b)) (le_add_r (cBranch a) (cBranch b))
+    (le_add_r (cFlush a) (cFlush b))
+
+theorem prPrefixPay (cap a : Cost) : forall (v : ProgStep), PrPrefix cap (prPay a v) -> prBelow a cap :=
+  prStepInd (fun (v : ProgStep) => PrPrefix cap (prPay a v) -> prBelow a cap)
+    (fun (h : Falsity) => h (prBelow a cap))
+    (fun (j : Nat) (t : ProgState) (b : Cost) (h : prBelow (costAdd a b) cap) (r : RIx) =>
+      le_trans (cget r a) (cget r (costAdd a b)) (cget r cap) (prPrefixCharge a b r) (h r))
+
+theorem prPrefixExtend (cap : Cost) (f : ProgTransition) : forall (v : ProgStep),
+    PrPrefix cap (prExtend f v) -> PrPrefix cap v :=
+  prStepInd (fun (v : ProgStep) => PrPrefix cap (prExtend f v) -> PrPrefix cap v)
+    (fun (h : Falsity) => h)
+    (fun (j : Nat) (t : ProgState) (a : Cost) => prPrefixPay cap a (f j t))
+
+theorem prPrefix (p : Program) (n i : Nat) (s : ProgState) (j : Nat) (t : ProgState) (c cap : Cost)
+    (run : PwRun (prStep p) n i s j t c) (bound : prBelow c cap) (m : Nat) (early : Le m n) :
+    PrPrefix cap (prWalk p m i s) :=
+  let d := natSub n m;
+  let P := fun (k : Nat) => PrPrefix cap (prWalk p k i s);
+  let full := @eq_symm ProgStep (prWalk p n i s) (prGo j t c) run (PrPrefix cap) bound;
+  let split := @eq_symm Nat (add d m) n (sub_add_le m n early) P full;
+  prPrefixExtend cap (prWalk p d) (prWalk p m i s)
+    (prWalkAppend (prStep p) m d i s (PrPrefix cap) (bn_nat_add_comm d m P split))
