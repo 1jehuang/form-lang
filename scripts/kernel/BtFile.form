@@ -1,0 +1,373 @@
+import BtFilePlan
+system implements EfiProfile
+
+# Single fresh FS_TREE. Scratch s = ctx + 0x34000:
+# name/length, output/cap, fs logical/gen/level, inode, size, covered,
+# previous leaf key pointer (persistent copy at +96), directory inode seen.
+proc bfCopy dst src n
+local v
+# cut loop dst src n
+loop:
+if n == 0 goto done
+v = load8 src
+store8 dst v
+dst = dst + 1
+src = src + 1
+n = n - 1
+goto loop
+done:
+return 1
+end
+
+proc bfDir s p n
+local m x y a b id
+if n < 31 goto bad
+m = load16 p 27
+if m > 255 goto bad
+if m == 0 goto bad
+x = m + 30
+if x != n goto bad
+x = load16 p 25
+if x != 0 goto bad
+x = load64 s 8
+if x != m goto ok
+a = load64 s
+b = p + 30
+# cut compare s p m a b
+compare:
+x = load8 a
+y = load8 b
+if x != y goto ok
+a = a + 1
+b = b + 1
+m = m - 1
+if m != 0 goto compare
+x = load64 s 56
+if x != 0 goto bad
+x = load8 p 29
+if x != 1 goto bad
+x = load8 p 8
+if x != 1 goto bad
+x = load64 p 9
+if x != 0 goto bad
+id = load64 p
+if id <= 256 goto bad
+if id >= 0xffffffffffffff00 goto bad
+store64 s id 56
+ok:
+return 1
+bad:
+return 0
+end
+
+# Keep the entire last partial sector in private scratch. For whole
+# pages, advance only by the length actually mapped, read and copied.
+proc bfBlocks ctx addr dst n
+local x buf
+# cut sector ctx addr dst n
+sector:
+if n < 4096 goto tail
+x = call btRead ctx addr dst n
+if x == 0 goto bad
+if x > n goto bad
+addr = addr + x
+dst = dst + x
+n = n - x
+goto sector
+tail:
+if n == 0 goto ok
+buf = ctx + 0x35000
+x = call btRead ctx addr buf 4096
+if x != 4096 goto bad
+x = call bfCopy dst buf n
+ok:
+return 1
+bad:
+return 0
+end
+
+proc bfExtent s off p n
+local size x left dst addr span delta count ram ctx
+x = load64 s 72
+if x != off goto bad
+size = load64 s 64
+if off >= size goto bad
+if n < 21 goto bad
+x = load32 p 16
+if x != 0 goto bad
+ram = load64 p 8
+dst = load64 s 16
+dst = dst + off
+x = load8 p 20
+if x == 0 goto inline
+if x != 1 goto bad
+if n != 53 goto bad
+addr = load64 p 21
+span = load64 p 29
+delta = load64 p 37
+count = load64 p 45
+if addr == 0 goto bad
+if count == 0 goto bad
+if span != ram goto bad
+if delta >= span goto bad
+x = span - delta
+if count > x goto bad
+x = addr + span
+if x < addr goto bad
+x = addr | span
+x = x | delta
+x = x | count
+x = x & 4095
+if x != 0 goto bad
+addr = addr + delta
+left = size - off
+if count <= left goto read
+x = count - left
+if x >= 4096 goto bad
+count = left
+# cut read s addr dst count off
+read:
+ctx = s - 0x34000
+x = call bfBlocks ctx addr dst count
+if x != 1 goto bad
+x = off + count
+store64 s x 72
+return 1
+inline:
+if off != 0 goto bad
+if ram != size goto bad
+x = size + 21
+if n != x goto bad
+p = p + 21
+x = call bfCopy dst p size
+store64 s size 72
+return 1
+bad:
+return 0
+end
+
+proc bfItem s owner key p n
+local id kind off x
+id = load64 key
+kind = load8 key 8
+off = load64 key 9
+if owner == 5 goto fs
+if id != 5 goto ok
+if kind != 132 goto ok
+if off != 0 goto bad
+if n != 439 goto bad
+x = load64 p 168
+if x != 256 goto bad
+x = load64 p 176
+if x == 0 goto bad
+store64 s x 32
+x = load64 p 160
+store64 s x 40
+x = load8 p 238
+store64 s x 48
+return 1
+fs:
+if id != 256 goto file
+if kind == 84 goto dir
+if kind != 1 goto ok
+if off != 0 goto bad
+if n != 160 goto bad
+x = load32 p 52
+x = x & 61440
+if x != 16384 goto bad
+store64 s 1 88
+return 1
+dir:
+x = call bfDir s p n
+return x
+file:
+x = load64 s 56
+if x == 0 goto ok
+if id != x goto ok
+if kind == 108 goto extent
+if kind != 1 goto ok
+if off != 0 goto bad
+if n != 160 goto bad
+x = load32 p 52
+x = x & 61440
+if x != 32768 goto bad
+x = load32 p 40
+if x == 0 goto bad
+x = load64 p 16
+if x == 0 goto bad
+id = load64 s 24
+if x > id goto bad
+store64 s x 64
+return 1
+extent:
+x = call bfExtent s off p n
+return x
+ok:
+return 1
+bad:
+return 0
+end
+
+# 0 less, 1 equal, 2 greater (packed unsigned disk keys).
+proc bfOrder a b
+local x y
+x = load64 a
+y = load64 b
+if x < y goto less
+if x > y goto more
+x = load8 a 8
+y = load8 b 8
+if x < y goto less
+if x > y goto more
+x = load64 a 9
+y = load64 b 9
+if x < y goto less
+if x > y goto more
+return 1
+less:
+return 0
+more:
+return 2
+end
+
+proc bfLeaf s owner base count
+local key floor limit prev x off n p
+floor = count * 25
+limit = 16283
+key = base
+# cut item s owner base count key floor limit
+item:
+prev = load64 s 80
+if prev == 0 goto first
+x = call bfOrder prev key
+if x != 0 goto bad
+first:
+prev = s + 96
+x = call bfCopy prev key 17
+store64 s prev 80
+off = load32 key 17
+n = load32 key 21
+if off < floor goto bad
+x = off + n
+if x != limit goto bad
+p = base + off
+x = call bfItem s owner key p n
+if x != 1 goto bad
+limit = off
+key = key + 25
+count = count - 1
+if count != 0 goto item
+return 1
+bad:
+return 0
+end
+
+# Iterative depth-first walk. Each ancestor saves the unvisited key
+# pointers and a remaining count, in one 16 KiB frame at +0x36000.
+proc bfWalk ctx owner addr gen level
+local s frame fuel parent node count base x ptr
+if level > 7 goto bad
+s = ctx + 0x34000
+store64 s 0 80
+frame = ctx + 0x36000
+parent = 0
+fuel = 1024
+# cut visit ctx owner addr gen level s frame parent fuel
+visit:
+if fuel == 0 goto bad
+fuel = fuel - 1
+node = call btNode ctx addr gen level owner
+if node == 0 goto bad
+count = load32 node 96
+if count == 0 goto bad
+base = node + 101
+if parent == 0 goto root
+x = call bfOrder parent base
+if x != 1 goto bad
+root:
+if level == 0 goto leaf
+if count > 493 goto bad
+store64 frame count
+ptr = frame + 16
+store64 frame ptr 8
+x = count * 33
+x = call bfCopy ptr base x
+frame = frame + 16384
+level = level - 1
+goto next
+leaf:
+if count > 651 goto bad
+x = call bfLeaf s owner base count
+if x != 1 goto bad
+# cut next ctx owner level s frame fuel
+next:
+x = ctx + 0x36000
+if frame == x goto done
+ptr = frame - 16384
+count = load64 ptr
+if count == 0 goto pop
+parent = load64 ptr 8
+count = count - 1
+store64 ptr count
+x = parent + 33
+store64 ptr x 8
+addr = load64 parent 17
+gen = load64 parent 25
+goto visit
+pop:
+frame = ptr
+level = level + 1
+goto next
+done:
+return 1
+bad:
+return 0
+end
+
+proc btFile ctx name namelen dst cap
+local s x addr gen level i
+if cap == 0 goto bad
+if cap > 0x4000000 goto bad
+if namelen == 0 goto bad
+if namelen > 255 goto bad
+x = load64 ctx 56
+if x != 16384 goto bad
+s = ctx + 0x34000
+store64 s name
+store64 s namelen 8
+store64 s dst 16
+store64 s cap 24
+store64 s 0 32
+store64 s 0 56
+store64 s 0 64
+store64 s 0 72
+store64 s 0 88
+i = name
+# cut component ctx s i namelen
+component:
+x = load8 i
+if x == 0 goto bad
+if x == 47 goto bad
+i = i + 1
+namelen = namelen - 1
+if namelen != 0 goto component
+addr = load64 ctx 32
+gen = load64 ctx 40
+level = load64 ctx 48
+x = call bfWalk ctx 1 addr gen level
+if x != 1 goto bad
+addr = load64 s 32
+if addr == 0 goto bad
+gen = load64 s 40
+level = load64 s 48
+x = call bfWalk ctx 5 addr gen level
+if x != 1 goto bad
+x = load64 s 88
+if x != 1 goto bad
+x = load64 s 64
+i = load64 s 72
+if i != x goto bad
+return x
+bad:
+return 0
+end

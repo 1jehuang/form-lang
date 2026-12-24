@@ -29,7 +29,9 @@ function quoteTape(t,   key,name,literal,n,i,x,r,w,p,s,a,b,c,d,k,rep,rd,wr,out) 
         if (x=="C") s+=2
         if (x~/[wcpPuA]/) s+=8
         if (x=="I") a++
+        if (x=="3") a+=4
         if (x=="U") b++
+        if (x=="5") b+=2
         if (x=="V") b+=4
         if (x~/[ctjqxXLAJk]/) c++
         if (x~/[DTxXHZLAKJEk]/) d++
@@ -70,7 +72,7 @@ $0=="local instructions per visit:" { exit }
 $1=="machine" {
     if (proc || NF!=4 || !sub(/^module=/,"",$2) || !dec($2) || $2+0<=last+0 ||
         !sub(/^sha256=/,"",$3) || length($3)!=64 || $3!~/^[0-9a-f]+$/ ||
-        !sub(/^effects=/,"",$4) || $4!~/^[irw1248abdhctplsjqveoPmuDTFGYMBQROIUVxXHZLAKJSNWCEk]+$/) fail("invalid machine")
+        !sub(/^effects=/,"",$4) || $4!~/^[irw1248abdhctplsjqveoPmuDTFGYMBQROIUVxXHZLAKJSNWCEk35]+$/) fail("invalid machine")
     last=$2; size[last]=length($4); raw+=size[last]; chunk=""
     for (j=1;j<=size[last];j++) {
         tag=substr($4,j,1)

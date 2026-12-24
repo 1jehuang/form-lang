@@ -1,0 +1,98 @@
+import Words
+
+def Plan_nvEncode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p q k slba : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let ok := ret one;
+  let data := write64 p (lit 0x18) (plus q (lit 0x5000));
+  let ns := write32 p (lit 0x4) one;
+  let cdw := write32 p (lit 0x28);
+  let op := write32 p z;
+  let controller := op (lit 0x6) (data (cdw one ok));
+  let namespaceCmd := op (lit 0x6) (ns (data ok));
+  let queues := op (lit 0x9) (cdw (lit 0x7) ok);
+  let create := fun (page flags : V) => write64 p (lit 0x18) (plus q page)
+    (cdw (lit 0xf0001) (write32 p (lit 0x2c) flags ok));
+  let cq := op (lit 0x5) (create (lit 0x4000) one);
+  let sq := op one (create (lit 0x3000) (lit 0x10001));
+  let readCmd := op (lit 0x2) (ns (data (write64 p (lit 0x28) slba
+    (write32 p (lit 0x30) (lit 0x7) ok))));
+  let extent := op (lit 0x2) (ns
+    (write64 p (lit 0x18) (plus q (lit 0x30000))
+      (write64 p (lit 0x20) (plus q (lit 0x40000))
+        (write64 p (lit 0x28) slba (write32 p (lit 0x30) (lit 0x7f) ok)))));
+  let select := eq k z controller (eq k one namespaceCmd (eq k (lit 0x2) queues
+    (eq k (lit 0x3) cq (eq k (lit 0x4) sq (eq k (lit 0x6) extent (eq k (lit 0x5) readCmd (ret z)))))));
+  let clear := fun (off : V) => write64 p off z;
+  clear z (clear (lit 0x8) (clear (lit 0x10) (clear (lit 0x18)
+    (clear (lit 0x20) (clear (lit 0x28) (clear (lit 0x30) (clear (lit 0x38) select)))))))
+
+def Plan_nvWait (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fence yield : (V -> R) -> R) (loop : V -> V -> V -> V -> R)
+    (entry phase dw : V) : R :=
+  loop entry (shl phase (lit 0x10)) dw (lit 0xf4240)
+
+def Plan_nvWait_poll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fence yield : (V -> R) -> R) (loop : V -> V -> V -> V -> R)
+    (entry phase dw left : V) : R :=
+  let fail := ret (lit 0x0);
+  let remaining := sat left (lit 0x1);
+  let retry := yield (fun (ignored : V) => eq remaining (lit 0x0) fail (loop entry phase dw remaining));
+  let matchHead := fence (fun (u : V) => read32 entry (lit 0x8) (fun (head : V) =>
+    eq head dw (ret (lit 0x1)) fail));
+  read32 entry (lit 0xc) (fun (status : V) =>
+    eq (band status (lit 0x10000)) phase (eq status phase matchHead fail) retry)
+
+def Plan_nvSubmit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (encode : V -> V -> V -> V -> (V -> R) -> R) (fence : (V -> R) -> R)
+    (wait : V -> V -> V -> (V -> R) -> R) (start : V -> V -> V -> V -> R)
+    (ctx kind lba : V) : R :=
+  let readKind := lit 0x5;
+  let route := start ctx kind lba;
+  lt (lit 0x6) kind (ret (lit 0x0)) (lt kind readKind (route (lit 0x0)) (route (lit 0x1)))
+
+def Plan_nvSubmit_start (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (encode : V -> V -> V -> V -> (V -> R) -> R) (fence : (V -> R) -> R)
+    (wait : V -> V -> V -> (V -> R) -> R) (start : V -> V -> V -> V -> R)
+    (ctx kind lba id : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let ok := ret (lit 0x1);
+  let q := plus ctx (lit 0x80000);
+  let state := plus q (shl id (lit 0x4));
+  let pages := plus q (shl id (lit 0xd));
+  read64 state (lit 0x8) (fun (slot : V) => read64 state (lit 0x10) (fun (phase : V) =>
+  read64 q z (fun (bar : V) =>
+    let sq := plus (plus pages (lit 0x1000)) (shl slot (lit 0x6));
+    let cq := plus (plus pages (lit 0x2000)) (shl slot (lit 0x4));
+    let next := band (plus slot (lit 0x1)) (lit 0xf);
+    let expected := bor (shl id (lit 0x10)) next;
+    let ring := write32 (plus bar (shl id (lit 0x3)));
+    let sync := fun (r : R) => fence (fun (u : V) => r);
+    let advance := write64 state (lit 0x8) next (eq next z
+      (write64 state (lit 0x10) (bxor phase (lit 0x1)) ok) ok);
+    let consume := sync (ring (lit 0x1004) next (sync advance));
+    let poll := wait cq phase expected (fun (v : V) => eq v z fail consume);
+    let publish := sync (ring (lit 0x1000) next (sync poll));
+    encode sq q kind lba (fun (v : V) => eq v z fail publish))))

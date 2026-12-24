@@ -25,6 +25,15 @@ machine movl $1,%eax
 machine cpuid
 machine testl $0x40000000,%ecx
 machine jz efiUnsupported
+# CPUID 40000000: this test image must not enter the physical boot path.
+machine movl $0x40000000,%eax
+machine cpuid
+machine cmpl $0x54474354,%ebx
+machine jne efiUnsupported
+machine cmpl $0x43544743,%ecx
+machine jne efiUnsupported
+machine cmpl $0x47435447,%edx
+machine jne efiUnsupported
 machine movl $0x80000000,%eax
 machine cpuid
 machine cmpl $0x80000001,%eax
@@ -125,3 +134,56 @@ machine .balign 8
 machine efiGdt:
 # Set both accessed bits ahead of time: the firmware maps .text read-only.
 machine .quad 0,0x00cf9b000000ffff,0x00cf93000000ffff
+
+# Post-exit only. Zero one page-aligned 1 MiB context below the archive.
+machine .globl fk_1_efiQuiet
+machine fk_1_efiQuiet:
+machine cli
+machine cld
+machine xorl %eax,%eax
+machine movl $131072,%ecx
+machine rep stosq
+machine ret
+
+# PCI config mechanism 1. Only Q35 bus 0 slot 5 function 0, and writes
+# only to Command: memory decode, INTx disable and the requested BME bit.
+machine .globl fk_1_nvConfig
+machine fk_1_nvConfig:
+machine movl %edi,%eax
+machine andl $0xfc,%eax
+machine orl $0x80002800,%eax
+machine movl $0xcf8,%edx
+machine outl %eax,%dx
+machine movl $0xcfc,%edx
+machine inl %dx,%eax
+machine ret
+machine .globl fk_1_nvCommand
+machine fk_1_nvCommand:
+machine movl $0x80002804,%eax
+machine movl $0xcf8,%edx
+machine outl %eax,%dx
+machine movl %edi,%eax
+machine andl $4,%eax
+machine orl $0x402,%eax
+machine movl $0xcfc,%edx
+machine outw %ax,%dx
+machine ret
+# Cooperative wait between unsuccessful CQ polls. Let TCG run IO even
+# on a single simulated processor without spinning through the deadline.
+machine .globl fk_0_nvYield
+machine fk_0_nvYield:
+machine pause
+machine ret
+machine .globl fk_0_nvFence
+machine fk_0_nvFence:
+machine mfence
+machine ret
+
+# Terminal post-exit error. The single-byte code cannot decode as a
+# supervisor success frame. There is never a return to a firmware caller.
+machine .globl fk_1_efiFail
+machine fk_1_efiFail:
+machine movl %edi,%eax
+machine outb %al,$0xe9
+machine outb %al,$0xf4
+machine jmp fk_0_efiStop

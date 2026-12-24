@@ -1,0 +1,54 @@
+import RootPlan
+system implements EfiProfile
+# Disk and controller trust boundary: one disposable QEMU namespace, no
+# media writes or firmware services. The first stage has copied only the
+# expected SHA-256, length, and flat supervisor. The archive itself must
+# come from the selected Btrfs root. A failure is terminal, not a fallback.
+proc rootLoad base
+local ctx bar ok path module limit n size expected
+ctx = base + 0x11000
+call efiQuiet ctx
+bar = call nvBar
+if bar == 0 goto device
+call nvCommand 4
+ok = call nvEnable ctx bar
+if ok != 1 goto controller
+ok = call nvSetup ctx
+if ok != 1 goto namespace
+ok = call rootPart ctx
+if ok != 1 goto partition
+ok = call btOpen ctx
+if ok != 1 goto filesystem
+path = ctx + 0x86000
+store64 path 0x647274696e69
+module = base + 0x111000
+limit = load32 base 68
+n = limit - module
+if n == 0 goto file
+if n > 0x4000000 goto file
+size = call btFile ctx path 6 module n
+if size != n goto file
+ok = call nvOff bar
+if ok != 1 goto stop
+call nvCommand 0
+expected = base + 128
+ok = call rootMatch ctx module n expected
+if ok != 1 goto digest
+return 0
+device:
+return 65
+controller:
+return 66
+namespace:
+return 67
+partition:
+return 68
+filesystem:
+return 69
+file:
+return 70
+stop:
+return 71
+digest:
+return 72
+end

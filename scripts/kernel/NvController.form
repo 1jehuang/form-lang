@@ -1,0 +1,231 @@
+import NvPlan
+system implements EfiProfile
+# Q35 TCG fixture only. Identity-mapped, coherent DMA, UC BAR, sole owner
+# after ExitBootServices. No MSI/MSI-X, INTx disabled at PCI Command.
+# PCIe Transport 1.0c: BAR0/CAP/CC/CSTS/AQA/ASQ/ACQ and doorbells.
+# Base 2.0e + NVM 1.0e. Poll limits reject slow devices, not cycle bounds.
+# Context: private aligned 1 MiB below 3 GiB. Final 512 KiB reserved for
+# boot IO/hash. Never enter the supervisor with live DMA or on any error.
+
+# Reject a different controller, class, BAR kind or aperture before any
+# PCI write. Only the designated QEMU slot is addressable by nvConfig.
+proc nvBar
+local value lo hi bar
+value = call nvConfig 0
+if value != 0x00101b36 goto bad
+value = call nvConfig 8
+value = value >> 8
+if value != 0x010802 goto bad
+lo = call nvConfig 16
+hi = call nvConfig 20
+value = lo & 0x1fff
+if value != 4 goto bad
+bar = hi << 32
+bar = bar | lo
+bar = bar - 4
+if bar < 0xc0000000 goto bad
+if bar > 0x7fffffffe000 goto bad
+return bar
+bad:
+return 0
+end
+
+proc nvReady bar want
+local left state
+left = 1000000
+poll:
+state = load32 bar 28
+state = state & 3
+if state == want goto ok
+if state >= 2 goto bad
+left = left - 1
+if left != 0 goto poll
+bad:
+return 0
+ok:
+return 1
+end
+
+proc nvOff bar
+local cc ok
+cc = load32 bar 20
+cc = cc & 0xfffffffe
+store32 bar cc 20
+ok = call nvReady bar 0
+return ok
+end
+
+# Initialize two 16-entry queues on zeroed private pages. 4 KiB pages,
+# NVM command set, SQE=64 B/CQE=16 B. Completion phase starts at one.
+proc nvEnable ctx bar
+local cap part q p ok
+cap = load64 bar
+part = cap & 65535
+if part < 15 goto bad
+part = cap >> 32
+part = part & 15
+if part != 0 goto bad
+part = cap >> 48
+part = part & 15
+if part != 0 goto bad
+part = cap & 0x2000000000
+if part == 0 goto bad
+ok = call nvOff bar
+if ok == 0 goto bad
+q = ctx + 0x80000
+store64 q bar
+store64 q 1 16
+store64 q 1 32
+store32 bar 0xffffffff 12
+store32 bar 0x000f000f 36
+p = q + 4096
+store64 bar p 40
+p = q + 8192
+store64 bar p 48
+call nvFence
+store32 bar 0x00460001 20
+ok = call nvReady bar 1
+return ok
+bad:
+return 0
+end
+
+# NSID 1. Format from Identify Namespace, not an assumption that the
+# transfer size, LBADS or metadata match the drive used for testing.
+proc nvSize data
+local count fmt n slot bytes
+count = load64 data
+if count < 2048 goto bad
+if count > 0x8000000000000 goto bad
+n = load64 data 8
+if n != count goto bad
+fmt = load8 data 26
+if fmt >= 16 goto bad
+n = load8 data 25
+if fmt > n goto bad
+n = load8 data 29
+if n != 0 goto bad
+slot = fmt * 4
+slot = data + slot
+n = load16 slot 128
+if n != 0 goto bad
+n = load8 slot 130
+if n != 9 goto bad
+bytes = count << 9
+return bytes
+bad:
+return 0
+end
+
+proc nvList ctx
+local list page
+list = ctx + 0xc0000
+page = ctx + 0xb1000
+store64 list page 0
+page = ctx + 0xb2000
+store64 list page 8
+page = ctx + 0xb3000
+store64 list page 16
+page = ctx + 0xb4000
+store64 list page 24
+page = ctx + 0xb5000
+store64 list page 32
+page = ctx + 0xb6000
+store64 list page 40
+page = ctx + 0xb7000
+store64 list page 48
+page = ctx + 0xb8000
+store64 list page 56
+page = ctx + 0xb9000
+store64 list page 64
+page = ctx + 0xba000
+store64 list page 72
+page = ctx + 0xbb000
+store64 list page 80
+page = ctx + 0xbc000
+store64 list page 88
+page = ctx + 0xbd000
+store64 list page 96
+page = ctx + 0xbe000
+store64 list page 104
+page = ctx + 0xbf000
+store64 list page 112
+return 1
+end
+
+proc nvSetup ctx
+local ok data x bytes
+data = ctx + 0x85000
+ok = call nvSubmit ctx 0 0
+if ok != 1 goto bad
+x = load16 data
+if x != 0x1b36 goto bad
+x = load64 data 4
+x = x & 0xffffffffffffff
+if x != 0x4743544d524f46 goto bad
+# Identify Controller MDTS in units of the minimum memory page. A zero
+# field imposes no limit. Reject a device unable to issue all 16 pages.
+x = load8 data 77
+if x == 0 goto capable
+if x < 4 goto bad
+capable:
+ok = call nvList ctx
+if ok != 1 goto bad
+x = load32 data 516
+if x == 0 goto bad
+ok = call nvSubmit ctx 1 0
+if ok != 1 goto bad
+bytes = call nvSize data
+if bytes == 0 goto bad
+ok = call nvSubmit ctx 2 0
+if ok != 1 goto bad
+ok = call nvSubmit ctx 3 0
+if ok != 1 goto bad
+ok = call nvSubmit ctx 4 0
+if ok != 1 goto bad
+store64 ctx bytes
+store64 ctx bytes 16
+return 1
+bad:
+return 0
+end
+
+# A fixed choice of two private DMA areas. Selection can only narrow
+# [0, full). Check size here, not just in the filesystem caller. An IO
+# error is terminal, never a reason to submit another request.
+proc diskWindow ctx off dst bytes
+local length start full room sum x lba ok page kind
+length = load64 ctx
+start = load64 ctx 8
+full = load64 ctx 16
+if start > full goto bad
+room = full - start
+if length > room goto bad
+if off > length goto bad
+room = length - off
+if room < bytes goto bad
+x = start | off
+x = x & 4095
+if x != 0 goto bad
+sum = start + off
+lba = sum >> 9
+kind = 5
+page = ctx + 0x85000
+if bytes == 4096 goto read
+if bytes != 65536 goto bad
+kind = 6
+page = ctx + 0xb0000
+read:
+ok = call nvSubmit ctx kind lba
+if ok != 1 goto bad
+call efiCopy dst page bytes
+return 1
+bad:
+return 0
+end
+
+proc diskRead ctx off dst
+local ok
+ok = call diskWindow ctx off dst 4096
+return ok
+end

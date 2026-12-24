@@ -85,8 +85,9 @@ class RawFootprint(unittest.TestCase):
                            stdout=subprocess.DEVNULL)
             data = out.read_bytes()
         row = quote(EFI, data)
-        self.assertEqual(row['tape'], 'pppSiieiqKiqiKiqiKiqiKiiq8iicjiSoootSiiiAStSeeeewASt'
-                         'iiMtKHjKiiepCESpepkiKKKKiKiKiKiiJ')
+        self.assertEqual(row['tape'], 'pppSiieiqKiqiKiqiKiqiqiqiKiqiKiiq8iicjiSoootSiiiAStSeeeewASt'
+                         'iiMtKHjKiiepCESpepkiKKKKiKiKiKiiJ'
+                         'KiiiQtiiiiVi3tiiViiii5tKtKtiUUj')
         self.assertTrue(packed(row).endswith(b'\0efiLoad\0004\0'))
         for old, new in [(b'pushw $23', b'pushq $23'), (b'lretq', b'ret'),
                          (b'lgdt (%rsp)', b'lgdt 8(%rsp)'), (b'.code32', b'.code64'),
@@ -96,6 +97,10 @@ class RawFootprint(unittest.TestCase):
             self.assertIn(old, data)
             with self.subTest(old=old), self.assertRaises(ValueError):
                 quote(EFI, data.replace(old, new))
+        with self.assertRaisesRegex(ValueError, 'unexpected .*movl'):
+            quote(EFI, data.replace(b'movl $0xcfc,%edx', b'movl $0xcfd,%edx'))
+        with self.assertRaisesRegex(ValueError, 'changed EFI assembly'):
+            quote(EFI, data.replace(b'outw %ax,%dx', b'outl %eax,%dx'))
         self.assertEqual(quote(EFI, data), row)
 
     def test_bank_binding(self):

@@ -1,0 +1,299 @@
+import Words
+
+# CRC state is a zero-extended reflected remainder.
+
+def Plan_gptOctet (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> R)
+    (x poly : V) : R :=
+  jump x poly (lit 0x8)
+
+def Plan_gptOctet_step (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> R)
+    (x poly i : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let y := bxor (shr x one) (mul (band x one) poly);
+  let left := sat i one;
+  eq left z (ret y) (jump y poly left)
+
+def Plan_rootCrc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (oct : V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> R)
+    (ptr n poly : V) : R :=
+  jump ptr n poly (lit 0xffffffff)
+
+def Plan_rootCrc_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (oct : V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> R)
+    (ptr n poly crc : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  eq n z (ret (bxor crc (lit 0xffffffff))) (
+  read8 ptr z (fun (b : V) => oct (bxor crc b) poly (fun (v : V) =>
+    jump (plus ptr one) (sat n one) poly v)))
+
+def Plan_gptZero (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> R)
+    (p n : V) : R :=
+  jump p n
+
+def Plan_gptZero_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> R)
+    (p n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let stride := lit 0x4;
+  let left := sat n stride;
+  read32 p z (fun (x : V) => eq x z
+    (eq left z (ret one) (jump (plus p stride) left)) bad)
+
+def Plan_gptEqual (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> R)
+    (a b n : V) : R :=
+  jump a b n
+
+def Plan_gptEqual_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> R)
+    (a b n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let stride := lit 0x8;
+  let left := sat n stride;
+  read64 a z (fun (x : V) => read64 b z (fun (y : V) => eq x y
+    (eq left z (ret one) (jump (plus a stride) (plus b stride) left)) bad))
+
+def Plan_gptProtect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (zeroes : V -> V -> (V -> R) -> R)
+    (p last : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let field := fun (rd : V -> V -> (V -> R) -> R) (offset value : V) (k : R) =>
+    rd p offset (fun (x : V) => eq x value k bad);
+  let tail := fun (count : V) => field read32 (lit 0x1ca) count (
+    field read16 (lit 0x1fe) (lit 0xaa55) (
+    zeroes (plus p (lit 0x1ce)) (lit 0x30) (fun (v : V) => ret v)));
+  field read32 (lit 0x1b8) z (
+  field read16 (lit 0x1bc) z (
+  field read64 (lit 0x1be) (lit 0xffffffee00020000) (
+  field read32 (lit 0x1c6) one (
+  lt last (lit 0x100000000) (tail last) (tail (lit 0xffffffff))))))
+
+def Plan_gptHeader (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (zeroes : V -> V -> (V -> R) -> R)
+    (crc : V -> V -> V -> (V -> R) -> R)
+    (h here twin table last : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let field := fun (offset value : V) (k : R) =>
+    read64 h offset (fun (x : V) => eq x value k bad);
+  let bytes := lit 0x5c;
+  let rest := zeroes (plus h bytes) (lit 0x1a4) (fun (v : V) => ret v);
+  let shape := field (lit 0x48) table (field (lit 0x50) (lit 0x8000000080) rest);
+  let guid := read64 h (lit 0x38) (fun (a : V) => read64 h (lit 0x40) (fun (b : V) =>
+    eq (bor a b) z bad shape));
+  let bounds := field (lit 0x18) here (field (lit 0x20) twin (
+    field (lit 0x28) (lit 0x22) (field (lit 0x30) (sat last (lit 0x21)) guid)));
+  let reserved := read32 h (lit 0x14) (fun (v : V) => eq v z bounds bad);
+  let at := lit 0x10;
+  field z (lit 0x5452415020494645) (field (lit 0x8) (lit 0x5c00010000) (
+    read32 h at (fun (saved : V) => write32 h at z (
+    crc h bytes (lit 0xedb88320) (fun (actual : V) => eq actual saved reserved bad)))))
+
+def Plan_gptTables (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (same : V -> V -> V -> (V -> R) -> R)
+    (crc : V -> V -> V -> (V -> R) -> R)
+    (h k a b : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let check := fun (arr hdr : V) (next : R) =>
+    crc arr (lit 0x4000) (lit 0xedb88320) (fun (sum : V) =>
+    read32 hdr (lit 0x58) (fun (saved : V) => eq sum saved next bad));
+  let compare := same a b (lit 0x4000) (fun (v : V) => ret v);
+  same (plus h (lit 0x38)) (plus k (lit 0x38)) (lit 0x10) (fun (v : V) =>
+    eq v z bad (check a h (check b k compare)))
+
+def Plan_gptDistinct (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (same : V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> R)
+    (a p lo hi : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let u := plus p (lit 0x10);
+  read64 u z (fun (x : V) => read64 u (lit 0x8) (fun (y : V) =>
+    eq (bor x y) z bad (jump a p lo hi u)))
+
+def Plan_gptDistinct_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (same : V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> R)
+    (a p lo hi u : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let advance := jump (plus a (lit 0x80)) p lo hi u;
+  let after := read64 a (lit 0x20) (fun (start : V) => lt hi start advance bad);
+  let disjoint := read64 a (lit 0x28) (fun (stop : V) => lt stop lo advance after);
+  eq a p (ret one) (same u (plus a (lit 0x10)) (lit 0x10) (fun (v : V) => eq v z disjoint bad))
+
+def Plan_gptSelect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (distinct : V -> V -> V -> V -> (V -> R) -> R)
+    (zeroes : V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> R)
+    (a limit : V) : R :=
+  let z := lit 0x0;
+  jump a limit a (plus a (lit 0x4000)) z z
+
+def Plan_gptSelect_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (distinct : V -> V -> V -> V -> (V -> R) -> R)
+    (zeroes : V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> R)
+    (a limit p stop root esp : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let stride := lit 0x80;
+  let advance := jump a limit (plus p stride) stop;
+  let skip := advance root esp;
+  let unused := zeroes p stride (fun (ok : V) => eq ok z bad skip);
+  let aligned := fun (lo hi : V) =>
+    let mask := lit 0x7;
+    eq root z (eq (band lo mask) z (eq (band hi mask) mask (advance p esp) bad) bad) bad;
+  let classify := fun (x y lo hi : V) =>
+    let systemPart := eq x (lit 0x11d2f81fc12a7328)
+      (eq y (lit 0x3bc93ec9a0004bba) (eq esp z (advance root p) bad) skip) skip;
+    eq x (lit 0x4db1e8cd4f68bce3) (eq y (lit 0x9b784f9cafbe796) (aligned lo hi) skip) systemPart;
+  let occupied := fun (x y : V) =>
+    read64 p (lit 0x20) (fun (lo : V) => read64 p (lit 0x28) (fun (hi : V) =>
+    lt lo (lit 0x22) bad (lt hi lo bad (lt limit hi bad (
+    distinct a p lo hi (fun (ok : V) => eq ok z bad (
+    read64 p (lit 0x30) (fun (flags : V) => eq flags z (classify x y lo hi) bad))))))));
+  eq p stop (eq esp z bad (ret root)) (
+    read64 p z (fun (x : V) => read64 p (lit 0x8) (fun (y : V) =>
+    eq (bor x y) z unused (occupied x y))))
+
+def Plan_gptWindow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (disk : V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> R)
+    (ctx off dst : V) : R :=
+  jump ctx off dst (lit 0x5)
+
+def Plan_gptWindow_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (disk : V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> R)
+    (ctx off dst left : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let page := lit 0x1000;
+  let n := sat left one;
+  let again := jump ctx (plus off page) (plus dst page) n;
+  disk ctx off dst (fun (ok : V) => eq ok one (eq n z (ret one) again) bad)
+
+def Plan_rootPart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (header : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (protect : V -> V -> (V -> R) -> R)
+    (select : V -> V -> (V -> R) -> R)
+    (tables : V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> (V -> R) -> R)
+    (ctx : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let sectorBits := lit 0x9;
+  let front := plus ctx (lit 0x70000);
+  let back := plus ctx (lit 0x75000);
+  let h := plus front (lit 0x200);
+  let k := plus back (lit 0x4e00);
+  let a := plus front (lit 0x400);
+  let b := plus back (lit 0xe00);
+  let publish := fun (p : V) => eq p z bad (
+    read64 p (lit 0x20) (fun (lo : V) => read64 p (lit 0x28) (fun (hi : V) =>
+    write64 ctx z (shl (plus (sat hi lo) one) sectorBits) (
+    write64 ctx (lit 0x8) (shl lo sectorBits) (ret one)))));
+  let guard := fun (next : R) (ok : V) => eq ok z bad next;
+  read64 ctx (lit 0x10) (fun (size : V) =>
+  let last := sat (shr size sectorBits) one;
+  let choose := select a (sat last (lit 0x21)) publish;
+  let arrays := tables h k a b (guard choose);
+  let backup := header k last one (sat last (lit 0x20)) last (guard arrays);
+  let primary := header h one last (lit 0x2) last (guard backup);
+  let pmbr := protect front last (guard primary);
+  let tail := window ctx (sat size (lit 0x5000)) back (guard pmbr);
+  let fetch := window ctx z front (guard tail);
+  lt size (lit 0xa000) bad (lt (lit 0x1000000000000000) size bad (
+  eq (band size (lit 0xfff)) z (
+    read64 ctx z (fun (len : V) => eq len size (
+    read64 ctx (lit 0x8) (fun (start : V) => eq start z fetch bad)) bad)) bad)))

@@ -1,0 +1,145 @@
+import NvQueuePlan
+system implements EfiProfile
+# NVMe Base 2.0e, PCIe transport 1.0c, NVM command set 1.0e.
+# Q35 x86_64 TCG 00:05.0 1b36:0010 after ExitBootServices. Caller owns
+# low page-aligned zeroed MiB, coherent identity DMA, uncached aligned
+# 8 KiB BAR, DSTRD=0 MQES>=15 MPS=4096, no interrupts or concurrency.
+# Ready ASQ/ACQ and both next/phase pairs initialized to 0/1. Submit
+# 0..4 once in order then only checked NS1 reads (8 or 128 x 512, no metadata).
+# CID zero is unique while outstanding. Any failure requires terminal halt.
+proc nvEncode p q kind lba
+local ptr
+store64 p 0 0
+store64 p 0 8
+store64 p 0 16
+store64 p 0 24
+store64 p 0 32
+store64 p 0 40
+store64 p 0 48
+store64 p 0 56
+ptr = q + 0x5000
+if kind == 0 goto ctrl
+if kind == 1 goto ns
+if kind == 2 goto feat
+if kind == 3 goto cq
+if kind == 4 goto sq
+if kind == 6 goto extent
+if kind != 5 goto bad
+store32 p 2 0
+store32 p 1 4
+store64 p ptr 24
+store64 p lba 40
+store32 p 7 48
+return 1
+extent:
+# The 15 list entries and PRP1 cover only the dedicated 64 KiB bounce
+# region. Never give a file offset or a caller-supplied address to DMA.
+store32 p 2 0
+store32 p 1 4
+ptr = q + 0x30000
+store64 p ptr 24
+ptr = q + 0x40000
+store64 p ptr 32
+store64 p lba 40
+store32 p 127 48
+return 1
+ctrl:
+store32 p 6 0
+store64 p ptr 24
+store32 p 1 40
+return 1
+ns:
+store32 p 6 0
+store32 p 1 4
+store64 p ptr 24
+return 1
+feat:
+store32 p 9 0
+store32 p 7 40
+return 1
+cq:
+ptr = q + 0x4000
+store32 p 5 0
+store64 p ptr 24
+store32 p 0xf0001 40
+store32 p 1 44
+return 1
+sq:
+ptr = q + 0x3000
+store32 p 1 0
+store64 p ptr 24
+store32 p 0xf0001 40
+store32 p 0x10001 44
+return 1
+bad:
+return 0
+end
+
+proc nvWait entry phase dw
+local left v tag
+left = 1000000
+phase = phase << 16
+poll:
+v = load32 entry 12
+tag = v & 65536
+if tag == phase goto ready
+call nvYield
+left = left - 1
+if left != 0 goto poll
+return 0
+ready:
+if v != phase goto bad
+call nvFence
+v = load32 entry 8
+if v != dw goto bad
+return 1
+bad:
+return 0
+end
+
+proc nvSubmit ctx kind lba
+local q id state slot phase off p entry next dw bar ok
+if kind > 6 goto bad
+id = 0
+if kind < 5 goto start
+id = 1
+start:
+q = ctx + 0x80000
+off = id << 4
+state = q + off
+slot = load64 state 8
+phase = load64 state 16
+bar = load64 q 0
+off = id << 3
+bar = bar + off
+off = id << 13
+p = q + off
+entry = p + 0x2000
+p = p + 0x1000
+off = slot << 6
+p = p + off
+off = slot << 4
+entry = entry + off
+next = slot + 1
+next = next & 15
+dw = id << 16
+dw = dw | next
+ok = call nvEncode p q kind lba
+if ok == 0 goto bad
+call nvFence
+store32 bar next 4096
+call nvFence
+ok = call nvWait entry phase dw
+if ok == 0 goto bad
+call nvFence
+store32 bar next 4100
+call nvFence
+store64 state next 8
+if next != 0 goto done
+phase = phase ^ 1
+store64 state phase 16
+done:
+return 1
+bad:
+return 0
+end

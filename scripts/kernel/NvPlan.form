@@ -1,0 +1,176 @@
+import Words
+
+# Control, capability and flow contracts, including failure paths. All
+# byte offsets and commands below are fixed, not read from a namespace.
+def Plan_nvBar (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (config : V -> (V -> R) -> R) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let aperture := fun (lo hi : V) =>
+    let base := sat (bor (shl hi (lit 0x20)) lo) (lit 0x4);
+    eq (band lo (lit 0x1fff)) (lit 0x4)
+      (lt base (lit 0xc0000000) bad (lt (lit 0x7fffffffe000) base bad (ret base))) bad;
+  let pair := config (lit 0x10) (fun (lo : V) => config (lit 0x14) (aperture lo));
+  let class := config (lit 0x8) (fun (c : V) => eq (shr c (lit 0x8)) (lit 0x10802) pair bad);
+  config z (fun (id : V) => eq id (lit 0x101b36) class bad)
+
+def Plan_nvReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (poll : V -> V -> V -> R) (bar want : V) : R :=
+  poll bar want (lit 0xf4240)
+
+def Plan_nvReady_poll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (poll : V -> V -> V -> R) (bar want left : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let next := sat left one;
+  let retry := eq next z bad (poll bar want next);
+  read32 bar (lit 0x1c) (fun (v : V) =>
+    let state := band v (lit 0x3);
+    eq state want (ret one) (lt state (lit 0x2) retry bad))
+
+def Plan_nvOff (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ready : V -> V -> (V -> R) -> R) (bar : V) : R :=
+  let cc := lit 0x14;
+  read32 bar cc (fun (old : V) => write32 bar cc (band old (lit 0xfffffffe))
+    (ready bar (lit 0x0) ret))
+
+def Plan_nvEnable (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fence : (V -> R) -> R) (off : V -> (V -> R) -> R)
+    (ready : V -> V -> (V -> R) -> R) (ctx bar : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let q := plus ctx (lit 0x80000);
+  let arm := fence (fun (ignored : V) => write32 bar (lit 0x14) (lit 0x460001) (ready bar one ret));
+  let queues := write64 bar (lit 0x28) (plus q (lit 0x1000))
+    (write64 bar (lit 0x30) (plus q (lit 0x2000)) arm);
+  let configure := write32 bar (lit 0xc) (lit 0xffffffff)
+    (write32 bar (lit 0x24) (lit 0xf000f) queues);
+  let phases := write64 q z bar (write64 q (lit 0x10) one (write64 q (lit 0x20) one configure));
+  let start := off bar (fun (ok : V) => eq ok z bad phases);
+  read64 bar z (fun (cap : V) =>
+    let field := fun (shift : V) => band (shr cap shift) (lit 0xf);
+    let nvm := eq (band cap (lit 0x2000000000)) z bad start;
+    let page := eq (field (lit 0x30)) z nvm bad;
+    lt (band cap (lit 0xffff)) (lit 0xf) bad (eq (field (lit 0x20)) z page bad))
+
+def Plan_nvSize (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (data : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let format := fun (capacity fmt : V) =>
+    let entry := plus data (mul fmt (lit 0x4));
+    let size := read8 entry (lit 0x82) (fun (exp : V) => eq exp (lit 0x9)
+      (ret (shl capacity (lit 0x9))) bad);
+    let simple := read16 entry (lit 0x80) (fun (ms : V) => eq ms z size bad);
+    let withoutPI := read8 data (lit 0x1d) (fun (dps : V) => eq dps z simple bad);
+    lt fmt (lit 0x10) (read8 data (lit 0x19) (fun (last : V) => lt last fmt bad withoutPI)) bad;
+  read64 data z (fun (count : V) => lt count (lit 0x800) bad
+    (lt (lit 0x8000000000000) count bad (read64 data (lit 0x8) (fun (cap : V) =>
+      eq cap count (read8 data (lit 0x1a) (format count)) bad))))
+
+def Plan_nvList (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ctx : V) : R :=
+  let list := plus ctx (lit 0xc0000);
+  let entry := fun (slot page : W64) => write64 list (lit slot) (plus ctx (lit page));
+  entry 0x0 0xb1000 (
+  entry 0x8 0xb2000 (
+  entry 0x10 0xb3000 (
+  entry 0x18 0xb4000 (
+  entry 0x20 0xb5000 (
+  entry 0x28 0xb6000 (
+  entry 0x30 0xb7000 (
+  entry 0x38 0xb8000 (
+  entry 0x40 0xb9000 (
+  entry 0x48 0xba000 (
+  entry 0x50 0xbb000 (
+  entry 0x58 0xbc000 (
+  entry 0x60 0xbd000 (
+  entry 0x68 0xbe000 (
+  entry 0x70 0xbf000 (
+  ret (lit 0x1))))))))))))))))
+
+def Plan_nvSetup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (initList size : V -> (V -> R) -> R) (issue : V -> V -> V -> (V -> R) -> R)
+    (ctx : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let p := plus ctx (lit 0x85000);
+  let admin := fun (kind : V) (next : R) =>
+    issue ctx kind z (fun (ok : V) => eq ok one next bad);
+  let initialize := fun (bytes : V) =>
+    let publish := write64 ctx z bytes (write64 ctx (lit 0x10) bytes (ret one));
+    eq bytes z bad (admin (lit 0x2) (admin (lit 0x3) (admin (lit 0x4) publish)));
+  let identify := admin one (size p initialize);
+  let nn := read32 p (lit 0x204) (fun (n : V) => eq n z bad identify);
+  let list := initList ctx (fun (ok : V) => eq ok one nn bad);
+  let fit := read8 p (lit 0x4d) (fun (mdts : V) =>
+    eq mdts z list (lt mdts (lit 0x4) bad list));
+  let serial := read64 p (lit 0x4) (fun (s : V) =>
+    eq (band s (lit 0xffffffffffffff)) (lit 0x4743544d524f46) fit bad);
+  admin z (read16 p z (fun (vid : V) => eq vid (lit 0x1b36) serial bad))
+
+def Plan_diskWindow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy issue : V -> V -> V -> (V -> R) -> R)
+    (ctx off dst bytes : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let transfer := fun (base kind page : V) =>
+    let deliver := copy dst (plus ctx page) bytes (fun (ignored : V) => ret one);
+    issue ctx kind (shr (plus base off) (lit 0x9)) (fun (ok : V) => eq ok one deliver bad);
+  let read := fun (base : V) => eq bytes (lit 0x1000) (transfer base (lit 0x5) (lit 0x85000))
+    (eq bytes (lit 0x10000) (transfer base (lit 0x6) (lit 0xb0000)) bad);
+  let safe := fun (len base full : V) =>
+    let aligned := eq (band (bor base off) (lit 0xfff)) z (read base) bad;
+    let fits := lt len off bad (lt (sat len off) bytes bad aligned);
+    lt full base bad (lt (sat full base) len bad fits);
+  read64 ctx z (fun (len : V) => read64 ctx (lit 0x8) (fun (base : V) =>
+    read64 ctx (lit 0x10) (safe len base)))
+
+def Plan_diskRead (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (read : V -> V -> V -> V -> (V -> R) -> R)
+    (ctx off dst : V) : R :=
+  read ctx off dst (lit 0x1000) (fun (ok : V) => ret ok)

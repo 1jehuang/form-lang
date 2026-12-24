@@ -6,7 +6,7 @@ Data reads 1/2/4/8, stores a/b/d/h, stack slots r/w, qword RMW m/u
 (data/stack), push p, pop o, memory push P, stack adjust S, pivot N or W
 (from stack). D/T descriptor reads 6/10, F/G FP write/read 512, Y store 32.
 M/B/Q/R/O repeat copy bytes/store bytes/store qwords/scan qwords/output bytes
-for actual completed count. I/U/V port in8/out8/out32. K environment, A
+for actual completed count. I/3/U/5/V port in8/in32/out8/out16/out32. K environment, A
 indirect call, J far or indirect jump, L iretq (five words), x/X syscall/sysret, H halt,
 C push word (2), E stack GDTR read (10), k same-privilege far return
 (stack read 16, branch and world), Z invalid opcode. Faults, interrupts and world responses remain external.
@@ -550,10 +550,33 @@ mov $332, %eax""", MOUNT_EFFECTS)
 
 EFI = Path('scripts/kernel/EfiEntry.form')
 EFI_GLOBALS = {'.globl fk_5_efiCall', '.globl fk_3_efiReadMap', '.globl fk_3_efiCopy',
-               '.globl fk_0_efiStop', '.globl fk_1_efiJump'}
+               '.globl fk_0_efiStop', '.globl fk_1_efiJump',
+               '.globl fk_1_efiQuiet', '.globl fk_1_nvConfig', '.globl fk_1_nvCommand',
+               '.globl fk_0_nvYield', '.globl fk_0_nvFence', '.globl fk_1_efiFail'}
 EFI_GDT = '.quad 0,0x00cf9b000000ffff,0x00cf93000000ffff'
 # Only extend the operand vocabulary for this mixed-mode profile.
 EFI_EFFECTS = EFFECTS.copy()
+add(64, "i", """movl $0x40000000,%eax
+cmpl $0x54474354,%ebx
+cmpl $0x43544743,%ecx
+cmpl $0x47435447,%edx
+movl $131072,%ecx
+movl %edi,%eax
+andl $0xfc,%eax
+orl $0x80002800,%eax
+movl $0xcf8,%edx
+movl $0xcfc,%edx
+movl $0x80002804,%eax
+andl $4,%eax
+orl $0x402,%eax""", EFI_EFFECTS)
+add(64, "V", "outl %eax,%dx", EFI_EFFECTS)
+add(64, "3", "inl %dx,%eax", EFI_EFFECTS)
+add(64, "5", "outw %ax,%dx", EFI_EFFECTS)
+add(64, "K", """pause
+mfence""", EFI_EFFECTS)
+add(64, "U", """outb %al,$0xe9
+outb %al,$0xf4""", EFI_EFFECTS)
+add(64, "j", "jmp fk_0_efiStop", EFI_EFFECTS)
 add(32, "J", """jmp *%edx""", EFI_EFFECTS)
 add(32, "K", """movl %cr0,%eax
 movl %eax,%cr0
@@ -645,7 +668,7 @@ def quote(path, data):
     digest = hashlib.sha256(data).hexdigest()
     # Pin even otherwise valid substitutions and the exact placement of mode
     # switches, global declarations and the non-executable inline GDT.
-    if efi and digest != '32006e322064e747c48c1316556be475e1d4f45e899b2c94015def55db81c82d':
+    if efi and digest != '89ab8bbd5e8cacec4921c10c5cadabadac517badfe95dec7b04fc8817ac4b10b':
         raise ValueError(f'{path}: changed EFI assembly')
     if Path(path) == BOOT and digest != 'ccf1a5e2119ac16e16aa786d97055765d489ac86bdbabd28ca2de4e9d44853e4':
         raise ValueError(f'{path}: changed boot probe assembly')

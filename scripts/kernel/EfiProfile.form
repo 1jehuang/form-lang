@@ -1,24 +1,30 @@
 architecture 2
-module EfiEntry 746032332493eb8fbdd79330d377e9d3ddf7f0a781fcb38c8b88cb4fe06dbd0f
+module EfiEntry d07b5ff9a0b39ac3671a577e4f1cdd6581f50fded814f056798e9689a6cd7e9d
 trust efiMain 2
 trust efiCall 5
 trust efiReadMap 3
 trust efiCopy 3
 trust efiStop 0
 trust efiJump 1
+trust efiQuiet 1
+trust nvConfig 1
+trust nvCommand 1
+trust nvFence 0
+trust nvYield 0
+trust efiFail 1
 law efiScratch : At EfiWork_size 48
 law efiMapSize : At EfiWork_bytes 16
 law efiMapKey : At EfiWork_key 24
 law efiMapStride : At EfiWork_stride 32
 law efiMapVersion : At EfiWork_version 40
-module EfiLoad 6c1f15c4af0c9730580155dea52bc28f872a09f02367f5ab2ae3b09cc40af871
+module EfiLoad 847d4fac0a0c10074e902234944f1f1c43f1a45117cc247e253f06d8feaa4405
 proc efiTable 3 r----/r----
 flow efiTable Plan_efiTable
 proc efiStage 3 -w---/rwadm efiCopy
 flow efiStage Plan_efiStage
 proc efiSnapshot 3 rw-d-/rwadm efiReadMap
 flow efiSnapshot Plan_efiSnapshot
-proc efiEnd 5 r----/rwadm efiCall efiJump efiSnapshot efiStop
+proc efiEnd 5 r----/rwadm efiCall efiFail efiJump efiSnapshot efiStop rootLoad
 flow efiEnd Plan_efiEnd
 proc efiLoad 4 rw---/rwadm efiCall efiEnd efiStage efiTable
 flow efiLoad Plan_efiLoad
@@ -45,3 +51,156 @@ law mbiList : At Mbi_list 24
 law moduleStart : At Initial_start 0
 law moduleLimit : At Initial_limit 4
 law moduleSize : At Initial_size 16
+module NvQueue abb0d5282d7b0b4c8ec8059f55e5a3a7d765318f2bf0b49c2394ca3ba14a888a
+proc nvEncode 4 -w---/-w---
+flow nvEncode Plan_nvEncode
+proc nvWait 3 r----/rwadm nvFence nvYield
+flow nvWait Plan_nvWait
+cut nvWait poll Plan_nvWait_poll entry phase dw left
+proc nvSubmit 3 rw---/rwadm nvEncode nvFence nvWait
+flow nvSubmit Plan_nvSubmit
+cut nvSubmit start Plan_nvSubmit_start ctx kind lba id
+module NvController b6894b7da7694cb04dc05e929f0ecd9676b3b5204612bd865f2f1027ee40bddc
+proc nvBar 0 -----/rwadm nvConfig
+flow nvBar Plan_nvBar
+proc nvReady 2 r----/r----
+flow nvReady Plan_nvReady
+cut nvReady poll Plan_nvReady_poll bar want left
+proc nvOff 1 rw---/rw--- nvReady
+flow nvOff Plan_nvOff
+proc nvEnable 2 rw---/rwadm nvFence nvOff nvReady
+flow nvEnable Plan_nvEnable
+proc nvSize 1 r----/r----
+flow nvSize Plan_nvSize
+proc nvList 1 -w---/-w---
+flow nvList Plan_nvList
+proc nvSetup 1 rw---/rwadm nvList nvSize nvSubmit
+flow nvSetup Plan_nvSetup
+proc diskWindow 4 r----/rwadm efiCopy nvSubmit
+flow diskWindow Plan_diskWindow
+proc diskRead 3 -----/rwadm diskWindow
+flow diskRead Plan_diskRead
+module RootGpt e2e125da557130e74bed118fd251975670c38c8cf1953c6840391e49b2366d52
+proc gptOctet 2 -----/-----
+flow gptOctet Plan_gptOctet
+cut gptOctet step Plan_gptOctet_step x poly i
+proc rootCrc 3 r----/r---- gptOctet
+flow rootCrc Plan_rootCrc
+cut rootCrc scan Plan_rootCrc_scan ptr n poly crc
+proc gptZero 2 r----/r----
+flow gptZero Plan_gptZero
+cut gptZero scan Plan_gptZero_scan p n
+proc gptProtect 2 r----/r---- gptZero
+flow gptProtect Plan_gptProtect
+proc gptHeader 5 rw---/rw--- gptZero rootCrc
+flow gptHeader Plan_gptHeader
+proc gptEqual 3 r----/r----
+flow gptEqual Plan_gptEqual
+cut gptEqual scan Plan_gptEqual_scan a b n
+proc gptTables 4 r----/r---- gptEqual rootCrc
+flow gptTables Plan_gptTables
+proc gptDistinct 4 r----/r---- gptEqual
+flow gptDistinct Plan_gptDistinct
+cut gptDistinct scan Plan_gptDistinct_scan a p lo hi u
+proc gptSelect 2 r----/r---- gptDistinct gptZero
+flow gptSelect Plan_gptSelect
+cut gptSelect scan Plan_gptSelect_scan a limit p stop root esp
+proc gptWindow 3 -----/rwadm diskRead
+flow gptWindow Plan_gptWindow
+cut gptWindow scan Plan_gptWindow_scan ctx off dst left
+proc rootPart 1 rw---/rwadm gptHeader gptProtect gptSelect gptTables gptWindow
+flow rootPart Plan_rootPart
+module BtMap c61e86d32ac1df14439f7c0f14d62b76fc14619a7f4603140b856395a942b5c2
+proc btChecksum 2 r----/r---- rootCrc
+flow btChecksum Plan_btChecksum
+proc btUuid 2 r----/r----
+flow btUuid Plan_btUuid
+proc btDevice 2 r----/r---- btUuid
+flow btDevice Plan_btDevice
+proc btSuper 2 rw---/rw--- btChecksum btDevice
+flow btSuper Plan_btSuper
+proc btChunk 5 rw---/rw--- btUuid
+flow btChunk Plan_btChunk
+proc btTranslate 3 r----/r----
+flow btTranslate Plan_btTranslate
+proc btLookup 4 r----/r---- btTranslate
+flow btLookup Plan_btLookup
+cut btLookup scan Plan_btLookup_scan off size kind slot left
+proc btRead 4 -----/rwadm btLookup diskWindow
+flow btRead Plan_btRead
+proc btPages 3 r----/rwadm btLookup btTranslate diskRead
+flow btPages Plan_btPages
+proc btNode 5 r----/rwadm btChecksum btPages btUuid
+flow btNode Plan_btNode
+proc btItem 3 r----/r----
+flow btItem Plan_btItem
+proc btSame 2 r----/r----
+flow btSame Plan_btSame
+proc btLeaf 2 rw---/rw--- btChunk btDevice btItem btSame
+flow btLeaf Plan_btLeaf
+cut btLeaf scan Plan_btLeaf_scan ctx key offset payload slot left
+proc btOpen 1 rw---/rwadm btChunk btLeaf btNode btSuper diskRead
+flow btOpen Plan_btOpen
+law btsystemMap : At BtSlots_systemMap 128
+law btmetaMap : At BtSlots_metaMap 160
+law btdataMap : At BtSlots_dataMap 192
+law btlastMap : At BtTail_lastMap 1120
+law bttags : At BtTail_tags 1152
+law btlastTag : At BtTags_lastTag 2144
+law btcount : At BtTags_count 2176
+law btcopyMap : At BtCopy_copyMap 2208
+law btcopyTag : At BtMirror_copyTag 3232
+module BtFile 8aa665b5317c72cf9572fbcf1a16dce1dfc4faab50d99a7ffb6db696de359907
+proc bfCopy 3 rw---/rw---
+flow bfCopy Plan_bfCopy
+cut bfCopy loop Plan_bfCopy_loop dst src n
+proc bfDir 3 rw---/rw---
+flow bfDir Plan_bfDir
+cut bfDir compare Plan_bfDir_compare s p m a b
+proc bfBlocks 4 -----/rwadm bfCopy btRead
+flow bfBlocks Plan_bfBlocks
+cut bfBlocks sector Plan_bfBlocks_sector ctx addr dst n
+proc bfExtent 4 rw---/rwadm bfBlocks bfCopy
+flow bfExtent Plan_bfExtent
+cut bfExtent read Plan_bfExtent_read s addr dst count off
+proc bfItem 5 rw---/rwadm bfDir bfExtent
+flow bfItem Plan_bfItem
+proc bfOrder 2 r----/r----
+flow bfOrder Plan_bfOrder
+proc bfLeaf 4 rw---/rwadm bfCopy bfItem bfOrder
+flow bfLeaf Plan_bfLeaf
+cut bfLeaf item Plan_bfLeaf_item s owner base count key floor limit
+proc bfWalk 5 rw---/rwadm bfCopy bfLeaf bfOrder btNode
+flow bfWalk Plan_bfWalk
+cut bfWalk visit Plan_bfWalk_visit ctx owner addr gen level s frame parent fuel
+cut bfWalk next Plan_bfWalk_next ctx owner level s frame fuel
+proc btFile 5 rw---/rwadm bfWalk
+flow btFile Plan_btFile
+cut btFile component Plan_btFile_component ctx s i namelen
+law bfRootGenerationAt : WSame bfRootGeneration 0xa0
+law bfRootDirectoryAt : WSame bfRootDirectory 0xa8
+law bfRootLogicalAt : WSame bfRootLogical 0xb0
+law bfRootLevelAt : WSame bfRootLevel 0xee
+module RootDigest d4406ca11060693756a11e7949b701ff47ccf2c80f628aaf91fa89bcc232523a
+proc rootInit 1 -w---/-w---
+flow rootInit Plan_rootInit
+proc rootWord 1 r----/r----
+flow rootWord Plan_rootWord
+proc rootSchedule 2 rw---/rw--- rootWord
+flow rootSchedule Plan_rootSchedule
+cut rootSchedule seed Plan_rootSchedule_seed s p w stop
+cut rootSchedule extend Plan_rootSchedule_extend w stop
+proc rootBlock 2 rw---/rw--- rootSchedule
+flow rootBlock Plan_rootBlock
+cut rootBlock round Plan_rootBlock_round s k stop a b c d e f g h
+proc rootTail 4 rw---/rw--- rootBlock
+flow rootTail Plan_rootTail
+cut rootTail copy Plan_rootTail_copy s p left n start dst
+cut rootTail clear Plan_rootTail_clear s n start dst stop
+proc rootMatch 4 r----/rw--- rootBlock rootInit rootTail rootWord
+flow rootMatch Plan_rootMatch
+cut rootMatch blocks Plan_rootMatch_blocks s ptr left n expected
+cut rootMatch compare Plan_rootMatch_compare s expected stop
+module RootBoot d37b8e895a4150489768b35e5422c7d719eba028fb48aac7dcb6c312300fdbf8
+proc rootLoad 1 rw---/rwadm btFile btOpen efiQuiet nvBar nvCommand nvEnable nvOff nvSetup rootMatch rootPart
+flow rootLoad Plan_rootLoad

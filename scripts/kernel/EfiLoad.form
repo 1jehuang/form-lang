@@ -1,7 +1,7 @@
 import EfiPlan
 import EfiLayout
 system implements EfiProfile
-# The image gate authenticates (lengths, 1 MiB linked load image, module).
+# The image gate authenticates (lengths, 1 MiB linked load image, SHA-256).
 # Precondition: the firmware loaded that exact image, supplied readable
 # tables and honors the UEFI x64 service contracts. These checks are not
 # pointer authentication. We never allocate from a memory-map observation.
@@ -33,15 +33,17 @@ return 0
 end
 
 # The whole arena belongs to this loader. The first page holds the MBI,
-# then sixteen map pages, the module, then the supervisor allocator.
+# then sixteen map pages, a 1 MiB disk IO context, the disk module,
+# then the supervisor allocator. +128 holds only the expected digest.
 # Nothing between the low image and this window is offered to kAlloc.
 proc efiStage base bundle len
 local src module table endp upper
 src = bundle + EfiBundle_size
 call efiCopy 0x100000 src 0x100000
 src = src + 0x100000
-module = base + 0x11000
-call efiCopy module src len
+module = base + 0x111000
+table = base + 128
+call efiCopy table src 32
 endp = base + 0xc000000
 upper = endp - 0x100000
 upper = upper >> 10
@@ -101,6 +103,11 @@ key = load64 work EfiWork_key
 status = call efiCall leave handle key 0 0
 if status != 0 goto stop
 enter:
+status = call rootLoad base
+if status == 0 goto admit
+call efiFail status
+goto stop
+admit:
 call efiJump base
 stop:
 call efiStop
@@ -117,7 +124,7 @@ len = load64 bundle EfiBundle_moduleSize
 if len == 0 goto bad
 if len > 0x4000000 goto bad
 extent = load64 bundle EfiBundle_extent
-expected = len + 0x100010
+expected = 0x100030
 if extent != expected goto bad
 src = bundle + extent
 if src < bundle goto bad
