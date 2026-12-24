@@ -30,7 +30,7 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == 23412e1684b7074a1ae1aa95b2c9b091af93e5330ed946279b101d2c17fbe512 ]] || {
+  [[ ${evidence%% *} == c4e669d0ed005924368a991000ea9651095e9139cc141eed6c0b1d9a1192a2e2 ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
   # Authenticate the work algebra and its ELF/graph adapter separately.
@@ -48,7 +48,7 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != c3a5d914cb13ffa7972a3366b8b2720f33a23ee80bfdcde9524e52a5ed38ce25 ]]; then
+     [[ ${adapters%% *} != dc9be836e6bdf992527461b0bef4f014cca12e29649bcaba18e8b25526c18c56 ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
 )

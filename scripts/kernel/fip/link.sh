@@ -26,7 +26,7 @@ check_inputs() {
     fi
     cmp -s "$root/form" "$work/form" || fail 'compiler changed'
     evidence=$(cd "$work/q/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-    [[ ${evidence%% *} == 23412e1684b7074a1ae1aa95b2c9b091af93e5330ed946279b101d2c17fbe512 ]] ||
+    [[ ${evidence%% *} == c4e669d0ed005924368a991000ea9651095e9139cc141eed6c0b1d9a1192a2e2 ]] ||
         fail 'missing or changed machine evidence'
     policy=$(sha256sum -- admit.awk quote.awk FpVeneer.form FpWord.form FpAdmission.form | sha256sum)
     [[ ${policy%% *} == 07a4e9ed320af94c667c83ae4efcb85e09ebe4dccd44abb37667050558ebed7b ]] ||
