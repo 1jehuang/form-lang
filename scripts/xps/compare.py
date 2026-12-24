@@ -44,8 +44,7 @@ def init_files(arch):
         '/etc/machine-id': b'',
         '/etc/passwd': b'root:x:0:0:root:/root:/bin/sh\n',
         '/etc/group': b'root:x:0:\n',
-        '/proc/.keep': b'', '/sys/.keep': b'', '/run/.keep': b'', '/tmp/.keep': b'',
-        '/root/.keep': b'', '/var/.keep': b'',
+        '/proc': None, '/sys': None, '/run': None, '/tmp': None, '/root': None, '/var': None,
         units + 'form-check.target': b'''[Unit]
 Description=Form control target
 DefaultDependencies=no
@@ -119,7 +118,7 @@ def _inputs(work, pkg):
     flat = efi_kernel.supervisor(pkg)
     arch = arch_userspace.files()
     # Seed only directories. No positive evidence file or mock devices.
-    dirs = {d + '/.keep': b'' for d in ('/sys/fs/cgroup', '/proc', '/run', '/newroot')}
+    dirs = dict.fromkeys(('/sys', '/proc', '/run', '/newroot'))
     cases = {'abi': ({'/init': observer, **dirs}, records),
              'arch': ({'/init': ARCH_INIT, **arch}, shell),
              'systemd': (init_files(arch), service)}
@@ -168,7 +167,8 @@ def check(work, pkg):
     for path in (linux, kernel, linux_control._OVMF):
         if efi_kernel.digest(path.read_bytes()) != fingerprints[path.name]:
             raise RuntimeError(f'changed during comparison: {path.name}')
-    return dict(running_release=host, images=fingerprints, cases=results, incompatibilities=failures,
+    return dict(running_release=host, linux_cmdline=linux_control._CMDLINE,
+                images=fingerprints, cases=results, incompatibilities=failures,
                 qualification='blocked' if failures else 'guest tests only', physical_boot=False,
                 untested=['physical EFI and secure boot policy', 'NVMe and Btrfs root, recovery and writes',
                           'multicore, interrupts and power management', 'graphics, input, audio and wireless',
