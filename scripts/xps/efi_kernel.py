@@ -36,6 +36,7 @@ WORK = {
     'DeviceContract': '1e3777bb3f23d5842479ea9773f947499a6b482042c78d6b70ee7828b87f1ae4',
     'NoticeContract': '353d58399d393db6c6a631ebbf68254174ac0e45d8d462cf101ead1334fdb7ee',
     'GroupContract': '85c8aae625846516a60f6381a264ed35a88ee98184cb5294ca2e221cfd90fc21',
+    'RuntimeContract': 'f0fa13a0af30ac0ee34acfeac40b1c5d1adf288d88d961d6c1d9a616ad8b671e',
 }
 DATA = b'''
 .section .rodata
@@ -227,6 +228,32 @@ def group_observer(root, work):
                    ('GroupEntry', 'GroupProbe'), ('XpsWords', 'SleepLayout', 'GroupPlans'), 343)
     require(digest(elf) == 'e028fbe5074ee1aa21ad670edcaed3cd33c7020250d1352d16f68dd75dfbaa6e',
             'unreviewed group probe ELF')
+    return elf
+
+
+def _runtime_sources(directory):
+    # Reuse DeviceEntry's registered code and effect tape, not a new raw
+    # boundary. The compiler checks the specialized module with this probe.
+    src = Path(__file__).resolve().parent
+    entry = (src / 'DeviceEntry.form').read_bytes()
+    annotation = b'\nsystem implements DeviceContract\n'
+    require(entry.count(annotation) == 1, 'unexpected device adapter')
+    (directory / 'RuntimeEntry.form').write_bytes(entry.replace(
+        annotation, b'\nsystem implements RuntimeContract\n'))
+    for name in ('RuntimeProbe', 'RuntimePlans', 'RuntimeContract', 'SleepLayout', 'XpsWords'):
+        shutil.copyfile(src / (name + '.form'), directory / (name + '.form'))
+
+
+def runtime_observer(root, work):
+    """Guest-only UUID, filesystem and live tmpfs allocation checks."""
+    sources = work / 'runtime'
+    sources.mkdir()
+    _runtime_sources(sources)
+    pin = 'eab42d3b8c5c5f55728253474cde5c82eb5c9a265ff114ebe9d3dec2e38f8b0d'
+    elf, _ = _link(root, work, sources, 'RuntimeContract', pin,
+                   ('RuntimeEntry', 'RuntimeProbe'), ('XpsWords', 'SleepLayout', 'RuntimePlans'), 285)
+    require(digest(elf) == 'a856d1d2eb827c24e983c8aedfb680290ec3768e4df4e74c3537f1827496f1e6',
+            'unreviewed runtime probe ELF')
     return elf
 
 
