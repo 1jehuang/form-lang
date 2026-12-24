@@ -92,6 +92,19 @@ last = 0
 [3134] = 0
 [1899] = 3120
 [2899] = 14
+# --model retains the exact inputs to the already checked work report.
+[16741] = 0
+[16742] = 0
+[3136] = 45
+[3137] = 45
+[3138] = 109
+[3139] = 111
+[3140] = 100
+[3141] = 101
+[3142] = 108
+[3143] = 0
+[1898] = 3136
+[2898] = 7
 next:
 if pos > argc goto ready
 arg = [pos]
@@ -154,8 +167,8 @@ id = 760
 stop = 762
 goto match
 set_option:
-id = 899
-stop = id
+id = 898
+stop = 899
 goto match
 cost_option:
 id = 765
@@ -207,6 +220,10 @@ if id < 131 goto command
 if id <= 135 goto release_option
 command:
 if mode != 0 goto usage
+if id != 898 goto choose_command
+[16741] = 1
+id = 765
+choose_command:
 mode = id
 goto next
 unverified:
@@ -1702,6 +1719,7 @@ cost_unknown:
 if mode == 5 goto cost_formula
 [out] = 24
 out = out + 1
+if [16741] == 1 goto cost_equations
 goto cost_print
 cost_exact:
 [out] = 12
@@ -1830,6 +1848,13 @@ cost_exit_pc:
 [out + 3] = 4
 out = out + 4
 cost_details:
+# Every site is observable in --model, even in straight-line code,
+# unreachable tails, loops with a closed form and programs with no exit.
+if [16741] == 0 goto priced_details
+if mode >= 4 goto priced_details
+mode = 4
+goto cost_equations
+priced_details:
 ptr = 0
 q = 12000000
 p = 2100000
@@ -1877,6 +1902,11 @@ cost_location:
 [out + 3] = 100 + [q + 14]
 out = out + 4
 cost_detail_line:
+if [16741] == 0 goto end_detail
+[out] = 10
+[out + 1] = p
+out = out + 2
+end_detail:
 [out] = 4
 out = out + 1
 cost_detail_next:
@@ -1902,6 +1932,7 @@ if [14409] != 1 goto fail
 [12050] = 0
 [79] = 1
 arg = 0
+if [16741] == 1 goto save_part
 if kind == 10 goto save_part
 work_plan:
 ref = 0
@@ -1997,6 +2028,7 @@ err = 731
 if [16700] != 1 goto fail
 if [16722] != 2 goto fail
 if [16731] != arg goto fail
+if [16741] == 1 goto save_part
 if mode == 899 goto save_part
 goto work_member
 
@@ -2042,6 +2074,7 @@ work_begin:
 [9999] = 55
 [16734] = 0
 if [75] != 0 goto fail
+if [16741] == 1 goto model_assemblies
 if mode == 765 goto work_output
 # No verdict or output until the complete closure has passed.
 if kind == 4 goto success
@@ -2101,6 +2134,7 @@ if [ptr] >= [16739] goto fail
 [9997] = [73]
 [9998] = 1
 [9999] = 6
+if [16742] != 0 goto print_part
 if mode != 899 goto artifact
 [50000] = 5
 [50001] = 220000
@@ -2111,6 +2145,46 @@ if mode != 899 goto artifact
 err = 63
 if [50005] != 1 goto fail
 goto work_file
+# Emit the exact retained bytes before reusing the arena for the ledger.
+# Header: assembly <one-based module ordinal> <number of bytes> LF.
+model_assemblies:
+if [16742] == [16732] goto all_parts
+[16742] = [16742] + 1
+arg = [16742]
+ptr = 8200000 + arg + arg
+out = 5000000
+[out + 0] = 99
+[out + 1] = 97
+[out + 2] = 99
+[out + 3] = 115
+[out + 4] = 99
+[out + 5] = 115
+[out + 6] = 99
+[out + 7] = 101
+[out + 8] = 99
+[out + 9] = 109
+[out + 10] = 99
+[out + 11] = 98
+[out + 12] = 99
+[out + 13] = 108
+[out + 14] = 99
+[out + 15] = 121
+[out + 16] = 99
+[out + 17] = 32
+[out + 18] = 100 + arg
+[out + 19] = 29
+[out + 20] = 100 + [ptr + 1]
+[out + 21] = 4
+out = out + 22
+goto cost_print
+print_part:
+[9996] = [72]
+[9997] = [73]
+[9999] = 2
+goto model_assemblies
+all_parts:
+[16742] = 0
+goto work_output
 work_finish:
 if arg != [16732] goto fail
 err = 731
@@ -2897,6 +2971,7 @@ if ptr >= 29000 goto cost_flush
 if src == out goto cost_flush
 id = [src]
 src = src + 1
+if id == 10 goto model_words
 if id == 0 goto cost_name
 if id == 99 goto cost_character
 if id >= 100 goto cost_number
@@ -2923,6 +2998,43 @@ cost_character:
 [ptr] = [src]
 src = src + 1
 ptr = ptr + 1
+goto cost_token
+# Four complete u64s from the very image used for proof admission. Read
+# them in place; encoding them as numeric tokens would overflow on -1.
+model_words:
+p = [src]
+src = src + 1
+stop = p + 4
+[ptr] = 32
+[ptr + 1] = 124
+ptr = ptr + 2
+model_word:
+[ptr] = 32
+[ptr + 1] = 48
+[ptr + 2] = 120
+ptr = ptr + 3
+n = [p]
+width = 16
+model_nibble:
+ch = 0
+q = 4
+model_bit:
+ch = ch + ch
+if n < 9223372036854775808 goto model_shift
+ch = ch + 1
+model_shift:
+n = n + n
+q = q - 1
+if q != 0 goto model_bit
+if ch < 10 goto model_digit
+ch = ch + 39
+model_digit:
+[ptr] = ch + 48
+ptr = ptr + 1
+width = width - 1
+if width != 0 goto model_nibble
+p = p + 1
+if p < stop goto model_word
 goto cost_token
 cost_number:
 n = id - 100
@@ -2952,7 +3064,11 @@ cost_flush:
 [9996] = 25000
 [9997] = ptr - 25000
 [9999] = 2
-if src == out goto success
+if src != out goto cost_more
+if [16742] == 0 goto success
+arg = [16742]
+goto load_part
+cost_more:
 ptr = 25000
 goto cost_token
 halt:

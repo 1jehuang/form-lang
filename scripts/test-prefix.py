@@ -75,6 +75,31 @@ theorem rgCut (plan : SdPlan) (w : SdWitness) :
 '''
 
 MUTATIONS = {
+    'ProgramAccount': [
+        ('ProgramAccount', 'pxImage im n s', 'pxImage im zero s', 'paAccounted'),
+    ],
+    'AccountSum': [
+        ('ProgramCharge', 'pcPlain : Cost := mk one', 'pcPlain : Cost := mk two', 'pcScalarLaw'),
+        ('AccountSum', 'result = x + y', 'result = x + x', 'resultCorrect'),
+    ],
+    'ProgramUseLaws': [
+        ('ProgramUse', 'add (puHit role k f) r', 'add (puHit role zero f) r', 'puRoleReplayCorrect'),
+    ],
+    'ProgramProgressLaws': [
+        ('ProgramProgress', 'pxObserve p (succ b)', 'pxObserve p b', 'ppWork'),
+    ],
+    'SystemRelativeLaws': [
+        ('SystemRelative', '(swAdd ip) a', '(swAdd zero) a', 'encForward8'),
+    ],
+    'SystemLinkLaws': [
+        ('SystemLink', 'tail (siCount b (seBytes s)) ip', 'tail b ip', 'seLookupStart'),
+    ],
+    'SystemEncodingLaws': [
+        ('SystemEncoding', 'encRel32 ip a b c d)) fslot (cons ibe8',
+         'encRel32 ip b a c d)) fslot (cons ibe8', 'selCallOperand'),
+        ('SystemEncoding', 'so_y (seValue zero) fslot (cons ibc3',
+         'so_y (seValue zero) fslot (cons ibc2', 'selLinked'),
+    ],
     'SystemText': [
         ('SystemText', 'siJoin (siBytes s) r', 'siJoin r (siBytes s)', 'siTextAppend'),
     ],
@@ -178,7 +203,8 @@ def main():
                 check(form, directory, root)
         for root in ('ProgramPrefixContracts', 'SystemWord', 'SystemBits', 'SystemRam', 'SystemExec', 'SystemModel',
                      'SystemProgress', 'SystemRegisters', 'SystemImage', 'ProgramFootprint',
-                     'SystemUse', 'SystemDependency'):
+                     'SystemUse', 'SystemDependency', 'ProgramUse', 'ProgramProgress',
+                     'SystemRelative', 'SystemLink', 'SystemEncoding'):
             stage(directory, root)
             check(form, directory, root)
         fixtures = {'RegressionProgram': PROGRAM, 'RegressionSystem': SYSTEM,

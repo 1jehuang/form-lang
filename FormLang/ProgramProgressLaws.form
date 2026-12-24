@@ -1,0 +1,56 @@
+import ProgramProgress
+
+theorem ppPrefix (p : Program) (I : Nat -> ProgState -> Prop) (live : ppProductive p I) :
+    forall (n i : Nat) (s : ProgState), I i s -> Eq Nat (pxCount (pxObserve p n i s)) n :=
+  natInd (fun (n : Nat) => forall (i : Nat) (s : ProgState), I i s -> Eq Nat (pxCount (pxObserve p n i s)) n)
+    (fun (i : Nat) (s : ProgState) (h : I i s) => eq_refl zero)
+    (fun (n : Nat) (ih : forall (j : Nat) (u : ProgState), I j u -> Eq Nat (pxCount (pxObserve p n j u)) n)
+      (i : Nat) (s : ProgState) (h : I i s) => live i s h (Eq Nat (pxCount (pxObserve p (succ n) i s)) (succ n))
+        (fun (j : Nat) (u : ProgState) (a : Cost) (e : Eq ProgStep (prGo j u a) (prStep p i s)) (k : I j u) =>
+          e (fun (v : ProgStep) => Eq Nat (pxCount (pxNext p n (pxObserve p n) i s v)) (succ n))
+            (@eq_congr Nat Nat (pxCount (pxObserve p n j u)) n succ (ih j u k))))
+
+theorem ppWork (p : Program) (I : Nat -> ProgState -> Prop) (live : ppProductive p I)
+    (i : Nat) (s : ProgState) (h : I i s) : ppUnbounded p i s :=
+  fun (b : Nat) => ppPrefix p I live (succ b) i s h
+
+# Both exit and failed fetch preserve the entire unused budget.
+theorem ppStable (p : Program) (i : Nat) (s : ProgState) (h : Eq ProgStep prStuck (prStep p i s)) :
+    forall (n : Nat), Eq PxTrace (pxObserve p n i s) (pxStop i s (prGet p i) n) :=
+  natInd (fun (n : Nat) => Eq PxTrace (pxObserve p n i s) (pxStop i s (prGet p i) n))
+    (eq_refl (pxStop i s (prGet p i) zero))
+    (fun (n : Nat) (ih : Eq PxTrace (pxObserve p n i s) (pxStop i s (prGet p i) n)) =>
+      h (fun (v : ProgStep) => Eq PxTrace (pxNext p n (pxObserve p n) i s v) (pxStop i s (prGet p i) (succ n)))
+        (eq_refl (pxStop i s (prGet p i) (succ n))))
+
+
+# Explicit image: jump +0, then load immediate 1 into register 0.
+def ppImage : ImageFold := fun (W : Type2) (I : Type3) (lo hi : W -> W) (z : W)
+    (row : W -> W -> W -> W -> I -> I) (end : I) =>
+  row (hi (hi (hi z))) z z z (row z z (hi z) z end)
+def ppPayload : Program := prDecode ppImage
+def ppAtSpin (i : Nat) (s : ProgState) : Prop := Eq Nat zero i
+
+theorem ppSpinLive : ppProductive ppPayload ppAtSpin :=
+  fun (i : Nat) (s : ProgState) (h : ppAtSpin i s) (P : Prop)
+    (use : forall (j : Nat) (u : ProgState) (a : Cost),
+      Eq ProgStep (prGo j u a) (prStep ppPayload i s) -> ppAtSpin j u -> P) =>
+    use zero s brC (h (fun (k : Nat) => Eq ProgStep (prGo zero s brC) (prStep ppPayload k s))
+      (eq_refl (prGo zero s brC))) (eq_refl zero)
+
+theorem ppSpinWork (s : ProgState) : ppUnbounded ppPayload zero s :=
+  ppWork ppPayload ppAtSpin ppSpinLive zero s (eq_refl zero)
+
+theorem ppSpinBill : Eq Cost (pxBill (pxObserve ppPayload two zero prZero)) (costAdd brC brC) :=
+  eq_refl (costAdd brC brC)
+
+theorem ppPause : Eq PxStatus (pxStatus ppPayload (pxObserve ppPayload zero zero prZero)) pxPause := eq_refl pxPause
+
+# Enter the trailing assignment directly, bypassing the self-jump.
+theorem ppExit : Eq PxStatus (pxStatus ppPayload (pxObserve ppPayload one one prZero)) pxDone := eq_refl pxDone
+
+theorem ppHalt (s : ProgState) : forall (n : Nat),
+    Eq PxTrace (pxObserve ppPayload n two s) (pxStop two s prNone n) :=
+  ppStable ppPayload two s (eq_refl prStuck)
+
+theorem ppFailed : Eq PxStatus (pxStatus ppPayload (pxObserve ppPayload one three prZero)) pxStuck := eq_refl pxStuck

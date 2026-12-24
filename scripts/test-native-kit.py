@@ -298,6 +298,63 @@ def codec_controls(work, kit, commit):
     print('PASS fixed-wire canonicality, corruption, exact and overflowing tar and gzip limits', flush=True)
 
 
+def model_inventory(kit, gate):
+    names, = re.findall(r'sha256sum -- FormLang/\{([A-Za-z0-9_,]+)\}\.form', gate)
+    pins = names.split(',')
+    modules = set(pins) - {'ModelIndex'}
+    if len(pins) != len(modules) + 1 or 'ModelIndex' not in pins or 'ProgramBound' not in modules:
+        raise AssertionError('invalid kernel model inventory')
+    lib = kit/'FormLang'
+    order = ['ProgramBound', *sorted(modules - {'ProgramBound'})]
+    if (lib/'ModelIndex.form').read_bytes() != b''.join(f'import {m}\n'.encode() for m in order):
+        raise AssertionError('model imports differ from kernel inventory')
+    for name in [*order, 'AccountSum']:
+        for line in (lib/f'{name}.form').read_text().splitlines():
+            fields = line.split('#', 1)[0].split()
+            if fields[:1] == ['import'] and (len(fields) != 2 or fields[1] not in modules):
+                raise AssertionError(('unindexed import', name, line))
+
+
+def model_control(work, kit):
+    for root, witnesses in [('AccountSum', ('account', 'paUsage', 'paPrice')),
+                            ('ModelIndex', ('paAccounted', 'exDeniedFault', 'pxConservation'))]:
+        checked = run(kit, '--check', f'FormLang/{root}.form').splitlines()
+        for name in witnesses:
+            if checked.count(f'checked {name} by term') != 1:
+                raise AssertionError((root, name))
+    source = 'examples/double.form'
+    image = work/'double.bin'
+    run(kit, '--kind', 'form', source, image)
+    rows = [line for line in run(kit, '--model', source).splitlines() if line.startswith('pc=')]
+    words = list(struct.iter_unpack('<4Q', image.read_bytes()))
+    if not words or len(words) != len(rows):
+        raise AssertionError('model row count differs from image')
+    for pc, (row, values) in enumerate(zip(rows, words)):
+        expected = ' '.join(f'0x{x:016x}' for x in values)
+        if not row.startswith(f'pc={pc}: ') or row.partition(' | ')[2] != expected:
+            raise AssertionError((pc, row, values))
+
+
+def model_refusal(kit, candidate):
+    path = kit/'FormLang/SystemExample.form'
+    original = path.read_bytes()
+    try:
+        path.unlink()
+        for replacement in (None, b'theorem unrelated : P -> P by logic intro; exact 1\n'):
+            if replacement is not None:
+                path.write_bytes(replacement)
+                run(kit, '--check', path)
+            run(kit, '--snapshot', candidate, error='missing required proof root')
+            if list(candidate.parent.iterdir()):
+                raise AssertionError('published incomplete or substituted model')
+    finally:
+        path.write_bytes(original)
+    run(kit, '--snapshot', candidate)
+    if candidate.read_bytes() != (kit/'KIT.sha256').read_bytes():
+        raise AssertionError('restored model inventory differs')
+    candidate.unlink()
+
+
 def refuse(kit, work):
     target = work/'results'
     target.mkdir()
@@ -318,6 +375,7 @@ def refuse(kit, work):
         run(kit, *args, candidate, error=why, **kwargs)
         if list(target.iterdir()):
             raise AssertionError(('output or stale staging directory', list(target.iterdir())))
+    model_refusal(kit, candidate)
     proof = kit/'FormLang/Kernel.form'
     proof.rename(kit/'saved')
     rejected('--snapshot', why='missing required proof root')
@@ -455,17 +513,22 @@ def architecture_control(work, kit):
             if (f"./form --cost --architecture '{pin}' A.form\n".encode() not in example
                     or excerpt.decode() not in report
                     or 'work fetch instructions=20 local_frame_bytes=16 stack_bytes=64\n' not in report
-                    or 'row 1 instructions=3 call=readSlot next=2\n' not in report
+                    or 'row 1 instructions=3 call=readSlot next=2 ops=SCm effects=rcw\n' not in report
                     or 'work readSlot instructions=10 local_frame_bytes=16 stack_bytes=32\n' not in report):
                 raise AssertionError(('wrong tutorial work composition', report))
         run(root, '--assembly', '--architecture', pin, 'A.form', 'A.s',
             executable=kit/'form', error=error)
+        return pin, report
 
     original = root/'A.form'
     assembly = root/'A.s'
     original.write_bytes(source)
-    assemble(model)
+    pin, ledger = assemble(model)
     expected = assembly.read_bytes()
+    args = ('--architecture', pin, 'A.form')
+    combined = run(root, '--model', *args, executable=kit/'form').encode()
+    if combined != f'assembly 1 {len(expected)}\n'.encode() + expected + ledger.encode():
+        raise AssertionError('system model differs from assembly or work ledger')
     if not expected or model.count(digest(source)) != 1 or source.count(b'load64 p 0') != 1:
         raise AssertionError('missing example output, source pin or load')
     changed = source.replace(b'load64 p 0', b'load64 p 8')
@@ -629,6 +692,9 @@ def test(work):
         raise AssertionError(result.stderr)
     version = identity(entries['bootstrap/host.txt'], result.stdout)
     print(f'version={version} tag=v{version} commit={match[1]}', flush=True)
+    gate = git('cat-file', 'blob', f'{match[1]}:scripts/kernel/check-model.sh')
+    model_inventory(kit, gate.decode())
+    model_control(work, kit)
     cost_control(kit)
     indexed_control(work, kit)
     architecture_control(work, kit)

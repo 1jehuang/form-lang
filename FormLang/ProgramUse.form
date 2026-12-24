@@ -1,0 +1,50 @@
+import ProgramPrefixLaws
+
+# Per-register visit incidence, not liveness or machine accesses. Aliased
+# sources count once. Vector indices name groups (all four logical lanes),
+# not lane numbers. Init implicitly clears groups below D, not group D.
+# Interpret rows only on successful visits. No validation of forged traces.
+def puRange (lo hi x : Nat) : Bit := andB (leb lo x) (leb x hi)
+def puScalarRead (r : ProgRow) (k : Nat) : Bit :=
+  let op := prVField (prOp r);
+  let d := beq k (prScIndex (prD r));
+  let a := beq k (prScIndex (prA r));
+  let b := beq k (prScIndex (prB r));
+  let v := pow2 four;
+  pick Bit (puRange one two op) (orB a b)
+    (pick Bit (orB (beq op three) (beq op (succ seven))) a
+    (pick Bit (orB (beq op four) (beq op (succ (succ seven)))) (orB d a)
+    (pick Bit (beq op six) d
+    (andB (puRange (add v three) (add v five) op) (beq k (prVField (prA r)))))))
+def puScalarWrite (r : ProgRow) (k : Nat) : Bit :=
+  let op := prVField (prOp r);
+  andB (orB (leb op three) (beq op (succ seven))) (beq k (prScIndex (prD r)))
+def puVectorRead (r : ProgRow) (k : Nat) : Bit :=
+  let op := prVField (prOp r);
+  let v := pow2 four;
+  let a := beq k (prVField (prA r));
+  pick Bit (puRange (succ v) (add v two) op) a
+    (pick Bit (beq op (add v five)) (beq k (prVField (prD r)))
+    (andB (puRange (add v six) (succ (twice (twice seven))) op) (orB a (beq k (prVField (prB r))))))
+def puVectorWrite (r : ProgRow) (k : Nat) : Bit :=
+  let op := prVField (prOp r);
+  let v := pow2 four;
+  let d := prVField (prD r);
+  pick Bit (beq op v) (leb (succ k) d)
+    (andB (orB (puRange (succ v) (add v four) op)
+      (puRange (add v six) (succ (twice (twice seven))) op)) (beq k d))
+
+def puRole : Type := ProgRow -> Nat -> Bit
+def puHit (role : puRole) (k : Nat) : ProgFetch -> Nat :=
+  prFetchRec (fun (f : ProgFetch) => Nat) zero (fun (r : ProgRow) => pick Nat (role r k) one zero)
+def puCount (role : puRole) (k : Nat) : PxTrace -> Nat := pxRec (fun (t : PxTrace) => Nat)
+  (fun (i : Nat) (s : ProgState) (f : ProgFetch) (n : Nat) => zero)
+  (fun (i : Nat) (s : ProgState) (f : ProgFetch) (t : PxTrace) (r : Nat) => add (puHit role k f) r)
+
+# Independent replay consumes prStep directly, without constructing a trace.
+def puRun : Type := Nat -> ProgState -> Nat
+def puNext (more : puRun) (x : Nat) : ProgStep -> Nat :=
+  prStepRec (fun (v : ProgStep) => Nat) zero (fun (j : Nat) (u : ProgState) (a : Cost) => add x (more j u))
+def puRoleReplay (p : Program) (role : puRole) (k : Nat) : Nat -> puRun := natRec (fun (n : Nat) => puRun)
+  (fun (i : Nat) (s : ProgState) => zero)
+  (fun (n : Nat) (more : puRun) (i : Nat) (s : ProgState) => puNext more (puHit role k (prGet p i)) (prStep p i s))

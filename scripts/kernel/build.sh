@@ -35,7 +35,7 @@ check_inputs() (
   }
   # Pin the entire work gate, including the models and all its adapters.
   work=$(sha256sum -- "$src/check-model.sh")
-  [[ $work == df4363e255f1949646e26ad4e1e26dd1465b3dc8a0404c95a325a35dbfd88bba* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
+  [[ $work == 7f5e4f775fc03de50f1bfef567016ef886ecaf34433552ef0c068d2ebb3f5394* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
   # Pin the entire print proof closure and the transport, not an answer
   # computed for some previous ELF. Recheck both before publication.
   if ! printer=$(sha256sum -- scripts/kprint/inputs.sha256) ||
@@ -46,7 +46,7 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != 8f53c01c2ae007cdc2cccb7d8c6a9b39d117d7355cc89bba3ad1867f099ea1bd ]]; then
+     [[ ${adapters%% *} != f0b5128aa1dd339498b380db09edec2d813f36afe1e5e37f5a9af6bf5d93d3bc ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
   # Avoid invoking the proof checker for manifests we already reject.

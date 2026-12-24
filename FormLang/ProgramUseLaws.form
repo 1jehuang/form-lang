@@ -1,0 +1,38 @@
+import ProgramUse
+
+def puLaw (p : Program) (role : puRole) (k : Nat) : PxLaw := fun (n i : Nat) (s : ProgState) (t : PxTrace) =>
+  Eq Nat (puRoleReplay p role k n i s) (puCount role k t)
+theorem puRoleReplayCorrect (p : Program) (role : puRole) (k : Nat) : forall (n i : Nat) (s : ProgState),
+    puLaw p role k n i s (pxObserve p n i s) :=
+  pxInduct p (puLaw p role k) (fun (i : Nat) (s : ProgState) => eq_refl zero)
+    (fun (n i : Nat) (s : ProgState) (h : Eq ProgStep (prStep p i s) prStuck) =>
+      @eq_symm ProgStep (prStep p i s) prStuck h
+        (fun (v : ProgStep) => Eq Nat (puNext (puRoleReplay p role k n) (puHit role k (prGet p i)) v) zero) (eq_refl zero))
+    (fun (n i j : Nat) (s u : ProgState) (a : Cost) (t : PxTrace)
+        (h : Eq ProgStep (prStep p i s) (prGo j u a)) (ih : puLaw p role k n j u t) =>
+      let x := puHit role k (prGet p i);
+      @eq_symm ProgStep (prStep p i s) (prGo j u a) h
+        (fun (v : ProgStep) => Eq Nat (puNext (puRoleReplay p role k n) x v) (add x (puCount role k t)))
+        (@eq_congr Nat Nat (puRoleReplay p role k n j u) (puCount role k t) (add x) ih))
+
+# Init two groups, broadcast r1 into v0, add v0 to itself into v1,
+# store v1 via r0, packed store r1 via r0, branch on r0 over LI,
+# then fault on a packed load with invalid width (no destination use).
+def puExample : Program :=
+  prCons (prRow (n0 (n0 (n0 c2))) c2 nz nz)
+  (prCons (prRow (n1 (n1 (n0 c2))) nz (n1 nz) nz)
+  (prCons (prRow (n0 (n1 (n1 c2))) (n1 nz) nz nz)
+  (prCons (prRow (n1 (n0 (n1 c2))) (n1 nz) nz nz)
+  (prCons (prRow (n1 (n0 c2)) nz (n1 nz) c2)
+  (prCons (prRow (n0 (n1 (n1 nz))) nz nz c2)
+  (prCons (prRow nz (n1 nz) nz nz)
+  (prCons (prRow (n0 (n0 c2)) (n1 nz) nz (n1 (n1 nz))) prNil)))))))
+def puTrace : PxTrace := pxObserve puExample seven zero prZero
+theorem puVisits : Eq Nat (pxCount puTrace) six := eq_refl six
+theorem puBaseAndTest : Eq Nat (puCount puScalarRead zero puTrace) three := eq_refl three
+theorem puData : Eq Nat (puCount puScalarRead one puTrace) two := eq_refl two
+theorem puSkippedAndFault : Eq Nat (puCount puScalarWrite one puTrace) zero := eq_refl zero
+theorem puAlias : Eq Nat (puCount puVectorRead zero puTrace) one := eq_refl one
+theorem puStored : Eq Nat (puCount puVectorRead one puTrace) one := eq_refl one
+theorem puInitialized : Eq Nat (puCount puVectorWrite one puTrace) two := eq_refl two
+theorem puOutside : Eq Nat (puCount puVectorWrite two puTrace) zero := eq_refl zero
