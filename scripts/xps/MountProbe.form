@@ -1,0 +1,371 @@
+import SleepLayout
+import MountPlans
+system implements MountContract
+# Only synthetic QEMU /init. No root change: directory prerequisite only.
+# Disposable x86-64 /init only. DONE frames output, not acceptance.
+# Host must compare every row, including both magic words and raw denial.
+space lineBuf 64
+space delay 16
+string doneMsg "FORM CONTROL DONE"
+string key0 "MOUNT pid="
+string key1 "MOUNT uid="
+string key3 "MOUNT mount_proc="
+string path3 "/proc"
+string type3 "proc"
+string key4 "MOUNT mount_sysfs="
+string path4 "/sys"
+string type4 "sysfs"
+string key5 "MOUNT mount_tmpfs="
+string path5 "/run"
+string type5 "tmpfs"
+string key6 "MOUNT mount_cgroup2="
+string path6 "/sys/fs/cgroup"
+string type6 "cgroup2"
+string path7 "/proc/self/status"
+string path8 "/proc/mounts"
+string procs "/sys/fs/cgroup/cgroup.procs"
+string filePath "/run/form-check"
+string blocked "/proc/form-impossible"
+string payload "Form"
+string mountText " /proc proc "
+space needle 16
+space info 256
+space dataBuf 8208
+string alphabet "0123456789abcdef"
+
+proc record key value
+local base p b table count digit n r
+base = addr lineBuf
+p = base
+copy:
+b = load8 key
+if b == 0 goto number
+store8 p b
+p = p + 1
+key = key + 1
+goto copy
+number:
+table = addr alphabet
+count = 16
+digits:
+digit = value >> 60
+digit = table + digit
+b = load8 digit
+store8 p b
+p = p + 1
+value = value << 4
+count = count - 1
+if count != 0 goto digits
+store8 p 10
+p = p + 1
+n = p - base
+r = call raw 1 1 base n 0
+if r != n goto bad
+return 0
+bad:
+return 1
+end
+
+proc contains ptr size text width
+local i a b x y
+scan:
+if width > size goto miss
+i = 0
+matchAt:
+a = ptr + i
+b = text + i
+x = load8 a
+y = load8 b
+if x != y goto next
+i = i + 1
+if i == width goto found
+goto matchAt
+next:
+ptr = ptr + 1
+size = size - 1
+goto scan
+found:
+return 1
+miss:
+return 0
+end
+
+# One bounded read. Sentinel LF permits a first-line match without
+# accepting suffixes of PPid or multi-digit cgroup member IDs.
+proc searchFile path text width
+local cwd fd base ptr n size ok
+cwd = 0 -% 100
+fd = call raw 257 cwd path 0 0
+if fd > 0x7fffffff goto failed
+base = addr dataBuf
+store8 base 10
+ptr = base + 1
+n = call raw 0 fd ptr 8192 0
+call raw 3 fd 0 0 0
+if n > 8192 goto error
+size = n + 1
+ok = call contains base size text width
+return ok
+failed:
+return fd
+error:
+return n
+end
+
+proc magic path byFd
+local buf cwd fd r v
+buf = addr info
+store64 buf 0
+if byFd == 0 goto direct
+cwd = 0 -% 100
+fd = call raw 257 cwd path 65536 0
+if fd > 0x7fffffff goto failed
+r = call raw 138 fd buf 0 0
+call raw 3 fd 0 0 0
+goto finish
+direct:
+r = call raw 137 path buf 0 0
+finish:
+if r != 0 goto error
+v = load64 buf
+return v
+failed:
+return fd
+error:
+return r
+end
+
+proc mountId path
+local buf ptr r mask bit id
+buf = addr info
+store64 buf 0
+ptr = buf + 144
+store64 ptr 0
+r = call statMount path buf
+if r != 0 goto bad
+mask = load32 buf
+bit = mask & 4096
+if bit == 0 goto bad
+id = load64 ptr
+return id
+bad:
+return 0
+end
+
+# Require STATX_MNT_ID on all six paths. Missing evidence fails closed.
+proc relations
+local a b c d e f pr st sy tm cg cp
+a = addr path3
+b = addr path7
+c = addr path4
+d = addr path5
+e = addr path6
+f = addr procs
+pr = call mountId a
+st = call mountId b
+sy = call mountId c
+tm = call mountId d
+cg = call mountId e
+cp = call mountId f
+if pr == 0 goto bad
+if sy == 0 goto bad
+if tm == 0 goto bad
+if cg == 0 goto bad
+if pr != st goto bad
+if cg != cp goto bad
+if pr == sy goto bad
+if pr == tm goto bad
+if pr == cg goto bad
+if sy == tm goto bad
+if sy == cg goto bad
+if tm == cg goto bad
+return 1
+bad:
+return 0
+end
+
+proc roundTrip
+local cwd path text buf fd n r mask bit ptr mode kind v missing
+cwd = 0 -% 100
+path = addr filePath
+text = addr payload
+buf = addr info
+fd = call raw 257 cwd path 193 384
+if fd > 0x7fffffff goto failed
+n = call raw 1 fd text 4 0
+r = call raw 3 fd 0 0 0
+if n != 4 goto bad
+if r != 0 goto bad
+store64 buf 0
+r = call statMount path buf
+if r != 0 goto bad
+mask = load32 buf
+bit = mask & 1
+if bit == 0 goto bad
+ptr = buf + 28
+mode = load16 ptr
+kind = mode & 61440
+if kind != 32768 goto bad
+fd = call raw 257 cwd path 0 0
+if fd > 0x7fffffff goto failed
+store64 buf 0
+n = call raw 0 fd buf 5 0
+r = call raw 3 fd 0 0 0
+if n != 4 goto bad
+if r != 0 goto bad
+v = load32 buf
+if v != 0x6d726f46 goto bad
+r = call raw 263 cwd path 0 0
+if r != 0 goto bad
+fd = call raw 257 cwd path 0 0
+missing = 0 -% 2
+if fd != missing goto bad
+return 1
+failed:
+return fd
+bad:
+return 0
+end
+
+string kstatfs_proc "MOUNT statfs_proc="
+string kfstatfs_proc "MOUNT fstatfs_proc="
+string kstatfs_sysfs "MOUNT statfs_sysfs="
+string kfstatfs_sysfs "MOUNT fstatfs_sysfs="
+string kstatfs_tmpfs "MOUNT statfs_tmpfs="
+string kfstatfs_tmpfs "MOUNT fstatfs_tmpfs="
+string kstatfs_cgroup2 "MOUNT statfs_cgroup2="
+string kfstatfs_cgroup2 "MOUNT fstatfs_cgroup2="
+string kids "MOUNT ids="
+string kstatus "MOUNT status="
+string kmounts "MOUNT mounts="
+string kprocs "MOUNT procs="
+string krun "MOUNT run="
+string kproc_create "MOUNT proc_create="
+proc observe
+local pid uid cwd value key r path kind text base p
+pid = call raw 39 0 0 0 0
+if pid != 1 goto refuse
+uid = call raw 102 0 0 0 0
+if uid != 0 goto refuse
+cwd = 0 -% 100
+value = pid
+key = addr key0
+r = call record key value
+if r != 0 goto refuse
+value = uid
+key = addr key1
+r = call record key value
+if r != 0 goto refuse
+path = addr path3
+kind = addr type3
+value = call raw 165 kind path kind 0
+key = addr key3
+r = call record key value
+if r != 0 goto refuse
+path = addr path4
+kind = addr type4
+value = call raw 165 kind path kind 0
+key = addr key4
+r = call record key value
+if r != 0 goto refuse
+path = addr path5
+kind = addr type5
+value = call raw 165 kind path kind 0
+key = addr key5
+r = call record key value
+if r != 0 goto refuse
+path = addr path6
+kind = addr type6
+value = call raw 165 kind path kind 0
+key = addr key6
+r = call record key value
+if r != 0 goto refuse
+path = addr path3
+value = call magic path 0
+key = addr kstatfs_proc
+r = call record key value
+if r != 0 goto refuse
+path = addr path3
+value = call magic path 1
+key = addr kfstatfs_proc
+r = call record key value
+if r != 0 goto refuse
+path = addr path4
+value = call magic path 0
+key = addr kstatfs_sysfs
+r = call record key value
+if r != 0 goto refuse
+path = addr path4
+value = call magic path 1
+key = addr kfstatfs_sysfs
+r = call record key value
+if r != 0 goto refuse
+path = addr path5
+value = call magic path 0
+key = addr kstatfs_tmpfs
+r = call record key value
+if r != 0 goto refuse
+path = addr path5
+value = call magic path 1
+key = addr kfstatfs_tmpfs
+r = call record key value
+if r != 0 goto refuse
+path = addr path6
+value = call magic path 0
+key = addr kstatfs_cgroup2
+r = call record key value
+if r != 0 goto refuse
+path = addr path6
+value = call magic path 1
+key = addr kfstatfs_cgroup2
+r = call record key value
+if r != 0 goto refuse
+value = call relations
+key = addr kids
+r = call record key value
+if r != 0 goto refuse
+path = addr path7
+text = addr needle
+store64 text 0xa31093a6469500a
+value = call searchFile path text 8
+key = addr kstatus
+r = call record key value
+if r != 0 goto refuse
+path = addr path8
+text = addr mountText
+value = call searchFile path text 12
+key = addr kmounts
+r = call record key value
+if r != 0 goto refuse
+path = addr procs
+text = addr needle
+store64 text 0xa310a
+value = call searchFile path text 3
+key = addr kprocs
+r = call record key value
+if r != 0 goto refuse
+value = call roundTrip
+key = addr krun
+r = call record key value
+if r != 0 goto refuse
+path = addr blocked
+value = call raw 257 cwd path 193 384
+key = addr kproc_create
+r = call record key value
+if r != 0 goto refuse
+base = addr lineBuf
+key = addr doneMsg
+r = call raw 1 1 key 17 0
+if r != 17 goto refuse
+store8 base 10
+r = call raw 1 1 base 1 0
+if r != 1 goto refuse
+p = addr delay
+store64 p 1
+p = p + 8
+store64 p 0
+call raw 35 p 0 0 0
+return 0
+refuse:
+return 1
+end
