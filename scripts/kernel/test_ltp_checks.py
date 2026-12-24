@@ -41,6 +41,32 @@ class LtpChecks(unittest.TestCase):
         self.assertFalse(passed('read01', 0, GOOD.split('Summary:')[0]))
         self.assertFalse(passed('read01', 0, GOOD + GOOD))
 
+    def test_extended_transcripts(self):
+        cases = {
+            'close02': ['close(-1) : EBADF (9)'],
+            'dup02': ['dup(-1) : EBADF (9)', 'dup(1500) : EBADF (9)'],
+            'lseek01': ['lseek(tfile, 4, SEEK_SET) read correct data',
+                        'lseek(tfile, -2, SEEK_CUR) read correct data',
+                        'lseek(tfile, -4, SEEK_END) read correct data',
+                        'lseek(tfile, 0, SEEK_END) read correct data'],
+            'wait01': ['wait(NULL) : ECHILD (10)'],
+            'wait02': ['wait() succeeded'],
+        }
+        for name, messages in cases.items():
+            with self.subTest(name=name):
+                lines = [f'{name}.c:24: TPASS: {msg}' for msg in messages]
+                good = GOOD.replace(GOOD.splitlines()[1], '\n'.join(lines))
+                good = good.replace('passed   1', f'passed   {len(lines)}')
+                self.assertTrue(passed(name, 0, good))
+                self.assertFalse(passed(name, 1, good))
+                for tag in ('TFAIL', 'TCONF', 'SKIP', 'TBROK', 'TWARN'):
+                    self.assertFalse(passed(name, 0, good.replace('TPASS', tag, 1)))
+                for bad in (good.replace(messages[-1], 'wrong message'),
+                            good.replace(lines[-1], ''), good.split('warnings')[0],
+                            good.replace('skipped  0', 'skipped  1'),
+                            good.replace('passed   ', 'passed   9')):
+                    self.assertFalse(passed(name, 0, bad))
+
     def test_guest_elf_only(self):
         binary = Path('/external/bin/read01')
         for backend in ('tcg', 'kvm'):

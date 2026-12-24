@@ -109,6 +109,10 @@ class Fifo(unittest.TestCase):
                                  (0, b'Form Kernel: x86_64\n' + output + b'\nForm Kernel: exit 0x0 \n'),
                                  r.stderr)
 
+    def test_shadow_extent(self):
+        source = (HERE / 'Fifo.form').read_text()
+        self.assertEqual(re.findall(r'(?m)^space fifoWaits (\d+)$', source), [str(256 * 24)])
+
     def test_repinned(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             root = Path(tmp)
@@ -127,6 +131,10 @@ class Fifo(unittest.TestCase):
             good = frame.read_bytes()
             self.assertTrue(good)
             for law, old, new, guard, change in (
+                ('FifoSlotsSafe', 'i = i >> 13', 'i = i >> 14',
+                 'shr (sat t base2) (lit 0xd)', 'shr (sat t base2) (lit 0xe)'),
+                ('FifoSlotsSafe', 'i = i * 24', 'i = i * 16',
+                 '(lit 0x18)) fifoWaits', '(lit 0x10)) fifoWaits'),
                 ('FifoAdmission', 'bits = v & 256', 'bits = v & 128',
                  'band v6 (lit 0x100)', 'band v6 (lit 0x80)'),
                 ('FifoPending', 'store64 slot now 16', 'store64 slot flags 16',

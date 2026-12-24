@@ -120,11 +120,19 @@ class SysMessage(unittest.TestCase):
                 return subprocess.run([FORM, '--proof-frame', 'SysMessage.form', frame],
                                       cwd=root, capture_output=True, timeout=30)
 
+            # The v2 closure pins space declarations, but the CPS term only carries the base.
+            self.assertIn(f'space smPending {256 * 8}', (root / 'SysMessage.form').read_text().splitlines())
             valid = check()
             self.assertEqual(valid.returncode, 0, valid.stderr)
             good = frame.read_bytes()
             self.assertTrue(good)
             for declaration, before, after, old, new in (
+                ('ArchFlow_smSnapshot', 'slot >= 2097152', 'slot >= 2097151', None, None),
+                ('SmSlot', 'slot = slot << 3', 'slot = slot << 4',
+                 'shl (shr (sat t1 slot2) (lit 0xd)) (lit 0x3)',
+                 'shl (shr (sat t1 slot2) (lit 0xd)) (lit 0x4)'),
+                ('SmSlot', 'slot >= 2097152', 'slot >= 2097153',
+                 'lt (sat t1 slot2) (lit 0x200000)', 'lt (sat t1 slot2) (lit 0x200001)'),
                 ('ArchFlow_smSnapshot', 'n > 8192', 'n > 8193', None, None),
                 ('ArchFlow_smPick_scan', 'bound = kind - 1', 'bound = kind - 0', None, None),
                 ('ArchFlow_smGet_scan', 'v == 1536', 'v == 1024', None, None),
@@ -145,7 +153,7 @@ class SysMessage(unittest.TestCase):
                     self.assertEqual(source.count(before), 1)
                     body.write_text(source.replace(before, after))
                     if old:
-                        self.assertEqual(plan.count(old), 1)
+                        self.assertEqual(plan.count(old), 2 if before == 'slot = slot << 3' else 1)
                     flow.write_text(plan.replace(old, new) if old else plan)
                     stale = check()
                     self.assertEqual(stale.returncode, 1)

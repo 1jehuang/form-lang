@@ -151,8 +151,10 @@ class ProcIdentity(unittest.TestCase):
         for before, after, declaration, pair in (
             ('tag != 5', 'tag != 6', 'PiAdmitted',
              ('eq tag (lit 0x5)', 'eq tag (lit 0x6)')),
-            ('i < 64', 'i < 65', 'PiLive',
-             ('lt j (lit 0x40)', 'lt j (lit 0x41)')),
+            ('i < 256', 'i < 64', 'PiLive',
+             ('lt j (lit 0x100)', 'lt j (lit 0x40)')),
+            ('i < 256', 'i < 257', 'PiLive',
+             ('lt j (lit 0x100)', 'lt j (lit 0x101)')),
             ('s == 5 goto next', 's == 6 goto next', 'PiLive',
              ('eq s (lit 0x5) skip', 'eq s (lit 0x6) skip')),
             ('i < 15', 'i < 16', 'PiBounded',

@@ -100,8 +100,8 @@ frequency or arguments. The strict v2 profile also requires:
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
 
-That totals **3,637 required witnesses**: 1,594 effect bounds, 1,383 flow
-comparisons (787 entries and 596 cuts), 650 laws and ten result equations. The generated packing
+That totals **3,648 required witnesses**: 1,594 effect bounds, 1,384 flow
+comparisons (787 entries and 597 cuts), 660 laws and ten result equations. The generated packing
 definitions are not additional witnesses. The regular machine test suite
 includes the host-side architecture tests. After building, run them alone
 without KVM or QEMU:

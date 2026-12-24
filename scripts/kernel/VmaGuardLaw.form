@@ -1,34 +1,35 @@
 import HeapFlow
 import MapFlow
 
-# Stop at the first mutation. Probes are arbitrary functions of both
+# Observe release status. Stop at other mutations. Probes are arbitrary functions of both
 # endpoints (base and rounded length). Preserve all symbolic branches,
 # including zero lengths and protection failures before the probe.
 def RangeEffects (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R) (sub neg mask : V -> V -> V)
     (fail : R)
     (lock advice : V -> V -> (V -> R) -> R)
-    (drop release : V -> V -> R) (change : V -> V -> V -> R)
+    (drop : V -> V -> R) (release : V -> V -> (V -> R) -> R) (change : V -> V -> V -> R)
     (nr a len p n ok : V) : R :=
   let z := lit 0x0;
   let err := fun (code : W64) => ret (neg z (lit code));
   let allow := fun (op : R) (flag : V) => eq flag z op (err 0x1);
-  let unmap := eq n z (err 0x16) (lock a n (allow (release a n)));
+  let freed := release a n (fun (status : V) => eq status z (err 0xc) (ret z));
+  let unmap := eq n z (err 0x16) (lock a n (allow freed));
   let advise := eq p (lit 0x4) (advice a n (allow (drop a n)))
     (lt (lit 0x3) p (err 0x5f) fail);
   let protect := lt (lit 0x7) p (err 0x16) (eq ok z (err 0xd)
     (eq n z (ret z) (lock a n (allow (change a n p)))));
-  let action := eq nr (lit 0xb) unmap (eq nr (lit 0x1c) advise protect);
+  let action := eq nr (lit 0xb) unmap (lt (lit 0x80000000) n (err 0xc) (eq nr (lit 0x1c) advise protect));
   let top := lit 0x800000000000;
   let oom := err 0xc;
   eq (mask a (lit 0xfff)) z (lt a (lit 0x400000) oom
-    (lt a top (lt (lit 0x80000000) len oom (lt (sub top a) n oom action)) oom)) (err 0x16)
+    (lt a top (lt (lit 0x400000000) len oom (lt (sub top a) n oom action)) oom)) (err 0x16)
 
 def GuardRange : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R) (sub neg mask : V -> V -> V)
     (fail : R)
     (lock advice : V -> V -> (V -> R) -> R)
-    (drop release : V -> V -> R) (change : V -> V -> V -> R)
+    (drop : V -> V -> R) (release : V -> V -> (V -> R) -> R) (change : V -> V -> V -> R)
     (nr a len p n ok : V) (P : R -> Prop),
   let stop := fun (x y : V) (k : V -> R) => fail;
   let put := fun (x y v : V) (r : R) => fail;
@@ -41,7 +42,7 @@ def GuardRange : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (fun (x : V) (k : V -> R) => k n) skip skip
     (fun (x y v : V) (k : V -> R) => fail)
     (fun (x y : V) (k : V -> R) => drop x y)
-    (fun (x y : V) (k : V -> R) => release x y)
+    release
     (fun (x y v : V) (k : V -> R) => change x y v) stop advice lock
     (fun (x y v : V) (k : V -> R) => fail)
     (fun (x y u v : V) => fail) (fun (x y : V) => fail) nr a len p)
@@ -50,7 +51,7 @@ theorem checkedGuardRange : GuardRange := fun (V R : Type1) (lit : W64 -> V) (re
     (eq lt : V -> V -> R -> R -> R) (sub neg mask : V -> V -> V)
     (fail : R)
     (lock advice : V -> V -> (V -> R) -> R)
-    (drop release : V -> V -> R) (change : V -> V -> V -> R)
+    (drop : V -> V -> R) (release : V -> V -> (V -> R) -> R) (change : V -> V -> V -> R)
     (nr a len p n ok : V) (P : R -> Prop)
     (h : P (RangeEffects V R lit ret eq lt sub neg mask fail lock advice drop release change nr a len p n ok)) => h
 

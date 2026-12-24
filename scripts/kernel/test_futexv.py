@@ -117,6 +117,10 @@ class FutexV(unittest.TestCase):
                                      (0, b'Form Kernel: x86_64\n' + native.stdout +
                                       b'\nForm Kernel: exit 0x0 \n'), guest.stderr)
 
+    def test_shadow_extent(self):
+        source = (HERE / 'Futex.form').read_text()
+        self.assertEqual(re.findall(r'(?m)^space fxVectors (\d+)$', source), [str(256 * 256)])
+
     def test_repinned(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             root = Path(tmp)
@@ -135,6 +139,16 @@ class FutexV(unittest.TestCase):
             good = frame.read_bytes()
             self.assertTrue(good)
             for declaration, before, after, plan, changed in (
+                ('FxScanSafe', 'if i >= 256 goto done', 'if i >= 64 goto done',
+                 'lt index (lit 0x100)', 'lt index (lit 0x40)'),
+                ('FxLookupSafe', 'if slot >= 256 goto miss', 'if slot >= 257 goto miss',
+                 'lt slot (lit 0x100)', 'lt slot (lit 0x101)'),
+                ('FxLookupSafe', 'v = slot << 8', 'v = slot << 7',
+                 'shl slot (lit 0x8)', 'shl slot (lit 0x7)'),
+                ('FxSpanSafe', 'if slot >= 256 goto fault', 'if slot >= 255 goto fault',
+                 '0xd)) (lit 0x100)', '0xd)) (lit 0xff)'),
+                ('FxSpanSafe', 'p = slot << 8', 'p = slot << 7',
+                 '0xd)) (lit 0x8)', '0xd)) (lit 0x7)'),
                 ('ArchFlow_fxScan_scan', 'store64 t index 368', 'store64 t 0 368', '', ''),
                 ('ArchFlow_fxVector_copy', 'store64 p word', 'store64 p val', '', ''),
                 ('FxSpanSafe', 'if n > 32 goto unsupported', 'if n > 33 goto unsupported',

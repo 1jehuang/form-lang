@@ -30,7 +30,7 @@ class LaunchPolicy(unittest.TestCase):
             self.refused('--kvm', *option, *option)
 
     def test_malformed(self):
-        for tasks in ['0', '65', '0x20', '-1', '18446744073709551617']:
+        for tasks in ['0', '257', '0x20', '-1', '18446744073709551617']:
             self.refused('--tasks', tasks)
         self.refused('--volume', 'relative')
         for address in ['host:80', '127.0.0.1:443', '224.1.2.3:80', '::1:80', '0.0.0.0:123',

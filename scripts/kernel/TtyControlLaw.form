@@ -1,5 +1,24 @@
 import TtyControlFlow
 
+# Marker-only output contract. The extended suffix is inside the same
+# write validation as the base fields. No PTY effects are available.
+def OutputContract (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (wrap : V -> V -> V)
+    (read clear : V -> V -> (V -> R) -> R) (put : V -> V -> V -> R -> R)
+    (valid : V -> V -> V -> (V -> R) -> R) (marker desc request arg : V) : R :=
+  let z := lit 0x0;
+  let no := ret (wrap z (lit 0x19));
+  let fault := ret (wrap z (lit 0xe));
+  let field := fun (off val : V) => put arg off val;
+  let base := clear arg (lit 0x24) (fun (x : V) => field (lit 0x8) (lit 0xbf) (ret z));
+  let get := fun (cmd len : V) (body rest : R) => eq request cmd
+    (valid arg len (lit 0x1) (fun (ok : V) => eq ok z fault body)) rest;
+  let ext := get (lit 0x802c542a) (lit 0x2c)
+    (field (lit 0x24) (lit 0x9600) (field (lit 0x28) (lit 0x9600) base)) no;
+  let win := get (lit 0x5413) (lit 0x8) (field z (lit 0x500018) (field (lit 0x4) z (ret z)))
+    (get (lit 0x5401) (lit 0x24) base ext);
+  read desc z (fun (n : V) => eq n z no (read n (lit 0x8) (fun (p : V) => eq p marker win no)))
+
 # Abstract safety judgments: direct user memory needs Checked for the
 # matching request and direction. Installation needs Slot from a bounded
 # reservation under Flags. No direct access or installation rule for S.
@@ -10,13 +29,15 @@ def TtyControlSafety : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (free : V -> (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
     (session settings : V -> V -> V -> V -> (V -> R) -> R)
     (slave valid : V -> V -> V -> (V -> R) -> R)
-    (desc request arg : V)
+    (marker desc request arg : V)
     (Start : R -> Prop) (S : V -> V -> R -> Prop) (Guard : V -> V -> V -> R -> Prop)
     (Checked : V -> V -> V -> R -> Prop) (Flags : V -> R -> Prop) (Slot : V -> V -> R -> Prop)
     (root : forall (k : V -> V -> R), (forall (h kind : V), S h (sat (lit 0x15) kind) (k h kind)) ->
-      Start (read64 desc (lit 0x8) (fun (h : V) => read64 desc (lit 0x18) (k h))))
+      Start (read64 desc (lit 0x8) (fun (h : V) => read64 desc (lit 0x18) (fun (kind : V) =>
+        eq kind (lit 0x2) (OutputContract V R lit ret eq wrap read64 clear write32 valid marker desc request arg) (k h kind)))))
     (dispatch : forall (tag h m : V) (a b : R), Guard tag h m a -> S h m b -> S h m (eq request tag a b))
     (access : forall (tag h m dir : V) (body : R), Checked h tag dir body ->
       Guard tag h m (eq m (lit 0x0) (ret (wrap (lit 0x0) (lit 0x19)))
@@ -40,7 +61,7 @@ def TtyControlSafety : Prop :=
       S h m (eq request tag (settings h m request arg (fun (r : V) => ret r)) rest))
     (job : forall (h m : V), S h m (session h m request arg (fun (r : V) => ret r))),
     Start (PPI2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
-      write8 write16 write32 write64 free session settings slave valid desc request arg)
+      write8 write16 write32 write64 free clear session settings slave valid marker desc request arg)
 
 theorem TtyControlSafe : TtyControlSafety :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -49,13 +70,15 @@ theorem TtyControlSafe : TtyControlSafety :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (free : V -> (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
     (session settings : V -> V -> V -> V -> (V -> R) -> R)
     (slave valid : V -> V -> V -> (V -> R) -> R)
-    (desc request arg : V)
+    (marker desc request arg : V)
     (Start : R -> Prop) (S : V -> V -> R -> Prop) (Guard : V -> V -> V -> R -> Prop)
     (Checked : V -> V -> V -> R -> Prop) (Flags : V -> R -> Prop) (Slot : V -> V -> R -> Prop)
     (root : forall (k : V -> V -> R), (forall (h kind : V), S h (sat (lit 0x15) kind) (k h kind)) ->
-      Start (read64 desc (lit 0x8) (fun (h : V) => read64 desc (lit 0x18) (k h))))
+      Start (read64 desc (lit 0x8) (fun (h : V) => read64 desc (lit 0x18) (fun (kind : V) =>
+        eq kind (lit 0x2) (OutputContract V R lit ret eq wrap read64 clear write32 valid marker desc request arg) (k h kind)))))
     (dispatch : forall (tag h m : V) (a b : R), Guard tag h m a -> S h m b -> S h m (eq request tag a b))
     (access : forall (tag h m dir : V) (body : R), Checked h tag dir body ->
       Guard tag h m (eq m (lit 0x0) (ret (wrap (lit 0x0) (lit 0x19)))

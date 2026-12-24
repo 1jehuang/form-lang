@@ -5,7 +5,8 @@ system implements Architecture
 # One queue per live tid. The mask is part of the task snapshot, so old
 # metadata is invisible on slot reuse. Standard signals coalesce. A second
 # live real-time item at the same number returns EAGAIN, never false success.
-space signalRecords 98304
+# 256 tasks, 64 signal numbers per task, 24 bytes per pending record.
+space signalRecords 393216
 const sigMax 0xffffffffffffffff
 const sigRestored 0xffffffffffffeffe
 const sigSchedule 0xffffffffffffefff
@@ -114,7 +115,7 @@ mask = mask & bit
 if mask == 0 goto found
 next:
 i = i + 1
-if i < 64 goto scan
+if i < 256 goto scan
 return backup
 found:
 return t
@@ -297,7 +298,7 @@ if result == 0 goto next
 result = rc
 next:
 i = i + 1
-if i < 64 goto scan
+if i < 256 goto scan
 return result
 end
 
@@ -336,7 +337,17 @@ if pid == 0 goto broadcast
 if pid >= 0x80000000 goto broadcast
 direct:
 t = call signalTarget pid tid sig
+if t != 0 goto deliver
+# Only positive kill can retry by TID. Re-select within the live
+# member's process so the usual blocked-mask preference still applies.
+if tid != 0 goto missing
+t = call signalTarget 0 pid sig
 if t == 0 goto missing
+pid = load64 t 16
+pid = load64 pid 8
+t = call signalTarget pid 0 sig
+if t == 0 goto missing
+deliver:
 sender = call taskPid
 rc = call signalSend t sig code 0 sender
 return rc

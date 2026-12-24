@@ -172,7 +172,7 @@ class FifoSchedule(unittest.TestCase):
              'abort other (fun (ignored : V) => store other z z advance)',
              'store other z z (abort other (fun (ignored : V) => advance))'),
             ('checkedFifoAdvance', 'if i < TASK_COUNT goto scan\nif pid',
-             'if i < 63 goto scan\nif pid', 'lt nextIndex (lit 0x40)', 'lt nextIndex (lit 0x3f)'),
+             'if i < 255 goto scan\nif pid', 'lt nextIndex (lit 0x100)', 'lt nextIndex (lit 0xff)'),
         ):
             with self.subTest(change=changed):
                 profile.write_text(original)

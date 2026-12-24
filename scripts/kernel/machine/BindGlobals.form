@@ -1,4 +1,4 @@
-import BindGlobalsFlow
+import BindSlotLaw
 system implements LinkProfile
 
 # Validated ELF32 context. State: RO cursor, BSS cursor, boot seen, RO limit.
@@ -23,6 +23,13 @@ string bdQuad ".quad "
 string bdWord ".word "
 string bdData ".data"
 string bdFour ".balign 4"
+
+string bsSig "signalRecords"
+string bsFifo "fifoWaits"
+string bsFx "fxVectors"
+string bsSem "semBuffers"
+string bsSm "smPending"
+string bsMq "mqPending"
 
 proc bindDataStart ctx state
 local base p n t x ro rw limit a size q seen
@@ -250,6 +257,52 @@ bad:
 return 0
 end
 
+# The scanned name ends at a nonzero newline address. A short match
+# ends earlier, and a failed bounded match returns zero.
+proc bdSlots name n size
+local limit s x
+limit = name + n
+s = addr bsSig
+x = call bdPrefix name limit s
+if x == limit goto bsSigHit
+s = addr bsFifo
+x = call bdPrefix name limit s
+if x == limit goto bsFifoHit
+s = addr bsFx
+x = call bdPrefix name limit s
+if x == limit goto bsFxHit
+s = addr bsSem
+x = call bdPrefix name limit s
+if x == limit goto bsSemHit
+s = addr bsSm
+x = call bdPrefix name limit s
+if x == limit goto bsSmHit
+s = addr bsMq
+x = call bdPrefix name limit s
+if x == limit goto bsMqHit
+return 1
+bsSigHit:
+if size < 393216 goto bad
+return 1
+bsFifoHit:
+if size < 6144 goto bad
+return 1
+bsFxHit:
+if size < 65536 goto bad
+return 1
+bsSemHit:
+if size < 2048 goto bad
+return 1
+bsSmHit:
+if size < 2048 goto bad
+return 1
+bsMqHit:
+if size < 8192 goto bad
+return 1
+bad:
+return 0
+end
+
 proc bdDecl ctx state p stop kind
 local s name n x va
 s = addr bdGlobal
@@ -286,6 +339,11 @@ if p == 0 goto mismatch
 goto finish
 spaceBlock:
 p = call bdSpace ctx state p stop va
+if p == 0 goto bad
+x = load64 state 8
+x = x - va
+x = call bdSlots name n x
+if x == 0 goto bad
 finish:
 s = addr bdText
 p = call bdLine p stop s

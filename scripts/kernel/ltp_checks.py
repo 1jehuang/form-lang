@@ -1,4 +1,4 @@
-"""Check five offline LTP 20240524 syscall binaries (trusted builds only).
+"""Check offline LTP 20240524 syscall binaries (trusted builds only).
 
 Source: https://github.com/linux-test-project/ltp/releases/download/20240524/ltp-full-20240524.tar.xz
 SHA256: 2b7c07bb281b7ec49981eeb06c4b66f147b103977254632678d384034f6e9663
@@ -10,14 +10,17 @@ from the extracted root (no installation or changes to upstream sources):
     ./configure
     make -j2 -C lib
     mkdir ../bin
-    for t in getuid01 pipe01 read01 dup01 getpid02; do
+    cases='getuid01 pipe01 read01 dup01 getpid02'
+    # For --extended also include:
+    cases="$cases close02 dup02 lseek01 wait01 wait02"
+    for t in $cases; do
         d=testcases/kernel/syscalls/${t%??}
         make -j2 -C "$d" "$t"
         cp "$d/$t" ../bin/
     done
 
 Run python3 ltp_checks.py --bin-dir /absolute/path/to/bin --backend linux
-then repeat with --backend kvm or tcg and --kernel /path/to/form-kernel.
+(add --extended for all ten binaries), then repeat with --backend kvm or tcg and --kernel /path/to/form-kernel.
 Linux requires unprivileged bubblewrap and Arch glibc. Only its harness sees
 synthetic memory inventory instead of host procfs. No memory tests are run.
 The guest gets only --elf and must supply its own procfs and temporary space.
@@ -40,9 +43,20 @@ CASES = {
                  r'child getpid\(\) == parent fork\(\) \([0-9]+\)'),
 }
 
+EXTENDED = {
+    'close02': (r'close\(-1\) : EBADF \(9\)',),
+    'dup02': (r'dup\(-1\) : EBADF \(9\)', r'dup\(1500\) : EBADF \(9\)'),
+    'lseek01': (r'lseek\(tfile, 4, SEEK_SET\) read correct data',
+                r'lseek\(tfile, -2, SEEK_CUR\) read correct data',
+                r'lseek\(tfile, -4, SEEK_END\) read correct data',
+                r'lseek\(tfile, 0, SEEK_END\) read correct data'),
+    'wait01': (r'wait\(NULL\) : ECHILD \(10\)',),
+    'wait02': (r'wait\(\) succeeded',),
+}
+
 
 def passed(name, status, output):
-    expected = CASES[name]
+    expected = CASES[name] if name in CASES else EXTENDED[name]
     lines = output.splitlines()
     if status != 0 or len(lines) < 6 or lines[-6:] != [
             'Summary:', f'passed   {len(expected)}', 'failed   0', 'broken   0',
@@ -93,9 +107,12 @@ def main():
     parser.add_argument('--bin-dir', required=True, type=Path)
     parser.add_argument('--backend', required=True, choices=('linux', 'kvm', 'tcg'))
     parser.add_argument('--kernel', type=Path, default=Path(__file__).resolve().parents[2] / '.lake/serverless/form-kernel')
+    parser.add_argument('--extended', action='store_true',
+                        help='also check invalid descriptors, seek data and child waits')
     args = parser.parse_args()
     failures = 0
-    for name in CASES:
+    cases = {**CASES, **EXTENDED} if args.extended else CASES
+    for name in cases:
         binary = args.bin_dir.resolve() / name
         if binary.is_symlink() or not binary.is_file():
             parser.error(f'expected regular binary: {binary}')

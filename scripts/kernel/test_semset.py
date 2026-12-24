@@ -129,6 +129,8 @@ class Semaphore(unittest.TestCase):
                 return subprocess.run([FORM, '--proof-frame', 'Semaphore.form', frame],
                                       cwd=root, capture_output=True, timeout=30)
 
+            # The v2 closure pins space declarations, but the CPS term only carries the base.
+            self.assertIn(f'space semBuffers {256 * 8}', (root / 'Semaphore.form').read_text().splitlines())
             valid = check()
             self.assertEqual(valid.returncode, 0, valid.stderr)
             good = frame.read_bytes()
@@ -148,7 +150,9 @@ class Semaphore(unittest.TestCase):
                  'eq count (lit 0x1)', 'SemTransaction'),
                 ('semApply_scan', 'kCopy p stage 64', 'kCopy p stage 63', '0x40', '0x3f', 'SemTransaction'),
                 ('semGet', 'count > 32', 'count > 33', '0x20', '0x21', 'SemSetLimit'),
-                ('semBuffer', 'slot >= 64', 'slot >= 65', '0x40', '0x41', 'SemBufferLimit'),
+                ('semBuffer', 'slot >= 256', 'slot >= 255', '', '', 'ArchFlow_semBuffer'),
+                ('semBuffer', 'slot = slot * 8', 'slot = slot * 16', '0x8)', '0x10)', 'SemBufferLimit'),
+                ('semBuffer', 'slot >= 256', 'slot >= 257', '0x100', '0x101', 'SemBufferLimit'),
                 ('semCtl', 'mode & 128', 'mode & 256', '0x80)', '0x100)', 'SemControl'),
                 ('semAccess_scan', 'need = 128', 'need = 256', '0x80)', '0x100)', 'SemPermission'),
             ):

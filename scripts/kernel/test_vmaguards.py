@@ -47,6 +47,15 @@ int main(int argc, char **argv) {
     CHECK(!mprotect(a,page,PROT_READ));
     CHECK(!munmap(a,page));
     CHECK(mmap(a,page,rw,anon|MAP_FIXED,-1,0)==a);
+    /* A seal beyond the ordinary edit cap must veto the entire release. */
+    const size_t wide = 0x80000000UL + page;
+    char *base = mmap(NULL,wide,PROT_NONE,anon|MAP_NORESERVE,-1,0);
+    CHECK(base!=MAP_FAILED);
+    CHECK(!mprotect(base,page,rw));
+    base[0]=55;
+    CHECK(!syscall(462,base+wide-page,page,0));
+    DENY(munmap(base,wide),EPERM);
+    CHECK(base[0]==55);
     puts("vma guards ok");
     return 0;
 }
@@ -99,10 +108,26 @@ class VmaGuards(unittest.TestCase):
             self.assertTrue(good)
             for plan, law, old, new, guard, change in (
                 ('MapFlow', 'mapPrefixChecked', 'if t != 0x22 goto oom',
-                 'if t != 0x21 goto oom', '(lit 0x22) extent oom', '(lit 0x21) extent oom'),
-                ('MapFlow', 'checkedGuardRange', 'if a >= MEM_TOP goto oom\nif n > MEM_SPAN',
+                 'if t != 0x21 goto oom', '(lit 0x22) sparse oom', '(lit 0x21) sparse oom'),
+                ('MapFlow', 'checkedGuardRange', 'if a >= MEM_TOP goto oom\nif n > MEM_RESERVE',
                  'if a >= MEM_TOP goto oom\nif n > MEM_LIMIT',
-                 'lt (lit 0x80000000) len oom bounded', 'lt (lit 0x40000000) len oom bounded'),
+                 'lt (lit 0x400000000) len oom bounded', 'lt (lit 0x40000000) len oom bounded'),
+                ('MapFlow', 'mapPrefixChecked', 'if n > MEM_RESERVE goto oom\nt = flags',
+                 'if n > MEM_SPAN goto oom\nt = flags', '0x400000000) len oom (eq (band flags',
+                 '0x80000000) len oom (eq (band flags'),
+                ('MapFlow', 'mapPrefixChecked', 'if n <= MEM_SPAN goto extent',
+                 'if n <= MEM_RESERVE goto extent', '0x80000000) len (eq prot z extent',
+                 '0x400000000) len (eq prot z extent'),
+                ('MapFlow', 'mapPrefixChecked', 'if prot != 0 goto oom', 'if prot != 1 goto oom',
+                 'eq prot z extent oom', 'eq prot (lit 0x1) extent oom'),
+                ('MapFlow', 'checkedGuardRange', 'if n > t goto oom', 'if n > MEM_TOP goto oom',
+                 'lt (sat top a) n oom', 'lt top n oom'),
+                ('MapFlow', 'checkedGuardRange', 'if nr == 11 goto release', 'if nr == 10 goto release',
+                 'eq nr (lit 0xb) release', 'eq nr (lit 0xa) release'),
+                ('MapFlow', 'checkedGuardRange', 'if n > MEM_SPAN goto oom',
+                 'if n > MEM_RESERVE goto oom', '0x80000000) n oom (eq nr', '0x400000000) n oom (eq nr'),
+                ('MapFlow', 'checkedGuardRange', 'check:\nif t == 0 goto oom', 'check:\nif t != 0 goto oom',
+                 'eq ok z oom (ret z)', 'eq ok z (ret z) oom'),
                 ('HeapFlow', 'checkedGuardBreak', 'vmaLocked b n', 'vmaLocked a n',
                  'locked b (sat a b)', 'locked a (sat a b)'),
                 ('MapFlow', 'mapPrefixChecked', 'overwrite:\nt = call vmaLocked a n',

@@ -179,11 +179,19 @@ class NamedQueues(unittest.TestCase):
                 return subprocess.run([FORM, '--proof-frame', 'PosixQueue.form', frame],
                                       cwd=root, capture_output=True, timeout=30)
 
+            # The v2 closure pins space declarations, but the CPS term only carries the base.
+            self.assertIn(f'space mqPending {256 * 32}', (root / 'PosixQueue.form').read_text().splitlines())
             valid = check()
             self.assertEqual(valid.returncode, 0, valid.stderr)
             good = frame.read_bytes()
             self.assertTrue(good)
             for declaration, before, after, old, new in (
+                ('ArchFlow_mqIO', 'slot >= 2097152', 'slot >= 2097151', None, None),
+                ('MqSlot', 'slot = slot << 5', 'slot = slot << 6',
+                 'shl (shr (sat slot1 v2) (lit 0xd)) (lit 0x5)',
+                 'shl (shr (sat slot1 v2) (lit 0xd)) (lit 0x6)'),
+                ('MqSlot', 'slot >= 2097152', 'slot >= 2097153',
+                 'lt (sat slot1 v2) (lit 0x200000)', 'lt (sat slot1 v2) (lit 0x200001)'),
                 ('ArchFlow_mqClose', 'refs = refs - 1', 'refs = refs - 0', None, None),
                 ('ArchFlow_mqAttach', 'flags | 524288', 'flags | 0', None, None),
                 ('ArchFlow_mqFind_scan', 'v = load64 q\nif v != 0 goto next',
@@ -218,7 +226,7 @@ class NamedQueues(unittest.TestCase):
                     self.assertEqual(source.count(before), 1)
                     body.write_text(source.replace(before, after))
                     if old:
-                        self.assertEqual(plan.count(old), 1)
+                        self.assertEqual(plan.count(old), 4 if before == 'slot = slot << 5' else 1)
                     flow.write_text(plan.replace(old, new) if old else plan)
                     stale = check()
                     self.assertEqual(stale.returncode, 1)

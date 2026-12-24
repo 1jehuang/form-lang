@@ -101,6 +101,46 @@ int main(int argc, char **argv) {
     CHECK(ioctl(s, TCGETS, buf) == 0 && !memcmp(buf, initial, 36));
     close(s);
     close(m);
+    /* x86-64 termios2, agetty raw edit and both close orders. */
+    struct settings2 {
+        unsigned input, output, control, local;
+        unsigned char line, cc[19];
+        unsigned ispeed, ospeed;
+    } raw = {0, 5, 0, 0, 0, {[VMIN] = 1}, 38400, 38400}, got;
+    _Static_assert(sizeof raw == 44, "termios2 ABI");
+    for (int first = 0; first < 2; ++first) {
+        CHECK(openpty(&m, &s, NULL, NULL, NULL) == 0);
+        for (unsigned mode = 0; mode < 8; ++mode) {
+            /* Raw x86 termios2 uses selector 15, not libc's speed_t value. */
+            const unsigned speed = 15;
+            raw.control = CS8 | CREAD | speed | (mode & 1 ? HUPCL : 0)
+                          | (mode & 2 ? CLOCAL : 0) | (mode & 4 ? speed << 16 : 0);
+            CHECK(ioctl(s, 0x402c542bUL, &raw) == 0);
+            CHECK(ioctl(m, 0x802c542aUL, &got) == 0 && !memcmp(&got, &raw, 44));
+            CHECK(ioctl(s, TCGETS, buf) == 0 && !memcmp(buf, &raw, 36));
+        }
+        CHECK(write(m, "a", 1) == 1 && queued(s, 1));
+        if (argc > 1) {
+            /* Refused TCSETSF2 must not discard input or publish. */
+            unsigned toggle[] = {1, 1 << 16, 0x1000, PARENB, CSTOPB, CREAD, CSIZE, CRTSCTS};
+            for (unsigned i = 0; i < sizeof toggle / sizeof *toggle; ++i) {
+                struct settings2 bad = raw;
+                bad.control ^= toggle[i];
+                CHECK(ioctl(s, 0x402c542dUL, &bad) == -1 && errno == EOPNOTSUPP);
+                CHECK(ioctl(s, 0x802c542aUL, &got) == 0 && !memcmp(&got, &raw, 44));
+            }
+        }
+        CHECK(queued(s, 1) && read(s, buf, 1) == 1 && buf[0] == 'a');
+        if (first) {
+            CHECK(close(m) == 0);
+            CHECK(write(s, "x", 1) == -1 && errno == EIO);
+            CHECK(close(s) == 0);
+        } else {
+            CHECK(close(s) == 0);
+            CHECK(read(m, buf, 1) == -1 && errno == EIO);
+            CHECK(close(m) == 0);
+        }
+    }
     puts("tty settings ok");
     return 0;
 }
@@ -160,6 +200,12 @@ class TtySettings(unittest.TestCase):
              'write64 arg z v', 'TtyAccessChecked'),
             ('userOk arg 36 0', 'userOk arg 35 0', 'valid arg (lit 0x24) z',
              'valid arg (lit 0x23) z', 'TtyPublishChecked'),
+            ('0xfffff3ff', '0xfffff7ff', '0xfffff3ff', '0xfffff7ff', 'TtyPublishChecked'),
+            ('0xfffff3ff', '0xfffffbff', '0xfffff3ff', '0xfffffbff', 'TtyPublishChecked'),
+            ('0xfffff3ff', '0xfffff2ff', '0xfffff3ff', '0xfffff2ff', 'TtyPublishChecked'),
+            ('if v == 191', 'if v == 190', 'eq fixed (lit 0xbf)',
+             'eq fixed (lit 0xbe)', 'TtyPublishChecked'),
+            ('0xf00bf', '0xe00bf', '0xf00bf', '0xe00bf', 'TtyPublishChecked'),
             ('load8 arg 22', 'load8 arg 21', 'read8 arg (lit 0x16)',
              'read8 arg (lit 0x15)', 'TtyPublishChecked'),
             ('kCopy v arg 36', 'kCopy v arg 37', 'arg (lit 0x24) (fun (r : V) => ret z)',

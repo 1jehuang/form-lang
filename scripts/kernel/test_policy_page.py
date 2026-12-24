@@ -30,20 +30,25 @@ class PolicyPage(unittest.TestCase):
             good = admit()
             self.assertEqual(good.returncode, 0, good.stderr)
             original = frame.read_bytes()
-            for module, edits in (
-                    ('Policy', [('store64 p tasks 16', 'store64 p cpus 16')]),
-                    ('PolicyLaw', [('(lit 0x10) tasks', '(lit 0x10) cpus')]),
-                    ('AdapterFlow', [('(lit 0x18)', '(lit 0x10)')])):
-                path = root / (module + '.form')
-                text = path.read_text()
-                if module == 'AdapterFlow':
-                    prefix, body = text.split('def P_cpuCount')
-                    text = prefix + 'def P_cpuCount' + body.replace(*edits[0], 1)
-                else:
-                    text = text.replace(*edits[0], 1)
-                path.write_text(text)
-                if module == 'Policy':
-                    continue
+            for edits in (
+                (('Policy', 'store64 p tasks 16', 'store64 p cpus 16'),
+                 ('PolicyLaw', 'write64 p (lit 0x10) tasks\n', 'write64 p (lit 0x10) cpus\n')),
+                (('Policy', 'if tasks >= 257', 'if tasks >= 258'),
+                 ('PolicyLaw', 'eq tasks z bad (lt tasks (lit 0x101)',
+                  'eq tasks z bad (lt tasks (lit 0x102)')),
+                (('AdapterFlow', '(lit 0x18)', '(lit 0x10)'),),
+            ):
+                for module, old, new in edits:
+                    path = root / (module + '.form')
+                    text = path.read_text()
+                    if module == 'AdapterFlow':
+                        start = text.index('def P_cpuCount')
+                        self.assertIn(old, text[start:])
+                        text = text[:start] + text[start:].replace(old, new, 1)
+                    else:
+                        self.assertEqual(text.count(old), 1)
+                        text = text.replace(old, new)
+                    path.write_text(text)
                 profile.write_text(pins)
                 stale = admit()
                 self.assertEqual(stale.returncode, 1)
@@ -55,7 +60,7 @@ class PolicyPage(unittest.TestCase):
                 self.assertEqual(rejected.returncode, 1)
                 self.assertIn('declaration PolicyPageChecked failed type checking', rejected.stderr)
                 self.assertEqual(frame.read_bytes(), original)
-                for name in ('Policy', 'PolicyLaw'):
+                for name, _, _ in edits:
                     shutil.copy(HERE / (name + '.form'), root)
 
 

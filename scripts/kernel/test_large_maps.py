@@ -1,4 +1,4 @@
-"""Sparse Firefox-sized reservations and the guest's inclusive 2 GiB cap."""
+"""Sparse Firefox-sized reservations and the guest's inclusive 16 GiB PROT_NONE cap."""
 import os
 from pathlib import Path
 import subprocess
@@ -20,12 +20,13 @@ PROBE = r"""
 
 int main(int argc, char **argv) {
     const size_t page = 4096, cap = 0x80000000UL;
-    const size_t spans[] = {0x7fc00000UL, cap};
+    const size_t reserve = 0x400000000UL;
+    const size_t spans[] = {0x7fc00000UL, cap, cap + page, reserve};
     const int flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
     const int exact = flags | MAP_FIXED_NOREPLACE;
     const int rw = PROT_READ | PROT_WRITE;
     CHECK(argc == 1 || (argc == 2 && !strcmp(argv[1], "guest")));
-    for (int i = 0; i < 2; ++i) {
+    for (size_t i = 0; i < sizeof spans / sizeof spans[0]; ++i) {
         size_t n = spans[i];
         unsigned char *base = mmap(NULL, n, PROT_NONE, flags, -1, 0);
         CHECK(base != MAP_FAILED);
@@ -51,10 +52,21 @@ int main(int argc, char **argv) {
             CHECK(mmap(NULL, over, PROT_NONE, MAP_SHARED | MAP_ANONYMOUS, -1, 0)
                   == MAP_FAILED && errno == ENOMEM);
             errno = 0;
-            CHECK(mmap(NULL, cap + 1, PROT_NONE, flags, -1, 0) == MAP_FAILED
+            CHECK(mmap(NULL, reserve + 1, PROT_NONE, flags, -1, 0) == MAP_FAILED
                   && errno == ENOMEM);
             errno = 0;
-            CHECK(munmap(base, cap + page) == -1 && errno == ENOMEM);
+            CHECK(munmap(base, reserve + page) == -1 && errno == ENOMEM);
+            for (int prot = 1; prot <= 7; ++prot) {
+                errno = 0;
+                CHECK(mmap(NULL, cap + 1, prot, flags, -1, 0) == MAP_FAILED
+                      && errno == ENOMEM);
+            }
+            if (n > cap) {
+                errno = 0;
+                CHECK(mprotect(base, cap + 1, PROT_NONE) == -1 && errno == ENOMEM);
+                errno = 0;
+                CHECK(madvise(base, cap + 1, MADV_NORMAL) == -1 && errno == ENOMEM);
+            }
         }
         errno = 0;
         CHECK(mmap(base, n, PROT_NONE, exact, -1, 0) == MAP_FAILED && errno == EEXIST);
@@ -67,6 +79,8 @@ int main(int argc, char **argv) {
             CHECK(p[j] == 0 && p[n - page + j] == 0);
         CHECK(munmap(base, n) == 0);
     }
+    void *readable = mmap(NULL, cap, PROT_READ, flags, -1, 0);
+    CHECK(readable != MAP_FAILED && munmap(readable, cap) == 0);
     if (argc == 2) puts("guest cap ok");
     puts("large maps ok");
     return 0;

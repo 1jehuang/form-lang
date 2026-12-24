@@ -327,6 +327,24 @@ class LinkedBytes(unittest.TestCase):
         trial('qcExpand', ('Octets', 'XTape := x8 a b c b00 b00 b00 b00 b00',
                            'XTape := x8 a b c b01 b00 b00 b00 b00'))
 
+    def test_bss_slot_capacity(self):
+        challenge = self.admitted_binder(self.proof_order('BindGlobals'), [
+            'ArchFlow_bdSlots', 'ArchFlow_bdDecl_loop', 'ArchLaw_dgWidths', 'ArchLaw_dgRoute'])
+        short = ('BindGlobals', 'if size < 393216 goto bad', 'if size < 393215 goto bad')
+        challenge('ArchFlow_bdSlots', short)
+        challenge('dgWidths', short,
+                  ('BindGlobalsFlow', 'lt size (lit 0x60000)', 'lt size (lit 0x5ffff)'))
+        challenge('dgWidths', ('BindGlobals', 'limit = name + n', 'limit = name + size'),
+                  ('BindGlobalsFlow', 'let limit := plus name n', 'let limit := plus name size'))
+        wrong = ('BindGlobals', 'x = x - va', 'x = x - n')
+        challenge('ArchFlow_bdDecl_loop', wrong)
+        challenge('dgRoute', wrong,
+                  ('BindGlobalsFlow', 'sat cursor v_va23', 'sat cursor v_n22'))
+        challenge('dgRoute',
+                  ('BindGlobals', 'bdSlots name n x\nif x == 0 goto bad',
+                   'bdSlots name n x\nif p == 0 goto bad'),
+                  ('BindGlobalsFlow', 'eq allowed (lit 0x0)', 'eq v_p33 (lit 0x0)'))
+
     def test_sector_split(self):
         # Keep the plans in sync with deliberate off-by-one and duplicate
         # halves. The independent emission and application laws must reject

@@ -106,7 +106,8 @@ class TtyControl(unittest.TestCase):
             self.assertTrue(good)
             for before, after, old, new in (
                 ('0x541b', '0x541c', None, None),
-                ('0x802c542a', '0x802c54ff', '0x802c542a', '0x802c54ff'),
+                ('if request == 0x802c542a goto settings', 'if request == 0x802c54ff goto settings',
+                 'route (lit 0x802c542a)', 'route (lit 0x802c54ff)'),
                 ('0x402c542b', '0x402c54ff', '0x402c542b', '0x402c54ff'),
                 ('0x402c542c', '0x402c54ff', '0x402c542c', '0x402c54ff'),
                 ('0x402c542d', '0x402c54ff', '0x402c542d', '0x402c54ff'),

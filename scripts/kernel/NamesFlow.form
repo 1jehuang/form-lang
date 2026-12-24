@@ -240,6 +240,35 @@ def PFM (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 
 # Creation needs absence. Chdir needs a directory but not a mutable inode.
 # Every removal and rename must clear the immutable prefix check first.
+# Only a directory with no children may reach detach, regardless of cwd.
+def RemoveEmpty (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (empty : V -> (V -> R) -> R)
+    (node path : V) (other busy detach : R) : R :=
+  HandleDirectory V R lit eq read node other
+    (empty path (fun (ok : V) => eq ok (lit NamesZero) busy detach))
+
+def RemoveEmptyLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (empty : V -> (V -> R) -> R)
+    (node path : V) (other busy detach : R)
+    (P : R -> Prop)
+    (directory : forall (k : V -> R), P (k (lit NamesZero)) -> P (read node (lit 0x8) k))
+    (children : forall (k : V -> R), P (k (lit NamesZero)) -> P (empty path k))
+    (zero : forall (y n : R), P y -> P (eq (lit NamesZero) (lit NamesZero) y n))
+    (deny : P busy),
+  P (RemoveEmpty V R lit eq read empty node path other busy detach)
+
+theorem RemoveEmptyChecked : RemoveEmptyLaw := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (empty : V -> (V -> R) -> R)
+    (node path : V) (other busy detach : R)
+    (P : R -> Prop)
+    (directory : forall (k : V -> R), P (k (lit NamesZero)) -> P (read node (lit 0x8) k))
+    (children : forall (k : V -> R), P (k (lit NamesZero)) -> P (empty path k))
+    (zero : forall (y n : R), P y -> P (eq (lit NamesZero) (lit NamesZero) y n))
+    (deny : P busy) =>
+  let guard := fun (ok : V) => eq ok (lit NamesZero) busy detach;
+  directory (fun (data : V) => eq data (lit NamesZero) (empty path guard) other)
+    (zero (empty path guard) other (children guard (zero busy detach deny)))
+
 def JFM_resolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -278,9 +307,7 @@ def JFM_resolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
           (store s (lit 0x18) node done)));
       let detach := slot path (fun (cell : V) => store cell z one
         (release node (fun (ignored : V) => DetachNamed V R lit ret store event node)));
-      let removeDir := read64 node (lit 0x8) (fun (data : V) => eq data z
-        (read64 s (lit 0x18) (fun (cwd : V) => eq cwd node (fail 0x10)
-          (emptyDir path (fun (ok : V) => eq ok z (fail 0x27) detach)))) (fail 0x14));
+      let removeDir := RemoveEmpty V R lit eq read64 emptyDir node path (fail 0x14) (fail 0x27) detach;
       let unlink := read64 node (lit 0x8) (fun (data : V) => eq data z (fail 0x15) detach);
       let rename := RenameTarget V R lit ret eq walk exchange move node fd2 src2 flags pathError;
       let mutate := read64 node (lit 0x28) (fun (ino : V) =>

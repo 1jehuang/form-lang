@@ -92,7 +92,7 @@ def JSS2_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let z := lit 0x0;
   let next := fun (fallback : V) =>
     let n := plus i (lit 0x1);
-    lt n (lit 0x40) (jscan pid tid current bit n fallback) (ret fallback);
+    lt n (lit 0x100) (jscan pid tid current bit n fallback) (ret fallback);
   let skip := next backup;
   atTask i (fun (t : V) => load t z (fun (status : V) =>
     let available := fun (fallback : V) => stateOf t current (fun (s : V) =>
@@ -300,7 +300,7 @@ def JSB_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let z := lit 0x0;
   let next := fun (rc : V) =>
     let n := plus i (lit 0x1);
-    lt n (lit 0x40) (jscan selector sig sender pgid n rc) (ret rc);
+    lt n (lit 0x100) (jscan selector sig sender pgid n rc) (ret rc);
   let skip := next result;
   atTask i (fun (t : V) => load t z (fun (status : V) =>
     let visit := load t (lit 0x10) (fun (g : V) => load g (lit 0x8) (fun (pid : V) =>
@@ -367,8 +367,14 @@ def JSR2_send (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   # Signal zero is a legal probe. Only process requests can broadcast.
   let z := lit 0x0;
   let number := band sig (lit 0xffffffff);
-  let direct := target pid tid number (fun (t : V) => eq t z (ret (wrap z (lit 0x3)))
-    (pidOf (fun (sender : V) => sendSig t number code z sender (fun (rc : V) => ret rc))));
+  let missing := ret (wrap z (lit 0x3));
+  let deliver := fun (t : V) => pidOf (fun (sender : V) =>
+    sendSig t number code z sender (fun (rc : V) => ret rc));
+  let retry := target z pid number (fun (member : V) => eq member z missing
+    (load member (lit 0x10) (fun (g : V) => load g (lit 0x8) (fun (group : V) =>
+      target group z number (fun (chosen : V) => eq chosen z missing (deliver chosen))))));
+  let direct := target pid tid number (fun (t : V) =>
+    eq t z (eq tid z retry missing) (deliver t));
   let many := broadcast pid number (fun (rc : V) => ret rc);
   lt (lit 0x40) number (ret (wrap z (lit 0x16)))
     (eq tid z (eq pid z many (lt pid (lit 0x80000000) direct many)) direct)
@@ -787,3 +793,130 @@ def JSP2_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let take := next (bor thread bit);
   eq (band active bit) z skip (recordAt t sig (fun (p : V) => read32 p z (fun (code : V) =>
     eq code (lit 0xfffffffa) take (read32 p (lit 0x14) (fun (scope : V) => eq scope z skip take)))))
+
+# Given a live slot (0..255) and a valid 1-based signal, keep the
+# 64-entry signal stride independent from the enlarged task count.
+# Each record covers bytes 24*n..24*n+23; 256*64*24 = 393216 bytes.
+def PendingSlotLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (atTask : V -> (V -> R) -> R) (records t sig : V)
+    (P : R -> Prop) (Member : V -> V -> Prop)
+    (first : forall (k : V -> R), (forall (base : V), P (k base)) -> P (atTask (lit 0x0) k))
+    (slot : forall (base : V) (k : V -> R), (forall (i : V), Member base i -> P (k i)) ->
+      P (quot (sat t base) (lit 0x2000) k))
+    (inside : forall (base i : V), Member base i ->
+      P (ret (plus records (mul (sat (plus (mul i (lit 0x40)) sig) (lit 0x1)) (lit 0x18))))),
+  P (P_signalRecord V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store atTask records t sig)
+
+theorem PendingSlotChecked : PendingSlotLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (atTask : V -> (V -> R) -> R) (records t sig : V)
+    (P : R -> Prop) (Member : V -> V -> Prop)
+    (first : forall (k : V -> R), (forall (base : V), P (k base)) -> P (atTask (lit 0x0) k))
+    (slot : forall (base : V) (k : V -> R), (forall (i : V), Member base i -> P (k i)) ->
+      P (quot (sat t base) (lit 0x2000) k))
+    (inside : forall (base i : V), Member base i ->
+      P (ret (plus records (mul (sat (plus (mul i (lit 0x40)) sig) (lit 0x1)) (lit 0x18))))) =>
+  let result := fun (i : V) => ret (plus records
+    (mul (sat (plus (mul i (lit 0x40)) sig) (lit 0x1)) (lit 0x18)));
+  first (fun (base : V) => quot (sat t base) (lit 0x2000) result)
+    (fun (base : V) => slot base result (inside base))
+
+# A retry may only produce a group selection indexed by the PID loaded
+# from the live member. Neither the member nor a null result can be sent to.
+def KillTidLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (broadcast : V -> V -> (V -> R) -> R)
+    (queued : V -> V -> (V -> R) -> R)
+    (restore : V -> (V -> R) -> R)
+    (sendSig : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (suspend : V -> (V -> R) -> R)
+    (target : V -> V -> V -> (V -> R) -> R)
+    (timed : V -> (V -> R) -> R)
+    (pidOf : (V -> R) -> R)
+    (retire : V -> V -> (V -> R) -> R)
+    (jsend : V -> V -> V -> V -> R)
+    (pid tid sig code : V)
+    (Safe Retry : R -> Prop) (Group : V -> R -> Prop)
+    (selectGroup : forall (id : V), Group id
+      (target id (lit 0x0) (band sig (lit 0xffffffff)) (fun (t : V) =>
+        eq t (lit 0x0) (ret (wrap (lit 0x0) (lit 0x3)))
+          (pidOf (fun (src : V) => sendSig t (band sig (lit 0xffffffff)) code
+            (lit 0x0) src (fun (r : V) => ret r))))))
+    (resolve : forall (k : V -> R), (forall (id : V), Group id (k id)) -> Retry
+      (target (lit 0x0) pid (band sig (lit 0xffffffff)) (fun (t : V) =>
+        eq t (lit 0x0) (ret (wrap (lit 0x0) (lit 0x3)))
+          (load t (lit 0x10) (fun (g : V) => load g (lit 0x8) k)))))
+    (lookup : forall (fallback : R), Retry fallback -> Safe
+      (target pid tid (band sig (lit 0xffffffff)) (fun (t : V) =>
+        eq t (lit 0x0) (eq tid (lit 0x0) fallback (ret (wrap (lit 0x0) (lit 0x3))))
+          (pidOf (fun (src : V) => sendSig t (band sig (lit 0xffffffff)) code
+            (lit 0x0) src (fun (r : V) => ret r))))))
+    (route : forall (one : R), Safe one -> Safe
+      (lt (lit 0x40) (band sig (lit 0xffffffff)) (ret (wrap (lit 0x0) (lit 0x16)))
+        (eq tid (lit 0x0) (eq pid (lit 0x0)
+          (broadcast pid (band sig (lit 0xffffffff)) (fun (r : V) => ret r))
+          (lt pid (lit 0x80000000) one
+            (broadcast pid (band sig (lit 0xffffffff)) (fun (r : V) => ret r)))) one))),
+  Safe (JSR2_send V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 load write8 write16 write32 store
+    broadcast queued restore sendSig suspend target timed pidOf retire jsend pid tid sig code)
+
+theorem KillTid : KillTidLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (broadcast : V -> V -> (V -> R) -> R)
+    (queued : V -> V -> (V -> R) -> R)
+    (restore : V -> (V -> R) -> R)
+    (sendSig : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (suspend : V -> (V -> R) -> R)
+    (target : V -> V -> V -> (V -> R) -> R)
+    (timed : V -> (V -> R) -> R)
+    (pidOf : (V -> R) -> R)
+    (retire : V -> V -> (V -> R) -> R)
+    (jsend : V -> V -> V -> V -> R)
+    (pid tid sig code : V)
+    (Safe Retry : R -> Prop) (Group : V -> R -> Prop)
+    (selectGroup : forall (id : V), Group id
+      (target id (lit 0x0) (band sig (lit 0xffffffff)) (fun (t : V) =>
+        eq t (lit 0x0) (ret (wrap (lit 0x0) (lit 0x3)))
+          (pidOf (fun (src : V) => sendSig t (band sig (lit 0xffffffff)) code
+            (lit 0x0) src (fun (r : V) => ret r))))))
+    (resolve : forall (k : V -> R), (forall (id : V), Group id (k id)) -> Retry
+      (target (lit 0x0) pid (band sig (lit 0xffffffff)) (fun (t : V) =>
+        eq t (lit 0x0) (ret (wrap (lit 0x0) (lit 0x3)))
+          (load t (lit 0x10) (fun (g : V) => load g (lit 0x8) k)))))
+    (lookup : forall (fallback : R), Retry fallback -> Safe
+      (target pid tid (band sig (lit 0xffffffff)) (fun (t : V) =>
+        eq t (lit 0x0) (eq tid (lit 0x0) fallback (ret (wrap (lit 0x0) (lit 0x3))))
+          (pidOf (fun (src : V) => sendSig t (band sig (lit 0xffffffff)) code
+            (lit 0x0) src (fun (r : V) => ret r))))))
+    (route : forall (one : R), Safe one -> Safe
+      (lt (lit 0x40) (band sig (lit 0xffffffff)) (ret (wrap (lit 0x0) (lit 0x16)))
+        (eq tid (lit 0x0) (eq pid (lit 0x0)
+          (broadcast pid (band sig (lit 0xffffffff)) (fun (r : V) => ret r))
+          (lt pid (lit 0x80000000) one
+            (broadcast pid (band sig (lit 0xffffffff)) (fun (r : V) => ret r)))) one))) =>
+  let z := lit 0x0;
+  let n := band sig (lit 0xffffffff);
+  let miss := ret (wrap z (lit 0x3));
+  let send := fun (t : V) => pidOf (fun (src : V) => sendSig t n code z src (fun (r : V) => ret r));
+  let choose := fun (id : V) => target id z n (fun (t : V) => eq t z miss (send t));
+  let byTid := target z pid n (fun (t : V) => eq t z miss
+    (load t (lit 0x10) (fun (g : V) => load g (lit 0x8) choose)));
+  route (target pid tid n (fun (t : V) => eq t z (eq tid z byTid miss) (send t)))
+    (lookup byTid (resolve choose selectGroup))

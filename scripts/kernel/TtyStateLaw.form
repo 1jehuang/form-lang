@@ -195,13 +195,25 @@ def PtySourceLaw : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
     (ptyMaster : V -> V -> (V -> R) -> R)
     (ptyOwner : V -> (V -> R) -> R)
     (ptySlave : V -> V -> V -> (V -> R) -> R)
     (taskSelf : (V -> R) -> R)
     (slot : V -> V -> V -> V -> V -> R)
-    (ttyMaster ttyAltMaster ttyConsole ptyTable num node flags : V)
+    (ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable num node flags : V)
     (S : R -> Prop) (Session : V -> Prop) (Live : V -> Prop)
+    (Marked Root : R -> Prop) (Installed Checked : V -> R -> Prop) (Seen : R -> Prop)
+    (route : forall (x : V) (a b : R), Marked a -> S b -> S (eq x ttySystem a b))
+    (identity : forall (k : V -> R), (forall (u : V), Seen (k u)) -> Marked (imageUid k))
+    (permit : forall (u : V) (r : R), Root r -> Seen (eq u (lit 0x0) r (ret (wrap (lit 0x0) (lit 0xd)))))
+    (install : forall (k : V -> R), (forall (d : V), Installed d (k d)) -> Root (fdInstall num node flags (lit 0x2) k))
+    (success : forall (d : V) (r : R), Checked d r -> Installed d (eq d num r (ret d)))
+    (entry : forall (d : V) (k : V -> R), (forall (p : V), Checked d (k p)) -> Checked d (fdEntry num k))
+    (channel : forall (p d : V), Checked d (eq p (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9)))
+      (write64 p (lit 0x8) (lit 0x2) (ret d))))
     (fork : forall (x y : V) (a b : R), S a -> S b -> S (eq x y a b))
     (fetch : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 node (lit 0x8) k))
     (master : S (ptyMaster num flags ret)) (table : forall (x : V), S (slot num node flags x ptyTable))
@@ -212,7 +224,7 @@ def PtySourceLaw : Prop :=
     (test : forall (h : V) (a b : R), S a -> (Live h -> S b) -> S (eq h (lit 0x0) a b))
     (slave : forall (h : V), Session h -> Live h -> S (ptySlave num h flags ret))
     (absent : S (ret (wrap (lit 0x0) (lit 0x6)))) (dir : S (ret (wrap (lit 0x0) (lit 0x14)))),
-    S (PPO3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ptyMaster ptyOwner ptySlave taskSelf slot ttyMaster ttyAltMaster ttyConsole ptyTable num node flags)
+    S (PPO3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdInstall imageUid ptyMaster ptyOwner ptySlave taskSelf slot ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable num node flags)
 
 theorem PtySource : PtySourceLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -220,13 +232,25 @@ theorem PtySource : PtySourceLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
     (ptyMaster : V -> V -> (V -> R) -> R)
     (ptyOwner : V -> (V -> R) -> R)
     (ptySlave : V -> V -> V -> (V -> R) -> R)
     (taskSelf : (V -> R) -> R)
     (slot : V -> V -> V -> V -> V -> R)
-    (ttyMaster ttyAltMaster ttyConsole ptyTable num node flags : V)
+    (ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable num node flags : V)
     (S : R -> Prop) (Session : V -> Prop) (Live : V -> Prop)
+    (Marked Root : R -> Prop) (Installed Checked : V -> R -> Prop) (Seen : R -> Prop)
+    (route : forall (x : V) (a b : R), Marked a -> S b -> S (eq x ttySystem a b))
+    (identity : forall (k : V -> R), (forall (u : V), Seen (k u)) -> Marked (imageUid k))
+    (permit : forall (u : V) (r : R), Root r -> Seen (eq u (lit 0x0) r (ret (wrap (lit 0x0) (lit 0xd)))))
+    (install : forall (k : V -> R), (forall (d : V), Installed d (k d)) -> Root (fdInstall num node flags (lit 0x2) k))
+    (success : forall (d : V) (r : R), Checked d r -> Installed d (eq d num r (ret d)))
+    (entry : forall (d : V) (k : V -> R), (forall (p : V), Checked d (k p)) -> Checked d (fdEntry num k))
+    (channel : forall (p d : V), Checked d (eq p (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9)))
+      (write64 p (lit 0x8) (lit 0x2) (ret d))))
     (fork : forall (x y : V) (a b : R), S a -> S b -> S (eq x y a b))
     (fetch : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 node (lit 0x8) k))
     (master : S (ptyMaster num flags ret)) (table : forall (x : V), S (slot num node flags x ptyTable))
@@ -247,12 +271,19 @@ theorem PtySource : PtySourceLaw :=
     let known := self group (fun (t : V) => leader t session (fun (g : V) => sid g which (fun (s : V) =>
       owner s use (fun (h : V) (found : Session h) => test h bad (ptySlave num h flags ret) absent (slave h found)))));
     let open := ptyMaster num flags ret;
-    let try := fun (x : V) => eq x ttyConsole console (slot num node flags x ptyTable);
+    let send := fun (d p : V) => eq p z (ret (wrap z (lit 0x9))) (write64 p (lit 0x8) (lit 0x2) (ret d));
+    let publish := fun (d : V) => eq d num (fdEntry num (send d)) (ret d);
+    let claim := fdInstall num node flags (lit 0x2) publish;
+    let allow := fun (u : V) => eq u z claim (ret (wrap z (lit 0xd)));
+    let safe := identity allow (fun (u : V) => permit u claim (install publish (fun (d : V) =>
+      success d (fdEntry num (send d)) (entry d (send d) (fun (p : V) => channel p d)))));
+    let systemPath := fun (x : V) => eq x ttySystem (imageUid allow) (slot num node flags x ptyTable);
+    let try := fun (x : V) => eq x ttyConsole console (systemPath x);
     let alt := fun (x : V) => eq x ttyAltMaster open (try x);
     let path := fun (x : V) => eq x ttyMaster open (alt x);
     fork (band flags (lit 0x10000)) z (read64 node (lit 0x8) path) (ret (wrap z (lit 0x14)))
       (fetch path (fun (x : V) => fork x ttyMaster open (alt x) master (fork x ttyAltMaster open (try x) master
-        (fork x ttyConsole console (slot num node flags x ptyTable) known (table x))))) dir
+        (fork x ttyConsole console (systemPath x) known (route x (imageUid allow) (slot num node flags x ptyTable) safe (table x)))))) dir
 
 # Every private header dereference requires a lower bound, extent and stride. Opening also requires the node backlink.
 def PtyBoundLaw : Prop :=
@@ -261,12 +292,15 @@ def PtyBoundLaw : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
     (ptyMaster : V -> V -> (V -> R) -> R)
     (ptyOwner : V -> (V -> R) -> R)
     (ptySlave : V -> V -> V -> (V -> R) -> R)
     (taskSelf : (V -> R) -> R)
     (slot : V -> V -> V -> V -> V -> R)
-    (ttyMaster ttyAltMaster ttyConsole ptyTable num node flags h p : V)
+    (ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable num node flags h p : V)
     (S : R -> Prop) (Above Inside Aligned Backlink : Prop)
     (lower : forall (a b : R), S a -> (Above -> S b) -> S (lt h p a b))
     (size : forall (a b : R), (Inside -> S a) -> S b -> S (lt (sat h p) (lit 0x800) a b))
@@ -275,7 +309,7 @@ def PtyBoundLaw : Prop :=
     (guard : forall (v : V) (a b : R), (Backlink -> S a) -> S b -> S (eq v node a b))
     (accept : Above -> Inside -> Aligned -> Backlink -> S (ptySlave num h flags ret))
     (deny : S (ret (wrap (lit 0x0) (lit 0x6)))),
-    S (JPO2_slot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ptyMaster ptyOwner ptySlave taskSelf slot ttyMaster ttyAltMaster ttyConsole ptyTable num node flags h p)
+    S (JPO2_slot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdInstall imageUid ptyMaster ptyOwner ptySlave taskSelf slot ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable num node flags h p)
 
 theorem PtyBound : PtyBoundLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -283,12 +317,15 @@ theorem PtyBound : PtyBoundLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (imageUid : (V -> R) -> R)
     (ptyMaster : V -> V -> (V -> R) -> R)
     (ptyOwner : V -> (V -> R) -> R)
     (ptySlave : V -> V -> V -> (V -> R) -> R)
     (taskSelf : (V -> R) -> R)
     (slot : V -> V -> V -> V -> V -> R)
-    (ttyMaster ttyAltMaster ttyConsole ptyTable num node flags h p : V)
+    (ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable num node flags h p : V)
     (S : R -> Prop) (Above Inside Aligned Backlink : Prop)
     (lower : forall (a b : R), S a -> (Above -> S b) -> S (lt h p a b))
     (size : forall (a b : R), (Inside -> S a) -> S b -> S (lt (sat h p) (lit 0x800) a b))

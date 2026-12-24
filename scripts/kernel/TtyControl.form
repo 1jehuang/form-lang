@@ -1,11 +1,12 @@
 import TtyControlLaw
 
 system implements Architecture
-# Serialized caller supplies a live PTY description of kind 20 or 21.
+# Serialized caller supplies a live PTY (20/21) or output (2) description.
 proc ptyIoctl desc request arg
 local h master v
 h = load64 desc 8
 v = load64 desc 24
+if v == 2 goto output
 master = 21 - v
 if request == 0x80045430 goto number
 if request == 0x40045431 goto change
@@ -66,6 +67,35 @@ if v >= 256 goto full
 v = call ptySlave v h arg
 full:
 return v
+# Output descriptions carry a channel number, never a PTY address.
+output:
+h = load64 desc
+if h == 0 goto notty
+v = load64 h 8
+master = addr ttySystem
+if v != master goto notty
+if request == 0x5413 goto geometry
+if request == 0x5401 goto raw
+if request != 0x802c542a goto notty
+v = call userOk arg 44 1
+if v == 0 goto fault
+store32 arg 38400 36
+store32 arg 38400 40
+goto fixed
+raw:
+v = call userOk arg 36 1
+if v == 0 goto fault
+fixed:
+# B38400 | CS8 | CREAD. Raw EOF, including VMIN = VTIME = 0.
+call kZero arg 36
+store32 arg 0xbf 8
+return 0
+geometry:
+v = call userOk arg 8 1
+if v == 0 goto fault
+store32 arg 0x500018
+store32 arg 0 4
+return 0
 invalid:
 v = 0 -% 22
 return v

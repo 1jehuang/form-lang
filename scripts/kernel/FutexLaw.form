@@ -177,7 +177,7 @@ def FxSpanLaw : Prop :=
       S (userOk ptr (mul n (lit 0x18)) (lit 0x0) k))
     (self : forall (k : V -> R), (forall (t : V), S (k t)) -> S (taskSelf k))
     (base : forall (k : V -> R), (forall (t : V), S (k t)) -> S (taskAt (lit 0x0) k))
-    (begin : forall (ok slot : V), LE n (lit 0x20) -> Checked ok -> NE ok (lit 0x0) -> LT slot (lit 0x40) ->
+    (begin : forall (ok t b : V), let slot := shr (sat t b) (lit 0xd); LE n (lit 0x20) -> Checked ok -> NE ok (lit 0x0) -> LT slot (lit 0x100) ->
       S (step frame ptr n deadline (plus fxVectors (shl slot (lit 0x8))) (lit 0x0) slot)),
     S (PFV V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64 fxCheck fxFind fxPark fxPrivate taskAt taskSelf userOk step fxVectors frame ptr n deadline)
@@ -206,11 +206,11 @@ theorem FxSpanSafe : FxSpanLaw :=
       S (userOk ptr (mul n (lit 0x18)) (lit 0x0) k))
     (self : forall (k : V -> R), (forall (t : V), S (k t)) -> S (taskSelf k))
     (base : forall (k : V -> R), (forall (t : V), S (k t)) -> S (taskAt (lit 0x0) k))
-    (begin : forall (ok slot : V), LE n (lit 0x20) -> Checked ok -> NE ok (lit 0x0) -> LT slot (lit 0x40) ->
+    (begin : forall (ok t b : V), let slot := shr (sat t b) (lit 0xd); LE n (lit 0x20) -> Checked ok -> NE ok (lit 0x0) -> LT slot (lit 0x100) ->
       S (step frame ptr n deadline (plus fxVectors (shl slot (lit 0x8))) (lit 0x0) slot)) =>
     let z := lit 0x0;
     let cap := lit 0x20;
-    let slots := lit 0x40;
+    let slots := lit 0x100;
     let fail := ret (lit 0xfffffffffffffff2);
     let bytes := mul n (lit 0x18);
     let start := fun (slot : V) => step frame ptr n deadline (plus fxVectors (shl slot (lit 0x8))) z slot;
@@ -223,4 +223,71 @@ theorem FxSpanSafe : FxSpanLaw :=
           branch ok z fail (taskSelf lookup) fault (fun (yes : NE ok z) =>
             self lookup (fun (t : V) => base (select t) (fun (b : V) =>
               let slot := shr (sat t b) (lit 0xd);
-              order slot slots (start slot) fail (begin ok slot bound h yes) (fun (no : LE slots slot) => fault))))))
+              order slot slots (start slot) fail (begin ok t b bound h yes) (fun (no : LE slots slot) => fault))))))
+
+# Search only the selected 256-byte record, at most 32 words.
+def FxLookupLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> V -> V -> V -> R)
+    (fxVectors slot n word target count : V)
+    (S : R -> Prop) (Inside Fits : Prop)
+    (guard : forall (a b : R), (Inside -> S a) -> S b -> S (lt slot (lit 0x100) a b))
+    (limit : forall (a b : R), S a -> (Fits -> S b) -> S (lt (lit 0x20) n a b))
+    (miss : S (ret (lit 0xffffffffffffffff)))
+    (search : Inside -> Fits -> S (step (plus fxVectors (shl slot (lit 0x8))) (lit 0x0) n word target count)),
+    S (PFF2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 step fxVectors slot n word target count)
+
+theorem FxLookupSafe : FxLookupLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> V -> V -> V -> R)
+    (fxVectors slot n word target count : V)
+    (S : R -> Prop) (Inside Fits : Prop)
+    (guard : forall (a b : R), (Inside -> S a) -> S b -> S (lt slot (lit 0x100) a b))
+    (limit : forall (a b : R), S a -> (Fits -> S b) -> S (lt (lit 0x20) n a b))
+    (miss : S (ret (lit 0xffffffffffffffff)))
+    (search : Inside -> Fits -> S (step (plus fxVectors (shl slot (lit 0x8))) (lit 0x0) n word target count)) =>
+    let fail := ret (lit 0xffffffffffffffff);
+    let run := step (plus fxVectors (shl slot (lit 0x8))) (lit 0x0) n word target count;
+    guard (lt (lit 0x20) n fail run) fail (fun (h : Inside) => limit fail run miss (search h)) miss
+
+# Observe the first task lookup, including exhaustion of both budgets.
+def FxScanLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (find : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (inspect : V -> R)
+    (next : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (group word count mask target moves index total : V)
+    (S : R -> Prop)
+    (expected : S (lt index (lit 0x100)
+      (eq count (lit 0x0) (eq moves (lit 0x0) (ret total) (inspect index)) (inspect index)) (ret total))),
+    S (JFS2_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 find (fun (i : V) (k : V -> R) => inspect i)
+      next group word count mask target moves index total)
+
+theorem FxScanSafe : FxScanLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (find : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (inspect : V -> R)
+    (next : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (group word count mask target moves index total : V)
+    (S : R -> Prop)
+    (expected : S (lt index (lit 0x100)
+      (eq count (lit 0x0) (eq moves (lit 0x0) (ret total) (inspect index)) (inspect index)) (ret total))) =>
+    expected
