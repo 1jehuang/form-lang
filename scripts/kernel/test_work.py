@@ -30,16 +30,18 @@ done:
  leave
  ret
 '''
-REPORT = '''full closure
-raw bump unpriced
+DIGEST = sha256(b'.text\nfk_1_bump:\nret\n').hexdigest()
+REPORT = f'''full closure
+machine module=1 sha256={DIGEST} effects=t
+raw bump module=1 pc=0
 work count instructions=symbolic local_frame_bytes=16 stack_bytes=symbolic
-row 0 instructions=4 next=1
-row 1 instructions=0 next=2
-row 2 instructions=4 next=3 branch=5
-row 3 instructions=3 call=bump next=4
-row 4 instructions=1 branch=1
-row 5 instructions=0 next=6
-row 6 instructions=3
+row 0 instructions=4 next=1 effects=pisw
+row 1 instructions=0 next=2 effects=-
+row 2 instructions=4 next=3 branch=5 effects=riiq
+row 3 instructions=3 call=bump next=4 effects=rcw
+row 4 instructions=1 branch=1 effects=j
+row 5 instructions=0 next=6 effects=-
+row 6 instructions=3 effects=rlt
 '''
 
 
@@ -88,6 +90,7 @@ class Work(unittest.TestCase):
                     error = check(text.replace(old, new), False)
                     if 'repeat=' not in old:
                         self.assertRegex(error, r'declaration kernel(Bill|Stack)_\w+ failed type checking')
+            check(text, True)
 
     def test_link(self):
         with tempfile.TemporaryDirectory() as d:
@@ -110,18 +113,29 @@ class Work(unittest.TestCase):
             check(REPORT, True, 'kernel')
             check(REPORT, True)
             for old, new in [('3 call=', '4 call='), ('call=bump', 'call=count'),
+                             ('effects=riiq', 'effects=rviq'), ('effects=rcw', 'effects=wcr'),
+                             ('effects=pisw', 'effects=pis8'), ('effects=rlt', 'effects=-'),
+                             (' effects=rcw', ''), ('effects=-', 'effects=i'),
+                             ('pc=0', 'pc=1'), ('module=1 pc=', 'module=2 pc='),
+                             ('effects=t', 'effects=-'), (DIGEST, DIGEST.upper()),
                              ('branch=1', 'branch=5'), ('branch=5', 'branch=1'),
                              ('next=3 ', ''), ('bytes=16', 'bytes=32'),
-                             ('raw bump unpriced', ''), ('raw', 'external'),
+                             ('raw bump module=1 pc=0', ''), ('raw', 'external'),
                              ('row 6 instructions=3', ''), ('row 5', 'row 4')]:
                 with self.subTest(old=old):
+                    self.assertIn(old, REPORT)
                     check(REPORT.replace(old, new))
             check(REPORT + REPORT.partition('\n')[2])
             for old, new in [('jae done', 'jae loop'), ('call fk_1_bump', 'call _start'),
+                             ('cmp %rcx,%rax', 'div %rcx'),
+                             ('mov $10,%rcx', 'mov -8(%rbp),%rcx'),
+                             ('cmp %rcx,%rax', 'cmp -8(%rbp),%rax'),
                              ('leave\n ret', 'leave\n nop'), ('jmp loop', 'jmp done')]:
                 with self.subTest(old=old):
                     link(ASM.replace(old, new))
                     check(REPORT)
+            link(ASM)
+            check(REPORT, True)
 
 
 if __name__ == '__main__':

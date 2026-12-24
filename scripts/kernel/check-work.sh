@@ -17,7 +17,16 @@ cp "$root/FormLang/SystemWork.form" "$d/"
   echo DISASSEMBLY
   objdump -m i386:x86-64 -d -z -j .text --no-show-raw-insn -- "$1"
 } | awk -f "$root/scripts/kernel/Work.awk" "$2" - > "$d/WorkProof.form"
-"$root/form" --check "$d/WorkProof.form" > "$d/check" || { tail -5 "$d/check" >&2; exit 1; }
+(
+# The proof graph shares earlier lemmas. Do not split a theorem RHS or
+# repeat dependencies: import each preceding chunk and check one root.
+cd "$d"
+awk 'BEGIN {name="WorkPart0"}
+     /^[a-z]/ && used>110000 {older=name; name="WorkPart" ++i; used=0; print "import " older > (name ".form")}
+     {used+=length+1; print > (name ".form")}
+     END {if (!used) exit 1; print name ".form"}' WorkProof.form > root
+"$root/form" --check "$(cat root)"
+) > "$d/check" || { tail -5 "$d/check" >&2; exit 1; }
 # Do not accept an incomplete quotation, even when the fragment checks.
 awk '$1=="work" {
        if ($3!="instructions=symbolic") print "kernelBill_" $2
@@ -28,4 +37,4 @@ cmp "$d/expected" "$d/checked"
 [[ $(inputs "$@") == "$seal" ]]
 awk '$1=="work" {n++; b+=($3!="instructions=symbolic"); s+=($5!="stack_bytes=symbolic")}
      $1=="raw" {r++}
-     END {printf "Form: %d linked procedures, %d instruction and %d stack proofs, %d raw unpriced\n",n,b,s,r}' "$2"
+     END {printf "Form: %d linked procedures, %d instruction and %d stack proofs, %d machine entries\n",n,b,s,r}' "$2"

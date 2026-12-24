@@ -107,6 +107,70 @@ def validate(image, text, leaf, offset):
     return image[raw-1024:raw-1024+len(BANNER)+1]
 
 
+# Fixed build witnesses, independent of the compiler under test. Seal complete
+# reports (including CFG edges, entry PCs and ordered effects), not totals.
+WORK = {
+    'Probe': 'a6cd255182cd27cfed3cf716b68fbc5db4092461975d2f1c882f03c24916d43d',
+    'Handoff': '655a42999253d8f72a9b37d16603e6b60a161b5e58a1fb48035610a517b3cc2b',
+    'form_page': '1789c1729844904a92e024cbdc72a25b0ed266cef223e95da9c2ff5cd6689a9d',
+}
+PROCEDURES = {
+    'Probe': '04dcf0513d65c397e99baa3cdb3db1ab59df164d09b340a672b1d988dc8bcf5a',
+    'Map': '2ede31e47f9a7efbf6d6a2262bad2f6f58e8e8423960a8542875362f475e86c0',
+    'Handoff': '4686f564801109f0b4e51598e560949c4d95282dade4cb92b9d370bee52f269d',
+}
+
+
+def check_work(reports, parts):
+    require(reports.keys() == WORK.keys(), 'incomplete XPS work')
+    for name, expected in WORK.items():
+        require(digest(reports[name]) == expected, f'{name} work drift')
+    for name, expected in PROCEDURES.items():
+        require(digest(parts[name]) == expected, f'{name} procedure drift')
+    for name, profile, ordinal in [('Probe', 'Probe', 1), ('Map', 'Probe', 3), ('Handoff', 'Handoff', 1)]:
+        entry = parts[name + 'Entry']
+        seal = f'machine module={ordinal} sha256={digest(entry)} effects='.encode()
+        require(reports[profile].count(seal) == 1, f'{name} machine work drift')
+    require(b'call=clip ' in reports['Probe'] and b'call form_page' in parts['MapEntry'].splitlines()
+            and b'target=x86-64-direct ' in reports['form_page'], 'missing page edge')
+    require(b'call=osScan ' in reports['Handoff'] and b'jmp fk_4_mapSummary' in parts['HandoffEntry'].splitlines()
+            and b'work mapSummary ' in reports['Probe'], 'missing scan edge')
+
+
+def work_closure(d):
+    parts = {}
+    reports = {}
+    proofs = {}
+    for stem, profile in [('Probe', FIRMWARE), ('Handoff', EVENT)]:
+        for name in profile.split()[1:]:
+            parts[name] = (d / (name + '.part.s')).read_bytes()
+            if not name.endswith('Entry'):
+                require(parts[name + 'Entry'] + parts[name] == (d / (name + '.s')).read_bytes(),
+                        f'{name} assembly changed')
+        report = run(d, FORM, '--cost', '--architecture', profile, HERE / (stem + 'Entry.form'))
+        reports[stem] = report
+        path = d / (stem + '.work')
+        path.write_bytes(report)
+        proofs[stem] = run(d, 'bash', ROOT / 'scripts/kernel/check-effects.sh', path).decode().strip()
+    reports['form_page'] = run(d, FORM, '--cost', '--object', 'form_page', '--return', '4,5',
+                               ROOT / 'FormLang/XpsPage.form')
+    check_work(reports, parts)
+    require_rejection(check_work, dict(reports, Probe=reports['Probe'].replace(b'ppSi', b'piSp', 1)),
+                      parts, label='permuted raw effects')
+    require_rejection(check_work, reports, dict(parts, HandoffEntry=parts['HandoffEntry'].replace(
+        b'fk_4_mapSummary', b'fk_4_badSummary')), label='wrong tail target')
+    require_rejection(check_work, dict(reports, form_page=reports['form_page'].replace(
+        b'native_read_bytes=56', b'native_read_bytes=48')), parts, label='missing SysV return read')
+    require_rejection(check_work, dict(Probe=reports['Probe'], Handoff=reports['Handoff']), parts,
+                      label='absent object work')
+    check_work(reports, parts)
+    # The caller's c already counts its return-address write. The object
+    # consumes it on ret. osScan tail-jumps without a second call charge.
+    return dict(sha256=WORK, proofs=proofs, clip_call='form_page', osScan_jump='mapSummary',
+                object_work=reports['form_page'].decode().splitlines(),
+                excluded_bodies=['UEFI callbacks', 'syscall handlers'])
+
+
 def assembly(d, stem, profile):
     # Isolate raw ABI bridges from ordinary procedures. Each module is
     # checked against the same complete v2 profile before assembly.
@@ -351,10 +415,11 @@ def check(d, portable, scanner_only=False):
         require_rejection(scan.linked_bytes, text, moved, label=f'shifted {name}')
     scanner['displacements_rejected'] = len(targets)
     app = link_relay(d, text)
+    work = work_closure(d)
     relay = app.read_bytes()
     callers = clients.check(relay, linked_symbols(d, app), text, section(d, app, '.text'), banner)
     require((d / 'Probe.efi').read_bytes() == image and app.read_bytes() == relay, 'changed after verification')
-    evidence = dict(architecture=FIRMWARE, os_architecture=EVENT, clients=callers,
+    evidence = dict(work=work, architecture=FIRMWARE, os_architecture=EVENT, clients=callers,
                     efi_sha256=digest(image), text_sha256=digest(text), text_bytes=len(text),
                     scanner=scanner, reference_spans=spans,
                     form_sha256=form_hash, physical_boot=False)

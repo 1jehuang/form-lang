@@ -419,24 +419,21 @@ FORM
     # Frozen v2 closure, not inferred from the candidate or refreshed by
     # the publisher. No source or byte quotation is performed in shell.
     architecture='2:d5ffa45d2abd0be1c5d77d3da1d265506dfaeefeb013f4283bfb36785b3e9d48 BindArguments BindAssembly BindBacking BindBook BindBudget BindCharge BindClaim BindClosed BindConclude BindConstants BindContext BindCover BindDomain BindEntry BindEquality BindEvaluate BindExports BindExtents BindFence BindFiles BindFinal BindFixed BindFocus BindFoldText BindFrames BindFresh BindGates BindGlobals BindGoal BindGroups BindHead BindHeadings BindImage BindIndexes BindInput BindJobs BindJoin BindLabels BindLayout BindLedger BindLenses BindLibraries BindLiteral BindLoaded BindLoci BindLog BindLower BindMain BindMatch BindMount BindNodes BindPage BindPieces BindPortal BindPorts BindPositions BindProgram BindPublish BindRates BindRebuild BindReceipts BindRedex BindReindex BindRelease BindReplay BindRetain BindReview BindRole BindRoots BindRules BindScopes BindSectors BindSegment BindSequence BindSheet BindShift BindSlice BindSort BindSource BindSpan BindSpell BindSpine BindStatement BindStatic BindSurface BindSyntax BindTape BindText BindTid BindTokens BindTwin BindTyping BindUnified BindVerify BindWitness BindHost'
-    compile_binder() {
-      local mod=$1
-      if ! "$form" --assembly --architecture "$architecture" "$mod.form" "$mod.s" >"$mod.log" 2>&1; then
-        echo "machine binder rejected: $mod" >&2
-        tail -8 "$mod.log" >&2
-        return 1
-      fi
-      as --64 -o "$mod.o" "$mod.s"
-    }
+    # Use a single authenticated snapshot rather than 96 full replays.
+    if ! "$form" --assembly-set --architecture "$architecture" BindArguments.form . >binder.log; then
+      tail -8 binder.log >&2
+      exit 1
+    fi
+    sed -n '/^target=x86-64-system /,$p' binder.log > Binder.work
     objects=()
     for mod in ${architecture#* }; do
-      compile_binder "$mod" &
-      pids+=("$!")
+      as --64 -o "$mod.o" "$mod.s"
       objects+=("$mod.o")
-      if (( ${#pids[@]} == 4 )); then join; fi
     done
-    join
     ld --fatal-warnings -z noexecstack -o Binder "${objects[@]}"
+    # Require the Binder's own assembly, byte and work evidence before
+    # it may contribute to validating another executable.
+    bash "$src/check-model.sh" Binder Binder.work
     # Binder retains and rechecks the generated modules. Also compare
     # the library *actually imported* with the reviewed source tree,
     # not just its copy before the proof jobs started.

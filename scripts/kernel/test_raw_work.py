@@ -1,0 +1,65 @@
+"""Scoped regression: pass fixtures directory and expanded raw.json or reports directory (kernel1, fip1, machine1) plus Binder path."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+checker = Path(__file__).with_name('check-raw-work.sh')
+reports = Path(sys.argv[2])
+profiles = {} if reports.is_dir() else {r['path']: r for r in json.loads(reports.read_text())}
+cases = [('form-kernel.elf', 'Entry', 'kernel1'), ('form-fip', 'fip/FpEntry', 'fip1')]
+if reports.is_dir():
+    cases.append((str(Path(sys.argv[3]).resolve()), 'machine/BindHost', 'machine1'))
+for image, source, name in cases:
+    original = (Path(sys.argv[1]) / image).read_bytes()
+    if reports.is_dir():
+        report = (reports/name).read_text()
+        tape = report.split(' effects=', 1)[1].split()[0]
+    else:
+        profile = profiles[f'scripts/kernel/{source}.form']
+        tape = profile['tape']
+        report = f"machine module=1 sha256={profile['sha256']} effects={tape}\n"
+        report += ''.join(f'raw {key} module=1 pc={pc}\n' for key, pc in profile['exports'].items())
+    with tempfile.TemporaryDirectory() as tmp:
+        elf, work = Path(tmp)/'elf', Path(tmp)/'work'
+
+        def check(label, data=original, text=report, accept=False):
+            elf.write_bytes(data)
+            work.write_text(text)
+            start = time.monotonic()
+            result = subprocess.run(['bash', checker, elf, work], capture_output=True, text=True)
+            print(image, label, round((time.monotonic()-start)*1000), 'ms',
+                  (result.stdout + result.stderr).strip())
+            if (result.returncode == 0) != accept:
+                raise AssertionError(label)
+
+        check('positive', accept=True)
+        check('truncated', text=report.replace(tape, tape[:-1]))
+        check('wrong export', text=report.replace('\nraw ', '\nraw bogus', 1))
+        check('wrong PC', text=report.replace('pc=', 'pc=9', 1))
+        check('digest', text=report.replace('sha256=', 'sha256=0', 1))
+        if name == 'machine1':
+            entry = int.from_bytes(original[24:32], 'little') - 0x400000
+            for label, offset in [('entry', 24), ('mode', 4), ('call', entry+10),
+                                  ('argument', entry+38), ('return', entry+43)]:
+                changed = bytearray(original)
+                changed[offset] ^= 1
+                check(label, changed)
+            check('arity', original.replace(b'fk_4_bindIO', b'fk_3_bindIO'))
+            check('wrong graph', text=(reports/'fip1').read_text())
+            check('restored', accept=True)
+            continue
+        swapped = bytearray(original)
+        index = 0x100c if source == 'Entry' else 0x103d
+        size = 1 if source == 'Entry' else 2
+        swapped[index:index+2*size] = original[index+size:index+2*size] + original[index:index+size]
+        check('swap', swapped)
+        if source == 'Entry':
+            for label, offset in [('REP', 0x15a5), ('FP', 0x166e), ('mode', 0x111f),
+                                  ('padding', 0x1215), ('call', 0x1207)]:
+                changed = bytearray(original)
+                changed[offset] ^= 1
+                check(label, changed)
+        check('restored', accept=True)

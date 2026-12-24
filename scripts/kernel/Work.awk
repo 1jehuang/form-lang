@@ -5,7 +5,50 @@ function fail(s) {
     failed=1; exit 1
 }
 function addr(x) { sub(/^0+/, "", x); return "@" x }
+function hexPC(a,     i,n) {
+    for (i=2;i<=length(a);i++) n=n*16+index("0123456789abcdef",substr(a,i,1))-1
+    return n
+}
 function dec(x) { return x ~ /^(0|[1-9][0-9]*)$/ && length(x)<=9 }
+
+# Decode GNU objdump AT&T operands, not just mnemonics: in particular a
+# memory operand on arithmetic must never silently become a register tick.
+function effect(op,x,  pair,u,v) {
+    if (op=="push" && x=="%rbp") return "p"
+    if (op=="sub" && x ~ /^\$0x[0-9a-f]+,%rsp$/ && !r && n==2) return "s"
+    if (op=="leave" && NF==2) return "l"
+    if (op=="ret" && NF==2) return "t"
+    if (op=="nop" && NF==2) return "i"
+    if (op=="call" && x ~ /^[0-9a-f]+$/) return "c"
+    if (op ~ /^j(mp|e|ne|a|ae|b|be)$/ && x ~ /^[0-9a-f]+$/) return op=="jmp" ? "j" : "q"
+    if (op=="lea" && x ~ /^-?0x[0-9a-f]+\(%rip\),%rax$/) return "e"
+    if (op=="div" && x=="%rcx") return "v"
+    if (op=="mul" && x=="%rcx") return "i"
+    if (op ~ /^(add|sub|imul|and|or|xor|cmp)$/ && x=="%rcx,%rax") return "i"
+    if (op=="xor" && x=="%edx,%edx") return "i"
+    if (op ~ /^(shl|shr)$/ && x=="%cl,%rax") return "i"
+    if (op ~ /^(mov|cmovb)$/ && x=="%rdx,%rax") return "i"
+    if (op=="mov" && !r && n==1 && x=="%rsp,%rbp") return "i"
+    if (split(x,pair,/,/)==2) {
+        u=pair[1]; v=pair[2]
+        if (op ~ /^(mov|movabs)$/ && u ~ /^\$0x[0-9a-f]+$/ && v in gpr) return "i"
+        if (op=="mov" && u in gpr && v ~ /^-0x[0-9a-f]+\(%rbp\)$/) return "w"
+        if (op=="mov" && v in gpr && u ~ /^-0x[0-9a-f]+\(%rbp\)$/) return "r"
+        if (u ~ /^(-?0x[0-9a-f]+)?\(%rax\)$/) {
+            if (op=="movzbq" && v=="%rax" || op=="movzbl" && v=="%eax") return "1"
+            if (op=="movzwq" && v=="%rax" || op=="movzwl" && v=="%eax") return "2"
+            if (op=="mov" && v=="%eax") return "4"
+            if (op=="mov" && v=="%rax") return "8"
+        }
+        if (op=="mov" && v ~ /^(-?0x[0-9a-f]+)?\(%rax\)$/) {
+            if (u=="%cl") return "a"
+            if (u=="%cx") return "b"
+            if (u=="%ecx") return "d"
+            if (u=="%rcx") return "h"
+        }
+    }
+    fail("unsupported instruction shape " op " " x " at " a)
+}
 
 function claim(f,  v,n,x,y) {
     if (!sub(/^instructions=/,"",$3) || !sub(/^local_frame_bytes=/,"",$4) ||
@@ -29,15 +72,29 @@ function claim(f,  v,n,x,y) {
     }
 }
 
-BEGIN { split("%rdi %rsi %rdx %rcx %r8 %r9",reg," ") }
+BEGIN {
+    split("%rdi %rsi %rdx %rcx %r8 %r9",reg," ")
+    for (i in reg) gpr[reg[i]]=1
+    gpr["%rax"]=1
+}
 FILENAME != "-" {
     if ($1=="external") fail("external interface")
+    # Raw semantics and assembly digests are checked separately. Bind each
+    # exported entry to a distinct instruction on an existing module tape.
+    if ($1=="machine") {
+        if (p || NF!=4 || !sub(/^module=/,"",$2) || !dec($2) || $2+0<=lastModule+0 ||
+            !sub(/^sha256=/,"",$3) || length($3)!=64 || $3 !~ /^[0-9a-f]+$/ ||
+            !sub(/^effects=/,"",$4) || $4 !~ /^[a-zA-Z0-9]+$/) fail("bad machine")
+        lastModule=$2+0; machineSize[$2]=length($4)
+        next
+    }
     if ($1=="work" || $1=="raw") {
         p=$2
         if (p !~ /^[A-Za-z_][A-Za-z_0-9]*$/ || p in kind) fail("invalid or duplicate procedure")
         kind[p]=$1
         if ($1=="raw") {
-            if (NF!=3 || $3!="unpriced") fail("bad raw")
+            if (NF!=4 || !sub(/^module=/,"",$3) || !dec($3) || !($3 in machineSize) ||
+                !sub(/^pc=/,"",$4) || !dec($4) || $4+0>=machineSize[$3] || rawEntry[$3,$4]++) fail("bad raw")
         } else claim(p)
         next
     }
@@ -56,11 +113,18 @@ FILENAME != "-" {
         v=substr($(i++),8); if (!dec(v)) fail("bad branch")
         jump[k]=v+0
     }
-    if (i!=NF+1 || (!cost[k] && (!falls[k] || k in jump || k in callee))) fail("bad row fields")
+    if (i!=NF || !sub(/^effects=/,"",$i) ||
+        (cost[k] ? length($i)!=cost[k] || $i !~ /^[irw1248abdhctplsjqve]+$/ : $i!="-")) fail("bad row effects")
+    tape[k]=$i
+    if (!cost[k] && (!falls[k] || k in jump || k in callee)) fail("bad row fields")
     next
 }
 $0=="DISASSEMBLY" { dis=1; p=""; next }
 !dis {
+    # BindHost is the only approved trailing machine body. Its seven
+    # startup instructions precede fk_4_bindIO; RawWork authenticates
+    # both parts end-to-end including this exact entry displacement.
+    if ($3=="_start" && $2=="T" && ("bindIO" in kind) && kind["bindIO"]=="raw") boot=addr($1)
     if ($3 !~ /^fk_[0-9]+_/) next
     p=$3; sub(/^fk_[0-9]+_/,"",p); a=addr($1)
     if ($2!="T" || !(p in kind) || p in symbol || a in entry) fail("unexpected or duplicate symbol")
@@ -69,6 +133,7 @@ $0=="DISASSEMBLY" { dis=1; p=""; next }
 }
 $1 ~ /^[0-9a-f]+:$/ {
     sub(/:$/,"",$1); a=addr($1)
+    if (a==boot && boot && hexPC(symbol["bindIO"])==hexPC(boot)+26) p=""
     if (a in entry) { p=entry[a]; seen[p]++; r=0 }
     if (!p) next
     if (kind[p]=="raw") {
@@ -79,12 +144,13 @@ $1 ~ /^[0-9a-f]+:$/ {
     while (r<rows[p] && n>=start[p,r]+cost[p,r]) r++
     if (r>=rows[p]) fail("extra instruction " a)
     k=p SUBSEP r; op=$2; last=(n+1==start[k]+cost[k])
+    if (substr(tape[k],n-start[k]+1,1)!=effect(op,$3)) fail("effect mismatch row " r " at " a)
     if (!r) {
-        if (cost[k]!=2+(frame[p]>0)+arity[p] || !falls[k] || k in jump || k in callee) fail("bad prologue count")
+        if (cost[k]!=3+arity[p] || !falls[k] || k in jump || k in callee) fail("bad prologue count")
         if (n==0 && op=="push" && $3=="%rbp") next
         if (n==1 && op=="mov" && $3=="%rsp,%rbp") next
-        if (n==2 && frame[p] && op=="sub" && $3==sprintf("$0x%x,%%rsp",frame[p])) next
-        slot=n-1-(frame[p]>0)
+        if (n==2 && op=="sub" && $3==sprintf("$0x%x,%%rsp",frame[p])) next
+        slot=n-2
         if (slot>0 && slot<=6 && slot*8<=frame[p] && op=="mov" && $3==reg[slot] sprintf(",-0x%x(%%rbp)",slot*8)) next
         fail("frame or argument mismatch " a)
     }

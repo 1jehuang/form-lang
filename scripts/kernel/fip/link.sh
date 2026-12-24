@@ -26,8 +26,12 @@ check_inputs() {
     fi
     cmp -s "$root/form" "$work/form" || fail 'compiler changed'
     evidence=$(cd "$work/q/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-    [[ ${evidence%% *} == e14369ee09b40781d6bf76f5be591981d0248a1c7625deb7f229e95b452794fb ]] ||
+    [[ ${evidence%% *} == d7e2fc80bfedd56a270b46af20a89de65df59163615f9d95c36d9a81305b909e ]] ||
         fail 'missing or changed machine evidence'
+    local gate
+    gate=$(sha256sum -- "$root/scripts/kernel/check-model.sh")
+    [[ $gate == a5857533d9888c1e57ab1d450994143f30e27955546091d0e8f57f9e185c0fed* ]] || fail 'missing or changed work evidence'
+    bash "$root/scripts/kernel/check-model.sh" --preflight
     policy=$(sha256sum -- admit.awk quote.awk FpVeneer.form FpWord.form FpAdmission.form | sha256sum)
     [[ ${policy%% *} == 07a4e9ed320af94c667c83ae4efcb85e09ebe4dccd44abb37667050558ebed7b ]] ||
         fail 'missing or changed FIP evidence'
@@ -45,13 +49,13 @@ awk -f admit.awk FipProfile.form "${policyFiles[@]}" "${modules[@]/%/.form}"
 
 cp -- *.form "$work/q/"
 architecture="2:$profile ${modules[*]}"
+# Compile the entire selected topology from one authenticated snapshot.
+if ! "$work/form" --assembly-set --architecture "$architecture" FpEntry.form "$work" >"$work/log"; then
+    tail -10 "$work/log" >&2
+    fail 'profile rejected'
+fi
+sed -n '/^target=x86-64-system /,$p' "$work/log" >"$work/form-fip.work"
 for name in "${modules[@]}"; do
-    # Checked lowering enforces source/import pins, local/closed effects,
-    # exact CPS flow/cut plans and the separately required laws.
-    if ! "$work/form" --assembly "$name.form" "$work/$name.s" --architecture "$architecture" >"$work/log"; then
-        cat "$work/log" >&2
-        fail "$name rejected"
-    fi
     as --64 -o "$work/$name.o" "$work/$name.s"
     # The legacy machine quoter expects the bare directive. Strip just
     # the profile annotation; not one executable statement is rewritten.
@@ -60,7 +64,8 @@ done
 (
     cd "$work"
     ld -z noexecstack -o form-fip "${modules[@]/%/.o}"
-    sha256sum -- form-fip >candidate.sha256
+    sha256sum -- form-fip form-fip.work >candidate.sha256
+    TMPDIR=$work bash "$root/scripts/kernel/check-model.sh" form-fip form-fip.work
     IFS=,
     TMPDIR=$work bash q/machine/check.sh "$work/form" linux "$work/form-fip" "${modules[*]}" \
         2>&1 | tee coverage
