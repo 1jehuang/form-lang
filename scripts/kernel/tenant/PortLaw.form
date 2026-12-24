@@ -1,0 +1,227 @@
+import PortFlow
+
+# The only arming rule funds each account with the same positive bounded
+# limit, after a successful validation and only from an unarmed state.
+def PortInitSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (validate : (V -> R) -> R) (a b ao ae bo be limit : V)
+    (same less : V -> V -> Prop) (P : R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let set := fun (p : V) (r : R) => write64 p z one r;
+    PortSplit V R same eq P -> PortSplit V R less lt P -> P (ret z) ->
+    (forall (k : V -> R), (forall (p : V), P (k p)) -> P (read64 a z k)) ->
+    (forall (k : V -> R), (forall (v : V), P (k v)) -> P (validate k)) ->
+    (forall (phase valid : V), PortNot (same limit z) -> PortNot (less (lit 0x40000000) limit) ->
+      same phase z -> same valid one -> P (write64 a (lit 0x8) limit (write64 b (lit 0x8) limit
+        (set ao (set ae (set bo (set be (set a (set b (ret one)))))))))) ->
+    P (Plan_portInit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 validate a b ao ae bo be limit)
+
+theorem portArmTogether : PortInitSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (validate : (V -> R) -> R) (a b ao ae bo be limit : V)
+    (same less : V -> V -> Prop) (P : R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let set := fun (p : V) (r : R) => write64 p z one r;
+    fun (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P) (reject : P (ret z))
+      (state : forall (k : V -> R), (forall (p : V), P (k p)) -> P (read64 a z k))
+      (check : forall (k : V -> R), (forall (v : V), P (k v)) -> P (validate k))
+      (grant : forall (phase valid : V), PortNot (same limit z) -> PortNot (less (lit 0x40000000) limit) ->
+        same phase z -> same valid one -> P (write64 a (lit 0x8) limit (write64 b (lit 0x8) limit
+          (set ao (set ae (set bo (set be (set a (set b (ret one)))))))))) =>
+      let bad := ret z;
+      let max := lit 0x40000000;
+      let all := set ao (set ae (set bo (set be (set a (set b (ret one))))));
+      let arm := write64 a (lit 0x8) limit (write64 b (lit 0x8) limit all);
+      let accept := fun (v : V) => eq v one arm bad;
+      let cold := fun (p : V) => eq p z (validate accept) bad;
+      let start := read64 a z cold;
+      test limit z bad (lt max limit bad start) (fun (empty : same limit z) => reject)
+        (fun (positive : PortNot (same limit z)) => bound max limit bad start
+          (fun (over : less max limit) => reject) (fun (fit : PortNot (less max limit)) =>
+            state cold (fun (p : V) => test p z (validate accept) bad
+              (fun (fresh : same p z) => check accept (fun (v : V) => test v one arm bad
+                (grant p v positive fit fresh) (fun (fault : PortNot (same v one)) => reject)))
+              (fun (active : PortNot (same p z)) => reject))))
+
+# A common owner split is part of each checked dispatch plan. The selected
+# arm must be justified by that exact owner's predicate. Neither a payload
+# byte nor a previous syscall reply is available to these decisions.
+theorem portOwners (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (owner : V) (a b bad : R) (same : V -> V -> Prop) (P : R -> Prop)
+    (test : PortSplit V R same eq P) (first : same owner (lit 0x0) -> P a)
+    (second : same owner (lit 0x1) -> P b) (reject : P bad) :
+    P (portSelect V R lit eq owner a b bad) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  test owner z a (eq owner one b bad) first (fun (other : PortNot (same owner z)) =>
+    test owner one b bad second (fun (invalid : PortNot (same owner one)) => reject))
+
+def PortReadSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (take : V -> V -> V -> V -> (V -> R) -> R) (a b owner mailbox n : V)
+    (same : V -> V -> Prop) (P : R -> Prop),
+    PortSplit V R same eq P -> P (ret (lit 0x0)) ->
+    (same owner (lit 0x0) -> P (take a (lit 0x0) mailbox n ret)) ->
+    (same owner (lit 0x1) -> P (take b (lit 0x3) mailbox n ret)) ->
+    P (Plan_portRead V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 take a b owner mailbox n)
+
+theorem portInputOwner : PortReadSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (take : V -> V -> V -> V -> (V -> R) -> R) (a b owner mailbox n : V)
+    (same : V -> V -> Prop) (P : R -> Prop) (test : PortSplit V R same eq P) (bad : P (ret (lit 0x0)))
+    (first : same owner (lit 0x0) -> P (take a (lit 0x0) mailbox n ret))
+    (second : same owner (lit 0x1) -> P (take b (lit 0x3) mailbox n ret)) =>
+    portOwners V R lit eq owner (take a (lit 0x0) mailbox n ret) (take b (lit 0x3) mailbox n ret)
+      (ret (lit 0x0)) same P test first second bad
+
+def PortEmitSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (put : V -> V -> V -> V -> (V -> R) -> R) (a b ao ae bo be owner tag ptr n : V)
+    (same : V -> V -> Prop) (P : R -> Prop),
+    PortSplit V R same eq P -> P (ret (lit 0x0)) ->
+    (same owner (lit 0x0) -> same tag (lit 0x1) -> P (put a ao ptr n ret)) ->
+    (same owner (lit 0x0) -> same tag (lit 0x2) -> P (put a ae ptr n ret)) ->
+    (same owner (lit 0x1) -> same tag (lit 0x1) -> P (put b bo ptr n ret)) ->
+    (same owner (lit 0x1) -> same tag (lit 0x2) -> P (put b be ptr n ret)) ->
+    P (Plan_portEmit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 put a b ao ae bo be owner tag ptr n)
+
+theorem portQueueOwner : PortEmitSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (put : V -> V -> V -> V -> (V -> R) -> R) (a b ao ae bo be owner tag ptr n : V)
+    (same : V -> V -> Prop) (P : R -> Prop) (test : PortSplit V R same eq P) (reject : P (ret (lit 0x0)))
+    (outA : same owner (lit 0x0) -> same tag (lit 0x1) -> P (put a ao ptr n ret))
+    (errA : same owner (lit 0x0) -> same tag (lit 0x2) -> P (put a ae ptr n ret))
+    (outB : same owner (lit 0x1) -> same tag (lit 0x1) -> P (put b bo ptr n ret))
+    (errB : same owner (lit 0x1) -> same tag (lit 0x2) -> P (put b be ptr n ret)) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let bad := ret z;
+    let route := fun (out err : R) => eq tag one out (eq tag two err bad);
+    let choose := fun (out err : R) (stdout : same tag one -> P out) (stderr : same tag two -> P err) =>
+      test tag one out (eq tag two err bad) stdout (fun (other : PortNot (same tag one)) =>
+        test tag two err bad stderr (fun (invalid : PortNot (same tag two)) => reject));
+    let stdoutA := put a ao ptr n ret;
+    let stderrA := put a ae ptr n ret;
+    let stdoutB := put b bo ptr n ret;
+    let stderrB := put b be ptr n ret;
+    portOwners V R lit eq owner (route stdoutA stderrA) (route stdoutB stderrB) bad same P test
+      (fun (ha : same owner z) => choose stdoutA stderrA (outA ha) (errA ha))
+      (fun (hb : same owner one) => choose stdoutB stderrB (outB hb) (errB hb)) reject
+
+# These are the very same account and queue symbols as in the enqueue
+# plan. There is no pump capability on fd 2, or on a variable descriptor.
+def PortPumpSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cycle : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (a b ao ae bo be owner : V)
+    (same : V -> V -> Prop) (P : R -> Prop),
+    PortSplit V R same eq P -> P (ret (lit 0x0)) ->
+    (same owner (lit 0x0) -> P (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) ret)) ->
+    (same owner (lit 0x1) -> P (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) ret)) ->
+    P (Plan_portPump V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 cycle a b ao ae bo be owner)
+
+theorem portFixedHandles : PortPumpSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cycle : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (a b ao ae bo be owner : V)
+    (same : V -> V -> Prop) (P : R -> Prop) (test : PortSplit V R same eq P) (bad : P (ret (lit 0x0)))
+    (first : same owner (lit 0x0) -> P (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) ret))
+    (second : same owner (lit 0x1) -> P (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) ret)) =>
+    portOwners V R lit eq owner (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) ret)
+      (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) ret) (ret (lit 0x0)) same P test first second bad
+
+def PortEndSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (close : V -> V -> V -> (V -> R) -> R) (pump : V -> (V -> R) -> R) (a b owner : V)
+    (same : V -> V -> Prop) (P : R -> Prop) (A B : R -> Prop),
+    PortSplit V R same eq P -> P (ret (lit 0x0)) ->
+    (forall (k : V -> R), same owner (lit 0x0) -> (forall (v : V), A (k v)) -> P (close a a (lit 0x0) k)) ->
+    (forall (k : V -> R), same owner (lit 0x1) -> (forall (v : V), B (k v)) -> P (close b b (lit 0x3) k)) ->
+    A (pump (lit 0x0) ret) -> B (pump (lit 0x1) ret) ->
+    P (Plan_portEnd V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 close pump a b owner)
+
+theorem portEndOwner : PortEndSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (close : V -> V -> V -> (V -> R) -> R) (pump : V -> (V -> R) -> R) (a b owner : V)
+    (same : V -> V -> Prop) (P : R -> Prop) (A B : R -> Prop)
+    (test : PortSplit V R same eq P) (bad : P (ret (lit 0x0)))
+    (first : forall (k : V -> R), same owner (lit 0x0) -> (forall (v : V), A (k v)) -> P (close a a (lit 0x0) k))
+    (second : forall (k : V -> R), same owner (lit 0x1) -> (forall (v : V), B (k v)) -> P (close b b (lit 0x3) k))
+    (drainA : A (pump (lit 0x0) ret)) (drainB : B (pump (lit 0x1) ret)) =>
+    let ha := fun (v : V) => pump (lit 0x0) ret;
+    let hb := fun (v : V) => pump (lit 0x1) ret;
+    portOwners V R lit eq owner (close a a (lit 0x0) ha) (close b b (lit 0x3) hb) (ret (lit 0x0)) same P test
+      (fun (own : same owner (lit 0x0)) => first ha own (fun (v : V) => drainA))
+      (fun (own : same owner (lit 0x1)) => second hb own (fun (v : V) => drainB)) bad
+
+def PortStatusSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (info : V -> V -> V -> (V -> R) -> R) (a b ao ae bo be owner : V)
+    (same : V -> V -> Prop) (P : R -> Prop),
+    PortSplit V R same eq P -> P (ret (lit 0x2)) ->
+    (same owner (lit 0x0) -> P (info a ao ae ret)) ->
+    (same owner (lit 0x1) -> P (info b bo be ret)) ->
+    P (Plan_portStatus V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 info a b ao ae bo be owner)
+
+theorem portStatusOwner : PortStatusSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (info : V -> V -> V -> (V -> R) -> R) (a b ao ae bo be owner : V)
+    (same : V -> V -> Prop) (P : R -> Prop) (test : PortSplit V R same eq P) (bad : P (ret (lit 0x2)))
+    (first : same owner (lit 0x0) -> P (info a ao ae ret))
+    (second : same owner (lit 0x1) -> P (info b bo be ret)) =>
+    portOwners V R lit eq owner (info a ao ae ret) (info b bo be ret) (ret (lit 0x2)) same P test first second bad

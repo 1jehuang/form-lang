@@ -1,0 +1,306 @@
+import PortDriveFlow
+
+# Either write exactly the pending bytes, or stop exactly at the ring edge.
+# Both paths require an open handle, nonempty bounded count and in-ring head.
+# The reply relation Ack is indexed by all three quantities and the raw result.
+# It has no syscall rule, and a single commit rule consuming the actual count.
+def PortFlushSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (queue fd : V)
+    (same less : V -> V -> Prop) (P : R -> Prop) (Ack : V -> V -> V -> V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let cap := lit 0x400000;
+    let again := lit 0xfffffffffffffff5;
+    let intr := lit 0xfffffffffffffffc;
+    let ok := ret one;
+    let bad := ret z;
+    let next := fun (k : V -> R) => forall (x : V), P (k x);
+    let live := fun (u p h : V) (T : Prop) => PortNot (same u z) -> PortNot (less cap u) -> same p one -> less h cap -> T;
+    let send := fun (u h n : V) (k : V -> R) => (forall (v : V), Ack u h n v (k v)) ->
+      P (sys fd (plus (plus queue (lit 0x18)) h) n z one k);
+    PortSplit V R same eq P -> PortSplit V R less lt P -> P ok -> P bad ->
+    (forall (k : V -> R), next k -> P (read64 queue (lit 0x10) k)) ->
+    (forall (k : V -> R), next k -> P (read64 queue z k)) ->
+    (forall (k : V -> R), next k -> P (read64 queue (lit 0x8) k)) ->
+    (forall (u p h : V) (k : V -> R), live u p h (less (sat cap h) u -> send u h (sat cap h) k)) ->
+    (forall (u p h : V) (k : V -> R), live u p h (PortNot (less (sat cap h) u) -> send u h u k)) ->
+    (forall (u h n v : V), PortSplit V R same eq (Ack u h n v)) ->
+    (forall (u h n v : V), PortSplit V R less lt (Ack u h n v)) ->
+    (forall (u h n v : V), same v again -> Ack u h n v ok) ->
+    (forall (u h n v : V), same v intr -> Ack u h n v ok) ->
+    (forall (u h n v : V), same v z -> Ack u h n v bad) ->
+    (forall (u h n v : V), less n v -> Ack u h n v bad) ->
+    (forall (u h n v : V), PortNot (same v z) -> PortNot (less n v) ->
+      Ack u h n v (write64 queue (lit 0x8) (band (plus h v) (lit 0x3fffff))
+        (write64 queue (lit 0x10) (sat u v) ok))) ->
+    P (Plan_portFlush V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys queue fd)
+
+theorem portGuardedWrite : PortFlushSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (queue fd : V)
+    (same less : V -> V -> Prop) (P : R -> Prop) (Ack : V -> V -> V -> V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let cap := lit 0x400000;
+    let again := lit 0xfffffffffffffff5;
+    let intr := lit 0xfffffffffffffffc;
+    let ok := ret one;
+    let bad := ret z;
+    let next := fun (k : V -> R) => forall (x : V), P (k x);
+    let live := fun (u p h : V) (T : Prop) => PortNot (same u z) -> PortNot (less cap u) -> same p one -> less h cap -> T;
+    let send := fun (u h n : V) (k : V -> R) => (forall (v : V), Ack u h n v (k v)) ->
+      P (sys fd (plus (plus queue (lit 0x18)) h) n z one k);
+    fun (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P) (empty : P ok) (fail : P bad)
+      (used : forall (k : V -> R), next k -> P (read64 queue (lit 0x10) k))
+      (phase : forall (k : V -> R), next k -> P (read64 queue z k))
+      (head : forall (k : V -> R), next k -> P (read64 queue (lit 0x8) k))
+      (prefix : forall (u p h : V) (k : V -> R), live u p h (less (sat cap h) u -> send u h (sat cap h) k))
+      (all : forall (u p h : V) (k : V -> R), live u p h (PortNot (less (sat cap h) u) -> send u h u k))
+      (equal : forall (u h n v : V), PortSplit V R same eq (Ack u h n v))
+      (size : forall (u h n v : V), PortSplit V R less lt (Ack u h n v))
+      (blocked : forall (u h n v : V), same v again -> Ack u h n v ok)
+      (paused : forall (u h n v : V), same v intr -> Ack u h n v ok)
+      (zero : forall (u h n v : V), same v z -> Ack u h n v bad)
+      (oversize : forall (u h n v : V), less n v -> Ack u h n v bad)
+      (commit : forall (u h n v : V), PortNot (same v z) -> PortNot (less n v) ->
+        Ack u h n v (write64 queue (lit 0x8) (band (plus h v) (lit 0x3fffff))
+          (write64 queue (lit 0x10) (sat u v) ok))) =>
+      let update := fun (u h v : V) => write64 queue (lit 0x8) (band (plus h v) (lit 0x3fffff))
+        (write64 queue (lit 0x10) (sat u v) ok);
+      let range := fun (u h n v : V) => lt n v bad (update u h v);
+      let progress := fun (u h n v : V) => eq v z bad (range u h n v);
+      let handle := fun (u h n v : V) => eq v intr ok (progress u h n v);
+      let reply := fun (u h n v : V) => eq v again ok (handle u h n v);
+      let safe := fun (u h n v : V) =>
+        let split := equal u h n v;
+        split v again ok (handle u h n v) (blocked u h n v) (fun (x : PortNot (same v again)) =>
+          split v intr ok (progress u h n v) (paused u h n v) (fun (y : PortNot (same v intr)) =>
+            split v z bad (range u h n v) (zero u h n v) (fun (positive : PortNot (same v z)) =>
+              size u h n v n v bad (update u h v) (oversize u h n v) (commit u h n v positive))));
+      let write := fun (u h n : V) => sys fd (plus (plus queue (lit 0x18)) h) n z one (reply u h n);
+      let slice := fun (u h : V) => lt (sat cap h) u (write u h (sat cap h)) (write u h u);
+      let inside := fun (u h : V) => lt h cap (slice u h) bad;
+      let open := fun (u p : V) => eq p one (read64 queue (lit 0x8) (inside u)) bad;
+      let valid := fun (u : V) => lt cap u bad (read64 queue z (open u));
+      used (fun (u : V) => eq u z ok (valid u)) (fun (u : V) => test u z ok (valid u)
+        (fun (none : same u z) => empty) (fun (data : PortNot (same u z)) =>
+          bound cap u bad (read64 queue z (open u)) (fun (over : less cap u) => fail)
+            (fun (fit : PortNot (less cap u)) => phase (open u) (fun (p : V) =>
+              test p one (read64 queue (lit 0x8) (inside u)) bad
+                (fun (up : same p one) => head (inside u) (fun (h : V) => bound h cap (slice u h) bad
+                  (fun (start : less h cap) =>
+                    let room := sat cap h;
+                    bound room u (write u h room) (write u h u)
+                      (fun (wraps : less room u) => prefix u p h (reply u h room) data fit up start wraps (safe u h room))
+                      (fun (linear : PortNot (less room u)) => all u p h (reply u h u) data fit up start linear (safe u h u)))
+                  (fun (outside : PortNot (less h cap)) => fail)))
+                (fun (closed : PortNot (same p one)) => fail)))))
+
+# Consume the handle before the sole close, not afterwards. No close result,
+# including an error, authorizes another syscall or resurrects the handle.
+def PortCloseSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (account handle fd : V)
+    (same : V -> V -> Prop) (P : R -> Prop) (After : V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let ok := ret one;
+    PortSplit V R same eq P -> P ok ->
+    (forall (k : V -> R), (forall (p : V), P (k p)) -> P (read64 handle z k)) ->
+    (forall (p : V) (k : V -> R), same p one -> (forall (rc : V), After rc (k rc)) ->
+      P (write64 handle z (lit 0x2) (sys fd z z z (lit 0x3) k))) ->
+    (forall (rc : V), PortSplit V R same eq (After rc)) ->
+    (forall (rc : V), same rc z -> After rc ok) ->
+    (forall (rc : V), PortNot (same rc z) -> After rc (write64 account (lit 0x10) one ok)) ->
+    P (Plan_portClose V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys account handle fd)
+
+theorem portConsumeOnce : PortCloseSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (account handle fd : V)
+    (same : V -> V -> Prop) (P : R -> Prop) (After : V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let ok := ret one;
+    fun (test : PortSplit V R same eq P) (done : P ok)
+      (phase : forall (k : V -> R), (forall (p : V), P (k p)) -> P (read64 handle z k))
+      (consume : forall (p : V) (k : V -> R), same p one -> (forall (rc : V), After rc (k rc)) ->
+        P (write64 handle z (lit 0x2) (sys fd z z z (lit 0x3) k)))
+      (check : forall (rc : V), PortSplit V R same eq (After rc))
+      (closed : forall (rc : V), same rc z -> After rc ok)
+      (fault : forall (rc : V), PortNot (same rc z) -> After rc (write64 account (lit 0x10) one ok)) =>
+      let fail := write64 account (lit 0x10) one ok;
+      let reply := fun (rc : V) => eq rc z ok fail;
+      let close := write64 handle z (lit 0x2) (sys fd z z z (lit 0x3) reply);
+      phase (fun (p : V) => eq p one close ok) (fun (p : V) => test p one close ok
+        (fun (up : same p one) => consume p reply up (fun (rc : V) => check rc rc z ok fail (closed rc) (fault rc)))
+        (fun (down : PortNot (same p one)) => done))
+
+def PortFinishSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (close : V -> V -> V -> (V -> R) -> R) (account queue fd : V)
+    (same : V -> V -> Prop) (P : R -> Prop),
+    PortSplit V R same eq P -> P (ret (lit 0x1)) ->
+    (forall (k : V -> R), (forall (u : V), P (k u)) -> P (read64 queue (lit 0x10) k)) ->
+    (forall (u : V), same u (lit 0x0) -> P (close account queue fd (fun (ignored : V) => ret (lit 0x1)))) ->
+    P (Plan_portFinish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 close account queue fd)
+
+theorem portDrainFirst : PortFinishSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (close : V -> V -> V -> (V -> R) -> R) (account queue fd : V)
+    (same : V -> V -> Prop) (P : R -> Prop)
+    (test : PortSplit V R same eq P) (done : P (ret (lit 0x1)))
+    (size : forall (k : V -> R), (forall (u : V), P (k u)) -> P (read64 queue (lit 0x10) k))
+    (drained : forall (u : V), same u (lit 0x0) -> P (close account queue fd (fun (ignored : V) => ret (lit 0x1)))) =>
+    let ok := ret (lit 0x1);
+    let seal := close account queue fd (fun (ignored : V) => ok);
+    let z := lit 0x0;
+    size (fun (u : V) => eq u z seal ok) (fun (u : V) => test u z seal ok (drained u)
+      (fun (nonempty : PortNot (same u z)) => done))
+
+# A cycle is staged by the observed phase, fault and both flush replies.
+# The second stage cannot issue a second stdout flush or redirect stderr.
+# A failed prior cycle cannot write again. Only an ending, healthy cycle
+# may enter the normal drain path. Abort retires just this triple.
+def PortCycleSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flush : V -> V -> (V -> R) -> R) (finish close : V -> V -> V -> (V -> R) -> R)
+    (account out err input output error : V) (same : V -> V -> Prop) (P : R -> Prop)
+    (Phase : V -> R -> Prop) (Fault Out : V -> V -> R -> Prop) (Both : V -> V -> V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let ok := ret one;
+    let stop := write64 account (lit 0x10) one (close account account input (fun (i : V) =>
+      close account out output (fun (o : V) => close account err error (fun (e : V) => ok))));
+    (forall (k : V -> R), (forall (p : V), Phase p (k p)) -> P (read64 account z k)) ->
+    (forall (p : V), PortSplit V R same eq (Phase p)) ->
+    (forall (p : V), same p z -> Phase p (ret z)) ->
+    (forall (p : V) (k : V -> R), PortNot (same p z) -> (forall (f : V), Fault p f (k f)) ->
+      Phase p (read64 account (lit 0x10) k)) ->
+    (forall (p f : V), PortSplit V R same eq (Fault p f)) ->
+    (forall (p f : V), PortNot (same f z) -> Fault p f stop) ->
+    (forall (p f : V) (k : V -> R), same f z -> (forall (a : V), Out p a (k a)) -> Fault p f (flush out output k)) ->
+    (forall (p a : V) (k : V -> R), (forall (b : V), Both p a b (k b)) -> Out p a (flush err error k)) ->
+    (forall (p a b : V), PortSplit V R same eq (Both p a b)) ->
+    (forall (p a b : V), same (band a b) z -> Both p a b stop) ->
+    (forall (p a b : V), PortNot (same (band a b) z) -> same p one -> Both p a b ok) ->
+    (forall (p a b : V), PortNot (same (band a b) z) -> PortNot (same p one) ->
+      Both p a b (finish account out output (fun (o : V) => finish account err error (fun (e : V) =>
+        read64 account (lit 0x10) (fun (f : V) => eq f z ok stop))))) ->
+    P (Plan_portCycle V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 flush finish close account out err input output error)
+
+theorem portSingleSweep : PortCycleSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flush : V -> V -> (V -> R) -> R) (finish close : V -> V -> V -> (V -> R) -> R)
+    (account out err input output error : V) (same : V -> V -> Prop) (P : R -> Prop)
+    (Phase : V -> R -> Prop) (Fault Out : V -> V -> R -> Prop) (Both : V -> V -> V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let ok := ret one;
+    let stop := write64 account (lit 0x10) one (close account account input (fun (i : V) =>
+      close account out output (fun (o : V) => close account err error (fun (e : V) => ok))));
+    fun (phase : forall (k : V -> R), (forall (p : V), Phase p (k p)) -> P (read64 account z k))
+      (active : forall (p : V), PortSplit V R same eq (Phase p))
+      (cold : forall (p : V), same p z -> Phase p (ret z))
+      (fault : forall (p : V) (k : V -> R), PortNot (same p z) -> (forall (f : V), Fault p f (k f)) ->
+        Phase p (read64 account (lit 0x10) k))
+      (test : forall (p f : V), PortSplit V R same eq (Fault p f))
+      (prior : forall (p f : V), PortNot (same f z) -> Fault p f stop)
+      (first : forall (p f : V) (k : V -> R), same f z -> (forall (a : V), Out p a (k a)) -> Fault p f (flush out output k))
+      (last : forall (p a : V) (k : V -> R), (forall (b : V), Both p a b (k b)) -> Out p a (flush err error k))
+      (check : forall (p a b : V), PortSplit V R same eq (Both p a b))
+      (abort : forall (p a b : V), same (band a b) z -> Both p a b stop)
+      (next : forall (p a b : V), PortNot (same (band a b) z) -> same p one -> Both p a b ok)
+      (end : forall (p a b : V), PortNot (same (band a b) z) -> PortNot (same p one) ->
+        Both p a b (finish account out output (fun (o : V) => finish account err error (fun (e : V) =>
+          read64 account (lit 0x10) (fun (f : V) => eq f z ok stop))))) =>
+      let drain := finish account out output (fun (o : V) => finish account err error (fun (e : V) =>
+        read64 account (lit 0x10) (fun (f : V) => eq f z ok stop)));
+      let complete := fun (p a b : V) => eq (band a b) z stop (eq p one ok drain);
+      let second := fun (p a : V) => flush err error (complete p a);
+      let turn := fun (p : V) => flush out output (second p);
+      let clear := fun (p f : V) => eq f z (turn p) stop;
+      let status := fun (p : V) => read64 account (lit 0x10) (clear p);
+      let result := fun (p a b : V) => check p a b (band a b) z stop (eq p one ok drain) (abort p a b)
+        (fun (good : PortNot (same (band a b) z)) => check p a b p one ok drain (next p a b good) (end p a b good));
+      phase (fun (p : V) => eq p z (ret z) (status p)) (fun (p : V) => active p p z (ret z) (status p) (cold p)
+        (fun (armed : PortNot (same p z)) => fault p (clear p) armed (fun (f : V) => test p f f z (turn p) stop
+          (fun (healthy : same f z) => first p f (second p) healthy (fun (a : V) => last p a (complete p a) (result p a)))
+          (prior p f))))
+
+# Observe only the owner's account and two pending counts. No status path
+# can clear a sticky error, write queued data, or inspect another account.
+def PortInfoSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (account out err : V) (P : R -> Prop),
+    let z := lit 0x0;
+    let u := lit 0x10;
+    let failed := ret (lit 0x2);
+    (forall (r : R), P r -> P (read64 account z (fun (phase : V) => eq phase z failed r))) ->
+    (forall (r : R), P r -> P (read64 account u (fun (fault : V) => eq fault z r failed))) ->
+    (forall (k : V -> R), (forall (a : V), P (k a)) -> P (read64 out u k)) ->
+    (forall (k : V -> R), (forall (b : V), P (k b)) -> P (read64 err u k)) ->
+    (forall (a b : V), P (eq (bor a b) z (ret z) (ret (lit 0x1)))) ->
+    P (Plan_portInfo V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 account out err)
+
+theorem portObserveOnly : PortInfoSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (account out err : V) (P : R -> Prop) =>
+    let z := lit 0x0;
+    let u := lit 0x10;
+    let failed := ret (lit 0x2);
+    fun (phase : forall (r : R), P r -> P (read64 account z (fun (phase : V) => eq phase z failed r)))
+      (health : forall (r : R), P r -> P (read64 account u (fun (fault : V) => eq fault z r failed)))
+      (first : forall (k : V -> R), (forall (a : V), P (k a)) -> P (read64 out u k))
+      (last : forall (k : V -> R), (forall (b : V), P (k b)) -> P (read64 err u k))
+      (result : forall (a b : V), P (eq (bor a b) z (ret z) (ret (lit 0x1)))) =>
+      let status := fun (a b : V) => eq (bor a b) z (ret z) (ret (lit 0x1));
+      let second := fun (a : V) => read64 err u (status a);
+      let pending := read64 out u second;
+      phase (read64 account u (fun (f : V) => eq f z pending failed))
+        (health pending (first second (fun (a : V) => last (status a) (result a))))

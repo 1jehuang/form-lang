@@ -1,0 +1,240 @@
+import BankCleanFlow
+import BankRules
+
+# Only the approved nine public qwords may be written after a full stack
+# wipe and clearing bootUserSP. No rule for any other memory operation.
+def BankRebuildSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (blank ram : V)
+    (Entry Zero Scratch Site Arena Stack Scan Saved Root Signal Frame Return : R -> Prop),
+    let z := lit 0x0;
+    let sp := plus ram (lit 0x16ce28);
+    (forall (k : V -> R), (forall (ignored : V), Zero (k ignored)) -> Entry (copy (plus ram (lit 0x12d000)) blank (lit 0x40000) k)) ->
+    BankWrite V R write64 (plus ram (lit 0x122050)) z z Zero Scratch ->
+    BankWrite V R write64 sp (lit 0x0) (lit 0x116d38) Scratch Site ->
+    BankWrite V R write64 sp (lit 0x28) (lit 0x16d000) Site Arena ->
+    BankWrite V R write64 sp (lit 0x38) (lit 0x16cec0) Arena Stack ->
+    BankWrite V R write64 sp (lit 0x40) (lit 0x1169b1) Stack Scan ->
+    BankWrite V R write64 sp (lit 0x90) (lit 0x16cf50) Scan Saved ->
+    BankWrite V R write64 sp (lit 0x98) (lit 0x16cf40) Saved Root ->
+    BankWrite V R write64 sp (lit 0xa0) (lit 0x1014cb) Root Signal ->
+    BankWrite V R write64 sp (lit 0x110) (lit 0x16cf50) Signal Frame ->
+    BankWrite V R write64 sp (lit 0x120) (lit 0x1004bd) Frame Return ->
+    Return (ret (lit 0x1)) ->
+    Entry (Plan_bankRebuild V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      copy blank ram)
+
+theorem BankRebuildChecked : BankRebuildSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (blank ram : V)
+    (Entry Zero Scratch Site Arena Stack Scan Saved Root Signal Frame Return : R -> Prop) =>
+    let z := lit 0x0;
+    let sp := plus ram (lit 0x16ce28);
+    fun (hZero : forall (k : V -> R), (forall (ignored : V), Zero (k ignored)) -> Entry (copy (plus ram (lit 0x12d000)) blank (lit 0x40000) k))
+      (hScratch : BankWrite V R write64 (plus ram (lit 0x122050)) z z Zero Scratch)
+      (hSite : BankWrite V R write64 sp (lit 0x0) (lit 0x116d38) Scratch Site)
+      (hArena : BankWrite V R write64 sp (lit 0x28) (lit 0x16d000) Site Arena)
+      (hStack : BankWrite V R write64 sp (lit 0x38) (lit 0x16cec0) Arena Stack)
+      (hScan : BankWrite V R write64 sp (lit 0x40) (lit 0x1169b1) Stack Scan)
+      (hSaved : BankWrite V R write64 sp (lit 0x90) (lit 0x16cf50) Scan Saved)
+      (hRoot : BankWrite V R write64 sp (lit 0x98) (lit 0x16cf40) Saved Root)
+      (hSignal : BankWrite V R write64 sp (lit 0xa0) (lit 0x1014cb) Root Signal)
+      (hFrame : BankWrite V R write64 sp (lit 0x110) (lit 0x16cf50) Signal Frame)
+      (hReturn : BankWrite V R write64 sp (lit 0x120) (lit 0x1004bd) Frame Return)
+      (done : Return (ret (lit 0x1))) =>
+      let okReturn := hReturn (ret (lit 0x1)) done;
+      let atReturn := write64 sp (lit 0x120) (lit 0x1004bd) (ret (lit 0x1));
+      let okFrame := hFrame atReturn okReturn;
+      let atFrame := write64 sp (lit 0x110) (lit 0x16cf50) atReturn;
+      let okSignal := hSignal atFrame okFrame;
+      let atSignal := write64 sp (lit 0xa0) (lit 0x1014cb) atFrame;
+      let okRoot := hRoot atSignal okSignal;
+      let atRoot := write64 sp (lit 0x98) (lit 0x16cf40) atSignal;
+      let okSaved := hSaved atRoot okRoot;
+      let atSaved := write64 sp (lit 0x90) (lit 0x16cf50) atRoot;
+      let okScan := hScan atSaved okSaved;
+      let atScan := write64 sp (lit 0x40) (lit 0x1169b1) atSaved;
+      let okStack := hStack atScan okScan;
+      let atStack := write64 sp (lit 0x38) (lit 0x16cec0) atScan;
+      let okArena := hArena atStack okStack;
+      let atArena := write64 sp (lit 0x28) (lit 0x16d000) atStack;
+      let okSite := hSite atArena okArena;
+      let atSite := write64 sp (lit 0x0) (lit 0x116d38) atArena;
+      let okScratch := hScratch atSite okSite;
+      let atScratch := write64 (plus ram (lit 0x122050)) z z atSite;
+      hZero (fun (ignored : V) => atScratch) (fun (ignored : V) => okScratch)
+
+# Only CS and SS are rewritten here. SET_SREGS must return its original
+# result to the caller, including errors. The live selector interval is kept.
+def BankControlSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (regs cpu : V)
+    (Entry Code CodeTag CodeMode Data DataTag DataMode : R -> Prop),
+    let z := lit 0x0;
+    BankWrite V R write64 regs (lit 0x0) (lit 0x0) Entry Code ->
+    BankWrite V R write64 regs (lit 0x8) (lit 0x10b0008ffffffff) Code CodeTag ->
+    BankWrite V R write64 regs (lit 0x10) (lit 0x101010000) CodeTag CodeMode ->
+    BankWrite V R write64 regs (lit 0x78) (lit 0x0) CodeMode Data ->
+    BankWrite V R write64 regs (lit 0x80) (lit 0x1030010ffffffff) Data DataTag ->
+    BankWrite V R write64 regs (lit 0x88) (lit 0x100010100) DataTag DataMode ->
+    DataMode (sys cpu (lit 0x4138ae84) regs z (lit 0x10) ret) ->
+    Entry (Plan_bankControl V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      sys regs cpu)
+
+theorem BankControlChecked : BankControlSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (regs cpu : V)
+    (Entry Code CodeTag CodeMode Data DataTag DataMode : R -> Prop) =>
+    let z := lit 0x0;
+    fun (hCode : BankWrite V R write64 regs (lit 0x0) (lit 0x0) Entry Code)
+      (hCodeTag : BankWrite V R write64 regs (lit 0x8) (lit 0x10b0008ffffffff) Code CodeTag)
+      (hCodeMode : BankWrite V R write64 regs (lit 0x10) (lit 0x101010000) CodeTag CodeMode)
+      (hData : BankWrite V R write64 regs (lit 0x78) (lit 0x0) CodeMode Data)
+      (hDataTag : BankWrite V R write64 regs (lit 0x80) (lit 0x1030010ffffffff) Data DataTag)
+      (hDataMode : BankWrite V R write64 regs (lit 0x88) (lit 0x100010100) DataTag DataMode)
+      (done : DataMode (sys cpu (lit 0x4138ae84) regs z (lit 0x10) ret)) =>
+      let okDataMode := hDataMode (sys cpu (lit 0x4138ae84) regs z (lit 0x10) ret) done;
+      let atDataMode := write64 regs (lit 0x88) (lit 0x100010100) (sys cpu (lit 0x4138ae84) regs z (lit 0x10) ret);
+      let okDataTag := hDataTag atDataMode okDataMode;
+      let atDataTag := write64 regs (lit 0x80) (lit 0x1030010ffffffff) atDataMode;
+      let okData := hData atDataTag okDataTag;
+      let atData := write64 regs (lit 0x78) (lit 0x0) atDataTag;
+      let okCodeMode := hCodeMode atData okData;
+      let atCodeMode := write64 regs (lit 0x10) (lit 0x101010000) atData;
+      let okCodeTag := hCodeTag atCodeMode okCodeMode;
+      let atCodeTag := write64 regs (lit 0x8) (lit 0x10b0008ffffffff) atCodeMode;
+      hCode atCodeTag okCodeTag
+
+# No alternate continuation on SET_REGS or SET_FPU failure. Only four
+# public scalar words and two control fields change from the BSS zeroes.
+def BankScalarsSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (g f cpu : V) (same : V -> V -> Prop)
+    (Entry Stack Base Site Flags General X87 Vector Installed : R -> Prop),
+    let z := lit 0x0;
+    let bad := ret z;
+    BankWrite V R write64 g (lit 0x30) (lit 0x16ce28) Entry Stack ->
+    BankWrite V R write64 g (lit 0x38) (lit 0x16ce60) Stack Base ->
+    BankWrite V R write64 g (lit 0x80) (lit 0x1005c5) Base Site ->
+    BankWrite V R write64 g (lit 0x88) (lit 0x2) Site Flags ->
+    BankGate V R same eq z bad Flags General (sys cpu (lit 0x4090ae82) g z (lit 0x10)) ->
+    BankWrite V R write16 f (lit 0x80) (lit 0x37f) General X87 ->
+    BankWrite V R write32 f (lit 0x198) (lit 0x1f80) X87 Vector ->
+    BankGate V R same eq z bad Vector Installed (sys cpu (lit 0x41a0ae8d) f z (lit 0x10)) ->
+    Installed (ret (lit 0x1)) ->
+    Entry (Plan_bankScalars V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      sys g f cpu)
+
+theorem BankScalarsChecked : BankScalarsSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (g f cpu : V) (same : V -> V -> Prop)
+    (Entry Stack Base Site Flags General X87 Vector Installed : R -> Prop) =>
+    let z := lit 0x0;
+    let bad := ret z;
+    fun (hStack : BankWrite V R write64 g (lit 0x30) (lit 0x16ce28) Entry Stack)
+      (hBase : BankWrite V R write64 g (lit 0x38) (lit 0x16ce60) Stack Base)
+      (hSite : BankWrite V R write64 g (lit 0x80) (lit 0x1005c5) Base Site)
+      (hFlags : BankWrite V R write64 g (lit 0x88) (lit 0x2) Site Flags)
+      (hGeneral : BankGate V R same eq z bad Flags General (sys cpu (lit 0x4090ae82) g z (lit 0x10)))
+      (hX87 : BankWrite V R write16 f (lit 0x80) (lit 0x37f) General X87)
+      (hVector : BankWrite V R write32 f (lit 0x198) (lit 0x1f80) X87 Vector)
+      (hInstalled : BankGate V R same eq z bad Vector Installed (sys cpu (lit 0x41a0ae8d) f z (lit 0x10)))
+      (done : Installed (ret (lit 0x1))) =>
+      let okInstalled := bankGuard V R same eq z bad Vector Installed (sys cpu (lit 0x41a0ae8d) f z (lit 0x10)) hInstalled (ret (lit 0x1)) done;
+      let atInstalled := sys cpu (lit 0x41a0ae8d) f z (lit 0x10) (fun (rc : V) => eq rc z (ret (lit 0x1)) bad);
+      let okVector := hVector atInstalled okInstalled;
+      let atVector := write32 f (lit 0x198) (lit 0x1f80) atInstalled;
+      let okX87 := hX87 atVector okVector;
+      let atX87 := write16 f (lit 0x80) (lit 0x37f) atVector;
+      let okGeneral := bankGuard V R same eq z bad Flags General (sys cpu (lit 0x4090ae82) g z (lit 0x10)) hGeneral atX87 okX87;
+      let atGeneral := sys cpu (lit 0x4090ae82) g z (lit 0x10) (fun (rc : V) => eq rc z atX87 bad);
+      let okFlags := hFlags atGeneral okGeneral;
+      let atFlags := write64 g (lit 0x88) (lit 0x2) atGeneral;
+      let okSite := hSite atFlags okFlags;
+      let atSite := write64 g (lit 0x80) (lit 0x1005c5) atFlags;
+      let okBase := hBase atSite okSite;
+      let atBase := write64 g (lit 0x38) (lit 0x16ce60) atSite;
+      hStack atBase okBase
+
+# Read only the fixed common slot backing, never select a worker's private
+# slot by owner number. Advancing through the last gate requires zero,
+# NOT one, because bankControl returns the raw KVM_SET_SREGS reply.
+def BankResetSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (point : V -> V -> V -> (V -> R) -> R)
+    (rebuild scalars control : V -> (V -> R) -> R) (s cpu code ram : V)
+    (same : V -> V -> Prop) (Entry Fixed Checked Restacked Reset Ready : R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let bad := ret z;
+    let gate := BankGate V R same eq;
+    (forall (k : V -> R), Fixed (k ram) -> Entry (read64 s (lit 0x10) k)) ->
+    gate one bad Fixed Checked (point cpu ram code) ->
+    gate one bad Checked Restacked (rebuild ram) ->
+    gate one bad Restacked Reset (scalars cpu) ->
+    gate z bad Reset Ready (control cpu) ->
+    Ready (ret one) ->
+    Entry (Plan_bankReset V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      point rebuild scalars control s cpu code)
+
+theorem BankResetChecked : BankResetSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (point : V -> V -> V -> (V -> R) -> R)
+    (rebuild scalars control : V -> (V -> R) -> R) (s cpu code ram : V)
+    (same : V -> V -> Prop) (Entry Fixed Checked Restacked Reset Ready : R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let bad := ret z;
+    let gate := BankGate V R same eq;
+    fun (left : forall (k : V -> R), Fixed (k ram) -> Entry (read64 s (lit 0x10) k))
+      (check : gate one bad Fixed Checked (point cpu ram code))
+      (wipe : gate one bad Checked Restacked (rebuild ram))
+      (clean : gate one bad Restacked Reset (scalars cpu))
+      (install : gate z bad Reset Ready (control cpu))
+      (ok : Ready (ret one)) =>
+      let go := bankGuard V R same eq;
+      let pass := fun (n : V) (r : R) (v : V) => eq v n r bad;
+      let last := control cpu (pass z (ret one));
+      let regs := scalars cpu (pass one last);
+      let clear := fun (p : V) => rebuild p (pass one regs);
+      let done := go z bad Reset Ready (control cpu) install (ret one) ok;
+      let reset := go one bad Restacked Reset (scalars cpu) clean last done;
+      let erased := go one bad Checked Restacked (rebuild ram) wipe regs reset;
+      left (fun (p : V) => point cpu p code (pass one (clear p)))
+        (go one bad Fixed Checked (point cpu ram code) check (clear ram) erased)

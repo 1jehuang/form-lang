@@ -153,6 +153,7 @@ def main(binary=ROOT/'form'):
     shared_major(binary)
     nested_majors(binary)
     parametric_majors(binary)
+    symbolic_controls(binary)
 
 
 GARBAGE = '''def gdbl : Nat -> Nat := natRec (fun (k : Nat) => Nat) zero (fun (k : Nat) (r : Nat) => succ (succ r))
@@ -395,6 +396,41 @@ def shared_major(binary):
             r = subprocess.run([b, '--check', source], text=True, capture_output=True, timeout=600)
             assert verdict in r.stdout + r.stderr, (b, verdict, r.stdout[-500:], r.stderr[-500:])
     print('PASS: a shared folded major stays folded under a common recursor head')
+
+
+def symbolic_controls(binary):
+    """Real walk and replay proofs fit the budget and detect changed inputs."""
+    def check(module, names=(), mutant=None):
+        with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
+            for path in (ROOT/'FormLang').glob('*.form'):
+                shutil.copy(path, tmp)
+            if mutant:
+                target, old, new, failed = mutant
+                source = Path(tmp)/(target + '.form')
+                text = source.read_text()
+                assert text.count(old) == 1, (target, old)
+                source.write_text(text.replace(old, new))
+            r = subprocess.run([binary, '--check', Path(tmp)/(module + '.form')],
+                               cwd=tmp, text=True, capture_output=True, timeout=120)
+            if mutant:
+                assert r.returncode != 0 and BUDGET not in r.stderr, r.stderr[-500:]
+                error = f': declaration {failed} failed type checking'
+                assert any(line.endswith(error) for line in r.stderr.splitlines()), r.stderr[-500:]
+            else:
+                assert r.returncode == 0, r.stderr[-500:]
+                checked = set(r.stdout.splitlines())
+                for name in names:
+                    assert f'checked {name} by term' in checked, (name, r.stdout[-500:])
+
+    check('X86Ex', ('walk_example_1g', 'walk_example_2m', 'walk_example_xd_pk', 'noptw_pt_native'))
+    check('RamReplayMissQ', ('rfr_chk', 'rq_prefix', 'rq_chk'))
+    # Clear the present bit in the first page-table entry.
+    entry = 'def wxMem1g : X86Mem := fun (a : N) =>\n  pick N (neq a (wxPage (n1 nz))) ('
+    check('X86Ex', mutant=('X86Ex', entry + 'n1', entry + 'n0', 'walk_example_1g'))
+    check('RamReplayFresh', mutant=('RamReplayFresh', 'add rfr31 a', 'add rfr30 a', 'rfr_group'))
+    table = 'def rqU : Table := klTParam '
+    check('RamReplayMissQ', mutant=('RamReplayMissQ', table + 'kp3', table + 'kp0', 'rq_distinct'))
+    print('PASS: native walk and symbolic replay proofs detect implementation mutations')
 
 
 def nested_majors(binary):

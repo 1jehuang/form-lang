@@ -1,0 +1,137 @@
+import BankCutFlow
+import BankRules
+
+# Require all nine links, not just RIP. Every mismatched word rejects.
+def BankPathSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sp : V)
+    (same : V -> V -> Prop) (Entry Site Arena Stack Scan Saved Root Signal Frame Return : R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let bad := ret z;
+    let gate := BankGate V R same eq;
+    gate (lit 0x116d38) bad Entry Site (read64 sp (lit 0x0)) ->
+    gate (lit 0x16d000) bad Site Arena (read64 sp (lit 0x28)) ->
+    gate (lit 0x16cec0) bad Arena Stack (read64 sp (lit 0x38)) ->
+    gate (lit 0x1169b1) bad Stack Scan (read64 sp (lit 0x40)) ->
+    gate (lit 0x16cf50) bad Scan Saved (read64 sp (lit 0x90)) ->
+    gate (lit 0x16cf40) bad Saved Root (read64 sp (lit 0x98)) ->
+    gate (lit 0x1014cb) bad Root Signal (read64 sp (lit 0xa0)) ->
+    gate (lit 0x16cf50) bad Signal Frame (read64 sp (lit 0x110)) ->
+    gate (lit 0x1004bd) bad Frame Return (read64 sp (lit 0x120)) ->
+    Return (ret one) ->
+    Entry (Plan_bankPath V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      sp)
+
+theorem BankPathChecked : BankPathSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sp : V)
+    (same : V -> V -> Prop) (Entry Site Arena Stack Scan Saved Root Signal Frame Return : R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let bad := ret z;
+    let gate := BankGate V R same eq;
+    fun (hSite : gate (lit 0x116d38) bad Entry Site (read64 sp (lit 0x0)))
+      (hArena : gate (lit 0x16d000) bad Site Arena (read64 sp (lit 0x28)))
+      (hStack : gate (lit 0x16cec0) bad Arena Stack (read64 sp (lit 0x38)))
+      (hScan : gate (lit 0x1169b1) bad Stack Scan (read64 sp (lit 0x40)))
+      (hSaved : gate (lit 0x16cf50) bad Scan Saved (read64 sp (lit 0x90)))
+      (hRoot : gate (lit 0x16cf40) bad Saved Root (read64 sp (lit 0x98)))
+      (hSignal : gate (lit 0x1014cb) bad Root Signal (read64 sp (lit 0xa0)))
+      (hFrame : gate (lit 0x16cf50) bad Signal Frame (read64 sp (lit 0x110)))
+      (hReturn : gate (lit 0x1004bd) bad Frame Return (read64 sp (lit 0x120)))
+      (done : Return (ret one)) =>
+      let guard := bankGuard V R same eq;
+      let require := fun (n : V) (r : R) (v : V) => eq v n r bad;
+      let okReturn := guard (lit 0x1004bd) bad Frame Return (read64 sp (lit 0x120)) hReturn (ret one) done;
+      let atReturn := read64 sp (lit 0x120) (require (lit 0x1004bd) (ret one));
+      let okFrame := guard (lit 0x16cf50) bad Signal Frame (read64 sp (lit 0x110)) hFrame atReturn okReturn;
+      let atFrame := read64 sp (lit 0x110) (require (lit 0x16cf50) atReturn);
+      let okSignal := guard (lit 0x1014cb) bad Root Signal (read64 sp (lit 0xa0)) hSignal atFrame okFrame;
+      let atSignal := read64 sp (lit 0xa0) (require (lit 0x1014cb) atFrame);
+      let okRoot := guard (lit 0x16cf40) bad Saved Root (read64 sp (lit 0x98)) hRoot atSignal okSignal;
+      let atRoot := read64 sp (lit 0x98) (require (lit 0x16cf40) atSignal);
+      let okSaved := guard (lit 0x16cf50) bad Scan Saved (read64 sp (lit 0x90)) hSaved atRoot okRoot;
+      let atSaved := read64 sp (lit 0x90) (require (lit 0x16cf50) atRoot);
+      let okScan := guard (lit 0x1169b1) bad Stack Scan (read64 sp (lit 0x40)) hScan atSaved okSaved;
+      let atScan := read64 sp (lit 0x40) (require (lit 0x1169b1) atSaved);
+      let okStack := guard (lit 0x16cec0) bad Arena Stack (read64 sp (lit 0x38)) hStack atScan okScan;
+      let atStack := read64 sp (lit 0x38) (require (lit 0x16cec0) atScan);
+      let okArena := guard (lit 0x16d000) bad Site Arena (read64 sp (lit 0x28)) hArena atStack okStack;
+      let atArena := read64 sp (lit 0x28) (require (lit 0x16d000) atStack);
+      guard (lit 0x116d38) bad Entry Site (read64 sp (lit 0x0)) hSite atArena okArena
+
+# Authorize only the fixed address reached from a complete scheduler OUT.
+# In particular even a checked register value cannot supply a host pointer.
+def BankPointSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (path : V -> (V -> R) -> R) (g cpu ram code : V)
+    (same : V -> V -> Prop) (Entry Captured Address Quiet Stack Base Value Argument : R -> Prop),
+    let z := lit 0x0;
+    let bad := ret z;
+    let gate := BankGate V R same eq;
+    let command := plus code (lit 0xf0000000);
+    let flags := fun (k : V -> R) => read64 g (lit 0x88) (fun (f : V) => k (band f (lit 0x700)));
+    gate z bad Entry Captured (sys cpu (lit 0x8090ae81) g z (lit 0x10)) ->
+    gate (lit 0x1005c5) bad Captured Address (read64 g (lit 0x80)) ->
+    gate z bad Address Quiet flags ->
+    gate (lit 0x16ce28) bad Quiet Stack (read64 g (lit 0x30)) ->
+    gate (lit 0x16ce60) bad Stack Base (read64 g (lit 0x38)) ->
+    gate command bad Base Value (read64 g z) ->
+    gate command bad Value Argument (read64 g (lit 0x28)) ->
+    Argument (path (plus ram (lit 0x16ce28)) ret) ->
+    Entry (Plan_bankPoint V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      sys path g cpu ram code)
+
+theorem BankPointChecked : BankPointSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (path : V -> (V -> R) -> R) (g cpu ram code : V)
+    (same : V -> V -> Prop) (Entry Captured Address Quiet Stack Base Value Argument : R -> Prop) =>
+    let z := lit 0x0;
+    let bad := ret z;
+    let gate := BankGate V R same eq;
+    let command := plus code (lit 0xf0000000);
+    let flags := fun (k : V -> R) => read64 g (lit 0x88) (fun (f : V) => k (band f (lit 0x700)));
+    fun (hCaptured : gate z bad Entry Captured (sys cpu (lit 0x8090ae81) g z (lit 0x10)))
+      (hAddress : gate (lit 0x1005c5) bad Captured Address (read64 g (lit 0x80)))
+      (hQuiet : gate z bad Address Quiet flags)
+      (hStack : gate (lit 0x16ce28) bad Quiet Stack (read64 g (lit 0x30)))
+      (hBase : gate (lit 0x16ce60) bad Stack Base (read64 g (lit 0x38)))
+      (hValue : gate command bad Base Value (read64 g z))
+      (hArgument : gate command bad Value Argument (read64 g (lit 0x28)))
+      (done : Argument (path (plus ram (lit 0x16ce28)) ret)) =>
+      let guard := bankGuard V R same eq;
+      let require := fun (n : V) (r : R) (v : V) => eq v n r bad;
+      let okArgument := guard command bad Value Argument (read64 g (lit 0x28)) hArgument (path (plus ram (lit 0x16ce28)) ret) done;
+      let atArgument := read64 g (lit 0x28) (require command (path (plus ram (lit 0x16ce28)) ret));
+      let okValue := guard command bad Base Value (read64 g z) hValue atArgument okArgument;
+      let atValue := read64 g z (require command atArgument);
+      let okBase := guard (lit 0x16ce60) bad Stack Base (read64 g (lit 0x38)) hBase atValue okValue;
+      let atBase := read64 g (lit 0x38) (require (lit 0x16ce60) atValue);
+      let okStack := guard (lit 0x16ce28) bad Quiet Stack (read64 g (lit 0x30)) hStack atBase okBase;
+      let atStack := read64 g (lit 0x30) (require (lit 0x16ce28) atBase);
+      let okQuiet := guard z bad Address Quiet flags hQuiet atStack okStack;
+      let atQuiet := flags (require z atStack);
+      let okAddress := guard (lit 0x1005c5) bad Captured Address (read64 g (lit 0x80)) hAddress atQuiet okQuiet;
+      let atAddress := read64 g (lit 0x80) (require (lit 0x1005c5) atQuiet);
+      guard z bad Entry Captured (sys cpu (lit 0x8090ae81) g z (lit 0x10)) hCaptured atAddress okAddress

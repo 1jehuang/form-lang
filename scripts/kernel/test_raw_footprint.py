@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from raw_footprint import ROOT, audit, collect, quote
+from raw_footprint import ROOT, audit, collect, quote, stage_banks
 
 SEED = ROOT / 'form'
 
@@ -22,6 +22,12 @@ class RawFootprint(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit(bad, catalog)
         audit(rows, catalog)
+        self.assertEqual([Path(r['path']).stem for r in rows[-6:]],
+                         ['RunHost', 'BindHost', 'MonitorHost', 'SealHost', 'PackHost', 'BankHost'])
+        binds = {r['path']: r['sha256'] for r in rows if Path(r['path']).stem == 'BindHost'}
+        self.assertEqual(set(binds), {'scripts/kernel/BindHost.form',
+                                      'scripts/kernel/machine/BindHost.form'})
+        self.assertEqual(len(set(binds.values())), 2)
         modules = {Path(row['path']).stem: row for row in rows}
         self.assertTrue({'Vertical', 'Entry', 'FpEntry', 'BindHost', 'form_copy_from_user',
                          'HandoffEntry', 'MapEntry', 'ProbeEntry'} <= modules.keys())
@@ -44,9 +50,35 @@ class RawFootprint(unittest.TestCase):
                           ('rdtsc', 'K'), ('mov 160-120(%rsp),%rsp', 'W')]:
             self.assertEqual(effects[line], tag)
 
+    def test_bank_binding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            paths, identity = stage_banks(stage)
+            host = stage / 'RunHost.form'
+            original = host.read_bytes()
+            changed = original.replace(b'mov $231, %eax', b'mov $60, %eax')
+            self.assertNotEqual(original, changed)
+            accepted = []
+            for i, (data, suffix) in enumerate([(original, ''), (changed, ''),
+                                               (original, ' Extra'), (original, None),
+                                               (original, '')]):
+                host.write_bytes(data)
+                profile = identity + suffix if suffix is not None else identity.rsplit(' ', 1)[0]
+                out = stage / f'{i}.s'
+                result = subprocess.run([SEED, '--assembly', '--architecture', profile, host, out],
+                                        cwd=stage, capture_output=True)
+                if i in (0, 4):
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    accepted.append(quote(paths[0], out.read_bytes()))
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(out.exists())
+            self.assertEqual(*accepted)
+            self.assertEqual(accepted[0]['tape'], 'reciixZiixt')
+
     def test_reject(self):
         prefix = b'.text\nfk_0_example:\n'
-        for bad in [b'.byte 0x90', b'.code32\nret', b'lgdt bootGDTR', b'rep movsq',
+        for bad in [b'push $4097', b'mov $232, %eax', b'.byte 0x90', b'.code32\nret', b'lgdt bootGDTR', b'rep movsq',
                     b'call *(%rdi)', b'pop %rsp', b'ret; syscall', b'fk_1_example:\nret',
                     b'.data\nret', b'ret\nfk_1_end:', b'.long 0x1f80', b'']:
             with self.subTest(bad=bad), self.assertRaises(ValueError):

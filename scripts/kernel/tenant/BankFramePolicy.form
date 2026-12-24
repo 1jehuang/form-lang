@@ -1,0 +1,173 @@
+import BankFrameSlots
+
+# The policy is about guest intervals, not KVM's subtractions. First
+# exclude common-low and the read-only gap, including their exact cuts.
+def BFInside (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop) (limit top : V) : Prop :=
+  forall (g : V), BFPrivate V lit less limit top g -> BFIn V less (lit 0x16d000) top g
+
+theorem bfInside (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop) (limit top : V)
+    (trans : BFTrans V less) (sm : less (lit 0x16d000) (lit 0x400000))
+    (ml : less (lit 0x400000) limit) (ltop : less limit top) : BFInside V lit less limit top :=
+  let s := lit 0x16d000;
+  let m := lit 0x400000;
+  fun (g : V) (private : BFPrivate V lit less limit top g) (T : Prop) (take : PortNot (less g s) -> less g top -> T) =>
+    private T
+      (fun (low : BFIn V less s m g) => low T (fun (ge : PortNot (less g s)) (gm : less g m) =>
+        take ge (trans g m top gm (trans m limit top ml ltop))))
+      (fun (high : BFIn V less limit top g) => high T (fun (ge : PortNot (less g limit)) (gt : less g top) =>
+        take (fun (gs : less g s) => ge (trans g s limit gs (trans s m limit sm ml))) gt))
+
+theorem bfBelow (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop) (limit top : V)
+    (inside : BFInside V lit less limit top) (g : V) (private : BFPrivate V lit less limit top g) : less g top :=
+  inside g private (less g top) (fun (ge : PortNot (less g (lit 0x16d000))) (lt : less g top) => lt)
+
+theorem bfNotBoot (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop) (limit top : V)
+    (inside : BFInside V lit less limit top) (g : V) (private : BFPrivate V lit less limit top g) :
+    PortNot (less g (lit 0x16d000)) :=
+  let bound := PortNot (less g (lit 0x16d000));
+  inside g private bound (fun (ge : bound) (lt : less g top) => ge)
+
+theorem bfNotArchive (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop) (limit top g : V)
+    (private : BFPrivate V lit less limit top g) : PortNot (BFIn V less (lit 0x400000) limit g) :=
+  let m := lit 0x400000;
+  let void := forall (T : Prop), T;
+  fun (archive : BFIn V less m limit g) => archive void (fun (lower : PortNot (less g m)) (upper : less g limit) =>
+    private void
+      (fun (low : BFIn V less (lit 0x16d000) m g) => low void (fun (ge : PortNot (less g (lit 0x16d000))) => lower))
+      (fun (high : BFIn V less limit top g) => high void (fun (ge : PortNot (less g limit)) (gt : less g top) => ge upper)))
+
+# Exact host translation at every private GPA, including when boot is
+# backed by a different bank. The result is a physical byte address, not
+# just agreement of owner labels or equality of values in the two banks.
+def BFDecode (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) : Prop :=
+  forall (g h f : V), BFHit V lit plus sat less boot ram image limit top g h f ->
+    BFRoute V lit plus sat less boot ram image limit top g h f
+
+def BFOwn (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) : Prop :=
+  forall (g h f : V), BFPrivate V lit less limit top g -> BFHit V lit plus sat less boot ram image limit top g h f ->
+    BFEq V h (plus ram g)
+
+theorem bfOwn (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) (inside : BFInside V lit less limit top)
+    (decode : BFDecode V lit plus sat less boot ram image limit top) : BFOwn V lit plus sat less boot ram image limit top :=
+  let m := lit 0x400000;
+  let priv := BFPrivate V lit less limit top;
+  fun (g h f : V) (private : priv g) (hit : BFHit V lit plus sat less boot ram image limit top g h f) =>
+    decode g h f hit (fun (q p flags : V) => priv q -> BFEq V p (plus ram q))
+      (fun (d : V) (low : less d (lit 0x16d000)) (pd : priv d) =>
+        bfNotBoot V lit less limit top inside d pd low (BFEq V (plus boot d) (plus ram d)))
+      (fun (q : V) (pq : priv q) (valid : priv q) => bfRefl V (plus ram q))
+      (fun (d : V) (small : less d (sat limit m)) (gap : BFIn V less m limit (plus m d)) (pq : priv (plus m d)) =>
+        bfNotArchive V lit less limit top (plus m d) pq gap (BFEq V (plus image d) (plus ram (plus m d)))) private
+
+# Slot 0 is writable. Do not silently require it to be immutable. Slot 2
+# is flags=2 and cannot be a writable target. A write at mode 0 is thus
+# either to the fixed low prefix or to a translated private byte.
+def BFMutable (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) : Prop :=
+  forall (g h : V), BFHit V lit plus sat less boot ram image limit top g h (lit 0x0) ->
+    forall (P : V -> V -> Prop),
+      (forall (i : V), less i (lit 0x16d000) -> P i (plus boot i)) ->
+      (forall (q : V), BFPrivate V lit less limit top q -> P q (plus ram q)) -> P g h
+
+theorem bfMutable (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) (mode : PortNot (BFEq V (lit 0x2) (lit 0x0)))
+    (decode : BFDecode V lit plus sat less boot ram image limit top) : BFMutable V lit plus sat less boot ram image limit top :=
+  let m := lit 0x400000;
+  let z := lit 0x0;
+  fun (g h : V) (hit : BFHit V lit plus sat less boot ram image limit top g h z) (P : V -> V -> Prop)
+    (fixed : forall (i : V), less i (lit 0x16d000) -> P i (plus boot i))
+    (own : forall (q : V), BFPrivate V lit less limit top q -> P q (plus ram q)) =>
+    decode g h z hit (fun (q p flags : V) => BFEq V flags z -> P q p)
+      (fun (i : V) (small : less i (lit 0x16d000)) (eq : BFEq V z z) => fixed i small)
+      (fun (q : V) (pq : BFPrivate V lit less limit top q) (eq : BFEq V z z) => own q pq)
+      (fun (i : V) (small : less i (sat limit m)) (gap : BFIn V less m limit (plus m i))
+        (eq : BFEq V (lit 0x2) z) => mode eq (P (plus m i) (plus image i))) (bfRefl V z)
+
+theorem bfArchiveReadOnly (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) (trans : BFTrans V less) (sm : less (lit 0x16d000) (lit 0x400000))
+    (write : BFMutable V lit plus sat less boot ram image limit top) (g h : V)
+    (hit : BFHit V lit plus sat less boot ram image limit top g h (lit 0x0)) :
+    PortNot (BFIn V less (lit 0x400000) limit g) :=
+  let m := lit 0x400000;
+  let s := lit 0x16d000;
+  let void := forall (T : Prop), T;
+  write g h hit (fun (q p : V) => PortNot (BFIn V less m limit q))
+    (fun (i : V) (small : less i s) (gap : BFIn V less m limit i) =>
+      gap void (fun (ge : PortNot (less i m)) (lt : less i limit) => ge (trans i s m small sm)))
+    (bfNotArchive V lit less limit top)
+
+# Common bytes and left private bytes use the SAME base. Whole-bank
+# disjointness cannot prove this case. Cancellation and the boot boundary do.
+def BFBootAway (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (boot bank limit top : V) : Prop :=
+  forall (i q : V), less i (lit 0x16d000) -> BFPrivate V lit less limit top q ->
+    PortNot (BFEq V (plus boot i) (plus bank q))
+
+theorem bfBootLeft (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (a limit top : V) (cancel : BFCancel V plus) (inside : BFInside V lit less limit top) :
+    BFBootAway V lit plus less a a limit top :=
+  fun (i q : V) (small : less i (lit 0x16d000)) (pq : BFPrivate V lit less limit top q)
+    (alias : BFEq V (plus a i) (plus a q)) => bfNotBoot V lit less limit top inside q pq
+      (cancel a i q alias (fun (d : V) => less d (lit 0x16d000)) small)
+
+theorem bfBootRight (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (a b limit top : V) (trans : BFTrans V less) (st : less (lit 0x16d000) top)
+    (inside : BFInside V lit less limit top) (ab : BFApart V plus less a b top) :
+    BFBootAway V lit plus less a b limit top :=
+  fun (i q : V) (small : less i (lit 0x16d000)) (pq : BFPrivate V lit less limit top q) =>
+    ab i q (trans i (lit 0x16d000) top small st) (bfBelow V lit less limit top inside q pq)
+
+# The two private subslots within a single bank cannot alias each other.
+theorem bfLowHigh (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (ram limit top : V) (trans : BFTrans V less) (cancel : BFCancel V plus) (ml : less (lit 0x400000) limit)
+    (i j : V) (low : BFIn V less (lit 0x16d000) (lit 0x400000) i) (high : BFIn V less limit top j) :
+    PortNot (BFEq V (plus ram i) (plus ram j)) :=
+  let void := forall (T : Prop), T;
+  fun (alias : BFEq V (plus ram i) (plus ram j)) =>
+    low void (fun (lo : PortNot (less i (lit 0x16d000))) (hi : less i (lit 0x400000)) =>
+      high void (fun (ge : PortNot (less j limit)) (lt : less j top) =>
+        ge (cancel ram i j alias (fun (q : V) => less q limit) (trans i (lit 0x400000) limit hi ml))))
+
+# EVERY hit (reads as well as writes) avoids EVERY private byte of the
+# peer. Boot, private RAM and read-only image are discharged separately.
+def BFNoPeer (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram peer image limit top : V) : Prop :=
+  forall (g h f : V), BFHit V lit plus sat less boot ram image limit top g h f ->
+    forall (q : V), BFPrivate V lit less limit top q -> PortNot (BFEq V h (plus peer q))
+
+theorem bfNoPeer (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram peer image limit top : V) (trans : BFTrans V less) (span : less (sat limit (lit 0x400000)) top)
+    (inside : BFInside V lit less limit top) (fixed : BFBootAway V lit plus less boot peer limit top)
+    (private : BFApart V plus less ram peer top) (shared : BFApart V plus less image peer top)
+    (decode : BFDecode V lit plus sat less boot ram image limit top) : BFNoPeer V lit plus sat less boot ram peer image limit top :=
+  let m := lit 0x400000;
+  let below := bfBelow V lit less limit top inside;
+  fun (g h f : V) (hit : BFHit V lit plus sat less boot ram image limit top g h f)
+    (q : V) (pq : BFPrivate V lit less limit top q) =>
+    decode g h f hit (fun (x p flags : V) => PortNot (BFEq V p (plus peer q)))
+      (fun (i : V) (small : less i (lit 0x16d000)) => fixed i q small pq)
+      (fun (x : V) (px : BFPrivate V lit less limit top x) => private x q (below x px) (below q pq))
+      (fun (i : V) (small : less i (sat limit m)) (gap : BFIn V less m limit (plus m i)) =>
+        shared i q (trans i (sat limit m) top small span) (below q pq))
+
+# Read-only by GPA is not enough: exclude writable aliases via OTHER GPAs.
+def BFNoImage (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) : Prop :=
+  forall (g h : V), BFHit V lit plus sat less boot ram image limit top g h (lit 0x0) ->
+    forall (i : V), less i (sat limit (lit 0x400000)) -> PortNot (BFEq V h (plus image i))
+
+theorem bfNoImage (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) (trans : BFTrans V less) (st : less (lit 0x16d000) top)
+    (span : less (sat limit (lit 0x400000)) top) (inside : BFInside V lit less limit top)
+    (fixed : BFApart V plus less boot image top) (private : BFApart V plus less ram image top)
+    (write : BFMutable V lit plus sat less boot ram image limit top) : BFNoImage V lit plus sat less boot ram image limit top :=
+  let m := lit 0x400000;
+  fun (g h : V) (hit : BFHit V lit plus sat less boot ram image limit top g h (lit 0x0))
+    (i : V) (small : less i (sat limit m)) =>
+    let it := trans i (sat limit m) top small span;
+    write g h hit (fun (x p : V) => PortNot (BFEq V p (plus image i)))
+      (fun (j : V) (low : less j (lit 0x16d000)) => fixed j i (trans j (lit 0x16d000) top low st) it)
+      (fun (x : V) (px : BFPrivate V lit less limit top x) => private x i (bfBelow V lit less limit top inside x px) it)

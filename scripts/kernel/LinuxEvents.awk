@@ -22,7 +22,8 @@ function classify(op,a,    b,src,dst,slot) {
     if(op=="ret") return "t"
     if(op=="syscall") return "x"
     if(op=="ud2") return "Z"
-    if(op~/^(rdtsc|lfence|cld)$/) return "K"
+    if(op=="cld") return "i"
+    if(op~/^(rdtsc|lfence)$/) return "K"
     if(op=="incq" && a~/\(%rip\)$/) return "m"
     if(split(a,b,",")>2) reject()
     src=b[1]; dst=b[2]; slot=(a~/\(%r(bp|sp)\)/)

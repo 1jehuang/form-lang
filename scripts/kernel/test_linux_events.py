@@ -9,7 +9,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-LAUNCHER = 'Run,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack'
+LAUNCHER = 'Run,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive'
 
 
 def main(abi, checker):
@@ -26,6 +26,7 @@ def main(abi, checker):
         for path in (gate, adapter, sites, rows):
             shutil.copy(HERE / path.name, path)
         for source in [*HERE.glob('*.form'), HERE / 'machine', HERE / 'check-image.sh',
+                       HERE / 'tenant', HERE / 'check-work.sh', HERE / 'check-effects.sh',
                        *HERE.glob('*.awk')]:
             target = scripts / source.name
             if not target.exists():
@@ -52,7 +53,9 @@ def main(abi, checker):
         launch = [abi / 'form-kernel', LAUNCHER]
         run('positive', request + args, True)
         header = snapshot.read_text().splitlines()[0].split()
-        if header[:3] != ['form-model', '1', hashlib.sha256(launch[0].read_bytes()).hexdigest()]:
+        work = abi / 'form-kernel.host.work'
+        if header != ['form-model', '1', hashlib.sha256(launch[0].read_bytes()).hexdigest(),
+                      hashlib.sha256(work.read_bytes()).hexdigest()]:
             raise RuntimeError('wrong launcher map')
         snapshot.write_bytes(b'keep')
         run('existing launcher output', request + launch)
@@ -64,6 +67,15 @@ def main(abi, checker):
         if not snapshot.is_symlink() or snapshot.exists():
             raise RuntimeError('launcher symlink followed or replaced')
         snapshot.unlink()
+        fake = root / 'form-kernel'
+        shutil.copy(launch[0], fake)
+        run('missing launcher ledger', request + [fake, LAUNCHER])
+        stale = root / 'form-kernel.host.work'
+        stale.write_bytes(work.read_bytes() + b'\n')
+        run('stale launcher ledger', request + [fake, LAUNCHER], diagnostic='stale launcher work')
+        stale.unlink()
+        stale.symlink_to(work.resolve())
+        run('symlink launcher ledger', request + [fake, LAUNCHER])
         run('no launcher image', request + [abi / 'Build', 'Build'])
         run('unknown image', request + [abi / 'Build', 'Unknown'])
         if snapshot.exists() or snapshot.is_symlink():

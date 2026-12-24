@@ -13,13 +13,14 @@ inputs() (
 verify() {
   local work
   work=$(inputs)
-  [[ ${work%% *} == 0d455d326e47928f6584fcd6109b20e985b17fdf9ccaff646db57b68b47dd4b3 ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
+  [[ ${work%% *} == 50b5749e10bc5efd0e5333b371894d5e1195e41ac5e8d217dba767eae9353806 ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
 }
 verify
 if [[ $# == 1 && $1 == --preflight ]]; then
-  for name in ModelIndex; do
-    "$root/form" --check "$root/FormLang/$name.form"
-  done | awk '$1=="checked" && $3=="by" && $4=="term" {got[$2]=1}
+  # An existing receipt in the caller's working directory cannot satisfy this build.
+  d=$(mktemp -d "${TMPDIR:-/tmp}/form-preflight.XXXXXXXX")
+  trap 'rm -rf -- "$d"' EXIT
+  (cd "$d"; "$root/form" --check "$root/FormLang/ModelIndex.form") | awk '$1=="checked" && $3=="by" && $4=="term" {got[$2]=1}
      END {split("paAccounted ppPrefix ppWork ppStable puRoleReplayCorrect prTightExact prTightBound pxExact pxReadsBill pxWritesBill meImageBytes meWidth_f meWidth_g meWidth_y meWidth_z meWidth_n etSteps etReads etWrites spProjection saComposition saConservation spaceConservation sxMeter sxExact sxOn_frame sxOn_denied sw_sub_wrap sbxPeriod srStore_outside sorgAppend spInfiniteWork spStable srSplit srByte_bound siExact siAppendIp siFault siReturn siBadReturn siTextAppend siTextAddress siObserved exReturned exDeniedFault pxSatisfies pxReturns pxFinishes pxWithin suProjection suDecompose sdConserve sdRunConserve sdBound pxConservation pxUpper seTextAppend seLinkedText seObserved seLookupStart seJumpAcross seInteriorMiss encComplement encU64Low encSlotConservation encForward32 encBack32 encWrap encWrap32 selPlace selTag selBytes selMeter selMemory selCallOperand selSlot selImmediate selJump selCall selReturn selBadReturn",req)
           for (i in req) if (!got[req[i]]) {print "missing model proof " req[i] > "/dev/stderr"; exit 1}}'
 else

@@ -1,0 +1,81 @@
+import PortWord
+
+def Plan_portFlush (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (queue fd : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let cap := lit 0x400000;
+  let ok := ret one;
+  let bad := ret z;
+  let send := fun (used head count : V) =>
+    let progress := fun (rc : V) =>
+      write64 queue (lit 0x8) (band (plus head rc) (lit 0x3fffff))
+        (write64 queue (lit 0x10) (sat used rc) ok);
+    let result := fun (rc : V) => eq rc (lit 0xfffffffffffffff5) ok (eq rc (lit 0xfffffffffffffffc) ok
+      (eq rc z bad (lt count rc bad (progress rc))));
+    sys fd (plus (plus queue (lit 0x18)) head) count z one result;
+  let slice := fun (used head : V) =>
+    let room := sat cap head;
+    lt head cap (lt room used (send used head room) (send used head used)) bad;
+  let live := fun (used : V) => read64 queue z (fun (phase : V) =>
+    eq phase one (read64 queue (lit 0x8) (slice used)) bad);
+  read64 queue (lit 0x10) (fun (used : V) => eq used z ok (lt cap used bad (live used)))
+
+def Plan_portClose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (account handle fd : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let ok := ret one;
+  let fault := write64 account (lit 0x10) one ok;
+  let close := sys fd z z z (lit 0x3) (fun (rc : V) => eq rc z ok fault);
+  read64 handle z (fun (phase : V) => eq phase one (write64 handle z (lit 0x2) close) ok)
+
+def Plan_portFinish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (close : V -> V -> V -> (V -> R) -> R) (account queue fd : V) : R :=
+  let ok := ret (lit 0x1);
+  read64 queue (lit 0x10) (fun (used : V) => eq used (lit 0x0)
+    (close account queue fd (fun (ignored : V) => ok)) ok)
+
+def Plan_portCycle (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flush : V -> V -> (V -> R) -> R) (finish close : V -> V -> V -> (V -> R) -> R)
+    (account out err input output error : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let ok := ret one;
+  let fail := write64 account (lit 0x10) one (close account account input (fun (a : V) =>
+    close account out output (fun (b : V) => close account err error (fun (c : V) => ok))));
+  let drain := finish account out output (fun (a : V) => finish account err error (fun (b : V) =>
+    read64 account (lit 0x10) (fun (fault : V) => eq fault z ok fail)));
+  let turn := fun (phase : V) => flush out output (fun (a : V) => flush err error (fun (b : V) =>
+    eq (band a b) z fail (eq phase one ok drain)));
+  read64 account z (fun (phase : V) => eq phase z (ret z)
+    (read64 account (lit 0x10) (fun (fault : V) => eq fault z (turn phase) fail)))
+
+def Plan_portInfo (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (account out err : V) : R :=
+  let z := lit 0x0;
+  let bad := ret (lit 0x2);
+  let pending := read64 out (lit 0x10) (fun (a : V) => read64 err (lit 0x10) (fun (b : V) =>
+    eq (bor a b) z (ret z) (ret (lit 0x1))));
+  read64 account z (fun (phase : V) => eq phase z bad
+    (read64 account (lit 0x10) (fun (fault : V) => eq fault z pending bad)))

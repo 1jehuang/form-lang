@@ -1,0 +1,167 @@
+import HandoffContextOps
+
+# Complete observation shared by the standalone and scheduler laws. The
+# FXSAVE region denotes architectural state, not its unused padding. cwd
+# and umask are exactly the two process words within the namespace. The
+# 256 descriptor/CLOEXEC pairs occupy exactly the first 4096 fdStore bytes.
+def hcImage (V B A : Type1) (lit : W64 -> V) (plus word : V -> V -> V)
+    (block : V -> V -> B) (thread leader : V) (observe : HCView V B A)
+    (selected root : V) : B -> B -> B -> A :=
+  observe selected root (word thread (lit 0x50)) (word thread (lit 0x58))
+    (block (plus thread (lit 0x80)) (lit 0x40)) (block (plus thread (lit 0xc0)) (lit 0x40))
+    (block (plus thread (lit 0x100)) (lit 0xb0)) (block (plus thread (lit 0x200)) (lit 0x200))
+    (block (plus leader (lit 0x400)) (lit 0x18)) (block (plus leader (lit 0x418)) (lit 0x10))
+    (word leader (lit 0x428)) (block (plus leader (lit 0x800)) (lit 0x800))
+    (block (plus leader (lit 0x1000)) (lit 0x1000))
+
+# For every continuation and every prior context, the actual taskRestore
+# yields exactly the selected thread and leader fields. Even an equal root
+# skips only kSwitch. No pre-transition task-local component occurs on the
+# left. The last three, wholly bank-resident, blocks are left untouched.
+# word and block denote stable projections of the *current* bank. Source
+# slots may share a leader but must not alias the live destinations.
+def HCRestoreLaw : Prop :=
+  forall (V B A : Type1),
+  let R := HCView V B A;
+  forall (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (loadFP : V -> (V -> R) -> R) (currentRoot : (V -> R) -> R)
+    (setFS setGS switchRoot : V -> (V -> R) -> R)
+    (tasks tls signals heap ns arena files thread frame : V)
+    (word : V -> V -> V) (block : V -> V -> B),
+  let leader := word thread (lit 0x10);
+  let root := word leader (lit 0x18);
+  forall (select : forall (x : V), HCLocal R (hcTask V B A x) (store tasks (lit 0x8) x))
+    (owner : HCInput V R (read64 thread (lit 0x10)) leader)
+    (space : HCInput V R (read64 leader (lit 0x18)) root)
+    (current : forall (prior : V) (k : V -> R), HCSame R (hcRoot V B A prior (k prior))
+      (hcRoot V B A prior (currentRoot k)))
+    (compare : HCCompare V R eq)
+    (activate : HCLocal R (hcRoot V B A root) (hcCall V R switchRoot root))
+    (readFS : HCInput V R (read64 thread (lit 0x50)) (word thread (lit 0x50)))
+    (readGS : HCInput V R (read64 thread (lit 0x58)) (word thread (lit 0x58)))
+    (pullFS : HCLocal R (hcFS V B A (word thread (lit 0x50)))
+      (hcCall V R setFS (word thread (lit 0x50))))
+    (pullGS : HCLocal R (hcGS V B A (word thread (lit 0x58)))
+      (hcCall V R setGS (word thread (lit 0x58))))
+    (pullTLS : HCLocal R (hcTLS V B A (block (plus thread (lit 0x80)) (lit 0x40)))
+      (hcCopy V R copy tls (plus thread (lit 0x80)) (lit 0x40)))
+    (pullPending : HCLocal R (hcPending V B A (block (plus thread (lit 0xc0)) (lit 0x40)))
+      (hcCopy V R copy signals (plus thread (lit 0xc0)) (lit 0x40)))
+    (pullFrame : HCLocal R (hcFrame V B A (block (plus thread (lit 0x100)) (lit 0xb0)))
+      (hcCopy V R copy frame (plus thread (lit 0x100)) (lit 0xb0)))
+    (pullFP : HCLocal R (hcFP V B A (block (plus thread (lit 0x200)) (lit 0x200)))
+      (hcCall V R loadFP (plus thread (lit 0x200))))
+    (pullHeap : HCLocal R (hcHeap V B A (block (plus leader (lit 0x400)) (lit 0x18)))
+      (hcCopy V R copy heap (plus leader (lit 0x400)) (lit 0x18)))
+    (pullCwd : HCLocal R (hcCwd V B A (block (plus leader (lit 0x418)) (lit 0x10)))
+      (hcCopy V R copy (plus ns (lit 0x18)) (plus leader (lit 0x418)) (lit 0x10)))
+    (getPath : HCInput V R (read64 leader (lit 0x428)) (word leader (lit 0x428)))
+    (pullPath : forall (x : V), HCLocal R (hcPath V B A x) (store arena (lit 0x28) x))
+    (pullActions : HCLocal R (hcActions V B A (block (plus leader (lit 0x800)) (lit 0x800)))
+      (hcCopy V R copy (plus signals (lit 0x40)) (plus leader (lit 0x800)) (lit 0x800)))
+    (pullFiles : HCLocal R (hcFiles V B A (block (plus leader (lit 0x1000)) (lit 0x1000)))
+      (hcCopy V R copy files (plus leader (lit 0x1000)) (lit 0x1000))),
+    let code := Plan_taskRestore V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store
+      copy loadFP currentRoot setFS setGS switchRoot tasks tls signals heap ns arena files thread frame;
+    let incoming := hcUniform V B A
+      (hcImage V B A lit plus word block thread leader (ret (lit 0x0)) thread root);
+    HCBoth (forall (prior : V), HCSame R incoming (hcRoot V B A prior code))
+      (HCNoCarry V B A (block ns (lit 0x18)) (block (plus ns (lit 0x28)) (lit 0x20))
+        (block (plus files (lit 0x1000)) (lit 0x6800)) code)
+
+theorem HCRestoreChecked : HCRestoreLaw :=
+  fun (V B A : Type1) =>
+  let R := HCView V B A;
+  fun (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (loadFP : V -> (V -> R) -> R) (currentRoot : (V -> R) -> R)
+    (setFS setGS switchRoot : V -> (V -> R) -> R)
+    (tasks tls signals heap ns arena files thread frame : V)
+    (word : V -> V -> V) (block : V -> V -> B) =>
+  let leader := word thread (lit 0x10);
+  let root := word leader (lit 0x18);
+  fun (select : forall (x : V), HCLocal R (hcTask V B A x) (store tasks (lit 0x8) x))
+    (owner : HCInput V R (read64 thread (lit 0x10)) leader)
+    (space : HCInput V R (read64 leader (lit 0x18)) root)
+    (current : forall (prior : V) (k : V -> R), HCSame R (hcRoot V B A prior (k prior))
+      (hcRoot V B A prior (currentRoot k)))
+    (compare : HCCompare V R eq)
+    (activate : HCLocal R (hcRoot V B A root) (hcCall V R switchRoot root))
+    (readFS : HCInput V R (read64 thread (lit 0x50)) (word thread (lit 0x50)))
+    (readGS : HCInput V R (read64 thread (lit 0x58)) (word thread (lit 0x58)))
+    (pullFS : HCLocal R (hcFS V B A (word thread (lit 0x50)))
+      (hcCall V R setFS (word thread (lit 0x50))))
+    (pullGS : HCLocal R (hcGS V B A (word thread (lit 0x58)))
+      (hcCall V R setGS (word thread (lit 0x58))))
+    (pullTLS : HCLocal R (hcTLS V B A (block (plus thread (lit 0x80)) (lit 0x40)))
+      (hcCopy V R copy tls (plus thread (lit 0x80)) (lit 0x40)))
+    (pullPending : HCLocal R (hcPending V B A (block (plus thread (lit 0xc0)) (lit 0x40)))
+      (hcCopy V R copy signals (plus thread (lit 0xc0)) (lit 0x40)))
+    (pullFrame : HCLocal R (hcFrame V B A (block (plus thread (lit 0x100)) (lit 0xb0)))
+      (hcCopy V R copy frame (plus thread (lit 0x100)) (lit 0xb0)))
+    (pullFP : HCLocal R (hcFP V B A (block (plus thread (lit 0x200)) (lit 0x200)))
+      (hcCall V R loadFP (plus thread (lit 0x200))))
+    (pullHeap : HCLocal R (hcHeap V B A (block (plus leader (lit 0x400)) (lit 0x18)))
+      (hcCopy V R copy heap (plus leader (lit 0x400)) (lit 0x18)))
+    (pullCwd : HCLocal R (hcCwd V B A (block (plus leader (lit 0x418)) (lit 0x10)))
+      (hcCopy V R copy (plus ns (lit 0x18)) (plus leader (lit 0x418)) (lit 0x10)))
+    (getPath : HCInput V R (read64 leader (lit 0x428)) (word leader (lit 0x428)))
+    (pullPath : forall (x : V), HCLocal R (hcPath V B A x) (store arena (lit 0x28) x))
+    (pullActions : HCLocal R (hcActions V B A (block (plus leader (lit 0x800)) (lit 0x800)))
+      (hcCopy V R copy (plus signals (lit 0x40)) (plus leader (lit 0x800)) (lit 0x800)))
+    (pullFiles : HCLocal R (hcFiles V B A (block (plus leader (lit 0x1000)) (lit 0x1000)))
+      (hcCopy V R copy files (plus leader (lit 0x1000)) (lit 0x1000))) =>
+  let done := ret (lit 0x0);
+  let descriptors := fun (g : V) => hcCopy V R copy files (plus g (lit 0x1000)) (lit 0x1000) done;
+  let actions := fun (g : V) => hcCopy V R copy (plus signals (lit 0x40)) (plus g (lit 0x800)) (lit 0x800) (descriptors g);
+  let path := fun (g x : V) => store arena (lit 0x28) x (actions g);
+  let cwd := fun (g : V) => hcCopy V R copy (plus ns (lit 0x18)) (plus g (lit 0x418)) (lit 0x10)
+    (read64 g (lit 0x428) (path g));
+  let memory := fun (g : V) => hcCopy V R copy heap (plus g (lit 0x400)) (lit 0x18) (cwd g);
+  let fp := fun (g : V) => hcCall V R loadFP (plus thread (lit 0x200)) (memory g);
+  let registers := fun (g : V) => hcCopy V R copy frame (plus thread (lit 0x100)) (lit 0xb0) (fp g);
+  let pending := fun (g : V) => hcCopy V R copy signals (plus thread (lit 0xc0)) (lit 0x40) (registers g);
+  let localState := fun (g : V) => hcCopy V R copy tls (plus thread (lit 0x80)) (lit 0x40) (pending g);
+  let writeGS := fun (g x : V) => hcCall V R setGS x (localState g);
+  let writeFS := fun (g x : V) => hcCall V R setFS x (read64 thread (lit 0x58) (writeGS g));
+  let resume := fun (g : V) => read64 thread (lit 0x50) (writeFS g);
+  let choose := fun (g target active : V) =>
+    eq target active (resume g) (hcCall V R switchRoot target (resume g));
+  let check := fun (g target : V) => currentRoot (choose g target);
+  let inspect := fun (g : V) => read64 g (lit 0x18) (check g);
+  let before := hcThen (select thread) (hcTake owner inspect (hcTake space (check leader) (
+    hcSelf R (check leader root))));
+  let shared := hcThen pullHeap (hcThen pullCwd (hcTake getPath (path leader) (
+    hcThen (pullPath (word leader (lit 0x428))) (hcThen pullActions (hcThen pullFiles (hcSelf R done))))));
+  let restored := hcTake readFS (writeFS leader) (hcThen pullFS (
+    hcTake readGS (writeGS leader) (hcThen pullGS (
+    hcThen pullTLS (hcThen pullPending (hcThen pullFrame (hcThen pullFP shared)))))));
+  let expected := hcImage V B A lit plus word block thread leader done;
+  let ideal := fun (t r fs gs : V) (a b c d e f : B) (exe : V) (g h : B) => expected t r;
+  let task := hcTask V B A thread;
+  let install := fun (prior : V) =>
+    let start := hcRoot V B A prior;
+    fun (P : R -> Prop) (p : P (task (hcRoot V B A root ideal))) =>
+    let observe := fun (r : R) => P (task (start r));
+    before (fun (r : R) => P (start r)) (
+      current prior (choose leader root) (fun (r : R) => P (task r)) (
+      compare root prior (resume leader) (hcCall V R switchRoot root (resume leader)) observe
+        (fun (same : HCSame V root prior) => restored observe
+          (same (fun (x : V) => P (task (hcRoot V B A x ideal))) p))
+        (fun (different : HCSame V root prior -> forall (Q : Prop), Q) =>
+          hcThen activate restored observe p)));
+  let code := Plan_taskRestore V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store
+      copy loadFP currentRoot setFS setGS switchRoot tasks tls signals heap ns arena files thread frame;
+  hcInstall V B A (block ns (lit 0x18)) (block (plus ns (lit 0x28)) (lit 0x20))
+      (block (plus files (lit 0x1000)) (lit 0x6800)) (expected thread root) code install

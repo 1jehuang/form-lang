@@ -1,0 +1,162 @@
+import PortQueueFlow
+
+# Check the actual entry composed with one iteration of its actual cut.
+# The remaining continuation is arbitrary. No rule permits a speculative
+# over-read at the source or a word straddling the end of the ring.
+def PortCopySpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> V -> R) (queue tail src n : V)
+    (same less : V -> V -> Prop) (P : R -> Prop) (Byte Word : V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let eight := lit 0x8;
+    let offset := band tail (lit 0x3fffff);
+    let next := fun (s : V) => again queue (plus tail s) (plus src s) (sat n s);
+    PortSplit V R same eq P -> PortSplit V R less lt P -> (same n z -> P (ret one)) ->
+    (forall (k : V -> R), PortNot (same n z) -> (forall (v : V), Byte v (k v)) -> P (read8 src z k)) ->
+    (forall (k : V -> R), PortNot (less n eight) -> PortNot (less (lit 0x3ffff8) offset) ->
+      (forall (v : V), Word v (k v)) -> P (read64 src z k)) ->
+    (forall (v : V), Byte v (write8 (plus queue offset) (lit 0x18) v (next one))) ->
+    (forall (v : V), Word v (write64 (plus queue offset) (lit 0x18) v (next eight))) ->
+    P (Plan_portCopy V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      (Plan_portCopy_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 again) queue tail src n)
+
+theorem portCopyBound : PortCopySpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> V -> R) (queue tail src n : V)
+    (same less : V -> V -> Prop) (P : R -> Prop) (Byte Word : V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let eight := lit 0x8;
+    let offset := band tail (lit 0x3fffff);
+    let next := fun (s : V) => again queue (plus tail s) (plus src s) (sat n s);
+    fun (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P) (done : same n z -> P (ret one))
+      (byte : forall (k : V -> R), PortNot (same n z) -> (forall (v : V), Byte v (k v)) -> P (read8 src z k))
+      (word : forall (k : V -> R), PortNot (less n eight) -> PortNot (less (lit 0x3ffff8) offset) ->
+        (forall (v : V), Word v (k v)) -> P (read64 src z k))
+      (single : forall (v : V), Byte v (write8 (plus queue offset) (lit 0x18) v (next one)))
+      (full : forall (v : V), Word v (write64 (plus queue offset) (lit 0x18) v (next eight))) =>
+      let dst := plus queue offset;
+      let last := lit 0x3ffff8;
+      let storeByte := fun (v : V) => write8 dst (lit 0x18) v (next one);
+      let storeWord := fun (v : V) => write64 dst (lit 0x18) v (next eight);
+      let small := read8 src z storeByte;
+      let wide := read64 src z storeWord;
+      let choice := lt last offset small wide;
+      test n z (ret one) (lt n eight small choice) done (fun (positive : PortNot (same n z)) =>
+        let safe := byte storeByte positive single;
+        bound n eight small choice (fun (tail : less n eight) => safe)
+          (fun (room : PortNot (less n eight)) => bound last offset small wide
+            (fun (edge : less last offset) => safe)
+            (fun (inside : PortNot (less last offset)) => word storeWord room inside full)))
+
+# The only admission rule grants a copy into this queue at head+used,
+# bounded by both the owner credit and free ring space. The post-copy rule
+# publishes exactly n more pending bytes and exactly n less credit once.
+def PortPutSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> V -> (V -> R) -> R) (account queue src n : V)
+    (same less : V -> V -> Prop) (P : R -> Prop) (Commit : V -> V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let cap := lit 0x400000;
+    let eight := lit 0x8;
+    let pending := lit 0x10;
+    let next := fun (k : V -> R) => forall (v : V), P (k v);
+    PortSplit V R same eq P -> PortSplit V R less lt P ->
+    P (ret z) -> P (ret one) -> P (write64 account pending one (ret one)) ->
+    (forall (k : V -> R), next k -> P (read64 account z k)) ->
+    (forall (k : V -> R), next k -> P (read64 queue z k)) ->
+    (forall (k : V -> R), next k -> P (read64 account pending k)) ->
+    (forall (k : V -> R), next k -> P (read64 account eight k)) ->
+    (forall (k : V -> R), next k -> P (read64 queue eight k)) ->
+    (forall (k : V -> R), next k -> P (read64 queue pending k)) ->
+    (forall (a q f credit head used : V) (k : V -> R),
+      PortNot (same n z) -> PortNot (less (lit 0x4000) n) -> PortNot (same src z) ->
+      same a one -> same q one -> same f z -> PortNot (less credit n) ->
+      less head cap -> PortNot (less (sat cap n) used) ->
+      (forall (v : V), Commit credit used (k v)) -> P (copy queue (plus head used) src n k)) ->
+    (forall (credit used : V), Commit credit used (write64 queue pending (plus used n)
+      (write64 account eight (sat credit n) (ret one)))) ->
+    P (Plan_portPut V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy account queue src n)
+
+theorem portBoundedDebit : PortPutSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> V -> (V -> R) -> R) (account queue src n : V)
+    (same less : V -> V -> Prop) (P : R -> Prop) (Commit : V -> V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let cap := lit 0x400000;
+    let eight := lit 0x8;
+    let pending := lit 0x10;
+    let next := fun (k : V -> R) => forall (v : V), P (k v);
+    fun (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+      (reject : P (ret z)) (done : P (ret one)) (fault : P (write64 account pending one (ret one)))
+      (active : forall (k : V -> R), next k -> P (read64 account z k))
+      (open : forall (k : V -> R), next k -> P (read64 queue z k))
+      (healthy : forall (k : V -> R), next k -> P (read64 account pending k))
+      (balance : forall (k : V -> R), next k -> P (read64 account eight k))
+      (start : forall (k : V -> R), next k -> P (read64 queue eight k))
+      (length : forall (k : V -> R), next k -> P (read64 queue pending k))
+      (grant : forall (a q f credit head used : V) (k : V -> R),
+        PortNot (same n z) -> PortNot (less (lit 0x4000) n) -> PortNot (same src z) ->
+        same a one -> same q one -> same f z -> PortNot (less credit n) ->
+        less head cap -> PortNot (less (sat cap n) used) ->
+        (forall (v : V), Commit credit used (k v)) -> P (copy queue (plus head used) src n k))
+      (commit : forall (credit used : V), Commit credit used (write64 queue pending (plus used n)
+        (write64 account eight (sat credit n) (ret one)))) =>
+      let bad := ret z;
+      let ok := ret one;
+      let fail := write64 account pending one ok;
+      let max := lit 0x4000;
+      let room := sat cap n;
+      let debit := fun (c u ignored : V) => write64 queue pending (plus u n) (write64 account eight (sat c n) ok);
+      let put := fun (c h u : V) => copy queue (plus h u) src n (debit c u);
+      let space := fun (c h u : V) => lt room u fail (put c h u);
+      let order := fun (c h : V) => lt h cap (read64 queue pending (space c h)) fail;
+      let budget := fun (c : V) => lt c n fail (read64 queue eight (order c));
+      let funds := read64 account eight budget;
+      let clear := fun (f : V) => eq f z funds ok;
+      let normal := read64 account pending clear;
+      let stream := fun (q : V) => eq q one normal bad;
+      let enabled := read64 queue z stream;
+      let live := fun (a : V) => eq a one enabled bad;
+      let owner := read64 account z live;
+      let ptr := eq src z bad owner;
+      test n z bad (lt max n bad ptr) (fun (empty : same n z) => reject)
+        (fun (positive : PortNot (same n z)) => bound max n bad ptr (fun (over : less max n) => reject)
+          (fun (fit : PortNot (less max n)) => test src z bad owner (fun (null : same src z) => reject)
+            (fun (base : PortNot (same src z)) => active live (fun (a : V) => test a one enabled bad
+              (fun (ha : same a one) => open stream (fun (q : V) => test q one normal bad
+                (fun (hq : same q one) => healthy clear (fun (f : V) => test f z funds ok
+                  (fun (hf : same f z) => balance budget (fun (c : V) => bound c n fail (read64 queue eight (order c))
+                    (fun (short : less c n) => fault)
+                    (fun (hc : PortNot (less c n)) => start (order c) (fun (h : V) =>
+                      bound h cap (read64 queue pending (space c h)) fail
+                        (fun (hh : less h cap) => length (space c h) (fun (u : V) => bound room u fail (put c h u)
+                          (fun (full : less room u) => fault)
+                          (fun (hu : PortNot (less room u)) => grant a q f c h u (debit c u) positive fit base ha hq hf hc hh hu
+                            (fun (ignored : V) => commit c u))))
+                        (fun (outside : PortNot (less h cap)) => fault)))))
+                  (fun (failed : PortNot (same f z)) => done)))
+                (fun (closed : PortNot (same q one)) => reject)))
+              (fun (shut : PortNot (same a one)) => reject)))))

@@ -1,0 +1,73 @@
+import PortWord
+
+# The offsets in these plans are independent of the layout expander.
+# The v2 body comparison checks them against the resolved Bank fields.
+def Plan_bankDebug (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s value : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let three := lit 0x3;
+  let diag := lit 0x60;
+  let bad := ret (lit 0x101);
+  let store := fun (state : V) => write64 s diag state (ret z);
+  read64 s diag (fun (state : V) =>
+    let advance := store (plus state one);
+    let expect := fun (byte : V) => eq value byte advance bad;
+    eq state z (expect three) (eq state one (expect one)
+      (eq state (lit 0x2) (expect z) (eq state three (store z) bad))))
+
+def Plan_bankData (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (status : V -> (V -> R) -> R) (take : V -> V -> V -> (V -> R) -> R)
+    (count : V -> V -> (V -> R) -> R)
+    (emit : V -> V -> V -> V -> (V -> R) -> R) (pump : V -> (V -> R) -> R)
+    (owner base cmd : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let offset := lit 0x16f000;
+  let box := plus base offset;
+  let poll := lit 0xf1000000;
+  let query := lit 0xf1100000;
+  let bad := ret (lit 0x101);
+  let done := ret z;
+  let inRange := fun (r : R) => lt cmd poll bad (lt (lit 0xf1001000) cmd bad r);
+  let reply := fun (code : V) => write64 box z code done;
+  let io := reply (lit 0xfffffffffffffffb);
+  let fault := eq cmd poll (reply (lit 0x8)) (inRange io);
+  let failed := eq cmd offset done (eq cmd query io fault);
+  let ack := fun (ok : V) => eq ok one (pump owner (fun (ignored : V) => done)) bad;
+  let input := inRange (take owner box (sat cmd poll) ack);
+  let size := fun (tag n : V) => eq n z bad (lt (lit 0x4000) n bad (emit owner tag (plus box (lit 0x3)) n ack));
+  let send := read8 box z (fun (tag : V) => eq tag z bad (lt two tag bad (read16 box one (size tag))));
+  let receive := eq cmd query (count owner box ack) input;
+  status owner (fun (state : V) => eq state two failed (eq cmd offset send receive))
+
+def Plan_bankBurst (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pump : V -> (V -> R) -> R) (rotate : V -> V -> V -> V -> (V -> R) -> R)
+    (data : V -> V -> V -> (V -> R) -> R) (seed : V -> V -> (V -> R) -> R)
+    (s cpu run cmd : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let low := lit 0xf0000000;
+  let bad := ret (lit 0x101);
+  let start := eq cmd (lit 0xf2000000) (seed cpu run (fun (rc : V) => eq rc one (ret z) bad)) bad;
+  let active := fun (owner : V) =>
+    let select := fun (off : V) => read64 s off (fun (base : V) => data owner base cmd ret);
+    let io := eq owner z (select (lit 0x10)) (select (lit 0x18));
+    let turn := rotate cpu run owner (sat cmd low) ret;
+    let route := lt cmd low io (lt (lit 0xf0000100) cmd io turn);
+    lt one owner bad (pump z (fun (a : V) => pump one (fun (b : V) => route)));
+  let phase := fun (armed : V) => eq armed z start (eq armed one (read64 s (lit 0x8) active) bad);
+  read64 s (lit 0x60) (fun (diag : V) => eq diag z (read64 s (lit 0x48) phase) bad)

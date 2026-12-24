@@ -1,0 +1,71 @@
+import PortQueueLaw
+system implements BanksProfile
+
+# 4 MiB ring per stream. Metadata: phase, head, pending byte count. Both
+# streams debit one account at enqueue, never on a write attempt or retry.
+const portCapacity 4194304
+const portMask 4194303
+const portLastWord 4194296
+
+# Only copy from the caller's validated host view of RAM, never retain it.
+# Linux x86-64 normal RAM permits unaligned movq. Neither a short tail nor
+# a ring wrap can cause a full-width load/store across the end of a span.
+proc portCopy queue tail src n
+local index p value
+again:
+if n == 0 goto done
+index = tail & portMask
+p = queue + index
+if n < 8 goto byte
+if index > portLastWord goto byte
+value = load64 src
+store64 p value 24
+tail = tail + 8
+src = src + 8
+n = n - 8
+goto again
+byte:
+value = load8 src
+store8 p value 24
+tail = tail + 1
+src = src + 1
+n = n - 1
+goto again
+done:
+return 1
+end
+
+proc portPut account queue src n
+local phase fault credit head used room tail
+if n == 0 goto invalid
+if n > 16384 goto invalid
+if src == 0 goto invalid
+phase = load64 account
+if phase != 1 goto invalid
+phase = load64 queue
+if phase != 1 goto invalid
+fault = load64 account 16
+if fault != 0 goto done
+credit = load64 account 8
+if credit < n goto failed
+head = load64 queue 8
+if head >= portCapacity goto failed
+used = load64 queue 16
+room = portCapacity - n
+if used > room goto failed
+tail = head + used
+call portCopy queue tail src n
+used = used + n
+credit = credit - n
+store64 queue used 16
+store64 account credit 8
+done:
+return 1
+failed:
+# No partial admission. A quota or backlog failure is an owner fault,
+# not a malformed request or a reason to fail a peer's port.
+store64 account 1 16
+return 1
+invalid:
+return 0
+end

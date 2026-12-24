@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Trusted host tools, not verified Form programs. Invoke after check_bytes linux.
+# Run after independent Linux machine checks. The paired launcher is also
+# checked against its verified compiler ledger. Build and probes are trusted
+# host tools; their text accounting does not verify their sources.
 # Pin SHA256(whole ELF || annotated GNU objdump stream), including raw stubs.
 # Updates require manual review. Syscall effects beyond entry, faults, signal
 # delivery, return targets and environmental state are external assumptions.
@@ -13,6 +15,7 @@ awkfile=$src/LinuxEvents.awk
 launcher=
 if [[ $1 == --launcher ]]; then launcher=$2; shift 2; [[ ! -e $launcher && ! -L $launcher ]]; fi
 d=$(mktemp -d "${TMPDIR:-/tmp}/linux-events.XXXXXXXX")
+d=$(cd "$d" && pwd)
 trap 'rm -rf -- "$d"' EXIT
 (( $# && $# % 2 == 0 ))
 declare -A pin seen
@@ -29,22 +32,22 @@ CpuTimerProbe 3b8488361be4a75e48700fa9d12a21501a4876cafbd2bd0035f34f0298f4ea77
 DemandProbe 2c792dfd58440a7563303b704fda882f56d6382872caa41a6ce488a7d02935ab
 EofProbe 7d08ec860b0cdbc040d985bd984c53901b1947d503ed32286eddadfae3425a0a
 FaultProbe 82418e84541cd25eb802a5a7af91d29ae06f78906183836a9f3290d0c774f1d5
-Run,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack c7a0fb85baa5e26d09fda07353527deefa0171133be650b072bdedd2a7a0d758
+Run,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive 647a168403577856997f75b356c348f53d19dc9520a00a867bd75396584dff19
 GuardProbe 912f350e4d57ef5cb50484dd94af5aad82e678b931d41b5a554ae94d332cdce1
 LeafProbe 726e1c414a54d145cd1d9096f7d475bfcb559f99578fa33fa5370e3cf683d3c8
 LoopProbe 0e00d5d08af1e95d7f3ad15a24c2812b90bd9ae63733b0f64a508423615c78e8
 MoveProbe 8fd3df9edc6dc3f601a9fcc13a9bc2a81bb9089277dffe0e28709013dd986462
-Pack 5ee63e7d4eba25743eb8a994fb06af9933fee39ac94f2be040ad3f74f402bfd9
+Pack b0759bbc3b0913e306e31ceea8e731bdb5a5c7fd5433b2f3744a97059681ce80
 PacketProbe 03099a7cc87d5d264ee7f0f99e83a65334f5c31d62e07614876e7872faca1326
 PolicyProbe 512157bbdafbca511bcb41d7cfb676cfbf5647ae6167bd3d3ae2d7850bb8e877
 PrivateProbe 3e41bdcbfca4a458d8c781e551e011155332b4f6300c2e57d6493aff0f97d560
 Probe e866f935a11146c20339f3b716b2c4b3c71c8498b516785241c2a66064afa0ac
 ReserveProbe bd231844bdb63992e23adab0a950d55fd770609cb34180611a837a2640378a97
-ReturnProbe e355ab531494e712dddf1fb27f2f15128ce3be2ab417c5201389fd8bc3e21ff7
+ReturnProbe 78a9fa22272b7fd5d839776f8ec89b84c8277800e4ae36bad25fc0074921c574
 RollbackProbe f8313d6ec430e490a3758876f9a7508237b35452c7094b613f5d6e41ddfcaaa6
 RouteProbe 7b353cc31ee5eee53ef3568571d8ca498ee1c6b9e1ab467f7be94afd498c7694
 RunProbe 4c8a74a573b62a29377311d56943528e5449a4bbab961ac7b32031ba2f066a65
-Seal 03bd2da5e428f9bb4dacd4030db1bcbd1875e5228ce2feab1e79c076f8b495e7
+Seal e33a53582580ed2a721ca378d3b0f558c923980c83a229a6015960de831bcadc
 SessionProbe 99cb11f35674d5a7238eecf56771f580f7c912e2e87c6ceccdb1e92a85156018
 SignalProbe 8f8a98f513f458865a8e840564d8a772090414b512c471d3950bb7eb896caf08
 StorageProbe 6af92fa69710ed855d567b87c8540256486ae1739f271e9e69fcd7a3a4962bf3
@@ -54,6 +57,23 @@ Threads ddb1a4a386e20236b3458d0dff27d2ac49b2864edd07bce2c565b73d94857b3b
 ToolService 966cd818665214474e38aadb03929096041766bc151ca8e10b1081df048fde8a
 WordProbe afaa8741d13a93d59c62fa99ac5cef8fffb58d256b8bc147368429eff8e64cb6
 PINS
+# Build the same closed source partition as the machine checker, in a new
+# directory. Never trust a caller's flattening or list of roots.
+quote_launcher() (
+    cd "$d"
+    mkdir src q
+    cp -- "$src/tenant/launcher.sha256" .
+    manifest=$(sha256sum -- launcher.sha256)
+    [[ ${manifest%% *} == e4d82683012c417ab11eb2346e924d09eed6748de35995228952eb6d7ee76dd6 ]]
+    while read -r sum path; do
+        name=${path##*/}
+        [[ ! -e src/$name ]]
+        cp -- "$root/$path" "src/$name"
+        printf '%s  src/%s\n' "$sum" "$name"
+    done <launcher.sha256 >snapshot.sha256
+    sha256sum --strict --check --status snapshot.sha256
+    bash src/quote-launcher.sh
+)
 files=()
 while (( $# )); do
     elf=$1 names=$2; shift 2
@@ -67,25 +87,53 @@ while (( $# )); do
     [[ ${hash%% *} == "${pin[$names]}" ]] || { echo "LinuxEvents: stale ELF or effects: $names" >&2; exit 1; }
     # Reuse the production proof quotation for the row/procedure partition.
     # The raw gaps are the fixed trusted Linux assembly, never ordinary rows.
+    dir=$src
+    case $names in
+        Run,*|Seal|Pack)
+            [[ -d $d/q ]] || quote_launcher
+            dir=$d/q
+            if [[ $names == Run,* ]]; then [[ $names == "$(<"$d/roots")" ]]; fi ;;
+    esac
     w=$d/${#seen[@]}
     mkdir "$w"
     od -An -v -tx1 -- "$elf" > "$w/bytes"
     nm -n -- "$elf" > "$w/symbols"
-    awk -v dump="$w/bytes" -v names="$w/symbols" -v dir="$src" \
+    awk -v dump="$w/bytes" -v names="$w/symbols" -v dir="$dir" \
         -v roots="${names//,/ }" -v artifact="$elf" -v intervals="$w/rows" \
         -f "$q/QuoteNumbers.awk" -f "$q/QuoteSource.awk" -f "$q/QuoteElf.awk" \
         -f "$q/QuoteGlobals.awk" -f "$q/QuoteRows.awk" -f "$q/QuoteImage.awk" \
         -f "$src/LinuxRows.awk" > /dev/null
     awk -v boundary="$w/raw" -v ordinary="$w/ordinary" \
         -f "$src/Templates.awk" -f "$src/LinuxSites.awk" "$w/rows" "$d/trace"
-    bash "$src/check-image.sh" "$elf" "$d/trace" "$w" "$names"
+    evidence=$d/trace
+    if [[ $names == Run,* ]]; then
+        # Authenticate both the linked image and the compiler's actual row
+        # partition. Quotation omits labels, so only the compact row ordinal
+        # differs. Retain the compiler's source row for the published map.
+        evidence=$elf.host.work
+        [[ -f $evidence && ! -L $evidence ]]
+        files+=("$evidence")
+        receipt=$(sha256sum -- "$evidence")
+        [[ ${receipt%% *} == b31a71763108afb59c8f13ec9164c75effd42ebc6d0dc4c1c725cbbd2b5f6b0d ]] || {
+            echo 'LinuxEvents: stale launcher work' >&2; exit 1;
+        }
+        printf '%s\n' "$receipt" >>"$d/seal"
+        bash "$src/check-effects.sh" "$evidence"
+        bash "$src/check-work.sh" "$elf" "$evidence" --sites 3>"$w/plan"
+        cut -d' ' -f1-6 "$w/ordinary" >"$w/words"
+        cut -d' ' -f1-6 "$w/plan" | cmp - "$w/words"
+        awk '$1=="machine" {sub(/^effects=/,"",$4);printf "%s",$4} END{print ""}' "$evidence" >"$w/rawtags"
+        awk '{printf "%s",$3} END{print ""}' "$w/raw" | cmp - "$w/rawtags"
+        mv -T "$w/plan" "$w/ordinary"
+    fi
+    bash "$src/check-image.sh" "$elf" "$evidence" "$w" "$names"
     if [[ $names == Run,* ]]; then snapshot=$w/image; fi
     cat "$d/trace" >>"$d/all"
     echo end >>"$d/all"
 done
 cp "$root"/FormLang/{Native,Equality,TsoLogic,TsoBase,BinNatLeaf,MachineEvent,EffectTape}.form "$d/"
 awk -v quote=1 -v manifest="$d/need" -f "$awkfile" "$d/all" >"$d/LinuxTraffic.form"
-"$root/form" --check "$d/LinuxTraffic.form" >"$d/log" || { tail "$d/log" >&2; exit 1; }
+(cd "$d"; "$root/form" --check LinuxTraffic.form) >"$d/log" || { tail "$d/log" >&2; exit 1; }
 awk 'NR==FNR {need[$1]=$2; n+=$2*length(substr($1,9)); next}
      $1=="checked" && $2~/^traffic_/ && $3=="by" && $4=="term" {
          if(!($2 in need)) exit 1

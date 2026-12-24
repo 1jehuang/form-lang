@@ -16,7 +16,7 @@ bare-metal RV64 ELF respectively.
 
 ## What Form accepts
 
-Form 0.6.0 checks declaration-only libraries as before. `--check` still
+Form 0.7.0 checks declaration-only libraries as before. `--check` still
 requires a declaration. For executable input, ordinary modes (including
 `--check`) require one of these links by default:
 
@@ -28,7 +28,7 @@ requires a declaration. For executable input, ordinary modes (including
   to supply one. For loops, `Finishes expected @image` (import `ProgramTotal`)
   lets you prove a finite run for each input without a visit bound. To cap
   instructions, loads, stores, branches and flushes separately, use
-  `Within spec @image` (import `ProgramBound`, see `FormLang/BoundBranch.form`).
+  `Within spec @image` (import `ProgramBudget` first).
   To guarantee an exact price, use `Satisfies spec @image` (import
   `Program`). In each case define the result or specification before the
   theorem, use the literal type with no earlier program quotes, and give
@@ -90,12 +90,53 @@ visits. A per-visit charge does not prove termination. For a checked system,
 example below). Raw machine interfaces are unpriced. The report is not a
 release certificate.
 
+## Inspect the checked model
+
+Use `--model` with the same flags as `--cost` to see the ledger and the
+implementation it prices. Each Form `pc=` row ends with all four unsigned
+64-bit image words in hexadecimal, in image order.
+
+```sh
+./form --model FormLang/ResultSum.form
+./form --check FormLang/AccountSum.form
+./form --check FormLang/ModelIndex.form
+```
+
+`AccountSum` applies `ProgramAccount` to the actual `@image`. For any
+initial state, one step gives one successful instruction and no loads,
+stores, branches or flushes. More generally, `paRun` computes a prefix
+from the image, step budget and state. `paAccounted` proves exact prefix
+accounting, including read and write totals. A failing attempt is separate.
+The budget is not a termination proof, and resource units are inputs, not
+measured prices.
+
+`ModelIndex` checks the installed program and kernel model library together,
+including fault and resource conservation proofs. This checks definitions
+and theorems, not a running kernel. Device responses, external code and
+hardware timing still depend on the environment.
+
+## Prove a work limit
+
+```sh
+./form --check FormLang/BoundLoop.form
+./form --cost FormLang/BoundBranch.form
+./form --kind form FormLang/BoundVector.form bounds.bin
+```
+
+`prReplayWithin` checks the full final state and all five limits for every
+initial state. It counts visits, not rows: the four-row loop visits its
+zero test twice and takes five instructions. Reducing `mk five` to `mk four`
+in a copy of `BoundLoop.form` beside its imports fails at `boundCorrect`.
+The diagnostic includes the source file and line. The branch example has
+one cap for two paths. The vector example allows five instructions but
+needs only four. A spare instruction cannot pay for a load. These are Form
+ISA charges, not processor cycles. The work report is not itself a proof.
+
 ## Language version and release
 
-
-Beside `form-0.6.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
+Beside `form-0.7.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
 before unpacking. This checks integrity, not authenticity. In the kit,
-`./form --version` reports Form 0.6.0. Version 0.5.0 introduced indexed Church
+`./form --version` reports Form 0.7.0. Version 0.5.0 introduced indexed Church
 data, result-driven inference and scoped `assumption` to the proof language.
 The explicit third-argument memory base for x86-64 leaves is also available:
 
@@ -211,15 +252,22 @@ To inspect work without executing the load, run:
 
 ```sh
 ./form --cost --architecture '2:5a1d5d31680a8ee158e96570001ee6d3402b9fab46aa62d6c0869150f0691e39 A' A.form
+./form --model --architecture '2:5a1d5d31680a8ee158e96570001ee6d3402b9fab46aa62d6c0869150f0691e39 A' A.form
 ```
 
 ```console
 work fetch instructions=20 local_frame_bytes=16 stack_bytes=64
-row 0 instructions=4 next=1
-row 1 instructions=3 call=readSlot next=2
-row 2 instructions=3
+row 0 instructions=4 next=1 ops=xQzU effects=pisw
+row 1 instructions=3 call=readSlot next=2 ops=SCm effects=rcw
+row 2 instructions=3 ops=kOy effects=rlt
 work readSlot instructions=10 local_frame_bytes=16 stack_bytes=32
 ```
+
+For systems, `--model` prefixes the ledger with the assembly. Read an
+`assembly 1 N` header as module 1 followed by exactly N bytes of assembly.
+Pair `ops=` and `effects=` character by character in execution order.
+In `SCm`, the middle operation calls `readSlot` (effect `c`). Even raw
+bodies show effects, but that does not price external work.
 
 On a successful return, `fetch` spends 4 + 3 + 3 instructions locally
 and 10 in `readSlot`. The total of 20 already includes the callee.

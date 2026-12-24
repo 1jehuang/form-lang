@@ -1,0 +1,194 @@
+import LaunchCutSetup
+
+# The real supported and fail plans are the only continuations we link.
+# The single-job resume handler and vmIo are entirely unconstrained.
+def lcBootCall (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pack : V -> V -> (V -> R) -> R) (device : (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (platform : V -> (V -> R) -> R)
+    (registers : V -> V -> (V -> R) -> R) (pic : V -> (V -> R) -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (rtc : V -> (V -> R) -> R)
+    (drive : V -> V -> V -> V -> (V -> R) -> R) (io : V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (supported : V -> V -> V -> V -> V -> V -> R)
+    (resume : V -> V -> V -> V -> V -> R) (fail : V -> R)
+    (rejected unsupported unexpected clock : V) (load : V -> V -> (V -> R) -> R)
+    (register mount : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check : (V -> R) -> R) (banks : V -> V -> V -> V -> V -> R) (archive : V)
+    (kernel memory count base paired : V) (ret : V -> R) : R :=
+  let layout := lcLayoutCall V R lit eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    map load register mount check banks archive;
+  let stop := lcBootFail V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    pack device sys platform layout registers pic map rtc drive io complain
+    supported resume fail rejected unsupported unexpected clock;
+  let next := lcMachine V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    pack device sys platform registers pic map rtc drive io complain supported resume fail
+    rejected unsupported unexpected clock load register mount check banks archive;
+  lcBoot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    pack device sys platform layout registers pic map rtc drive io complain
+    next resume stop rejected unsupported unexpected clock kernel memory count base paired
+
+# API v12, KVM_CAP_READONLY_MEM (81), then the paired-only
+# KVM_CAP_IMMEDIATE_EXIT (136). All three are required on the SAME fd.
+def LCBootGrants (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (plus sat band shl shr : V -> V -> V) (write8 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (platform : V -> (V -> R) -> R)
+    (registers : V -> V -> (V -> R) -> R) (pic : V -> (V -> R) -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (rtc : V -> (V -> R) -> R)
+    (drive : V -> V -> V -> V -> (V -> R) -> R) (load : V -> V -> (V -> R) -> R)
+    (mount : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (check : (V -> R) -> R)
+    (pack : V -> V -> (V -> R) -> R) (device : (V -> R) -> R) (complain : V -> (V -> R) -> R)
+    (rejected unsupported unexpected clock archive kernel memory count base : V)
+    (same less : V -> V -> Prop) (Start : R -> Prop) (T : Prop) : Prop :=
+    let stop := fun (msg : V) => complain msg (fun (ignored : V) => ret (lit lc0x7e));
+    let reject := stop rejected;
+    let absent := stop unsupported;
+    let fault := stop unexpected;
+    let z := lit lc0x0;
+    let one := lit lc0x1;
+    let min := lit lc0x80;
+    let max := lit lc0xc00;
+    let top := shl memory (lit lc0x14);
+    let nz := LCDifferent V same z;
+    let fd := LCAtMost V less (lit lc0x7fffffff);
+    let ioctl := fun (kvm op arg : V) => sys kvm op arg z (lit lc0x10);
+    let gate := LCGate V R same less eq lt;
+    let confirm := LCConfirm V R same less eq lt absent;
+    forall (Image : V -> R -> Prop) (Device Api ReadOnly Supported : V -> V -> R -> Prop)
+    (bound : PortSplit V R less lt Start) (bad : Start reject)
+    (image : PortNot (less memory min) -> PortNot (less max memory) -> gate reject nz Start Image (pack count base))
+    (open : forall (size : V), nz size -> gate absent fd (Image size) (Device size) device)
+    (version : forall (size kvm : V), nz size -> fd kvm -> confirm (lit lc0xc)
+      (Device size kvm) (Api size kvm) (ioctl kvm (lit lc0xae00) z))
+    (readonly : forall (size kvm : V), nz size -> fd kvm -> confirm one
+      (Api size kvm) (ReadOnly size kvm) (ioctl kvm (lit lc0xae03) (lit lc0x51)))
+    (mode : forall (size kvm : V), PortSplit V R same eq (ReadOnly size kvm))
+    (immediate : forall (size kvm : V), nz size -> fd kvm -> confirm one
+      (ReadOnly size kvm) (Supported size kvm) (ioctl kvm (lit lc0xae03) (lit lc0x88)))
+    (setup : forall (size kvm : V), nz size -> fd kvm -> LCOffer (LCSetupGrants
+      V R lit ret eq lt plus sat band shr write8 write32 write64
+      sys platform registers pic map rtc drive load mount check archive clock kernel kvm size top reject absent fault
+      same less (Supported size kvm))), T
+
+def LCBootSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pack : V -> V -> (V -> R) -> R) (device : (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (platform : V -> (V -> R) -> R)
+    (registers : V -> V -> (V -> R) -> R) (pic : V -> (V -> R) -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (rtc : V -> (V -> R) -> R)
+    (drive : V -> V -> V -> V -> (V -> R) -> R) (io : V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (supported : V -> V -> V -> V -> V -> V -> R)
+    (resume : V -> V -> V -> V -> V -> R) (fail : V -> R)
+    (rejected unsupported unexpected clock : V) (load : V -> V -> (V -> R) -> R)
+    (register mount : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check : (V -> R) -> R) (banks : V -> V -> V -> V -> V -> R) (archive : V)
+    (kernel memory count base : V) (same less : V -> V -> Prop) (Start : R -> Prop),
+    same (lit lc0x0) (lit lc0x0) -> PortNot (same (lit lc0x1) (lit lc0x0)) ->
+    LCBootGrants V R lit ret eq lt plus sat band shl shr write8 write32 write64
+      sys platform registers pic map rtc drive load mount check pack device complain
+      rejected unsupported unexpected clock archive kernel memory count base
+      same less Start (Start (lcBootCall V R lit eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        pack device sys platform registers pic map rtc drive io complain supported resume fail
+        rejected unsupported unexpected clock load register mount check banks archive
+        kernel memory count base (lit lc0x1) ret))
+
+theorem lcBootChecked : LCBootSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pack : V -> V -> (V -> R) -> R) (device : (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (platform : V -> (V -> R) -> R)
+    (registers : V -> V -> (V -> R) -> R) (pic : V -> (V -> R) -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (rtc : V -> (V -> R) -> R)
+    (drive : V -> V -> V -> V -> (V -> R) -> R) (io : V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (supported : V -> V -> V -> V -> V -> V -> R)
+    (resume : V -> V -> V -> V -> V -> R) (fail : V -> R)
+    (rejected unsupported unexpected clock : V) (load : V -> V -> (V -> R) -> R)
+    (register mount : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check : (V -> R) -> R) (banks : V -> V -> V -> V -> V -> R) (archive : V)
+    (kernel memory count base : V) (same less : V -> V -> Prop) (Start : R -> Prop)
+    (zero : same (lit lc0x0) (lit lc0x0)) (paired : PortNot (same (lit lc0x1) (lit lc0x0))) =>
+    let stop := fun (msg : V) => complain msg (fun (ignored : V) => ret (lit lc0x7e));
+    let reject := stop rejected;
+    let absent := stop unsupported;
+    let fault := stop unexpected;
+    let z := lit lc0x0;
+    let one := lit lc0x1;
+    let min := lit lc0x80;
+    let max := lit lc0xc00;
+    let top := shl memory (lit lc0x14);
+    let nz := LCDifferent V same z;
+    let fd := LCAtMost V less (lit lc0x7fffffff);
+    let ioctl := fun (kvm op arg : V) => sys kvm op arg z (lit lc0x10);
+    let gate := LCGate V R same less eq lt;
+    let confirm := LCConfirm V R same less eq lt absent;
+    fun (Image : V -> R -> Prop) (Device Api ReadOnly Supported : V -> V -> R -> Prop)
+    (bound : PortSplit V R less lt Start) (bad : Start reject)
+    (image : PortNot (less memory min) -> PortNot (less max memory) -> gate reject nz Start Image (pack count base))
+    (open : forall (size : V), nz size -> gate absent fd (Image size) (Device size) device)
+    (version : forall (size kvm : V), nz size -> fd kvm -> confirm (lit lc0xc)
+      (Device size kvm) (Api size kvm) (ioctl kvm (lit lc0xae00) z))
+    (readonly : forall (size kvm : V), nz size -> fd kvm -> confirm one
+      (Api size kvm) (ReadOnly size kvm) (ioctl kvm (lit lc0xae03) (lit lc0x51)))
+    (mode : forall (size kvm : V), PortSplit V R same eq (ReadOnly size kvm))
+    (immediate : forall (size kvm : V), nz size -> fd kvm -> confirm one
+      (ReadOnly size kvm) (Supported size kvm) (ioctl kvm (lit lc0xae03) (lit lc0x88)))
+    (setup : forall (size kvm : V), nz size -> fd kvm -> LCOffer (LCSetupGrants
+      V R lit ret eq lt plus sat band shr write8 write32 write64
+      sys platform registers pic map rtc drive load mount check archive clock kernel kvm size top reject absent fault
+      same less (Supported size kvm))) =>
+    let next := fun (size kvm : V) => lcMachine V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      pack device sys platform registers pic map rtc drive io complain supported resume fail
+      rejected unsupported unexpected clock load register mount check banks archive
+      kernel one kvm size top unsupported;
+    let ready := fun (size kvm : V) (valid : nz size) (ok : fd kvm) =>
+      setup size kvm valid ok (Supported size kvm (next size kvm))
+        (lcSetupChecked V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+          quot rem read8 read16 read32 read64 write8 write16 write32 write64
+          pack device sys platform registers pic map rtc drive io complain supported resume fail
+          rejected unsupported unexpected clock load register mount check banks archive
+          kernel kvm size top same less (Supported size kvm) zero paired);
+    let require := lcConfirm V R same less eq lt absent;
+    let cap := fun (kvm ext : V) => ioctl kvm (lit lc0xae03) ext;
+    let ask := fun (kvm ext : V) (yes : R) => cap kvm ext (fun (n : V) => eq n one yes absent);
+    let extra := fun (size kvm : V) => ask kvm (lit lc0x88) (next size kvm);
+    let choose := fun (size kvm : V) => eq one z (next size kvm) (extra size kvm);
+    let basic := fun (size kvm : V) => ask kvm (lit lc0x51) (choose size kvm);
+    let verify := fun (size kvm : V) => ioctl kvm (lit lc0xae00) z
+      (fun (n : V) => eq n (lit lc0xc) (basic size kvm) absent);
+    let admitKvm := fun (size : V) (valid : nz size) (kvm : V) (ok : fd kvm) =>
+      let a := Api size kvm;
+      let b := ReadOnly size kvm;
+      let c := Supported size kvm;
+      let both := require one b c (cap kvm (lit lc0x88)) (immediate size kvm valid ok)
+        (next size kvm) (ready size kvm valid ok);
+      let pair := mode size kvm one z (next size kvm) (extra size kvm)
+        (fun (h : same one z) => paired h (b (next size kvm))) (fun (h : PortNot (same one z)) => both);
+      let protect := require one a b (cap kvm (lit lc0x51)) (readonly size kvm valid ok) (choose size kvm) pair;
+      require (lit lc0xc) (Device size kvm) a (ioctl kvm (lit lc0xae00) z)
+        (version size kvm valid ok) (basic size kvm) protect;
+    let obtain := fun (size : V) => device (fun (kvm : V) => lt (lit lc0x7fffffff) kvm absent (verify size kvm));
+    let fresh := fun (size : V) (valid : nz size) => lcAtMost V R same less eq lt absent (lit lc0x7fffffff)
+      (Image size) (Device size) device (open size valid) (verify size) (admitKvm size valid);
+    let prepare := pack count base (fun (size : V) => eq size z reject (obtain size));
+    let packed := fun (lo : PortNot (less memory min)) (hi : PortNot (less max memory)) =>
+      lcNonzero V R same less eq lt reject z Start Image (pack count base) (image lo hi) obtain fresh;
+    let upper := lt max memory reject prepare;
+    bound one one reject (lt memory min reject upper) (fun (h : less one one) => bad)
+      (fun (h : PortNot (less one one)) => bound memory min reject upper (fun (tiny : less memory min) => bad)
+        (fun (lo : PortNot (less memory min)) => bound max memory reject prepare
+          (fun (big : less max memory) => bad) (packed lo)))

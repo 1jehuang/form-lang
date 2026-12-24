@@ -472,10 +472,66 @@ movq %rax,32(%rsp)""")
 add(64, "x", """syscall""")
 DIRECTIVES.add('.long userReturn - (userTable + 4)')  # x64 badLanding control
 
+DIRECTIVES.update(""".globl fk_0_bankReference
+.globl fk_0_blockPipe
+.globl fk_1_bindClose
+.globl fk_1_bindOpen
+.globl fk_1_finishFd
+.globl fk_1_openInput
+.globl fk_2_bindMap
+.globl fk_2_bindStat
+.globl fk_2_bindUnmap
+.globl fk_2_fileStat
+.globl fk_2_pathStat
+.globl fk_3_bankCopy
+.globl fk_3_fetch
+.globl fk_3_readInput
+.globl fk_3_sealCopy
+.globl fk_3_sealSys
+.globl fk_3_sendBytes
+.globl fk_3_vmMapHost
+.globl fk_3_writeOutput
+.globl fk_5_runSys""".splitlines())
+add(64, "c", """call packMain
+call runMain
+call seal""")
+add(64, "e", """lea 8(%rsp), %rsi
+lea bankReferenceBytes(%rip),%rax""")
+add(64, "i", """mov $1, %eax
+mov $1, %edx
+mov $11, %eax
+mov $14, %eax
+mov $2, %eax
+mov $2, %r10d
+mov $2304, %esi
+mov $231, %eax
+mov $3, %eax
+mov $3,%edx
+mov $4, %eax
+mov $5, %eax
+mov $60, %eax
+mov $8, %r10d
+mov $9, %eax
+mov $9,%eax
+mov %r8, %rax
+mov %rax, %rdi
+mov %rcx, %r10
+mov %rdi, %r8
+mov %rdx, %rcx
+mov %rdx,%r8
+mov %rsi,%r10
+mov %rsp, %rsi
+xor %eax, %eax
+xor %edi, %edi
+xor %edx, %edx
+xor %r9d, %r9d
+xor %r9d,%r9d""")
+add(64, "r", """mov (%rsp), %rdi""")
+add(64, "p", """push $4096""")
 
 def quote(path, data):
     labels, exports, instructions, tags = {}, {}, [], []
-    section, bits = None, 64
+    section, bits = '.text', 64  # GNU as initial section
     for line in data.decode('ascii').splitlines():
         if line in ('.text', '.data', '.bss'):
             section = line
@@ -509,7 +565,31 @@ def quote(path, data):
                 exports=exports, labels=labels, instructions=instructions)
 
 
-def sources():
+BANKS = Path('scripts/kernel/tenant/BanksProfile.form')
+
+
+def stage_banks(directory):
+    paths = {}
+    for line in (ROOT / BANKS.with_name('launcher.sha256')).read_text().splitlines():
+        digest, source = line.split()
+        path = Path(source)
+        if path.is_absolute() or '..' in path.parts or path.name in paths:
+            raise ValueError(f'ambiguous launcher input: {source}')
+        data = (ROOT / path).read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f'changed launcher input: {source}')
+        paths[path.name] = path
+        (directory / path.name).write_bytes(data)
+    if paths.get(BANKS.name) != BANKS:
+        raise ValueError('missing BanksProfile')
+    profile = (directory / BANKS.name).read_bytes()
+    modules = re.findall(r'^module (\w+) ', profile.decode(), re.M)
+    raw = [paths[m + '.form'] for m in modules
+           if re.search(rb'^machine ', (directory / (m + '.form')).read_bytes(), re.M)]
+    return raw, '2:' + hashlib.sha256(profile).hexdigest() + ' ' + ' '.join(modules)
+
+
+def sources(banks):
     roots = ('examples', 'scripts')
     for path in sorted(p for root in roots for p in (ROOT / root).rglob('*.form')
                        if not any(d.startswith('.') or d in ('build', 'target', 'dist', 'out')
@@ -518,6 +598,10 @@ def sources():
         if not re.search(rb'^machine ', text, re.M):
             continue
         match = re.search(rb'^system implements (\w+)', text, re.M)
+        if match and match[1] == b'BanksProfile':
+            if path.relative_to(ROOT) not in banks:
+                raise ValueError(f'unlisted bank host: {path}')
+            continue
         if match:
             profile = path.with_name(match[1].decode() + '.form').read_bytes()
             if re.search(rb'^architecture 2$', profile, re.M):
@@ -527,11 +611,34 @@ def sources():
 def collect(seed):
     rows = []
     with tempfile.TemporaryDirectory() as directory:
-        for index, path in enumerate(sources()):
-            out = Path(directory) / f'{index}.s'
-            subprocess.run([Path(seed).resolve(), '--assembly', path, out], cwd=ROOT,
-                           check=True, stdout=subprocess.DEVNULL)
-            rows.append(quote(path, out.read_bytes()))
+        stage = Path(directory) / 'src'
+        stage.mkdir()
+        banks, identity = stage_banks(stage)
+        compiler = Path(seed).resolve()
+        usage = subprocess.run([compiler, '--help'], cwd=stage, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT).stdout
+        # Older pre-admission seeds only emit one module per invocation.
+        # Never retry a rejected batch as individual assemblies.
+        batch = Path(directory) / 'assembly'
+        if b'--assembly-set' in usage:
+            batch.mkdir()
+            subprocess.run([compiler, '--assembly-set', '--architecture', identity,
+                            stage / banks[0].name, batch], cwd=stage, check=True,
+                           stdout=subprocess.DEVNULL)
+            if {p.name for p in batch.iterdir()} != {m + '.s' for m in identity.split()[1:]}:
+                raise ValueError('wrong BanksProfile assembly inventory')
+        for index, path in enumerate([*sources(banks), *banks]):
+            if path in banks and batch.exists():
+                out = batch / (path.stem + '.s')
+            else:
+                out = Path(directory) / f'{index}.s'
+                args = ['--architecture', identity, stage / path.name] if path in banks else [path]
+                subprocess.run([compiler, '--assembly', *args, out],
+                               cwd=stage if path in banks else ROOT,
+                               check=True, stdout=subprocess.DEVNULL)
+            row = quote(path, out.read_bytes())
+            packed(row)
+            rows.append(row)
     if not rows:
         raise ValueError('no raw modules')
     return rows
@@ -540,7 +647,7 @@ def collect(seed):
 def packed(row):
     path = ROOT / row['path']
     name = re.search(r'^system implements (\w+)', path.read_text(), re.M)[1]
-    profile = path.with_name(name + '.form').read_text()
+    profile = ((ROOT / BANKS) if name == 'BanksProfile' else path.with_name(name + '.form')).read_text()
     section = profile.split('\nmodule ' + path.stem + ' ')[1].split('\nmodule ')[0]
     entries = re.findall(r'^trust (\w+) ([0-6])$', section, re.M)
     if sorted(n for n, _ in entries) != sorted(row['exports']):

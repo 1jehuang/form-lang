@@ -3211,7 +3211,10 @@ os.execv(form, args)
             shutil.copyfile(CHECK.parent.parent / 'fip' / name, adapters / name)
         work_law = self.work / 'FormLang/SystemWork.form'
         printer = Path('scripts/kprint/inputs.sha256')
-        for item in [printer, *(Path(line.split()[1]) for line in printer.read_text().splitlines())]:
+        launcher = Path('scripts/kernel/tenant/launcher.sha256')
+        for item in [printer, launcher, launcher.with_suffix('.sh'),
+                     *(Path(line.split()[1]) for listing in (printer, launcher)
+                       for line in listing.read_text().splitlines())]:
             target = self.work / item
             target.parent.mkdir(exist_ok=True, parents=True)
             shutil.copyfile(item, target)
@@ -3247,10 +3250,19 @@ os.execv(form, args)
 
         manifest.write_bytes(original)
         for item in (model, work_law, src / 'Work.awk', src / 'check-work.sh',
-                     src / 'Templates.awk', src / 'LinuxRows.awk', src / 'LinuxSites.awk'):
+                     src / 'Templates.awk', src / 'LinuxRows.awk', src / 'LinuxSites.awk',
+                     src / 'check-linux-events.sh', src / 'QuoteModel.awk',
+                     self.work / 'FormLang/SystemEncoding.form',
+                     self.work / 'FormLang/ModelIndex.form'):
             before = item.read_bytes()
             item.write_bytes(before + b'# changed\n')
             reject('missing or changed work evidence')
+            item.write_bytes(before)
+        for item in (self.work / launcher, self.work / launcher.with_suffix('.sh'),
+                     src / 'tenant/quote-launcher.sh', src / 'tenant/BanksProfile.form'):
+            before = item.read_bytes()
+            item.write_bytes(before + b'# stale\n')
+            reject('missing or changed launcher evidence')
             item.write_bytes(before)
         for item in adapters.glob('*.sh'):
             before = item.read_bytes()

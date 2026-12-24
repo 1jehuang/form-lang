@@ -1,0 +1,404 @@
+import BankDriveFlow
+import BankRules
+
+# Only before seeding: port 70 selects one index, port 71 can read a
+# whitelisted byte of the public time snapshot. No post-seed device state.
+def BankClockSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s sel clock data port direction : V)
+    (same less : V -> V -> Prop) (Boot Cold : R -> Prop) (Byte Index : V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let bad := ret (lit 0x101);
+    let last := lit 0xd;
+    let mask := fun (i : V) => band (shl one i) (lit 0x2f95);
+    BankGate V R same eq z bad Boot Cold (read64 s (lit 0x48)) ->
+    PortSplit V R same eq Cold ->
+    Cold bad ->
+    (same direction z -> same port (lit 0x71) -> forall (k : V -> R),
+      (forall (v : V), Index v (k v)) -> Cold (read8 sel z k)) ->
+    (same direction one -> same port (lit 0x70) -> forall (k : V -> R),
+      (forall (v : V), Byte v (k v)) -> Cold (read8 data z k)) ->
+    (forall (v : V), PortSplit V R less lt (Byte v)) ->
+    (forall (v : V), PortSplit V R less lt (Index v)) ->
+    (forall (v : V), PortSplit V R same eq (Index v)) ->
+    (forall (v : V), Byte v bad) ->
+    (forall (v : V), Index v bad) ->
+    (forall (v : V), PortNot (less last v) -> Byte v (write8 sel z v (ret z))) ->
+    (forall (v : V), PortNot (less last v) -> PortNot (same (mask v) z) ->
+      Index v (read8 (plus clock v) z (fun (n : V) => write8 data z n (ret z)))) ->
+    Boot (Plan_bankClock V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 s sel clock data port direction)
+
+theorem BankClockChecked : BankClockSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s sel clock data port direction : V)
+    (same less : V -> V -> Prop) (Boot Cold : R -> Prop) (Byte Index : V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let bad := ret (lit 0x101);
+    let last := lit 0xd;
+    let mask := fun (i : V) => band (shl one i) (lit 0x2f95);
+    fun (boot : BankGate V R same eq z bad Boot Cold (read64 s (lit 0x48)))
+      (split : PortSplit V R same eq Cold)
+      (fail : Cold bad)
+      (input : same direction z -> same port (lit 0x71) -> forall (k : V -> R),
+      (forall (v : V), Index v (k v)) -> Cold (read8 sel z k))
+      (output : same direction one -> same port (lit 0x70) -> forall (k : V -> R),
+      (forall (v : V), Byte v (k v)) -> Cold (read8 data z k))
+      (testByte : forall (v : V), PortSplit V R less lt (Byte v))
+      (testIndex : forall (v : V), PortSplit V R less lt (Index v))
+      (testMask : forall (v : V), PortSplit V R same eq (Index v))
+      (outBad : forall (v : V), Byte v bad)
+      (inBad : forall (v : V), Index v bad)
+      (pick : forall (v : V), PortNot (less last v) -> Byte v (write8 sel z v (ret z)))
+      (get : forall (v : V), PortNot (less last v) -> PortNot (same (mask v) z) ->
+      Index v (read8 (plus clock v) z (fun (n : V) => write8 data z n (ret z)))) =>
+      let choose := fun (v : V) => write8 sel z v (ret z);
+      let load := fun (v : V) => read8 (plus clock v) z (fun (n : V) => write8 data z n (ret z));
+      let send := fun (v : V) => lt last v bad (choose v);
+      let take := fun (v : V) => eq (mask v) z bad (load v);
+      let receive := fun (v : V) => lt last v bad (take v);
+      let reader := read8 sel z receive;
+      let writer := read8 data z send;
+      let readOK := fun (v : V) => testIndex v last v bad (take v) (fun (x : less last v) => inBad v)
+        (fun (small : PortNot (less last v)) => testMask v (mask v) z bad (load v)
+          (fun (x : same (mask v) z) => inBad v) (get v small));
+      let writeOK := fun (v : V) => testByte v last v bad (choose v)
+        (fun (x : less last v) => outBad v) (pick v);
+      let inPort := lit 0x71;
+      let outPort := lit 0x70;
+      let select := eq port outPort writer bad;
+      let pair := eq direction one select bad;
+      let read := eq port inPort reader bad;
+      let rx := fun (yes : same direction z) => split port inPort reader bad
+        (fun (ok : same port inPort) => input yes ok receive readOK) (fun (no : PortNot (same port inPort)) => fail);
+      let tx := fun (yes : same direction one) => split port outPort writer bad
+        (fun (ok : same port outPort) => output yes ok send writeOK) (fun (no : PortNot (same port outPort)) => fail);
+      bankGuard V R same eq z bad Boot Cold (read64 s (lit 0x48)) boot (eq direction z read pair)
+        (split direction z read pair rx (fun (x : PortNot (same direction z)) => split direction one select bad tx
+          (fun (no : PortNot (same direction one)) => fail)))
+
+# A burst is a single 32-bit OUT, never an IN or repeated transfer.
+# The diagnostic has byte width and the only other target is bankClock.
+def BankCommandSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (readClock : V -> V -> V -> V -> (V -> R) -> R)
+    (debug : V -> (V -> R) -> R) (burst : V -> V -> V -> (V -> R) -> R)
+    (cpu run clock data w d port : V)
+    (same : V -> V -> Prop) (P : R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let e8 := lit 0xe8;
+    let e9 := lit 0xe9;
+    let four := lit 0x4;
+    let bad := ret (lit 0x101);
+    PortSplit V R same eq P ->
+    P bad ->
+    (same port e8 -> same d one -> same w four ->
+      P (read32 data z (fun (n : V) => burst cpu run n ret))) ->
+    (same w one -> same port e9 -> same d one ->
+      P (read8 data z (fun (n : V) => debug n ret))) ->
+    (same w one -> PortNot (same port e8) -> PortNot (same port e9) ->
+      P (readClock clock data port d ret)) ->
+    P (bankCommand V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 readClock debug burst cpu run clock data w d port)
+
+theorem BankCommandChecked : BankCommandSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (readClock : V -> V -> V -> V -> (V -> R) -> R)
+    (debug : V -> (V -> R) -> R) (burst : V -> V -> V -> (V -> R) -> R)
+    (cpu run clock data w d port : V)
+    (same : V -> V -> Prop) (P : R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let e8 := lit 0xe8;
+    let e9 := lit 0xe9;
+    let four := lit 0x4;
+    let bad := ret (lit 0x101);
+    fun (split : PortSplit V R same eq P)
+      (fail : P bad)
+      (control : same port e8 -> same d one -> same w four ->
+      P (read32 data z (fun (n : V) => burst cpu run n ret)))
+      (drop : same w one -> same port e9 -> same d one ->
+      P (read8 data z (fun (n : V) => debug n ret)))
+      (time : same w one -> PortNot (same port e8) -> PortNot (same port e9) ->
+      P (readClock clock data port d ret)) =>
+      let payload := read32 data z (fun (n : V) => burst cpu run n ret);
+      let debugByte := read8 data z (fun (n : V) => debug n ret);
+      let word := eq w four payload bad;
+      let command := eq d one word bad;
+      let ignore := eq d one debugByte bad;
+      let rtc := readClock clock data port d ret;
+      let byte := eq port e9 ignore rtc;
+      let out := fun (ok : same port e8) => split d one word bad (fun (sent : same d one) =>
+        split w four payload bad (control ok sent) (fun (wrong : PortNot (same w four)) => fail))
+        (fun (wrong : PortNot (same d one)) => fail);
+      let other := fun (no : PortNot (same port e8)) => split w one byte bad
+        (fun (size : same w one) => split port e9 ignore rtc (fun (tag : same port e9) =>
+          split d one debugByte bad (drop size tag) (fun (wrong : PortNot (same d one)) => fail)) (time size no))
+        (fun (wrong : PortNot (same w one)) => fail);
+      split port e8 command (eq w one byte bad) out other
+
+# The untrusted offset is never added to the run pointer as a memory
+# operand until the entire access, not just the first byte, is in range.
+# Instantiate the command proof above with the very offset and width read.
+def BankExitSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (readClock : V -> V -> V -> V -> (V -> R) -> R)
+    (debug : V -> (V -> R) -> R) (burst : V -> V -> V -> (V -> R) -> R)
+    (cpu run length clock : V)
+    (same less : V -> V -> Prop)
+    (Header Count Offset : R -> Prop) (Lower : V -> R -> Prop)
+    (Width : V -> V -> R -> Prop) (Command : V -> V -> V -> V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let floor := lit 0x1000;
+    let bad := ret (lit 0x101);
+    let gate := BankGate V R same eq;
+    let inRange := fun (o w : V) (P : Prop) => PortNot (less o floor) -> less o length ->
+      PortNot (less (sat length o) w) -> P;
+    gate z bad Header Count (read16 run (lit 0xe)) ->
+    gate one bad Count Offset (read32 run (lit 0x24)) ->
+    (forall (k : V -> R), (forall (o : V), Lower o (k o)) -> Offset (read64 run (lit 0x28) k)) ->
+    (forall (o : V), PortSplit V R less lt (Lower o)) ->
+    (forall (o : V), Lower o bad) ->
+    (forall (o : V), PortNot (less o floor) -> less o length -> forall (k : V -> R),
+      (forall (w : V), Width o w (k w)) -> Lower o (read8 run (lit 0x21) k)) ->
+    (forall (o w : V), PortSplit V R less lt (Width o w)) ->
+    (forall (o w : V), Width o w bad) ->
+    (forall (o w : V) (k : V -> V -> R), inRange o w
+      ((forall (d p : V), Command o w d p (k d p)) ->
+        Width o w (read8 run (lit 0x20) (fun (d : V) => read16 run (lit 0x22) (k d))))) ->
+    (forall (o w d p : V), PortSplit V R same eq (Command o w d p)) ->
+    (forall (o w d p : V), Command o w d p bad) ->
+    (forall (o w d p : V), inRange o w (same p (lit 0xe8) -> same d one -> same w (lit 0x4) ->
+      Command o w d p (read32 (plus run o) z (fun (v : V) => burst cpu run v ret)))) ->
+    (forall (o w d p : V), inRange o w (same w one -> same p (lit 0xe9) -> same d one ->
+      Command o w d p (read8 (plus run o) z (fun (v : V) => debug v ret)))) ->
+    (forall (o w d p : V), inRange o w (same w one -> PortNot (same p (lit 0xe8)) ->
+      PortNot (same p (lit 0xe9)) -> Command o w d p (readClock clock (plus run o) p d ret))) ->
+    Header (Plan_bankExit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 readClock debug burst cpu run length clock)
+
+theorem BankExitChecked : BankExitSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (readClock : V -> V -> V -> V -> (V -> R) -> R)
+    (debug : V -> (V -> R) -> R) (burst : V -> V -> V -> (V -> R) -> R)
+    (cpu run length clock : V)
+    (same less : V -> V -> Prop)
+    (Header Count Offset : R -> Prop) (Lower : V -> R -> Prop)
+    (Width : V -> V -> R -> Prop) (Command : V -> V -> V -> V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let floor := lit 0x1000;
+    let bad := ret (lit 0x101);
+    let gate := BankGate V R same eq;
+    let inRange := fun (o w : V) (P : Prop) => PortNot (less o floor) -> less o length ->
+      PortNot (less (sat length o) w) -> P;
+    fun (flags : gate z bad Header Count (read16 run (lit 0xe)))
+      (single : gate one bad Count Offset (read32 run (lit 0x24)))
+      (offset : forall (k : V -> R), (forall (o : V), Lower o (k o)) -> Offset (read64 run (lit 0x28) k))
+      (cmp : forall (o : V), PortSplit V R less lt (Lower o))
+      (badOffset : forall (o : V), Lower o bad)
+      (width : forall (o : V), PortNot (less o floor) -> less o length -> forall (k : V -> R),
+      (forall (w : V), Width o w (k w)) -> Lower o (read8 run (lit 0x21) k))
+      (fits : forall (o w : V), PortSplit V R less lt (Width o w))
+      (badWidth : forall (o w : V), Width o w bad)
+      (port : forall (o w : V) (k : V -> V -> R), inRange o w
+      ((forall (d p : V), Command o w d p (k d p)) ->
+        Width o w (read8 run (lit 0x20) (fun (d : V) => read16 run (lit 0x22) (k d)))))
+      (kind : forall (o w d p : V), PortSplit V R same eq (Command o w d p))
+      (deny : forall (o w d p : V), Command o w d p bad)
+      (burstOnly : forall (o w d p : V), inRange o w (same p (lit 0xe8) -> same d one -> same w (lit 0x4) ->
+      Command o w d p (read32 (plus run o) z (fun (v : V) => burst cpu run v ret))))
+      (debugOnly : forall (o w d p : V), inRange o w (same w one -> same p (lit 0xe9) -> same d one ->
+      Command o w d p (read8 (plus run o) z (fun (v : V) => debug v ret))))
+      (timeOnly : forall (o w d p : V), inRange o w (same w one -> PortNot (same p (lit 0xe8)) ->
+      PortNot (same p (lit 0xe9)) -> Command o w d p (readClock clock (plus run o) p d ret))) =>
+      let act := fun (o w : V) => bankCommand V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        readClock debug burst cpu run clock (plus run o) w;
+      let event := fun (o w : V) => read8 run (lit 0x20) (fun (d : V) => read16 run (lit 0x22) (act o w d));
+      let check := fun (o w : V) => lt (sat length o) w bad (event o w);
+      let readWidth := fun (o : V) => read8 run (lit 0x21) (check o);
+      let bound := fun (o : V) => lt o length (readWidth o) bad;
+      let start := fun (o : V) => lt o floor bad (bound o);
+      let command := fun (o w : V) (lo : PortNot (less o floor)) (hi : less o length)
+        (room : PortNot (less (sat length o) w)) (d p : V) => BankCommandChecked V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+          readClock debug burst cpu run clock (plus run o) w d p same (Command o w d p)
+          (kind o w d p) (deny o w d p) (burstOnly o w d p lo hi room)
+          (debugOnly o w d p lo hi room) (timeOnly o w d p lo hi room);
+      let checked := fun (o : V) (lo : PortNot (less o floor)) (hi : less o length) (w : V) =>
+        fits o w (sat length o) w bad (event o w)
+          (fun (over : less (sat length o) w) => badWidth o w)
+          (fun (room : PortNot (less (sat length o) w)) => port o w (act o w) lo hi room (command o w lo hi room));
+      let safe := fun (o : V) => cmp o o floor bad (bound o) (fun (short : less o floor) => badOffset o)
+        (fun (lo : PortNot (less o floor)) => cmp o o length (readWidth o) bad
+          (fun (hi : less o length) => width o lo hi (check o) (checked o lo hi))
+          (fun (over : PortNot (less o length)) => badOffset o));
+      let sizes := read64 run (lit 0x28) start;
+      let first := read32 run (lit 0x24);
+      let guard := bankGuard V R same eq;
+      let oneIO := guard one bad Count Offset first single sizes (offset start safe);
+      guard z bad Header Count (read16 run (lit 0xe)) flags (first (fun (n : V) => eq n one sizes bad)) oneIO
+
+# Before the first run require a nonwrapping mapping with enough room
+# for the header and a complete second page.
+def BankDriveSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (handle : V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> R) (cpu run length clock : V)
+    (less : V -> V -> Prop) (P : R -> Prop),
+    let min := lit 0x2000;
+    let max := lit 0x100000;
+    let bad := ret (lit 0x101);
+    PortSplit V R less lt P ->
+    P bad ->
+    (PortNot (less length min) -> PortNot (less max length) -> less run (plus run length) ->
+      P (again cpu run length clock)) ->
+    P (Plan_bankDrive V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys handle again cpu run length clock)
+
+theorem BankDriveChecked : BankDriveSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (handle : V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> R) (cpu run length clock : V)
+    (less : V -> V -> Prop) (P : R -> Prop) =>
+    let min := lit 0x2000;
+    let max := lit 0x100000;
+    let bad := ret (lit 0x101);
+    fun (check : PortSplit V R less lt P)
+      (fail : P bad)
+      (start : PortNot (less length min) -> PortNot (less max length) -> less run (plus run length) ->
+      P (again cpu run length clock)) =>
+      let end := plus run length;
+      let enter := again cpu run length clock;
+      let size := lt run end enter bad;
+      check length min bad (lt max length bad size) (fun (tiny : less length min) => fail)
+        (fun (low : PortNot (less length min)) => check max length bad size (fun (huge : less max length) => fail)
+          (fun (high : PortNot (less max length)) => check run end enter bad (start low high)
+            (fun (wraps : PortNot (less run end)) => fail)))
+
+# Complete induction step for the only back edge: EINTR, EAGAIN,
+# KVM_EXIT_INTR or handler result zero. Every nonzero handler result is
+# terminal and unmodified. No error-to-resume conversion or fallback.
+def BankLoopSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (handle : V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> R) (cpu run length clock : V)
+    (same : V -> V -> Prop) (Start : R -> Prop) (Return Reason Code : V -> R -> Prop),
+    let z := lit 0x0;
+    let bad := ret (lit 0x101);
+    let intr := lit 0xfffffffffffffffc;
+    let retry := lit 0xfffffffffffffff5;
+    let irq := lit 0xa;
+    let io := lit 0x2;
+    let next := again cpu run length clock;
+    (forall (k : V -> R), (forall (v : V), Return v (k v)) ->
+      Start (sys cpu (lit 0xae80) z z (lit 0x10) k)) ->
+    (forall (v : V), PortSplit V R same eq (Return v)) ->
+    (forall (v : V), PortSplit V R same eq (Reason v)) ->
+    (forall (v : V), PortSplit V R same eq (Code v)) ->
+    (forall (v : V), same v intr -> Return v next) ->
+    (forall (v : V), same v retry -> Return v next) ->
+    (forall (v : V), PortNot (same v z) -> Return v bad) ->
+    (forall (v : V), same v z -> forall (k : V -> R), (forall (r : V), Reason r (k r)) ->
+      Return v (read32 run (lit 0x8) k)) ->
+    (forall (r : V), same r irq -> Reason r next) ->
+    (forall (r : V), PortNot (same r io) -> Reason r bad) ->
+    (forall (r : V), same r io -> forall (k : V -> R), (forall (c : V), Code c (k c)) ->
+      Reason r (handle cpu run length clock k)) ->
+    (forall (c : V), same c z -> Code c next) ->
+    (forall (c : V), PortNot (same c z) -> Code c (ret c)) ->
+    Start (Plan_bankDrive_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys handle again cpu run length clock)
+
+theorem BankLoopChecked : BankLoopSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (handle : V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> R) (cpu run length clock : V)
+    (same : V -> V -> Prop) (Start : R -> Prop) (Return Reason Code : V -> R -> Prop) =>
+    let z := lit 0x0;
+    let bad := ret (lit 0x101);
+    let intr := lit 0xfffffffffffffffc;
+    let retry := lit 0xfffffffffffffff5;
+    let irq := lit 0xa;
+    let io := lit 0x2;
+    let next := again cpu run length clock;
+    fun (submit : forall (k : V -> R), (forall (v : V), Return v (k v)) ->
+      Start (sys cpu (lit 0xae80) z z (lit 0x10) k))
+      (split : forall (v : V), PortSplit V R same eq (Return v))
+      (checkReason : forall (v : V), PortSplit V R same eq (Reason v))
+      (checkCode : forall (v : V), PortSplit V R same eq (Code v))
+      (eintr : forall (v : V), same v intr -> Return v next)
+      (eagain : forall (v : V), same v retry -> Return v next)
+      (error : forall (v : V), PortNot (same v z) -> Return v bad)
+      (inspect : forall (v : V), same v z -> forall (k : V -> R), (forall (r : V), Reason r (k r)) ->
+      Return v (read32 run (lit 0x8) k))
+      (interrupt : forall (r : V), same r irq -> Reason r next)
+      (reject : forall (r : V), PortNot (same r io) -> Reason r bad)
+      (service : forall (r : V), same r io -> forall (k : V -> R), (forall (c : V), Code c (k c)) ->
+      Reason r (handle cpu run length clock k))
+      (resume : forall (c : V), same c z -> Code c next)
+      (finish : forall (c : V), PortNot (same c z) -> Code c (ret c)) =>
+      let result := fun (c : V) => eq c z next (ret c);
+      let event := handle cpu run length clock result;
+      let dispatch := fun (r : V) => eq r irq next (eq r io event bad);
+      let reason := read32 run (lit 0x8) dispatch;
+      let good := fun (v : V) => eq v z reason bad;
+      let pause := fun (v : V) => eq v retry next (good v);
+      let accept := fun (v : V) => eq v intr next (pause v);
+      let status := fun (c : V) => checkCode c c z next (ret c) (resume c) (finish c);
+      let handleIO := fun (r : V) (ok : same r io) => service r ok result status;
+      let reasonOK := fun (r : V) => checkReason r r irq next (eq r io event bad) (interrupt r)
+        (fun (other : PortNot (same r irq)) => checkReason r r io event bad (handleIO r) (reject r));
+      let inspectOK := fun (v : V) (yes : same v z) => inspect v yes dispatch reasonOK;
+      submit accept (fun (v : V) => split v v intr next (pause v) (eintr v)
+        (fun (x : PortNot (same v intr)) => split v v retry next (good v) (eagain v)
+          (fun (y : PortNot (same v retry)) => split v v z reason bad (inspectOK v) (error v))))

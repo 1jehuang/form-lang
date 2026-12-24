@@ -1,0 +1,126 @@
+import BankFrameLayout
+
+# The same four slots can be reinstalled with either selected bank;
+# fixed boot remains a in both projections.
+theorem bfLeft (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (a b image limit top : V) (frame : BFFrame V lit plus sat less a b image limit top) :
+    BFDirection V lit plus sat less a a b image limit top :=
+  let side := BFDirection V lit plus sat less a;
+  frame (side a b image limit top) (fun (layout : BFLayout V lit plus less a b image limit top)
+    (left : side a b image limit top) (right : side b a image limit top) => left)
+
+theorem bfRight (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (a b image limit top : V) (frame : BFFrame V lit plus sat less a b image limit top) :
+    BFDirection V lit plus sat less a b a image limit top :=
+  let side := BFDirection V lit plus sat less a;
+  frame (side b a image limit top) (fun (layout : BFLayout V lit plus less a b image limit top)
+    (left : side a b image limit top) (right : side b a image limit top) => right)
+
+# No assumption that the map helper is correct. The primitive interface
+# is only the five field stores, then the specific ioctl, whose reply may
+# be arbitrary. Each transition uses its own intermediate predicates.
+def BFDevice (V R : Type1) (lit : W64 -> V) (same : V -> V -> Prop) (eq : V -> V -> R -> R -> R)
+    (failed : R) (write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (region vm : V)
+    (Before After : R -> Prop) (id flags gpa span base : V) : Prop :=
+  let put := BankWrite V R;
+  let z := lit 0x0;
+  forall (T : Prop), (forall (Index Flags Address Length Ready : R -> Prop),
+    put write32 region z id Before Index -> put write32 region (lit 0x4) flags Index Flags ->
+    put write64 region (lit 0x8) gpa Flags Address -> put write64 region (lit 0x10) span Address Length ->
+    put write64 region (lit 0x18) base Length Ready ->
+    BankGate V R same eq z failed Ready After (sys vm (lit 0x4020ae46) region z (lit 0x10)) -> T) -> T
+
+def bfMap (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (region vm id flags gpa span base : V) (k : V -> R) : R :=
+  Plan_bankMap V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys region vm id flags gpa span base
+
+theorem bfMapGate (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (region vm : V) (same : V -> V -> Prop) (failed : R)
+    (Before After : R -> Prop) (id flags gpa span base : V)
+    (device : BFDevice V R lit same eq failed write32 write64 sys region vm Before After id flags gpa span base) :
+    BankGate V R same eq (lit 0x0) failed Before After
+      (bfMap V R lit eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys region vm id flags gpa span base) :=
+  let put := BankWrite V R;
+  let z := lit 0x0;
+  let op := bfMap V R lit eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys region vm id flags gpa span base;
+  fun (k : V -> R) (reply : BankReply V R same eq z failed After k) =>
+    device (Before (op k)) (fun (Index Flags Address Length Ready : R -> Prop)
+      (index : put write32 region z id Before Index) (mode : put write32 region (lit 0x4) flags Index Flags)
+      (guest : put write64 region (lit 0x8) gpa Flags Address) (size : put write64 region (lit 0x10) span Address Length)
+      (host : put write64 region (lit 0x18) base Length Ready)
+      (submit : BankGate V R same eq z failed Ready After (sys vm (lit 0x4020ae46) region z (lit 0x10))) =>
+      bankOneIoctl V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys region vm id flags gpa span base
+        Before Index Flags Address Length Ready index mode guest size host (submit k reply))
+
+# Either direction from bfLeft/bfRight can be installed. At both actual
+# map sites, supply the per-byte certificate BEFORE admitting field writes.
+def BFInstallSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (region vm boot ram peer image limit top : V)
+    (same less : V -> V -> Prop) (Empty Low Both : R -> Prop),
+    let z := lit 0x0;
+    let s := lit 0x16d000;
+    let map := bfMap V R lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys region;
+    let device := BFDevice V R lit same eq (ret z) write32 write64 sys region vm;
+    let permit := BFPermit V lit plus sat less boot ram peer image limit top;
+    let step := fun (Before After : R -> Prop) (id gpa n base : V) =>
+      permit id z gpa n base -> device Before After id z gpa n base;
+    BFDirection V lit plus sat less boot ram peer image limit top ->
+    step Empty Low (lit 0x1) s (lit 0x293000) (plus ram s) ->
+    step Low Both (lit 0x3) limit (sat top limit) (plus ram limit) ->
+    Both (ret (lit 0x1)) ->
+    Empty (Plan_bankInstall V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 map vm ram limit top)
+
+theorem bfInstall : BFInstallSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (region vm boot ram peer image limit top : V)
+    (same less : V -> V -> Prop) (Empty Low Both : R -> Prop) =>
+    let z := lit 0x0;
+    let s := lit 0x16d000;
+    let m := lit 0x400000;
+    let size := lit 0x293000;
+    let span := sat top limit;
+    let map := bfMap V R lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys region;
+    let device := BFDevice V R lit same eq (ret z) write32 write64 sys region vm;
+    let permit := BFPermit V lit plus sat less boot ram peer image limit top;
+    let slot := BFSlot V lit plus sat boot ram image limit top;
+    let gate := bfMapGate V R lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys region vm same (ret z);
+    let step := fun (Before After : R -> Prop) (id gpa n base : V) =>
+      permit id z gpa n base -> device Before After id z gpa n base;
+    let install := Plan_bankInstall V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 map vm ram limit top;
+    fun (active : BFDirection V lit plus sat less boot ram peer image limit top)
+      (first : step Empty Low (lit 0x1) s size (plus ram s))
+      (second : step Low Both (lit 0x3) limit span (plus ram limit)) (done : Both (ret (lit 0x1))) =>
+      let grant := bfPermit V lit plus sat less boot ram peer image limit top active;
+      bfSlots V lit plus sat boot ram image limit top (Empty install)
+        (fun (fixed : slot z z z s boot) (shared : slot (lit 0x2) (lit 0x2) m (sat limit m) image)
+          (low : slot (lit 0x1) z s size (plus ram s)) (high : slot (lit 0x3) z limit span (plus ram limit)) =>
+          bankInstallPair V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+            quot rem read8 read16 read32 read64 write8 write16 write32 write64 map vm ram limit top same Empty Low Both
+            (gate Empty Low (lit 0x1) z s size (plus ram s) (first (grant (lit 0x1) z s size (plus ram s) low)))
+            (gate Low Both (lit 0x3) z limit span (plus ram limit) (second (grant (lit 0x3) z limit span (plus ram limit) high)))
+            done)

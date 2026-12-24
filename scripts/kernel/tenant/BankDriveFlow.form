@@ -1,0 +1,88 @@
+import PortWord
+
+def Plan_bankClock (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s sel clock data port direction : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let max := lit 0xd;
+  let bad := ret (lit 0x101);
+  let done := ret z;
+  let receive := fun (rc : V) =>
+    let mask := band (shl one rc) (lit 0x2f95);
+    let get := read8 (plus clock rc) z (fun (n : V) => write8 data z n done);
+    lt max rc bad (eq mask z bad get);
+  let input := eq port (lit 0x71) (read8 sel z receive) bad;
+  let send := fun (rc : V) => lt max rc bad (write8 sel z rc done);
+  let output := eq direction one (eq port (lit 0x70) (read8 data z send) bad) bad;
+  read64 s (lit 0x48) (fun (armed : V) => eq armed z (eq direction z input output) bad)
+
+def bankCommand (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (readClock : V -> V -> V -> V -> (V -> R) -> R)
+    (debug : V -> (V -> R) -> R) (burst : V -> V -> V -> (V -> R) -> R)
+    (cpu run clock data w d port : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret (lit 0x101);
+  let out := fun (r : R) => eq d one r bad;
+  let payload := read32 data z (fun (n : V) => burst cpu run n ret);
+  let put := read8 data z (fun (n : V) => debug n ret);
+  let byte := eq port (lit 0xe9) (out put) (readClock clock data port d ret);
+  eq port (lit 0xe8) (out (eq w (lit 0x4) payload bad)) (eq w one byte bad)
+
+def Plan_bankExit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (readClock : V -> V -> V -> V -> (V -> R) -> R)
+    (debug : V -> (V -> R) -> R) (burst : V -> V -> V -> (V -> R) -> R)
+    (cpu run length clock : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret (lit 0x101);
+  let command := bankCommand V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    readClock debug burst cpu run clock;
+  let check := fun (offset w : V) => lt (sat length offset) w bad
+    (read8 run (lit 0x20) (fun (d : V) => read16 run (lit 0x22) (command (plus run offset) w d)));
+  let bounds := fun (offset : V) => lt offset (lit 0x1000) bad
+    (lt offset length (read8 run (lit 0x21) (check offset)) bad);
+  let data := read64 run (lit 0x28) bounds;
+  let count := read32 run (lit 0x24) (fun (n : V) => eq n one data bad);
+  read16 run (lit 0xe) (fun (v : V) => eq v z count bad)
+
+def Plan_bankDrive (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (handle : V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> R) (cpu run length clock : V) : R :=
+  let bad := ret (lit 0x101);
+  lt length (lit 0x2000) bad (lt (lit 0x100000) length bad
+    (lt run (plus run length) (again cpu run length clock) bad))
+
+def Plan_bankDrive_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (handle : V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> R) (cpu run length clock : V) : R :=
+  let z := lit 0x0;
+  let bad := ret (lit 0x101);
+  let retry := again cpu run length clock;
+  let event := handle cpu run length clock (fun (rc : V) => eq rc z retry (ret rc));
+  let dispatch := read32 run (lit 0x8) (fun (rc : V) => eq rc (lit 0xa) retry (eq rc (lit 0x2) event bad));
+  sys cpu (lit 0xae80) z z (lit 0x10) (fun (rc : V) => eq rc (lit 0xfffffffffffffffc) retry
+    (eq rc (lit 0xfffffffffffffff5) retry (eq rc z dispatch bad)))

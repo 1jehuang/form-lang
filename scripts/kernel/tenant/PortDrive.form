@@ -1,0 +1,111 @@
+import PortDriveLaw
+system implements BanksProfile
+
+const portRing 4194304
+const portRingMask 4194303
+const portWouldBlock 0xfffffffffffffff5
+const portInterrupted 0xfffffffffffffffc
+
+# One nonblocking write of the contiguous queued prefix. On Linux EINTR
+# before transfer and EAGAIN consume nothing. A short success transfers
+# exactly its positive count. A zero, error or impossible count is terminal.
+proc portFlush queue fd
+local used phase head room count p rc
+used = load64 queue 16
+if used == 0 goto ok
+if used > portRing goto failed
+phase = load64 queue
+if phase != 1 goto failed
+head = load64 queue 8
+if head >= portRing goto failed
+room = portRing - head
+count = used
+if used <= room goto send
+count = room
+send:
+p = queue + 24
+p = p + head
+rc = call runSys fd p count 0 1
+if rc == portWouldBlock goto ok
+if rc == portInterrupted goto ok
+if rc == 0 goto failed
+if rc > count goto failed
+head = head + rc
+head = head & portRingMask
+used = used - rc
+store64 queue head 8
+store64 queue used 16
+ok:
+return 1
+failed:
+return 0
+end
+
+# The account's phase is also its input handle's phase. Each output has
+# its own. Consume the capability before close, even on uncertain errors.
+proc portClose account handle fd
+local phase rc
+phase = load64 handle
+if phase != 1 goto done
+store64 handle 2
+rc = call runSys fd 0 0 0 3
+if rc == 0 goto done
+store64 account 1 16
+done:
+return 1
+end
+
+proc portFinish account queue fd
+local used
+used = load64 queue 16
+if used != 0 goto done
+call portClose account queue fd
+done:
+return 1
+end
+
+# Flush each output once. After end, close each drained stream without
+# waiting for the other. On terminal failure abandon unsent bytes explicitly
+# via the sticky fault bit, then retire all three of this owner's handles.
+proc portCycle account out err input output error
+local phase fault a b both
+phase = load64 account
+if phase == 0 goto invalid
+fault = load64 account 16
+if fault != 0 goto failed
+a = call portFlush out output
+b = call portFlush err error
+both = a & b
+if both == 0 goto failed
+if phase == 1 goto done
+call portFinish account out output
+call portFinish account err error
+fault = load64 account 16
+if fault == 0 goto done
+failed:
+store64 account 1 16
+call portClose account account input
+call portClose account out output
+call portClose account err error
+done:
+return 1
+invalid:
+return 0
+end
+
+proc portInfo account out err
+local phase fault a b pending
+phase = load64 account
+if phase == 0 goto failed
+fault = load64 account 16
+if fault != 0 goto failed
+a = load64 out 16
+b = load64 err 16
+pending = a | b
+if pending == 0 goto drained
+return 1
+drained:
+return 0
+failed:
+return 2
+end

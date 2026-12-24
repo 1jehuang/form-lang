@@ -1,0 +1,168 @@
+import ScheduleFlow
+
+# A value equality in the same universe as the plan result. In particular,
+# the observer may be any continuation, not merely a success predicate.
+def HCSame (X : Type1) (x y : X) : Prop := forall (P : X -> Prop), P x -> P y
+
+theorem hcSelf (X : Type1) (x : X) : HCSame X x x :=
+  fun (P : X -> Prop) (p : P x) => p
+
+def HCBoth (L R : Prop) : Prop := forall (Q : Prop), (L -> R -> Q) -> Q
+
+theorem hcBoth {L R : Prop} (l : L) (r : R) : HCBoth L R :=
+  fun (Q : Prop) (join : L -> R -> Q) => join l r
+
+# The primitive has precisely the specified one-field update on every
+# continuation. This makes no assumption about what follows the primitive.
+# Primitive contracts apply on valid, serialized, nonoverlapping ranges.
+# Only their view of the designated context is modeled, not MMU behavior.
+def HCLocal (R : Type1) (effect actual : R -> R) : Prop :=
+  forall (k : R), HCSame R (effect k) (actual k)
+
+theorem hcThen {R : Type1} {effect actual : R -> R} {expected code : R}
+    (op : HCLocal R effect actual) (rest : HCSame R expected code) :
+    HCSame R (effect expected) (actual code) :=
+  fun (P : R -> Prop) (p : P (effect expected)) =>
+    op code P (rest (fun (r : R) => P (effect r)) p)
+
+# Each result consumes a whole context. V is a word, B a complete block
+# (e.g. a byte string), A the observer's result. The first two arguments
+# are taskMap.current and the active root. The remaining arguments are the
+# thread fields and process fields, followed by the bank-resident portions
+# of nsState [0,24), [40,72) and fdStore [4096,30720).
+def HCView (V B A : Type1) : Type1 :=
+  V -> V -> V -> V -> B -> B -> B -> B -> B -> B -> V -> B -> B -> B -> B -> B -> A
+
+# kCopy and the register primitives return ignored words. A dependence
+# on one of those words is not justified by these adapters.
+def hcCopy (V R : Type1) (copy : V -> V -> V -> (V -> R) -> R)
+    (dst src n : V) (k : R) : R := copy dst src n (fun (ignored : V) => k)
+
+def hcCall (V R : Type1) (op : V -> (V -> R) -> R)
+    (x : V) (k : R) : R := op x (fun (ignored : V) => k)
+
+# A read of a specific source, stable across the disjoint target writes.
+def HCInput (V R : Type1) (read : (V -> R) -> R) (x : V) : Prop :=
+  forall (k : V -> R), HCSame R (k x) (read k)
+
+theorem hcTake {V R : Type1} {read : (V -> R) -> R} {x : V} {expected : R}
+    (get : HCInput V R read x) (k : V -> R) (rest : HCSame R expected (k x)) :
+    HCSame R expected (read k) :=
+  fun (P : R -> Prop) (p : P expected) => get k P (rest P p)
+
+def HCCompare (V R : Type1) (eq : V -> V -> R -> R -> R) : Prop :=
+  forall (x y : V) (yes no : R) (P : R -> Prop),
+    (HCSame V x y -> P yes) -> ((HCSame V x y -> forall (Q : Prop), Q) -> P no) ->
+    P (eq x y yes no)
+
+theorem hcReadUnder (V R : Type1) (read : (V -> R) -> R) (x : V) (want : R)
+    (get : HCInput V R read x) (wrap : R -> R) (k : V -> R)
+    (rest : HCSame R want (wrap (k x))) : HCSame R want (wrap (read k)) :=
+  fun (P : R -> Prop) (p : P want) => get k (fun (r : R) => P (wrap r)) (rest P p)
+
+# A pure comparison commutes with fixing the initial root. No law about
+# a whole scheduler branch or the result of a user call is needed.
+theorem hcBranchUnder (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (a b : R) (test : HCCompare V R eq) (wrap : R -> R) (x y : V)
+    (yes no : R) (l : HCSame R a (wrap yes)) (r : HCSame R b (wrap no)) :
+    HCSame R (eq x y a b) (wrap (eq x y yes no)) :=
+  let end := wrap (eq x y yes no);
+  test x y a b (fun (s : R) => HCSame R s end)
+    (fun (same : HCSame V x y) =>
+      test x y yes no (fun (s : R) => HCSame R a (wrap s))
+        (fun (h : HCSame V x y) => l)
+        (fun (h : HCSame V x y -> forall (Q : Prop), Q) => h same (HCSame R a (wrap no))))
+    (fun (different : HCSame V x y -> forall (Q : Prop), Q) =>
+      test x y yes no (fun (s : R) => HCSame R b (wrap s))
+        (fun (h : HCSame V x y) => different h (HCSame R b (wrap yes)))
+        (fun (h : HCSame V x y -> forall (Q : Prop), Q) => r))
+
+# Single-field lenses. The three immutable bank tails are not even opened.
+# The same lenses describe an overwrite of a saved image on the way out
+# and of the machine / live globals on the way in.
+def hcTask (V B A : Type1) (x : V) (k : HCView V B A) : HCView V B A :=
+  fun (task root fs gs : V) (tls pending frame fp heap cwd : B) (path : V) (actions files : B) =>
+    k x root fs gs tls pending frame fp heap cwd path actions files
+
+def hcRoot (V B A : Type1) (x : V) (k : HCView V B A) : HCView V B A :=
+  fun (task root fs gs : V) (tls pending frame fp heap cwd : B) (path : V) (actions files : B) =>
+    k task x fs gs tls pending frame fp heap cwd path actions files
+
+def hcFS (V B A : Type1) (x : V) (k : HCView V B A) : HCView V B A :=
+  fun (task root fs gs : V) (tls pending frame fp heap cwd : B) (path : V) (actions files : B) =>
+    k task root x gs tls pending frame fp heap cwd path actions files
+
+def hcGS (V B A : Type1) (x : V) (k : HCView V B A) : HCView V B A :=
+  fun (task root fs gs : V) (tls pending frame fp heap cwd : B) (path : V) (actions files : B) =>
+    k task root fs x tls pending frame fp heap cwd path actions files
+
+def hcTLS (V B A : Type1) (x : B) (k : HCView V B A) : HCView V B A :=
+  fun (task root fs gs : V) (tls pending frame fp heap cwd : B) (path : V) (actions files : B) =>
+    k task root fs gs x pending frame fp heap cwd path actions files
+
+def hcPending (V B A : Type1) (x : B) (k : HCView V B A) : HCView V B A :=
+  fun (task root fs gs : V) (tls pending frame fp heap cwd : B) (path : V) (actions files : B) =>
+    k task root fs gs tls x frame fp heap cwd path actions files
+
+def hcFrame (V B A : Type1) (x : B) (k : HCView V B A) : HCView V B A :=
+  fun (task root fs gs : V) (tls pending frame fp heap cwd : B) (path : V) (actions files : B) =>
+    k task root fs gs tls pending x fp heap cwd path actions files
+
+def hcFP (V B A : Type1) (x : B) (k : HCView V B A) : HCView V B A :=
+  fun (task root fs gs : V) (tls pending frame fp heap cwd : B) (path : V) (actions files : B) =>
+    k task root fs gs tls pending frame x heap cwd path actions files
+
+def hcHeap (V B A : Type1) (x : B) (k : HCView V B A) : HCView V B A :=
+  fun (task root fs gs : V) (tls pending frame fp heap cwd : B) (path : V) (actions files : B) =>
+    k task root fs gs tls pending frame fp x cwd path actions files
+
+def hcCwd (V B A : Type1) (x : B) (k : HCView V B A) : HCView V B A :=
+  fun (task root fs gs : V) (tls pending frame fp heap cwd : B) (path : V) (actions files : B) =>
+    k task root fs gs tls pending frame fp heap x path actions files
+
+def hcPath (V B A : Type1) (x : V) (k : HCView V B A) : HCView V B A :=
+  fun (task root fs gs : V) (tls pending frame fp heap cwd : B) (path : V) (actions files : B) =>
+    k task root fs gs tls pending frame fp heap cwd x actions files
+
+def hcActions (V B A : Type1) (x : B) (k : HCView V B A) : HCView V B A :=
+  fun (task root fs gs : V) (tls pending frame fp heap cwd : B) (path : V) (actions files : B) =>
+    k task root fs gs tls pending frame fp heap cwd path x files
+
+def hcFiles (V B A : Type1) (x : B) (k : HCView V B A) : HCView V B A :=
+  fun (task root fs gs : V) (tls pending frame fp heap cwd : B) (path : V) (actions files : B) =>
+    k task root fs gs tls pending frame fp heap cwd path actions x
+
+# Fill the task-local fields with the same observation independent of the
+# previous live values. The last three arguments are current-bank regions.
+def hcUniform (V B A : Type1) (answer : B -> B -> B -> A) : HCView V B A :=
+  fun (t r fs gs : V) (tls pending frame fp heap cwd : B) (exe : V) (actions files : B) => answer
+
+# A two-run statement. Even the previous task pointer and root can differ.
+# Only the fixed bank's three non-task regions are supplied identically.
+def HCNoCarry (V B A : Type1) (lo hi tail : B) (code : HCView V B A) : Prop :=
+  forall (t r fs gs : V) (tls pending frame fp heap cwd : B) (exe : V) (actions files : B)
+    (u s fs2 gs2 : V) (tls2 pending2 frame2 fp2 heap2 cwd2 : B) (exe2 : V) (actions2 files2 : B),
+    HCSame A (code t r fs gs tls pending frame fp heap cwd exe actions files lo hi tail)
+      (code u s fs2 gs2 tls2 pending2 frame2 fp2 heap2 cwd2 exe2 actions2 files2 lo hi tail)
+
+theorem hcNoCarry (V B A : Type1) (lo hi tail : B) (answer : B -> B -> B -> A) (code : HCView V B A)
+    (install : forall (prior : V), HCSame (HCView V B A)
+      (hcUniform V B A answer)
+      (hcRoot V B A prior code)) : HCNoCarry V B A lo hi tail code :=
+  fun (t r fs gs : V) (tls pending frame fp heap cwd : B) (exe : V) (actions files : B)
+    (u s fs2 gs2 : V) (tls2 pending2 frame2 fp2 heap2 cwd2 : B) (exe2 : V) (actions2 files2 : B) =>
+  let first := fun (k : HCView V B A) => k t r fs gs tls pending frame fp heap cwd exe actions files lo hi tail;
+  let second := fun (k : HCView V B A) => k u s fs2 gs2 tls2 pending2 frame2 fp2 heap2 cwd2 exe2 actions2 files2 lo hi tail;
+  fun (P : A -> Prop) (p : P (first code)) =>
+    install s (fun (k : HCView V B A) => P (second k))
+      (install r (fun (k : HCView V B A) => P (first k) -> P (answer lo hi tail))
+        (fun (q : P (answer lo hi tail)) => q) p)
+
+theorem hcInstall (V B A : Type1) (lo hi tail : B) (answer : B -> B -> B -> A) (code : HCView V B A)
+    (install : forall (prior : V), HCSame (HCView V B A)
+      (hcUniform V B A answer)
+      (hcRoot V B A prior code)) :
+    HCBoth (forall (prior : V), HCSame (HCView V B A)
+      (hcUniform V B A answer)
+      (hcRoot V B A prior code)) (HCNoCarry V B A lo hi tail code) :=
+  hcBoth install (hcNoCarry V B A lo hi tail answer code install)

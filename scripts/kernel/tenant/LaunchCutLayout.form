@@ -1,0 +1,172 @@
+import LaunchCutVmFlow
+import LaunchCutRules
+
+# Plug the actual named banks continuation into the entry. The register
+# handler for the single guest has no grant, even at a fresh VM.
+def lcLayoutCall (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (load : V -> V -> (V -> R) -> R)
+    (register mount : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check : (V -> R) -> R) (banks : V -> V -> V -> V -> V -> R) (archive : V)
+    (vm kernel top size paired : V) (k : V -> R) : R :=
+  let pair := lcBanks V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    map load register mount check banks archive;
+  lcLayout V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    map load register mount check pair archive vm kernel top size paired
+
+# Only these ten boot-information stores, with no caller-selected offset,
+# width or value, between a successful vmLoad and selection of the banks.
+def lcHeader (V R : Type1) (lit : W64 -> V) (plus sat shr : V -> V -> V)
+    (w8 w32 w64 : V -> V -> V -> R -> R) (top size a : V) (next : R) : R :=
+  let info := plus a (lit 0x9000);
+  let item := plus a (lit lc0x9100);
+  let name := plus a (lit lc0x9200);
+  let z := lit lc0x0;
+  let low := lit lc0x400000;
+  w32 info z (lit 0x209) (w32 info (lit lc0x40) (lit lc0x9200)
+    (w32 info (lit lc0x4) (lit 0x280) (w32 info (lit lc0x8) (sat (shr top (lit 0xa)) (lit lc0x400))
+    (w32 info (lit lc0x14) (lit lc0x1) (w32 info (lit lc0x18) (lit lc0x9100)
+    (w32 item z low (w32 item (lit lc0x4) (plus low size)
+    (w64 name z (lit 0x314d564b6d726f46) (w8 name (lit lc0x8) z next)))))))))
+
+# Change a local abort target to a checked caller continuation applied to
+# zero. This transports a single-op grant, without licensing extra effects.
+theorem lcRedirect (V R : Type1) (same less : V -> V -> Prop) (eq lt : V -> V -> R -> R -> R)
+    (failed local : R) (redirect : forall (P : R -> Prop), PortSplit V R same eq P ->
+      PortSplit V R less lt P -> P failed -> P local)
+    (valid : V -> Prop) (Before : R -> Prop) (After : V -> R -> Prop) (op : (V -> R) -> R)
+    (grant : LCGate V R same less eq lt failed valid Before After op) :
+    LCGate V R same less eq lt local valid Before After op :=
+  fun (k : V -> R) (inner : LCReply V R same less eq lt local valid After k) =>
+    grant k (fun (v : V) (P : R -> Prop) (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+      (pass : valid v -> forall (r : R), After v r -> P r) (stop : PortNot (valid v) -> P failed) =>
+      inner v P test bound pass (fun (no : PortNot (valid v)) => redirect P test bound (stop no)))
+
+# The first mapping must be nonzero. The second is checked against the
+# error range here. bankMount is responsible for nonzero and separation.
+# Its only grant has the exact VM, both map results, archive and bounds.
+def LCLayoutGrants (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat band shr : V -> V -> V) (write8 write32 write64 : V -> V -> V -> R -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (load : V -> V -> (V -> R) -> R)
+    (mount : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (check : (V -> R) -> R) (archive : V)
+    (vm kernel top size : V) (same less : V -> V -> Prop) (failed : R) (Start Ready : R -> Prop) (T : Prop) : Prop :=
+  let z := lit lc0x0;
+  let one := lit lc0x1;
+  let err := lit lc0xfffffffffffff001;
+  let min := lit lc0x40;
+  let max := lit lc0x40000000;
+  let limit := plus (lit lc0x400000) (band (plus size (lit lc0xfff)) (lit lc0xfffffffffffff000));
+  let alloc := map top (lit lc0x22) (lit lc0xffffffffffffffff);
+  let header := lcHeader V R lit plus sat shr write8 write32 write64 top size;
+  let gate := LCGate V R same less eq lt failed;
+  let confirm := LCConfirm V R same less eq lt failed one;
+  forall (Mapped Loaded Written Matched : V -> R -> Prop) (Second : V -> V -> R -> Prop)
+    (test : PortSplit V R same eq Start) (bound : PortSplit V R less lt Start) (deny : Start failed)
+    (finish : PortSplit V R same eq Ready) (sized : PortSplit V R less lt Ready)
+    (first : PortNot (less size min) -> PortNot (less max size) -> less limit top ->
+      gate (LCMapped V same less z err) Start Mapped alloc)
+    (put : forall (a : V), confirm (Mapped a) (Loaded a) (load kernel a))
+    (fields : forall (a : V), LCWrite R (Loaded a) (Written a) (header a))
+    (mode : forall (a : V), PortSplit V R same eq (Written a))
+    (match : forall (a : V), confirm (Written a) (Matched a) check)
+    (other : forall (a : V), gate (LCBelow V less err) (Matched a) (Second a) alloc)
+    (publish : forall (a b : V), confirm (Second a b) Ready (mount vm a b archive limit top)), T
+
+def LCLayoutSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (load : V -> V -> (V -> R) -> R)
+    (register mount : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check : (V -> R) -> R) (banks : V -> V -> V -> V -> V -> R) (archive : V)
+    (vm kernel top size : V) (same less : V -> V -> Prop) (failed : R) (Start Ready : R -> Prop),
+    same (lit lc0x0) (lit lc0x0) -> PortNot (same (lit lc0x1) (lit lc0x0)) ->
+    LCLayoutGrants V R lit eq lt plus sat band shr write8 write32 write64 map load mount check archive
+      vm kernel top size same less failed Start Ready
+      (LCGate V R same less eq lt failed (LCDifferent V same (lit lc0x0)) Start (fun (p : V) => Ready)
+        (lcLayoutCall V R lit eq lt plus sat wrap mul band bor bxor shl shr
+          quot rem read8 read16 read32 read64 write8 write16 write32 write64
+          map load register mount check banks archive vm kernel top size (lit lc0x1)))
+
+theorem lcLayoutChecked : LCLayoutSpec :=
+  fun (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (load : V -> V -> (V -> R) -> R)
+    (register mount : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check : (V -> R) -> R) (banks : V -> V -> V -> V -> V -> R) (archive : V)
+    (vm kernel top size : V) (same less : V -> V -> Prop) (failed : R) (Start Ready : R -> Prop)
+    (zero : same (lit lc0x0) (lit lc0x0)) (paired : PortNot (same (lit lc0x1) (lit lc0x0))) =>
+  let z := lit lc0x0;
+  let one := lit lc0x1;
+  let err := lit lc0xfffffffffffff001;
+  let min := lit lc0x40;
+  let max := lit lc0x40000000;
+  let limit := plus (lit lc0x400000) (band (plus size (lit lc0xfff)) (lit lc0xfffffffffffff000));
+  let alloc := map top (lit lc0x22) (lit lc0xffffffffffffffff);
+  let header := lcHeader V R lit plus sat shr write8 write32 write64 top size;
+  let gate := LCGate V R same less eq lt failed;
+  let confirm := LCConfirm V R same less eq lt failed one;
+  fun (Mapped Loaded Written Matched : V -> R -> Prop) (Second : V -> V -> R -> Prop)
+    (test : PortSplit V R same eq Start) (bound : PortSplit V R less lt Start) (deny : Start failed)
+    (finish : PortSplit V R same eq Ready) (sized : PortSplit V R less lt Ready)
+    (first : PortNot (less size min) -> PortNot (less max size) -> less limit top ->
+      gate (LCMapped V same less z err) Start Mapped alloc)
+    (put : forall (a : V), confirm (Mapped a) (Loaded a) (load kernel a))
+    (fields : forall (a : V), LCWrite R (Loaded a) (Written a) (header a))
+    (mode : forall (a : V), PortSplit V R same eq (Written a))
+    (match : forall (a : V), confirm (Written a) (Matched a) check)
+    (other : forall (a : V), gate (LCBelow V less err) (Matched a) (Second a) alloc)
+    (publish : forall (a b : V), confirm (Second a b) Ready (mount vm a b archive limit top))
+    (k : V -> R) (outer : LCReply V R same less eq lt failed (LCDifferent V same z) (fun (p : V) => Ready) k) =>
+    let local := k z;
+    let redirect := fun (P : R -> Prop) (s : PortSplit V R same eq P) (l : PortSplit V R less lt P) (bad : P failed) =>
+      outer z P s l (fun (nz : PortNot (same z z)) (r : R) (ok : Ready r) => nz zero (P r))
+        (fun (err : PortNot (PortNot (same z z))) => bad);
+    let denied := redirect Start test bound deny;
+    let catch := lcRedirect V R same less eq lt failed local redirect;
+    let accept := fun (a : V) (nz : PortNot (same a z)) => outer a Ready finish sized
+      (fun (ok : PortNot (same a z)) (r : R) (safe : Ready r) => safe)
+      (fun (err : PortNot (PortNot (same a z))) => err nz (Ready failed));
+    let require := fun (P Q : R -> Prop) (op : (V -> R) -> R) (grant : confirm P Q op) =>
+      lcConfirm V R same less eq lt local one P Q op
+        (catch (fun (v : V) => same v one) P (fun (v : V) => Q) op grant);
+    let bind := fun (a b : V) => mount vm a b archive limit top (fun (rc : V) => eq rc one (k a) local);
+    let second := fun (a : V) => alloc (fun (b : V) => lt b err (bind a b) local);
+    let private := fun (a : V) => check (fun (rc : V) => eq rc one (second a) local);
+    let mounted := fun (a : V) (nz : PortNot (same a z)) (b : V) (good : less b err) =>
+      require (Second a b) Ready (mount vm a b archive limit top) (publish a b) (k a) (accept a nz);
+    let checked := fun (a : V) (nz : PortNot (same a z)) => require (Written a) (Matched a) check (match a)
+      (second a) (lcBelow V R same less eq lt local err (Matched a) (Second a) alloc
+        (catch (LCBelow V less err) (Matched a) (Second a) alloc (other a)) (bind a) (mounted a nz));
+    let rounded := band (plus size (lit lc0xfff)) (lit lc0xfffffffffffff000);
+    let single := fun (a : V) =>
+      let upper := register vm (lit lc0x2) limit (sat top limit) (plus a limit) z
+        (fun (rc : V) => eq rc one (k a) local);
+      let image := register vm one (lit lc0x400000) rounded archive (lit lc0x2) (fun (rc : V) => eq rc z local upper);
+      register vm z z (lit lc0x400000) a z (fun (rc : V) => eq rc z local image);
+    let branch := fun (a : V) => eq one z (single a) (private a);
+    let seed := fun (a : V) => header a (branch a);
+    let loadFirst := fun (a : V) => load kernel a (fun (rc : V) => eq rc one (seed a) local);
+    let loaded := fun (a : V) (ok : less a err) (nz : PortNot (same a z)) =>
+      require (Mapped a) (Loaded a) (load kernel a) (put a) (seed a) (fields a (branch a)
+        (mode a one z (single a) (private a) (fun (h : same one z) => paired h (Written a (single a)))
+          (fun (h : PortNot (same one z)) => checked a nz)));
+    let begin := alloc (fun (a : V) => lt a err (eq a z local (loadFirst a)) local);
+    let gap := lt limit top begin local;
+    let enter := fun (lo : PortNot (less size min)) (hi : PortNot (less max size)) (room : less limit top) =>
+      lcMapped V R same less eq lt local z err Start Mapped alloc
+        (catch (LCMapped V same less z err) Start Mapped alloc (first lo hi room)) loadFirst loaded;
+    bound size min local (lt max size local gap) (fun (tiny : less size min) => denied)
+      (fun (lo : PortNot (less size min)) => bound max size local gap (fun (big : less max size) => denied)
+        (fun (hi : PortNot (less max size)) => bound limit top begin local (enter lo hi)
+          (fun (full : PortNot (less limit top)) => denied)))

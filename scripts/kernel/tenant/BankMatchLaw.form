@@ -1,0 +1,298 @@
+import BankMatchFlow
+
+# Equality of values, not a client-supplied byte-matching relation. All
+# observations through a read/call must see exactly the specified reply.
+def BMEqual (V : Type1) (x y : V) : Prop := forall (P : V -> Prop), P x -> P y
+
+theorem bmRefl (V : Type1) (x : V) : BMEqual V x x :=
+  fun (P : V -> Prop) (h : P x) => h
+
+def BMReply (V R : Type1) (op : (V -> R) -> R) (x : V) : Prop :=
+  forall (Q : R -> Prop) (k : V -> R), Q (k x) -> Q (op k)
+
+def BMAnd (A B : Prop) : Prop := forall (P : Prop), (A -> B -> P) -> P
+
+theorem bmPair (A B : Prop) (a : A) (b : B) : BMAnd A B :=
+  fun (P : Prop) (both : A -> B -> P) => both a b
+
+# The arrays are arbitrary fixed functions of the unsigned offset. Prefix
+# agreement is pointwise, with no assumption about unexamined positions.
+def BMPrefix (V : Type1) (below : V -> V -> Prop) (xs ys : V -> V) (i : V) : Prop :=
+  forall (j : V), below j i -> BMEqual V (xs j) (ys j)
+
+def BMExact (V : Type1) (below : V -> V -> Prop) (xs ys : V -> V) (n limit : V) : Prop :=
+  BMAnd (BMEqual V n limit) (BMPrefix V below xs ys limit)
+
+theorem bmWrongLength (V : Type1) (below : V -> V -> Prop) (xs ys : V -> V) (n limit : V)
+    (wrong : PortNot (BMEqual V n limit)) : PortNot (BMExact V below xs ys n limit) :=
+  fun (all : BMExact V below xs ys n limit) =>
+    all (forall (P : Prop), P) (fun (size : BMEqual V n limit) (bytes : BMPrefix V below xs ys limit) => wrong size)
+
+theorem bmWrongByte (V : Type1) (below : V -> V -> Prop) (xs ys : V -> V) (n limit i : V)
+    (inside : below i limit) (wrong : PortNot (BMEqual V (xs i) (ys i))) :
+    PortNot (BMExact V below xs ys n limit) :=
+  fun (all : BMExact V below xs ys n limit) =>
+    all (forall (P : Prop), P) (fun (size : BMEqual V n limit) (bytes : BMPrefix V below xs ys limit) =>
+      wrong (bytes i inside))
+
+# The unsigned successor has no gap below the limit. This index law has no
+# byte, pointer or loop arguments. It also keeps i + 1 within the limit.
+def BMNoGap (V : Type1) (below : V -> V -> Prop) (next : V -> V) (limit : V) : Prop :=
+  forall (i j : V), below i limit -> below j (next i) -> forall (P : Prop),
+    (below j i -> P) -> (BMEqual V i j -> P) -> P
+
+theorem bmBound (V : Type1) (below : V -> V -> Prop) (next : V -> V) (limit i : V)
+    (gap : BMNoGap V below next limit) (inside : below i limit)
+    (bound : PortNot (below limit i)) (more : PortNot (BMEqual V i limit)) :
+    PortNot (below limit (next i)) :=
+  fun (past : below limit (next i)) => gap i limit inside past (forall (P : Prop), P) bound more
+
+theorem bmExtend (V : Type1) (below : V -> V -> Prop) (next : V -> V) (limit i : V)
+    (gap : BMNoGap V below next limit) (inside : below i limit) (xs ys : V -> V)
+    (earlier : BMPrefix V below xs ys i) (hit : BMEqual V (xs i) (ys i)) :
+    BMPrefix V below xs ys (next i) :=
+  fun (j : V) (before : below j (next i)) =>
+    gap i j inside before (BMEqual V (xs j) (ys j)) (earlier j)
+      (fun (same : BMEqual V i j) => same (fun (k : V) => BMEqual V (xs k) (ys k)) hit)
+
+def BMCut (V R : Type1) : Type1 := V -> V -> V -> R
+
+# Only in-range reads, and only at the correct length, need a contract.
+def BMBytes (V R : Type1) (below : V -> V -> Prop) (plus : V -> V -> V)
+    (read8 : V -> V -> (V -> R) -> R) (n limit z base : V) (bytes : V -> V) : Prop :=
+  BMEqual V n limit -> forall (i : V), below i limit ->
+    BMReply V R (read8 (plus base i) z) (bytes i)
+
+# The cut is reached with both original pointers, length already checked,
+# i <= limit and a proof for every offset strictly below i.
+def BMInv (V R : Type1) (below : V -> V -> Prop) (xs ys : V -> V)
+    (n limit image reference : V) (Q : R -> Prop) (run : BMCut V R) (i : V) : Prop :=
+  BMEqual V n limit -> PortNot (below limit i) -> BMPrefix V below xs ys i ->
+    Q (run image reference i)
+
+theorem bmEnter (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bankReference : (V -> R) -> R) (sealStat image reference n : V)
+    (below : V -> V -> Prop) (xs ys : V -> V)
+    (none : forall (i : V), PortNot (below i (lit 0x0)))
+    (field : BMReply V R (read64 sealStat (lit 0x30)) n)
+    (call : BMEqual V n (lit 0x27294) -> BMReply V R bankReference reference)
+    (Q : R -> Prop) (test : PortSplit V R (BMEqual V) eq Q) (run : BMCut V R)
+    (bad : PortNot (BMExact V below xs ys n (lit 0x27294)) -> Q (ret (lit 0x0)))
+    (start : BMInv V R below xs ys n (lit 0x27294) image reference Q run (lit 0x0)) :
+    Q (Plan_bankMatch V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 bankReference run sealStat image) :=
+  let z := lit 0x0;
+  let limit := lit 0x27294;
+  let begin := fun (ptr : V) => run image ptr z;
+  let pass := bankReference begin;
+  field Q (fun (len : V) => eq len limit pass (ret z))
+    (test n limit pass (ret z)
+      (fun (size : BMEqual V n limit) => call size Q begin
+        (start size (none limit) (fun (j : V) (neg : below j z) => none j neg (BMEqual V (xs j) (ys j)))))
+      (fun (wrong : PortNot (BMEqual V n limit)) => bad (bmWrongLength V below xs ys n limit wrong)))
+
+theorem bmScan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bankReference : (V -> R) -> R) (sealStat image reference n : V)
+    (below : V -> V -> Prop) (xs ys : V -> V)
+    (strict : forall (i : V), PortNot (below (lit 0x27294) i) ->
+      PortNot (BMEqual V i (lit 0x27294)) -> below i (lit 0x27294))
+    (gap : BMNoGap V below (fun (i : V) => plus i (lit 0x1)) (lit 0x27294))
+    (left : BMBytes V R below plus read8 n (lit 0x27294) (lit 0x0) image xs)
+    (right : BMBytes V R below plus read8 n (lit 0x27294) (lit 0x0) reference ys)
+    (Q : R -> Prop) (test : PortSplit V R (BMEqual V) eq Q) (run : BMCut V R) (i : V)
+    (good : BMExact V below xs ys n (lit 0x27294) -> Q (ret (lit 0x1)))
+    (bad : PortNot (BMExact V below xs ys n (lit 0x27294)) -> Q (ret (lit 0x0)))
+    (again : below i (lit 0x27294) ->
+      BMInv V R below xs ys n (lit 0x27294) image reference Q run (plus i (lit 0x1))) :
+    BMInv V R below xs ys n (lit 0x27294) image reference Q
+      (Plan_bankMatch_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 bankReference run sealStat image) i :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let limit := lit 0x27294;
+  let next := fun (j : V) => plus j one;
+  let cont := run image reference (next i);
+  let compare := fun (a b : V) => eq a b cont (ret z);
+  let second := fun (a : V) => read8 (plus reference i) z (compare a);
+  fun (size : BMEqual V n limit) (bound : PortNot (below limit i)) (prefix : BMPrefix V below xs ys i) =>
+    test i limit (ret one) (read8 (plus image i) z second)
+      (fun (done : BMEqual V i limit) => good (bmPair (BMEqual V n limit) (BMPrefix V below xs ys limit)
+        size (done (BMPrefix V below xs ys) prefix)))
+      (fun (more : PortNot (BMEqual V i limit)) =>
+        let inside := strict i bound more;
+        left size i inside Q second (right size i inside Q (compare (xs i))
+          (test (xs i) (ys i) cont (ret z)
+            (fun (hit : BMEqual V (xs i) (ys i)) => again inside size
+              (bmBound V below next limit i gap inside bound more)
+              (bmExtend V below next limit i gap inside xs ys prefix hit))
+            (fun (miss : PortNot (BMEqual V (xs i) (ys i))) =>
+              bad (bmWrongByte V below xs ys n limit i inside miss)))))
+
+# Finite means exactly the closure of the unexecuted cut under the real
+# step plan. Neither the supplied cut nor any recursive call is trusted.
+def BMFinite (V R : Type1) (step : BMCut V R -> BMCut V R) (empty run : BMCut V R) : Prop :=
+  forall (I : BMCut V R -> Prop), I empty -> (forall (f : BMCut V R), I f -> I (step f)) -> I run
+
+theorem bmMore (V R : Type1) (step : BMCut V R -> BMCut V R) (empty run : BMCut V R)
+    (finite : BMFinite V R step empty run) : BMFinite V R step empty (step run) :=
+  fun (I : BMCut V R -> Prop) (base : I empty) (advance : forall (f : BMCut V R), I f -> I (step f)) =>
+    advance run (finite I base advance)
+
+# Success is ANY observation excluding return 0 and an unexecuted cut.
+# No hypothesis says that there is such a result, or that the loop ends.
+def BMSafe (V R : Type1) (goal : Prop) (no : R) (enter : BMCut V R -> R)
+    (step : BMCut V R -> BMCut V R) : Prop :=
+  forall (empty run : BMCut V R), BMFinite V R step empty run ->
+    forall (ok : R -> Prop), PortNot (ok no) ->
+      (forall (a b i : V), PortNot (ok (empty a b i))) -> ok (enter run) -> goal
+
+# In addition to partial correctness, produce a finite unrolling with a
+# definite answer, even from an arbitrary (possibly accepting) empty cut.
+def BMWitness (V R : Type1) (step : BMCut V R -> BMCut V R) (empty : BMCut V R)
+    (post : BMCut V R -> Prop) : Prop :=
+  forall (P : Prop), (forall (f : BMCut V R), BMFinite V R step empty f -> post f -> P) -> P
+
+def BMDecision (R : Type1) (goal : Prop) (yes no result : R) : Prop :=
+  forall (P : Prop), (goal -> BMEqual R result yes -> P) ->
+    (PortNot goal -> BMEqual R result no -> P) -> P
+
+theorem bmReject (R : Type1) (goal : Prop) (yes no result : R)
+    (decision : BMDecision R goal yes no result) (wrong : PortNot goal) : BMEqual R result no :=
+  decision (BMEqual R result no)
+    (fun (good : goal) (answer : BMEqual R result yes) => wrong good (BMEqual R result no))
+    (fun (bad : PortNot goal) (answer : BMEqual R result no) => answer)
+
+# Reverse induction uses only finiteness of the unsigned order. It does
+# not mention the limit, a backedge, an array or an observation of a run.
+def BMOrder (V : Type1) (below : V -> V -> Prop) : Prop :=
+  forall (P : V -> Prop), (forall (i : V), (forall (j : V), below i j -> P j) -> P i) ->
+    forall (i : V), P i
+
+def BMTotal (V R : Type1) (below : V -> V -> Prop) (next : V -> V) (limit : V)
+    (goal : Prop) (yes no : R) (enter : BMCut V R -> R) (step : BMCut V R -> BMCut V R) : Prop :=
+  BMOrder V below -> (forall (i : V), below i limit -> below i (next i)) ->
+    (forall (i : V) (P : Prop), (below i limit -> P) -> (PortNot (below i limit) -> P) -> P) ->
+    forall (empty : BMCut V R), BMWitness V R step empty
+      (fun (run : BMCut V R) => BMDecision R goal yes no (enter run))
+
+def BMLaw (V R : Type1) (below : V -> V -> Prop) (next : V -> V) (limit : V)
+    (goal : Prop) (yes no : R) (enter : BMCut V R -> R) (step : BMCut V R -> BMCut V R) : Prop :=
+  BMAnd (BMSafe V R goal no enter step) (BMTotal V R below next limit goal yes no enter step)
+
+# Apply the same transfer twice: once by induction on the finite execution
+# and once by induction on the remaining index space, with no large fuel.
+theorem bmLoop (V R : Type1) (below : V -> V -> Prop) (next : V -> V) (z limit : V)
+    (goal : Prop) (yes no : R) (enter : BMCut V R -> R) (step : BMCut V R -> BMCut V R)
+    (inv : (R -> Prop) -> BMCut V R -> V -> Prop)
+    (base : forall (Q : R -> Prop) (f : BMCut V R), (forall (a b i : V), Q (f a b i)) ->
+      forall (i : V), inv Q f i)
+    (start : forall (Q : R -> Prop) (f : BMCut V R),
+      (PortNot goal -> Q no) -> inv Q f z -> Q (enter f))
+    (advance : forall (Q : R -> Prop) (f : BMCut V R) (i : V),
+      (goal -> Q yes) -> (PortNot goal -> Q no) ->
+      (below i limit -> inv Q f (next i)) -> inv Q (step f) i) :
+    BMLaw V R below next limit goal yes no enter step :=
+  bmPair (BMSafe V R goal no enter step) (BMTotal V R below next limit goal yes no enter step)
+    (fun (empty run : BMCut V R) (finite : BMFinite V R step empty run)
+        (ok : R -> Prop) (closed : PortNot (ok no)) (blocked : forall (a b i : V), PortNot (ok (empty a b i))) =>
+      let Q := fun (r : R) => ok r -> goal;
+      let good := fun (proof : goal) (accepted : ok yes) => proof;
+      let bad := fun (wrong : PortNot goal) (accepted : ok no) => closed accepted goal;
+      let safe := finite (fun (f : BMCut V R) => forall (i : V), inv Q f i)
+        (base Q empty (fun (a b i : V) (accepted : ok (empty a b i)) => blocked a b i accepted goal))
+        (fun (f : BMCut V R) (ih : forall (j : V), inv Q f j) (i : V) =>
+          advance Q f i good bad (fun (inside : below i limit) => ih (next i)));
+      start Q run bad (safe z))
+    (fun (order : BMOrder V below) (up : forall (i : V), below i limit -> below i (next i))
+        (split : forall (i : V) (P : Prop), (below i limit -> P) -> (PortNot (below i limit) -> P) -> P)
+        (empty : BMCut V R) =>
+      let Q := BMDecision R goal yes no;
+      let good := fun (proof : goal) (P : Prop) (pass : goal -> BMEqual R yes yes -> P)
+        (fail : PortNot goal -> BMEqual R yes no -> P) => pass proof (bmRefl R yes);
+      let bad := fun (wrong : PortNot goal) (P : Prop) (pass : goal -> BMEqual R no yes -> P)
+        (fail : PortNot goal -> BMEqual R no no -> P) => fail wrong (bmRefl R no);
+      let finite := BMFinite V R step empty;
+      let zero := fun (I : BMCut V R -> Prop) (first : I empty)
+        (more : forall (f : BMCut V R), I f -> I (step f)) => first;
+      let ready := fun (i : V) => BMWitness V R step empty (fun (f : BMCut V R) => inv Q f i);
+      let enough := order ready (fun (i : V) (ih : forall (j : V), below i j -> ready j)
+          (P : Prop) (use : forall (f : BMCut V R), finite f -> inv Q f i -> P) =>
+        split i P
+          (fun (inside : below i limit) => ih (next i) (up i inside) P
+            (fun (f : BMCut V R) (fin : finite f) (done : inv Q f (next i)) =>
+              use (step f) (bmMore V R step empty f fin)
+                (advance Q f i good bad (fun (h : below i limit) => done))))
+          (fun (stop : PortNot (below i limit)) => use (step empty) (bmMore V R step empty empty zero)
+            (advance Q empty i good bad (fun (h : below i limit) => stop h (inv Q empty (next i)))))) z;
+      fun (P : Prop) (use : forall (f : BMCut V R), finite f -> Q (enter f) -> P) =>
+        enough P (fun (f : BMCut V R) (fin : finite f) (done : inv Q f z) => use f fin (start Q f bad done)))
+
+# 0x27294 = 160404. The only reference assumption is the exact reply and
+# indexed bytes. The caller supplies the binding to the embedded image.
+def BankMatchSpec : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bankReference : (V -> R) -> R) (sealStat image reference n : V)
+    (below : V -> V -> Prop) (xs ys : V -> V)
+    (test : forall (Q : R -> Prop), PortSplit V R (BMEqual V) eq Q)
+    (none : forall (i : V), PortNot (below i (lit 0x0)))
+    (strict : forall (i : V), PortNot (below (lit 0x27294) i) ->
+      PortNot (BMEqual V i (lit 0x27294)) -> below i (lit 0x27294))
+    (gap : BMNoGap V below (fun (i : V) => plus i (lit 0x1)) (lit 0x27294))
+    (field : BMReply V R (read64 sealStat (lit 0x30)) n)
+    (call : BMEqual V n (lit 0x27294) -> BMReply V R bankReference reference)
+    (left : BMBytes V R below plus read8 n (lit 0x27294) (lit 0x0) image xs)
+    (right : BMBytes V R below plus read8 n (lit 0x27294) (lit 0x0) reference ys),
+  BMLaw V R below (fun (i : V) => plus i (lit 0x1)) (lit 0x27294)
+    (BMExact V below xs ys n (lit 0x27294)) (ret (lit 0x1)) (ret (lit 0x0))
+    (fun (f : BMCut V R) => Plan_bankMatch V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 bankReference f sealStat image)
+    (fun (f : BMCut V R) => Plan_bankMatch_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 bankReference f sealStat image)
+
+theorem BankMatchChecked : BankMatchSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bankReference : (V -> R) -> R) (sealStat image reference n : V)
+    (below : V -> V -> Prop) (xs ys : V -> V)
+    (test : forall (Q : R -> Prop), PortSplit V R (BMEqual V) eq Q)
+    (none : forall (i : V), PortNot (below i (lit 0x0)))
+    (strict : forall (i : V), PortNot (below (lit 0x27294) i) ->
+      PortNot (BMEqual V i (lit 0x27294)) -> below i (lit 0x27294))
+    (gap : BMNoGap V below (fun (i : V) => plus i (lit 0x1)) (lit 0x27294))
+    (field : BMReply V R (read64 sealStat (lit 0x30)) n)
+    (call : BMEqual V n (lit 0x27294) -> BMReply V R bankReference reference)
+    (left : BMBytes V R below plus read8 n (lit 0x27294) (lit 0x0) image xs)
+    (right : BMBytes V R below plus read8 n (lit 0x27294) (lit 0x0) reference ys) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let limit := lit 0x27294;
+  let enter := fun (f : BMCut V R) => Plan_bankMatch V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 bankReference f sealStat image;
+  let step := fun (f : BMCut V R) => Plan_bankMatch_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 bankReference f sealStat image;
+  bmLoop V R below (fun (i : V) => plus i one) z limit
+    (BMExact V below xs ys n limit) (ret one) (ret z) enter step
+    (BMInv V R below xs ys n limit image reference)
+    (fun (Q : R -> Prop) (f : BMCut V R) (block : forall (a b i : V), Q (f a b i))
+      (i : V) (size : BMEqual V n limit) (bound : PortNot (below limit i))
+      (prefix : BMPrefix V below xs ys i) => block image reference i)
+    (fun (Q : R -> Prop) => bmEnter V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 bankReference sealStat image reference n
+      below xs ys none field call Q (test Q))
+    (fun (Q : R -> Prop) => bmScan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 bankReference sealStat image reference n
+      below xs ys strict gap left right Q (test Q))

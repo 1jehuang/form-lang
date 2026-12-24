@@ -1,0 +1,224 @@
+import PortProbeFlow
+
+# Only three metadata calls and a zero-size pipe-only ioctl, all on the
+# supplied handle. No access test consumes or sends bytes. The ioctl rule
+# requires all prior guards, including pipefs and diagnostic separation.
+# Returning the observed inode requires ENODEV or ENOTTY from that probe.
+def PortProbeSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (buf diag fd flags : V)
+    (same : V -> V -> Prop) (P : R -> Prop) (Plain : V -> V -> R -> Prop),
+    let z := lit 0x0;
+    let next := fun (k : V -> R) => forall (v : V), P (k v);
+    PortSplit V R same eq P -> P (ret z) ->
+    (forall (k : V -> R), next k -> P (sys fd (lit 0x3) z z (lit 0x48) k)) ->
+    (forall (k : V -> R), next k -> P (sys fd buf z z (lit 0x8a) k)) ->
+    (forall (k : V -> R), next k -> P (sys fd buf z z (lit 0x5) k)) ->
+    (forall (k : V -> R), next k -> P (read32 buf (lit 0x18) k)) ->
+    (forall (k : V -> R), next k -> P (read64 buf z k)) ->
+    (forall (k : V -> R), next k -> P (read64 diag z k)) ->
+    (forall (k : V -> R), next k -> P (read64 buf (lit 0x8) k)) ->
+    (forall (k : V -> R), next k -> P (read64 diag (lit 0x8) k)) ->
+    (forall (f s t r m dev peer ino other : V) (k : V -> R), same f flags -> same s z -> same t (lit 0x50495045) ->
+      same r z -> same (band m (lit 0xf000)) (lit 0x1000) ->
+      PortNot (same (bor (bxor dev peer) (bxor ino other)) z) ->
+      (forall (v : V), Plain ino v (k v)) -> P (sys fd (lit 0x5760) z z (lit 0x10) k)) ->
+    (forall (i v : V), PortSplit V R same eq (Plain i v)) ->
+    (forall (i v : V), same v (lit 0xffffffffffffffed) -> Plain i v (ret i)) ->
+    (forall (i v : V), same v (lit 0xffffffffffffffe7) -> Plain i v (ret i)) ->
+    (forall (i v : V), Plain i v (ret z)) ->
+    P (Plan_portProbe V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys buf diag fd flags)
+
+theorem portMetadataOnly : PortProbeSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (buf diag fd flags : V)
+    (same : V -> V -> Prop) (P : R -> Prop) (Plain : V -> V -> R -> Prop) =>
+    let z := lit 0x0;
+    let next := fun (k : V -> R) => forall (v : V), P (k v);
+    fun (test : PortSplit V R same eq P) (reject : P (ret z))
+      (fcntl : forall (k : V -> R), next k -> P (sys fd (lit 0x3) z z (lit 0x48) k))
+      (fs : forall (k : V -> R), next k -> P (sys fd buf z z (lit 0x8a) k))
+      (stat : forall (k : V -> R), next k -> P (sys fd buf z z (lit 0x5) k))
+      (mode : forall (k : V -> R), next k -> P (read32 buf (lit 0x18) k))
+      (first : forall (k : V -> R), next k -> P (read64 buf z k))
+      (second : forall (k : V -> R), next k -> P (read64 diag z k))
+      (third : forall (k : V -> R), next k -> P (read64 buf (lit 0x8) k))
+      (last : forall (k : V -> R), next k -> P (read64 diag (lit 0x8) k))
+      (probe : forall (f s t r m dev peer ino other : V) (k : V -> R), same f flags -> same s z -> same t (lit 0x50495045) ->
+        same r z -> same (band m (lit 0xf000)) (lit 0x1000) ->
+        PortNot (same (bor (bxor dev peer) (bxor ino other)) z) ->
+        (forall (v : V), Plain ino v (k v)) -> P (sys fd (lit 0x5760) z z (lit 0x10) k))
+      (reply : forall (i v : V), PortSplit V R same eq (Plain i v))
+      (normal : forall (i v : V), same v (lit 0xffffffffffffffed) -> Plain i v (ret i))
+      (absent : forall (i v : V), same v (lit 0xffffffffffffffe7) -> Plain i v (ret i))
+      (other : forall (i v : V), Plain i v (ret z)) =>
+      let bad := ret z;
+      let require := fun (x y : V) (a : R) (ok : same x y -> P a) =>
+        test x y a bad ok (fun (no : PortNot (same x y)) => reject);
+      let nodev := lit 0xffffffffffffffed;
+      let notty := lit 0xffffffffffffffe7;
+      let result := fun (i v : V) => eq v nodev (ret i) (eq v notty (ret i) bad);
+      let plain := fun (i : V) => sys fd (lit 0x5760) z z (lit 0x10) (result i);
+      let valid := fun (i v : V) => reply i v v nodev (ret i) (eq v notty (ret i) bad) (normal i v)
+        (fun (no : PortNot (same v nodev)) => reply i v v notty (ret i) bad (absent i v)
+          (fun (unexpected : PortNot (same v notty)) => other i v));
+      let finish := fun (d p i j : V) => eq (bor (bxor d p) (bxor i j)) z bad (plain i);
+      let ino := fun (d p i : V) => read64 diag (lit 0x8) (finish d p i);
+      let peer := fun (d p : V) => read64 buf (lit 0x8) (ino d p);
+      let dev := fun (d : V) => read64 diag z (peer d);
+      let ids := read64 buf z dev;
+      let fifo := fun (m : V) => eq (band m (lit 0xf000)) (lit 0x1000) ids bad;
+      let kind := read32 buf (lit 0x18) fifo;
+      let file := fun (r : V) => eq r z kind bad;
+      let info := sys fd buf z z (lit 0x5) file;
+      let magic := fun (t : V) => eq t (lit 0x50495045) info bad;
+      let system := read64 buf z magic;
+      let mount := fun (s : V) => eq s z system bad;
+      let check := sys fd buf z z (lit 0x8a) mount;
+      fcntl (fun (f : V) => eq f flags check bad) (fun (f : V) => require f flags check (fun (hf : same f flags) =>
+        fs mount (fun (s : V) => require s z system (fun (hs : same s z) =>
+        first magic (fun (t : V) => require t (lit 0x50495045) info (fun (ht : same t (lit 0x50495045)) =>
+        stat file (fun (r : V) => require r z kind (fun (hr : same r z) =>
+        mode fifo (fun (m : V) => require (band m (lit 0xf000)) (lit 0x1000) ids
+          (fun (hm : same (band m (lit 0xf000)) (lit 0x1000)) =>
+        first dev (fun (d : V) => second (peer d) (fun (p : V) => third (ino d p) (fun (i : V) =>
+        last (finish d p i) (fun (j : V) =>
+          let diff := bor (bxor d p) (bxor i j);
+          test diff z bad (plain i) (fun (alias : same diff z) => reject)
+            (fun (apart : PortNot (same diff z)) =>
+              probe f s t r m d p i j (result i) hf hs ht hr hm apart (valid i))))))))))))))))
+
+# Success needs six valid identities and every one of the fifteen distinct
+# pairs. Failure needs no assumption about which probe was responsible.
+def PortApart (V : Type1) (diff : V -> V -> Prop) (z a b c d e f : V) (T : Prop) : Prop :=
+  diff a z -> diff b z -> diff c z -> diff d z -> diff e z -> diff f z ->
+  diff a b -> diff a c -> diff a d -> diff a e -> diff a f ->
+  diff b c -> diff b d -> diff b e -> diff b f ->
+  diff c d -> diff c e -> diff c f -> diff d e -> diff d f -> diff e f -> T
+
+def PortDistinctSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a b c d e f : V) (same : V -> V -> Prop) (P : R -> Prop),
+    PortSplit V R same eq P -> P (ret (lit 0x0)) ->
+    PortApart V (fun (x y : V) => PortNot (same x y)) (lit 0x0) a b c d e f (P (ret (lit 0x1))) ->
+    P (Plan_portDistinct V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 a b c d e f)
+
+theorem portNoAliases : PortDistinctSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a b c d e f : V) (same : V -> V -> Prop) (P : R -> Prop)
+    (test : PortSplit V R same eq P) (reject : P (ret (lit 0x0))) =>
+    let diff := fun (x y : V) => PortNot (same x y);
+    let z := lit 0x0;
+    let ok := ret (lit 0x1);
+    let guard := fun (x y : V) (rest : R) => test x y (ret z) rest (fun (yes : same x y) => reject);
+    let apart := fun (x y : V) (r : R) => eq x y (ret z) r;
+    let ef := apart e f ok;
+    let df := apart d f ef;
+    let de := apart d e df;
+    let cf := apart c f de;
+    let ce := apart c e cf;
+    let cd := apart c d ce;
+    let bf := apart b f cd;
+    let be := apart b e bf;
+    let bd := apart b d be;
+    let bc := apart b c bd;
+    let af := apart a f bc;
+    let ae := apart a e af;
+    let ad := apart a d ae;
+    let ac := apart a c ad;
+    let ab := apart a b ac;
+    let fz := apart f z ab;
+    let ez := apart e z fz;
+    let dz := apart d z ez;
+    let cz := apart c z dz;
+    let bz := apart b z cz;
+    fun (accept : PortApart V diff z a b c d e f (P ok)) =>
+      guard a z bz (fun (ha : diff a z) => guard b z cz (fun (hb : diff b z) =>
+      guard c z dz (fun (hc : diff c z) => guard d z ez (fun (hd : diff d z) =>
+      guard e z fz (fun (he : diff e z) => guard f z ab (fun (hf : diff f z) =>
+      guard a b ac (fun (hab : diff a b) => guard a c ad (fun (hac : diff a c) =>
+      guard a d ae (fun (had : diff a d) => guard a e af (fun (hae : diff a e) =>
+      guard a f bc (fun (haf : diff a f) => guard b c bd (fun (hbc : diff b c) =>
+      guard b d be (fun (hbd : diff b d) => guard b e bf (fun (hbe : diff b e) =>
+      guard b f cd (fun (hbf : diff b f) => guard c d ce (fun (hcd : diff c d) =>
+      guard c e cf (fun (hce : diff c e) => guard c f de (fun (hcf : diff c f) =>
+      guard d e df (fun (hde : diff d e) => guard d f ef (fun (hdf : diff d f) =>
+      guard e f ok (accept ha hb hc hd he hf hab hac had hae haf hbc hbd hbe hbf hcd hce hcf hde hdf)))))))))))))))))))))
+
+# The six probe results are not interchangeable. Arbitrary stage predicates
+# retain every earlier identity; no probe can change a later descriptor,
+# direction, or position in the all-pairs decision.
+def PortValidateSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (probe : V -> V -> (V -> R) -> R)
+    (distinct : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (diag : V)
+    (P Q : R -> Prop) (A : V -> R -> Prop) (B : V -> V -> R -> Prop)
+    (C : V -> V -> V -> R -> Prop) (D : V -> V -> V -> V -> R -> Prop)
+    (E : V -> V -> V -> V -> V -> R -> Prop) (F : V -> V -> V -> V -> V -> V -> R -> Prop),
+    let z := lit 0x0;
+    let input := lit 0x800;
+    let output := lit 0x801;
+    (forall (r : R), Q r -> P (sys (lit 0x2) diag z z (lit 0x5) (fun (rc : V) => eq rc z r (ret z)))) ->
+    (forall (k : V -> R), (forall (a : V), A a (k a)) -> Q (probe z input k)) ->
+    (forall (a : V) (k : V -> R), (forall (b : V), B a b (k b)) -> A a (probe (lit 0x1) output k)) ->
+    (forall (a b : V) (k : V -> R), (forall (c : V), C a b c (k c)) -> B a b (probe (lit 0x5) output k)) ->
+    (forall (a b c : V) (k : V -> R), (forall (d : V), D a b c d (k d)) -> C a b c (probe (lit 0x3) input k)) ->
+    (forall (a b c d : V) (k : V -> R), (forall (e : V), E a b c d e (k e)) -> D a b c d (probe (lit 0x4) output k)) ->
+    (forall (a b c d e : V) (k : V -> R), (forall (f : V), F a b c d e f (k f)) -> E a b c d e (probe (lit 0x6) output k)) ->
+    (forall (a b c d e f : V), F a b c d e f (distinct a b c d e f ret)) ->
+    P (Plan_portValidate V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys probe distinct diag)
+
+theorem portFixedProbes : PortValidateSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (probe : V -> V -> (V -> R) -> R)
+    (distinct : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (diag : V)
+    (P Q : R -> Prop) (A : V -> R -> Prop) (B : V -> V -> R -> Prop)
+    (C : V -> V -> V -> R -> Prop) (D : V -> V -> V -> V -> R -> Prop)
+    (E : V -> V -> V -> V -> V -> R -> Prop) (F : V -> V -> V -> V -> V -> V -> R -> Prop) =>
+    let z := lit 0x0;
+    let input := lit 0x800;
+    let output := lit 0x801;
+    fun (start : forall (r : R), Q r -> P (sys (lit 0x2) diag z z (lit 0x5) (fun (rc : V) => eq rc z r (ret z))))
+      (one : forall (k : V -> R), (forall (a : V), A a (k a)) -> Q (probe z input k))
+      (two : forall (a : V) (k : V -> R), (forall (b : V), B a b (k b)) -> A a (probe (lit 0x1) output k))
+      (three : forall (a b : V) (k : V -> R), (forall (c : V), C a b c (k c)) -> B a b (probe (lit 0x5) output k))
+      (four : forall (a b c : V) (k : V -> R), (forall (d : V), D a b c d (k d)) -> C a b c (probe (lit 0x3) input k))
+      (five : forall (a b c d : V) (k : V -> R), (forall (e : V), E a b c d e (k e)) -> D a b c d (probe (lit 0x4) output k))
+      (six : forall (a b c d e : V) (k : V -> R), (forall (f : V), F a b c d e f (k f)) -> E a b c d e (probe (lit 0x6) output k))
+      (finish : forall (a b c d e f : V), F a b c d e f (distinct a b c d e f ret)) =>
+      let all := fun (a b c d e f : V) => distinct a b c d e f ret;
+      let last := fun (a b c d e : V) => probe (lit 0x6) output (all a b c d e);
+      let fifth := fun (a b c d : V) => probe (lit 0x4) output (last a b c d);
+      let fourth := fun (a b c : V) => probe (lit 0x3) input (fifth a b c);
+      let third := fun (a b : V) => probe (lit 0x5) output (fourth a b);
+      let second := fun (a : V) => probe (lit 0x1) output (third a);
+      start (probe z input second) (one second (fun (a : V) => two a (third a) (fun (b : V) =>
+        three a b (fourth a b) (fun (c : V) => four a b c (fifth a b c) (fun (d : V) =>
+        five a b c d (last a b c d) (fun (e : V) => six a b c d e (all a b c d e) (finish a b c d e)))))))

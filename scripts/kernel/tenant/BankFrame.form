@@ -1,0 +1,292 @@
+import BankFrameDevice
+
+# The mount's 8-byte paired flag is written through the low private slot,
+# not via bankState. The only additional scalar fact is the literal bound.
+def BFFlagSpan (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop) : Prop :=
+  forall (i : V), less i (lit 0x8) -> less (plus (lit 0x30) i) (lit 0x293000)
+
+def BFFlag (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop) (a limit top : V) : Prop :=
+  forall (i : V), less i (lit 0x8) ->
+    BFLocal V lit plus less a limit top (plus (plus (plus a (lit 0x16d000)) (lit 0x30)) i)
+
+theorem bfFlag (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (a limit top : V) (laws : BFUnsigned V lit plus sat less) (fits : BFFlagSpan V lit plus less) :
+    BFFlag V lit plus less a limit top :=
+  let s := lit 0x16d000;
+  let m := lit 0x400000;
+  let n := lit 0x293000;
+  let f := lit 0x30;
+  let localByte := BFLocal V lit plus less a limit top;
+  laws (BFFlag V lit plus less a limit top)
+    (fun (order : BFOrder V less) (trans : BFTrans V less) (asym : BFAsym V less)
+      (offset : BFOffset V plus less) (assoc : BFAssoc V plus) (cancel : BFCancel V plus)
+      (sub : BFSub V plus sat less) (index : BFIndex V plus sat less) (shrink : BFShrink V sat less)
+      (zero : forall (i : V), BFEq V (plus (lit 0x0) i) i) (sm : less s m)
+      (endAt : BFEq V (plus s n) m) (mode : PortNot (BFEq V (lit 0x2) (lit 0x0)))
+      (ascending : BFOrdered V lit plus less) (i : V) (small : less i (lit 0x8)) =>
+      let j := plus f i;
+      let g := plus s j;
+      let inside := bfWindow V plus less offset s n m sm endAt j (fits i small);
+      let priv := fun (T : Prop) (low : BFIn V less s m g -> T) (high : BFIn V less limit top g -> T) => low inside;
+      bfSym V (plus (plus (plus a s) f) i) (plus (plus a s) j) (assoc (plus a s) f i) localByte
+        (bfSym V (plus (plus a s) j) (plus a g) (assoc a s j) localByte
+          (fun (P : V -> Prop) (take : forall (q : V), BFPrivate V lit less limit top q -> P (plus a q)) => take g priv)))
+
+# Transport the facts obtained at preflight through the existing guarded
+# continuation API. Failure goes to the original failure term. In
+# particular an unsuccessful map cannot spend the next map's rule.
+def bfGiven (R : Type1) (F : Prop) (Stage : R -> Prop) (r : R) : Prop := F -> Stage r
+
+theorem bfReply (V R : Type1) (same : V -> V -> Prop) (eq : V -> V -> R -> R -> R)
+    (z : V) (failed : R) (F : Prop) (After : R -> Prop) (k : V -> R) (fact : F)
+    (reply : BankReply V R same eq z failed (bfGiven R F After) k) : BankReply V R same eq z failed After k :=
+  fun (rc : V) (Q : R -> Prop) (test : PortSplit V R same eq Q)
+    (pass : same rc z -> forall (r : R), After r -> Q r) (stop : PortNot (same rc z) -> Q failed) =>
+    reply rc Q test (fun (ok : same rc z) (r : R) (next : F -> After r) => pass ok r (next fact)) stop
+
+theorem bfGate (V R : Type1) (same : V -> V -> Prop) (eq : V -> V -> R -> R -> R)
+    (z : V) (failed : R) (F : Prop) (Before After : R -> Prop) (op : (V -> R) -> R)
+    (step : F -> BankGate V R same eq z failed Before After op) :
+    BankGate V R same eq z failed (bfGiven R F Before) (bfGiven R F After) op :=
+  fun (k : V -> R) (reply : BankReply V R same eq z failed (bfGiven R F After) k) (fact : F) =>
+    step fact k (bfReply V R same eq z failed F After k fact reply)
+
+theorem bfSplit (V R : Type1) (same : V -> V -> Prop) (eq : V -> V -> R -> R -> R)
+    (F : Prop) (Stage : R -> Prop) (test : PortSplit V R same eq Stage) : PortSplit V R same eq (bfGiven R F Stage) :=
+  fun (x y : V) (a b : R) (yes : same x y -> F -> Stage a) (no : PortNot (same x y) -> F -> Stage b) (fact : F) =>
+    test x y a b (fun (ok : same x y) => yes ok fact) (fun (bad : PortNot (same x y)) => no bad fact)
+
+theorem bfStore (V R : Type1) (F : Prop) (write : V -> V -> V -> R -> R) (ptr off value : V) (Before After : R -> Prop)
+    (step : F -> BankWrite V R write ptr off value Before After) :
+    BankWrite V R write ptr off value (bfGiven R F Before) (bfGiven R F After) :=
+  fun (r : R) (next : F -> After r) (fact : F) => step fact r (next fact)
+
+theorem bfReady (V : Type1) (lit : W64 -> V) (plus band bor : V -> V -> V)
+    (same less : V -> V -> Prop) (a b image limit top : V) (F : Prop)
+    (derive : BankPreflight V lit plus band bor same less a b image limit top F) (T : Prop) (next : F -> T) :
+    BankPreflight V lit plus band bor same less a b image limit top T :=
+  let pair := BankPair V lit plus band bor same less;
+  fun (ht : PortNot (less (lit 0xc0000000) top)) (hl : less limit top) (ha : less (lit 0x400000) limit)
+    (hc : PortNot (less (lit 0x40400000) limit)) (hm : same (band limit (lit 0xfff)) (lit 0x0))
+    (ab : pair a b top) (ai : pair a image top) (bi : pair b image top) =>
+    next (derive ht hl ha hc hm ab ai bi)
+
+# Closed over all helper plans. The primitive proof obligations get
+# BFPermit for the EXACT records, and BFFrame before publication and at
+# the live return. There is NO BankPair, separated, mapped or success
+# hypothesis. A failed preflight needs only the rejection rule.
+def BFMountSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (region state vm a b image limit top : V)
+    (same less : V -> V -> Prop) (P Boot Empty Low Both Paired Right Limit Top Vm Live : R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let s := lit 0x16d000;
+    let m := lit 0x400000;
+    let map := bfMap V R lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys region;
+    let separate := fun (x y t : V) (k : V -> R) => Plan_bankSeparate V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y t;
+    let install := fun (v p l t : V) (k : V -> R) => Plan_bankInstall V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 map v p l t;
+    let frame := BFFrame V lit plus sat less a b image limit top;
+    let permit := BFPermit V lit plus sat less a a b image limit top;
+    let device := BFDevice V R lit same eq (ret z) write32 write64 sys region vm;
+    let step := fun (Before After : R -> Prop) (id flags gpa n base : V) =>
+      permit id flags gpa n base -> device Before After id flags gpa n base;
+    let put := BankWrite V R write64;
+    BFUnsigned V lit plus sat less -> BFFlagSpan V lit plus less ->
+    PortSplit V R same eq P -> PortSplit V R less lt P -> PortSplit V R same eq Both ->
+    same one one -> PortNot (same z one) -> P (ret z) ->
+    (frame -> forall (k : V -> R), (forall (v : V), P (k v)) -> P (read64 state (lit 0x10) k)) ->
+    (permit z z z s a -> forall (v : V), same v z -> device P Boot z z z s a) ->
+    step Boot Empty two two m (sat limit m) image ->
+    step Empty Low one z s (lit 0x293000) (plus a s) ->
+    step Low Both (lit 0x3) z limit (sat top limit) (plus a limit) ->
+    (frame -> BFFlag V lit plus less a limit top -> put (plus a s) (lit 0x30) one Both Paired) ->
+    (frame -> put state (lit 0x18) b Paired Right) -> (frame -> put state (lit 0x20) limit Right Limit) ->
+    (frame -> put state (lit 0x28) top Limit Top) -> (frame -> put state (lit 0x30) vm Top Vm) ->
+    (frame -> put state (lit 0x10) a Vm Live) -> (frame -> Live (ret one)) ->
+    P (Plan_bankMount V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 separate map install state vm a b image limit top)
+
+theorem bfMount : BFMountSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (region state vm a b image limit top : V)
+    (same less : V -> V -> Prop) (P Boot Empty Low Both Paired Right Limit Top Vm Live : R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let s := lit 0x16d000;
+    let m := lit 0x400000;
+    let bad := ret z;
+    let map := bfMap V R lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys region;
+    let separate := fun (x y t : V) (k : V -> R) => Plan_bankSeparate V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y t;
+    let install := fun (v p l t : V) (k : V -> R) => Plan_bankInstall V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 map v p l t;
+    let mount := Plan_bankMount V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 separate map install state vm a b image limit top;
+    let frame := BFFrame V lit plus sat less a b image limit top;
+    let slot := BFSlot V lit plus sat a a image limit top;
+    let permit := BFPermit V lit plus sat less a a b image limit top;
+    let device := BFDevice V R lit same eq bad write32 write64 sys region vm;
+    let step := fun (Before After : R -> Prop) (id flags gpa n base : V) =>
+      permit id flags gpa n base -> device Before After id flags gpa n base;
+    let put := BankWrite V R write64;
+    let lift := bfGiven R frame;
+    let store := bfStore V R frame write64;
+    let gate := bfMapGate V R lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys region vm same bad;
+    let grant := fun (ok : frame) => bfPermit V lit plus sat less a a b image limit top
+      (bfLeft V lit plus sat less a b image limit top ok);
+    let issue := fun (Before After : R -> Prop) (id flags gpa n base : V)
+        (desc : slot id flags gpa n base) (applyStep : step Before After id flags gpa n base) =>
+      bfGate V R same eq z bad frame Before After (map vm id flags gpa n base)
+        (fun (ok : frame) => gate Before After id flags gpa n base (applyStep (grant ok id flags gpa n base desc)));
+    let inspect := forall (k : V -> R), (forall (v : V), P (k v)) -> P (read64 state (lit 0x10) k);
+    let enter := forall (v : V), same v z -> BankGate V R same eq z bad P (lift Boot) (map vm z z z s a);
+    fun (laws : BFUnsigned V lit plus sat less) (fits : BFFlagSpan V lit plus less)
+      (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P) (finish : PortSplit V R same eq Both)
+      (yes : same one one) (diff : PortNot (same z one)) (reject : P bad) (read : frame -> inspect)
+      (first : permit z z z s a -> forall (v : V), same v z -> device P Boot z z z s a)
+      (shared : step Boot Empty two two m (sat limit m) image)
+      (low : step Empty Low one z s (lit 0x293000) (plus a s))
+      (high : step Low Both (lit 0x3) z limit (sat top limit) (plus a limit))
+      (flag : frame -> BFFlag V lit plus less a limit top -> put (plus a s) (lit 0x30) one Both Paired)
+      (peer : frame -> put state (lit 0x18) b Paired Right) (saveLimit : frame -> put state (lit 0x20) limit Right Limit)
+      (saveTop : frame -> put state (lit 0x28) top Limit Top) (saveVm : frame -> put state (lit 0x30) vm Top Vm)
+      (commit : frame -> put state (lit 0x10) a Vm Live) (done : frame -> Live (ret one)) =>
+      let ready := bfReady V lit plus band bor same less a b image limit top frame
+        (bfPreflight V lit plus sat band bor same less a b image limit top laws);
+      bfSlots V lit plus sat a a image limit top (P mount)
+        (fun (slot0 : slot z z z s a) (slot2 : slot two two m (sat limit m) image)
+          (slot1 : slot one z s (lit 0x293000) (plus a s)) (slot3 : slot (lit 0x3) z limit (sat top limit) (plus a limit)) =>
+          bankPublishLast V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+            quot rem read8 read16 read32 read64 write8 write16 write32 write64 map state vm a b image limit top same less
+            P (lift Boot) (lift Empty) (lift Low) (lift Both) (lift Paired) (lift Right) (lift Limit) (lift Top) (lift Vm) (lift Live)
+            test bound (bfSplit V R same eq frame Both finish) yes diff reject (ready inspect read)
+            (ready enter (fun (ok : frame) (v : V) (empty : same v z) (k : V -> R)
+                (reply : BankReply V R same eq z bad (lift Boot) k) =>
+              gate P Boot z z z s a (first (grant ok z z z s a slot0) v empty) k
+                (bfReply V R same eq z bad frame Boot k ok reply)))
+            (issue Boot Empty two two m (sat limit m) image slot2 shared)
+            (issue Empty Low one z s (lit 0x293000) (plus a s) slot1 low)
+            (issue Low Both (lit 0x3) z limit (sat top limit) (plus a limit) slot3 high)
+            (store (plus a s) (lit 0x30) one Both Paired
+              (fun (ok : frame) => flag ok (bfFlag V lit plus sat less a limit top laws fits)))
+            (store state (lit 0x18) b Paired Right peer) (store state (lit 0x20) limit Right Limit saveLimit)
+            (store state (lit 0x28) top Limit Top saveTop) (store state (lit 0x30) vm Top Vm saveVm)
+            (store state (lit 0x10) a Vm Live commit) done)
+
+# Status projection of the real plans. At each load or syscall allow any
+# reply. Ignore the writes only in this projection, not in bfMount. Even
+# this overapproximation cannot reach return 1 with an invalid layout.
+def bfMayBranch (V : Type1) (test : V -> V -> Prop) (x y : V) (yes no : V -> Prop) (v : V) : Prop :=
+  forall (T : Prop), (test x y -> yes v -> T) -> (PortNot (test x y) -> no v -> T) -> T
+
+theorem bfMaySplit (V : Type1) (test : V -> V -> Prop) (v : V) (F : Prop) :
+    PortSplit V (V -> Prop) test (bfMayBranch V test) (fun (r : V -> Prop) => r v -> F) :=
+  fun (x y : V) (yes no : V -> Prop) (pass : test x y -> yes v -> F) (stop : PortNot (test x y) -> no v -> F)
+    (ok : bfMayBranch V test x y yes no v) => ok F pass stop
+
+def bfMayReply (V : Type1) (k : V -> V -> Prop) (v : V) : Prop :=
+  forall (T : Prop), (forall (rc : V), k rc v -> T) -> T
+
+def bfMayRead (V : Type1) (ptr off : V) : (V -> V -> Prop) -> V -> Prop := bfMayReply V
+
+def bfMaySys (V : Type1) (fd op ptr zero nr : V) : (V -> V -> Prop) -> V -> Prop := bfMayReply V
+
+def bfMayWrite (V : Type1) (ptr off value : V) (next : V -> Prop) : V -> Prop := next
+
+theorem bfMayDevice (V : Type1) (lit : W64 -> V) (region vm : V) (F : Prop)
+    (diff : PortNot (BFEq V (lit 0x0) (lit 0x1))) (id flags gpa span base : V) :
+    BFDevice V (V -> Prop) lit (BFEq V) (bfMayBranch V (BFEq V)) (BFEq V (lit 0x0))
+      (bfMayWrite V) (bfMayWrite V) (bfMaySys V) region vm
+      (fun (r : V -> Prop) => r (lit 0x1) -> F) (fun (r : V -> Prop) => r (lit 0x1) -> F) id flags gpa span base :=
+  let R := V -> Prop;
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let same := BFEq V;
+  let eq := bfMayBranch V same;
+  let stage := fun (r : R) => r one -> F;
+  let put := BankWrite V R (bfMayWrite V) region;
+  let keep := fun (r : R) (safe : stage r) => safe;
+  let submit := fun (k : V -> R) (reply : BankReply V R same eq z (same z) stage k)
+      (possible : bfMayReply V k one) =>
+    possible F (fun (rc : V) (observed : k rc one) =>
+      reply rc stage (bfMaySplit V same one F) (fun (ok : same rc z) (next : R) (safe : stage next) => safe)
+        (fun (bad : PortNot (same rc z)) (fail : same z one) => diff fail F) observed);
+  fun (T : Prop) (take : forall (Index Flags Address Length Ready : R -> Prop),
+    put z id stage Index -> put (lit 0x4) flags Index Flags ->
+    put (lit 0x8) gpa Flags Address -> put (lit 0x10) span Address Length ->
+    put (lit 0x18) base Length Ready ->
+    BankGate V R same eq z (same z) Ready stage (bfMaySys V vm (lit 0x4020ae46) region z (lit 0x10)) -> T) =>
+    take stage stage stage stage stage keep keep keep keep keep submit
+
+def BFMayMount (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (region state vm a b image limit top : V) : V -> Prop :=
+  let R := V -> Prop;
+  let eq := bfMayBranch V (BFEq V);
+  let lt := bfMayBranch V less;
+  let read := bfMayRead V;
+  let put := bfMayWrite V;
+  let map := bfMap V R lit eq lt plus sat wrap mul band bor bxor shl shr
+    read read read read read read put put put put (bfMaySys V) region;
+  let separate := fun (x y t : V) (k : V -> R) => Plan_bankSeparate V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+    read read read read read read put put put put x y t;
+  let install := fun (v p l t : V) (k : V -> R) => Plan_bankInstall V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+    read read read read read read put put put put map v p l t;
+  Plan_bankMount V R lit (BFEq V) eq lt plus sat wrap mul band bor bxor shl shr
+    read read read read read read put put put put separate map install state vm a b image limit top
+
+def BFMountedSpec : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (region state vm a b image limit top : V),
+    BFUnsigned V lit plus sat less -> BFFlagSpan V lit plus less -> PortNot (BFEq V (lit 0x0) (lit 0x1)) ->
+    BFMayMount V lit less plus sat wrap mul band bor bxor shl shr region state vm a b image limit top (lit 0x1) ->
+    BFFrame V lit plus sat less a b image limit top
+
+theorem bfMounted : BFMountedSpec :=
+  fun (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (region state vm a b image limit top : V)
+    (laws : BFUnsigned V lit plus sat less) (fits : BFFlagSpan V lit plus less)
+    (diff : PortNot (BFEq V (lit 0x0) (lit 0x1))) =>
+    let R := V -> Prop;
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let s := lit 0x16d000;
+    let m := lit 0x400000;
+    let same := BFEq V;
+    let eq := bfMayBranch V same;
+    let lt := bfMayBranch V less;
+    let read := bfMayRead V;
+    let put := bfMayWrite V;
+    let F := BFFrame V lit plus sat less a b image limit top;
+    let stage := fun (r : R) => r one -> F;
+    let test := bfMaySplit V same one F;
+    let permit := BFPermit V lit plus sat less a a b image limit top;
+    let device := bfMayDevice V lit region vm F diff;
+    let step := fun (id flags gpa span base : V) (grant : permit id flags gpa span base) => device id flags gpa span base;
+    let keep := fun (ok : F) (r : R) (next : stage r) => next;
+    bfMount V R lit same eq lt plus sat wrap mul band bor bxor shl shr
+      read read read read read read put put put put (bfMaySys V) region state vm a b image limit top same less
+      stage stage stage stage stage stage stage stage stage stage stage
+      laws fits test (bfMaySplit V less one F) test (bfRefl V one) diff (fun (fail : same z one) => diff fail F)
+      (fun (ok : F) (k : V -> R) (next : forall (v : V), stage (k v)) (possible : bfMayReply V k one) => possible F next)
+      (fun (grant : permit z z z s a) (v : V) (empty : same v z) => device z z z s a)
+      (step two two m (sat limit m) image) (step one z s (lit 0x293000) (plus a s))
+      (step (lit 0x3) z limit (sat top limit) (plus a limit))
+      (fun (ok : F) (flag : BFFlag V lit plus less a limit top) => keep ok)
+      keep keep keep keep keep (fun (ok : F) (success : same one one) => ok)

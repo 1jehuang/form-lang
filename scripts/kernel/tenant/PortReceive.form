@@ -1,0 +1,65 @@
+import PortReceiveLaw
+system implements BanksProfile
+
+# The caller supplies exclusive, aligned host storage (not a guest address).
+# Only the result word and at most n bytes immediately after it are exposed.
+# In poll mode the result word doubles as one struct pollfd, timeout zero.
+const portAgain 0xfffffffffffffff5
+const portInterrupt 0xfffffffffffffffc
+const portIOError 0xfffffffffffffffb
+
+proc portTake account fd mailbox n
+local phase fault bits p rc
+if n > 4096 goto invalid
+if mailbox == 0 goto invalid
+bits = mailbox & 7
+if bits != 0 goto invalid
+phase = load64 account
+if phase != 1 goto invalid
+fault = load64 account 16
+if n == 0 goto poll
+if fault != 0 goto readError
+p = mailbox + 8
+rc = call runSys fd p n 0 0
+if rc == portAgain goto retry
+if rc == portInterrupt goto retry
+if rc > n goto readError
+store64 mailbox rc
+return 1
+retry:
+store64 mailbox portAgain
+return 1
+readError:
+store64 account 1 16
+store64 mailbox portIOError
+return 1
+poll:
+if fault != 0 goto pollError
+bits = fd | 0x100000000
+store64 mailbox bits
+rc = call runSys mailbox 1 0 0 7
+if rc == 0 goto empty
+if rc == portInterrupt goto empty
+if rc == portAgain goto empty
+if rc != 1 goto pollError
+bits = load16 mailbox 6
+if bits == 1 goto readable
+if bits == 16 goto hangup
+if bits == 17 goto hangup
+pollError:
+store64 account 1 16
+store64 mailbox 8
+return 1
+empty:
+store64 mailbox 0
+return 1
+readable:
+store64 mailbox 0x41
+return 1
+hangup:
+# HUP also reports readability: still drain any final buffered bytes.
+store64 mailbox 0x51
+return 1
+invalid:
+return 0
+end

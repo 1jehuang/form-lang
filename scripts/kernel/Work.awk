@@ -5,8 +5,7 @@ function fail(s) {
     failed=1; exit 1
 }
 function addr(x) { sub(/^0+/, "", x); return "@" x }
-function bootEnd(x,    i,d,y,carry) {
-    carry=26
+function bootEnd(x,carry,    i,d,y) {
     for (i=length(x); i>1 || carry; i--) {
         d=carry+(i>1 ? index("0123456789abcdef",substr(x,i,1))-1 : 0)
         y=sprintf("%x",d%16) y; carry=int(d/16)
@@ -84,9 +83,13 @@ FILENAME != "-" {
 }
 $0=="DISASSEMBLY" { dis=1; p=""; next }
 !dis {
-    # BindHost is the only approved trailing machine body. Its seven
-    # startup instructions precede fk_4_bindIO; RawWork authenticates
-    # both parts end-to-end including this exact entry displacement.
+    # Start stubs preceding their first declared machine exports. RawWork
+    # authenticates BindHost. The launcher check also binds the complete
+    # trace (including embedded standalone _start symbols) and ELF bytes.
+    if ($2=="T" && ("runSys" in kind) && kind["runSys"]=="raw") {
+        if ($3=="sealStart" && kind["fetch"]=="raw") seal=addr($1)
+        if ($3=="packStart" && kind["blockPipe"]=="raw") pack=addr($1)
+    }
     if ($3=="_start" && $2=="T" && ("bindIO" in kind) && kind["bindIO"]=="raw") boot=addr($1)
     if ($3 !~ /^fk_[0-9]+_/) next
     p=$3; sub(/^fk_[0-9]+_/,"",p); a=addr($1)
@@ -96,7 +99,9 @@ $0=="DISASSEMBLY" { dis=1; p=""; next }
 }
 $1 ~ /^[0-9a-f]+:$/ {
     sub(/:$/,"",$1); a=addr($1)
-    if (a==boot && boot && symbol["bindIO"]==bootEnd(boot)) p=""
+    if (a==boot && boot && symbol["bindIO"]==bootEnd(boot,26)) p=""
+    if (a==seal && seal && symbol["fetch"]==bootEnd(seal,21)) p=""
+    if (a==pack && pack && symbol["blockPipe"]==bootEnd(pack,26)) p=""
     if (a in entry) { p=entry[a]; seen[p]++; r=0 }
     if (!p) next
     if (kind[p]=="raw") {

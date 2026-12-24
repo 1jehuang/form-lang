@@ -1,0 +1,139 @@
+import PortLaw
+system implements BanksProfile
+
+# Private zero-initialized storage, serialized host calls. The six handles
+# have phases 0 (unarmed), 1 (open), 2 (irrevocably closed). An account
+# stores input phase, combined remaining output credit and sticky fault.
+# Each stream stores phase, head and pending count, then a 4 MiB byte ring.
+space portA 24
+space portB 24
+space portAOut 4194328
+space portAErr 4194328
+space portBOut 4194328
+space portBErr 4194328
+
+# One successful initialization for the lifetime of the host. Validation
+# cannot arm a subset or change flags shared with an inherited description.
+proc portInit limit
+local a b out err phase ok
+if limit == 0 goto invalid
+if limit > 1073741824 goto invalid
+a = addr portA
+phase = load64 a
+if phase != 0 goto invalid
+ok = call portValidate
+if ok != 1 goto invalid
+b = addr portB
+store64 a limit 8
+store64 b limit 8
+out = addr portAOut
+err = addr portAErr
+store64 out 1
+store64 err 1
+out = addr portBOut
+err = addr portBErr
+store64 out 1
+store64 err 1
+store64 a 1
+store64 b 1
+return 1
+invalid:
+return 0
+end
+
+proc portRead owner mailbox n
+local account rc
+if owner == 0 goto first
+if owner != 1 goto invalid
+account = addr portB
+rc = call portTake account 3 mailbox n
+return rc
+first:
+account = addr portA
+rc = call portTake account 0 mailbox n
+return rc
+invalid:
+return 0
+end
+
+proc portEmit owner tag ptr n
+local account queue rc
+if owner == 0 goto first
+if owner != 1 goto invalid
+account = addr portB
+if tag == 1 goto secondOut
+if tag != 2 goto invalid
+queue = addr portBErr
+goto put
+secondOut:
+queue = addr portBOut
+goto put
+first:
+account = addr portA
+if tag == 1 goto firstOut
+if tag != 2 goto invalid
+queue = addr portAErr
+goto put
+firstOut:
+queue = addr portAOut
+put:
+rc = call portPut account queue ptr n
+return rc
+invalid:
+return 0
+end
+
+proc portPump owner
+local account out err rc
+if owner == 0 goto first
+if owner != 1 goto invalid
+account = addr portB
+out = addr portBOut
+err = addr portBErr
+rc = call portCycle account out err 3 4 6
+return rc
+first:
+account = addr portA
+out = addr portAOut
+err = addr portAErr
+rc = call portCycle account out err 0 1 5
+return rc
+invalid:
+return 0
+end
+
+proc portEnd owner
+local account rc
+if owner == 0 goto first
+if owner != 1 goto invalid
+account = addr portB
+call portClose account account 3
+rc = call portPump 1
+return rc
+first:
+account = addr portA
+call portClose account account 0
+rc = call portPump 0
+return rc
+invalid:
+return 0
+end
+
+proc portStatus owner
+local account out err rc
+if owner == 0 goto first
+if owner != 1 goto invalid
+account = addr portB
+out = addr portBOut
+err = addr portBErr
+rc = call portInfo account out err
+return rc
+first:
+account = addr portA
+out = addr portAOut
+err = addr portAErr
+rc = call portInfo account out err
+return rc
+invalid:
+return 2
+end

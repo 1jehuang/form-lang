@@ -7,6 +7,7 @@ export LC_ALL=C
 q=$(cd "$(dirname "$0")" && pwd)
 src=${q%/*}
 form=$1
+[[ $form == /* ]] || form=$PWD/$form
 kind=$2
 shift 2
 work=$(mktemp -d "${TMPDIR:-/tmp}/form-bytes.XXXXXXXX")
@@ -21,6 +22,12 @@ join() {
   return "$fail"
 }
 pids=()
+
+# Plain --check can replay a local success report. Use only the private
+# cache of this quotation, never an entry from the caller's directory.
+proof_run() (
+  cd "$work" && "$form" "$@"
+)
 
 # The frame proposes a chart, not a proof. The verified compilation must
 # link the chart back to @payload and @image and reproduce the same rows.
@@ -80,22 +87,26 @@ case $kind in
     # Import Program first, including the compiler-authenticated semantics
     # prefix. Keep the specification and implementation in the same file.
     library=$q/../../../FormLang
-    modules=(BinNat BinNatLeaf Equality ImageFold IsaCost NatArithLeaf NatDivMod NatIntLeaf
-      NatLin Native Program ProgramBase ProgramBatch ProgramBranch ProgramImage ProgramLeaf ProgramMemory
-      ProgramResult ProgramScalar ProgramSum
-      ProgramVector ProgramWalk ProgramWalkLaws TsoBase TsoLogic X64Isa)
+    modules=(BinNat BinNatLeaf BoundBranch BoundLoop BoundMemory BoundVector BulkCopyNat
+      Equality ImageFold IsaCost IsaResource IsaResourceOrder NatArithLeaf NatDivMod
+      NatIntLeaf NatLin Native Program ProgramBase ProgramBatch ProgramBound
+      ProgramBoundLaws ProgramBranch ProgramBudget ProgramCharge ProgramChargeLaws
+      ProgramChargeScalar ProgramChargeVector ProgramImage ProgramLeaf ProgramMemory
+      ProgramResult ProgramScalar ProgramSum ProgramTight ProgramTotal ProgramUntilComplete
+      ProgramUntilSound ProgramVector ProgramVisits ProgramWalk ProgramWalkLaws TsoBase
+      TsoLogic X64Isa)
     for mod in "${modules[@]}"; do
       [[ ! -e $work/$mod.form ]]
       cp "$library/$mod.form" "$work/"
     done
     snapshot=$(cd "$work" && sha256sum -- "${modules[@]/%/.form}" | sha256sum)
-    [[ ${snapshot%% *} == 6ea6b506fb80bd95b9427423fd8a04db6b1f19be479fc5880c5e969a3fe625e8 ]] || {
+    [[ ${snapshot%% *} == 36940ca1c32cd51e75075af1c9f1ea46705f56f67ef8a728de6b3fdcad227e88 ]] || {
       echo 'machine proof: unexpected program library or source' >&2; exit 1;
     }
     admit() {
       local markers=$1 marker
       shift
-      if ! "$form" "$@" > "$work/admit.log" 2>&1; then
+      if ! proof_run "$@" > "$work/admit.log" 2>&1; then
         echo "machine proof rejected: $markers" >&2
         tail -6 "$work/admit.log" >&2
         return 1
@@ -113,8 +124,9 @@ case $kind in
       awk '
         NR == 1 && $0 == "import Program" {kind="Satisfies"}
         NR == 1 && $0 == "import ProgramResult" {kind="Returns"}
+        NR == 1 && $0 ~ /^import Program(Bound|BoundLaws|Budget)$/ {kind="Within"}
         NR > 1 && $1 == "import" {bad=1}
-        $1 == "theorem" && $3 == ":" && ($4 == "Satisfies" || $4 == "Returns") && $6 == "@image" && $7 == ":=" {
+        $1 == "theorem" && $3 == ":" && ($4 == "Satisfies" || $4 == "Returns" || $4 == "Within") && $6 == "@image" && $7 == ":=" {
           if ($4 != kind) bad=1
           n++; spec=$5; proof=$2
         }
@@ -125,11 +137,18 @@ case $kind in
     }
     with_contract() {
       local mod
-      if [[ $predicate == Returns ]]; then echo 'import ProgramResult'; else echo 'import Program'; fi
+      head -n 1 "$program"
+      if [[ $predicate == Within ]]; then echo 'import ProgramTight'; fi
       for mod; do echo "import $mod"; done
       tail -n+2 "$program"
-      # The predicate used by the program transfer proofs is always
-      # Satisfies. Returns unfolds to it with the *same* image argument.
+      # The machine theorems need Satisfies. For a ceiling, recover the
+      # bill of this very walk, not the limit (which can have slack).
+      if [[ $predicate == Within ]]; then
+        printf '\ndef selectedSpec : ProgSpec := prTight %s @image\n' "$spec"
+        printf 'theorem selectedCorrect : Satisfies selectedSpec @image := prTightExact %s @image %s\n' "$spec" "$proof"
+        printf 'theorem selectedBelow (s : ProgState) : prBelow (prBill (selectedSpec s)) (prBill (%s s)) := prTightBound %s @image %s s\n' "$spec" "$spec" "$proof"
+        return
+      fi
       if [[ $predicate == Returns ]]; then
         printf '\ndef selectedSpec : ProgSpec := prDerived %s @image\n' "$spec"
       else
@@ -142,16 +161,18 @@ case $kind in
     certify() (
       local price=$1 target=$2 input=$3 parent=$work
       shift 3
-      local work program pair predicate spec proof root homes
+      local work program pair predicate spec proof required root homes
       [[ -f $input ]]
       work=$(mktemp -d "$parent/proof.XXXXXXXX")
       cp "$parent"/*.form "$work/"
       program=$work/Subject.form
       cp -- "$input" "$program"
       pair=$(contract "$program") || {
-        echo 'program input: expected import Program and one literal Satisfies theorem, or import ProgramResult and one literal Returns theorem' >&2; exit 1;
+        echo 'program input: expected import Program and one literal Satisfies theorem, import ProgramResult with Returns, or import ProgramBound, ProgramBoundLaws or ProgramBudget with Within' >&2; exit 1;
       }
       read -r predicate spec proof <<<"$pair"
+      required="$proof selectedCorrect"
+      if [[ $predicate == Within ]]; then required+=" prTightExact prTightBound selectedBelow"; fi
       root=$work/Admitted.form
       case $target in
         rv64)
@@ -166,7 +187,7 @@ case $kind in
             with_contract ProgramRVLeaf
             cat "$work/rv-sites.part" "$work/ProgramRVTransfer.form"
           } > "$root"
-          admit "$proof selectedCorrect rpTransfer prRVSingle prRVSource prRVPrice rlGround rlHead0 rlTable rlRows rlBytes rlPrice rlTransfer rlCertified" \
+          admit "$required rpTransfer prRVSingle prRVSource prRVPrice rlGround rlHead0 rlTable rlRows rlBytes rlPrice rlTransfer rlCertified" \
             --kind elf "$root" "$work/verified.elf"
           cmp -- "$work/input.elf" "$work/verified.elf"
           ;;
@@ -191,7 +212,7 @@ case $kind in
             with_contract ProgramSysVLeaf
             cat "$work/object-sites.part" "$work/ProgramSysVLeafHistory.form"
           } > "$root"
-          admit "$proof selectedCorrect objectVirtual objectLinked sysTransfer leafWire leafSite0 leafTable leafProgram leafClosed leafRows leafHistory" \
+          admit "$required objectVirtual objectLinked sysTransfer leafWire leafSite0 leafTable leafProgram leafClosed leafRows leafHistory" \
             "${args[@]}" "$root" "$work/verified.o"
           cmp -- "$work/input.o" "$work/verified.o"
           admit 'objectVirtual objectLinked leafTable leafBilled sysPhysical vbCall vBill leafPhysical' --check "$work/ProgramSysVLeafBill.form"
@@ -206,7 +227,7 @@ case $kind in
             with_contract ProgramMixed ProgramMixedScalar MixedCells MixedParts
             cat "$work/Vector.form" "$work/mixed-sites.part"
           } > "$root"
-          admit "$proof selectedCorrect pmMove pmFlip pmBroadcast pmBinary pmLoad pmStore pmLiteral pmAdd pmSub pmFence pmReadWord pmWriteWord pmFold pmSource pmPriced leafRuns leafRows leafBytes leafPriced" \
+          admit "$required pmMove pmFlip pmBroadcast pmBinary pmLoad pmStore pmLiteral pmAdd pmSub pmFence pmReadWord pmWriteWord pmFold pmSource pmPriced leafRuns leafRows leafBytes leafPriced" \
             --kind form "$root" "$work/verified"
           cmp -- "$work/rows" "$work/verified"
           ;;
@@ -226,11 +247,14 @@ case $kind in
       certify '' rv64 "$work/ProgramSum.form"
       certify '' rv64 "$work/ProgramBranch.form"
       certify '' rv64 "$work/ProgramMemory.form"
+      certify '' rv64 "$work/BoundLoop.form"
+      certify '' rv64 "$work/BoundBranch.form"
     ) & pids+=("$!")
     (
       certify '' object "$work/ProgramSum.form" leaf 0 2
       certify '' object "$work/ProgramBranch.form" leaf 0 1
       certify '' object "$work/ProgramMemory.form" leaf 0 0
+      certify '' object "$work/BoundMemory.form" leaf 0 2
     ) & pids+=("$!")
     (
       # The very same source at both placements; also prove whole-text bills.
@@ -240,6 +264,7 @@ case $kind in
     (
       certify '' rvv "$work/ProgramBatch.form"
       certify '' rvv "$work/ProgramWindow.form"
+      certify '' rvv "$work/BoundVector.form"
     ) & pids+=("$!")
     join
     for mod in "${modules[@]}"; do cmp -- "$library/$mod.form" "$work/$mod.form"; done
@@ -297,7 +322,7 @@ FORM
     rv_check() {
       local file="$batch/$1.form" marker
       shift
-      if ! "$form" --check "$file" > "$file.log" 2>&1; then
+      if ! proof_run --check "$file" > "$file.log" 2>&1; then
         echo 'machine proof rejected: scalar RV64' >&2
         tail -5 "$file.log" >&2
         return 1
@@ -379,7 +404,7 @@ FORM
       [[ -f $1 && -f $2 && $3 =~ ^[A-Za-z_][A-Za-z_0-9]*$ ]]
       [[ $4 =~ ^([0-9]+|0x[0-9A-Fa-f]+)$ && $5 =~ ^(void|[0-9]+(,[0-9]+)?)$ ]]
       object_quote "$1" "$2" "$3" "$4" "$5" "$placement"
-      if ! "$form" --check "$work/Leaf.form" > "$work/leaf.log" 2>&1 ||
+      if ! proof_run --check "$work/Leaf.form" > "$work/leaf.log" 2>&1 ||
          ! grep -Fxq 'checked objectLinked by term' "$work/leaf.log" ||
          ! grep -Fxq 'checked objectVirtual by term' "$work/leaf.log"; then
         echo 'machine proof rejected: scalar object' >&2
@@ -389,7 +414,7 @@ FORM
       reports+=("Form: checked scalar object $3, $(($(wc -c < "$1") / 32)) rows")
       shift 5
     done
-    if ! "$form" --check "$work/VirtualBill.form" > "$work/sysv.log" 2>&1; then
+    if ! proof_run --check "$work/VirtualBill.form" > "$work/sysv.log" 2>&1; then
       echo 'machine proof rejected: scalar object' >&2
       tail -5 "$work/sysv.log" >&2
       exit 1
@@ -409,7 +434,6 @@ FORM
     [[ -f $1 ]]
     candidate=$1
     [[ $candidate == /* ]] || candidate=$PWD/$candidate
-    [[ $form == /* ]] || form=$PWD/$form
     units=()
     if (( $# == 2 )); then
       [[ -d $2 ]]
@@ -494,7 +518,7 @@ awk -v dir="$work" '
 
 prove() {
   local part=$1
-  if ! "$form" --check "$part" >"$part.log" 2>&1; then
+  if ! proof_run --check "$part" >"$part.log" 2>&1; then
     echo 'machine proof rejected:' >&2
     tail -6 "$part.log" >&2
     return 1

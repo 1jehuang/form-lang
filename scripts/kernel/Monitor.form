@@ -1,6 +1,7 @@
+import LaunchCutBoot
 import Virtual
 
-system
+system implements BanksProfile
 # A disposable VM per guarded child; all mappings and descriptors die
 # with that process. No guest-provided pathname, host service call, disk,
 # or packet channel. The only exits serviced here are the entry code's
@@ -21,16 +22,6 @@ space vmTimer 64
 space vmApic 1024
 
 # mmap(NULL, length, PROT_READ|PROT_WRITE, flags, fd, 0)
-machine fk_3_vmMapHost:
-machine mov %rdx,%r8
-machine mov %rsi,%r10
-machine mov %rdi,%rsi
-machine xor %edi,%edi
-machine mov $3,%edx
-machine xor %r9d,%r9d
-machine mov $9,%eax
-machine syscall
-machine ret
 
 proc vmDevice
 local path fd
@@ -76,8 +67,8 @@ end
 # The packed bytes live in an isolated page-aligned 1 GiB BSS object;
 # the final partial page is zero beyond size. No other host memory is
 # visible in the VM. The guest receives the unrounded module length.
-proc vmLayout vm kernel top size
-local ram rounded modLimit p limit n t archivePtr
+proc vmLayout vm kernel top size paired
+local ram rounded modLimit p limit n t archivePtr other
 if size < 64 goto bad
 if size > 1073741824 goto bad
 rounded = size + 4095
@@ -107,14 +98,24 @@ store32 p modLimit Initial_limit
 p = ram + 0x9200
 store64 p 0x314d564b6d726f46
 store8 p 0 8
+archivePtr = addr archive
+if paired != 0 goto banks
 t = call vmRegister vm 0 0 vmLow ram 0
 if t == 0 goto bad
-archivePtr = addr archive
 t = call vmRegister vm 1 vmLow rounded archivePtr 2
 if t == 0 goto bad
 p = ram + limit
 n = top - limit
 t = call vmRegister vm 2 limit n p 0
+if t != 1 goto bad
+return ram
+banks:
+t = call bankMatch
+if t != 1 goto bad
+# No user execution or private input before the one-time public copy.
+other = call vmMapHost top 0x22 0xffffffffffffffff
+if other >= vmErr goto bad
+t = call bankMount vm ram other archivePtr limit top
 if t != 1 goto bad
 return ram
 bad:
@@ -156,9 +157,10 @@ bad:
 return 0
 end
 
-proc vmBoot kernel memory count args
+proc vmBoot kernel memory count args paired
 local kvm vm cpu length p rc size top msg ram
 msg = addr vmRejected
+if paired > 1 goto fail
 if memory < 128 goto fail
 if memory > 3072 goto fail
 top = memory << 20
@@ -171,6 +173,12 @@ rc = call runSys kvm 0xae00 0 0 16
 if rc != 12 goto fail
 rc = call runSys kvm 0xae03 81 0 16
 if rc != 1 goto fail
+if paired == 0 goto supported
+# KVM_CAP_IMMEDIATE_EXIT, required to complete the outgoing OUT
+# before switching the private mappings of this one stopped vCPU.
+rc = call runSys kvm 0xae03 136 0 16
+if rc != 1 goto fail
+supported:
 length = call runSys kvm 0xae04 0 0 16
 if length < 8192 goto fail
 if length > 1048576 goto fail
@@ -179,7 +187,7 @@ if vm > 2147483647 goto fail
 rc = call vmPlatform vm
 if rc == 0 goto fail
 msg = addr vmRejected
-ram = call vmLayout vm kernel top size
+ram = call vmLayout vm kernel top size paired
 if ram == 0 goto fail
 msg = addr vmUnsupported
 cpu = call runSys vm 0xae41 0 0 16
@@ -192,6 +200,17 @@ p = call vmMapHost length 1 cpu
 if p >= vmErr goto fail
 if p == 0 goto fail
 msg = addr vmUnexpected
+if paired == 0 goto resume
+# Paired jobs never enter the single-job console. Only the immutable RTC
+# snapshot crosses the boundary to the checked paired run loop.
+rc = call vmRtc 0
+if rc > 255 goto fail
+ram = addr rtcData
+rc = call bankDrive cpu p length ram
+if rc == 0 goto fail
+if rc > 4 goto fail
+rc = rc - 1
+return rc
 resume:
 rc = call runSys cpu 0xae80 0 0 16
 if rc == vmEintr goto resume

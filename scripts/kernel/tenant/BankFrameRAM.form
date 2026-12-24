@@ -1,0 +1,154 @@
+import BankFramePolicy
+
+# Flat functional RAM over host byte addresses. D is arbitrary, so the
+# theorem is independent of both payload and initial memory. choose is
+# exact address equality, not a postulated locality law for RAM writes.
+def BFDecision (V D : Type1) (choose : V -> V -> D -> D -> D) : Prop :=
+  forall (P : D -> Prop), PortSplit V D (BFEq V) choose P
+
+def bfPut (V D : Type1) (choose : V -> V -> D -> D -> D) (mem : V -> D) (h : V) (value : D) : V -> D :=
+  fun (p : V) => choose h p value (mem p)
+
+theorem bfPutSame (V D : Type1) (choose : V -> V -> D -> D -> D) (decide : BFDecision V D choose)
+    (mem : V -> D) (h : V) (value : D) : BFEq D (bfPut V D choose mem h value h) value :=
+  decide (fun (v : D) => BFEq D v value) h h value (mem h)
+    (fun (eq : BFEq V h h) => bfRefl D value)
+    (fun (no : PortNot (BFEq V h h)) => no (bfRefl V h) (BFEq D (mem h) value))
+
+theorem bfPutOther (V D : Type1) (choose : V -> V -> D -> D -> D) (decide : BFDecision V D choose)
+    (mem : V -> D) (h : V) (value : D) (p : V) (distinct : PortNot (BFEq V h p)) :
+    BFEq D (mem p) (bfPut V D choose mem h value p) :=
+  decide (BFEq D (mem p)) h p value (mem p)
+    (fun (eq : BFEq V h p) => distinct eq (BFEq D (mem p) value))
+    (fun (no : PortNot (BFEq V h p)) => bfRefl D (mem p))
+
+# Least class of states containing initial and closed under appending one
+# permitted store. Arbitrary finite traces can repeat addresses and choose
+# each address and byte from the entire current memory. No fuel bound.
+def BFTrace (V D : Type1) (choose : V -> V -> D -> D -> D) (permit : V -> Prop) (initial final : V -> D) : Prop :=
+  forall (I : (V -> D) -> Prop), I initial ->
+    (forall (mem : V -> D), I mem -> forall (h : V) (value : D), permit h -> I (bfPut V D choose mem h value)) -> I final
+
+theorem bfEmpty (V D : Type1) (choose : V -> V -> D -> D -> D) (permit : V -> Prop) (initial : V -> D) :
+    BFTrace V D choose permit initial initial :=
+  fun (I : (V -> D) -> Prop) (start : I initial)
+    (step : forall (mem : V -> D), I mem -> forall (h : V) (value : D), permit h -> I (bfPut V D choose mem h value)) => start
+
+theorem bfAppend (V D : Type1) (choose : V -> V -> D -> D -> D) (permit : V -> Prop) (initial final : V -> D)
+    (trace : BFTrace V D choose permit initial final) (h : V) (value : D) (ok : permit h) :
+    BFTrace V D choose permit initial (bfPut V D choose final h value) :=
+  fun (I : (V -> D) -> Prop) (start : I initial)
+    (step : forall (mem : V -> D), I mem -> forall (p : V) (v : D), permit p -> I (bfPut V D choose mem p v)) =>
+    step final (trace I start step) h value ok
+
+def BFPreserves (V : Type1) (permit : V -> Prop) (p : V) : Prop :=
+  forall (D : Type1) (choose : V -> V -> D -> D -> D), BFDecision V D choose ->
+    forall (initial final : V -> D), BFTrace V D choose permit initial final -> BFEq D (initial p) (final p)
+
+theorem bfTraceFrame (V : Type1) (permit : V -> Prop) (p : V)
+    (away : forall (h : V), permit h -> PortNot (BFEq V h p)) : BFPreserves V permit p :=
+  fun (D : Type1) (choose : V -> V -> D -> D -> D) (decide : BFDecision V D choose)
+    (initial final : V -> D) (trace : BFTrace V D choose permit initial final) =>
+    trace (fun (mem : V -> D) => BFEq D (initial p) (mem p)) (bfRefl D (initial p))
+      (fun (mem : V -> D) (inv : BFEq D (initial p) (mem p)) (h : V) (value : D) (ok : permit h) =>
+        bfChain D (initial p) (mem p) (bfPut V D choose mem h value p) inv
+          (bfPutOther V D choose decide mem h value p (away h ok)))
+
+# Two distinct store sets. BFWriteAt includes fixed boot writes. BFLocal
+# has only translated private addresses, including both low and high.
+def BFWriteAt (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top h : V) : Prop :=
+  forall (T : Prop), (forall (g : V), BFHit V lit plus sat less boot ram image limit top g h (lit 0x0) -> T) -> T
+
+def BFLocal (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (ram limit top h : V) : Prop :=
+  forall (P : V -> Prop), (forall (g : V), BFPrivate V lit less limit top g -> P (plus ram g)) -> P h
+
+def BFCover (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) : Prop :=
+  forall (g : V), BFPrivate V lit less limit top g ->
+    BFHit V lit plus sat less boot ram image limit top g (plus ram g) (lit 0x0)
+
+# BFLocal is exact: every private hit is local and every local address
+# can actually be targeted through a writable hit in these four slots.
+theorem bfHitLocal (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) (own : BFOwn V lit plus sat less boot ram image limit top)
+    (g h f : V) (private : BFPrivate V lit less limit top g) (hit : BFHit V lit plus sat less boot ram image limit top g h f) :
+    BFLocal V lit plus less ram limit top h :=
+  fun (P : V -> Prop) (take : forall (q : V), BFPrivate V lit less limit top q -> P (plus ram q)) =>
+    bfSym V h (plus ram g) (own g h f private hit) P (take g private)
+
+theorem bfLocalHit (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) (cover : BFCover V lit plus sat less boot ram image limit top)
+    (h : V) (private : BFLocal V lit plus less ram limit top h) :
+    BFWriteAt V lit plus sat less boot ram image limit top h :=
+  private (BFWriteAt V lit plus sat less boot ram image limit top)
+    (fun (g : V) (pg : BFPrivate V lit less limit top g) (T : Prop)
+      (take : forall (q : V), BFHit V lit plus sat less boot ram image limit top q (plus ram g) (lit 0x0) -> T) =>
+      take g (cover g pg))
+
+# Reads and stores at private GPAs use the selected bank, not just some
+# non-peer address. Boot and image are not silently treated as private.
+theorem bfReadOwn (V D : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) (own : BFOwn V lit plus sat less boot ram image limit top)
+    (mem : V -> D) (g h f : V) (private : BFPrivate V lit less limit top g)
+    (hit : BFHit V lit plus sat less boot ram image limit top g h f) : BFEq D (mem h) (mem (plus ram g)) :=
+  own g h f private hit (fun (p : V) => BFEq D (mem h) (mem p)) (bfRefl D (mem h))
+
+theorem bfWriteOwn (V D : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) (own : BFOwn V lit plus sat less boot ram image limit top)
+    (choose : V -> V -> D -> D -> D) (decide : BFDecision V D choose)
+    (mem : V -> D) (g h : V) (value : D) (private : BFPrivate V lit less limit top g)
+    (hit : BFHit V lit plus sat less boot ram image limit top g h (lit 0x0)) :
+    BFEq D (bfPut V D choose mem h value (plus ram g)) value :=
+  own g h (lit 0x0) private hit (fun (p : V) => BFEq D (bfPut V D choose mem h value p) value)
+    (bfPutSame V D choose decide mem h value)
+
+# Two memories agreeing only on this bank and the two shared regions are
+# indistinguishable to a slot read. Nothing about peer data is required.
+theorem bfReadView (V D : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram image limit top : V) (decode : BFDecode V lit plus sat less boot ram image limit top)
+    (l r : V -> D)
+    (fixed : forall (i : V), less i (lit 0x16d000) -> BFEq D (l (plus boot i)) (r (plus boot i)))
+    (own : forall (g : V), BFPrivate V lit less limit top g -> BFEq D (l (plus ram g)) (r (plus ram g)))
+    (shared : forall (i : V), less i (sat limit (lit 0x400000)) -> BFEq D (l (plus image i)) (r (plus image i)))
+    (g h f : V) (hit : BFHit V lit plus sat less boot ram image limit top g h f) : BFEq D (l h) (r h) :=
+  let m := lit 0x400000;
+  decode g h f hit (fun (q p mode : V) => BFEq D (l p) (r p)) fixed own
+    (fun (i : V) (small : less i (sat limit m)) (gap : BFIn V less m limit (plus m i)) => shared i small)
+
+# All permitted stores preserve peer private RAM and the image. The
+# stronger private-only trace preserves the peer's entire read view,
+# including slot 0. No preservation of slot 0 is claimed for boot writes.
+def BFTraceLaw (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram peer image limit top : V) : Prop :=
+  let writes := BFWriteAt V lit plus sat less boot ram image limit top;
+  let private := BFLocal V lit plus less ram limit top;
+  forall (T : Prop),
+    ((forall (q : V), BFPrivate V lit less limit top q -> BFPreserves V writes (plus peer q)) ->
+     (forall (i : V), less i (sat limit (lit 0x400000)) -> BFPreserves V writes (plus image i)) ->
+     (forall (g h f : V), BFHit V lit plus sat less boot peer image limit top g h f -> BFPreserves V private h) -> T) -> T
+
+theorem bfTraces (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (boot ram peer image limit top : V) (outgoing : BFNoPeer V lit plus sat less boot ram peer image limit top)
+    (incoming : BFNoPeer V lit plus sat less boot peer ram image limit top)
+    (archive : BFNoImage V lit plus sat less boot ram image limit top) :
+    BFTraceLaw V lit plus sat less boot ram peer image limit top :=
+  let writes := BFWriteAt V lit plus sat less boot ram image limit top;
+  let private := BFLocal V lit plus less ram limit top;
+  let active := BFHit V lit plus sat less boot ram image limit top;
+  let other := BFHit V lit plus sat less boot peer image limit top;
+  let priv := BFPrivate V lit less limit top;
+  let z := lit 0x0;
+  let n := sat limit (lit 0x400000);
+  fun (T : Prop)
+    (take : (forall (q : V), priv q -> BFPreserves V writes (plus peer q)) ->
+      (forall (i : V), less i n -> BFPreserves V writes (plus image i)) ->
+      (forall (g h f : V), other g h f -> BFPreserves V private h) -> T) =>
+    take (fun (q : V) (pq : priv q) => bfTraceFrame V writes (plus peer q) (fun (h : V) (ok : writes h) =>
+        ok (PortNot (BFEq V h (plus peer q))) (fun (g : V) (hit : active g h z) => outgoing g h z hit q pq)))
+      (fun (i : V) (small : less i n) => bfTraceFrame V writes (plus image i) (fun (h : V) (ok : writes h) =>
+        ok (PortNot (BFEq V h (plus image i))) (fun (g : V) (hit : active g h z) => archive g h hit i small)))
+      (fun (g h f : V) (hit : other g h f) => bfTraceFrame V private h (fun (p : V) (ok : private p) =>
+        ok (fun (r : V) => PortNot (BFEq V r h)) (fun (q : V) (pq : priv q) (e : BFEq V (plus ram q) h) =>
+          incoming g h f hit q pq (bfSym V (plus ram q) h e))))

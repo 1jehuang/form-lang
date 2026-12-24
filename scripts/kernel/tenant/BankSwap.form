@@ -1,0 +1,387 @@
+import BankCpuLaw
+import BankMapFlow
+
+# The caller tests a helper result against one. At the last stage we can
+# discharge that test, but not before. On a failed inner operation the
+# helper returns zero. Even when the inner test is for EINTR, CS or CR4,
+# this goes to the caller's failure terminal without advancing any stage.
+theorem bswAccepted (V R : Type1) (same : V -> V -> Prop) (eq : V -> V -> R -> R -> R)
+    (one : V) (failed : R) (Final : R -> Prop) (k : V -> R)
+    (yes : same one one) (test : PortSplit V R same eq Final)
+    (safe : BankReply V R same eq one failed Final k) : Final (k one) :=
+  safe one Final test (fun (h : same one one) (r : R) (ok : Final r) => ok)
+    (fun (no : PortNot (same one one)) => no yes (Final failed))
+
+theorem bswCatch (V R : Type1) (same : V -> V -> Prop) (eq : V -> V -> R -> R -> R)
+    (z one : V) (failed : R) (Final : R -> Prop) (k : V -> R)
+    (diff : PortNot (same z one)) (outer : BankReply V R same eq one failed Final k)
+    (wanted : V) (Before After : R -> Prop) (op : (V -> R) -> R)
+    (gate : BankGate V R same eq wanted failed Before After op) :
+    BankGate V R same eq wanted (k z) Before After op :=
+  fun (f : V -> R) (inner : BankReply V R same eq wanted (k z) After f) =>
+    gate f (fun (rc : V) (Q : R -> Prop) (test : PortSplit V R same eq Q)
+      (pass : same rc wanted -> forall (r : R), After r -> Q r)
+      (stop : PortNot (same rc wanted) -> Q failed) =>
+      inner rc Q test pass (fun (err : PortNot (same rc wanted)) => outer z Q test
+        (fun (h : same z one) (r : R) (ok : Final r) => diff h (Q r))
+        (fun (no : PortNot (same z one)) => stop err)))
+
+# Hide only the intermediate record-construction predicates, not the
+# operations. Each step grants five exact writes and one status-guarded
+# KVM_SET_USER_MEMORY_REGION. Zero flags on both deletion and insertion.
+def BSWSlot (V R : Type1) (lit : W64 -> V) (same : V -> V -> Prop)
+    (eq : V -> V -> R -> R -> R) (write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (region vm : V) (failed : R)
+    (id gpa span base : V) (Before After : R -> Prop) : Prop :=
+  let z := lit 0x0;
+  let put := BankWrite V R;
+  forall (T : Prop), (forall (Index Flags Address Length Ready : R -> Prop),
+    put write32 region z id Before Index ->
+    put write32 region (lit 0x4) z Index Flags ->
+    put write64 region (lit 0x8) gpa Flags Address ->
+    put write64 region (lit 0x10) span Address Length ->
+    put write64 region (lit 0x18) base Length Ready ->
+    BankGate V R same eq z failed Ready After (sys vm (lit 0x4020ae46) region z (lit 0x10)) -> T) -> T
+
+theorem bswMapGate (V R : Type1) (lit : W64 -> V) (failed : R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (region vm : V)
+    (same : V -> V -> Prop) (id gpa span base : V) (Before After : R -> Prop)
+    (step : BSWSlot V R lit same eq write32 write64 sys region vm failed id gpa span base Before After) :
+    BankGate V R same eq (lit 0x0) failed Before After (fun (k : V -> R) =>
+      Plan_bankMap V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys region vm id (lit 0x0) gpa span base) :=
+  let z := lit 0x0;
+  let put := BankWrite V R;
+  fun (k : V -> R) (safe : BankReply V R same eq z failed After k) =>
+    let map := Plan_bankMap V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys region vm id z gpa span base;
+    step (Before map) (fun (Index Flags Address Length Ready : R -> Prop)
+      (index : put write32 region z id Before Index)
+      (mode : put write32 region (lit 0x4) z Index Flags)
+      (guest : put write64 region (lit 0x8) gpa Flags Address)
+      (size : put write64 region (lit 0x10) span Address Length)
+      (host : put write64 region (lit 0x18) base Length Ready)
+      (ioctl : BankGate V R same eq z failed Ready After (sys vm (lit 0x4020ae46) region z (lit 0x10))) =>
+      let submit := sys vm (lit 0x4020ae46) region z (lit 0x10) k;
+      let addr := write64 region (lit 0x18) base submit;
+      let len := write64 region (lit 0x10) span addr;
+      let start := write64 region (lit 0x8) gpa len;
+      index (write32 region (lit 0x4) z start)
+        (mode start (guest len (size addr (host submit (ioctl k safe))))))
+
+# A single gate at the exchange boundary, proved from all four inner
+# statuses, directly specializing Plan_bankReplace and Plan_bankInstall.
+# No failed deletion or insertion can get to the caller's success arm.
+theorem bswReplaceGate (V R : Type1) (lit : W64 -> V) (failed : R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (map : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (vm ram limit top : V)
+    (same : V -> V -> Prop) (Old High Empty Low Both : R -> Prop) :
+    (let z := lit 0x0;
+    let one := lit 0x1;
+    let start := lit 0x16d000;
+    let gate := BankGate V R same eq z failed;
+    let install := fun (m p l t : V) (k : V -> R) =>
+      Plan_bankInstall V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 map m p l t;
+    same one one -> PortNot (same z one) -> PortSplit V R same eq Both ->
+    gate Old High (map vm one z z z z) ->
+    gate High Empty (map vm (lit 0x3) z z z z) ->
+    gate Empty Low (map vm one z start (lit 0x293000) (plus ram start)) ->
+    gate Low Both (map vm (lit 0x3) z limit (sat top limit) (plus ram limit)) ->
+    BankGate V R same eq one failed Old Both (fun (k : V -> R) =>
+      Plan_bankReplace V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 map install vm ram limit top)) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let start := lit 0x16d000;
+  let gate := BankGate V R same eq z failed;
+  let delLow := map vm one z z z z;
+  let delHigh := map vm (lit 0x3) z z z z;
+  let addLow := map vm one z start (lit 0x293000) (plus ram start);
+  let addHigh := map vm (lit 0x3) z limit (sat top limit) (plus ram limit);
+  fun (yes : same one one) (diff : PortNot (same z one)) (test : PortSplit V R same eq Both)
+    (first : gate Old High delLow) (second : gate High Empty delHigh)
+    (third : gate Empty Low addLow) (fourth : gate Low Both addHigh)
+    (k : V -> R) (safe : BankReply V R same eq one failed Both k) =>
+    let catch := bswCatch V R same eq z one failed Both k diff safe z;
+    let guard := bankGuard V R same eq z (k z);
+    let check := fun (next : R) (rc : V) => eq rc z next (k z);
+    let high := addHigh (check (k one));
+    let install := addLow (check high);
+    let drop := delHigh (check install);
+    guard Old High delLow (catch Old High delLow first) drop
+      (guard High Empty delHigh (catch High Empty delHigh second) install
+        (guard Empty Low addLow (catch Empty Low addLow third) high
+          (guard Low Both addHigh (catch Low Both addHigh fourth) (k one)
+            (bswAccepted V R same eq one failed Both k yes test safe))))
+
+# Keep the primitive run syscall and the unconditional immediate_exit
+# reset distinct. The reset is required for every reply, not just EINTR.
+theorem bswCompleteGate (V R : Type1) (lit : W64 -> V) (failed : R)
+    (same : V -> V -> Prop) (eq : V -> V -> R -> R -> R)
+    (write8 : V -> V -> V -> R -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cpu run : V) (Pending Fetch : R -> Prop) (Ran Reset : V -> R -> Prop)
+    (complete : forall (k : V -> R), (forall (rc : V), Ran rc (k rc)) ->
+      Pending (sys cpu (lit 0xae80) (lit 0x0) (lit 0x0) (lit 0x10) k))
+    (clear : forall (rc : V), BankWrite V R write8 run (lit 0x1) (lit 0x0) (Ran rc) (Reset rc))
+    (test : forall (rc : V), PortSplit V R same eq (Reset rc))
+    (pass : forall (rc : V), same rc (lit 0xfffffffffffffffc) -> forall (r : R), Fetch r -> Reset rc r)
+    (reject : forall (rc : V), PortNot (same rc (lit 0xfffffffffffffffc)) -> Reset rc failed) :
+    BankGate V R same eq (lit 0xfffffffffffffffc) failed Pending Fetch (fun (k : V -> R) =>
+      sys cpu (lit 0xae80) (lit 0x0) (lit 0x0) (lit 0x10)
+        (fun (rc : V) => write8 run (lit 0x1) (lit 0x0) (k rc))) :=
+  let z := lit 0x0;
+  let intr := lit 0xfffffffffffffffc;
+  fun (k : V -> R) (safe : BankReply V R same eq intr failed Fetch k) =>
+    complete (fun (rc : V) => write8 run (lit 0x1) z (k rc)) (fun (rc : V) =>
+      clear rc (k rc) (safe rc (Reset rc) (test rc) (pass rc) (reject rc)))
+
+theorem bswStopGate (V R : Type1) (lit : W64 -> V) (failed : R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (cpu run regs : V)
+    (same : V -> V -> Prop) (Entry Pending Fetch CS CR4 Stopped : R -> Prop) :
+    (let z := lit 0x0;
+    let one := lit 0x1;
+    let gate := BankGate V R same eq;
+    same one one -> PortNot (same z one) -> PortSplit V R same eq Stopped ->
+    BankWrite V R write8 run one one Entry Pending ->
+    gate (lit 0xfffffffffffffffc) failed Pending Fetch (fun (k : V -> R) =>
+      sys cpu (lit 0xae80) z z (lit 0x10) (fun (rc : V) => write8 run one z (k rc))) ->
+    gate z failed Fetch CS (sys cpu (lit 0x8138ae83) regs z (lit 0x10)) ->
+    gate (lit 0x8) failed CS CR4 (read16 regs (lit 0xc)) ->
+    gate (lit 0x630) failed CR4 Stopped (read64 regs (lit 0xf8)) ->
+    gate one failed Entry Stopped (fun (k : V -> R) =>
+      Plan_bankStop V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys cpu run regs)) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let intr := lit 0xfffffffffffffffc;
+  let gate := BankGate V R same eq;
+  let out := fun (k : V -> R) => sys cpu (lit 0xae80) z z (lit 0x10) (fun (rc : V) => write8 run one z (k rc));
+  let get := sys cpu (lit 0x8138ae83) regs z (lit 0x10);
+  let cs := read16 regs (lit 0xc);
+  let cr4 := read64 regs (lit 0xf8);
+  fun (yes : same one one) (diff : PortNot (same z one)) (test : PortSplit V R same eq Stopped)
+    (set : BankWrite V R write8 run one one Entry Pending)
+    (complete : gate intr failed Pending Fetch out) (fetch : gate z failed Fetch CS get)
+    (kernel : gate (lit 0x8) failed CS CR4 cs) (policy : gate (lit 0x630) failed CR4 Stopped cr4)
+    (k : V -> R) (safe : BankReply V R same eq one failed Stopped k) =>
+    let catch := bswCatch V R same eq z one failed Stopped k diff safe;
+    BankStopChecked V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys cpu run regs
+      same Entry Pending Fetch CS CR4 Stopped set (catch intr Pending Fetch out complete)
+      (catch z Fetch CS get fetch) (catch (lit 0x8) CS CR4 cs kernel) (catch (lit 0x630) CR4 Stopped cr4 policy)
+      (bswAccepted V R same eq one failed Stopped k yes test safe)
+
+# Save [DS, SS) to the outgoing image, load the peer, clear CR2 and
+# require KVM_SET_SREGS success. Copy's ignored return value is arbitrary.
+theorem bswSegmentsGate (V R : Type1) (lit : W64 -> V) (failed : R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cpu regs old fresh : V) (same : V -> V -> Prop) (Mapped Saved Loaded Cleared Restored : R -> Prop) :
+    (let z := lit 0x0;
+    let ptr := plus regs (lit 0x18);
+    let n := lit 0x60;
+    BankCopyRule V R copy old ptr n Mapped Saved ->
+    BankCopyRule V R copy ptr fresh n Saved Loaded ->
+    BankWrite V R write64 regs (lit 0xe8) z Loaded Cleared ->
+    BankGate V R same eq z failed Cleared Restored (sys cpu (lit 0x4138ae84) regs z (lit 0x10)) ->
+    BankGate V R same eq z failed Mapped Restored (fun (k : V -> R) =>
+      Plan_bankSegments V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy sys cpu regs old fresh)) :=
+  let z := lit 0x0;
+  let ptr := plus regs (lit 0x18);
+  let n := lit 0x60;
+  fun (save : BankCopyRule V R copy old ptr n Mapped Saved)
+    (load : BankCopyRule V R copy ptr fresh n Saved Loaded)
+    (clear : BankWrite V R write64 regs (lit 0xe8) z Loaded Cleared)
+    (put : BankGate V R same eq z failed Cleared Restored (sys cpu (lit 0x4138ae84) regs z (lit 0x10)))
+    (k : V -> R) (safe : BankReply V R same eq z failed Restored k) =>
+    BankSegmentsChecked V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy sys cpu regs old fresh
+      Mapped Saved Loaded Cleared save load clear (put k safe)
+
+# One stopped vCPU. The hardware meaning of immediate_exit, KVM status
+# and slot invalidation, trusted mount metadata, word operations, disjoint
+# buffers and the effect of bankCopy are environmental preconditions.
+# No gate for a whole callee is assumed. Only the host and primitive
+# accesses have rules. All checked failures go to ret 0, not rollback.
+def BSWExchangeSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (region s regs segA segB cpu run owner vm limit top a b : V) (same : V -> V -> Prop)
+    (Entry Pending Fetch CS CR4 Stopped Neutral VM Limit Select : R -> Prop)
+    (Ran Reset Old High Empty Low Both Saved Loaded Cleared Restored Published : V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let three := lit 0x3;
+    let intr := lit 0xfffffffffffffffc;
+    let start := lit 0x16d000;
+    let size := lit 0x293000;
+    let ptr := plus regs (lit 0x18);
+    let n := lit 0x60;
+    let bad := ret z;
+    let gate := BankGate V R same eq;
+    let known := BankKnown V R read64 s;
+    let slot := BSWSlot V R lit same eq write32 write64 sys region vm bad;
+    let move := BankCopyRule V R copy;
+    let map := fun (m id flags gpa span base : V) (k : V -> R) =>
+      Plan_bankMap V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys region m id flags gpa span base;
+    let install := fun (m p l t : V) (k : V -> R) =>
+      Plan_bankInstall V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 map m p l t;
+    let replace := fun (m p l t : V) (k : V -> R) =>
+      Plan_bankReplace V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 map install m p l t;
+    let stop := fun (c r g : V) (k : V -> R) =>
+      Plan_bankStop V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys c r g;
+    let segments := fun (c g old fresh : V) (k : V -> R) =>
+      Plan_bankSegments V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy sys c g old fresh;
+    same one one -> PortNot (same z one) ->
+    BankWrite V R write8 run one one Entry Pending ->
+    (forall (k : V -> R), (forall (rc : V), Ran rc (k rc)) -> Pending (sys cpu (lit 0xae80) z z (lit 0x10) k)) ->
+    (forall (rc : V), BankWrite V R write8 run one z (Ran rc) (Reset rc)) ->
+    (forall (rc : V), PortSplit V R same eq (Reset rc)) ->
+    (forall (rc : V), same rc intr -> forall (r : R), Fetch r -> Reset rc r) ->
+    (forall (rc : V), PortNot (same rc intr) -> Reset rc bad) ->
+    gate z bad Fetch CS (sys cpu (lit 0x8138ae83) regs z (lit 0x10)) ->
+    gate (lit 0x8) bad CS CR4 (read16 regs (lit 0xc)) ->
+    gate (lit 0x630) bad CR4 Stopped (read64 regs (lit 0xf8)) ->
+    PortSplit V R same eq Stopped ->
+    gate (lit 0x124000) bad Stopped Neutral (read64 regs (lit 0xf0)) ->
+    known (lit 0x30) vm Neutral VM -> known (lit 0x20) limit VM Limit -> known (lit 0x28) top Limit Select ->
+    PortSplit V R same eq Select ->
+    (PortNot (same owner z) -> PortNot (same owner one) -> Select bad) ->
+    (same owner one -> known (lit 0x10) a Select (Old z)) ->
+    (same owner z -> known (lit 0x18) b Select (Old one)) ->
+    (forall (next : V), slot one z z z (Old next) (High next)) ->
+    (forall (next : V), slot three z z z (High next) (Empty next)) ->
+    slot one start size (plus a start) (Empty z) (Low z) ->
+    slot three limit (sat top limit) (plus a limit) (Low z) (Both z) ->
+    slot one start size (plus b start) (Empty one) (Low one) ->
+    slot three limit (sat top limit) (plus b limit) (Low one) (Both one) ->
+    (forall (next : V), PortSplit V R same eq (Both next)) ->
+    move segB ptr n (Both z) (Saved z) -> move ptr segA n (Saved z) (Loaded z) ->
+    move segA ptr n (Both one) (Saved one) -> move ptr segB n (Saved one) (Loaded one) ->
+    (forall (next : V), BankWrite V R write64 regs (lit 0xe8) z (Loaded next) (Cleared next)) ->
+    (forall (next : V), gate z bad (Cleared next) (Restored next) (sys cpu (lit 0x4138ae84) regs z (lit 0x10))) ->
+    (forall (next : V), BankWrite V R write64 s (lit 0x8) next (Restored next) (Published next)) ->
+    (forall (next : V), Published next (ret one)) ->
+    Entry (Plan_bankExchange V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 stop replace segments s regs segA segB cpu run owner)
+
+theorem bswExchangeChecked : BSWExchangeSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (region s regs segA segB cpu run owner vm limit top a b : V) (same : V -> V -> Prop)
+    (Entry Pending Fetch CS CR4 Stopped Neutral VM Limit Select : R -> Prop)
+    (Ran Reset Old High Empty Low Both Saved Loaded Cleared Restored Published : V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let three := lit 0x3;
+    let intr := lit 0xfffffffffffffffc;
+    let start := lit 0x16d000;
+    let size := lit 0x293000;
+    let ptr := plus regs (lit 0x18);
+    let n := lit 0x60;
+    let bad := ret z;
+    let gate := BankGate V R same eq;
+    let known := BankKnown V R read64 s;
+    let slot := BSWSlot V R lit same eq write32 write64 sys region vm bad;
+    let move := BankCopyRule V R copy;
+    let map := fun (m id flags gpa span base : V) (k : V -> R) =>
+      Plan_bankMap V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys region m id flags gpa span base;
+    let install := fun (m p l t : V) (k : V -> R) =>
+      Plan_bankInstall V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 map m p l t;
+    let replace := fun (m p l t : V) (k : V -> R) =>
+      Plan_bankReplace V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 map install m p l t;
+    let stop := fun (c r g : V) (k : V -> R) =>
+      Plan_bankStop V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys c r g;
+    let segments := fun (c g old fresh : V) (k : V -> R) =>
+      Plan_bankSegments V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy sys c g old fresh;
+    fun (yes : same one one) (diff : PortNot (same z one))
+      (set : BankWrite V R write8 run one one Entry Pending)
+      (out : forall (k : V -> R), (forall (rc : V), Ran rc (k rc)) -> Pending (sys cpu (lit 0xae80) z z (lit 0x10) k))
+      (reset : forall (rc : V), BankWrite V R write8 run one z (Ran rc) (Reset rc))
+      (reply : forall (rc : V), PortSplit V R same eq (Reset rc))
+      (pass : forall (rc : V), same rc intr -> forall (r : R), Fetch r -> Reset rc r)
+      (reject : forall (rc : V), PortNot (same rc intr) -> Reset rc bad)
+      (get : gate z bad Fetch CS (sys cpu (lit 0x8138ae83) regs z (lit 0x10)))
+      (kernel : gate (lit 0x8) bad CS CR4 (read16 regs (lit 0xc)))
+      (policy : gate (lit 0x630) bad CR4 Stopped (read64 regs (lit 0xf8)))
+      (test : PortSplit V R same eq Stopped)
+      (root : gate (lit 0x124000) bad Stopped Neutral (read64 regs (lit 0xf0)))
+      (vmfd : known (lit 0x30) vm Neutral VM) (begin : known (lit 0x20) limit VM Limit)
+      (ceiling : known (lit 0x28) top Limit Select) (choice : PortSplit V R same eq Select)
+      (invalid : PortNot (same owner z) -> PortNot (same owner one) -> Select bad)
+      (left : same owner one -> known (lit 0x10) a Select (Old z))
+      (right : same owner z -> known (lit 0x18) b Select (Old one))
+      (delLow : forall (next : V), slot one z z z (Old next) (High next))
+      (delHigh : forall (next : V), slot three z z z (High next) (Empty next))
+      (lowA : slot one start size (plus a start) (Empty z) (Low z))
+      (highA : slot three limit (sat top limit) (plus a limit) (Low z) (Both z))
+      (lowB : slot one start size (plus b start) (Empty one) (Low one))
+      (highB : slot three limit (sat top limit) (plus b limit) (Low one) (Both one))
+      (mapped : forall (next : V), PortSplit V R same eq (Both next))
+      (saveB : move segB ptr n (Both z) (Saved z)) (loadA : move ptr segA n (Saved z) (Loaded z))
+      (saveA : move segA ptr n (Both one) (Saved one)) (loadB : move ptr segB n (Saved one) (Loaded one))
+      (clear : forall (next : V), BankWrite V R write64 regs (lit 0xe8) z (Loaded next) (Cleared next))
+      (put : forall (next : V), gate z bad (Cleared next) (Restored next) (sys cpu (lit 0x4138ae84) regs z (lit 0x10)))
+      (publish : forall (next : V), BankWrite V R write64 s (lit 0x8) next (Restored next) (Published next))
+      (success : forall (next : V), Published next (ret one)) =>
+      let complete := bswCompleteGate V R lit bad same eq write8 sys cpu run Pending Fetch Ran Reset
+        out reset reply pass reject;
+      let quiet := bswStopGate V R lit bad eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys cpu run regs
+        same Entry Pending Fetch CS CR4 Stopped yes diff test set complete get kernel policy;
+      let step := bswMapGate V R lit bad eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys region vm same;
+      let swap := fun (next ram : V) (low : slot one start size (plus ram start) (Empty next) (Low next))
+          (high : slot three limit (sat top limit) (plus ram limit) (Low next) (Both next)) =>
+        bswReplaceGate V R lit bad eq lt plus sat wrap mul band bor bxor shl shr
+          quot rem read8 read16 read32 read64 write8 write16 write32 write64 map vm ram limit top same
+          (Old next) (High next) (Empty next) (Low next) (Both next) yes diff (mapped next)
+          (step one z z z (Old next) (High next) (delLow next))
+          (step three z z z (High next) (Empty next) (delHigh next))
+          (step one start size (plus ram start) (Empty next) (Low next) low)
+          (step three limit (sat top limit) (plus ram limit) (Low next) (Both next) high);
+      let restore := fun (next old fresh : V) (save : move old ptr n (Both next) (Saved next))
+          (load : move ptr fresh n (Saved next) (Loaded next)) =>
+        bswSegmentsGate V R lit bad eq lt plus sat wrap mul band bor bxor shl shr
+          quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy sys cpu regs old fresh same
+          (Both next) (Saved next) (Loaded next) (Cleared next) (Restored next) save load (clear next) (put next);
+      BankExchangeChecked V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 stop replace segments
+        s regs segA segB cpu run owner vm limit top a b same Entry Stopped Neutral VM Limit Select
+        Old Both Restored Published quiet root vmfd begin ceiling choice invalid left right
+        (swap z a lowA highA) (swap one b lowB highB)
+        (restore z segB segA saveB loadA) (restore one segA segB saveA loadB) publish success

@@ -1,0 +1,30 @@
+import PortWord
+
+# Each stage is an arbitrary predicate. The rule for a store grants no
+# other write and can only advance to the specified next stage.
+def BankWrite (V R : Type1) (write : V -> V -> V -> R -> R) (ptr off value : V)
+    (Before After : R -> Prop) : Prop :=
+  forall (rest : R), After rest -> Before (write ptr off value rest)
+
+# A caller can spend a slot operation only with a continuation safe for
+# EVERY result. On the expected status it may advance one stage. On any
+# other status its only terminal is the failure return, with no retry.
+def BankReply (V R : Type1) (same : V -> V -> Prop) (eq : V -> V -> R -> R -> R)
+    (wanted : V) (failed : R) (After : R -> Prop) (k : V -> R) : Prop :=
+  forall (rc : V) (Q : R -> Prop), PortSplit V R same eq Q ->
+    (same rc wanted -> forall (next : R), After next -> Q next) ->
+    (PortNot (same rc wanted) -> Q failed) -> Q (k rc)
+
+def BankGate (V R : Type1) (same : V -> V -> Prop) (eq : V -> V -> R -> R -> R)
+    (wanted : V) (failed : R) (Before After : R -> Prop) (op : (V -> R) -> R) : Prop :=
+  forall (k : V -> R), BankReply V R same eq wanted failed After k -> Before (op k)
+
+theorem bankGuard (V R : Type1) (same : V -> V -> Prop) (eq : V -> V -> R -> R -> R)
+    (wanted : V) (failed : R) (Before After : R -> Prop) (op : (V -> R) -> R)
+    (step : BankGate V R same eq wanted failed Before After op) (next : R) (safe : After next) :
+    Before (op (fun (rc : V) => eq rc wanted next failed)) :=
+  step (fun (rc : V) => eq rc wanted next failed)
+    (fun (rc : V) (Q : R -> Prop) (test : PortSplit V R same eq Q)
+      (pass : same rc wanted -> forall (r : R), After r -> Q r)
+      (stop : PortNot (same rc wanted) -> Q failed) =>
+      test rc wanted next failed (fun (ok : same rc wanted) => pass ok next safe) stop)

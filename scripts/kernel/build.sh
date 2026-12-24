@@ -30,12 +30,19 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == d86d4d8fda4a3f446935fb605c8b47b3dec7b9726df2038c7f0296c063d74878 ]] || {
+  [[ ${evidence%% *} == 05e636c572fdc87e20d24240b27d65831cb20c0b51943910bdb95fe253bcfb2d ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
   # Pin the entire work gate, including the models and all its adapters.
   work=$(sha256sum -- "$src/check-model.sh")
-  [[ $work == 7f5e4f775fc03de50f1bfef567016ef886ecaf34433552ef0c068d2ebb3f5394* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
+  [[ $work == f0260375e25084f5572eae9743ed7ac7eb54ee15a71be68e645b83a7152872c9* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
+  # Seal the launcher's exact proof closure as well as the publisher.
+  # Independent roots must see the very same guest and host plans.
+  if ! launcher=$(sha256sum -- scripts/kernel/tenant/{launcher.sh,launcher.sha256} | sha256sum) ||
+     [[ ${launcher%% *} != eedd1419153a166d28350bf0e5ede24fc53c0b52448ebcd01402ee16a6d76778 ]] ||
+     ! sha256sum --strict --check --status scripts/kernel/tenant/launcher.sha256; then
+    echo 'Form Kernel: missing or changed launcher evidence' >&2; exit 1
+  fi
   # Pin the entire print proof closure and the transport, not an answer
   # computed for some previous ELF. Recheck both before publication.
   if ! printer=$(sha256sum -- scripts/kprint/inputs.sha256) ||
@@ -46,7 +53,7 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != f0b5128aa1dd339498b380db09edec2d813f36afe1e5e37f5a9af6bf5d93d3bc ]]; then
+     [[ ${adapters%% *} != a71b7c0a82b7fed7f7b214f4217ce93d6e099b0e898b45df7e0dc236ead9c5f2 ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
   # Avoid invoking the proof checker for manifests we already reject.
@@ -99,20 +106,18 @@ build_abi() (
     }
     as --64 -o "$1.o" "$1.s"
   }
-  # Verify each generated Linux .text region before first use or publication.
-  # These are claims about the generated regions. Handwritten Linux assembly
-  # and source obligations skipped by assemble_unlinked stay unverified.
-  check_systems() (
-    check_bytes linux "$@"
-    # Independent metering of the entire trusted host text, including raw
-    # Linux boundaries. This does not discharge source-level obligations.
-    local ledger=()
-    if (( $#>2 )); then ledger=(--launcher "$d/abi/form-kernel.host.model"); fi
-    TMPDIR="$d" bash "$src/check-linux-events.sh" "${ledger[@]}" "$@"
+  reference_systems() (
     if $reference; then
       cd "$root"
-      lake env lean --run scripts/kernel/CheckSystems.lean "$src" "$@"
+      lake env lean --run scripts/kernel/CheckSystems.lean "$@"
     fi
+  )
+  # Only the development builder and probes still use assemble_unlinked.
+  # Their source obligations and raw assembly remain outside this check.
+  check_systems() (
+    check_bytes linux "$@"
+    TMPDIR="$d" bash "$src/check-linux-events.sh" "$@"
+    reference_systems "$src" "$@"
   )
   if $reference; then
     (cd "$root" && lake build FormLang.Machine.FullImage FormLang.Machine.ArenaGenerated \
@@ -138,9 +143,14 @@ build_abi() (
   # Check file-backed segment boundaries independently of the symbols used
   # by Entry and Rights. Reject mismatched, writable-code or truncated images
   # before publishing the guest or the launcher.
-  assemble_unlinked Seal
-  ld -z noexecstack -o seal Seal.o
-  check_systems "$d/abi/seal" Seal
+  # Check the launcher and both standalone utilities before executing any
+  # of them. The image is only inert data until guest admission also passes.
+  bash "$src/tenant/launcher.sh" "$d/abi"
+  TMPDIR="$d" bash "$src/check-linux-events.sh" --launcher "$d/abi/form-kernel.host.work form-kernel.host.model" \
+    "$d/abi/seal" Seal "$d/abi/pack" Pack "$d/abi/form-kernel" "$(<launcher/roots)"
+  reference_systems "$d/abi/launcher/q" "$d/abi/seal" Seal "$d/abi/pack" Pack \
+    "$d/abi/form-kernel" "$(<launcher/roots)"
+  sha256sum --strict --check --status launcher/products.sha256
   ro=$(nm -n kernel | awk '$3 == "__fk_ro" {print $1}')
   rw=$(nm -n kernel | awk '$3 == "__fk_rw" {print $1}')
   [[ $ro =~ ^[0-9A-Fa-f]+$ && $rw =~ ^[0-9A-Fa-f]+$ ]]
@@ -159,23 +169,7 @@ build_abi() (
   TMPDIR="$d" bash "$src/check-model.sh" form-kernel.elf form-kernel.work form-kernel.model
   map_seal=$(sha256sum -- form-kernel.model)
   TMPDIR="$d" bash "$root/scripts/kprint/check.sh" form-kernel.elf
-  assemble_unlinked Pack
-  assemble_unlinked Run
-  assemble_unlinked Bind
-  assemble_unlinked Tree
-  assemble_unlinked Watch
-  assemble_unlinked Monitor
-  assemble_unlinked Rtc
-  assemble_unlinked Console
-  assemble_unlinked Burst
-  assemble_unlinked Stream
-  assemble_unlinked Relay
-  assemble_unlinked Vcpu
-  objcopy --redefine-sym _start=sealStart Seal.o SealLib.o
-  ld -z noexecstack -o pack Pack.o
-  objcopy --redefine-sym _start=packStart Pack.o PackLib.o
-  ld -z noexecstack -o form-kernel Run.o Bind.o Tree.o Watch.o Monitor.o Rtc.o Console.o Burst.o Stream.o Relay.o Vcpu.o SealLib.o PackLib.o
-  linux=("$d/abi/pack" Pack "$d/abi/form-kernel" Run,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack)
+  linux=()
   probes=(Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe AlarmProbe CpuTimerProbe
     ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RouteProbe WordProbe
     LeafProbe RollbackProbe CloseProbe AccountProbe DemandProbe RunProbe FaultProbe
@@ -194,7 +188,7 @@ build_abi() (
   # admission before publishing any result from this invocation.
   bash "$src/fip/build.sh" --os "$d/abi"
   bash "$src/tenant/build.sh" "$d/abi"
-  native=$(sha256sum -- form-kernel form-kernel.host.model form-tenant form-tenant.work form-tenant.model form-fip form-fip.work form-fip.model form-os)
+  native=$(sha256sum -- form-kernel form-kernel.host.work form-kernel.host.model form-tenant form-tenant.work form-tenant.model form-fip form-fip.work form-fip.model form-os)
   # Do this last. No guest bytes are run above. Form compares the .s
   # files given to as, the guest sources, the linked file and every
   # generated proof again after all its checker processes have exited.
@@ -204,13 +198,16 @@ build_abi() (
      $(sha256sum -- form-kernel.model) == "$map_seal" ]] || {
     echo 'Form Kernel: linked image, work report or executable model changed' >&2; exit 1;
   }
-  [[ $(sha256sum -- form-kernel form-kernel.host.model form-tenant form-tenant.work form-tenant.model form-fip form-fip.work form-fip.model form-os) == "$native" ]] || {
+  [[ $(sha256sum -- form-kernel form-kernel.host.work form-kernel.host.model form-tenant form-tenant.work form-tenant.model form-fip form-fip.work form-fip.model form-os) == "$native" ]] || {
     echo 'Form Kernel: host launcher or native OS changed' >&2; exit 1;
   }
   TMPDIR="$d" ./form-os check
+  sha256sum --strict --check --status launcher/products.sha256 || {
+    echo 'Form Kernel: launcher, supervisor or utility changed' >&2; exit 1;
+  }
   # Publish the seal last: a partial update cannot be mistaken for a
   # coherent Form OS image by the old or the new adapter.
-  for name in seal pack Build "${probes[@]}" form-tenant form-tenant.work form-tenant.model form-fip form-fip.work form-fip.model form-kernel.work form-kernel.model form-kernel.elf form-kernel form-kernel.host.model form-os; do
+  for name in seal pack Build "${probes[@]}" form-tenant form-tenant.work form-tenant.model form-fip form-fip.work form-fip.model form-kernel.work form-kernel.model form-kernel.elf form-kernel form-kernel.host.work form-kernel.host.model form-os; do
     mv -T "$name" "$root/.lake/serverless/$name"
   done
 )

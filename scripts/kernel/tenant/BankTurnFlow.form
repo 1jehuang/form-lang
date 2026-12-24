@@ -1,0 +1,87 @@
+import PortWord
+
+# The scheduler uses only the outgoing owner and the host's closed mask.
+def Plan_bankNext (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner closed : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let three := lit 0x3;
+  let bad := ret three;
+  let stop := eq closed three (ret two) bad;
+  let lone := eq closed one (ret one) (eq closed two (ret z) stop);
+  lt one owner bad (eq closed z (ret (bxor owner one)) lone)
+
+# Failed and closed are sticky. Only the current owner's bit is added.
+def Plan_bankRetire (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (status finish : V -> (V -> R) -> R) (next : V -> V -> (V -> R) -> R)
+    (state owner code : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bit := shl one owner;
+  let closed := lit 0x50;
+  let failed := lit 0x58;
+  let bad := ret (lit 0x3);
+  let choose := fun (m : V) => next owner m ret;
+  read64 state closed (fun (mask : V) =>
+    let retired := bor mask bit;
+    let after := choose retired;
+    let fail := read64 state failed (fun (f : V) => write64 state failed (bor f bit) after);
+    let close := fun (c : V) => write64 state closed retired (eq c one after fail);
+    let endPort := fun (c : V) => finish owner (fun (rc : V) => eq rc one (close c) bad);
+    let handle := fun (c : V) => eq c z (choose mask) (endPort c);
+    let check := status owner (fun (rc : V) => eq rc (lit 0x2) (handle (lit 0x7f)) (handle code));
+    eq (band mask bit) z check bad)
+
+def Plan_bankDrain (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pump status : V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> R) (state : V) : R :=
+  again (lit 0x1388)
+
+# The only live slot at the back edge is the host's remaining poll budget.
+def Plan_bankDrain_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pump status : V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> R) (state remaining : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let retry := again (sat remaining one);
+  let wait := sys z z one z (lit 0x7) (fun (rc : V) =>
+    eq rc z retry (eq rc (lit 0xfffffffffffffffc) retry (ret (lit 0x101))));
+  let report := fun (f : V) => ret (plus f one);
+  let check := fun (a b : V) =>
+    let peer := fun (f : V) => eq b z (report f) (report (bor f (lit 0x2)));
+    let done := read64 state (lit 0x58) (fun (f : V) => eq a z (peer f) (peer (bor f one)));
+    eq remaining z done (eq a one wait (eq b one wait done));
+  pump z (fun (ignored : V) => pump one (fun (ignored : V) =>
+    status z (fun (a : V) => status one (check a))))
+
+def Plan_bankRotate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (retire : V -> V -> (V -> R) -> R) (exchange : V -> V -> V -> (V -> R) -> R)
+    (reset : V -> V -> (V -> R) -> R) (drain : (V -> R) -> R) (cpu run owner code : V) : R :=
+  let one := lit 0x1;
+  let ok := ret (lit 0x0);
+  let bad := ret (lit 0x101);
+  let clean := reset cpu code (fun (rc : V) => eq rc one ok bad);
+  let change := exchange cpu run owner (fun (rc : V) => eq rc one clean bad);
+  let choose := fun (n : V) => eq n (lit 0x2) (drain ret) (lt one n bad (eq n owner ok change));
+  lt (lit 0x100) code bad (retire owner code choose)

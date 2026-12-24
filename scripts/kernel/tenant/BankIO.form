@@ -1,0 +1,117 @@
+import BankABI
+import BankIOLaw
+system implements BanksProfile
+
+# Dedicated paired run, diagnostic debugcon can only carry the supervisor's
+# four byte putByte records. Never forward those records to a worker.
+proc bankDebug value
+local s state
+s = addr bankState
+state = load64 s Bank_diagnostic
+if state == 0 goto tag
+if state == 1 goto length
+if state == 2 goto high
+if state != 3 goto bad
+store64 s 0 Bank_diagnostic
+return 0
+tag:
+if value != 3 goto bad
+goto next
+length:
+if value != 1 goto bad
+goto next
+high:
+if value != 0 goto bad
+next:
+state = state + 1
+store64 s state Bank_diagnostic
+return 0
+bad:
+return 257
+end
+
+# Commands name the operation, never a RAM address or an owner. Reject
+# every noncanonical burst, including a pointer into the other windows.
+# Global KVM failure=257, resume=0, launch status=1+per-owner failure mask.
+proc bankData owner base cmd
+local box tag n ok
+box = base + 0x16f000
+ok = call portStatus owner
+if ok == 2 goto failed
+if cmd == 0x16f000 goto send
+# FIONREAD is a single command, not another read size or a guest pointer.
+if cmd == 0xf1100000 goto query
+if cmd < 0xf1000000 goto bad
+if cmd > 0xf1001000 goto bad
+n = cmd - 0xf1000000
+ok = call portRead owner box n
+goto check
+query:
+ok = call portCount owner box
+goto check
+send:
+tag = load8 box
+if tag == 0 goto bad
+if tag > 2 goto bad
+n = load16 box 1
+if n == 0 goto bad
+if n > 16384 goto bad
+box = box + 3
+ok = call portEmit owner tag box n
+check:
+if ok != 1 goto bad
+call portPump owner
+return 0
+failed:
+# A stopped receiver cannot be allowed to stall its peer. Do not touch
+# closed descriptors. Report EIO or POLLERR until the next scheduler cut.
+if cmd == 0x16f000 goto ignored
+if cmd == 0xf1100000 goto ioFail
+if cmd == 0xf1000000 goto pollFail
+if cmd < 0xf1000000 goto bad
+if cmd > 0xf1001000 goto bad
+ioFail:
+store64 box 0xfffffffffffffffb
+ignored:
+return 0
+pollFail:
+store64 box 8
+return 0
+bad:
+return 257
+end
+
+proc bankBurst cpu run cmd
+local s armed owner base rc
+s = addr bankState
+rc = load64 s Bank_diagnostic
+if rc != 0 goto bad
+armed = load64 s Bank_armed
+if armed == 0 goto seed
+if armed != 1 goto bad
+owner = load64 s Bank_owner
+if owner > 1 goto bad
+call portPump 0
+call portPump 1
+if cmd < 0xf0000000 goto data
+if cmd > 0xf0000100 goto data
+cmd = cmd - 0xf0000000
+rc = call bankRotate cpu run owner cmd
+return rc
+data:
+if owner == 0 goto first
+base = load64 s Bank_right
+rc = call bankData owner base cmd
+return rc
+first:
+base = load64 s Bank_left
+rc = call bankData owner base cmd
+return rc
+seed:
+if cmd != 0xf2000000 goto bad
+rc = call bankSeed cpu run
+if rc != 1 goto bad
+return 0
+bad:
+return 257
+end

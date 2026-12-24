@@ -1,0 +1,90 @@
+import BankABI
+import BankCleanLaw
+system implements BanksProfile
+
+# These disjoint BSS records begin with all bits clear. Nothing writes
+# bankBlank. No writable KVM mapping uses these host buffers as backing.
+space bankBlank 262144
+space bankGeneral 144
+space bankFloat 416
+
+# Discard all departing stack bytes, including dead frames, stack padding
+# and the saved CPL3 registers. Reconstruct ONLY the nine public links and
+# constant pointers live at the OUT. The scheduler must restore the next
+# user's entire private task frame before the single possible user return.
+proc bankRebuild ram
+local base blank sp
+base = ram + 0x12d000
+blank = addr bankBlank
+call bankCopy base blank 0x40000
+base = ram + 0x122050
+store64 base 0
+sp = ram + 0x16ce28
+store64 sp 0x116d38
+store64 sp 0x16d000 40
+store64 sp 0x16cec0 56
+store64 sp 0x1169b1 64
+store64 sp 0x16cf50 144
+store64 sp 0x16cf40 152
+store64 sp 0x1014cb 160
+store64 sp 0x16cf50 272
+store64 sp 0x1004bd 288
+return 1
+end
+
+# Discard all old GPRs including the fast-return provenance r12..r15.
+# A cross-owner return must take the checked IRET path, never SYSRET.
+# No OSXSAVE. KVM_SET_FPU loads canonical x87, MMX, XMM and MXCSR.
+proc bankScalars cpu
+local g f rc
+g = addr bankGeneral
+store64 g 0x16ce28 48
+store64 g 0x16ce60 56
+store64 g 0x1005c5 128
+store64 g 2 136
+rc = call runSys cpu 0x4090ae82 g 0 16
+if rc != 0 goto bad
+f = addr bankFloat
+store16 f 0x37f 128
+store32 f 0x1f80 408
+rc = call runSys cpu 0x41a0ae8d f 0 16
+if rc != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# A user interrupt can leave SS null, unlike SYSCALL. Reinstall the
+# public CPL0 GDT descriptors. Do not disturb the just-restored bank's
+# DS, ES, FS, GS, the neutral CR3 or pending timer state.
+proc bankControl cpu
+local regs rc
+regs = addr bankRegisters
+store64 regs 0
+store64 regs 0x010b0008ffffffff 8
+store64 regs 0x0000000101010000 16
+store64 regs 0 120
+store64 regs 0x01030010ffffffff 128
+store64 regs 0x0000000100010100 136
+rc = call runSys cpu 0x4138ae84 regs 0 16
+return rc
+end
+
+# An installed owner is NOT a grant to resume. There are no wire or VM
+# operations between a successful bankExchange and this fail-closed gate.
+proc bankReset cpu code
+local s ram ok
+s = addr bankState
+ram = load64 s Bank_left
+ok = call bankPoint cpu ram code
+if ok != 1 goto bad
+ok = call bankRebuild ram
+if ok != 1 goto bad
+ok = call bankScalars cpu
+if ok != 1 goto bad
+ok = call bankControl cpu
+if ok != 0 goto bad
+return 1
+bad:
+return 0
+end

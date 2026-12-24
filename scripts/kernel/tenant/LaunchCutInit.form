@@ -1,0 +1,81 @@
+import PortLaw
+import LaunchCutRules
+
+# Link to the checked Port plan and its existing portArmTogether theorem.
+# No rule for opening unrelated descriptors before validation or for
+# publishing any single isolated handle or a second budget.
+def lcInitCall (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (validate : (V -> R) -> R) (a b ao ae bo be cap : V) (k : V -> R) : R :=
+  Plan_portInit V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    validate a b ao ae bo be cap
+
+def LCInitGrants (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (read64 : V -> V -> (V -> R) -> R) (write64 : V -> V -> V -> R -> R)
+    (validate : (V -> R) -> R) (a b ao ae bo be cap : V)
+    (same less : V -> V -> Prop) (Start Ready : R -> Prop) (T : Prop) : Prop :=
+  let z := lit lc0x0;
+  let one := lit lc0x1;
+  let deny := ret (lit lc0x7e);
+  let set := fun (p : V) => write64 p z one;
+  let credit := fun (r : R) => write64 a (lit lc0x8) cap (write64 b (lit lc0x8) cap
+    (set ao (set ae (set bo (set be (set a (set b r)))))));
+  forall (before : PortSplit V R same eq Start) (limit : PortSplit V R less lt Start)
+    (after : PortSplit V R same eq Ready) (bound : PortSplit V R less lt Ready)
+    (reject : Start deny)
+    (phase : LCUse V R Start (fun (v : V) => Start) (read64 a z))
+    (probe : LCUse V R Start (fun (v : V) => Start) validate)
+    (arm : forall (state rc : V), PortNot (same cap z) -> PortNot (less (lit lc0x40000000) cap) ->
+      same state z -> same rc one -> LCWrite R Start Ready credit), T
+
+def LCInitSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (validate : (V -> R) -> R) (a b ao ae bo be cap : V) (same less : V -> V -> Prop) (Start Ready : R -> Prop)
+    (yes : same (lit lc0x1) (lit lc0x1)) (no : PortNot (same (lit lc0x0) (lit lc0x1))),
+    LCInitGrants V R lit ret eq lt read64 write64 validate a b ao ae bo be cap same less Start Ready
+      (LCConfirm V R same less eq lt (ret (lit lc0x7e)) (lit lc0x1) Start Ready
+        (lcInitCall V R lit eq lt plus sat wrap mul band bor bxor shl shr
+          quot rem read8 read16 read32 read64 write8 write16 write32 write64
+          validate a b ao ae bo be cap))
+
+theorem lcInitChecked : LCInitSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (validate : (V -> R) -> R) (a b ao ae bo be cap : V) (same less : V -> V -> Prop) (Start Ready : R -> Prop)
+    (yes : same (lit lc0x1) (lit lc0x1)) (no : PortNot (same (lit lc0x0) (lit lc0x1))) =>
+  let z := lit lc0x0;
+  let one := lit lc0x1;
+  let deny := ret (lit lc0x7e);
+  let set := fun (p : V) => write64 p z one;
+  let credit := fun (r : R) => write64 a (lit lc0x8) cap (write64 b (lit lc0x8) cap
+    (set ao (set ae (set bo (set be (set a (set b r)))))));
+  fun (before : PortSplit V R same eq Start) (limit : PortSplit V R less lt Start)
+    (after : PortSplit V R same eq Ready) (bound : PortSplit V R less lt Ready)
+    (reject : Start deny)
+    (phase : LCUse V R Start (fun (v : V) => Start) (read64 a z))
+    (probe : LCUse V R Start (fun (v : V) => Start) validate)
+    (arm : forall (state rc : V), PortNot (same cap z) -> PortNot (less (lit lc0x40000000) cap) ->
+      same state z -> same rc one -> LCWrite R Start Ready credit)
+    (k : V -> R) (reply : LCReply V R same less eq lt deny (fun (v : V) => same v one) (fun (v : V) => Ready) k) =>
+    let fail := reply z Start before limit
+      (fun (h : same z one) (r : R) (safe : Ready r) => no h (Start r))
+      (fun (h : PortNot (same z one)) => reject);
+    let pass := reply one Ready after bound
+      (fun (h : same one one) (r : R) (safe : Ready r) => safe)
+      (fun (h : PortNot (same one one)) => h yes (Ready deny));
+    portArmTogether V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 validate a b ao ae bo be cap same less Start
+      before limit fail phase probe (fun (state rc : V) (positive : PortNot (same cap z))
+        (fit : PortNot (less (lit lc0x40000000) cap)) (fresh : same state z) (ok : same rc one) =>
+        arm state rc positive fit fresh ok (k one) pass)

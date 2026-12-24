@@ -1,0 +1,180 @@
+import BankDataTraceCore
+import PortQueueLaw
+import PortDriveLaw
+
+# The copy starts at head+used only after both the byte-credit and ring
+# bounds in the real portPut. The commit writes back to that same pair.
+theorem bdtPut (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> V -> (V -> R) -> R) (account q src n : V)
+    (same less : V -> V -> Prop) (P : R -> Prop) (pure : forall (v : V), P (ret v))
+    (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+    (live : bdtStep V R P (read64 account (lit bdtZero))) (phase : bdtStep V R P (read64 q (lit bdtZero)))
+    (fault : bdtStep V R P (read64 account (lit bdtSixteen))) (funds : bdtStep V R P (read64 account (lit bdtEight)))
+    (head : bdtStep V R P (read64 q (lit bdtEight))) (used : bdtStep V R P (read64 q (lit bdtSixteen)))
+    (mark : bdtStore R P (write64 account (lit bdtSixteen) (lit bdtOne)))
+    (debit : forall (v : V), bdtStore R P (write64 account (lit bdtEight) v))
+    (commit : forall (v : V), bdtStore R P (write64 q (lit bdtSixteen) v))
+    (append : forall (h u : V), PortNot (same n (lit bdtZero)) -> PortNot (less (lit bdtEmitMax) n) ->
+      less h (lit bdtCapacity) -> PortNot (less (sat (lit bdtCapacity) n) u) ->
+      bdtStep V R P (copy q (plus h u) src n)) :
+    P (Plan_portPut V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy account q src n) :=
+  let z := lit bdtZero;
+  let one := lit bdtOne;
+  let cap := lit bdtCapacity;
+  let ok := ret one;
+  portBoundedDebit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy account q src n
+    same less P (fun (c u : V) => P) test bound (pure z) (pure one) (mark ok (pure one))
+    live phase fault funds head used
+    (fun (a b f c h u : V) (k : V -> R) (nz : PortNot (same n z)) (fit : PortNot (less (lit bdtEmitMax) n))
+      (valid : PortNot (same src z)) (aa : same a one) (bb : same b one) (good : same f z)
+      (credit : PortNot (less c n)) (inside : less h cap) (space : PortNot (less (sat cap n) u)) =>
+      append h u nz fit inside space k)
+    (fun (c u : V) => commit (plus u n) (write64 account (lit bdtEight) (sat c n) ok) (debit (sat c n) ok (pure one)))
+
+# Flush issues either a prefix ending exactly at the ring edge, or the
+# entire bounded pending slice. Neither case grants arbitrary writes.
+theorem bdtFlush (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (q fd : V)
+    (same less : V -> V -> Prop) (P : R -> Prop) (pure : forall (v : V), P (ret v))
+    (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+    (used : bdtStep V R P (read64 q (lit bdtSixteen))) (phase : bdtStep V R P (read64 q (lit bdtZero)))
+    (head : bdtStep V R P (read64 q (lit bdtEight)))
+    (move : forall (v : V), bdtStore R P (write64 q (lit bdtEight) v))
+    (shrink : forall (v : V), bdtStore R P (write64 q (lit bdtSixteen) v))
+    (edge : forall (h : V), less h (lit bdtCapacity) -> bdtStep V R P
+      (sys fd (plus (plus q (lit bdtData)) h) (sat (lit bdtCapacity) h) (lit bdtZero) (lit bdtOne)))
+    (slice : forall (h u : V), less h (lit bdtCapacity) -> PortNot (same u (lit bdtZero)) ->
+      PortNot (less (lit bdtCapacity) u) -> PortNot (less (sat (lit bdtCapacity) h) u) ->
+      bdtStep V R P (sys fd (plus (plus q (lit bdtData)) h) u (lit bdtZero) (lit bdtOne))) :
+    P (Plan_portFlush V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys q fd) :=
+  let z := lit bdtZero;
+  let one := lit bdtOne;
+  let cap := lit bdtCapacity;
+  let ok := ret one;
+  portGuardedWrite V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys q fd
+    same less P (fun (u h n v : V) => P) test bound (pure one) (pure z) used phase head
+    (fun (u p h : V) (k : V -> R) (nz : PortNot (same u z)) (fit : PortNot (less cap u))
+      (open : same p one) (inside : less h cap) (wraps : less (sat cap h) u) => edge h inside k)
+    (fun (u p h : V) (k : V -> R) (nz : PortNot (same u z)) (fit : PortNot (less cap u))
+      (open : same p one) (inside : less h cap) (room : PortNot (less (sat cap h) u)) => slice h u inside nz fit room k)
+    (fun (u h n v : V) => test) (fun (u h n v : V) => bound)
+    (fun (u h n v : V) (again : same v (lit bdtAgain)) => pure one)
+    (fun (u h n v : V) (intr : same v (lit bdtIntr)) => pure one)
+    (fun (u h n v : V) (zero : same v z) => pure z) (fun (u h n v : V) (over : less n v) => pure z)
+    (fun (u h n v : V) (nz : PortNot (same v z)) (fit : PortNot (less n v)) =>
+      move (band (plus h v) (lit bdtMask)) (write64 q (lit bdtSixteen) (sat u v) ok) (shrink (sat u v) ok (pure one)))
+
+theorem bdtClose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (a handle fd : V)
+    (same : V -> V -> Prop) (P : R -> Prop) (pure : forall (v : V), P (ret v)) (test : PortSplit V R same eq P)
+    (phase : bdtStep V R P (read64 handle (lit bdtZero)))
+    (consume : bdtStore R P (write64 handle (lit bdtZero) (lit bdtTwo)))
+    (mark : bdtStore R P (write64 a (lit bdtSixteen) (lit bdtOne)))
+    (close : bdtStep V R P (sys fd (lit bdtZero) (lit bdtZero) (lit bdtZero) (lit bdtThree))) :
+    P (Plan_portClose V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys a handle fd) :=
+  let z := lit bdtZero;
+  let one := lit bdtOne;
+  portConsumeOnce V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys a handle fd
+    same P (fun (v : V) => P) test (pure one) phase
+    (fun (p : V) (k : V -> R) (open : same p one) (next : forall (x : V), P (k x)) =>
+      consume (sys fd z z z (lit bdtThree) k) (close k next))
+    (fun (v : V) => test) (fun (v : V) (ok : same v z) => pure one)
+    (fun (v : V) (fail : PortNot (same v z)) => mark (ret one) (pure one))
+
+theorem bdtFinish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (close : V -> V -> V -> (V -> R) -> R) (a q fd : V)
+    (same : V -> V -> Prop) (P : R -> Prop) (pure : forall (v : V), P (ret v)) (test : PortSplit V R same eq P)
+    (used : bdtStep V R P (read64 q (lit bdtSixteen))) (stop : bdtStep V R P (close a q fd)) :
+    P (Plan_portFinish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 close a q fd) :=
+  let one := lit bdtOne;
+  portDrainFirst V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 close a q fd
+    same P test (pure one) used (fun (u : V) (empty : same u (lit bdtZero)) =>
+      stop (fun (v : V) => ret one) (fun (v : V) => pure one))
+
+# The full fault path of portCycle, including input close and both output
+# closes, is checked too. Neither the flush nor close results choose fds.
+theorem bdtCycle (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flush : V -> V -> (V -> R) -> R) (finish close : V -> V -> V -> (V -> R) -> R)
+    (a out err input output error : V)
+    (same : V -> V -> Prop) (P : R -> Prop) (pure : forall (v : V), P (ret v)) (test : PortSplit V R same eq P)
+    (phase : bdtStep V R P (read64 a (lit bdtZero))) (fault : bdtStep V R P (read64 a (lit bdtSixteen)))
+    (mark : bdtStore R P (write64 a (lit bdtSixteen) (lit bdtOne)))
+    (send : bdtStep V R P (flush out output)) (report : bdtStep V R P (flush err error))
+    (endOut : bdtStep V R P (finish a out output)) (endErr : bdtStep V R P (finish a err error))
+    (closeIn : bdtStep V R P (close a a input)) (closeOut : bdtStep V R P (close a out output))
+    (closeErr : bdtStep V R P (close a err error)) :
+    P (Plan_portCycle V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 flush finish close a out err input output error) :=
+  let z := lit bdtZero;
+  let one := lit bdtOne;
+  let ok := ret one;
+  let last := fun (v : V) => ok;
+  let second := fun (v : V) => close a err error last;
+  let first := fun (v : V) => close a out output second;
+  let all := close a a input first;
+  let stop := write64 a (lit bdtSixteen) one all;
+  let stopped := mark all (closeIn first (fun (i : V) => closeOut second
+    (fun (o : V) => closeErr last (fun (e : V) => pure one))));
+  let check := fun (f : V) => eq f z ok stop;
+  let done := fun (v : V) => read64 a (lit bdtSixteen) check;
+  let drain := endOut (fun (v : V) => finish a err error done) (fun (v : V) => endErr done
+    (fun (w : V) => fault check (fun (f : V) => bdtBoth V R P same eq test f z ok stop (pure one) stopped)));
+  portSingleSweep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 flush finish close a out err input output error
+    same P (fun (p : V) => P) (fun (p f : V) => P) (fun (p x : V) => P) (fun (p x y : V) => P)
+    phase (fun (p : V) => test) (fun (p : V) (cold : same p z) => pure z)
+    (fun (p : V) (k : V -> R) (live : PortNot (same p z)) => fault k)
+    (fun (p f : V) => test) (fun (p f : V) (bad : PortNot (same f z)) => stopped)
+    (fun (p f : V) (k : V -> R) (healthy : same f z) => send k) (fun (p x : V) => report)
+    (fun (p x y : V) => test) (fun (p x y : V) (bad : same (band x y) z) => stopped)
+    (fun (p x y : V) (good : PortNot (same (band x y) z)) (live : same p one) => pure one)
+    (fun (p x y : V) (good : PortNot (same (band x y) z)) (ended : PortNot (same p one)) => drain)
+
+theorem bdtInfo (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) (a out err : V)
+    (same : V -> V -> Prop) (P : R -> Prop) (pure : forall (v : V), P (ret v)) (test : PortSplit V R same eq P)
+    (phase : bdtStep V R P (read64 a (lit bdtZero))) (fault : bdtStep V R P (read64 a (lit bdtSixteen)))
+    (stdout : bdtStep V R P (read64 out (lit bdtSixteen))) (stderr : bdtStep V R P (read64 err (lit bdtSixteen))) :
+    P (Plan_portInfo V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 a out err) :=
+  let z := lit bdtZero;
+  let one := lit bdtOne;
+  let two := lit bdtTwo;
+  let bad := ret two;
+  let decide := bdtBoth V R P same eq test;
+  portObserveOnly V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 a out err P
+    (fun (r : R) (h : P r) => phase (fun (p : V) => eq p z bad r) (fun (p : V) => decide p z bad r (pure two) h))
+    (fun (r : R) (h : P r) => fault (fun (f : V) => eq f z r bad) (fun (f : V) => decide f z r bad h (pure two)))
+    stdout stderr (fun (x y : V) => decide (bor x y) z (ret z) (ret one) (pure z) (pure one))

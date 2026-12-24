@@ -1,0 +1,120 @@
+import BankABI
+import BankCpuLaw
+system implements BanksProfile
+
+# One vCPU. Only the interval DS,ES,FS,GS needs banking here: user GPRs,
+# flags, FXSAVE64, TLS bases and live task state are saved in the guest.
+# Never install CS, SS, control registers or pending interrupts from a peer.
+space bankRegisters 312
+space bankSegmentsA 96
+space bankSegmentsB 96
+
+# An IO exit does not by itself complete the OUT instruction. Finish it
+# with immediate_exit set before inspecting or modifying vCPU state. Only
+# -EINTR is accepted, with no guest instruction between completion and save.
+proc bankStop cpu run regs
+local rc
+store8 run 1 1
+rc = call runSys cpu 0xae80 0 0 16
+store8 run 0 1
+if rc != 0xfffffffffffffffc goto bad
+rc = call runSys cpu 0x8138ae83 regs 0 16
+if rc != 0 goto bad
+rc = load16 regs BankSeg_selector
+if rc != 8 goto bad
+rc = load64 regs BankRegs_cr4
+if rc != 0x630 goto bad
+return 1
+bad:
+return 0
+end
+
+# Before any user starts, the initialized portion of the public template
+# consists of the banked low globals and the allocation prefix above the
+# read-only module. The unallocated tail stays anonymous and zero-filled.
+proc bankSeed cpu run
+local s a b limit top from to n endp regs ok
+s = addr bankState
+ok = load64 s Bank_armed
+if ok != 0 goto bad
+a = load64 s Bank_left
+if a == 0 goto bad
+b = load64 s Bank_right
+limit = load64 s Bank_limit
+top = load64 s Bank_top
+regs = addr bankRegisters
+ok = call bankStop cpu run regs
+if ok != 1 goto bad
+from = a + 0x16d000
+to = b + 0x16d000
+endp = load64 from BankGuest_frontier
+if endp < limit goto bad
+if endp > top goto bad
+n = endp & 4095
+if n != 0 goto bad
+n = load64 from BankGuest_ceiling
+if n != top goto bad
+n = load64 from BankGuest_paired
+if n != 1 goto bad
+call bankCopy to from 0x293000
+from = a + limit
+to = b + limit
+n = endp - limit
+call bankCopy to from n
+from = regs + BankSeg_ds
+to = addr bankSegmentsB
+call bankCopy to from 96
+store64 s 1 Bank_armed
+return 1
+bad:
+return 0
+end
+
+# Store outgoing selectors separately, install the incoming four and
+# clear the last fault address. The boot page tables, TSS and interrupt
+# gates remain live. PCID and PGE are off and CR3 names bootRoot.
+proc bankSegments cpu regs old fresh
+local ptr rc
+ptr = regs + BankSeg_ds
+call bankCopy old ptr 96
+call bankCopy ptr fresh 96
+store64 regs 0 BankRegs_cr2
+rc = call runSys cpu 0x4138ae84 regs 0 16
+return rc
+end
+
+# Caller has selected the other live bank. Publish the new owner ONLY
+# after both private windows and the selector image have been installed.
+proc bankExchange cpu run owner
+local s regs vm ram limit top ok old fresh next
+s = addr bankState
+regs = addr bankRegisters
+ok = call bankStop cpu run regs
+if ok != 1 goto bad
+ok = load64 regs BankRegs_cr3
+if ok != 0x124000 goto bad
+vm = load64 s Bank_vm
+limit = load64 s Bank_limit
+top = load64 s Bank_top
+if owner == 0 goto toB
+if owner != 1 goto bad
+ram = load64 s Bank_left
+old = addr bankSegmentsB
+fresh = addr bankSegmentsA
+next = 0
+goto exchange
+toB:
+ram = load64 s Bank_right
+old = addr bankSegmentsA
+fresh = addr bankSegmentsB
+next = 1
+exchange:
+ok = call bankReplace vm ram limit top
+if ok != 1 goto bad
+ok = call bankSegments cpu regs old fresh
+if ok != 0 goto bad
+store64 s next Bank_owner
+return 1
+bad:
+return 0
+end

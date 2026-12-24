@@ -1,0 +1,122 @@
+import BankDataTraceCore
+import PortFlow
+import PortCountFlow
+
+# Inline the five actual endpoint selectors into the actual mailbox. At each
+# call the caller's continuation is the callee's return argument. All five
+# use the same account and queue symbols, not guest-selected capabilities.
+def bdtDispatch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (info bytes : V -> V -> V -> (V -> R) -> R)
+    (take put : V -> V -> V -> V -> (V -> R) -> R)
+    (cycle : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (a b ao ae bo be owner base cmd : V) : R :=
+  let status := fun (who : V) (k : V -> R) =>
+    Plan_portStatus V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 info a b ao ae bo be who;
+  let read := fun (who box n : V) (k : V -> R) =>
+    Plan_portRead V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 take a b who box n;
+  let count := fun (who box : V) (k : V -> R) =>
+    Plan_portCount V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 bytes a b who box;
+  let emit := fun (who tag ptr n : V) (k : V -> R) =>
+    Plan_portEmit V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 put a b ao ae bo be who tag ptr n;
+  let pump := fun (who : V) (k : V -> R) =>
+    Plan_portPump V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 cycle a b ao ae bo be who;
+  Plan_bankData V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 status read count emit pump owner base cmd
+
+# Source relates the selected account to its input descriptor. Stream
+# relates a selected ring to its output descriptor. These are arbitrary
+# capability predicates, so each active arm needs its exact fixed symbols.
+theorem bdtRouted (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (info bytes : V -> V -> V -> (V -> R) -> R)
+    (take put : V -> V -> V -> V -> (V -> R) -> R)
+    (cycle : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (a b ao ae bo be owner base cmd : V) (same less source stream : V -> V -> Prop) (P : R -> Prop)
+    (pure : forall (v : V), P (ret v)) (test : PortSplit V R same eq P) (bound : PortSplit V R less lt P)
+    (inA : same owner (lit bdtZero) -> source a (lit bdtZero)) (inB : same owner (lit bdtOne) -> source b (lit bdtThree))
+    (outA : same owner (lit bdtZero) -> stream ao (lit bdtOne)) (errA : same owner (lit bdtZero) -> stream ae (lit bdtFive))
+    (outB : same owner (lit bdtOne) -> stream bo (lit bdtFour)) (errB : same owner (lit bdtOne) -> stream be (lit bdtSix))
+    (header : bdtStep V R P (read8 (plus base (lit bdtOffset)) (lit bdtZero)))
+    (length : bdtStep V R P (read16 (plus base (lit bdtOffset)) (lit bdtOne)))
+    (io : bdtStore R P (write64 (plus base (lit bdtOffset)) (lit bdtZero) (lit bdtEio)))
+    (err : bdtStore R P (write64 (plus base (lit bdtOffset)) (lit bdtZero) (lit bdtEight)))
+    (inspect : forall (x o e i f g : V), source x i -> stream o f -> stream e g -> bdtStep V R P (info x o e))
+    (sweep : forall (x o e i f g : V), source x i -> stream o f -> stream e g -> bdtStep V R P (cycle x o e i f g))
+    (query : forall (x i : V), source x i -> same cmd (lit bdtQuery) -> bdtStep V R P (bytes x i (plus base (lit bdtOffset))))
+    (input : forall (x i : V), source x i -> PortNot (less cmd (lit bdtPoll)) -> PortNot (less (lit bdtTop) cmd) ->
+      bdtStep V R P (take x i (plus base (lit bdtOffset)) (sat cmd (lit bdtPoll))))
+    (output : forall (x q i f n : V), source x i -> stream q f ->
+      PortNot (same n (lit bdtZero)) -> PortNot (less (lit bdtEmitMax) n) ->
+      bdtStep V R P (put x q (plus (plus base (lit bdtOffset)) (lit bdtThree)) n)) :
+    P (bdtDispatch V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 info bytes take put cycle a b ao ae bo be owner base cmd) :=
+  let z := lit bdtZero;
+  let one := lit bdtOne;
+  let two := lit bdtTwo;
+  let three := lit bdtThree;
+  let four := lit bdtFour;
+  let five := lit bdtFive;
+  let six := lit bdtSix;
+  let box := plus base (lit bdtOffset);
+  let ptr := plus box three;
+  let low := lit bdtPoll;
+  let high := lit bdtTop;
+  let size := sat cmd low;
+  let select := fun (l r denied : R) (first : same owner z -> P l) (second : same owner one -> P r) (bad : P denied) =>
+    test owner z l (eq owner one r denied) first (fun (right : PortNot (same owner z)) =>
+      test owner one r denied second (fun (invalid : PortNot (same owner one)) => bad));
+  let status := fun (who : V) (k : V -> R) =>
+    Plan_portStatus V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 info a b ao ae bo be who;
+  let read := fun (who box n : V) (k : V -> R) =>
+    Plan_portRead V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 take a b who box n;
+  let count := fun (who box : V) (k : V -> R) =>
+    Plan_portCount V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 bytes a b who box;
+  let emit := fun (who tag ptr n : V) (k : V -> R) =>
+    Plan_portEmit V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 put a b ao ae bo be who tag ptr n;
+  let pump := fun (who : V) (k : V -> R) =>
+    Plan_portPump V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 cycle a b ao ae bo be who;
+  bdtMailbox V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 status read count emit pump owner base cmd
+    same less P pure test bound
+    (fun (k : V -> R) (next : forall (v : V), P (k v)) => select (info a ao ae k) (info b bo be k) (k two)
+      (fun (h : same owner z) => inspect a ao ae z one five (inA h) (outA h) (errA h) k next)
+      (fun (h : same owner one) => inspect b bo be three four six (inB h) (outB h) (errB h) k next) (next two))
+    (fun (k : V -> R) (next : forall (v : V), P (k v)) => select (cycle a ao ae z one five k) (cycle b bo be three four six k) (k z)
+      (fun (h : same owner z) => sweep a ao ae z one five (inA h) (outA h) (errA h) k next)
+      (fun (h : same owner one) => sweep b bo be three four six (inB h) (outB h) (errB h) k next) (next z))
+    header length io err
+    (fun (ask : same cmd (lit bdtQuery)) (k : V -> R) (next : forall (v : V), P (k v)) =>
+      select (bytes a z box k) (bytes b three box k) (k z)
+        (fun (h : same owner z) => query a z (inA h) ask k next)
+        (fun (h : same owner one) => query b three (inB h) ask k next) (next z))
+    (fun (lo : PortNot (less cmd low)) (hi : PortNot (less high cmd)) (k : V -> R) (next : forall (v : V), P (k v)) =>
+      select (take a z box size k) (take b three box size k) (k z)
+        (fun (h : same owner z) => input a z (inA h) lo hi k next)
+        (fun (h : same owner one) => input b three (inB h) lo hi k next) (next z))
+    (fun (tag n : V) (valid : PortNot (same tag z)) (known : PortNot (less two tag))
+      (nz : PortNot (same n z)) (fit : PortNot (less (lit bdtEmitMax) n)) (k : V -> R) (next : forall (v : V), P (k v)) =>
+      let route := fun (x o e : V) => eq tag one (put x o ptr n k) (eq tag two (put x e ptr n k) (k z));
+      let safe := fun (x o e i f g : V) (src : source x i) (out : stream o f) (error : stream e g) =>
+        let decide := bdtBoth V R P same eq test;
+        decide tag one (put x o ptr n k) (eq tag two (put x e ptr n k) (k z)) (output x o i f n src out nz fit k next)
+          (decide tag two (put x e ptr n k) (k z) (output x e i g n src error nz fit k next) (next z));
+      select (route a ao ae) (route b bo be) (k z)
+        (fun (h : same owner z) => safe a ao ae z one five (inA h) (outA h) (errA h))
+        (fun (h : same owner one) => safe b bo be three four six (inB h) (outB h) (errB h)) (next z))

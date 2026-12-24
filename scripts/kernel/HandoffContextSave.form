@@ -1,0 +1,177 @@
+import HandoffContextOps
+import AdapterFlow
+
+# Publish only process state, even for a non-last thread exit. The source
+# word and block projections are the current bank, not the previous contents
+# of the destination. The executable pointer uses the actual execPath plan.
+def HCPublishLaw : Prop :=
+  forall (V B A : Type1),
+  let R := HCView V B A;
+  forall (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (heap ns signals files arena leader : V)
+    (word : V -> V -> V) (block : V -> V -> B)
+    (pushHeap : HCLocal R (hcHeap V B A (block heap (lit 0x18)))
+      (hcCopy V R copy (plus leader (lit 0x400)) heap (lit 0x18)))
+    (pushCwd : HCLocal R (hcCwd V B A (block (plus ns (lit 0x18)) (lit 0x10)))
+      (hcCopy V R copy (plus leader (lit 0x418)) (plus ns (lit 0x18)) (lit 0x10)))
+    (getPath : HCInput V R (read64 arena (lit 0x28)) (word arena (lit 0x28)))
+    (pushPath : forall (x : V), HCLocal R (hcPath V B A x) (store leader (lit 0x428) x))
+    (pushActions : HCLocal R (hcActions V B A (block (plus signals (lit 0x40)) (lit 0x800)))
+      (hcCopy V R copy (plus leader (lit 0x800)) (plus signals (lit 0x40)) (lit 0x800)))
+    (pushFiles : HCLocal R (hcFiles V B A (block files (lit 0x1000)))
+      (hcCopy V R copy (plus leader (lit 0x1000)) files (lit 0x1000))),
+    HCSame R
+      (fun (t root fs gs : V) (tls pending frame fp oldHeap oldCwd : B)
+          (oldExe : V) (oldActions oldFiles : B) =>
+        ret (lit 0x0) t root fs gs tls pending frame fp
+          (block heap (lit 0x18)) (block (plus ns (lit 0x18)) (lit 0x10))
+          (word arena (lit 0x28)) (block (plus signals (lit 0x40)) (lit 0x800))
+          (block files (lit 0x1000)))
+      (Plan_taskPublish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 store
+        (fun (k : V -> R) => Plan_execPath V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+          quot rem read8 read16 read32 read64 write8 write16 write32 store arena)
+        copy heap ns signals files leader)
+
+theorem HCPublishChecked : HCPublishLaw :=
+  fun (V B A : Type1) =>
+  let R := HCView V B A;
+  fun (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (heap ns signals files arena leader : V)
+    (word : V -> V -> V) (block : V -> V -> B)
+    (pushHeap : HCLocal R (hcHeap V B A (block heap (lit 0x18)))
+      (hcCopy V R copy (plus leader (lit 0x400)) heap (lit 0x18)))
+    (pushCwd : HCLocal R (hcCwd V B A (block (plus ns (lit 0x18)) (lit 0x10)))
+      (hcCopy V R copy (plus leader (lit 0x418)) (plus ns (lit 0x18)) (lit 0x10)))
+    (getPath : HCInput V R (read64 arena (lit 0x28)) (word arena (lit 0x28)))
+    (pushPath : forall (x : V), HCLocal R (hcPath V B A x) (store leader (lit 0x428) x))
+    (pushActions : HCLocal R (hcActions V B A (block (plus signals (lit 0x40)) (lit 0x800)))
+      (hcCopy V R copy (plus leader (lit 0x800)) (plus signals (lit 0x40)) (lit 0x800)))
+    (pushFiles : HCLocal R (hcFiles V B A (block files (lit 0x1000)))
+      (hcCopy V R copy (plus leader (lit 0x1000)) files (lit 0x1000))) =>
+  let done := ret (lit 0x0);
+  let descriptors := hcCopy V R copy (plus leader (lit 0x1000)) files (lit 0x1000) done;
+  let dispositions := hcCopy V R copy (plus leader (lit 0x800)) (plus signals (lit 0x40)) (lit 0x800) descriptors;
+  let savePath := fun (x : V) => store leader (lit 0x428) x dispositions;
+  hcThen pushHeap (hcThen pushCwd (hcTake getPath savePath (
+    hcThen (pushPath (word arena (lit 0x28))) (hcThen pushActions (hcThen pushFiles (hcSelf R done))))))
+
+# This replaces every saved private field, then the leader's shared fields.
+# The value of leader is a load from this thread, not a caller-selected group.
+# fx 0x200 denotes the architectural 512-byte FXSAVE image, not extended
+# state beyond the kSaveFP/kLoadFP contract.
+def HCSaveLaw : Prop :=
+  forall (V B A : Type1),
+  let R := HCView V B A;
+  forall (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (getFS getGS : (V -> R) -> R) (saveFP : V -> (V -> R) -> R)
+    (tls signals frame heap ns files arena thread : V)
+    (word : V -> V -> V) (block : V -> V -> B) (fs gs : V) (fx : V -> B),
+  let leader := word thread (lit 0x10);
+  forall (owner : HCInput V R (read64 thread (lit 0x10)) leader)
+    (readFS : HCInput V R getFS fs) (readGS : HCInput V R getGS gs)
+    (pushFS : forall (x : V), HCLocal R (hcFS V B A x) (store thread (lit 0x50) x))
+    (pushGS : forall (x : V), HCLocal R (hcGS V B A x) (store thread (lit 0x58) x))
+    (pushTLS : HCLocal R (hcTLS V B A (block tls (lit 0x40)))
+      (hcCopy V R copy (plus thread (lit 0x80)) tls (lit 0x40)))
+    (pushPending : HCLocal R (hcPending V B A (block signals (lit 0x40)))
+      (hcCopy V R copy (plus thread (lit 0xc0)) signals (lit 0x40)))
+    (pushFrame : HCLocal R (hcFrame V B A (block frame (lit 0xb0)))
+      (hcCopy V R copy (plus thread (lit 0x100)) frame (lit 0xb0)))
+    (pushFP : HCLocal R (hcFP V B A (fx (lit 0x200)))
+      (hcCall V R saveFP (plus thread (lit 0x200))))
+    (pushHeap : HCLocal R (hcHeap V B A (block heap (lit 0x18)))
+      (hcCopy V R copy (plus leader (lit 0x400)) heap (lit 0x18)))
+    (pushCwd : HCLocal R (hcCwd V B A (block (plus ns (lit 0x18)) (lit 0x10)))
+      (hcCopy V R copy (plus leader (lit 0x418)) (plus ns (lit 0x18)) (lit 0x10)))
+    (getPath : HCInput V R (read64 arena (lit 0x28)) (word arena (lit 0x28)))
+    (pushPath : forall (x : V), HCLocal R (hcPath V B A x) (store leader (lit 0x428) x))
+    (pushActions : HCLocal R (hcActions V B A (block (plus signals (lit 0x40)) (lit 0x800)))
+      (hcCopy V R copy (plus leader (lit 0x800)) (plus signals (lit 0x40)) (lit 0x800)))
+    (pushFiles : HCLocal R (hcFiles V B A (block files (lit 0x1000)))
+      (hcCopy V R copy (plus leader (lit 0x1000)) files (lit 0x1000))),
+    HCSame R
+      (fun (t root oldFS oldGS : V) (oldTLS oldPending oldFrame oldFP oldHeap oldCwd : B)
+          (oldExe : V) (oldActions oldFiles : B) =>
+        ret (lit 0x0) t root fs gs (block tls (lit 0x40)) (block signals (lit 0x40))
+          (block frame (lit 0xb0)) (fx (lit 0x200))
+          (block heap (lit 0x18)) (block (plus ns (lit 0x18)) (lit 0x10))
+          (word arena (lit 0x28)) (block (plus signals (lit 0x40)) (lit 0x800))
+          (block files (lit 0x1000)))
+      (Plan_taskSave V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 store copy getFS getGS saveFP
+        (fun (g : V) (k : V -> R) => Plan_taskPublish V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+          quot rem read8 read16 read32 read64 write8 write16 write32 store
+          (fun (j : V -> R) => Plan_execPath V R lit j eq lt plus sat wrap mul band bor bxor shl shr
+            quot rem read8 read16 read32 read64 write8 write16 write32 store arena)
+          copy heap ns signals files g)
+        tls signals thread frame)
+
+theorem HCSaveChecked : HCSaveLaw :=
+  fun (V B A : Type1) =>
+  let R := HCView V B A;
+  fun (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (getFS getGS : (V -> R) -> R) (saveFP : V -> (V -> R) -> R)
+    (tls signals frame heap ns files arena thread : V)
+    (word : V -> V -> V) (block : V -> V -> B) (fs gs : V) (fx : V -> B) =>
+  let leader := word thread (lit 0x10);
+  fun (owner : HCInput V R (read64 thread (lit 0x10)) leader)
+    (readFS : HCInput V R getFS fs) (readGS : HCInput V R getGS gs)
+    (pushFS : forall (x : V), HCLocal R (hcFS V B A x) (store thread (lit 0x50) x))
+    (pushGS : forall (x : V), HCLocal R (hcGS V B A x) (store thread (lit 0x58) x))
+    (pushTLS : HCLocal R (hcTLS V B A (block tls (lit 0x40)))
+      (hcCopy V R copy (plus thread (lit 0x80)) tls (lit 0x40)))
+    (pushPending : HCLocal R (hcPending V B A (block signals (lit 0x40)))
+      (hcCopy V R copy (plus thread (lit 0xc0)) signals (lit 0x40)))
+    (pushFrame : HCLocal R (hcFrame V B A (block frame (lit 0xb0)))
+      (hcCopy V R copy (plus thread (lit 0x100)) frame (lit 0xb0)))
+    (pushFP : HCLocal R (hcFP V B A (fx (lit 0x200)))
+      (hcCall V R saveFP (plus thread (lit 0x200))))
+    (pushHeap : HCLocal R (hcHeap V B A (block heap (lit 0x18)))
+      (hcCopy V R copy (plus leader (lit 0x400)) heap (lit 0x18)))
+    (pushCwd : HCLocal R (hcCwd V B A (block (plus ns (lit 0x18)) (lit 0x10)))
+      (hcCopy V R copy (plus leader (lit 0x418)) (plus ns (lit 0x18)) (lit 0x10)))
+    (getPath : HCInput V R (read64 arena (lit 0x28)) (word arena (lit 0x28)))
+    (pushPath : forall (x : V), HCLocal R (hcPath V B A x) (store leader (lit 0x428) x))
+    (pushActions : HCLocal R (hcActions V B A (block (plus signals (lit 0x40)) (lit 0x800)))
+      (hcCopy V R copy (plus leader (lit 0x800)) (plus signals (lit 0x40)) (lit 0x800)))
+    (pushFiles : HCLocal R (hcFiles V B A (block files (lit 0x1000)))
+      (hcCopy V R copy (plus leader (lit 0x1000)) files (lit 0x1000))) =>
+  let finish := fun (ignored : V) => ret (lit 0x0);
+  let readPath := fun (k : V -> R) => Plan_execPath V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store arena;
+  let publish := fun (g : V) => Plan_taskPublish V R lit finish eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store readPath copy heap ns signals files g;
+  let fp := fun (g : V) => hcCall V R saveFP (plus thread (lit 0x200)) (publish g);
+  let registers := fun (g : V) => hcCopy V R copy (plus thread (lit 0x100)) frame (lit 0xb0) (fp g);
+  let mask := fun (g : V) => hcCopy V R copy (plus thread (lit 0xc0)) signals (lit 0x40) (registers g);
+  let localState := fun (g : V) => hcCopy V R copy (plus thread (lit 0x80)) tls (lit 0x40) (mask g);
+  let writeGS := fun (g x : V) => store thread (lit 0x58) x (localState g);
+  let writeFS := fun (g x : V) => store thread (lit 0x50) x (getGS (writeGS g));
+  let shared := HCPublishChecked V B A lit finish eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store copy heap ns signals files arena leader
+    word block pushHeap pushCwd getPath pushPath pushActions pushFiles;
+  hcTake owner (fun (g : V) => getFS (writeFS g)) (
+    hcTake readFS (writeFS leader) (hcThen (pushFS fs) (
+    hcTake readGS (writeGS leader) (hcThen (pushGS gs) (
+    hcThen pushTLS (hcThen pushPending (hcThen pushFrame (hcThen pushFP shared))))))))
