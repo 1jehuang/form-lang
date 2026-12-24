@@ -1,0 +1,283 @@
+import RootGptPlan
+system implements EfiProfile
+
+# Reflected 32-bit CRC. Caller supplies a readable n-byte span and 32-bit polynomial.
+proc gptOctet x poly
+local i bit
+i = 8
+step:
+bit = x & 1
+bit = bit * poly
+x = x >> 1
+x = x ^ bit
+i = i - 1
+if i != 0 goto step
+return x
+end
+
+proc rootCrc ptr n poly
+local crc b
+crc = 0xffffffff
+scan:
+if n == 0 goto done
+b = load8 ptr 0
+crc = crc ^ b
+crc = call gptOctet crc poly
+ptr = ptr + 1
+n = n - 1
+goto scan
+done:
+crc = crc ^ 0xffffffff
+return crc
+end
+
+# Positive multiples of four only.
+proc gptZero p n
+local x
+scan:
+x = load32 p 0
+if x != 0 goto bad
+p = p + 4
+n = n - 4
+if n != 0 goto scan
+return 1
+bad:
+return 0
+end
+
+proc gptProtect p last
+local x t
+x = load32 p 440
+if x != 0 goto bad
+x = load16 p 444
+if x != 0 goto bad
+x = load64 p 446
+if x != 0xffffffee00020000 goto bad
+x = load32 p 454
+if x != 1 goto bad
+if last < 0x100000000 goto fits
+last = 0xffffffff
+fits:
+x = load32 p 458
+if x != last goto bad
+x = load16 p 510
+if x != 0xaa55 goto bad
+t = p + 462
+x = call gptZero t 48
+return x
+bad:
+return 0
+end
+
+# Canonical UEFI 2.10 layout only. Header CRC is cleared in the scratch copy.
+proc gptHeader h here twin table last
+local x y check
+x = load64 h 0
+if x != 0x5452415020494645 goto bad
+x = load64 h 8
+if x != 0x5c00010000 goto bad
+check = load32 h 16
+store32 h 0 16
+x = call rootCrc h 92 0xedb88320
+if x != check goto bad
+x = load32 h 20
+if x != 0 goto bad
+x = load64 h 24
+if x != here goto bad
+x = load64 h 32
+if x != twin goto bad
+x = load64 h 40
+if x != 34 goto bad
+x = load64 h 48
+y = last - 33
+if x != y goto bad
+x = load64 h 56
+y = load64 h 64
+x = x | y
+if x == 0 goto bad
+x = load64 h 72
+if x != table goto bad
+x = load64 h 80
+if x != 0x8000000080 goto bad
+y = h + 92
+x = call gptZero y 420
+return x
+bad:
+return 0
+end
+
+# Compare all bytes even after both CRCs have passed.
+proc gptEqual a b n
+local x y
+scan:
+x = load64 a 0
+y = load64 b 0
+if x != y goto bad
+a = a + 8
+b = b + 8
+n = n - 8
+if n != 0 goto scan
+return 1
+bad:
+return 0
+end
+
+proc gptTables h k a b
+local x y
+x = h + 56
+y = k + 56
+x = call gptEqual x y 16
+if x == 0 goto bad
+x = call rootCrc a 16384 0xedb88320
+y = load32 h 88
+if x != y goto bad
+x = call rootCrc b 16384 0xedb88320
+y = load32 k 88
+if x != y goto bad
+x = call gptEqual a b 16384
+return x
+bad:
+return 0
+end
+
+# Compare this occupied slot with every preceding slot. Unused slots have
+# already been checked all-zero so their ending LBA is below lo.
+proc gptDistinct a p lo hi
+local x y u v
+u = p + 16
+x = load64 u 0
+y = load64 u 8
+x = x | y
+if x == 0 goto bad
+scan:
+if a == p goto done
+v = a + 16
+x = call gptEqual u v 16
+if x != 0 goto bad
+x = load64 a 40
+if x < lo goto next
+x = load64 a 32
+if hi < x goto next
+bad:
+return 0
+next:
+a = a + 128
+goto scan
+done:
+return 1
+end
+
+proc gptSelect a limit
+local p stop root esp x y lo hi ok
+p = a
+stop = a + 16384
+root = 0
+esp = 0
+scan:
+if p == stop goto done
+x = load64 p 0
+y = load64 p 8
+ok = x | y
+if ok != 0 goto used
+ok = call gptZero p 128
+if ok == 0 goto bad
+goto next
+used:
+lo = load64 p 32
+hi = load64 p 40
+if lo < 34 goto bad
+if hi < lo goto bad
+if limit < hi goto bad
+ok = call gptDistinct a p lo hi
+if ok == 0 goto bad
+ok = load64 p 48
+if ok != 0 goto bad
+if x != 0x4db1e8cd4f68bce3 goto other
+if y != 0x09b784f9cafbe796 goto next
+if root != 0 goto bad
+ok = lo & 7
+if ok != 0 goto bad
+ok = hi & 7
+if ok != 7 goto bad
+root = p
+goto next
+other:
+if x != 0x11d2f81fc12a7328 goto next
+if y != 0x3bc93ec9a0004bba goto next
+if esp != 0 goto bad
+esp = p
+next:
+p = p + 128
+goto scan
+done:
+if esp == 0 goto bad
+return root
+bad:
+return 0
+end
+
+proc gptWindow ctx off dst
+local left ok
+left = 5
+scan:
+ok = call diskRead ctx off dst
+if ok != 1 goto bad
+off = off + 4096
+dst = dst + 4096
+left = left - 1
+if left != 0 goto scan
+return 1
+bad:
+return 0
+end
+
+# Two five-page windows anchored at opposite ends. All reads finish before
+# parsing. Nothing on disk controls the locations of the requests.
+proc rootPart ctx
+local size x last front back h k a b table limit p lo hi
+size = load64 ctx 16
+if size < 40960 goto bad
+if 0x1000000000000000 < size goto bad
+x = size & 4095
+if x != 0 goto bad
+x = load64 ctx 0
+if x != size goto bad
+x = load64 ctx 8
+if x != 0 goto bad
+front = ctx + 0x70000
+back = ctx + 0x75000
+x = call gptWindow ctx 0 front
+if x == 0 goto bad
+x = size - 20480
+x = call gptWindow ctx x back
+if x == 0 goto bad
+last = size >> 9
+last = last - 1
+x = call gptProtect front last
+if x == 0 goto bad
+h = front + 512
+k = back + 19968
+x = call gptHeader h 1 last 2 last
+if x == 0 goto bad
+table = last - 32
+x = call gptHeader k last 1 table last
+if x == 0 goto bad
+a = front + 1024
+b = back + 3584
+x = call gptTables h k a b
+if x == 0 goto bad
+limit = last - 33
+p = call gptSelect a limit
+if p == 0 goto bad
+lo = load64 p 32
+hi = load64 p 40
+hi = hi - lo
+hi = hi + 1
+hi = hi << 9
+lo = lo << 9
+store64 ctx hi 0
+store64 ctx lo 8
+return 1
+bad:
+return 0
+end

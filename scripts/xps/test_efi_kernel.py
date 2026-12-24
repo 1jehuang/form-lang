@@ -48,8 +48,10 @@ class Loader(unittest.TestCase):
         app = efi.application(self.work, self.loader, bytes(1 << 20), b'X' * 512)
         payload = (self.work / 'payload.bin').read_bytes()
         text, _ = self.loader
+        self.assertEqual(payload, pack('<QQ', 512, 0x100030) + bytes(1 << 20) + sha256(b'X' * 512).digest())
+        self.assertNotIn(b'X' * 512, app)
         for pos in (0, 128, 160, 212, 296, 384, 424, 460, 512, 1024, 1400,
-                    0xe00, 0xe08, 0xe18, 0xe08 + len(payload) - 1, -512, -504, -1):
+                    efi.DATA_FILE, efi.DATA_FILE + 8, efi.DATA_FILE + 7 + len(payload), -512, -504, -1):
             with self.subTest(pos=pos):
                 bad = bytearray(app)
                 bad[pos] ^= 1
@@ -63,17 +65,17 @@ class Loader(unittest.TestCase):
     def test_twin(self):
         elf = bytearray((self.work / 'boot.elf').read_bytes())
         # Alter the actual Multiboot destination without changing code size.
-        pos = elf.index(bytes.fromhex('ba 0c 00 10 00 ff e2'), 4096, 4096 + 296)
+        pos = elf.index(bytes.fromhex('ba 0c 00 10 00 ff e2'), 4096, 4096 + efi.RAW_SIZE)
         elf[pos+1] ^= 4
         with self.assertRaisesRegex(ValueError, 'unreviewed EFI ABI'):
             efi._text(elf)
         # The machine check, not just PE equality, must catch bad lowering.
         elf[pos+1] ^= 4
-        elf[4096+296] ^= 1
+        elf[4096+efi.RAW_SIZE] ^= 1
         (self.work / 'bad.elf').write_bytes(elf)
         with self.assertRaisesRegex(RuntimeError, 'machine'):
             guest_build.run(self.work, 'bash', 'q/machine/check.sh', self.root / 'form',
-                            'linux', self.work / 'bad.elf', 'EfiEntry,EfiLoad')
+                            'linux', self.work / 'bad.elf', ','.join(efi.MODULES))
 
     def test_missing_evidence(self):
         path = self.k / 'machine/QuoteSource.awk'
@@ -86,28 +88,61 @@ class Loader(unittest.TestCase):
             path.write_bytes(saved)
 
     def test_admission(self):
-        cases = [('efiSnapshot', 'if stride < 40', 'if stride < 32'),
-                 ('efiEnd', 'key = load64 work EfiWork_key', 'key = load64 work EfiWork_bytes'),
-                 ('efiEnd', 'if status != 0 goto stop', 'if status != 0 goto enter'),
-                 ('efiLoad', 'if base > 0xb4000000', 'if base > 0xb4001000'),
-                 ('efiStage', 'module = base + 0x11000', 'module = base + 0x10000')]
-        for proc, old, new in cases:
-            with self.subTest(proc=proc, old=old), tempfile.TemporaryDirectory(dir=self.work) as tmp:
+        # A new digest is not a proof of the changed semantics. Each test
+        # reaches the specified independent procedure or cut obligation.
+        cases = [
+            ('EfiLoad', 'efiSnapshot', 'if stride < 40', 'if stride < 32'),
+            ('EfiLoad', 'efiEnd', 'key = load64 work EfiWork_key', 'key = load64 work EfiWork_bytes'),
+            ('EfiLoad', 'efiEnd', 'if status != 0 goto stop', 'if status != 0 goto enter'),
+            ('EfiLoad', 'efiEnd', 'if status == 0 goto admit', 'if status != 0 goto admit'),
+            ('EfiLoad', 'efiLoad', 'if base > 0xb4000000', 'if base > 0xb4001000'),
+            ('EfiLoad', 'efiStage', 'module = base + 0x111000', 'module = base + 0x11000'),
+            ('NvQueue', 'nvEncode', 'store32 p 2 0', 'store32 p 1 0'),
+            ('NvQueue', 'nvEncode', 'store32 p 7 48', 'store32 p 8 48'),
+            ('NvQueue', 'nvWait_poll', 'if v != phase', 'if v == phase'),
+            ('NvQueue', 'nvSubmit_start', 'phase = phase ^ 1', 'phase = phase ^ 0'),
+            ('NvController', 'nvBar', '0x00101b36', '0x00111b36'),
+            ('NvController', 'nvSize', 'if n != 9', 'if n != 12'),
+            ('NvQueue', 'nvEncode', 'store32 p 127 48', 'store32 p 128 48'),
+            ('NvQueue', 'nvEncode', 'ptr = q + 0x40000', 'ptr = q + 0x30000'),
+            ('NvController', 'nvSetup', 'if x < 4 goto bad', 'if x < 3 goto bad'),
+            ('NvController', 'nvList', 'page = ctx + 0xbf000', 'page = ctx + 0xc0000'),
+            ('NvController', 'diskWindow', 'room < bytes', 'room < 512'),
+            ('NvController', 'diskWindow', 'bytes != 65536', 'bytes != 61440'),
+            ('BtMap', 'btRead', 'if limit < size', 'if limit > size'),
+            ('BtFile', 'bfBlocks_sector', 'if x > n goto bad', 'if x < n goto bad'),
+            ('RootGpt', 'gptSelect_scan', 'if root != 0', 'if root == 0'),
+            ('RootGpt', 'rootPart', 'call gptTables h k a b', 'call gptTables h k a a'),
+            ('BtMap', 'btLeaf', 'left = count - 2', 'left = count - 3'),
+            ('BtMap', 'btLookup_scan', 'tag != kind', 'tag == kind'),
+            ('BtMap', 'btChecksum', 'actual != expected', 'actual == expected'),
+            ('BtFile', 'bfExtent', 'if x != off', 'if x == off'),
+            ('RootDigest', 'rootMatch_compare', 'if x != y goto bad', 'if x == y goto bad'),
+            ('RootBoot', 'rootLoad', 'if size != n', 'if size == n'),
+            ('RootBoot', 'rootLoad', 'if ok != 1 goto stop', 'if ok == 1 goto stop'),
+            ('RootBoot', 'rootLoad', 'if ok != 1 goto digest', 'if ok == 1 goto digest'),
+        ]
+        for name, claim, old, new in cases:
+            with self.subTest(claim=claim, old=old), tempfile.TemporaryDirectory(dir=self.work) as tmp:
                 d = Path(tmp)
-                for mod in ('EfiLoad', 'EfiLayout', 'EfiPlan', 'EfiProfile', 'Virtual', 'Frame', 'Words'):
+                for mod in (name, 'EfiProfile', *efi.DEPS):
                     shutil.copy(self.k / (mod + '.form'), d)
-                path = d / 'EfiLoad.form'
-                pin = closure(d, 'EfiLoad')
+                path = d / (name + '.form')
+                pin = closure(d, name)
+                self.assertIn(old, path.read_text())
                 path.write_text(path.read_text().replace(old, new, 1))
                 profile = d / 'EfiProfile.form'
-                profile.write_text(profile.read_text().replace(pin, closure(d, 'EfiLoad')))
-                arg = '2:' + efi.digest(profile.read_bytes()) + ' EfiEntry EfiLoad'
+                profile.write_text(profile.read_text().replace(pin, closure(d, name)))
+                arg = '2:' + efi.digest(profile.read_bytes()) + ' ' + ' '.join(efi.MODULES)
                 res = subprocess.run([self.root / 'form', '--assembly', '--architecture', arg,
-                                      path, 'test.s'], cwd=d, capture_output=True, timeout=30)
+                                      path, 'test.s'], cwd=d, capture_output=True, timeout=60)
                 self.assertNotEqual(res.returncode, 0)
-                self.assertIn(('ArchFlow_' + proc).encode(), res.stderr + res.stdout)
+                self.assertIn(('ArchFlow_' + claim + ' failed').encode(), res.stderr + res.stdout)
 
     def test_frames(self):
+        for result, name in enumerate(efi_guest.ROOT_ERRORS, 65):
+            with self.assertRaisesRegex(ValueError, 'Form root rejected: ' + name):
+                efi_guest.decode(bytes([result]), 2 * result + 1)
         banner = b'Form Kernel: x86_64\n'
         header = pack('<BH', 3, len(banner)) + banner
         finish = b'\x04\x01\x00\x00'

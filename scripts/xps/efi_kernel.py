@@ -10,12 +10,21 @@ if __package__:
 else:
     from guest_build import run
 
-PROFILE = '4d3fbc8987ca052ccd7cc77d5227d8b1f97a7b60effaf6a51f7366fc782137ae'
-MODULES = ('EfiEntry', 'EfiLoad')
-# The compiler translates the five procedures, not the hand-written ABI.
-# Pin the reviewed adapter *after* relocation, including its direct/RIP
-# targets. 0x105d+0xfa3=0x2000 is the one pointer relocated by firmware.
-ADAPTER = '5104669cb23de51cfb72e74cf1bdb07e72189e77796d6cc3969ca89ee3802bb6'
+PROFILE = '7b48d4e68b91b44eb36e123065c9140e59f0c0bc280297203b5b0d0887b97104'
+MODULES = ('EfiEntry', 'EfiLoad', 'NvQueue', 'NvController', 'RootGpt', 'BtMap', 'BtFile', 'RootDigest', 'RootBoot')
+DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiLayout', 'NvQueuePlan', 'NvPlan', 'RootGptPlan',
+        'BtMapFlow', 'BtFilePlan', 'RootDigestPlan', 'RootPlan')
+# After relocation, only the pointer at .rodata+0 must be fixed up by
+# firmware. The RIP-relative load at RVA 0x1075 targets RVA 0x8000.
+# Trust the reviewed x64 firmware and fixed PCI I/O boundary, not the
+# instructions checked by Form. The full RX bytes must agree in ELF/PE.
+ADAPTER = '81ac05223de3d5d624213caaae9457196b58f51f2fbfa2469da1e5baad164d01'
+RAW_SIZE = 413
+RX_SIZE = 25862
+RX_FILE = 0x6600
+DATA_RVA = 0x8000
+DATA_FILE = 0x6a00
+LINKED = 1717
 DATA = b'''
 .section .rodata
 .balign 8
@@ -54,12 +63,12 @@ def _inputs(root):
 def _text(elf):
     # machine/check.sh also checks the ELF layout, every translated
     # instruction and the mapping back to the source declarations.
-    require(len(elf) >= 0x2009 and elf[:6] == b'\x7fELF\x02\x01' and
+    require(len(elf) >= DATA_RVA + 9 and elf[:6] == b'\x7fELF\x02\x01' and
             unpack_from('<QQ', elf, 24) == (0x401000, 64), 'wrong EFI twin')
     require(unpack_from('<II6Q', elf, 120) ==
-            (1, 5, 4096, 0x401000, 0x401000, 2362, 2362, 4096), 'unexpected twin RX')
-    text = elf[4096:4096+2362]
-    require(digest(text[:296]) == ADAPTER, 'unreviewed EFI ABI or relocation')
+            (1, 5, 4096, 0x401000, 0x401000, RX_SIZE, RX_SIZE, 4096), 'unexpected twin RX')
+    text = elf[4096:4096+RX_SIZE]
+    require(digest(text[:RAW_SIZE]) == ADAPTER, 'unreviewed EFI ABI or relocation')
     return text
 
 
@@ -80,7 +89,12 @@ def _link(root, work, src, contract, pin, modules, dependencies, rows, tail=b'')
         output = name + '.s'
         logs[name] = run(work, root / 'form', '--assembly', '--architecture',
                          '2:' + pin + ' ' + ' '.join(modules), path, output).splitlines()
-        source.extend((work / output).read_bytes())
+        # The compiler numbers branch labels from one in each translation
+        # unit. Keep the same single RX section (and alignment) on ELF and
+        # COFF, distinguishing only procedure-local label definitions/uses.
+        unit = (work / output).read_bytes()
+        source.extend(re.sub(rb'(?m)(^| )\.L(?=[0-9]+_)',
+                             lambda m: m[1] + b'.L' + name.encode() + b'_', unit))
         # As in the normal checked FIP link, only the quotation adapter
         # needs the profile annotation stripped. Never compile this copy.
         raw = path.read_bytes()
@@ -115,9 +129,8 @@ def loader(root, work):
     # Section length cannot affect the RX region. Use a one-byte payload
     # for ELF quotation and require byte identity with the entire PE RX.
     (work / 'payload.bin').write_bytes(b'\0')
-    deps = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiLayout')
     elf, asm = _link(root, work, root / 'scripts/kernel', 'EfiProfile', PROFILE,
-                     MODULES, deps, 128, DATA)
+                     MODULES, DEPS, LINKED, DATA)
     return _text(elf), asm
 
 
@@ -173,37 +186,39 @@ def check_pe(image, text, bundle):
             unpack_from('<4sHHIIIHH', image, 120) == (b'PE\0\0', 0x8664, 3, 0, 0, 0, 240, 0x22),
             'not the x64 PE twin')
     address = 0x140000000
-    require(len(text) == 2362 and digest(text[:296]) == ADAPTER, 'unexpected EFI code')
+    require(len(text) == RX_SIZE and digest(text[:RAW_SIZE]) == ADAPTER, 'unexpected EFI code')
     n = len(bundle) + 8
     size = (n + 511) & ~511
-    reloc = 0x2000 + ((n + 4095) & ~4095)
+    reloc = DATA_RVA + ((n + 4095) & ~4095)
     require(unpack_from('<H', image, 144) == (0x20b,) and
             unpack_from('<IIIIIQII', image, 148) ==
-            (0xa00, size + 512, 0, 4096, 4096, address, 4096, 512) and
+            (RX_FILE, size + 512, 0, 4096, 4096, address, 4096, 512) and
             unpack_from('<IIIHH', image, 200) == (reloc + 4096, 1024, 0, 10, 0x8160) and
             unpack_from('<II', image, 248) == (0, 16), 'unexpected EFI load geometry')
     require(image[256:384] == bytes(40) + pack('<II', reloc, 12) + bytes(80),
             'unexpected import, fixup or directory')
-    code = (b'.text', 2362, 4096, 0xa00, 1024, 0x60000020)
-    data = (b'.rodata', n, 8192, size, 0xe00, 0x40000040)
-    fixup = (b'.reloc', 12, reloc, 512, 0xe00 + size, 0x42000040)
+    code = (b'.text', RX_SIZE, 4096, RX_FILE, 1024, 0x60000020)
+    data = (b'.rodata', n, DATA_RVA, size, DATA_FILE, 0x40000040)
+    fixup = (b'.reloc', 12, reloc, 512, DATA_FILE + size, 0x42000040)
     for i, (name, used, rva, stored, pos, flags) in enumerate((code, data, fixup)):
         require(image[384+i*40:424+i*40] == pack('<8s4I12xI', name, used, rva, stored, pos, flags),
                 f'unexpected PE section {name}')
-    require(image[504:1024] == bytes(520) and image[1024:0xe00] == text.ljust(0xa00, b'\xcc'),
+    require(image[504:1024] == bytes(520) and image[1024:DATA_FILE] == text.ljust(RX_FILE, b'\xcc'),
             'different executable bytes')
-    p = 0xe00 + size
-    require(image[0xe00:0xe08] == pack('<Q', address + 0x2008) and
-            image[0xe08:0xe00+n] == bundle and not any(image[0xe00+n:p]),
+    p = DATA_FILE + size
+    require(image[DATA_FILE:DATA_FILE+8] == pack('<Q', address + DATA_RVA + 8) and
+            image[DATA_FILE+8:DATA_FILE+n] == bundle and not any(image[DATA_FILE+n:p]),
             'payload pointer or kernel bundle drift')
-    require(image[p:] == pack('<IIHH', 0x2000, 12, 0xa000, 0) + bytes(500),
+    require(image[p:] == pack('<IIHH', DATA_RVA, 12, 0xa000, 0) + bytes(500),
             'extra or misplaced relocations')
 
 
 def application(d, checked_loader, flat, initrd):
     require(len(flat) == 0x100000 and 0 < len(initrd) <= 64 << 20, 'invalid EFI payload length')
     text, asm = checked_loader
-    bundle = pack('<QQ', len(initrd), 0x100010 + len(initrd)) + flat + initrd
+    # The ESP cannot supply the archive. After firmware exit the driver
+    # must read its exact bytes from the separate Btrfs partition.
+    bundle = pack('<QQ', len(initrd), 0x100030) + flat + sha256(initrd).digest()
     (d / 'boot.s').write_bytes(asm)
     (d / 'payload.bin').write_bytes(bundle)
     run(d, 'clang', '-target', 'x86_64-pc-win32', '-c', 'boot.s', '-o', 'boot.obj')
