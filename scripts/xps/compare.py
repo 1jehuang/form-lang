@@ -19,6 +19,10 @@ else:
 
 KEYS = ('pid uid opath_sys mount_proc mount_sysfs mount_tmpfs mount_cgroup2 self_status mounts '
         'block controllers unix_dgram uevent inet_stream newroot_dir').split()
+MAGIC = dict(proc=0x9fa0, sysfs=0x62656572, tmpfs=0x01021994, cgroup2=0x63677270)
+MOUNTS = dict(pid=1, uid=0, **{'mount_' + fs: 0 for fs in MAGIC},
+              **{call + '_' + fs: magic for fs, magic in MAGIC.items() for call in ('statfs', 'fstatfs')},
+              ids=1, status=1, mounts=1, procs=1, run=1, proc_create=-2)
 ARCH_INIT = br'''#!/bin/sh
 set -eu
 printf 'ARCH PID=%s\n' "$$"
@@ -74,17 +78,28 @@ def normalize(data):
     return re.sub(rb'\x1b\[[0-9;]*m', b'', data).replace(b'\r', b'')
 
 
-def records(data):
-    lines = [line for line in normalize(data).splitlines() if line.startswith(b'BOOT ')]
-    if len(lines) != len(KEYS) or not linux_control._TERMINAL.search(data):
+def _records(data, prefix, keys):
+    clean = normalize(data)
+    ends = list(linux_control._TERMINAL.finditer(clean))
+    lines = [line for line in clean.splitlines() if line.startswith(prefix)]
+    if (len(ends) != 1 or len(lines) != len(keys) or
+            any(line.startswith(prefix) for line in clean[ends[0].end():].splitlines())):
         raise ValueError('incomplete boot measurement')
     out = {}
-    for key, line in zip(KEYS, lines):
-        match = re.fullmatch(rb'BOOT ' + key.encode() + rb'=([0-9a-f]{16})', line)
+    for key, line in zip(keys, lines):
+        match = re.fullmatch(prefix + key.encode() + rb'=([0-9a-f]{16})', line)
         if not match:
             raise ValueError(f'wrong measurement: {key}')
         out[key] = int.from_bytes(bytes.fromhex(match[1].decode()), 'big', signed=True)
     return out
+
+
+def records(data):
+    return _records(data, b'BOOT ', KEYS)
+
+
+def mounts(data):
+    return _records(data, b'MOUNT ', MOUNTS)
 
 
 def shell(data):
@@ -111,15 +126,17 @@ def service(data):
 
 def _inputs(work, pkg):
     root = pkg.parents[1]
-    for name in ('loader', 'observer'):
+    for name in ('loader', 'observer', 'mounts'):
         (work / name).mkdir()
     loader = efi_kernel.loader(root, work / 'loader')
     observer = efi_kernel.observer(root, work / 'observer')
+    client = efi_kernel.mount_observer(root, work / 'mounts')
     flat = efi_kernel.supervisor(pkg)
     arch = arch_userspace.files()
     # Seed only directories. No positive evidence file or mock devices.
     dirs = dict.fromkeys(('/sys', '/proc', '/run', '/newroot'))
     cases = {'abi': ({'/init': observer, **dirs}, records),
+             'mounts': ({'/init': client, **dirs}, mounts),
              'arch': ({'/init': ARCH_INIT, **arch}, shell),
              'systemd': (init_files(arch), service)}
     return loader, flat, cases
@@ -141,6 +158,7 @@ def check(work, pkg):
         want = parse(linux_control.boot(linux, initrd, work))
         if ((name == 'systemd' and not want) or
                 (name == 'abi' and (want['pid'] != 1 or any(want[k] for k in KEYS[1:]))) or
+                (name == 'mounts' and want != MOUNTS) or
                 (name == 'arch' and (want['release'] != host or want['uid'] != 0))):
             raise RuntimeError(f'Linux control failed: {name} {want}')
         status, out, err, log = efi_guest.boot(work, loader, flat, initrd)
@@ -157,8 +175,8 @@ def check(work, pkg):
             failures.append(f'{name}: Form guest exited {status}')
         else:
             got = parse(out)
-            if name == 'abi':
-                failures.extend(f'{k}: Linux={want[k]} Form={got[k]}' for k in KEYS if want[k] != got[k])
+            if name in ('abi', 'mounts'):
+                failures.extend(f'{name}.{k}: Linux={want[k]} Form={got[k]}' for k in want if want[k] != got[k])
             elif (want['uid'], want['systemd']) != (got['uid'], got['systemd']):
                 failures.append('Arch init identity or systemd binary mismatch')
         result['form'] = got

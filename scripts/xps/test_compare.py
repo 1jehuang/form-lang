@@ -36,6 +36,18 @@ class Receipts(unittest.TestCase):
                     prefix + result.replace(b'42', b'1'), prefix + result[:-2]):
             self.assertFalse(compare.service(bad))
 
+    def test_mounts(self):
+        done = b'FORM CONTROL DONE\n'
+        lines = [f'MOUNT {k}={v % (1 << 64):016x}\n'.encode() for k, v in compare.MOUNTS.items()]
+        out = b''.join(lines)
+        self.assertEqual(compare.mounts(out + done), compare.MOUNTS)
+        self.assertEqual(compare.mounts(out + done)['proc_create'], -2)
+        self.assertNotEqual(compare.mounts(out.replace(b'fffffffe', b'00000000') + done), compare.MOUNTS)
+        for bad in (out, done + out, out + done * 2, out + lines[1] + done, out + done + lines[1],
+                    out.replace(lines[4], lines[3]) + done, out.replace(b'MOUNT run=', b'RUN run=') + done):
+            with self.assertRaises(ValueError):
+                compare.mounts(bad)
+
     def test_observer(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             work = Path(tmp)

@@ -131,6 +131,16 @@ def observer(root, work):
     return elf
 
 
+def mount_observer(root, work):
+    """The statx adapter, data strings and syscall plans are part of the same ELF."""
+    pin = 'c0e5ac0d3c3162bf3da0b4f5bf9fa9855e6da497478ca659fa57824f037ff0c6'
+    elf, _ = _link(root, work, Path(__file__).resolve().parent, 'MountContract', pin,
+                   ('MountEntry', 'MountProbe'), ('XpsWords', 'SleepLayout', 'MountPlans'), 341)
+    require(digest(elf) == 'd4132fb1d82f5fa1fb456d0a27589ae076d5a76a596af0eb35bf9de4be212f1a',
+            'unreviewed mount probe ELF')
+    return elf
+
+
 def supervisor(pkg):
     """Materialize exactly the normal builder's low 1 MiB supervisor, including zero BSS."""
     path = pkg / 'form-kernel.elf'
