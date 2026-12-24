@@ -49,7 +49,7 @@ def test(work, host=ROOT/'form', root=ROOT):
         for token, mutation, error in (
                 ('in0 + in1', 'in0 + in0', 'theorem sum failed'),
                 ('P -> P & P', 'P -> P & Q', 'theorem twice failed'),
-                ('first A x y', 'first A y x', 'declaration first_keeps failed type checking')):
+                ('first A x y', 'first A y x', f'{source}:12: declaration first_keeps failed type checking')):
             run(linked.replace(token, mutation), *args, error=error)
             after = output.stat()
             if (not os.path.samestat(prior, after) or prior.st_mtime_ns != after.st_mtime_ns
@@ -58,7 +58,7 @@ def test(work, host=ROOT/'form', root=ROOT):
 
         output.unlink()
         sibling.write_text('def Witness : Type := Type\n')
-        run(linked, *args, error='declaration Witness failed type checking')
+        run(linked, *args, error=f'{sibling}:1: declaration Witness failed type checking')
         if set(work.iterdir()) != {source, sibling}:
             raise AssertionError((kind, 'published a rejected import or leaked a temporary file'))
         sibling.write_text('def Witness : Type := Prop\n')

@@ -77,7 +77,7 @@ def check_surfaces(work):
         source.write_text(statement + '  by term ' + proof.replace(old, new))
         result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=120)
         if (result.returncode != 1 or result.stderr.strip() !=
-                'declaration sys_release_iff_asm failed type checking' or frame.read_bytes() != checked):
+                f'{source}:29: declaration sys_release_iff_asm failed type checking' or frame.read_bytes() != checked):
             raise AssertionError((new, result))
     print('PASS: native Sys/assembly release parity, changed output, artifact, architecture and runtime rejected')
 
