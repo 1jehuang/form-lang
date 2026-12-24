@@ -99,6 +99,8 @@ class Loader(unittest.TestCase):
             ('EfiLoad', 'efiStage', 'module = base + 0x111000', 'module = base + 0x11000'),
             ('NvQueue', 'nvEncode', 'store32 p 2 0', 'store32 p 1 0'),
             ('NvQueue', 'nvEncode', 'store32 p 7 48', 'store32 p 8 48'),
+            ('NvQueue', 'nvWait_poll', 'call efiFail 73', 'call efiFail 74'),
+            ('NvQueue', 'nvWait_poll', 'call efiFail 74', 'call efiFail 73'),
             ('NvQueue', 'nvWait_poll', 'if v != phase', 'if v == phase'),
             ('NvQueue', 'nvSubmit_start', 'phase = phase ^ 1', 'phase = phase ^ 0'),
             ('NvController', 'nvBar', '0x00101b36', '0x00111b36'),

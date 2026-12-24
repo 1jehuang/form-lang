@@ -10,7 +10,7 @@ if __package__:
 else:
     from guest_build import run
 
-PROFILE = '7b48d4e68b91b44eb36e123065c9140e59f0c0bc280297203b5b0d0887b97104'
+PROFILE = 'd52ebf2002eaa7f82558a8f0f00544afa9822dc1ff1ada0f98ad3f26c27af85f'
 MODULES = ('EfiEntry', 'EfiLoad', 'NvQueue', 'NvController', 'RootGpt', 'BtMap', 'BtFile', 'RootDigest', 'RootBoot')
 DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiLayout', 'NvQueuePlan', 'NvPlan', 'RootGptPlan',
         'BtMapFlow', 'BtFilePlan', 'RootDigestPlan', 'RootPlan')
@@ -20,11 +20,11 @@ DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiLayout', 'NvQueuePlan', 'NvP
 # instructions checked by Form. The full RX bytes must agree in ELF/PE.
 ADAPTER = '81ac05223de3d5d624213caaae9457196b58f51f2fbfa2469da1e5baad164d01'
 RAW_SIZE = 413
-RX_SIZE = 25862
+RX_SIZE = 25886
 RX_FILE = 0x6600
 DATA_RVA = 0x8000
 DATA_FILE = 0x6a00
-LINKED = 1717
+LINKED = 1719
 DATA = b'''
 .section .rodata
 .balign 8
