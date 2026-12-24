@@ -489,9 +489,9 @@ class FormKernel(unittest.TestCase):
         """Neither stale ownership nor a wrong merge may replace the checked Pages frame."""
         compiler = machine.ROOT / 'form'
         kernel = machine.ROOT / 'scripts/kernel'
-        # A single host replay took 16 CPU seconds and can exceed 30 wall
-        # seconds during concurrent kernel builds.
-        host_timeout = 60
+        # Pages now replays every peer. Allow scheduler headroom for this
+        # correctness check while qualifying the host and the guest together.
+        host_timeout = 180
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             frame = Path(tmp) / 'frame'
             subprocess.run([compiler, '--proof-frame', kernel / 'Pages.form', frame],
@@ -519,13 +519,15 @@ class FormKernel(unittest.TestCase):
                 result = subprocess.run([compiler, '--proof-frame', bad, frame], cwd=tmp,
                                         capture_output=True, timeout=host_timeout)
                 self.assertEqual(result.returncode, 1)
-                self.assertEqual(result.stderr, f'declaration {name} failed type checking\n'.encode())
+                self.assertRegex(result.stderr, rb'^' + re.escape(os.fsencode(bad)) +
+                                 rb':[1-9][0-9]*: declaration ' + name.encode() +
+                                 rb' failed type checking\n\Z')
                 self.assertTrue(frame.read_bytes() == expected, 'host Pages frame clobbered')
                 script += f'if /form --proof-frame /src/{bad.name} frame >&2; then exit 1; fi\n'
             script += '/usr/bin/cat frame\n'
-            # Four checks and a 6 MB frame took 277 s on TCG. Bound this
-            # correctness test separately from test_rejections' limit tests.
-            seconds = 600 if self.backend == '--tcg' else 60
+            # Bound full-peer replay plus all three bad proofs separately
+            # from test_rejections' limit checks. TCG runs the same workload.
+            seconds = 1800 if self.backend == '--tcg' else 180
             result = self.execute(self.artifacts / 'form-kernel', self.backend, '--memory', '1024',
                                   '--ticks', str(100 * seconds), '--wall-ms', str(1000 * seconds),
                                   '--file', '/form', compiler, '--tree', '/src', src,
@@ -533,7 +535,9 @@ class FormKernel(unittest.TestCase):
                                   '--', '/bin/sh', '-ec', script, timeout=seconds + 10)
             self.assertEqual(result.returncode, 0, result.stderr[-500:])
             for _, name, _, _ in mutations:
-                self.assertIn(f'declaration {name} failed type checking'.encode(), result.stderr)
+                self.assertRegex(result.stderr, rb'(?m)^/src/' + name.encode() +
+                                 rb'\.form:[1-9][0-9]*: declaration ' + name.encode() +
+                                 rb' failed type checking$')
             self.assertTrue(result.stdout == expected, 'guest Pages frame mismatch')
 
     def test_binary_channels(self):
