@@ -1,0 +1,65 @@
+import Words
+def Plan_efiVideoRange (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base p n mask : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let ok := ret (lit 0x1);
+  let stop := plus p n;
+  eq p z bad (eq (band p mask) z (lt stop p bad
+    (lt p (plus base (lit 0xc000000)) (lt base stop bad ok) ok)) bad)
+
+def Plan_efiVideo (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (span : V -> V -> V -> V -> (V -> R) -> R)
+    (boot base : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let valid := fun (p n mask : V) (ok : R) =>
+    span base p n mask (fun (x : V) => eq x one ok bad);
+  let aligned := fun (p n : V) => valid p n (lit 0x7);
+  let publish := fun (addr pitch w h : V) =>
+    write64 base (lit 0x58) addr (write32 base (lit 0x60) pitch
+    (write32 base (lit 0x64) w (write32 base (lit 0x68) h
+    (write64 base (lit 0x6c) (lit 0x800080808100120)
+    (write64 base (lit 0x78) (lit 0x3150474b464d5246)
+    (write32 base z (lit 0x100d) (ret one)))))));
+  let bounded := fun (p off lo hi : V) (k : V -> R) =>
+    read32 p off (fun (x : V) => lt x lo bad (lt hi x bad (k x)));
+  let geometry := fun (p addr size : V) =>
+    bounded p (lit 0x4) (lit 0x280) (lit 0x1000) (fun (w : V) =>
+    bounded p (lit 0x8) (lit 0x1e0) (lit 0x870) (fun (h : V) =>
+    bounded p (lit 0x20) w (lit 0x1000) (fun (stride : V) =>
+      let pitch := mul stride (lit 0x4);
+      lt size (mul pitch h) bad (publish addr pitch w h))));
+  let pixel := fun (p addr size : V) =>
+    read32 p z (fun (v : V) => eq v z
+      (read32 p (lit 0xc) (fun (fmt : V) => eq fmt one (geometry p addr size) bad)) bad);
+  let frame := fun (m p : V) =>
+    read64 m (lit 0x18) (fun (a : V) => eq a (lit 0x80000000)
+      (read64 m (lit 0x20) (fun (s : V) => lt (lit 0x1000000) s bad (pixel p a s))) bad);
+  let info := fun (m : V) => read64 m (lit 0x8) (fun (p : V) =>
+    read64 m (lit 0x10) (fun (n : V) => lt n (lit 0x24) bad
+      (valid p n (lit 0x3) (frame m p))));
+  let current := fun (m : V) => aligned m (lit 0x28)
+    (read32 m z (fun (count : V) => read32 m (lit 0x4) (fun (i : V) =>
+      lt i count (info m) bad)));
+  let found := read64 base (lit 0xc10) (fun (g : V) =>
+    aligned g (lit 0x20) (read64 g (lit 0x18) current));
+  let locate := fun (f : V) => valid f one z
+    (write64 base (lit 0xc00) (lit 0x4a3823dc9042a9de)
+    (write64 base (lit 0xc08) (lit 0x6a5180d0de7afb96)
+    (write64 base (lit 0xc10) z (invoke f (plus base (lit 0xc00)) z
+      (plus base (lit 0xc10)) z z (fun (s : V) => eq s z found bad)))));
+  let service := aligned boot (lit 0x148) (read32 boot (lit 0xc) (fun (n : V) =>
+    lt n (lit 0x148) bad (read64 boot (lit 0x140) locate)));
+  lt base (lit 0x400000) bad (lt (lit 0x74000000) base bad
+    (eq (band base (lit 0xfff)) z service bad))

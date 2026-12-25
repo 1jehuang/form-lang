@@ -27,7 +27,7 @@ SOCKETS = dict(pid=1, uid=0, names=1, data=1, reuse=1, path=1, netlink=1, event=
 DEVICES = dict(pid=1, uid=0, proc=1, link=1, sys=1, dev=1, shm=1, run=1, cgroup=1, stale=1)
 NOTICES = dict(pid=1, uid=0, signalfd=1, inotify=1)
 ROUTES = dict(pid=1, uid=0, flags=1, strict=1, packet=1, cred=1, short=1,
-              dup=1, nest=1, edge=1, close=1, rearm=1, move=1, delete=1, mount=1)
+              dup=1, nest=1, edge=1, close=1, rearm=1, move=1, delete=1, mount=1, frame=0)
 TTY = dict(pid=1, uid=0, open=1, legacy=1, extended=1, window=1, bounds=1, null=1)
 LOCKS = dict(pid=1, uid=0, soft=8388608, hard=8388608, mmap=1, badflags=1, onfault=1,
              touch=1, locked=1, unlock=1, unaligned=1, invalidate=1, unlockall=1, munmap=1)
@@ -289,6 +289,29 @@ def service(data, *, challenge=None):
                 clean.index(manager) < clean.index(target) < clean.index(first))
 
 
+def check_display(work, linux, loader, flat, initrd, archive):
+    # Same exact binary and archive as the headless test. Demand both an
+    # independent scanout and the guest's fd, ioctl and copy receipts.
+    reference, reference_screen = linux_control.boot_display(linux, initrd, work, expanded=archive)
+    expected = routes(reference)
+    if expected != {**ROUTES, 'frame': 1}:
+        raise RuntimeError(f'Linux display control failed: {expected}')
+    code, output, err, log, screen = efi_guest.boot_display(
+        work, loader, flat, initrd, expanded=archive)
+    actual = routes(output)
+    failures = []
+    if code or err or actual != expected:
+        failures.append('display: guest framebuffer ABI or readback mismatch')
+    if screen != reference_screen:
+        failures.append('display: VGA geometry or visible test pattern mismatch')
+    result = dict(cmdline=boot_volume.DISPLAY_CMDLINE, initrd_sha256=efi_kernel.digest(initrd),
+                  linux=expected, linux_scanout=reference_screen, form=actual,
+                  form_scanout=screen, form_exit=code)
+    if failures:
+        result['guest_tail'] = normalize(output + err + log)[-768:].decode(errors='replace')
+    return result, failures
+
+
 def check_root(work, linux, loader, flat, files):
     # The same Btrfs bytes, including a new challenge on @, in three separate
     # GPTs. Linux has built-in virtio-blk. Also test Form with emulated NVMe.
@@ -386,6 +409,9 @@ def check(work, pkg):
         result['form'] = got
         if got is None or (name == 'systemd' and not got):
             result['guest_tail'] = normalize(out + err + log)[-768:].decode(errors='replace')
+        if name == 'routes':
+            results['display'], errors = check_display(work, linux, loader, flat, initrd, archive)
+            failures.extend(errors)
     results['disk_root'], errors = check_root(work, linux, loader, flat, cases['systemd'][0])
     failures.extend(errors)
     for path in images:

@@ -150,8 +150,13 @@ class ConsoleNode(unittest.TestCase):
              '0x314942414d524f46', '0x324942414d524f46'),
             ('SysBoot', '0x21b6 p 0 0\ngoto registered', '0x2180 p 0 0\ngoto registered',
              '0x21b6) systemDev', '0x2180) systemDev'),
-            ('SysBoot', '0x2180', '0x21b6', '0x2180', '0x21b6'),
-            ('SysBoot', '0x2180 p 0 0', '0x2180 p 0 1', '0x2180) systemDev z z', '0x2180) systemDev z (lit 0x1)'),
+            ('SysBoot', 'restricted:\nv = call nsAdd p 0x2180', 'restricted:\nv = call nsAdd p 0x21b6',
+             '0x2180) systemDev', '0x21b6) systemDev'),
+            ('SysBoot', 'restricted:\nv = call nsAdd p 0x2180 p 0 0', 'restricted:\nv = call nsAdd p 0x2180 p 0 1',
+             '0x2180) systemDev z z', '0x2180) systemDev z (lit 0x1)'),
+            ('SysBoot', 'p = addr fbPath\nv = call nsAdd p 0x2180', 'p = addr fbPath\nv = call nsAdd p 0x21b6',
+             '0x2180) fbPath', '0x21b6) fbPath'),
+            ('SysDev', 'return 0x1d00', 'return 0x501', 'ret (lit 0x1d00)', 'ret (lit 0x501)'),
             ('SysDev', 'return 0x500', 'return 0x501', 'ret (lit 0x500)', 'ret (lit 0x501)'),
             ('SysDev', '0x501', '0x500', '0x501', '0x500'),
         ))
@@ -166,6 +171,10 @@ class ConsoleNode(unittest.TestCase):
              '0x314942414d524f46', '0x324942414d524f46'),
             ('PtySource', 'fdInstall num node flags 1', 'fdInstall num node flags 2',
              'node flags (lit 0x1) ret', 'node flags (lit 0x2) ret'),
+            ('PtySource', 'h == p goto framebuffer', 'h == node goto framebuffer',
+             'eq h4 fbPath', 'eq h4 node'),
+            ('PtySource', 'p != 0 goto denied', 'p != 1 goto denied',
+             'eq fbUid (lit 0x0)', 'eq fbUid (lit 0x1)'),
             ('PtySource', 'h == p goto systemDev', 'h == node goto systemDev',
              'eq h4 ttySystem', 'eq h4 node'),
             ('PtySource', 'v != 0 goto denied', 'v != 1 goto denied',
@@ -176,8 +185,8 @@ class ConsoleNode(unittest.TestCase):
              'eq fd num', 'eq fd flags'),
             ('PtySource', 'p == 0 goto missing', 'p == 1 goto missing',
              'eq desc (lit 0x0)', 'eq desc (lit 0x1)'),
-            ('PtySource', 'store64 p 2 8', 'store64 p 1 8',
-             'write64 desc (lit 0x8) (lit 0x2)', 'write64 desc (lit 0x8) (lit 0x1)'),
+            ('PtySource', 'store64 p output 8', 'store64 p 1 8',
+             'write64 desc (lit 0x8) output', 'write64 desc (lit 0x8) (lit 0x1)'),
         ))
 
     def repinned(self, module, cases):

@@ -174,6 +174,10 @@ class Receipts(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, 'wrong boot'):
                             efi._work('RouteContract', parts, report)
                         parts.append((directory / 'checked/WatchProbe.s').read_bytes())
+                        with self.assertRaisesRegex(ValueError, 'wrong boot'):
+                            efi._work('RouteContract', parts, report)
+                        parts.append((directory / 'checked/FrameProbe.s').read_bytes())
+                        efi._work('RouteContract', parts, report)
                     # Changing one opcode, deleting the syscall effect or moving
                     # the exported adapter must all invalidate the linked witness.
                     export = f'raw {entry} module=1 pc='.encode()
@@ -213,6 +217,9 @@ class Receipts(unittest.TestCase):
                 ('Route', 'WatchProbe', '18446744073709551605', '18446744073709551604', 'watchDup'),
                 ('Route', 'WatchProbe', 'r != 80', 'r != 81', 'watchMove'),
                 ('Route', 'WatchProbe', 'watchReady ep fd 10', 'watchReady ep fd 2', 'watchMount'),
+                ('Route', 'FrameProbe', 'w < 640', 'w < 639', 'frameCheck'),
+                ('Route', 'FrameProbe', 'off + 128', 'off + 124', 'frameCard_rowLoop'),
+                ('Route', 'FrameProbe', 'v = 224 - i', 'v = 225 - i', 'frameFill_pixel'),
                 ('Group', 'GroupProbe', 'busyCode = 0 -% 16', 'busyCode = 0 -% 2', 'observe'),
                 ('Group', 'GroupProbe', 'fd text 1 0', 'fd text 0 0', 'migrate'),
                 ('Runtime', 'RuntimeProbe', 'fetch path b 38', 'fetch path a 38', 'identity'),
@@ -230,17 +237,17 @@ class Receipts(unittest.TestCase):
                                      'SleepLayout', 'XpsWords'):
                             shutil.copy(src / (name + '.form'), stage)
                     if stem == 'Route':
-                        for name in ('WatchPlans.form', 'WatchProbe.form'):
+                        for name in ('WatchPlans.form', 'WatchProbe.form', 'FramePlans.form', 'FrameProbe.form'):
                             shutil.copy(src / name, stage)
                     item = stage / (file + '.form')
                     item.write_text(item.read_text().replace(old, new))
                     profile = stage / (stem + 'Contract.form')
-                    module = 'WatchProbe' if file == 'WatchProbe' else stem + 'Probe'
+                    module = file if file in ('WatchProbe', 'FrameProbe') else stem + 'Probe'
                     profile.write_text(profile.read_text().replace(closure(src, module),
                                                                   closure(stage, module)))
                     pin = '2:' + efi.digest(profile.read_bytes()) + f' {stem}Entry {stem}Probe'
                     if stem == 'Route':
-                        pin += ' WatchProbe'
+                        pin += ' WatchProbe FrameProbe'
                     res = subprocess.run([root / 'form', '--assembly', '--architecture', pin,
                                           module + '.form', 'bad.s'], cwd=d, capture_output=True, timeout=30)
                     self.assertNotEqual(res.returncode, 0)

@@ -120,6 +120,8 @@ if kind == 15 goto queueClose
 if kind == 24 goto postClose
 if kind == 25 goto nlClose
 if kind == 16 goto udpClose
+# fb0 cursor is not an event object.
+if kind == 26 goto done
 if kind == 17 goto done
 if kind == 18 goto done
 if kind < 5 goto done
@@ -450,7 +452,12 @@ if count >= FD_SIGN goto invalid
 if count <= limit goto single
 count = limit
 single:
+# Keep device selection in this frame even under asynchronous I/O.
+if kind == 26 goto pixels
 result = call fdTransfer desc buf count writing pos
+return result
+pixels:
+result = call fbIO desc buf count writing pos
 return result
 vector:
 # Never split one datagram into one packet per vector.
@@ -491,7 +498,13 @@ count = limit - total
 if tmp >= count goto part
 count = tmp
 part:
+tmp = load64 desc 24
+if tmp == 26 goto frameVec
 result = call fdTransfer desc base count writing pos
+goto progress
+frameVec:
+result = call fbIO desc base count writing pos
+progress:
 if result >= FD_SIGN goto failed
 total = total + result
 if result < count goto done
@@ -792,6 +805,7 @@ closefile:
 call fdAssign num 0 0
 return 0
 syncfile:
+if kind == 26 goto invalid
 if kind == 23 goto invalid
 if kind == 22 goto invalid
 if kind == 1 goto invalid
@@ -800,6 +814,7 @@ if node == 0 goto invalid
 result = call volumeSync
 return result
 truncate:
+if kind == 26 goto invalid
 if kind == 23 goto invalid
 if kind == 22 goto invalid
 if kind == 1 goto invalid
@@ -817,6 +832,8 @@ resized:
 return result
 seek:
 # Linux signalfd and inotify noop_llseek never expose private state.
+# fb0 has a canonical zero-size node and an ordinary cursor.
+if kind == 26 goto fileSeek
 if kind == 22 goto procSeek
 if kind == 12 goto zero
 if kind == 14 goto zero
@@ -827,6 +844,7 @@ if kind >= 5 goto pipe
 if kind == 1 goto pipe
 if kind == 2 goto pipe
 if kind != 0 goto zero
+fileSeek:
 c = c & 0xffffffff
 if c == 0 goto absolute
 if c == 1 goto relative
@@ -858,11 +876,12 @@ result = 0 -% 29
 return result
 controlIO:
 b = b & 0xffffffff
-if b == 0x80086601 goto inodeFlags
-if b == 0x40086602 goto inodeFlags
 if b == 0x5421 goto nonblocking
 if b == 0x5450 goto closeOnExec
 if b == 0x5451 goto closeOnExec
+if kind == 26 goto framebuffer
+if b == 0x80086601 goto inodeFlags
+if b == 0x40086602 goto inodeFlags
 if kind == 13 goto processControl
 if kind == 20 goto ttyControl
 if kind == 21 goto ttyControl
@@ -897,6 +916,9 @@ tmp = call userOk c 4 1
 if tmp == 0 goto fault
 store32 c result
 return 0
+framebuffer:
+result = call fbInfo b c
+return result
 inodeFlags:
 result = call attrCtl desc b c
 return result

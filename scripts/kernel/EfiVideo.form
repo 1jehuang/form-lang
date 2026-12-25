@@ -1,0 +1,86 @@
+import EfiVideoPlan
+system implements EfiProfile
+# Nonempty firmware span outside arena, given bounded base.
+proc efiVideoRange base p n mask
+local x stop top
+if p == 0 goto bad
+x = p & mask
+if x != 0 goto bad
+stop = p + n
+if stop < p goto bad
+top = base + 0xc000000
+if p >= top goto good
+if base < stop goto bad
+good:
+return 1
+bad:
+return 0
+end
+
+# UEFI 2.11 x64 §12.9.2. Assume stable readable records and firmware ABI.
+proc efiVideo boot base
+local x fn guid slot gop mode info len bar size width height stride pitch bytes
+if base < 0x400000 goto bad
+if base > 0x74000000 goto bad
+x = base & 4095
+if x != 0 goto bad
+x = call efiVideoRange base boot 328 7
+if x != 1 goto bad
+x = load32 boot 12
+if x < 328 goto bad
+fn = load64 boot 320
+# x64 function entry points need not have data-pointer alignment.
+x = call efiVideoRange base fn 1 0
+if x != 1 goto bad
+store64 base 0x4a3823dc9042a9de 3072
+store64 base 0x6a5180d0de7afb96 3080
+store64 base 0 3088
+guid = base + 3072
+slot = base + 3088
+x = call efiInvoke fn guid 0 slot 0 0
+if x != 0 goto bad
+gop = load64 base 3088
+x = call efiVideoRange base gop 32 7
+if x != 1 goto bad
+mode = load64 gop 24
+x = call efiVideoRange base mode 40 7
+if x != 1 goto bad
+len = load32 mode
+x = load32 mode 4
+if x >= len goto bad
+info = load64 mode 8
+len = load64 mode 16
+if len < 36 goto bad
+x = call efiVideoRange base info len 3
+if x != 1 goto bad
+bar = load64 mode 24
+if bar != 0x80000000 goto bad
+size = load64 mode 32
+if size > 0x1000000 goto bad
+x = load32 info
+if x != 0 goto bad
+x = load32 info 12
+if x != 1 goto bad
+width = load32 info 4
+if width < 640 goto bad
+if width > 4096 goto bad
+height = load32 info 8
+if height < 480 goto bad
+if height > 2160 goto bad
+stride = load32 info 32
+if stride < width goto bad
+if stride > 4096 goto bad
+pitch = stride * 4
+bytes = pitch * height
+if size < bytes goto bad
+store64 base bar 88
+store32 base pitch 96
+store32 base width 100
+store32 base height 104
+store64 base 0x0800080808100120 108
+store64 base 0x3150474b464d5246 120
+store32 base 4109
+return 1
+bad:
+return 0
+end

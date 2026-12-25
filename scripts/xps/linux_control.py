@@ -9,11 +9,13 @@ import tempfile
 import time
 
 if __package__:
+    from . import scanout
     from .guest_build import run
-    from .boot_volume import CMDLINE as _CMDLINE, NVME, ROOT_OPTIONS, VIRTIO, _gpt, populate
+    from .boot_volume import CMDLINE as _CMDLINE, DISPLAY_CMDLINE, NVME, ROOT_OPTIONS, VIRTIO, _gpt, populate
 else:
+    import scanout
     from guest_build import run
-    from boot_volume import CMDLINE as _CMDLINE, NVME, ROOT_OPTIONS, VIRTIO, _gpt, populate
+    from boot_volume import CMDLINE as _CMDLINE, DISPLAY_CMDLINE, NVME, ROOT_OPTIONS, VIRTIO, _gpt, populate
 
 _LIMIT = 64 << 20
 _KERNEL = Path('/usr/lib/modules') / os.uname().release / 'vmlinuz'
@@ -172,12 +174,18 @@ def boot(kernel: Path, initrd: bytes, work: Path, *, expanded=None) -> bytes:
     return _launch(kernel, work, initrd, None)
 
 
+def boot_display(kernel, initrd, work, *, expanded):
+    if not _paired(work, initrd, expanded):
+        raise ValueError('different compressed display fixture')
+    return _launch(kernel, work, initrd, None, display=True)
+
+
 def boot_root(kernel, work, tree):
     """No initramfs. This Linux package has built-in virtio-blk and Btrfs."""
     return _launch(kernel, work, None, tree)
 
 
-def _boot_evidence(output, direct):
+def _boot_evidence(output, direct, *, display=False):
     if (b'BdsDxe: starting Boot' not in output or b'efi: EFI v' not in output or
             b'Linux version ' + os.uname().release.encode() + b' ' not in output):
         raise RuntimeError('missing matching Linux version or EFI evidence')
@@ -189,13 +197,14 @@ def _boot_evidence(output, direct):
                 b'Run /init as init process' in output):
             raise RuntimeError('missing direct Btrfs /sbin/init evidence')
     else:
-        entry = b'Kernel command line: initrd=\\initramfs-linux.img ' + _CMDLINE.encode()
+        options = DISPLAY_CMDLINE if display else _CMDLINE
+        entry = b'Kernel command line: initrd=\\initramfs-linux.img ' + options.encode()
         if (b'/NVMe(' not in output or entry not in output or b'Freeing initrd memory:' not in output
                 or b'Run /init as init process' not in output):
             raise RuntimeError('missing NVMe, boot entry, ramdisk or /init evidence')
 
 
-def _launch(kernel, work, initrd, tree):
+def _launch(kernel, work, initrd, tree, *, display=False):
     if kernel != _KERNEL or kernel.is_symlink() or not kernel.is_file():
         raise ValueError(f'expected installed {_KERNEL}')
     with tempfile.TemporaryDirectory(dir=work) as tmp:
@@ -205,14 +214,23 @@ def _launch(kernel, work, initrd, tree):
             raise ValueError('invalid kernel size')
         if tree is None:
             _gpt(Path(tmp) / 'nvme.raw')
-            populate(Path(tmp), image, initrd)
+            populate(Path(tmp), image, initrd, display=display)
         else:
             tree.populate(Path(tmp), image)
         cmd = ['/usr/bin/qemu-system-x86_64', '-no-user-config', '-nodefaults',
                '-machine', 'q35', '-accel', 'tcg,thread=single', '-cpu', 'max',
                '-smp', '1', '-m', '512M', '-nic', 'none', '-display', 'none',
-               '-monitor', 'none', '-serial', 'stdio', '-no-reboot',
+               '-monitor', 'none', '-serial', 'file:serial' if display else 'stdio', '-no-reboot',
                '-bios', _OVMF, *(NVME if tree is None else VIRTIO)]
+        if display:
+            _, screen = scanout.run(Path(tmp), cmd, 90, linux=True)
+            with (Path(tmp) / 'serial').open('rb') as stream:
+                output = stream.read((4 << 20) + 1)
+            if (len(output) > 4 << 20 or b'kernel panic' in output.lower()
+                    or len(_TERMINAL.findall(output)) != 1):
+                raise RuntimeError('invalid display control serial evidence')
+            _boot_evidence(output, False, display=True)
+            return output, screen
         with subprocess.Popen(cmd, cwd=tmp, env={'LC_ALL': 'C', 'TMPDIR': tmp}, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE) as child:
             try:

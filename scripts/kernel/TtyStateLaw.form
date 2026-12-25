@@ -207,10 +207,13 @@ def LPS5 : Prop :=
     (ptySlave : V -> V -> V -> (V -> R) -> R)
     (taskSelf : (V -> R) -> R)
     (slot : V -> V -> V -> V -> V -> R)
-    (ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable arena archiveState num node flags : V)
+    (ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable arena archiveState fbPath fbState num node flags : V)
     (S : R -> Prop) (Session : V -> Prop) (Live : V -> Prop)
     (Marked : R -> Prop) (Root Seen : V -> R -> Prop) (Installed Checked : V -> V -> R -> Prop)
     (Stream : V -> Prop) (serial : Stream (lit 0x1)) (diagnostic : Stream (lit 0x2))
+    (display : forall (x : V) (r : R), S r -> S (eq x fbPath (read64 fbState (lit 0x0) (fun (base : V) => eq base (lit 0x0) (ret (wrap (lit 0x0) (lit 0x6)))
+        (imageUid (fun (fbUid : V) => eq fbUid (lit 0x0) (fdInstall num node flags (lit 0x1a) ret)
+          (ret (wrap (lit 0x0) (lit 0xd))))))) r))
     (route : forall (x : V) (a b : R), Marked a -> S b -> S (eq x ttySystem a b))
     (Restricted : V -> R -> Prop)
     (policy : forall (locked boot : R), Restricted (lit 0x2) locked -> Restricted (lit 0x1) boot ->
@@ -235,7 +238,7 @@ def LPS5 : Prop :=
     (test : forall (h : V) (a b : R), S a -> (Live h -> S b) -> S (eq h (lit 0x0) a b))
     (slave : forall (h : V), Session h -> Live h -> S (ptySlave num h flags ret))
     (absent : S (ret (wrap (lit 0x0) (lit 0x6)))) (dir : S (ret (wrap (lit 0x0) (lit 0x14)))),
-    S (PPO3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdInstall imageUid ptyMaster ptyOwner ptySlave taskSelf slot ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable arena archiveState num node flags)
+    S (PPO3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdInstall imageUid ptyMaster ptyOwner ptySlave taskSelf slot ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable arena archiveState fbPath fbState num node flags)
 
 theorem PtySource : LPS5 :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -251,10 +254,13 @@ theorem PtySource : LPS5 :=
     (ptySlave : V -> V -> V -> (V -> R) -> R)
     (taskSelf : (V -> R) -> R)
     (slot : V -> V -> V -> V -> V -> R)
-    (ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable arena archiveState num node flags : V)
+    (ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable arena archiveState fbPath fbState num node flags : V)
     (S : R -> Prop) (Session : V -> Prop) (Live : V -> Prop)
     (Marked : R -> Prop) (Root Seen : V -> R -> Prop) (Installed Checked : V -> V -> R -> Prop)
     (Stream : V -> Prop) (serial : Stream (lit 0x1)) (diagnostic : Stream (lit 0x2))
+    (display : forall (x : V) (r : R), S r -> S (eq x fbPath (read64 fbState (lit 0x0) (fun (base : V) => eq base (lit 0x0) (ret (wrap (lit 0x0) (lit 0x6)))
+        (imageUid (fun (fbUid : V) => eq fbUid (lit 0x0) (fdInstall num node flags (lit 0x1a) ret)
+          (ret (wrap (lit 0x0) (lit 0xd))))))) r))
     (route : forall (x : V) (a b : R), Marked a -> S b -> S (eq x ttySystem a b))
     (Restricted : V -> R -> Prop)
     (policy : forall (locked boot : R), Restricted (lit 0x2) locked -> Restricted (lit 0x1) boot ->
@@ -304,13 +310,16 @@ theorem PtySource : LPS5 :=
       (read64 arena (lit 0x48) (fun (raw : V) => eq raw (lit 0x1) boot
       (read64 archiveState (lit 0x0) (fun (ptr : V) => eq ptr (lit 0x0) locked
         (read64 ptr (lit 0x0) (fun (tag : V) => eq tag (lit 0x314942414d524f46) simple locked)))))) locked);
-    let systemPath := fun (x : V) => eq x ttySystem select (slot num node flags x ptyTable);
+    let screen := fun (x : V) => eq x fbPath (read64 fbState (lit 0x0) (fun (base : V) => eq base (lit 0x0) (ret (wrap (lit 0x0) (lit 0x6)))
+        (imageUid (fun (fbUid : V) => eq fbUid (lit 0x0) (fdInstall num node flags (lit 0x1a) ret)
+          (ret (wrap (lit 0x0) (lit 0xd))))))) (slot num node flags x ptyTable);
+    let systemPath := fun (x : V) => eq x ttySystem select (screen x);
     let try := fun (x : V) => eq x ttyConsole console (systemPath x);
     let alt := fun (x : V) => eq x ttyAltMaster open (try x);
     let path := fun (x : V) => eq x ttyMaster open (alt x);
     fork (band flags (lit 0x10000)) z (read64 node (lit 0x8) path) (ret (wrap z (lit 0x14)))
       (fetch path (fun (x : V) => fork x ttyMaster open (alt x) master (fork x ttyAltMaster open (try x) master
-        (fork x ttyConsole console (systemPath x) known (route x select (slot num node flags x ptyTable) (policy locked boot (safe (lit 0x2) diagnostic) (safe (lit 0x1) serial)) (table x)))))) dir
+        (fork x ttyConsole console (systemPath x) known (route x select (screen x) (policy locked boot (safe (lit 0x2) diagnostic) (safe (lit 0x1) serial)) (display x (slot num node flags x ptyTable) (table x))))))) dir
 
 # Every private header dereference requires a lower bound, extent and stride. Opening also requires the node backlink.
 # PtyBoundLaw
@@ -328,7 +337,7 @@ def LPB2 : Prop :=
     (ptySlave : V -> V -> V -> (V -> R) -> R)
     (taskSelf : (V -> R) -> R)
     (slot : V -> V -> V -> V -> V -> R)
-    (ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable arena archiveState num node flags h p : V)
+    (ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable arena archiveState fbPath fbState num node flags h p : V)
     (S : R -> Prop) (Above Inside Aligned Backlink : Prop)
     (lower : forall (a b : R), S a -> (Above -> S b) -> S (lt h p a b))
     (size : forall (a b : R), (Inside -> S a) -> S b -> S (lt (sat h p) (lit 0x800) a b))
@@ -337,7 +346,7 @@ def LPB2 : Prop :=
     (guard : forall (v : V) (a b : R), (Backlink -> S a) -> S b -> S (eq v node a b))
     (accept : Above -> Inside -> Aligned -> Backlink -> S (ptySlave num h flags ret))
     (deny : S (ret (wrap (lit 0x0) (lit 0x6)))),
-    S (JPO2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdInstall imageUid ptyMaster ptyOwner ptySlave taskSelf slot ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable arena archiveState num node flags h p)
+    S (JPO2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdInstall imageUid ptyMaster ptyOwner ptySlave taskSelf slot ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable arena archiveState fbPath fbState num node flags h p)
 
 theorem PtyBound : LPB2 :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -353,7 +362,7 @@ theorem PtyBound : LPB2 :=
     (ptySlave : V -> V -> V -> (V -> R) -> R)
     (taskSelf : (V -> R) -> R)
     (slot : V -> V -> V -> V -> V -> R)
-    (ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable arena archiveState num node flags h p : V)
+    (ttyMaster ttyAltMaster ttyConsole ttySystem ptyTable arena archiveState fbPath fbState num node flags h p : V)
     (S : R -> Prop) (Above Inside Aligned Backlink : Prop)
     (lower : forall (a b : R), S a -> (Above -> S b) -> S (lt h p a b))
     (size : forall (a b : R), (Inside -> S a) -> S b -> S (lt (sat h p) (lit 0x800) a b))

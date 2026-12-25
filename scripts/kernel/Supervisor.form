@@ -562,6 +562,7 @@ end
 
 # info is the checked direct mapping of the Multiboot header. Only the
 # page-aligned EFI arena uses flags 13 with its fixed in-page text area.
+# Its optional bit 12 is accepted only with the private display record.
 # Never follow an arbitrary boot command pointer. All reads stay below
 # the module and the monotone allocator, even on malformed input.
 proc bootCommand info lo
@@ -569,7 +570,9 @@ local state flags base check addr32 start i p byte
 state = addr arena
 store64 state 0 128
 flags = load32 info Mbi_flags
-if flags != 13 goto done
+if flags == 13 goto region
+if flags != 4109 goto done
+region:
 base = info & 0xffffffff
 if base < 0x400000 goto bad
 if base > 0xb4000000 goto bad
@@ -583,6 +586,16 @@ if addr32 != check goto bad
 addr32 = load32 info Mbi_cmdline
 check = base + 1024
 if addr32 != check goto bad
+# The loader allocator must end below the framebuffer. fbAdmit also
+# limits the arena base. No device is opened before this scan succeeds.
+if flags == 13 goto text
+check = base + 0xbf00000
+check = check >> 10
+addr32 = load32 info Mbi_upper
+if addr32 != check goto bad
+check = call fbAdmit info
+if check != 1 goto bad
+text:
 start = info + 1024
 i = 0
 scan:

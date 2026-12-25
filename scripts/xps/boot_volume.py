@@ -17,6 +17,9 @@ _DIGEST = '08a90dd9953adf1e8da62c8c71505e35bba1e1f107bf5c3fd0fef115055d0035'
 # The same entry, console, RAM disk and emulated namespace in both guests.
 # No boot counting or persistent variable store. Never a host path.
 CMDLINE = 'console=ttyS0,115200 loglevel=7 rdinit=/init panic=1 noapic'
+# Activate the Linux framebuffer console rather than a deferred shadow
+# surface. Both display guests receive these very same boot options.
+DISPLAY_CMDLINE = CMDLINE + ' fbcon=nodefer'
 NVME = ('-drive', 'file=nvme.raw,format=raw,if=none,id=boot,snapshot=on',
         '-device', 'nvme,drive=boot,serial=FORMTCG,bootindex=1,bus=pcie.0,addr=0x5')
 VIRTIO = (*NVME[:-1], 'virtio-blk-pci,drive=boot,bootindex=1,bus=pcie.0,addr=0x5')
@@ -93,12 +96,12 @@ def _regular(path, mode):
         path, mode, opener=lambda p, flags: os.open(p, flags | os.O_NOFOLLOW))
 
 
-def populate(d: Path, kernel: bytes, initrd: bytes) -> None:
+def populate(d: Path, kernel: bytes, initrd: bytes, *, display=False) -> None:
     """Caller owns the private directory exclusively throughout construction."""
     if (not all(type(x) is bytes and x for x in (kernel, initrd)) or
             len(kernel) + len(initrd) > 90 << 20):
         raise ValueError('invalid boot payloads')
-    _populate(d, kernel, initrd)
+    _populate(d, kernel, initrd, display=display)
 
 
 def populate_root(d: Path, kernel: bytes) -> None:
@@ -108,7 +111,7 @@ def populate_root(d: Path, kernel: bytes) -> None:
     _populate(d, kernel, None)
 
 
-def _populate(d: Path, kernel: bytes, initrd: bytes | None) -> None:
+def _populate(d: Path, kernel: bytes, initrd: bytes | None, *, display=False) -> None:
     d = _directory(d)
     first, count, size, primary, backup = _layout(direct=initrd is None)
     with _regular(d / 'nvme.raw', 'r+b') as disk:
@@ -130,7 +133,8 @@ def _populate(d: Path, kernel: bytes, initrd: bytes | None) -> None:
         if initrd is None:
             entry += f'options {ROOT_OPTIONS}\n'
         else:
-            entry += f'initrd /initramfs-linux.img\noptions {CMDLINE}\n'
+            options = DISPLAY_CMDLINE if display else CMDLINE
+            entry += f'initrd /initramfs-linux.img\noptions {options}\n'
         files = {
             'EFI/BOOT/BOOTX64.EFI': loader,
             'loader/loader.conf': b'default arch.conf\ntimeout 0\neditor no\n',

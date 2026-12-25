@@ -5,11 +5,13 @@ from struct import unpack_from
 import tempfile
 
 if __package__:
+    from . import scanout
     from .boot_volume import NVME, ROOT_BYTES, VIRTIO, _gpt, populate
     from .efi_kernel import application, require
     from .guest_build import run
     from .linux_control import _OVMF
 else:
+    import scanout
     from boot_volume import NVME, ROOT_BYTES, VIRTIO, _gpt, populate
     from efi_kernel import application, require
     from guest_build import run
@@ -23,10 +25,10 @@ ROOT_ERRORS = ('PCI slot', 'controller', 'namespace', 'GPT', 'Btrfs', 'file', 'q
                'disk subvolume', 'disk inode or data', 'disk directory', 'disk archive')
 
 
-def _bls(d, image, initrd):
+def _bls(d, image, initrd, *, display=False):
     # No disk-root fallback is possible here: partition two stays empty.
     _gpt(d / 'nvme.raw')
-    populate(d, image, initrd)
+    populate(d, image, initrd, display=display)
 
 
 def media(d, image, initrd):
@@ -95,6 +97,13 @@ def boot(work, loader, supervisor, initrd, *, expanded=None):
     return _guest(work, loader, supervisor, initrd, _bls, expanded)
 
 
+def boot_display(work, loader, supervisor, initrd, *, expanded):
+    """Use a real virtual framebuffer and independently measure its visible pixels."""
+    def video(d, image, payload):
+        _bls(d, image, payload, display=True)
+    return _guest(work, loader, supervisor, initrd, video, expanded, display=True)
+
+
 def disk_boot(work, loader, supervisor, initrd, *, expanded=None):
     """No vendor RAM disk. Exercise the same loader on a bare Btrfs fixture."""
     return _guest(work, loader, supervisor, initrd, media, expanded)
@@ -108,7 +117,7 @@ def boot_root(work, loader, supervisor, tree, *, nvme=False):
     return _guest(work, loader, supervisor, tree.archive, disk, None, virtio=not nvme)
 
 
-def _guest(work, loader, supervisor, initrd, volume, expanded, *, virtio=False):
+def _guest(work, loader, supervisor, initrd, volume, expanded, *, virtio=False, display=False):
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         d = Path(tmp)
         image = application(d, loader, supervisor, initrd, expanded=expanded)
@@ -125,9 +134,13 @@ def _guest(work, loader, supervisor, initrd, volume, expanded, *, virtio=False):
         # TCG. Bound wall time as well as the separate guest polling budget.
         size = len(initrd) + (0 if expanded is None else len(expanded))
         seconds = min(600, 90 + size // (128 << 10))
-        result = subprocess.run(cmd, cwd=d, env={'LC_ALL': 'C', 'TMPDIR': tmp},
-                                stdin=subprocess.DEVNULL, capture_output=True, timeout=seconds)
-        require(not result.stderr, f'QEMU: {result.stderr[-512:]!r}')
+        if display:
+            code, screen = scanout.run(d, cmd, seconds, linux=False)
+        else:
+            result = subprocess.run(cmd, cwd=d, env={'LC_ALL': 'C', 'TMPDIR': tmp},
+                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=seconds)
+            require(not result.stderr, f'QEMU: {result.stderr[-512:]!r}')
+            code = result.returncode
         serial = (d / 'serial').read_bytes()
         device = b'/Pci(0x5,0x0)' if virtio else b'/NVMe('
         require(b'BdsDxe: starting Boot' in serial and device in serial and
@@ -136,4 +149,7 @@ def _guest(work, loader, supervisor, initrd, volume, expanded, *, virtio=False):
         with (d / 'wire').open('rb') as stream:
             wire = stream.read((4 << 20) + 1)
         require(len(wire) <= 4 << 20, 'guest output limit exceeded')
-        return decode(wire, result.returncode)
+        result = decode(wire, code)
+        if display:
+            return (*result, screen)
+        return result

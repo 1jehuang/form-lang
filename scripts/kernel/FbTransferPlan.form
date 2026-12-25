@@ -1,0 +1,47 @@
+import Words
+
+# Address formation in the actual successful copy branches of FbIO. The
+# projection is independent of the raw file offset. This proves the start
+# tag and low bits. The length clamp is sequenced separately in the plan.
+def FbPtr (V : Type1) (lit : W64 -> V) (band bor : V -> V -> V) (x : V) : V :=
+  bor (lit 0xffff800080000000) (band (lit 0xffffff) x)
+
+def FbMapped (x : W64) : W64 := FbPtr W64 (fun (v : W64) => v) wAnd wOr x
+
+def FbHigh : Prop := forall (x : W64),
+  WSame (wAnd 0xffffffffff000000 (FbMapped x)) 0xffff800080000000
+def FbLow : Prop := forall (x : W64),
+  WSame (wAnd 0xffffff (FbMapped x)) (wAnd 0xffffff x)
+theorem fbPage (x : W64) : WSame (wAnd 0xffffffffff000000 (FbMapped x)) 0xffff800080000000 := by rfl
+theorem fbByte (x : W64) : WSame (wAnd 0xffffff (FbMapped x)) (wAnd 0xffffff x) := by rfl
+theorem FbHighChecked : FbHigh := fbPage
+theorem FbLowChecked : FbLow := fbByte
+
+def FbIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (state desc buf count writing pos : V) : R :=
+  let z := lit 0x0;
+  let sentinel := lit 0xffffffffffffffff;
+  let fail := fun (e : V) => ret (wrap z e);
+  let fault := fail (lit 0xe);
+  let absent := fail (lit 0x13);
+  let transfer := fun (off n : V) =>
+    let address := FbPtr V lit band bor off;
+    let done := fun (ignored : V) => eq pos sentinel
+      (write64 desc (lit 0x8) (plus off n) (ret n)) (ret n);
+    eq writing z
+      (valid buf n (lit 0x1) (fun (ok : V) => eq ok z fault (copy buf address n done)))
+      (valid buf n z (fun (ok : V) => eq ok z fault (copy address buf n done)));
+  let choose := fun (size off : V) =>
+    let left := sat size off;
+    lt off size (lt left count (transfer off left) (transfer off count))
+      (eq writing z (ret z) (eq off size (fail (lit 0x1c)) (fail (lit 0x1b))));
+  let available := read64 state (lit 0x8) (fun (size : V) =>
+    lt (lit 0x1000000) size absent (eq count z (ret z)
+      (eq pos sentinel (read64 desc (lit 0x8) (choose size)) (choose size pos))));
+  read64 state z (fun (p : V) => eq p (lit 0xffff800080000000) available absent)

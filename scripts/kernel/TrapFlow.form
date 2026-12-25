@@ -331,27 +331,33 @@ def P_bootCommand (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (admit : V -> (V -> R) -> R)
     (scan : V -> V -> R)
     (arena info lo : V) : R :=
   let z := lit 0x0;
   let fail := ret z;
   let base := band info (lit 0xffffffff);
   let off := lit 0x400;
-  let table := read32 info (lit 0x18) (fun (p : V) =>
+  let text := scan (plus info off) z;
+  let video := read32 info (lit 0x8) (fun (endKiB : V) =>
+    eq endKiB (shr (plus base (lit 0xbf00000)) (lit 0xa))
+      (admit info (fun (ok : V) => eq ok (lit 0x1) text fail)) fail);
+  let table := fun (flags : V) => read32 info (lit 0x18) (fun (p : V) =>
     eq p (plus base (lit 0x40))
       (read32 info (lit 0x10) (fun (cmd : V) =>
-        eq cmd (plus base off) (scan (plus info off) z) fail)) fail);
-  let region := eq (band base (lit 0xfff)) z
-    (eq lo (plus base (lit 0x111000)) table fail) fail;
+        eq cmd (plus base off) (eq flags (lit 0xd) text video) fail)) fail);
+  let region := fun (flags : V) => lt base (lit 0x400000) fail
+    (lt (lit 0xb4000000) base fail (eq (band base (lit 0xfff)) z
+      (eq lo (plus base (lit 0x111000)) (table flags) fail) fail));
   write64 arena (lit 0x80) z (read32 info z (fun (flags : V) =>
-    eq flags (lit 0xd) (lt base (lit 0x400000) fail
-      (lt (lit 0xb4000000) base fail region)) (ret (lit 0x1))))
+    eq flags (lit 0xd) (region flags) (eq flags (lit 0x100d) (region flags) (ret (lit 0x1)))))
 
 def JBootCmd (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (admit : V -> (V -> R) -> R)
     (scan : V -> V -> R)
     (arena start i : V) : R :=
   let z := lit 0x0;
@@ -370,7 +376,8 @@ def BootCmdStep : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R) (add op : V -> V -> V)
     (load : V -> V -> (V -> R) -> R) (store : V -> V -> V -> R -> R)
-    (scan : V -> V -> R) (slot first i : V) (P : R -> Prop),
+    (admit : V -> (V -> R) -> R) (scan : V -> V -> R)
+    (slot first i : V) (P : R -> Prop),
   P (lt i (lit 0x800) (load (add first i) (lit 0x0) (fun (byte : V) =>
     let no := ret (lit 0x0);
     let more := scan first (add i (lit 0x1));
@@ -378,13 +385,14 @@ def BootCmdStep : Prop :=
       (eq byte (lit 0x9) more (lt byte (lit 0x20) no
         (eq byte (lit 0x7f) no more))))) (ret (lit 0x0))) ->
   P (JBootCmd V R lit ret eq lt add op op op op op op op op
-    load load load load load load store store store store scan slot first i)
+    load load load load load load store store store store admit scan slot first i)
 
 theorem bootCmdStep : BootCmdStep :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R) (add op : V -> V -> V)
     (load : V -> V -> (V -> R) -> R) (store : V -> V -> V -> R -> R)
-    (scan : V -> V -> R) (slot first i : V) (P : R -> Prop)
+    (admit : V -> (V -> R) -> R) (scan : V -> V -> R)
+    (slot first i : V) (P : R -> Prop)
     (h : P (lt i (lit 0x800) (load (add first i) (lit 0x0) (fun (byte : V) =>
       let no := ret (lit 0x0);
       let more := scan first (add i (lit 0x1));

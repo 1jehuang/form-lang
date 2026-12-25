@@ -1,0 +1,229 @@
+import FramePlans
+system implements RouteContract
+string frameKind "devtmpfs"
+string frameDir "/dev"
+string framePath "/dev/fb0"
+string frameKey "ROUTE frame="
+space frameStat 144
+space frameFixed 80
+space frameVar 160
+space frameRow 256
+space frameCopy 256
+
+proc frameFill a j
+local i v
+i = 0
+pixel:
+v = 224 - i
+v = v - j
+store8 a v
+a = a + 1
+v = j * 5
+v = v + 32
+store8 a v
+a = a + 1
+v = i * 3
+v = v + 16
+store8 a v
+a = a + 1
+store8 a 0
+a = a + 1
+i = i + 1
+if i != 64 goto pixel
+return 0
+end
+
+proc frameEqual a b
+local n x y
+n = 256
+byteLoop:
+x = load8 a
+y = load8 b
+if x != y goto bad
+a = a + 1
+b = b + 1
+n = n - 1
+if n != 0 goto byteLoop
+return 1
+bad:
+return 0
+end
+
+proc frameCard fd pitch
+local j a b off r
+j = 0
+rowLoop:
+a = addr frameRow
+b = addr frameCopy
+r = call frameFill a j
+off = j + 32
+off = off * pitch
+off = off + 128
+r = call raw 18 fd a 256 off 0
+if r != 256 goto writeBad
+r = call raw 17 fd b 256 off 0
+if r != 256 goto readBad
+r = call frameEqual a b
+if r != 1 goto mismatch
+j = j + 1
+if j != 32 goto rowLoop
+return 1
+writeBad:
+return 13
+readBad:
+return 14
+mismatch:
+return 15
+end
+
+proc frameFormat v
+local p r
+p = v + 16
+r = load32 p
+if r != 0 goto bad
+p = v + 20
+r = load32 p
+if r != 0 goto bad
+p = v + 24
+r = load32 p
+if r != 32 goto bad
+p = v + 28
+r = load32 p
+if r != 0 goto bad
+p = v + 32
+r = load32 p
+if r != 16 goto bad
+p = v + 36
+r = load32 p
+if r != 8 goto bad
+p = v + 40
+r = load32 p
+if r != 0 goto bad
+p = v + 44
+r = load32 p
+if r != 8 goto bad
+p = v + 48
+r = load32 p
+if r != 8 goto bad
+p = v + 52
+r = load32 p
+if r != 0 goto bad
+p = v + 56
+r = load32 p
+if r != 0 goto bad
+p = v + 60
+r = load32 p
+if r != 8 goto bad
+p = v + 64
+r = load32 p
+if r != 0 goto bad
+p = v + 72
+r = load32 p
+if r != 0 goto bad
+p = v + 80
+r = load32 p
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc frameCheck fd
+local s f v p r size pitch w h need
+s = addr frameStat
+r = call raw 5 fd s 0 0 0
+if r != 0 goto statBad
+p = s + 24
+r = load32 p
+r = r & 61440
+if r != 8192 goto typeBad
+p = s + 40
+r = load64 p
+if r != 7424 goto devBad
+f = addr frameFixed
+r = call raw 16 fd 17922 f 0 0
+if r != 0 goto fixedBad
+p = f + 24
+size = load32 p
+p = f + 28
+r = load32 p
+if r != 0 goto fixedBad
+p = f + 36
+r = load32 p
+if r != 2 goto fixedBad
+p = f + 48
+pitch = load32 p
+v = addr frameVar
+r = call raw 16 fd 17920 v 0 0
+if r != 0 goto varBad
+r = call frameFormat v
+if r != 1 goto varBad
+w = load32 v
+p = v + 4
+h = load32 p
+if w < 640 goto geometryBad
+if 4096 < w goto geometryBad
+if h < 480 goto geometryBad
+if 2160 < h goto geometryBad
+need = w * 4
+if pitch < need goto pitchBad
+if 16384 < pitch goto pitchBad
+r = pitch & 3
+if r != 0 goto pitchBad
+need = pitch * h
+if size < need goto sizeBad
+r = call raw 16 fd 17922 0 0 0
+if r != 18446744073709551602 goto faultBad
+r = call raw 17 fd s 1 size 0
+if r != 0 goto eofBad
+r = call frameCard fd pitch
+return r
+statBad:
+return 4
+typeBad:
+return 5
+devBad:
+return 6
+fixedBad:
+return 7
+varBad:
+return 8
+geometryBad:
+return 9
+pitchBad:
+return 10
+sizeBad:
+return 11
+faultBad:
+return 12
+eofBad:
+return 16
+end
+
+proc frameResult
+local kind dir path fd r
+kind = addr frameKind
+dir = addr frameDir
+r = call raw 165 kind dir kind 0 0
+if r != 0 goto mountBad
+path = addr framePath
+fd = call raw 2 path 2 0 0 0
+if fd == 18446744073709551614 goto absent
+if 2147483647 < fd goto openBad
+r = call frameCheck fd
+return r
+absent:
+return 0
+mountBad:
+return 2
+openBad:
+return 3
+end
+
+proc frame
+local key r
+r = call frameResult
+key = addr frameKey
+r = call record key r
+return r
+end

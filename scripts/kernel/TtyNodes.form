@@ -1,7 +1,10 @@
+import FbInfoPlan
+import FbTransferPlan
 import TtyNodesLaw
 
 system implements Architecture
 space ptyTable 2048
+string fbPath "/dev/fb0"
 string ttyMaster "/dev/ptmx"
 string ttySlaveDir "/dev/pts"
 string ttyAltMaster "/dev/pts/ptmx"
@@ -77,6 +80,13 @@ restricted:
 v = call nsAdd p 0x2180 p 0 0
 registered:
 if v == 0 goto bad
+v = addr fbState
+v = load64 v
+if v == 0 goto slaves
+p = addr fbPath
+v = call nsAdd p 0x2180 p 0 0
+if v == 0 goto bad
+slaves:
 i = 0
 loop:
 if i >= 8 goto done
@@ -114,6 +124,8 @@ p = addr ttyConsole
 if data == p goto console
 p = addr ttySystem
 if data == p goto systemDev
+p = addr fbPath
+if data == p goto framebuffer
 p = addr ptyTable
 if data < p goto bad
 d = data - p
@@ -127,8 +139,156 @@ master:
 return 0x502
 console:
 return 0x500
+framebuffer:
+return 0x1d00
 systemDev:
 return 0x501
 bad:
 return 0
+end
+
+# One-shot boot publication from a validated direct-map arena page.
+space fbState 64
+proc fbAdmit info
+local base t pitch width height size state
+base = info & 0xffffffff
+if base < 0x400000 goto bad
+if base > 0x74000000 goto bad
+t = base & 4095
+if t != 0 goto bad
+t = load32 info
+if t != 4109 goto bad
+t = load64 info 120
+if t != 0x3150474b464d5246 goto bad
+t = load64 info 88
+if t != 0x80000000 goto bad
+t = load64 info 108
+if t != 0x0800080808100120 goto bad
+width = load32 info 100
+if width < 640 goto bad
+if width > 4096 goto bad
+height = load32 info 104
+if height < 480 goto bad
+if height > 2160 goto bad
+pitch = load32 info 96
+t = pitch & 3
+if t != 0 goto bad
+if pitch > 16384 goto bad
+t = width * 4
+if pitch < t goto bad
+size = pitch * height
+if size > 0x1000000 goto bad
+state = addr fbState
+store64 state size 8
+store64 state pitch 16
+store64 state width 24
+store64 state height 32
+store64 state 0xffff800080000000
+return 1
+bad:
+return 0
+end
+
+proc fbInfo request dst
+local state t width height
+state = addr fbState
+t = load64 state
+if t == 0 goto absent
+if request == 0x4602 goto fixed
+if request != 0x4600 goto unsupported
+t = call userOk dst 160 1
+if t == 0 goto fault
+call kZero dst 160
+width = load64 state 24
+height = load64 state 32
+store32 dst width
+store32 dst height 4
+store32 dst width 8
+store32 dst height 12
+store32 dst 32 24
+store32 dst 16 32
+store32 dst 8 36
+store32 dst 8 44
+store32 dst 8 48
+store32 dst 8 60
+# Physical dimensions unknown, reserved byte is not alpha.
+store32 dst 0xffffffff 88
+store32 dst 0xffffffff 92
+return 0
+fixed:
+t = call userOk dst 80 1
+if t == 0 goto fault
+call kZero dst 80
+store64 dst 0x42466d726f46
+store64 dst 0x80000000 16
+t = load64 state 8
+store32 dst t 24
+store32 dst 2 36
+t = load64 state 16
+store32 dst t 48
+return 0
+absent:
+t = 0 -% 19
+return t
+unsupported:
+t = 0 -% 25
+return t
+fault:
+t = 0 -% 14
+return t
+end
+
+# Calls come from fdIO with validated access and signed bounds. Only the
+# serialized framebuffer description uses kind 26. Cap before addition,
+# never pass a guest offset directly to the privileged copy primitive.
+proc fbIO desc buf count writing pos
+local state size p off left ok next
+state = addr fbState
+p = load64 state
+if p != 0xffff800080000000 goto absent
+size = load64 state 8
+if size > 0x1000000 goto absent
+if count == 0 goto empty
+off = pos
+if pos != 0xffffffffffffffff goto span
+off = load64 desc 8
+span:
+if off >= size goto outside
+left = size - off
+if count <= left goto inside
+count = left
+inside:
+p = 0xffffff & off
+p = 0xffff800080000000 | p
+if writing != 0 goto paint
+ok = call userOk buf count 1
+if ok == 0 goto fault
+call kCopy buf p count
+goto copied
+paint:
+ok = call userOk buf count 0
+if ok == 0 goto fault
+call kCopy p buf count
+copied:
+if pos != 0xffffffffffffffff goto done
+next = off + count
+store64 desc next 8
+done:
+return count
+outside:
+if writing == 0 goto empty
+if off == size goto full
+next = 0 -% 27
+return next
+full:
+next = 0 -% 28
+return next
+empty:
+return 0
+fault:
+next = 0 -% 14
+return next
+absent:
+next = 0 -% 19
+return next
 end
