@@ -58,6 +58,31 @@ int main(int argc, char **argv) {
     CHECK(!bind(c, ADDR(x)));
     struct pollfd ready = { .fd = c, .events = POLLIN | POLLOUT };
     CHECK(poll(&ready, 1, 0) == 1 && ready.revents == POLLOUT);
+    // A same-port bind replaces the mask. Membership options use 1-based IDs.
+    unsigned words[2] = {~0u, ~0u};
+    size = sizeof(words);
+    CHECK(!getsockopt(c, SOL_NETLINK, NETLINK_LIST_MEMBERSHIPS, words, &size));
+    CHECK(!size && words[0] == ~0u);
+    x.nl_groups = 1;
+    CHECK(!bind(c, ADDR(x)));
+    int alias = dup(c), group = 5;
+    CHECK(alias >= 0 && !setsockopt(alias, SOL_NETLINK, NETLINK_ADD_MEMBERSHIP, &group, sizeof(group)));
+    CHECK(!close(alias));
+    size = sizeof(local);
+    CHECK(!getsockname(c, (void *)&local, &size) && local.nl_pid == x.nl_pid && local.nl_groups == 17);
+    for (unsigned len = 3; len <= 8; ++len) {
+        words[0] = words[1] = ~0u;
+        size = len;
+        CHECK(!getsockopt(c, SOL_NETLINK, NETLINK_LIST_MEMBERSHIPS, words, &size));
+        CHECK(size == 8 && words[0] == (len < 4 ? ~0u : 17u) && words[1] == (len < 8 ? ~0u : 0u));
+    }
+    CHECK(!setsockopt(c, SOL_NETLINK, NETLINK_DROP_MEMBERSHIP, &group, sizeof(group)));
+    CHECK(!getsockopt(c, SOL_NETLINK, NETLINK_LIST_MEMBERSHIPS, words, &size));
+    CHECK(size == 8 && words[0] == 1);
+    x.nl_groups = 0;
+    CHECK(!bind(c, ADDR(x)));
+    CHECK(!getsockopt(c, SOL_NETLINK, NETLINK_LIST_MEMBERSHIPS, words, &size));
+    CHECK(size == 8 && !words[0] && !words[1]);
     CHECK(!close(b) && !close(c));
     if (guest) {
         int slots[16];
@@ -71,8 +96,12 @@ int main(int argc, char **argv) {
         c = socket(AF_NETLINK, SOCK_RAW, 0);
         CHECK(c >= 0 && !getsockname(c, (void *)&local, &size) && !local.nl_pid);
         FAIL(bind(c, (void *)&sa, 11), EINVAL);
-        sa.nl_groups = 1;
+        sa.nl_groups = 0x20000000u;  // first unsupported ROUTE bit
+        group = 30;
+        FAIL(setsockopt(c, SOL_NETLINK, NETLINK_ADD_MEMBERSHIP, &group, sizeof(group)), EINVAL);
         FAIL(bind(c, ADDR(sa)), EOPNOTSUPP);
+        size = sizeof(local);
+        CHECK(!getsockname(c, (void *)&local, &size) && !local.nl_pid && !local.nl_groups);
         FAIL(connect(c, ADDR(x)), EOPNOTSUPP);
         CHECK(!close(c));
     }
@@ -131,6 +160,14 @@ class NlSocket(unittest.TestCase):
             good = frame.read_bytes()
             self.assertTrue(good)
             for law, old, new, guard, change in (
+                ('NlBindCommit', 'store32 h groups 52', 'store32 h groups 56',
+                 'write32 h (lit 0x34) groups', 'write32 h (lit 0x38) groups'),
+                ('NlWords', 'if n < 8 goto listSize', 'if n < 7 goto listSize',
+                 'lt n (lit 0x8) done high', 'lt n (lit 0x7) done high'),
+                ('NlGroupBit', 'if value > 29 goto invalid', 'if value > 30 goto invalid',
+                 'lt (lit 0x1d) g', 'lt (lit 0x1e) g'),
+                ('NlAddress', 'if groups > 0x1fffffff goto unsupported', 'if groups > 0x3fffffff goto unsupported',
+                 'lt (lit 0x1fffffff) t8', 'lt (lit 0x3fffffff) t8'),
                 ('NlAdmit', 'if fd != 16 goto family', 'if fd != 15 goto family',
                  'eq fd (lit 0x10)', 'eq fd (lit 0xf)'),
                 ('NlProtocol', 'if b != 0 goto unknown', 'if b != 1 goto unknown',

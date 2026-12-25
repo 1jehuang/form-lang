@@ -3,6 +3,7 @@ import NlSocketLaw
 import UeventFlow
 
 system implements Architecture
+# +472 u32 allocated LIST bytes, +476 u32 upper mask (reserved zero).
 # Guest-local, NETLINK_ROUTE and KOBJECT_UEVENT sockets. 16 records of 512
 # bytes. The OFD owns the record, so fork and dup share both port and
 # reply queue. The final close alone releases the port and the slot.
@@ -115,11 +116,19 @@ t = load32 buf 8
 groups = t
 if t == 0 goto allowed
 t = load32 h 48
+if t == 0 goto routeMask
 if t != 15 goto unsupported
 if groups != 1 goto unsupported
 if op != 49 goto unsupported
 t = call imageUid
 if t != 0 goto denied
+store32 h 4 472
+goto allowed
+# Restrict low mask to ROUTE 1..29, excluding privileged MROUTE_R.
+routeMask:
+if op != 49 goto unsupported
+if groups > 0x1fffffff goto unsupported
+store32 h 8 472
 allowed:
 port = load32 buf 4
 selected:
@@ -395,4 +404,76 @@ return ok
 denied:
 ok = 0 -% 30
 return ok
+end
+
+proc nlMembership nr sock opt buf arg n
+local ok value state cell err
+# Linux allocates before range validation, including DROP of an absent bit.
+if opt == 9 goto memberships
+value = 0
+if nr != 54 goto unknown
+if n < 4 goto allocateGroups
+ok = call userOk buf 4 0
+if ok == 0 goto fault
+value = load32 buf
+allocateGroups:
+state = load32 sock 48
+if state == 0 goto routeGroups
+ok = call imageUid
+if ok != 0 goto deniedGroup
+store32 sock 4 472
+if value != 1 goto invalid
+goto groupBit
+routeGroups:
+store32 sock 8 472
+if value == 0 goto invalid
+if value > 29 goto invalid
+groupBit:
+state = value - 1
+state = 1 << state
+value = load32 sock 52
+value = value | state
+if opt == 1 goto saveGroup
+value = value ^ state
+saveGroup:
+store32 sock value 52
+return 0
+deniedGroup:
+return 0xffffffffffffffff
+# LIST reports allocated capacity even when no complete word fits.
+memberships:
+if nr == 54 goto unknown
+err = 0
+state = load32 sock 472
+if state == 0 goto listSize
+if n < 4 goto listSize
+ok = call userOk buf 4 1
+if ok == 0 goto listFault
+value = load32 sock 52
+store32 buf value
+if state == 4 goto listSize
+if n < 8 goto listSize
+cell = buf + 4
+ok = call userOk cell 4 1
+if ok == 0 goto listFault
+value = load32 sock 476
+store32 cell value
+goto listSize
+# do_sock_getsockopt also publishes optlen after iterator failure.
+listFault:
+err = 0 -% 14
+listSize:
+ok = call userOk arg 4 1
+if ok == 0 goto fault
+store32 arg state
+return err
+unknown:
+err = 0 -% 92
+return err
+invalid:
+err = 0 -% 22
+return err
+fault:
+err = 0 -% 14
+return err
 end

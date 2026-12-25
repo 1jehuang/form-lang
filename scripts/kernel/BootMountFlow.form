@@ -69,6 +69,8 @@ def BMM (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inherit : V -> (V -> R) -> R)
+    (operation : V -> V -> V -> V -> (V -> R) -> R)
     (fsNode : V -> (V -> R) -> R)
     (fsPath : V -> V -> V -> (V -> R) -> R)
     (imageUid : (V -> R) -> R)
@@ -83,11 +85,14 @@ def BMM (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let mount := fun (path node flags arg : V) =>
     mtClass path linkPayload (fun (dev : V) => eq dev z (reject (lit 0x13))
       (mtOptions dev flags arg (fun (rc : V) => eq rc z
-        (mtInstall path dev flags ret) (ret rc))));
+        (mtInstall path dev flags (fun (installed : V) => eq installed z
+          (inherit (plus dev (lit 0x1)) ret) (ret installed))) (ret rc))));
   let check := fun (path typ flags arg : V) => fsNode path (fun (node : V) =>
-    eq node z (reject (lit 0x2)) (read64 node (lit 0x8) (fun (file : V) => eq file z
+    eq node z (reject (lit 0x2)) (eq (band flags (lit 0x1e1000)) z
+      (read64 node (lit 0x8) (fun (file : V) => eq file z
       (userText typ linkPayload (lit 0x1000) (fun (size : V) => eq size z
-        (reject (lit 0xe)) (mount path node flags arg))) (reject (lit 0x14)))));
+        (reject (lit 0xe)) (mount path node flags arg))) (reject (lit 0x14))))
+      (operation frame path node flags ret)));
   read64 arena (lit 0x48) (fun (raw : V) => eq raw (lit 0x1)
   (imageUid (fun (uid : V) => eq uid z
     (read64 frame (lit 0x50) (fun (target : V) =>
@@ -261,6 +266,8 @@ def BMMSpec (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inherit : V -> (V -> R) -> R)
+    (operation : V -> V -> V -> V -> (V -> R) -> R)
     (fsNode : V -> (V -> R) -> R)
     (fsPath : V -> V -> V -> (V -> R) -> R)
     (imageUid : (V -> R) -> R)
@@ -275,15 +282,17 @@ def BMMSpec (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let admitted := fun (path flags arg : V) =>
     mtClass path linkPayload (fun (zone : V) => eq zone z (fail 0x13)
       (mtOptions zone flags arg (fun (err : V) => eq err z
-        (mtInstall path zone flags ret) (ret err))));
+        (mtInstall path zone flags (fun (code : V) => eq code z
+          (inherit (plus zone (lit 0x1)) ret) (ret code))) (ret err))));
   let target := fun (src typ flags arg : V) =>
     fsPath (lit 0xffffff9c) src z (fun (path : V) =>
     read64 nsState (lit 0x40) (fun (err : V) => eq path z (ret (wrap z err)) (
     mtTarget path (fun (name : V) => eq name z (fail 0x2) (
     fsNode name (fun (node : V) => eq node z (fail 0x2) (
-    read64 node (lit 0x8) (fun (data : V) => eq data z
+    eq (band flags (lit 0x1e1000)) z (read64 node (lit 0x8) (fun (data : V) => eq data z
       (userText typ linkPayload (lit 0x1000) (fun (n : V) => eq n z (fail 0xe)
-        (admitted name flags arg))) (fail 0x14)))))))));
+        (admitted name flags arg))) (fail 0x14)))
+      (operation frame name node flags ret))))))));
   let argAt := fun (off : W64) => read64 frame (lit off);
   let request := argAt 0x50 (fun (src : V) => argAt 0x58 (fun (typ : V) =>
     argAt 0x28 (fun (flags : V) => argAt 0x38 (target src typ flags))));
@@ -296,6 +305,8 @@ def BMML : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inherit : V -> (V -> R) -> R)
+    (operation : V -> V -> V -> V -> (V -> R) -> R)
     (fsNode : V -> (V -> R) -> R)
     (fsPath : V -> V -> V -> (V -> R) -> R)
     (imageUid : (V -> R) -> R)
@@ -305,8 +316,8 @@ def BMML : Prop :=
     (mtTarget : V -> (V -> R) -> R)
     (userText : V -> V -> V -> (V -> R) -> R)
     (arena nsState linkPayload frame : V) (P : R -> Prop),
-  P (BMMSpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fsNode fsPath imageUid mtClass mtInstall mtOptions mtTarget userText arena nsState linkPayload frame) ->
-  P (BMM V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fsNode fsPath imageUid mtClass mtInstall mtOptions mtTarget userText arena nsState linkPayload frame)
+  P (BMMSpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 inherit operation fsNode fsPath imageUid mtClass mtInstall mtOptions mtTarget userText arena nsState linkPayload frame) ->
+  P (BMM V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 inherit operation fsNode fsPath imageUid mtClass mtInstall mtOptions mtTarget userText arena nsState linkPayload frame)
 
 theorem BMMChecked : BMML :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -314,6 +325,8 @@ theorem BMMChecked : BMML :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inherit : V -> (V -> R) -> R)
+    (operation : V -> V -> V -> V -> (V -> R) -> R)
     (fsNode : V -> (V -> R) -> R)
     (fsPath : V -> V -> V -> (V -> R) -> R)
     (imageUid : (V -> R) -> R)
@@ -323,7 +336,7 @@ theorem BMMChecked : BMML :=
     (mtTarget : V -> (V -> R) -> R)
     (userText : V -> V -> V -> (V -> R) -> R)
     (arena nsState linkPayload frame : V) (P : R -> Prop)
-    (proof : P (BMMSpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fsNode fsPath imageUid mtClass mtInstall mtOptions mtTarget userText arena nsState linkPayload frame)) => proof
+    (proof : P (BMMSpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 inherit operation fsNode fsPath imageUid mtClass mtInstall mtOptions mtTarget userText arena nsState linkPayload frame)) => proof
 
 def PRunBirth (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)

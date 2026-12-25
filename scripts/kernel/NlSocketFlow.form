@@ -182,12 +182,17 @@ def PNB2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (read32 buf (lit 0x8) (fun (t8 : V) =>
     (eq t8 (lit 0x0) (read32 buf (lit 0x4) (fun (port10 : V) => (selected h op t8 port10)))
     (read32 h (lit 0x30) (fun (proto : V) =>
+    (eq proto (lit 0x0)
+    (eq op (lit 0x31)
+      (lt (lit 0x1fffffff) t8 (ret (lit 0xffffffffffffffa1))
+        (write32 h (lit 0x1d8) (lit 0x8) (read32 buf (lit 0x4) (selected h op t8))))
+      (ret (lit 0xffffffffffffffa1)))
     (eq proto (lit 0xf)
     (eq t8 (lit 0x1)
     (eq op (lit 0x31)
     (imageUid (fun (uid : V) =>
-    (eq uid (lit 0x0) (read32 buf (lit 0x4) (fun (port10 : V) => (selected h op t8 port10))) (ret (lit 0xffffffffffffffff)))))
-    (ret (lit 0xffffffffffffffa1))) (ret (lit 0xffffffffffffffa1))) (ret (lit 0xffffffffffffffa1))))))))
+    (eq uid (lit 0x0) (write32 h (lit 0x1d8) (lit 0x4) (read32 buf (lit 0x4) (selected h op t8))) (ret (lit 0xffffffffffffffff)))))
+    (ret (lit 0xffffffffffffffa1))) (ret (lit 0xffffffffffffffa1))) (ret (lit 0xffffffffffffffa1)))))))))
     (ret (lit 0xffffffffffffffea))))))))))
 
 # nlBind / selected
@@ -428,3 +433,55 @@ def JNC3b (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (op a b h : V) : R :=
     (nlBind h op a (band b (lit 0xffffffff)) (fun (t19 : V) =>
     (ret t19)))
+
+# One-based groups, with assignment rather than toggling on repeated calls.
+def NlMember (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (sat wrap bor bxor shl : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (put : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (owner : (V -> R) -> R)
+    (nr h opt buf n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let four := lit 0x4;
+  let invalid := ret (wrap z (lit 0x16));
+  let save := fun (v : V) => put h (lit 0x34) v (ret z);
+  let assign := fun (g old : V) =>
+    let bit := shl one (sat g one);
+    let joined := bor old bit;
+    eq opt one (save joined) (save (bxor joined bit));
+  let change := fun (g : V) =>
+    let update := read h (lit 0x34) (assign g);
+    let route := put h (lit 0x1d8) (lit 0x8) (eq g z invalid (lt (lit 0x1d) g invalid update));
+    let event := owner (fun (uid : V) => eq uid z
+      (put h (lit 0x1d8) four (eq g one update invalid)) (ret (lit 0xffffffffffffffff)));
+    read h (lit 0x30) (fun (proto : V) => eq proto z route event);
+  eq nr (lit 0x36) (lt n four (change z) (probe buf four z (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe))) (read buf z change)))) (ret (wrap z (lit 0x5c)))
+
+def NlList (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus wrap : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (put : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (nr h buf arg n : V) : R :=
+  let z := lit 0x0;
+  let four := lit 0x4;
+  let fault := ret (wrap z (lit 0xe));
+  let checked := fun (ptr : V) (fail next : R) => probe ptr four (lit 0x1) (fun (ok : V) =>
+    eq ok z fail next);
+  eq nr (lit 0x36) (ret (wrap z (lit 0x5c))) (read h (lit 0x1d8) (fun (bytes : V) =>
+    let report := fun (result : R) => checked arg fault (put arg z bytes result);
+    let done := report (ret z);
+    let copy := fun (ptr off : V) (next : R) => checked ptr (report fault)
+      (read h off (fun (word : V) => put ptr z word next));
+    let high := copy (plus buf four) (lit 0x1dc) done;
+    let low := copy buf (lit 0x34) (eq bytes four done (lt n (lit 0x8) done high));
+    eq bytes z done (lt n four done low)))
+
+def PNLMember (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (nr sock opt buf arg n : V) : R :=
+  eq opt (lit 0x9) (NlList V R lit ret eq lt plus wrap read32 write32 userOk nr sock buf arg n)
+    (NlMember V R lit ret eq lt sat wrap bor bxor shl read32 write32 userOk owner nr sock opt buf n)

@@ -25,10 +25,11 @@ class SupervisorLink(unittest.TestCase):
     def test_inventory(self):
         p = self.program
         self.assertEqual((len(linked.RAW), len(p.starts), len(p.calls), len(p.text)),
-                         (23, 918, 3116, 390246))
+                         (23, 949, 3212, 398310))
         self.assertTrue({'kBegin', 'kFinish', 'imageUid', 'taskHandoff', 'fdInputCount',
                          'cpuCount', 'taskBound', 'stampSet', 'pinRoom', 'pinSpan', 'ptyOpen', 'bootCommand',
-                         'fbAdmit', 'fbInfo', 'fbIO', 'fdIO', 'fdTransfer'} <= p.starts.keys() - linked.RAW.keys())
+                         'fbAdmit', 'fbInfo', 'fbIO', 'fdIO', 'fdTransfer', 'bvOperation',
+                         'bvCell', 'bvAttach', 'bvUmount', 'bvChange'} <= p.starts.keys() - linked.RAW.keys())
         # Scalar and vector paths must not add a call frame to ordinary I/O.
         start = p.starts['fdIO']
         end = min(pc for pc in p.starts.values() if pc > start)

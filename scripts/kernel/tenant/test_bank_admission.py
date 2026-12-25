@@ -263,7 +263,7 @@ class Admission(unittest.TestCase):
             ('BankMapped', '(frame : BFFrame W64 (fun (w : W64) => w) plus sat less a b image limit top)',
              '(frame : BFFrame W64 (fun (w : W64) => w) plus sat less b a image limit top)', 'bankMappedParts'),
             ('BankMapFlow', 'pair a b (pair a image (pair b image vacant))', 'pair a image (pair b image vacant)', None),
-            ('BankMapFlow', '(lit 0x254000) (plus ram start)', '(lit 0x254000) (plus ram z)', None),
+            ('BankMapFlow', '(lit 0x252000) (plus ram start)', '(lit 0x252000) (plus ram z)', None),
         ]:
             with self.subTest(mutation=new):
                 src = self.fresh() / 'src'

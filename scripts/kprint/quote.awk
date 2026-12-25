@@ -24,16 +24,16 @@ BEGIN {
     # putByte, kPuts, all five callers, and the range through the last
     # printed terminator. The remaining bytes are arbitrary in Form.
     emit=5552; emitEnd=5569; scan=6387; scanEnd=6465
-    lo=7702; hi=10981; ro=397312; stop=ro; size=0
+    lo=7702; hi=10981; ro=405504; stop=ro; size=0
     edge[0]=3606; edge[1]=3759; edge[2]=5219; edge[3]=5328; edge[4]=5514; edge[5]=6869
     for (i=0;i<5;i++) group[i]="(nilL KrRowN)"
 }
 FILENAME!="-" {
     if (NF<4 || NF>45) fail("bad site length")
     for (i=1;i<=NF;i++) if ($i !~ /^[0-9]+$/ || $i>=4294967296 || (i>3 && $i>255)) fail("bad site field")
-    if ($1 >= $2 || $1<=previous || $3<1441792 || $3+NF-3>=1445398) fail("bad site location")
+    if ($1 >= $2 || $1<=previous || $3<1449984 || $3+NF-3>=1453680) fail("bad site location")
     previous=$1
-    end=ro+$3-1441792+NF-3+1
+    end=ro+$3-1449984+NF-3+1
     if (end>stop) stop=end
     while (g<5 && $1>=edge[g+1]) g++
     if (g>=5 || $1<edge[g+0] || (g==3 && $1<5389) || $2+9>edge[g+1]) fail("site crosses a caller boundary")

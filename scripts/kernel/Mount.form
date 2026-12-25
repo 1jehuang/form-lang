@@ -101,7 +101,7 @@ fault:
 return 0xfffffffffffffff2
 end
 
-# An explicit parent excludes itself. Unique IDs are consecutive and
+# An explicit parent excludes itself. Unique IDs may have holes and are
 # never reused. Nonzero cursors must be strictly beyond the reserved IDs.
 proc mtList dst count parent last reverse
 local root child t
@@ -194,7 +194,7 @@ end
 
 # Supported: SB_BASIC, MNT_BASIC, PROPAGATE_FROM (zero), MNT_ROOT,
 # MNT_POINT, FS_TYPE, MNT_NS_ID, SB_SOURCE and SUPPORTED_MASK. No
-# peer group, propagation master, subtype, option arrays or ID mapping.
+# propagation master, subtype, option arrays or ID mapping.
 proc mtStat frame want id
 local p t slot name size point len
 p = addr mtResult
@@ -218,7 +218,8 @@ if t == 0 goto ns
 store64 p id 40
 store64 p 0x80000001 48
 store32 p 1 60
-store64 p 0x40000 72
+t = id - 0x80000000
+call mtPeer p t
 if id == 0x80000002 goto sealed
 store32 p 1 56
 # Reads do not update the explicit file timestamps (MOUNT_ATTR_NOATIME).
@@ -289,10 +290,15 @@ if id != 0 goto bad
 if ns != 0 goto bad
 t = call fdLookup fd
 if t == 0 goto badfd
+id = call bvOfd t
+if id != 0 goto bound
 t = load64 t
 if t == 0 goto unsupported
 t = call mntProc t
 id = t + 0x80000001
+goto stat
+bound:
+id = id + 0x80000000
 goto stat
 byId:
 if id <= 0x80000000 goto bad
@@ -306,11 +312,11 @@ if ns == 0 goto selected
 if ns != 0x100000001 goto missing
 selected:
 t = id - 0x80000001
-t = call bootActive t
+t = call mtActive t
 if t == 0 goto missing
 if nr == 458 goto list
 if id <= 0x80000002 goto stat
-if id > 0x80000008 goto missing
+if id > 0x80000018 goto missing
 t = call imageUid
 if t != 0 goto missing
 stat:
@@ -365,6 +371,8 @@ if part == 0 goto clear
 part = 1 - reset
 part = call apiZone path n part
 if part != 0 goto edge
+part = call bvEdge path n
+if part != 0 goto edge
 if n < 5 goto clear
 part = load32 path
 if part != 0x6f72702f goto clear
@@ -393,20 +401,20 @@ sys:
 return 6
 end
 
-# Snapshot at most eight IDs into mtResult before checking the exact
+# Snapshot at most 24 IDs into mtResult before checking the exact
 # user span. The caller validated parent > reserved and last (or zero).
 proc mtPage dst count parent last reverse
 local buf used id minor t
 if parent == 0xffffffffffffffff goto init
-if parent > 0x80000008 goto missing
+if parent > 0x80000018 goto missing
 init:
 buf = addr mtResult
 used = 0
 id = 0x80000001
 if reverse == 0 goto scan
-id = 0x80000008
+id = 0x80000018
 scan:
-if used >= 64 goto publish
+if used >= 192 goto publish
 t = used >> 3
 if t >= count goto publish
 if last == 0 goto member
@@ -425,14 +433,14 @@ t = t + 0x80000000
 if parent != t goto advance
 keep:
 t = id - 0x80000001
-t = call bootActive t
+t = call mtActive t
 if t == 0 goto advance
 t = buf + used
 store64 t id
 used = used + 8
 advance:
 if reverse != 0 goto back
-if id == 0x80000008 goto publish
+if id == 0x80000018 goto publish
 id = id + 1
 goto scan
 back:
@@ -465,6 +473,7 @@ store64 p t 8
 minor = id - 0x80000000
 t = want & 1
 if t == 0 goto basic
+if minor > 8 goto backing
 store32 p minor 20
 if minor == 7 goto cgroup
 if minor == 8 goto pts
@@ -477,6 +486,10 @@ store64 p 0x63677270 24
 goto basic
 pts:
 store64 p 0x1cd1 24
+goto basic
+backing:
+store32 p 5 20
+store64 p 0x1021994 24
 basic:
 t = want & 2
 if t == 0 goto namespace
@@ -486,13 +499,18 @@ t = parent + 0x80000000
 store64 p t 48
 store32 p minor 56
 store32 p parent 60
+if minor > 8 goto runAttr
 t = minor - 1
 t = t << 3
 attr = 0x121e1f1616121f10
 attr = attr >> t
 attr = attr & 255
+goto attributes
+runAttr:
+attr = 22
+attributes:
 store64 p attr 64
-store64 p 0x40000 72
+call mtPeer p minor
 namespace:
 t = want & 64
 if t == 0 goto support
@@ -504,4 +522,31 @@ store64 p 0x1047 144
 send:
 t = call mtCopy frame p
 return t
+end
+
+# Index is zero based. Preserve bootActive for the all-mounts sentinel
+# and unknown requests, which are range checked by mtPage or mtQuery.
+proc mtActive index
+local t
+if index < 8 goto base
+if index > 23 goto base
+t = index + 1
+t = call bvLive t
+return t
+base:
+t = call bootActive index
+return t
+end
+
+# MNT_BASIC: MS_SHARED with peer group, otherwise MS_PRIVATE.
+proc mtPeer p minor
+local group
+group = call bvGroup minor
+if group == 0 goto private
+store64 p 0x100000 72
+store64 p group 80
+return 0
+private:
+store64 p 0x40000 72
+return 0
 end

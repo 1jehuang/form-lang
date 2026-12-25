@@ -1000,7 +1000,7 @@ class FormArchitecture(unittest.TestCase):
         # stale published name, tier, implementation link or handler group.
         policy = Path(__file__).with_name('SyscallPolicy.form').read_text()
         rows = re.findall(r'let sys_(\w+) := (core|compat) Gate_K(\d+) Gate_(\w+) ', policy)
-        self.assertEqual(len(rows), 312)
+        self.assertEqual(len(rows), 313)
         self.assertEqual(len({name for name, *_ in rows}), len(rows))
         self.assertEqual(len({int(key) for _, _, key, _ in rows}), len(rows))
         self.assertEqual(len({group for _, _, _, group in rows}), 34)

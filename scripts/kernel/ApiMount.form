@@ -1,6 +1,7 @@
 import BootMountFlow
 import Frame
 import ApiMountLaw
+import BindCellLaw
 
 system implements Architecture
 # Canonical kernel prefix, not necessarily terminated. Packed literals are
@@ -216,7 +217,7 @@ string mtCgOld "nsdelegate"
 # Raw boot only. The virtual devices are already present in the initrd.
 # Publication does not add devices or expose a host filesystem.
 space bootDevices 16
-# Zero at boot. Six single-install slots bound the serialized revision.
+# Serialized per-boot revision for both API and user-requested mounts.
 space mountRevision 8
 # Pointer to a byte for each namespace slot, assigned once on /run mount.
 space runMap 8
@@ -435,6 +436,9 @@ err = 2
 if path == 0 goto fail
 node = call fsNode path
 if node == 0 goto fail
+# MS_BIND and propagation changes have no filesystem type argument.
+ok = flags & 0x1e1000
+if ok != 0 goto change
 ok = load64 node 8
 err = 20
 if ok != 0 goto fail
@@ -448,7 +452,13 @@ if dev == 0 goto fail
 ok = call mtOptions dev flags arg
 if ok != 0 goto done
 ok = call mtInstall path dev flags
+if ok != 0 goto done
+dev = dev + 1
+ok = call bvInherit dev
 done:
+return ok
+change:
+ok = call bvOperation frame path node flags
 return ok
 fail:
 err = 0 -% err
@@ -570,6 +580,476 @@ store64 h 42 8
 return 1
 bad:
 return 0
+end
+
+# Private to this serialized namespace. Retire records on detach, never
+# recycle a detached ID while a handle may still name it. A tag belongs
+# to the open description, not a descriptor number or process.
+space bvBinds 512
+space bvTags 256
+space bvPeers 208
+
+proc bvSlot minor
+local p
+if minor < 9 goto none
+if minor > 24 goto none
+minor = minor - 9
+minor = minor << 5
+p = addr bvBinds
+p = p + minor
+return p
+none:
+return 0
+end
+
+proc bvLive minor
+local p
+p = call bvSlot minor
+if p == 0 goto none
+p = load64 p
+if p == 0 goto none
+return 1
+none:
+return 0
+end
+
+# Compare exactly n bytes. Do not read the byte after a prefix in path.
+proc bvSame path n name
+local i x y
+i = 0
+scan:
+if i == n goto last
+x = path + i
+x = load8 x
+y = name + i
+y = load8 y
+if y == 0 goto no
+if x != y goto no
+i = i + 1
+goto scan
+last:
+y = name + i
+y = load8 y
+if y != 0 goto no
+return 1
+no:
+return 0
+end
+
+# With entry != 0 use identity, otherwise a canonical path prefix.
+proc bvFind entry path n
+local p minor x
+minor = 9
+p = addr bvBinds
+scan:
+x = load64 p
+if x == 0 goto inactive
+if x == entry goto yes
+if entry != 0 goto next
+x = load64 p 24
+x = call bvSame path n x
+if x != 0 goto yes
+goto next
+inactive:
+x = load64 p 8
+if x == 0 goto no
+next:
+p = p + 32
+minor = minor + 1
+if minor <= 24 goto scan
+no:
+return 0
+yes:
+return minor
+end
+
+proc bvEdge path n
+local v
+v = call bvFind 0 path n
+if v == 0 goto no
+return 1
+no:
+return 0
+end
+
+proc bvPath path
+local x
+x = call fsName path
+if x == 0 goto done
+x = call bvFind x 0 0
+done:
+return x
+end
+
+proc bvName path
+local entry id p
+entry = call fsName path
+if entry == 0 goto done
+id = call bvFind entry 0 0
+if id == 0 goto done
+p = call bvSlot id
+entry = load64 p 8
+done:
+return entry
+end
+
+proc bvCell desc
+local p i
+p = addr fdStore
+p = p + 4096
+if desc < p goto invalid
+i = desc - p
+if i >= 10240 goto invalid
+# 40 = 8*5 and 205*5 = 1 mod 256. Recompose before accepting.
+p = i >> 3
+p = p * 205
+p = p & 255
+desc = p * 40
+if desc != i goto invalid
+i = addr bvTags
+p = p + i
+return p
+invalid:
+return 0
+end
+
+proc bvOfd desc
+local p
+p = call bvCell desc
+if p == 0 goto none
+p = load8 p
+if p < 9 goto none
+if p > 24 goto none
+return p
+none:
+return 0
+end
+
+proc bvLabel desc
+local p
+p = call bvOfd desc
+p = call bvSlot p
+if p == 0 goto done
+p = load64 p 24
+done:
+return p
+end
+
+proc bvMark desc minor
+local p
+p = call bvCell desc
+if p == 0 goto done
+store8 p minor
+done:
+return 0
+end
+
+proc bvOpen num node flags kind canon
+local rc desc minor
+rc = call fdInstall num node flags kind
+if rc >= 256 goto done
+if kind != 0 goto done
+desc = call fdLookup num
+minor = call bvPath canon
+minor = call bvMark desc minor
+done:
+return rc
+end
+
+proc bvBusy minor
+local p i x
+p = addr bvTags
+i = 0
+scan:
+x = p + i
+x = load8 x
+if x == minor goto yes
+i = i + 1
+if i < 256 goto scan
+return 0
+yes:
+return 1
+end
+
+# One mount namespace. Group numbers are monotone. No directory clones
+# or foreign propagation sources exist here. Mounting a new child of a
+# shared API root makes the child shared, not a peer of the parent.
+proc bvGroup minor
+local p
+if minor == 0 goto none
+if minor > 24 goto none
+minor = minor << 3
+p = addr bvPeers
+p = p + minor
+p = load64 p
+return p
+none:
+return 0
+end
+
+proc bvSwitch minor shared
+local base p value
+if minor == 0 goto done
+if minor > 24 goto done
+base = addr bvPeers
+minor = minor << 3
+p = base + minor
+value = 0
+if shared == 0 goto write
+value = load64 p
+if value != 0 goto done
+value = load64 base
+value = value + 1
+store64 base value
+write:
+store64 p value
+done:
+return 0
+end
+
+proc bvInherit minor
+local p v
+if minor > 24 goto done
+if minor > 8 goto clone
+p = call mtParent minor
+goto parent
+clone:
+v = call bvGroup 5
+if v == 0 goto child
+p = addr bvPeers
+minor = minor << 3
+p = p + minor
+store64 p v
+return 0
+child:
+p = 1
+parent:
+v = call bvGroup p
+if v == 0 goto done
+call bvSwitch minor 1
+done:
+return 0
+end
+
+proc bvTouch
+local p v
+p = addr mountRevision
+v = load64 p
+v = v + 1
+store64 p v
+return 0
+end
+
+# Every proper descendant is either a direct child, or below the root.
+proc bvChange path node flags
+local id shared rec op minor v
+op = flags & 0xffffffffffff3fff
+rec = flags & 0x4000
+shared = 1
+if op == 0x100000 goto lookup
+if op != 0x40000 goto invalid
+shared = 0
+lookup:
+id = call bvPath path
+if id != 0 goto change
+v = call statRoot node
+if v != 0x2000 goto invalid
+id = call mntProc node
+id = id + 1
+change:
+call bvSwitch id shared
+if rec == 0 goto done
+minor = 2
+scan:
+if minor == id goto next
+if id == 1 goto present
+v = call mtParent minor
+if v != id goto next
+present:
+v = minor - 1
+v = call mtActive v
+if v == 0 goto next
+call bvSwitch minor shared
+next:
+minor = minor + 1
+if minor <= 24 goto scan
+done:
+v = call bvTouch
+return v
+invalid:
+v = 0 -% 22
+return v
+end
+
+# Both names refer to the namespace's append-only NUL-terminated name
+# storage. Keep only paths representable without proc mount escaping.
+proc bvSimple path
+local i c
+if path == 0 goto no
+c = load8 path
+if c != 47 goto no
+i = 1
+scan:
+c = path + i
+c = load8 c
+if c == 0 goto yes
+if c < 33 goto no
+if c > 126 goto no
+if c == 92 goto no
+i = i + 1
+if i < 256 goto scan
+no:
+return 0
+yes:
+return 1
+end
+
+# A private writable regular file on /run can be grafted on an existing
+# immutable regular file from the root image. Reject aliases, reserved
+# names, API mounts and nodes of other filesystems before publication.
+proc bvEligible entry source
+local s limit v ino path cap
+if entry == 0 goto bad
+v = load64 entry 32
+v = v & 0xf000
+if v != 0x8000 goto bad
+path = load64 entry
+v = call bvSimple path
+if v == 0 goto bad
+s = addr nsState
+limit = load64 s 40
+ino = load64 entry 40
+cap = load64 entry 24
+v = call apiSide path
+if source == 0 goto destination
+if v != 4 goto bad
+if ino <= limit goto bad
+if cap == 0 goto bad
+if cap > 67108864 goto bad
+v = call bootActive 4
+return v
+destination:
+if v != 0 goto bad
+if ino == 0 goto bad
+if ino > limit goto bad
+if cap != 0 goto bad
+v = call nsReserved path
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc bvAttach src target
+local id p old name
+id = 9
+scan:
+p = call bvSlot id
+old = load64 p 8
+if old == 0 goto free
+id = id + 1
+if id <= 24 goto scan
+old = 0 -% 28
+return old
+free:
+name = load64 src
+store64 p name 16
+name = load64 target
+store64 p name 24
+store64 p src 8
+store64 p target
+call bvInherit id
+old = call bvTouch
+return old
+end
+
+proc bvOperation frame path node flags
+local v target source err s
+v = flags & 0xffffffffffff3fff
+if v != 4096 goto propagation
+target = call fsName path
+v = call bvEligible target 0
+err = 22
+if v == 0 goto fail
+v = call bvFind target 0 0
+err = 16
+if v != 0 goto fail
+source = load64 frame Frame_rdi
+source = call fsPath 0xffffff9c source 1
+s = addr nsState
+err = load64 s 64
+if source == 0 goto fail
+source = call mtTarget source
+err = 2
+if source == 0 goto fail
+source = call fsName source
+if source == 0 goto fail
+v = call bvEligible source 1
+err = 22
+if v == 0 goto fail
+v = call bvAttach source target
+return v
+propagation:
+v = call bvChange path node flags
+return v
+fail:
+err = 0 -% err
+return err
+end
+
+# umount2(2) operates only on guest-created file binds. MNT_DETACH
+# removes the name now; surviving descriptions keep the same mount ID.
+proc bvUmount frame
+local p v path flags arg s err id
+p = addr arena
+v = load64 p 72
+err = 38
+if v != 1 goto fail
+v = call imageUid
+err = 1
+if v != 0 goto fail
+arg = load64 frame Frame_rdi
+flags = load64 frame Frame_rsi
+v = flags & 0xfffffff5
+err = 22
+if v != 0 goto fail
+v = flags & 8
+if v != 0 goto literal
+path = call fsPath 0xffffff9c arg 0
+goto resolved
+literal:
+path = call fsNoFollow 0xffffff9c arg 0
+resolved:
+s = addr nsState
+err = load64 s 64
+if path == 0 goto fail
+id = call bvPath path
+err = 22
+if id == 0 goto fail
+v = flags & 2
+if v != 0 goto detach
+v = call bvBusy id
+err = 16
+if v != 0 goto fail
+detach:
+p = call bvSlot id
+store64 p 0
+v = call bvTouch
+return v
+fail:
+err = 0 -% err
+return err
+end
+
+# Keep generic unlink and rename on covered files behind the same EBUSY
+# gate used for built-in mounts. No mount record changes under the walk.
+proc bvZone path n exact
+local v
+v = call apiZone path n exact
+if v != 0 goto done
+v = call bvEdge path n
+done:
+return v
 end
 
 # An absent proc leaf is a failed lookup, not a writable inode with denied

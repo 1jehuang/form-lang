@@ -476,10 +476,29 @@ other:
 return 0
 end
 
-proc statMount node dst nr accessMode
+proc statMount node dst nr accessMode bind
 local i ok tmp
 # statWrite validated the whole output for the selected ABI. Serialized
 # calls keep that validation live through the final metadata stores.
+if bind == 0 goto ordinaryMount
+if nr != 332 goto boundClassic
+store32 dst 5 140
+store64 dst 0x2000 8
+store64 dst 0x2000 56
+tmp = accessMode & 0x4000
+if tmp != 0 goto boundUnique
+store32 dst 0x17ff
+store64 dst bind 144
+goto times
+boundUnique:
+store32 dst 0x47ff
+tmp = bind + 0x80000000
+store64 dst tmp 144
+goto times
+boundClassic:
+store64 dst 5
+goto times
+ordinaryMount:
 i = call mntProc node
 ok = i + 1
 if nr != 332 goto classicMount
@@ -505,7 +524,7 @@ return tmp
 end
 
 proc statCall frame
-local nr fd src dst flags mask allowed accessMode linkSize path node entry target tmp ok mode ino bytes rdev err i ptr
+local nr fd src dst flags mask allowed accessMode linkSize path node entry target tmp ok mode ino bytes rdev err i ptr bind
 nr = load64 frame Frame_rax
 fd = load64 frame Frame_rdi
 src = load64 frame Frame_rsi
@@ -684,14 +703,24 @@ tmp = addr nsState
 node = load64 tmp 24
 named:
 if node == 0 goto missing
+bind = 0
+if entry == 0 goto originalName
+bind = call bvOfd entry
+if bind == 0 goto originalName
+target = call bvLabel entry
+if target == 0 goto missing
+goto namedReady
+originalName:
 target = load64 node
 if target == 0 goto missing
 tmp = call fsNode target
 if tmp != node goto missing
+namedReady:
 if nr == 89 goto readTarget
 if nr == 267 goto readTarget
 tmp = flags & 0x100
 if tmp == 0 goto vnode
+bind = 0
 node = 0
 rdev = 0
 ino = i + 0x7fffffffffff0000
@@ -715,6 +744,7 @@ node = call fsNode path
 if node == 0 goto missing
 if nr == 89 goto readlink
 if nr == 267 goto readlink
+bind = call bvPath path
 goto vnode
 pathError:
 tmp = addr nsState
@@ -734,6 +764,7 @@ if ok == 0 goto fault
 call kCopy dst target bytes
 return bytes
 symlink:
+bind = 0
 rdev = 0
 node = 0
 mode = 0xa1ff
@@ -768,7 +799,11 @@ descriptor:
 entry = call statSelect nr fd
 if entry == 0 goto badfd
 node = load64 entry
-if node != 0 goto vnode
+if node == 0 goto deviceStat
+bind = call bvOfd entry
+goto vnode
+deviceStat:
+bind = 0
 tmp = load64 entry 24
 path = call statDevice nr entry tmp
 if path == 0 goto synthetic
@@ -807,7 +842,7 @@ if nr == 261 goto stamp
 if nr == 280 goto stamp
 tmp = call statWrite dst nr mode ino bytes rdev
 if tmp != 0 goto result
-tmp = call statMount node dst nr accessMode
+tmp = call statMount node dst nr accessMode bind
 result:
 return tmp
 stamp:

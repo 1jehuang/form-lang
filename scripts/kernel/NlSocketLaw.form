@@ -369,6 +369,10 @@ def LNA2 : Prop :=
     (readGroups : forall (k : V -> R), Readable -> Family -> S (k groups) -> S (read32 buf (lit 0x8) k))
     (unicast : forall (r q : R), (Unicast -> S r) -> S q -> S (eq groups (lit 0x0) r q))
     (protocol : forall (k : V -> R), S (k proto) -> S (read32 h (lit 0x30) k))
+    (route : forall (r q : R), S r -> S q -> S (eq proto (lit 0x0) r q))
+    (bounded : forall (r : R), S r -> S (lt (lit 0x1fffffff) groups (ret (lit 0xffffffffffffffa1)) r))
+    (allocate : forall (v : V) (r : R), S r -> S (write32 h (lit 0x1d8) v r))
+    (subscribe : Family -> Bind -> S (selected h op groups port))
     (event : forall (r : R), (Event -> S r) -> S (eq proto (lit 0xf) r (ret (lit 0xffffffffffffffa1))))
     (one : forall (r : R), (One -> S r) -> S (eq groups (lit 0x1) r (ret (lit 0xffffffffffffffa1))))
     (bind : forall (r : R), (Bind -> S r) -> S (eq op (lit 0x31) r (ret (lit 0xffffffffffffffa1))))
@@ -405,6 +409,10 @@ theorem NlAddress : LNA2 :=
     (readGroups : forall (k : V -> R), Readable -> Family -> S (k groups) -> S (read32 buf (lit 0x8) k))
     (unicast : forall (r q : R), (Unicast -> S r) -> S q -> S (eq groups (lit 0x0) r q))
     (protocol : forall (k : V -> R), S (k proto) -> S (read32 h (lit 0x30) k))
+    (route : forall (r q : R), S r -> S q -> S (eq proto (lit 0x0) r q))
+    (bounded : forall (r : R), S r -> S (lt (lit 0x1fffffff) groups (ret (lit 0xffffffffffffffa1)) r))
+    (allocate : forall (v : V) (r : R), S r -> S (write32 h (lit 0x1d8) v r))
+    (subscribe : Family -> Bind -> S (selected h op groups port))
     (event : forall (r : R), (Event -> S r) -> S (eq proto (lit 0xf) r (ret (lit 0xffffffffffffffa1))))
     (one : forall (r : R), (One -> S r) -> S (eq groups (lit 0x1) r (ret (lit 0xffffffffffffffa1))))
     (bind : forall (r : R), (Bind -> S r) -> S (eq op (lit 0x31) r (ret (lit 0xffffffffffffffa1))))
@@ -417,10 +425,14 @@ theorem NlAddress : LNA2 :=
     let invalid := ret (lit 0xffffffffffffffea);
     let no := ret (lit 0xffffffffffffffa1);
     let choose := fun (g : V) => read32 buf (lit 0x4) (selected h op g);
-    let auth := fun (g v : V) => eq v z (choose g) (ret (lit 0xffffffffffffffff));
+    let alloc := fun (g bytes : V) => write32 h (lit 0x1d8) bytes (choose g);
+    let checkedMask := fun (g : V) => lt (lit 0x1fffffff) g no (alloc g (lit 0x8));
+    let routes := fun (g : V) => eq op (lit 0x31) (checkedMask g) no;
+    let auth := fun (g v : V) => eq v z (alloc g (lit 0x4)) (ret (lit 0xffffffffffffffff));
     let restrict := fun (g : V) => eq op (lit 0x31) (imageUid (auth g)) no;
     let mask := fun (g : V) => eq g (lit 0x1) (restrict g) no;
-    let kindOf := fun (g v : V) => eq v (lit 0xf) (mask g) no;
+    let events := fun (g v : V) => eq v (lit 0xf) (mask g) no;
+    let kindOf := fun (g v : V) => eq v z (routes g) (events g v);
     let multi := fun (g : V) => read32 h (lit 0x30) (kindOf g);
     let dest := fun (v : V) => eq v z (choose v) (multi v);
     let check := read32 buf (lit 0x8) dest;
@@ -432,10 +444,14 @@ theorem NlAddress : LNA2 :=
       (valid read (fun (r : Readable) => readFamily kind r (netlink check (fun (f : Family) =>
         readGroups dest r f (unicast (choose groups) (multi groups)
           (fun (g : Unicast) => localPort (selected h op groups) r (pick f g))
-          (protocol (kindOf groups) (event (mask groups) (fun (e : Event) =>
+          (protocol (kindOf groups) (route (routes groups) (events groups proto)
+            (bind (checkedMask groups) (fun (b : Bind) => bounded (alloc groups (lit 0x8))
+              (allocate (lit 0x8) (choose groups) (localPort (selected h op groups) r (subscribe f b)))))
+            (event (mask groups) (fun (e : Event) =>
             one (restrict groups) (fun (o : One) => bind (imageUid (auth groups)) (fun (bnd : Bind) =>
-              identity (auth groups) (root (choose groups) (fun (u : Root) =>
-                localPort (selected h op groups) r (join f e o bnd u)))))))))))))))
+              identity (auth groups) (root (alloc groups (lit 0x4)) (fun (u : Root) =>
+                allocate (lit 0x4) (choose groups) (
+                localPort (selected h op groups) r (join f e o bnd u)))))))))))))))))
 
 # Connect only to port zero, and never replace an existing local port on rebind.
 # NlPeerLaw
@@ -643,3 +659,143 @@ theorem NlBindCommit : LNBCommit :=
     (publish : Success -> S (write32 h (lit 0x34) groups (ret t)))
     (unchanged : Failure -> S (ret t)) =>
     check (write32 h (lit 0x34) groups (ret t)) (ret t) publish unchanged
+
+# LIST: even an empty prefix must report the allocation. Each emitted
+# word needs a successful writable probe and a complete slot in the prefix.
+
+def LNlWords : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus wrap : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (put : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (nr h buf arg n bytes : V)
+    (S : R -> Prop) (Low High FitsOne FitsTwo : Prop) (Writable : V -> Prop)
+    (query : forall (r : R), S r -> S (eq nr (lit 0x36) (ret (wrap (lit 0x0) (lit 0x5c))) r))
+    (size : forall (k : V -> R), S (k bytes) -> S (read h (lit 0x1d8) k))
+    (first : forall (d r : R), S d -> (Low -> FitsOne -> S r) ->
+      S (eq bytes (lit 0x0) d (lt n (lit 0x4) d r)))
+    (second : forall (d r : R), Low -> S d -> (High -> FitsTwo -> S r) ->
+      S (eq bytes (lit 0x4) d (lt n (lit 0x8) d r)))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (guard : forall (ptr : V) (e r : R), S e -> (Writable ptr -> S r) ->
+      S (probe ptr (lit 0x4) (lit 0x1) (fun (ok : V) =>
+        eq ok (lit 0x0) e r)))
+    (failed : Writable arg -> S (put arg (lit 0x0) bytes (ret (wrap (lit 0x0) (lit 0xe)))))
+    (publish : Writable arg -> S (put arg (lit 0x0) bytes (ret (lit 0x0))))
+    (low : forall (r : R), Low -> FitsOne -> Writable buf -> S r ->
+      S (read h (lit 0x34) (fun (v : V) => put buf (lit 0x0) v r)))
+    (high : forall (r : R), High -> FitsTwo -> Writable (plus buf (lit 0x4)) -> S r ->
+      S (read h (lit 0x1dc) (fun (v : V) => put (plus buf (lit 0x4)) (lit 0x0) v r))),
+    S (NlList V R lit ret eq lt plus wrap read put probe nr h buf arg n)
+
+theorem NlWords : LNlWords :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus wrap : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (put : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (nr h buf arg n bytes : V)
+    (S : R -> Prop) (Low High FitsOne FitsTwo : Prop) (Writable : V -> Prop)
+    (query : forall (r : R), S r -> S (eq nr (lit 0x36) (ret (wrap (lit 0x0) (lit 0x5c))) r))
+    (size : forall (k : V -> R), S (k bytes) -> S (read h (lit 0x1d8) k))
+    (first : forall (d r : R), S d -> (Low -> FitsOne -> S r) ->
+      S (eq bytes (lit 0x0) d (lt n (lit 0x4) d r)))
+    (second : forall (d r : R), Low -> S d -> (High -> FitsTwo -> S r) ->
+      S (eq bytes (lit 0x4) d (lt n (lit 0x8) d r)))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (guard : forall (ptr : V) (e r : R), S e -> (Writable ptr -> S r) ->
+      S (probe ptr (lit 0x4) (lit 0x1) (fun (ok : V) =>
+        eq ok (lit 0x0) e r)))
+    (failed : Writable arg -> S (put arg (lit 0x0) bytes (ret (wrap (lit 0x0) (lit 0xe)))))
+    (publish : Writable arg -> S (put arg (lit 0x0) bytes (ret (lit 0x0))))
+    (low : forall (r : R), Low -> FitsOne -> Writable buf -> S r ->
+      S (read h (lit 0x34) (fun (v : V) => put buf (lit 0x0) v r)))
+    (high : forall (r : R), High -> FitsTwo -> Writable (plus buf (lit 0x4)) -> S r ->
+      S (read h (lit 0x1dc) (fun (v : V) => put (plus buf (lit 0x4)) (lit 0x0) v r))) =>
+    let z := lit 0x0;
+    let four := lit 0x4;
+    let err := ret (wrap z (lit 0xe));
+    let safe := fun (p : V) (e r : R) => probe p four (lit 0x1) (fun (x : V) => eq x z e r);
+    let finish := fun (b : V) (r : R) => put arg z b r;
+    let done := fun (b : V) => safe arg err (finish b (ret z));
+    let fail := fun (b : V) => safe arg err (finish b err);
+    let ptr := plus buf four;
+    let upper := fun (b : V) => read h (lit 0x1dc) (fun (v : V) => put ptr z v (done b));
+    let tail := fun (b : V) => eq b four (done b) (lt n (lit 0x8) (done b) (safe ptr (fail b) (upper b)));
+    let lower := fun (b : V) => read h (lit 0x34) (fun (v : V) => put buf z v (tail b));
+    let list := fun (b : V) => eq b z (done b) (lt n four (done b) (safe buf (fail b) (lower b)));
+    let endOk := guard arg err (finish bytes (ret z)) fault publish;
+    let failedOk := guard arg err (finish bytes err) fault failed;
+    query (read h (lit 0x1d8) list) (size list
+      (first (done bytes) (safe buf (fail bytes) (lower bytes)) endOk (fun (l : Low) (f : FitsOne) =>
+        guard buf (fail bytes) (lower bytes) failedOk (fun (w : Writable buf) => low (tail bytes) l f w
+          (second (done bytes) (safe ptr (fail bytes) (upper bytes)) l endOk (fun (u : High) (g : FitsTwo) =>
+            guard ptr (fail bytes) (upper bytes) failedOk (fun (p : Writable ptr) => high (done bytes) u g p endOk)))))))
+
+# ADD and DROP: the update rule requires a permitted group, not merely
+# a successful input read. The update assigns the bit, never toggles it.
+
+def LNlGroupBit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (sat wrap bor bxor shl : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (put : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (owner : (V -> R) -> R)
+    (nr h opt buf n : V) (S : R -> Prop) (Allowed : V -> Prop) (Root : Prop)
+    (input : forall (k : V -> R), (forall (g : V), S (k g)) ->
+      S (eq nr (lit 0x36) (lt n (lit 0x4) (k (lit 0x0))
+        (probe buf (lit 0x4) (lit 0x0) (fun (ok : V) => eq ok (lit 0x0)
+          (ret (wrap (lit 0x0) (lit 0xe))) (read buf (lit 0x0) k))))
+        (ret (wrap (lit 0x0) (lit 0x5c)))))
+    (protocol : forall (r e : R), S r -> S e -> S (read h (lit 0x30)
+      (fun (v : V) => eq v (lit 0x0) r e)))
+    (route : forall (g : V) (r : R), (Allowed g -> S r) ->
+      S (put h (lit 0x1d8) (lit 0x8) (eq g (lit 0x0) (ret (wrap (lit 0x0) (lit 0x16)))
+        (lt (lit 0x1d) g (ret (wrap (lit 0x0) (lit 0x16))) r))))
+    (priv : forall (r : R), (Root -> S r) -> S (owner (fun (uid : V) =>
+      eq uid (lit 0x0) r (ret (lit 0xffffffffffffffff)))))
+    (event : forall (g : V) (r : R), Root -> (Allowed g -> S r) ->
+      S (put h (lit 0x1d8) (lit 0x4) (eq g (lit 0x1) r (ret (wrap (lit 0x0) (lit 0x16))))))
+    (oldMask : forall (k : V -> R), (forall (m : V), S (k m)) -> S (read h (lit 0x34) k))
+    (assign : forall (g m : V), Allowed g ->
+      let bit := shl (lit 0x1) (sat g (lit 0x1));
+      let save := fun (v : V) => put h (lit 0x34) v (ret (lit 0x0));
+      S (eq opt (lit 0x1) (save (bor m bit)) (save (bxor (bor m bit) bit)))),
+    S (NlMember V R lit ret eq lt sat wrap bor bxor shl read put probe owner nr h opt buf n)
+
+theorem NlGroupBit : LNlGroupBit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (sat wrap bor bxor shl : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (put : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (owner : (V -> R) -> R)
+    (nr h opt buf n : V) (S : R -> Prop) (Allowed : V -> Prop) (Root : Prop)
+    (input : forall (k : V -> R), (forall (g : V), S (k g)) ->
+      S (eq nr (lit 0x36) (lt n (lit 0x4) (k (lit 0x0))
+        (probe buf (lit 0x4) (lit 0x0) (fun (ok : V) => eq ok (lit 0x0)
+          (ret (wrap (lit 0x0) (lit 0xe))) (read buf (lit 0x0) k))))
+        (ret (wrap (lit 0x0) (lit 0x5c)))))
+    (protocol : forall (r e : R), S r -> S e -> S (read h (lit 0x30)
+      (fun (v : V) => eq v (lit 0x0) r e)))
+    (route : forall (g : V) (r : R), (Allowed g -> S r) ->
+      S (put h (lit 0x1d8) (lit 0x8) (eq g (lit 0x0) (ret (wrap (lit 0x0) (lit 0x16)))
+        (lt (lit 0x1d) g (ret (wrap (lit 0x0) (lit 0x16))) r))))
+    (priv : forall (r : R), (Root -> S r) -> S (owner (fun (uid : V) =>
+      eq uid (lit 0x0) r (ret (lit 0xffffffffffffffff)))))
+    (event : forall (g : V) (r : R), Root -> (Allowed g -> S r) ->
+      S (put h (lit 0x1d8) (lit 0x4) (eq g (lit 0x1) r (ret (wrap (lit 0x0) (lit 0x16))))))
+    (oldMask : forall (k : V -> R), (forall (m : V), S (k m)) -> S (read h (lit 0x34) k))
+    (assign : forall (g m : V), Allowed g ->
+      let bit := shl (lit 0x1) (sat g (lit 0x1));
+      let save := fun (v : V) => put h (lit 0x34) v (ret (lit 0x0));
+      S (eq opt (lit 0x1) (save (bor m bit)) (save (bxor (bor m bit) bit)))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let bad := ret (wrap z (lit 0x16));
+    let save := fun (v : V) => put h (lit 0x34) v (ret z);
+    let update := fun (g m : V) =>
+      let mask := shl one (sat g one);
+      eq opt one (save (bor m mask)) (save (bxor (bor m mask) mask));
+    let apply := fun (g : V) => read h (lit 0x34) (update g);
+    let valid := fun (g : V) (a : Allowed g) => oldMask (update g) (fun (m : V) => assign g m a);
+    let events := fun (g : V) => put h (lit 0x1d8) (lit 0x4) (eq g one (apply g) bad);
+    let check := fun (g : V) => owner (fun (v : V) => eq v z (events g) (ret (lit 0xffffffffffffffff)));
+    let routes := fun (g : V) => put h (lit 0x1d8) (lit 0x8) (eq g z bad (lt (lit 0x1d) g bad (apply g)));
+    let select := fun (g : V) => read h (lit 0x30) (fun (v : V) => eq v z (routes g) (check g));
+    input select (fun (g : V) => protocol (routes g) (check g)
+      (route g (apply g) (valid g)) (priv (events g) (fun (u : Root) => event g (apply g) u (valid g))))
