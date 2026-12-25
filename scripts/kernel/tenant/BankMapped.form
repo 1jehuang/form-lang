@@ -1,0 +1,197 @@
+import BankLiveSwap
+import BankFrame
+
+# BLSwapParts lets the host accept any insertion. Here each insertion rule
+# is owed only for a slot carrying the checked layout certificate: the
+# exact id, flags, guest range and host range, with no byte of the peer's
+# private memory, the shared image or the fixed low code writable in it.
+def BLMappedParts (S : Type1) (Held Pending : BLR S) (same : W64 -> W64 -> Prop)
+    (eq : W64 -> W64 -> BLR S -> BLR S -> BLR S) (plus sat : W64 -> W64 -> W64) (less : W64 -> W64 -> Prop)
+    (r16 r64 : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (w8 w32 w64 : W64 -> W64 -> W64 -> BLR S -> BLR S)
+    (copy : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (sys : W64 -> W64 -> W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (region s regs segA segB cpu run : W64)
+    (vm a b image limit top : W64) : Prop :=
+  forall (o n m f : W64), BLPeer o n -> BLLive n m f -> forall (bad : BLR S), BLAll S bad ->
+  let R := BLR S;
+  let z := bw0;
+  let one := bw1;
+  let three := bw3;
+  let intr := bwfffffffffffffffc;
+  let start := bw1a7000;
+  let size := bw259000;
+  let ptr := plus regs bw18;
+  let len := bw60;
+  let gate := BankGate W64 R same eq;
+  let known := BankKnown W64 R r64 s;
+  let slot := BSWSlot W64 R (fun (w : W64) => w) same eq w32 w64 sys region;
+  let move := BankCopyRule W64 R copy;
+  let write := BankWrite W64 R;
+  let test := PortSplit W64 R same eq;
+  let on := blFor S n;
+  let dest := fun (i : W64) => BLAt S Pending i m f;
+  let id := fun (w : W64) => w;
+  let grantA := BFPermit W64 id plus sat less a a b image limit top;
+  let grantB := BFPermit W64 id plus sat less a b a image limit top;
+  forall (Q : Prop), (forall
+      (Out Fetch CS CR4 Stopped Neutral VM Limit Select : R -> Prop)
+      (Ran Reset Old High Empty Low Both Saved Loaded Cleared Restored : W64 -> R -> Prop),
+    write w8 run one one (BLAt S Held o m f) Out ->
+    (forall (k : W64 -> R), (forall (rc : W64), Ran rc (k rc)) -> Out (sys cpu bwae80 z z bw10 k)) ->
+    (forall (rc : W64), write w8 run one z (Ran rc) (Reset rc)) ->
+    (forall (rc : W64), test (Reset rc)) ->
+    (forall (rc : W64), same rc intr -> forall (r : R), Fetch r -> Reset rc r) ->
+    (forall (rc : W64), PortNot (same rc intr) -> Reset rc bad) ->
+    gate z bad Fetch CS (sys cpu bw8138ae83 regs z bw10) ->
+    gate bw8 bad CS CR4 (r16 regs bwc) ->
+    gate bw630 bad CR4 Stopped (r64 regs bwf8) ->
+    test Stopped ->
+    gate bw15e000 bad Stopped Neutral (r64 regs bwf0) ->
+    known bw30 vm Neutral VM ->
+    known bw20 limit VM Limit ->
+    known bw28 top Limit Select ->
+    test Select ->
+    (same o one -> known bw10 a Select (Old z)) ->
+    (same o z -> known bw18 b Select (Old one)) ->
+    (forall (i : W64), slot vm bad one z z z (on Old i) (on High i)) ->
+    (forall (i : W64), slot vm bad three z z z (on High i) (on Empty i)) ->
+    (grantA one z start size (plus a start) -> slot vm bad one start size (plus a start) (on Empty z) (on Low z)) ->
+    (grantA three z limit (sat top limit) (plus a limit) -> slot vm bad three limit (sat top limit) (plus a limit) (on Low z) (on Both z)) ->
+    (grantB one z start size (plus b start) -> slot vm bad one start size (plus b start) (on Empty one) (on Low one)) ->
+    (grantB three z limit (sat top limit) (plus b limit) -> slot vm bad three limit (sat top limit) (plus b limit) (on Low one) (on Both one)) ->
+    (forall (i : W64), test (on Both i)) ->
+    move segB ptr len (on Both z) (on Saved z) ->
+    move ptr segA len (on Saved z) (on Loaded z) ->
+    move segA ptr len (on Both one) (on Saved one) ->
+    move ptr segB len (on Saved one) (on Loaded one) ->
+    (forall (i : W64), write w64 regs bwe8 z (on Loaded i) (on Cleared i)) ->
+    (forall (i : W64), gate z bad (on Cleared i) (on Restored i) (sys cpu bw4138ae84 regs z bw10)) ->
+    (forall (i : W64), write w64 s bw8 i (on Restored i) (on dest i)) -> Q) -> Q
+
+# The certificates are not assumed. They follow from the frame which the
+# mount preflight establishes, in whichever direction is being installed.
+theorem bankMappedParts (S : Type1) (Held Pending : BLR S) (same : W64 -> W64 -> Prop)
+    (eq : W64 -> W64 -> BLR S -> BLR S -> BLR S) (plus sat : W64 -> W64 -> W64) (less : W64 -> W64 -> Prop)
+    (r16 r64 : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (w8 w32 w64 : W64 -> W64 -> W64 -> BLR S -> BLR S)
+    (copy : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (sys : W64 -> W64 -> W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
+    (region s regs segA segB cpu run : W64)
+    (vm a b image limit top : W64)
+    (frame : BFFrame W64 (fun (w : W64) => w) plus sat less a b image limit top)
+    (parts : BLMappedParts S Held Pending same eq plus sat less r16 r64 w8 w32 w64 copy sys region s regs segA segB cpu run vm a b image limit top) :
+    BLSwapParts S Held Pending same eq plus sat r16 r64 w8 w32 w64 copy sys region s regs segA segB cpu run :=
+  fun (o n m f : W64) (peer : BLPeer o n) (live : BLLive n m f) (bad : BLR S) (stop : BLAll S bad) =>
+  let R := BLR S;
+  let z := bw0;
+  let one := bw1;
+  let three := bw3;
+  let intr := bwfffffffffffffffc;
+  let start := bw1a7000;
+  let size := bw259000;
+  let ptr := plus regs bw18;
+  let len := bw60;
+  let gate := BankGate W64 R same eq;
+  let known := BankKnown W64 R r64 s;
+  let slot := BSWSlot W64 R (fun (w : W64) => w) same eq w32 w64 sys region;
+  let move := BankCopyRule W64 R copy;
+  let write := BankWrite W64 R;
+  let test := PortSplit W64 R same eq;
+  let on := blFor S n;
+  let dest := fun (i : W64) => BLAt S Pending i m f;
+  let id := fun (w : W64) => w;
+  let left := bfPermit W64 id plus sat less a a b image limit top (bfLeft W64 id plus sat less a b image limit top frame);
+  let right := bfPermit W64 id plus sat less a b a image limit top (bfRight W64 id plus sat less a b image limit top frame);
+  let grantA := BFPermit W64 id plus sat less a a b image limit top;
+  let grantB := BFPermit W64 id plus sat less a b a image limit top;
+  let shape := fun (ram i gpa span base : W64) => BFSlot W64 id plus sat a ram image limit top i z gpa span base;
+  fun (Q : Prop) (take : forall (vm limit top a b : W64)
+      (Out Fetch CS CR4 Stopped Neutral VM Limit Select : R -> Prop)
+      (Ran Reset Old High Empty Low Both Saved Loaded Cleared Restored : W64 -> R -> Prop),
+    write w8 run one one (BLAt S Held o m f) Out ->
+    (forall (k : W64 -> R), (forall (rc : W64), Ran rc (k rc)) -> Out (sys cpu bwae80 z z bw10 k)) ->
+    (forall (rc : W64), write w8 run one z (Ran rc) (Reset rc)) ->
+    (forall (rc : W64), test (Reset rc)) ->
+    (forall (rc : W64), same rc intr -> forall (r : R), Fetch r -> Reset rc r) ->
+    (forall (rc : W64), PortNot (same rc intr) -> Reset rc bad) ->
+    gate z bad Fetch CS (sys cpu bw8138ae83 regs z bw10) ->
+    gate bw8 bad CS CR4 (r16 regs bwc) ->
+    gate bw630 bad CR4 Stopped (r64 regs bwf8) ->
+    test Stopped ->
+    gate bw15e000 bad Stopped Neutral (r64 regs bwf0) ->
+    known bw30 vm Neutral VM ->
+    known bw20 limit VM Limit ->
+    known bw28 top Limit Select ->
+    test Select ->
+    (same o one -> known bw10 a Select (Old z)) ->
+    (same o z -> known bw18 b Select (Old one)) ->
+    (forall (i : W64), slot vm bad one z z z (on Old i) (on High i)) ->
+    (forall (i : W64), slot vm bad three z z z (on High i) (on Empty i)) ->
+    slot vm bad one start size (plus a start) (on Empty z) (on Low z) ->
+    slot vm bad three limit (sat top limit) (plus a limit) (on Low z) (on Both z) ->
+    slot vm bad one start size (plus b start) (on Empty one) (on Low one) ->
+    slot vm bad three limit (sat top limit) (plus b limit) (on Low one) (on Both one) ->
+    (forall (i : W64), test (on Both i)) ->
+    move segB ptr len (on Both z) (on Saved z) ->
+    move ptr segA len (on Saved z) (on Loaded z) ->
+    move segA ptr len (on Both one) (on Saved one) ->
+    move ptr segB len (on Saved one) (on Loaded one) ->
+    (forall (i : W64), write w64 regs bwe8 z (on Loaded i) (on Cleared i)) ->
+    (forall (i : W64), gate z bad (on Cleared i) (on Restored i) (sys cpu bw4138ae84 regs z bw10)) ->
+    (forall (i : W64), write w64 s bw8 i (on Restored i) (on dest i)) -> Q) =>
+  parts o n m f peer live bad stop Q (fun
+      (Out Fetch CS CR4 Stopped Neutral VM Limit Select : R -> Prop)
+      (Ran Reset Old High Empty Low Both Saved Loaded Cleared Restored : W64 -> R -> Prop)
+    (set : write w8 run one one (BLAt S Held o m f) Out)
+    (out : forall (k : W64 -> R), (forall (rc : W64), Ran rc (k rc)) -> Out (sys cpu bwae80 z z bw10 k))
+    (reset : forall (rc : W64), write w8 run one z (Ran rc) (Reset rc))
+    (reply : forall (rc : W64), test (Reset rc))
+    (pass : forall (rc : W64), same rc intr -> forall (r : R), Fetch r -> Reset rc r)
+    (reject : forall (rc : W64), PortNot (same rc intr) -> Reset rc bad)
+    (get : gate z bad Fetch CS (sys cpu bw8138ae83 regs z bw10))
+    (kernel : gate bw8 bad CS CR4 (r16 regs bwc))
+    (policy : gate bw630 bad CR4 Stopped (r64 regs bwf8))
+    (stopped : test Stopped)
+    (root : gate bw15e000 bad Stopped Neutral (r64 regs bwf0))
+    (vmfd : known bw30 vm Neutral VM)
+    (begin : known bw20 limit VM Limit)
+    (ceiling : known bw28 top Limit Select)
+    (choice : test Select)
+    (pickA : same o one -> known bw10 a Select (Old z))
+    (pickB : same o z -> known bw18 b Select (Old one))
+    (delLow : forall (i : W64), slot vm bad one z z z (on Old i) (on High i))
+    (delHigh : forall (i : W64), slot vm bad three z z z (on High i) (on Empty i))
+    (addLowA : grantA one z start size (plus a start) -> slot vm bad one start size (plus a start) (on Empty z) (on Low z))
+    (addHighA : grantA three z limit (sat top limit) (plus a limit) -> slot vm bad three limit (sat top limit) (plus a limit) (on Low z) (on Both z))
+    (addLowB : grantB one z start size (plus b start) -> slot vm bad one start size (plus b start) (on Empty one) (on Low one))
+    (addHighB : grantB three z limit (sat top limit) (plus b limit) ->
+      slot vm bad three limit (sat top limit) (plus b limit) (on Low one) (on Both one))
+    (mapped : forall (i : W64), test (on Both i))
+    (saveB : move segB ptr len (on Both z) (on Saved z))
+    (loadA : move ptr segA len (on Saved z) (on Loaded z))
+    (saveA : move segA ptr len (on Both one) (on Saved one))
+    (loadB : move ptr segB len (on Saved one) (on Loaded one))
+    (clear : forall (i : W64), write w64 regs bwe8 z (on Loaded i) (on Cleared i))
+    (put : forall (i : W64), gate z bad (on Cleared i) (on Restored i) (sys cpu bw4138ae84 regs z bw10))
+    (publish : forall (i : W64), write w64 s bw8 i (on Restored i) (on dest i)) =>
+    bfSlots W64 id plus sat a a image limit top Q
+      (fun (codea : BFSlot W64 id plus sat a a image limit top z bw2 z bw15c000 a)
+        (taila : BFSlot W64 id plus sat a a image limit top bw4 z bw15c000 bw4b000 (plus a bw15c000))
+        (shareda : BFSlot W64 id plus sat a a image limit top bw2 bw2 bw400000 (sat limit bw400000) image)
+        (lowA : shape a one start size (plus a start))
+        (highA : shape a three limit (sat top limit) (plus a limit)) =>
+    bfSlots W64 id plus sat a b image limit top Q
+      (fun (codeb : BFSlot W64 id plus sat a b image limit top z bw2 z bw15c000 a)
+        (tailb : BFSlot W64 id plus sat a b image limit top bw4 z bw15c000 bw4b000 (plus a bw15c000))
+        (sharedb : BFSlot W64 id plus sat a b image limit top bw2 bw2 bw400000 (sat limit bw400000) image)
+        (lowB : shape b one start size (plus b start))
+        (highB : shape b three limit (sat top limit) (plus b limit)) =>
+    take vm limit top a b Out Fetch CS CR4 Stopped Neutral VM Limit Select
+      Ran Reset Old High Empty Low Both Saved Loaded Cleared Restored
+      set out reset reply pass reject get kernel policy stopped root vmfd begin ceiling choice
+      pickA pickB delLow delHigh
+      (addLowA (left one z start size (plus a start) lowA))
+      (addHighA (left three z limit (sat top limit) (plus a limit) highA))
+      (addLowB (right one z start size (plus b start) lowB))
+      (addHighB (right three z limit (sat top limit) (plus b limit) highB)) mapped saveB loadA saveA loadB clear put publish)))

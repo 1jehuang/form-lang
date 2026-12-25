@@ -134,6 +134,7 @@ class Admission(unittest.TestCase):
                      host / 'BankServiceQuantum.form', host / 'LaunchTimer.form', host / 'BankQuantum.form',
                      host / 'BankNeutral.form',
                      host / 'BankConfined.form', host / 'BankWords.form',
+                     host / 'BankMapped.form', host / 'BankPlaced.form',
                      host / 'bank-quote.awk', host / 'launcher.sh', host / 'launcher.sha256'):
             with self.subTest(file=path.name):
                 original = path.read_bytes()
@@ -251,6 +252,24 @@ class Admission(unittest.TestCase):
                 shutil.copytree(self.src, src)
                 change(src / (name + '.form'), old, new)
                 run(src, self.compiler, '--check', 'BankConfined.form',
+                    bad=f'declaration {law} failed type checking' if law else 'failed type checking')
+
+    def test_joined_layout(self):
+        # Certificates must come from this mount's banks and from its success.
+        # An edit to the preflight or an insertion must reach the joined root.
+        for name, old, new, law in [
+            ('BankPlaced', 'region state vm a b image limit top bw1)', 'region state vm b a image limit top bw1)', 'bankPlacedRuns'),
+            ('BankPlaced', 'region state vm a b image limit top bw1)', 'region state vm a b image limit top bw0)', 'bankPlacedRuns'),
+            ('BankMapped', '(frame : BFFrame W64 (fun (w : W64) => w) plus sat less a b image limit top)',
+             '(frame : BFFrame W64 (fun (w : W64) => w) plus sat less b a image limit top)', 'bankMappedParts'),
+            ('BankMapFlow', 'pair a b (pair a image (pair b image vacant))', 'pair a image (pair b image vacant)', None),
+            ('BankMapFlow', '(lit 0x259000) (plus ram start)', '(lit 0x259000) (plus ram z)', None),
+        ]:
+            with self.subTest(mutation=new):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / (name + '.form'), old, new)
+                run(src, self.compiler, '--check', 'BankPlaced.form',
                     bad=f'declaration {law} failed type checking' if law else 'failed type checking')
 
     def quote(self, edits=(), symbols=None, lengths=None, *, bad=None):

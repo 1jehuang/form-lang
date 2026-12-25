@@ -72,6 +72,7 @@ prove BankNeutral bnPost bnNoCarry
 prove BankLiveSwap bankLiveExchange
 prove BankLiveQuantum blqStops blqLift bankQuantumRuns blqSpent blqNoDouble blqPair
 prove BankConfined bankConfinedRuns
+prove BankPlaced bankMappedParts bankPlacedRuns
 prove BankCold bcVia bcStop bcWindow bcLedger bankColdChecked
 
 # The independently pinned manifest, not the file being compiled, supplies

@@ -53,6 +53,7 @@ the pinned `form --check` and the listed theorems are reported as checked by ter
 | `BankLive` | Over every finite run of successful turns, a retired bank is never selected again and the owner, closed and failure words stay consistent |
 | `BankLiveQuantum` | A rotation can be deferred at most once. The second call is indexed at the owner and masks the first call leaves |
 | `BankConfined` | The finite-run result again, with the exchange and reset rules derived from their own plans instead of assumed. All three use the same state, owner, masks and mapping predicates |
+| `BankPlaced` | The same runs, with the memory layout taken from the mount plan. If that plan can return 1, each later insertion has a certificate for its exact slot: every byte lands in the selected bank's range, and none aliases the other bank's private memory, the shared image or the fixed low code |
 | `BankService*` | Commands and mailbox data are attributed to the installed owner, including the two-run projection |
 
 These theorems have premises that the build does not discharge:
@@ -73,6 +74,11 @@ These theorems have premises that the build does not discharge:
   with equality of words. Form encodes words as functions, so that last fact
   cannot be proved by cases inside Form. The theorem is about which owner is
   installed and resumed. It is not a two-run secrecy theorem for the launcher.
+* `BankPlaced` replaces the free choice of layout with the mounted one. It adds
+  the unsigned arithmetic laws for machine words and that the state words read
+  back at a switch are the ones the mount stored. What an installed slot lets
+  the guest reach is still KVM's documented behaviour. Command attribution in
+  `BankService` is a separate theorem and is not yet joined to these runs.
 * The guest supervisor, host kernel, CPU, assembler and linker are trusted.
 
 The theorems cover finite executions and safety only. They do not claim timing,

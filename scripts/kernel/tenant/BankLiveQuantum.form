@@ -19,17 +19,17 @@ def blqProgram (S : Type1) (other : W64 -> W64 -> W64)
 
 def blqAfter (S : Type1) (put : W64 -> W64 -> W64 -> BLR S -> BLR S) (state : W64)
     (ret : W64 -> BLR S) (rc : W64) : BLR S :=
-  blEq S rc 0x0 (put state 0x0 0x1 (ret rc)) (ret rc)
+  blEq S rc bw0 (put state bw0 bw1 (ret rc)) (ret rc)
 
 # All terminal results, including global failure 257, are preserved with
 # no credit or metadata mutation. These five branches reduce on W64.
 theorem blqStops (S : Type1) (put : W64 -> W64 -> W64 -> BLR S -> BLR S) (state : W64)
     (ret : W64 -> BLR S) (stops : BLStops S ret) : BLStops S (blqAfter S put state ret) :=
   let next := blqAfter S put state ret;
-  fun (Z : Prop) (give : BLAll S (next 0x1) -> BLAll S (next 0x2) -> BLAll S (next 0x3) ->
-      BLAll S (next 0x4) -> BLAll S (next 0x101) -> Z) =>
-    stops Z (fun (a : BLAll S (ret 0x1)) (b : BLAll S (ret 0x2)) (c : BLAll S (ret 0x3))
-      (d : BLAll S (ret 0x4)) (e : BLAll S (ret 0x101)) => give a b c d e)
+  fun (Z : Prop) (give : BLAll S (next bw1) -> BLAll S (next bw2) -> BLAll S (next bw3) ->
+      BLAll S (next bw4) -> BLAll S (next bw101) -> Z) =>
+    stops Z (fun (a : BLAll S (ret bw1)) (b : BLAll S (ret bw2)) (c : BLAll S (ret bw3))
+      (d : BLAll S (ret bw4)) (e : BLAll S (ret bw101)) => give a b c d e)
 
 # Only the ordinary frame of reading and writing one extra host word is
 # required. In particular no theorem below postulates that a port is live,
@@ -39,8 +39,8 @@ def BLQCell (S : Type1) (Held : BLR S) (state : W64)
     (put : W64 -> W64 -> W64 -> BLR S -> BLR S) : Prop :=
   forall (o m f : W64), BLLive o m f ->
     let P := BLAt S Held o m f;
-    forall (Z : Prop), ((forall (k : W64 -> BLR S), (forall (v : W64), P (k v)) -> P (get state 0x0 k)) ->
-      (forall (v : W64) (r : BLR S), P r -> P (put state 0x0 v r)) -> Z) -> Z
+    forall (Z : Prop), ((forall (k : W64 -> BLR S), (forall (v : W64), P (k v)) -> P (get state bw0 k)) ->
+      (forall (v : W64) (r : BLR S), P r -> P (put state bw0 v r)) -> Z) -> Z
 
 theorem blqLift (S : Type1) (other : W64 -> W64 -> W64)
     (load get : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
@@ -53,33 +53,33 @@ theorem blqLift (S : Type1) (other : W64 -> W64 -> W64)
     (observe : BLPort S Held status) (cell : BLQCell S Held state get put) :
     BLStep S Held (blqProgram S other load get store put status rotate state cpu run) :=
   fun (I : W64 -> W64 -> W64 -> Prop) (advance : BLAdvance I) (ret : W64 -> BLR S) (stops : BLStops S ret)
-    (ok : forall (a b c : W64), BLLive a b c -> I a b c -> BLAt S Held a b c (ret 0x0))
+    (ok : forall (a b c : W64), BLLive a b c -> I a b c -> BLAt S Held a b c (ret bw0))
     (o m f code : W64) (live : BLLive o m f) (inv : I o m f) =>
     let R := BLR S;
     let P := BLAt S Held o m f;
-    let resume := ret 0x0;
+    let resume := ret bw0;
     let finish := blqAfter S put state ret;
     let turn := rotate cpu run o m f code finish;
     let yes := fun (a b c : W64) (h : BLLive a b c) (valid : I a b c) =>
       let pred := BLAt S Held a b c;
-      cell a b c h (pred (put state 0x0 0x1 resume))
-        (fun (read : forall (k : W64 -> R), (forall (v : W64), pred (k v)) -> pred (get state 0x0 k))
-          (write : forall (v : W64) (r : R), pred r -> pred (put state 0x0 v r)) =>
-          write 0x1 resume (ok a b c h valid));
+      cell a b c h (pred (put state bw0 bw1 resume))
+        (fun (read : forall (k : W64 -> R), (forall (v : W64), pred (k v)) -> pred (get state bw0 k))
+          (write : forall (v : W64) (r : R), pred r -> pred (put state bw0 v r)) =>
+          write bw1 resume (ok a b c h valid));
     let safe := step I advance finish (blqStops S put state ret stops) yes o m f code live inv;
-    let skip := put state 0x0 0x0 resume;
-    let healthy := fun (v : W64) => blLt S 0x1 v turn skip;
+    let skip := put state bw0 bw0 resume;
+    let healthy := fun (v : W64) => blLt S bw1 v turn skip;
     let check := status o healthy;
-    let choose := fun (v : W64) => blEq S v 0x1 check turn;
+    let choose := fun (v : W64) => blEq S v bw1 check turn;
     let branch := eq o m f;
-    let read := get state 0x0 choose;
-    cell o m f live (P (blEq S code 0x0 read turn))
-      (fun (peek : forall (k : W64 -> R), (forall (v : W64), P (k v)) -> P (get state 0x0 k))
-        (write : forall (v : W64) (r : R), P r -> P (put state 0x0 v r)) =>
-        let same := write 0x0 resume (ok o m f live inv);
-        let inspect := observe o m f live healthy (fun (v : W64) => lt o m f 0x1 v turn skip safe same);
-        let ready := peek choose (fun (v : W64) => branch v 0x1 check turn inspect safe);
-        branch code 0x0 read turn ready safe)
+    let read := get state bw0 choose;
+    cell o m f live (P (blEq S code bw0 read turn))
+      (fun (peek : forall (k : W64 -> R), (forall (v : W64), P (k v)) -> P (get state bw0 k))
+        (write : forall (v : W64) (r : R), P r -> P (put state bw0 v r)) =>
+        let same := write bw0 resume (ok o m f live inv);
+        let inspect := observe o m f live healthy (fun (v : W64) => lt o m f bw1 v turn skip safe same);
+        let ready := peek choose (fun (v : W64) => branch v bw1 check turn inspect safe);
+        branch code bw0 read turn ready safe)
 
 # Supply the actual nested next/retire/rotate proof, including the poll
 # induction at final drain. The conclusion is on finite runs of the
@@ -110,10 +110,10 @@ theorem bankQuantumRuns (S : Type1) (Held Pending : BLR S) (same : W64 -> W64 ->
   frame (BLRuns S Held schedule)
     (fun (eq : forall (a b c : W64), BLBranch S (blEq S) (at a b c))
       (lt : forall (a b c : W64), BLBranch S (blLt S) (at a b c))
-      (loadM : forall (a b c : W64) (r : R), at a b c r -> at a b c (read state 0x50 b r))
-      (loadF : forall (a b c : W64) (r : R), at a b c r -> at a b c (read state 0x58 c r))
-      (putM : forall (a b c v : W64) (r : R), at a v c r -> at a b c (write state 0x50 v r))
-      (putF : forall (a b c v : W64) (r : R), at a b v r -> at a b c (write state 0x58 v r))
+      (loadM : forall (a b c : W64) (r : R), at a b c r -> at a b c (read state bw50 b r))
+      (loadF : forall (a b c : W64) (r : R), at a b c r -> at a b c (read state bw58 c r))
+      (putM : forall (a b c v : W64) (r : R), at a v c r -> at a b c (write state bw50 v r))
+      (putF : forall (a b c v : W64) (r : R), at a b v r -> at a b c (write state bw58 v r))
       (observe : BLPort S Held status) (seal : BLPort S Held finish) =>
       blInduct S Held schedule (blqLift S other load get store put status turn state cpu run
         Held step eq lt observe cell))
@@ -128,14 +128,14 @@ theorem blqSpent (S : Type1) (other : W64 -> W64 -> W64)
     (rotate : W64 -> W64 -> BLProgram S) (state cpu run : W64)
     (o m f code : W64) (ret : W64 -> BLR S) (P : BLR S -> Prop)
     (both : BLBranch S (blEq S) P)
-    (zero : forall (k : W64 -> BLR S), P (k 0x0) -> P (get state 0x0 k))
+    (zero : forall (k : W64 -> BLR S), P (k bw0) -> P (get state bw0 k))
     (safe : P (rotate cpu run o m f code (blqAfter S put state ret))) :
     P (blqProgram S other load get store put status rotate state cpu run o m f code ret) :=
   let step := rotate cpu run o m f code (blqAfter S put state ret);
-  let skip := put state 0x0 0x0 (ret 0x0);
-  let ready := status o (fun (v : W64) => blLt S 0x1 v step skip);
-  let check := fun (v : W64) => blEq S v 0x1 ready step;
-  both code 0x0 (get state 0x0 check) step (zero check safe) safe
+  let skip := put state bw0 bw0 (ret bw0);
+  let ready := status o (fun (v : W64) => blLt S bw1 v step skip);
+  let check := fun (v : W64) => blEq S v bw1 ready step;
+  both code bw0 (get state bw0 check) step (zero check safe) safe
 
 # Two arbitrary consecutive successful scheduling opportunities. Q is the
 # predicate of a world after writing zero to the private credit. No
@@ -151,24 +151,24 @@ theorem blqNoDouble (S : Type1) (other : W64 -> W64 -> W64)
     (rotate : W64 -> W64 -> BLProgram S) (state cpu run : W64)
     (o m f a b : W64) (ret : W64 -> BLR S) (P Q : BLR S -> Prop)
     (eq : BLBranch S (blEq S) P) (lt : BLBranch S (blLt S) P) (second : BLBranch S (blEq S) Q)
-    (peek : forall (k : W64 -> BLR S), (forall (v : W64), P (k v)) -> P (get state 0x0 k))
+    (peek : forall (k : W64 -> BLR S), (forall (v : W64), P (k v)) -> P (get state bw0 k))
     (observe : forall (k : W64 -> BLR S), (forall (v : W64), P (k v)) -> P (status o k))
-    (write : forall (r : BLR S), Q r -> P (put state 0x0 0x0 r))
-    (zero : forall (k : W64 -> BLR S), Q (k 0x0) -> Q (get state 0x0 k))
+    (write : forall (r : BLR S), Q r -> P (put state bw0 bw0 r))
+    (zero : forall (k : W64 -> BLR S), Q (k bw0) -> Q (get state bw0 k))
     (next : W64 -> BLR S)
-    (forward : Q (blqProgram S other load get store put status rotate state cpu run o m f b ret) -> Q (next 0x0))
+    (forward : Q (blqProgram S other load get store put status rotate state cpu run o m f b ret) -> Q (next bw0))
     (first : P (rotate cpu run o m f a (blqAfter S put state next)))
     (last : Q (rotate cpu run o m f b (blqAfter S put state ret))) :
     P (blqProgram S other load get store put status rotate state cpu run o m f a next) :=
   let forced := blqSpent S other load get store put status rotate state cpu run o m f b ret Q second zero last;
-  let same := write (next 0x0) (forward forced);
+  let same := write (next bw0) (forward forced);
   let turn := rotate cpu run o m f a (blqAfter S put state next);
-  let skip := put state 0x0 0x0 (next 0x0);
-  let test := fun (v : W64) => blLt S 0x1 v turn skip;
+  let skip := put state bw0 bw0 (next bw0);
+  let test := fun (v : W64) => blLt S bw1 v turn skip;
   let ready := status o test;
-  let checked := observe test (fun (v : W64) => lt 0x1 v turn skip first same);
-  let choose := fun (v : W64) => blEq S v 0x1 ready turn;
-  eq a 0x0 (get state 0x0 choose) turn (peek choose (fun (v : W64) => eq v 0x1 ready turn checked first)) first
+  let checked := observe test (fun (v : W64) => lt bw1 v turn skip first same);
+  let choose := fun (v : W64) => blEq S v bw1 ready turn;
+  eq a bw0 (get state bw0 choose) turn (peek choose (fun (v : W64) => eq v bw1 ready turn checked first)) first
 
 # Concrete two-call corollary. The initial status is consumed only on a
 # zero return. There is no hypothesis about forwarding a successful first
@@ -176,7 +176,7 @@ theorem blqNoDouble (S : Type1) (other : W64 -> W64 -> W64)
 # The second command is indexed at the owner and masks actually left by
 # the first call, not at the old owner after a switch.
 def blqTwice (S : Type1) (schedule : BLProgram S) (b : W64) (ret : W64 -> BLR S) (rc : W64) : BLR S :=
-  fun (o m f : W64) (s : S) => blEq S rc 0x0 (schedule o m f b ret) (ret rc) o m f s
+  fun (o m f : W64) (s : S) => blEq S rc bw0 (schedule o m f b ret) (ret rc) o m f s
 
 theorem blqPair (S : Type1) (other : W64 -> W64 -> W64)
     (load get : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
@@ -185,10 +185,10 @@ theorem blqPair (S : Type1) (other : W64 -> W64 -> W64)
     (rotate : W64 -> W64 -> BLProgram S) (state cpu run : W64)
     (o m f a b : W64) (ret : W64 -> BLR S) (P : BLR S -> Prop) (Spent : BLR S)
     (eq : BLBranch S (blEq S) P) (lt : BLBranch S (blLt S) P) (second : BLBranch S (blEq S) (BLAt S Spent o m f))
-    (peek : forall (k : W64 -> BLR S), (forall (v : W64), P (k v)) -> P (get state 0x0 k))
+    (peek : forall (k : W64 -> BLR S), (forall (v : W64), P (k v)) -> P (get state bw0 k))
     (observe : forall (k : W64 -> BLR S), (forall (v : W64), P (k v)) -> P (status o k))
-    (write : forall (r : BLR S), (BLAt S Spent o m f) r -> P (put state 0x0 0x0 r))
-    (zero : forall (k : W64 -> BLR S), (BLAt S Spent o m f) (k 0x0) -> (BLAt S Spent o m f) (get state 0x0 k))
+    (write : forall (r : BLR S), (BLAt S Spent o m f) r -> P (put state bw0 bw0 r))
+    (zero : forall (k : W64 -> BLR S), (BLAt S Spent o m f) (k bw0) -> (BLAt S Spent o m f) (get state bw0 k))
     (first : P (rotate cpu run o m f a (blqAfter S put state
       (blqTwice S (blqProgram S other load get store put status rotate state cpu run) b ret))))
     (last : (BLAt S Spent o m f) (rotate cpu run o m f b (blqAfter S put state ret))) :
