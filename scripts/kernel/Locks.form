@@ -1,3 +1,5 @@
+import PinFlow
+import PinBookFlow
 import LocksFlow
 import Frame
 
@@ -90,4 +92,291 @@ return err
 unsupported:
 err = 0 -% 95
 return err
+end
+
+# Serialized sorted book. Count both prefixes, then replace [a,b).
+proc pinSpan book lo hi op
+local n a b i p x size d
+n = load64 book
+if n > 2048 goto bad
+a = 0
+b = 0
+i = 0
+scan:
+if i >= n goto plan
+p = i << 3
+p = book + p
+x = load64 p 8
+i = i + 1
+if x >= hi goto scan
+b = i
+if x >= lo goto scan
+a = i
+goto scan
+plan:
+d = b - a
+if op == 0 goto query
+size = n - d
+if op == 1 goto start
+if lo == hi goto same
+if lo < 0x400000 goto bad
+x = hi - lo
+x = x >> 12
+size = size + x
+if size > 2048 goto bad
+d = size - n
+start:
+if op == 1 goto down
+if i <= b goto paint
+i = i - 1
+p = i << 3
+p = book + p
+x = load64 p 8
+p = i + d
+p = p << 3
+p = book + p
+store64 p x 8
+goto start
+paint:
+if lo >= hi goto commit
+x = lo
+lo = lo + 4096
+goto emit
+down:
+if b >= i goto commit
+p = b << 3
+p = book + p
+x = load64 p 8
+b = b + 1
+emit:
+p = a << 3
+p = book + p
+store64 p x 8
+a = a + 1
+goto start
+commit:
+store64 book size
+return size
+query:
+return d
+same:
+return n
+bad:
+return 0xffffffffffffffff
+end
+
+# Slot storage is retained across reuse, but lock ownership is not. The
+# task allocator never recycles a TID. Threads and vfork share the lender's
+# root. A temporary switch during exec or fork is not a mapping edit there.
+proc pinBook create
+local self leader waiter root base off x rows row data tid book p
+self = call taskSelf
+if self == 0 goto absent
+leader = load64 self 16
+waiter = load64 leader 48
+if waiter == 0 goto owner
+leader = load64 waiter 16
+owner:
+root = call kRoot
+x = load64 leader 24
+if root != x goto absent
+base = call taskAt 0
+if leader < base goto absent
+off = leader - base
+if off >= 2097152 goto absent
+x = off & 8191
+if x != 0 goto absent
+off = off >> 10
+p = addr arena
+rows = load64 p 88
+if rows != 0 goto table
+if create == 0 goto absent
+rows = call kAlloc 2048
+if rows == 0 goto absent
+store64 p rows 88
+table:
+row = rows + off
+data = load64 row
+if data != 0 goto found
+if create == 0 goto absent
+data = call kAlloc 16400
+if data == 0 goto absent
+store64 row data
+found:
+book = data + 8
+tid = load64 leader 8
+x = load64 data
+if x == tid goto ready
+if create == 0 goto absent
+store64 book 0
+store64 data tid
+ready:
+return book
+absent:
+return 0
+end
+
+# Called only once the old image will no longer be used, with its CR3
+# still active. A successful vfork exec must not affect the lender.
+proc pinExec
+local self owner x
+self = call taskSelf
+owner = load64 self 16
+x = load64 owner 48
+if x != 0 goto done
+x = call pinBook 0
+if x == 0 goto done
+store64 x 0
+done:
+return 0
+end
+
+# The VM callers pass checked spans. Lookup and release cannot allocate.
+proc pinHeld a n op
+local book hi x
+if n == 0 goto empty
+book = call pinBook 0
+if book == 0 goto empty
+hi = a + n
+hi = hi + 4095
+hi = hi & 0xfffffffffffff000
+a = a & 0xfffffffffffff000
+x = call pinSpan book a hi op
+return x
+empty:
+return 0
+end
+
+proc pinBusy a n
+local x
+x = call pinHeld a n 0
+if x == 0 goto empty
+return 1
+empty:
+return 0
+end
+
+proc pinDrop a n
+call pinHeld a n 1
+return 0
+end
+
+# Size of the replacement union in pages. Zero means refuse. Both
+# the per-process soft byte limit and the physical book bound apply.
+proc pinRoom count hits pages bytes
+local total quota
+if hits > count goto fail
+if count > 2048 goto fail
+if pages > 2048 goto fail
+total = count - hits
+total = total + pages
+if total > 2048 goto fail
+quota = bytes >> 12
+if total > quota goto fail
+return total
+fail:
+return 0
+end
+
+# A cold accessible anonymous page must become resident before a
+# nondeferred lock succeeds. Supervisor pages, holes and failed fills
+# can never produce a successful lock. PROT_NONE has no access to fill.
+proc pinTouch pos limit
+local bits x
+scan:
+bits = call residencyLeaf pos
+if bits == 0 goto fail
+x = bits & 0x000ffffffffff000
+if x != 0 goto next
+x = bits & 0xe00
+if x == 0 goto next
+x = call pgFault pos 4
+if x != 1 goto fail
+next:
+pos = pos + 4096
+if pos < limit goto scan
+return 1
+fail:
+return 0
+end
+
+proc pinLock pos n cap lazy
+local limit x book count hits pages total
+if n == 0 goto pass
+x = 0 -% n
+if pos >= x goto invalid
+limit = call pgLimit pos n
+if limit == 0 goto fail
+book = call pinBook 1
+if book == 0 goto fail
+count = load64 book
+hits = call pinSpan book pos limit 0
+pages = n >> 12
+total = call pinRoom count hits pages cap
+if total == 0 goto fail
+x = call rangeUnlock pos n
+if x != 0 goto fail
+if lazy != 0 goto commit
+x = call pinTouch pos limit
+if x == 0 goto retry
+commit:
+x = call pinSpan book pos limit 2
+if x != total goto fail
+pass:
+return 0
+invalid:
+x = 0 -% 22
+return x
+retry:
+x = 0 -% 11
+return x
+fail:
+x = 0 -% 12
+return x
+end
+
+# Preserve the zero-quota policy and flags-first validation. Only the
+# valid lock family may replace the policy denial. Never reinterpret an
+# error returned by process_madvise. No silent future-lock promise.
+proc rangeMemCall frame
+local nr a pos n width mode cap x rc sentinel
+rc = call rangeHintsCall frame
+nr = load64 frame Frame_rax
+if nr == 440 goto keep
+if nr == 152 goto all
+a = load64 frame Frame_rdi
+n = load64 frame Frame_rsi
+pos = a & 0xfffffffffffff000
+width = a & 4095
+width = width + 4095
+width = 0 -% width
+n = n -% width
+n = n & 0xfffffffffffff000
+if nr == 150 goto unlock
+sentinel = 0 -% 1
+if rc != sentinel goto keep
+cap = call pinAllowance
+if cap == 0 goto keep
+if nr == 151 goto unsupported
+mode = 0
+if nr != 325 goto lock
+mode = load64 frame Frame_rdx
+mode = mode & 1
+lock:
+x = call pinLock pos n cap mode
+return x
+unlock:
+if rc != 0 goto keep
+call pinDrop pos n
+return 0
+all:
+if rc != 0 goto keep
+x = call pinBook 0
+if x == 0 goto keep
+store64 x 0
+keep:
+return rc
+unsupported:
+x = 0 -% 95
+return x
 end

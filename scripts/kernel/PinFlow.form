@@ -1,0 +1,217 @@
+import ResidencyLogic
+
+# The only effects on a cold slot are allocating its private storage
+# and initializing the generation and count, and only on creation.
+def PLockBook (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R)
+    (current : (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (arena create : V) : R :=
+  let z := lit 0x0;
+  let eight := lit 0x8;
+  let absent := ret z;
+  let ensure := fun (at off size : V) (ready : V -> R) =>
+    read64 at off (fun (ptr : V) => eq ptr z (eq create z absent
+      (alloc size (fun (new : V) => eq new z absent (write64 at off new (ready new))))) (ready ptr));
+  let openBook := fun (owner index : V) =>
+    ensure arena (lit 0x58) (lit 0x800) (fun (rows : V) =>
+      ensure (plus rows index) z (lit 0x4010) (fun (data : V) =>
+        let book := plus data eight;
+        read64 owner eight (fun (id : V) => read64 data z (fun (seen : V) =>
+          eq seen id (ret book) (eq create z absent
+            (write64 book z z (write64 data z id (ret book))))))));
+  let validate := fun (owner : V) =>
+    current (fun (root : V) => read64 owner (lit 0x18) (fun (saved : V) => eq root saved
+      (slot z (fun (base : V) =>
+        let off := sat owner base;
+        lt owner base absent (lt off (lit 0x200000)
+          (eq (band off (lit 0x1fff)) z (openBook owner (shr off (lit 0xa))) absent) absent))) absent));
+  self (fun (task : V) => eq task z absent (read64 task (lit 0x10) (fun (group : V) =>
+    read64 group (lit 0x30) (fun (wait : V) => eq wait z (validate group)
+      (read64 wait (lit 0x10) (fun (parent : V) => validate parent))))))
+
+def PLockExec (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (get : V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    : R :=
+  let z := lit 0x0;
+  let done := ret z;
+  self (fun (task : V) => read64 task (lit 0x10) (fun (owner : V) =>
+    read64 owner (lit 0x30) (fun (lender : V) => eq lender z
+      (get z (fun (ptr : V) => eq ptr z done (write64 ptr z z done))) done)))
+
+def PLockHeld (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (get : V -> (V -> R) -> R)
+    (span : V -> V -> V -> V -> (V -> R) -> R)
+    (a n op : V) : R :=
+  let z := lit 0x0;
+  let base := fun (x : V) => band x (lit 0xfffffffffffff000);
+  eq n z (ret z) (get z (fun (book : V) => eq book z (ret z)
+    (span book (base a) (base (plus (plus a n) (lit 0xfff))) op (fun (rc : V) => ret rc))))
+
+def PLockBusy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> (V -> R) -> R)
+    (a n : V) : R :=
+  let z := lit 0x0;
+  held a n z (fun (count : V) => eq count z (ret z) (ret (lit 0x1)))
+
+def PLockDrop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> (V -> R) -> R)
+    (a n : V) : R :=
+  held a n (lit 0x1) (fun (ignored : V) => ret (lit 0x0))
+
+def PLockRoom (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (count hits pages bytes : V) : R :=
+  let fail := ret (lit 0x0);
+  let bound := lit 0x800;
+  let charge := plus (sat count hits) pages;
+  lt count hits fail (lt bound count fail (lt bound pages fail (lt bound charge fail
+    (lt (shr bytes (lit 0xc)) charge fail (ret charge)))))
+
+def PLockTouch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fault : V -> V -> (V -> R) -> R)
+    (leaf : V -> (V -> R) -> R)
+    (scan : V -> V -> R) (pos limit : V) : R :=
+  scan pos limit
+
+def JLockTouch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fault : V -> V -> (V -> R) -> R)
+    (leaf : V -> (V -> R) -> R)
+    (scan : V -> V -> R) (pos limit : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let next := plus pos (lit 0x1000);
+  let step := lt next limit (scan next limit) (ret one);
+  leaf pos (fun (bits : V) => eq bits z (ret z)
+    (eq (band bits (lit 0xffffffffff000)) z
+      (eq (band bits (lit 0xe00)) z step
+        (fault pos (lit 0x4) (fun (ok : V) => eq ok one step (ret z)))) step))
+
+def PLock (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : V -> V -> (V -> R) -> R)
+    (get : V -> (V -> R) -> R)
+    (room : V -> V -> V -> V -> (V -> R) -> R)
+    (span : V -> V -> V -> V -> (V -> R) -> R)
+    (touch : V -> V -> (V -> R) -> R)
+    (mapped : V -> V -> (V -> R) -> R)
+    (pos n cap lazy : V) : R :=
+  let z := lit 0x0;
+  let fail := ret (wrap z (lit 0xc));
+  let pass := ret z;
+  let fill := fun (limit : V) (commit : R) =>
+    eq lazy z (touch pos limit (fun (ok : V) => eq ok z (ret (wrap z (lit 0xb))) commit)) commit;
+  let check := fun (limit book : V) =>
+    read64 book z (fun (count : V) => span book pos limit z (fun (hits : V) =>
+      room count hits (shr n (lit 0xc)) cap (fun (size : V) => eq size z fail
+        (mapped pos n (fun (rc : V) => eq rc z
+          (fill limit (span book pos limit (lit 0x2) (fun (after : V) => eq after size pass fail))) fail)))));
+  eq n z pass (lt pos (wrap z n)
+    (bound pos n (fun (limit : V) => eq limit z fail
+      (get (lit 0x1) (fun (book : V) => eq book z fail (check limit book)))))
+    (ret (wrap z (lit 0x16))))
+
+def PRangeMem (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (allow : (V -> R) -> R)
+    (get : V -> (V -> R) -> R)
+    (drop : V -> V -> (V -> R) -> R)
+    (lock : V -> V -> V -> V -> (V -> R) -> R)
+    (policy : V -> (V -> R) -> R)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let mask := lit 0xfffffffffffff000;
+  let tail := lit 0xfff;
+  policy frame (fun (rc : V) => read64 frame (lit 0x70) (fun (nr : V) =>
+    let keep := ret rc;
+    let clear := eq rc z
+      (get z (fun (ptr : V) => eq ptr z keep (write64 ptr z z keep))) keep;
+    let change := fun (pos size : V) =>
+      let request := fun (cap : V) =>
+        let ask := fun (mode : V) => lock pos size cap mode (fun (result : V) => ret result);
+        eq nr (lit 0x97) (ret (wrap z (lit 0x5f)))
+          (eq nr (lit 0x145) (read64 frame (lit 0x58) (fun (flags : V) => ask (band flags one))) (ask z));
+      eq nr (lit 0x96) (eq rc z (drop pos size (fun (ignored : V) => ret z)) keep)
+        (eq rc (wrap z one) (allow (fun (cap : V) => eq cap z keep (request cap))) keep);
+    eq nr (lit 0x1b8) keep (eq nr (lit 0x98) clear
+      (read64 frame (lit 0x48) (fun (a : V) => read64 frame (lit 0x50) (fun (n : V) =>
+        change (band a mask) (band (wrap n (wrap z (plus (band a tail) tail))) mask)))))))
+
+# Every return is refusal, or exactly the replacement charge, approved
+# with a bounded old count, valid overlap, bounded input and both limits.
+# Interpret both branches of every comparison. No reads or writes allowed.
+def LPinCapacity : Prop := forall (V : Type1) (lit : W64 -> V) (add sub shr op : V -> V -> V)
+    (Lt Ge : V -> V -> Prop) (count hits pages bytes : V) (Accept : V -> Prop)
+    (zero : Accept (lit 0x0))
+    (grant : Ge count hits -> Ge (lit 0x800) count -> Ge (lit 0x800) pages ->
+      Ge (lit 0x800) (add (sub count hits) pages) ->
+      Ge (shr bytes (lit 0xc)) (add (sub count hits) pages) ->
+      Accept (add (sub count hits) pages)),
+  PLockRoom V (ResPred V) lit (fun (out i : V) => Accept out)
+    (ResBranch V Lt Ge) (ResBranch V Lt Ge) add sub op op op op op op shr
+    (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V) (ResBlock V)
+    (ResDeny V) (ResDeny V) (ResDeny V) (ResDeny V) count hits pages bytes count
+
+theorem PinCapacityGuard : LPinCapacity :=
+  fun (V : Type1) (lit : W64 -> V) (add sub shr op : V -> V -> V)
+    (Lt Ge : V -> V -> Prop) (count hits pages bytes : V) (Accept : V -> Prop)
+    (zero : Accept (lit 0x0))
+    (grant : Ge count hits -> Ge (lit 0x800) count -> Ge (lit 0x800) pages ->
+      Ge (lit 0x800) (add (sub count hits) pages) ->
+      Ge (shr bytes (lit 0xc)) (add (sub count hits) pages) ->
+      Accept (add (sub count hits) pages)) =>
+  let max := lit 0x800;
+  let charge := add (sub count hits) pages;
+  let limit := shr bytes (lit 0xc);
+  let gate := fun (x y : V) (P : Prop) =>
+    ResPair (Lt x y -> Accept (lit 0x0)) (Ge x y -> P);
+  let step := fun (x y : V) (P : Prop) (k : Ge x y -> P) =>
+    resBoth (Lt x y -> Accept (lit 0x0)) (Ge x y -> P) (fun (no : Lt x y) => zero) k;
+  let final := gate limit charge (Accept charge);
+  let total := gate max charge final;
+  let request := gate max pages total;
+  step count hits (gate max count request) (fun (valid : Ge count hits) =>
+    step max count request (fun (old : Ge max count) =>
+      step max pages total (fun (incoming : Ge max pages) =>
+        step max charge final (fun (fits : Ge max charge) =>
+          step limit charge (Accept charge) (grant valid old incoming fits)))))

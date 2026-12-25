@@ -105,6 +105,8 @@ class TtyNodes(unittest.TestCase):
         good = frame.read_bytes()
         self.assertTrue(good)
         for decl, before, after, flow, old, new in (
+            ('SysBoot', 'v = load64 v 72', 'v = load64 v 80', 'TtyNodesFlow',
+             'read64 arena (lit 0x48)', 'read64 arena (lit 0x50)'),
             ('ArchFlow_ptyNodes_loop', 'i >= 8', 'i >= 9', None, None, None),
             ('ArchFlow_ptyDev', 'd >= 2048', 'd >= 2049', None, None, None),
             ('TtyDetachChecked', 'v != node', 'v == node', 'TtyNodesFlow',

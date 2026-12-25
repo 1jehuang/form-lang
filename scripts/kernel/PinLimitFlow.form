@@ -1,0 +1,106 @@
+import PlatformFlow
+import Frame
+
+layout PinBank at 1512 where soft : 8; hard : 8; valid : 8
+theorem PinSoft : At PinBank_soft 1512 := by rfl
+theorem PinHard : At PinBank_hard 1520 := by rfl
+theorem PinValid : At PinBank_valid 1528 := by rfl
+theorem PinBoundary : At PinBank_size 1536 := by rfl
+
+def PMx (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (image : (V -> R) -> R) (base : V) : R :=
+  let z := lit 0x0;
+  read64 base (lit 0x48) (fun (raw : V) => eq raw (lit 0x1)
+    (image (fun (uid : V) => eq uid z (ret (lit 0x800000)) (ret z))) (ret z))
+
+def PAl (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (maximum self : (V -> R) -> R) : R :=
+  let z := lit 0x0;
+  maximum (fun (cap : V) => eq cap z (ret cap)
+    (self (fun (task : V) => read64 task (lit 0x10) (fun (g : V) =>
+      read64 g (lit 0x5f8) (fun (mark : V) => eq mark z (ret cap)
+        (read64 g (lit 0x5e8) (fun (soft : V) => ret soft)))))))
+
+def PMem (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (maximum : (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (who src dst : V) : R :=
+  let z := lit 0x0;
+  lookup who (fun (task : V) => eq task z (ret (wrap z (lit 0x3)))
+    (read64 task (lit 0x10) (fun (g : V) => maximum (fun (maxPin : V) =>
+  let exchange := fun (lo hi : V) =>
+  let one := lit 0x1;
+  let pair := lit PlatformHex10;
+  let fail := fun (e : V) => ret (wrap z e);
+  let fault := fail (lit 0xe);
+  let output := eq dst z (ret z) (probe dst pair one (fun (w : V) => eq w z fault
+    (write64 dst z lo (write64 dst (lit 0x8) hi (ret z)))));
+  eq src z output (probe src pair z (fun (r : V) => eq r z fault
+    (read64 src z (fun (soft : V) => read64 src (lit 0x8) (fun (hard : V) =>
+      let commit := write64 g (lit 0x5e8) soft (write64 g (lit 0x5f0) hard
+        (write64 g (lit 0x5f8) one output));
+      lt hard soft (fail (lit 0x16)) (lt maxPin hard (fail one) commit))))));
+  let initial := exchange maxPin maxPin;
+  eq maxPin z initial (read64 g (lit 0x5f8) (fun (mark : V) => eq mark z initial
+    (read64 g (lit 0x5e8) (fun (lo : V) => read64 g (lit 0x5f0) (fun (hi : V) => exchange lo hi)))))))))
+
+def LPinAuthorization : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (image : (V -> R) -> R) (base : V) (P : R -> Prop),
+  let none := ret (lit PlatformHex0);
+  let root := fun (id : V) => eq id (lit PlatformHex0) (ret (lit 0x800000)) none;
+  let expected := read64 base (lit PlatformHex48) (fun (flag : V) =>
+    eq flag (lit PlatformHex1) (image root) none);
+  P expected -> P (PMx V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 image base)
+
+theorem PinAuthorization : LPinAuthorization := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (image : (V -> R) -> R) (base : V) (P : R -> Prop) =>
+  let none := ret (lit PlatformHex0);
+  let root := fun (id : V) => eq id (lit PlatformHex0) (ret (lit 0x800000)) none;
+  let expected := read64 base (lit PlatformHex48) (fun (flag : V) =>
+    eq flag (lit PlatformHex1) (image root) none);
+  fun (h : P expected) => h
+
+def LPinCurrent : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (maximum self : (V -> R) -> R) (P : R -> Prop),
+  let z := lit PlatformHex0;
+  let current := fun (limit : V) (t : V) => read64 t (lit PlatformHex10) (fun (owner : V) =>
+    read64 owner (lit 0x5f8) (fun (valid : V) => eq valid z (ret limit)
+      (read64 owner (lit 0x5e8) (fun (value : V) => ret value))));
+  let expected := maximum (fun (limit : V) => eq limit z (ret limit) (self (current limit)));
+  P expected -> P (PAl V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 maximum self)
+
+theorem PinCurrent : LPinCurrent := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (maximum self : (V -> R) -> R) (P : R -> Prop) =>
+  let z := lit PlatformHex0;
+  let current := fun (limit : V) (t : V) => read64 t (lit PlatformHex10) (fun (owner : V) =>
+    read64 owner (lit 0x5f8) (fun (valid : V) => eq valid z (ret limit)
+      (read64 owner (lit 0x5e8) (fun (value : V) => ret value))));
+  let expected := maximum (fun (limit : V) => eq limit z (ret limit) (self (current limit)));
+  fun (h : P expected) => h

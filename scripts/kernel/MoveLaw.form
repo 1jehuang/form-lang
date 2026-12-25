@@ -13,14 +13,16 @@ def LMSS : Prop :=
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (allowed : V -> (V -> R) -> R) (flush : (V -> R) -> R)
     (place : V -> V -> (V -> R) -> R) (roundUp decode : V -> (V -> R) -> R)
-    (entry bound walk : V -> V -> (V -> R) -> R)
+    (entry bound walk pinned : V -> V -> (V -> R) -> R)
     (demand : V -> V -> V -> V -> (V -> R) -> R)
     (release used locked : V -> V -> (V -> R) -> R)
     (jscan jfirst : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jreserve : V -> V -> V -> V -> V -> R)
     (jtransfer : V -> V -> V -> V -> V -> V -> R)
     (frame : V)
-    (S : R -> Prop) (Clear : V -> V -> Prop)
+    (S : R -> Prop) (Clear Unpinned : V -> V -> Prop)
+    (pins : forall (a n : V) (go : R), (Unpinned a n -> S go) ->
+      S (pinned a n (fun (v : V) => eq v (lit 0x0) go (ret (wrap (lit 0x0) (lit 0x5f))))))
     (guard : forall (a n : V) (go : R), (Clear a n -> S go) ->
       S (locked a n (fun (v : V) => eq v (lit 0x0) go (ret (lit 0xffffffffffffffff)))))
     (reject : forall (x y : V) (r : R), S r -> S (eq x y (ret (wrap (lit 0x0) (lit 0x16))) r))
@@ -31,10 +33,10 @@ def LMSS : Prop :=
     (round : forall (x : V) (k : V -> R), (forall (v : V), S (k v)) -> S (roundUp x k))
     (valid : forall (a n : V) (k : V -> R), (forall (v : V), S (k v)) ->
       S (bound a n (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (k v))))
-    (start : forall (a n m f end : V), Clear a n -> S (jscan frame a n m f end a (lit 0x8))),
+    (start : forall (a n m f end : V), Clear a n -> Unpinned a n -> S (jscan frame a n m f end a (lit 0x8))),
     S (PMC2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 store allowed flush place roundUp decode
-      entry bound walk demand release used locked jscan jfirst jreserve jtransfer frame)
+      entry bound walk pinned demand release used locked jscan jfirst jreserve jtransfer frame)
 
 theorem MoveSourceSeal : LMSS :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -44,14 +46,16 @@ theorem MoveSourceSeal : LMSS :=
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (allowed : V -> (V -> R) -> R) (flush : (V -> R) -> R)
     (place : V -> V -> (V -> R) -> R) (roundUp decode : V -> (V -> R) -> R)
-    (entry bound walk : V -> V -> (V -> R) -> R)
+    (entry bound walk pinned : V -> V -> (V -> R) -> R)
     (demand : V -> V -> V -> V -> (V -> R) -> R)
     (release used locked : V -> V -> (V -> R) -> R)
     (jscan jfirst : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jreserve : V -> V -> V -> V -> V -> R)
     (jtransfer : V -> V -> V -> V -> V -> V -> R)
     (frame : V)
-    (S : R -> Prop) (Clear : V -> V -> Prop)
+    (S : R -> Prop) (Clear Unpinned : V -> V -> Prop)
+    (pins : forall (a n : V) (go : R), (Unpinned a n -> S go) ->
+      S (pinned a n (fun (v : V) => eq v (lit 0x0) go (ret (wrap (lit 0x0) (lit 0x5f))))))
     (guard : forall (a n : V) (go : R), (Clear a n -> S go) ->
       S (locked a n (fun (v : V) => eq v (lit 0x0) go (ret (lit 0xffffffffffffffff)))))
     (reject : forall (x y : V) (r : R), S r -> S (eq x y (ret (wrap (lit 0x0) (lit 0x16))) r))
@@ -62,12 +66,14 @@ theorem MoveSourceSeal : LMSS :=
     (round : forall (x : V) (k : V -> R), (forall (v : V), S (k v)) -> S (roundUp x k))
     (valid : forall (a n : V) (k : V -> R), (forall (v : V), S (k v)) ->
       S (bound a n (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (k v))))
-    (start : forall (a n m f end : V), Clear a n -> S (jscan frame a n m f end a (lit 0x8))) =>
+    (start : forall (a n m f end : V), Clear a n -> Unpinned a n -> S (jscan frame a n m f end a (lit 0x8))) =>
     let z := lit 0x0;
     let bad := ret (wrap z (lit 0x16));
     let full := ret (wrap z (lit 0xc));
+    let unlocked := fun (a n m f end : V) => pinned a n (fun (v : V) =>
+      eq v z (jscan frame a n m f end a (lit 0x8)) (ret (wrap z (lit 0x5f))));
     let check := fun (a n m f end : V) => locked a n (fun (v : V) =>
-      eq v z (jscan frame a n m f end a (lit 0x8)) (ret (lit 0xffffffffffffffff)));
+      eq v z (unlocked a n m f end) (ret (lit 0xffffffffffffffff)));
     let range := fun (a n m f : V) => bound a n (fun (v : V) => eq v z (ret (wrap z (lit 0xe))) (check a n m f v));
     let sizes := fun (a b c f : V) => roundUp b (fun (n : V) => roundUp c (fun (m : V) => range a n m f));
     let align := fun (a b c f : V) => eq (band a (lit 0xfff)) z (sizes a b c f) bad;
@@ -88,7 +94,8 @@ theorem MoveSourceSeal : LMSS :=
       (round b (fun (n : V) => roundUp c (fun (m : V) => range a n m f)) (fun (n : V) =>
        round c (fun (m : V) => range a n m f) (fun (m : V) =>
        valid a n (check a n m f) (fun (end : V) =>
-       guard a n (jscan frame a n m f end a (lit 0x8)) (start a n m f end)))))))))))))))
+       guard a n (unlocked a n m f end) (fun (clear : Clear a n) =>
+         pins a n (jscan frame a n m f end a (lit 0x8)) (start a n m f end clear))))))))))))))))
 
 # MoveFixedSealLaw
 def LMFS : Prop :=
@@ -99,7 +106,7 @@ def LMFS : Prop :=
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (allowed : V -> (V -> R) -> R) (flush : (V -> R) -> R)
     (place : V -> V -> (V -> R) -> R) (roundUp decode : V -> (V -> R) -> R)
-    (entry bound walk : V -> V -> (V -> R) -> R)
+    (entry bound walk pinned : V -> V -> (V -> R) -> R)
     (demand : V -> V -> V -> V -> (V -> R) -> R)
     (release used locked : V -> V -> (V -> R) -> R)
     (jscan jfirst : V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -120,7 +127,7 @@ def LMFS : Prop :=
       eq v (lit 0x0) (jreserve src old size a rights) (ret (wrap (lit 0x0) (lit 0x5f)))))),
     S (JMC2f V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 store allowed flush place roundUp decode
-      entry bound walk demand release used locked jscan jfirst jreserve jtransfer frame src old size flags limit pos rights)
+      entry bound walk pinned demand release used locked jscan jfirst jreserve jtransfer frame src old size flags limit pos rights)
 
 theorem MoveFixedSeal : LMFS :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -130,7 +137,7 @@ theorem MoveFixedSeal : LMFS :=
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (allowed : V -> (V -> R) -> R) (flush : (V -> R) -> R)
     (place : V -> V -> (V -> R) -> R) (roundUp decode : V -> (V -> R) -> R)
-    (entry bound walk : V -> V -> (V -> R) -> R)
+    (entry bound walk pinned : V -> V -> (V -> R) -> R)
     (demand : V -> V -> V -> V -> (V -> R) -> R)
     (release used locked : V -> V -> (V -> R) -> R)
     (jscan jfirst : V -> V -> V -> V -> V -> V -> V -> V -> R)

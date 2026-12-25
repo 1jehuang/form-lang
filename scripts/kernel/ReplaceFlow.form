@@ -15,7 +15,7 @@ def PRC (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (sweep : V -> (V -> R) -> R) (root : (V -> R) -> R)
     (switchTo : V -> (V -> R) -> R)
     (clearBytes loadImage : V -> V -> (V -> R) -> R)
-    (initMemory : V -> (V -> R) -> R) (robust : (V -> R) -> R)
+    (initMemory : V -> (V -> R) -> R) (unpin robust : (V -> R) -> R)
     (resolveScript : V -> (V -> R) -> R) (signals : (V -> R) -> R)
     (releaseSpace : V -> (V -> R) -> R) (allocate resetTask : (V -> R) -> R)
     (setFrame : V -> V -> (V -> R) -> R)
@@ -39,6 +39,7 @@ def PRC (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let commit := fun (self leader old fresh path : V) =>
     let finish := install path;
     switchTo old (fun (restored : V) =>
+    unpin (fun (unpinned : V) =>
     robust (fun (cleaned : V) =>
     get leader (lit 0x8) (fun (pid : V) => expire pid (fun (done : V) =>
     discard pid (fun (releasedAio : V) =>
@@ -47,7 +48,7 @@ def PRC (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     switchTo fresh (fun (active : V) =>
     releaseParent leader (fun (shared : V) =>
     put leader (lit 0x18) fresh (put leader (lit 0x468) one (
-      eq shared zero (releaseSpace old (fun (released : V) => finish)) finish)))))))))))));
+      eq shared zero (releaseSpace old (fun (released : V) => finish)) finish))))))))))))));
   # No publication until both stages succeed. On either failure switch
   # away from the candidate before freeing it, preserving the stage errno.
   let prepare := fun (self leader path argv argc env envc : V) =>
@@ -98,7 +99,7 @@ def PRC (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 # Project to guard, byte clears, timer, AIO, direct stores and vfork-release traces. Reads and stage results are
 # symbolic. Other effects resume once, and the sibling scan is a cut.
 def ExecTimersSpec (V R : Type1) (lit : W64 -> V) (get : V -> V -> V)
-    (branch : V -> V -> R -> R -> R) (drop aio resume : V -> R -> R) (wipe : V -> V -> R -> R) (write : V -> V -> V -> R -> R) (endTrace : R)
+    (branch : V -> V -> R -> R -> R) (drop aio resume : V -> R -> R) (pins : R -> R) (wipe : V -> V -> R -> R) (write : V -> V -> V -> R -> R) (endTrace : R)
     (self frame info ctx arena solo capture script fresh loaded built shared : V)
     (add mask : V -> V -> V) : R :=
   let z := lit 0x0;
@@ -110,7 +111,7 @@ def ExecTimersSpec (V R : Type1) (lit : W64 -> V) (get : V -> V -> V)
     (branch shared z install install));
   let reset := write self (lit 0x1c8) z (write self (lit 0x1d0) z
     (write leader (lit 0x4a0) z (wipe (add leader (lit 0x600)) (lit 0x200) (resume leader publish))));
-  let commit := drop pid (aio pid reset);
+  let commit := pins (drop pid (aio pid reset));
   let ready := branch capture z (branch script z
     (wipe ctx (lit 0x50) (branch fresh z endTrace (branch loaded one (branch built one commit endTrace) endTrace)))
     endTrace) endTrace;
@@ -120,7 +121,7 @@ def ExecTimersSpec (V R : Type1) (lit : W64 -> V) (get : V -> V -> V)
   expected
 
 def ExecTimersTrace (V R : Type1) (lit : W64 -> V) (get : V -> V -> V)
-    (branch : V -> V -> R -> R -> R) (drop aio resume : V -> R -> R) (wipe : V -> V -> R -> R) (write : V -> V -> V -> R -> R) (endTrace : R)
+    (branch : V -> V -> R -> R -> R) (drop aio resume : V -> R -> R) (pins : R -> R) (wipe : V -> V -> R -> R) (write : V -> V -> V -> R -> R) (endTrace : R)
     (self frame info ctx arena solo capture script fresh loaded built shared : V)
     (add mask : V -> V -> V) : R :=
   let z := lit 0x0;
@@ -134,19 +135,19 @@ def ExecTimersTrace (V R : Type1) (lit : W64 -> V) (get : V -> V -> V)
   PRC V R lit stop branch branch
     add op op op mask op op op op read read read read read read write write write write
     discard (fun (a b c d e : V) => give built) expire (fun (a b c d e : V) => give capture)
-    skip (give z) skip (fun (x y : V) (k : V -> R) => wipe x y (k z)) (fun (a b : V) => give loaded) skip (give z)
+    skip (give z) skip (fun (x y : V) (k : V -> R) => wipe x y (k z)) (fun (a b : V) => give loaded) skip (fun (k : V -> R) => pins (k z)) (give z)
     (fun (x : V) => give script) (give z) skip (give fresh) (give z) read skip
     (fun (x : V) (k : V -> R) => resume x (k shared)) (give self) (fun (x : V) => give solo) info ctx arena frame
 
 def ExecTimers : Prop := forall (V R : Type1) (lit : W64 -> V) (get : V -> V -> V)
-    (branch : V -> V -> R -> R -> R) (drop aio resume : V -> R -> R) (wipe : V -> V -> R -> R) (write : V -> V -> V -> R -> R) (endTrace : R)
+    (branch : V -> V -> R -> R -> R) (drop aio resume : V -> R -> R) (pins : R -> R) (wipe : V -> V -> R -> R) (write : V -> V -> V -> R -> R) (endTrace : R)
     (self frame info ctx arena solo capture script fresh loaded built shared : V)
     (add mask : V -> V -> V) (S : R -> Prop),
-  S (ExecTimersSpec V R lit get branch drop aio resume wipe write endTrace self frame info ctx arena solo capture script fresh loaded built shared add mask) -> S (ExecTimersTrace V R lit get branch drop aio resume wipe write endTrace self frame info ctx arena solo capture script fresh loaded built shared add mask)
+  S (ExecTimersSpec V R lit get branch drop aio resume pins wipe write endTrace self frame info ctx arena solo capture script fresh loaded built shared add mask) -> S (ExecTimersTrace V R lit get branch drop aio resume pins wipe write endTrace self frame info ctx arena solo capture script fresh loaded built shared add mask)
 
 theorem checkedExecTimers : ExecTimers :=
   fun (V R : Type1) (lit : W64 -> V) (get : V -> V -> V)
-    (branch : V -> V -> R -> R -> R) (drop aio resume : V -> R -> R) (wipe : V -> V -> R -> R) (write : V -> V -> V -> R -> R) (endTrace : R)
+    (branch : V -> V -> R -> R -> R) (drop aio resume : V -> R -> R) (pins : R -> R) (wipe : V -> V -> R -> R) (write : V -> V -> V -> R -> R) (endTrace : R)
     (self frame info ctx arena solo capture script fresh loaded built shared : V)
     (add mask : V -> V -> V) (S : R -> Prop)
-    (h : S (ExecTimersSpec V R lit get branch drop aio resume wipe write endTrace self frame info ctx arena solo capture script fresh loaded built shared add mask)) => h
+    (h : S (ExecTimersSpec V R lit get branch drop aio resume pins wipe write endTrace self frame info ctx arena solo capture script fresh loaded built shared add mask)) => h

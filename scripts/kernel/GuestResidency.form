@@ -67,11 +67,18 @@ done:
 return 0
 end
 
-# Single coherent backing, no eviction cache or locked VMAs. Only
+# Single coherent backing, no eviction cache. Reject attempts to invalidate
+# locked pages before starting the existing ordered flush walk. Only
 # MS_SYNC on shared file leaves needs a durability barrier. Even on a
 # gapped range, synchronize mapped portions and prefer an IO failure.
 proc residencySync pos limit flags
 local bits missing flush t
+t = flags & 2
+if t == 0 goto begin
+t = limit - pos
+t = call pinBusy pos t
+if t != 0 goto busy
+begin:
 missing = 0
 flush = 0
 scan:
@@ -94,6 +101,9 @@ if t == 0 goto done
 return t
 done:
 return missing
+busy:
+t = 0 -% 16
+return t
 end
 
 proc residencyCall frame
@@ -152,9 +162,7 @@ t = 0 -% 38
 return t
 end
 
-# Contract: platformLimit(8) is fixed at 0/0, no CAP_IPC_LOCK,
-# no locked mappings or future-lock mode can be created. Thus unlock
-# has no state to release, but must still validate every mapped page.
+# Common range validation for locks, unlocks and process_madvise.
 # Never use userOk here: PROT_NONE and unfilled reservations count.
 proc rangeUnlock a n
 local pos limit t
@@ -185,8 +193,8 @@ t = 0 -% 12
 return t
 end
 
-# Linux tests flags before checking the lock privilege. With zero
-# quota the privilege check fails even on empty or unmapped ranges.
+# Check flags before privileges. This is the complete zero-limit policy.
+# rangeMemCall may honor a valid lock request when a quota is available.
 proc rangeHintsCall frame
 local nr a t
 nr = load64 frame Frame_rax

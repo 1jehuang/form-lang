@@ -1,3 +1,4 @@
+import PinLimitFlow
 import CoreLimitLaw
 import SchedulerLaw
 import Capacity
@@ -228,7 +229,7 @@ end
 
 # Unlimited means no per-process rlimit, not infinite physical capacity.
 # CPU, FSIZE, DATA, RSS, AS, LOCKS, RTTIME have no additional quota.
-# memory locking, message queues, nice and real-time privileges are unavailable.
+# message queues, nice and real-time privileges are unavailable.
 proc platformLimit resource src dst
 local ok soft hard ceiling err
 soft = 0
@@ -381,7 +382,11 @@ return value
 setlimit:
 if b == 0 goto fault
 if id == 4 goto coreSet
+if id == 8 goto memSet
 value = call platformLimit id b 0
+return value
+memSet:
+value = call platformMem 0 b 0
 return value
 coreSet:
 value = call platformCore 0 b 0
@@ -390,10 +395,17 @@ getlimit:
 d = b
 if d == 0 goto fault
 if id == 4 goto coreGet
+if id == 8 goto memGet
 c = 0
 goto query
+memGet:
+value = call platformMem 0 0 b
+return value
 coreGet:
 value = call platformCore 0 0 b
+return value
+memPr:
+value = call platformMem id c d
 return value
 corePr:
 value = call platformCore id c d
@@ -401,6 +413,7 @@ return value
 prlimit:
 value = b & 0xffffffff
 if value == 4 goto corePr
+if value == 8 goto memPr
 if id == 0 goto current
 value = call taskPid
 if id == value goto current
@@ -702,6 +715,78 @@ commit:
 store64 leader soft CoreBank_soft
 store64 leader hard CoreBank_hard
 store64 leader 1 CoreBank_valid
+output:
+if dst == 0 goto done
+ok = call userOk dst 16 1
+if ok == 0 goto fault
+store64 dst oldSoft
+store64 dst oldHard 8
+done:
+return 0
+missing:
+err = 0 -% 3
+return err
+fault:
+err = 0 -% 14
+return err
+invalid:
+err = 0 -% 22
+return err
+denied:
+err = 0 -% 1
+return err
+end
+
+proc pinMax
+local p mode uid
+p = addr arena
+mode = load64 p 72
+if mode != 1 goto none
+uid = call imageUid
+if uid != 0 goto none
+return 8388608
+none:
+return 0
+end
+
+proc pinAllowance
+local cap task leader mark soft
+cap = call pinMax
+if cap == 0 goto fallback
+task = call taskSelf
+leader = load64 task 16
+mark = load64 leader PinBank_valid
+if mark == 0 goto fallback
+soft = load64 leader PinBank_soft
+return soft
+fallback:
+return cap
+end
+
+proc platformMem who src dst
+local task leader cap oldSoft oldHard set soft hard ok err
+task = call identityTask who
+if task == 0 goto missing
+leader = load64 task 16
+cap = call pinMax
+oldSoft = cap
+oldHard = cap
+if cap == 0 goto input
+set = load64 leader PinBank_valid
+if set == 0 goto input
+oldSoft = load64 leader PinBank_soft
+oldHard = load64 leader PinBank_hard
+input:
+if src == 0 goto output
+ok = call userOk src 16 0
+if ok == 0 goto fault
+soft = load64 src
+hard = load64 src 8
+if soft > hard goto invalid
+if hard > cap goto denied
+store64 leader soft PinBank_soft
+store64 leader hard PinBank_hard
+store64 leader 1 PinBank_valid
 output:
 if dst == 0 goto done
 ok = call userOk dst 16 1

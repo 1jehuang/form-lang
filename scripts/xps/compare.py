@@ -26,6 +26,9 @@ MOUNTS = dict(pid=1, uid=0, **{'mount_' + fs: 0 for fs in MAGIC},
 SOCKETS = dict(pid=1, uid=0, names=1, data=1, reuse=1, path=1, netlink=1, event=1)
 DEVICES = dict(pid=1, uid=0, proc=1, link=1, sys=1, dev=1, shm=1, run=1, cgroup=1, stale=1)
 NOTICES = dict(pid=1, uid=0, signalfd=1, inotify=1)
+TTY = dict(pid=1, uid=0, open=1, legacy=1, extended=1, window=1, bounds=1, null=1)
+LOCKS = dict(pid=1, uid=0, soft=8388608, hard=8388608, mmap=1, badflags=1, onfault=1,
+             touch=1, locked=1, unlock=1, unaligned=1, invalidate=1, unlockall=1, munmap=1)
 RUNTIME = dict(pid=1, uid=0, proc=1, run=1, uuid=1, cmdline=1, filetypes=1, mounts=1,
                fs=1, charge=2, release=2)
 GROUPS = dict(pid=1, uid=0, **dict.fromkeys((
@@ -164,6 +167,14 @@ def notices(data):
     return _records(data, b'NOTICE ', NOTICES)
 
 
+def tty(data):
+    return _records(data, b'TTY ', TTY)
+
+
+def locks(data):
+    return _records(data, b'LOCK ', LOCKS)
+
+
 def groups(data):
     return _records(data, b'GROUP ', GROUPS)
 
@@ -181,6 +192,8 @@ PROBES = {
     'sockets': (efi_kernel.socket_observer, ('/tmp', *POINTS), sockets, SOCKETS),
     'devices': (efi_kernel.device_observer, ('/proc', '/sys', '/run'), devices, DEVICES),
     'notices': (efi_kernel.notice_observer, ('/tmp',), notices, NOTICES),
+    'tty': (efi_kernel.tty_observer, (), tty, TTY),
+    'locks': (efi_kernel.lock_observer, (), locks, LOCKS),
     'groups': (efi_kernel.group_observer, ('/proc', '/sys'), groups, GROUPS),
     'runtime': (efi_kernel.runtime_observer, ('/proc', '/run'), runtime, RUNTIME),
 }

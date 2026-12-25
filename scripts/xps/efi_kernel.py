@@ -41,9 +41,11 @@ LINKED = 3510
 WORK = {
     'EfiProfile': 'cac2b629e16c05084698aec39ec4a5aabc8dd29816726b494451bdf30fa1bdea',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
-    'MountContract': '4d189b3138416fcb6e65b70c67c4a99588955ba0ae163a26e73ddf81274633df',
-    'SocketContract': 'd6c9f3bd204ebee15a5d881093f2f99a0559671d8f4a84aa9231ec9de09e4fa9',
+    'MountContract': '0ead65524542cac98d798dd3bcbc71d964cf696e7ad36faaac632e200ffb6cf4',
+    'SocketContract': '97cbe5b9357a47ddb68370b1de0dc7250101533152bd13762e93d602f0f90ee5',
     'DeviceContract': '1e3777bb3f23d5842479ea9773f947499a6b482042c78d6b70ee7828b87f1ae4',
+    'TtyContract': '2663017c4bd6e684fd2f03ec6a2bdbcc16d8e0a3bd233f3f48cda47c8cbfaea9',
+    'LockContract': '843468fdd7d65b10f0869453ab85201900a089530941788398441fd6753fd1ab',
     'NoticeContract': '3bbcdfaa04dc3d2e3b93315f52366661dc2f4da5a3d3ad8b280492ef7e902cb0',
     'GroupContract': '85c8aae625846516a60f6381a264ed35a88ee98184cb5294ca2e221cfd90fc21',
     'RuntimeContract': 'f0fa13a0af30ac0ee34acfeac40b1c5d1adf288d88d961d6c1d9a616ad8b671e',
@@ -193,20 +195,20 @@ def observer(root, work):
 
 def mount_observer(root, work):
     """The statx adapter, data strings and syscall plans are part of the same ELF."""
-    pin = 'c0e5ac0d3c3162bf3da0b4f5bf9fa9855e6da497478ca659fa57824f037ff0c6'
+    pin = 'c31a4a0df288a33da34cfbd1902e25196c9bfb69ab694d95d8b6460973fa3902'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'MountContract', pin,
-                   ('MountEntry', 'MountProbe'), ('XpsWords', 'SleepLayout', 'MountPlans'), 341)
-    require(digest(elf) == 'd4132fb1d82f5fa1fb456d0a27589ae076d5a76a596af0eb35bf9de4be212f1a',
+                   ('MountEntry', 'MountProbe'), ('XpsWords', 'SleepLayout', 'MountPlans'), 340)
+    require(digest(elf) == '82756046d7b9e428f212252add04b4219d88de81fb3b2d2aee01258e7bd62dee',
             'unreviewed mount probe ELF')
     return elf
 
 
 def socket_observer(root, work):
     """Check the inert socket client once for both guests, including its send/receive adapters."""
-    pin = 'f792d72529540292d0f014701ef26a30b2e39e698e5ee6f1bfe35f2933d8dea0'
+    pin = '366cb2467df664bee93b8086fe6378e4b45a0f1e65bc74cb2082e2d0a83a2082'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'SocketContract', pin,
-                   ('SocketEntry', 'SocketProbe'), ('XpsWords', 'SleepLayout', 'SocketPlans'), 282)
-    require(digest(elf) == '896c525b04768919950f6aee6a92fe2a7c78623d09cdb6ca89922386fb3f51da',
+                   ('SocketEntry', 'SocketProbe'), ('XpsWords', 'SleepLayout', 'SocketPlans'), 281)
+    require(digest(elf) == '14c63a6cfac5ff07bf06449bf42edf8e66ef28e9cb16cfcf8242f7412ef491e5',
             'unreviewed socket probe ELF')
     return elf
 
@@ -228,6 +230,26 @@ def notice_observer(root, work):
                    ('NoticeEntry', 'NoticeProbe'), ('XpsWords', 'SleepLayout', 'NoticePlans'), 177)
     require(digest(elf) == '658af0b670a1b3d2b9a8a9b6464a2a178e1d19efdfd8e2b33557ce9ad77d3881',
             'unreviewed notice probe ELF')
+    return elf
+
+
+def tty_observer(root, work):
+    """Check raw Linux console identity and exact output spans beside /dev/null."""
+    pin = 'a4e3bfd3b8552f6fe192deb4f1953ff0635ba5105628927cecea4d0cdf93365f'
+    elf, _ = _link(root, work, Path(__file__).resolve().parent, 'TtyContract', pin,
+                   ('TtyEntry', 'TtyProbe'), ('XpsWords', 'SleepLayout', 'TtyPlans'), 288)
+    require(digest(elf) == '4349a1fe0dfd0e9641024f42438e0dff5b2136c985e5012cf62bdc0246c257ec',
+            'unreviewed tty probe ELF')
+    return elf
+
+
+def lock_observer(root, work):
+    """Exercise resource limits, lazy and immediate page locks and invalidation."""
+    pin = '63f407655b469a6e9c219ef6862c2049fb67de589ba383dbb8cb683f537d6e8e'
+    elf, _ = _link(root, work, Path(__file__).resolve().parent, 'LockContract', pin,
+                   ('LockEntry', 'LockProbe'), ('XpsWords', 'SleepLayout', 'LockPlans'), 190)
+    require(digest(elf) == '98100c95b81ef1c59ab094461528bcdbd2c5d497ceeabb6b692e4336ac87a2e6',
+            'unreviewed lock probe ELF')
     return elf
 
 

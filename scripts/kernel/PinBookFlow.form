@@ -1,0 +1,82 @@
+import Words
+
+def PBentry (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (start : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (book lo hi op : V) : R :=
+  let z := lit 0x0;
+  read64 book z (fun (n : V) => lt (lit 0x800) n (ret (lit 0xffffffffffffffff))
+    (scan book lo hi op n z z z))
+
+def PBscan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (start : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (book lo hi op n a b i : V) : R :=
+  let z := lit 0x0;
+  let next := plus i (lit 0x1);
+  let more := scan book lo hi op n;
+  let overlap := sat b a;
+  let kept := sat n overlap;
+  let size := plus kept (shr (sat hi lo) (lit 0xc));
+  let bad := ret (lit 0xffffffffffffffff);
+  lt i n (read64 (plus book (shl i (lit 0x3))) (lit 0x8) (fun (x : V) =>
+    lt x hi (lt x lo (more next next next) (more a next next)) (more a b next)))
+    (eq op z (ret overlap) (eq op (lit 0x1) (start book lo hi op a b i kept overlap)
+      (eq lo hi (ret n) (lt lo (lit 0x400000) bad (lt (lit 0x800) size bad
+        (start book lo hi op a b i size (sat size n)))))))
+
+def PBstart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (start : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (book lo hi op a b i size d : V) : R :=
+  let z := lit 0x0;
+  let at := fun (j : V) => plus book (shl j (lit 0x3));
+  let done := write64 book z size (ret size);
+  let emit := fun (x l k : V) => write64 (at a) (lit 0x8) x
+    (start book l hi op (plus a (lit 0x1)) k i size d);
+  let j := sat i (lit 0x1);
+  eq op (lit 0x1)
+    (lt b i (read64 (at b) (lit 0x8) (fun (x : V) => emit x lo (plus b (lit 0x1)))) done)
+    (lt b i (read64 (at j) (lit 0x8) (fun (x : V) => write64 (at (plus j d)) (lit 0x8) x
+      (start book lo hi op a b j size d)))
+      (lt lo hi (emit lo (plus lo (lit 0x1000)) b) done))
+
+# Exit-path projections of the actual scan. With i >= n, query
+# reports exactly b-a. On admitted nonempty union (all tests false),
+# the new size and right shift charge only the missing pages.
+def PBexit (V : Type1) (lit : W64 -> V) (plus sub shr : V -> V -> V)
+    (choose : V -> V -> V -> V -> V) (Query : V -> V)
+    (Move : V -> V -> V) (lo hi n a b : V) : V :=
+  let no := fun (x y : V) (p q : V) => q;
+  let deny := fun (x y : V) (k : V -> V) => Query n;
+  let stop := fun (x y z : V) (k : V) => Query n;
+  PBscan V V lit Query choose no plus sub sub sub sub sub sub sub shr
+    deny deny deny deny deny deny stop stop stop stop
+    (fun (u v w x y z l r : V) => Query n)
+    (fun (u v w x y z l size delta : V) => Move size delta) n lo hi n n a b n
+
+theorem PBqueryExit : forall (V : Type1) (lit : W64 -> V) (plus sub shr : V -> V -> V)
+    (P : V -> Prop) (Q : V -> V) (M : V -> V -> V) (lo hi n a b : V), P (Q (sub b a)) ->
+    P (PBexit V lit plus sub shr (fun (x y : V) (p q : V) => p) Q M lo hi n a b) :=
+  fun (V : Type1) (lit : W64 -> V) (plus sub shr : V -> V -> V)
+    (P : V -> Prop) (Q : V -> V) (M : V -> V -> V) (lo hi n a b : V) (h : P (Q (sub b a))) => h
+
+theorem PBunionExit : forall (V : Type1) (lit : W64 -> V) (plus sub shr : V -> V -> V)
+    (P : V -> Prop) (Q : V -> V) (M : V -> V -> V) (lo hi n a b : V),
+    (let s := plus (sub n (sub b a)) (shr (sub hi lo) (lit 0xc)); P (M s (sub s n))) ->
+    P (PBexit V lit plus sub shr (fun (x y : V) (p q : V) => q) Q M lo hi n a b) :=
+  fun (V : Type1) (lit : W64 -> V) (plus sub shr : V -> V -> V)
+    (P : V -> Prop) (Q : V -> V) (M : V -> V -> V) (lo hi n a b : V)
+    (h : let s := plus (sub n (sub b a)) (shr (sub hi lo) (lit 0xc)); P (M s (sub s n))) => h

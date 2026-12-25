@@ -124,6 +124,7 @@ class Receipts(unittest.TestCase):
     def test_required_fields(self):
         done = b'FORM CONTROL DONE\n'
         for name, prefix in [('devices', 'DEVICE'), ('notices', 'NOTICE'),
+                             ('tty', 'TTY'), ('locks', 'LOCK'),
                              ('groups', 'GROUP'), ('runtime', 'RUNTIME')]:
             _, _, parse, expected = compare.PROBES[name]
             lines = [f'{prefix} {k}={v:016x}\n'.encode() for k, v in expected.items()]
@@ -141,6 +142,7 @@ class Receipts(unittest.TestCase):
             probes = [('Socket', efi.socket_observer, 'receive', 14),
                       ('Device', efi.device_observer, 'attach', 14),
                       ('Notice', efi.notice_observer, 'raw', 5),
+                      ('Lock', efi.lock_observer, 'raw', 5),
                       ('Group', efi.group_observer, 'raw', 5),
                       ('Runtime', efi.runtime_observer, 'attach', 14)]
             for stem, observer, entry, pc in probes:
@@ -172,12 +174,19 @@ class Receipts(unittest.TestCase):
                 ('Boot', 'BootProbe', 'call raw 102', 'call raw 104', 'observe'),
                 ('Boot', 'BootProbe', 'pid != 1', 'pid != 2', 'observe'),
                 ('Boot', 'BootPlans', 'sys (lit 0x66)', 'sys (lit 0x68)', 'observe'),
+                # Passing the address of tv_nsec makes Linux PID 1 exit before serial drain.
+                ('Mount', 'MountProbe', 'call raw 35 p', 'p = p + 8\ncall raw 35 p', 'observe'),
+                ('Socket', 'SocketProbe', 'call raw 35 p', 'p = p + 8\ncall raw 35 p', 'observe'),
                 ('Socket', 'SocketProbe', 'receive b buf 4 2', 'receive b buf 4 0', 'delivery'),
                 ('Socket', 'SocketProbe', 'if r != busy', 'if r == busy', 'names'),
                 ('Device', 'DeviceProbe', 'if r != missing', 'if r == missing', 'expired'),
                 ('Device', 'DeviceProbe', '0x2a0000', '0x20000', 'observe'),
                 ('Notice', 'NoticeProbe', 'store64 mask 512', 'store64 mask 256', 'signals'),
                 ('Notice', 'NoticeProbe', 'fd wd 32768', 'fd wd 2', 'changes'),
+                ('Tty', 'TtyProbe', '16 fd 2150388778 buf', '16 fd 21505 buf', 'extended'),
+                ('Tty', 'TtyProbe', '16 fd 2150388778 0', '16 fd 2150388778 1', 'finish'),
+                ('Lock', 'LockProbe', '325 p 4096 1 0', '325 p 4096 0 0', 'fault'),
+                ('Lock', 'LockProbe', 'v != 257', 'v != 1', 'span'),
                 ('Group', 'GroupProbe', 'busyCode = 0 -% 16', 'busyCode = 0 -% 2', 'observe'),
                 ('Group', 'GroupProbe', 'fd text 1 0', 'fd text 0 0', 'migrate'),
                 ('Runtime', 'RuntimeProbe', 'fetch path b 38', 'fetch path a 38', 'identity'),

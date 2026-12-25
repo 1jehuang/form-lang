@@ -46,15 +46,21 @@ class BootPolicy(unittest.TestCase):
                 return subprocess.run([FORM, '--check', root], cwd=tmp, text=True,
                                       capture_output=True, timeout=600)
 
-            for proc, old, new, proof in edits:
+            for proc, old, new, proof, *plan in edits:
                 with self.subTest(proc=proc, change=new):
-                    decl = 'ArchFlow_' + proof
+                    decl = proof if plan else 'ArchFlow_' + proof
                     self.assertIn('checked ' + decl + ' by term', self.checked)
                     head, rest = text.decode().split('\nproc ' + proc, 1)
                     body, tail = rest.split('\nend\n', 1)
                     self.assertEqual(body.count(old), 1)
                     mutated = (head + '\nproc ' + proc + body.replace(old, new) + '\nend\n' + tail).encode()
                     (tmp / root).write_bytes(mutated)
+                    if plan:
+                        (unit, before, after), = plan
+                        name = unit + '.form'
+                        original_plan = (K / name).read_text()
+                        self.assertEqual(original_plan.count(before), 1)
+                        (tmp / name).write_text(original_plan.replace(before, after))
                     pin = tmp / 'Architecture.form'
                     pin.write_text(profile)
                     mismatch = check()
@@ -65,6 +71,8 @@ class BootPolicy(unittest.TestCase):
                     self.assertNotEqual(digest, original)
                     pin.write_text(profile.replace(original, digest))
                     bad = check()
+                    if plan:
+                        (tmp / name).write_text(original_plan)
                     self.assertEqual(bad.returncode, 1, bad.stderr)
                     self.assertEqual(bad.stderr, f'declaration {decl} failed type checking\n')
 
@@ -155,6 +163,43 @@ class BootPolicy(unittest.TestCase):
         ])
         self.challenge('GroupTask', [
             ('cgPulse', 'watchEvent node 2', 'watchEvent node 4', 'cgPulse_scan'),
+        ])
+
+    def test_lock_quota(self):
+        self.challenge('Platform', [
+            ('pinMax', 'return 8388608', 'return 8388609', 'pinMax'),
+            ('platformMem', 'hard > cap', 'hard < cap', 'platformMem'),
+        ])
+        self.challenge('Locks', [
+            ('pinSpan', 'if size > 2048', 'if size > 2049', 'pinSpan_scan'),
+            ('pinBook', 'if root != x', 'if root == x', 'pinBook'),
+            ('pinBook', 'store64 book 0', 'store64 book 1', 'pinBook'),
+            ('pinExec', 'if x != 0', 'if x == 0', 'pinExec'),
+            ('pinTouch', 'pgFault pos 4', 'pgFault pos 6', 'pinTouch_scan'),
+            ('pinLock', 'if lazy != 0', 'if lazy == 0', 'pinLock'),
+            ('rangeMemCall', 'nr == 440', 'nr == 441', 'rangeMemCall'),
+            # Change the code and the implementation-shaped term together.
+            # The separate all-paths law must still reject double the quota.
+            ('pinRoom', 'bytes >> 12', 'bytes >> 11', 'PinCapacityGuard',
+             ('PinFlow', 'lt (shr bytes (lit 0xc))', 'lt (shr bytes (lit 0xb))')),
+        ])
+
+    def test_lock_release(self):
+        self.challenge('GuestResidency', [
+            ('residencySync', 'flags & 2', 'flags & 1', 'residencySync'),
+        ])
+        self.challenge('Pages', [
+            ('vmDiscard', 'flags != 0 goto locked', 'flags == 0 goto locked', 'vmDiscard_check'),
+            ('vmFree', 'if result == 0', 'if result != 0', 'vmFree'),
+        ])
+        self.challenge('Replace', [
+            ('replaceCall', 'call pinExec\ncall robustExit', 'call robustExit\ncall pinExec', 'replaceCall'),
+        ])
+        self.challenge('Memory', [
+            ('memMap', 'call pinDrop a n', 'call pinDrop a a', 'memMap_done'),
+        ])
+        self.challenge('Move', [
+            ('moveCall', 'pinBusy src old', 'pinBusy src size', 'moveCall'),
         ])
 
     def test_pid1(self):

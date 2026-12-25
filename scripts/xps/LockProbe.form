@@ -1,0 +1,201 @@
+import SleepLayout
+import LockPlans
+system implements LockContract
+space lineBuf 64
+space delay 16
+string doneMsg "FORM CONTROL DONE"
+string key0 "LOCK pid="
+string key1 "LOCK uid="
+string softKey "LOCK soft="
+string hardKey "LOCK hard="
+string mapKey "LOCK mmap="
+string badKey "LOCK badflags="
+string coldKey "LOCK onfault="
+string hotKey "LOCK touch="
+string denyKey "LOCK locked="
+string freeKey "LOCK unlock="
+string spanKey "LOCK unaligned="
+string busyKey "LOCK invalidate="
+string allKey "LOCK unlockall="
+string endKey "LOCK munmap="
+string alphabet "0123456789abcdef"
+space pair 16
+space vec 4
+proc record key value
+local base p b table count digit n r
+base = addr lineBuf
+p = base
+copy:
+b = load8 key
+if b == 0 goto number
+store8 p b
+p = p + 1
+key = key + 1
+goto copy
+number:
+table = addr alphabet
+count = 16
+digits:
+digit = value >> 60
+digit = table + digit
+b = load8 digit
+store8 p b
+p = p + 1
+value = value << 4
+count = count - 1
+if count != 0 goto digits
+store8 p 10
+p = p + 1
+n = p - base
+r = call raw 1 1 base n 0
+if r != n goto bad
+return 0
+bad:
+return 1
+end
+
+proc limits
+local p v key r
+p = addr pair
+r = call raw 97 8 p 0 0
+if r != 0 goto bad
+v = load64 p
+key = addr softKey
+r = call record key v
+if r != 0 goto bad
+p = p + 8
+v = load64 p
+key = addr hardKey
+r = call record key v
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Second page only. Read mincore before writing into the mapping.
+proc fault p
+local r key b v invalid
+b = addr vec
+invalid = 0 -% 22
+r = call raw 325 p 4096 2 0
+if r != invalid goto bad
+key = addr badKey
+r = call record key 1
+if r != 0 goto bad
+r = call raw 325 p 4096 1 0
+if r != 0 goto bad
+r = call raw 27 p 4096 b 0
+if r != 0 goto bad
+v = load8 b
+if v != 0 goto bad
+key = addr coldKey
+r = call record key 1
+if r != 0 goto bad
+store8 p 42
+r = call raw 27 p 4096 b 0
+if r != 0 goto bad
+v = load8 b
+if v != 1 goto bad
+key = addr hotKey
+r = call record key 1
+if r != 0 goto bad
+r = call raw 28 p 4096 4 0
+if r != invalid goto bad
+key = addr denyKey
+r = call record key 1
+if r != 0 goto bad
+r = call raw 150 p 4096 0 0
+if r != 0 goto bad
+r = call raw 28 p 4096 4 0
+if r != 0 goto bad
+key = addr freeKey
+r = call record key 1
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Two bytes straddling the last page boundary.
+proc span p
+local q b v r key busy
+q = p + 4095
+r = call raw 149 q 2 0 0
+if r != 0 goto bad
+b = addr vec
+r = call raw 27 p 8192 b 0
+if r != 0 goto bad
+v = load16 b
+if v != 257 goto bad
+key = addr spanKey
+r = call record key 1
+if r != 0 goto bad
+busy = 0 -% 16
+r = call raw 26 p 8192 2 0
+if r != busy goto bad
+key = addr busyKey
+r = call record key 1
+if r != 0 goto bad
+r = call raw 152 0 0 0 0
+if r != 0 goto bad
+r = call raw 28 p 8192 4 0
+if r != 0 goto bad
+key = addr allKey
+r = call record key 1
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc observe
+local pid uid r key v base p
+pid = call raw 39 0 0 0 0
+if pid != 1 goto refuse
+uid = call raw 102 0 0 0 0
+if uid != 0 goto refuse
+key = addr key0
+r = call record key pid
+if r != 0 goto refuse
+key = addr key1
+r = call record key uid
+if r != 0 goto refuse
+r = call limits
+if r != 1 goto refuse
+# MAP_PRIVATE | MAP_ANONYMOUS ignores fd. Reject null and high half.
+base = call raw 9 0 16384 3 34
+if base == 0 goto refuse
+v = base >> 63
+if v != 0 goto refuse
+key = addr mapKey
+r = call record key 1
+if r != 0 goto refuse
+p = base + 4096
+r = call fault p
+if r != 1 goto refuse
+p = base + 8192
+r = call span p
+if r != 1 goto refuse
+r = call raw 11 base 16384 0 0
+if r != 0 goto refuse
+key = addr endKey
+r = call record key 1
+if r != 0 goto refuse
+key = addr doneMsg
+r = call raw 1 1 key 17 0
+if r != 17 goto refuse
+base = addr lineBuf
+store8 base 10
+r = call raw 1 1 base 1 0
+if r != 1 goto refuse
+p = addr delay
+store64 p 1
+p = p + 8
+store64 p 0
+p = addr delay
+call raw 35 p 0 0 0
+return 0
+refuse:
+return 1
+end
