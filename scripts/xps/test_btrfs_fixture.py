@@ -11,7 +11,7 @@ else:
     from btrfs_fixture import _crc, locate, repair_leaf, repair_sector
 
 
-def fixture():
+def fixture(profile="single"):
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         root = base / 'root'
@@ -21,7 +21,7 @@ def fixture():
         image = base / 'image.btrfs'
         with image.open('xb') as out:
             out.truncate(256 << 20)
-        subprocess.run('mkfs.btrfs -q -K -n 16384 -s 4096 -m single -d single '
+        subprocess.run(f'mkfs.btrfs -q -K -n 16384 -s 4096 -m {profile} -d single '
                        '--csum crc32c --rootdir root --subvol default:@ '
                        '--compress zstd:3 image.btrfs'.split(), cwd=base, check=True)
         return image.read_bytes()
@@ -35,6 +35,7 @@ class FixtureTest(unittest.TestCase):
 
     def test_offsets(self):
         b, loc = self.image, self.loc
+        self.assertEqual((loc.chunk_mirror, loc.default_mirror, loc.checksum_mirror), (0, 0, 0))
         self.assertEqual(loc.root, 256)
         self.assertEqual(b[loc.default_id:loc.default_id+8], (256).to_bytes(8, 'little'))
         self.assertEqual(b[loc.default_id+30:loc.default_id+37], b'default')
@@ -48,6 +49,8 @@ class FixtureTest(unittest.TestCase):
         b, loc = bytearray(self.image), self.loc
         b[loc.default_id:loc.default_id+8] = (5).to_bytes(8, 'little')
         repair_leaf(b, loc.default_leaf)
+        if loc.default_mirror:
+            b[loc.default_mirror:loc.default_mirror+16384] = b[loc.default_leaf:loc.default_leaf+16384]
         with self.assertRaisesRegex(ValueError, 'wrong default'):
             locate(b)
 
@@ -81,6 +84,9 @@ class FixtureTest(unittest.TestCase):
             self.assertEqual(b, expected)
             expected[dest:dest+4] = _crc(expected[pos:pos+4096])
             repair_leaf(expected, leaf)
+            if loc.checksum_mirror:
+                mirror = loc.checksum_mirror
+                expected[mirror:mirror+16384] = expected[leaf:leaf+16384]
             repair_sector(b, loc, last)
             self.assertEqual(b, expected)
             self.assertEqual(locate(b), loc)
@@ -130,6 +136,50 @@ class FixtureTest(unittest.TestCase):
         self.assertGreater(changed, 0)
         with self.assertRaisesRegex(ValueError, 'regular Zstd'):
             locate(b)
+
+
+class DupTest(FixtureTest):
+    @classmethod
+    def setUpClass(cls):
+        cls.image = fixture('dup')
+        cls.loc = locate(cls.image)
+
+    def test_offsets(self):
+        b, loc = bytearray(self.image), self.loc
+        for first, second in ((loc.chunk_leaf, loc.chunk_mirror),
+                              (loc.default_leaf, loc.default_mirror),
+                              (loc.checksum_leaf, loc.checksum_mirror)):
+            self.assertGreater(min(first, second), 0)
+            self.assertGreaterEqual(abs(first-second), 16384)
+            self.assertEqual(b[first:first+16384], b[second:second+16384])
+            for off in (first, second):
+                with self.subTest(off=off):
+                    b[off+72] ^= 1
+                    with self.assertRaisesRegex(ValueError, 'metadata CRC'):
+                        locate(b)
+                    repair_leaf(b, off)
+                    with self.assertRaisesRegex(ValueError, 'divergent metadata'):
+                        locate(b)
+                    b[off:off+16384] = bytes(16384)
+                    with self.assertRaisesRegex(ValueError, 'metadata CRC'):
+                        locate(b)
+                    b[off:off+16384] = self.image[off:off+16384]
+
+    def test_stripes(self):
+        b = bytearray(self.image)
+        s = 65536
+        p = s+811+17
+        for rel, data, reason in ((44, b'', 'stripe profile'),
+                                  (80, b'', 'foreign stripe'),
+                                  (96, bytes([b[p+96] ^ 1]), 'foreign stripe'),
+                                  (88, b[p+56:p+64], 'stripe overlap'),
+                                  (88, len(b).to_bytes(8, 'little'), 'stripe bounds')):
+            with self.subTest(reason=reason, rel=rel):
+                b[p+rel:p+rel+len(data)] = data
+                b[s:s+4] = _crc(b[s+32:s+4096])
+                with self.assertRaisesRegex(ValueError, reason):
+                    locate(b)
+                b[s:s+4096] = self.image[s:s+4096]
 
 
 if __name__ == '__main__':

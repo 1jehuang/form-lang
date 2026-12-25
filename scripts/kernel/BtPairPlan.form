@@ -1,0 +1,70 @@
+import Words
+
+def Plan_bpRead (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (diskRead : V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> R)
+    (ctx phys dst size : V) : R :=
+  jump ctx phys dst size
+
+def Plan_bpRead_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (diskRead : V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> R)
+    (ctx phys dst size : V) : R :=
+  diskRead ctx phys dst (fun (ok : V) =>
+  eq ok (lit 0x1) (
+    eq size (lit 0x1000) (ret (lit 0x1))
+      (jump ctx (plus phys (lit 0x1000)) (plus dst (lit 0x1000)) (sat size (lit 0x1000))))
+    (ret (lit 0x0)))
+
+def Plan_btPair (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bpRead : V -> V -> V -> V -> (V -> R) -> R)
+    (btChecksum : V -> V -> (V -> R) -> R)
+    (btTranslate : V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> R)
+    (ctx slot logical size : V) : R :=
+  let reject := ret (lit 0x0);
+  let mapped := btTranslate slot logical size (fun (phys : V) =>
+    eq phys (lit 0x0) reject (
+    let dst := plus ctx (lit 0x30000);
+    bpRead ctx phys dst size (fun (first : V) =>
+    eq first (lit 0x1) (
+    btChecksum dst size (fun (primary : V) =>
+    let single := eq primary (lit 0x1) (ret (lit 0x1)) reject;
+    read64 slot (lit 0x20) (fun (base : V) =>
+    eq base (lit 0x0) single (
+    read64 slot (lit 0x0) (fun (lo : V) =>
+    let src := plus ctx (lit 0x20000);
+    bpRead ctx (plus base (sat logical lo)) src size (fun (second : V) =>
+    eq second (lit 0x1) (
+    btChecksum src size (fun (mirror : V) =>
+    eq mirror (lit 0x1) (jump dst src size primary) single)) reject)))))) reject)));
+  eq size (lit 0x1000) mapped (eq size (lit 0x4000) mapped reject)
+
+def Plan_btPair_words (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bpRead : V -> V -> V -> V -> (V -> R) -> R)
+    (btChecksum : V -> V -> (V -> R) -> R)
+    (btTranslate : V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> R)
+    (dst src size primary : V) : R :=
+  eq size (lit 0x0) (ret (lit 0x1)) (
+  read64 src (lit 0x0) (fun (b : V) =>
+  let next := jump (plus dst (lit 0x8)) (plus src (lit 0x8)) (sat size (lit 0x8)) primary;
+  eq primary (lit 0x1)
+    (read64 dst (lit 0x0) (fun (a : V) => eq a b next (ret (lit 0x0))))
+    (write64 dst (lit 0x0) b next)))

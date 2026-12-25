@@ -13,6 +13,10 @@ class Location:
     checksum: int
     checksum_leaf: int
     last_checksum: int
+    chunk_leaf: int
+    chunk_mirror: int
+    default_mirror: int
+    checksum_mirror: int
 
 
 def _require(ok, reason):
@@ -53,6 +57,9 @@ def repair_sector(buf: bytearray, loc: Location, last: bool = False) -> None:
     dest = actual.last_checksum if last else actual.checksum
     buf[dest:dest+4] = _crc(buf[pos:pos+4096])
     repair_leaf(buf, actual.checksum_leaf)
+    if actual.checksum_mirror:
+        src, dst = actual.checksum_leaf, actual.checksum_mirror
+        buf[dst:dst+16384] = buf[src:src+16384]
 
 
 def _locate(partition, repairing):
@@ -71,20 +78,44 @@ def _locate(partition, repairing):
              and u(s+148, 4) == 16384 and u(s+196, 4) == 0, 'geometry')
     _require(u(s+188) & 0x12 == 0x12, 'default and Zstd features')
 
+    sys = s+811
+    array_size = u(s+160, 4)
+    _require(array_size in (97, 129) and b[sys+8] == 228, 'system array')
+    dup = array_size == 129
+    device = b[s+267:s+283]
+    _require(u(s+201) == 1, 'device id')
+
     def chunk(start, p, size):
-        _require(size == 80 and u(p+44, 2) == 1 and u(p+48) == 1
-                 and u(p+24) in (1, 2, 4), 'single stripe')
-        return start, u(p), u(p+56), u(p+24)
+        kind = u(p+24)
+        count = 2 if dup and kind != 1 else 1
+        _require(kind in ((1, 34, 36) if dup else (1, 2, 4))
+                 and size == 48+32*count and u(p+44, 2) == count, 'stripe profile')
+        length = u(p)
+        _require(length and not (length | start) % 4096, 'chunk geometry')
+        bases = []
+        for stripe in range(p+48, p+size, 32):
+            _require(u(stripe) == 1 and b[stripe+16:stripe+32] == device, 'foreign stripe')
+            base = u(stripe+8)
+            _require(base and not base % 4096 and base+length <= len(b), 'stripe bounds')
+            bases.append(base)
+        _require(count == 1 or abs(bases[0]-bases[1]) >= length, 'stripe overlap')
+        return start, length, bases, kind & 7
 
     def physical(addr, size, kind):
-        pos = _one(base + addr - start for start, length, base, typ in chunks
-                   if typ == kind and start <= addr <= start + length - size)
-        _require(pos % 4096 == 0 and pos + size <= len(b), 'physical bounds')
-        return pos
+        start, bases = _one((start, bases) for start, length, bases, typ in chunks
+                            if typ == kind and start <= addr <= start + length - size)
+        _require(not addr % 4096, 'physical alignment')
+        return tuple(base+addr-start for base in bases)
+
+    locations = {}
 
     def leaf(addr, owner):
-        off = physical(addr, 16384, 2 if owner == 3 else 4)
-        check(off, 16384)
+        copies = physical(addr, 16384, 2 if owner == 3 else 4)
+        off = copies[0]
+        for pos in copies:
+            check(pos, 16384)
+            _require(b[pos:pos+16384] == b[off:off+16384], 'divergent metadata')
+        locations[owner] = (off, copies[1] if dup else 0)
         count = u(off+96, 4)
         _require(u(off+48) == addr and u(off+88) == owner and b[off+100] == 0
                  and count <= 651, 'leaf header')
@@ -95,11 +126,12 @@ def _locate(partition, repairing):
             items.append((obj, kind, key, off+101+rel, size))
         return items
 
-    # Bootstrap the chunk tree from the sole superblock system stripe.
-    sys = s+811
-    _require(u(s+160, 4) == 97 and b[sys+8] == 228, 'system array')
-    chunks = [chunk(u(sys+9), sys+17, 80)]
+    system = chunk(u(sys+9), sys+17, array_size-17)
+    chunks = [system]
     chunks = [chunk(key, p, n) for _, t, key, p, n in leaf(u(s+88), 3) if t == 228]
+    _require([c for c in chunks if c[3] == 2] == [system], 'system mapping')
+    spans = sorted((base, base+length) for _, length, bases, _ in chunks for base in bases)
+    _require(all(a[1] <= z[0] for a, z in zip(spans, spans[1:])), 'physical overlap')
     roots = leaf(u(s+80), 1)
 
     def tree_addr(owner):
@@ -125,7 +157,7 @@ def _locate(partition, repairing):
              and u(extent+37) == 0, 'expected regular Zstd extent')
     addr, length = unpack_from('<QQ', b, extent+21)
     _require(0 < length <= 131072 and not length % 4096, 'disk length')
-    frame = physical(addr, length, 1)
+    frame, = physical(addr, length, 1)
     _require(b[frame:frame+4] == bytes.fromhex('28b52ffd'), 'Zstd magic')
     sums = tree(7)
     offsets = []
@@ -138,5 +170,6 @@ def _locate(partition, repairing):
         offsets.append(crc)
         if i != skip:
             _require(b[crc:crc+4] == _crc(b[frame+i:frame+i+4096]), 'data CRC')
-    return Location(root, default, physical(u(s+80), 16384, 4), frame, length,
-                    offsets[0], physical(tree_addr(7), 16384, 4), offsets[-1])
+    return Location(root, default, locations[1][0], frame, length,
+                    offsets[0], locations[7][0], offsets[-1],
+                    *locations[3], locations[1][1], locations[7][1])

@@ -100,14 +100,22 @@ including when the frame ends exactly at EOF rather than sector alignment.
 Only zero padding up to the next sector is accepted. The package digest
 still checks the complete resulting file separately.
 
-The tests include a changed default, a wrong final-sector checksum with a
-valid metadata CRC, and damaged inner frame length and padding with repaired
-filesystem checksums. All must fail before entering the supervisor. This is a
-bounded reader for a QEMU NVMe controller, namespace 1, 512-byte blocks, a
-narrow GPT layout and a clean single-device Btrfs fixture (SINGLE profiles,
-16 KiB nodes, up to 32 chunks and 65,536 indexed checksums). It does not
-mount the installed root, handle arbitrary subvolume paths, write to disk
-or recover filesystems.
+The fixture uses SINGLE data and DUP system and metadata chunks on one
+device. SINGLE system and metadata also work. For DUP the loader requires
+two disjoint stripes on that device and reads both copies of a node.
+It accepts a single checksum-valid copy or two identical valid copies.
+A failed device command is terminal. No copy is written back to disk.
+The media test damages each copy independently and requires the same PID 1
+receipt. It then damages both, or supplies two different checksum-valid
+nodes, and requires rejection before the supervisor starts.
+
+The tests also reject a changed default, a wrong final-sector checksum with
+valid metadata CRCs, and damaged inner frame length and padding with repaired
+filesystem checksums. This is a bounded reader for a QEMU NVMe controller,
+namespace 1, 512-byte blocks, a narrow GPT layout and a clean single-device
+Btrfs fixture (16 KiB nodes, up to 32 ordered chunks and 65,536 indexed
+checksums). It does not mount the installed root, handle arbitrary subvolume
+paths, write to disk or repair filesystems.
 
 The Dell XPS 14 DA14260 needs its physical firmware, NVMe and installed
 Btrfs layout, multicore and power management, graphics, input, networking

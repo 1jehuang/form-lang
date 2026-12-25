@@ -1,0 +1,63 @@
+import BtPairPlan
+system implements EfiProfile
+# Private helper: size is 4096 or 16384. Never retry a failed command.
+proc bpRead ctx phys dst size
+local ok
+loop:
+ok = call diskRead ctx phys dst
+if ok != 1 goto bad
+if size == 4096 goto done
+phys = phys + 4096
+dst = dst + 4096
+size = size - 4096
+goto loop
+done:
+return 1
+bad:
+return 0
+end
+
+# Live immutable slot. Both extents cover the same logical interval.
+proc btPair ctx slot logical size
+local phys dst src ok primary mirror base lo offset a b
+if size == 4096 goto valid
+if size != 16384 goto bad
+valid:
+phys = call btTranslate slot logical size
+if phys == 0 goto bad
+dst = ctx + 0x30000
+ok = call bpRead ctx phys dst size
+if ok != 1 goto bad
+primary = call btChecksum dst size
+base = load64 slot 32
+if base == 0 goto single
+lo = load64 slot
+offset = logical - lo
+phys = base + offset
+src = ctx + 0x20000
+ok = call bpRead ctx phys src size
+if ok != 1 goto bad
+mirror = call btChecksum src size
+if mirror != 1 goto single
+# Mirror valid. Repair only if primary failed, otherwise compare every word.
+words:
+if size == 0 goto done
+b = load64 src
+if primary == 1 goto compare
+store64 dst b
+goto advance
+compare:
+a = load64 dst
+if a != b goto bad
+advance:
+src = src + 8
+dst = dst + 8
+size = size - 8
+goto words
+single:
+if primary != 1 goto bad
+done:
+return 1
+bad:
+return 0
+end

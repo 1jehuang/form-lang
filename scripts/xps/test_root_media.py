@@ -78,7 +78,8 @@ def subvolume_challenge(work, loader, flat, initrd, receipt):
             (d / 'root/initrd').rename(d / 'decoy')
             (d / 'root/@/initrd').rename(d / 'root/initrd')
             (d / 'root/@').rename(d / 'empty')
-            args = (*args[:-5], args[-1])
+            args = [*args[:-5], args[-1]]
+            args[args.index('-m') + 1] = 'single'
         return run(d, *args, **kwargs)
 
     with patch.object(efi_guest, 'run', plain):
@@ -90,20 +91,24 @@ def subvolume_challenge(work, loader, flat, initrd, receipt):
         media(d, image, data)
         part = bytearray((d / 'root.btrfs').read_bytes())
         loc = btrfs_fixture.locate(part)
-        if loc.length < 8192:
-            raise AssertionError('need more than one checksum in the extent')
-        ranges = [(loc.checksum_leaf, 16384)]
+        if loc.length < 8192 or not all((loc.chunk_mirror, loc.default_mirror, loc.checksum_mirror)):
+            raise AssertionError('need mirrored metadata and multiple sectors in the extent')
+        ranges = []
+
+        def both(leaf, copy):
+            btrfs_fixture.repair_leaf(part, leaf)
+            part[copy:copy+16384] = part[leaf:leaf+16384]
+            ranges.extend(((leaf, 16384), (copy, 16384)))
+
         if stage == 'default':
             pack_into('<Q', part, loc.default_id, 5)
-            btrfs_fixture.repair_leaf(part, loc.default_leaf)
-            ranges = [(loc.default_leaf, 16384)]
+            both(loc.default_leaf, loc.default_mirror)
         elif stage == 'checksum':
-            # File data, including the final sector of the extent, and
-            # the signed-off package digest are untouched. Only an actual
-            # check of every referenced DATA sector can detect this.
+            # The original file data and the package digest are untouched.
+            # Flip only the last sector's checksum in both metadata nodes.
             part[loc.last_checksum] ^= 1
-            btrfs_fixture.repair_leaf(part, loc.checksum_leaf)
-        else:
+            both(loc.checksum_leaf, loc.checksum_mirror)
+        elif stage in ('padding', 'length'):
             last = stage == 'padding'
             pos = loc.frame + loc.length - 1 if last else loc.frame + 5
             if last and part[pos] != 0:
@@ -111,7 +116,27 @@ def subvolume_challenge(work, loader, flat, initrd, receipt):
             part[pos] ^= 1
             # Repair filesystem checksums to isolate the inner decoder.
             btrfs_fixture.repair_sector(part, loc, last=last)
-            ranges.append((pos & ~4095, 4096))
+            ranges.extend(((pos & ~4095, 4096), (loc.checksum_leaf, 16384),
+                           (loc.checksum_mirror, 16384)))
+        elif stage == 'disagree':
+            # A valid CRC on each side must not hide a disagreement in
+            # the unused area between the descriptors and the payload.
+            part[loc.default_mirror + 4096] ^= 1
+            btrfs_fixture.repair_leaf(part, loc.default_mirror)
+            ranges.append((loc.default_mirror, 16384))
+        elif stage == 'both':
+            for leaf in (loc.checksum_leaf, loc.checksum_mirror):
+                part[leaf] ^= 1
+                ranges.append((leaf, 16384))
+        else:
+            # Require recovery from a damaged complete primary or mirror.
+            # Flip actual used bytes, not just the checksum field. Damage
+            # both SYSTEM and METADATA to exercise both lookup paths.
+            primary = stage == 'primary'
+            for leaf in (loc.chunk_leaf if primary else loc.chunk_mirror,
+                         loc.default_leaf if primary else loc.default_mirror):
+                part[leaf + 48] ^= 1
+                ranges.append((leaf, 16384))
         with (d / 'nvme.raw').open('r+b') as disk:
             start = disk.seek(-efi_guest.ROOT_BYTES - (1 << 20), 2)
             for off, length in ranges:
@@ -120,12 +145,19 @@ def subvolume_challenge(work, loader, flat, initrd, receipt):
                 disk.seek(start + off)
                 disk.write(part[off:off+length])
 
-    for stage in ('default', 'checksum', 'length', 'padding'):
+    for stage in ('primary', 'secondary'):
+        with patch.object(efi_guest, 'media', alter):
+            if efi_guest.disk_boot(work, loader, flat, initrd)[:2] != receipt:
+                raise AssertionError('incorrect recovery from damaged ' + stage)
+        print('Read intact duplicate after damage to', stage, flush=True)
+
+    for stage in ('default', 'checksum', 'length', 'padding', 'both', 'disagree'):
         with patch.object(efi_guest, 'media', alter):
             try:
                 efi_guest.disk_boot(work, loader, flat, initrd)
             except ValueError as exc:
-                if str(exc) != 'Form root rejected: file':
+                expected = 'Btrfs' if stage == 'disagree' else 'file'
+                if str(exc) != 'Form root rejected: ' + expected:
                     raise
             else:
                 raise AssertionError('invalid Btrfs ' + stage + ' admitted')

@@ -43,7 +43,7 @@ def media(d, image, initrd):
     partition = d / 'root.btrfs'
     with partition.open('xb') as f:
         f.truncate(ROOT_BYTES)
-    run(d, 'mkfs.btrfs', '-q', '-K', '-n', '16384', '-s', '4096', '-m', 'single', '-d', 'single',
+    run(d, 'mkfs.btrfs', '-q', '-K', '-n', '16384', '-s', '4096', '-m', 'dup', '-d', 'single',
         '--csum', 'crc32c', '--rootdir', 'root', '--subvol', 'default:@',
         '--compress', 'zstd:3', 'root.btrfs')
     require(partition.stat().st_size == ROOT_BYTES, 'unexpected root filesystem size')

@@ -75,7 +75,9 @@ if x != size goto bad
 x = load32 s 156
 if x != 4096 goto bad
 x = load32 s 160
-if x != 97 goto bad
+if x == 97 goto rootDir
+if x != 129 goto bad
+rootDir:
 # Root tree directory identity, default subvolume and Zstd. Other
 # previously unsupported incompatible features remain disallowed.
 x = load64 s 128
@@ -125,64 +127,6 @@ bad:
 return 0
 end
 
-# 32 slots from 128: logical start/end, physical start/end.
-# The preceding slot supplies monotone lower bounds on both domains.
-proc btChunk ctx key item kind slot
-local x y lo size phys top prev a b
-x = load64 key 0
-if x != 256 goto bad
-x = load8 key 8
-if x != 228 goto bad
-lo = load64 key 9
-size = load64 item 0
-if size == 0 goto bad
-x = load64 item 8
-if x != 2 goto bad
-x = load64 item 16
-if x != 65536 goto bad
-x = load64 item 24
-if x != kind goto bad
-x = load32 item 40
-if x != 4096 goto bad
-x = load16 item 44
-if x != 1 goto bad
-x = load64 item 48
-if x != 1 goto bad
-a = item + 64
-b = ctx + 112
-x = call btUuid a b
-if x != 1 goto bad
-phys = load64 item 56
-x = lo | phys
-x = x | size
-x = x & 4095
-if x != 0 goto bad
-if phys < 1048576 goto bad
-if lo == 0 goto bad
-if kind == 2 goto span
-prev = slot - 32
-x = load64 prev 8
-if lo < x goto bad
-x = load64 prev 24
-if phys < x goto bad
-span:
-top = load64 ctx 72
-if top < phys goto bad
-y = top - phys
-if y < size goto bad
-x = lo + size
-if x < lo goto bad
-y = phys + size
-store64 slot lo 0
-store64 slot x 8
-store64 slot phys 16
-store64 slot y 24
-store64 slot kind 1024
-return 1
-bad:
-return 0
-end
-
 proc btTranslate slot off size
 local lo hi x phys
 lo = load64 slot 0
@@ -201,24 +145,27 @@ bad:
 return 0
 end
 
-# Parallel type tags at +1024. SYSTEM bootstrap uses only slot zero.
+# Checked 64-byte records from ctx+0x10040. Return the physical address
+# for SINGLE DATA. METADATA needs the entire slot for its optional mirror.
 proc btLookup ctx off size kind
 local slot left tag phys
-slot = ctx + 160
+slot = ctx + 0x10040
 left = load64 ctx 2176
-if 31 < left goto bad
+if 32 < left goto bad
 scan:
 if left == 0 goto bad
-tag = load64 slot 1024
+tag = load64 slot 48
 if tag != kind goto next
 phys = call btTranslate slot off size
-if phys != 0 goto found
+if phys == 0 goto next
+if kind == 1 goto data
+return slot
+data:
+return phys
 next:
-slot = slot + 32
+slot = slot + 64
 left = left - 1
 goto scan
-found:
-return phys
 bad:
 return 0
 end
@@ -248,35 +195,17 @@ return 0
 end
 
 proc btPages ctx logical owner
-local slot size phys dst ok
+local slot size ok
 size = load64 ctx 56
 if owner == 3 goto systemSlot
-phys = call btLookup ctx logical size 4
+slot = call btLookup ctx logical size 4
+if slot == 0 goto bad
 goto mapped
 systemSlot:
-slot = ctx + 128
-phys = call btTranslate slot logical size
+slot = ctx + 0x10000
 mapped:
-if phys == 0 goto bad
-dst = ctx + 0x30000
-ok = call diskRead ctx phys dst
-if ok != 1 goto bad
-if size == 4096 goto done
-if size != 16384 goto bad
-phys = phys + 4096
-dst = dst + 4096
-ok = call diskRead ctx phys dst
-if ok != 1 goto bad
-phys = phys + 4096
-dst = dst + 4096
-ok = call diskRead ctx phys dst
-if ok != 1 goto bad
-phys = phys + 4096
-dst = dst + 4096
-ok = call diskRead ctx phys dst
-if ok != 1 goto bad
-done:
-return 1
+ok = call btPair ctx slot logical size
+return ok
 bad:
 return 0
 end
@@ -338,7 +267,7 @@ bad:
 return 0
 end
 
-# Worst case: 101 + 33*25 + 98 + 32*80 = 3584 <= 4096.
+# Payload offsets count from the end of the leaf header.
 proc btItem key offset bytes
 local x
 x = load32 key 17
@@ -350,30 +279,52 @@ bad:
 return 0
 end
 
+# Compare both locations and the normalized profile of the one SYSTEM
+# chunk against the bootstrap copy, not just the first physical address.
 proc btSame a b
-local x y
-x = load64 a 0
-y = load64 b 0
+local n x y
+n = 7
+compare:
+x = load64 a
+y = load64 b
 if x != y goto bad
-x = load64 a 8
-y = load64 b 8
-if x != y goto bad
-x = load64 a 16
-y = load64 b 16
-if x != y goto bad
-x = load64 a 24
-y = load64 b 24
-if x != y goto bad
+a = a + 8
+b = b + 8
+n = n - 1
+if n != 0 goto compare
 return 1
 bad:
 return 0
 end
 
+# Limit this reader to logical and physical intervals in ascending order.
+# Include the complete second copy in the preceding interval. No ordering
+# of the chunk types themselves is assumed (DUP mkfs puts DATA first).
+proc btFollowing slot
+local prev x y
+prev = slot - 64
+x = load64 prev 8
+y = load64 slot 0
+if y < x goto bad
+x = load64 prev 40
+if x != 0 goto paired
+x = load64 prev 24
+paired:
+y = load64 slot 16
+if y < x goto bad
+return 1
+bad:
+return 0
+end
+
+# At most 33 keys of 25 bytes, 98 + 32*112 bytes of packed payload,
+# and a 101-byte header. Reject overlap before dereferencing any item.
 proc btLeaf ctx node
-local x key offset payload slot boot count left kind
+local x key offset payload slot count left kind seen n floor boot
 count = load32 node 96
 if count < 4 goto bad
 if 33 < count goto bad
+floor = count * 25
 key = node + 101
 x = load64 key 0
 if x != 1 goto bad
@@ -388,54 +339,42 @@ if x != 1 goto bad
 payload = key + offset
 x = call btDevice ctx payload
 if x != 1 goto bad
-key = key + 25
-offset = offset - 80
-payload = payload - 80
-x = call btItem key offset 80
-if x != 1 goto bad
-slot = ctx + 2208
-x = call btChunk ctx key payload 2 slot
-if x != 1 goto bad
-boot = ctx + 128
-x = call btSame slot boot
-if x != 1 goto bad
-key = key + 25
-offset = offset - 80
-payload = payload - 80
-x = call btItem key offset 80
-if x != 1 goto bad
-slot = ctx + 160
-x = call btChunk ctx key payload 4 slot
-if x != 1 goto bad
-key = key + 25
-offset = offset - 80
-payload = payload - 80
-x = call btItem key offset 80
-if x != 1 goto bad
-slot = ctx + 192
-x = call btChunk ctx key payload 1 slot
-if x != 1 goto bad
-# Exclude only DEV_ITEM and SYSTEM. METADATA and all DATA are visible.
-left = count - 2
-store64 ctx left 2176
-left = count - 4
+slot = ctx + 0x10040
+left = count - 1
+seen = 0
 scan:
 if left == 0 goto done
 key = key + 25
-offset = offset - 80
-payload = payload - 80
-x = call btItem key offset 80
+n = load32 key 21
+if n == 80 goto entry
+if n != 112 goto bad
+entry:
+offset = offset - n
+if offset < floor goto bad
+x = call btItem key offset n
 if x != 1 goto bad
-kind = load64 payload 24
-if kind == 4 goto single
-if kind != 1 goto bad
-single:
-slot = slot + 32
-x = call btChunk ctx key payload kind slot
+payload = payload - n
+kind = call btChunk ctx key payload n slot
+if kind == 0 goto bad
+if seen == 0 goto profile
+x = call btFollowing slot
 if x != 1 goto bad
+profile:
+if kind != 2 goto next
+x = seen & 2
+if x != 0 goto bad
+boot = ctx + 0x10000
+x = call btSame slot boot
+if x != 1 goto bad
+next:
+seen = seen | kind
+slot = slot + 64
 left = left - 1
 goto scan
 done:
+if seen != 7 goto bad
+count = count - 1
+store64 ctx count 2176
 return 1
 bad:
 return 0
@@ -452,9 +391,11 @@ x = call btSuper ctx s
 if x != 1 goto bad
 key = s + 0x32b
 item = key + 17
-slot = ctx + 128
-x = call btChunk ctx key item 2 slot
-if x != 1 goto bad
+slot = ctx + 0x10000
+x = load32 s 160
+x = x - 17
+x = call btChunk ctx key item x slot
+if x != 2 goto bad
 logical = load64 s 88
 gen = load64 s 164
 node = call btNode ctx logical gen 0 3

@@ -14,30 +14,31 @@ else:
 # arena is not part of the firmware image and starts at or above 4 MiB.
 LOW_BASE = 0x100000
 LOW_BYTES = 512 * 4096
-PROFILE = '01d48c1482fcae464b8664ee0992e522b3740ee2f1c161ee322cc41132e95882'
+PROFILE = '05e4b60e69d8e6128b9705dc969c672829b40a7fc376b55ecfc8aa39a33cf6cd'
 MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'NvQueue', 'NvController', 'RootGpt', 'BtMap', 'BtFile', 'RootDigest',
            'ZBits', 'ZFse', 'ZTables', 'ZTree', 'ZLiterals', 'ZEmit', 'ZSequences', 'ZContent', 'ZFrame',
-           'BtFrame', 'BtChecks', 'BtZip', 'EarlyFrame', 'RootBoot')
+           'BtFrame', 'BtChecks', 'BtZip', 'BtStripe', 'BtPair', 'EarlyFrame', 'RootBoot')
 DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiWindow', 'EfiLayout', 'EfiRamPlan', 'NvQueuePlan', 'NvPlan', 'RootGptPlan',
         'BtMapFlow', 'BtFilePlan', 'RootDigestPlan', 'ZBitsPlan', 'ZFsePlan', 'ZTablesPlan', 'ZTreePlan',
         'ZLiteralsPlan', 'ZEmitPlan', 'ZSequencesPlan', 'ZContentPlan', 'ZFramePlan',
-        'BtFramePlan', 'BtChecksPlan', 'BtZipPlan', 'Logic', 'NewcExtentFlow', 'EarlyFramePlan', 'RootPlan')
+        'BtFramePlan', 'BtChecksPlan', 'BtZipPlan', 'BtStripePlan', 'BtPairPlan',
+        'Logic', 'NewcExtentFlow', 'EarlyFramePlan', 'RootPlan')
 # After relocation, only the pointer at .rodata+0 must be fixed up by
 # firmware. The RIP-relative load at RVA 0x1075 targets RVA 0xe000.
 # Trust the reviewed x64 firmware and fixed PCI I/O boundary, not the
 # instructions checked by Form. The full RX bytes must agree in ELF/PE.
 ADAPTER = 'fe8fb1d45c712e6c2f155f835ac205484247e96b7cea6b84340532f1cabe4117'
 RAW_SIZE = 381
-RX_SIZE = 51767
-RX_FILE = 0xcc00
+RX_SIZE = 52482
+RX_FILE = 0xce00
 DATA_RVA = 0xe000
-DATA_FILE = 0xd000
-LINKED = 3384
+DATA_FILE = 0xd200
+LINKED = 3436
 # Hash the ordered assembly files and the complete operation/effect
 # report together, separated by NULs (none of the parts are binary).
 # The independently checked ELF, ABI relocation and PE links still apply.
 WORK = {
-    'EfiProfile': 'c3772695afa39df75b66c8e21c10fe5e21b05a1ccb355114570ebc2a0ca40f85',
+    'EfiProfile': '835ca643325253bd2d46da85e40a45ad4c49629594a16179a61ba71904285012',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
     'MountContract': '4d189b3138416fcb6e65b70c67c4a99588955ba0ae163a26e73ddf81274633df',
     'SocketContract': 'd6c9f3bd204ebee15a5d881093f2f99a0559671d8f4a84aa9231ec9de09e4fa9',
