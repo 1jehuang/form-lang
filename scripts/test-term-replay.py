@@ -1436,7 +1436,7 @@ def route_abi():
     return routes
 
 
-def routing_parity(work):
+def routing_frames(work):
     routes = route_abi()
     root = work/'Routes.form'
     root.write_bytes(native.sibling(SYSTEM/'Routes.form', native.MAX_TEXT))
@@ -1462,16 +1462,26 @@ def routing_parity(work):
         if case[1:] != (f'ok {len(names)} {proofs+128}', names):
             raise AssertionError(f'{path}: unexpected routing proof inventory')
         cases.append(case)
-    check(work, cases, 0)
-    bad = work/'WrongTag.form'
-    bad.write_text((work/'Part0.form').read_text().replace('39 Gate_pid :=', '39 Gate_tid :='))
+    source = (work/'Part0.form').read_text()
+    needle = ' 39 Gate_pid :='
+    if source.count(needle) != 1:
+        raise AssertionError('missing or ambiguous routing tag for key39')
+    line = source.count('\n', 0, source.index(needle)) + 1
+    bad, output = work/'WrongTag.form', work/'wrong.bin'
+    bad.write_text(source.replace(needle, ' 39 Gate_tid :='))
     try:
-        emitted(bad, work/'wrong.bin')
+        emitted(bad, output)
     except subprocess.CalledProcessError as exc:
-        if exc.returncode != 1 or exc.stderr != b'declaration key39 failed type checking\n':
+        expected = f'{bad}:{line}: declaration key39 failed type checking\n'.encode()
+        if exc.returncode != 1 or exc.stderr != expected or output.exists():
             raise
     else:
         raise AssertionError('accepted changed routing tag for key39')
+    return cases
+
+
+def routing_parity(work):
+    check(work, routing_frames(work), 0)
     print('PASS: Lean replay of 512 routing numerals and tags, wrong tag rejected by Form')
 
 
