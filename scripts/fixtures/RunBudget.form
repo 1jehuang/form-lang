@@ -1,0 +1,125 @@
+import SlotFlow
+import RunPagesFlow
+
+# Check-only consequences of the actual ArchFlow cuts. No assumption about
+# the effects of an allocator, a data copy, a clear or a metadata write.
+# Assume growth in a matching, allocated, tagged slot on the serialized path.
+# Under the unsigned comparison rule, take B a b = P a for used > limit
+# (ENOSPC) and B a b = P b at or below it (ordinary growth). The terms
+# establish this transfer, not the arithmetic or the memory implementation.
+theorem QuotaFirst
+    (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (atSlot alloc : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (memory : (V -> R) -> R) (zero memResize pages : V -> V -> (V -> R) -> R)
+    (approved : V -> V -> V -> R) (resume : V -> V -> V -> V -> R)
+    (grow : V -> V -> V -> V -> V -> R)
+    (runMap node size cap prev map inode tag used bytes limit : V)
+    (P : R -> Prop) (B : R -> R -> Prop)
+    (loadPrev : forall (k : V -> R), P (k prev) -> P (read64 node (lit 0x10) k))
+    (notLess : forall (a b : R), P b -> P (lt size prev a b))
+    (notSame : forall (a b : R), P b -> P (eq size prev a b))
+    (loadMap : forall (k : V -> R), P (k map) -> P (read64 runMap (lit 0x0) k))
+    (mounted : forall (a b : R), P b -> P (eq map (lit 0x0) a b))
+    (loadId : forall (k : V -> R), P (k inode) -> P (read64 node (lit 0x28) k))
+    (positive : forall (a b : R), P b -> P (eq inode (lit 0x0) a b))
+    (bounded : forall (a b : R), P b -> P (lt (lit 0x10000) inode a b))
+    (loadTag : forall (k : V -> R), P (k tag) ->
+      P (read8 (plus map (sat inode (lit 0x1))) (lit 0x0) k))
+    (tagged : forall (a b : R), P b -> P (eq tag (lit 0x0) a b))
+    (lookup : forall (k : V -> R), P (k node) -> P (atSlot (sat inode (lit 0x1)) k))
+    (same : forall (a b : R), P a -> P (eq node node a b))
+    (ask : forall (k : V -> R), P (k used) -> P (pages node size k))
+    (ram : forall (k : V -> R), P (k bytes) -> P (memory k))
+    (fifth : forall (k : V -> R), P (k limit) -> P (quot (shr bytes (lit 0xc)) (lit 0x5) k))
+    (choose : forall (a b : R), B a b -> P (lt limit used a b))
+    (edge : B (ret (wrap (lit 0x0) (lit 0x1c))) (resume node size cap prev)) :
+  P (JFRa V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 atSlot alloc copy
+      memory zero memResize pages approved resume grow runMap node size cap) :=
+  let z := lit 0x0;
+  let full := ret (wrap z (lit 0x1c));
+  let update := write64 node (lit 0x10) size (ret z);
+  let gap := band (wrap z size) (lit 0xfff);
+  let shrink := eq gap z update (read64 node (lit 0x8) (fun (d : V) =>
+    zero (plus d size) gap (fun (ignore : V) => update)));
+  let next := fun (old : V) => resume node size cap old;
+  let judge := fun (old n b : V) => quot (shr b (lit 0xc)) (lit 0x5)
+    (fun (q : V) => lt q n full (next old));
+  let check := fun (old : V) => pages node size (fun (n : V) => memory (judge old n));
+  let slot := fun (old i : V) => atSlot i (fun (v : V) => eq v node (check old) (next old));
+  let load := fun (old m i : V) => read8 (plus m i) z
+    (fun (t : V) => eq t z (next old) (slot old i));
+  let index := fun (old m k : V) => eq k z (next old)
+    (lt (lit 0x10000) k (next old) (load old m (sat k (lit 0x1))));
+  let ready := fun (old m : V) => read64 node (lit 0x28) (index old m);
+  let path := fun (old : V) => read64 runMap z (fun (m : V) => eq m z (next old) (ready old m));
+  let ordinary := next prev;
+  let i := sat inode (lit 0x1);
+  let decide := fifth (fun (q : V) => lt q used full ordinary) (choose full ordinary edge);
+  let charged := ask (fun (n : V) => memory (judge prev n)) (ram (judge prev used) decide);
+  let hit := lookup (fun (v : V) => eq v node (check prev) ordinary)
+    (same (check prev) ordinary charged);
+  let valid := loadTag (fun (t : V) => eq t z ordinary (slot prev i))
+    (tagged ordinary (slot prev i) hit);
+  let known := loadId (index prev map)
+    (positive ordinary (lt (lit 0x10000) inode ordinary (load prev map i))
+      (bounded ordinary (load prev map i) valid));
+  let access := loadMap (fun (m : V) => eq m z ordinary (ready prev m))
+    (mounted ordinary (ready prev map) known);
+  loadPrev (fun (old : V) => lt size old shrink (eq size old update (path old)))
+    (notLess shrink (eq size prev update (path prev)) (notSame update (path prev) access))
+
+# A marked slot is charged via fsAt, never via the pathname. These
+# premises need no name, so the result also applies after unlink while
+# the slot has the same identity. Only the target takes the new size.
+theorem ChargeOnce
+    (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (atSlot : V -> (V -> R) -> R) (scan : V -> V -> V -> V -> V -> R)
+    (runMap node size map i total v n : V)
+    (P : R -> Prop) (B : R -> R -> Prop)
+    (marked : forall (k : V -> R), P (k (lit 0x1)) -> P (read8 (plus map i) (lit 0x0) k))
+    (nonzero : forall (a b : R), P b -> P (eq (lit 0x1) (lit 0x0) a b))
+    (known : forall (a b : R), P a -> P (eq (lit 0x1) (lit 0x1) a b))
+    (lookup : forall (k : V -> R), P (k v) -> P (atSlot i k))
+    (found : forall (a b : R), P b -> P (eq v (lit 0x0) a b))
+    (identity : forall (k : V -> R), P (k (plus i (lit 0x1))) -> P (read64 v (lit 0x28) k))
+    (same : forall (a b : R), P a -> P (eq (plus i (lit 0x1)) (plus i (lit 0x1)) a b))
+    (length : forall (k : V -> R), P (k n) -> P (read64 v (lit 0x10) k))
+    (bounded : forall (a b : R), P b -> P (lt (lit 0x4000000) n a b))
+    (choose : forall (a b : R), B a b -> P (eq v node a b))
+    (edge : let next := plus i (lit 0x1);
+      let charge := fun (bytes : V) =>
+        let pages := shr (plus bytes (lit 0xfff)) (lit 0xc);
+        let count := plus total pages;
+        lt next (lit 0x10000) (scan node size map next count) (ret count);
+      B (lt (lit 0x4000000) size (ret (lit 0xffffffffffffffff)) (charge size)) (charge n)) :
+  P (JRunPages V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 atSlot scan
+     runMap node size map i total) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let next := plus i one;
+  let bad := ret (lit 0xffffffffffffffff);
+  let limit := lit 0x4000000;
+  let step := fun (s : V) => lt next (lit 0x10000) (scan node size map next s) (ret s);
+  let charge := fun (x : V) => step (plus total (shr (plus x (lit 0xfff)) (lit 0xc)));
+  let requested := lt limit size bad (charge size);
+  let check := fun (p x : V) => lt limit x bad (eq p node requested (charge x));
+  let read := fun (p : V) => read64 p (lit 0x10) (check p);
+  let key := fun (p key : V) => eq key next (read p) bad;
+  let indexed := fun (p : V) => read64 p (lit 0x28) (key p);
+  let inspect := fun (p : V) => eq p z bad (indexed p);
+  let hit := length (check v) (bounded bad (eq v node requested (charge n))
+     (choose requested (charge n) edge));
+  let got := identity (key v) (same (read v) bad hit);
+  let observed := lookup inspect (found bad (indexed v) got);
+  marked (fun (tag : V) => eq tag z (step total) (eq tag one (atSlot i inspect) bad))
+    (nonzero (step total) (eq one one (atSlot i inspect) bad) (known (atSlot i inspect) bad observed))

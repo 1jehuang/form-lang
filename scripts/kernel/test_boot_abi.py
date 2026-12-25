@@ -11,6 +11,71 @@ K = Path(__file__).resolve().parent
 FORM = K.parents[1] / 'form'
 
 
+class RunQuota(unittest.TestCase):
+    """Check the plans themselves, in addition to BootPolicy's source mutations."""
+
+    def check_cut(self, module, cut, theorem, edits):
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as scratch:
+            root = Path(scratch)
+            for name in ('Words.form', 'SlotFlow.form', 'RunPagesFlow.form'):
+                (root / name).write_bytes((K / name).read_bytes())
+            fixture = K.parent / 'fixtures' / 'RunBudget.form'
+            proof = fixture.read_text()
+            (root / fixture.name).write_text(proof)
+            line, = (i for i, decl in enumerate(proof.splitlines(), 1)
+                     if decl == f'theorem {theorem}')
+            failure = f'{fixture.name}:{line}: declaration {theorem} failed type checking\n'
+
+            def check():
+                return subprocess.run([FORM, '--check', fixture.name], cwd=root, text=True,
+                                      capture_output=True, timeout=30)
+
+            healthy = check()
+            self.assertEqual(healthy.returncode, 0, healthy.stderr)
+            self.assertIn(f'checked {theorem} by term', healthy.stdout + healthy.stderr)
+            target = root / (module + '.form')
+            original = target.read_text()
+            marker = 'def ' + cut + ' '
+            head, rest = original.split(marker)
+            body, sep, tail = rest.partition('\ndef ')
+            for before, after in edits:
+                with self.subTest(cut=cut, change=after):
+                    self.assertEqual(body.count(before), 1)
+                    try:
+                        target.write_text(head + marker + body.replace(before, after) + sep + tail)
+                        bad = check()
+                        self.assertEqual(bad.returncode, 1, bad.stderr)
+                        self.assertEqual(bad.stderr, failure)
+                    finally:
+                        target.write_text(original)
+            restored = check()
+            self.assertEqual((restored.returncode, restored.stdout, restored.stderr),
+                             (0, healthy.stdout, healthy.stderr))
+
+    def test_resize_boundary(self):
+        self.check_cut('SlotFlow', 'JFRa', 'QuotaFirst', [
+            ('lt limit used full ordinary', 'lt used limit ordinary full'),  # deny equality
+            ('(lit 0x5)', '(lit 0x4)'),
+            ('(lit 0xc)', '(lit 0xb)'),
+            ('(lit 0x1c)', '(lit 0x1b)'),
+            ('eq v node check ordinary', 'eq v node ordinary check'),
+            ('pages node size', 'pages node prev'),
+            ('lt limit used full ordinary',
+             'lt limit used (write64 node (lit 0x10) size full) ordinary'),
+        ])
+
+    def test_lifetime_charge(self):
+        self.check_cut('RunPagesFlow', 'JRunPages', 'ChargeOnce', [
+            ('plus n (lit 0xfff)', 'plus n (lit 0xffe)'),
+            ('(charge size)) (charge n)', '(charge n)) (charge size)'),
+            ('read64 v (lit 0x28)', 'read64 v (lit 0x0)'),  # pathname, not inode
+            ('atSlot i', 'atSlot next'),
+            ('lt next (lit 0x10000)', 'lt next (lit 0xffff)'),
+            ('eq k next', 'eq k i'),
+            ('lt limit size', 'lt size limit'),
+        ])
+
+
 class BootPolicy(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
