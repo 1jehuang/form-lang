@@ -167,8 +167,12 @@ done:
 return 1
 end
 
-proc gptSelect a limit
-local p stop root esp x y lo hi ok
+# UEFI 2.11 5.3. A nonzero key is the 16-byte GPT-encoded PARTUUID
+# from a checked root option. Only that explicit selection admits a
+# generic Linux filesystem. Without a key keep the unique, whole-page
+# x86-64 root rule for the bare reader. Always finish the table scan.
+proc gptSelect a limit key
+local p stop root esp x y lo hi ok u
 p = a
 stop = a + 16384
 root = 0
@@ -192,13 +196,26 @@ ok = call gptDistinct a p lo hi
 if ok == 0 goto bad
 ok = load64 p 48
 if ok != 0 goto bad
-if x != 0x4db1e8cd4f68bce3 goto other
+if x != 0x4db1e8cd4f68bce3 goto generic
 if y != 0x09b784f9cafbe796 goto next
+if key != 0 goto explicit
+ok = hi & 7
+if ok != 7 goto bad
+goto select
+generic:
+if x != 0x477284830fc63daf goto other
+if y != 0xe47d47d8693d798e goto next
+if key == 0 goto next
+explicit:
+u = p + 16
+ok = call gptEqual u key 16
+if ok != 1 goto next
+# The last usable 512-byte sector need not end a full 4 KiB page.
+# Keep the exact length. diskWindow still bounds every complete read.
+select:
 if root != 0 goto bad
 ok = lo & 7
 if ok != 0 goto bad
-ok = hi & 7
-if ok != 7 goto bad
 root = p
 goto next
 other:
@@ -233,7 +250,7 @@ end
 
 # Two five-page windows anchored at opposite ends. All reads finish before
 # parsing. Nothing on disk controls the locations of the requests.
-proc rootPart ctx
+proc rootPart ctx key
 local size x last front back h k a b table limit p lo hi
 size = load64 ctx 16
 if size < 40960 goto bad
@@ -267,7 +284,7 @@ b = back + 3584
 x = call gptTables h k a b
 if x == 0 goto bad
 limit = last - 33
-p = call gptSelect a limit
+p = call gptSelect a limit key
 if p == 0 goto bad
 lo = load64 p 32
 hi = load64 p 40

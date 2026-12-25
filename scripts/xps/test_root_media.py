@@ -8,9 +8,9 @@ from unittest.mock import patch
 from zlib import crc32
 
 if __package__:
-    from . import btrfs_fixture, compare, efi_guest, guest_build, linux_control
+    from . import btrfs_fixture, compare, efi_guest, guest_build, linux_control, root_media
 else:
-    import btrfs_fixture, compare, efi_guest, guest_build, linux_control
+    import btrfs_fixture, compare, efi_guest, guest_build, linux_control, root_media
 
 
 def challenge(work, loader, flat, initrd):
@@ -64,6 +64,107 @@ def challenge(work, loader, flat, initrd):
             else:
                 raise AssertionError('entered the supervisor with a bad ' + stage)
         print('Rejected before supervisor:', stage, flush=True)
+
+
+def wide_challenge(work, loader, flat, tree, receipt):
+    """Exercise a data partition beyond 2 TiB, not just a high backup GPT."""
+    volume = compare.boot_volume
+    populate = root_media.SystemTree.populate
+    first, count, size, start, end = volume._layout(direct=True)
+    low = first + count
+    high = low + (1 << 32)
+    if high + volume.ROOT_BYTES // 512 > size // 512 - 33:
+        raise AssertionError('no space for high-LBA fixture')
+
+    def redirect(image, d, kernel):
+        populate(image, d, kernel)
+        # Both GPT copies are valid, even in the rejection cases. Partition
+        # two is a decoy with the same prefix. Only the last GUID byte tells
+        # it apart. The real filesystem starts at LBA 2^32 + the old offset.
+        table = bytearray(start[1024:])
+        table[256:384] = table[128:256]
+        pack_into('<Q', table, 256 + 32, high)
+        pack_into('<Q', table, 128 + 40, low + volume.ROOT_BYTES // 512 - 1)
+        if mode != 'duplicate':
+            table[128 + 31] ^= 1
+        if mode == 'type':
+            table[256 + 15] ^= 1
+        with volume._regular(volume._directory(d) / 'nvme.raw', 'r+b') as disk:
+            if (disk.seek(0, 2) != size or disk.seek(0) != 0 or
+                    disk.read(len(start)) != start or disk.seek(-len(end), 2) != size - len(end) or
+                    disk.read(len(end)) != end):
+                raise AssertionError('unexpected initial disk')
+            zero = bytes(1 << 20)
+            for offset in range(0, volume.ROOT_BYTES, len(zero)):
+                here = low * 512 + offset
+                disk.seek(here)
+                chunk = disk.read(len(zero))
+                if len(chunk) != len(zero):
+                    raise AssertionError('short disk read')
+                if chunk != zero:
+                    disk.seek(high * 512 + offset)
+                    disk.write(chunk)
+                    disk.seek(here)
+                    disk.write(zero)
+            for off, array, block in ((512, 1024, start[512:1024]),
+                                      (size - 512, size - len(end), end[-512:])):
+                header = bytearray(block)
+                pack_into('<I', header, 88, crc32(table))
+                pack_into('<I', header, 16, 0)
+                pack_into('<I', header, 16, crc32(header[:92]))
+                disk.seek(array)
+                disk.write(table)
+                disk.seek(off)
+                disk.write(header)
+
+    for mode in ('high', 'type', 'duplicate'):
+        with patch.object(root_media.SystemTree, 'populate', redirect):
+            try:
+                result = efi_guest.boot_root(work, loader, flat, tree, nvme=True)
+            except ValueError as exc:
+                if mode == 'high' or str(exc) != 'Form root rejected: root PARTUUID':
+                    raise
+            else:
+                if mode != 'high' or result[:2] != receipt:
+                    raise AssertionError('unexpected high-LBA result: ' + mode)
+        print('Checked high-LBA GPT:', mode, flush=True)
+
+
+def direct_challenge(work, loader, flat, files, receipt):
+    """No-initrd positive and isolated failures in key, GPT binding and data."""
+    d = work / 'direct'
+    d.mkdir()
+    files = dict(files)
+    files['/sbin/init'] = files.pop('/init')
+    files['/payload'] = Random(42).randbytes(8192) + b'tree check\n'
+    tree = root_media.prepare(d, files)
+    if efi_guest.boot_root(d, loader, flat, tree)[:2] != receipt:
+        raise AssertionError('direct tree changed the mount observer receipt')
+    wide_challenge(d, loader, flat, tree, receipt)
+    options = compare.boot_volume.ROOT_OPTIONS
+    wrong = options.replace('root=PARTUUID=5', 'root=PARTUUID=4')
+    if options == wrong:
+        raise AssertionError('fixture partition changed')
+    # Same real tree, no fault in Btrfs itself. Change exactly one file byte
+    # in the independently expected tree, keeping every record size intact.
+    files['/payload'] = files['/payload'][:-2] + b'!\n'
+    stale = root_media.expected(files)
+    if len(stale) != len(tree.archive) or sum(a != b for a, b in zip(stale, tree.archive)) != 1:
+        raise AssertionError('expected a single-byte change')
+    for stage, option, candidate in (
+            ('direct root options', options.replace(' ro ', ' rw '), tree),
+            ('direct root options', options.replace('rootflags=subvol=@ ', ''), tree),
+            ('root PARTUUID', wrong, tree),
+            ('digest', options, root_media.SystemTree(tree.partition, tree.digest, stale))):
+        with patch.object(compare.boot_volume, 'ROOT_OPTIONS', option):
+            try:
+                efi_guest.boot_root(d, loader, flat, candidate)
+            except ValueError as exc:
+                if str(exc) != 'Form root rejected: ' + stage:
+                    raise
+            else:
+                raise AssertionError('unexpected supervisor entry with invalid ' + stage)
+        print('Rejected before direct /sbin/init:', stage, flush=True)
 
 
 def subvolume_challenge(work, loader, flat, initrd, receipt):
@@ -290,6 +391,7 @@ def main():
         subvolume_challenge(work, loader, flat, initrd, (status, out))
         compressed_challenge(work, loader, flat, initrd, (status, out))
         early_challenge(work, loader, flat, initrd, (status, out))
+        direct_challenge(work, loader, flat, files, (status, out))
         firmware_challenge(work, loader, flat, initrd)
         challenge(work, loader, flat, initrd)
 

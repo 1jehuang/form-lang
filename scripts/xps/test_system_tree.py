@@ -1,0 +1,117 @@
+"""Direct Btrfs fixtures and service receipts. No images of the host or mounts."""
+from pathlib import Path
+import os
+import tempfile
+import unittest
+
+if __package__:
+    from . import compare as c, root_media as m
+else:
+    import compare as c
+    import root_media as m
+
+
+class DirectRoot(unittest.TestCase):
+    challenge = 'a1b2' * 8
+
+    def test_receipt(self):
+        prompt = b'systemd running in system mode\r\nReached target Form control target.\r\n'
+        root = b'FORM PID1 ROOT ' + self.challenge.encode() + b'\r\n'
+        cmd = b'FORM PID1 CMD ' + c.boot_volume.ROOT_OPTIONS.encode() + b'\r\n'
+        tail = b'FORM PID1 TARGET 42\r\nFORM CONTROL DONE\r\n'
+        sample = prompt + root + cmd + tail
+        def accepted(data):
+            return c.service(data, challenge=self.challenge)
+        self.assertTrue(accepted(sample))
+        self.assertTrue(accepted(sample.replace(b'\r\n', b'\n')))
+        self.assertFalse(c.service(sample))
+        self.assertFalse(c.service(sample, challenge='0' * 32))
+        for bad in (prompt + cmd + tail, prompt + cmd + root + tail,
+                    root + sample, sample + root, sample + b'FORM PID1 BAD\n',
+                    sample.replace(root, b'quoted ' + root), sample.replace(b'a1b2', b'a1\x1b[0mb2'),
+                    sample.replace(b'ro ', b'rw '), sample.replace(b'42', b'1'),
+                    sample.replace(b'CMD ', b'CMD initrd=\\initrd '), sample[:-2]):
+            self.assertFalse(accepted(bad), bad)
+
+    def test_inputs(self):
+        elf = b'\x7fELF test'
+        files = c.init_files({'/bin/sh': elf, c.arch_userspace.LOADER: elf,
+                              c.arch_userspace.SYSTEMD: elf})
+        tree = c.system_tree(files, self.challenge)
+        self.assertIn('/init', files)
+        self.assertNotIn('/sbin/init', tree)
+        self.assertEqual(tree['/sbin'], c.linux_control.Link('usr/bin'))
+        self.assertEqual(tree['/usr/bin/init'], c.linux_control.Link('../lib/systemd/systemd'))
+        self.assertEqual(tree['/bin'], c.linux_control.Link('usr/bin'))
+        self.assertEqual(tree['/usr/bin/sh'], c.linux_control.Link('bash'))
+        self.assertEqual(tree['/lib64'], c.linux_control.Link('usr/lib'))
+        self.assertEqual(tree['/etc/systemd/system/default.target'], c.linux_control.Link('form-check.target'))
+        self.assertNotIn(files['/init'], tree.values())
+        self.assertNotIn('/init', tree)
+        self.assertNotIn('/initrd', tree)
+        self.assertNotIn('/not-selected', tree)
+        self.assertEqual(tree['/etc/form-root'], self.challenge.encode() + b'\n')
+        self.assertNotIn(self.challenge.encode(), tree['/etc/form-control.sh'])
+        self.assertIn(b'/etc/form-root', tree['/etc/form-control.sh'])
+        archive = m.expected(tree)
+        self.assertNotIn(b'sbin/init\0', archive)
+        self.assertIn(b'usr/bin/init\0', archive)
+        for extra in ({'/sbin': c.linux_control.Link('../usr/bin')},
+                      {'/etc/systemd/system/default.target': c.linux_control.Link('/etc/passwd')},
+                      {'/usr/bin/init': c.linux_control.Link('../../../../outside')},
+                      {'/sbin/init': elf}, {'/bin/sh': elf}):
+            with self.assertRaises(ValueError):
+                m.expected({**tree, **extra})
+        for value in ('a'*33, 'A'*32, 'a'*31+'\n', '0', 5, None):
+            with self.assertRaises(ValueError):
+                c.system_tree(files, value)
+        for reserved in ('/sbin/init', '/initrd', '/not-selected', '/etc/form-root'):
+            with self.assertRaises(ValueError):
+                c.system_tree({**files, reserved: b'x'}, self.challenge)
+
+    def test_declared_aliases(self):
+        elf = b'\x7fELF test'
+        tree = c.system_tree(c.init_files({'/bin/sh': elf, c.arch_userspace.LOADER: elf,
+                                           c.arch_userspace.SYSTEMD: elf}), self.challenge)
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as name:
+            w = Path(name)
+            m.prepare(w, tree)
+            base = w / 'root/@'
+            for path, target in m.ALIASES.items():
+                self.assertEqual(os.readlink(base / path[1:]), target)
+
+    def test_invalid_root(self):
+        valid = {'/sbin/init': b'#!/bin/sh\n'}
+        for extra in ({'/init': b'x'}, {'/initrd': None}, {'/init/sub': b'x'},
+                      {'/sbin/init': b'x'}, {'/sbin/init': None}, {'/sbin': b'x'},
+                      {'/../host': b'x'}, {'//link': None}, {'/./x': b''},
+                      {'/path': c.linux_control.Link('/sbin/init')}, {'/a': b'', '/a/b': b''},
+                      {'/a' * 33: None}, {'/' + str(i): b'' for i in range(127)}):
+            with self.assertRaises(ValueError):
+                m.expected({**valid, **extra})
+        with self.assertRaises(ValueError):
+            m.expected({})
+
+    def test_tree(self):
+        # Only mkfs in a child user namespace. Executable and data permissions
+        # correspond to the independent archive, even under restrictive umask.
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as name:
+            w = Path(name)
+            files = {'/sbin/init': b'#!/bin/sh\n', '/bin/probe': b'\x7fELF\0', '/etc/x': b'hello'}
+            image = m.prepare(w, files)
+            self.assertEqual(image.archive, m.expected(files))
+            self.assertEqual(image.partition.stat().st_size, c.boot_volume.ROOT_BYTES)
+            for leaf, mode in (('sbin/init', 0o755), ('bin/probe', 0o755), ('etc/x', 0o644)):
+                self.assertEqual((w/'root/@'/leaf).stat().st_mode & 0o7777, mode)
+            self.assertFalse((w/'root/sbin/init').exists())
+            self.assertTrue((w/'root/not-selected').exists())
+            with self.assertRaises(FileExistsError):
+                m.prepare(w, files)
+            same = w/'stale'
+            same.mkdir()
+            with self.assertRaisesRegex(ValueError, 'different root filesystem'):
+                m.SystemTree(image.partition, '0' * 64, image.archive).populate(same, b'test kernel')
+
+
+if __name__ == '__main__':
+    unittest.main()

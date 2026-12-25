@@ -13,7 +13,7 @@ inputs() (
 verify() {
   local work
   work=$(inputs)
-  [[ ${work%% *} == 8d33fb790e264aca0175f5c59e002c4b04dd5c24621cc5feb801198404e29465 ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
+  [[ ${work%% *} == 5db40f2ae5675f3e87010388d753172e3481d61e87beb7bc23b5ae5d1eeb2545 ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
 }
 verify
 if [[ $# == 1 && $1 == --preflight ]]; then

@@ -14,32 +14,35 @@ else:
 # arena is not part of the firmware image and starts at or above 4 MiB.
 LOW_BASE = 0x100000
 LOW_BYTES = 512 * 4096
-PROFILE = 'b630d4d0ce2cf7a5c0a530e541c7dab5b24b9e62fb3665b54eda842f502feb26'
+PROFILE = '8adf5d3cd868e5da7ae5ce2cf52d57d49a2f267c705dd4764372656798a45761'
 MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'EfiMap', 'EfiCover', 'NvQueue', 'NvController', 'RootGpt', 'BtMap', 'BtFile', 'RootDigest',
            'ZBits', 'ZFse', 'ZTables', 'ZTree', 'ZLiterals', 'ZEmit', 'ZSequences', 'ZContent', 'ZFrame',
-           'BtFrame', 'BtChecks', 'BtZip', 'BtStripe', 'BtPair', 'EarlyFrame', 'RootBoot', 'EfiOptions', 'EfiText')
+           'BtFrame', 'BtChecks', 'BtZip', 'BtStripe', 'BtPair', 'EarlyFrame', 'RootBoot', 'EfiOptions', 'EfiText',
+           'DiskKey', 'FwDisk', 'DiskPack', 'DiskNode', 'DiskNames', 'DiskOrder', 'DiskTree', 'DiskBoot')
 DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiWindow', 'EfiLayout', 'EfiRamPlan',
         'EfiMapPlan', 'EfiCoverPlan', 'NvQueuePlan', 'NvPlan', 'RootGptPlan',
         'BtMapFlow', 'BtFilePlan', 'RootDigestPlan', 'ZBitsPlan', 'ZFsePlan', 'ZTablesPlan', 'ZTreePlan',
         'ZLiteralsPlan', 'ZEmitPlan', 'ZSequencesPlan', 'ZContentPlan', 'ZFramePlan',
         'BtFramePlan', 'BtChecksPlan', 'BtZipPlan', 'BtStripePlan', 'BtPairPlan',
-        'Logic', 'NewcExtentFlow', 'EarlyFramePlan', 'RootPlan', 'EfiOptionsPlan', 'EfiTextPlan')
+        'Logic', 'NewcExtentFlow', 'EarlyFramePlan', 'RootPlan', 'EfiOptionsPlan', 'EfiTextPlan',
+        'DiskKeyPlan', 'FwDiskPlan', 'DiskPackPlan', 'DiskNodePlan',
+        'DiskNamesPlan', 'DiskOrderPlan', 'DiskTreePlan', 'DiskBootPlan')
 # After relocation, only the pointer at .rodata+0 must be fixed up by
-# firmware. The RIP-relative load at RVA 0x1075 targets RVA 0xf000.
+# firmware. The RIP-relative load at RVA 0x1075 targets RVA 0x13000.
 # Trust the reviewed x64 firmware and fixed PCI I/O boundary, not the
 # instructions checked by Form. The full RX bytes must agree in ELF/PE.
-ADAPTER = 'b2bd4a6617bc0821081da1e6a6109214a70ea2d18710e9e92d66857353fe1365'
+ADAPTER = '65a4b12ba81996e44ae4bc5eca7b80d177ff5c47ea680322ebc3ba405708dea2'
 RAW_SIZE = 381
-RX_SIZE = 55078
-RX_FILE = 0xd800
-DATA_RVA = 0xf000
-DATA_FILE = 0xdc00
-LINKED = 3601
+RX_SIZE = 71034
+RX_FILE = 0x11600
+DATA_RVA = 0x13000
+DATA_FILE = 0x11a00
+LINKED = 4715
 # Hash the ordered assembly files and the complete operation/effect
 # report together, separated by NULs (none of the parts are binary).
 # The independently checked ELF, ABI relocation and PE links still apply.
 WORK = {
-    'EfiProfile': 'a9f24af957960a96446f65f79e47a0cfba5c5bacb575446cc7a63db503061175',
+    'EfiProfile': 'd76d16d8f1909214b1c59620d9e499cc79050e4ce730b47954566f920ba10a4c',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
     'MountContract': '0ead65524542cac98d798dd3bcbc71d964cf696e7ad36faaac632e200ffb6cf4',
     'SocketContract': '97cbe5b9357a47ddb68370b1de0dc7250101533152bd13762e93d602f0f90ee5',

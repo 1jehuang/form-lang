@@ -1,0 +1,134 @@
+import FwDiskPlan
+system implements EfiProfile
+# UEFI 2.11 x64 before final map. Valid stable firmware objects and code
+# outside private allocation and low supervisor memory. No concurrent users.
+# Return media pointer only for an eligible whole disk.
+proc fwMatch p
+local m x a
+if p == 0 goto bad
+x = p & 7
+if x != 0 goto bad
+m = load64 p FwIo_media
+if m == 0 goto bad
+x = m & 7
+if x != 0 goto bad
+x = load8 m FwMedia_removable
+if x != 0 goto bad
+x = load8 m FwMedia_present
+if x != 1 goto bad
+x = load8 m FwMedia_partition
+if x != 0 goto bad
+x = load32 m FwMedia_block
+if x != 512 goto bad
+x = load64 m FwMedia_last
+# LastBlock is inclusive. Stable through the immediately following loads.
+if x < 2047 goto bad
+if x > 0x7ffffffffffff goto bad
+x = x & 7
+if x != 7 goto bad
+a = load32 m FwMedia_align
+if a > 4096 goto bad
+x = a - 1
+x = x & a
+if x != 0 goto bad
+return m
+bad:
+return 0
+end
+
+# Checked Boot Services (>=240 bytes), zeroed private MiB at base+0x11000.
+proc fwIdentify boot ctx
+local w locate query guid size buf status n x chosen h slot p m id
+w = ctx + 0x87000
+store64 w 0 FwWork_io
+locate = load64 boot FwBoot_locate
+if locate == 0 goto bad
+query = load64 boot FwBoot_query
+if query == 0 goto bad
+store64 w 0x11d26459964e5b21 FwWork_guid
+store64 w 0x3b7269c9a000398e FwWork_tail
+store64 w 512 FwWork_length
+guid = w + FwWork_guid
+size = w + FwWork_length
+buf = w + FwWork_handles
+status = call efiInvoke locate 2 guid 0 size buf
+if status != 0 goto bad
+n = load64 w FwWork_length
+if n > 512 goto bad
+x = n & 7
+if x != 0 goto bad
+chosen = 0
+# cut scan ctx w query buf n chosen
+scan:
+if n == 0 goto done
+h = load64 buf
+if h == 0 goto bad
+store64 w 0 FwWork_slot
+slot = w + FwWork_slot
+guid = w + FwWork_guid
+status = call efiInvoke query h guid slot 0 0
+if status != 0 goto bad
+p = load64 w FwWork_slot
+if p == 0 goto bad
+m = call fwMatch p
+if m == 0 goto next
+if chosen != 0 goto bad
+chosen = p
+next:
+buf = buf + 8
+n = n - 8
+goto scan
+done:
+if chosen == 0 goto bad
+x = load64 chosen FwIo_read
+if x == 0 goto bad
+m = call fwMatch chosen
+if m == 0 goto bad
+x = load64 m FwMedia_last
+x = x + 1
+x = x << 9
+id = load32 m FwMedia_id
+store64 ctx x
+store64 ctx 0 8
+store64 ctx x 16
+store64 w id FwWork_id
+store64 w chosen FwWork_io
+return 1
+bad:
+return 0
+end
+
+# Saved context stays private and intact between identify and reads.
+proc fwRead ctx lba bytes page
+local x w p m id fn status
+if bytes == 4096 goto small
+if bytes != 65536 goto bad
+x = ctx + 0xb0000
+goto check
+small:
+x = ctx + 0x85000
+check:
+if page != x goto bad
+w = ctx + 0x87000
+p = load64 w FwWork_io
+m = call fwMatch p
+if m == 0 goto bad
+x = load64 m FwMedia_last
+x = x + 1
+id = x << 9
+fn = load64 ctx 16
+if fn != id goto bad
+id = bytes >> 9
+x = x - id
+if lba > x goto bad
+id = load64 w FwWork_id
+x = load32 m FwMedia_id
+if id != x goto bad
+fn = load64 p FwIo_read
+if fn == 0 goto bad
+status = call efiInvoke fn p id lba bytes page
+if status != 0 goto bad
+return 1
+bad:
+return 0
+end

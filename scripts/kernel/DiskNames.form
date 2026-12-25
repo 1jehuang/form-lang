@@ -1,0 +1,198 @@
+import DiskNamesPlan
+system implements EfiProfile
+
+proc dtFind h id
+local left row x
+if id < 257 goto bad
+left = load64 h 0
+if 128 < left goto bad
+row = h + 8192
+scan:
+if left == 0 goto bad
+x = load64 row 0
+if x == id goto found
+row = row + 8192
+left = left - 1
+goto scan
+found:
+return row
+bad:
+return 0
+end
+
+# Nonempty bounded span. Reject the two reserved components before scanning.
+proc dtValid p n
+local x
+if n == 1 goto single
+if n != 2 goto scan
+x = load16 p 0
+if x == 0x2e2e goto bad
+goto scan
+single:
+x = load8 p 0
+if x == 46 goto bad
+scan:
+x = load8 p 0
+if x < 32 goto bad
+if 126 < x goto bad
+if x == 47 goto bad
+p = p + 1
+n = n - 1
+if n != 0 goto scan
+return 1
+bad:
+return 0
+end
+
+proc dtCopyName dst p n
+local x
+scan:
+x = load8 p 0
+store8 dst x 0
+dst = dst + 1
+p = p + 1
+n = n - 1
+if n != 0 goto scan
+return 1
+end
+
+proc dtRef h id parent p n
+local row idx len size x src dst
+if n < 11 goto bad
+if 265 < n goto bad
+len = load16 p 8
+size = len + 10
+if size != n goto bad
+idx = load64 p 0
+row = load64 h 32
+if id == 256 goto root
+if id < 257 goto bad
+if parent < 256 goto bad
+if idx < 2 goto bad
+if row == 0 goto bad
+x = load64 row 0
+if x != id goto bad
+x = load64 row 56
+if x != 0 goto bad
+src = p + 10
+x = call dtValid src len
+if x != 1 goto bad
+dst = row + 128
+x = call dtCopyName dst src len
+store64 row parent 8
+store64 row idx 16
+store64 row len 24
+store64 row 1 56
+return 1
+root:
+if row != 0 goto bad
+if parent != 256 goto bad
+if idx != 0 goto bad
+if len != 2 goto bad
+x = load16 p 10
+if x != 0x2e2e goto bad
+x = load64 h 24
+if x != 1 goto bad
+store64 h 3 24
+return 1
+bad:
+return 0
+end
+
+proc dtHash p n
+local crc x poly
+poly = 0x82f63b78
+crc = 0xfffffffe
+scan:
+if n == 0 goto done
+x = load8 p 0
+crc = crc ^ x
+crc = call gptOctet crc poly
+p = p + 1
+n = n - 1
+goto scan
+done:
+return crc
+end
+
+proc dtType mode tag
+if mode == 0xa1ff goto link
+if mode == 0x41ed goto dir
+if mode == 0x81ed goto file
+if mode != 0x81a4 goto bad
+file:
+if tag != 1 goto bad
+return 1
+dir:
+if tag != 2 goto bad
+return 1
+link:
+if tag != 7 goto bad
+return 1
+bad:
+return 0
+end
+
+proc dtEqual a b n
+local x y
+scan:
+x = load8 a 0
+y = load8 b 0
+if x != y goto bad
+a = a + 1
+b = b + 1
+n = n - 1
+if n != 0 goto scan
+return 1
+bad:
+return 0
+end
+
+proc dtPeer h key p n
+local id row len x y tag src dst kind off flags
+if n < 31 goto bad
+if 285 < n goto bad
+len = load16 p 27
+x = len + 30
+if x != n goto bad
+x = load16 p 25
+if x != 0 goto bad
+x = load8 p 8
+if x != 1 goto bad
+x = load64 p 9
+if x != 0 goto bad
+id = load64 p 0
+row = call dtFind h id
+if row == 0 goto bad
+x = load64 row 24
+if x != len goto bad
+x = load64 row 8
+y = load64 key 0
+if x != y goto bad
+x = load64 row 32
+tag = load8 p 29
+y = call dtType x tag
+if y != 1 goto bad
+src = p + 30
+dst = row + 128
+x = call dtEqual src dst len
+if x != 1 goto bad
+kind = load8 key 8
+off = load64 key 9
+flags = load64 row 56
+if kind == 96 goto index
+if kind != 84 goto bad
+if flags != 1 goto bad
+x = call dtHash src len
+if x != off goto bad
+store64 row 3 56
+return 1
+index:
+if flags != 3 goto bad
+x = load64 row 16
+if x != off goto bad
+store64 row 7 56
+return 1
+bad:
+return 0
+end

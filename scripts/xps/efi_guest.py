@@ -5,12 +5,12 @@ from struct import unpack_from
 import tempfile
 
 if __package__:
-    from .boot_volume import NVME, ROOT_BYTES, _gpt, populate
+    from .boot_volume import NVME, ROOT_BYTES, VIRTIO, _gpt, populate
     from .efi_kernel import application, require
     from .guest_build import run
     from .linux_control import _OVMF
 else:
-    from boot_volume import NVME, ROOT_BYTES, _gpt, populate
+    from boot_volume import NVME, ROOT_BYTES, VIRTIO, _gpt, populate
     from efi_kernel import application, require
     from guest_build import run
     from linux_control import _OVMF
@@ -18,7 +18,9 @@ else:
 
 ROOT_ERRORS = ('PCI slot', 'controller', 'namespace', 'GPT', 'Btrfs', 'file', 'quiesce', 'digest',
                'NVMe completion wait exhausted', 'NVMe malformed or error completion',
-               'Linux EFI RAM disk protocol', 'Zstandard frame', 'expanded digest')
+               'Linux EFI RAM disk protocol', 'Zstandard frame', 'expanded digest',
+               'direct root options', 'firmware disk', 'root PARTUUID', 'disk Btrfs',
+               'disk subvolume', 'disk inode or data', 'disk directory', 'disk archive')
 
 
 def _bls(d, image, initrd):
@@ -98,7 +100,15 @@ def disk_boot(work, loader, supervisor, initrd, *, expanded=None):
     return _guest(work, loader, supervisor, initrd, media, expanded)
 
 
-def _guest(work, loader, supervisor, initrd, volume, expanded):
+def boot_root(work, loader, supervisor, tree, *, nvme=False):
+    """Select disk files, not an initrd. The PE gets just the expected size and hash."""
+    def disk(d, image, archive):
+        require(archive == tree.archive, 'unexpected disk commitment')
+        tree.populate(d, image)
+    return _guest(work, loader, supervisor, tree.archive, disk, None, virtio=not nvme)
+
+
+def _guest(work, loader, supervisor, initrd, volume, expanded, *, virtio=False):
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         d = Path(tmp)
         image = application(d, loader, supervisor, initrd, expanded=expanded)
@@ -110,7 +120,7 @@ def _guest(work, loader, supervisor, initrd, volume, expanded):
                '-smp', '1', '-bios', _OVMF, '-display', 'none', '-nic', 'none', '-monitor', 'none',
                '-serial', 'file:serial', '-debugcon', 'file:wire',
                '-device', 'isa-debug-exit,iobase=0xf4,iosize=4',
-               *NVME]
+               *(VIRTIO if virtio else NVME)]
         # Synchronous PRP reads up to 64 KiB plus a complete file digest under
         # TCG. Bound wall time as well as the separate guest polling budget.
         size = len(initrd) + (0 if expanded is None else len(expanded))
@@ -119,7 +129,8 @@ def _guest(work, loader, supervisor, initrd, volume, expanded):
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=seconds)
         require(not result.stderr, f'QEMU: {result.stderr[-512:]!r}')
         serial = (d / 'serial').read_bytes()
-        require(b'BdsDxe: starting Boot' in serial and b'/NVMe(' in serial and
+        device = b'/Pci(0x5,0x0)' if virtio else b'/NVMe('
+        require(b'BdsDxe: starting Boot' in serial and device in serial and
                 b'Exception' not in serial and b'failed to' not in serial,
                 f'OVMF did not start from the EFI volume: {serial[-512:]!r}')
         with (d / 'wire').open('rb') as stream:

@@ -1,0 +1,174 @@
+import DiskOrderPlan
+system implements EfiProfile
+
+proc dtoCopy dst src n
+local x
+loop:
+if n == 0 goto done
+x = load8 src
+store8 dst x
+dst = dst + 1
+src = src + 1
+n = n - 1
+goto loop
+done:
+return 1
+end
+
+proc dtoValid row
+local f m n
+f = load64 row 56
+if f != 7 goto bad
+n = load64 row 24
+if n < 1 goto bad
+if n > 255 goto bad
+m = load64 row 32
+if m == 0x41ed goto good
+if m == 0x81ed goto good
+if m == 0x81a4 goto good
+if m != 0xa1ff goto bad
+n = load64 row 40
+if n < 1 goto bad
+if n > 4095 goto bad
+good:
+return 1
+bad:
+return 0
+end
+
+# Build backwards in the upper half (final copy moves forward to lower addresses) of the row.
+proc dtoPath h row
+local cur depth used n ok src dst top id mode x y
+top = row + 8192
+cur = row
+depth = 0
+used = 0
+loop:
+if depth >= 32 goto bad
+ok = call dtoValid cur
+if ok != 1 goto bad
+n = load64 cur 24
+used = used + n
+if used > 4094 goto bad
+src = cur + 128
+dst = top - used
+ok = call dtoCopy dst src n
+id = load64 cur 8
+if id == 256 goto root
+cur = call dtFind h id
+if cur == 0 goto bad
+mode = load64 cur 32
+if mode != 0x41ed goto bad
+depth = depth + 1
+used = used + 1
+dst = dst - 1
+store8 dst 47
+goto loop
+root:
+if n != 10 goto finish
+x = load64 src
+if x != 0x2152454c49415254 goto finish
+y = load16 src 8
+if y == 0x2121 goto bad
+finish:
+store64 row used 64
+src = row + 512
+ok = call dtoCopy src dst used
+src = src + used
+store8 src 0
+return 1
+bad:
+return 0
+end
+
+# 0 duplicate, 1 before, 2 after. Compare paths even across classes.
+proc dtoCompare a b
+local p q x y first last
+p = a + 512
+q = b + 512
+loop:
+x = load8 p
+y = load8 q
+if x != y goto differ
+if x == 0 goto equal
+p = p + 1
+q = q + 1
+goto loop
+differ:
+first = load64 a 32
+last = load64 b 32
+if first != 0x41ed goto file
+if last != 0x41ed goto before
+goto lexical
+file:
+if last == 0x41ed goto after
+lexical:
+if x < y goto before
+after:
+return 2
+before:
+return 1
+equal:
+return 0
+end
+
+proc dtoPlace h row limit
+local other rank cmp slot old
+other = h + 8192
+rank = 0
+loop:
+if other == limit goto place
+if other == row goto next
+cmp = call dtoCompare other row
+if cmp == 0 goto bad
+if cmp != 1 goto next
+rank = rank + 8
+next:
+other = other + 8192
+goto loop
+place:
+slot = h + 4096
+slot = slot + rank
+old = load64 slot
+if old != 0 goto bad
+store64 slot row
+return 1
+bad:
+return 0
+end
+
+proc dtoRender h row limit
+local ok
+loop:
+if row == limit goto done
+ok = call dtoPath h row
+if ok != 1 goto bad
+row = row + 8192
+goto loop
+done:
+return 1
+bad:
+return 0
+end
+
+proc dtOrder h
+local count row limit size ok
+count = load64 h
+if count < 1 goto bad
+if count > 128 goto bad
+row = h + 8192
+size = count << 13
+limit = row + size
+ok = call dtoRender h row limit
+if ok != 1 goto bad
+loop:
+if row == limit goto done
+ok = call dtoPlace h row limit
+if ok != 1 goto bad
+row = row + 8192
+goto loop
+done:
+return 1
+bad:
+return 0
+end

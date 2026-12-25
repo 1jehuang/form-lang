@@ -1,0 +1,52 @@
+import Words
+
+def DtBind (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (base ctx : V) : R :=
+  let bad := ret (lit 0x0);
+  let start := fun (p : V) => read64 p (lit 0x20) (fun (lba : V) =>
+    read64 ctx (lit 0x8) (fun (offset : V) =>
+      eq (shl lba (lit 0x9)) offset (ret (lit 0x1)) bad));
+  let validate := fun (p : V) =>
+    let same := fun (i j : V) (next : R) => read64 p i (fun (disk : V) =>
+      read64 base j (fun (key : V) => eq disk key next bad));
+    eq p (lit 0x0) bad (same (lit 0x10) (lit 0x200)
+      (same (lit 0x18) (lit 0x208) (start p)));
+  read64 ctx (lit 0x10) (fun (size : V) =>
+    let limit := sat (shr size (lit 0x9)) (lit 0x22);
+    let locate := select (plus ctx (lit 0x70400)) limit (plus base (lit 0x200)) validate;
+    lt size (lit 0x100000) bad (lt (lit 0x1000000000000000) size bad
+      (eq (band size (lit 0xfff)) (lit 0x0) locate bad)))
+
+def DtProbe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (open : V -> (V -> R) -> R)
+    (reset : V -> (V -> R) -> R)
+    (bind : V -> V -> (V -> R) -> R)
+    (option : V -> (V -> R) -> R)
+    (tree : V -> V -> V -> (V -> R) -> R)
+    (identify : V -> V -> (V -> R) -> R)
+    (partition : V -> V -> (V -> R) -> R)
+    (boot base len ramdisk : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret (lit 0x4e);
+  let ctx := plus base (lit 0x11000);
+  let step := fun (e : V) (next : R) (ok : V) => eq ok one next (ret e);
+  let source := step (lit 0x4f);
+  let disk := step (lit 0x50);
+  let load := tree base ctx len ret;
+  let filesystem := open ctx (step (lit 0x51) load);
+  let select := partition ctx (plus base (lit 0x200)) (disk (bind base ctx (disk filesystem)));
+  let device := reset ctx (source (identify boot ctx (source select)));
+  let direct := read64 base (lit 0xa0) (fun (expanded : V) => eq expanded z
+    (eq len z no (lt (lit 0x4000000) len no device)) no);
+  let bootDisk := option base (fun (key : V) => eq key z (ret z) (eq key one direct no));
+  eq ramdisk one (ret one) (eq ramdisk z bootDisk (ret (lit 0x4b)))

@@ -454,7 +454,8 @@ end
 
 # Caller checks size < 1 GiB, ptr is the direct alias of the immutable
 # module. Reserve 80 bytes of header/vectors, 8192 records, 32 bytes
-# for /init and PATH, then size bytes of body. Each entry spends at most
+# for the fixed environment slot, then size bytes of body. argv[0] reuses
+# the accepted path rather than a second copy. Each entry spends at most
 # namesize + filesize + 2 (slash and private link NUL), covered by the 110-byte header. Scratch
 # after the image holds 16384 initially vacant slots and 13 decoded words.
 proc newcBoot ptr size
@@ -472,7 +473,17 @@ p = ptr
 out = base + 262256
 files = 0
 entries = 0
+# found=0 wants /init, 1 wants /sbin/init, otherwise an actual path
+# offset >=262256. Only bootCommand can set the immutable EFI command
+# alias at info+1024. info+200 holds the checked boot source tag.
 found = 0
+x = addr arena
+x = load64 x 128
+if x == 0 goto record
+x = x - 824
+x = load64 x
+if x != 2 goto record
+found = 1
 record:
 x = limit - p
 if x < 110 goto bad
@@ -509,7 +520,7 @@ if x != 0x2121 goto ordinary
 x = load8 name 10
 if x != 0 goto bad
 if len != 0 goto bad
-if found == 0 goto bad
+if found < 2 goto bad
 x = limit - next
 ok = call newcClear next x
 if ok == 0 goto bad
@@ -519,10 +530,9 @@ store64 base files 16
 store64 base 1 24
 store64 base 1 32
 store64 base 3000 40
-store64 base 262224 64
+store64 base found 64
 store64 base 262232 72
 x = base + 262224
-store64 x 0x74696e692f
 store64 x 0x69622f3d48544150 8
 store64 x 0x622f7273752f3a6e 16
 store64 x 0x6e69 24
@@ -591,15 +601,34 @@ if ok == 0 goto bad
 out = out + len
 out = out + 1
 checkInit:
+if found == 0 goto ramInit
+if found != 1 goto publish
+# A merged /usr can provide /sbin as a directory symlink instead
+# of an explicit /sbin/init leaf. Admit only the symlink as a lookup
+# anchor. The real VFS must still find and execute /sbin/init.
+if n != 5 goto leafInit
+if kind != 40960 goto publish
+x = load32 name
+if x != 0x6e696273 goto publish
+goto admitted
+leafInit:
+if n != 10 goto publish
+x = load64 name
+if x != 0x696e692f6e696273 goto publish
+x = load8 name 8
+if x != 116 goto publish
+goto selected
+ramInit:
 if n != 5 goto publish
 x = load32 name
 if x != 0x74696e69 goto publish
+selected:
 if kind == 40960 goto admitted
 x = load64 f 8
 x = x & 73
 if x == 0 goto bad
 admitted:
-found = 1
+found = path - base
 publish:
 x = path - base
 store64 rec x
@@ -618,7 +647,7 @@ end
 # Return the validated archive base, never the original pointer after
 # conversion. No fallback to another format after a recognized header.
 proc imageBoot ptr size
-local magic ok state meta
+local magic ok state meta name x vec
 state = addr arena
 store64 state 0 72
 store64 state 0 80
@@ -640,6 +669,23 @@ meta = ptr + size
 meta = meta + 131176
 store64 state meta 80
 store64 state 1 72
+# Only converted archives reach here. imageInit checked and indexed
+# the selected anchor in a separate table. /init, /sbin and /sbin/init
+# are all at least six bytes including NUL. Only the exact /sbin link
+# needs the suffix. Reuse twelve bytes of newcBoot's retired 128 KiB
+# name index for the full request, not any file or exported metadata.
+x = load64 ptr 64
+name = ptr + x
+x = load32 name
+if x != 0x6962732f goto ready
+x = load16 name 4
+if x != 0x6e goto ready
+name = ptr + size
+store64 name 0x6e692f6e6962732f
+store32 name 0x7469 8
+vec = addr archiveState
+vec = load64 vec 16
+store64 vec name
 ready:
 return ptr
 bad:

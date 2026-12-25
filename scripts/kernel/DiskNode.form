@@ -1,0 +1,172 @@
+import DiskNodePlan
+system implements EfiProfile
+
+# Current inode closes before the next one opens. bfExtent accepts
+# exactly the next offset, so equality here excludes trailing holes.
+proc dtComplete h s
+local row x size
+row = load64 h 32
+if row == 0 goto root
+x = load64 row 56
+if x != 1 goto bad
+size = load64 row 40
+x = load64 s 72
+if x != size goto bad
+return 1
+root:
+x = load64 h 24
+if x != 3 goto bad
+return 1
+bad:
+return 0
+end
+
+# Private zeroed catalog. Charge regular and link bytes, before publication.
+proc dtReserve h s id mode size
+local count used room dst row x
+count = load64 h
+if count >= 128 goto bad
+used = load64 h 16
+if used > 0x4000000 goto bad
+room = 0x4000000 - used
+if size > room goto bad
+dst = load64 h 8
+dst = dst + used
+row = count << 13
+row = row + 8192
+row = h + row
+store64 row id
+store64 row mode 32
+store64 row size 40
+store64 row dst 48
+store64 s dst 16
+store64 s size 64
+store64 s 0 72
+x = used + size
+store64 h x 16
+store64 h row 32
+x = count + 1
+store64 h x
+return 1
+bad:
+return 0
+end
+
+proc dtNode h s id p n
+local mode x row size stored
+if n != 160 goto bad
+x = load32 p 40
+if x != 1 goto bad
+x = load64 p 44
+if x != 0 goto bad
+x = load64 p 56
+if x != 0 goto bad
+mode = load32 p 52
+row = load64 h 32
+if id == 256 goto root
+if id < 257 goto bad
+if id >= 0xffffffffffffff00 goto bad
+x = call dtComplete h s
+if x != 1 goto bad
+if row == 0 goto ordered
+x = load64 row
+if id <= x goto bad
+ordered:
+size = 0
+if mode == 0x41ed goto reserve
+if mode == 0xa1ff goto link
+if mode == 0x81ed goto regular
+if mode != 0x81a4 goto bad
+regular:
+size = load64 p 16
+goto reserve
+link:
+size = load64 p 16
+if size == 0 goto bad
+if size > 4095 goto bad
+stored = size + 1
+x = load64 p 24
+if x != stored goto bad
+reserve:
+x = call dtReserve h s id mode size
+return x
+root:
+if mode != 0x41ed goto bad
+if row != 0 goto bad
+x = load64 h
+if x != 0 goto bad
+x = load64 h 24
+if x != 0 goto bad
+store64 h 1 24
+store64 h 0 32
+return 1
+bad:
+return 0
+end
+
+# Check the sentinel in the source only. Each iteration consumes one byte.
+proc dtText p n
+local x
+loop:
+x = load8 p
+if n == 0 goto tail
+if x < 32 goto bad
+if x > 126 goto bad
+p = p + 1
+n = n - 1
+goto loop
+tail:
+if x != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Packed file_extent_item: ram_bytes, four encoding bytes, inline type.
+proc dtLink s off p n
+local x size stored expected src dst
+if off != 0 goto bad
+x = load64 s 72
+if x != 0 goto bad
+size = load64 s 64
+stored = size + 1
+expected = stored + 21
+if n != expected goto bad
+x = load64 p 8
+if x != stored goto bad
+x = load32 p 16
+if x != 0 goto bad
+x = load8 p 20
+if x != 0 goto bad
+src = p + 21
+x = call dtText src size
+if x != 1 goto bad
+dst = load64 s 16
+call efiCopy dst src size
+store64 s size 72
+return 1
+bad:
+return 0
+end
+
+proc dtData h s id off p n
+local row x
+row = load64 h 32
+if row == 0 goto bad
+x = load64 row
+if x != id goto bad
+x = load64 row 56
+if x != 1 goto bad
+x = load64 row 32
+if x == 0xa1ff goto link
+if x == 0x81ed goto regular
+if x != 0x81a4 goto bad
+regular:
+x = call bfExtent s off p n
+return x
+link:
+x = call dtLink s off p n
+return x
+bad:
+return 0
+end

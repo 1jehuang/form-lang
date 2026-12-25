@@ -1,0 +1,78 @@
+import DiskBootPlan
+system implements EfiProfile
+
+# rootPart has checked and retained the entire primary array, both header
+# CRCs and its identical backup. Match the explicit Linux root entry,
+# not an arbitrary occurrence of the argument GUID elsewhere in the disk.
+proc dtBind base ctx
+local size last a p x y guid
+size = load64 ctx 16
+if size < 0x100000 goto bad
+if size > 0x1000000000000000 goto bad
+x = size & 4095
+if x != 0 goto bad
+last = size >> 9
+last = last - 34
+a = ctx + 0x70400
+guid = base + 512
+p = call gptSelect a last guid
+if p == 0 goto bad
+x = load64 p 16
+y = load64 base 512
+if x != y goto bad
+x = load64 p 24
+y = load64 base 520
+if x != y goto bad
+x = load64 p 32
+x = x << 9
+y = load64 ctx 8
+if x != y goto bad
+return 1
+bad:
+return 0
+end
+
+# 0 bare NVMe archive, 1 authenticated-later RAM disk, 2 direct disk
+# tree with its own exact digest. Protocol failure (including input 2)
+# is always terminal. A requested disk root cannot fall back to an
+# initrd on another partition. No media writes, no firmware after exit.
+proc dtProbe boot base len ramdisk
+local ctx key ok
+if ramdisk == 1 goto memory
+if ramdisk != 0 goto protocol
+key = call dtKey base
+if key == 0 goto bare
+if key != 1 goto option
+ok = load64 base 160
+if ok != 0 goto option
+if len == 0 goto option
+if len > 0x4000000 goto option
+ctx = base + 0x11000
+ok = call btReset ctx
+if ok != 1 goto device
+ok = call fwIdentify boot ctx
+if ok != 1 goto device
+key = base + 512
+ok = call rootPart ctx key
+if ok != 1 goto partition
+ok = call dtBind base ctx
+if ok != 1 goto partition
+ok = call btOpen ctx
+if ok != 1 goto tree
+ok = call dtTree base ctx len
+return ok
+memory:
+return 1
+bare:
+return 0
+protocol:
+return 75
+option:
+return 78
+device:
+return 79
+partition:
+return 80
+tree:
+return 81
+end

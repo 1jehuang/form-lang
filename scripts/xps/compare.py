@@ -13,9 +13,9 @@ import sys
 import tempfile
 
 if __package__:
-    from . import arch_userspace, boot_volume, efi_guest, efi_kernel, guest_build, linux_control
+    from . import arch_userspace, boot_volume, efi_guest, efi_kernel, guest_build, linux_control, root_media
 else:
-    import arch_userspace, boot_volume, efi_guest, efi_kernel, guest_build, linux_control
+    import arch_userspace, boot_volume, efi_guest, efi_kernel, guest_build, linux_control, root_media
 
 KEYS = ('pid uid opath_sys mount_proc mount_sysfs mount_tmpfs mount_cgroup2 self_status mounts '
         'block controllers unix_dgram uevent inet_stream newroot_dir').split()
@@ -220,7 +220,45 @@ def shell(data):
                 systemd=field(rb'^systemd ([0-9]+ \([^\n]+\))$'))
 
 
-def service(data):
+def _challenge(value):
+    if not isinstance(value, str) or not re.fullmatch('[0-9a-f]{32}', value):
+        raise ValueError('expected a fresh 128-bit disk challenge')
+    return value.encode('ascii')
+
+
+def system_tree(files, challenge):
+    """Move the init entry onto the selected subvolume. No ramdisk fallback."""
+    if set(files).intersection(('/initrd', '/sbin/init', '/etc/form-root', '/not-selected')):
+        raise ValueError('reserved system tree path')
+    tree = dict(files)
+    # No helper or script runs as PID 1. Exercise the installed aliases,
+    # ELF interpreter path and actual service manager's default unit lookup.
+    if not tree.pop('/init').startswith(b'#!/bin/sh\nexec /usr/lib/systemd/systemd '):
+        raise ValueError('unexpected system image')
+    tree['/usr/bin/bash'] = tree.pop('/bin/sh')
+    loader = tree.pop(arch_userspace.LOADER)
+    target = '/usr/lib/' + arch_userspace.LOADER.rsplit('/', 1)[1]
+    if tree.setdefault(target, loader) != loader:
+        raise ValueError('conflicting dynamic loader aliases')
+    for name, to in root_media.ALIASES.items():
+        if name in tree:
+            raise ValueError('alias conflicts with system file')
+        tree[name] = linux_control.Link(to)
+    tree['/dev'] = None
+    tree['/etc/form-root'] = _challenge(challenge) + b'\n'
+    entry = b"printf 'FORM PID1 CMD "
+    script = tree['/etc/form-control.sh']
+    if script.count(entry) != 1:
+        raise ValueError('missing command line receipt')
+    tree['/etc/form-control.sh'] = script.replace(entry, br'''[ -L /sbin ] && [ -L /usr/bin/init ] && [ -L /lib64 ] && [ -L /bin ] || exit 1
+[ -L /etc/systemd/system/default.target ] && [ -x /sbin/init ] && [ ! -e /init ] && [ ! -e /initrd ] && [ ! -e /not-selected ] || exit 1
+IFS= read -r marker < /etc/form-root || exit 1
+printf 'FORM PID1 ROOT %s\n' "$marker" > /dev/console
+''' + entry)
+    return tree
+
+
+def service(data, *, challenge=None):
     # Strip systemd styling for marker counts, never for receipt matching.
     clean = normalize(data)
     manager = b'running in system mode'
@@ -228,11 +266,48 @@ def service(data):
     if any(clean.count(key) != 1 for key in
            (manager, target, b'FORM PID1 CMD', b'FORM PID1 TARGET', b'FORM CONTROL DONE')):
         return False
-    expected = b'initrd=\\initramfs-linux.img ' + boot_volume.CMDLINE.encode()
-    match = re.search(rb'(?m)^FORM PID1 CMD ' + re.escape(expected) +
+    if clean.count(b'FORM PID1') != (2 if challenge is None else 3):
+        return False
+    if challenge is None:
+        first = b'FORM PID1 CMD'
+        prefix = rb'(?m)^'
+        expected = b'initrd=\\initramfs-linux.img ' + boot_volume.CMDLINE.encode()
+    else:
+        first = b'FORM PID1 ROOT'
+        prefix = rb'(?m)^FORM PID1 ROOT ' + _challenge(challenge) + rb'\r?\n'
+        expected = boot_volume.ROOT_OPTIONS.encode()
+    match = re.search(prefix + rb'FORM PID1 CMD ' + re.escape(expected) +
                       rb'\r?\nFORM PID1 TARGET ([1-9][0-9]*)\r?\nFORM CONTROL DONE\r?\n', data)
     return bool(match and match[1] != b'1' and
-                clean.index(manager) < clean.index(target) < clean.index(b'FORM PID1 CMD'))
+                clean.index(manager) < clean.index(target) < clean.index(first))
+
+
+def check_root(work, linux, loader, flat, files):
+    # The same Btrfs bytes, including a new challenge on @, in three separate
+    # GPTs. Linux has built-in virtio-blk. Also test Form with emulated NVMe.
+    d = work / 'disk-root'
+    d.mkdir()
+    challenge = os.urandom(16).hex()
+    tree = root_media.prepare(d, system_tree(files, challenge))
+    control = linux_control.boot_root(linux, d, tree)
+    if not service(control, challenge=challenge):
+        raise RuntimeError('Linux failed direct-root target or challenge')
+    first, count, disk_bytes, _, _ = boot_volume._layout(direct=True)
+    result = dict(disk_bytes=disk_bytes, logical_sector_bytes=512,
+                  esp_sectors=count, root_lba=first + count,
+                  filesystem_bytes=tree.partition.stat().st_size,
+                  filesystem_sha256=tree.digest, tree_sha256=efi_kernel.digest(tree.archive),
+                  tree_bytes=len(tree.archive), initrd=False, cmdline=boot_volume.ROOT_OPTIONS,
+                  linux_virtio=True, form_root='immutable disk snapshot with volatile VFS')
+    failures = []
+    for nvme, key in ((False, 'form_virtio'), (True, 'form_nvme')):
+        status, out, err, log = efi_guest.boot_root(d, loader, flat, tree, nvme=nvme)
+        ok = service(out + err, challenge=challenge) and status in (0, 124)
+        result[key] = dict(service=ok, form_exit=status)
+        if not ok:
+            failures.append(f'{key}: direct Btrfs systemd service or disk challenge failed')
+            result[key]['tail'] = normalize(out + err + log)[-768:].decode(errors='replace')
+    return result, failures
 
 
 def _inputs(work, pkg):
@@ -304,11 +379,13 @@ def check(work, pkg):
         result['form'] = got
         if got is None or (name == 'systemd' and not got):
             result['guest_tail'] = normalize(out + err + log)[-768:].decode(errors='replace')
+    results['disk_root'], errors = check_root(work, linux, loader, flat, cases['systemd'][0])
+    failures.extend(errors)
     for path in images:
         if efi_kernel.digest(path.read_bytes()) != fingerprints[path.name]:
             raise RuntimeError(f'changed during comparison: {path.name}')
     return dict(running_release=host, linux_cmdline=linux_control._CMDLINE,
-                boot='OVMF, systemd-boot, Type #1, Zstandard newc (+ early cpio for Arch), one TCG vCPU',
+                boot='OVMF, systemd-boot, Type #1, Zstandard newc (+ early cpio for Arch), direct Btrfs, one TCG vCPU',
                 images=fingerprints, cases=results, incompatibilities=failures,
                 qualification='blocked' if failures else 'guest tests only', physical_boot=False,
                 untested=['physical EFI and secure boot policy', 'physical NVMe and installed Btrfs root, recovery and writes',

@@ -3,7 +3,8 @@ system
 # its newc entry point. No guest bytes are ever executed. Write the accepted ABI.
 space fixtureInput 2097153
 space fixtureArena 16777216
-space arena 128
+space arena 136
+space fixtureInfo 3072
 space linkPayload 4096
 space linkScratch 4096
 string fdNullPath "/dev/null"
@@ -12,12 +13,15 @@ string fdBlockingRandom "/dev/random"
 string fdZeroPath "/dev/zero"
 string fdFullPath "/dev/full"
 string fixtureDev "/dev"
+string fixtureConsole "/dev/console"
+string fixtureStart "/sbin/init"
 string fixtureBin "/bin"
 space fixtureUsed 8
 machine .text
 machine .globl _start
 machine _start:
-machine call fk_0_fixture
+machine mov (%rsp),%rdi
+machine call fk_1_fixture
 machine mov %rax,%rdi
 machine mov $60,%eax
 machine syscall
@@ -85,7 +89,7 @@ machine .globl fk_4_mntEdge
 machine fk_4_mntEdge:
 machine ud2
 
-proc fixture
+proc fixture argc
 local base p n room got image size state meta mode kind node actual
 base = addr fixtureInput
 base = base + 1
@@ -98,6 +102,16 @@ got = call fixtureIO 0 0 p room
 if got > room goto failure
 n = n + got
 if got != 0 goto readMore
+# One optional argument chooses a simulated direct disk handoff. It is
+# not part of the input archive. No byte in the archive can set this flag.
+if argc == 1 goto load
+if argc != 2 goto failure
+state = addr arena
+p = addr fixtureInfo
+store64 p 2 200
+p = p + 1024
+store64 state p 128
+load:
 image = call imageBoot base n
 if image == 0 goto invalid
 state = addr arena
@@ -106,6 +120,14 @@ got = load64 state 72
 if image == base goto legacy
 if got != 1 goto failure
 if meta == 0 goto failure
+if argc == 1 goto populate
+p = call imageArgv
+if p == 0 goto failure
+p = load64 p
+if p == 0 goto failure
+actual = addr fixtureStart
+got = call kStrEq p actual
+if got == 0 goto failure
 goto populate
 legacy:
 if got != 0 goto failure
@@ -141,6 +163,15 @@ mode = 0x41ed
 goto exact
 device:
 if kind != 8192 goto exact
+# Raw newc always selects the root console policy in ptyNodes. Only
+# /dev/null remains world writable, regardless of the marker mode.
+got = addr fixtureConsole
+got = call kStrEq p got
+mode = 0x2180
+if got != 0 goto exact
+got = addr fdNullPath
+got = call kStrEq p got
+if got == 0 goto failure
 mode = 0x21b6
 exact:
 if actual != mode goto failure

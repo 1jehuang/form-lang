@@ -1,0 +1,190 @@
+import Words
+import Frame
+layout DtpCat where count : 8; base : 8; used : 8
+layout DtpRow at 24 where raw : 8; mode : 8; bytes : 8; src : 8; flags : 8; path : 8
+theorem dtLaw_DtpCat_count : At DtpCat_count 0 := by rfl
+theorem dtLaw_DtpCat_base : At DtpCat_base 8 := by rfl
+theorem dtLaw_DtpCat_used : At DtpCat_used 16 := by rfl
+theorem dtLaw_DtpRow_raw : At DtpRow_raw 24 := by rfl
+theorem dtLaw_DtpRow_mode : At DtpRow_mode 32 := by rfl
+theorem dtLaw_DtpRow_bytes : At DtpRow_bytes 40 := by rfl
+theorem dtLaw_DtpRow_src : At DtpRow_src 48 := by rfl
+theorem dtLaw_DtpRow_flags : At DtpRow_flags 56 := by rfl
+theorem dtLaw_DtpRow_path : At DtpRow_path 64 := by rfl
+
+def Plan_dtHex (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> R)
+    (x : V) : R :=
+  let z := lit 0x0;
+  jump x (lit 0x8) z
+
+def Plan_dtHex_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> R)
+    (x n a : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let d := band x (lit 0xf);
+  let rest := sat n one;
+  let emit := fun (v : V) =>
+    let acc := bor (shl a (lit 0x8)) (plus v (lit 0x30));
+    eq rest z (ret acc) (jump (shr x (lit 0x4)) rest acc);
+  lt d (lit 0xa) (emit d) (emit (plus d (lit 0x27)))
+
+def Plan_dtHeader (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dtHex : V -> (V -> R) -> R)
+    (p ino mode links size names : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let zeroes := lit 0x3030303030303030;
+  write32 p z (lit 0x37303730) (write16 p (lit 0x4) (lit 0x3130)
+    (dtHex ino (fun (b : V) => write64 p (lit 0x6) b
+    (dtHex mode (fun (b : V) => write64 p (lit 0xe) b
+    (write64 p (lit 0x16) zeroes
+    (write64 p (lit 0x1e) zeroes
+    (dtHex links (fun (b : V) => write64 p (lit 0x26) b
+    (write64 p (lit 0x2e) zeroes
+    (dtHex size (fun (b : V) => write64 p (lit 0x36) b
+    (write64 p (lit 0x3e) zeroes
+    (write64 p (lit 0x46) zeroes
+    (write64 p (lit 0x4e) zeroes
+    (write64 p (lit 0x56) zeroes
+    (dtHex names (fun (b : V) => write64 p (lit 0x5e) b
+    (write64 p (lit 0x66) zeroes
+    (ret one))))))))))))))))))))
+
+def Plan_dtPad (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> R)
+    (p n : V) : R :=
+  jump p n
+
+def Plan_dtPad_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> R)
+    (p n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  eq n z (ret one) (write8 p z z (jump (plus p one) (sat n one)))
+
+def Plan_dtMode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mode src n : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let plain := eq mode (lit 0x81a4) (ret (lit 0x81a4)) bad;
+  let exe := eq mode (lit 0x81ed) (ret (lit 0x81ed)) bad;
+  let elf := lt n (lit 0x4) plain (read32 src z (fun (x : V) => eq x (lit 0x464c457f) exe plain));
+  let file := lt n (lit 0x2) plain (read16 src z (fun (x : V) => eq x (lit 0x2123) exe elf));
+  let link := lt n (lit 0x1) bad (lt (lit 0xfff) n bad (ret (lit 0xa1ff)));
+  eq mode (lit 0xa1ff) link (
+  eq mode (lit 0x41ed) (eq n z (ret (lit 0x41ed)) bad)
+    (eq mode (lit 0x81ed) file (eq mode (lit 0x81a4) file bad)))
+
+def Plan_dtRecord (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dtHeader : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dtMode : V -> V -> V -> (V -> R) -> R)
+    (dtPad : V -> V -> (V -> R) -> R)
+    (efiCopy : V -> V -> V -> (V -> R) -> R)
+    (p room ino row src n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  read64 row (lit 0x40) (fun (len : V) =>
+    let names := plus len one;
+    let align := fun (v : V) => band v (lit 0xfffffffc);
+    let head := align (plus names (lit 0x71));
+    let body := align (plus n (lit 0x3));
+    let total := plus head body;
+    let path := plus p (lit 0x6e);
+    let data := plus p head;
+    let emit := fun (mode links : V) => dtHeader p ino mode links n names (fun (a : V) =>
+      efiCopy path (plus row (lit 0x200)) names (fun (b : V) =>
+      dtPad (plus path names) (sat (sat head (lit 0x6e)) names) (fun (c : V) =>
+      efiCopy data src n (fun (d : V) =>
+      dtPad (plus data n) (sat body n) (fun (e : V) => ret total)))));
+    let check := read64 row (lit 0x20) (fun (m : V) => dtMode m src n (fun (v : V) =>
+      eq v z bad (eq v (lit 0x41ed) (emit v (lit 0x2)) (emit v one))));
+    eq len z bad (lt (lit 0xffe) len bad (lt room total bad check)))
+
+def Plan_dtItem (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dtRecord : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (h p room ino row : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let range := fun (base used : V) =>
+    let stop := plus base used;
+    let file := fun (src : V) => read64 row (lit 0x28) (fun (n : V) =>
+      lt (sat stop src) n bad (dtRecord p room ino row src n (fun (x : V) => ret x)));
+    lt (lit 0x4000000) used bad (lt stop base bad (read64 row (lit 0x30) (fun (src : V) =>
+      lt src base bad (lt stop src bad (file src)))));
+  read64 row (lit 0x38) (fun (flags : V) => eq flags (lit 0x7)
+    (read64 row (lit 0x18) (fun (len : V) => eq len z bad (lt (lit 0xff) len bad
+      (read64 h (lit 0x8) (fun (base : V) => read64 h (lit 0x10) (range base)))))) bad)
+
+def Plan_dtPack (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dtHeader : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dtItem : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dtPad : V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> R)
+    (h dst cap : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  read64 h z (fun (count : V) => eq count z bad (lt (lit 0x80) count bad
+    (lt (lit 0x4000000) cap bad (jump h dst cap count z z))))
+
+def Plan_dtPack_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dtHeader : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dtItem : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dtPad : V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> R)
+    (h dst cap count i off : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let ino := plus i one;
+  let p := plus dst off;
+  let total := band (plus off (lit 0x27b)) (lit 0xfffffe00);
+  let finish := lt cap total bad (dtHeader p ino z one z (lit 0xb) (fun (a : V) =>
+    write64 p (lit 0x6e) (lit 0x2152454c49415254) (write16 p (lit 0x76) (lit 0x2121)
+      (dtPad (plus p (lit 0x78)) (sat (sat total off) (lit 0x78)) (fun (b : V) => ret total)))));
+  let item := read64 (plus h (shl ino (lit 0x3))) (lit 0xff8) (fun (row : V) =>
+    dtItem h p (sat cap off) ino row (fun (n : V) =>
+      eq n z bad (jump h dst cap count ino (plus off n))));
+  lt count ino finish item

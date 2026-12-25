@@ -1,6 +1,9 @@
 """Inert synthetic media only."""
 from hashlib import sha256
 from pathlib import Path
+from struct import unpack_from
+from uuid import UUID
+from zlib import crc32
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -40,6 +43,78 @@ class Volume(unittest.TestCase):
             self.assertEqual(sha256(read('EFI/BOOT/BOOTX64.EFI')).hexdigest(), b._DIGEST)
             with self.assertRaisesRegex(ValueError, 'stale'):
                 b.populate(d, kernel, b'other')
+
+    def direct_disk(self):
+        self.disk.unlink()
+        self.assertEqual(b._gpt(self.disk, direct=True), (2048, 2097152))
+        self.assertLess(self.disk.stat().st_blocks * 512, 16 << 20)
+
+    def test_geometry(self):
+        with self.assertRaisesRegex(ValueError, 'GPT'):
+            b.populate_root(self.d, b'x')
+        self.direct_disk()
+        with self.assertRaises(FileExistsError):
+            b._gpt(self.disk, direct=True)
+        n = 8001573552
+        self.assertEqual(self.disk.stat().st_size, n * 512)
+        with self.disk.open('r+b') as f:
+            self.assertEqual(unpack_from('<B3xII', f.read(512), 450), (238, 1, 0xffffffff))
+            tables = []
+            for here, twin, start in ((1, n-1, 2), (n-1, 1, n-33)):
+                f.seek(here * 512)
+                h = f.read(92)
+                self.assertEqual(h[:8], b'EFI PART')
+                self.assertEqual(unpack_from('<I', h, 16)[0], crc32(h[:16] + bytes(4) + h[20:]))
+                self.assertEqual(unpack_from('<4Q', h, 24), (here, twin, 34, n-34))
+                f.seek(start * 512)
+                t = f.read(16384)
+                tables.append(t)
+                self.assertEqual(unpack_from('<QIII', h, 72), (start, 128, 128, crc32(t)))
+                self.assertEqual(len({h[56:72], t[16:32], t[144:160]}), 3)
+            self.assertEqual(*tables)
+            self.assertEqual(unpack_from('<QQ', t, 32), (2048, 2099199))
+            self.assertEqual(unpack_from('<QQ', t, 160), (2099200, 2099200 + 7999474319 - 1))
+            self.assertEqual(UUID(bytes_le=t[128:144]), UUID('0fc63daf-8483-4772-8e79-3d69d8477de4'))
+            self.assertIn(f'PARTUUID={UUID(bytes_le=t[144:160])} ', b.ROOT_OPTIONS)
+            f.seek(2099200 * 512 - 1)
+            f.write(b'!')
+        with self.assertRaisesRegex(ValueError, 'stale ESP'):
+            b.populate_root(self.d, b'x')
+
+    def test_root(self):
+        self.direct_disk()
+        with self.disk.open('r+b') as f:
+            f.seek(2099200 * 512)
+            f.write(b'root marker')
+        kernel = b'inert\x00kernel'
+        b.populate_root(self.d, kernel)
+        self.assertLess(self.disk.stat().st_blocks * 512, 64 << 20)
+        with self.disk.open('rb') as f:
+            f.seek(2099200 * 512)
+            self.assertEqual(f.read(11), b'root marker')
+        image = ('-i', 'nvme.raw@@1048576')
+        self.assertCountEqual(b.run(self.d, 'mdir', '-a', '-b', '-s', *image, '::/').splitlines(), [
+            b'::/EFI/', b'::/EFI/BOOT/', b'::/EFI/BOOT/BOOTX64.EFI', b'::/loader/',
+            b'::/loader/entries/', b'::/loader/entries/arch.conf', b'::/loader/loader.conf',
+            b'::/vmlinuz-linux'])
+        self.assertEqual(b.run(self.d, 'mtype', *image, '::/vmlinuz-linux'), kernel)
+        self.assertEqual(b.run(self.d, 'mtype', *image, '::/loader/entries/arch.conf'),
+                         b'title Arch Linux\nlinux /vmlinuz-linux\n'
+                         b'options root=PARTUUID=587e3ae9-3423-4db2-ab6c-12015391a569 '
+                         b'rootfstype=btrfs ro rootflags=subvol=@ rootwait=5 '
+                         b'console=ttyS0,115200 loglevel=7 panic=1 noapic '
+                         b'systemd.log_target=console systemd.log_color=0\n')
+        with self.assertRaisesRegex(ValueError, 'stale ESP'):
+            b.populate_root(self.d, kernel)
+
+    def test_payload_controls(self):
+        with self.assertRaises(TypeError):
+            b.populate(self.d, b'a')
+        for bad in (None, 'a', bytearray(b'a'), b'', bytes((90 << 20) + 1)):
+            with self.assertRaisesRegex(ValueError, 'invalid boot payloads'):
+                b.populate_root(self.d, bad)
+            with self.assertRaisesRegex(ValueError, 'invalid boot payloads'):
+                b.populate(self.d, b'a', bad)
 
     def test_targets(self):
         with self.assertRaises(FileExistsError):

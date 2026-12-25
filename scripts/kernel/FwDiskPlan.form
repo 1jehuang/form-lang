@@ -1,0 +1,125 @@
+import Virtual
+import Words
+import Frame
+# UEFI 2.11 x64 §§4.4, 7.3.6-7, 13.9.1. Only the common media prefix.
+layout FwBoot at 152 where query : 8; reserved : 8; notify : 8; locate : 8
+layout FwIo where revision : 8; media : 8; reset : 8; read : 8
+layout FwMedia where id : 4; removable : 1; present : 1; partition : 1; ro : 1; cache : 1; gap : 1; extra : 1; unused : 1; block : 4; align : 4; pad : 4; last : 8
+layout FwWork where io : 8; id : 8; guid : 8; tail : 8; length : 8; slot : 8; handles : 8
+theorem fwLaw_Boot_query : At FwBoot_query 152 := by rfl
+theorem fwLaw_Boot_locate : At FwBoot_locate 176 := by rfl
+theorem fwLaw_Io_media : At FwIo_media 8 := by rfl
+theorem fwLaw_Io_read : At FwIo_read 24 := by rfl
+theorem fwLaw_Media_id : At FwMedia_id 0 := by rfl
+theorem fwLaw_Media_removable : At FwMedia_removable 4 := by rfl
+theorem fwLaw_Media_present : At FwMedia_present 5 := by rfl
+theorem fwLaw_Media_partition : At FwMedia_partition 6 := by rfl
+theorem fwLaw_Media_block : At FwMedia_block 12 := by rfl
+theorem fwLaw_Media_align : At FwMedia_align 16 := by rfl
+theorem fwLaw_Media_last : At FwMedia_last 24 := by rfl
+theorem fwLaw_Work_io : At FwWork_io 0 := by rfl
+theorem fwLaw_Work_id : At FwWork_id 8 := by rfl
+theorem fwLaw_Work_guid : At FwWork_guid 16 := by rfl
+theorem fwLaw_Work_tail : At FwWork_tail 24 := by rfl
+theorem fwLaw_Work_length : At FwWork_length 32 := by rfl
+theorem fwLaw_Work_slot : At FwWork_slot 40 := by rfl
+theorem fwLaw_Work_handles : At FwWork_handles 48 := by rfl
+
+def Plan_fwMatch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let aligned := fun (v : V) (ok : R) => eq v z bad (eq (band v (lit 0x7)) z ok bad);
+  let shape := fun (m : V) =>
+    let alignment := read32 m (lit 0x10) (fun (a : V) => lt (lit 0x1000) a bad
+      (eq (band (sat a one) a) z (ret m) bad));
+    let last := read64 m (lit 0x18) (fun (v : V) =>
+      lt v (lit 0x7ff) bad (lt (lit 0x7ffffffffffff) v bad
+        (eq (band v (lit 0x7)) (lit 0x7) alignment bad)));
+    let block := read32 m (lit 0xc) (fun (v : V) => eq v (lit 0x200) last bad);
+    let flag := fun (off want : V) (ok : R) => read8 m off (fun (v : V) => eq v want ok bad);
+    aligned m (flag (lit 0x4) z (flag (lit 0x5) one (flag (lit 0x6) z block)));
+  aligned p (read64 p (lit 0x8) shape)
+
+def Plan_fwIdentify (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (eligible : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (boot ctx : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let w := plus ctx (lit 0x87000);
+  let buf := plus w (lit 0x30);
+  let cap := lit 0x200;
+  let length := lit 0x20;
+  let begin := fun (q : V) => read64 w length (fun (n : V) => lt cap n bad
+    (eq (band n (lit 0x7)) z (scan ctx w q buf n z) bad));
+  let list := fun (f q : V) => invoke f (lit 0x2) (plus w (lit 0x10)) z (plus w length) buf
+    (fun (s : V) => eq s z (begin q) bad);
+  let locate := fun (f q : V) => write64 w (lit 0x10) (lit 0x11d26459964e5b21)
+    (write64 w (lit 0x18) (lit 0x3b7269c9a000398e) (write64 w length cap (list f q)));
+  write64 w z z (read64 boot (lit 0xb0) (fun (f : V) => eq f z bad
+    (read64 boot (lit 0x98) (fun (q : V) => eq q z bad (locate f q)))))
+
+def Plan_fwIdentify_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (eligible : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (ctx w query buf n chosen : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let eight := lit 0x8;
+  let publish := fun (size id : V) => write64 ctx z size (write64 ctx eight z
+    (write64 ctx (lit 0x10) size (write64 w eight id (write64 w z chosen (ret one)))));
+  let finish := eq chosen z bad (read64 chosen (lit 0x18) (fun (f : V) => eq f z bad
+    (eligible chosen (fun (m : V) => eq m z bad
+      (read64 m (lit 0x18) (fun (last : V) =>
+        read32 m z (publish (shl (plus last one) (lit 0x9)))))))));
+  let next := fun (p : V) => scan ctx w query (plus buf eight) (sat n eight) p;
+  let select := fun (p : V) => eq p z bad (eligible p (fun (m : V) =>
+    eq m z (next chosen) (eq chosen z (next p) bad)));
+  let slot := lit 0x28;
+  let probe := fun (h : V) => write64 w slot z
+    (invoke query h (plus w (lit 0x10)) (plus w slot) z z
+      (fun (s : V) => eq s z (read64 w slot select) bad));
+  eq n z finish (read64 buf z (fun (h : V) => eq h z bad (probe h)))
+
+def Plan_fwRead (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (eligible : V -> (V -> R) -> R)
+    (ctx lba bytes page : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let w := plus ctx (lit 0x87000);
+  let transfer := fun (p id : V) => read64 p (lit 0x18) (fun (f : V) => eq f z bad
+    (invoke f p id lba bytes page (fun (s : V) => eq s z (ret one) bad)));
+  let identity := fun (p m : V) => read64 w (lit 0x8) (fun (id : V) =>
+    read32 m z (fun (v : V) => eq id v (transfer p id) bad));
+  let current := fun (p m : V) => eq m z bad (read64 m (lit 0x18) (fun (last : V) =>
+    let count := plus last one;
+    let shift := lit 0x9;
+    read64 ctx (lit 0x10) (fun (size : V) => eq size (shl count shift)
+      (lt (sat count (shr bytes shift)) lba bad (identity p m)) bad)));
+  let saved := read64 w z (fun (p : V) => eligible p (current p));
+  let check := fun (off : V) => eq page (plus ctx off) saved bad;
+  eq bytes (lit 0x1000) (check (lit 0x85000))
+    (eq bytes (lit 0x10000) (check (lit 0xb0000)) bad)

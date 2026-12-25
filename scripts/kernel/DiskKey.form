@@ -1,0 +1,258 @@
+import DiskKeyPlan
+system implements EfiProfile
+# Stable EfiText buffer, low reservation. Consume GUID only on status 1.
+proc dtNib c
+if c < 48 goto bad
+if c < 58 goto digit
+c = c | 32
+if c < 97 goto bad
+if c > 102 goto bad
+c = c - 87
+return c
+digit:
+c = c - 48
+return c
+bad:
+return 16
+end
+
+proc dtGuid p dst
+local i a b j q
+i = 0
+loop:
+if i == 16 goto done
+if i == 4 goto dash
+if i == 6 goto dash
+if i == 8 goto dash
+if i != 10 goto pair
+dash:
+a = load8 p
+if a != 45 goto bad
+p = p + 1
+pair:
+a = load8 p
+a = call dtNib a
+if a == 16 goto bad
+b = load8 p 1
+b = call dtNib b
+if b == 16 goto bad
+a = a << 4
+a = a | b
+j = i
+if i >= 8 goto emit
+j = i ^ 1
+if i >= 4 goto emit
+j = i ^ 3
+emit:
+q = dst + j
+store8 q a
+p = p + 2
+i = i + 1
+goto loop
+done:
+return 1
+bad:
+return 17
+end
+
+# Bits: root 1, type 2, ro 4, flags 8, invalid 16.
+proc dtTag p n
+local x
+# root=PARTUUID=
+if n != 50 goto skip0
+x = load64 p 0
+if x != 0x5241503d746f6f72 goto skip0
+x = load32 p 8
+if x != 0x49555554 goto skip0
+x = load16 p 12
+if x != 0x3d44 goto skip0
+return 1
+skip0:
+# root=
+if n < 5 goto skip1
+x = load32 p 0
+if x != 0x746f6f72 goto skip1
+x = load8 p 4
+if x != 0x3d goto skip1
+return 17
+skip1:
+x = call dtFsType p n
+return x
+end
+
+proc dtFsType p n
+local x
+# rootfstype=btrfs
+if n != 16 goto skip2
+x = load64 p 0
+if x != 0x79747366746f6f72 goto skip2
+x = load64 p 8
+if x != 0x73667274623d6570 goto skip2
+return 2
+skip2:
+# rootfstype=
+if n < 11 goto skip3
+x = load64 p 0
+if x != 0x79747366746f6f72 goto skip3
+x = load16 p 8
+if x != 0x6570 goto skip3
+x = load8 p 10
+if x != 0x3d goto skip3
+return 16
+skip3:
+x = call dtFlags p n
+return x
+end
+
+proc dtFlags p n
+local x
+# rootflags=subvol=@
+if n != 18 goto skip4
+x = load64 p 0
+if x != 0x67616c66746f6f72 goto skip4
+x = load64 p 8
+if x != 0x6c6f766275733d73 goto skip4
+x = load16 p 16
+if x != 0x403d goto skip4
+return 8
+skip4:
+# rootflags=
+if n < 10 goto skip5
+x = load64 p 0
+if x != 0x67616c66746f6f72 goto skip5
+x = load16 p 8
+if x != 0x3d73 goto skip5
+return 16
+skip5:
+x = call dtReadOnly p n
+return x
+end
+
+proc dtReadOnly p n
+local x
+# ro
+if n != 2 goto skip6
+x = load16 p 0
+if x != 0x6f72 goto skip6
+return 4
+skip6:
+# rw
+if n != 2 goto skip7
+x = load16 p 0
+if x != 0x7772 goto skip7
+return 16
+skip7:
+x = call dtInit p n
+return x
+end
+
+proc dtInit p n
+local x
+# init=
+if n < 5 goto skip8
+x = load32 p 0
+if x != 0x74696e69 goto skip8
+x = load8 p 4
+if x != 0x3d goto skip8
+return 16
+skip8:
+# rdinit=
+if n < 7 goto skip9
+x = load32 p 0
+if x != 0x6e696472 goto skip9
+x = load16 p 4
+if x != 0x7469 goto skip9
+x = load8 p 6
+if x != 0x3d goto skip9
+return 16
+skip9:
+# initrd=
+if n < 7 goto skip10
+x = load32 p 0
+if x != 0x74696e69 goto skip10
+x = load16 p 4
+if x != 0x6472 goto skip10
+x = load8 p 6
+if x != 0x3d goto skip10
+return 16
+skip10:
+x = call dtOther p n
+return x
+end
+
+proc dtOther p n
+local x
+# --
+if n != 2 goto skip11
+x = load16 p 0
+if x != 0x2d2d goto skip11
+return 16
+skip11:
+# ro=
+if n < 3 goto skip12
+x = load16 p 0
+if x != 0x6f72 goto skip12
+x = load8 p 2
+if x != 0x3d goto skip12
+return 16
+skip12:
+# rw=
+if n < 3 goto skip13
+x = load16 p 0
+if x != 0x7772 goto skip13
+x = load8 p 2
+if x != 0x3d goto skip13
+return 16
+skip13:
+return 0
+end
+
+proc dtApply base p n seen
+local tag x dst
+tag = call dtTag p n
+x = tag & seen
+if x != 0 goto duplicate
+if tag != 1 goto finish
+p = p + 14
+dst = base + 512
+tag = call dtGuid p dst
+finish:
+x = seen | tag
+return x
+duplicate:
+seen = seen | tag
+x = seen | 16
+return x
+end
+
+proc dtKey base
+local p start seen c n
+p = base + 1024
+start = p
+seen = 0
+loop:
+n = base + 3072
+if p >= n goto bad
+c = load8 p
+if c == 0 goto token
+if c == 32 goto token
+if c == 9 goto token
+p = p + 1
+goto loop
+token:
+n = p - start
+seen = call dtApply base start n seen
+if c == 0 goto done
+p = p + 1
+start = p
+goto loop
+done:
+n = seen & 1
+if n == 0 goto absent
+if seen != 15 goto bad
+return 1
+absent:
+return 0
+bad:
+return 2
+end

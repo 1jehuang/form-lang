@@ -1,0 +1,186 @@
+import DiskPackPlan
+system implements EfiProfile
+# Low, disjoint stable catalog, payload and output regions. Index contains
+# validated sorted rows with canonical printable paths. Discard on failure.
+proc dtHex x
+local n a b
+n = 8
+a = 0
+loop:
+b = x & 15
+if b < 10 goto digit
+b = b + 39
+digit:
+b = b + 48
+a = a << 8
+a = a | b
+x = x >> 4
+n = n - 1
+if n != 0 goto loop
+return a
+end
+
+proc dtHeader p ino mode links size names
+local v
+store32 p 0x37303730
+store16 p 0x3130 4
+v = call dtHex ino
+store64 p v 6
+v = call dtHex mode
+store64 p v 14
+store64 p 0x3030303030303030 22
+store64 p 0x3030303030303030 30
+v = call dtHex links
+store64 p v 38
+store64 p 0x3030303030303030 46
+v = call dtHex size
+store64 p v 54
+store64 p 0x3030303030303030 62
+store64 p 0x3030303030303030 70
+store64 p 0x3030303030303030 78
+store64 p 0x3030303030303030 86
+v = call dtHex names
+store64 p v 94
+store64 p 0x3030303030303030 102
+return 1
+end
+
+proc dtPad p n
+loop:
+if n == 0 goto done
+store8 p 0
+p = p + 1
+n = n - 1
+goto loop
+done:
+return 1
+end
+
+# Regular permissions must agree with content.
+proc dtMode mode src n
+local x
+if mode == 0xa1ff goto link
+if mode == 0x41ed goto dir
+if mode == 0x81ed goto file
+if mode != 0x81a4 goto bad
+file:
+if n < 2 goto plain
+x = load16 src
+if x == 0x2123 goto executable
+if n < 4 goto plain
+x = load32 src
+if x == 0x464c457f goto executable
+plain:
+if mode != 0x81a4 goto bad
+return 0x81a4
+executable:
+if mode != 0x81ed goto bad
+return 0x81ed
+link:
+if n < 1 goto bad
+if n > 4095 goto bad
+return 0xa1ff
+dir:
+if n == 0 goto directory
+bad:
+return 0
+directory:
+return 0x41ed
+end
+
+proc dtRecord p room ino row src n
+local len head body total mode links q r k path
+len = load64 row DtpRow_path
+if len == 0 goto bad
+if len > 4094 goto bad
+len = len + 1
+head = len + 113
+head = head & 0xfffffffc
+body = n + 3
+body = body & 0xfffffffc
+total = head + body
+if total > room goto bad
+mode = load64 row DtpRow_mode
+mode = call dtMode mode src n
+if mode == 0 goto bad
+links = 1
+if mode != 0x41ed goto emit
+links = 2
+emit:
+call dtHeader p ino mode links n len
+q = p + 110
+path = row + 512
+call efiCopy q path len
+r = q + len
+k = head - 110
+k = k - len
+call dtPad r k
+q = p + head
+call efiCopy q src n
+r = q + n
+k = body - n
+call dtPad r k
+return total
+bad:
+return 0
+end
+
+proc dtItem h p room ino row
+local x base used src n stop
+x = load64 row DtpRow_flags
+if x != 7 goto bad
+x = load64 row DtpRow_raw
+if x == 0 goto bad
+if x > 255 goto bad
+base = load64 h DtpCat_base
+used = load64 h DtpCat_used
+if used > 0x4000000 goto bad
+stop = base + used
+if stop < base goto bad
+src = load64 row DtpRow_src
+if src < base goto bad
+if src > stop goto bad
+x = stop - src
+n = load64 row DtpRow_bytes
+if n > x goto bad
+x = call dtRecord p room ino row src n
+return x
+bad:
+return 0
+end
+
+proc dtPack h dst cap
+local count i off p q row room n total
+count = load64 h DtpCat_count
+if count == 0 goto bad
+if count > 128 goto bad
+if cap > 0x4000000 goto bad
+i = 0
+off = 0
+loop:
+p = dst + off
+i = i + 1
+if i > count goto finish
+q = i << 3
+q = h + q
+row = load64 q 4088
+room = cap - off
+n = call dtItem h p room i row
+if n == 0 goto bad
+off = off + n
+goto loop
+finish:
+total = off + 635
+total = total & 0xfffffe00
+if total > cap goto bad
+call dtHeader p i 0 1 0 11
+store64 p 0x2152454c49415254 110
+store16 p 0x2121 118
+q = p + 120
+n = total - off
+n = n - 120
+call dtPad q n
+return total
+bad:
+return 0
+end

@@ -19,25 +19,35 @@ _DIGEST = '08a90dd9953adf1e8da62c8c71505e35bba1e1f107bf5c3fd0fef115055d0035'
 CMDLINE = 'console=ttyS0,115200 loglevel=7 rdinit=/init panic=1 noapic'
 NVME = ('-drive', 'file=nvme.raw,format=raw,if=none,id=boot,snapshot=on',
         '-device', 'nvme,drive=boot,serial=FORMTCG,bootindex=1,bus=pcie.0,addr=0x5')
+VIRTIO = (*NVME[:-1], 'virtio-blk-pci,drive=boot,bootindex=1,bus=pcie.0,addr=0x5')
+ROOT_OPTIONS = ('root=PARTUUID=587e3ae9-3423-4db2-ab6c-12015391a569 rootfstype=btrfs ro '
+                'rootflags=subvol=@ rootwait=5 console=ttyS0,115200 loglevel=7 panic=1 noapic '
+                'systemd.log_target=console systemd.log_color=0')
 ROOT_BYTES = 256 << 20
 
 
-def _layout():
+def _layout(*, direct=False):
     # Primary & backup tables each have 128 slots of 128 bytes.
     first = 2048
-    count = 96 * 2048
+    count = 2097152 if direct else 96 * 2048
     root = first + count
-    sectors = ROOT_BYTES // 512
-    n = count + sectors + 4096
+    if direct:
+        n = 8001573552
+        sectors = n - 33 - root  # UEFI 2.11 GPT: last usable LBA inclusive.
+        kind = UUID("0fc63daf-8483-4772-8e79-3d69d8477de4")
+    else:
+        sectors = ROOT_BYTES // 512
+        n = count + sectors + 4096
+        kind = UUID("4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709")
     mbr = bytearray(512)
-    mbr[446:462] = pack('<B3sB3sII', 0, b'\0\x02\0', 0xee, b'\xff'*3, 1, n-1)
+    mbr[446:462] = pack('<B3sB3sII', 0, b'\0\x02\0', 0xee, b'\xff'*3, 1, min(n-1, 0xffffffff))
     mbr[510:] = b'\x55\xaa'
     table = bytearray(128 * 128)
     table[:128] = pack('<16s16sQQQ72s', UUID('C12A7328-F81F-11D2-BA4B-00A0C93EC93B').bytes_le,
                        UUID('f4983a21-084f-48c1-8f77-1110bb2bcae4').bytes_le,
                        first, first + count - 1, 0, 'FORM'.encode('utf-16-le'))
 
-    table[128:256] = pack('<16s16sQQQ72s', UUID('4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709').bytes_le,
+    table[128:256] = pack('<16s16sQQQ72s', kind.bytes_le,
                           UUID('587e3ae9-3423-4db2-ab6c-12015391a569').bytes_le,
                           root, root + sectors - 1, 0, 'root'.encode('utf-16-le'))
 
@@ -60,15 +70,18 @@ def _directory(d):
     return d
 
 
-def _gpt(disk):
+def _gpt(disk, *, direct=False):
     if disk.name != 'nvme.raw':
         raise ValueError('unexpected guest disk name')
-    first, count, size, primary, backup = _layout()
+    first, count, size, primary, backup = _layout(direct=direct)
     with (_directory(disk.parent) / disk.name).open('xb') as f:
-        f.truncate(size)
+        os.ftruncate(f.fileno(), size)
         f.write(primary)
         f.seek(size - len(backup))
         f.write(backup)
+        f.flush()
+        if direct and os.fstat(f.fileno()).st_blocks * 512 > 16 << 20:
+            raise ValueError("expected sparse GPT")
     return first, count
 
 
@@ -85,8 +98,19 @@ def populate(d: Path, kernel: bytes, initrd: bytes) -> None:
     if (not all(type(x) is bytes and x for x in (kernel, initrd)) or
             len(kernel) + len(initrd) > 90 << 20):
         raise ValueError('invalid boot payloads')
+    _populate(d, kernel, initrd)
+
+
+def populate_root(d: Path, kernel: bytes) -> None:
+    """Write a direct root entry in an exclusively owned guest directory."""
+    if type(kernel) is not bytes or not kernel or len(kernel) > 90 << 20:
+        raise ValueError('invalid boot payloads')
+    _populate(d, kernel, None)
+
+
+def _populate(d: Path, kernel: bytes, initrd: bytes | None) -> None:
     d = _directory(d)
-    first, count, size, primary, backup = _layout()
+    first, count, size, primary, backup = _layout(direct=initrd is None)
     with _regular(d / 'nvme.raw', 'r+b') as disk:
         if (disk.seek(0, 2) != size or disk.seek(0) != 0 or
                 disk.read(first * 512) != primary.ljust(first * 512, b'\0') or
@@ -102,15 +126,19 @@ def populate(d: Path, kernel: bytes, initrd: bytes) -> None:
             loader = src.read(2 << 20)
             if src.read(1) or sha256(loader).hexdigest() != _DIGEST:
                 raise ValueError('unexpected systemd-boot build')
+        entry = 'title Arch Linux\nlinux /vmlinuz-linux\n'
+        if initrd is None:
+            entry += f'options {ROOT_OPTIONS}\n'
+        else:
+            entry += f'initrd /initramfs-linux.img\noptions {CMDLINE}\n'
         files = {
             'EFI/BOOT/BOOTX64.EFI': loader,
             'loader/loader.conf': b'default arch.conf\ntimeout 0\neditor no\n',
-            'loader/entries/arch.conf': (
-                'title Arch Linux\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\n'
-                f'options {CMDLINE}\n').encode('ascii'),
+            'loader/entries/arch.conf': entry.encode('ascii'),
             'vmlinuz-linux': kernel,
-            'initramfs-linux.img': initrd,
         }
+        if initrd is not None:
+            files['initramfs-linux.img'] = initrd
         # Empty HOME for mtools. Fixed relative path inside the exclusive guest directory.
         home = d / 'bls-home'
         home.mkdir(mode=0o700)

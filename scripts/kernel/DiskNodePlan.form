@@ -1,0 +1,146 @@
+import Words
+
+def dtLimit : W64 := 0x4000000
+def dtRows : W64 := 0x80
+def dtFence : W64 := 0xffffffffffffff00
+theorem dtLimitAt : WSame dtLimit 0x4000000 := wSelf 0x4000000
+theorem dtRowsAt : WSame dtRows 0x80 := wSelf 0x80
+theorem dtFenceAt : WSame dtFence 0xffffffffffffff00 := wSelf 0xffffffffffffff00
+
+def Plan_dtComplete (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (h s : V) : R :=
+  let z := lit 0x0;
+  let yes := ret (lit 0x1);
+  let no := ret z;
+  let root := read64 h (lit 0x18) (fun (flags : V) => eq flags (lit 0x3) yes no);
+  read64 h (lit 0x20) (fun (row : V) => eq row z root
+    (read64 row (lit 0x38) (fun (flags : V) => eq flags (lit 0x1)
+      (read64 row (lit 0x28) (fun (size : V) => read64 s (lit 0x48) (fun (covered : V) =>
+        eq covered size yes no))) no)))
+
+def Plan_dtReserve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (h s inode mode size : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let publish := fun (count used base : V) =>
+    let row := plus h (plus (shl count (lit 0xd)) (lit 0x2000));
+    let dst := plus base used;
+    let finish := write64 h (lit 0x10) (plus used size)
+      (write64 h (lit 0x20) row (write64 h z (plus count one) (ret one)));
+    let cursor := write64 s (lit 0x10) dst
+      (write64 s (lit 0x40) size (write64 s (lit 0x48) z finish));
+    write64 row z inode (write64 row (lit 0x20) mode
+      (write64 row (lit 0x28) size (write64 row (lit 0x30) dst cursor)));
+  read64 h z (fun (count : V) => lt count (lit dtRows)
+    (read64 h (lit 0x10) (fun (used : V) => lt (lit dtLimit) used no
+      (lt (sat (lit dtLimit) used) size no (read64 h (lit 0x8) (publish count used))))) no)
+
+def Plan_dtNode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (complete : V -> V -> (V -> R) -> R)
+    (reserve : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (h s inode p n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let dir := lit 0x41ed;
+  let mark := write64 h (lit 0x18) one (write64 h (lit 0x20) z (ret one));
+  let root := fun (mode row : V) => eq mode dir (eq row z
+    (read64 h z (fun (count : V) => eq count z
+      (read64 h (lit 0x18) (fun (flags : V) => eq flags z mark no)) no)) no) no;
+  let allocate := fun (mode : V) =>
+    let commit := fun (size : V) => reserve h s inode mode size (fun (ok : V) => ret ok);
+    let file := read64 p (lit 0x10) commit;
+    let link := read64 p (lit 0x10) (fun (size : V) => eq size z no
+      (lt (lit 0xfff) size no (read64 p (lit 0x18) (fun (bytes : V) =>
+        eq bytes (plus size one) (commit size) no))));
+    let regular := eq mode (lit 0x81ed) file (eq mode (lit 0x81a4) file no);
+    eq mode dir (commit z) (eq mode (lit 0xa1ff) link regular);
+  let next := fun (mode row : V) =>
+    let start := allocate mode;
+    let ordered := eq row z start (read64 row z (fun (prev : V) => lt prev inode start no));
+    lt inode (lit 0x101) no (lt inode (lit dtFence)
+      (complete h s (fun (closed : V) => eq closed one ordered no)) no);
+  let dispatch := read32 p (lit 0x34) (fun (mode : V) => read64 h (lit 0x20) (fun (row : V) =>
+    eq inode (lit 0x100) (root mode row) (next mode row)));
+  let device := read64 p (lit 0x38) (fun (dev : V) => eq dev z dispatch no);
+  let owner := read64 p (lit 0x2c) (fun (ids : V) => eq ids z device no);
+  eq n (lit 0xa0) (read32 p (lit 0x28) (fun (links : V) => eq links one owner no)) no
+
+def Plan_dtText (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> R)
+    (p n : V) : R :=
+  jump p n
+
+def Plan_dtText_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> R)
+    (p n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  read8 p z (fun (byte : V) => eq n z (eq byte z (ret one) no)
+    (lt byte (lit 0x20) no (lt (lit 0x7e) byte no (jump (plus p one) (sat n one)))))
+
+def Plan_dtLink (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (text : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (s off p n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let cursor := lit 0x48;
+  let check := fun (size : V) =>
+    let stored := plus size one;
+    let src := plus p (lit 0x15);
+    let publish := read64 s (lit 0x10) (fun (dst : V) => copy dst src size
+      (fun (ignored : V) => write64 s cursor size (ret one)));
+    let valid := text src size (fun (ok : V) => eq ok one publish no);
+    let inlineItem := read8 p (lit 0x14) (fun (kind : V) => eq kind z valid no);
+    let plain := read32 p (lit 0x10) (fun (encoding : V) => eq encoding z inlineItem no);
+    eq n (plus stored (lit 0x15))
+      (read64 p (lit 0x8) (fun (ram : V) => eq ram stored plain no)) no;
+  eq off z (read64 s cursor (fun (covered : V) => eq covered z
+    (read64 s (lit 0x40) check) no)) no
+
+def Plan_dtData (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (extent : V -> V -> V -> V -> (V -> R) -> R)
+    (link : V -> V -> V -> V -> (V -> R) -> R)
+    (h s inode off p n : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let transfer := extent s off p n (fun (ok : V) => ret ok);
+  let regular := fun (mode : V) => eq mode (lit 0xa1ff)
+    (link s off p n (fun (ok : V) => ret ok))
+    (eq mode (lit 0x81ed) transfer (eq mode (lit 0x81a4) transfer no));
+  read64 h (lit 0x20) (fun (row : V) => eq row z no
+    (read64 row z (fun (actual : V) => eq actual inode
+      (read64 row (lit 0x38) (fun (flags : V) => eq flags (lit 0x1)
+        (read64 row (lit 0x20) regular) no)) no)))

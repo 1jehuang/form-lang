@@ -1,0 +1,130 @@
+import Words
+
+# Catalog starts after the last checksum tuple. Even the two whole MiB
+# wiped at startup end below the high arena boundary (ctx=base+0x11000).
+theorem treeSumNoCarry : WSame (wAnd 0x8600000 0x100000) 0x0 := wSelf 0x0
+theorem treeCatalogNoCarry : WSame (wAnd 0x8811000 0x200000) 0x0 := wSelf 0x0
+theorem treeFirstFree : WSame (wOr 0x8600000 0x100000) 0x8700000 := wSelf 0x8700000
+theorem treeCatalogEnd : WSame (wOr 0x8811000 0x200000) 0x8a11000 := wSelf 0x8a11000
+
+def DtAnchor (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (h selected key p n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let five := lit 0x5;
+  let eight := lit 0x8;
+  let no := ret z;
+  let yes := ret one;
+  let check := fun (kind : V) =>
+    let pair := fun (seq id off prior : V) =>
+      let front := eq id five (eq off selected (eq prior z
+        (write64 h (lit 0x30) seq (write64 h (lit 0x28) one yes)) no) no) no;
+      let mirror := read64 h (lit 0x30) (fun (prev : V) =>
+        eq prev seq (write64 h (lit 0x28) (lit 0x3) yes) no);
+      eq kind (lit 0x90) (eq id selected (eq off five (eq prior one mirror no) no) no) front;
+    let locate := read64 p eight (fun (seq : V) => lt seq (lit 0x2) no
+      (read64 key z (fun (id : V) => read64 key (lit 0x9) (fun (off : V) =>
+        read64 h (lit 0x28) (pair seq id off)))));
+    let name := read16 p (lit 0x10) (fun (size : V) => eq size one
+      (read8 p (lit 0x12) (fun (c : V) => eq c (lit 0x40) locate no)) no);
+    eq n (lit 0x13) (read64 p z (fun (dir : V) => eq dir (lit 0x100) name no)) no;
+  read8 key eight (fun (kind : V) => eq kind (lit 0x9c) (check kind)
+    (eq kind (lit 0x90) (check kind) yes))
+
+def DtVisit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (data : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (node : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (peer : V -> V -> V -> V -> (V -> R) -> R)
+    (ref : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (h s key p n : V) : R :=
+  let z := lit 0x0;
+  let skip := ret (lit 0x1);
+  let bad := ret z;
+  let take := fun (id kind off phase : V) =>
+    let dir := eq phase z skip (peer h key p n ret);
+    let inode := eq kind (lit 0x1) (eq off z (node h s id p n ret) bad) bad;
+    let first := eq kind (lit 0xc) (ref h id off p n ret)
+      (eq kind (lit 0x6c) (data h s id off p n ret) inode);
+    eq kind (lit 0x54) dir (eq kind (lit 0x60) dir (eq phase z first skip));
+  read64 key z (fun (id : V) => read8 key (lit 0x8) (fun (kind : V) =>
+    read64 key (lit 0x9) (fun (off : V) => read64 h (lit 0x38) (take id kind off))))
+
+def DtEntry (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (item : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (anchor : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (visit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (s owner key p n : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let one := lit 0x1;
+  let normal := item s owner key p n ret;
+  let use := fun (h selected : V) =>
+    let check := anchor h selected key p n (fun (ok : V) => eq ok one normal no);
+    let root := read64 s (lit 0x80) (fun (phase : V) => eq phase z normal check);
+    eq owner one root (eq owner selected (visit h s key p n ret) no);
+  read64 s (lit 0xc0) (fun (h : V) => eq h z normal (read64 s (lit 0x78) (use h)))
+
+def DtLocate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (checks : V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ctx s h : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let ready := read64 h (lit 0x28) (fun (seen : V) => eq seen (lit 0x3)
+    (read64 s (lit 0x20) (fun (addr : V) => eq addr z no (checks ctx s ret))) no);
+  let accept := fun (next : R) (ok : V) => eq ok one next no;
+  let lookup := fun (addr gen level : V) =>
+    let root := walk ctx one addr gen level;
+    let again := write64 s (lit 0x80) one (root (accept ready));
+    root (accept (read64 s (lit 0x78) (fun (selected : V) => lt selected (lit 0x100) no again)));
+  let setup := write64 s (lit 0xc0) h (read64 ctx (lit 0x20) (fun (addr : V) =>
+    read64 ctx (lit 0x28) (fun (gen : V) => read64 ctx (lit 0x30) (lookup addr gen))));
+  read64 ctx (lit 0x38) (fun (size : V) => eq size (lit 0x4000) setup no)
+
+def DtTree (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> (V -> R) -> R)
+    (complete : V -> V -> (V -> R) -> R)
+    (locate : V -> V -> V -> (V -> R) -> R)
+    (order : V -> (V -> R) -> R)
+    (pack : V -> V -> V -> (V -> R) -> R)
+    (base ctx len : V) : R :=
+  let one := lit 0x1;
+  let h := plus ctx (lit 0x8800000);
+  let s := plus ctx (lit 0x34000);
+  let step := fun (e : V) (next : R) (ok : V) => eq ok one next (ret e);
+  let index := step (lit 0x52);
+  let content := step (lit 0x53);
+  let names := step (lit 0x54);
+  let emit := pack h (plus base (lit 0x111000)) len (fun (size : V) =>
+    eq size len (ret (lit 0x2)) (ret (lit 0x55)));
+  let visit := fun (addr gen level owner : V) =>
+    let pass := walk ctx owner addr gen level;
+    let check := pass (names (order h (names emit)));
+    let finish := complete h s (content (write64 h (lit 0x38) one check));
+    pass (content finish);
+  let data := read64 s (lit 0x20) (fun (addr : V) => read64 s (lit 0x28) (fun (gen : V) =>
+    read64 s (lit 0x30) (fun (level : V) => read64 s (lit 0x78) (visit addr gen level))));
+  let start := write64 h (lit 0x8) (plus base (lit 0x4200000)) (locate ctx s h (index data));
+  wipe h (index (wipe (plus h (lit 0x100000)) (index start)))

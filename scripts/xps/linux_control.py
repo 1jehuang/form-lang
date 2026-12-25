@@ -10,10 +10,10 @@ import time
 
 if __package__:
     from .guest_build import run
-    from .boot_volume import CMDLINE as _CMDLINE, NVME, _gpt, populate
+    from .boot_volume import CMDLINE as _CMDLINE, NVME, ROOT_OPTIONS, VIRTIO, _gpt, populate
 else:
     from guest_build import run
-    from boot_volume import CMDLINE as _CMDLINE, NVME, _gpt, populate
+    from boot_volume import CMDLINE as _CMDLINE, NVME, ROOT_OPTIONS, VIRTIO, _gpt, populate
 
 _LIMIT = 64 << 20
 _KERNEL = Path('/usr/lib/modules') / os.uname().release / 'vmlinuz'
@@ -165,35 +165,59 @@ def _paired(work, carrier, expanded):
 
 def boot(kernel: Path, initrd: bytes, work: Path, *, expanded=None) -> bytes:
     """Boot only a plain archive or the exact paired, reproducible carrier."""
-    if kernel != _KERNEL or kernel.is_symlink() or not kernel.is_file():
-        raise ValueError(f'expected installed {_KERNEL}')
     if expanded is None:
         _plain(initrd)
     elif not _paired(work, initrd, expanded):
         raise ValueError('different compressed boot fixture')
+    return _launch(kernel, work, initrd, None)
+
+
+def boot_root(kernel, work, tree):
+    """No initramfs. This Linux package has built-in virtio-blk and Btrfs."""
+    return _launch(kernel, work, None, tree)
+
+
+def _boot_evidence(output, direct):
+    if (b'BdsDxe: starting Boot' not in output or b'efi: EFI v' not in output or
+            b'Linux version ' + os.uname().release.encode() + b' ' not in output):
+        raise RuntimeError('missing matching Linux version or EFI evidence')
+    if direct:
+        required = (b'/Pci(0x5,0x0)', b'Kernel command line: ' + ROOT_OPTIONS.encode(),
+                    b'BTRFS info (device vda2):', b'VFS: Mounted root (btrfs filesystem) readonly',
+                    b'Run /sbin/init as init process')
+        if (not all(row in output for row in required) or b'Freeing initrd memory:' in output or
+                b'Run /init as init process' in output):
+            raise RuntimeError('missing direct Btrfs /sbin/init evidence')
+    else:
+        entry = b'Kernel command line: initrd=\\initramfs-linux.img ' + _CMDLINE.encode()
+        if (b'/NVMe(' not in output or entry not in output or b'Freeing initrd memory:' not in output
+                or b'Run /init as init process' not in output):
+            raise RuntimeError('missing NVMe, boot entry, ramdisk or /init evidence')
+
+
+def _launch(kernel, work, initrd, tree):
+    if kernel != _KERNEL or kernel.is_symlink() or not kernel.is_file():
+        raise ValueError(f'expected installed {_KERNEL}')
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         with kernel.open('rb') as source:
             image = source.read(_LIMIT + 1)
         if not image or len(image) > _LIMIT:
             raise ValueError('invalid kernel size')
-        _gpt(Path(tmp) / 'nvme.raw')
-        populate(Path(tmp), image, initrd)
+        if tree is None:
+            _gpt(Path(tmp) / 'nvme.raw')
+            populate(Path(tmp), image, initrd)
+        else:
+            tree.populate(Path(tmp), image)
         cmd = ['/usr/bin/qemu-system-x86_64', '-no-user-config', '-nodefaults',
                '-machine', 'q35', '-accel', 'tcg,thread=single', '-cpu', 'max',
                '-smp', '1', '-m', '512M', '-nic', 'none', '-display', 'none',
                '-monitor', 'none', '-serial', 'stdio', '-no-reboot',
-               '-bios', _OVMF, *NVME]
+               '-bios', _OVMF, *(NVME if tree is None else VIRTIO)]
         with subprocess.Popen(cmd, cwd=tmp, env={'LC_ALL': 'C', 'TMPDIR': tmp}, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE) as child:
             try:
                 output = _serial(child.stdout)
-                entry = b'Kernel command line: initrd=\\initramfs-linux.img ' + _CMDLINE.encode()
-                if (b'BdsDxe: starting Boot' not in output or b'/NVMe(' not in output
-                        or entry not in output or b'Freeing initrd memory:' not in output):
-                    raise RuntimeError('missing NVMe, boot entry or ramdisk evidence')
-                if (b'Linux version ' + os.uname().release.encode() + b' ' not in output
-                        or b'efi: EFI v' not in output or b'Run /init as init process' not in output):
-                    raise RuntimeError('missing matching Linux version, EFI or /init evidence')
+                _boot_evidence(output, tree is not None)
                 return output
             finally:
                 child.terminate()

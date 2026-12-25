@@ -195,11 +195,12 @@ def Plan_gptSelect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (distinct : V -> V -> V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> (V -> R) -> R)
     (zeroes : V -> V -> (V -> R) -> R)
-    (jump : V -> V -> V -> V -> V -> V -> R)
-    (a limit : V) : R :=
+    (jump : V -> V -> V -> V -> V -> V -> V -> R)
+    (a limit key : V) : R :=
   let z := lit 0x0;
-  jump a limit a (plus a (lit 0x4000)) z z
+  jump a limit key a (plus a (lit 0x4000)) z z
 
 def Plan_gptSelect_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -207,22 +208,28 @@ def Plan_gptSelect_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (distinct : V -> V -> V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> (V -> R) -> R)
     (zeroes : V -> V -> (V -> R) -> R)
-    (jump : V -> V -> V -> V -> V -> V -> R)
-    (a limit p stop root esp : V) : R :=
+    (jump : V -> V -> V -> V -> V -> V -> V -> R)
+    (a limit key p stop root esp : V) : R :=
   let z := lit 0x0;
   let bad := ret z;
   let stride := lit 0x80;
-  let advance := jump a limit (plus p stride) stop;
+  let advance := jump a limit key (plus p stride) stop;
   let skip := advance root esp;
   let unused := zeroes p stride (fun (ok : V) => eq ok z bad skip);
-  let aligned := fun (lo hi : V) =>
-    let mask := lit 0x7;
-    eq root z (eq (band lo mask) z (eq (band hi mask) mask (advance p esp) bad) bad) bad;
   let classify := fun (x y lo hi : V) =>
+    let mask := lit 0x7;
+    let install := eq root z (eq (band lo mask) z (advance p esp) bad) bad;
+    let autoRoot := eq (band hi mask) mask install bad;
+    let matching := same (plus p (lit 0x10)) key (lit 0x10)
+      (fun (ok : V) => eq ok (lit 0x1) install skip);
     let systemPart := eq x (lit 0x11d2f81fc12a7328)
       (eq y (lit 0x3bc93ec9a0004bba) (eq esp z (advance root p) bad) skip) skip;
-    eq x (lit 0x4db1e8cd4f68bce3) (eq y (lit 0x9b784f9cafbe796) (aligned lo hi) skip) systemPart;
+    let dataPart := eq x (lit 0x477284830fc63daf)
+      (eq y (lit 0xe47d47d8693d798e) (eq key z skip matching) skip) systemPart;
+    eq x (lit 0x4db1e8cd4f68bce3)
+      (eq y (lit 0x9b784f9cafbe796) (eq key z autoRoot matching) skip) dataPart;
   let occupied := fun (x y : V) =>
     read64 p (lit 0x20) (fun (lo : V) => read64 p (lit 0x28) (fun (hi : V) =>
     lt lo (lit 0x22) bad (lt hi lo bad (lt limit hi bad (
@@ -265,10 +272,10 @@ def Plan_rootPart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (header : V -> V -> V -> V -> V -> (V -> R) -> R)
     (protect : V -> V -> (V -> R) -> R)
-    (select : V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
     (tables : V -> V -> V -> V -> (V -> R) -> R)
     (window : V -> V -> V -> (V -> R) -> R)
-    (ctx : V) : R :=
+    (ctx key : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let bad := ret z;
@@ -286,7 +293,7 @@ def Plan_rootPart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let guard := fun (next : R) (ok : V) => eq ok z bad next;
   read64 ctx (lit 0x10) (fun (size : V) =>
   let last := sat (shr size sectorBits) one;
-  let choose := select a (sat last (lit 0x21)) publish;
+  let choose := select a (sat last (lit 0x21)) key publish;
   let arrays := tables h k a b (guard choose);
   let backup := header k last one (sat last (lit 0x20)) last (guard arrays);
   let primary := header h one last (lit 0x2) last (guard backup);

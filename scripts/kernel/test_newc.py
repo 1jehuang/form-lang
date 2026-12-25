@@ -53,10 +53,46 @@ class Newc(unittest.TestCase):
         cls.exe = cls.d / 'fixture'
         subprocess.run(['ld', '-o', cls.exe, *objects], check=True)
 
-    def translate(self, raw, expected=0):
-        result = subprocess.run([self.exe], input=raw, capture_output=True, timeout=5)
+    def translate(self, raw, expected=0, *, direct=False):
+        command = [self.exe, 'direct'] if direct else [self.exe]
+        result = subprocess.run(command, input=raw, capture_output=True, timeout=5)
         self.assertEqual(result.returncode, expected)
         return result.stdout
+
+    def test_direct_root(self):
+        root = entry(b'sbin/init', b'systemd')
+        self.translate(root + END, 1)
+        self.translate(INIT + END, 1, direct=True)
+        for other in (entry(b'sbin/inity'), entry(b'bin/init'), entry(b'sbin/init', mode=0o100644)):
+            self.translate(other + END, 1, direct=True)
+        for archive in (root + END, INIT + root + END, root + INIT + END):
+            output = self.translate(archive, direct=True)
+            argv, env = struct.unpack_from('<QQ', output, 64)
+            self.assertEqual(output[argv:argv+11], b'/sbin/init\0')
+            self.assertEqual(output[env:env+19], b'PATH=/bin:/usr/bin\0')
+        output = self.translate(root + INIT + END)
+        argv, = struct.unpack_from('<Q', output, 64)
+        self.assertEqual(output[argv:argv+6], b'/init\0')
+
+    def test_merged_usr(self):
+        # The image index still contains exactly the physical symlink and
+        # regular entries. The fixture separately checks the live argv[0].
+        link = entry(b'sbin', b'usr/bin', mode=0o120777)
+        target = entry(b'usr/bin/init', b'../lib/systemd/systemd', mode=0o120777)
+        target += entry(b'usr/lib/systemd/systemd', b'ELF')
+        for raw in (link + target, target + link, INIT + link + target):
+            result = self.translate(raw + END, direct=True)
+            self.assertNotIn(b'/sbin/init\0', result)
+        self.translate(link + target + END, 1)
+        for wrong in (entry(b'sbin', b'usr/bin'), entry(b'sbin', mode=0o40755),
+                      entry(b'sbin0', b'usr/bin', mode=0o120777)):
+            self.translate(wrong + target + END, 1, direct=True)
+
+    def test_device_modes(self):
+        # Even a permissive marker cannot relax the raw console's 0600.
+        # The fixture checks each resulting vnode (including null's 0666).
+        self.translate(INIT + entry(b'dev/console', mode=0o20666, major=5, minor=1)
+                       + entry(b'dev/null', mode=0o20000, major=1, minor=3) + END)
 
     def test_abi(self):
         raw = (entry(b'.', mode=0o40755, links=2) + entry(b'dev', mode=0o40755)
@@ -153,6 +189,12 @@ class Newc(unittest.TestCase):
         for peer in K.glob('*.form'):
             (self.d / peer.name).write_bytes(peer.read_bytes())
         for old, new, cut in [('x < 110', 'x < 109', 'record'), ('newcClear next x', 'newcClear next 0', 'record'),
+                              ('x != 2 goto record', 'x != 1 goto record', ''),
+                              ('0x696e692f6e696273', '0x696e692f6e696272', 'indexName'),
+                              ('if kind != 40960 goto publish', 'if kind == 40960 goto publish', 'indexName'),
+                              ('x != 0x6e696273 goto publish', 'x != 0x6e696272 goto publish', 'indexName'),
+                              ('store32 name 0x7469 8', 'store32 name 0x7469 7', None),
+                              ('x != 0x6e goto ready', 'x != 0x6f goto ready', None),
                               ('rdLink data len out', 'rdLink data len path', 'indexName'),
                               ('kind == 40960 goto admitted', 'kind == 32768 goto admitted', 'indexName'),
                               ('rdLink data len', 'rdLink data 1', 'indexName'),
@@ -176,6 +218,7 @@ class Newc(unittest.TestCase):
             r = subprocess.run([FORM, '--check', path], text=True, capture_output=True)
             self.assertNotEqual(r.returncode, 0)
             law = 'ArchFlow_newcBoot_' + cut if cut else 'ArchFlow_imageBoot'
+            if cut == '': law = 'ArchFlow_newcBoot'
             self.assertIn(law + ' failed', r.stderr + r.stdout)
 
 

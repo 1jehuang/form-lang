@@ -147,6 +147,44 @@ class Loader(unittest.TestCase):
         # A new digest is not a proof of the changed semantics. Each test
         # reaches the specified independent procedure or cut obligation.
         cases = [
+            ('EfiLoad', 'efiLoad', 'dtProbe boot base len status', 'dtProbe boot base len 0'),
+            ('DiskBoot', 'dtProbe', 'if ramdisk != 0 goto protocol', 'if ramdisk != 2 goto protocol'),
+            ('DiskKey', 'dtTag', 'if n != 50 goto skip0', 'if n != 49 goto skip0'),
+            ('FwDisk', 'fwRead', 'if id != x goto bad', 'if id == x goto bad'),
+            ('FwDisk', 'fwRead', 'if lba > x goto bad', 'if lba >= x goto bad'),
+            ('FwDisk', 'fwRead', 'id = bytes >> 9', 'id = bytes >> 10'),
+            ('FwDisk', 'fwRead', 'if fn != id goto bad', 'if fn == id goto bad'),
+            ('FwDisk', 'fwIdentify_scan', 'store64 ctx x 16', 'store64 ctx x 8'),
+            ('FwDisk', 'fwMatch', '0x7ffffffffffff', '0x8000000000000'),
+            ('RootGpt', 'gptSelect_scan', '0xe47d47d8693d798e', '0xe47d47d8693d798f'),
+            ('RootGpt', 'gptSelect_scan', 'if key == 0 goto next', 'if key != 0 goto next'),
+            ('RootGpt', 'gptSelect_scan', 'call gptEqual u key 16', 'call gptEqual u key 8'),
+            ('RootGpt', 'rootPart', 'call gptSelect a limit key', 'call gptSelect a limit 0'),
+            ('DiskBoot', 'dtProbe', 'key = base + 512', 'key = base + 520'),
+            ('DiskBoot', 'dtBind', 'guid = base + 512', 'guid = base + 520'),
+            ('RootBoot', 'rootLoad', 'call rootPart ctx 0', 'call rootPart ctx ctx'),
+            ('DiskBoot', 'dtBind', 'y = load64 base 520', 'y = load64 base 512'),
+            ('DiskTree', 'dtAnchor', 'if x != seq goto bad', 'if x == seq goto bad'),
+            ('DiskNode', 'dtNode', 'if id <= x goto bad', 'if id < x goto bad'),
+            ('DiskNode', 'dtNode', 'if size > 4095 goto bad', 'if size > 4096 goto bad'),
+            ('DiskNode', 'dtLink', 'expected = stored + 21', 'expected = stored + 20'),
+            ('DiskNode', 'dtLink', 'efiCopy dst src size', 'efiCopy dst src stored'),
+            ('DiskNode', 'dtText_loop', 'tail:\nif x != 0 goto bad', 'tail:\nif x == 0 goto bad'),
+            ('DiskNames', 'dtType', 'if tag != 7 goto bad', 'if tag != 1 goto bad'),
+            ('DiskOrder', 'dtoValid', 'if m != 0xa1ff goto bad', 'if m == 0xa1ff goto bad'),
+            ('DiskPack', 'dtMode', 'if mode != 0x81ed goto bad', 'if mode == 0x81ed goto bad'),
+            ('DiskNames', 'dtRef', 'if idx < 2 goto bad', 'if idx < 1 goto bad'),
+            ('DiskNames', 'dtPeer', 'dtEqual src dst len', 'dtEqual src src len'),
+            ('DiskOrder', 'dtoPlace_loop', 'if cmp == 0 goto bad', 'if cmp == 0 goto next'),
+            ('DiskPack', 'dtPack_loop', 'if total > cap goto bad', 'if total < cap goto bad'),
+            ('DiskTree', 'dtTree', 'if x != len goto pack', 'if x > len goto pack'),
+            ('RootBoot', 'rootLoad', 'if source == 2 goto verify', 'if source == 2 goto bare'),
+            ('RootBoot', 'rootLoad', 'if source > 85 goto protocol', 'if source > 86 goto protocol'),
+            ('NvController', 'diskWindow', 'call fwRead ctx lba bytes page', 'call fwRead ctx off bytes page'),
+            ('DiskTree', 'dtTree', 'return 82', 'return 2'),
+            ('DiskTree', 'dtTree', 'return 83', 'return 2'),
+            ('DiskTree', 'dtTree', 'return 84', 'return 2'),
+            ('DiskTree', 'dtTree', 'return 85', 'return 2'),
             ('EfiLoad', 'efiStage', '0x100000 src EfiImageBytes', '0x100000 src 0x100000'),
             ('EfiLoad', 'efiStage', 'src = src + EfiImageBytes', 'src = src + 0x100000'),
             ('EfiLoad', 'efiLoad', 'expected = 0x200058', 'expected = 0x100058'),
@@ -189,7 +227,7 @@ class Loader(unittest.TestCase):
             ('EfiRamdisk', 'efiRamdisk', 'iface path 0 n dst', 'iface path 1 n dst'),
             ('EfiRamdisk', 'efiRamdisk', 'if x != len goto bad', 'if x > len goto bad'),
             ('RootBoot', 'rootLoad', 'if source == 1 goto verify', 'if source == 2 goto verify'),
-            ('RootBoot', 'rootLoad', 'if source != 0 goto protocol', 'if source == 0 goto protocol'),
+            ('RootBoot', 'rootLoad', 'if source < 78 goto protocol', 'if source < 77 goto protocol'),
             ('NvQueue', 'nvEncode', 'store32 p 2 0', 'store32 p 1 0'),
             ('NvQueue', 'nvEncode', 'store32 p 7 48', 'store32 p 8 48'),
             ('NvQueue', 'nvWait_poll', 'call efiFail 73', 'call efiFail 74'),
@@ -278,6 +316,7 @@ class Loader(unittest.TestCase):
                     shutil.copy(self.k / (mod + '.form'), d)
                 path = d / (name + '.form')
                 pin = closure(d, name)
+                self.assertIn(pin, (d / 'EfiProfile.form').read_text())
                 self.assertIn(old, path.read_text())
                 path.write_text(path.read_text().replace(old, new, 1))
                 profile = d / 'EfiProfile.form'
@@ -300,7 +339,7 @@ class Loader(unittest.TestCase):
             ('efiWindowCopies', ('efiCopy table src 72', 'efiCopy table src 32'),
              ('imageBytes) (lit 0x48)', 'imageBytes) (lit 0x20)')),
             ('efiWindowAdmission', ('store64 base status 200', 'store64 base status 160'),
-             ('write64 base (lit 0xc8) result', 'write64 base (lit 0xa0) result')),
+             ('write64 base (lit 0xc8) source', 'write64 base (lit 0xa0) source')),
             ('efiWindowAdmission', ('if ok != 1 goto release', 'if ok != 2 goto release'),
              ('eq valid one fetch release', 'eq valid two fetch release')),
             ('efiWindowAdmission', ('expected = 0x200058', 'expected = 0x200030'),
@@ -341,6 +380,9 @@ class Loader(unittest.TestCase):
                 self.assertFalse((d / 'test.s').exists())
 
     def test_frames(self):
+        self.assertEqual(efi_guest.ROOT_ERRORS[78 - 65:], (
+            'direct root options', 'firmware disk', 'root PARTUUID', 'disk Btrfs',
+            'disk subvolume', 'disk inode or data', 'disk directory', 'disk archive'))
         for result, name in enumerate(efi_guest.ROOT_ERRORS, 65):
             with self.assertRaisesRegex(ValueError, 'Form root rejected: ' + name):
                 efi_guest.decode(bytes([result]), 2 * result + 1)
