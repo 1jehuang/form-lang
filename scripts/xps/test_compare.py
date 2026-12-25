@@ -54,13 +54,17 @@ class Receipts(unittest.TestCase):
                compare.boot_volume.CMDLINE.encode() + b'\r\n')
         pid = b'FORM PID1 TARGET 42\r\n'
         done = b'FORM CONTROL DONE\r\n'
-        result = cmd + pid + done
+        bus = b'FORM PID1 BUS Id=form-check.target\r\nActiveState=active\r\n'
+        result = cmd + bus + pid + done
         good = prefix + result
         self.assertTrue(compare.service(good))
         self.assertTrue(compare.service(good.replace(b'\r\n', b'\n')))
         self.assertTrue(compare.service(good.replace(b'OK', b'\x1b[32mOK\x1b[0m')))
         manager, target = prefix.splitlines(keepends=True)
         for bad in (result, prefix, prefix + b'ExecStart=' + result,
+                    good.replace(bus, b''), good + bus, good.replace(bus, bus * 2),
+                    good.replace(b'Id=form-check', b'Id=form-other'),
+                    good.replace(b'=active', b'=inactive'), good.replace(b'=active', b'=ac\x1b[0mtive'),
                     good.replace(pid, pid.replace(b'42', b'1')), good[:-2],
                     target + manager + result, manager + result, target + result,
                     prefix + pid + done, good + good, good + cmd, good + pid, good + done,

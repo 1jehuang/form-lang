@@ -29,3 +29,52 @@ theorem bindCellChecked : BindCellLaw := fun (V R : Type1) (lit : W64 -> V) (k :
      let miss := k (lit 0x0);
      lt desc base miss (lt offset (lit 0x2800)
        (eq (mul index (lit 0x28)) offset (k (plus index bvTags)) miss) miss))) => observed
+
+# A valid ID and a positive write hold cannot reach publication on a
+# read-only remount. No hypothesis at all about the store or revision
+# callback is needed. The lookup and scan results are explicit premises.
+def BVWriterLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (resolve : V -> (V -> R) -> R) (touch : (V -> R) -> R)
+    (writers : V -> (V -> R) -> R)
+    (bvModes path ro minor held : V) (S : R -> Prop),
+  (forall (k : V -> R), S (k minor) -> S (resolve path k)) ->
+  (forall (x y : R), S y -> S (lt minor (lit 0x9) x y)) ->
+  (forall (x y : R), S y -> S (lt (lit 0x18) minor x y)) ->
+  (forall (x y : R), S y -> S (eq ro (lit 0x0) x y)) ->
+  (forall (k : V -> R), S (k held) -> S (writers minor k)) ->
+  (forall (x y : R), S y -> S (eq held (lit 0x0) x y)) ->
+  S (ret (wrap (lit 0x0) (lit 0x10))) ->
+  S (BVRemount V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    resolve touch writers bvModes path ro)
+
+theorem bvWriterChecked : BVWriterLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (resolve : V -> (V -> R) -> R) (touch : (V -> R) -> R)
+    (writers : V -> (V -> R) -> R)
+    (bvModes path ro minor held : V) (S : R -> Prop)
+    (found : forall (k : V -> R), S (k minor) -> S (resolve path k))
+    (low : forall (x y : R), S y -> S (lt minor (lit 0x9) x y))
+    (high : forall (x y : R), S y -> S (lt (lit 0x18) minor x y))
+    (request : forall (x y : R), S y -> S (eq ro (lit 0x0) x y))
+    (observe : forall (k : V -> R), S (k held) -> S (writers minor k))
+    (active : forall (x y : R), S y -> S (eq held (lit 0x0) x y))
+    (denied : S (ret (wrap (lit 0x0) (lit 0x10)))) =>
+  let z := lit 0x0;
+  let bad := ret (wrap z (lit 0x16));
+  let busy := ret (wrap z (lit 0x10));
+  let commit := fun (id : V) => write8 (plus bvModes id) z ro (touch ret);
+  let test := fun (id x : V) => eq x z (commit id) busy;
+  let decision := fun (id : V) => eq ro z (commit id) (writers id (test id));
+  let upper := fun (id : V) => lt (lit 0x18) id bad (decision id);
+  found (fun (id : V) => lt id (lit 0x9) bad (upper id))
+    (low bad (upper minor) (high bad (decision minor)
+      (request (commit minor) (writers minor (test minor))
+        (observe (test minor) (active (commit minor) busy denied)))))

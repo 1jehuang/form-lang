@@ -94,19 +94,31 @@ return rc
 end
 
 proc watchAdd s path mask
-local node rc kind
+local node rc kind canon
 rc = mask & 0x0fff
 if rc == 0 goto invalid
 rc = mask & 0x30000000
 if rc == 0x30000000 goto invalid
 rc = mask & 0xff1000
 if rc != 0 goto invalid
+# Includes unsupported IN_DONT_FOLLOW before any lookup.
 rc = mask & 0x0e000020
 if rc != 0 goto unsupported
-node = call fsPath 0xffffff9c path 0
-if node == 0 goto pathError
-node = call fsNode node
-if node == 0 goto missing
+canon = call fsPath 0xffffff9c path 0
+if canon == 0 goto pathError
+node = call fsNode canon
+if node != 0 goto validate
+# Serialized. statHandle rejects non-fd indices and private descriptions.
+resolve:
+rc = call statIndex canon
+rc = call statHandle rc
+if rc == 0 goto missing
+node = load64 rc
+canon = load64 node
+if canon == 0 goto missing
+rc = call fsNode canon
+if rc != node goto missing
+validate:
 kind = load64 node 32
 rc = kind & 256
 if rc == 0 goto denied

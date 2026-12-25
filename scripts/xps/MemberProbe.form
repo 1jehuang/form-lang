@@ -138,5 +138,180 @@ v = call memberDir fd wd
 r = call raw 3 fd 0 0 0 0
 k = addr isdirKey
 r = call record k v
+r = call ueObserve
+return 0
+end
+
+string ueFs "sysfs"
+string uePath "/sys"
+string ueTrigger "/sys/devices/virtual/mem/null/uevent"
+string ueDropKey "ROUTE uedrop="
+string ueBadKey "ROUTE uebad="
+string ueCapKey "ROUTE uecap="
+string ueFullKey "ROUTE uefull="
+string ueDevKey "ROUTE uedev="
+space ueAddr 12
+space ueProgram 16
+space ueCode 40
+space ueData 4096
+
+proc ueBind fd
+local t p q r
+if fd > 2147483647 goto bad
+t = addr ueFs
+p = addr uePath
+r = call raw 165 t p t 0 0
+if r != 0 goto bad
+p = addr ueAddr
+store64 p 16
+q = p + 8
+store32 q 1
+r = call raw 49 fd p 12 0 0
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Guest sock_fprog: LD [0], AND mask, JEQ with false skip, RET 8, RET 0.
+proc ueInstall fd branch
+local p q a r
+p = addr ueCode
+store64 p 32
+q = p + 8
+store64 q 0xdfdfdfdf00000054
+q = p + 16
+store64 q branch
+q = p + 24
+store64 q 0x800000006
+q = p + 32
+store64 q 6
+a = addr ueProgram
+store64 a 5
+q = a + 8
+store64 q p
+r = call raw 54 fd 1 26 a 16
+return r
+end
+
+proc ueFire fd
+local p out buf r n
+p = addr ueTrigger
+out = call raw 257 0xffffffffffffff9c p 1 0 0
+if out > 2147483647 goto bad
+buf = addr ueData
+store64 buf 0xa65676e616863
+n = call raw 1 out buf 7 0 0
+r = call raw 3 out 0 0 0 0
+if n != 7 goto bad
+if r != 0 goto bad
+r = call raw 0 fd buf 4096 0 0
+return r
+bad:
+return 0
+end
+
+proc ueDrop fd branch expected
+local r
+r = call ueInstall fd branch
+if r != expected goto bad
+r = call ueFire fd
+if r != 0xfffffffffffffff5 goto bad
+return 1
+bad:
+return 0
+end
+
+proc ueCap fd
+local p r
+r = call ueInstall fd 0x4348414e01000015
+if r != 0 goto bad
+r = call ueFire fd
+if r != 8 goto bad
+p = addr ueData
+r = load64 p
+if r != 0x2f4065676e616863 goto bad
+return 1
+bad:
+return 0
+end
+
+proc ueFull fd
+local p r
+p = addr ueData
+r = call raw 54 fd 1 27 p 4
+if r != 0 goto bad
+r = call ueReceive fd
+return r
+bad:
+return 0
+end
+
+# Group 2 must neither displace group 1 nor receive kernel changes alone.
+proc ueDev fd
+local p r
+p = addr ueData
+store32 p 2
+r = call raw 54 fd 270 1 p 4
+if r != 0 goto bad
+r = call ueReceive fd
+if r != 1 goto bad
+store32 p 1
+r = call raw 54 fd 270 2 p 4
+if r != 0 goto bad
+r = call ueFire fd
+if r != 0xfffffffffffffff5 goto bad
+return 1
+bad:
+return 0
+end
+
+proc ueReceive fd
+local p q r
+p = addr ueData
+r = call ueFire fd
+if r > 4095 goto bad
+if r < 34 goto bad
+r = load64 p
+if r != 0x2f4065676e616863 goto bad
+q = p + 8
+r = load64 q
+if r != 0x2f73656369766564 goto bad
+q = p + 16
+r = load64 q
+if r != 0x2f6c617574726976 goto bad
+q = p + 24
+r = load64 q
+if r != 0x6c6c756e2f6d656d goto bad
+q = p + 32
+r = load8 q
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc ueObserve
+local fd ok v k r
+fd = call raw 41 16 2050 15 0 0
+ok = call ueBind fd
+# Match add, not change. Then reject jf=2 (target past final RET).
+v = call ueDrop fd 0x4144440001000015 0
+v = v & ok
+k = addr ueDropKey
+r = call record k v
+v = call ueDrop fd 0x4348414e02000015 0xffffffffffffffea
+k = addr ueBadKey
+r = call record k v
+v = call ueCap fd
+k = addr ueCapKey
+r = call record k v
+v = call ueFull fd
+k = addr ueFullKey
+r = call record k v
+v = call ueDev fd
+k = addr ueDevKey
+r = call record k v
+r = call raw 3 fd 0 0 0 0
 return 0
 end

@@ -1,11 +1,7 @@
 import Words
+import UserAttrsFlow
 
 # Share CPS operator signatures to fit the Links proof frame.
-def LinkReadOp (V R : Type1) : Type1 := V -> V -> (V -> R) -> R
-def LinkStoreOp (V R : Type1) : Type1 := V -> V -> V -> R -> R
-def LinkBin (V : Type1) : Type1 := V -> V -> V
-def LinkBranch (V R : Type1) : Type1 := V -> V -> R -> R -> R
-
 # Check the signed 32-bit capacity before touching the node. Only the shorter
 # of capacity and payload needs write access. No trailing NUL is copied.
 # linkRead
@@ -130,25 +126,26 @@ def P_xaAt (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : LinkBin V)
     (quot rem read8 read16 read32 read64 : LinkReadOp V R)
     (write8 write16 write32 store : LinkStoreOp V R)
+    (mount mode : V -> (V -> R) -> R)
     (cwd : (V -> R) -> R)
     (nofollow : V -> V -> V -> (V -> R) -> R)
     (lookup : V -> (V -> R) -> R)
     (follow probe : V -> V -> V -> (V -> R) -> R)
     (apply descriptor : V -> V -> V -> V -> (V -> R) -> R)
     (decode : V -> V -> V -> (V -> R) -> R)
-    (dst state frame op raw path : V) : R :=
+    (named : V -> V -> V -> V -> V -> V -> R)
+    (fetch : V -> V -> V -> V -> R)
+    : V -> V -> V -> V -> V -> V -> R := fun (dst state frame op raw path : V) =>
   let z := lit 0x0;
   let two := lit 0x2;
   let mask := lit 0xffffffff;
   let fd := band raw mask;
-  let answer := fun (rc : V) => ret rc;
-  let fail := fun (e : V) => ret (wrap z e);
   read64 frame (lit 0x58) (fun (bits : V) => read64 frame (lit 0x28) (fun (name : V) =>
     let flags := band bits mask;
-    let find := fun (p : V) => lookup p (fun (node : V) => eq node z (fail two)
-      (apply dst op node name answer));
-    let resolved := fun (p : V) => eq p z (read64 state (lit 0x40) fail) (find p);
-    let resolve := eq (band flags (lit 0x100)) z (follow fd path z resolved) (nofollow fd path z resolved);
+  let answer := fun (rc : V) => ret rc;
+  let fail := fun (e : V) => ret (wrap z e);
+    let find := fetch op dst name;
+    let resolve := named op fd path flags name dst;
     let empty := eq fd (lit 0xffffff9c) (lt op two (cwd find) (fail (lit 0x9)))
       (descriptor dst (plus (mul op (lit 0x3)) (lit 0xbe)) fd name answer);
     let check := eq (band flags (lit 0xffffeeff)) z
@@ -158,6 +155,47 @@ def P_xaAt (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     lt op two (decode frame op dst (fun (rc : V) => eq rc z check (ret rc)))
       (read64 frame (lit 0x38) (fun (cap : V) =>
         store dst (lit 0x58) cap (store dst (lit 0x28) z (store dst (lit 0x38) z check))))))
+
+def XaAtLookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : LinkBranch V R)
+    (plus sat wrap mul band bor bxor shl shr : LinkBin V)
+    (quot rem read8 read16 read32 read64 : LinkReadOp V R)
+    (write8 write16 write32 store : LinkStoreOp V R)
+    (mount mode : V -> (V -> R) -> R)
+    (cwd : (V -> R) -> R)
+    (nofollow : V -> V -> V -> (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R)
+    (follow probe : V -> V -> V -> (V -> R) -> R)
+    (apply descriptor : V -> V -> V -> V -> (V -> R) -> R)
+    (decode : V -> V -> V -> (V -> R) -> R)
+    (named : V -> V -> V -> V -> V -> V -> R)
+    (fetch : V -> V -> V -> V -> R)
+    (adapter state op dst name p : V) : R :=
+  let z := lit 0x0;
+  lookup p (fun (node : V) => eq node z (ret (wrap z (lit 0x2)))
+    (mount p (fun (minor : V) => XaGate V R lit ret eq wrap mode op minor
+      (apply dst op node name (fun (rc : V) => ret rc)))))
+
+def XaAtNamed (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : LinkBranch V R)
+    (plus sat wrap mul band bor bxor shl shr : LinkBin V)
+    (quot rem read8 read16 read32 read64 : LinkReadOp V R)
+    (write8 write16 write32 store : LinkStoreOp V R)
+    (mount mode : V -> (V -> R) -> R)
+    (cwd : (V -> R) -> R)
+    (nofollow : V -> V -> V -> (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R)
+    (follow probe : V -> V -> V -> (V -> R) -> R)
+    (apply descriptor : V -> V -> V -> V -> (V -> R) -> R)
+    (decode : V -> V -> V -> (V -> R) -> R)
+    (named : V -> V -> V -> V -> V -> V -> R)
+    (fetch : V -> V -> V -> V -> R)
+    (adapter state op fd path flags name dst : V) : R :=
+  let z := lit 0x0;
+  let fail := fun (e : V) => ret (wrap z e);
+  let find := fetch op dst name;
+  let resolved := fun (p : V) => eq p z (read64 state (lit 0x40) fail) (find p);
+  eq (band flags (lit 0x100)) z (follow fd path z resolved) (nofollow fd path z resolved)
 
 # hardPaths
 def PHP (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -203,14 +241,14 @@ def PHH (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : LinkBin V)
     (quot rem read8 read16 read32 read64 : LinkReadOp V R)
     (write8 write16 write32 store : LinkStoreOp V R)
-    (lookup binding : V -> (V -> R) -> R) (dir : V) : R :=
+    (ofd lookup binding : V -> (V -> R) -> R) (dir : V) : R :=
   let z := lit 0x0;
   let foreign := ret (lit 0x2);
   lookup dir (fun (d : V) => eq d z (ret (lit 0x1))
-    (read64 d (lit 0x18) (fun (k : V) => eq k z
+    (ofd d (fun (id : V) => eq id z (read64 d (lit 0x18) (fun (k : V) => eq k z
       (read64 d z (fun (n : V) => eq n z foreign
         (read64 n z (fun (p : V) => eq p z (ret z)
-          (binding p (fun (b : V) => eq b n (ret p) (ret z))))))) foreign)))
+          (binding p (fun (b : V) => eq b n (ret p) (ret z))))))) foreign)) foreign)))
 
 # hardAdmit
 def PHA (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -219,7 +257,7 @@ def PHA (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : LinkReadOp V R)
     (write8 write16 write32 store : LinkStoreOp V R)
     (different : V -> V -> (V -> R) -> R)
-    (lookup : V -> (V -> R) -> R)
+    (mount lookup : V -> (V -> R) -> R)
     (attach : V -> V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R)
     (root ns path dst : V) : R :=
@@ -237,12 +275,12 @@ def PHA (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     read64 ns (lit 0x28) (fun (limit : V) =>
       lt limit ino (read64 node (lit 0x18) (fun (cap : V) =>
         eq cap z ro (volatile node mode))) ro));
-  lookup path (fun (node : V) => eq node z (fail (lit 0x2))
+  mount path (fun (id : V) => eq id z (lookup path (fun (node : V) => eq node z (fail (lit 0x2))
     (read64 node (lit 0x20) (fun (mode : V) =>
       let kind := band mode (lit 0xf000);
       eq kind (lit 0x4000) (fail (lit 0x1))
         (eq kind (lit 0xa000) (mutable node mode)
-          (eq kind (lit 0x8000) (mutable node mode) (fail (lit 0x5f)))))))
+          (eq kind (lit 0x8000) (mutable node mode) (fail (lit 0x5f)))))))) cross)
 
 # hardMeta
 def PHM (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -293,10 +331,11 @@ def LHHS : Prop :=
     (plus sat wrap mul band bor bxor shl shr : LinkBin V)
     (quot rem read8 read16 read32 read64 : LinkReadOp V R)
     (write8 write16 write32 store : LinkStoreOp V R)
-    (lookup binding : V -> (V -> R) -> R) (dir : V)
+    (ofd lookup binding : V -> (V -> R) -> R) (dir : V)
     (S : R -> Prop) (E Live Bound : V -> V -> Prop) (Field : V -> V -> V -> Prop)
     (missing : S (ret (lit 0x0))) (bad : S (ret (lit 0x1))) (other : S (ret (lit 0x2)))
     (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> HardFalse) -> S b) -> S (eq x y a b))
+    (inspect : forall (d : V) (k : V -> R), (forall (id : V), S (k id)) -> S (ofd d k))
     (find : forall (k : V -> R), (forall (d : V), Live dir d -> S (k d)) -> S (lookup dir k))
     (load : forall (x i : V) (k : V -> R), (forall (v : V), Field x i v -> S (k v)) -> S (read64 x i k))
     (check : forall (p : V) (k : V -> R), (forall (b : V), Bound p b -> S (k b)) -> S (binding p k))
@@ -304,7 +343,7 @@ def LHHS : Prop :=
       Field d (lit 0x18) k -> E k (lit 0x0) -> Field d (lit 0x0) n -> (E n (lit 0x0) -> HardFalse) ->
       Field n (lit 0x0) p -> (E p (lit 0x0) -> HardFalse) -> Bound p b -> E b n -> S (ret p)),
     S (PHH V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem
-      read8 read16 read32 read64 write8 write16 write32 store lookup binding dir)
+      read8 read16 read32 read64 write8 write16 write32 store ofd lookup binding dir)
 
 theorem HardHandleSafe : LHHS :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -312,10 +351,11 @@ theorem HardHandleSafe : LHHS :=
     (plus sat wrap mul band bor bxor shl shr : LinkBin V)
     (quot rem read8 read16 read32 read64 : LinkReadOp V R)
     (write8 write16 write32 store : LinkStoreOp V R)
-    (lookup binding : V -> (V -> R) -> R) (dir : V)
+    (ofd lookup binding : V -> (V -> R) -> R) (dir : V)
     (S : R -> Prop) (E Live Bound : V -> V -> Prop) (Field : V -> V -> V -> Prop)
     (missing : S (ret (lit 0x0))) (bad : S (ret (lit 0x1))) (other : S (ret (lit 0x2)))
     (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> HardFalse) -> S b) -> S (eq x y a b))
+    (inspect : forall (d : V) (k : V -> R), (forall (id : V), S (k id)) -> S (ofd d k))
     (find : forall (k : V -> R), (forall (d : V), Live dir d -> S (k d)) -> S (lookup dir k))
     (load : forall (x i : V) (k : V -> R), (forall (v : V), Field x i v -> S (k v)) -> S (read64 x i k))
     (check : forall (p : V) (k : V -> R), (forall (b : V), Bound p b -> S (k b)) -> S (binding p k))
@@ -328,10 +368,13 @@ theorem HardHandleSafe : LHHS :=
     let path := fun (n p : V) => eq p z (ret z) (binding p (matchName n p));
     let node := fun (n : V) => eq n z foreign (read64 n z (path n));
     let kind := fun (d k : V) => eq k z (read64 d z node) foreign;
-    find (fun (d : V) => eq d z (ret (lit 0x1)) (read64 d (lit 0x18) (kind d)))
+    let view := fun (d id : V) => eq id z (read64 d (lit 0x18) (kind d)) foreign;
+    find (fun (d : V) => eq d z (ret (lit 0x1)) (ofd d (view d)))
       (fun (d : V) (live : Live dir d) =>
-      branch d z (ret (lit 0x1)) (read64 d (lit 0x18) (kind d)) (fun (h : E d z) => bad)
+      branch d z (ret (lit 0x1)) (ofd d (view d)) (fun (h : E d z) => bad)
         (fun (hd : E d z -> HardFalse) =>
+      inspect d (view d) (fun (id : V) => branch id z (read64 d (lit 0x18) (kind d)) foreign
+        (fun (plain : E id z) =>
       load d (lit 0x18) (kind d) (fun (k : V) (fk : Field d (lit 0x18) k) =>
       branch k z (read64 d z node) foreign (fun (hk : E k z) =>
       load d z node (fun (n : V) (fn : Field d z n) =>
@@ -343,7 +386,7 @@ theorem HardHandleSafe : LHHS :=
       check p (matchName n p) (fun (b : V) (bound : Bound p b) =>
       branch b n (ret p) (ret z) (fun (hb : E b n) => accept d k n p b live hd fk hk fn hn fp hp bound hb)
         (fun (h : E b n -> HardFalse) => missing)))))))
-        (fun (h : E k z -> HardFalse) => other))))
+        (fun (h : E k z -> HardFalse) => other))) (fun (bound : E id z -> HardFalse) => other))))
 
 # Observe through handle selection only. Abstract named resolution and
 # returns as stops, and supply arbitrary replies to frame reads.
@@ -498,7 +541,7 @@ def LHA : Prop :=
     (quot rem read8 read16 read32 read64 : LinkReadOp V R)
     (write8 write16 write32 store : LinkStoreOp V R)
     (different : V -> V -> (V -> R) -> R)
-    (lookup : V -> (V -> R) -> R)
+    (mount lookup : V -> (V -> R) -> R)
     (attach : V -> V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R)
     (root ns path dst : V)
@@ -506,6 +549,7 @@ def LHA : Prop :=
     (finish : forall (v : V), S (ret v))
     (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> HardFalse) -> S b) -> S (eq x y a b))
     (order : forall (x y : V) (a b : R), (L x y -> S a) -> S b -> S (lt x y a b))
+    (probe : forall (k : V -> R), (forall (id : V), S (k id)) -> S (mount path k))
     (find : forall (x : V) (k : V -> R), (forall (v : V), Found x v -> S (k v)) -> S (lookup x k))
     (load : forall (x i : V) (k : V -> R), (forall (v : V), Field x i v -> S (k v)) -> S (read64 x i k))
     (test : forall (x : V) (k : V -> R), (forall (v : V), Inside root x v -> S (k v)) -> S (inside root x k))
@@ -519,7 +563,7 @@ def LHA : Prop :=
       S (different path dst (fun (d : V) => eq d (lit 0x0)
         (attach dst node mode (fun (v : V) => ret v)) (ret (wrap (lit 0x0) (lit 0x12)))))),
     S (PHA V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem
-      read8 read16 read32 read64 write8 write16 write32 store different lookup attach inside root ns path dst)
+      read8 read16 read32 read64 write8 write16 write32 store different mount lookup attach inside root ns path dst)
 
 theorem HardAdmitted : LHA :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -528,7 +572,7 @@ theorem HardAdmitted : LHA :=
     (quot rem read8 read16 read32 read64 : LinkReadOp V R)
     (write8 write16 write32 store : LinkStoreOp V R)
     (different : V -> V -> (V -> R) -> R)
-    (lookup : V -> (V -> R) -> R)
+    (mount lookup : V -> (V -> R) -> R)
     (attach : V -> V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R)
     (root ns path dst : V)
@@ -536,6 +580,7 @@ theorem HardAdmitted : LHA :=
     (finish : forall (v : V), S (ret v))
     (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> HardFalse) -> S b) -> S (eq x y a b))
     (order : forall (x y : V) (a b : R), (L x y -> S a) -> S b -> S (lt x y a b))
+    (probe : forall (k : V -> R), (forall (id : V), S (k id)) -> S (mount path k))
     (find : forall (x : V) (k : V -> R), (forall (v : V), Found x v -> S (k v)) -> S (lookup x k))
     (load : forall (x i : V) (k : V -> R), (forall (v : V), Field x i v -> S (k v)) -> S (read64 x i k))
     (test : forall (x : V) (k : V -> R), (forall (v : V), Inside root x v -> S (k v)) -> S (inside root x k))
@@ -565,7 +610,10 @@ theorem HardAdmitted : LHA :=
     let supported := fun (n m : V) => eq (band m (lit 0xf000)) (lit 0xa000)
       (read64 n (lit 0x28) (inode n m)) (regular n m);
     let check := fun (n m : V) => eq (band m (lit 0xf000)) (lit 0x4000) (fail (lit 0x1)) (supported n m);
-    find path (fun (n : V) => eq n z (fail (lit 0x2)) (read64 n (lit 0x20) (check n)))
+    let inspect := fun (n : V) => eq n z (fail (lit 0x2)) (read64 n (lit 0x20) (check n));
+    probe (fun (id : V) => eq id z (lookup path inspect) cross) (fun (id : V) =>
+    branch id z (lookup path inspect) cross (fun (plainMount : E id z) =>
+    find path inspect
       (fun (n : V) (got : Found path n) => branch n z (fail (lit 0x2)) (read64 n (lit 0x20) (check n))
         (fun (absent : E n z) => finish (wrap z (lit 0x2))) (fun (exists : E n z -> HardFalse) =>
         load n (lit 0x20) (check n) (fun (m : V) (mode : Field n (lit 0x20) m) =>
@@ -598,7 +646,8 @@ theorem HardAdmitted : LHA :=
         branch kind (lit 0x8000) (read64 n (lit 0x28) (inode n m)) (fail (lit 0x5f))
           (fun (plain : E kind (lit 0x8000)) => guarded
             (fun (P : Prop) (r : E kind (lit 0x8000) -> P) (s : E kind (lit 0xa000) -> P) => r plain))
-          (fun (other : E kind (lit 0x8000) -> HardFalse) => finish (wrap z (lit 0x5f))))))))
+          (fun (other : E kind (lit 0x8000) -> HardFalse) => finish (wrap z (lit 0x5f)))))))))
+      (fun (bound : E id z -> HardFalse) => finish (wrap z (lit 0x12))))
 
 # HardPublication
 def LHP2 : Prop :=

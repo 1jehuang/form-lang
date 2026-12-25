@@ -235,8 +235,18 @@ if live == 0 goto missing
 entry = call statHandle id
 if entry == 0 goto missing
 node = load64 entry
+target = call bvLabel entry
+if target == 0 goto ordinary
+# Keep the mount, not only the backing vnode. A detached or re-covered
+# name must not let an old handle operate on a different mount.
+id = call bvOfd entry
+live = call bvPath target
+if live != id goto missing
+goto current
+ordinary:
 target = load64 node
 if target == 0 goto missing
+current:
 live = call fsNode target
 if live != node goto missing
 return target
@@ -963,6 +973,73 @@ old = call bvTouch
 return old
 end
 
+# A mount ID is never recycled. Its mode follows descriptions even after
+# detach; the backing /run node has its own, independent write authority.
+space bvModes 25
+
+proc bvReadOnly minor
+local p
+if minor < 9 goto off
+if minor > 24 goto off
+p = addr bvModes
+p = p + minor
+p = load8 p
+return p
+off:
+return 0
+end
+
+# The same serialized table as fdInstall. Only a successful ordinary open
+# records a tag; final fdDrop clears it. Count each OFD once, not each dup.
+# O_PATH has both access bits clear. A writer on the source isn't a writer
+# on this mount and must not block MS_BIND|MS_REMOUNT|MS_RDONLY.
+proc bvWriters minor
+local p i tag value
+i = 0
+scan:
+p = addr bvTags
+p = p + i
+tag = load8 p
+if tag != minor goto more
+p = addr fdStore
+value = i * 40
+p = p + value
+value = load64 p 4112
+value = value & 3
+if value != 0 goto found
+more:
+i = i + 1
+if i < 256 goto scan
+return 0
+found:
+return 1
+end
+
+# Root, raw namespace, canonical target and exact flags checked upstream.
+# No filesystem-wide flag changes: publish one per-view byte and notify
+# pollers only after the last writable open on this mount has gone away.
+proc bvRemount path ro
+local id p v
+id = call bvPath path
+if id < 9 goto invalid
+if id > 24 goto invalid
+if ro == 0 goto publish
+v = call bvWriters id
+if v != 0 goto busy
+publish:
+p = addr bvModes
+p = p + id
+store8 p ro
+v = call bvTouch
+return v
+invalid:
+v = 0 -% 22
+return v
+busy:
+v = 0 -% 16
+return v
+end
+
 proc bvOperation frame path node flags
 local v target source err s
 v = flags & 0xffffffffffff3fff
@@ -990,7 +1067,13 @@ if v == 0 goto fail
 v = call bvAttach source target
 return v
 propagation:
+if flags == 0x1020 goto remount
+if flags == 0x1021 goto remount
 v = call bvChange path node flags
+return v
+remount:
+v = flags & 1
+v = call bvRemount path v
 return v
 fail:
 err = 0 -% err

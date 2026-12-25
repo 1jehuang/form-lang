@@ -378,6 +378,56 @@ def BVAllocate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   slot id (fun (p : V) => read64 p (lit 0x8) (fun (old : V) =>
     eq old z (commit p) more))
 
+def BVReadOnly (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bvModes minor : V) : R :=
+  let no := ret (lit 0x0);
+  lt minor (lit 0x9) no (lt (lit 0x18) minor no
+    (read8 (plus bvModes minor) (lit 0x0) ret))
+
+def BVWriters (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> R)
+    (bvTags fdStore minor : V) : R :=
+  scan minor (lit 0x0)
+
+def BVWriterAt (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> R)
+    (bvTags fdStore minor i : V) : R :=
+  let z := lit 0x0;
+  let next := plus i (lit 0x1);
+  let more := lt next (lit 0x100) (scan minor next) (ret z);
+  let access := read64 (plus fdStore (mul i (lit 0x28))) (lit 0x1010)
+    (fun (flags : V) => eq (band flags (lit 0x3)) z more (ret (lit 0x1)));
+  read8 (plus bvTags i) z (fun (tag : V) => eq tag minor access more)
+
+def BVRemount (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (resolve : V -> (V -> R) -> R)
+    (touch : (V -> R) -> R)
+    (writers : V -> (V -> R) -> R)
+    (bvModes path ro : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let busy := ret (wrap z (lit 0x10));
+  resolve path (fun (id : V) =>
+    let commit := write8 (plus bvModes id) z ro (touch ret);
+    lt id (lit 0x9) invalid (lt (lit 0x18) id invalid
+      (eq ro z commit (writers id (fun (active : V) => eq active z commit busy)))))
+
 def BVOperation (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -387,6 +437,7 @@ def BVOperation (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (change : V -> V -> V -> (V -> R) -> R)
     (eligible : V -> V -> (V -> R) -> R)
     (find : V -> V -> V -> (V -> R) -> R)
+    (remount : V -> V -> (V -> R) -> R)
     (lookup : V -> (V -> R) -> R)
     (walk : V -> V -> V -> (V -> R) -> R)
     (target : V -> (V -> R) -> R)
@@ -405,7 +456,9 @@ def BVOperation (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let bind := lookup path (fun (dst : V) => eligible dst z (fun (ok : V) =>
     eq ok z bad (find dst z z (fun (covered : V) => eq covered z
       (resolve dst) (fail (lit 0x10))))));
-  eq (band flags (lit 0xffffffffffff3fff)) (lit 0x1000) bind (change path node flags ret)
+  let alter := remount path (band flags one) ret;
+  eq (band flags (lit 0xffffffffffff3fff)) (lit 0x1000) bind
+    (eq flags (lit 0x1020) alter (eq flags (lit 0x1021) alter (change path node flags ret)))
 
 def BVUmount (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)

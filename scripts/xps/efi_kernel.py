@@ -50,7 +50,7 @@ WORK = {
     'TtyContract': '2663017c4bd6e684fd2f03ec6a2bdbcc16d8e0a3bd233f3f48cda47c8cbfaea9',
     'LockContract': '843468fdd7d65b10f0869453ab85201900a089530941788398441fd6753fd1ab',
     'NoticeContract': '3bbcdfaa04dc3d2e3b93315f52366661dc2f4da5a3d3ad8b280492ef7e902cb0',
-    'RouteContract': '0e5c60c370dbbd06b12ec09514caf23bd87034bfb36188df490dd906b93ac1df',
+    'RouteContract': '383e006565bc0223c25ebdcce1f353f82693683c97f562af4be18f3c8729e7fb',
     'GroupContract': '85c8aae625846516a60f6381a264ed35a88ee98184cb5294ca2e221cfd90fc21',
     'RuntimeContract': 'f0fa13a0af30ac0ee34acfeac40b1c5d1adf288d88d961d6c1d9a616ad8b671e',
 }
@@ -260,13 +260,13 @@ def lock_observer(root, work):
 
 def route_observer(root, work):
     """Return the checked netlink, notification, display, file-mount and evdev workload."""
-    pin = '37ef812d8b5ad388cd93b204beca58e774c57d09684c7c3cfb9351411cf5b739'
+    pin = '31675e291e5baf901715d566b3897471aaa3ae1508f26dec82e6f48305d8c2dd'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'RouteContract', pin,
                    ('RouteEntry', 'RouteProbe', 'WatchProbe', 'FrameProbe',
                     'MemberProbe', 'FileBindProbe', 'KeyProbe'),
                    ('XpsWords', 'SleepLayout', 'RoutePlans', 'WatchPlans', 'FramePlans',
-                    'MemberPlans', 'FileBindPlans', 'KeyPlans'), 1320)
-    require(digest(elf) == 'bfd9cb0b9617728ca1d86de1b07090448bf46c81e9f184c886671778672bd05a',
+                    'MemberPlans', 'FileBindPlans', 'KeyPlans'), 1573)
+    require(digest(elf) == 'd0dc7612e97a6edc79f8b7d8e0821b7b1ef992593f1a2fd20adb27fa8b2c2021',
             'unreviewed route probe ELF')
     return elf
 

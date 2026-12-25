@@ -5,7 +5,7 @@ system implements Architecture
 # The scratch volume shares the physical allocator. Namespace slots are
 # consumed even by unlinked nodes (Names.nsAdd).
 proc storageCall frame
-local op arg buf ns path node desc value err
+local op arg buf ns path node desc value err minor
 op = load64 frame Frame_rax
 if op == 165 goto mount
 if op == 166 goto detach
@@ -35,6 +35,7 @@ if path == 0 goto fail
 node = call fsNode path
 err = 2
 if node == 0 goto fail
+minor = call bvPath path
 goto report
 byfd:
 arg = arg & 0xffffffff
@@ -44,8 +45,9 @@ if desc == 0 goto fail
 node = load64 desc
 err = 38
 if node == 0 goto fail
+minor = call bvOfd desc
 report:
-value = call storageStats node buf ns
+value = call storageStats node buf ns minor
 return value
 query:
 value = call storageCache frame
@@ -134,6 +136,9 @@ if y != 0x8000 goto fail
 tmp = load64 dst 24
 err = 30
 if tmp == 0 goto fail
+tmp = call bvOfd b
+tmp = call bvReadOnly tmp
+if tmp != 0 goto fail
 p = load64 frame Frame_rsi
 q = load64 frame Frame_r10
 p = call storageSlot a p
@@ -242,6 +247,9 @@ mode = 19
 if op == 296 goto writing
 if op != 328 goto start
 writing:
+tmp = call bvOfd desc
+tmp = call bvReadOnly tmp
+if tmp != 0 goto readonly
 mode = 20
 start:
 saved = load64 desc 8
@@ -266,6 +274,9 @@ result = 0 -% 95
 return result
 bad:
 result = 0 -% 9
+return result
+readonly:
+result = 0 -% 30
 return result
 refused:
 return overlay
@@ -317,8 +328,14 @@ global:
 call volumeSync
 return 0
 allocate:
+result = call bvOfd desc
+result = call bvReadOnly result
+if result != 0 goto readonly
 flags = a & 0xffffffff
 result = call storageExtend node access flags b c
+return result
+readonly:
+result = 0 -% 30
 return result
 bad:
 result = 0 -% 9

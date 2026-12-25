@@ -359,7 +359,7 @@ def LNA2 : Prop :=
     (automatic : V -> V -> R)
     (commit : V -> V -> V -> R)
     (h op buf n : V)
-    (S : R -> Prop) (ok family groups port proto uid : V) (Min Max Readable Family Unicast Event One Bind Root : Prop)
+    (S : R -> Prop) (ok family groups port proto uid : V) (Min Max Readable Family Unicast Event EventMask Bind Root : Prop)
     (low : forall (r : R), (Min -> S r) -> S (lt n (lit 0xc) (ret (lit 0xffffffffffffffea)) r))
     (high : forall (r : R), (Max -> S r) -> S (lt (lit 0x80) n (ret (lit 0xffffffffffffffea)) r))
     (span : forall (k : V -> R), Min -> Max -> S (k ok) -> S (userOk buf n (lit 0x0) k))
@@ -374,11 +374,11 @@ def LNA2 : Prop :=
     (allocate : forall (v : V) (r : R), S r -> S (write32 h (lit 0x1d8) v r))
     (subscribe : Family -> Bind -> S (selected h op groups port))
     (event : forall (r : R), (Event -> S r) -> S (eq proto (lit 0xf) r (ret (lit 0xffffffffffffffa1))))
-    (one : forall (r : R), (One -> S r) -> S (eq groups (lit 0x1) r (ret (lit 0xffffffffffffffa1))))
+    (maskOK : forall (r : R), (EventMask -> S r) -> S (lt (lit 0x3) groups (ret (lit 0xffffffffffffffa1)) r))
     (bind : forall (r : R), (Bind -> S r) -> S (eq op (lit 0x31) r (ret (lit 0xffffffffffffffa1))))
     (identity : forall (k : V -> R), S (k uid) -> S (imageUid k))
     (root : forall (r : R), (Root -> S r) -> S (eq uid (lit 0x0) r (ret (lit 0xffffffffffffffff))))
-    (join : Family -> Event -> One -> Bind -> Root -> S (selected h op groups port))
+    (join : Family -> Event -> EventMask -> Bind -> Root -> S (selected h op groups port))
     (localPort : forall (k : V -> R), Readable -> S (k port) -> S (read32 buf (lit 0x4) k))
     (pick : Family -> Unicast -> S (selected h op groups port)),
     S (PNB2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
@@ -399,7 +399,7 @@ theorem NlAddress : LNA2 :=
     (automatic : V -> V -> R)
     (commit : V -> V -> V -> R)
     (h op buf n : V)
-    (S : R -> Prop) (ok family groups port proto uid : V) (Min Max Readable Family Unicast Event One Bind Root : Prop)
+    (S : R -> Prop) (ok family groups port proto uid : V) (Min Max Readable Family Unicast Event EventMask Bind Root : Prop)
     (low : forall (r : R), (Min -> S r) -> S (lt n (lit 0xc) (ret (lit 0xffffffffffffffea)) r))
     (high : forall (r : R), (Max -> S r) -> S (lt (lit 0x80) n (ret (lit 0xffffffffffffffea)) r))
     (span : forall (k : V -> R), Min -> Max -> S (k ok) -> S (userOk buf n (lit 0x0) k))
@@ -414,11 +414,11 @@ theorem NlAddress : LNA2 :=
     (allocate : forall (v : V) (r : R), S r -> S (write32 h (lit 0x1d8) v r))
     (subscribe : Family -> Bind -> S (selected h op groups port))
     (event : forall (r : R), (Event -> S r) -> S (eq proto (lit 0xf) r (ret (lit 0xffffffffffffffa1))))
-    (one : forall (r : R), (One -> S r) -> S (eq groups (lit 0x1) r (ret (lit 0xffffffffffffffa1))))
+    (maskOK : forall (r : R), (EventMask -> S r) -> S (lt (lit 0x3) groups (ret (lit 0xffffffffffffffa1)) r))
     (bind : forall (r : R), (Bind -> S r) -> S (eq op (lit 0x31) r (ret (lit 0xffffffffffffffa1))))
     (identity : forall (k : V -> R), S (k uid) -> S (imageUid k))
     (root : forall (r : R), (Root -> S r) -> S (eq uid (lit 0x0) r (ret (lit 0xffffffffffffffff))))
-    (join : Family -> Event -> One -> Bind -> Root -> S (selected h op groups port))
+    (join : Family -> Event -> EventMask -> Bind -> Root -> S (selected h op groups port))
     (localPort : forall (k : V -> R), Readable -> S (k port) -> S (read32 buf (lit 0x4) k))
     (pick : Family -> Unicast -> S (selected h op groups port)) =>
     let z := lit 0x0;
@@ -430,7 +430,7 @@ theorem NlAddress : LNA2 :=
     let routes := fun (g : V) => eq op (lit 0x31) (checkedMask g) no;
     let auth := fun (g v : V) => eq v z (alloc g (lit 0x4)) (ret (lit 0xffffffffffffffff));
     let restrict := fun (g : V) => eq op (lit 0x31) (imageUid (auth g)) no;
-    let mask := fun (g : V) => eq g (lit 0x1) (restrict g) no;
+    let mask := fun (g : V) => lt (lit 0x3) g no (restrict g);
     let events := fun (g v : V) => eq v (lit 0xf) (mask g) no;
     let kindOf := fun (g v : V) => eq v z (routes g) (events g v);
     let multi := fun (g : V) => read32 h (lit 0x30) (kindOf g);
@@ -448,7 +448,7 @@ theorem NlAddress : LNA2 :=
             (bind (checkedMask groups) (fun (b : Bind) => bounded (alloc groups (lit 0x8))
               (allocate (lit 0x8) (choose groups) (localPort (selected h op groups) r (subscribe f b)))))
             (event (mask groups) (fun (e : Event) =>
-            one (restrict groups) (fun (o : One) => bind (imageUid (auth groups)) (fun (bnd : Bind) =>
+            maskOK (restrict groups) (fun (o : EventMask) => bind (imageUid (auth groups)) (fun (bnd : Bind) =>
               identity (auth groups) (root (alloc groups (lit 0x4)) (fun (u : Root) =>
                 allocate (lit 0x4) (choose groups) (
                 localPort (selected h op groups) r (join f e o bnd u)))))))))))))))))
@@ -751,7 +751,8 @@ def LNlGroupBit : Prop :=
     (priv : forall (r : R), (Root -> S r) -> S (owner (fun (uid : V) =>
       eq uid (lit 0x0) r (ret (lit 0xffffffffffffffff)))))
     (event : forall (g : V) (r : R), Root -> (Allowed g -> S r) ->
-      S (put h (lit 0x1d8) (lit 0x4) (eq g (lit 0x1) r (ret (wrap (lit 0x0) (lit 0x16))))))
+      S (put h (lit 0x1d8) (lit 0x4) (eq g (lit 0x0) (ret (wrap (lit 0x0) (lit 0x16)))
+        (lt (lit 0x2) g (ret (wrap (lit 0x0) (lit 0x16))) r))))
     (oldMask : forall (k : V -> R), (forall (m : V), S (k m)) -> S (read h (lit 0x34) k))
     (assign : forall (g m : V), Allowed g ->
       let bit := shl (lit 0x1) (sat g (lit 0x1));
@@ -778,7 +779,8 @@ theorem NlGroupBit : LNlGroupBit :=
     (priv : forall (r : R), (Root -> S r) -> S (owner (fun (uid : V) =>
       eq uid (lit 0x0) r (ret (lit 0xffffffffffffffff)))))
     (event : forall (g : V) (r : R), Root -> (Allowed g -> S r) ->
-      S (put h (lit 0x1d8) (lit 0x4) (eq g (lit 0x1) r (ret (wrap (lit 0x0) (lit 0x16))))))
+      S (put h (lit 0x1d8) (lit 0x4) (eq g (lit 0x0) (ret (wrap (lit 0x0) (lit 0x16)))
+        (lt (lit 0x2) g (ret (wrap (lit 0x0) (lit 0x16))) r))))
     (oldMask : forall (k : V -> R), (forall (m : V), S (k m)) -> S (read h (lit 0x34) k))
     (assign : forall (g m : V), Allowed g ->
       let bit := shl (lit 0x1) (sat g (lit 0x1));
@@ -793,7 +795,7 @@ theorem NlGroupBit : LNlGroupBit :=
       eq opt one (save (bor m mask)) (save (bxor (bor m mask) mask));
     let apply := fun (g : V) => read h (lit 0x34) (update g);
     let valid := fun (g : V) (a : Allowed g) => oldMask (update g) (fun (m : V) => assign g m a);
-    let events := fun (g : V) => put h (lit 0x1d8) (lit 0x4) (eq g one (apply g) bad);
+    let events := fun (g : V) => put h (lit 0x1d8) (lit 0x4) (eq g z bad (lt (lit 0x2) g bad (apply g)));
     let check := fun (g : V) => owner (fun (v : V) => eq v z (events g) (ret (lit 0xffffffffffffffff)));
     let routes := fun (g : V) => put h (lit 0x1d8) (lit 0x8) (eq g z bad (lt (lit 0x1d) g bad (apply g)));
     let select := fun (g : V) => read h (lit 0x30) (fun (v : V) => eq v z (routes g) (check g));

@@ -1,6 +1,7 @@
 import Frame
 import NlSocketLaw
 import UeventFlow
+import UeVerdictPlan
 
 system implements Architecture
 # +472 u32 allocated LIST bytes, +476 u32 upper mask (reserved zero).
@@ -102,8 +103,8 @@ ok:
 return 0
 end
 
-# Accept requests to the kernel only. Only root may bind uevent group one. No packet
-# capture, user-to-user transport or host network backend.
+# Only guest root may subscribe to event groups 1 and 2. Only group 1
+# has a kernel producer. No inter-user transport or host network backend.
 proc nlBind h op buf n
 local t port prev groups
 if n < 12 goto invalid
@@ -118,7 +119,7 @@ if t == 0 goto allowed
 t = load32 h 48
 if t == 0 goto routeMask
 if t != 15 goto unsupported
-if groups != 1 goto unsupported
+if groups > 3 goto unsupported
 if op != 49 goto unsupported
 t = call imageUid
 if t != 0 goto denied
@@ -320,10 +321,80 @@ store64 buf 0x3d4d554e51455300 136
 return 0
 end
 
-# Publish only after the complete copy. Preserve any pending packet and
+# Scan every instruction, including unreachable ones. nextPc=count after RET.
+proc ueVerdict prog count buf n
+local pc nextPc acc result op k yes no p x
+if count == 0 goto pass
+if count > 64 goto drop
+pc = 0
+nextPc = 0
+acc = 0
+result = 0
+scan:
+op = load16 prog
+k = load32 prog 4
+if op == 6 goto accept
+if op == 21 goto jump
+if op == 84 goto mask
+if op != 32 goto drop
+if k >= 0x80000000 goto drop
+if pc != nextPc goto step
+x = k + 4
+if x > n goto drop
+p = buf + k
+acc = load8 p
+acc = acc << 8
+x = load8 p 1
+acc = acc | x
+acc = acc << 8
+x = load8 p 2
+acc = acc | x
+acc = acc << 8
+x = load8 p 3
+acc = acc | x
+goto advance
+mask:
+if pc != nextPc goto step
+acc = acc & k
+advance:
+nextPc = pc + 1
+goto step
+jump:
+yes = load8 prog 2
+no = load8 prog 3
+x = pc + 1
+yes = yes + x
+no = no + x
+if yes >= count goto drop
+if no >= count goto drop
+if pc != nextPc goto step
+nextPc = yes
+if acc == k goto step
+nextPc = no
+goto step
+accept:
+if pc != nextPc goto step
+nextPc = count
+result = n
+if k >= n goto step
+result = k
+step:
+prog = prog + 8
+pc = pc + 1
+if pc < count goto scan
+if op != 6 goto drop
+return result
+pass:
+return n
+drop:
+return 0
+end
+
+# Check each subscriber before queue capacity. Dropped events do not
+# congest a full queue. Publish only the selected prefix. Preserve any pending packet and
 # report congestion after checking all remaining subscribers.
 proc uePublish buf n
-local p stop x err dest
+local p stop x err dest size
 if n < 146 goto bad
 if n > 165 goto bad
 p = addr nlTable
@@ -335,12 +406,21 @@ if x == 0 goto next
 x = load32 p 48
 if x != 15 goto next
 x = load32 p 52
+x = x & 1
 if x != 1 goto next
+x = addr nlTable
+dest = p - x
+x = addr uePrograms
+dest = x + dest
+size = load64 p 480
+size = call ueVerdict dest size buf n
+if size == 0 goto next
+if size > n goto bad
 x = load64 p 24
 if x != 0 goto busy
 dest = p + 64
-call kCopy dest buf n
-store64 p n 24
+call kCopy dest buf size
+store64 p size 24
 goto next
 busy:
 err = 0xffffffffffffff97
@@ -422,7 +502,8 @@ if state == 0 goto routeGroups
 ok = call imageUid
 if ok != 0 goto deniedGroup
 store32 sock 4 472
-if value != 1 goto invalid
+if value == 0 goto invalid
+if value > 2 goto invalid
 goto groupBit
 routeGroups:
 store32 sock 8 472

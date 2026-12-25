@@ -337,7 +337,7 @@ return rc
 end
 
 proc xaCall frame nr src name
-local op how p node kind rc
+local op how p node kind rc minor
 nr = nr - 188
 op = nr / 3
 how = nr % 3
@@ -351,7 +351,8 @@ path:
 if p == 0 goto pathError
 node = call fsNode p
 if node == 0 goto absent
-goto apply
+minor = call bvPath p
+goto guard
 descriptor:
 p = call fdEntry src
 if p == 0 goto bad
@@ -359,6 +360,14 @@ kind = load64 p 24
 if kind != 0 goto unsupported
 node = load64 p
 if node == 0 goto bad
+minor = call bvOfd p
+guard:
+if op == 1 goto apply
+if op == 2 goto apply
+rc = call bvReadOnly minor
+if rc == 0 goto apply
+rc = 0 -% 30
+return rc
 apply:
 rc = call xaApply frame op node name
 return rc
@@ -431,7 +440,7 @@ return rc
 end
 
 proc xaAt frame op fd path
-local flags name dst tmp p rc
+local flags name dst tmp p rc minor node
 fd = fd & 0xffffffff
 flags = load64 frame Frame_rdx
 flags = flags & 0xffffffff
@@ -476,9 +485,17 @@ p = call fsNoFollow fd path 0
 resolved:
 if p == 0 goto failed
 lookup:
-p = call fsNode p
-if p == 0 goto absent
-rc = call xaApply dst op p name
+node = call fsNode p
+if node == 0 goto absent
+minor = call bvPath p
+if op == 1 goto apply
+if op == 2 goto apply
+rc = call bvReadOnly minor
+if rc == 0 goto apply
+rc = 0 -% 30
+return rc
+apply:
+rc = call xaApply dst op node name
 done:
 return rc
 failed:
@@ -570,6 +587,8 @@ proc hardHandle dir
 local desc node path x
 desc = call fdLookup dir
 if desc == 0 goto badfd
+x = call bvOfd desc
+if x != 0 goto foreign
 x = load64 desc 24
 if x != 0 goto foreign
 node = load64 desc
@@ -589,6 +608,8 @@ end
 
 proc hardAdmit path dst
 local node mode x root limit
+x = call bvPath path
+if x != 0 goto cross
 node = call fsNode path
 if node == 0 goto missing
 mode = load64 node 32

@@ -24,6 +24,21 @@ class FileBindFrames(unittest.TestCase):
             (b'bvInherit', b'bvGroup 5', b'bvGroup 4'),
             (b'bvUmount', b'v != 0 goto detach', b'v == 0 goto detach'),
             (b'bvAttach_scan', b'old = load64 p 8', b'old = load64 p 0'),
+            (b'bvOperation', b'flags == 0x1020', b'flags == 0x1022'),
+            (b'bvOperation', b'flags == 0x1021', b'flags == 0x1023'),
+            (b'bvOperation', b'v = flags & 1', b'v = flags & 2'),
+            (b'bvRemount', b'id < 9', b'id < 8'),
+            (b'bvRemount', b'id > 24', b'id > 25'),
+            (b'bvWriters_scan', b'value & 3', b'value & 1'),
+            (b'bvWriters_scan', b'tag != minor', b'tag == minor'),
+            (b'bvWriters_scan', b'i < 256', b'i < 255'),
+            (b'bvRemount', b'if v != 0 goto busy', b'if v == 0 goto busy'),
+            (b'bvRemount', b'0 -% 16', b'0 -% 22'),
+            (b'bvRemount', b'store8 p ro', b'store8 p ro\nstore8 p ro'),
+            (b'bvRemount', b'store8 p ro', b'store8 p 0'),
+            (b'bvRemount', b'v = call bvTouch', b'v = call bvTouch\nv = call bvTouch'),
+            (b'bvReadOnly', b'p = p + minor', b'p = p + 9'),
+            (b'bvReadOnly', b'minor > 24', b'minor > 23'),
         ))
 
 

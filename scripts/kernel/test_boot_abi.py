@@ -168,13 +168,45 @@ class BootPolicy(unittest.TestCase):
             ('storageStats', 'mtWrite 5', 'mtWrite 6', 'storageStats'),
         ])
 
+    def test_device_filter(self):
+        self.challenge('NlSocket', [
+            ('nlBind', 'groups > 3', 'groups > 7', 'nlBind'),
+            ('nlMembership', 'value > 2 goto invalid', 'value > 3 goto invalid', 'nlMembership'),
+            ('ueVerdict', 'x = k + 4', 'x = k + 3', 'ueVerdict_scan'),
+            ('ueVerdict', 'if no >= count', 'if no > count', 'ueVerdict_scan'),
+            ('ueVerdict', 'acc = acc & k', 'acc = acc | k', 'ueVerdict_scan'),
+            ('ueVerdict', 'if op != 6', 'if op == 6', 'ueVerdict_step'),
+        ])
+        self.challenge('NlData', [
+            ('nlSetting', 'if opt == 26', 'if opt == 25', 'nlSetting'),
+            ('ueCheck', 'jf >= count', 'jf > count', 'ueCheck_scan'),
+            ('ueCheck', 'op == 84', 'op == 85', 'ueCheck_scan'),
+            ('uePolicy', 'n != 16', 'n != 15', 'uePolicy'),
+            ('uePolicy', 'count > 64', 'count > 65', 'uePolicy'),
+            ('uePolicy', 'delta >= 8192', 'delta > 8192', 'uePolicy'),
+            ('uePolicy', 'userOk insns bytes 0', 'userOk insns count 0', 'uePolicy'),
+            ('uePolicy', 'ueCheck source count', 'ueCheck insns count', 'uePolicy'),
+            ('uePolicy', 'call kCopy target source bytes', 'call kCopy target insns bytes', 'uePolicy'),
+            ('uePolicy', 'store64 sock count 480', 'store64 sock count 472', 'uePolicy'),
+            ('uePolicy', 'store64 sock 0 480', 'store64 sock 0 472', 'uePolicy'),
+        ])
+        self.challenge('SockOpts', [
+            ('optionCall', 'opt == 26 goto membership', 'opt == 25 goto membership', 'optionCall_select'),
+            ('optionCall', 'value == 0 goto nlReceive', 'value != 0 goto nlReceive', 'optionCall_select'),
+        ])
+
     def test_change_events(self):
         self.challenge('ProcFile', [
             ('procPush', 'tag == 6 goto event', 'tag == 5 goto event', 'procPush'),
         ])
         self.challenge('NlSocket', [
             ('uePublish', 'x != 15', 'x != 0', 'uePublish_walk'),
-            ('uePublish', 'store64 p n 24', 'store64 p n 32', 'uePublish_walk'),
+            ('uePublish', 'store64 p size 24', 'store64 p size 32', 'uePublish_walk'),
+            ('uePublish', 'x = x & 1', 'x = x & 2', 'uePublish_walk'),
+            ('uePublish', 'dest = p - x', 'dest = x - p', 'uePublish_walk'),
+            ('uePublish', 'size = load64 p 480', 'size = load64 p 472', 'uePublish_walk'),
+            ('uePublish', 'if size == 0 goto next', 'if size != 0 goto next', 'uePublish_walk'),
+            ('uePublish', 'call kCopy dest buf size', 'call kCopy dest buf n', 'uePublish_walk'),
             ('ueWrite', 'n > 164', 'n > 163', 'ueWrite'),
         ])
         self.challenge('SockOpts', [

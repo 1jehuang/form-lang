@@ -28,8 +28,11 @@ DEVICES = dict(pid=1, uid=0, proc=1, link=1, sys=1, dev=1, shm=1, run=1, cgroup=
 NOTICES = dict(pid=1, uid=0, signalfd=1, inotify=1)
 ROUTES = dict(pid=1, uid=0, flags=1, strict=1, packet=1, cred=1, short=1,
               dup=1, nest=1, edge=1, close=1, rearm=1, move=1, delete=1, mount=1, frame=0,
-              empty=1, member=1, partial=1, isdir=1, shared=1, cover=1, alias=1,
-              update=1, hidden=1, busy=1, detach=1, reveal=1, held=1, ready=0, keys=0)
+              empty=1, member=1, partial=1, isdir=1,
+              uedrop=1, uebad=1, uecap=1, uefull=1, uedev=1,
+              shared=1, cover=1, alias=1,
+              update=1, robusy=1, rodeny=1, roflags=1, rosource=1, rwagain=1,
+              hidden=1, busy=1, detach=1, reveal=1, held=1, ready=0, keys=0)
 TTY = dict(pid=1, uid=0, open=1, legacy=1, extended=1, window=1, bounds=1, null=1)
 LOCKS = dict(pid=1, uid=0, soft=8388608, hard=8388608, mmap=1, badflags=1, onfault=1,
              touch=1, locked=1, unlock=1, unaligned=1, invalidate=1, unlockall=1, munmap=1)
@@ -120,7 +123,15 @@ set -eu
     extra=
     if IFS= read -r extra || [ -n "$extra" ]; then exit 1; fi
 } < /proc/cmdline
+[ -S /run/systemd/private ] || exit 1
+IFS= read -r unit < /proc/self/cgroup || exit 1
+[ "$unit" = '0::/system.slice/form-check.service' ] || exit 1
+IFS= read -r identity < /etc/machine-id || exit 1
+[ "${#identity}" = 32 ] || exit 1
+case "$identity" in *[!a-f0-9]*|00000000000000000000000000000000) exit 1;; esac
+reply=$(/usr/bin/systemctl --system --no-pager show --property=Id --property=ActiveState form-check.target) || exit 1
 printf 'FORM PID1 CMD %s\\n' "$cmd" > /dev/console
+printf 'FORM PID1 BUS %s\\n' "$reply" > /dev/console
 echo FORM PID1 TARGET "$$" > /dev/console
 echo FORM CONTROL DONE > /dev/console
 ''',
@@ -208,7 +219,7 @@ PROBES = {
     'notices': (efi_kernel.notice_observer, ('/tmp',), notices, NOTICES),
     'tty': (efi_kernel.tty_observer, (), tty, TTY),
     'locks': (efi_kernel.lock_observer, (), locks, LOCKS),
-    'routes': (efi_kernel.route_observer, ('/tmp', '/proc', '/run'), routes, ROUTES),
+    'routes': (efi_kernel.route_observer, ('/tmp', '/proc', '/run', '/sys'), routes, ROUTES),
     'groups': (efi_kernel.group_observer, ('/proc', '/sys'), groups, GROUPS),
     'runtime': (efi_kernel.runtime_observer, ('/proc', '/run'), runtime, RUNTIME),
 }
@@ -273,9 +284,10 @@ def service(data, *, challenge=None):
     manager = b'running in system mode'
     target = b'Reached target Form control target.'
     if any(clean.count(key) != 1 for key in
-           (manager, target, b'FORM PID1 CMD', b'FORM PID1 TARGET', b'FORM CONTROL DONE')):
+           (manager, target, b'FORM PID1 CMD', b'FORM PID1 BUS',
+            b'FORM PID1 TARGET', b'FORM CONTROL DONE')):
         return False
-    if clean.count(b'FORM PID1') != (2 if challenge is None else 3):
+    if clean.count(b'FORM PID1') != (3 if challenge is None else 4):
         return False
     if challenge is None:
         first = b'FORM PID1 CMD'
@@ -286,6 +298,7 @@ def service(data, *, challenge=None):
         prefix = rb'(?m)^FORM PID1 ROOT ' + _challenge(challenge) + rb'\r?\n'
         expected = boot_volume.ROOT_OPTIONS.encode()
     match = re.search(prefix + rb'FORM PID1 CMD ' + re.escape(expected) +
+                      rb'\r?\nFORM PID1 BUS Id=form-check\.target\r?\nActiveState=active'
                       rb'\r?\nFORM PID1 TARGET ([1-9][0-9]*)\r?\nFORM CONTROL DONE\r?\n', data)
     return bool(match and match[1] != b'1' and
                 clean.index(manager) < clean.index(target) < clean.index(first))

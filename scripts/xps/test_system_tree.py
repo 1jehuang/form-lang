@@ -18,7 +18,8 @@ class DirectRoot(unittest.TestCase):
         prompt = b'systemd running in system mode\r\nReached target Form control target.\r\n'
         root = b'FORM PID1 ROOT ' + self.challenge.encode() + b'\r\n'
         cmd = b'FORM PID1 CMD ' + c.boot_volume.ROOT_OPTIONS.encode() + b'\r\n'
-        tail = b'FORM PID1 TARGET 42\r\nFORM CONTROL DONE\r\n'
+        tail = (b'FORM PID1 BUS Id=form-check.target\r\nActiveState=active\r\n'
+                b'FORM PID1 TARGET 42\r\nFORM CONTROL DONE\r\n')
         sample = prompt + root + cmd + tail
         def accepted(data):
             return c.service(data, challenge=self.challenge)
@@ -30,6 +31,7 @@ class DirectRoot(unittest.TestCase):
                     root + sample, sample + root, sample + b'FORM PID1 BAD\n',
                     sample.replace(root, b'quoted ' + root), sample.replace(b'a1b2', b'a1\x1b[0mb2'),
                     sample.replace(b'ro ', b'rw '), sample.replace(b'42', b'1'),
+                    sample.replace(b'ActiveState=active', b'ActiveState=failed'),
                     sample.replace(b'CMD ', b'CMD initrd=\\initrd '), sample[:-2]):
             self.assertFalse(accepted(bad), bad)
 

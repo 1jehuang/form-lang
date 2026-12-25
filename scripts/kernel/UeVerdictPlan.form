@@ -1,0 +1,71 @@
+import Words
+
+# Active RET: any postcondition established for the shorter length
+# in each comparison case holds for the selected continuation.
+def UeCap (V R : Type1) (lt : V -> V -> R -> R -> R)
+    (k n : V) (save : V -> R) : R := lt k n (save k) (save n)
+
+def UeCapLaw : Prop :=
+  forall (V R : Type1) (lt : V -> V -> R -> R -> R)
+    (k n : V) (save : V -> R) (P : R -> Prop) (Short Full : Prop),
+    (forall (a b : R), (Short -> P a) -> (Full -> P b) -> P (lt k n a b)) ->
+    (Short -> P (save k)) -> (Full -> P (save n)) -> P (UeCap V R lt k n save)
+
+theorem UeCapChecked : UeCapLaw :=
+  fun (V R : Type1) (lt : V -> V -> R -> R -> R)
+    (k n : V) (save : V -> R) (P : R -> Prop) (Short Full : Prop)
+    (cases : forall (a b : R), (Short -> P a) -> (Full -> P b) -> P (lt k n a b)) =>
+    cases (save k) (save n)
+
+def UeStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (step : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (prog count buf n : V) : R :=
+  let z := lit 0x0;
+  eq count z (ret n) (lt (lit 0x40) count (ret z) (scan prog count buf n z z z z))
+
+def UeStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (step : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (prog count buf n pc target acc result op : V) : R :=
+  let i := plus pc (lit 0x1);
+  lt i count (scan (plus prog (lit 0x8)) count buf n i target acc result)
+    (eq op (lit 0x6) (ret result) (ret (lit 0x0)))
+
+def UeScan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (step : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (prog count buf n pc target acc result : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let succ := plus pc (lit 0x1);
+  read16 prog z (fun (op : V) => read32 prog (lit 0x4) (fun (k : V) =>
+    let move := fun (to a r : V) => step prog count buf n pc to a r op;
+    let skip := move target acc result;
+    let active := fun (r : R) => eq pc target r skip;
+    let finish := active (UeCap V R lt k n (move count acc));
+    let branch := read8 prog (lit 0x2) (fun (t : V) => read8 prog (lit 0x3) (fun (f : V) =>
+      let yes := plus t succ;
+      let no := plus f succ;
+      lt yes count (lt no count (active (eq acc k (move yes acc result) (move no acc result))) fail) fail));
+    let mask := active (move succ (band acc k) result);
+    let p := plus buf k;
+    let join := fun (a b : V) => bor (shl a (lit 0x8)) b;
+    let word := read8 p z (fun (a : V) => read8 p (lit 0x1) (fun (b : V) =>
+      read8 p (lit 0x2) (fun (c : V) => read8 p (lit 0x3) (fun (d : V) =>
+        move succ (join (join (join a b) c) d) result))));
+    let load := lt k (lit 0x80000000) (active (lt n (plus k (lit 0x4)) fail word)) fail;
+    eq op (lit 0x6) finish (eq op (lit 0x15) branch
+      (eq op (lit 0x54) mask (eq op (lit 0x20) load fail)))))

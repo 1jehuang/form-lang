@@ -30,30 +30,30 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == b5211ccc21504be1f710bdccf14cab9a34c17b3a553cbce2c254d6e12f301614 ]] || {
+  [[ ${evidence%% *} == 86d3d5af123f3f345836d7beed014a9b4a65a3122f81b1cb95d9488fb3bc1871 ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
   # Pin the entire work gate, including the models and all its adapters.
   work=$(sha256sum -- "$src/check-model.sh")
-  [[ $work == b946fc39acee19fea49404ba022658fa2ac358972687411343a12e0368e141ae* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
+  [[ $work == f91e43a2a10a5270f4c2d97415868540bf75f995a7cbd328ba9bb1cd0030aeb3* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
   # Seal the launcher's exact proof closure as well as the publisher.
   # Independent roots must see the very same guest and host plans.
   if ! launcher=$(sha256sum -- scripts/kernel/tenant/{launcher.sh,launcher.sha256} | sha256sum) ||
-     [[ ${launcher%% *} != c89605f9a81196f0b38850854dd443c43943d5b7c6a81bfdb5289562a5a8252b ]] ||
+     [[ ${launcher%% *} != eb8fa646109f7af2aea9b7e32327ad491e7717a0730e8f59ef8b336d3878a6f2 ]] ||
      ! sha256sum --strict --check --status scripts/kernel/tenant/launcher.sha256; then
     echo 'Form Kernel: missing or changed launcher evidence' >&2; exit 1
   fi
   # Pin the entire print proof closure and the transport, not an answer
   # computed for some previous ELF. Recheck both before publication.
   if ! printer=$(sha256sum -- scripts/kprint/inputs.sha256) ||
-     [[ ${printer%% *} != fd699d0c149b9da065ce65ec551e77f8d68cd5b31a5630c180f97dd32939ed32 ]] ||
+     [[ ${printer%% *} != 2e2a27aa70d77ada9e4fcaf1d5cb4b29ea5de697c875ce5b11e6c4b77f0e3506 ]] ||
      ! sha256sum --strict --check --status scripts/kprint/inputs.sha256; then
     echo 'Form Kernel: missing or changed print evidence' >&2; exit 1
   fi
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != 550b9cf4b9da484957bc27a273cde0814d1c349061c39b68b145dfacb1c9bd11 ]]; then
+     [[ ${adapters%% *} != fe69d0b1824787f7cb9f9bacb1b064c01c65f8b5492e1a3cf784048215f6bbd7 ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
   # Avoid invoking the proof checker for manifests we already reject.

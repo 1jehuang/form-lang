@@ -66,22 +66,52 @@ def Plan_ueHeader (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   (store buf (lit 0x80) (lit 0x303d444955555f48)
   (store buf (lit 0x88) (lit 0x3d4d554e51455300) (ret z))))))))))))))))))
 
+# Zero drops without examining the queue. Oversized verdicts cannot
+# invoke the caller's transfer, even if the verdict module were changed.
+def UeDelivery (V R : Type1) (eq lt : V -> V -> R -> R -> R)
+    (zero n count : V) (skip bad : R) (send : V -> R) : R :=
+  eq count zero skip (lt n count bad (send count))
+
+def UeDeliveryLaw : Prop := forall (V R : Type1) (eq lt : V -> V -> R -> R -> R)
+    (zero n count : V) (skip bad : R) (send : V -> R)
+    (P : R -> Prop) (nonzero bounded : Prop)
+    (nz : forall (alternative : R), P skip -> (nonzero -> P alternative) ->
+      P (eq count zero skip alternative))
+    (fits : forall (alternative : R), P bad -> (bounded -> P alternative) ->
+      P (lt n count bad alternative))
+    (drop : P skip) (reject : P bad) (deliver : nonzero -> bounded -> P (send count)),
+  P (UeDelivery V R eq lt zero n count skip bad send)
+
+theorem UeDeliveryChecked : UeDeliveryLaw := fun (V R : Type1) (eq lt : V -> V -> R -> R -> R)
+    (zero n count : V) (skip bad : R) (send : V -> R)
+    (P : R -> Prop) (nonzero bounded : Prop)
+    (nz : forall (alternative : R), P skip -> (nonzero -> P alternative) ->
+      P (eq count zero skip alternative))
+    (fits : forall (alternative : R), P bad -> (bounded -> P alternative) ->
+      P (lt n count bad alternative))
+    (drop : P skip) (reject : P bad) (deliver : nonzero -> bounded -> P (send count)) =>
+  nz (lt n count bad (send count)) drop (fun (yes : nonzero) =>
+    fits (send count) reject (deliver yes))
+
 def UPost (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
+    (verdict : V -> V -> V -> V -> (V -> R) -> R)
     (walk : V -> V -> V -> V -> V -> R)
-    (base buf n : V) : R :=
+    (base programs buf n : V) : R :=
   let bad := ret (lit 0xffffffffffffffea);
   lt n (lit 0x92) bad (lt (lit 0xa5) n bad (walk base (plus base (lit 0x2000)) buf n (lit 0x0)))
 
 def UOffer (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
-    (read32 read64 : V -> V -> (V -> R) -> R) (row : V) (skip full place : R) : R :=
+    (band : V -> V -> V) (read32 read64 : V -> V -> (V -> R) -> R)
+    (row : V) (skip full : R) (inspect : (V -> R) -> R) (place : V -> R) : R :=
   let z := lit 0x0;
-  let queue := read64 row (lit 0x18) (fun (n : V) => eq n z place full);
-  let member := read32 row (lit 0x34) (fun (bits : V) => eq bits (lit 0x1) queue skip);
+  let queue := fun (m : V) => read64 row (lit 0x18) (fun (n : V) => eq n z (place m) full);
+  let member := read32 row (lit 0x34) (fun (bits : V) =>
+    eq (band bits (lit 0x1)) (lit 0x1) (inspect queue) skip);
   let route := read32 row (lit 0x30) (fun (proto : V) => eq proto (lit 0xf) member skip);
   read64 row z (fun (live : V) => eq live z skip route)
 
@@ -91,14 +121,20 @@ def UWalk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
+    (verdict : V -> V -> V -> V -> (V -> R) -> R)
     (walk : V -> V -> V -> V -> V -> R)
-    (base row limit buf n status : V) : R :=
+    (base programs row limit buf n status : V) : R :=
   let next := plus row (lit 0x200);
   let advance := fun (rc : V) => lt next limit (walk next limit buf n rc) (ret rc);
   let keep := advance status;
   let busy := advance (lit 0xffffffffffffff97);
-  let enqueue := copy (plus row (lit 0x40)) buf n (fun (ignored : V) => write64 row (lit 0x18) n keep);
-  UOffer V R lit eq read32 read64 row keep busy enqueue
+  let program := plus programs (sat row base);
+  let inspect := fun (queue : V -> R) =>
+    read64 row (lit 0x1e0) (fun (count : V) => verdict program count buf n (fun (m : V) =>
+      UeDelivery V R eq lt (lit 0x0) n m keep (ret (lit 0xffffffffffffffea)) queue));
+  let enqueue := fun (m : V) => copy (plus row (lit 0x40)) buf m
+    (fun (ignored : V) => write64 row (lit 0x18) m keep);
+  UOffer V R lit eq band read32 read64 row keep busy inspect enqueue
 
 def Plan_ueWrite (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -143,43 +179,48 @@ def UChange (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 # For any single snapshot, copy requires a live group-one uevent
 # subscriber with no pending bytes. A full slot never takes that branch.
 def UOfferLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
-    (read32 read64 : V -> V -> (V -> R) -> R) (row : V) (skip full place : R)
-    (active proto group bytes : V) (hit miss : V -> V -> Prop) (P : R -> Prop)
+    (band : V -> V -> V) (read32 read64 : V -> V -> (V -> R) -> R)
+    (row : V) (skip full : R) (inspect : (V -> R) -> R) (place : V -> R)
+    (active proto group bytes chosen : V) (hit miss : V -> V -> Prop) (P : R -> Prop)
     (test : forall (x y : V) (a b : R), (hit x y -> P a) -> (miss x y -> P b) -> P (eq x y a b))
     (isLive : forall (k : V -> R), P (k active) -> P (read64 row (lit 0x0) k))
     (which : forall (k : V -> R), P (k proto) -> P (read32 row (lit 0x30) k))
     (sub : forall (k : V -> R), P (k group) -> P (read32 row (lit 0x34) k))
     (size : forall (k : V -> R), P (k bytes) -> P (read64 row (lit 0x18) k))
+    (filtering : forall (k : V -> R), P (k chosen) -> P (inspect k))
     (other : P skip)
-    (busy : miss active (lit 0x0) -> hit proto (lit 0xf) -> hit group (lit 0x1) -> miss bytes (lit 0x0) -> P full)
-    (post : miss active (lit 0x0) -> hit proto (lit 0xf) -> hit group (lit 0x1) -> hit bytes (lit 0x0) -> P place),
-  P (UOffer V R lit eq read32 read64 row skip full place)
+    (busy : miss active (lit 0x0) -> hit proto (lit 0xf) -> hit (band group (lit 0x1)) (lit 0x1) -> miss bytes (lit 0x0) -> P full)
+    (post : miss active (lit 0x0) -> hit proto (lit 0xf) -> hit (band group (lit 0x1)) (lit 0x1) -> hit bytes (lit 0x0) -> P (place chosen)),
+  P (UOffer V R lit eq band read32 read64 row skip full inspect place)
 
 theorem UOfferChecked : UOfferLaw := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
-    (read32 read64 : V -> V -> (V -> R) -> R) (row : V) (skip full place : R)
-    (active proto group bytes : V) (hit miss : V -> V -> Prop) (P : R -> Prop)
+    (band : V -> V -> V) (read32 read64 : V -> V -> (V -> R) -> R)
+    (row : V) (skip full : R) (inspect : (V -> R) -> R) (place : V -> R)
+    (active proto group bytes chosen : V) (hit miss : V -> V -> Prop) (P : R -> Prop)
     (test : forall (x y : V) (a b : R), (hit x y -> P a) -> (miss x y -> P b) -> P (eq x y a b))
     (isLive : forall (k : V -> R), P (k active) -> P (read64 row (lit 0x0) k))
     (which : forall (k : V -> R), P (k proto) -> P (read32 row (lit 0x30) k))
     (sub : forall (k : V -> R), P (k group) -> P (read32 row (lit 0x34) k))
     (size : forall (k : V -> R), P (k bytes) -> P (read64 row (lit 0x18) k))
+    (filtering : forall (k : V -> R), P (k chosen) -> P (inspect k))
     (other : P skip)
-    (busy : miss active (lit 0x0) -> hit proto (lit 0xf) -> hit group (lit 0x1) -> miss bytes (lit 0x0) -> P full)
-    (post : miss active (lit 0x0) -> hit proto (lit 0xf) -> hit group (lit 0x1) -> hit bytes (lit 0x0) -> P place) =>
+    (busy : miss active (lit 0x0) -> hit proto (lit 0xf) -> hit (band group (lit 0x1)) (lit 0x1) -> miss bytes (lit 0x0) -> P full)
+    (post : miss active (lit 0x0) -> hit proto (lit 0xf) -> hit (band group (lit 0x1)) (lit 0x1) -> hit bytes (lit 0x0) -> P (place chosen)) =>
   let z := lit 0x0;
   let one := lit 0x1;
   let family := lit 0xf;
-  let amount := fun (n : V) => eq n z place full;
-  let available := read64 row (lit 0x18) amount;
-  let joined := fun (g : V) => eq g one available skip;
+  let amount := fun (m n : V) => eq n z (place m) full;
+  let available := fun (m : V) => read64 row (lit 0x18) (amount m);
+  let joined := fun (g : V) => eq (band g one) one (inspect available) skip;
   let member := read32 row (lit 0x34) joined;
   let listener := fun (p : V) => eq p family member skip;
   let service := read32 row (lit 0x30) listener;
   isLive (fun (a : V) => eq a z skip service)
     (test active z skip service (fun (free : hit active z) => other)
       (fun (inUse : miss active z) => which listener (test proto family member skip
-        (fun (events : hit proto family) => sub joined (test group one available skip
-          (fun (listen : hit group one) => size amount (test bytes z place full
-            (post inUse events listen) (busy inUse events listen)))
-          (fun (ignore : miss group one) => other)))
+        (fun (events : hit proto family) => sub joined (test (band group one) one (inspect available) skip
+          (fun (listen : hit (band group one) one) => filtering available
+            (size (amount chosen) (test bytes z (place chosen) full
+              (post inUse events listen) (busy inUse events listen))))
+          (fun (ignore : miss (band group one) one) => other)))
         (fun (ignore : miss proto family) => other))))

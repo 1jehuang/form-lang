@@ -1,5 +1,6 @@
 import Frame
 import NlDataLaw
+import UePolicyPlan
 
 system implements Architecture
 # Serialized, live kind 25 only. Kernel sender with zero port and group 1 only for KOBJECT_UEVENT (independent of membership).
@@ -302,4 +303,110 @@ return x
 deny:
 x = 0 -% 95
 return x
+end
+
+# optionCall admits SOL_SOCKET filter options only for sets, and only
+# 1, 2 and 9 from SOL_NETLINK. These two selections are disjoint.
+proc nlSetting nr sock opt buf arg n
+local err
+if opt == 26 goto policy
+if opt == 27 goto policy
+err = call nlMembership nr sock opt buf arg n
+return err
+policy:
+if nr != 54 goto bad
+err = call uePolicy sock opt buf n
+return err
+bad:
+return 0xffffffffffffffa4
+end
+
+# prog points to count stable, readable eight-byte records for valid counts.
+proc ueCheck prog count
+local op jt jf k
+if count == 0 goto bad
+if count > 64 goto bad
+scan:
+op = load16 prog
+count = count - 1
+if op == 6 goto result
+if count == 0 goto bad
+if op == 84 goto advance
+if op == 32 goto absolute
+if op != 21 goto bad
+jt = load8 prog 2
+if jt >= count goto bad
+jf = load8 prog 3
+if jf >= count goto bad
+goto advance
+absolute:
+k = load32 prog 4
+if k > 0x7fffffff goto bad
+goto advance
+result:
+if count == 0 goto good
+advance:
+prog = prog + 8
+goto scan
+good:
+return 1
+bad:
+return 0
+end
+
+# Only guest-local, serialized KOBJECT_UEVENT sockets. A fresh nlCreate
+# clears the live length at +480. Each slot owns a disjoint 64-record
+# block; detached or retired bytes never participate in matching.
+space uePrograms 8192
+space ueCandidate 512
+
+# SO_ATTACH_FILTER / SO_DETACH_FILTER, x86-64 sock_fprog. Snapshot and
+# check without changing the old program. Publish its length last.
+proc uePolicy sock opt buf n
+local x count bytes insns source target delta ok
+x = load32 sock 48
+if x != 15 goto unknown
+if n < 4 goto invalid
+ok = call userOk buf 4 0
+if ok == 0 goto fault
+if opt == 27 goto detach
+if opt != 26 goto unknown
+if n != 16 goto invalid
+ok = call userOk buf 16 0
+if ok == 0 goto fault
+count = load16 buf
+if count == 0 goto invalid
+if count > 64 goto invalid
+insns = load64 buf 8
+bytes = count << 3
+ok = call userOk insns bytes 0
+if ok == 0 goto fault
+target = addr nlTable
+if sock < target goto invalid
+delta = sock - target
+if delta >= 8192 goto invalid
+x = delta & 511
+if x != 0 goto invalid
+source = addr ueCandidate
+call kCopy source insns bytes
+ok = call ueCheck source count
+if ok == 0 goto invalid
+target = addr uePrograms
+target = target + delta
+call kCopy target source bytes
+store64 sock count 480
+return 0
+detach:
+count = load64 sock 480
+if count == 0 goto absent
+store64 sock 0 480
+return 0
+absent:
+return 0xfffffffffffffffe
+fault:
+return 0xfffffffffffffff2
+invalid:
+return 0xffffffffffffffea
+unknown:
+return 0xffffffffffffffa4
 end

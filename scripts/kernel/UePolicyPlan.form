@@ -1,0 +1,61 @@
+import UeCheckPlan
+
+def UeSetting (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (membership : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (policy : V -> V -> V -> V -> (V -> R) -> R)
+    (nr sock opt buf arg n : V) : R :=
+  let install := eq nr (lit 0x36) (policy sock opt buf n ret) (ret (lit 0xffffffffffffffa4));
+  eq opt (lit 0x1a) install (eq opt (lit 0x1b) install (membership nr sock opt buf arg n ret))
+
+# An unchecked candidate cannot update the live bytes or the live length.
+# Require the success continuation to establish both writes, in that order.
+def UeCommit (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (answer zero : V) (reject publish : R) : R := eq answer zero reject publish
+
+def UeCommitLaw : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (answer zero : V) (reject publish : R) (P : R -> Prop) (valid : Prop)
+    (branch : forall (r s : R), P r -> (valid -> P s) -> P (eq answer zero r s))
+    (bad : P reject) (ok : valid -> P publish),
+  P (UeCommit V R eq answer zero reject publish)
+
+theorem UeCommitChecked : UeCommitLaw := fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (answer zero : V) (reject publish : R) (P : R -> Prop) (valid : Prop)
+    (branch : forall (r s : R), P r -> (valid -> P s) -> P (eq answer zero r s))
+    (bad : P reject) (ok : valid -> P publish) => branch reject publish bad ok
+
+def UeInstall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> (V -> R) -> R)
+    (user : V -> V -> V -> (V -> R) -> R)
+    (base candidate programs sock opt buf n : V) : R :=
+  let z := lit 0x0;
+  let good := ret z;
+  let bad := ret (lit 0xffffffffffffffea);
+  let fault := ret (lit 0xfffffffffffffff2);
+  let unknown := ret (lit 0xffffffffffffffa4);
+  let size := lit 0x1e0;
+  let detach := read64 sock size (fun (old : V) =>
+    eq old z (ret (lit 0xfffffffffffffffe)) (write64 sock size z good));
+  let userRead := fun (p len : V) (go : R) => user p len z (fun (ok : V) => eq ok z fault go);
+  let delta := sat sock base;
+  let install := fun (count insns : V) =>
+    let bytes := shl count (lit 0x3);
+    let publish := copy (plus programs delta) candidate bytes (fun (unused : V) =>
+      write64 sock size count good);
+    let snapshot := copy candidate insns bytes (fun (unused : V) =>
+      check candidate count (fun (ok : V) => UeCommit V R eq ok z bad publish));
+    userRead insns bytes (lt sock base bad (lt delta (lit 0x2000)
+      (eq (band delta (lit 0x1ff)) z snapshot bad) bad));
+  let attach := userRead buf (lit 0x10) (read16 buf z (fun (count : V) =>
+    eq count z bad (lt (lit 0x40) count bad (read64 buf (lit 0x8) (install count)))));
+  let operation := eq opt (lit 0x1b) detach (eq opt (lit 0x1a) (eq n (lit 0x10) attach bad) unknown);
+  read32 sock (lit 0x30) (fun (proto : V) => eq proto (lit 0xf)
+    (lt n (lit 0x4) bad (userRead buf (lit 0x4) operation)) unknown)
