@@ -1,4 +1,5 @@
 import GroupMakeLaw
+import PidsTreePlan
 
 system implements Architecture
 space cgPath 4096
@@ -9,10 +10,16 @@ string cgE "/cgroup.events"
 string cgS "/cgroup.subtree_control"
 string cgT "/cgroup.type"
 
-# Nonempty final component. Forbid line injection and the cgroup. prefix.
+# Nonempty final component. Forbid line injection and the cgroup. and pids. prefixes.
 proc cgClean p n
 local c
 if n == 0 goto bad
+if n < 5 goto scan
+c = load32 p
+if c != 0x73646970 goto ordinary
+c = load8 p 4
+if c == 46 goto bad
+ordinary:
 if n < 7 goto scan
 c = load32 p
 if c != 0x6f726763 goto scan
@@ -50,7 +57,7 @@ return 0
 end
 
 # Serialized transaction on a fresh row. The prefix in cgPath is stable.
-proc cgFill row dir n root
+proc cgFill row dir n parent
 local cell suffix v
 store64 row dir
 cell = row + 8
@@ -63,9 +70,9 @@ v = call cgPut cell n suffix 0x8124
 if v == 0 goto bad
 cell = row + 32
 suffix = addr cgS
-v = call cgPut cell n suffix 0x8124
+v = call cgPut cell n suffix 0x81a4
 if v == 0 goto bad
-if root != 0 goto done
+if parent == 0 goto done
 cell = row + 24
 suffix = addr cgE
 v = call cgPut cell n suffix 0x8124
@@ -75,6 +82,8 @@ suffix = addr cgT
 v = call cgPut cell n suffix 0x8124
 if v == 0 goto bad
 done:
+v = call cgAttach row parent
+if v == 0 goto bad
 return 1
 bad:
 call cgErase row
@@ -95,7 +104,7 @@ row = call cgFind 0
 if row == 0 goto bad
 buf = addr cgPath
 call kCopy buf base 14
-v = call cgFill row dir 14 1
+v = call cgFill row dir 14 0
 return v
 done:
 return 1
@@ -123,8 +132,8 @@ leaf = buf + up
 store8 leaf 0
 parent = call fsNode buf
 if parent == 0 goto missing
-v = call cgFind parent
-if v == 0 goto missing
+parent = call cgFind parent
+if parent == 0 goto missing
 row = call cgFind 0
 if row == 0 goto full
 len = n + 1
@@ -133,7 +142,7 @@ slot = call nsSlot buf
 if slot == 0 goto full
 dir = call nsAdd buf mode 0 0 0
 if dir == 0 goto full
-v = call cgFill row dir n 0
+v = call cgFill row dir n parent
 if v == 0 goto undo
 call watchEvent dir 256
 return 0
@@ -148,4 +157,139 @@ invalid:
 return 0xffffffffffffffea
 long:
 return 0xffffffffffffffdc
+end
+
+# A controller change is serialized with mkdir, rmdir, open and clone.
+# Installing a pair may fail after its first child: both callers roll back
+# every cell they own before leaving this non-preemptible transaction.
+string cgMax "/pids.max"
+string cgCurrent "/pids.current"
+
+proc cgExpose row
+local path n dst
+# Once copied, only n and the shared path prefix survive each insertion.
+path = load64 row
+path = load64 path
+n = call nsLen path
+if n > 4072 goto bad
+dst = addr cgPath
+call kCopy dst path n
+dst = row + 48
+path = addr cgMax
+dst = call cgPut dst n path 0x81a4
+if dst == 0 goto bad
+dst = row + 56
+path = addr cgCurrent
+dst = call cgPut dst n path 0x8124
+return dst
+bad:
+return 0
+end
+
+# Every new generation starts with a fresh delegation and no limit.
+# The parent row was found while resolving the canonical prefix. It
+# cannot be erased before this child, even when a descriptor survives.
+proc cgAttach row parent
+local m x
+m = call cgMeta row
+store64 m parent
+store64 m 0 8
+store64 m 4194305 16
+if parent == 0 goto done
+m = call cgMeta parent
+x = load64 m 8
+if x == 0 goto done
+x = call cgExpose row
+return x
+done:
+return 1
+end
+
+# Nonzero cells own existing hash entries. Clear the path on the old
+# vnode too: a retained descriptor can never write to a replacement.
+proc cgHide row
+local cell stop node path slot
+cell = row + 48
+stop = row + 64
+walk:
+if cell == stop goto done
+node = load64 cell
+if node == 0 goto next
+path = load64 node
+slot = call nsSlot path
+store64 slot 1
+store64 node 0
+store64 cell 0
+next:
+cell = cell + 8
+goto walk
+done:
+return 0
+end
+
+# Visit direct children only. Phase 2 preflights a top-down disable,
+# 1 installs into empty cells, 0 removes (also after a partial install).
+proc cgApply row phase
+local p stop m x
+p = addr cgRows
+stop = p + 8192
+p = p + 64
+scan:
+if p == stop goto done
+x = load64 p
+if x == 0 goto next
+m = call cgMeta p
+x = load64 m
+if x != row goto next
+if phase == 0 goto hide
+if phase == 1 goto add
+x = load64 m 8
+if x != 0 goto fail
+goto next
+hide:
+call cgHide p
+store64 m 4194305 16
+goto next
+add:
+x = call cgExpose p
+if x == 0 goto fail
+next:
+p = p + 64
+goto scan
+done:
+return 1
+fail:
+return 0
+end
+
+proc cgToggle row on
+local m x
+if on > 1 goto invalid
+m = call cgMeta row
+x = load64 m 8
+if x == on goto done
+if on == 0 goto preflight
+x = addr cgRows
+if row == x goto install
+x = load64 row 48
+if x == 0 goto missing
+install:
+x = call cgApply row 1
+if x != 0 goto commit
+call cgApply row 0
+return 0xffffffffffffffe4
+preflight:
+x = call cgApply row 2
+if x == 0 goto busy
+call cgApply row 0
+commit:
+store64 m on 8
+done:
+return 0
+busy:
+return 0xfffffffffffffff0
+missing:
+return 0xfffffffffffffffe
+invalid:
+return 0xffffffffffffffea
 end

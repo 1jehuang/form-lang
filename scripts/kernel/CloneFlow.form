@@ -176,7 +176,7 @@ def PCC (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (checkPids extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -229,7 +229,7 @@ def JCCd (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (checkPids extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -267,7 +267,7 @@ def JCCv (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (checkPids extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -300,6 +300,34 @@ def JCCv (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (lt stack ceiling
       (writable (sat stack one) one one (fun (ok : V) => eq ok z fault checkBase)) fault)
 
+# Keep the admission test outside every allocation and launch path.  The
+# same leader and encoded clone3 placement must be queried before reserve.
+def PidsGate (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (admit : V -> V -> (V -> R) -> R)
+    (leader place zero : V) (again reserve : R) : R :=
+  admit leader place (fun (answer : V) => eq answer zero again reserve)
+
+def PidsBefore : Prop :=
+  forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (admit : V -> V -> (V -> R) -> R)
+    (leader place zero : V) (again reserve : R)
+    (P : R -> Prop) (Decision : V -> Prop) (Room : Prop),
+    (forall (k : V -> R), (forall (x : V), Decision x -> P (k x)) -> P (admit leader place k)) ->
+    (forall (x : V) (a b : R), Decision x -> P a -> (Room -> P b) -> P (eq x zero a b)) ->
+    P again -> (Room -> P reserve) ->
+    P (PidsGate V R eq admit leader place zero again reserve)
+
+theorem pidsBeforeReserve : PidsBefore :=
+  fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (admit : V -> V -> (V -> R) -> R)
+    (leader place zero : V) (again reserve : R)
+    (P : R -> Prop) (Decision : V -> Prop) (Room : Prop)
+    (ask : forall (k : V -> R), (forall (x : V), Decision x -> P (k x)) -> P (admit leader place k))
+    (test : forall (x : V) (a b : R), Decision x -> P a -> (Room -> P b) -> P (eq x zero a b))
+    (denied : P again) (approved : Room -> P reserve) =>
+    ask (fun (x : V) => eq x zero again reserve)
+      (fun (x : V) (valid : Decision x) => test x again reserve valid denied approved)
+
 # Restore the old mapping before testing the child probe. Only private roots need unwind.
 # cloneCall / reserve
 def JCCr (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -307,7 +335,7 @@ def JCCr (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (checkPids extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -328,7 +356,8 @@ def JCCr (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let z := lit 0x0;
   let again := ret (wrap z (lit 0xb));
   let fork := lit 0x11;
-  vacant (fun (child : V) => eq child z again
+  PidsGate V R eq checkPids leader place z again
+    (vacant (fun (child : V) => eq child z again
     (read64 leader (lit 0x18) (fun (old : V) =>
       let assign := fun (root : V) => nextTid (fun (tid : V) =>
         eq tid z (eq policy fork (release root (fun (unused : V) => again)) again)
@@ -342,7 +371,7 @@ def JCCr (V R : Type1) (lit : W64 -> V) (ret : V -> R)
             (eq (band flags (lit 0x1000000)) z commit
               (switchTo root (fun (a : V) => writable ct (lit 0x4) (lit 0x1) (fun (ok : V) =>
                 switchTo old (fun (b : V) => eq ok z abort commit)))))))
-        (assign old))))
+        (assign old)))))
 
 # Save before copying. Optional overrides follow the reset of inherited per-task state.
 def JCC_snapshot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -350,7 +379,7 @@ def JCC_snapshot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (checkPids extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -392,7 +421,7 @@ def JCCg (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (checkPids extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -435,7 +464,7 @@ def JCCp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (checkPids extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -642,7 +671,7 @@ def LCS2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (checkPids extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -687,6 +716,7 @@ def LCS2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     quot rem read8 read16 read32 read64
     write8 write16 put32 put
     resetAlarm
+    checkPids
     extent
     inherit
     copy
@@ -713,7 +743,7 @@ theorem CloneSequenceChecked : LCS2 := fun (V R : Type1) (lit : W64 -> V) (ret :
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (checkPids extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -823,7 +853,7 @@ def SealGroupTrace (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
   let less := fun (x y : V) (r s : R) => bad;
   JCCg V R lit stop eq less add sub op op band op op op op
     noTwo noTwo noTwo noTwo noTwo load reject reject reject write
-    (call alarm) noTwo (call files) copy noOne noTwo (fun (a b : V) => noThree) (call flush) no noOne no noTwo no no noOne noThree
+    (call alarm) noTwo noTwo (call files) copy noOne noTwo (fun (a b : V) => noThree) (call flush) no noOne no noTwo no no noOne noThree
     (fun (a : V) => six) (fun (a : V) => nine) (fun (a : V) => nine)
     (fun (a b c d e : V) => nine) (fun (a b c : V) => nine)
     (fun (a b c d e f g h i j k : V) => ready) z flags z z policy z leader child z root z place
@@ -965,7 +995,7 @@ def SoloEntry (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   PCC V R lit ret (fun (x y : V) (yes other : R) => branch x y yes)
     (fun (x y : V) (yes other : R) => bad) op op op op op op op op op
     two two two two two read store store store store
-    one two one three one two (fun (a b : V) => three) one no one no two no no unshare three
+    one two two one three one two (fun (a b : V) => three) one no one no two no no unshare three
     (fun (a : V) => six) (fun (a : V) => nine) (fun (a : V) => nine)
     (fun (a b c : V) => eleven) (fun (a : V) => eleven) eleven frame
 
@@ -1016,7 +1046,7 @@ def LGI : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (checkPids extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -1060,11 +1090,11 @@ def LGI : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (ready : Keeps 0x1f0 (jpublish frame flags pt ct policy parent leader child old root tid)),
   Safe (JCC_snapshot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 put32 put
-    resetAlarm extent inherit copy switchTo zero ticket defaults cloneSpace release nextTid
+    resetAlarm checkPids extent inherit copy switchTo zero ticket defaults cloneSpace release nextTid
     save self vacant unshare writable decode jvalidate jreserve jsnapshot
     (JCCg V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 put32 put
-    resetAlarm extent inherit copy switchTo zero ticket defaults cloneSpace release nextTid
+    resetAlarm checkPids extent inherit copy switchTo zero ticket defaults cloneSpace release nextTid
     save self vacant unshare writable decode jvalidate jreserve jsnapshot jgroup jpublish)
     jpublish frame flags stack tls pt ct policy parent leader child old root tid place)
 
@@ -1073,7 +1103,7 @@ theorem guardInherited : LGI := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 put32 put : V -> V -> V -> R -> R)
-    (resetAlarm : V -> (V -> R) -> R) (extent : V -> V -> (V -> R) -> R)
+    (resetAlarm : V -> (V -> R) -> R) (checkPids extent : V -> V -> (V -> R) -> R)
     (inherit : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
     (zero : V -> V -> (V -> R) -> R)
@@ -1212,7 +1242,7 @@ def CloneTicketTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let capture := fun (p f : V) (k : V -> R) => save p f (k z);
   JCC_snapshot V R lit ret eq compare op op op op op op op op op
     two two two two two two store store store store
-    one two one three one clear issue one no one no capture no no one three
+    one two two one three one clear issue one no one no capture no no one three
     (fun (a : V) => six) (fun (a : V) => nine) (fun (a : V) => nine)
     (fun (a b c : V) => eleven) (fun (a : V) => eleven) eleven
     frame flags z z z z z parent z child old root tid z

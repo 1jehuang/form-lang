@@ -14,7 +14,10 @@ def RuleClean (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let dot := read8 p (lit 0x6) (fun (b : V) => eq b (lit 0x2e) reject next);
   let up := read16 p (lit 0x4) (fun (w : V) => eq w (lit 0x7075) dot next);
   let cgro := read32 p (lit 0x0) (fun (w : V) => eq w (lit 0x6f726763) up next);
-  eq n (lit 0x0) reject (lt n (lit 0x7) next cgro)
+  let group := lt n (lit 0x7) next cgro;
+  let sep := read8 p (lit 0x4) (fun (ch : V) => eq ch (lit 0x2e) reject group);
+  let pids := read32 p (lit 0x0) (fun (w : V) => eq w (lit 0x73646970) sep group);
+  eq n (lit 0x0) reject (lt n (lit 0x5) next pids)
 
 def GMCleanLaw : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -123,17 +126,20 @@ def RuleFill (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq : V -> V -> R -> R -> R)
     (plus : V -> V -> V)
     (write64 : V -> V -> V -> R -> R)
+    (cgAttach : V -> V -> (V -> R) -> R)
     (cgErase : V -> (V -> R) -> R)
     (cgPut : V -> V -> V -> V -> (V -> R) -> R)
-    (cgP cgC cgS cgE cgT row dir n root : V) : R :=
+    (cgP cgC cgS cgE cgT row dir n parent : V) : R :=
   let success := ret (lit 0x1);
   let rollback := cgErase row (fun (ignored : V) => ret (lit 0x0));
   let require := fun (next : R) (status : V) => eq status (lit 0x0) rollback next;
   let readonly := fun (slot : W64) (name : V) (next : R) =>
     cgPut (plus row (lit slot)) n name (lit 0x8124) (require next);
-  let extra := readonly 0x18 cgE (readonly 0x28 cgT success);
-  let optional := eq root (lit 0x0) extra success;
-  let common := readonly 0x10 cgC (readonly 0x20 cgS optional);
+  let commit := cgAttach row parent (require success);
+  let extra := readonly 0x18 cgE (readonly 0x28 cgT commit);
+  let optional := eq parent (lit 0x0) commit extra;
+  let control := cgPut (plus row (lit 0x20)) n cgS (lit 0x81a4) (require optional);
+  let common := readonly 0x10 cgC control;
   write64 row (lit 0x0) dir
     (cgPut (plus row (lit 0x8)) n cgP (lit 0x81a4) (require common))
 
@@ -143,12 +149,13 @@ def GMFillLaw : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cgAttach : V -> V -> (V -> R) -> R)
     (cgErase : V -> (V -> R) -> R)
     (cgPut : V -> V -> V -> V -> (V -> R) -> R)
-    (cgP cgC cgS cgE cgT row dir n root : V) (P : R -> Prop),
-  P (RuleFill V R lit ret eq plus write64 cgErase cgPut cgP cgC cgS cgE cgT row dir n root) ->
+    (cgP cgC cgS cgE cgT row dir n parent : V) (P : R -> Prop),
+  P (RuleFill V R lit ret eq plus write64 cgAttach cgErase cgPut cgP cgC cgS cgE cgT row dir n parent) ->
   P (GMFill V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 read64 write8 write16 write32 write64 cgErase cgPut cgP cgC cgS cgE cgT row dir n root)
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 cgAttach cgErase cgPut cgP cgC cgS cgE cgT row dir n parent)
 
 theorem GMFillOk : GMFillLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -156,10 +163,11 @@ theorem GMFillOk : GMFillLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cgAttach : V -> V -> (V -> R) -> R)
     (cgErase : V -> (V -> R) -> R)
     (cgPut : V -> V -> V -> V -> (V -> R) -> R)
-    (cgP cgC cgS cgE cgT row dir n root : V) (P : R -> Prop)
-    (h : P (RuleFill V R lit ret eq plus write64 cgErase cgPut cgP cgC cgS cgE cgT row dir n root)) => h
+    (cgP cgC cgS cgE cgT row dir n parent : V) (P : R -> Prop)
+    (h : P (RuleFill V R lit ret eq plus write64 cgAttach cgErase cgPut cgP cgC cgS cgE cgT row dir n parent)) => h
 
 # Skip ordinary images. Only populate a registered directory with null data.
 def RuleSeed (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -175,7 +183,7 @@ def RuleSeed (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let fail := ret zero;
   let require := fun (next : V -> R) (v : V) => eq v zero fail (next v);
   let boot := fun (node free : V) => kCopy cgPath cgBase (lit 0xe)
-    (fun (ignored : V) => cgFill free node (lit 0xe) (lit 0x1) ret);
+    (fun (ignored : V) => cgFill free node (lit 0xe) zero ret);
   let directory := fun (node : V) => read64 node (lit 0x8)
     (fun (payload : V) => eq payload zero (cgFind zero (require (boot node))) fail);
   imageUid (fun (uid : V) => eq uid zero (fsNode cgBase (require directory)) (ret (lit 0x1)))
@@ -236,14 +244,14 @@ def RuleMake (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let require := fun (fail : R) (next : V -> R) (v : V) => eq v zero fail (next v);
   let publish := fun (dir : V) => watchEvent dir (lit 0x100) (fun (ignored : V) => ret zero);
   let undo := fun (slot dir : V) => write64 slot zero one (write64 dir zero zero space);
-  let populate := fun (n row slot dir : V) => cgFill row dir n zero
+  let populate := fun (n known row slot dir : V) => cgFill row dir n known
     (fun (status : V) => eq status zero (undo slot dir) (publish dir));
-  let insert := fun (n row slot : V) => nsAdd cgPath mode zero zero zero
-    (require space (populate n row slot));
-  let allocate := fun (n row : V) => kCopy cgPath path (plus n one)
-    (fun (ignored : V) => nsSlot cgPath (require space (insert n row)));
+  let insert := fun (n known row slot : V) => nsAdd cgPath mode zero zero zero
+    (require space (populate n known row slot));
+  let allocate := fun (n known row : V) => kCopy cgPath path (plus n one)
+    (fun (ignored : V) => nsSlot cgPath (require space (insert n known row)));
   let registered := fun (n parent : V) => cgFind parent
-    (require absent (fun (known : V) => cgFind zero (require space (allocate n))));
+    (require absent (fun (known : V) => cgFind zero (require space (allocate n known))));
   let lookup := fun (n up valid : V) => kCopy cgPath path up (fun (ignored : V) =>
     write8 (plus cgPath up) zero zero (fsNode cgPath (require absent (registered n))));
   let validate := fun (n up : V) =>

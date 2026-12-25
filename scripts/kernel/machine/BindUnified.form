@@ -6,7 +6,7 @@ system implements LinkProfile
 # entry/step arguments (LiveOffers), and load/run consumer (LiveEnd).
 # Splitting at these types keeps each transitive input under the Form
 # expansion limit; there is no second script argument to the consumer.
-string bcuBody "import LiveChain"
+string bcuBody "import LivePair"
 string bcuInstalled "import Segment"
 string bcuSequence "import Sequence"
 string bcuRebased "import Rebased"
@@ -24,7 +24,10 @@ string bcuIssue "    (blIssue entry rowProof "
 string bcuChain "    (Assembled "
 string bcuRight "(AssembledNext "
 string bcuOrder "    (Organized "
+string bcuJoined "    (blPaired entry rowProof C run "
 string bcuMove "    (Absolute1 "
+string bcuNext "    (AbsoluteNext "
+string bcuRelease "    boundRelFile"
 string bcuProofOfMove "boundRelFile)"
 string bcuEntry "    (entryOpened "
 string bcuStep "    (Stepped1 "
@@ -59,8 +62,12 @@ return out
 end
 
 proc bcuPanels out parts pair
-local i s
-i = 1
+out = call bcuSpan out parts pair 1
+return out
+end
+
+proc bcuSpan out parts pair i
+local s
 loop:
 s = addr buSheet
 out = call bwName out s i
@@ -210,15 +217,74 @@ out = call brHeaderLine out s
 return out
 end
 
+# The one-panel case still consumes exactly one complete Absolute1.
+# Otherwise the same split as bcuTree gives two nonempty ranges:
+# [1, m), [m, b), with b = parts + 1. Both columns share the cut.
+proc bcuSides out m b name
+out = call bgChar out 32
+out = call bcuTree out 1 m name
+out = call bgChar out 32
+out = call bcuTree out m b name
+return out
+end
+
+proc bcuReceiver out b sectors n
+local s m
+if b == 2 goto single
+m = b + 1
+m = m / 2
+s = addr bcuJoined
+out = call bindText out s
+out = call bsgBranch out sectors 1 n 1
+out = call bgChar out 32
+out = call bsgPair out sectors 1 n
+s = addr buSheet
+out = call bcuSides out m b s
+s = addr bcuFixed
+out = call bcuSides out m b s
+out = call brLF out
+return out
+single:
+out = call bcuType out b sectors n 0
+out = call bcuType out b sectors n 1
+return out
+end
+
+# The paired indexed scripts and the actual RAPlan witnesses must
+# cover identical intervals in identical order. Each interval is
+# closed on BOTH sides here; the right one starts at mid + 1.
+proc bcuSlice out label lo hi close
+local s
+out = call bindText out label
+out = call bcuSpan out hi 1 lo
+s = addr bcuTwin
+out = call bcuList out s lo hi
+out = call brHeaderLine out close
+return out
+end
+
+proc bcuMoved out parts
+local first second finish mid start
+first = addr bcuMove
+if parts == 1 goto single
+finish = addr bcuClose
+mid = parts / 2
+start = mid + 1
+second = addr bcuRelease
+out = call brHeaderLine out second
+out = call bcuSlice out first 1 mid finish
+second = addr bcuNext
+out = call bcuSlice out second start parts finish
+return out
+single:
+finish = addr bcuProofOfMove
+out = call bcuSlice out first 1 parts finish
+return out
+end
+
 proc bcuApply out parts
 local s
-s = addr bcuMove
-out = call bindText out s
-out = call bcuPanels out parts 1
-s = addr bcuTwin
-out = call bcuList out s 1 parts
-s = addr bcuProofOfMove
-out = call brHeaderLine out s
+out = call bcuMoved out parts
 s = addr bcuEntry
 out = call bindText out s
 out = call bcuPanels out parts 0
@@ -306,8 +372,7 @@ if p == 0 goto bad
 p = p - 1
 s = addr bcuBy
 p = call brHeaderLine p s
-p = call bcuType p b sectors n 0
-p = call bcuType p b sectors n 1
+p = call bcuReceiver p b sectors n
 p = call bcuPhysical p parts sectors n
 p = call bcuApply p parts
 size = p - out

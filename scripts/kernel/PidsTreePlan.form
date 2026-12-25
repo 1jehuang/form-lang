@@ -1,0 +1,198 @@
+import Words
+
+# Only the two suffixes below may occupy previously vacant limit cells.
+def GCExpose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cgPut : V -> V -> V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (nsLen : V -> (V -> R) -> R)
+    (buffer maxName currentName row : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let pair := fun (n : V) =>
+    cgPut (plus row (lit 0x30)) n maxName (lit 0x81a4) (fun (first : V) => eq first z no
+      (cgPut (plus row (lit 0x38)) n currentName (lit 0x8124) ret));
+  read64 row z (fun (dir : V) => read64 dir z (fun (path : V) => nsLen path (fun (n : V) =>
+    lt (lit 0xfe8) n no (kCopy buffer path n (fun (ignored : V) => pair n)))))
+
+def GCAttach (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cgExpose : V -> (V -> R) -> R)
+    (cgMeta : V -> (V -> R) -> R)
+    (row parent : V) : R :=
+  let z := lit 0x0;
+  let yes := ret (lit 0x1);
+  let inherit := cgMeta parent (fun (p : V) => read64 p (lit 0x8)
+    (fun (enabled : V) => eq enabled z yes (cgExpose row ret)));
+  cgMeta row (fun (m : V) => write64 m z parent (write64 m (lit 0x8) z
+    (write64 m (lit 0x10) (lit 0x400001) (eq parent z yes inherit))))
+
+def GCHide (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nsSlot : V -> (V -> R) -> R)
+    (walk : V -> V -> R)
+    (row : V) : R :=
+  walk (plus row (lit 0x30)) (plus row (lit 0x40))
+
+def GCHideStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nsSlot : V -> (V -> R) -> R)
+    (walk : V -> V -> R)
+    (cell stop : V) : R :=
+  let z := lit 0x0;
+  let next := walk (plus cell (lit 0x8)) stop;
+  eq cell stop (ret z) (read64 cell z (fun (node : V) => eq node z next
+    (read64 node z (fun (path : V) => nsSlot path (fun (slot : V) =>
+      write64 slot z (lit 0x1) (write64 node z z (write64 cell z z next)))))))
+
+def GCApply (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (expose : V -> (V -> R) -> R)
+    (hide : V -> (V -> R) -> R)
+    (meta : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (base row phase : V) : R :=
+  scan row phase (plus base (lit 0x40)) (plus base (lit 0x2000))
+
+# The only way into the operation is through a live direct child of row.
+def GCDirect (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (metaAt : V -> (V -> R) -> R)
+    (row p z : V) (next : R) (act : V -> R) : R :=
+  read p z (fun (child : V) => eq child z next
+    (metaAt p (fun (m : V) => read m z (fun (parent : V) => eq parent row (act m) next))))
+
+def GCChildLaw : Prop :=
+  forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (metaAt : V -> (V -> R) -> R)
+    (row p z : V) (next : R) (act : V -> R)
+    (P : R -> Prop) (Live : Prop) (Child : V -> Prop),
+    P next ->
+    (forall (r : R), P next -> (Live -> P r) -> P (read p z (fun (d : V) => eq d z next r))) ->
+    (forall (k : V -> R), Live -> (forall (m : V), P (k m)) -> P (metaAt p k)) ->
+    (forall (m : V) (r : R), Live -> (Child m -> P r) -> P next ->
+      P (read m z (fun (x : V) => eq x row r next))) ->
+    (forall (m : V), Live -> Child m -> P (act m)) ->
+    P (GCDirect V R eq read metaAt row p z next act)
+
+theorem gcChildChecked : GCChildLaw :=
+  fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (metaAt : V -> (V -> R) -> R)
+    (row p z : V) (next : R) (act : V -> R)
+    (P : R -> Prop) (Live : Prop) (Child : V -> Prop)
+    (skip : P next)
+    (occupied : forall (r : R), P next -> (Live -> P r) -> P (read p z (fun (d : V) => eq d z next r)))
+    (lookup : forall (k : V -> R), Live -> (forall (m : V), P (k m)) -> P (metaAt p k))
+    (direct : forall (m : V) (r : R), Live -> (Child m -> P r) -> P next ->
+      P (read m z (fun (x : V) => eq x row r next)))
+    (run : forall (m : V), Live -> Child m -> P (act m)) =>
+  let choose := fun (m : V) => read m z (fun (x : V) => eq x row (act m) next);
+  occupied (metaAt p choose) skip (fun (ok : Live) =>
+    lookup choose ok (fun (m : V) => direct m (act m) ok (run m ok) skip))
+
+def GCApplyStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (expose : V -> (V -> R) -> R)
+    (hide : V -> (V -> R) -> R)
+    (meta : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (base row phase p stop : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret z;
+  let next := scan row phase (plus p (lit 0x40)) stop;
+  let put := expose p (fun (v : V) => eq v z fail next);
+  let action := fun (m : V) =>
+    let drop := hide p (fun (v : V) => write64 m (lit 0x10) (lit 0x400001) next);
+    let check := read64 m (lit 0x8) (fun (child : V) => eq child z next fail);
+    eq phase z drop (eq phase one put check);
+  eq p stop (ret one) (GCDirect V R eq read64 meta row p z next action)
+
+# A change publishes only a complete new set of child files. A refused
+# disable has not removed anything; a partial enable must be rolled back.
+def GCStage (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (apply : V -> V -> (V -> R) -> R) (allow : R -> R)
+    (row on : V) (commit busy full : R) : R :=
+  let z := lit 0x0;
+  let remove := fun (r : R) => apply row z (fun (ignored : V) => r);
+  let add := apply row (lit 0x1) (fun (v : V) => eq v z (remove full) commit);
+  let drop := apply row (lit 0x2) (fun (v : V) => eq v z busy (remove commit));
+  eq on z drop (allow add)
+
+def GCToggleLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (apply : V -> V -> (V -> R) -> R) (allow : R -> R)
+    (row on : V) (commit busy full : R)
+    (P : R -> Prop) (CanDrop CanAdd Partial Prepared : Prop),
+    (forall (a b : R), P a -> P b -> P (eq on (lit 0x0) a b)) ->
+    (forall (a b : R), P a -> (CanDrop -> P b) ->
+      P (apply row (lit 0x2) (fun (x : V) => eq x (lit 0x0) a b))) ->
+    (forall (a : R), CanDrop -> (Prepared -> P a) -> P (apply row (lit 0x0) (fun (x : V) => a))) ->
+    (forall (a : R), (CanAdd -> P a) -> P (allow a)) ->
+    (forall (a b : R), CanAdd -> (Partial -> P a) -> (Prepared -> P b) ->
+      P (apply row (lit 0x1) (fun (x : V) => eq x (lit 0x0) a b))) ->
+    (Partial -> P (apply row (lit 0x0) (fun (x : V) => full))) ->
+    (P busy) ->
+    (Prepared -> P commit) ->
+    P (GCStage V R lit eq apply allow row on commit busy full)
+
+theorem gcToggleChecked : GCToggleLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (apply : V -> V -> (V -> R) -> R) (allow : R -> R)
+    (row on : V) (commit busy full : R)
+    (P : R -> Prop) (CanDrop CanAdd Partial Prepared : Prop)
+    (select : forall (a b : R), P a -> P b -> P (eq on (lit 0x0) a b))
+    (check : forall (a b : R), P a -> (CanDrop -> P b) ->
+      P (apply row (lit 0x2) (fun (x : V) => eq x (lit 0x0) a b)))
+    (drop : forall (a : R), CanDrop -> (Prepared -> P a) -> P (apply row (lit 0x0) (fun (x : V) => a)))
+    (authorize : forall (a : R), (CanAdd -> P a) -> P (allow a))
+    (add : forall (a b : R), CanAdd -> (Partial -> P a) -> (Prepared -> P b) ->
+      P (apply row (lit 0x1) (fun (x : V) => eq x (lit 0x0) a b)))
+    (undo : Partial -> P (apply row (lit 0x0) (fun (x : V) => full)))
+    (refuse : P busy)
+    (write : Prepared -> P commit) =>
+    let z := lit 0x0;
+    let clear := apply row z (fun (x : V) => commit);
+    let abort := apply row z (fun (x : V) => full);
+    let install := apply row (lit 0x1) (fun (x : V) => eq x z abort commit);
+    select (apply row (lit 0x2) (fun (x : V) => eq x z busy clear)) (allow install)
+      (check busy clear refuse (fun (ok : CanDrop) => drop commit ok write))
+      (authorize install (fun (ok : CanAdd) => add abort commit ok undo write))
+
+def GCToggle (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apply : V -> V -> (V -> R) -> R)
+    (meta : V -> (V -> R) -> R)
+    (base row on : V) : R :=
+  let z := lit 0x0;
+  let done := ret z;
+  let busy := ret (lit 0xfffffffffffffff0);
+  let full := ret (lit 0xffffffffffffffe4);
+  let absent := ret (lit 0xfffffffffffffffe);
+  let allow := fun (go : R) => eq row base go
+    (read64 row (lit 0x30) (fun (p : V) => eq p z absent go));
+  lt (lit 0x1) on (ret (lit 0xffffffffffffffea)) (meta row (fun (m : V) =>
+    let commit := write64 m (lit 0x8) on done;
+    read64 m (lit 0x8) (fun (previous : V) => eq previous on done
+      (GCStage V R lit eq apply allow row on commit busy full))))
+

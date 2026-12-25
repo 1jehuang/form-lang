@@ -50,9 +50,9 @@ def GVDirect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 def GVSnapshot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R) (plus sat : V -> V -> V)
     (read8 read64 : V -> V -> (V -> R) -> R)
-    (side busy home leader : V -> (V -> R) -> R)
+    (side busy count home leader meta find : V -> (V -> R) -> R)
     (byte number text : V -> V -> (V -> R) -> R) (list : V -> V -> V -> R)
-    (head root pop cold domain arena out tag key : V) : R :=
+    (head root pop cold domain pids unlimited arena out tag key : V) : R :=
   let zero := lit 0x0;
   let reject := ret zero;
   let put := GVWrite V R lit ret eq out;
@@ -68,15 +68,29 @@ def GVSnapshot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     eq who zero reject (home who record));
   let populated := fun (bit : V) => put number bit (put byte (lit 0xa) (row cold));
   let select := fun (n : W64) (result other : R) => eq tag (lit n) result other;
-  let local := select 0x1a (put text pop (busy key populated)) (select 0x1c (row domain) reject);
+  # Missing rows mean no controller flags and no readable limits.
   let empty := ret (lit 0x1);
+  let present := fun (absent : R) (use : V -> R) => find key (fun (r : V) => eq r zero absent (use r));
+  let published := fun (offset : W64) (use : V -> R) => present reject (fun (r : V) =>
+    read64 r (lit offset) (fun (file : V) => eq file zero reject (use r)));
+  let controller := row pids;
+  let advertise := fun (flag : V) => eq flag zero empty controller;
+  let controllers := eq key zero controller (present empty (fun (r : V) => read64 r (lit 0x30) advertise));
+  let setting := fun (offset : W64) (use : V -> R) (r : V) => meta r (fun (m : V) => read64 m (lit offset) use);
+  let subtree := present empty (setting 0x8 advertise);
+  let numeric := fun (n : V) => put number n newline;
+  let bound := fun (n : V) => eq n (lit 0x400001) (row unlimited) (numeric n);
+  let limit := published 0x30 (setting 0x10 bound);
+  let usage := published 0x38 (fun (r : V) => count key numeric);
+  let local := select 0x1a (put text pop (busy key populated)) (select 0x1d limit
+    (select 0x1e usage (select 0x1c (row domain) reject)));
   let legacy := membership 0x14;
   # Only validated newc supplies a trusted options string.
   let options := fun (ptr : V) => eq ptr zero newline (put text ptr newline);
   let command := read64 arena (lit 0x48) (fun (kind : V) =>
     eq kind (lit 0x1) (read64 arena (lit 0x80) options) newline);
   let fixed := select 0x14 legacy (select 0x15 legacy (select 0x16 command
-    (select 0x18 (list out key zero) (select 0x19 empty (select 0x1b empty
+    (select 0x18 (list out key zero) (select 0x19 controllers (select 0x1b subtree
       (eq key zero reject local))))));
   # Numeric tags encode exactly PID 2 through INT_MAX above bias 32.
   lt tag (lit 0x22) fixed (lt tag (lit 0x80000020) (membership 0x20) reject)
@@ -133,14 +147,14 @@ def GVRenderLaw : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (side busy home leader live : V -> (V -> R) -> R)
+    (side busy count home leader live meta find : V -> (V -> R) -> R)
     (byte number text : V -> V -> (V -> R) -> R) (slot : V -> (V -> R) -> R)
-    (list : V -> V -> V -> R) (head root pop cold domain arena out tag key : V) (P : R -> Prop),
-  P (GVSnapshot V R lit ret eq lt plus sat read8 read64 side busy home leader
-    byte number text list head root pop cold domain arena out tag key) ->
+    (list : V -> V -> V -> R) (head root pop cold domain pids unlimited arena out tag key : V) (P : R -> Prop),
+  P (GVSnapshot V R lit ret eq lt plus sat read8 read64 side busy count home leader meta find
+    byte number text list head root pop cold domain pids unlimited arena out tag key) ->
   P (GVRender V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 store
-    side busy home leader live byte number text slot list head root pop cold domain arena out tag key)
+    side busy count home leader live meta find byte number text slot list head root pop cold domain pids unlimited arena out tag key)
 
 theorem GVRenderChecked : GVRenderLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -148,11 +162,11 @@ theorem GVRenderChecked : GVRenderLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (side busy home leader live : V -> (V -> R) -> R)
+    (side busy count home leader live meta find : V -> (V -> R) -> R)
     (byte number text : V -> V -> (V -> R) -> R) (slot : V -> (V -> R) -> R)
-    (list : V -> V -> V -> R) (head root pop cold domain arena out tag key : V) (P : R -> Prop)
-    (h : P (GVSnapshot V R lit ret eq lt plus sat read8 read64 side busy home leader
-    byte number text list head root pop cold domain arena out tag key)) => h
+    (list : V -> V -> V -> R) (head root pop cold domain pids unlimited arena out tag key : V) (P : R -> Prop)
+    (h : P (GVSnapshot V R lit ret eq lt plus sat read8 read64 side busy count home leader meta find
+    byte number text list head root pop cold domain pids unlimited arena out tag key)) => h
 
 def GVListLaw : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -160,13 +174,13 @@ def GVListLaw : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (side busy home leader live : V -> (V -> R) -> R)
+    (side busy count home leader live meta find : V -> (V -> R) -> R)
     (byte number text : V -> V -> (V -> R) -> R) (slot : V -> (V -> R) -> R)
-    (list : V -> V -> V -> R) (head root pop cold domain arena out key i : V) (P : R -> Prop),
+    (list : V -> V -> V -> R) (head root pop cold domain pids unlimited arena out key i : V) (P : R -> Prop),
   P (GVDirect V R lit ret eq lt plus read64 home live slot byte number list out key i) ->
   P (GVList V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 store
-    side busy home leader live byte number text slot list head root pop cold domain arena out key i)
+    side busy count home leader live meta find byte number text slot list head root pop cold domain pids unlimited arena out key i)
 
 theorem GVListChecked : GVListLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -174,7 +188,7 @@ theorem GVListChecked : GVListLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (side busy home leader live : V -> (V -> R) -> R)
+    (side busy count home leader live meta find : V -> (V -> R) -> R)
     (byte number text : V -> V -> (V -> R) -> R) (slot : V -> (V -> R) -> R)
-    (list : V -> V -> V -> R) (head root pop cold domain arena out key i : V) (P : R -> Prop)
+    (list : V -> V -> V -> R) (head root pop cold domain pids unlimited arena out key i : V) (P : R -> Prop)
     (h : P (GVDirect V R lit ret eq lt plus read64 home live slot byte number list out key i)) => h

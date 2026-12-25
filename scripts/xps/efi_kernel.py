@@ -51,7 +51,7 @@ WORK = {
     'LockContract': '843468fdd7d65b10f0869453ab85201900a089530941788398441fd6753fd1ab',
     'NoticeContract': '3bbcdfaa04dc3d2e3b93315f52366661dc2f4da5a3d3ad8b280492ef7e902cb0',
     'RouteContract': '80bce0d3736706a508c124cbe329367b7aec2ede9f330bf16d717b43f5efc4c5',
-    'GroupContract': '85c8aae625846516a60f6381a264ed35a88ee98184cb5294ca2e221cfd90fc21',
+    'GroupContract': 'fc31ba9918d9187b328fecf6616ecef6f8f827e768ed1dcb512bfa89020fc826',
     'RuntimeContract': 'f0fa13a0af30ac0ee34acfeac40b1c5d1adf288d88d961d6c1d9a616ad8b671e',
 }
 DATA = b'''
@@ -273,10 +273,10 @@ def route_observer(root, work):
 
 def group_observer(root, work):
     """Return the machine-checked Group workload as inert bytes."""
-    pin = '81b68f606104168c2ea0c1c4a2cdcbfe5397bfb03635a49270faa17e8222b022'
+    pin = '48f1fa212279c0b1136f72a84b8859d0bb1f98fb3ab005033804128aa1ed3795'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'GroupContract', pin,
-                   ('GroupEntry', 'GroupProbe'), ('XpsWords', 'SleepLayout', 'GroupPlans'), 343)
-    require(digest(elf) == 'e028fbe5074ee1aa21ad670edcaed3cd33c7020250d1352d16f68dd75dfbaa6e',
+                   ('GroupEntry', 'GroupProbe'), ('XpsWords', 'SleepLayout', 'GroupPlans'), 497)
+    require(digest(elf) == '5d6d53b78a2c15f3b2d8a77ec41169bd3819e6b6cc16febc136cb8706e6de663',
             'unreviewed group probe ELF')
     return elf
 

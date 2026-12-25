@@ -40,9 +40,9 @@ LOCKS = dict(pid=1, uid=0, soft=8388608, hard=8388608, mmap=1, badflags=1, onfau
 RUNTIME = dict(pid=1, uid=0, proc=1, run=1, uuid=1, cmdline=1, filetypes=1, mounts=1,
                fs=1, charge=2, release=2)
 GROUPS = dict(pid=1, uid=0, **dict.fromkeys((
-    'mount_proc mount_sysfs mount_cgroup2 mkdir_a mkdir_b empty_a enter notified proc_nested '
-    'leaf_member parent_empty populated_b populated_a busy leave proc_root root_member leaf_empty '
-    'cleared_b cleared_a remove_b remove_a').split(), 1))
+    'mount_proc mount_sysfs mount_cgroup2 mkdir_a mkdir_b delegate ceiling empty_a enter notified '
+    'proc_nested leaf_member parent_empty populated_b populated_a busy charge ancestor release '
+    'leave proc_root root_member leaf_empty cleared_b cleared_a remove_b remove_a').split(), 1))
 ARCH_INIT = br'''#!/bin/sh
 set -eu
 printf 'ARCH PID=%s\n' "$$"
@@ -121,6 +121,7 @@ DefaultDependencies=no
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+TasksMax=3
 StandardOutput=null
 StandardError=null
 ExecStart=/bin/sh /etc/form-peer.sh start
@@ -131,9 +132,13 @@ set -eu
 [ "$PPID" = 1 ] && [ "$$" -gt 1 ] || exit 1
 IFS= read -r cg < /proc/self/cgroup || exit 1
 [ "$cg" = '0::/system.slice/form-peer.service' ] || exit 1
+dir=/sys/fs/cgroup/system.slice/form-peer.service
+IFS= read -r ceiling < "$dir/pids.max" || exit 1
+IFS= read -r charge < "$dir/pids.current" || exit 1
+[ "$ceiling" = 3 ] && [ "$charge" = 1 ] || exit 1
 case "$1" in
-    start) [ ! -e /run/form-started ] || exit 1; echo "$$" > /run/form-started ;;
-    stop) [ -s /run/form-started ] || exit 1; echo "$$" > /run/form-stopped ;;
+    start) [ ! -e /run/form-started ] || exit 1; echo "$$ $charge/$ceiling" > /run/form-started ;;
+    stop) [ -s /run/form-started ] || exit 1; echo "$$ $charge/$ceiling" > /run/form-stopped ;;
     *) exit 1 ;;
 esac
 ''',
@@ -156,18 +161,20 @@ reply=$(/usr/bin/systemctl --system --no-pager show --property=Id --property=Act
 peer=form-peer.service
 [ ! -e /run/form-started ] && [ ! -e /run/form-stopped ] || exit 1
 /usr/bin/systemctl --system --no-pager --no-ask-password start "$peer" || exit 1
-IFS= read -r started < /run/form-started || exit 1
+IFS=' ' read -r started first extra < /run/form-started || exit 1
+[ "$first" = 1/3 ] && [ -z "$extra" ] || exit 1
 [ "$started" -gt 1 ] && [ "$started" != "$$" ] && [ ! -e /run/form-stopped ] || exit 1
 active=$(/usr/bin/systemctl --system --no-pager show --property=ActiveState --value "$peer") || exit 1
 [ "$active" = active ] || exit 1
 /usr/bin/systemctl --system --no-pager --no-ask-password stop "$peer" || exit 1
-IFS= read -r stopped < /run/form-stopped || exit 1
+IFS=' ' read -r stopped last extra < /run/form-stopped || exit 1
+[ "$last" = 1/3 ] && [ -z "$extra" ] || exit 1
 [ "$stopped" -gt 1 ] && [ "$stopped" != "$$" ] && [ "$started" != "$stopped" ] || exit 1
 idle=$(/usr/bin/systemctl --system --no-pager show --property=ActiveState --value "$peer") || exit 1
 [ "$idle" = inactive ] || exit 1
 printf 'FORM PID1 CMD %s\\n' "$cmd" > /dev/console
 printf 'FORM PID1 BUS %s\\n' "$reply" > /dev/console
-printf 'FORM PID1 JOB %s %s %s %s\\n' "$active" "$started" "$idle" "$stopped" > /dev/console
+printf 'FORM PID1 JOB %s %s %s %s %s %s\\n' "$active" "$started" "$idle" "$stopped" "$first" "$last" > /dev/console
 echo FORM PID1 TARGET "$$" > /dev/console
 echo FORM CONTROL DONE > /dev/console
 ''',
@@ -335,7 +342,7 @@ def service(data, *, challenge=None):
         expected = boot_volume.ROOT_OPTIONS.encode()
     match = re.search(prefix + rb'FORM PID1 CMD ' + re.escape(expected) +
                       rb'\r?\nFORM PID1 BUS Id=form-check\.target\r?\nActiveState=active'
-                      rb'\r?\nFORM PID1 JOB active ([1-9][0-9]{0,6}) inactive ([1-9][0-9]{0,6})'
+                      rb'\r?\nFORM PID1 JOB active ([1-9][0-9]{0,6}) inactive ([1-9][0-9]{0,6}) 1/3 1/3'
                       rb'\r?\nFORM PID1 TARGET ([1-9][0-9]{0,6})\r?\nFORM CONTROL DONE\r?\n', data)
     # The sentinel and both PID 1 children are three distinct, non-init processes.
     return bool(match and len({b'1', *match.groups()}) == 4 and

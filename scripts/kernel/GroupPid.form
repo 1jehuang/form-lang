@@ -1,4 +1,5 @@
 import GroupPidLaw
+import PidWritePlan
 
 system implements Architecture
 string gpProc "/proc"
@@ -146,4 +147,88 @@ found:
 return v
 bad:
 return 0
+end
+
+# Serialized row lookup and commit. Trim exactly one final LF, retaining
+# the original count for success. Every token byte must match explicitly.
+proc cgSet key tag buf n
+local row x len p i value
+row = call cgRow key
+if row == 0 goto bad
+x = call imageUid
+if x != 0 goto denied
+if n == 0 goto bad
+if n > 8 goto bad
+x = call userOk buf n 0
+if x == 0 goto fault
+len = n - 1
+p = buf + len
+x = load8 p
+if x == 10 goto trimmed
+len = n
+trimmed:
+if tag == 27 goto control
+if tag != 29 goto bad
+if key == 0 goto bad
+x = load64 row 48
+if x == 0 goto bad
+if len == 0 goto bad
+if len > 7 goto bad
+x = load8 buf
+if x == 109 goto unlimited
+if len == 1 goto number
+if x == 48 goto bad
+number:
+i = 0
+value = 0
+digit:
+p = buf + i
+x = load8 p
+if x < 48 goto bad
+if x > 57 goto bad
+x = x - 48
+value = value * 10
+value = value + x
+if value > 4194304 goto bad
+i = i + 1
+if i < len goto digit
+goto commit
+unlimited:
+if len != 3 goto bad
+x = load8 buf 1
+if x != 97 goto bad
+x = load8 buf 2
+if x != 120 goto bad
+value = 4194305
+commit:
+p = call cgMeta row
+store64 p value 16
+return n
+control:
+if len != 5 goto bad
+x = load8 buf 1
+if x != 112 goto bad
+x = load8 buf 2
+if x != 105 goto bad
+x = load8 buf 3
+if x != 100 goto bad
+x = load8 buf 4
+if x != 115 goto bad
+x = load8 buf
+value = 1
+if x == 43 goto toggle
+if x != 45 goto bad
+value = 0
+toggle:
+x = call cgToggle row value
+if x != 0 goto failed
+return n
+failed:
+return x
+denied:
+return 0xffffffffffffffff
+fault:
+return 0xfffffffffffffff2
+bad:
+return 0xffffffffffffffea
 end

@@ -1,0 +1,137 @@
+import Words
+def PCBegin (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (home resolve : V -> (V -> R) -> R) (inside : V -> V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R) (scan : V -> V -> V -> R) (key : V) : R :=
+  scan key (lit 0x0) (lit 0x0)
+
+def PCSlot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (home resolve : V -> (V -> R) -> R) (inside : V -> V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R) (scan : V -> V -> V -> R) (key i n : V) : R :=
+  let z := lit 0x0;
+  let next := scan key (plus i (lit 0x1));
+  let skip := next n;
+  let hit := next (plus n (lit 0x1));
+  let below := fun (h : V) => read64 key z (fun (p : V) => eq p z skip
+    (read64 h z (fun (q : V) => eq q z skip
+      (inside p q (fun (x : V) => eq x z skip hit)))));
+  let member := fun (h : V) => eq h key hit (eq h z skip (below h));
+  lt i (lit 0x100) (slot i (fun (t : V) => resolve t (fun (leader : V) =>
+    eq leader z skip (eq key z hit (home leader member))))) (ret n)
+
+def PCGuard (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (count home meta lookup : V -> (V -> R) -> R) (walk : V -> V -> V -> R) (leader place : V) : R :=
+  let z := lit 0x0;
+  let start := fun (key : V) => eq key z (ret (lit 0x1))
+    (lookup z (fun (base : V) => eq base z (ret z)
+      (lookup key (fun (row : V) => walk base row z))));
+  eq place z (home leader start) (start (sat place (lit 0x1)))
+
+def PCLevel (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (count home meta lookup : V -> (V -> R) -> R) (walk : V -> V -> V -> R) (base row depth : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let charge := fun (key m : V) =>
+    let up := read64 m z (fun (parent : V) => walk base parent (plus depth (lit 0x1)));
+    read64 row (lit 0x30) (fun (file : V) => eq file z up
+      (read64 m (lit 0x10) (fun (cap : V) => lt (lit 0x100) cap up
+        (count key (fun (n : V) => lt n cap up no)))));
+  let active := read64 row z (fun (key : V) => eq key z no (meta row (charge key)));
+  let delta := sat row base;
+  lt depth (lit 0x80) (eq row base (ret (lit 0x1)) (lt row base no
+    (lt delta (lit 0x2000) (eq (band delta (lit 0x3f)) z active no) no))) no
+
+def PCSlotRule (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (home resolve slot : V -> V) (inside : V -> V -> V)
+    (scan : V -> V -> V -> R) (key i n : V) : R :=
+  let zero := lit 0x0;
+  let one := lit 0x1;
+  let miss := scan key (plus i one) n;
+  let take := scan key (plus i one) (plus n one);
+  let leader := resolve (slot i);
+  let node := home leader;
+  let named := fun (v : V) (k : V -> R) => eq (mem v zero) zero miss (k (mem v zero));
+  let below := named key (fun (a : V) => named node (fun (b : V) =>
+    eq (inside a b) zero miss take));
+  let belongs := eq key zero take (eq node key take (eq node zero miss below));
+  lt i (lit 0x100) (eq leader zero miss belongs) (ret n)
+
+def PCSlotLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (home resolve slot : V -> V) (inside : V -> V -> V)
+    (scan : V -> V -> V -> R) (key i n : V) (P : R -> Prop),
+  let lift := fun (f : V -> V) (x : V) (k : V -> R) => k (f x);
+  P (PCSlotRule V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store mem home resolve slot inside scan key i n) ->
+  P (PCSlot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+    (fun (a b : V) (k : V -> R) => k (mem a b)) write8 write16 write32 store (lift home) (lift resolve) (fun (a b : V) (k : V -> R) => k (inside a b)) (lift slot) scan key i n)
+
+theorem PCSlotChecked : PCSlotLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (home resolve slot : V -> V) (inside : V -> V -> V)
+    (scan : V -> V -> V -> R) (key i n : V) (P : R -> Prop)
+    (h : P (PCSlotRule V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store mem home resolve slot inside scan key i n)) => h
+
+def PCLevelRule (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (count home meta lookup : V -> V) (walk : V -> V -> V -> R) (base row depth : V) : R :=
+  let zero := lit 0x0;
+  let deny := ret zero;
+  let key := mem row zero;
+  let limit := mem (meta row) (lit 0x10);
+  let resume := walk base (mem (meta row) zero) (plus depth (lit 0x1));
+  let room := lt (count key) limit resume deny;
+  let enforce := eq (mem row (lit 0x30)) zero resume (lt (lit 0x100) limit resume room);
+  let d := sat row base;
+  let valid := lt row base deny (lt d (lit 0x2000)
+    (eq (band d (lit 0x3f)) zero (eq key zero deny enforce) deny) deny);
+  lt depth (lit 0x80) (eq row base (ret (lit 0x1)) valid) deny
+
+def PCLevelLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (count home meta lookup : V -> V) (walk : V -> V -> V -> R) (base row depth : V) (P : R -> Prop),
+  let lift := fun (f : V -> V) (x : V) (k : V -> R) => k (f x);
+  P (PCLevelRule V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store mem count home meta lookup walk base row depth) ->
+  P (PCLevel V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+    (fun (a b : V) (k : V -> R) => k (mem a b)) write8 write16 write32 store (lift count) (lift home) (lift meta) (lift lookup) walk base row depth)
+
+theorem PCLevelChecked : PCLevelLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (count home meta lookup : V -> V) (walk : V -> V -> V -> R) (base row depth : V) (P : R -> Prop)
+    (h : P (PCLevelRule V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store mem count home meta lookup walk base row depth)) => h
+

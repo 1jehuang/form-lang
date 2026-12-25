@@ -19,7 +19,7 @@ class DirectRoot(unittest.TestCase):
         root = b'FORM PID1 ROOT ' + self.challenge.encode() + b'\r\n'
         cmd = b'FORM PID1 CMD ' + c.boot_volume.ROOT_OPTIONS.encode() + b'\r\n'
         tail = (b'FORM PID1 BUS Id=form-check.target\r\nActiveState=active\r\n'
-                b'FORM PID1 JOB active 48 inactive 53\r\n'
+                b'FORM PID1 JOB active 48 inactive 53 1/3 1/3\r\n'
                 b'FORM PID1 TARGET 42\r\nFORM CONTROL DONE\r\n')
         sample = prompt + root + cmd + tail
         def accepted(data):
@@ -31,7 +31,8 @@ class DirectRoot(unittest.TestCase):
         for bad in (prompt + cmd + tail, prompt + cmd + root + tail,
                     sample.replace(b'active 48', b'active 42'),
                     sample.replace(b'inactive 53', b'failed 53'),
-                    sample.replace(b'FORM PID1 JOB active 48 inactive 53\r\n', b''),
+                    sample.replace(b'1/3 1/3', b'1/3 2/3'),
+                    sample.replace(b'FORM PID1 JOB active 48 inactive 53 1/3 1/3\r\n', b''),
                     root + sample, sample + root, sample + b'FORM PID1 BAD\n',
                     sample.replace(root, b'quoted ' + root), sample.replace(b'a1b2', b'a1\x1b[0mb2'),
                     sample.replace(b'ro ', b'rw '), sample.replace(b'42', b'1'),

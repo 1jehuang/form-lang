@@ -65,7 +65,7 @@ def CIERule (V R : Type1)
     (plus : V -> V -> V)
     (step : V -> V -> V -> R)
     (row : V) : R :=
-  step row (plus row (lit 0x8)) (plus row (lit 0x30))
+  step row (plus row (lit 0x8)) (plus row (lit 0x40))
 
 def CIELaw : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -141,7 +141,7 @@ def CIIRule (V R : Type1)
     let group := sat cell offset;
     let emit := answer (plus (shr offset (lit 0x3)) (lit 0x17));
     let except := fun (n : W64) => eq offset (lit n) reject;
-    let root := except 0x18 (except 0x28 (emit zero));
+    let root := except 0x18 (lt offset (lit 0x28) (emit zero) reject);
     let resolve := read64 group zero (fun (owner : V) =>
       live owner (eq group base root (emit owner)));
     read64 cell zero (fun (back : V) => eq back node resolve reject);
@@ -150,7 +150,7 @@ def CIIRule (V R : Type1)
   live node (read64 node (lit 0x8) (fun (ptr : V) =>
     let low := fun (mask : W64) => band (sat ptr base) (lit mask);
     let pos := low 0x3f;
-    within ptr (eq (low 0x7) zero (eq pos zero reject (lt pos (lit 0x30)
+    within ptr (eq (low 0x7) zero (eq pos zero reject (lt pos (lit 0x40)
       (identify ptr pos) reject)) reject)))
 
 def CIILaw : Prop :=
@@ -290,3 +290,62 @@ theorem CITChecked : CITLaw :=
     (find lookup : V -> (V -> R) -> R) (image : (V -> R) -> R)
     (base fd : V) (P : R -> Prop)
     (h : P (CITRule V R lit ret eq lt read64 find lookup image base fd)) => h
+
+def CIRRule (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (read64 : V -> V -> (V -> R) -> R)
+    (find : V -> (V -> R) -> R) (base key : V) : R :=
+  let zero := lit 0x0;
+  let require := fun (v : V) => eq v zero (ret zero);
+  let linked := fun (ptr : V) (yes : R) => read64 ptr zero (fun (x : V) => require x yes);
+  let admit := fun (slot : V) => read64 slot zero (fun (owner : V) =>
+    require owner (linked owner (ret slot)));
+  let child := fun (slot : V) => require slot (eq slot base (ret zero) (admit slot));
+  eq key zero (admit base) (find key child)
+
+def CIRLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (find : V -> (V -> R) -> R) (base key : V) (P : R -> Prop),
+  P (CIRRule V R lit ret eq read64 find base key) ->
+  P (CIR V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 find base key)
+
+theorem CIRChecked : CIRLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (find : V -> (V -> R) -> R) (base key : V) (P : R -> Prop)
+    (h : P (CIRRule V R lit ret eq read64 find base key)) => h
+
+def CIMRule (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (plus sat shr : V -> V -> V) (read64 : V -> V -> (V -> R) -> R)
+    (base limits row : V) : R :=
+  let slot := plus limits (shr (sat row base) (lit 0x1));
+  let zero := lit 0x0;
+  let installed := fun (owner : V) => eq owner zero (ret zero) (ret slot);
+  read64 row zero installed
+
+def CIMLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base limits row : V) (P : R -> Prop),
+  P (CIMRule V R lit ret eq plus sat shr read64 base limits row) ->
+  P (CIM V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 base limits row)
+
+theorem CIMChecked : CIMLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base limits row : V) (P : R -> Prop)
+    (h : P (CIMRule V R lit ret eq plus sat shr read64 base limits row)) => h

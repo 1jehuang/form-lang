@@ -148,6 +148,167 @@ string kcleared_a "GROUP cleared_a="
 string kremove_b "GROUP remove_b="
 string kremove_a "GROUP remove_a="
 
+string controllers "/sys/fs/cgroup/cgroup.controllers"
+string rootControl "/sys/fs/cgroup/cgroup.subtree_control"
+string parentControl "/sys/fs/cgroup/a/cgroup.subtree_control"
+string parentLimit "/sys/fs/cgroup/a/pids.max"
+string leafLimit "/sys/fs/cgroup/a/b/pids.max"
+string parentCount "/sys/fs/cgroup/a/pids.current"
+string leafCount "/sys/fs/cgroup/a/b/pids.current"
+string enableIds "+pids"
+string disableIds "-pids"
+string oneId "1"
+string twoIds "2"
+string unlimited "max"
+string kdelegate "GROUP delegate="
+string kceiling "GROUP ceiling="
+string kcharge "GROUP charge="
+string kancestor "GROUP ancestor="
+string krelease "GROUP release="
+
+proc putControl path text width expected
+local cwd fd n closed
+cwd = 0 -% 100
+fd = call raw 257 cwd path 1 0
+if fd > 0x7fffffff goto bad
+n = call raw 1 fd text width 0
+closed = call raw 3 fd 0 0 0
+if n != expected goto bad
+if closed != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Linux separates tokens with spaces and terminates the list with LF.
+# snapshot prefixes LF. Try singleton, first, last and interior only.
+proc hasIds
+local path text r
+path = addr controllers
+text = addr needle
+store64 text 0xa736469700a
+r = call snapshot path 6 0
+if r == 1 goto found
+store64 text 0x20736469700a
+r = call snapshot path 6 0
+if r == 1 goto found
+store64 text 0xa7364697020
+r = call snapshot path 6 0
+if r == 1 goto found
+store64 text 0x207364697020
+r = call snapshot path 6 0
+return r
+found:
+return 1
+end
+
+proc delegateIds
+local r path text key busyCode
+r = call hasIds
+if r != 1 goto bad
+path = addr rootControl
+text = addr enableIds
+r = call putControl path text 5 5
+if r != 1 goto bad
+path = addr parentControl
+r = call putControl path text 5 5
+if r != 1 goto bad
+path = addr rootControl
+text = addr disableIds
+busyCode = 0 -% 16
+r = call putControl path text 5 busyCode
+if r != 1 goto bad
+key = addr kdelegate
+r = call record key 1
+if r != 0 goto bad
+path = addr parentLimit
+text = addr needle
+store64 text 0xa78616d0a
+r = call snapshot path 5 1
+if r != 1 goto bad
+text = addr oneId
+r = call putControl path text 1 1
+if r != 1 goto bad
+path = addr leafLimit
+text = addr needle
+store64 text 0xa78616d0a
+r = call snapshot path 5 1
+if r != 1 goto bad
+text = addr twoIds
+r = call putControl path text 1 1
+if r != 1 goto bad
+text = addr needle
+store64 text 0xa320a
+r = call snapshot path 3 1
+if r != 1 goto bad
+key = addr kceiling
+r = call record key 1
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc charged
+local path text r
+path = addr parentCount
+text = addr needle
+store64 text 0xa310a
+r = call snapshot path 3 1
+if r != 1 goto bad
+path = addr leafCount
+r = call snapshot path 3 1
+return r
+bad:
+return 0
+end
+
+proc tryFork
+local pid r
+pid = call raw 57 0 0 0 0
+if pid != 0 goto parentOnly
+r = call raw 60 0 0 0 0
+return 0
+parentOnly:
+return pid
+end
+
+proc pressure
+local key path text r pid again status code
+r = call charged
+if r != 1 goto bad
+key = addr kcharge
+r = call record key 1
+if r != 0 goto bad
+pid = call tryFork
+again = 0 -% 11
+if pid != again goto bad
+key = addr kancestor
+r = call record key 1
+if r != 0 goto bad
+path = addr parentLimit
+text = addr unlimited
+r = call putControl path text 3 3
+if r != 1 goto bad
+pid = call tryFork
+if pid == 0 goto bad
+if pid > 0x7fffffff goto bad
+status = addr dataBuf
+store32 status 1
+r = call raw 61 pid status 0 0
+if r != pid goto bad
+code = load32 status
+if code != 0 goto bad
+r = call charged
+if r != 1 goto bad
+key = addr krelease
+r = call record key 1
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
 proc observe
 local notify wd buf tag mask at value key r path kind text ptr busyCode base p
 value = call raw 39 0 0 0 0
@@ -193,6 +354,8 @@ if r != 0 goto refuse
 key = addr kmkdir_b
 r = call record key 1
 if r != 0 goto refuse
+r = call delegateIds
+if r != 1 goto refuse
 path = addr parentEvents
 text = addr needle
 store64 text 0x74616c75706f700a
@@ -281,6 +444,8 @@ if r != busyCode goto refuse
 key = addr kbusy
 r = call record key 1
 if r != 0 goto refuse
+r = call pressure
+if r != 1 goto refuse
 path = addr rootMembers
 r = call migrate path
 if r != 1 goto refuse

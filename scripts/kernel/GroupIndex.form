@@ -4,6 +4,7 @@ system implements Architecture
 # Serialized registration. Vnodes are stable, rows reusable. Only the
 # registrar may install a directory or its synthetic children here.
 space cgRows 8192
+space cgLimits 4096
 
 proc cgFind dir
 local row limit v
@@ -25,7 +26,7 @@ end
 proc cgErase row
 local cell limit node path slot
 cell = row + 8
-limit = row + 48
+limit = row + 64
 walk:
 if cell == limit goto finish
 node = load64 cell
@@ -60,7 +61,7 @@ x = delta & 7
 if x != 0 goto bad
 role = delta & 63
 if role == 0 goto bad
-if role >= 48 goto bad
+if role >= 64 goto bad
 x = load64 cell
 if x != node goto bad
 row = cell - role
@@ -70,7 +71,7 @@ path = load64 dir
 if path == 0 goto bad
 if row != base goto valid
 if role == 24 goto bad
-if role == 40 goto bad
+if role >= 40 goto bad
 dir = 0
 valid:
 if mode != 0 goto key
@@ -142,4 +143,38 @@ bad:
 return 0xfffffffffffffff7
 denied:
 return 0xffffffffffffffff
+end
+
+# Only zero names the root. Never dereference an unregistered key.
+proc cgRow key
+local base row dir path
+base = addr cgRows
+row = base
+if key == 0 goto live
+row = call cgFind key
+if row == 0 goto miss
+if row == base goto miss
+live:
+dir = load64 row
+if dir == 0 goto miss
+path = load64 dir
+if path == 0 goto miss
+return row
+miss:
+return 0
+end
+
+# Caller supplies an aligned registered row.
+proc cgMeta row
+local dir base delta meta
+dir = load64 row
+if dir == 0 goto miss
+base = addr cgRows
+delta = row - base
+delta = delta >> 1
+meta = addr cgLimits
+meta = meta + delta
+return meta
+miss:
+return 0
 end
