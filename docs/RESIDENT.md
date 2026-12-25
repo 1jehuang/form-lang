@@ -146,7 +146,7 @@ libraries are guest inputs. The generated files disappear on exit.
 The [builder](../scripts/kernel/Build.form) passes `--architecture` a `2:`-prefixed SHA-256 of
 [Architecture.form](../scripts/kernel/Architecture.form) and the **same
 ordered list of modules it links** to one `--assembly-set` invocation
-rooted at `Entry.form`. The guest profile names **114 modules and 773 law
+rooted at `Entry.form`. The guest profile names **114 modules and 832 law
 requirements**. The [launcher stage](../scripts/kernel/tenant/launcher.sh)
 uses a separate `--assembly-set` rooted at `RunHost.form` with the v2
 [BanksProfile](../scripts/kernel/tenant/BanksProfile.form) inventory of
@@ -197,8 +197,8 @@ frequency or arguments. The strict v2 profile also requires:
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
 
-The guest profile requires **3,961 witnesses**: 1,708 effect bounds for
-854 procedures, 844 entry plans, 626 cut plans, 773 laws and ten result
+The guest profile requires **4,401 witnesses**: 1,936 effect bounds for
+968 procedures, 958 entry plans, 665 cut plans, 832 laws and ten result
 equations. Generated packing definitions are not additional witnesses.
 To count profile records with these weights, run this from the repository
 root. This does not check proofs. Form must still check each linked module.
@@ -221,9 +221,11 @@ the thread ID load from offset 8 to 16 must fail `ArchFlow_taskTid`. A wrong
 page publication specification with a reflexive proof about the implementation
 must fail `ArchResult_pgPublish` without replacing good assembly or proof bytes.
 
-[Entry](../scripts/kernel/Entry.form) contains all 23 raw interfaces and
-no regular procedures. Architecture layout laws alone do not verify their
-code. Raw calls carry all five effects. Some transitive bounds allow
+[Entry](../scripts/kernel/Entry.form) contains all 25 raw interfaces and
+no regular procedures. The two keyboard services read the fixed status
+port (`0x64`) and data port (`0x60`). Neither accepts a caller-supplied
+port number. The emulated controller and its replies remain external to
+the proofs. Architecture layout laws alone do not verify raw code. Raw calls carry all five effects. Some transitive bounds allow
 all five, but direct bounds still apply.
 
 Both builds run the [native machine gate](../scripts/kernel/machine/check.sh).
@@ -600,7 +602,9 @@ Only a successful direct raw newc conversion marks the guest as booting
 from an initramfs. Its PID 1 starts as guest UID 0. That marker permits
 [limited mount activation](../scripts/kernel/ApiMount.form) for proc,
 sysfs, tmpfs at an empty `/run`, devtmpfs, tmpfs at `/dev/shm` after devtmpfs
-and cgroup2 beneath an active sysfs. [Paired tests](XPS-LINUX.md) use only
+and cgroup2 beneath an active sysfs. The [bounded descriptor API](LINUX-SYSCALLS.md)
+can attach proc, sysfs, tmpfs and cgroup2 at supported targets, not
+devtmpfs. [Paired tests](XPS-LINUX.md) use only
 disposable guest disks and virtual devices.
 Neither launcher `--initramfs` nor `--root` sets the marker. The paired
 service still uses guest UID 10001. None of these guest identities or
@@ -805,14 +809,17 @@ boundary for untrusted tenants.
 [Entry](../scripts/kernel/Entry.form) sets up paging, interrupts and the
 privilege transition. [Linux](../scripts/kernel/Linux.form) uses one
 [dispatch declaration](../scripts/kernel/Routes.form) to select one of
-34 handler groups covering 312 syscall numbers. The service group selects
+34 handler groups covering 317 syscall numbers. The service group selects
 its implementation using the full syscall number. The [syscall catalog](LINUX-SYSCALLS.md) lists exact
 routes and restrictions. Unless denied by a [per-thread filter](LINUX-SYSCALLS.md#per-thread-syscall-filters),
 unknown numbers return raw `-ENOSYS` (`-38`).
 The guest implements processes, threads, pipes, signals, poll/epoll,
 futexes, private and shared mappings, RAM files, local sockets and IPv4
-loopback. It defaults to 64 task slots, with 256 descriptors per table and a 64 MiB
-writable-file limit. CPU timers sample user execution, so profiling and
+loopback. It defaults to 64 task slots, with 256 slots per descriptor table
+and a 64 MiB writable-file limit. The soft and hard `RLIMIT_NOFILE` limits
+default to 256. The soft limit bounds new descriptor numbers. Guest cgroup
+`pids.max` can further restrict task creation, including threads. CPU
+timers sample user execution, so profiling and
 virtual timers use the same clock. External TCP and durable storage need
 explicit launcher grants. Mappings that request write and execute
 permission together are refused.

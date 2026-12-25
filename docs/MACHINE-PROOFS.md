@@ -235,6 +235,16 @@ result. [blPlaced](../scripts/kernel/machine/LivePlaced.form) and
 This includes both directions of table membership. The source script,
 resolved script and loaded bytes cannot be chosen separately by the caller.
 
+[BindSequence](../scripts/kernel/machine/BindSequence.form) proves the
+ordering step for one queue per panel. Its use in `Unified.form` rebuilds
+the validated run index and supplies each panel's actual queue, including
+the leading calls on the first panel. The assembled order still has to
+match the physical chain. This keeps the proof application smaller than
+passing each physical run as a separate parameter to the ordering lemma.
+[BindProgram](../scripts/kernel/machine/BindProgram.form) also places
+`Delivered1` and its `entryOpened` application in separate checked modules
+(`DeliveredTree` and `Delivered`); both are required by the same build.
+
 The final result is `auditedKernel` in the generated `Resident.form`. It
 uses [physicalExecution](../scripts/kernel/machine/LiveProof.form) with
 22 typed exports. In particular, the last export comes from the first
@@ -462,8 +472,8 @@ The gate quotes the image with the [site list](../scripts/kprint/sites.txt),
 checks [Resident](../scripts/kprint/Resident.form) with the pinned proof
 closure and requires term receipts for ten sites, five bodies, admission,
 totals, `k_checkN`, `k_check` and `k_trace`. It repeats the quotation and
-checks input stability. The linked trace report counts 670 PCs, 1,188 states
-and 23 printing states. This is not a run of the guest or a guarantee that
+checks input stability. The linked trace report counts 678 PCs, 1,204 states
+and 24 printing states. This is not a run of the guest or a guarantee that
 a physical console delivers the bytes.
 
 ### From kernelStart through the first boot test

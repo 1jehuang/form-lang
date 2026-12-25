@@ -481,15 +481,15 @@ alone. The literal `2:` requires v2 even if someone changes the header to
 v1 and recomputes the digest. A v1 pin requires an unprefixed digest and `--unverified`. Never combine
 `--unverified` with a `2:` pin. It cannot relax v2 checks.
 
-The architecture profile can contain up to 136 KiB (139,264 bytes),
+The architecture profile can contain up to 192 KiB (196,608 bytes),
 independent of the 128 KiB limit on an individual source module. Both
 explicit and implicit profile loading check the full profile before use.
 
 The combined [kernel profile](../scripts/kernel/Architecture.form) spans
-114 modules. [Entry](../scripts/kernel/Entry.form) isolates 23 raw interfaces.
-Of its 854 ordinary procedures, 844 have flow plans with 626 cuts in total,
+114 modules. [Entry](../scripts/kernel/Entry.form) isolates 25 raw interfaces.
+Of its 968 ordinary procedures, 958 have flow plans with 665 cuts in total,
 and ten have result equations. The [required witnesses](RESIDENT.md#what-the-builder-requires)
-also include 773 named laws. The
+also include 832 named laws. The
 [host launcher](../scripts/kernel/tenant/BanksProfile.form) and
 [FIP group](../scripts/kernel/fip/FipProfile.form) use separate profiles;
 the guest profile does not grant them access to guest internals.

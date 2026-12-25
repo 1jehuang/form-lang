@@ -1000,7 +1000,17 @@ class FormArchitecture(unittest.TestCase):
         # stale published name, tier, implementation link or handler group.
         policy = Path(__file__).with_name('SyscallPolicy.form').read_text()
         rows = re.findall(r'let sys_(\w+) := (core|compat) Gate_K(\d+) Gate_(\w+) ', policy)
-        self.assertEqual(len(rows), 313)
+        self.assertEqual(len(rows), 317)
+        routes = Path(__file__).with_name('Routes.form').read_text()
+        selectors = [(int(key), tag) for tag, keys in
+                     re.findall(r'(?m)^  (\w+) : ([0-9 ]+);?$', routes)
+                     for key in keys.split()]
+        self.assertCountEqual(selectors, [(int(k), g) for _, _, k, g in rows])
+        table = dict(selectors)
+        holes = set(range(512)) - table.keys()
+        self.assertEqual(table.keys() | holes, set(range(512)))
+        self.assertEqual(len(holes), 195)
+        self.assertEqual(sum(t == 'core' for _, t, _, _ in rows), 279)
         self.assertEqual(len({name for name, *_ in rows}), len(rows))
         self.assertEqual(len({int(key) for _, _, key, _ in rows}), len(rows))
         self.assertEqual(len({group for _, _, _, group in rows}), 34)
@@ -1008,6 +1018,10 @@ class FormArchitecture(unittest.TestCase):
         dispatcher = Path(__file__).with_name('Linux.form').read_text()
         forwarded = dict(re.findall(r'(?m)^(\w+):\nresult = call (\w+) frame$', dispatcher))
         document = machine.ROOT / 'docs/LINUX-SYSCALLS.md'
+        summary = document.read_text().split('## Diagnosing', 1)[0]
+        self.assertIn(f'**{len(rows)} routed numbers**, not {len(rows)}', summary)
+        self.assertIn(f'{len(rows) - 38} **core** entries from the **38**', summary)
+        self.assertIn(f'**{len(holes)} holes** below 512', summary)
         published = []
         for line in document.read_text().splitlines():
             if not line.startswith('| ['):
@@ -1051,11 +1065,12 @@ class FormArchitecture(unittest.TestCase):
             name = match[1]
             self.assertNotIn(name, seen)
             seen.add(name)
-            self.assertEqual(forwarded.get(name), name, line)
+            target = {'rangeHintsCall': 'rangeMemCall'}.get(name, name)
+            self.assertEqual(forwarded.get(name), target, line)
             source = re.fullmatch(r'\[(\w+)\]\(\.\./scripts/kernel/\1\.form\)', link)
             self.assertIsNotNone(source, line)
             implementation = Path(__file__).with_name(source[1] + '.form')
-            self.assertIn(f'proc {name} frame\n', implementation.read_text(), line)
+            self.assertIn(f'proc {target} frame\n', implementation.read_text(), line)
             documented.extend((n, name) for n in numbers.split(', '))
         self.assertCountEqual(documented, selected)
 
@@ -1090,6 +1105,11 @@ class FormArchitecture(unittest.TestCase):
                                  ('LinuxFlow', 'services (fail (lit 0x26)', 'services (fail (lit 0x16)'))),
             (b'syscallRefusal', (('Linux', 'n = load64 frame Frame_rax', 'n = load64 frame Frame_rdi'),
                                  ('LinuxFlow', 'read64 frame (lit 0x70)', 'read64 frame (lit 0x48)'))),
+        )
+        cases += tuple(
+            (b'syscallExact', (('SyscallPolicy', f'Gate_K{key} Gate_storageCall',
+                                f'Gate_K{key} Gate_statCall'),))
+            for key in (166, 429, 430, 431, 432)
         )
         baseline = self._valid_frame('Linux')
         for law, changes in cases:

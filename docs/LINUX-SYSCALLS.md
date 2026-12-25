@@ -6,12 +6,12 @@ uses the Linux register and error conventions. It does not invoke a host
 syscall by number on the program's behalf. It is **not** a complete Linux
 userspace ABI or a kernel that can boot an arbitrary distribution.
 
-There are **312 routed numbers**, not 312 claims of full Linux semantics.
-The catalog distinguishes 274 **core** entries from the **38** historically
+There are **317 routed numbers**, not 317 claims of full Linux semantics.
+The catalog distinguishes 279 **core** entries from the **38** historically
 frozen **compatibility** entries. Both sets are enabled together. The
 latter is a reviewed list, not a definition of which Linux calls are old.
 No caller has to negotiate a tier. In the absence of an installed filter,
-the remaining **201 holes** below 512,
+the remaining **195 holes** below 512,
 and every larger unsigned number (including the x32 bit), return raw
 `-ENOSYS` (-38). Some supported handlers also refuse particular arguments.
 The return value, flags, and side effects matter as much as routing.
@@ -63,16 +63,35 @@ program's output stream and can expose arguments; use public inputs only.
   [PIDFD_GET_INFO](../scripts/kernel/test_pidinfo.py) reports the PID and
   credential groups (mask 3) on the supported 64–88 byte ioctl layouts,
   checking the complete output span and rejecting stale identities.
+  Optional request bits are ignored. A zombie leader remains identifiable
+  until reap. No core-dump data is returned.
   In a root image, the process modes of [clone3](../scripts/kernel/test_cgclone.py)
   can place a child in an existing group with `CLONE_INTO_CGROUP`. The
   directory descriptor must still identify a registered group. These
   checks precede child publication. Thread pidfds, arbitrary flag
   combinations and a full `/proc/self/fdinfo` view are not supported.
+* **Descriptor limits.** For `RLIMIT_NOFILE` (7), [the group leader](../scripts/kernel/FileLimitLaw.form)
+  stores a validity flag and 16-bit soft and hard limits. Both default to
+  256. Threads share them, fork copies them and exec preserves them.
+  New descriptor numbers must be below the [soft limit](../scripts/kernel/Fd.form).
+  Lowering it does not close existing descriptors.
+  [Updates](../scripts/kernel/Platform.form) reject soft above hard (`EINVAL`)
+  and hard above 256 (`EPERM`). Only guest UID 0 can raise the hard limit.
+  Read-only [guest snapshots](../scripts/kernel/ProcSystem.form) under
+  `/proc/sys/fs` report 256 for both `nr_open` and `file-max`, not the caller’s
+  soft limit. `file-nr` reports allocated open-file descriptions (including
+  this open), zero unused reservations and capacity 256. Shared descriptions
+  count once, not once per descriptor.
 * **Group membership.** The root-image cgroup tree has 128 directory
   slots including the root. The [membership probe](../scripts/kernel/test_cgprobe.py)
   exercises `cgroup.procs` moves and membership views, not resource
-  enforcement. Controllers and subtree control are empty. Membership
-  belongs to the process leader. [Lifecycle tests](../scripts/kernel/test_cglifecycle.py)
+  enforcement. Membership belongs to the process leader. Enabling
+  `pids` in subtree control exposes `pids.max` and read-only `pids.current`
+  in direct children. [Accounting](../scripts/kernel/GroupTask.form) counts
+  live task slots, including threads, throughout the subtree. Before reserving
+  a slot, [clone](../scripts/kernel/Clone.form) checks the destination and
+  its nonroot ancestors. A full applicable limit returns `EAGAIN`.
+  [Lifecycle tests](../scripts/kernel/test_cglifecycle.py)
   cover inheritance, numeric PID lookup, reap and stale handles. Reads
   are snapshots, not a continuous event feed. There is no host cgroup
   access, namespace delegation or process isolation theorem.
@@ -100,6 +119,13 @@ program's output stream and can expose arguments; use public inputs only.
   `EACCES`. Guest root (`FORMABIR`, not `FORMABI2`) reads EOF and writes
   to stderr. Fixed terminal queries include an 80×24 window, not a mutable
   terminal or a host device. See [image loading](RESIDENT.md#boot-a-linux-userspace-image).
+* **Virtual display and input.** The [device layer](../scripts/kernel/TtyNodes.form)
+  can expose a restricted `/dev/fb0` for the admitted 32-bit framebuffer.
+  The test profile bounds the pitch and admits at most 16 MiB of pixels.
+  Its `/dev/input/event0` reader polls at most 32 controller bytes per pump
+  and keeps a separate cursor per open file description. The
+  [paired checks](XPS-LINUX.md) observe the virtual display and a fresh key
+  sequence. These are not drivers for a physical GPU or an I²C touchpad.
 * **Proc descriptors.** A canonical `/proc/self/fd/N` can [reopen](../scripts/kernel/test_procfdopen.py)
   a supported live linked node with an independent cursor. The original
   descriptor must still resolve and normal open checks apply. A matching
@@ -168,7 +194,33 @@ program's output stream and can expose arguments; use public inputs only.
   `/run` has a logical quota of one fifth of guest memory pages. Truncation
   changes the charge, not physical arena reclamation. A repeated activation returns
   `EBUSY`; ordinary launcher jobs, even with `--root`, get `ENOSYS` for
-  this call. No host path or block device is mounted. Each supported proc file is
+  this call. No host path or block device is mounted.
+
+  Under the same raw-boot and UID restrictions, [file binds](../scripts/kernel/ApiMount.form)
+  cover an existing immutable image file with an eligible writable regular
+  file from `/run` (16 slots per boot, no ID reuse). No directory binds.
+  A read-only bind remount requires no open writer through that view and
+  does not revoke writes through the source. `umount2` (166) removes only
+  these binds. Open descriptions block ordinary removal with `EBUSY`.
+  `MNT_DETACH` uncovers the target immediately while existing descriptions
+  retain their mount identity. `UMOUNT_NOFOLLOW` disables final symlink
+  following. Propagation changes are local to the single guest namespace.
+
+  The [descriptor API](../scripts/kernel/StorageStats.form) also requires
+  raw boot and guest UID 0. `fsopen` (430) accepts proc, sysfs, tmpfs and
+  cgroup2 only. Before CREATE, `fsconfig` (431) accepts tmpfs mode strings
+  `0755` (`/run`) or `01777` (`/dev/shm`), or the cgroup2 flags `nsdelegate` and
+  `memory_recursiveprot` (recorded options, not host controller policy).
+  No descriptor options or reconfiguration. After CREATE, `fsmount`
+  (432) issues one detached handle. Both descriptor constructors allow
+  only optional CLOEXEC. Only the low four mount attribute bits are
+  accepted and tmpfs rejects read-only and noexec at attachment.
+  `move_mount` (429) requires this detached handle, an empty source name,
+  `MOVE_MOUNT_F_EMPTY_PATH` and an `AT_FDCWD` destination matching the API
+  roots and prerequisites above. Aliases share each one-way transition.
+  This cannot relocate a live mount or create a namespace.
+
+  Each supported proc file is
   a bounded snapshot taken at open. Duplicate descriptors share a snapshot
   and position. Reopen for fresh data. The guest reports only data it can
   supply: for example, `maps` lacks Linux backing-file metadata and there
@@ -268,7 +320,7 @@ point to the first implementation reached from the classifier. Numbers
 use the x86-64 table, not the generic Linux or i386 ABIs. The [native
 check](../scripts/kernel/test_abipolicy.py) also compares route names and
 numbers against the installed x86-64 Linux headers, which may predate
-some entries. The 201 holes include unassigned numbers, not just missing
+some entries. These holes include unassigned numbers, not just missing
 syscalls. Limits are examples, not an exhaustive description of every
 subcommand.
 
@@ -280,7 +332,7 @@ subcommand.
 | [statCall](../scripts/kernel/Stat.form) | `5 fstat`, `78 getdents`, `92 chown`, `93 fchown`, `94 lchown`, `132 utime`, `217 getdents64`, `235 utimes`, `260 fchownat`, `261 futimesat`, `262 newfstatat`, `267 readlinkat`, `280 utimensat`, `332 statx`, `439 faccessat2` | `4 stat`, `6 lstat`, `21 access`, `89 readlink`, `269 faccessat` | Includes time updates, link counts for regular files and symlinks, device identities and live regular-file /proc/self/fd targets. Ownership changes are restricted. |
 | [fsMeta](../scripts/kernel/Names.form) | `79 getcwd`, `80 chdir`, `81 fchdir`, `95 umask`, `133 mknod`, `258 mkdirat`, `259 mknodat`, `263 unlinkat`, `316 renameat2` | `82 rename`, `83 mkdir`, `84 rmdir`, `87 unlink`, `264 renameat` | Guest paths only. Rename flags zero, NOREPLACE or EXCHANGE (mutable RAM only). mknod can create a regular file or FIFO, not a device. |
 | [links](../scripts/kernel/Links.form) | `86 link`, `188 setxattr`, `189 lsetxattr`, `190 fsetxattr`, `191 getxattr`, `192 lgetxattr`, `193 fgetxattr`, `194 listxattr`, `195 llistxattr`, `196 flistxattr`, `197 removexattr`, `198 lremovexattr`, `199 fremovexattr`, `265 linkat`, `266 symlinkat`, `463 setxattrat`, `464 getxattrat`, `465 listxattrat`, `466 removexattrat` | `88 symlink` | Hard links to mutable RAM files and symlinks; up to eight volatile user attributes across the guest, values up to 4096 bytes. |
-| [storageCall](../scripts/kernel/Storage.form) | `137 statfs`, `138 fstatfs`, `162 sync`, `165 mount`, `187 readahead`, `221 fadvise64`, `277 sync_file_range`, `285 fallocate`, `295 preadv`, `296 pwritev`, `306 syncfs`, `310 process_vm_readv`, `311 process_vm_writev`, `326 copy_file_range`, `327 preadv2`, `328 pwritev2`, `451 cachestat` | — | Resident file operations and advice. Mount activates checked API views only on direct raw boot. process_vm vectors are self-only, with up to 256 entries per vector list and an 8 KiB transfer budget. |
+| [storageCall](../scripts/kernel/Storage.form) | `137 statfs`, `138 fstatfs`, `162 sync`, `165 mount`, `166 umount2`, `187 readahead`, `221 fadvise64`, `277 sync_file_range`, `285 fallocate`, `295 preadv`, `296 pwritev`, `306 syncfs`, `310 process_vm_readv`, `311 process_vm_writev`, `326 copy_file_range`, `327 preadv2`, `328 pwritev2`, `429 move_mount`, `430 fsopen`, `431 fsconfig`, `432 fsmount`, `451 cachestat` | — | Resident file operations and advice. Raw boot only for API activation and bounded file binds. process_vm vectors are self-only, with up to 256 entries per vector list and an 8 KiB transfer budget. |
 | [memCall](../scripts/kernel/Memory.form) | `9 mmap`, `10 mprotect`, `11 munmap`, `25 mremap`, `26 msync`, `27 mincore`, `28 madvise`, `329 pkey_mprotect`, `462 mseal` | `12 brk` | Guest page tables and shared aliases. No writable executable mapping. pkey_mprotect supports only keys -1 and 0. Up to 32 protected intervals per mseal ledger. |
 | [pid](../scripts/kernel/Linux.form) | `39 getpid` | — | Guest process ID. |
 | [tid](../scripts/kernel/Linux.form) | `186 gettid` | — | Guest thread ID. |
@@ -321,7 +373,7 @@ These entries are already counted in the inventory above.
 | `optionCall` | 54, 55 | [SockOpts](../scripts/kernel/SockOpts.form) | Socket family, type, peer credentials and selected options. Not a full TCP tuning interface. |
 | `semCall` | 64, 65, 66, 220 | [Semaphore](../scripts/kernel/Semaphore.form) | 32 sets of up to 32 semaphores; up to 500 operations. No SEM_UNDO. |
 | `sysMessage` | 68, 69, 70, 71 | [SysMessage](../scripts/kernel/SysMessage.form) | 16 queues of up to 16 messages; 8192 bytes per message, 16384 bytes per queue. |
-| `rangeHintsCall` | 149, 150, 151, 152, 325, 440 | [GuestResidency](../scripts/kernel/GuestResidency.form) | No locked-memory privilege. Self-only process_madvise with bounded vectors and advice 0 to 4. |
+| `rangeHintsCall` | 149, 150, 151, 152, 325, 440 | [Locks](../scripts/kernel/Locks.form) | Dispatches to rangeMemCall. Locking is bounded by the soft limit and guest lock table. No future-lock guarantee. Self-only process_madvise with bounded vectors and advice 0 to 4. |
 | `aioCall` | 206, 207, 208, 209, 210, 333 | [Aio](../scripts/kernel/Aio.form) | 24 contexts, 16 completions each. Serialized submissions, no user-mapped completion ring. |
 | `clockEvent` | 222, 223, 224, 225, 226 | [ClockEvent](../scripts/kernel/ClockEvent.form) | Realtime and monotonic SIGEV_NONE timers; no signal notification queue. |
 | `numaCall` | 237, 238, 239, 256, 279, 450 | [Numa](../scripts/kernel/Numa.form) | Single-node placement and location queries; no page migration or nondefault VMA binding. |
@@ -337,7 +389,7 @@ These entries are already counted in the inventory above.
 | `ringCall` | 425, 426, 427 | [Ring](../scripts/kernel/Ring.form) | Synchronous NOP, regular-file reads, writes, fsync and a limited probe. No linked, registered or privileged operations. |
 | `treeCall` | 428, 467 | [TreeOpen](../scripts/kernel/TreeOpen.form) | Unprivileged path handles only. No cloning, attribute changes or namespace creation. |
 | `futexVCall` | 449, 454, 455, 456 | [Futex](../scripts/kernel/Futex.form) | Private 32-bit group keys only. At most 32 distinct initial addresses per wait vector. |
-| `mountCall` | 457, 458 | [Mount](../scripts/kernel/Mount.form) | Read-only listmount and statmount queries in the fixed guest mount tree and for eligible O_PATH handles. No namespace changes or ID maps. |
+| `mountCall` | 457, 458 | [Mount](../scripts/kernel/Mount.form) | Read-only listmount and statmount queries in the guest mount tree and for eligible O_PATH handles. No namespace changes or ID maps. |
 | `attrCall` | 468, 469 | [FileFlags](../scripts/kernel/FileFlags.form) | Volatile NODUMP on eligible RAM files or directories, including aliases. No persistent policy or statx projection. |
 
 ## What the build enforces

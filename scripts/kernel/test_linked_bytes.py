@@ -500,6 +500,42 @@ int main(void) {
                    'bdSlots name n x\nif p == 0 goto bad'),
                   ('BindGlobalsFlow', 'eq allowed (lit 0x0)', 'eq v_p33 (lit 0x0)'))
 
+    def test_delivery_guards(self):
+        emit = self.admitted_binder(self.proof_order('BindProgram'), [
+            'ArchFlow_bindProgram', 'ArchFlow_bpgTrees'])
+        emit('ArchFlow_bindProgram', ('BindProgram', 'parts > 320', 'parts > 321'))
+        emit('ArchFlow_bpgTrees', ('BindProgram', 'limit = parts + 1', 'limit = parts + 0'))
+        emit('ArchFlow_bpgTrees', ('BindProgram', 'if ok == 0 goto bad\nname = addr bpgImport',
+                                  'if ok == 2 goto bad\nname = addr bpgImport'))
+
+        release = self.admitted_binder(self.proof_order('BindRelease'), [
+            'ArchFlow_bindRelease', 'ArchFlow_bindRelease_check', 'ArchFlow_rcuSights_focus'])
+        release('ArchFlow_bindRelease', ('BindRelease', 'parts > 320', 'parts > 321'))
+        release('ArchFlow_bindRelease_check', ('BindRelease', 'h = parts - h', 'h = parts + h'))
+        release('ArchFlow_rcuSights_focus', ('BindRelease', 'focus:\np = i * 8',
+                                            'focus:\np = 17 - i\np = p * 8'))
+
+    def test_panel_order(self):
+        # Organized quantifies over a queue per panel, not arbitrary physical
+        # sector components. Check the producer and the concrete instantiation.
+        tree = self.admitted_binder(self.proof_order('BindSequence'), [
+            'ArchFlow_bindSequence', 'ArchFlow_bsqHypotheses_hyps', 'ArchFlow_bsqTree_pair'])
+        tree('ArchFlow_bindSequence', ('BindSequence', 'bsqTree out tab 1 parts 2',
+                                       'bsqTree out tab 1 parts 1'))
+        tree('ArchFlow_bsqTree_pair', ('BindSequence', 'bsqTree out tab j right m',
+                                       'bsqTree out tab i right m'))
+        tree('ArchFlow_bsqHypotheses_hyps',
+             ('BindSequence', 'bsqArg\nout = call bindText out s\nout = call bindNumber out i',
+              'bsqArg\nout = call bindText out s\nout = call bindNumber out parts'))
+
+        apply = self.admitted_binder(self.proof_order('BindUnified'), [
+            'ArchFlow_bindUnified', 'ArchFlow_bcuPhysical_order', 'ArchFlow_bcuQueues_loop'])
+        apply('ArchFlow_bindUnified', ('BindUnified', 'tab = tab + 900000', 'tab = tab + 900008'))
+        apply('ArchFlow_bindUnified', ('BindUnified', 'if ok == 0 goto bad\nb = parts + 1',
+                                       'if ok == 1 goto bad\nb = parts + 1'))
+        apply('ArchFlow_bcuPhysical_order', ('BindUnified', 's = s + 900000', 's = s + 900008'))
+        apply('ArchFlow_bcuQueues_loop', ('BindUnified', 'bsqQueue out tab i', 'bsqQueue out tab parts'))
+
     def test_sector_split(self):
         # Keep the plans in sync with deliberate off-by-one and duplicate
         # halves. The independent emission and application laws must reject
