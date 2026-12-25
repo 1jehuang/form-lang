@@ -28,7 +28,8 @@ class ApiProc(unittest.TestCase):
 
         source = HOST + body('ProcEmit') + body('ProcFile').split('proc procTagLive ')[0]
         source += '\nspace archiveState 40\n'
-        for module, name in [('Archive', 'imageOwner'), ('Identity', 'imageUid')]:
+        for module, name in [('Archive', 'imageOwner'), ('Identity', 'imageUid'),
+                             ('ApiMount', 'bootActive zone'), ('ApiMount', 'mtWrite dev')]:
             start = 'proc ' + name + '\n'
             source += start + body(module).split(start)[1].split('\nend')[0] + '\nend\n'
         # Trap if dispatch ever leaves the three report tags.
@@ -99,12 +100,12 @@ r = addr source
         self.assertEqual(subprocess.check_output([self.cwd / 'probe'], timeout=10), expected.encode())
 
     def test_repinned(self):
-        between = '\nx = call procText h x\nif x == 0 goto bad\nx = call procByte h 10\nif x == 0 goto bad\n'
         code = (base.HERE / 'ProcFile.form').read_text()
         pairs = code[code.index('x = addr pfNodev'):code.index('ordinary:')]
+        info = pairs[pairs.index('I6:'):pairs.index('I8:')]
         self.check_mutations([
-            ('ProcFile', 'ProcApiChecked', pairs, pairs.replace('if x == 0', 'if x == 1'),
-             ('eq x (lit 0x0) no next', 'eq x (lit 0x1) no next')),
+            ('ProcFile', 'ProcApiChecked', pairs, pairs.replace('if x == 0 goto bad', 'if x != 0 goto bad'),
+             ('eq x (lit 0x0) no next', 'eq x (lit 0x0) next no')),
             ('ProcFile', 'ProcApiChecked', pairs,
              pairs.replace('pfCgroup', '@').replace('pfPts', 'pfCgroup').replace('@', 'pfPts'),
              ('row pfCgroup (tab (last pfPts', 'row pfPts (tab (last pfCgroup')),
@@ -113,9 +114,9 @@ r = addr source
             ('ProcFile', 'ProcApiChecked', 'tag == 0x11 goto info\nif tag == 0x12 goto mounts\nx',
              'tag == 0x11 goto mounts\nif tag == 0x12 goto info\nx',
              ('info (eq tag mountTag mounts types)', 'mounts (eq tag mountTag info types)')),
-            ('ProcFile', 'ProcApiChecked', 'x = addr pfI6' + between + 'x = addr pfI7',
-             'x = addr pfI7' + between + 'x = addr pfI6',
-             ('row pfI6 (row pfI7', 'row pfI7 (row pfI6')),
+            ('ProcFile', 'ProcApiChecked', info,
+             info.replace('pfI6', '@').replace('pfI7', 'pfI6').replace('@', 'pfI7'),
+             ('pfI6 prI6 pwI6 (groups pfI7', 'pfI7 prI6 pwI6 (groups pfI6')),
             ('ProcFile', 'ProcApiChecked', 'x = call procByte h 10\nreturn x',
              'x = call procByte h 9\nreturn x', ('check (procByte h (lit 0xa) ret)',
                                                 'check (procByte h (lit 0x9) ret)')),
