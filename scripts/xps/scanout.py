@@ -1,6 +1,7 @@
 """Observe a private Q35 VGA surface. No display window, monitor socket or host inputs."""
 import json
 import os
+import secrets
 import select
 import subprocess
 import tempfile
@@ -72,10 +73,46 @@ def _aperture(buses):
         raise ValueError('unexpected guest framebuffer aperture')
 
 
-def _trigger(monitor, path):
+# Linux UAPI input-event-codes.h. Use QMP qcodes, never data from a terminal,
+# a real device or a guest. In particular this cannot inject a control chord.
+_LETTERS = dict(zip('qwertyuiopasdfghjklzxcvbnm',
+                    (*range(16, 26), *range(30, 39), *range(44, 51)), strict=True))
+_ARROWS = dict(up=103, left=105, right=106, down=108)
+_CODES = _LETTERS | _ARROWS
+_READY = b'ROUTE ready=0000000000000001'
+
+
+def keyset():
+    # Include one extended (E0) key at a non-fixed position. Keep both
+    # copies of the guest binary and ramdisk independent of this challenge.
+    rand = secrets.SystemRandom()
+    keys = rand.sample(list(_LETTERS), 3)
+    keys.insert(rand.randrange(4), rand.choice(list(_ARROWS)))
+    return tuple(keys)
+
+
+def packed(keys):
+    if (not isinstance(keys, tuple) or len(keys) != 4 or
+            any(not isinstance(key, str) or key not in _CODES for key in keys) or
+            len(set(keys)) != 4 or sum(k in _ARROWS for k in keys) != 1):
+        raise ValueError('invalid keyboard challenge')
+    return int.from_bytes(bytes(_CODES[k] for k in keys), 'big')
+
+
+def _send(monitor, keys):
+    code = packed(keys)
+    events = [dict(type='key', data=dict(down=down, key=dict(type='qcode', data=k)))
+              for k in keys for down in (True, False)]
+    if monitor.command('input-send-event', events=events) != {}:
+        raise ValueError('unexpected keyboard injection reply')
+    return code
+
+
+def _trigger(monitor, path, keys):
     # Merely schedules sampling. The caller still requires every guest result,
     # the correct boot path, and (for Form) the complete debug-exit frame.
     seen = bytearray()
+    sent = 0
     while True:
         if path.exists():
             with path.open('rb') as stream:
@@ -83,20 +120,22 @@ def _trigger(monitor, path):
                 seen.extend(stream.read((4 << 20) + 1 - len(seen)))
             if len(seen) > 4 << 20:
                 raise ValueError('display guest output limit exceeded')
-            if path.name == 'wire':
-                if b'FORM CONTROL DONE' in seen:
-                    return
-            elif b'FORM CONTROL DONE\r\n' in seen or b'FORM CONTROL DONE\n' in seen:
-                return
+            complete = (b'FORM CONTROL DONE' in seen if path.name == 'wire' else
+                        b'FORM CONTROL DONE\r\n' in seen or b'FORM CONTROL DONE\n' in seen)
+            if complete:
+                return sent
+            if not sent and _READY in seen:
+                sent = _send(monitor, keys)
         if monitor.process.poll() is not None:
             raise RuntimeError(f'guest exited before display measurement: {bytes(seen[-384:])!r}')
         time.sleep(min(monitor.remaining(), 0.02))
 
 
-def run(directory, command, timeout, *, linux):
+def run(directory, command, timeout, *, linux, keys):
     """VGA and QMP over stdio only. The caller supplies its normal private VM."""
     end = time.monotonic() + timeout
     frame = directory / 'card.ppm'
+    packed(keys)
     if frame.exists() or frame.is_symlink():
         raise ValueError('stale scanout path')
     cmd = [*command, '-device', 'VGA,vgamem_mb=16', '-qmp', 'stdio']
@@ -105,13 +144,14 @@ def run(directory, command, timeout, *, linux):
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, bufsize=0) as child:
         try:
             monitor = _Monitor(child, end)
-            _trigger(monitor, directory / ('serial' if linux else 'wire'))
+            sent = _trigger(monitor, directory / ('serial' if linux else 'wire'), keys)
             _aperture(monitor.command('query-pci'))
             monitor.command('screendump', filename=frame.name)
             # Bound file reads even on malformed headers. The raster must
             # be present at the specified origin, not merely somewhere in RAM.
             with frame.open('rb') as stream:
                 screen = rgb_card.check(stream.read(3 * 4096 * 2160 + 64))
+            screen['injected'] = sent
             if linux:
                 monitor.command('quit')
             code = child.wait(timeout=monitor.remaining())

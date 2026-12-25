@@ -13,9 +13,9 @@ import sys
 import tempfile
 
 if __package__:
-    from . import arch_userspace, boot_volume, efi_guest, efi_kernel, guest_build, linux_control, root_media
+    from . import arch_userspace, boot_volume, efi_guest, efi_kernel, guest_build, linux_control, root_media, scanout
 else:
-    import arch_userspace, boot_volume, efi_guest, efi_kernel, guest_build, linux_control, root_media
+    import arch_userspace, boot_volume, efi_guest, efi_kernel, guest_build, linux_control, root_media, scanout
 
 KEYS = ('pid uid opath_sys mount_proc mount_sysfs mount_tmpfs mount_cgroup2 self_status mounts '
         'block controllers unix_dgram uevent inet_stream newroot_dir').split()
@@ -29,7 +29,7 @@ NOTICES = dict(pid=1, uid=0, signalfd=1, inotify=1)
 ROUTES = dict(pid=1, uid=0, flags=1, strict=1, packet=1, cred=1, short=1,
               dup=1, nest=1, edge=1, close=1, rearm=1, move=1, delete=1, mount=1, frame=0,
               empty=1, member=1, partial=1, isdir=1, shared=1, cover=1, alias=1,
-              update=1, hidden=1, busy=1, detach=1, reveal=1, held=1)
+              update=1, hidden=1, busy=1, detach=1, reveal=1, held=1, ready=0, keys=0)
 TTY = dict(pid=1, uid=0, open=1, legacy=1, extended=1, window=1, bounds=1, null=1)
 LOCKS = dict(pid=1, uid=0, soft=8388608, hard=8388608, mmap=1, badflags=1, onfault=1,
              touch=1, locked=1, unlock=1, unaligned=1, invalidate=1, unlockall=1, munmap=1)
@@ -294,18 +294,22 @@ def service(data, *, challenge=None):
 def check_display(work, linux, loader, flat, initrd, archive):
     # Same exact binary and archive as the headless test. Demand both an
     # independent scanout and the guest's fd, ioctl and copy receipts.
-    reference, reference_screen = linux_control.boot_display(linux, initrd, work, expanded=archive)
+    keys = scanout.keyset()
+    challenge = scanout.packed(keys)
+    reference, reference_screen = linux_control.boot_display(
+        linux, initrd, work, expanded=archive, keys=keys)
     expected = routes(reference)
-    if expected != {**ROUTES, 'frame': 1}:
+    if (expected != {**ROUTES, 'frame': 1, 'ready': 1, 'keys': challenge} or
+            reference_screen['injected'] != challenge):
         raise RuntimeError(f'Linux display control failed: {expected}')
     code, output, err, log, screen = efi_guest.boot_display(
-        work, loader, flat, initrd, expanded=archive)
+        work, loader, flat, initrd, expanded=archive, keys=keys)
     actual = routes(output)
     failures = []
     if code or err or actual != expected:
-        failures.append('display: guest framebuffer ABI or readback mismatch')
+        failures.append('display: guest framebuffer or evdev ABI mismatch')
     if screen != reference_screen:
-        failures.append('display: VGA geometry or visible test pattern mismatch')
+        failures.append('display: input injection, VGA geometry or visible test pattern mismatch')
     result = dict(cmdline=boot_volume.DISPLAY_CMDLINE, initrd_sha256=efi_kernel.digest(initrd),
                   linux=expected, linux_scanout=reference_screen, form=actual,
                   form_scanout=screen, form_exit=code)

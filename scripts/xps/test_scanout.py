@@ -38,6 +38,41 @@ class Scanout(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'truncated'):
             m.receive()
 
+    def test_virtual_keys(self):
+        keys = ('q', 'left', 'z', 'f')
+        self.assertEqual(scanout.packed(keys), 0x10692c21)
+        for _ in range(24):
+            self.assertGreater(scanout.packed(scanout.keyset()), 0)
+        m = self.monitor({'QMP': {}}, {'id': 'qmp_capabilities', 'return': {}},
+                         {'id': 'input-send-event', 'return': {}})
+        for bad in ((), ('q',), ('a', 'q', 's', 'x'), ('a', 'a', 'q', 'up'),
+                    ('right', 'down', 'g', 'q'), ('ctrl', 'alt', 'q', 'left')):
+            with self.assertRaises(ValueError):
+                scanout._send(m, bad)
+        self.assertEqual(scanout._send(m, keys), 0x10692c21)
+        _, command = map(json.loads, m.process.stdin.getvalue().splitlines())
+        self.assertEqual(command['execute'], 'input-send-event')
+        self.assertEqual(command['arguments']['events'], [
+            {'type': 'key', 'data': {'down': down, 'key': {'type': 'qcode', 'data': k}}}
+            for k in keys for down in (True, False)])
+
+    def test_inject_once_after_ready(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ('wire', 'serial'):
+                path = Path(tmp) / name
+                path.write_bytes(b'ROUTE ready=00000000')
+                writes = iter([b'00000001\r\n', b'more', b'FORM CONTROL DONE\n'])
+                m = self.monitor({'QMP': {}}, {'id': 'qmp_capabilities', 'return': {}},
+                                 {'id': 'input-send-event', 'return': {}})
+                def advance():
+                    with path.open('ab') as stream:
+                        stream.write(next(writes))
+                m.process.poll = advance
+                with patch.object(scanout.time, 'sleep'):
+                    self.assertEqual(scanout._trigger(m, path, ('q', 'left', 'z', 'f')), 0x10692c21)
+                # A completed transcript is not a live injection receipt.
+                self.assertEqual(scanout._trigger(m, path, ('f', 'up', 'z', 'q')), 0)
+
     def test_bad_monitor(self):
         with self.assertRaisesRegex(RuntimeError, 'timeout'):
             self.monitor(end=0)
@@ -69,7 +104,7 @@ class Scanout(unittest.TestCase):
             path.symlink_to('missing')
             for _ in range(2):
                 with self.assertRaisesRegex(ValueError, 'stale'):
-                    scanout.run(directory, [], 1, linux=False)
+                    scanout.run(directory, [], 1, linux=False, keys=scanout.keyset())
                 path.unlink()
                 path.touch()
             run.assert_not_called()

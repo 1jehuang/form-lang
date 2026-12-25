@@ -1,0 +1,244 @@
+import KeyPlans
+system implements RouteContract
+string keyVideo "/dev/fb0"
+space keyPath 24
+string readyLabel "ROUTE ready="
+string keysLabel "ROUTE keys="
+space keyId 8
+space keyDelay 16
+space keyPollFd 8
+space keyEvent 24
+
+proc keyIdentify fd
+local p r
+p = addr keyId
+r = call raw 16 fd 2148025602 p 0 0
+if r != 0 goto bad
+r = load16 p
+if r != 17 goto bad
+p = p + 2
+r = load32 p
+if r != 65537 goto bad
+return 1
+bad:
+return 0
+end
+
+proc keyFind
+local digit p q fd r
+digit = 48
+scan:
+p = addr keyPath
+store64 p 8101528432256836655
+q = p + 8
+store64 q 8389754715015967861
+q = p + 16
+store64 q 0
+store8 q digit
+fd = call raw 2 p 2048 0 0 0
+if 2147483647 < fd goto next
+r = call keyIdentify fd
+if r == 1 goto found
+r = call raw 3 fd 0 0 0 0
+next:
+digit = digit + 1
+if digit != 58 goto scan
+return 18446744073709551615
+found:
+return fd
+end
+
+proc keyWait
+local tries fd p r
+tries = 100
+retry:
+fd = call keyFind
+if fd < 2147483648 goto found
+p = addr keyDelay
+store64 p 0
+p = p + 8
+store64 p 20000000
+p = addr keyDelay
+r = call raw 35 p 0 0 0 0
+tries = tries - 1
+if tries != 0 goto retry
+found:
+return fd
+end
+
+proc keyPoll fd timeout expected
+local p r
+p = addr keyPollFd
+store32 p fd
+p = p + 4
+store32 p 1
+p = addr keyPollFd
+r = call raw 7 p 1 timeout 0 0
+if r != expected goto bad
+p = p + 6
+r = load16 p
+if r != expected goto bad
+return 1
+bad:
+return 0
+end
+
+proc keyInit fd
+local p r
+p = addr keyId
+store32 p 0
+r = call raw 16 fd 2147763457 p 0 0
+if r != 0 goto ioctlBad
+r = load32 p
+if r != 65537 goto versionBad
+r = call keyPoll fd 0 0
+if r != 1 goto pollBad
+p = addr keyEvent
+r = call raw 0 fd p 24 0 0
+if r != 18446744073709551605 goto emptyBad
+r = call raw 0 fd p 1 0 0
+if r != 18446744073709551594 goto shortBad
+return 0
+ioctlBad:
+return 4
+versionBad:
+return 5
+pollBad:
+return 6
+emptyBad:
+return 7
+shortBad:
+return 8
+end
+
+proc keyRead fd
+local p r
+r = call keyPoll fd 3000 1
+if r != 1 goto bad
+p = addr keyEvent
+r = call raw 0 fd p 24 0 0
+if r != 24 goto bad
+return 1
+bad:
+return 0
+end
+
+proc keyChange fd value
+local p r code
+p = addr keyEvent
+p = p + 16
+r = call keyRead fd
+if r != 1 goto scanRead
+r = load32 p
+if r != 262148 goto scanBad
+r = call keyRead fd
+if r != 1 goto keyReadBad
+r = load16 p
+if r != 1 goto typeBad
+p = p + 2
+code = load16 p
+if code == 0 goto codeBad
+if 255 < code goto codeBad
+p = p + 2
+r = load32 p
+if r != value goto valueBad
+r = call keyRead fd
+if r != 1 goto synRead
+p = addr keyEvent
+p = p + 16
+r = load64 p
+if r != 0 goto synBad
+return code
+scanRead:
+return 256
+scanBad:
+return 257
+keyReadBad:
+return 258
+typeBad:
+return 259
+codeBad:
+return 260
+valueBad:
+return 261
+synRead:
+return 262
+synBad:
+return 263
+end
+
+proc keyCollect fd
+local n acc down up r
+n = 4
+acc = 0
+pair:
+down = call keyChange fd 1
+if 255 < down goto pressBad
+up = call keyChange fd 0
+if 255 < up goto releaseBad
+if up != down goto mismatch
+acc = acc * 256
+acc = acc + down
+n = n - 1
+if n != 0 goto pair
+r = call keyPoll fd 0 0
+if r != 1 goto extra
+return acc
+pressBad:
+r = 18446744073709550592 + down
+return r
+releaseBad:
+r = 18446744073709550608 + up
+return r
+mismatch:
+return 18446744073709550912
+extra:
+return 18446744073709550913
+end
+
+proc keyReport ready keys
+local p r
+p = addr readyLabel
+r = call record p ready
+p = addr keysLabel
+r = call record p keys
+return r
+end
+
+proc keyboard
+local p fd r keys
+p = addr keyVideo
+fd = call raw 2 p 0 0 0 0
+if fd == 18446744073709551614 goto absent
+if 2147483647 < fd goto openBad
+r = call raw 3 fd 0 0 0 0
+if r != 0 goto closeBad
+fd = call keyWait
+if 2147483647 < fd goto missing
+r = call keyInit fd
+if r != 0 goto initBad
+p = addr readyLabel
+r = call record p 1
+keys = call keyCollect fd
+r = call raw 3 fd 0 0 0 0
+p = addr keysLabel
+r = call record p keys
+return r
+absent:
+r = call keyReport 0 0
+return r
+openBad:
+r = call keyReport 18446744073709551361 0
+return r
+closeBad:
+r = call keyReport 18446744073709551362 0
+return r
+missing:
+r = call keyReport 18446744073709551363 0
+return r
+initBad:
+keys = 18446744073709551360 + r
+r = call raw 3 fd 0 0 0 0
+r = call keyReport keys 0
+return r
+end

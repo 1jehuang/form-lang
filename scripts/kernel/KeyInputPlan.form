@@ -1,0 +1,127 @@
+import Words
+
+# A slot calculation shared only by the two independent address plans.
+# Prove the index always has its top 57 bits clear before scaling it.
+def KESlot (V : Type1) (lit : W64 -> V) (band : V -> V -> V) (pos : V) : V :=
+  band (lit 0x7f) pos
+
+def KEIndex (x : W64) : W64 := KESlot W64 (fun (x : W64) => x) wAnd x
+def KESlotBound : Prop := forall (x : W64), WSame (wAnd 0xffffffffffffff80 (KEIndex x)) 0x0
+theorem keSmall (x : W64) : WSame (wAnd 0xffffffffffffff80 (KEIndex x)) 0x0 := by rfl
+theorem KESlotChecked : KESlotBound := keSmall
+
+def KEWrite (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (table seq sec usec item : V) : R :=
+  let ptr := plus table (mul (KESlot V lit band seq) (lit 0x18));
+  write64 ptr (lit 0x10) sec (write64 ptr (lit 0x18) usec
+    (write64 ptr (lit 0x20) item (ret (lit 0x0))))
+
+def KEFrame (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (put : V -> V -> V -> V -> (V -> R) -> R)
+    (clock : V -> (V -> R) -> R)
+    (table item : V) : R :=
+  let z := lit 0x0;
+  let off := lit 0x8;
+  let hz := lit 0x3b9aca00;
+  let scan := bor (shl (band (shr item off) (lit 0xff)) (lit 0x20)) (lit 0x40004);
+  let code := shl (band item (lit 0x7f)) (lit 0x10);
+  let action := shl (shr item (lit 0x10)) (lit 0x20);
+  let event := bor (bor action code) (lit 0x1);
+  let emit := fun (tail sec us : V) =>
+    put tail sec us scan (fun (i : V) =>
+      put (plus tail (lit 0x1)) sec us event (fun (j : V) =>
+        put (plus tail (lit 0x2)) sec us z (fun (k : V) =>
+          write64 table z (plus tail (lit 0x3)) (ret z))));
+  read64 table z (fun (tail : V) => lt (lit 0xfffffffffffffffc) tail (ret z)
+    (write64 table off (lit 0x1) (clock (plus table off) (fun (t : V) =>
+      quot t hz (fun (sec : V) => rem t hz (fun (frac : V) =>
+        quot frac (lit 0x3e8) (emit tail sec)))))))
+
+def KEPump (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (data : (V -> R) -> R)
+    (status : (V -> R) -> R)
+    (decode : V -> V -> (V -> R) -> R)
+    (frame : V -> (V -> R) -> R)
+    (more : V -> V -> R)
+    (input table : V) : R :=
+  more input (lit 0x20)
+
+def KEScan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (data : (V -> R) -> R)
+    (status : (V -> R) -> R)
+    (decode : V -> V -> (V -> R) -> R)
+    (frame : V -> (V -> R) -> R)
+    (more : V -> V -> R)
+    (input table decoder budget : V) : R :=
+  let z := lit 0x0;
+  let done := read64 table z ret;
+  let advance := more decoder (sat budget (lit 0x1));
+  let push := fun (item : V) => eq item z advance (frame item (fun (ignored : V) => advance));
+  eq budget z done (status (fun (s : V) =>
+    eq (band s (lit 0x21)) (lit 0x1)
+      (data (fun (byte : V) => eq (band s (lit 0xc0)) z
+        (decode decoder byte push) (write64 decoder z z advance))) done))
+
+def KEReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pump : (V -> R) -> R)
+    (desc : V) : R :=
+  pump (fun (tail : V) => read64 desc (lit 0x8) (fun (cursor : V) =>
+    lt cursor tail (ret (lit 0x41)) (ret (lit 0x0))))
+
+def KERead (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (pump : (V -> R) -> R)
+    (writable : V -> V -> V -> (V -> R) -> R)
+    (table desc buf count pos : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let cursor := lit 0x8;
+  let size := lit 0x18;
+  let base := plus table (lit 0x10);
+  let fail := fun (err : V) => ret (wrap z err);
+  let check := fun (n : V) (ok : R) => writable buf n one (fun (valid : V) =>
+    eq valid z (fail (lit 0xe)) ok);
+  let idle := read64 desc (lit 0x10) (fun (flags : V) =>
+    eq (band flags (lit 0x800)) z (fail (lit 0x5f)) (fail (lit 0xb)));
+  let overrun := fun (tail : V) => check size (write64 buf z z (write64 buf cursor z
+    (write64 buf (lit 0x10) (lit 0x30000) (write64 desc cursor (sat tail one) (ret size)))));
+  let span := fun (seen n : V) =>
+    let bytes := mul n size;
+    let off := mul (KESlot V lit band seen) size;
+    let left := sat (lit 0xc00) off;
+    let done := write64 desc cursor (plus seen n) (ret bytes);
+    let send := fun (first : V) => copy buf (plus base off) first (fun (i : V) =>
+      eq first bytes done (copy (plus buf first) base (sat bytes first) (fun (j : V) => done)));
+    check bytes (lt bytes left (send bytes) (send left));
+  let pending := fun (tail seen : V) =>
+    let available := sat tail seen;
+    lt seen tail (lt (lit 0x80) available (overrun tail)
+      (quot count size (fun (n : V) => lt n available (span seen n) (span seen available)))) idle;
+  eq pos (lit 0xffffffffffffffff)
+    (eq count z (ret z) (lt count size (fail (lit 0x16))
+      (pump (fun (tail : V) => read64 desc cursor (pending tail))))) (fail (lit 0x1d))
+

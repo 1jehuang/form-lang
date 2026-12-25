@@ -30,7 +30,7 @@ esac
     objdump -s -j .text --stop-address=0x10000c -- "$1" |
       awk '$1=="100000" && $2=="02b0ad1b" && $3=="03000000" && $4=="fb4f52e4" {ok++} END {exit ok!=1}'
     objdump -dwz -j .text -m i386 --start-address=0x10000c --stop-address=0x100125 -- "$1"
-    start=0x100125 end=0x1006bf
+    start=0x100125 end=0x1006cf
   elif [[ $mode == linux ]]; then
     # Both veneers export their first helper at _start + 26.
     helper=$(nm --defined-only -- "$1" | awk '$1=="000000000040101a" && $2=="T" {print $3}')

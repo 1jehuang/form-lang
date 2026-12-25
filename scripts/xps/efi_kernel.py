@@ -50,7 +50,7 @@ WORK = {
     'TtyContract': '2663017c4bd6e684fd2f03ec6a2bdbcc16d8e0a3bd233f3f48cda47c8cbfaea9',
     'LockContract': '843468fdd7d65b10f0869453ab85201900a089530941788398441fd6753fd1ab',
     'NoticeContract': '3bbcdfaa04dc3d2e3b93315f52366661dc2f4da5a3d3ad8b280492ef7e902cb0',
-    'RouteContract': '37e768031def57af7daa3ef030fbfd14baa426ab38a0dad3f8e927619c375f13',
+    'RouteContract': '0e5c60c370dbbd06b12ec09514caf23bd87034bfb36188df490dd906b93ac1df',
     'GroupContract': '85c8aae625846516a60f6381a264ed35a88ee98184cb5294ca2e221cfd90fc21',
     'RuntimeContract': 'f0fa13a0af30ac0ee34acfeac40b1c5d1adf288d88d961d6c1d9a616ad8b671e',
 }
@@ -105,7 +105,7 @@ def _text(elf):
 
 
 def _work(contract, parts, report):
-    expected = {'EfiProfile': len(MODULES), 'RouteContract': 6}.get(contract, 2)
+    expected = {'EfiProfile': len(MODULES), 'RouteContract': 7}.get(contract, 2)
     require(len(parts) == expected and
             all(parts) and report and
             not any(b'\0' in x for x in (*parts, report)) and
@@ -259,14 +259,14 @@ def lock_observer(root, work):
 
 
 def route_observer(root, work):
-    """Return the checked netlink, notification, framebuffer and file-mount workload."""
-    pin = '97ed93d2b0e5828d30215de96be34d57ca5f424fe9a75482a04938bbf3e7da2e'
+    """Return the checked netlink, notification, display, file-mount and evdev workload."""
+    pin = '37ef812d8b5ad388cd93b204beca58e774c57d09684c7c3cfb9351411cf5b739'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'RouteContract', pin,
                    ('RouteEntry', 'RouteProbe', 'WatchProbe', 'FrameProbe',
-                    'MemberProbe', 'FileBindProbe'),
+                    'MemberProbe', 'FileBindProbe', 'KeyProbe'),
                    ('XpsWords', 'SleepLayout', 'RoutePlans', 'WatchPlans', 'FramePlans',
-                    'MemberPlans', 'FileBindPlans'), 1110)
-    require(digest(elf) == 'ed762701db51c8738c6036a5ee49bbf974506005b49cc59199842b5159286826',
+                    'MemberPlans', 'FileBindPlans', 'KeyPlans'), 1320)
+    require(digest(elf) == 'bfd9cb0b9617728ca1d86de1b07090448bf46c81e9f184c886671778672bd05a',
             'unreviewed route probe ELF')
     return elf
 

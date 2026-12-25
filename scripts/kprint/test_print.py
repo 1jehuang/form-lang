@@ -15,21 +15,21 @@ SITES = HERE / 'sites.txt'
 # No edit here touches a literal, its definition snippet or its use snippet.
 # Require the independent snippet checks to succeed on each changed image.
 EDITS = [
-    ('wrong prologue', 0xe1d, 0x20, 0x10),
-    ('uninitialized first load', 0xe25, 0xf8, 0xf0),
-    ('outside frame', 0xe21, 0xf8, 0xd8),
-    ('partial slot overlap', 0xe21, 0xf8, 0xf7),
-    ('unknown opcode', 0xe73, 0x48, 0x90),
-    ('intervening call target', 0xe7b, 0x31, 0x32),
-    ('near branch into displacement', 0xef9, 0x3c, 0x3d),
-    ('branch bypasses reload', 0xef9, 0x3c, 0x40),
-    ('possible alias through cursor', 0x10fa, 0x78, 0xa8),
-    ('intervening local overwrite', 0x111c, 0xd8, 0xf0),
-    ('short branch bypasses definition', 0x149a, 0x2c, 0x0b),
-    ('back edge into instruction', 0x174a, 0x9a, 0x9b),
-    ('near back edge into instruction', 0x17d5, 0x0c, 0x0d),
-    ('uninitialized reload after taskSchedule', 0x1757, 0xf8, 0xf0),
-    ('broken return', 0x1ad4, 0xc3, 0xca),
+    ('wrong prologue', 0xe2d, 0x20, 0x10),
+    ('uninitialized first load', 0xe35, 0xf8, 0xf0),
+    ('outside frame', 0xe31, 0xf8, 0xd8),
+    ('partial slot overlap', 0xe31, 0xf8, 0xf7),
+    ('unknown opcode', 0xe83, 0x48, 0x90),
+    ('intervening call target', 0xe8b, 0x21, 0x22),
+    ('near branch into displacement', 0xf09, 0x3c, 0x3d),
+    ('branch bypasses reload', 0xf09, 0x3c, 0x40),
+    ('possible alias through cursor', 0x110a, 0x78, 0xa8),
+    ('intervening local overwrite', 0x112c, 0xd8, 0xf0),
+    ('short branch bypasses definition', 0x14aa, 0x2c, 0x0b),
+    ('back edge into instruction', 0x175a, 0x9a, 0x9b),
+    ('near back edge into instruction', 0x17e5, 0x0c, 0x0d),
+    ('uninitialized reload after taskSchedule', 0x1767, 0xf8, 0xf0),
+    ('broken return', 0x1ae4, 0xc3, 0xca),
 ]
 
 
@@ -66,7 +66,7 @@ def prove(work, form, label, source):
 def absent(pc, rows):
     # The index is only a hint. kj_missing requires membership of the selected
     # body in the actual caller list and failure of its real state table.
-    i = sum(pc >= edge for edge in (3759, 5219, 5389, 5514))
+    i = sum(pc >= edge for edge in (3775, 5235, 5405, 5530))
     return f'''theorem missing{pc} : Holds (notB (kjPresent (krTableN kSlices kSz kjT{i} {rows}))) := decide
 theorem refused{pc} : Holds (notB (krCheckN kSlices kSz {rows})) :=
   kj_missing kSlices kSz {rows} kjT{i} kj_mem{i} missing{pc}
@@ -110,9 +110,9 @@ theorem unchangedSites : Holds (kjAdmission kSlices kSz kRows) := decide
 ''' + absent(pc, 'kRows'))
     # A change to an overwritten register may pass the checker. This is
     # deliberate: the control-flow proof is not a second image digest.
-    change(0xe76, 10, 11)
+    change(0xe86, 10, 11)
     prove(work, form, 'irrelevant immediate', (HERE / 'Resident.form').read_text())
-    for name, offset in [('redirected near call', 4096 + rows[0][1] + 5), ('callee', 0x18f3)]:
+    for name, offset in [('redirected near call', 4096 + rows[0][1] + 5), ('callee', 0x1903)]:
         changed = bytearray(original)
         changed[offset] ^= 1
         quote(work, changed)

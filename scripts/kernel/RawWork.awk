@@ -90,7 +90,7 @@ END {
     print "Form: " mode ", " length(tape) " linked raw effects"
 }
 function kernel() {
-    digest="f84041ae331906a10c5033a043870e51791cc0eadc3a9f4fb03e701ff8d7370d"
+    digest="f41a4e4485050ff67839232396d920287082ab42b916026d2d8eb7aff5344dcd"
     ins("K", "fa") # cli
     ins("i", "fc") # cld
     ins("d", "c705" fix("bootRoot",0,0) "" fix("bootLow",7,0) "") # movl $bootLow+7,bootRoot
@@ -561,6 +561,12 @@ function kernel() {
     ins("i", "89f8", "fk_1_wallRead") # mov %edi,%eax
     ins("U", "e670") # outb %al,$0x70
     ins("I", "e471") # inb $0x71,%al
+    ins("t", "c3") # ret
+    ins("i", "b800000000", "fk_0_kbdStatus") # mov $0,%eax
+    ins("I", "e464") # inb $0x64,%al
+    ins("t", "c3") # ret
+    ins("i", "b800000000", "fk_0_kbdData") # mov $0,%eax
+    ins("I", "e460") # inb $0x60,%al
     ins("t", "c3") # ret
 }
 function fip() {

@@ -42,6 +42,15 @@ for image, source, name in cases:
         check('wrong export', text=report.replace('\nraw ', '\nraw bogus', 1))
         check('wrong PC', text=report.replace('pc=', 'pc=9', 1))
         check('digest', text=report.replace('sha256=', 'sha256=0', 1))
+        if name == 'kernel1':
+            # ELF32 Multiboot text starts at offset 0x1000. Exercise the
+            # actual immediate octets, not just the read effects or names.
+            for base, port, other in ((0x16bf, 0x64, 0x60), (0x16c7, 0x60, 0x64)):
+                if original[base:base+8] != bytes((0xb8, 0, 0, 0, 0, 0xe4, port, 0xc3)):
+                    raise AssertionError('missing keyboard adapter')
+                changed = bytearray(original)
+                changed[base+6] = other
+                check(f'wrong port {port:#x}', changed)
         if name == 'machine1':
             entry = int.from_bytes(original[24:32], 'little') - 0x400000
             for label, offset in [('entry', 24), ('mode', 4), ('call', entry+10),

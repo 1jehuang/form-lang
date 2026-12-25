@@ -174,7 +174,7 @@ class Receipts(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, 'wrong boot'):
                             efi._work('RouteContract', parts, report)
                         parts.append((directory / 'checked/WatchProbe.s').read_bytes())
-                        for name in ('FrameProbe', 'MemberProbe', 'FileBindProbe'):
+                        for name in ('FrameProbe', 'MemberProbe', 'FileBindProbe', 'KeyProbe'):
                             with self.assertRaisesRegex(ValueError, 'wrong boot'):
                                 efi._work('RouteContract', parts, report)
                             parts.append((directory / f'checked/{name}.s').read_bytes())
@@ -227,6 +227,9 @@ class Receipts(unittest.TestCase):
                 ('Route', 'FileBindProbe', 'raw 166 t 2', 'raw 166 t 0', 'fileBind'),
                 ('Route', 'FileBindProbe', 'r = r + 16', 'r = r + 17', 'fileBind'),
                 ('Route', 'FileBindProbe', 'fd / 100', 'fd / 101', 'bindDigits'),
+                ('Route', 'KeyProbe', 'if r != 17 goto bad', 'if r != 18 goto bad', 'keyIdentify'),
+                ('Route', 'KeyProbe', 'up != down', 'up == down', 'keyCollect_pair'),
+                ('Route', 'KeyProbe', 'if r != 0 goto synBad', 'if r != 1 goto synBad', 'keyChange'),
                 ('Group', 'GroupProbe', 'busyCode = 0 -% 16', 'busyCode = 0 -% 2', 'observe'),
                 ('Group', 'GroupProbe', 'fd text 1 0', 'fd text 0 0', 'migrate'),
                 ('Runtime', 'RuntimeProbe', 'fetch path b 38', 'fetch path a 38', 'identity'),
@@ -246,17 +249,17 @@ class Receipts(unittest.TestCase):
                     if stem == 'Route':
                         for name in ('WatchPlans.form', 'WatchProbe.form', 'FramePlans.form', 'FrameProbe.form',
                                      'MemberPlans.form', 'MemberProbe.form', 'FileBindPlans.form',
-                                     'FileBindProbe.form'):
+                                     'FileBindProbe.form', 'KeyPlans.form', 'KeyProbe.form'):
                             shutil.copy(src / name, stage)
                     item = stage / (file + '.form')
                     item.write_text(item.read_text().replace(old, new))
                     profile = stage / (stem + 'Contract.form')
-                    module = file if file in ('WatchProbe', 'FrameProbe', 'MemberProbe', 'FileBindProbe') else stem + 'Probe'
+                    module = file if file in ('WatchProbe', 'FrameProbe', 'MemberProbe', 'FileBindProbe', 'KeyProbe') else stem + 'Probe'
                     profile.write_text(profile.read_text().replace(closure(src, module),
                                                                   closure(stage, module)))
                     pin = '2:' + efi.digest(profile.read_bytes()) + f' {stem}Entry {stem}Probe'
                     if stem == 'Route':
-                        pin += ' WatchProbe FrameProbe MemberProbe FileBindProbe'
+                        pin += ' WatchProbe FrameProbe MemberProbe FileBindProbe KeyProbe'
                     res = subprocess.run([root / 'form', '--assembly', '--architecture', pin,
                                           module + '.form', 'bad.s'], cwd=d, capture_output=True, timeout=30)
                     self.assertNotEqual(res.returncode, 0)

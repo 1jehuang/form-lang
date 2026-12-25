@@ -1,0 +1,50 @@
+import Words
+
+def KeyLow (V : Type1) (lit : W64 -> V) (band : V -> V -> V) (x : V) : V :=
+  band (lit 0x7f) x
+def KeyMasked (x : W64) : W64 := KeyLow W64 (fun (v : W64) => v) wAnd x
+def KeyIndexBound : Prop := forall (x : W64), WSame (wAnd 0xffffffffffffff80 (KeyMasked x)) 0x0
+def KeyScanLow : Prop := forall (x : W64), WSame (wAnd 0x7f (KeyMasked x)) (wAnd 0x7f x)
+theorem keyHigh (x : W64) : WSame (wAnd 0xffffffffffffff80 (KeyMasked x)) 0x0 := by rfl
+theorem keyBits (x : W64) : WSame (wAnd 0x7f (KeyMasked x)) (wAnd 0x7f x) := by rfl
+theorem KeyIndexChecked : KeyIndexBound := keyHigh
+theorem KeyScanChecked : KeyScanLow := keyBits
+
+def KeyExtendedPlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (code : V) : R :=
+  let choose := fun (scan key : W64) (otherwise : R) => eq code (lit scan) (ret (lit key)) otherwise;
+  choose 0x1c 0x60 (choose 0x1d 0x61 (choose 0x35 0x62 (choose 0x37 0x63 (choose 0x38 0x64 (
+  choose 0x47 0x66 (choose 0x48 0x67 (choose 0x49 0x68 (choose 0x4b 0x69 (choose 0x4d 0x6a (
+  choose 0x4f 0x6b (choose 0x50 0x6c (choose 0x51 0x6d (choose 0x52 0x6e (choose 0x53 0x6f (
+  choose 0x5b 0x7d (choose 0x5c 0x7e (choose 0x5d 0x7f (ret (lit 0x0)))))))))))))))))))
+
+def KeyDecodePlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (extended : V -> (V -> R) -> R) (state byte : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let prefix := fun (n : V) => write64 state z n bad;
+  let low := KeyLow V lit band;
+  let scan := low byte;
+  let publish := fun (raw sc : V) =>
+    let code := low raw;
+    let addr := plus state code;
+    let emit := fun (v : V) => ret (plus (plus (shl sc (lit 0x8)) code) (shl v (lit 0x10)));
+    read8 addr (lit 0x8) (fun (held : V) =>
+      lt byte (lit 0x80) (write8 addr (lit 0x8) one (emit (plus held one)))
+        (eq held z bad (write8 addr (lit 0x8) z (emit z))));
+  let normal := publish scan scan;
+  let main := eq byte (lit 0xe0) (prefix one) (eq byte (lit 0xe1) (prefix (lit 0x6))
+    (eq scan z bad (lt (lit 0x53) scan (lt scan (lit 0x56) bad (lt (lit 0x58) scan bad normal)) normal)));
+  let escape := extended scan (fun (key : V) => eq key z bad (publish key (plus scan (lit 0x80))));
+  read64 state z (fun (p : V) => write64 state z z (
+    lt one p (eq p (lit 0x2) bad (lt (lit 0x6) p bad (prefix (sat p one))))
+      (lt (lit 0xff) byte bad (eq p one escape main))))

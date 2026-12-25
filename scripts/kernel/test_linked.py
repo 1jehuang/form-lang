@@ -25,15 +25,17 @@ class SupervisorLink(unittest.TestCase):
     def test_inventory(self):
         p = self.program
         self.assertEqual((len(linked.RAW), len(p.starts), len(p.calls), len(p.text)),
-                         (23, 949, 3212, 398310))
+                         (25, 959, 3244, 402800))
         self.assertTrue({'kBegin', 'kFinish', 'imageUid', 'taskHandoff', 'fdInputCount',
                          'cpuCount', 'taskBound', 'stampSet', 'pinRoom', 'pinSpan', 'ptyOpen', 'bootCommand',
                          'fbAdmit', 'fbInfo', 'fbIO', 'fdIO', 'fdTransfer', 'bvOperation',
-                         'bvCell', 'bvAttach', 'bvUmount', 'bvChange'} <= p.starts.keys() - linked.RAW.keys())
+                         'bvCell', 'bvAttach', 'bvUmount', 'bvChange',
+                         'keyPump', 'keyEvent', 'keyFrame', 'keyDecode', 'keyReady', 'keyInfo', 'keyIO'} <= p.starts.keys() - linked.RAW.keys())
         # Scalar and vector paths must not add a call frame to ordinary I/O.
         start = p.starts['fdIO']
         end = min(pc for pc in p.starts.values() if pc > start)
         direct = [callee for pc, callee, _ in p.calls if start <= pc < end]
+        self.assertEqual(direct.count('keyIO'), 2)
         self.assertEqual(direct.count('fbIO'), 2)
         self.assertEqual(direct.count('fdTransfer'), 2)
         self.assertEqual(sorted(p.bounds.values()), [5, 19, 20, 24, 32, 43])
@@ -44,6 +46,22 @@ class SupervisorLink(unittest.TestCase):
                          [b'Form Kernel: invalid boot data'] * 2 + [b'Form Kernel: stack unavailable'])
         self.assertEqual((linked.HERE/'linked.sha256').read_text(), p.digest + '  -\n')
         self.assertEqual(self.host_pin(self.image), 0)
+
+    def test_keyboard_ports(self):
+        p = self.program
+        offsets = []
+        for name, port in [('kbdStatus', 0x64), ('kbdData', 0x60)]:
+            offset = p.starts[name]
+            self.assertEqual(p.text[offset:offset + 8], bytes([0xb8, 0, 0, 0, 0, 0xe4, port, 0xc3]))
+            self.assertEqual(sum(target == name for _, target, _ in p.calls), 1)
+            offsets.append(4096 + offset + 6)
+        # Same ABI, ports and lengths; only the two authorities are exchanged.
+        status, data = offsets
+        wrong = bytearray(self.image)
+        wrong[status], wrong[data] = wrong[data], wrong[status]
+        with self.assertRaisesRegex(ValueError, 'unreviewed raw entry bytes'):
+            linked.check(bytes(wrong))
+        self.assertNotEqual(self.host_pin(wrong), 0)
 
     def test_translation_faults(self):
         p = self.program

@@ -679,6 +679,11 @@ def quote(path, data):
                SOCKET: SOCKET_EFFECTS, DEVICE: DEVICE_EFFECTS,
                NOTICE: NOTICE_EFFECTS, GROUP: NOTICE_EFFECTS, ROUTE: ROUTE_EFFECTS,
                FORK: FORK_EFFECTS}.get(Path(path), EFFECTS)
+    keyboard = Path(path) == Path('scripts/kernel/Entry.form')
+    if keyboard:
+        effects = dict(effects)
+        add(64, 'I', 'inb $0x64,%al\ninb $0x60,%al', effects)
+        add(64, 'i', 'mov $0,%eax', effects)
     labels, exports, instructions, tags = {}, {}, [], []
     section, bits = '.text', 64  # GNU as initial section
     for line in data.decode('ascii').splitlines():
@@ -689,6 +694,9 @@ def quote(path, data):
         elif Path(path) == FORK and section == '.text' and bits == 64 and line == '.globl fk_1_peerFork':
             continue
         elif efi and section == '.text' and bits == 64 and (line in EFI_GLOBALS or line == EFI_GDT):
+            continue
+        elif keyboard and section == '.text' and bits == 64 and line in (
+                '.globl fk_0_kbdStatus', '.globl fk_0_kbdData'):
             continue
         elif line in DIRECTIVES and line.startswith(('.globl ', '.balign ')):
             continue
@@ -717,6 +725,8 @@ def quote(path, data):
     digest = hashlib.sha256(data).hexdigest()
     # Pin even otherwise valid substitutions and the exact placement of mode
     # switches, global declarations and the non-executable inline GDT.
+    if keyboard and digest != 'f41a4e4485050ff67839232396d920287082ab42b916026d2d8eb7aff5344dcd':
+        raise ValueError(f'{path}: changed supervisor assembly')
     if efi and digest != '0d5e7705142fc9a9ab6e66caec3223fab35363f83575d8bf0e11c1344e318f14':
         raise ValueError(f'{path}: changed EFI assembly')
     if Path(path) == MOUNT and digest != 'e327bc8bd301e48e41ece9ee830806f331bbf9154f31f3c604c7c050b14c314c':

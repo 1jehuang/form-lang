@@ -97,6 +97,11 @@ class RawFootprint(unittest.TestCase):
         self.assertEqual(modules['Vertical']['tape'], 'iiiYt')
         self.assertEqual(modules['ProbeEntry']['tape'].count('A'), 2)
         entry = modules['Entry']
+        self.assertEqual(entry['exports']['kbdStatus'], 435)
+        self.assertEqual(entry['exports']['kbdData'], 438)
+        self.assertEqual(entry['tape'][435:], 'iItiIt')
+        self.assertEqual(entry['instructions'][435:], [
+            'mov $0,%eax', 'inb $0x64,%al', 'ret', 'mov $0,%eax', 'inb $0x60,%al', 'ret'])
         effects = dict(zip(entry['instructions'], entry['tape']))
         for line, tag in [('rep movsb', 'M'), ('rep stosb', 'B'), ('rep stosq', 'Q'),
                           ('repe scasq', 'R'), ('rep outsb', 'O'), ('lgdt bootGDTR', 'D'),
@@ -149,7 +154,10 @@ class RawFootprint(unittest.TestCase):
     def test_route(self):
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp)
-            for name in ('RouteContract', 'RouteEntry', 'RouteProbe', 'RoutePlans', 'XpsWords', 'SleepLayout'):
+            for name in ('RouteContract', 'RouteEntry', 'RouteProbe', 'RoutePlans',
+                         'WatchProbe', 'WatchPlans', 'FrameProbe', 'FramePlans',
+                         'MemberProbe', 'MemberPlans', 'FileBindProbe', 'FileBindPlans',
+                         'KeyProbe', 'KeyPlans', 'XpsWords', 'SleepLayout'):
                 shutil.copyfile(ROOT / ROUTE.parent / (name + '.form'), stage / (name + '.form'))
             source = stage / ROUTE.name
             out = stage / 'route.s'
@@ -338,6 +346,38 @@ class RawFootprint(unittest.TestCase):
                 self.assertNotIn(b'architecture source closure differs', error)
                 self.assertIn(b'invalid, cyclic or excessive architecture flow', error)
                 self.assertFalse(out.exists())
+
+    def test_keyboard_catalog_binding(self):
+        # The CPU reads the same number of bytes if both ports are swapped.
+        # Even an independently updated source closure must not allow that.
+        directory = ROOT / 'scripts/kernel'
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            for module in directory.glob('*.form'):
+                shutil.copyfile(module, stage / module.name)
+            profile = stage / 'Architecture.form'
+            template = profile.read_bytes()
+            source = stage / 'Entry.form'
+            original = source.read_bytes()
+            frame = (stage / 'Frame.form').read_bytes()
+
+            def pin(code):
+                return hashlib.sha256(b'Entry\0' + code + b'\0Frame\0' + frame + b'\0').hexdigest().encode()
+
+            self.assertEqual(template.count(pin(original)), 1)
+            for old, new in ((b'inb $0x60,%al', b'inb $0x64,%al'),
+                             (b'inb $0x64,%al', b'inb $0x60,%al')):
+                with self.subTest(port=old):
+                    self.assertEqual(original.count(old), 1)
+                    mutated = original.replace(old, new)
+                    profile.write_bytes(template.replace(pin(original), pin(mutated)))
+                    source.write_bytes(mutated)
+                    out = stage / 'changed.s'
+                    run = subprocess.run([SEED, '--assembly', source, out], cwd=stage, capture_output=True)
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertNotIn(b'architecture source closure differs', run.stdout + run.stderr)
+                    self.assertIn(b'invalid, cyclic or excessive architecture flow', run.stdout + run.stderr)
+                    self.assertFalse(out.exists())
 
     def test_source_binding(self):
         with tempfile.TemporaryDirectory() as tmp:

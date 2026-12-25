@@ -174,10 +174,10 @@ def boot(kernel: Path, initrd: bytes, work: Path, *, expanded=None) -> bytes:
     return _launch(kernel, work, initrd, None)
 
 
-def boot_display(kernel, initrd, work, *, expanded):
+def boot_display(kernel, initrd, work, *, expanded, keys):
     if not _paired(work, initrd, expanded):
         raise ValueError('different compressed display fixture')
-    return _launch(kernel, work, initrd, None, display=True)
+    return _launch(kernel, work, initrd, None, keys=keys)
 
 
 def boot_root(kernel, work, tree):
@@ -204,7 +204,8 @@ def _boot_evidence(output, direct, *, display=False):
             raise RuntimeError('missing NVMe, boot entry, ramdisk or /init evidence')
 
 
-def _launch(kernel, work, initrd, tree, *, display=False):
+def _launch(kernel, work, initrd, tree, *, keys=None):
+    display = keys is not None
     if kernel != _KERNEL or kernel.is_symlink() or not kernel.is_file():
         raise ValueError(f'expected installed {_KERNEL}')
     with tempfile.TemporaryDirectory(dir=work) as tmp:
@@ -223,7 +224,7 @@ def _launch(kernel, work, initrd, tree, *, display=False):
                '-monitor', 'none', '-serial', 'file:serial' if display else 'stdio', '-no-reboot',
                '-bios', _OVMF, *(NVME if tree is None else VIRTIO)]
         if display:
-            _, screen = scanout.run(Path(tmp), cmd, 90, linux=True)
+            _, screen = scanout.run(Path(tmp), cmd, 90, linux=True, keys=keys)
             with (Path(tmp) / 'serial').open('rb') as stream:
                 output = stream.read((4 << 20) + 1)
             if (len(output) > 4 << 20 or b'kernel panic' in output.lower()

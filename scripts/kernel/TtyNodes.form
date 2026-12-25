@@ -1,9 +1,14 @@
+import KeyDecodePlan
+import KeyInfoPlan
+import KeyInputPlan
 import FbInfoPlan
 import FbTransferPlan
 import TtyNodesLaw
 
 system implements Architecture
 space ptyTable 2048
+string keyDir "/dev/input"
+string keyPath "/dev/input/event0"
 string fbPath "/dev/fb0"
 string ttyMaster "/dev/ptmx"
 string ttySlaveDir "/dev/pts"
@@ -86,6 +91,12 @@ if v == 0 goto slaves
 p = addr fbPath
 v = call nsAdd p 0x2180 p 0 0
 if v == 0 goto bad
+p = addr keyDir
+v = call nsDir p 0x41ed
+if v == 0 goto bad
+p = addr keyPath
+v = call nsAdd p 0x2100 p 0 0
+if v == 0 goto bad
 slaves:
 i = 0
 loop:
@@ -126,6 +137,8 @@ p = addr ttySystem
 if data == p goto systemDev
 p = addr fbPath
 if data == p goto framebuffer
+p = addr keyPath
+if data == p goto keyboard
 p = addr ptyTable
 if data < p goto bad
 d = data - p
@@ -141,6 +154,8 @@ console:
 return 0x500
 framebuffer:
 return 0x1d00
+keyboard:
+return 0xd40
 systemDev:
 return 0x501
 bad:
@@ -291,4 +306,358 @@ return next
 absent:
 next = 0 -% 19
 return next
+end
+
+proc keyExtended code
+if code == 28 goto enter
+if code == 29 goto ctrl
+if code == 53 goto slash
+if code == 55 goto print
+if code == 56 goto alt
+if code == 71 goto home
+if code == 72 goto up
+if code == 73 goto prior
+if code == 75 goto left
+if code == 77 goto right
+if code == 79 goto last
+if code == 80 goto down
+if code == 81 goto next
+if code == 82 goto insert
+if code == 83 goto delete
+if code == 91 goto meta
+if code == 92 goto rmeta
+if code == 93 goto menu
+return 0
+enter:
+return 96
+ctrl:
+return 97
+slash:
+return 98
+print:
+return 99
+alt:
+return 100
+home:
+return 102
+up:
+return 103
+prior:
+return 104
+left:
+return 105
+right:
+return 106
+last:
+return 107
+down:
+return 108
+next:
+return 109
+insert:
+return 110
+delete:
+return 111
+meta:
+return 125
+rmeta:
+return 126
+menu:
+return 127
+end
+
+# Prefix 1 means E0. Values 2..6 drain the five opaque Pause bytes.
+proc keyDecode state byte
+local prefix code scan addr held value packed
+prefix = load64 state
+store64 state 0
+if prefix > 1 goto drain
+if byte > 255 goto bad
+code = 127 & byte
+if prefix == 1 goto extended
+if byte == 224 goto escape
+if byte == 225 goto pause
+if code == 0 goto bad
+if code <= 83 goto plain
+if code < 86 goto bad
+if code > 88 goto bad
+plain:
+scan = code
+goto publish
+extended:
+scan = code + 128
+code = call keyExtended code
+if code == 0 goto bad
+publish:
+code = 127 & code
+addr = state + code
+held = load8 addr 8
+if byte >= 128 goto release
+store8 addr 1 8
+value = held + 1
+goto emit
+release:
+if held == 0 goto bad
+store8 addr 0 8
+value = 0
+emit:
+packed = scan << 8
+packed = packed + code
+value = value << 16
+packed = packed + value
+return packed
+escape:
+store64 state 1
+return 0
+pause:
+store64 state 6
+return 0
+drain:
+if prefix == 2 goto bad
+if prefix > 6 goto bad
+prefix = prefix - 1
+store64 state prefix
+bad:
+return 0
+end
+
+string keyName "AT Translated Set 2 keyboard"
+string keyPhys "isa0060/serio0"
+space keyMask 16
+
+proc keyInfo request dst
+local cmd cap src take ok
+if request == 0x80044501 goto version
+if request == 0x80084502 goto ident
+cmd = request & 0xffffffffc000ffff
+cap = request >> 16
+cap = cap & 16383
+if cmd == 0x80004506 goto name
+if cmd == 0x80004507 goto phys
+if cmd == 0x80004520 goto events
+if cmd == 0x80004521 goto keys
+if cmd == 0x80004524 goto scan
+ok = 0 -% 25
+return ok
+version:
+ok = call userOk dst 4 1
+if ok == 0 goto fault
+store32 dst 65537
+return 0
+ident:
+ok = call userOk dst 8 1
+if ok == 0 goto fault
+store64 dst 0xab41000100010011
+return 0
+name:
+src = addr keyName
+take = 29
+goto clip
+phys:
+src = addr keyPhys
+take = 15
+clip:
+if cap < take goto short
+goto copy
+short:
+take = cap
+copy:
+ok = call userOk dst take 1
+if ok == 0 goto fault
+call kCopy dst src take
+return take
+keys:
+take = 16
+if cap < 16 goto fewer
+goto bitmap
+fewer:
+take = cap
+bitmap:
+ok = call userOk dst take 1
+if ok == 0 goto fault
+src = addr keyMask
+store64 src 0xfffffffffffffffe
+store64 src 0xe000ffdf01cfffff 8
+call kCopy dst src take
+return take
+events:
+take = 19
+goto single
+scan:
+take = 16
+single:
+if cap == 0 goto empty
+ok = call userOk dst 1 1
+if ok == 0 goto fault
+store8 dst take
+return 1
+empty:
+return 0
+fault:
+ok = 0 -% 14
+return ok
+end
+
+# The TCG screen profile is the only publisher of this endpoint. IRQs are
+# masked while dispatching; there is a single serialized reader of i8042.
+# No controller writes. Data-bit 5 is AUX, not a keyboard byte. Each open
+# file description has its own cursor (record count, not a guest address).
+space keyState 136
+space keyStream 3088
+
+# Two 64-bit counters, then 128 native 24-byte input_event records. Every
+# publication initializes all three words before committing the next tail.
+proc keyEvent seq sec usec event
+local p index
+index = 127 & seq
+index = index * 24
+p = addr keyStream
+p = p + index
+store64 p sec 16
+store64 p usec 24
+store64 p event 32
+return 0
+end
+
+proc keyFrame value
+local p tail mode ns sec usec scan code down event next
+p = addr keyStream
+tail = load64 p
+if tail > 0xfffffffffffffffc goto stop
+store64 p 1 8
+mode = p + 8
+ns = call timerClock mode
+sec = ns / 1000000000
+usec = ns % 1000000000
+usec = usec / 1000
+# EV_MSC / MSC_SCAN, then EV_KEY / key code, then EV_SYN / SYN_REPORT
+scan = value >> 8
+scan = scan & 255
+scan = scan << 32
+event = scan | 0x40004
+call keyEvent tail sec usec event
+code = value & 127
+code = code << 16
+down = value >> 16
+down = down << 32
+event = down | code
+event = event | 1
+next = tail + 1
+call keyEvent next sec usec event
+next = tail + 2
+call keyEvent next sec usec 0
+next = tail + 3
+store64 p next
+stop:
+return 0
+end
+
+# A finite poll even when the device never clears OBF. Incomplete prefixes
+# survive across polls and AUX output is left for its rightful consumer.
+proc keyPump
+local n state s ready byte value p
+state = addr keyState
+n = 32
+scan:
+if n == 0 goto finish
+s = call kbdStatus
+ready = s & 0x21
+if ready != 1 goto finish
+byte = call kbdData
+ready = s & 0xc0
+if ready != 0 goto error
+value = call keyDecode state byte
+if value == 0 goto advance
+call keyFrame value
+goto advance
+error:
+store64 state 0
+advance:
+n = n - 1
+goto scan
+finish:
+p = addr keyStream
+n = load64 p
+return n
+end
+
+proc keyReady desc
+local endSeq seen
+endSeq = call keyPump
+seen = load64 desc 8
+if seen >= endSeq goto quiet
+return 0x41
+quiet:
+return 0
+end
+
+# Never expose an incomplete input_event. A slow reader gets SYN_DROPPED
+# followed by the latest SYN_REPORT. The account is advanced only after a
+# complete copy. Unsupported blocking waits are not turned into fake EOF.
+proc keyIO desc buf count pos
+local tail seen n max bytes index first second p ok dst flags rc
+if pos != 0xffffffffffffffff goto seek
+if count == 0 goto empty
+if count < 24 goto invalid
+tail = call keyPump
+seen = load64 desc 8
+if seen >= tail goto wait
+n = tail - seen
+if n > 128 goto lost
+max = count / 24
+if n <= max goto accepted
+n = max
+accepted:
+bytes = n * 24
+ok = call userOk buf bytes 1
+if ok == 0 goto fault
+index = 127 & seen
+index = index * 24
+p = addr keyStream
+p = p + 16
+p = p + index
+first = 3072 - index
+if first <= bytes goto copy
+first = bytes
+copy:
+call kCopy buf p first
+if first == bytes goto commit
+second = bytes - first
+dst = buf + first
+p = addr keyStream
+p = p + 16
+call kCopy dst p second
+commit:
+seen = seen + n
+store64 desc seen 8
+return bytes
+lost:
+ok = call userOk buf 24 1
+if ok == 0 goto fault
+store64 buf 0
+store64 buf 0 8
+store64 buf 0x30000 16
+seen = tail - 1
+store64 desc seen 8
+return 24
+wait:
+flags = load64 desc 16
+flags = flags & 2048
+if flags == 0 goto unsupported
+rc = 0 -% 11
+return rc
+unsupported:
+rc = 0 -% 95
+return rc
+seek:
+rc = 0 -% 29
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+fault:
+rc = 0 -% 14
+return rc
+empty:
+return 0
 end

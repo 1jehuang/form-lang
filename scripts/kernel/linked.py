@@ -18,8 +18,8 @@ IMAGE = HERE.parents[1] / '.lake/serverless/form-kernel.elf'
 TEXT = 0x100000
 # Entry.form includes the boot code, trap paths and remaining primitive bodies.
 # These are an explicit trust boundary, not ordinary procedure translations.
-ENTRY_END = 0x6bf
-ENTRY_SHA = 'fd6c96d0a31920b9c07d48fede3ee961e194aa232e89d91ef4666422d7d4075e'
+ENTRY_END = 0x6cf
+ENTRY_SHA = 'a7ef611944f2ad77bf1b163106ac119c56a7c65b74c0af857ed6874b62445a29'
 RAW = {
     'kEnter': (1, 0x4d1), 'kCopy': (3, 0x5a2), 'kFill': (3, 0x5a8),
     'putByte': (1, 0x5b0), 'burstBytes': (1, 0x5c1), 'debugBytes': (3, 0x5c6),
@@ -29,6 +29,7 @@ RAW = {
     'kInvalidate': (1, 0x644), 'kPrefix': (3, 0x648), 'kSetWords': (3, 0x65d),
     'kSwitch': (1, 0x667), 'kSaveFP': (1, 0x66b), 'kLoadFP': (1, 0x670),
     'getEntropy': (2, 0x675), 'wallRead': (1, 0x6b8),
+    'kbdStatus': (0, 0x6bf), 'kbdData': (0, 0x6c7),
 }
 
 

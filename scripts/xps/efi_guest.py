@@ -97,11 +97,11 @@ def boot(work, loader, supervisor, initrd, *, expanded=None):
     return _guest(work, loader, supervisor, initrd, _bls, expanded)
 
 
-def boot_display(work, loader, supervisor, initrd, *, expanded):
+def boot_display(work, loader, supervisor, initrd, *, expanded, keys):
     """Use a real virtual framebuffer and independently measure its visible pixels."""
     def video(d, image, payload):
         _bls(d, image, payload, display=True)
-    return _guest(work, loader, supervisor, initrd, video, expanded, display=True)
+    return _guest(work, loader, supervisor, initrd, video, expanded, keys=keys)
 
 
 def disk_boot(work, loader, supervisor, initrd, *, expanded=None):
@@ -117,7 +117,8 @@ def boot_root(work, loader, supervisor, tree, *, nvme=False):
     return _guest(work, loader, supervisor, tree.archive, disk, None, virtio=not nvme)
 
 
-def _guest(work, loader, supervisor, initrd, volume, expanded, *, virtio=False, display=False):
+def _guest(work, loader, supervisor, initrd, volume, expanded, *, virtio=False, keys=None):
+    display = keys is not None
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         d = Path(tmp)
         image = application(d, loader, supervisor, initrd, expanded=expanded)
@@ -135,7 +136,7 @@ def _guest(work, loader, supervisor, initrd, volume, expanded, *, virtio=False, 
         size = len(initrd) + (0 if expanded is None else len(expanded))
         seconds = min(600, 90 + size // (128 << 10))
         if display:
-            code, screen = scanout.run(d, cmd, seconds, linux=False)
+            code, screen = scanout.run(d, cmd, seconds, linux=False, keys=keys)
         else:
             result = subprocess.run(cmd, cwd=d, env={'LC_ALL': 'C', 'TMPDIR': tmp},
                                     stdin=subprocess.DEVNULL, capture_output=True, timeout=seconds)
