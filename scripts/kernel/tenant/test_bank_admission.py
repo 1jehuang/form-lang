@@ -133,6 +133,7 @@ class Admission(unittest.TestCase):
                      host / 'BankService.form', host / 'BankServiceData.form', host / 'BankServicePump.form',
                      host / 'BankServiceQuantum.form', host / 'LaunchTimer.form', host / 'BankQuantum.form',
                      host / 'BankNeutral.form',
+                     host / 'BankConfined.form', host / 'BankWords.form',
                      host / 'bank-quote.awk', host / 'launcher.sh', host / 'launcher.sha256'):
             with self.subTest(file=path.name):
                 original = path.read_bytes()
@@ -233,6 +234,24 @@ class Admission(unittest.TestCase):
         run(src, self.compiler, '--check', '--architecture', repin(src), 'BankClean.form')
         run(src, self.compiler, '--check', 'BankNeutral.form',
             bad='declaration bnExactRebuild failed type checking')
+
+    def test_joined_owner(self):
+        # Each derived rule must keep its exact owner, mapping predicate and
+        # guards. A plan edit must reach the joined root through its imports.
+        for name, old, new, law in [
+            ('BankConfined', 'BLResetParts S Pending Held', 'BLResetParts S Held Held', 'bankConfinedRuns'),
+            ('BankConfined', 'BLSwapParts S Held Pending', 'BLSwapParts S Held Held', 'bankConfinedRuns'),
+            ('BankTurnFlow', 'eq rc one clean bad', 'eq rc one bad clean', 'bankGuardedExchange'),
+            ('BankTurnFlow', '(eq n owner ok change)', '(eq n owner change ok)', 'bankGuardedExchange'),
+            ('BankCpuFlow', '(switch (lit 0x10) segB segA z)', '(switch (lit 0x10) segA segB z)', 'BankExchangeChecked'),
+            ('BankWords', 'def bw1 : W64 := 0x1\n', 'def bw1 : W64 := 0x2\n', None),
+        ]:
+            with self.subTest(mutation=new):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / (name + '.form'), old, new)
+                run(src, self.compiler, '--check', 'BankConfined.form',
+                    bad=f'declaration {law} failed type checking' if law else 'failed type checking')
 
     def quote(self, edits=(), symbols=None, lengths=None, *, bad=None):
         root = self.fresh()

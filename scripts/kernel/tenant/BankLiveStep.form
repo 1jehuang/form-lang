@@ -1,4 +1,5 @@
 import BankLiveState
+import BankWords
 
 # It suffices to prove three continuations. Before a successful port end
 # neither store may be assumed. After it, clean exit publishes only closed,
@@ -6,7 +7,7 @@ import BankLiveState
 theorem blPolicySafe (S : Type1) (Held : BLR S) (state : W64)
     (read write : W64 -> W64 -> W64 -> BLR S -> BLR S)
     (status finish : W64 -> (W64 -> BLR S) -> BLR S)
-    (frame : BLFrame S Held state read write status finish) (ret : W64 -> BLR S) (stop : BLAll S (ret 0x101))
+    (frame : BLFrame S Held state read write status finish) (ret : W64 -> BLR S) (stop : BLAll S (ret bw101))
     (o m f code bit retired : W64) (live ended : BLR S) (running : BLLive o m f)
     (keep : BLAt S Held o m f live) (exit : BLAt S Held o retired f ended)
     (err : BLAt S Held o retired (blOr f bit) ended) :
@@ -15,31 +16,31 @@ theorem blPolicySafe (S : Type1) (Held : BLR S) (state : W64)
   let at := BLAt S Held;
   let here := at o m f;
   let eq := blEq S;
-  let bad := ret 0x101;
+  let bad := ret bw101;
   let reject := fun (s : S) (h : Held o m f s) => stop o m f s;
-  let fault := read state 0x58 f (write state 0x58 (blOr f bit) ended);
-  let after := eq code 0x1 ended fault;
-  let accept := fun (r : R) (v : W64) => eq v 0x1 (write state 0x50 retired r) bad;
+  let fault := read state bw58 f (write state bw58 (blOr f bit) ended);
+  let after := eq code bw1 ended fault;
+  let accept := fun (r : R) (v : W64) => eq v bw1 (write state bw50 retired r) bad;
   let forced := finish o (accept fault);
   let close := finish o (accept after);
-  let healthy := eq code 0x0 live close;
-  let seen := fun (v : W64) => eq v 0x2 forced healthy;
+  let healthy := eq code bw0 live close;
+  let seen := fun (v : W64) => eq v bw2 forced healthy;
   let check := status o seen;
-  frame (here (blLt S 0x100 code bad (read state 0x50 m check)))
+  frame (here (blLt S bw100 code bad (read state bw50 m check)))
     (fun (test : forall (a b c : W64), BLBranch S eq (at a b c))
       (limit : forall (a b c : W64), BLBranch S (blLt S) (at a b c))
-      (loadM : forall (a b c : W64) (r : R), at a b c r -> at a b c (read state 0x50 b r))
-      (loadF : forall (a b c : W64) (r : R), at a b c r -> at a b c (read state 0x58 c r))
-      (putM : forall (a b c v : W64) (r : R), at a v c r -> at a b c (write state 0x50 v r))
-      (putF : forall (a b c v : W64) (r : R), at a b v r -> at a b c (write state 0x58 v r))
+      (loadM : forall (a b c : W64) (r : R), at a b c r -> at a b c (read state bw50 b r))
+      (loadF : forall (a b c : W64) (r : R), at a b c r -> at a b c (read state bw58 c r))
+      (putM : forall (a b c v : W64) (r : R), at a v c r -> at a b c (write state bw50 v r))
+      (putF : forall (a b c v : W64) (r : R), at a b v r -> at a b c (write state bw58 v r))
       (observe : BLPort S Held status) (seal : BLPort S Held finish) =>
       let commit := fun (r : R) (ok : at o retired f r) => seal o m f running (accept r) (fun (v : W64) =>
-        test o m f v 0x1 (write state 0x50 retired r) bad (putM o m f retired r ok) reject);
-      let mark := loadF o retired f (write state 0x58 (blOr f bit) ended) (putF o retired f (blOr f bit) ended err);
-      let succeed := commit after (test o retired f code 0x1 ended fault exit mark);
-      let normal := test o m f code 0x0 live close keep succeed;
-      let inspect := observe o m f running seen (fun (v : W64) => test o m f v 0x2 forced healthy (commit fault mark) normal);
-      limit o m f 0x100 code bad (read state 0x50 m check) reject (loadM o m f check inspect))
+        test o m f v bw1 (write state bw50 retired r) bad (putM o m f retired r ok) reject);
+      let mark := loadF o retired f (write state bw58 (blOr f bit) ended) (putF o retired f (blOr f bit) ended err);
+      let succeed := commit after (test o retired f code bw1 ended fault exit mark);
+      let normal := test o m f code bw0 live close keep succeed;
+      let inspect := observe o m f running seen (fun (v : W64) => test o m f v bw2 forced healthy (commit fault mark) normal);
+      limit o m f bw100 code bad (read state bw50 m check) reject (loadM o m f check inspect))
 
 # A complete program takes the current coordinates and an unrestricted
 # code. It is interpreted against an arbitrary observer of the final word
@@ -60,7 +61,7 @@ def blProgram (S : Type1) (other : W64 -> W64 -> W64)
 def BLStep (S : Type1) (Held : BLR S) (turn : BLProgram S) : Prop :=
   forall (I : W64 -> W64 -> W64 -> Prop), BLAdvance I ->
     forall (ret : W64 -> BLR S), BLStops S ret ->
-    (forall (o m f : W64), BLLive o m f -> I o m f -> BLAt S Held o m f (ret 0x0)) ->
+    (forall (o m f : W64), BLLive o m f -> I o m f -> BLAt S Held o m f (ret bw0)) ->
     forall (o m f code : W64), BLLive o m f -> I o m f -> BLAt S Held o m f (turn o m f code ret)
 
 # One executable-linked invariant rule, not a transition table taken on
@@ -77,12 +78,12 @@ theorem bankLiveStep (S : Type1) (Held Pending : BLR S) (same : W64 -> W64 -> Pr
     (scrub : BLReset S Pending Held same (blEq S) reset cpu) (halt : BLDrain S Held drain) :
     BLStep S Held (blProgram S other load store read write status finish exchange reset drain state cpu run) :=
   fun (I : W64 -> W64 -> W64 -> Prop) (advance : BLAdvance I) (ret : W64 -> BLR S) (stops : BLStops S ret)
-    (ok : forall (o m f : W64), BLLive o m f -> I o m f -> BLAt S Held o m f (ret 0x0))
+    (ok : forall (o m f : W64), BLLive o m f -> I o m f -> BLAt S Held o m f (ret bw0))
     (o m f code : W64) (running : BLLive o m f) =>
-    let z := 0x0;
-    let one := 0x1;
-    let two := 0x2;
-    let three := 0x3;
+    let z := bw0;
+    let one := bw1;
+    let two := bw2;
+    let three := bw3;
     let bothA := fun (K : W64 -> W64 -> W64 -> Prop) (a : K z z z) (b : K one z z)
       (c : K z two z) (d : K z two two) (e : K one one z) (g : K one one one) => a;
     let bothB := fun (K : W64 -> W64 -> W64 -> Prop) (a : K z z z) (b : K one z z)
@@ -101,8 +102,8 @@ theorem bankLiveStep (S : Type1) (Held Pending : BLR S) (same : W64 -> W64 -> Pr
     let bits1 := fun (K : W64 -> Prop) (a : K z) (b : K one) (c : K two) (d : K three) => b;
     let bits2 := fun (K : W64 -> Prop) (a : K z) (b : K one) (c : K two) (d : K three) => c;
     let bits3 := fun (K : W64 -> Prop) (a : K z) (b : K one) (c : K two) (d : K three) => d;
-    let reject := stops (BLAll S (ret 0x101)) (fun (a : BLAll S (ret one)) (b : BLAll S (ret two))
-      (c : BLAll S (ret three)) (d : BLAll S (ret 0x4)) (e : BLAll S (ret 0x101)) => e);
+    let reject := stops (BLAll S (ret bw101)) (fun (a : BLAll S (ret one)) (b : BLAll S (ret two))
+      (c : BLAll S (ret three)) (d : BLAll S (ret bw4)) (e : BLAll S (ret bw101)) => e);
     let at := BLAt S Held;
     let guard := blPolicySafe S Held state read write status finish frame ret reject;
     let cross := blCrossSafe S Held Pending same exchange reset cpu run swap scrub ret reject;

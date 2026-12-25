@@ -52,6 +52,7 @@ the pinned `form --check` and the listed theorems are reported as checked by ter
 | `BankNeutral` | After any two successful resets, from different earlier states, the seed prefix, the whole supervisor stack, the saved user stack pointer, and the general and FPU register images are byte-for-byte equal. `KVM_SREGS` bytes the reset does not patch keep the values staged before it. This theorem does not say which owner staged them |
 | `BankLive` | Over every finite run of successful turns, a retired bank is never selected again and the owner, closed and failure words stay consistent |
 | `BankLiveQuantum` | A rotation can be deferred at most once. The second call is indexed at the owner and masks the first call leaves |
+| `BankConfined` | The finite-run result again, with the exchange and reset rules derived from their own plans instead of assumed. All three use the same state, owner, masks and mapping predicates |
 | `BankService*` | Commands and mailbox data are attributed to the installed owner, including the two-run projection |
 
 These theorems have premises that the build does not discharge:
@@ -66,6 +67,12 @@ These theorems have premises that the build does not discharge:
   same public seed and untouched zero buffers in both runs. It does not cover
   vCPU or device state outside the three tracked KVM images, the host's own copy
   of the departing registers, or what success or failure itself reveals.
+* `BankConfined` still assumes how each single read, write, copy and ioctl
+  behaves, how the four reset helpers behave, and what the installed-mapping
+  predicates mean. It also assumes that the machine's word comparison agrees
+  with equality of words. Form encodes words as functions, so that last fact
+  cannot be proved by cases inside Form. The theorem is about which owner is
+  installed and resumed. It is not a two-run secrecy theorem for the launcher.
 * The guest supervisor, host kernel, CPU, assembler and linker are trusted.
 
 The theorems cover finite executions and safety only. They do not claim timing,
