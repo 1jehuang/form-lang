@@ -146,11 +146,19 @@ class NlData(unittest.TestCase):
              (b'read64 h (lit 0x18)', b'read64 h (lit 0x20)')),
             ('NlConsumption', b'h + 384', b'h + 383',
              (b'plus h (lit 0x180)', b'plus h (lit 0x17f)')),
-            ('NlDestination', b'userOk name 12 0', b'userOk name 8 0',
-             (b'cuserOk name (lit 0xc) (lit 0x0)', b'cuserOk name (lit 0x8) (lit 0x0)')),
+            ('NlDestination', b'userOk name size 0', b'userOk name 12 0',
+             (b'cuserOk name (band size (lit 0xffffffff)) (lit 0x0)', b'cuserOk name (lit 0xc) (lit 0x0)')),
+            ('NlDestination', b'if size > 128 goto invalid', b'if size > 129 goto invalid',
+             (b'lt (lit 0x80) (band size', b'lt (lit 0x81) (band size')),
+            ('NlAdmission', b'load64 h 488\nif x != 0 goto request',
+             b'load64 h 480\nif x != 0 goto request',
+             (b'read64 h (lit 0x1e8) (fun (count : V) =>\n  (eq count (lit 0x0)\n  (ret',
+              b'read64 h (lit 0x1e0) (fun (count : V) =>\n  (eq count (lit 0x0)\n  (ret')),
+            ('NlConsumption', b'x = opts & 2\n', b'x = opts & 4\n',
+             (b'band opts (lit 0x2)', b'band opts (lit 0x4)')),
         ]
         for decl, before, after, coordinated in cases:
-            with self.subTest(decl=decl):
+            with self.subTest(decl=decl, anchor=before):
                 self.assertEqual(code.count(before), 1)
                 source.write_bytes(code.replace(before, after))
                 if coordinated:

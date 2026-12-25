@@ -139,6 +139,10 @@ class NlOptions(unittest.TestCase):
             (b'ArchFlow_optionCall_select', 'if level == 270 goto nlFlags',
              'if level == 271 goto nlFlags', None, None),
             (b'ArchFlow_optionCall_select', 'cell = sock + 408', 'cell = sock + 416', None, None),
+            (b'ArchFlow_optionCall_select', 'if opt == 10 goto nlCap',
+             'if opt == 13 goto nlCap', None, None),
+            # Aliasing EXT_ACK must fail even though both options are flags.
+            (b'ArchFlow_optionCall_select', 'cell = sock + 496', 'cell = sock + 432', None, None),
             (b'ArchFlow_optionCall_select', 'if n < 4 goto nlShort', 'if n < 3 goto nlShort', None, None),
             (b'NlBufferSafe', 'nlChange:\nif n < 0x4 goto invalid', 'nlChange:\nif n < 3 goto invalid',
              'let four := lit 0x4;\n  let cap', 'let four := lit 0x3;\n  let cap'),
