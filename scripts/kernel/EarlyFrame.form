@@ -1,0 +1,134 @@
+import EarlyFramePlan
+system implements EfiProfile
+# Exactly eight bytes. Invalid digits yield a sentinel outside u32.
+proc earlyHex rdP
+local rdN rdV rdC rdD
+rdN = 8
+rdV = 0
+rdLoop:
+rdC = load8 rdP
+# Unsigned wrap puts bytes below ASCII zero above the digit range.
+rdD = rdC -% 48
+if rdD < 10 goto rdStep
+rdC = rdC | 32
+if rdC < 97 goto rdBad
+if rdC > 102 goto rdBad
+rdD = rdC -% 87
+rdStep:
+rdV = rdV * 16
+rdV = rdV + rdD
+rdP = rdP + 1
+rdN = rdN -% 1
+if rdN != 0 goto rdLoop
+return rdV
+rdBad:
+return 4294967296
+end
+
+# At least 110 bytes remain. Return padded extent, 1 for a
+# canonical trailer, or 0 for malformed framing.
+proc earlyRecord p left
+local off size name v q total i
+v = load32 p
+if v != 0x37303730 goto bad
+v = load16 p 4
+if v != 0x3130 goto bad
+off = 6
+size = 0
+name = 0
+field:
+q = p + off
+v = call earlyHex q
+if v == 4294967296 goto bad
+if off == 102 goto check
+if off != 54 goto other
+size = v
+other:
+if off != 94 goto next
+name = v
+next:
+off = off + 8
+goto field
+check:
+if v != 0 goto bad
+if name == 0 goto bad
+if name > 4096 goto bad
+# Both fields are u32. Even the unmasked sums fit u64.
+total = name + 113
+total = total & 0xfffffffffffffffc
+total = total + size
+total = total + 3
+total = total & 0xfffffffffffffffc
+if left < total goto bad
+q = p + 110
+i = 0
+byteLoop:
+v = q + i
+v = load8 v
+i = i + 1
+if i == name goto last
+if v == 0 goto bad
+goto byteLoop
+last:
+if v != 0 goto bad
+if name != 11 goto ordinary
+v = load64 q
+if v != 0x2152454c49415254 goto ordinary
+v = load16 q 8
+if v != 0x2121 goto ordinary
+if size != 0 goto bad
+return 1
+ordinary:
+return total
+bad:
+return 0
+end
+
+# Stable nonwrapping src[0..n), n <= 64 MiB. Frame decoding and
+# archive semantics belong to the caller. Count excludes trailer.
+proc earlySplit src n
+local pos count left p v prefix
+if n < 4 goto bad
+v = load32 src
+if v == 0xfd2fb528 goto direct
+pos = 0
+count = 0
+record:
+left = n - pos
+if left < 110 goto bad
+p = src + pos
+v = call earlyRecord p left
+if v == 0 goto bad
+if v == 1 goto trailer
+if count == 8192 goto bad
+count = count + 1
+pos = pos + v
+goto record
+trailer:
+if count == 0 goto bad
+prefix = pos << 32
+# Check all three trailer alignment bytes before optional padding.
+p = p + 121
+v = load16 p
+if v != 0 goto bad
+v = load8 p 2
+if v != 0 goto bad
+pos = pos + 124
+pad:
+left = n - pos
+if left < 4 goto bad
+p = src + pos
+v = load8 p
+if v != 0 goto frame
+pos = pos + 1
+goto pad
+frame:
+v = load32 p
+if v != 0xfd2fb528 goto bad
+v = prefix | pos
+return v
+direct:
+return 0
+bad:
+return 0xffffffffffffffff
+end

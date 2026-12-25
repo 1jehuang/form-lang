@@ -1,4 +1,5 @@
 """Disposable Linux reference guest for trusted synthetic XPS probes only."""
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
@@ -21,16 +22,31 @@ _TERMINAL = re.compile(rb'(?m)^' + re.escape(_DONE) + rb'\r*\n')
 _OVMF = Path('/usr/share/edk2/x64/OVMF.4m.fd')
 
 
-def newc(files: dict[str, bytes | None]) -> bytes:
+@dataclass(frozen=True)
+class Link:
+    """Opaque guest target, never resolved on the host."""
+    target: str
+
+    def __post_init__(self):
+        if (not isinstance(self.target, str) or not 1 <= len(self.target) <= 4095
+                or not self.target.isascii() or not self.target.isprintable()):
+            raise ValueError('expected 1..4095 printable ASCII link target bytes')
+
+
+def newc(files: dict[str, bytes | Link | None]) -> bytes:
     """Encode guest paths without extracting them. None is an explicit directory."""
-    dirs = {'/dev'}
-    devices = {'/dev/console': (5, 1), '/dev/null': (1, 3)}
+    return _member(files, console=True)[0]
+
+
+def _member(files, *, console):
+    dirs = {'/dev'} if console else set()
+    devices = {'/dev/console': (5, 1), '/dev/null': (1, 3)} if console else {}
     if not isinstance(files, dict) or len(files) > 4096:
         raise ValueError('expected at most 4096 files')
     for path, data in files.items():
         if (not isinstance(path, str) or not path.startswith('/') or len(path) > 4095
-                or not path.isascii() or not path.isprintable() or not isinstance(data, (bytes, type(None)))):
-            raise ValueError('expected absolute printable ASCII path and bytes')
+                or not path.isascii() or not path.isprintable() or not isinstance(data, (bytes, Link, type(None)))):
+            raise ValueError('expected absolute printable ASCII path and bytes, Link or None')
         parts = path[1:].split('/')
         if (any(p in ('', '.', '..') or len(p) > 255 for p in parts)
                 or parts[0] == 'TRAILER!!!' or path in devices):
@@ -41,10 +57,10 @@ def newc(files: dict[str, bytes | None]) -> bytes:
             if len(dirs) > 4096:
                 raise ValueError('too many directories')
             parent = parent.rpartition('/')[0]
-    regular = [name for name, data in files.items() if data is not None]
-    if dirs.intersection(regular) or dirs.intersection(devices):
+    leaves = [name for name, data in files.items() if data is not None]
+    if dirs.intersection(leaves) or dirs.intersection(devices):
         raise ValueError('non-directory parent')
-    if len(dirs) + len(regular) + len(devices) > 8192:
+    if len(dirs) + len(leaves) + len(devices) > 8192:
         raise ValueError('too many archive entries')
 
     out = bytearray()
@@ -67,12 +83,17 @@ def newc(files: dict[str, bytes | None]) -> bytes:
         emit(path, 0o40755)
     for path, dev in devices.items():
         emit(path, 0o20600, b'', *dev)
-    for path in sorted(regular):
-        mode = 0o100755 if files[path].startswith((b'\x7fELF', b'#!')) else 0o100644
-        emit(path, mode, files[path])
+    for path in sorted(leaves):
+        data = files[path]
+        if isinstance(data, Link):
+            emit(path, 0o120777, data.target.encode('ascii'))
+            continue
+        mode = 0o100755 if data.startswith((b'\x7fELF', b'#!')) else 0o100644
+        emit(path, mode, data)
+    records = len(out)
     emit('/TRAILER!!!', 0)
     out.extend(b'\0' * (-len(out) % 512))
-    return bytes(out)
+    return bytes(out), records
 
 
 def _serial(stream, timeout=90):
@@ -115,13 +136,40 @@ def zstd(work, archive):
     return frame
 
 
+def _early():
+    # Synthetic ordinary files only, never load the laptop's firmware or
+    # microcode. Decoy markers must not be mistaken for member boundaries.
+    return _member({'/early_cpio': b'1\n',
+                    '/kernel/form/early': b'from-early\nTRAILER!!!\0\x28\xb5\x2f\xfd'}, console=False)
+
+
+def early_frame(work, archive):
+    """Prefix a checked late fixture with a plain, independently padded member."""
+    early, records = _early()
+    frame = zstd(work, archive)
+    if len(early) + len(frame) > _LIMIT or records + len(archive) > _LIMIT:
+        raise ValueError('combined initramfs too large')
+    return early + frame, early[:records] + archive
+
+
+def _paired(work, carrier, expanded):
+    if type(carrier) is not bytes or type(expanded) is not bytes:
+        return False
+    if carrier.startswith(b'070701'):
+        early, records = _early()
+        if not expanded.startswith(early[:records]) or not carrier.startswith(early):
+            return False
+        return early_frame(work, expanded[records:]) == (carrier, expanded)
+    return carrier == zstd(work, expanded)
+
+
 def boot(kernel: Path, initrd: bytes, work: Path, *, expanded=None) -> bytes:
-    """Boot a fresh plain archive or exactly the paired Zstandard frame."""
+    """Boot only a plain archive or the exact paired, reproducible carrier."""
     if kernel != _KERNEL or kernel.is_symlink() or not kernel.is_file():
         raise ValueError(f'expected installed {_KERNEL}')
     if expanded is None:
         _plain(initrd)
-    elif type(initrd) is not bytes or initrd != zstd(work, expanded):
+    elif not _paired(work, initrd, expanded):
         raise ValueError('different compressed boot fixture')
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         with kernel.open('rb') as source:

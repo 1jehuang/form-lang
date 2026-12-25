@@ -116,6 +116,31 @@ def compressed_challenge(work, loader, flat, archive, receipt):
         print('Rejected before publication:', reason, flush=True)
 
 
+def early_challenge(work, loader, flat, archive, receipt):
+    """The first member is uncompressed. Only a real trailer starts the frame."""
+    joined, output = linux_control.early_frame(work, archive)
+    member, cut = linux_control._early()
+    for boot in (efi_guest.boot, efi_guest.disk_boot):
+        if boot(work, loader, flat, joined, expanded=output)[:2] != receipt:
+            raise AssertionError('different guest output with the early archive')
+    # Correct carrier digest even for these malformed boundaries. Reject
+    # them in the loader, not on a downstream user-space parse error.
+    for carrier, expanded, reason in (
+            (joined[:54] + b'ffffffff' + joined[62:], output, 'Zstandard frame'),
+            (joined[:cut+121] + b'!' + joined[cut+122:], output, 'Zstandard frame'),
+            (joined[:len(member)+3], output, 'Zstandard frame'),
+            (joined, output[:cut], 'Zstandard frame'),
+            (joined, b'!' + output[1:], 'expanded digest')):
+        try:
+            efi_guest.boot(work, loader, flat, carrier, expanded=expanded)
+        except ValueError as exc:
+            if str(exc) != 'Form root rejected: ' + reason:
+                raise
+        else:
+            raise AssertionError('accepted invalid early archive: ' + reason)
+        print('Rejected early archive:', reason, flush=True)
+
+
 def main():
     os.nice(19)
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
@@ -131,6 +156,7 @@ def main():
         if efi_guest.boot(work, loader, flat, initrd)[:2] != (status, out):
             raise AssertionError('different boot manager and bare disk results')
         compressed_challenge(work, loader, flat, initrd, (status, out))
+        early_challenge(work, loader, flat, initrd, (status, out))
         firmware_challenge(work, loader, flat, initrd)
         challenge(work, loader, flat, initrd)
 

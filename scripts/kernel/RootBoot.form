@@ -5,13 +5,30 @@ system implements EfiProfile
 # beyond the largest input (ends by +0x4111000), below +0x8200000 in
 # our 192 MiB allocation. Update the Multiboot end only after verifying
 # the expanded extent, frame checksum if present, and second SHA-256.
+# Both the original carrier and the proposed complete output are bounded
+# independently of the framing scan. Never let an offset consume the next
+# object. A direct Zstd frame has offset and prefix both zero. The early
+# member contributes only its ordinary records, not its trailer or padding.
 proc rootExpand base ctx module n
-local want dst expected ok endp
+local want dst expected ok endp pair prefix start inPtr outPtr remain plain
 want = load64 base 160
 if want == 0 goto done
+if want > 0x4000000 goto frame
+if n > 0x4000000 goto frame
 dst = base + 0x4200000
 call efiQuiet ctx
-ok = call zFrame ctx module n dst want
+pair = call earlySplit module n
+start = pair & 0xffffffff
+if start >= n goto frame
+prefix = pair >> 32
+if prefix > start goto frame
+if prefix >= want goto frame
+call efiCopy dst module prefix
+inPtr = module + start
+outPtr = dst + prefix
+remain = n - start
+plain = want - prefix
+ok = call zFrame ctx inPtr remain outPtr plain
 if ok != 1 goto frame
 expected = base + 168
 ok = call rootMatch ctx dst want expected

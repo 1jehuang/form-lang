@@ -1,11 +1,12 @@
 import Words
 
-# No copy and no publication until the exact decoded bytes are bound.
+# No copy back into the module and no publication until all output is bound.
 def Plan_rootExpand (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (split : V -> V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (quiet : V -> (V -> R) -> R)
     (match : V -> V -> V -> V -> (V -> R) -> R)
     (frame : V -> V -> V -> V -> V -> (V -> R) -> R)
@@ -17,9 +18,20 @@ def Plan_rootExpand (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     copy module dst want (fun (ignored : V) => write32 base (lit 0x44) (plus module want) done);
   let check := fun (want : V) => match ctx dst want (plus base (lit 0xa8))
     (fun (ok : V) => eq ok one (publish want) (ret (lit 0x4d)));
-  let decode := fun (want : V) => quiet ctx (fun (ignored : V) => frame ctx module n dst want
-    (fun (ok : V) => eq ok one (check want) (ret (lit 0x4c))));
-  read64 base (lit 0xa0) (fun (want : V) => eq want (lit 0x0) done (decode want))
+  let fail := ret (lit 0x4c);
+  let limit := lit 0x4000000;
+  let decode := fun (want pair : V) =>
+    let prefix := shr pair (lit 0x20);
+    let offset := band pair (lit 0xffffffff);
+    let after := fun (ignored : V) =>
+      frame ctx (plus module offset) (sat n offset) (plus dst prefix) (sat want prefix)
+        (fun (ok : V) => eq ok one (check want) fail);
+    lt offset n
+      (lt offset prefix fail
+        (lt prefix want (copy dst module prefix after) fail)) fail;
+  let inspect := fun (want : V) => lt limit want fail (lt limit n fail
+    (quiet ctx (fun (ignored : V) => split module n (decode want))));
+  read64 base (lit 0xa0) (fun (want : V) => eq want (lit 0x0) done (inspect want))
 
 # The only success path runs after firmware exit. A delivered file must be
 # verified directly. Ordinary disk reads additionally require shutdown.

@@ -38,7 +38,7 @@ identical between the pair. Only `/vmlinuz-linux` changes. The second GPT
 partition stays empty. The entry selects `/init`, not a physical root. This
 checks the handoff, not support for every Linux command-line option.
 
-The RAM disk is a fresh newc archive compressed with the packaged
+The main RAM disk is a fresh newc archive compressed with the packaged
 `zstd` tool in a single, checksummed, dictionary-free frame. The report
 records both digests and sizes. The Form loader checks the carrier first,
 then bounds the window, block lengths, entropy tables and match history.
@@ -49,6 +49,16 @@ Each input and expansion is limited to 64 MiB. This does not implement
 concatenated frames, dictionaries or arbitrary distribution initramfs
 formats. The flow proofs bind the implementation to its plans. They do
 not establish equivalence to all RFC 8878 streams.
+
+One uncompressed early newc member can precede the compressed archive.
+`EarlyFrame.form` walks declared record extents, not occurrences of magic
+bytes in file contents. It bounds the names, count, trailer, padding and
+remaining frame before `RootBoot.form` copies any prefix. The expanded
+receipt covers the early records **without** their trailer or padding,
+followed by the entire late archive. This is for disjoint paths, not a
+general overlay. The early test data are ordinary files, not CPU firmware.
+The media test changes lengths, alignment, frame bounds and the expanded
+digest independently while retaining a valid carrier digest.
 
 The initial controls run Form-built user programs and compare ordered,
 signed syscall results. Subsequent guests run the packaged shell, pipes,

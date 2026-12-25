@@ -14,28 +14,30 @@ else:
 # arena is not part of the firmware image and starts at or above 4 MiB.
 LOW_BASE = 0x100000
 LOW_BYTES = 512 * 4096
-PROFILE = '3974d24d8afa48bd1f36098c5ced9fc0f53d81bab6033c66d04c7e49778fd376'
+PROFILE = '68442a2e0c5c6bc6d4a8b6cfdc08c5cb13366b0134542cf67ceb349aa6daf1ec'
 MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'NvQueue', 'NvController', 'RootGpt', 'BtMap', 'BtFile', 'RootDigest',
-           'ZBits', 'ZFse', 'ZTables', 'ZTree', 'ZLiterals', 'ZEmit', 'ZSequences', 'ZContent', 'ZFrame', 'RootBoot')
+           'ZBits', 'ZFse', 'ZTables', 'ZTree', 'ZLiterals', 'ZEmit', 'ZSequences', 'ZContent', 'ZFrame',
+           'EarlyFrame', 'RootBoot')
 DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiWindow', 'EfiLayout', 'EfiRamPlan', 'NvQueuePlan', 'NvPlan', 'RootGptPlan',
         'BtMapFlow', 'BtFilePlan', 'RootDigestPlan', 'ZBitsPlan', 'ZFsePlan', 'ZTablesPlan', 'ZTreePlan',
-        'ZLiteralsPlan', 'ZEmitPlan', 'ZSequencesPlan', 'ZContentPlan', 'ZFramePlan', 'RootPlan')
+        'ZLiteralsPlan', 'ZEmitPlan', 'ZSequencesPlan', 'ZContentPlan', 'ZFramePlan',
+        'Logic', 'NewcExtentFlow', 'EarlyFramePlan', 'RootPlan')
 # After relocation, only the pointer at .rodata+0 must be fixed up by
-# firmware. The RIP-relative load at RVA 0x1075 targets RVA 0xc000.
+# firmware. The RIP-relative load at RVA 0x1075 targets RVA 0xd000.
 # Trust the reviewed x64 firmware and fixed PCI I/O boundary, not the
 # instructions checked by Form. The full RX bytes must agree in ELF/PE.
-ADAPTER = '69343d00cb6ab319c63f2b416f4f0a59c1df2e0dbf260e1b21effef9ccd840a6'
+ADAPTER = '271b7fd4ac6b71d441a5269a1049da8d6ce8ec5fda84d6d06d2e2c4b9f6441ec'
 RAW_SIZE = 381
-RX_SIZE = 44695
-RX_FILE = 0xb000
-DATA_RVA = 0xc000
-DATA_FILE = 0xb400
-LINKED = 2927
+RX_SIZE = 46409
+RX_FILE = 0xb600
+DATA_RVA = 0xd000
+DATA_FILE = 0xba00
+LINKED = 3042
 # Hash the ordered assembly files and the complete operation/effect
 # report together, separated by NULs (none of the parts are binary).
 # The independently checked ELF, ABI relocation and PE links still apply.
 WORK = {
-    'EfiProfile': '89450300ad27f2dc05e4e8b1bbb238610d8ede3e4ed8ed2b0ea5059063812d65',
+    'EfiProfile': '4e640799c846efd2271ea7c9cdd189335ebeaf447b390908e6563a2ab5a2d118',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
     'MountContract': '4d189b3138416fcb6e65b70c67c4a99588955ba0ae163a26e73ddf81274633df',
     'SocketContract': 'd6c9f3bd204ebee15a5d881093f2f99a0559671d8f4a84aa9231ec9de09e4fa9',
@@ -332,7 +334,10 @@ def application(d, checked_loader, flat, initrd, *, expanded=None):
     text, asm = checked_loader
     # Both boot transports authenticate the exact carrier. A compressed
     # fixture must also match the independently generated newc bytes.
-    compressed = initrd.startswith(b'\x28\xb5\x2f\xfd')
+    # Only the checked earlySplit scans newc boundaries. Never search a
+    # file's data for the Zstd magic or parse filenames on the host.
+    compressed = (initrd.startswith(b'\x28\xb5\x2f\xfd') or
+                  (initrd.startswith(b'070701') and expanded is not None))
     require(compressed == (expanded is not None), 'missing or unexpected expanded receipt')
     extra = bytes(40)
     if compressed:
