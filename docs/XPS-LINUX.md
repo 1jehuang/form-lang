@@ -87,10 +87,27 @@ of the vendor device permits looking for an archive on disk. A malformed
 response or substituted archive is terminal.
 
 `python3 -B scripts/xps/test_root_media.py` also exercises the bare-media
-case on fresh scratch images. The bounded reader is specific to the QEMU
-controller, namespace 1, 512-byte blocks, a narrow GPT layout and a clean,
-single-device Btrfs image where `/initrd` has uncompressed file extents. It is not a root
-mount, a general filesystem driver, a write path or recovery support.
+case. It needs `mkfs.btrfs` with `--rootdir`, `--subvol` and `--compress`.
+It formats **only fresh regular files** with no discard or mount. On this
+path the EFI reader finds the default subvolume by its root-tree entry,
+then reads `/initrd` from that tree, not the same-named top-level decoy.
+It also accepts an ordinary top-level root. The reader checks metadata
+CRCs and the checksum tree's CRC32C for each referenced 4 KiB data sector
+before decoding plain or Zstandard extents. Each Zstandard extent has its
+own dictionary-free frame and independent history. For the last partial
+sector, the decoded length must cover the complete requested file range,
+including when the frame ends exactly at EOF rather than sector alignment.
+Only zero padding up to the next sector is accepted. The package digest
+still checks the complete resulting file separately.
+
+The tests include a changed default, a wrong final-sector checksum with a
+valid metadata CRC, and damaged inner frame length and padding with repaired
+filesystem checksums. All must fail before entering the supervisor. This is a
+bounded reader for a QEMU NVMe controller, namespace 1, 512-byte blocks, a
+narrow GPT layout and a clean single-device Btrfs fixture (SINGLE profiles,
+16 KiB nodes, up to 32 chunks and 65,536 indexed checksums). It does not
+mount the installed root, handle arbitrary subvolume paths, write to disk
+or recover filesystems.
 
 The Dell XPS 14 DA14260 needs its physical firmware, NVMe and installed
 Btrfs layout, multicore and power management, graphics, input, networking

@@ -1,0 +1,80 @@
+import Words
+
+# Offsets from ctx, which starts at arena+0x11000. The four windows
+# are aligned for their index masks. These are their last included bytes.
+theorem bzWorkAligned : WSame (wAnd 0x8400000 0xfffff) 0x0 := by rfl
+theorem bzWorkLast : WSame (wOr 0x8400000 0xfffff) 0x84fffff := by rfl
+theorem bzInputAligned : WSame (wAnd 0x8500000 0x1ffff) 0x0 := by rfl
+theorem bzInputLast : WSame (wOr 0x8500000 0x1ffff) 0x851ffff := by rfl
+theorem bzOutputAligned : WSame (wAnd 0x8520000 0x1ffff) 0x0 := by rfl
+theorem bzOutputLast : WSame (wOr 0x8520000 0x1ffff) 0x853ffff := by rfl
+theorem bzTableAligned : WSame (wAnd 0x8600000 0xfffff) 0x0 := by rfl
+theorem bzTableLast : WSame (wOr 0x8600000 0xfffff) 0x86fffff := by rfl
+
+def BzWindow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ram delta count left : V) : R :=
+  let no := ret (lit 0x0);
+  lt (lit 0x20000) ram no (lt delta ram
+    (lt (sat ram delta) count no
+      (lt left count (lt (sat count left) (lit 0x1000) (ret left) no) (ret count))) no)
+
+def BzRegular (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (blocks : V -> V -> V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (inflate : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> V -> (V -> R) -> R)
+    (ctx p dst ram left : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let raw := plus ctx (lit 0x8500000);
+  let out := plus ctx (lit 0x8520000);
+  let frame := inflate (plus ctx (lit 0x8400000)) raw;
+  let decode := fun (addr disk delta count n : V) =>
+    let publish := copy dst (plus out delta) n (fun (ignored : V) => ret n);
+    let eof := lt n count (eq (plus delta count) ram
+      (frame disk out (plus delta n) one (fun (ok : V) => eq ok one publish no)) no) no;
+    blocks ctx addr raw disk (fun (read : V) => eq read one
+      (frame disk out ram one (fun (ok : V) => eq ok one publish eof)) no);
+  let aligned := fun (addr disk delta count : V) =>
+    let all := bor (bor (bor (bor addr disk) ram) delta) count;
+    eq (band all (lit 0xfff)) z (select ram delta count left (fun (n : V) =>
+      eq n z no (decode addr disk delta count n))) no;
+  read64 p (lit 0x15) (fun (addr : V) => read64 p (lit 0x1d) (fun (disk : V) =>
+    read64 p (lit 0x25) (fun (delta : V) => read64 p (lit 0x2d) (fun (count : V) =>
+      eq addr z no (eq disk z no (lt (lit 0x20000) disk no
+        (lt (plus addr disk) addr no (aligned addr disk delta count))))))))
+
+def BzExtent (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inflate : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (regular : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (s off p n : V) : R :=
+  let ctx := sat s (lit 0x34000);
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let publish := fun (upto : V) => write64 s (lit 0x48) upto (ret one);
+  let hdr := lit 0x15;
+  let choose := fun (size dst ram kind : V) =>
+    let tiny := eq off z (eq size ram
+      (inflate (plus ctx (lit 0x8400000)) (plus p hdr) (sat n hdr) dst ram z
+        (fun (ok : V) => eq ok one (publish size) no)) no) no;
+    eq kind z tiny (eq kind one (eq n (lit 0x35)
+      (regular ctx p dst ram (sat size off) (fun (count : V) =>
+        eq count z no (publish (plus off count)))) no) no);
+  read64 ctx (lit 0x888) (fun (flags : V) => eq (band flags (lit 0x10)) z no
+    (read64 s (lit 0x40) (fun (size : V) => read64 s (lit 0x10) (fun (base : V) =>
+      read64 p (lit 0x8) (fun (ram : V) => read8 p (lit 0x14) (fun (kind : V) =>
+        choose size (plus base off) ram kind))))))

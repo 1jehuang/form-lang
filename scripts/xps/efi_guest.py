@@ -32,13 +32,20 @@ def media(d, image, initrd):
     # paths, loop devices, mount, discard, forced overwrite or file sharing.
     source = d / 'root'
     source.mkdir()
+    # A valid top-level file is deliberately different. Only following
+    # the root tree's default entry should yield the expected archive.
     with (source / 'initrd').open('xb') as f:
+        f.write(b'not the selected archive')
+    subvolume = source / '@'
+    subvolume.mkdir()
+    with (subvolume / 'initrd').open('xb') as f:
         f.write(initrd)
     partition = d / 'root.btrfs'
     with partition.open('xb') as f:
         f.truncate(ROOT_BYTES)
     run(d, 'mkfs.btrfs', '-q', '-K', '-n', '16384', '-s', '4096', '-m', 'single', '-d', 'single',
-        '--csum', 'crc32c', '--rootdir', 'root', 'root.btrfs')
+        '--csum', 'crc32c', '--rootdir', 'root', '--subvol', 'default:@',
+        '--compress', 'zstd:3', 'root.btrfs')
     require(partition.stat().st_size == ROOT_BYTES, 'unexpected root filesystem size')
     first, count = _gpt(d / 'nvme.raw')
     # A sparse zero run needs no write. Preserve the full virtual length.

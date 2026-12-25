@@ -1,7 +1,7 @@
 import BtFilePlan
 system implements EfiProfile
 
-# Single fresh FS_TREE. Scratch s = ctx + 0x34000:
+# Fresh selected FS_TREE. Scratch s = ctx + 0x34000:
 # name/length, output/cap, fs logical/gen/level, inode, size, covered,
 # previous leaf key pointer (persistent copy at +96), directory inode seen.
 proc bfCopy dst src n
@@ -94,6 +94,7 @@ size = load64 s 64
 if off >= size goto bad
 if n < 21 goto bad
 x = load32 p 16
+if x == 3 goto zipped
 if x != 0 goto bad
 ram = load64 p 8
 dst = load64 s 16
@@ -142,17 +143,60 @@ p = p + 21
 x = call bfCopy dst p size
 store64 s size 72
 return 1
+zipped:
+x = call bzExtent s off p n
+return x
 bad:
 return 0
 end
 
+# s+120 selected owner (zero until marker), +128 root lookup phase.
+# Pass one admits exactly one 6/DIR_ITEM, with no hash collision tail.
+# Plain mkfs uses the latest-root sentinel, default:@ uses exact offset 0.
 proc bfItem s owner key p n
-local id kind off x
+local id kind off x y
 id = load64 key
 kind = load8 key 8
 off = load64 key 9
-if owner == 5 goto fs
-if id != 5 goto ok
+if owner != 1 goto fs
+x = load64 s 128
+if x != 0 goto lookup
+if kind != 84 goto ok
+if id != 6 goto bad
+if off != 0x8dbfc2d2 goto bad
+if n != 37 goto bad
+x = load64 s 120
+if x != 0 goto bad
+x = load8 p 8
+if x != 132 goto bad
+x = load64 p 17
+if x == 0 goto bad
+y = s - 0x34000
+y = load64 y 40
+if x > y goto bad
+x = load32 p 25
+if x != 0x70000 goto bad
+x = load64 p 29
+if x != 0x746c756166656402 goto bad
+id = load64 p
+off = load64 p 9
+x = s - 0x34000
+x = load64 x 2184
+x = x & 2
+if x == 0 goto plain
+if id < 256 goto bad
+if id >= 0xffffffffffffff00 goto bad
+if off != 0 goto bad
+store64 s id 120
+return 1
+plain:
+if id != 5 goto bad
+if off != 0xffffffffffffffff goto bad
+store64 s 5 120
+return 1
+lookup:
+x = load64 s 120
+if id != x goto ok
 if kind != 132 goto ok
 if off != 0 goto bad
 if n != 439 goto bad
@@ -162,11 +206,15 @@ x = load64 p 176
 if x == 0 goto bad
 store64 s x 32
 x = load64 p 160
+y = load64 p 239
+if x != y goto bad
 store64 s x 40
 x = load8 p 238
 store64 s x 48
 return 1
 fs:
+x = load64 s 120
+if owner != x goto bad
 if id != 256 goto file
 if kind == 84 goto dir
 if kind != 1 goto ok
@@ -230,6 +278,58 @@ more:
 return 2
 end
 
+# On the root lookup pass, retain the checksum tree root along with
+# the selected FS root. At no time is a checksum item also a file item.
+proc bfIndex s owner key p n
+local ctx id kind x y
+ctx = s - 0x34000
+if owner == 7 goto checksum
+if owner != 1 goto regular
+id = load64 key
+if id != 7 goto regular
+kind = load8 key 8
+if kind != 132 goto regular
+x = load64 s 128
+if x == 0 goto regular
+x = load64 key 9
+if x != 0 goto bad
+if n != 439 goto bad
+x = load64 p 176
+if x == 0 goto bad
+store64 s x 136
+x = load64 p 160
+y = load64 p 239
+if x != y goto bad
+store64 s x 144
+x = load8 p 238
+store64 s x 152
+return 1
+regular:
+x = call bfItem s owner key p n
+return x
+checksum:
+x = call btRemember ctx key p n
+return x
+bad:
+return 0
+end
+
+# Complete the checksum walk before reading any file data. It shares
+# the traversal stack, not an active frame or leaf, with the FS walk.
+proc bfChecks ctx s
+local addr gen level ok
+addr = load64 s 136
+if addr == 0 goto bad
+gen = load64 s 144
+level = load64 s 152
+store64 ctx 0 2192
+store64 ctx 0 2200
+ok = call bfWalk ctx 7 addr gen level
+return ok
+bad:
+return 0
+end
+
 proc bfLeaf s owner base count
 local key floor limit prev x off n p
 floor = count * 25
@@ -251,7 +351,7 @@ if off < floor goto bad
 x = off + n
 if x != limit goto bad
 p = base + off
-x = call bfItem s owner key p n
+x = call bfIndex s owner key p n
 if x != 1 goto bad
 limit = off
 key = key + 25
@@ -279,7 +379,11 @@ fuel = fuel - 1
 node = call btNode ctx addr gen level owner
 if node == 0 goto bad
 count = load32 node 96
-if count == 0 goto bad
+if count != 0 goto items
+if owner != 7 goto bad
+if parent != 0 goto bad
+return 1
+items:
 base = node + 101
 if parent == 0 goto root
 x = call bfOrder parent base
@@ -342,6 +446,9 @@ store64 s 0 56
 store64 s 0 64
 store64 s 0 72
 store64 s 0 88
+store64 s 0 120
+store64 s 0 128
+store64 s 0 136
 i = name
 # cut component ctx s i namelen
 component:
@@ -356,11 +463,18 @@ gen = load64 ctx 40
 level = load64 ctx 48
 x = call bfWalk ctx 1 addr gen level
 if x != 1 goto bad
+i = load64 s 120
+if i == 0 goto bad
+store64 s 1 128
+x = call bfWalk ctx 1 addr gen level
+if x != 1 goto bad
+x = call bfChecks ctx s
+if x != 1 goto bad
 addr = load64 s 32
 if addr == 0 goto bad
 gen = load64 s 40
 level = load64 s 48
-x = call bfWalk ctx 5 addr gen level
+x = call bfWalk ctx i addr gen level
 if x != 1 goto bad
 x = load64 s 88
 if x != 1 goto bad

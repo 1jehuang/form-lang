@@ -1,0 +1,78 @@
+import BtFramePlan
+system implements EfiProfile
+# Low, disjoint buffers. Reset even after a failed previous extent.
+proc btReset ctx
+local i q
+i = 0
+wipe:
+if i > 0xffff8 goto done
+q = ctx + i
+store64 q 0 0
+i = i + 8
+goto wipe
+done:
+return 1
+end
+
+# p follows the final block. Never infer frame length from zero bytes.
+proc btTail ctx p limit padded
+local q x ok
+q = p
+x = load64 ctx 88
+if x == 0 goto check
+q = p + 4
+check:
+if q > limit goto bad
+ok = call zFinish ctx p q
+if ok != 1 goto bad
+if padded == 1 goto disk
+if q != limit goto bad
+return 1
+disk:
+x = limit - q
+if x > 4095 goto bad
+scan:
+if q == limit goto done
+x = load8 q 0
+if x != 0 goto bad
+q = q + 1
+goto scan
+done:
+return 1
+bad:
+return 0
+end
+
+proc btInflate ctx src n dst want padded
+local p limit left tag bit
+if n < 9 goto bad
+if n > 131072 goto bad
+if want == 0 goto bad
+if want > 131072 goto bad
+if padded > 1 goto bad
+if padded == 0 goto ready
+bit = n & 4095
+if bit != 0 goto bad
+ready:
+bit = call btReset ctx
+if bit != 1 goto bad
+limit = src + n
+p = call zBegin ctx src limit dst want
+if p == 0 goto bad
+next:
+left = limit - p
+if left < 3 goto bad
+tag = load16 p 0
+bit = load8 p 2
+bit = bit << 16
+tag = tag | bit
+p = p + 3
+p = call zBlock ctx p limit tag
+if p == 0 goto bad
+bit = tag & 1
+if bit == 0 goto next
+bit = call btTail ctx p limit padded
+return bit
+bad:
+return 0
+end

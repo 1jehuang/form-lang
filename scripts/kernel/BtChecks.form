@@ -1,0 +1,108 @@
+import BtChecksPlan
+system implements EfiProfile
+
+# Validated packed leaf input. Private low table and zero-initialized
+# count/frontier. A rejected insertion poisons count until reset.
+proc btRemember ctx key payload n
+local x logical count frontier base slot
+x = load64 key 0
+if x != 0xfffffffffffffff6 goto bad
+x = load8 key 8
+if x != 128 goto bad
+logical = load64 key 9
+if logical == 0 goto bad
+x = logical & 4095
+if x != 0 goto bad
+if n < 4 goto bad
+if n > 16384 goto bad
+x = n & 3
+if x != 0 goto bad
+count = load64 ctx 2192
+if count > 65536 goto bad
+frontier = load64 ctx 2200
+if logical < frontier goto bad
+x = n >> 2
+x = count + x
+if x > 65536 goto bad
+base = ctx + 0x8600000
+append:
+x = logical + 4096
+if x < logical goto bad
+slot = count << 4
+slot = base + slot
+store64 slot logical 0
+logical = x
+x = load32 payload 0
+store64 slot x 8
+payload = payload + 4
+count = count + 1
+n = n - 4
+if n != 0 goto append
+store64 ctx count 2192
+store64 ctx logical 2200
+return 1
+bad:
+store64 ctx 65537 2192
+return 0
+end
+
+# Caller supplies a disjoint readable buffer after the physical read.
+# Check the frontier against the final tuple before trusting the count.
+proc btVerify ctx logical ptr bytes
+local x count base lo hi mid slot addr crc
+if bytes < 4096 goto bad
+if bytes > 65536 goto bad
+x = bytes & 4095
+if x != 0 goto bad
+if logical == 0 goto bad
+x = logical & 4095
+if x != 0 goto bad
+x = logical + bytes
+if x < logical goto bad
+x = ptr + bytes
+if x < ptr goto bad
+count = load64 ctx 2192
+if count == 0 goto bad
+if count > 65536 goto bad
+base = ctx + 0x8600000
+slot = count - 1
+slot = slot << 4
+slot = base + slot
+addr = load64 slot 0
+x = addr + 4096
+if x < addr goto bad
+addr = load64 ctx 2200
+if x != addr goto bad
+lo = 0
+hi = count
+search:
+if lo == hi goto scan
+mid = lo + hi
+mid = mid >> 1
+slot = mid << 4
+slot = base + slot
+addr = load64 slot 0
+if addr < logical goto right
+hi = mid
+goto search
+right:
+lo = mid + 1
+goto search
+scan:
+if lo == count goto bad
+slot = lo << 4
+slot = base + slot
+addr = load64 slot 0
+if addr != logical goto bad
+crc = call rootCrc ptr 4096 0x82f63b78
+x = load64 slot 8
+if x != crc goto bad
+lo = lo + 1
+logical = logical + 4096
+ptr = ptr + 4096
+bytes = bytes - 4096
+if bytes != 0 goto scan
+return 1
+bad:
+return 0
+end

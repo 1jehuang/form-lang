@@ -1,15 +1,16 @@
 """Real EFI rejection tests on disposable media. Run as a script to build and boot."""
 import os
 from pathlib import Path
+from random import Random
 from struct import pack_into
 import tempfile
 from unittest.mock import patch
 from zlib import crc32
 
 if __package__:
-    from . import compare, efi_guest, guest_build, linux_control
+    from . import btrfs_fixture, compare, efi_guest, guest_build, linux_control
 else:
-    import compare, efi_guest, guest_build, linux_control
+    import btrfs_fixture, compare, efi_guest, guest_build, linux_control
 
 
 def challenge(work, loader, flat, initrd):
@@ -20,7 +21,7 @@ def challenge(work, loader, flat, initrd):
     def without_file(d, *args, **kwargs):
         # Format the same filesystem with a missing /initrd directory entry.
         if args[0] == 'mkfs.btrfs':
-            (d / 'root/initrd').rename(d / 'root/other')
+            (d / 'root/@/initrd').rename(d / 'root/@/other')
         return run(d, *args, **kwargs)
 
     def corrupt(d, image, data):
@@ -63,6 +64,72 @@ def challenge(work, loader, flat, initrd):
             else:
                 raise AssertionError('entered the supervisor with a bad ' + stage)
         print('Rejected before supervisor:', stage, flush=True)
+
+
+def subvolume_challenge(work, loader, flat, initrd, receipt):
+    """Require a selected, checksummed Zstd file and preserve plain media."""
+    media, run = efi_guest.media, efi_guest.run
+
+    def plain(d, *args, **kwargs):
+        if args[0] == 'mkfs.btrfs':
+            # Same scratch-only GPT and kernel, ordinary top-level file.
+            if args[-5:-1] != ('--subvol', 'default:@', '--compress', 'zstd:3'):
+                raise AssertionError('media profile changed')
+            (d / 'root/initrd').rename(d / 'decoy')
+            (d / 'root/@/initrd').rename(d / 'root/initrd')
+            (d / 'root/@').rename(d / 'empty')
+            args = (*args[:-5], args[-1])
+        return run(d, *args, **kwargs)
+
+    with patch.object(efi_guest, 'run', plain):
+        if efi_guest.disk_boot(work, loader, flat, initrd)[:2] != receipt:
+            raise AssertionError('plain top-level Btrfs regression')
+    print('Plain top-level and compressed default root agree', flush=True)
+
+    def alter(d, image, data):
+        media(d, image, data)
+        part = bytearray((d / 'root.btrfs').read_bytes())
+        loc = btrfs_fixture.locate(part)
+        if loc.length < 8192:
+            raise AssertionError('need more than one checksum in the extent')
+        ranges = [(loc.checksum_leaf, 16384)]
+        if stage == 'default':
+            pack_into('<Q', part, loc.default_id, 5)
+            btrfs_fixture.repair_leaf(part, loc.default_leaf)
+            ranges = [(loc.default_leaf, 16384)]
+        elif stage == 'checksum':
+            # File data, including the final sector of the extent, and
+            # the signed-off package digest are untouched. Only an actual
+            # check of every referenced DATA sector can detect this.
+            part[loc.last_checksum] ^= 1
+            btrfs_fixture.repair_leaf(part, loc.checksum_leaf)
+        else:
+            last = stage == 'padding'
+            pos = loc.frame + loc.length - 1 if last else loc.frame + 5
+            if last and part[pos] != 0:
+                raise AssertionError('expected zero-filled last sector')
+            part[pos] ^= 1
+            # Repair filesystem checksums to isolate the inner decoder.
+            btrfs_fixture.repair_sector(part, loc, last=last)
+            ranges.append((pos & ~4095, 4096))
+        with (d / 'nvme.raw').open('r+b') as disk:
+            start = disk.seek(-efi_guest.ROOT_BYTES - (1 << 20), 2)
+            for off, length in ranges:
+                if off < 0 or off + length > len(part):
+                    raise AssertionError('fixture write outside partition')
+                disk.seek(start + off)
+                disk.write(part[off:off+length])
+
+    for stage in ('default', 'checksum', 'length', 'padding'):
+        with patch.object(efi_guest, 'media', alter):
+            try:
+                efi_guest.disk_boot(work, loader, flat, initrd)
+            except ValueError as exc:
+                if str(exc) != 'Form root rejected: file':
+                    raise
+            else:
+                raise AssertionError('invalid Btrfs ' + stage + ' admitted')
+        print('Rejected before publication: Btrfs', stage, flush=True)
 
 
 def firmware_challenge(work, loader, flat, initrd):
@@ -148,13 +215,19 @@ def main():
         pkg = guest_build.kernel_build(work)
         loader, flat, cases = compare._inputs(work, pkg)
         files, parse = cases['mounts']
-        initrd = linux_control.newc(files)
+        # Multiple compressed extents, multiple sectors in the first,
+        # and a final partial sector. Use deterministic public test bytes.
+        payload = Random(23).randbytes(12000) + bytes(range(250)) * 1600
+        initrd = linux_control.newc({**files, '/payload': payload})
+        if len(initrd) % 4096 == 0:
+            raise AssertionError('need a partial last sector')
         status, out, _, _ = efi_guest.disk_boot(work, loader, flat, initrd)
         receipt = parse(out)
         if status or receipt.get('pid') != 1 or receipt.get('uid') != 0:
             raise AssertionError('healthy image did not start the PID 1 client')
         if efi_guest.boot(work, loader, flat, initrd)[:2] != (status, out):
             raise AssertionError('different boot manager and bare disk results')
+        subvolume_challenge(work, loader, flat, initrd, (status, out))
         compressed_challenge(work, loader, flat, initrd, (status, out))
         early_challenge(work, loader, flat, initrd, (status, out))
         firmware_challenge(work, loader, flat, initrd)

@@ -1,0 +1,119 @@
+import Words
+
+# 16-byte slot offset mask, plus either byte position in the slot,
+# spans precisely the low twenty bits. Region high bits stay separate.
+theorem bcSlotMask : WSame (wOr 0xffff0 0xf) 0xfffff := wSelf 0xfffff
+theorem bcRegion : WSame (wAnd 0x8600000 0xfffff) 0x0 := wSelf 0x0
+
+def Plan_btRemember (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (append : V -> V -> V -> V -> V -> V -> R)
+    (ctx key payload n : V) : R :=
+  let z := lit 0x0;
+  let reject := write64 ctx (lit 0x890) (lit 0x10001) (ret z);
+  read64 key z (fun (obj : V) =>
+  eq obj (lit 0xfffffffffffffff6) (
+  read8 key (lit 0x8) (fun (kind : V) =>
+  eq kind (lit 0x80) (
+  read64 key (lit 0x9) (fun (first : V) =>
+  eq first z reject (
+  eq (band first (lit 0xfff)) z (
+  lt n (lit 0x4) reject (
+  lt (lit 0x4000) n reject (
+  eq (band n (lit 0x3)) z (
+  read64 ctx (lit 0x890) (fun (used : V) =>
+  lt (lit 0x10000) used reject (
+  read64 ctx (lit 0x898) (fun (next : V) =>
+  lt first next reject (
+  lt (lit 0x10000) (plus used (shr n (lit 0x2))) reject (
+  append ctx payload n first used (plus ctx (lit 0x8600000)))))))) reject))) reject))) reject)) reject)
+
+def Plan_btRemember_append (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (append : V -> V -> V -> V -> V -> V -> R)
+    (ctx p n first used base : V) : R :=
+  let z := lit 0x0;
+  let next := plus first (lit 0x1000);
+  lt next first (write64 ctx (lit 0x890) (lit 0x10001) (ret z)) (
+  let slot := plus base (shl used (lit 0x4));
+  write64 slot z first (
+  read32 p z (fun (checksum : V) =>
+  write64 slot (lit 0x8) checksum (
+  let total := plus used (lit 0x1);
+  let left := sat n (lit 0x4);
+  eq left z (
+  write64 ctx (lit 0x890) total (
+  write64 ctx (lit 0x898) next (ret (lit 0x1)))) (
+  append ctx (plus p (lit 0x4)) left next total base)))))
+
+def Plan_btVerify (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rootCrc : V -> V -> V -> (V -> R) -> R)
+    (search : V -> V -> V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (ctx start ptr bytes : V) : R :=
+  let z := lit 0x0;
+  let reject := ret z;
+  lt bytes (lit 0x1000) reject (
+  lt (lit 0x10000) bytes reject (
+  eq (band bytes (lit 0xfff)) z (
+  eq start z reject (
+  eq (band start (lit 0xfff)) z (
+  lt (plus start bytes) start reject (
+  lt (plus ptr bytes) ptr reject (
+  read64 ctx (lit 0x890) (fun (used : V) =>
+  eq used z reject (
+  lt (lit 0x10000) used reject (
+  let base := plus ctx (lit 0x8600000);
+  read64 (plus base (shl (sat used (lit 0x1)) (lit 0x4))) z (fun (last : V) =>
+  let limit := plus last (lit 0x1000);
+  lt limit last reject (
+  read64 ctx (lit 0x898) (fun (next : V) =>
+  eq limit next (search start ptr bytes used base z used) reject))))))))) reject)) reject))
+
+def Plan_btVerify_search (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rootCrc : V -> V -> V -> (V -> R) -> R)
+    (search : V -> V -> V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (start ptr bytes used base lo hi : V) : R :=
+  eq lo hi (scan start ptr bytes used base lo) (
+  let mid := shr (plus lo hi) (lit 0x1);
+  read64 (plus base (shl mid (lit 0x4))) (lit 0x0) (fun (addr : V) =>
+  lt addr start (search start ptr bytes used base (plus mid (lit 0x1)) hi) (
+  search start ptr bytes used base lo mid)))
+
+def Plan_btVerify_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rootCrc : V -> V -> V -> (V -> R) -> R)
+    (search : V -> V -> V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (start ptr bytes used base lo : V) : R :=
+  let z := lit 0x0;
+  let reject := ret z;
+  eq lo used reject (
+  let slot := plus base (shl lo (lit 0x4));
+  read64 slot z (fun (addr : V) =>
+  eq addr start (
+  let size := lit 0x1000;
+  rootCrc ptr size (lit 0x82f63b78) (fun (crc : V) =>
+  read64 slot (lit 0x8) (fun (expected : V) =>
+  eq expected crc (
+  let left := sat bytes size;
+  eq left z (ret (lit 0x1)) (
+  scan (plus start size) (plus ptr size) left used base (plus lo (lit 0x1)))) reject))) reject))

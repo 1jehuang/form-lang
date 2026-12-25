@@ -1,0 +1,101 @@
+import BtZipPlan
+system implements EfiProfile
+# Select only a referenced, in-bounds slice of a complete decompression.
+# A final partial sector may extend past EOF, never another full sector.
+proc bzWindow ram delta count left
+local room tail
+if ram > 131072 goto bad
+if delta >= ram goto bad
+room = ram - delta
+if count > room goto bad
+if count <= left goto full
+tail = count - left
+if tail >= 4096 goto bad
+return left
+full:
+return count
+bad:
+return 0
+end
+
+# Physical byte size and referenced size need not match. Disk data goes
+# through the checked DATA mapping and its sector CRCs, then into private
+# decode scratch. Only a successful whole frame may increase coverage.
+proc bzRegular ctx p dst ram left
+local addr disk delta count work src out n ok mask
+addr = load64 p 21
+disk = load64 p 29
+delta = load64 p 37
+count = load64 p 45
+if addr == 0 goto bad
+if disk == 0 goto bad
+if disk > 131072 goto bad
+ok = addr + disk
+if ok < addr goto bad
+mask = addr | disk
+mask = mask | ram
+mask = mask | delta
+mask = mask | count
+mask = mask & 4095
+if mask != 0 goto bad
+n = call bzWindow ram delta count left
+if n == 0 goto bad
+work = ctx + 0x8400000
+src = ctx + 0x8500000
+out = ctx + 0x8520000
+ok = call bfBlocks ctx addr src disk
+if ok != 1 goto bad
+ok = call btInflate work src disk out ram 1
+if ok == 1 goto covered
+# mkfs can round the extent to a sector but encode only through EOF.
+# Retry with that one exact size only for a final slice ending in this
+# last sector. btInflate resets all history and checks exact coverage.
+if n >= count goto bad
+ok = delta + count
+if ok != ram goto bad
+ok = delta + n
+ok = call btInflate work src disk out ok 1
+if ok != 1 goto bad
+covered:
+out = out + delta
+ok = call bfCopy dst out n
+return n
+bad:
+return 0
+end
+
+# bfExtent has checked the 21-byte header, contiguous file offset below
+# EOF, and encoding word 3 (Zstd, no encryption or other encoding).
+proc bzExtent s off p n
+local ctx ok size dst ram kind left work
+ctx = s - 0x34000
+ok = load64 ctx 2184
+ok = ok & 16
+if ok == 0 goto bad
+size = load64 s 64
+dst = load64 s 16
+dst = dst + off
+ram = load64 p 8
+kind = load8 p 20
+if kind == 0 goto inline
+if kind != 1 goto bad
+if n != 53 goto bad
+left = size - off
+ok = call bzRegular ctx p dst ram left
+if ok == 0 goto bad
+ok = off + ok
+store64 s ok 72
+return 1
+inline:
+if off != 0 goto bad
+if size != ram goto bad
+p = p + 21
+n = n - 21
+work = ctx + 0x8400000
+ok = call btInflate work p n dst ram 0
+if ok != 1 goto bad
+store64 s size 72
+return 1
+bad:
+return 0
+end

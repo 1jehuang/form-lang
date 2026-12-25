@@ -1,0 +1,104 @@
+import Words
+
+def btLastStore : W64 := 0xffff8
+theorem btWipeBound : WSame btLastStore 0xffff8 := wSelf 0xffff8
+def btMaxPad : W64 := 0xfff
+theorem btPadBound : WSame btMaxPad 0xfff := wSelf 0xfff
+def btMaxExtent : W64 := 0x20000
+theorem btExtentBound : WSame btMaxExtent 0x20000 := wSelf 0x20000
+
+def BtResetStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpwipe : V -> V -> R)
+    (ctx : V) : R :=
+  jumpwipe ctx (lit 0x0)
+
+def BtResetStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpwipe : V -> V -> R)
+    (ctx i : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  lt (lit btLastStore) i (ret one)
+    (write64 (plus ctx i) z z (jumpwipe ctx (plus i (lit 0x8))))
+
+def BtTailStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (finish : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> R)
+    (ctx p limit padded : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let check := fun (q : V) =>
+    let disk := lt (lit btMaxPad) (sat limit q) bad (scan q limit);
+    let inline := eq q limit (ret one) bad;
+    lt limit q bad (finish ctx p q (fun (ok : V) => eq ok one (eq padded one disk inline) bad));
+  read64 ctx (lit 0x58) (fun (flag : V) => eq flag z (check p) (check (plus p (lit 0x4))))
+
+def BtTailStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (finish : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> R)
+    (q limit : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  eq q limit (ret one) (read8 q z (fun (byte : V) =>
+    eq byte z (scan (plus q one) limit) bad))
+
+def BtInflateStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reset : V -> (V -> R) -> R)
+    (tail : V -> V -> V -> V -> (V -> R) -> R)
+    (begin : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (block : V -> V -> V -> V -> (V -> R) -> R)
+    (next : V -> V -> V -> V -> R)
+    (ctx src n dst want padded : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let cap := lit btMaxExtent;
+  let limit := plus src n;
+  let header := begin ctx src limit dst want (fun (p : V) => eq p z bad (next ctx p limit padded));
+  let ready := reset ctx (fun (ok : V) => eq ok one header bad);
+  let aligned := eq (band n (lit btMaxPad)) z ready bad;
+  lt n (lit 0x9) bad (lt cap n bad (eq want z bad (lt cap want bad
+    (lt one padded bad (eq padded z ready aligned)))))
+
+def BtInflateStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reset : V -> (V -> R) -> R)
+    (tail : V -> V -> V -> V -> (V -> R) -> R)
+    (begin : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (block : V -> V -> V -> V -> (V -> R) -> R)
+    (next : V -> V -> V -> V -> R)
+    (ctx p limit padded : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let accept := fun (tag q : V) => eq q z bad
+    (eq (band tag one) z (next ctx q limit padded) (tail ctx q limit padded ret));
+  let three := lit 0x3;
+  let dispatch := fun (lo hi : V) =>
+    let tag := bor lo (shl hi (lit 0x10));
+    block ctx (plus p three) limit tag (accept tag);
+  lt (sat limit p) three bad (read16 p z (fun (lo : V) => read8 p (lit 0x2) (dispatch lo)))

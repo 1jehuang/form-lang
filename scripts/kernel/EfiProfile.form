@@ -127,7 +127,7 @@ flow gptWindow Plan_gptWindow
 cut gptWindow scan Plan_gptWindow_scan ctx off dst left
 proc rootPart 1 rw---/rwadm gptHeader gptProtect gptSelect gptTables gptWindow
 flow rootPart Plan_rootPart
-module BtMap c61e86d32ac1df14439f7c0f14d62b76fc14619a7f4603140b856395a942b5c2
+module BtMap 92effcd716820593a42a327dc9eb4be51e7affd501f8fd5127eeaebbfdb1cacc
 proc btChecksum 2 r----/r---- rootCrc
 flow btChecksum Plan_btChecksum
 proc btUuid 2 r----/r----
@@ -143,7 +143,7 @@ flow btTranslate Plan_btTranslate
 proc btLookup 4 r----/r---- btTranslate
 flow btLookup Plan_btLookup
 cut btLookup scan Plan_btLookup_scan off size kind slot left
-proc btRead 4 -----/rwadm btLookup diskWindow
+proc btRead 4 -----/rwadm btLookup btVerify diskWindow
 flow btRead Plan_btRead
 proc btPages 3 r----/rwadm btLookup btTranslate diskRead
 flow btPages Plan_btPages
@@ -167,7 +167,7 @@ law btlastTag : At BtTags_lastTag 2144
 law btcount : At BtTags_count 2176
 law btcopyMap : At BtCopy_copyMap 2208
 law btcopyTag : At BtMirror_copyTag 3232
-module BtFile 8aa665b5317c72cf9572fbcf1a16dce1dfc4faab50d99a7ffb6db696de359907
+module BtFile 45fbfa57999b8f38900c071c04c17d9349d2cc80e60185b8e152c993698cae66
 proc bfCopy 3 rw---/rw---
 flow bfCopy Plan_bfCopy
 cut bfCopy loop Plan_bfCopy_loop dst src n
@@ -177,23 +177,31 @@ cut bfDir compare Plan_bfDir_compare s p m a b
 proc bfBlocks 4 -----/rwadm bfCopy btRead
 flow bfBlocks Plan_bfBlocks
 cut bfBlocks sector Plan_bfBlocks_sector ctx addr dst n
-proc bfExtent 4 rw---/rwadm bfBlocks bfCopy
+proc bfExtent 4 rw---/rwadm bfBlocks bfCopy bzExtent
 flow bfExtent Plan_bfExtent
 cut bfExtent read Plan_bfExtent_read s addr dst count off
 proc bfItem 5 rw---/rwadm bfDir bfExtent
 flow bfItem Plan_bfItem
 proc bfOrder 2 r----/r----
 flow bfOrder Plan_bfOrder
-proc bfLeaf 4 rw---/rwadm bfCopy bfItem bfOrder
+proc bfIndex 5 rw---/rwadm bfItem btRemember
+flow bfIndex BfIndex
+proc bfChecks 2 rw---/rwadm bfWalk
+flow bfChecks BfChecks
+proc bfLeaf 4 rw---/rwadm bfCopy bfIndex bfOrder
 flow bfLeaf Plan_bfLeaf
 cut bfLeaf item Plan_bfLeaf_item s owner base count key floor limit
 proc bfWalk 5 rw---/rwadm bfCopy bfLeaf bfOrder btNode
 flow bfWalk Plan_bfWalk
 cut bfWalk visit Plan_bfWalk_visit ctx owner addr gen level s frame parent fuel
 cut bfWalk next Plan_bfWalk_next ctx owner level s frame fuel
-proc btFile 5 rw---/rwadm bfWalk
+proc btFile 5 rw---/rwadm bfChecks bfWalk
 flow btFile Plan_btFile
 cut btFile component Plan_btFile_component ctx s i namelen
+law bfDefaultHashAt : WSame bfDefaultHash 0x8dbfc2d2
+law bfDefaultNameAt : WSame bfDefaultName 0x746c756166656402
+law bfGenerationCopyAt : WSame bfGenerationCopy 0xef
+law bfIncompatAt : WSame bfIncompat 0x888
 law bfRootGenerationAt : WSame bfRootGeneration 0xa0
 law bfRootDirectoryAt : WSame bfRootDirectory 0xa8
 law bfRootLogicalAt : WSame bfRootLogical 0xb0
@@ -310,6 +318,42 @@ flow zFinish Plan_zFinish
 proc zFrame 5 r----/rw--- zBegin zBlock zFinish
 flow zFrame Plan_zFrame
 cut zFrame next Plan_zFrame_next ctx p limit
+module BtFrame ba388cbf8168d42e242a4967fc8564a965e801165caed578ce02136114cfab47
+proc btReset 1 -w---/-w---
+flow btReset BtResetStart
+cut btReset wipe BtResetStep ctx i
+proc btTail 4 r----/r---- zFinish
+flow btTail BtTailStart
+cut btTail scan BtTailStep q limit
+proc btInflate 6 r----/rw--- btReset btTail zBegin zBlock
+flow btInflate BtInflateStart
+cut btInflate next BtInflateStep ctx p limit padded
+law btWipeBound : WSame btLastStore 0xffff8
+law btPadBound : WSame btMaxPad 0xfff
+law btExtentBound : WSame btMaxExtent 0x20000
+module BtChecks 2de5bb499c4a4d900b40773bf59f3971e44cf20f28b0b7338a5c9c5f273e8467
+proc btRemember 4 rw---/rw---
+flow btRemember Plan_btRemember
+cut btRemember append Plan_btRemember_append ctx payload n logical count base
+proc btVerify 4 r----/r---- rootCrc
+flow btVerify Plan_btVerify
+cut btVerify search Plan_btVerify_search logical ptr bytes count base lo hi
+cut btVerify scan Plan_btVerify_scan logical ptr bytes count base lo
+module BtZip d4d9ecfdc39945863e480a350400f1716652ef7fdd4808907e95cb28b10a62fd
+proc bzWindow 4 -----/-----
+flow bzWindow BzWindow
+proc bzRegular 5 r----/rwadm bfBlocks bfCopy btInflate bzWindow
+flow bzRegular BzRegular
+proc bzExtent 4 rw---/rwadm btInflate bzRegular
+flow bzExtent BzExtent
+law bzWorkAligned : WSame (wAnd 0x8400000 0xfffff) 0x0
+law bzWorkLast : WSame (wOr 0x8400000 0xfffff) 0x84fffff
+law bzInputAligned : WSame (wAnd 0x8500000 0x1ffff) 0x0
+law bzInputLast : WSame (wOr 0x8500000 0x1ffff) 0x851ffff
+law bzOutputAligned : WSame (wAnd 0x8520000 0x1ffff) 0x0
+law bzOutputLast : WSame (wOr 0x8520000 0x1ffff) 0x853ffff
+law bzTableAligned : WSame (wAnd 0x8600000 0xfffff) 0x0
+law bzTableLast : WSame (wOr 0x8600000 0xfffff) 0x86fffff
 module EarlyFrame 286c0f440628578a7858b9cc17d5e1af16008a099b9d6f2db1f2846a9f7788fa
 proc earlyHex 1 r----/r----
 flow earlyHex PRH
