@@ -159,9 +159,14 @@ class MountIds(unittest.TestCase):
             (b'store64 dst tmp 8', b'store64 dst 0 8',
              b'write64 dst (lit 0x8) attr', b'write64 dst (lit 0x8) (lit StatZero)'),
         ]
+        proc_hit = (b'(bootActive (lit 0x1) (fun (a : V) => eq a (lit StatZero) '
+                    b'(ret (lit StatZero)) (ret (lit 0x2000))))')
+        proc_lookup = b'(fsNode procPath (fun (q : V) => eq node q ' + proc_hit + b' api))'
         roots = [
-            (b'if node == p goto root\np = load64 node', b'if node != p goto root\np = load64 node',
-             b'eq node q hit api', b'eq node q api hit'),
+            (b'if node == p goto root\n', b'if node != p goto root\n',
+             b'eq node p hit ' + proc_lookup, b'eq node p ' + proc_lookup + b' hit'),
+            (b'if node == p goto procRoot', b'if node != p goto procRoot',
+             b'eq node q ' + proc_hit + b' api', b'eq node q api ' + proc_hit),
             (b'if node == 0 goto other', b'if node == 0 goto root',
              b'eq node (lit StatZero) miss (fsNode', b'eq node (lit StatZero) hit (fsNode'),
         ]

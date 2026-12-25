@@ -1,15 +1,14 @@
 """Procfs statfs selection, native path comparison and repinned proof checks."""
 import os
 from pathlib import Path
-import re
-import shutil
 import subprocess
 import tempfile
 import unittest
 
+import test_machine
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-FORM = ROOT / 'form'
 KERNEL = ROOT / '.lake/serverless/form-kernel'
 PROBE = r'''
 #define _GNU_SOURCE
@@ -99,13 +98,33 @@ class ProcMagic(unittest.TestCase):
                                  (0, b'Form Kernel: x86_64\n' + native +
                                   b'\nForm Kernel: exit 0x0 \n'), result.stderr)
 
+    _valid_frame = test_machine.FormApplications._valid_frame
+    _assert_repinned_rejected = test_machine.FormApplications._assert_repinned_rejected
+
     def test_repinned(self):
-        for file in HERE.glob('*.form'):
-            shutil.copyfile(file, self.cwd / file.name)
-        profile = self.cwd / 'Architecture.form'
-        original = profile.read_bytes()
         for module, cases in self.mutations():
-            self.check_mutations(module, cases, profile, original)
+            baseline = self._valid_frame(module)
+            profile = self.cwd / 'Architecture.form'
+            source = self.cwd / (module + '.form')
+            plans = self.cwd / (module + 'Flow.form')
+            originals = {path: path.read_bytes() for path in (profile, source, plans)}
+            for old, new, pair in cases:
+                with self.subTest(change=new, pair=pair):
+                    try:
+                        code = source.read_text()
+                        self.assertEqual(code.count(old), 1, old)
+                        source.write_text(code.replace(old, new))
+                        if pair:
+                            flow = plans.read_text()
+                            self.assertEqual(flow.count(pair[0]), 1, pair[0])
+                            plans.write_text(flow.replace(*pair))
+                            failed = 'StorageMountChecked'
+                        else:
+                            failed = 'ArchFlow_' + ('storageCall' if module == 'Storage' else 'storageStats')
+                        self._assert_repinned_rejected(baseline, failed.encode())
+                    finally:
+                        for path, data in originals.items():
+                            path.write_bytes(data)
 
     @staticmethod
     def mutations():
@@ -130,48 +149,6 @@ class ProcMagic(unittest.TestCase):
              ('(lit 0x2) (lit 0x42f)', '(lit 0x2) (lit 0x42e)')),
             ('flags = 1056', 'flags = 1071', ('(lit 0x420)', '(lit 0x42f)')),
         ]
-
-    def check_mutations(self, module, cases, profile, original):
-        profile.write_bytes(original)
-        source = self.cwd / (module + '.form')
-        plans = self.cwd / (module + 'Flow.form')
-        code = (HERE / source.name).read_text()
-        flow = (HERE / plans.name).read_text()
-        frame = self.cwd / 'frame'
-
-        def check():
-            return subprocess.run([FORM, '--proof-frame', source.name, frame], cwd=self.cwd,
-                                  capture_output=True, timeout=600)
-
-        valid = check()
-        self.assertEqual(valid.returncode, 0, valid.stderr)
-        good = frame.read_bytes()
-        for old, new, pair in cases:
-            with self.subTest(change=new, pair=pair):
-                self.assertEqual(code.count(old), 1, old)
-                source.write_text(code.replace(old, new))
-                if pair:
-                    self.assertEqual(flow.count(pair[0]), 1)
-                    plans.write_text(flow.replace(*pair))
-                    failed = 'StorageMountChecked'
-                else:
-                    plans.write_text(flow)
-                    failed = 'ArchFlow_' + ('storageCall' if module == 'Storage' else 'storageStats')
-                profile.write_bytes(original)
-                stale = check()
-                self.assertEqual(stale.returncode, 1)
-                digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: '
-                                      rb'([0-9a-f]{64})\n', stale.stderr)
-                self.assertIsNotNone(digest, stale.stderr)
-                updated, count = re.subn(rb'(?m)^module ' + module.encode() + rb' [0-9a-f]{64}$',
-                                         b'module ' + module.encode() + b' ' + digest[1], original)
-                self.assertEqual(count, 1)
-                profile.write_bytes(updated)
-                rejected = check()
-                self.assertEqual(rejected.returncode, 1)
-                self.assertEqual(rejected.stderr,
-                                 f'declaration {failed} failed type checking\n'.encode())
-                self.assertEqual(frame.read_bytes(), good)
 
 
 if __name__ == '__main__':

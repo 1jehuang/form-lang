@@ -109,6 +109,10 @@ class MountProc(unittest.TestCase):
               '(first pfMounts (line pfProcMount))\n    (eq tag (lit 0x12) (first pfMountinfo (line pfProcInfo))')),
             ('ProcFile', 'ProcMountChecked', 'procByte h 9\nif r == 0', 'procByte h 9\nif r == 1',
              ('0x9) (fun (y : V) => eq y (lit 0x0) bad next', '0x9) (fun (y : V) => eq y (lit 0x1) bad next')),
+            ('ProcFile', 'ProcApiChecked',
+             'x = addr pfM7\ngoto emitM7\nrawM7:\nx = addr prM7',
+             'x = addr prM7\ngoto emitM7\nrawM7:\nx = addr pfM7',
+             ('groups pfM7 prM7', 'groups prM7 pfM7')),
         ])
 
     def check_mutations(self, cases):
@@ -153,6 +157,10 @@ class MountProc(unittest.TestCase):
                 self.assertEqual(rejected.stderr,
                                  f'declaration {failed} failed type checking\n'.encode())
                 self.assertEqual(frame.read_bytes(), good)
+            # Leave no mutant in the next module's architecture closure.
+            source.write_text(code)
+            plans.write_text(flow)
+            profile.write_bytes(original)
 
 
 if __name__ == '__main__':
