@@ -24,6 +24,7 @@ def PFC3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (assign : V -> V -> V -> (V -> R) -> R)
+    (ceiling : (V -> R) -> R)
     (freeSlot : V -> (V -> R) -> R)
     (slotOf : V -> (V -> R) -> R)
     (memSeals recordLock : V -> V -> V -> (V -> R) -> R)
@@ -36,10 +37,12 @@ def PFC3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let invalid := ret (wrap z (lit FdFlowWord0x16));
   let finish := fun (x : V) => ret x;
   let replace := fun (clo : V) =>
-    lt arg limit (assign arg desc clo finish) (ret (wrap z (lit FdFlowWord0x9)));
+    ceiling (fun (cap : V) => lt arg cap (assign arg desc clo finish) (ret (wrap z (lit FdFlowWord0x9))));
+  let allocate := fun (start clo : V) =>
+    freeSlot start (fun (target : V) =>
+      lt target limit (assign target desc clo finish) (ret target));
   let duplicate := fun (start clo : V) =>
-    lt (low start) limit (freeSlot (low start) (fun (target : V) =>
-      lt target limit (assign target desc clo finish) (ret target))) invalid;
+    ceiling (fun (cap : V) => lt (low start) cap (allocate (low start) clo) invalid);
   let dupThree := eq arg num invalid (eq (low value) z (replace z)
     (eq (low value) (lit 0x80000) (replace one) invalid));
   # F_SETFL replaces only append, nonblocking and noatime on the shared description.
@@ -54,7 +57,7 @@ def PFC3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (eq kind (lit FdFlowWord0x17) capacity (ret (wrap z (lit FdFlowWord0x9))))));
   let locks := eq arg (lit 0x408) pipeSize (eq arg (lit 0x409) seals (eq arg (lit 0x40a) seals (lt arg (lit FdFlowWord0x5) invalid
     (lt (lit 0x7) arg invalid (recordLock desc arg value finish)))));
-  eq op (lit FdFlowWord0x20) (duplicate z z)
+  eq op (lit FdFlowWord0x20) (allocate z z)
     (eq op (lit 0x21) (eq arg num (ret num) (replace z))
     (eq op (lit 0x124) dupThree (slotOf num (fun (slot : V) =>
       eq arg z (duplicate value z)
@@ -310,10 +313,10 @@ def JFCl (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (eq (low c) (lit FdFlowWord0x2) (read64 node (lit FdFlowWord0x10) relative) invalid));
       let charSeek := lt (lit FdFlowWord0x4) (low c) invalid (ret z);
       let procSeek := eq (low c) z (position b) (eq (low c) one (read64 desc (lit FdFlowWord0x8) relative) invalid);
-      let seek := eq kind (lit 0x1b) pipeErr (eq kind (lit FdFlowWord0x1a) regular (eq kind (lit FdFlowWord0x16) procSeek (eq kind (lit 0xc) (ret z) (eq kind (lit 0xe) (ret z)
+      let seek := eq kind (lit 0x1c) pipeErr (eq kind (lit 0x1d) pipeErr (eq kind (lit 0x1b) pipeErr (eq kind (lit FdFlowWord0x1a) regular (eq kind (lit FdFlowWord0x16) procSeek (eq kind (lit 0xc) (ret z) (eq kind (lit 0xe) (ret z)
         (eq kind (lit 0x11) charSeek (eq kind (lit 0x12) charSeek (eq kind (lit FdFlowWord0x4) charSeek
         (lt kind (lit FdFlowWord0x5) (eq kind one pipeErr
-        (eq kind (lit FdFlowWord0x2) pipeErr (eq kind z regular (ret z)))) pipeErr))))))));
+        (eq kind (lit FdFlowWord0x2) pipeErr (eq kind z regular (ret z)))) pipeErr))))))))));
       let ioctl := ctl num b c desc node kind;
       eq op (lit FdFlowWord0x3) (assign num z z (fun (ignored : V) => ret z))
         (eq op (lit FdFlowWord0x8) seek (eq op (lit FdFlowWord0x10) ioctl
@@ -383,6 +386,7 @@ def LJFCc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       let flags := attr desc cmd c ret;
       eq cmd (lit 0x5421) nonblocking (eq cmd (lit 0x5450) clo
         (eq cmd (lit 0x5451) clo
+          (eq kind (lit 0x1c) notty (eq kind (lit 0x1d) notty
           (eq kind (lit 0x1b) (keyInfo cmd c ret)
           (eq kind (lit FdFlowWord0x1a) (fb cmd c ret)
           (eq cmd (lit 0x80086601) flags (eq cmd (lit 0x40086602) flags
@@ -390,7 +394,7 @@ def LJFCc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
           (eq kind (lit 0x14) (tty desc cmd c ret)
           (eq kind (lit 0x15) (tty desc cmd c ret)
           (eq kind (lit FdFlowWord0x2) (eq node z notty (tty desc cmd c ret))
-            (eq cmd (lit 0x541b) available network)))))))))))
+            (eq cmd (lit 0x541b) available network)))))))))))))
 
 # This cut has no terminal call. Preserve the existing observation signature.
 def JFC_selectHandle_all (V R : Type1) (lit : W64 -> V) (ret : V -> R)

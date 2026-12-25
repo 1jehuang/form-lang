@@ -22,7 +22,7 @@ image=91797924e0369f1950171e9ac7bae626938c270e790af110b91a6bb0278658a5
 check_inputs() {
     local compiler proof adapter file gate
     gate=$(sha256sum -- "$root/scripts/kernel/check-model.sh")
-    [[ $gate == 29c674622630bd31400cd1d87bf4c30f6488d3966a1efd3dc300644b9988839f* ]] || fail 'missing or changed work evidence'
+    [[ $gate == 3f9b2d46a1ecfd4a97a3cd11a19e7016371f96eadb5ffdc9d37f31735cdbd336* ]] || fail 'missing or changed work evidence'
     compiler=$(cd "$work" && sha256sum -- form)
     if ! cmp -s "$root/bootstrap/form.sha256" <(printf '%s\n' "$compiler") &&
        ! cmp -s "$root/bootstrap/form.sha256" <(printf '%s\n' "${compiler%% *}"); then
@@ -30,7 +30,7 @@ check_inputs() {
     fi
     cmp -s "$work/form" "$root/form" || fail 'compiler changed'
     proof=$(cd "$work/q/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-    [[ ${proof%% *} == 4f4c9353bdcea218f3e85e53647ee2627fc606d1923be4b5841a942bce4ce85f ]] || fail 'machine evidence changed'
+    [[ ${proof%% *} == 32e61be00755ebdc13d4629b4b95e3984b282cd517b8ae10eb45641af021a131 ]] || fail 'machine evidence changed'
     [[ $(sha256sum -- TenantProfile.form) == "$profile  TenantProfile.form" ]] || fail 'unreviewed architecture'
     adapter=$(sha256sum -- TenantImage.form quote.awk | sha256sum)
     [[ ${adapter%% *} == 72d75184d1581f8266d4a313ac4c2d3c0e67fa02528dbf4cd25539394001c879 ]] || fail 'image witness changed'

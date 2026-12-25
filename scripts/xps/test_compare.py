@@ -55,7 +55,7 @@ class Receipts(unittest.TestCase):
         pid = b'FORM PID1 TARGET 42\r\n'
         done = b'FORM CONTROL DONE\r\n'
         bus = b'FORM PID1 BUS Id=form-check.target\r\nActiveState=active\r\n'
-        job = b'FORM PID1 JOB active 47 inactive 50 1/3 1/3\r\n'
+        job = b'FORM PID1 JOB active 47 inactive 50 1/3 1/3 64:64 64:64\r\n'
         result = cmd + bus + job + pid + done
         good = prefix + result
         self.assertTrue(compare.service(good))
@@ -68,6 +68,10 @@ class Receipts(unittest.TestCase):
                     good.replace(b'1/3 1/3', b'2/3 1/3'),
                     good.replace(b'1/3 1/3', b'1/3 1/max'),
                     good.replace(b' 1/3 1/3', b''),
+                    good.replace(b' 64:64 64:64', b''),
+                    good.replace(b'64:64 64:64', b'63:64 64:64'),
+                    good.replace(b'64:64 64:64', b'64:64 64:256'),
+                    good.replace(b'64:64 64:64', b'64:64 64:64 64:64'),
                     good.replace(job, job.replace(b'47', b'1')),
                     good.replace(job, job.replace(b'50', b'47')),
                     good.replace(job, job.replace(b'50', b'42')),
@@ -171,7 +175,8 @@ class Receipts(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             work = Path(tmp)
             root = guest_build.snapshot(work)
-            route_extra = ('WatchProbe', 'FrameProbe', 'MemberProbe', 'FileBindProbe', 'KeyProbe', 'AckProbe')
+            route_extra = ('WatchProbe', 'FrameProbe', 'MemberProbe', 'FileBindProbe', 'KeyProbe',
+                           'AckProbe', 'FsProbe')
             probes = [('Socket', efi.socket_observer, 'receive', 14),
                       ('Device', efi.device_observer, 'attach', 14),
                       ('Notice', efi.notice_observer, 'raw', 5),
@@ -227,6 +232,10 @@ class Receipts(unittest.TestCase):
                 ('Tty', 'TtyProbe', '16 fd 2150388778 0', '16 fd 2150388778 1', 'finish'),
                 ('Lock', 'LockProbe', '325 p 4096 1 0', '325 p 4096 0 0', 'fault'),
                 ('Lock', 'LockProbe', 'v != 257', 'v != 1', 'span'),
+                ('Lock', 'LockProbe', '302 0 7 pair previous', '302 0 8 pair previous', 'nofile'),
+                ('Lock', 'LockProbe', '72 1 0 3 0', '72 1 0 2 0', 'nofile'),
+                ('Lock', 'LockProbe', '33 7 7 0 0', '33 1 7 0 0', 'nofile'),
+                ('Lock', 'LockProbe', 'store64 pair 0', 'store64 pair 1', 'nofile'),
                 ('Route', 'RouteProbe', '270 12', '270 13', 'options'),
                 ('Route', 'RouteProbe', '50397202', '50397203', 'dump'),
                 ('Route', 'RouteProbe', 'buf 2 18', 'buf 2 19', 'peek'),
@@ -248,6 +257,9 @@ class Receipts(unittest.TestCase):
                 ('Route', 'AckProbe', 'ackRead fd port 302 0 60', 'ackRead fd port 303 0 60', 'ackFifo'),
                 ('Route', 'FileBindProbe', 'raw 2 t 512 0 0 0', 'raw 2 t 0 0 0 0', 'roDeny'),
                 ('Route', 'MemberProbe', 'if r < 34 goto bad', 'if r < 33 goto bad', 'ueReceive'),
+                ('Route', 'FsProbe', '431 dupfd 6 0 0 0', '431 fd 6 0 0 0', 'fsObserve'),
+                ('Route', 'FsProbe', '432 fd 1 14 0 0', '432 fd 1 12 0 0', 'fsObserve'),
+                ('Route', 'FsProbe', 'if n < 2 goto bad', 'if n < 1 goto bad', 'fsPidOne'),
                 ('Group', 'GroupProbe', 'pid != again', 'pid == again', 'pressure'),
                 ('Group', 'GroupProbe', 'busyCode = 0 -% 16', 'busyCode = 0 -% 2', 'delegateIds'),
                 ('Group', 'GroupProbe', 'fd text 1 0', 'fd text 0 0', 'migrate'),

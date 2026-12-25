@@ -33,10 +33,12 @@ ROUTES = dict(pid=1, uid=0, flags=1, strict=1, packet=1, cred=1, short=1,
               shared=1, cover=1, alias=1,
               update=1, robusy=1, rodeny=1, roflags=1, rosource=1, rwagain=1,
               hidden=1, busy=1, detach=1, reveal=1, held=1,
-              ackqueue=1, ackpeek=1, ackfifo=1, ackcap=1, ready=0, keys=0)
+              ackqueue=1, ackpeek=1, ackfifo=1, ackcap=1,
+              context=1, config=1, seal=1, detached=1, attach=1, ready=0, keys=0)
 TTY = dict(pid=1, uid=0, open=1, legacy=1, extended=1, window=1, bounds=1, null=1)
 LOCKS = dict(pid=1, uid=0, soft=8388608, hard=8388608, mmap=1, badflags=1, onfault=1,
-             touch=1, locked=1, unlock=1, unaligned=1, invalidate=1, unlockall=1, munmap=1)
+             touch=1, locked=1, unlock=1, unaligned=1, invalidate=1, unlockall=1, munmap=1,
+             exchange=1, ceiling=1, preserve=1, reclaim=1, zero=1)
 RUNTIME = dict(pid=1, uid=0, proc=1, run=1, uuid=1, cmdline=1, filetypes=1, mounts=1,
                fs=1, charge=2, release=2)
 GROUPS = dict(pid=1, uid=0, **dict.fromkeys((
@@ -122,6 +124,7 @@ DefaultDependencies=no
 Type=oneshot
 RemainAfterExit=yes
 TasksMax=3
+LimitNOFILE=64:64
 StandardOutput=null
 StandardError=null
 ExecStart=/bin/sh /etc/form-peer.sh start
@@ -136,9 +139,18 @@ dir=/sys/fs/cgroup/system.slice/form-peer.service
 IFS= read -r ceiling < "$dir/pids.max" || exit 1
 IFS= read -r charge < "$dir/pids.current" || exit 1
 [ "$ceiling" = 3 ] && [ "$charge" = 1 ] || exit 1
+# Two shell children must inherit the service's own limits, not PID 1's.
+soft=$(ulimit -Sn) || exit 1
+hard=$(ulimit -Hn) || exit 1
+[ "$soft:$hard" = 64:64 ] || exit 1
+IFS= read -r max < /proc/sys/fs/file-max || exit 1
+IFS= read -r cap < /proc/sys/fs/nr_open || exit 1
+IFS='\t' read -r used spare total extra < /proc/sys/fs/file-nr || exit 1
+[ "$max" -ge 64 ] && [ "$cap" -ge 64 ] && [ "$total" = "$max" ] || exit 1
+[ "$used" -gt 0 ] && [ "$used" -le "$max" ] && [ "$spare" = 0 ] && [ -z "$extra" ] || exit 1
 case "$1" in
-    start) [ ! -e /run/form-started ] || exit 1; echo "$$ $charge/$ceiling" > /run/form-started ;;
-    stop) [ -s /run/form-started ] || exit 1; echo "$$ $charge/$ceiling" > /run/form-stopped ;;
+    start) [ ! -e /run/form-started ] || exit 1; echo "$$ $charge/$ceiling $soft:$hard" > /run/form-started ;;
+    stop) [ -s /run/form-started ] || exit 1; echo "$$ $charge/$ceiling $soft:$hard" > /run/form-stopped ;;
     *) exit 1 ;;
 esac
 ''',
@@ -161,20 +173,20 @@ reply=$(/usr/bin/systemctl --system --no-pager show --property=Id --property=Act
 peer=form-peer.service
 [ ! -e /run/form-started ] && [ ! -e /run/form-stopped ] || exit 1
 /usr/bin/systemctl --system --no-pager --no-ask-password start "$peer" || exit 1
-IFS=' ' read -r started first extra < /run/form-started || exit 1
-[ "$first" = 1/3 ] && [ -z "$extra" ] || exit 1
+IFS=' ' read -r started first initial extra < /run/form-started || exit 1
+[ "$first" = 1/3 ] && [ "$initial" = 64:64 ] && [ -z "$extra" ] || exit 1
 [ "$started" -gt 1 ] && [ "$started" != "$$" ] && [ ! -e /run/form-stopped ] || exit 1
 active=$(/usr/bin/systemctl --system --no-pager show --property=ActiveState --value "$peer") || exit 1
 [ "$active" = active ] || exit 1
 /usr/bin/systemctl --system --no-pager --no-ask-password stop "$peer" || exit 1
-IFS=' ' read -r stopped last extra < /run/form-stopped || exit 1
-[ "$last" = 1/3 ] && [ -z "$extra" ] || exit 1
+IFS=' ' read -r stopped last final extra < /run/form-stopped || exit 1
+[ "$last" = 1/3 ] && [ "$final" = 64:64 ] && [ -z "$extra" ] || exit 1
 [ "$stopped" -gt 1 ] && [ "$stopped" != "$$" ] && [ "$started" != "$stopped" ] || exit 1
 idle=$(/usr/bin/systemctl --system --no-pager show --property=ActiveState --value "$peer") || exit 1
 [ "$idle" = inactive ] || exit 1
 printf 'FORM PID1 CMD %s\\n' "$cmd" > /dev/console
 printf 'FORM PID1 BUS %s\\n' "$reply" > /dev/console
-printf 'FORM PID1 JOB %s %s %s %s %s %s\\n' "$active" "$started" "$idle" "$stopped" "$first" "$last" > /dev/console
+printf 'FORM PID1 JOB %s %s %s %s %s %s %s %s\\n' "$active" "$started" "$idle" "$stopped" "$first" "$last" "$initial" "$final" > /dev/console
 echo FORM PID1 TARGET "$$" > /dev/console
 echo FORM CONTROL DONE > /dev/console
 ''',
@@ -346,7 +358,7 @@ def service(data, *, challenge=None, fsid=None):
         expected = boot_volume.root_options(fsid).encode()
     match = re.search(prefix + rb'FORM PID1 CMD ' + re.escape(expected) +
                       rb'\r?\nFORM PID1 BUS Id=form-check\.target\r?\nActiveState=active'
-                      rb'\r?\nFORM PID1 JOB active ([1-9][0-9]{0,6}) inactive ([1-9][0-9]{0,6}) 1/3 1/3'
+                      rb'\r?\nFORM PID1 JOB active ([1-9][0-9]{0,6}) inactive ([1-9][0-9]{0,6}) 1/3 1/3 64:64 64:64'
                       rb'\r?\nFORM PID1 TARGET ([1-9][0-9]{0,6})\r?\nFORM CONTROL DONE\r?\n', data)
     # The sentinel and both PID 1 children are three distinct, non-init processes.
     return bool(match and len({b'1', *match.groups()}) == 4 and

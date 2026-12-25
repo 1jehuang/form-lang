@@ -1,4 +1,7 @@
 import StorageStatsLaw
+import FsMountPlan
+import FsConfigPlan
+import Frame
 
 system implements Architecture
 # Both statfs lookups supply a resolved node. Clear all 120 bytes after
@@ -100,4 +103,333 @@ return 0
 fail:
 value = 0 -% 14
 return value
+end
+
+# A context and its detached mount are anonymous open descriptions. Offset 8
+# is a scalar, never a vnode/event pointer. Aliases deliberately share it.
+# Low nibble: proc=1, tmpfs=4, sysfs=5, cgroup2=6. Options live at bits
+# 4..7; the three irreversible transitions are CREATE, MOUNT, ATTACH.
+# This guest serializes syscalls, including descriptor publication.
+proc fcCall frame op
+local s result
+s = addr arena
+result = load64 s 72
+if result != 1 goto unsupported
+result = call imageUid
+if result != 0 goto denied
+if op == 430 goto begin
+if op == 431 goto configure
+if op == 432 goto mount
+if op != 429 goto unsupported
+result = call fcMove frame
+return result
+begin:
+result = call fcBegin frame
+return result
+configure:
+result = call fcSet frame
+return result
+mount:
+result = call fcMount frame
+return result
+denied:
+result = 0 -% 1
+return result
+unsupported:
+result = 0 -% 38
+return result
+end
+
+# fdInstall returns the assigned slot or a negative errno. Do not initialize
+# a descriptor on either the no-slot or the no-description path.
+proc fcIssue flags kind state
+local num desc
+num = call fdFree 0
+if num >= 256 goto done
+num = call fdInstall num 0 flags kind
+if num >= 256 goto done
+desc = call fdLookup num
+if desc == 0 goto missing
+store64 desc state 8
+done:
+return num
+missing:
+num = 0 -% 9
+return num
+end
+
+proc fcBegin frame
+local flags name buf p t code
+flags = load64 frame Frame_rsi
+flags = flags & 0xffffffff
+if flags > 1 goto invalid
+name = load64 frame Frame_rdi
+buf = addr linkPayload
+t = call userText name buf 4096
+if t == 0 goto fault
+p = addr mtProcType
+t = call kStrEq buf p
+code = 1
+if t != 0 goto issue
+p = addr mtRunType
+t = call kStrEq buf p
+code = 4
+if t != 0 goto issue
+p = addr mtSysType
+t = call kStrEq buf p
+code = 5
+if t != 0 goto issue
+p = addr mtCgType
+t = call kStrEq buf p
+code = 6
+if t == 0 goto unknown
+issue:
+flags = flags << 19
+flags = flags | 2
+t = call fcIssue flags 28 code
+return t
+unknown:
+t = 0 -% 19
+return t
+fault:
+t = 0 -% 14
+return t
+invalid:
+t = 0 -% 22
+return t
+end
+
+proc fcMount frame
+local flags attr fd desc t state
+flags = load64 frame Frame_rsi
+flags = flags & 0xffffffff
+if flags > 1 goto invalid
+attr = load64 frame Frame_rdx
+attr = attr & 0xffffffff
+if attr > 15 goto invalid
+fd = load64 frame Frame_rdi
+desc = call fdLookup fd
+if desc == 0 goto missing
+t = load64 desc 24
+if t != 28 goto invalid
+state = load64 desc 8
+t = state & 0x300
+if t != 0x100 goto busy
+flags = flags << 19
+flags = flags | 0x200000
+attr = attr << 16
+attr = attr | state
+t = call fcIssue flags 29 attr
+if t >= 256 goto done
+state = state | 0x200
+store64 desc state 8
+done:
+return t
+invalid:
+t = 0 -% 22
+return t
+missing:
+t = 0 -% 9
+return t
+busy:
+t = 0 -% 16
+return t
+end
+
+# Resolve the type against the *new* target. A detached tmpfs has no
+# location yet: only /run and /dev/shm have a backing model here. Reject
+# explicit modes at the wrong location, not silently substitute a mode.
+proc fcPlace path state
+local dev kind typ mode flags r
+kind = state & 15
+typ = addr mtProcType
+if kind == 1 goto classify
+typ = addr mtRunType
+if kind == 4 goto classify
+typ = addr mtSysType
+if kind == 5 goto classify
+typ = addr mtCgType
+if kind != 6 goto invalid
+classify:
+dev = call mtClass path typ
+if dev == 0 goto invalid
+mode = state & 192
+if mode == 0 goto options
+if mode == 64 goto regular
+if dev != 3 goto invalid
+goto options
+regular:
+if dev != 4 goto invalid
+options:
+flags = state >> 16
+r = call mtOptions dev flags 0
+if r != 0 goto done
+r = call mtInstall path dev flags
+if r != 0 goto done
+dev = dev + 1
+r = call bvInherit dev
+done:
+return r
+invalid:
+r = 0 -% 22
+return r
+end
+
+# Only MOVE_MOUNT_F_EMPTY_PATH from a detached mount to AT_FDCWD is
+# supported. Check the live target as in mtMount, before changing either
+# the mount table or the detached handle.
+proc fcMove frame
+local fd desc state p r path node err
+r = load64 frame Frame_r8
+r = r & 0xffffffff
+err = 22
+if r != 4 goto fail
+r = load64 frame Frame_rdx
+r = r & 0xffffffff
+if r != 0xffffff9c goto fail
+fd = load64 frame Frame_rdi
+desc = call fdLookup fd
+err = 9
+if desc == 0 goto fail
+r = load64 desc 24
+err = 22
+if r != 29 goto fail
+state = load64 desc 8
+r = state & 0x700
+err = 16
+if r != 0x100 goto fail
+p = load64 frame Frame_rsi
+path = addr linkPayload
+r = call userText p path 4096
+err = 14
+if r == 0 goto fail
+err = 22
+if r != 1 goto fail
+p = load64 frame Frame_r10
+path = call fsPath 0xffffff9c p 0
+p = addr nsState
+err = load64 p 64
+if path == 0 goto fail
+path = call mtTarget path
+err = 2
+if path == 0 goto fail
+node = call fsNode path
+if node == 0 goto fail
+r = load64 node 8
+err = 20
+if r != 0 goto fail
+r = call fcPlace path state
+if r != 0 goto done
+state = state | 0x400
+store64 desc state 8
+done:
+return r
+fail:
+err = 0 -% err
+return err
+end
+
+string fcNs "nsdelegate"
+string fcMem "memory_recursiveprot"
+string fcMode "mode"
+string fcNormal "0755"
+string fcSticky "01777"
+
+proc fcSet frame
+local fd cmd key val aux desc state t buf text p n bits r
+fd = load64 frame Frame_rdi
+desc = call fdLookup fd
+if desc == 0 goto badfd
+t = load64 desc 24
+if t != 28 goto invalid
+cmd = load64 frame Frame_rsi
+cmd = cmd & 0xffffffff
+if cmd == 0 goto known
+if cmd == 1 goto known
+if cmd == 5 goto known
+if cmd != 6 goto unsupported
+known:
+state = load64 desc 8
+t = state & 256
+key = load64 frame Frame_rdx
+val = load64 frame Frame_r10
+aux = load64 frame Frame_r8
+aux = aux & 0xffffffff
+if cmd == 6 goto create
+if t != 0 goto busy
+if key == 0 goto invalid
+if cmd == 5 goto descriptor
+if aux != 0 goto invalid
+if cmd == 1 goto stringArg
+if val != 0 goto invalid
+goto copyKey
+stringArg:
+if val == 0 goto invalid
+goto copyKey
+descriptor:
+if val != 0 goto invalid
+copyKey:
+buf = addr linkPayload
+n = call userText key buf 256
+if n == 0 goto fault
+if cmd == 5 goto lookup
+t = state & 15
+if cmd == 1 goto modeArg
+if t != 6 goto invalid
+p = addr fcNs
+n = call kStrEq buf p
+bits = 16
+if n != 0 goto commit
+p = addr fcMem
+n = call kStrEq buf p
+if n == 0 goto invalid
+bits = 32
+goto commit
+modeArg:
+text = buf + 256
+n = call userText val text 256
+if n == 0 goto fault
+if t != 4 goto invalid
+p = addr fcMode
+n = call kStrEq buf p
+if n == 0 goto invalid
+state = state & 0xffffffffffffff3f
+p = addr fcNormal
+n = call kStrEq text p
+bits = 64
+if n != 0 goto commit
+p = addr fcSticky
+n = call kStrEq text p
+if n == 0 goto invalid
+bits = 128
+goto commit
+lookup:
+t = call fdLookup aux
+if t == 0 goto badfd
+goto invalid
+create:
+if t != 0 goto busy
+if key != 0 goto invalid
+if val != 0 goto invalid
+if aux != 0 goto invalid
+bits = 256
+commit:
+state = state | bits
+store64 desc state 8
+return 0
+badfd:
+r = 0 -% 9
+return r
+busy:
+r = 0 -% 16
+return r
+invalid:
+r = 0 -% 22
+return r
+fault:
+r = 0 -% 14
+return r
+unsupported:
+r = 0 -% 95
+return r
 end

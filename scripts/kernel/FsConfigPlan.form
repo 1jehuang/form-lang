@@ -1,0 +1,113 @@
+import Words
+
+# A staged operation runs only with an open context. Seal additionally
+# requires three empty arguments, and commits exactly the created bit.
+def FcPhase (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (bor : V -> V -> V) (store : V -> V -> V -> R -> R)
+    (d off state bit z phase key value aux : V) (busy invalid ok : R) : R :=
+  let seal := store d off (bor state bit) ok;
+  eq phase z (eq key z (eq value z (eq aux z seal invalid) invalid) invalid) busy
+
+def FcCreateLaw : Prop :=
+  forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (bor : V -> V -> V) (store : V -> V -> V -> R -> R)
+    (d off state bit z phase key value aux : V) (busy invalid ok : R) (P : R -> Prop),
+  let yes := fun (x : V) => forall (a b : R), P a -> P (eq x z a b);
+  let no := fun (x : V) => forall (a b : R), P b -> P (eq x z a b);
+  let seal := store d off (bor state bit) ok;
+  let run := FcPhase V R eq bor store d off state bit z phase key value aux busy invalid ok;
+  forall (G : Prop) (join :
+    (no phase -> P busy -> P run) ->
+    (yes phase -> no key -> P invalid -> P run) ->
+    (yes phase -> yes key -> no value -> P invalid -> P run) ->
+    (yes phase -> yes key -> yes value -> no aux -> P invalid -> P run) ->
+    (yes phase -> yes key -> yes value -> yes aux -> P seal -> P run) -> G), G
+
+# Share the full argument/option continuation across the four accepted
+# commands. A local let would inline this entire subtree four times.
+def FcParameters (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (plus wrap band bor : V -> V -> V)
+    (read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (same : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (buf ns mem mode normal sticky frame d cmd : V) : R :=
+  let z := lit 0x0;
+  let err := fun (e : V) => ret (wrap z e);
+  let bad := err (lit 0x16);
+  let missing := err (lit 0x9);
+  let busy := err (lit 0x10);
+  let fault := err (lit 0xe);
+  let cap := lit 0x100;
+  let narrow := fun (x : V) => band x (lit 0xffffffff);
+  read64 d (lit 0x8) (fun (state : V) =>
+    let phase := band state cap;
+    let fs := band state (lit 0xf);
+    let commit := fun (old bit : V) => write64 d (lit 0x8) (bor old bit) (ret z);
+    read64 frame (lit 0x58) (fun (key : V) =>
+    read64 frame (lit 0x28) (fun (value : V) =>
+    read64 frame (lit 0x38) (fun (arg : V) =>
+    let aux := narrow arg;
+    let matchText := fun (s name : V) (ok other : R) => same s name (fun (n : V) => eq n z other ok);
+    let flags := eq fs (lit 0x6) (matchText buf ns (commit state (lit 0x10))
+      (matchText buf mem (commit state (lit 0x20)) bad)) bad;
+    let text := plus buf cap;
+    let replace := commit (band state (lit 0xffffffffffffff3f));
+    let modes := matchText text normal (replace (lit 0x40)) (matchText text sticky (replace (lit 0x80)) bad);
+    let stringArg := copy value text cap (fun (n : V) => eq n z fault
+      (eq fs (lit 0x4) (matchText buf mode modes bad) bad));
+    let descriptor := lookup aux (fun (p : V) => eq p z missing bad);
+    let parse := copy key buf cap (fun (n : V) => eq n z fault
+      (eq cmd (lit 0x5) descriptor (eq cmd (lit 0x1) stringArg flags)));
+    let empty := eq value z parse bad;
+    let options := eq key z bad (eq cmd (lit 0x5) empty
+      (eq aux z (eq cmd (lit 0x1) (eq value z bad parse) empty) bad));
+    let seal := FcPhase V R eq bor write64 d (lit 0x8) state cap z phase key value aux busy bad (ret z);
+    eq cmd (lit 0x6) seal (eq phase z options busy)))))
+
+def FcSetPlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (same : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (buf ns mem mode normal sticky frame : V) : R :=
+  let z := lit 0x0;
+  let err := fun (e : V) => ret (wrap z e);
+  let bad := err (lit 0x16);
+  let missing := err (lit 0x9);
+  let narrow := fun (x : V) => band x (lit 0xffffffff);
+  read64 frame (lit 0x48) (fun (fd : V) => lookup fd (fun (d : V) => eq d z missing (
+  read64 d (lit 0x18) (fun (kind : V) => eq kind (lit 0x1c) (
+  read64 frame (lit 0x50) (fun (raw : V) =>
+  let cmd := narrow raw;
+  let known := FcParameters V R lit ret eq plus wrap band bor read64 write64
+    lookup same copy buf ns mem mode normal sticky frame d cmd;
+  eq cmd z known (eq cmd (lit 0x1) known (eq cmd (lit 0x5) known
+    (eq cmd (lit 0x6) known (err (lit 0x5f))))))) bad))))
+
+theorem FcCreateChecked : FcCreateLaw :=
+  fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (bor : V -> V -> V) (store : V -> V -> V -> R -> R)
+    (d off state bit z phase key value aux : V) (busy invalid ok : R) (P : R -> Prop) =>
+  let yes := fun (x : V) => forall (a b : R), P a -> P (eq x z a b);
+  let no := fun (x : V) => forall (a b : R), P b -> P (eq x z a b);
+  let seal := store d off (bor state bit) ok;
+  let run := FcPhase V R eq bor store d off state bit z phase key value aux busy invalid ok;
+  fun (G : Prop) (join :
+    (no phase -> P busy -> P run) ->
+    (yes phase -> no key -> P invalid -> P run) ->
+    (yes phase -> yes key -> no value -> P invalid -> P run) ->
+    (yes phase -> yes key -> yes value -> no aux -> P invalid -> P run) ->
+    (yes phase -> yes key -> yes value -> yes aux -> P seal -> P run) -> G) =>
+  let a := eq aux z seal invalid;
+  let v := eq value z a invalid;
+  let k := eq key z v invalid;
+  join
+    (fun (b : no phase) (h : P busy) => b k busy h)
+    (fun (o : yes phase) (b : no key) (h : P invalid) => o k busy (b v invalid h))
+    (fun (o : yes phase) (i : yes key) (b : no value) (h : P invalid) => o k busy (i v invalid (b a invalid h)))
+    (fun (o : yes phase) (i : yes key) (j : yes value) (b : no aux) (h : P invalid) => o k busy (i v invalid (j a invalid (b seal invalid h))))
+    (fun (o : yes phase) (i : yes key) (j : yes value) (b : yes aux) (h : P seal) => o k busy (i v invalid (j a invalid (b seal invalid h))))

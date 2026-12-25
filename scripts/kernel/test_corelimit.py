@@ -94,12 +94,67 @@ int main(int argc, char **argv) {
 '''
 
 
-class CoreLimit(unittest.TestCase):
+class LimitFrames:
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.cwd = Path(tmp.name)
 
+    def check_repinned(self, family, cases):
+        for path in HERE.glob('*.form'):
+            shutil.copyfile(path, self.cwd / path.name)
+        frame = self.cwd / 'frame'
+        profile = self.cwd / 'Architecture.form'
+        pinned = profile.read_bytes()
+
+        def check():
+            return subprocess.run([FORM, '--proof-frame', 'Platform.form', frame],
+                                  cwd=self.cwd, capture_output=True, timeout=600)
+
+        initial = check()
+        self.assertEqual(initial.returncode, 0, initial.stderr)
+        good = frame.read_bytes()
+        self.assertTrue(good)
+        for segment, law, body, plan in cases:
+            with self.subTest(guard=body[0]):
+                profile.write_bytes(pinned)
+                shutil.copyfile(HERE / 'PlatformFlow.form', self.cwd / 'PlatformFlow.form')
+                for module, changes, failure in (
+                    ('Platform', body, 'ArchFlow_platform' + segment),
+                    ('PlatformFlow', plan, family + law + 'Checked'),
+                ):
+                    source = HERE / (module + '.form')
+                    text = source.read_text()
+                    if module == 'Platform':
+                        proc = segment.split('_')[0]
+                        pattern = rf'^proc platform{proc} .*?^end$'
+                    else:
+                        suffix = {'Route': 'Routes', 'Owner': 'Plan', 'Pair': 'Input'}[law]
+                        pattern = rf'^def {family}{suffix} .*?(?=^\S|\Z)'
+                    matches = list(re.finditer(pattern, text, re.M | re.S))
+                    self.assertEqual(len(matches), 1, pattern)
+                    match = matches[0]
+                    self.assertEqual(match[0].count(changes[0]), 1, changes)
+                    (self.cwd / source.name).write_text(
+                        text[:match.start()] + match[0].replace(*changes) + text[match.end():])
+                    stale = check()
+                    self.assertEqual(stale.returncode, 1)
+                    digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n',
+                                          stale.stderr)
+                    self.assertIsNotNone(digest, stale.stderr)
+                    self.assertEqual(frame.read_bytes(), good)
+                    updated, count = re.subn(rb'(?m)^module Platform [0-9a-f]{64}$',
+                                             b'module Platform ' + digest[1], pinned)
+                    self.assertEqual(count, 1)
+                    profile.write_bytes(updated)
+                    rejected = check()
+                    self.assertEqual(rejected.returncode, 1, rejected.stderr)
+                    self.assertEqual(rejected.stderr.decode(),
+                                     f'declaration {failure} failed type checking\n')
+                    self.assertEqual(frame.read_bytes(), good)
+
+
+class CoreLimit(LimitFrames, unittest.TestCase):
     def reference(self):
         binary = self.cwd / 'corelimit'
         subprocess.run(['cc', '-O2', '-Wall', '-Werror', '-pthread', '-x', 'c', '-', '-o', binary],
@@ -133,25 +188,11 @@ class CoreLimit(unittest.TestCase):
                                       b'\nForm Kernel: exit 0x0 \n'), result.stderr)
 
     def test_repinned(self):
-        for path in HERE.glob('*.form'):
-            shutil.copyfile(path, self.cwd / path.name)
-        frame = self.cwd / 'frame'
-        profile = self.cwd / 'Architecture.form'
-        pinned = profile.read_bytes()
-
-        def check():
-            return subprocess.run([FORM, '--proof-frame', 'Platform.form', frame],
-                                  cwd=self.cwd, capture_output=True, timeout=600)
-
-        initial = check()
-        self.assertEqual(initial.returncode, 0, initial.stderr)
-        good = frame.read_bytes()
-        self.assertTrue(good)
-        for segment, law, body, plan in (
+        self.check_repinned('Core', (
             ('Call_rest', 'Route', ('platformCore 0 0 b', 'platformCore 0 b 0'),
              ('core z z b', 'core z b z')),
             ('Call_rest', 'Route', ('if id == 4 goto coreSet', 'if id == 5 goto coreSet'),
-             ('eq ident (lit 0x4) (core z b z', 'eq ident (lit 0x5) (core z b z')),
+             ('eq ident (lit PlatformHex4) (core z b z', 'eq ident (lit 0x5) (core z b z')),
             ('Call_rest', 'Route', ('platformCore id c d', 'platformCore 0 c d'),
              ('core ident c d', 'core z c d')),
             ('Core', 'Owner', ('leader = load64 task 16', 'leader = load64 task 8'),
@@ -173,37 +214,11 @@ class CoreLimit(unittest.TestCase):
             ('Core_input', 'Pair', ('store64 leader 1 CoreBank_valid', 'store64 leader 0 CoreBank_valid'),
              ('write64 g (lit 0x5d0) one', 'write64 g (lit 0x5d0) z')),
             ('Core_input', 'Pair', ('store64 dst oldHard 8', 'store64 dst oldSoft 8'),
-             ('write64 dst (lit 0x8) cap (ret z)', 'write64 dst (lit 0x8) lo (ret z)')),
+             ('write64 dst (lit PlatformHex8) cap (ret z)', 'write64 dst (lit PlatformHex8) lo (ret z)')),
             ('Core_input', 'Pair', ('userOk dst 16 1\nif ok == 0 goto fault\nstore64 dst oldSoft',
                                     'userOk dst 16 0\nif ok == 0 goto fault\nstore64 dst oldSoft'),
              ('probe dst pair one (fun (w', 'probe dst pair z (fun (w')),
-        ):
-            with self.subTest(guard=body[0]):
-                profile.write_bytes(pinned)
-                shutil.copyfile(HERE / 'PlatformFlow.form', self.cwd / 'PlatformFlow.form')
-                for module, changes, failure in (
-                    ('Platform', body, 'ArchFlow_platform' + segment),
-                    ('PlatformFlow', plan, 'Core' + law + 'Checked'),
-                ):
-                    source = HERE / (module + '.form')
-                    text = source.read_text()
-                    self.assertEqual(text.count(changes[0]), 1)
-                    (self.cwd / source.name).write_text(text.replace(*changes))
-                    stale = check()
-                    self.assertEqual(stale.returncode, 1)
-                    digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n',
-                                          stale.stderr)
-                    self.assertIsNotNone(digest, stale.stderr)
-                    self.assertEqual(frame.read_bytes(), good)
-                    updated, count = re.subn(rb'(?m)^module Platform [0-9a-f]{64}$',
-                                             b'module Platform ' + digest[1], pinned)
-                    self.assertEqual(count, 1)
-                    profile.write_bytes(updated)
-                    rejected = check()
-                    self.assertEqual(rejected.returncode, 1, rejected.stderr)
-                    self.assertEqual(rejected.stderr.decode(),
-                                     f'declaration {failure} failed type checking\n')
-                    self.assertEqual(frame.read_bytes(), good)
+        ))
 
 
 if __name__ == '__main__':

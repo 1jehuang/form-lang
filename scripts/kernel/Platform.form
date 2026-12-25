@@ -1,3 +1,4 @@
+import FileLimitLaw
 import PinLimitFlow
 import CoreLimitLaw
 import SchedulerLaw
@@ -382,8 +383,12 @@ return value
 setlimit:
 if b == 0 goto fault
 if id == 4 goto coreSet
+if id == 7 goto filesSet
 if id == 8 goto memSet
 value = call platformLimit id b 0
+return value
+filesSet:
+value = call platformFiles 0 b 0
 return value
 memSet:
 value = call platformMem 0 b 0
@@ -395,14 +400,21 @@ getlimit:
 d = b
 if d == 0 goto fault
 if id == 4 goto coreGet
+if id == 7 goto filesGet
 if id == 8 goto memGet
 c = 0
 goto query
+filesGet:
+value = call platformFiles 0 0 b
+return value
 memGet:
 value = call platformMem 0 0 b
 return value
 coreGet:
 value = call platformCore 0 0 b
+return value
+filesPr:
+value = call platformFiles id c d
 return value
 memPr:
 value = call platformMem id c d
@@ -413,6 +425,7 @@ return value
 prlimit:
 value = b & 0xffffffff
 if value == 4 goto corePr
+if value == 7 goto filesPr
 if value == 8 goto memPr
 if id == 0 goto current
 value = call taskPid
@@ -426,7 +439,6 @@ c = 0
 query:
 if id == 3 goto limit
 if id == 6 goto limit
-if id == 7 goto limit
 limits:
 value = call platformLimit id c d
 return value
@@ -685,6 +697,56 @@ return x
 unsupported:
 x = 0 -% 95
 return x
+end
+
+# The descriptor limit pair occupies the copied leader gap [1072,1080).
+# Zero initial validity means 256/256. A valid zero soft limit is distinct.
+proc platformFiles who src dst
+local task leader uid oldSoft oldHard set soft hard ok err
+task = call identityTask who
+if task == 0 goto missing
+leader = load64 task 16
+uid = call imageUid
+oldSoft = load16 leader FilesBank_soft
+oldHard = load16 leader FilesBank_hard
+set = load32 leader FilesBank_valid
+if set != 0 goto input
+oldSoft = 256
+oldHard = 256
+input:
+if src == 0 goto output
+ok = call userOk src 16 0
+if ok == 0 goto fault
+soft = load64 src
+hard = load64 src 8
+if soft > hard goto invalid
+if hard > 256 goto denied
+if uid == 0 goto commit
+if hard > oldHard goto denied
+commit:
+store16 leader soft FilesBank_soft
+store16 leader hard FilesBank_hard
+store32 leader 1 FilesBank_valid
+output:
+if dst == 0 goto done
+ok = call userOk dst 16 1
+if ok == 0 goto fault
+store64 dst oldSoft
+store64 dst oldHard 8
+done:
+return 0
+missing:
+err = 0 -% 3
+return err
+fault:
+err = 0 -% 14
+return err
+invalid:
+err = 0 -% 22
+return err
+denied:
+err = 0 -% 1
+return err
 end
 
 # Group leader +1216..1471 is procCapture. The following three words

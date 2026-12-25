@@ -1,0 +1,214 @@
+import Words
+
+# Exactly the returned descriptor (or a zero attach result) may precede the
+# monotone transition. The failure branch contains no descriptor write.
+def FcCommit (V R : Type1) (ok : R -> R -> R)
+    (bor : V -> V -> V) (store : V -> V -> V -> R -> R)
+    (d off state bit : V) (finish : R) : R :=
+  ok (store d off (bor state bit) finish) finish
+
+def FcCommitLaw : Prop :=
+  forall (V R : Type1) (ok : R -> R -> R)
+    (bor : V -> V -> V) (store : V -> V -> V -> R -> R)
+    (d off state bit : V) (finish : R) (P : R -> Prop),
+  let run := FcCommit V R ok bor store d off state bit finish;
+  let changed := store d off (bor state bit) finish;
+  forall (G : Prop) (join :
+    ((forall (a b : R), P a -> P (ok a b)) -> P changed -> P run) ->
+    ((forall (a b : R), P b -> P (ok a b)) -> P finish -> P run) -> G), G
+
+theorem FcCommitChecked : FcCommitLaw :=
+  fun (V R : Type1) (ok : R -> R -> R)
+    (bor : V -> V -> V) (store : V -> V -> V -> R -> R)
+    (d off state bit : V) (finish : R) (P : R -> Prop) =>
+  let run := FcCommit V R ok bor store d off state bit finish;
+  let changed := store d off (bor state bit) finish;
+  fun (G : Prop) (join :
+    ((forall (a b : R), P a -> P (ok a b)) -> P changed -> P run) ->
+    ((forall (a b : R), P b -> P (ok a b)) -> P finish -> P run) -> G) =>
+  join (fun (take : forall (a b : R), P a -> P (ok a b)) => take changed finish)
+       (fun (skip : forall (a b : R), P b -> P (ok a b)) => skip changed finish)
+
+# Demand a raw boot and guest UID zero before entering *any* operation.
+def FcGate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (wrap : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (owner : (V -> R) -> R)
+    (arena : V) (run : R) : R :=
+  let z := lit 0x0;
+  read arena (lit 0x48) (fun (raw : V) => eq raw (lit 0x1)
+    (owner (fun (uid : V) => eq uid z run (ret (wrap z (lit 0x1)))))
+    (ret (wrap z (lit 0x26))))
+
+def FcGateLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (wrap : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (owner : (V -> R) -> R)
+    (arena : V) (run : R) (P : R -> Prop),
+  let z := lit 0x0;
+  forall (pread : forall (k : V -> R),
+    (forall (x : V), P (k x)) -> P (read arena (lit 0x48) k))
+    (puid : forall (k : V -> R), (forall (u : V), P (k u)) -> P (owner k))
+    (branch : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (live : P run) (denied : P (ret (wrap z (lit 0x1))))
+    (absent : P (ret (wrap z (lit 0x26)))),
+  P (FcGate V R lit ret eq wrap read owner arena run)
+
+theorem FcGateChecked : FcGateLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (wrap : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (owner : (V -> R) -> R)
+    (arena : V) (run : R) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let deny := ret (wrap z (lit 0x1));
+  let stop := ret (wrap z (lit 0x26));
+  let check := fun (u : V) => eq u z run deny;
+  fun (pread : forall (k : V -> R),
+    (forall (x : V), P (k x)) -> P (read arena (lit 0x48) k))
+    (puid : forall (k : V -> R), (forall (u : V), P (k u)) -> P (owner k))
+    (branch : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (live : P run) (denied : P deny) (absent : P stop) =>
+  let root := puid check (fun (u : V) => branch u z run deny live denied);
+  pread (fun (x : V) => eq x (lit 0x1) (owner check) stop)
+        (fun (x : V) => branch x (lit 0x1) (owner check) stop root absent)
+
+def FcEntryPlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (begin mount move configure : V -> (V -> R) -> R)
+    (owner : (V -> R) -> R) (arena frame op : V) : R :=
+  let absent := ret (wrap (lit 0x0) (lit 0x26));
+  let transfer := eq op (lit 0x1ad) (move frame ret) absent;
+  let create := eq op (lit 0x1b0) (mount frame ret) transfer;
+  let set := eq op (lit 0x1af) (configure frame ret) create;
+  FcGate V R lit ret eq wrap read64 owner arena (eq op (lit 0x1ae) (begin frame ret) set)
+
+def FcIssuePlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (free : V -> (V -> R) -> R) (install : V -> V -> V -> V -> (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R) (flags kind state : V) : R :=
+  let z := lit 0x0;
+  let limit := lit 0x100;
+  let publish := fun (n : V) =>
+    lookup n (fun (d : V) => eq d z (ret (wrap z (lit 0x9)))
+      (write64 d (lit 0x8) state (ret n)));
+  free z (fun (n : V) => lt n limit
+    (install n z flags kind (fun (result : V) => lt result limit (publish result) (ret result)))
+    (ret n))
+
+def FcBeginPlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (issue : V -> V -> V -> (V -> R) -> R)
+    (same : V -> V -> (V -> R) -> R) (text : V -> V -> V -> (V -> R) -> R)
+    (buf procName tmpName sysName unifiedName frame : V) : R :=
+  let z := lit 0x0;
+  let fail := fun (err : V) => ret (wrap z err);
+  read64 frame (lit 0x50) (fun (arg : V) =>
+    let clo := band arg (lit 0xffffffff);
+    let flags := bor (shl clo (lit 0x13)) (lit 0x2);
+    let tryName := fun (name kind : V) (next : R) =>
+      same buf name (fun (ok : V) => eq ok z next (issue flags (lit 0x1c) kind ret));
+    let unified := tryName unifiedName (lit 0x6) (fail (lit 0x13));
+    let sys := tryName sysName (lit 0x5) unified;
+    let tmp := tryName tmpName (lit 0x4) sys;
+    lt (lit 0x1) clo (fail (lit 0x16))
+      (read64 frame (lit 0x48) (fun (p : V) =>
+        text p buf (lit 0x1000) (fun (n : V) =>
+          eq n z (fail (lit 0xe)) (tryName procName (lit 0x1) tmp)))))
+
+def FcMountPlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (issue : V -> V -> V -> (V -> R) -> R) (lookup : V -> (V -> R) -> R)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let missing := ret (wrap z (lit 0x9));
+  let busy := ret (wrap z (lit 0x10));
+  let narrow := fun (arg : V) => band arg (lit 0xffffffff);
+  let spawn := fun (clo attr d state : V) =>
+    let flags := bor (shl clo (lit 0x13)) (lit 0x200000);
+    let payload := bor (shl attr (lit 0x10)) state;
+    issue flags (lit 0x1d) payload (fun (n : V) =>
+      FcCommit V R (lt n (lit 0x100)) bor write64 d (lit 0x8) state (lit 0x200) (ret n));
+  let open := fun (clo attr fd : V) => lookup fd (fun (d : V) => eq d z missing (
+    read64 d (lit 0x18) (fun (kind : V) => eq kind (lit 0x1c) (
+      read64 d (lit 0x8) (fun (state : V) =>
+        eq (band state (lit 0x300)) (lit 0x100) (spawn clo attr d state) busy)) invalid)));
+  read64 frame (lit 0x50) (fun (f : V) => lt (lit 0x1) (narrow f) invalid (
+    read64 frame (lit 0x58) (fun (a : V) => lt (lit 0xf) (narrow a) invalid (
+      read64 frame (lit 0x48) (open (narrow f) (narrow a))))))
+
+# One continuation consumes the validated type, independent of which
+# path selected it. No per-type copy of the installer is needed.
+def FcType (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (kind procName tmpName sysName unifiedName : V) (check : V -> R) (invalid : R) : R :=
+  eq kind (lit 0x1) (check procName) (eq kind (lit 0x4) (check tmpName)
+    (eq kind (lit 0x5) (check sysName) (eq kind (lit 0x6) (check unifiedName) invalid)))
+
+def FcPlacePlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inherit : V -> (V -> R) -> R) (classify : V -> V -> (V -> R) -> R)
+    (install options : V -> V -> V -> (V -> R) -> R)
+    (procName tmpName sysName unifiedName path state : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let flags := shr state (lit 0x10);
+  let next := fun (run : R) (r : V) => eq r z run (ret r);
+  let installOn := fun (dev : V) =>
+    let done := inherit (plus dev (lit 0x1)) ret;
+    let mount := install path dev flags (next done);
+    options dev flags z (next mount);
+  let place := fun (dev : V) =>
+    let mount := installOn dev;
+    let mode := band state (lit 0xc0);
+    let regular := eq dev (lit 0x4) mount invalid;
+    let sticky := eq dev (lit 0x3) mount invalid;
+    eq dev z invalid (eq mode z mount (eq mode (lit 0x40) regular sticky));
+  let check := fun (name : V) => classify path name place;
+  FcType V R lit eq (band state (lit 0xf)) procName tmpName sysName unifiedName check invalid
+
+def FcMovePlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (place : V -> V -> (V -> R) -> R) (lookup resolve : V -> (V -> R) -> R)
+    (pathAt : V -> V -> V -> (V -> R) -> R) (target : V -> (V -> R) -> R)
+    (text : V -> V -> V -> (V -> R) -> R) (buf ns frame : V) : R :=
+  let z := lit 0x0;
+  let cwd := lit 0xffffff9c;
+  let fail := fun (err : V) => ret (wrap z err);
+  let invalid := fail (lit 0x16);
+  let absent := fail (lit 0x2);
+  let install := fun (d state path : V) => place path state (fun (r : V) =>
+    FcCommit V R (eq r z) bor write64 d (lit 0x8) state (lit 0x400) (ret r));
+  let check := fun (d state path : V) => eq path z absent (
+    resolve path (fun (node : V) => eq node z absent (
+      read64 node (lit 0x8) (fun (data : V) => eq data z (install d state path) (fail (lit 0x14))))));
+  let destination := fun (d state : V) => read64 frame (lit 0x28) (fun (p : V) =>
+    pathAt cwd p z (fun (path : V) => read64 ns (lit 0x40) (fun (reason : V) =>
+      eq path z (fail reason) (target path (check d state)))));
+  let empty := fun (d state : V) => read64 frame (lit 0x50) (fun (p : V) =>
+    text p buf (lit 0x1000) (fun (n : V) => eq n z (fail (lit 0xe))
+      (eq n (lit 0x1) (destination d state) invalid)));
+  let handle := fun (d : V) => eq d z (fail (lit 0x9)) (
+    read64 d (lit 0x18) (fun (kind : V) => eq kind (lit 0x1d) (
+      read64 d (lit 0x8) (fun (state : V) => eq (band state (lit 0x700))
+        (lit 0x100) (empty d state) (fail (lit 0x10)))) invalid));
+  let source := read64 frame (lit 0x48) (fun (fd : V) => lookup fd handle);
+  let narrow := fun (arg : V) => band arg (lit 0xffffffff);
+  read64 frame (lit 0x38) (fun (flags : V) => eq (narrow flags) (lit 0x4) (
+    read64 frame (lit 0x58) (fun (dir : V) => eq (narrow dir) cwd source invalid)) invalid)

@@ -677,15 +677,16 @@ def CPTagLaw : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (inspect : V -> V -> (V -> R) -> R)
-    (numeric boot event : V -> (V -> R) -> R)
+    (numeric files boot event : V -> (V -> R) -> R)
     (node : V)
     (S : R -> Prop) (Absent : Prop)
     (first : forall (k : V -> R), (forall (p : V), S (k p)) -> S (boot node k))
     (miss : forall (p : V) (a : R), (Absent -> S a) -> S (eq p (lit PFW0) a (ret p)))
+    (stats : forall (k : V -> R), Absent -> (forall (x : V), S (k x)) -> S (files node k))
     (cell : forall (k : V -> R), Absent -> (forall (tag : V), S (k tag)) -> S (inspect node (lit PFW0) k))
     (pid : forall (k : V -> R), Absent -> (forall (x : V), S (k x)) -> S (numeric node k))
     (fallback : Absent -> S (event node (fun (x : V) => ret x))),
-  S (CPTag V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 inspect numeric boot event node)
+  S (CPTag V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 inspect numeric files boot event node)
 
 theorem CPTagChecked : CPTagLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -694,11 +695,12 @@ theorem CPTagChecked : CPTagLaw :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (inspect : V -> V -> (V -> R) -> R)
-    (numeric boot event : V -> (V -> R) -> R)
+    (numeric files boot event : V -> (V -> R) -> R)
     (node : V)
     (S : R -> Prop) (Absent : Prop)
     (first : forall (k : V -> R), (forall (p : V), S (k p)) -> S (boot node k))
     (miss : forall (p : V) (a : R), (Absent -> S a) -> S (eq p (lit PFW0) a (ret p)))
+    (stats : forall (k : V -> R), Absent -> (forall (x : V), S (k x)) -> S (files node k))
     (cell : forall (k : V -> R), Absent -> (forall (tag : V), S (k tag)) -> S (inspect node (lit PFW0) k))
     (pid : forall (k : V -> R), Absent -> (forall (x : V), S (k x)) -> S (numeric node k))
     (fallback : Absent -> S (event node (fun (x : V) => ret x))) =>
@@ -707,8 +709,11 @@ theorem CPTagChecked : CPTagLaw :=
     let last := numeric node choose;
     let second := fun (t : V) => eq t (lit PFW0) last (ret t);
     let cells := inspect node (lit PFW0) second;
-    first (fun (p : V) => eq p (lit PFW0) cells (ret p)) (fun (p : V) =>
-      miss p cells (fun (no : Absent) => cell second no (fun (t : V) => miss t last (fun (a : Absent) => pid choose a (fun (x : V) => miss x tail fallback)))))
+    let classify := fun (f : V) => eq f (lit PFW0) cells (ret f);
+    let fs := files node classify;
+    first (fun (p : V) => eq p (lit PFW0) fs (ret p)) (fun (p : V) =>
+      miss p fs (fun (m : Absent) => stats classify m (fun (f : V) =>
+      miss f cells (fun (no : Absent) => cell second no (fun (t : V) => miss t last (fun (a : Absent) => pid choose a (fun (x : V) => miss x tail fallback)))))))
 
 def CPNodeLaw : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -719,10 +724,11 @@ def CPNodeLaw : Prop :=
     (inspect : V -> V -> (V -> R) -> R)
     (leader : V -> (V -> R) -> R)
     (view status : V -> V -> V -> (V -> R) -> R)
-    (base : V -> V -> (V -> R) -> R)
+    (files base : V -> V -> (V -> R) -> R)
     (event : V -> (V -> R) -> R)
     (h tag node : V)
     (S : R -> Prop) (Extra : Prop) (File : Prop) (Key : V -> Prop)
+    (capacity : forall (r : R), S r -> S (lt tag (lit 0x80000100) r (files h tag (fun (x : V) => ret x))))
     (split : forall (a b : R), S a -> S b -> S (eq tag (lit PFHex17) a b))
     (route : forall (r : R), S r -> S (eq tag (lit PFHex6) (event h (fun (x : V) => ret x)) r))
     (findInit : forall (k : V -> R), (forall (t : V), S (k t)) -> S (leader (lit PFWord1) k))
@@ -737,7 +743,7 @@ def CPNodeLaw : Prop :=
     (guard : forall (key : V) (r : R), (Key key -> S r) ->
       S (eq key (lit PFHexffffffffffffffff) (ret (lit PFW0)) r))
     (render : forall (key : V), File -> Key key -> S (view h tag key (fun (x : V) => ret x))),
-  S (CPNode V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 inspect leader view status base event h tag node)
+  S (CPNode V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 inspect leader view status files base event h tag node)
 
 theorem CPNodeChecked : CPNodeLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -748,10 +754,11 @@ theorem CPNodeChecked : CPNodeLaw :=
     (inspect : V -> V -> (V -> R) -> R)
     (leader : V -> (V -> R) -> R)
     (view status : V -> V -> V -> (V -> R) -> R)
-    (base : V -> V -> (V -> R) -> R)
+    (files base : V -> V -> (V -> R) -> R)
     (event : V -> (V -> R) -> R)
     (h tag node : V)
     (S : R -> Prop) (Extra : Prop) (File : Prop) (Key : V -> Prop)
+    (capacity : forall (r : R), S r -> S (lt tag (lit 0x80000100) r (files h tag (fun (x : V) => ret x))))
     (split : forall (a b : R), S a -> S b -> S (eq tag (lit PFHex17) a b))
     (route : forall (r : R), S r -> S (eq tag (lit PFHex6) (event h (fun (x : V) => ret x)) r))
     (findInit : forall (k : V -> R), (forall (t : V), S (k t)) -> S (leader (lit PFWord1) k))
@@ -773,12 +780,13 @@ theorem CPNodeChecked : CPNodeLaw :=
     let find := inspect node (lit PFWord1) check;
     let init := fun (t : V) => eq t (lit PFW0) (ret (lit PFW0)) (status h t t done);
     let rest := lt tag (lit PFHex18) empty (lt tag (lit PFHex20) find empty);
-    route (eq tag (lit PFHex17) (leader (lit PFWord1) init) (lt tag (lit PFHex14) (base h tag done) rest))
+    let shared := eq tag (lit PFHex17) (leader (lit PFWord1) init) (lt tag (lit PFHex14) (base h tag done) rest);
+    capacity (eq tag (lit PFHex6) (event h done) shared) (route shared
     (split (leader (lit PFWord1) init) (lt tag (lit PFHex14) (base h tag done) rest)
       (findInit init (fun (t : V) => alive t (status h t t done) (report t)))
       (legacy (lt tag (lit PFHex18) empty (lt tag (lit PFHex20) find empty)) (fun (extra : Extra) =>
       range find extra (fun (file : File) => lookup check file (fun (id : V) =>
-        guard id (use id) (render id file))))))
+        guard id (use id) (render id file)))))))
 
 def CPPushLaw : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)

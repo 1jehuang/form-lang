@@ -1,4 +1,5 @@
 import ProcSystemLaw
+import ProcFilesLaw
 
 system implements Architecture
 # Serialized scheduler, interrupts masked outside kIdle. Charge only PIT
@@ -118,6 +119,54 @@ p = addr platformVersion
 line:
 ok = call procText out p
 finish:
+if ok == 0 goto fail
+ok = call procByte out 10
+return ok
+fail:
+return 0
+end
+
+# fdStore[4096,14336) holds 256 shared open-file descriptions. Count
+# nonzero refs once, regardless of dup or fork. Include this pending
+# open: procFile publishes the bytes only after fdInstall succeeds.
+proc procFilesUsed
+local p left used refs
+p = addr fdStore
+p = p + 4096
+left = 256
+used = 1
+scan:
+if left == 0 goto done
+refs = load64 p 32
+if refs == 0 goto advance
+used = used + 1
+advance:
+p = p + 40
+left = left - 1
+goto scan
+done:
+return used
+end
+
+# file-max and nr_open are both bounded by FD_MAX, not the current
+# process's soft limit. The readonly file-nr snapshot has three columns:
+# allocated, zero unused reservations, description capacity.
+proc procFilesRead out tag
+local ok n
+if tag == 0x80000100 goto maximum
+if tag == 0x80000101 goto maximum
+if tag != 0x80000102 goto fail
+n = call procFilesUsed
+ok = call procNumber out n
+if ok == 0 goto fail
+ok = call procByte out 9
+if ok == 0 goto fail
+ok = call procByte out 48
+if ok == 0 goto fail
+ok = call procByte out 9
+if ok == 0 goto fail
+maximum:
+ok = call procNumber out 256
 if ok == 0 goto fail
 ok = call procByte out 10
 return ok

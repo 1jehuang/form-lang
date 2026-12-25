@@ -80,10 +80,28 @@ done:
 return p
 end
 
+# Existing descriptors stay visible. Only new allocations consult the leader.
+proc fdCeiling
+local t leader valid soft
+t = call taskSelf
+if t == 0 goto fallback
+leader = load64 t 16
+if leader == 0 goto fallback
+valid = load32 leader 1072
+if valid == 0 goto fallback
+soft = load16 leader 1076
+if soft >= FD_MAX goto fallback
+return soft
+fallback:
+soft = FD_MAX
+return soft
+end
+
 proc fdFree num
-local p
+local p limit
+limit = call fdCeiling
 again:
-if num >= FD_MAX goto full
+if num >= limit goto full
 p = call fdLookup num
 if p == 0 goto done
 num = num + 1
@@ -121,6 +139,8 @@ if kind == 24 goto postClose
 if kind == 25 goto nlClose
 if kind == 16 goto udpClose
 # Keyboard or fb0 cursor is not an event object.
+if kind == 28 goto done
+if kind == 29 goto done
 if kind == 27 goto done
 if kind == 26 goto done
 if kind == 17 goto done
@@ -540,7 +560,7 @@ return result
 end
 
 proc fdControl num desc op arg value
-local slot flags bits clo target err
+local slot flags bits clo target err limit
 arg = arg & 0xffffffff
 clo = 0
 if op == 32 goto duplicate
@@ -603,19 +623,22 @@ if value == 0 goto replace
 if value != FD_CLO goto invalid
 clo = 1
 replace:
-if arg >= FD_MAX goto bad
+limit = call fdCeiling
+if arg >= limit goto bad
 target = arg
 goto assign
 same:
 return num
 duplicate:
 value = 0
-goto minimum
+goto allocate
 minimumClo:
 clo = 1
 minimum:
 value = value & 0xffffffff
-if value >= FD_MAX goto invalid
+limit = call fdCeiling
+if value >= limit goto invalid
+allocate:
 target = call fdFree value
 if target >= FD_MAX goto full
 assign:
@@ -851,6 +874,8 @@ return result
 seek:
 # Linux signalfd and inotify noop_llseek never expose private state.
 # fb0 has a canonical zero-size node and an ordinary cursor.
+if kind == 28 goto pipe
+if kind == 29 goto pipe
 if kind == 27 goto pipe
 if kind == 26 goto fileSeek
 if kind == 22 goto procSeek
@@ -898,6 +923,8 @@ b = b & 0xffffffff
 if b == 0x5421 goto nonblocking
 if b == 0x5450 goto closeOnExec
 if b == 0x5451 goto closeOnExec
+if kind == 28 goto notty
+if kind == 29 goto notty
 if kind == 27 goto keyboard
 if kind == 26 goto framebuffer
 if b == 0x80086601 goto inodeFlags

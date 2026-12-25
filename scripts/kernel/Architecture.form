@@ -123,7 +123,7 @@ law loaderName : At Loader_name 64
 law moduleStart : At Initial_start 0
 law moduleLimit : At Initial_limit 4
 law moduleSize : At Initial_size 16
-module Linux 52bc96947f3d79f7897ed1c88244104de3e4c098482f7d24c5a017f95933bac3
+module Linux bf090e888c108d0a15607e0e2236548e2a2e737872ec3f6b533415b96ff42f33
 proc Gate 1 r-a--/r-a--
 flow Gate P_Gate Gate_Table
 law DispatchLaw : LDE
@@ -144,6 +144,10 @@ law RouteWrite : Gate_At Gate_K1 1 Gate_fdCall
 law RouteGetPid : Gate_At Gate_K39 39 Gate_pid
 law RouteMount : Gate_At Gate_K165 165 Gate_storageCall
 law RouteUmount2 : Gate_At Gate_K166 166 Gate_storageCall
+law RouteMoveMount : Gate_At Gate_K429 429 Gate_storageCall
+law RouteFsopen : Gate_At Gate_K430 430 Gate_storageCall
+law RouteFsconfig : Gate_At Gate_K431 431 Gate_storageCall
+law RouteFsmount : Gate_At Gate_K432 432 Gate_storageCall
 law RouteGetTid : Gate_At Gate_K186 186 Gate_tid
 law RouteExit : Gate_At Gate_K60 60 Gate_exit
 law RouteExitGroup : Gate_At Gate_K231 231 Gate_exit
@@ -566,7 +570,7 @@ law StatDeviceGuardChecked : StatDeviceGuard
 proc statRdev 3 r-a--/r-a-- ptyDev
 flow statRdev PSR3 fdNullPath fdZeroPath fdFullPath fdBlockingRandom fdRandomPath
 law StatDeviceNumberChecked : LSDN
-module Fd 888c784637ce85326f3b8edff130261d21d7e2d38e0d9a545cc64b941855baf9
+module Fd 1ff168aee52dbbbc56c8bffabde891beb881d755a1771f088a9c8c3533467f8c
 proc WireChannel 1 -----/-----
 flow WireChannel PWC
 proc PayloadChannel 1 -----/-----
@@ -581,9 +585,11 @@ proc fdData 1 r----/r-a-- fdEntry
 flow fdData PFD
 proc fdSize 1 r----/r-a-- fdEntry
 flow fdSize PFS2
-proc fdFree 1 -----/r-a-- fdLookup
+proc fdCeiling 0 r----/r-a-- taskSelf
+flow fdCeiling NoFileCeiling
+proc fdFree 1 -----/r-a-- fdCeiling fdLookup
 flow fdFree PFF
-cut fdFree again JFFa num
+cut fdFree again JFFa num limit
 proc fdDrop 1 rw---/rwadm bvMark eventClose eventForget fifoClose flockDrop localClose loopClose mqClose nlClose pdClose pipeClose postClose procClose ptyClose ringClose sdClose timerClose udpClose watchClose watchEvent
 flow fdDrop PFD2
 proc fdInherit 1 rw---/rw---
@@ -613,7 +619,7 @@ cut fdIO bounds P_fdIO_bounds desc op buf count pos writing
 cut fdIO dispatch P_fdIO_dispatch desc op buf count pos writing kind limit
 cut fdIO check P_fdIO_check desc vec base len writing limit
 cut fdIO again P_fdIO_again desc vec len writing limit pos total
-proc fdControl 5 rw---/rwadm fdAssign fdFree fdSlot memSeals recordLock
+proc fdControl 5 rw---/rwadm fdAssign fdCeiling fdFree fdSlot memSeals recordLock
 flow fdControl PFC3
 proc fdMode 4 rwa--/rwadm bvOfd bvPath bvReadOnly fdEntry fsNode fsPath watchEvent
 flow fdMode PFM2 nsState
@@ -638,6 +644,7 @@ law FifoCountChecked : LFC3
 law FlagInstallChecked : LFI4
 law FlagControlChecked : FlagControl
 law PipeCapacityChecked : LPC5
+law NoFileRoutesChecked : NoFileRoutes
 law TtyDispatchChecked : LTD
 law pdDispatchChecked : PdDispatch
 law NoticeCloseChecked : LNC
@@ -650,7 +657,7 @@ law FileNoticeChecked : LFNO
 law FdWriteDenied : LFWR
 law FdResizeDenied : LFRR
 law LegacyZeroChecked : LLZ
-module Platform 790e24c1e29d633efd89e2bf0a118cf848244681c4edb63819cb0c9c82302539
+module Platform f15f7ceb4c418c18659cd8a74d4c184d7db91e51e66ec892423172fc6fb5bcf1
 law FixedPolicyChecked : LFP
 law ImmutableLimitChecked : LIL
 law OnlineMaskChecked : LOM
@@ -663,6 +670,8 @@ law BarrierRouteChecked : LBR2
 law CoreRouteChecked : LCR2
 law CoreOwnerChecked : LCO
 law CorePairChecked : LCP
+law FilesOwnerChecked : LFilesOwner
+law FilesPairChecked : LFilesPair
 proc platformBarrier 2 rw---/rwa-- cpuCount taskSelf
 flow platformBarrier PPB
 proc platformUname 1 --a--/rwadm kCopy kZero userOk
@@ -691,10 +700,13 @@ flow platformMem PMem
 proc platformCore 3 rw---/rwadm identityTask imageUid userOk
 flow platformCore CorePlan
 cut platformCore input CoreInput src dst leader uid oldSoft oldHard
+proc platformFiles 3 rw---/rwadm identityTask imageUid userOk
+flow platformFiles FilesPlan
+cut platformFiles input FilesInput src dst leader uid oldSoft oldHard
 proc platformLimit 3 rw---/rwadm taskBound userOk
 flow platformLimit PPL
 cut platformLimit compare JPLc src dst soft hard ceiling
-proc platformCall 1 rw-d-/rwadm cpuCount getEntropy identityGroup identityTask imageUid kAvailable kMemory kTicks kZero platformAttr platformBarrier platformClockAdjust platformClockSet platformCore platformLimit platformMem platformParam platformPin platformTune platformUname taskBound taskPid taskSelf taskTid userOk wallSeconds
+proc platformCall 1 rw-d-/rwadm cpuCount getEntropy identityGroup identityTask imageUid kAvailable kMemory kTicks kZero platformAttr platformBarrier platformClockAdjust platformClockSet platformCore platformFiles platformLimit platformMem platformParam platformPin platformTune platformUname taskBound taskPid taskSelf taskTid userOk wallSeconds
 flow platformCall PPC2
 cut platformCall rest JPCr frame nr a b
 cut platformCall reportMask JPC_reportMaskWithABI c
@@ -822,7 +834,7 @@ cut signalCall sized JSC3s frame s nr a b c
 cut signalCall getAction JSC3g s a b c p h flags rest mask
 cut signalCall copyByte JSC3c a b pending
 cut signalCall readStack JSC3r s a b base status len
-module Event 16a1b5d8867e20bbebd1ccb77635d969a5c19481d456f1c15da0bb48677f37b4
+module Event 34d601ba13f1db0627ae5c071c086e523b5f3c4422b6fa459c8c751d5ec8a1aa
 law ProbeDepthChecked : LPD2
 proc evCreate 3 rwa--/rwadm fdEntry fdFree fdInstall kAlloc kZero
 flow evCreate PEC evRecords
@@ -853,7 +865,7 @@ proc eventCall 1 rwad-/rwadm evCreate evCtl evMask evScan fdEntry fxTime kSleep 
 flow eventCall PEC4 sigState
 cut eventCall lookup JEC3l frame nr a b ticks
 cut eventCall done JEC3d frame r
-module Poll ed6c9b946fd6efe854196257b891223f00f2c3d7e6e440f9c3583221dd8f408c
+module Poll c45e1cbf4dc5dee18b57d1379f844e46297d2a37b94b640381d8810a8bd161c6
 proc fdReady 1 r-a--/rwadm burstBytes eventReady fifoReady flowReady keyReady localReady mqReady nlReady pdReady pipeReady postReady procEvent ptyReady ringReady sdReady timerReady udpReady watchReady
 flow fdReady PFR3 arena burstRecord
 proc fdPoll 1 r----/rwadm fdReady procEvent
@@ -1364,8 +1376,8 @@ law TFMark : LTFMark
 law TFReady : LTFReady
 law TFRead : LTFRead
 law TFScan : LTFScan
-module Storage c7e6e8b0864a51012ee2e240d83d8c27e771843966f431e65091e1428a0181a4
-proc storageCall 1 r-a--/rwadm bvOfd bvPath bvUmount fdLookup fsNode fsPath mtMount storageAdvice storageCache storageCopy storageSelf storageStats storageVectors
+module Storage 66abe2aa8d0912229bc15f08893d71e7f04d8b219ce3717c21a4e10ef22e2536
+proc storageCall 1 r-a--/rwadm bvOfd bvPath bvUmount fcCall fdLookup fsNode fsPath mtMount storageAdvice storageCache storageCopy storageSelf storageStats storageVectors
 flow storageCall PSC5 nsState
 proc storageSlot 2 -----/rwadm userOk
 flow storageSlot PSS3
@@ -2530,10 +2542,10 @@ flow procHex PPH procDigits
 cut procHex digit JPHd out value n
 law EmitSpan : LESB
 law EmitSingle : LESB2
-module ProcBoot 7976164b30afae0b9a85204c96bfa2659f8a6ee7b65cc851ccb0e3b839d7f3a4
+module ProcBoot 53c83bfee76ac6f04a8c6fc9d7c57e27b73f7c7621359a6f4b2cd4c89e57e632
 proc procBoot 0 -wa--/rwadm nsAdd nsDir procMountBoot
 flow procBoot PPB5 procNodes pbSys pbKernel pbCmdline pbEnviron pbAuxv pbComm pbStatus pbMaps pbStatm pbMeminfo pbUptime pbVersion pbHostname pbOstype pbOsrelease pbDomainname pbPidmax
-proc procMountBoot 0 rwa--/rwadm imageUid nsAdd nsDir procUuid
+proc procMountBoot 0 rwa--/rwadm imageUid nsAdd nsDir procFilesBoot procUuid
 flow procMountBoot PPMB procNodes pbMountinfo pbMounts pbFilesystems pbAlias pbTarget pbInit pbSelfCg pbInitCg pbBootArgs arena pbS pbM
 proc procUuid 0 rwa--/rwadm getEntropy nsAdd nsDir procPair
 flow procUuid PBUuid pbUuid pbRandom pbId
@@ -2541,6 +2553,11 @@ proc procPair 2 rwa--/rwa--
 flow procPair PBPair pbHex
 proc procTag 1 r-a--/r-a--
 flow procTag PPT4 procNodes
+proc procFilesBoot 0 -wa--/rwadm nsAdd nsDir
+flow procFilesBoot PBFilesBoot procNodes pbFsDir pbFileMax pbNrOpen pbFileNr
+proc procFilesTag 1 r-a--/r-a--
+flow procFilesTag PBFilesTag procNodes
+law PBFilesChecked : PBFilesTransfer
 law PBRegistrationChecked : LPBR
 law PBMembershipChecked : PBMembership
 module ProcWindow 3efb5d7aebbfd476c350fd5d11eb29f4a73fe5983f5cf5ac2139372157277e1e
@@ -2575,7 +2592,7 @@ law PiBounded : LPB3
 law PiSources : LPS6
 law PiProjection : LPP2
 law PiTraversal : LPT
-module ProcSystem d701766dd25cea17f6b447a06a5394f541348569cb35e0c0c46a8f8e2871f207
+module ProcSystem 1a83a0ea3f639193c0db99902d90dcc874c4fb5a97c9af4f1a0f71426ac6fa1e
 proc procIdle 0 rwa--/rwadm kIdle kTicks
 flow procIdle PPI4 procIdleTicks
 proc psKiB 3 --a--/rwadm procByte procNumber procText
@@ -2584,6 +2601,13 @@ proc psTime 2 ---d-/rwadm procByte procNumber
 flow psTime PPT5
 proc procSystem 2 r-a--/rwadm cpuCount kAvailable kMemory kTicks procByte procNumber procText psKiB psTime
 flow procSystem PPS12 platformSys platformNode platformRelease platformVersion platformDomain psTotal psFree psAvail psVersion procIdleTicks
+proc procFilesUsed 0 r-a--/r-a--
+flow procFilesUsed FsScanOpen fdStore
+cut procFilesUsed scan FsScanStep p left used
+proc procFilesRead 2 -----/rwadm procByte procFilesUsed procNumber
+flow procFilesRead FsReadPlan
+law FsTransfer : FsCountLaw
+law FsColumns : FsColumnsLaw
 law IdleChargeChecked : LIC
 law ProcSystemSnapshot : LPS3
 module ProcMaps 143f7a205c9061d41011bcd2ce9c1c33b5538b0d5e80b514c868574d59033f72
@@ -2607,7 +2631,7 @@ law PmStepGuard : LPS7
 law PmLineGuard : LPL5
 law PmStatGuard : LPS8
 law PmScanGuard : LPS9
-module ProcFile be2304feca8350da2055aa93a7d5b4bcd578c04204570ae724187d2abeff9772
+module ProcFile 5904e14e9a34d8d5e4ea03f1fb0ee845652635333c1afe8dfbc84511a0a1ebc2
 proc pvPeer 2 --a--/rwadm bvGroup procNumber procText
 flow pvPeer PVpvPeer pvShared
 proc procViewText 2 r-a--/rwadm procBytes procText pvPeer
@@ -2627,9 +2651,9 @@ law ProcApiChecked : ProcApiLaw
 proc procRender 2 --a--/rwadm procAList procArgs procByte procIdentity procMaps procSystem procViewText
 flow procRender PPR11 pfMountinfo pfMounts pfNodev pfProcInfo pfProcMount pfProcType pfType
 law ProcMountChecked : ProcMountLaw
-proc procTagLive 1 -----/r-a-- cgInspect pgTag procTag ueKind
+proc procTagLive 1 -----/r-a-- cgInspect pgTag procFilesTag procTag ueKind
 flow procTagLive CPTag
-proc procRenderNode 3 -----/rwadm cgInspect cgLeader cgView piStatus procRender ueRead
+proc procRenderNode 3 -----/rwadm cgInspect cgLeader cgView piStatus procFilesRead procRender ueRead
 flow procRenderNode CPNode
 proc procPush 4 r----/rwadm cgInspect cgMove cgSet mtWrite procSlot ueChange ueKind
 flow procPush CPPush
@@ -2968,10 +2992,27 @@ law MtCursor : LMC2
 law MtFirst : LMF
 law MtPage : LMP10
 law MtParent : LMP11
-module StorageStats d608a5b5a4cb2260c6fc3ca6c957e6c68de65102755d298db9514974dc36a142
+module StorageStats c979c10e2d1220061c749ad1aa6e52c97601c1f32635b56d91ce247d90cf0e6c
 proc storageStats 4 rwad-/rwadm bvReadOnly kAvailable kMemory kZero mntProc mtWrite runPages userOk
 flow storageStats PSS10 arena runMap
 law StorageMountChecked : LSMS
+proc fcCall 2 r-a--/rwadm fcBegin fcMount fcMove fcSet imageUid
+flow fcCall FcEntryPlan arena
+law FcGateChecked : FcGateLaw
+proc fcIssue 3 -w---/rwadm fdFree fdInstall fdLookup
+flow fcIssue FcIssuePlan
+proc fcBegin 1 r-a--/rwadm fcIssue kStrEq userText
+flow fcBegin FcBeginPlan linkPayload mtProcType mtRunType mtSysType mtCgType
+proc fcMount 1 rw---/rwadm fcIssue fdLookup
+flow fcMount FcMountPlan
+law FcCommitChecked : FcCommitLaw
+proc fcPlace 2 --a--/rwadm bvInherit mtClass mtInstall mtOptions
+flow fcPlace FcPlacePlan mtProcType mtRunType mtSysType mtCgType
+proc fcMove 1 rwa--/rwadm fcPlace fdLookup fsNode fsPath mtTarget userText
+flow fcMove FcMovePlan linkPayload nsState
+proc fcSet 1 rwa--/rwadm fdLookup kStrEq userText
+flow fcSet FcSetPlan linkPayload fcNs fcMem fcMode fcNormal fcSticky
+law FcCreateChecked : FcCreateLaw
 module NlSocket cb589d3a36700780b6556480ab19a7b3fa521223a8ad23904d79577932fe4326
 proc nlCreate 3 rwa--/rwadm fdEntry fdFree fdInstall kZero
 flow nlCreate PNC3 nlTable
@@ -3238,7 +3279,7 @@ law RdProgressChecked : LRP3
 law RdInstallChecked : LRI3
 law ImageStreamChecked : LIS2
 law RdBootReceiptChecked : LRBR
-module EventTree 388b8eadc58f09d8c6365ceef5d05aa82bcd3e242d3d07905db213563cf512eb
+module EventTree 934fe730a6e3c7769d6d7a9fea75d649d2b899e44b099f8cb36cc85d7ee1dc2b
 proc evNest 2 r-a--/r-a--
 flow evNest PEN evRecords
 cut evNest rows JENr p q r stop
@@ -3402,7 +3443,7 @@ flow cgMeta CIM cgRows cgLimits
 law CIRChecked : CIRLaw
 law CIMChecked : CIMLaw
 law CITChecked : CITLaw
-module GroupTask 2e1d9f5c895771da2f0c21c861e769953d8eae05b6009b7dd15978ac20ce9474
+module GroupTask 9862298295e89d0edab8db0425473c52775b6b830ffe9d00001a049c572f18e0
 proc cgHome 1 r----/r----
 flow cgHome GTH
 proc cgLive 1 r----/r----
@@ -3435,7 +3476,7 @@ flow cgGuard PCGuard
 cut cgGuard walk PCLevel base row depth
 law PCSlotChecked : PCSlotLaw
 law PCLevelChecked : PCLevelLaw
-module GroupMake 6a461f5ad36b4fe8c0e3deab614967055965c05cde6f7b57e0a5f44166d0a16f
+module GroupMake fee484956f1d6c8d65c37965ad4851e5b02b703073b6b88ccd126b0657fbf9e1
 proc cgClean 2 r----/r----
 flow cgClean GMClean
 cut cgClean scan GMScan p n
@@ -3504,7 +3545,7 @@ law GPFOk : GPFLaw
 law GPGOk : GPGLaw
 law PidAdmissionOk : PidAdmissionLaw
 law PidDecimalOk : PidDecimalLaw
-module Device dc4e8a38e785283d8413cea42bf64db9192033702da7bb2f911c39c9a22ecafa
+module Device b291c67847c49c8b9a10ab660d6f7277d41486fad31e2502faa4cddbdfec8118
 proc devIO 5 rwa--/rwadm burstBytes kCopy
 flow devIO P_devIO burstEnabled deviceRecord arena
 cut devIO header JDIOh op a b n buf

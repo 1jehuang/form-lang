@@ -1,0 +1,121 @@
+import Words
+
+# The serialized snapshot counts each description, not each open slot.
+# A table scan begins after the slot array. The precharge is for the
+# description belonging to this open, conditional on successful install.
+def FsScanOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (table : V) : R :=
+  scan (plus table (lit 0x1000)) (lit 0x100) (lit 0x1)
+
+def FsScanStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (table p left used : V) : R :=
+  let next := scan (plus p (lit 0x28)) (sat left (lit 0x1));
+  eq left (lit 0x0) (ret used) (read64 p (lit 0x20) (fun (refs : V) =>
+    eq refs (lit 0x0) (next used) (next (plus used (lit 0x1)))))
+
+# Either an exhausted scan preserves the count, or we test exactly the
+# refword and visit the next description. Only a live word adds a unit.
+def FsCountLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (table p left used : V)
+    (P : R -> Prop) (Live : Prop) (Empty Held : V -> Prop)
+    (stop : forall (r : R), (Live -> P r) -> P (eq left (lit 0x0) (ret used) r))
+    (load : forall (k : V -> R), Live -> (forall (x : V), P (k x)) -> P (read64 p (lit 0x20) k))
+    (test : forall (x : V) (a b : R), (Empty x -> P a) -> (Held x -> P b) -> P (eq x (lit 0x0) a b))
+    (skip : forall (x : V), Live -> Empty x -> P (scan (plus p (lit 0x28)) (sat left (lit 0x1)) used))
+    (take : forall (x : V), Live -> Held x ->
+       P (scan (plus p (lit 0x28)) (sat left (lit 0x1)) (plus used (lit 0x1)))),
+  P (FsScanStep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 scan table p left used)
+
+theorem FsTransfer : FsCountLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (table p left used : V)
+    (P : R -> Prop) (Live : Prop) (Empty Held : V -> Prop)
+    (stop : forall (r : R), (Live -> P r) -> P (eq left (lit 0x0) (ret used) r))
+    (load : forall (k : V -> R), Live -> (forall (x : V), P (k x)) -> P (read64 p (lit 0x20) k))
+    (test : forall (x : V) (a b : R), (Empty x -> P a) -> (Held x -> P b) -> P (eq x (lit 0x0) a b))
+    (skip : forall (x : V), Live -> Empty x -> P (scan (plus p (lit 0x28)) (sat left (lit 0x1)) used))
+    (take : forall (x : V), Live -> Held x ->
+       P (scan (plus p (lit 0x28)) (sat left (lit 0x1)) (plus used (lit 0x1)))) =>
+    let step := scan (plus p (lit 0x28)) (sat left (lit 0x1));
+    let one := step (plus used (lit 0x1));
+    let k := fun (x : V) => eq x (lit 0x0) (step used) one;
+    stop (read64 p (lit 0x20) k) (fun (l : Live) =>
+      load k l (fun (x : V) => test x (step used) one (skip x l) (take x l)))
+
+def FsReadPlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (byte : V -> V -> (V -> R) -> R) (count : (V -> R) -> R)
+    (decimal : V -> V -> (V -> R) -> R) (out tag : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let ok := fun (next : R) (v : V) => eq v z no next;
+  let max := decimal out (lit 0x100) (ok (byte out (lit 0xa) ret));
+  let middle := byte out (lit 0x9) (ok (byte out (lit 0x30) (ok (byte out (lit 0x9) (ok max)))));
+  let row := count (fun (n : V) => decimal out n (ok middle));
+  eq tag (lit 0x80000100) max (eq tag (lit 0x80000101) max (eq tag (lit 0x80000102) row no))
+
+# For any interpretation preserving the typed columns, derive the
+# read policy for the exact three selectors. Other identities fail.
+def FsColumnsLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (byte : V -> V -> (V -> R) -> R) (count : (V -> R) -> R)
+    (decimal : V -> V -> (V -> R) -> R) (out tag : V)
+    (S : R -> Prop) (Field : V -> R -> Prop)
+    (dispatch : forall (scalar row : R), S scalar -> S row -> S (eq tag (lit 0x80000100) scalar
+      (eq tag (lit 0x80000101) scalar (eq tag (lit 0x80000102) row (ret (lit 0x0))))))
+    (limit : S (decimal out (lit 0x100) (fun (x : V) =>
+      eq x (lit 0x0) (ret (lit 0x0)) (byte out (lit 0xa) ret))))
+    (observe : forall (k : V -> R), (forall (n : V), Field n (k n)) -> S (count k))
+    (columns : forall (n : V) (tail : R), S tail ->
+      Field n (decimal out n (fun (i : V) => eq i (lit 0x0) (ret (lit 0x0))
+        (byte out (lit 0x9) (fun (j : V) => eq j (lit 0x0) (ret (lit 0x0))
+        (byte out (lit 0x30) (fun (k : V) => eq k (lit 0x0) (ret (lit 0x0))
+        (byte out (lit 0x9) (fun (m : V) => eq m (lit 0x0) (ret (lit 0x0)) tail))))))))),
+  S (FsReadPlan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 byte count decimal out tag)
+
+theorem FsColumns : FsColumnsLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (byte : V -> V -> (V -> R) -> R) (count : (V -> R) -> R)
+    (decimal : V -> V -> (V -> R) -> R) (out tag : V)
+    (S : R -> Prop) (Field : V -> R -> Prop)
+    (dispatch : forall (scalar row : R), S scalar -> S row -> S (eq tag (lit 0x80000100) scalar
+      (eq tag (lit 0x80000101) scalar (eq tag (lit 0x80000102) row (ret (lit 0x0))))))
+    (limit : S (decimal out (lit 0x100) (fun (x : V) =>
+      eq x (lit 0x0) (ret (lit 0x0)) (byte out (lit 0xa) ret))))
+    (observe : forall (k : V -> R), (forall (n : V), Field n (k n)) -> S (count k))
+    (columns : forall (n : V) (tail : R), S tail ->
+      Field n (decimal out n (fun (i : V) => eq i (lit 0x0) (ret (lit 0x0))
+        (byte out (lit 0x9) (fun (j : V) => eq j (lit 0x0) (ret (lit 0x0))
+        (byte out (lit 0x30) (fun (k : V) => eq k (lit 0x0) (ret (lit 0x0))
+        (byte out (lit 0x9) (fun (m : V) => eq m (lit 0x0) (ret (lit 0x0)) tail))))))))) =>
+    let check := fun (next : R) (x : V) => eq x (lit 0x0) (ret (lit 0x0)) next;
+    let end := decimal out (lit 0x100) (check (byte out (lit 0xa) ret));
+    let tab := fun (next : R) => byte out (lit 0x9) (check next);
+    let head := fun (n : V) => decimal out n (check (tab (byte out (lit 0x30) (check (tab end)))));
+    dispatch end (count head) limit (observe head (fun (n : V) => columns n end limit))

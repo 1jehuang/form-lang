@@ -50,9 +50,9 @@ WORK = {
     'SocketContract': '97cbe5b9357a47ddb68370b1de0dc7250101533152bd13762e93d602f0f90ee5',
     'DeviceContract': '1e3777bb3f23d5842479ea9773f947499a6b482042c78d6b70ee7828b87f1ae4',
     'TtyContract': '2663017c4bd6e684fd2f03ec6a2bdbcc16d8e0a3bd233f3f48cda47c8cbfaea9',
-    'LockContract': '843468fdd7d65b10f0869453ab85201900a089530941788398441fd6753fd1ab',
+    'LockContract': 'd7901b0f566046658531612a920e9258adbf6458e28d4a1ef54d0849d89d7b88',
     'NoticeContract': '3bbcdfaa04dc3d2e3b93315f52366661dc2f4da5a3d3ad8b280492ef7e902cb0',
-    'RouteContract': '80bce0d3736706a508c124cbe329367b7aec2ede9f330bf16d717b43f5efc4c5',
+    'RouteContract': '695bb9850383470d545e98079a3e4dd80e8f47e9e3b74f9a1c66e1e31e5c87be',
     'GroupContract': 'fc31ba9918d9187b328fecf6616ecef6f8f827e768ed1dcb512bfa89020fc826',
     'RuntimeContract': 'f0fa13a0af30ac0ee34acfeac40b1c5d1adf288d88d961d6c1d9a616ad8b671e',
 }
@@ -107,7 +107,7 @@ def _text(elf):
 
 
 def _work(contract, parts, report):
-    expected = {'EfiProfile': len(MODULES), 'RouteContract': 8}.get(contract, 2)
+    expected = {'EfiProfile': len(MODULES), 'RouteContract': 9}.get(contract, 2)
     require(len(parts) == expected and
             all(parts) and report and
             not any(b'\0' in x for x in (*parts, report)) and
@@ -251,24 +251,24 @@ def tty_observer(root, work):
 
 
 def lock_observer(root, work):
-    """Exercise resource limits, lazy and immediate page locks and invalidation."""
-    pin = '63f407655b469a6e9c219ef6862c2049fb67de589ba383dbb8cb683f537d6e8e'
+    """Exercise descriptor limits, page locks and invalidation."""
+    pin = '5d5d7da72217a323006255fdeaf4c8727b42c292cc7d53f48254d93cbfcb6f8c'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'LockContract', pin,
-                   ('LockEntry', 'LockProbe'), ('XpsWords', 'SleepLayout', 'LockPlans'), 190)
-    require(digest(elf) == '98100c95b81ef1c59ab094461528bcdbd2c5d497ceeabb6b692e4336ac87a2e6',
+                   ('LockEntry', 'LockProbe'), ('XpsWords', 'SleepLayout', 'LockPlans'), 300)
+    require(digest(elf) == '1879b4c2374d6059cb59c38e0be63860102158dec2efb2fe4bf0204b244f085d',
             'unreviewed lock probe ELF')
     return elf
 
 
 def route_observer(root, work):
-    """Return the checked netlink, notification, display, file-mount and evdev workload."""
-    pin = '4027d4e19cf4bb896f90515c8622e31441e73c16ea0c3119f5dc517d8ffc2f59'
+    """Return the checked netlink, notification, display, mount and evdev workload."""
+    pin = '09a6d1fe4fbd1905f4c4eb5aa9008e754ebd994cd25bcb8ba7ba7492ec9d4e07'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'RouteContract', pin,
                    ('RouteEntry', 'RouteProbe', 'WatchProbe', 'FrameProbe',
-                    'MemberProbe', 'FileBindProbe', 'KeyProbe', 'AckProbe'),
+                    'MemberProbe', 'FileBindProbe', 'KeyProbe', 'AckProbe', 'FsProbe'),
                    ('XpsWords', 'SleepLayout', 'RoutePlans', 'WatchPlans', 'FramePlans',
-                    'MemberPlans', 'FileBindPlans', 'KeyPlans', 'AckPlans'), 1799)
-    require(digest(elf) == '2370bed9e9ae5b56c253b5c777529a09a876bde9ff430bf4132b1df58b9251b8',
+                    'MemberPlans', 'FileBindPlans', 'KeyPlans', 'AckPlans', 'FsPlans'), 1905)
+    require(digest(elf) == '4584eea238b70d4e080b5cf0970bd6c5b59df417c1345fd9c00d260bdcc0cae4',
             'unreviewed route probe ELF')
     return elf
 

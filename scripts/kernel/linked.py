@@ -19,7 +19,7 @@ TEXT = 0x100000
 # Entry.form includes the boot code, trap paths and remaining primitive bodies.
 # These are an explicit trust boundary, not ordinary procedure translations.
 ENTRY_END = 0x6cf
-ENTRY_SHA = 'c54296ccaebb1ea030d3416aaf9a61382387afc3844f49c4776907d7915e8f34'
+ENTRY_SHA = '20e512853f33679cbb503d6b1ffa268b17ca7adc79148fe98ae05230f980db6d'
 RAW = {
     'kEnter': (1, 0x4d1), 'kCopy': (3, 0x5a2), 'kFill': (3, 0x5a8),
     'putByte': (1, 0x5b0), 'burstBytes': (1, 0x5c1), 'debugBytes': (3, 0x5c6),

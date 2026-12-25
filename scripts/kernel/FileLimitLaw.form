@@ -1,0 +1,159 @@
+import Frame
+import PlatformFlow
+
+def FilesHex0 : W64 := 0x0
+def FilesHex10 : W64 := 0x10
+def FilesHex8 : W64 := 0x8
+def FilesHex1 : W64 := 0x1
+def FilesHexe : W64 := 0xe
+def FilesHex434 : W64 := 0x434
+def FilesHex436 : W64 := 0x436
+def FilesHex430 : W64 := 0x430
+def FilesHex100 : W64 := 0x100
+def FilesHex3 : W64 := 0x3
+def FilesHex16 : W64 := 0x16
+
+layout FilesBank at 1072 where valid : 4; soft : 2; hard : 2
+theorem FilesSoft : At FilesBank_soft 1076 := by rfl
+theorem FilesHard : At FilesBank_hard 1078 := by rfl
+theorem FilesValid : At FilesBank_valid 1072 := by rfl
+theorem FilesBoundary : At FilesBank_size 1080 := by rfl
+
+# The validity word distinguishes a committed zero pair from the default.
+# FilesOwnerLaw
+def LFilesOwner : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (image : (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> R) (who src dst : V)
+    (task leader uid soft hard mark : V) (P : R -> Prop)
+    (find : forall (k : V -> R), P (k task) -> P (lookup who k))
+    (live : forall (r : R), P r -> P (eq task (lit FilesHex0) (ret (wrap (lit FilesHex0) (lit FilesHex3))) r))
+    (owner : forall (k : V -> R), P (k leader) -> P (read64 task (lit FilesHex10) k))
+    (user : forall (k : V -> R), P (k uid) -> P (image k))
+    (first : forall (k : V -> R), P (k soft) -> P (read16 leader (lit FilesHex434) k))
+    (second : forall (k : V -> R), P (k hard) -> P (read16 leader (lit FilesHex436) k))
+    (flag : forall (k : V -> R), P (k mark) -> P (read32 leader (lit FilesHex430) k))
+    (choose : P (eq mark (lit FilesHex0) (transfer src dst leader uid (lit FilesHex100) (lit FilesHex100)) (transfer src dst leader uid soft hard))),
+  P (FilesPlan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 lookup image probe transfer who src dst)
+
+theorem FilesOwnerChecked : LFilesOwner := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (image : (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> R) (who src dst : V)
+    (task leader uid soft hard mark : V) (P : R -> Prop)
+    (find : forall (k : V -> R), P (k task) -> P (lookup who k))
+    (live : forall (r : R), P r -> P (eq task (lit FilesHex0) (ret (wrap (lit FilesHex0) (lit FilesHex3))) r))
+    (owner : forall (k : V -> R), P (k leader) -> P (read64 task (lit FilesHex10) k))
+    (user : forall (k : V -> R), P (k uid) -> P (image k))
+    (first : forall (k : V -> R), P (k soft) -> P (read16 leader (lit FilesHex434) k))
+    (second : forall (k : V -> R), P (k hard) -> P (read16 leader (lit FilesHex436) k))
+    (flag : forall (k : V -> R), P (k mark) -> P (read32 leader (lit FilesHex430) k))
+    (choose : P (eq mark (lit FilesHex0) (transfer src dst leader uid (lit FilesHex100) (lit FilesHex100)) (transfer src dst leader uid soft hard))) =>
+  let z := lit FilesHex0;
+  let decide := fun (g u x y m : V) =>
+    let run := transfer src dst g u x;
+    eq m z (transfer src dst g u (lit FilesHex100) (lit FilesHex100)) (run y);
+  let valid := fun (g u x y : V) => read32 g (lit FilesHex430) (decide g u x y);
+  let max := fun (g u x : V) => read16 g (lit FilesHex436) (valid g u x);
+  let min := fun (g u : V) => read16 g (lit FilesHex434) (max g u);
+  let group := fun (g : V) => image (min g);
+  let bank := fun (t : V) => read64 t (lit FilesHex10) group;
+  find (fun (t : V) => eq t z (ret (wrap z (lit FilesHex3))) (bank t))
+    (live (bank task) (owner group (user (min leader) (first (max leader uid)
+      (second (valid leader uid soft) (flag (decide leader uid soft hard) choose))))))
+
+# Observe the copyout and publication as complete effects. Only a
+# validated pair may precede copyout. Unprivileged updates must also
+# respect the previous hard ceiling. Input is snapshotted before writes.
+# FilesPairLaw
+def LFilesPair : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (image : (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> R) (src dst g uid lo cap : V)
+    (P : R -> Prop) (rd soft hard : V)
+    (input : forall (k : V -> R), P (k rd) -> P (probe src (lit FilesHex10) (lit FilesHex0) k))
+    (first : forall (k : V -> R), P (k soft) -> P (read64 src (lit FilesHex0) k))
+    (second : forall (k : V -> R), P (k hard) -> P (read64 src (lit FilesHex8) k))
+    (readable : forall (r : R), P r -> P (eq rd (lit FilesHex0) (ret (wrap (lit FilesHex0) (lit FilesHexe))) r))
+    (copy : forall (r : R), P r -> P (eq src (lit FilesHex0)
+      (eq dst (lit FilesHex0) (ret (lit FilesHex0)) (probe dst (lit FilesHex10) (lit FilesHex1) (fun (w : V) =>
+        eq w (lit FilesHex0) (ret (wrap (lit FilesHex0) (lit FilesHexe)))
+          (write64 dst (lit FilesHex0) lo (write64 dst (lit FilesHex8) cap (ret (lit FilesHex0))))))) r))
+    (Ordered Fits Allowed : Prop)
+    (ordered : forall (r : R), (Ordered -> P r) ->
+      P (lt hard soft (ret (wrap (lit FilesHex0) (lit FilesHex16))) r))
+    (fits : forall (r : R), (Fits -> P r) ->
+      P (lt (lit FilesHex100) hard (ret (wrap (lit FilesHex0) (lit FilesHex1))) r))
+    (root : forall (r s : R), (Allowed -> P r) -> P s -> P (eq uid (lit FilesHex0) r s))
+    (ceiling : forall (r : R), (Allowed -> P r) ->
+      P (lt cap hard (ret (wrap (lit FilesHex0) (lit FilesHex1))) r))
+    (save : Ordered -> Fits -> Allowed -> let z := lit FilesHex0;
+      let err := fun (e : V) => ret (wrap z e);
+      let old := eq dst z (ret z) (probe dst (lit FilesHex10) (lit FilesHex1) (fun (w : V) =>
+        eq w z (err (lit FilesHexe)) (write64 dst z lo (write64 dst (lit FilesHex8) cap (ret z)))));
+      P (write16 g (lit FilesHex434) soft (write16 g (lit FilesHex436) hard (write32 g (lit FilesHex430) (lit FilesHex1) old)))),
+  P (FilesInput V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 lookup image probe transfer src dst g uid lo cap)
+
+theorem FilesPairChecked : LFilesPair := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (image : (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> R) (src dst g uid lo cap : V)
+    (P : R -> Prop) (rd soft hard : V)
+    (input : forall (k : V -> R), P (k rd) -> P (probe src (lit FilesHex10) (lit FilesHex0) k))
+    (first : forall (k : V -> R), P (k soft) -> P (read64 src (lit FilesHex0) k))
+    (second : forall (k : V -> R), P (k hard) -> P (read64 src (lit FilesHex8) k))
+    (readable : forall (r : R), P r -> P (eq rd (lit FilesHex0) (ret (wrap (lit FilesHex0) (lit FilesHexe))) r))
+    (copy : forall (r : R), P r -> P (eq src (lit FilesHex0)
+      (eq dst (lit FilesHex0) (ret (lit FilesHex0)) (probe dst (lit FilesHex10) (lit FilesHex1) (fun (w : V) =>
+        eq w (lit FilesHex0) (ret (wrap (lit FilesHex0) (lit FilesHexe)))
+          (write64 dst (lit FilesHex0) lo (write64 dst (lit FilesHex8) cap (ret (lit FilesHex0))))))) r))
+    (Ordered Fits Allowed : Prop)
+    (ordered : forall (r : R), (Ordered -> P r) ->
+      P (lt hard soft (ret (wrap (lit FilesHex0) (lit FilesHex16))) r))
+    (fits : forall (r : R), (Fits -> P r) ->
+      P (lt (lit FilesHex100) hard (ret (wrap (lit FilesHex0) (lit FilesHex1))) r))
+    (root : forall (r s : R), (Allowed -> P r) -> P s -> P (eq uid (lit FilesHex0) r s))
+    (ceiling : forall (r : R), (Allowed -> P r) ->
+      P (lt cap hard (ret (wrap (lit FilesHex0) (lit FilesHex1))) r))
+    (save : Ordered -> Fits -> Allowed -> let z := lit FilesHex0;
+      let err := fun (e : V) => ret (wrap z e);
+      let old := eq dst z (ret z) (probe dst (lit FilesHex10) (lit FilesHex1) (fun (w : V) =>
+        eq w z (err (lit FilesHexe)) (write64 dst z lo (write64 dst (lit FilesHex8) cap (ret z)))));
+      P (write16 g (lit FilesHex434) soft (write16 g (lit FilesHex436) hard (write32 g (lit FilesHex430) (lit FilesHex1) old)))) =>
+  let z := lit FilesHex0;
+  let one := lit FilesHex1;
+  let err := fun (e : V) => ret (wrap z e);
+  let out := eq dst z (ret z) (probe dst (lit FilesHex10) one (fun (w : V) =>
+    eq w z (err (lit FilesHexe)) (write64 dst z lo (write64 dst (lit FilesHex8) cap (ret z)))));
+  let update := fun (x y : V) =>
+    let save := write16 g (lit FilesHex434) x (write16 g (lit FilesHex436) y (write32 g (lit FilesHex430) one out));
+    lt y x (err (lit FilesHex16)) (lt (lit FilesHex100) y (err one) (eq uid z save (lt cap y (err one) save)));
+  let fetch := fun (x : V) => read64 src (lit FilesHex8) (update x);
+  let pair := read64 src z fetch;
+  let check := fun (v : V) => eq v z (err (lit FilesHexe)) pair;
+  let publish := write16 g (lit FilesHex434) soft (write16 g (lit FilesHex436) hard (write32 g (lit FilesHex430) one out));
+  let unprivileged := lt cap hard (err one) publish;
+  let gate := eq uid z publish unprivileged;
+  let policy := ordered (lt (lit FilesHex100) hard (err one) gate) (fun (ok : Ordered) =>
+    fits gate (fun (bounded : Fits) =>
+      root publish unprivileged (save ok bounded) (ceiling publish (save ok bounded))));
+  copy (probe src (lit FilesHex10) z check) (input check (readable pair
+    (first fetch (second (update soft) policy))))

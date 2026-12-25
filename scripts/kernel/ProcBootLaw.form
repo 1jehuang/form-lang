@@ -63,11 +63,12 @@ def LPBR : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (uuid uid : (V -> R) -> R)
+    (files uuid uid : (V -> R) -> R)
     (directory : V -> V -> (V -> R) -> R)
     (t pbSys pbKernel pbCmdline pbEnviron pbAuxv pbComm pbStatus pbMaps pbStatm pbMeminfo pbUptime pbVersion pbHostname pbOstype pbOsrelease pbDomainname pbPidmax pbMountinfo pbMounts pbFilesystems pbAlias pbTarget pbInit pbSelfCg pbInitCg pbBootArgs arena pbS pbM : V)
     (S : R -> Prop) (E : V -> V -> Prop) (Allowed : V -> V -> V -> Prop)
     (finish : S (write64 t (lit pbReady) (lit pbN1) (ret (lit pbN1))))
+    (registerFiles : forall (k : V -> R), (forall (v : V), S (k v)) -> S (files k))
     (generate : forall (k : V -> R), (forall (v : V), S (k v)) -> S (uuid k))
     (chooseUid : forall (r d : R), S r -> S d -> S (uid (PBGate V R eq (lit pbZero) r d)))
     (allowSelf : Allowed pbSelfCg (lit pbReadOnly) (lit pbN98))
@@ -99,7 +100,7 @@ def LPBR : Prop :=
     (permit4 : Allowed pbAuxv (lit pbN8100) (lit pbN10))
     (permit3 : Allowed pbEnviron (lit pbN8100) (lit pbN8))
     (permit2 : Allowed pbCmdline (lit pbReadOnly) (lit pbZero)),
-  S (PPB5 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 insert directory (fun (k : V -> R) => PPMB V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 uid insert directory uuid t pbMountinfo pbMounts pbFilesystems pbAlias pbTarget pbInit pbSelfCg pbInitCg pbBootArgs arena pbS pbM) t pbSys pbKernel pbCmdline pbEnviron pbAuxv pbComm pbStatus pbMaps pbStatm pbMeminfo pbUptime pbVersion pbHostname pbOstype pbOsrelease pbDomainname pbPidmax)
+  S (PPB5 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 insert directory (fun (k : V -> R) => PPMB V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 uid insert directory files uuid t pbMountinfo pbMounts pbFilesystems pbAlias pbTarget pbInit pbSelfCg pbInitCg pbBootArgs arena pbS pbM) t pbSys pbKernel pbCmdline pbEnviron pbAuxv pbComm pbStatus pbMaps pbStatm pbMeminfo pbUptime pbVersion pbHostname pbOstype pbOsrelease pbDomainname pbPidmax)
 
 theorem PBRegistrationChecked : LPBR :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -108,11 +109,12 @@ theorem PBRegistrationChecked : LPBR :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (uuid uid : (V -> R) -> R)
+    (files uuid uid : (V -> R) -> R)
     (directory : V -> V -> (V -> R) -> R)
     => fun (t pbSys pbKernel pbCmdline pbEnviron pbAuxv pbComm pbStatus pbMaps pbStatm pbMeminfo pbUptime pbVersion pbHostname pbOstype pbOsrelease pbDomainname pbPidmax pbMountinfo pbMounts pbFilesystems pbAlias pbTarget pbInit pbSelfCg pbInitCg pbBootArgs arena pbS pbM : V)
     => fun (S : R -> Prop) (E : V -> V -> Prop) (Allowed : V -> V -> V -> Prop)
     (finish : S (write64 t (lit pbReady) (lit pbN1) (ret (lit pbN1))))
+    (registerFiles : forall (k : V -> R), (forall (v : V), S (k v)) -> S (files k))
     (generate : forall (k : V -> R), (forall (v : V), S (k v)) -> S (uuid k))
     (chooseUid : forall (r d : R), S r -> S d -> S (uid (PBGate V R eq (lit pbZero) r d)))
     (allowSelf : Allowed pbSelfCg (lit pbReadOnly) (lit pbN98))
@@ -149,7 +151,8 @@ theorem PBRegistrationChecked : LPBR :=
   let dir := fun (p : V) (next : R) => directory p (lit pbN416d) (fun (v : V) => eq v z miss next);
   let add := fun (p : V) (m off : W64) (next : R) => insert p (lit m) p z z (fun (v : V) => eq v z miss (write64 t (lit off) v next));
   let commitStep := write64 t (lit pbReady) (lit pbN1) (ret (lit pbN1));
-  let identity := uuid (fun (v : V) => eq v z miss commitStep);
+  let limits := files (fun (v : V) => eq v z miss commitStep);
+  let identity := uuid (fun (v : V) => eq v z miss limits);
   let info := add pbM pbReadOnly pbNc0 identity;
   let status := add pbS pbReadOnly pbNb8 info;
   let mode := read64 arena (lit pbN48) (PBGate V R eq (lit pbN1) status commitStep);
@@ -181,10 +184,12 @@ theorem PBRegistrationChecked : LPBR :=
   let checkAdd := fun (p m i : V) (allowed : Allowed p m i) (r : R) (ok : S r) =>
     issue p m i (fun (v : V) => eq v z miss (write64 t i v r)) allowed (fun (v : V) =>
       guard v (write64 t i v r) (fun (nz : E v z -> PBFalse) => save i v r nz ok));
+  let limitsOK := registerFiles (fun (v : V) => eq v z miss commitStep)
+    (fun (v : V) => guard v commitStep (fun (nz : E v z -> PBFalse) => finish));
   let modeOK := rawGate status commitStep
     (checkAdd pbS (lit pbReadOnly) (lit pbNb8) allowS info
     (checkAdd pbM (lit pbReadOnly) (lit pbNc0) allowM identity
-      (generate (fun (v : V) => eq v z miss commitStep) (fun (v : V) => guard v commitStep (fun (nz : E v z -> PBFalse) => finish))))) finish;
+      (generate (fun (v : V) => eq v z miss limits) (fun (v : V) => guard v limits (fun (nz : E v z -> PBFalse) => limitsOK))))) finish;
   let selected :=
     chooseUid (dir pbInit selfStep) commitStep (checkDir pbInit selfStep
     (checkAdd pbSelfCg (lit pbReadOnly) (lit pbN98) allowSelf initStep
@@ -347,3 +352,36 @@ theorem PBMembershipChecked : PBMembership :=
     (step pbN48 pbNa hit9 s10
     (step pbN50 pbNb hit10 s11
       suffix)))))))))))))
+
+# Transfer any relational invariant on the ordered insertions and identity reads.
+def PBFilesTransfer : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (directory : V -> V -> (V -> R) -> R)
+    (t dir a b c node : V) (S : R -> R -> Prop),
+  let z := lit pbZero;
+  let miss := ret z;
+  let file := fun (p : V) (i : W64) (r : R) => insert p (lit pbReadOnly) p z z (fun (v : V) => eq v z miss (write64 t (lit i) v r));
+  let boot := directory dir (lit pbN416d) (fun (v : V) => eq v z miss
+    (file a 0xc8 (file b 0xd0 (file c 0xd8 (ret (lit pbN1))))));
+  let hit := fun (i tag : W64) (r : R) => read64 t (lit i) (fun (v : V) => eq node v (ret (lit tag)) r);
+  let lookup := eq node z miss (read64 t (lit pbReady) (fun (v : V) => eq v z miss
+    (hit 0xc8 0x80000100 (hit 0xd0 0x80000101 (hit 0xd8 0x80000102 miss)))));
+  S boot lookup -> S (PBFilesBoot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 insert directory t dir a b c)
+    (PBFilesTag V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 t node)
+
+theorem PBFilesChecked : PBFilesTransfer :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (directory : V -> V -> (V -> R) -> R)
+    (t dir a b c node : V) (S : R -> R -> Prop) =>
+  fun (proof : S (PBFilesBoot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 insert directory t dir a b c)
+    (PBFilesTag V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 t node)) => proof
