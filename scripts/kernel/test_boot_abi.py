@@ -79,7 +79,9 @@ class BootPolicy(unittest.TestCase):
     def test_command(self):
         self.challenge('Supervisor', [
             ('kernelStart', 'call bootCommand info ptr', 'call bootCommand info high', 'kernelStart_memory'),
-            ('bootCommand', 'flags != 13', 'flags == 13', 'bootCommand'),
+            ('bootCommand', 'flags == 13 goto region', 'flags != 13 goto region', 'bootCommand'),
+            ('bootCommand', 'flags != 4109', 'flags == 4109', 'bootCommand'),
+            ('bootCommand', 'flags == 13 goto text', 'flags != 13 goto text', 'bootCommand'),
             ('bootCommand', 'base + 0x111000', 'base + 0x11000', 'bootCommand'),
             ('bootCommand', 'base + 64', 'base + 32', 'bootCommand'),
             ('bootCommand', 'base + 1024', 'base + 2048', 'bootCommand'),
