@@ -269,10 +269,10 @@ def firmware_challenge(work, loader, flat, initrd):
     """Keep the PE, entry and supervisor fixed. Mutate only the ESP RAM disk."""
     write = efi_guest.populate
 
-    def corrupt(d, image, data):
+    def corrupt(d, image, data, *, display):
         if data != initrd:
             raise AssertionError('RAM disk changed before boot manager')
-        write(d, image, replacement)
+        write(d, image, replacement, display=display)
 
     for stage, replacement in [('Linux EFI RAM disk protocol', initrd[:-4]),
                                ('digest', initrd[:-1] + bytes([initrd[-1] ^ 1]))]:
