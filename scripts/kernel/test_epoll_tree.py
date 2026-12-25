@@ -150,6 +150,7 @@ class EpollTree(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             self.cwd = Path(tmp)
+            self.healthy_outputs = {}
             for flow, law, before, after, plan, changed in cases:
                 module = 'Event' if flow == 'EventFlow' else 'EventTree'
                 with self.subTest(law=law, change=after):

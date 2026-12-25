@@ -131,18 +131,21 @@ class EventWait(unittest.TestCase):
                     # Synchronize even the explicit proof continuations. Only the
                     # independent hypotheses and required outcomes stay fixed.
                     law = (HERE / 'EventWaitLaw.form').read_text()
+                    original = law
                     if plan.startswith('userOk'):
                         law = law.replace('userOk p (lit 0x8)', 'userOk p (lit 0x7)').replace(
                             'step1 (userOk sig (lit 0x8)', 'step1 (userOk sig (lit 0x7)')
                     elif plan.startswith('0x'):
-                        law = law.replace('band x (lit ' + plan, 'band x (lit ' + changed)
+                        law = law.replace('band x (lit WaitLit' + plan, 'band x (lit ' + changed)
                     elif plan.startswith('write64'):
-                        law = law.replace('let install := fun (x y : V) => write64 state (lit 0x30) y (' + plan,
-                                          'let install := fun (x y : V) => write64 state (lit 0x30) y (' + changed)
+                        law = law.replace('let install := fun (x y : V) => write64 state (lit WaitLit0x30) y (' + plan,
+                                          'let install := fun (x y : V) => write64 state (lit WaitLit0x30) y (' + changed)
                         law = law.replace('write64 state z x (' + plan, 'write64 state z x (' + changed)
                     elif plan.startswith('eq result'):
                         law = law.replace('let choose := eq r (lit 0xfffffffffffff000)',
                                           'let choose := eq r (lit 0xfffffffffffff001)')
+                    if plan:
+                        self.assertNotEqual(law, original)
                     (root / 'EventWaitLaw.form').write_text(law)
                     stale = check()
                     self.assertEqual(stale.returncode, 1)
@@ -153,7 +156,7 @@ class EventWait(unittest.TestCase):
                                                b'module Event ' + digest[1], pinned))
                     rejected = check()
                     self.assertEqual(rejected.returncode, 1, rejected.stderr)
-                    self.assertIn(declaration.encode(), rejected.stderr)
+                    self.assertEqual(rejected.stderr, f"declaration {declaration} failed type checking\n".encode())
                     self.assertEqual(frame.read_bytes(), good)
 
 
