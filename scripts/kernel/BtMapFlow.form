@@ -1,5 +1,6 @@
 import Words
 import Frame
+import BtBallot
 
 def Plan_btChecksum (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -64,7 +65,7 @@ def Plan_btSuper (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (checksum : V -> V -> (V -> R) -> R)
     (device : V -> V -> (V -> R) -> R)
-    (ctx s : V) : R :=
+    (ctx s loc : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let page := lit 0x1000;
@@ -98,7 +99,7 @@ def Plan_btSuper (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let extent := read32 s (lit 0x94) (fun (size : V) =>
     eq size page (format size) (eq size (lit 0x4000) (format size) no));
   checksum s page (fun (ok : V) => eq ok one
-    (field read64 (lit 0x30) (lit 0x10000) (field read64 (lit 0x38) one
+    (field read64 (lit 0x30) loc (field read64 (lit 0x38) one
       (field read64 (lit 0x40) (lit 0x4d5f53665248425f) (field read64 (lit 0x60) z
         (field read64 (lit 0x88) one (field read32 (lit 0x90) page extent)))))) no)
 
@@ -395,6 +396,82 @@ def Plan_btLeaf_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   eq left z finish (read32 nextKey (lit 0x15) (fun (bytes : V) =>
     eq bytes (lit 0x50) (body bytes) (eq bytes (lit 0x70) (body bytes) no)))
 
+# A misplaced CRC-valid copy is a separate status from a failed checksum.
+def Plan_btAt (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (crc : V -> V -> (V -> R) -> R)
+    (s loc : V) : R :=
+  let one := lit 0x1;
+  crc s (lit 0x1000) (fun (ok : V) => eq ok one
+    (read64 s (lit 0x30) (fun (physical : V) =>
+      eq physical loc (ret one) (ret (lit 0x2)))) (ret (lit 0x0)))
+
+def Plan_btAgree (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (matchBytes : V -> V -> V -> (V -> R) -> R)
+    (a b : V) : R :=
+  let region := fun (at len : V) => matchBytes (plus a at) (plus b at) len;
+  region (lit 0x20) (lit 0x10) (fun (id : V) => eq id (lit 0x1)
+    (region (lit 0x38) (lit 0xfc8) (fun (ok : V) => ret ok)) (ret (lit 0x0)))
+
+def Plan_btQuorum (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (agree check : V -> V -> (V -> R) -> R)
+    (policy : V -> V -> V -> (V -> R) -> R)
+    (a b c : V) : R :=
+  let no := ret (lit 0x0);
+  let one := lit 0x1;
+  let accept := fun (x y : V) (yes : R) => agree x y (fun (ok : V) => eq ok one yes no);
+  let decide := fun (m : V) =>
+    let third := accept a c (ret a);
+    let second := accept a b (eq m one (ret a) third);
+    eq m (lit 0x4) (accept b c (ret b))
+      (eq m (lit 0x2) third (eq m one second (eq m (lit 0x3) second no)));
+  check a (lit 0x10000) (fun (i : V) => check b (lit 0x4000000) (fun (j : V) =>
+    check c (lit 0x4000000000) (fun (k : V) => policy i j k decide)))
+
+def Plan_btSelect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (crc : V -> V -> (V -> R) -> R)
+    (vote super read : V -> V -> V -> (V -> R) -> R)
+    (ctx : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let a := plus ctx (lit 0x1000);
+  let b := plus ctx (lit 0x2000);
+  let c := plus ctx (lit 0x3000);
+  let fits := lit 0x4000001000;
+  let atA := lit 0x10000;
+  let atB := lit 0x4000000;
+  let atC := lit 0x4000000000;
+  let after := fun (yes : R) (x : V) => eq x one yes no;
+  let admit := fun (s p : V) => super ctx s p (after (ret s));
+  let primary := admit a atA;
+  let full := fun (expected : V) =>
+    let candidate := fun (s : V) => eq s z no
+      (read64 s (lit 0x70) (fun (size : V) => eq size expected
+        (eq s a primary (eq s b (admit s atB) no)) no));
+    let quorum := vote a b c candidate;
+    let copies := read ctx atB b (after (read ctx atC c (after quorum)));
+    let compact := read64 a (lit 0x70) (fun (size : V) => lt size fits primary copies);
+    lt expected fits primary (crc a (lit 0x1000) (fun (ok : V) => eq ok one compact copies));
+  let disk := read64 ctx z (fun (cap : V) => full (band cap (lit 0xfffffffffffff000)));
+  let source := read64 (plus ctx (lit 0x87000)) z (fun (fw : V) => eq fw z primary disk);
+  read ctx atA a (after source)
+
 def Plan_btOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -403,30 +480,28 @@ def Plan_btOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (chunk : V -> V -> V -> V -> V -> (V -> R) -> R)
     (leaf : V -> V -> (V -> R) -> R)
     (node : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (super : V -> V -> (V -> R) -> R)
-    (read : V -> V -> V -> (V -> R) -> R)
+    (select : V -> (V -> R) -> R)
     (ctx : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let no := ret z;
-  let base := plus ctx (lit 0x1000);
   let boot := plus ctx (lit 0x10000);
-  let key := plus base (lit 0x32b);
-  let root := read64 ctx (lit 0x20) (fun (pc : V) => read64 ctx (lit 0x28) (fun (seq : V) =>
-    read64 ctx (lit 0x30) (fun (lvl : V) => node ctx pc seq lvl one
-      (fun (p : V) => eq p z no (ret one)))));
-  let directory := fun (addr : V) => eq addr z no
-    (read64 addr (lit 0x40) (fun (u : V) => write64 ctx (lit 0x60) u
-      (read64 addr (lit 0x48) (fun (v : V) => write64 ctx (lit 0x68) v
-        (eq (bor u v) z no (leaf ctx addr (fun (ok : V) => eq ok one root no)))))));
-  let system := read64 base (lit 0x58) (fun (pc : V) => read64 base (lit 0xa4) (fun (seq : V) =>
-    node ctx pc seq z (lit 0x3) directory));
-  let open := read32 base (lit 0xa0) (fun (len : V) =>
-    chunk ctx key (plus key (lit 0x11)) (sat len (lit 0x11)) boot
-      (fun (kind : V) => eq kind (lit 0x2) system no));
-  read ctx (lit 0x10000) base (fun (ok : V) => eq ok one
-    (write64 ctx (lit 0x60) z (write64 ctx (lit 0x68) z
-      (super ctx base (fun (valid : V) => eq valid one open no)))) no)
+  let use := fun (base : V) =>
+    let key := plus base (lit 0x32b);
+    let root := read64 ctx (lit 0x20) (fun (pc : V) => read64 ctx (lit 0x28) (fun (seq : V) =>
+      read64 ctx (lit 0x30) (fun (lvl : V) => node ctx pc seq lvl one
+        (fun (p : V) => eq p z no (ret one)))));
+    let directory := fun (addr : V) => eq addr z no
+      (read64 addr (lit 0x40) (fun (u : V) => write64 ctx (lit 0x60) u
+        (read64 addr (lit 0x48) (fun (v : V) => write64 ctx (lit 0x68) v
+          (eq (bor u v) z no (leaf ctx addr (fun (ok : V) => eq ok one root no)))))));
+    let system := read64 base (lit 0x58) (fun (pc : V) => read64 base (lit 0xa4) (fun (seq : V) =>
+      node ctx pc seq z (lit 0x3) directory));
+    let open := read32 base (lit 0xa0) (fun (len : V) =>
+      chunk ctx key (plus key (lit 0x11)) (sat len (lit 0x11)) boot
+        (fun (kind : V) => eq kind (lit 0x2) system no));
+    eq base z no open;
+  write64 ctx (lit 0x60) z (write64 ctx (lit 0x68) z (select ctx use))
 
 # Record offsets within the 4 KiB map page at context + 0x10000.
 layout BtBody at 0 where

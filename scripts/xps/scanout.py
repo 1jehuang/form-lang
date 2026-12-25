@@ -58,19 +58,44 @@ class _Monitor:
         raise ValueError('excess QMP events')
 
 
-def _aperture(buses):
+def _profile(address):
+    if type(address) is not int or address not in (0x80000000, 0xc0000000):
+        raise ValueError('invalid framebuffer profile')
+
+
+def _aperture(buses, expected_bar=0x80000000):
     # Corroborate the firmware handoff with the emulator's PCI model.
-    devices = [dev for bus in buses for dev in bus['devices']
-               if dev['class_info']['class'] == 0x300]
-    if len(devices) != 1:
-        raise ValueError('expected one VGA device')
-    device = devices[0]
-    identity = device['id']
-    bars = [bar for bar in device['regions'] if bar['bar'] == 0]
-    if (identity['vendor'] != 0x1234 or identity['device'] != 0x1111 or len(bars) != 1
-            or bars[0]['type'] != 'memory' or bars[0]['address'] != 0x80000000
-            or bars[0]['size'] != 16 << 20):
-        raise ValueError('unexpected guest framebuffer aperture')
+    _profile(expected_bar)
+
+    def array(value):
+        if type(value) is not list:
+            raise ValueError('invalid PCI array')
+        return value
+
+    def number(record, field):
+        value = record[field]
+        if type(value) is not int:
+            raise ValueError(f'invalid PCI {field}')
+        return value
+
+    try:
+        devices = [dev for bus in array(buses) for dev in array(bus['devices'])
+                   if number(dev['class_info'], 'class') == 0x300]
+        if len(devices) != 1:
+            raise ValueError('expected one VGA device')
+        device = devices[0]
+        identity = device['id']
+        bars = [bar for bar in array(device['regions']) if number(bar, 'bar') == 0]
+        if (number(identity, 'vendor') != 0x1234 or number(identity, 'device') != 0x1111
+                or len(bars) != 1 or bars[0]['type'] != 'memory'
+                or number(bars[0], 'size') != 16 << 20):
+            raise ValueError('unexpected guest framebuffer aperture')
+        address = number(bars[0], 'address')
+        if address != expected_bar:
+            raise ValueError('unexpected guest framebuffer aperture')
+        return address
+    except (KeyError, TypeError) as exc:
+        raise ValueError('malformed PCI reply') from exc
 
 
 # Linux UAPI input-event-codes.h. Use QMP qcodes, never data from a terminal,
@@ -131,26 +156,36 @@ def _trigger(monitor, path, keys):
         time.sleep(min(monitor.remaining(), 0.02))
 
 
-def run(directory, command, timeout, *, linux, keys):
+def run(directory, command, timeout, *, linux, keys, expected_bar=0x80000000):
     """VGA and QMP over stdio only. The caller supplies its normal private VM."""
+    _profile(expected_bar)
     end = time.monotonic() + timeout
     frame = directory / 'card.ppm'
     packed(keys)
     if frame.exists() or frame.is_symlink():
         raise ValueError('stale scanout path')
-    cmd = [*command, '-device', 'VGA,vgamem_mb=16', '-qmp', 'stdio']
+    # Two fixed Q35 profiles, not a caller-provided VM size. With 2560 MiB
+    # OVMF assigns the aperture beyond the supervisor's 3 GiB direct map.
+    # Keep this choice identical on Linux and Form; corroborate via QMP.
+    cmd = list(command)
+    if cmd.count('-m') != 1 or cmd[cmd.index('-m')+1:][:1] not in (['512'], ['512M']):
+        raise ValueError('invalid baseline VM memory')
+    if expected_bar == 0xc0000000:
+        cmd[cmd.index('-m') + 1] = '2560M'
+    cmd.extend(('-device', 'VGA,vgamem_mb=16', '-qmp', 'stdio'))
     with tempfile.TemporaryFile(dir=directory) as errors, subprocess.Popen(
             cmd, cwd=directory, env={'LC_ALL': 'C', 'TMPDIR': str(directory)},
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, bufsize=0) as child:
         try:
             monitor = _Monitor(child, end)
             sent = _trigger(monitor, directory / ('serial' if linux else 'wire'), keys)
-            _aperture(monitor.command('query-pci'))
+            bar = _aperture(monitor.command('query-pci'), expected_bar)
             monitor.command('screendump', filename=frame.name)
             # Bound file reads even on malformed headers. The raster must
             # be present at the specified origin, not merely somewhere in RAM.
             with frame.open('rb') as stream:
                 screen = rgb_card.check(stream.read(3 * 4096 * 2160 + 64))
+            screen['bar'] = bar
             screen['injected'] = sent
             if linux:
                 monitor.command('quit')

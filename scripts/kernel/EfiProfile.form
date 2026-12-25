@@ -68,7 +68,7 @@ law law_Ram_handle : At Ram_handle 48
 law law_Ram_iface : At Ram_iface 56
 law law_Ram_count : At Ram_count 64
 law law_Ram_size : At Ram_size 72
-module EfiMap 7bf9b68d46828dea02a9116c00524c1421086af9d30685bd5b03f7894c06855c
+module EfiMap 5a226674602e7623e38c768b0d3e7db856307cf0bf00996af444cb059770fdfc
 proc efiErase 1 -w---/-w---
 flow efiErase Plan_efiErase
 cut efiErase loop Plan_efiErase_loop marks left
@@ -147,14 +147,14 @@ flow gptWindow Plan_gptWindow
 cut gptWindow scan Plan_gptWindow_scan ctx off dst left
 proc rootPart 2 rw---/rwadm gptHeader gptProtect gptSelect gptTables gptWindow
 flow rootPart Plan_rootPart
-module BtMap 69cacc6f468c20a539580b3faec011d8c0c7789f323b46fca9b75607ae12d30d
+module BtMap baf1fef2242f084c25087e6f8a899995ccc4f30b7be0314a822b1ade70553ae7
 proc btChecksum 2 r----/r---- rootCrc
 flow btChecksum Plan_btChecksum
 proc btUuid 2 r----/r----
 flow btUuid Plan_btUuid
 proc btDevice 2 r----/r---- btUuid
 flow btDevice Plan_btDevice
-proc btSuper 2 rw---/rw--- btChecksum btDevice
+proc btSuper 3 rw---/rw--- btChecksum btDevice
 flow btSuper Plan_btSuper
 proc btTranslate 3 r----/r----
 flow btTranslate Plan_btTranslate
@@ -177,7 +177,18 @@ flow btFollowing Plan_btFollowing
 proc btLeaf 2 rw---/rw--- btChunk btDevice btFollowing btItem btSame
 flow btLeaf Plan_btLeaf
 cut btLeaf scan Plan_btLeaf_scan ctx count floor key offset payload slot left seen
-proc btOpen 1 rw---/rwadm btChunk btLeaf btNode btSuper diskRead
+proc btAt 2 r----/r---- btChecksum
+flow btAt Plan_btAt
+proc btAgree 2 -----/r---- gptEqual
+flow btAgree Plan_btAgree
+proc btPolicy 3 -----/-----
+flow btPolicy Plan_btPolicy
+law btPolicyChecked : BtPolicyLaw
+proc btQuorum 3 -----/r---- btAgree btAt btPolicy
+flow btQuorum Plan_btQuorum
+proc btSelect 1 r----/rwadm btChecksum btQuorum btSuper diskRead
+flow btSelect Plan_btSelect
+proc btOpen 1 rw---/rwadm btChunk btLeaf btNode btSelect
 flow btOpen Plan_btOpen
 law btBootMap : At BtBody_bootMap 0
 law btBootPeer : At BtBody_second 32
@@ -484,7 +495,7 @@ law fwLaw_Work_tail : At FwWork_tail 24
 law fwLaw_Work_length : At FwWork_length 32
 law fwLaw_Work_slot : At FwWork_slot 40
 law fwLaw_Work_handles : At FwWork_handles 48
-module DiskPack 42a49cee39ba4482f627ca249367a73fe8fcbd46a6bb15ae872d4e206d9384dd
+module DiskPack 3814d76e0e45d10ce3035722f3622c1173fafa623f746fefb10086cee2f7f1d4
 law dtLaw_DtpCat_count : At DtpCat_count 0
 law dtLaw_DtpCat_base : At DtpCat_base 8
 law dtLaw_DtpCat_used : At DtpCat_used 16
@@ -511,7 +522,7 @@ flow dtItem Plan_dtItem
 proc dtPack 3 rw---/rwadm dtHeader dtItem dtPad
 flow dtPack Plan_dtPack
 cut dtPack loop Plan_dtPack_loop h dst cap count i off
-module DiskNode 0595ab92f4f308b748f11a7644fcd8208777be1df5986c05689dddc6861b1da5
+module DiskNode d9e0542ec34200b80c2a1c60c595851002cff788a2581d880dd76f709ea3931d
 proc dtComplete 2 r----/r----
 flow dtComplete Plan_dtComplete
 proc dtReserve 5 rw---/rw---
@@ -526,12 +537,13 @@ flow dtLink Plan_dtLink
 proc dtData 6 r----/rwadm bfExtent dtLink
 flow dtData Plan_dtData
 law dtLimitAt : WSame dtLimit 0x4000000
-law dtRowsAt : WSame dtRows 0x80
+law dtInitialFlagsAt : WSame dtInitialFlags 0x0
+law dtRowsAt : WSame dtRows 0x1000
 law dtFenceAt : WSame dtFence 0xffffffffffffff00
-module DiskNames 041bddfb517c32e69f42dfb0c570d13b3ca1c56d9108ff345140afaf889467ee
+module DiskNames b5036022ef78679a3297281e4f79665250f664007116641240f4bf18b0ebd7ae
 proc dtFind 2 r----/r----
 flow dtFind Plan_dtFind
-cut dtFind scan Plan_dtFind_scan left row id
+cut dtFind scan Plan_dtFind_scan base id count lo hi
 proc dtValid 2 r----/r----
 flow dtValid Plan_dtValid
 cut dtValid scan Plan_dtValid_scan p n
@@ -550,7 +562,9 @@ flow dtEqual Plan_dtEqual
 cut dtEqual scan Plan_dtEqual_scan a b n
 proc dtPeer 4 rw---/rw--- dtEqual dtFind dtHash dtType
 flow dtPeer Plan_dtPeer
-module DiskOrder cd3cd4998e6bec3111c1f91caf3f773fb9afc99738c0c97d434a4f66238f7e13
+law dtFindBaseAt : WSame dtFindBase 0x20000
+law dtFindStepAt : WSame dtFindStep 0x1
+module DiskOrder 4d1f790255b90a6571c8d009e886e712d78d6a7783ca4d8a671464d7c3b6b1e9
 proc dtoCopy 3 rw---/rw---
 flow dtoCopy Plan_dtoCopy
 cut dtoCopy loop Plan_dtoCopy_loop dst src n
@@ -562,15 +576,26 @@ cut dtoPath loop Plan_dtoPath_loop h row top cur depth used
 proc dtoCompare 2 r----/r----
 flow dtoCompare Plan_dtoCompare
 cut dtoCompare loop Plan_dtoCompare_loop a b p q
-proc dtoPlace 3 rw---/rw--- dtoCompare
-flow dtoPlace Plan_dtoPlace
-cut dtoPlace loop Plan_dtoPlace_loop h row limit other rank
-proc dtoRender 3 -----/rw--- dtoPath
+proc dtoRender 4 -w---/rw--- dtoPath
 flow dtoRender Plan_dtoRender
-cut dtoRender loop Plan_dtoRender_loop h row limit
-proc dtOrder 1 r----/rw--- dtoPlace dtoRender
+cut dtoRender loop Plan_dtoRender_loop h row limit dst
+proc dtoMerge 5 rw---/rw--- dtoCompare
+flow dtoMerge Plan_dtoMerge
+cut dtoMerge loop Plan_dtoMerge_loop p mid q stop dst
+proc dtoBound 2 -----/-----
+flow dtoBound Plan_dtoBound
+proc dtoPass 4 -----/rw--- dtoBound dtoMerge
+flow dtoPass Plan_dtoPass
+cut dtoPass loop Plan_dtoPass_loop src limit dst width
+proc dtoSort 3 -----/rw--- dtoPass
+flow dtoSort Plan_dtoSort
+cut dtoSort loop Plan_dtoSort_loop src dst n width
+proc dtoAppend 4 rw---/rw---
+flow dtoAppend Plan_dtoAppend
+cut dtoAppend loop Plan_dtoAppend_loop src limit dst dirs
+proc dtOrder 1 r----/rw--- dtoAppend dtoCopy dtoRender dtoSort
 flow dtOrder Plan_dtOrder
-cut dtOrder loop Plan_dtOrder_loop h row limit
+law DtoLexTransfer : DtoLexLaw
 module DiskRoster ecf084980015580b64236bf0b4be635f6eb3bd3240aace94c9fb51b73a9ba7f3
 proc dtSibling 2 r----/r----
 flow dtSibling RosterSibling
@@ -597,7 +622,7 @@ proc dtTopEntry 4 r----/rw--- dtHash dtTopMatch dtValid
 flow dtTopEntry Plan_dtTopEntry
 proc dtTop 4 rw---/rw--- dtTopEntry
 flow dtTop Plan_dtTop
-module DiskTree b4c574ab358899f758c3ee29b11f9fbf1a40bdfe120332d532f2cac039964993
+module DiskTree 8bb6d60d61a78cc9c7dc628b2e199fdda94a53b1aa9be018e7d0ff70b5285b80
 proc dtRootMeta 4 rw---/rw--- dtSibling
 flow dtRootMeta DtRootMeta
 proc dtReady 2 r----/r----
@@ -616,13 +641,16 @@ law treeSumNoCarry : WSame (wAnd 0x8600000 0x100000) 0x0
 law treeCatalogNoCarry : WSame (wAnd 0x8811000 0x200000) 0x0
 law treeFirstFree : WSame (wOr 0x8600000 0x100000) 0x8700000
 law treeCatalogEnd : WSame (wOr 0x8811000 0x200000) 0x8a11000
-module DiskBoot 3f0d7f5ec16fa54bac74c4024141620f4b8c127c44e4703404a69319446d0b88
+law diskLayoutChecked : DiskLayout
+module DiskBoot d99699c64e1d9d3dd4bcc7ed6d4203309b600140707728bb6db1f9398ed6ab94
 proc dtBind 2 r----/r---- gptSelect
 flow dtBind DtBind
 proc dtProbe 4 r----/rwadm btOpen btReset btUuid dtBind dtKey dtTree fwIdentify rootPart
 flow dtProbe DtProbe
-module EfiVideo 23a512c6346d54c00a1a788dbb7b0b9973f9d03bd09365fea6417ac6a0ec1411
+module EfiVideo db5f1f28a329f0183d93bcccb27f14133f014674cd2c35120d7bb005e0b2abb4
 proc efiVideoRange 4 -----/-----
 flow efiVideoRange Plan_efiVideoRange
-proc efiVideo 2 rw---/rwadm efiInvoke efiVideoRange
+proc efiVideoColor 1 r----/r----
+flow efiVideoColor Plan_efiVideoColor
+proc efiVideo 2 rw---/rwadm efiInvoke efiVideoColor efiVideoRange
 flow efiVideo Plan_efiVideo

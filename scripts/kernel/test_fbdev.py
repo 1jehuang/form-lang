@@ -11,10 +11,47 @@ class FramebufferFrames(unittest.TestCase):
     _check_flows = test_machine.FormArchitecture._check_flows
 
     def test_admission_and_transfer(self):
+        # Cache only the pristine export keyed by all Form inputs and checker.
+        self.healthy_outputs = {}
+        for law, proc, bad_proc, plan, bad_plan in (
+            (b'FBRunsChecked', b'bits = bits + 4096', b'bits = bits + 8192',
+             b'plus bits (lit 0x1000)', b'plus bits (lit 0x2000)'),
+            (b'FBOrderChecked', b'store64 slot table\ncall kFlush', b'call kFlush\nstore64 slot table',
+             b'write slot (lit 0x0) (ptr frame) (flush (fun (d : V) => ret va))',
+             b'flush (fun (d : V) => write slot (lit 0x0) (ptr frame) (ret va))'),
+        ):
+            with self.subTest(law=law):
+                baseline = self._valid_frame('TtyNodes')
+                for name, old, new in (('TtyNodes.form', proc, bad_proc),
+                                       ('FbMapPlan.form', plan, bad_plan)):
+                    path = self.cwd / name
+                    raw = path.read_bytes()
+                    self.assertEqual(raw.count(old), 1, name)
+                    path.write_bytes(raw.replace(old, new))
+                self._assert_repinned_rejected(baseline, law)
+
         self._check_flows('TtyNodes', (
-            (b'fbAdmit', b't != 0x80000000', b't != 0x80001000'),
+            (b'fbAddress', b'bar < 0x80000000', b'bar < 0x40000000'),
+            (b'fbAddress', b'stop > 0xc0000000', b'stop > 0xc0001000'),
+            (b'fbAddress', b'stop > 0xe0000000', b'stop > 0xe0001000'),
+            (b'fbAddress', b'stop > 0x1000000000', b'stop > 0x1000001000'),
+            (b'fbSlot', b'p = p + 24', b'p = p + 16'),
+            (b'fbMap', b'size + 4095', b'size + 4094'),
+            (b'fbMap', b'count + 511', b'count + 510'),
+            (b'fbMap', b'count > 8640', b'count > 8641'),
+            (b'fbMap', b'words > 17', b'words > 18'),
+            (b'fbMap', b'store64 slot table\ncall kFlush', b'call kFlush\nstore64 slot table'),
+            (b'fbAdmit', b'0x0800080808100120', b'0x0800080808080120'),
+            (b'fbAdmit', b'0x0810080808000120', b'0x0810080808080120'),
+            (b'fbAdmit', b'store64 state fmt 48\nstore64 state ptr',
+             b'store64 state ptr\nstore64 state fmt 48'),
             (b'fbAdmit', b'pitch < t', b'pitch > t'),
-            (b'fbAdmit', b'size > 0x1000000', b'size > 0x2000000'),
+            (b'fbAddress', b'size > 0x21c0000', b'size > 0x21c1000'),
+            (b'fbInfo', b'fmt >> 16', b'fmt >> 48'),
+            (b'fbInfo', b'fmt >> 48', b'fmt >> 16'),
+            # Linux smem_start [16,24) must be cleared and never filled with the BAR.
+            (b'fbInfo', b'kZero dst 80', b'kZero dst 16'),
+            (b'fbInfo', b'kZero dst 80', b'kZero dst 80\nt = load64 state 40\nstore64 dst t 16'),
             (b'fbInfo', b'userOk dst 160 1', b'userOk dst 160 0'),
             (b'fbIO', b'off = pos', b'off = count'),
             (b'fbIO', b'off >= size', b'off > size'),

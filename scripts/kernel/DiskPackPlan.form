@@ -1,4 +1,4 @@
-import Words
+import DiskLayout
 import Frame
 layout DtpCat where count : 8; base : 8; used : 8
 layout DtpRow at 24 where raw : 8; mode : 8; bytes : 8; src : 8; flags : 8; path : 8
@@ -144,7 +144,7 @@ def Plan_dtItem (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let stop := plus base used;
     let file := fun (src : V) => read64 row (lit 0x28) (fun (n : V) =>
       lt (sat stop src) n bad (dtRecord p room ino row src n (fun (x : V) => ret x)));
-    lt (lit 0x4000000) used bad (lt stop base bad (read64 row (lit 0x30) (fun (src : V) =>
+    lt (lit dlMaxBytes) used bad (lt stop base bad (read64 row (lit 0x30) (fun (src : V) =>
       lt src base bad (lt stop src bad (file src)))));
   read64 row (lit 0x38) (fun (flags : V) => eq flags (lit 0x7)
     (read64 row (lit 0x18) (fun (len : V) => eq len z bad (lt (lit 0xff) len bad
@@ -162,8 +162,8 @@ def Plan_dtPack (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (h dst cap : V) : R :=
   let z := lit 0x0;
   let bad := ret z;
-  read64 h z (fun (count : V) => eq count z bad (lt (lit 0x80) count bad
-    (lt (lit 0x4000000) cap bad (jump h dst cap count z z))))
+  read64 h z (fun (count : V) => eq count z bad (lt (lit dlSlots) count bad
+    (lt (lit dlMaxBytes) cap bad (jump h dst cap count z z))))
 
 def Plan_dtPack_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -184,7 +184,15 @@ def Plan_dtPack_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let finish := lt cap total bad (dtHeader p ino z one z (lit 0xb) (fun (a : V) =>
     write64 p (lit 0x6e) (lit 0x2152454c49415254) (write16 p (lit 0x76) (lit 0x2121)
       (dtPad (plus p (lit 0x78)) (sat (sat total off) (lit 0x78)) (fun (b : V) => ret total)))));
-  let item := read64 (plus h (shl ino (lit 0x3))) (lit 0xff8) (fun (row : V) =>
-    dtItem h p (sat cap off) ino row (fun (n : V) =>
-      eq n z bad (jump h dst cap count ino (plus off n))));
-  lt count ino finish item
+  let emit := fun (row : V) => dtItem h p (sat cap off) ino row (fun (n : V) =>
+    eq n z bad (jump h dst cap count ino (plus off n)));
+  let claim := fun (row slot : V) =>
+    let seen := plus (plus h (lit dlBitmap)) slot;
+    lt slot count (read8 seen z (fun (flag : V) =>
+      eq flag z (write8 seen z one (emit row)) bad)) bad;
+  let validate := fun (row : V) =>
+    let base := plus h (lit dlFirstRow);
+    let delta := sat row base;
+    lt row base bad (eq (band delta (lit 0x1fff)) z
+      (claim row (shr delta (lit 0xd))) bad);
+  lt count ino finish (read64 (plus h (shl ino (lit 0x3))) (lit 0xff8) validate)

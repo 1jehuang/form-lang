@@ -22,7 +22,7 @@ else:
 BOUNDARY = dict(physical_boot=False, drop_in=False, drop_in_blockers=[
     'EFI entry requires the QEMU TCG CPUID signature',
     'disk root imports a bounded read-only tree; guest writes do not persist',
-    'the supervisor is tick-limited and lacks the physical laptop driver stack',
+    'the supervisor lacks the physical laptop driver stack and persistent storage',
 ])
 
 KEYS = ('pid uid opath_sys mount_proc mount_sysfs mount_tmpfs mount_cgroup2 self_status mounts '
@@ -35,7 +35,7 @@ SOCKETS = dict(pid=1, uid=0, names=1, data=1, reuse=1, path=1, netlink=1, event=
 DEVICES = dict(pid=1, uid=0, proc=1, link=1, sys=1, dev=1, shm=1, run=1, cgroup=1, stale=1)
 NOTICES = dict(pid=1, uid=0, signalfd=1, inotify=1)
 ROUTES = dict(pid=1, uid=0, flags=1, strict=1, packet=1, cred=1, short=1,
-              dup=1, nest=1, edge=1, close=1, rearm=1, move=1, delete=1, mount=1, frame=0,
+              dup=1, nest=1, edge=1, close=1, rearm=1, move=1, delete=1, mount=1, frame=0, bar=0,
               empty=1, member=1, partial=1, isdir=1,
               uedrop=1, uebad=1, uecap=1, uefull=1, uedev=1,
               shared=1, cover=1, alias=1,
@@ -330,6 +330,13 @@ def system_tree(files, challenge):
         tree[name] = linux_control.Link(to)
     tree['/dev'] = None
     tree['/etc/form-root'] = _challenge(challenge) + b'\n'
+    # Exercise the actual multi-leaf tree and sorted newc output with more
+    # records than fit in the old linear index or the two-MiB zero prefix.
+    prefix = '/usr/share/form-control/'
+    if any(path == prefix[:-1] or path.startswith(prefix) for path in tree):
+        raise ValueError('reserved catalog path')
+    for index in range(1024):
+        tree[f'{prefix}{index % 32:02}/{index:04}'] = f'item-{index:04}\n'.encode('ascii')
     entry = b"printf 'FORM PID1 CMD "
     script = tree['/etc/form-control.sh']
     if script.count(entry) != 1:
@@ -338,6 +345,15 @@ def system_tree(files, challenge):
 [ -L /etc/systemd/system/default.target ] && [ -x /sbin/init ] && [ ! -e /init ] && [ ! -e /initrd ] && [ ! -e /not-selected ] || exit 1
 [ ! -e /not-home ] && [ ! -e /not-log ] || exit 1
 IFS= read -r marker < /etc/form-root || exit 1
+IFS= read -r disk_first < /usr/share/form-control/00/0000 || exit 1
+IFS= read -r disk_last < /usr/share/form-control/31/1023 || exit 1
+[ "$disk_first" = item-0000 ] && [ "$disk_last" = item-1023 ] || exit 1
+IFS=' ' read -r before idle_time < /proc/uptime || exit 1
+/usr/bin/sleep 31 || exit 1
+late=$(/usr/bin/systemctl --system --no-pager --no-ask-password show --property=ActiveState "$peer") || exit 1
+[ "$late" = ActiveState=inactive ] || exit 1
+IFS=' ' read -r after idle_time < /proc/uptime || exit 1
+printf 'FORM LIVE %s %s %s %s %s %s\n' "$$" "$before" "$after" "$marker" "$peer" "$late" > /dev/console
 printf 'FORM PID1 ROOT %s\n' "$marker" > /dev/console
 ''' + entry)
     return tree
@@ -373,19 +389,46 @@ def service(data, *, challenge=None, fsid=None):
                 clean.index(manager) < clean.index(target) < clean.index(first))
 
 
-def check_display(work, linux, loader, flat, initrd, archive):
+_STAMP = rb'((?:0|[1-9][0-9]{0,9})\.[0-9]{2})'
+_LIVE = re.compile(
+    rb'(?m)^FORM LIVE ([1-9][0-9]{0,6}) ' + _STAMP + b' ' + _STAMP +
+    rb' ([a-f0-9]{32}) (form-peer\.service) (ActiveState=inactive)\r?\n'
+    rb'FORM PID1 ROOT \4\r?\n')
+
+
+def live_service(data, challenge, *, fsid=None):
+    """Require a fresh second manager exchange beyond the archive tick limit."""
+    if not isinstance(data, bytes) or not service(data, challenge=challenge, fsid=fsid):
+        raise ValueError('inconsistent direct-root service receipt')
+    clean = re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', data).replace(b'\r', b'')
+    match = _LIVE.search(data)
+    if (not match or clean.count(b'FORM LIVE') != 1 or match[4] != _challenge(challenge) or
+            not 0 <= clean.find(b'Reached target Form control target.') < clean.index(b'FORM LIVE') or
+            b'FORM PID1 TARGET ' + match[1] + b'\n' not in data.replace(b'\r\n', b'\n')):
+        raise ValueError('missing or ambiguous live receipt')
+    before, after = (int(stamp.replace(b'.', b'')) for stamp in match.group(2, 3))
+    if before <= 0 or after - before < 3100:
+        raise ValueError('invalid guest uptime interval')
+    return dict(before_cs=before, after_cs=after, pid=int(match[1]), challenge=challenge,
+                unit=match[5].decode(), reply=match[6].decode())
+
+
+def check_display(work, linux, loader, flat, initrd, archive, bar=0x80000000):
     # Same exact binary and archive as the headless test. Demand both an
     # independent scanout and the guest's fd, ioctl and copy receipts.
     keys = scanout.keyset()
     challenge = scanout.packed(keys)
     reference, reference_screen = linux_control.boot_display(
-        linux, initrd, work, expanded=archive, keys=keys)
+        linux, initrd, work, expanded=archive, keys=keys, expected_bar=bar)
     expected = routes(reference)
-    if (expected != {**ROUTES, 'frame': 1, 'ready': 1, 'keys': challenge} or
+    # Do not expose a physical address to the application. Read the actual
+    # BAR from the independent monitor, not from this ioctl reply.
+    if (expected != {**ROUTES, 'frame': 1, 'bar': 0, 'ready': 1, 'keys': challenge} or
+            reference_screen['bar'] != bar or
             reference_screen['injected'] != challenge):
         raise RuntimeError(f'Linux display control failed: {expected}')
     code, output, err, log, screen = efi_guest.boot_display(
-        work, loader, flat, initrd, expanded=archive, keys=keys)
+        work, loader, flat, initrd, expanded=archive, keys=keys, expected_bar=bar)
     actual = routes(output)
     failures = []
     if code or err or actual != expected:
@@ -407,28 +450,32 @@ def check_root(work, linux, loader, flat, files):
     d = work / 'disk-root'
     d.mkdir()
     challenge = os.urandom(16).hex()
-    tree = root_media.prepare(d, system_tree(files, challenge))
+    records = system_tree(files, challenge)
+    tree = root_media.prepare_system(d, records)
     control = linux_control.boot_root(linux, d, tree)
-    if not service(control, challenge=challenge):
-        raise RuntimeError('Linux failed direct-root target or challenge')
+    baseline = live_service(control, challenge)
     first, count, disk_bytes, _, _ = boot_volume._layout(direct=True)
     result = dict(disk_bytes=disk_bytes, logical_sector_bytes=512,
                   esp_sectors=count, root_lba=first + count,
                   filesystem_bytes=tree.partition.stat().st_size,
-                  filesystem_sha256=tree.digest, tree_sha256=efi_kernel.digest(tree.archive),
+                  filesystem_sparse_sha256=tree.digest, input_paths=len(records),
+                  tree_sha256=efi_kernel.digest(tree.archive),
                   tree_bytes=len(tree.archive), initrd=False, cmdline=boot_volume.ROOT_OPTIONS,
-                  linux_virtio=True, form_root='immutable disk snapshot with volatile VFS')
+                  linux_virtio=True, linux_live=baseline, form_root='immutable disk snapshot with volatile VFS')
     failures = []
     selected = tree.by_uuid()
     for nvme, key, candidate in ((False, 'form_virtio', tree), (True, 'form_nvme', tree),
                                  (True, 'form_nvme_uuid', selected)):
-        status, out, err, log = efi_guest.boot_root(d, loader, flat, candidate, nvme=nvme)
-        ok = service(out + err, challenge=challenge, fsid=candidate.selector) and status in (0, 124)
-        result[key] = dict(service=ok, form_exit=status,
-                           cmdline=boot_volume.root_options(candidate.selector))
-        if not ok:
-            failures.append(f'{key}: direct Btrfs systemd service or disk challenge failed')
-            result[key]['tail'] = normalize(out + err + log)[-768:].decode(errors='replace')
+        out, err, log = efi_guest.observe_root(d, loader, flat, candidate, nvme=nvme)
+        report = dict(service=False, form_exit=None, stopped_by_harness=True,
+                      cmdline=boot_volume.root_options(candidate.selector))
+        result[key] = report
+        try:
+            report['live'] = live_service(out + err, challenge, fsid=candidate.selector)
+            report['service'] = True
+        except ValueError as exc:
+            failures.append(f'{key}: {exc}')
+            report['tail'] = normalize(out + err + log)[-768:].decode(errors='replace')
     # An explicit refusal is evidence of a blocker, not writable-root support.
     # Change just the ro token on the same generated FSID and sealed filesystem.
     reason = efi_guest.writable_control(d, loader, flat, selected)
@@ -498,11 +545,11 @@ def check(work, pkg):
                       linux=want, form_exit=status)
         results[name] = result
         if name == 'systemd':
-            # A running service manager need not exit. A tick limit alone
-            # does not prove anything about successful guest startup.
+            # Unlike direct disk boots, archive jobs must still be metered.
             got = service(out + err)
-            if not got or status not in (0, 124):
-                failures.append('systemd did not run the target service')
+            result['metered'] = status == 124 and log == b'Form Kernel: x86_64\nForm Kernel: tick limit\n'
+            if not got or not result['metered']:
+                failures.append('initrd systemd did not run the target service and expire at the tick limit')
         elif status != 0:
             got = None
             failures.append(f'{name}: Form guest exited {status}')
@@ -520,8 +567,9 @@ def check(work, pkg):
         if name == 'abi':
             result['direct_efi_control'] = check_entry(work, loader, flat, initrd, archive, want)
         if name == 'routes':
-            results['display'], errors = check_display(work, linux, loader, flat, initrd, archive)
-            failures.extend(errors)
+            for label, bar in (('display', 0x80000000), ('display_high', 0xc0000000)):
+                results[label], errors = check_display(work, linux, loader, flat, initrd, archive, bar)
+                failures.extend(f'{label}: {error}' for error in errors)
     results['disk_root'], errors = check_root(work, linux, loader, flat, cases['systemd'][0])
     failures.extend(errors)
     for path in images:

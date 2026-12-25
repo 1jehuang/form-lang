@@ -109,11 +109,51 @@ class DirectRoot(unittest.TestCase):
                       {'/sbin/init': b'x'}, {'/sbin/init': None}, {'/sbin': b'x'},
                       {'/../host': b'x'}, {'//link': None}, {'/./x': b''},
                       {'/path': c.linux_control.Link('/sbin/init')}, {'/a': b'', '/a/b': b''},
-                      {'/a' * 33: None}, {'/' + str(i): b'' for i in range(127)}):
+                      {'/a' * 33: None}, {'/' + str(i): b'' for i in range(4095)}):
             with self.assertRaises(ValueError):
                 m.expected({**valid, **extra})
         with self.assertRaises(ValueError):
             m.expected({})
+        self.assertIn(b'sbin/init\x00', m.expected({**valid, **{
+            '/' + str(i): b'' for i in range(4094)}}))
+
+    def test_system_geometry(self):
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as name:
+            from unittest import mock
+            w = Path(name)
+            files = {'/sbin/init': b'#!/bin/sh\n', '/etc/marker': b'a'}
+            image = m.prepare_system(w, files)
+            self.assertEqual(image.archive, m.expected(files))
+            self.assertEqual(image.length, (7999474319 * 512) & -4096)
+            self.assertLess(image.partition.stat().st_blocks * 512, 512 << 20)
+            selected = image.by_uuid()
+            self.assertEqual(selected.length, image.length)
+            self.assertEqual(selected.selector, image.fsid())
+            # No formatter or boot code is needed for this copy check.
+            with mock.patch.object(m.volume, 'populate_root') as emit:
+                selected.populate(w, b'test kernel')
+            emit.assert_called_once_with(w, b'test kernel', fsid=selected.selector, reject_rw=False)
+            disk = w / 'nvme.raw'
+            self.assertLess(disk.stat().st_blocks * 512, 512 << 20)
+            with image.partition.open('rb') as src, disk.open('rb') as dst:
+                for offset in (65536, 64 << 20, 256 << 30):
+                    src.seek(offset)
+                    block = src.read(4096)
+                    self.assertEqual(block[64:72], b'_BHRfS_M')
+                    self.assertEqual(int.from_bytes(block[48:56], 'little'), offset)
+                    self.assertEqual(int.from_bytes(block[112:120], 'little'), image.length)
+                    dst.seek(2099200 * 512 + offset)
+                    self.assertEqual(dst.read(4096), block)
+            with self.assertRaises(ValueError):
+                m.SystemTree(image.partition, image.digest, image.archive).fsid()
+            other = w / 'change'
+            other.mkdir()
+            with image.partition.open('r+b') as out:
+                out.seek(1 << 40)
+                out.write(b'changed')
+            with mock.patch.object(m.volume, 'populate_root'):
+                with self.assertRaisesRegex(ValueError, 'different root filesystem'):
+                    selected.populate(other, b'test kernel')
 
     def test_tree(self):
         # Only mkfs in a child user namespace. Executable and data permissions

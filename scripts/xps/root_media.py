@@ -5,13 +5,20 @@ from pathlib import Path
 from uuid import UUID
 
 if __package__:
-    from . import btrfs_fixture, boot_volume as volume, linux_control
+    from . import btrfs_fixture, boot_volume as volume, linux_control, sparse_root
     from .guest_build import run
 else:
     import btrfs_fixture
     import boot_volume as volume
     import linux_control
+    import sparse_root
     from guest_build import run
+
+
+def system_bytes():
+    """Fit the largest whole number of 4 KiB sectors before the backup GPT."""
+    first, count, size, _, tail = volume._layout(direct=True)
+    return (size - (first + count) * 512 - len(tail)) & -4096
 
 
 # Only these relative aliases can become host-side fixture symlinks.
@@ -47,7 +54,7 @@ def expected(files):
             raise ValueError('invalid tree depth or reserved name')
         for n in range(len(parts)):
             names.add(tuple(parts[:n + 1]))
-    if len(names) > 128:
+    if len(names) > 4096:
         raise ValueError('too many disk entries')
     return member
 
@@ -59,9 +66,10 @@ class SystemTree:
     # Independent statement only. Never placed on disk or in the boot image.
     archive: bytes
     selector: str | None = None
+    length: int = volume.ROOT_BYTES
 
     def by_uuid(self):
-        return SystemTree(self.partition, self.digest, self.archive, self.fsid())
+        return SystemTree(self.partition, self.digest, self.archive, self.fsid(), self.length)
 
     def fsid(self):
         """Fixture input only. The loader validates the disk independently."""
@@ -69,13 +77,15 @@ class SystemTree:
         if image.name != 'root.btrfs':
             raise ValueError('expected fixture image')
         volume._directory(image.parent)
-        if image.lstat().st_size != volume.ROOT_BYTES:
+        if self.length not in (volume.ROOT_BYTES, system_bytes()) or image.lstat().st_size != self.length:
             raise ValueError('wrong partition size')
         with volume._regular(image, 'rb') as src:
             src.seek(65536)
             block = src.read(4096)
         if (len(block) != 4096 or block[64:72] != b'_BHRfS_M' or
                 not any(block[32:48]) or block[196:198] != bytes(2) or
+                int.from_bytes(block[48:56], 'little') != 65536 or
+                int.from_bytes(block[112:120], 'little') != self.length or
                 block[:4] != btrfs_fixture._crc(block[32:])):
             raise ValueError('invalid fixture superblock')
         return str(UUID(bytes=block[32:48]))
@@ -83,11 +93,18 @@ class SystemTree:
     def populate(self, d, kernel, *, reject_rw=False):
         if self.selector is not None and self.selector != self.fsid():
             raise ValueError('stale filesystem selector')
-        if media(d, self.partition, kernel, fsid=self.selector, reject_rw=reject_rw) != self.digest:
+        if media(d, self.partition, kernel, fsid=self.selector,
+                 reject_rw=reject_rw, length=self.length) != self.digest:
             raise ValueError('different root filesystem')
 
 
+def prepare_system(work, files):
+    """Build the real logical-size, sparsely populated comparison filesystem."""
+    return _prepare(work, files, siblings=True, length=system_bytes())
+
+
 def prepare(work, files):
+    """Compact media for byte-level corruption tests, never the system run."""
     # Leave default at top-level (5). Only an explicit selector finds @.
     return _prepare(work, files, siblings=True)
 
@@ -97,8 +114,10 @@ def prepare_default(work, files):
     return _prepare(work, files, siblings=False)
 
 
-def _prepare(work, files, *, siblings):
+def _prepare(work, files, *, siblings, length=volume.ROOT_BYTES):
     """Build once for both controls. work is an exclusive temporary directory."""
+    if length not in (volume.ROOT_BYTES, system_bytes()):
+        raise ValueError('unexpected root geometry')
     work = volume._directory(work)
     archive = expected(files)
     source = work / 'root'
@@ -140,41 +159,56 @@ def _prepare(work, files, *, siblings):
             (tree / name[1:]).symlink_to(data.target)
     image = work / 'root.btrfs'
     with image.open('xb') as out:
-        out.truncate(volume.ROOT_BYTES)
+        out.truncate(length)
+        if image.stat().st_blocks * 512 > 16 << 20:
+            raise ValueError('expected sparse filesystem image')
     # Only the mkfs child has a private user namespace. Map its own UID and
     # GID to zero on the guest tree, with no host privileges or chown.
     run(work, 'unshare', '--user', '--map-root-user', '--', 'mkfs.btrfs', '-q', '-K', '-n', '16384', '-s', '4096',
         '-m', 'dup', '-d', 'single', '--csum', 'crc32c', '--rootdir', 'root',
         *subvols, '--compress', 'zstd:3', 'root.btrfs')
-    if image.stat().st_size != volume.ROOT_BYTES:
+    if image.stat().st_size != length:
         raise ValueError('unexpected filesystem size')
     with volume._regular(image, 'rb') as src:
-        return SystemTree(image, file_digest(src, 'sha256').hexdigest(), archive)
+        digest = (file_digest(src, 'sha256').hexdigest() if length == volume.ROOT_BYTES
+                  else sparse_root.stream(src, length))
+    return SystemTree(image, digest, archive, length=length)
 
 
-def media(d, partition, kernel, *, fsid=None, reject_rw=False):
+def media(d, partition, kernel, *, fsid=None, reject_rw=False, length=volume.ROOT_BYTES):
     """Copy the selected synthetic partition into a new private GPT. No initrd."""
     if partition.name != 'root.btrfs':
         raise ValueError('expected fixture image')
     volume._directory(partition.parent)
+    if (length not in (volume.ROOT_BYTES, system_bytes()) or
+            partition.lstat().st_size != length):
+        raise ValueError('wrong partition size')
     disk = d / 'nvme.raw'
     first, count = volume._gpt(disk, direct=True)
-    # A small complete filesystem at the start of a laptop-sized partition.
-    # Do not allocate, copy or walk the sparse remainder.
+    # _gpt created a fresh, exclusive disk with a zero data partition.
     start = (first + count) * 512
+    with volume._regular(disk, 'r+b') as dst, volume._regular(partition, 'rb') as src:
+        if length == volume.ROOT_BYTES:
+            digest = _compact(src, dst, start)
+        else:
+            digest = sparse_root.stream(src, length, dst=dst, start=start)
+    volume.populate_root(d, kernel, fsid=fsid, reject_rw=reject_rw)
+    return digest
+
+
+def _compact(src, dst, start):
+    """Legacy flat digest for compact byte-mutation fixtures only."""
     zero = bytes(1 << 20)
     checksum = sha256()
-    with volume._regular(disk, 'r+b') as dst, volume._regular(partition, 'rb') as src:
-        if src.seek(0, 2) != volume.ROOT_BYTES or src.seek(0) != 0:
-            raise ValueError('wrong partition size')
-        dst.seek(start)
-        while chunk := src.read(len(zero)):
-            checksum.update(chunk)
-            if chunk == zero:
-                dst.seek(len(chunk), 1)
-            else:
-                dst.write(chunk)
-        if dst.tell() != start + volume.ROOT_BYTES:
-            raise ValueError('short filesystem copy')
-    volume.populate_root(d, kernel, fsid=fsid, reject_rw=reject_rw)
+    if src.seek(0, 2) != volume.ROOT_BYTES or src.seek(0) != 0:
+        raise ValueError('wrong partition size')
+    dst.seek(start)
+    while chunk := src.read(len(zero)):
+        checksum.update(chunk)
+        if chunk == zero:
+            dst.seek(len(chunk), 1)
+        else:
+            dst.write(chunk)
+    if dst.tell() != start + volume.ROOT_BYTES:
+        raise ValueError('short filesystem copy')
     return checksum.hexdigest()

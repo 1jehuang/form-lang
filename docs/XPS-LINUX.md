@@ -16,7 +16,8 @@ boot attempt. Do not remove the check: it protects a test-only handoff.
 
 The installed Arch system also uses a writable Btrfs root. The Form disk
 path explicitly rejects `rw`; it imports a bounded tree into volatile
-memory. The supervisor has a finite tick budget. A working VM does not
+memory. Direct disk boots can now stay up past the archive test deadline,
+but there is no general persistent writable root. A working VM does not
 supply hardware support for the physical NVMe controller, Intel graphics,
 I²C touchpad, Wi-Fi, audio, suspend or multicore power management.
 
@@ -58,8 +59,9 @@ Both invocations use TCG, not KVM.
 
 ## What runs
 
-Each side gets new scratch files and a 512 MiB, single-vCPU Q35 VM per
-boot. For the paired initrd cases, OVMF starts the packaged systemd-boot
+Each side gets new scratch files and a single-vCPU Q35 VM per boot.
+The default is 512 MiB. A second display case uses 2,560 MiB to move the
+video aperture. For the paired initrd cases, OVMF starts systemd-boot
 on a disposable emulated NVMe namespace. The FAT partition contains one Boot Loader Specification Type #1
 entry. The paths, options, boot manager and newly constructed RAM disk are
 identical between the pair. Only `/vmlinuz-linux` changes. The second GPT
@@ -94,30 +96,58 @@ netlink acknowledgement order, inotify events, descriptor limits and
 hierarchical task limits. The [syscall catalog](LINUX-SYSCALLS.md) lists
 routed selectors, **not** 317 fully implemented Linux system calls.
 
-The display case repeats the headless route observer with virtual video.
-It compares guest framebuffer operations against a captured test pattern,
-then checks a fresh four-key sequence sent to the VM against the events
-read through its input device. It does not capture the user's display,
-read the physical keyboard or inject input into any host application.
+The display cases repeat the headless route observer with virtual video.
+The guest checks framebuffer operations including a masked physical address.
+Separately the harness reads the virtual PCI aperture (0x80000000 or
+0xc0000000) and checks all 2,048 pixels in the guest's color pattern. It
+also compares a fresh four-key sequence sent to the VM with events read
+through its input device. It does not capture the user's display, read the
+physical keyboard or inject input into any host application.
+
+The [firmware handoff](../scripts/kernel/EfiVideo.form) accepts two linear
+32-bit color orders, including their matching bitmasks. It bounds the stride
+and image and rejects overlap with the boot allocations. Upper apertures
+need a vacant fourth supervisor slot and at most 17 new page tables. The
+mapping assumes stable device ownership, at least 36 physical address bits,
+four-level paging, NX, the expected cache attributes and serialized early
+boot. The tests do not exercise every format, a BAR above 4 GiB or mode
+setting on an Intel GPU.
 
 The packaged shell exercises pipes and the console. A private target runs
 real systemd as PID 1 and starts and stops a second oneshot service. The
 receipt checks the parent, cgroup membership, `TasksMax=3` (one task in
 use), `LimitNOFILE=64:64` and the file-table counters. Both start and stop
 must succeed. Printing a version, a lone completion marker or reaching the
-tick limit is insufficient. A still-running manager may hit the deliberate
+tick limit is insufficient. An **initrd** manager may hit the deliberate
 guest limit (status 124) **after** the required receipts.
 
 ## Direct system tree, without an initrd
 
 The direct fixture builds fresh sparse GPT images with 8,001,573,552
 logical 512-byte sectors, a 1 GiB ESP and the data partition starting at
-LBA 2,099,200. Only a 256 MiB Btrfs filesystem is populated. The filesystem
-has a top-level default and sibling subvolumes `@`, `@home` and `@log`.
+LBA 2,099,200. The Btrfs system fixture fills the data partition down to
+the last whole 4 KiB sector (4,095,730,847,744 bytes). It is sparse: the
+harness copies populated extents and checks a bounded sparse digest, not
+a linear read of four terabytes. Separate corruption cases use a compact
+256 MiB filesystem. The system fixture has a top-level default and sibling
+subvolumes `@`, `@home` and `@log`.
 A fresh value under `@` must reach the service without sibling or top-level
 decoys. The tree includes the Arch `/sbin/init` symlink chain. Form checks
 the selected tree against a separately constructed size and digest, not a
-preloaded copy of the files.
+preloaded copy of the files. The bounded importer reserves up to 4,096
+entries, uses ordered inode lookup and sorts names before a stable
+directory-first pass. It rejects duplicate paths and duplicate row use.
+This does not make a full installed filesystem fit in the boot arena.
+
+The [deadline rule](../scripts/kernel/SystemLifetime.form) exempts only
+the normal 3,000-tick profile with the validated archive, boot-command
+pointer and direct-tree tag. It relies on the handoff and the specified
+continuations, not a theorem about systemd liveness. After the first
+manager exchange the service waits at least 31 seconds of guest uptime
+and queries the peer again. The harness checks the PID, timestamps,
+challenge and inactive state, and stops its own running emulator. An
+unexpected exit is not a successful observation. Neither this nor a
+timeout establishes continuous availability.
 
 Linux and Form boot that filesystem with `root=PARTUUID=…` and virtio-blk.
 Form also repeats the test on emulated NVMe, first with the partition ID
@@ -187,6 +217,14 @@ namespace 1, 512-byte blocks, a narrow GPT layout and a clean single-device
 Btrfs fixture (16 KiB nodes, up to 32 ordered chunks and 65,536 indexed
 checksums). It does not mount the installed root, handle arbitrary subvolume
 paths, write to disk or repair filesystems.
+
+On full-sized media the loader checks superblocks at 64 KiB, 64 MiB and
+256 GiB. It requires at least two valid copies, all valid copies identical
+except for checksum and location, and each valid copy at its own address.
+It does not vote away a stale generation, a misplaced valid copy or a
+failed read. [BtBallot](../scripts/kernel/BtBallot.form) checks the 27
+status triples against the actual decision plan. The media controls use
+a 4,096-entry tree and test each single checksum loss and six refusals.
 
 The direct-media controls additionally challenge high LBAs, partition and
 filesystem IDs, `rw` requests and mismatched subvolume references, including

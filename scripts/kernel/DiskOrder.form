@@ -83,7 +83,7 @@ end
 
 # 0 duplicate, 1 before, 2 after. Compare paths even across classes.
 proc dtoCompare a b
-local p q x y first last
+local p q x y
 p = a + 512
 q = b + 512
 loop:
@@ -95,16 +95,7 @@ p = p + 1
 q = q + 1
 goto loop
 differ:
-first = load64 a 32
-last = load64 b 32
-if first != 0x41ed goto file
-if last != 0x41ed goto before
-goto lexical
-file:
-if last == 0x41ed goto after
-lexical:
 if x < y goto before
-after:
 return 2
 before:
 return 1
@@ -112,37 +103,15 @@ equal:
 return 0
 end
 
-proc dtoPlace h row limit
-local other rank cmp slot old
-other = h + 8192
-rank = 0
-loop:
-if other == limit goto place
-if other == row goto next
-cmp = call dtoCompare other row
-if cmp == 0 goto bad
-if cmp != 1 goto next
-rank = rank + 8
-next:
-other = other + 8192
-goto loop
-place:
-slot = h + 4096
-slot = slot + rank
-old = load64 slot
-if old != 0 goto bad
-store64 slot row
-return 1
-bad:
-return 0
-end
-
-proc dtoRender h row limit
+# Initialize every active scratch slot, including the singleton case.
+proc dtoRender h row limit dst
 local ok
 loop:
 if row == limit goto done
 ok = call dtoPath h row
 if ok != 1 goto bad
+store64 dst row
+dst = dst + 8
 row = row + 8192
 goto loop
 done:
@@ -151,23 +120,133 @@ bad:
 return 0
 end
 
-proc dtOrder h
-local count row limit size ok
-count = load64 h
-if count < 1 goto bad
-if count > 128 goto bad
-row = h + 8192
-size = count << 13
-limit = row + size
-ok = call dtoRender h row limit
-if ok != 1 goto bad
+# Each step consumes one pointer from [p,mid) or [q,stop).
+proc dtoMerge p mid q stop dst
+local a b cmp
 loop:
-if row == limit goto done
-ok = call dtoPlace h row limit
-if ok != 1 goto bad
-row = row + 8192
+if p == mid goto tail
+if q == stop goto left
+a = load64 p
+b = load64 q
+cmp = call dtoCompare a b
+if cmp == 0 goto bad
+if cmp == 1 goto left
+goto right
+tail:
+if q == stop goto done
+right:
+b = load64 q
+store64 dst b
+q = q + 8
+goto next
+left:
+a = load64 p
+store64 dst a
+p = p + 8
+next:
+dst = dst + 8
 goto loop
 done:
+return 1
+bad:
+return 0
+end
+
+proc dtoBound x limit
+if x < limit goto inside
+return limit
+inside:
+return x
+end
+
+proc dtoPass src limit dst width
+local mid stop n ok
+loop:
+if src == limit goto done
+mid = src + width
+mid = call dtoBound mid limit
+stop = mid + width
+stop = call dtoBound stop limit
+ok = call dtoMerge src mid mid stop dst
+if ok != 1 goto bad
+n = stop - src
+dst = dst + n
+src = stop
+goto loop
+done:
+return 1
+bad:
+return 0
+end
+
+# Width in bytes doubles from 8 through at most 32768.
+proc dtoSort src dst n
+local width limit ok tmp
+width = 8
+loop:
+if width >= n goto done
+limit = src + n
+ok = call dtoPass src limit dst width
+if ok != 1 goto bad
+tmp = src
+src = dst
+dst = tmp
+width = width + width
+goto loop
+done:
+return src
+bad:
+return 0
+end
+
+# Append one class in lexical order. Links share the file class.
+proc dtoAppend src limit dst dirs
+local row mode take
+loop:
+if src == limit goto done
+row = load64 src
+mode = load64 row 32
+take = 0
+if mode != 0x41ed goto test
+take = 1
+test:
+if take != dirs goto next
+store64 dst row
+dst = dst + 8
+next:
+src = src + 8
+goto loop
+done:
+return dst
+end
+
+proc dtOrder h
+local count row limit ok dst scratch n sorted stop pos fence
+if h == 0 goto bad
+fence = h + 0x2020000
+if fence < h goto bad
+count = load64 h
+if count < 1 goto bad
+if count > 4096 goto bad
+row = h + 0x20000
+limit = count << 13
+limit = row + limit
+dst = h + 4096
+scratch = h + 0x9000
+ok = call dtoRender h row limit scratch
+if ok != 1 goto bad
+n = count << 3
+sorted = call dtoSort scratch dst n
+if sorted == 0 goto bad
+if sorted == scratch goto partition
+if sorted != dst goto bad
+ok = call dtoCopy scratch dst n
+partition:
+stop = scratch + n
+pos = call dtoAppend scratch stop dst 1
+pos = call dtoAppend scratch stop pos 0
+limit = dst + n
+if pos != limit goto bad
 return 1
 bad:
 return 0

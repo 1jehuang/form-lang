@@ -17,11 +17,37 @@ bad:
 return 0
 end
 
+proc efiVideoColor info
+local f r b x
+f = load32 info 12
+if f == 1 goto bgr
+if f == 0 goto rgb
+if f != 2 goto bad
+x = load32 info 20
+if x != 0xff00 goto bad
+x = load32 info 28
+if x != 0xff000000 goto bad
+r = load32 info 16
+b = load32 info 24
+if r == 0xff goto low
+if r != 0xff0000 goto bad
+if b != 0xff goto bad
+bgr:
+return 0x0800080808100120
+low:
+if b != 0xff0000 goto bad
+rgb:
+return 0x0810080808000120
+bad:
+return 0
+end
+
+# Genuine stable GOP-owned linear MMIO, at least 36 physical address bits.
 # UEFI 2.11 x64 §12.9.2. Assume stable readable records and firmware ABI.
 proc efiVideo boot base
-local x fn guid slot gop mode info len bar size width height stride pitch bytes
+local x fn guid slot gop mode info len bar size width height stride pitch bytes color stop
 if base < 0x400000 goto bad
-if base > 0x74000000 goto bad
+if base > 0xb4000000 goto bad
 x = base & 4095
 if x != 0 goto bad
 x = call efiVideoRange base boot 328 7
@@ -54,13 +80,18 @@ if len < 36 goto bad
 x = call efiVideoRange base info len 3
 if x != 1 goto bad
 bar = load64 mode 24
-if bar != 0x80000000 goto bad
+if bar < 0x80000000 goto bad
+if bar >= 0x1000000000 goto bad
+x = bar & 4095
+if x != 0 goto bad
+x = base + 0xc000000
+if bar < x goto bad
 size = load64 mode 32
-if size > 0x1000000 goto bad
+if size > 0x4000000 goto bad
 x = load32 info
 if x != 0 goto bad
-x = load32 info 12
-if x != 1 goto bad
+color = call efiVideoColor info
+if color == 0 goto bad
 width = load32 info 4
 if width < 640 goto bad
 if width > 4096 goto bad
@@ -73,11 +104,22 @@ if stride > 4096 goto bad
 pitch = stride * 4
 bytes = pitch * height
 if size < bytes goto bad
+stop = bar + bytes
+if bar >= 0x100000000 goto high
+if bar >= 0xc0000000 goto middle
+if stop > 0xc0000000 goto bad
+goto ready
+middle:
+if stop > 0xe0000000 goto bad
+goto ready
+high:
+if stop > 0x1000000000 goto bad
+ready:
 store64 base bar 88
 store32 base pitch 96
 store32 base width 100
 store32 base height 104
-store64 base 0x0800080808100120 108
+store64 base color 108
 store64 base 0x3150474b464d5246 120
 store32 base 4109
 return 1

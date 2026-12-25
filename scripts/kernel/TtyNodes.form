@@ -2,6 +2,7 @@ import KeyDecodePlan
 import KeyInfoPlan
 import KeyInputPlan
 import FbInfoPlan
+import FbMapPlan
 import FbTransferPlan
 import TtyNodesLaw
 
@@ -162,23 +163,142 @@ bad:
 return 0
 end
 
+# A mode must fit wholly in one aperture. A PCI aperture spanning the
+# 3 GiB direct-map boundary is deliberately not mapped twice. Width and
+# pitch have already been checked by the caller; check the product again.
+proc fbAddress bar size
+local v stop
+if size == 0 goto bad
+if size > 0x21c0000 goto bad
+if bar < 0x80000000 goto bad
+if bar >= 0x1000000000 goto bad
+v = bar & 4095
+if v != 0 goto bad
+stop = bar + size
+if bar >= 0xc0000000 goto high
+if stop > 0xc0000000 goto bad
+v = bar + 0xffff800000000000
+return v
+high:
+if bar >= 0x100000000 goto wide
+if stop > 0xe0000000 goto bad
+return 0xffff8000c0000000
+wide:
+if stop > 0x1000000000 goto bad
+return 0xffff8000c0000000
+bad:
+return 0
+end
+
+# Called on the boot CPU, before creating another root. PML4[256] is
+# Entry's supervisor-only direct map, using three PDPT slots. Never
+# replace an occupied fourth slot. Accessed bits may have been set.
+proc fbSlot
+local root p frame x
+root = call kRoot
+if root < 0x100000 goto bad
+if root >= 0x300000 goto bad
+x = root & 4095
+if x != 0 goto bad
+p = root + 0xffff800000000000
+frame = load64 p 2048
+x = frame & 7
+if x != 3 goto bad
+frame = frame & 0xfffffffffffff000
+if frame == root goto bad
+if frame < 0x100000 goto bad
+if frame >= 0x300000 goto bad
+p = frame + 0xffff800000000000
+p = p + 24
+x = load64 p
+if x != 0 goto bad
+return p
+bad:
+return 0
+end
+
+# Exactly n adjacent 64-bit entries, one 4 KiB frame per entry.
+proc fbWords dst bits n
+goto fill
+# cut fill dst bits n
+fill:
+if n == 0 goto done
+store64 dst bits
+dst = dst + 8
+bits = bits + 4096
+n = n - 1
+goto fill
+done:
+return 0
+end
+
+# Only the reserved EFI handoff can reach here. The map and loader's
+# polling IO are retired and no DMA is live. Reuse [MBI+0x20000,+0x32000)
+# inside the retired MiB, never any page of the module (+0x111000), the
+# metadata page, or the supervisor allocator. 17 tables cover 8704 pages;
+# one directory exposes exactly those tables with present leaves. Require
+# NXE, 36-bit physical support, PWT+PCD selecting UC and serialized CR3.
+proc fbMap info bar size
+local va base t slot dir leaves count words table data
+va = call fbAddress bar size
+if va == 0 goto bad
+base = info & 0xffffffff
+if base < 0x400000 goto bad
+if base > 0xb4000000 goto bad
+t = base & 4095
+if t != 0 goto bad
+t = base + 0xffff800000000000
+if info != t goto bad
+t = base + 0xc000000
+if bar < t goto bad
+if va != 0xffff8000c0000000 goto ready
+slot = call fbSlot
+if slot == 0 goto bad
+count = size + 4095
+count = count >> 12
+if count == 0 goto bad
+if count > 8640 goto bad
+words = count + 511
+words = words >> 9
+if words > 17 goto bad
+dir = info + 0x20000
+leaves = dir + 4096
+table = base + 0x20000
+call kZero dir 0x12000
+data = bar | 0x800000000000001b
+call fbWords leaves data count
+data = table + 4096
+data = data | 3
+call fbWords dir data words
+table = table | 3
+store64 slot table
+call kFlush
+ready:
+return va
+bad:
+return 0
+end
+
 # One-shot boot publication from a validated direct-map arena page.
 space fbState 64
 proc fbAdmit info
-local base t pitch width height size state
+local base t pitch width height size state bar fmt ptr
 base = info & 0xffffffff
 if base < 0x400000 goto bad
-if base > 0x74000000 goto bad
+if base > 0xb4000000 goto bad
 t = base & 4095
 if t != 0 goto bad
 t = load32 info
 if t != 4109 goto bad
 t = load64 info 120
 if t != 0x3150474b464d5246 goto bad
-t = load64 info 88
-if t != 0x80000000 goto bad
-t = load64 info 108
-if t != 0x0800080808100120 goto bad
+bar = load64 info 88
+t = base + 0xc000000
+if bar < t goto bad
+fmt = load64 info 108
+if fmt == 0x0800080808100120 goto pixels
+if fmt != 0x0810080808000120 goto bad
+pixels:
 width = load32 info 100
 if width < 640 goto bad
 if width > 4096 goto bad
@@ -192,20 +312,23 @@ if pitch > 16384 goto bad
 t = width * 4
 if pitch < t goto bad
 size = pitch * height
-if size > 0x1000000 goto bad
+ptr = call fbMap info bar size
+if ptr == 0 goto bad
 state = addr fbState
 store64 state size 8
 store64 state pitch 16
 store64 state width 24
 store64 state height 32
-store64 state 0xffff800080000000
+store64 state bar 40
+store64 state fmt 48
+store64 state ptr
 return 1
 bad:
 return 0
 end
 
 proc fbInfo request dst
-local state t width height
+local state t width height fmt
 state = addr fbState
 t = load64 state
 if t == 0 goto absent
@@ -221,7 +344,13 @@ store32 dst height 4
 store32 dst width 8
 store32 dst height 12
 store32 dst 32 24
-store32 dst 16 32
+fmt = load64 state 48
+t = fmt >> 16
+t = t & 255
+store32 dst t 32
+t = fmt >> 48
+t = t & 255
+store32 dst t 56
 store32 dst 8 36
 store32 dst 8 44
 store32 dst 8 48
@@ -235,7 +364,7 @@ t = call userOk dst 80 1
 if t == 0 goto fault
 call kZero dst 80
 store64 dst 0x42466d726f46
-store64 dst 0x80000000 16
+# Keep smem_start zero; the PCI BAR belongs only to the supervisor.
 t = load64 state 8
 store32 dst t 24
 store32 dst 2 36
@@ -257,12 +386,14 @@ end
 # serialized framebuffer description uses kind 26. Cap before addition,
 # never pass a guest offset directly to the privileged copy primitive.
 proc fbIO desc buf count writing pos
-local state size p off left ok next
+local state size p off left ok next bar
 state = addr fbState
 p = load64 state
-if p != 0xffff800080000000 goto absent
+if p == 0 goto absent
 size = load64 state 8
-if size > 0x1000000 goto absent
+bar = load64 state 40
+ok = call fbAddress bar size
+if p != ok goto absent
 if count == 0 goto empty
 off = pos
 if pos != 0xffffffffffffffff goto span
@@ -273,16 +404,20 @@ left = size - off
 if count <= left goto inside
 count = left
 inside:
-p = 0xffffff & off
-p = 0xffff800080000000 | p
 if writing != 0 goto paint
 ok = call userOk buf count 1
 if ok == 0 goto fault
+p = p + off
+p = 0x7fffffff & p
+p = 0xffff800080000000 | p
 call kCopy buf p count
 goto copied
 paint:
 ok = call userOk buf count 0
 if ok == 0 goto fault
+p = p + off
+p = 0x7fffffff & p
+p = 0xffff800080000000 | p
 call kCopy p buf count
 copied:
 if pos != 0xffffffffffffffff goto done

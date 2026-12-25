@@ -151,7 +151,7 @@ class Loader(unittest.TestCase):
             ('EfiVideo', 'efiVideoRange', 'p & mask', 'p & 0'),
             ('EfiVideo', 'efiVideoRange', 'stop < p', 'stop < 1'),
             ('EfiVideo', 'efiVideoRange', 'base < stop', 'base < p'),
-            ('EfiVideo', 'efiVideo', 'base > 0x74000000', 'base > 0x74001000'),
+            ('EfiVideo', 'efiVideo', 'base > 0xb4000000', 'base > 0xb4001000'),
             ('EfiVideo', 'efiVideo', 'base & 4095', 'base & 2047'),
             ('EfiVideo', 'efiVideo', 'base boot 328 7', 'base boot 328 3'),
             ('EfiVideo', 'efiVideo', 'load64 boot 320', 'load64 boot 312'),
@@ -160,9 +160,47 @@ class Loader(unittest.TestCase):
             ('EfiVideo', 'efiVideo', 'x >= len', 'x > len'),
             ('EfiVideo', 'efiVideo', 'len < 36', 'len < 35'),
             ('EfiVideo', 'efiVideo', 'base info len 3', 'base info len 1'),
-            ('EfiVideo', 'efiVideo', 'bar != 0x80000000', 'bar != 0x80001000'),
-            ('EfiVideo', 'efiVideo', 'size > 0x1000000', 'size > 0x1000001'),
-            ('EfiVideo', 'efiVideo', 'info 12\nif x != 1', 'info 12\nif x != 0'),
+            ('EfiVideo', 'efiVideoColor', 'f = load32 info 12', 'f = load32 info 16'),
+            ('EfiVideo', 'efiVideoColor', 'if f == 1 goto bgr', 'if f == 1 goto rgb'),
+            ('EfiVideo', 'efiVideoColor', 'if f == 0 goto rgb', 'if f == 0 goto bgr'),
+            ('EfiVideo', 'efiVideoColor', 'if f != 2 goto bad', 'if f != 3 goto bad'),
+            ('EfiVideo', 'efiVideoColor', 'x = load32 info 20', 'x = load32 info 24'),
+            ('EfiVideo', 'efiVideoColor', 'if x != 0xff00 goto bad', 'if x != 0xff01 goto bad'),
+            ('EfiVideo', 'efiVideoColor', 'x = load32 info 28', 'x = load32 info 20'),
+            ('EfiVideo', 'efiVideoColor', 'if x != 0xff000000 goto bad', 'if x != 0xfe000000 goto bad'),
+            ('EfiVideo', 'efiVideoColor', 'r = load32 info 16', 'r = load32 info 24'),
+            ('EfiVideo', 'efiVideoColor', 'b = load32 info 24', 'b = load32 info 16'),
+            ('EfiVideo', 'efiVideoColor', 'if r == 0xff goto low', 'if r == 0xfe goto low'),
+            ('EfiVideo', 'efiVideoColor', 'if r != 0xff0000 goto bad', 'if r != 0xff0001 goto bad'),
+            ('EfiVideo', 'efiVideoColor', 'if b != 0xff goto bad', 'if b != 0xfe goto bad'),
+            ('EfiVideo', 'efiVideoColor', 'if b != 0xff0000 goto bad', 'if b != 0xff0001 goto bad'),
+            ('EfiVideo', 'efiVideoColor', 'return 0x0810080808000120', 'return 0x0800080808100120'),
+            ('EfiVideo', 'efiVideo', 'bar = load64 mode 24', 'bar = load32 mode 24'),
+            ('EfiVideo', 'efiVideo', 'if bar < 0x80000000 goto bad', 'if bar < 0x7ffff000 goto bad'),
+            ('EfiVideo', 'efiVideo', 'if bar >= 0x1000000000 goto bad', 'if bar > 0x1000000000 goto bad'),
+            ('EfiVideo', 'efiVideo', 'x = bar & 4095', 'x = bar & 2047'),
+            ('EfiVideo', 'efiVideo', 'x = bar & 4095\nif x != 0 goto bad', 'x = bar & 4095\nif x == 0 goto bad'),
+            ('EfiVideo', 'efiVideo', 'x = base + 0xc000000', 'x = base + 0xbfff000'),
+            ('EfiVideo', 'efiVideo', 'if bar < x goto bad', 'if bar <= x goto bad'),
+            ('EfiVideo', 'efiVideo', 'size = load64 mode 32', 'size = load64 mode 24'),
+            ('EfiVideo', 'efiVideo', 'if size > 0x4000000 goto bad', 'if size > 0x4000001 goto bad'),
+            ('EfiVideo', 'efiVideo', 'x = load32 info\nif x != 0 goto bad', 'x = load32 info\nif x == 0 goto bad'),
+            ('EfiVideo', 'efiVideo', 'color = call efiVideoColor info', 'color = call efiVideoColor mode'),
+            ('EfiVideo', 'efiVideo', 'if color == 0 goto bad', 'if color != 0 goto bad'),
+            ('EfiVideo', 'efiVideo', 'stride = load32 info 32', 'stride = load32 info 4'),
+            ('EfiVideo', 'efiVideo', 'bytes = pitch * height', 'bytes = pitch * width'),
+            ('EfiVideo', 'efiVideo', 'stop = bar + bytes', 'stop = bar + pitch'),
+            ('EfiVideo', 'efiVideo', 'if bar >= 0x100000000 goto high', 'if bar > 0x100000000 goto high'),
+            ('EfiVideo', 'efiVideo', 'if bar >= 0xc0000000 goto middle', 'if bar > 0xc0000000 goto middle'),
+            ('EfiVideo', 'efiVideo', 'if stop > 0xc0000000 goto bad', 'if stop > 0xc0001000 goto bad'),
+            ('EfiVideo', 'efiVideo', 'if stop > 0xe0000000 goto bad', 'if stop > 0xe0001000 goto bad'),
+            ('EfiVideo', 'efiVideo', 'if stop > 0x1000000000 goto bad', 'if stop > 0x1000001000 goto bad'),
+            ('EfiVideo', 'efiVideo', 'store64 base bar 88', 'store32 base bar 88'),
+            ('EfiVideo', 'efiVideo', 'store32 base pitch 96', 'store32 base width 96'),
+            ('EfiVideo', 'efiVideo', 'store32 base width 100', 'store32 base height 100'),
+            ('EfiVideo', 'efiVideo', 'store32 base height 104', 'store32 base width 104'),
+            ('EfiVideo', 'efiVideo', 'store64 base color 108', 'store64 base color 112'),
+            ('EfiVideo', 'efiVideo', 'store64 base 0x3150474b464d5246 120', 'store64 base 0x3150474b464d5247 120'),
             ('EfiVideo', 'efiVideo', 'width < 640', 'width < 639'),
             ('EfiVideo', 'efiVideo', 'width > 4096', 'width > 4095'),
             ('EfiVideo', 'efiVideo', 'height < 480', 'height < 479'),
@@ -171,7 +209,7 @@ class Loader(unittest.TestCase):
             ('EfiVideo', 'efiVideo', 'stride > 4096', 'stride > 4097'),
             ('EfiVideo', 'efiVideo', 'stride * 4', 'stride * 3'),
             ('EfiVideo', 'efiVideo', 'size < bytes', 'size < pitch'),
-            ('EfiVideo', 'efiVideo', '0x0800080808100120', '0x0810080808000120'),
+            ('EfiVideo', 'efiVideoColor', '0x0800080808100120', '0x0810080808000120'),
             ('EfiVideo', 'efiVideo', 'store32 base 4109', 'store32 base 13'),
             ('EfiLoad', 'efiLoad', 'call efiVideo boot base',
              'if status != 0 goto noVideo\ncall efiVideo boot base\nnoVideo:'),
@@ -245,7 +283,22 @@ class Loader(unittest.TestCase):
             ('DiskPack', 'dtMode', 'if mode != 0x81ed goto bad', 'if mode == 0x81ed goto bad'),
             ('DiskNames', 'dtRef', 'if idx < 2 goto bad', 'if idx < 1 goto bad'),
             ('DiskNames', 'dtPeer', 'dtEqual src dst len', 'dtEqual src src len'),
-            ('DiskOrder', 'dtoPlace_loop', 'if cmp == 0 goto bad', 'if cmp == 0 goto next'),
+            ('DiskNode', 'dtReserve', 'store64 row 0 56', 'store64 row 1 56'),
+            ('DiskNames', 'dtFind', 'base = h + 0x20000', 'base = h + 8192'),
+            ('DiskNames', 'dtFind_scan', 'lo = mid + 1', 'lo = mid + 0'),
+            ('DiskNode', 'dtReserve', 'if count >= 4096 goto bad', 'if count > 4096 goto bad'),
+            ('DiskNames', 'dtFind', 'if 4096 < count goto bad', 'if 4097 < count goto bad'),
+            ('DiskNames', 'dtFind_scan', 'row = mid << 13', 'row = mid << 12'),
+            ('DiskOrder', 'dtoMerge_loop', 'if cmp == 0 goto bad', 'if cmp == 2 goto bad'),
+            ('DiskOrder', 'dtoCompare_loop', 'if x < y goto before', 'if x > y goto before'),
+            ('DiskOrder', 'dtOrder', 'if count > 4096 goto bad', 'if count > 4097 goto bad'),
+            ('DiskOrder', 'dtOrder', 'call dtoAppend scratch stop dst 1', 'call dtoAppend scratch stop dst 0'),
+            ('DiskOrder', 'dtoMerge_loop', 'q = q + 8', 'q = q + 16'),
+            ('DiskOrder', 'dtOrder', 'call dtoAppend scratch stop pos 0', 'call dtoAppend scratch stop pos 1'),
+            ('DiskPack', 'dtPack', 'if count > 4096 goto bad', 'if count > 4097 goto bad'),
+            ('DiskPack', 'dtPack_loop', 'if slot >= count goto bad', 'if slot > count goto bad'),
+            ('DiskPack', 'dtPack_loop', 'store8 seen 1', 'store8 seen 0'),
+            ('DiskPack', 'dtPack_loop', 'flag = delta & 8191', 'flag = delta & 4095'),
             ('DiskPack', 'dtPack_loop', 'if total > cap goto bad', 'if total < cap goto bad'),
             ('DiskTree', 'dtTree', 'if x != len goto pack', 'if x > len goto pack'),
             ('RootBoot', 'rootLoad', 'if source == 2 goto verify', 'if source == 2 goto bare'),
@@ -276,7 +329,21 @@ class Loader(unittest.TestCase):
             ('EfiLoad', 'efiSnapshot', 'call efiInventory buffer n stride\nreturn x',
              'call efiInventory buffer n stride\nreturn 1'),
             ('EfiMap', 'efiBlock', 'if kind != 2', 'if kind != 7'),
-            ('EfiMap', 'efiBlock', 'if attr >= 0x8000000000000000', 'if attr > 0x8000000000000000'),
+            ('EfiMap', 'efiBlock', 'mbi = base << 12', 'mbi = base << 11'),
+            ('EfiMap', 'efiBlock', 'if x != 4109 goto loader', 'if x != 13 goto loader'),
+            ('EfiMap', 'efiBlock', 'bar = load64 mbi 88', 'bar = load32 mbi 88'),
+            ('EfiMap', 'efiBlock', 'bar = bar >> 12', 'bar = bar >> 11'),
+            ('EfiMap', 'efiBlock', 'if bar >= limit goto loader', 'if bar > limit goto loader'),
+            ('EfiMap', 'efiBlock', 'pitch = load32 mbi 96', 'pitch = load32 mbi 100'),
+            ('EfiMap', 'efiBlock', 'height = load32 mbi 104', 'height = load32 mbi 100'),
+            ('EfiMap', 'efiBlock', 'stop = pitch * height', 'stop = pitch * pitch'),
+            ('EfiMap', 'efiBlock', 'stop = stop + 4095', 'stop = stop + 4091'),
+            ('EfiMap', 'efiBlock', 'stop = stop >> 12', 'stop = stop >> 13'),
+            ('EfiMap', 'efiBlock', 'stop = bar + stop', 'stop = first + stop'),
+            ('EfiMap', 'efiBlock', 'if first >= stop goto loader', 'if first > stop goto loader'),
+            ('EfiMap', 'efiBlock', 'if kind != 11 goto bad', 'if kind != 7 goto bad'),
+            ('EfiMap', 'efiBlock', 'if attr >= 0x8000000000000000 goto bad', 'if attr > 0x8000000000000000 goto bad'),
+            ('EfiMap', 'efiBlock', 'if attr >= 0x8000000000000000 goto visit', 'if attr > 0x8000000000000000 goto visit'),
             ('EfiMap', 'efiBlock', 'if x < pages goto bad', 'if x < first goto bad'),
             ('EfiMap', 'efiBlock', 'limit 256 768 ok', 'limit 256 767 ok'),
             ('EfiMap', 'efiBlock', 'marks = marks + 512', 'marks = marks + 511'),
@@ -316,6 +383,17 @@ class Loader(unittest.TestCase):
             ('NvController', 'diskWindow', 'room < bytes', 'room < 512'),
             ('NvController', 'diskWindow', 'bytes != 65536', 'bytes != 61440'),
             ('BtMap', 'btRead', 'if limit < size', 'if limit > size'),
+            ('BtMap', 'btAt', 'if x != whereAt goto misplaced', 'if x == whereAt goto misplaced'),
+            ('BtMap', 'btPolicy', 'if c == 0 goto bad\nreturn 2', 'if c == 1 goto bad\nreturn 2'),
+            ('BtMap', 'btAgree', 'gptEqual p q 4040', 'gptEqual p q 4032'),
+            ('BtMap', 'btQuorum', 'btAt c 0x4000000000', 'btAt c 0x4000000'),
+            ('BtMap', 'btQuorum', 'btAgree b c', 'btAgree b b'),
+            ('BtMap', 'btSelect', 'if size < 0x4000001000', 'if size < 0x4000000000'),
+            ('BtMap', 'btSelect', 'diskRead ctx 0x4000000000 c\nif ok != 1 goto bad',
+             'diskRead ctx 0x4000000000 c\nif ok != 1 goto primary'),
+            ('BtMap', 'btSelect', 'if x != size goto bad\nif s == a', 'if x > size goto bad\nif s == a'),
+            ('BtMap', 'btOpen', 'btSelect ctx\nif s == 0 goto bad', 'btSelect ctx\nif s != 0 goto bad'),
+            ('BtMap', 'btSuper', 'if x != whereAt goto bad', 'if x == whereAt goto bad'),
             ('BtMap', 'btSuper', '0xfffffffffffffc8c', '0xfffffffffffffc88'),
             ('BtMap', 'btRead', 'btVerify ctx off dst size', 'btVerify ctx off dst limit'),
             ('BtFile', 'bfItem', '0x8dbfc2d2', '0x8dbfc2d3'),
@@ -429,6 +507,15 @@ class Loader(unittest.TestCase):
              ('read8 ptr z (fun (v : V) => eq v z', 'read8 ptr z (fun (v : V) => eq v one')),
         ))
 
+    def test_mirror_certificates(self):
+        # Both descriptions silently discard C when all three are valid.
+        self.coordinated('BtMap', 'BtBallot', (
+            ('btPolicyChecked', ('return 3', 'return 1'), ('lit 0x3', 'lit 0x1')),
+        ))
+        self.coordinated('DiskTree', 'DiskLayout', (
+            ('diskLayoutChecked', None, ('dlFirstRow : W64 := 0x20000', 'dlFirstRow : W64 := 0x21000')),
+        ))
+
     def coordinated(self, module, model, cases):
         for law, body, plan in cases:
             with self.subTest(law=law), tempfile.TemporaryDirectory(dir=self.work) as tmp:
@@ -436,14 +523,24 @@ class Loader(unittest.TestCase):
                 for mod in (*efi.MODULES, *efi.DEPS, 'EfiProfile'):
                     shutil.copy(self.k / (mod + '.form'), d)
                 profile = d / 'EfiProfile.form'
-                pin = closure(d, module)
-                self.assertIn(pin, profile.read_text())
-                for mod, (before, after) in [(module, body), (model, plan)]:
+                pins = {mod: closure(d, mod) for mod in efi.MODULES}
+                for mod, edit in [(module, body), (model, plan)]:
+                    if edit is None:
+                        continue
+                    before, after = edit
                     source = d / (mod + '.form')
                     code = source.read_text()
                     self.assertEqual(code.count(before), 1)
                     source.write_text(code.replace(before, after))
-                profile.write_text(profile.read_text().replace(pin, closure(d, module)))
+                # Shared certificates such as DiskLayout affect multiple closures.
+                text = profile.read_text()
+                for mod, pin in pins.items():
+                    current = closure(d, mod)
+                    if current != pin:
+                        self.assertIn(pin, text)
+                        text = text.replace(pin, current)
+                self.assertNotEqual(pins[module], closure(d, module))
+                profile.write_text(text)
                 arg = '2:' + efi.digest(profile.read_bytes()) + ' ' + ' '.join(efi.MODULES)
                 res = subprocess.run([self.root / 'form', '--assembly', '--architecture', arg,
                                       module + '.form', 'test.s'], cwd=d, capture_output=True, timeout=60)

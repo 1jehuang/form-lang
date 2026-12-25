@@ -1,27 +1,52 @@
 import Words
 
-# Address formation in the actual successful copy branches of FbIO. The
-# projection is independent of the raw file offset. This proves the start
-# tag and low bits. The length clamp is sequenced separately in the plan.
+# Project the full base + validated offset back to the supervisor-only
+# band. All admitted mappings lie here. Independently of address or size
+# errors this operation fixes the top 33 bits and preserves the low 31.
 def FbPtr (V : Type1) (lit : W64 -> V) (band bor : V -> V -> V) (x : V) : V :=
-  bor (lit 0xffff800080000000) (band (lit 0xffffff) x)
+  bor (lit 0xffff800080000000) (band (lit 0x7fffffff) x)
 
 def FbMapped (x : W64) : W64 := FbPtr W64 (fun (v : W64) => v) wAnd wOr x
 
 def FbHigh : Prop := forall (x : W64),
-  WSame (wAnd 0xffffffffff000000 (FbMapped x)) 0xffff800080000000
+  WSame (wAnd 0xffffffff80000000 (FbMapped x)) 0xffff800080000000
 def FbLow : Prop := forall (x : W64),
-  WSame (wAnd 0xffffff (FbMapped x)) (wAnd 0xffffff x)
-theorem fbPage (x : W64) : WSame (wAnd 0xffffffffff000000 (FbMapped x)) 0xffff800080000000 := by rfl
-theorem fbByte (x : W64) : WSame (wAnd 0xffffff (FbMapped x)) (wAnd 0xffffff x) := by rfl
+  WSame (wAnd 0x7fffffff (FbMapped x)) (wAnd 0x7fffffff x)
+theorem fbPage (x : W64) : WSame (wAnd 0xffffffff80000000 (FbMapped x)) 0xffff800080000000 := by rfl
+theorem fbByte (x : W64) : WSame (wAnd 0x7fffffff (FbMapped x)) (wAnd 0x7fffffff x) := by rfl
 theorem FbHighChecked : FbHigh := fbPage
 theorem FbLowChecked : FbLow := fbByte
+
+# No transfer on null publication or if the mapping disagrees.
+def FbMatch (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (p expected : V) (success absent : R) : R := eq p expected success absent
+
+def FbMismatch : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (p expected : V) (P : R -> Prop),
+    (forall (yes no : R), P no -> P (eq p expected yes no)) ->
+    forall (success absent : R), P absent -> P (FbMatch V R eq p expected success absent)
+theorem FbMismatchChecked : FbMismatch :=
+  fun (V R : Type1) (eq : V -> V -> R -> R -> R) (p expected : V) (P : R -> Prop)
+      (miss : forall (yes no : R), P no -> P (eq p expected yes no)) => miss
+
+# For any off < size and left < count, only the remaining suffix is copied.
+def FbClamp (V R : Type1) (lt : V -> V -> R -> R -> R)
+    (left count : V) (send : V -> R) : R := lt left count (send left) (send count)
+def FbSuffix : Prop := forall (V R : Type1) (lt : V -> V -> R -> R -> R)
+    (left count : V) (P : R -> Prop),
+    (forall (yes no : R), P yes -> P (lt left count yes no)) ->
+    forall (send : V -> R), P (send left) -> P (FbClamp V R lt left count send)
+theorem FbSuffixChecked : FbSuffix :=
+  fun (V R : Type1) (lt : V -> V -> R -> R -> R) (left count : V) (P : R -> Prop)
+      (less : forall (yes no : R), P yes -> P (lt left count yes no)) (send : V -> R) =>
+    less (send left) (send count)
 
 def FbIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (resolve : V -> V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (valid : V -> V -> V -> (V -> R) -> R)
     (state desc buf count writing pos : V) : R :=
@@ -30,18 +55,21 @@ def FbIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let fail := fun (e : V) => ret (wrap z e);
   let fault := fail (lit 0xe);
   let absent := fail (lit 0x13);
-  let transfer := fun (off n : V) =>
-    let address := FbPtr V lit band bor off;
+  let transfer := fun (p off n : V) =>
+    let address := FbPtr V lit band bor (plus p off);
     let done := fun (ignored : V) => eq pos sentinel
       (write64 desc (lit 0x8) (plus off n) (ret n)) (ret n);
     eq writing z
       (valid buf n (lit 0x1) (fun (ok : V) => eq ok z fault (copy buf address n done)))
       (valid buf n z (fun (ok : V) => eq ok z fault (copy address buf n done)));
-  let choose := fun (size off : V) =>
+  let choose := fun (p size off : V) =>
     let left := sat size off;
-    lt off size (lt left count (transfer off left) (transfer off count))
+    lt off size (FbClamp V R lt left count (transfer p off))
       (eq writing z (ret z) (eq off size (fail (lit 0x1c)) (fail (lit 0x1b))));
-  let available := read64 state (lit 0x8) (fun (size : V) =>
-    lt (lit 0x1000000) size absent (eq count z (ret z)
-      (eq pos sentinel (read64 desc (lit 0x8) (choose size)) (choose size pos))));
-  read64 state z (fun (p : V) => eq p (lit 0xffff800080000000) available absent)
+  read64 state z (fun (p : V) => eq p z absent (
+    read64 state (lit 0x8) (fun (size : V) =>
+    read64 state (lit 0x28) (fun (bar : V) =>
+    resolve bar size (fun (expected : V) =>
+    FbMatch V R eq p expected
+      (eq count z (ret z) (eq pos sentinel
+        (read64 desc (lit 0x8) (choose p size)) (choose p size pos))) absent)))))

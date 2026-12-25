@@ -121,7 +121,11 @@ program's output stream and can expose arguments; use public inputs only.
   terminal or a host device. See [image loading](RESIDENT.md#boot-a-linux-userspace-image).
 * **Virtual display and input.** The [device layer](../scripts/kernel/TtyNodes.form)
   can expose a restricted `/dev/fb0` for the admitted 32-bit framebuffer.
-  The test profile bounds the pitch and admits at most 16 MiB of pixels.
+  The test profile admits RGB or BGR byte order, up to 4,096 pixels per
+  row including padding and at most 2,160 rows (8,640 pages). The guest
+  sees zero for the physical start address, not the PCI BAR or the
+  supervisor mapping. Color order and byte pitch come from the checked
+  handoff. This is a linear framebuffer, not a modesetting interface.
   Its `/dev/input/event0` reader polls at most 32 controller bytes per pump
   and keeps a separate cursor per open file description. The
   [paired checks](XPS-LINUX.md) observe the virtual display and a fresh key

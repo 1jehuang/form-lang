@@ -9,13 +9,13 @@ import tempfile
 import time
 
 if __package__:
-    from . import scanout
+    from . import live_console, scanout
     from .boot_volume import NVME, ROOT_BYTES, VIRTIO, _gpt, populate
     from .efi_kernel import application, require
     from .guest_build import run
     from .linux_control import _OVMF
 else:
-    import scanout
+    import live_console, scanout
     from boot_volume import NVME, ROOT_BYTES, VIRTIO, _gpt, populate
     from efi_kernel import application, require
     from guest_build import run
@@ -109,11 +109,12 @@ def boot(work, loader, supervisor, initrd, *, expanded=None):
     return _guest(work, loader, supervisor, initrd, _bls, expanded)
 
 
-def boot_display(work, loader, supervisor, initrd, *, expanded, keys):
+def boot_display(work, loader, supervisor, initrd, *, expanded, keys, expected_bar=0x80000000):
     """Use a real virtual framebuffer and independently measure its visible pixels."""
     def video(d, image, payload):
         _bls(d, image, payload, display=True)
-    return _guest(work, loader, supervisor, initrd, video, expanded, keys=keys)
+    return _guest(work, loader, supervisor, initrd, video, expanded, keys=keys,
+                  expected_bar=expected_bar)
 
 
 def disk_boot(work, loader, supervisor, initrd, *, expanded=None):
@@ -121,12 +122,22 @@ def disk_boot(work, loader, supervisor, initrd, *, expanded=None):
     return _guest(work, loader, supervisor, initrd, media, expanded)
 
 
-def boot_root(work, loader, supervisor, tree, *, nvme=False):
-    """Select disk files, not an initrd. The PE gets just the expected size and hash."""
+def _root(work, loader, supervisor, tree, nvme, resident):
     def disk(d, image, archive):
         require(archive == tree.archive, 'unexpected disk commitment')
         tree.populate(d, image)
-    return _guest(work, loader, supervisor, tree.archive, disk, None, virtio=not nvme)
+    return _guest(work, loader, supervisor, tree.archive, disk, None,
+                  virtio=not nvme, resident=resident)
+
+
+def boot_root(work, loader, supervisor, tree, *, nvme=False):
+    """Short disk probes must still deliver a terminal frame and matching debug exit."""
+    return _root(work, loader, supervisor, tree, nvme, False)
+
+
+def observe_root(work, loader, supervisor, tree, *, nvme=False):
+    """Stop only our own resident VM after the service receipt, never invent an exit code."""
+    return _root(work, loader, supervisor, tree, nvme, True)
 
 
 def writable_control(work, loader, supervisor, tree):
@@ -208,7 +219,8 @@ def identity_control(work, loader, supervisor, initrd, *, expanded):
     return _guest(work, loader, supervisor, initrd, direct, expanded)
 
 
-def _guest(work, loader, supervisor, initrd, volume, expanded, *, virtio=False, keys=None):
+def _guest(work, loader, supervisor, initrd, volume, expanded, *, virtio=False, keys=None,
+           resident=False, expected_bar=0x80000000):
     display = keys is not None
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         d = Path(tmp)
@@ -221,8 +233,12 @@ def _guest(work, loader, supervisor, initrd, volume, expanded, *, virtio=False, 
         # TCG. Bound wall time as well as the separate guest polling budget.
         size = len(initrd) + (0 if expanded is None else len(expanded))
         seconds = min(600, 90 + size // (128 << 10))
-        if display:
-            code, screen = scanout.run(d, cmd, seconds, linux=False, keys=keys)
+        if resident:
+            require(not display and expanded is None, 'expected an ordinary disk boot')
+            observed = live_console.collect(d, cmd, seconds)
+        elif display:
+            code, screen = scanout.run(d, cmd, seconds, linux=False, keys=keys,
+                                       expected_bar=expected_bar)
         else:
             result = subprocess.run(cmd, cwd=d, env={'LC_ALL': 'C', 'TMPDIR': tmp},
                                     stdin=subprocess.DEVNULL, capture_output=True, timeout=seconds)
@@ -233,6 +249,8 @@ def _guest(work, loader, supervisor, initrd, volume, expanded, *, virtio=False, 
         require(b'BdsDxe: starting Boot' in serial and device in serial and
                 b'Exception' not in serial and b'failed to' not in serial,
                 f'OVMF did not start from the EFI volume: {serial[-512:]!r}')
+        if resident:
+            return observed
         with (d / 'wire').open('rb') as stream:
             wire = stream.read((4 << 20) + 1)
         require(len(wire) <= 4 << 20, 'guest output limit exceeded')

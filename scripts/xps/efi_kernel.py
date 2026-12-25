@@ -14,7 +14,7 @@ else:
 # arena is not part of the firmware image and starts at or above 4 MiB.
 LOW_BASE = 0x100000
 LOW_BYTES = 512 * 4096
-PROFILE = '83ac8f26c83b99a62b6d19ee8217d2ee36ef905cb2131e7ca32d1b3dcbaba552'
+PROFILE = '09c087b1d9311ce472f2acbd1fa74159f6af6f6fa818665fe5e435f10f38f13e'
 MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'EfiMap', 'EfiCover', 'NvQueue', 'NvController', 'RootGpt', 'BtMap', 'BtFile', 'RootDigest',
            'ZBits', 'ZFse', 'ZTables', 'ZTree', 'ZLiterals', 'ZEmit', 'ZSequences', 'ZContent', 'ZFrame',
            'BtFrame', 'BtChecks', 'BtZip', 'BtStripe', 'BtPair', 'EarlyFrame', 'RootBoot', 'EfiOptions', 'EfiText',
@@ -22,29 +22,29 @@ MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'EfiMap', 'EfiCover', 'NvQueue',
            'DiskRoster', 'DiskTop', 'DiskTree', 'DiskBoot', 'EfiVideo')
 DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiWindow', 'EfiLayout', 'EfiRamPlan',
         'EfiMapPlan', 'EfiCoverPlan', 'NvQueuePlan', 'NvPlan', 'RootGptPlan',
-        'BtMapFlow', 'BtFilePlan', 'RootDigestPlan', 'ZBitsPlan', 'ZFsePlan', 'ZTablesPlan', 'ZTreePlan',
+        'BtBallot', 'BtMapFlow', 'BtFilePlan', 'RootDigestPlan', 'ZBitsPlan', 'ZFsePlan', 'ZTablesPlan', 'ZTreePlan',
         'ZLiteralsPlan', 'ZEmitPlan', 'ZSequencesPlan', 'ZContentPlan', 'ZFramePlan',
         'BtFramePlan', 'BtChecksPlan', 'BtZipPlan', 'BtStripePlan', 'BtPairPlan',
         'Logic', 'NewcExtentFlow', 'EarlyFramePlan', 'RootPlan', 'EfiOptionsPlan', 'EfiTextPlan',
-        'DiskKeyPlan', 'FwDiskPlan', 'DiskPackPlan', 'DiskNodePlan',
+        'DiskKeyPlan', 'FwDiskPlan', 'DiskLayout', 'DiskPackPlan', 'DiskNodePlan',
         'DiskNamesPlan', 'DiskOrderPlan', 'DiskRosterPlan', 'DiskTopPlan',
         'DiskTreePlan', 'DiskBootPlan', 'EfiVideoPlan')
 # After relocation, only the pointer at .rodata+0 must be fixed up by
-# firmware. The RIP-relative load at RVA 0x1075 targets RVA 0x14000.
+# firmware. The RIP-relative load at RVA 0x1075 targets RVA 0x15000.
 # Trust the reviewed x64 firmware and fixed PCI I/O boundary, not the
 # instructions checked by Form. The full RX bytes must agree in ELF/PE.
-ADAPTER = '1a0dc44abb39749724b6d49109b7bff7a46f9739b06f6ddaf07e74141a827ed3'
+ADAPTER = '5f114c2c3da0d7f12c8045335097b5bd3f8bda8309bcd3d74460799b2861d4da'
 RAW_SIZE = 381
-RX_SIZE = 77189
-RX_FILE = 0x12e00
-DATA_RVA = 0x14000
-DATA_FILE = 0x13200
-LINKED = 5141
+RX_SIZE = 80530
+RX_FILE = 0x13c00
+DATA_RVA = 0x15000
+DATA_FILE = 0x14000
+LINKED = 5379
 # Hash the ordered assembly files and the complete operation/effect
 # report together, separated by NULs (none of the parts are binary).
 # The independently checked ELF, ABI relocation and PE links still apply.
 WORK = {
-    'EfiProfile': 'bfbf1d1c4a3afeb610eb4e93b490b68147006cc8017f3702a2eeee70afb4d54f',
+    'EfiProfile': '332e97f85a91845be4870497092b15fcd72661c8ad6d0caff7c81ba06436eea6',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
     'MountContract': '0ead65524542cac98d798dd3bcbc71d964cf696e7ad36faaac632e200ffb6cf4',
     'SocketContract': '97cbe5b9357a47ddb68370b1de0dc7250101533152bd13762e93d602f0f90ee5',
@@ -52,7 +52,7 @@ WORK = {
     'TtyContract': '2663017c4bd6e684fd2f03ec6a2bdbcc16d8e0a3bd233f3f48cda47c8cbfaea9',
     'LockContract': 'd7901b0f566046658531612a920e9258adbf6458e28d4a1ef54d0849d89d7b88',
     'NoticeContract': '3bbcdfaa04dc3d2e3b93315f52366661dc2f4da5a3d3ad8b280492ef7e902cb0',
-    'RouteContract': '695bb9850383470d545e98079a3e4dd80e8f47e9e3b74f9a1c66e1e31e5c87be',
+    'RouteContract': 'a8e00059d8bfc2ada4f1a7ced2ae58cc9d3391e58a47761366ef82c62b152eca',
     'GroupContract': 'fc31ba9918d9187b328fecf6616ecef6f8f827e768ed1dcb512bfa89020fc826',
     'RuntimeContract': 'f0fa13a0af30ac0ee34acfeac40b1c5d1adf288d88d961d6c1d9a616ad8b671e',
 }
@@ -262,13 +262,13 @@ def lock_observer(root, work):
 
 def route_observer(root, work):
     """Return the checked netlink, notification, display, mount and evdev workload."""
-    pin = '09a6d1fe4fbd1905f4c4eb5aa9008e754ebd994cd25bcb8ba7ba7492ec9d4e07'
+    pin = '99ea8490ace5dfde2d0115f95b106dedf572ef7bfcd07cc474d0978ea47c64cf'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'RouteContract', pin,
                    ('RouteEntry', 'RouteProbe', 'WatchProbe', 'FrameProbe',
                     'MemberProbe', 'FileBindProbe', 'KeyProbe', 'AckProbe', 'FsProbe'),
                    ('XpsWords', 'SleepLayout', 'RoutePlans', 'WatchPlans', 'FramePlans',
-                    'MemberPlans', 'FileBindPlans', 'KeyPlans', 'AckPlans', 'FsPlans'), 1905)
-    require(digest(elf) == '4584eea238b70d4e080b5cf0970bd6c5b59df417c1345fd9c00d260bdcc0cae4',
+                    'MemberPlans', 'FileBindPlans', 'KeyPlans', 'AckPlans', 'FsPlans'), 1921)
+    require(digest(elf) == '2ee8be0fb8f2e6594891131434064ea44b0cf14429a0d515a62a96112855457e',
             'unreviewed route probe ELF')
     return elf
 

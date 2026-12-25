@@ -173,6 +173,94 @@ def sibling_challenge(work, loader, flat, tree):
         print('Rejected inconsistent Btrfs references:', fault, flush=True)
 
 
+_SUPERS = dict(A=65536, B=64 << 20, C=256 << 30)
+
+
+def _super_fault(d, bad_crc, conflict):
+    volume = compare.boot_volume
+    first, count, size, head, tail = volume._layout(direct=True)
+    start = (first + count) * 512
+    length = root_media.system_bytes()
+    if not _SUPERS['C'] + 4096 <= length <= size - start - len(tail):
+        raise AssertionError('wrong system partition geometry')
+    with volume._regular(volume._directory(d) / 'nvme.raw', 'r+b') as disk:
+        fd = disk.fileno()
+        info = os.fstat(fd)
+        if info.st_nlink != 1 or info.st_size != size:
+            raise AssertionError('wrong disposable disk')
+        # Overlap the final read so even partial GPT pages stay in bounds.
+        for base, expected in ((0, head), (size - len(tail), tail)):
+            for offset in range(0, len(expected), 4096):
+                pos = min(offset, len(expected) - 4096)
+                if os.pread(fd, 4096, base + pos) != expected[pos:pos + 4096]:
+                    raise AssertionError('unexpected GPT')
+        pages = {}
+        for label, address in _SUPERS.items():
+            page = bytearray(os.pread(fd, 4096, start + address))
+            if (len(page) != 4096 or page[64:72] != b'_BHRfS_M' or
+                    page[48:56] != address.to_bytes(8, 'little') or
+                    page[112:120] != length.to_bytes(8, 'little') or
+                    page[:4] != btrfs_fixture._crc(page[32:]) or
+                    page[4:48] + page[56:] != pages.get('A', page)[4:48] + pages.get('A', page)[56:]):
+                raise AssertionError('unexpected original superblock ' + label)
+            pages[label] = page
+        for label, page in pages.items():
+            if label in bad_crc:
+                page[0] ^= 1
+            elif label == 'C' and conflict:
+                if conflict == 'address':
+                    page[48:56] = pages['B'][48:56]
+                elif conflict == 'metadata':
+                    page[-1] ^= 1
+                else:
+                    raise AssertionError(conflict)
+                page[:4] = btrfs_fixture._crc(page[32:])
+            else:
+                continue
+            if os.pwrite(fd, page, start + _SUPERS[label]) != 4096:
+                raise AssertionError('short superblock write')
+
+
+def super_challenge(work, loader, flat, files, receipt):
+    root = work / 'super'
+    root.mkdir()
+    files = dict(files)
+    files['/sbin/init'] = files.pop('/init')
+    names = {part for name in files for part in (Path(name), *Path(name).parents)
+             if part != Path('/')}
+    for index in range(4096 - len(names)):
+        name = f'/xx{index:04d}'
+        if Path(name) in names:
+            raise AssertionError('super fixture path collision')
+        files[name] = b''
+        names.add(Path(name))
+    if len(names) != 4096 or efi_guest.ROOT_ERRORS[81 - 65] != 'disk Btrfs':
+        raise AssertionError('unexpected entry count or refusal mapping')
+    tree = root_media.prepare_system(root, files).by_uuid()
+    populate = root_media.SystemTree.populate
+
+    def damaged(image, d, kernel):
+        if image is not tree or d.parent != root:
+            raise AssertionError('unexpected guest snapshot')
+        populate(image, d, kernel)
+        _super_fault(d, bad_crc, conflict)
+
+    for bad_crc, conflict in (('', ''), ('A', ''), ('B', ''), ('C', ''),
+                              ('AB', ''), ('AC', ''), ('BC', ''),
+                              ('', 'metadata'), ('', 'address'), ('A', 'metadata')):
+        refuse = len(bad_crc) >= 2 or bool(conflict)
+        with patch.object(root_media.SystemTree, 'populate', damaged):
+            try:
+                result = efi_guest.boot_root(root, loader, flat, tree, nvme=True)
+            except efi_guest.RootRejected as exc:
+                if not refuse or exc.reason != 'disk Btrfs':
+                    raise
+            else:
+                if refuse or result[:2] != receipt:
+                    raise AssertionError(('unexpected superblock result', bad_crc, conflict))
+        print('Checked superblocks: bad CRC', bad_crc or '-', 'conflict', conflict or '-', flush=True)
+
+
 def direct_challenge(work, loader, flat, files, receipt):
     """No-initrd positive and isolated failures in key, GPT binding and data."""
     d = work / 'direct'
@@ -454,6 +542,7 @@ def main():
         compressed_challenge(work, loader, flat, initrd, (status, out))
         early_challenge(work, loader, flat, initrd, (status, out))
         direct_challenge(work, loader, flat, files, (status, out))
+        super_challenge(work, loader, flat, files, (status, out))
         firmware_challenge(work, loader, flat, initrd)
         challenge(work, loader, flat, initrd)
 

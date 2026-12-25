@@ -1,0 +1,228 @@
+import Words
+
+# Two non-aliasing supervisor windows: direct (below 3 GiB), or the
+# reserved fourth GiB mapping. All spans use exclusive end addresses.
+def FBAperture (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bar size : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let limit := plus bar size;
+  let boundary := lit 0xc0000000;
+  let above := ret (lit 0xffff8000c0000000);
+  let high := lt bar (lit 0x100000000)
+    (lt (lit 0xe0000000) limit bad above)
+    (lt (lit 0x1000000000) limit bad above);
+  let low := lt boundary limit bad (ret (plus bar (lit 0xffff800000000000)));
+  eq size z bad (
+  lt (lit 0x21c0000) size bad (
+  lt bar (lit 0x80000000) bad (
+  lt bar (lit 0x1000000000) (
+  eq (band bar (lit 0xfff)) z (lt bar boundary low high) bad) bad)))
+
+# Read only the direct low frame and its supervisor PDPT. Return the
+# address of PDPT slot three only if it was completely empty.
+def FBVacant (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (root : (V -> R) -> R) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let low := lit 0x100000;
+  let endp := lit 0x300000;
+  let dm := lit 0xffff800000000000;
+  root (fun (cr : V) =>
+    lt cr low bad (
+    lt cr endp (
+    eq (band cr (lit 0xfff)) z (
+    read64 (plus cr dm) (lit 0x800) (fun (p : V) =>
+      let base := band p (lit 0xfffffffffffff000);
+      let slot := plus (plus base dm) (lit 0x18);
+      eq (band p (lit 0x7)) (lit 0x3) (
+      eq base cr bad (
+      lt base low bad (
+      lt base endp (read64 slot z (fun (v : V) => eq v z (ret slot) bad)) bad))) bad)
+    ) bad) bad))
+
+def FBArray (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> R) (dst bits n : V) : R :=
+  next dst bits n
+
+def FBCell (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> R) (dst bits n : V) : R :=
+  let z := lit 0x0;
+  eq n z (ret z) (write64 dst z bits
+    (next (plus dst (lit 0x8)) (plus bits (lit 0x1000)) (sat n (lit 0x1))))
+
+# Induction for a finite countdown. E/N refer to zero/nonzero tests.
+# The word algebra and the continuation (including the cut's fixed point)
+# are parameters. Termination for arbitrary algebras is not assumed.
+def FBFinite (V : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (E N : V -> Prop) (n : V) : Prop := forall (D : V -> Prop),
+    (forall (k : V), E k -> D k) ->
+    (forall (k : V), N k -> D (sat k (lit 0x1)) -> D k) -> D n
+
+# For any such trace, one store per element and none at the terminal
+# case. The frame advances by 4096 and the destination by eight bytes.
+def FBRuns : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> R)
+    (S : V -> V -> V -> R -> Prop) (E N : V -> Prop)
+    (yes : forall (p b k : V) (a d : R), E k -> S p b k a -> S p b k (eq k (lit 0x0) a d))
+    (no : forall (p b k : V) (a d : R), N k -> S p b k d -> S p b k (eq k (lit 0x0) a d))
+    (close : forall (p b k : V), S p b k
+        (FBCell V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+          quot rem read8 read16 read32 read64 write8 write16 write32 write64 next p b k) ->
+        S p b k (next p b k))
+    (empty : forall (p b k : V), E k -> S p b k (ret (lit 0x0)))
+    (emit : forall (p b k : V) (tail : R), N k ->
+         S (plus p (lit 0x8)) (plus b (lit 0x1000)) (sat k (lit 0x1)) tail ->
+         S p b k (write64 p (lit 0x0) b tail))
+    (n : V) (fin : FBFinite V lit sat E N n),
+    forall (dst bits : V), S dst bits n (FBArray V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 next dst bits n)
+
+theorem FBRunsChecked : FBRuns :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> R)
+    (S : V -> V -> V -> R -> Prop) (E N : V -> Prop)
+    (yes : forall (p b k : V) (a d : R), E k -> S p b k a -> S p b k (eq k (lit 0x0) a d))
+    (no : forall (p b k : V) (a d : R), N k -> S p b k d -> S p b k (eq k (lit 0x0) a d))
+    (close : forall (p b k : V), S p b k
+        (FBCell V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+          quot rem read8 read16 read32 read64 write8 write16 write32 write64 next p b k) ->
+        S p b k (next p b k))
+    (empty : forall (p b k : V), E k -> S p b k (ret (lit 0x0)))
+    (emit : forall (p b k : V) (tail : R), N k ->
+         S (plus p (lit 0x8)) (plus b (lit 0x1000)) (sat k (lit 0x1)) tail ->
+         S p b k (write64 p (lit 0x0) b tail))
+    (n : V) (fin : FBFinite V lit sat E N n) =>
+  let z := lit 0x0;
+  let step := fun (p b k : V) => write64 p z b
+      (next (plus p (lit 0x8)) (plus b (lit 0x1000)) (sat k (lit 0x1)));
+  let row := fun (k : V) => forall (p b : V), S p b k (next p b k);
+  fin row
+    (fun (k : V) (zero : E k) (p b : V) => close p b k
+      (yes p b k (ret z) (step p b k) zero (empty p b k zero)))
+    (fun (k : V) (more : N k) (tail : row (sat k (lit 0x1))) (p b : V) => close p b k
+      (no p b k (ret z) (step p b k) more
+        (emit p b k (next (plus p (lit 0x8)) (plus b (lit 0x1000)) (sat k (lit 0x1))) more
+          (tail (plus p (lit 0x8)) (plus b (lit 0x1000))))))
+
+# The handoff is retired. Publish the directory only once every leaf and
+# nonleaf has been written. No pointer crosses the CR3 refresh.
+def FBCommit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (plus band bor : V -> V -> V) (write : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (fill : V -> V -> V -> (V -> R) -> R)
+    (flush : (V -> R) -> R) (info bar pages rows slot va : V) : R :=
+  let pd := plus info (lit 0x20000);
+  let frame := plus (band info (lit 0xffffffff)) (lit 0x20000);
+  let ptr := fun (p : V) => bor p (lit 0x3);
+  let leaf := bor bar (lit 0x800000000000001b);
+  zero pd (lit 0x12000) (fun (a : V) =>
+  fill (plus pd (lit 0x1000)) leaf pages (fun (b : V) =>
+  fill pd (ptr (plus frame (lit 0x1000))) rows (fun (c : V) =>
+  write slot (lit 0x0) (ptr frame) (flush (fun (d : V) => ret va)))))
+
+# Phase-specific continuation rules; in particular, only the initialized
+# table can progress to Live and its only successor is the TLB refresh.
+def FBOrder : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (plus band bor : V -> V -> V) (write : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (fill : V -> V -> V -> (V -> R) -> R)
+    (flush : (V -> R) -> R) (info bar pages rows slot va : V)
+    (Before Clear Leaves Table Live Done : R -> Prop)
+    (erase : forall (k : V -> R), (forall (a : V), Clear (k a)) ->
+        Before (zero (plus info (lit 0x20000)) (lit 0x12000) k))
+    (map : forall (k : V -> R), (forall (b : V), Leaves (k b)) ->
+        Clear (fill (plus (plus info (lit 0x20000)) (lit 0x1000)) (bor bar (lit 0x800000000000001b)) pages k))
+    (point : forall (k : V -> R), (forall (c : V), Table (k c)) ->
+        Leaves (fill (plus info (lit 0x20000))
+          (bor (plus (plus (band info (lit 0xffffffff)) (lit 0x20000)) (lit 0x1000)) (lit 0x3)) rows k))
+    (publish : forall (r : R), Live r -> Table (write slot (lit 0x0)
+        (bor (plus (band info (lit 0xffffffff)) (lit 0x20000)) (lit 0x3)) r))
+    (reload : forall (k : V -> R), (forall (d : V), Done (k d)) -> Live (flush k))
+    (ready : Done (ret va)),
+    Before (FBCommit V R lit ret plus band bor write zero fill flush info bar pages rows slot va)
+
+theorem FBOrderChecked : FBOrder :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (plus band bor : V -> V -> V) (write : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (fill : V -> V -> V -> (V -> R) -> R)
+    (flush : (V -> R) -> R) (info bar pages rows slot va : V)
+    (Before Clear Leaves Table Live Done : R -> Prop)
+    (erase : forall (k : V -> R), (forall (a : V), Clear (k a)) ->
+        Before (zero (plus info (lit 0x20000)) (lit 0x12000) k))
+    (map : forall (k : V -> R), (forall (b : V), Leaves (k b)) ->
+        Clear (fill (plus (plus info (lit 0x20000)) (lit 0x1000)) (bor bar (lit 0x800000000000001b)) pages k))
+    (point : forall (k : V -> R), (forall (c : V), Table (k c)) ->
+        Leaves (fill (plus info (lit 0x20000))
+          (bor (plus (plus (band info (lit 0xffffffff)) (lit 0x20000)) (lit 0x1000)) (lit 0x3)) rows k))
+    (publish : forall (r : R), Live r -> Table (write slot (lit 0x0)
+        (bor (plus (band info (lit 0xffffffff)) (lit 0x20000)) (lit 0x3)) r))
+    (reload : forall (k : V -> R), (forall (d : V), Done (k d)) -> Live (flush k))
+    (ready : Done (ret va)) =>
+  let p := plus info (lit 0x20000);
+  let base := plus (band info (lit 0xffffffff)) (lit 0x20000);
+  let r := flush (fun (d : V) => ret va);
+  let enable := write slot (lit 0x0) (bor base (lit 0x3)) r;
+  let rowsRun := fill p (bor (plus base (lit 0x1000)) (lit 0x3)) rows (fun (c : V) => enable);
+  let pagesRun := fill (plus p (lit 0x1000)) (bor bar (lit 0x800000000000001b)) pages (fun (b : V) => rowsRun);
+  erase (fun (a : V) => pagesRun) (fun (a : V) =>
+    map (fun (b : V) => rowsRun) (fun (b : V) =>
+    point (fun (c : V) => enable) (fun (c : V) =>
+    publish r (reload (fun (d : V) => ret va) (fun (d : V) => ready)))))
+
+# Page tables are built off-line. Only the last store makes them live.
+def FBWindow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (loc : V -> V -> (V -> R) -> R) (vacant : (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (fill : V -> V -> V -> (V -> R) -> R)
+    (flush : (V -> R) -> R) (info bar size : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let mask := lit 0xfff;
+  let base := band info (lit 0xffffffff);
+  let pages := shr (plus size mask) (lit 0xc);
+  let rows := shr (plus pages (lit 0x1ff)) (lit 0x9);
+  loc bar size (fun (va : V) =>
+    let install := fun (slot : V) => FBCommit V R lit ret plus band bor write64 zero fill flush
+      info bar pages rows slot va;
+    let high := vacant (fun (slot : V) =>
+      eq slot z bad (
+      eq pages z bad (
+      lt (lit 0x21c0) pages bad (
+      lt (lit 0x11) rows bad (install slot)))));
+    eq va z bad (
+    lt base (lit 0x400000) bad (
+    lt (lit 0xb4000000) base bad (
+    eq (band base mask) z (
+    eq info (plus base (lit 0xffff800000000000)) (
+    lt bar (plus base (lit 0xc000000)) bad (
+    eq va (lit 0xffff8000c0000000) high (ret va))) bad) bad))))

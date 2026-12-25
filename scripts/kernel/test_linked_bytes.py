@@ -561,6 +561,30 @@ int main(void) {
             ('BindUnifiedFlow', 'out8 sectors (plus m4 (lit 0x1)) n bcuRight',
              'out8 sectors (lit 0x1) n bcuRight'))
 
+    def test_br_low_regions(self):
+        flow = "ArchFlow_brLow"
+        challenge = self.admitted_binder(self.proof_order("BindRates"), [flow])
+        for old, new in [
+            ("brAppend p s region", "brAppend p s pc"),
+            ("region < 16", "region < 17"),
+            ("region > 22", "region > 21"),
+            ("region = pc >> 16", "region = pc >> 8"),
+            ("pc = pc >> 8\np = call bgByte p pc",
+             "pc = pc >> 8\np = call bgByte p b"),
+        ]:
+            with self.subTest(change=new):
+                challenge(flow, ("BindRates", old, new))
+
+        # Check the spelling independently of the printer, with distinct bytes.
+        (self.work / "RegionWitness.form").write_text(
+            "import StackSpelling\n"
+            "theorem regionBytes (P : XTape -> Prop) (h : P (zL b12 b11 b10)) : "
+            "P (zr16 b12 b11) := h\n")
+        self.check_mutations([
+            ("RegionWitness", "StackSpelling", "zL lo mid b10", wrong, "regionBytes")
+            for wrong in ("zL lo mid b11", "zL mid lo b10")
+        ])
+
     def test_binder_implementation(self):
         order = self.proof_order('BindMain')
         challenge = self.admitted_binder(order, ['ArchFlow_bindMain_direct', 'ArchLaw_bcPublish'])

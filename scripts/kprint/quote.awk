@@ -3,8 +3,8 @@
 function fail(reason) { print "print input: " reason > "/dev/stderr"; bad=1; exit 1 }
 function binary(x,    s,t) {
     s=""; t=""
-    while (x) { s=s "(n" (x%2) " "; t=t ")"; x=int(x/2) }
-    return s "nz" t
+    while (x>=128) { s=s "(n" (x%2) " "; t=t ")"; x=int(x/2) }
+    return s byte(x) t
 }
 function byte(x) { return sprintf("y%x",x) }
 function put(x) { return sprintf("j%x",x) }
@@ -24,8 +24,8 @@ BEGIN {
     # putByte, kPuts, all five callers, and the range through the last
     # printed terminator. The remaining bytes are arbitrary in Form.
     emit=5552; emitEnd=5569; scan=6403; scanEnd=6481
-    lo=7718; hi=10997; ro=425984; stop=ro; size=0
-    edge[0]=3622; edge[1]=3775; edge[2]=5235; edge[3]=5344; edge[4]=5530; edge[5]=6885
+    lo=7718; hi=11127; ro=425984; stop=ro; size=0
+    edge[0]=3622; edge[1]=3775; edge[2]=5235; edge[3]=5474; edge[4]=5660; edge[5]=7015
     for (i=0;i<5;i++) group[i]="(nilL KrRowN)"
 }
 FILENAME!="-" {
@@ -36,10 +36,10 @@ FILENAME!="-" {
     end=ro+$3-1470464+NF-3+1
     if (end>stop) stop=end
     while (g<5 && $1>=edge[g+1]) g++
-    if (g>=5 || $1<edge[g+0] || (g==3 && $1<5405) || $2+9>edge[g+1]) fail("site crosses a caller boundary")
+    if (g>=5 || $1<edge[g+0] || (g==3 && $1<5535) || $2+9>edge[g+1]) fail("site crosses a caller boundary")
     if (!uses[$2]++) calls++
     bs="(nilL N)"
-    for (i=NF;i>=4;i--) bs="(consL N " byte($i) " " bs ")"
+    for (i=NF;i>=4;i--) { literal[$i]=1; bs="(consL N " byte($i) " " bs ")" }
     site[++sites]="(krrowN " binary($1) " " binary($2) " " binary($3) " " bs ")"
     id[sites]="kSite" $1
     owner[sites]=g+0
@@ -61,8 +61,8 @@ END {
     # Share binary tails and partial applications. This keeps the complete
     # linked proof and its dependencies inside the ordinary import limit.
     print "def y0:N:=nz"
-    for (i=1;i<256;i++) print "def " byte(i) ":N:=n" i%2 " " byte(int(i/2))
-    for (i=0;i<256;i++) if (needed[i]) print "def " put(i) ":KB->KB:=kbcons " byte(i)
+    for (i=1;i<256;i++) if (i<128 || literal[i]) print "def " byte(i) ":N:=n" i%2 " " byte(int(i/2))
+    for (i=0;i<256;i++) if (needed[i]) print "def " put(i) ":KB->KB:=kbcons " (i<128 ? byte(i) : "(n" i%2 " " byte(int(i/2)) ")")
     putByte=chunk(emit,emitEnd,"kEmit")
     puts=chunk(scan,scanEnd,"kScan")
     text=chunk(lo,hi,"kText")

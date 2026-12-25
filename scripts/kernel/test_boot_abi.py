@@ -141,6 +141,28 @@ class BootPolicy(unittest.TestCase):
                     self.assertEqual(bad.returncode, 1, bad.stderr)
                     self.assertEqual(bad.stderr, f'declaration {decl} failed type checking\n')
 
+    def test_lifetime(self):
+        # The identical newc process may come from the disk or a metered
+        # archive. Neither its executable nor its command text selects policy.
+        self.challenge('Supervisor', [
+            ('kCheckBudget', 'ticks < max', 'ticks <= max', 'kCheckBudget'),
+            ('kCheckBudget', 'max != 3000', 'max == 3000', 'kCheckBudget'),
+            ('kCheckBudget', 'load64 p 72', 'load64 p 80', 'kCheckBudget'),
+            ('kCheckBudget', 'msg != 1', 'msg == 1', 'kCheckBudget'),
+            ('kCheckBudget', 'load64 p 128', 'load64 p 120', 'kCheckBudget'),
+            ('kCheckBudget', 'msg == 0', 'msg != 0', 'kCheckBudget'),
+            ('kCheckBudget', 'msg - 824', 'msg - 825', 'kCheckBudget'),
+            ('kCheckBudget', 'msg == 2', 'msg == 1', 'kCheckBudget'),
+            ('kCheckBudget', 'kFinish 124', 'kFinish 0', 'kCheckBudget'),
+            ('kCheckBudget', 'msg - 824', 'msg - 825', 'lifetimeChecked',
+             ('TrapFlow', 'sat cmd (lit 0x338)', 'sat cmd (lit 0x339)')),
+            ('kCheckBudget', 'msg == 2', 'msg == 1', 'lifetimeChecked',
+             ('TrapFlow', 'eq source (lit 0x2) done expire', 'eq source (lit 0x1) done expire')),
+            ('kCheckBudget', 'kFinish 124', 'kFinish 0', 'lifetimeChecked',
+             ('TrapFlow', 'halt (lit 0x7c) (fun (c : V) => done)',
+              'halt (lit 0x0) (fun (c : V) => done)')),
+        ])
+
     def test_command(self):
         self.challenge('Supervisor', [
             ('kernelStart', 'call bootCommand info ptr', 'call bootCommand info high', 'kernelStart_memory'),

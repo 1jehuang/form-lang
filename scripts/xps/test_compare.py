@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 if __package__:
     from . import compare, efi_kernel as efi, guest_build
@@ -170,6 +171,76 @@ class Receipts(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     parse(out.replace(row, b'') + done)
                 self.assertNotEqual(parse(out.replace(row, row[:-2] + b'f\n') + done), expected)
+
+    def test_route_bar(self):
+        fields = list(compare.ROUTES)
+        i = fields.index('frame')
+        self.assertEqual(fields[i:i+3], ['frame', 'bar', 'empty'])
+        self.assertEqual((compare.ROUTES['frame'], compare.ROUTES['bar']), (0, 0))
+        keys = (*list(compare.scanout._LETTERS)[:3], next(iter(compare.scanout._ARROWS)))
+        challenge = compare.scanout.packed(keys)
+        for bar in (0x80000000, 0xc0000000):
+            expected = dict(compare.ROUTES, frame=1, bar=0, ready=1, keys=challenge)
+            row = f'ROUTE bar={0:016x}\n'.encode()
+            data = b''.join(f'ROUTE {k}={v:016x}\n'.encode() for k, v in expected.items())
+            data += b'FORM CONTROL DONE\n'
+            self.assertEqual(compare.routes(data), expected)
+            for bad in (b'', row * 2, row.replace(b'bar=', b'BAR='), row.replace(b'bar=', b'bar ='),
+                        row[:-2] + b'\n', row + b'ROUTE unexpected=0000000000000000\n'):
+                with self.assertRaises(ValueError):
+                    compare.routes(data.replace(row, bad))
+            screen = dict(bar=bar, injected=challenge)
+            with patch.object(compare.scanout, 'keyset', return_value=keys), \
+                    patch.object(compare.linux_control, 'boot_display') as linux, \
+                    patch.object(compare.efi_guest, 'boot_display') as form:
+                def check():
+                    return compare.check_display(None, None, None, None, b'', b'', bar=bar)
+
+                linux.return_value = data, screen
+                form.return_value = 0, data, b'', b'', screen.copy()
+                result, failures = check()
+                self.assertEqual(failures, [])
+                for side in ('linux', 'form'):
+                    self.assertEqual(result[side], expected)
+                for boot in (linux, form):
+                    self.assertEqual(boot.call_args.kwargs['expected_bar'], bar)
+                for wrong in (0x80000000, 0xc0000000):
+                    stale = data.replace(row, f'ROUTE bar={wrong:016x}\n'.encode())
+                    form.return_value = 0, stale, b'', b'', screen.copy()
+                    self.assertIn('display: guest framebuffer or evdev ABI mismatch', check()[1])
+                    linux.return_value = stale, screen
+                    with self.assertRaisesRegex(RuntimeError, 'Linux display control failed'):
+                        check()
+                    linux.return_value = data, screen
+
+    def test_frame_flow(self):
+        src = Path(__file__).resolve().parent
+        modules = ('RouteEntry', 'RouteProbe', 'WatchProbe', 'FrameProbe', 'MemberProbe',
+                   'FileBindProbe', 'KeyProbe', 'AckProbe', 'FsProbe')
+        profile = (src / 'RouteContract.form').read_text()
+        self.assertEqual(tuple(line.split()[1] for line in profile.splitlines()
+                               if line.startswith('module ')), modules)
+        self.assertIn('string barKey "ROUTE bar="', (src / 'FrameProbe.form').read_text().splitlines())
+        original = closure(src, 'FrameProbe')
+        self.assertEqual(profile.count(original), 1)
+        for old, new in [('p = p + 16', 'p = p + 24'), ('bar = 0', 'bar = 1'),
+                         ('bar = load64 p', 'bar = load32 p')]:
+            with self.subTest(old=old), tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as d:
+                stage = Path(d)
+                for name in (*modules, 'SleepLayout', 'XpsWords',
+                             *(m.removesuffix('Probe') + 'Plans' for m in modules[1:])):
+                    shutil.copy(src / (name + '.form'), stage)
+                item = stage / 'FrameProbe.form'
+                self.assertEqual(item.read_text().count(old), 1)
+                item.write_text(item.read_text().replace(old, new))
+                contract = stage / 'RouteContract.form'
+                contract.write_text(profile.replace(original, closure(stage, 'FrameProbe')))
+                pin = '2:' + efi.digest(contract.read_bytes()) + ' ' + ' '.join(modules)
+                res = subprocess.run([src.parents[1] / 'form', '--assembly', '--architecture', pin,
+                                      item.name, 'bad.s'], cwd=d, capture_output=True, timeout=30)
+                self.assertEqual(res.returncode, 1)
+                self.assertIn(b'ArchFlow_frame', res.stderr + res.stdout)
+                self.assertFalse((stage / 'bad.s').exists())
 
     def test_observer(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:

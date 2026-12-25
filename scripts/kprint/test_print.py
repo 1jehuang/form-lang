@@ -25,11 +25,11 @@ EDITS = [
     ('branch bypasses reload', 0xf09, 0x3c, 0x40),
     ('possible alias through cursor', 0x110a, 0x78, 0xa8),
     ('intervening local overwrite', 0x112c, 0xd8, 0xf0),
-    ('short branch bypasses definition', 0x14aa, 0x2c, 0x0b),
-    ('back edge into instruction', 0x175a, 0x9a, 0x9b),
-    ('near back edge into instruction', 0x17e5, 0x0c, 0x0d),
-    ('uninitialized reload after taskSchedule', 0x1767, 0xf8, 0xf0),
-    ('broken return', 0x1ae4, 0xc3, 0xca),
+    ('short branch bypasses definition', 0x152c, 0x2c, 0x0b),
+    ('back edge into instruction', 0x17dc, 0x9a, 0x9b),
+    ('near back edge into instruction', 0x1867, 0x0c, 0x0d),
+    ('uninitialized reload after taskSchedule', 0x17e9, 0xf8, 0xf0),
+    ('broken return', 0x1b66, 0xc3, 0xca),
 ]
 
 
@@ -66,7 +66,7 @@ def prove(work, form, label, source):
 def absent(pc, rows):
     # The index is only a hint. kj_missing requires membership of the selected
     # body in the actual caller list and failure of its real state table.
-    i = sum(pc >= edge for edge in (3775, 5235, 5405, 5530))
+    i = sum(pc >= edge for edge in (3775, 5235, 5535, 5660))
     return f'''theorem missing{pc} : Holds (notB (kjPresent (krTableN kSlices kSz kjT{i} {rows}))) := decide
 theorem refused{pc} : Holds (notB (krCheckN kSlices kSz {rows})) :=
   kj_missing kSlices kSz {rows} kjT{i} kj_mem{i} missing{pc}

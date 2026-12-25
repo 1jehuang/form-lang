@@ -1,6 +1,6 @@
 import BtMapFlow
 system implements EfiProfile
-# Read-only primary, clean single-device image. Context and output must
+# Read-only, clean single-device image. Context and output must
 # be disjoint writable buffers. A failed open invalidates the context.
 proc btChecksum ptr size
 local payload bytes actual expected
@@ -50,12 +50,12 @@ bad:
 return 0
 end
 
-proc btSuper ctx s
+proc btSuper ctx s whereAt
 local x y total size gen level dev
 x = call btChecksum s 4096
 if x != 1 goto bad
 x = load64 s 48
-if x != 65536 goto bad
+if x != whereAt goto bad
 x = load64 s 56
 if x != 1 goto bad
 x = load64 s 64
@@ -380,15 +380,142 @@ bad:
 return 0
 end
 
+# Check every leg separately before comparing metadata. A good checksum
+# at a different bytenr is evidence of disagreement, not a missing vote.
+proc btAt s whereAt
+local ok x
+ok = call btChecksum s 4096
+if ok != 1 goto damaged
+x = load64 s 48
+if x != whereAt goto misplaced
+return 1
+damaged:
+return 0
+misplaced:
+return 2
+end
+
+# Bytes [32,48) are the FSID. Bytes [56,4096) include the generation,
+# device, flags, all roots and all backup pointers. Only bytenr and the
+# checksum field differ. Both lengths are nonzero multiples of eight.
+proc btAgree a b
+local p q ok
+p = a + 32
+q = b + 32
+ok = call gptEqual p q 16
+if ok != 1 goto bad
+p = a + 56
+q = b + 56
+ok = call gptEqual p q 4040
+return ok
+bad:
+return 0
+end
+
+# Status 0: CRC failed. 1: CRC and exact physical bytenr match.
+# Status 2: CRC passed at a foreign address. Never outvote such a copy.
+# Return 1=AB, 2=AC, 3=ABC, 4=BC, or 0 for no unambiguous set.
+proc btPolicy a b c
+if a > 1 goto bad
+if b > 1 goto bad
+if c > 1 goto bad
+if a == 0 goto rescue
+if b == 0 goto third
+if c == 0 goto pair
+return 3
+pair:
+return 1
+third:
+if c == 0 goto bad
+return 2
+rescue:
+if b == 0 goto bad
+if c == 0 goto bad
+return 4
+bad:
+return 0
+end
+
+# Select a real page, never synthesize or rewrite a header. The accepted
+# shapes permit one CRC failure, not an ambiguous newer or older root.
+proc btQuorum a b c
+local i j k mode ok
+i = call btAt a 65536
+j = call btAt b 0x4000000
+k = call btAt c 0x4000000000
+mode = call btPolicy i j k
+if mode == 4 goto restore
+if mode == 2 goto third
+if mode == 1 goto pair
+if mode != 3 goto bad
+pair:
+ok = call btAgree a b
+if ok != 1 goto bad
+if mode == 1 goto first
+third:
+ok = call btAgree a c
+if ok != 1 goto bad
+first:
+return a
+restore:
+ok = call btAgree b c
+if ok != 1 goto bad
+return b
+bad:
+return 0
+end
+
+# Full-span, firmware-backed, clean direct filesystems use the three
+# Btrfs superblocks at 64 KiB, 64 MiB and 256 GiB. Check capacity before
+# the first mirror read. Compact fixtures and the post-exit archive path
+# retain their primary-only rule; an I/O failure is always terminal.
+proc btSelect ctx
+local a b c s ok size x whereAt
+a = ctx + 4096
+b = ctx + 8192
+c = ctx + 12288
+ok = call diskRead ctx 65536 a
+if ok != 1 goto bad
+x = ctx + 0x87000
+x = load64 x
+if x == 0 goto primary
+size = load64 ctx
+size = size & 0xfffffffffffff000
+if size < 0x4000001000 goto primary
+ok = call btChecksum a 4096
+if ok != 1 goto mirrors
+x = load64 a 112
+if x < 0x4000001000 goto primary
+mirrors:
+ok = call diskRead ctx 0x4000000 b
+if ok != 1 goto bad
+ok = call diskRead ctx 0x4000000000 c
+if ok != 1 goto bad
+s = call btQuorum a b c
+if s == 0 goto bad
+x = load64 s 112
+if x != size goto bad
+if s == a goto primary
+if s != b goto bad
+whereAt = 0x4000000
+goto validate
+primary:
+s = a
+whereAt = 65536
+validate:
+ok = call btSuper ctx s whereAt
+if ok != 1 goto bad
+return s
+bad:
+return 0
+end
+
 proc btOpen ctx
 local s x key item slot logical gen node level
-s = ctx + 4096
-x = call diskRead ctx 65536 s
-if x != 1 goto bad
 store64 ctx 0 96
 store64 ctx 0 104
-x = call btSuper ctx s
-if x != 1 goto bad
+s = call btSelect ctx
+if s == 0 goto bad
 key = s + 0x32b
 item = key + 17
 slot = ctx + 0x10000

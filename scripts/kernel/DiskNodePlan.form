@@ -1,10 +1,13 @@
-import Words
+import DiskLayout
 
-def dtLimit : W64 := 0x4000000
-def dtRows : W64 := 0x80
+def dtInitialFlags : W64 := 0x0
+theorem dtInitialFlagsAt : WSame dtInitialFlags 0x0 := wSelf 0x0
+
+def dtLimit : W64 := dlMaxBytes
+def dtRows : W64 := dlSlots
 def dtFence : W64 := 0xffffffffffffff00
 theorem dtLimitAt : WSame dtLimit 0x4000000 := wSelf 0x4000000
-theorem dtRowsAt : WSame dtRows 0x80 := wSelf 0x80
+theorem dtRowsAt : WSame dtRows 0x1000 := wSelf 0x1000
 theorem dtFenceAt : WSame dtFence 0xffffffffffffff00 := wSelf 0xffffffffffffff00
 
 def Plan_dtComplete (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -32,14 +35,17 @@ def Plan_dtReserve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let one := lit 0x1;
   let no := ret z;
   let publish := fun (count used base : V) =>
-    let row := plus h (plus (shl count (lit 0xd)) (lit 0x2000));
+    let row := plus h (plus (shl count (lit 0xd)) (lit dlFirstRow));
     let dst := plus base used;
     let finish := write64 h (lit 0x10) (plus used size)
       (write64 h (lit 0x20) row (write64 h z (plus count one) (ret one)));
     let cursor := write64 s (lit 0x10) dst
       (write64 s (lit 0x40) size (write64 s (lit 0x48) z finish));
-    write64 row z inode (write64 row (lit 0x20) mode
-      (write64 row (lit 0x28) size (write64 row (lit 0x30) dst cursor)));
+    let fresh := write64 row (lit 0x38) (lit dtInitialFlags) (write64 row (lit 0x40) z cursor);
+    let fields := write64 row (lit 0x20) mode
+      (write64 row (lit 0x28) size (write64 row (lit 0x30) dst fresh));
+    write64 row z inode (write64 row (lit 0x8) z
+      (write64 row (lit 0x10) z (write64 row (lit 0x18) z fields)));
   read64 h z (fun (count : V) => lt count (lit dtRows)
     (read64 h (lit 0x10) (fun (used : V) => lt (lit dtLimit) used no
       (lt (sat (lit dtLimit) used) size no (read64 h (lit 0x8) (publish count used))))) no)
