@@ -55,7 +55,8 @@ class Receipts(unittest.TestCase):
         pid = b'FORM PID1 TARGET 42\r\n'
         done = b'FORM CONTROL DONE\r\n'
         bus = b'FORM PID1 BUS Id=form-check.target\r\nActiveState=active\r\n'
-        result = cmd + bus + pid + done
+        job = b'FORM PID1 JOB active 47 inactive 50\r\n'
+        result = cmd + bus + job + pid + done
         good = prefix + result
         self.assertTrue(compare.service(good))
         self.assertTrue(compare.service(good.replace(b'\r\n', b'\n')))
@@ -63,6 +64,15 @@ class Receipts(unittest.TestCase):
         manager, target = prefix.splitlines(keepends=True)
         for bad in (result, prefix, prefix + b'ExecStart=' + result,
                     good.replace(bus, b''), good + bus, good.replace(bus, bus * 2),
+                    good.replace(job, b''), good + job, good.replace(job, job * 2),
+                    good.replace(job, job.replace(b'47', b'1')),
+                    good.replace(job, job.replace(b'50', b'47')),
+                    good.replace(job, job.replace(b'50', b'42')),
+                    good.replace(job, job.replace(b'47', b'0047')),
+                    good.replace(job, job.replace(b'inactive', b'active')),
+                    good.replace(job, job.replace(b'active ', b'dead ')),
+                    good.replace(job, job.replace(b'50', b'5\x1b[0m0')),
+                    good.replace(bus + job, job + bus),
                     good.replace(b'Id=form-check', b'Id=form-other'),
                     good.replace(b'=active', b'=inactive'), good.replace(b'=active', b'=ac\x1b[0mtive'),
                     good.replace(pid, pid.replace(b'42', b'1')), good[:-2],

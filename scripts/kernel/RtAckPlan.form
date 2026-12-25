@@ -1,0 +1,102 @@
+import Words
+
+# Abstract wire construction and FIFO publication. All effects, including
+# the copy continuation and both rejection and success, are observable.
+def RtPush (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (emit : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (h buf n err : V) : R :=
+  let z := lit 0x0;
+  let busy := ret (wrap z (lit 0x10));
+  let admit := read64 h (lit 0x1e8) (fun (c : V) =>
+  let slot := plus h (plus (mul c (lit 0x68)) (lit 0x40));
+  let echo := emit h buf n err c slot;
+  let capped := echo (lit 0x10) (lit 0x1000002);
+  let build := eq err z capped (read64 h (lit 0x1f0) (fun (cap : V) => eq cap z (echo n (lit 0x2)) capped));
+  lt c (lit 0x3) (read64 h (lit 0x38) (fun (done : V) => eq done z (
+    read64 h (lit 0x18) (fun (len : V) => eq c z (eq len z build busy)
+      (lt len (lit 0x24) busy (lt (lit 0x60) len busy
+        (read32 h (lit 0x40) (fun (head : V) => eq head len build busy)))))) busy)) busy);
+  lt n (lit 0x20) busy (lt (lit 0x34) n busy
+    (eq err (lit 0x11) (lt (lit 0x28) n busy admit) admit))
+
+def RtEmit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (emit : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (h buf n err c slot size flags : V) : R :=
+  let z := lit 0x0;
+  let seal := fun (flags len : V) => write32 slot (lit 0x4) flags (write32 slot z len
+    (store h (lit 0x1e8) (plus c (lit 0x1)) (eq c z (store h (lit 0x18) len (ret n)) (ret n))));
+    let len := plus size (lit 0x14);
+    let plain := seal flags len;
+    let attr := plus slot len;
+    let extended := write32 attr z (lit 0x10023) (
+      store attr (lit 0x4) (lit 0x6441203a34767069) (
+      store attr (lit 0xc) (lit 0x6c61207373657264) (
+      store attr (lit 0x14) (lit 0x7361207964616572) (
+      store attr (lit 0x1c) (lit 0x64656e676973) (
+      seal (plus flags (lit 0x2000000)) (plus len (lit 0x24)))))));
+    read32 buf (lit 0x8) (fun (seq : V) => write32 slot (lit 0x8) seq (
+    read32 h (lit 0x8) (fun (port : V) => write32 slot (lit 0xc) port (
+    write32 slot (lit 0x10) (wrap z err) (
+    copy (plus slot (lit 0x14)) buf size (fun (ignored : V) =>
+    eq err (lit 0x11) (read64 h (lit 0x1b0) (fun (ext : V) => eq ext z plain extended)) plain))))))
+
+def RtPop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (h : V) : R :=
+  let z := lit 0x0;
+  read64 h (lit 0x1e8) (fun (count : V) =>
+    let left := sat count (lit 0x1);
+    let publish := fun (remaining size : V) => store h (lit 0x1e8) remaining (store h (lit 0x18) size (ret z));
+    let clear := publish z z;
+    let valid := fun (n : V) (next : R) => lt n (lit 0x24) clear (lt (lit 0x60) n clear next);
+    let a := plus h (lit 0x40);
+    let b := plus h (lit 0xa8);
+    let c := plus h (lit 0x110);
+    eq count z clear (lt (lit 0x3) count clear (eq left z clear (
+      read32 b z (fun (len : V) => valid len (
+        let end := publish left len;
+        eq left (lit 0x1) (copy a b len (fun (ignored : V) => end))
+          (read32 h (lit 0x110) (fun (size : V) => valid size (
+            copy a b len (fun (u : V) => copy b c size (fun (v : V) => end)))))))))))
+
+# All guards false (three live records). For arbitrary observations
+# of the two length fields, the first copy precedes the second and only
+# the former length is published. No fixed-width tail copy is allowed.
+def RtShiftLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (op dec : V -> V -> V) (load count : V -> V -> (V -> R) -> R)
+    (put : V -> V -> V -> R -> R) (move : V -> V -> V -> (V -> R) -> R)
+    (h : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let front := op h (lit 0x40);
+  let mid := op h (lit 0xa8);
+  let back := op h (lit 0x110);
+  let skip := fun (x y : V) (a b : R) => b;
+  P (count h (lit 0x1e8) (fun (c : V) =>
+    load mid z (fun (m : V) => load h (lit 0x110) (fun (n : V) =>
+    move front mid m (fun (u : V) => move mid back n (fun (v : V) =>
+    put h (lit 0x1e8) (dec c (lit 0x1)) (put h (lit 0x18) m (ret z)))))))) ->
+  P (RtPop V R lit ret skip skip op dec op op op op op op op
+    count count count count load count put put put put move h)
+
+theorem RtShiftChecked : RtShiftLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (op dec : V -> V -> V) (load count : V -> V -> (V -> R) -> R)
+    (put : V -> V -> V -> R -> R) (move : V -> V -> V -> (V -> R) -> R)
+    (h : V) (P : R -> Prop) =>
+  let skip := fun (x y : V) (a b : R) => b;
+  fun (proof : P (RtPop V R lit ret skip skip op dec op op op op op op op
+    count count count count load count put put put put move h)) => proof

@@ -1,0 +1,137 @@
+import Words
+
+def PRtRequest (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : (V -> R) -> R)
+    (dump : V -> V -> V -> (V -> R) -> R)
+    (ack : V -> V -> V -> V -> (V -> R) -> R)
+    (policy : V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> (V -> R) -> R)
+    (h buf n : V) : R :=
+  let z := lit 0x0;
+  let reject := fun (e : W64) => ret (wrap z (lit e));
+  let query := read64 h (lit 0x18) (fun (v : V) => eq v z (dump h buf n ret) (reject 0x10));
+  let commit := owner (fun (u : V) => policy buf n u (fun (err : V) => ack h buf n err ret));
+  let request := read16 buf (lit 0x6) (fun (f : V) =>
+    eq (band f (lit 0x5)) (lit 0x5) commit (reject 0x5f));
+  let bad := reject 0x16;
+  let change := read32 buf z (fun (sz : V) =>
+    eq sz n (eq (band n (lit 0x3)) z request bad) bad);
+  let dispatch := read16 buf (lit 0x4) (fun (kind : V) =>
+    eq kind (lit 0x13) change (eq kind (lit 0x14) change query));
+  lt n (lit 0x20) query (lt (lit 0x34) n query
+    (check buf n z (fun (ok : V) => eq ok z (reject 0xe) dispatch)))
+
+# This is a control-flow property, not an assumption of network access.
+# Under the caller's read and branch rules, publication needs a complete
+# checked span, an aligned length equal to the declared size, both flags
+# and the verdict for the current principal. The dump path tests idle.
+def LRtRequest : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : (V -> R) -> R)
+    (dump : V -> V -> V -> (V -> R) -> R)
+    (ack : V -> V -> V -> V -> (V -> R) -> R)
+    (policy : V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> (V -> R) -> R)
+    (h buf n : V)
+    (P : R -> Prop) (E D G : V -> V -> Prop)
+    (Readable Current : V -> Prop) (Verdict : V -> V -> Prop)
+    (branch : forall (a b : V) (t f : R), (E a b -> P t) -> (D a b -> P f) -> P (eq a b t f))
+    (below : forall (a b : V) (t f : R), P t -> (G a b -> P f) -> P (lt a b t f))
+    (deny : forall (e : W64), P (ret (wrap (lit 0x0) (lit e))))
+    (pending : forall (k : V -> R), (forall (v : V), P (k v)) -> P (read64 h (lit 0x18) k))
+    (idle : forall (v : V), E v (lit 0x0) -> P (dump h buf n ret))
+    (span : forall (k : V -> R), G n (lit 0x20) -> G (lit 0x34) n ->
+      (forall (v : V), (D v (lit 0x0) -> Readable n) -> P (k v)) -> P (check buf n (lit 0x0) k))
+    (head16 : forall (off : V) (k : V -> R), Readable n ->
+      (forall (v : V), P (k v)) -> P (read16 buf off k))
+    (head32 : forall (k : V -> R), Readable n ->
+      (forall (v : V), P (k v)) -> P (read32 buf (lit 0x0) k))
+    (cred : forall (k : V -> R), (forall (u : V), Current u -> P (k u)) -> P (owner k))
+    (decide : forall (u : V) (k : V -> R), Readable n -> Current u ->
+      (forall (v : V), Verdict u v -> P (k v)) -> P (policy buf n u k))
+    (publish : forall (sz flags u err : V), G n (lit 0x20) -> G (lit 0x34) n -> Readable n ->
+      E sz n -> E (band n (lit 0x3)) (lit 0x0) -> E (band flags (lit 0x5)) (lit 0x5) ->
+      Current u -> Verdict u err -> P (ack h buf n err ret)),
+    P (PRtRequest V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      owner dump ack policy check h buf n)
+
+theorem RtRequestChecked : LRtRequest :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : (V -> R) -> R)
+    (dump : V -> V -> V -> (V -> R) -> R)
+    (ack : V -> V -> V -> V -> (V -> R) -> R)
+    (policy : V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> (V -> R) -> R)
+    (h buf n : V)
+    (P : R -> Prop) (E D G : V -> V -> Prop)
+    (Readable Current : V -> Prop) (Verdict : V -> V -> Prop)
+    (branch : forall (a b : V) (t f : R), (E a b -> P t) -> (D a b -> P f) -> P (eq a b t f))
+    (below : forall (a b : V) (t f : R), P t -> (G a b -> P f) -> P (lt a b t f))
+    (deny : forall (e : W64), P (ret (wrap (lit 0x0) (lit e))))
+    (pending : forall (k : V -> R), (forall (v : V), P (k v)) -> P (read64 h (lit 0x18) k))
+    (idle : forall (v : V), E v (lit 0x0) -> P (dump h buf n ret))
+    (span : forall (k : V -> R), G n (lit 0x20) -> G (lit 0x34) n ->
+      (forall (v : V), (D v (lit 0x0) -> Readable n) -> P (k v)) -> P (check buf n (lit 0x0) k))
+    (head16 : forall (off : V) (k : V -> R), Readable n ->
+      (forall (v : V), P (k v)) -> P (read16 buf off k))
+    (head32 : forall (k : V -> R), Readable n ->
+      (forall (v : V), P (k v)) -> P (read32 buf (lit 0x0) k))
+    (cred : forall (k : V -> R), (forall (u : V), Current u -> P (k u)) -> P (owner k))
+    (decide : forall (u : V) (k : V -> R), Readable n -> Current u ->
+      (forall (v : V), Verdict u v -> P (k v)) -> P (policy buf n u k))
+    (publish : forall (sz flags u err : V), G n (lit 0x20) -> G (lit 0x34) n -> Readable n ->
+      E sz n -> E (band n (lit 0x3)) (lit 0x0) -> E (band flags (lit 0x5)) (lit 0x5) ->
+      Current u -> Verdict u err -> P (ack h buf n err ret)) =>
+    let z := lit 0x0;
+    let no := fun (e : W64) => ret (wrap z (lit e));
+    let read := fun (v : V) => eq v z (dump h buf n ret) (no 0x10);
+    let query := read64 h (lit 0x18) read;
+    let free := pending read (fun (v : V) => branch v z (dump h buf n ret) (no 0x10)
+      (idle v) (fun (ne : D v z) => deny 0x10));
+    let k := fun (u err : V) => ack h buf n err ret;
+    let decideFor := fun (u : V) => policy buf n u (k u);
+    let commit := owner decideFor;
+    let needs := fun (flags : V) => eq (band flags (lit 0x5)) (lit 0x5) commit (no 0x5f);
+    let request := read16 buf (lit 0x6) needs;
+    let aligned := eq (band n (lit 0x3)) z request (no 0x16);
+    let same := fun (v : V) => eq v n aligned (no 0x16);
+    let change := read32 buf z same;
+    let choose := fun (tag : V) => eq tag (lit 0x13) change (eq tag (lit 0x14) change query);
+    let route := read16 buf (lit 0x4) choose;
+    let proceed := fun (v : V) => eq v z (no 0xe) route;
+    let access := check buf n z proceed;
+    below n (lit 0x20) query (lt (lit 0x34) n query access) free (fun (lo : G n (lit 0x20)) =>
+      below (lit 0x34) n query access free (fun (hi : G (lit 0x34) n) =>
+      span proceed lo hi (fun (v : V) (ok : D v z -> Readable n) =>
+      branch v z (no 0xe) route (fun (q : E v z) => deny 0xe) (fun (q : D v z) =>
+        let safe := ok q;
+        let send := head32 same safe (fun (sz : V) =>
+          let skip := fun (miss : D sz n) => deny 0x16;
+          branch sz n aligned (no 0x16) (fun (fits : E sz n) =>
+          branch (band n (lit 0x3)) z request (no 0x16) (fun (multiple : E (band n (lit 0x3)) z) =>
+          head16 (lit 0x6) needs safe (fun (f : V) =>
+          branch (band f (lit 0x5)) (lit 0x5) commit (no 0x5f)
+            (fun (both : E (band f (lit 0x5)) (lit 0x5)) =>
+              cred decideFor (fun (u : V) (who : Current u) =>
+              decide u (k u) safe who (fun (err : V) (out : Verdict u err) =>
+              publish sz f u err lo hi safe fits multiple both who out)))
+            (fun (miss : D (band f (lit 0x5)) (lit 0x5)) => deny 0x5f)))
+            (fun (miss : D (band n (lit 0x3)) z) => deny 0x16)) skip);
+        head16 (lit 0x4) choose safe (fun (tag : V) =>
+          branch tag (lit 0x13) change (eq tag (lit 0x14) change query)
+            (fun (link : E tag (lit 0x13)) => send) (fun (other : D tag (lit 0x13)) =>
+              branch tag (lit 0x14) change query (fun (addr : E tag (lit 0x14)) => send)
+                (fun (rest : D tag (lit 0x14)) => free)))))))

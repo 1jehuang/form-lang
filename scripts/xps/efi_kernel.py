@@ -50,7 +50,7 @@ WORK = {
     'TtyContract': '2663017c4bd6e684fd2f03ec6a2bdbcc16d8e0a3bd233f3f48cda47c8cbfaea9',
     'LockContract': '843468fdd7d65b10f0869453ab85201900a089530941788398441fd6753fd1ab',
     'NoticeContract': '3bbcdfaa04dc3d2e3b93315f52366661dc2f4da5a3d3ad8b280492ef7e902cb0',
-    'RouteContract': '383e006565bc0223c25ebdcce1f353f82693683c97f562af4be18f3c8729e7fb',
+    'RouteContract': '80bce0d3736706a508c124cbe329367b7aec2ede9f330bf16d717b43f5efc4c5',
     'GroupContract': '85c8aae625846516a60f6381a264ed35a88ee98184cb5294ca2e221cfd90fc21',
     'RuntimeContract': 'f0fa13a0af30ac0ee34acfeac40b1c5d1adf288d88d961d6c1d9a616ad8b671e',
 }
@@ -105,7 +105,7 @@ def _text(elf):
 
 
 def _work(contract, parts, report):
-    expected = {'EfiProfile': len(MODULES), 'RouteContract': 7}.get(contract, 2)
+    expected = {'EfiProfile': len(MODULES), 'RouteContract': 8}.get(contract, 2)
     require(len(parts) == expected and
             all(parts) and report and
             not any(b'\0' in x for x in (*parts, report)) and
@@ -260,13 +260,13 @@ def lock_observer(root, work):
 
 def route_observer(root, work):
     """Return the checked netlink, notification, display, file-mount and evdev workload."""
-    pin = '31675e291e5baf901715d566b3897471aaa3ae1508f26dec82e6f48305d8c2dd'
+    pin = '4027d4e19cf4bb896f90515c8622e31441e73c16ea0c3119f5dc517d8ffc2f59'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'RouteContract', pin,
                    ('RouteEntry', 'RouteProbe', 'WatchProbe', 'FrameProbe',
-                    'MemberProbe', 'FileBindProbe', 'KeyProbe'),
+                    'MemberProbe', 'FileBindProbe', 'KeyProbe', 'AckProbe'),
                    ('XpsWords', 'SleepLayout', 'RoutePlans', 'WatchPlans', 'FramePlans',
-                    'MemberPlans', 'FileBindPlans', 'KeyPlans'), 1573)
-    require(digest(elf) == 'd0dc7612e97a6edc79f8b7d8e0821b7b1ef992593f1a2fd20adb27fa8b2c2021',
+                    'MemberPlans', 'FileBindPlans', 'KeyPlans', 'AckPlans'), 1799)
+    require(digest(elf) == '2370bed9e9ae5b56c253b5c777529a09a876bde9ff430bf4132b1df58b9251b8',
             'unreviewed route probe ELF')
     return elf
 

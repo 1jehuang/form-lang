@@ -48,7 +48,7 @@ theorem NlSourceAddress : NlSourceSpec :=
 
 def NlAbsurd : Prop := forall (P : Prop), P
 
-# Query requires protocol zero, empty queue and successful autobind. Propagate bind failure or EBUSY.
+# Route only. Autobind an empty socket; only queued configuration permits another request.
 # NlAdmissionSpec
 def LNAS2 : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -57,7 +57,7 @@ def LNAS2 : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (cnlAuto : V -> (V -> R) -> R)
-    (cnlQuery : V -> V -> V -> (V -> R) -> R)
+    (crtRequest : V -> V -> V -> (V -> R) -> R)
     (h buf n : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (split : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> NlAbsurd) -> S b) -> S (eq x y a b))
@@ -66,10 +66,13 @@ def LNAS2 : Prop :=
     (unsupported : forall (v : V), (E v (lit 0x0) -> NlAbsurd) -> S (ret (wrap (lit 0x0) (lit 0x5f))))
     (peek : forall (k : V -> R), (forall (v : V), pending v -> S (k v)) -> S (read64 h (lit 0x18) k))
     (bind : forall (k : V -> R), (forall (v : V), bound v -> S (k v)) -> S (cnlAuto h k))
-    (busy : S (ret (wrap (lit 0x0) (lit 0x10))))
+    (count : V -> Prop)
+    (queue : forall (k : V -> R), (forall (v : V), count v -> S (k v)) -> S (read64 h (lit 0x1e8) k))
+    (append : forall (proto p c : V), E proto (lit 0x0) -> pending p -> (E p (lit 0x0) -> NlAbsurd) -> count c -> (E c (lit 0x0) -> NlAbsurd) -> S (crtRequest h buf n ret))
+    (busy : forall (c : V), count c -> E c (lit 0x0) -> S (ret (wrap (lit 0x0) (lit 0x10))))
     (fail : forall (v : V), bound v -> (E v (lit 0x0) -> NlAbsurd) -> S (ret v))
-    (submit : forall (proto p v : V), E proto (lit 0x0) -> pending p -> E p (lit 0x0) -> bound v -> E v (lit 0x0) -> S (cnlQuery h buf n ret)),
-    S (PNS4 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cnlAuto cnlQuery h buf n)
+    (submit : forall (proto p v : V), E proto (lit 0x0) -> pending p -> E p (lit 0x0) -> bound v -> E v (lit 0x0) -> S (crtRequest h buf n ret)),
+    S (PNS4 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cnlAuto crtRequest h buf n)
 
 theorem NlAdmission : LNAS2 :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -78,7 +81,7 @@ theorem NlAdmission : LNAS2 :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (cnlAuto : V -> (V -> R) -> R)
-    (cnlQuery : V -> V -> V -> (V -> R) -> R)
+    (crtRequest : V -> V -> V -> (V -> R) -> R)
     (h buf n : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (split : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> NlAbsurd) -> S b) -> S (eq x y a b))
@@ -87,25 +90,31 @@ theorem NlAdmission : LNAS2 :=
     (unsupported : forall (v : V), (E v (lit 0x0) -> NlAbsurd) -> S (ret (wrap (lit 0x0) (lit 0x5f))))
     (peek : forall (k : V -> R), (forall (v : V), pending v -> S (k v)) -> S (read64 h (lit 0x18) k))
     (bind : forall (k : V -> R), (forall (v : V), bound v -> S (k v)) -> S (cnlAuto h k))
-    (busy : S (ret (wrap (lit 0x0) (lit 0x10))))
+    (count : V -> Prop)
+    (queue : forall (k : V -> R), (forall (v : V), count v -> S (k v)) -> S (read64 h (lit 0x1e8) k))
+    (append : forall (proto p c : V), E proto (lit 0x0) -> pending p -> (E p (lit 0x0) -> NlAbsurd) -> count c -> (E c (lit 0x0) -> NlAbsurd) -> S (crtRequest h buf n ret))
+    (busy : forall (c : V), count c -> E c (lit 0x0) -> S (ret (wrap (lit 0x0) (lit 0x10))))
     (fail : forall (v : V), bound v -> (E v (lit 0x0) -> NlAbsurd) -> S (ret v))
-    (submit : forall (proto p v : V), E proto (lit 0x0) -> pending p -> E p (lit 0x0) -> bound v -> E v (lit 0x0) -> S (cnlQuery h buf n ret)) =>
+    (submit : forall (proto p v : V), E proto (lit 0x0) -> pending p -> E p (lit 0x0) -> bound v -> E v (lit 0x0) -> S (crtRequest h buf n ret)) =>
     let z := lit 0x0;
-    let request := cnlQuery h buf n ret;
+    let request := crtRequest h buf n ret;
     let next := fun (v : V) => eq v z request (ret v);
     let denied := ret (wrap z (lit 0x10));
-    let route := fun (p : V) => eq p z (cnlAuto h next) denied;
+    let decide := fun (c : V) => eq c z denied request;
+    let queued := read64 h (lit 0x1e8) decide;
+    let route := fun (p : V) => eq p z (cnlAuto h next) queued;
     let query := read64 h (lit 0x18) route;
     let reject := ret (wrap z (lit 0x5f));
     protocol (fun (v : V) => eq v z query reject)
       (fun (proto : V) => split proto z query reject (fun (allowed : E proto z) =>
         peek route
-      (fun (p : V) (hp : pending p) => split p z (cnlAuto h next) denied
+      (fun (p : V) (hp : pending p) => split p z (cnlAuto h next) queued
         (fun (empty : E p z) => bind next (fun (v : V) (hv : bound v) =>
           split v z request (ret v) (submit proto p v allowed hp empty hv) (fail v hv)))
-        (fun (ne : E p z -> NlAbsurd) => busy))) (unsupported proto))
+        (fun (ne : E p z -> NlAbsurd) => queue decide (fun (c : V) (hc : count c) =>
+          split c z denied request (busy c hc) (append proto p c allowed hp ne hc))))) (unsupported proto))
 
-# No effects on PEEK. Non-peek either drains or copies DONE before clear and publication.
+# No effects on PEEK. Non-peek advances configuration, drains or copies DONE before clear and publication.
 # NlConsumptionSpec
 def LNCS : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -114,18 +123,23 @@ def LNCS : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (ckCopy : V -> V -> V -> (V -> R) -> R)
+    (crtAdvance : V -> (V -> R) -> R)
     (h opts : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (split : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> NlAbsurd) -> S b) -> S (eq x y a b))
     (flag : V -> Prop)
     (peek : (E (band opts (lit 0x2)) (lit 0x0) -> NlAbsurd) -> S (ret (lit 0x0)))
-    (inspect : E (band opts (lit 0x2)) (lit 0x0) -> forall (k : V -> R),
+    (count : V -> Prop)
+    (queue : E (band opts (lit 0x2)) (lit 0x0) -> forall (k : V -> R),
+       (forall (c : V), count c -> S (k c)) -> S (read64 h (lit 0x1e8) k))
+    (shift : forall (c : V), count c -> (E c (lit 0x0) -> NlAbsurd) -> S (crtAdvance h (fun (r : V) => ret (lit 0x0))))
+    (inspect : forall (c : V), count c -> E c (lit 0x0) -> E (band opts (lit 0x2)) (lit 0x0) -> forall (k : V -> R),
        (forall (v : V), flag v -> S (k v)) -> S (read64 h (lit 0x38) k))
     (drain : forall (v : V), flag v -> E v (lit 0x0) -> S (write64 h (lit 0x18) (lit 0x0) (ret (lit 0x0))))
     (advance : forall (v : V), flag v -> (E v (lit 0x0) -> NlAbsurd) ->
        S (ckCopy (plus h (lit 0x40)) (plus h (lit 0x180)) (lit 0x14) (fun (r : V) =>
          write64 h (lit 0x38) (lit 0x0) (write64 h (lit 0x18) (lit 0x14) (ret (lit 0x0)))))),
-    S (PNP3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ckCopy h opts)
+    S (PNP3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ckCopy crtAdvance h opts)
 
 theorem NlConsumption : LNCS :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -134,12 +148,17 @@ theorem NlConsumption : LNCS :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (ckCopy : V -> V -> V -> (V -> R) -> R)
+    (crtAdvance : V -> (V -> R) -> R)
     (h opts : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (split : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> NlAbsurd) -> S b) -> S (eq x y a b))
     (flag : V -> Prop)
     (peek : (E (band opts (lit 0x2)) (lit 0x0) -> NlAbsurd) -> S (ret (lit 0x0)))
-    (inspect : E (band opts (lit 0x2)) (lit 0x0) -> forall (k : V -> R),
+    (count : V -> Prop)
+    (queue : E (band opts (lit 0x2)) (lit 0x0) -> forall (k : V -> R),
+       (forall (c : V), count c -> S (k c)) -> S (read64 h (lit 0x1e8) k))
+    (shift : forall (c : V), count c -> (E c (lit 0x0) -> NlAbsurd) -> S (crtAdvance h (fun (r : V) => ret (lit 0x0))))
+    (inspect : forall (c : V), count c -> E c (lit 0x0) -> E (band opts (lit 0x2)) (lit 0x0) -> forall (k : V -> R),
        (forall (v : V), flag v -> S (k v)) -> S (read64 h (lit 0x38) k))
     (drain : forall (v : V), flag v -> E v (lit 0x0) -> S (write64 h (lit 0x18) (lit 0x0) (ret (lit 0x0))))
     (advance : forall (v : V), flag v -> (E v (lit 0x0) -> NlAbsurd) ->
@@ -151,11 +170,16 @@ theorem NlConsumption : LNCS :=
       (fun (r : V) => write64 h (lit 0x38) z publish);
     let clear := write64 h (lit 0x18) z (ret z);
     let next := fun (v : V) => eq v z clear promote;
-    split (band opts (lit 0x2)) z (read64 h (lit 0x38) next) (ret z)
-      (fun (consume : E (band opts (lit 0x2)) z) => inspect consume next
-        (fun (v : V) (hv : flag v) => split v z clear promote (drain v hv) (advance v hv))) peek
+    let normal := read64 h (lit 0x38) next;
+    let ack := crtAdvance h (fun (r : V) => ret z);
+    let decide := fun (c : V) => eq c z normal ack;
+    split (band opts (lit 0x2)) z (read64 h (lit 0x1e8) decide) (ret z)
+      (fun (consume : E (band opts (lit 0x2)) z) => queue consume decide
+        (fun (c : V) (hc : count c) => split c z normal ack
+        (fun (empty : E c z) => inspect c hc empty consume next
+        (fun (v : V) (hv : flag v) => split v z clear promote (drain v hv) (advance v hv))) (shift c hc))) peek
 
-# Explicit destinations require readable 12-byte sockaddr_nl, family 16 and zero port and groups.
+# Explicit destinations require a fully readable 12..128-byte sockaddr_nl, family 16 and zero port and groups.
 # NlDestinationSpec
 def LNDS : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -168,10 +192,12 @@ def LNDS : Prop :=
     (desc buf n opts name size : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (split : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> NlAbsurd) -> S b) -> S (eq x y a b))
+    (L : V -> V -> Prop)
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> NlAbsurd) -> S b) -> S (lt x y a b))
     (ok family target : V -> Prop)
     (error : forall (x : V), S (ret x))
-    (validate : E (band size (lit 0xffffffff)) (lit 0xc) -> forall (k : V -> R),
-       (forall (v : V), ok v -> S (k v)) -> S (cuserOk name (lit 0xc) (lit 0x0) k))
+    (validate : (L (band size (lit 0xffffffff)) (lit 0xc) -> NlAbsurd) -> (L (lit 0x80) (band size (lit 0xffffffff)) -> NlAbsurd) -> forall (k : V -> R),
+       (forall (v : V), ok v -> S (k v)) -> S (cuserOk name (band size (lit 0xffffffff)) (lit 0x0) k))
     (header : forall (v : V), ok v -> (E v (lit 0x0) -> NlAbsurd) -> forall (k : V -> R),
        (forall (a : V), family a -> S (k a)) -> S (read16 name (lit 0x0) k))
     (address : forall (v a : V), ok v -> (E v (lit 0x0) -> NlAbsurd) -> family a -> E a (lit 0x10) -> forall (k : V -> R),
@@ -193,10 +219,12 @@ theorem NlDestination : LNDS :=
     (desc buf n opts name size : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (split : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> NlAbsurd) -> S b) -> S (eq x y a b))
+    (L : V -> V -> Prop)
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> NlAbsurd) -> S b) -> S (lt x y a b))
     (ok family target : V -> Prop)
     (error : forall (x : V), S (ret x))
-    (validate : E (band size (lit 0xffffffff)) (lit 0xc) -> forall (k : V -> R),
-       (forall (v : V), ok v -> S (k v)) -> S (cuserOk name (lit 0xc) (lit 0x0) k))
+    (validate : (L (band size (lit 0xffffffff)) (lit 0xc) -> NlAbsurd) -> (L (lit 0x80) (band size (lit 0xffffffff)) -> NlAbsurd) -> forall (k : V -> R),
+       (forall (v : V), ok v -> S (k v)) -> S (cuserOk name (band size (lit 0xffffffff)) (lit 0x0) k))
     (header : forall (v : V), ok v -> (E v (lit 0x0) -> NlAbsurd) -> forall (k : V -> R),
        (forall (a : V), family a -> S (k a)) -> S (read16 name (lit 0x0) k))
     (address : forall (v a : V), ok v -> (E v (lit 0x0) -> NlAbsurd) -> family a -> E a (lit 0x10) -> forall (k : V -> R),
@@ -215,19 +243,22 @@ theorem NlDestination : LNDS :=
     let dest := fun (b : V) => eq b z send (ret deny);
     let fam := fun (a : V) => eq a (lit 0x10) (read64 name (lit 0x4) dest) (ret invalid);
     let checked := fun (v : V) => eq v z (ret fault) (read16 name z fam);
-    let check := cuserOk name (lit 0xc) z checked;
-    let sized := eq len (lit 0xc) check (ret invalid);
+    let check := cuserOk name (band size (lit 0xffffffff)) z checked;
+    let upper := lt (lit 0x80) len (ret invalid) check;
+    let sized := lt len (lit 0xc) (ret invalid) upper;
     split mask z (eq name z send sized) (ret deny)
       (fun (flags : E mask z) => split name z send sized (implicit flags)
-        (fun (nonnull : E name z -> NlAbsurd) => split len (lit 0xc) check (ret invalid)
-          (fun (fits : E len (lit 0xc)) => validate fits checked (fun (v : V) (hv : ok v) =>
+        (fun (nonnull : E name z -> NlAbsurd) => less len (lit 0xc) (ret invalid) upper
+          (fun (short : L len (lit 0xc)) => error invalid)
+          (fun (lo : L len (lit 0xc) -> NlAbsurd) => less (lit 0x80) len (ret invalid) check
+          (fun (long : L (lit 0x80) len) => error invalid)
+          (fun (hi : L (lit 0x80) len -> NlAbsurd) => validate lo hi checked (fun (v : V) (hv : ok v) =>
             split v z (ret fault) (read16 name z fam) (fun (bad : E v z) => error fault)
               (fun (live : E v z -> NlAbsurd) => header v hv live fam (fun (a : V) (ha : family a) =>
                 split a (lit 0x10) (read64 name (lit 0x4) dest) (ret invalid)
                   (fun (nl : E a (lit 0x10)) => address v a hv live ha nl dest (fun (b : V) (hb : target b) =>
                     split b z send (ret deny) (explicit flags a b ha nl hb) (fun (bad : E b z -> NlAbsurd) => error deny)))
-                  (fun (bad : E a (lit 0x10) -> NlAbsurd) => error invalid)))))
-          (fun (bad : E len (lit 0xc) -> NlAbsurd) => error invalid)))
+                  (fun (bad : E a (lit 0x10) -> NlAbsurd) => error invalid))))))))
       (fun (bad : E mask z -> NlAbsurd) => error deny)
 
 # Every payload copy needs a bounded pending packet, a min-length witness and matching writable authorization. The length pointer is checked before loading.

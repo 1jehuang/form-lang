@@ -1,0 +1,250 @@
+import AckPlans
+system implements RouteContract
+space ackDest 128
+space ackLocal 16
+space ackSize 4
+space ackReq 40
+space ackVec 16
+space ackMsg 56
+space ackBuf 16384
+string ackQueueKey "ROUTE ackqueue="
+string ackPeekKey "ROUTE ackpeek="
+string ackFifoKey "ROUTE ackfifo="
+string ackCapKey "ROUTE ackcap="
+
+proc ackBind fd
+local a n p r
+if fd > 2147483647 goto bad
+a = addr ackLocal
+store16 a 16
+r = call raw 49 fd a 12 0 0
+if r != 0 goto bad
+n = addr ackSize
+store32 n 12
+r = call raw 51 fd a n 0 0
+if r != 0 goto bad
+r = load32 n
+if r != 12 goto bad
+p = a + 4
+r = load32 p
+return r
+bad:
+return 0
+end
+
+proc ackSend fd size
+local a b v m p r
+a = addr ackDest
+store16 a 16
+b = addr ackReq
+v = addr ackVec
+store64 v b
+p = v + 8
+store64 p size
+m = addr ackMsg
+store64 m a
+p = m + 8
+store64 p 128
+p = m + 16
+store64 p v
+p = m + 24
+store64 p 1
+r = call raw 46 fd m 0 0 0
+return r
+end
+
+proc ackLink fd seq
+local b p r
+b = addr ackReq
+store32 b 32
+p = b + 4
+store32 p 327699
+p = b + 8
+store32 p seq
+p = b + 16
+store32 p 0
+p = b + 20
+store32 p 1
+p = b + 24
+store32 p 1
+p = b + 28
+store32 p 1
+r = call ackSend fd 32
+return r
+end
+
+# AF_INET /8, RT_SCOPE_HOST. IFA_FLAGS and IFA_LOCAL.
+proc ackAddr fd seq
+local b p r
+b = addr ackReq
+store32 b 40
+p = b + 4
+store32 p 327700
+p = b + 8
+store32 p seq
+p = b + 16
+store32 p 4261414914
+p = b + 20
+store32 p 1
+p = b + 24
+store32 p 524296
+p = b + 28
+store32 p 128
+p = b + 32
+store32 p 131080
+p = b + 36
+store32 p 16777343
+r = call ackSend fd 40
+return r
+end
+
+proc ackQueue fd port
+local r
+if port == 0 goto bad
+r = call ackLink fd 301
+if r != 32 goto bad
+r = call ackAddr fd 302
+if r != 40 goto bad
+r = call ackLink fd 303
+if r != 32 goto bad
+return 1
+bad:
+return 0
+end
+
+proc ackRead fd port seq mode size
+local b p r
+b = addr ackBuf
+r = call receive fd b mode 0
+if r != size goto bad
+r = load32 b
+if r != size goto bad
+p = b + 4
+r = load16 p
+if r != 2 goto bad
+p = b + 8
+r = load32 p
+if r != seq goto bad
+p = b + 12
+r = load32 p
+if r != port goto bad
+p = b + 28
+r = load32 p
+if r != seq goto bad
+p = b + 32
+r = load32 p
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc ackBody cap err size kind
+local b p r
+b = addr ackBuf
+p = b + 6
+r = load16 p
+if r != cap goto bad
+p = b + 16
+r = load32 p
+if r != err goto bad
+p = b + 20
+r = load32 p
+if r != size goto bad
+p = b + 24
+r = load32 p
+if r != kind goto bad
+return 1
+bad:
+return 0
+end
+
+proc ackEcho
+local b p r
+b = addr ackBuf
+p = b + 36
+r = load32 p
+if r != 4261414914 goto bad
+p = b + 40
+r = load32 p
+if r != 1 goto bad
+p = b + 44
+r = load32 p
+if r != 524296 goto bad
+p = b + 48
+r = load32 p
+if r != 128 goto bad
+p = b + 52
+r = load32 p
+if r != 131080 goto bad
+p = b + 56
+r = load32 p
+if r != 16777343 goto bad
+return 1
+bad:
+return 0
+end
+
+proc ackFirst fd port mode
+local r
+r = call ackRead fd port 301 mode 36
+if r != 1 goto bad
+r = call ackBody 256 0 32 327699
+return r
+bad:
+return 0
+end
+
+proc ackFifo fd port
+local r
+r = call ackFirst fd port 0
+if r != 1 goto bad
+r = call ackRead fd port 302 0 60
+if r != 1 goto bad
+r = call ackBody 0 4294967279 40 327700
+if r != 1 goto bad
+r = call ackEcho
+if r != 1 goto bad
+r = call ackRead fd port 303 0 36
+if r != 1 goto bad
+r = call ackBody 256 0 32 327699
+return r
+bad:
+return 0
+end
+
+proc ackCap fd port
+local p r
+p = addr ackSize
+store32 p 1
+r = call raw 54 fd 270 10 p 4
+if r != 0 goto bad
+r = call ackAddr fd 304
+if r != 40 goto bad
+r = call ackRead fd port 304 0 36
+if r != 1 goto bad
+r = call ackBody 256 4294967279 40 327700
+return r
+bad:
+return 0
+end
+
+proc ackObserve
+local fd port queued seen fifo cap key r
+fd = call raw 41 16 2050 0 0 0
+port = call ackBind fd
+queued = call ackQueue fd port
+seen = call ackFirst fd port 2
+fifo = call ackFifo fd port
+cap = call ackCap fd port
+r = call raw 3 fd 0 0 0 0
+key = addr ackQueueKey
+r = call record key queued
+key = addr ackPeekKey
+r = call record key seen
+key = addr ackFifoKey
+r = call record key fifo
+key = addr ackCapKey
+r = call record key cap
+return r
+end

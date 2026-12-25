@@ -1,4 +1,7 @@
 import IfQueryLaw
+import RtPolicyPlan
+import RtAckPlan
+import RtRequestPlan
 
 system implements Architecture
 # Serialized live socket ioctl only. Caller filters 8915/891b to AF_INET.
@@ -99,4 +102,197 @@ return rc
 list:
 rc = call ifConf arg
 return rc
+end
+
+# rtRequest admits stable readable SETLINK/NEWADDR of at least 32 bytes.
+proc rtVerdict buf n uid
+local x tag a b
+if uid != 0 goto denied
+x = load32 buf 20
+if x != 1 goto missing
+tag = load32 buf 4
+if tag != 0x50013 goto addr
+if n != 32 goto bad
+x = load32 buf 16
+if x != 0 goto bad
+x = load64 buf 24
+if x != 0x100000001 goto bad
+return 0
+addr:
+x = load8 buf 16
+if x == 10 goto ipv6
+if tag == 0x50014 goto inet
+if tag != 0x6050014 goto bad
+inet:
+x = load32 buf 16
+if x == 0xfe000802 goto attrs
+if x != 0xfe800802 goto bad
+attrs:
+a = load64 buf 24
+if n == 32 goto single
+if n != 40 goto bad
+b = load64 buf 32
+if a == 0x0100007f00020008 goto trailing
+if a != 0x8000080008 goto bad
+if b != 0x0100007f00020008 goto bad
+goto exists
+trailing:
+if b != 0x8000080008 goto bad
+goto exists
+single:
+if a != 0x0100007f00020008 goto bad
+exists:
+return 17
+bad:
+return 22
+ipv6:
+return 97
+missing:
+return 19
+denied:
+return 1
+end
+
+# Single validated configuration request. Publish only initialized bytes.
+proc rtEnqueue h buf n err
+local c p x size flags len
+if n < 32 goto busy
+if n > 52 goto busy
+if err != 17 goto checked
+if n > 40 goto busy
+checked:
+c = load64 h 488
+if c >= 3 goto busy
+x = load64 h 56
+if x != 0 goto busy
+len = load64 h 24
+if c == 0 goto first
+if len < 36 goto busy
+if len > 96 goto busy
+x = load32 h 64
+if x != len goto busy
+goto build
+first:
+if len != 0 goto busy
+build:
+p = c * 104
+p = p + 64
+p = h + p
+size = 16
+flags = 0x1000002
+if err == 0 goto echo
+x = load64 h 496
+if x != 0 goto echo
+size = n
+flags = 2
+echo:
+x = load32 buf 8
+store32 p x 8
+x = load32 h 8
+store32 p x 12
+x = 0 -% err
+store32 p x 16
+x = p + 20
+call kCopy x buf size
+len = size + 20
+if err != 17 goto seal
+x = load64 h 432
+if x == 0 goto seal
+x = p + len
+store32 x 0x10023
+store64 x 0x6441203a34767069 4
+store64 x 0x6c61207373657264 12
+store64 x 0x7361207964616572 20
+store64 x 0x64656e676973 28
+flags = flags + 0x2000000
+len = len + 36
+seal:
+store32 p flags 4
+store32 p len
+x = c + 1
+store64 h x 488
+if c != 0 goto sent
+store64 h len 24
+sent:
+return n
+busy:
+x = 0 -% 16
+return x
+end
+
+# Consume only a live ACK. Copy one complete datagram at a time.
+proc rtAdvance h
+local c p q x len
+c = load64 h 488
+if c == 0 goto clear
+if c > 3 goto clear
+c = c - 1
+if c == 0 goto clear
+p = h + 64
+q = h + 168
+len = load32 q
+if len < 36 goto clear
+if len > 96 goto clear
+if c == 1 goto pair
+x = load32 h 272
+if x < 36 goto clear
+if x > 96 goto clear
+call kCopy p q len
+p = h + 272
+call kCopy q p x
+goto publish
+pair:
+call kCopy p q len
+goto publish
+clear:
+c = 0
+len = 0
+publish:
+store64 h c 488
+store64 h len 24
+return 0
+end
+
+# An ordinary dump may publish both its payload and a deferred DONE.
+# A pending configuration exchange accepts only further configuration
+# messages. Validate the complete, single header before reading its UID
+# or passing its exact extent to the bounded acknowledgement writer.
+proc rtRequest h buf n
+local x uid err
+if n < 32 goto query
+if n > 52 goto query
+x = call userOk buf n 0
+if x == 0 goto fault
+x = load16 buf 4
+if x == 19 goto change
+if x != 20 goto query
+change:
+x = load32 buf
+if x != n goto invalid
+x = n & 3
+if x != 0 goto invalid
+x = load16 buf 6
+x = x & 5
+if x != 5 goto reject
+uid = call imageUid
+err = call rtVerdict buf n uid
+x = call rtEnqueue h buf n err
+return x
+query:
+x = load64 h 24
+if x != 0 goto busy
+x = call nlQuery h buf n
+return x
+invalid:
+x = 0 -% 22
+return x
+fault:
+x = 0 -% 14
+return x
+busy:
+x = 0 -% 16
+return x
+reject:
+x = 0 -% 95
+return x
 end

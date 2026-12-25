@@ -32,7 +32,8 @@ ROUTES = dict(pid=1, uid=0, flags=1, strict=1, packet=1, cred=1, short=1,
               uedrop=1, uebad=1, uecap=1, uefull=1, uedev=1,
               shared=1, cover=1, alias=1,
               update=1, robusy=1, rodeny=1, roflags=1, rosource=1, rwagain=1,
-              hidden=1, busy=1, detach=1, reveal=1, held=1, ready=0, keys=0)
+              hidden=1, busy=1, detach=1, reveal=1, held=1,
+              ackqueue=1, ackpeek=1, ackfifo=1, ackcap=1, ready=0, keys=0)
 TTY = dict(pid=1, uid=0, open=1, legacy=1, extended=1, window=1, bounds=1, null=1)
 LOCKS = dict(pid=1, uid=0, soft=8388608, hard=8388608, mmap=1, badflags=1, onfault=1,
              touch=1, locked=1, unlock=1, unaligned=1, invalidate=1, unlockall=1, munmap=1)
@@ -114,6 +115,28 @@ Description=Form control target
 DefaultDependencies=no
 Wants=form-check.service
 ''',
+        units + 'form-peer.service': b'''[Unit]
+Description=Disposable lifecycle peer
+DefaultDependencies=no
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StandardOutput=null
+StandardError=null
+ExecStart=/bin/sh /etc/form-peer.sh start
+ExecStop=/bin/sh /etc/form-peer.sh stop
+''',
+        '/etc/form-peer.sh': b'''#!/bin/sh
+set -eu
+[ "$PPID" = 1 ] && [ "$$" -gt 1 ] || exit 1
+IFS= read -r cg < /proc/self/cgroup || exit 1
+[ "$cg" = '0::/system.slice/form-peer.service' ] || exit 1
+case "$1" in
+    start) [ ! -e /run/form-started ] || exit 1; echo "$$" > /run/form-started ;;
+    stop) [ -s /run/form-started ] || exit 1; echo "$$" > /run/form-stopped ;;
+    *) exit 1 ;;
+esac
+''',
         '/etc/form-control.sh': b'''#!/bin/sh
 set -eu
 [ "$PPID" = 1 ] && [ "$$" -gt 1 ] || exit 1
@@ -130,8 +153,21 @@ IFS= read -r identity < /etc/machine-id || exit 1
 [ "${#identity}" = 32 ] || exit 1
 case "$identity" in *[!a-f0-9]*|00000000000000000000000000000000) exit 1;; esac
 reply=$(/usr/bin/systemctl --system --no-pager show --property=Id --property=ActiveState form-check.target) || exit 1
+peer=form-peer.service
+[ ! -e /run/form-started ] && [ ! -e /run/form-stopped ] || exit 1
+/usr/bin/systemctl --system --no-pager --no-ask-password start "$peer" || exit 1
+IFS= read -r started < /run/form-started || exit 1
+[ "$started" -gt 1 ] && [ "$started" != "$$" ] && [ ! -e /run/form-stopped ] || exit 1
+active=$(/usr/bin/systemctl --system --no-pager show --property=ActiveState --value "$peer") || exit 1
+[ "$active" = active ] || exit 1
+/usr/bin/systemctl --system --no-pager --no-ask-password stop "$peer" || exit 1
+IFS= read -r stopped < /run/form-stopped || exit 1
+[ "$stopped" -gt 1 ] && [ "$stopped" != "$$" ] && [ "$started" != "$stopped" ] || exit 1
+idle=$(/usr/bin/systemctl --system --no-pager show --property=ActiveState --value "$peer") || exit 1
+[ "$idle" = inactive ] || exit 1
 printf 'FORM PID1 CMD %s\\n' "$cmd" > /dev/console
 printf 'FORM PID1 BUS %s\\n' "$reply" > /dev/console
+printf 'FORM PID1 JOB %s %s %s %s\\n' "$active" "$started" "$idle" "$stopped" > /dev/console
 echo FORM PID1 TARGET "$$" > /dev/console
 echo FORM CONTROL DONE > /dev/console
 ''',
@@ -285,9 +321,9 @@ def service(data, *, challenge=None):
     target = b'Reached target Form control target.'
     if any(clean.count(key) != 1 for key in
            (manager, target, b'FORM PID1 CMD', b'FORM PID1 BUS',
-            b'FORM PID1 TARGET', b'FORM CONTROL DONE')):
+            b'FORM PID1 JOB', b'FORM PID1 TARGET', b'FORM CONTROL DONE')):
         return False
-    if clean.count(b'FORM PID1') != (3 if challenge is None else 4):
+    if clean.count(b'FORM PID1') != (4 if challenge is None else 5):
         return False
     if challenge is None:
         first = b'FORM PID1 CMD'
@@ -299,8 +335,10 @@ def service(data, *, challenge=None):
         expected = boot_volume.ROOT_OPTIONS.encode()
     match = re.search(prefix + rb'FORM PID1 CMD ' + re.escape(expected) +
                       rb'\r?\nFORM PID1 BUS Id=form-check\.target\r?\nActiveState=active'
-                      rb'\r?\nFORM PID1 TARGET ([1-9][0-9]*)\r?\nFORM CONTROL DONE\r?\n', data)
-    return bool(match and match[1] != b'1' and
+                      rb'\r?\nFORM PID1 JOB active ([1-9][0-9]{0,6}) inactive ([1-9][0-9]{0,6})'
+                      rb'\r?\nFORM PID1 TARGET ([1-9][0-9]{0,6})\r?\nFORM CONTROL DONE\r?\n', data)
+    # The sentinel and both PID 1 children are three distinct, non-init processes.
+    return bool(match and len({b'1', *match.groups()}) == 4 and
                 clean.index(manager) < clean.index(target) < clean.index(first))
 
 

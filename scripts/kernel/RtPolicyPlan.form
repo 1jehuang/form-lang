@@ -1,0 +1,67 @@
+import Words
+
+# rtVerdict
+def RtDecision (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (buf n uid : V) : R :=
+  let z := lit 0x0;
+  let bad := ret (lit 0x16);
+  let exists := ret (lit 0x11);
+  let ip := lit 0x100007f00020008;
+  let perm := lit 0x8000080008;
+  let attrs := read64 buf (lit 0x18) (fun (a : V) =>
+    eq n (lit 0x20) (eq a ip exists bad)
+      (eq n (lit 0x28) (read64 buf (lit 0x20) (fun (b : V) =>
+        eq a ip (eq b perm exists bad) (eq a perm (eq b ip exists bad) bad))) bad));
+  let inet := read32 buf (lit 0x10) (fun (h : V) =>
+    eq h (lit 0xfe000802) attrs (eq h (lit 0xfe800802) attrs bad));
+  let link := eq n (lit 0x20) (read32 buf (lit 0x10) (fun (h : V) =>
+    eq h z (read64 buf (lit 0x18) (fun (f : V) =>
+      eq f (lit 0x100000001) (ret z) bad)) bad)) bad;
+  eq uid z (read32 buf (lit 0x14) (fun (idx : V) =>
+    eq idx (lit 0x1) (read32 buf (lit 0x4) (fun (tag : V) =>
+      eq tag (lit 0x50013) link (read8 buf (lit 0x10) (fun (f : V) =>
+        eq f (lit 0xa) (ret (lit 0x61))
+          (eq tag (lit 0x50014) inet (eq tag (lit 0x6050014) inet bad))))))
+      (ret (lit 0x13)))) (ret (lit 0x1))
+
+# Stable little-endian snapshot. Symbolic selectors keep every alternative
+# observable, including errno precedence, without enumerating messages.
+def RtSnapshot (V : Type1) (load : V -> V -> V) (p i : V) (k : V -> V) : V := k (load p i)
+
+def RtExpected (V : Type1) (w : W64 -> V) (choose : V -> V -> V -> V -> V)
+    (byte dword quad : V -> V -> V) (p len user : V) : V :=
+  let tag := dword p (w 0x4);
+  let header := dword p (w 0x10);
+  let first := quad p (w 0x18);
+  let second := quad p (w 0x20);
+  let localAddr := w 0x0100007f00020008;
+  let permanent := w 0x0000008000080008;
+  let invalid := w 0x16;
+  let duplicate := w 0x11;
+  let both := choose first localAddr (choose second permanent duplicate invalid)
+    (choose first permanent (choose second localAddr duplicate invalid) invalid);
+  let payload := choose len (w 0x20) (choose first localAddr duplicate invalid)
+    (choose len (w 0x28) both invalid);
+  let host := choose header (w 0xfe000802) payload (choose header (w 0xfe800802) payload invalid);
+  let address := choose (byte p (w 0x10)) (w 0xa) (w 0x61)
+    (choose tag (w 0x50014) host (choose tag (w 0x6050014) host invalid));
+  let up := choose len (w 0x20) (choose header (w 0x0)
+    (choose first (w 0x0000000100000001) (w 0x0) invalid) invalid) invalid;
+  choose user (w 0x0) (choose (dword p (w 0x14)) (w 0x1)
+    (choose tag (w 0x50013) up address) (w 0x13)) (w 0x1)
+
+def RtPolicyLaw : Prop := forall (V : Type1) (w : W64 -> V) (choose : V -> V -> V -> V -> V)
+    (byte dword quad op : V -> V -> V) (p len user : V) (observe : V -> Prop)
+    (expected : observe (RtExpected V w choose byte dword quad p len user)),
+  observe (RtDecision V V w (fun (x : V) => x) choose choose op op op op op op op op op
+    (RtSnapshot V op) (RtSnapshot V op) (RtSnapshot V byte) (RtSnapshot V op)
+    (RtSnapshot V dword) (RtSnapshot V quad) choose choose choose choose p len user)
+
+theorem RtPolicyChecked : RtPolicyLaw :=
+  fun (V : Type1) (w : W64 -> V) (choose : V -> V -> V -> V -> V)
+    (byte dword quad op : V -> V -> V) (p len user : V) (observe : V -> Prop)
+    (expected : observe (RtExpected V w choose byte dword quad p len user)) => expected
