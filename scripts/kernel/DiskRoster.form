@@ -1,0 +1,147 @@
+import DiskRosterPlan
+system implements EfiProfile
+
+proc dtSibling h id
+local row left x
+left = load64 h 40
+if 12 < left goto bad
+row = h + 512
+scan:
+if left == 0 goto bad
+x = load64 row 0
+if x == id goto found
+row = row + 288
+left = left - 1
+goto scan
+found:
+return row
+bad:
+return 0
+end
+
+proc dtNamed h p len
+local row left x src
+left = load64 h 40
+if 12 < left goto bad
+row = h + 512
+scan:
+if left == 0 goto bad
+x = load64 row 16
+if x != len goto next
+src = row + 32
+x = call dtEqual src p len
+if x == 1 goto found
+next:
+row = row + 288
+left = left - 1
+goto scan
+found:
+return row
+bad:
+return 0
+end
+
+# A free slot exists only when every prior ID is smaller and sequence distinct.
+proc dtSlot h id seq
+local row left x
+left = load64 h 40
+if 11 < left goto bad
+row = h + 512
+scan:
+if left == 0 goto found
+x = load64 row 0
+if x < id goto check
+goto bad
+check:
+x = load64 row 8
+if x == seq goto bad
+row = row + 288
+left = left - 1
+goto scan
+found:
+return row
+bad:
+return 0
+end
+
+proc dtAdd h id seq src len
+local row x dst
+x = call dtNamed h src len
+if x != 0 goto bad
+row = call dtSlot h id seq
+if row == 0 goto bad
+store64 row id 0
+store64 row seq 8
+store64 row len 16
+store64 row 1 24
+dst = row + 32
+x = call dtCopyName dst src len
+x = load64 h 40
+x = x + 1
+store64 h x 40
+if len != 1 goto ok
+x = load8 src 0
+if x != 64 goto ok
+store64 h id 48
+ok:
+return 1
+bad:
+return 0
+end
+
+proc dtBack h id seq src len
+local row x
+row = call dtNamed h src len
+if row == 0 goto bad
+x = load64 row 0
+if x != id goto bad
+x = load64 row 8
+if x != seq goto bad
+x = load64 row 24
+if x != 1 goto bad
+store64 row 3 24
+return 1
+bad:
+return 0
+end
+
+proc dtAnchor h key p n
+local kind id off seq len src x
+kind = load8 key 8
+if kind == 156 goto parse
+if kind != 144 goto ok
+parse:
+if n < 19 goto bad
+if 273 < n goto bad
+x = load64 p 0
+if x != 256 goto bad
+seq = load64 p 8
+if seq < 2 goto bad
+len = load16 p 16
+x = len + 18
+if x != n goto bad
+src = p + 18
+x = call dtValid src len
+if x != 1 goto bad
+id = load64 key 0
+off = load64 key 9
+if kind == 144 goto back
+if id != 5 goto bad
+id = off
+goto bounds
+back:
+if off != 5 goto bad
+bounds:
+if id < 256 goto bad
+if 0xfffffffffffffeff < id goto bad
+if kind == 144 goto reverse
+x = call dtAdd h id seq src len
+return x
+reverse:
+x = call dtBack h id seq src len
+return x
+ok:
+return 1
+bad:
+return 0
+end

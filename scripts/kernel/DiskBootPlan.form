@@ -29,6 +29,7 @@ def DtProbe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (open : V -> (V -> R) -> R)
     (reset : V -> (V -> R) -> R)
+    (same : V -> V -> (V -> R) -> R)
     (bind : V -> V -> (V -> R) -> R)
     (option : V -> (V -> R) -> R)
     (tree : V -> V -> V -> (V -> R) -> R)
@@ -43,10 +44,16 @@ def DtProbe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let source := step (lit 0x4f);
   let disk := step (lit 0x50);
   let load := tree base ctx len ret;
-  let filesystem := open ctx (step (lit 0x51) load);
-  let select := partition ctx (plus base (lit 0x200)) (disk (bind base ctx (disk filesystem)));
-  let device := reset ctx (source (identify boot ctx (source select)));
-  let direct := read64 base (lit 0xa0) (fun (expanded : V) => eq expanded z
-    (eq len z no (lt (lit 0x4000000) len no device)) no);
-  let bootDisk := option base (fun (key : V) => eq key z (ret z) (eq key one direct no));
+  let valid := step (lit 0x51);
+  let guid := plus base (lit 0x200);
+  let match := same guid (plus ctx (lit 0x50)) (step (lit 0x56) load);
+  let fs := partition ctx one (disk (open ctx (valid match)));
+  let gpt := partition ctx guid (disk (bind base ctx (disk (open ctx (valid load)))));
+  let direct := fun (key : V) =>
+    let select := eq key (lit 0x3) fs gpt;
+    let device := reset ctx (source (identify boot ctx (source select)));
+    read64 base (lit 0xa0) (fun (expanded : V) => eq expanded z
+      (eq len z no (lt (lit 0x4000000) len no device)) no);
+  let bootDisk := option base (fun (key : V) => eq key z (ret z)
+    (eq key (lit 0x3) (direct key) (eq key one (direct key) no)));
   eq ramdisk one (ret one) (eq ramdisk z bootDisk (ret (lit 0x4b)))

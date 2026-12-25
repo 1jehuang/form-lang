@@ -42,6 +42,44 @@ def Plan_dtGuid_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   eq i (lit 0x10) (ret one) (eq i (lit 0x4) dash (eq i (lit 0x6) dash
     (eq i (lit 0x8) dash (eq i (lit 0xa) dash (pair p)))))
 
+def dtFsMask : W64 := 0x21
+theorem dtFsRoot : WSame dtFsMask (wOr 0x20 0x1) := wSelf 0x21
+def dtFsImplied : W64 := 0x2d
+theorem dtFsReadOnly : WSame dtFsImplied (wOr dtFsMask (wOr 0x4 0x8)) := wSelf 0x2d
+def dtFsComplete : W64 := 0x2f
+theorem dtFsReady : WSame dtFsComplete (wOr dtFsMask 0xe) := wSelf 0x2f
+
+def Plan_dtUuid (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nib : V -> (V -> R) -> R)
+    (jumploop : V -> V -> V -> V -> R)
+    (p dst : V) : R :=
+  jumploop p dst (lit 0x0) (lit 0x0)
+
+def Plan_dtUuid_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nib : V -> (V -> R) -> R)
+    (jumploop : V -> V -> V -> V -> R)
+    (p dst i nz : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret (lit 0x11);
+  let pair := fun (q : V) =>
+    read8 q z (fun (a : V) => nib a (fun (hi : V) => eq hi (lit 0x10) fail
+      (read8 q one (fun (b : V) => nib b (fun (lo : V) => eq lo (lit 0x10) fail
+        (let octet := bor (shl hi (lit 0x4)) lo;
+         write8 (plus dst i) z octet
+           (jumploop (plus q (lit 0x2)) dst (plus i one) (bor nz octet))))))));
+  let dash := read8 p z (fun (d : V) => eq d (lit 0x2d) (pair (plus p one)) fail);
+  eq i (lit 0x10) (eq nz z fail (ret (lit dtFsMask))) (eq i (lit 0x4) dash (eq i (lit 0x6) dash
+    (eq i (lit 0x8) dash (eq i (lit 0xa) dash (pair p)))))
+
 def Plan_dtTag (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -53,6 +91,9 @@ def Plan_dtTag (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let miss := lt n (lit 0x5) miss (read32 p (lit 0x0) (fun (x : V) => eq x (lit 0x746f6f72)
       (read8 p (lit 0x4) (fun (x : V) => eq x (lit 0x3d)
       (ret (lit 0x11)) miss)) miss));
+  let miss := eq n (lit 0x2e) (read64 p (lit 0x0) (fun (x : V) => eq x (lit 0x4955553d746f6f72)
+      (read16 p (lit 0x8) (fun (x : V) => eq x (lit 0x3d44)
+      (ret (lit dtFsMask)) miss)) miss)) miss;
   let miss := eq n (lit 0x32) (read64 p (lit 0x0) (fun (x : V) => eq x (lit 0x5241503d746f6f72)
       (read32 p (lit 0x8) (fun (x : V) => eq x (lit 0x49555554)
       (read16 p (lit 0xc) (fun (x : V) => eq x (lit 0x3d44)
@@ -152,10 +193,12 @@ def Plan_dtApply (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (guid : V -> V -> (V -> R) -> R)
     (tag : V -> V -> (V -> R) -> R)
+    (uuid : V -> V -> (V -> R) -> R)
     (base p n seen : V) : R :=
   let finish := fun (t : V) => ret (bor seen t);
   tag p n (fun (t : V) => eq (band t seen) (lit 0x0)
-    (eq t (lit 0x1) (guid (plus p (lit 0xe)) (plus base (lit 0x200)) finish) (finish t))
+    (eq t (lit dtFsMask) (uuid (plus p (lit 0xa)) (plus base (lit 0x200)) finish)
+      (eq t (lit 0x1) (guid (plus p (lit 0xe)) (plus base (lit 0x200)) finish) (finish t)))
     (ret (bor (bor seen t) (lit 0x10))))
 
 def Plan_dtKey (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -183,7 +226,9 @@ def Plan_dtKey_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let next := plus p one;
   lt p (plus base (lit 0xc00)) (read8 p z (fun (c : V) =>
     let token := applyTag base start (sat p start) seen (fun (s : V) =>
-      eq c z (eq (band s one) z (ret z) (eq s (lit 0xf) (ret one) bad))
+      let fs := ret (lit 0x3);
+      let explicit := eq s (lit dtFsComplete) fs (eq s (lit 0xf) (ret one) bad);
+      eq c z (eq (band s one) z (ret z) (eq s (lit dtFsImplied) fs explicit))
         (jumploop base next next s));
     eq c z token (eq c (lit 0x20) token (eq c (lit 0x9) token
       (jumploop base next start seen))))) bad

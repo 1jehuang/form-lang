@@ -45,6 +45,7 @@ class Loader(unittest.TestCase):
         cls.loader = efi.loader(cls.root, cls.work)
 
     def test_work(self):
+        self.assertEqual(len(efi.MODULES), 40)
         parts = [(self.work / 'checked' / (module + '.s')).read_bytes() for module in efi.MODULES]
         report = (self.work / 'boot.work').read_bytes()
         efi._work('EfiProfile', parts, report)
@@ -195,11 +196,45 @@ class Loader(unittest.TestCase):
             ('RootGpt', 'gptSelect_scan', 'if key == 0 goto next', 'if key != 0 goto next'),
             ('RootGpt', 'gptSelect_scan', 'call gptEqual u key 16', 'call gptEqual u key 8'),
             ('RootGpt', 'rootPart', 'call gptSelect a limit key', 'call gptSelect a limit 0'),
-            ('DiskBoot', 'dtProbe', 'key = base + 512', 'key = base + 520'),
+            ('DiskBoot', 'dtProbe', 'guid = base + 512\nif key == 3 goto filesystem',
+             'guid = base + 520\nif key == 3 goto filesystem'),
             ('DiskBoot', 'dtBind', 'guid = base + 512', 'guid = base + 520'),
             ('RootBoot', 'rootLoad', 'call rootPart ctx 0', 'call rootPart ctx ctx'),
             ('DiskBoot', 'dtBind', 'y = load64 base 520', 'y = load64 base 512'),
-            ('DiskTree', 'dtAnchor', 'if x != seq goto bad', 'if x == seq goto bad'),
+            ('DiskKey', 'dtUuid_loop', 'q = dst + i', 'q = dst + 0'),
+            ('DiskKey', 'dtApply', 'if tag != 33 goto gpt', 'if tag == 33 goto gpt'),
+            ('RootGpt', 'gptSelect_scan', 'if key == 1 goto select', 'if key != 1 goto select'),
+            ('DiskBoot', 'dtProbe', 'if key == 3 goto filesystem', 'if key != 3 goto filesystem'),
+            ('DiskBoot', 'dtProbe', 'call rootPart ctx 1', 'call rootPart ctx guid'),
+            ('DiskBoot', 'dtProbe', 'disk = ctx + 80', 'disk = ctx + 88'),
+            ('DiskBoot', 'dtProbe', 'call btUuid guid disk', 'call btUuid guid guid'),
+            ('DiskBoot', 'dtProbe', 'if ok != 1 goto mismatch', 'if ok == 1 goto mismatch'),
+            ('DiskBoot', 'dtProbe', 'return 86', 'return 80'),
+            ('DiskRoster', 'dtSibling_scan', 'if x == id goto found', 'if x != id goto found'),
+            ('DiskRoster', 'dtNamed_scan', 'if x != len goto next', 'if x == len goto next'),
+            ('DiskRoster', 'dtSlot_scan', 'if x == seq goto bad', 'if x != seq goto bad'),
+            ('DiskRoster', 'dtAdd', 'store64 h x 40', 'store64 h x 48'),
+            ('DiskRoster', 'dtAnchor', 'if off != 5 goto bad', 'if off == 5 goto bad'),
+            ('DiskTop', 'dtTopFree_scan', 'if x == off goto bad', 'if x != off goto bad'),
+            ('DiskTop', 'dtTopMatch', 'if x != 23 goto bad', 'if x == 23 goto bad'),
+            ('DiskTop', 'dtTopEntry', 'if gen < x goto bad', 'if gen > x goto bad'),
+            ('DiskTop', 'dtTop', 'store64 h 3 96', 'store64 h 1 96'),
+            ('DiskTree', 'dtRootMeta', 'if gen != x goto bad', 'if gen == x goto bad'),
+            ('DiskTree', 'dtRootMeta', 'store64 h gen 72', 'store64 h addr 72'),
+            ('DiskTree', 'dtReady', 'if left == 0 goto bad', 'if left != 0 goto bad'),
+            ('DiskTree', 'dtReady_scan', 'if x != expected goto bad', 'if x == expected goto bad'),
+            ('DiskTree', 'dtEntry', 'if owner == 5 goto top', 'if owner != 5 goto top'),
+            ('DiskTree', 'dtEntry', 'if owner != selected goto bad', 'if owner == selected goto bad'),
+            ('DiskTree', 'dtLocate', 'call dtReady h 3', 'call dtReady h 1'),
+            ('DiskTree', 'dtLocate', 'call dtReady h 19', 'call dtReady h 3'),
+            ('DiskTree', 'dtLocate', 'selected = load64 h 48', 'selected = load64 h 40'),
+            ('DiskTree', 'dtLocate', 'if x == 0 goto bad\nstore64 s selected 120', 'if x != 0 goto bad\nstore64 s selected 120'),
+            ('DiskTree', 'dtLocate', 'call bfWalk ctx 5 addr gen level', 'call bfWalk ctx 1 addr gen level'),
+            ('DiskTree', 'dtLocate', 'gen = load64 h 72', 'gen = load64 h 64'),
+            ('DiskTree', 'dtLocate', 'x = load64 h 96\nif x != 3', 'x = load64 h 96\nif x == 3'),
+            ('DiskTree', 'dtLocate', 'call dtReady h 31', 'call dtReady h 19'),
+            ('DiskTree', 'dtTree', 'call dtLocate ctx s h', 'call dtLocate ctx s s'),
+            ('DiskRoster', 'dtBack', 'if x != seq goto bad', 'if x == seq goto bad'),
             ('DiskNode', 'dtNode', 'if id <= x goto bad', 'if id < x goto bad'),
             ('DiskNode', 'dtNode', 'if size > 4095 goto bad', 'if size > 4096 goto bad'),
             ('DiskNode', 'dtLink', 'expected = stored + 21', 'expected = stored + 20'),
@@ -214,7 +249,10 @@ class Loader(unittest.TestCase):
             ('DiskPack', 'dtPack_loop', 'if total > cap goto bad', 'if total < cap goto bad'),
             ('DiskTree', 'dtTree', 'if x != len goto pack', 'if x > len goto pack'),
             ('RootBoot', 'rootLoad', 'if source == 2 goto verify', 'if source == 2 goto bare'),
-            ('RootBoot', 'rootLoad', 'if source > 85 goto protocol', 'if source > 86 goto protocol'),
+            ('RootBoot', 'rootLoad', 'if source > 86 goto protocol', 'if source > 85 goto protocol'),
+            ('RootBoot', 'rootLoad', 'if source > 86 goto protocol', 'if source > 87 goto protocol'),
+            ('DiskKey', 'dtKey_loop', 'seen == 45', 'seen == 41'),
+            ('DiskKey', 'dtKey_loop', 'seen == 47', 'seen == 43'),
             ('NvController', 'diskWindow', 'call fwRead ctx lba bytes page', 'call fwRead ctx off bytes page'),
             ('DiskTree', 'dtTree', 'return 82', 'return 2'),
             ('DiskTree', 'dtTree', 'return 83', 'return 2'),
@@ -417,7 +455,7 @@ class Loader(unittest.TestCase):
     def test_frames(self):
         self.assertEqual(efi_guest.ROOT_ERRORS[78 - 65:], (
             'direct root options', 'firmware disk', 'root PARTUUID', 'disk Btrfs',
-            'disk subvolume', 'disk inode or data', 'disk directory', 'disk archive'))
+            'disk subvolume', 'disk inode or data', 'disk directory', 'disk archive', 'root UUID'))
         for result, name in enumerate(efi_guest.ROOT_ERRORS, 65):
             with self.assertRaisesRegex(ValueError, 'Form root rejected: ' + name):
                 efi_guest.decode(bytes([result]), 2 * result + 1)

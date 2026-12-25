@@ -1,43 +1,70 @@
 import DiskTreePlan
 system implements EfiProfile
 
-# UAPI btrfs_tree.h: ROOT_REF and ROOT_BACKREF share a packed 18-byte
-# header. Require the selected default to be the sole subvolume, named
-# @ under the top-level directory. The sequence must agree in both
-# directions. This profile refuses nested subvolumes and snapshots.
-proc dtAnchor h selected key p n
-local kind id off x seq prior
+# The second root-tree pass covers exactly the catalog from the first.
+# Validate each ROOT_ITEM, including the top level (id 5). Record its
+# descriptor separately; a subvolume cannot supply the outer directory.
+proc dtRootMeta h key p n
+local kind id x gen addr lvl row
 kind = load8 key 8
-if kind == 156 goto ref
-if kind != 144 goto ok
-ref:
-if n != 19 goto bad
-x = load64 p
-if x != 256 goto bad
-x = load16 p 16
-if x != 1 goto bad
-x = load8 p 18
-if x != 64 goto bad
-seq = load64 p 8
-if seq < 2 goto bad
+if kind != 132 goto ok
 id = load64 key
-off = load64 key 9
-prior = load64 h 40
-if kind == 144 goto back
-if id != 5 goto bad
-if off != selected goto bad
-if prior != 0 goto bad
-store64 h seq 48
-store64 h 1 40
+if id == 5 goto root
+if id < 256 goto ok
+if id >= 0xffffffffffffff00 goto ok
+root:
+x = load64 key 9
+if x != 0 goto bad
+if n != 439 goto bad
+x = load64 p 168
+if x != 256 goto bad
+x = load32 p 216
+if x != 1 goto bad
+x = load64 p 208
+if x > 1 goto bad
+addr = load64 p 176
+if addr == 0 goto bad
+x = addr & 4095
+if x != 0 goto bad
+gen = load64 p 160
+if gen == 0 goto bad
+x = load64 p 239
+if gen != x goto bad
+lvl = load8 p 238
+if lvl > 7 goto bad
+if id != 5 goto child
+x = load64 h 64
+if x != 0 goto bad
+store64 h addr 64
+store64 h gen 72
+store64 h lvl 80
 return 1
-back:
-if id != selected goto bad
-if off != 5 goto bad
-if prior != 1 goto bad
-x = load64 h 48
-if x != seq goto bad
-store64 h 3 40
+child:
+row = call dtSibling h id
+if row == 0 goto bad
+x = load64 row 24
+if x != 3 goto bad
+store64 row 19 24
 ok:
+return 1
+bad:
+return 0
+end
+
+# No certificate for one sibling can discharge a missing record for
+# another. Each pass consumes the whole nonempty list before handoff.
+proc dtReady h expected
+local left row x
+left = load64 h 40
+if left == 0 goto bad
+if left > 12 goto bad
+row = h + 512
+scan:
+x = load64 row 24
+if x != expected goto bad
+row = row + 288
+left = left - 1
+if left != 0 goto scan
 return 1
 bad:
 return 0
@@ -77,23 +104,30 @@ bad:
 return 0
 end
 
-# The initial disk context is zeroed. Only the direct tree boot below
-# publishes the private catalog at s+192. Keep the original single-file
-# path, root lookup and checksum traversal intact.
+# Only the direct tree boot publishes the private catalog at s+192.
+# Retain the original default-marker and checksum rules for both paths.
 proc dtEntry s owner key p n
 local h selected phase ok
 h = load64 s 192
 if h == 0 goto original
-selected = load64 s 120
+if owner == 5 goto top
 if owner != 1 goto tree
 phase = load64 s 128
-if phase == 0 goto original
-ok = call dtAnchor h selected key p n
+if phase != 0 goto meta
+ok = call dtAnchor h key p n
+if ok != 1 goto bad
+goto original
+meta:
+ok = call dtRootMeta h key p n
 if ok != 1 goto bad
 original:
 ok = call bfItem s owner key p n
 return ok
+top:
+ok = call dtTop h key p n
+return ok
 tree:
+selected = load64 s 120
 if owner != selected goto bad
 ok = call dtVisit h s key p n
 return ok
@@ -101,8 +135,9 @@ bad:
 return 0
 end
 
-# Zeroed state s (ctx+0x34000). Reuse the same validated node stack
-# for two root passes, then the checksum index, then the selected tree.
+# A named subvolume overrides, but never excuses, the default marker.
+# Owner 5 and the selected child use different roots. Walk the parent
+# and check both name indices before any file data can be requested.
 proc dtLocate ctx s h
 local addr gen level x selected
 x = load64 ctx 56
@@ -113,15 +148,35 @@ gen = load64 ctx 40
 level = load64 ctx 48
 x = call bfWalk ctx 1 addr gen level
 if x != 1 goto bad
+x = call dtReady h 3
+if x != 1 goto bad
 selected = load64 s 120
+if selected == 5 goto named
+x = call dtSibling h selected
+if x == 0 goto bad
+named:
+selected = load64 h 48
 if selected < 256 goto bad
+x = call dtSibling h selected
+if x == 0 goto bad
+store64 s selected 120
 store64 s 1 128
 x = call bfWalk ctx 1 addr gen level
 if x != 1 goto bad
-x = load64 h 40
-if x != 3 goto bad
+x = call dtReady h 19
+if x != 1 goto bad
 x = load64 s 32
 if x == 0 goto bad
+addr = load64 h 64
+if addr == 0 goto bad
+gen = load64 h 72
+level = load64 h 80
+x = call bfWalk ctx 5 addr gen level
+if x != 1 goto bad
+x = load64 h 96
+if x != 3 goto bad
+x = call dtReady h 31
+if x != 1 goto bad
 x = call bfChecks ctx s
 return x
 bad:

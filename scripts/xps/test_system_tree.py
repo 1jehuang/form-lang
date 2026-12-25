@@ -25,6 +25,19 @@ class DirectRoot(unittest.TestCase):
         def accepted(data):
             return c.service(data, challenge=self.challenge)
         self.assertTrue(accepted(sample))
+        fsid = 'fa452fa5-6406-4b18-ad12-4b8cb72f00e8'
+        selected = sample.replace(c.boot_volume.ROOT_OPTIONS.encode(),
+                                  c.boot_volume.root_options(fsid).encode())
+        self.assertIn(b'CMD root=UUID=' + fsid.encode() + b' ro rootflags=subvol=@ ', selected)
+        self.assertNotIn(b'rootfstype=', selected)
+        self.assertTrue(c.service(selected, challenge=self.challenge, fsid=fsid))
+        self.assertFalse(accepted(selected))
+        self.assertFalse(c.service(selected, challenge=self.challenge, fsid=fsid[:-1] + '9'))
+        self.assertFalse(c.service(sample, challenge=self.challenge, fsid=fsid))
+        for key in (fsid.upper(), fsid + '\n', fsid[:-1] + 'x', '0' * 32,
+                    '00000000-0000-0000-0000-000000000000', 123):
+            with self.assertRaises(ValueError):
+                c.boot_volume.root_options(key)
         self.assertTrue(accepted(sample.replace(b'\r\n', b'\n')))
         self.assertFalse(c.service(sample))
         self.assertFalse(c.service(sample, challenge='0' * 32))
@@ -56,7 +69,9 @@ class DirectRoot(unittest.TestCase):
         self.assertNotIn(files['/init'], tree.values())
         self.assertNotIn('/init', tree)
         self.assertNotIn('/initrd', tree)
-        self.assertNotIn('/not-selected', tree)
+        for marker in ('/not-selected', '/not-home', '/not-log'):
+            self.assertNotIn(marker, tree)
+            self.assertIn(b'[ ! -e ' + marker.encode() + b' ]', tree['/etc/form-control.sh'])
         self.assertEqual(tree['/etc/form-root'], self.challenge.encode() + b'\n')
         self.assertNotIn(self.challenge.encode(), tree['/etc/form-control.sh'])
         self.assertIn(b'/etc/form-root', tree['/etc/form-control.sh'])
@@ -72,7 +87,7 @@ class DirectRoot(unittest.TestCase):
         for value in ('a'*33, 'A'*32, 'a'*31+'\n', '0', 5, None):
             with self.assertRaises(ValueError):
                 c.system_tree(files, value)
-        for reserved in ('/sbin/init', '/initrd', '/not-selected', '/etc/form-root'):
+        for reserved in ('/sbin/init', '/initrd', '/not-selected', '/not-home', '/not-log', '/etc/form-root'):
             with self.assertRaises(ValueError):
                 c.system_tree({**files, reserved: b'x'}, self.challenge)
 
@@ -114,6 +129,13 @@ class DirectRoot(unittest.TestCase):
             self.assertTrue((w/'root/not-selected').exists())
             with self.assertRaises(FileExistsError):
                 m.prepare(w, files)
+            selected = image.by_uuid()
+            self.assertEqual(selected.selector, image.fsid())
+            self.assertEqual(selected.archive, image.archive)
+            self.assertEqual(selected.digest, image.digest)
+            with self.assertRaisesRegex(ValueError, 'stale filesystem selector'):
+                m.SystemTree(image.partition, image.digest, image.archive, 'invalid').populate(w, b'test')
+            self.assertFalse((w/'nvme.raw').exists())
             same = w/'stale'
             same.mkdir()
             with self.assertRaisesRegex(ValueError, 'different root filesystem'):

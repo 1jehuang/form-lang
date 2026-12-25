@@ -117,7 +117,7 @@ proc diskWindow 4 r----/rwadm efiCopy fwRead nvSubmit
 flow diskWindow Plan_diskWindow
 proc diskRead 3 -----/rwadm diskWindow
 flow diskRead Plan_diskRead
-module RootGpt 757317c988c7687358de2370a60049adda6b9fb2dd0c087208be32c3d4455618
+module RootGpt 9589e0cfb90b8896225d17056829c537ad565bcb1b96322bca414eedf8e1984a
 proc gptOctet 2 -----/-----
 flow gptOctet Plan_gptOctet
 cut gptOctet step Plan_gptOctet_step x poly i
@@ -406,7 +406,7 @@ cut earlySplit record EarlyNext src n pos count
 cut earlySplit trailer EarlyTrailer src n pos count p
 cut earlySplit pad EarlyPad src n pos prefix
 law earlyProbeChecked : EarlyProbeGuard
-module RootBoot da5697b996026a590f8dce9115fd95c6f8822cec3edeb432a9967d99755dc085
+module RootBoot d7ab967ceae8bdd765aaca0cb87c7dffe075fde3668328658d28ba586ff1d2b3
 proc rootExpand 4 rw---/rwadm earlySplit efiCopy efiQuiet rootMatch zFrame
 flow rootExpand Plan_rootExpand
 proc rootLoad 1 rw---/rwadm btFile btOpen efiQuiet nvBar nvCommand nvEnable nvOff nvSetup rootExpand rootMatch rootPart
@@ -429,12 +429,15 @@ proc efiOptionText 3 rw---/rw---
 flow efiOptionText Plan_efiOptionText
 cut efiOptionText loop Plan_efiOptionText_loop src len dst room
 law efiTextCost : EfiTextCost
-module DiskKey f0c4dc35cbb2604e7d3418a43e12f22001180ba9c6ebde0d4a95440fc6fe40a6
+module DiskKey c12877f5d20aa7f9f8aca5d0a75271a19935f4fbe0f30660dfd376ade1fdda62
 proc dtNib 1 -----/-----
 flow dtNib Plan_dtNib
 proc dtGuid 2 rw---/rw--- dtNib
 flow dtGuid Plan_dtGuid
 cut dtGuid loop Plan_dtGuid_loop p dst i
+proc dtUuid 2 rw---/rw--- dtNib
+flow dtUuid Plan_dtUuid
+cut dtUuid loop Plan_dtUuid_loop p dst i nz
 proc dtTag 2 r----/r---- dtFsType
 flow dtTag Plan_dtTag
 proc dtFsType 2 r----/r---- dtFlags
@@ -447,11 +450,14 @@ proc dtInit 2 r----/r---- dtOther
 flow dtInit Plan_dtInit
 proc dtOther 2 r----/r----
 flow dtOther Plan_dtOther
-proc dtApply 4 -----/rw--- dtGuid dtTag
+proc dtApply 4 -----/rw--- dtGuid dtTag dtUuid
 flow dtApply Plan_dtApply
 proc dtKey 1 r----/rw--- dtApply
 flow dtKey Plan_dtKey
 cut dtKey loop Plan_dtKey_loop base p start seen
+law dtFsRoot : WSame dtFsMask (wOr 0x20 0x1)
+law dtFsReadOnly : WSame dtFsImplied (wOr dtFsMask (wOr 0x4 0x8))
+law dtFsReady : WSame dtFsComplete (wOr dtFsMask 0xe)
 module FwDisk 9826bd653e5b2911c9f482ef0bdb48366d0b65b8c31370faf3d7b027a0955203
 proc fwMatch 1 r----/r----
 flow fwMatch Plan_fwMatch
@@ -565,14 +571,44 @@ cut dtoRender loop Plan_dtoRender_loop h row limit
 proc dtOrder 1 r----/rw--- dtoPlace dtoRender
 flow dtOrder Plan_dtOrder
 cut dtOrder loop Plan_dtOrder_loop h row limit
-module DiskTree 585dc0d06de039ce9949b1b2b53cd7a5f27a1ca2bc25f63fa66b25e014ab493e
-proc dtAnchor 5 rw---/rw---
-flow dtAnchor DtAnchor
+module DiskRoster ecf084980015580b64236bf0b4be635f6eb3bd3240aace94c9fb51b73a9ba7f3
+proc dtSibling 2 r----/r----
+flow dtSibling RosterSibling
+cut dtSibling scan RosterSiblingScan row left id
+proc dtNamed 3 r----/r---- dtEqual
+flow dtNamed RosterNamed
+cut dtNamed scan RosterNamedScan row left p len
+proc dtSlot 3 r----/r----
+flow dtSlot RosterSlot
+cut dtSlot scan RosterSlotScan row left id seq
+proc dtAdd 5 rw---/rw--- dtCopyName dtNamed dtSlot
+flow dtAdd RosterAdd
+proc dtBack 5 rw---/rw--- dtNamed
+flow dtBack RosterBack
+proc dtAnchor 4 r----/rw--- dtAdd dtBack dtValid
+flow dtAnchor RosterAnchor
+module DiskTop b4ff6f204702a00bdc5015968aae3b9e288e9ba5eeb108dcbdc143158fca7131
+proc dtTopFree 2 r----/r----
+flow dtTopFree Plan_dtTopFree
+cut dtTopFree scan Plan_dtTopFree_scan left row off
+proc dtTopMatch 5 rw---/rw--- dtNamed dtTopFree
+flow dtTopMatch Plan_dtTopMatch
+proc dtTopEntry 4 r----/rw--- dtHash dtTopMatch dtValid
+flow dtTopEntry Plan_dtTopEntry
+proc dtTop 4 rw---/rw--- dtTopEntry
+flow dtTop Plan_dtTop
+module DiskTree b4c574ab358899f758c3ee29b11f9fbf1a40bdfe120332d532f2cac039964993
+proc dtRootMeta 4 rw---/rw--- dtSibling
+flow dtRootMeta DtRootMeta
+proc dtReady 2 r----/r----
+flow dtReady DtReady
+cut dtReady scan DtReadyScan row left expected
+law DtCovered : DtScanLaw
 proc dtVisit 5 r----/rwadm dtData dtNode dtPeer dtRef
 flow dtVisit DtVisit
-proc dtEntry 5 r----/rwadm bfItem dtAnchor dtVisit
+proc dtEntry 5 r----/rwadm bfItem dtAnchor dtRootMeta dtTop dtVisit
 flow dtEntry DtEntry
-proc dtLocate 3 rw---/rwadm bfChecks bfWalk
+proc dtLocate 3 rw---/rwadm bfChecks bfWalk dtReady dtSibling
 flow dtLocate DtLocate
 proc dtTree 3 rw---/rwadm bfWalk btReset dtComplete dtLocate dtOrder dtPack
 flow dtTree DtTree
@@ -580,10 +616,10 @@ law treeSumNoCarry : WSame (wAnd 0x8600000 0x100000) 0x0
 law treeCatalogNoCarry : WSame (wAnd 0x8811000 0x200000) 0x0
 law treeFirstFree : WSame (wOr 0x8600000 0x100000) 0x8700000
 law treeCatalogEnd : WSame (wOr 0x8811000 0x200000) 0x8a11000
-module DiskBoot 309d9aca4f4b6818fb1b605165b7787fb025728dc970080d6faf1c5c49edcb0d
+module DiskBoot 3f0d7f5ec16fa54bac74c4024141620f4b8c127c44e4703404a69319446d0b88
 proc dtBind 2 r----/r---- gptSelect
 flow dtBind DtBind
-proc dtProbe 4 r----/rwadm btOpen btReset dtBind dtKey dtTree fwIdentify rootPart
+proc dtProbe 4 r----/rwadm btOpen btReset btUuid dtBind dtKey dtTree fwIdentify rootPart
 flow dtProbe DtProbe
 module EfiVideo 23a512c6346d54c00a1a788dbb7b0b9973f9d03bd09365fea6417ac6a0ec1411
 proc efiVideoRange 4 -----/-----

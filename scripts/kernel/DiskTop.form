@@ -1,0 +1,146 @@
+import DiskTopPlan
+system implements EfiProfile
+
+# Catalog occupies h[0..3968). Index numbers are scoped to the parent.
+proc dtTopFree h off
+local left row x
+left = load64 h 40
+if 12 < left goto bad
+row = h + 512
+scan:
+if left == 0 goto good
+x = load64 row 8
+if x == off goto bad
+left = left - 1
+row = row + 288
+goto scan
+good:
+return 1
+bad:
+return 0
+end
+
+# Only called for owner 5 parent 256 after hash/index envelope checks.
+proc dtTopMatch h p len kind off
+local name row id loc tag x
+name = p + 30
+row = call dtNamed h name len
+id = load64 p 0
+loc = load8 p 8
+tag = load8 p 29
+if row == 0 goto ordinary
+if loc != 132 goto bad
+if tag != 2 goto bad
+x = load64 row 0
+if x != id goto bad
+x = load64 row 24
+if kind == 96 goto index
+if x != 19 goto bad
+store64 row 23 24
+return 1
+index:
+if x != 23 goto bad
+x = load64 row 8
+if x != off goto bad
+store64 row 31 24
+return 1
+ordinary:
+if loc != 1 goto bad
+if tag != 1 goto bad
+if id < 257 goto bad
+if id >= 0xffffffffffffff00 goto bad
+if kind == 84 goto good
+x = call dtTopFree h off
+return x
+good:
+return 1
+bad:
+return 0
+end
+
+# Exactly one packed entry. Even outside parent 256 a trailing entry
+# could conceal a nested root, so require a single inode location there.
+proc dtTopEntry h key p n
+local len x gen name kind off parent
+if n < 31 goto bad
+if 285 < n goto bad
+len = load16 p 27
+x = len + 30
+if x != n goto bad
+x = load16 p 25
+if x != 0 goto bad
+x = load64 p 9
+if x != 0 goto bad
+x = load64 p 17
+if x == 0 goto bad
+gen = load64 h 72
+if gen < x goto bad
+name = p + 30
+x = call dtValid name len
+if x != 1 goto bad
+kind = load8 key 8
+off = load64 key 9
+if kind == 96 goto index
+x = call dtHash name len
+if x != off goto bad
+goto route
+index:
+if off < 2 goto bad
+route:
+parent = load64 key 0
+if parent != 256 goto other
+x = call dtTopMatch h p len kind off
+return x
+other:
+x = load8 p 8
+if x != 1 goto bad
+return 1
+bad:
+return 0
+end
+
+# Sorted keys force inode before self-reference. The caller requires
+# final state 3 and all sibling states 31 after the complete walk.
+proc dtTop h key p n
+local kind x
+kind = load8 key 8
+if kind == 84 goto entry
+if kind == 96 goto entry
+x = load64 key 0
+if x != 256 goto skip
+if kind == 12 goto ref
+if kind != 1 goto skip
+if n != 160 goto bad
+x = load64 key 9
+if x != 0 goto bad
+x = load32 p 40
+if x != 1 goto bad
+x = load32 p 52
+x = x & 0xfffff000
+if x != 0x4000 goto bad
+x = load64 h 96
+if x != 0 goto bad
+store64 h 1 96
+return 1
+ref:
+if n != 12 goto bad
+x = load64 key 9
+if x != 256 goto bad
+x = load64 p 0
+if x != 0 goto bad
+x = load16 p 8
+if x != 2 goto bad
+x = load16 p 10
+if x != 0x2e2e goto bad
+x = load64 h 96
+if x != 1 goto bad
+store64 h 3 96
+return 1
+entry:
+x = call dtTopEntry h key p n
+return x
+skip:
+return 1
+bad:
+return 0
+end

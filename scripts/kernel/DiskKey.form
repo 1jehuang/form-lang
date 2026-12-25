@@ -1,6 +1,11 @@
 import DiskKeyPlan
 system implements EfiProfile
-# Stable EfiText buffer, low reservation. Consume GUID only on status 1.
+# Stable EfiText buffer, low reservation. Consume GUID only on status 1 (GPT) or 3 (filesystem).
+# Require base <= UINT64_MAX - 3072, readable [1024,3072), writable
+# [512,528). start <= p <= end, advance only below end. Each parser
+# gets exactly 36 bytes: 16 pairs and four single dashes. At pair i
+# offset = 2*i + count(dash indices <= i), at most 34. Both index
+# permutations stay in 0..15. Nibbles <=15, byte and OR <=255.
 proc dtNib c
 if c < 48 goto bad
 if c < 58 goto digit
@@ -55,7 +60,43 @@ bad:
 return 17
 end
 
-# Bits: root 1, type 2, ro 4, flags 8, invalid 16.
+proc dtUuid p dst
+local i a b nz q
+nz = 0
+i = 0
+loop:
+if i == 16 goto done
+if i == 4 goto dash
+if i == 6 goto dash
+if i == 8 goto dash
+if i != 10 goto pair
+dash:
+a = load8 p
+if a != 45 goto bad
+p = p + 1
+pair:
+a = load8 p
+a = call dtNib a
+if a == 16 goto bad
+b = load8 p 1
+b = call dtNib b
+if b == 16 goto bad
+a = a << 4
+a = a | b
+nz = nz | a
+q = dst + i
+store8 q a
+p = p + 2
+i = i + 1
+goto loop
+done:
+if nz == 0 goto bad
+return 33
+bad:
+return 17
+end
+
+# Bits: filesystem 32, root 1, type 2, ro 4, flags 8, invalid 16.
 proc dtTag p n
 local x
 # root=PARTUUID=
@@ -68,6 +109,14 @@ x = load16 p 12
 if x != 0x3d44 goto skip0
 return 1
 skip0:
+# root=UUID=
+if n != 46 goto plain
+x = load64 p 0
+if x != 0x4955553d746f6f72 goto plain
+x = load16 p 8
+if x != 0x3d44 goto plain
+return 33
+plain:
 # root=
 if n < 5 goto skip1
 x = load32 p 0
@@ -212,6 +261,12 @@ local tag x dst
 tag = call dtTag p n
 x = tag & seen
 if x != 0 goto duplicate
+if tag != 33 goto gpt
+p = p + 10
+dst = base + 512
+tag = call dtUuid p dst
+goto finish
+gpt:
 if tag != 1 goto finish
 p = p + 14
 dst = base + 512
@@ -249,8 +304,14 @@ goto loop
 done:
 n = seen & 1
 if n == 0 goto absent
+# For UUID only, btOpen and both FSID words establish Btrfs even when
+# rootfstype is absent. Unknown types, rw and duplicate tags still fail.
+if seen == 45 goto filesystem
+if seen == 47 goto filesystem
 if seen != 15 goto bad
 return 1
+filesystem:
+return 3
 absent:
 return 0
 bad:

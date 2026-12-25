@@ -22,7 +22,7 @@ ROOT_ERRORS = ('PCI slot', 'controller', 'namespace', 'GPT', 'Btrfs', 'file', 'q
                'NVMe completion wait exhausted', 'NVMe malformed or error completion',
                'Linux EFI RAM disk protocol', 'Zstandard frame', 'expanded digest',
                'direct root options', 'firmware disk', 'root PARTUUID', 'disk Btrfs',
-               'disk subvolume', 'disk inode or data', 'disk directory', 'disk archive')
+               'disk subvolume', 'disk inode or data', 'disk directory', 'disk archive', 'root UUID')
 
 
 def _bls(d, image, initrd, *, display=False):

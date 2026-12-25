@@ -1,7 +1,10 @@
 import hashlib
 import unittest
 
-from rgb_card import check
+if __package__:
+    from .rgb_card import check
+else:
+    from rgb_card import check
 
 
 def sample(w=640, h=480, bgr=False):

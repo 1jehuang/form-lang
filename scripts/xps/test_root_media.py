@@ -117,10 +117,13 @@ def wide_challenge(work, loader, flat, tree, receipt):
                 disk.seek(off)
                 disk.write(header)
 
-    for mode in ('high', 'type', 'duplicate'):
+    for mode in ('high', 'type', 'duplicate', 'ambiguous'):
+        # For PARTUUID the unique match may be high. FSID mode deliberately
+        # refuses two eligible Linux partitions, even if only one is valid.
+        candidate = tree.by_uuid() if mode == 'ambiguous' else tree
         with patch.object(root_media.SystemTree, 'populate', redirect):
             try:
-                result = efi_guest.boot_root(work, loader, flat, tree, nvme=True)
+                result = efi_guest.boot_root(work, loader, flat, candidate, nvme=True)
             except ValueError as exc:
                 if mode == 'high' or str(exc) != 'Form root rejected: root PARTUUID':
                     raise
@@ -128,6 +131,46 @@ def wide_challenge(work, loader, flat, tree, receipt):
                 if mode != 'high' or result[:2] != receipt:
                     raise AssertionError('unexpected high-LBA result: ' + mode)
         print('Checked high-LBA GPT:', mode, flush=True)
+
+
+def sibling_challenge(work, loader, flat, tree):
+    """Repaired CRCs and two agreeing copies are insufficient for selection."""
+    volume = compare.boot_volume
+    populate = root_media.SystemTree.populate
+    first, count, _, _, _ = volume._layout(direct=True)
+    start = (first + count) * 512
+
+    def damaged(image, d, kernel):
+        populate(image, d, kernel)
+        # Use the sealed filesystem in its new guest disk. Never change the
+        # common fixture. Only the two DUP leaf copies may differ afterwards.
+        data = bytearray(volume.ROOT_BYTES)
+        with volume._regular(volume._directory(d) / 'nvme.raw', 'r+b') as disk:
+            disk.seek(start)
+            if disk.readinto(data) != len(data) or compare.efi_kernel.digest(data) != tree.digest:
+                raise AssertionError('wrong sibling fixture')
+            btrfs_fixture.damage_sibling(data, fault)
+            disk.seek(start)
+            changed = 0
+            for off in range(0, len(data), 16384):
+                leaf = data[off:off + 16384]
+                if disk.read(16384) != leaf:
+                    disk.seek(start + off)
+                    disk.write(leaf)
+                    changed += 1
+            if changed != 2:
+                raise AssertionError('wrong number of damaged leaf copies')
+
+    for fault in ('back', 'name', 'index', 'sibling'):
+        with patch.object(root_media.SystemTree, 'populate', damaged):
+            try:
+                efi_guest.boot_root(work, loader, flat, tree.by_uuid(), nvme=True)
+            except ValueError as exc:
+                if str(exc) != 'Form root rejected: disk subvolume':
+                    raise
+            else:
+                raise AssertionError('accepted inconsistent @ roster: ' + fault)
+        print('Rejected inconsistent Btrfs references:', fault, flush=True)
 
 
 def direct_challenge(work, loader, flat, files, receipt):
@@ -140,7 +183,19 @@ def direct_challenge(work, loader, flat, files, receipt):
     tree = root_media.prepare(d, files)
     if efi_guest.boot_root(d, loader, flat, tree)[:2] != receipt:
         raise AssertionError('direct tree changed the mount observer receipt')
+    single = d / 'single'
+    single.mkdir()
+    legacy = root_media.prepare_default(single, files)
+    if (legacy.archive != tree.archive or
+            efi_guest.boot_root(single, loader, flat, legacy)[:2] != receipt or
+            efi_guest.boot_root(d, loader, flat, tree.by_uuid(), nvme=True)[:2] != receipt):
+        raise AssertionError('different default, explicit @ or UUID receipts')
+    print('Single default, explicit @ and verified filesystem UUID agree', flush=True)
     wide_challenge(d, loader, flat, tree, receipt)
+    sibling_challenge(d, loader, flat, tree)
+    fsid = tree.fsid()
+    last = '0' if fsid[-1] != '0' else '1'
+    uuid = compare.boot_volume.root_options(fsid)
     options = compare.boot_volume.ROOT_OPTIONS
     wrong = options.replace('root=PARTUUID=5', 'root=PARTUUID=4')
     if options == wrong:
@@ -155,6 +210,13 @@ def direct_challenge(work, loader, flat, files, receipt):
             ('direct root options', options.replace(' ro ', ' rw '), tree),
             ('direct root options', options.replace('rootflags=subvol=@ ', ''), tree),
             ('root PARTUUID', wrong, tree),
+            ('root UUID', uuid.replace(fsid, fsid[:-1] + last), tree),
+            ('direct root options', uuid.replace(' ro ', ' rw '), tree),
+            ('direct root options', uuid.replace(' ro ', ' '), tree),
+            ('direct root options', uuid.replace(' ro ', ' rootfstype=ext4 ro '), tree),
+            ('direct root options', uuid.replace(fsid, '00000000-0000-0000-0000-000000000000'), tree),
+            ('direct root options', uuid + ' ' + options.split()[0], tree),
+            ('direct root options', uuid.replace('subvol=@ ', 'subvol=@home '), tree),
             ('digest', options, root_media.SystemTree(tree.partition, tree.digest, stale))):
         with patch.object(compare.boot_volume, 'ROOT_OPTIONS', option):
             try:

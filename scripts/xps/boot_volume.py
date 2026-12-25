@@ -104,14 +104,31 @@ def populate(d: Path, kernel: bytes, initrd: bytes, *, display=False) -> None:
     _populate(d, kernel, initrd, display=display)
 
 
-def populate_root(d: Path, kernel: bytes) -> None:
+def root_options(fsid: str | None = None) -> str:
+    """Select a generated disk by PARTUUID or its exact filesystem UUID."""
+    if fsid is None:
+        return ROOT_OPTIONS
+    if type(fsid) is not str or len(fsid) != 36:
+        raise ValueError('expected canonical disk UUID')
+    key = UUID(fsid)
+    if key.int == 0 or str(key) != fsid:
+        raise ValueError('expected canonical disk UUID')
+    # Unlike PARTUUID mode, the real filesystem ID is bound after Btrfs
+    # validation. Exercise the implicit filesystem type used on the XPS.
+    suffix = ROOT_OPTIONS.split(' ', 1)[1].removeprefix('rootfstype=btrfs ')
+    return 'root=UUID=' + fsid + ' ' + suffix
+
+
+def populate_root(d: Path, kernel: bytes, *, fsid: str | None = None) -> None:
     """Write a direct root entry in an exclusively owned guest directory."""
     if type(kernel) is not bytes or not kernel or len(kernel) > 90 << 20:
         raise ValueError('invalid boot payloads')
-    _populate(d, kernel, None)
+    _populate(d, kernel, None, fsid=fsid)
 
 
-def _populate(d: Path, kernel: bytes, initrd: bytes | None, *, display=False) -> None:
+def _populate(d: Path, kernel: bytes, initrd: bytes | None, *,
+              display=False, fsid=None) -> None:
+    direct_options = root_options(fsid) if initrd is None else None
     d = _directory(d)
     first, count, size, primary, backup = _layout(direct=initrd is None)
     with _regular(d / 'nvme.raw', 'r+b') as disk:
@@ -131,7 +148,7 @@ def _populate(d: Path, kernel: bytes, initrd: bytes | None, *, display=False) ->
                 raise ValueError('unexpected systemd-boot build')
         entry = 'title Arch Linux\nlinux /vmlinuz-linux\n'
         if initrd is None:
-            entry += f'options {ROOT_OPTIONS}\n'
+            entry += f'options {direct_options}\n'
         else:
             options = DISPLAY_CMDLINE if display else CMDLINE
             entry += f'initrd /initramfs-linux.img\noptions {options}\n'

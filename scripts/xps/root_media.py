@@ -2,11 +2,13 @@
 from dataclasses import dataclass
 from hashlib import file_digest, sha256
 from pathlib import Path
+from uuid import UUID
 
 if __package__:
-    from . import boot_volume as volume, linux_control
+    from . import btrfs_fixture, boot_volume as volume, linux_control
     from .guest_build import run
 else:
+    import btrfs_fixture
     import boot_volume as volume
     import linux_control
     from guest_build import run
@@ -41,7 +43,7 @@ def expected(files):
     names = set()
     for name in files:
         parts = name[1:].split('/')
-        if len(parts) > 32 or parts[0] in ('init', 'initrd'):
+        if len(parts) > 32 or parts[0] in ('init', 'initrd', 'not-selected', 'not-home', 'not-log'):
             raise ValueError('invalid tree depth or reserved name')
         for n in range(len(parts)):
             names.add(tuple(parts[:n + 1]))
@@ -56,13 +58,46 @@ class SystemTree:
     digest: str
     # Independent statement only. Never placed on disk or in the boot image.
     archive: bytes
+    selector: str | None = None
+
+    def by_uuid(self):
+        return SystemTree(self.partition, self.digest, self.archive, self.fsid())
+
+    def fsid(self):
+        """Fixture input only. The loader validates the disk independently."""
+        image = self.partition
+        if image.name != 'root.btrfs':
+            raise ValueError('expected fixture image')
+        volume._directory(image.parent)
+        if image.lstat().st_size != volume.ROOT_BYTES:
+            raise ValueError('wrong partition size')
+        with volume._regular(image, 'rb') as src:
+            src.seek(65536)
+            block = src.read(4096)
+        if (len(block) != 4096 or block[64:72] != b'_BHRfS_M' or
+                not any(block[32:48]) or block[196:198] != bytes(2) or
+                block[:4] != btrfs_fixture._crc(block[32:])):
+            raise ValueError('invalid fixture superblock')
+        return str(UUID(bytes=block[32:48]))
 
     def populate(self, d, kernel):
-        if media(d, self.partition, kernel) != self.digest:
+        if self.selector is not None and self.selector != self.fsid():
+            raise ValueError('stale filesystem selector')
+        if media(d, self.partition, kernel, fsid=self.selector) != self.digest:
             raise ValueError('different root filesystem')
 
 
 def prepare(work, files):
+    # Leave default at top-level (5). Only an explicit selector finds @.
+    return _prepare(work, files, siblings=True)
+
+
+def prepare_default(work, files):
+    """Regression fixture for the original single default subvolume."""
+    return _prepare(work, files, siblings=False)
+
+
+def _prepare(work, files, *, siblings):
     """Build once for both controls. work is an exclusive temporary directory."""
     work = volume._directory(work)
     archive = expected(files)
@@ -71,7 +106,17 @@ def prepare(work, files):
     tree = source / '@'
     tree.mkdir()
     # The top-level tree deliberately cannot run a working init.
-    (source / 'not-selected').write_bytes(b'top-level tree\n')
+    with (source / 'not-selected').open('xb') as out:
+        out.write(b'top-level tree\n')
+    subvols = ('--subvol', 'default:@')
+    if siblings:
+        subvols = ('--subvol', '@', '--subvol', '@home', '--subvol', '@log')
+        for name, marker, content in (('@home', 'not-home', b'home sibling\n'),
+                                      ('@log', 'not-log', b'log sibling\n')):
+            sibling = source / name
+            sibling.mkdir()
+            with (sibling / marker).open('xb') as out:
+                out.write(content)
     paths = {tree}
     for name, data in sorted(files.items()):
         # expected() already validated every component and parent relationship.
@@ -99,15 +144,15 @@ def prepare(work, files):
     # Only the mkfs child has a private user namespace. Map its own UID and
     # GID to zero on the guest tree, with no host privileges or chown.
     run(work, 'unshare', '--user', '--map-root-user', '--', 'mkfs.btrfs', '-q', '-K', '-n', '16384', '-s', '4096',
-        '-m', 'dup', '-d', 'single', '--csum', 'crc32c', '--rootdir', 'root', '--subvol',
-        'default:@', '--compress', 'zstd:3', 'root.btrfs')
+        '-m', 'dup', '-d', 'single', '--csum', 'crc32c', '--rootdir', 'root',
+        *subvols, '--compress', 'zstd:3', 'root.btrfs')
     if image.stat().st_size != volume.ROOT_BYTES:
         raise ValueError('unexpected filesystem size')
     with volume._regular(image, 'rb') as src:
         return SystemTree(image, file_digest(src, 'sha256').hexdigest(), archive)
 
 
-def media(d, partition, kernel):
+def media(d, partition, kernel, *, fsid=None):
     """Copy the selected synthetic partition into a new private GPT. No initrd."""
     if partition.name != 'root.btrfs':
         raise ValueError('expected fixture image')
@@ -131,5 +176,5 @@ def media(d, partition, kernel):
                 dst.write(chunk)
         if dst.tell() != start + volume.ROOT_BYTES:
             raise ValueError('short filesystem copy')
-    volume.populate_root(d, kernel)
+    volume.populate_root(d, kernel, fsid=fsid)
     return checksum.hexdigest()

@@ -6,23 +6,28 @@ import unittest
 from pathlib import Path
 
 if __package__:
-    from .btrfs_fixture import _crc, locate, repair_leaf, repair_sector
+    from .btrfs_fixture import _crc, _metadata, damage_sibling, locate, repair_leaf, repair_sector
 else:
-    from btrfs_fixture import _crc, locate, repair_leaf, repair_sector
+    from btrfs_fixture import _crc, _metadata, damage_sibling, locate, repair_leaf, repair_sector
 
 
-def fixture(profile="single"):
+def fixture(profile="single", siblings=False):
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         root = base / 'root'
         (root / '@').mkdir(parents=True)
         (root / '@' / 'initrd').write_bytes(bytes(range(250)) * 1600)
         (root / 'initrd').write_bytes(b'decoy')
+        subvols = "--subvol default:@"
+        if siblings:
+            (root / "@home").mkdir()
+            (root / "@log").mkdir()
+            subvols = "--subvol @ --subvol @home --subvol @log"
         image = base / 'image.btrfs'
         with image.open('xb') as out:
             out.truncate(256 << 20)
         subprocess.run(f'mkfs.btrfs -q -K -n 16384 -s 4096 -m {profile} -d single '
-                       '--csum crc32c --rootdir root --subvol default:@ '
+                       f'--csum crc32c --rootdir root {subvols} '
                        '--compress zstd:3 image.btrfs'.split(), cwd=base, check=True)
         return image.read_bytes()
 
@@ -180,6 +185,54 @@ class DupTest(FixtureTest):
                 with self.assertRaisesRegex(ValueError, reason):
                     locate(b)
                 b[s:s+4096] = self.image[s:s+4096]
+
+
+class SiblingTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.image = fixture('dup', siblings=True)
+        _, roots, tree, cls.copies, _ = _metadata(cls.image, siblings=True)
+        cls.children = {cls.image[p+18:p+n]: (k, int.from_bytes(cls.image[p+8:p+16], 'little'))
+                        for a, t, k, p, n in roots if (a, t) == (5, 156)}
+        cls.records = {(a, t, k): p for a, t, k, p, _ in roots + tree(5)}
+
+    def refused(self, b, kind='name'):
+        before = bytes(b)
+        with self.assertRaises(ValueError):
+            damage_sibling(b, kind)
+        self.assertEqual(b, before)
+
+    def test_exact_damage(self):
+        child, seq = self.children[b'@']
+        for kind, owner, key, rel in (
+                ('back', 1, (child, 144, 5), 8), ('name', 5, (256, 84, 512897553), 30),
+                ('index', 5, (256, 96, seq), 0), ('sibling', 1, (5, 156, self.children[b'@log'][0]), 8)):
+            with self.subTest(kind=kind):
+                b = bytearray(self.image)
+                damage_sibling(b, kind)
+                self.refused(b, 'back')
+                first, second = self.copies[owner]
+                self.assertEqual(b[first:first+16384], b[second:second+16384])
+                for off in (first, second):
+                    self.assertEqual(b[off:off+4], _crc(b[off+32:off+16384]))
+                    b[off+self.records[key]-first+rel] ^= 1
+                    repair_leaf(b, off)
+                self.assertEqual(b, self.image)
+
+    def test_invalid(self):
+        self.refused(bytearray(self.image), 'unknown')
+        first, second = self.copies[1]
+        b = bytearray(self.image)
+        b[second+80] ^= 1
+        self.refused(b)
+        repair_leaf(b, second)
+        self.refused(b)
+        for rel in (80, 101+17, 101+7):  # generation, item offset, key order
+            b = bytearray(self.image)
+            for off in (first, second):
+                b[off+rel] ^= 1
+                repair_leaf(b, off)
+            self.refused(b)
 
 
 if __name__ == '__main__':

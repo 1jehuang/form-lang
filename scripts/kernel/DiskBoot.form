@@ -37,12 +37,14 @@ end
 # is always terminal. A requested disk root cannot fall back to an
 # initrd on another partition. No media writes, no firmware after exit.
 proc dtProbe boot base len ramdisk
-local ctx key ok
+local ctx key ok guid disk
 if ramdisk == 1 goto memory
 if ramdisk != 0 goto protocol
 key = call dtKey base
 if key == 0 goto bare
+if key == 3 goto explicit
 if key != 1 goto option
+explicit:
 ok = load64 base 160
 if ok != 0 goto option
 if len == 0 goto option
@@ -52,13 +54,27 @@ ok = call btReset ctx
 if ok != 1 goto device
 ok = call fwIdentify boot ctx
 if ok != 1 goto device
-key = base + 512
-ok = call rootPart ctx key
+guid = base + 512
+if key == 3 goto filesystem
+ok = call rootPart ctx guid
 if ok != 1 goto partition
 ok = call dtBind base ctx
 if ok != 1 goto partition
 ok = call btOpen ctx
 if ok != 1 goto tree
+goto load
+filesystem:
+# Select only an unambiguous eligible partition. btOpen has checked
+# the actual superblock, device and tree before we compare both words
+# in filesystem byte order, not the GPT mixed-endian representation.
+ok = call rootPart ctx 1
+if ok != 1 goto partition
+ok = call btOpen ctx
+if ok != 1 goto tree
+disk = ctx + 80
+ok = call btUuid guid disk
+if ok != 1 goto mismatch
+load:
 ok = call dtTree base ctx len
 return ok
 memory:
@@ -75,4 +91,6 @@ partition:
 return 80
 tree:
 return 81
+mismatch:
+return 86
 end

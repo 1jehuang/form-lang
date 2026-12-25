@@ -62,7 +62,7 @@ def repair_sector(buf: bytearray, loc: Location, last: bool = False) -> None:
         buf[dst:dst+16384] = buf[src:src+16384]
 
 
-def _locate(partition, repairing):
+def _metadata(partition, siblings=False):
     b = partition
     s = 65536
 
@@ -76,12 +76,18 @@ def _locate(partition, repairing):
     check(s, 4096)
     _require(u(s+112) == len(b) and u(s+136) == 1 and u(s+144, 4) == 4096
              and u(s+148, 4) == 16384 and u(s+196, 4) == 0, 'geometry')
-    _require(u(s+188) & 0x12 == 0x12, 'default and Zstd features')
+    if siblings:
+        _require(u(s+48) == s and u(s+72) and u(s+128) == 6 and not u(s+198, 2)
+                 and not u(s+188) & 2, 'top-level default')
+    else:
+        _require(u(s+188) & 0x12 == 0x12, 'default and Zstd features')
 
     sys = s+811
     array_size = u(s+160, 4)
     _require(array_size in (97, 129) and b[sys+8] == 228, 'system array')
     dup = array_size == 129
+    if siblings:
+        _require(dup and u(sys) == 256, 'expected DUP')
     device = b[s+267:s+283]
     _require(u(s+201) == 1, 'device id')
 
@@ -109,37 +115,66 @@ def _locate(partition, repairing):
 
     locations = {}
 
-    def leaf(addr, owner):
+    def leaf(addr, owner, generation=None):
         copies = physical(addr, 16384, 2 if owner == 3 else 4)
         off = copies[0]
         for pos in copies:
             check(pos, 16384)
             _require(b[pos:pos+16384] == b[off:off+16384], 'divergent metadata')
+        if siblings:
+            _require(all(abs(pos-old) >= 16384 for pos in copies
+                         for pair in locations.values() for old in pair), 'leaf overlap')
         locations[owner] = (off, copies[1] if dup else 0)
         count = u(off+96, 4)
         _require(u(off+48) == addr and u(off+88) == owner and b[off+100] == 0
                  and count <= 651, 'leaf header')
+        if siblings:
+            _require(all(pos+16384 <= sb or pos >= sb+4096 for pos in copies
+                         for sb in (s, 64 << 20)), "super overlap")
+            _require(b[off+32:off+48] == b[s+32:s+48] and not any(b[off+4:off+32])
+                     and u(off+80) == generation and 0 < generation <= u(s+72), 'stale leaf')
+        end = 16384-101
         items = []
         for i in range(count):
             obj, kind, key, rel, size = unpack_from('<QBQII', b, off+101+i*25)
             _require(count*25 <= rel <= 16384-101-size, 'item bounds')
+            if siblings:
+                _require(rel+size == end, 'item packing')
+                _require(not items or items[-1][:3] < (obj, kind, key), 'key order')
+                end = rel
             items.append((obj, kind, key, off+101+rel, size))
         return items
 
     system = chunk(u(sys+9), sys+17, array_size-17)
     chunks = [system]
-    chunks = [chunk(key, p, n) for _, t, key, p, n in leaf(u(s+88), 3) if t == 228]
+    mapping = leaf(u(s+88), 3, u(s+164))
+    if siblings:
+        _require(all(obj == 256 for obj, t, *_ in mapping if t == 228), 'chunk key')
+    chunks = [chunk(key, p, n) for _, t, key, p, n in mapping if t == 228]
     _require([c for c in chunks if c[3] == 2] == [system], 'system mapping')
     spans = sorted((base, base+length) for _, length, bases, _ in chunks for base in bases)
     _require(all(a[1] <= z[0] for a, z in zip(spans, spans[1:])), 'physical overlap')
-    roots = leaf(u(s+80), 1)
-
-    def tree_addr(owner):
-        return _one(u(p+176) for obj, t, _, p, n in roots
-                         if obj == owner and t == 132 and n >= 239)
+    if siblings:
+        logical = sorted((a, a+n) for a, n, _, _ in chunks)
+        _require(all(z <= 1 << 64 for _, z in logical)
+                 and all(a[1] <= z[0] for a, z in zip(logical, logical[1:])), 'logical overlap')
+    roots = leaf(u(s+80), 1, u(s+72))
 
     def tree(owner):
-        return leaf(tree_addr(owner), owner)
+        key, p, n = _one((key, p, n) for obj, t, key, p, n in roots
+                         if obj == owner and t == 132 and n >= 239)
+        if siblings:
+            _require(key == 0 and n == 439 and u(p+168) == 256 and not b[p+238]
+                     and u(p+160) == u(p+239), 'root item')
+        return leaf(u(p+176), owner, u(p+160))
+
+    return u, roots, tree, locations, physical
+
+
+def _locate(partition, repairing):
+    b = partition
+    s = 65536
+    u, roots, tree, locations, physical = _metadata(b)
 
     def entry(items, directory, name, target):
         return _one(p for obj, t, _, p, n in items if obj == directory and t == 84
@@ -173,3 +208,55 @@ def _locate(partition, repairing):
     return Location(root, default, locations[1][0], frame, length,
                     offsets[0], locations[7][0], offsets[-1],
                     *locations[3], locations[1][1], locations[7][1])
+
+
+def damage_sibling(buf: bytearray, kind: str) -> None:
+    """Flip one field in both copies of a fresh three-subvolume mkfs image."""
+    _require(type(buf) is bytearray and kind in ('back', 'name', 'index', 'sibling'),
+             'selection')
+    u, roots, tree, locations, _ = _metadata(buf, siblings=True)
+    directory = tree(5)
+
+    def record(items, key, size):
+        return _one(p for a, t, k, p, n in items if (a, t, k) == key and n == size)
+
+    default = record(roots, (6, 84, 2378154706), 37)
+    _require(u(default) == 5 and buf[default+8] == 132
+             and u(default+9) == (1 << 64)-1
+             and buf[default+25:default+37] == b'\0\0\x07\0\x02default', 'default')
+    # Fixed Btrfs name hashes. Directory order can vary.
+    names = ((b'@', 512897553), (b'@home', 1092427080), (b'@log', 2470213639))
+    _require(sum(t in (144, 156) for _, t, *_ in roots) == 6, 'reference count')
+    _require(sum(t in (84, 96) and n >= 30 and buf[p+8] == 132
+                 for _, t, _, p, n in directory) == 6, 'directory count')
+    targets = {}
+    seen = set()
+    for name, hashed in names:
+        size = 30+len(name)
+        item = record(directory, (256, 84, hashed), size)
+        child = u(item)
+        _require(256 <= child <= 258 and child not in seen, 'child id')
+        seen.add(child)
+        tree(child)
+        ref = record(roots, (5, 156, child), 18+len(name))
+        back = record(roots, (child, 144, 5), 18+len(name))
+        seq = u(ref+8)
+        _require(seq >= 2, 'sequence')
+        for p in (ref, back):
+            _require(unpack_from('<QQH', buf, p) == (256, seq, len(name))
+                     and buf[p+18:p+18+len(name)] == name, 'root reference')
+        index = record(directory, (256, 96, seq), size)
+        _require(buf[item:item+size] == buf[index:index+size]
+                 and unpack_from('<QBQ', buf, item) == (child, 132, 0)
+                 and unpack_from('<HHB', buf, item+25) == (0, len(name), 2)
+                 and buf[item+30:item+size] == name, 'directory entry')
+        if name == b'@':
+            targets.update(back=(1, back+8), name=(5, item+30), index=(5, index))
+        if name == b'@log':
+            targets['sibling'] = (1, ref+8)
+
+    owner, pos = targets[kind]
+    first, second = locations[owner]
+    buf[pos] ^= 1
+    repair_leaf(buf, first)
+    buf[second:second+16384] = buf[first:first+16384]

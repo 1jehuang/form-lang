@@ -291,7 +291,8 @@ def _challenge(value):
 
 def system_tree(files, challenge):
     """Move the init entry onto the selected subvolume. No ramdisk fallback."""
-    if set(files).intersection(('/initrd', '/sbin/init', '/etc/form-root', '/not-selected')):
+    if set(files).intersection(('/initrd', '/sbin/init', '/etc/form-root',
+                                '/not-selected', '/not-home', '/not-log')):
         raise ValueError('reserved system tree path')
     tree = dict(files)
     # No helper or script runs as PID 1. Exercise the installed aliases,
@@ -315,13 +316,14 @@ def system_tree(files, challenge):
         raise ValueError('missing command line receipt')
     tree['/etc/form-control.sh'] = script.replace(entry, br'''[ -L /sbin ] && [ -L /usr/bin/init ] && [ -L /lib64 ] && [ -L /bin ] || exit 1
 [ -L /etc/systemd/system/default.target ] && [ -x /sbin/init ] && [ ! -e /init ] && [ ! -e /initrd ] && [ ! -e /not-selected ] || exit 1
+[ ! -e /not-home ] && [ ! -e /not-log ] || exit 1
 IFS= read -r marker < /etc/form-root || exit 1
 printf 'FORM PID1 ROOT %s\n' "$marker" > /dev/console
 ''' + entry)
     return tree
 
 
-def service(data, *, challenge=None):
+def service(data, *, challenge=None, fsid=None):
     # Strip systemd styling for marker counts, never for receipt matching.
     clean = normalize(data)
     manager = b'running in system mode'
@@ -333,13 +335,15 @@ def service(data, *, challenge=None):
     if clean.count(b'FORM PID1') != (4 if challenge is None else 5):
         return False
     if challenge is None:
+        if fsid is not None:
+            return False
         first = b'FORM PID1 CMD'
         prefix = rb'(?m)^'
         expected = b'initrd=\\initramfs-linux.img ' + boot_volume.CMDLINE.encode()
     else:
         first = b'FORM PID1 ROOT'
         prefix = rb'(?m)^FORM PID1 ROOT ' + _challenge(challenge) + rb'\r?\n'
-        expected = boot_volume.ROOT_OPTIONS.encode()
+        expected = boot_volume.root_options(fsid).encode()
     match = re.search(prefix + rb'FORM PID1 CMD ' + re.escape(expected) +
                       rb'\r?\nFORM PID1 BUS Id=form-check\.target\r?\nActiveState=active'
                       rb'\r?\nFORM PID1 JOB active ([1-9][0-9]{0,6}) inactive ([1-9][0-9]{0,6}) 1/3 1/3'
@@ -377,8 +381,9 @@ def check_display(work, linux, loader, flat, initrd, archive):
 
 
 def check_root(work, linux, loader, flat, files):
-    # The same Btrfs bytes, including a new challenge on @, in three separate
-    # GPTs. Linux has built-in virtio-blk. Also test Form with emulated NVMe.
+    # Identical Btrfs bytes and fresh @ challenge in four private GPTs.
+    # The no-initrd Linux control uses PARTUUID and built-in virtio-blk.
+    # Test FSID lookup separately on Form, not as a Linux comparison.
     d = work / 'disk-root'
     d.mkdir()
     challenge = os.urandom(16).hex()
@@ -394,10 +399,12 @@ def check_root(work, linux, loader, flat, files):
                   tree_bytes=len(tree.archive), initrd=False, cmdline=boot_volume.ROOT_OPTIONS,
                   linux_virtio=True, form_root='immutable disk snapshot with volatile VFS')
     failures = []
-    for nvme, key in ((False, 'form_virtio'), (True, 'form_nvme')):
-        status, out, err, log = efi_guest.boot_root(d, loader, flat, tree, nvme=nvme)
-        ok = service(out + err, challenge=challenge) and status in (0, 124)
-        result[key] = dict(service=ok, form_exit=status)
+    for nvme, key, candidate in ((False, 'form_virtio', tree), (True, 'form_nvme', tree),
+                                 (True, 'form_nvme_uuid', tree.by_uuid())):
+        status, out, err, log = efi_guest.boot_root(d, loader, flat, candidate, nvme=nvme)
+        ok = service(out + err, challenge=challenge, fsid=candidate.selector) and status in (0, 124)
+        result[key] = dict(service=ok, form_exit=status,
+                           cmdline=boot_volume.root_options(candidate.selector))
         if not ok:
             failures.append(f'{key}: direct Btrfs systemd service or disk challenge failed')
             result[key]['tail'] = normalize(out + err + log)[-768:].decode(errors='replace')
