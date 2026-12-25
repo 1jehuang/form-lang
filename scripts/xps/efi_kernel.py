@@ -40,7 +40,7 @@ WORK = {
     'MountContract': '4d189b3138416fcb6e65b70c67c4a99588955ba0ae163a26e73ddf81274633df',
     'SocketContract': 'd6c9f3bd204ebee15a5d881093f2f99a0559671d8f4a84aa9231ec9de09e4fa9',
     'DeviceContract': '1e3777bb3f23d5842479ea9773f947499a6b482042c78d6b70ee7828b87f1ae4',
-    'NoticeContract': '353d58399d393db6c6a631ebbf68254174ac0e45d8d462cf101ead1334fdb7ee',
+    'NoticeContract': '3bbcdfaa04dc3d2e3b93315f52366661dc2f4da5a3d3ad8b280492ef7e902cb0',
     'GroupContract': '85c8aae625846516a60f6381a264ed35a88ee98184cb5294ca2e221cfd90fc21',
     'RuntimeContract': 'f0fa13a0af30ac0ee34acfeac40b1c5d1adf288d88d961d6c1d9a616ad8b671e',
 }
@@ -219,10 +219,10 @@ def device_observer(root, work):
 
 def notice_observer(root, work):
     """Return the machine-checked Notice workload as inert bytes."""
-    pin = '730a09667cfe31240b19867d9136459dbbda28c681a4f82697d49ae968318853'
+    pin = 'b0f0bb6320dad28db488d1cadf66fa81a46669a813aa2d0fc0e8d726b4b9f7eb'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'NoticeContract', pin,
-                   ('NoticeEntry', 'NoticeProbe'), ('XpsWords', 'SleepLayout', 'NoticePlans'), 171)
-    require(digest(elf) == '6fbb8fa6de4f8474d87902b44f40f526b2efb13d51f108e1bddbde993ff617f5',
+                   ('NoticeEntry', 'NoticeProbe'), ('XpsWords', 'SleepLayout', 'NoticePlans'), 177)
+    require(digest(elf) == '658af0b670a1b3d2b9a8a9b6464a2a178e1d19efdfd8e2b33557ce9ad77d3881',
             'unreviewed notice probe ELF')
     return elf
 
