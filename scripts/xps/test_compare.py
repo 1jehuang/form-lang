@@ -140,7 +140,7 @@ class Receipts(unittest.TestCase):
         done = b'FORM CONTROL DONE\n'
         for name, prefix in [('devices', 'DEVICE'), ('notices', 'NOTICE'),
                              ('tty', 'TTY'), ('locks', 'LOCK'),
-                             ('groups', 'GROUP'), ('runtime', 'RUNTIME')]:
+                             ('groups', 'GROUP'), ('routes', 'ROUTE'), ('runtime', 'RUNTIME')]:
             _, _, parse, expected = compare.PROBES[name]
             lines = [f'{prefix} {k}={v:016x}\n'.encode() for k, v in expected.items()]
             out = b''.join(lines)
@@ -159,6 +159,7 @@ class Receipts(unittest.TestCase):
                       ('Notice', efi.notice_observer, 'raw', 5),
                       ('Lock', efi.lock_observer, 'raw', 5),
                       ('Group', efi.group_observer, 'raw', 5),
+                      ('Route', efi.route_observer, 'raw', 5),
                       ('Runtime', efi.runtime_observer, 'attach', 14)]
             for stem, observer, entry, pc in probes:
                 with self.subTest(probe=stem), tempfile.TemporaryDirectory(dir=tmp) as d:
@@ -169,6 +170,10 @@ class Receipts(unittest.TestCase):
                     parts = [(directory / 'checked' / (stem + unit + '.s')).read_bytes()
                              for unit in ('Entry', 'Probe')]
                     report = (directory / 'boot.work').read_bytes()
+                    if stem == 'Route':
+                        with self.assertRaisesRegex(ValueError, 'wrong boot'):
+                            efi._work('RouteContract', parts, report)
+                        parts.append((directory / 'checked/WatchProbe.s').read_bytes())
                     # Changing one opcode, deleting the syscall effect or moving
                     # the exported adapter must all invalidate the linked witness.
                     export = f'raw {entry} module=1 pc='.encode()
@@ -202,6 +207,12 @@ class Receipts(unittest.TestCase):
                 ('Tty', 'TtyProbe', '16 fd 2150388778 0', '16 fd 2150388778 1', 'finish'),
                 ('Lock', 'LockProbe', '325 p 4096 1 0', '325 p 4096 0 0', 'fault'),
                 ('Lock', 'LockProbe', 'v != 257', 'v != 1', 'span'),
+                ('Route', 'RouteProbe', '270 12', '270 13', 'options'),
+                ('Route', 'RouteProbe', '50397202', '50397203', 'dump'),
+                ('Route', 'RouteProbe', 'buf 2 18', 'buf 2 19', 'peek'),
+                ('Route', 'WatchProbe', '18446744073709551605', '18446744073709551604', 'watchDup'),
+                ('Route', 'WatchProbe', 'r != 80', 'r != 81', 'watchMove'),
+                ('Route', 'WatchProbe', 'watchReady ep fd 10', 'watchReady ep fd 2', 'watchMount'),
                 ('Group', 'GroupProbe', 'busyCode = 0 -% 16', 'busyCode = 0 -% 2', 'observe'),
                 ('Group', 'GroupProbe', 'fd text 1 0', 'fd text 0 0', 'migrate'),
                 ('Runtime', 'RuntimeProbe', 'fetch path b 38', 'fetch path a 38', 'identity'),
@@ -218,14 +229,20 @@ class Receipts(unittest.TestCase):
                         for name in (stem+'Entry', stem+'Probe', stem+'Contract', stem+'Plans',
                                      'SleepLayout', 'XpsWords'):
                             shutil.copy(src / (name + '.form'), stage)
+                    if stem == 'Route':
+                        for name in ('WatchPlans.form', 'WatchProbe.form'):
+                            shutil.copy(src / name, stage)
                     item = stage / (file + '.form')
                     item.write_text(item.read_text().replace(old, new))
                     profile = stage / (stem + 'Contract.form')
-                    profile.write_text(profile.read_text().replace(closure(src, stem + 'Probe'),
-                                                                  closure(stage, stem + 'Probe')))
+                    module = 'WatchProbe' if file == 'WatchProbe' else stem + 'Probe'
+                    profile.write_text(profile.read_text().replace(closure(src, module),
+                                                                  closure(stage, module)))
                     pin = '2:' + efi.digest(profile.read_bytes()) + f' {stem}Entry {stem}Probe'
+                    if stem == 'Route':
+                        pin += ' WatchProbe'
                     res = subprocess.run([root / 'form', '--assembly', '--architecture', pin,
-                                          stem + 'Probe.form', 'bad.s'], cwd=d, capture_output=True, timeout=30)
+                                          module + '.form', 'bad.s'], cwd=d, capture_output=True, timeout=30)
                     self.assertNotEqual(res.returncode, 0)
                     self.assertIn(('ArchFlow_' + proof).encode(), res.stderr + res.stdout)
                     self.assertFalse((stage / 'bad.s').exists())

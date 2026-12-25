@@ -50,6 +50,7 @@ WORK = {
     'TtyContract': '2663017c4bd6e684fd2f03ec6a2bdbcc16d8e0a3bd233f3f48cda47c8cbfaea9',
     'LockContract': '843468fdd7d65b10f0869453ab85201900a089530941788398441fd6753fd1ab',
     'NoticeContract': '3bbcdfaa04dc3d2e3b93315f52366661dc2f4da5a3d3ad8b280492ef7e902cb0',
+    'RouteContract': '07261a7849ac3ecf702c9c52a6435fe2ebbed8cc1e5073fd90d8a9dc9ebdee1c',
     'GroupContract': '85c8aae625846516a60f6381a264ed35a88ee98184cb5294ca2e221cfd90fc21',
     'RuntimeContract': 'f0fa13a0af30ac0ee34acfeac40b1c5d1adf288d88d961d6c1d9a616ad8b671e',
 }
@@ -104,7 +105,8 @@ def _text(elf):
 
 
 def _work(contract, parts, report):
-    require(len(parts) == (len(MODULES) if contract == 'EfiProfile' else 2) and
+    expected = {'EfiProfile': len(MODULES), 'RouteContract': 3}.get(contract, 2)
+    require(len(parts) == expected and
             all(parts) and report and
             not any(b'\0' in x for x in (*parts, report)) and
             digest(b'\0'.join((*parts, report))) == WORK[contract], 'wrong boot assembly or work')
@@ -253,6 +255,17 @@ def lock_observer(root, work):
                    ('LockEntry', 'LockProbe'), ('XpsWords', 'SleepLayout', 'LockPlans'), 190)
     require(digest(elf) == '98100c95b81ef1c59ab094461528bcdbd2c5d497ceeabb6b692e4336ac87a2e6',
             'unreviewed lock probe ELF')
+    return elf
+
+
+def route_observer(root, work):
+    """Return the checked netlink, rename and mount notification workload."""
+    pin = 'f984b17d55e6c1cd3ca6c03ad7e0dae83d21760b1b201cb69158c7d3e3d3e035'
+    elf, _ = _link(root, work, Path(__file__).resolve().parent, 'RouteContract', pin,
+                   ('RouteEntry', 'RouteProbe', 'WatchProbe'),
+                   ('XpsWords', 'SleepLayout', 'RoutePlans', 'WatchPlans'), 588)
+    require(digest(elf) == 'e4724460553baeda4b333ef769fd3e3ae903a7815b7696ca4fd9d1444782d13b',
+            'unreviewed route probe ELF')
     return elf
 
 

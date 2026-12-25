@@ -1,4 +1,4 @@
-"""Route-socket option metadata, without binding or sending a message."""
+"""Netlink option metadata, without binding or sending a message."""
 import os
 from pathlib import Path
 import subprocess
@@ -24,19 +24,39 @@ static int get(int fd, int option) {
 int main(int argc, char **argv) {
     int guest = argc == 2;
     for (int type = 2; type <= 3; type++) {
-        int s = socket(AF_NETLINK, type, NETLINK_ROUTE);
+      for (int proto = 0; proto <= 15; proto += 15) {
+        int s = socket(AF_NETLINK, type, proto);
         CHECK(s >= 0);
         int alias = dup(s);
         CHECK(alias >= 0);
         CHECK(get(s, SO_TYPE) == type && get(s, SO_DOMAIN) == AF_NETLINK);
-        CHECK(get(s, SO_PROTOCOL) == 0 && get(s, SO_ERROR) == 0);
+        CHECK(get(s, SO_PROTOCOL) == proto && get(s, SO_ERROR) == 0);
         int v = 1;
         socklen_t n = 4;
-        if (guest) {
-            for (int o = 11; o <= 12; o++) {
-                FAIL(setsockopt(s, SOL_NETLINK, o, &v, 4), ENOPROTOOPT);
-                FAIL(getsockopt(s, SOL_NETLINK, o, &v, &n), ENOPROTOOPT);
+        FAIL(setsockopt(s, SOL_NETLINK, 999, &v, 4), ENOPROTOOPT);
+        FAIL(getsockopt(s, SOL_NETLINK, 999, &v, &n), ENOPROTOOPT);
+        int flags[] = {NETLINK_PKTINFO, NETLINK_EXT_ACK, NETLINK_GET_STRICT_CHK, SO_PASSCRED};
+        for (int i = 0; i < 4; i++) {
+            int level = i == 3 ? SOL_SOCKET : SOL_NETLINK, o = flags[i];
+            n = 4;
+            CHECK(!getsockopt(s, level, o, &v, &n) && n == 4 && v == 0);
+            v = -2;
+            CHECK(!setsockopt(alias, level, o, &v, 4));
+            FAIL(setsockopt(s, level, o, NULL, 4), EFAULT);
+            FAIL(getsockopt(s, level, o, NULL, &n), EFAULT);
+            CHECK(!getsockopt(s, level, o, &v, &n) && v == 1);
+            n = 3;
+            if (level == SOL_NETLINK) {
+                FAIL(getsockopt(alias, level, o, &v, &n), EINVAL);
+                CHECK(!setsockopt(s, level, o, NULL, 3));
+            } else {
+                FAIL(setsockopt(s, level, o, &v, 3), EINVAL);
+                CHECK(get(alias, o) == 1);
+                v = 0;
+                CHECK(!setsockopt(s, level, o, &v, 4));
             }
+            n = 4;
+            CHECK(!getsockopt(alias, level, o, &v, &n) && v == 0);
         }
         for (int o = SO_SNDBUF; o <= SO_RCVBUF; o++) {
             int initial = get(s, o);
@@ -62,6 +82,7 @@ int main(int argc, char **argv) {
             CHECK(!setsockopt(s, SOL_SOCKET, o, &v, 4) && get(alias, o) == max);
         }
         CHECK(!close(s) && get(alias, SO_TYPE) == type && !close(alias));
+      }
     }
     puts("netlink options ok");
     return 0;
@@ -97,6 +118,9 @@ class NlOptions(unittest.TestCase):
     def test_repinned(self):
         import test_machine
         harness = test_machine.FormApplications()
+        # _valid_frame checks the entire 114-module architecture. Reuse only
+        # its authenticated positive frame for byte-identical inputs here.
+        harness.healthy_outputs = {}
         tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
         self.addCleanup(tmp.cleanup)
         harness.cwd = Path(tmp.name)
@@ -111,9 +135,11 @@ class NlOptions(unittest.TestCase):
             (b'ArchFlow_optionCall', 'if kind == 25 goto socket',
              'if kind == 26 goto socket', None, None),
             (b'ArchFlow_optionCall_select', 'state = 2304', 'state = 2305', None, None),
-            (b'ArchFlow_optionCall_select', 'cell = sock + 40', 'cell = sock + 48', None, None),
-            (b'ArchFlow_optionCall_select', 'netlink:\nvalue = 0\nif level != 0x1 goto unknown',
-             'netlink:\nvalue = 0\nif level != 270 goto unknown', None, None),
+            (b'ArchFlow_optionCall_select', 'cell = sock + 40\n', 'cell = sock + 48\n', None, None),
+            (b'ArchFlow_optionCall_select', 'if level == 270 goto nlFlags',
+             'if level == 271 goto nlFlags', None, None),
+            (b'ArchFlow_optionCall_select', 'cell = sock + 408', 'cell = sock + 416', None, None),
+            (b'ArchFlow_optionCall_select', 'if n < 4 goto nlShort', 'if n < 3 goto nlShort', None, None),
             (b'NlBufferSafe', 'nlChange:\nif n < 0x4 goto invalid', 'nlChange:\nif n < 3 goto invalid',
              'let four := lit 0x4;\n  let cap', 'let four := lit 0x3;\n  let cap'),
             (b'NlBufferSafe', 'nlChange:\nif n < 0x4 goto invalid\nok = call userOk buf 0x4 0',

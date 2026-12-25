@@ -195,9 +195,25 @@ if kind == 9 goto edge
 if kind == 5 goto edge
 if kind == 6 goto edge
 if kind == 7 goto edge
-if kind != 13 goto invalid
+if kind != 13 goto view
 # A pidfd holds a numeric identity, not a generation record.
 store64 w 0 32
+store64 w 0 40
+goto save
+# Serialized read events have their own generation, not the pipe layout.
+# Only proc mount tables can signal a transition.
+view:
+if kind == 14 goto notice
+if kind != 22 goto invalid
+gen = call procEvent d 2
+if gen == 0 goto invalid
+goto readArm
+notice:
+q = load64 d 8
+gen = load64 q 224
+readArm:
+gen = gen -% 1
+store64 w gen 32
 store64 w 0 40
 goto save
 edge:
@@ -271,9 +287,20 @@ rg = bits
 wg = 0
 goto testRead
 recordEdge:
+if q == 22 goto mountEdge
+if q == 14 goto noticeEdge
 q = load64 d 8
 rg = load64 q 32
 wg = load64 q 40
+goto testRead
+mountEdge:
+rg = call procEvent d 2
+wg = 0
+goto testRead
+noticeEdge:
+q = load64 d 8
+rg = load64 q 224
+wg = 0
 testRead:
 r = bits & 0x2019
 if r == 0 goto writable
@@ -291,6 +318,13 @@ if r == 0 goto fault
 store32 out bits
 r = load64 w 24
 store64 out r 4
+# The nested ready probe (maxout=0) and failed copies must not clear a
+# pending mount transition. Consume only after the complete user event.
+d = load64 w
+q = load64 d 24
+if q != 22 goto delivered
+call procEvent d 1
+delivered:
 r = mask & 0x80000000
 if r == 0 goto once
 store64 w rg 32

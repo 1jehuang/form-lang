@@ -73,23 +73,64 @@ def PNP4 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (store d z (lit 0x2000300000014) (write32 d (lit 0x8) seq (write32 d (lit 0xc) port (
       eq size (lit 0x30) inet link))))))))))
 
+def PNrError (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (h seq reason : V) : R :=
+  let z := lit 0x0;
+  let p := plus h (lit 0x40);
+  let send := fun (len : V) => write64 h (lit 0x38) z
+    (write64 h (lit 0x18) len (ret z));
+  let brief := write64 p z (lit 0x2000300000014) (send (lit 0x14));
+  let detail := fun (a b c : V) => write64 p (lit 0x20) a
+    (write64 p (lit 0x28) b (write64 p (lit 0x30) c (send (lit 0x38))));
+  let long := write64 p z (lit 0x202000300000038) (
+    write32 p (lit 0x14) (lit 0x10021) (
+    write64 p (lit 0x18) (lit 0x2064696c61766e49) (
+    eq reason (lit 0x1) (detail (lit 0x6620726564616568) (lit 0x206b6e696c20726f) (lit 0x706d7564))
+      (eq reason (lit 0x2) (detail (lit 0x6d7564206b6e696c) (lit 0x656d617261702070) (lit 0x73726574))
+        (detail (lit 0x2073736572646461) (lit 0x71657220706d7564) (lit 0x74736575))))));
+  read32 h (lit 0x8) (fun (port : V) =>
+    write32 p (lit 0xc) port (write32 p (lit 0x8) seq (write32 p (lit 0x10) (lit 0xffffffea)
+      (read64 h (lit 0x1b0) (fun (active : V) => eq active z brief long)))))
+
+def PNrAnswer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (publish : V -> V -> V -> (V -> R) -> R)
+    (reject : V -> V -> V -> (V -> R) -> R)
+    (h seq size n buf : V) : R :=
+  let z := lit 0x0;
+  let done := fun (r : V) => ret z;
+  let pass := publish h seq size done;
+  let error := fun (tag : V) => reject h seq tag done;
+  let link := lt n (lit 0x20) (error (lit 0x1))
+    (read8 buf (lit 0x11) (fun (reserved : V) => eq reserved z pass (error (lit 0x2))));
+  let address := lt n (lit 0x18) (error (lit 0x3)) pass;
+  read64 h (lit 0x1a8) (fun (active : V) => eq active z pass
+    (eq size (lit 0x64) link address))
+
 # nlQuery
 def PNQ (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (publish : V -> V -> V -> (V -> R) -> R)
+    (answer : V -> V -> V -> V -> V -> (V -> R) -> R)
     (shape : V -> V -> (V -> R) -> R)
     (check : V -> V -> V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> V -> R) (h buf count : V) : R :=
+    (scan : V -> V -> V -> V -> V -> V -> R) (h buf count : V) : R :=
   let z := lit 0x0;
   let invalid := ret (wrap z (lit 0x16));
   lt count (lit 0x11) invalid (lt (lit 0x100) count invalid (
   check buf count z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) (
   read32 buf z (fun (n : V) => lt n (lit 0x11) invalid (lt count n invalid (
   shape buf n (fun (size : V) => eq size z (ret (wrap z (lit 0x5f)))
-    (scan h buf count size n)))))))))
+    (scan h buf count size n n)))))))))
 
 # nlQuery / padding
 def JNQp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -97,12 +138,12 @@ def JNQp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (publish : V -> V -> V -> (V -> R) -> R)
+    (answer : V -> V -> V -> V -> V -> (V -> R) -> R)
     (shape : V -> V -> (V -> R) -> R)
     (check : V -> V -> V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> V -> R) (h buf count size i : V) : R :=
+    (scan : V -> V -> V -> V -> V -> V -> R) (h buf count size n i : V) : R :=
   let z := lit 0x0;
   eq i count
-    (read32 buf (lit 0x8) (fun (seq : V) => publish h seq size (fun (ignored : V) => ret count)))
-    (read8 (plus buf i) z (fun (x : V) => eq x z (scan h buf count size (plus i (lit 0x1)))
+    (read32 buf (lit 0x8) (fun (seq : V) => answer h seq size n buf (fun (ignored : V) => ret count)))
+    (read8 (plus buf i) z (fun (x : V) => eq x z (scan h buf count size n (plus i (lit 0x1)))
       (ret (wrap z (lit 0x5f)))))

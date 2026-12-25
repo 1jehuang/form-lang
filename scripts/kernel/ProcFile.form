@@ -2,7 +2,7 @@ import ProcFileLaw
 
 system implements Architecture
 # One bounded guest snapshot per open description, not per descriptor.
-# Header: private allocation, visible prefix length, owner, reserved.
+# Header: private allocation, visible prefix length, owner, seen (zero for non-mounts).
 # Entries and allocated pages are recycled on the last close. Proc paths
 # remain sealed namespace nodes with size zero, never aliases of the data.
 space procTable 2048
@@ -339,7 +339,7 @@ end
 # fdFree reserved num. Syscalls are serialized until return. Never
 # bind on a partial render. An installation failure leaves the slot free.
 proc procFile num node flags tag
-local h buf result desc
+local h buf result desc seen p
 if tag == 6 goto event
 if tag != 24 goto readonly
 result = call mtWrite 6
@@ -369,6 +369,15 @@ if result != 1 goto failed
 result = call fdInstall num node flags 22
 if result >= 256 goto done
 desc = call fdEntry result
+seen = 0
+if tag == 17 goto watch
+if tag != 18 goto bind
+watch:
+p = addr mountRevision
+seen = load64 p
+seen = seen + 1
+bind:
+store64 h seen 24
 store64 h desc 16
 done:
 return result
@@ -384,6 +393,37 @@ return result
 failed:
 result = 0 -% 5
 return result
+end
+
+# Live kind 22 only. Duplicates share the owner, separate opens do not.
+# Peek (0), consume (1), or query the current nonzero generation (2).
+proc procEvent desc action
+local h seen p current
+h = call procSlot desc
+if h == 0 goto missing
+seen = load64 h 24
+if seen == 0 goto ordinary
+p = addr mountRevision
+current = load64 p
+current = current + 1
+if action == 2 goto generation
+if current == seen goto stable
+if action != 1 goto changed
+store64 h current 24
+changed:
+return 0x4b
+stable:
+return 0x41
+generation:
+return current
+missing:
+if action == 2 goto none
+return 0x20
+ordinary:
+if action == 2 goto none
+return 0x145
+none:
+return 0
 end
 
 proc procClose desc

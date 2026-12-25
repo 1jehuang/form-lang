@@ -28,7 +28,7 @@ if kind == 9 goto stream
 if kind == 19 goto ringFd
 if kind == 20 goto ttyFd
 if kind == 21 goto ttyFd
-if kind == 22 goto ready
+if kind == 22 goto procView
 if kind == 23 goto fifoFd
 if kind >= 7 goto eventFd
 if kind >= 5 goto pipeFd
@@ -37,6 +37,9 @@ if kind == 2 goto output
 # Files and null/random devices: IN | RDNORM | OUT | WRNORM
 ready:
 return 0x145
+procView:
+bits = call procEvent desc 0
+return bits
 randomReady:
 bits = load64 desc 8
 if bits != 0 goto randomInput
@@ -115,6 +118,20 @@ invalid:
 return 32
 end
 
+# poll/select consume a mount transition. Recursive epoll readiness uses
+# the non-consuming fdReady and only acknowledges an emitted event.
+proc fdPoll desc
+local kind bits
+if desc == 0 goto ordinary
+kind = load64 desc 24
+if kind != 22 goto ordinary
+bits = call procEvent desc 1
+return bits
+ordinary:
+bits = call fdReady desc
+return bits
+end
+
 proc pollBuffer ptr bytes
 local ok
 if bytes == 0 goto empty
@@ -144,7 +161,7 @@ fd = load32 p
 bits = 0
 if fd >= 0x80000000 goto save
 desc = call fdEntry fd
-bits = call fdReady desc
+bits = call fdPoll desc
 mask = load16 p 4
 mask = mask | 56
 bits = bits & mask
@@ -236,7 +253,7 @@ if fd >= n goto clearBit
 if requested != 0 goto ready
 desc = call fdEntry fd
 if desc == 0 goto badFd
-bits = call fdReady desc
+bits = call fdPoll desc
 requested = 1
 ready:
 # read: IN, RDNORM, RDBAND, HUP, ERR. write: OUT, WRNORM, WRBAND, ERR.

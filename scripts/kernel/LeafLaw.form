@@ -1,6 +1,13 @@
 import FdHandleEq
 import Words
 
+def LeafLit0x18 : W64 := 0x18
+def LeafLit0x1 : W64 := 0x1
+def LeafLit0x28 : W64 := 0x28
+def LeafLit0x20 : W64 := 0x20
+def LeafLit0x100 : W64 := 0x100
+def LeafLit0x0 : W64 := 0x0
+def LeafLit0x10 : W64 := 0x10
 # evWatch
 def PEW (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -8,11 +15,12 @@ def PEW (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (ready : V -> (V -> R) -> R)
+    (mount : V -> V -> (V -> R) -> R)
     (scan : V -> V -> R)
     (desc : V) : R :=
-  read64 desc (lit 0x18) (fun (kind : V) => eq kind (lit 0x8)
+  read64 desc (lit LeafLit0x18) (fun (kind : V) => eq kind (lit 0x8)
     (read64 desc (lit 0x8) (fun (q : V) =>
-      read64 q (lit 0x18) (fun (table : V) => scan table (lit 0x100))))
+      read64 q (lit LeafLit0x18) (fun (table : V) => scan table (lit LeafLit0x100))))
     (ready desc (fun (result : V) => ret result)))
 
 # evWatch / loop
@@ -22,27 +30,32 @@ def JEWl (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (ready : V -> (V -> R) -> R)
+    (mount : V -> V -> (V -> R) -> R)
     (scan : V -> V -> R)
     (w left : V) : R :=
-  let z := lit 0x0;
-  let remaining := sat left (lit 0x1);
+  let z := lit LeafLit0x0;
+  let remaining := sat left (lit LeafLit0x1);
   let absent := eq remaining z (ret z) (scan (plus w (lit 0x30)) remaining);
   read64 w z (fun (desc : V) => eq desc z absent
-    (read64 w (lit 0x10) (fun (mask : V) => eq mask z absent
-      (read64 desc (lit 0x18) (fun (kind : V) => eq kind (lit 0x8) absent
+    (read64 w (lit LeafLit0x10) (fun (mask : V) => eq mask z absent
+      (read64 desc (lit LeafLit0x18) (fun (kind : V) => eq kind (lit 0x8) absent
         (ready desc (fun (available : V) =>
         let bits := band available mask;
         let compare := fun (rg wg : V) =>
-            let changed := ret (lit 0x1);
+            let changed := ret (lit LeafLit0x1);
             let unchanged := absent;
             let writable := eq (band bits (lit 0x4)) z unchanged
-              (read64 w (lit 0x28) (fun (seen : V) => eq seen wg unchanged changed));
+              (read64 w (lit LeafLit0x28) (fun (seen : V) => eq seen wg unchanged changed));
             eq (band bits (lit 0x2019)) z writable
-              (read64 w (lit 0x20) (fun (seen : V) => eq seen rg writable changed));
+              (read64 w (lit LeafLit0x20) (fun (seen : V) => eq seen rg writable changed));
         let record := read64 desc (lit 0x8) (fun (source : V) =>
-          read64 source (lit 0x20) (fun (rg : V) => read64 source (lit 0x28) (compare rg)));
-        let edge := eq kind (lit 0xd) (compare bits z) record;
-        eq bits z absent (eq (band mask (lit 0x80000000)) z (ret (lit 0x1)) edge))))))))
+          read64 source (lit LeafLit0x20) (fun (rg : V) => read64 source (lit LeafLit0x28) (compare rg)));
+        let byNumber := fun (rd : V) => compare rd z;
+        let notices := read64 desc (lit 0x8) (fun (s : V) => read64 s (lit 0xe0) byNumber);
+        let typed := fun (kind : V) => eq kind (lit 0xd) (compare bits z)
+          (eq kind (lit 0x16) (mount desc (lit 0x2) byNumber) (eq kind (lit 0xe) notices record));
+        let edge := typed kind;
+        eq bits z absent (eq (band mask (lit 0x80000000)) z (ret (lit LeafLit0x1)) edge))))))))
 
 def LeafEq (V : Type1) (x y : V) : Prop := forall (D : V -> Prop), D x -> D y
 def LeafNe (V : Type1) (x y : V) : Prop := LeafEq V x y -> (forall (F : Prop), F)
@@ -58,17 +71,18 @@ def LLE : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (ready : V -> (V -> R) -> R)
+    (mount : V -> V -> (V -> R) -> R)
     (scan : V -> V -> R)
     (desc kind : V) (P : R -> Prop)
-    (tag : forall (k : V -> R), P (k kind) -> P (read64 desc (lit 0x18) k))
+    (tag : forall (k : V -> R), P (k kind) -> P (read64 desc (lit LeafLit0x18) k))
     (branch : forall (t f : R), (LeafEq V kind (lit 0x8) -> P t) ->
       (LeafNe V kind (lit 0x8) -> P f) -> P (eq kind (lit 0x8) t f))
     (q table : V)
     (ptr : forall (k : V -> R), P (k q) -> P (read64 desc (lit 0x8) k))
-    (base : forall (k : V -> R), P (k table) -> P (read64 q (lit 0x18) k))
-    (start : LeafEq V kind (lit 0x8) -> P (scan table (lit 0x100)))
+    (base : forall (k : V -> R), P (k table) -> P (read64 q (lit LeafLit0x18) k))
+    (start : LeafEq V kind (lit 0x8) -> P (scan table (lit LeafLit0x100)))
     (leaf : LeafNe V kind (lit 0x8) -> P (ready desc (fun (x : V) => ret x))),
-  P (PEW V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ready scan desc)
+  P (PEW V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ready mount scan desc)
 
 theorem LeafEntryChecked : LLE :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -77,22 +91,23 @@ theorem LeafEntryChecked : LLE :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (ready : V -> (V -> R) -> R)
+    (mount : V -> V -> (V -> R) -> R)
     (scan : V -> V -> R)
     (desc kind : V) (P : R -> Prop)
-    (tag : forall (k : V -> R), P (k kind) -> P (read64 desc (lit 0x18) k))
+    (tag : forall (k : V -> R), P (k kind) -> P (read64 desc (lit LeafLit0x18) k))
     (branch : forall (t f : R), (LeafEq V kind (lit 0x8) -> P t) ->
       (LeafNe V kind (lit 0x8) -> P f) -> P (eq kind (lit 0x8) t f))
     (q table : V)
     (ptr : forall (k : V -> R), P (k q) -> P (read64 desc (lit 0x8) k))
-    (base : forall (k : V -> R), P (k table) -> P (read64 q (lit 0x18) k))
-    (start : LeafEq V kind (lit 0x8) -> P (scan table (lit 0x100)))
+    (base : forall (k : V -> R), P (k table) -> P (read64 q (lit LeafLit0x18) k))
+    (start : LeafEq V kind (lit 0x8) -> P (scan table (lit LeafLit0x100)))
     (leaf : LeafNe V kind (lit 0x8) -> P (ready desc (fun (x : V) => ret x))) =>
-  let follow := fun (p : V) => read64 p (lit 0x18) (fun (t : V) => scan t (lit 0x100));
+  let follow := fun (p : V) => read64 p (lit LeafLit0x18) (fun (t : V) => scan t (lit LeafLit0x100));
   let direct := ready desc (fun (x : V) => ret x);
   let nested := read64 desc (lit 0x8) follow;
   tag (fun (x : V) => eq x (lit 0x8) nested direct)
     (branch nested direct (fun (yes : LeafEq V kind (lit 0x8)) =>
-      ptr follow (base (fun (t : V) => scan t (lit 0x100)) (start yes))) leaf)
+      ptr follow (base (fun (t : V) => scan t (lit LeafLit0x100)) (start yes))) leaf)
 
 # LeafStepLaw
 def LLS : Prop :=
@@ -102,34 +117,38 @@ def LLS : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (ready : V -> (V -> R) -> R)
+    (mount : V -> V -> (V -> R) -> R)
     (scan : V -> V -> R)
     (desc kind w left mask : V) (P : R -> Prop)
-    (tag : forall (k : V -> R), P (k kind) -> P (read64 desc (lit 0x18) k))
+    (tag : forall (k : V -> R), P (k kind) -> P (read64 desc (lit LeafLit0x18) k))
     (branch : forall (t f : R), (LeafEq V kind (lit 0x8) -> P t) ->
       (LeafNe V kind (lit 0x8) -> P f) -> P (eq kind (lit 0x8) t f))
-    (slot : forall (k : V -> R), P (k desc) -> P (read64 w (lit 0x0) k))
-    (interest : forall (k : V -> R), P (k mask) -> P (read64 w (lit 0x10) k))
+    (slot : forall (k : V -> R), P (k desc) -> P (read64 w (lit LeafLit0x0) k))
+    (interest : forall (k : V -> R), P (k mask) -> P (read64 w (lit LeafLit0x10) k))
     (test : forall (x t0 : V) (t f : R), (LeafEq V x t0 -> P t) ->
       (LeafNe V x t0 -> P f) -> P (eq x t0 t f)),
-  let z := lit 0x0;
-  let n := sat left (lit 0x1);
+  let z := lit LeafLit0x0;
+  let n := sat left (lit LeafLit0x1);
   let more := scan (plus w (lit 0x30)) n;
   let skip := eq n z (ret z) more;
   let probe := fun (d m tagValue : V) => ready d (fun (raw : V) =>
     let b := band raw m;
-    let hit := ret (lit 0x1);
+    let hit := ret (lit LeafLit0x1);
     let compare := fun (rd wr : V) =>
         let checkWrite := eq (band b (lit 0x4)) z skip
-          (read64 w (lit 0x28) (fun (old : V) => eq old wr skip hit));
+          (read64 w (lit LeafLit0x28) (fun (old : V) => eq old wr skip hit));
         eq (band b (lit 0x2019)) z checkWrite
-          (read64 w (lit 0x20) (fun (old : V) => eq old rd checkWrite hit));
+          (read64 w (lit LeafLit0x20) (fun (old : V) => eq old rd checkWrite hit));
+    let record := read64 d (lit 0x8) (fun (src : V) =>
+      read64 src (lit LeafLit0x20) (fun (rd : V) => read64 src (lit LeafLit0x28) (compare rd)));
+    let observe := fun (rd : V) => compare rd z;
+    let notices := read64 d (lit 0x8) (fun (s : V) => read64 s (lit 0xe0) observe);
     let generations := eq tagValue (lit 0xd) (compare b z)
-      (read64 d (lit 0x8) (fun (src : V) =>
-        read64 src (lit 0x20) (fun (rd : V) => read64 src (lit 0x28) (compare rd))));
+      (eq tagValue (lit 0x16) (mount d (lit 0x2) observe) (eq tagValue (lit 0xe) notices record));
     eq b z skip (eq (band m (lit 0x80000000)) z hit generations));
   forall (done : LeafEq V n z -> P (ret z)) (tail : LeafNe V n z -> P more)
     (leaf : LeafNe V desc z -> LeafNe V mask z -> LeafNe V kind (lit 0x8) -> P (probe desc mask kind)),
-  P (JEWl V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ready scan w left)
+  P (JEWl V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ready mount scan w left)
 
 theorem LeafStepChecked : LLS :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -138,40 +157,44 @@ theorem LeafStepChecked : LLS :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (ready : V -> (V -> R) -> R)
+    (mount : V -> V -> (V -> R) -> R)
     (scan : V -> V -> R)
     (desc kind w left mask : V) (P : R -> Prop)
-    (tag : forall (k : V -> R), P (k kind) -> P (read64 desc (lit 0x18) k))
+    (tag : forall (k : V -> R), P (k kind) -> P (read64 desc (lit LeafLit0x18) k))
     (branch : forall (t f : R), (LeafEq V kind (lit 0x8) -> P t) ->
       (LeafNe V kind (lit 0x8) -> P f) -> P (eq kind (lit 0x8) t f))
-    (slot : forall (k : V -> R), P (k desc) -> P (read64 w (lit 0x0) k))
-    (interest : forall (k : V -> R), P (k mask) -> P (read64 w (lit 0x10) k))
+    (slot : forall (k : V -> R), P (k desc) -> P (read64 w (lit LeafLit0x0) k))
+    (interest : forall (k : V -> R), P (k mask) -> P (read64 w (lit LeafLit0x10) k))
     (test : forall (x t0 : V) (t f : R), (LeafEq V x t0 -> P t) ->
       (LeafNe V x t0 -> P f) -> P (eq x t0 t f)) =>
-  let z := lit 0x0;
-  let n := sat left (lit 0x1);
+  let z := lit LeafLit0x0;
+  let n := sat left (lit LeafLit0x1);
   let more := scan (plus w (lit 0x30)) n;
   let skip := eq n z (ret z) more;
   let probe := fun (d m tagValue : V) => ready d (fun (raw : V) =>
     let b := band raw m;
-    let hit := ret (lit 0x1);
+    let hit := ret (lit LeafLit0x1);
     let compare := fun (rd wr : V) =>
         let checkWrite := eq (band b (lit 0x4)) z skip
-          (read64 w (lit 0x28) (fun (old : V) => eq old wr skip hit));
+          (read64 w (lit LeafLit0x28) (fun (old : V) => eq old wr skip hit));
         eq (band b (lit 0x2019)) z checkWrite
-          (read64 w (lit 0x20) (fun (old : V) => eq old rd checkWrite hit));
+          (read64 w (lit LeafLit0x20) (fun (old : V) => eq old rd checkWrite hit));
+    let record := read64 d (lit 0x8) (fun (src : V) =>
+      read64 src (lit LeafLit0x20) (fun (rd : V) => read64 src (lit LeafLit0x28) (compare rd)));
+    let observe := fun (rd : V) => compare rd z;
+    let notices := read64 d (lit 0x8) (fun (s : V) => read64 s (lit 0xe0) observe);
     let generations := eq tagValue (lit 0xd) (compare b z)
-      (read64 d (lit 0x8) (fun (src : V) =>
-        read64 src (lit 0x20) (fun (rd : V) => read64 src (lit 0x28) (compare rd))));
+      (eq tagValue (lit 0x16) (mount d (lit 0x2) observe) (eq tagValue (lit 0xe) notices record));
     eq b z skip (eq (band m (lit 0x80000000)) z hit generations));
   fun (done : LeafEq V n z -> P (ret z)) (tail : LeafNe V n z -> P more)
     (leaf : LeafNe V desc z -> LeafNe V mask z -> LeafNe V kind (lit 0x8) -> P (probe desc mask kind)) =>
   let pass := test n z (ret z) more done tail;
   let guard := fun (d m k : V) => eq k (lit 0x8) skip (probe d m k);
-  let enabled := fun (d m : V) => eq m z skip (read64 d (lit 0x18) (guard d m));
-  let watch := fun (d : V) => eq d z skip (read64 w (lit 0x10) (enabled d));
-  slot watch (test desc z skip (read64 w (lit 0x10) (enabled desc))
+  let enabled := fun (d m : V) => eq m z skip (read64 d (lit LeafLit0x18) (guard d m));
+  let watch := fun (d : V) => eq d z skip (read64 w (lit LeafLit0x10) (enabled d));
+  slot watch (test desc z skip (read64 w (lit LeafLit0x10) (enabled desc))
     (fun (empty : LeafEq V desc z) => pass) (fun (live : LeafNe V desc z) =>
-      interest (enabled desc) (test mask z skip (read64 desc (lit 0x18) (guard desc mask))
+      interest (enabled desc) (test mask z skip (read64 desc (lit LeafLit0x18) (guard desc mask))
         (fun (disabled : LeafEq V mask z) => pass) (fun (armed : LeafNe V mask z) =>
           tag (guard desc mask) (branch skip (probe desc mask kind)
             (fun (nested : LeafEq V kind (lit 0x8)) => pass) (leaf live armed))))))
@@ -188,7 +211,7 @@ def PidLeaf (R : Type) (bad : HandleObs R) (ret : W64 -> HandleObs R) (raw seen 
       (eq x 0x2000 (eq y 0x18 (k 0xd) bad) bad);
   let ready := fun (d : W64) (k : W64 -> HandleObs R) => eq d 0x2000 (k raw) bad;
   JEWl W64 (HandleObs R) (fun (x : W64) => x) ret eq eq first (fun (x y : W64) => 0x0) f f f f f f f
-    deny deny deny deny deny load store store store store ready
+    deny deny deny deny deny load store store store store ready deny
     (fun (x y : W64) => bad) 0x1000 0x1
 
 def PidLeafLaw : Prop := forall (R : Type) (bad : HandleObs R) (ret : W64 -> HandleObs R)

@@ -346,3 +346,143 @@ theorem NlDelivery : LNDS2 :=
                   split v z (bad h) (read32 size z (select h f)) (fun (no : E v z) => fault h hh)
                     (fun (yes : E v z -> NlAbsurd) => capacity v hv yes (select h f) bounded))))))))
       (fun (unsupported : E (band opts (lit 0xffffff9d)) z -> NlAbsurd) => result deny)
+
+def PutExactPlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ckCopy : V -> V -> V -> (V -> R) -> R)
+    (cuserOk : V -> V -> V -> (V -> R) -> R)
+    (h ptr cap width tag data : V) : R :=
+  let z := lit 0x0;
+  let none := ret z;
+  let space := plus width (lit 0x4);
+  let advance := lt cap space (ret cap) (ret space);
+  let tmp := plus h (lit 0x1b8);
+  let emit := fun (n : V) => cuserOk ptr n (lit 0x1) (fun (valid : V) =>
+    eq valid z (ret (wrap z (lit 0xe)))
+      (write64 tmp z n (write64 tmp (lit 0x8) tag (write64 tmp (lit 0x10) data
+        (write32 tmp (lit 0x18) z (ckCopy ptr tmp n (fun (ignored : V) => advance)))))));
+  eq ptr z none (lt cap (lit 0x10) none (lt cap width (emit cap) (emit width)))
+
+
+def PutExactSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ckCopy : V -> V -> V -> (V -> R) -> R)
+    (cuserOk : V -> V -> V -> (V -> R) -> R)
+    (h ptr cap width tag data : V)
+    (S : R -> Prop), S (PutExactPlan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ckCopy cuserOk h ptr cap width tag data) -> S (PPut V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ckCopy cuserOk h ptr cap width tag data)
+
+theorem PutExact : PutExactSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ckCopy : V -> V -> V -> (V -> R) -> R)
+    (cuserOk : V -> V -> V -> (V -> R) -> R)
+    (h ptr cap width tag data : V)
+    (S : R -> Prop) (ok : S (PutExactPlan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ckCopy cuserOk h ptr cap width tag data)) => ok
+
+def ControlExactPlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cnlPut : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (h hdr ptr cap flags : V) : R :=
+  let z := lit 0x0;
+  let fault := ret (wrap z (lit 0xe));
+  let report := fun (n bits : V) => write64 hdr (lit 0x28) n (write32 hdr (lit 0x30) bits (ret z));
+  let short := fun (n : V) => report n (bor flags (lit 0x8));
+  let creds := fun (offset : V) => read64 h (lit 0x1a0) (fun (enabled : V) => eq enabled z (report offset flags)
+    (lt (sat (lit 0xffffffffffffffff) ptr) offset fault
+      (cnlPut h (plus ptr offset) (sat cap offset) (lit 0x1c) (lit 0x200000001) z (fun (n : V) =>
+        lt (lit 0x20) n fault (lt n (lit 0x1c) (short (plus offset n)) (report (plus offset n) flags))))));
+  let packet := fun (group : V) => cnlPut h ptr cap (lit 0x14) (lit 0x30000010e) group (fun (n : V) =>
+    lt (lit 0x18) n fault (lt n (lit 0x14) (short n) (creds n)));
+  read64 h (lit 0x198) (fun (enabled : V) => eq enabled z (creds z)
+    (read32 h (lit 0x30) (fun (protocol : V) => eq protocol (lit 0xf) (packet (lit 0x1)) (packet z))))
+
+
+def ControlExactSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cnlPut : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (h hdr ptr cap flags : V)
+    (S : R -> Prop), S (ControlExactPlan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cnlPut h hdr ptr cap flags) -> S (PControl V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cnlPut h hdr ptr cap flags)
+
+theorem ControlExact : ControlExactSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cnlPut : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (h hdr ptr cap flags : V)
+    (S : R -> Prop) (ok : S (ControlExactPlan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cnlPut h hdr ptr cap flags)) => ok
+
+def DataExactPlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cnlControl : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cnlReceive : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cnlSend : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cuserOk : V -> V -> V -> (V -> R) -> R)
+    (frame desc : V) : R :=
+  let z := lit 0x0;
+  let deny := ret (wrap z (lit 0x5f));
+  let fault := ret (wrap z (lit 0xe));
+  read64 frame (lit 0x70) (fun (nr : V) => read64 frame (lit 0x50) (fun (hdr : V) => read64 frame (lit 0x58) (fun (opts : V) =>
+    let recv := fun (buf n name : V) => cuserOk hdr (lit 0x38) (lit 0x1) (fun (valid : V) => eq valid z fault
+      (read64 desc (lit 0x8) (fun (h : V) => read64 h (lit 0x18) (fun (full : V) =>
+        read64 hdr (lit 0x20) (fun (ptr : V) => read64 hdr (lit 0x28) (fun (cap : V) =>
+          cnlReceive desc buf n opts name (plus hdr (lit 0x8)) (fun (result : V) =>
+            let finish := fun (flags : V) => cnlControl h hdr ptr cap flags (fun (error : V) => eq error z (ret result) (ret error));
+            lt (lit 0xffffffffffffefff) result (ret result) (lt n full (finish (lit 0x20)) (finish z)))))))));
+    let vector := read64 hdr (lit 0x10) (fun (iov : V) => cuserOk iov (lit 0x10) z (fun (ok : V) => eq ok z fault
+      (read64 iov z (fun (buf : V) => read64 iov (lit 0x8) (fun (n : V) => read64 hdr z (fun (name : V) =>
+        eq nr (lit 0x2f) (recv buf n name) (read64 hdr (lit 0x28) (fun (cap : V) => eq cap z
+          (read32 hdr (lit 0x8) (fun (size : V) => cnlSend desc buf n opts name size ret)) deny))))))));
+    let message := cuserOk hdr (lit 0x38) z (fun (ok : V) => eq ok z fault (read64 hdr (lit 0x18) (fun (count : V) =>
+      eq count z (eq nr (lit 0x2f) (read64 hdr z (recv z z)) deny) (eq count (lit 0x1) vector deny))));
+    let plain := read64 frame (lit 0x28) (fun (bits : V) => read64 frame (lit 0x38) (fun (name : V) => read64 frame (lit 0x30) (fun (size : V) =>
+      eq nr (lit 0x2d) (cnlReceive desc hdr opts bits name size ret) (eq nr (lit 0x2c) (cnlSend desc hdr opts bits name size ret) deny))));
+    lt (lit 0x2f) nr deny (lt (lit 0x2d) nr message plain))))
+
+
+def DataExactSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cnlControl : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cnlReceive : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cnlSend : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cuserOk : V -> V -> V -> (V -> R) -> R)
+    (frame desc : V)
+    (S : R -> Prop), S (DataExactPlan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cnlControl cnlReceive cnlSend cuserOk frame desc) -> S (PND2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cnlControl cnlReceive cnlSend cuserOk frame desc)
+
+theorem DataExact : DataExactSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cnlControl : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cnlReceive : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cnlSend : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cuserOk : V -> V -> V -> (V -> R) -> R)
+    (frame desc : V)
+    (S : R -> Prop) (ok : S (DataExactPlan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cnlControl cnlReceive cnlSend cuserOk frame desc)) => ok

@@ -13,7 +13,8 @@ def POC (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (choose : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (reply peer : V -> V -> V -> V -> R)
     (source : V -> V -> V -> V -> V -> R)
-    (udpGet : V -> V -> V -> V -> V -> V -> V -> R) (frame : V) : R :=
+    (udpGet : V -> V -> V -> V -> V -> V -> V -> R)
+    (nlBool : V -> V -> V -> V -> V -> R) (frame : V) : R :=
   let zero := lit 0x0;
   let refuse := fun (code : V) => ret (wrap zero code);
   let low := fun (v : V) => band v (lit 0xffffffff);
@@ -55,11 +56,27 @@ def NlBuffer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     eq ok z (fail (lit 0xe)) (read32 buf z clamp)));
   setting change (read64 cell z send)
 
+def BoolOption (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (wrap : V -> V -> V)
+    (read32 read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R) (send : V -> R)
+    (nr buf n cell one : V) : R :=
+    let zero := lit 0x0;
+    let four := lit 0x4;
+    let refuse := fun (code : V) => ret (wrap zero code);
+    let save := fun (v : V) => write64 cell zero v (ret zero);
+    let change := lt n four (refuse (lit 0x16))
+      (userOk buf four zero (fun (ok : V) =>
+        eq ok zero (refuse (lit 0xe))
+          (read32 buf zero (fun (v : V) => eq v zero (save v) (save one)))));
+    eq nr (lit 0x36) change (read64 cell zero send)
+
 def NlOptions (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R) (plus wrap : V -> V -> V)
     (read32 read64 : V -> V -> (V -> R) -> R)
     (write64 : V -> V -> V -> R -> R)
-    (userOk : V -> V -> V -> (V -> R) -> R) (send : V -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R) (send preference : V -> R)
     (nr sock level opt buf n : V) : R :=
   let z := lit 0x0;
   let four := lit 0x4;
@@ -70,9 +87,15 @@ def NlOptions (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     nr sock off floor buf n;
   let query := eq opt four (send z) (eq opt (lit 0x26) (read32 sock (lit 0x30) send)
     (eq opt (lit 0x3) (read64 sock (lit 0x10) send) (eq opt (lit 0x27) (send (lit 0x10)) bad)));
-  eq level (lit 0x1)
+  let flag := fun (offset : V) =>
+    let cell := plus sock offset;
+    lt n four (setting (write64 cell z z (ret z)) (fail (lit 0x16))) (preference cell);
+  let flags := eq opt (lit 0x3) (flag (lit 0x198))
+    (eq opt (lit 0xc) (flag (lit 0x1a8)) (eq opt (lit 0xb) (flag (lit 0x1b0)) bad));
+  eq level (lit 0x10e) flags (eq level (lit 0x1)
+    (eq opt (lit 0x10) (preference (plus sock (lit 0x1a0)))
     (eq opt (lit 0x7) (buffer (lit 0x20) (lit 0x900))
-    (eq opt (lit 0x8) (buffer (lit 0x28) (lit 0x480)) (setting bad query))) bad
+    (eq opt (lit 0x8) (buffer (lit 0x28) (lit 0x480)) (setting bad query)))) bad)
 
 # This is the inner kind gate of the select continuation.
 def PostOptions (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -98,22 +121,6 @@ def PostOptions (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   eq kind (lit 0x18) (eq level one
     (eq opt (lit 0x10) pass (eq nr (lit 0x36) unknown query)) unknown) legacy
 
-def BoolOption (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R) (wrap : V -> V -> V)
-    (read32 read64 : V -> V -> (V -> R) -> R)
-    (write64 : V -> V -> V -> R -> R)
-    (userOk : V -> V -> V -> (V -> R) -> R) (send : V -> R)
-    (nr buf n cell one : V) : R :=
-    let zero := lit 0x0;
-    let four := lit 0x4;
-    let refuse := fun (code : V) => ret (wrap zero code);
-    let save := fun (v : V) => write64 cell zero v (ret zero);
-    let change := lt n four (refuse (lit 0x16))
-      (userOk buf four zero (fun (ok : V) =>
-        eq ok zero (refuse (lit 0xe))
-          (read32 buf zero (fun (v : V) => eq v zero (save v) (save one)))));
-    eq nr (lit 0x36) change (read64 cell zero send)
-
 def PairSol (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R) (plus wrap : V -> V -> V)
     (read32 read64 : V -> V -> (V -> R) -> R)
@@ -135,6 +142,21 @@ def PairSol (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 # Pairs report false TCP preferences. Boolean setters normalize every
 # nonzero input to one. No read-only query accepts a setter.
 # optionCall / select
+def JOCn (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (owner : (V -> R) -> R)
+    (credentialPid pendingError : V -> (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (choose : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (reply peer : V -> V -> V -> V -> R)
+    (source : V -> V -> V -> V -> V -> R)
+    (udpGet : V -> V -> V -> V -> V -> V -> V -> R)
+    (nlBool : V -> V -> V -> V -> V -> R) (nr cell buf arg n : V) : R :=
+  let send := reply buf arg n;
+  BoolOption V R lit ret eq lt wrap read32 read64 write64 userOk send nr buf n cell (lit 0x1)
+
 def JOCs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -145,7 +167,8 @@ def JOCs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (choose : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (reply peer : V -> V -> V -> V -> R)
     (source : V -> V -> V -> V -> V -> R)
-    (udpGet : V -> V -> V -> V -> V -> V -> V -> R) (nr kind sock level opt buf arg n : V) : R :=
+    (udpGet : V -> V -> V -> V -> V -> V -> V -> R)
+    (nlBool : V -> V -> V -> V -> V -> R) (nr kind sock level opt buf arg n : V) : R :=
   let zero := lit 0x0;
   let one := lit 0x1;
   let four := lit 0x4;
@@ -158,7 +181,7 @@ def JOCs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let preference := fun (offset : V) =>
     let cell := plus sock offset;
     localPair (setting unknown (send zero))
-      (BoolOption V R lit ret eq lt wrap read32 read64 write64 userOk send nr buf n cell one);
+      (nlBool nr cell buf arg n);
   let capacity := send (lit 0x10000);
   let listening := localPair (send zero)
     (read64 sock zero (fun (state : V) => eq state (lit 0x2) (send one) (send zero)));
@@ -180,7 +203,7 @@ def JOCs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq opt (lit 0x9) (preference (lit 0x88)) (setting unknown query));
   let noDelay := stream (family (eq opt one (preference (lit 0x90)) unknown) unsupported) unsupported;
   eq kind (lit 0x19)
-    (NlOptions V R lit ret eq lt plus wrap read32 read64 write64 userOk send nr sock level opt buf n)
+    (NlOptions V R lit ret eq lt plus wrap read32 read64 write64 userOk send (fun (cell : V) => nlBool nr cell buf arg n) nr sock level opt buf n)
     (PostOptions V R lit ret eq lt plus wrap read32 read64 write64 userOk send nr kind sock level opt buf n
     (eq kind (lit 0x10) (udpGet nr sock level opt buf arg n)
     (PairSol V R lit ret eq lt plus wrap read32 read64 write64 userOk send
@@ -199,7 +222,8 @@ def JOCo (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (choose : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (reply peer : V -> V -> V -> V -> R)
     (source : V -> V -> V -> V -> V -> R)
-    (udpGet : V -> V -> V -> V -> V -> V -> V -> R) (buf arg n value : V) : R :=
+    (udpGet : V -> V -> V -> V -> V -> V -> V -> R)
+    (nlBool : V -> V -> V -> V -> V -> R) (buf arg n value : V) : R :=
   let zero := lit 0x0;
   let one := lit 0x1;
   let four := lit 0x4;
@@ -228,7 +252,8 @@ def JOCc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (choose : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (reply peer : V -> V -> V -> V -> R)
     (source : V -> V -> V -> V -> V -> R)
-    (udpGet : V -> V -> V -> V -> V -> V -> V -> R) (buf arg n pid : V) : R :=
+    (udpGet : V -> V -> V -> V -> V -> V -> V -> R)
+    (nlBool : V -> V -> V -> V -> V -> R) (buf arg n pid : V) : R :=
   let zero := lit 0x0;
   let one := lit 0x1;
   let four := lit 0x4;
@@ -268,7 +293,8 @@ def JOCp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (choose : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (reply peer : V -> V -> V -> V -> R)
     (source : V -> V -> V -> V -> V -> R)
-    (udpGet : V -> V -> V -> V -> V -> V -> V -> R) (kind sock buf arg n : V) : R :=
+    (udpGet : V -> V -> V -> V -> V -> V -> V -> R)
+    (nlBool : V -> V -> V -> V -> V -> R) (kind sock buf arg n : V) : R :=
   let send := peer buf arg n;
   eq kind (lit 0x9) (credentialPid sock send)
     (read64 sock (lit 0xb0) (fun (tag : V) =>
@@ -286,7 +312,8 @@ def JOCd (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (choose : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (reply peer : V -> V -> V -> V -> R)
     (source : V -> V -> V -> V -> V -> R)
-    (udpGet : V -> V -> V -> V -> V -> V -> V -> R) (nr sock level opt buf arg n : V) : R :=
+    (udpGet : V -> V -> V -> V -> V -> V -> V -> R)
+    (nlBool : V -> V -> V -> V -> V -> R) (nr sock level opt buf arg n : V) : R :=
   let zero := lit 0x0;
   let unknown := ret (wrap zero (lit 0x5c));
   let send := reply buf arg n;

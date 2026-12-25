@@ -556,6 +556,7 @@ xor %r8d, %r8d""", BOOT_EFFECTS)
 
 GROUP = Path('scripts/xps/GroupEntry.form')
 NOTICE = Path('scripts/xps/NoticeEntry.form')
+NOTICE_ALIASES = (NOTICE.with_name('LockEntry.form'), NOTICE.with_name('TtyEntry.form'))
 NOTICE_EFFECTS = {(64, op): BOOT_EFFECTS[64, op] for op in """call fk_0_observe
 mov %rax, %rdi
 mov $60, %eax
@@ -569,6 +570,11 @@ mov %r8, %r10
 xor %r8d, %r8d
 xor %r9d, %r9d
 ret""".splitlines()}
+
+ROUTE = Path('scripts/xps/RouteEntry.form')
+ROUTE_EFFECTS = NOTICE_EFFECTS.copy()
+del ROUTE_EFFECTS[64, 'xor %r8d, %r8d']
+add(64, 'i', 'mov %r9, %r8', ROUTE_EFFECTS)
 
 DEVICE = Path("scripts/xps/DeviceEntry.form")
 DEVICE_EFFECTS = BOOT_EFFECTS.copy()
@@ -671,7 +677,7 @@ def quote(path, data):
     efi = Path(path) == EFI
     effects = {EFI: EFI_EFFECTS, BOOT: BOOT_EFFECTS, MOUNT: MOUNT_EFFECTS,
                SOCKET: SOCKET_EFFECTS, DEVICE: DEVICE_EFFECTS,
-               NOTICE: NOTICE_EFFECTS, GROUP: NOTICE_EFFECTS,
+               NOTICE: NOTICE_EFFECTS, GROUP: NOTICE_EFFECTS, ROUTE: ROUTE_EFFECTS,
                FORK: FORK_EFFECTS}.get(Path(path), EFFECTS)
     labels, exports, instructions, tags = {}, {}, [], []
     section, bits = '.text', 64  # GNU as initial section
@@ -725,6 +731,8 @@ def quote(path, data):
         raise ValueError(f'{path}: changed notice probe assembly')
     if Path(path) == GROUP and digest != 'a7395522c691a721324b61a928322101ac89432a149147b14e8652a8fa8e09fa':
         raise ValueError(f'{path}: changed group probe assembly')
+    if Path(path) == ROUTE and digest != 'd1c81f6e0fe154b1b9b4c01461ceeb35a680565a43a2e5c03b900b8a3a13917f':
+        raise ValueError(f'{path}: changed route probe assembly')
     return dict(path=str(path), sha256=digest, tape=''.join(tags),
                 exports=exports, labels=labels, instructions=instructions)
 
@@ -772,6 +780,16 @@ def sources(banks):
                 yield path.relative_to(ROOT)
 
 
+def notice_alias(path, data, canonical):
+    # The same exports, PCs, arities and raw instructions are used by
+    # distinct workloads. A changed program must not disappear as an alias.
+    if path not in NOTICE_ALIASES or canonical['path'] != str(NOTICE):
+        raise ValueError('unexpected notice adapter alias')
+    quoted = dict(quote(NOTICE, data), path=str(path))
+    if packed(quoted) != packed(canonical):
+        raise ValueError(f'{path}: different notice adapter authority')
+
+
 def collect(seed):
     rows = []
     with tempfile.TemporaryDirectory() as directory:
@@ -801,10 +819,13 @@ def collect(seed):
         paths.remove(DEVICE)
         paths.remove(NOTICE)
         paths.remove(GROUP)
+        paths.remove(ROUTE)
+        for path in NOTICE_ALIASES:
+            paths.remove(path)
         if banks[-1:] != [FORK]:
             raise ValueError('missing final HostFork entry')
         for index, path in enumerate([*paths, *banks[:-1], EFI, BOOT, MOUNT,
-                                      SOCKET, DEVICE, NOTICE, GROUP, FORK]):
+                                      SOCKET, DEVICE, NOTICE, GROUP, ROUTE, FORK]):
             if path in banks and batch.exists():
                 out = batch / (path.stem + '.s')
             else:
@@ -816,6 +837,12 @@ def collect(seed):
             row = quote(path, out.read_bytes())
             packed(row)
             rows.append(row)
+            if path == NOTICE:
+                for alias in NOTICE_ALIASES:
+                    target = Path(directory) / (alias.stem + '.s')
+                    subprocess.run([compiler, '--assembly', alias, target], cwd=ROOT,
+                                   check=True, stdout=subprocess.DEVNULL)
+                    notice_alias(alias, target.read_bytes(), row)
     if not rows:
         raise ValueError('no raw modules')
     return rows

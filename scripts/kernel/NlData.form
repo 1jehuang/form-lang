@@ -171,8 +171,72 @@ empty:
 return 0
 end
 
+# Only widths 20 and 28. Never copy alignment padding.
+proc nlPut h ptr cap width tag data
+local n space tmp x
+if ptr == 0 goto missing
+if cap < 16 goto missing
+n = width
+if cap >= width goto probe
+n = cap
+probe:
+x = call userOk ptr n 1
+if x == 0 goto fault
+tmp = h + 440
+store64 tmp n
+store64 tmp tag 8
+store64 tmp data 16
+store32 tmp 0 24
+call kCopy ptr tmp n
+space = width + 4
+if cap < space goto partial
+return space
+partial:
+return cap
+missing:
+return 0
+fault:
+x = 0 -% 14
+return x
+end
+
+proc nlControl h hdr ptr cap flags
+local used group x
+used = 0
+x = load64 h 408
+if x == 0 goto cred
+group = 0
+x = load32 h 48
+if x != 15 goto packet
+group = 1
+packet:
+used = call nlPut h ptr cap 20 0x30000010e group
+if used > 24 goto fault
+if used < 20 goto short
+cred:
+x = load64 h 416
+if x == 0 goto report
+x = 0xffffffffffffffff - ptr
+if x < used goto fault
+ptr = ptr + used
+cap = cap - used
+x = call nlPut h ptr cap 28 0x200000001 0
+if x > 32 goto fault
+used = used + x
+if x >= 28 goto report
+short:
+flags = flags | 8
+report:
+store64 hdr used 40
+store32 hdr flags 48
+return 0
+fault:
+x = 0 -% 14
+return x
+end
+
 proc nlData frame desc
-local nr buf n opts name size hdr x
+local nr buf n opts name size hdr x h ptr cap
 nr = load64 frame Frame_rax
 buf = load64 frame Frame_rsi
 n = load64 frame Frame_rdx
@@ -217,16 +281,19 @@ recvmsg:
 x = call userOk hdr 56 1
 if x == 0 goto fault
 size = hdr + 8
-nr = load64 desc 8
-nr = load64 nr 24
+h = load64 desc 8
+nr = load64 h 24
+ptr = load64 hdr 32
+cap = load64 hdr 40
 x = call nlReceive desc buf n opts name size
 if x > 0xffffffffffffefff goto done
-store64 hdr 0 40
-if n < nr goto truncated
-store32 hdr 0 48
-return x
-truncated:
-store32 hdr 32 48
+opts = 0
+if n >= nr goto control
+opts = 32
+control:
+n = call nlControl h hdr ptr cap opts
+if n == 0 goto done
+return n
 done:
 return x
 fault:

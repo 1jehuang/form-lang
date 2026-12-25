@@ -26,6 +26,8 @@ MOUNTS = dict(pid=1, uid=0, **{'mount_' + fs: 0 for fs in MAGIC},
 SOCKETS = dict(pid=1, uid=0, names=1, data=1, reuse=1, path=1, netlink=1, event=1)
 DEVICES = dict(pid=1, uid=0, proc=1, link=1, sys=1, dev=1, shm=1, run=1, cgroup=1, stale=1)
 NOTICES = dict(pid=1, uid=0, signalfd=1, inotify=1)
+ROUTES = dict(pid=1, uid=0, flags=1, strict=1, packet=1, cred=1, short=1,
+              dup=1, nest=1, edge=1, close=1, rearm=1, move=1, delete=1, mount=1)
 TTY = dict(pid=1, uid=0, open=1, legacy=1, extended=1, window=1, bounds=1, null=1)
 LOCKS = dict(pid=1, uid=0, soft=8388608, hard=8388608, mmap=1, badflags=1, onfault=1,
              touch=1, locked=1, unlock=1, unaligned=1, invalidate=1, unlockall=1, munmap=1)
@@ -169,6 +171,10 @@ def devices(data):
     return _records(data, b'DEVICE ', DEVICES)
 
 
+def routes(data):
+    return _records(data, b'ROUTE ', ROUTES)
+
+
 def notices(data):
     return _records(data, b'NOTICE ', NOTICES)
 
@@ -200,6 +206,7 @@ PROBES = {
     'notices': (efi_kernel.notice_observer, ('/tmp',), notices, NOTICES),
     'tty': (efi_kernel.tty_observer, (), tty, TTY),
     'locks': (efi_kernel.lock_observer, (), locks, LOCKS),
+    'routes': (efi_kernel.route_observer, ('/tmp', '/proc', '/run'), routes, ROUTES),
     'groups': (efi_kernel.group_observer, ('/proc', '/sys'), groups, GROUPS),
     'runtime': (efi_kernel.runtime_observer, ('/proc', '/run'), runtime, RUNTIME),
 }

@@ -99,7 +99,7 @@ end
 # shares a single table. The final release detaches epoll registrations
 # before either the description or the channel storage can be reused.
 proc fdDrop desc
-local refs kind
+local refs kind flags node
 refs = load64 desc 32
 refs = refs - 1
 store64 desc refs 32
@@ -107,6 +107,7 @@ if refs != 0 goto done
 call flockDrop desc
 call eventForget desc
 kind = load64 desc 24
+if kind == 0 goto fileRelease
 if kind == 23 goto fifoRelease
 if kind == 22 goto procRelease
 if kind == 20 goto ttyRelease
@@ -127,6 +128,20 @@ if kind == 10 goto clock
 if kind == 9 goto stream
 if kind >= 7 goto event
 call pipeClose desc
+return 0
+# Only the last reference closes the open description. A path handle
+# has no file access, and watchEvent skips anonymous and removed names.
+fileRelease:
+flags = load64 desc 16
+refs = flags & 0x200000
+if refs != 0 goto done
+node = load64 desc
+refs = flags & 3
+if refs == 0 goto readOnly
+call watchEvent node 8
+return 0
+readOnly:
+call watchEvent node 16
 return 0
 fifoRelease:
 call fifoClose desc

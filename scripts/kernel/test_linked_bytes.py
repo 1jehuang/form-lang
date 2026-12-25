@@ -1810,6 +1810,33 @@ int main(void) {
         emit('ArchFlow_bslcRef',
              ('BindSlice', 'p = call bgChar p 99', 'p = call bgChar p 98'))
 
+    def test_batch_geometry(self):
+        # The array bounds are part of each pinned implementation. The
+        # argument table has a leading word, the two row tables a zero row.
+        for module, name, size in (
+                ('BindArguments', 'bkaData', 8 + 10 * 320 * 8),
+                ('BindArguments', 'bkaPairs', 161 * 16),
+                ('BindExports', 'bkeRanges', 162 * 16),
+                ('BindPorts', 'bptTable', 13 * 320 * 24),
+                ('BindCover', 'bphSectors', 321 * 48),
+                ('BindLenses', 'bvtPanels', 321 * 16),
+                ('BindReceipts', 'bxSource', 1048576)):
+            source = (CHECK.parent / (module + '.form')).read_text().splitlines()
+            self.assertIn(f'space {name} {size}', source)
+        self.assertLessEqual(900000 + 321 * 16 + (1 + 2 * 320) * 8, 1048576)
+        port = self.admitted_binder(self.proof_order('BindPorts'),
+                                    ['ArchFlow_bptSlot', 'bbSlot', 'bbScratch'])
+        port('bbSlot', ('BindPorts', 'n = n * 320', 'n = n * 319'),
+             ('BindPortsFlow', 'mul v_n4 (lit 0x140)', 'mul v_n4 (lit 0x13f)'))
+        # Two odd classes require 161 groups for 320 panels.
+        join = self.admitted_binder(self.proof_order('BindJoin'), ['ArchFlow_bindJoin'])
+        join('ArchFlow_bindJoin', ('BindJoin', 'total > 161', 'total > 162'))
+        seq = self.admitted_binder(self.proof_order('BindSequence'),
+                                   ['ArchFlow_bsqIndex', 'ArchFlow_bsqIndex_next'])
+        seq('ArchFlow_bsqIndex', ('BindSequence', 'vec = tab + 5136', 'vec = tab + 5135'))
+        seq('ArchFlow_bsqIndex_next',
+            ('BindSequence', 'if a != needed goto bad', 'if a < needed goto bad'))
+
     def test_panel_publication(self):
         trial = self.admitted_binder(self.proof_order('BindPublish'),
                                      ['ArchLaw_bpBound', 'ArchFlow_bpRow_normal'])
@@ -1817,14 +1844,14 @@ int main(void) {
         # Raising the charged limit instead overflowed a joined proof job.
         trial('ArchFlow_bpRow_normal', ('BindPublish', 'size <= 122880 goto write',
                                        'size <= 125200 goto write'))
-        trial('ArchFlow_bpRow_normal', ('BindPublish', 'size > 105500 goto flush',
+        trial('ArchFlow_bpRow_normal', ('BindPublish', 'size > 103800 goto flush',
                                        'size > 108544 goto flush'))
 
         def change(old, new, plan, replacement):
             trial('bpBound', ('BindPublish', old, new), ('BindPanelFlow', plan, replacement))
 
-        change('if part > 256 goto bad', 'if part > 257 goto bad',
-               'lt (lit 0x100) (plus part5', 'lt (lit 0x101) (plus part5')
+        change('if part > 320 goto bad', 'if part > 321 goto bad',
+               'lt (lit 0x140) (plus part5', 'lt (lit 0x141) (plus part5')
         for tag, length, reply, after in (
                 ('bpMarks', 'size9 bpIndex', 'ok15', 'base = addr bpPart'),
                 ('bpRows', 'out2 bpPart', 'ok22', 'name = addr bpCells'),

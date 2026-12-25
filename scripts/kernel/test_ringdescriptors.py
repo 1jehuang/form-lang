@@ -1,14 +1,11 @@
 """Compare ring description lifetime and refusal paths with Linux."""
 import os
 from pathlib import Path
-import re
-import shutil
 import subprocess
 import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-FORM = HERE.parents[1] / 'form'
 KERNEL = HERE.parents[1] / '.lake/serverless/form-kernel'
 PROBE = r'''
 #define _GNU_SOURCE
@@ -78,56 +75,28 @@ class RingDescriptors(unittest.TestCase):
 
 
     def test_repinned_rings(self):
+        from test_machine import FormArchitecture
+
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
-            root = Path(tmp)
-            for file in HERE.glob('*.form'):
-                shutil.copyfile(file, root / file.name)
-            profile = root / 'Architecture.form'
-            pinned = profile.read_bytes()
-            frame = root / 'frame'
-
-            def check():
-                # The unchanged Fd proof can exceed 30 s under load. Keep the
-                # same host timeout as the other descriptor mutation tests.
-                return subprocess.run([FORM, '--proof-frame', 'Fd.form', frame],
-                                      cwd=root, capture_output=True, timeout=600)
-
-            valid = check()
-            self.assertEqual(valid.returncode, 0, valid.stderr)
-            good = frame.read_bytes()
-            self.assertTrue(good)
-            for declaration, flow, source, plan in (
-                ('HandleCloseChecked', 'SlotFlow', 'kind == 19 goto ringRelease',
+            self.cwd = Path(tmp)
+            self.healthy_outputs = {}
+            for module, law, flow, source, plan in (
+                ('Fd', 'HandleCloseChecked', 'SlotFlow', 'kind == 19 goto ringRelease',
                  'eq kind (lit 0x13) (ringClose d finish)'),
-                ('HandleTransferChecked', 'FileIOFlow', 'kind != 19 goto ordinaryIO',
+                ('Device', 'HandleTransferChecked', 'FileIOFlow', 'kind != 19 goto ordinaryIO',
                  'eq kind (lit 0x13)\n      (lt pos'),
             ):
-                with self.subTest(law=declaration):
-                    profile.write_bytes(pinned)
+                with self.subTest(law=law):
+                    baseline = FormArchitecture._valid_frame(self, module)
                     for name, before, after in (
-                        ('Fd', source, source.replace('19', '20')),
+                        (module, source, source.replace('19', '20')),
                         (flow, plan, plan.replace('0x13', '0x14')),
                     ):
-                        file = HERE / (name + '.form')
-                        text = file.read_text()
+                        path = self.cwd / (name + '.form')
+                        text = path.read_text()
                         self.assertEqual(text.count(before), 1)
-                        (root / file.name).write_text(text.replace(before, after))
-                    stale = check()
-                    self.assertEqual(stale.returncode, 1)
-                    digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n',
-                                          stale.stderr)
-                    self.assertIsNotNone(digest, stale.stderr)
-                    self.assertEqual(frame.read_bytes(), good)
-                    updated, count = re.subn(rb'(?m)^module Fd [0-9a-f]{64}$',
-                                             b'module Fd ' + digest[1], pinned)
-                    self.assertEqual(count, 1)
-                    profile.write_bytes(updated)
-                    rejected = check()
-                    self.assertEqual(rejected.returncode, 1, rejected.stderr)
-                    expected = f'declaration {declaration} failed type checking\n'.encode()
-                    self.assertEqual(rejected.stderr, expected)
-                    self.assertEqual(frame.read_bytes(), good)
-                    shutil.copyfile(HERE / (flow + '.form'), root / (flow + '.form'))
+                        path.write_text(text.replace(before, after))
+                    FormArchitecture._assert_repinned_rejected(self, baseline, law.encode())
 
 
 if __name__ == '__main__':

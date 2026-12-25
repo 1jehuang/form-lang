@@ -192,6 +192,11 @@ class NlReply(unittest.TestCase):
         # independent law to distinguish them. Also exercise exact flow alone.
         cases = [
             ('ArchFlow_nlPublish', b'0x10049', b'0x10048', None, None),
+            ('ArchFlow_nlReject', b'store32 p 0xffffffea 16', b'store32 p 0xffffffeb 16', None, None),
+            ('NlrVerdictChecked', b'load64 h 424', b'load64 h 432',
+             b'read64 h (lit 0x1a8)', b'read64 h (lit 0x1b0)'),
+            ('NlrErrorChecked', b'store64 h len 24', b'store64 h len 32',
+             b'write64 h (lit 0x18) len', b'write64 h (lit 0x20) len'),
             ('NlrQueryChecked', b'count > 256', b'count > 257',
              b'(lit 0x100) count', b'(lit 0x101) count'),
             ('NlrQueryChecked', b'userOk buf count 0', b'userOk buf count 1',

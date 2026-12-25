@@ -1,0 +1,239 @@
+import WatchPlans
+system implements RouteContract
+space watchEvent 12
+space watchData 128
+string watchDir "/tmp"
+string watchOld "/tmp/fw"
+string watchNew "/tmp/fr"
+string watchProc "/proc"
+string watchRun "/run"
+string procKind "proc"
+string runKind "tmpfs"
+string mountFile "/proc/self/mountinfo"
+string dupKey "ROUTE dup="
+string nestKey "ROUTE nest="
+string edgeKey "ROUTE edge="
+string closeKey "ROUTE close="
+string rearmKey "ROUTE rearm="
+string moveKey "ROUTE move="
+string deleteKey "ROUTE delete="
+string mountKey "ROUTE mount="
+
+proc watchPoll fd mask
+local ep p r
+ep = call raw 291 0 0 0 0 0
+p = addr watchEvent
+store32 p mask
+p = p + 4
+store64 p fd
+p = addr watchEvent
+r = call raw 233 ep 1 fd p 0
+if r != 0 goto bad
+return ep
+bad:
+return 2147483648
+end
+
+proc watchReady ep fd mask
+local p r
+p = addr watchEvent
+r = call raw 232 ep p 1 0 0
+if r != 1 goto bad
+r = load32 p
+if r != mask goto bad
+p = p + 4
+r = load64 p
+if r != fd goto bad
+return 1
+bad:
+return 0
+end
+
+proc watchQuiet ep
+local p r
+p = addr watchEvent
+r = call raw 232 ep p 1 0 0
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc watchEdge ep fd
+local r
+r = call watchReady ep fd 1
+if r != 1 goto bad
+r = call watchQuiet ep
+return r
+bad:
+return 0
+end
+
+proc watchDup fd ep wd
+local path f d r p
+if wd > 2147483647 goto bad
+path = addr watchOld
+f = call raw 2 path 193 384 0 0
+d = call raw 32 f 0 0 0 0
+if d > 2147483647 goto bad
+r = call raw 3 f 0 0 0 0
+if r != 0 goto bad
+r = call watchQuiet ep
+if r != 1 goto bad
+p = addr watchData
+r = call raw 0 fd p 128 0 0
+if r != 18446744073709551605 goto bad
+r = call raw 3 d 0 0 0 0
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc watchName p wd mask cookie name
+local v
+v = load32 p
+if v != wd goto bad
+p = p + 4
+v = load32 p
+if v != mask goto bad
+p = p + 4
+v = load32 p
+if v != cookie goto bad
+p = p + 4
+v = load32 p
+if v != 16 goto bad
+p = p + 4
+v = load64 p
+if v != name goto bad
+p = p + 8
+v = load64 p
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc watchSingle fd wd mask name
+local p r
+p = addr watchData
+r = call raw 0 fd p 128 0 0
+if r != 32 goto bad
+r = call watchName p wd mask 0 name
+return r
+bad:
+return 0
+end
+
+proc watchMove fd wd direct
+local p q c r
+if direct > 2147483647 goto bad
+if direct == wd goto bad
+p = addr watchData
+r = call raw 0 fd p 128 0 0
+if r != 80 goto bad
+q = p + 8
+c = load32 q
+if c == 0 goto bad
+r = call watchName p wd 64 c 30566
+if r != 1 goto bad
+p = p + 32
+r = call watchName p wd 128 c 29286
+if r != 1 goto bad
+p = p + 32
+r = load32 p
+if r != direct goto bad
+p = p + 4
+r = load32 p
+if r != 2048 goto bad
+p = p + 4
+r = load64 p
+if r != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc watchDelete fd wd direct path
+local p r
+r = call raw 255 fd direct 0 0 0
+if r != 0 goto bad
+p = addr watchData
+r = call raw 0 fd p 128 0 0
+if r != 16 goto bad
+r = load32 p
+if r != direct goto bad
+p = p + 4
+r = load32 p
+if r != 32768 goto bad
+p = p + 4
+r = load64 p
+if r != 0 goto bad
+r = call raw 87 path 0 0 0 0
+if r != 0 goto bad
+r = call watchSingle fd wd 512 29286
+return r
+bad:
+return 0
+end
+
+proc watchMount
+local kind path fd ep r
+kind = addr procKind
+path = addr watchProc
+r = call raw 165 kind path kind 0 0
+if r != 0 goto bad
+path = addr mountFile
+fd = call raw 2 path 0 0 0 0
+ep = call watchPoll fd 2147483650
+r = call watchQuiet ep
+if r != 1 goto bad
+kind = addr runKind
+path = addr watchRun
+r = call raw 165 kind path kind 0 0
+if r != 0 goto bad
+r = call watchReady ep fd 10
+if r != 1 goto bad
+r = call watchQuiet ep
+return r
+bad:
+return 0
+end
+
+proc watch
+local fd path wd ep outer key v r old new direct moved
+fd = call raw 294 2048 0 0 0 0
+path = addr watchDir
+wd = call raw 254 fd path 16777928 0 0
+ep = call watchPoll fd 2147483649
+outer = call watchPoll ep 1
+v = call watchDup fd ep wd
+key = addr dupKey
+r = call record key v
+v = call watchReady outer ep 1
+key = addr nestKey
+r = call record key v
+v = call watchEdge ep fd
+key = addr edgeKey
+r = call record key v
+v = call watchSingle fd wd 8 30566
+key = addr closeKey
+r = call record key v
+old = addr watchOld
+new = addr watchNew
+direct = call raw 254 fd old 2048 0 0
+moved = call raw 82 old new 0 0 0
+v = call watchEdge ep fd
+key = addr rearmKey
+r = call record key v
+v = call watchMove fd wd direct
+key = addr moveKey
+r = call record key v
+v = call watchDelete fd wd direct new
+key = addr deleteKey
+r = call record key v
+v = call watchMount
+key = addr mountKey
+r = call record key v
+return 0
+end

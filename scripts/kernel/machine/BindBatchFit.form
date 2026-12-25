@@ -1,0 +1,115 @@
+import BindPortsFlow
+# Exact byte extents as iteration counts. For any origin and byte step,
+# two descriptions reach the same end. Count full 64-byte blocks first
+# so that a large space does not require normalising a MiB of successors.
+def bbTwice (V : Type) (f : V -> V) (x : V) : V := f (f x)
+def bbFive (V : Type) (f : V -> V) (x : V) : V := f (f (f (f (f x))))
+def bbTen (V : Type) (f : V -> V) : V -> V := bbTwice V (bbFive V f)
+def bbEight (V : Type) (f : V -> V) : V -> V := bbTwice V (bbTwice V (bbTwice V f))
+def bbCap (V : Type) (f : V -> V) : V -> V := bbFive V (bbEight V (bbEight V f))
+def bbEnd (V : Type) (a b : V) : Prop := forall (P : V -> Prop), P a -> P b
+
+# One unused row, then 320 panel or sector rows. Step by a whole row.
+theorem bbRows (V : Type) (row : V -> V) (x : V) :
+    bbEnd V (bbCap V row (row x)) (row (bbCap V row x)) :=
+  fun (P : V -> Prop) (p : P (bbCap V row (row x))) => p
+
+# Sector IDs 271..590 lie between the last bundle (261) and review (597).
+theorem bbRoles (V : Type) (s : V -> V) (x : V) :
+    bbEnd V (bbCap V s (bbTen V (bbTen V (bbTwice V s)) (bbTen V (bbFive V s) (bbTen V (bbTwice V s) x))))
+      (bbTen V (bbTen V (bbFive V s)) (bbTen V (fun (y : V) => s (bbEight V s y)) x)) :=
+  fun (P : V -> Prop) (p : P (bbTen V (bbTen V (bbFive V s)) (bbTen V (fun (y : V) => s (bbEight V s y)) x))) => p
+
+# The shared tag vector reserves one calls cell plus two per sector.
+# The directory occupies 321 pairs of cells: one cell more than the vector.
+theorem bbTags (V : Type) (cell : V -> V) (x : V) :
+    bbEnd V (bbCap V (bbTwice V cell) (bbTwice V cell x))
+      (cell (cell (bbCap V cell (bbCap V cell x)))) :=
+  fun (P : V -> Prop) (p : P (cell (cell (bbCap V cell (bbCap V cell x))))) => p
+
+# Units below are 64-byte blocks. For stride w, 320 records take
+# five groups of w blocks. Residual bytes are the reserved slot at zero.
+def bbThree (V : Type) (s : V -> V) (x : V) : V := s (s (s x))
+def bbFour (V : Type) (s : V -> V) : V -> V := bbTwice V (bbTwice V s)
+def bbDozen (V : Type) (s : V -> V) : V -> V := bbThree V (bbFour V s)
+def bbThirteen (V : Type) (s : V -> V) (x : V) : V := s (bbDozen V s x)
+def bbHundred (V : Type) (s : V -> V) : V -> V := bbTen V (bbTen V s)
+def bbExtent (V : Type) (s : V -> V) (x : V) (a b c : (V -> V) -> V -> V) : V :=
+  a (bbHundred V s) (b (bbTen V s) (c s x))
+
+# 13 * 320 * 24 = 1560 blocks = 99840 bytes.
+theorem bbPorts (V : Type) (s : V -> V) (x : V) :
+    bbEnd V (bbThirteen V (bbFive V (bbThree V (bbEight V s))) x)
+      (bbExtent V s x (fun (f : V -> V) => bbThree V (bbFive V f))
+        (fun (f : V -> V) => bbTwice V (bbThree V f)) (fun (f : V -> V) (y : V) => y)) :=
+  fun (P : V -> Prop) (p : P (bbThirteen V (bbFive V (bbThree V (bbEight V s))) x)) => p
+
+# Ten columns of at most 320 words, plus one leading word:
+# 400 blocks + 8 = 25608. The fixed focus column uses only 16 entries.
+theorem bbArgs (V : Type) (s : V -> V) (x : V) :
+    bbEnd V (bbTen V (bbFive V (bbEight V s)) x) (bbFour V (bbHundred V s) x) :=
+  fun (P : V -> Prop) (p : P (bbFour V (bbHundred V s) x)) => p
+
+# 320 * 16 => 80 blocks (+16 = 5136). Three such rows per sector
+# yield 240 blocks (+48 = 15408). The tag vector is 80 blocks + 8.
+theorem bbPanelBlocks (V : Type) (s : V -> V) (x : V) :
+    bbEnd V (bbFive V (bbTwice V (bbEight V s)) x) (bbEight V (bbTen V s) x) :=
+  fun (P : V -> Prop) (p : P (bbEight V (bbTen V s) x)) => p
+
+theorem bbSectorBlocks (V : Type) (s : V -> V) (x : V) :
+    bbEnd V (bbFive V (bbThree V (bbTwice V (bbEight V s))) x)
+      (bbTwice V (bbHundred V s) (bbFour V (bbTen V s) x)) :=
+  fun (P : V -> Prop) (p : P (bbTwice V (bbHundred V s) (bbFour V (bbTen V s) x))) => p
+
+# Starting at 900000 = 14062 blocks + 32, add 80 blocks + 16
+# and 80 blocks + 8. The spare 8 bytes finish the block. Of 16384
+# blocks, 2161 more remain unused: 138312 bytes total headroom.
+# Cancel 14000 blocks on both sides. 62 + 80 + 80 + 1 + 2161 = 2384.
+theorem bbScratch (V : Type) (s : V -> V) (x : V) :
+    bbEnd V
+      (bbExtent V s (bbEight V (bbTen V s) (bbEight V (bbTen V s)
+        (s (bbExtent V s x (fun (f : V -> V) (y : V) => f (bbTwice V (bbTen V f) y))
+          (fun (f : V -> V) => bbTwice V (bbThree V f)) (fun (f : V -> V) => f)))))
+        (fun (f : V -> V) (y : V) => y) (fun (f : V -> V) => bbTwice V (bbThree V f)) (bbTwice V))
+      (bbExtent V s x (fun (f : V -> V) (y : V) => bbThree V f (bbTwice V (bbTen V f) y)) (bbEight V) (bbFour V)) :=
+  fun (P : V -> Prop) (p : P (bbExtent V s x (fun (f : V -> V) (y : V) => bbThree V f (bbTwice V (bbTen V f) y)) (bbEight V) (bbFour V))) => p
+
+# A successful dispatch on the actual port plan has a bounded kind,
+# a bounded index and exactly the row-major 24-byte slot address.
+theorem bbSlot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base k i : V) (ok : R -> Prop) (le : V -> V -> Prop)
+    (guard : forall (a b : V) (r : R) (P : Prop), (le b a -> ok r -> P) ->
+      ok (lt a b (ret (lit 0x0)) r) -> P)
+    (P : Prop) (use : le (lit 0x1) k -> le k (lit 0xd) -> le (lit 0x1) i -> le i (lit 0x140) ->
+      ok (ret (plus base (mul (sat (plus (mul (sat k (lit 0x1)) (lit 0x140)) i) (lit 0x1)) (lit 0x18)))) -> P) :
+    ok (Plan_bptSlot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 base k i) -> P :=
+  let one := lit 0x1;
+  let cap := lit 0x140;
+  let bad := ret (lit 0x0);
+  let slot := ret (plus base (mul (sat (plus (mul (sat k one) cap) i) one) (lit 0x18)));
+  let hi := lt cap i bad slot;
+  let lo := lt i one bad hi;
+  guard k one (lt (lit 0xd) k bad lo) P (fun (a : le one k) =>
+    guard (lit 0xd) k lo P (fun (b : le k (lit 0xd)) =>
+      guard i one hi P (fun (c : le one i) => guard cap i slot P (use a b c))))
+
+# bindGroups packs the two classes independently in pairs. Padding
+# each odd class once therefore needs at most 322 slots, or 161 pairs.
+# One extra pair-sized record is reserved at index zero in bkeRanges.
+def bbPairs (V : Type) (s : V -> V) (x : V) : V :=
+  bbHundred V s (bbTen V (bbTwice V (bbThree V s)) (s x))
+
+theorem bbPairRoom (V : Type) (s : V -> V) (x : V) :
+    bbEnd V (bbPairs V (bbTwice V s) x) (s (s (bbCap V s x))) :=
+  fun (P : V -> Prop) (p : P (s (s (bbCap V s x)))) => p
+
+# 100 + 161 + 9 = 270. No bundle role can be a sector role.
+theorem bbBundleGap (V : Type) (s : V -> V) (x : V) :
+    bbEnd V (bbHundred V s (bbPairs V s (s (bbEight V s x))))
+      (bbHundred V (bbTwice V s) (bbTen V (bbFive V s) (bbTen V (bbTwice V s) x))) :=
+  fun (P : V -> Prop) (p : P (bbHundred V s (bbPairs V s (s (bbEight V s x))))) => p

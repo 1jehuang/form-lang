@@ -6,6 +6,7 @@ system implements Architecture
 # eight (stable node, wd, filter) at +32 and eight 272-byte records at
 # +256. The eighth record is reserved for IN_Q_OVERFLOW. Cleared on reuse.
 space notifyPool 15360
+space moveSeq 8
 
 proc watchReady desc
 local s n
@@ -100,7 +101,7 @@ rc = mask & 0x30000000
 if rc == 0x30000000 goto invalid
 rc = mask & 0x40fff000
 if rc != 0 goto invalid
-rc = mask & 0x0e0008f8
+rc = mask & 0x0e000020
 if rc != 0 goto unsupported
 node = call fsPath 0xffffff9c path 0
 if node == 0 goto pathError
@@ -233,16 +234,42 @@ return 0
 end
 
 proc watchEvent node mask
-local s stop tmp
+local tmp
 if node == 0 goto done
 tmp = load64 node
 if tmp == 0 goto done
+call watchWalk node mask tmp
+done:
+return 0
+end
+
+# Serialized, after commit. Linux fsnotify_move orders the parent pair
+# before MOVE_SELF. inotify strips ISDIR for the latter. Carry cookie
+# above mask so replacement by overflow or ignored clears it too.
+proc watchMove node old
+local seq c path event
+seq = addr moveSeq
+c = load32 seq
+c = c % 0xffffffff
+c = c + 1
+store32 seq c
+c = c << 32
+event = c | 64
+call watchWalk node event old
+path = load64 node
+event = c | 128
+call watchWalk node event path
+return 0
+end
+
+proc watchWalk node mask path
+local s stop tmp
 s = addr notifyPool
 stop = s + 15360
 scan:
 tmp = load64 s
 if tmp == 0 goto next
-call watchDispatch s node mask
+call watchDispatch s node mask path
 next:
 s = s + 2560
 if s < stop goto scan
@@ -250,7 +277,7 @@ done:
 return 0
 end
 
-proc watchDispatch s node mask
+proc watchDispatch s node mask path
 local p stop other name event direct
 # Linux queues parent notifications before inode notifications even when
 # the inode watch was attached later and occupies an earlier slot.
@@ -262,8 +289,7 @@ other = load64 p
 if other == 0 goto next
 if other == node goto defer
 other = load64 other
-name = load64 node
-name = call watchChild other name
+name = call watchChild other path
 if name == 0 goto next
 event = mask
 other = load64 node 32
@@ -279,11 +305,18 @@ next:
 p = p + 24
 if p < stop goto scan
 if direct == 0 goto done
+other = mask & 64
+if other != 0 goto done
+other = mask & 128
+if other != 0 goto moved
 if mask == 512 goto deleted
 other = load64 node 32
 other = other & 0xf000
 if other != 0x4000 goto send
 mask = mask | 0x40000000
+goto send
+moved:
+mask = 2048
 goto send
 deleted:
 mask = 1024
@@ -327,6 +360,8 @@ admitted:
 tail = load64 s 16
 tail = tail + n
 if n == 0 goto append
+tmp = event & 0x88c0
+if tmp != 0 goto capacity
 tmp = tail - 1
 p = call watchSlot s tmp
 tmp = load32 p
@@ -352,6 +387,10 @@ p = call watchSlot s tail
 call watchPack p wd event name
 n = n + 1
 store64 s n 24
+# Read generation for edge-triggered consumers.
+tmp = load64 s 224
+tmp = tmp + 1
+store64 s tmp 224
 done:
 return 0
 end
@@ -373,7 +412,7 @@ wd = 0xffffffff
 event = 16384
 header:
 store32 p wd
-store32 p event 4
+store64 p event 4
 return 0
 end
 

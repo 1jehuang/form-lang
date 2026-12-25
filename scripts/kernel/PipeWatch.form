@@ -22,7 +22,8 @@ def PipeWatchLaw : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (nest : V -> V -> (V -> R) -> R) (entry : V -> (V -> R) -> R) (valid : V -> V -> V -> (V -> R) -> R)
+    (nest : V -> V -> (V -> R) -> R) (entry : V -> (V -> R) -> R)
+    (mount : V -> V -> (V -> R) -> R) (valid : V -> V -> V -> (V -> R) -> R)
     (search : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (setup : V -> V -> V -> V -> V -> R)
     (fd arg desc w mask token : V) (P : R -> Prop)
@@ -37,7 +38,7 @@ def PipeWatchLaw : Prop :=
     (ready : P (PipeWatchEffect V R lit ret wrap bor read64 store fd desc w mask token))
     (Goal : Prop),
   let watch := fun (kind : V) => JEC2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 read64 write8 write16 write32 store nest entry valid search setup fd arg desc kind w;
+    quot rem read8 read16 read32 read64 write8 write16 write32 store nest entry mount valid search setup fd arg desc kind w;
   (P (watch (lit 0x5)) -> P (watch (lit 0x6)) -> Goal) -> Goal
 
 theorem PipeWatchChecked : PipeWatchLaw :=
@@ -46,7 +47,8 @@ theorem PipeWatchChecked : PipeWatchLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (nest : V -> V -> (V -> R) -> R) (entry : V -> (V -> R) -> R) (valid : V -> V -> V -> (V -> R) -> R)
+    (nest : V -> V -> (V -> R) -> R) (entry : V -> (V -> R) -> R)
+    (mount : V -> V -> (V -> R) -> R) (valid : V -> V -> V -> (V -> R) -> R)
     (search : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (setup : V -> V -> V -> V -> V -> R)
     (fd arg desc w mask token : V) (P : R -> Prop)
@@ -61,7 +63,7 @@ theorem PipeWatchChecked : PipeWatchLaw :=
     (ready : P (PipeWatchEffect V R lit ret wrap bor read64 store fd desc w mask token))
     (Goal : Prop) =>
   let watch := fun (kind : V) => JEC2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 read64 write8 write16 write32 store nest entry valid search setup fd arg desc kind w;
+    quot rem read8 read16 read32 read64 write8 write16 write32 store nest entry mount valid search setup fd arg desc kind w;
   let z := lit 0x0;
   let reader := lit 0x5;
   let writer := lit 0x6;
@@ -72,7 +74,10 @@ theorem PipeWatchChecked : PipeWatchLaw :=
   let effect := PipeWatchEffect V R lit ret wrap bor read64 store fd desc w;
   let dispatch := fun (m t : V) =>
     let pid := store w (lit 0x20) z (store w (lit 0x28) z (save m t));
-    fun (k : V) => eq k (lit 0xd) pid invalid;
+    let arm := fun (g : V) => store w (lit 0x20) (wrap g (lit 0x1)) (store w (lit 0x28) z (save m t));
+    let notices := read64 desc (lit 0x8) (fun (s : V) => read64 s (lit 0xe0) arm);
+    let tables := mount desc (lit 0x2) (fun (g : V) => eq g z invalid (arm g));
+    fun (k : V) => eq k (lit 0xd) pid (eq k (lit 0xe) notices (eq k (lit 0x16) tables invalid));
   let other := fun (m t k : V) (r : R) => eq k (lit 0x7) r (dispatch m t k);
   let send := fun (m t k : V) (r : R) => eq k writer r (other m t k r);
   let pipe := fun (m t k : V) (r : R) => eq k reader r (send m t k r);
@@ -105,7 +110,7 @@ def PidScan (R : Type) (bad : HandleObs R) (ret : W64 -> HandleObs R) (emit : W6
       (eq x 0x2000 (eq y 0x18 (k 0xd) bad) bad);
   let ready := fun (d : W64) (k : W64 -> HandleObs R) => eq d 0x2000 (k raw) bad;
   JESl W64 (HandleObs R) (fun (x : W64) => x) ret eq eq first (fun (x y : W64) => 0x0) f f f f f f f
-    deny deny deny deny deny load store store store store ready
+    deny deny deny deny deny load store store store store ready deny
     (fun (x y z : W64) (k : W64 -> HandleObs R) => bad)
     (fun (a b c d e g h i j : W64) => bad)
     (fun (a b c d e g h rg wg w m bits : W64) => emit rg wg bits)
@@ -132,7 +137,7 @@ def PidArm (R : Type) (bad : HandleObs R) (ret : W64 -> HandleObs R)
   JEC2s W64 (HandleObs R) (fun (x : W64) => x) ret eq eq f f f f f wOr f f f
     deny deny deny deny (fun (x y : W64) (k : W64 -> HandleObs R) => eq x 0x3000 (eq y 0x0 (k 0x80000001) bad) bad)
     (fun (x y : W64) (k : W64 -> HandleObs R) => eq x 0x3000 (eq y 0x4 (k 0x55) bad) bad)
-    store store store put deny (fun (x : W64) (k : W64 -> HandleObs R) => bad)
+    store store store put deny (fun (x : W64) (k : W64 -> HandleObs R) => bad) deny
     (fun (x y z : W64) (k : W64 -> HandleObs R) => k 0x1)
     (fun (a b c d e g h i : W64) => bad) (fun (a b c d e : W64) => bad)
     0x3 0x3000 0x2000 0xd 0x1000

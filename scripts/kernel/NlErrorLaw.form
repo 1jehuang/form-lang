@@ -1,0 +1,157 @@
+import NlReplyObserver
+
+# All possible extended-ack modes, ports and diagnostic selections.
+# Packet writes only on the payload base. The only metadata rule allowed
+# by each observer is the two final ordered stores, no deferred packet,
+# then the matching plain or extended datagram length. No arbitrary field
+# rule for the socket header itself.
+def LNrError : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (E N R32 R64 : V -> V -> Prop) (h seq reason port mode : V)
+    (W32 W64Store : V -> V -> V -> Prop -> Prop) (finish : V -> Prop),
+  let z := lit NlrW0x0;
+  let p := plus h (lit 0x40);
+  let send := fun (length : V) => W64Store h (lit 0x38) z (W64Store h (lit 0x18) length (finish z));
+  forall (getPort : R32 h (lit NlrW0x8)) (getMode : R64 h (lit 0x1b0))
+    (packet32 : forall (off val : V) (A : Prop), A -> W32 p off val A)
+    (packet64 : forall (off val : V) (A : Prop), A -> W64Store p off val A)
+    (brief : E mode z -> send (lit NlrW0x14))
+    (detail : N mode z -> send (lit 0x38)),
+  PNrError V (NlrPred V) lit (fun (value state : V) => finish value)
+    (nlrBranch V E N) (nlrBranch V E N)
+    plus plus plus plus plus plus plus plus plus
+    (nlrStop V) (nlrStop V) (nlrStop V) (nlrStop V)
+    (fun (x y : V) (k : V -> NlrPred V) (i : V) => NlrBoth (R32 x y) (k port i))
+    (fun (x y : V) (k : V -> NlrPred V) (i : V) => NlrBoth (R64 x y) (k mode i))
+    (nlrDeny V) (nlrDeny V)
+    (fun (x y v : V) (k : NlrPred V) (i : V) => W32 x y v (k i))
+    (fun (x y v : V) (k : NlrPred V) (i : V) => W64Store x y v (k i))
+    h seq reason h
+
+theorem NlrErrorChecked : LNrError :=
+  fun (V : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (E N R32 R64 : V -> V -> Prop) (h seq reason port mode : V)
+    (W32 W64Store : V -> V -> V -> Prop -> Prop) (finish : V -> Prop) =>
+  let z := lit NlrW0x0;
+  let p := plus h (lit 0x40);
+  let send := fun (length : V) => W64Store h (lit 0x38) z (W64Store h (lit 0x18) length (finish z));
+  fun (getPort : R32 h (lit NlrW0x8)) (getMode : R64 h (lit 0x1b0))
+    (packet32 : forall (off val : V) (A : Prop), A -> W32 p off val A)
+    (packet64 : forall (off val : V) (A : Prop), A -> W64Store p off val A)
+    (brief : E mode z -> send (lit NlrW0x14))
+    (detail : N mode z -> send (lit 0x38)) =>
+  let plain := W64Store p z (lit 0x2000300000014) (send (lit NlrW0x14));
+  let fields := fun (a b c : V) => W64Store p (lit 0x20) a (W64Store p (lit 0x28) b
+    (W64Store p (lit 0x30) c (send (lit 0x38))));
+  let emit := fun (a b c : V) (ack : N mode z) =>
+    let end := send (lit 0x38);
+    let tail := W64Store p (lit 0x30) c end;
+    packet64 (lit 0x20) a (W64Store p (lit 0x28) b tail) (
+      packet64 (lit 0x28) b tail (packet64 (lit 0x30) c end (detail ack)));
+  let link := fields (lit 0x6620726564616568) (lit 0x206b6e696c20726f) (lit 0x706d7564);
+  let pad := fields (lit 0x6d7564206b6e696c) (lit 0x656d617261702070) (lit 0x73726574);
+  let addr := fields (lit 0x2073736572646461) (lit 0x71657220706d7564) (lit 0x74736575);
+  let one := lit NlrW0x1;
+  let two := lit NlrW0x2;
+  let other := NlrBoth (E reason two -> pad) (N reason two -> addr);
+  let cases := NlrBoth (E reason one -> link) (N reason one -> other);
+  let head := W64Store p (lit 0x18) (lit 0x2064696c61766e49) cases;
+  let attr := W32 p (lit NlrW0x14) (lit 0x10021) head;
+  let extended := W64Store p z (lit 0x202000300000038) attr;
+  let select := NlrBoth (E mode z -> plain) (N mode z -> extended);
+  let opt := NlrBoth (R64 h (lit 0x1b0)) select;
+  let err := W32 p (lit NlrW0x10) (lit 0xffffffea) opt;
+  let num := W32 p (lit NlrW0x8) seq err;
+  let dst := W32 p (lit 0xc) port num;
+  nlrPair (R32 h (lit NlrW0x8)) dst getPort (
+    packet32 (lit 0xc) port num (packet32 (lit NlrW0x8) seq err (packet32 (lit NlrW0x10) (lit 0xffffffea) opt (
+    nlrPair (R64 h (lit 0x1b0)) select getMode (
+    nlrPair (E mode z -> plain) (N mode z -> extended)
+    (fun (m : E mode z) => packet64 z (lit 0x2000300000014) (send (lit NlrW0x14)) (brief m))
+    (fun (m : N mode z) => packet64 z (lit 0x202000300000038) attr (
+    packet32 (lit NlrW0x14) (lit 0x10021) head (
+    packet64 (lit 0x18) (lit 0x2064696c61766e49) cases (
+    nlrPair (E reason one -> link) (N reason one -> other)
+      (fun (a : E reason one) => emit (lit 0x6620726564616568) (lit 0x206b6e696c20726f) (lit 0x706d7564) m)
+      (fun (a : N reason one) => nlrPair (E reason two -> pad) (N reason two -> addr)
+        (fun (b : E reason two) => emit (lit 0x6d7564206b6e696c) (lit 0x656d617261702070) (lit 0x73726574) m)
+        (fun (b : N reason two) => emit (lit 0x2073736572646461) (lit 0x71657220706d7564) (lit 0x74736575) m)))))))))))
+
+# The strict-mode byte at offset 17 is readable only on the complete
+# GETLINK branch. A short strict request can never cause a successful
+# dump or a read from its extension, even for an all-zero legacy body.
+def LNrVerdict : Prop := forall (V : Type1) (lit : W64 -> V) (op : V -> V -> V)
+    (E N L G Read : V -> V -> Prop) (Send Error : V -> V -> V -> Prop)
+    (Ret : V -> Prop) (h seq size n buf mode pad : V),
+  let z := lit NlrW0x0;
+  let active := N mode z;
+  let link := E size (lit NlrW0x64);
+  let address := N size (lit NlrW0x64);
+  let complete := G n (lit 0x20);
+  let ok := Send h seq size;
+  let short := Error h seq (lit NlrW0x1);
+  let malformed := Error h seq (lit NlrW0x2);
+  let small := Error h seq (lit 0x3);
+  forall (endOk : Ret z) (flag : Read h (lit 0x1a8)) (legacy : E mode z -> ok)
+    (early : active -> link -> L n (lit 0x20) -> short)
+    (access : active -> link -> complete -> Read buf (lit NlrW0x11))
+    (valid : active -> link -> complete -> E pad z -> ok)
+    (refuse : active -> link -> complete -> N pad z -> malformed)
+    (earlyAddr : active -> address -> L n (lit 0x18) -> small)
+    (validAddr : active -> address -> G n (lit 0x18) -> ok),
+  PNrAnswer V (NlrPred V) lit (fun (v i : V) => Ret v)
+    (nlrBranch V E N) (nlrBranch V L G)
+    op op op op op op op op op
+    (nlrStop V) (nlrStop V)
+    (fun (p o : V) (k : V -> NlrPred V) (i : V) => NlrBoth (Read p o) (k pad i))
+    (nlrStop V) (nlrStop V)
+    (fun (p o : V) (k : V -> NlrPred V) (i : V) => NlrBoth (Read p o) (k mode i))
+    (nlrDeny V) (nlrDeny V) (nlrDeny V) (nlrDeny V)
+    (fun (p s len : V) (k : V -> NlrPred V) (i : V) => NlrBoth (Send p s len) (k i i))
+    (fun (p s tag : V) (k : V -> NlrPred V) (i : V) => NlrBoth (Error p s tag) (k i i))
+    h seq size n buf h
+
+theorem NlrVerdictChecked : LNrVerdict :=
+  fun (V : Type1) (lit : W64 -> V) (op : V -> V -> V)
+    (E N L G Read : V -> V -> Prop) (Send Error : V -> V -> V -> Prop)
+    (Ret : V -> Prop) (h seq size n buf mode pad : V) =>
+  let z := lit NlrW0x0;
+  let active := N mode z;
+  let link := E size (lit NlrW0x64);
+  let address := N size (lit NlrW0x64);
+  let complete := G n (lit 0x20);
+  let ok := Send h seq size;
+  let short := Error h seq (lit NlrW0x1);
+  let malformed := Error h seq (lit NlrW0x2);
+  let small := Error h seq (lit 0x3);
+  fun (endOk : Ret z) (flag : Read h (lit 0x1a8)) (legacy : E mode z -> ok)
+    (early : active -> link -> L n (lit 0x20) -> short)
+    (access : active -> link -> complete -> Read buf (lit NlrW0x11))
+    (valid : active -> link -> complete -> E pad z -> ok)
+    (refuse : active -> link -> complete -> N pad z -> malformed)
+    (earlyAddr : active -> address -> L n (lit 0x18) -> small)
+    (validAddr : active -> address -> G n (lit 0x18) -> ok) =>
+  let done := Ret z;
+  let result := fun (A : Prop) (proof : A) => nlrPair A done proof endOk;
+  let good := NlrBoth ok done;
+  let bad := NlrBoth malformed done;
+  let reserved := Read buf (lit NlrW0x11);
+  let decision := NlrBoth (E pad z -> good) (N pad z -> bad);
+  let check := NlrBoth reserved decision;
+  let leading := L n (lit 0x20) -> NlrBoth short done;
+  let device := NlrBoth leading (complete -> check);
+  let ipv4 := L n (lit 0x18) -> NlrBoth small done;
+  let large := G n (lit 0x18) -> good;
+  let inet := NlrBoth ipv4 large;
+  let strict := NlrBoth (link -> device) (address -> inet);
+  nlrPair (Read h (lit 0x1a8)) (NlrBoth (E mode z -> good) (active -> strict)) flag (
+    nlrPair (E mode z -> good) (active -> strict) (fun (d : E mode z) => result ok (legacy d))
+      (fun (m : active) => nlrPair (link -> device) (address -> inet)
+        (fun (l : link) => nlrPair leading (complete -> check)
+          (fun (x : L n (lit 0x20)) => result short (early m l x))
+          (fun (f : complete) => nlrPair reserved decision (access m l f) (
+            nlrPair (E pad z -> good) (N pad z -> bad)
+              (fun (x : E pad z) => result ok (valid m l f x))
+              (fun (x : N pad z) => result malformed (refuse m l f x)))))
+        (fun (a : address) => nlrPair ipv4 large
+          (fun (x : L n (lit 0x18)) => result small (earlyAddr m a x))
+          (fun (x : G n (lit 0x18)) => result ok (validAddr m a x)))))

@@ -184,6 +184,26 @@ class BootPolicy(unittest.TestCase):
             ('cgPulse', 'watchEvent node 2', 'watchEvent node 4', 'cgPulse_scan'),
         ])
 
+    def test_mount_revision(self):
+        self.challenge('ProcFile', [
+            ('procEvent', 'return 0x4b', 'return 0x49', 'procEvent'),
+            ('procFile', 'store64 h seen 24', 'store64 h seen 16', 'procFile_render'),
+        ])
+        self.challenge('ApiMount', [
+            ('mtInstall', 'old = old + 1', 'old = old + 2', 'mtInstall'),
+        ])
+
+    def test_watch_moves_and_close(self):
+        self.challenge('Notify', [
+            ('watchMove', 'c = c + 1', 'c = c + 0', 'watchMove'),
+        ])
+        self.challenge('Fd', [
+            ('fdDrop', 'watchEvent node 8', 'watchEvent node 16', 'fdDrop'),
+        ])
+        self.challenge('Exchange', [
+            ('nsExchange entry dest', 'watchMove target b', 'watchMove target a', 'nsExchange'),
+        ])
+
     def test_lock_quota(self):
         self.challenge('Platform', [
             ('pinMax', 'return 8388608', 'return 8388609', 'pinMax'),

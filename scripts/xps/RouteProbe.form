@@ -1,0 +1,398 @@
+import SleepLayout
+import RoutePlans
+system implements RouteContract
+space lineBuf 64
+space delay 16
+string doneMsg "FORM CONTROL DONE"
+string key0 "ROUTE pid="
+string key1 "ROUTE uid="
+string flagsKey "ROUTE flags="
+string strictKey "ROUTE strict="
+string packetKey "ROUTE packet="
+string credKey "ROUTE cred="
+string shortKey "ROUTE short="
+string alphabet "0123456789abcdef"
+space optionBuf 8
+space kernelAddr 16
+space request 32
+space sendHeader 56
+space header 56
+space vector 16
+space source 16
+space control 56
+space peekData 16384
+space dataBuf 16384
+
+proc record key value
+local base p b table count digit n r
+base = addr lineBuf
+p = base
+copy:
+b = load8 key
+if b == 0 goto number
+store8 p b
+p = p + 1
+key = key + 1
+goto copy
+number:
+table = addr alphabet
+count = 16
+digits:
+digit = value >> 60
+digit = table + digit
+b = load8 digit
+store8 p b
+p = p + 1
+value = value << 4
+count = count - 1
+if count != 0 goto digits
+store8 p 10
+p = p + 1
+n = p - base
+r = call raw 1 1 base n 0 0
+if r != n goto bad
+return 0
+bad:
+return 1
+end
+
+# Read through original, set through duplicate, require normalized true.
+proc toggle fd other level opt
+local p len r v
+p = addr optionBuf
+len = p + 4
+store32 p 99
+store32 len 4
+r = call raw 55 fd level opt p len
+if r != 0 goto bad
+v = load32 p
+if v != 0 goto bad
+v = load32 len
+if v != 4 goto bad
+store32 p 7
+r = call raw 54 other level opt p 4
+if r != 0 goto bad
+store32 p 99
+r = call raw 55 fd level opt p len
+if r != 0 goto bad
+v = load32 p
+if v != 1 goto bad
+v = load32 len
+if v != 4 goto bad
+return 1
+bad:
+return 0
+end
+
+proc options fd bound
+local other r a b c d p len err
+if bound != 0 goto bad
+other = call raw 32 fd 0 0 0 0
+if other > 2147483647 goto bad
+a = call toggle fd other 270 3
+b = call toggle fd other 270 11
+c = call toggle fd other 270 12
+d = call toggle fd other 1 16
+p = addr optionBuf
+len = p + 4
+store32 len 4
+err = 0 -% 92
+r = call raw 55 fd 270 999 p len
+if r != err goto bad
+r = call raw 54 other 270 999 p 4
+if r != err goto bad
+r = call raw 3 other 0 0 0 0
+if r != 0 goto bad
+if a != 1 goto bad
+if b != 1 goto bad
+if c != 1 goto bad
+if d != 1 goto bad
+return 1
+bad:
+return 0
+end
+
+# Zero-filled request tail is rtgenmsg or ifinfomsg respectively.
+proc dump fd size seq
+local buf p dest r vec msg
+buf = addr request
+store32 buf size
+p = buf + 4
+store32 p 50397202
+p = buf + 8
+store32 p seq
+dest = addr kernelAddr
+vec = addr vector
+store64 vec buf
+p = vec + 8
+store64 p size
+msg = addr sendHeader
+store64 msg dest
+p = msg + 8
+store64 p 12
+p = msg + 16
+store64 p vec
+p = msg + 24
+store64 p 1
+r = call raw 46 fd msg 0 0 0
+return r
+end
+
+# Poison prior ancillary values so missing writes cannot pass.
+proc receive fd buf mode extent
+local msg vec name ctrl p r
+msg = addr header
+vec = addr vector
+name = addr source
+ctrl = addr control
+store64 ctrl 99
+p = ctrl + 8
+store64 p 99
+p = ctrl + 16
+store32 p 4294967295
+p = ctrl + 18
+store8 p 165
+p = ctrl + 24
+store64 p 99
+p = ctrl + 32
+store64 p 99
+p = ctrl + 40
+store64 p 99
+p = ctrl + 48
+store32 p 99
+store64 vec buf
+p = vec + 8
+store64 p 16384
+store64 msg name
+p = msg + 8
+store64 p 12
+p = msg + 16
+store64 p vec
+p = msg + 24
+store64 p 1
+p = msg + 32
+store64 p ctrl
+p = msg + 40
+store64 p extent
+p = msg + 48
+store64 p 0
+store64 name 4294967395
+r = call raw 47 fd msg mode 0 0
+if r > 16384 goto bad
+return r
+bad:
+return 0
+end
+
+# DONE, MULTI | ACK_TLVS, -EINVAL, NLMSGERR_ATTR_MSG.
+proc strictDump fd
+local r buf n size p v len limit
+r = call dump fd 20 101
+if r != 20 goto bad
+buf = addr dataBuf
+n = call receive fd buf 0 56
+if n < 26 goto bad
+size = load32 buf
+if size > n goto bad
+p = buf + 4
+v = load32 p
+if v != 33685507 goto bad
+p = buf + 8
+v = load32 p
+if v != 101 goto bad
+p = buf + 16
+v = load32 p
+if v != 4294967274 goto bad
+p = buf + 20
+len = load16 p
+if len < 6 goto bad
+limit = len + 20
+if limit > size goto bad
+p = buf + 22
+v = load16 p
+if v != 1 goto bad
+p = buf + 24
+v = load8 p
+if v == 0 goto bad
+p = buf + 19
+p = p + len
+v = load8 p
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc packetInfo n sent
+local buf p v msg name ctrl
+if sent != 32 goto bad
+if n < 32 goto bad
+buf = addr dataBuf
+v = load32 buf
+if v < 32 goto bad
+if v > n goto bad
+p = buf + 4
+v = load16 p
+if v != 16 goto bad
+p = buf + 8
+v = load32 p
+if v != 102 goto bad
+msg = addr header
+p = msg + 8
+v = load32 p
+if v != 12 goto bad
+name = addr source
+v = load16 name
+if v != 16 goto bad
+p = name + 4
+v = load32 p
+if v != 0 goto bad
+p = msg + 40
+v = load64 p
+if v != 56 goto bad
+p = msg + 48
+v = load32 p
+if v != 0 goto bad
+ctrl = addr control
+v = load64 ctrl
+if v != 20 goto bad
+p = ctrl + 8
+v = load32 p
+if v != 270 goto bad
+p = ctrl + 12
+v = load32 p
+if v != 3 goto bad
+p = ctrl + 16
+v = load32 p
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc credentials n
+local ctrl p v
+if n < 32 goto bad
+ctrl = addr control
+p = ctrl + 24
+v = load64 p
+if v != 28 goto bad
+p = ctrl + 32
+v = load32 p
+if v != 1 goto bad
+p = ctrl + 36
+v = load32 p
+if v != 2 goto bad
+p = ctrl + 40
+v = load64 p
+if v != 0 goto bad
+p = ctrl + 48
+v = load32 p
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc peek fd
+local ctrl guard buf n msg p v
+ctrl = addr control
+guard = ctrl + 18
+buf = addr peekData
+n = call receive fd buf 2 18
+if n < 32 goto bad
+v = load8 guard
+if v != 165 goto bad
+v = load64 ctrl
+if v != 18 goto bad
+p = ctrl + 8
+v = load32 p
+if v != 270 goto bad
+p = ctrl + 12
+v = load32 p
+if v != 3 goto bad
+p = ctrl + 16
+v = load16 p
+if v != 0 goto bad
+msg = addr header
+p = msg + 40
+v = load64 p
+if v != 18 goto bad
+p = msg + 48
+v = load32 p
+if v != 8 goto bad
+return n
+bad:
+return 0
+end
+
+proc same n count
+local a b x y
+if count != n goto bad
+if n < 32 goto bad
+a = addr peekData
+b = addr dataBuf
+compare:
+x = load8 a
+y = load8 b
+if x != y goto bad
+a = a + 1
+b = b + 1
+n = n - 1
+if n != 0 goto compare
+return 1
+bad:
+return 0
+end
+
+proc observe
+local pid uid fd r key base p flags strict packet cred short dest bound sent count n buf
+pid = call raw 39 0 0 0 0 0
+uid = call raw 102 0 0 0 0 0
+if pid != 1 goto refuse
+if uid != 0 goto refuse
+key = addr key0
+r = call record key pid
+key = addr key1
+r = call record key uid
+fd = call raw 41 16 2051 0 0 0
+dest = addr kernelAddr
+store16 dest 16
+bound = call raw 49 fd dest 12 0 0
+flags = call options fd bound
+strict = call strictDump fd
+sent = call dump fd 32 102
+count = call peek fd
+buf = addr dataBuf
+n = call receive fd buf 0 56
+packet = call packetInfo n sent
+cred = call credentials n
+short = call same n count
+key = addr flagsKey
+r = call record key flags
+key = addr strictKey
+r = call record key strict
+key = addr packetKey
+r = call record key packet
+key = addr credKey
+r = call record key cred
+key = addr shortKey
+r = call record key short
+r = call watch
+key = addr doneMsg
+r = call raw 1 1 key 17 0 0
+if r != 17 goto refuse
+base = addr lineBuf
+store8 base 10
+r = call raw 1 1 base 1 0 0
+if r != 1 goto refuse
+p = addr delay
+store64 p 1
+p = p + 8
+store64 p 0
+p = addr delay
+call raw 35 p 0 0 0 0
+return 0
+refuse:
+return 1
+end

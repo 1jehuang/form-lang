@@ -48,14 +48,18 @@ class ProcProof(unittest.TestCase):
     _assert_repinned_rejected = test_machine.FormApplications._assert_repinned_rejected
 
     def test_guard(self):
+        self.healthy_outputs = {}
         for coordinated in (False, True):
             with self.subTest(coordinated=coordinated):
                 baseline = self._valid_frame('Poll')
                 proc = self.cwd / 'Poll.form'
-                proc.write_text(proc.read_text().replace('22 goto ready', '22 goto input'))
+                self.assertEqual(proc.read_text().count('call procEvent desc 0'), 1)
+                proc.write_text(proc.read_text().replace('call procEvent desc 0', 'call procEvent desc 1'))
                 if coordinated:
                     flow = self.cwd / 'PollFlow.form'
-                    flow.write_text(flow.read_text().replace('0x16) ready', '0x16) (ret (lit 0x41))'))
+                    peek = 'mount desc (lit 0x0) finish'
+                    self.assertEqual(flow.read_text().count(peek), 1)
+                    flow.write_text(flow.read_text().replace(peek, 'mount desc (lit 0x1) finish'))
                 self._assert_repinned_rejected(baseline, b'ProcPollChecked' if coordinated
                                                else b'ArchFlow_fdReady')
 

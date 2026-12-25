@@ -26,11 +26,11 @@ check_inputs() {
     fi
     cmp -s "$root/form" "$work/form" || fail 'compiler changed'
     evidence=$(cd "$work/q/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-    [[ ${evidence%% *} == 40daec9c0f8bb6a61eb3c538c5d918ecb897b4d678413da810c03475a0fc97cb ]] ||
+    [[ ${evidence%% *} == 9ea3d96b100b9f8f0f12dab8e133d6ce5c6d95709f2fa67d11594c2d50c499a7 ]] ||
         fail 'missing or changed machine evidence'
     local gate
     gate=$(sha256sum -- "$root/scripts/kernel/check-model.sh")
-    [[ $gate == 5b91fd5f55e68bf937cb8291ccf5dcda1d1a61b7508079075e31c13ff9541aff* ]] || fail 'missing or changed work evidence'
+    [[ $gate == 8a3c2bfbaf3bc090a3902b55621f639c92278bc2d0d84b9a86b65abc740b4716* ]] || fail 'missing or changed work evidence'
     bash "$root/scripts/kernel/check-model.sh" --preflight
     policy=$(sha256sum -- admit.awk quote.awk FpVeneer.form FpWord.form FpAdmission.form | sha256sum)
     [[ ${policy%% *} == 07a4e9ed320af94c667c83ae4efcb85e09ebe4dccd44abb37667050558ebed7b ]] ||

@@ -60,17 +60,20 @@ def ProcPublishedLaw : Prop :=
     (procRender : V -> V -> V -> (V -> R) -> R)
     (procSlot : V -> (V -> R) -> R)
     (render : V -> V -> V -> V -> V -> R)
-    (num node flags tag h : V)
+    (mountRevision num node flags tag h : V)
     (S : R -> Prop) (Reset Rendered : Prop) (Live : V -> Prop) (Slot : V -> V -> Prop)
     (clean : forall (r : R), (Reset -> S r) -> S (write64 h (lit 0x8) (lit PFW0) r))
     (fill : forall (k : V -> R), Reset -> (forall (x : V), S (k x)) -> S (procRender h tag node k))
-    (gate : forall (x : V) (a b : R), (Rendered -> S a) -> S b -> S (eq x (lit 0x1) a b))
+    (gate : forall (x : V) (a b : R), (Rendered -> S a) -> S b -> S (eq x (lit PFWord1) a b))
     (offer : forall (k : V -> R), Rendered -> (forall (fd : V), S (k fd)) -> S (fdInstall num node flags (lit 0x16) k))
     (low : forall (fd : V) (a b : R), (Live fd -> S a) -> S b -> S (lt fd (lit 0x100) a b))
     (get : forall (fd : V) (k : V -> R), Live fd -> (forall (d : V), Slot fd d -> S (k d)) -> S (fdEntry fd k))
+    (select : forall (t : V) (a b : R), S a -> S b -> S (eq tag t a b))
+    (sample : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 mountRevision (lit PFWord0) k))
+    (remember : forall (v : V) (r : R), S r -> S (write64 h (lit 0x18) v r))
     (commit : forall (fd d : V), Rendered -> Live fd -> Slot fd d -> S (write64 h (lit 0x10) d (ret fd)))
     (failed : forall (fd : V), S (ret fd)),
-    S (JPF2_render V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdInstall kAlloc kZero mt procRender procSlot render num node flags tag h)
+    S (JPF2_render V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdInstall kAlloc kZero mt procRender procSlot render mountRevision num node flags tag h)
 
 theorem ProcPublished : ProcPublishedLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -86,27 +89,39 @@ theorem ProcPublished : ProcPublishedLaw :=
     (procRender : V -> V -> V -> (V -> R) -> R)
     (procSlot : V -> (V -> R) -> R)
     (render : V -> V -> V -> V -> V -> R)
-    (num node flags tag h : V)
+    (mountRevision num node flags tag h : V)
     (S : R -> Prop) (Reset Rendered : Prop) (Live : V -> Prop) (Slot : V -> V -> Prop)
     (clean : forall (r : R), (Reset -> S r) -> S (write64 h (lit 0x8) (lit PFW0) r))
     (fill : forall (k : V -> R), Reset -> (forall (x : V), S (k x)) -> S (procRender h tag node k))
-    (gate : forall (x : V) (a b : R), (Rendered -> S a) -> S b -> S (eq x (lit 0x1) a b))
+    (gate : forall (x : V) (a b : R), (Rendered -> S a) -> S b -> S (eq x (lit PFWord1) a b))
     (offer : forall (k : V -> R), Rendered -> (forall (fd : V), S (k fd)) -> S (fdInstall num node flags (lit 0x16) k))
     (low : forall (fd : V) (a b : R), (Live fd -> S a) -> S b -> S (lt fd (lit 0x100) a b))
     (get : forall (fd : V) (k : V -> R), Live fd -> (forall (d : V), Slot fd d -> S (k d)) -> S (fdEntry fd k))
+    (select : forall (t : V) (a b : R), S a -> S b -> S (eq tag t a b))
+    (sample : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 mountRevision (lit PFWord0) k))
+    (remember : forall (v : V) (r : R), S r -> S (write64 h (lit 0x18) v r))
     (commit : forall (fd d : V), Rendered -> Live fd -> Slot fd d -> S (write64 h (lit 0x10) d (ret fd)))
     (failed : forall (fd : V), S (ret fd)) =>
     let z := lit PFW0;
     let bad := wrap z (lit 0x5);
-    let bind := fun (fd d : V) => write64 h (lit 0x10) d (ret fd);
+    let owner := fun (fd d : V) => write64 h (lit 0x10) d (ret fd);
+    let save := fun (r : R) (v : V) => write64 h (lit 0x18) v r;
+    let take := fun (r : R) (v : V) => save r (plus v (lit PFWord1));
+    let watch := fun (r : R) => read64 mountRevision z (take r);
+    let other := fun (r : R) => eq tag (lit 0x12) (watch r) (save r z);
+    let bind := fun (fd d : V) => let r := owner fd d; eq tag (lit 0x11) (watch r) (other r);
     let after := fun (fd : V) => lt fd (lit 0x100) (fdEntry fd (bind fd)) (ret fd);
     let install := fdInstall num node flags (lit 0x16) after;
-    let checked := fun (x : V) => eq x (lit 0x1) install (ret bad);
+    let checked := fun (x : V) => eq x (lit PFWord1) install (ret bad);
     clean (procRender h tag node checked) (fun (clear : Reset) =>
       fill checked clear (fun (x : V) => gate x install (ret bad) (fun (ok : Rendered) =>
         offer after ok (fun (fd : V) => low fd (fdEntry fd (bind fd)) (ret fd)
           (fun (inside : Live fd) => get fd (bind fd) inside (fun (d : V) (same : Slot fd d) =>
-            commit fd d ok inside same)) (failed fd))) (failed bad)))
+            let r := owner fd d;
+            let bound := commit fd d ok inside same;
+            let observed := sample (take r) (fun (v : V) => remember (plus v (lit PFWord1)) r bound);
+            select (lit 0x11) (watch r) (other r) observed
+              (select (lit 0x12) (watch r) (save r z) observed (remember z r bound)))) (failed fd))) (failed bad)))
 
 # A last close clears length before ownership and cannot free another slot.
 def ProcReleasedLaw : Prop :=
@@ -275,7 +290,7 @@ def ProcCopyLaw : Prop :=
     (desc buf pos h offset n : V)
     (S : R -> Prop) (Nonempty Writable Copied Sequential : Prop) (Data : V -> Prop)
     (skip : forall (a b : R), S a -> (Nonempty -> S b) -> S (eq n (lit PFW0) a b))
-    (verify : forall (k : V -> R), Nonempty -> (forall (x : V), S (k x)) -> S (userOk buf n (lit 0x1) k))
+    (verify : forall (k : V -> R), Nonempty -> (forall (x : V), S (k x)) -> S (userOk buf n (lit PFWord1) k))
     (gate : forall (x : V) (a b : R), S a -> (Writable -> S b) -> S (eq x (lit PFW0) a b))
     (lookup : forall (k : V -> R), (forall (p : V), Data p -> S (k p)) -> S (read64 h (lit PFW0) k))
     (send : forall (p : V) (k : V -> R), Nonempty -> Writable -> Data p -> (forall (x : V), Copied -> S (k x)) ->
@@ -301,7 +316,7 @@ theorem ProcCopy : ProcCopyLaw :=
     (desc buf pos h offset n : V)
     (S : R -> Prop) (Nonempty Writable Copied Sequential : Prop) (Data : V -> Prop)
     (skip : forall (a b : R), S a -> (Nonempty -> S b) -> S (eq n (lit PFW0) a b))
-    (verify : forall (k : V -> R), Nonempty -> (forall (x : V), S (k x)) -> S (userOk buf n (lit 0x1) k))
+    (verify : forall (k : V -> R), Nonempty -> (forall (x : V), S (k x)) -> S (userOk buf n (lit PFWord1) k))
     (gate : forall (x : V) (a b : R), S a -> (Writable -> S b) -> S (eq x (lit PFW0) a b))
     (lookup : forall (k : V -> R), (forall (p : V), Data p -> S (k p)) -> S (read64 h (lit PFW0) k))
     (send : forall (p : V) (k : V -> R), Nonempty -> Writable -> Data p -> (forall (x : V), Copied -> S (k x)) ->
@@ -317,7 +332,7 @@ theorem ProcCopy : ProcCopyLaw :=
     let push := fun (p : V) => kCopy buf (plus p offset) n after;
     let data := read64 h z push;
     let check := fun (x : V) => eq x z denied data;
-    skip (ret z) (userOk buf n (lit 0x1) check) empty (fun (nz : Nonempty) =>
+    skip (ret z) (userOk buf n (lit PFWord1) check) empty (fun (nz : Nonempty) =>
       verify check nz (fun (x : V) => gate x denied data fault (fun (valid : Writable) =>
         lookup push (fun (p : V) (src : Data p) =>
           send p after nz valid src (fun (v : V) (sent : Copied) =>
@@ -339,12 +354,12 @@ def ProcPrivateLaw : Prop :=
     (procRender : V -> V -> V -> (V -> R) -> R)
     (procSlot : V -> (V -> R) -> R)
     (render : V -> V -> V -> V -> V -> R)
-    (num node flags tag : V)
+    (mountRevision num node flags tag : V)
     (S : R -> Prop) (Reader : Prop) (Live Free Fresh Clean : V -> Prop) (Stored : V -> V -> Prop)
     (procs : forall (a b : R), S a -> S b -> S (eq tag (lit 0x18) a b))
     (events : forall (a b : R), S a -> S b -> S (eq tag (lit 0x6) a b))
     (mode : forall (d : V) (k : V -> R), (forall (m : V), S (k m)) -> S (mt d k))
-    (raw : forall (m : V) (a b : R), (Reader -> S a) -> S b -> S (eq m (lit 0x1) a b))
+    (raw : forall (m : V) (a b : R), (Reader -> S a) -> S b -> S (eq m (lit PFWord1) a b))
     (permit : forall (a b : R), (Reader -> S a) -> S b -> S (eq (band flags (lit 0x203)) (lit PFW0) a b))
     (reserve : forall (k : V -> R), Reader -> (forall (h : V), Free h -> S (k h)) -> S (procSlot (lit PFW0) k))
     (valid : forall (x : V) (a b : R), S a -> (Live x -> S b) -> S (eq x (lit PFW0) a b))
@@ -355,7 +370,7 @@ def ProcPrivateLaw : Prop :=
     (enter : forall (h : V), Reader -> Free h -> Live h -> Clean h -> S (render num node flags tag h))
     (deny : S (ret (wrap (lit PFW0) (lit 0xd))))
     (none : S (ret (wrap (lit PFW0) (lit 0x17)))) (oom : S (ret (wrap (lit PFW0) (lit 0xc)))),
-    S (PPF4 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdInstall kAlloc kZero mt procRender procSlot render num node flags tag)
+    S (PPF4 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fdEntry fdInstall kAlloc kZero mt procRender procSlot render mountRevision num node flags tag)
 
 theorem ProcPrivate : ProcPrivateLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -371,12 +386,12 @@ theorem ProcPrivate : ProcPrivateLaw :=
     (procRender : V -> V -> V -> (V -> R) -> R)
     (procSlot : V -> (V -> R) -> R)
     (render : V -> V -> V -> V -> V -> R)
-    (num node flags tag : V)
+    (mountRevision num node flags tag : V)
     (S : R -> Prop) (Reader : Prop) (Live Free Fresh Clean : V -> Prop) (Stored : V -> V -> Prop)
     (procs : forall (a b : R), S a -> S b -> S (eq tag (lit 0x18) a b))
     (events : forall (a b : R), S a -> S b -> S (eq tag (lit 0x6) a b))
     (mode : forall (d : V) (k : V -> R), (forall (m : V), S (k m)) -> S (mt d k))
-    (raw : forall (m : V) (a b : R), (Reader -> S a) -> S b -> S (eq m (lit 0x1) a b))
+    (raw : forall (m : V) (a b : R), (Reader -> S a) -> S b -> S (eq m (lit PFWord1) a b))
     (permit : forall (a b : R), (Reader -> S a) -> S b -> S (eq (band flags (lit 0x203)) (lit PFW0) a b))
     (reserve : forall (k : V -> R), Reader -> (forall (h : V), Free h -> S (k h)) -> S (procSlot (lit PFW0) k))
     (valid : forall (x : V) (a b : R), S a -> (Live x -> S b) -> S (eq x (lit PFW0) a b))
@@ -411,7 +426,7 @@ theorem ProcPrivate : ProcPrivateLaw :=
     let can := procSlot z open;
     let ro := eq (band flags (lit 0x203)) z can denied;
     let ok := permit can denied enterOpen deny;
-    let gate := fun (m : V) => eq m (lit 0x1) can ro;
+    let gate := fun (m : V) => eq m (lit PFWord1) can ro;
     let safe := fun (d : V) => mode d gate (fun (m : V) => raw m can ro enterOpen ok);
     events (mt (lit 0x5) gate) (eq tag (lit 0x18) (mt (lit 0x6) gate) ro)
       (safe (lit 0x5)) (procs (mt (lit 0x6) gate) ro (safe (lit 0x6)) ok)
@@ -580,15 +595,15 @@ def ProcApiLaw : Prop :=
     (visible : forall (z : V) (u v : T) (a b : R), E u a -> E v b -> E (opt z u v)
       (active z (fun (x : V) => eq x (lit PFW0) a b)))
     (kind : forall (u v : T) (a b : R), E u a -> E v b -> E (alt u v)
-      (read64 arena (lit 0x48) (fun (m : V) => eq m (lit 0x1) a b)))
+      (read64 arena (lit 0x48) (fun (m : V) => eq m (lit PFWord1) a b)))
     (rw : forall (d : V) (u v : T) (a b : R), E u a -> E v b -> E (group d u v)
-      (mt d (fun (m : V) => eq m (lit 0x1) b a)))
+      (mt d (fun (m : V) => eq m (lit PFWord1) b a)))
     (select : forall (a b c : R),
       E (PFTrace V T lit step final opt alt group pfI3 pfI4 pfI5 pfI6 pfI7 pfI8 prI6 prI7 pwI6) a ->
       E (PFTrace V T lit step final opt alt group pfM3 pfM4 pfM5 pfM6 pfM7 pfM8 prM6 prM7 pwM6) b ->
       E (step pfNodev (lit 0x9) (step pfCgroup (lit 0xa) (step pfNodev (lit 0x9) (final pfPts)))) c ->
       S (eq tag (lit 0x11) a (eq tag (lit 0x12) b c)))
-    (root : forall (r : R), S r -> S (imageUid (fun (u : V) => eq u (lit PFW0) r (ret (lit 0x1))))),
+    (root : forall (r : R), S r -> S (imageUid (fun (u : V) => eq u (lit PFW0) r (ret (lit PFWord1))))),
   S (ProcApiPlan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 active imageUid mt procByte procText arena pfCgroup pfI3 pfI4 pfI5 pfI6 pfI7 pfI8 pfM3 pfM4 pfM5 pfM6 pfM7 pfM8 pfNodev pfPts prI6 prI7 prM6 prM7 pwI6 pwM6 h tag)
 
 theorem ProcApiChecked : ProcApiLaw :=
@@ -615,23 +630,23 @@ theorem ProcApiChecked : ProcApiLaw :=
     (visible : forall (z : V) (u v : T) (a b : R), E u a -> E v b -> E (opt z u v)
       (active z (fun (x : V) => eq x (lit PFW0) a b)))
     (kind : forall (u v : T) (a b : R), E u a -> E v b -> E (alt u v)
-      (read64 arena (lit 0x48) (fun (m : V) => eq m (lit 0x1) a b)))
+      (read64 arena (lit 0x48) (fun (m : V) => eq m (lit PFWord1) a b)))
     (rw : forall (d : V) (u v : T) (a b : R), E u a -> E v b -> E (group d u v)
-      (mt d (fun (m : V) => eq m (lit 0x1) b a)))
+      (mt d (fun (m : V) => eq m (lit PFWord1) b a)))
     (select : forall (a b c : R),
       E (PFTrace V T lit step final opt alt group pfI3 pfI4 pfI5 pfI6 pfI7 pfI8 prI6 prI7 pwI6) a ->
       E (PFTrace V T lit step final opt alt group pfM3 pfM4 pfM5 pfM6 pfM7 pfM8 prM6 prM7 pwM6) b ->
       E (step pfNodev (lit 0x9) (step pfCgroup (lit 0xa) (step pfNodev (lit 0x9) (final pfPts)))) c ->
       S (eq tag (lit 0x11) a (eq tag (lit 0x12) b c)))
-    (root : forall (r : R), S r -> S (imageUid (fun (u : V) => eq u (lit PFW0) r (ret (lit 0x1))))) =>
+    (root : forall (r : R), S r -> S (imageUid (fun (u : V) => eq u (lit PFW0) r (ret (lit PFWord1))))) =>
   let checked := fun (r : R) (x : V) => eq x (lit PFW0) (ret (lit PFW0)) r;
   let endRow := fun (p : V) => procText h p (checked (procByte h (lit 0xa) ret));
   let add := fun (p sep : V) (r : R) => procText h p (checked (procByte h sep (checked r)));
   let lf := lit 0xa;
   let tab := lit 0x9;
   let showRow := fun (z : V) (a b : R) => active z (fun (x : V) => eq x (lit PFW0) a b);
-  let choose := fun (a b : R) => read64 arena (lit 0x48) (fun (m : V) => eq m (lit 0x1) a b);
-  let writable := fun (d : V) (a b : R) => mt d (fun (m : V) => eq m (lit 0x1) b a);
+  let choose := fun (a b : R) => read64 arena (lit 0x48) (fun (m : V) => eq m (lit PFWord1) a b);
+  let writable := fun (d : V) (a b : R) => mt d (fun (m : V) => eq m (lit PFWord1) b a);
   let rows := PFTrace V R lit add endRow showRow choose writable;
   let keep := PFKeep V R T lit add endRow showRow choose writable E step final opt alt group finish push visible kind rw;
   let i0 := rows pfI3 pfI4 pfI5 pfI6 pfI7 pfI8 prI6 prI7 pwI6;
@@ -702,7 +717,7 @@ def CPNodeLaw : Prop :=
     (S : R -> Prop) (Extra : Prop) (File : Prop) (Key : V -> Prop)
     (split : forall (a b : R), S a -> S b -> S (eq tag (lit 0x17) a b))
     (route : forall (r : R), S r -> S (eq tag (lit 0x6) (event h (fun (x : V) => ret x)) r))
-    (findInit : forall (k : V -> R), (forall (t : V), S (k t)) -> S (leader (lit 0x1) k))
+    (findInit : forall (k : V -> R), (forall (t : V), S (k t)) -> S (leader (lit PFWord1) k))
     (Live : V -> Prop)
     (alive : forall (t : V) (r : R), (Live t -> S r) -> S (eq t (lit PFW0) (ret (lit PFW0)) r))
     (report : forall (t : V), Live t -> S (status h t t (fun (x : V) => ret x)))
@@ -710,7 +725,7 @@ def CPNodeLaw : Prop :=
     (range : forall (r : R), Extra -> (File -> S r) ->
       S (lt tag (lit 0x18) (view h tag (lit PFW0) (fun (x : V) => ret x))
         (lt tag (lit 0x20) r (view h tag (lit PFW0) (fun (x : V) => ret x)))))
-    (lookup : forall (k : V -> R), File -> (forall (key : V), S (k key)) -> S (inspect node (lit 0x1) k))
+    (lookup : forall (k : V -> R), File -> (forall (key : V), S (k key)) -> S (inspect node (lit PFWord1) k))
     (guard : forall (key : V) (r : R), (Key key -> S r) ->
       S (eq key (lit 0xffffffffffffffff) (ret (lit PFW0)) r))
     (render : forall (key : V), File -> Key key -> S (view h tag key (fun (x : V) => ret x))),
@@ -731,7 +746,7 @@ theorem CPNodeChecked : CPNodeLaw :=
     (S : R -> Prop) (Extra : Prop) (File : Prop) (Key : V -> Prop)
     (split : forall (a b : R), S a -> S b -> S (eq tag (lit 0x17) a b))
     (route : forall (r : R), S r -> S (eq tag (lit 0x6) (event h (fun (x : V) => ret x)) r))
-    (findInit : forall (k : V -> R), (forall (t : V), S (k t)) -> S (leader (lit 0x1) k))
+    (findInit : forall (k : V -> R), (forall (t : V), S (k t)) -> S (leader (lit PFWord1) k))
     (Live : V -> Prop)
     (alive : forall (t : V) (r : R), (Live t -> S r) -> S (eq t (lit PFW0) (ret (lit PFW0)) r))
     (report : forall (t : V), Live t -> S (status h t t (fun (x : V) => ret x)))
@@ -739,7 +754,7 @@ theorem CPNodeChecked : CPNodeLaw :=
     (range : forall (r : R), Extra -> (File -> S r) ->
       S (lt tag (lit 0x18) (view h tag (lit PFW0) (fun (x : V) => ret x))
         (lt tag (lit 0x20) r (view h tag (lit PFW0) (fun (x : V) => ret x)))))
-    (lookup : forall (k : V -> R), File -> (forall (key : V), S (k key)) -> S (inspect node (lit 0x1) k))
+    (lookup : forall (k : V -> R), File -> (forall (key : V), S (k key)) -> S (inspect node (lit PFWord1) k))
     (guard : forall (key : V) (r : R), (Key key -> S r) ->
       S (eq key (lit 0xffffffffffffffff) (ret (lit PFW0)) r))
     (render : forall (key : V), File -> Key key -> S (view h tag key (fun (x : V) => ret x))) =>
@@ -747,11 +762,11 @@ theorem CPNodeChecked : CPNodeLaw :=
     let empty := view h tag (lit PFW0) done;
     let use := fun (id : V) => view h tag id done;
     let check := fun (id : V) => eq id (lit 0xffffffffffffffff) (ret (lit PFW0)) (use id);
-    let find := inspect node (lit 0x1) check;
+    let find := inspect node (lit PFWord1) check;
     let init := fun (t : V) => eq t (lit PFW0) (ret (lit PFW0)) (status h t t done);
     let rest := lt tag (lit 0x18) empty (lt tag (lit 0x20) find empty);
-    route (eq tag (lit 0x17) (leader (lit 0x1) init) (lt tag (lit 0x14) (base h tag done) rest))
-    (split (leader (lit 0x1) init) (lt tag (lit 0x14) (base h tag done) rest)
+    route (eq tag (lit 0x17) (leader (lit PFWord1) init) (lt tag (lit 0x14) (base h tag done) rest))
+    (split (leader (lit PFWord1) init) (lt tag (lit 0x14) (base h tag done) rest)
       (findInit init (fun (t : V) => alive t (status h t t done) (report t)))
       (legacy (lt tag (lit 0x18) empty (lt tag (lit 0x20) find empty)) (fun (extra : Extra) =>
       range find extra (fun (file : File) => lookup check file (fun (id : V) =>
@@ -778,10 +793,10 @@ def CPPushLaw : Prop :=
     (route : forall (n : V) (a b : R), Node n -> (Event n -> S a) -> S b ->
       S (event n (fun (u : V) => eq u (lit 0x6) a b)))
     (send : forall (n : V), Start -> Live -> Node n -> Event n -> S (change n buf count (fun (x : V) => ret x)))
-    (gate : forall (r : R), (Writable -> S r) -> S (mt (lit 0x6) (fun (m : V) => eq m (lit 0x1) r (ret (lit 0xfffffffffffffff7)))))
+    (gate : forall (r : R), (Writable -> S r) -> S (mt (lit 0x6) (fun (m : V) => eq m (lit PFWord1) r (ret (lit 0xfffffffffffffff7)))))
     (role : forall (n : V) (r : R), Node n -> (Procs n -> S r) -> S (inspect n (lit PFW0)
       (fun (t : V) => eq t (lit 0x18) r (ret (lit 0xfffffffffffffff7)))))
-    (home : forall (n : V) (k : V -> R), Procs n -> (forall (id : V), S (k id)) -> S (inspect n (lit 0x1) k))
+    (home : forall (n : V) (k : V -> R), Procs n -> (forall (id : V), S (k id)) -> S (inspect n (lit PFWord1) k))
     (valid : forall (id : V) (r : R), (Here id -> S r) ->
       S (eq id (lit 0xffffffffffffffff) (ret (lit 0xfffffffffffffff7)) r))
     (migrate : forall (n id : V), Start -> Live -> Node n -> Procs n -> Here id -> Writable ->
@@ -809,10 +824,10 @@ theorem CPPushChecked : CPPushLaw :=
     (route : forall (n : V) (a b : R), Node n -> (Event n -> S a) -> S b ->
       S (event n (fun (u : V) => eq u (lit 0x6) a b)))
     (send : forall (n : V), Start -> Live -> Node n -> Event n -> S (change n buf count (fun (x : V) => ret x)))
-    (gate : forall (r : R), (Writable -> S r) -> S (mt (lit 0x6) (fun (m : V) => eq m (lit 0x1) r (ret (lit 0xfffffffffffffff7)))))
+    (gate : forall (r : R), (Writable -> S r) -> S (mt (lit 0x6) (fun (m : V) => eq m (lit PFWord1) r (ret (lit 0xfffffffffffffff7)))))
     (role : forall (n : V) (r : R), Node n -> (Procs n -> S r) -> S (inspect n (lit PFW0)
       (fun (t : V) => eq t (lit 0x18) r (ret (lit 0xfffffffffffffff7)))))
-    (home : forall (n : V) (k : V -> R), Procs n -> (forall (id : V), S (k id)) -> S (inspect n (lit 0x1) k))
+    (home : forall (n : V) (k : V -> R), Procs n -> (forall (id : V), S (k id)) -> S (inspect n (lit PFWord1) k))
     (valid : forall (id : V) (r : R), (Here id -> S r) ->
       S (eq id (lit 0xffffffffffffffff) (ret (lit 0xfffffffffffffff7)) r))
     (migrate : forall (n id : V), Start -> Live -> Node n -> Procs n -> Here id -> Writable ->
@@ -820,9 +835,9 @@ theorem CPPushChecked : CPPushLaw :=
     let bad := ret (lit 0xfffffffffffffff7);
     let issue := fun (id : V) => move id buf count (fun (x : V) => ret x);
     let check := fun (id : V) => eq id (lit 0xffffffffffffffff) bad (issue id);
-    let dest := fun (n : V) => inspect n (lit 0x1) check;
+    let dest := fun (n : V) => inspect n (lit PFWord1) check;
     let cg := fun (n : V) => inspect n (lit PFW0) (fun (t : V) => eq t (lit 0x18) (dest n) bad);
-    let allowed := fun (n : V) => mt (lit 0x6) (fun (m : V) => eq m (lit 0x1) (cg n) bad);
+    let allowed := fun (n : V) => mt (lit 0x6) (fun (m : V) => eq m (lit PFWord1) (cg n) bad);
     let issueEvent := fun (n : V) => change n buf count (fun (x : V) => ret x);
     let classify := fun (n : V) => event n (fun (u : V) => eq u (lit 0x6) (issueEvent n) (allowed n));
     let owner := read64 desc (lit PFW0) classify;

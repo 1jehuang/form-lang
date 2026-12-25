@@ -153,7 +153,8 @@ def LNPS : Prop :=
     (S : R -> Prop) (Packed : V -> Prop) (cell : V)
     (select : forall (k : V -> R), S (k cell) -> S (watchSlot s tail k))
     (pack : forall (k : V -> R), (forall (v : V), Packed cell -> S (k v)) -> S (watchPack cell wd event name k))
-    (publish : Packed cell -> S (write64 s (lit 0x18) (plus n (lit 0x1)) (ret (lit 0x0)))),
+    (publish : Packed cell -> S (write64 s (lit 0x18) (plus n (lit 0x1))
+      (read64 s (lit 0xe0) (fun (gen : V) => write64 s (lit 0xe0) (plus gen (lit 0x1)) (ret (lit 0x0)))))),
     S (JWPa2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 kStrEq watchPack watchSlot admitted capacity append s wd event name n tail)
 
 theorem NotifyPublication : LNPS :=
@@ -172,8 +173,10 @@ theorem NotifyPublication : LNPS :=
     (S : R -> Prop) (Packed : V -> Prop) (cell : V)
     (select : forall (k : V -> R), S (k cell) -> S (watchSlot s tail k))
     (pack : forall (k : V -> R), (forall (v : V), Packed cell -> S (k v)) -> S (watchPack cell wd event name k))
-    (publish : Packed cell -> S (write64 s (lit 0x18) (plus n (lit 0x1)) (ret (lit 0x0)))) =>
-    let commit := fun (v : V) => write64 s (lit 0x18) (plus n (lit 0x1)) (ret (lit 0x0));
+    (publish : Packed cell -> S (write64 s (lit 0x18) (plus n (lit 0x1))
+      (read64 s (lit 0xe0) (fun (gen : V) => write64 s (lit 0xe0) (plus gen (lit 0x1)) (ret (lit 0x0)))))) =>
+    let commit := fun (v : V) => write64 s (lit 0x18) (plus n (lit 0x1))
+      (read64 s (lit 0xe0) (fun (gen : V) => write64 s (lit 0xe0) (plus gen (lit 0x1)) (ret (lit 0x0))));
     select (fun (p : V) => watchPack p wd event name commit)
       (pack commit (fun (v : V) => publish))
 
@@ -234,3 +237,48 @@ theorem NotifyOwner : LNOS :=
         (fun (live : E desc z -> NotifyVoid) => inspect (test desc) live
           (branch kind (lit 0xe) (access desc) wrong (state live)
             (fun (other : E kind (lit 0xe) -> NotifyVoid) => reject (lit 0x16)))))
+
+# The two walks share a high word, with FROM using the retained old
+# path and TO using the canonical path read after the first walk.
+def LNMove : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (watchWalk : V -> V -> V -> (V -> R) -> R)
+    (moveSeq node old : V)
+    (S : R -> Prop)
+    (start : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read32 moveSeq (lit 0x0) k))
+    (reduce : forall (x : V) (k : V -> R), (forall (r : V), S (k r)) -> S (rem x (lit 0xffffffff) k))
+    (commit : forall (r : V) (out : R), S out -> S (write32 moveSeq (lit 0x0) (plus r (lit 0x1)) out))
+    (pair : forall (high : V), S (watchWalk node (bor high (lit 0x40)) old (fun (v : V) =>
+      read64 node (lit 0x0) (fun (path : V) =>
+        watchWalk node (bor high (lit 0x80)) path (fun (u : V) => ret (lit 0x0)))))),
+    S (PWMv V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 watchWalk moveSeq node old)
+
+theorem NotifyMovePair : LNMove :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (watchWalk : V -> V -> V -> (V -> R) -> R)
+    (moveSeq node old : V)
+    (S : R -> Prop)
+    (start : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read32 moveSeq (lit 0x0) k))
+    (reduce : forall (x : V) (k : V -> R), (forall (r : V), S (k r)) -> S (rem x (lit 0xffffffff) k))
+    (commit : forall (r : V) (out : R), S out -> S (write32 moveSeq (lit 0x0) (plus r (lit 0x1)) out))
+    (pair : forall (high : V), S (watchWalk node (bor high (lit 0x40)) old (fun (v : V) =>
+      read64 node (lit 0x0) (fun (path : V) =>
+        watchWalk node (bor high (lit 0x80)) path (fun (u : V) => ret (lit 0x0)))))) =>
+    let walks := fun (high : V) => (watchWalk node (bor high (lit 0x40)) old (fun (v : V) =>
+          read64 node (lit 0x0) (fun (path : V) =>
+            watchWalk node (bor high (lit 0x80)) path (fun (u : V) => ret (lit 0x0)))));
+    let send := fun (r : V) =>
+      let c := plus r (lit 0x1);
+      write32 moveSeq (lit 0x0) c (walks (shl c (lit 0x20)));
+    start (fun (x : V) => rem x (lit 0xffffffff) send)
+      (fun (x : V) => reduce x send (fun (r : V) =>
+        let high := shl (plus r (lit 0x1)) (lit 0x20);
+        commit r (walks high) (pair high)))

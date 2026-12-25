@@ -7,7 +7,8 @@ import sys
 import tempfile
 import unittest
 
-from raw_footprint import DEVICE, EFI, GROUP, MOUNT, NOTICE, SOCKET, ROOT, audit, collect, packed, quote, stage_banks
+from raw_footprint import (DEVICE, EFI, GROUP, MOUNT, NOTICE, NOTICE_ALIASES, ROUTE, SOCKET, ROOT,
+                           audit, collect, notice_alias, packed, quote, stage_banks)
 
 SEED = ROOT / 'form'
 
@@ -22,8 +23,8 @@ class RawFootprint(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit(bad, catalog)
         audit(rows, catalog)
-        self.assertEqual(len(rows), 23)
-        self.assertEqual(rows[22]['path'], 'scripts/kernel/HostFork.form')
+        self.assertEqual(len(rows), 24)
+        self.assertEqual(rows[23]['path'], 'scripts/kernel/HostFork.form')
         boot = rows[16]
         self.assertEqual(boot['path'], 'scripts/xps/BootEntry.form')
         self.assertEqual(boot['tape'], 'ciixZiiiiiiixt')
@@ -49,9 +50,13 @@ class RawFootprint(unittest.TestCase):
         self.assertEqual(rows[21]['path'], str(GROUP))
         self.assertEqual(rows[21]['tape'], 'ciixZiiiiiiixt')
         with self.assertRaises(ValueError):
-            audit(rows[:20] + [rows[21], rows[20], rows[22]], catalog)
+            audit(rows[:20] + [rows[21], rows[20], *rows[22:]], catalog)
+        self.assertEqual(rows[22]['path'], str(ROUTE))
+        self.assertEqual(rows[22]['tape'], 'ciixZiiiiiiixt')
         with self.assertRaises(ValueError):
-            audit(rows[:21] + [rows[22], rows[21]], catalog)
+            audit(rows[:21] + [rows[22], rows[21], rows[23]], catalog)
+        with self.assertRaises(ValueError):
+            audit(rows[:22] + [rows[23], rows[22]], catalog)
         self.assertEqual(rows[15]['path'], 'scripts/kernel/EfiEntry.form')
         self.assertEqual([Path(r['path']).stem for r in rows[9:15]],
                          ['RunHost', 'BindHost', 'MonitorHost', 'SealHost', 'PackHost', 'BankHost'])
@@ -106,6 +111,12 @@ class RawFootprint(unittest.TestCase):
                            stdout=subprocess.DEVNULL)
             data = out.read_bytes()
         row = quote(NOTICE, data)
+        for alias in NOTICE_ALIASES:
+            notice_alias(alias, data, row)
+            with self.assertRaises(ValueError):
+                notice_alias(alias, data.replace(b'syscall', b'ret', 1), row)
+            with self.assertRaisesRegex(ValueError, 'different notice adapter authority'):
+                notice_alias(alias, data, dict(row, tape='i' + row['tape'][1:]))
         self.assertEqual(row['tape'], 'ciixZiiiiiiixt')
         self.assertEqual(row['exports'], {'noticeEntry': 0, 'raw': 5})
         packed(row)
@@ -134,6 +145,49 @@ class RawFootprint(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'changed group probe assembly'):
             quote(GROUP, data.replace(b'syscall', b'ret', 1))
         self.assertEqual(quote(GROUP, data), row)
+
+    def test_route(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            for name in ('RouteContract', 'RouteEntry', 'RouteProbe', 'RoutePlans', 'XpsWords', 'SleepLayout'):
+                shutil.copyfile(ROOT / ROUTE.parent / (name + '.form'), stage / (name + '.form'))
+            source = stage / ROUTE.name
+            out = stage / 'route.s'
+            subprocess.run([SEED, '--assembly', source, out], cwd=stage, check=True,
+                           stdout=subprocess.DEVNULL)
+            data = out.read_bytes()
+            row = quote(ROUTE, data)
+            self.assertEqual(row['tape'], 'ciixZiiiiiiixt')
+            self.assertEqual(row['exports'], {'routeEntry': 0, 'raw': 5})
+            self.assertTrue(packed(row).endswith(b'raw\x006005\0observe\x000\0'))
+            for before, after in [(b'%r9, %r8', b'%rdi, %r8'), (b'%r8, %r10', b'%rcx, %r10'),
+                                  (b'$60', b'$45'), (b'mov %r9, %r8', b'xor %r8d, %r8d')]:
+                with self.assertRaisesRegex(ValueError, 'unexpected'):
+                    quote(ROUTE, data.replace(before, after))
+            with self.assertRaisesRegex(ValueError, 'changed route probe assembly'):
+                quote(ROUTE, data.replace(b'syscall', b'ret', 1))
+            self.assertEqual(quote(ROUTE, data), row)
+
+            # A matching source pin cannot confer a different syscall adapter.
+            def pin(entry):
+                h = hashlib.sha256(b'RouteEntry\0' + entry + b'\0')
+                for name in ('SleepLayout', 'XpsWords'):
+                    h.update(name.encode() + b'\0' + (stage / (name + '.form')).read_bytes() + b'\0')
+                return h.hexdigest().encode()
+
+            original = source.read_bytes()
+            changed = original.replace(b'mov %r9, %r8', b'mov %rdi, %r8')
+            self.assertNotEqual(original, changed)
+            profile = stage / 'RouteContract.form'
+            template = profile.read_bytes()
+            self.assertEqual(template.count(pin(original)), 1)
+            source.write_bytes(changed)
+            profile.write_bytes(template.replace(pin(original), pin(changed)))
+            refused = stage / 'refused.s'
+            run = subprocess.run([SEED, '--assembly', source, refused], cwd=stage, capture_output=True)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn(b'invalid, cyclic or excessive architecture flow', run.stdout + run.stderr)
+            self.assertFalse(refused.exists())
 
     def test_device(self):
         with tempfile.TemporaryDirectory() as tmp:

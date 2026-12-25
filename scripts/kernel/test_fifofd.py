@@ -1,14 +1,11 @@
 """Named FIFO open description and pipe control regressions."""
 import os
 from pathlib import Path
-import re
-import shutil
 import subprocess
 import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-FORM = HERE.parents[1] / 'form'
 KERNEL = HERE.parents[1] / '.lake/serverless/form-kernel'
 PROBE = r'''
 #define _GNU_SOURCE
@@ -81,51 +78,29 @@ class FifoFd(unittest.TestCase):
                                   b'\nForm Kernel: exit 0x0 \n'), result.stderr)
 
     def test_repinned_guards(self):
+        from test_machine import FormArchitecture
+
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
-            root = Path(tmp)
-            for path in HERE.glob('*.form'):
-                shutil.copyfile(path, root / path.name)
-            profile = root / 'Architecture.form'
-            pinned = profile.read_bytes()
-            frame = root / 'frame'
-
-            def check():
-                return subprocess.run([FORM, '--proof-frame', 'Fd.form', frame], cwd=root,
-                                      capture_output=True, timeout=600)
-
-            valid = check()
-            self.assertEqual(valid.returncode, 0, valid.stderr)
-            good = frame.read_bytes()
-            self.assertTrue(good)
-            for flow, before, old, law in (
-                ('SlotFlow', '23 goto fifoRelease', '0x17) (fifoClose d', 'HandleCloseChecked'),
-                ('FileIOFlow', '23 goto pipeIO', '0x17) (route pipe)', 'HandleTransferChecked'),
-                ('FdFlow', 'truncate:\nif kind == 23', 'let resizeFile := eq kind (lit 0x17)', 'FifoMetaChecked'),
-                ('FdFlow', '23 goto buffered', '0x17) buffered', 'FifoCountChecked'),
-                ('FdFlow', '23 goto badPipe', '0x17) capacity', 'PipeCapacityChecked'),
+            self.cwd = Path(tmp)
+            self.healthy_outputs = {}
+            for module, flow, source, plan, law in (
+                ('Fd', 'SlotFlow', '23 goto fifoRelease', '0x17) (fifoClose d', 'HandleCloseChecked'),
+                ('Device', 'FileIOFlow', '23 goto pipeIO', '0x17) (route pipe)', 'HandleTransferChecked'),
+                ('Fd', 'FdFlow', 'truncate:\nif kind == 23', 'let resizeFile := eq kind (lit 0x17)', 'FifoMetaChecked'),
+                ('Fd', 'FdFlow', '23 goto buffered', '0x17) buffered', 'FifoCountChecked'),
+                ('Fd', 'FdFlow', '23 goto badPipe', '0x17) capacity', 'PipeCapacityChecked'),
             ):
                 with self.subTest(law=law):
-                    profile.write_bytes(pinned)
-                    code = (HERE / 'Fd.form').read_text()
-                    plan = (HERE / (flow + '.form')).read_text()
-                    self.assertEqual(code.count(before), 1)
-                    self.assertEqual(plan.count(old), 1)
-                    (root / 'Fd.form').write_text(code.replace(before, before.replace('23', '24')))
-                    path = root / (flow + '.form')
-                    path.write_text(plan.replace(old, old.replace('0x17', '0x18')))
-                    stale = check()
-                    digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: '
-                                          rb'([0-9a-f]{64})\n', stale.stderr)
-                    self.assertEqual(stale.returncode, 1)
-                    self.assertIsNotNone(digest, stale.stderr)
-                    updated, n = re.subn(rb'(?m)^module Fd [0-9a-f]{64}$', b'module Fd ' + digest[1], pinned)
-                    self.assertEqual(n, 1)
-                    profile.write_bytes(updated)
-                    rejected = check()
-                    self.assertEqual(rejected.returncode, 1)
-                    self.assertEqual(rejected.stderr, f'declaration {law} failed type checking\n'.encode())
-                    self.assertEqual(frame.read_bytes(), good)
-                    path.write_text(plan)
+                    baseline = FormArchitecture._valid_frame(self, module)
+                    for name, before, after in (
+                        (module, source, source.replace('23', '24')),
+                        (flow, plan, plan.replace('0x17', '0x18')),
+                    ):
+                        path = self.cwd / (name + '.form')
+                        text = path.read_text()
+                        self.assertEqual(text.count(before), 1)
+                        path.write_text(text.replace(before, after))
+                    FormArchitecture._assert_repinned_rejected(self, baseline, law.encode())
 
 
 if __name__ == '__main__':
