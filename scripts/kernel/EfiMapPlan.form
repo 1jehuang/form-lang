@@ -1,0 +1,152 @@
+import Logic
+import Words
+import Virtual
+
+layout MemoryV1 where kind : 4; reserved : 4; start : 8; virtual : 8; pages : 8; attributes : 8
+
+theorem mapType : At MemoryV1_kind 0 := by rfl
+theorem mapStart : At MemoryV1_start 8 := by rfl
+theorem mapPages : At MemoryV1_pages 24 := by rfl
+theorem mapAttributes : At MemoryV1_attributes 32 := by rfl
+theorem mapMinimum : At MemoryV1_size 40 := by rfl
+
+def Plan_efiErase (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> R)
+    (marks : V) : R :=
+  jump marks (lit 0xc200)
+
+def Plan_efiErase_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> R)
+    (marks left : V) : R :=
+  let z := lit 0x0;
+  let bytes := lit 0x8;
+  let next := sat left bytes;
+  write64 marks z z (eq next z (ret z) (jump (plus marks bytes) next))
+
+def Plan_efiBlock (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cover : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (row marks base : V) : R :=
+  let z := lit 0x0;
+  let bad := ret (lit 0xffffffffffffffff);
+  let tally := fun (first limit ok : V) =>
+    let low := lit 0x200;
+    let high := lit 0xc000;
+    cover marks first limit (lit 0x100) (lit 0x300) ok (fun (x : V) =>
+      lt low x bad (cover (plus marks low) first limit base (plus base high) ok (fun (y : V) =>
+        lt high y bad (ret (plus x y)))));
+  let eligible := fun (first limit : V) =>
+    let visit := tally first limit;
+    read32 row z (fun (kind : V) => eq kind (lit 0x2)
+      (read64 row (lit 0x20) (fun (a : V) =>
+        lt a (lit 0x8000000000000000) (visit (lit 0x1)) (visit z))) (visit z));
+  read64 row (lit 0x8) (fun (start : V) =>
+    let first := shr start (lit 0xc);
+    eq (band start (lit 0xfff)) z
+      (read64 row (lit 0x18) (fun (pages : V) => eq pages z bad
+        (lt (sat (lit 0x10000000000000) first) pages bad (eligible first (plus first pages))))) bad)
+
+def Plan_efiInventory (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (block : V -> V -> V -> (V -> R) -> R)
+    (erase : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (buffer n stride : V) : R :=
+  let marks := plus buffer (lit 0x11000);
+  let high := sat (shr buffer (lit 0xc)) (lit 0x1);
+  erase marks (fun (ignored : V) => scan buffer n stride marks high (lit 0xc200))
+
+def Plan_efiInventory_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (block : V -> V -> V -> (V -> R) -> R)
+    (erase : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (buffer n stride marks base need : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let complete := eq need z (ret (lit 0x1)) bad;
+  let step := fun (used : V) => lt need used bad
+    (scan (plus buffer stride) (sat n stride) stride marks base (sat need used));
+  eq n z complete (lt n stride bad (block buffer marks base step))
+
+# Loop rule independent of the plan. A successful return requires both
+# an exhausted map and exact coverage. A fetch requires a complete row;
+# continuation spends at most the missing pages, even on an error value.
+def EfiBalance : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (block : V -> V -> V -> (V -> R) -> R)
+    (erase : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (buffer n stride marks base need : V)
+    (P : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (yes no : R),
+      (E x y -> P yes) -> (Not (E x y) -> P no) -> P (eq x y yes no))
+    (less : forall (x y : V) (yes no : R),
+      (L x y -> P yes) -> (Not (L x y) -> P no) -> P (lt x y yes no))
+    (refuse : P (ret (lit 0x0)))
+    (admit : E n (lit 0x0) -> E need (lit 0x0) -> P (ret (lit 0x1)))
+    (fetch : Not (E n (lit 0x0)) -> Not (L n stride) ->
+      forall (k : V -> R), (forall (used : V), P (k used)) -> P (block buffer marks base k))
+    (step : Not (E n (lit 0x0)) -> Not (L n stride) ->
+      forall (used : V), Not (L need used) ->
+      P (scan (plus buffer stride) (sat n stride) stride marks base (sat need used))),
+  P (Plan_efiInventory_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    block erase scan buffer n stride marks base need)
+
+theorem efiBalance : EfiBalance :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (block : V -> V -> V -> (V -> R) -> R)
+    (erase : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (buffer n stride marks base need : V)
+    (P : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (yes no : R),
+      (E x y -> P yes) -> (Not (E x y) -> P no) -> P (eq x y yes no))
+    (less : forall (x y : V) (yes no : R),
+      (L x y -> P yes) -> (Not (L x y) -> P no) -> P (lt x y yes no))
+    (refuse : P (ret (lit 0x0)))
+    (admit : E n (lit 0x0) -> E need (lit 0x0) -> P (ret (lit 0x1)))
+    (fetch : Not (E n (lit 0x0)) -> Not (L n stride) ->
+      forall (k : V -> R), (forall (used : V), P (k used)) -> P (block buffer marks base k))
+    (step : Not (E n (lit 0x0)) -> Not (L n stride) ->
+      forall (used : V), Not (L need used) ->
+      P (scan (plus buffer stride) (sat n stride) stride marks base (sat need used))) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let done := eq need z (ret (lit 0x1)) bad;
+  let advance := fun (used : V) => scan (plus buffer stride) (sat n stride) stride marks base (sat need used);
+  let k := fun (used : V) => lt need used bad (advance used);
+  let use := block buffer marks base k;
+  same n z done (lt n stride bad use)
+    (fun (endMap : E n z) => same need z (ret (lit 0x1)) bad (admit endMap)
+      (fun (missing : Not (E need z)) => refuse))
+    (fun (more : Not (E n z)) => less n stride bad use
+      (fun (short : L n stride) => refuse)
+      (fun (full : Not (L n stride)) => fetch more full k (fun (used : V) =>
+        less need used bad (advance used) (fun (tooMany : L need used) => refuse) (step more full used))))

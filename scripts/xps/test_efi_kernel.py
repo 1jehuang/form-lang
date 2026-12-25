@@ -153,6 +153,19 @@ class Loader(unittest.TestCase):
             ('EfiLoad', 'efiLoad', 'alloc 2 2 EfiImagePages', 'alloc 2 2 256'),
             ('EfiLoad', 'efiLoad', 'free ptr EfiImagePages', 'free ptr 256'),
             ('EfiLoad', 'efiSnapshot', 'if stride < 40', 'if stride < 32'),
+            ('EfiLoad', 'efiSnapshot', 'call efiInventory buffer n stride\nreturn x',
+             'call efiInventory buffer n stride\nreturn 1'),
+            ('EfiMap', 'efiBlock', 'if kind != 2', 'if kind != 7'),
+            ('EfiMap', 'efiBlock', 'if attr >= 0x8000000000000000', 'if attr > 0x8000000000000000'),
+            ('EfiMap', 'efiBlock', 'if x < pages goto bad', 'if x < first goto bad'),
+            ('EfiMap', 'efiBlock', 'limit 256 768 ok', 'limit 256 767 ok'),
+            ('EfiMap', 'efiBlock', 'marks = marks + 512', 'marks = marks + 511'),
+            ('EfiMap', 'efiBlock', 'top = base + 49152', 'top = base + 49151'),
+            ('EfiMap', 'efiErase', 'left = 49664', 'left = 49152'),
+            ('EfiMap', 'efiInventory', 'need = 49664', 'need = 49152'),
+            ('EfiMap', 'efiInventory_scan', 'need = need - used', 'need = used - need'),
+            ('EfiCover', 'efiCover', 'if ok != 1', 'if ok != 0'),
+            ('EfiCover', 'efiCover_loop', 'store8 ptr 1', 'store8 ptr 0'),
             ('EfiLoad', 'efiEnd', 'key = load64 work EfiWork_key', 'key = load64 work EfiWork_bytes'),
             ('EfiLoad', 'efiEnd', 'if status != 0 goto stop', 'if status != 0 goto enter'),
             ('EfiLoad', 'efiEnd', 'if status == 0 goto admit', 'if status != 0 goto admit'),
@@ -270,7 +283,7 @@ class Loader(unittest.TestCase):
     def test_coordinated_stale_window(self):
         # The changed source and plan agree. Repin their closure so that
         # only the independent admission or copy obligation can catch it.
-        for law, body, plan in (
+        self.coordinated('EfiLoad', 'EfiPlan', (
             ('efiWindowCopies', ('EfiImageBytes 0x200000', 'EfiImageBytes 0x100000'),
              ('imageBytes := lit 0x200000', 'imageBytes := lit 0x100000')),
             ('efiWindowAdmission', ('EfiImagePages 512', 'EfiImagePages 256'),
@@ -281,23 +294,36 @@ class Loader(unittest.TestCase):
              ('write64 base (lit 0xc8) result', 'write64 base (lit 0xa0) result')),
             ('efiWindowAdmission', ('expected = 0x200058', 'expected = 0x200030'),
              ('eq extent (lit 0x200058)', 'eq extent (lit 0x200030)')),
-        ):
+        ))
+
+    def test_coordinated_map(self):
+        self.coordinated('EfiMap', 'EfiMapPlan', (
+            ('efiBalance', ('if need != 0 goto bad', 'if need != 1 goto bad'),
+             ('let complete := eq need z', 'let complete := eq need (lit 0x1)')),
+        ))
+        self.coordinated('EfiCover', 'EfiCoverPlan', (
+            ('efiCoverGuard', ('if v != 0 goto bad', 'if v != 1 goto bad'),
+             ('read8 ptr z (fun (v : V) => eq v z', 'read8 ptr z (fun (v : V) => eq v one')),
+        ))
+
+    def coordinated(self, module, model, cases):
+        for law, body, plan in cases:
             with self.subTest(law=law), tempfile.TemporaryDirectory(dir=self.work) as tmp:
                 d = Path(tmp)
                 for mod in (*efi.MODULES, *efi.DEPS, 'EfiProfile'):
                     shutil.copy(self.k / (mod + '.form'), d)
                 profile = d / 'EfiProfile.form'
-                pin = closure(d, 'EfiLoad')
+                pin = closure(d, module)
                 self.assertIn(pin, profile.read_text())
-                for mod, (before, after) in [('EfiLoad', body), ('EfiPlan', plan)]:
+                for mod, (before, after) in [(module, body), (model, plan)]:
                     source = d / (mod + '.form')
                     code = source.read_text()
                     self.assertEqual(code.count(before), 1)
                     source.write_text(code.replace(before, after))
-                profile.write_text(profile.read_text().replace(pin, closure(d, 'EfiLoad')))
+                profile.write_text(profile.read_text().replace(pin, closure(d, module)))
                 arg = '2:' + efi.digest(profile.read_bytes()) + ' ' + ' '.join(efi.MODULES)
                 res = subprocess.run([self.root / 'form', '--assembly', '--architecture', arg,
-                                      'EfiLoad.form', 'test.s'], cwd=d, capture_output=True, timeout=60)
+                                      module + '.form', 'test.s'], cwd=d, capture_output=True, timeout=60)
                 self.assertNotEqual(res.returncode, 0)
                 self.assertIn(('declaration ' + law + ' failed type checking').encode(),
                               res.stderr + res.stdout)

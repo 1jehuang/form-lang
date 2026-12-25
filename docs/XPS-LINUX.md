@@ -78,6 +78,15 @@ firmware ABI, mode switch, port I/O and fixed copy routines are explicit,
 pinned machine boundaries. These checks are not a proof of firmware, QEMU,
 external packages, hardware behavior or complete Linux semantics.
 
+Before exiting boot services, the loader checks both allocations against
+that attempt's UEFI 2.11 x64 memory map. Every 4 KiB page in the 2 MiB
+supervisor window and the separate 192 MiB arena must appear exactly once
+as non-runtime loader data. Split or unordered descriptors are fine. A
+stale key requires a fresh map **and** a fresh coverage check. The Form
+loop rule requires no missing pages and no unconsumed map bytes on success.
+This cross-checks the firmware's account. It cannot prove firmware honesty,
+physical isolation, or that no device can still access the memory.
+
 With the Linux EFI initrd vendor path present, the loader uses UEFI 2.11
 LoadFile2 before ExitBootServices. It checks the returned path, status and
 exact length. After exit it compares the archive with the SHA-256 digest in
