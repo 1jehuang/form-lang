@@ -104,8 +104,10 @@ def populate(d: Path, kernel: bytes, initrd: bytes, *, display=False) -> None:
     _populate(d, kernel, initrd, display=display)
 
 
-def root_options(fsid: str | None = None) -> str:
+def root_options(fsid: str | None = None, *, reject_rw: bool = False) -> str:
     """Select a generated disk by PARTUUID or its exact filesystem UUID."""
+    if type(reject_rw) is not bool or (reject_rw and fsid is None):
+        raise ValueError('expected boolean negative control with filesystem UUID for rw')
     if fsid is None:
         return ROOT_OPTIONS
     if type(fsid) is not str or len(fsid) != 36:
@@ -116,19 +118,28 @@ def root_options(fsid: str | None = None) -> str:
     # Unlike PARTUUID mode, the real filesystem ID is bound after Btrfs
     # validation. Exercise the implicit filesystem type used on the XPS.
     suffix = ROOT_OPTIONS.split(' ', 1)[1].removeprefix('rootfstype=btrfs ')
-    return 'root=UUID=' + fsid + ' ' + suffix
+    options = 'root=UUID=' + fsid + ' ' + suffix
+    if reject_rw:  # Negative control only. Change exactly one byte.
+        tokens = options.split()
+        if tokens.count('ro') != 1 or ' ro ' not in options or 'rw' in tokens:
+            raise ValueError('expected a single ro root mode')
+        return options.replace(' ro ', ' rw ', 1)
+    return options
 
 
-def populate_root(d: Path, kernel: bytes, *, fsid: str | None = None) -> None:
+def populate_root(d: Path, kernel: bytes, *, fsid: str | None = None,
+                  reject_rw: bool = False) -> None:
     """Write a direct root entry in an exclusively owned guest directory."""
     if type(kernel) is not bytes or not kernel or len(kernel) > 90 << 20:
         raise ValueError('invalid boot payloads')
-    _populate(d, kernel, None, fsid=fsid)
+    _populate(d, kernel, None, fsid=fsid, reject_rw=reject_rw)
 
 
 def _populate(d: Path, kernel: bytes, initrd: bytes | None, *,
-              display=False, fsid=None) -> None:
-    direct_options = root_options(fsid) if initrd is None else None
+              display=False, fsid=None, reject_rw=False) -> None:
+    if initrd is not None and reject_rw is not False:
+        raise ValueError('rw negative control requires direct root')
+    direct_options = root_options(fsid, reject_rw=reject_rw) if initrd is None else None
     d = _directory(d)
     first, count, size, primary, backup = _layout(direct=initrd is None)
     with _regular(d / 'nvme.raw', 'r+b') as disk:

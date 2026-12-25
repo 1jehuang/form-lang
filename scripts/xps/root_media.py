@@ -80,10 +80,10 @@ class SystemTree:
             raise ValueError('invalid fixture superblock')
         return str(UUID(bytes=block[32:48]))
 
-    def populate(self, d, kernel):
+    def populate(self, d, kernel, *, reject_rw=False):
         if self.selector is not None and self.selector != self.fsid():
             raise ValueError('stale filesystem selector')
-        if media(d, self.partition, kernel, fsid=self.selector) != self.digest:
+        if media(d, self.partition, kernel, fsid=self.selector, reject_rw=reject_rw) != self.digest:
             raise ValueError('different root filesystem')
 
 
@@ -152,7 +152,7 @@ def _prepare(work, files, *, siblings):
         return SystemTree(image, file_digest(src, 'sha256').hexdigest(), archive)
 
 
-def media(d, partition, kernel, *, fsid=None):
+def media(d, partition, kernel, *, fsid=None, reject_rw=False):
     """Copy the selected synthetic partition into a new private GPT. No initrd."""
     if partition.name != 'root.btrfs':
         raise ValueError('expected fixture image')
@@ -176,5 +176,5 @@ def media(d, partition, kernel, *, fsid=None):
                 dst.write(chunk)
         if dst.tell() != start + volume.ROOT_BYTES:
             raise ValueError('short filesystem copy')
-    volume.populate_root(d, kernel, fsid=fsid)
+    volume.populate_root(d, kernel, fsid=fsid, reject_rw=reject_rw)
     return checksum.hexdigest()

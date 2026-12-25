@@ -14,6 +14,61 @@ else:
     import boot_volume as b
 
 
+class WritableControl(unittest.TestCase):
+    fsid = '12345678-1234-1234-1234-abcdef123456'
+
+    def entry_files(self, **kwargs):
+        files = {}
+
+        def mtools(home, command, *args, data=None):
+            if command == 'mcopy':
+                files[args[-1]] = data
+            elif command == 'mtype':
+                return files[args[-1]]
+            else:
+                self.assertIn(command, ('mformat', 'mmd'))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            loader = d / 'loader.stub'
+            loader.write_bytes(b'inert')
+            (d / 'nvme.raw').write_bytes(bytes(1 << 20) + b'end')
+            with (patch.object(b, '_BOOT', loader),
+                  patch.object(b, '_DIGEST', sha256(b'inert').hexdigest()),
+                  patch.object(b, '_layout', return_value=(0, 2048, (1 << 20) + 3, b'', b'end')),
+                  patch.object(b, 'run', side_effect=mtools)):
+                b.populate_root(d, b'kernel', fsid=self.fsid, **kwargs)
+        return files
+
+    def test_one_byte(self):
+        expected = self.entry_files()
+        name = '::/loader/entries/arch.conf'
+        self.assertEqual(expected[name], (
+            'title Arch Linux\nlinux /vmlinuz-linux\n'
+            f'options root=UUID={self.fsid} ro rootflags=subvol=@ rootwait=5 '
+            'console=ttyS0,115200 loglevel=7 panic=1 noapic '
+            'systemd.log_target=console systemd.log_color=0\n').encode('ascii'))
+        expected[name] = expected[name].replace(b' ro ', b' rw ', 1)
+        self.assertEqual(self.entry_files(reject_rw=True), expected)
+        self.assertEqual(b.root_options(), b.ROOT_OPTIONS)
+
+    def test_invalid(self):
+        for key in (None, str(UUID(int=0)), self.fsid.upper(), self.fsid + ' rw', 1):
+            with self.assertRaises(ValueError):
+                b.root_options(key, reject_rw=True)
+        for flag in (0, 1, None, 'rw'):
+            with self.assertRaises(ValueError):
+                b.populate_root(None, b'kernel', fsid=self.fsid, reject_rw=flag)
+        with self.assertRaises(TypeError):
+            b.populate(None, b'kernel', b'initrd', reject_rw=True)
+        with self.assertRaises(ValueError):
+            b._populate(None, b'kernel', b'initrd', fsid=self.fsid, reject_rw=True)
+        for mode in ('xro', 'ro ro', 'rw ro', 'ro\t'):
+            with patch.object(b, 'ROOT_OPTIONS', b.ROOT_OPTIONS.replace(' ro ', f' {mode} ')):
+                with self.assertRaises(ValueError):
+                    b.root_options(self.fsid, reject_rw=True)
+
+
 class Volume(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

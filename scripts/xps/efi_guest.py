@@ -1,8 +1,12 @@
 """A single TCG-only XPS boot fixture. No physical disks, flash, network or host shares."""
+import os
 from pathlib import Path
+import re
+import selectors
 import subprocess
 from struct import unpack_from
 import tempfile
+import time
 
 if __package__:
     from . import scanout
@@ -70,10 +74,18 @@ def media(d, image, initrd):
     require(run(d, 'mtype', '-i', volume, fallback) == image, 'ESP readback mismatch')
 
 
+class RootRejected(ValueError):
+    """One loader byte paired with its exact debug-exit status, not a host error."""
+
+    def __init__(self, reason):
+        super().__init__(f'Form root rejected: {reason}')
+        self.reason = reason
+
+
 def decode(wire, code):
     """Entry.form's framed channels. Application text cannot forge a completion."""
     if len(wire) == 1 and 65 <= wire[0] < 65 + len(ROOT_ERRORS) and code == 1 + 2 * wire[0]:
-        raise ValueError(f'Form root rejected: {ROOT_ERRORS[wire[0] - 65]}')
+        raise RootRejected(ROOT_ERRORS[wire[0] - 65])
     streams = {1: bytearray(), 2: bytearray(), 3: bytearray()}
     p = 0
     while p + 3 <= len(wire):
@@ -117,6 +129,85 @@ def boot_root(work, loader, supervisor, tree, *, nvme=False):
     return _guest(work, loader, supervisor, tree.archive, disk, None, virtio=not nvme)
 
 
+def writable_control(work, loader, supervisor, tree):
+    """Demand the loader's exact refusal of an otherwise valid UUID rw request."""
+    require(tree.selector is not None, 'writable control needs a UUID')
+
+    def disk(d, image, archive):
+        require(archive == tree.archive, 'unexpected disk commitment')
+        tree.populate(d, image, reject_rw=True)
+
+    try:
+        _guest(work, loader, supervisor, tree.archive, disk, None)
+    except RootRejected as rejection:
+        if rejection.reason != 'direct root options':
+            raise
+        return rejection.reason
+    raise RuntimeError('loader failed to refuse the writable root request')
+
+
+def require_unsupported(serial, wire):
+    """Direct fallback only. Match the entire OVMF transcript for our NVMe fixture."""
+    require(wire == b'', 'unexpected guest output during EFI rejection')
+    receipt = re.fullmatch(
+        rb'(?:\x1b\[[0-9;=]*[HJhtm])*'
+        rb'BdsDxe: loading (Boot[0-9A-F]{4} "UEFI QEMU NVMe Ctrl FORMTCG 1" from '
+        rb'PciRoot\(0x0\)/Pci\(0x5,0x0\)/NVMe\(0x1,00(?:-00){7}\))\r?\n'
+        rb'BdsDxe: starting \1\r?\n'
+        rb'BdsDxe: failed to start \1: Unsupported\r?\n'
+        rb'BdsDxe: No bootable option or device was found\.\r?\n'
+        rb'(?:BdsDxe: Press any key to enter the Boot Manager Menu\.\r?\n)?', serial)
+    require(receipt, f'expected a single OVMF NVMe Unsupported return: {serial[-512:]!r}')
+
+
+def _qemu(*, virtio=False, withhold_identity=False):
+    # The rejection control is also TCG, never KVM. Its serial receipt is
+    # consumed directly, separately from the ordinary positive run's files.
+    cpu = 'max,tcg-cpuid=off' if withhold_identity else 'max'
+    return ['/usr/bin/qemu-system-x86_64', '-no-user-config', '-nodefaults', '-no-reboot',
+            '-machine', 'q35', '-accel', 'tcg,thread=single', '-cpu', cpu, '-m', '512',
+            '-smp', '1', '-bios', _OVMF, '-display', 'none', '-nic', 'none', '-monitor', 'none',
+            '-serial', 'stdio' if withhold_identity else 'file:serial',
+            '-debugcon', 'file:rejected' if withhold_identity else 'file:wire',
+            '-device', 'isa-debug-exit,iobase=0xf4,iosize=4', *(VIRTIO if virtio else NVME)]
+
+
+def _reject_identity(d):
+    # OVMF waits for keyboard input after a failed boot. Wait for its
+    # actual return status, not a timeout or an unsuccessful QEMU exit.
+    serial = bytearray()
+    deadline = time.monotonic() + 90
+    with subprocess.Popen(_qemu(withhold_identity=True), cwd=d, env={'LC_ALL': 'C', 'TMPDIR': str(d)},
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(child.stdout, selectors.EVENT_READ)
+                while (left := deadline - time.monotonic()) > 0 and selector.select(left):
+                    chunk = os.read(child.stdout.fileno(), 4096)
+                    if not chunk:
+                        break
+                    serial.extend(chunk)
+                    require(len(serial) <= 8192, 'excess OVMF rejection output')
+                    if serial.endswith((b'Boot Manager Menu.\r\n', b'Boot Manager Menu.\n')):
+                        break
+        finally:
+            child.terminate()
+            try:
+                child.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                child.kill()
+    with (d / 'rejected').open('rb') as stream:
+        require_unsupported(bytes(serial), stream.read(1))
+
+
+def identity_control(work, loader, supervisor, initrd, *, expanded):
+    """Only the CPUID signature changes between these two direct EFI boots."""
+    def direct(d, image, archive):
+        media(d, image, archive)
+        _reject_identity(d)
+    return _guest(work, loader, supervisor, initrd, direct, expanded)
+
+
 def _guest(work, loader, supervisor, initrd, volume, expanded, *, virtio=False, keys=None):
     display = keys is not None
     with tempfile.TemporaryDirectory(dir=work) as tmp:
@@ -125,12 +216,7 @@ def _guest(work, loader, supervisor, initrd, volume, expanded, *, virtio=False, 
         volume(d, image, initrd)
         # A read-only namespace causes controller I/O errors during firmware
         # discovery. QEMU's upper layer is disposable, as is the GPT below it.
-        cmd = ['/usr/bin/qemu-system-x86_64', '-no-user-config', '-nodefaults', '-no-reboot',
-               '-machine', 'q35', '-accel', 'tcg,thread=single', '-cpu', 'max', '-m', '512',
-               '-smp', '1', '-bios', _OVMF, '-display', 'none', '-nic', 'none', '-monitor', 'none',
-               '-serial', 'file:serial', '-debugcon', 'file:wire',
-               '-device', 'isa-debug-exit,iobase=0xf4,iosize=4',
-               *(VIRTIO if virtio else NVME)]
+        cmd = _qemu(virtio=virtio)
         # Synchronous PRP reads up to 64 KiB plus a complete file digest under
         # TCG. Bound wall time as well as the separate guest polling budget.
         size = len(initrd) + (0 if expanded is None else len(expanded))

@@ -4,6 +4,22 @@
 This is a differential boot test, not an installer. It is separate from the
 [returning scanner](XPS-UEFI.md).
 
+## Why a successful comparison still rules out installation
+
+There is a direct boot blocker before any userspace test matters.
+[EfiEntry.form](../scripts/kernel/EfiEntry.form) requires RDRAND and
+checks CPUID leaf `0x40000000` for `TCGTCGTCGTCG`. Otherwise it returns
+`EFI_UNSUPPORTED`. On the reference Dell XPS 14 DA14260, user-mode CPUID
+on all 16 logical CPUs reported RDRAND, NX and SYSCALL but **not** that
+TCG identity. This is an observed precondition failure, not a physical
+boot attempt. Do not remove the check: it protects a test-only handoff.
+
+The installed Arch system also uses a writable Btrfs root. The Form disk
+path explicitly rejects `rw`; it imports a bounded tree into volatile
+memory. The supervisor has a finite tick budget. A working VM does not
+supply hardware support for the physical NVMe controller, Intel graphics,
+I²C touchpad, Wi-Fi, audio, suspend or multicore power management.
+
 ## Reproduce without a host reboot
 
 From a trusted checkout on x86-64 Arch, as an ordinary user:
@@ -14,25 +30,37 @@ python3 -B scripts/xps/compare.py
 
 Allow time for a full checked kernel build. This needs a private executable
 temporary directory (optional `JCODE_SCRATCH_DIR`), the usual build tools,
-Python 3, GNU binutils, mtools, zstd, QEMU x86-64 with TCG, OVMF at
+Python 3, GNU binutils, mtools, zstd, mkfs.btrfs with `--rootdir`,
+`--subvol` and `--compress`, QEMU x86-64 with TCG, OVMF at
 `/usr/share/edk2/x64/OVMF.4m.fd` and public Arch binaries. This profile uses
 `/usr/lib/modules/$(uname -r)/vmlinuz` and pins the tested systemd-boot
 EFI binary by content in `boot_volume.py`. An upgrade requires review, not
 fallback to an unrelated image. No host ESP, existing initramfs, root
 device, user files or installed units are copied. No root privileges,
 mounting, KVM, persistent firmware variable store, pass-through, network or
-host share are required.
+host share are required. The scratch filesystem must support sparse files
+with a logical size of 4,096,805,658,624 bytes. This is not a request
+for that much free space: the test only populates small parts of the image.
 
 * Exit **1**: JSON lists differences from a working Linux control.
 * Exit **2**: a prerequisite, verification step or measurement failed.
-* Exit **0**: only the listed guests matched. Even then, `physical_boot`
-  is false. This cannot establish support for the installed desktop.
+* Exit **0**: only the listed guest comparisons passed.
+
+All three JSON outcomes keep `physical_boot` and `drop_in` false and list
+`drop_in_blockers`. The comparison does not probe the host's CPUID, flash
+or physical drives. A separate direct-boot control uses the same checked
+EFI image and the same private snapshot-backed NVMe medium twice, without
+systemd-boot. With the TCG CPUID signature suppressed, OVMF must explicitly
+report `Unsupported` for that entry with no Form output. With the signature
+present, the ABI observer must match Linux. A timeout, crash, different
+failed boot entry or missing positive control is not evidence of refusal.
+Both invocations use TCG, not KVM.
 
 ## What runs
 
-Each side gets new scratch files and one 512 MiB, single-vCPU Q35 VM per
-case. OVMF starts the packaged systemd-boot on a disposable emulated NVMe
-namespace. The FAT partition contains one Boot Loader Specification Type #1
+Each side gets new scratch files and a 512 MiB, single-vCPU Q35 VM per
+boot. For the paired initrd cases, OVMF starts the packaged systemd-boot
+on a disposable emulated NVMe namespace. The FAT partition contains one Boot Loader Specification Type #1
 entry. The paths, options, boot manager and newly constructed RAM disk are
 identical between the pair. Only `/vmlinuz-linux` changes. The second GPT
 partition stays empty. The entry selects `/init`, not a physical root. This
@@ -60,13 +88,47 @@ general overlay. The early test data are ordinary files, not CPU firmware.
 The media test changes lengths, alignment, frame bounds and the expanded
 digest independently while retaining a valid carrier digest.
 
-The initial controls run Form-built user programs and compare ordered,
-signed syscall results. Subsequent guests run the packaged shell, pipes,
-console and systemd binary. The last fixture uses real systemd as PID 1,
-a minimal private target and a oneshot service. Success requires the
-manager's target message and the service's own receipt with PID above 1,
-parent PID 1, process status and cgroup files. Printing a version, a lone
-completion marker or reaching the tick limit is insufficient.
+Form-built user programs compare ordered, signed syscall results. These
+include filesystem contexts and detached mounts, read-only bind remounts,
+netlink acknowledgement order, inotify events, descriptor limits and
+hierarchical task limits. The [syscall catalog](LINUX-SYSCALLS.md) lists
+routed selectors, **not** 317 fully implemented Linux system calls.
+
+The display case repeats the headless route observer with virtual video.
+It compares guest framebuffer operations against a captured test pattern,
+then checks a fresh four-key sequence sent to the VM against the events
+read through its input device. It does not capture the user's display,
+read the physical keyboard or inject input into any host application.
+
+The packaged shell exercises pipes and the console. A private target runs
+real systemd as PID 1 and starts and stops a second oneshot service. The
+receipt checks the parent, cgroup membership, `TasksMax=3` (one task in
+use), `LimitNOFILE=64:64` and the file-table counters. Both start and stop
+must succeed. Printing a version, a lone completion marker or reaching the
+tick limit is insufficient. A still-running manager may hit the deliberate
+guest limit (status 124) **after** the required receipts.
+
+## Direct system tree, without an initrd
+
+The direct fixture builds fresh sparse GPT images with 8,001,573,552
+logical 512-byte sectors, a 1 GiB ESP and the data partition starting at
+LBA 2,099,200. Only a 256 MiB Btrfs filesystem is populated. The filesystem
+has a top-level default and sibling subvolumes `@`, `@home` and `@log`.
+A fresh value under `@` must reach the service without sibling or top-level
+decoys. The tree includes the Arch `/sbin/init` symlink chain. Form checks
+the selected tree against a separately constructed size and digest, not a
+preloaded copy of the files.
+
+Linux and Form boot that filesystem with `root=PARTUUID=…` and virtio-blk.
+Form also repeats the test on emulated NVMe, first with the partition ID
+and then with `root=UUID=… rootflags=subvol=@` and no explicit filesystem
+type. The latter two are Form-only tests, **not** claims of a native Linux
+NVMe comparison. All three successful Form boots require `ro`. The harness
+then repeats the UUID case with only `ro` changed to `rw` in the boot entry.
+It records `form_nvme_rw_control` only for the loader's direct-root options
+error with its matching exit status. A host error, unrelated rejection or
+timeout fails the check. This refusal is a blocker, not writable-root
+support. There is no remount of the installed filesystem or recovery test.
 
 ## Evidence and limits
 
@@ -126,7 +188,7 @@ Btrfs fixture (16 KiB nodes, up to 32 ordered chunks and 65,536 indexed
 checksums). It does not mount the installed root, handle arbitrary subvolume
 paths, write to disk or repair filesystems.
 
-The Dell XPS 14 DA14260 needs its physical firmware, NVMe and installed
-Btrfs layout, multicore and power management, graphics, input, networking
-and audio to work together. None follows from these VM tests. The EFI
-entry requires an emulated environment.
+The direct-media controls additionally challenge high LBAs, partition and
+filesystem IDs, `rw` requests and mismatched subvolume references, including
+metadata with recomputed checksums. These are observations of selected
+inputs under emulation, not a proof about a physical disk.

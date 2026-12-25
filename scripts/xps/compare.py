@@ -17,6 +17,14 @@ if __package__:
 else:
     import arch_userspace, boot_volume, efi_guest, efi_kernel, guest_build, linux_control, root_media, scanout
 
+# The guest comparison is not an installability verdict. These limits hold
+# even if all paired workloads agree, and even if measurement fails early.
+BOUNDARY = dict(physical_boot=False, drop_in=False, drop_in_blockers=[
+    'EFI entry requires the QEMU TCG CPUID signature',
+    'disk root imports a bounded read-only tree; guest writes do not persist',
+    'the supervisor is tick-limited and lacks the physical laptop driver stack',
+])
+
 KEYS = ('pid uid opath_sys mount_proc mount_sysfs mount_tmpfs mount_cgroup2 self_status mounts '
         'block controllers unix_dgram uevent inet_stream newroot_dir').split()
 MAGIC = dict(proc=0x9fa0, sysfs=0x62656572, tmpfs=0x01021994, cgroup2=0x63677270)
@@ -393,7 +401,7 @@ def check_display(work, linux, loader, flat, initrd, archive):
 
 
 def check_root(work, linux, loader, flat, files):
-    # Identical Btrfs bytes and fresh @ challenge in four private GPTs.
+    # Identical Btrfs bytes and fresh @ challenge in five private GPTs.
     # The no-initrd Linux control uses PARTUUID and built-in virtio-blk.
     # Test FSID lookup separately on Form, not as a Linux comparison.
     d = work / 'disk-root'
@@ -411,8 +419,9 @@ def check_root(work, linux, loader, flat, files):
                   tree_bytes=len(tree.archive), initrd=False, cmdline=boot_volume.ROOT_OPTIONS,
                   linux_virtio=True, form_root='immutable disk snapshot with volatile VFS')
     failures = []
+    selected = tree.by_uuid()
     for nvme, key, candidate in ((False, 'form_virtio', tree), (True, 'form_nvme', tree),
-                                 (True, 'form_nvme_uuid', tree.by_uuid())):
+                                 (True, 'form_nvme_uuid', selected)):
         status, out, err, log = efi_guest.boot_root(d, loader, flat, candidate, nvme=nvme)
         ok = service(out + err, challenge=challenge, fsid=candidate.selector) and status in (0, 124)
         result[key] = dict(service=ok, form_exit=status,
@@ -420,6 +429,12 @@ def check_root(work, linux, loader, flat, files):
         if not ok:
             failures.append(f'{key}: direct Btrfs systemd service or disk challenge failed')
             result[key]['tail'] = normalize(out + err + log)[-768:].decode(errors='replace')
+    # An explicit refusal is evidence of a blocker, not writable-root support.
+    # Change just the ro token on the same generated FSID and sealed filesystem.
+    reason = efi_guest.writable_control(d, loader, flat, selected)
+    result['form_nvme_rw_control'] = dict(
+        cmdline=boot_volume.root_options(selected.selector, reject_rw=True),
+        rejected_at=reason, writable_root=False)
     return result, failures
 
 
@@ -448,6 +463,13 @@ def carrier(name, files, work):
     if name == 'arch':
         return linux_control.early_frame(work, archive)
     return linux_control.zstd(work, archive), archive
+
+
+def check_entry(work, loader, flat, initrd, archive, want):
+    code, out, err, _ = efi_guest.identity_control(work, loader, flat, initrd, expanded=archive)
+    if code or err or records(out) != want:
+        raise RuntimeError('direct EFI positive control did not match the Linux ABI results')
+    return dict(with_tcg_signature='ABI matched', without_tcg_signature='EFI_UNSUPPORTED')
 
 
 def check(work, pkg):
@@ -495,6 +517,8 @@ def check(work, pkg):
         result['form'] = got
         if got is None or (name == 'systemd' and not got):
             result['guest_tail'] = normalize(out + err + log)[-768:].decode(errors='replace')
+        if name == 'abi':
+            result['direct_efi_control'] = check_entry(work, loader, flat, initrd, archive, want)
         if name == 'routes':
             results['display'], errors = check_display(work, linux, loader, flat, initrd, archive)
             failures.extend(errors)
@@ -506,9 +530,10 @@ def check(work, pkg):
     return dict(running_release=host, linux_cmdline=linux_control._CMDLINE,
                 boot='OVMF, systemd-boot, Type #1, Zstandard newc (+ early cpio for Arch), direct Btrfs, one TCG vCPU',
                 images=fingerprints, cases=results, incompatibilities=failures,
-                qualification='blocked' if failures else 'guest tests only', physical_boot=False,
+                qualification='blocked' if failures else 'guest tests only', **BOUNDARY,
                 untested=['physical EFI and secure boot policy', 'physical NVMe and installed Btrfs root, recovery and writes',
-                          'multicore, interrupts and power management', 'graphics, input, audio and wireless',
+                          'physical multicore, interrupts and power management',
+                          'physical graphics, input, audio and wireless',
                           'full installed userspace and workload continuity'])
 
 
@@ -523,7 +548,7 @@ def main():
             work = Path(tmp).resolve()
             report = check(work, guest_build.kernel_build(work))
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
-        print(json.dumps(dict(qualification='not established', error=str(exc))))
+        print(json.dumps(dict(qualification='not established', error=str(exc), **BOUNDARY)))
         return 2
     print(json.dumps(report, indent=2, sort_keys=True))
     return int(bool(report['incompatibilities']))
