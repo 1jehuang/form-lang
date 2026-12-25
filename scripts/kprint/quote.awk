@@ -24,8 +24,8 @@ BEGIN {
     # putByte, kPuts, all five callers, and the range through the last
     # printed terminator. The remaining bytes are arbitrary in Form.
     emit=5552; emitEnd=5569; scan=6387; scanEnd=6465
-    lo=7702; hi=10944; ro=389120; stop=ro; size=0
-    edge[0]=3606; edge[1]=3759; edge[2]=5182; edge[3]=5291; edge[4]=5477; edge[5]=6832
+    lo=7702; hi=10981; ro=389120; stop=ro; size=0
+    edge[0]=3606; edge[1]=3759; edge[2]=5219; edge[3]=5328; edge[4]=5514; edge[5]=6869
     for (i=0;i<5;i++) group[i]="(nilL KrRowN)"
 }
 FILENAME!="-" {
@@ -36,7 +36,7 @@ FILENAME!="-" {
     end=ro+$3-1433600+NF-3+1
     if (end>stop) stop=end
     while (g<5 && $1>=edge[g+1]) g++
-    if (g>=5 || $1<edge[g+0] || (g==3 && $1<5352) || $2+9>edge[g+1]) fail("site crosses a caller boundary")
+    if (g>=5 || $1<edge[g+0] || (g==3 && $1<5389) || $2+9>edge[g+1]) fail("site crosses a caller boundary")
     if (!uses[$2]++) calls++
     bs="(nilL N)"
     for (i=NF;i>=4;i--) bs="(consL N " byte($i) " " bs ")"

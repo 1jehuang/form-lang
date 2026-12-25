@@ -14,32 +14,32 @@ else:
 # arena is not part of the firmware image and starts at or above 4 MiB.
 LOW_BASE = 0x100000
 LOW_BYTES = 512 * 4096
-PROFILE = 'b79b7a00c59bc9bfa2b929a06f2b58dc671629f4cc22f3fb921ff51a1ae4758f'
+PROFILE = 'b630d4d0ce2cf7a5c0a530e541c7dab5b24b9e62fb3665b54eda842f502feb26'
 MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'EfiMap', 'EfiCover', 'NvQueue', 'NvController', 'RootGpt', 'BtMap', 'BtFile', 'RootDigest',
            'ZBits', 'ZFse', 'ZTables', 'ZTree', 'ZLiterals', 'ZEmit', 'ZSequences', 'ZContent', 'ZFrame',
-           'BtFrame', 'BtChecks', 'BtZip', 'BtStripe', 'BtPair', 'EarlyFrame', 'RootBoot')
+           'BtFrame', 'BtChecks', 'BtZip', 'BtStripe', 'BtPair', 'EarlyFrame', 'RootBoot', 'EfiOptions', 'EfiText')
 DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiWindow', 'EfiLayout', 'EfiRamPlan',
         'EfiMapPlan', 'EfiCoverPlan', 'NvQueuePlan', 'NvPlan', 'RootGptPlan',
         'BtMapFlow', 'BtFilePlan', 'RootDigestPlan', 'ZBitsPlan', 'ZFsePlan', 'ZTablesPlan', 'ZTreePlan',
         'ZLiteralsPlan', 'ZEmitPlan', 'ZSequencesPlan', 'ZContentPlan', 'ZFramePlan',
         'BtFramePlan', 'BtChecksPlan', 'BtZipPlan', 'BtStripePlan', 'BtPairPlan',
-        'Logic', 'NewcExtentFlow', 'EarlyFramePlan', 'RootPlan')
+        'Logic', 'NewcExtentFlow', 'EarlyFramePlan', 'RootPlan', 'EfiOptionsPlan', 'EfiTextPlan')
 # After relocation, only the pointer at .rodata+0 must be fixed up by
 # firmware. The RIP-relative load at RVA 0x1075 targets RVA 0xf000.
 # Trust the reviewed x64 firmware and fixed PCI I/O boundary, not the
 # instructions checked by Form. The full RX bytes must agree in ELF/PE.
 ADAPTER = 'b2bd4a6617bc0821081da1e6a6109214a70ea2d18710e9e92d66857353fe1365'
 RAW_SIZE = 381
-RX_SIZE = 53596
-RX_FILE = 0xd200
+RX_SIZE = 55078
+RX_FILE = 0xd800
 DATA_RVA = 0xf000
-DATA_FILE = 0xd600
-LINKED = 3510
+DATA_FILE = 0xdc00
+LINKED = 3601
 # Hash the ordered assembly files and the complete operation/effect
 # report together, separated by NULs (none of the parts are binary).
 # The independently checked ELF, ABI relocation and PE links still apply.
 WORK = {
-    'EfiProfile': 'cac2b629e16c05084698aec39ec4a5aabc8dd29816726b494451bdf30fa1bdea',
+    'EfiProfile': 'a9f24af957960a96446f65f79e47a0cfba5c5bacb575446cc7a63db503061175',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
     'MountContract': '0ead65524542cac98d798dd3bcbc71d964cf696e7ad36faaac632e200ffb6cf4',
     'SocketContract': '97cbe5b9357a47ddb68370b1de0dc7250101533152bd13762e93d602f0f90ee5',

@@ -55,4 +55,4 @@ cp -- form "$d/"
 )
 sha256sum --strict --check --status "$manifest"
 [[ $(inputs) == "$seal" ]] || { echo 'print: evidence or image changed' >&2; exit 1; }
-echo 'Form: linked print traces, 6 calls, 10 origins, 670 PCs, 1188 states, 23 printing states'
+echo 'Form: linked print traces, 6 calls, 10 origins, 678 PCs, 1204 states, 24 printing states'

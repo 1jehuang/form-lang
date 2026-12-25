@@ -21,15 +21,15 @@ EDITS = [
     ('partial slot overlap', 0xe21, 0xf8, 0xf7),
     ('unknown opcode', 0xe73, 0x48, 0x90),
     ('intervening call target', 0xe7b, 0x31, 0x32),
-    ('near branch into displacement', 0xef9, 0x17, 0x18),
-    ('branch bypasses reload', 0xef9, 0x17, 0x1b),
-    ('possible alias through cursor', 0x10d5, 0x78, 0xa8),
-    ('intervening local overwrite', 0x10f7, 0xd8, 0xf0),
-    ('short branch bypasses definition', 0x1475, 0x2c, 0x0b),
-    ('back edge into instruction', 0x1725, 0x9a, 0x9b),
-    ('near back edge into instruction', 0x17b0, 0x0c, 0x0d),
-    ('uninitialized reload after taskSchedule', 0x1732, 0xf8, 0xf0),
-    ('broken return', 0x1aaf, 0xc3, 0xca),
+    ('near branch into displacement', 0xef9, 0x3c, 0x3d),
+    ('branch bypasses reload', 0xef9, 0x3c, 0x40),
+    ('possible alias through cursor', 0x10fa, 0x78, 0xa8),
+    ('intervening local overwrite', 0x111c, 0xd8, 0xf0),
+    ('short branch bypasses definition', 0x149a, 0x2c, 0x0b),
+    ('back edge into instruction', 0x174a, 0x9a, 0x9b),
+    ('near back edge into instruction', 0x17d5, 0x0c, 0x0d),
+    ('uninitialized reload after taskSchedule', 0x1757, 0xf8, 0xf0),
+    ('broken return', 0x1ad4, 0xc3, 0xca),
 ]
 
 
@@ -66,7 +66,7 @@ def prove(work, form, label, source):
 def absent(pc, rows):
     # The index is only a hint. kj_missing requires membership of the selected
     # body in the actual caller list and failure of its real state table.
-    i = sum(pc >= edge for edge in (3759, 5182, 5352, 5477))
+    i = sum(pc >= edge for edge in (3759, 5219, 5389, 5514))
     return f'''theorem missing{pc} : Holds (notB (kjPresent (krTableN kSlices kSz kjT{i} {rows}))) := decide
 theorem refused{pc} : Holds (notB (krCheckN kSlices kSz {rows})) :=
   kj_missing kSlices kSz {rows} kjT{i} kj_mem{i} missing{pc}

@@ -111,6 +111,12 @@ Wants=form-check.service
 set -eu
 [ "$PPID" = 1 ] && [ "$$" -gt 1 ] || exit 1
 [ -r /proc/1/status ] && [ -r /sys/fs/cgroup/cgroup.controllers ] || exit 1
+{
+    IFS= read -r cmd || exit 1
+    extra=
+    if IFS= read -r extra || [ -n "$extra" ]; then exit 1; fi
+} < /proc/cmdline
+printf 'FORM PID1 CMD %s\\n' "$cmd" > /dev/console
 echo FORM PID1 TARGET "$$" > /dev/console
 echo FORM CONTROL DONE > /dev/console
 ''',
@@ -215,10 +221,18 @@ def shell(data):
 
 
 def service(data):
+    # Strip systemd styling for marker counts, never for receipt matching.
     clean = normalize(data)
-    match = re.search(rb'(?m)^FORM PID1 TARGET ([1-9][0-9]*)\nFORM CONTROL DONE\n', clean)
-    return bool(match and int(match[1]) > 1 and b'running in system mode' in clean[:match.start()] and
-                b'Reached target Form control target.' in clean[:match.start()])
+    manager = b'running in system mode'
+    target = b'Reached target Form control target.'
+    if any(clean.count(key) != 1 for key in
+           (manager, target, b'FORM PID1 CMD', b'FORM PID1 TARGET', b'FORM CONTROL DONE')):
+        return False
+    expected = b'initrd=\\initramfs-linux.img ' + boot_volume.CMDLINE.encode()
+    match = re.search(rb'(?m)^FORM PID1 CMD ' + re.escape(expected) +
+                      rb'\r?\nFORM PID1 TARGET ([1-9][0-9]*)\r?\nFORM CONTROL DONE\r?\n', data)
+    return bool(match and match[1] != b'1' and
+                clean.index(manager) < clean.index(target) < clean.index(b'FORM PID1 CMD'))
 
 
 def _inputs(work, pkg):

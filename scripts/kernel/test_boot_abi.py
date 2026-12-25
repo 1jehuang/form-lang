@@ -76,6 +76,25 @@ class BootPolicy(unittest.TestCase):
                     self.assertEqual(bad.returncode, 1, bad.stderr)
                     self.assertEqual(bad.stderr, f'declaration {decl} failed type checking\n')
 
+    def test_command(self):
+        self.challenge('Supervisor', [
+            ('kernelStart', 'call bootCommand info ptr', 'call bootCommand info high', 'kernelStart_memory'),
+            ('bootCommand', 'flags != 13', 'flags == 13', 'bootCommand'),
+            ('bootCommand', 'base + 0x111000', 'base + 0x11000', 'bootCommand'),
+            ('bootCommand', 'base + 64', 'base + 32', 'bootCommand'),
+            ('bootCommand', 'base + 1024', 'base + 2048', 'bootCommand'),
+            ('bootCommand', 'i >= 2048', 'i > 2048', 'bootCommand_scan'),
+            ('bootCommand', 'byte == 9', 'byte == 10', 'bootCommand_scan'),
+            ('bootCommand', 'state start 128', 'state start 120', 'bootCommand_scan'),
+            ('bootCommand', 'i >= 2048', 'i >= 2049', 'bootCmdStep',
+             ('TrapFlow', 'lt i (lit 0x800) (read8', 'lt i (lit 0x801) (read8')),
+        ])
+        self.challenge('GroupView', [
+            ('cgView', 'x = load64 p 72', 'x = load64 p 80', 'cgView'),
+            ('cgView', 'if x != 1 goto line', 'if x == 1 goto line', 'cgView'),
+            ('cgView', 'p = load64 p 128', 'p = load64 p 120', 'cgView'),
+        ])
+
     def test_boot(self):
         self.challenge('Archive', [
             ('imageBoot', 'store64 state 1 72', 'store64 state 0 72', 'imageBoot'),

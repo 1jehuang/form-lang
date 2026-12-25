@@ -1,0 +1,48 @@
+import EfiOptionsPlan
+system implements EfiProfile
+# UEFI 2.11 x64 §9.1 before final map. Checked boot (>=240), valid
+# image handle, staged private 192 MiB at page-aligned 4 MiB..0xb4000000.
+# Firmware honors ABI and supplies readable immutable data outside low
+# supervisor memory. Decoder confines writes to 2048 bytes, NUL on success.
+proc efiOptions boot handle base
+local fn guid slot status p top stop x len src dst
+fn = load64 boot OptService_fn
+if fn == 0 goto bad
+store64 base 0x11d295625b1b31a1 OptWork_guid
+store64 base 0x3b7269c9a0003f8e OptWork_tail
+store64 base 0 OptWork_slot
+guid = base + OptWork_guid
+slot = base + OptWork_slot
+status = call efiInvoke fn handle guid slot 0 0
+if status != 0 goto bad
+p = load64 base OptWork_slot
+if p == 0 goto bad
+x = p & 7
+if x != 0 goto bad
+top = base + 0xc000000
+stop = p + OptImage_size
+if stop < p goto bad
+if p >= top goto fields
+if base < stop goto bad
+fields:
+x = load32 p OptImage_revision
+if x < 4096 goto bad
+len = load32 p OptImage_bytes
+if len > 4096 goto bad
+src = load64 p OptImage_options
+if len == 0 goto decode
+if src == 0 goto bad
+stop = src + len
+if stop < src goto bad
+if src >= top goto decode
+if base < stop goto bad
+decode:
+dst = base + 1024
+status = call efiOptionText src len dst
+if status != 1 goto bad
+store32 base dst Mbi_cmdline
+store32 base 13 Mbi_flags
+return 1
+bad:
+return 0
+end

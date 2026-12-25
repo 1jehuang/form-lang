@@ -16,7 +16,8 @@ const KPageMask 0xfffffffffffff000
 # worker cursor and exit request. All three start at zero on ordinary boots.
 # Raw newc marker/metadata at +72/+80. +88 is the lock-book table or null.
 # Mount publications at +96 (proc), +104 (sysfs), +112 (run), +120 (cgroup2).
-space arena 128
+# +128 holds a checked immutable command-line pointer, or zero.
+space arena 136
 space burstEnabled 1
 space burstRecord 16387
 space runContext 80
@@ -301,6 +302,8 @@ high = load32 mods 4
 if ptr < 0x100000 goto refuse
 if high <= ptr goto refuse
 if high > mem goto refuse
+ok = call bootCommand info ptr
+if ok != 1 goto refuse
 cursor = high + 4095
 cursor = cursor & KPageMask
 if cursor >= 0x400000 goto alloc
@@ -554,5 +557,50 @@ call kHex ip
 call kHex fault
 call putByte 10
 call kHalt 125
+return 0
+end
+
+# info is the checked direct mapping of the Multiboot header. Only the
+# page-aligned EFI arena uses flags 13 with its fixed in-page text area.
+# Never follow an arbitrary boot command pointer. All reads stay below
+# the module and the monotone allocator, even on malformed input.
+proc bootCommand info lo
+local state flags base check addr32 start i p byte
+state = addr arena
+store64 state 0 128
+flags = load32 info Mbi_flags
+if flags != 13 goto done
+base = info & 0xffffffff
+if base < 0x400000 goto bad
+if base > 0xb4000000 goto bad
+check = base & 4095
+if check != 0 goto bad
+check = base + 0x111000
+if lo != check goto bad
+addr32 = load32 info Mbi_list
+check = base + 64
+if addr32 != check goto bad
+addr32 = load32 info Mbi_cmdline
+check = base + 1024
+if addr32 != check goto bad
+start = info + 1024
+i = 0
+scan:
+if i >= 2048 goto bad
+p = start + i
+byte = load8 p
+if byte == 0 goto publish
+if byte == 9 goto advance
+if byte < 32 goto bad
+if byte == 127 goto bad
+advance:
+i = i + 1
+goto scan
+publish:
+state = addr arena
+store64 state start 128
+done:
+return 1
+bad:
 return 0
 end

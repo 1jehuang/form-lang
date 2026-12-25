@@ -11,7 +11,8 @@ HERE = Path(__file__).resolve().parent
 FORM = HERE.parents[1] / 'form'
 HOST = '''system
 space hdr 32
-space arena 131074
+space arena 136
+space emitted 131074
 machine .text
 machine .globl _start
 machine _start:
@@ -100,7 +101,7 @@ end
 proc probe
 local h b a l n p r t len
 h = addr hdr
-b = addr arena
+b = addr emitted
 store64 h b
 p = addr archiveState
 t = addr header
@@ -246,7 +247,11 @@ if r != 0 goto bad''']
             ('Render', 'tag - 32', 'tag - 31', 'sat tag (lit 0x20)', 'sat tag (lit 0x1f)'),
             ('Render', 'tag == 25 goto done', 'tag == 25 goto line', '0x19) done', '0x19) line'),
             ('Render', 'tag == 27 goto done', 'tag == 27 goto line', '0x1b) done', '0x1b) line'),
-            ('Render', 'tag == 22 goto line', 'tag == 22 goto done', '0x16) line', '0x16) done'),
+            ('Render', 'tag == 22 goto cmdline', 'tag == 23 goto cmdline', '0x16) cmdline', '0x17) cmdline'),
+            ('Render', 'x = load64 p 72', 'x = load64 p 80',
+             'read64 arena (lit 0x48)', 'read64 arena (lit 0x50)'),
+            ('Render', 'p = load64 p 128', 'p = load64 p 120',
+             'read64 arena (lit 0x80)', 'read64 arena (lit 0x78)'),
             ('Render', 'tag - 20', 'tag - 19', 'sat tag (lit 0x14)', 'sat tag (lit 0x13)'),
             ('Render', 'if t == 0 goto fail', 'if t == 1 goto fail', 'eq t z fail', 'eq t (lit 0x1) fail'),
             ('Render', 'if x != 6 goto fail', 'if x != 5 goto fail', 'eq x (lit 0x6)', 'eq x (lit 0x5)'),

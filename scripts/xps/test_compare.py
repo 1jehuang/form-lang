@@ -50,11 +50,26 @@ class Receipts(unittest.TestCase):
 
     def test_service(self):
         prefix = b'systemd running in system mode\r\n[ OK ] Reached target Form control target.\r\n'
-        result = b'FORM PID1 TARGET 42\r\nFORM CONTROL DONE\r\n'
-        self.assertTrue(compare.service(prefix + result))
+        cmd = (b'FORM PID1 CMD initrd=\\initramfs-linux.img ' +
+               compare.boot_volume.CMDLINE.encode() + b'\r\n')
+        pid = b'FORM PID1 TARGET 42\r\n'
+        done = b'FORM CONTROL DONE\r\n'
+        result = cmd + pid + done
+        good = prefix + result
+        self.assertTrue(compare.service(good))
+        self.assertTrue(compare.service(good.replace(b'\r\n', b'\n')))
+        self.assertTrue(compare.service(good.replace(b'OK', b'\x1b[32mOK\x1b[0m')))
+        manager, target = prefix.splitlines(keepends=True)
         for bad in (result, prefix, prefix + b'ExecStart=' + result,
-                    prefix + result.replace(b'42', b'1'), prefix + result[:-2]):
-            self.assertFalse(compare.service(bad))
+                    good.replace(pid, pid.replace(b'42', b'1')), good[:-2],
+                    target + manager + result, manager + result, target + result,
+                    prefix + pid + done, good + good, good + cmd, good + pid, good + done,
+                    good + manager, good + target, good.replace(b'\\init', b'init'),
+                    good.replace(cmd, cmd[:-2] + b' quiet\r\n'),
+                    good.replace(cmd, cmd[:-2] + b' \r\n'),
+                    good.replace(b'initrd', b'init\x1b[0mrd'),
+                    good.replace(b'initrd', b'init\rrd')):
+            self.assertFalse(compare.service(bad), bad)
 
     def test_mounts(self):
         done = b'FORM CONTROL DONE\n'

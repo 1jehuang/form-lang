@@ -1,0 +1,79 @@
+import Words
+def Plan_efiOptionText (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumploop : V -> V -> V -> V -> R)
+    (src len dst : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  eq len z (write8 dst z z (ret (lit 0x1)))
+    (eq src z fail (eq (band (bor src len) (lit 0x1)) z
+      (lt (lit 0x1000) len fail (lt (plus src len) src fail
+        (jumploop src len dst (lit 0x7ff)))) fail))
+
+def Plan_efiOptionText_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumploop : V -> V -> V -> V -> R)
+    (src len dst room : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let fail := ret z;
+  let left := sat len two;
+  read16 src z (fun (c : V) =>
+    let emit := fun (p n x : V) => write8 p z x
+      (jumploop (plus src two) left (plus p one) (sat n one));
+    let ascii := lt room one fail (emit dst room c);
+    let cont := fun (x : V) => plus (band x (lit 0x3f)) (lit 0x80);
+    let tail := fun (p n x : V) => write8 p z x (emit (plus p one) (sat n one) (cont c));
+    let hi := shr c (lit 0x6);
+    let pair := lt room two fail (tail dst room (plus hi (lit 0xc0)));
+    let triple := lt room (lit 0x3) fail
+      (write8 dst z (plus (shr c (lit 0xc)) (lit 0xe0))
+        (tail (plus dst one) (sat room one) (cont hi)));
+    eq left z (eq c z (write8 dst z z (ret one)) fail)
+      (eq c (lit 0x9) ascii (lt c (lit 0x20) fail (lt c (lit 0x7f) ascii
+        (lt c (lit 0xa0) fail (lt c (lit 0x800) pair
+          (lt c (lit 0xd800) triple (lt c (lit 0xe000) fail triple))))))))
+
+# Count writes per step, retaining branches and returns. Loop edge maps to zero.
+def EfiTextCost : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R)
+    (src len dst room c : V) (put : R -> R) (P : R -> Prop),
+  P (eq (op len (lit 0x2)) (lit 0x0)
+    (eq c (lit 0x0) (put (ret (lit 0x1))) (ret (lit 0x0)))
+    (let no := ret (lit 0x0);
+     let a := lt room (lit 0x1) no (put no);
+     let b := lt room (lit 0x2) no (put (put no));
+     let d := lt room (lit 0x3) no (put (put (put no)));
+     eq c (lit 0x9) a (lt c (lit 0x20) no (lt c (lit 0x7f) a
+       (lt c (lit 0xa0) no (lt c (lit 0x800) b
+         (lt c (lit 0xd800) d (lt c (lit 0xe000) no d)))))))) ->
+  P (Plan_efiOptionText_loop V R lit ret eq lt op op op op op op op op op
+    read read read (fun (p i : V) (k : V -> R) => k c) read read
+    (fun (p i x : V) (r : R) => put r)
+    (fun (p i x : V) (r : R) => r) (fun (p i x : V) (r : R) => r)
+    (fun (p i x : V) (r : R) => r)
+    (fun (p n q t : V) => ret (lit 0x0)) src len dst room)
+
+theorem efiTextCost : EfiTextCost :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R)
+    (src len dst room c : V) (put : R -> R) (P : R -> Prop)
+    (h : P (eq (op len (lit 0x2)) (lit 0x0)
+    (eq c (lit 0x0) (put (ret (lit 0x1))) (ret (lit 0x0)))
+    (let no := ret (lit 0x0);
+     let a := lt room (lit 0x1) no (put no);
+     let b := lt room (lit 0x2) no (put (put no));
+     let d := lt room (lit 0x3) no (put (put (put no)));
+     eq c (lit 0x9) a (lt c (lit 0x20) no (lt c (lit 0x7f) a
+       (lt c (lit 0xa0) no (lt c (lit 0x800) b
+         (lt c (lit 0xd800) d (lt c (lit 0xe000) no d))))))))) => h
