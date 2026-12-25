@@ -2,6 +2,7 @@ import LegacyOpenLaw
 import FdHandleLaw
 import PathHandleLaw
 import PolicyFlow
+import RunPagesFlow
 import FdFlow
 import FdSealLaw
 import Frame
@@ -284,7 +285,7 @@ end
 
 # Shrink only changes size. Zero every newly exposed byte on growth.
 proc fdResize node size
-local cap prev data fresh gap err
+local cap prev data fresh gap err map k slot v used pages
 cap = load64 node 24
 if cap == 0 goto ro
 if size > FD_LIMIT goto large
@@ -294,6 +295,24 @@ approved:
 prev = load64 node 16
 if size < prev goto shrink
 if size == prev goto update
+map = addr runMap
+map = load64 map
+if map == 0 goto ordinary
+k = load64 node 40
+if k == 0 goto ordinary
+if k > 65536 goto ordinary
+k = k - 1
+slot = map + k
+slot = load8 slot
+if slot == 0 goto ordinary
+v = call fsAt k
+if v != node goto ordinary
+used = call runPages node size
+pages = call kMemory
+pages = pages >> 12
+pages = pages / 5
+if used > pages goto full
+ordinary:
 data = load64 node 8
 if size <= cap goto clear
 if cap >= 4096 goto grow
@@ -336,6 +355,43 @@ full:
 err = 0 -% 28
 refused:
 return err
+end
+
+# Logical charge only. Lifetime tags survive unlink. Never follow an alias.
+proc runPages node size
+local map i total slot v k n
+map = addr runMap
+map = load64 map
+if map == 0 goto empty
+i = 0
+total = 0
+scan:
+slot = map + i
+slot = load8 slot
+if slot == 0 goto next
+if slot != 1 goto reject
+v = call fsAt i
+if v == 0 goto reject
+k = load64 v 40
+slot = i + 1
+if k != slot goto reject
+n = load64 v 16
+if n > FD_LIMIT goto reject
+if v != node goto charge
+n = size
+if n > FD_LIMIT goto reject
+charge:
+n = n + 4095
+n = n >> 12
+total = total + n
+next:
+i = i + 1
+if i < 65536 goto scan
+return total
+empty:
+return 0
+reject:
+return 0xffffffffffffffff
 end
 
 proc fdIO desc op buf count pos

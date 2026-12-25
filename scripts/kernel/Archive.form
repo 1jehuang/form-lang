@@ -455,7 +455,7 @@ end
 # Caller checks size < 1 GiB, ptr is the direct alias of the immutable
 # module. Reserve 80 bytes of header/vectors, 8192 records, 32 bytes
 # for /init and PATH, then size bytes of body. Each entry spends at most
-# namesize + 1 + filesize, less than its consumed archive span. Scratch
+# namesize + filesize + 2 (slash and private link NUL), covered by the 110-byte header. Scratch
 # after the image holds 16384 initially vacant slots and 13 decoded words.
 proc newcBoot ptr size
 local total base slots f limit p ok n len name stop data next x kind links out path slot rec files entries found
@@ -557,6 +557,7 @@ x = load64 slot
 if x != 0 goto bad
 entries = entries + 1
 if kind == 32768 goto file
+if kind == 40960 goto file
 if len != 0 goto bad
 if kind == 16384 goto marker
 if kind != 8192 goto bad
@@ -579,16 +580,25 @@ files = files + 1
 x = out - base
 store64 rec x 8
 store64 rec len 16
+if kind == 40960 goto link
 if len == 0 goto checkInit
 call kCopy out data len
 out = out + len
+goto checkInit
+link:
+ok = call rdLink data len out
+if ok == 0 goto bad
+out = out + len
+out = out + 1
 checkInit:
 if n != 5 goto publish
 x = load32 name
 if x != 0x74696e69 goto publish
+if kind == 40960 goto admitted
 x = load64 f 8
 x = x & 73
 if x == 0 goto bad
+admitted:
 found = 1
 publish:
 x = path - base

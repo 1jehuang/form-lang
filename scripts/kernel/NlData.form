@@ -2,17 +2,22 @@ import Frame
 import NlDataLaw
 
 system implements Architecture
-# Serialized, live kind 25 only. Kernel sender with zero port and groups.
+# Serialized, live kind 25 only. Kernel sender with zero port and group 1 only for KOBJECT_UEVENT (independent of membership).
 space nlSender 16
 
 proc nlSubmit h buf n
 local x
+x = load32 h 48
+if x != 0 goto deny
 x = load64 h 24
 if x != 0 goto busy
 x = call nlAuto h
 if x != 0 goto done
 x = call nlQuery h buf n
 done:
+return x
+deny:
+x = 0 -% 95
 return x
 busy:
 x = 0 -% 16
@@ -66,8 +71,8 @@ return 0
 end
 
 # cap captured before payload copy. Never reload a user pointer after copy.
-proc nlSource name size cap
-local x
+proc nlSource h name size cap
+local x proto
 if name == 0 goto ok
 if cap > 0x7fffffff goto invalid
 if cap < 12 goto bounded
@@ -78,7 +83,13 @@ x = call userOk name cap 1
 if x == 0 goto fault
 x = addr nlSender
 store32 x 16
+proto = load32 h 48
+if proto == 15 goto event
 store64 x 0 4
+goto publish
+event:
+store64 x 0x100000000 4
+publish:
 call kCopy name x cap
 length:
 store32 size 12
@@ -115,7 +126,7 @@ if x == 0 goto fault
 x = h + 64
 call kCopy buf x n
 source:
-x = call nlSource name size cap
+x = call nlSource h name size cap
 call nlPop h opts
 if x != 0 goto done
 x = opts & 32

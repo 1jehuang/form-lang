@@ -28,6 +28,26 @@ class Receipts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare.records(b'Linux boot\r\n' + bad)
 
+    def test_early(self):
+        log = (b'ARCH PID=1\nARCH EARLY 1 from-early\nARCH CONSOLE\nARCH PIPE\n'
+               b'ARCH UID=0\nARCH RELEASE=release\nsystemd 262 (fixture)\nFORM CONTROL DONE\n')
+        self.assertEqual(compare.shell(log)['uid'], 0)
+        for stale in (b'', b'ARCH EARLY 0 from-early\n', b'ARCH EARLY 1 from-early\n' * 2):
+            with self.assertRaises(ValueError):
+                compare.shell(log.replace(b'ARCH EARLY 1 from-early\n', stale))
+
+    def test_links(self):
+        rows = [b'LINK PID=1', b'LINK CONSOLE', b'LINK Sc=0', b'LINK Hc=unlimited',
+                b'LINK Sl=8192', b'LINK Hl=8192', b'FORM CONTROL DONE']
+        report = b'\r\n'.join(rows) + b'\r\n'
+        self.assertEqual(compare.links(report), dict(Sc='0', Hc='unlimited', Sl='8192', Hl='8192'))
+        for bad in (report[:-2], report + report, report + b'LINK Sc=0\n',
+                    report.replace(rows[0], b'LINK PID=2'), report.replace(rows[1], b''),
+                    report.replace(rows[3], rows[2]), report.replace(rows[4], b'LINK Sl=-1'),
+                    report.replace(rows[5], b'LINK Hl=unknown')):
+            with self.assertRaises(ValueError):
+                compare.links(bad)
+
     def test_service(self):
         prefix = b'systemd running in system mode\r\n[ OK ] Reached target Form control target.\r\n'
         result = b'FORM PID1 TARGET 42\r\nFORM CONTROL DONE\r\n'

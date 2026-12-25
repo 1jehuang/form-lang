@@ -62,7 +62,7 @@ end
 # At most ten digits and a single optional final LF. The accumulator
 # never exceeds INT_MAX on a backedge, so even the next multiply fits.
 proc cgMove key buf n
-local x i pid p g
+local x i pid p g old
 x = call imageUid
 if x != 0 goto denied
 if key == 0xffffffffffffffff goto bad
@@ -92,7 +92,10 @@ if i != n goto bad
 move:
 g = call cgLeader pid
 if g == 0 goto missing
+old = load64 g 1496
+call cgPulse key
 store64 g key 1496
+call cgPulse old
 return n
 missing:
 return 0xfffffffffffffffd
@@ -102,4 +105,34 @@ fault:
 return 0xfffffffffffffff2
 bad:
 return 0xffffffffffffffea
+end
+
+# Test emptiness on the side where the moving leader is absent.
+# Row zero is root. Live directory paths include self under nsInside.
+proc cgPulse home
+local row limit path dir p node x
+if home == 0 goto done
+path = load64 home
+if path == 0 goto done
+row = addr cgRows
+limit = row + 8192
+row = row + 64
+scan:
+if row == limit goto done
+dir = load64 row
+if dir == 0 goto next
+node = load64 row 24
+if node == 0 goto next
+p = load64 dir
+if p == 0 goto next
+x = call nsInside p path
+if x == 0 goto next
+x = call cgBusy dir
+if x != 0 goto next
+call watchEvent node 2
+next:
+row = row + 64
+goto scan
+done:
+return 0
 end

@@ -129,6 +129,8 @@ if v == 0 goto bad
 p = addr avDevices
 v = call nsDir p 0x416d
 if v == 0 goto bad
+v = call ueTree
+return v
 done:
 return 1
 bad:
@@ -205,6 +207,42 @@ string mtSysType "sysfs"
 string mtRunType "tmpfs"
 string mtCgType "cgroup2"
 string mtMode "mode=0755"
+string mtDevType "devtmpfs"
+string mtDevSize "mode=0755,size=4m"
+string mtSticky "mode=01777"
+string mtRunSize "mode=0755,size=20%,nr_inodes=800k"
+string mtCgMode "nsdelegate,memory_recursiveprot"
+string mtCgOld "nsdelegate"
+# Raw boot only. The virtual devices are already present in the initrd.
+# Publication does not add devices or expose a host filesystem.
+space bootDevices 16
+# Pointer to a byte for each namespace slot, assigned once on /run mount.
+space runMap 8
+
+# Only the target of mount(2) gets this post-walk lookup. Do not turn a
+# guessed fd into a lookup outside the requested openat2 resolution scope.
+# Keep the directory inode live through its canonical name and reject
+# stale handles. In particular, deleted paths cannot be rebound here.
+proc mtTarget path
+local id live entry node target
+id = call statIndex path
+if id >= 256 goto plain
+live = call bootActive 1
+if live == 0 goto missing
+entry = call statHandle id
+if entry == 0 goto missing
+node = load64 entry
+target = load64 node
+if target == 0 goto missing
+live = call fsNode target
+if live != node goto missing
+return target
+plain:
+return path
+missing:
+return 0
+end
+
 proc mtClass path typ
 local p ok
 p = addr nsProc
@@ -218,7 +256,23 @@ ok = call kStrEq path p
 if ok != 0 goto tmpfs
 p = addr apiGroup
 ok = call kStrEq path p
+if ok != 0 goto cgroup
+p = addr nsDev
+ok = call kStrEq path p
+if ok != 0 goto device
+p = addr nsShm
+ok = call kStrEq path p
 if ok == 0 goto invalid
+p = addr mtRunType
+ok = call kStrEq typ p
+if ok == 0 goto invalid
+return 3
+device:
+p = addr mtDevType
+ok = call kStrEq typ p
+if ok == 0 goto invalid
+return 2
+cgroup:
 p = addr mtCgType
 ok = call kStrEq typ p
 if ok == 0 goto invalid
@@ -245,7 +299,15 @@ proc mtOptions dev flags arg
 local mask ok buf p n err
 mask = flags & 0x120800f
 if flags != mask goto invalid
+if dev != 2 goto other
+# The existing character devices must remain usable.
+mask = flags & 4
+if mask != 0 goto invalid
+goto check
+other:
+if dev == 3 goto writable
 if dev != 4 goto check
+writable:
 mask = flags & 9
 if mask != 0 goto invalid
 check:
@@ -254,8 +316,30 @@ buf = addr linkPayload
 n = call userText arg buf 4096
 if n == 0 goto fault
 if n == 1 goto valid
+if dev == 3 goto sticky
+if dev == 2 goto device
+if dev == 6 goto unified
 if dev != 4 goto invalid
+p = addr mtRunSize
+ok = call kStrEq buf p
+if ok != 0 goto valid
+goto regular
+unified:
+p = addr mtCgMode
+ok = call kStrEq buf p
+if ok != 0 goto valid
+p = addr mtCgOld
+goto compare
+sticky:
+p = addr mtSticky
+goto compare
+device:
+p = addr mtDevSize
+ok = call kStrEq buf p
+if ok != 0 goto valid
+regular:
 p = addr mtMode
+compare:
 ok = call kStrEq buf p
 if ok == 0 goto invalid
 valid:
@@ -268,30 +352,56 @@ err = 0 -% 22
 return err
 end
 
-# Serialized syscall. Only /run may contain user-created descendants.
+# Serialized, one publication per root. Nested mounts require the parent.
+# The run account is private until installation succeeds. kAlloc supplies
+# zeroed storage, and neither a conflict nor a failure publishes a handle.
 proc mtInstall path dev flags
-local a slot old err
+local a slot old err map p
 a = addr arena
 slot = a + 96
 if dev == 1 goto check
 slot = a + 104
 if dev == 5 goto check
 if dev == 4 goto run
+if dev == 2 goto device
+if dev == 3 goto sticky
 if dev != 6 goto busy
 old = load64 a 104
 if old == 0 goto busy
 slot = a + 120
 goto check
+device:
+slot = addr bootDevices
+goto check
+sticky:
+slot = addr bootDevices
+old = load64 slot
+if old == 0 goto busy
+old = call nsEmpty path
+if old == 0 goto busy
+slot = slot + 8
+goto check
 run:
 old = call nsEmpty path
 if old == 0 goto busy
 slot = a + 112
+old = load64 slot
+if old != 0 goto busy
+map = call kAlloc 65536
+if map == 0 goto oom
+p = addr runMap
+store64 p map
+goto publish
 check:
 old = load64 slot
 if old != 0 goto busy
+publish:
 flags = flags | 0x100000000
 store64 slot flags
 return 0
+oom:
+err = 0 -% 12
+return err
 busy:
 err = 0 -% 16
 return err
@@ -314,8 +424,10 @@ path = call fsPath 0xffffff9c target 0
 s = addr nsState
 err = load64 s 64
 if path == 0 goto fail
-node = call fsNode path
+path = call mtTarget path
 err = 2
+if path == 0 goto fail
+node = call fsNode path
 if node == 0 goto fail
 ok = load64 node 8
 err = 20
@@ -335,4 +447,137 @@ return ok
 fail:
 err = 0 -% err
 return err
+end
+
+# A namespace record is born once. Inode k occupies fsAt (k-1), survives
+# unlink and is distinct from aliases. Only fsCreate passes writable
+# regular files, directories or FIFO markers, never an anonymous inode.
+proc runBirth node
+local p map k path zone
+p = addr runMap
+map = load64 p
+if map == 0 goto done
+k = load64 node 24
+if k != 4096 goto done
+path = load64 node
+zone = call apiSide path
+if zone != 4 goto done
+k = load64 node 40
+if k == 0 goto done
+if k > 65536 goto done
+k = k - 1
+p = map + k
+store8 p 1
+done:
+return 0
+end
+
+# Writable publication is distinct from lookup visibility. The legacy root
+# has its own cgroup registrar, never a writable raw sysfs publisher.
+proc mtWrite dev
+local a flags uid
+if dev == 6 goto check
+if dev != 5 goto no
+check:
+uid = call imageUid
+if uid != 0 goto no
+a = addr arena
+flags = load64 a 72
+if flags == 0 goto legacy
+if flags != 1 goto no
+if dev == 6 goto group
+flags = load64 a 104
+goto mask
+group:
+flags = load64 a 120
+mask:
+flags = flags & 0x100000001
+if flags != 0x100000000 goto no
+yes:
+return 1
+legacy:
+if dev == 6 goto yes
+no:
+return 0
+end
+
+# Expose only the guest null device created by fsInit. Immutable contents:
+# MAJOR=1, MINOR=3, DEVNAME=null, DEVMODE=0666, each followed by LF.
+space ueText 48
+string ueVirtual "/sys/devices/virtual"
+string ueMemory "/sys/devices/virtual/mem"
+string ueNull "/sys/devices/virtual/mem/null"
+string ueFile "/sys/devices/virtual/mem/null/uevent"
+
+proc ueTree
+local path ok text node
+path = addr ueVirtual
+ok = call nsDir path 0x416d
+if ok == 0 goto fail
+path = addr ueMemory
+ok = call nsDir path 0x416d
+if ok == 0 goto fail
+path = addr ueNull
+ok = call nsDir path 0x416d
+if ok == 0 goto fail
+text = addr ueText
+store64 text 0x0a313d524f4a414d
+store64 text 0x0a333d524f4e494d 8
+store64 text 0x3d454d414e564544 16
+store64 text 0x5645440a6c6c756e 24
+store64 text 0x3636303d45444f4d 32
+store16 text 0x0a36 40
+path = addr ueFile
+node = call nsAdd path 0x81a4 text 0 0
+if node == 0 goto fail
+return 1
+fail:
+return 0
+end
+
+# No archive payload or writable vnode can designate this private object.
+# The image does not publish it until raw guest sysfs is active.
+proc ueKind node
+local a v
+if node == 0 goto no
+v = load64 node 8
+a = addr ueText
+if v != a goto no
+a = addr arena
+v = load64 a 72
+if v != 1 goto no
+v = call bootActive 5
+if v == 0 goto no
+return 6
+no:
+return 0
+end
+
+# procRenderNode passes a reserved proc slot with a private 128 KiB page set.
+proc ueRead h
+local p text
+p = load64 h
+if p == 0 goto bad
+text = addr ueText
+call kCopy p text 42
+store64 h 42 8
+return 1
+bad:
+return 0
+end
+
+# An absent proc leaf is a failed lookup, not a writable inode with denied
+# access. Preserve the other namespace decisions and legacy error codes.
+proc apiCreate path
+local a v
+a = addr arena
+v = load64 a 72
+if v != 1 goto ordinary
+a = addr nsProc
+v = call nsInside a path
+if v == 0 goto ordinary
+return 1
+ordinary:
+v = call apiSide path
+return v
 end

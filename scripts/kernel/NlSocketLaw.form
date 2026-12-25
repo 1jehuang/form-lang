@@ -16,7 +16,7 @@ def LNA : Prop :=
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (fdEntry : V -> (V -> R) -> R)
     (nlBind : V -> V -> V -> V -> (V -> R) -> R)
-    (nlCreate : V -> V -> (V -> R) -> R)
+    (nlCreate : V -> V -> V -> (V -> R) -> R)
     (nlName : V -> V -> V -> V -> (V -> R) -> R)
     (create : V -> V -> V -> R)
     (protocol : V -> V -> V -> R)
@@ -42,7 +42,7 @@ theorem NlAdmit : LNA :=
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (fdEntry : V -> (V -> R) -> R)
     (nlBind : V -> V -> V -> V -> (V -> R) -> R)
-    (nlCreate : V -> V -> (V -> R) -> R)
+    (nlCreate : V -> V -> V -> (V -> R) -> R)
     (nlName : V -> V -> V -> V -> (V -> R) -> R)
     (create : V -> V -> V -> R)
     (protocol : V -> V -> V -> R)
@@ -63,7 +63,7 @@ theorem NlAdmit : LNA :=
     family (eq (band a (lit 0xfff7f7f0)) (lit 0x0) check (ret (lit 0xffffffffffffffea)))
       (fun (f : Family) => flags check (fun (g : Flags) => raw accept datagram (asRaw f g) (dgram accept (asDgram f g))))
 
-# Require NETLINK_ROUTE before allocating any socket.
+# Allocate only ROUTE or KOBJECT_UEVENT with the checked protocol.
 # NlProtocolLaw
 def LNP3 : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -73,16 +73,18 @@ def LNP3 : Prop :=
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (fdEntry : V -> (V -> R) -> R)
     (nlBind : V -> V -> V -> V -> (V -> R) -> R)
-    (nlCreate : V -> V -> (V -> R) -> R)
+    (nlCreate : V -> V -> V -> (V -> R) -> R)
     (nlName : V -> V -> V -> V -> (V -> R) -> R)
     (create : V -> V -> V -> R)
     (protocol : V -> V -> V -> R)
     (name : V -> V -> V -> V -> R)
     (bind : V -> V -> V -> V -> R)
     (a b t : V)
-    (S : R -> Prop) (Route : Prop)
+    (S : R -> Prop) (Route Event : Prop)
+    (split : forall (r q : R), (Event -> S r) -> S q -> S (eq (band b (lit 0xffffffff)) (lit 0xf) r q))
     (check : forall (r : R), (Route -> S r) -> S (eq (band b (lit 0xffffffff)) (lit 0x0) r (ret (lit 0xffffffffffffffa3))))
-    (allow : Route -> S (nlCreate a t (fun (v : V) => ret v))),
+    (listen : Event -> S (nlCreate a t (band b (lit 0xffffffff)) (fun (v : V) => ret v)))
+    (allow : Route -> S (nlCreate a t (band b (lit 0xffffffff)) (fun (v : V) => ret v))),
     S (JNC3p V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
       fdEntry nlBind nlCreate nlName create protocol name bind a b t)
@@ -95,17 +97,20 @@ theorem NlProtocol : LNP3 :=
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (fdEntry : V -> (V -> R) -> R)
     (nlBind : V -> V -> V -> V -> (V -> R) -> R)
-    (nlCreate : V -> V -> (V -> R) -> R)
+    (nlCreate : V -> V -> V -> (V -> R) -> R)
     (nlName : V -> V -> V -> V -> (V -> R) -> R)
     (create : V -> V -> V -> R)
     (protocol : V -> V -> V -> R)
     (name : V -> V -> V -> V -> R)
     (bind : V -> V -> V -> V -> R)
     (a b t : V)
-    (S : R -> Prop) (Route : Prop)
+    (S : R -> Prop) (Route Event : Prop)
+    (split : forall (r q : R), (Event -> S r) -> S q -> S (eq (band b (lit 0xffffffff)) (lit 0xf) r q))
     (check : forall (r : R), (Route -> S r) -> S (eq (band b (lit 0xffffffff)) (lit 0x0) r (ret (lit 0xffffffffffffffa3))))
-    (allow : Route -> S (nlCreate a t (fun (v : V) => ret v))) =>
-    check (nlCreate a t (fun (v : V) => ret v)) allow
+    (listen : Event -> S (nlCreate a t (band b (lit 0xffffffff)) (fun (v : V) => ret v)))
+    (allow : Route -> S (nlCreate a t (band b (lit 0xffffffff)) (fun (v : V) => ret v))) =>
+    let make := nlCreate a t (band b (lit 0xffffffff)) (fun (v : V) => ret v);
+    split make (eq (band b (lit 0xffffffff)) (lit 0x0) make (ret (lit 0xffffffffffffffa3))) listen (check make allow)
 
 # Only a free slot can be installed. Bounded scans advance by one complete row.
 # NlSlotLaw
@@ -119,18 +124,18 @@ def LNS : Prop :=
     (fdFree : V -> (V -> R) -> R)
     (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
     (kZero : V -> V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> V -> R)
-    (found : V -> V -> V -> V -> R)
-    (nlTable num h endPos flags style : V)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (found : V -> V -> V -> V -> V -> R)
+    (nlTable num h endPos flags style proto : V)
     (S : R -> Prop) (used : V) (Free Occupied Room : Prop)
     (read : forall (k : V -> R), S (k used) -> S (read64 h (lit 0x0) k))
     (check : forall (r s : R), (Free -> S r) -> (Occupied -> S s) -> S (eq used (lit 0x0) r s))
     (space : forall (r : R), (Room -> S r) -> S (lt (plus h (lit 0x200)) endPos r (ret (lit 0xffffffffffffff97))))
-    (admit : Free -> S (found num h flags style))
-    (step : Occupied -> Room -> S (scan num (plus h (lit 0x200)) endPos flags style)),
+    (admit : Free -> S (found num h flags style proto))
+    (step : Occupied -> Room -> S (scan num (plus h (lit 0x200)) endPos flags style proto)),
     S (JNC2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      fdEntry fdFree fdInstall kZero scan found nlTable num h endPos flags style)
+      fdEntry fdFree fdInstall kZero scan found nlTable num h endPos flags style proto)
 
 theorem NlSlot : LNS :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -142,19 +147,19 @@ theorem NlSlot : LNS :=
     (fdFree : V -> (V -> R) -> R)
     (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
     (kZero : V -> V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> V -> R)
-    (found : V -> V -> V -> V -> R)
-    (nlTable num h endPos flags style : V)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (found : V -> V -> V -> V -> V -> R)
+    (nlTable num h endPos flags style proto : V)
     (S : R -> Prop) (used : V) (Free Occupied Room : Prop)
     (read : forall (k : V -> R), S (k used) -> S (read64 h (lit 0x0) k))
     (check : forall (r s : R), (Free -> S r) -> (Occupied -> S s) -> S (eq used (lit 0x0) r s))
     (space : forall (r : R), (Room -> S r) -> S (lt (plus h (lit 0x200)) endPos r (ret (lit 0xffffffffffffff97))))
-    (admit : Free -> S (found num h flags style))
-    (step : Occupied -> Room -> S (scan num (plus h (lit 0x200)) endPos flags style)) =>
+    (admit : Free -> S (found num h flags style proto))
+    (step : Occupied -> Room -> S (scan num (plus h (lit 0x200)) endPos flags style proto)) =>
     let after := plus h (lit 0x200);
-    let again := scan num after endPos flags style;
+    let again := scan num after endPos flags style proto;
     let walk := lt after endPos again (ret (lit 0xffffffffffffff97));
-    let here := found num h flags style;
+    let here := found num h flags style proto;
     read (fun (v : V) => eq v (lit 0x0) here walk) (check here walk admit (fun (o : Occupied) => space again (step o)))
 
 # Require a successful install and a fresh, fully cleared record before publishing its pointer.
@@ -169,21 +174,21 @@ def LNI2 : Prop :=
     (fdFree : V -> (V -> R) -> R)
     (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
     (kZero : V -> V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> V -> R)
-    (found : V -> V -> V -> V -> R)
-    (nlTable num h flags style : V)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (found : V -> V -> V -> V -> V -> R)
+    (nlTable num h flags style proto : V)
     (S : R -> Prop) (result desc : V) (Slot Live Clear Init Claimed : Prop)
     (install : forall (k : V -> R), S (k result) -> S (fdInstall num (lit 0x0) (bor (band flags (lit 0x80800)) (lit 0x2)) (lit 0x19) k))
     (check : forall (r : R), (Slot -> S r) -> S (lt result (lit 0x100) r (ret result)))
     (fetch : forall (k : V -> R), Slot -> (Live -> S (k desc)) -> S (fdEntry num k))
     (clear : forall (k : V -> R), Live -> (forall (v : V), Clear -> S (k v)) -> S (kZero h (lit 0x200) k))
     (styleSet : forall (r : R), Clear -> (Init -> S r) -> S (write64 h (lit 0x10) style
-      (write64 h (lit 0x20) (lit 0x34000) (write64 h (lit 0x28) (lit 0x34000) r))))
+      (write64 h (lit 0x20) (lit 0x34000) (write64 h (lit 0x28) (lit 0x34000) (write32 h (lit 0x30) proto r)))))
     (claim : forall (r : R), Init -> (Claimed -> S r) -> S (write64 h (lit 0x0) (lit 0x1) r))
     (link : Slot -> Live -> Clear -> Claimed -> S (write64 desc (lit 0x8) h (ret result))),
     S (JNC2f V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      fdEntry fdFree fdInstall kZero scan found nlTable num h flags style)
+      fdEntry fdFree fdInstall kZero scan found nlTable num h flags style proto)
 
 theorem NlInstalled : LNI2 :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -195,22 +200,22 @@ theorem NlInstalled : LNI2 :=
     (fdFree : V -> (V -> R) -> R)
     (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
     (kZero : V -> V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> V -> R)
-    (found : V -> V -> V -> V -> R)
-    (nlTable num h flags style : V)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (found : V -> V -> V -> V -> V -> R)
+    (nlTable num h flags style proto : V)
     (S : R -> Prop) (result desc : V) (Slot Live Clear Init Claimed : Prop)
     (install : forall (k : V -> R), S (k result) -> S (fdInstall num (lit 0x0) (bor (band flags (lit 0x80800)) (lit 0x2)) (lit 0x19) k))
     (check : forall (r : R), (Slot -> S r) -> S (lt result (lit 0x100) r (ret result)))
     (fetch : forall (k : V -> R), Slot -> (Live -> S (k desc)) -> S (fdEntry num k))
     (clear : forall (k : V -> R), Live -> (forall (v : V), Clear -> S (k v)) -> S (kZero h (lit 0x200) k))
     (styleSet : forall (r : R), Clear -> (Init -> S r) -> S (write64 h (lit 0x10) style
-      (write64 h (lit 0x20) (lit 0x34000) (write64 h (lit 0x28) (lit 0x34000) r))))
+      (write64 h (lit 0x20) (lit 0x34000) (write64 h (lit 0x28) (lit 0x34000) (write32 h (lit 0x30) proto r)))))
     (claim : forall (r : R), Init -> (Claimed -> S r) -> S (write64 h (lit 0x0) (lit 0x1) r))
     (link : Slot -> Live -> Clear -> Claimed -> S (write64 desc (lit 0x8) h (ret result))) =>
     let linkTo := fun (d v : V) => write64 d (lit 0x8) h (ret v);
     let take := fun (d v : V) => write64 h (lit 0x0) (lit 0x1) (linkTo d v);
     let init := fun (d v x : V) => write64 h (lit 0x10) style (write64 h (lit 0x20) (lit 0x34000)
-      (write64 h (lit 0x28) (lit 0x34000) (take d v)));
+      (write64 h (lit 0x28) (lit 0x34000) (write32 h (lit 0x30) proto (take d v))));
     let fresh := fun (v d : V) => kZero h (lit 0x200) (init d v);
     let lookup := fun (v : V) => fdEntry num (fresh v);
     install (fun (v : V) => lt v (lit 0x100) (lookup v) (ret v))
@@ -286,7 +291,7 @@ theorem NlPoll : LNP6 :=
     slot (fun (p : V) => read64 p (lit 0x18) report)
       (length report (choose (ret (lit 0x104)) (ret (lit 0x145)) empty full))
 
-# Check every slot before claiming. Never advance past the exclusive bound or write on a collision.
+# Check every slot before claiming. Never advance past the exclusive bound or write on a same-protocol collision.
 # NlConflictLaw
 def LNC2 : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -296,8 +301,11 @@ def LNC2 : Prop :=
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (scan : V -> V -> V -> V -> R)
     (nlTable h port p endPos : V)
-    (S : R -> Prop) (other : V) (Distinct More End : Prop)
-    (entry : forall (k : V -> R), S (k other) -> S (read64 p (lit 0x8) k))
+    (S : R -> Prop) (own peer other : V) (Distinct More End Same : Prop)
+    (source : forall (k : V -> R), S (k own) -> S (read32 h (lit 0x30) k))
+    (target : forall (k : V -> R), S (k peer) -> S (read32 p (lit 0x30) k))
+    (scope : forall (r q : R), (Same -> S r) -> (Distinct -> S q) -> S (eq own peer r q))
+    (entry : forall (k : V -> R), Same -> S (k other) -> S (read64 p (lit 0x8) k))
     (conflict : forall (r : R), (Distinct -> S r) -> S (eq other port (ret (lit 0xffffffffffffff9e)) r))
     (bound : forall (r s : R), (More -> S r) -> (End -> S s) -> S (lt (plus p (lit 0x200)) endPos r s))
     (advance : Distinct -> More -> S (scan h port (plus p (lit 0x200)) endPos))
@@ -314,8 +322,11 @@ theorem NlConflict : LNC2 :=
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (scan : V -> V -> V -> V -> R)
     (nlTable h port p endPos : V)
-    (S : R -> Prop) (other : V) (Distinct More End : Prop)
-    (entry : forall (k : V -> R), S (k other) -> S (read64 p (lit 0x8) k))
+    (S : R -> Prop) (own peer other : V) (Distinct More End Same : Prop)
+    (source : forall (k : V -> R), S (k own) -> S (read32 h (lit 0x30) k))
+    (target : forall (k : V -> R), S (k peer) -> S (read32 p (lit 0x30) k))
+    (scope : forall (r q : R), (Same -> S r) -> (Distinct -> S q) -> S (eq own peer r q))
+    (entry : forall (k : V -> R), Same -> S (k other) -> S (read64 p (lit 0x8) k))
     (conflict : forall (r : R), (Distinct -> S r) -> S (eq other port (ret (lit 0xffffffffffffff9e)) r))
     (bound : forall (r s : R), (More -> S r) -> (End -> S s) -> S (lt (plus p (lit 0x200)) endPos r s))
     (advance : Distinct -> More -> S (scan h port (plus p (lit 0x200)) endPos))
@@ -324,8 +335,13 @@ theorem NlConflict : LNC2 :=
     let step := scan h port next endPos;
     let take := write64 h (lit 0x8) port (ret (lit 0x0));
     let decide := lt next endPos step take;
-    entry (fun (v : V) => eq v port (ret (lit 0xffffffffffffff9e)) decide)
-      (conflict decide (fun (d : Distinct) => bound step take (advance d) (reserve d)))
+    let proceed := fun (d : Distinct) => bound step take (advance d) (reserve d);
+    let compare := fun (v : V) => eq v port (ret (lit 0xffffffffffffff9e)) decide;
+    let inspect := read64 p (lit 0x8) compare;
+    let choose := fun (a b : V) => eq a b inspect decide;
+    source (fun (v : V) => read32 p (lit 0x30) (choose v))
+      (target (choose own) (scope inspect decide (fun (e : Same) =>
+        entry compare e (conflict decide proceed)) proceed))
 
 # A complete readable sockaddr_nl and the kernel family and group restrictions guard port selection.
 # NlAddressLaw
@@ -335,13 +351,15 @@ def LNA2 : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (imageUid : (V -> R) -> R)
     (nlAuto : V -> (V -> R) -> R)
     (nlReserve : V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
-    (selected : V -> V -> V -> R)
-    (automatic : V -> R)
+    (selected : V -> V -> V -> V -> R)
+    (automatic : V -> V -> R)
+    (commit : V -> V -> V -> R)
     (h op buf n : V)
-    (S : R -> Prop) (ok family groups port : V) (Min Max Readable Family Unicast : Prop)
+    (S : R -> Prop) (ok family groups port proto uid : V) (Min Max Readable Family Unicast Event One Bind Root : Prop)
     (low : forall (r : R), (Min -> S r) -> S (lt n (lit 0xc) (ret (lit 0xffffffffffffffea)) r))
     (high : forall (r : R), (Max -> S r) -> S (lt (lit 0x80) n (ret (lit 0xffffffffffffffea)) r))
     (span : forall (k : V -> R), Min -> Max -> S (k ok) -> S (userOk buf n (lit 0x0) k))
@@ -349,12 +367,19 @@ def LNA2 : Prop :=
     (readFamily : forall (k : V -> R), Readable -> S (k family) -> S (read16 buf (lit 0x0) k))
     (netlink : forall (r : R), (Family -> S r) -> S (eq family (lit 0x10) r (ret (lit 0xffffffffffffffea))))
     (readGroups : forall (k : V -> R), Readable -> Family -> S (k groups) -> S (read32 buf (lit 0x8) k))
-    (unicast : forall (r : R), (Unicast -> S r) -> S (eq groups (lit 0x0) r (ret (lit 0xffffffffffffffa1))))
+    (unicast : forall (r q : R), (Unicast -> S r) -> S q -> S (eq groups (lit 0x0) r q))
+    (protocol : forall (k : V -> R), S (k proto) -> S (read32 h (lit 0x30) k))
+    (event : forall (r : R), (Event -> S r) -> S (eq proto (lit 0xf) r (ret (lit 0xffffffffffffffa1))))
+    (one : forall (r : R), (One -> S r) -> S (eq groups (lit 0x1) r (ret (lit 0xffffffffffffffa1))))
+    (bind : forall (r : R), (Bind -> S r) -> S (eq op (lit 0x31) r (ret (lit 0xffffffffffffffa1))))
+    (identity : forall (k : V -> R), S (k uid) -> S (imageUid k))
+    (root : forall (r : R), (Root -> S r) -> S (eq uid (lit 0x0) r (ret (lit 0xffffffffffffffff))))
+    (join : Family -> Event -> One -> Bind -> Root -> S (selected h op groups port))
     (localPort : forall (k : V -> R), Readable -> S (k port) -> S (read32 buf (lit 0x4) k))
-    (pick : Family -> Unicast -> S (selected h op port)),
+    (pick : Family -> Unicast -> S (selected h op groups port)),
     S (PNB2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      nlAuto nlReserve userOk selected automatic h op buf n)
+      imageUid nlAuto nlReserve userOk selected automatic commit h op buf n)
 
 theorem NlAddress : LNA2 :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -362,13 +387,15 @@ theorem NlAddress : LNA2 :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (imageUid : (V -> R) -> R)
     (nlAuto : V -> (V -> R) -> R)
     (nlReserve : V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
-    (selected : V -> V -> V -> R)
-    (automatic : V -> R)
+    (selected : V -> V -> V -> V -> R)
+    (automatic : V -> V -> R)
+    (commit : V -> V -> V -> R)
     (h op buf n : V)
-    (S : R -> Prop) (ok family groups port : V) (Min Max Readable Family Unicast : Prop)
+    (S : R -> Prop) (ok family groups port proto uid : V) (Min Max Readable Family Unicast Event One Bind Root : Prop)
     (low : forall (r : R), (Min -> S r) -> S (lt n (lit 0xc) (ret (lit 0xffffffffffffffea)) r))
     (high : forall (r : R), (Max -> S r) -> S (lt (lit 0x80) n (ret (lit 0xffffffffffffffea)) r))
     (span : forall (k : V -> R), Min -> Max -> S (k ok) -> S (userOk buf n (lit 0x0) k))
@@ -376,13 +403,26 @@ theorem NlAddress : LNA2 :=
     (readFamily : forall (k : V -> R), Readable -> S (k family) -> S (read16 buf (lit 0x0) k))
     (netlink : forall (r : R), (Family -> S r) -> S (eq family (lit 0x10) r (ret (lit 0xffffffffffffffea))))
     (readGroups : forall (k : V -> R), Readable -> Family -> S (k groups) -> S (read32 buf (lit 0x8) k))
-    (unicast : forall (r : R), (Unicast -> S r) -> S (eq groups (lit 0x0) r (ret (lit 0xffffffffffffffa1))))
+    (unicast : forall (r q : R), (Unicast -> S r) -> S q -> S (eq groups (lit 0x0) r q))
+    (protocol : forall (k : V -> R), S (k proto) -> S (read32 h (lit 0x30) k))
+    (event : forall (r : R), (Event -> S r) -> S (eq proto (lit 0xf) r (ret (lit 0xffffffffffffffa1))))
+    (one : forall (r : R), (One -> S r) -> S (eq groups (lit 0x1) r (ret (lit 0xffffffffffffffa1))))
+    (bind : forall (r : R), (Bind -> S r) -> S (eq op (lit 0x31) r (ret (lit 0xffffffffffffffa1))))
+    (identity : forall (k : V -> R), S (k uid) -> S (imageUid k))
+    (root : forall (r : R), (Root -> S r) -> S (eq uid (lit 0x0) r (ret (lit 0xffffffffffffffff))))
+    (join : Family -> Event -> One -> Bind -> Root -> S (selected h op groups port))
     (localPort : forall (k : V -> R), Readable -> S (k port) -> S (read32 buf (lit 0x4) k))
-    (pick : Family -> Unicast -> S (selected h op port)) =>
+    (pick : Family -> Unicast -> S (selected h op groups port)) =>
     let z := lit 0x0;
     let invalid := ret (lit 0xffffffffffffffea);
-    let choose := read32 buf (lit 0x4) (selected h op);
-    let dest := fun (v : V) => eq v z choose (ret (lit 0xffffffffffffffa1));
+    let no := ret (lit 0xffffffffffffffa1);
+    let choose := fun (g : V) => read32 buf (lit 0x4) (selected h op g);
+    let auth := fun (g v : V) => eq v z (choose g) (ret (lit 0xffffffffffffffff));
+    let restrict := fun (g : V) => eq op (lit 0x31) (imageUid (auth g)) no;
+    let mask := fun (g : V) => eq g (lit 0x1) (restrict g) no;
+    let kindOf := fun (g v : V) => eq v (lit 0xf) (mask g) no;
+    let multi := fun (g : V) => read32 h (lit 0x30) (kindOf g);
+    let dest := fun (v : V) => eq v z (choose v) (multi v);
     let check := read32 buf (lit 0x8) dest;
     let kind := fun (v : V) => eq v (lit 0x10) check invalid;
     let read := read16 buf z kind;
@@ -390,7 +430,12 @@ theorem NlAddress : LNA2 :=
     let test := userOk buf n z admitted;
     low (lt (lit 0x80) n invalid test) (fun (a : Min) => high test (fun (b : Max) => span admitted a b
       (valid read (fun (r : Readable) => readFamily kind r (netlink check (fun (f : Family) =>
-        readGroups dest r f (unicast choose (fun (g : Unicast) => localPort (selected h op) r (pick f g)))))))))
+        readGroups dest r f (unicast (choose groups) (multi groups)
+          (fun (g : Unicast) => localPort (selected h op groups) r (pick f g))
+          (protocol (kindOf groups) (event (mask groups) (fun (e : Event) =>
+            one (restrict groups) (fun (o : One) => bind (imageUid (auth groups)) (fun (bnd : Bind) =>
+              identity (auth groups) (root (choose groups) (fun (u : Root) =>
+                localPort (selected h op groups) r (join f e o bnd u)))))))))))))))
 
 # Connect only to port zero, and never replace an existing local port on rebind.
 # NlPeerLaw
@@ -400,25 +445,27 @@ def LNP7 : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (imageUid : (V -> R) -> R)
     (nlAuto : V -> (V -> R) -> R)
     (nlReserve : V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
-    (selected : V -> V -> V -> R)
-    (automatic : V -> R)
-    (h op port : V)
+    (selected : V -> V -> V -> V -> R)
+    (automatic : V -> V -> R)
+    (commit : V -> V -> V -> R)
+    (h op groups port : V)
     (S : R -> Prop) (bound : V) (Connect Bind Free Used Kernel Auto Explicit : Prop)
     (dispatch : forall (a b : R), (Connect -> S a) -> (Bind -> S b) -> S (eq op (lit 0x2a) a b))
     (remote : forall (a : R), Connect -> (Kernel -> S a) -> S (eq port (lit 0x0) a (ret (lit 0xffffffffffffffa1))))
-    (connect : Kernel -> S (automatic h))
+    (connect : Kernel -> S (nlAuto h (fun (v : V) => ret v)))
     (local : forall (k : V -> R), Bind -> S (k bound) -> S (read64 h (lit 0x8) k))
     (state : forall (a b : R), (Free -> S a) -> (Used -> S b) -> S (eq bound (lit 0x0) a b))
     (alloc : forall (a b : R), Free -> (Auto -> S a) -> (Explicit -> S b) -> S (eq port (lit 0x0) a b))
-    (auto : Auto -> S (automatic h))
-    (manual : Explicit -> S (nlReserve h port (fun (v : V) => ret v)))
-    (same : Used -> S (eq port bound (ret (lit 0x0)) (ret (lit 0xffffffffffffffea)))),
+    (auto : Auto -> S (automatic h groups))
+    (manual : Explicit -> S (nlReserve h port (commit h groups)))
+    (same : Used -> S (eq port bound (commit h groups (lit 0x0)) (ret (lit 0xffffffffffffffea)))),
     S (JNB2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      nlAuto nlReserve userOk selected automatic h op port)
+      imageUid nlAuto nlReserve userOk selected automatic commit h op groups port)
 
 theorem NlPeer : LNP7 :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -426,31 +473,33 @@ theorem NlPeer : LNP7 :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (imageUid : (V -> R) -> R)
     (nlAuto : V -> (V -> R) -> R)
     (nlReserve : V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
-    (selected : V -> V -> V -> R)
-    (automatic : V -> R)
-    (h op port : V)
+    (selected : V -> V -> V -> V -> R)
+    (automatic : V -> V -> R)
+    (commit : V -> V -> V -> R)
+    (h op groups port : V)
     (S : R -> Prop) (bound : V) (Connect Bind Free Used Kernel Auto Explicit : Prop)
     (dispatch : forall (a b : R), (Connect -> S a) -> (Bind -> S b) -> S (eq op (lit 0x2a) a b))
     (remote : forall (a : R), Connect -> (Kernel -> S a) -> S (eq port (lit 0x0) a (ret (lit 0xffffffffffffffa1))))
-    (connect : Kernel -> S (automatic h))
+    (connect : Kernel -> S (nlAuto h (fun (v : V) => ret v)))
     (local : forall (k : V -> R), Bind -> S (k bound) -> S (read64 h (lit 0x8) k))
     (state : forall (a b : R), (Free -> S a) -> (Used -> S b) -> S (eq bound (lit 0x0) a b))
     (alloc : forall (a b : R), Free -> (Auto -> S a) -> (Explicit -> S b) -> S (eq port (lit 0x0) a b))
-    (auto : Auto -> S (automatic h))
-    (manual : Explicit -> S (nlReserve h port (fun (v : V) => ret v)))
-    (same : Used -> S (eq port bound (ret (lit 0x0)) (ret (lit 0xffffffffffffffea)))) =>
+    (auto : Auto -> S (automatic h groups))
+    (manual : Explicit -> S (nlReserve h port (commit h groups)))
+    (same : Used -> S (eq port bound (commit h groups (lit 0x0)) (ret (lit 0xffffffffffffffea)))) =>
     let z := lit 0x0;
-    let kernel := eq port z (automatic h) (ret (lit 0xffffffffffffffa1));
-    let request := nlReserve h port (fun (v : V) => ret v);
-    let reserve := eq port z (automatic h) request;
-    let existing := fun (v : V) => eq port v (ret z) (ret (lit 0xffffffffffffffea));
+    let kernel := eq port z (nlAuto h (fun (v : V) => ret v)) (ret (lit 0xffffffffffffffa1));
+    let request := nlReserve h port (commit h groups);
+    let reserve := eq port z (automatic h groups) request;
+    let existing := fun (v : V) => eq port v (commit h groups z) (ret (lit 0xffffffffffffffea));
     let choose := fun (v : V) => eq v z reserve (existing v);
-    dispatch kernel (read64 h (lit 0x8) choose) (fun (c : Connect) => remote (automatic h) c connect)
+    dispatch kernel (read64 h (lit 0x8) choose) (fun (c : Connect) => remote (nlAuto h (fun (v : V) => ret v)) c connect)
       (fun (b : Bind) => local choose b (state reserve (existing bound) (fun (f : Free) =>
-        alloc (automatic h) request f auto manual) same))
+        alloc (automatic h groups) request f auto manual) same))
 
 # Only collisions retry a larger port, stopping before uint32 overflow.
 # NlRetryLaw
@@ -495,7 +544,7 @@ theorem NlRetry : LNR4 :=
     attempt (fun (v : V) => eq v (lit 0x0) (ret (lit 0x0)) (check v))
       (collision (check result) (fun (c : Busy) => upper (probe h next) (ret result) (step c) (stop c)))
 
-# Publish only checked prefixes with a zero group mask and a zero port for the kernel peer.
+# Publish only checked prefixes with local membership for self and zero group and port for the kernel peer.
 # NlNameLaw
 def LNN : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -516,7 +565,7 @@ def LNN : Prop :=
       (write32 nlAddress (lit 0x8) (lit 0x0) r)))
     (select : forall (r s : R), (Self -> S r) -> (Peer -> S s) -> S (eq op (lit 0x33) r s))
     (read : forall (k : V -> R), Self -> S (k port) -> S (read64 h (lit 0x8) k))
-    (ours : Span -> Written -> Self -> S (write32 nlAddress (lit 0x4) port (publish buf nlAddress n size)))
+    (ours : Span -> Written -> Self -> S (write32 nlAddress (lit 0x4) port (read32 h (lit 0x34) (fun (g : V) => write32 nlAddress (lit 0x8) g (publish buf nlAddress n size)))))
     (theirs : Span -> Written -> Peer -> S (publish buf nlAddress n size)),
     S (JNNr V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
@@ -541,13 +590,56 @@ theorem NlName : LNN :=
       (write32 nlAddress (lit 0x8) (lit 0x0) r)))
     (select : forall (r s : R), (Self -> S r) -> (Peer -> S s) -> S (eq op (lit 0x33) r s))
     (read : forall (k : V -> R), Self -> S (k port) -> S (read64 h (lit 0x8) k))
-    (ours : Span -> Written -> Self -> S (write32 nlAddress (lit 0x4) port (publish buf nlAddress n size)))
+    (ours : Span -> Written -> Self -> S (write32 nlAddress (lit 0x4) port (read32 h (lit 0x34) (fun (g : V) => write32 nlAddress (lit 0x8) g (publish buf nlAddress n size)))))
     (theirs : Span -> Written -> Peer -> S (publish buf nlAddress n size)) =>
     let send := publish buf nlAddress n size;
-    let own := fun (v : V) => write32 nlAddress (lit 0x4) v send;
+    let own := fun (v : V) => write32 nlAddress (lit 0x4) v (read32 h (lit 0x34) (fun (g : V) => write32 nlAddress (lit 0x8) g send));
     let self := read64 h (lit 0x8) own;
     let pick := eq op (lit 0x33) self send;
     let init := write64 nlAddress (lit 0x0) (lit 0x10) (write32 nlAddress (lit 0x8) (lit 0x0) pick);
     let check := fun (v : V) => eq v (lit 0x0) (ret (lit 0xfffffffffffffff2)) init;
     zero (userOk buf n (lit 0x1) check) (output check (writable init (fun (s : Span) =>
       prepare pick s (fun (w : Written) => select self send (fun (a : Self) => read own a (ours s w a)) (theirs s w)))))
+
+# Failed reservations leave membership unchanged.
+def LNBCommit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (imageUid : (V -> R) -> R)
+    (nlAuto : V -> (V -> R) -> R)
+    (nlReserve : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (selected : V -> V -> V -> V -> R)
+    (automatic : V -> V -> R)
+    (commit : V -> V -> V -> R)
+    (h groups t : V)
+    (S : R -> Prop) (Success Failure : Prop)
+    (check : forall (r q : R), (Success -> S r) -> (Failure -> S q) -> S (eq t (lit 0x0) r q))
+    (publish : Success -> S (write32 h (lit 0x34) groups (ret t)))
+    (unchanged : Failure -> S (ret t)),
+    S (JNB2c V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      imageUid nlAuto nlReserve userOk selected automatic commit h groups t)
+
+theorem NlBindCommit : LNBCommit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (imageUid : (V -> R) -> R)
+    (nlAuto : V -> (V -> R) -> R)
+    (nlReserve : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (selected : V -> V -> V -> V -> R)
+    (automatic : V -> V -> R)
+    (commit : V -> V -> V -> R)
+    (h groups t : V)
+    (S : R -> Prop) (Success Failure : Prop)
+    (check : forall (r q : R), (Success -> S r) -> (Failure -> S q) -> S (eq t (lit 0x0) r q))
+    (publish : Success -> S (write32 h (lit 0x34) groups (ret t)))
+    (unchanged : Failure -> S (ret t)) =>
+    check (write32 h (lit 0x34) groups (ret t)) (ret t) publish unchanged

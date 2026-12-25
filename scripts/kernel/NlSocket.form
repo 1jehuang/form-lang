@@ -1,16 +1,17 @@
 import Frame
 import NlSocketLaw
+import UeventFlow
 
 system implements Architecture
-# Guest-local, request/reply NETLINK_ROUTE sockets. 16 records of 512
+# Guest-local, NETLINK_ROUTE and KOBJECT_UEVENT sockets. 16 records of 512
 # bytes. The OFD owns the record, so fork and dup share both port and
 # reply queue. The final close alone releases the port and the slot.
 # Words: in use, port, type, pending bytes, two buffer preferences,
-# reserved, queued DONE. Reply and deferred DONE start at 64 and 384.
+# u32 protocol and u32 groups, queued DONE. Reply and deferred DONE start at 64 and 384.
 space nlTable 8192
 space nlAddress 16
 
-proc nlCreate flags style
+proc nlCreate flags style proto
 local num h endPos key result desc
 num = call fdFree 0
 if num >= 256 goto noFd
@@ -32,6 +33,7 @@ call kZero h 512
 store64 h style 16
 store64 h 212992 32
 store64 h 212992 40
+store32 h proto 48
 store64 h 1
 store64 desc h 8
 finish:
@@ -60,13 +62,17 @@ end
 
 # Serialized reservation of a nonzero port. Unused rows have port zero.
 proc nlReserve h port
-local p endPos found
+local p endPos found own other
 if port == 0 goto busy
 p = addr nlTable
 endPos = p + 8192
 scan:
+own = load32 h 48
+other = load32 p 48
+if own != other goto advance
 found = load64 p 8
 if found == port goto busy
+advance:
 p = p + 512
 if p < endPos goto scan
 store64 h port 8
@@ -95,10 +101,10 @@ ok:
 return 0
 end
 
-# Accept requests to the kernel only. No multicast groups, packet
+# Accept requests to the kernel only. Only root may bind uevent group one. No packet
 # capture, user-to-user transport or host network backend.
 proc nlBind h op buf n
-local t port prev
+local t port prev groups
 if n < 12 goto invalid
 if n > 128 goto invalid
 t = call userOk buf n 0
@@ -106,7 +112,15 @@ if t == 0 goto fault
 t = load16 buf
 if t != 16 goto invalid
 t = load32 buf 8
-if t != 0 goto unsupported
+groups = t
+if t == 0 goto allowed
+t = load32 h 48
+if t != 15 goto unsupported
+if groups != 1 goto unsupported
+if op != 49 goto unsupported
+t = call imageUid
+if t != 0 goto denied
+allowed:
 port = load32 buf 4
 selected:
 if op == 42 goto connect
@@ -114,15 +128,24 @@ prev = load64 h 8
 if prev != 0 goto bound
 if port == 0 goto automatic
 t = call nlReserve h port
-return t
+goto commit
 bound:
 if port != prev goto invalid
-return 0
+t = 0
+goto commit
 connect:
 if port != 0 goto unsupported
-automatic:
 t = call nlAuto h
 return t
+automatic:
+t = call nlAuto h
+commit:
+if t != 0 goto finish
+store32 h groups 52
+finish:
+return t
+denied:
+return 0xffffffffffffffff
 invalid:
 return 0xffffffffffffffea
 fault:
@@ -151,6 +174,8 @@ store32 addrBuf 0 8
 if op != 51 goto publish
 x = load64 h 8
 store32 addrBuf x 4
+x = load32 h 52
+store32 addrBuf x 8
 publish:
 call kCopy buf addrBuf n
 length:
@@ -195,8 +220,10 @@ if t == 3 goto protocol
 if t != 2 goto style
 protocol:
 b = b & 0xffffffff
+if b == 15 goto admitted
 if b != 0 goto unknown
-t = call nlCreate a t
+admitted:
+t = call nlCreate a t b
 return t
 badfd:
 return 0xfffffffffffffff7
@@ -212,4 +239,160 @@ unknown:
 return 0xffffffffffffffa3
 unsupported:
 return 0xffffffffffffffa1
+end
+
+# Serialized syscall path. A subscriber owns one 288-byte payload slot.
+# The sequence word precedes the 168 private bytes for message construction.
+space ueState 176
+
+# Decimal suffix occupies offsets 144..163, terminator at most 164.
+proc ueDigits buf value
+local n q pos r out
+n = 145
+q = value
+scan:
+if q < 10 goto ready
+if n >= 164 goto overflow
+q = q / 10
+n = n + 1
+goto scan
+ready:
+pos = n
+fill:
+pos = pos - 1
+r = value % 10
+r = r + 48
+out = buf + pos
+store8 out r
+value = value / 10
+if pos != 144 goto fill
+return n
+overflow:
+return 0
+end
+
+proc ueHeader buf
+# b'change@/'
+store64 buf 0x2f4065676e616863 0
+# b'devices/'
+store64 buf 0x2f73656369766564 8
+# b'virtual/'
+store64 buf 0x2f6c617574726976 16
+# b'mem/null'
+store64 buf 0x6c6c756e2f6d656d 24
+# b'\x00ACTION='
+store64 buf 0x3d4e4f4954434100 32
+# b'change\x00D'
+store64 buf 0x440065676e616863 40
+# b'EVPATH=/'
+store64 buf 0x2f3d485441505645 48
+# b'devices/'
+store64 buf 0x2f73656369766564 56
+# b'virtual/'
+store64 buf 0x2f6c617574726976 64
+# b'mem/null'
+store64 buf 0x6c6c756e2f6d656d 72
+# b'\x00SUBSYST'
+store64 buf 0x5453595342555300 80
+# b'EM=mem\x00M'
+store64 buf 0x4d006d656d3d4d45 88
+# b'AJOR=1\x00M'
+store64 buf 0x4d00313d524f4a41 96
+# b'INOR=3\x00D'
+store64 buf 0x4400333d524f4e49 104
+# b'EVNAME=n'
+store64 buf 0x6e3d454d414e5645 112
+# b'ull\x00SYNT'
+store64 buf 0x544e5953006c6c75 120
+# b'H_UUID=0'
+store64 buf 0x303d444955555f48 128
+# b'\x00SEQNUM='
+store64 buf 0x3d4d554e51455300 136
+return 0
+end
+
+# Publish only after the complete copy. Preserve any pending packet and
+# report congestion after checking all remaining subscribers.
+proc uePublish buf n
+local p stop x err dest
+if n < 146 goto bad
+if n > 165 goto bad
+p = addr nlTable
+stop = p + 8192
+err = 0
+walk:
+x = load64 p
+if x == 0 goto next
+x = load32 p 48
+if x != 15 goto next
+x = load32 p 52
+if x != 1 goto next
+x = load64 p 24
+if x != 0 goto busy
+dest = p + 64
+call kCopy dest buf n
+store64 p n 24
+goto next
+busy:
+err = 0xffffffffffffff97
+next:
+p = p + 512
+if p < stop goto walk
+return err
+bad:
+return 0xffffffffffffffea
+end
+
+# Caller authorizes guest root and the specific sysfs vnode.
+proc ueWrite user count
+local x state seq buf n out
+if count < 6 goto invalid
+if count > 7 goto invalid
+x = call userOk user count 0
+if x == 0 goto fault
+x = load32 user
+if x != 0x6e616863 goto invalid
+x = load16 user 4
+if x != 0x6567 goto invalid
+if count == 6 goto change
+x = load8 user 6
+if x != 10 goto invalid
+change:
+state = addr ueState
+seq = load64 state
+if seq == 0xffffffffffffffff goto overflow
+seq = seq + 1
+buf = state + 8
+call ueHeader buf
+n = call ueDigits buf seq
+if n < 145 goto overflow
+if n > 164 goto overflow
+out = buf + n
+store8 out 0
+n = n + 1
+store64 state seq
+x = call uePublish buf n
+if x != 0 goto error
+return count
+error:
+return x
+overflow:
+return 0xffffffffffffffb5
+invalid:
+return 0xffffffffffffffea
+fault:
+return 0xfffffffffffffff2
+end
+
+proc ueChange node buf n
+local ok
+ok = call ueKind node
+if ok != 6 goto denied
+ok = call mtWrite 5
+if ok == 0 goto denied
+ok = call ueWrite buf n
+return ok
+denied:
+ok = 0 -% 30
+return ok
 end

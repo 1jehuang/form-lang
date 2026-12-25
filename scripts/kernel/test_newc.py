@@ -45,7 +45,7 @@ class Newc(unittest.TestCase):
         subprocess.run([FORM, '--unverified', '--assembly', K / 'NewcFixture.form',
                         cls.d / 'NewcFixture.s'], check=True, stdout=subprocess.DEVNULL)
         objects = []
-        for stem in ('Archive', 'Names', 'ApiMount', 'GroupIndex', 'GroupMake', 'GroupPid',
+        for stem in ('Archive', 'NewcName', 'Names', 'ApiMount', 'GroupIndex', 'GroupMake', 'GroupPid',
                      'Identity', 'ProcBoot', 'Ramdisk', 'TtyNodes', 'NewcFixture'):
             asm = cls.d / (stem + '.s')
             objects.append(asm.with_suffix('.o'))
@@ -84,6 +84,22 @@ class Newc(unittest.TestCase):
         multi = self.translate(INIT + entry(b'x') + END)
         for tag in (b'FORMABI2', b'FORMABIR'):
             self.translate(tag + multi[8:], 1)
+
+    def test_links(self):
+        for target in (b'x', b'./x', b'/x', b'a' * 4095):
+            image = self.translate(entry(b'init', target, mode=0o120000) + entry(b'x', b'abc') + END)
+            path, off, size, flags = struct.unpack_from('<4Q', image, 80)
+            self.assertEqual(image[path:path+6], b'/init\0')
+            self.assertEqual((size, flags), (len(target), 0))
+            self.assertEqual(image[off:off+size+1], target + b'\0')
+        for target in (b'', b'a' * 4096, b'\0a', b'a\0b', b'a\0'):
+            self.translate(INIT + entry(b'l', target, mode=0o120777) + END, 1)
+        for count in (0, 2):
+            self.translate(INIT + entry(b'l', b'x', mode=0o120777, links=count) + END, 1)
+        link = entry(b'l', b'../x', mode=0o120777)
+        for other in (entry(b'./l'), entry(b'l/x')):
+            self.translate(INIT + link + other + END, 1)
+            self.translate(INIT + other + link + END, 1)
 
     def test_rejected(self):
         for extra in (entry(b'init'), entry(b'./init', mode=0o40755), entry(b'x', links=2),
@@ -137,6 +153,9 @@ class Newc(unittest.TestCase):
         for peer in K.glob('*.form'):
             (self.d / peer.name).write_bytes(peer.read_bytes())
         for old, new, cut in [('x < 110', 'x < 109', 'record'), ('newcClear next x', 'newcClear next 0', 'record'),
+                              ('rdLink data len out', 'rdLink data len path', 'indexName'),
+                              ('kind == 40960 goto admitted', 'kind == 32768 goto admitted', 'indexName'),
+                              ('rdLink data len', 'rdLink data 1', 'indexName'),
                               ('entries == 8192', 'entries == 8193', 'ordinary'),
                               ('kind != 8192', 'kind != 40960', 'indexName'),
                               ('x = x & 73', 'x = x & 511', 'indexName'),

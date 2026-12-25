@@ -151,14 +151,14 @@ def CgAccessLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (mem : V -> V -> V) (lookup : V -> V) (image : V)
+    (pulse : V -> (V -> R) -> R) (mem : V -> V -> V) (lookup : V -> V) (image : V)
     (valid : V -> V -> V -> (V -> R) -> R)
     (digit : V -> V -> V -> V -> V -> R) (key buf n : V) (P : R -> Prop),
   P (CgAccessSpec V R lit ret eq lt image valid digit key buf n) ->
   P (GTM V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem
     read8 read16 read32 read64
     write8 write16 write32 store
-    (fun (v : V) (k : V -> R) => k (lookup v)) (fun (k : V -> R) => k image) valid digit key buf n)
+    (fun (v : V) (k : V -> R) => k (lookup v)) pulse (fun (k : V -> R) => k image) valid digit key buf n)
 
 theorem CgAccessChecked : CgAccessLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -166,7 +166,7 @@ theorem CgAccessChecked : CgAccessLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (mem : V -> V -> V) (lookup : V -> V) (image : V)
+    (pulse : V -> (V -> R) -> R) (mem : V -> V -> V) (lookup : V -> V) (image : V)
     (valid : V -> V -> V -> (V -> R) -> R)
     (digit : V -> V -> V -> V -> V -> R) (key buf n : V) (P : R -> Prop)
     (h : P (CgAccessSpec V R lit ret eq lt image valid digit key buf n)) => h
@@ -174,13 +174,15 @@ theorem CgAccessChecked : CgAccessLaw :=
 def CgPublishSpec (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat mul mem : V -> V -> V) (store : V -> V -> V -> R -> R)
+    (read64 : V -> V -> (V -> R) -> R) (pulse : V -> (V -> R) -> R)
     (lookup : V -> V) (digit : V -> V -> V -> V -> V -> R) (key buf n i pid : V) : R :=
   let j := plus i (lit 0x1);
   let byte := mem (plus buf i) (lit 0x0);
   let bad := ret (lit 0xffffffffffffffea);
   let commit := fun (id : V) =>
     let g := lookup id;
-    eq g (lit 0x0) (ret (lit 0xfffffffffffffffd)) (store g (lit 0x5d8) key (ret n));
+    eq g (lit 0x0) (ret (lit 0xfffffffffffffffd)) (read64 g (lit 0x5d8) (fun (old : V) => pulse key (fun (a : V) =>
+      store g (lit 0x5d8) key (pulse old (fun (b : V) => ret n)))));
   let finalLF := eq j (lit 0x1) bad (eq j n (commit pid) bad);
   let acc := plus (mul pid (lit 0xa)) (sat byte (lit 0x30));
   let advance := lt j n (digit key buf n j acc) (commit acc);
@@ -193,14 +195,14 @@ def CgPublishLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (mem : V -> V -> V) (lookup : V -> V) (image : V)
+    (pulse : V -> (V -> R) -> R) (mem : V -> V -> V) (lookup : V -> V) (image : V)
     (valid : V -> V -> V -> (V -> R) -> R)
     (digit : V -> V -> V -> V -> V -> R) (key buf n i pid : V) (P : R -> Prop),
-  P (CgPublishSpec V R lit ret eq lt plus sat mul mem store lookup digit key buf n i pid) ->
+  P (CgPublishSpec V R lit ret eq lt plus sat mul mem store read64 pulse lookup digit key buf n i pid) ->
   P (GTD V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem
     (fun (a b : V) (k : V -> R) => k (mem a b)) read16 read32 read64
     write8 write16 write32 store
-    (fun (v : V) (k : V -> R) => k (lookup v)) (fun (k : V -> R) => k image) valid digit key buf n i pid)
+    (fun (v : V) (k : V -> R) => k (lookup v)) pulse (fun (k : V -> R) => k image) valid digit key buf n i pid)
 
 theorem CgPublishChecked : CgPublishLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -208,10 +210,10 @@ theorem CgPublishChecked : CgPublishLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (mem : V -> V -> V) (lookup : V -> V) (image : V)
+    (pulse : V -> (V -> R) -> R) (mem : V -> V -> V) (lookup : V -> V) (image : V)
     (valid : V -> V -> V -> (V -> R) -> R)
     (digit : V -> V -> V -> V -> V -> R) (key buf n i pid : V) (P : R -> Prop)
-    (h : P (CgPublishSpec V R lit ret eq lt plus sat mul mem store lookup digit key buf n i pid)) => h
+    (h : P (CgPublishSpec V R lit ret eq lt plus sat mul mem store read64 pulse lookup digit key buf n i pid)) => h
 
 # Frame invariant for one digit, without purifying any effect. Assume leader
 # returns zero or a live leader. Close P under read, branching, EINVAL,
@@ -222,7 +224,7 @@ def CgFrameLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (leader : V -> (V -> R) -> R) (uid : (V -> R) -> R)
+    (leader pulse : V -> (V -> R) -> R) (uid : (V -> R) -> R)
     (valid : V -> V -> V -> (V -> R) -> R)
     (digit : V -> V -> V -> V -> V -> R) (key buf n i pid : V)
     (P : R -> Prop) (Alive Nonzero : V -> Prop)
@@ -235,9 +237,10 @@ def CgFrameLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (forall (g : V), (Nonzero g -> Alive g) -> P (k g)) -> P (leader v k))
     (found : forall (g : V) (yes : R), (Nonzero g -> P yes) ->
       P (eq g (lit 0x0) (ret (lit 0xfffffffffffffffd)) yes))
-    (publish : forall (g : V), Alive g -> P (store g (lit 0x5d8) key (ret n))),
+    (publish : forall (g : V), Alive g -> P (read64 g (lit 0x5d8) (fun (old : V) => pulse key (fun (a : V) =>
+      store g (lit 0x5d8) key (pulse old (fun (b : V) => ret n)))))),
   P (GTD V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem
-    read8 read16 read32 read64 write8 write16 write32 store leader uid valid digit key buf n i pid)
+    read8 read16 read32 read64 write8 write16 write32 store leader pulse uid valid digit key buf n i pid)
 
 theorem CgFrameChecked : CgFrameLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -245,7 +248,7 @@ theorem CgFrameChecked : CgFrameLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (leader : V -> (V -> R) -> R) (uid : (V -> R) -> R)
+    (leader pulse : V -> (V -> R) -> R) (uid : (V -> R) -> R)
     (valid : V -> V -> V -> (V -> R) -> R)
     (digit : V -> V -> V -> V -> V -> R) (key buf n i pid : V)
     (P : R -> Prop) (Alive Nonzero : V -> Prop)
@@ -258,13 +261,15 @@ theorem CgFrameChecked : CgFrameLaw :=
       (forall (g : V), (Nonzero g -> Alive g) -> P (k g)) -> P (leader v k))
     (found : forall (g : V) (yes : R), (Nonzero g -> P yes) ->
       P (eq g (lit 0x0) (ret (lit 0xfffffffffffffffd)) yes))
-    (publish : forall (g : V), Alive g -> P (store g (lit 0x5d8) key (ret n))) =>
+    (publish : forall (g : V), Alive g -> P (read64 g (lit 0x5d8) (fun (old : V) => pulse key (fun (a : V) =>
+      store g (lit 0x5d8) key (pulse old (fun (b : V) => ret n)))))) =>
   let z := lit 0x0;
   let one := lit 0x1;
   let ten := lit 0xa;
   let j := plus i one;
   let bad := ret (lit 0xffffffffffffffea);
-  let success := fun (g : V) => store g (lit 0x5d8) key (ret n);
+  let success := fun (g : V) => read64 g (lit 0x5d8) (fun (old : V) => pulse key (fun (a : V) =>
+      store g (lit 0x5d8) key (pulse old (fun (b : V) => ret n))));
   let finish := fun (g : V) => eq g z (ret (lit 0xfffffffffffffffd)) (success g);
   let commit := fun (v : V) => resolve v finish (fun (g : V) (h : Nonzero g -> Alive g) =>
     found g (success g) (fun (nz : Nonzero g) => publish g (h nz)));
@@ -282,3 +287,44 @@ theorem CgFrameChecked : CgFrameLaw :=
       (same j one bad line invalid lineProof)
       (below ten j bad (lower x) invalid (below x (lit 0x30) bad (upper x) invalid
         (below (lit 0x39) x bad (limit (value x)) invalid (proof (value x))))))
+
+# Transfer one row under pure snapshot queries. Emission may affect the continuation.
+def CgEdgeLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (occupied : V -> V) (contains : V -> V -> V)
+    (emit : V -> V -> R -> R) (scan : V -> V -> V -> R)
+    (base row limit path : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let dir := mem row z;
+  let file := mem row (lit 0x18);
+  let name := mem dir z;
+  let skip := scan (plus row (lit 0x40)) limit path;
+  let edge := eq (occupied dir) z (emit file (lit 0x2) skip) skip;
+  let visit := eq (contains name path) z skip edge;
+  P (eq row limit (ret z) (eq dir z skip (eq file z skip (eq name z skip visit)))) ->
+  P (GTQ V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem
+    read8 read16 read32 (fun (a b : V) (k : V -> R) => k (mem a b)) write8 write16 write32 store
+    (fun (a : V) (k : V -> R) => k (occupied a))
+    (fun (a b : V) (k : V -> R) => k (contains a b))
+    (fun (a b : V) (k : V -> R) => emit a b (k (lit 0x0))) scan base row limit path)
+
+theorem CgEdgeChecked : CgEdgeLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (occupied : V -> V) (contains : V -> V -> V)
+    (emit : V -> V -> R -> R) (scan : V -> V -> V -> R)
+    (base row limit path : V) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let dir := mem row z;
+  let file := mem row (lit 0x18);
+  let name := mem dir z;
+  let skip := scan (plus row (lit 0x40)) limit path;
+  let edge := eq (occupied dir) z (emit file (lit 0x2) skip) skip;
+  let visit := eq (contains name path) z skip edge;
+  fun (h : P (eq row limit (ret z) (eq dir z skip (eq file z skip (eq name z skip visit))))) => h

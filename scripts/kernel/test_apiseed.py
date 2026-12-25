@@ -94,8 +94,9 @@ class ApiSeed(unittest.TestCase):
             ('Boot', 'if v != 0 goto done', 'if v != 1 goto done', 'eq u (lit 0x0)', 'eq u (lit 0x1)'),
             ('Boot', 'apiFs\nv = call nsDir p 0x416d', 'apiFs\nv = call nsDir p 0x41ed',
              'step fs 0x416d', 'step fs 0x41ed'),
-            ('Boot', 'if v == 0 goto bad\ndone:', 'if v == 0 goto done\ndone:',
-             'step group 0x41ed ok', 'dir group (lit 0x41ed) (fun (v : V) => eq v (lit 0x0) ok ok)'),
+            ('Boot', 'if v == 0 goto bad\np = addr arena\nv = load64 p 72',
+             'if v == 0 goto done\np = addr arena\nv = load64 p 72',
+             'step group 0x41ed extra', 'dir group (lit 0x41ed) (fun (v : V) => eq v (lit 0x0) ok extra)'),
         ]:
             with self.subTest(change=after):
                 self.assertEqual(code.count(before), 1)

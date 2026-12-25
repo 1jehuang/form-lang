@@ -25,7 +25,7 @@ class SupervisorLink(unittest.TestCase):
     def test_inventory(self):
         p = self.program
         self.assertEqual((len(linked.RAW), len(p.starts), len(p.calls), len(p.text)),
-                         (23, 877, 2951, 371585))
+                         (23, 893, 3034, 378829))
         self.assertTrue({'kBegin', 'kFinish', 'imageUid', 'taskHandoff', 'fdInputCount',
                          'cpuCount', 'taskBound', 'stampSet'} <= p.starts.keys() - linked.RAW.keys())
         self.assertEqual(sorted(p.bounds.values()), [5, 19, 20, 24, 32, 43])

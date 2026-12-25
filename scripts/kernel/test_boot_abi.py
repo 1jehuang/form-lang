@@ -118,6 +118,45 @@ class BootPolicy(unittest.TestCase):
              'x = call cgLive t\nif x != 0 goto skip', 'cgView_list'),
         ])
 
+    def test_initial_filesystems(self):
+        self.challenge('ApiMount', [
+            ('mtTarget', 'live != node', 'live == node', 'mtTarget'),
+            ('mtWrite', '0x100000001', '0x100000000', 'mtWrite'),
+            ('runBirth', 'k = k - 1', 'k = k - 0', 'runBirth'),
+            ('apiCreate', 'v != 1', 'v == 1', 'apiCreate'),
+        ])
+        self.challenge('Open', [
+            ('fdOpen', 'check == 1 goto missing', 'check == 0 goto missing', 'fdOpen_lookup'),
+        ])
+        self.challenge('ProcBoot', [
+            ('procUuid', 'v = v | 64', 'v = v | 32', 'procUuid'),
+            ('procUuid', 'if v != 1 goto bad', 'if v == 1 goto bad', 'procUuid'),
+        ])
+        self.challenge('Fd', [
+            ('runPages', 'n = n + 4095', 'n = n + 4094', 'runPages_scan'),
+            ('fdResize', 'used > pages', 'used >= pages', 'fdResize_approved'),
+        ])
+        self.challenge('StorageStats', [
+            ('storageStats', 'runPages 0 0', 'runPages 0 1', 'storageStats'),
+            ('storageStats', 'mtWrite 5', 'mtWrite 6', 'storageStats'),
+        ])
+
+    def test_change_events(self):
+        self.challenge('ProcFile', [
+            ('procPush', 'tag == 6 goto event', 'tag == 5 goto event', 'procPush'),
+        ])
+        self.challenge('NlSocket', [
+            ('uePublish', 'x != 15', 'x != 0', 'uePublish_walk'),
+            ('uePublish', 'store64 p n 24', 'store64 p n 32', 'uePublish_walk'),
+            ('ueWrite', 'n > 164', 'n > 163', 'ueWrite'),
+        ])
+        self.challenge('SockOpts', [
+            ('optionCall', 'load32 sock 48', 'load32 sock 44', 'optionCall_select'),
+        ])
+        self.challenge('GroupTask', [
+            ('cgPulse', 'watchEvent node 2', 'watchEvent node 4', 'cgPulse_scan'),
+        ])
+
     def test_pid1(self):
         self.challenge('Task', [
             ('taskInit', 'store64 t 1 8', 'store64 t 2 8', 'taskInit'),

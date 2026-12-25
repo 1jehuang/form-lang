@@ -263,7 +263,7 @@ class Admission(unittest.TestCase):
             ('BankMapped', '(frame : BFFrame W64 (fun (w : W64) => w) plus sat less a b image limit top)',
              '(frame : BFFrame W64 (fun (w : W64) => w) plus sat less b a image limit top)', 'bankMappedParts'),
             ('BankMapFlow', 'pair a b (pair a image (pair b image vacant))', 'pair a image (pair b image vacant)', None),
-            ('BankMapFlow', '(lit 0x259000) (plus ram start)', '(lit 0x259000) (plus ram z)', None),
+            ('BankMapFlow', '(lit 0x257000) (plus ram start)', '(lit 0x257000) (plus ram z)', None),
         ]:
             with self.subTest(mutation=new):
                 src = self.fresh() / 'src'
@@ -326,7 +326,11 @@ class Admission(unittest.TestCase):
         # test. Require the independent call/frame and entry-point witnesses.
         table = (self.stage / (guest + '.nm')).read_text()
         pos, addr = struct.unpack_from('<II', sibling, 84 + 4)
-        for sym, delta, law in [('fk_1_kernelTrap', 0, 'biChain'), ('bootSys', 0, 'biSyscall'),
+        # Flip the high displacement byte of both forward and backward
+        # rel32 calls in both copies. Equality alone cannot detect this.
+        for sym, delta, law in [('fk_1_kernelTrap', 347 + 8, 'biChain'),
+                                ('fk_1_taskHandoff', 131 + 8, 'biChain'),
+                                ('fk_1_kernelTrap', 0, 'biChain'), ('bootSys', 0, 'biSyscall'),
                                 ('fk_1_burstBytes', 2, 'biNeutral')]:
             with self.subTest(sym=sym):
                 pc = int(re.search(r'^([a-f0-9]+) [Tt] ' + sym + '$', table, re.M)[1], 16)

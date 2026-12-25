@@ -161,8 +161,12 @@ program's output stream and can expose arguments; use public inputs only.
   cross-device refusals and mount root protection. This is not a general
   mount implementation. For a [direct raw newc boot](../scripts/kernel/Archive.form)
   only, guest UID 0 can use `mount` (165) to activate the existing virtual
-  views: `proc` on `/proc`, `sysfs` on `/sys`, `tmpfs` on empty `/run` and
-  `cgroup2` on `/sys/fs/cgroup` after `/sys`. A repeated activation returns
+  views: `proc` on `/proc`, `sysfs` on `/sys`, `tmpfs` on empty `/run`,
+  `devtmpfs` on `/dev`, sticky `tmpfs` on `/dev/shm` after `/dev`, and
+  `cgroup2` on `/sys/fs/cgroup` after `/sys`. The mount target can be
+  a live `/proc/self/fd/N` reference to the same directory. The mounted
+  `/run` has a logical quota of one fifth of guest memory pages. Truncation
+  changes the charge, not physical arena reclamation. A repeated activation returns
   `EBUSY`; ordinary launcher jobs, even with `--root`, get `ENOSYS` for
   this call. No host path or block device is mounted. Each supported proc file is
   a bounded snapshot taken at open. Duplicate descriptors share a snapshot
@@ -191,7 +195,11 @@ program's output stream and can expose arguments; use public inputs only.
   destination grant. No general network namespace, external UDP or host
   sockets are exposed. Read-only interface ioctls and selected NETLINK_ROUTE
   dumps describe guest loopback (`lo`, index 1, 127.0.0.1/8), not the host
-  interfaces. Only 16 route sockets can be open at once.
+  interfaces. The 16 netlink slots are shared with guest-only
+  `NETLINK_KOBJECT_UEVENT` listeners. Guest root can subscribe to group 1.
+  On writable raw-boot sysfs, writing `change` to the virtual null device's
+  `uevent` file publishes a kernel message to listeners with an empty slot.
+  There is no physical hotplug feed or userspace multicast injection.
 * **Named UNIX message vectors.** A large receive buffer is capacity, not
   the size of the next message. The kernel snapshots at most 1,024 vectors,
   checks writable spans up to a shared 64 KiB limit per call and copies only
@@ -295,7 +303,7 @@ subcommand.
 | [pollCall](../scripts/kernel/Poll.form) | `271 ppoll` | `7 poll`, `23 select`, `270 pselect6` | Up to 256 descriptors. select and pselect6 read the fourth argument from R10. Temporary nonempty masks are restricted. |
 | [eventCall](../scripts/kernel/Event.form) | `233 epoll_ctl`, `281 epoll_pwait`, `290 eventfd2`, `291 epoll_create1`, `441 epoll_pwait2` | `213 epoll_create`, `232 epoll_wait`, `284 eventfd` | Guest readiness, one level of epoll nesting, counters and temporary epoll wait masks. Timeouts use guest ticks. |
 | [localCall](../scripts/kernel/Local.form) | `44 sendto`, `45 recvfrom`, `46 sendmsg`, `47 recvmsg`, `48 shutdown`, `53 socketpair` | — | UNIX stream, datagram and sequenced-packet socketpairs; bounded message vectors. Bounded SCM_RIGHTS on pairs and named streams. Datagram and sequenced-packet pairs can receive sender credentials. Named datagrams support credentials but not rights. |
-| [loopCall](../scripts/kernel/Loop.form) | `41 socket`, `42 connect`, `49 bind`, `50 listen`, `51 getsockname`, `52 getpeername`, `288 accept4` | `43 accept` | Abstract and pathname UNIX streams and datagrams, IPv4 TCP, guest-only loopback UDP and limited route netlink. UDP queues hold four datagrams of up to 4080 bytes per socket. |
+| [loopCall](../scripts/kernel/Loop.form) | `41 socket`, `42 connect`, `49 bind`, `50 listen`, `51 getsockname`, `52 getpeername`, `288 accept4` | `43 accept` | Abstract and pathname UNIX streams and datagrams, IPv4 TCP, guest-only loopback UDP and limited route and kobject netlink. UDP queues hold four datagrams of up to 4080 bytes per socket. |
 | [services](../scripts/kernel/Linux.form) | `29 shmget`, `30 shmat`, `31 shmctl`, `54 setsockopt`, `55 getsockopt`, `64 semget`, `65 semop`, `66 semctl`, `67 shmdt`, `68 msgget`, `69 msgsnd`, `70 msgrcv`, `71 msgctl`, `149 mlock`, `150 munlock`, `151 mlockall`, `152 munlockall`, `206 io_setup`, `207 io_destroy`, `208 io_getevents`, `209 io_submit`, `210 io_cancel`, `220 semtimedop`, `222 timer_create`, `223 timer_settime`, `224 timer_gettime`, `225 timer_getoverrun`, `226 timer_delete`, `237 mbind`, `238 set_mempolicy`, `239 get_mempolicy`, `240 mq_open`, `241 mq_unlink`, `242 mq_timedsend`, `243 mq_timedreceive`, `244 mq_notify`, `245 mq_getsetattr`, `253 inotify_init`, `254 inotify_add_watch`, `255 inotify_rm_watch`, `256 migrate_pages`, `279 move_pages`, `282 signalfd`, `289 signalfd4`, `294 inotify_init1`, `299 recvmmsg`, `303 name_to_handle_at`, `304 open_by_handle_at`, `307 sendmmsg`, `312 kcmp`, `317 seccomp`, `325 mlock2`, `333 io_pgetevents`, `334 rseq`, `424 pidfd_send_signal`, `425 io_uring_setup`, `426 io_uring_enter`, `427 io_uring_register`, `428 open_tree`, `434 pidfd_open`, `438 pidfd_getfd`, `440 process_madvise`, `449 futex_waitv`, `450 set_mempolicy_home_node`, `454 futex_wake`, `455 futex_wait`, `456 futex_requeue`, `457 statmount`, `458 listmount`, `467 open_tree_attr`, `468 file_getattr`, `469 file_setattr` | — | Second checked selection by the full syscall number. See the service table below. |
 | [platformCall](../scripts/kernel/Platform.form) | `63 uname`, `98 getrusage`, `99 sysinfo`, `141 setpriority`, `142 sched_setparam`, `144 sched_setscheduler`, `159 adjtimex`, `160 setrlimit`, `164 settimeofday`, `203 sched_setaffinity`, `204 sched_getaffinity`, `227 clock_settime`, `228 clock_gettime`, `229 clock_getres`, `302 prlimit64`, `305 clock_adjtime`, `309 getcpu`, `314 sched_setattr`, `315 sched_getattr`, `318 getrandom`, `324 membarrier` | `96 gettimeofday`, `97 getrlimit`, `100 times`, `201 time` | 100 Hz sampled time, checked affinity, bounded scheduling policy and single-CPU private barriers. Limited timex queries, no privileged clock changes. |
 | [caller](../scripts/kernel/Linux.form) | `102 getuid`, `104 getgid`, `107 geteuid`, `108 getegid` | — | Fixed guest identity (1000, or 0 for an explicit root image). |

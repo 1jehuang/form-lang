@@ -35,6 +35,9 @@ GROUPS = dict(pid=1, uid=0, **dict.fromkeys((
 ARCH_INIT = br'''#!/bin/sh
 set -eu
 printf 'ARCH PID=%s\n' "$$"
+read -r flag < /early_cpio
+read -r part < /kernel/form/early
+printf 'ARCH EARLY %s %s\n' "$flag" "$part"
 [ -c /dev/console ]
 printf 'ARCH CONSOLE\n' > /dev/console
 /usr/bin/echo 'ARCH PIPE' | /usr/bin/cat
@@ -45,6 +48,44 @@ printf 'ARCH UID=%s\nARCH RELEASE=%s\n' "$uid" "$release"
 printf 'FORM CONTROL DONE\n'
 /usr/bin/sleep 1
 '''
+
+
+def link_files(arch):
+    # /init, an intermediate link and the shebang interpreter each require
+    # resolution. None of the guest links is followed on the host.
+    return {**arch,
+        '/init': linux_control.Link('sbin/start'),
+        '/sbin/start': linux_control.Link('/real-init'),
+        '/bin/sh': linux_control.Link('/shell'),
+        '/shell': arch['/bin/sh'],
+        '/real-init': br'''#!/bin/sh
+set -eu
+printf 'LINK PID=%s\n' "$$"
+printf 'LINK CONSOLE\n' > /dev/console
+for flag in Sc Hc Sl Hl; do
+    limit=$(ulimit "-$flag")
+    printf 'LINK %s=%s\n' "$flag" "$limit"
+done
+printf 'FORM CONTROL DONE\n'
+/usr/bin/sleep 1
+''',
+    }
+
+
+def links(data):
+    clean = normalize(data)
+    rows = [row for row in clean.splitlines() if row.startswith(b'LINK ')]
+    ends = list(linux_control._TERMINAL.finditer(clean))
+    if (len(ends) != 1 or len(rows) != 6 or rows[:2] != [b'LINK PID=1', b'LINK CONSOLE'] or
+            any(row.startswith(b'LINK ') for row in clean[ends[0].end():].splitlines())):
+        raise ValueError('incomplete linked init')
+    limits = {}
+    for flag, row in zip(('Sc', 'Hc', 'Sl', 'Hl'), rows[2:]):
+        value = re.fullmatch(rb'LINK ' + flag.encode() + rb'=(unlimited|0|[1-9][0-9]*)', row)
+        if not value:
+            raise ValueError(f'wrong resource measurement {flag}')
+        limits[flag] = value[1].decode('ascii')
+    return limits
 
 
 def init_files(arch):
@@ -147,7 +188,7 @@ PROBES = {
 
 def shell(data):
     clean = normalize(data)
-    markers = (b'ARCH PID=1', b'ARCH CONSOLE', b'ARCH PIPE', b'FORM CONTROL DONE')
+    markers = (b'ARCH PID=1', b'ARCH EARLY 1 from-early', b'ARCH CONSOLE', b'ARCH PIPE', b'FORM CONTROL DONE')
     if not all(clean.splitlines().count(x) == 1 for x in markers):
         raise ValueError('missing shell, console, pipe or completion')
     def field(expr):
@@ -179,8 +220,16 @@ def _inputs(work, pkg):
         cases[name] = ({'/init': build(root, stage), **dict.fromkeys(dirs)}, parse)
     arch = arch_userspace.files()
     cases['arch'] = ({'/init': ARCH_INIT, **arch}, shell)
+    cases['links'] = (link_files(arch), links)
     cases['systemd'] = (init_files(arch), service)
     return loader, flat, cases
+
+
+def carrier(name, files, work):
+    archive = linux_control.newc(files)
+    if name == 'arch':
+        return linux_control.early_frame(work, archive)
+    return linux_control.zstd(work, archive), archive
 
 
 def check(work, pkg):
@@ -197,8 +246,7 @@ def check(work, pkg):
     for name, (files, parse) in cases.items():
         # Exact same bytes on both sides. These are always freshly made
         # fixtures, not an image scraped from the actual boot partition.
-        archive = linux_control.newc(files)
-        initrd = linux_control.zstd(work, archive)
+        initrd, archive = carrier(name, files, work)
         want = parse(linux_control.boot(linux, initrd, work, expanded=archive))
         if ((name == 'systemd' and not want) or
                 (name in PROBES and want != PROBES[name][3]) or
@@ -222,6 +270,8 @@ def check(work, pkg):
             got = parse(out)
             if name in PROBES:
                 failures.extend(f'{name}.{k}: Linux={want[k]} Form={got[k]}' for k in want if want[k] != got[k])
+            elif name == 'links':
+                failures.extend(f'links.{k}: Linux={want[k]} Form={got[k]}' for k in want if want[k] != got[k])
             elif (want['uid'], want['systemd']) != (got['uid'], got['systemd']):
                 failures.append('Arch init identity or systemd binary mismatch')
         result['form'] = got
@@ -231,7 +281,7 @@ def check(work, pkg):
         if efi_kernel.digest(path.read_bytes()) != fingerprints[path.name]:
             raise RuntimeError(f'changed during comparison: {path.name}')
     return dict(running_release=host, linux_cmdline=linux_control._CMDLINE,
-                boot='OVMF, systemd-boot, Type #1, Zstandard newc, one TCG vCPU',
+                boot='OVMF, systemd-boot, Type #1, Zstandard newc (+ early cpio for Arch), one TCG vCPU',
                 images=fingerprints, cases=results, incompatibilities=failures,
                 qualification='blocked' if failures else 'guest tests only', physical_boot=False,
                 untested=['physical EFI and secure boot policy', 'physical NVMe and installed Btrfs root, recovery and writes',

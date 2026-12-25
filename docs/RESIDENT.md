@@ -587,8 +587,10 @@ repeated or combined with `--dir`, `--elf`, `--file` or `--tree`. Arguments,
 environment, stdin and the separate job grants still work as above.
 
 The [direct boot module reader](../scripts/kernel/Archive.form) is different
-from this launcher option. It translates raw newc regular files to
-`FORMABI1` bindings for `/init`, not a full root image. It accepts empty
+from this launcher option. It translates raw newc files, directories and
+symbolic links to private `FORMABI1` bindings for `/init`. The guest resolves
+links, including a linked `/init` or shebang interpreter. Dangling links,
+loops and a non-executable target fail boot. This is not a disk mount. It accepts empty
 `dev/console` (5:1) and `dev/null` (1:3) character records as markers,
 not device grants. Omit them from `--initramfs` images. The Arch converter
 skips the `dev` and `proc` directory entries and rejects their children.
@@ -597,7 +599,9 @@ The guest supplies its own virtual entries in both cases.
 Only a successful direct raw newc conversion marks the guest as booting
 from an initramfs. Its PID 1 starts as guest UID 0. That marker permits
 [limited mount activation](../scripts/kernel/ApiMount.form) for proc,
-sysfs, tmpfs at an empty `/run` and cgroup2 beneath an active sysfs.
+sysfs, tmpfs at an empty `/run`, devtmpfs, tmpfs at `/dev/shm` after devtmpfs
+and cgroup2 beneath an active sysfs. [Paired tests](XPS-LINUX.md) use only
+disposable guest disks and virtual devices.
 Neither launcher `--initramfs` nor `--root` sets the marker. The paired
 service still uses guest UID 10001. None of these guest identities or
 mounts grants access to the host filesystem.

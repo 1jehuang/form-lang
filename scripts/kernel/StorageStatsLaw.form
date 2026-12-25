@@ -105,6 +105,20 @@ def StatsRam (V R : Type1) (lit : W64 -> V) (shr sat : V -> V -> V)
     read64 state (lit 0x8) (fun (used : V) =>
     write64 buf (lit 0x30) (sat (lit 0x10000) used) (finish device flags)))))))))
 
+# Mounted /run shares the inode pool but not the physical free counter.
+def StatsRun (V R : Type1) (lit : W64 -> V) (shr sat : V -> V -> V)
+    (quot charge read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R) (memory : (V -> R) -> R)
+    (put : W64 -> W64 -> R -> R) (finish : W64 -> W64 -> R) (buf state : V) : R :=
+  let counts := fun (pages : V) =>
+    write64 buf (lit 0x18) pages (write64 buf (lit 0x20) pages (put 0x28 0x10000 (
+    read64 state (lit 0x8) (fun (files : V) =>
+    write64 buf (lit 0x30) (sat (lit 0x10000) files) (finish 0x5 0x426)))));
+  put 0x0 0x1021994 (memory (fun (bytes : V) =>
+    quot (shr bytes (lit 0xc)) (lit 0x5) (fun (limit : V) =>
+    write64 buf (lit 0x10) limit (charge (lit 0x0) (lit 0x0) (fun (used : V) =>
+    counts (sat limit used))))))
+
 def LSMS : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -113,12 +127,13 @@ def LSMS : Prop :=
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (available memory : (V -> R) -> R)
     (clear : V -> V -> (V -> R) -> R)
-    (isProc : V -> (V -> R) -> R)
+    (isProc writable : V -> (V -> R) -> R)
+    (charge : V -> V -> (V -> R) -> R)
     (permit : V -> V -> V -> (V -> R) -> R)
-    (arena node buf state ok mount : V) (P : R -> Prop),
+    (arena runMap node buf state ok mount : V) (P : R -> Prop),
   let run := PSS10 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    available memory clear isProc permit arena node buf state;
+    available memory clear isProc writable charge permit arena runMap node buf state;
   let zero := lit 0x0;
   let one := lit 0x1;
   let put := fun (offset value : W64) => write64 buf (lit offset) (lit value);
@@ -129,10 +144,13 @@ def LSMS : Prop :=
   let procfsView := put 0x0 0x9fa0 (finish 0x2 0x42f);
   let devView := ram 0x3 0x422;
   let shmView := ram 0x4 0x426;
-  let runfsView := ram 0x5 0x426;
+  let mounted := StatsRun V R lit shr sat quot charge read64 write64 memory put finish buf state;
+  let runfsView := read64 runMap zero (fun (map : V) => eq map zero (ram 0x5 0x426) mounted);
   let direct := fun (raw legacy : R) => read64 arena (lit 0x48) (fun (x : V) => eq x (lit 0x1) raw legacy);
-  let sysfsView := direct (put 0x0 0x62656572 (finish 0x6 0x42f)) (ram 0x6 0x42f);
-  let cgroupView := direct (put 0x0 0x63677270 (finish 0x7 0x42f)) (put 0x0 0x63677270 (finish 0x7 0x42e));
+  let pseudo := fun (id magic device : W64) => writable (lit id) (fun (can : V) =>
+    eq can zero (put 0x0 magic (finish device 0x42f)) (put 0x0 magic (finish device 0x42e)));
+  let sysfsView := direct (pseudo 0x5 0x62656572 0x6) (ram 0x6 0x42f);
+  let cgroupView := pseudo 0x6 0x63677270 0x7;
   let ptsView := put 0x0 0x1cd1 (finish 0x8 0x422);
   let fault := ret (wrap zero (lit 0xe));
   let check := eq ok zero;
@@ -157,12 +175,13 @@ theorem StorageMountChecked : LSMS :=
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (available memory : (V -> R) -> R)
     (clear : V -> V -> (V -> R) -> R)
-    (isProc : V -> (V -> R) -> R)
+    (isProc writable : V -> (V -> R) -> R)
+    (charge : V -> V -> (V -> R) -> R)
     (permit : V -> V -> V -> (V -> R) -> R)
-    (arena node buf state ok mount : V) (P : R -> Prop) =>
+    (arena runMap node buf state ok mount : V) (P : R -> Prop) =>
   let run := PSS10 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    available memory clear isProc permit arena node buf state;
+    available memory clear isProc writable charge permit arena runMap node buf state;
   let zero := lit 0x0;
   let one := lit 0x1;
   let put := fun (offset value : W64) => write64 buf (lit offset) (lit value);
@@ -173,10 +192,13 @@ theorem StorageMountChecked : LSMS :=
   let procfsView := put 0x0 0x9fa0 (finish 0x2 0x42f);
   let devView := ram 0x3 0x422;
   let shmView := ram 0x4 0x426;
-  let runfsView := ram 0x5 0x426;
+  let mounted := StatsRun V R lit shr sat quot charge read64 write64 memory put finish buf state;
+  let runfsView := read64 runMap zero (fun (map : V) => eq map zero (ram 0x5 0x426) mounted);
   let direct := fun (raw legacy : R) => read64 arena (lit 0x48) (fun (x : V) => eq x (lit 0x1) raw legacy);
-  let sysfsView := direct (put 0x0 0x62656572 (finish 0x6 0x42f)) (ram 0x6 0x42f);
-  let cgroupView := direct (put 0x0 0x63677270 (finish 0x7 0x42f)) (put 0x0 0x63677270 (finish 0x7 0x42e));
+  let pseudo := fun (id magic device : W64) => writable (lit id) (fun (can : V) =>
+    eq can zero (put 0x0 magic (finish device 0x42f)) (put 0x0 magic (finish device 0x42e)));
+  let sysfsView := direct (pseudo 0x5 0x62656572 0x6) (ram 0x6 0x42f);
+  let cgroupView := pseudo 0x6 0x63677270 0x7;
   let ptsView := put 0x0 0x1cd1 (finish 0x8 0x422);
   let fault := ret (wrap zero (lit 0xe));
   let check := eq ok zero;

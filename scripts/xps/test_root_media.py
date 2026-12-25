@@ -240,6 +240,33 @@ def early_challenge(work, loader, flat, archive, receipt):
         print('Rejected early archive:', reason, flush=True)
 
 
+def init_challenge(work, loader, flat, files, receipt):
+    link = linux_control.Link
+    if files.keys() & {'/sbin/start', '/sbin/target', '/sbin/missing'}:
+        raise AssertionError('init challenge path collision')
+    chain = {**files, '/init': link('sbin/start'), '/sbin/start': link('/sbin/target'),
+             '/sbin/target': files['/init']}
+    good = linux_control.newc(chain)
+    if efi_guest.boot(work, loader, flat, good)[:2] != receipt:
+        raise AssertionError('linked init changed observer receipt')
+
+    # Match the entire mode-through-name suffix, not a mode inside the ELF.
+    name = b'sbin/target\0'
+    fields = (0, 0, 1, 0, len(files['/init']), 0, 0, 0, 0, len(name), 0)
+    suffix = ''.join(f'{v:08x}' for v in fields).encode() + name
+    executable = b'000081ed' + suffix
+    if good.count(executable) != 1:
+        raise AssertionError('expected one executable target header')
+    denied = good.replace(executable, b'000081a4' + suffix, 1)
+    refused = (126, b'', b'', b'Form Kernel: x86_64\nForm Kernel: executable refused\n')
+    for stage, archive in (
+            ('dangling', linux_control.newc({**chain, '/sbin/start': link('/sbin/missing')})),
+            ('cycle', linux_control.newc({**chain, '/sbin/start': link('/init')})),
+            ('non-executable', denied)):
+        if efi_guest.boot(work, loader, flat, archive) != refused:
+            raise AssertionError('unexpected init refusal: ' + stage)
+
+
 def main():
     os.nice(19)
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
@@ -259,6 +286,7 @@ def main():
             raise AssertionError('healthy image did not start the PID 1 client')
         if efi_guest.boot(work, loader, flat, initrd)[:2] != (status, out):
             raise AssertionError('different boot manager and bare disk results')
+        init_challenge(work, loader, flat, files, (status, out))
         subvolume_challenge(work, loader, flat, initrd, (status, out))
         compressed_challenge(work, loader, flat, initrd, (status, out))
         early_challenge(work, loader, flat, initrd, (status, out))

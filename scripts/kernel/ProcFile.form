@@ -20,7 +20,8 @@ string pfI3 "3 1 0:3 / /dev rw,nosuid,noatime - tmpfs tmpfs rw"
 string pfI4 "4 3 0:4 / /dev/shm rw,nosuid,nodev,noatime - tmpfs tmpfs rw"
 string pfI5 "5 1 0:5 / /run rw,nosuid,nodev,noatime - tmpfs tmpfs rw"
 string pfI6 "6 1 0:6 / /sys ro,nosuid,nodev,noexec,noatime - tmpfs tmpfs ro"
-string prI6 "6 1 0:6 / /sys ro,nosuid,nodev,noexec,noatime - tmprs tmprs ro"
+string prI6 "6 1 0:6 / /sys ro,nosuid,nodev,noexec,noatime - sysfs sysfs ro"
+string pwI6 "6 1 0:6 / /sys rw,nosuid,nodev,noexec,noatime - sysfs sysfs rw"
 string pfI7 "7 6 0:7 / /sys/fs/cgroup rw,nosuid,nodev,noexec,noatime - cgroup2 cgroup2 rw"
 string prI7 "7 6 0:7 / /sys/fs/cgroup ro,nosuid,nodev,noexec,noatime - cgroup2 cgroup2 ro"
 string pfI8 "8 3 0:8 / /dev/pts rw,nosuid,noatime - devpts devpts rw"
@@ -28,7 +29,8 @@ string pfM3 "tmpfs /dev tmpfs rw,nosuid,noatime 0 0"
 string pfM4 "tmpfs /dev/shm tmpfs rw,nosuid,nodev,noatime 0 0"
 string pfM5 "tmpfs /run tmpfs rw,nosuid,nodev,noatime 0 0"
 string pfM6 "tmpfs /sys tmpfs ro,nosuid,nodev,noexec,noatime 0 0"
-string prM6 "tmprs /sys tmprs ro,nosuid,nodev,noexec,noatime 0 0"
+string prM6 "sysfs /sys sysfs ro,nosuid,nodev,noexec,noatime 0 0"
+string pwM6 "sysfs /sys sysfs rw,nosuid,nodev,noexec,noatime 0 0"
 string pfM7 "cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec,noatime 0 0"
 string prM7 "cgroup2 /sys/fs/cgroup cgroup2 ro,nosuid,nodev,noexec,noatime 0 0"
 string pfM8 "devpts /dev/pts devpts rw,nosuid,noatime 0 0"
@@ -86,6 +88,11 @@ if x == 1 goto rawI6
 x = addr pfI6
 goto emitI6
 rawI6:
+x = call mtWrite 5
+if x != 1 goto roI6
+x = addr pwI6
+goto emitI6
+roI6:
 x = addr prI6
 emitI6:
 x = call procText h x
@@ -95,9 +102,8 @@ if x == 0 goto bad
 I7:
 x = call bootActive 6
 if x == 0 goto I8
-x = addr arena
-x = load64 x 72
-if x == 1 goto rawI7
+x = call mtWrite 6
+if x != 1 goto rawI7
 x = addr pfI7
 goto emitI7
 rawI7:
@@ -137,6 +143,11 @@ if x == 1 goto rawM6
 x = addr pfM6
 goto emitM6
 rawM6:
+x = call mtWrite 5
+if x != 1 goto roM6
+x = addr pwM6
+goto emitM6
+roM6:
 x = addr prM6
 emitM6:
 x = call procText h x
@@ -146,9 +157,8 @@ if x == 0 goto bad
 M7:
 x = call bootActive 6
 if x == 0 goto M8
-x = addr arena
-x = load64 x 72
-if x == 1 goto rawM7
+x = call mtWrite 6
+if x != 1 goto rawM7
 x = addr pfM7
 goto emitM7
 rawM7:
@@ -264,12 +274,15 @@ if tag != 0 goto done
 tag = call cgInspect node 0
 if tag != 0 goto done
 tag = call pgTag node
+if tag != 0 goto done
+tag = call ueKind node
 done:
 return tag
 end
 
 proc procRenderNode h tag node
 local key v t r
+if tag == 6 goto event
 if tag == 23 goto initStatus
 if tag < 20 goto base
 if tag < 24 goto self
@@ -286,6 +299,9 @@ t = call cgLeader 1
 if t == 0 goto bad
 r = call piStatus h t t
 return r
+event:
+v = call ueRead h
+return v
 base:
 v = call procRender h tag
 return v
@@ -303,11 +319,18 @@ slot:
 h = call procSlot desc
 if h == 0 goto bad
 node = load64 desc
+tag = call ueKind node
+if tag == 6 goto event
+tag = call mtWrite 6
+if tag != 1 goto bad
 tag = call cgInspect node 0
 if tag != 24 goto bad
 key = call cgInspect node 1
 if key == 0xffffffffffffffff goto bad
 result = call cgMove key buf count
+return result
+event:
+result = call ueChange node buf count
 return result
 bad:
 return 0xfffffffffffffff7
@@ -317,10 +340,14 @@ end
 # bind on a partial render. An installation failure leaves the slot free.
 proc procFile num node flags tag
 local h buf result desc
+if tag == 6 goto event
 if tag != 24 goto readonly
-result = addr arena
-result = load64 result 72
-if result != 1 goto allowed
+result = call mtWrite 6
+if result == 1 goto allowed
+goto readonly
+event:
+result = call mtWrite 5
+if result == 1 goto allowed
 readonly:
 result = flags & 0x203
 if result != 0 goto denied

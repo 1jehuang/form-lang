@@ -63,13 +63,16 @@ def PFC2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
     (length : V -> (V -> R) -> R)
     (up : V -> V -> (V -> R) -> R)
+    (birth : V -> (V -> R) -> R)
     (event : V -> V -> (V -> R) -> R)
     (state buffers path mode : V) : R :=
   let z := lit NamesZero;
   let bad := ret z;
   let page := lit 0x1000;
   let buf := plus buffers (lit 0x2000);
-  let install := InstallNamed V R lit ret eq band bor bxor store alloc insert event path mode;
+  let notify := fun (node mask : V) (next : V -> R) =>
+    birth node (fun (ignored : V) => event node mask next);
+  let install := InstallNamed V R lit ret eq band bor bxor store alloc insert notify path mode;
   let parent := fun (n : V) =>
     copy buf path n (fun (ignored : V) =>
       write8 (plus buf n) z z (lookup buf (fun (dir : V) =>
@@ -206,7 +209,7 @@ def PFM (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (getCwd : (V -> R) -> R)
     (lookup : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
-    (emptyDir : V -> (V -> R) -> R)
+    (writable emptyDir : V -> (V -> R) -> R)
     (exchange : V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R)
     (length : V -> (V -> R) -> R)
@@ -218,7 +221,7 @@ def PFM (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (event : V -> V -> (V -> R) -> R)
     (nod : V -> V -> V -> R)
     (resolve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state root arena frame : V) : R :=
+    (state root frame : V) : R :=
   let z := lit NamesZero;
   let one := lit NamesOne;
   let two := lit 0x2;
@@ -312,7 +315,7 @@ def JFM_resolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (getCwd : (V -> R) -> R)
     (lookup : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
-    (emptyDir : V -> (V -> R) -> R)
+    (writable emptyDir : V -> (V -> R) -> R)
     (exchange : V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R)
     (length : V -> (V -> R) -> R)
@@ -324,7 +327,7 @@ def JFM_resolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (event : V -> V -> (V -> R) -> R)
     (nod : V -> V -> V -> R)
     (resolve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state root arena s nr fd src fd2 src2 mode flags kind : V) : R :=
+    (state root s nr fd src fd2 src2 mode flags kind : V) : R :=
   let z := lit NamesZero;
   let one := lit NamesOne;
   let done := ret z;
@@ -334,7 +337,8 @@ def JFM_resolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (lookup path (fun (node : V) =>
       let perms := bor (band mode (lit 0x1ff)) (lit 0x4000);
       let attempt := create path perms (fun (newNode : V) => eq newNode z (fail 0x1c) done);
-      let group := RawGate V R lit eq read64 arena (fail 0x1e) (make path perms (fun (status : V) => ret status));
+      let group := writable (lit 0x6) (fun (permit : V) =>
+        eq permit z (fail 0x1e) (make path perms (fun (status : V) => ret status)));
       let mkdir := eq node z (CreateGate V R lit eq side path attempt (fail 0x1e) group) (fail 0x11);
       let change := HandleDirectory V R lit eq read64 node (fail 0x14)
         (read64 node z (fun (name : V) => eq name z (fail 0x2)
@@ -347,7 +351,9 @@ def JFM_resolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       let mutate := read64 node (lit 0x28) (fun (ino : V) =>
         read64 s (lit 0x28) (fun (limit : V) => lt limit ino
           (eq nr (lit 0x54) removeDir (eq nr (lit 0x57) unlink rename)) (fail 0x1e)));
-      let allowed := GroupGate V R lit ret eq side prune path node nr mutate (fail 0x1) detach;
+      let authorized := fun (v : V) (next : V -> R) => writable (lit 0x6)
+        (fun (permit : V) => eq permit z (fail 0x1e) (prune v next));
+      let allowed := GroupGate V R lit ret eq side authorized path node nr mutate (fail 0x1) detach;
       let edit := RootGate V R lit eq length zone path allowed (fail 0x10);
       eq nr (lit 0x85) (nod path node mode)
         (eq nr (lit 0x103) (nod path node mode)
@@ -380,7 +386,7 @@ def JFM_nod (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (getCwd : (V -> R) -> R)
     (lookup : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
-    (emptyDir : V -> (V -> R) -> R)
+    (writable emptyDir : V -> (V -> R) -> R)
     (exchange : V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R)
     (length : V -> (V -> R) -> R)
@@ -392,7 +398,7 @@ def JFM_nod (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (event : V -> V -> (V -> R) -> R)
     (nod : V -> V -> V -> R)
     (resolve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state root arena path node mode : V) : R :=
+    (state root path node mode : V) : R :=
   let z := lit NamesZero;
   let fail := fun (code : W64) => ret (wrap z (lit code));
   let typ := band mode (lit 0xf000);
