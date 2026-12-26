@@ -1,5 +1,7 @@
 import BankServiceGoal
 import BankBurstGoal
+import BankSideGoal
+import BankRequestGoal
 
 # The service theorem over the actual turn. Its two inputs are the statements
 # that bankService and bankBurstWorld prove as separate roots. They are taken as
@@ -23,7 +25,7 @@ def BankTurnServiceSpec : Prop :=
     (state regs segA segB cpu run p i recA recB portA portB outA errA outB errB : V)
     (same less : V -> V -> Prop)
     (own : S -> S -> Prop)
-    (data : V -> V -> V -> TAction V S)
+    (volume : V -> V -> TAction V S)
     (seed : V -> V -> TAction V S)
     (left right watch : V)
     (peer : S -> S -> Prop)
@@ -36,18 +38,18 @@ def BankTurnServiceSpec : Prop :=
     BSWorld V S lit plus get32 sys cpu run length p i same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own (fun (q j : V) =>
       (BSExitLoads V S lit plus sat band shl get8 get16 get32 (bxGet V S plus view) put8 (bxPut V S plus poke) state selector run length clock q j same less (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own
         (forall (cmd : V), BSAnd (BZWorld V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB cpu run q j cmd recA recB portA portB outA errA outB errB same less own)
-          (BVBurstRest V S lit plus view (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) data seed state cpu run cmd left right watch q j same less own peer)))) ->
+          (BVRestOver V S lit plus view (fun (who : V) => BGWorld V S lit plus sat view poke sys state portA portB outA errA outB errB watch who same less own peer) (fun (who addr : V) => BHWorld V S lit plus sat band bor get8 get16 get32 view poke put8 sys volume state portA portB outA errA outB errB watch who addr cmd same less own peer) (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume portA portB outA errA outB errB) seed state cpu run cmd left right watch q j same less own peer)))) ->
     BSCertificate V S (bsEntry V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view))
       (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) sys
       (bsExit V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bxGet V S plus view) put8 (bxPut V S plus poke) write16 write32
         (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB)
         (bzTurn V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB recA recB portA portB outA errA outB errB)
-        data seed state selector)) (bsAgain V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view))
+        (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume portA portB outA errA outB errB) seed state selector)) (bsAgain V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view))
       (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) sys
       (bsExit V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bxGet V S plus view) put8 (bxPut V S plus poke) write16 write32
         (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB)
         (bzTurn V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB recA recB portA portB outA errA outB errB)
-        data seed state selector)) same (BSNext V less (BRTurn V (lit bsZero) (lit bsOne) bxor) (lit bsOne)) (lit bsZero) (lit bsOne)
+        (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume portA portB outA errA outB errB) seed state selector)) same (BSNext V less (BRTurn V (lit bsZero) (lit bsOne) bxor) (lit bsOne)) (lit bsZero) (lit bsOne)
       (BSReady V S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own) own p i cpu run length clock
 
 theorem bsWorldLift (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get32 : V -> V -> TAction V S)
@@ -89,7 +91,42 @@ theorem bsExitLift (V S : Type1) (lit : W64 -> V) (plus sat band shl : V -> V ->
         state selector clock (plus run o) port d p same less pre)) ->
     (forall (v : V), BSDebugInputs V S lit plus get64 put64 state v same pre) -> Z) => given Z (fun (t : T) => use (up t))
 
-theorem bankTurnService (service : BankServiceSpec) (burst : BankBurstSpec) : BankTurnServiceSpec :=
+# Only the side-pump premise changes. Seeding and data requests pass through.
+theorem bgRestLift (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V)
+    (sideA sideB : V -> Prop) (portA portB : V -> V -> Prop) (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+    (state cpu run cmd left right watch p i : V) (same less : V -> V -> Prop) (own peer : S -> S -> Prop)
+    (up : forall (who : V), sideA who -> sideB who) (lift : forall (who addr : V), portA who addr -> portB who addr)
+    (rest : BVRestOver V S lit plus view sideA portA data seed state cpu run cmd left right watch p i same less own peer) :
+    BVRestOver V S lit plus view sideB portB data seed state cpu run cmd left right watch p i same less own peer :=
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let low := lit 0xf0000000;
+  let high := lit 0xf0000100;
+  let get := bxGet V S plus view;
+  let meta := BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state);
+  let ready := BSReady V S meta own;
+  let pre := ready p i;
+  let active := fun (who : V) (T : Prop) => same p one -> BSIdent V who i -> PortNot (less one who) -> T;
+  let outside := forall (T : Prop), (less cmd low -> T) -> (less high cmd -> T) -> T;
+  let sendA := fun (who addr field : V) => BSDataOver V S (BSLive S (meta p i) own) same watch who addr
+    (get state field) (data who addr cmd) (portA who addr);
+  let sendB := fun (who addr field : V) => BSDataOver V S (BSLive S (meta p i) own) same watch who addr
+    (get state field) (data who addr cmd) (portB who addr);
+  let move2 := fun (who addr field : V) (h : sendA who addr field) (Y : Prop)
+      (use : BSKnown V S (BSLive S (meta p i) own) addr (get state field) -> portB who addr ->
+        (PortNot (same who watch) -> BSGlobal V S (BSLive S (meta p i) own) (data who addr cmd)) -> Y) =>
+    h Y (fun (base : BSKnown V S (BSLive S (meta p i) own) addr (get state field)) (q : portA who addr)
+      (g : PortNot (same who watch) -> BSGlobal V S (BSLive S (meta p i) own) (data who addr cmd)) => use base (lift who addr q) g);
+  fun (Z : Prop) (use : (same p z -> same cmd (lit 0xf2000000) -> BSRun V S pre (BSSeeded V S same one ready own i) (seed cpu run)) -> (forall (who : V), active who (sideB z)) -> (forall (who : V), active who (sideB one)) -> (forall (who : V), active who (outside -> same who z -> sendB who left (lit bsSixteen))) -> (forall (who : V), active who (outside -> PortNot (same who z) -> sendB who right (lit bsRight))) -> Z) =>
+    rest Z (fun (s : (same p z -> same cmd (lit 0xf2000000) -> BSRun V S pre (BSSeeded V S same one ready own i) (seed cpu run))) (l : (forall (who : V), active who (sideA z))) (r : (forall (who : V), active who (sideA one))) (da : (forall (who : V), active who (outside -> same who z -> sendA who left (lit bsSixteen)))) (db : (forall (who : V), active who (outside -> PortNot (same who z) -> sendA who right (lit bsRight)))) =>
+      let move := fun (w : V) (h : forall (who : V), active who (sideA w)) (who : V) (one1 : same p one) (at : BSIdent V who i) (n : PortNot (less one who)) => up w (h who one1 at n);
+      use s (move z l) (move one r)
+        (fun (who : V) (one1 : same p one) (at : BSIdent V who i) (n : PortNot (less one who)) (o : outside) (y : same who z) =>
+          move2 who left (lit bsSixteen) (da who one1 at n o y))
+        (fun (who : V) (one1 : same p one) (at : BSIdent V who i) (n : PortNot (less one who)) (o : outside) (y : PortNot (same who z)) =>
+          move2 who right (lit bsRight) (db who one1 at n o y)))
+
+theorem bankTurnService (service : BankServiceSpec) (burst : BankBurstSpec) (sides : BankSideSpec) (requests : BankDataPortSpec) : BankTurnServiceSpec :=
   fun (V S : Type1)
     (lit : W64 -> V)
     (eq lt : TBranch V S)
@@ -108,7 +145,7 @@ theorem bankTurnService (service : BankServiceSpec) (burst : BankBurstSpec) : Ba
     (state regs segA segB cpu run p i recA recB portA portB outA errA outB errB : V)
     (same less : V -> V -> Prop)
     (own : S -> S -> Prop)
-    (data : V -> V -> V -> TAction V S)
+    (volume : V -> V -> TAction V S)
     (seed : V -> V -> TAction V S)
     (left right watch : V)
     (peer : S -> S -> Prop)
@@ -121,28 +158,40 @@ theorem bankTurnService (service : BankServiceSpec) (burst : BankBurstSpec) : Ba
     (env : BSWorld V S lit plus get32 sys cpu run length p i same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own (fun (q j : V) =>
       (BSExitLoads V S lit plus sat band shl get8 get16 get32 (bxGet V S plus view) put8 (bxPut V S plus poke) state selector run length clock q j same less (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own
         (forall (cmd : V), BSAnd (BZWorld V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB cpu run q j cmd recA recB portA portB outA errA outB errB same less own)
-          (BVBurstRest V S lit plus view (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) data seed state cpu run cmd left right watch q j same less own peer))))) =>
+          (BVRestOver V S lit plus view (fun (who : V) => BGWorld V S lit plus sat view poke sys state portA portB outA errA outB errB watch who same less own peer) (fun (who addr : V) => BHWorld V S lit plus sat band bor get8 get16 get32 view poke put8 sys volume state portA portB outA errA outB errB watch who addr cmd same less own peer) (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume portA portB outA errA outB errB) seed state cpu run cmd left right watch q j same less own peer))))) =>
     service V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bxGet V S plus view) put8 (bxPut V S plus poke) write16 write32 sys
       (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB)
       (bzTurn V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB recA recB portA portB outA errA outB errB)
-      data seed state selector cpu run length clock left right watch p i same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own peer
+      (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume portA portB outA errA outB errB) seed state selector cpu run length clock left right watch p i same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own peer
       split bound badCode refl couple
       (bsWorldLift V S lit plus get32 sys cpu run length p i same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own
         (fun (q j : V) => (BSExitLoads V S lit plus sat band shl get8 get16 get32 (bxGet V S plus view) put8 (bxPut V S plus poke) state selector run length clock q j same less (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own
         (forall (cmd : V), BSAnd (BZWorld V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB cpu run q j cmd recA recB portA portB outA errA outB errB same less own)
-          (BVBurstRest V S lit plus view (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) data seed state cpu run cmd left right watch q j same less own peer))))
-        (fun (q j : V) => (BSExitInputs V S lit plus sat band shl get8 get16 get32 (bxGet V S plus view) put8 (bxPut V S plus poke) (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) (bzTurn V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB recA recB portA portB outA errA outB errB) data seed state selector cpu run length clock left right watch q j same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own peer))
+          (BVRestOver V S lit plus view (fun (who : V) => BGWorld V S lit plus sat view poke sys state portA portB outA errA outB errB watch who same less own peer) (fun (who addr : V) => BHWorld V S lit plus sat band bor get8 get16 get32 view poke put8 sys volume state portA portB outA errA outB errB watch who addr cmd same less own peer) (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume portA portB outA errA outB errB) seed state cpu run cmd left right watch q j same less own peer))))
+        (fun (q j : V) => (BSExitInputs V S lit plus sat band shl get8 get16 get32 (bxGet V S plus view) put8 (bxPut V S plus poke) (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) (bzTurn V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB recA recB portA portB outA errA outB errB) (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume portA portB outA errA outB errB) seed state selector cpu run length clock left right watch q j same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own peer))
         (fun (q j : V) (given : (BSExitLoads V S lit plus sat band shl get8 get16 get32 (bxGet V S plus view) put8 (bxPut V S plus poke) state selector run length clock q j same less (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own
         (forall (cmd : V), BSAnd (BZWorld V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB cpu run q j cmd recA recB portA portB outA errA outB errB same less own)
-          (BVBurstRest V S lit plus view (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) data seed state cpu run cmd left right watch q j same less own peer)))) => bsExitLift V S lit plus sat band shl get8 get16 get32 (bxGet V S plus view) put8 (bxPut V S plus poke) state selector run length clock q j same less (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own
-          (forall (cmd : V), BSAnd (BZWorld V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB cpu run q j cmd recA recB portA portB outA errA outB errB same less own) (BVBurstRest V S lit plus view (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) data seed state cpu run cmd left right watch q j same less own peer))
+          (BVRestOver V S lit plus view (fun (who : V) => BGWorld V S lit plus sat view poke sys state portA portB outA errA outB errB watch who same less own peer) (fun (who addr : V) => BHWorld V S lit plus sat band bor get8 get16 get32 view poke put8 sys volume state portA portB outA errA outB errB watch who addr cmd same less own peer) (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume portA portB outA errA outB errB) seed state cpu run cmd left right watch q j same less own peer)))) => bsExitLift V S lit plus sat band shl get8 get16 get32 (bxGet V S plus view) put8 (bxPut V S plus poke) state selector run length clock q j same less (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own
+          (forall (cmd : V), BSAnd (BZWorld V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB cpu run q j cmd recA recB portA portB outA errA outB errB same less own) (BVRestOver V S lit plus view (fun (who : V) => BGWorld V S lit plus sat view poke sys state portA portB outA errA outB errB watch who same less own peer) (fun (who addr : V) => BHWorld V S lit plus sat band bor get8 get16 get32 view poke put8 sys volume state portA portB outA errA outB errB watch who addr cmd same less own peer) (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume portA portB outA errA outB errB) seed state cpu run cmd left right watch q j same less own peer))
           (forall (cmd : V), BSBurstInputs V S lit sat (bxGet V S plus view) (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB)
       (bzTurn V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB recA recB portA portB outA errA outB errB)
-      data seed state cpu run cmd left right watch q j same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own peer)
-          (fun (all : forall (cmd : V), BSAnd (BZWorld V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB cpu run q j cmd recA recB portA portB outA errA outB errB same less own) (BVBurstRest V S lit plus view (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) data seed state cpu run cmd left right watch q j same less own peer)) (cmd : V) =>
+      (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume portA portB outA errA outB errB) seed state cpu run cmd left right watch q j same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own peer)
+          (fun (all : forall (cmd : V), BSAnd (BZWorld V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB cpu run q j cmd recA recB portA portB outA errA outB errB same less own) (BVRestOver V S lit plus view (fun (who : V) => BGWorld V S lit plus sat view poke sys state portA portB outA errA outB errB watch who same less own peer) (fun (who addr : V) => BHWorld V S lit plus sat band bor get8 get16 get32 view poke put8 sys volume state portA portB outA errA outB errB watch who addr cmd same less own peer) (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume portA portB outA errA outB errB) seed state cpu run cmd left right watch q j same less own peer)) (cmd : V) =>
             all cmd (BSBurstInputs V S lit sat (bxGet V S plus view) (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB)
       (bzTurn V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB recA recB portA portB outA errA outB errB)
-      data seed state cpu run cmd left right watch q j same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own peer)
-              (burst V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB cpu run q j cmd recA recB portA portB outA errA outB errB same less own data seed left right watch peer))
+      (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume portA portB outA errA outB errB) seed state cpu run cmd left right watch q j same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own peer)
+              (fun (world : BZWorld V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB cpu run q j cmd recA recB portA portB outA errA outB errB same less own) (rest : BVRestOver V S lit plus view (fun (who : V) => BGWorld V S lit plus sat view poke sys state portA portB outA errA outB errB watch who same less own peer) (fun (who addr : V) => BHWorld V S lit plus sat band bor get8 get16 get32 view poke put8 sys volume state portA portB outA errA outB errB watch who addr cmd same less own peer) (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume portA portB outA errA outB errB) seed state cpu run cmd left right watch q j same less own peer) =>
+              burst V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB cpu run q j cmd recA recB portA portB outA errA outB errB same less own (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume portA portB outA errA outB errB) seed left right watch peer world
+                (bgRestLift V S lit plus view (fun (who : V) => BGWorld V S lit plus sat view poke sys state portA portB outA errA outB errB watch who same less own peer)
+                  (fun (who : V) => BSPort V S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state) q j) own peer same watch who (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB who))
+                  (fun (who addr : V) => BHWorld V S lit plus sat band bor get8 get16 get32 view poke put8 sys volume state portA portB outA errA outB errB watch who addr cmd same less own peer)
+                  (fun (who addr : V) => BSPort V S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state) q j) own peer same watch who (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume portA portB outA errA outB errB who addr cmd))
+                  (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume portA portB outA errA outB errB) seed state cpu run cmd left right watch q j same less own peer
+                  (fun (who : V) (h : BGWorld V S lit plus sat view poke sys state portA portB outA errA outB errB watch who same less own peer) =>
+                    h (BSPort V S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state) q j) own peer same watch who (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB who))
+                      (sides V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys state portA portB outA errA outB errB watch who q j same less own peer split bound))
+                  (fun (who addr : V) (h : BHWorld V S lit plus sat band bor get8 get16 get32 view poke put8 sys volume state portA portB outA errA outB errB watch who addr cmd same less own peer) =>
+                    requests V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume state portA portB outA errA outB errB watch who addr cmd q j same less own peer split bound h)
+                  rest)))
           given)
         env)

@@ -468,7 +468,9 @@ class Admission(unittest.TestCase):
         src = self.fresh() / 'src'
         shutil.copytree(self.src, src)
         text = (src / 'BankTurnService.form').read_text()
-        at = text.index('(bzTurn', text.index('service V S lit'))
+        # The burst must be proved about the same turn that the service runs.
+        # Swapping the service's own turn only exhausts the checker budget.
+        at = text.index('burst V S lit', text.index('service V S lit'))
         change(src / 'BankTurnService.form', text[at:], text[at:].replace('portA portB', 'portB portA', 1))
         run(src, self.compiler, '--check', 'BankTurnService.form',
             bad='declaration bankTurnService failed type checking')
@@ -488,6 +490,50 @@ class Admission(unittest.TestCase):
                     text = text[:start].rstrip('\n') + text[text.index(', Z) -> Z', start):]
                 (src / goal).write_text(text)
                 run(src, self.compiler, '--check', goal)
+                run(src, self.compiler, '--check', root,
+                    bad=f'declaration {law} failed type checking')
+
+    def test_side_pumps_need_their_premises(self):
+        ports = 'portA portB outA errA outB errB who'
+        far = '    (forall (q off v : V), slot q -> BGOffset V lit off -> forall (s : S), other s (poke (plus q off) v s)) ->\n'
+        for name, old, new, law in [
+            ('queues', f'sys {ports})\n', 'sys portA portB outB errB outA errA who)\n', 'bankSidePort'),
+            ('apart', f'    BGApart V lit plus same state {ports} ->\n', '', 'bankSidePort'),
+            ('direction', f'peer own {ports}) ->\n    BSPort', f'own peer {ports}) ->\n    BSPort', 'bankSidePort'),
+            ('foreign', far, '', 'bgSidePrivate'),
+            ('stream', 'C ao (lit bdtOne)', 'C ao (lit bdtFour)', 'bgSidePrivate')]:
+            with self.subTest(name=name):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / 'BankSideGoal.form', old, new)
+                run(src, self.compiler, '--check', 'BankSideGoal.form')
+                run(src, self.compiler, '--check', 'BankSideRuns.form',
+                    bad=f'declaration {law} failed type checking')
+
+    def test_requests_need_their_plan_and_premises(self):
+        plan, goal, runs = 'BankRequestFlow.form', 'BankRequestGoal.form', 'BankRequestRuns.form'
+        turn, service = 'BankTurnGoal.form', 'BankTurnService.form'
+        volume = '(same cmd (lit 0xf1200000) -> private (volume who (plus base (lit 0x2e8000)))) -> '
+        for name, source, old, new, root, law in [
+            ('record', plan, '(plus base (lit 0x2e8000))', 'base', runs, 'bhRoute'),
+            ('account', plan, '(volume owner (plus', '(volume base (plus', runs, 'bhRoute'),
+            ('mailbox', plan, '(data owner base cmd', '(data owner owner cmd', runs, 'bhRoute'),
+            ('route', plan, 'eq cmd (lit 0xf1200000) (volume', 'eq cmd cmd (volume', runs, 'bhRoute'),
+            ('input', goal, 'C a (lit bdtZero)) -> (same who (lit bdtOne) -> C b (lit bdtThree))',
+             'C a (lit bdtThree)) -> (same who (lit bdtOne) -> C b (lit bdtZero))', runs, 'bhRequestPrivate'),
+            ('volume', goal, volume, '', runs, 'bhRequestPrivate'),
+            ('foreign', turn, 'port -> (PortNot (same who watch) -> BSGlobal V S pre io) -> Z',
+             'port -> Z', service, 'bgRestLift')]:
+            with self.subTest(name=name):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / source, old, new)
+                if name == 'volume':
+                    # Drop the premise from the proof too. Otherwise the shifted
+                    # binders exhaust the budget instead of being refuted.
+                    change(src / runs, ' (disk : ' + volume.removeprefix('(').removesuffix(' -> '), '')
+                    change(src / runs, 'idle join disk', 'idle join header')
+                run(src, self.compiler, '--check', source)
                 run(src, self.compiler, '--check', root,
                     bad=f'declaration {law} failed type checking')
 

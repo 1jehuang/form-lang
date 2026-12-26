@@ -160,12 +160,27 @@ These theorems have premises that the build does not discharge:
   `bankService` certificate for the real drive loop, with exits running the
   actual `bzTurn` and `bzPump`. It takes the burst premises at every reachable
   armed word and owner. The KVM run, the exit fields, the clock and debug
-  requests, seeding, the side pumps and the data requests are still assumed.
+  requests and seeding are still assumed.
   The full proofs exceed the parser's budget in one root, so this theorem takes
-  `BankServiceSpec` and `BankBurstSpec` as hypotheses. The roots `bankService`
-  and `bankBurstWorld` prove exactly those statements, read from the same
-  pinned files. The last step, applying one to the other, is made by the gate
-  requiring all three roots, not by a single checked term.
+  `BankServiceSpec`, `BankBurstSpec`, `BankSideSpec` and `BankDataPortSpec` as
+  hypotheses. The roots `bankService`, `bankBurstWorld`, `bankSidePort` and
+  `bankRequestPort` prove those statements, read from the same pinned files.
+  `bankRequestPort` in turn takes `BankMailSpec`, which the root `bankMail`
+  proves. The last step, applying one to the other, is made by the gate
+  requiring every root, not by a single checked term.
+* `bankSidePort` proves the side-pump premise for the actual `bzPump`. It
+  assumes facts about the selected account: its queue words agree in its own
+  view, its stores keep that view, do not show in the peer view, and miss the
+  supervisor words. Each host write and close is still assumed to stay inside
+  that account and to leave the supervisor words alone.
+* `bankRequestPort` proves the port premise of both data requests, for the
+  actual `bankRequest` plan running the actual mailbox and its copy loop. It
+  assumes, for the selected account: each read of the request record and of
+  the payload agrees in both runs and stays private, each reply and ring store
+  and each host read, poll and size query stays inside the account, and none
+  of them moves the supervisor words. The volume command is one such premise,
+  not proved here. The mailbox base read from memory, and equal outcomes for
+  peer requests, are still assumed.
 * The guest supervisor, host kernel, CPU, assembler and linker are trusted.
 
 ### Host syscall filter

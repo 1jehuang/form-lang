@@ -1,0 +1,69 @@
+import PortWord
+import TenantTrace
+
+# A service world consists of the host/schedule invariant at this phase and
+# owner together with equality of the protected tenant's projected view.
+def BSAnd (A B : Prop) : Prop := forall (Z : Prop), (A -> B -> Z) -> Z
+
+theorem bsAnd (A B : Prop) (a : A) (b : B) : BSAnd A B := fun (Z : Prop) (k : A -> B -> Z) => k a b
+
+def BSTest (V S : Type1) (same : V -> V -> Prop) (eq : TBranch V S) : Prop :=
+  forall (P : TAction V S -> Prop), PortSplit V (TAction V S) same eq P
+
+# A pump's metadata frame cannot be proved just from equality on matching
+# views: a foreign pump can take a DIFFERENT path in each run. Establish an
+# independent per-world frame, stable, for each permitted primitive. This
+# also proves deterministic completion of the whole pump from the leaves.
+def BSLocal (V S : Type1) (stable : S -> S -> Prop) (op : TAction V S) : Prop :=
+  forall (s : S) (P : V -> S -> Prop), op s P -> forall (Z : Prop),
+    (forall (u : V) (a : S), TObserved V S op s u a -> stable s a -> P u a -> Z) -> Z
+
+def BSPrivate (V S : Type1) (own peer stable : S -> S -> Prop) (op : TAction V S) : Prop :=
+  BSAnd (TIsolated V S own peer op) (BSLocal V S stable op)
+
+theorem bsObservedThen (V S : Type1) (op : TAction V S) (k : V -> TAction V S)
+    (s : S) (u : V) (a : S) (v : V) (b : S) (first : TObserved V S op s u a)
+    (second : TObserved V S (k u) a v b) : TObserved V S (tThen V S op k) s v b :=
+  let f := tThen V S op k;
+  fun (Z : Prop) (give : (forall (P : V -> S -> Prop), P v b -> f s P) ->
+    (forall (P : V -> S -> Prop), f s P -> P v b) -> Z) =>
+    first Z (fun (inL : forall (P : V -> S -> Prop), P u a -> op s P)
+      (outL : forall (P : V -> S -> Prop), op s P -> P u a) =>
+    second Z (fun (inR : forall (P : V -> S -> Prop), P v b -> k u a P)
+      (outR : forall (P : V -> S -> Prop), k u a P -> P v b) =>
+      let rest := fun (P : V -> S -> Prop) (i : V) (x : S) => k i x P;
+      give (fun (P : V -> S -> Prop) (p : P v b) => inL (rest P) (inR P p))
+        (fun (P : V -> S -> Prop) (p : f s P) => outR P (outL (rest P) p))))
+
+theorem bsPumpPure (V S : Type1) (own peer stable : S -> S -> Prop)
+    (refl : TReflexive S peer) (same : TReflexive S stable) (v : V) :
+    BSPrivate V S own peer stable (tPure V S v) :=
+  let op := tPure V S v;
+  let here := fun (s : S) (Z : Prop) (use : (forall (P : V -> S -> Prop), P v s -> op s P) ->
+      (forall (P : V -> S -> Prop), op s P -> P v s) -> Z) =>
+    let id := fun (P : V -> S -> Prop) (p : P v s) => p;
+    use id id;
+  bsAnd (TIsolated V S own peer op) (BSLocal V S stable op) (tenantPure V S own peer refl v)
+    (fun (s : S) (P : V -> S -> Prop) (p : op s P) (Z : Prop)
+      (use : forall (u : V) (a : S), TObserved V S op s u a -> stable s a -> P u a -> Z) =>
+      use v s (here s) (same s) p)
+
+theorem bsPumpBind (V S : Type1) (own peer stable : S -> S -> Prop)
+    (trans : TTransitive S peer) (join : TTransitive S stable) (op : TAction V S)
+    (private : BSPrivate V S own peer stable op) (k : V -> TAction V S)
+    (next : forall (v : V), BSPrivate V S own peer stable (k v)) :
+    BSPrivate V S own peer stable (tThen V S op k) :=
+  let frame := BSLocal V S stable;
+  let iso := TIsolated V S own peer;
+  let f := tThen V S op k;
+  let right := fun (v : V) => next v (iso (k v)) (fun (h : iso (k v)) (g : frame (k v)) => h);
+  let local := fun (v : V) => next v (frame (k v)) (fun (h : iso (k v)) (g : frame (k v)) => g);
+  private (BSPrivate V S own peer stable f) (fun (left : iso op) (old : frame op) =>
+    bsAnd (iso f) (frame f) (tenantThen V S own peer trans op k left right)
+      (fun (s : S) (P : V -> S -> Prop) (p : f s P) (Z : Prop)
+        (give : forall (v : V) (b : S), TObserved V S f s v b -> stable s b -> P v b -> Z) =>
+        old s (fun (u : V) (a : S) => k u a P) p Z
+          (fun (u : V) (a : S) (first : TObserved V S op s u a) (sa : stable s a) (rest : k u a P) =>
+            local u a P rest Z (fun (v : V) (b : S) (second : TObserved V S (k u) a v b)
+              (ab : stable a b) (pb : P v b) => give v b (bsObservedThen V S op k s u a v b first second)
+                (join s a b sa ab) pb))))

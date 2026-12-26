@@ -1,0 +1,54 @@
+import BankSideGoal
+import BankDataAction
+import BankRequestFlow
+
+# One request of an account by the actual checked plan: the volume command or
+# the actual mailbox. The volume command stays an action with a premise.
+def bhRequest (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : V -> V -> TAction V S) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (put8 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (volume : V -> V -> TAction V S)
+    (a b ao ae bo be who base cmd : V) : TAction V S :=
+  Plan_bankRequest V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem
+    (bdtLoad V S get8) (bdtLoad V S get16) (bdtLoad V S get32) (bdtLoad V S (bxGet V S plus view)) (bdtWrite V S put8) write16 write32 (bdtWrite V S (bxPut V S plus poke))
+    (fun (w m c : V) => tThen V S (bdtAction V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bxGet V S plus view) put8 (bxPut V S plus poke) write16 write32 sys a b ao ae bo be w m c))
+    (fun (w m : V) => tThen V S (volume w m)) who base cmd
+
+def BHSource (V : Type1) (lit : W64 -> V) (same : V -> V -> Prop) (a b who x i : V) : Prop :=
+  forall (C : V -> V -> Prop), (same who (lit bdtZero) -> C a (lit bdtZero)) -> (same who (lit bdtOne) -> C b (lit bdtThree)) -> C x i
+
+# What a request needs beyond the side pump: the request record, the payload
+# it names, the ring bytes, the input descriptor and the volume command.
+def BHMail (V S : Type1) (lit : W64 -> V) (plus sat band bor : V -> V -> V)
+    (get8 get16 get32 : V -> V -> TAction V S) (view : S -> V -> V) (poke : V -> V -> S -> S) (put8 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (volume : V -> V -> TAction V S) (same less : V -> V -> Prop)
+    (stable mine other : S -> S -> Prop) (a b ao ae bo be who base cmd : V) : Prop :=
+  let z := lit bdtZero;
+  let one := lit bdtOne;
+  let eight := lit bdtEight;
+  let box := plus base (lit bdtOffset);
+  let source := BHSource V lit same a b who;
+  let stream := BGStream V lit same ao ae bo be who;
+  let private := BSPrivate V S mine other stable;
+  forall (Z : Prop), (forall (span : V -> V -> Prop),
+    (private (get8 box z)) -> (private (get16 box one)) -> (private (get16 box (lit bdtSix))) -> (private (get32 box z)) -> (forall (v : V), private (bxPut V S plus poke box z v)) -> (forall (n : V), PortNot (same n z) -> PortNot (less (lit bdtEmitMax) n) -> span (plus box (lit bdtThree)) n) -> (forall (p n : V), span p n -> PortNot (same n z) -> private (get8 p z)) -> (forall (p n : V), span p n -> PortNot (less n eight) -> private (bxGet V S plus view p z)) -> (forall (p n : V), span p n -> PortNot (same n z) -> span (plus p one) (sat n one)) -> (forall (p n : V), span p n -> PortNot (less n eight) -> span (plus p eight) (sat n eight)) -> (forall (q f : V), stream q f -> forall (t v : V), private (put8 (plus q (band t (lit bdtMask))) (lit bdtData) v)) -> (forall (q f : V), stream q f -> forall (t v : V), PortNot (less (lit bdtLastWord) (band t (lit bdtMask))) -> private (bxPut V S plus poke (plus q (band t (lit bdtMask))) (lit bdtData) v)) -> (forall (x i : V), source x i -> PortNot (less cmd (lit bdtPoll)) -> PortNot (less (lit bdtTop) cmd) -> PortNot (same (sat cmd (lit bdtPoll)) z) -> PortNot (less (lit bdtReadMax) (sat cmd (lit bdtPoll))) -> private (sys i (plus box eight) (sat cmd (lit bdtPoll)) z z)) -> (forall (x i : V), source x i -> same (sat cmd (lit bdtPoll)) z -> private (tThen V S (bxPut V S plus poke box z (bor i (lit bdtPollIn))) (fun (ignored : V) => sys box one z z (lit bdtSeven)))) -> (forall (x i : V), source x i -> same cmd (lit bdtQuery) -> private (sys i (lit bdtFionread) box z (lit bdtSixteen))) -> (same cmd (lit 0xf1200000) -> private (volume who (plus base (lit 0x2e8000)))) -> Z) -> Z
+
+def BHWorld (V S : Type1) (lit : W64 -> V) (plus sat band bor : V -> V -> V)
+    (get8 get16 get32 : V -> V -> TAction V S) (view : S -> V -> V) (poke : V -> V -> S -> S) (put8 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (volume : V -> V -> TAction V S)
+    (state a b ao ae bo be watch who base cmd : V) (same less : V -> V -> Prop) (own peer : S -> S -> Prop) : Prop :=
+  forall (Z : Prop), (BGWorld V S lit plus sat view poke sys state a b ao ae bo be watch who same less own peer ->
+    (same who watch -> BHMail V S lit plus sat band bor get8 get16 get32 view poke put8 sys volume same less (BGStable V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own peer a b ao ae bo be who base cmd) ->
+    (PortNot (same who watch) -> BHMail V S lit plus sat band bor get8 get16 get32 view poke put8 sys volume same less (BGStable V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) peer own a b ao ae bo be who base cmd) -> Z) -> Z
+
+def BankDataPortSpec : Prop :=
+  forall (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : V -> V -> TAction V S) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (put8 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (volume : V -> V -> TAction V S)
+    (state a b ao ae bo be watch who base cmd p i : V) (same less : V -> V -> Prop) (own peer : S -> S -> Prop),
+    BSTest V S same eq -> BSTest V S less lt ->
+    BHWorld V S lit plus sat band bor get8 get16 get32 view poke put8 sys volume state a b ao ae bo be watch who base cmd same less own peer ->
+    BSPort V S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state) p i) own peer same watch who (bhRequest V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys volume a b ao ae bo be who base cmd)

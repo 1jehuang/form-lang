@@ -1,11 +1,5 @@
 import BankServiceCore
 
-# A service world consists of the host/schedule invariant at this phase and
-# owner together with equality of the protected tenant's projected view.
-def BSAnd (A B : Prop) : Prop := forall (Z : Prop), (A -> B -> Z) -> Z
-
-theorem bsAnd (A B : Prop) (a : A) (b : B) : BSAnd A B := fun (Z : Prop) (k : A -> B -> Z) => k a b
-
 def BSLive (S : Type1) (meta own : S -> S -> Prop) (s t : S) : Prop := BSAnd (meta s t) (own s t)
 
 # Determinism only on a returning operation, not availability or totality.
@@ -119,3 +113,38 @@ theorem bsDataProjection (V S : Type1) (pre : S -> S -> Prop) (same : V -> V -> 
       (pa : P u a) (qb : Q v b) =>
       let agree := fun (e : BSIdent V u v) => use v a b ab (e (fun (w : V) => P w a) pa) qb;
       reply Z agree (fun (no : PortNot (same who watch)) => agree (global no s t h u a v b left right)))
+
+theorem bsLocalFrame (V S : Type1) (stable : S -> S -> Prop) (op : TAction V S)
+    (local : BSLocal V S stable op) (s : S) (v : V) (a : S) (seen : TObserved V S op s v a) : stable s a :=
+  let exact := fun (u : V) (b : S) => forall (P : V -> S -> Prop), P u b -> P v a;
+  seen (stable s a) (fun (intro : forall (P : V -> S -> Prop), P v a -> op s P)
+    (elim : forall (P : V -> S -> Prop), op s P -> P v a) =>
+    local s exact (intro exact (fun (P : V -> S -> Prop) (p : P v a) => p)) (stable s a)
+      (fun (u : V) (b : S) (run : TObserved V S op s u b) (h : stable s b) (id : exact u b) =>
+        id (fun (i : V) (x : S) => stable s x) h))
+
+# Instantiate with bsPumpTwoRun below in the two orientations, once at
+# literal zero and once at literal one. The result is the precise BSPort
+# interface used in bsBurstCoupled, including both noninterference cases.
+theorem bsPumpLeaf (V S : Type1) (meta own peer stable : S -> S -> Prop)
+    (same : V -> V -> Prop) (eq : TBranch V S) (split : BSTest V S same eq) (watch who : V)
+    (op : TAction V S) (preserve : forall (s t a b : S), meta s t -> stable s a -> stable t b -> meta a b)
+    (here : same who watch -> BSPrivate V S own peer stable op)
+    (there : PortNot (same who watch) -> BSPrivate V S peer own stable op) : BSPort V S meta own peer same watch who op :=
+  let local := BSLocal V S stable op;
+  let ownOp := TIsolated V S own peer op;
+  let peerOp := TIsolated V S peer own op;
+  let done := split (fun (r : TAction V S) => local) who watch op op
+    (fun (yes : same who watch) => here yes local (fun (iso : ownOp) (h : local) => h))
+    (fun (no : PortNot (same who watch)) => there no local (fun (iso : peerOp) (h : local) => h));
+  let keep := bsLocalFrame V S stable op done;
+  fun (Z : Prop) (give : BSPoint V S op -> BSFrame V S meta op -> (same who watch -> ownOp) ->
+    (PortNot (same who watch) -> peerOp) -> Z) =>
+    give (fun (s : S) (P : V -> S -> Prop) (p : op s P) (C : Prop)
+      (use : forall (u : V) (a : S), TObserved V S op s u a -> P u a -> C) =>
+      done s P p C (fun (u : V) (a : S) (seen : TObserved V S op s u a) (sa : stable s a) => use u a seen))
+    (fun (s t : S) (st : meta s t) (u : V) (a : S) (v : V) (b : S)
+      (l : TObserved V S op s u a) (r : TObserved V S op t v b) =>
+      preserve s t a b st (keep s u a l) (keep t v b r))
+    (fun (yes : same who watch) => here yes ownOp (fun (iso : ownOp) (h : local) => iso))
+    (fun (no : PortNot (same who watch)) => there no peerOp (fun (iso : peerOp) (h : local) => iso))

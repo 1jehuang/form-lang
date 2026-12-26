@@ -1,0 +1,81 @@
+import BankSideGoal
+
+theorem bgStableRefl (V S : Type1) (view : S -> V -> V) (armed owner : V) (keep : V -> Prop) :
+    TReflexive S (BGStable V S view armed owner keep) :=
+  fun (s : S) (Z : Prop) (use : BSIdent V (view s armed) (view s armed) -> BSIdent V (view s owner) (view s owner) ->
+      (forall (q : V), keep q -> BSIdent V (view s q) (view s q)) -> Z) =>
+    let id := fun (x : V) (P : V -> Prop) (h : P x) => h;
+    use (id (view s armed)) (id (view s owner)) (fun (q : V) (k : keep q) => id (view s q))
+
+theorem bgStableTrans (V S : Type1) (view : S -> V -> V) (armed owner : V) (keep : V -> Prop) :
+    TTransitive S (BGStable V S view armed owner keep) :=
+  fun (a b c : S) (ab : BGStable V S view armed owner keep a b) (bc : BGStable V S view armed owner keep b c) (Z : Prop)
+    (use : BSIdent V (view a armed) (view c armed) -> BSIdent V (view a owner) (view c owner) ->
+      (forall (q : V), keep q -> BSIdent V (view a q) (view c q)) -> Z) =>
+    ab Z (fun (p : BSIdent V (view a armed) (view b armed)) (i : BSIdent V (view a owner) (view b owner))
+      (k : forall (q : V), keep q -> BSIdent V (view a q) (view b q)) =>
+    bc Z (fun (p2 : BSIdent V (view b armed) (view c armed)) (i2 : BSIdent V (view b owner) (view c owner))
+      (k2 : forall (q : V), keep q -> BSIdent V (view b q) (view c q)) =>
+      use (fun (P : V -> Prop) (h : P (view a armed)) => p2 P (p P h)) (fun (P : V -> Prop) (h : P (view a owner)) => i2 P (i P h))
+        (fun (q : V) (kq : keep q) (P : V -> Prop) (h : P (view a q)) => k2 q kq P (k q kq P h))))
+
+# Two related worlds stay related when each keeps its own supervisor words.
+theorem bgPreserve (V S : Type1) (view : S -> V -> V) (armed owner : V) (keep : V -> Prop) (p i : V) (s t a b : S)
+    (st : BXMeta V S view armed owner keep p i s t) (sa : BGStable V S view armed owner keep s a)
+    (tb : BGStable V S view armed owner keep t b) : BXMeta V S view armed owner keep p i a b :=
+  fun (Z : Prop) (use : BSIdent V (view a armed) p -> BSIdent V (view b armed) p -> BSIdent V (view a owner) i -> BSIdent V (view b owner) i ->
+      (forall (q : V), keep q -> BSIdent V (view a q) (view b q)) -> Z) =>
+    st Z (fun (sp : BSIdent V (view s armed) p) (tp : BSIdent V (view t armed) p) (si : BSIdent V (view s owner) i) (ti : BSIdent V (view t owner) i)
+      (k : forall (q : V), keep q -> BSIdent V (view s q) (view t q)) =>
+    sa Z (fun (ap : BSIdent V (view s armed) (view a armed)) (ai : BSIdent V (view s owner) (view a owner))
+      (ka : forall (q : V), keep q -> BSIdent V (view s q) (view a q)) =>
+    tb Z (fun (bp : BSIdent V (view t armed) (view b armed)) (bi : BSIdent V (view t owner) (view b owner))
+      (kb : forall (q : V), keep q -> BSIdent V (view t q) (view b q)) =>
+      let flip := fun (x y w : V) (h : BSIdent V x y) (g : BSIdent V x w) => h (fun (v : V) => BSIdent V v w) g;
+      use (flip (view s armed) (view a armed) p ap sp) (flip (view t armed) (view b armed) p bp tp)
+        (flip (view s owner) (view a owner) i ai si) (flip (view t owner) (view b owner) i bi ti)
+        (fun (q : V) (kq : keep q) => flip (view s q) (view a q) (view b q) (ka q kq)
+          (fun (P : V -> Prop) (h : P (view s q)) => kb q kq P (k q kq P h))))))
+
+theorem bgRead (V S : Type1) (plus : V -> V -> V) (view : S -> V -> V) (mine other stable : S -> S -> Prop)
+    (refl : TReflexive S other) (idle : TReflexive S stable) (q off : V)
+    (agree : forall (s t : S), mine s t -> BSIdent V (view s (plus q off)) (view t (plus q off))) :
+    BSPrivate V S mine other stable (bxGet V S plus view q off) :=
+  let op := bxGet V S plus view q off;
+  bsAnd (TIsolated V S mine other op) (BSLocal V S stable op)
+    (fun (s t : S) (st : mine s t) (P Q : V -> S -> Prop)
+      (rel : forall (v : V) (a b : S), mine a b -> other s a -> other t b -> P v a -> Q v b) (h : op s P) =>
+      rel (view t (plus q off)) s t st (refl s) (refl t) (agree s t st (fun (v : V) => P v s) h))
+    (fun (s : S) (P : V -> S -> Prop) (h : op s P) (Z : Prop) (use : forall (u : V) (a : S), TObserved V S op s u a -> stable s a -> P u a -> Z) =>
+      use (view s (plus q off)) s
+        (fun (C : Prop) (g : (forall (R : V -> S -> Prop), R (view s (plus q off)) s -> op s R) ->
+            (forall (R : V -> S -> Prop), op s R -> R (view s (plus q off)) s) -> C) =>
+          let id := fun (R : V -> S -> Prop) (r : R (view s (plus q off)) s) => r;
+          g id id) (idle s) h)
+
+theorem bgWrite (V S : Type1) (plus : V -> V -> V) (poke : V -> V -> S -> S) (mine other stable : S -> S -> Prop) (q off v : V)
+    (step : forall (s t : S), mine s t -> mine (poke (plus q off) v s) (poke (plus q off) v t))
+    (far : forall (s : S), other s (poke (plus q off) v s)) (still : forall (s : S), stable s (poke (plus q off) v s)) :
+    BSPrivate V S mine other stable (bxPut V S plus poke q off v) :=
+  let op := bxPut V S plus poke q off v;
+  let next := fun (s : S) => poke (plus q off) v s;
+  bsAnd (TIsolated V S mine other op) (BSLocal V S stable op)
+    (fun (s t : S) (st : mine s t) (P Q : V -> S -> Prop)
+      (rel : forall (w : V) (a b : S), mine a b -> other s a -> other t b -> P w a -> Q w b) (h : op s P) =>
+      rel v (next s) (next t) (step s t st) (far s) (far t) h)
+    (fun (s : S) (P : V -> S -> Prop) (h : op s P) (Z : Prop) (use : forall (u : V) (a : S), TObserved V S op s u a -> stable s a -> P u a -> Z) =>
+      use v (next s)
+        (fun (C : Prop) (g : (forall (R : V -> S -> Prop), R v (next s) -> op s R) ->
+            (forall (R : V -> S -> Prop), op s R -> R v (next s)) -> C) =>
+          let id := fun (R : V -> S -> Prop) (r : R v (next s)) => r;
+          g id id) (still s) h)
+
+# A store away from the supervisor's words leaves them alone.
+theorem bgStill (V S : Type1) (view : S -> V -> V) (poke : V -> V -> S -> S) (law : BXPoke V S view poke) (armed owner : V) (keep : V -> Prop) (q v : V)
+    (na : PortNot (BSIdent V q armed)) (no : PortNot (BSIdent V q owner)) (nk : forall (w : V), keep w -> PortNot (BSIdent V q w)) (s : S) :
+    BGStable V S view armed owner keep s (poke q v s) :=
+  let miss := fun (w : V) (no : PortNot (BSIdent V q w)) (P : V -> Prop) (h : P (view s w)) =>
+    law q v s w P (fun (hit : BSIdent V q w) => no hit (P v)) (fun (skip : PortNot (BSIdent V q w)) => h);
+  fun (Z : Prop) (use : BSIdent V (view s armed) (view (poke q v s) armed) -> BSIdent V (view s owner) (view (poke q v s) owner) ->
+      (forall (w : V), keep w -> BSIdent V (view s w) (view (poke q v s) w)) -> Z) =>
+    use (miss armed na) (miss owner no) (fun (w : V) (k : keep w) => miss w (nk w k))

@@ -1,0 +1,64 @@
+import PortFlow
+import PortDriveFlow
+import BankServiceWords
+
+# The pump of the actual turn. No proofs, so the side-pump theorem can name
+# it without importing the rest of the turn.
+
+# The scheduler's finish step is the actual pair of end plans: close the
+# account's input, then pump the account once.
+def beClose (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (a h fd : V) : TAction V S :=
+  Plan_portClose V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (fun (d x y z n : V) => tThen V S (sys d x y z n)) a h fd
+
+# One queue flush, as the actual plan runs it.
+def bpFlush (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (q fd : V) : TAction V S :=
+  Plan_portFlush V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (fun (d x y z n : V) => tThen V S (sys d x y z n)) q fd
+
+# Closing a drained queue, the per-account cycle and the account selection.
+def bpFinish (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
+    (close : V -> V -> V -> TAction V S) (a q fd : V) : TAction V S :=
+  Plan_portFinish V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (fun (x h d : V) => tThen V S (close x h d)) a q fd
+
+def bpCycle (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
+    (flush : V -> V -> TAction V S) (finish close : V -> V -> V -> TAction V S) (a out err i o e : V) : TAction V S :=
+  Plan_portCycle V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (fun (q d : V) => tThen V S (flush q d)) (fun (x h d : V) => tThen V S (finish x h d)) (fun (x h d : V) => tThen V S (close x h d)) a out err i o e
+
+def bpPump (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
+    (cycle : V -> V -> V -> V -> V -> V -> TAction V S) (a b ao ae bo be owner : V) : TAction V S :=
+  Plan_portPump V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (fun (x y z i o e : V) => tThen V S (cycle x y z i o e)) a b ao ae bo be owner
+
+# One account: its close, flush and finish steps are the actual plans.
+def bpAccount (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (a out err i o e : V) : TAction V S :=
+  bpCycle V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (bpFlush V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys)
+    (bpFinish V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 (beClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys))
+    (beClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys) a out err i o e
+
+# The actual pump and finish plans over the two accounts' own queues.
+def bzPump (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : V -> V -> TAction V S) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (put8 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (portA portB outA errA outB errB : V) : V -> TAction V S :=
+  bpPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke))
+    (bpAccount V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) sys) portA portB outA errA outB errB

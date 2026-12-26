@@ -1,0 +1,101 @@
+import BankPumpGoal
+import BankServicePump
+
+theorem bankSidePump (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem : TLoad V S) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (put8 put64 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (call : V -> V -> V -> V -> V -> TAction V S) (a b ao ae bo be who : V)
+    (same less : V -> V -> Prop) (own peer stable : S -> S -> Prop) (slot : V -> Prop) (stream : V -> V -> Prop)
+    (refl : TReflexive S peer) (trans : TTransitive S peer)
+    (idle : TReflexive S stable) (join : TTransitive S stable)
+    (equal : BSTest V S same eq) (below : BSTest V S less lt)
+    (acctA : same who (lit bdtZero) -> slot a) (acctB : same who (lit bdtOne) -> slot b)
+    (outA : same who (lit bdtZero) -> stream ao (lit bdtOne)) (errA : same who (lit bdtZero) -> stream ae (lit bdtFive))
+    (outB : same who (lit bdtOne) -> stream bo (lit bdtFour)) (errB : same who (lit bdtOne) -> stream be (lit bdtSix))
+    (queue : forall (q f : V), stream q f -> slot q)
+    (phase : forall (q : V), slot q -> BSPrivate V S own peer stable (get64 q (lit bdtZero)))
+    (head : forall (q : V), slot q -> BSPrivate V S own peer stable (get64 q (lit bdtEight)))
+    (used : forall (q : V), slot q -> BSPrivate V S own peer stable (get64 q (lit bdtSixteen)))
+    (consume : forall (q : V), slot q -> BSPrivate V S own peer stable (put64 q (lit bdtZero) (lit bdtTwo)))
+    (setHead : forall (q : V), slot q -> forall (v : V), BSPrivate V S own peer stable (put64 q (lit bdtEight) v))
+    (setUsed : forall (q : V), slot q -> forall (v : V), BSPrivate V S own peer stable (put64 q (lit bdtSixteen) v))
+    (edge : forall (q f : V), stream q f -> forall (h : V), less h (lit bdtCapacity) ->
+      BSPrivate V S own peer stable (call f (plus (plus q (lit bdtData)) h) (sat (lit bdtCapacity) h) (lit bdtZero) (lit bdtOne)))
+    (slice : forall (q f : V), stream q f -> forall (h u : V), less h (lit bdtCapacity) -> PortNot (same u (lit bdtZero)) ->
+      PortNot (less (lit bdtCapacity) u) -> PortNot (less (sat (lit bdtCapacity) h) u) ->
+      BSPrivate V S own peer stable (call f (plus (plus q (lit bdtData)) h) u (lit bdtZero) (lit bdtOne)))
+    (inA : same who (lit bdtZero) -> BSPrivate V S own peer stable
+      (call (lit bdtZero) (lit bdtZero) (lit bdtZero) (lit bdtZero) (lit bdtThree)))
+    (inB : same who (lit bdtOne) -> BSPrivate V S own peer stable
+      (call (lit bdtThree) (lit bdtZero) (lit bdtZero) (lit bdtZero) (lit bdtThree)))
+    (closeOut : forall (q f : V), stream q f -> BSPrivate V S own peer stable
+      (call f (lit bdtZero) (lit bdtZero) (lit bdtZero) (lit bdtThree))) :
+    BSPrivate V S own peer stable (bpPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S get64) (bsPut V S put8) write16 write32 (bsPut V S put64)
+      (bpAccount V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S get64) (bsPut V S put8) write16 write32 (bsPut V S put64) call) a b ao ae bo be who) :=
+  let R := TAction V S;
+  let read8 := bsGet V S get8;
+  let read16 := bsGet V S get16;
+  let read32 := bsGet V S get32;
+  let read64 := bsGet V S get64;
+  let write8 := bsPut V S put8;
+  let write64 := bsPut V S put64;
+  let sys := fun (x y w d code : V) => tThen V S (call x y w d code);
+  let doClose := beClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 call;
+  let doFlush := bpFlush V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 call;
+  let doFinish := bpFinish V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 doClose;
+  let account := bpAccount V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 call;
+  let flush := fun (q fd : V) => tThen V S (doFlush q fd);
+  let close := fun (x q fd : V) => tThen V S (doClose x q fd);
+  let finish := fun (x q fd : V) => tThen V S (doFinish x q fd);
+  let cycle := fun (x o e i f g : V) => tThen V S (account x o e i f g);
+  let z := lit bdtZero;
+  let one := lit bdtOne;
+  let three := lit bdtThree;
+  let eight := lit bdtEight;
+  let pending := lit bdtSixteen;
+  let cap := lit bdtCapacity;
+  let data := lit bdtData;
+  let private := BSPrivate V S own peer stable;
+  let pure := bsPumpPure V S own peer stable refl idle;
+  let ret := tPure V S;
+  let test := equal private;
+  let bind := bsPumpBind V S own peer stable trans join;
+  let ignore := fun (op : R) (h : private op) (r : R) (hr : private r) =>
+    bind op h (fun (ignored : V) => r) (fun (v : V) => hr);
+  let state := fun (x : V) (h : slot x) => bind (get64 x z) (phase x h);
+  let pendingAt := fun (x : V) (h : slot x) => bind (get64 x pending) (used x h);
+  let save := fun (x : V) (h : slot x) (v : V) => ignore (put64 x pending v) (setUsed x h v);
+  let send := fun (q f : V) (dst : stream q f) =>
+    let ring := queue q f dst;
+    bdtFlush V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys q f same less private pure test (below private)
+      (pendingAt q ring) (state q ring) (bind (get64 q eight) (head q ring))
+      (fun (v : V) => ignore (put64 q eight v) (setHead q ring v)) (save q ring)
+      (fun (h : V) (valid : less h cap) => bind (call f (plus (plus q data) h) (sat cap h) z one) (edge q f dst h valid))
+      (fun (h u : V) (valid : less h cap) (nz : PortNot (same u z)) (fit : PortNot (less cap u))
+        (room : PortNot (less (sat cap h) u)) => bind (call f (plus (plus q data) h) u z one) (slice q f dst h u valid nz fit room));
+  let shut := fun (x q f : V) (meta : slot x) (handle : slot q) (ok : private (call f z z z three)) =>
+    bdtClose V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys x q f same private pure test
+      (state q handle) (ignore (put64 q z (lit bdtTwo)) (consume q handle)) (save x meta one) (bind (call f z z z three) ok);
+  let shutK := fun (x q f : V) (meta : slot x) (handle : slot q) (ok : private (call f z z z three)) =>
+    bind (doClose x q f) (shut x q f meta handle ok);
+  let stop := fun (x q f : V) (meta : slot x) (dst : stream q f) =>
+    shutK x q f meta (queue q f dst) (closeOut q f dst);
+  let drain := fun (x q f : V) (meta : slot x) (dst : stream q f) =>
+    bdtFinish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 close x q f same private pure test
+      (pendingAt q (queue q f dst)) (stop x q f meta dst);
+  let sweep := fun (x o e i f g : V) (meta : slot x) (out : stream o f) (err : stream e g) (input : private (call i z z z three)) =>
+    bdtCycle V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 flush finish close x o e i f g same private pure test
+      (state x meta) (pendingAt x meta) (save x meta one) (bind (doFlush o f) (send o f out)) (bind (doFlush e g) (send e g err))
+      (bind (doFinish x o f) (drain x o f meta out)) (bind (doFinish x e g) (drain x e g meta err)) (shutK x x i meta meta input) (stop x o f meta out) (stop x e g meta err);
+  let left := cycle a ao ae z one (lit bdtFive) ret;
+  let right := cycle b bo be three (lit bdtFour) (lit bdtSix) ret;
+  test who z left (eq who one right (ret z))
+    (fun (yes : same who z) => bind (account a ao ae z one (lit bdtFive)) (sweep a ao ae z one (lit bdtFive) (acctA yes) (outA yes) (errA yes) (inA yes)) ret pure)
+    (fun (no : PortNot (same who z)) => test who one right (ret z)
+      (fun (yes : same who one) => bind (account b bo be three (lit bdtFour) (lit bdtSix)) (sweep b bo be three (lit bdtFour) (lit bdtSix) (acctB yes) (outB yes) (errB yes)
+        (inB yes)) ret pure) (fun (invalid : PortNot (same who one)) => pure z))

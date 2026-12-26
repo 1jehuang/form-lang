@@ -1,3 +1,4 @@
+import BankPumpGoal
 import BankTurnFlow
 import BankCleanFlow
 import BankCpuFlow
@@ -178,15 +179,6 @@ def btStatus (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
   Plan_portStatus V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
     (fun (x y z : V) => tThen V S (btInfo V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 x y z)) a b ao ae bo be owner
 
-# The scheduler's finish step is the actual pair of end plans: close the
-# account's input, then pump the account once.
-def beClose (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
-    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
-    (sys : V -> V -> V -> V -> V -> TAction V S) (a h fd : V) : TAction V S :=
-  Plan_portClose V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
-    (fun (d x y z n : V) => tThen V S (sys d x y z n)) a h fd
-
 def beEnd (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
     (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
@@ -202,14 +194,6 @@ def BEKeeps (V S : Type1) (lit : W64 -> V) (get64 : V -> V -> TAction V S) (put6
   forall (Z : Prop), (BSRead V S pre (get64 h (lit 0x0)) -> BSSilent V S pre pre (put64 h (lit 0x0) (lit 0x2)) ->
     BSRead V S pre (sys fd (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3)) -> BSSilent V S pre pre (put64 a (lit 0x10) (lit 0x1)) -> Z) -> Z
 
-# One queue flush, as the actual plan runs it.
-def bpFlush (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
-    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
-    (sys : V -> V -> V -> V -> V -> TAction V S) (q fd : V) : TAction V S :=
-  Plan_portFlush V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
-    (fun (d x y z n : V) => tThen V S (sys d x y z n)) q fd
-
 # What one flush needs. The host's write result is compared and stored, so both
 # runs must get the same one.
 def BPKeeps (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
@@ -217,38 +201,6 @@ def BPKeeps (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get64 : V -> V 
   forall (Z : Prop), (BSRead V S pre (get64 q (lit 0x10)) -> BSRead V S pre (get64 q (lit 0x0)) -> BSRead V S pre (get64 q (lit 0x8)) ->
     (forall (h n : V), BSRead V S pre (sys fd (plus (plus q (lit 0x18)) h) n (lit 0x0) (lit 0x1))) ->
     (forall (v : V), BSSilent V S pre pre (put64 q (lit 0x8) v)) -> (forall (v : V), BSSilent V S pre pre (put64 q (lit 0x10) v)) -> Z) -> Z
-
-# Closing a drained queue, the per-account cycle and the account selection.
-def bpFinish (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
-    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
-    (close : V -> V -> V -> TAction V S) (a q fd : V) : TAction V S :=
-  Plan_portFinish V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
-    (fun (x h d : V) => tThen V S (close x h d)) a q fd
-
-def bpCycle (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
-    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
-    (flush : V -> V -> TAction V S) (finish close : V -> V -> V -> TAction V S) (a out err i o e : V) : TAction V S :=
-  Plan_portCycle V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
-    (fun (q d : V) => tThen V S (flush q d)) (fun (x h d : V) => tThen V S (finish x h d)) (fun (x h d : V) => tThen V S (close x h d)) a out err i o e
-
-def bpPump (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
-    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
-    (cycle : V -> V -> V -> V -> V -> V -> TAction V S) (a b ao ae bo be owner : V) : TAction V S :=
-  Plan_portPump V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
-    (fun (x y z i o e : V) => tThen V S (cycle x y z i o e)) a b ao ae bo be owner
-
-# One account: its close, flush and finish steps are the actual plans.
-def bpAccount (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
-    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
-    (sys : V -> V -> V -> V -> V -> TAction V S) (a out err i o e : V) : TAction V S :=
-  bpCycle V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
-    (bpFlush V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys)
-    (bpFinish V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 (beClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys))
-    (beClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys) a out err i o e
 
 def BPAccount (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
     (sys : V -> V -> V -> V -> V -> TAction V S) (pre : S -> S -> Prop) (a out err i o e : V) : Prop :=
@@ -259,15 +211,6 @@ def BPAccount (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get64 : V -> 
 # The written fields are distinct from the armed and owner fields.
 def BZOffsets (V : Type1) (lit : W64 -> V) : Prop :=
   forall (Z : Prop), (PortNot (BSIdent V (lit bsZero) (lit 0x48)) -> PortNot (BSIdent V (lit bsZero) (lit bsEight)) -> PortNot (BSIdent V (lit 0x50) (lit 0x48)) -> PortNot (BSIdent V (lit 0x50) (lit bsEight)) -> PortNot (BSIdent V (lit 0x58) (lit 0x48)) -> PortNot (BSIdent V (lit 0x58) (lit bsEight)) -> Z) -> Z
-
-# The actual pump and finish plans over the two accounts' own queues.
-def bzPump (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
-    (get8 get16 get32 : V -> V -> TAction V S) (view : S -> V -> V) (poke : V -> V -> S -> S)
-    (put8 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
-    (sys : V -> V -> V -> V -> V -> TAction V S) (portA portB outA errA outB errB : V) : V -> TAction V S :=
-  bpPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke))
-    (bpAccount V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) sys) portA portB outA errA outB errB
 
 def bzFinish (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
@@ -296,10 +239,16 @@ def bzTurn (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
           (bdDrain V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32)
           (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) (btStatus V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) portA portB outA errA outB errB) sys state) state c r o n) state c r o n)
 
+# A data request with its port property left open, so a caller can give the
+# facts that imply it. At BSPort this is BSDataAt.
+def BSDataOver (V S : Type1) (pre : S -> S -> Prop) (same : V -> V -> Prop) (watch who base : V)
+    (load io : TAction V S) (port : Prop) : Prop :=
+  forall (Z : Prop), (BSKnown V S pre base load -> port -> (PortNot (same who watch) -> BSGlobal V S pre io) -> Z) -> Z
+
 # The burst premises left once its three state words are read from memory.
-# Seeding, both side pumps and both data requests are still assumed.
-def BVBurstRest (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V)
-    (pump : V -> TAction V S) (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+# Seeding, both side pumps and both data requests are still premises here.
+def BVRestOver (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V)
+    (side : V -> Prop) (port : V -> V -> Prop) (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
     (state cpu run cmd left right watch p i : V) (same less : V -> V -> Prop)
     (own peer : S -> S -> Prop) : Prop :=
   let z := lit bsZero;
@@ -312,7 +261,14 @@ def BVBurstRest (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S ->
   let pre := ready p i;
   let active := fun (who : V) (T : Prop) => same p one -> BSIdent V who i -> PortNot (less one who) -> T;
   let outside := forall (T : Prop), (less cmd low -> T) -> (less high cmd -> T) -> T;
-  let send := fun (who addr field : V) => BSDataAt V S (meta p i) own peer same watch who addr
-    (get state field) (data who addr cmd);
-  let side := fun (who : V) => BSPort V S (meta p i) own peer same watch who (pump who);
+  let send := fun (who addr field : V) => BSDataOver V S (BSLive S (meta p i) own) same watch who addr
+    (get state field) (data who addr cmd) (port who addr);
   forall (Z : Prop), ((same p z -> same cmd (lit 0xf2000000) -> BSRun V S pre (BSSeeded V S same one ready own i) (seed cpu run)) -> (forall (who : V), active who (side z)) -> (forall (who : V), active who (side one)) -> (forall (who : V), active who (outside -> same who z -> send who left (lit bsSixteen))) -> (forall (who : V), active who (outside -> PortNot (same who z) -> send who right (lit bsRight))) -> Z) -> Z
+
+def BVBurstRest (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V)
+    (pump : V -> TAction V S) (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+    (state cpu run cmd left right watch p i : V) (same less : V -> V -> Prop)
+    (own peer : S -> S -> Prop) : Prop :=
+  BVRestOver V S lit plus view (fun (who : V) => BSPort V S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state) p i) own peer same watch who (pump who))
+    (fun (who addr : V) => BSPort V S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state) p i) own peer same watch who (data who addr cmd))
+    data seed state cpu run cmd left right watch p i same less own peer
