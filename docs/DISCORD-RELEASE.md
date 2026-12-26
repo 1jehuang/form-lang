@@ -1,4 +1,24 @@
-# Form kit announcements
+# Form and Form Kernel updates
+
+Publish the notes once, in a public [GitHub release](https://github.com/1jehuang/form-lang/releases). The Discord announcement and [Form updates](https://jcode.sh/form-lang/updates) use the same tag and opening block. The site also shows recent source changes. **A commit or tag push alone never sends a Discord message.**
+
+| Published stable tag | What to publish |
+| --- | --- |
+| `vX.Y.Z` | Form language, tools, proofs and any related kernel work. Upload the nonempty `form-X.Y.Z-linux-x86_64.tar.gz` **before** publishing. Describe kernel changes as source-only, not part of that kit. |
+| `kernel-vX.Y.Z` | An independent Form Kernel source release. No compiler archive is expected. Leave **Set as the latest release** off so this does not replace the kit download. |
+
+Only publish a separate kernel release when there is a separate update. Do not announce one change twice. Drafts and prereleases do not qualify. For a combined update start the release notes like this:
+
+```markdown
+### Highlights
+
+- Form: inspect the instructions behind a proof with `--model`.
+- Form Kernel (source): compare the work report with the linked code.
+
+### Installation
+```
+
+Use one to four short, single-line `- ` bullets, then a blank line before setup. Alternatively start with a short plain paragraph. The sender uses its first two sentences. Keep links, mentions, file paths and installation commands out of this opening. Each bullet or the combined prose opening must fit in 340 characters. Form 0.7.0 has a one-time introduction, example and source-only kernel note.
 
 Preview the current public description from the repository root:
 
@@ -6,13 +26,15 @@ Preview the current public description from the repository root:
 python3 scripts/post_discord_release.py --tag v0.7.0 --dry-run
 ```
 
-Preview is the default. It uses one anonymous GitHub API GET, needs no webhook or token, ignores delivery state and never writes. Check the wording before dispatch. Start release notes with a short plain paragraph, then a blank line before setup or notes. The message uses up to two opening sentences. For 0.7.0 it introduces Form, uses the first sentence and shows `--model`. Keep links, mentions and installation commands out of the opening. Unsafe or overly long openings can block delivery.
+Preview is the default. It uses one anonymous GitHub API GET, needs no webhook or token, ignores delivery state and never writes. Check the wording before dispatch.
 
 ## Operator contract
 
 Only the public, nonfork `1jehuang/form-lang` repository with `master` as default branch is supported. Protect master and restrict workflow edits and publishing to trusted maintainers. The workflow checks out master, not code from the release tag. It tests before exposing the webhook to the sender. The only external secret is `DISCORD_RELEASE_WEBHOOK`, a dedicated HTTPS discord.com webhook URL without query or fragment. Never put it in a command, release, issue or log. The message overrides the webhook name with `Form`, keeps its avatar and disables mentions and automatic embeds. The workflow token needs contents write for release body markers.
 
-Only `release.published` and manual dispatch are wired. A tag push alone does nothing. The API must show a published stable `vX.Y.Z` release with a nonempty uploaded `form-X.Y.Z-linux-x86_64.tar.gz`. Publish after uploading assets. For an existing release or a publication without a follow-up event, select **Announce Form kit on Discord** in Actions, choose **master** and supply the exact tag. **Dispatch is live**, not a preview. Do not run the sender outside this serialized workflow. Do not edit, delete or recreate the release while announcing. Keep markers intact across future notes edits.
+`release.published` sends automatically. For an existing release or a publication made by `GITHUB_TOKEN` that produces no follow-up event, select **Announce Form updates on Discord** in Actions, choose **master** and supply the exact tag. Manual runs preview by default. Only check **Post to Discord** (`send=true`) for a live delivery after confirming it was not already posted. Never run the sender live outside the serialized workflow. Do not edit, delete or recreate the release while announcing. Keep markers intact across future notes edits.
+
+The site refreshes from public releases independently of Discord. The link ends in the exact release tag, for example `/form-lang/updates#v0.7.0`. If the site has not refreshed, check its changelog and deployment runs. Do not resend to Discord to refresh the site.
 
 ## Recovery
 

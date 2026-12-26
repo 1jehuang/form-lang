@@ -1,4 +1,4 @@
-"""Preview a public Form kit announcement, or deliver from the serialized workflow."""
+"""Preview a public Form or Form Kernel release, or deliver from the serialized workflow."""
 import argparse
 import http.client
 import json
@@ -11,7 +11,7 @@ import sys
 REPO = '1jehuang/form-lang'
 BASE = f'/repos/{REPO}/releases'
 VERSION = r'(?:0|[1-9][0-9]*)'
-TAG = rf'v{VERSION}\.{VERSION}\.{VERSION}'
+TAG = rf'(?:kernel-)?v{VERSION}\.{VERSION}\.{VERSION}'
 ID = r'[1-9][0-9]{16,19}'
 PREFIX = 'form-discord-'
 
@@ -47,35 +47,60 @@ def fetch(tag, expected_id=None, token=None):
     # Anonymous lookup also rejects releases visible only to the workflow token.
     path = f'{BASE}/{expected_id}' if token else f'{BASE}/tags/{tag}'
     r = request('api.github.com', 'GET', path, token=token)
-    kit = f'form-{tag[1:]}-linux-x86_64.tar.gz'
     if not (r.get('tag_name') == tag and r.get('html_url') == release_url(tag)
             and r.get('draft') is False and r.get('prerelease') is False
             and r.get('published_at') and type(r.get('id')) is int and r['id'] > 0
             and (expected_id is None or r['id'] == expected_id)
-            and isinstance(r.get('body'), str)
-            and any(a.get('name') == kit and a.get('state') == 'uploaded'
-                    and a.get('size', 0) > 0 for a in r.get('assets', []))):
-        raise Stop('Not the expected public stable Form kit.')
+            and isinstance(r.get('body'), str)):
+        raise Stop('Not the expected public stable release.')
+    # Kernel releases describe the tagged source, never a compiler download.
+    if not tag.startswith('kernel-v'):
+        kit = f'form-{tag[1:]}-linux-x86_64.tar.gz'
+        if not any(a.get('name') == kit and a.get('state') == 'uploaded'
+                   and a.get('size', 0) > 0 for a in r.get('assets', [])):
+            raise Stop('Missing the expected public Form kit.')
     return r
 
 
-def message(tag, body):
-    # Use at most two opening sentences. Never fall through to the install section.
-    paragraph = re.split(r'\n\s*\n|\n(?=[#>*-]|```|<!--)', body.strip(), maxsplit=1)[0]
-    sentences = re.split(r'(?<=[.!?])\s+', ' '.join(paragraph.split()))
-    opening = ' '.join(sentences[:1 if tag == 'v0.7.0' else 2])
-    if (not opening or len(opening) > 340 or opening.count('`') % 2
+def reviewed(text):
+    if (not text or len(text) > 340 or text.count('`') % 2
             or re.search(r'[@<>\[\]#]|://|\w+\.[a-z]{2,}\b|```|[—–]|\s-+\s|'
                          r'^(?:[-*]|install|download|sha256|curl|wget|tar )|[\x00-\x1f]',
-                         opening, re.I)):
-        raise Stop('Review the opening description before announcing.')
+                         text, re.I)):
+        raise Stop('Review the release description before announcing.')
+    return text
+
+
+def description(tag, body):
+    # Only the opening block can be shared. Never scan later install instructions,
+    # examples, or delivery comments for plausible-looking highlights.
+    body = body.strip().replace('\r\n', '\n')
+    if body.startswith('### Highlights\n'):
+        block = re.split(r'\n\s*\n', body.split('\n', 1)[1].lstrip(), maxsplit=1)[0]
+        lines = block.splitlines()
+        if not 1 <= len(lines) <= 4 or not all(line.startswith('- ') for line in lines):
+            raise Stop('Expected one to four short highlight bullets.')
+        return '\n'.join('- ' + reviewed(line[2:].strip()) for line in lines)
+    paragraph = re.split(r'\n\s*\n|\n(?=[#>*-]|```|<!--)', body, maxsplit=1)[0]
+    sentences = re.split(r'(?<=[.!?])\s+', ' '.join(paragraph.split()))
+    return reviewed(' '.join(sentences[:1 if tag == 'v0.7.0' else 2]))
+
+
+def message(tag, body):
+    opening = description(tag, body)
     title = f'**Form {tag[1:]} is here!**'
-    if tag == 'v0.7.0':
+    if tag.startswith('kernel-v'):
+        title = f'**Form Kernel {tag.removeprefix("kernel-v")}** (source release)'
+    elif tag == 'v0.7.0':
         title = '**Meet Form**, an experimental systems language for code and proofs.'
         opening += ('\n\nTry `./form --model FormLang/ResultSum.form` to see one '
-                    'instruction and the four words that encode it.')
-    content = (f'{title}\n\n{opening}\n\n[Form updates](https://jcode.sh/form-lang/updates)'
+                    'instruction and the four words that encode it.\n\n'
+                    'In the full source checkout, **Form Kernel** checks its work report '
+                    'against the linked machine code.')
+    content = (f'{title}\n\n{opening}\n\n[Form updates](https://jcode.sh/form-lang/updates#{tag})'
                f' · [Release {tag}]({release_url(tag)})')
+    if len(content.encode('utf-16-le')) > 2 * 2000:
+        raise Stop('Shorten the release highlights before announcing.')
     return {'content': content, 'username': 'Form', 'allowed_mentions': {'parse': []},
             'flags': 4}  # Suppress automatic link embeds.
 
@@ -88,9 +113,11 @@ def trusted_event(tag):
             and repo['default_branch'] == 'master'):
         if (os.getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch'
                 and os.getenv('GITHUB_REF') == 'refs/heads/master'
+                and event['inputs'].get('send') == 'true'
                 and event['inputs']['tag'] == tag):
             return None
-        if os.getenv('GITHUB_EVENT_NAME') == 'release' and event['action'] == 'published':
+        if (os.getenv('GITHUB_EVENT_NAME') == 'release' and event['action'] == 'published'
+                and os.getenv('GITHUB_REF') == 'refs/tags/' + tag):
             r = event['release']
             if (r['draft'] is False and r['prerelease'] is False and r['tag_name'] == tag
                     and type(r['id']) is int):
@@ -106,7 +133,7 @@ def mark(tag, rid, body, token):
 
 def run(tag, send):
     if not re.fullmatch(TAG, tag) or len(tag) > 64:
-        raise Stop('Expected a stable vX.Y.Z tag.')
+        raise Stop('Expected a stable vX.Y.Z or kernel-vX.Y.Z tag.')
     release = fetch(tag, trusted_event(tag) if send else None)
     body, rid = release['body'], release['id']
     if not send:
