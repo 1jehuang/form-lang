@@ -167,7 +167,7 @@ class Admission(unittest.TestCase):
              '(release owner (fun', '(release one (fun', 'bankRetireOwnBit'),
             # Swap both records. Dropping one would fail the flow's inputs first.
             ('BankVolume', 's = addr bankVolumeB\ngoto close\nfirst:\ns = addr bankVolumeA\nclose:',
-             's = addr bankVolumeA\ngoto close\nfirst:\ns = addr bankVolumeB\nclose:', 'BankVolumeFlow',
+             's = addr bankVolumeA\ngoto close\nfirst:\ns = addr bankVolumeB\nclose:', 'VaultCloseFlow',
              '(volClose bankVolumeA (fun (rc : V) => ret rc))\n    (eq owner (lit 0x1) (volClose bankVolumeB',
              '(volClose bankVolumeB (fun (rc : V) => ret rc))\n    (eq owner (lit 0x1) (volClose bankVolumeA',
              'bankVolumeRelease'),
@@ -384,9 +384,41 @@ class Admission(unittest.TestCase):
                     run(src, self.compiler, '--check', module,
                         bad=f'declaration {law} failed type checking')
 
+    def test_release_step_rejects_changed_plans(self):
+        close = '(runSys dir z z z (lit 0x3) (fun (rc : V) => ret z))'
+        for old, new, law in [
+            ('(write64 s (lit 0x8) z', '(write64 s (lit 0x10) z', 'bankClosePair'),
+            (close, close.replace('0x3', '0x4'), 'bankClosePair'),
+            (close, close.replace('ret z', 'ret dir'), 'bankClosePair'),
+            ('eq owner (lit 0x0) (volClose bankVolumeA', 'eq owner (lit 0x0) (volClose bankVolumeB', 'bankReleasePair'),
+        ]:
+            with self.subTest(mutation=new):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / 'VaultCloseFlow.form', old, new)
+                run(src, self.compiler, '--check', 'VaultCloseFlow.form')
+                run(src, self.compiler, '--check', 'BankTurnState.form',
+                    bad=f'declaration {law} failed type checking')
+
+    def test_status_step_rejects_changed_plans(self):
+        for old, new, law in [
+            ('(ret z) (ret (lit 0x1))', '(ret a) (ret (lit 0x1))', 'bankInfoPair'),
+            ('eq fault z pending bad)', 'eq fault z pending (ret fault))', 'bankInfoPair'),
+            ('read64 out (lit 0x10)', 'read64 out (lit 0x18)', 'bankInfoPair'),
+            ('(info a ao ae ret) (info b', '(info b bo be ret) (info b', 'bankStatusPair'),
+            ('(info b bo be ret) (ret (lit 0x2))', '(info b bo be ret) (info a ao ae ret)', 'bankStatusPair'),
+        ]:
+            with self.subTest(mutation=new):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / 'PortStatusFlow.form', old, new)
+                run(src, self.compiler, '--check', 'PortStatusFlow.form')
+                run(src, self.compiler, '--check', 'BankTurnState.form',
+                    bad=f'declaration {law} failed type checking')
+
     def quote(self, edits=(), symbols=None, lengths=None, *, bad=None):
         root = self.fresh()
-        for name in ('BankImage', 'BankMailbox', 'BankCapacity', 'TenantTransferFlow', 'BinNatLeaf', 'Native',
+        for name in ('BankImage', 'BankMailbox', 'BankCapacity', 'TenantTransferFlow', 'Words', 'BinNatLeaf', 'Native',
                      'TsoLogic', 'Equality'):
             shutil.copyfile(self.src / (name + '.form'), root / (name + '.form'))
         inputs = []

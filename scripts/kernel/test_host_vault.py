@@ -83,7 +83,7 @@ class VaultAdmission(unittest.TestCase):
             root = Path(tmp)
             profile = stage_host(root)
             frame = root / 'frame'
-            inputs = {n: (root / n).read_text() for n in ('Vault.form', 'VaultFlow.form')}
+            inputs = {n: (root / n).read_text() for n in ('Vault.form', 'VaultFlow.form', 'VaultCloseFlow.form')}
 
             def check():
                 return subprocess.run([FORM, '--proof-frame', '--architecture', architecture(profile),
@@ -142,7 +142,10 @@ class VaultAdmission(unittest.TestCase):
                     profile.write_text(original)
                     if not plan:
                         decl = 'ArchFlow_' + decl
-                    for name, pair in [('Vault.form', (old, new)), ('VaultFlow.form', plan)]:
+                    flow = 'VaultCloseFlow.form' if decl == 'VaultCloseChecked' else 'VaultFlow.form'
+                    for name, text in inputs.items():
+                        (root / name).write_text(text)
+                    for name, pair in [('Vault.form', (old, new)), (flow, plan)]:
                         body = inputs[name]
                         prefix = ''
                         if decl == 'VaultStageChecked':

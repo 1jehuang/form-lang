@@ -125,8 +125,10 @@ and its status still reports that bank’s failure. The retired bank’s old ima
 and staging files stay open, unreachable, until the old launch exits.
 [VaultClose](../scripts/kernel/VaultClose.form) proves the order and
 [BankVolumeLaw](../scripts/kernel/tenant/BankVolumeLaw.form) that only the
-retiring owner’s record is touched. That the rest of the scheduler’s state
-survives this call is a premise of the turn proofs. See
+retiring owner’s record is touched.
+[BankReleaseState](../scripts/kernel/tenant/BankReleaseState.form) proves that
+the scheduler’s state survives the release, given that the volume records do
+not overlap that state and that the host’s close call leaves it alone. See
 [test_bank_reopen.py](../scripts/kernel/tenant/test_bank_reopen.py),
 [test_bank_volume.py](../scripts/kernel/tenant/test_bank_volume.py) and, with
 real Jcode workers, [test_bank_home.py](../scripts/kernel/tenant/test_bank_home.py).

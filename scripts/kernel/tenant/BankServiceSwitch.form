@@ -72,6 +72,59 @@ theorem bankResetPair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
   bsLoad V S pend post (get state (lit bsSixteen)) ram (fun (m : V) => tThen V S (point cpu m code) (check one (build m)))
     (fun (m : V) => bwGate V S same eq split pend own pointed one one z (point cpu m code) (build m) after never (first m) (buildOk m))
 
+# Install one bank's segments, then publish its number.
+def bwInstall (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (put : V -> V -> V -> TAction V S)
+    (segments : V -> V -> V -> V -> TAction V S) (state regs cpu old fresh next : V) : TAction V S :=
+  tThen V S (segments cpu regs old fresh) (fun (rc : V) => eq rc (lit bsZero) (tThen V S (put state (lit bsEight) next) (fun (ignored : V) => tPure V S (lit bsOne))) (tPure V S (lit bsZero)))
+
+def bwArm (V S : Type1) (lit : W64 -> V) (eq : TBranch V S)
+    (get : V -> V -> TAction V S) (put : V -> V -> V -> TAction V S)
+    (replace segments : V -> V -> V -> V -> TAction V S) (state regs cpu vm limit top slot old fresh next : V) : TAction V S :=
+  tThen V S (get state slot) (fun (ram : V) => tThen V S (replace vm ram limit top)
+    (fun (rc : V) => eq rc (lit bsOne) (bwInstall V S lit eq put segments state regs cpu old fresh next) (tPure V S (lit bsZero))))
+
+def bwSecond (V S : Type1) (lit : W64 -> V) (eq : TBranch V S)
+    (get : V -> V -> TAction V S) (put : V -> V -> V -> TAction V S)
+    (replace segments : V -> V -> V -> V -> TAction V S) (state regs segA segB cpu owner vm limit top : V) : TAction V S :=
+  eq owner (lit bsOne) (bwArm V S lit eq get put replace segments state regs cpu vm limit top (lit bsSixteen) segB segA (lit bsZero)) (tPure V S (lit bsZero))
+
+def bwChoose (V S : Type1) (lit : W64 -> V) (eq : TBranch V S)
+    (get : V -> V -> TAction V S) (put : V -> V -> V -> TAction V S)
+    (replace segments : V -> V -> V -> V -> TAction V S) (state regs segA segB cpu owner vm limit top : V) : TAction V S :=
+  eq owner (lit bsZero) (bwArm V S lit eq get put replace segments state regs cpu vm limit top (lit bsRight) segA segB (lit bsOne))
+    (bwSecond V S lit eq get put replace segments state regs segA segB cpu owner vm limit top)
+
+def bwLoad (V S : Type1) (lit : W64 -> V) (eq : TBranch V S)
+    (get : V -> V -> TAction V S) (put : V -> V -> V -> TAction V S)
+    (replace segments : V -> V -> V -> V -> TAction V S) (state regs segA segB cpu owner : V) : TAction V S :=
+  tThen V S (get state (lit bwVm)) (fun (vm : V) => tThen V S (get state (lit bwLimit)) (fun (limit : V) =>
+    tThen V S (get state (lit bwTop)) (bwChoose V S lit eq get put replace segments state regs segA segB cpu owner vm limit)))
+
+theorem bwArmPair (V S : Type1) (lit : W64 -> V) (eq : TBranch V S)
+    (get : V -> V -> TAction V S) (put : V -> V -> V -> TAction V S)
+    (replace segments : V -> V -> V -> V -> TAction V S) (state regs cpu : V)
+    (same : V -> V -> Prop) (own stopped mapped loaded pend : S -> S -> Prop)
+    (split : BSTest V S same eq) (kept : forall (s t : S), pend s t -> own s t) (never : PortNot (same (lit bsZero) (lit bsOne)))
+    (words : forall (off : V), BSRead V S stopped (get state off))
+    (map : forall (vm ram limit top : V), BWStage V S same (lit bsOne) own mapped (replace vm ram limit top) stopped)
+    (vm limit top slot old fresh next : V)
+    (segs : BWStage V S same (lit bsZero) own loaded (segments cpu regs old fresh) mapped)
+    (store : BSSilent V S loaded pend (put state (lit bsEight) next)) :
+    BSRun V S stopped (BRStage V S same (lit bsOne) own pend) (bwArm V S lit eq get put replace segments state regs cpu vm limit top slot old fresh next) :=
+  bsLoad V S stopped (BRStage V S same (lit bsOne) own pend) (get state slot) (words slot)
+    (fun (ram : V) => tThen V S (replace vm ram limit top)
+      (fun (rc : V) => eq rc (lit bsOne) (bwInstall V S lit eq put segments state regs cpu old fresh next) (tPure V S (lit bsZero))))
+    (fun (ram : V) => bwGate V S same eq split stopped own mapped (lit bsOne) (lit bsOne) (lit bsZero) (replace vm ram limit top)
+      (bwInstall V S lit eq put segments state regs cpu old fresh next) pend never (map vm ram limit top)
+      (bwGate V S same eq split mapped own loaded (lit bsZero) (lit bsOne) (lit bsZero) (segments cpu regs old fresh) (tThen V S (put state (lit bsEight) next) (fun (ignored : V) => tPure V S (lit bsOne))) pend never segs
+        (bsIgnore V S loaded pend (BRStage V S same (lit bsOne) own pend) (put state (lit bsEight) next) store (tPure V S (lit bsOne)) (bwDone V S same (lit bsOne) own pend kept))))
+
+theorem bwRefuse (V S : Type1) (same : V -> V -> Prop) (z one : V) (own stopped pend : S -> S -> Prop)
+    (keep : forall (s t : S), stopped s t -> own s t) (never : PortNot (same z one)) :
+    BSRun V S stopped (BRStage V S same one own pend) (tPure V S z) :=
+  bsPure V S stopped (BRStage V S same one own pend) z (fun (s t : S) (h : stopped s t) =>
+    bsAnd (own s t) (same z one -> pend s t) (keep s t h) (fun (e : same z one) => never e (pend s t)))
+
 theorem bankExchangePair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 : TLoad V S)
     (get : V -> V -> TAction V S) (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
@@ -93,50 +146,21 @@ theorem bankExchangePair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
         quot rem read8 read16 read32 (bsGet V S get) write8 write16 write32 (bsPut V S put)
         (fun (c r g : V) => tThen V S (stop c r g)) (fun (a b c d : V) => tThen V S (replace a b c d))
         (fun (a b c d : V) => tThen V S (segments a b c d)) state regs segA segB cpu run owner) :=
-  let R := TAction V S;
-  let z := lit bsZero;
-  let one := lit bsOne;
-  let ret := tPure V S;
-  let post := BRStage V S same one own pend;
-  let check := fun (n : V) (k : R) (rc : V) => eq rc n k (ret z);
-  let done := bwDone V S same one own pend kept;
-  let publish := fun (next : V) => tThen V S (put state (lit bsEight) next) (fun (ignored : V) => ret one);
-  let arm := fun (vm limit top slot old fresh next : V) => tThen V S (get state slot) (fun (ram : V) =>
-    tThen V S (replace vm ram limit top) (check one (tThen V S (segments cpu regs old fresh) (check z (publish next)))));
-  let armOk := fun (vm limit top slot old fresh next : V)
-      (segs : BWStage V S same z own loaded (segments cpu regs old fresh) mapped)
-      (store : BSSilent V S loaded pend (put state (lit bsEight) next)) =>
-    let shown := bsIgnore V S loaded pend post (put state (lit bsEight) next) store (ret one) done;
-    let install := tThen V S (segments cpu regs old fresh) (check z (publish next));
-    let installOk := bwGate V S same eq split mapped own loaded z one z (segments cpu regs old fresh) (publish next) pend never segs shown;
-    bsLoad V S stopped post (get state slot) (words slot)
-      (fun (ram : V) => tThen V S (replace vm ram limit top) (check one install))
-      (fun (ram : V) => bwGate V S same eq split stopped own mapped one one z (replace vm ram limit top) install pend never
-        (map vm ram limit top) installOk);
-  let refuse := bsPure V S stopped post z (fun (s t : S) (h : stopped s t) =>
-    bsAnd (own s t) (same z one -> pend s t) (keep s t h) (fun (e : same z one) => never e (pend s t)));
-  let left := fun (vm limit top : V) => arm vm limit top (lit bsRight) segA segB one;
-  let right := fun (vm limit top : V) => arm vm limit top (lit bsSixteen) segB segA z;
-  let second := fun (vm limit top : V) => eq owner one (right vm limit top) (ret z);
-  let choose := fun (vm limit top : V) => eq owner z (left vm limit top) (second vm limit top);
-  let branch := bsBranch V S same eq split stopped post;
-  let chooseOk := fun (vm limit top : V) => branch owner z (left vm limit top) (second vm limit top) (left vm limit top) (second vm limit top)
-    (fun (yes : same owner z) => armOk vm limit top (lit bsRight) segA segB one (segsA yes) (toB yes))
-    (fun (no : PortNot (same owner z)) => branch owner one (right vm limit top) (ret z) (right vm limit top) (ret z)
-      (fun (yes : same owner one) => armOk vm limit top (lit bsSixteen) segB segA z (segsB yes) (toA yes))
-      (fun (none : PortNot (same owner one)) => refuse));
-  let tops := fun (vm limit : V) => tThen V S (get state (lit bwTop)) (choose vm limit);
-  let limits := fun (vm : V) => tThen V S (get state (lit bwLimit)) (tops vm);
-  let load := tThen V S (get state (lit bwVm)) limits;
-  let loadOk := bsLoad V S stopped post (get state (lit bwVm)) (words (lit bwVm)) limits (fun (vm : V) =>
-    bsLoad V S stopped post (get state (lit bwLimit)) (words (lit bwLimit)) (tops vm) (fun (limit : V) =>
-      bsLoad V S stopped post (get state (lit bwTop)) (words (lit bwTop)) (choose vm limit) (chooseOk vm limit)));
-  let gate := check (lit bwRoot) load;
-  let gateOk := bsLoad V S stopped post (get regs (lit bwCr3)) root gate (fun (rc : V) =>
-    branch rc (lit bwRoot) load (ret z) load (ret z) (fun (yes : same rc (lit bwRoot)) => loadOk)
-      (fun (no : PortNot (same rc (lit bwRoot))) => refuse));
-  bwGate V S same eq split pre own stopped one one z (stop cpu run regs) (tThen V S (get regs (lit bwCr3)) gate)
-    pend never halt gateOk
+  bwGate V S same eq split pre own stopped (lit bsOne) (lit bsOne) (lit bsZero) (stop cpu run regs)
+    (tThen V S (get regs (lit bwCr3)) (fun (rc : V) => eq rc (lit bwRoot) (bwLoad V S lit eq get put replace segments state regs segA segB cpu owner) (tPure V S (lit bsZero)))) pend never halt
+    (bsLoad V S stopped (BRStage V S same (lit bsOne) own pend) (get regs (lit bwCr3)) root (fun (rc : V) => eq rc (lit bwRoot) (bwLoad V S lit eq get put replace segments state regs segA segB cpu owner) (tPure V S (lit bsZero))) (fun (rc : V) =>
+      bsBranch V S same eq split stopped (BRStage V S same (lit bsOne) own pend) rc (lit bwRoot) (bwLoad V S lit eq get put replace segments state regs segA segB cpu owner) (tPure V S (lit bsZero)) (bwLoad V S lit eq get put replace segments state regs segA segB cpu owner) (tPure V S (lit bsZero))
+        (fun (yes : same rc (lit bwRoot)) => bsLoad V S stopped (BRStage V S same (lit bsOne) own pend) (get state (lit bwVm)) (words (lit bwVm))
+          (fun (vm : V) => tThen V S (get state (lit bwLimit)) (fun (limit : V) => tThen V S (get state (lit bwTop)) (bwChoose V S lit eq get put replace segments state regs segA segB cpu owner vm limit))) (fun (vm : V) =>
+          bsLoad V S stopped (BRStage V S same (lit bsOne) own pend) (get state (lit bwLimit)) (words (lit bwLimit))
+            (fun (limit : V) => tThen V S (get state (lit bwTop)) (bwChoose V S lit eq get put replace segments state regs segA segB cpu owner vm limit)) (fun (limit : V) =>
+            bsLoad V S stopped (BRStage V S same (lit bsOne) own pend) (get state (lit bwTop)) (words (lit bwTop)) (bwChoose V S lit eq get put replace segments state regs segA segB cpu owner vm limit) (fun (top : V) =>
+              bsBranch V S same eq split stopped (BRStage V S same (lit bsOne) own pend) owner (lit bsZero) (bwArm V S lit eq get put replace segments state regs cpu vm limit top (lit bsRight) segA segB (lit bsOne)) (bwSecond V S lit eq get put replace segments state regs segA segB cpu owner vm limit top) (bwArm V S lit eq get put replace segments state regs cpu vm limit top (lit bsRight) segA segB (lit bsOne)) (bwSecond V S lit eq get put replace segments state regs segA segB cpu owner vm limit top)
+                (fun (a : same owner (lit bsZero)) => (bwArmPair V S lit eq get put replace segments state regs cpu same own stopped mapped loaded pend split kept never words map vm limit top (lit bsRight) segA segB (lit bsOne) (segsA a) (toB a)))
+                (fun (na : PortNot (same owner (lit bsZero))) => bsBranch V S same eq split stopped (BRStage V S same (lit bsOne) own pend) owner (lit bsOne) (bwArm V S lit eq get put replace segments state regs cpu vm limit top (lit bsSixteen) segB segA (lit bsZero)) (tPure V S (lit bsZero)) (bwArm V S lit eq get put replace segments state regs cpu vm limit top (lit bsSixteen) segB segA (lit bsZero)) (tPure V S (lit bsZero))
+                  (fun (b : same owner (lit bsOne)) => (bwArmPair V S lit eq get put replace segments state regs cpu same own stopped mapped loaded pend split kept never words map vm limit top (lit bsSixteen) segB segA (lit bsZero) (segsB b) (toA b)))
+                  (fun (nb : PortNot (same owner (lit bsOne))) => (bwRefuse V S same (lit bsZero) (lit bsOne) own stopped pend keep never)))))))
+        (fun (no : PortNot (same rc (lit bwRoot))) => (bwRefuse V S same (lit bsZero) (lit bsOne) own stopped pend keep never))))
 
 # The actual exchange and reset plans as single actions.
 def bwExchange (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)

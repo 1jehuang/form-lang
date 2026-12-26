@@ -1,0 +1,97 @@
+import BankServiceState
+import BankServicePlan
+import PortStatusFlow
+
+# The status word the scheduler reads is the actual pair of port plans. Both
+# runs read the same one when they agree on the four words of each account.
+def btInfo (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S) (a out err : V) : TAction V S :=
+  Plan_portInfo V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 a out err
+
+def btStatus (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S) (a b ao ae bo be owner : V) : TAction V S :=
+  Plan_portStatus V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (fun (x y z : V) => tThen V S (btInfo V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 x y z)) a b ao ae bo be owner
+
+# The phase, fault and two queue lengths of one account.
+def BTPublic (V S : Type1) (lit : W64 -> V) (get64 : V -> V -> TAction V S) (pre : S -> S -> Prop) (a out err : V) : Prop :=
+  forall (Z : Prop), (BSRead V S pre (get64 a (lit 0x0)) -> BSRead V S pre (get64 a (lit 0x10)) ->
+    BSRead V S pre (get64 out (lit 0x10)) -> BSRead V S pre (get64 err (lit 0x10)) -> Z) -> Z
+
+def btTest (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (bor : V -> V -> V) (x y : V) : TAction V S :=
+  eq (bor x y) (lit 0x0) (tPure V S (lit 0x0)) (tPure V S (lit 0x1))
+def btErr (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (bor : V -> V -> V) (get64 : V -> V -> TAction V S) (err x : V) : TAction V S :=
+  tThen V S (get64 err (lit 0x10)) (btTest V S lit eq bor x)
+def btQueues (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (bor : V -> V -> V) (get64 : V -> V -> TAction V S) (out err : V) : TAction V S :=
+  tThen V S (get64 out (lit 0x10)) (btErr V S lit eq bor get64 err)
+def btFault (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (bor : V -> V -> V) (get64 : V -> V -> TAction V S) (out err f : V) : TAction V S :=
+  eq f (lit 0x0) (btQueues V S lit eq bor get64 out err) (tPure V S (lit 0x2))
+def btLive (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (bor : V -> V -> V) (get64 : V -> V -> TAction V S) (a out err : V) : TAction V S :=
+  tThen V S (get64 a (lit 0x10)) (btFault V S lit eq bor get64 out err)
+def btPhase (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (bor : V -> V -> V) (get64 : V -> V -> TAction V S) (a out err p : V) : TAction V S :=
+  eq p (lit 0x0) (tPure V S (lit 0x2)) (btLive V S lit eq bor get64 a out err)
+
+theorem btSame (V S : Type1) (pre : S -> S -> Prop) (v : V) : BSRead V S pre (tPure V S v) :=
+  bsPure V S pre (fun (x : V) => pre) v (fun (a b : S) (h : pre a b) => h)
+
+theorem btPick (V S : Type1) (eq : TBranch V S) (same : V -> V -> Prop) (split : BSTest V S same eq)
+    (pre : S -> S -> Prop) (x n : V) (yes no : TAction V S)
+    (left : same x n -> BSRead V S pre yes) (right : PortNot (same x n) -> BSRead V S pre no) : BSRead V S pre (eq x n yes no) :=
+  bsBranch V S same eq split pre (fun (v : V) => pre) x n yes no yes no left right
+
+theorem bankInfoPair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : TLoad V S) (get64 : V -> V -> TAction V S) (put8 put16 put32 put64 : TStore V S)
+    (same : V -> V -> Prop) (split : BSTest V S same eq) (pre : S -> S -> Prop) (a out err : V)
+    (public : BTPublic V S lit get64 pre a out err) :
+    BSRead V S pre (btInfo V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 put64 a out err) :=
+  public (BSRead V S pre (tThen V S (get64 a (lit 0x0)) (btPhase V S lit eq bor get64 a out err)))
+    (fun (phase : BSRead V S pre (get64 a (lit 0x0))) (fault : BSRead V S pre (get64 a (lit 0x10)))
+      (used : BSRead V S pre (get64 out (lit 0x10))) (left : BSRead V S pre (get64 err (lit 0x10))) =>
+      bsLoad V S pre (fun (v : V) => pre) (get64 a (lit 0x0)) phase (btPhase V S lit eq bor get64 a out err) (fun (p : V) =>
+        btPick V S eq same split pre p (lit 0x0) (tPure V S (lit 0x2)) (btLive V S lit eq bor get64 a out err)
+          (fun (h : same p (lit 0x0)) => btSame V S pre (lit 0x2))
+          (fun (h : PortNot (same p (lit 0x0))) =>
+            bsLoad V S pre (fun (v : V) => pre) (get64 a (lit 0x10)) fault (btFault V S lit eq bor get64 out err) (fun (f : V) =>
+              btPick V S eq same split pre f (lit 0x0) (btQueues V S lit eq bor get64 out err) (tPure V S (lit 0x2))
+                (fun (g : same f (lit 0x0)) =>
+                  bsLoad V S pre (fun (v : V) => pre) (get64 out (lit 0x10)) used (btErr V S lit eq bor get64 err) (fun (x : V) =>
+                    bsLoad V S pre (fun (v : V) => pre) (get64 err (lit 0x10)) left (btTest V S lit eq bor x) (fun (y : V) =>
+                      btPick V S eq same split pre (bor x y) (lit 0x0) (tPure V S (lit 0x0)) (tPure V S (lit 0x1))
+                        (fun (e : same (bor x y) (lit 0x0)) => btSame V S pre (lit 0x0))
+                        (fun (e : PortNot (same (bor x y) (lit 0x0))) => btSame V S pre (lit 0x1)))))
+                (fun (g : PortNot (same f (lit 0x0))) => btSame V S pre (lit 0x2))))))
+
+def btGo (V S : Type1) (act : TAction V S) : TAction V S := tThen V S act (tPure V S)
+
+theorem btThen (V S : Type1) (pre : S -> S -> Prop) (act : TAction V S) (h : BSRead V S pre act) : BSRead V S pre (btGo V S act) :=
+  bsLoad V S pre (fun (v : V) => pre) act h (tPure V S) (fun (rc : V) => btSame V S pre rc)
+
+theorem bankStatusPair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : TLoad V S) (get64 : V -> V -> TAction V S) (put8 put16 put32 put64 : TStore V S)
+    (same : V -> V -> Prop) (split : BSTest V S same eq) (pre : S -> S -> Prop) (a b ao ae bo be owner : V)
+    (first : same owner (lit 0x0) -> BTPublic V S lit get64 pre a ao ae)
+    (second : same owner (lit 0x1) -> BTPublic V S lit get64 pre b bo be) :
+    BSRead V S pre (btStatus V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 put64 a b ao ae bo be owner) :=
+  let info := btInfo V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 put64;
+  let pair := bankInfoPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 same split pre;
+  btPick V S eq same split pre owner (lit 0x0) (btGo V S (info a ao ae)) (eq owner (lit 0x1) (btGo V S (info b bo be)) (tPure V S (lit 0x2)))
+    (fun (h : same owner (lit 0x0)) => btThen V S pre (info a ao ae) (pair a ao ae (first h)))
+    (fun (h : PortNot (same owner (lit 0x0))) => btPick V S eq same split pre owner (lit 0x1) (btGo V S (info b bo be)) (tPure V S (lit 0x2))
+      (fun (g : same owner (lit 0x1)) => btThen V S pre (info b bo be) (pair b bo be (second g)))
+      (fun (g : PortNot (same owner (lit 0x1))) => btSame V S pre (lit 0x2)))
+
+# Agreement on the words themselves gives the four reads.
+theorem bankPublicWords (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (pre : S -> S -> Prop) (a out err : V)
+    (phase : forall (s t : S), pre s t -> BSIdent V (view s (plus a (lit 0x0))) (view t (plus a (lit 0x0))))
+    (fault : forall (s t : S), pre s t -> BSIdent V (view s (plus a (lit 0x10))) (view t (plus a (lit 0x10))))
+    (used : forall (s t : S), pre s t -> BSIdent V (view s (plus out (lit 0x10))) (view t (plus out (lit 0x10))))
+    (left : forall (s t : S), pre s t -> BSIdent V (view s (plus err (lit 0x10))) (view t (plus err (lit 0x10)))) :
+    BTPublic V S lit (bxGet V S plus view) pre a out err :=
+  fun (Z : Prop) (use : BSRead V S pre (bxGet V S plus view a (lit 0x0)) -> BSRead V S pre (bxGet V S plus view a (lit 0x10)) ->
+    BSRead V S pre (bxGet V S plus view out (lit 0x10)) -> BSRead V S pre (bxGet V S plus view err (lit 0x10)) -> Z) =>
+    use (bxRead V S plus view pre a (lit 0x0) phase) (bxRead V S plus view pre a (lit 0x10) fault)
+      (bxRead V S plus view pre out (lit 0x10) used) (bxRead V S plus view pre err (lit 0x10) left)

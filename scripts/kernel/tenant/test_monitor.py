@@ -104,7 +104,7 @@ class Monitor(unittest.TestCase):
         self.assertEqual(subprocess.run([self.binary, '20'], timeout=3).returncode, 64)
 
     def test_laws_reject_unsafe_plans(self):
-        for src in HERE.glob('Tenant*.form'):
+        for src in [*HERE.glob('Tenant*.form'), HERE.parent / 'Words.form']:
             shutil.copyfile(src, self.out / src.name)
         cases = [('TenantRunFlow', 'turn (lit 0x5) (lit 0x8)', 'turn (lit 0x5) (lit 0x4)'),
                  ('TenantRunFlow', 'outB d (fun', 'outA d (fun'),

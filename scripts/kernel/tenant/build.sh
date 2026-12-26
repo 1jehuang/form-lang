@@ -12,18 +12,18 @@ work=$(mktemp -d "$out/.tenant.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/src" "$work/q" "$work/q/machine"
 cp "$root/form" "$work/form"
-cp "$here"/Tenant*.form "$here/quote.awk" "$work/src/"
+cp "$here"/Tenant*.form "$here/quote.awk" "$here/../Words.form" "$work/src/"
 cp "$here"/../machine/{*.form,*.awk,check.sh} "$work/q/machine/"
 cd "$work/src"
 fail() { echo "Form tenant: $*" >&2; exit 1; }
-profile=c0edc883e40193fcc69008766ba3d1d3de4a6ab1f973b9da5d35cb2dcc819260
-contract=63e81aeb92dbbfcc3614e21ca2ac6570d03ca8513461c79508c2a6f25ed11fb1
+profile=918fb143f7e91ed44be91fbe3b62fefd3dbb851e0c48f2e904dacf88f877aa64
+contract=8cc2af252a783dfccb03831b5fe8a66bc5c4e51052e55810f676e2de39155074
 # The byte pin is additional, not an alternative to semantic checking.
 image=91797924e0369f1950171e9ac7bae626938c270e790af110b91a6bb0278658a5
 check_inputs() {
     local compiler proof adapter file gate
     gate=$(sha256sum -- "$root/scripts/kernel/check-model.sh")
-    [[ $gate == 8e2eca4a95bb24e3f540f03b521e09a8a023754ec2b4ee4e31ec48d8082a3343* ]] || fail 'missing or changed work evidence'
+    [[ $gate == 6c74c5ca00d9b543398a06a0379f00658c4bd537f1cd92e523815bc6bc8489a6* ]] || fail 'missing or changed work evidence'
     compiler=$(cd "$work" && sha256sum -- form)
     if ! cmp -s "$root/bootstrap/form.sha256" <(printf '%s\n' "$compiler") &&
        ! cmp -s "$root/bootstrap/form.sha256" <(printf '%s\n' "${compiler%% *}"); then
@@ -38,10 +38,11 @@ check_inputs() {
     for file in Tenant*.form quote.awk; do
         cmp -s "$file" "$here/$file" || fail "$file changed during build"
     done
+    cmp -s Words.form "$here/../Words.form" || fail 'Words.form changed during build'
 }
 check_inputs
 TMPDIR=$work bash "$root/scripts/kernel/check-model.sh" --preflight
-cp -- Tenant*.form ../q/
+cp -- Tenant*.form Words.form ../q/
 modules=(TenantEntry TenantTransfer TenantRun)
 # The whole assembly set, ledger and proof log come from one admission.
 if ! ../form --assembly-set --architecture "2:$profile:$contract ${modules[*]}" TenantEntry.form .. >../Tenant.log 2>&1; then

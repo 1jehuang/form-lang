@@ -1,0 +1,129 @@
+import BankServiceState
+import BankServicePlan
+import VaultCloseFlow
+
+# The scheduler's release step is the actual pair of close plans. One run of
+# it leaves any relation that its two stores and its close call leave alone.
+def bvClose (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (s : V) : TAction V S :=
+  Plan_volClose V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (fun (d a b c n : V) => tThen V S (sys d a b c n)) s
+
+def bvRelease (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (recA recB owner : V) : TAction V S :=
+  Plan_bankVolumeClose V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (fun (s : V) => tThen V S (bvClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys s)) recA recB owner
+
+# What one record needs: both runs hold the same directory number, and the
+# two stores and the close call keep the relation.
+def BVKeeps (V S : Type1) (lit : W64 -> V) (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (pre : S -> S -> Prop) (s : V) : Prop :=
+  forall (Z : Prop), (BSRead V S pre (get64 s (lit 0x8)) ->
+    BSSilent V S pre pre (put64 s (lit 0x0) (lit 0x2)) -> BSSilent V S pre pre (put64 s (lit 0x8) (lit 0x0)) ->
+    (forall (d : V), BSSilent V S pre pre (sys d (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3))) -> Z) -> Z
+
+# The close plan's tails, named so the proof does not copy them.
+def bvLast (V S : Type1) (lit : W64 -> V) (sys : V -> V -> V -> V -> V -> TAction V S) (d : V) : TAction V S :=
+  tThen V S (sys d (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3)) (fun (rc : V) => tPure V S (lit 0x0))
+
+def bvClear (V S : Type1) (lit : W64 -> V) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (s d : V) : TAction V S :=
+  bsPut V S put64 s (lit 0x8) (lit 0x0) (bvLast V S lit sys d)
+
+def bvShut (V S : Type1) (lit : W64 -> V) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (s d : V) : TAction V S :=
+  bsPut V S put64 s (lit 0x0) (lit 0x2) (bvClear V S lit put64 sys s d)
+
+theorem bvSame (V S : Type1) (pre : S -> S -> Prop) (v : V) : BSRead V S pre (tPure V S v) :=
+  bsPure V S pre (fun (x : V) => pre) v (fun (a b : S) (h : pre a b) => h)
+
+theorem bankClosePair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : TLoad V S) (get64 : V -> V -> TAction V S)
+    (put8 put16 put32 : TStore V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (same : V -> V -> Prop) (split : BSTest V S same eq)
+    (pre : S -> S -> Prop) (s : V) (keeps : BVKeeps V S lit get64 put64 sys pre s) :
+    BSRead V S pre (bvClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32
+      (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys s) :=
+  keeps (BSRead V S pre (tThen V S (get64 s (lit 0x8)) (fun (d : V) => eq d (lit 0x0) (tPure V S (lit 0x0)) (bvShut V S lit put64 sys s d))))
+    (fun (dir : BSRead V S pre (get64 s (lit 0x8))) (fence : BSSilent V S pre pre (put64 s (lit 0x0) (lit 0x2)))
+      (forget : BSSilent V S pre pre (put64 s (lit 0x8) (lit 0x0))) (drop : forall (d : V), BSSilent V S pre pre (sys d (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3))) =>
+      bsLoad V S pre (fun (v : V) => pre) (get64 s (lit 0x8)) dir (fun (d : V) => eq d (lit 0x0) (tPure V S (lit 0x0)) (bvShut V S lit put64 sys s d)) (fun (d : V) =>
+        bsBranch V S same eq split pre (fun (v : V) => pre) d (lit 0x0) (tPure V S (lit 0x0)) (bvShut V S lit put64 sys s d) (tPure V S (lit 0x0)) (bvShut V S lit put64 sys s d)
+          (fun (none : same d (lit 0x0)) => bvSame V S pre (lit 0x0))
+          (fun (some : PortNot (same d (lit 0x0))) =>
+            bsIgnore V S pre pre (fun (v : V) => pre) (put64 s (lit 0x0) (lit 0x2)) fence (bvClear V S lit put64 sys s d)
+              (bsIgnore V S pre pre (fun (v : V) => pre) (put64 s (lit 0x8) (lit 0x0)) forget (bvLast V S lit sys d)
+                (bsIgnore V S pre pre (fun (v : V) => pre) (sys d (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3)) (drop d) (tPure V S (lit 0x0)) (bvSame V S pre (lit 0x0)))))))
+
+def bvGo (V S : Type1) (act : TAction V S) : TAction V S := tThen V S act (fun (rc : V) => tPure V S rc)
+
+theorem bvThen (V S : Type1) (pre : S -> S -> Prop) (act : TAction V S) (h : BSRead V S pre act) : BSRead V S pre (bvGo V S act) :=
+  bsLoad V S pre (fun (v : V) => pre) act h (fun (rc : V) => tPure V S rc) (fun (rc : V) => bvSame V S pre rc)
+
+theorem bvPick (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (same : V -> V -> Prop) (split : BSTest V S same eq)
+    (pre : S -> S -> Prop) (owner n : V) (yes no : TAction V S)
+    (left : same owner n -> BSRead V S pre yes) (right : BSRead V S pre no) : BSRead V S pre (eq owner n yes no) :=
+  bsBranch V S same eq split pre (fun (v : V) => pre) owner n yes no yes no left (fun (m : PortNot (same owner n)) => right)
+
+theorem bankReleasePair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : TLoad V S) (get64 : V -> V -> TAction V S)
+    (put8 put16 put32 : TStore V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (same : V -> V -> Prop) (split : BSTest V S same eq)
+    (pre : S -> S -> Prop) (recA recB owner : V)
+    (left : same owner (lit 0x0) -> BVKeeps V S lit get64 put64 sys pre recA)
+    (right : same owner (lit 0x1) -> BVKeeps V S lit get64 put64 sys pre recB) :
+    BSRead V S pre (bvRelease V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32
+      (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys recA recB owner) :=
+  bvPick V S lit eq same split pre owner (lit 0x0) (bvGo V S (bvClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys recA)) (eq owner (lit 0x1) (bvGo V S (bvClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys recB)) (tPure V S (lit 0x0)))
+    (fun (h : same owner (lit 0x0)) => bvThen V S pre (bvClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys recA) (bankClosePair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
+      put8 put16 put32 put64 sys same split pre recA (left h)))
+    (bvPick V S lit eq same split pre owner (lit 0x1) (bvGo V S (bvClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys recB)) (tPure V S (lit 0x0))
+      (fun (h : same owner (lit 0x1)) => bvThen V S pre (bvClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys recB) (bankClosePair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
+      put8 put16 put32 put64 sys same split pre recB (right h)))
+      (bvSame V S pre (lit 0x0)))
+
+# The record's two stored words are not the armed or owner word.
+def BVApart (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (state s : V) : Prop :=
+  forall (off : V), (forall (P : V -> Prop), P (lit 0x0) -> P (lit 0x8) -> P off) -> forall (Z : Prop), (PortNot (BSIdent V (plus s off) (plus state (lit 0x48))) ->
+    PortNot (BSIdent V (plus s off) (plus state (lit bsEight))) -> Z) -> Z
+
+# One store to a record word leaves the armed and owner words alone.
+theorem bankRecordStore (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (law : BXPoke V S view poke) (state : V) (own : S -> S -> Prop) (p i s off v : V)
+    (frame : forall (a b : S), own a b -> own (poke (plus s off) v a) (poke (plus s off) v b))
+    (na : PortNot (BSIdent V (plus s off) (plus state (lit 0x48)))) (no : PortNot (BSIdent V (plus s off) (plus state (lit bsEight)))) :
+    BSSilent V S (BYReady V S lit plus view state own p i) (BYReady V S lit plus view state own p i) (bxPut V S plus poke s off v) :=
+  bxStore V S plus poke (BYReady V S lit plus view state own p i) (BYReady V S lit plus view state own p i) s off v
+    (fun (a b : S) (h : BYReady V S lit plus view state own p i a b) =>
+      h (BYReady V S lit plus view state own p i (poke (plus s off) v a) (poke (plus s off) v b))
+        (fun (m : BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state) p i a b) (o : own a b) =>
+          bsAnd (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state) p i (poke (plus s off) v a) (poke (plus s off) v b))
+            (own (poke (plus s off) v a) (poke (plus s off) v b))
+            (bxField V S view poke law (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state) p i (plus s off) v na no a b m)
+            (frame a b o)))
+
+theorem bankRecordKeeps (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (law : BXPoke V S view poke) (sys : V -> V -> V -> V -> V -> TAction V S) (state : V) (own : S -> S -> Prop) (p i s : V)
+    (apart : BVApart V lit plus state s)
+    (agree : forall (a b : S), BYReady V S lit plus view state own p i a b -> BSIdent V (view a (plus s (lit 0x8))) (view b (plus s (lit 0x8))))
+    (frame : forall (off v : V) (a b : S), own a b -> own (poke (plus s off) v a) (poke (plus s off) v b))
+    (drop : forall (d : V), BSSilent V S (BYReady V S lit plus view state own p i) (BYReady V S lit plus view state own p i)
+      (sys d (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3))) :
+    BVKeeps V S lit (bxGet V S plus view) (bxPut V S plus poke) sys (BYReady V S lit plus view state own p i) s :=
+  fun (Z : Prop) (use : BSRead V S (BYReady V S lit plus view state own p i) (bxGet V S plus view s (lit 0x8)) ->
+    BSSilent V S (BYReady V S lit plus view state own p i) (BYReady V S lit plus view state own p i) (bxPut V S plus poke s (lit 0x0) (lit 0x2)) -> BSSilent V S (BYReady V S lit plus view state own p i) (BYReady V S lit plus view state own p i) (bxPut V S plus poke s (lit 0x8) (lit 0x0)) ->
+    (forall (d : V), BSSilent V S (BYReady V S lit plus view state own p i) (BYReady V S lit plus view state own p i) (sys d (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3))) -> Z) =>
+    use (bxRead V S plus view (BYReady V S lit plus view state own p i) s (lit 0x8) agree)
+      (apart (lit 0x0) (fun (P : V -> Prop) (x : P (lit 0x0)) (y : P (lit 0x8)) => x)
+        (BSSilent V S (BYReady V S lit plus view state own p i) (BYReady V S lit plus view state own p i) (bxPut V S plus poke s (lit 0x0) (lit 0x2)))
+        (bankRecordStore V S lit plus view poke law state own p i s (lit 0x0) (lit 0x2) (frame (lit 0x0) (lit 0x2))))
+      (apart (lit 0x8) (fun (P : V -> Prop) (x : P (lit 0x0)) (y : P (lit 0x8)) => y)
+        (BSSilent V S (BYReady V S lit plus view state own p i) (BYReady V S lit plus view state own p i) (bxPut V S plus poke s (lit 0x8) (lit 0x0)))
+        (bankRecordStore V S lit plus view poke law state own p i s (lit 0x8) (lit 0x0) (frame (lit 0x8) (lit 0x0))))
+      drop

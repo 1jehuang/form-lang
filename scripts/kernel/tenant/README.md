@@ -122,11 +122,19 @@ These theorems have premises that the build does not discharge:
   and the reset from their stages. `bankTurnSwitched` still assumes paired
   rules for each state read and store, the port calls, the poll, and each
   single stop, map, segment, point, rebuild, scalar and control call.
-* The turn theorems assume that releasing the retired bank's volume leaves the
-  owner, closed and failure words unchanged and returns the same way in both
-  runs. `bankVolumeRelease` proves which record is released, and
-  `VaultCloseChecked` the order of its stores and its one close call. Neither
-  is joined to the runs yet, and Linux dropping the lock is an assumption.
+* `bankTurnState` runs the actual release plans, `Plan_bankVolumeClose` over
+  `Plan_volClose`. `bankReleasePair` proves that they return the same way in
+  both runs and keep the owner, closed and failure words. It assumes that both
+  runs hold the same directory number in the released record, that the
+  record's two stored words are not the owner or armed word, that `own`
+  survives those stores, and that the close call itself keeps the relation.
+  Linux dropping the lock is also an assumption.
+* `bankTurnState` also runs the actual status plans, `Plan_portStatus` over
+  `Plan_portInfo`. `bankStatusPair` proves that both runs read the same status
+  if they agree on each account's phase and fault words and on its two queue
+  lengths. It assumes that agreement at every status read, including after the
+  pumps. `bankTurnFits` and the burst theorems still take both the release and
+  the status steps as premises.
 * The guest supervisor, host kernel, CPU, assembler and linker are trusted.
 
 ### Host syscall filter

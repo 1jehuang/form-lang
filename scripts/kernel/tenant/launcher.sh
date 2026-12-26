@@ -75,7 +75,7 @@ prove BankServiceWords bxRead bxKnown bxStore bxAgree bxOther bxHere bxField bxO
 prove BankServiceState byRead byArmed byOwner byStore byTurn
 prove BankServiceFlat bxFlat
 prove BankBurstState bankBurstState
-prove BankTurnState bankTurnState
+prove BankTurnState BZOffsets bvRelease bankClosePair bankReleasePair bankRecordKeeps btStatus bankInfoPair bankStatusPair bankPublicWords bzTurn bankTurnState
 prove BankLive blFrozenStep blNoRestore blInduct bankLiveRuns bankLiveSuffix
 prove BankLiveReset bankLiveReset
 prove BankNeutral bnPost bnNoCarry
@@ -88,7 +88,7 @@ prove BankCold bcVia bcStop bcWindow bcLedger bankColdChecked
 
 # The independently pinned manifest, not the file being compiled, supplies
 # the profile digest. Module order is identical for compilation and link.
-contract=78a982b384154393fad31f5626b26fbc425f2998ead3da7891cba4b7f0deca89
+contract=c60a73df2bc296e02a5135d67fac7206c9d9fba9ec54cc9b5d4d70043e7b414c
 profile=$(awk '$2=="src/BanksProfile.form" {print $1}' snapshot.sha256)
 mapfile -t modules < <(awk '$1=="module" {print $2}' src/BanksProfile.form)
 [[ $profile =~ ^[0-9a-f]{64}$ && ${#modules[@]} == 48 ]] || fail 'bad profile'
