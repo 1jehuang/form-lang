@@ -1,0 +1,98 @@
+import BankTurnGoal
+import BankServiceTurn
+
+# Facts that hold only of the pairs of worlds that two runs reach together.
+# The scheduler reads both accounts' queues, so its two runs agree on them only
+# if the account that is not watched drained alike. That cannot follow from the
+# watched relation, which one run's private step keeps by itself. It is stated
+# of seen, which moves only when both runs take the same step.
+def BWMeta (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (state : V) (seen : S -> S -> Prop) (p i : V) : S -> S -> Prop :=
+  BSLive S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state) p i) seen
+
+def BWOwn (S : Type1) (own seen : S -> S -> Prop) : S -> S -> Prop := BSLive S seen own
+
+theorem bwRun (V S : Type1) (preA preB : S -> S -> Prop) (postA postB : V -> S -> S -> Prop) (op : TAction V S)
+    (into : forall (s t : S), preB s t -> preA s t) (out : forall (v : V) (s t : S), postA v s t -> postB v s t)
+    (run : BSRun V S preA postA op) : BSRun V S preB postB op :=
+  fun (s t : S) (h : preB s t) (P Q : V -> S -> Prop) (l : op s P) (r : op t Q) (Z : Prop)
+    (use : forall (v : V) (x y : S), postB v x y -> P v x -> Q v y -> Z) =>
+    run s t (into s t h) P Q l r Z (fun (v : V) (x y : S) (k : postA v x y) => use v x y (out v x y k))
+
+theorem bwKnown (V S : Type1) (preA preB : S -> S -> Prop) (w : V) (op : TAction V S)
+    (into : forall (s t : S), preB s t -> preA s t) (out : forall (s t : S), preA s t -> preB s t)
+    (run : BSKnown V S preA w op) : BSKnown V S preB w op :=
+  fun (s t : S) (h : preB s t) (P Q : V -> S -> Prop) (l : op s P) (r : op t Q) (Z : Prop)
+    (use : forall (x y : S), preB x y -> P w x -> Q w y -> Z) =>
+    run s t (into s t h) P Q l r Z (fun (x y : S) (k : preA x y) => use x y (out x y k))
+
+# The same three facts, grouped either way.
+theorem bwInto (S : Type1) (meta own seen : S -> S -> Prop) (s t : S) (h : BSLive S (BSLive S meta seen) own s t) :
+    BSLive S meta (BWOwn S own seen) s t :=
+  h (BSLive S meta (BWOwn S own seen) s t) (fun (m : BSLive S meta seen s t) (o : own s t) =>
+    m (BSLive S meta (BWOwn S own seen) s t) (fun (x : meta s t) (y : seen s t) =>
+      bsAnd (meta s t) (BWOwn S own seen s t) x (bsAnd (seen s t) (own s t) y o)))
+
+theorem bwOut (S : Type1) (meta own seen : S -> S -> Prop) (s t : S) (h : BSLive S meta (BWOwn S own seen) s t) :
+    BSLive S (BSLive S meta seen) own s t :=
+  h (BSLive S (BSLive S meta seen) own s t) (fun (x : meta s t) (r : BWOwn S own seen s t) =>
+    r (BSLive S (BSLive S meta seen) own s t) (fun (y : seen s t) (o : own s t) =>
+      bsAnd (BSLive S meta seen s t) (own s t) (bsAnd (meta s t) (seen s t) x y) o))
+
+theorem bwPlain (S : Type1) (own seen : S -> S -> Prop) (s t : S) (h : BWOwn S own seen s t) : own s t :=
+  h (own s t) (fun (y : seen s t) (o : own s t) => o)
+
+theorem bwRead (V S : Type1) (meta own seen : S -> S -> Prop) (op : TAction V S)
+    (run : BSRead V S (BSLive S meta (BWOwn S own seen)) op) : BSRead V S (BSLive S (BSLive S meta seen) own) op :=
+  bwRun V S (BSLive S meta (BWOwn S own seen)) (BSLive S (BSLive S meta seen) own)
+    (fun (v : V) => BSLive S meta (BWOwn S own seen)) (fun (v : V) => BSLive S (BSLive S meta seen) own) op
+    (bwInto S meta own seen) (fun (v : V) => bwOut S meta own seen) run
+
+theorem bwSure (V S : Type1) (meta own seen : S -> S -> Prop) (w : V) (op : TAction V S)
+    (run : BSKnown V S (BSLive S meta (BWOwn S own seen)) w op) : BSKnown V S (BSLive S (BSLive S meta seen) own) w op :=
+  bwKnown V S (BSLive S meta (BWOwn S own seen)) (BSLive S (BSLive S meta seen) own) w op
+    (bwInto S meta own seen) (bwOut S meta own seen) run
+
+theorem bwSeed (V S : Type1) (meta : V -> V -> S -> S -> Prop) (own seen : S -> S -> Prop) (same : V -> V -> Prop) (one p i : V) (op : TAction V S)
+    (run : BSRun V S (BSReady V S meta (BWOwn S own seen) p i) (BSSeeded V S same one (BSReady V S meta (BWOwn S own seen)) (BWOwn S own seen) i) op) :
+    BSRun V S (BSReady V S (fun (q j : V) => BSLive S (meta q j) seen) own p i)
+      (BSSeeded V S same one (BSReady V S (fun (q j : V) => BSLive S (meta q j) seen) own) own i) op :=
+  let low := BWOwn S own seen;
+  let readyA := BSReady V S meta low;
+  let readyB := BSReady V S (fun (q j : V) => BSLive S (meta q j) seen) own;
+  bwRun V S (readyA p i) (readyB p i) (BSSeeded V S same one readyA low i) (BSSeeded V S same one readyB own i) op
+    (bwInto S (meta p i) own seen)
+    (fun (rc : V) (s t : S) (h : BSSeeded V S same one readyA low i rc s t) =>
+      h (BSSeeded V S same one readyB own i rc s t) (fun (o : low s t) (k : same rc one -> readyA one i s t) =>
+        bsAnd (own s t) (same rc one -> readyB one i s t) (bwPlain S own seen s t o)
+          (fun (e : same rc one) => bwOut S (meta one i) own seen s t (k e)))) run
+
+theorem bwTurn (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V) (rotate : V -> V -> V -> V -> TAction V S)
+    (cpu run cmd p i : V) (same less turn : V -> V -> Prop) (meta : V -> V -> S -> S -> Prop) (own seen : S -> S -> Prop)
+    (h : BTTurn V S lit sat rotate cpu run cmd p i same less turn meta (BWOwn S own seen)) :
+    BTTurn V S lit sat rotate cpu run cmd p i same less turn (fun (q j : V) => BSLive S (meta q j) seen) own :=
+  let low := BWOwn S own seen;
+  let next := BSNext V less turn (lit bsOne);
+  let z := lit bsZero;
+  let readyA := BSReady V S meta low;
+  let readyB := BSReady V S (fun (q j : V) => BSLive S (meta q j) seen) own;
+  bwRun V S (readyA p i) (readyB p i) (BSMoved V S same next z readyA low p i) (BSMoved V S same next z readyB own p i)
+    (rotate cpu run i (sat cmd (lit 0xf0000000)))
+    (bwInto S (meta p i) own seen)
+    (fun (rc : V) (s t : S) (m : BSMoved V S same next z readyA low p i rc s t) =>
+      m (BSMoved V S same next z readyB own p i rc s t) (fun (o : low s t) (k : same rc z -> forall (Z : Prop), (forall (j : V), next i j -> readyA p j s t -> Z) -> Z) =>
+        bsAnd (own s t) (same rc z -> forall (Z : Prop), (forall (j : V), next i j -> readyB p j s t -> Z) -> Z) (bwPlain S own seen s t o)
+          (fun (e : same rc z) (Z : Prop) (use : forall (j : V), next i j -> readyB p j s t -> Z) =>
+            k e Z (fun (j : V) (n : next i j) (r : readyA p j s t) => use j n (bwOut S (meta p j) own seen s t r))))) h
+
+# A port keeps seen if two runs of the same operation do.
+theorem bwPort (V S : Type1) (meta own peer seen : S -> S -> Prop) (same : V -> V -> Prop) (watch who : V) (op : TAction V S)
+    (walk : BSFrame V S seen op) (port : BSPort V S meta own peer same watch who op) :
+    BSPort V S (BSLive S meta seen) own peer same watch who op :=
+  fun (Z : Prop) (use : BSPoint V S op -> BSFrame V S (BSLive S meta seen) op ->
+      (same who watch -> TIsolated V S own peer op) -> (PortNot (same who watch) -> TIsolated V S peer own op) -> Z) =>
+    port Z (fun (point : BSPoint V S op) (frame : BSFrame V S meta op)
+        (near : same who watch -> TIsolated V S own peer op) (far : PortNot (same who watch) -> TIsolated V S peer own op) =>
+      use point (fun (s t : S) (h : BSLive S meta seen s t) (u : V) (a : S) (v : V) (b : S)
+          (l : TObserved V S op s u a) (r : TObserved V S op t v b) =>
+        h (BSLive S meta seen a b) (fun (m : meta s t) (n : seen s t) =>
+          bsAnd (meta a b) (seen a b) (frame s t m u a v b l r) (walk s t n u a v b l r))) near far)

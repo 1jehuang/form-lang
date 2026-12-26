@@ -1,0 +1,180 @@
+import PortWord
+import BankServiceCore
+import BankServiceBind
+import BankServiceWords
+
+# A concrete word type for the model: literals keep eight of their bits, and a
+# sum is kept as a pair, so different offsets give different addresses. The
+# theorems take their words from Type1 and native types live in Type, so the
+# shapes are lifted through a quotient. Quot.sound is the only axiom used.
+def MdBit : Type := %type
+def mdOff : MdBit := %ctor
+def mdOn : MdBit := %ctor
+def mdBitRec : forall (C : MdBit -> Type), C mdOff -> C mdOn -> forall (b : MdBit), C b := %rec
+def mdBitCase : forall (C : MdBit -> Prop), C mdOff -> C mdOn -> forall (b : MdBit), C b := %rec
+def mdPick : forall (C : MdBit -> Type1), C mdOff -> C mdOn -> forall (b : MdBit), C b := %rec
+
+# Bits live one universe below words, so they carry their own identity.
+def MdIs (a b : MdBit) : Prop := forall (P : MdBit -> Prop), P a -> P b
+theorem mdIsSame (a : MdBit) : MdIs a a := fun (P : MdBit -> Prop) (h : P a) => h
+
+def MdRaw : Type := %type
+def mdNum : MdBit -> MdBit -> MdBit -> MdBit -> MdBit -> MdBit -> MdBit -> MdBit -> MdRaw := %ctor
+def mdAdd : MdRaw -> MdRaw -> MdRaw := %ctor
+def mdRec : forall (C : MdRaw -> Type),
+    (forall (a b c d e f g h : MdBit), C (mdNum a b c d e f g h)) ->
+    (forall (x y : MdRaw), C x -> C y -> C (mdAdd x y)) ->
+    forall (w : MdRaw), C w := %rec
+def mdInd : forall (C : MdRaw -> Prop),
+    (forall (a b c d e f g h : MdBit), C (mdNum a b c d e f g h)) ->
+    (forall (x y : MdRaw), C x -> C y -> C (mdAdd x y)) ->
+    forall (w : MdRaw), C w := %rec
+
+def MdRawIs (a b : MdRaw) : Prop := forall (P : MdRaw -> Prop), P a -> P b
+theorem mdRawSame (a : MdRaw) : MdRawIs a a := fun (P : MdRaw -> Prop) (h : P a) => h
+
+def MdYes (b : MdBit) : Prop := mdBitRec (fun (x : MdBit) => Prop) (forall (P : Prop), P) (forall (P : Prop), P -> P) b
+
+theorem mdWordCase (C : MdRaw -> Prop) (num : forall (a b c d e f g h : MdBit), C (mdNum a b c d e f g h))
+    (add : forall (x : MdRaw), C x -> forall (y : MdRaw), C y -> C (mdAdd x y)) (w : MdRaw) : C w :=
+  mdInd C num (fun (x y : MdRaw) (ix : C x) (iy : C y) => add x ix y iy) w
+
+theorem mdApart : PortNot (MdIs mdOn mdOff) :=
+  fun (h : MdIs mdOn mdOff) => h MdYes (fun (P : Prop) (p : P) => p)
+
+# Equality of words, decided by comparing their shapes.
+def mdNot (a : MdBit) : MdBit := mdBitRec (fun (x : MdBit) => MdBit) mdOn mdOff a
+def mdBoth (a b : MdBit) : MdBit := mdBitRec (fun (x : MdBit) => MdBit) mdOff b a
+def mdBitSame (a b : MdBit) : MdBit := mdBitRec (fun (x : MdBit) => MdBit) (mdNot b) b a
+def mdSame : MdRaw -> MdRaw -> MdBit :=
+  mdRec (fun (w : MdRaw) => MdRaw -> MdBit)
+    (fun (a b c d e f g h : MdBit) => mdRec (fun (w : MdRaw) => MdBit)
+      (fun (a2 b2 c2 d2 e2 f2 g2 h2 : MdBit) => mdBoth (mdBitSame a a2) (mdBoth (mdBitSame b b2) (mdBoth (mdBitSame c c2) (mdBoth (mdBitSame d d2) (mdBoth (mdBitSame e e2) (mdBoth (mdBitSame f f2) (mdBoth (mdBitSame g g2) (mdBitSame h h2))))))))
+      (fun (x y : MdRaw) (ix iy : MdBit) => mdOff))
+    (fun (x y : MdRaw) (ix iy : MdRaw -> MdBit) => mdRec (fun (w : MdRaw) => MdBit)
+      (fun (a2 b2 c2 d2 e2 f2 g2 h2 : MdBit) => mdOff)
+      (fun (x2 y2 : MdRaw) (jx jy : MdBit) => mdBoth (ix x2) (iy y2)))
+
+theorem mdSplit (a b : MdBit) : MdYes (mdBoth a b) -> forall (Z : Prop), (MdYes a -> MdYes b -> Z) -> Z :=
+  mdBitCase (fun (x : MdBit) => MdYes (mdBoth x b) -> forall (Z : Prop), (MdYes x -> MdYes b -> Z) -> Z)
+    (fun (h : MdYes mdOff) (Z : Prop) (use : MdYes mdOff -> MdYes b -> Z) => h Z)
+    (fun (h : MdYes b) (Z : Prop) (use : MdYes mdOn -> MdYes b -> Z) => use (fun (P : Prop) (q : P) => q) h) a
+
+theorem mdJoin (a b : MdBit) : MdYes a -> MdYes b -> MdYes (mdBoth a b) :=
+  mdBitCase (fun (x : MdBit) => MdYes x -> MdYes b -> MdYes (mdBoth x b))
+    (fun (h : MdYes mdOff) (k : MdYes b) => h) (fun (h : MdYes mdOn) (k : MdYes b) => k) a
+
+theorem mdBitSound (a b : MdBit) : MdYes (mdBitSame a b) -> MdIs a b :=
+  mdBitCase (fun (x : MdBit) => MdYes (mdBitSame x b) -> MdIs x b)
+    (mdBitCase (fun (y : MdBit) => MdYes (mdBitSame mdOff y) -> MdIs mdOff y)
+      (fun (h : MdYes mdOn) => mdIsSame mdOff) (fun (h : MdYes mdOff) => h (MdIs mdOff mdOn)) b)
+    (mdBitCase (fun (y : MdBit) => MdYes (mdBitSame mdOn y) -> MdIs mdOn y)
+      (fun (h : MdYes mdOff) => h (MdIs mdOn mdOff)) (fun (h : MdYes mdOn) => mdIsSame mdOn) b) a
+
+theorem mdBitSelf (a : MdBit) : MdYes (mdBitSame a a) :=
+  mdBitCase (fun (x : MdBit) => MdYes (mdBitSame x x)) (fun (P : Prop) (q : P) => q) (fun (P : Prop) (q : P) => q) a
+
+theorem mdNumSound (a b c d e f g h a2 b2 c2 d2 e2 f2 g2 h2 : MdBit) (t0 : MdYes (mdBoth (mdBitSame a a2) (mdBoth (mdBitSame b b2) (mdBoth (mdBitSame c c2) (mdBoth (mdBitSame d d2) (mdBoth (mdBitSame e e2) (mdBoth (mdBitSame f f2) (mdBoth (mdBitSame g g2) (mdBitSame h h2))))))))) :
+    MdRawIs (mdNum a b c d e f g h) (mdNum a2 b2 c2 d2 e2 f2 g2 h2) :=
+  let goal := MdRawIs (mdNum a b c d e f g h) (mdNum a2 b2 c2 d2 e2 f2 g2 h2);
+  mdSplit (mdBitSame a a2) (mdBoth (mdBitSame b b2) (mdBoth (mdBitSame c c2) (mdBoth (mdBitSame d d2) (mdBoth (mdBitSame e e2) (mdBoth (mdBitSame f f2) (mdBoth (mdBitSame g g2) (mdBitSame h h2))))))) t0 goal (fun (k0 : MdYes (mdBitSame a a2)) (t1 : MdYes (mdBoth (mdBitSame b b2) (mdBoth (mdBitSame c c2) (mdBoth (mdBitSame d d2) (mdBoth (mdBitSame e e2) (mdBoth (mdBitSame f f2) (mdBoth (mdBitSame g g2) (mdBitSame h h2)))))))) =>
+  mdSplit (mdBitSame b b2) (mdBoth (mdBitSame c c2) (mdBoth (mdBitSame d d2) (mdBoth (mdBitSame e e2) (mdBoth (mdBitSame f f2) (mdBoth (mdBitSame g g2) (mdBitSame h h2)))))) t1 goal (fun (k1 : MdYes (mdBitSame b b2)) (t2 : MdYes (mdBoth (mdBitSame c c2) (mdBoth (mdBitSame d d2) (mdBoth (mdBitSame e e2) (mdBoth (mdBitSame f f2) (mdBoth (mdBitSame g g2) (mdBitSame h h2))))))) =>
+  mdSplit (mdBitSame c c2) (mdBoth (mdBitSame d d2) (mdBoth (mdBitSame e e2) (mdBoth (mdBitSame f f2) (mdBoth (mdBitSame g g2) (mdBitSame h h2))))) t2 goal (fun (k2 : MdYes (mdBitSame c c2)) (t3 : MdYes (mdBoth (mdBitSame d d2) (mdBoth (mdBitSame e e2) (mdBoth (mdBitSame f f2) (mdBoth (mdBitSame g g2) (mdBitSame h h2)))))) =>
+  mdSplit (mdBitSame d d2) (mdBoth (mdBitSame e e2) (mdBoth (mdBitSame f f2) (mdBoth (mdBitSame g g2) (mdBitSame h h2)))) t3 goal (fun (k3 : MdYes (mdBitSame d d2)) (t4 : MdYes (mdBoth (mdBitSame e e2) (mdBoth (mdBitSame f f2) (mdBoth (mdBitSame g g2) (mdBitSame h h2))))) =>
+  mdSplit (mdBitSame e e2) (mdBoth (mdBitSame f f2) (mdBoth (mdBitSame g g2) (mdBitSame h h2))) t4 goal (fun (k4 : MdYes (mdBitSame e e2)) (t5 : MdYes (mdBoth (mdBitSame f f2) (mdBoth (mdBitSame g g2) (mdBitSame h h2)))) =>
+  mdSplit (mdBitSame f f2) (mdBoth (mdBitSame g g2) (mdBitSame h h2)) t5 goal (fun (k5 : MdYes (mdBitSame f f2)) (t6 : MdYes (mdBoth (mdBitSame g g2) (mdBitSame h h2))) =>
+  mdSplit (mdBitSame g g2) (mdBitSame h h2) t6 goal (fun (k6 : MdYes (mdBitSame g g2)) (t7 : MdYes (mdBitSame h h2)) =>
+    (mdBitSound h h2 t7 (fun (z : MdBit) => MdRawIs (mdNum a b c d e f g h) (mdNum a2 b2 c2 d2 e2 f2 g2 z)) (mdBitSound g g2 k6 (fun (z : MdBit) => MdRawIs (mdNum a b c d e f g h) (mdNum a2 b2 c2 d2 e2 f2 z h)) (mdBitSound f f2 k5 (fun (z : MdBit) => MdRawIs (mdNum a b c d e f g h) (mdNum a2 b2 c2 d2 e2 z g h)) (mdBitSound e e2 k4 (fun (z : MdBit) => MdRawIs (mdNum a b c d e f g h) (mdNum a2 b2 c2 d2 z f g h)) (mdBitSound d d2 k3 (fun (z : MdBit) => MdRawIs (mdNum a b c d e f g h) (mdNum a2 b2 c2 z e f g h)) (mdBitSound c c2 k2 (fun (z : MdBit) => MdRawIs (mdNum a b c d e f g h) (mdNum a2 b2 z d e f g h)) (mdBitSound b b2 k1 (fun (z : MdBit) => MdRawIs (mdNum a b c d e f g h) (mdNum a2 z c d e f g h)) (mdBitSound a a2 k0 (fun (z : MdBit) => MdRawIs (mdNum a b c d e f g h) (mdNum z b c d e f g h)) (mdRawSame (mdNum a b c d e f g h)))))))))))))))))
+
+theorem mdSound (v : MdRaw) : forall (w : MdRaw), MdYes (mdSame v w) -> MdRawIs v w :=
+  mdWordCase (fun (v : MdRaw) => forall (w : MdRaw), MdYes (mdSame v w) -> MdRawIs v w)
+    (fun (a b c d e f g h : MdBit) => mdWordCase (fun (w : MdRaw) => MdYes (mdSame (mdNum a b c d e f g h) w) -> MdRawIs (mdNum a b c d e f g h) w)
+      (fun (a2 b2 c2 d2 e2 f2 g2 h2 : MdBit) => mdNumSound a b c d e f g h a2 b2 c2 d2 e2 f2 g2 h2)
+      (fun (x : MdRaw) (ix : MdYes (mdSame (mdNum a b c d e f g h) x) -> MdRawIs (mdNum a b c d e f g h) x)
+          (y : MdRaw) (iy : MdYes (mdSame (mdNum a b c d e f g h) y) -> MdRawIs (mdNum a b c d e f g h) y) (t : MdYes mdOff) =>
+        t (MdRawIs (mdNum a b c d e f g h) (mdAdd x y))))
+    (fun (x : MdRaw) (ix : forall (w : MdRaw), MdYes (mdSame x w) -> MdRawIs x w)
+        (y : MdRaw) (iy : forall (w : MdRaw), MdYes (mdSame y w) -> MdRawIs y w) =>
+      mdWordCase (fun (w : MdRaw) => MdYes (mdSame (mdAdd x y) w) -> MdRawIs (mdAdd x y) w)
+        (fun (a2 b2 c2 d2 e2 f2 g2 h2 : MdBit) (h : MdYes mdOff) => h (MdRawIs (mdAdd x y) (mdNum a2 b2 c2 d2 e2 f2 g2 h2)))
+        (fun (x2 : MdRaw) (jx : MdYes (mdSame (mdAdd x y) x2) -> MdRawIs (mdAdd x y) x2)
+            (y2 : MdRaw) (jy : MdYes (mdSame (mdAdd x y) y2) -> MdRawIs (mdAdd x y) y2)
+            (h : MdYes (mdBoth (mdSame x x2) (mdSame y y2))) =>
+          mdSplit (mdSame x x2) (mdSame y y2) h (MdRawIs (mdAdd x y) (mdAdd x2 y2))
+            (fun (p : MdYes (mdSame x x2)) (q : MdYes (mdSame y y2)) =>
+              iy y2 q (fun (z : MdRaw) => MdRawIs (mdAdd x y) (mdAdd x2 z))
+                (ix x2 p (fun (z : MdRaw) => MdRawIs (mdAdd x y) (mdAdd z y)) (mdRawSame (mdAdd x y)))))) v
+
+theorem mdSelf (v : MdRaw) : MdYes (mdSame v v) :=
+  mdWordCase (fun (v : MdRaw) => MdYes (mdSame v v))
+    (fun (a b c d e f g h : MdBit) => mdJoin (mdBitSame a a) (mdBoth (mdBitSame b b) (mdBoth (mdBitSame c c) (mdBoth (mdBitSame d d) (mdBoth (mdBitSame e e) (mdBoth (mdBitSame f f) (mdBoth (mdBitSame g g) (mdBitSame h h))))))) (mdBitSelf a) (mdJoin (mdBitSame b b) (mdBoth (mdBitSame c c) (mdBoth (mdBitSame d d) (mdBoth (mdBitSame e e) (mdBoth (mdBitSame f f) (mdBoth (mdBitSame g g) (mdBitSame h h)))))) (mdBitSelf b) (mdJoin (mdBitSame c c) (mdBoth (mdBitSame d d) (mdBoth (mdBitSame e e) (mdBoth (mdBitSame f f) (mdBoth (mdBitSame g g) (mdBitSame h h))))) (mdBitSelf c) (mdJoin (mdBitSame d d) (mdBoth (mdBitSame e e) (mdBoth (mdBitSame f f) (mdBoth (mdBitSame g g) (mdBitSame h h)))) (mdBitSelf d) (mdJoin (mdBitSame e e) (mdBoth (mdBitSame f f) (mdBoth (mdBitSame g g) (mdBitSame h h))) (mdBitSelf e) (mdJoin (mdBitSame f f) (mdBoth (mdBitSame g g) (mdBitSame h h)) (mdBitSelf f) (mdJoin (mdBitSame g g) (mdBitSame h h) (mdBitSelf g) (mdBitSelf h))))))))
+    (fun (x : MdRaw) (ix : MdYes (mdSame x x)) (y : MdRaw) (iy : MdYes (mdSame y y)) => mdJoin (mdSame x x) (mdSame y y) ix iy) v
+
+def MdQuot : forall (A : Type1), (A -> A -> Prop) -> Type1 := %quot
+def mdMk : forall (A : Type1) (r : A -> A -> Prop), A -> MdQuot A r := %qmk
+def mdLift : forall (A : Type1) (r : A -> A -> Prop) (B : Type) (f : A -> B),
+  (forall (a b : A), r a b -> forall (P : B -> Prop), P (f a) -> P (f b)) -> MdQuot A r -> B := %qlift
+def mdQInd : forall (A : Type1) (r : A -> A -> Prop) (B : MdQuot A r -> Prop),
+  (forall (a : A), B (mdMk A r a)) -> forall (q : MdQuot A r), B q := %qind
+def mdSoundQ : forall (A : Type1) (r : A -> A -> Prop) (a b : A), r a b ->
+  forall (P : MdQuot A r -> Prop), P (mdMk A r a) -> P (mdMk A r b) := %qsound
+
+def MdBox : Type1 := forall (X : Type), (MdRaw -> X) -> X
+def mdOpen (x : MdBox) : MdRaw := x MdRaw (fun (r : MdRaw) => r)
+def mdClose (r : MdRaw) : MdBox := fun (X : Type) (k : MdRaw -> X) => k r
+def MdLike (x y : MdBox) : Prop := MdRawIs (mdOpen x) (mdOpen y)
+def MdWord : Type1 := MdQuot MdBox MdLike
+def mdUp (r : MdRaw) : MdWord := mdMk MdBox MdLike (mdClose r)
+def mdUn (w : MdWord) : MdRaw := mdLift MdBox MdLike MdRaw mdOpen (fun (a b : MdBox) (h : MdLike a b) => h) w
+
+theorem mdUpUn (w : MdWord) : BSIdent MdWord (mdUp (mdUn w)) w :=
+  mdQInd MdBox MdLike (fun (q : MdWord) => BSIdent MdWord (mdUp (mdUn q)) q)
+    (fun (a : MdBox) => mdSoundQ MdBox MdLike (mdClose (mdOpen a)) a (mdRawSame (mdOpen a))) w
+
+theorem mdUnInject (v w : MdWord) (h : MdRawIs (mdUn v) (mdUn w)) : BSIdent MdWord v w :=
+  mdUpUn w (fun (z : MdWord) => BSIdent MdWord v z)
+    (h (fun (r : MdRaw) => BSIdent MdWord v (mdUp r))
+      (mdUpUn v (fun (z : MdWord) => BSIdent MdWord z (mdUp (mdUn v))) (bsSame MdWord (mdUp (mdUn v)))))
+
+def mdMeet (v w : MdWord) : MdBit := mdSame (mdUn v) (mdUn w)
+theorem mdMeetSound (v w : MdWord) (h : MdYes (mdMeet v w)) : BSIdent MdWord v w := mdUnInject v w (mdSound (mdUn v) (mdUn w) h)
+theorem mdMeetSelf (v : MdWord) : MdYes (mdMeet v v) := mdSelf (mdUn v)
+def mdPlus (v w : MdWord) : MdWord := mdUp (mdAdd (mdUn v) (mdUn w))
+
+# Memory is a function from addresses to words.
+def MdMem : Type1 := MdWord -> MdWord
+def mdView (s : MdMem) (q : MdWord) : MdWord := s q
+def mdPoke (q v : MdWord) (s : MdMem) : MdMem :=
+  fun (r : MdWord) => mdPick (fun (b : MdBit) => MdWord) (s r) v (mdMeet q r)
+
+theorem mdNo (h : MdYes mdOff) (P : Prop) : P := h P
+theorem mdYes : MdYes mdOn := fun (P : Prop) (q : P) => q
+
+# Any choice made by a decided equality can be split into its two cases.
+theorem mdDecide (q r : MdWord) (C : MdBit -> Prop) (yes : BSIdent MdWord q r -> C mdOn)
+    (no : PortNot (BSIdent MdWord q r) -> C mdOff) : C (mdMeet q r) :=
+  mdBitCase (fun (b : MdBit) => (MdYes b -> BSIdent MdWord q r) -> (BSIdent MdWord q r -> MdYes b) -> C b)
+    (fun (f : MdYes mdOff -> BSIdent MdWord q r) (g : BSIdent MdWord q r -> MdYes mdOff) => no (fun (e : BSIdent MdWord q r) => g e))
+    (fun (f : MdYes mdOn -> BSIdent MdWord q r) (g : BSIdent MdWord q r -> MdYes mdOn) => yes (f mdYes))
+    (mdMeet q r) (mdMeetSound q r)
+    (fun (e : BSIdent MdWord q r) => e (fun (z : MdWord) => MdYes (mdMeet q z)) (mdMeetSelf q))
+
+# The store law of the turn theorem holds of this memory.
+theorem mdPokeLaw : BXPoke MdWord MdMem mdView mdPoke :=
+  fun (q v : MdWord) (s : MdMem) (r : MdWord) (P : MdWord -> Prop) (hit : BSIdent MdWord q r -> P v)
+      (miss : PortNot (BSIdent MdWord q r) -> P (mdView s r)) =>
+    mdDecide q r (fun (b : MdBit) => P (mdPick (fun (c : MdBit) => MdWord) (s r) v b)) hit miss
+
+# A test on words, and the branch rule every plan relies on.
+def MdAct : Type1 := TAction MdWord MdMem
+def MdEq (a b : MdWord) : Prop := BSIdent MdWord a b
+def mdEq (a b : MdWord) (yes no : MdAct) : MdAct := mdPick (fun (c : MdBit) => MdAct) no yes (mdMeet a b)
+theorem mdEqTest : BSTest MdWord MdMem MdEq mdEq :=
+  fun (P : MdAct -> Prop) (a b : MdWord) (yes no : MdAct) (hit : MdEq a b -> P yes) (miss : PortNot (MdEq a b) -> P no) =>
+    mdDecide a b (fun (c : MdBit) => P (mdPick (fun (d : MdBit) => MdAct) no yes c)) hit miss
+
+# Different second parts give different sums, so offsets stay apart.
+def mdRight (w : MdRaw) : MdRaw := mdRec (fun (x : MdRaw) => MdRaw)
+  (fun (a b c d e f g h : MdBit) => mdNum a b c d e f g h) (fun (x y : MdRaw) (ix iy : MdRaw) => y) w
+theorem mdInject (q a b : MdWord) (h : BSIdent MdWord (mdPlus q a) (mdPlus q b)) : BSIdent MdWord a b :=
+  mdUnInject a b (h (fun (z : MdWord) => MdRawIs (mdUn a) (mdRight (mdUn z))) (mdRawSame (mdUn a)))

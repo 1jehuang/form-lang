@@ -1,0 +1,45 @@
+import BankBaseHold
+import BankTurnGoal
+import BankMountHold
+
+# Two runs whose mount plans both succeeded start in the new relation.
+theorem bbMounted (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (own : S -> S -> Prop) (state a b u v : V)
+    (s t : S) (o : own s t) (l : BMSettled V S lit plus view state a b u s) (r : BMSettled V S lit plus view state a b v t)
+    (left : PortNot (BSIdent V u (lit 0x0))) (right : PortNot (BSIdent V v (lit 0x0))) :
+    BBHeld V S lit plus view own state a b s t :=
+  let w := BBWords V S lit plus view state a b;
+  bsAnd (own s t) (BSAnd (w s) (w t)) o (bsAnd (w s) (w t)
+    (l (w s) (fun (e : BSIdent V u (lit 0x0)) => left e (w s))
+      (bsAnd (BSIdent V (view s (plus state (lit 0x10))) a) (BSIdent V (view s (plus state (lit 0x18))) b)))
+    (r (w t) (fun (e : BSIdent V v (lit 0x0)) => right e (w t))
+      (bsAnd (BSIdent V (view t (plus state (lit 0x10))) a) (BSIdent V (view t (plus state (lit 0x18))) b))))
+
+# The burst premises with the base facts removed. The strengthened relation
+# supplies them, for the two bases that the request plan passes on.
+theorem bbRest (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (own : S -> S -> Prop) (state : V)
+    (start : Prop) (side : V -> Prop) (port calm : V -> V -> Prop)
+    (cmd left right watch p i : V) (same less : V -> V -> Prop)
+    (rest : BVRestOver V lit start side port calm (fun (addr field : V) => forall (Z : Prop), Z -> Z) cmd left right watch p i same less) :
+    BVRestOver V lit start side port calm (fun (addr field : V) => BABase V S plus view (BBHeld V S lit plus view own state left right) state addr field)
+      cmd left right watch p i same less :=
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let active := fun (who : V) (T : Prop) => same p one -> BSIdent V who i -> PortNot (less one who) -> T;
+  let outside := forall (T : Prop), (less cmd (lit 0xf0000000) -> T) -> (less (lit 0xf0000100) cmd -> T) -> T;
+  let sendA := fun (who addr field : V) => BSDataOver V same watch who (forall (Z : Prop), Z -> Z) (port who addr) (calm who addr);
+  let base := fun (addr field : V) => BABase V S plus view (BBHeld V S lit plus view own state left right) state addr field;
+  let sendB := fun (who addr field : V) => BSDataOver V same watch who (base addr field) (port who addr) (calm who addr);
+  let lift := fun (who addr field : V) (k : base addr field) (h : sendA who addr field) (Y : Prop)
+      (use : base addr field -> port who addr -> (PortNot (same who watch) -> calm who addr) -> Y) =>
+    h Y (fun (t : forall (Z : Prop), Z -> Z) (q : port who addr) (g : PortNot (same who watch) -> calm who addr) => use k q g);
+  fun (Z : Prop) (use : (same p z -> same cmd (lit 0xf2000000) -> start) -> (forall (who : V), active who (side z)) -> (forall (who : V), active who (side one)) ->
+      (forall (who : V), active who (outside -> same who z -> sendB who left (lit bsSixteen))) ->
+      (forall (who : V), active who (outside -> PortNot (same who z) -> sendB who right (lit bsRight))) -> Z) =>
+    rest Z (fun (s : same p z -> same cmd (lit 0xf2000000) -> start) (l : forall (who : V), active who (side z)) (r : forall (who : V), active who (side one))
+        (da : forall (who : V), active who (outside -> same who z -> sendA who left (lit bsSixteen)))
+        (db : forall (who : V), active who (outside -> PortNot (same who z) -> sendA who right (lit bsRight))) =>
+      use s l r
+        (fun (who : V) (x : same p one) (at : BSIdent V who i) (n : PortNot (less one who)) (o : outside) (y : same who z) =>
+          lift who left (lit bsSixteen) (bbLeft V S lit plus view own state left right) (da who x at n o y))
+        (fun (who : V) (x : same p one) (at : BSIdent V who i) (n : PortNot (less one who)) (o : outside) (y : PortNot (same who z)) =>
+          lift who right (lit bsRight) (bbRight V S lit plus view own state left right) (db who x at n o y)))

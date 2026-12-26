@@ -1,0 +1,152 @@
+import BankGuard
+import VaultFlow
+
+# The host calls of one volume record. Phases name what the account owns between
+# two calls. Each host call may assume only the phase its descriptor is owned in.
+def BKOBinary (V S : Type1) : Type1 := V -> V -> S -> S -> Prop
+
+# Equal results, with the relation r between the states.
+def BKOSame (V S : Type1) (r : S -> S -> Prop) (u v : V) (a b : S) : Prop := BSAnd (BSIdent V u v) (r a b)
+
+# Two runs of one step from one pair of states. The results may differ: the host
+# picks descriptor numbers, and they need not be the same in both runs.
+def BKOAt (V S : Type1) (other : S -> S -> Prop) (post : V -> V -> S -> S -> Prop) (s t : S) (f g : TAction V S) : Prop :=
+  forall (P Q : V -> S -> Prop), (forall (u v : V) (a b : S), post u v a b -> other s a -> other t b -> P u a -> Q v b) -> f s P -> g t Q
+
+# Starting a new image by the actual checked plan.
+def bkoBegin (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : TLoad V S) (view : S -> V -> V)
+    (write8 write16 write32 : TStore V S) (poke : V -> V -> S -> S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (pend rec dir : V) : TAction V S :=
+  Plan_volBegin V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem
+    read8 read16 read32 (fun (p off : V) => tThen V S (bxGet V S plus view p off))
+    write8 write16 write32 (fun (p off v : V) (r : TAction V S) => tThen V S (bxPut V S plus poke p off v) (fun (ignored : V) => r))
+    (fun (f p m off nr : V) => tThen V S (sys f p m off nr)) pend rec dir
+
+# The words of the record that the two plans store.
+def BKOWord (V : Type1) (lit : W64 -> V) (off : V) : Prop :=
+  forall (C : V -> Prop), C (lit 0x0) -> C (lit 0x10) -> C (lit 0x18) -> C (lit 0x20) -> C (lit 0x28) -> C (lit 0x30) -> C (lit 0x38) -> C off
+
+# The record after a new, empty image f is entered.
+def bkoFill (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (poke : V -> V -> S -> S) (rec f : V) (s : S) : S :=
+  poke (plus rec (lit 0x38)) (lit 0x1) (poke (plus rec (lit 0x30)) (lit 0x0)
+    (poke (plus rec (lit 0x28)) f (poke (plus rec (lit 0x20)) (lit 0x1) s)))
+
+# Either both runs were refused a file, or each got one of its own.
+def BKOOpened (V S : Type1) (lit : W64 -> V) (less : V -> V -> Prop) (gap : S -> S -> Prop) (held : V -> V -> S -> S -> Prop)
+    (u v : V) (a b : S) : Prop :=
+  forall (Z : Prop), (less (lit 0x7fffffff) u -> less (lit 0x7fffffff) v -> gap a b -> Z) ->
+    (PortNot (less (lit 0x7fffffff) u) -> PortNot (less (lit 0x7fffffff) v) -> held u v a b -> Z) -> Z
+
+# gap d e: each run owns its volume directory and no new image.
+# held d e f g: it also owns the new file, not yet entered in the record.
+# A failed step leaves the record marked failed, which owns no descriptor.
+def BKOStart (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (same less : V -> V -> Prop) (mine other stable : S -> S -> Prop) (pend rec : V)
+    (gap : V -> V -> S -> S -> Prop) (held : V -> V -> V -> V -> S -> S -> Prop) : Prop :=
+  let zero := lit 0x0;
+  let live := BDKLive V S lit plus view same rec;
+  let word := fun (s : S) (off : V) => view s (plus rec off);
+  let two := BKOAt V S other;
+  let bad := poke (plus rec zero) (lit 0x2);
+  forall (Z : Prop), (
+    (forall (off v : V), BKOWord V lit off -> forall (s : S), other s (poke (plus rec off) v s)) ->
+    (forall (off v : V), BKOWord V lit off -> forall (s : S), stable s (poke (plus rec off) v s)) ->
+    (forall (f p m off nr : V), BSLocal V S stable (sys f p m off nr)) ->
+    (forall (s t : S), mine s t -> BSIdent V (word s (lit 0x20)) (word t (lit 0x20))) ->
+    (forall (s t : S), mine s t -> live s -> live t -> same (word s (lit 0x20)) zero -> same (word t (lit 0x20)) zero ->
+      gap (word s (lit 0x8)) (word t (lit 0x8)) s t) ->
+    (forall (s t : S), mine s t -> live s -> live t -> PortNot (same (word s (lit 0x20)) zero) -> PortNot (same (word t (lit 0x20)) zero) ->
+      two (BKOSame V S (gap (word s (lit 0x8)) (word t (lit 0x8)))) s t
+        (sys (word s (lit 0x28)) zero zero zero (lit 0x3)) (sys (word t (lit 0x28)) zero zero zero (lit 0x3))) ->
+    (forall (d e : V) (s t : S), gap d e s t -> two (BKOSame V S (gap d e)) s t (sys d pend zero zero (lit 0x107)) (sys e pend zero zero (lit 0x107))) ->
+    (forall (d e : V) (s t : S), gap d e s t -> two (BKOOpened V S lit less (gap d e) (held d e)) s t
+      (sys d pend (lit 0xa00c2) (lit 0x180) (lit 0x101)) (sys e pend (lit 0xa00c2) (lit 0x180) (lit 0x101))) ->
+    (forall (d e f g : V) (s t : S), held d e f g s t -> two (BKOSame V S (held d e f g)) s t
+      (sys f (lit 0x180) zero zero (lit 0x5b)) (sys g (lit 0x180) zero zero (lit 0x5b))) ->
+    (forall (d e : V) (s t : S), gap d e s t -> mine (bad s) (bad t)) ->
+    (forall (d e f g : V) (s t : S), held d e f g s t -> mine (bad s) (bad t)) ->
+    (forall (d e f g : V) (s t : S), held d e f g s t -> mine (bkoFill V S lit plus poke rec f s) (bkoFill V S lit plus poke rec g t)) -> Z) -> Z
+
+# Publishing it by the actual checked plan.
+def bkoPublish (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : TLoad V S) (view : S -> V -> V)
+    (write8 write16 write32 : TStore V S) (poke : V -> V -> S -> S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (head pend image rec dir f size : V) : TAction V S :=
+  Plan_volPublish V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem
+    read8 read16 read32 (fun (p off : V) => tThen V S (bxGet V S plus view p off))
+    write8 write16 write32 (fun (p off v : V) (r : TAction V S) => tThen V S (bxPut V S plus poke p off v) (fun (ignored : V) => r))
+    (fun (d p m off nr : V) => tThen V S (sys d p m off nr)) head pend image rec dir f size
+
+# The shared header buffer after its three stores: magic, size, checksum.
+def bkoHeader (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (poke : V -> V -> S -> S) (head size sum : V) (s : S) : S :=
+  poke (plus head (lit 0x10)) sum (poke (plus head (lit 0x8)) size (poke (plus head (lit 0x0)) (lit 0x314b5349444d5246) s))
+
+def BKOHead (V : Type1) (lit : W64 -> V) (off : V) : Prop := forall (C : V -> Prop), C (lit 0x0) -> C (lit 0x8) -> C (lit 0x10) -> C off
+
+# The record after the new image f takes the place of the old one.
+def bkoSettle (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (poke : V -> V -> S -> S) (rec f size : V) (s : S) : S :=
+  poke (plus rec (lit 0x20)) (lit 0x0) (poke (plus rec (lit 0x18)) size (poke (plus rec (lit 0x10)) f s))
+
+# ready: the header buffer holds this request's header. fresh: the new file is
+# owned and the header buffer no longer matters. moved: its rename was tried.
+# bare: the old image, if any, is closed.
+def BKOFinish (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (same less : V -> V -> Prop) (mine other stable : S -> S -> Prop) (head pend image rec size : V)
+    (ready fresh moved bare : V -> V -> V -> V -> S -> S -> Prop) : Prop :=
+  let zero := lit 0x0;
+  let staged := BDKStaged V S lit plus view same rec;
+  let word := fun (s : S) (off : V) => view s (plus rec off);
+  let two := BKOAt V S other;
+  let bad := poke (plus rec zero) (lit 0x2);
+  let header := bkoHeader V S lit plus poke head size;
+  forall (Z : Prop), (
+    (forall (off v : V), BKOWord V lit off -> forall (s : S), other s (poke (plus rec off) v s)) ->
+    (forall (off v : V), BKOWord V lit off -> forall (s : S), stable s (poke (plus rec off) v s)) ->
+    (forall (off v : V), BKOHead V lit off -> forall (s : S), other s (poke (plus head off) v s)) ->
+    (forall (off v : V), BKOHead V lit off -> forall (s : S), stable s (poke (plus head off) v s)) ->
+    (forall (f p m off nr : V), BSLocal V S stable (sys f p m off nr)) ->
+    (forall (s t : S), mine s t -> staged s -> staged t -> ready (word s (lit 0x8)) (word t (lit 0x8)) (word s (lit 0x28)) (word t (lit 0x28))
+      (header (word s (lit 0x38)) s) (header (word t (lit 0x38)) t)) ->
+    (forall (d e f g : V) (s t : S), ready d e f g s t -> two (BKOSame V S (fresh d e f g)) s t
+      (sys f head (lit 0x18) zero (lit 0x12)) (sys g head (lit 0x18) zero (lit 0x12))) ->
+    (forall (d e f g : V) (s t : S), fresh d e f g s t -> two (BKOSame V S (fresh d e f g)) s t (sys f zero zero zero (lit 0x4a)) (sys g zero zero zero (lit 0x4a))) ->
+    (forall (d e f g : V) (s t : S), fresh d e f g s t -> two (BKOSame V S (moved d e f g)) s t
+      (sys d pend d image (lit 0x108)) (sys e pend e image (lit 0x108))) ->
+    (forall (d e f g : V) (s t : S), moved d e f g s t -> two (BKOSame V S (moved d e f g)) s t (sys d zero zero zero (lit 0x4a)) (sys e zero zero zero (lit 0x4a))) ->
+    (forall (d e f g : V) (s t : S), moved d e f g s t -> BSIdent V (word s (lit 0x18)) (word t (lit 0x18))) ->
+    (forall (d e f g : V) (s t : S), moved d e f g s t -> same (word s (lit 0x18)) zero -> same (word t (lit 0x18)) zero -> bare d e f g s t) ->
+    (forall (d e f g : V) (s t : S), moved d e f g s t -> PortNot (same (word s (lit 0x18)) zero) -> PortNot (same (word t (lit 0x18)) zero) ->
+      two (BKOSame V S (bare d e f g)) s t (sys (word s (lit 0x10)) zero zero zero (lit 0x3)) (sys (word t (lit 0x10)) zero zero zero (lit 0x3))) ->
+    (forall (d e f g : V) (s t : S), fresh d e f g s t -> mine (bad s) (bad t)) ->
+    (forall (d e f g : V) (s t : S), moved d e f g s t -> mine (bad s) (bad t)) ->
+    (forall (d e f g : V) (s t : S), bare d e f g s t -> mine (bad s) (bad t)) ->
+    (forall (d e f g : V) (s t : S), bare d e f g s t -> mine (bkoSettle V S lit plus poke rec f size s) (bkoSettle V S lit plus poke rec g size t)) -> Z) -> Z
+
+# What the start and publish proofs establish for the actual plans.
+def BankStartSpec : Prop :=
+  forall (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : TLoad V S) (view : S -> V -> V)
+    (write8 write16 write32 : TStore V S) (poke : V -> V -> S -> S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (pend rec : V) (same less : V -> V -> Prop) (mine other stable : S -> S -> Prop)
+    (equal : BSTest V S same eq) (below : BSTest V S less lt)
+    (refl : TReflexive S other) (trans : TTransitive S other) (idle : TReflexive S stable) (join : TTransitive S stable)
+    (gap : V -> V -> S -> S -> Prop) (held : V -> V -> V -> V -> S -> S -> Prop)
+    (world : BKOStart V S lit plus view poke sys same less mine other stable pend rec gap held),
+    BDKAt V S (BDKLive V S lit plus view same rec) mine other stable (tThen V S (bxGet V S plus view rec (lit 0x8)) (bkoBegin V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 view write8 write16 write32 poke sys pend rec))
+
+def BankPublishSpec : Prop :=
+  forall (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : TLoad V S) (view : S -> V -> V)
+    (write8 write16 write32 : TStore V S) (poke : V -> V -> S -> S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (head pend image rec size : V) (same less : V -> V -> Prop) (mine other stable : S -> S -> Prop)
+    (equal : BSTest V S same eq) (below : BSTest V S less lt)
+    (refl : TReflexive S other) (trans : TTransitive S other) (idle : TReflexive S stable) (join : TTransitive S stable)
+    (ready fresh moved bare : V -> V -> V -> V -> S -> S -> Prop)
+    (world : BKOFinish V S lit plus view poke sys same less mine other stable head pend image rec size ready fresh moved bare),
+    BDKAt V S (BDKStaged V S lit plus view same rec) mine other stable
+      (tThen V S (bxGet V S plus view rec (lit 0x8)) (fun (d : V) => tThen V S (bxGet V S plus view rec (lit 0x28)) (fun (f : V) => bkoPublish V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 view write8 write16 write32 poke sys head pend image rec d f size)))

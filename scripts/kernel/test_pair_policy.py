@@ -24,9 +24,16 @@ class PairPolicy(unittest.TestCase):
         self.check_cli((126, b'', b''), '--pair')
         invalid = (1, b'', b'form-kernel: invalid arguments or bindings (see --help)\n')
         with tempfile.TemporaryDirectory() as volume:
+            # A pair takes two volumes, so the option itself is valid. Without
+            # endpoints it stops at portInit, before volumes are counted.
+            # PairStreams checks that one volume is refused with endpoints.
+            option = '--volume', Path(volume).resolve()
+            for args in [('--pair', *option), (*option, '--pair')]:
+                with self.subTest(args=args):
+                    self.check_cli((126, b'', b''), *args)
             for option in [('--tasks', '64'), ('--tasks', '2'),
                            ('--cpus', '1'), ('--cpus', '2'),
-                           ('--volume', Path(volume).resolve()), ('--root',),
+                           ('--root',),
                            ('--initramfs', '/public.cpio'),
                            ('--allow-tcp', '127.0.0.2:8080'),
                            ('--report',), ('--trace',), ('--stdin',)]:
@@ -36,11 +43,11 @@ class PairPolicy(unittest.TestCase):
 
 
 class PairStreams(unittest.TestCase):
-    def run_pair(self, left, right):
+    def run_pair(self, left, right, before=(), after=()):
         # Never inherit an interactive console. Only the child's ends are
         # nonblocking, and every dup source is above every destination.
         cmd = 'read -r id; printf "out:%s\n" "$id"; printf "err:%s\n" "$id" >&2; test "$id" != fail'
-        argv = [str(KERNEL), '--pair', '--memory', '256', '--wall-ms', '15000',
+        argv = [str(KERNEL), *before, '--pair', *after, '--memory', '256', '--wall-ms', '15000',
                 '--', '/bin/sh', '-ec', cmd]
         outputs = {}
         with ExitStack() as parent:
@@ -87,6 +94,16 @@ class PairStreams(unittest.TestCase):
                 self.assertEqual(self.run_pair(a, b), (mask, {
                     1: b'out:' + a + b'\n', 5: b'err:' + a + b'\n', 2: b'',
                     4: b'out:' + b + b'\n', 6: b'err:' + b + b'\n'}))
+
+    def test_one_volume_is_refused_before_boot(self):
+        refused = (1, {1: b'', 2: b'form-kernel: invalid arguments or bindings (see --help)\n',
+                       4: b'', 5: b'', 6: b''})
+        with tempfile.TemporaryDirectory() as volume:
+            option = '--volume', str(Path(volume).resolve())
+            for order in [{'before': option}, {'after': option}]:
+                with self.subTest(**order):
+                    self.assertEqual(self.run_pair(b'alpha', b'beta', **order), refused)
+                    self.assertEqual(os.listdir(volume), [])
 
 
 if __name__ == '__main__':

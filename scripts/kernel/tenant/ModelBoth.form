@@ -1,0 +1,67 @@
+import ModelPlace
+
+# The mapping step answers success.
+
+# The template bounds both runs know: two words of the supervisor's record and
+# the length word at the start of the first account's template.
+# Both runs also agree on every word of the peer but one byte of its queued output.
+def MdBoth : MdMem -> MdMem -> Prop := BWOwn MdMem MdOwn MdPaired
+
+theorem mdFixStore (p v : MdWord) (n : forall (r : MdWord), MdBound r -> PortNot (BSIdent MdWord p r)) (s t : MdMem) (h : MdFix s t) :
+    MdFix (mdPoke p v s) (mdPoke p v t) :=
+  fun (r : MdWord) (b : MdBound r) =>
+    h r b (BSAnd (BSIdent MdWord (mdPoke p v s r) (mdLit 0x0)) (BSIdent MdWord (mdPoke p v t r) (mdLit 0x0)))
+      (fun (x : BSIdent MdWord (s r) (mdLit 0x0)) (y : BSIdent MdWord (t r) (mdLit 0x0)) =>
+        bsAnd (BSIdent MdWord (mdPoke p v s r) (mdLit 0x0)) (BSIdent MdWord (mdPoke p v t r) (mdLit 0x0))
+          (mdMissOne p v r (n r b) s (fun (z : MdWord) => BSIdent MdWord z (mdLit 0x0)) x)
+          (mdMissOne p v r (n r b) t (fun (z : MdWord) => BSIdent MdWord z (mdLit 0x0)) y))
+
+theorem mdBaseStore (p v : MdWord) (n : forall (r : MdWord), MdBound r -> PortNot (BSIdent MdWord p r)) (s t : MdMem) (h : MdBase s t) :
+    MdBase (mdPoke p v s) (mdPoke p v t) :=
+  h (MdBase (mdPoke p v s) (mdPoke p v t)) (fun (f : MdFix s t) (a : MdAgree MdShown s t) =>
+    bsAnd (MdFix (mdPoke p v s) (mdPoke p v t)) (MdAgree MdShown (mdPoke p v s) (mdPoke p v t)) (mdFixStore p v n s t f) (mdAgreePoke MdShown p v s t a))
+
+theorem mdHeadFar (off : MdWord) : PortNot (BSIdent MdWord (mdPlus mdState off) (mdPlus mdHead (mdLit 0x0))) :=
+  mdFar mdState mdHead off (mdLit 0x0) (mdDiffer mdState mdHead mdNo)
+theorem mdBoundMiss (off : MdWord) (one : PortNot (BSIdent MdWord off (mdLit 0x20))) (two : PortNot (BSIdent MdWord off (mdLit 0x28)))
+    (r : MdWord) (b : MdBound r) : PortNot (BSIdent MdWord (mdPlus mdState off) r) :=
+  b (fun (z : MdWord) => PortNot (BSIdent MdWord (mdPlus mdState off) z))
+    (fun (e : BSIdent MdWord (mdPlus mdState off) (mdPlus mdState (mdLit 0x20))) => one (mdInject mdState off (mdLit 0x20) e))
+    (fun (e : BSIdent MdWord (mdPlus mdState off) (mdPlus mdState (mdLit 0x28))) => two (mdInject mdState off (mdLit 0x28) e))
+    (mdHeadFar off)
+
+# A store to a word of the record that is neither a base nor a bound keeps
+# everything both runs know, and the watched account's view.
+theorem mdBothStore (off v : MdWord) (at : BBField MdWord mdLit off) (one : PortNot (BSIdent MdWord off (mdLit 0x20)))
+    (two : PortNot (BSIdent MdWord off (mdLit 0x28))) (s t : MdMem) (h : MdBoth s t) :
+    MdBoth (mdPoke (mdPlus mdState off) v s) (mdPoke (mdPlus mdState off) v t) :=
+  let q := mdPlus mdState off;
+  h (MdBoth (mdPoke q v s) (mdPoke q v t)) (fun (m : MdPaired s t) (o : MdOwn s t) =>
+    bsAnd (MdPaired (mdPoke q v s) (mdPoke q v t)) (MdOwn (mdPoke q v s) (mdPoke q v t))
+      (bbStore MdWord MdMem mdLit mdPlus mdView mdPoke mdPokeLaw MdBase mdState mdBaseA mdBaseB q v (mdApartState off at)
+        (mdBaseStore q v (mdBoundMiss off one two)) s t m)
+      (mdAgreePoke (fun (r : MdWord) => PortNot (MdPeerWord r)) q v s t o))
+
+def MdReady : MdWord -> MdWord -> MdMem -> MdMem -> Prop := BYReady MdWord MdMem mdLit mdPlus mdView mdState MdBoth
+theorem mdKnow (pre : MdMem -> MdMem -> Prop) (v r : MdWord)
+    (h : forall (s t : MdMem), pre s t -> BSAnd (BSIdent MdWord (s r) v) (BSIdent MdWord (t r) v)) :
+    BSKnown MdWord MdMem pre v (fun (s : MdMem) (P : MdWord -> MdMem -> Prop) => P (s r) s) :=
+  fun (s t : MdMem) (g : pre s t) (P Q : MdWord -> MdMem -> Prop) (p : P (s r) s) (q : Q (t r) t) (Z : Prop)
+      (k : forall (x y : MdMem), pre x y -> P v x -> Q v y -> Z) =>
+    h s t g Z (fun (a : BSIdent MdWord (s r) v) (b : BSIdent MdWord (t r) v) =>
+      k s t g (a (fun (z : MdWord) => P z s) p) (b (fun (z : MdWord) => Q z t) q))
+theorem mdReadBoth (pre : MdMem -> MdMem -> Prop) (r : MdWord) (h : forall (s t : MdMem), pre s t -> BSIdent MdWord (s r) (t r)) :
+    BSRead MdWord MdMem pre (fun (s : MdMem) (P : MdWord -> MdMem -> Prop) => P (s r) s) :=
+  fun (s t : MdMem) (g : pre s t) (P Q : MdWord -> MdMem -> Prop) (p : P (s r) s) (q : Q (t r) t) (Z : Prop)
+      (k : forall (v : MdWord) (x y : MdMem), pre x y -> P v x -> Q v y -> Z) =>
+    k (t r) s t g (h s t g (fun (z : MdWord) => P z s) p) q
+theorem mdReadyBoth (p i : MdWord) (s t : MdMem) (h : MdReady p i s t) : MdBoth s t :=
+  h (MdBoth s t) (fun (m : BXMeta MdWord MdMem mdView (mdPlus mdState (mdLit 0x48)) (mdPlus mdState (mdLit bsEight)) (BYKeep MdWord mdLit mdPlus mdState) p i s t) (b : MdBoth s t) => b)
+theorem mdReadyPaired (p i : MdWord) (s t : MdMem) (h : MdReady p i s t) : MdPaired s t :=
+  mdReadyBoth p i s t h (MdPaired s t) (fun (m : MdPaired s t) (o : MdOwn s t) => m)
+theorem mdReadyOwn (p i : MdWord) (s t : MdMem) (h : MdReady p i s t) : MdOwn s t :=
+  mdReadyBoth p i s t h (MdOwn s t) (fun (m : MdPaired s t) (o : MdOwn s t) => o)
+theorem mdReadyFix (p i r : MdWord) (b : MdBound r) (s t : MdMem) (h : MdReady p i s t) : BSAnd (BSIdent MdWord (s r) (mdLit 0x0)) (BSIdent MdWord (t r) (mdLit 0x0)) :=
+  mdReadyPaired p i s t h (BSAnd (BSIdent MdWord (s r) (mdLit 0x0)) (BSIdent MdWord (t r) (mdLit 0x0)))
+    (fun (g : MdBase s t) (w : BSAnd (BBWords MdWord MdMem mdLit mdPlus mdView mdState mdBaseA mdBaseB s) (BBWords MdWord MdMem mdLit mdPlus mdView mdState mdBaseA mdBaseB t)) => g (BSAnd (BSIdent MdWord (s r) (mdLit 0x0)) (BSIdent MdWord (t r) (mdLit 0x0))) (fun (f : MdFix s t) (a : MdAgree MdShown s t) => f r b))
+

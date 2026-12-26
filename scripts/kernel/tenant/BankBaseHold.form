@@ -1,0 +1,123 @@
+import BankBase
+import BankServiceWords
+
+# The relation seen of the turn theorem, strengthened with the two mailbox
+# bases. That theorem holds for any seen that meets its premises, so its base
+# premise can be met by seen itself. The watched relation cannot carry the
+# bases, because every state must have it with itself.
+
+# Both runs hold both bases in the state words that the mount plan writes.
+
+
+# An address that is neither base word.
+def BBMiss (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (state q : V) : Prop :=
+  BSAnd (PortNot (BSIdent V q (plus state (lit 0x10)))) (PortNot (BSIdent V q (plus state (lit 0x18))))
+
+# The state words that the seeding, burst and turn plans store after the mount.
+def BBField (V : Type1) (lit : W64 -> V) (off : V) : Prop :=
+  forall (C : V -> Prop), C (lit 0x0) -> C (lit 0x8) -> C (lit 0x48) -> C (lit 0x50) -> C (lit 0x58) -> C (lit 0x60) -> C off
+
+def BBApart (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (state : V) : Prop :=
+  forall (off : V), BBField V lit off -> BBMiss V lit plus state (plus state off)
+
+theorem bbStoreWords (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (law : BXPoke V S view poke) (state a b q v : V) (miss : BBMiss V lit plus state q) (s : S)
+    (h : BBWords V S lit plus view state a b s) : BBWords V S lit plus view state a b (poke q v s) :=
+  h (BBWords V S lit plus view state a b (poke q v s))
+    (fun (x : BSIdent V (view s (plus state (lit 0x10))) a) (y : BSIdent V (view s (plus state (lit 0x18))) b) =>
+      miss (BBWords V S lit plus view state a b (poke q v s))
+        (fun (m : PortNot (BSIdent V q (plus state (lit 0x10)))) (n : PortNot (BSIdent V q (plus state (lit 0x18)))) =>
+          bsAnd (BSIdent V (view (poke q v s) (plus state (lit 0x10))) a) (BSIdent V (view (poke q v s) (plus state (lit 0x18))) b)
+            (bxOther V S view poke law q v (plus state (lit 0x10)) a s m x)
+            (bxOther V S view poke law q v (plus state (lit 0x18)) b s n y)))
+
+# A store that keeps the old relation and misses both words keeps the new one.
+theorem bbStore (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (law : BXPoke V S view poke) (own : S -> S -> Prop) (state a b q v : V) (miss : BBMiss V lit plus state q)
+    (keep : forall (s t : S), own s t -> own (poke q v s) (poke q v t)) (s t : S)
+    (h : BBHeld V S lit plus view own state a b s t) : BBHeld V S lit plus view own state a b (poke q v s) (poke q v t) :=
+  let w := BBWords V S lit plus view state a b;
+  h (BBHeld V S lit plus view own state a b (poke q v s) (poke q v t))
+    (fun (o : own s t) (r : BSAnd (w s) (w t)) => r (BBHeld V S lit plus view own state a b (poke q v s) (poke q v t))
+      (fun (x : w s) (y : w t) =>
+        bsAnd (own (poke q v s) (poke q v t)) (BSAnd (w (poke q v s)) (w (poke q v t))) (keep s t o)
+          (bsAnd (w (poke q v s)) (w (poke q v t))
+            (bbStoreWords V S lit plus view poke law state a b q v miss s x)
+            (bbStoreWords V S lit plus view poke law state a b q v miss t y))))
+
+# Every later store to the state record.
+theorem bbField (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (law : BXPoke V S view poke) (own : S -> S -> Prop) (state a b : V) (apart : BBApart V lit plus state)
+    (off v : V) (at : BBField V lit off)
+    (keep : forall (s t : S), own s t -> own (poke (plus state off) v s) (poke (plus state off) v t)) :
+    BSSilent V S (BBHeld V S lit plus view own state a b) (BBHeld V S lit plus view own state a b) (bxPut V S plus poke state off v) :=
+  bxStore V S plus poke (BBHeld V S lit plus view own state a b) (BBHeld V S lit plus view own state a b) state off v
+    (bbStore V S lit plus view poke law own state a b (plus state off) v (apart off at) keep)
+
+# The new relation meets the base premise for each word.
+theorem bbLeft (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (own : S -> S -> Prop) (state a b : V) :
+    BABase V S plus view (BBHeld V S lit plus view own state a b) state a (lit 0x10) :=
+  fun (s t : S) (h : BBHeld V S lit plus view own state a b s t) =>
+    let x := BSIdent V (view s (plus state (lit 0x10))) a;
+    let y := BSIdent V (view t (plus state (lit 0x10))) a;
+    h (BSAnd x y) (fun (o : own s t) (r : BSAnd (BBWords V S lit plus view state a b s) (BBWords V S lit plus view state a b t)) =>
+      r (BSAnd x y) (fun (m : BBWords V S lit plus view state a b s) (n : BBWords V S lit plus view state a b t) =>
+        bsAnd x y (m x (fun (l : x) (u : BSIdent V (view s (plus state (lit 0x18))) b) => l))
+          (n y (fun (l : y) (u : BSIdent V (view t (plus state (lit 0x18))) b) => l))))
+
+theorem bbRight (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (own : S -> S -> Prop) (state a b : V) :
+    BABase V S plus view (BBHeld V S lit plus view own state a b) state b (lit 0x18) :=
+  fun (s t : S) (h : BBHeld V S lit plus view own state a b s t) =>
+    let x := BSIdent V (view s (plus state (lit 0x18))) b;
+    let y := BSIdent V (view t (plus state (lit 0x18))) b;
+    h (BSAnd x y) (fun (o : own s t) (r : BSAnd (BBWords V S lit plus view state a b s) (BBWords V S lit plus view state a b t)) =>
+      r (BSAnd x y) (fun (m : BBWords V S lit plus view state a b s) (n : BBWords V S lit plus view state a b t) =>
+        bsAnd x y (m x (fun (u : BSIdent V (view s (plus state (lit 0x10))) a) (l : x) => l))
+          (n y (fun (u : BSIdent V (view t (plus state (lit 0x10))) a) (l : y) => l))))
+
+# The coupling premise of the turn theorem carries over.
+theorem bbCouple (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (own : S -> S -> Prop) (state a b : V)
+    (couple : forall (x y z : S), own x y -> own x z -> own y z) (x y z : S)
+    (h : BBHeld V S lit plus view own state a b x y) (k : BBHeld V S lit plus view own state a b x z) :
+    BBHeld V S lit plus view own state a b y z :=
+  let w := BBWords V S lit plus view state a b;
+  h (BBHeld V S lit plus view own state a b y z) (fun (o : own x y) (r : BSAnd (w x) (w y)) =>
+    k (BBHeld V S lit plus view own state a b y z) (fun (p : own x z) (q : BSAnd (w x) (w z)) =>
+      bsAnd (own y z) (BSAnd (w y) (w z)) (couple x y z o p)
+        (bsAnd (w y) (w z) (r (w y) (fun (m : w x) (n : w y) => n)) (q (w z) (fun (m : w x) (n : w z) => n)))))
+
+# A call that keeps the old relation, and leaves both words alone in any one
+# run, keeps the new one.
+theorem bbCall (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (own : S -> S -> Prop) (state a b : V)
+    (op : TAction V S) (silent : BSSilent V S own own op)
+    (still : forall (s : S), BBWords V S lit plus view state a b s -> forall (P : V -> S -> Prop), op s P ->
+      op s (fun (u : V) (x : S) => BSAnd (BBWords V S lit plus view state a b x) (P u x))) :
+    BSSilent V S (BBHeld V S lit plus view own state a b) (BBHeld V S lit plus view own state a b) op :=
+  let w := BBWords V S lit plus view state a b;
+  fun (s t : S) (h : BBHeld V S lit plus view own state a b s t) (P Q : V -> S -> Prop) (l : op s P) (r : op t Q)
+      (Z : Prop) (use : forall (u : V) (x : S) (v : V) (y : S), BBHeld V S lit plus view own state a b x y -> P u x -> Q v y -> Z) =>
+    h Z (fun (o : own s t) (both : BSAnd (w s) (w t)) => both Z (fun (m : w s) (n : w t) =>
+      silent s t o (fun (u : V) (x : S) => BSAnd (w x) (P u x)) (fun (u : V) (x : S) => BSAnd (w x) (Q u x))
+        (still s m P l) (still t n Q r) Z
+        (fun (u : V) (x : S) (v : V) (y : S) (p : own x y) (f : BSAnd (w x) (P u x)) (g : BSAnd (w y) (Q v y)) =>
+          f Z (fun (wx : w x) (px : P u x) => g Z (fun (wy : w y) (qy : Q v y) =>
+            use u x v y (bsAnd (own x y) (BSAnd (w x) (w y)) p (bsAnd (w x) (w y) wx wy)) px qy)))))
+
+# The same for the premise that each side pump and data request keeps seen.
+theorem bbFrame (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (own : S -> S -> Prop) (state a b : V)
+    (op : TAction V S) (frame : BSFrame V S own op)
+    (still : forall (s : S), BBWords V S lit plus view state a b s -> forall (P : V -> S -> Prop), op s P ->
+      op s (fun (u : V) (x : S) => BSAnd (BBWords V S lit plus view state a b x) (P u x))) :
+    BSFrame V S (BBHeld V S lit plus view own state a b) op :=
+  let w := BBWords V S lit plus view state a b;
+  let any := fun (u : V) (x : S) => forall (Z : Prop), Z -> Z;
+  let stay := fun (s : S) (m : w s) (u : V) (x : S) (l : TObserved V S op s u x) =>
+    l (w x) (fun (put : forall (P : V -> S -> Prop), P u x -> op s P) (take : forall (P : V -> S -> Prop), op s P -> P u x) =>
+      take (fun (v : V) (y : S) => BSAnd (w y) (any v y)) (still s m any (put any (fun (Z : Prop) (z : Z) => z)))
+        (w x) (fun (k : w x) (t : any u x) => k));
+  fun (s t : S) (h : BBHeld V S lit plus view own state a b s t) (u : V) (x : S) (v : V) (y : S)
+      (l : TObserved V S op s u x) (r : TObserved V S op t v y) =>
+    h (BBHeld V S lit plus view own state a b x y) (fun (o : own s t) (both : BSAnd (w s) (w t)) =>
+      both (BBHeld V S lit plus view own state a b x y) (fun (m : w s) (n : w t) =>
+        bsAnd (own x y) (BSAnd (w x) (w y)) (frame s t o u x v y l r)
+          (bsAnd (w x) (w y) (stay s m u x l) (stay t n v y r))))

@@ -208,6 +208,17 @@ def BPAccount (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get64 : V -> 
     BEKeeps V S lit get64 put64 sys pre a out o -> BEKeeps V S lit get64 put64 sys pre a err e ->
     BPKeeps V S lit plus get64 put64 sys pre out o -> BPKeeps V S lit plus get64 put64 sys pre err e -> Z) -> Z
 
+# The turn stores only the diagnostic, retired and failed words through this
+# premise. A frame at every offset would contradict the fixed mailbox bases.
+def BZFrame (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (poke : V -> V -> S -> S) (state : V) (own : S -> S -> Prop) : Prop :=
+  forall (off v : V), (forall (P : V -> Prop), P (lit bsZero) -> P (lit 0x50) -> P (lit 0x58) -> P off) ->
+    forall (s t : S), own s t -> own (poke (plus state off) v s) (poke (plus state off) v t)
+
+# A released volume record is written at its two words only.
+def BVFrame (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (poke : V -> V -> S -> S) (rec : V) (own : S -> S -> Prop) : Prop :=
+  forall (off v : V), (forall (P : V -> Prop), P (lit 0x0) -> P (lit 0x8) -> P off) ->
+    forall (a b : S), own a b -> own (poke (plus rec off) v a) (poke (plus rec off) v b)
+
 # The written fields are distinct from the armed and owner fields.
 def BZOffsets (V : Type1) (lit : W64 -> V) : Prop :=
   forall (Z : Prop), (PortNot (BSIdent V (lit bsZero) (lit 0x48)) -> PortNot (BSIdent V (lit bsZero) (lit bsEight)) -> PortNot (BSIdent V (lit 0x50) (lit 0x48)) -> PortNot (BSIdent V (lit 0x50) (lit bsEight)) -> PortNot (BSIdent V (lit 0x58) (lit 0x48)) -> PortNot (BSIdent V (lit 0x58) (lit bsEight)) -> Z) -> Z
@@ -239,34 +250,31 @@ def bzTurn (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
           (bdDrain V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32)
           (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) (btStatus V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) portA portB outA errA outB errB) sys state) state c r o n) state c r o n)
 
-# A data request with its port property left open, so a caller can give the
-# facts that imply it. At BSPort this is BSDataAt.
-def BSDataOver (V S : Type1) (pre : S -> S -> Prop) (same : V -> V -> Prop) (watch who base : V)
-    (load io : TAction V S) (port : Prop) : Prop :=
-  forall (Z : Prop), (BSKnown V S pre base load -> port -> (PortNot (same who watch) -> BSGlobal V S pre io) -> Z) -> Z
+# A data request with its three properties left open, so a caller can give the
+# facts that imply them. At BSKnown, BSPort and BSGlobal this is BSDataAt.
+def BSDataOver (V : Type1) (same : V -> V -> Prop) (watch who : V) (known port calm : Prop) : Prop :=
+  forall (Z : Prop), (known -> port -> (PortNot (same who watch) -> calm) -> Z) -> Z
 
 # The burst premises left once its three state words are read from memory.
 # Seeding, both side pumps and both data requests are still premises here.
-def BVRestOver (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V)
-    (start : Prop) (side : V -> Prop) (port : V -> V -> Prop) (data : V -> V -> V -> TAction V S)
-    (state cmd left right watch p i : V) (same less : V -> V -> Prop)
-    (own peer : S -> S -> Prop) : Prop :=
+def BVRestOver (V : Type1) (lit : W64 -> V)
+    (start : Prop) (side : V -> Prop) (port calm known : V -> V -> Prop)
+    (cmd left right watch p i : V) (same less : V -> V -> Prop) : Prop :=
   let z := lit bsZero;
   let one := lit bsOne;
   let low := lit 0xf0000000;
   let high := lit 0xf0000100;
-  let get := bxGet V S plus view;
-  let meta := BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state);
   let active := fun (who : V) (T : Prop) => same p one -> BSIdent V who i -> PortNot (less one who) -> T;
   let outside := forall (T : Prop), (less cmd low -> T) -> (less high cmd -> T) -> T;
-  let send := fun (who addr field : V) => BSDataOver V S (BSLive S (meta p i) own) same watch who addr
-    (get state field) (data who addr cmd) (port who addr);
+  let send := fun (who addr field : V) => BSDataOver V same watch who (known addr field) (port who addr) (calm who addr);
   forall (Z : Prop), ((same p z -> same cmd (lit 0xf2000000) -> start) -> (forall (who : V), active who (side z)) -> (forall (who : V), active who (side one)) -> (forall (who : V), active who (outside -> same who z -> send who left (lit bsSixteen))) -> (forall (who : V), active who (outside -> PortNot (same who z) -> send who right (lit bsRight))) -> Z) -> Z
 
 def BVBurstRest (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V)
     (pump : V -> TAction V S) (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
     (state cpu run cmd left right watch p i : V) (same less : V -> V -> Prop)
-    (own peer : S -> S -> Prop) : Prop :=
-  BVRestOver V S lit plus view (BSRun V S (BSReady V S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own p i) (BSSeeded V S same (lit bsOne) (BSReady V S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own) own i) (seed cpu run)) (fun (who : V) => BSPort V S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state) p i) own peer same watch who (pump who))
-    (fun (who addr : V) => BSPort V S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state) p i) own peer same watch who (data who addr cmd))
-    data state cmd left right watch p i same less own peer
+    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop) : Prop :=
+  BVRestOver V lit (BSRun V S (BSReady V S meta own p i) (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i) (seed cpu run)) (fun (who : V) => BSPort V S (meta p i) own peer same watch who (pump who))
+    (fun (who addr : V) => BSPort V S (meta p i) own peer same watch who (data who addr cmd))
+    (fun (who addr : V) => BSGlobal V S (BSLive S (meta p i) own) (data who addr cmd))
+    (fun (addr field : V) => BSKnown V S (BSLive S (meta p i) own) addr (bxGet V S plus view state field))
+    cmd left right watch p i same less

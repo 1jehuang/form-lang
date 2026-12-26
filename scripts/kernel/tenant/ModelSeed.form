@@ -1,0 +1,61 @@
+import ModelAnswer
+import ModelBoth
+import BankSeedGoal
+
+# The answer premises: loads, stores, host calls and the disk all end.
+theorem mdLoads : BALoads MdWord MdMem mdLoad :=
+  fun (q off : MdWord) (s : MdMem) => mdEnds (s (mdPlus q off)) (fun (x : MdMem) => x) s
+theorem mdAnswers : BAWorld MdWord MdMem mdLoad mdLoad mdLoad mdSave mdCall mdDisk :=
+  fun (Z : Prop) (use : BALoads MdWord MdMem mdLoad -> BALoads MdWord MdMem mdLoad -> BALoads MdWord MdMem mdLoad -> BAStores MdWord MdMem mdSave -> BACalls MdWord MdMem mdCall ->
+      (forall (s op a b n p : MdWord), BAYields MdWord MdMem (mdDisk s op a b n p)) -> Z) =>
+    use mdLoads mdLoads mdLoads (fun (q off v : MdWord) => mdEnds v (mdPoke (mdPlus q off) v))
+      (fun (a b c d e : MdWord) => mdEnds (mdLit 0x0) (fun (x : MdMem) => x))
+      (fun (s op a b n p : MdWord) => mdEnds (mdLit 0x0) (fun (x : MdMem) => x))
+
+# Mapping is accepted, and a copy changes nothing the relations can see.
+
+theorem mdQuiet (pre : MdMem -> MdMem -> Prop) (a b c : MdWord) : BSSilent MdWord MdMem pre pre (mdCopy a b c) :=
+  fun (s t : MdMem) (g : pre s t) (P Q : MdWord -> MdMem -> Prop) (p : P (mdLit 0x0) s) (q : Q (mdLit 0x0) t) (Z : Prop)
+      (k : forall (u : MdWord) (x : MdMem) (v : MdWord) (y : MdMem), pre x y -> P u x -> Q v y -> Z) => k (mdLit 0x0) s (mdLit 0x0) t g p q
+theorem mdAccepted (own pre : MdMem -> MdMem -> Prop) (keep : forall (s t : MdMem), pre s t -> own s t) (a b c : MdWord) :
+    BWStage MdWord MdMem MdEq (mdLit bsOne) own pre (mdStop a b c) pre :=
+  fun (s t : MdMem) (g : pre s t) (P Q : MdWord -> MdMem -> Prop) (p : P (mdLit 0x1) s) (q : Q (mdLit 0x1) t) (Z : Prop)
+      (k : forall (v : MdWord) (x y : MdMem), BRStage MdWord MdMem MdEq (mdLit bsOne) own pre v x y -> P v x -> Q v y -> Z) =>
+    k (mdLit 0x1) s t (bsAnd (own s t) (MdEq (mdLit 0x1) (mdLit bsOne) -> pre s t) (keep s t g) (fun (e : MdEq (mdLit 0x1) (mdLit bsOne)) => g)) p q
+
+# Every seeding premise, for every armed word and owner.
+theorem mdSeedWorld (sat : MdWord -> MdWord -> MdWord) (regs segB blank cpu run p i : MdWord) :
+    BSDWorld MdWord MdMem mdLit mdPlus sat mdView mdPoke mdStop mdCopy mdState regs segB blank cpu run p i MdEq MdBoth :=
+  let pre := MdReady p i;
+  let z := mdLit 0x0;
+  let head := fun (off : MdWord) => mdReadBoth pre (mdPlus mdHead off) (fun (s t : MdMem) (h : pre s t) => mdReadyOwn p i s t h (mdPlus mdHead off) (fun (y : MdPeerWord (mdPlus mdHead off)) => mdNo y));
+  fun (Z : Prop) (use : forall (a b limit top endp : MdWord),
+      PortNot (MdEq (mdLit bsZero) (mdLit bsOne)) ->
+      BSKnown MdWord MdMem pre a (mdLoad mdState (mdLit 0x10)) -> BSKnown MdWord MdMem pre b (mdLoad mdState (mdLit 0x18)) ->
+      BSKnown MdWord MdMem pre limit (mdLoad mdState (mdLit 0x20)) -> BSKnown MdWord MdMem pre top (mdLoad mdState (mdLit 0x28)) ->
+      BWStage MdWord MdMem MdEq (mdLit bsOne) MdBoth pre (mdStop cpu run regs) pre ->
+      BSKnown MdWord MdMem pre endp (mdLoad (mdPlus a (mdLit 0x1c4000)) (mdLit 0x0)) ->
+      BSRead MdWord MdMem pre (mdLoad (mdPlus a (mdLit 0x1c4000)) (mdLit 0x8)) ->
+      BSRead MdWord MdMem pre (mdLoad (mdPlus a (mdLit 0x1c4000)) (mdLit 0x30)) ->
+      BSSilent MdWord MdMem pre pre (mdCopy (mdPlus b (mdLit 0x1c4000)) (mdPlus a (mdLit 0x1c4000)) (mdLit 0x23c000)) ->
+      BSSilent MdWord MdMem pre pre (mdCopy (mdPlus b limit) (mdPlus a limit) (sat endp limit)) ->
+      BSSilent MdWord MdMem pre pre (mdCopy segB (mdPlus regs (mdLit 0x18)) (mdLit 0x60)) ->
+      BSSilent MdWord MdMem pre pre (mdCopy blank (mdPlus a (mdLit 0x179000)) (mdLit 0xb000)) ->
+      BXPoke MdWord MdMem mdView mdPoke ->
+      (forall (x y : MdWord), BSIdent MdWord (mdPlus mdState x) (mdPlus mdState y) -> BSIdent MdWord x y) ->
+      PortNot (BSIdent MdWord (mdLit 0x48) (mdLit bsEight)) ->
+      (forall (s t : MdMem), MdBoth s t -> MdBoth (mdPoke (mdPlus mdState (mdLit 0x48)) (mdLit bsOne) s) (mdPoke (mdPlus mdState (mdLit 0x48)) (mdLit bsOne) t)) -> Z) =>
+    use mdBaseA mdBaseB z z z (mdDiffer (mdLit bsZero) (mdLit bsOne) mdNo)
+      (mdKnow pre mdBaseA (mdPlus mdState (mdLit 0x10)) (fun (s t : MdMem) (h : pre s t) => bbLeft MdWord MdMem mdLit mdPlus mdView MdBase mdState mdBaseA mdBaseB s t (mdReadyPaired p i s t h)))
+      (mdKnow pre mdBaseB (mdPlus mdState (mdLit 0x18)) (fun (s t : MdMem) (h : pre s t) => bbRight MdWord MdMem mdLit mdPlus mdView MdBase mdState mdBaseA mdBaseB s t (mdReadyPaired p i s t h)))
+      (mdKnow pre z (mdPlus mdState (mdLit 0x20)) (mdReadyFix p i (mdPlus mdState (mdLit 0x20)) (fun (C : MdWord -> Prop) (a : C (mdPlus mdState (mdLit 0x20))) (b : C (mdPlus mdState (mdLit 0x28))) (c : C (mdPlus mdHead (mdLit 0x0))) => a)))
+      (mdKnow pre z (mdPlus mdState (mdLit 0x28)) (mdReadyFix p i (mdPlus mdState (mdLit 0x28)) (fun (C : MdWord -> Prop) (a : C (mdPlus mdState (mdLit 0x20))) (b : C (mdPlus mdState (mdLit 0x28))) (c : C (mdPlus mdHead (mdLit 0x0))) => b)))
+      (mdAccepted MdBoth pre (mdReadyBoth p i) cpu run regs)
+      (mdKnow pre z (mdPlus mdHead (mdLit 0x0)) (mdReadyFix p i (mdPlus mdHead (mdLit 0x0)) (fun (C : MdWord -> Prop) (a : C (mdPlus mdState (mdLit 0x20))) (b : C (mdPlus mdState (mdLit 0x28))) (c : C (mdPlus mdHead (mdLit 0x0))) => c)))
+      (head (mdLit 0x8)) (head (mdLit 0x30))
+      (mdQuiet pre (mdPlus mdBaseB (mdLit 0x1c4000)) mdHead (mdLit 0x23c000)) (mdQuiet pre (mdPlus mdBaseB z) (mdPlus mdBaseA z) (sat z z))
+      (mdQuiet pre segB (mdPlus regs (mdLit 0x18)) (mdLit 0x60)) (mdQuiet pre blank (mdPlus mdBaseA (mdLit 0x179000)) (mdLit 0xb000))
+      mdPokeLaw (mdInject mdState) (mdDiffer (mdLit 0x48) (mdLit bsEight) mdNo)
+      (mdBothStore (mdLit 0x48) (mdLit bsOne)
+        (fun (C : MdWord -> Prop) (a : C (mdLit 0x0)) (b : C (mdLit 0x8)) (c : C (mdLit 0x48)) (d : C (mdLit 0x50)) (e : C (mdLit 0x58)) (f : C (mdLit 0x60)) => c)
+        (mdDiffer (mdLit 0x48) (mdLit 0x20) mdNo) (mdDiffer (mdLit 0x48) (mdLit 0x28) mdNo))

@@ -1,0 +1,48 @@
+import ModelBoth
+
+# Host steps that answer a fixed word and change nothing.
+theorem mdAnsRead (pre : MdMem -> MdMem -> Prop) (v : MdWord) : BSRead MdWord MdMem pre (mdAns v) :=
+  fun (s t : MdMem) (g : pre s t) (P Q : MdWord -> MdMem -> Prop) (p : P v s) (q : Q v t) (Z : Prop)
+      (k : forall (w : MdWord) (x y : MdMem), pre x y -> P w x -> Q w y -> Z) => k v s t g p q
+theorem mdAnsQuiet (pre : MdMem -> MdMem -> Prop) (v : MdWord) : BSSilent MdWord MdMem pre pre (mdAns v) :=
+  fun (s t : MdMem) (g : pre s t) (P Q : MdWord -> MdMem -> Prop) (p : P v s) (q : Q v t) (Z : Prop)
+      (k : forall (u : MdWord) (x : MdMem) (w : MdWord) (y : MdMem), pre x y -> P u x -> Q w y -> Z) => k v s v t g p q
+theorem mdStage (own pre : MdMem -> MdMem -> Prop) (keep : forall (s t : MdMem), pre s t -> own s t) (v n : MdWord) :
+    BWStage MdWord MdMem MdEq n own pre (mdAns v) pre :=
+  fun (s t : MdMem) (g : pre s t) (P Q : MdWord -> MdMem -> Prop) (p : P v s) (q : Q v t) (Z : Prop)
+      (k : forall (w : MdWord) (x y : MdMem), BRStage MdWord MdMem MdEq n own pre w x y -> P w x -> Q w y -> Z) =>
+    k v s t (bsAnd (own s t) (MdEq v n -> pre s t) (keep s t g) (fun (e : MdEq v n) => g)) p q
+theorem mdSaveQuiet (pre after : MdMem -> MdMem -> Prop) (q off v : MdWord)
+    (h : forall (s t : MdMem), pre s t -> after (mdPoke (mdPlus q off) v s) (mdPoke (mdPlus q off) v t)) :
+    BSSilent MdWord MdMem pre after (mdSave q off v) :=
+  let w := mdPoke (mdPlus q off) v;
+  fun (s t : MdMem) (g : pre s t) (P Q : MdWord -> MdMem -> Prop) (p : P v (w s)) (r : Q v (w t)) (Z : Prop)
+      (k : forall (u : MdWord) (x : MdMem) (y : MdWord) (z : MdMem), after x z -> P u x -> Q y z -> Z) => k v (w s) v (w t) (h s t g) p r
+
+# A store away from the supervisor words and the template header.
+theorem mdBothRoot (q off v : MdWord) (a : PortNot (BSIdent MdWord q mdState)) (b : PortNot (BSIdent MdWord q mdHead)) (s t : MdMem) (h : MdBoth s t) :
+    MdBoth (mdPoke (mdPlus q off) v s) (mdPoke (mdPlus q off) v t) :=
+  let p := mdPlus q off;
+  let x := mdPoke p v s;
+  let y := mdPoke p v t;
+  let W := BBWords MdWord MdMem mdLit mdPlus mdView mdState mdBaseA mdBaseB;
+  let L := mdPlus mdState (mdLit 0x10);
+  let R := mdPlus mdState (mdLit 0x18);
+  let hold := fun (m : MdMem) (w : W m) => w (W (mdPoke p v m)) (fun (l : BSIdent MdWord (m L) mdBaseA) (r : BSIdent MdWord (m R) mdBaseB) =>
+    bsAnd (BSIdent MdWord (mdPoke p v m L) mdBaseA) (BSIdent MdWord (mdPoke p v m R) mdBaseB)
+      (mdMissOne p v L (mdFar q mdState off (mdLit 0x10) a) m (fun (z : MdWord) => BSIdent MdWord z mdBaseA) l)
+      (mdMissOne p v R (mdFar q mdState off (mdLit 0x18) a) m (fun (z : MdWord) => BSIdent MdWord z mdBaseB) r));
+  h (MdBoth x y) (fun (g : MdPaired s t) (o : MdOwn s t) =>
+    bsAnd (MdPaired x y) (MdOwn x y)
+      (g (MdPaired x y) (fun (f : MdBase s t) (w : BSAnd (W s) (W t)) =>
+        bsAnd (MdBase x y) (BSAnd (W x) (W y))
+          (mdBaseStore p v (fun (r : MdWord) (m : MdBound r) => m (fun (z : MdWord) => PortNot (BSIdent MdWord p z))
+            (mdFar q mdState off (mdLit 0x20) a) (mdFar q mdState off (mdLit 0x28) a) (mdFar q mdHead off (mdLit 0x0) b)) s t f)
+          (w (BSAnd (W x) (W y)) (fun (l : W s) (r : W t) => bsAnd (W x) (W y) (hold s l) (hold t r)))))
+      (mdAgreePoke (fun (r : MdWord) => PortNot (MdPeerWord r)) p v s t o))
+
+theorem mdSameStore (p v r : MdWord) (s t : MdMem) (e : BSIdent MdWord (s r) (t r)) : BSIdent MdWord (mdPoke p v s r) (mdPoke p v t r) :=
+  mdAgreePoke (fun (z : MdWord) => BSIdent MdWord r z) p v s t (fun (q : MdWord) (h : BSIdent MdWord r q) => h (fun (z : MdWord) => BSIdent MdWord (s z) (t z)) e) r (bsSame MdWord r)
+
+def MdMeta : MdWord -> MdWord -> MdMem -> MdMem -> Prop := BXMeta MdWord MdMem mdView (mdPlus mdState (mdLit 0x48)) (mdPlus mdState (mdLit bsEight)) (BYKeep MdWord mdLit mdPlus mdState)
+

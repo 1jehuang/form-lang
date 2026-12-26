@@ -38,6 +38,21 @@ def run(directory, *cmd, data=None, bad=None, timeout=40):
     return log
 
 
+REFLEXIVE_CLASH = '''import BankAnswerGoal
+
+# A relation that every state has with itself cannot also fix a stored word.
+theorem reflClash (V S : Type1) (plus : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (own : S -> S -> Prop) (state addr field : V) (law : BXPoke V S view poke) (refl : TReflexive S own)
+    (fixed : BABase V S plus view own state addr field) (s : S) (x : V) : BSIdent V x addr :=
+  let q := plus state field;
+  let t := poke q x s;
+  fixed t t (refl t) (BSIdent V x addr) (fun (a b : BSIdent V (view t q) addr) =>
+    law q x s q (fun (w : V) => BSIdent V w addr -> BSIdent V x addr)
+      (fun (e : BSIdent V q q) (h : BSIdent V x addr) => h)
+      (fun (no : PortNot (BSIdent V q q)) => no (bsSame V q) (BSIdent V (view s q) addr -> BSIdent V x addr)) a)
+'''
+
+
 def change(path, old, new):
     text = path.read_text()
     if text.count(old) != 1:
@@ -551,12 +566,14 @@ class Admission(unittest.TestCase):
 
     def test_side_pumps_need_their_premises(self):
         ports = 'portA portB outA errA outB errB who'
-        far = '    (forall (q off v : V), slot q -> BGOffset V lit off -> forall (s : S), other s (poke (plus q off) v s)) ->\n'
+        far = '    (forall (q off v : V), slot q -> BGPlain V lit off -> forall (s : S), other s (poke (plus q off) v s)) ->\n'
         for name, old, new, law in [
             ('queues', f'sys {ports})\n', 'sys portA portB outB errB outA errA who)\n', 'bankSidePort'),
             ('apart', f'    BGApart V lit plus same state {ports} ->\n', '', 'bankSidePort'),
             ('direction', f'peer own {ports}) ->\n    BSPort', f'own peer {ports}) ->\n    BSPort', 'bankSidePort'),
             ('foreign', far, '', 'bgSidePrivate'),
+            ('closed output', 'less h (lit bdtCapacity) ->\n      open q (call f', 'less h (lit bdtCapacity) ->\n      open a (call f', 'bgSidePrivate'),
+            ('closed input', 'open a (shut a z)', 'open b (shut b z)', 'bgSidePrivate'),
             ('stream', 'C ao (lit bdtOne)', 'C ao (lit bdtFour)', 'bgSidePrivate')]:
             with self.subTest(name=name):
                 src = self.fresh() / 'src'
@@ -581,7 +598,12 @@ class Admission(unittest.TestCase):
             ('input', goal, 'C a (lit bdtZero)) -> (same who (lit bdtOne) -> C b (lit bdtThree))',
              'C a (lit bdtThree)) -> (same who (lit bdtOne) -> C b (lit bdtZero))', runs, 'bhRequestPrivate'),
             ('volume', goal, volume, '', runs, 'bhRequestPrivate'),
-            ('foreign', turn, 'port -> (PortNot (same who watch) -> BSGlobal V S pre io) -> Z',
+            ('closed read', goal, 'open x (sys i (plus box eight)', 'open base (sys i (plus box eight)', runs, 'bhRequestPrivate'),
+            ('closed poll', goal, 'open x (tThen V S (bxPut V S plus poke box z (bor i',
+             'open i (tThen V S (bxPut V S plus poke box z (bor i', runs, 'bhRequestPrivate'),
+            ('closed query', goal, 'open x (tThen V S (bxPut V S plus poke box z z)',
+             'open i (tThen V S (bxPut V S plus poke box z z)', runs, 'bhRequestPrivate'),
+            ('foreign', turn, 'port -> (PortNot (same who watch) -> calm) -> Z',
              'port -> Z', service, 'bgRestLift')]:
             with self.subTest(name=name):
                 src = self.fresh() / 'src'
@@ -592,6 +614,137 @@ class Admission(unittest.TestCase):
                     # binders exhaust the budget instead of being refuted.
                     change(src / runs, ' (vault : ' + volume.removeprefix('(').removesuffix(' -> '), '')
                     change(src / runs, '(vault yes)', 'header')
+                if name.startswith('closed '):
+                    # The proof names each premise, so it states the same change.
+                    change(src / runs, old, new)
+                run(src, self.compiler, '--check', source)
+                run(src, self.compiler, '--check', root,
+                    bad=f'declaration {law} failed type checking')
+
+    def test_request_answers_need_their_plans(self):
+        mail, volume, goal = 'BankIOFlow.form', 'BankVolumeFlow.form', 'BankAnswerGoal.form'
+        both = 'BSAnd (BSIdent V bad u -> BSIdent V bad v) (BSIdent V bad v -> BSIdent V bad u)'
+        data, disk = ('BankAnswerData.form', 'baMessage'), ('BankAnswerData.form', 'baVolume')
+        fixed = '(BSIdent V (view t (plus state field)) addr)'
+        turn = ('BankTurnService.form', 'baKnown')
+        full, peer = ('BankAnswerRequest.form', 'bankAnswerRoot'), ('BankAnswerPeer.form', 'baEqual')
+        for name, source, old, new, (root, law) in [
+            ('taken value', mail, '(fun (ignored : V) => done)) bad;', '(fun (ignored : V) => done)) (ret ok);', data),
+            ('pump value', mail, 'pump owner (fun (ignored : V) => done)', 'pump owner ret', data),
+            ('resume', mail, 'let done := ret z;', 'let done := ret one;', data),
+            ('refuse', mail, 'let bad := ret (lit 0x101);\n  let done := ret z;',
+             'let bad := ret (lit 0x102);\n  let done := ret z;', data),
+            ('disk value', volume, 'rc (ret (lit 0x0))', 'rc (ret rc)', disk),
+            ('disk refuse', volume, 'let bad := ret (lit 0x101);', 'let bad := ret owner;', disk),
+            ('one answer', goal, '  forall (Z : Prop), (BSIdent V zero v -> Z) -> (BSIdent V bad v -> Z) -> Z',
+             '  BSIdent V zero v', full),
+            ('base in one run', 'BankBase.form', fixed, '(BSIdent V (view s (plus state field)) addr)', turn),
+            ('base word', 'BankBase.form', fixed, '(BSIdent V (view t (plus field state)) addr)', turn),
+            ('one way', goal, both, 'BSAnd (BSIdent V bad u -> BSIdent V bad v) (BSIdent V bad u -> BSIdent V bad v)', peer),
+            ('no premise', goal, both, 'BSAnd (BSIdent V u u) (BSIdent V v v)', peer)]:
+            with self.subTest(name=name):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / source, old, new)
+                run(src, self.compiler, '--check', source)
+                run(src, self.compiler, '--check', root,
+                    bad=f'declaration {law} failed type checking')
+
+    def test_mount_leaves_the_mailbox_bases(self):
+        plan, held = 'BankMapFlow.form', 'BankMountHold.form'
+        last = '(write64 state (lit 0x10) a (ret one))'
+        for name, source, old, new, law in [
+            ('same base twice', plan, '(write64 state (lit 0x18) b (', '(write64 state (lit 0x18) a (', 'bmMountPlan'),
+            ('second base elsewhere', plan, '(write64 state (lit 0x18) b (', '(write64 state (lit 0x38) b (', 'bmMountPlan'),
+            ('first base is the peer', plan, last, '(write64 state (lit 0x10) b (ret one))', 'bmMountPlan'),
+            ('first base missing', plan, last, '(ret one)', 'bmMountPlan'),
+            ('overwritten base', plan, '(write64 state (lit 0x20) limit', '(write64 state (lit 0x18) limit', 'bmMountPlan'),
+            ('separation', held, 'PortNot (BSIdent V (plus state (lit 0x30)) (plus state (lit 0x18)))',
+             'PortNot (BSIdent V (plus state (lit 0x38)) (plus state (lit 0x18)))', 'bmPublish')]:
+            with self.subTest(name=name):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / source, old, new)
+                run(src, self.compiler, '--check', source,
+                    **({'bad': f'declaration {law} failed type checking'} if source == held else {}))
+                run(src, self.compiler, '--check', held,
+                    bad=f'declaration {law} failed type checking')
+
+    def test_service_premises_have_a_model(self):
+        run(self.src, self.compiler, '--check', 'ModelApply.form')
+        src = self.fresh() / 'src'
+        shutil.copytree(self.src, src)
+        change(src / 'BankTurnServiceGoal.form', 'PortNot (same (lit bsBad) (lit bsZero)) ->',
+               'same (lit bsBad) (lit bsZero) ->')
+        run(src, self.compiler, '--check', 'ModelApply.form',
+            bad='declaration mdApply failed type checking')
+        # Why BABase is stated of `seen`: the watched relation can be reflexive,
+        # and then fixing a word that a store can change makes all values equal.
+        (src / 'ReflClash.form').write_text(REFLEXIVE_CLASH)
+        log = run(src, self.compiler, '--check', 'ReflClash.form')
+        self.assertIn('checked reflClash by term\n', log + '\n')
+
+    def test_paired_facts_stay_paired(self):
+        seen, goal, hold = 'BankSeen.form', 'BankBurstGoal.form', 'BankBaseHold.form'
+        paired = '(BWMeta V S lit plus view state seen) own peer ->'
+        for name, source, old, new, root, law in [
+            ('port need not keep the pair', seen, '(walk s t n u a v b l r)', 'n', seen, 'bwPort'),
+            ('pair dropped from the burst', goal, paired,
+             '(BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own peer ->',
+             'BankBurstRuns.form', 'bankBurstWorld')]:
+            with self.subTest(name=name):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / source, old, new)
+                run(src, self.compiler, '--check', root,
+                    bad=f'declaration {law} failed type checking')
+        run(self.src, self.compiler, '--check', hold)
+
+    def test_port_steps_need_their_plans(self):
+        drive, take, count = 'PortDriveFlow.form', 'PortReceiveFlow.form', 'PortCountFlow.form'
+        mark = '(write64 handle z (lit 0x2) close)'
+        for name, source, old, new, law in [
+            ('flush phase', drive, 'eq phase one (read64 queue (lit 0x8)', 'eq phase z (read64 queue (lit 0x8)', 'bankFlushStep'),
+            ('flush length', drive, '(send used head room)', '(send used head cap)', 'bankFlushStep'),
+            ('close phase', drive, 'eq phase one ' + mark, 'eq phase z ' + mark, 'bankCloseStep'),
+            ('close unmarked', drive, mark, 'close', 'bankCloseStep'),
+            ('close reopens', drive, mark, '(write64 handle z one close)', 'bankCloseStep'),
+            ('take phase', take, 'eq phase one request bad', 'eq phase z request bad', 'bankTakeStep'),
+            ('take length', take, '(plus mailbox (lit 0x8)) n z z', '(plus mailbox (lit 0x8)) one z z', 'bankTakeStep'),
+            ('query phase', count, 'eq live one clean bad', 'eq live z clean bad', 'bankBytesStep'),
+            ('query place', count, '(lit 0x541b) box', '(lit 0x541b) account', 'bankBytesStep')]:
+            with self.subTest(name=name):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / source, old, new)
+                run(src, self.compiler, '--check', source)
+                run(src, self.compiler, '--check', 'BankStep.form',
+                    bad=f'declaration {law} failed type checking')
+
+    def test_volume_changes_need_their_plans_and_premises(self):
+        plan, stage, engine = 'VaultFlow.form', 'BankStageGoal.form', 'BankEngineGoal.form'
+        start, publish = ('BankStart.form', 'bankStartFlow'), ('BankPublish.form', 'bankPublishFlow')
+        total, joined = ('BankSumRuns.form', 'bankSumPrivate'), ('BankEngine.form', 'bankEngineWorld')
+        account = ('BankEngineRuns.form', 'bankEngineVolume')
+        for name, source, old, new, (root, law) in [
+            ('close old', plan, 'read64 s (lit 0x28) (fun (fd3', 'read64 s (lit 0x10) (fun (fd3', start),
+            ('unlink', plan, 'runSys dir volPending (lit 0x0) (lit 0x0) (lit 0x107)',
+             'runSys dir dir (lit 0x0) (lit 0x0) (lit 0x107)', start),
+            ('sum word', plan, '(lit 0x10) h1', '(lit 0x10) size', publish),
+            ('header file', plan, 'runSys fd volHeader', 'runSys dir volHeader', publish),
+            ('rename', plan, 'runSys dir volPending dir volImage', 'runSys dir volImage dir volPending', publish),
+            ('close published', plan, 'runSys old17', 'runSys fd', publish),
+            ('sum place', plan, 'read8 p (lit 0x0) (fun (c2', 'read8 h (lit 0x0) (fun (c2', total),
+            ('sum step', plan, '(plus p (lit 0x1)) (sat n (lit 0x1))', '(plus p (lit 0x2)) (sat n (lit 0x1))', total),
+            ('entered file', stage, '(bkoFill V S lit plus poke rec g t)', '(bkoFill V S lit plus poke rec e t)', start),
+            ('settled file', stage, '(bkoSettle V S lit plus poke rec g size t)', '(bkoSettle V S lit plus poke rec e size t)', publish),
+            ('payload', engine, '(lit 0x4000) n) -> span buf n', '(lit 0x2000) n) -> span buf n', joined),
+            ('name', engine, 'other stable pend rec gap held ->', 'other stable image rec gap held ->', joined),
+            ('record', engine, 'BVCRecord V lit same volA volB who s ->', 'BVCRecord V lit same volB volA who s ->', account)]:
+            with self.subTest(name=name):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / source, old, new)
                 run(src, self.compiler, '--check', source)
                 run(src, self.compiler, '--check', root,
                     bad=f'declaration {law} failed type checking')

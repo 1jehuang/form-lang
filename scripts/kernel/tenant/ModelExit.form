@@ -1,0 +1,99 @@
+import ModelOrder
+import ModelOwner
+import ModelAnswer
+import BankServiceNeeds
+import ModelExitSpec
+import BankSeen
+
+theorem mdPreIn (q i : MdWord) (s t : MdMem) (h : MdPre q i s t) : MdReady q i s t :=
+  h (MdReady q i s t) (fun (l : BWMeta MdWord MdMem mdLit mdPlus mdView mdState MdPaired q i s t) (o : MdOwn s t) =>
+    l (MdReady q i s t) (fun (m : MdMeta q i s t) (k : MdPaired s t) => bsAnd (MdMeta q i s t) (MdBoth s t) m (bsAnd (MdPaired s t) (MdOwn s t) k o)))
+theorem mdPreOut (q i : MdWord) (s t : MdMem) (h : MdReady q i s t) : MdPre q i s t :=
+  h (MdPre q i s t) (fun (m : MdMeta q i s t) (b : MdBoth s t) => b (MdPre q i s t) (fun (k : MdPaired s t) (o : MdOwn s t) =>
+    bsAnd (BWMeta MdWord MdMem mdLit mdPlus mdView mdState MdPaired q i s t) (MdOwn s t) (bsAnd (MdMeta q i s t) (MdPaired s t) m k) o))
+theorem mdOwnLoad (q i r off : MdWord) (n : PortNot (MdPeerWord r)) : BSRead MdWord MdMem (MdPre q i) (mdLoad r off) :=
+  fun (s t : MdMem) (g : MdPre q i s t) (P Q : MdWord -> MdMem -> Prop) (a : P (s (mdPlus r off)) s) (b : Q (t (mdPlus r off)) t) (Z : Prop)
+      (k : forall (w : MdWord) (x y : MdMem), MdPre q i x y -> P w x -> Q w y -> Z) =>
+    g Z (fun (l : BWMeta MdWord MdMem mdLit mdPlus mdView mdState MdPaired q i s t) (o : MdOwn s t) =>
+      k (t (mdPlus r off)) s t g (o (mdPlus r off) n (fun (z : MdWord) => P z s) a) b)
+theorem mdRootQuiet (q i r off v : MdWord) (a : PortNot (BSIdent MdWord r mdState)) (b : PortNot (BSIdent MdWord r mdHead)) : BSSilent MdWord MdMem (MdPre q i) (MdPre q i) (mdSave r off v) :=
+  mdSaveQuiet (MdPre q i) (MdPre q i) r off v (fun (s t : MdMem) (h : MdPre q i s t) => mdPreOut q i (mdPoke (mdPlus r off) v s) (mdPoke (mdPlus r off) v t) (mdReadyRoot q i r off v a b s t (mdPreIn q i s t h)))
+theorem mdDiagQuiet (q i v : MdWord) : BSSilent MdWord MdMem (MdPre q i) (MdPre q i) (mdSave mdState (mdLit 0x60) v) :=
+  let d := mdLit 0x60;
+  mdSaveQuiet (MdPre q i) (MdPre q i) mdState d v (fun (s t : MdMem) (h : MdPre q i s t) => mdPreOut q i (mdPoke (mdPlus mdState d) v s) (mdPoke (mdPlus mdState d) v t)
+    (mdReadyPoke q i (mdPlus mdState d) v (fun (x : BSIdent MdWord (mdPlus mdState d) mdArmedAt) => mdDiffer d (mdLit 0x48) mdNo (mdInject mdState d (mdLit 0x48) x))
+      (fun (x : BSIdent MdWord (mdPlus mdState d) mdOwnerAt) => mdDiffer d (mdLit bsEight) mdNo (mdInject mdState d (mdLit bsEight) x)) s t (mdPreIn q i s t h)
+      (mdBothStore d v (fun (C : MdWord -> Prop) (a : C (mdLit 0x0)) (b : C (mdLit 0x8)) (c : C (mdLit 0x48)) (d : C (mdLit 0x50)) (e : C (mdLit 0x58)) (f : C (mdLit 0x60)) => f)
+        (mdDiffer d (mdLit 0x20) mdNo) (mdDiffer d (mdLit 0x28) mdNo) s t (mdReadyBoth q i s t (mdPreIn q i s t h)))))
+theorem mdArmedKnown (q i : MdWord) : BSKnown MdWord MdMem (MdPre q i) q (mdLoad mdState (mdLit 0x48)) :=
+  let T := fun (s t : MdMem) => BSAnd (BSIdent MdWord (s mdArmedAt) q) (BSIdent MdWord (t mdArmedAt) q);
+  mdKnow (MdPre q i) q mdArmedAt (fun (s t : MdMem) (h : MdPre q i s t) => mdPreIn q i s t h (T s t) (fun (m : MdMeta q i s t) (b : MdBoth s t) => m (T s t)
+    (fun (c : BSIdent MdWord (s mdArmedAt) q) (d : BSIdent MdWord (t mdArmedAt) q) (e : BSIdent MdWord (s mdOwnerAt) i) (f : BSIdent MdWord (t mdOwnerAt) i) (k : MdKept s t) => bsAnd (BSIdent MdWord (s mdArmedAt) q) (BSIdent MdWord (t mdArmedAt) q) c d)))
+
+theorem mdClockInputs (band shl : MdWord -> MdWord -> MdWord) (q i o port dir : MdWord) :
+    BSClockInputs MdWord MdMem mdLit mdPlus band shl mdLoad mdLoad mdSave mdState mdSelector mdClock (mdPlus mdRun o) port dir q MdEq MdLess (MdPre q i) :=
+  let z := mdLit bsZero;
+  let one := mdLit bsOne;
+  let last := mdLit 0xd;
+  let mask := fun (v : MdWord) => band (shl one v) (mdLit 0x2f95);
+  let input := fun (T : Prop) => MdEq q z -> MdEq dir z -> MdEq port (mdLit 0x71) -> T;
+  let output := fun (T : Prop) => MdEq q z -> MdEq dir one -> MdEq port (mdLit 0x70) -> T;
+  let index := fun (v : MdWord) (T : Prop) => PortNot (MdLess last v) -> PortNot (MdEq (mask v) z) -> T;
+    fun (Z : Prop) (use : BSKnown MdWord MdMem (MdPre q i) q (mdLoad mdState (mdLit 0x48)) ->
+    input (BSRead MdWord MdMem (MdPre q i) (mdLoad mdSelector z)) -> output (BSRead MdWord MdMem (MdPre q i) (mdLoad (mdPlus mdRun o) z)) ->
+    (forall (v : MdWord), PortNot (MdLess last v) -> output (BSSilent MdWord MdMem (MdPre q i) (MdPre q i) (mdSave mdSelector z v))) ->
+    (forall (v : MdWord), index v (input (BSRead MdWord MdMem (MdPre q i) (mdLoad (mdPlus mdClock v) z)))) ->
+    (forall (v : MdWord), index v (input (forall (n : MdWord), BSSilent MdWord MdMem (MdPre q i) (MdPre q i) (mdSave (mdPlus mdRun o) z n)))) -> Z) =>
+    use (mdArmedKnown q i) (fun (a : MdEq q z) (b : MdEq dir z) (c : MdEq port (mdLit 0x71)) => mdOwnLoad q i mdSelector z mdNo)
+      (fun (a : MdEq q z) (b : MdEq dir one) (c : MdEq port (mdLit 0x70)) => mdOwnLoad q i (mdPlus mdRun o) z mdNo)
+      (fun (v : MdWord) (n : PortNot (MdLess last v)) (a : MdEq q z) (b : MdEq dir one) (c : MdEq port (mdLit 0x70)) => mdRootQuiet q i mdSelector z v (mdDiffer mdSelector mdState mdNo) (mdDiffer mdSelector mdHead mdNo))
+      (fun (v : MdWord) (n : PortNot (MdLess last v)) (m : PortNot (MdEq (mask v) z)) (a : MdEq q z) (b : MdEq dir z) (c : MdEq port (mdLit 0x71)) => mdOwnLoad q i (mdPlus mdClock v) z mdNo)
+      (fun (v : MdWord) (n : PortNot (MdLess last v)) (m : PortNot (MdEq (mask v) z)) (a : MdEq q z) (b : MdEq dir z) (c : MdEq port (mdLit 0x71)) (w : MdWord) => mdRootQuiet q i (mdPlus mdRun o) z w (mdDiffer (mdPlus mdRun o) mdState mdNo) (mdFar mdRun mdBaseA o (mdLit 0x1c4000) (mdDiffer mdRun mdBaseA mdNo)))
+
+theorem mdDebugInputs (q i value : MdWord) : BSDebugInputs MdWord MdMem mdLit mdPlus mdLoad mdSave mdState value MdEq (MdPre q i) :=
+  let z := mdLit bsZero;
+  let one := mdLit bsOne;
+  let diag := mdLit 0x60;
+  let write := fun (v : MdWord) => BSSilent MdWord MdMem (MdPre q i) (MdPre q i) (mdSave mdState diag v);
+  let next := fun (v : MdWord) => write (mdPlus v one);
+    fun (Z : Prop) (use : BSRead MdWord MdMem (MdPre q i) (mdLoad mdState diag) ->
+    (forall (v : MdWord), MdEq v z -> MdEq value (mdLit bsThree) -> next v) ->
+    (forall (v : MdWord), MdEq v one -> MdEq value one -> next v) ->
+    (forall (v : MdWord), MdEq v (mdLit bsTwo) -> MdEq value z -> next v) ->
+    (forall (v : MdWord), MdEq v (mdLit bsThree) -> write z) -> Z) =>
+    use (mdOwnLoad q i mdState diag mdNo) (fun (v : MdWord) (a : MdEq v z) (b : MdEq value (mdLit bsThree)) => mdDiagQuiet q i (mdPlus v one)) (fun (v : MdWord) (a : MdEq v one) (b : MdEq value one) => mdDiagQuiet q i (mdPlus v one))
+      (fun (v : MdWord) (a : MdEq v (mdLit bsTwo)) (b : MdEq value z) => mdDiagQuiet q i (mdPlus v one)) (fun (v : MdWord) (a : MdEq v (mdLit bsThree)) => mdDiagQuiet q i z)
+
+# Every load made on an exit, for every armed word and owner.
+theorem mdExitLoads (sat band shl : MdWord -> MdWord -> MdWord) (p i : MdWord) (T : Prop) (more : T) :
+    BSExitLoads MdWord MdMem mdLit mdPlus sat band shl mdLoad mdLoad mdLoad mdLoad mdSave mdSave mdState mdSelector mdRun mdLength mdClock p i MdEq MdLess (BWMeta MdWord MdMem mdLit mdPlus mdView mdState MdPaired) MdOwn T :=
+  let pre := MdPre p i;
+  let read := BSRead MdWord MdMem pre;
+  let z := mdLit bsZero;
+  let one := mdLit bsOne;
+  let floor := mdLit bsPage;
+  let fits := fun (o w : MdWord) (T : Prop) => PortNot (MdLess o floor) -> MdLess o mdLength ->
+    PortNot (MdLess (sat mdLength o) w) -> T;
+    let see := fun (off : MdWord) => mdOwnLoad p i mdRun off mdNo;
+  fun (Z : Prop) (use : T -> read (mdLoad mdRun (mdLit 0xe)) -> read (mdLoad mdRun (mdLit 0x24)) -> read (mdLoad mdRun (mdLit 0x28)) ->
+    (forall (o : MdWord), PortNot (MdLess o floor) -> MdLess o mdLength -> read (mdLoad mdRun (mdLit 0x21))) ->
+    (forall (o w : MdWord), fits o w (read (mdLoad mdRun (mdLit 0x20)))) ->
+    (forall (o w : MdWord), fits o w (read (mdLoad mdRun (mdLit 0x22)))) ->
+    (forall (o w d port : MdWord), fits o w (MdEq port (mdLit 0xe8) -> MdEq d one -> MdEq w (mdLit bsFour) ->
+      read (mdLoad (mdPlus mdRun o) z))) ->
+    (forall (o w d port : MdWord), fits o w (MdEq w one -> MdEq port (mdLit 0xe9) -> MdEq d one ->
+      read (mdLoad (mdPlus mdRun o) z))) ->
+    (forall (o w d port : MdWord), fits o w (MdEq w one -> PortNot (MdEq port (mdLit 0xe8)) ->
+      PortNot (MdEq port (mdLit 0xe9)) -> BSClockInputs MdWord MdMem mdLit mdPlus band shl mdLoad mdLoad mdSave
+        mdState mdSelector mdClock (mdPlus mdRun o) port d p MdEq MdLess pre)) ->
+    (forall (v : MdWord), BSDebugInputs MdWord MdMem mdLit mdPlus mdLoad mdSave mdState v MdEq pre) -> Z) =>
+    use more (see (mdLit 0xe)) (see (mdLit 0x24)) (see (mdLit 0x28)) (fun (o : MdWord) (a : PortNot (MdLess o floor)) (b : MdLess o mdLength) => see (mdLit 0x21))
+      (fun (o w : MdWord) (a : PortNot (MdLess o floor)) (b : MdLess o mdLength) (c : PortNot (MdLess (sat mdLength o) w)) => see (mdLit 0x20))
+      (fun (o w : MdWord) (a : PortNot (MdLess o floor)) (b : MdLess o mdLength) (c : PortNot (MdLess (sat mdLength o) w)) => see (mdLit 0x22))
+      (fun (o w d port : MdWord) (a : PortNot (MdLess o floor)) (b : MdLess o mdLength) (c : PortNot (MdLess (sat mdLength o) w)) (e : MdEq port (mdLit 0xe8)) (f : MdEq d one) (g : MdEq w (mdLit bsFour)) => mdOwnLoad p i (mdPlus mdRun o) z mdNo)
+      (fun (o w d port : MdWord) (a : PortNot (MdLess o floor)) (b : MdLess o mdLength) (c : PortNot (MdLess (sat mdLength o) w)) (e : MdEq w one) (f : MdEq port (mdLit 0xe9)) (g : MdEq d one) => mdOwnLoad p i (mdPlus mdRun o) z mdNo)
+      (fun (o w d port : MdWord) (a : PortNot (MdLess o floor)) (b : MdLess o mdLength) (c : PortNot (MdLess (sat mdLength o) w)) (e : MdEq w one) (f : PortNot (MdEq port (mdLit 0xe8))) (g : PortNot (MdEq port (mdLit 0xe9))) => mdClockInputs band shl p i o port d)
+      (fun (v : MdWord) => mdDebugInputs p i v)
+
+theorem mdExitFits : MdExitSpec :=
+  fun (sat band shl : MdWord -> MdWord -> MdWord) (p i : MdWord) (T : Prop) (more : T) => mdExitLoads sat band shl p i T more

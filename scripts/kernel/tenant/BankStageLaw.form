@@ -1,0 +1,96 @@
+import BankStageGoal
+
+theorem bkoThen (V S : Type1) (other : S -> S -> Prop) (trans : TTransitive S other) (mid post : V -> V -> S -> S -> Prop)
+    (s t : S) (f g : TAction V S) (k l : V -> TAction V S) (first : BKOAt V S other mid s t f g)
+    (next : forall (u v : V) (a b : S), mid u v a b -> BKOAt V S other post a b (k u) (l v)) :
+    BKOAt V S other post s t (tThen V S f k) (tThen V S g l) :=
+  fun (P Q : V -> S -> Prop) (rel : forall (u v : V) (a b : S), post u v a b -> other s a -> other t b -> P u a -> Q v b) =>
+    first (fun (u : V) (a : S) => k u a P) (fun (v : V) (b : S) => l v b Q)
+      (fun (u v : V) (a b : S) (m : mid u v a b) (sa : other s a) (tb : other t b) =>
+        next u v a b m P Q (fun (x y : V) (c d : S) (p : post x y c d) (ac : other a c) (bd : other b d) =>
+          rel x y c d p (trans s a c sa ac) (trans t b d tb bd)))
+
+theorem bkoPure (V S : Type1) (other : S -> S -> Prop) (refl : TReflexive S other) (post : V -> V -> S -> S -> Prop)
+    (s t : S) (u v : V) (h : post u v s t) : BKOAt V S other post s t (tPure V S u) (tPure V S v) :=
+  fun (P Q : V -> S -> Prop) (rel : forall (x y : V) (a b : S), post x y a b -> other s a -> other t b -> P x a -> Q y b) =>
+    rel u v s t h (refl s) (refl t)
+
+theorem bkoPut (V S : Type1) (other : S -> S -> Prop) (trans : TTransitive S other) (plus : V -> V -> V) (poke : V -> V -> S -> S)
+    (post : V -> V -> S -> S -> Prop) (s t : S) (q off u v : V) (f g : TAction V S)
+    (farS : other s (poke (plus q off) u s)) (farT : other t (poke (plus q off) v t))
+    (next : BKOAt V S other post (poke (plus q off) u s) (poke (plus q off) v t) f g) :
+    BKOAt V S other post s t (tThen V S (bxPut V S plus poke q off u) (fun (x : V) => f)) (tThen V S (bxPut V S plus poke q off v) (fun (x : V) => g)) :=
+  fun (P Q : V -> S -> Prop) (rel : forall (x y : V) (a b : S), post x y a b -> other s a -> other t b -> P x a -> Q y b) =>
+    next P Q (fun (x y : V) (a b : S) (p : post x y a b) (sa : other (poke (plus q off) u s) a) (tb : other (poke (plus q off) v t) b) =>
+      rel x y a b p (trans s (poke (plus q off) u s) a farS sa) (trans t (poke (plus q off) v t) b farT tb))
+
+# Both runs take the same side of a test.
+theorem bkoTest (V S : Type1) (other : S -> S -> Prop) (post : V -> V -> S -> S -> Prop) (same : V -> V -> Prop) (eq : TBranch V S)
+    (equal : BSTest V S same eq) (s t : S) (x y z w : V) (f g h i : TAction V S)
+    (go : same x y -> same z w) (back : same z w -> same x y)
+    (yes : same x y -> same z w -> BKOAt V S other post s t f h)
+    (no : PortNot (same x y) -> PortNot (same z w) -> BKOAt V S other post s t g i) :
+    BKOAt V S other post s t (eq x y f g) (eq z w h i) :=
+  let goal := BKOAt V S other post s t;
+  equal (fun (l : TAction V S) => goal l (eq z w h i)) x y f g
+    (fun (a : same x y) => equal (fun (r : TAction V S) => goal f r) z w h i (yes a)
+      (fun (n : PortNot (same z w)) => n (go a) (goal f i)))
+    (fun (n : PortNot (same x y)) => equal (fun (r : TAction V S) => goal g r) z w h i
+      (fun (b : same z w) => n (back b) (goal g h)) (no n))
+
+theorem bkoTestSame (V S : Type1) (other : S -> S -> Prop) (post : V -> V -> S -> S -> Prop) (same : V -> V -> Prop) (eq : TBranch V S)
+    (equal : BSTest V S same eq) (s t : S) (x z y : V) (f g h i : TAction V S) (is : BSIdent V x z)
+    (yes : same x y -> same z y -> BKOAt V S other post s t f h)
+    (no : PortNot (same x y) -> PortNot (same z y) -> BKOAt V S other post s t g i) :
+    BKOAt V S other post s t (eq x y f g) (eq z y h i) :=
+  bkoTest V S other post same eq equal s t x y z y f g h i (is (fun (v : V) => same v y))
+    (is (fun (v : V) => same v y -> same x y) (fun (a : same x y) => a)) yes no
+
+# The host keeps the supervisor's words whatever the step does.
+theorem bkoStayThen (V S : Type1) (stable : S -> S -> Prop) (join : TTransitive S stable) (op : TAction V S) (k : V -> TAction V S)
+    (first : BSLocal V S stable op) (next : forall (v : V), BSLocal V S stable (k v)) : BSLocal V S stable (tThen V S op k) :=
+  fun (s : S) (P : V -> S -> Prop) (run : tThen V S op k s P) (Z : Prop)
+    (give : forall (v : V) (b : S), TObserved V S (tThen V S op k) s v b -> stable s b -> P v b -> Z) =>
+    first s (fun (u : V) (a : S) => k u a P) run Z
+      (fun (u : V) (a : S) (one : TObserved V S op s u a) (sa : stable s a) (rest : k u a P) =>
+        next u a P rest Z (fun (v : V) (b : S) (two : TObserved V S (k u) a v b) (ab : stable a b) (pb : P v b) =>
+          give v b (bsObservedThen V S op k s u a v b one two) (join s a b sa ab) pb))
+
+theorem bkoStayPure (V S : Type1) (stable : S -> S -> Prop) (idle : TReflexive S stable) (v : V) : BSLocal V S stable (tPure V S v) :=
+  fun (s : S) (P : V -> S -> Prop) (run : P v s) (Z : Prop)
+    (give : forall (u : V) (a : S), TObserved V S (tPure V S v) s u a -> stable s a -> P u a -> Z) =>
+    give v s (fun (Y : Prop) (use : (forall (R : V -> S -> Prop), R v s -> R v s) -> (forall (R : V -> S -> Prop), R v s -> R v s) -> Y) =>
+      use (fun (R : V -> S -> Prop) (r : R v s) => r) (fun (R : V -> S -> Prop) (r : R v s) => r)) (idle s) run
+
+theorem bkoStayGet (V S : Type1) (stable : S -> S -> Prop) (idle : TReflexive S stable) (plus : V -> V -> V) (view : S -> V -> V) (q off : V) :
+    BSLocal V S stable (bxGet V S plus view q off) :=
+  fun (s : S) => bkoStayPure V S stable idle (view s (plus q off)) s
+
+theorem bkoStayPut (V S : Type1) (stable : S -> S -> Prop) (plus : V -> V -> V) (poke : V -> V -> S -> S) (q off v : V)
+    (still : forall (s : S), stable s (poke (plus q off) v s)) : BSLocal V S stable (bxPut V S plus poke q off v) :=
+  fun (s : S) (P : V -> S -> Prop) (run : P v (poke (plus q off) v s)) (Z : Prop)
+    (give : forall (u : V) (a : S), TObserved V S (bxPut V S plus poke q off v) s u a -> stable s a -> P u a -> Z) =>
+    let a := poke (plus q off) v s;
+    give v a (fun (Y : Prop) (use : (forall (R : V -> S -> Prop), R v a -> R v a) -> (forall (R : V -> S -> Prop), R v a -> R v a) -> Y) =>
+      use (fun (R : V -> S -> Prop) (r : R v a) => r) (fun (R : V -> S -> Prop) (r : R v a) => r)) (still s) run
+
+# A step with equal results that leaves the account's view in agreement is private.
+theorem bkoLift (V S : Type1) (hold : S -> Prop) (mine other stable : S -> S -> Prop) (op : TAction V S)
+    (flow : forall (s t : S), hold s -> hold t -> mine s t -> BKOAt V S other (BKOSame V S mine) s t op op)
+    (stay : BSLocal V S stable op) : BDKAt V S hold mine other stable op :=
+  bsAnd (BDKFlow V S hold mine other op) (BDKStay V S hold stable op)
+    (fun (s t : S) (hs : hold s) (ht : hold t) (st : mine s t) (P Q : V -> S -> Prop)
+      (rel : forall (v : V) (a b : S), mine a b -> other s a -> other t b -> P v a -> Q v b) =>
+      flow s t hs ht st P Q (fun (u v : V) (a b : S) (r : BKOSame V S mine u v a b) (sa : other s a) (tb : other t b) (p : P u a) =>
+        r (Q v b) (fun (uv : BSIdent V u v) (ab : mine a b) => uv (fun (w : V) => Q w b) (rel u a b ab sa tb p))))
+    (fun (s : S) (hs : hold s) => stay s)
+
+# A host call whose equal results are tested against y: both runs go on or both fail.
+theorem bkoCall (V S : Type1) (other : S -> S -> Prop) (trans : TTransitive S other) (post : V -> V -> S -> S -> Prop) (same : V -> V -> Prop) (eq : TBranch V S)
+    (equal : BSTest V S same eq) (mid : S -> S -> Prop) (s t : S) (f g k l fail : TAction V S) (y : V) (first : BKOAt V S other (BKOSame V S mid) s t f g)
+    (yes : forall (a b : S), mid a b -> BKOAt V S other post a b k l) (no : forall (a b : S), mid a b -> BKOAt V S other post a b fail fail) :
+    BKOAt V S other post s t (tThen V S f (fun (v : V) => eq v y k fail)) (tThen V S g (fun (v : V) => eq v y l fail)) :=
+  bkoThen V S other trans (BKOSame V S mid) post s t f g (fun (v : V) => eq v y k fail) (fun (v : V) => eq v y l fail) first
+    (fun (u v : V) (a b : S) (q : BKOSame V S mid u v a b) => q (BKOAt V S other post a b (eq u y k fail) (eq v y l fail))
+      (fun (uv : BSIdent V u v) (m : mid a b) => bkoTestSame V S other post same eq equal a b u v y k fail l fail uv
+        (fun (i : same u y) (j : same v y) => yes a b m) (fun (i : PortNot (same u y)) (j : PortNot (same v y)) => no a b m)))

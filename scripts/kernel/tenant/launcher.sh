@@ -53,6 +53,16 @@ prove() {
     fi
     for p in "$@"; do receipt "$module" "$p"; done
 }
+# The model of the service premises is built from a quotient, so its roots may
+# use Quot.sound and nothing else. No theorem about the launcher uses this gate.
+prove_model() {
+    local module=$1 p
+    shift
+    prove "$module"
+    for p in "$@"; do
+        grep -Fxq "checked $p by term axioms: Quot.sound" "$module.log" || fail "missing $module: $p"
+    done
+}
 # Separate roots keep each job below the native parser's aggregate limit.
 # The guest dependencies are the same pinned plans used by Architecture.
 prove HandoffContextSave HCPublishChecked HCSaveChecked
@@ -74,16 +84,49 @@ prove BankServiceJoin bankBurstTurn
 prove BankServiceWords bxRead bxKnown bxStore bxAgree bxOther bxHere bxField bxOwner
 prove BankServiceState byRead byArmed byOwner byStore byTurn
 prove BankServiceFlat bxFlat
+prove BankSeen bwRead bwSure bwSeed bwTurn bwPort
 prove BankBurstState bankBurstState
+prove BankBaseHold bbStoreWords bbStore bbField bbCall bbFrame bbLeft bbRight
+prove BankBaseRest bbMounted bbRest
 prove BankTurnState BZOffsets bvRelease bankClosePair bankReleasePair bankRecordKeeps btStatus bankInfoPair bankStatusPair bankPublicWords bzPump bzFinish bzPublic bzTurn bankTurnState
 prove BankBurstRuns bankBurstRuns bankBurstWorld
-prove BankSideRuns bankSidePump bgSidePrivate bankSidePort
+prove BankStep bankFlushStep bankCloseStep bankTakeStep bankBytesStep
+prove BankSidePump bankSidePump bankSidePumpRoot
+prove BankSideRuns bgStreamSlot bgPlainStore bgSends bgCloses bgSidePrivate bankSidePort
 prove BankDataPrivate bhLoop bhCopy bankDataPrivate bankMail
 prove BankVolumePrivate bvcServe bankVolumePrivate
-prove BankDiskRuns bdkKeep bdkWeak bdkOpen bdkUse bankDiskPrivate bankDiskVolume
+prove BankDiskRuns bdkKeep bdkWeak bdkOpen bdkUse bankDiskPrivate bankDiskRoot bankDiskVolume
+prove BankStart bkoThen bkoLift bankStartFlow bankStartStay bankStartPrivate bankStartRoot
+prove BankPublish bkoCall bankPublishFlow bankPublishStay bankPublishPrivate bankPublishRoot
+prove BankEngineRuns bankSumPrivate bankSumDigest bankEngineWorld bankEnginePrivate bankEngineVolume
 prove BankRequestRuns bhRoute bhRequestPrivate bankRequestPort
+prove BankAnswer baBind baCopy baMailbox
+prove BankAnswerRequest bankAnswerRoot
+prove BankAnswerPeer baEqual bankPeerRoot
 prove BankSeedState bsdArm bsdHalt bsdFilled bsdChecked bankSeedPair
-prove BankTurnService bsWorldLift bsExitLift bgRestLift bankTurnService
+prove BankTurnService bsWorldLift bsExitLift baKnown bgRestLift bankTurnService
+# One concrete world meets every premise of bankTurnService at once.
+prove ModelAny mdRunHead mdAny
+prove_model ModelExit mdRootQuiet mdDiagQuiet mdClockInputs mdDebugInputs mdExitLoads mdExitFits
+receipt ModelExit mdPreIn
+receipt ModelExit mdPreOut
+receipt ModelExit mdOwnLoad
+receipt ModelExit mdArmedKnown
+prove_model ModelBurstFits mdBurstFits
+prove_model ModelSeedFits mdSeedFits
+prove_model ModelPumpFits mdPumpFits mdSideFits
+prove_model ModelAskFits mdAskFits
+prove_model ModelLeftFits mdLeftFits
+prove_model ModelRightFits mdRightFits
+prove_model ModelKeepFits mdKeepFits
+prove_model ModelRefuseFits mdRefuseFits
+prove ModelRest mdKnownA mdKnownB mdRest
+prove ModelService mdServiceWorld
+prove_model ModelFacts mdFacts
+prove ModelApply mdApply
+# Another meets the premises of bankEngineVolume, with different descriptors.
+prove_model ModelDiskVolume mdkStart mdkFinish mdkWorld mdkVolume
+prove_model ModelDiskFacts mdkPairs mdkFacts
 prove BankEndState beClose beEnd bankInputPair beSelectPair bankEndPair
 prove BankPumpState bpFlush bpFinish bpCycle bpPump bankFlushPair bpQueuePair bankCyclePair bankAccountPair bankPumpPair bankEndPumpPair
 prove BankLive blFrozenStep blNoRestore blInduct bankLiveRuns bankLiveSuffix
@@ -93,6 +136,7 @@ prove BankLiveSwap bankLiveExchange
 prove BankLiveQuantum blqStops blqLift bankQuantumRuns blqSpent blqNoDouble blqPair
 prove BankConfined bankConfinedRuns
 prove BankPlaced bankMappedParts bankPlacedRuns
+prove BankMountHold bmPublish bmMountPlan bankMountHeld
 prove VaultOpening OpenResumeChecked VaultOpeningChecked
 prove BankCold bcVia bcStop bcWindow bcLedger bankColdChecked
 

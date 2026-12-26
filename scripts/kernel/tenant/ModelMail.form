@@ -1,0 +1,67 @@
+import ModelPrivate
+import ModelBoth
+import BankRequestGoal
+
+def MdOpen (X Y : MdWord -> Prop) (q : MdWord) : MdAct -> Prop := BDKAt MdWord MdMem (BDKLive MdWord MdMem mdLit mdPlus mdView MdEq q) (MdAgree X) (MdAgree Y) MdStable
+def MdSource (who : MdWord) : MdWord -> MdWord -> Prop := BHSource MdWord mdLit MdEq mdLeft mdRightAt who
+theorem mdOpened (X Y : MdWord -> Prop) (q : MdWord) (op : MdAct) (h : MdPrivate X Y op) : MdOpen X Y q op :=
+  bdkLift MdWord MdMem (BDKLive MdWord MdMem mdLit mdPlus mdView MdEq q) (MdAgree X) (MdAgree Y) MdStable op h
+
+theorem mdSecond (q r a b : MdWord) (h : BSIdent MdWord (mdPlus q a) (mdPlus r b)) : BSIdent MdWord a b :=
+  mdUnInject a b (h (fun (z : MdWord) => MdRawIs (mdUn a) (mdRight (mdUn z))) (mdRawSame (mdUn a)))
+theorem mdFarTail (q r a b c d : MdWord) (n : PortNot (BSIdent MdWord a b)) : PortNot (BSIdent MdWord (mdPlus (mdPlus q a) c) (mdPlus (mdPlus r b) d)) :=
+  mdFar (mdPlus q a) (mdPlus r b) c d (fun (e : BSIdent MdWord (mdPlus q a) (mdPlus r b)) => n (mdSecond q r a b e))
+theorem mdBoxFar (q o : MdWord) : PortNot (BSIdent MdWord (mdPlus q o) mdState) := mdDiffer (mdPlus q o) mdState mdNo
+theorem mdBoxHead (base off : MdWord) : PortNot (BSIdent MdWord (mdPlus (mdPlus base (mdLit bdtOffset)) off) (mdPlus mdHead (mdLit 0x0))) :=
+  mdFarTail base mdBaseA (mdLit bdtOffset) (mdLit 0x1c4000) off (mdLit 0x0) (mdDiffer (mdLit bdtOffset) (mdLit 0x1c4000) mdNo)
+theorem mdBufHead (base : MdWord) : PortNot (BSIdent MdWord (mdPlus (mdPlus base (mdLit 0x2f4000)) (mdLit 0x28)) (mdPlus mdHead (mdLit 0x0))) :=
+  fun (e : BSIdent MdWord (mdPlus (mdPlus base (mdLit 0x2f4000)) (mdLit 0x28)) (mdPlus mdHead (mdLit 0x0))) => mdDiffer (mdLit 0x28) (mdLit 0x0) mdNo (mdSecond (mdPlus base (mdLit 0x2f4000)) mdHead (mdLit 0x28) (mdLit 0x0) e)
+theorem mdBoxSeen (X R : MdWord -> Prop) (base : MdWord) (grow : forall (p off : MdWord), R p -> R (mdPlus p off)) (at : R base)
+    (seen : forall (p off : MdWord), R p -> PortNot (BSIdent MdWord off (mdLit 0x18)) -> X (mdPlus p off)) (off : MdWord) (n : PortNot (BSIdent MdWord off (mdLit 0x18))) : X (mdPlus (mdPlus base (mdLit bdtOffset)) off) :=
+  seen (mdPlus base (mdLit bdtOffset)) off (grow base (mdLit bdtOffset) at) n
+theorem mdVolume (less : MdWord -> MdWord -> Prop) (volA volB who base : MdWord) (X Y : MdWord -> Prop) (buf : forall (off : MdWord), X (mdPlus (mdPlus base (mdLit 0x2f4000)) off))
+    (out : PortNot (Y (mdPlus (mdPlus base (mdLit 0x2f4000)) (mdLit 0x28)))) :
+    BVCWorld MdWord MdMem mdLit mdPlus mdLoad mdSave mdDisk MdEq less (MdAgree X) (MdAgree Y) MdStable volA volB who (mdPlus base (mdLit 0x2f4000)) :=
+  let b := mdPlus base (mdLit 0x2f4000);
+  let A := forall (off : MdWord), BVCWord MdWord mdLit off -> MdPrivate X Y (mdLoad b off);
+  let B := forall (v : MdWord), MdPrivate X Y (mdSave b (mdLit 0x28) v);
+  let C := forall (s op a c n : MdWord), BVCRecord MdWord mdLit MdEq volA volB who s -> PortNot (less (mdLit 0x4000) n) -> PortNot (less op (mdLit 0x1)) -> PortNot (less (mdLit 0x5) op) -> MdPrivate X Y (mdDisk s op a c n (mdPlus b (mdLit 0x30)));
+  bsAnd A (BSAnd B C) (fun (off : MdWord) (w : BVCWord MdWord mdLit off) => mdReadPrivate X Y (mdPlus b off) (buf off))
+    (bsAnd B C (fun (v : MdWord) => mdSavePrivate X Y b (mdLit 0x28) v (mdBoxFar base (mdLit 0x2f4000)) out)
+      (fun (s op a c n : MdWord) (r : BVCRecord MdWord mdLit MdEq volA volB who s) (x : PortNot (less (mdLit 0x4000) n)) (y : PortNot (less op (mdLit 0x1))) (z : PortNot (less (mdLit 0x5) op)) => mdCallPrivate X Y (mdLit 0x0)))
+
+# What one side of the split must satisfy for its mailbox to be private: R
+# holds of the mailbox and survives added offsets, a word read there is seen
+# unless its last offset is that of a queued byte, and nothing there or in the
+# account's queues belongs to the other side.
+theorem mdMail (sat band bor : MdWord -> MdWord -> MdWord) (less : MdWord -> MdWord -> Prop) (volA volB who base cmd : MdWord) (X Y R : MdWord -> Prop)
+    (grow : forall (p off : MdWord), R p -> R (mdPlus p off)) (at : R base)
+    (seen : forall (p off : MdWord), R p -> PortNot (BSIdent MdWord off (mdLit 0x18)) -> X (mdPlus p off))
+    (buf : forall (off : MdWord), X (mdPlus (mdPlus base (mdLit 0x2f4000)) off))
+    (miss : forall (o off : MdWord), PortNot (BSIdent MdWord (mdPlus (mdPlus base o) off) (mdPlus mdHead (mdLit 0x0))) -> PortNot (Y (mdPlus (mdPlus base o) off)))
+    (queue : forall (q f a : MdWord), MdStream who q f -> PortNot (Y (mdPlus (mdPlus q a) (mdLit bdtData)))) :
+    BHMail MdWord MdMem mdLit mdPlus sat band bor mdLoad mdLoad mdLoad mdView mdPoke mdSave mdCall mdDisk volA volB MdEq less MdStable (MdAgree X) (MdAgree Y) mdLeft mdRightAt mdLeftOut mdLeftErr mdRightOut mdRightErr who base cmd :=
+  fun (Z : Prop) (use : forall (span : MdWord -> MdWord -> Prop),
+    (MdPrivate X Y (mdLoad (mdPlus base (mdLit bdtOffset)) (mdLit bdtZero))) -> (MdPrivate X Y (mdLoad (mdPlus base (mdLit bdtOffset)) (mdLit bdtOne))) -> (MdPrivate X Y (mdLoad (mdPlus base (mdLit bdtOffset)) (mdLit bdtSix))) -> (MdPrivate X Y (mdLoad (mdPlus base (mdLit bdtOffset)) (mdLit bdtZero))) -> (forall (v : MdWord), MdPrivate X Y (bxPut MdWord MdMem mdPlus mdPoke (mdPlus base (mdLit bdtOffset)) (mdLit bdtZero) v)) -> (forall (n : MdWord), PortNot (MdEq n (mdLit bdtZero)) -> PortNot (less (mdLit bdtEmitMax) n) -> span (mdPlus (mdPlus base (mdLit bdtOffset)) (mdLit bdtThree)) n) -> (forall (p n : MdWord), span p n -> PortNot (MdEq n (mdLit bdtZero)) -> MdPrivate X Y (mdLoad p (mdLit bdtZero))) -> (forall (p n : MdWord), span p n -> PortNot (less n (mdLit bdtEight)) -> MdPrivate X Y (bxGet MdWord MdMem mdPlus mdView p (mdLit bdtZero))) -> (forall (p n : MdWord), span p n -> PortNot (MdEq n (mdLit bdtZero)) -> span (mdPlus p (mdLit bdtOne)) (sat n (mdLit bdtOne))) -> (forall (p n : MdWord), span p n -> PortNot (less n (mdLit bdtEight)) -> span (mdPlus p (mdLit bdtEight)) (sat n (mdLit bdtEight))) -> (forall (q f : MdWord), MdStream who q f -> forall (t v : MdWord), MdPrivate X Y (mdSave (mdPlus q (band t (mdLit bdtMask))) (mdLit bdtData) v)) -> (forall (q f : MdWord), MdStream who q f -> forall (t v : MdWord), PortNot (less (mdLit bdtLastWord) (band t (mdLit bdtMask))) -> MdPrivate X Y (bxPut MdWord MdMem mdPlus mdPoke (mdPlus q (band t (mdLit bdtMask))) (mdLit bdtData) v)) -> (forall (x i : MdWord), MdSource who x i -> PortNot (less cmd (mdLit bdtPoll)) -> PortNot (less (mdLit bdtTop) cmd) -> PortNot (MdEq (sat cmd (mdLit bdtPoll)) (mdLit bdtZero)) -> PortNot (less (mdLit bdtReadMax) (sat cmd (mdLit bdtPoll))) -> MdOpen X Y x (mdCall i (mdPlus (mdPlus base (mdLit bdtOffset)) (mdLit bdtEight)) (sat cmd (mdLit bdtPoll)) (mdLit bdtZero) (mdLit bdtZero))) -> (forall (x i : MdWord), MdSource who x i -> MdEq (sat cmd (mdLit bdtPoll)) (mdLit bdtZero) -> MdOpen X Y x (tThen MdWord MdMem (bxPut MdWord MdMem mdPlus mdPoke (mdPlus base (mdLit bdtOffset)) (mdLit bdtZero) (bor i (mdLit bdtPollIn))) (fun (ignored : MdWord) => mdCall (mdPlus base (mdLit bdtOffset)) (mdLit bdtOne) (mdLit bdtZero) (mdLit bdtZero) (mdLit bdtSeven)))) -> (forall (x i : MdWord), MdSource who x i -> MdEq cmd (mdLit bdtQuery) -> MdOpen X Y x (tThen MdWord MdMem (bxPut MdWord MdMem mdPlus mdPoke (mdPlus base (mdLit bdtOffset)) (mdLit bdtZero) (mdLit bdtZero)) (fun (u : MdWord) => mdCall i (mdLit bdtFionread) (mdPlus base (mdLit bdtOffset)) (mdLit bdtZero) (mdLit bdtSixteen)))) -> (MdEq cmd (mdLit 0xf1200000) -> BVCWorld MdWord MdMem mdLit mdPlus (bxGet MdWord MdMem mdPlus mdView) (bxPut MdWord MdMem mdPlus mdPoke) mdDisk MdEq less (MdAgree X) (MdAgree Y) MdStable volA volB who (mdPlus base (mdLit 0x2f4000))) -> Z) =>
+    use (fun (p n : MdWord) => R p) (mdReadPrivate X Y (mdPlus (mdPlus base (mdLit bdtOffset)) (mdLit bdtZero)) (mdBoxSeen X R base grow at seen (mdLit bdtZero) (mdDiffer (mdLit bdtZero) (mdLit 0x18) mdNo)))
+      (mdReadPrivate X Y (mdPlus (mdPlus base (mdLit bdtOffset)) (mdLit bdtOne)) (mdBoxSeen X R base grow at seen (mdLit bdtOne) (mdDiffer (mdLit bdtOne) (mdLit 0x18) mdNo)))
+      (mdReadPrivate X Y (mdPlus (mdPlus base (mdLit bdtOffset)) (mdLit bdtSix)) (mdBoxSeen X R base grow at seen (mdLit bdtSix) (mdDiffer (mdLit bdtSix) (mdLit 0x18) mdNo)))
+      (mdReadPrivate X Y (mdPlus (mdPlus base (mdLit bdtOffset)) (mdLit bdtZero)) (mdBoxSeen X R base grow at seen (mdLit bdtZero) (mdDiffer (mdLit bdtZero) (mdLit 0x18) mdNo)))
+      (fun (v : MdWord) => mdSavePrivate X Y (mdPlus base (mdLit bdtOffset)) (mdLit bdtZero) v (mdBoxFar base (mdLit bdtOffset)) (miss (mdLit bdtOffset) (mdLit bdtZero) (mdBoxHead base (mdLit bdtZero))))
+      (fun (n : MdWord) (a : PortNot (MdEq n (mdLit bdtZero))) (b : PortNot (less (mdLit bdtEmitMax) n)) => grow (mdPlus base (mdLit bdtOffset)) (mdLit bdtThree) (grow base (mdLit bdtOffset) at))
+      (fun (p n : MdWord) (r : R p) (a : PortNot (MdEq n (mdLit bdtZero))) => mdReadPrivate X Y (mdPlus p (mdLit bdtZero)) (seen p (mdLit bdtZero) r (mdDiffer (mdLit bdtZero) (mdLit 0x18) mdNo)))
+      (fun (p n : MdWord) (r : R p) (a : PortNot (less n (mdLit bdtEight))) => mdReadPrivate X Y (mdPlus p (mdLit bdtZero)) (seen p (mdLit bdtZero) r (mdDiffer (mdLit bdtZero) (mdLit 0x18) mdNo)))
+      (fun (p n : MdWord) (r : R p) (a : PortNot (MdEq n (mdLit bdtZero))) => grow p (mdLit bdtOne) r)
+      (fun (p n : MdWord) (r : R p) (a : PortNot (less n (mdLit bdtEight))) => grow p (mdLit bdtEight) r)
+      (fun (q f : MdWord) (st : MdStream who q f) (t v : MdWord) => mdSavePrivate X Y (mdPlus q (band t (mdLit bdtMask))) (mdLit bdtData) v (mdBoxFar q (band t (mdLit bdtMask))) (queue q f (band t (mdLit bdtMask)) st))
+      (fun (q f : MdWord) (st : MdStream who q f) (t v : MdWord) (a : PortNot (less (mdLit bdtLastWord) (band t (mdLit bdtMask)))) => mdSavePrivate X Y (mdPlus q (band t (mdLit bdtMask))) (mdLit bdtData) v (mdBoxFar q (band t (mdLit bdtMask))) (queue q f (band t (mdLit bdtMask)) st))
+      (fun (x i : MdWord) (src : MdSource who x i) (a : PortNot (less cmd (mdLit bdtPoll))) (b : PortNot (less (mdLit bdtTop) cmd)) (c : PortNot (MdEq (sat cmd (mdLit bdtPoll)) (mdLit bdtZero))) (d : PortNot (less (mdLit bdtReadMax) (sat cmd (mdLit bdtPoll)))) =>
+        mdOpened X Y x (mdCall i (mdPlus (mdPlus base (mdLit bdtOffset)) (mdLit bdtEight)) (sat cmd (mdLit bdtPoll)) (mdLit bdtZero) (mdLit bdtZero)) (mdCallPrivate X Y (mdLit 0x0)))
+      (fun (x i : MdWord) (src : MdSource who x i) (a : MdEq (sat cmd (mdLit bdtPoll)) (mdLit bdtZero)) =>
+        mdOpened X Y x (tThen MdWord MdMem (mdSave (mdPlus base (mdLit bdtOffset)) (mdLit bdtZero) (bor i (mdLit bdtPollIn))) (fun (u : MdWord) => mdCall (mdPlus base (mdLit bdtOffset)) (mdLit bdtOne) (mdLit bdtZero) (mdLit bdtZero) (mdLit bdtSeven)))
+          (mdSaveCall X Y (mdPlus base (mdLit bdtOffset)) (mdLit bdtZero) (bor i (mdLit bdtPollIn)) (mdPlus base (mdLit bdtOffset)) (mdLit bdtOne) (mdLit bdtZero) (mdLit bdtZero) (mdLit bdtSeven) (mdBoxFar base (mdLit bdtOffset)) (miss (mdLit bdtOffset) (mdLit bdtZero) (mdBoxHead base (mdLit bdtZero)))))
+      (fun (x i : MdWord) (src : MdSource who x i) (a : MdEq cmd (mdLit bdtQuery)) =>
+        mdOpened X Y x (tThen MdWord MdMem (mdSave (mdPlus base (mdLit bdtOffset)) (mdLit bdtZero) (mdLit bdtZero)) (fun (u : MdWord) => mdCall i (mdLit bdtFionread) (mdPlus base (mdLit bdtOffset)) (mdLit bdtZero) (mdLit bdtSixteen)))
+          (mdSaveCall X Y (mdPlus base (mdLit bdtOffset)) (mdLit bdtZero) (mdLit bdtZero) i (mdLit bdtFionread) (mdPlus base (mdLit bdtOffset)) (mdLit bdtZero) (mdLit bdtSixteen) (mdBoxFar base (mdLit bdtOffset)) (miss (mdLit bdtOffset) (mdLit bdtZero) (mdBoxHead base (mdLit bdtZero)))))
+      (fun (a : MdEq cmd (mdLit 0xf1200000)) => mdVolume less volA volB who base X Y buf
+        (miss (mdLit 0x2f4000) (mdLit 0x28) (mdBufHead base)))

@@ -1,0 +1,44 @@
+import BankDiskGoal
+import BankStageGoal
+import BankSumRuns
+
+# The checksum of a payload by the actual checked loop, whose byte reads are get8.
+def bkeSum (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : TLoad V S) (view : S -> V -> V)
+    (write8 write16 write32 : TStore V S) (poke : V -> V -> S -> S)
+    (get8 : V -> V -> TAction V S) (h p n : V) : TAction V S :=
+  bankSumRun V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read16 read32 (fun (q off : V) => tThen V S (bxGet V S plus view q off)) get8 write8 write16 write32
+    (fun (q off v : V) (r : TAction V S) => tThen V S (bxPut V S plus poke q off v) (fun (ignored : V) => r)) h p n
+
+# What one disk request asks of single loads, stores and host calls.
+def BKEWorld (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (get8 : V -> V -> TAction V S) (sys : V -> V -> V -> V -> V -> TAction V S) (head pend image : V)
+    (same less : V -> V -> Prop) (mine other stable : S -> S -> Prop) (rec buf : V)
+    (gap : V -> V -> S -> S -> Prop) (held : V -> V -> V -> V -> S -> S -> Prop) (ready fresh moved bare : V -> V -> V -> V -> V -> S -> S -> Prop) (span : V -> V -> Prop) : Prop :=
+  let private := BSPrivate V S mine other stable;
+  let when := fun (hold : S -> Prop) => BDKAt V S hold mine other stable;
+  let staged := BDKStaged V S lit plus view same rec;
+  let get := bxGet V S plus view rec;
+  let fits := fun (n : V) => BSAnd (PortNot (less (lit 0x4000) n)) (PortNot (same n (lit 0x0)));
+  forall (Z : Prop), (
+    (forall (off : V), BDKWord V lit off -> forall (s t : S), mine s t -> BSIdent V (view s (plus rec off)) (view t (plus rec off))) ->
+    (forall (off v : V), BDKSlot V lit off -> private (bxPut V S plus poke rec off v)) ->
+    private (bxPut V S plus poke rec (lit 0x0) (lit 0x2)) ->
+    (forall (a n : V), fits n -> when (BDKReach V S lit plus view same less rec a) (tThen V S (get (lit 0x10)) (fun (f : V) => sys f buf n (plus a (lit 0x18)) (lit 0x11)))) ->
+    (forall (a n : V), fits n -> PortNot (less (sat (lit 0x4000000) a) n) -> when staged (tThen V S (get (lit 0x28)) (fun (f : V) => sys f buf n (plus a (lit 0x18)) (lit 0x12)))) ->
+    (forall (p n : V), span p n -> PortNot (same n (lit 0x0)) -> private (get8 p (lit 0x0))) ->
+    (forall (p n : V), span p n -> PortNot (same n (lit 0x0)) -> span (plus p (lit 0x1)) (sat n (lit 0x1))) ->
+    (forall (n : V), PortNot (less (lit 0x4000) n) -> span buf n) ->
+    BKOStart V S lit plus view poke sys same less mine other stable pend rec gap held ->
+    (forall (a : V), BKOFinish V S lit plus view poke sys same less mine other stable head pend image rec a (ready a) (fresh a) (moved a) (bare a)) -> Z) -> Z
+
+# The volume command over this engine, for the record of the selected account.
+def BKEVolume (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (get8 : V -> V -> TAction V S) (sys : V -> V -> V -> V -> V -> TAction V S) (head pend image volA volB who buf : V)
+    (same less : V -> V -> Prop) (mine other stable : S -> S -> Prop)
+    (gap : V -> V -> V -> S -> S -> Prop) (held : V -> V -> V -> V -> V -> S -> S -> Prop) (ready fresh moved bare : V -> V -> V -> V -> V -> V -> S -> S -> Prop) (span : V -> V -> Prop) : Prop :=
+  BSAnd (forall (off : V), BVCWord V lit off -> BSPrivate V S mine other stable (bxGet V S plus view buf off))
+    (BSAnd (forall (v : V), BSPrivate V S mine other stable (bxPut V S plus poke buf (lit 0x28) v))
+      (forall (s : V), BVCRecord V lit same volA volB who s ->
+        BKEWorld V S lit plus sat view poke get8 sys head pend image same less mine other stable s (plus buf (lit 0x30)) (gap s) (held s) (ready s) (fresh s) (moved s) (bare s) span))

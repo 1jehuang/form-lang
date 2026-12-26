@@ -1,0 +1,72 @@
+import ModelEnd
+
+# Words outside the queues of the account being pumped.
+def MdAway (who r : MdWord) : Prop := forall (q off : MdWord), MdSlot who q -> PortNot (BSIdent MdWord (mdPlus q off) r)
+theorem mdAwayState (who off : MdWord) : MdAway who (mdPlus mdState off) :=
+  fun (q o : MdWord) (slot : MdSlot who q) => mdFar q mdState o off (mdSlotFar who q slot)
+theorem mdAwayHead (who : MdWord) : MdAway who (mdPlus mdHead (mdLit 0x0)) :=
+  fun (q o : MdWord) (slot : MdSlot who q) => mdFar q mdHead o (mdLit 0x0)
+    (mdSlotSix who (fun (x : MdWord) => PortNot (BSIdent MdWord x mdHead))
+      (fun (w : MdEq who (mdLit 0x0)) => mdDiffer mdLeft mdHead mdNo) (fun (w : MdEq who (mdLit 0x0)) => mdDiffer mdLeftOut mdHead mdNo)
+      (fun (w : MdEq who (mdLit 0x0)) => mdDiffer mdLeftErr mdHead mdNo) (fun (w : MdEq who (mdLit 0x1)) => mdDiffer mdRightAt mdHead mdNo)
+      (fun (w : MdEq who (mdLit 0x1)) => mdDiffer mdRightOut mdHead mdNo) (fun (w : MdEq who (mdLit 0x1)) => mdDiffer mdRightErr mdHead mdNo) q slot)
+theorem mdAwayBound (who r : MdWord) (b : MdBound r) : MdAway who r := b (MdAway who) (mdAwayState who (mdLit 0x20)) (mdAwayState who (mdLit 0x28)) (mdAwayHead who)
+
+# The words both runs know survive a step that leaves them alone, if the
+# shown words of the peer still agree.
+theorem mdCarry (who : MdWord) (s t a b : MdMem) (h : MdPaired s t) (x : MdAgree (MdAway who) s a) (y : MdAgree (MdAway who) t b)
+    (shown : MdAgree MdShown a b) : MdPaired a b :=
+  let W := BBWords MdWord MdMem mdLit mdPlus mdView mdState mdBaseA mdBaseB;
+  let z := mdLit 0x0;
+  let move := fun (s a : MdMem) (x : MdAgree (MdAway who) s a) (w : W s) =>
+    w (W a) (fun (l : BSIdent MdWord (s (mdPlus mdState (mdLit 0x10))) mdBaseA) (r : BSIdent MdWord (s (mdPlus mdState (mdLit 0x18))) mdBaseB) =>
+      bsAnd (BSIdent MdWord (a (mdPlus mdState (mdLit 0x10))) mdBaseA) (BSIdent MdWord (a (mdPlus mdState (mdLit 0x18))) mdBaseB)
+        (x (mdPlus mdState (mdLit 0x10)) (mdAwayState who (mdLit 0x10)) (fun (v : MdWord) => BSIdent MdWord v mdBaseA) l)
+        (x (mdPlus mdState (mdLit 0x18)) (mdAwayState who (mdLit 0x18)) (fun (v : MdWord) => BSIdent MdWord v mdBaseB) r));
+  h (MdPaired a b) (fun (g : MdBase s t) (w : BSAnd (W s) (W t)) =>
+    bsAnd (MdBase a b) (BSAnd (W a) (W b))
+      (g (MdBase a b) (fun (f : MdFix s t) (old : MdAgree MdShown s t) =>
+        bsAnd (MdFix a b) (MdAgree MdShown a b)
+          (fun (r : MdWord) (m : MdBound r) => f r m (BSAnd (BSIdent MdWord (a r) z) (BSIdent MdWord (b r) z))
+            (fun (l : BSIdent MdWord (s r) z) (k : BSIdent MdWord (t r) z) =>
+              bsAnd (BSIdent MdWord (a r) z) (BSIdent MdWord (b r) z)
+                (x r (mdAwayBound who r m) (fun (v : MdWord) => BSIdent MdWord v z) l) (y r (mdAwayBound who r m) (fun (v : MdWord) => BSIdent MdWord v z) k)))
+          shown))
+      (w (BSAnd (W a) (W b)) (fun (l : W s) (r : W t) => bsAnd (W a) (W b) (move s a x l) (move t b y r))))
+
+theorem mdShownAway (who : MdWord) (w : MdEq who (mdLit 0x0)) (r : MdWord) (h : MdShown r) : MdAway who r :=
+  fun (q off : MdWord) (slot : MdSlot who q) (e : BSIdent MdWord (mdPlus q off) r) (P : Prop) =>
+    h P (fun (y : MdPeerWord r) (n : PortNot (BSIdent MdWord r mdSecret)) =>
+      mdLeftOwn who w off q slot (e (fun (v : MdWord) => MdPeerWord v -> MdPeerWord (mdPlus q off)) (fun (m : MdPeerWord (mdPlus q off)) => m) y) P)
+# A side pump of either account keeps everything both runs know.
+theorem mdPumpKeeps (sides : BankSideSpec) (lt : TBranch MdWord MdMem) (sat wrap mul band bor bxor shl shr : MdWord -> MdWord -> MdWord) (quot rem : TLoad MdWord MdMem)
+    (get8 get16 get32 : MdWord -> MdWord -> MdAct) (put8 : MdWord -> MdWord -> MdWord -> MdAct) (write16 write32 : TStore MdWord MdMem)
+    (less : MdWord -> MdWord -> Prop) (below : BSTest MdWord MdMem less lt) (who : MdWord) :
+    BSFrame MdWord MdMem MdPaired (bzPump MdWord MdMem mdLit mdEq lt mdPlus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 mdView mdPoke put8 write16 write32 mdCall mdLeft mdRightAt mdLeftOut mdLeftErr mdRightOut mdRightErr who) :=
+  let op := bzPump MdWord MdMem mdLit mdEq lt mdPlus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 mdView mdPoke put8 write16 write32 mdCall mdLeft mdRightAt mdLeftOut mdLeftErr mdRightOut mdRightErr who;
+  let Y := MdAway who;
+  let notPeer := fun (r : MdWord) => PortNot (MdPeerWord r);
+  let out := fun (q off : MdWord) (slot : MdSlot who q) (m : Y (mdPlus q off)) => m q off slot (bsSame MdWord (mdPlus q off));
+  let run := fun (X : MdWord -> Prop) (ins : forall (q off : MdWord), MdSlot who q -> BGOffset MdWord mdLit off -> X (mdPlus q off)) =>
+    sides MdWord MdMem mdLit mdEq lt mdPlus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 mdView mdPoke put8 write16 write32 mdCall mdState mdLeft mdRightAt mdLeftOut mdLeftErr mdRightOut mdRightErr who who who who
+      MdEq less (MdAgree X) (MdAgree Y) mdEqTest below mdPokeLaw (mdApartSide who) (fun (same : MdEq who who) => mdSide sat less X Y who ins out)
+      (fun (never : PortNot (MdEq who who)) => never (bsSame MdWord who) (BGSide MdWord MdMem mdLit mdPlus sat mdView mdPoke mdCall MdEq less MdStable (MdAgree Y) (MdAgree X) mdLeft mdRightAt mdLeftOut mdLeftErr mdRightOut mdRightErr who))
+      (TIsolated MdWord MdMem (MdAgree X) (MdAgree Y) op)
+      (fun (point : BSPoint MdWord MdMem op) (meta : BSFrame MdWord MdMem (BXMeta MdWord MdMem mdView (mdPlus mdState (mdLit 0x48)) (mdPlus mdState (mdLit bsEight)) (BYKeep MdWord mdLit mdPlus mdState) who who) op)
+        (yes : MdEq who who -> TIsolated MdWord MdMem (MdAgree X) (MdAgree Y) op) (no : PortNot (MdEq who who) -> TIsolated MdWord MdMem (MdAgree Y) (MdAgree X) op) => yes (bsSame MdWord who));
+  fun (s t : MdMem) (h : MdPaired s t) (u : MdWord) (a : MdMem) (v : MdWord) (b : MdMem) (m : TObserved MdWord MdMem op s u a) (n : TObserved MdWord MdMem op t v b) =>
+    let old := h (MdAgree MdShown s t) (fun (g : MdBase s t) (w : BSAnd (BBWords MdWord MdMem mdLit mdPlus mdView mdState mdBaseA mdBaseB s) (BBWords MdWord MdMem mdLit mdPlus mdView mdState mdBaseA mdBaseB t)) =>
+      g (MdAgree MdShown s t) (fun (f : MdFix s t) (k : MdAgree MdShown s t) => k));
+    mdEqTest (fun (z : MdAct) => MdPaired a b) who (mdLit 0x0) op op
+      (fun (w : MdEq who (mdLit 0x0)) =>
+        let r := run notPeer (fun (q off : MdWord) (slot : MdSlot who q) (at : BGOffset MdWord mdLit off) => mdLeftOwn who w off q slot);
+        mdEndsIn notPeer Y op r s s (mdAgreeRefl notPeer s) u a u a m m (MdPaired a b)
+          (fun (o : MdAgree notPeer a a) (c : BSAnd (MdAgree Y s a) (MdAgree Y s a)) => c (MdPaired a b) (fun (x : MdAgree Y s a) (x2 : MdAgree Y s a) =>
+            mdEndsIn notPeer Y op r t t (mdAgreeRefl notPeer t) v b v b n n (MdPaired a b)
+              (fun (o2 : MdAgree notPeer b b) (d : BSAnd (MdAgree Y t b) (MdAgree Y t b)) => d (MdPaired a b) (fun (y : MdAgree Y t b) (y2 : MdAgree Y t b) =>
+                mdCarry who s t a b h x y (fun (r : MdWord) (k : MdShown r) =>
+                  y r (mdShownAway who w r k) (fun (e : MdWord) => BSIdent MdWord (a r) e) (x r (mdShownAway who w r k) (fun (e : MdWord) => BSIdent MdWord e (t r)) (old r k))))))))
+      (fun (w : PortNot (MdEq who (mdLit 0x0))) =>
+        mdEndsIn MdShown Y op (run MdShown (mdShownSlot who w)) s t old u a v b m n (MdPaired a b)
+          (fun (o : MdAgree MdShown a b) (c : BSAnd (MdAgree Y s a) (MdAgree Y t b)) => c (MdPaired a b) (fun (x : MdAgree Y s a) (y : MdAgree Y t b) =>
+            mdCarry who s t a b h x y o)))

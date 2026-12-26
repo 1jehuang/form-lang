@@ -1,0 +1,74 @@
+import ModelNames
+import BankTurnGoal
+import BankBaseHold
+import BankSeen
+
+# One memory in which the relations of the turn theorem hold together. Every
+# address carries the mark of its first part, so an object's words share it.
+
+theorem mdOffs : BZOffsets MdWord mdLit :=
+  fun (Z : Prop) (use : PortNot (BSIdent MdWord (mdLit bsZero) (mdLit 0x48)) -> PortNot (BSIdent MdWord (mdLit bsZero) (mdLit bsEight)) -> PortNot (BSIdent MdWord (mdLit 0x50) (mdLit 0x48)) -> PortNot (BSIdent MdWord (mdLit 0x50) (mdLit bsEight)) -> PortNot (BSIdent MdWord (mdLit 0x58) (mdLit 0x48)) -> PortNot (BSIdent MdWord (mdLit 0x58) (mdLit bsEight)) -> Z) =>
+    use (mdDiffer (mdLit bsZero) (mdLit 0x48) mdNo) (mdDiffer (mdLit bsZero) (mdLit bsEight) mdNo)
+      (mdDiffer (mdLit 0x50) (mdLit 0x48) mdNo) (mdDiffer (mdLit 0x50) (mdLit bsEight) mdNo)
+      (mdDiffer (mdLit 0x58) (mdLit 0x48) mdNo) (mdDiffer (mdLit 0x58) (mdLit bsEight) mdNo)
+# The words of the second account, and the relations of the two accounts:
+# own is agreement on every other word, peer is agreement on those words.
+
+theorem mdAgreeRefl (X : MdWord -> Prop) : TReflexive MdMem (MdAgree X) := fun (s : MdMem) (q : MdWord) (x : X q) => bsSame MdWord (s q)
+theorem mdAgreeTrans (X : MdWord -> Prop) : TTransitive MdMem (MdAgree X) :=
+  fun (a b c : MdMem) (h : MdAgree X a b) (k : MdAgree X b c) (q : MdWord) (x : X q) =>
+    k q x (fun (z : MdWord) => BSIdent MdWord (a q) z) (h q x)
+theorem mdAgreeCouple (X : MdWord -> Prop) (a b c : MdMem) (h : MdAgree X a b) (k : MdAgree X a c) : MdAgree X b c :=
+  fun (q : MdWord) (x : X q) => h q x (fun (z : MdWord) => BSIdent MdWord z (c q)) (k q x)
+
+# The same store in both runs keeps agreement on any set of words.
+theorem mdAgreePoke (X : MdWord -> Prop) (p v : MdWord) (s t : MdMem) (h : MdAgree X s t) : MdAgree X (mdPoke p v s) (mdPoke p v t) :=
+  fun (q : MdWord) (x : X q) =>
+    mdDecide p q (fun (b : MdBit) => BSIdent MdWord (mdPick (fun (c : MdBit) => MdWord) (s q) v b) (mdPick (fun (c : MdBit) => MdWord) (t q) v b))
+      (fun (e : BSIdent MdWord p q) => bsSame MdWord v) (fun (n : PortNot (BSIdent MdWord p q)) => h q x)
+
+# A store outside a set of words is invisible to it.
+theorem mdAgreeMiss (X : MdWord -> Prop) (p v : MdWord) (out : PortNot (X p)) (s : MdMem) : MdAgree X s (mdPoke p v s) :=
+  fun (q : MdWord) (x : X q) =>
+    mdDecide p q (fun (b : MdBit) => BSIdent MdWord (s q) (mdPick (fun (c : MdBit) => MdWord) (s q) v b))
+      (fun (e : BSIdent MdWord p q) => out (e (fun (z : MdWord) => X z -> X p) (fun (y : X p) => y) x) (BSIdent MdWord (s q) v))
+      (fun (n : PortNot (BSIdent MdWord p q)) => bsSame MdWord (s q))
+
+# The supervisor's record, and one object of each account.
+def mdPeerAt : MdWord := mdUp (mdNum mdOn mdOff mdOff mdOff mdOff mdOff mdOff mdOff)
+def MdAny (s t : MdMem) : Prop := forall (Z : Prop), Z -> Z
+def MdSeen : MdMem -> MdMem -> Prop := BBHeld MdWord MdMem mdLit mdPlus mdView MdAny mdState mdBaseA mdBaseB
+
+theorem mdMissBase (off : MdWord) (one : PortNot (BSIdent MdWord off (mdLit 0x10))) (two : PortNot (BSIdent MdWord off (mdLit 0x18))) :
+    BBMiss MdWord mdLit mdPlus mdState (mdPlus mdState off) :=
+  bsAnd (PortNot (BSIdent MdWord (mdPlus mdState off) (mdPlus mdState (mdLit 0x10)))) (PortNot (BSIdent MdWord (mdPlus mdState off) (mdPlus mdState (mdLit 0x18))))
+    (fun (e : BSIdent MdWord (mdPlus mdState off) (mdPlus mdState (mdLit 0x10))) => one (mdInject mdState off (mdLit 0x10) e))
+    (fun (e : BSIdent MdWord (mdPlus mdState off) (mdPlus mdState (mdLit 0x18))) => two (mdInject mdState off (mdLit 0x18) e))
+
+theorem mdApartState : BBApart MdWord mdLit mdPlus mdState :=
+  fun (off : MdWord) (at : BBField MdWord mdLit off) => at (fun (o : MdWord) => BBMiss MdWord mdLit mdPlus mdState (mdPlus mdState o))
+      (mdMissBase (mdLit 0x0) (mdDiffer (mdLit 0x0) (mdLit 0x10) mdNo) (mdDiffer (mdLit 0x0) (mdLit 0x18) mdNo))
+      (mdMissBase (mdLit 0x8) (mdDiffer (mdLit 0x8) (mdLit 0x10) mdNo) (mdDiffer (mdLit 0x8) (mdLit 0x18) mdNo))
+      (mdMissBase (mdLit 0x48) (mdDiffer (mdLit 0x48) (mdLit 0x10) mdNo) (mdDiffer (mdLit 0x48) (mdLit 0x18) mdNo))
+      (mdMissBase (mdLit 0x50) (mdDiffer (mdLit 0x50) (mdLit 0x10) mdNo) (mdDiffer (mdLit 0x50) (mdLit 0x18) mdNo))
+      (mdMissBase (mdLit 0x58) (mdDiffer (mdLit 0x58) (mdLit 0x10) mdNo) (mdDiffer (mdLit 0x58) (mdLit 0x18) mdNo))
+      (mdMissBase (mdLit 0x60) (mdDiffer (mdLit 0x60) (mdLit 0x10) mdNo) (mdDiffer (mdLit 0x60) (mdLit 0x18) mdNo))
+
+theorem mdSeenStore (off v : MdWord) (at : BBField MdWord mdLit off) (s t : MdMem) (h : MdSeen s t) :
+    MdSeen (mdPoke (mdPlus mdState off) v s) (mdPoke (mdPlus mdState off) v t) :=
+  bbStore MdWord MdMem mdLit mdPlus mdView mdPoke mdPokeLaw MdAny mdState mdBaseA mdBaseB (mdPlus mdState off) v (mdApartState off at)
+    (fun (x y : MdMem) (any : MdAny x y) => any) s t h
+
+# The turn's store premise, for the pair of relations it is stated with.
+theorem mdTurnFrame : BZFrame MdWord MdMem mdLit mdPlus mdPoke mdState (BWOwn MdMem MdOwn MdSeen) :=
+  fun (off v : MdWord) (at : forall (P : MdWord -> Prop), P (mdLit bsZero) -> P (mdLit 0x50) -> P (mdLit 0x58) -> P off)
+      (s t : MdMem) (h : BWOwn MdMem MdOwn MdSeen s t) =>
+    let q := mdPlus mdState off;
+    h (BWOwn MdMem MdOwn MdSeen (mdPoke q v s) (mdPoke q v t)) (fun (m : MdSeen s t) (o : MdOwn s t) =>
+      bsAnd (MdSeen (mdPoke q v s) (mdPoke q v t)) (MdOwn (mdPoke q v s) (mdPoke q v t))
+        (mdSeenStore off v (at (BBField MdWord mdLit)
+          (fun (C : MdWord -> Prop) (a : C (mdLit 0x0)) (b : C (mdLit 0x8)) (c : C (mdLit 0x48)) (d : C (mdLit 0x50)) (e : C (mdLit 0x58)) (f : C (mdLit 0x60)) => a)
+          (fun (C : MdWord -> Prop) (a : C (mdLit 0x0)) (b : C (mdLit 0x8)) (c : C (mdLit 0x48)) (d : C (mdLit 0x50)) (e : C (mdLit 0x58)) (f : C (mdLit 0x60)) => d)
+          (fun (C : MdWord -> Prop) (a : C (mdLit 0x0)) (b : C (mdLit 0x8)) (c : C (mdLit 0x48)) (d : C (mdLit 0x50)) (e : C (mdLit 0x58)) (f : C (mdLit 0x60)) => e)) s t m)
+        (mdAgreePoke (fun (r : MdWord) => PortNot (MdPeerWord r)) q v s t o))
+

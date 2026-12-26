@@ -2,6 +2,7 @@ import BankPumpGoal
 import BankServiceState
 import BankServicePorts
 import BankDataTraceCore
+import BankGuard
 
 # The side pumps, stated from facts about the queue words and the host calls.
 # Everything here is about the account selected by who. The two accounts'
@@ -18,6 +19,16 @@ def BGStream (V : Type1) (lit : W64 -> V) (same : V -> V -> Prop) (ao ae bo be w
 def BGOffset (V : Type1) (lit : W64 -> V) (off : V) : Prop :=
   forall (C : V -> Prop), C (lit bdtZero) -> C (lit bdtEight) -> C (lit bdtSixteen) -> C off
 
+# The words it stores by themselves. The phase word is stored only as part
+# of a close, so no premise covers opening a closed descriptor again.
+def BGPlain (V : Type1) (lit : W64 -> V) (off : V) : Prop :=
+  forall (C : V -> Prop), C (lit bdtEight) -> C (lit bdtSixteen) -> C off
+
+# A close is the store that marks a descriptor closed, then the host call.
+def bgShut (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (poke : V -> V -> S -> S)
+    (call : V -> V -> V -> V -> V -> TAction V S) (q f : V) : TAction V S :=
+  tThen V S (bxPut V S plus poke q (lit bdtZero) (lit bdtTwo)) (fun (u : V) => call f (lit bdtZero) (lit bdtZero) (lit bdtZero) (lit bdtThree))
+
 # One world keeps the supervisor's own words: armed, owner and the kept ones.
 def BGStable (V S : Type1) (view : S -> V -> V) (armed owner : V) (keep : V -> Prop) (s t : S) : Prop :=
   forall (Z : Prop), (BSIdent V (view s armed) (view t armed) -> BSIdent V (view s owner) (view t owner) ->
@@ -25,26 +36,28 @@ def BGStable (V S : Type1) (view : S -> V -> V) (armed owner : V) (keep : V -> P
 
 # Facts about the selected account for one direction. mine is that account's
 # view, other is its peer's. Memory facts are about addresses. The write and
-# close calls stay host assumptions.
+# close calls stay host assumptions, each only while the queue or input it
+# belongs to is open.
 def BGSide (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
     (call : V -> V -> V -> V -> V -> TAction V S) (same less : V -> V -> Prop) (stable mine other : S -> S -> Prop)
     (a b ao ae bo be who : V) : Prop :=
   let slot := BGSlot V lit same a b ao ae bo be who;
   let stream := BGStream V lit same ao ae bo be who;
   let z := lit bdtZero;
-  let private := BSPrivate V S mine other stable;
+  let open := fun (q : V) => BDKAt V S (BDKLive V S lit plus view same q) mine other stable;
+  let shut := bgShut V S lit plus poke call;
   forall (Z : Prop), (TReflexive S other -> TTransitive S other ->
     (forall (q off : V), slot q -> BGOffset V lit off -> forall (s t : S), mine s t -> BSIdent V (view s (plus q off)) (view t (plus q off))) ->
-    (forall (q off v : V), slot q -> BGOffset V lit off -> forall (s t : S), mine s t -> mine (poke (plus q off) v s) (poke (plus q off) v t)) ->
-    (forall (q off v : V), slot q -> BGOffset V lit off -> forall (s : S), other s (poke (plus q off) v s)) ->
+    (forall (q off v : V), slot q -> BGPlain V lit off -> forall (s t : S), mine s t -> mine (poke (plus q off) v s) (poke (plus q off) v t)) ->
+    (forall (q off v : V), slot q -> BGPlain V lit off -> forall (s : S), other s (poke (plus q off) v s)) ->
     (forall (q f : V), stream q f -> forall (h : V), less h (lit bdtCapacity) ->
-      private (call f (plus (plus q (lit bdtData)) h) (sat (lit bdtCapacity) h) z (lit bdtOne))) ->
+      open q (call f (plus (plus q (lit bdtData)) h) (sat (lit bdtCapacity) h) z (lit bdtOne))) ->
     (forall (q f : V), stream q f -> forall (h u : V), less h (lit bdtCapacity) -> PortNot (same u z) ->
       PortNot (less (lit bdtCapacity) u) -> PortNot (less (sat (lit bdtCapacity) h) u) ->
-      private (call f (plus (plus q (lit bdtData)) h) u z (lit bdtOne))) ->
-    (same who z -> private (call z z z z (lit bdtThree))) ->
-    (same who (lit bdtOne) -> private (call (lit bdtThree) z z z (lit bdtThree))) ->
-    (forall (q f : V), stream q f -> private (call f z z z (lit bdtThree))) -> Z) -> Z
+      open q (call f (plus (plus q (lit bdtData)) h) u z (lit bdtOne))) ->
+    (same who z -> open a (shut a z)) ->
+    (same who (lit bdtOne) -> open b (shut b (lit bdtThree))) ->
+    (forall (q f : V), stream q f -> open q (shut q f)) -> Z) -> Z
 
 # The words written by the pump are never the supervisor's.
 def BGApart (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (same : V -> V -> Prop) (state a b ao ae bo be who : V) : Prop :=

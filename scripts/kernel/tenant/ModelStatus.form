@@ -1,0 +1,38 @@
+import ModelViews
+import ModelAccount
+
+theorem mdGoodPublic (p i a out err : MdWord) (ga : MdGood a) (go : MdGood out) (ge : MdGood err) :
+    BTPublic MdWord MdMem mdLit mdLoad (MdReady p i) a out err :=
+  fun (Z : Prop) (use : BSRead MdWord MdMem (MdReady p i) (mdLoad a (mdLit 0x0)) -> BSRead MdWord MdMem (MdReady p i) (mdLoad a (mdLit 0x10)) ->
+      BSRead MdWord MdMem (MdReady p i) (mdLoad out (mdLit 0x10)) -> BSRead MdWord MdMem (MdReady p i) (mdLoad err (mdLit 0x10)) -> Z) =>
+    use (mdGoodRead p i a (mdLit 0x0) ga mdAt0) (mdGoodRead p i a (mdLit 0x10) ga mdAt16) (mdGoodRead p i out (mdLit 0x10) go mdAt16) (mdGoodRead p i err (mdLit 0x10) ge mdAt16)
+
+def mdStatus (sat wrap mul band bor shl shr : MdWord -> MdWord -> MdWord) (quot rem : TLoad MdWord MdMem) (write16 write32 : TStore MdWord MdMem) (i : MdWord) : MdAct :=
+  btStatus MdWord MdMem mdLit mdEq mdLt mdPlus sat wrap mul band bor mdXor shl shr quot rem (bsGet MdWord MdMem mdLoad) (bsGet MdWord MdMem mdLoad) (bsGet MdWord MdMem mdLoad) (bsGet MdWord MdMem mdLoad) (bsPut MdWord MdMem mdSave) write16 write32 (bsPut MdWord MdMem mdSave) mdLeft mdRightAt mdLeftOut mdLeftErr mdRightOut mdRightErr i
+theorem mdStatusRead (sat wrap mul band bor shl shr : MdWord -> MdWord -> MdWord) (quot rem : TLoad MdWord MdMem) (write16 write32 : TStore MdWord MdMem) (p i : MdWord) :
+    BSRead MdWord MdMem (MdReady p i) (mdStatus sat wrap mul band bor shl shr quot rem write16 write32 i) :=
+  bankStatusPair MdWord MdMem mdLit mdEq mdLt mdPlus sat wrap mul band bor mdXor shl shr quot rem (bsGet MdWord MdMem mdLoad) (bsGet MdWord MdMem mdLoad) (bsGet MdWord MdMem mdLoad) mdLoad (bsPut MdWord MdMem mdSave) write16 write32 (bsPut MdWord MdMem mdSave)
+    MdEq mdEqTest (MdReady p i) mdLeft mdRightAt mdLeftOut mdLeftErr mdRightOut mdRightErr i
+    (fun (w : MdEq i (mdLit 0x0)) => mdGoodPublic p i mdLeft mdLeftOut mdLeftErr mdGoodLeft mdGoodLeftOut mdGoodLeftErr)
+    (fun (w : MdEq i (mdLit 0x1)) => mdGoodPublic p i mdRightAt mdRightOut mdRightErr mdGoodRight mdGoodRightOut mdGoodRightErr)
+theorem mdStatusStays (sat wrap mul band bor shl shr : MdWord -> MdWord -> MdWord) (quot rem : TLoad MdWord MdMem) (write16 write32 : TStore MdWord MdMem) (i : MdWord) (s : MdMem) :
+    MdStays (mdStatus sat wrap mul band bor shl shr quot rem write16 write32 i) s :=
+  let live := fun (a out err : MdWord) => tThen MdWord MdMem (mdLoad a (mdLit 0x0)) (btPhase MdWord MdMem mdLit mdEq bor mdLoad a out err);
+  mdStaysPick s i (mdLit 0x0) (live mdLeft mdLeftOut mdLeftErr) (mdEq i (mdLit 0x1) (live mdRightAt mdRightOut mdRightErr) (tPure MdWord MdMem (mdLit 0x2)))
+    (mdStaysInfo s bor mdLeft mdLeftOut mdLeftErr)
+    (mdStaysPick s i (mdLit 0x1) (live mdRightAt mdRightOut mdRightErr) (tPure MdWord MdMem (mdLit 0x2)) (mdStaysInfo s bor mdRightAt mdRightOut mdRightErr) (mdStaysPure (mdLit 0x2) s))
+
+# The round's two readings are the same known value in both runs.
+theorem mdViews (sat wrap mul band bor shl shr : MdWord -> MdWord -> MdWord) (quot rem : TLoad MdWord MdMem) (write16 write32 : TStore MdWord MdMem) (p i code : MdWord) (o : MdOwner i)
+    (s t : MdMem) (g : MdReady p i s t) :
+    BQReadCase MdWord MdMem MdEq MdLess (MdNext i i) (mdLit bsZero) (mdLit bsOne) code (MdReady p i) (mdLoad mdState (mdLit bsZero)) (mdStatus sat wrap mul band bor shl shr quot rem write16 write32 i) s t :=
+  let read := mdLoad mdState (mdLit bsZero);
+  let watch := mdStatus sat wrap mul band bor shl shr quot rem write16 write32 i;
+  let r := mdPlus mdState (mdLit bsZero);
+  fun (Z : Prop) (use : forall (at : MdMem -> MdMem -> Prop) (credit health : MdWord), at s t -> (forall (a b : MdMem), at a b -> MdReady p i a b) -> BSKnown MdWord MdMem at credit read -> BSKnown MdWord MdMem at health watch ->
+      (MdEq code (mdLit bsZero) -> MdEq credit (mdLit bsOne) -> PortNot (MdLess (mdLit bsOne) health) -> MdNext i i) -> Z) =>
+    mdOneValue (MdReady p i) watch s t g (mdStatusRead sat wrap mul band bor shl shr quot rem write16 write32 p i) (mdStatusStays sat wrap mul band bor shl shr quot rem write16 write32 i s) (mdStatusStays sat wrap mul band bor shl shr quot rem write16 write32 i t) Z
+      (fun (v : MdWord) (known : BSKnown MdWord MdMem (MdHere s t) v watch) =>
+        use (MdHere s t) (t r) v (mdHere s t) (mdInHere (MdReady p i) s t g)
+          (mdHereKnown s t (t r) read (fun (P : MdWord -> MdMem -> Prop) (h : P (s r) s) => mdReadyOwn p i s t g r (fun (y : MdPeerWord r) => mdNo y) (fun (z : MdWord) => P z s) h) (fun (P : MdWord -> MdMem -> Prop) (h : P (t r) t) => h))
+          known (fun (a : MdEq code (mdLit bsZero)) (b : MdEq (t r) (mdLit bsOne)) (c : PortNot (MdLess (mdLit bsOne) v)) => mdStay i o))

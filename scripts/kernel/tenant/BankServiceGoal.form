@@ -1,6 +1,7 @@
 import BankServiceFinite
 import BankServicePlan
 import BankServiceInputs
+import BankServiceNeeds
 
 # The statement of the service theorem and the plans it names. No proofs, so a
 # root that only needs the statement stays inside the parser budget.
@@ -23,76 +24,6 @@ def bsEntry (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
     (fun (a b c d n : V) => tThen V S (call a b c d n)) (fun (a b c d : V) => tThen V S (handle a b c d))
 
-# KVM_RUN must preserve the watched projection even on a fatal error.
-# Validity, however, is needed only at EINTR/EAGAIN or status zero. Nothing
-# in this interface authorizes a retry after any other kernel failure.
-def BSKernel (V S : Type1) (same : V -> V -> Prop) (z intr retry : V) (pre own : S -> S -> Prop)
-    (rc : V) (s t : S) : Prop :=
-  forall (Z : Prop), (own s t -> (same rc intr -> pre s t) -> (same rc retry -> pre s t) ->
-    (same rc z -> pre s t) -> Z) -> Z
-
-# Branch-indexed primitive capabilities. Even granting no selector, clock
-# or data access to an armed pair suffices: the first arm read rejects it.
-def BSClockInputs (V S : Type1) (lit : W64 -> V) (plus band shl : V -> V -> V)
-    (get8 get64 : V -> V -> TAction V S) (put8 : V -> V -> V -> TAction V S)
-    (state selector clock data port d p : V) (same less : V -> V -> Prop) (pre : S -> S -> Prop) : Prop :=
-  let z := lit bsZero;
-  let one := lit bsOne;
-  let last := lit 0xd;
-  let mask := fun (v : V) => band (shl one v) (lit 0x2f95);
-  let input := fun (T : Prop) => same p z -> same d z -> same port (lit 0x71) -> T;
-  let output := fun (T : Prop) => same p z -> same d one -> same port (lit 0x70) -> T;
-  let index := fun (v : V) (T : Prop) => PortNot (less last v) -> PortNot (same (mask v) z) -> T;
-  forall (Z : Prop), (BSKnown V S pre p (get64 state (lit 0x48)) ->
-    input (BSRead V S pre (get8 selector z)) -> output (BSRead V S pre (get8 data z)) ->
-    (forall (v : V), PortNot (less last v) -> output (BSSilent V S pre pre (put8 selector z v))) ->
-    (forall (v : V), index v (input (BSRead V S pre (get8 (plus clock v) z)))) ->
-    (forall (v : V), index v (input (forall (n : V), BSSilent V S pre pre (put8 data z n)))) -> Z) -> Z
-
-# Diagnostic state alone is updated. The fourth byte, including any private
-# value, is not used as a store value, address, port or owner selector.
-def BSDebugInputs (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
-    (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
-    (state value : V) (same : V -> V -> Prop) (pre : S -> S -> Prop) : Prop :=
-  let z := lit bsZero;
-  let one := lit bsOne;
-  let diag := lit 0x60;
-  let write := fun (v : V) => BSSilent V S pre pre (put64 state diag v);
-  let next := fun (v : V) => write (plus v one);
-  forall (Z : Prop), (BSRead V S pre (get64 state diag) ->
-    (forall (v : V), same v z -> same value (lit bsThree) -> next v) ->
-    (forall (v : V), same v one -> same value one -> next v) ->
-    (forall (v : V), same v (lit bsTwo) -> same value z -> next v) ->
-    (forall (v : V), same v (lit bsThree) -> write z) -> Z) -> Z
-
-# Public/schedule coupling at the KVM run page. NO blanket load capability:
-# the byte or dword payload is available only at plus run offset, with a
-# fitting width after the header checks. Coupling includes command and
-# diagnostic bytes. Empty and out-of-bounds accesses have no such premise.
-def BSExitLoads (V S : Type1) (lit : W64 -> V) (plus sat band shl : V -> V -> V)
-    (get8 get16 get32 get64 : V -> V -> TAction V S) (put8 put64 : V -> V -> V -> TAction V S)
-    (state selector run length clock p i : V) (same less : V -> V -> Prop)
-    (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (T : Prop) : Prop :=
-  let pre := BSReady V S meta own p i;
-  let read := BSRead V S pre;
-  let z := lit bsZero;
-  let one := lit bsOne;
-  let floor := lit bsPage;
-  let fits := fun (o w : V) (T : Prop) => PortNot (less o floor) -> less o length ->
-    PortNot (less (sat length o) w) -> T;
-  forall (Z : Prop), (T -> read (get16 run (lit 0xe)) -> read (get32 run (lit 0x24)) -> read (get64 run (lit 0x28)) ->
-    (forall (o : V), PortNot (less o floor) -> less o length -> read (get8 run (lit 0x21))) ->
-    (forall (o w : V), fits o w (read (get8 run (lit 0x20)))) ->
-    (forall (o w : V), fits o w (read (get16 run (lit 0x22)))) ->
-    (forall (o w d port : V), fits o w (same port (lit 0xe8) -> same d one -> same w (lit bsFour) ->
-      read (get32 (plus run o) z))) ->
-    (forall (o w d port : V), fits o w (same w one -> same port (lit 0xe9) -> same d one ->
-      read (get8 (plus run o) z))) ->
-    (forall (o w d port : V), fits o w (same w one -> PortNot (same port (lit 0xe8)) ->
-      PortNot (same port (lit 0xe9)) -> BSClockInputs V S lit plus band shl get8 get64 put8
-        state selector clock (plus run o) port d p same less pre)) ->
-    (forall (v : V), BSDebugInputs V S lit plus get64 put64 state v same pre) -> Z) -> Z
-
 def BSExitInputs (V S : Type1) (lit : W64 -> V) (plus sat band shl : V -> V -> V)
     (get8 get16 get32 get64 : V -> V -> TAction V S) (put8 put64 : V -> V -> V -> TAction V S)
     (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
@@ -102,26 +33,6 @@ def BSExitInputs (V S : Type1) (lit : W64 -> V) (plus sat band shl : V -> V -> V
   BSExitLoads V S lit plus sat band shl get8 get16 get32 get64 put8 put64 state selector run length clock p i same less meta own
     (forall (cmd : V), BSBurstInputs V S lit sat get64 pump rotate data seed state cpu run cmd left right watch p i
       same less turn meta own peer)
-
-def BSMapping (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
-    (run length : V) : Prop :=
-  forall (Z : Prop), (PortNot (less length (lit 0x2000)) -> PortNot (less (lit 0x100000) length) ->
-    less run (plus run length) -> Z) -> Z
-
-# Exactly the primitive/leaf hypotheses needed at an admitted mapping and
-# reachable phase/owner. No capability to run on a rejected mapping. No
-# assumption of a service, exit, burst, clock, debug or loop result.
-def BSWorld (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get32 : V -> V -> TAction V S)
-    (call : V -> V -> V -> V -> V -> TAction V S) (cpu run length p i : V) (same less turn : V -> V -> Prop)
-    (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (io : V -> V -> Prop) : Prop :=
-  let z := lit bsZero;
-  let one := lit bsOne;
-  let next := BSNext V less turn one;
-  BSMapping V lit plus less run length -> forall (q j : V), BSReach V same next z one p i q j ->
-    let pre := BSReady V S meta own q j;
-    forall (Z : Prop), ((forall (n : V), same n (lit bsTwo) -> io q j) -> BSRun V S pre (BSKernel V S same z (lit bsIntr) (lit bsRetry) pre own)
-      (call cpu (lit 0xae80) z z (lit bsSixteen)) ->
-      (forall (rc : V), same rc z -> BSRead V S pre (get32 run (lit bsEight))) -> Z) -> Z
 
 def BSEnvironment (V S : Type1) (lit : W64 -> V) (plus sat band shl : V -> V -> V)
     (get8 get16 get32 get64 : V -> V -> TAction V S) (put8 put64 : V -> V -> V -> TAction V S)

@@ -178,17 +178,57 @@ These theorems have premises that the build does not discharge:
   assumes facts about the selected account: its queue words agree in its own
   view, its stores keep that view, do not show in the peer view, and miss the
   supervisor words. Each host write and close is still assumed to stay inside
-  that account and to leave the supervisor words alone.
+  that account and to leave the supervisor words alone, but only while the
+  queue or input it belongs to is open. A close is one step: the store that
+  marks the descriptor closed, then the call. `BankStep` proves this for the
+  actual port plans, which test for it before every call. Nothing is assumed
+  about a closed descriptor, whose number the host may reuse.
 * `bankRequestPort` proves the port premise of both data requests, for the
   actual `bankRequest` plan running the actual mailbox and its copy loop. It
   assumes, for the selected account: each read of the request record and of
   the payload agrees in both runs and stays private, each reply and ring store
   and each host read, poll and size query stays inside the account, and none
-  of them moves the supervisor words. The mailbox base read from memory, and equal outcomes for
-  peer requests, are still assumed. The write and close premises are too
-  strong: they also cover an output descriptor that was already closed, whose
-  number the host may reuse for a volume file. The plan makes these calls only
-  on an open queue, but the premises do not say so yet.
+  of them moves the supervisor words. The read, poll and size query are
+  assumed private only while the input is open.
+* The scheduler reads the queue words of both accounts, so the turn proofs need
+  two runs that agree on them. The watched relation `own` cannot give that: a
+  private step of the other account keeps `own` whatever it stores there. An
+  earlier version assumed both, which made every value equal and the theorem
+  empty at a turn owned by the account that is not watched. `BankSeen` now
+  states the agreement of a second relation, `seen`, that moves only when both
+  runs take the same step. The turn and seeding premises use both relations.
+  Each side pump and data request must also keep `seen` when both runs perform
+  it. So the theorem compares only runs in which the other account's queue
+  lengths, phases and fault words agree. Whether that account's output has
+  drained is visible to its peer through scheduling.
+* The store premises cover only the state offsets 0x0, 0x50 and 0x58, and the
+  released record's offsets 0x0 and 0x8. The `Model*` modules
+  build one concrete world that meets every premise of `bankTurnService` at
+  once, for an accepted mapping and every phase and owner it reaches, starting
+  from two states that differ in a word of the second account. `mdApply`
+  applies the theorem's own statement to it. So the premises do not contradict
+  each other. This says nothing about Linux or KVM: the model's host calls
+  answer a fixed value and change nothing, and only the first account is
+  watched. The model uses the axiom `Quot.sound`. No launcher theorem does.
+* `bankTurnService` no longer assumes that loading a mailbox base returns that
+  base. It assumes that any two states related by `seen` hold it (`BABase`),
+  and `baKnown` proves the load. `own` cannot carry this fact: the side pumps
+  need `own` to relate every state to itself, so a fixed word would be fixed in
+  every state, even after a store changes it.
+* `bankMountHeld` runs the actual mount plan over memory. If it ends, it has
+  refused or both bases are in their state words, whatever its mapping,
+  separation and install calls answer. It assumes that the later stores do
+  not land on the second base's word (`BMApart`). `BankBaseHold` then proves
+  that every later store to the state record keeps both words, which gives
+  `BABase` for a `seen` that includes them. It assumes that each host call,
+  side pump and data request leaves the two words alone.
+* `bankAnswerRoot` proves that the actual `bankRequest` plan, with the actual
+  mailbox, copy loop and volume command, answers only 0 (resume) or 0x101
+  (refuse), whatever its host calls, reads and disk engine return.
+  `bankPeerRoot` then narrows what `bankTurnService` assumes about a request
+  of the other bank. It no longer assumes equal outcomes, only that both runs
+  refuse the request or neither does. Whether that holds still depends on the
+  peer's own state and host replies, so it remains a premise.
 * `bankVolumePrivate` proves the volume command private for the actual
   `Plan_bankVolume`: only the record of the selected account reaches the disk
   engine, after the length and operation checks, and only the reply word is
@@ -203,8 +243,25 @@ These theorems have premises that the build does not discharge:
   about the descriptor numbers left in a failed record. It also assumes that
   both runs agree on the record words, and that the record stores and the
   checksum are private. Starting and publishing an image are single calls
-  here. `bankTurnService` holds for any disk engine, and no single checked
-  term applies it to this one.
+  here.
+* `bankEngineVolume` replaces those single calls with the actual
+  `Plan_volBegin`, `Plan_volPublish` and `Plan_volSum`, the last for any
+  finite number of loop steps. The two runs may get different descriptor
+  numbers. Its premises follow what an account owns between two host calls:
+  its directory, then a new file, then the published image. Each call is
+  assumed to keep the relation only in the phase that owns its descriptor. It
+  assumes that both runs get equal results from each call except the open,
+  where either both or neither gets a file. It also assumes that each payload
+  byte read is private and that no host call moves the supervisor words. It
+  takes `BankStartSpec`, `BankPublishSpec` and `BankDiskSpec` as hypotheses,
+  proved by the roots `bankStartRoot`, `bankPublishRoot` and `bankDiskRoot`.
+  `bankTurnService` holds for any disk engine, and no single checked term
+  applies it to this one. Power loss is not covered.
+* `mdkVolume` meets the host, load and store premises of `bankEngineVolume`
+  (`BKEVolume`) in one concrete world, for the first account's record.
+  `mdkFacts` gives two related states there with an open record, a new and a
+  published image, different descriptor numbers and different words of the
+  second account. Its host calls also answer a fixed value and change nothing.
 * The guest supervisor, host kernel, CPU, assembler and linker are trusted.
 
 ### Host syscall filter

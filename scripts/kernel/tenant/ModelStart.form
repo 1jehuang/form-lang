@@ -1,0 +1,37 @@
+import ModelSeed
+
+# A pair of states both runs can be in, for any armed word and owner. The two
+# runs differ in a word of the peer, so the relation is not plain equality.
+def mdBlank : MdMem := fun (q : MdWord) => mdLit 0x0
+def mdWorldOne (p i : MdWord) : MdMem := mdPoke (mdPlus mdState (mdLit 0x48)) p (mdPoke (mdPlus mdState (mdLit bsEight)) i
+  (mdPoke (mdPlus mdState (mdLit 0x10)) mdBaseA (mdPoke (mdPlus mdState (mdLit 0x18)) mdBaseB mdBlank)))
+def mdWorldTwo (p i : MdWord) : MdMem := mdPoke mdSecret (mdLit 0x1) (mdWorldOne p i)
+
+theorem mdStarted (p i : MdWord) : MdReady p i (mdWorldOne p i) (mdWorldTwo p i) :=
+  let s := mdWorldOne p i;
+  let t := mdWorldTwo p i;
+  let z := mdLit 0x0;
+  let W := BBWords MdWord MdMem mdLit mdPlus mdView mdState mdBaseA mdBaseB;
+  let Fixed := fun (r : MdWord) => BSAnd (BSIdent MdWord (s r) z) (BSIdent MdWord (t r) z);
+  let words := fun (x : MdMem) (a : BSIdent MdWord (x (mdPlus mdState (mdLit 0x10))) mdBaseA) (b : BSIdent MdWord (x (mdPlus mdState (mdLit 0x18))) mdBaseB) =>
+    bsAnd (BSIdent MdWord (x (mdPlus mdState (mdLit 0x10))) mdBaseA) (BSIdent MdWord (x (mdPlus mdState (mdLit 0x18))) mdBaseB) a b;
+  let meta := BXMeta MdWord MdMem mdView (mdPlus mdState (mdLit 0x48)) (mdPlus mdState (mdLit bsEight)) (BYKeep MdWord mdLit mdPlus mdState) p i s t;
+  bsAnd meta (MdBoth s t)
+    (fun (Z : Prop) (use : BSIdent MdWord (s (mdPlus mdState (mdLit 0x48))) p -> BSIdent MdWord (t (mdPlus mdState (mdLit 0x48))) p ->
+        BSIdent MdWord (s (mdPlus mdState (mdLit bsEight))) i -> BSIdent MdWord (t (mdPlus mdState (mdLit bsEight))) i ->
+        (forall (r : MdWord), BYKeep MdWord mdLit mdPlus mdState r -> BSIdent MdWord (s r) (t r)) -> Z) =>
+      use (bsSame MdWord p) (bsSame MdWord p) (bsSame MdWord i) (bsSame MdWord i)
+        (fun (r : MdWord) (k : BYKeep MdWord mdLit mdPlus mdState r) => mdMissOne mdSecret (mdLit 0x1) r (mdKeepFar mdRightOut (mdLit 0x18) r (mdDiffer mdRightOut mdState mdNo) k) s))
+    (bsAnd (MdPaired s t) (MdOwn s t)
+      (bsAnd (MdBase s t) (BSAnd (W s) (W t))
+        (bsAnd (MdFix s t) (MdAgree MdShown s t) (fun (r : MdWord) (b : MdBound r) => b Fixed
+          (bsAnd (BSIdent MdWord (s (mdPlus mdState (mdLit 0x20))) z) (BSIdent MdWord (t (mdPlus mdState (mdLit 0x20))) z) (bsSame MdWord z) (bsSame MdWord z))
+          (bsAnd (BSIdent MdWord (s (mdPlus mdState (mdLit 0x28))) z) (BSIdent MdWord (t (mdPlus mdState (mdLit 0x28))) z) (bsSame MdWord z) (bsSame MdWord z))
+          (bsAnd (BSIdent MdWord (s (mdPlus mdHead (mdLit 0x0))) z) (BSIdent MdWord (t (mdPlus mdHead (mdLit 0x0))) z) (bsSame MdWord z) (bsSame MdWord z)))
+          (mdAgreeMiss MdShown mdSecret (mdLit 0x1) (fun (n : MdShown mdSecret) (P : Prop) => n P (fun (y : MdPeerWord mdSecret) (f : PortNot (BSIdent MdWord mdSecret mdSecret)) => f (bsSame MdWord mdSecret) P)) s))
+        (bsAnd (W s) (W t) (words s (bsSame MdWord mdBaseA) (bsSame MdWord mdBaseB)) (words t (bsSame MdWord mdBaseA) (bsSame MdWord mdBaseB))))
+      (mdAgreeMiss (fun (r : MdWord) => PortNot (MdPeerWord r)) mdSecret (mdLit 0x1) (fun (n : PortNot (MdPeerWord mdSecret)) => n mdYes) s))
+
+# The peer's word really differs between the two runs.
+theorem mdHidden (p i : MdWord) : PortNot (BSIdent MdWord (mdWorldOne p i mdSecret) (mdWorldTwo p i mdSecret)) :=
+  mdDiffer (mdWorldOne p i mdSecret) (mdWorldTwo p i mdSecret) mdNo
