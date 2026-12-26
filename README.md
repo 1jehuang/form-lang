@@ -9,7 +9,7 @@
 
 **Write low-level code. Prove what it does and what it costs.**
 
-[Quickstart](#quickstart) · [Download](https://github.com/1jehuang/form-lang/releases/tag/v0.7.0) · [Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-MATH.md) · [Form Kernel](#run-linux-programs-in-form-kernel) · [Website](https://jcode.sh/form-lang)
+[Quickstart](#quickstart) · [Download](https://github.com/1jehuang/form-lang/releases/tag/v0.7.0) · [Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-MATH.md) · [Form Kernel](#run-linux-programs-in-form-kernel) · [Updates](https://jcode.sh/form-lang/updates) · [Website](https://jcode.sh/form-lang)
 
 </div>
 

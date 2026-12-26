@@ -42,6 +42,12 @@ See the [language guide](docs/FORM-LANGUAGE.md) for syntax and the
   Run `python3 -B scripts/check-lean-frozen.py`. Keep isolated experiments
   out of the shipped proof library and production imports.
 
+## Release notes
+
+For a Form kit or Form Kernel release, follow the [announcement guide](docs/DISCORD-RELEASE.md).
+The same GitHub notes feed Discord and the [updates page](https://jcode.sh/form-lang/updates).
+Ordinary commits appear only on the site.
+
 ## Open a pull request
 
 Keep the change focused. Describe the problem, the expected behavior and
