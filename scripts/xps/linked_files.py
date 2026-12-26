@@ -18,6 +18,7 @@ else:
 # the kernel has a zero-length continuation in the resulting newc stream.
 GROUPS = (('/base/source', '/base/again', '/other/borrowed'),
           ('/sbin/init', '/sbin/first'), ('/plain', '/other/empty'))
+_NAME = '\xe9\u20ac\U0001f331'
 _WRITE = br'''#!/bin/sh
 set -eu
 export PATH=/usr/bin
@@ -31,10 +32,14 @@ ln base/source base/again
 ln base/source other/borrowed
 ln sbin/init sbin/first
 ln plain other/empty
+name=$(printf '\303\251\342\202\254\360\237\214\261')
+/usr/bin/ln -s "../base/$name" other/utf8
+test -L other/utf8
+test other/utf8 -ef "base/$name"
 counts=$(stat -c '%h:%a:%n' base/source base/again other/borrowed sbin/init plain)
 cd /
 umount -n /mnt
-printf 'FORM LINKED\n%s\nFORM CONTROL DONE\n' "$counts"
+printf '\nFORM LINKED\n%s\nFORM CONTROL DONE\n' "$counts"
 while :; do sleep 60; done
 '''
 _READ = br'''#!/bin/sh
@@ -46,9 +51,12 @@ test /other/borrowed -ef /base/again
 test ! /base/source -ef /distinct
 test /plain -ef /other/empty
 test ! -s /other/empty
+name=$(printf '\303\251\342\202\254\360\237\214\261')
+test -L /other/utf8
+test /other/utf8 -ef "/base/$name"
 counts=$(stat -c '%h:%a' /other/borrowed /base/again /distinct /sbin/first /other/empty)
-rows=$(sha256sum /base/source /base/again /other/borrowed /distinct)
-printf 'FORM ALIASES\n%s\n%s\nFORM CONTROL DONE\n' "$counts" "$rows"
+rows=$(sha256sum /base/source /base/again /other/borrowed /distinct /other/utf8)
+printf '\nFORM ALIASES\n%s\n%s\nFORM CONTROL DONE\n' "$counts" "$rows"
 while :; do sleep 60; done
 '''
 
@@ -65,6 +73,7 @@ def _frame(data, label, body):
 def receipt(data, content):
     digest = sha256(content).hexdigest().encode()
     rows = b''.join(digest + b'  ' + name.encode() + b'\n' for name in (*GROUPS[0], '/distinct'))
+    rows += sha256(digest).hexdigest().encode() + b'  /other/utf8\n'
     prefix = _frame(data, b'FORM ALIASES', b'3:640\n3:640\n1:640\n2:755\n2:644\n' + rows)
     if re.search(rb'[0-9a-fA-F]{64}[ \t]+\*?/(?:base/|other/|distinct)', prefix):
         raise ValueError('duplicate hard-link evidence')
@@ -82,13 +91,17 @@ def create(parent):
     files.update({'/sbin/init': _READ, '/lib': linux_control.Link('usr/lib'), '/other': None,
                   '/dev': None, '/proc': None, '/sys': None, '/run': None, '/tmp': None,
                   '/base/source': value, '/distinct': value, '/plain': b''})
+    if '/other/utf8' in files or '/base/' + _NAME in files:
+        raise ValueError('pre-existing guest link')
+    files['/base/' + _NAME] = linux_control.Mode(sha256(content).hexdigest().encode(), 0o640)
     tree = root_media.prepare(work, files)
     for source, *names in GROUPS:
         for name in names:
             if name in files:
                 raise ValueError('pre-existing hard link')
             files[name] = files[source]
-    expected = root_media.expected(files, groups=GROUPS)
+    expected = root_media.expected(files, groups=GROUPS,
+                                   guest_links=(('/other/utf8', '../base/' + _NAME),))
     image = work / 'root.btrfs'
     if tree.partition != image or tree.length != 256 << 20:
         raise ValueError('unexpected link root')

@@ -95,6 +95,7 @@ if size == 0 goto bad
 if size > 4095 goto bad
 stored = size + 1
 x = load64 p 24
+if x == size goto reserve
 if x != stored goto bad
 reserve:
 count = load64 h
@@ -150,32 +151,54 @@ bad:
 return 0
 end
 
-# Check the sentinel in the source only. Each iteration consumes one byte.
+# No lookahead: a Linux-created link can end at the last byte of an item.
+# Consume printable ASCII (including /) or one validated UTF-8 sequence.
 proc dtText p n
-local x
+local x width
 loop:
+if n == 0 goto done
 x = load8 p
-if n == 0 goto tail
 if x < 32 goto bad
-if x > 126 goto bad
-p = p + 1
-n = n - 1
+if x < 127 goto ascii
+if x < 194 goto bad
+width = 2
+if x < 224 goto check
+width = 3
+if x < 240 goto check
+width = 4
+check:
+if n < width goto bad
+x = call dtUtf p width
+if x != 1 goto bad
+goto advance
+ascii:
+width = 1
+advance:
+p = p + width
+n = n - width
 goto loop
-tail:
-if x != 0 goto bad
+done:
 return 1
 bad:
 return 0
 end
 
+# The inode allocation selects Linux's exact-size storage or mkfs's
+# one extra zero byte. Require the extent to use that same convention.
 # Packed file_extent_item: ram_bytes, four encoding bytes, inline type.
-proc dtLink s off p n
-local x size stored expected src dst
+proc dtLink row s off p n
+local x size stored expected src dst tail
 if off != 0 goto bad
 x = load64 s 72
 if x != 0 goto bad
 size = load64 s 64
-stored = size + 1
+if size == 0 goto bad
+if size > 4095 goto bad
+stored = load64 row 72
+x = size + 1
+if stored == size goto header
+if stored != x goto bad
+header:
 expected = stored + 21
 if n != expected goto bad
 x = load64 p 8
@@ -185,6 +208,11 @@ if x != 0 goto bad
 x = load8 p 20
 if x != 0 goto bad
 src = p + 21
+if stored == size goto text
+tail = src + size
+x = load8 tail
+if x != 0 goto bad
+text:
 x = call dtText src size
 if x != 1 goto bad
 dst = load64 s 16
@@ -212,7 +240,7 @@ regular:
 x = call dsData row s off p n
 return x
 link:
-x = call dtLink s off p n
+x = call dtLink row s off p n
 return x
 bad:
 return 0

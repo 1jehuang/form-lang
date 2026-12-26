@@ -158,6 +158,48 @@ class Loader(unittest.TestCase):
         finally:
             path.write_bytes(saved)
 
+    def test_link_target_flows(self):
+        self.reject_flows([
+            ('DiskNode', 'dtText_loop', 'if x < 127 goto ascii', 'if x < 128 goto ascii'),
+            ('DiskNode', 'dtText_loop', 'if x < 194 goto bad', 'if x < 192 goto bad'),
+            ('DiskNode', 'dtText_loop', 'if x < 240 goto check', 'if x < 241 goto check'),
+            ('DiskNode', 'dtText_loop', 'if n < width goto bad', 'if n > width goto bad'),
+            ('DiskNode', 'dtText_loop', 'dtUtf p width', 'dtUtf p n'),
+            ('DiskNode', 'dtText_loop', 'dtUtf p width\nif x != 1', 'dtUtf p width\nif x == 1'),
+            ('DiskNode', 'dtText_loop', 'p = p + width', 'p = p + 1'),
+            ('DiskNode', 'dtText_loop', 'n = n - width', 'n = n - 1'),
+        ])
+        self.coordinated('DiskNode', 'DiskNodePlan', (
+            ('dtSpanChecked', ('if n < width goto bad', 'if width < n goto bad'),
+             ('lt n width fail (utf', 'lt width n fail (utf')),
+            ('dtSpanChecked', ('dtUtf p width', 'dtUtf p n'),
+             ('fail (utf p width (fun', 'fail (utf p n (fun')),
+            ('dtSpanChecked', ('dtUtf p width\nif x != 1', 'dtUtf p width\nif x == 1'),
+             ('eq ok one (move width) fail', 'eq ok one fail (move width)')),
+            ('dtLeadChecked', ('width = 4\ncheck:', 'width = 3\ncheck:'),
+             ('(check (lit 0x4))))))\n\ndef DtLeadExact', '(check (lit 0x3))))))\n\ndef DtLeadExact')),
+        ))
+
+    def test_link_layout_proofs(self):
+        # Both inline conventions must use the inode's exact stored length.
+        # The optional zero belongs to the extent, not the copied target.
+        self.reject_flows([
+            ('DiskNode', 'dtNode', 'if x == size goto reserve', 'if x != size goto reserve'),
+            ('DiskNode', 'dtData', 'call dtLink row s off p n', 'call dtLink h s off p n'),
+            ('DiskNode', 'dtLink', 'stored = load64 row 72', 'stored = load64 row 40'),
+            ('DiskNode', 'dtLink', 'if n != expected goto bad', 'if n < expected goto bad'),
+            ('DiskNode', 'dtLink', 'load64 p 8\nif x != stored', 'load64 p 8\nif x != size'),
+            ('DiskNode', 'dtLink', 'if stored == size goto text', 'if stored != size goto text'),
+            ('DiskNode', 'dtLink', 'x = load8 tail\nif x != 0', 'x = load8 tail\nif x == 0'),
+            ('DiskNode', 'dtText_loop', 'if n == 0 goto done', 'if n == 1 goto done'),
+        ])
+        self.coordinated('DiskNode', 'DiskNodePlan', (
+            ('dtStoredChecked', ('if stored == size goto header', 'if stored == x goto header'),
+             ('eq bytes size accept (eq', 'eq bytes padded accept (eq')),
+            ('dtTailChecked', ('tail = src + size', 'tail = src + stored'),
+             ('decode (read8 (plus src size) z', 'decode (read8 (plus src stored) z')),
+        ))
+
     def test_admission(self):
         # A new digest is not a proof of the changed semantics. Each test
         # reaches the specified independent procedure or cut obligation.
@@ -318,7 +360,6 @@ class Loader(unittest.TestCase):
             ('DiskNode', 'dtNode', 'if size > 4095 goto bad', 'if size > 4096 goto bad'),
             ('DiskNode', 'dtLink', 'expected = stored + 21', 'expected = stored + 20'),
             ('DiskNode', 'dtLink', 'efiCopy dst src size', 'efiCopy dst src stored'),
-            ('DiskNode', 'dtText_loop', 'tail:\nif x != 0 goto bad', 'tail:\nif x == 0 goto bad'),
             ('DiskNames', 'dtRights', '0x81a4', '0x81b6'),
             ('DiskNames', 'dtRights', '0x81ed', '0x89ed'),
             ('DiskNames', 'dtRights', '0x41ed', '0x41ff'),

@@ -1,4 +1,4 @@
-"""Locate the Linux hard-link fixture by name, not by assumed inode numbers."""
+"""Locate the Linux link fixture by name, not by assumed inode numbers."""
 if __package__:
     from . import btrfs_fixture as fs
 else:
@@ -10,6 +10,50 @@ FAULTS = {'under': 'disk inode or data', 'over': 'disk inode or data',
           'reserved': 'disk inode or data', 'length': 'disk inode or data',
           'index': 'disk directory', 'name': 'disk directory',
           'type': 'disk directory', 'owner': 'disk directory'}
+
+
+_NAME = 'é€🌱'.encode('utf-8')
+_TARGET = b'../base/' + _NAME
+# Offsets relative to the first byte after the inline extent header.
+_BAD = {
+    'c1': (8, b'\xc2\x9f'),
+    'overlong2': (8, b'\xc0\xaf'),
+    'overlong3': (10, b'\xe0\x9f\xbf'),
+    'overlong4': (13, b'\xf0\x8f\xbf\xbf'),
+    'surrogate': (10, b'\xed\xa0\x80'),
+    'range': (13, b'\xf4\x90\x80\x80'),
+    'slash': (15, b'/'),
+    'truncated': (13, b'x\xf0\x9f\x8c'),
+    'embedded': (4, b'\0'),
+}
+_PADDED_BAD = {'sentinel': (7, b'x')}
+for prefix, edits in [('compact', _BAD), ('padded', _PADDED_BAD)]:
+    FAULTS.update(dict.fromkeys(edits, 'disk inode or data'))
+    for field in ('alloc_plus', 'alloc_minus', 'ram'):
+        FAULTS[f'{prefix}_{field}'] = 'disk inode or data'
+
+
+def _inline(data, items, inode, node, *, padded):
+    offset, p, n = fs._one((a, p, n) for obj, k, a, p, n in items
+                           if (obj, k) == (inode, 108))
+    target = b'usr/lib' if padded else _TARGET
+    payload = target + (b'\0' if padded else b'')
+    stored = len(payload)
+    fs._require(int.from_bytes(data[node+16:node+24], 'little') == len(target)
+                and int.from_bytes(data[node+24:node+32], 'little') == stored
+                and offset == 0 and n == 21 + len(payload)
+                and int.from_bytes(data[p+8:p+16], 'little') == len(payload)
+                and not any(data[p+16:p+21]) and data[p+21:p+n] == payload,
+                'inline symlink')
+    prefix, edits = ('padded', _PADDED_BAD) if padded else ('compact', _BAD)
+    faults = {
+        prefix + '_alloc_plus': (node, node+24, 8, stored+1),
+        prefix + '_alloc_minus': (node, node+24, 8, stored-1),
+        prefix + '_ram': (p, p+8, 8, stored-1 if padded else stored+1),
+    }
+    for key, (at, value) in edits.items():
+        faults[key] = (p, p+21+at, len(value), int.from_bytes(value, 'little'))
+    return faults
 
 
 def _hash(name):
@@ -54,8 +98,8 @@ def _layout(data):
                 pos += 10+size
         return out
 
-    def group(paths, mode):
-        records = [entry(*path) for path in paths]
+    def group(paths, mode, tag=1):
+        records = [entry(*path, tag) for path in paths]
         inode = fs._one(set(row[0] for row in records))
         node = fs._one(p for obj, k, a, p, n in items if (obj, k, a, n) == (inode, 1, 0, 160))
         fs._require(u(node+40, 4) == len(paths) and u(node+52, 4) == mode, 'link inode')
@@ -80,6 +124,14 @@ def _layout(data):
                'reserved': (p, second, 8, 1), 'length': (p, second+8, 2, 6),
                'index': (p, second, 8, u(first)), 'name': (p, second+10, 1, ord('A')),
                'type': (hashed, hashed+29, 1, 2), 'owner': (index, index, 8, copy)}
+    regular, file_node, _, _ = group(((base, _NAME),), 0o100640)
+    link, link_node, _, _ = group(((other, b'utf8'),), 0o120777, 7)
+    lib, lib_node, _, _ = group(((256, b'lib'),), 0o120777, 7)
+    fs._require(len({ino, copy, init, empty, regular, link, lib}) == 7
+                and u(file_node+16) == 64,
+                'separate UTF-8 file')
+    targets.update(_inline(data, items, link, link_node, padded=False))
+    targets.update(_inline(data, items, lib, lib_node, padded=True))
     return pages, targets
 
 

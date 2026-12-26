@@ -359,7 +359,17 @@ uses UID and GID zero, a 0755 root and ordinary
 files and directories with a restricted set of modes. Read-only data
 and owner-writable data accept 0400/0440/0444 and 0600/0640/0644;
 directories, ELF files and scripts accept 0500/0550/0555 and
-0700/0750/0755. The fixture's symlink targets remain printable ASCII.
+0700/0750/0755. Direct Btrfs symlink targets have a separate 1–4,095
+**byte** limit. They can contain slashes and relative components. The
+[decoder](../scripts/kernel/DiskNode.form) checks complete UTF-8 sequences,
+and rejects C0, DEL and C1 controls. Linux wrote a 17-byte target in
+17 bytes in this fixture; the image builder stored a 7-byte target in 8
+bytes. The inode allocation, inline payload length and RAM length must
+all agree. Only the second layout includes a trailing byte, which must
+be zero. The loader reads no terminator in the first layout and copies
+exactly the declared target length in either case. It neither normalizes
+names nor resolves links during import. The ASCII-only host staging
+allowlist is unchanged.
 This does not import arbitrary file names, ownership, extended attributes,
 set-id bits or arbitrary hard-link graphs.
 
@@ -373,6 +383,14 @@ Form. Eight [faults](../scripts/xps/link_layout.py) change the inode,
 packed reference or directory pair on **both** metadata stripes, with
 recomputed CRCs. Neither an invalid link count nor a substituted name
 may reach the supervisor.
+
+The same Linux guest creates a relative symlink whose target contains a
+two-, three- and four-byte character. On both kernels the alias must be a
+symlink, resolve to the correct inode and read the same fresh file. The
+sixteen additional offline fixture cases cover malformed text, a nonzero
+padding byte and length inconsistencies under each storage convention.
+The specified refusal point is inode/data admission, not the later archive
+digest check.
 
 The [file probe](../scripts/xps/root_probe.py) reads fresh, distinct
 values through two spellings of the same accented name. It reads a

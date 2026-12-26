@@ -547,10 +547,10 @@ def verify_linked(work, loader, flat, tree, content):
     if err or log != b'Form Kernel: x86_64\n':
         raise AssertionError('unexpected hard-link guest output')
     linked_files.receipt(out, content)
-    print('Matched linked init, shared inode counts, modes and contents:', tree.digest, flush=True)
+    print('Matched linked init, hard links, UTF-8 target, modes and contents:', tree.digest, flush=True)
     for kind, reason in link_layout.FAULTS.items():
         _reject_copy(work, loader, flat, tree, raw, link_layout.damage, kind, reason)
-        print('Rejected before supervisor: hard link', kind, flush=True)
+        print('Rejected before supervisor: link fixture', kind, flush=True)
 
 
 def chunk_challenge(work, loader, flat):

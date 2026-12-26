@@ -37,6 +37,17 @@ class Link:
 
 
 @dataclass(frozen=True)
+class ObservedLink:
+    """Direct-root digest only. This type is never accepted by _entry for host staging."""
+    target: str
+
+    def __post_init__(self):
+        if (type(self.target) is not str or not 1 <= len(self.target.encode()) <= 4095
+                or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in self.target)):
+            raise ValueError('invalid UTF-8 symlink observation')
+
+
+@dataclass(frozen=True)
 class Mode:
     data: bytes | None
     permissions: int
@@ -90,7 +101,10 @@ def _member(files, *, console, groups=(), projections=()):
                 or len(path.encode()) > 4095
                 or console and (not path.isascii() or isinstance(obj, Mode))):
             raise ValueError('invalid archive path or direct-only mode')
-        data, permissions = _entry(obj)
+        if not console and type(obj) is ObservedLink:
+            data, permissions = obj, 0o777
+        else:
+            data, permissions = _entry(obj)
         if data is not None:
             leaves[path] = data, permissions
         parts = path[1:].split('/')
@@ -152,6 +166,9 @@ def _member(files, *, console, groups=(), projections=()):
             emit(path, 0o20600, b'', *dev)
         for path in sorted((f for f in leaves if zone(f) == phase), key=str.encode):
             data, permissions = leaves[path]
+            if type(data) is ObservedLink:
+                emit(path, 0o120777, data.target.encode())
+                continue
             if isinstance(data, Link):
                 emit(path, 0o120777, data.target.encode('ascii'))
                 continue

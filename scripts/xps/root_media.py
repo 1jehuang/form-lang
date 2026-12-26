@@ -34,7 +34,7 @@ ALIASES = {
 }
 
 
-def expected(files, *, groups=(), projections=()):
+def expected(files, *, groups=(), projections=(), guest_links=()):
     """Independent statement of the exact immutable tree delivered to the kernel."""
     if not isinstance(files, dict) or any(name in files for name in ('/init', '/initrd', '/not-selected')):
         raise ValueError('expected direct /sbin/init root')
@@ -50,6 +50,17 @@ def expected(files, *, groups=(), projections=()):
         init = files.get('/usr/lib/systemd/systemd')
     if type(init) is not bytes or not init.startswith((b'\x7fELF', b'#!')):
         raise ValueError('expected executable /sbin/init')
+    # Only the Linux writer can create these links. Never add them to the
+    # caller's host tree or extend the allowlist of host-created aliases.
+    if type(guest_links) is not tuple or len(guest_links) > 4096:
+        raise ValueError('invalid guest links')
+    if guest_links:
+        files = dict(files)
+        for pair in guest_links:
+            if (type(pair) is not tuple or len(pair) != 2 or type(pair[0]) is not str
+                    or pair[0] in files):
+                raise ValueError('ambiguous guest link')
+            files[pair[0]] = linux_control.ObservedLink(pair[1])
     member = linux_control._member(files, console=False, groups=groups, projections=projections)[0]
     names = set()
     for name in files:

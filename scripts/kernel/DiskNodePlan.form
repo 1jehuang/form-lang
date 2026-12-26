@@ -66,6 +66,24 @@ def Plan_dtReserve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (read64 h (lit 0x10) (fun (used : V) => lt (lit dtLimit) used no
       (lt (sat (lit dtLimit) used) size no (read64 h (lit 0x8) (publish count used))))) no)
 
+# Reuse this decision at inode reservation and at the extent itself. The
+# caller has already restricted size to 1..4095, so plus one cannot wrap.
+def dtStored (V R : Type1) (eq : V -> V -> R -> R -> R) (bytes size padded : V)
+    (accept reject : R) : R :=
+  eq bytes size accept (eq bytes padded accept reject)
+
+def DtStorage : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (bytes size padded : V) (accept reject : R) (P : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> P a) -> P b -> P (eq x y a b))
+    (compact : E bytes size -> P accept) (extra : E bytes padded -> P accept) (stop : P reject),
+  P (dtStored V R eq bytes size padded accept reject)
+theorem dtStoredChecked : DtStorage := fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (bytes size padded : V) (accept reject : R) (P : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> P a) -> P b -> P (eq x y a b))
+    (compact : E bytes size -> P accept) (extra : E bytes padded -> P accept) (stop : P reject) =>
+  branch bytes size accept (eq bytes padded accept reject) compact
+    (branch bytes padded accept reject extra stop)
+
 def Plan_dtNode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -98,7 +116,7 @@ def Plan_dtNode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let file := read64 p (lit 0x10) commit;
     let link := read64 p (lit 0x10) (fun (size : V) => eq size z no
       (lt (lit 0xfff) size no (read64 p (lit 0x18) (fun (bytes : V) =>
-        eq bytes (plus size one) (commit size) no))));
+        dtStored V R eq bytes size (plus size one) (commit size) no))));
     rights mode (fun (kind : V) =>
       let single := eq kind (lit 0x2) (commit z) (eq kind (lit 0x7) link no);
       eq kind (lit 0x3) file (eq kind one file (eq links one single no)));
@@ -136,11 +154,61 @@ def Plan_dtNode_aliases (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let name := write64 row (lit 0x8) z (write64 row (lit 0x10) z (write64 row (lit 0x18) z body));
   eq left z (write64 h z total (ret one)) (write64 row z inode name)
 
+# Only the n bytes before the sentinel are available to the filename decoder.
+# A non-ASCII advance requires both sufficient room and its exact success code.
+def dtSpan (V R : Type1) (eq lt : V -> V -> R -> R -> R)
+    (utf : V -> V -> (V -> R) -> R) (p n width one : V) (move : V -> R) (fail : R) : R :=
+  lt n width fail (utf p width (fun (ok : V) => eq ok one (move width) fail))
+
+def DtSpanSafe : Prop := forall (V R : Type1) (eq lt : V -> V -> R -> R -> R)
+    (utf : V -> V -> (V -> R) -> R) (p n width one : V) (move : V -> R) (fail : R)
+    (P : R -> Prop) (Fits Equal : V -> V -> Prop) (Reply : V -> V -> V -> Prop)
+    (room : forall (x y : V) (a b : R), P a -> (Fits x y -> P b) -> P (lt x y a b))
+    (call : forall (q w : V) (k : V -> R), (forall (v : V), Reply q w v -> P (k v)) -> P (utf q w k))
+    (test : forall (x y : V) (a b : R), (Equal x y -> P a) -> P b -> P (eq x y a b))
+    (advance : Fits n width -> forall (v : V), Reply p width v -> Equal v one -> P (move width))
+    (stop : P fail),
+  P (dtSpan V R eq lt utf p n width one move fail)
+
+theorem dtSpanChecked : DtSpanSafe := fun (V R : Type1) (eq lt : V -> V -> R -> R -> R)
+    (utf : V -> V -> (V -> R) -> R) (p n width one : V) (move : V -> R) (fail : R)
+    (P : R -> Prop) (Fits Equal : V -> V -> Prop) (Reply : V -> V -> V -> Prop)
+    (room : forall (x y : V) (a b : R), P a -> (Fits x y -> P b) -> P (lt x y a b))
+    (call : forall (q w : V) (k : V -> R), (forall (v : V), Reply q w v -> P (k v)) -> P (utf q w k))
+    (test : forall (x y : V) (a b : R), (Equal x y -> P a) -> P b -> P (eq x y a b))
+    (advance : Fits n width -> forall (v : V), Reply p width v -> Equal v one -> P (move width))
+    (stop : P fail) =>
+  let next := fun (v : V) => eq v one (move width) fail;
+  room n width fail (utf p width next) stop (fun (h : Fits n width) =>
+    call p width next (fun (v : V) (r : Reply p width v) =>
+      test v one (move width) fail (advance h v r) stop))
+
+# Exact lead classification. DEL, stray continuation and C0/C1 leads never
+# select a width. The validator additionally rejects C1 controls and F5..FF.
+def dtLead (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (byte : V) (ascii fail : R) (check : V -> R) : R :=
+  lt byte (lit 0x20) fail (lt byte (lit 0x7f) ascii (lt byte (lit 0xc2) fail
+    (lt byte (lit 0xe0) (check (lit 0x2)) (lt byte (lit 0xf0) (check (lit 0x3)) (check (lit 0x4))))))
+
+def DtLeadExact : Prop := forall (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (byte : V) (ascii fail : R) (check : V -> R) (P : R -> Prop),
+  P (lt byte (lit 0x20) fail (lt byte (lit 0x7f) ascii (lt byte (lit 0xc2) fail
+      (lt byte (lit 0xe0) (check (lit 0x2)) (lt byte (lit 0xf0) (check (lit 0x3)) (check (lit 0x4))))))) ->
+  P (dtLead V R lit lt byte ascii fail check)
+
+theorem dtLeadChecked : DtLeadExact := fun (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (byte : V) (ascii fail : R) (check : V -> R) (P : R -> Prop) =>
+  let four := check (lit 0x4);
+  let high := lt byte (lit 0xf0) (check (lit 0x3)) four;
+  let multi := lt byte (lit 0xe0) (check (lit 0x2)) high;
+  fun (h : P (lt byte (lit 0x20) fail (lt byte (lit 0x7f) ascii (lt byte (lit 0xc2) fail multi)))) => h
+
 def Plan_dtText (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (utf : V -> V -> (V -> R) -> R)
     (jump : V -> V -> R)
     (p n : V) : R :=
   jump p n
@@ -150,13 +218,42 @@ def Plan_dtText_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (utf : V -> V -> (V -> R) -> R)
     (jump : V -> V -> R)
     (p n : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let no := ret z;
-  read8 p z (fun (byte : V) => eq n z (eq byte z (ret one) no)
-    (lt byte (lit 0x20) no (lt (lit 0x7e) byte no (jump (plus p one) (sat n one)))))
+  let move := fun (w : V) => jump (plus p w) (sat n w);
+  let check := fun (w : V) => dtSpan V R eq lt utf p n w one move no;
+  eq n z (ret one) (read8 p z (fun (byte : V) =>
+    dtLead V R lit lt byte (move one) no check))
+
+# Only a padded extent may issue the terminal read. In that arm there
+# is no path to the target decoder without observing the stored zero.
+def dtTail (V R : Type1) (eq : V -> V -> R -> R -> R) (plus : V -> V -> V)
+    (read8 : V -> V -> (V -> R) -> R) (src size stored z : V) (decode reject : R) : R :=
+  eq stored size decode (read8 (plus src size) z (fun (v : V) => eq v z decode reject))
+
+def DtTailSafe : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R) (plus : V -> V -> V)
+    (read8 : V -> V -> (V -> R) -> R) (src size stored z : V) (decode reject : R)
+    (P : R -> Prop) (E Read : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> P a) -> P b -> P (eq x y a b))
+    (peek : forall (q : V) (k : V -> R), (forall (v : V), Read q v -> P (k v)) -> P (read8 q z k))
+    (compact : E stored size -> P decode)
+    (extra : forall (v : V), Read (plus src size) v -> E v z -> P decode) (stop : P reject),
+  P (dtTail V R eq plus read8 src size stored z decode reject)
+theorem dtTailChecked : DtTailSafe := fun (V R : Type1) (eq : V -> V -> R -> R -> R) (plus : V -> V -> V)
+    (read8 : V -> V -> (V -> R) -> R) (src size stored z : V) (decode reject : R)
+    (P : R -> Prop) (E Read : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> P a) -> P b -> P (eq x y a b))
+    (peek : forall (q : V) (k : V -> R), (forall (v : V), Read q v -> P (k v)) -> P (read8 q z k))
+    (compact : E stored size -> P decode)
+    (extra : forall (v : V), Read (plus src size) v -> E v z -> P decode) (stop : P reject) =>
+  let last := plus src size;
+  let test := fun (v : V) => eq v z decode reject;
+  branch stored size decode (read8 last z test) compact
+    (peek last test (fun (v : V) (r : Read last v) => branch v z decode reject (extra v r) stop))
 
 def Plan_dtLink (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -165,23 +262,26 @@ def Plan_dtLink (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (text : V -> V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
-    (s off p n : V) : R :=
+    (row s off p n : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let no := ret z;
   let cursor := lit 0x48;
-  let check := fun (size : V) =>
-    let stored := plus size one;
+  let check := fun (size stored : V) =>
     let src := plus p (lit 0x15);
     let publish := read64 s (lit 0x10) (fun (dst : V) => copy dst src size
       (fun (ignored : V) => write64 s cursor size (ret one)));
     let valid := text src size (fun (ok : V) => eq ok one publish no);
-    let inlineItem := read8 p (lit 0x14) (fun (kind : V) => eq kind z valid no);
+    let terminated := dtTail V R eq plus read8 src size stored z valid no;
+    let inlineItem := read8 p (lit 0x14) (fun (kind : V) => eq kind z terminated no);
     let plain := read32 p (lit 0x10) (fun (encoding : V) => eq encoding z inlineItem no);
-    eq n (plus stored (lit 0x15))
+    let extent := eq n (plus stored (lit 0x15))
       (read64 p (lit 0x8) (fun (ram : V) => eq ram stored plain no)) no;
+    dtStored V R eq stored size (plus size one) extent no;
+  let bounded := fun (size : V) => eq size z no (lt (lit 0xfff) size no
+    (read64 row (lit 0x48) (check size)));
   eq off z (read64 s cursor (fun (covered : V) => eq covered z
-    (read64 s (lit 0x40) check) no)) no
+    (read64 s (lit 0x40) bounded) no)) no
 
 def Plan_dtData (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -189,14 +289,14 @@ def Plan_dtData (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (extent : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (link : V -> V -> V -> V -> (V -> R) -> R)
+    (link : V -> V -> V -> V -> V -> (V -> R) -> R)
     (rights : V -> (V -> R) -> R)
     (h s inode off p n : V) : R :=
   let z := lit 0x0;
   let no := ret z;
   let dispatch := fun (row mode : V) => rights mode (fun (kind : V) =>
     let transfer := extent row s off p n (fun (ok : V) => ret ok);
-    eq kind (lit 0x7) (link s off p n (fun (ok : V) => ret ok))
+    eq kind (lit 0x7) (link row s off p n (fun (ok : V) => ret ok))
       (eq kind (lit 0x3) transfer (eq kind (lit 0x1) transfer no)));
   read64 h (lit 0x20) (fun (row : V) => eq row z no
     (read64 row z (fun (actual : V) => eq actual inode

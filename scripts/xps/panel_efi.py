@@ -10,8 +10,8 @@ else:
 
 
 HERE = Path(__file__).resolve().with_name('panel')
-_PROFILE = '8e25d9cb16cead40f1c0eb8674259946f93e4954bc7d89ff39a4d4506246b90d'
-_APPROVAL = 'c1492458b62002b69ec14a6802fd252a592ed366d6ffbc750981f000bfda922c'
+_PROFILE = '5ade5e88f1695b148ead54150bcabb9166da1699c7ca689e8fdf8705d74bf176'
+_APPROVAL = '29db490f9b465de284ceb761e2c04b8c9bdd0226a8ccf59b112840432429ca4d'
 _ORIGINAL = b'35e6d50313b8b0772eec0631c31ec2aa0057b0a09d778eda0725916890a7dfa1'
 _FIXTURE = b'ac7f8807ff977b9324e7741a057fca3de1f1c761110c651e38e949bd099c29f8'
 _MODULES = ('WallAttach', 'WallMode')
@@ -29,11 +29,12 @@ def _copy():
     k.APPROVAL = _APPROVAL
     k.MODULES += _MODULES
     k.DEPS += _PLANS
-    k.ADAPTER = '66f7a5b6e24ea1b0b22fbc0411af8f808099fc58c2f089d0b41fc1aebaf1b318'
-    k.RX_SIZE, k.RX_FILE = 110540, 0x1b000
-    k.DATA_RVA, k.DATA_FILE = 0x1c000, 0x1b400
-    k.LINKED = 7414
-    k.WORK['EfiProfile'] = '8a1324e077c4e04c34c70d690b24176192215571227abfe5c3a8674b36318197'
+    # Only the fixture's RIP-relative load at 0x109a moves to the next data page.
+    k.ADAPTER = '6b04b0bd5f3f8513244d1db73981bfcd8d192d3eb9348e5b3acb589fde84bc88'
+    k.RX_SIZE, k.RX_FILE = 110840, 0x1b200
+    k.DATA_RVA, k.DATA_FILE = 0x1d000, 0x1b600
+    k.LINKED = 7435
+    k.WORK['EfiProfile'] = '6396e78fc559bad91db2211bf757fddfea3a22f7e17a9123c6d3b63f5231eb81'
     return k
 
 
