@@ -54,6 +54,10 @@ the pinned `form --check` and the listed theorems are reported as checked by ter
 | `BankLiveQuantum` | A rotation can be deferred at most once. The second call is indexed at the owner and masks the first call leaves |
 | `BankConfined` | The finite-run result again, with the exchange and reset rules derived from their own plans instead of assumed. All three use the same state, owner, masks and mapping predicates |
 | `BankPlaced` | The same runs, with the memory layout taken from the mount plan. If that plan can return 1, each later insertion has a certificate for its exact slot: every byte lands in the selected bank's range, and none aliases the other bank's private memory, the shared image or the fixed low code |
+| `BankServiceRotate` | Two runs that agree on the closed mask, port status, finish result and scheduler credit rotate to the same bank, through the actual next, retire, rotate and quantum plans |
+| `BankServiceDrain` | Two runs of the actual final drain return one nonzero report, for any two finite unrollings of its poll loop |
+| `BankServiceSwitch` | Two runs of the actual exchange and reset plans report alike, and success means every guarded stage passed. `bankTurnSwitched` puts both and the drain into the turn |
+| `BankServiceTurned`, `BankServiceJoin` | The actual turn meets `BTTurn`, and any rotation meeting `BTTurn` supplies the rotation input of the actual burst. They are two theorems over one shared definition, because the checker refuses one import closure holding both, though it accepts each alone |
 | `BankService*` | Commands and mailbox data are attributed to the installed owner, including the two-run projection |
 
 These theorems have premises that the build does not discharge:
@@ -79,6 +83,12 @@ These theorems have premises that the build does not discharge:
   back at a switch are the ones the mount stored. What an installed slot lets
   the guest reach is still KVM's documented behaviour. Command attribution in
   `BankService` is a separate theorem and is not yet joined to these runs.
+* `BankServiceRotate` proves, for pairs of runs, the rotation rule that
+  `BankService` assumes. `BankServiceDrain` proves the final drain's
+  result, not that its polls finish. `BankServiceSwitch` proves the exchange
+  and the reset from their stages. `bankTurnSwitched` still assumes paired
+  rules for each state read and store, the port calls, the poll, and each
+  single stop, map, segment, point, rebuild, scalar and control call.
 * The guest supervisor, host kernel, CPU, assembler and linker are trusted.
 
 The theorems cover finite executions and safety only. They do not claim timing,

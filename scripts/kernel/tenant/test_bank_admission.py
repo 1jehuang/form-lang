@@ -272,6 +272,92 @@ class Admission(unittest.TestCase):
                 run(src, self.compiler, '--check', 'BankPlaced.form',
                     bad=f'declaration {law} failed type checking' if law else 'failed type checking')
 
+    def test_joined_turn(self):
+        # Two runs must rotate to the same bank through the actual plans. An
+        # edit that lets one reach success early or skip a guard must fail.
+        for old, new, law in [
+            ('(eq n owner ok change)', '(eq n owner change ok)', 'bankRotatePair'),
+            ('eq rc one clean bad', 'eq rc one bad clean', 'bankRotatePair'),
+            ('eq rc one ok bad', 'eq rc one ok ok', 'bankRotatePair'),
+            ('lt one n bad (eq n owner ok change)', 'eq n owner ok change', 'bankRotatePair'),
+            ('(drain ret)', 'ok', 'bankRotatePair'),
+            ('lt one owner bad', 'lt one owner (ret owner)', 'brNextPair'),
+            ('(ret (bxor owner one))', '(ret (bor owner one))', 'brNextPair'),
+            ('let after := choose retired;', 'let after := ret code;', 'brRetirePair'),
+        ]:
+            with self.subTest(mutation=new):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / 'BankTurnFlow.form', old, new)
+                run(src, self.compiler, '--check', 'BankTurnFlow.form')
+                run(src, self.compiler, '--check', 'BankServiceRotate.form',
+                    bad=f'declaration {law} failed type checking')
+
+    def test_joined_drain(self):
+        # Both runs must leave the final poll loop with one nonzero report.
+        for old, new in [
+            ('(ret (lit 0x101))', '(ret z)'),
+            ('ret (plus f one)', 'ret f'),
+            ('(report (bor f (lit 0x2)))', '(report a)'),
+            ('(peer (bor f one))', '(peer b)'),
+            ('eq a one wait', 'eq a one (ret a)'),
+            ('eq b one wait done', 'eq b one wait (ret a)'),
+            ('read64 state (lit 0x58) (fun (f : V) => eq a z', 'read64 state (lit 0x50) (fun (f : V) => eq a z'),
+            ('pump one (fun', 'pump state (fun'),
+            ('status one (check a)', 'status state (check a)'),
+        ]:
+            with self.subTest(mutation=new):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / 'BankTurnFlow.form', old, new)
+                run(src, self.compiler, '--check', 'BankTurnFlow.form')
+                run(src, self.compiler, '--check', 'BankServiceDrain.form',
+                    bad='declaration bdBack failed type checking')
+
+    def test_joined_switch(self):
+        # Every stage of the owner exchange and reset is checked in both runs.
+        for module, law, edits in [
+            ('BankCpuFlow.form', 'bankExchangePair', [
+                ('(check (lit 0x16f000) load)', '(fun (v : V) => load)'),
+                ('(switch (lit 0x18) segA segB one)', '(switch (lit 0x18) segB segA one)'),
+                ('(switch (lit 0x10) segB segA z)', '(switch (lit 0x10) segB segA one)'),
+                ('(check z publish)', '(check one publish)'),
+                ('replace vm ram limit top (check one install)', 'replace vm ram limit top (fun (v : V) => install)'),
+                ('stop cpu run regs (check one root)', 'root'),
+            ]),
+            ('BankCleanFlow.form', 'bankResetPair', [
+                ('scalars cpu (guard one finish)', 'finish'),
+                ('(rebuild ram (guard one reset))', 'reset'),
+                ('point cpu ram code (guard one', 'point cpu ram code (guard z'),
+                ('control cpu (guard z (ret one))', 'control cpu (guard one (ret one))'),
+            ]),
+        ]:
+            for old, new in edits:
+                with self.subTest(mutation=new):
+                    src = self.fresh() / 'src'
+                    shutil.copytree(self.src, src)
+                    change(src / module, old, new)
+                    run(src, self.compiler, '--check', module)
+                    run(src, self.compiler, '--check', 'BankServiceSwitch.form',
+                        bad=f'declaration {law} failed type checking')
+
+    def test_joined_burst(self):
+        # The turn and the burst must agree on the owner, command and next bank.
+        for old, new in [
+            ('(sat cmd (lit 0xf0000000))', '(sat cmd (lit 0xf0000100))'),
+            ('(rotate cpu run i', '(rotate cpu run p'),
+            ('BSNext V less turn (lit bsOne)', 'BSNext V less turn (lit bsZero)'),
+        ]:
+            with self.subTest(mutation=new):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / 'BankServiceTurn.form', old, new)
+                run(src, self.compiler, '--check', 'BankServiceTurn.form')
+                for module, law in [('BankServiceTurned.form', 'bankTurnFits'),
+                                    ('BankServiceJoin.form', 'bankBurstTurn')]:
+                    run(src, self.compiler, '--check', module,
+                        bad=f'declaration {law} failed type checking')
+
     def quote(self, edits=(), symbols=None, lengths=None, *, bad=None):
         root = self.fresh()
         for name in ('BankImage', 'BankMailbox', 'BankCapacity', 'TenantTransferFlow', 'BinNatLeaf', 'Native',

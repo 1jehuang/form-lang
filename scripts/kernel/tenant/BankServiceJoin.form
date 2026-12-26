@@ -1,0 +1,58 @@
+import BankServiceBurst
+import BankServiceTurn
+
+# BSBurstInputs without its last clause, the rotation.
+def BUBurstRest (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V) (get64 : V -> V -> TAction V S)
+    (pump : V -> TAction V S)
+    (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+    (state cpu run cmd left right watch p i : V) (same less turn : V -> V -> Prop)
+    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop) : Prop :=
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let low := lit 0xf0000000;
+  let high := lit 0xf0000100;
+  let ready := BSReady V S meta own;
+  let pre := ready p i;
+  let active := fun (who : V) (T : Prop) => same p one -> BSIdent V who i -> PortNot (less one who) -> T;
+  let outside := forall (T : Prop), (less cmd low -> T) -> (less high cmd -> T) -> T;
+  let send := fun (who addr field : V) => BSDataAt V S (meta p i) own peer same watch who addr
+    (get64 state field) (data who addr cmd);
+  let side := fun (who : V) => BSPort V S (meta p i) own peer same watch who (pump who);
+  forall (Z : Prop), (BSRead V S pre (get64 state (lit 0x60)) ->
+    BSKnown V S pre p (get64 state (lit 0x48)) ->
+    (same p z -> same cmd (lit 0xf2000000) -> BSRun V S pre (BSSeeded V S same one ready own i) (seed cpu run)) ->
+    (same p one -> BSKnown V S pre i (get64 state (lit bsEight))) ->
+    (forall (who : V), active who (side z)) -> (forall (who : V), active who (side one)) ->
+    (forall (who : V), active who (outside -> same who z -> send who left (lit bsSixteen))) ->
+    (forall (who : V), active who (outside -> PortNot (same who z) -> send who right (lit bsRight))) -> Z) -> Z
+
+# The plan rotates for the owner it read, known only to be the current one.
+theorem buOwner (V : Type1) (who i : V) (P : V -> Prop) (id : BSIdent V who i) (h : P i) : P who :=
+  id (fun (q : V) => P q -> P who) (fun (x : P who) => x) h
+
+theorem bankBurstTurn (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V) (get : V -> V -> TAction V S)
+    (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
+    (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+    (state cpu run cmd left right watch p i : V) (same less turn : V -> V -> Prop)
+    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop)
+    (here : BTTurn V S lit sat rotate cpu run cmd p i same less turn meta own)
+    (rest : BUBurstRest V S lit sat get pump data seed state cpu run cmd left right watch p i same less turn meta own peer) :
+    BSBurstInputs V S lit sat get pump rotate data seed state cpu run cmd left right watch p i same less turn meta own peer :=
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let low := lit 0xf0000000;
+  let high := lit 0xf0000100;
+  let ready := BSReady V S meta own;
+  let pre := ready p i;
+  let moved := BSMoved V S same (BSNext V less turn one) z ready own p i;
+  let active := fun (who : V) (T : Prop) => same p one -> BSIdent V who i -> PortNot (less one who) -> T;
+  let outside := forall (T : Prop), (less cmd low -> T) -> (less high cmd -> T) -> T;
+  let send := fun (who addr field : V) => BSDataAt V S (meta p i) own peer same watch who addr
+    (get state field) (data who addr cmd);
+  let side := fun (who : V) => BSPort V S (meta p i) own peer same watch who (pump who);
+  let change := fun (who : V) (hot : same p one) (id : BSIdent V who i) (valid : PortNot (less one who))
+    (lo : PortNot (less cmd low)) (hi : PortNot (less high cmd)) =>
+    buOwner V who i (fun (o : V) => BSRun V S pre moved (rotate cpu run o (sat cmd low))) id here;
+  fun (Z : Prop) (k : BSRead V S pre (get state (lit 0x60)) -> BSKnown V S pre p (get state (lit 0x48)) -> (same p z -> same cmd (lit 0xf2000000) -> BSRun V S pre (BSSeeded V S same one ready own i) (seed cpu run)) -> (same p one -> BSKnown V S pre i (get state (lit bsEight))) -> (forall (who : V), active who (side z)) -> (forall (who : V), active who (side one)) -> (forall (who : V), active who (outside -> same who z -> send who left (lit bsSixteen))) -> (forall (who : V), active who (outside -> PortNot (same who z) -> send who right (lit bsRight))) -> (forall (who : V), active who (PortNot (less cmd low) -> PortNot (less high cmd) ->
+      BSRun V S pre (BSMoved V S same (BSNext V less turn one) z ready own p i)
+        (rotate cpu run who (sat cmd low)))) -> Z) => rest Z (fun (diag : BSRead V S pre (get state (lit 0x60))) (armed : BSKnown V S pre p (get state (lit 0x48))) (init : (same p z -> same cmd (lit 0xf2000000) -> BSRun V S pre (BSSeeded V S same one ready own i) (seed cpu run))) (identity : (same p one -> BSKnown V S pre i (get state (lit bsEight)))) (first : (forall (who : V), active who (side z))) (second : (forall (who : V), active who (side one))) (a : (forall (who : V), active who (outside -> same who z -> send who left (lit bsSixteen)))) (b : (forall (who : V), active who (outside -> PortNot (same who z) -> send who right (lit bsRight)))) => k diag armed init identity first second a b change)

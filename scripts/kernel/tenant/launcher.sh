@@ -66,6 +66,11 @@ prove BankService bankService bsGuardedCut
 prove BankServiceData bdtTwoRun bsMailboxLeaf
 prove BankServicePump bsPumpTwoRun bsPumpLeaf
 prove BankServiceQuantum BQQuantumChecked BQRequiredChecked bqRearm bqStay bsQuantumLeaf
+prove BankServiceRotate brNextPair brRetirePair bankRotatePair bankTurnPair
+prove BankServiceDrain bdUnrolls bankDrainPair bankTurnDrained
+prove BankServiceSwitch bankResetPair bankExchangePair bankTurnSwitched
+prove BankServiceTurned bankTurnFits
+prove BankServiceJoin bankBurstTurn
 prove BankLive blFrozenStep blNoRestore blInduct bankLiveRuns bankLiveSuffix
 prove BankLiveReset bankLiveReset
 prove BankNeutral bnPost bnNoCarry
