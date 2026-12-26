@@ -708,7 +708,7 @@ full LTP run or a proof of compatibility.
 | `--output-bytes` | 67108864 | 1–1073741824 bytes of combined stdout and stderr payload, excluding monitor diagnostics |
 | `--tasks` | 64 | 1–256 live or unreaped task slots including threads; setting this option requires KVM |
 | `--cpus` | 1 | 1 or 2 vCPUs |
-| `--volume` | none | One absolute path to a private host directory; exposes a snapshot at `/persist` |
+| `--volume` | none | One absolute path to a private host directory; exposes a snapshot at `/persist`. The caller must own it and its mode must be exactly `0700`, otherwise the launcher exits 126 with `invalid supervisor or archive` |
 | `--allow-tcp` | none | Up to eight distinct numeric `IPv4:PORT` destinations for outbound TCP |
 
 An explicit task limit, a second CPU or a device grant requires KVM. The
