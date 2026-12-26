@@ -79,7 +79,10 @@ prove BankTurnState BZOffsets bvRelease bankClosePair bankReleasePair bankRecord
 prove BankBurstRuns bankBurstRuns bankBurstWorld
 prove BankSideRuns bankSidePump bgSidePrivate bankSidePort
 prove BankDataPrivate bhLoop bhCopy bankDataPrivate bankMail
+prove BankVolumePrivate bvcServe bankVolumePrivate
+prove BankDiskRuns bdkKeep bdkWeak bdkOpen bdkUse bankDiskPrivate bankDiskVolume
 prove BankRequestRuns bhRoute bhRequestPrivate bankRequestPort
+prove BankSeedState bsdArm bsdHalt bsdFilled bsdChecked bankSeedPair
 prove BankTurnService bsWorldLift bsExitLift bgRestLift bankTurnService
 prove BankEndState beClose beEnd bankInputPair beSelectPair bankEndPair
 prove BankPumpState bpFlush bpFinish bpCycle bpPump bankFlushPair bpQueuePair bankCyclePair bankAccountPair bankPumpPair bankEndPumpPair

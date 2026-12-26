@@ -1,0 +1,52 @@
+import BankTurnGoal
+import BankCpuFlow
+
+# The actual seed plan. Host stop and copy are single calls here.
+def bsdSeed (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : V -> V -> TAction V S) (get64 : V -> V -> TAction V S)
+    (put8 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S) (put64 : V -> V -> V -> TAction V S)
+    (stop copy : V -> V -> V -> TAction V S) (state regs segB blank cpu run : V) : TAction V S :=
+  Plan_bankSeed V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem
+    (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S get64)
+    (bsPut V S put8) write16 write32 (bsPut V S put64)
+    (fun (a b n : V) => tThen V S (stop a b n)) (fun (a b n : V) => tThen V S (copy a b n))
+    state regs segB blank cpu run
+
+# What the seed step needs, one access at a time. Both runs hold the same
+# mapping addresses and the same public template header.
+def BSDWorld (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (stop copy : V -> V -> V -> TAction V S) (state regs segB blank cpu run p i : V)
+    (same : V -> V -> Prop) (own : S -> S -> Prop) : Prop :=
+  let get := bxGet V S plus view;
+  let pre := BYReady V S lit plus view state own p i;
+  forall (Z : Prop), (forall (a b limit top endp : V),
+    PortNot (same (lit bsZero) (lit bsOne)) ->
+    BSKnown V S pre a (get state (lit 0x10)) -> BSKnown V S pre b (get state (lit 0x18)) ->
+    BSKnown V S pre limit (get state (lit 0x20)) -> BSKnown V S pre top (get state (lit 0x28)) ->
+    BWStage V S same (lit bsOne) own pre (stop cpu run regs) pre ->
+    BSKnown V S pre endp (get (plus a (lit 0x1b8000)) (lit 0x0)) ->
+    BSRead V S pre (get (plus a (lit 0x1b8000)) (lit 0x8)) ->
+    BSRead V S pre (get (plus a (lit 0x1b8000)) (lit 0x30)) ->
+    BSSilent V S pre pre (copy (plus b (lit 0x1b8000)) (plus a (lit 0x1b8000)) (lit 0x248000)) ->
+    BSSilent V S pre pre (copy (plus b limit) (plus a limit) (sat endp limit)) ->
+    BSSilent V S pre pre (copy segB (plus regs (lit 0x18)) (lit 0x60)) ->
+    BSSilent V S pre pre (copy blank (plus a (lit 0x16d000)) (lit 0xb000)) ->
+    BXPoke V S view poke ->
+    (forall (x y : V), BSIdent V (plus state x) (plus state y) -> BSIdent V x y) ->
+    PortNot (BSIdent V (lit 0x48) (lit bsEight)) ->
+    (forall (s t : S), own s t -> own (poke (plus state (lit 0x48)) (lit bsOne) s) (poke (plus state (lit 0x48)) (lit bsOne) t)) -> Z) -> Z
+
+# The statement the turn theorem takes and BankSeedState.form proves.
+def BankSeedSpec : Prop :=
+  forall (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : V -> V -> TAction V S) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (put8 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (stop copy : V -> V -> V -> TAction V S) (state regs segB blank cpu run p i : V)
+    (same less : V -> V -> Prop) (own : S -> S -> Prop) (split : BSTest V S same eq) (bound : BSTest V S less lt)
+    (world : BSDWorld V S lit plus sat view poke stop copy state regs segB blank cpu run p i same own),
+    BSRun V S (BYReady V S lit plus view state own p i)
+      (BSSeeded V S same (lit bsOne) (BSReady V S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own) own i)
+      (bsdSeed V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bxGet V S plus view)
+        put8 write16 write32 (bxPut V S plus poke) stop copy state regs segB blank cpu run)

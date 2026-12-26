@@ -1,0 +1,101 @@
+import BankDiskGoal
+
+theorem bdkLift (V S : Type1) (hold : S -> Prop) (mine other stable : S -> S -> Prop) (op : TAction V S)
+    (h : BSPrivate V S mine other stable op) : BDKAt V S hold mine other stable op :=
+  h (BDKAt V S hold mine other stable op) (fun (iso : TIsolated V S mine other op) (local : BSLocal V S stable op) =>
+    bsAnd (BDKFlow V S hold mine other op) (BDKStay V S hold stable op)
+      (fun (s t : S) (hs : hold s) (ht : hold t) => iso s t) (fun (s : S) (hs : hold s) => local s))
+
+theorem bdkThen (V S : Type1) (hold : S -> Prop) (mine other stable : S -> S -> Prop)
+    (trans : TTransitive S other) (join : TTransitive S stable) (op : TAction V S) (h : BDKAt V S hold mine other stable op)
+    (k : V -> TAction V S) (next : forall (v : V), BSPrivate V S mine other stable (k v)) :
+    BDKAt V S hold mine other stable (tThen V S op k) :=
+  let f := tThen V S op k;
+  h (BDKAt V S hold mine other stable f) (fun (iso : BDKFlow V S hold mine other op) (local : BDKStay V S hold stable op) =>
+    bsAnd (BDKFlow V S hold mine other f) (BDKStay V S hold stable f)
+      (fun (s t : S) (hs : hold s) (ht : hold t) (st : mine s t) (P Q : V -> S -> Prop)
+        (rel : forall (v : V) (a b : S), mine a b -> other s a -> other t b -> P v a -> Q v b) (run : f s P) =>
+        iso s t hs ht st (fun (v : V) (a : S) => k v a P) (fun (v : V) (b : S) => k v b Q)
+          (fun (v : V) (a b : S) (ab : mine a b) (sa : other s a) (tb : other t b) (go : k v a P) =>
+            next v (k v b Q) (fun (deep : TIsolated V S mine other (k v)) (x : BSLocal V S stable (k v)) =>
+              deep a b ab P Q (fun (w : V) (c d : S) (cd : mine c d) (ac : other a c) (bd : other b d) =>
+                rel w c d cd (trans s a c sa ac) (trans t b d tb bd)) go)) run)
+      (fun (s : S) (hs : hold s) (P : V -> S -> Prop) (run : f s P) (Z : Prop)
+        (give : forall (v : V) (b : S), TObserved V S f s v b -> stable s b -> P v b -> Z) =>
+        local s hs (fun (u : V) (a : S) => k u a P) run Z
+          (fun (u : V) (a : S) (first : TObserved V S op s u a) (sa : stable s a) (rest : k u a P) =>
+            next u Z (fun (x : TIsolated V S mine other (k u)) (deep : BSLocal V S stable (k u)) =>
+              deep a P rest Z (fun (v : V) (b : S) (second : TObserved V S (k u) a v b) (ab : stable a b) (pb : P v b) =>
+                give v b (bsObservedThen V S op k s u a v b first second) (join s a b sa ab) pb)))))
+
+# A read whose value need not be remembered.
+theorem bdkSkip (V S : Type1) (hold : S -> Prop) (plus : V -> V -> V) (view : S -> V -> V) (mine other stable : S -> S -> Prop)
+    (q off : V) (agree : forall (s t : S), mine s t -> BSIdent V (view s (plus q off)) (view t (plus q off)))
+    (k : V -> TAction V S) (next : forall (v : V), BDKAt V S hold mine other stable (k v)) :
+    BDKAt V S hold mine other stable (tThen V S (bxGet V S plus view q off) k) :=
+  let f := tThen V S (bxGet V S plus view q off) k;
+  bsAnd (BDKFlow V S hold mine other f) (BDKStay V S hold stable f)
+    (fun (s t : S) (hs : hold s) (ht : hold t) (st : mine s t) (P Q : V -> S -> Prop)
+      (rel : forall (v : V) (a b : S), mine a b -> other s a -> other t b -> P v a -> Q v b) (run : f s P) =>
+      agree s t st (fun (v : V) => k v t Q)
+        (next (view s (plus q off)) (k (view s (plus q off)) t Q)
+          (fun (iso : BDKFlow V S hold mine other (k (view s (plus q off)))) (x : BDKStay V S hold stable (k (view s (plus q off)))) =>
+            iso s t hs ht st P Q rel run)))
+    (fun (s : S) (hs : hold s) (P : V -> S -> Prop) (run : f s P) =>
+      next (view s (plus q off)) (forall (Z : Prop), (forall (u : V) (a : S), TObserved V S f s u a -> stable s a -> P u a -> Z) -> Z)
+        (fun (x : BDKFlow V S hold mine other (k (view s (plus q off)))) (local : BDKStay V S hold stable (k (view s (plus q off)))) =>
+          local s hs P run))
+
+# A read whose value is remembered for the rest of the request.
+theorem bdkKeep (V S : Type1) (hold : S -> Prop) (plus : V -> V -> V) (view : S -> V -> V) (mine other stable : S -> S -> Prop)
+    (q off : V) (agree : forall (s t : S), mine s t -> BSIdent V (view s (plus q off)) (view t (plus q off)))
+    (k : V -> TAction V S)
+    (next : forall (v : V), BDKAt V S (fun (s : S) => BSAnd (hold s) (BSIdent V v (view s (plus q off)))) mine other stable (k v)) :
+    BDKAt V S hold mine other stable (tThen V S (bxGet V S plus view q off) k) :=
+  let f := tThen V S (bxGet V S plus view q off) k;
+  let is := fun (v : V) (s : S) => BSIdent V v (view s (plus q off));
+  let at := fun (v : V) (s : S) => BSAnd (hold s) (is v s);
+  bsAnd (BDKFlow V S hold mine other f) (BDKStay V S hold stable f)
+    (fun (s t : S) (hs : hold s) (ht : hold t) (st : mine s t) (P Q : V -> S -> Prop)
+      (rel : forall (v : V) (a b : S), mine a b -> other s a -> other t b -> P v a -> Q v b) (run : f s P) =>
+      let v := view s (plus q off);
+      agree s t st (fun (w : V) => k w t Q)
+        (next v (k v t Q) (fun (iso : BDKFlow V S (at v) mine other (k v)) (x : BDKStay V S (at v) stable (k v)) =>
+          iso s t (bsAnd (hold s) (is v s) hs (bsSame V v)) (bsAnd (hold t) (is v t) ht (agree s t st)) st P Q rel run)))
+    (fun (s : S) (hs : hold s) (P : V -> S -> Prop) (run : f s P) =>
+      let v := view s (plus q off);
+      next v (forall (Z : Prop), (forall (u : V) (a : S), TObserved V S f s u a -> stable s a -> P u a -> Z) -> Z)
+        (fun (x : BDKFlow V S (at v) mine other (k v)) (local : BDKStay V S (at v) stable (k v)) =>
+          local s (bsAnd (hold s) (is v s) hs (bsSame V v)) P run))
+
+# A call that is private under a guard is private under any stronger one.
+theorem bdkWeak (V S : Type1) (hold less : S -> Prop) (mine other stable : S -> S -> Prop) (op : TAction V S)
+    (up : forall (s : S), hold s -> less s) (h : BDKAt V S less mine other stable op) : BDKAt V S hold mine other stable op :=
+  h (BDKAt V S hold mine other stable op) (fun (iso : BDKFlow V S less mine other op) (local : BDKStay V S less stable op) =>
+    bsAnd (BDKFlow V S hold mine other op) (BDKStay V S hold stable op)
+      (fun (s t : S) (hs : hold s) (ht : hold t) => iso s t (up s hs) (up t ht)) (fun (s : S) (hs : hold s) => local s (up s hs)))
+
+# With a guard that always holds this is plain privacy.
+theorem bdkOpen (V S : Type1) (hold : S -> Prop) (mine other stable : S -> S -> Prop) (op : TAction V S)
+    (all : forall (s : S), hold s) (h : BDKAt V S hold mine other stable op) : BSPrivate V S mine other stable op :=
+  h (BSPrivate V S mine other stable op) (fun (iso : BDKFlow V S hold mine other op) (local : BDKStay V S hold stable op) =>
+    bsAnd (TIsolated V S mine other op) (BSLocal V S stable op)
+      (fun (s t : S) => iso s t (all s) (all t)) (fun (s : S) => local s (all s)))
+
+# A later use of a remembered value is the load and the call together.
+theorem bdkUse (V S : Type1) (hold : S -> Prop) (plus : V -> V -> V) (view : S -> V -> V) (mine other stable : S -> S -> Prop)
+    (q off v : V) (k : V -> TAction V S) (is : forall (s : S), hold s -> BSIdent V v (view s (plus q off)))
+    (h : BDKAt V S hold mine other stable (tThen V S (bxGet V S plus view q off) k)) :
+    BDKAt V S hold mine other stable (k v) :=
+  let f := tThen V S (bxGet V S plus view q off) k;
+  let back := fun (s : S) (hs : hold s) => is s hs (fun (w : V) => BSIdent V w v) (bsSame V v);
+  h (BDKAt V S hold mine other stable (k v)) (fun (iso : BDKFlow V S hold mine other f) (local : BDKStay V S hold stable f) =>
+    bsAnd (BDKFlow V S hold mine other (k v)) (BDKStay V S hold stable (k v))
+      (fun (s t : S) (hs : hold s) (ht : hold t) (st : mine s t) (P Q : V -> S -> Prop)
+        (rel : forall (w : V) (a b : S), mine a b -> other s a -> other t b -> P w a -> Q w b) (run : k v s P) =>
+        back t ht (fun (w : V) => k w t Q) (iso s t hs ht st P Q rel (is s hs (fun (w : V) => k w s P) run)))
+      (fun (s : S) (hs : hold s) (P : V -> S -> Prop) (run : k v s P) (Z : Prop)
+        (give : forall (u : V) (a : S), TObserved V S (k v) s u a -> stable s a -> P u a -> Z) =>
+        local s hs P (is s hs (fun (w : V) => k w s P) run) Z
+          (fun (u : V) (a : S) (seen : TObserved V S f s u a) =>
+            give u a (back s hs (fun (w : V) => TObserved V S (k w) s u a) seen))))

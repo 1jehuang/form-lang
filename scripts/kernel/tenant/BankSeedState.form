@@ -1,0 +1,215 @@
+import BankSeedGoal
+import BankServiceState
+import BankServiceCore
+
+# Storing one in the armed word moves both runs from phase p to phase one.
+theorem bsdArm (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (law : BXPoke V S view poke) (state : V) (own : S -> S -> Prop) (p i n : V)
+    (inject : forall (a b : V), BSIdent V (plus state a) (plus state b) -> BSIdent V a b)
+    (apart : PortNot (BSIdent V (lit 0x48) (lit bsEight)))
+    (frame : forall (s t : S), own s t -> own (poke (plus state (lit 0x48)) n s) (poke (plus state (lit 0x48)) n t)) :
+    BSSilent V S (BYReady V S lit plus view state own p i) (BYReady V S lit plus view state own n i)
+      (bxPut V S plus poke state (lit 0x48) n) :=
+  let at := plus state (lit 0x48);
+  let who := plus state (lit bsEight);
+  let keep := BYKeep V lit plus state;
+  let pre := BYReady V S lit plus view state own p i;
+  let post := BYReady V S lit plus view state own n i;
+  bxStore V S plus poke pre post state (lit 0x48) n
+    (fun (s t : S) (h : pre s t) => h (post (poke at n s) (poke at n t))
+      (fun (m : BXMeta V S view at who keep p i s t) (o : own s t) =>
+        bsAnd (BXMeta V S view at who keep n i (poke at n s) (poke at n t)) (own (poke at n s) (poke at n t))
+          (m (BXMeta V S view at who keep n i (poke at n s) (poke at n t))
+            (fun (ls : BSIdent V (view s at) p) (lt : BSIdent V (view t at) p)
+              (os : BSIdent V (view s who) i) (ot : BSIdent V (view t who) i)
+              (all : forall (c : V), keep c -> BSIdent V (view s c) (view t c)) =>
+              fun (Z : Prop) (use : BSIdent V (view (poke at n s) at) n -> BSIdent V (view (poke at n t) at) n ->
+                BSIdent V (view (poke at n s) who) i -> BSIdent V (view (poke at n t) who) i ->
+                (forall (c : V), keep c -> BSIdent V (view (poke at n s) c) (view (poke at n t) c)) -> Z) =>
+                use (bxHere V S view poke law at n s) (bxHere V S view poke law at n t)
+                  (bxOther V S view poke law at n who i s (fun (e : BSIdent V at who) => apart (inject (lit 0x48) (lit bsEight) e)) os)
+                  (bxOther V S view poke law at n who i t (fun (e : BSIdent V at who) => apart (inject (lit 0x48) (lit bsEight) e)) ot)
+                  (fun (c : V) (k : keep c) => bxAgree V S view poke law at n c s t (all c k))))
+          (frame s t o)))
+
+# Refusing returns zero, which claims nothing about the armed phase.
+theorem bsdRefuse (V S : Type1) (lit : W64 -> V) (same : V -> V -> Prop) (never : PortNot (same (lit bsZero) (lit bsOne)))
+    (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (p i : V) :
+    BSRun V S (BSReady V S meta own p i) (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i) (tPure V S (lit bsZero)) :=
+  bsPure V S (BSReady V S meta own p i) (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i) (lit bsZero)
+    (fun (s t : S) (h : BSReady V S meta own p i s t) =>
+      h (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i (lit bsZero) s t)
+        (fun (m : meta p i s t) (o : own s t) =>
+          bsAnd (own s t) (same (lit bsZero) (lit bsOne) -> BSReady V S meta own (lit bsOne) i s t) o
+            (fun (e : same (lit bsZero) (lit bsOne)) => never e (BSReady V S meta own (lit bsOne) i s t))))
+
+# A guard on either side of a branch: one arm goes on, the other refuses.
+theorem bsdPass (V S : Type1) (lit : W64 -> V) (same : V -> V -> Prop) (never : PortNot (same (lit bsZero) (lit bsOne)))
+    (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (p i : V) (eq : TBranch V S) (split : BSTest V S same eq) (x n : V) (next : TAction V S)
+    (h : BSRun V S (BSReady V S meta own p i) (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i) next) :
+    BSRun V S (BSReady V S meta own p i) (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i) (eq x n next (tPure V S (lit bsZero))) :=
+  bsBranch V S same eq split (BSReady V S meta own p i) (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i)
+    x n next (tPure V S (lit bsZero)) next (tPure V S (lit bsZero))
+    (fun (e : same x n) => h) (fun (e : PortNot (same x n)) => bsdRefuse V S lit same never meta own p i)
+
+theorem bsdStop (V S : Type1) (lit : W64 -> V) (same : V -> V -> Prop) (never : PortNot (same (lit bsZero) (lit bsOne)))
+    (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (p i : V) (eq : TBranch V S) (split : BSTest V S same eq) (x n : V) (next : TAction V S)
+    (h : BSRun V S (BSReady V S meta own p i) (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i) next) :
+    BSRun V S (BSReady V S meta own p i) (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i) (eq x n (tPure V S (lit bsZero)) next) :=
+  bsBranch V S same eq split (BSReady V S meta own p i) (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i)
+    x n (tPure V S (lit bsZero)) next (tPure V S (lit bsZero)) next
+    (fun (e : same x n) => bsdRefuse V S lit same never meta own p i) (fun (e : PortNot (same x n)) => h)
+
+# The stop call keeps the metadata when it reports one, and own otherwise.
+theorem bsdHalt (V S : Type1) (lit : W64 -> V) (same : V -> V -> Prop) (never : PortNot (same (lit bsZero) (lit bsOne)))
+    (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (p i : V) (eq : TBranch V S) (split : BSTest V S same eq) (op next : TAction V S)
+    (halt : BWStage V S same (lit bsOne) own (BSReady V S meta own p i) op (BSReady V S meta own p i))
+    (h : BSRun V S (BSReady V S meta own p i) (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i) next) :
+    BSRun V S (BSReady V S meta own p i) (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i)
+      (tThen V S op (fun (v : V) => eq v (lit bsOne) next (tPure V S (lit bsZero)))) :=
+  let pre := BSReady V S meta own p i;
+  let post := BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i;
+  let bad := tPure V S (lit bsZero);
+  bsThen V S pre (BRStage V S same (lit bsOne) own pre) post op
+    (fun (v : V) => eq v (lit bsOne) next bad) (fun (v : V) => eq v (lit bsOne) next bad) halt
+    (fun (v : V) => bsBranch V S same eq split (BRStage V S same (lit bsOne) own pre v) post v (lit bsOne) next bad next bad
+      (fun (e : same v (lit bsOne)) => fun (s t : S) (g : BRStage V S same (lit bsOne) own pre v s t) =>
+        h s t (g (pre s t) (fun (o : own s t) (go : same v (lit bsOne) -> pre s t) => go e)))
+      (fun (e : PortNot (same v (lit bsOne))) =>
+        bsPure V S (BRStage V S same (lit bsOne) own pre v) post (lit bsZero)
+          (fun (s t : S) (g : BRStage V S same (lit bsOne) own pre v s t) =>
+            bsAnd (own s t) (same (lit bsZero) (lit bsOne) -> BSReady V S meta own (lit bsOne) i s t)
+              (g (own s t) (fun (o : own s t) (go : same v (lit bsOne) -> pre s t) => o))
+              (fun (z : same (lit bsZero) (lit bsOne)) => never z (BSReady V S meta own (lit bsOne) i s t)))))
+
+# The four copies and the arming store, named so the proof does not copy them.
+def bsdReady (V S : Type1) (lit : W64 -> V) (put : V -> V -> V -> TAction V S) (state : V) : TAction V S :=
+  bsPut V S put state (lit 0x48) (lit 0x1) (tPure V S (lit 0x1))
+
+def bsdFill (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (put copy : V -> V -> V -> TAction V S)
+    (state regs segB blank a b limit endp : V) : TAction V S :=
+  tThen V S (copy (plus b (lit 0x1b8000)) (plus a (lit 0x1b8000)) (lit 0x248000)) (fun (x : V) =>
+    tThen V S (copy (plus b limit) (plus a limit) (sat endp limit)) (fun (x : V) =>
+      tThen V S (copy segB (plus regs (lit 0x18)) (lit 0x60)) (fun (x : V) =>
+        tThen V S (copy blank (plus a (lit 0x16d000)) (lit 0xb000)) (fun (x : V) => bsdReady V S lit put state))))
+
+def bsdCheck (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat band : V -> V -> V)
+    (get : V -> V -> TAction V S) (put copy : V -> V -> V -> TAction V S)
+    (state regs segB blank a b limit top endp : V) : TAction V S :=
+  let bad := tPure V S (lit 0x0);
+  lt endp limit bad (lt top endp bad (eq (band endp (lit 0xfff)) (lit 0x0)
+    (tThen V S (get (plus a (lit 0x1b8000)) (lit 0x8)) (fun (c : V) => eq c top
+      (tThen V S (get (plus a (lit 0x1b8000)) (lit 0x30)) (fun (m : V) => eq m (lit 0x1)
+        (bsdFill V S lit plus sat put copy state regs segB blank a b limit endp) bad)) bad)) bad))
+
+theorem bsdFilled (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (put copy : V -> V -> V -> TAction V S)
+    (state regs segB blank a b limit endp : V) (same : V -> V -> Prop) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (p i : V)
+    (low : BSSilent V S (BSReady V S meta own p i) (BSReady V S meta own p i) (copy (plus b (lit 0x1b8000)) (plus a (lit 0x1b8000)) (lit 0x248000)))
+    (high : BSSilent V S (BSReady V S meta own p i) (BSReady V S meta own p i) (copy (plus b limit) (plus a limit) (sat endp limit)))
+    (sel : BSSilent V S (BSReady V S meta own p i) (BSReady V S meta own p i) (copy segB (plus regs (lit 0x18)) (lit 0x60)))
+    (cap : BSSilent V S (BSReady V S meta own p i) (BSReady V S meta own p i) (copy blank (plus a (lit 0x16d000)) (lit 0xb000)))
+    (arm : BSSilent V S (BSReady V S meta own p i) (BSReady V S meta own (lit bsOne) i) (put state (lit 0x48) (lit bsOne))) :
+    BSRun V S (BSReady V S meta own p i) (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i)
+      (bsdFill V S lit plus sat put copy state regs segB blank a b limit endp) :=
+  let pre := BSReady V S meta own p i;
+  let armed := BSReady V S meta own (lit bsOne) i;
+  let post := BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i;
+  let r := bsdReady V S lit put state;
+  let c4 := tThen V S (copy blank (plus a (lit 0x16d000)) (lit 0xb000)) (fun (x : V) => r);
+  let c3 := tThen V S (copy segB (plus regs (lit 0x18)) (lit 0x60)) (fun (x : V) => c4);
+  let c2 := tThen V S (copy (plus b limit) (plus a limit) (sat endp limit)) (fun (x : V) => c3);
+  bsIgnore V S pre pre post (copy (plus b (lit 0x1b8000)) (plus a (lit 0x1b8000)) (lit 0x248000)) low c2
+    (bsIgnore V S pre pre post (copy (plus b limit) (plus a limit) (sat endp limit)) high c3
+      (bsIgnore V S pre pre post (copy segB (plus regs (lit 0x18)) (lit 0x60)) sel c4
+        (bsIgnore V S pre pre post (copy blank (plus a (lit 0x16d000)) (lit 0xb000)) cap r
+          (bsIgnore V S pre armed post (put state (lit 0x48) (lit bsOne)) arm (tPure V S (lit bsOne))
+            (bsPure V S armed post (lit bsOne) (fun (s t : S) (h : armed s t) =>
+              bsAnd (own s t) (same (lit bsOne) (lit bsOne) -> armed s t)
+                (h (own s t) (fun (m : meta (lit bsOne) i s t) (o : own s t) => o))
+                (fun (e : same (lit bsOne) (lit bsOne)) => h)))))))
+
+theorem bsdChecked (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat band : V -> V -> V)
+    (get : V -> V -> TAction V S) (put copy : V -> V -> V -> TAction V S)
+    (state regs segB blank a b limit top endp : V) (same less : V -> V -> Prop) (split : BSTest V S same eq) (bound : BSTest V S less lt)
+    (never : PortNot (same (lit bsZero) (lit bsOne))) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (p i : V)
+    (ceiling : BSRead V S (BSReady V S meta own p i) (get (plus a (lit 0x1b8000)) (lit 0x8)))
+    (mode : BSRead V S (BSReady V S meta own p i) (get (plus a (lit 0x1b8000)) (lit 0x30)))
+    (fill : BSRun V S (BSReady V S meta own p i) (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i)
+      (bsdFill V S lit plus sat put copy state regs segB blank a b limit endp)) :
+    BSRun V S (BSReady V S meta own p i) (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i)
+      (bsdCheck V S lit eq lt plus sat band get put copy state regs segB blank a b limit top endp) :=
+  let pre := BSReady V S meta own p i;
+  let post := BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i;
+  let bad := tPure V S (lit bsZero);
+  let f := bsdFill V S lit plus sat put copy state regs segB blank a b limit endp;
+  let m2 := tThen V S (get (plus a (lit 0x1b8000)) (lit 0x30)) (fun (m : V) => eq m (lit bsOne) f bad);
+  let m1 := tThen V S (get (plus a (lit 0x1b8000)) (lit 0x8)) (fun (c : V) => eq c top m2 bad);
+  let al := eq (band endp (lit 0xfff)) (lit bsZero) m1 bad;
+  let refuse := bsdRefuse V S lit same never meta own p i;
+  bsBranch V S less lt bound pre post endp limit bad (lt top endp bad al) bad (lt top endp bad al)
+    (fun (e : less endp limit) => refuse) (fun (e : PortNot (less endp limit)) =>
+      bsBranch V S less lt bound pre post top endp bad al bad al
+        (fun (e : less top endp) => refuse) (fun (e : PortNot (less top endp)) =>
+          bsdPass V S lit same never meta own p i eq split (band endp (lit 0xfff)) (lit bsZero) m1
+            (bsLoad V S pre post (get (plus a (lit 0x1b8000)) (lit 0x8)) ceiling (fun (c : V) => eq c top m2 bad) (fun (c : V) =>
+              bsdPass V S lit same never meta own p i eq split c top m2
+                (bsLoad V S pre post (get (plus a (lit 0x1b8000)) (lit 0x30)) mode (fun (m : V) => eq m (lit bsOne) f bad) (fun (m : V) =>
+                  bsdPass V S lit same never meta own p i eq split m (lit bsOne) f fill))))))
+
+def bsdStopped (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat band : V -> V -> V)
+    (get : V -> V -> TAction V S) (put stop copy : V -> V -> V -> TAction V S)
+    (state regs segB blank cpu run a b limit top : V) : TAction V S :=
+  tThen V S (stop cpu run regs) (fun (v : V) => eq v (lit 0x1)
+    (tThen V S (get (plus a (lit 0x1b8000)) (lit 0x0)) (fun (endp : V) => bsdCheck V S lit eq lt plus sat band get put copy state regs segB blank a b limit top endp))
+    (tPure V S (lit 0x0)))
+
+theorem bankSeedPair : BankSeedSpec :=
+  fun (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : V -> V -> TAction V S) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (put8 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (stop copy : V -> V -> V -> TAction V S) (state regs segB blank cpu run p i : V)
+    (same less : V -> V -> Prop) (own : S -> S -> Prop) (split : BSTest V S same eq) (bound : BSTest V S less lt)
+    (world : BSDWorld V S lit plus sat view poke stop copy state regs segB blank cpu run p i same own) =>
+  let meta := BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state);
+  let pre := BSReady V S meta own p i;
+  let post := BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i;
+  let get := bxGet V S plus view;
+  let put := bxPut V S plus poke;
+  let bad := tPure V S (lit bsZero);
+  world (BSRun V S pre post (bsdSeed V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get
+      put8 write16 write32 put stop copy state regs segB blank cpu run))
+    (fun (a b limit top endp : V) (never : PortNot (same (lit bsZero) (lit bsOne)))
+      (ka : BSKnown V S pre a (get state (lit 0x10))) (kb : BSKnown V S pre b (get state (lit 0x18)))
+      (kl : BSKnown V S pre limit (get state (lit 0x20))) (kt : BSKnown V S pre top (get state (lit 0x28)))
+      (halt : BWStage V S same (lit bsOne) own pre (stop cpu run regs) pre)
+      (ke : BSKnown V S pre endp (get (plus a (lit 0x1b8000)) (lit 0x0)))
+      (ceiling : BSRead V S pre (get (plus a (lit 0x1b8000)) (lit 0x8)))
+      (mode : BSRead V S pre (get (plus a (lit 0x1b8000)) (lit 0x30)))
+      (low : BSSilent V S pre pre (copy (plus b (lit 0x1b8000)) (plus a (lit 0x1b8000)) (lit 0x248000)))
+      (high : BSSilent V S pre pre (copy (plus b limit) (plus a limit) (sat endp limit)))
+      (sel : BSSilent V S pre pre (copy segB (plus regs (lit 0x18)) (lit 0x60)))
+      (cap : BSSilent V S pre pre (copy blank (plus a (lit 0x16d000)) (lit 0xb000)))
+      (law : BXPoke V S view poke)
+      (inject : forall (x y : V), BSIdent V (plus state x) (plus state y) -> BSIdent V x y)
+      (apart : PortNot (BSIdent V (lit 0x48) (lit bsEight)))
+      (frame : forall (s t : S), own s t -> own (poke (plus state (lit 0x48)) (lit bsOne) s) (poke (plus state (lit 0x48)) (lit bsOne) t)) =>
+      let go := fun (a b limit top : V) => bsdStopped V S lit eq lt plus sat band get put stop copy state regs segB blank cpu run a b limit top;
+      let k4 := fun (a b limit : V) => tThen V S (get state (lit 0x28)) (go a b limit);
+      let k3 := fun (a b : V) => tThen V S (get state (lit 0x20)) (k4 a b);
+      let k2 := fun (a : V) => eq a (lit 0x0) bad (tThen V S (get state (lit 0x18)) (k3 a));
+      let k1 := tThen V S (get state (lit 0x10)) k2;
+      let check := fun (e : V) => bsdCheck V S lit eq lt plus sat band get put copy state regs segB blank a b limit top e;
+      bsExpect V S pre post p (get state (lit 0x48)) (byArmed V S lit plus view state own p i) (fun (v : V) => eq v (lit 0x0) k1 bad)
+        (bsdPass V S lit same never meta own p i eq split p (lit 0x0) k1
+          (bsExpect V S pre post a (get state (lit 0x10)) ka k2
+            (bsdStop V S lit same never meta own p i eq split a (lit 0x0) (tThen V S (get state (lit 0x18)) (k3 a))
+              (bsExpect V S pre post b (get state (lit 0x18)) kb (k3 a)
+                (bsExpect V S pre post limit (get state (lit 0x20)) kl (k4 a b)
+                  (bsExpect V S pre post top (get state (lit 0x28)) kt (go a b limit)
+                    (bsdHalt V S lit same never meta own p i eq split (stop cpu run regs)
+                      (tThen V S (get (plus a (lit 0x1b8000)) (lit 0x0)) check) halt
+                      (bsExpect V S pre post endp (get (plus a (lit 0x1b8000)) (lit 0x0)) ke check
+                        (bsdChecked V S lit eq lt plus sat band get put copy state regs segB blank a b limit top endp same less split bound never meta own p i ceiling mode
+                          (bsdFilled V S lit plus sat put copy state regs segB blank a b limit endp same meta own p i low high sel cap
+                            (bsdArm V S lit plus view poke law state own p i (lit bsOne) inject apart frame))))))))))))

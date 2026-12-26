@@ -156,15 +156,21 @@ These theorems have premises that the build does not discharge:
 * `bankBurstRuns` joins `bankTurnState` to the burst. Command handling then
   runs the actual turn and the same pump, so the turn is no longer a premise.
   Seeding, both side pumps and both data requests still are.
+* `bankSeedPair` proves the seeding premise for the actual `Plan_bankSeed`:
+  both runs return the same way, and a result of one leaves both armed with
+  the same owner. It assumes that both runs hold the same mapping addresses
+  and template bounds, that the template header reads agree, that the stop
+  call and each of the four copies keep the relation, and that the arming
+  store does not disturb `own`. Stop and copy are single calls here.
 * `bankTurnService` joins the service to that turn. Its result is the
   `bankService` certificate for the real drive loop, with exits running the
   actual `bzTurn` and `bzPump`. It takes the burst premises at every reachable
   armed word and owner. The KVM run, the exit fields, the clock and debug
-  requests and seeding are still assumed.
+  requests are still assumed.
   The full proofs exceed the parser's budget in one root, so this theorem takes
-  `BankServiceSpec`, `BankBurstSpec`, `BankSideSpec` and `BankDataPortSpec` as
-  hypotheses. The roots `bankService`, `bankBurstWorld`, `bankSidePort` and
-  `bankRequestPort` prove those statements, read from the same pinned files.
+  `BankServiceSpec`, `BankBurstSpec`, `BankSideSpec`, `BankDataPortSpec` and
+  `BankSeedSpec` as hypotheses. The roots `bankService`, `bankBurstWorld`,
+  `bankSidePort`, `bankRequestPort` and `bankSeedPair` prove those statements, read from the same pinned files.
   `bankRequestPort` in turn takes `BankMailSpec`, which the root `bankMail`
   proves. The last step, applying one to the other, is made by the gate
   requiring every root, not by a single checked term.
@@ -178,9 +184,27 @@ These theorems have premises that the build does not discharge:
   assumes, for the selected account: each read of the request record and of
   the payload agrees in both runs and stays private, each reply and ring store
   and each host read, poll and size query stays inside the account, and none
-  of them moves the supervisor words. The volume command is one such premise,
-  not proved here. The mailbox base read from memory, and equal outcomes for
-  peer requests, are still assumed.
+  of them moves the supervisor words. The mailbox base read from memory, and equal outcomes for
+  peer requests, are still assumed. The write and close premises are too
+  strong: they also cover an output descriptor that was already closed, whose
+  number the host may reuse for a volume file. The plan makes these calls only
+  on an open queue, but the premises do not say so yet.
+* `bankVolumePrivate` proves the volume command private for the actual
+  `Plan_bankVolume`: only the record of the selected account reaches the disk
+  engine, after the length and operation checks, and only the reply word is
+  stored. `bankRequestPort` uses it directly. It assumes that the five header
+  reads and the reply store are private, and that the disk engine is one
+  private call.
+* `bankDiskVolume` proves that disk-engine premise for the actual
+  `Plan_volIOAt`. Each descriptor comes from the record of the selected
+  account, so each host call is assumed private only together with the load of
+  the descriptor it uses, and only where the record is open, holds a new
+  image, or has a published image past the place read. Nothing is assumed
+  about the descriptor numbers left in a failed record. It also assumes that
+  both runs agree on the record words, and that the record stores and the
+  checksum are private. Starting and publishing an image are single calls
+  here. `bankTurnService` holds for any disk engine, and no single checked
+  term applies it to this one.
 * The guest supervisor, host kernel, CPU, assembler and linker are trusted.
 
 ### Host syscall filter

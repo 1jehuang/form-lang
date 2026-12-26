@@ -513,7 +513,9 @@ class Admission(unittest.TestCase):
     def test_requests_need_their_plan_and_premises(self):
         plan, goal, runs = 'BankRequestFlow.form', 'BankRequestGoal.form', 'BankRequestRuns.form'
         turn, service = 'BankTurnGoal.form', 'BankTurnService.form'
-        volume = '(same cmd (lit 0xf1200000) -> private (volume who (plus base (lit 0x2e8000)))) -> '
+        volume = ('(same cmd (lit 0xf1200000) -> BVCWorld V S lit plus (bxGet V S plus view) '
+                  '(bxPut V S plus poke) disk same less mine other stable volA volB who '
+                  '(plus base (lit 0x2e8000))) -> ')
         for name, source, old, new, root, law in [
             ('record', plan, '(plus base (lit 0x2e8000))', 'base', runs, 'bhRoute'),
             ('account', plan, '(volume owner (plus', '(volume base (plus', runs, 'bhRoute'),
@@ -531,9 +533,73 @@ class Admission(unittest.TestCase):
                 if name == 'volume':
                     # Drop the premise from the proof too. Otherwise the shifted
                     # binders exhaust the budget instead of being refuted.
-                    change(src / runs, ' (disk : ' + volume.removeprefix('(').removesuffix(' -> '), '')
-                    change(src / runs, 'idle join disk', 'idle join header')
+                    change(src / runs, ' (vault : ' + volume.removeprefix('(').removesuffix(' -> '), '')
+                    change(src / runs, '(vault yes)', 'header')
                 run(src, self.compiler, '--check', source)
+                run(src, self.compiler, '--check', root,
+                    bad=f'declaration {law} failed type checking')
+
+    def test_volume_command_needs_its_plan_and_premises(self):
+        plan, goal = 'BankVolumeFlow.form', 'BankVolumeGoal.form'
+        for name, source, old, new in [
+            ('left', plan, '(request bankVolumeA)', '(request bankVolumeB)'),
+            ('right', plan, '(request bankVolumeB)', '(request bankVolumeA)'),
+            ('operation', plan, '(lt (lit 0x5) op bad', '(lt (lit 0x6) op bad'),
+            ('reply', plan, 'write64 buf (lit 0x28) rc', 'write64 buf (lit 0x30) rc'),
+            ('payload', plan, '(plus buf (lit 0x30))', 'buf'),
+            ('record', goal, 'BVCRecord V lit same volA volB who s -> PortNot',
+             'BVCRecord V lit same volB volA who s -> PortNot')]:
+            with self.subTest(name=name):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / source, old, new)
+                run(src, self.compiler, '--check', source)
+                run(src, self.compiler, '--check', 'BankVolumePrivate.form',
+                    bad='declaration bankVolumePrivate failed type checking')
+
+    def test_disk_request_needs_its_plan_and_premises(self):
+        plan, goal = 'VaultFlow.form', 'BankDiskGoal.form'
+        proof, joined = 'BankDiskPrivate.form', 'BankDiskRuns.form'
+        for name, source, old, new, root, law in [
+            ('descriptor', plan, 'read64 volState (lit 0x10) (fun (fd24 : V)',
+             'read64 volState (lit 0x28) (fun (fd24 : V)', proof, 'bankDiskPrivate'),
+            ('length', plan, 'runSys fd24 buf n', 'runSys fd24 buf size7', proof, 'bankDiskPrivate'),
+            ('place', plan, 'runSys fd37 buf n (plus a (lit 0x18))', 'runSys fd37 buf n a', proof, 'bankDiskPrivate'),
+            ('room', plan, 'lt (sat (lit 0x4000000) a) n', 'lt (sat (lit 0x4000000) n) a', proof, 'bankDiskPrivate'),
+            ('directory', plan, 'volBegin volState dir6', 'volBegin volState size7', proof, 'bankDiskPrivate'),
+            ('failed', plan, 'eq t1 (lit 0x1) (eq b', 'eq t1 (lit 0x2) (eq b', proof, 'bankDiskPrivate'),
+            ('staged', plan, 'eq t31 (lit 0x1)', 'eq t31 (lit 0x0)', proof, 'bankDiskPrivate'),
+            ('unstaged', plan, 'eq t49 (lit 0x1)', 'eq t49 (lit 0x0)', proof, 'bankDiskPrivate'),
+            ('published', plan, 'lt a size7 (lt', 'lt size7 a (lt', proof, 'bankDiskPrivate'),
+            ('record', goal, 'BVCRecord V lit same volA volB who s', 'BVCRecord V lit same volB volA who s',
+             joined, 'bankDiskVolume')]:
+            with self.subTest(name=name):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / source, old, new)
+                run(src, self.compiler, '--check', source)
+                run(src, self.compiler, '--check', root,
+                    bad=f'declaration {law} failed type checking')
+
+    def test_seed_needs_its_plan_and_premises(self):
+        plan, state = 'BankCpuFlow.form', 'BankSeedState.form'
+        for name, source, old, new, root, law in [
+            ('word', plan, 'let ready := write64 s (lit 0x48) one (ret one)',
+             'let ready := write64 s (lit 0x8) one (ret one)', state, 'bankSeedPair'),
+            ('peer', plan, 'copy blank (plus a (lit 0x16d000))',
+             'copy blank (plus b (lit 0x16d000))', state, 'bankSeedPair'),
+            ('length', plan, '(sat endp limit) (fun (x : V) => selectors)',
+             'top (fun (x : V) => selectors)', state, 'bankSeedPair'),
+            ('stop', plan, 'stop cpu run regs (check one (read64 base z image))',
+             'stop cpu run regs (fun (rc : V) => read64 base z image)', state, 'bankSeedPair'),
+            ('root', 'BankTurnService.form', '(seeds V S lit', '(sides V S lit',
+             'BankTurnService.form', 'bankTurnService')]:
+            with self.subTest(name=name):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / source, old, new)
+                if source == plan:
+                    run(src, self.compiler, '--check', source)
                 run(src, self.compiler, '--check', root,
                     bad=f'declaration {law} failed type checking')
 
