@@ -133,7 +133,9 @@ class Monitor(unittest.TestCase):
             shutil.copy(path, src)
         # The real model gate seals FormLang and its adapters before checking
         # the tenant profile. Stage the unchanged closure, not a dummy gate.
-        for path in [*HERE.parent.glob('*.awk'), *HERE.parent.glob('check-*.sh')]:
+        for path in [*HERE.parent.glob('*.awk'), *HERE.parent.glob('check-*.sh'),
+                     HERE.parent / 'Words.form', HERE.parent / 'BuildABI.form',
+                     HERE.parent / 'BuildEncoding.form']:
             (src.parent / path.name).symlink_to(path)
         for dest, real in [(src.parent / 'machine', HERE.parent / 'machine'),
                            (src.parent / 'recipes', HERE.parent / 'recipes'),
