@@ -850,9 +850,10 @@ class FormArchitecture(unittest.TestCase):
             cache[key] = good
         return module.encode(), check, frame, good
 
-    def _assert_repinned_rejected(self, baseline, declaration):
+    def _repinned_refusal(self, baseline):
         module, check, frame, good = baseline
-        # Re-pin only the snapshot so the generated obligation decides admission.
+        # Refresh the closure and profile in the private fixture, but never
+        # authorize a new mathematical contract during admission.
         stale = check()
         self.assertEqual(stale.returncode, 1)
         digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n',
@@ -867,8 +868,30 @@ class FormArchitecture(unittest.TestCase):
         profile.write_bytes(updated)
         rejected = check()
         self.assertEqual(rejected.returncode, 1, rejected.stderr)
-        self.assertEqual(rejected.stderr, b'declaration ' + declaration + b' failed type checking\n')
         self.assertEqual(frame.read_bytes(), good)
+        return rejected.stderr
+
+    def _assert_repinned_rejected(self, baseline, declaration):
+        self.assertEqual(self._repinned_refusal(baseline),
+                         b'declaration ' + declaration + b' failed type checking\n')
+
+    def test_architecture_contract_drift(self):
+        # Consistently require 8 KiB instead of 4 KiB alignment in the table
+        # walk, its plan AND its proof. All declarations still typecheck.
+        # Only a separate approval can authorize this change in behavior.
+        baseline = self._valid_frame('Rights')
+        for name, old, new, count in (
+                ('Rights', b'bits = page & 4095', b'bits = page & 8191', 1),
+                ('RightsFlow', b'(lit 0xfff)', b'(lit 0x1fff)', 1),
+                ('RightsPolicy', b'(lit 0xfff)', b'(lit 0x1fff)', 3)):
+            path = self.cwd / (name + '.form')
+            raw = path.read_bytes()
+            self.assertEqual(raw.count(old), count, name)
+            path.write_bytes(raw.replace(old, new))
+        error = self._repinned_refusal(baseline)
+        match = re.fullmatch(rb'architecture contract differs; computed SHA256: ([0-9a-f]{64})\n', error)
+        self.assertIsNotNone(match, error)
+        self.assertNotIn(b'contract ' + match[1], (self.cwd / 'Architecture.form').read_bytes())
 
     def test_architecture_behavior_laws(self):
         # Change both the procedure and its flow plan, leaving callees intact.
