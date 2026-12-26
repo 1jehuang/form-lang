@@ -1,0 +1,70 @@
+import GrantLaw
+system implements GrantProfile
+space frame 72
+
+# Zero is the denial sentinel. Never form low + reserve.
+proc grantRange free reserve low high floor ceiling
+local room
+if low < floor goto deny
+if high < low goto deny
+if ceiling < high goto deny
+if free < reserve goto deny
+room = free - reserve
+if room < low goto deny
+if room < high goto limited
+return high
+limited:
+return room
+deny:
+return 0
+end
+
+# Accumulate partial reads, then demand EOF. Errors fail closed.
+proc grantFrame p
+local left n
+left = 72
+again:
+n = call tenantRead 0 p left
+if n == 0 goto deny
+if n > left goto deny
+if n == left goto full
+p = p + n
+left = left - n
+goto again
+full:
+n = call tenantRead 0 p 1
+if n != 0 goto deny
+return 1
+deny:
+return 0
+end
+
+proc tenantMain argc argv
+local p ok disk request overhead free low high cores memory
+p = addr frame
+ok = call grantFrame p
+if ok != 1 goto deny
+disk = load64 p 16
+request = load64 p 56
+if request == 0 goto deny
+if disk < request goto deny
+overhead = load64 p 64
+if overhead == 0 goto deny
+free = load64 p
+low = load64 p 24
+high = load64 p 32
+cores = call grantRange free 0 low high 1 2
+if cores == 0 goto deny
+free = load64 p 8
+low = load64 p 40
+high = load64 p 48
+memory = call grantRange free overhead low high 128 3072
+if memory == 0 goto deny
+store64 p cores
+store64 p memory 8
+ok = call tenantWrite 1 p 16
+if ok != 16 goto deny
+return 0
+deny:
+return 1
+end

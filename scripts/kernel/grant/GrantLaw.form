@@ -1,0 +1,106 @@
+def W64 : Type1 := forall (X : Type), (X -> X -> X) -> (X -> X -> X) -> (X -> X -> X) -> (X -> X -> X) -> (X -> X -> X) -> (X -> X -> X) -> X -> X -> X
+
+# The handler-independent decision tree checked against grantRange.
+def RangePlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (free reserve low high floor ceiling : V) : R :=
+  let no := ret (lit 0x0);
+  let room := sat free reserve;
+  lt low floor no (lt high low no (lt ceiling high no (lt free reserve no
+    (lt room low no (lt room high (ret room) (ret high))))))
+
+# For every interpretation respecting unsigned comparisons, any postcondition
+# covering refusal and in-bounds grants holds. The reserve bound precedes
+# subtraction, so the room inequality is also a non-wrapping budget bound.
+def RangeLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (free reserve low high floor ceiling : V)
+    (le : V -> V -> Prop) (refl : forall (x : V), le x x)
+    (P : R -> Prop) (branch : forall (x y : V) (t f : R),
+      (le x y -> P t) -> (le y x -> P f) -> P (lt x y t f))
+    (deny : P (ret (lit 0x0)))
+    (grant : forall (g : V), le floor low -> le low g -> le g high -> le high ceiling ->
+      le reserve free -> le g (sat free reserve) -> P (ret g)),
+    P (RangePlan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 free reserve low high floor ceiling)
+
+theorem RangeChecked : RangeLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (free reserve low high floor ceiling : V)
+    (le : V -> V -> Prop) (refl : forall (x : V), le x x)
+    (P : R -> Prop) (branch : forall (x y : V) (t f : R),
+      (le x y -> P t) -> (le y x -> P f) -> P (lt x y t f))
+    (deny : P (ret (lit 0x0)))
+    (grant : forall (g : V), le floor low -> le low g -> le g high -> le high ceiling ->
+      le reserve free -> le g (sat free reserve) -> P (ret g)) =>
+  let room := sat free reserve;
+  let no := ret (lit 0x0);
+  let pick := lt room high (ret room) (ret high);
+  let fits := lt room low no pick;
+  let safe := lt free reserve no fits;
+  let bounded := lt ceiling high no safe;
+  branch low floor no (lt high low no bounded) (fun (h : le low floor) => deny)
+    (fun (a : le floor low) => branch high low no bounded (fun (h : le high low) => deny)
+    (fun (b : le low high) => branch ceiling high no safe (fun (h : le ceiling high) => deny)
+    (fun (c : le high ceiling) => branch free reserve no fits (fun (h : le free reserve) => deny)
+    (fun (d : le reserve free) => branch room low no pick (fun (h : le room low) => deny)
+    (fun (e : le low room) => branch room high (ret room) (ret high)
+      (fun (f : le room high) => grant room a e f c d (refl room))
+      (fun (f : le high room) => grant high a b (refl high) c d f))))))
+
+def PublishPlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (frame : V -> (V -> R) -> R)
+    (choose : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (send : V -> V -> V -> (V -> R) -> R) (p argc argv : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret one;
+  let size := lit 0x10;
+  let publish := fun (cpu mem : V) => write64 p z cpu (write64 p (lit 0x8) mem
+    (send one p size (fun (count : V) => eq count size (ret z) no)));
+  let memory := fun (cpu reserve : V) => read64 p (lit 0x8) (fun (free : V) =>
+    read64 p (lit 0x28) (fun (low : V) => read64 p (lit 0x30) (fun (high : V) =>
+    choose free reserve low high (lit 0x80) (lit 0xc00) (fun (mem : V) => eq mem z no (publish cpu mem)))));
+  let cores := fun (reserve : V) => read64 p z (fun (free : V) =>
+    read64 p (lit 0x18) (fun (low : V) => read64 p (lit 0x20) (fun (high : V) =>
+    choose free z low high one (lit 0x2) (fun (cpu : V) => eq cpu z no (memory cpu reserve)))));
+  let overhead := read64 p (lit 0x40) (fun (r : V) => eq r z no (cores r));
+  let disk := read64 p size (fun (free : V) => read64 p (lit 0x38) (fun (need : V) =>
+    eq need z no (lt free need no overhead)));
+  frame p (fun (ok : V) => eq ok one disk no)
+
+def FrameStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (input : V -> V -> V -> (V -> R) -> R) (again : V -> V -> R) (p left : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let one := lit 0x1;
+  let full := input z p one (fun (m : V) => eq m z (ret one) no);
+  input z p left (fun (v : V) => eq v z no (lt left v no
+    (eq v left full (again (plus p v) (sat left v)))))
+
+def FramePlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (input : V -> V -> V -> (V -> R) -> R) (again : V -> V -> R) (p : V) : R :=
+  again p (lit 0x48)
