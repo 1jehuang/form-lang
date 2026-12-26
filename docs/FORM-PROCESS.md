@@ -19,6 +19,15 @@ not a cycle bound, divergence reflection or unique inverse decoder.
   lives at signed displacement `8*r - 96` within a 216-byte bank. Branch
   patches use the target minus next RIP at byte 20 of a 40-byte slot.
   A self-jump is `-20`, not zero. The emitter cap of 131072 slots fits rel32.
+- The [emitter](../bootstrap/linux.form) fills each slot with five eight-byte
+  NOPs, then overwrites whole words. Instead of short jumps over unused
+  words, execution falls through complete instructions. The host must
+  support the exact 3–8 byte `0F 1F /0` forms in
+  [LinuxBytes](../FormLang/LinuxBytes.form) as no-ops without memory access.
+  [LinuxMachine](../FormLang/LinuxMachine.form) requires 40 bytes for
+  `LRun`. Its `LPad` rule consumes one of those encodings without changing
+  the state or scratch registers. The fallthrough rule needs an empty
+  remainder. A length check alone cannot discharge it.
 - `EAdmit` covers supported instructions, live singleton values, safe
   arithmetic, in-range addresses, quiet stores and signed reach at reachable
   prefixes. For the physical interpretation use modulus 2^64, correct base
@@ -35,18 +44,44 @@ actual [emitter](../bootstrap/linux.form) loop, decimal parsing, all slot
 validation, final ELF writes, loading, entry, stack, RET, handlers or syscalls.
 See [LinuxExample](../FormLang/LinuxExample.form) for a constructed client.
 
-**OPEN: template link.** The `enN` rows in
-[EmitLinuxRows](../FormLang/EmitLinuxRows.form) were copied by hand from
-`bootstrap/linux.form`. [check-linux-rows.py](../scripts/check-linux-rows.py)
-now runs in the m1 gate and rejects a build if:
+### Checking the rebuilt host
+
+The [row check](../scripts/check-linux-rows.py) compares the `enN` constants
+in [EmitLinuxRows](../FormLang/EmitLinuxRows.form) with `bootstrap/linux.form`.
+It runs in the m1 gate and rejects a build if:
 
 - an `ebXX` or `enN` constant does not denote its name;
 - a modelled literal is missing from `linux.form`;
 - a new template-sized literal appears without a row.
 
-This links the constants only, not the emitter's control flow. The 93
-literals in [linux-rows-unmodelled.txt](../scripts/linux-rows-unmodelled.txt)
-have no Form row and stay OPEN.
+Constant membership cannot detect a row in the wrong slot. After
+`PATH='' ./form --bootstrap build`, run the following in a checkout:
+
+```sh
+python3 -IB scripts/check-linux-image.py build/form3
+python3 -IB scripts/test-linux-image.py build/form3
+```
+
+1. The [readback adapter](../scripts/check-linux-image.py) requires the
+   pinned ELF and the adjacent `form3.isa` from the same rebuild. It checks
+   the runtime prefix, module entries, return cells and resource table.
+   For every instruction in modules 7–63 it checks register displacements,
+   immediates and signed branch, trap and dispatch offsets against the ISA
+   record and file position. All other bytes must match across instances of
+   each of nine shapes, counting guest and host stores separately.
+2. The adapter quotes those observed bytes as Form fields with parameters
+   for the checked operands. [LinuxImage](../scripts/LinuxImage.form) applies
+   the execution proofs at those streams, including both branch outcomes,
+   bad addresses and dispatch. Changing **every** `JZ` to `JNZ` preserves
+   the field checks and uniformity but fails the Form proof. A change to
+   just the last branch slot's padding fails the uniformity check.
+
+The release, host pin, empty-`PATH` and distribution checks run readback on
+their own rebuilds. This evidence is specific to each image. The Python
+framing, field extraction and quotation are trusted, not a Form proof of
+the emitter loop on arbitrary input. The 93 literals in
+[linux-rows-unmodelled.txt](../scripts/linux-rows-unmodelled.txt) still have
+no Form row. Pinning the runtime prefix does not prove its behavior.
 
 [LinuxHwRow](../FormLang/LinuxHwRow.form) defines per-row contracts.
 [VLink](../FormLang/VLink.form) supplies image assembly lemmas. These

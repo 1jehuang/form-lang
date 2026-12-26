@@ -3,7 +3,8 @@ import LinuxBytes
 # The target is a byte-consuming interpreter fragment for one slot.
 # Parameters w, lim, p are modulus, R14 and file-relative instruction IP.
 # RAX and RDX are scratch graphs. The last index records the boundary:
-# 0 normal, 1 dispatch (call), 2 bad (exit). No rule executes padding.
+# 0 normal, 1 dispatch (call), 2 bad (exit). Fallthrough consumes the
+# entire slot. Only control transfers can leave bytes unexecuted.
 def LPath : Type2 := LBytes -> MSt -> Word -> Word -> Count -> MSt -> Count -> Prop
 def lBad : Count := addN l256 (addN l96 rv13)
 def lDispatch : Count := addN l256 l128
@@ -35,7 +36,7 @@ def LImm : Count -> Count -> Count -> LPath -> Prop :=
   forall (s : MSt) (ax : Word) (dx : Word) (v : Count) (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
     RvWithin w v ->
     R xs s (EqN v) dx q t ev ->
-    R (x90 (x90 (x90 (x90 (x90 (x90 (x48 (xb8 (lField w8 v zeroN (x90 (x90 (x90 (x90 xs))))))))))))) s ax dx q t ev
+    R (x48 (xb8 (lField w8 v zeroN xs))) s ax dx q t ev
 def LPlus : Count -> Count -> Count -> LPath -> Prop :=
   fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
   forall (s : MSt) (ax : Word) (dx : Word) (x : Count) (y : Count) (n : Count) (g : Word) (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
@@ -49,11 +50,72 @@ def LMinus : Count -> Count -> Count -> LPath -> Prop :=
     RvWrap w c w1 m -> rvMask w v m n -> ResultW g n ->
     R xs s g (EqN m) q t ev ->
     R (x48 (x29 (xd0 (x48 (x19 (xd2 (x48 (xf7 (xd2 (x48 (x21 (xd0 xs)))))))))))) s ax dx q t ev
+
+# Host precondition: x86-64 supports these 0F 1F /0 instructions. Specify
+# their actual prefixes, ModRM, SIB and displacement bytes independently of
+# lNop3..8. Even the apparent memory forms do not access an operand.
+def LPrefix : Type2 := LBytes -> LBytes
+def LNop (op : LPrefix) : Prop :=
+  forall (P : LPrefix -> Prop),
+    P (fun (xs : LBytes) => x0f (x1f (x00 xs))) ->
+    P (fun (xs : LBytes) => x0f (x1f (x40 (x00 xs)))) ->
+    P (fun (xs : LBytes) => x0f (x1f (x44 (x00 (x00 xs))))) ->
+    P (fun (xs : LBytes) => x66 (x0f (x1f (x44 (x00 (x00 xs)))))) ->
+    P (fun (xs : LBytes) => x0f (x1f (x80 (x00 (x00 (x00 (x00 xs))))))) ->
+    P (fun (xs : LBytes) => x0f (x1f (x84 (x00 (x00 (x00 (x00 (x00 xs)))))))) -> P op
+theorem linux_nop3 : LNop lNop3
+  by term fun (P : LPrefix -> Prop) (n3 : P lNop3) (n4 : P lNop4) (n5 : P lNop5)
+    (n6 : P lNop6) (n7 : P lNop7) (n8 : P lNop8) => n3
+theorem linux_nop4 : LNop lNop4
+  by term fun (P : LPrefix -> Prop) (n3 : P lNop3) (n4 : P lNop4) (n5 : P lNop5)
+    (n6 : P lNop6) (n7 : P lNop7) (n8 : P lNop8) => n4
+theorem linux_nop5 : LNop lNop5
+  by term fun (P : LPrefix -> Prop) (n3 : P lNop3) (n4 : P lNop4) (n5 : P lNop5)
+    (n6 : P lNop6) (n7 : P lNop7) (n8 : P lNop8) => n5
+theorem linux_nop6 : LNop lNop6
+  by term fun (P : LPrefix -> Prop) (n3 : P lNop3) (n4 : P lNop4) (n5 : P lNop5)
+    (n6 : P lNop6) (n7 : P lNop7) (n8 : P lNop8) => n6
+theorem linux_nop7 : LNop lNop7
+  by term fun (P : LPrefix -> Prop) (n3 : P lNop3) (n4 : P lNop4) (n5 : P lNop5)
+    (n6 : P lNop6) (n7 : P lNop7) (n8 : P lNop8) => n7
+theorem linux_nop8 : LNop lNop8
+  by term fun (P : LPrefix -> Prop) (n3 : P lNop3) (n4 : P lNop4) (n5 : P lNop5)
+    (n6 : P lNop6) (n7 : P lNop7) (n8 : P lNop8) => n8
+
+# A NOP consumes its exact encoding, preserving both scratches, the whole
+# state, and the outcome of the remaining path. No length test is a step.
 def LPad : Count -> Count -> Count -> LPath -> Prop :=
   fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
-  forall (s : MSt) (ax : Word) (dx : Word)  (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
-    R xs s ax dx q t ev ->
-    R (x90 (x90 (x90 (x90 xs)))) s ax dx q t ev
+  forall (op : LPrefix), LNop op ->
+  forall (s : MSt) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
+    R xs s ax dx q t ev -> R (op xs) s ax dx q t ev
+def LEnd (p : Count) (R : LPath) (xs : LBytes) : Prop :=
+  forall (s : MSt) (ax : Word) (dx : Word), R xs s ax dx (addN p l40) s zeroN
+def LSuffix (xs : LBytes) : Prop :=
+  forall (w : Count) (lim : Count) (p : Count) (R : LPath),
+    LPad w lim p R -> LEnd p R lNil -> LEnd p R xs
+theorem linux_empty : LSuffix lNil
+  by term fun (w : Count) (lim : Count) (p : Count) (R : LPath)
+    (step : LPad w lim p R) (done : LEnd p R lNil) => done
+theorem linux_suffix : forall (op : LPrefix) (xs : LBytes), LNop op -> LSuffix xs -> LSuffix (op xs)
+  by term fun (op : LPrefix) (xs : LBytes) (ok : LNop op) (tail : LSuffix xs)
+    (w : Count) (lim : Count) (p : Count) (R : LPath) (step : LPad w lim p R) (done : LEnd p R lNil)
+    (s : MSt) (ax : Word) (dx : Word) =>
+    step op ok s ax dx xs (addN p l40) s zeroN (tail w lim p R step done s ax dx)
+theorem linux_end8 : LSuffix lEnd8
+  by term linux_suffix lNop8 lNil linux_nop8 linux_empty
+theorem linux_end12 : LSuffix lEnd12
+  by term linux_suffix lNop4 lEnd8 linux_nop4 linux_end8
+theorem linux_end16 : LSuffix lEnd16
+  by term linux_suffix lNop8 lEnd8 linux_nop8 linux_end8
+theorem linux_end20 : LSuffix lEnd20
+  by term linux_suffix lNop4 lEnd16 linux_nop4 linux_end16
+theorem linux_end24 : LSuffix lEnd24
+  by term linux_suffix lNop8 lEnd16 linux_nop8 linux_end16
+theorem linux_end37 : LSuffix lEnd37
+  by term linux_suffix lNop5 (lNop8 lEnd24) linux_nop5
+    (linux_suffix lNop8 lEnd24 linux_nop8 linux_end24)
+
 def LGuard : Count -> Count -> Count -> LPath -> Prop :=
   fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
   forall (s : MSt) (ax : Word) (dx : Word) (x : Count) (bad : Count) (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
@@ -90,30 +152,25 @@ def LBarrier : Count -> Count -> Count -> LPath -> Prop :=
   forall (s : MSt) (ax : Word) (dx : Word)  (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
     R xs s ax dx q t ev ->
     R (x0f (xae (xf0 xs))) s ax dx q t ev
-def LShort : Count -> Count -> Count -> LPath -> Prop :=
-  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
-  forall (s : MSt) (ax : Word) (dx : Word) (a : Count) (xs : LBytes),
-    EqN (lLength xs) a ->
-    R (xeb (lByte a xs)) s ax dx (addN p l40) s zeroN
 def LGo : Count -> Count -> Count -> LPath -> Prop :=
   fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
   forall (s : MSt) (ax : Word) (dx : Word) (u : Count) (v : Count) (q : Count) (xs : LBytes),
     EqN (lLength xs) rv20 -> LRel p u v q ->
-    R (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (xe9 (lField w4 u v xs))))))))))))))))) s ax dx q s zeroN
+    R (xe9 (lField w4 u v xs)) s ax dx q s zeroN
 def LTaken : Count -> Count -> Count -> LPath -> Prop :=
   fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
   forall (s : MSt) (ax : Word) (dx : Word) (u : Count) (v : Count) (q : Count) (xs : LBytes),
     ax zeroN -> EqN (lLength xs) rv20 -> LRel p u v q ->
-    R (x48 (x85 (xc0 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x0f (x84 (lField w4 u v xs))))))))))))) s ax dx q s zeroN
+    R (x48 (x85 (xc0 (x0f (x84 (lField w4 u v xs)))))) s ax dx q s zeroN
 def LMiss : Count -> Count -> Count -> LPath -> Prop :=
   fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
   forall (s : MSt) (ax : Word) (dx : Word) (u : Count) (v : Count) (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
     (ax zeroN -> VoidP) ->
     R xs s ax dx q t ev ->
-    R (x48 (x85 (xc0 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x0f (x84 (lField w4 u v xs))))))))))))) s ax dx q t ev
+    R (x48 (x85 (xc0 (x0f (x84 (lField w4 u v xs)))))) s ax dx q t ev
 
 # Initial scratch is arbitrary, not inherited from a source register.
-def LRun : Count -> Count -> Count -> LBytes -> MSt -> Count -> MSt -> Count -> Prop :=
+def LWalk : Count -> Count -> Count -> LBytes -> MSt -> Count -> MSt -> Count -> Prop :=
   fun (w : Count) (lim : Count) (p : Count) (bs : LBytes) (s : MSt) (q : Count) (t : MSt) (ev : Count) =>
   forall (ax : Word) (dx : Word) (R : LPath),
     LReadA w lim p R ->
@@ -130,7 +187,18 @@ def LRun : Count -> Count -> Count -> LBytes -> MSt -> Count -> MSt -> Count -> 
     LQuiet w lim p R ->
     LCall w lim p R ->
     LBarrier w lim p R ->
-    LShort w lim p R ->
+    LEnd p R lNil ->
     LGo w lim p R ->
     LTaken w lim p R ->
     LMiss w lim p R -> R bs s ax dx q t ev
+
+# LEnd closes only an empty remainder. The independent width obligation
+# prevents using that rule to advance the PC by 40 on a short input.
+def LRun : Count -> Count -> Count -> LBytes -> MSt -> Count -> MSt -> Count -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (bs : LBytes) (s : MSt) (q : Count) (t : MSt) (ev : Count) =>
+    Both (EqN (lLength bs) l40) (LWalk w lim p bs s q t ev)
+theorem linux_run : forall (w : Count) (lim : Count) (p : Count) (bs : LBytes)
+    (s : MSt) (q : Count) (t : MSt) (ev : Count),
+    EqN (lLength bs) l40 -> LWalk w lim p bs s q t ev -> LRun w lim p bs s q t ev
+  by term fun (w : Count) (lim : Count) (p : Count) (bs : LBytes) (s : MSt) (q : Count) (t : MSt) (ev : Count) =>
+    both_intro (EqN (lLength bs) l40) (LWalk w lim p bs s q t ev)

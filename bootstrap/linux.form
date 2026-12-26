@@ -171,7 +171,9 @@ if stop > 1114112 goto halt
 ishost = id - 19
 
 # A fixed five-word slot per instruction makes relocation single-pass.
-# 90 = nop, eb NN = skip padding. Literals are aligned for a direct store.
+# Start each slot with five eight-byte NOPs (0f 1f 84 00 00 00 00 00).
+# Overwrite whole words below. Fallthrough executes only complete NOPs,
+# not a short jump over spare bytes. Literals and rel32 keep their lanes.
 instruction:
 if p == stop goto return
 if p + 4 > stop goto halt
@@ -179,11 +181,11 @@ op = [p]
 a = [p + 1]
 b = [p + 2]
 c = [p + 3]
-[out] = 10416984888683040912
-[out + 1] = 0
-[out + 2] = 0
-[out + 3] = 0
-[out + 4] = 0
+[out] = 8658703
+[out + 1] = 8658703
+[out + 2] = 8658703
+[out + 3] = 8658703
+[out + 4] = 8658703
 if op == 7 goto jump
 if a > 26 goto halt
 if op == 0 goto literal
@@ -196,22 +198,20 @@ if c > 26 goto halt
 # mov rax,[rbp+b]; mov rdx,[rbp+c]
 [out] = 24078514378869576 + [100 + b] + [200 + c]
 if op == 2 goto subtract
-# add rax,rdx; mov [rbp+a],rax
+# add rax,rdx; nop; mov [rbp+a],rax
 [out + 1] = 19572718153236808 + [200 + a]
-[out + 2] = 10416984888683009771
 goto advance
 subtract:
 # sub rax,rdx; sbb rdx,rdx; not rdx; and rax,rdx. Zero on borrow.
 [out + 1] = 17818722931728984392
 [out + 2] = 19572719215528146 + [200 + a]
-goto skip
+goto advance
 literal:
 if c != 0 goto halt
-[out] = 13279022451876991120
+# nop6; movabs rax,b; nop4; mov [rbp+a],rax
+[out] = 13278863502444793702
 [out + 1] = b
-[out + 2] = 19572718149079184 + [200 + a]
-skip:
-[out + 3] = 10416984888683007723
+[out + 2] = 19572715727888143 + [200 + a]
 goto advance
 
 memory:
@@ -222,31 +222,34 @@ off = 4294967296 + 365 - ip - 20
 if op == 3 goto load
 [out] = 24078514378869576 + [100 + a] + [200 + b]
 [out + 2] = 14345241659707490304 + off
-if ishost == 0 goto skip
+if ishost == 0 goto advance
 # cmp eax,9999; jne advance; call dispatch. Only for trusted host stores.
 [out + 3] = 16720023734452686653
 [out + 4] = 10416984886257647616 + 4294967296 + 384 - ip - 36
 goto advance
 load:
-[out] = 10416984886262205256 + [100 + b]
+# mov rax,[rbp+b]; nop4. Save after the checked read, then nop4.
+[out] = 18048547799010120 + [100 + b]
 [out + 2] = 14340740259103375360 + off
-[out + 3] = 10416837942546106696 + [100 + a]
+[out + 3] = 18048547799009608 + [100 + a]
 goto advance
 
 fence:
 if a != 0 goto halt
 if b != 0 goto halt
 if c != 0 goto halt
-[out] = 10416984422064631311
+# mfence; nop5
+[out] = 74900202106383
 goto advance
 jump:
 if c != 0 goto halt
-[out + 1] = 16830110758058627216
+# nop8; nop7; jmp rel32
+[out + 1] = 16789419410845605647
 goto relative
 branch:
-# mov rax,[rbp+a]; test rax,rax; jz target
-[out] = 10430483281278765896 + [100 + a]
-[out + 1] = 9515983488232231056
+# mov rax,[rbp+a]; nop4; nop3; test rax,rax; jz target
+[out] = 18048547799010120 + [100 + a]
+[out + 1] = 9516036216328298255
 a = b
 b = c
 relative:
@@ -271,7 +274,8 @@ goto patch
 negative:
 off = 4294967296 - 20 - distance
 patch:
-[out + 2] = 10416846738634571776 + off
+# rel32 ends at byte 20. The next four bytes are a NOP, not displacement.
+[out + 2] = 18048547794452480 + off
 advance:
 p = p + 4
 out = out + 5

@@ -1,7 +1,8 @@
 # Linux x86-64 CLI, self-hosting and development kit
 
 Use a trusted, stable checkout or unpacked kit. `form` is a static Linux
-executable. Normal builds need no compiler cache, external checker or `PATH`
+executable for x86-64 CPUs with multibyte NOP support (`0F 1F /0`).
+Normal builds need no compiler cache, external checker or `PATH`
 tools. Compiling never runs the user's program. Run `./form --help` for syntax.
 
 ## Declaration diagnostics
@@ -491,8 +492,16 @@ too. After backend or module changes use `--rebuild` without a reference
 until successive hosts agree. The first may still use old code or slots.
 `--rebuild OUT` also publishes `OUT.isa`: the exact module bundle
 (`id`, word count, ISA words, ending with id 0 and the resource cells) that
-the Linux backend translated. [check-linux-pin.py](../scripts/check-linux-pin.py)
-compares module 17 in that file with the rows pinned by `@image`.
+the Linux backend translated. To check the shipped host from a checkout:
+
+```sh
+python3 scripts/check-linux-pin.py --host ./form bootstrap/linux.form
+```
+
+This rebuilds the host, compares module 17 in that file with the rows
+pinned by `@image`, then checks the [actual machine code](FORM-PROCESS.md#checking-the-rebuilt-host)
+of all modules. These maintainer checks are not prerequisites for using
+the standalone kit.
 
 When updating a reviewed, independently reproduced `form`, maintainers
 write `sha256sum form > bootstrap/form.sha256` from the checkout root.

@@ -15,6 +15,7 @@ import shutil
 import stat
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 import zipfile
@@ -629,6 +630,10 @@ def add_control(work, kit):
     if ((work/'rebuilt').read_bytes() != (kit/'form').read_bytes() or
             (work/'rebuilt.isa').read_bytes() != (outputs/'form3.isa').read_bytes()):
         raise AssertionError('standalone host or ISA rebuild differs')
+    # Check the actual standalone ELF, ISA and extracted Form proofs before
+    # --dist can retain either archive. No scripts are installed in the kit.
+    subprocess.run([sys.executable, '-IB', ROOT/'scripts/check-linux-image.py',
+                    '--root', kit, outputs/'form3'], check=True, timeout=300)
     log = run(kit, '--build', 'examples/image.form', built, *args,
               '--rv64-seed', work/'compilers/native3.elf')
     if not {'checked addLiteral by term', 'checked sealedArchitecture by term'} <= set(log.splitlines()):

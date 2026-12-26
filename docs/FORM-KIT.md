@@ -1,8 +1,9 @@
 # Form development kit · Linux x86-64
 
 Run from a trusted unpacked directory. The static compiler checks the proofs
-in your source before emitting code. It needs no installation, network,
-Lean, Python or system compiler. Use fresh output names: successful builds
+in your source before emitting code. The host needs Linux x86-64 with
+multibyte NOP support (`0F 1F /0`), but no installation, network, Lean,
+Python or system compiler. Use fresh output names: successful builds
 can replace files. Neither output format below runs as a Linux application.
 
 ```sh

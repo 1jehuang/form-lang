@@ -9,8 +9,9 @@ splits its rows into imported literal chunks, appends the pin theorem
 to the same source text and compiles that root WITH proof checking. The
 build fails unless the pin is accepted and both builds emit identical rows.
 With --host, the gate also runs FORM --rebuild, requires the rebuilt host
-to equal FORM byte for byte (so it is the shipped host) and requires module
-17 in the published OUT.isa bundle to equal the pinned rows.
+to equal FORM byte for byte (so it is the shipped host), requires module
+17 in the published OUT.isa bundle to equal the pinned rows and checks
+all linked module slots against that bundle with Form.
 Pins are regenerated on every run, so a stale pin cannot be committed.
 --pins-from takes the rows from another source (rejection tests only).
 """
@@ -111,6 +112,8 @@ def main(argv):
                 sys.exit(f'check-linux-pin: {host} is not its own rebuild')
             if bundle_module(work / 'host.isa', 17) != data:
                 sys.exit('check-linux-pin: shipped module 17 rows differ from the pinned rows')
+            subprocess.run([sys.executable, '-IB', ROOT / 'scripts/check-linux-image.py',
+                            work / 'host'], check=True)
             shipped = f', equal to module 17 of the shipped {host.name}'
         print(f'linux pin: {len(rows)} rows in {len(chunks)} chunks pinned to {linux.name}{shipped}')
     finally:

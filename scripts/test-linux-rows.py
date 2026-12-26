@@ -17,7 +17,8 @@ src = (ROOT / 'bootstrap/linux.form').read_text()
 assert run(ROOT / 'bootstrap/linux.form') == 0, 'gate rejects the real linux.form'
 with tempfile.TemporaryDirectory() as d:
     cases = {
-        'changed template': src.replace('19572718149079184 +', '19572718149079185 +', 1),
+        'changed template': src.replace('19572715727888143 +', '19572715727888144 +', 1),
+        'changed short NOP word': src.replace('8658703', '8658704'),
         'new unmodelled template': src + '\n# 123456789012345\n',
     }
     for name, text in cases.items():
@@ -25,4 +26,4 @@ with tempfile.TemporaryDirectory() as d:
         p = Path(d) / 'linux.form'
         p.write_text(text)
         assert run(p) != 0, f'gate accepted mutant: {name}'
-print('check-linux-rows: 2 mutants rejected')
+print('check-linux-rows: 3 mutants rejected')
