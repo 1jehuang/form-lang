@@ -76,6 +76,7 @@ prove BankServiceState byRead byArmed byOwner byStore byTurn
 prove BankServiceFlat bxFlat
 prove BankBurstState bankBurstState
 prove BankTurnState BZOffsets bvRelease bankClosePair bankReleasePair bankRecordKeeps btStatus bankInfoPair bankStatusPair bankPublicWords bzPump bzFinish bzPublic bzTurn bankTurnState
+prove BankBurstRuns bankBurstRuns
 prove BankEndState beClose beEnd bankInputPair beSelectPair bankEndPair
 prove BankPumpState bpFlush bpFinish bpCycle bpPump bankFlushPair bpQueuePair bankCyclePair bankAccountPair bankPumpPair bankEndPumpPair
 prove BankLive blFrozenStep blNoRestore blInduct bankLiveRuns bankLiveSuffix

@@ -151,8 +151,12 @@ These theorems have premises that the build does not discharge:
 * `bankTurnState` runs these finish and pump plans too, so it no longer takes
   the finish step, either pump or the status words as separate premises. It
   assumes the facts listed for `bankPumpPair` about both accounts instead.
-  `bankTurnFits` and the burst theorems still take the release, status, finish
-  and pump steps as premises.
+  `bankTurnFits` still takes the release, status, finish and pump steps as
+  premises.
+* `bankBurstRuns` joins `bankTurnState` to the burst. Command handling then
+  runs the actual turn and the same pump, so the turn is no longer a premise.
+  Seeding, both side pumps and both data requests still are. It ends at the
+  burst's inputs. `bankService` is not yet joined to it.
 * The guest supervisor, host kernel, CPU, assembler and linker are trusted.
 
 ### Host syscall filter

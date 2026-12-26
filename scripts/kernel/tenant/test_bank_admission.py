@@ -452,6 +452,18 @@ class Admission(unittest.TestCase):
                 run(src, self.compiler, '--check', 'BankTurnState.form',
                     bad=f'declaration {law} failed type checking')
 
+    def test_burst_rejects_a_different_pump(self):
+        src = self.fresh() / 'src'
+        shutil.copytree(self.src, src)
+        text = (src / 'BankBurstRuns.form').read_text()
+        head, proof = text.split(' :=\n', 1)
+        pump = 'sys portA portB outA errA outB errB) data seed'
+        self.assertEqual(head.count(pump), 1)
+        head = head.replace(pump, 'sys portB portA outA errA outB errB) data seed')
+        (src / 'BankBurstRuns.form').write_text(head + ' :=\n' + proof)
+        run(src, self.compiler, '--check', 'BankBurstRuns.form',
+            bad='declaration bankBurstRuns failed type checking')
+
     def quote(self, edits=(), symbols=None, lengths=None, *, bad=None):
         root = self.fresh()
         for name in ('BankImage', 'BankMailbox', 'BankCapacity', 'TenantTransferFlow', 'Words', 'BinNatLeaf', 'Native',
