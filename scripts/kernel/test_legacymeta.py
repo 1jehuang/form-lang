@@ -120,6 +120,8 @@ class LegacyMeta(unittest.TestCase):
         for decl, before, after, flow, old, new in (
             ('ArchFlow_statCall', 'flags = load64 frame Frame_r8', 'flags = load64 frame Frame_r9',
              None, None, None),
+            ('ArchFlow_statCall_finish', 'volumeOwner node dst accessMode',
+             'volumeOwner node accessMode dst', None, None, None),
             ('ArchFlow_statCall_owner', 'tmp = mode & 0xc00', 'tmp = mode & 0x400', None, None, None),
             ('ArchFlow_statDents_emit', 'p = size - 1', 'p = size - 2', None, None, None),
             ('MetaOwnershipChecked', 'tmp = accessMode & 0xffffffff', 'tmp = dst & 0xffffffff',

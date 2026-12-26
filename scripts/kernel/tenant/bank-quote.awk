@@ -66,7 +66,7 @@ function reference(    p,a,b,start,n,i) {
     a=address(1,"bankReferenceBytes","R"); b=address(1,"bankReferenceEnd","R")
     start=value(1,p+16,8); n=extent[2]
     if (value(1,p,4)!=1 || value(1,p+4,4)!=4 || a<start || b!=start+value(1,p+32,8) ||
-        n!=566552 || b-a!=n || address(1,"bankReferenceSize","A")!=n) fail("reference bounds")
+        n!=566600 || b-a!=n || address(1,"bankReferenceSize","A")!=n) fail("reference bounds")
     a=a-start+value(1,p+8,8)
     for (i=0;i<n;i++) if (("h" data[1,a+i])!=("h" data[2,i])) fail("different embedded guest")
     p+=56

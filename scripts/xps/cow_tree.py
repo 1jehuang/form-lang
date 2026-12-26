@@ -40,6 +40,15 @@ _OWNERS = {
     b'profile/current': b'1001 1002',
 }
 
+_REASSIGNED = {
+    b'profile': b'1000 166',
+    b'profile/cache': b'0 81',
+    b'profile/cache/value': b'70001 80001',
+    b'profile/current': b'1002 1003',
+    b'run/session': b'1234 90',
+    b'run/session/value': b'65537 65539',
+}
+
 # No dereferencing symlinks in the inventory. Check dotfiles too, reject
 # special files and bound recursion even when the expected tree is missing.
 _LIST = br'''btrfs check --readonly /dev/vda
@@ -77,12 +86,15 @@ def answer(token):
     return sha256(token).hexdigest().encode('ascii') + b'  /mnt/profile/cache/value\n'
 
 
-def _rows(content, *, initial, owned=False, sibling=b'sibling\n'):
+def _rows(content, *, initial, owned=False, reassigned=False, sibling=b'sibling\n'):
     """Complete expected depth-first LC_ALL=C inventory. No guest-provided paths."""
+    if reassigned and (initial or owned):
+        raise ValueError('reassigned inventory requires a distinct final tree')
+    owners = _REASSIGNED if reassigned else (_OWNERS if owned else {})
     rows = []
 
     def owner(path):
-        return _OWNERS.get(path, b'0 0') if owned else b'0 0'
+        return owners.get(path, b'0 0')
 
     def directory(path):
         rows.append(b'/mnt/' + path + b' 41ed ' + owner(path) + b' 1')
@@ -146,6 +158,17 @@ def verify(work, data, update):
 
 def verify_owned(work, data, update):
     return _verify(work, data, update, owned=True)
+
+
+def verify_reassigned(work, data, update):
+    """Check the final numeric owners and regular extent through Linux."""
+    if type(update) is not bytes or len(update) != 2097152:
+        raise ValueError('expected a 2 MiB extent update')
+    archive = cow_linux._control(cow_linux._START + _LIST, ('/usr/bin/readlink',))
+    if update in archive:
+        raise ValueError('unexpected update in Linux archive')
+    expected = _rows(update, initial=False, reassigned=True)
+    cow_linux._check_image(work, data, archive, expected, data_bytes=2097152)
 
 
 def _verify(work, data, update, *, owned):

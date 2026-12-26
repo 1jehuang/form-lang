@@ -133,6 +133,92 @@ bad:
 return 0
 end
 
+# A return of 1 delegates to the ordinary non-mutating ownership checks.
+# Only a named child that volumeSync will visit, on an attached COW graph,
+# can receive new numeric IDs. Nothing here changes process credentials.
+proc volumeOwner node uid gid
+local live ok source queue state first ino path n mode size meta old ids
+if node == 0 goto legacy
+live = addr volumeLive
+ok = load64 live
+if ok != 1 goto legacy
+source = call vdSource
+if source == 0 goto legacy
+if source == 0xfffffffffffffffb goto legacy
+ok = load64 source 208
+if ok != 0x3230564e4d524f46 goto legacy
+queue = source + 0x40000
+ok = load64 queue 96
+if ok == 0 goto legacy
+# fsAt takes a zero-based slot; node numbers start at one. first is
+# the count just after /persist itself, not the first mutable inode.
+state = addr nsState
+first = load64 state 40
+ino = load64 node 40
+if ino <= first goto legacy
+ino = ino - 1
+ok = call fsAt ino
+if ok != node goto legacy
+path = load64 node
+if path == 0 goto legacy
+n = call nsLen path
+ok = call volumePath path n
+if ok != 1 goto legacy
+ok = call fsName path
+if ok != node goto legacy
+ok = call imageUid
+if ok != 0 goto denied
+ok = load64 queue 40
+if ok != 0 goto failed
+if n > 264 goto unsupported
+ok = load64 node 24
+if ok == 0xfffffffffffffffe goto unsupported
+mode = load64 node 32
+size = load64 node 16
+ok = call cuKind mode size
+if ok != 1 goto unsupported
+meta = load64 node 56
+old = 0
+if meta == 0 goto choose
+ok = load64 meta
+if ok != 0 goto unsupported
+ok = load64 meta 56
+if ok != 0 goto unsupported
+old = load64 meta 48
+choose:
+# Linux uses a separate 32-bit -1 for each unchanged field. Preserve
+# the other lane, including a possible explicit change to ID zero.
+uid = uid & 0xffffffff
+if uid != 0xffffffff goto group
+uid = old & 0xffffffff
+group:
+gid = gid & 0xffffffff
+if gid != 0xffffffff goto merge
+gid = old >> 32
+merge:
+ids = gid << 32
+ids = uid | ids
+if ids == old goto done
+if meta != 0 goto write
+meta = call kAlloc 64
+if meta == 0 goto memory
+write:
+store64 meta ids 48
+store64 node meta 56
+done:
+return 0
+legacy:
+return 1
+denied:
+return 0xffffffffffffffff
+unsupported:
+return 0xffffffffffffffa1
+failed:
+return 0xfffffffffffffffb
+memory:
+return 0xfffffffffffffff4
+end
+
 # Private idle SQ slot, low direct-map queue arena. Never submit on zero.
 proc vdEncode p q kind page
 local base ptr lba

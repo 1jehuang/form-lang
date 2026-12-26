@@ -110,7 +110,7 @@ program's output stream and can expose arguments; use public inputs only.
   The two-bank format holds a snapshot of up to 4 MiB. The distinct
   [Btrfs format](XPS-LINUX.md#linux-readable-btrfs-volume) supports up to
   16 regular files, directories and symbolic links in total below the root.
-  Regular files can be up to 128 KiB. Files through 2,048 bytes and
+  A regular file can use the full 2 MiB allocation. Files through 2,048 bytes and
   all link targets (1–2,048 bytes) are inline. Those bodies, names and
   metadata must fit in one 16 KiB filesystem leaf. Larger files occupy
   one whole, uncompressed extent each, with up to 2 MiB of sectors in
@@ -196,6 +196,14 @@ program's output stream and can expose arguments; use public inputs only.
   [`RESOLVE_CACHED`](../scripts/kernel/test_cachescope.py), valid creation,
   truncation and unnamed-file requests return `EAGAIN` without mutation.
   Unknown resolve bits and combining `BENEATH` with `IN_ROOT` give `EINVAL`.
+* **Numeric ownership on the test Btrfs volume.** The [volume layer](../scripts/kernel/Volume.form)
+  lets guest UID 0 use the chown family on named files, directories and
+  symlinks below the attached `/persist` root. Each argument selects one
+  32-bit field; `0xffffffff` leaves that field unchanged. The new pair is
+  visible immediately and becomes durable only on a successful commit.
+  The mount point, immutable disk import and older volume formats are not
+  part of this operation. This does not implement general Linux access
+  control, change process credentials or grant access to host files.
 * **Boot-time hard links.** The [archive index](../scripts/kernel/NewcName.form)
   groups regular files with more than one link by the entire device and
   inode tuple. It accepts an empty group or one nonempty body in any

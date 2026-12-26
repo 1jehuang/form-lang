@@ -88,6 +88,39 @@ class VolumeProofs(unittest.TestCase):
                     path.write_text(text.replace(old, new))
                 self._assert_repinned_rejected(baseline, law.encode())
 
+    def test_owner_updates(self):
+        self._check_flows('Volume', [
+            (b'volumeOwner', b'if ino <= first', b'if ino < first'),
+            (b'volumeOwner', b'if n > 264 goto unsupported', b'if n > 265 goto unsupported'),
+            (b'volumeOwner', b'old = load64 meta 48', b'old = load64 meta 40'),
+            (b'volumeOwner_choose', b'uid = old & 0xffffffff', b'uid = old & 0xfffffffe'),
+            (b'volumeOwner_choose', b'store64 node meta 56', b'store64 node meta 48'),
+        ])
+        # Only change the executable definition, never the law or its proof.
+        for part, before, after, plan, changed in [
+            ('Inode', 'ino = ino - 1', 'ino = ino - 2',
+             'at (sat i one) child', 'at (sat i (lit 0x2)) child'),
+            ('Root', 'if ok != 0 goto denied', 'if ok == 0 goto denied',
+             'eq id z ready denied', 'eq id z denied ready'),
+            ('Merge', 'gid = old >> 32', 'gid = old >> 31',
+             'shr old shift', 'shr old (lit 0x1f)'),
+            ('Publish', 'store64 meta ids 48', 'store64 meta ids 40',
+             'put p (lit 0x30) ids', 'put p (lit 0x28) ids'),
+        ]:
+            with self.subTest(part=part):
+                baseline = self._valid_frame('Volume')
+                body = self.cwd / 'Volume.form'
+                text = body.read_text()
+                self.assertEqual(text.count(before), 1)
+                body.write_text(text.replace(before, after))
+                flow = self.cwd / 'VolumeFlow.form'
+                prefix, start, rest = flow.read_text().partition('\ndef vo' + part + ' ')
+                definition, end, suffix = rest.partition('\ndef Vo' + part + ' : Prop')
+                self.assertTrue(start and end)
+                self.assertEqual(definition.count(plan), 1)
+                flow.write_text(prefix + start + definition.replace(plan, changed) + end + suffix)
+                self._assert_repinned_rejected(baseline, ('Vo' + part + 'Checked').encode())
+
     def test_transport_guards(self):
         self._check_flows('Volume', [
             (b'volumeBytes_send', b'if rc != part', b'if rc == part'),

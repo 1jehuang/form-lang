@@ -53,7 +53,7 @@ def _files(items, epoch):
         elif mode == 0xa1ff:
             if not 0 < size <= 2048:
                 raise ValueError('invalid symlink length')
-        elif not 0x8000 <= mode <= 0x81ff or size > 131072:
+        elif not 0x8000 <= mode <= 0x81ff or size > LIMIT:
             raise ValueError('invalid regular file mode or length')
         rounded = (size + PAGE - 1) & -PAGE
         if allocated != (size if size <= 2048 else rounded):
@@ -83,6 +83,8 @@ def _files(items, epoch):
         raise ValueError('unowned or extra file extent')
     if (256, 1, 0) not in items or count > 17 or sum(k[1] == 96 for k in items) > 16:
         raise ValueError('missing root inode or excess names')
+    if sum(row[1] for row in run) > LIMIT:
+        raise ValueError("rounded run exceeds allocation limit")
     return tuple(run)
 
 
@@ -132,7 +134,7 @@ def _parse(image):
     epochs = tuple(_q(b, 80) for b in blocks)
     run = _files(_items(blocks[2]), epochs[2])
     used = sum(row[1] for row in run)
-    if used > LIMIT or _q(sb, 120) != 10 * LEAF + used:
+    if _q(sb, 120) != 10 * LEAF + used:
         raise ValueError('wrong superblock bytes used')
     groups = {(BASE, 192, END-BASE): pack('<3Q', used, 256, 1),
               (END, 192, 8 << 20): pack('<3Q', LEAF, 256, 34),

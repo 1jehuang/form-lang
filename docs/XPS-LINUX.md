@@ -558,7 +558,7 @@ path. Do not put its identification page on any existing filesystem.
   regular files and symbolic links. Paths relative to that directory are
   at most 255 bytes. A link needs a nonempty target of at most 2,048
   bytes without NUL and mode 0777. Regular files through 2,048 bytes
-  are inline; larger ones through 131,072 bytes use one uncompressed,
+  are inline; larger ones through 2 MiB use one uncompressed,
   sector-rounded extent per file. All these extents together form one
   contiguous run of at most 2 MiB in inode order, with zero EOF padding.
   Directories have no payload. The root must belong to UID and GID 0.
@@ -604,8 +604,13 @@ path. Do not put its identification page on any existing filesystem.
   by 1001:1002 to update a file owned by 70000:80000 in a directory owned
   by 0:81. Form must report these distinct IDs before and after the edit.
   A Linux guest checks the complete updated tree, then a cold Form guest
-  checks the IDs and reads the update through both links. Preserving these
-  attributes is not permission enforcement or support for a writable root.
+  checks the IDs and reads the update through both links. The next guest
+  writes a full 2 MiB file through the chain. It uses numeric `chown`
+  arguments to change just the group, just the user, both IDs and the
+  ownership of a link without changing its target. Linux must confirm the
+  entire inventory. A cold Form guest must recover the new IDs and file
+  digest with no replacement data or expected hash in its archive.
+  These checks do not establish permission enforcement or a writable root.
 * Through the new link, the test writes 8,251 bytes.
   Linux writes back a 16,575-byte file using only the two files on
   disk. Form must read the Linux result and grow it to 128 KiB alongside

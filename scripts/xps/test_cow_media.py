@@ -88,7 +88,7 @@ exit 7
     _unchanged(work, loader, flat, abort, second, 7, updated)
     oversize = _archive(work, br'''/usr/bin/cat /too-large > /persist/second
 printf 'FORM COW PREPARED\n'
-''', updated, **{'/too-large': secrets.token_bytes(131073)})
+''', updated, **{'/too-large': secrets.token_bytes((2 << 20) + 1)})
     _unchanged(work, loader, flat, oversize, second, 126, _PREPARED)
     print('Abort and oversized file preserved generation', snap.generation, flush=True)
 
@@ -140,7 +140,8 @@ def owned_tree(work, loader, flat):
     """Retain numeric owners through a write via a differently owned symlink."""
     token = secrets.token_hex(16).encode('ascii') + b'\n'
     initial = cow_tree.populate_owned(work, token)
-    _edit_tree(work, loader, flat, initial, token, owned=True)
+    final, update, _ = _edit_tree(work, loader, flat, initial, token, owned=True)
+    _reassign_tree(work, loader, flat, final, update)
 
 
 def _edit_tree(work, loader, flat, initial, token, *, owned):
@@ -180,6 +181,60 @@ exit 7
           'mixed owners' if owned else 'root owners', snap.generation,
           sha256(final).hexdigest(), flush=True)
     return final, update, reader
+
+
+_REASSIGNED_STAT = _OWNER_STAT + br'''/usr/bin/stat -c '%n %u:%g' /persist/run/session /persist/run/session/value /persist/run/session/latest
+'''
+_REASSIGNED_ROWS = b'''/persist/profile 1000:166
+/persist/profile/cache 0:81
+/persist/profile/cache/value 70001:80001
+/persist/profile/current 1002:1003
+/persist/run/value 0:0
+/persist/profile/current 70001:80001
+/persist/run/session 1234:90
+/persist/run/session/value 65537:65539
+/persist/run/session/latest 0:0
+'''
+
+
+def _reassign_tree(work, loader, flat, before, previous):
+    """Exercise numeric guest ownership and one whole regular extent on the same volume."""
+    update = secrets.token_bytes(2 << 20)
+    digest = sha256(update).hexdigest().encode('ascii')
+    if update in before or digest in before:
+        raise ValueError('test volume already contains the answer')
+    # Run only inside this Form guest. Numeric arguments select a single
+    # field, both fields, the target of a symlink, and the link itself.
+    change = br'''/usr/bin/cat /persist/run/session/latest
+/usr/bin/cat /replacement > /persist/run/session/latest
+/usr/bin/chown :+166 /persist/profile
+/usr/bin/chown +70001 /persist/profile/current
+/usr/bin/chown :+80001 /persist/profile/cache/value
+/usr/bin/chown -h +1002:+1003 /persist/profile/current
+/usr/bin/chown +1234:+90 /persist/run/session
+/usr/bin/chown +65537:+65539 /persist/run/session/value
+'''
+    tools = arch_userspace._files(('/usr/bin/stat', '/usr/bin/chown'))
+    writer = _archive(work, _OWNER_STAT + change + _REASSIGNED_STAT, previous,
+                      **tools, **{'/replacement': update})
+    result, after = vm._boot(work, loader, flat, writer, before)
+    vm._check(result, 0, _OWNER_ROWS + previous + _REASSIGNED_ROWS)
+    snap = cow_sectors.transition(before, after)
+    run = cow_sectors.sectors(after)
+    if len(run) != 1:
+        raise ValueError('expected one regular extent')
+    address, allocated, _, size = run[0]
+    if (size != len(update) or allocated != size or after[address:address + size] != update):
+        raise ValueError('regular extent does not match replacement')
+    read = b'/usr/bin/sha256sum /persist/run/session/latest\nexit 7\n'
+    tools = arch_userspace._files(('/usr/bin/stat', '/usr/bin/sha256sum'))
+    cold = _archive(work, _REASSIGNED_STAT + read, previous, update, digest, **tools)
+    rows = _REASSIGNED_ROWS + digest + b'  /persist/run/session/latest\n'
+    _unchanged(work, loader, flat, cold, after, 7, rows)
+    cow_tree.verify_reassigned(work, after, update)
+    print('Guest owner changes, full regular run, cold Form and Linux:',
+          snap.generation, sha256(after).hexdigest(), flush=True)
+    return after
 
 
 _PAIR = br'''test -L /persist/run/session/latest

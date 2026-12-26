@@ -71,7 +71,7 @@ end
 
 proc cuShape mode size times
 local ns ok
-if size > 0x20000 goto bad
+if size > 0x200000 goto bad
 if mode != 0xa1ff goto kind
 if size > 2048 goto bad
 kind:
@@ -91,9 +91,11 @@ bad:
 return 0
 end
 
-# Up to 16 * 0x20140 + 64 bytes including the trailer, below 4 MiB.
-proc cuWrite r h
-local name len mode size times ok n dst src
+# The 2 MiB run budget is shared; never multiply the single-file ceiling
+# by the record count to size a copy. Reserve this entire row (including
+# the /persist/ prefix) before its first store. The footer is not in room.
+proc cuWrite r h room
+local name len mode size times ok n dst src span
 name = load64 r 112
 len = load64 r 120
 if len < 1 goto bad
@@ -105,6 +107,8 @@ size = load64 r 56
 times = r + 64
 ok = call cuShape mode size times
 if ok != 1 goto bad
+span = call cuSpan len size
+if span > room goto bad
 n = len + 9
 store64 h n
 store64 h mode 8
@@ -123,24 +127,27 @@ if ok != 1 goto bad
 dst = dst + len
 call kCopy dst src size
 done:
-n = call cuSpan len size
-return n
+return span
 bad:
 return 0
 end
 
+# 4 MiB serialization buffer, including the 56-byte zero terminator.
 proc cuExport b data
-local left r off h n
+local left r off h n room
 left = load64 b
 if left > 16 goto bad
 store64 data 0x31564d524f46
 r = b + 128
 off = 8
 again:
+if off > 0x3fffc8 goto bad
 h = data + off
 if left == 0 goto finish
-n = call cuWrite r h
+room = 0x3fffc8 - off
+n = call cuWrite r h room
 if n == 0 goto bad
+if n > room goto bad
 off = off + n
 r = r + 128
 left = left - 1

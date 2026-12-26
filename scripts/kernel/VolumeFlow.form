@@ -133,14 +133,21 @@ def JVPs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 
 # vdSource admits a monitor sentinel, an error sentinel, and two NV tags.
 # Only an opened COW graph can carry nonzero IDs in the in-memory relay.
+def vpMounted (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (plus : V -> V -> V) (load : V -> V -> (V -> R) -> R)
+    (source : (V -> R) -> R)
+    (ok : V -> R) (bad : R) : R :=
+  let z := lit 0x0;
+  source (fun (a : V) => eq a z bad (eq a (lit 0xfffffffffffffffb) bad
+    (load a (lit 0xd0) (fun (t : V) => eq t (lit 0x3230564e4d524f46)
+      (let q := plus a (lit 0x40000);
+       load q (lit 0x60) (fun (g : V) => eq g z bad (ok q))) bad))))
+
 def vpTransport (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
     (plus bor : V -> V -> V) (load : V -> V -> (V -> R) -> R)
     (source : (V -> R) -> R) (uid gid : V) (ok bad : R) : R :=
-  let z := lit 0x0;
-  let choose := fun (a : V) => eq a z bad (eq a (lit 0xfffffffffffffffb) bad
-    (load a (lit 0xd0) (fun (t : V) => eq t (lit 0x3230564e4d524f46)
-      (load (plus a (lit 0x40000)) (lit 0x60) (fun (g : V) => eq g z bad ok)) bad)));
-  eq (bor uid gid) z ok (source choose)
+  eq (bor uid gid) (lit 0x0) ok
+    (vpMounted V R lit eq plus load source (fun (q : V) => ok) bad)
 
 # The load rules are for the retired handoff and its disjoint mounted
 # queue. They are not needed on a zero source, error or mismatched tag.
@@ -241,3 +248,331 @@ def PVP2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     eq data7 (lit 0x0)
     (ret (lit 0x1))
     (ret (lit 0x0))))))))
+
+# Unlike the relay (which accepts an all-zero owner on legacy volumes),
+# an edit requires an active, tagged tree even when setting both IDs to zero.
+def voMount (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (plus : V -> V -> V) (load : V -> V -> (V -> R) -> R)
+    (source : (V -> R) -> R)
+    (node live : V) (ok : V -> R) (bad : R) : R :=
+  eq node (lit 0x0) bad (load live (lit 0x0) (fun (v : V) => eq v (lit 0x1)
+    (vpMounted V R lit eq plus load source ok bad) bad))
+
+def VoMount : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (plus : V -> V -> V) (load : V -> V -> (V -> R) -> R)
+    (source : (V -> R) -> R)
+    (node live : V) (ok : V -> R) (bad : R) (P : R -> Prop) (E : V -> V -> Prop)
+    (test : forall (x y : V) (yes no : R),
+      (E x y -> P yes) -> (Not (E x y) -> P no) -> P (eq x y yes no))
+    (state : forall (k : V -> R), (forall (v : V), P (k v)) -> P (load live (lit 0x0) k))
+    (enter : forall (k : V -> R), (forall (a : V), P (k a)) -> P (source k))
+    (tag : forall (a : V) (k : V -> R), Not (E a (lit 0x0)) -> Not (E a (lit 0xfffffffffffffffb)) ->
+      (forall (t : V), P (k t)) -> P (load a (lit 0xd0) k))
+    (graph : forall (a t : V) (k : V -> R), E t (lit 0x3230564e4d524f46) ->
+      (forall (g : V), P (k g)) -> P (load (plus a (lit 0x40000)) (lit 0x60) k))
+    (stop : P bad)
+    (active : forall (v a t g : V), Not (E node (lit 0x0)) -> E v (lit 0x1) ->
+      Not (E a (lit 0x0)) -> Not (E a (lit 0xfffffffffffffffb)) ->
+      E t (lit 0x3230564e4d524f46) -> Not (E g (lit 0x0)) -> P (ok (plus a (lit 0x40000)))),
+  P (voMount V R lit eq plus load source node live ok bad)
+
+theorem VoMountChecked : VoMount := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (plus : V -> V -> V) (load : V -> V -> (V -> R) -> R)
+    (source : (V -> R) -> R)
+    (node live : V) (ok : V -> R) (bad : R) (P : R -> Prop) (E : V -> V -> Prop)
+    (test : forall (x y : V) (yes no : R),
+      (E x y -> P yes) -> (Not (E x y) -> P no) -> P (eq x y yes no))
+    (state : forall (k : V -> R), (forall (v : V), P (k v)) -> P (load live (lit 0x0) k))
+    (enter : forall (k : V -> R), (forall (a : V), P (k a)) -> P (source k))
+    (tag : forall (a : V) (k : V -> R), Not (E a (lit 0x0)) -> Not (E a (lit 0xfffffffffffffffb)) ->
+      (forall (t : V), P (k t)) -> P (load a (lit 0xd0) k))
+    (graph : forall (a t : V) (k : V -> R), E t (lit 0x3230564e4d524f46) ->
+      (forall (g : V), P (k g)) -> P (load (plus a (lit 0x40000)) (lit 0x60) k))
+    (stop : P bad)
+    (active : forall (v a t g : V), Not (E node (lit 0x0)) -> E v (lit 0x1) ->
+      Not (E a (lit 0x0)) -> Not (E a (lit 0xfffffffffffffffb)) ->
+      E t (lit 0x3230564e4d524f46) -> Not (E g (lit 0x0)) -> P (ok (plus a (lit 0x40000)))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let err := lit 0xfffffffffffffffb;
+  let tree := lit 0x3230564e4d524f46;
+  let queue := fun (a : V) => plus a (lit 0x40000);
+  let ready := fun (a g : V) => eq g z bad (ok (queue a));
+  let open := fun (a : V) => load (queue a) (lit 0x60) (ready a);
+  let check := fun (a t : V) => eq t tree (open a) bad;
+  let fetch := fun (a : V) => load a (lit 0xd0) (check a);
+  let choose := fun (a : V) => eq a z bad (eq a err bad (fetch a));
+  let marked := fun (v : V) => eq v one (source choose) bad;
+  test node z bad (load live z marked) (fun (zero : E node z) => stop) (fun (real : Not (E node z)) =>
+    state marked (fun (v : V) => test v one (source choose) bad (fun (up : E v one) =>
+      enter choose (fun (a : V) => test a z bad (eq a err bad (fetch a))
+        (fun (e : E a z) => stop) (fun (pos : Not (E a z)) =>
+        test a err bad (fetch a) (fun (e : E a err) => stop) (fun (good : Not (E a err)) =>
+          tag a (check a) pos good (fun (t : V) => test t tree (open a) bad
+            (fun (cow : E t tree) => graph a t (ready a) cow (fun (g : V) =>
+              test g z bad (ok (queue a)) (fun (e : E g z) => stop) (active v a t g real up pos good cow)))
+            (fun (no : Not (E t tree)) => stop))))))
+      (fun (down : Not (E v one)) => stop)))
+
+# Match both lifetime and name. The raw slot must be the current node
+# above the mounted root, and a lookup of its stored canonical path must
+# return that same node, not a stale reference or different directory entry.
+def voInode (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (sat : V -> V -> V) (read : V -> V -> (V -> R) -> R)
+    (at name len : V -> (V -> R) -> R) (path : V -> V -> (V -> R) -> R)
+    (state node : V) (yes : V -> R) (no : R) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let named := fun (n got : V) => eq got node (yes n) no;
+  let admit := fun (p n valid : V) => eq valid one (name p (named n)) no;
+  let sized := fun (p n : V) => path p n (admit p n);
+  let saved := fun (p : V) => eq p z no (len p (sized p));
+  let child := fun (got : V) => eq got node (read node z saved) no;
+  let later := fun (first i : V) => lt first i (at (sat i one) child) no;
+  let before := fun (first : V) => read node (lit 0x28) (later first);
+  read state (lit 0x28) before
+
+def VoInode : Prop := forall (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (sat : V -> V -> V) (read : V -> V -> (V -> R) -> R)
+    (at name len : V -> (V -> R) -> R) (path : V -> V -> (V -> R) -> R)
+    (state node : V) (yes : V -> R) (no : R)
+    (P : R -> Prop) (E L : V -> V -> Prop)
+    (test : forall (x y : V) (yes no : R),
+      (E x y -> P yes) -> (Not (E x y) -> P no) -> P (eq x y yes no))
+    (less : forall (x y : V) (a b : R),
+      (L x y -> P a) -> (Not (L x y) -> P b) -> P (lt x y a b))
+    (get : forall (p off : V) (k : V -> R), (forall (v : V), P (k v)) -> P (read p off k))
+    (slot : forall (i : V) (k : V -> R), (forall (v : V), P (k v)) -> P (at i k))
+    (bytes : forall (p : V) (k : V -> R), (forall (v : V), P (k v)) -> P (len p k))
+    (valid : forall (p n : V) (k : V -> R), (forall (v : V), P (k v)) -> P (path p n k))
+    (find : forall (p : V) (k : V -> R), (forall (v : V), P (k v)) -> P (name p k))
+    (stop : P no)
+    (live : forall (first i row p n good entry : V), L first i -> E row node ->
+      Not (E p (lit 0x0)) -> E good (lit 0x1) -> E entry node -> P (yes n)),
+  P (voInode V R lit eq lt sat read at name len path state node yes no)
+
+theorem VoInodeChecked : VoInode := fun (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (sat : V -> V -> V) (read : V -> V -> (V -> R) -> R)
+    (at name len : V -> (V -> R) -> R) (path : V -> V -> (V -> R) -> R)
+    (state node : V) (yes : V -> R) (no : R)
+    (P : R -> Prop) (E L : V -> V -> Prop)
+    (test : forall (x y : V) (yes no : R),
+      (E x y -> P yes) -> (Not (E x y) -> P no) -> P (eq x y yes no))
+    (less : forall (x y : V) (a b : R),
+      (L x y -> P a) -> (Not (L x y) -> P b) -> P (lt x y a b))
+    (get : forall (p off : V) (k : V -> R), (forall (v : V), P (k v)) -> P (read p off k))
+    (slot : forall (i : V) (k : V -> R), (forall (v : V), P (k v)) -> P (at i k))
+    (bytes : forall (p : V) (k : V -> R), (forall (v : V), P (k v)) -> P (len p k))
+    (valid : forall (p n : V) (k : V -> R), (forall (v : V), P (k v)) -> P (path p n k))
+    (find : forall (p : V) (k : V -> R), (forall (v : V), P (k v)) -> P (name p k))
+    (stop : P no)
+    (live : forall (first i row p n good entry : V), L first i -> E row node ->
+      Not (E p (lit 0x0)) -> E good (lit 0x1) -> E entry node -> P (yes n)) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let named := fun (n got : V) => eq got node (yes n) no;
+  let admit := fun (p n valid : V) => eq valid one (name p (named n)) no;
+  let sized := fun (p n : V) => path p n (admit p n);
+  let saved := fun (p : V) => eq p z no (len p (sized p));
+  let child := fun (got : V) => eq got node (read node z saved) no;
+  let later := fun (first i : V) => lt first i (at (sat i one) child) no;
+  let before := fun (first : V) => read node (lit 0x28) (later first);
+  get state (lit 0x28) before (fun (first : V) => get node (lit 0x28) (later first) (fun (i : V) =>
+    less first i (at (sat i one) child) no (fun (newer : L first i) =>
+      slot (sat i one) child (fun (row : V) => test row node (read node z saved) no (fun (same : E row node) =>
+        get node z saved (fun (p : V) => test p z no (len p (sized p)) (fun (gone : E p z) => stop)
+          (fun (nonempty : Not (E p z)) => bytes p (sized p) (fun (n : V) =>
+            valid p n (admit p n) (fun (good : V) => test good one (name p (named n)) no
+              (fun (inside : E good one) => find p (named n) (fun (entry : V) => test entry node (yes n) no
+                (live first i row p n good entry newer same nonempty inside)
+                (fun (moved : Not (E entry node)) => stop)))
+              (fun (other : Not (E good one)) => stop))))))
+        (fun (stale : Not (E row node)) => stop)))
+      (fun (sealed : Not (L first i)) => stop)))
+
+# Guest identity is read, never changed. A non-root guest or a poisoned
+# queue cannot even enter the inode update checks.
+def voRoot (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (identity : (V -> R) -> R)
+    (queue : V) (write denied failed : R) : R :=
+  let z := lit 0x0;
+  let usable := fun (poison : V) => eq poison z write failed;
+  let ready := read queue (lit 0x28) usable;
+  let root := fun (id : V) => eq id z ready denied;
+  identity root
+
+def VoRoot : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (identity : (V -> R) -> R)
+    (queue : V) (write denied failed : R)
+    (P : R -> Prop) (E : V -> V -> Prop)
+    (test : forall (x y : V) (yes no : R),
+      (E x y -> P yes) -> (Not (E x y) -> P no) -> P (eq x y yes no))
+    (id flag : V)
+    (who : forall (k : V -> R), P (k id) -> P (identity k))
+    (state : forall (k : V -> R), E id (lit 0x0) -> P (k flag) -> P (read queue (lit 0x28) k))
+    (refuse : P denied) (stop : P failed)
+    (enter : E id (lit 0x0) -> E flag (lit 0x0) -> P write),
+  P (voRoot V R lit eq read identity queue write denied failed)
+
+theorem VoRootChecked : VoRoot := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (identity : (V -> R) -> R)
+    (queue : V) (write denied failed : R)
+    (P : R -> Prop) (E : V -> V -> Prop)
+    (test : forall (x y : V) (yes no : R),
+      (E x y -> P yes) -> (Not (E x y) -> P no) -> P (eq x y yes no))
+    (id flag : V)
+    (who : forall (k : V -> R), P (k id) -> P (identity k))
+    (state : forall (k : V -> R), E id (lit 0x0) -> P (k flag) -> P (read queue (lit 0x28) k))
+    (refuse : P denied) (stop : P failed)
+    (enter : E id (lit 0x0) -> E flag (lit 0x0) -> P write) =>
+  let z := lit 0x0;
+  let usable := fun (poison : V) => eq poison z write failed;
+  let ready := read queue (lit 0x28) usable;
+  let root := fun (id : V) => eq id z ready denied;
+  who root (test id z ready denied (fun (priv : E id z) =>
+    state usable priv (test flag z write failed (enter priv) (fun (dead : Not (E flag z)) => stop)))
+    (fun (other : Not (E id z)) => refuse))
+
+# There are four independent outcomes. Only the low word of each input
+# is observed; -1 selects that same field of the old packed pair.
+def voMerge (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band bor shl shr : V -> V -> V) (uid gid old : V) (publish : V -> R) : R :=
+  let mask := lit 0xffffffff;
+  let shift := lit 0x20;
+  let u := band uid mask;
+  let g := band gid mask;
+  let keepU := band old mask;
+  let keepG := shr old shift;
+  let pair := fun (x y : V) => publish (bor x (shl y shift));
+  let group := fun (x : V) => eq g mask (pair x keepG) (pair x g);
+  eq u mask (group keepU) (group u)
+
+def VoMerge : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band bor shl shr : V -> V -> V) (uid gid old : V) (publish : V -> R)
+    (P : R -> Prop) (E : V -> V -> Prop)
+    (test : forall (x y : V) (yes no : R),
+      (E x y -> P yes) -> (Not (E x y) -> P no) -> P (eq x y yes no))
+    (User Group : V -> Prop)
+    (oldUser : E (band uid (lit 0xffffffff)) (lit 0xffffffff) -> User (band old (lit 0xffffffff)))
+    (oldGroup : E (band gid (lit 0xffffffff)) (lit 0xffffffff) -> Group (shr old (lit 0x20)))
+    (newUser : Not (E (band uid (lit 0xffffffff)) (lit 0xffffffff)) -> User (band uid (lit 0xffffffff)))
+    (newGroup : Not (E (band gid (lit 0xffffffff)) (lit 0xffffffff)) -> Group (band gid (lit 0xffffffff)))
+    (put : forall (x y : V), User x -> Group y -> P (publish (bor x (shl y (lit 0x20))))),
+  P (voMerge V R lit eq band bor shl shr uid gid old publish)
+
+theorem VoMergeChecked : VoMerge := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band bor shl shr : V -> V -> V) (uid gid old : V) (publish : V -> R)
+    (P : R -> Prop) (E : V -> V -> Prop)
+    (test : forall (x y : V) (yes no : R),
+      (E x y -> P yes) -> (Not (E x y) -> P no) -> P (eq x y yes no))
+    (User Group : V -> Prop)
+    (oldUser : E (band uid (lit 0xffffffff)) (lit 0xffffffff) -> User (band old (lit 0xffffffff)))
+    (oldGroup : E (band gid (lit 0xffffffff)) (lit 0xffffffff) -> Group (shr old (lit 0x20)))
+    (newUser : Not (E (band uid (lit 0xffffffff)) (lit 0xffffffff)) -> User (band uid (lit 0xffffffff)))
+    (newGroup : Not (E (band gid (lit 0xffffffff)) (lit 0xffffffff)) -> Group (band gid (lit 0xffffffff)))
+    (put : forall (x y : V), User x -> Group y -> P (publish (bor x (shl y (lit 0x20))))) =>
+  let mask := lit 0xffffffff;
+  let shift := lit 0x20;
+  let u := band uid mask;
+  let g := band gid mask;
+  let keepU := band old mask;
+  let keepG := shr old shift;
+  let pair := fun (x y : V) => publish (bor x (shl y shift));
+  let group := fun (x : V) => eq g mask (pair x keepG) (pair x g);
+  let choose := fun (x : V) (h : User x) =>
+    test g mask (pair x keepG) (pair x g)
+      (fun (hold : E g mask) => put x keepG h (oldGroup hold))
+      (fun (update : Not (E g mask)) => put x g h (newGroup update));
+  test u mask (group keepU) (group u)
+    (fun (hold : E u mask) => choose keepU (oldUser hold))
+    (fun (update : Not (E u mask)) => choose u (newUser update))
+
+# Only publish a filled slot. An unchanged pair needs no allocation,
+# and allocation failure cannot publish a half-written update.
+def voPublish (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (put : V -> V -> V -> R -> R) (alloc : V -> (V -> R) -> R)
+    (node meta old ids : V) (done failed : R) : R :=
+  let z := lit 0x0;
+  let save := fun (p : V) => put p (lit 0x30) ids (put node (lit 0x38) p done);
+  let use := fun (p : V) => eq p z failed (save p);
+  let reserve := alloc (lit 0x40) use;
+  let update := eq meta z reserve (save meta);
+  eq ids old done update
+
+def VoPublish : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (put : V -> V -> V -> R -> R) (alloc : V -> (V -> R) -> R)
+    (node meta old ids : V) (done failed : R)
+    (P : R -> Prop) (E : V -> V -> Prop) (Own : V -> Prop)
+    (test : forall (x y : V) (yes no : R),
+      (E x y -> P yes) -> (Not (E x y) -> P no) -> P (eq x y yes no))
+    (same : E ids old -> P done) (stop : P failed)
+    (existing : Not (E meta (lit 0x0)) -> Own meta)
+    (reserve : forall (k : V -> R), E meta (lit 0x0) -> Not (E ids old) ->
+      (forall (p : V), (Not (E p (lit 0x0)) -> Own p) -> P (k p)) -> P (alloc (lit 0x40) k))
+    (write : forall (p : V), Own p -> Not (E ids old) ->
+      P (put p (lit 0x30) ids (put node (lit 0x38) p done))),
+  P (voPublish V R lit eq put alloc node meta old ids done failed)
+
+theorem VoPublishChecked : VoPublish := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (put : V -> V -> V -> R -> R) (alloc : V -> (V -> R) -> R)
+    (node meta old ids : V) (done failed : R)
+    (P : R -> Prop) (E : V -> V -> Prop) (Own : V -> Prop)
+    (test : forall (x y : V) (yes no : R),
+      (E x y -> P yes) -> (Not (E x y) -> P no) -> P (eq x y yes no))
+    (same : E ids old -> P done) (stop : P failed)
+    (existing : Not (E meta (lit 0x0)) -> Own meta)
+    (reserve : forall (k : V -> R), E meta (lit 0x0) -> Not (E ids old) ->
+      (forall (p : V), (Not (E p (lit 0x0)) -> Own p) -> P (k p)) -> P (alloc (lit 0x40) k))
+    (write : forall (p : V), Own p -> Not (E ids old) ->
+      P (put p (lit 0x30) ids (put node (lit 0x38) p done))) =>
+  let z := lit 0x0;
+  let save := fun (p : V) => put p (lit 0x30) ids (put node (lit 0x38) p done);
+  let use := fun (p : V) => eq p z failed (save p);
+  let fresh := alloc (lit 0x40) use;
+  let update := eq meta z fresh (save meta);
+  test ids old done update same (fun (change : Not (E ids old)) =>
+    test meta z fresh (save meta)
+      (fun (absent : E meta z) => reserve use absent change
+        (fun (p : V) (own : Not (E p z) -> Own p) => test p z failed (save p)
+          (fun (oom : E p z) => stop) (fun (ok : Not (E p z)) => write p (own ok) change)))
+      (fun (present : Not (E meta z)) => write meta (existing present) change))
+
+def VoStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kind : V -> V -> (V -> R) -> R)
+    (at name : V -> (V -> R) -> R) (identity : (V -> R) -> R)
+    (alloc len : V -> (V -> R) -> R) (source : (V -> R) -> R)
+    (path : V -> V -> (V -> R) -> R) (choose : V -> V -> V -> V -> V -> R)
+    (live state node uid gid : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let skip := ret one;
+  let reject := ret (lit 0xffffffffffffffa1);
+  let apply := choose node uid gid;
+  let prior := fun (p : V) => read64 p (lit 0x30) (apply p);
+  let single := fun (p : V) => read64 p (lit 0x38) (fun (count : V) => eq count z (prior p) reject);
+  let ordinary := fun (p : V) => read64 p z (fun (tag : V) => eq tag z (single p) reject);
+  let inspect := read64 node (lit 0x38) (fun (p : V) => eq p z (apply p z) (ordinary p));
+  let shaped := read64 node (lit 0x20) (fun (mode : V) => read64 node (lit 0x10) (fun (size : V) =>
+    kind mode size (fun (valid : V) => eq valid one inspect reject)));
+  let unique := read64 node (lit 0x18) (fun (cap : V) => eq cap (lit 0xfffffffffffffffe) reject shaped);
+  let check := fun (q n : V) => voRoot V R lit eq read64 identity q
+    (lt (lit 0x108) n reject unique) (ret (lit 0xffffffffffffffff)) (ret (lit 0xfffffffffffffffb));
+  let child := fun (q : V) => voInode V R lit eq lt sat read64 at name len path state node (check q) skip;
+  voMount V R lit eq plus read64 source node live child skip
+
+def VoChoose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kind : V -> V -> (V -> R) -> R)
+    (at name : V -> (V -> R) -> R) (identity : (V -> R) -> R)
+    (alloc len : V -> (V -> R) -> R) (source : (V -> R) -> R)
+    (path : V -> V -> (V -> R) -> R) (choose : V -> V -> V -> V -> V -> R)
+    (live state node uid gid meta old : V) : R :=
+  voMerge V R lit eq band bor shl shr uid gid old (fun (ids : V) =>
+    voPublish V R lit eq write64 alloc node meta old ids (ret (lit 0x0)) (ret (lit 0xfffffffffffffff4)))
