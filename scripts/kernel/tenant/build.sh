@@ -16,13 +16,14 @@ cp "$here"/Tenant*.form "$here/quote.awk" "$work/src/"
 cp "$here"/../machine/{*.form,*.awk,check.sh} "$work/q/machine/"
 cd "$work/src"
 fail() { echo "Form tenant: $*" >&2; exit 1; }
-profile=dd49cf64c0a65c0fba0817706c83aea4a37315aaed3f5c95ccb5bf46502e6283
+profile=c0edc883e40193fcc69008766ba3d1d3de4a6ab1f973b9da5d35cb2dcc819260
+contract=63e81aeb92dbbfcc3614e21ca2ac6570d03ca8513461c79508c2a6f25ed11fb1
 # The byte pin is additional, not an alternative to semantic checking.
 image=91797924e0369f1950171e9ac7bae626938c270e790af110b91a6bb0278658a5
 check_inputs() {
     local compiler proof adapter file gate
     gate=$(sha256sum -- "$root/scripts/kernel/check-model.sh")
-    [[ $gate == 3c8e3524d9a7e593c85d7422bc3d0de90123263946fb260977cf70f3f0d2b1c7* ]] || fail 'missing or changed work evidence'
+    [[ $gate == 952e8fcd566e49d75670d1bb82d3f2277730357f635164c3806a3e0708a225f0* ]] || fail 'missing or changed work evidence'
     compiler=$(cd "$work" && sha256sum -- form)
     if ! cmp -s "$root/bootstrap/form.sha256" <(printf '%s\n' "$compiler") &&
        ! cmp -s "$root/bootstrap/form.sha256" <(printf '%s\n' "${compiler%% *}"); then
@@ -30,7 +31,7 @@ check_inputs() {
     fi
     cmp -s "$work/form" "$root/form" || fail 'compiler changed'
     proof=$(cd "$work/q/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-    [[ ${proof%% *} == 13106df151f0a519298e1513a4037468616c5300bc06504860f391dac1665ef9 ]] || fail 'machine evidence changed'
+    [[ ${proof%% *} == 33c0e388da5acd12fb9342facee4510fb557c8891746c38bd7b7d4aac4735d78 ]] || fail 'machine evidence changed'
     [[ $(sha256sum -- TenantProfile.form) == "$profile  TenantProfile.form" ]] || fail 'unreviewed architecture'
     adapter=$(sha256sum -- TenantImage.form quote.awk | sha256sum)
     [[ ${adapter%% *} == 72d75184d1581f8266d4a313ac4c2d3c0e67fa02528dbf4cd25539394001c879 ]] || fail 'image witness changed'
@@ -42,21 +43,23 @@ check_inputs
 TMPDIR=$work bash "$root/scripts/kernel/check-model.sh" --preflight
 cp -- Tenant*.form ../q/
 modules=(TenantEntry TenantTransfer TenantRun)
+# The whole assembly set, ledger and proof log come from one admission.
+if ! ../form --assembly-set --architecture "2:$profile:$contract ${modules[*]}" TenantEntry.form .. >../Tenant.log 2>&1; then
+    tail -8 ../Tenant.log >&2
+    fail 'tenant profile rejected'
+fi
+sed -n '/^target=x86-64-system /,$p' ../Tenant.log >../form-tenant.work
+[[ -s ../form-tenant.work ]] || fail 'missing tenant work report'
 for mod in "${modules[@]}"; do
-    if ! ../form --architecture "2:$profile ${modules[*]}" --assembly "$mod.form" "../$mod.s" >"../$mod.log"; then
-        tail -8 "../$mod.log" >&2
-        fail "$mod rejected"
-    fi
     as --64 -o "../$mod.o" "../$mod.s"
     # The independent quotation adapter consumes bare system directives.
     sed 's/^system implements TenantProfile$/system/' "$mod.form" >"../q/$mod.form"
 done
-../form --cost --architecture "2:$profile ${modules[*]}" TenantEntry.form >../form-tenant.work
 # Every named contract in the frozen profile needs a receipt from its root.
 awk '$1=="module" {m=$2} $1=="law" {print m,"ArchLaw_"$2}
     $1=="flow" {print m,"ArchFlow_"$2} $1=="cut" {print m,"ArchFlow_"$2"_"$3}' TenantProfile.form >../required
 while read -r mod claim; do
-    grep -Fxq "checked $claim by term" "../$mod.log" || fail "missing $claim"
+    grep -Fxq "checked $claim by term" ../Tenant.log || fail "missing $claim"
 done <../required
 (
     cd "$work"

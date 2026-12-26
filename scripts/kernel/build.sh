@@ -30,16 +30,16 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == 13106df151f0a519298e1513a4037468616c5300bc06504860f391dac1665ef9 ]] || {
+  [[ ${evidence%% *} == 33c0e388da5acd12fb9342facee4510fb557c8891746c38bd7b7d4aac4735d78 ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
   # Pin the entire work gate, including the models and all its adapters.
   work=$(sha256sum -- "$src/check-model.sh")
-  [[ $work == 3c8e3524d9a7e593c85d7422bc3d0de90123263946fb260977cf70f3f0d2b1c7* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
+  [[ $work == 952e8fcd566e49d75670d1bb82d3f2277730357f635164c3806a3e0708a225f0* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
   # Seal the launcher's exact proof closure as well as the publisher.
   # Independent roots must see the very same guest and host plans.
   if ! launcher=$(sha256sum -- scripts/kernel/tenant/{launcher.sh,launcher.sha256} | sha256sum) ||
-     [[ ${launcher%% *} != 929d82766fdc99f0c527feef59c639dc45a7881ff1dcd3691bb00e6ff3883206 ]] ||
+     [[ ${launcher%% *} != 8ff8c783a3e0c366dea77651c5d364b6d007061df25a0480bbbe793acae58426 ]] ||
      ! sha256sum --strict --check --status scripts/kernel/tenant/launcher.sha256; then
     echo 'Form Kernel: missing or changed launcher evidence' >&2; exit 1
   fi
@@ -53,7 +53,7 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != 92bcfc87f8ad173408d79217e4b39e4ae481b17057a99b33b725fe789ec4fefc ]]; then
+     [[ ${adapters%% *} != 76ec5ea14b31e900a4d508fbd1f029c84b0d9da57785d8968953b4c3d09c3483 ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
   # Seal the live page declarations and the installed access proof together.

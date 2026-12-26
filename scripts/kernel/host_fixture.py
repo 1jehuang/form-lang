@@ -2,7 +2,7 @@
 import hashlib
 import subprocess
 
-from raw_footprint import stage_banks
+from raw_footprint import bank_key, stage_banks
 
 
 def stage_host(directory):
@@ -17,7 +17,7 @@ def architecture(profile):
     # Mutations repin one closure, so derive the v2 identity on each invocation.
     data = profile.read_bytes()
     names = [line.split()[1] for line in data.decode().splitlines() if line.startswith('module ')]
-    return '2:' + hashlib.sha256(data).hexdigest() + ' ' + ' '.join(names)
+    return '2:' + hashlib.sha256(data).hexdigest() + ':' + bank_key() + ' ' + ' '.join(names)
 
 
 def syscall_assembly(form, directory):

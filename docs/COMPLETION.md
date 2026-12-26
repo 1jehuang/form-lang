@@ -34,6 +34,11 @@ and progress before comparing policies or optimizing an implementation.
 
 - [x] M5.1 Inventory generated contracts, linked bytes and assembly gaps (`873996e`, `583d9eb`, `0cfc9c9`).
 - [ ] M5.2 Expose architecture contracts in Form source with checked lowering.
+  - [x] [Independently approved system profiles](RESIDENT.md#what-the-builder-requires):
+    require an ordered peer set, checked behavior and a named law per module
+    for the supervisor, its builder and Binder, the paired launcher, tenant,
+    stock FIP and EFI entry. Repinning the sources cannot approve a new rule.
+    Coverage of a module is not completeness of the intended specification.
   - [x] [Program budgets](FORM-LANGUAGE.md#set-one-budget-for-different-paths):
     prove one five-component `Within` bound for all initial states and
     [every successful prefix](../FormLang/ProgramVisitBound.form). Recover
@@ -119,15 +124,19 @@ evidence, not an extension of the fixed resident witness to arbitrary programs.
 
 The [machine proofs](MACHINE-PROOFS.md) concern the supervisor `form-kernel.elf`,
 not the fixed service image `resident.elf`. The [full gate](../scripts/check-resident.sh)
-checks the linked translation. The Lean reference derives a stack bound
-from local recursion and write conditions. The full chain is not yet
-checked in Form. This does not establish scheduler
+checks the linked translation. Form derives a conditional stack bound on
+protected paths from the checked handoff. This does not establish scheduler
 correctness, process isolation or execution on raw hardware.
 
 Neither the single-vCPU model proofs nor these tests discharge the whole-machine
 requirements below.
 
 - [ ] M2.1 Verify deployed ELF loading, relocation, fetch and decode.
+  - [x] [Loaded stack accounting](MACHINE-PROOFS.md#paying-for-nested-calls):
+    connect the actual entry book to the stack and price proofs in the final
+    application, deriving the bound at each granted step under the local
+    dispatch, ownership, arithmetic, memory and ranking premises. Showing that
+    every real reachable transition meets those premises remains open.
   - [x] [Supervisor translation validation](RESIDENT.md#verify-the-linked-supervisor):
     check all ordinary bodies and calls against the link in the development gate,
     enforce the pin in the host build and check dynamic fetch for the print path.

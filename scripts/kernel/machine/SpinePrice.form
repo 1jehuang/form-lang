@@ -1,0 +1,56 @@
+import SpineHandoff
+import SpineRun
+import VoyageFixed
+import VoyageKernel
+
+# The only extra inputs are the word algebra, the address of the top,
+# the owner at the entry, and a local check for each granted instruction.
+def SPSafe (p : ZNode) (W M : Type1) (e : XEnv W M XTest)
+    (byte : M -> W -> XByte) (win : W -> Prop) (image : M) (run : LDrive W M) (mid : XState W M) : Prop :=
+  forall (loc : XCount -> W) (tag : SPOwner W M), SPMachine W M e loc ->
+    ZEq W (hTop W M e) (loc xNone) ->
+    (forall (ram : M), tag p xNone zCredit (iSaved W M e ram) (kLit W M e (zPC p))) ->
+    SPGuard W M e loc tag byte win image run mid ->
+      SPThrough W M e loc tag byte win image run mid
+
+theorem spPaid (site code start : XTape) (p : ZNode) (root : ZHandoff p site code cReturn)
+    (main : ZEntry p hbStart xArg1 haStart fEnter1) (from : FPName (zPC p) start)
+    (W M : Type1) (e : XEnv W M XTest) (byte : M -> W -> XByte) (win : W -> Prop) (image : M) (run : LDrive W M) (mid : XState W M)
+    (arg : W) (m : M) (init : IFrom W M e (FKeep W M byte win image) arg (kLit W M e start) mid m)
+    (protect : RFProtected W M run byte win image e mid) : SPSafe p W M e byte win image run mid :=
+  fun (loc : XCount -> W) (tag : SPOwner W M) (world : SPMachine W M e loc)
+      (top : ZEq W (hTop W M e) (loc xNone)) (label : forall (ram : M), tag p xNone zCredit (iSaved W M e ram) (kLit W M e (zPC p)))
+      (guard : SPGuard W M e loc tag byte win image run mid) =>
+    world (SPThrough W M e loc tag byte win image run mid)
+      (fun (down : ZDown W M e loc) (up : ZUp W M e loc) (sub : ZSubtract W M e loc)
+      (zero : forall (x : W), ZEq W x (kSub W M e x (kLit W M e xZero))) (plus : ZPlusPC W M e)
+      (read : ZReadsBack W M e) (near : ZNeighbor W M e) (lower : ZLower W M e)
+      (push : SPPush W M e loc) (homes : SPHomes W M e loc) =>
+        let state := spHandoff site code start p root main from W M e loc tag label down top read
+          (FKeep W M byte win image) arg mid m init;
+        spRun W M e loc tag byte win image run mid world state protect guard)
+
+# Project a checked kernel invocation to its very own physical startup,
+# charged greeting, persistent window and all-prefix stack contract.
+# There is no extra parameter for a run, a second image or a safe initial RAM.
+def SPConnected (start : XTape) (p : ZNode) : Prop :=
+  forall (scope : MRScope) (cost : FPMeter) (watch : SMScope),
+  forall (W M : Type1) (e : XEnv W M XTest) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (bus : LDrive W M)
+    (arg : W) (s : XState W M),
+  let addr := kLit W M e;
+  let rip := fun (m : M) (pc : W) (b : XTape) => xRip W M XTest (env m pc b);
+  let run := dDrive W M addr rows raw port r byte inc win image env bus;
+  let cpu := kMachine W M port; let early := cFetch W M e byte inc;
+  let keep := FKeep W M byte win image;
+  VOKernel scope VOPersist cost watch W M e rows raw port r byte inc win image env bus arg start s ->
+  (forall (Z : Prop), (forall (mid : XState W M) (prefix : XVisits W) (u : M),
+    let z := iPc W M e rip u; let t := iScan W M e u; let h := iTrace W addr start;
+    KPhysical W M cpu early s mid prefix -> IFrom W M e keep arg (addr start) mid u ->
+    LPath W M run e xId mid z xDrop t h -> cost W M e run mid z xDrop t h -> watch W M e run mid ->
+    RFProtected W M run byte win image e mid -> SPSafe p W M e byte win image run mid -> Z) -> Z)
+
+def SPPrice (site code start : XTape) : Prop :=
+  forall (P : Prop), (forall (p : ZNode), ZHandoff p site code cReturn ->
+    ZEntry p hbStart xArg1 haStart fEnter1 -> FPName (zPC p) start -> SPConnected start p -> P) -> P

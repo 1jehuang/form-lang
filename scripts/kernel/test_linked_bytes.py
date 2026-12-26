@@ -253,7 +253,9 @@ class LinkedBytes(unittest.TestCase):
             return revised
 
         self.assertEqual(template, revised_profile())
-        self.assertEqual(arch.split()[0], '2:' + hashlib.sha256(profile.read_bytes()).hexdigest())
+        approved, = re.findall(r'^contract ([0-9a-f]{64})$', template, re.M)
+        self.assertTrue(template.endswith('contract ' + approved + '\n'))
+        self.assertEqual(arch.split()[0], '2:' + hashlib.sha256(profile.read_bytes()).hexdigest() + ':' + approved)
         checked, assembly = binder_baseline(os.getpid(), compiler, digest, arch, sources)
         for receipt in receipts:
             self.assertTrue(f'checked {receipt} by term' in checked, receipt)
@@ -262,7 +264,7 @@ class LinkedBytes(unittest.TestCase):
 
         def compile_binder():
             profile.write_text(revised_profile())
-            key = '2:' + hashlib.sha256(profile.read_bytes()).hexdigest()
+            key = '2:' + hashlib.sha256(profile.read_bytes()).hexdigest() + ':' + approved
             self.assertEqual(hashlib.sha256(compiler.read_bytes()).digest(), digest)
             return subprocess.run([compiler, '--assembly', '--architecture',
                                    key + ' ' + arch.split(' ', 1)[1], target + '.form', out],
@@ -2503,6 +2505,8 @@ int main(void) {
              'checked s x t run matched P', 'byPassing'),
             ('BindLineStep', 'BindSubmitFlow', 'in_file (lit bvZero) v_line5',
              'in_file (lit bvZero) in_line', 'byLineLaw'),
+            ('BindReviewLaw', 'BindReviewFlow', 'use_bnsSubmit at_brvTranslate',
+             'use_bnsSubmit at_brvOutputs', 'brReview'),
             ('BindReviewLaw', 'BindReviewFlow', 'use_bnsSubmit at_brvHost',
              'use_bnsSubmit at_brvJournal', 'brReview')])
 
@@ -2538,7 +2542,9 @@ int main(void) {
         profile = (CHECK.parent / 'LinkProfile.form').read_bytes()
         arch, = re.findall(r"^    architecture='(2:[^']+)'$", CHECK.read_text(), re.M)
         pin, *linked = arch.split()
-        self.assertEqual(pin, '2:' + hashlib.sha256(profile).hexdigest())
+        approved, = re.findall(rb'^contract ([0-9a-f]{64})$', profile, re.M)
+        self.assertTrue(profile.endswith(b'contract ' + approved + b'\n'))
+        self.assertEqual(pin, '2:' + hashlib.sha256(profile).hexdigest() + ':' + approved.decode())
         rows = [line.split() for line in profile.decode().splitlines()]
         self.assertEqual(linked, [row[1] for row in rows if row[:1] == ['module']])
         self.assertEqual([row for row in rows if row[:1] == ['trust']],
@@ -2648,6 +2654,27 @@ int main(void) {
                                       ('diClose', 'DIClause'), ('frPhysicalJob', 'FRPhysical'),
                                       ('fmPhysicalJob', 'FMPhysical'),
                                       ('fnPhysicalJob', 'FNPhysical'), ('fjInstalled', 'FJDevice')])
+
+    def test_review_sources(self):
+        # A host check alone can elaborate holes and skip UTF-8 comments.
+        # The independent Binder reconstructs complete terms from an ASCII
+        # closure. Catch those differences before the full image replay.
+        pending = list(CHECK.parent.glob('Recheck*.form'))
+        self.assertTrue(pending)
+        seen = set()
+        while pending:
+            path = pending.pop()
+            if path in seen:
+                continue
+            seen.add(path)
+            data = path.read_bytes()
+            self.assertNotRegex(data, rb'[^\t\n -~]', path.name)
+            text = re.sub(rb'#.*', b'', data)
+            self.assertNotRegex(text, rb'\b_\b', path.name)
+            for name in re.findall(rb'^import (\w+)$', text, re.M):
+                pending.append(CHECK.parent / (name.decode() + '.form'))
+        for name in ('BindAssemblyFlow', 'BindRatesFlow', 'BindContextFlow'):
+            self.assertIn(CHECK.parent / (name + '.form'), seen)
 
     def test_all_loads(self):
         self.check_mutations([
@@ -4151,8 +4178,22 @@ os.execv(form, args)
              'boundMirrorFull) boundMirrorFull', 'bpLift'),
             ('Grant17', 'LivePrint', 'ldHeader ldConstants (xJoin rawText body)',
              'ldConstants ldHeader (xJoin rawText body)', 'bpPrint'),
-            ('Grant19', 'Grant19', 'FPRepeat fpCost elfBootTarget',
-             'FPRepeat fpCost elfBootReturn', 'give19'),
+            # Wrong target in each concrete provider. Rewriting an index
+            # under the outer Church pair alone exhausts normalization;
+            # that is not a refutation. Also challenge the generated
+            # grant itself by dropping the stack half of the interface.
+            ('Grant19', 'LivePrice', 'FPRepeat fpCost elfBootTarget',
+             'FPRepeat fpCost elfBootReturn', 'bpPrice'),
+            ('Grant19', 'LiveSpine', 'spPrice elfBootSite elfBootCall elfBootTarget book',
+             'spPrice elfBootSite elfBootCall edgePC book', 'bpPaid'),
+            ('Grant19', 'Grant19',
+             'XPairP (FPRepeat fpCost elfBootTarget) (SPPrice elfBootSite elfBootCall elfBootTarget)',
+             'FPRepeat fpCost elfBootTarget', 'give19'),
+            ('Grant19', 'Grant19', ' := bpPaid', ' := bpPrice', 'give19'),
+            ('Grant19', 'LiveSpine', 'spPrice elfBootSite elfBootCall',
+             'spPrice elfBootCall elfBootSite', 'bpPaid'),
+            ('Resident', 'LiveProof', 'BPBook -> BPPaid',
+             'BPBook -> FPRepeat fpCost elfBootTarget', 'physicalExecution'),
             ('Grant21', 'LivePorts', 'wiredPorts rows elfBootTarget',
              'wiredPorts rows edgePC', 'bpPorts'),
         ])

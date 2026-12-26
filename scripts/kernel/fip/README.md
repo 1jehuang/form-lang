@@ -157,6 +157,29 @@ They cannot collide with commands or other programs. Inside compatibility
 mode the static `/bin/fip` uses the **canonical** slot names `stage`,
 `first`, `keys`, `call counter` for the installed implementations.
 
+### What the build approves
+
+[build.sh](build.sh) pins both the SHA-256 of the complete stock profile
+and the expected architecture contract. For a stock build, `admit.awk`
+requires the exact final `contract` line, with nothing after it. `link.sh`
+passes both pins and the ordered module list to Form's `--assembly-set`.
+Updating the profile digest alone cannot approve a different contract.
+
+For an installation with replacements, the build keeps an intact stock
+snapshot. It removes the footer **only from the working profile**, checks
+each package snapshot against the operator's digest and replaces just the
+corresponding module stanza with the reviewed four lines. The policy rejects
+a contract footer in this composition. Form checks the full stock group
+(including the outgoing actors) against both pins, then checks the composed
+group against its own profile digest without claiming the stock contract.
+Both runs use the same compiler and ordered module list. Before assembling
+each unselected module, the linker requires its `.s` file to match the stock
+output byte for byte. This compares assembly, not addresses after linking.
+
+The operator must obtain the digest from a trusted review. It identifies
+package bytes, not their author or behavior. The build scripts and their
+embedded approvals are trusted inputs, not an independent signing service.
+
 ### Write a package
 
 Copy [initial](initial/) (Stage), [redact](redact/) (Tool), or

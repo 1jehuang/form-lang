@@ -1,0 +1,47 @@
+import SpineUnwind
+import SpineTuple
+
+def SPBound (W M : Type1) (loc : XCount -> W) (s : XState W M) : Prop :=
+  forall (Q : Prop), (DStopped W M s -> Q) ->
+    (forall (u : XCount) (m : M) (bp pc : W), ZNum u -> ZAllow u -> ZHead W M m bp (loc u) pc s -> Q) -> Q
+
+theorem spBound (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M) (s : XState W M)
+    (state : SPState W M e loc tag s) : SPBound W M loc s :=
+  fun (Q : Prop) (stop : DStopped W M s -> Q)
+      (use : forall (u : XCount) (m : M) (bp pc : W), ZNum u -> ZAllow u -> ZHead W M m bp (loc u) pc s -> Q) =>
+    state Q stop
+      (fun (m : M) (bp pc : W) => use xNone m bp pc zEmpty zNLimit)
+      (fun (p : ZNode) (u r : XCount) (old ret : W) (older : M -> Prop) (m : M)
+          (chain : SPChain W M e loc tag p u r old ret older) (owned : tag p u r m (kLit W M e (zPC p))) (prior : older m)
+          (link : ZValue W M e (loc (xMore u)) ret m) (head : ZHead W M m old (loc (xMore u)) (kLit W M e (zPC p)) s) =>
+        spFacts W M e loc tag p u r old ret older chain Q
+          (fun (c : SPChain W M e loc tag p u r old ret older) (path : ZPath W M e p u r)
+              (room : ZRoom (zFee p)) (keep : SPCarries W M e loc u older) (back : SPBack W M e loc tag u old ret older) =>
+            use (xMore u) m old (kLit W M e (zPC p)) (zAdd u (spNumber W M e loc p u r path))
+              (zPush u r (zFee p) (zPaid W M e p u r path) room) head))
+      (fun (p : ZNode) (u r : XCount) (old ret : W) (older : M -> Prop)
+          (m : M) (pc : W) (h : XTape) (i start : XStep) (mask : FMask)
+          (chain : SPChain W M e loc tag p u r old ret older) (owned : tag p u r m pc) (entry : ZEntry p h i start mask)
+          (record : SPRecord W M e loc u old ret older m) (head : ZHead W M m (loc (zBaseAt u)) (loc (zBottom p u)) pc s) =>
+        spFacts W M e loc tag p u r old ret older chain Q
+          (fun (c : SPChain W M e loc tag p u r old ret older) (path : ZPath W M e p u r)
+              (room : ZRoom (zFee p)) (keep : SPCarries W M e loc u older) (back : SPBack W M e loc tag u old ret older) =>
+            let floor := zBottom p u;
+            let budget := zEntryOpen p h i start mask entry u r (zPaid W M e p u r path);
+            budget Q (fun (num : ZNum floor) (ticket : ZNum r) (body : ZNum (zBody p)) (fit : ZFit floor r (zBody p)) =>
+              use floor m (loc (zBaseAt u)) pc num (zWithin floor r (zBody p) budget) head)))
+
+def SPExcludes (W M : Type1) (loc : XCount -> W) (s : XState W M) : Prop :=
+  (forall (j : XCount), ZNum j -> ZAllow j -> ZEq W (loc j) (loc (xMore zLimit)) -> LFalse) ->
+    forall (m : M) (bp pc : W), ZHead W M m bp (loc (xMore zLimit)) pc s -> LFalse
+
+theorem spExcludes (W M : Type1) (loc : XCount -> W) (s : XState W M)
+    (ok : SPBound W M loc s) : SPExcludes W M loc s :=
+  fun (apart : forall (j : XCount), ZNum j -> ZAllow j -> ZEq W (loc j) (loc (xMore zLimit)) -> LFalse)
+      (m : M) (bp pc : W) (bad : ZHead W M m bp (loc (xMore zLimit)) pc s) =>
+    ok LFalse (fun (stop : DStopped W M s) => spFault W M s stop m bp (loc (xMore zLimit)) pc bad)
+      (fun (u : XCount) (n : M) (b p : W) (num : ZNum u) (cap : ZAllow u) (head : ZHead W M n b (loc u) p s) =>
+        apart u num cap (fun (P : W -> Prop) (at : P (loc u)) =>
+          let k := fun (a : M) (i j l : W) => xTest (P j);
+          bad k (fun (t : XTest) => xHolds t -> P (loc (xMore zLimit)))
+            (fun (h : P (loc (xMore zLimit))) => h) (head k xHolds at)))

@@ -18,6 +18,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+APPROVED, = re.findall(r'^contract=([0-9a-f]{64})$', (HERE / 'launcher.sh').read_text(), re.M)
 IMAGES = ('form-kernel', 'form-kernel.elf', 'seal', 'pack')
 
 
@@ -77,7 +78,8 @@ def repin(directory):
         new = closure(directory, module)
         if old != new:
             change(profile, f'module {module} {old}', f'module {module} {new}')
-    return '2:' + hashlib.sha256(profile.read_bytes()).hexdigest() + ' ' + ' '.join(m for m, _ in modules)
+    return '2:' + hashlib.sha256(profile.read_bytes()).hexdigest() + ':' + APPROVED + ' ' + ' '.join(
+        m for m, _ in modules)
 
 
 class Admission(unittest.TestCase):
@@ -105,6 +107,7 @@ class Admission(unittest.TestCase):
         profile = (self.src / "BanksProfile.form").read_text()
         modules = re.findall(r"^module (\w+) ([a-f0-9]+)$", profile, re.M)
         self.assertEqual(len(modules), 46)
+        self.assertTrue(profile.endswith('contract ' + APPROVED + '\n'))
         for name, digest in modules:
             self.assertEqual(closure(self.src, name), digest, name)
 
@@ -132,7 +135,7 @@ class Admission(unittest.TestCase):
         for path in (host / 'BankMailbox.form', host / 'BankSwapTrace.form', host / 'BankClean.form', kernel / 'HandoffContext.form',
                      host / 'BankService.form', host / 'BankServiceData.form', host / 'BankServicePump.form',
                      host / 'BankServiceQuantum.form', host / 'LaunchTimer.form', host / 'BankQuantum.form',
-                     host / 'BankNeutral.form',
+                     host / 'BankNeutral.form', host / 'LaunchCheckRun.form',
                      host / 'BankConfined.form', host / 'BankWords.form',
                      host / 'BankMapped.form', host / 'BankPlaced.form',
                      host / 'bank-quote.awk', host / 'launcher.sh', host / 'launcher.sha256'):
@@ -206,6 +209,21 @@ class Admission(unittest.TestCase):
                     'wrong.s', bad='declaration ' + law + ' failed type checking')
                 self.assertFalse((src / 'wrong.s').exists())
 
+    def reject_rewritten_contract(self, src, module):
+        # The old approval must reject even a consistent implementation,
+        # plan and proof. Never adopt the proposed replacement key.
+        sealed = repin(src)
+        run(src, self.compiler, '--check', '--architecture', sealed, module,
+            bad='architecture contract differs; computed SHA256:')
+        # Isolate the *additional* service or two-run obligation in this
+        # disposable fixture. Ordinary V2 without the deployment seal must
+        # still accept the local proof. No assembly is emitted or installed.
+        profile = src / 'BanksProfile.form'
+        change(profile, 'contract ' + APPROVED + '\n', '')
+        ordinary = '2:' + hashlib.sha256(profile.read_bytes()).hexdigest()
+        run(src, self.compiler, '--check', '--architecture',
+            ordinary + ' ' + sealed.split(' ', 1)[1], module)
+
     def test_service_composition(self):
         # Change all three layers together. Old architecture laws still
         # check after repinning. The independent service proof must not.
@@ -218,7 +236,7 @@ class Admission(unittest.TestCase):
             old = 'pump z (fun (a : V) => pump one'
             self.assertEqual(text.count(old), count)
             path.write_text(text.replace(old, 'pump one (fun (a : V) => pump z'))
-        run(src, self.compiler, '--check', '--architecture', repin(src), 'BankIO.form')
+        self.reject_rewritten_contract(src, 'BankIO.form')
         run(src, self.compiler, '--check', 'BankServiceBurst.form',
             bad='declaration bsBurstCoupled failed type checking')
 
@@ -232,7 +250,7 @@ class Admission(unittest.TestCase):
             text = path.read_text()
             self.assertEqual(text.count('0x4b000'), count)
             path.write_text(text.replace('0x4b000', '0x4afff'))
-        run(src, self.compiler, '--check', '--architecture', repin(src), 'BankClean.form')
+        self.reject_rewritten_contract(src, 'BankClean.form')
         run(src, self.compiler, '--check', 'BankNeutral.form',
             bad='declaration bnExactRebuild failed type checking')
 

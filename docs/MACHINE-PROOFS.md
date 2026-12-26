@@ -687,6 +687,33 @@ uses the saved words to execute the return and restore the caller.
 [Preservation](../scripts/kernel/machine/StackMemory.form) requires stores
 not to overlap the live records.
 
+The [stack invariant](../scripts/kernel/machine/SpineState.form) follows
+the physical stack across calls. A pending prologue already owns a return
+word. An active frame owns a saved BP and return address, together with
+an assertion about all suspended callers' words. An ordinary write has
+to [preserve those words](../scripts/kernel/machine/SpineWrites.form).
+A return reads the saved words out of the **current** RAM. A port may
+use a service summary; an ordinary instruction cannot. From these local
+rules Form derives the ancestry and remaining credit. Neither a caller
+list nor a depth bound is an input to the step proof.
+
+[Grant19](../scripts/kernel/machine/LiveSpine.form) takes the book from
+Grant22. It supplies both the repeatable price and the [stack theorem](../scripts/kernel/machine/SpineCertified.form)
+at that very call site, call encoding and target to
+[physicalExecution](../scripts/kernel/machine/LiveProof.form). The latter
+exports both conjuncts in `BPVerified`. On the boot witness of
+`VOKernel scope VOPersist`, [spRun](../scripts/kernel/machine/SpineRun.form)
+marks each source and the endpoint of **every finite granted path from the
+handoff**, including the empty path. The mark includes the protected window
+and [SPBound](../scripts/kernel/machine/SpineBound.form): stopped, or a
+located SP at a permitted offset. The next offset (394 words) is excluded
+if its address does not alias a permitted offset.
+
+This is a conditional theorem. [SPGuard](../scripts/kernel/machine/SpineRun.form)
+requires a [local classification](../scripts/kernel/machine/SpineStep.form)
+for each actual permitted offer, with ownership, rank, memory and service
+obligations. It does not assume the desired global bound. Conversely the
+theorem does not prove every CPU transition satisfies that classification.
 These statements require the indicated runtime rank tests, a writable
 stack bank, correct word and address operations, load/store laws and live
 state and fetch premises. The prices for assembly services are reservations,
@@ -939,8 +966,15 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-257 `law` proofs, including properties of **those same definitions**.
-Changing a plan to agree with a new procedure does not bypass its law.
+320 `law` proofs across 96 modules, including properties of **those same
+definitions**. Each module has a required law. Examples include bounds on
+row reads, singleton dispatch, terminator handling and ordering of evidence
+writes. Most are local implications under the stated primitive and
+continuation rules, not proofs of termination. The publisher replays the
+required proof sources, not just the compiler's acceptance messages.
+[check.sh](../scripts/kernel/machine/check.sh) also requires the independent
+architecture key: changing a plan and proving a new rule for the altered
+procedure cannot authorize a new Binder by refreshing source hashes alone.
 
 The key result is conditional **soundness of acceptance**. A “paid” source
 is an explicit proof job with a [receipt](../scripts/kernel/machine/BindJobEvidence.form)

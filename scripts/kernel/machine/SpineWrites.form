@@ -1,0 +1,34 @@
+import SpineShape
+import StackPhysical
+
+def SPShield (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W)
+    (u : XCount) (ok : FPermit W) : Prop :=
+  forall (j : XCount), ZNum j -> ZLe j u -> ZProtects W M e ok (loc j)
+
+theorem spWrites (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W)
+    (u : XCount) (ok : FPermit W) (safe : SPShield W M e loc u ok) (choice : FChoice W M e)
+    (a b : XTape) (i o p : XStep) (g : FMask) (row : DReady a b i o p g)
+    (m result : M) (bp sp pc n bp2 sp2 pc2 : W) (s : XState W M)
+    (src : ZTuple W M m bp sp pc s) (paid : g W M e ok m bp sp)
+    (out : ZHead W M result bp2 sp2 pc2 (xRun W M n e p s)) : SPPast W M e loc u m result :=
+  let keep := SPPast W M e loc u m;
+  let plan := row (FPlan p g) (fun (r : LReady a b i o p g) (views : XPairP (DView i) (DView o)) =>
+    r (FPlan p g) (fun (fr : FReady a b i o p g) (mask : LMask g) =>
+      fr (FPlan p g) (fun (bytes : XReady a b i o p) (proof : FPlan p g) => proof)));
+  let run := src (fun (t : XState W M) => FOutcome W M e m bp sp keep (xRun W M n e p t))
+    (fun (ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+      plan W M e ok keep
+        (fun (w : XByte) (old : M) (addr v : W) (held : keep old) (permit : ok w addr)
+          (j : XCount) (num : ZNum j) (le : ZLe j u) =>
+          held j num le (fun (x : W) => ZValue W M e (loc j) x (xWr W M XTest e w old addr v))
+            (safe j num le w addr permit old v)) choice
+        m bp sp n ax di si dx cx r8 r9 cf zf
+        (fun (j : XCount) (num : ZNum j) (le : ZLe j u) (P : W -> Prop)
+          (h : P (kLoad W M e m (loc j))) => h) paid);
+  run (fun (t : XState W M) => ZHead W M result bp2 sp2 pc2 t -> keep result)
+    (fun (mem : M) (d h l ax di si dx cx r8 r9 : W) (cf zf : XBit) (held : keep mem)
+      (head : ZHead W M result bp2 sp2 pc2 (xState W M mem d h l ax di si dx cx r8 r9 cf zf)) =>
+      head (fun (q : M) (x y z : W) => xTest (keep q -> keep result)) xHolds (fun (h0 : keep result) => h0) held)
+    (fun (head : ZHead W M result bp2 sp2 pc2 (fFault W M e m bp sp)) =>
+      fNoPC W M e m bp sp result pc2
+        (zLocated W M (fFault W M e m bp sp) result bp2 sp2 pc2 head) (keep result)) out

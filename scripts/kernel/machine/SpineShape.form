@@ -1,0 +1,42 @@
+import StackSafety
+import StackLayout
+import StackSave
+import LimitSafe
+
+# A block can use a different RIP environment and can forget volatile
+# registers. These are the four observables shared with its stack action.
+def SPAct (W M : Type1) (a b : XState W M) : Prop :=
+  forall (k : M -> W -> W -> W -> XTest), XTestEq (a (xHead W M k)) (b (xHead W M k))
+
+theorem spAct (W M : Type1) (a b : XState W M) (same : SPAct W M a b)
+    (m : M) (bp sp pc : W) (before : ZHead W M m bp sp pc a) : ZHead W M m bp sp pc b :=
+  fun (k : M -> W -> W -> W -> XTest) (P : XTest -> Prop) (h : P (k m bp sp pc)) =>
+    same k P (before k P h)
+
+# Preserve every older word, not just the return address of the current
+# procedure. Index zero is the aligned handoff pointer above the first push.
+def SPPast (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W)
+    (u : XCount) (m n : M) : Prop :=
+  forall (j : XCount), ZNum j -> ZLe j u ->
+    ZValue W M e (loc j) (kLoad W M e m (loc j)) n
+
+# Frame layout laws. No premise about the depth of a running program.
+# Arithmetic non-aliasing concerns older cells only; it is not a grant
+# to write any local address. Prologue permissions use the actual mask.
+def SPPush (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) : Prop :=
+  forall (u j : XCount), ZNum u -> ZAllow (xMore u) -> ZNum j -> ZLe j u ->
+    ZApart W M e (loc (xMore u)) (loc j)
+
+def SPHomes (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) : Prop :=
+  forall (u j : XCount), ZNum u -> ZAllow (zBaseAt u) -> ZNum j -> ZLe j u ->
+    forall (off : XByte), ZLocal off ->
+      ZApart W M e (zHomeAddress W M e (loc (xMore u)) off) (loc j)
+
+# A suspended chain observes memory only through the older portion.
+def SPCarries (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W)
+    (u : XCount) (older : M -> Prop) : Prop :=
+  forall (m n : M), SPPast W M e loc u m n -> older m -> older n
+
+def SPRecord (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W)
+    (u : XCount) (old ret : W) (older : M -> Prop) (m : M) : Prop :=
+  forall (P : Prop), (ZSaved W M e (loc (zBaseAt u)) (loc (xMore u)) old ret m -> older m -> P) -> P

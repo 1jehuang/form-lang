@@ -134,6 +134,20 @@ class Loader(unittest.TestCase):
             guest_build.run(self.work, 'bash', 'q/machine/check.sh', self.root / 'form',
                             'linux', self.work / 'bad.elf', ','.join(efi.MODULES))
 
+    def test_snapshot_stamp(self):
+        cmd = ('bash', 'scripts/kernel/fip/form-os.sh', '--sources')
+        expected = guest_build.run(guest_build.ROOT, *cmd)
+        self.assertEqual(guest_build.run(self.root, *cmd), expected)
+        seed = self.root / 'bootstrap/native.elf'
+        saved = seed.read_bytes()
+        try:
+            seed.unlink()
+            with self.assertRaises(RuntimeError):
+                guest_build.run(self.root, *cmd)
+        finally:
+            seed.write_bytes(saved)
+        self.assertEqual(guest_build.run(self.root, *cmd), expected)
+
     def test_missing_evidence(self):
         path = self.k / 'machine/QuoteSource.awk'
         saved = path.read_bytes()
@@ -592,12 +606,47 @@ class Loader(unittest.TestCase):
                 path.write_text(path.read_text().replace(old, new, 1))
                 profile = d / 'EfiProfile.form'
                 profile.write_text(profile.read_text().replace(pin, closure(d, name)))
-                arg = '2:' + efi.digest(profile.read_bytes()) + ' ' + ' '.join(efi.MODULES)
+                arg = f'2:{efi.digest(profile.read_bytes())}:{efi.APPROVAL} ' + ' '.join(efi.MODULES)
                 res = subprocess.run([self.root / 'form', '--assembly', '--architecture', arg,
                                       path, 'test.s'], cwd=d, capture_output=True, timeout=60)
                 self.assertNotEqual(res.returncode, 0)
                 self.assertFalse((d / 'test.s').exists())
                 self.assertIn(('ArchFlow_' + claim + ' failed').encode(), res.stderr + res.stdout)
+
+    def test_approval(self):
+        # A coordinated implementation, plan AND proof change can satisfy
+        # the local rule. It must not renew its own boot authorization.
+        with tempfile.TemporaryDirectory(dir=self.work) as tmp:
+            d = Path(tmp)
+            for mod in (*efi.MODULES, *efi.DEPS, 'EfiProfile'):
+                shutil.copy(self.k / (mod + '.form'), d)
+            profile = d / 'EfiProfile.form'
+            src, plan = d / 'DiskTop.form', d / 'DiskTopPlan.form'
+            saved = {path: path.read_bytes() for path in (profile, src, plan)}
+            old = closure(d, 'DiskTop')
+            self.assertEqual(src.read_text().count('if 12 < left'), 1)
+            self.assertEqual(plan.read_text().count('lt (lit 0xc)'), 4)
+            src.write_text(src.read_text().replace('if 12 < left', 'if 13 < left'))
+            plan.write_text(plan.read_text().replace('lt (lit 0xc)', 'lt (lit 0xd)'))
+            profile.write_text(profile.read_text().replace(old, closure(d, 'DiskTop')))
+            arg = f'2:{efi.digest(profile.read_bytes())}:{efi.APPROVAL} ' + ' '.join(efi.MODULES)
+            output = d / 'held.s'
+            output.write_bytes(b'previous output')
+            result = subprocess.run([self.root / 'form', '--assembly', '--architecture', arg,
+                                     src, output], cwd=d, capture_output=True, timeout=120)
+            self.assertGreater(result.returncode, 0)
+            self.assertIn(b'architecture contract differs; computed SHA256:', result.stderr + result.stdout)
+            self.assertEqual(output.read_bytes(), b'previous output')
+            # Only in this disposable fixture, prove the changed policy is
+            # internally consistent. Check only: never use it to emit code.
+            profile.write_text(profile.read_text().removesuffix(f'contract {efi.APPROVAL}\n'))
+            local = guest_build.run(d, self.root / 'form', '--check', src)
+            self.assertIn(b'checked ArchLaw_epvDiskTop by term', local.splitlines())
+            for path, data in saved.items():
+                path.write_bytes(data)
+            arg = f'2:{efi.PROFILE}:{efi.APPROVAL} ' + ' '.join(efi.MODULES)
+            guest_build.run(d, self.root / 'form', '--assembly', '--architecture', arg, src, output)
+            self.assertEqual(output.read_bytes(), (self.work / 'checked/DiskTop.s').read_bytes())
 
     def test_coordinated_stale_window(self):
         # The changed source and plan agree. Repin their closure so that
@@ -688,7 +737,7 @@ class Loader(unittest.TestCase):
                         text = text.replace(pin, current)
                 self.assertNotEqual(pins[module], closure(d, module))
                 profile.write_text(text)
-                arg = '2:' + efi.digest(profile.read_bytes()) + ' ' + ' '.join(efi.MODULES)
+                arg = f'2:{efi.digest(profile.read_bytes())}:{efi.APPROVAL} ' + ' '.join(efi.MODULES)
                 res = subprocess.run([self.root / 'form', '--assembly', '--architecture', arg,
                                       module + '.form', 'test.s'], cwd=d, capture_output=True, timeout=60)
                 self.assertNotEqual(res.returncode, 0)

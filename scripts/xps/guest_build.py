@@ -23,7 +23,11 @@ def snapshot(d):
     root.mkdir()
     # No copy of .lake, .git, arbitrary source trees, stale receipts, tool
     # output or local links. The builder authenticates its own inputs.
-    paths = [ROOT / p for p in ('form', 'bootstrap/form.sha256', 'bootstrap/host.txt')]
+    # The publisher stamps compiler sources and the bootstrap image as
+    # well as the executable. Never substitute an installed OS for this build.
+    paths = [ROOT / p for p in ('form', 'bootstrap/form.sha256', 'bootstrap/host.txt',
+                                'bootstrap/native.elf')]
+    paths.extend((ROOT / 'bootstrap').glob('*.form'))
     paths.extend((ROOT / 'FormLang').glob('*.form'))
     for src in ('scripts/kernel', 'scripts/kprint'):
         paths.extend(p for p in (ROOT / src).rglob('*') if p.suffix in

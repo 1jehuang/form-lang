@@ -769,6 +769,13 @@ def quote(path, data):
 BANKS = Path('scripts/kernel/tenant/BanksProfile.form')
 
 
+def bank_key():
+    # The external approval, not a value read from the candidate's footer.
+    text = (ROOT / BANKS.with_name('launcher.sh')).read_text()
+    key, = re.findall(r'^contract=([0-9a-f]{64})$', text, re.M)
+    return key
+
+
 def stage_banks(directory):
     paths = {}
     for line in (ROOT / BANKS.with_name('launcher.sha256')).read_text().splitlines():
@@ -787,7 +794,7 @@ def stage_banks(directory):
     modules = re.findall(r'^module (\w+) ', profile.decode(), re.M)
     raw = [paths[m + '.form'] for m in modules
            if re.search(rb'^machine ', (directory / (m + '.form')).read_bytes(), re.M)]
-    return raw, '2:' + hashlib.sha256(profile).hexdigest() + ' ' + ' '.join(modules)
+    return raw, '2:' + hashlib.sha256(profile).hexdigest() + ':' + bank_key() + ' ' + ' '.join(modules)
 
 
 def sources(banks):

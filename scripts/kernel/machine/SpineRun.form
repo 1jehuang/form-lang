@@ -1,0 +1,66 @@
+import SpineBound
+import SpineStep
+import SpinePrefix
+import RefineHistory
+
+# Only actual, permitted offers on protected prefixes need a local rule.
+# No bound, path of callers or stack invariant is available to this premise.
+def SPGuard (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M)
+    (byte : M -> W -> XByte) (win : W -> Prop) (image : M) (run : LDrive W M) (mid : XState W M) : Prop :=
+  forall (v : XEnv W M XTest) (l : XStep) (s : XState W M) (hist : XVisits W)
+    (pc : W) (b : XTape) (n : W) (env : XEnv W M XTest) (o : XStep) (op : KOp W M) (allow why : Prop),
+    LPath W M run e xId mid v l s hist -> run l s pc b n env o op allow why -> allow ->
+    RFWindow W M byte win image l s -> SPPoint W M e loc tag s pc b n env (kRun W M op s)
+
+def SPChecked (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M)
+    (byte : M -> W -> XByte) (win : W -> Prop) (image : M) : LInv W M :=
+  fun (l : XStep) (s : XState W M) => forall (P : Prop),
+    (RFWindow W M byte win image l s -> SPState W M e loc tag s ->
+      SPBound W M loc s -> SPExcludes W M loc s -> P) -> P
+
+# Every charged source is marked on this very path, and the last state is
+# checked even for zero steps or when the next offer is denied.
+def SPThrough (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M)
+    (byte : M -> W -> XByte) (win : W -> Prop) (image : M) (run : LDrive W M) (mid : XState W M) : Prop :=
+  let inv := SPChecked W M e loc tag byte win image;
+  forall (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+    LPath W M run e xId mid z last t h ->
+      XPairP (LPath W M (rpMarked W M run inv) e xId mid z last t h) (inv last t)
+
+theorem spMark (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M)
+    (byte : M -> W -> XByte) (win : W -> Prop) (image : M) (run : LDrive W M) (mid : XState W M)
+    (protected : RFProtected W M run byte win image e mid)
+    (v : XEnv W M XTest) (l : XStep) (s : XState W M) (hist : XVisits W)
+    (past : LPath W M run e xId mid v l s hist) (state : SPState W M e loc tag s) :
+    SPChecked W M e loc tag byte win image l s :=
+  let front := RFWindow W M byte win image;
+  let bound := spBound W M e loc tag s state;
+  fun (P : Prop) (use : front l s -> SPState W M e loc tag s -> SPBound W M loc s -> SPExcludes W M loc s -> P) =>
+    protected v l s hist past P
+      (fun (route : LPath W M (rpMarked W M run front) e xId mid v l s hist) (seen : front l s) =>
+        use seen state bound (spExcludes W M loc s bound))
+
+theorem spRun (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M)
+    (byte : M -> W -> XByte) (win : W -> Prop) (image : M) (run : LDrive W M) (mid : XState W M)
+    (world : SPMachine W M e loc) (init : SPState W M e loc tag mid)
+    (protected : RFProtected W M run byte win image e mid)
+    (guard : SPGuard W M e loc tag byte win image run mid) :
+    SPThrough W M e loc tag byte win image run mid :=
+  let inv := SPChecked W M e loc tag byte win image;
+  let mark := spMark W M e loc tag byte win image run mid protected;
+  let start := mark e xId mid (xDone W)
+    (fun (q : XSPath W M) (seed : XSeed W M q) (move : LMove W M run q) => seed e xId mid) init;
+  spPrefixes W M run e mid inv start
+    (fun (v : XEnv W M XTest) (l : XStep) (s : XState W M) (hist : XVisits W)
+    (pc : W) (b : XTape) (n : W) (env : XEnv W M XTest) (o : XStep) (op : KOp W M) (allow why : Prop)
+        (past : LPath W M run e xId mid v l s hist) (offer : run l s pc b n env o op allow why)
+        (yes : allow) (check : inv l s) =>
+      let out := kRun W M op s;
+      let single := xVisit W pc b n (xDone W);
+      let path := eAppend W M run e xId mid v l s hist env o out single past
+        (fun (q : XSPath W M) (seed : XSeed W M q) (move : LMove W M run q) =>
+          move v l s env o out (xDone W) pc b n env o op allow why offer yes (seed env o out));
+      check (inv o out) (fun (seen : RFWindow W M byte win image l s) (state : SPState W M e loc tag s)
+        (bound : SPBound W M loc s) (limit : SPExcludes W M loc s) =>
+        let edge := guard v l s hist pc b n env o op allow why past offer yes seen;
+        mark env o out (kAppend W hist single) path (spStep W M e loc tag world s pc b n env out edge state)))

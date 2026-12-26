@@ -57,3 +57,43 @@ def DtProbe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let bootDisk := option base (fun (key : V) => eq key z (ret z)
     (eq key (lit 0x3) (direct key) (eq key one (direct key) no)));
   eq ramdisk one (ret one) (eq ramdisk z bootDisk (ret (lit 0x4b)))
+
+# The field read preserves P at x, and lt takes the true arm (size below 1 MiB).
+# Only the zero return needs P. The skipped continuation is unrestricted.
+def EpvDiskBoot : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (base ctx : V) (P : R -> Prop) (x : V)
+    (observe : forall (k : V -> R), P (k x) -> P (read64 ctx (lit 0x10) k))
+    (take : forall (yes no : R), P yes -> P (lt x (lit 0x100000) yes no))
+    (reject : P (ret (lit 0x0))),
+  P (DtBind V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 select base ctx)
+
+theorem epvDiskBoot : EpvDiskBoot :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (base ctx : V) (P : R -> Prop) (x : V)
+    (observe : forall (k : V -> R), P (k x) -> P (read64 ctx (lit 0x10) k))
+    (take : forall (yes no : R), P yes -> P (lt x (lit 0x100000) yes no))
+    (reject : P (ret (lit 0x0))) =>
+  let bad := ret (lit 0x0);
+  let start := fun (p : V) => read64 p (lit 0x20) (fun (lba : V) =>
+    read64 ctx (lit 0x8) (fun (offset : V) =>
+      eq (shl lba (lit 0x9)) offset (ret (lit 0x1)) bad));
+  let validate := fun (p : V) =>
+    let same := fun (i j : V) (next : R) => read64 p i (fun (disk : V) =>
+      read64 base j (fun (key : V) => eq disk key next bad));
+    eq p (lit 0x0) bad (same (lit 0x10) (lit 0x200)
+      (same (lit 0x18) (lit 0x208) (start p)));
+  let skip := fun (y : V) => let limit := sat (shr y (lit 0x9)) (lit 0x22);
+    let locate := select (plus ctx (lit 0x70400)) limit (plus base (lit 0x200)) validate;
+    lt (lit 0x1000000000000000) y bad (eq (band y (lit 0xfff)) (lit 0x0) locate bad);
+  observe (fun (y : V) => lt y (lit 0x100000) bad (skip y))
+    (take bad (skip x) reject)

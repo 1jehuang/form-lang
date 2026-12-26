@@ -1,0 +1,53 @@
+import SpineAdmit
+import SpineOperate
+
+# The dispatch contract is local. Classify the actual grant, fetched PC,
+# bytes, fall-through, and successor. It receives no depth bound, no ZPath
+# and no suspended continuations. Outside the root only an unchanged
+# handoff pointer or a stopped state can be admitted.
+def SPPoint (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M)
+    (s : XState W M) (pc : W) (b : XTape) (n : W) (env : XEnv W M XTest) (out : XState W M) : Prop :=
+  forall (Q : Prop), (DStopped W M out -> Q) ->
+    (DShape W M s -> (DStopped W M s -> LFalse) ->
+    (forall (m : M) (bp sp here : W), ZHead W M m bp sp here s -> ZEq W here pc) ->
+    (SPOutside W M loc s (forall (P : Prop), SPOutside W M loc out P -> P)) ->
+    (forall (p : ZNode) (u r : XCount) (m : M) (old : W), tag p u r m pc ->
+      ZEq W (kLit W M e (zPC p)) pc -> ZHead W M m old (loc (xMore u)) pc s ->
+      SPEndpoint W M e loc tag p u r m old s b n out) ->
+    (forall (p : ZNode) (u r : XCount) (m : M), tag p u r m pc ->
+      ZHead W M m (loc (zBaseAt u)) (loc (zBottom p u)) pc s -> SPBlock W M e loc tag p u r m s pc b n env out) -> Q) -> Q
+
+theorem spStep (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M)
+    (world : SPMachine W M e loc) (s : XState W M) (pc : W) (b : XTape) (n : W) (env : XEnv W M XTest) (out : XState W M)
+    (point : SPPoint W M e loc tag s pc b n env out)
+    (state : SPState W M e loc tag s) : SPState W M e loc tag out :=
+  let goal := SPState W M e loc tag out;
+  point goal (spStop W M e loc tag out)
+    (fun (shape : DShape W M s) (run : DStopped W M s -> LFalse)
+        (seen : forall (m : M) (bp sp here : W), ZHead W M m bp sp here s -> ZEq W here pc)
+        (done : SPOutside W M loc s (forall (P : Prop), SPOutside W M loc out P -> P))
+        (admit : forall (p : ZNode) (u r : XCount) (m : M) (old : W), tag p u r m pc ->
+      ZEq W (kLit W M e (zPC p)) pc -> ZHead W M m old (loc (xMore u)) pc s ->
+      SPEndpoint W M e loc tag p u r m old s b n out)
+        (body : forall (p : ZNode) (u r : XCount) (m : M), tag p u r m pc ->
+      ZHead W M m (loc (zBaseAt u)) (loc (zBottom p u)) pc s -> SPBlock W M e loc tag p u r m s pc b n env out) =>
+      state goal (fun (halt : DStopped W M s) => run halt goal)
+        (fun (m : M) (bp here : W) (head : ZHead W M m bp (loc xNone) here s) =>
+          done m bp here head goal (spDone W M e loc tag out))
+        (fun (p : ZNode) (u r : XCount) (old ret : W) (older : M -> Prop) (m : M)
+            (chain : SPChain W M e loc tag p u r old ret older) (owned : tag p u r m (kLit W M e (zPC p)))
+            (prior : older m) (link : ZValue W M e (loc (xMore u)) ret m)
+            (head : ZHead W M m old (loc (xMore u)) (kLit W M e (zPC p)) s) =>
+          let at := seen m old (loc (xMore u)) (kLit W M e (zPC p)) head;
+          let found := at (fun (c : W) => ZHead W M m old (loc (xMore u)) c s) head;
+          let grant := admit p u r m old (at (tag p u r m) owned) at found;
+          spAdmit W M e loc tag world p u r old ret older m s b n out shape grant chain prior link head)
+        (fun (p : ZNode) (u r : XCount) (old ret : W) (older : M -> Prop)
+            (m : M) (here : W) (h : XTape) (i start : XStep) (mask : FMask)
+            (chain : SPChain W M e loc tag p u r old ret older) (owned : tag p u r m here) (entry : ZEntry p h i start mask)
+            (record : SPRecord W M e loc u old ret older m) (head : ZHead W M m (loc (zBaseAt u)) (loc (zBottom p u)) here s) =>
+          let at := seen m (loc (zBaseAt u)) (loc (zBottom p u)) here head;
+          let found := at (fun (c : W) => ZHead W M m (loc (zBaseAt u)) (loc (zBottom p u)) c s) head;
+          let grant := body p u r m (at (tag p u r m) owned) found;
+          spOperate W M e loc tag world p u r m s pc b n env out shape grant old ret older h i start mask
+            chain entry record found))

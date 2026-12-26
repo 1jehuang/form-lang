@@ -14,7 +14,7 @@ def providers(work):
     visits = re.findall(rb'^word = addr (bcxSource\d+)$', binder, re.M)
     if not roots or set(visits) != roots.keys():
         raise AssertionError('incomplete BindContext roots')
-    if not {b'LiveTarget', b'LiveDelivery', b'LiveDrift', b'LiveFees',
+    if not {b'LiveTarget', b'LiveDelivery', b'LiveDrift', b'LiveCharges',
             b'HarborFile', b'VoyageKernel', b'OutletHeard'} <= set(roots.values()):
         raise AssertionError('missing production BindContext provider')
     seen = set()
@@ -39,7 +39,8 @@ def providers(work):
 
     for key in visits:
         visit(roots[key])
-    if not {b'LiveChain', b'LiveSchema', b'LiveBody', b'InLink', b'TickGoal'} <= seen:
+    if not {b'LiveChain', b'LiveSchema', b'LiveBody', b'InLink', b'TickGoal',
+            b'LiveFees', b'LiveSpine', b'SpineCertified', b'SpineRun'} <= seen:
         raise AssertionError('missing transitive providers')
     if len(original) <= 2400:
         raise AssertionError('incomplete original declaration set')

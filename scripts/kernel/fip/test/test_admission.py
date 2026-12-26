@@ -13,6 +13,7 @@ FIP = Path(__file__).resolve().parents[1]
 ROOT = FIP.parents[2]
 FORM = ROOT / 'form'
 PROFILE = 'FipProfile.form'
+STOCK, = re.findall(r'^contract=([0-9a-f]{64})$', (FIP / 'build.sh').read_text(), re.M)
 
 
 def digest(data):
@@ -31,15 +32,15 @@ def replace(path, old, new):
     path.write_text(text.replace(old, new))
 
 
-def frame(path, root, name='frame'):
+def frame(path, root, name='frame', *, stock=True):
     profile = (path / PROFILE).read_bytes()
     entries = re.findall(r'^module (\w+) ', profile.decode(), re.M)
-    arch = '2:' + digest(profile) + ' ' + ' '.join(entries)
+    arch = '2:' + digest(profile) + (':' + STOCK if stock else '') + ' ' + ' '.join(entries)
     return run(FORM, '--proof-frame', root + '.form', name, '--architecture', arch, cwd=path)
 
 
-def repin(path, root):
-    probe = frame(path, root, 'probe')
+def repin(path, root, *, stock=True):
+    probe = frame(path, root, 'probe', stock=stock)
     match = re.search(r'architecture source closure differs; computed SHA256: ([0-9a-f]{64})',
                       probe.stdout)
     if not match or not probe.returncode:
@@ -95,8 +96,14 @@ class Admission(unittest.TestCase):
                     else:
                         imported = 'FpOwnership' if root == 'FpExchange' else root + 'Law'
                         replace(path / src, 'import ' + imported, 'import ' + root + 'Flow')
-                    repin(path, root)
-                    weak = frame(path, root, 'flow-only')
+                    replace(profile, 'contract ' + STOCK + '\n', '')
+                    repin(path, root, stock=False)
+                    # Recomputing the profile hash alone may not downgrade a deployment.
+                    dropped = frame(path, root)
+                    self.assertNotEqual(dropped.returncode, 0)
+                    self.assertIn('architecture', dropped.stdout)
+                    self.assertEqual((path / 'frame').read_bytes(), checked[root])
+                    weak = frame(path, root, 'flow-only', stock=False)
                     self.assertEqual(weak.returncode, 0, weak.stdout[-400:])
                     self.assertIn('checked ArchFlow_', weak.stdout)
                 finally:
@@ -113,14 +120,15 @@ class Admission(unittest.TestCase):
         sweep = work / 'FpSweep.form'
         sweep.write_text(sweep.read_text().split('theorem SweepNextChecked :')[0])
         replace(work / PROFILE, 'law SweepNextChecked : SweepNext\n', '')
-        repin(work, 'FpRun')
-        good = frame(work, 'FpRun')
+        replace(work / PROFILE, 'contract ' + STOCK + '\n', '')
+        repin(work, 'FpRun', stock=False)
+        good = frame(work, 'FpRun', stock=False)
         self.assertEqual(good.returncode, 0, good.stdout[-400:])
         before = (work / 'frame').read_bytes()
         replace(work / 'FpRun.form', 'id = id + 1', 'id = id + 2')
         replace(work / 'FpRunFlow.form', 'plus id (lit 0x1)', 'plus id (lit 0x2)')
-        repin(work, 'FpRun')
-        bad = frame(work, 'FpRun')
+        repin(work, 'FpRun', stock=False)
+        bad = frame(work, 'FpRun', stock=False)
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn('declaration BoundedRoundChecked failed type checking', bad.stdout)
         self.assertEqual((work / 'frame').read_bytes(), before)
@@ -184,9 +192,34 @@ class Admission(unittest.TestCase):
                     refused(fail)
                 finally:
                     shutil.copy(FIP / name, path)
+        # A coordinated repin of the package inventory cannot erase the
+        # approval requirement for a law that the publisher already chose.
+        base = (src / PROFILE).read_bytes()
+        subset = base.replace(b'law StageDataChecked : StageData\n', b'')
+        self.assertNotEqual(subset, base)
+        (src / PROFILE).write_bytes(subset)
+        replace(src / 'build.sh', digest(base), digest(subset))
+        try:
+            refused('architecture contract differs')
+        finally:
+            (src / PROFILE).write_bytes(base)
+            shutil.copy(FIP / 'build.sh', src / 'build.sh')
         # Even a newly approved digest doesn't authorize relaxing the policy.
         stage = src / 'initial'
         refused('stage digest mismatch', stage, '0' * 64)
+        # A reviewed replacement must not conceal drift in the stock actor
+        # that would otherwise disappear from the composed profile.
+        hashes = run('sha256sum', '--', 'AppStage.form', 'StageProof.form', 'Stage.profile', cwd=stage)
+        self.assertEqual(hashes.returncode, 0)
+        approval = digest(hashes.stdout.encode())
+        stock = src / 'AppStage.form'
+        stock.write_text(stock.read_text() + '\n# stale source\n')
+        try:
+            refused('stock contract rejected', stage, approval)
+        finally:
+            shutil.copy(FIP / stock.name, stock)
+        installed = run('bash', src / 'build.sh', root / 'operator', stage, approval)
+        self.assertEqual(installed.returncode, 0, installed.stdout[-500:])
         for name, old, new, error in (
             ('Stage.profile', 'Vote Vote', 'Vote no', 'wrong confinement obligation'),
             ('Stage.profile', 'gate3', 'gate0', 'wrong confinement obligation'),

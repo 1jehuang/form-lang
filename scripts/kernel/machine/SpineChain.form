@@ -1,0 +1,46 @@
+import SpineShape
+
+# The predecessor of a pushed activation survives the edge, with its
+# original credit and actual saved words. Only the first handoff can
+# manufacture a root. Siblings never inherit a child's residual credit.
+# The caller may choose its program-point annotation (procedure identity,
+# recursion credit, address and local data). It must establish it at the
+# actual start and every branch. In particular a resumed caller gets its
+# own label at the *fall-through* of the CALL, never the child's label.
+def SPOwner (W M : Type1) : Type3 := ZNode -> XCount -> XCount -> M -> W -> Prop
+
+def SPEmpty (M : Type1) (m : M) : Prop := forall (Q : Prop), Q -> Q
+
+def SPIndex (W M : Type1) : Type3 :=
+  ZNode -> XCount -> XCount -> W -> W -> (M -> Prop) -> Prop
+
+def SPFirst (W M : Type1) (e : XEnv W M XTest) (I : SPIndex W M) : Prop :=
+  forall (p : ZNode) (a b n : XTape) (old : W),
+    ZHandoff p a b n -> ZRoom (zFee p) -> I p xNone zCredit old (kLit W M e n) (SPEmpty M)
+
+def SPDescend (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M) (I : SPIndex W M) : Prop :=
+  forall (p q : ZNode) (u r t : XCount) (old ret : W) (older : M -> Prop)
+      (h : XTape) (i start : XStep) (mask : FMask) (g : ZCheck) (a b n : XTape) (o call : XStep) (m : M),
+    I p u r old ret older -> ZEntry p h i start mask -> ZVisit p q g a b n o call ->
+    g W M e m (loc (zBaseAt u)) r t -> SPRecord W M e loc u old ret older m ->
+    (forall (after : M), SPPast W M e loc (zBottom p u) m after -> tag p u r after (kLit W M e n)) ->
+    I q (zBottom p u) t (loc (zBaseAt u)) (kLit W M e n)
+        (SPPast W M e loc (zBottom p u) m)
+
+def SPChain (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M) (p : ZNode) (u r : XCount) (old ret : W) (older : M -> Prop) : Prop :=
+  forall (I : SPIndex W M), SPFirst W M e I -> SPDescend W M e loc tag I -> I p u r old ret older
+
+theorem spFirst (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M) : SPFirst W M e (SPChain W M e loc tag) :=
+  fun (p : ZNode) (a b n : XTape) (old : W) (root : ZHandoff p a b n) (room : ZRoom (zFee p))
+      (I : SPIndex W M) (init : SPFirst W M e I) (step : SPDescend W M e loc tag I) =>
+    init p a b n old root room
+
+theorem spDescend (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M) : SPDescend W M e loc tag (SPChain W M e loc tag) :=
+  fun (p q : ZNode) (u r t : XCount) (old ret : W) (older : M -> Prop)
+      (h : XTape) (i start : XStep) (mask : FMask) (g : ZCheck) (a b n : XTape) (o call : XStep) (m : M)
+      (chain : SPChain W M e loc tag p u r old ret older) (entry : ZEntry p h i start mask) (visit : ZVisit p q g a b n o call)
+      (guard : g W M e m (loc (zBaseAt u)) r t)
+      (kept : SPRecord W M e loc u old ret older m)
+      (resume : forall (after : M), SPPast W M e loc (zBottom p u) m after -> tag p u r after (kLit W M e n))
+      (I : SPIndex W M) (init : SPFirst W M e I) (step : SPDescend W M e loc tag I) =>
+    step p q u r t old ret older h i start mask g a b n o call m (chain I init step) entry visit guard kept resume

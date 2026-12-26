@@ -82,12 +82,13 @@ prove BankCold bcVia bcStop bcWindow bcLedger bankColdChecked
 
 # The independently pinned manifest, not the file being compiled, supplies
 # the profile digest. Module order is identical for compilation and link.
+contract=da23fd2049316260aefe996ba31a88d33ac4dc87320344b577ad21ba2a44a474
 profile=$(awk '$2=="src/BanksProfile.form" {print $1}' snapshot.sha256)
 mapfile -t modules < <(awk '$1=="module" {print $2}' src/BanksProfile.form)
 [[ $profile =~ ^[0-9a-f]{64}$ && ${#modules[@]} == 46 ]] || fail 'bad profile'
 [[ ${modules[0]} == RunHost && -f src/RunHost.form ]] || fail 'missing launcher root'
 mkdir assembly
-if ! ./form --assembly-set --architecture "2:$profile ${modules[*]}" src/RunHost.form assembly >Banks.log 2>&1; then
+if ! ./form --assembly-set --architecture "2:$profile:$contract ${modules[*]}" src/RunHost.form assembly >Banks.log 2>&1; then
     tail -8 Banks.log >&2
     fail 'launcher profile rejected'
 fi

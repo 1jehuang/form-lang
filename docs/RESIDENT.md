@@ -160,7 +160,7 @@ Every module must carry a named law. The compiler checks the whole set in one
 The guest profile names **114 modules and 868 law requirements**. The [launcher stage](../scripts/kernel/tenant/launcher.sh)
 uses a separate `--assembly-set` rooted at `RunHost.form` with the v2
 [BanksProfile](../scripts/kernel/tenant/BanksProfile.form) inventory of
-**46 modules and 101 law requirements**. These are counts of `module` and
+**46 modules and 114 law requirements**. These are counts of `module` and
 `law` rows, not counts of all proofs or of raw interfaces.
 Even a re-pinned v1 profile fails. [Entry](../scripts/kernel/Entry.form)
 declares `system implements Architecture`, while
@@ -171,6 +171,16 @@ profile without updating its pin stops the build. No previous proof frame can su
 `--check`, `--proof-frame`, `--cost`, `--model`, `--assembly` and `--assembly-set`
 all enforce the architecture declaration. `--unverified` cannot accompany a
 strict v2 pin or a profile with a contract footer.
+
+The same two commitments are required separately for the
+[Binder](../scripts/kernel/machine/LinkProfile.form), launcher,
+[tenant](../scripts/kernel/tenant/TenantProfile.form), stock
+[FIP](../scripts/kernel/fip/FipProfile.form) and the
+[firmware entry](../scripts/kernel/EfiProfile.form). They do not turn a
+per-module safety law into a complete specification of all service behavior.
+For example, the EFI test changes the directory limit from 12 to 13 in the
+procedure, plan and proof together. The new local rule checks. The original
+approval still rejects it, before it can overwrite the assembly output.
 
 The builder is itself a checked system. The publisher admits
 [BuildHost and Build](../scripts/kernel/BuilderProfile.form) under a separate

@@ -39,6 +39,12 @@ BEGIN {
     for (i = 1; i <= 4; i++) policy = policy " forbid"
 }
 FILENAME == "FipProfile.form" {
+    if (footer) reject("trailing contract data")
+    if ($1 == "contract") {
+        if (!length(contract) || $0 != "contract " contract) reject("unexpected architecture contract")
+        footer = 1
+        next
+    }
     if (FNR == 1 && $0 == "architecture 2") next
     if ($1 == "module") {
         if (mod == "AppStage" || $2 !~ /^[A-Za-z][A-Za-z0-9]*$/ || modules[$2]++ ||
@@ -140,6 +146,7 @@ $0 == "end" { inside = 0; next }
 }
 END {
     if (failed) exit 1
+    if (length(contract) && !footer) reject("missing architecture contract")
     if (inside || (modules["AppStage"] && (!custom["AppStage"] || !actor["runStage"]))) reject("missing stage")
     for (p in actor) {
         if (!proof[p] || !flow[p] || !body[p]) reject("missing confinement proof or body for " p)

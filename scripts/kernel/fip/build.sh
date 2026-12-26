@@ -25,12 +25,22 @@ work=$(mktemp -d "$out/.fip.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/src"
 cp "$here"/*.form "$work/src/"
-profile=880ea0ec5866d7ce4c208ae2f737e6a54f7460b401e768026f5d258c754f9402
+profile=ef4f30a0b0871c4ca68d1226fb1a0fbcbebe6f4f581c65607ddc7467c91067b3
+contract=a06fb8e79320f0b2821540e3259c44b18175b52ba545d20cc01784dc33825d2f
 original() (
     cd "$1"
     [[ $(sha256sum -- FipProfile.form) == "$profile  FipProfile.form" ]] || fail 'architecture digest mismatch'
 )
 original "$work/src"
+slots=()
+if (( $# )); then
+    # An operator selects new contracts for specific actors. Never assign
+    # the stock key to that different program. Keep the sealed base for a
+    # full independent replay, including actors about to be replaced.
+    cp -R -- "$work/src" "$work/stock"
+    [[ $(tail -n1 "$work/src/FipProfile.form") == "contract $contract" ]] || fail 'stock contract missing'
+    sed '$d' "$work/stock/FipProfile.form" >"$work/src/FipProfile.form"
+fi
 declare -A labels=([stage]=stage [tool]=first [keys]=keys [reply]=counter)
 declare -A approved=() replaced=()
 while (( $# )); do
@@ -46,6 +56,7 @@ while (( $# )); do
     [[ $reviewed =~ ^[0-9a-f]{64}$ ]] || fail "missing $key approval"
     slot=${key^}
     module=App$slot
+    slots+=("$module")
     files=("$module.form" "${slot}Proof.form" "$slot.profile")
     for file in "${files[@]}"; do
         input="$package/$file"
@@ -91,7 +102,7 @@ for label in linux run call list check relay upper lower rot13 mask "${labels[@]
     taken[$label]=1
 done
 composed=$(sha256sum -- "$work/src/FipProfile.form")
-bash "$here/link.sh" "$work" "${composed%% *}"
+bash "$here/link.sh" "$work" "${composed%% *}" "$profile" "$contract" "${slots[@]}"
 original "$here"
 for file in "$here"/*.form; do
     name=${file##*/}

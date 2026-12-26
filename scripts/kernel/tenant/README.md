@@ -37,12 +37,45 @@ independently specified Form witnesses and pins the complete image. The
 assembler, linker, quotation, ABI, underlying OS, setup of the endpoints and
 isolation of the programs behind them are not proved by this stream theorem.
 
+### Approval and staging
+
+The monitor and launcher have separate approvals. `build.sh` pins
+`TenantProfile.form` and its contract for `TenantEntry.form`. `launcher.sh`
+takes the `BanksProfile.form` digest from the authenticated manifest and
+pins its own contract for `RunHost.form`. Each runs a fresh `--assembly-set`
+on staged sources with `--architecture "2:PROFILE:CONTRACT MODULES..."`.
+The module list must match profile order exactly, including unused peers.
+Every module needs a named law. Neither a standalone proof check nor an
+unverified build qualifies for publication.
+
+`PROFILE` hashes the whole file, including source closure hashes and the final
+`contract KEY` line. `CONTRACT` must match that key and Form's recomputation
+over the profile before the footer, with mathematical job digests in place
+of closure hashes. This commits to requirements, checked declarations and
+static data, not semantic equivalence. A comment may require new source and
+profile pins only. Review changes to the mathematical job independently
+before updating the external key, footer and then profile pin. Do not derive
+approval from the candidate footer. Both stages check proof receipts and
+linked products and recheck inputs before handing off output.
+
 ## Paired launcher
 
 `form-kernel` runs A and B as two banks of one VM and one vCPU. It is a separate
 program from `form-tenant`. `launcher.sh` is an internal stage of
 `scripts/kernel/build.sh`. It refuses to publish unless each root below passes
 the pinned `form --check` and the listed theorems are reported as checked by term.
+
+For each profiled procedure the launcher also requires `ArchProc_` and
+`ArchLocal_` receipts for transitive and direct effects respectively,
+`ArchFlow_` for the entry and each cut, and `ArchLaw_` for each named law.
+Repeated requirements consume separate receipts. The `LaunchCheck*` laws
+add local behavior to flow correspondence. For example, `ArchFlow_bindRegular`
+ties the implementation to `lpBind` with `bindInfo`. `lpvBind : LpvBind`
+proves that plan preserves a supplied predicate given branch rules and
+handlers for arbitrary call and read results. The mode read requires stat
+success, the size read also requires regular-file mode, and returning the
+size requires that it not exceed 1 GiB. Other branches return zero. This
+does not establish the syscall semantics or isolation of the whole launcher.
 
 | Root | What is proved about the actual plans |
 |---|---|

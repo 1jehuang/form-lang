@@ -10,6 +10,25 @@ work=$(cd "$1" && pwd)
 profile=$2
 cd "$work/src"
 fail() { echo "FIP: $*" >&2; exit 1; }
+# The sole nonpublishing scenario has a fixed, distinct test topology.
+# Production always supplies both stock approvals, even for an install.
+contract=
+declare -A replace=()
+if [[ $# == 3 && $3 == --scenario ]]; then
+    [[ $profile == a9d7ec375f24974cc11ad708348ada3f654fa170d73ad3e1a3137eba0622284e ]] || fail 'unknown fixture'
+else
+    [[ $# -ge 4 && $3 =~ ^[0-9a-f]{64}$ && $4 =~ ^[0-9a-f]{64}$ ]] || fail 'missing stock approval'
+    stock=$3; key=$4; shift 4
+    if (( $# == 0 )); then
+        [[ $profile == "$stock" ]] || fail 'unexpected stock profile'
+        contract=$key
+    fi
+    for actor in "$@"; do
+        case $actor in AppStage|AppTool|AppKeys|AppReply) ;; *) fail 'unknown replacement' ;; esac
+        [[ ! -v replace[$actor] ]] || fail 'duplicate replacement'
+        replace[$actor]=1
+    done
+fi
 
 # Check a snapshot, including the evidence and exact compiler we invoke.
 # The two adapters only quote data; the propositions are checked by Form.
@@ -26,14 +45,14 @@ check_inputs() {
     fi
     cmp -s "$root/form" "$work/form" || fail 'compiler changed'
     evidence=$(cd "$work/q/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-    [[ ${evidence%% *} == 13106df151f0a519298e1513a4037468616c5300bc06504860f391dac1665ef9 ]] ||
+    [[ ${evidence%% *} == 33c0e388da5acd12fb9342facee4510fb557c8891746c38bd7b7d4aac4735d78 ]] ||
         fail 'missing or changed machine evidence'
     local gate
     gate=$(sha256sum -- "$root/scripts/kernel/check-model.sh")
-    [[ $gate == 3c8e3524d9a7e593c85d7422bc3d0de90123263946fb260977cf70f3f0d2b1c7* ]] || fail 'missing or changed work evidence'
+    [[ $gate == 952e8fcd566e49d75670d1bb82d3f2277730357f635164c3806a3e0708a225f0* ]] || fail 'missing or changed work evidence'
     bash "$root/scripts/kernel/check-model.sh" --preflight
     policy=$(sha256sum -- admit.awk quote.awk FpVeneer.form FpWord.form FpAdmission.form | sha256sum)
-    [[ ${policy%% *} == 07a4e9ed320af94c667c83ae4efcb85e09ebe4dccd44abb37667050558ebed7b ]] ||
+    [[ ${policy%% *} == c245711c1cf17331b944715b3016262f0bb7fdf62c22a33044d813bc6c5192dd ]] ||
         fail 'missing or changed FIP evidence'
     [[ $(sha256sum -- FipProfile.form) == "$profile  FipProfile.form" ]] ||
         fail 'unexpected FIP architecture'
@@ -45,10 +64,21 @@ policyFiles=()
 for slot in Stage Tool Reply Keys; do
     if [[ -e ${slot}Proof.form ]]; then policyFiles+=("${slot}Proof.form"); fi
 done
-awk -f admit.awk FipProfile.form "${policyFiles[@]}" "${modules[@]/%/.form}"
+awk -v contract="$contract" -f admit.awk FipProfile.form "${policyFiles[@]}" "${modules[@]/%/.form}"
 
 cp -- *.form "$work/q/"
-architecture="2:$profile ${modules[*]}"
+architecture="2:$profile${contract:+:$contract} ${modules[*]}"
+if (( ${#replace[@]} )); then
+    # A reviewed app package can replace only its own assembly. The caller
+    # has authenticated the exact interface, proof and implementation.
+    # Use the same compiler and ordered inventory for the immutable base.
+    mkdir "$work/base"
+    if ! "$work/form" --assembly-set --architecture "2:$stock:$key ${modules[*]}" \
+            "$work/stock/FpEntry.form" "$work/base" >"$work/base.log" 2>&1; then
+        tail -10 "$work/base.log" >&2
+        fail 'stock contract rejected'
+    fi
+fi
 # Compile the entire selected topology from one authenticated snapshot.
 if ! "$work/form" --assembly-set --architecture "$architecture" FpEntry.form "$work" >"$work/log"; then
     tail -10 "$work/log" >&2
@@ -56,6 +86,9 @@ if ! "$work/form" --assembly-set --architecture "$architecture" FpEntry.form "$w
 fi
 sed -n '/^target=x86-64-system /,$p' "$work/log" >"$work/form-fip.work"
 for name in "${modules[@]}"; do
+    if (( ${#replace[@]} )) && [[ ! -v replace[$name] ]]; then
+        cmp -s "$work/base/$name.s" "$work/$name.s" || fail "package changed $name"
+    fi
     as --64 -o "$work/$name.o" "$work/$name.s"
     # The legacy machine quoter expects the bare directive. Strip just
     # the profile annotation; not one executable statement is rewritten.

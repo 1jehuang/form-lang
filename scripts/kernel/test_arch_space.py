@@ -1,5 +1,6 @@
 """Exercise the profile reader and multi-module work seal without publishing."""
 import hashlib
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -16,9 +17,14 @@ def main():
             shutil.copyfile(source, root / source.name)
         profile = root / 'EfiProfile.form'
         original = profile.read_bytes()
+        # The upper-bound fixture deliberately rewrites a law's spelling.
+        # Test the real sealed input first, then isolate the ordinary reader
+        # and call/effect diagnostics from the independent approval check.
+        key, = re.findall(rb'^contract ([0-9a-f]{64})\n\Z', original, re.M)
+        fixture = original.removesuffix(b'contract ' + key + b'\n')
         # Interior whitespace in an existing law leaves its type unchanged.
-        split = original.rindex(b' 0x8a11000')
-        full = original[:split] + b' ' * (LIMIT - len(original)) + original[split:]
+        split = fixture.rindex(b' 0x8a11000')
+        full = fixture[:split] + b' ' * (LIMIT - len(fixture)) + fixture[split:]
         if len(full) != LIMIT or full.index(b'module DiskBoot ') <= 140000:
             raise AssertionError('fixture no longer crosses old shadow')
 
@@ -35,6 +41,9 @@ def main():
                 raise AssertionError((label, result.returncode, report[-400:]))
             print(label, len(data), result.returncode, report[:100], flush=True)
 
+        digest = hashlib.sha256(original).hexdigest()
+        check('approved', original, True, digest + ':' + key.decode())
+        check('missing approval', original, pin=digest)
         check('maximum', full, True)
         check('overflow', full[:split] + b' ' + full[split:])
         digest = hashlib.sha256(full).hexdigest()

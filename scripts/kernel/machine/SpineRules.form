@@ -1,0 +1,57 @@
+import SpineChain
+import SpineWrites
+
+# Word and RAM algebra, not a stack-size hypothesis. The per-instruction
+# RIP can change; only the meaning of a word load needs to agree.
+def SPMachine (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) : Prop :=
+  forall (P : Prop), (ZDown W M e loc -> ZUp W M e loc -> ZSubtract W M e loc ->
+    (forall (x : W), ZEq W x (kSub W M e x (kLit W M e xZero))) -> ZPlusPC W M e ->
+    ZReadsBack W M e -> ZNeighbor W M e -> ZLower W M e ->
+    SPPush W M e loc -> SPHomes W M e loc -> P) -> P
+
+def SPLoads (W M : Type1) (e env : XEnv W M XTest) : Prop :=
+  forall (m : M) (a : W), ZEq W (kLoad W M e m a) (kLoad W M env m a)
+
+theorem spLoads (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (env : XEnv W M XTest) (load : SPLoads W M e env)
+    (u : XCount) (m y : M) (kept : SPPast W M env loc u m y) : SPPast W M e loc u m y :=
+  fun (j : XCount) (num : ZNum j) (le : ZLe j u) (P : W -> Prop) (h : P (kLoad W M e y (loc j))) =>
+    load m (loc j) (fun (v : W) => P v -> P (kLoad W M e m (loc j)))
+      (fun (ok : P (kLoad W M e m (loc j))) => ok) (kept j num le P (load y (loc j) P h))
+
+# Only port nodes, never ordinary bodies, may use a service summary.
+def SPPort (p : ZNode) : Prop := forall (P : ZNode -> Prop),
+  (forall (a : XTape) (fee : XCount) (i : XStep), P (zPort a fee i)) -> P p
+
+# After a CALL a generated prologue must match the observed bytes.
+# A raw service must return via the saved word, protect its callers,
+# and work in a reservation derived from the paid edge, not given here.
+def SPEndpoint (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M)
+    (p : ZNode) (u r : XCount) (m : M) (old : W) (s : XState W M) (b : XTape) (n : W) (out : XState W M) : Prop :=
+  forall (P : Prop),
+  (forall (i op : XStep) (mask : FMask), ZEntry p b i op mask ->
+    SPAct W M (xRun W M n e op s) out ->
+    (forall (m2 : M), ZHead W M m2 (loc (zBaseAt u)) (loc (zBottom p u)) n out -> tag p u r m2 n) -> P) ->
+  (forall (fee : XCount), SPPort p -> ZNeed p (zPC p) fee ->
+    ((forall (j : XCount), ZLe j fee -> ZAllow (zPlus j u)) ->
+      ZLanded W M (SPPast W M e loc u m) old (kUp W M e (loc (xMore u))) (kLoad W M e m (loc (xMore u))) out) -> P) -> P
+
+# No granted body step can silently change the current frame. Local data
+# writes must satisfy the row's actual mask with the saved cells excluded.
+# A relative CALL has to own its target AND the point at which it resumes.
+def SPBlock (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M)
+    (p : ZNode) (u r : XCount) (m : M) (s : XState W M)
+    (pc : W) (b : XTape) (n : W) (env : XEnv W M XTest) (out : XState W M) : Prop :=
+  forall (P : Prop),
+  (forall (q : ZNode) (t : XCount) (g : ZCheck) (a next : XTape) (o call : XStep),
+    ZEq W pc (kLit W M e a) -> ZEq W n (kLit W M e next) -> ZVisit p q g a b next o call ->
+    g W M e m (loc (zBaseAt u)) r t -> SPAct W M (xRun W M (kLit W M e next) e call s) out ->
+    tag q (zBottom p u) t (kStore W M e m (loc (xMore (zBottom p u))) (kLit W M e next)) (kLit W M e (zPC q)) ->
+    (forall (after : M), SPPast W M e loc (zBottom p u) m after -> tag p u r after (kLit W M e next)) -> P) ->
+  (forall (a : XTape) (v : XVal), ZEq W pc (kLit W M e a) ->
+    DReady a b xDrop xKeep (sReturn v) fNone -> SPAct W M (xRun W M n e (sReturn v) s) out -> P) ->
+  (forall (a : XTape) (j o op : XStep) (g : FMask), ZEq W pc (kLit W M e a) ->
+    DReady a b j o op g -> SPAct W M (xRun W M n env op s) out ->
+    forall (ok : FPermit W), SPShield W M env loc (zBaseAt u) ok -> SPLoads W M e env -> FChoice W M env ->
+    g W M env ok m (loc (zBaseAt u)) (loc (zBottom p u)) ->
+    forall (after : M) (dest : W), ZHead W M after (loc (zBaseAt u)) (loc (zBottom p u)) dest (xRun W M n env op s) ->
+    tag p u r after dest -> P) -> P

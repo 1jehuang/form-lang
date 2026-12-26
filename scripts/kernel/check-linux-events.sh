@@ -75,7 +75,7 @@ quote_launcher() (
     mkdir src q
     cp -- "$src/tenant/launcher.sha256" .
     manifest=$(sha256sum -- launcher.sha256)
-    [[ ${manifest%% *} == 37c264723fa0141fc8c442974e1bb38d61546075634844b9bbfa17747e015ce4 ]]
+    [[ ${manifest%% *} == 2c4771504460f7a063a0a77d551c79f63eec3c0bd1a49db0460780a524985328 ]]
     while read -r sum path; do
         name=${path##*/}
         [[ ! -e src/$name ]]

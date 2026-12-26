@@ -1,0 +1,48 @@
+import SpineChain
+
+# At the final return, a fault, between CALL and prologue, or in the
+# generated body. The PC inside the body can move; the two fixed pointers
+# cannot. A native call need not pretend to have a prologue.
+def SPOutside (W M : Type1) (loc : XCount -> W) (s : XState W M) (R : Prop) : Prop :=
+  forall (m : M) (bp pc : W), ZHead W M m bp (loc xNone) pc s -> R
+
+def SPPending (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M) (s : XState W M) (R : Prop) : Prop :=
+  forall (p : ZNode) (u r : XCount) (old ret : W) (older : M -> Prop) (m : M),
+    SPChain W M e loc tag p u r old ret older -> tag p u r m (kLit W M e (zPC p)) -> older m ->
+    ZValue W M e (loc (xMore u)) ret m -> ZHead W M m old (loc (xMore u)) (kLit W M e (zPC p)) s -> R
+
+def SPActive (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M) (s : XState W M) (R : Prop) : Prop :=
+  forall (p : ZNode) (u r : XCount) (old ret : W) (older : M -> Prop)
+      (m : M) (pc : W) (h : XTape) (i start : XStep) (mask : FMask),
+    SPChain W M e loc tag p u r old ret older -> tag p u r m pc -> ZEntry p h i start mask ->
+    SPRecord W M e loc u old ret older m -> ZHead W M m (loc (zBaseAt u)) (loc (zBottom p u)) pc s -> R
+
+def SPState (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M) (s : XState W M) : Prop :=
+  forall (R : Prop), (DStopped W M s -> R) -> SPOutside W M loc s R ->
+    SPPending W M e loc tag s R -> SPActive W M e loc tag s R -> R
+
+theorem spStop (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M) (s : XState W M) (halt : DStopped W M s) : SPState W M e loc tag s :=
+  fun (R : Prop) (stop : DStopped W M s -> R) (done : SPOutside W M loc s R)
+      (next : SPPending W M e loc tag s R) (body : SPActive W M e loc tag s R) => stop halt
+
+theorem spDone (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M) (s : XState W M) : SPOutside W M loc s (SPState W M e loc tag s) :=
+  fun (m : M) (bp pc : W) (head : ZHead W M m bp (loc xNone) pc s)
+      (R : Prop) (stop : DStopped W M s -> R) (done : SPOutside W M loc s R)
+      (next : SPPending W M e loc tag s R) (body : SPActive W M e loc tag s R) => done m bp pc head
+
+theorem spPending (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M) (s : XState W M) : SPPending W M e loc tag s (SPState W M e loc tag s) :=
+  fun (p : ZNode) (u r : XCount) (old ret : W) (older : M -> Prop) (m : M)
+      (chain : SPChain W M e loc tag p u r old ret older) (owned : tag p u r m (kLit W M e (zPC p))) (prior : older m)
+      (link : ZValue W M e (loc (xMore u)) ret m) (head : ZHead W M m old (loc (xMore u)) (kLit W M e (zPC p)) s)
+      (R : Prop) (stop : DStopped W M s -> R) (done : SPOutside W M loc s R)
+      (next : SPPending W M e loc tag s R) (body : SPActive W M e loc tag s R) =>
+    next p u r old ret older m chain owned prior link head
+
+theorem spActive (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (tag : SPOwner W M) (s : XState W M) : SPActive W M e loc tag s (SPState W M e loc tag s) :=
+  fun (p : ZNode) (u r : XCount) (old ret : W) (older : M -> Prop)
+      (m : M) (pc : W) (h : XTape) (i start : XStep) (mask : FMask)
+      (chain : SPChain W M e loc tag p u r old ret older) (owned : tag p u r m pc) (entry : ZEntry p h i start mask)
+      (record : SPRecord W M e loc u old ret older m) (head : ZHead W M m (loc (zBaseAt u)) (loc (zBottom p u)) pc s)
+      (R : Prop) (stop : DStopped W M s -> R) (done : SPOutside W M loc s R)
+      (next : SPPending W M e loc tag s R) (body : SPActive W M e loc tag s R) =>
+    body p u r old ret older m pc h i start mask chain owned entry record head

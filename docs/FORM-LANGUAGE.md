@@ -496,6 +496,11 @@ match the footer. Keep the approved key outside the source being checked.
 The production [builder](../scripts/kernel/Build.form) and independent
 [Binder](../scripts/kernel/machine/BindLower.form) both require the full
 `2:SHA256:KEY Entry Supervisor ...` inventory for the kernel.
+The [other production profiles](RESIDENT.md#what-the-builder-requires)
+use their own approval keys. This is deliberate: a proof of a different
+contract, even one with the same theorem name, is not proof of the approved
+one. Form derives the implementation obligations; humans still choose and
+review the properties and the allowed environment.
 The conventional `2:SHA256` pin is for profiles without a footer. Neither
 pin form accepts the other's profile. Without a pin Form still checks a
 present footer, but the source could select a different profile.

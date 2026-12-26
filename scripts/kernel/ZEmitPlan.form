@@ -91,3 +91,39 @@ def Plan_zEmit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   read64 ctx (lit 0x0) (fun (start : V) =>
   lt (sat dst start) d fail (
   zMove ctx (sat dst d) ml (fun (result : V) => ret result))))) fail))))))
+
+# Context reads preserve P at dst and bound. Remaining capacity is short, regardless of the first guard.
+def EpvZEmit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+  (scan : V -> V -> V -> V -> R)
+  (ctx src n : V) (P : R -> Prop) (dst bound : V)
+    (loadDst : forall (k : V -> R), P (k dst) -> P (read64 ctx (lit 0x8) k))
+    (loadBound : forall (k : V -> R), P (k bound) -> P (read64 ctx (lit 0x20) k))
+    (split : forall (yes no : R), P yes -> P no -> P (lt bound dst yes no))
+    (guard : forall (yes no : R), P yes -> P (lt (sat bound dst) n yes no))
+    (base : P (ret (lit 0x0))),
+    P (Plan_zMove V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 scan ctx src n)
+
+theorem epvZEmit : EpvZEmit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+  (scan : V -> V -> V -> V -> R)
+  (ctx src n : V) (P : R -> Prop) (dst bound : V)
+    (loadDst : forall (k : V -> R), P (k dst) -> P (read64 ctx (lit 0x8) k))
+    (loadBound : forall (k : V -> R), P (k bound) -> P (read64 ctx (lit 0x20) k))
+    (split : forall (yes no : R), P yes -> P no -> P (lt bound dst yes no))
+    (guard : forall (yes no : R), P yes -> P (lt (sat bound dst) n yes no))
+    (base : P (ret (lit 0x0))) =>
+  let fail := ret (lit 0x0);
+  let step := fun (x y : V) => lt (sat y x) n fail (scan ctx src x n);
+  let check := fun (x y : V) => lt y x fail (step x y);
+  loadDst (fun (x : V) => read64 ctx (lit 0x20) (check x))
+    (loadBound (check dst) (split fail (step dst bound) base
+      (guard fail (scan ctx src dst n) base)))

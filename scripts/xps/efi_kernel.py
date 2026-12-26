@@ -14,7 +14,9 @@ else:
 # arena is not part of the firmware image and starts at or above 4 MiB.
 LOW_BASE = 0x100000
 LOW_BYTES = 512 * 4096
-PROFILE = '3bb1a94cf564b499164f03476d43816691edeb7acc94f36d91531e8a6cb794cc'
+PROFILE = '7674650053d2069c3545d34bbc194155c9515141c02878a671c0f6cc91344b69'
+# Reviewed mathematical interface, not derived from the file being admitted.
+APPROVAL = 'fa194c2391b10a0cc3e47655e9ce6a2b21101eff9a29ddb76e0ae523f5a8cad3'
 MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'EfiMap', 'EfiCover', 'NvQueue', 'NvController', 'RootGpt', 'BtMap', 'BtCatalog', 'BtFile', 'RootDigest',
            'ZBits', 'ZFse', 'ZTables', 'ZTree', 'ZLiterals', 'ZEmit', 'ZSequences', 'ZContent', 'ZFrame',
            'BtFrame', 'BtChecks', 'BtZip', 'BtStripe', 'BtPair', 'EarlyFrame', 'RootBoot', 'EfiOptions', 'EfiText',
@@ -83,6 +85,7 @@ def _inputs(root):
             (compiler + '\n', compiler + '  form\n'), 'unexpected Form executable')
     profile = (kernel / 'EfiProfile.form').read_bytes()
     require(digest(profile) == PROFILE, 'review EFI architecture before building')
+    require(profile.endswith(b'\ncontract ' + APPROVAL.encode() + b'\n'), 'unexpected EFI contract')
     # Share the normal publisher's evidence pin, including the quotation
     # adapter. Do not accept an old pre-built ELF or an arbitrary gate.
     q = kernel / 'machine'
@@ -133,8 +136,11 @@ def _link(root, work, src, contract, pin, modules, dependencies, rows, tail=b'')
     run(root, 'bash', kernel / 'check-model.sh', '--preflight')
     out = work / 'checked'
     out.mkdir()
+    # Separate guest probes use their own profile pins. Only the firmware
+    # entrance to this kernel uses the EFI mathematical contract.
+    approval = ':' + APPROVAL if contract == 'EfiProfile' else ''
     results = run(work, root / 'form', '--assembly-set', '--architecture',
-                  '2:' + pin + ' ' + ' '.join(modules), src / (modules[0] + '.form'), out)
+                  '2:' + pin + approval + ' ' + ' '.join(modules), src / (modules[0] + '.form'), out)
     start = b'target=x86-64-system (not cycles)\n'
     require(results.count(start) == 1 and {p.name for p in out.iterdir()} ==
             {name + '.s' for name in modules}, 'missing checked boot code')

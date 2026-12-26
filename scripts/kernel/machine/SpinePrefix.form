@@ -1,0 +1,43 @@
+import ExtendAppend
+import RefinePath
+
+def SPStep (W M : Type1) (run : LDrive W M) (e : XEnv W M XTest)
+    (mid : XState W M) (inv : LInv W M) : Prop :=
+  forall (v : XEnv W M XTest) (l : XStep) (s : XState W M) (hist : XVisits W)
+    (pc : W) (b : XTape) (n : W) (env : XEnv W M XTest) (o : XStep) (op : KOp W M) (allow why : Prop),
+    LPath W M run e xId mid v l s hist -> run l s pc b n env o op allow why -> allow -> inv l s -> inv o (kRun W M op s)
+
+# Carry actual past forward and rebuild marked suffix on return.
+theorem spPrefixes (W M : Type1) (run : LDrive W M) (e : XEnv W M XTest)
+    (mid : XState W M) (inv : LInv W M)
+    (init : inv xId mid) (step : SPStep W M run e mid inv)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+    (path : LPath W M run e xId mid z last t h) :
+    XPairP (LPath W M (rpMarked W M run inv) e xId mid z last t h) (inv last t) :=
+  path (fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (c : XEnv W M XTest) (j : XStep) (y : XState W M) (r : XVisits W) =>
+      forall (hist : XVisits W), LPath W M run e xId mid v l s hist -> inv l s ->
+        XPairP (LPath W M (rpMarked W M run inv) v l s c j y r) (inv j y))
+    (fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+        (hist : XVisits W) (past : LPath W M run e xId mid v l s hist) (ok : inv l s) (R : Prop)
+        (take : LPath W M (rpMarked W M run inv) v l s v l s (xDone W) -> inv l s -> R) =>
+      take (fun (q : XSPath W M) (seed : XSeed W M q) (move : LMove W M (rpMarked W M run inv) q) => seed v l s) ok)
+    (fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+        (c : XEnv W M XTest) (j : XStep) (y : XState W M) (r : XVisits W)
+        (pc : W) (b : XTape) (n : W) (env : XEnv W M XTest) (o : XStep) (op : KOp W M) (allow why : Prop)
+        (offer : run l s pc b n env o op allow why) (yes : allow)
+        (ih : forall (a : XVisits W), LPath W M run e xId mid env o (kRun W M op s) a ->
+          inv o (kRun W M op s) -> XPairP (LPath W M (rpMarked W M run inv) env o (kRun W M op s) c j y r) (inv j y))
+        (hist : XVisits W) (past : LPath W M run e xId mid v l s hist) (ok : inv l s) (R : Prop)
+        (take : LPath W M (rpMarked W M run inv) v l s c j y (xVisit W pc b n r) -> inv j y -> R) =>
+      ih (kAppend W hist (xVisit W pc b n (xDone W)))
+        (eAppend W M run e xId mid v l s hist env o (kRun W M op s) (xVisit W pc b n (xDone W)) past
+          (fun (q : XSPath W M) (seed : XSeed W M q) (move : LMove W M run q) =>
+            move v l s env o (kRun W M op s) (xDone W) pc b n env o op allow why offer yes (seed env o (kRun W M op s))))
+        (step v l s hist pc b n env o op allow why past offer yes ok) R
+        (fun (tail : LPath W M (rpMarked W M run inv) env o (kRun W M op s) c j y r) =>
+          take (fun (q : XSPath W M) (seed : XSeed W M q) (move : LMove W M (rpMarked W M run inv) q) =>
+            move v l s c j y r pc b n env o op allow why
+              (fun (P : Prop) (use : inv l s -> run l s pc b n env o op allow why -> P) => use ok offer)
+              yes (tail q seed move))))
+    (xDone W) (fun (q : XSPath W M) (seed : XSeed W M q) (move : LMove W M run q) => seed e xId mid) init
