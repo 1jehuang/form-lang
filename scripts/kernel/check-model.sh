@@ -9,12 +9,12 @@ inputs() (
   cd "$root"
   sha256sum -- FormLang/{BinNat,BinNatLeaf,BulkCopyNat,EffectTape,EffectTapeLaws,Equality,ImageFold,IsaCost,IsaResource,IsaResourceOrder,MachineEvent,MachineEventLaws,ModelIndex,NatArith,NatArithLeaf,NatDivMod,NatInt,NatIntLeaf,NatLin,NatMinMax,Native,PList,PListLeaf,Program,ProgramAccount,ProgramBase,ProgramBound,ProgramBoundLaws,ProgramBudget,ProgramBudgetLaws,ProgramCharge,ProgramChargeLaws,ProgramChargeScalar,ProgramChargeVector,ProgramFootprint,ProgramFootprintLaws,ProgramImage,ProgramPrefix,ProgramPrefixBound,ProgramPrefixBounds,ProgramPrefixContracts,ProgramPrefixLaws,ProgramProgress,ProgramProgressLaws,ProgramResult,ProgramScalar,ProgramTight,ProgramTotal,ProgramTraffic,ProgramTrafficLaws,ProgramUntilComplete,ProgramUntilSound,ProgramUse,ProgramUseLaws,ProgramVector,ProgramVisitBound,ProgramVisits,ProgramWalk,ProgramWalkLaws,SystemAccess,SystemAccessLaws,SystemAccount,SystemAssembly,SystemBits,SystemBitsLaws,SystemDependency,SystemDependencyLaws,SystemDerivation,SystemEncoder,SystemEncoding,SystemEncodingLaws,SystemExample,SystemExec,SystemExecFrame,SystemExtent,SystemFieldJoin,SystemFields,SystemHistory,SystemImage,SystemImageLaws,SystemInstruction,SystemJoin,SystemLayout,SystemLink,SystemLinkLaws,SystemLow,SystemLowAction,SystemLowControl,SystemLowExample,SystemLowGuard,SystemLowImage,SystemLowRam,SystemLowStep,SystemLowTrace,SystemModel,SystemModelLaws,SystemPrefix,SystemPrefixLaws,SystemProgress,SystemProgressLaws,SystemProtection,SystemRam,SystemRamLaws,SystemRecipe,SystemRegisters,SystemRegistersLaws,SystemRelative,SystemRelativeLaws,SystemRunner,SystemSettlement,SystemSettlementLaws,SystemSpace,SystemSpaceLaws,SystemTapeAccount,SystemTapeMeter,SystemText,SystemTextPolicy,SystemUse,SystemUseLaws,SystemWord,SystemWordLaws,SystemWork,TsoBase,TsoLogic,X64Isa}.form \
     bootstrap/host.txt scripts/kernel/recipes/Recipe{Alu,Call,Control,Memory}.form \
-    scripts/kernel/{Recipes.awk,Coverage.awk,check-recipes.sh,Templates.awk,LinuxRows.awk,LinuxSites.awk,Work.awk,RawWork.awk,Effects.awk,Model.awk,Operands.awk,QuoteModel.awk,check-image.sh,check-work.sh,check-raw-work.sh,check-effects.sh,LinuxEvents.awk,check-linux-events.sh} | sha256sum
+    scripts/kernel/{Recipes.awk,Coverage.awk,check-recipes.sh,Templates.awk,LinuxRows.awk,LinuxSites.awk,Work.awk,RawWork.awk,Effects.awk,Model.awk,Operands.awk,QuoteModel.awk,check-image.sh,check-work.sh,check-raw-work.sh,check-effects.sh,LinuxEvents.awk,check-linux-events.sh,check-builder.sh,Words.form,BuildABI.form,BuildEncoding.form} | sha256sum
 )
 verify() {
   local work
   work=$(inputs)
-  [[ ${work%% *} == 3f2136d13da3b7ce836dfbbf7b2ddacb4e59a020107c6f2677acdecaf1dce0ca ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
+  [[ ${work%% *} == 35717e77f02556eb3b7397ac4d6c0934d2c3002a13b8e203bce7630d1ec462ae ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
 }
 verify
 bash "$src/check-recipes.sh"

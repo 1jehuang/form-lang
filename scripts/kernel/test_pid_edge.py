@@ -7,6 +7,11 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+if __package__:
+    from .guest_admission import request_tail
+else:
+    from guest_admission import request_tail
+
 PROBE = r'''
 #define _GNU_SOURCE
 #include <errno.h>
@@ -88,11 +93,7 @@ def proof(form):
             for path in source.glob('*.form'):
                 shutil.copyfile(path, cwd / path.name)
             profile = cwd / 'Architecture.form'
-            pin, = re.findall(r'^string modules "2:([0-9a-f]{64} .+)"$',
-                              (cwd / 'Build.form').read_text(), re.M)
-            digest, modules = pin.split(' ', 1)
-            if digest != hashlib.sha256(profile.read_bytes()).hexdigest():
-                raise AssertionError('stale architecture')
+            suffix = request_tail(profile.read_bytes(), (cwd / 'Build.form').read_text())
             edits = [(module, old, new, 1), (flow, plan, changed, 1)]
             if law == 'PidArmChecked':
                 # Match the generic registration proof's local expansion too.
@@ -110,7 +111,7 @@ def proof(form):
 
             frame = cwd / 'frame'
             def reject(root):
-                request = '2:' + hashlib.sha256(profile.read_bytes()).hexdigest() + ' ' + modules
+                request = '2:' + hashlib.sha256(profile.read_bytes()).hexdigest() + suffix
                 result = subprocess.run([form, '--proof-frame', '--architecture', request,
                                          root + '.form', frame], cwd=cwd, capture_output=True, timeout=120)
                 if result.returncode != 1 or frame.exists():

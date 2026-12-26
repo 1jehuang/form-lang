@@ -1,0 +1,1053 @@
+import RecordLocksFlow
+
+# All cuts share one observation S. E/N denote equality and disequality,
+# B/G unsigned below and at least. Budget is the end sentinel, not an
+# ordering test: interpreting it as capacity requires aligned bounded cursors.
+# No generic store, append, replacement or recursive step is assumed safe.
+def LRecordPolicy : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R)
+    (copyRow : V -> V -> V -> (V -> R) -> R)
+    (appendRow : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (nextBank : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (replaceRow : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (taskPid : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (joffset : V -> V -> V -> V -> V -> V -> R)
+    (jrange : V -> V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (banks desc node op ptr flags kind base lo hi pid state src spare p stop dst bound : V)
+    (S : R -> Prop) (E N B G : V -> V -> Prop)
+    (test : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (B x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (load : forall (x y : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 x y k))
+    (half : forall (x y : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read16 x y k))
+    (row : S (write64 dst (lit 0x0) node (write64 dst (lit 0x8) pid (write64 dst (lit 0x10) kind (write64
+        dst (lit 0x18) lo (write64 dst (lit 0x20) hi (ret (plus dst (lit 0x28)))))))))
+    (full : S (ret (wrap (lit 0x0) (lit 0x25))))
+    (done : forall (active : V), E active (lit 0x0) -> E kind (lit 0x2) -> S (ret (lit 0x0)))
+    (beginBank : forall (origin back size : V), S (nextBank node pid kind lo hi banks origin back origin
+        (plus origin size) back (plus back (lit 0x5000))))
+    (setup : forall (fresh : V) (r : R), N fresh (lit 0x0) -> S r -> S (write64 banks (lit 0x0) fresh
+        (write64 banks (lit 0x8) (plus fresh (lit 0x5000)) r)))
+    (reserve : forall (k : V -> R), (forall (v : V), S (k v)) -> S (alloc (lit 0xa000) k))
+    (emit : forall (d t a b : V) (k : V -> R), N d bound -> (forall (v : V), S (k v)) ->
+      S (appendRow d node pid t a b k))
+    (publish : forall (endPtr : V), E p stop -> S (write64 state (lit 0x0) spare (write64 state (lit 0x8)
+        src (write64 state (lit 0x10) (sat endPtr spare) (ret (lit 0x0))))))
+    (advance : forall (left right cursor : V), N p stop -> S (nextBank node pid kind left right state src
+        spare (plus p (lit 0x28)) stop cursor bound))
+    (copySafe : N p stop -> N dst bound -> S (copyRow dst p (lit 0x28) (fun (unused : V) => (nextBank node
+        pid kind lo hi state src spare (plus p (lit 0x28)) stop (plus dst (lit 0x28)) bound))))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (bad : S (ret (wrap (lit 0x0) (lit 0x9))))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (overflow : S (ret (wrap (lit 0x0) (lit 0x4b))))
+    (probe : forall (mode : V) (k : V -> R), (forall (v : V), S (k v)) -> S (userOk ptr (lit 0x20) mode k))
+    (identify : forall (k : V -> R), (forall (v : V), S (k v)) -> S (taskPid k))
+    (offsetSafe : forall (file bits request originBase valid : V), G op (lit 0x5) -> G (lit 0x7) op -> N
+        valid (lit 0x0) -> G (lit 0x2) request -> S (joffset file op ptr bits request originBase))
+    (toEnd : forall (delta : V), B base (lit 0x8000000000000000) -> B (plus base delta) (lit
+        0x8000000000000000) -> S (jrange node op ptr flags kind (plus base delta) (lit 0x8000000000000000)))
+    (forward : forall (delta len : V), B (plus base delta) (lit 0x8000000000000000) -> G (lit
+        0x8000000000000000) (plus (plus base delta) len) -> S (jrange node op ptr flags kind (plus base
+        delta) (plus (plus base delta) len)))
+    (reverse : forall (delta len : V), B (plus base delta) (lit 0x8000000000000000) -> B (plus (plus base
+        delta) len) (lit 0x8000000000000000) -> S (jrange node op ptr flags kind (plus (plus base delta)
+        len) (plus base delta)))
+    (search : forall (who first size : V), S (jscan node op ptr kind lo hi who first (plus first size)))
+    (unlock : forall (who : V), N op (lit 0x5) -> E kind (lit 0x2) -> S (replaceRow node who kind lo hi (fun
+        (status : V) => ret status)))
+    (clearQuery : E p stop -> E op (lit 0x5) -> S (write16 ptr (lit 0x0) (lit 0x2) (ret (lit 0x0))))
+    (acquire : E p stop -> N op (lit 0x5) -> S (replaceRow node pid kind lo hi (fun (status : V) => ret
+        status)))
+    (shared : forall (t : V), N p stop -> E t (lit 0x0) -> E kind (lit 0x0) -> S (jscan node op ptr kind lo
+        hi pid (plus p (lit 0x28)) stop))
+    (report : forall (t a count owner : V), N op (lit 0x7) -> N op (lit 0x6) -> S (write16 ptr (lit 0x0) t
+        (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) count (write32 ptr
+        (lit 0x18) owner (ret (lit 0x0))))))))
+    (retry : E op (lit 0x7) -> S (ret (lit 0xfffffffffffff000)))
+    (busy : E op (lit 0x6) -> S (ret (wrap (lit 0x0) (lit 0xb))))
+    (before : forall (b : V), N p stop -> G lo b -> S (jscan node op ptr kind lo hi pid (plus p (lit 0x28))
+        stop))
+    (afterRow : forall (a : V), N p stop -> G a hi -> S (jscan node op ptr kind lo hi pid (plus p (lit
+        0x28)) stop))
+    (own : forall (owner : V), N p stop -> E owner pid -> S (jscan node op ptr kind lo hi pid (plus p (lit
+        0x28)) stop))
+    (otherFile : forall (file : V), N p stop -> N file node -> S (jscan node op ptr kind lo hi pid (plus p
+        (lit 0x28)) stop))
+    (Q : Prop) (pack : S (PRA V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8
+        read16 read32 read64 write8 write16 write32 write64 dst node pid kind lo hi) ->
+      S (PRR V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+        write8 write16 write32 write64 alloc copyRow appendRow nextBank banks node pid kind lo hi) ->
+      S (JRRs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+        write8 write16 write32 write64 alloc copyRow appendRow nextBank banks node pid kind lo hi state src
+        spare p stop dst bound) ->
+      S (PRL V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+        write8 write16 write32 write64 replaceRow taskPid userOk joffset jrange jscan banks desc op ptr) ->
+      S (JRLo V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+        write8 write16 write32 write64 replaceRow taskPid userOk joffset jrange jscan banks node op ptr
+        flags kind base) ->
+      S (JRLr V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+        write8 write16 write32 write64 replaceRow taskPid userOk joffset jrange jscan banks node op ptr
+        flags kind lo hi) ->
+      S (JRLs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+        write8 write16 write32 write64 replaceRow taskPid userOk joffset jrange jscan banks node op ptr kind
+        lo hi pid p stop) -> Q), Q
+
+theorem RecordPolicyChecked : LRecordPolicy := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R)
+    (copyRow : V -> V -> V -> (V -> R) -> R)
+    (appendRow : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (nextBank : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (replaceRow : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (taskPid : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (joffset : V -> V -> V -> V -> V -> V -> R)
+    (jrange : V -> V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (banks desc node op ptr flags kind base lo hi pid state src spare p stop dst bound : V)
+    (S : R -> Prop) (E N B G : V -> V -> Prop)
+    (test : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (B x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (load : forall (x y : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 x y k))
+    (half : forall (x y : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read16 x y k))
+    (row : S (write64 dst (lit 0x0) node (write64 dst (lit 0x8) pid (write64 dst (lit 0x10) kind (write64
+        dst (lit 0x18) lo (write64 dst (lit 0x20) hi (ret (plus dst (lit 0x28)))))))))
+    (full : S (ret (wrap (lit 0x0) (lit 0x25))))
+    (done : forall (active : V), E active (lit 0x0) -> E kind (lit 0x2) -> S (ret (lit 0x0)))
+    (beginBank : forall (origin back size : V), S (nextBank node pid kind lo hi banks origin back origin
+        (plus origin size) back (plus back (lit 0x5000))))
+    (setup : forall (fresh : V) (r : R), N fresh (lit 0x0) -> S r -> S (write64 banks (lit 0x0) fresh
+        (write64 banks (lit 0x8) (plus fresh (lit 0x5000)) r)))
+    (reserve : forall (k : V -> R), (forall (v : V), S (k v)) -> S (alloc (lit 0xa000) k))
+    (emit : forall (d t a b : V) (k : V -> R), N d bound -> (forall (v : V), S (k v)) ->
+      S (appendRow d node pid t a b k))
+    (publish : forall (endPtr : V), E p stop -> S (write64 state (lit 0x0) spare (write64 state (lit 0x8)
+        src (write64 state (lit 0x10) (sat endPtr spare) (ret (lit 0x0))))))
+    (advance : forall (left right cursor : V), N p stop -> S (nextBank node pid kind left right state src
+        spare (plus p (lit 0x28)) stop cursor bound))
+    (copySafe : N p stop -> N dst bound -> S (copyRow dst p (lit 0x28) (fun (unused : V) => (nextBank node
+        pid kind lo hi state src spare (plus p (lit 0x28)) stop (plus dst (lit 0x28)) bound))))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (bad : S (ret (wrap (lit 0x0) (lit 0x9))))
+    (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
+    (overflow : S (ret (wrap (lit 0x0) (lit 0x4b))))
+    (probe : forall (mode : V) (k : V -> R), (forall (v : V), S (k v)) -> S (userOk ptr (lit 0x20) mode k))
+    (identify : forall (k : V -> R), (forall (v : V), S (k v)) -> S (taskPid k))
+    (offsetSafe : forall (file bits request originBase valid : V), G op (lit 0x5) -> G (lit 0x7) op -> N
+        valid (lit 0x0) -> G (lit 0x2) request -> S (joffset file op ptr bits request originBase))
+    (toEnd : forall (delta : V), B base (lit 0x8000000000000000) -> B (plus base delta) (lit
+        0x8000000000000000) -> S (jrange node op ptr flags kind (plus base delta) (lit 0x8000000000000000)))
+    (forward : forall (delta len : V), B (plus base delta) (lit 0x8000000000000000) -> G (lit
+        0x8000000000000000) (plus (plus base delta) len) -> S (jrange node op ptr flags kind (plus base
+        delta) (plus (plus base delta) len)))
+    (reverse : forall (delta len : V), B (plus base delta) (lit 0x8000000000000000) -> B (plus (plus base
+        delta) len) (lit 0x8000000000000000) -> S (jrange node op ptr flags kind (plus (plus base delta)
+        len) (plus base delta)))
+    (search : forall (who first size : V), S (jscan node op ptr kind lo hi who first (plus first size)))
+    (unlock : forall (who : V), N op (lit 0x5) -> E kind (lit 0x2) -> S (replaceRow node who kind lo hi (fun
+        (status : V) => ret status)))
+    (clearQuery : E p stop -> E op (lit 0x5) -> S (write16 ptr (lit 0x0) (lit 0x2) (ret (lit 0x0))))
+    (acquire : E p stop -> N op (lit 0x5) -> S (replaceRow node pid kind lo hi (fun (status : V) => ret
+        status)))
+    (shared : forall (t : V), N p stop -> E t (lit 0x0) -> E kind (lit 0x0) -> S (jscan node op ptr kind lo
+        hi pid (plus p (lit 0x28)) stop))
+    (report : forall (t a count owner : V), N op (lit 0x7) -> N op (lit 0x6) -> S (write16 ptr (lit 0x0) t
+        (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) count (write32 ptr
+        (lit 0x18) owner (ret (lit 0x0))))))))
+    (retry : E op (lit 0x7) -> S (ret (lit 0xfffffffffffff000)))
+    (busy : E op (lit 0x6) -> S (ret (wrap (lit 0x0) (lit 0xb))))
+    (before : forall (b : V), N p stop -> G lo b -> S (jscan node op ptr kind lo hi pid (plus p (lit 0x28))
+        stop))
+    (afterRow : forall (a : V), N p stop -> G a hi -> S (jscan node op ptr kind lo hi pid (plus p (lit
+        0x28)) stop))
+    (own : forall (owner : V), N p stop -> E owner pid -> S (jscan node op ptr kind lo hi pid (plus p (lit
+        0x28)) stop))
+    (otherFile : forall (file : V), N p stop -> N file node -> S (jscan node op ptr kind lo hi pid (plus p
+        (lit 0x28)) stop))
+    (Q : Prop) (pack : S (PRA V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8
+        read16 read32 read64 write8 write16 write32 write64 dst node pid kind lo hi) ->
+      S (PRR V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+        write8 write16 write32 write64 alloc copyRow appendRow nextBank banks node pid kind lo hi) ->
+      S (JRRs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+        write8 write16 write32 write64 alloc copyRow appendRow nextBank banks node pid kind lo hi state src
+        spare p stop dst bound) ->
+      S (PRL V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+        write8 write16 write32 write64 replaceRow taskPid userOk joffset jrange jscan banks desc op ptr) ->
+      S (JRLo V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+        write8 write16 write32 write64 replaceRow taskPid userOk joffset jrange jscan banks node op ptr
+        flags kind base) ->
+      S (JRLr V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+        write8 write16 write32 write64 replaceRow taskPid userOk joffset jrange jscan banks node op ptr
+        flags kind lo hi) ->
+      S (JRLs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+        write8 write16 write32 write64 replaceRow taskPid userOk joffset jrange jscan banks node op ptr kind
+        lo hi pid p stop) -> Q) =>
+  pack
+    row
+    (load banks (lit 0x0) (fun (active : V) => (eq active (lit 0x0) (eq kind (lit 0x2) (ret (lit 0x0))
+        (alloc (lit 0xa000) (fun (fresh : V) => (eq fresh (lit 0x0) (ret (wrap (lit 0x0) (lit 0x25)))
+        (write64 banks (lit 0x0) fresh (write64 banks (lit 0x8) (plus fresh (lit 0x5000)) (read64 banks (lit
+        0x8) (fun (back : V) => (read64 banks (lit 0x10) (fun (size : V) => (nextBank node pid kind lo hi
+        banks fresh back fresh (plus fresh size) back (plus back (lit 0x5000))))))))))))) (read64 banks (lit
+        0x8) (fun (back : V) => (read64 banks (lit 0x10) (fun (size : V) => (nextBank node pid kind lo hi
+        banks active back active (plus active size) back (plus back (lit 0x5000)))))))))
+    (fun (active : V) => (test active (lit 0x0) (eq kind (lit 0x2) (ret (lit 0x0)) (alloc (lit 0xa000) (fun
+        (fresh : V) => (eq fresh (lit 0x0) (ret (wrap (lit 0x0) (lit 0x25))) (write64 banks (lit 0x0) fresh
+        (write64 banks (lit 0x8) (plus fresh (lit 0x5000)) (read64 banks (lit 0x8) (fun (back : V) =>
+        (read64 banks (lit 0x10) (fun (size : V) => (nextBank node pid kind lo hi banks fresh back fresh
+        (plus fresh size) back (plus back (lit 0x5000))))))))))))) (read64 banks (lit 0x8) (fun (back : V)
+        => (read64 banks (lit 0x10) (fun (size : V) => (nextBank node pid kind lo hi banks active back
+        active (plus active size) back (plus back (lit 0x5000)))))))
+    (fun (unusedBank : E active (lit 0x0)) => (test kind (lit 0x2) (ret (lit 0x0)) (alloc (lit 0xa000) (fun
+        (fresh : V) => (eq fresh (lit 0x0) (ret (wrap (lit 0x0) (lit 0x25))) (write64 banks (lit 0x0) fresh
+        (write64 banks (lit 0x8) (plus fresh (lit 0x5000)) (read64 banks (lit 0x8) (fun (back : V) =>
+        (read64 banks (lit 0x10) (fun (size : V) => (nextBank node pid kind lo hi banks fresh back fresh
+        (plus fresh size) back (plus back (lit 0x5000))))))))))))
+    (fun (unlocking : E kind (lit 0x2)) => (done active unusedBank unlocking))
+    (fun (no : N kind (lit 0x2)) => (reserve (fun (fresh : V) => (eq fresh (lit 0x0) (ret (wrap (lit 0x0)
+        (lit 0x25))) (write64 banks (lit 0x0) fresh (write64 banks (lit 0x8) (plus fresh (lit 0x5000))
+        (read64 banks (lit 0x8) (fun (back : V) => (read64 banks (lit 0x10) (fun (size : V) => (nextBank
+        node pid kind lo hi banks fresh back fresh (plus fresh size) back (plus back (lit 0x5000)))))))))))
+        (fun (fresh : V) => (test fresh (lit 0x0) (ret (wrap (lit 0x0) (lit 0x25))) (write64 banks (lit 0x0)
+        fresh (write64 banks (lit 0x8) (plus fresh (lit 0x5000)) (read64 banks (lit 0x8) (fun (back : V) =>
+        (read64 banks (lit 0x10) (fun (size : V) => (nextBank node pid kind lo hi banks fresh back fresh
+        (plus fresh size) back (plus back (lit 0x5000)))))))))
+    (fun (yes : E fresh (lit 0x0)) => full)
+    (fun (live : N fresh (lit 0x0)) => (setup fresh (read64 banks (lit 0x8) (fun (back : V) => (read64 banks
+        (lit 0x10) (fun (size : V) => (nextBank node pid kind lo hi banks fresh back fresh (plus fresh size)
+        back (plus back (lit 0x5000))))))) live (load banks (lit 0x8) (fun (back : V) => (read64 banks (lit
+        0x10) (fun (size : V) => (nextBank node pid kind lo hi banks fresh back fresh (plus fresh size) back
+        (plus back (lit 0x5000))))))
+    (fun (back : V) => (load banks (lit 0x10) (fun (size : V) => (nextBank node pid kind lo hi banks fresh
+        back fresh (plus fresh size) back (plus back (lit 0x5000))))
+    (fun (size : V) => (beginBank fresh back size )))))))))))))
+    (fun (no : N active (lit 0x0)) => (load banks (lit 0x8) (fun (back : V) => (read64 banks (lit 0x10) (fun
+        (size : V) => (nextBank node pid kind lo hi banks active back active (plus active size) back (plus
+        back (lit 0x5000))))))
+    (fun (back : V) => (load banks (lit 0x10) (fun (size : V) => (nextBank node pid kind lo hi banks active
+        back active (plus active size) back (plus back (lit 0x5000))))
+    (fun (size : V) => (beginBank active back size )))))))))
+    (test p stop (eq kind (lit 0x2) (write64 state (lit 0x0) spare (write64 state (lit 0x8) src (write64
+        state (lit 0x10) (sat dst spare) (ret (lit 0x0))))) (eq dst bound (ret (wrap (lit 0x0) (lit 0x25)))
+        (appendRow dst node pid kind lo hi (fun (endPtr : V) => (write64 state (lit 0x0) spare (write64
+        state (lit 0x8) src (write64 state (lit 0x10) (sat endPtr spare) (ret (lit 0x0))))))))) (read64 p
+        (lit 0x0) (fun (file : V) => (eq file node (read64 p (lit 0x8) (fun (owner : V) => (eq owner pid
+        (read64 p (lit 0x18) (fun (a : V) => (read64 p (lit 0x20) (fun (b : V) => (lt b lo (eq dst bound
+        (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28) (fun (unused : V) => (nextBank node pid
+        kind lo hi state src spare (plus p (lit 0x28)) stop (plus dst (lit 0x28)) bound)))) (lt hi a (eq dst
+        bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28) (fun (unused : V) => (nextBank
+        node pid kind lo hi state src spare (plus p (lit 0x28)) stop (plus dst (lit 0x28)) bound)))) (read64
+        p (lit 0x10) (fun (t : V) => (eq t kind (lt a lo (lt hi b (nextBank node pid kind a b state src
+        spare (plus p (lit 0x28)) stop dst bound) (nextBank node pid kind a hi state src spare (plus p (lit
+        0x28)) stop dst bound)) (lt hi b (nextBank node pid kind lo b state src spare (plus p (lit 0x28))
+        stop dst bound) (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop dst bound)))
+        (lt a lo (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst node pid t a lo (fun (d : V)
+        => (lt hi b (eq d bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow d node pid t hi b (fun (out :
+        V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop out bound)))) (nextBank
+        node pid kind lo hi state src spare (plus p (lit 0x28)) stop d bound))))) (lt hi b (eq dst bound
+        (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst node pid t hi b (fun (out : V) => (nextBank node
+        pid kind lo hi state src spare (plus p (lit 0x28)) stop out bound)))) (nextBank node pid kind lo hi
+        state src spare (plus p (lit 0x28)) stop dst bound)))))))))))) (eq dst bound (ret (wrap (lit 0x0)
+        (lit 0x25))) (copyRow dst p (lit 0x28) (fun (unused : V) => (nextBank node pid kind lo hi state src
+        spare (plus p (lit 0x28)) stop (plus dst (lit 0x28)) bound))))))) (eq dst bound (ret (wrap (lit 0x0)
+        (lit 0x25))) (copyRow dst p (lit 0x28) (fun (unused : V) => (nextBank node pid kind lo hi state src
+        spare (plus p (lit 0x28)) stop (plus dst (lit 0x28)) bound)))))))
+    (fun (atEnd : E p stop) => (test kind (lit 0x2) (write64 state (lit 0x0) spare (write64 state (lit 0x8)
+        src (write64 state (lit 0x10) (sat dst spare) (ret (lit 0x0))))) (eq dst bound (ret (wrap (lit 0x0)
+        (lit 0x25))) (appendRow dst node pid kind lo hi (fun (endPtr : V) => (write64 state (lit 0x0) spare
+        (write64 state (lit 0x8) src (write64 state (lit 0x10) (sat endPtr spare) (ret (lit 0x0))))))))
+    (fun (yes : E kind (lit 0x2)) => (publish dst atEnd))
+    (fun (no : N kind (lit 0x2)) => (test dst bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst node
+        pid kind lo hi (fun (endPtr : V) => (write64 state (lit 0x0) spare (write64 state (lit 0x8) src
+        (write64 state (lit 0x10) (sat endPtr spare) (ret (lit 0x0)))))))
+    (fun (yes : E dst bound) => full)
+    (fun (room : N dst bound) => (emit dst kind lo hi (fun (endPtr : V) => (write64 state (lit 0x0) spare
+        (write64 state (lit 0x8) src (write64 state (lit 0x10) (sat endPtr spare) (ret (lit 0x0)))))) room
+        (fun (endPtr : V) => (publish endPtr atEnd))))))))
+    (fun (more : N p stop) => (load p (lit 0x0) (fun (file : V) => (eq file node (read64 p (lit 0x8) (fun
+        (owner : V) => (eq owner pid (read64 p (lit 0x18) (fun (a : V) => (read64 p (lit 0x20) (fun (b : V)
+        => (lt b lo (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28) (fun (unused :
+        V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop (plus dst (lit 0x28))
+        bound)))) (lt hi a (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28) (fun
+        (unused : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop (plus dst
+        (lit 0x28)) bound)))) (read64 p (lit 0x10) (fun (t : V) => (eq t kind (lt a lo (lt hi b (nextBank
+        node pid kind a b state src spare (plus p (lit 0x28)) stop dst bound) (nextBank node pid kind a hi
+        state src spare (plus p (lit 0x28)) stop dst bound)) (lt hi b (nextBank node pid kind lo b state src
+        spare (plus p (lit 0x28)) stop dst bound) (nextBank node pid kind lo hi state src spare (plus p (lit
+        0x28)) stop dst bound))) (lt a lo (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst
+        node pid t a lo (fun (d : V) => (lt hi b (eq d bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow d
+        node pid t hi b (fun (out : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28))
+        stop out bound)))) (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop d
+        bound))))) (lt hi b (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst node pid t hi b
+        (fun (out : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop out
+        bound)))) (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop dst
+        bound)))))))))))) (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28) (fun
+        (unused : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop (plus dst
+        (lit 0x28)) bound))))))) (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28)
+        (fun (unused : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop (plus
+        dst (lit 0x28)) bound))))))
+    (fun (file : V) => (test file node (read64 p (lit 0x8) (fun (owner : V) => (eq owner pid (read64 p (lit
+        0x18) (fun (a : V) => (read64 p (lit 0x20) (fun (b : V) => (lt b lo (eq dst bound (ret (wrap (lit
+        0x0) (lit 0x25))) (copyRow dst p (lit 0x28) (fun (unused : V) => (nextBank node pid kind lo hi state
+        src spare (plus p (lit 0x28)) stop (plus dst (lit 0x28)) bound)))) (lt hi a (eq dst bound (ret (wrap
+        (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28) (fun (unused : V) => (nextBank node pid kind lo hi
+        state src spare (plus p (lit 0x28)) stop (plus dst (lit 0x28)) bound)))) (read64 p (lit 0x10) (fun
+        (t : V) => (eq t kind (lt a lo (lt hi b (nextBank node pid kind a b state src spare (plus p (lit
+        0x28)) stop dst bound) (nextBank node pid kind a hi state src spare (plus p (lit 0x28)) stop dst
+        bound)) (lt hi b (nextBank node pid kind lo b state src spare (plus p (lit 0x28)) stop dst bound)
+        (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop dst bound))) (lt a lo (eq dst
+        bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst node pid t a lo (fun (d : V) => (lt hi b (eq
+        d bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow d node pid t hi b (fun (out : V) => (nextBank
+        node pid kind lo hi state src spare (plus p (lit 0x28)) stop out bound)))) (nextBank node pid kind
+        lo hi state src spare (plus p (lit 0x28)) stop d bound))))) (lt hi b (eq dst bound (ret (wrap (lit
+        0x0) (lit 0x25))) (appendRow dst node pid t hi b (fun (out : V) => (nextBank node pid kind lo hi
+        state src spare (plus p (lit 0x28)) stop out bound)))) (nextBank node pid kind lo hi state src spare
+        (plus p (lit 0x28)) stop dst bound)))))))))))) (eq dst bound (ret (wrap (lit 0x0) (lit 0x25)))
+        (copyRow dst p (lit 0x28) (fun (unused : V) => (nextBank node pid kind lo hi state src spare (plus p
+        (lit 0x28)) stop (plus dst (lit 0x28)) bound))))))) (eq dst bound (ret (wrap (lit 0x0) (lit 0x25)))
+        (copyRow dst p (lit 0x28) (fun (unused : V) => (nextBank node pid kind lo hi state src spare (plus p
+        (lit 0x28)) stop (plus dst (lit 0x28)) bound))))
+    (fun (yes : E file node) => (load p (lit 0x8) (fun (owner : V) => (eq owner pid (read64 p (lit 0x18)
+        (fun (a : V) => (read64 p (lit 0x20) (fun (b : V) => (lt b lo (eq dst bound (ret (wrap (lit 0x0)
+        (lit 0x25))) (copyRow dst p (lit 0x28) (fun (unused : V) => (nextBank node pid kind lo hi state src
+        spare (plus p (lit 0x28)) stop (plus dst (lit 0x28)) bound)))) (lt hi a (eq dst bound (ret (wrap
+        (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28) (fun (unused : V) => (nextBank node pid kind lo hi
+        state src spare (plus p (lit 0x28)) stop (plus dst (lit 0x28)) bound)))) (read64 p (lit 0x10) (fun
+        (t : V) => (eq t kind (lt a lo (lt hi b (nextBank node pid kind a b state src spare (plus p (lit
+        0x28)) stop dst bound) (nextBank node pid kind a hi state src spare (plus p (lit 0x28)) stop dst
+        bound)) (lt hi b (nextBank node pid kind lo b state src spare (plus p (lit 0x28)) stop dst bound)
+        (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop dst bound))) (lt a lo (eq dst
+        bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst node pid t a lo (fun (d : V) => (lt hi b (eq
+        d bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow d node pid t hi b (fun (out : V) => (nextBank
+        node pid kind lo hi state src spare (plus p (lit 0x28)) stop out bound)))) (nextBank node pid kind
+        lo hi state src spare (plus p (lit 0x28)) stop d bound))))) (lt hi b (eq dst bound (ret (wrap (lit
+        0x0) (lit 0x25))) (appendRow dst node pid t hi b (fun (out : V) => (nextBank node pid kind lo hi
+        state src spare (plus p (lit 0x28)) stop out bound)))) (nextBank node pid kind lo hi state src spare
+        (plus p (lit 0x28)) stop dst bound)))))))))))) (eq dst bound (ret (wrap (lit 0x0) (lit 0x25)))
+        (copyRow dst p (lit 0x28) (fun (unused : V) => (nextBank node pid kind lo hi state src spare (plus p
+        (lit 0x28)) stop (plus dst (lit 0x28)) bound))))))
+    (fun (owner : V) => (test owner pid (read64 p (lit 0x18) (fun (a : V) => (read64 p (lit 0x20) (fun (b :
+        V) => (lt b lo (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28) (fun
+        (unused : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop (plus dst
+        (lit 0x28)) bound)))) (lt hi a (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit
+        0x28) (fun (unused : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop
+        (plus dst (lit 0x28)) bound)))) (read64 p (lit 0x10) (fun (t : V) => (eq t kind (lt a lo (lt hi b
+        (nextBank node pid kind a b state src spare (plus p (lit 0x28)) stop dst bound) (nextBank node pid
+        kind a hi state src spare (plus p (lit 0x28)) stop dst bound)) (lt hi b (nextBank node pid kind lo b
+        state src spare (plus p (lit 0x28)) stop dst bound) (nextBank node pid kind lo hi state src spare
+        (plus p (lit 0x28)) stop dst bound))) (lt a lo (eq dst bound (ret (wrap (lit 0x0) (lit 0x25)))
+        (appendRow dst node pid t a lo (fun (d : V) => (lt hi b (eq d bound (ret (wrap (lit 0x0) (lit
+        0x25))) (appendRow d node pid t hi b (fun (out : V) => (nextBank node pid kind lo hi state src spare
+        (plus p (lit 0x28)) stop out bound)))) (nextBank node pid kind lo hi state src spare (plus p (lit
+        0x28)) stop d bound))))) (lt hi b (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst
+        node pid t hi b (fun (out : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28))
+        stop out bound)))) (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop dst
+        bound)))))))))))) (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28) (fun
+        (unused : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop (plus dst
+        (lit 0x28)) bound))))
+    (fun (yes : E owner pid) => (load p (lit 0x18) (fun (a : V) => (read64 p (lit 0x20) (fun (b : V) => (lt
+        b lo (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28) (fun (unused : V) =>
+        (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop (plus dst (lit 0x28))
+        bound)))) (lt hi a (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28) (fun
+        (unused : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop (plus dst
+        (lit 0x28)) bound)))) (read64 p (lit 0x10) (fun (t : V) => (eq t kind (lt a lo (lt hi b (nextBank
+        node pid kind a b state src spare (plus p (lit 0x28)) stop dst bound) (nextBank node pid kind a hi
+        state src spare (plus p (lit 0x28)) stop dst bound)) (lt hi b (nextBank node pid kind lo b state src
+        spare (plus p (lit 0x28)) stop dst bound) (nextBank node pid kind lo hi state src spare (plus p (lit
+        0x28)) stop dst bound))) (lt a lo (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst
+        node pid t a lo (fun (d : V) => (lt hi b (eq d bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow d
+        node pid t hi b (fun (out : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28))
+        stop out bound)))) (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop d
+        bound))))) (lt hi b (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst node pid t hi b
+        (fun (out : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop out
+        bound)))) (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop dst
+        bound)))))))))))
+    (fun (a : V) => (load p (lit 0x20) (fun (b : V) => (lt b lo (eq dst bound (ret (wrap (lit 0x0) (lit
+        0x25))) (copyRow dst p (lit 0x28) (fun (unused : V) => (nextBank node pid kind lo hi state src spare
+        (plus p (lit 0x28)) stop (plus dst (lit 0x28)) bound)))) (lt hi a (eq dst bound (ret (wrap (lit 0x0)
+        (lit 0x25))) (copyRow dst p (lit 0x28) (fun (unused : V) => (nextBank node pid kind lo hi state src
+        spare (plus p (lit 0x28)) stop (plus dst (lit 0x28)) bound)))) (read64 p (lit 0x10) (fun (t : V) =>
+        (eq t kind (lt a lo (lt hi b (nextBank node pid kind a b state src spare (plus p (lit 0x28)) stop
+        dst bound) (nextBank node pid kind a hi state src spare (plus p (lit 0x28)) stop dst bound)) (lt hi
+        b (nextBank node pid kind lo b state src spare (plus p (lit 0x28)) stop dst bound) (nextBank node
+        pid kind lo hi state src spare (plus p (lit 0x28)) stop dst bound))) (lt a lo (eq dst bound (ret
+        (wrap (lit 0x0) (lit 0x25))) (appendRow dst node pid t a lo (fun (d : V) => (lt hi b (eq d bound
+        (ret (wrap (lit 0x0) (lit 0x25))) (appendRow d node pid t hi b (fun (out : V) => (nextBank node pid
+        kind lo hi state src spare (plus p (lit 0x28)) stop out bound)))) (nextBank node pid kind lo hi
+        state src spare (plus p (lit 0x28)) stop d bound))))) (lt hi b (eq dst bound (ret (wrap (lit 0x0)
+        (lit 0x25))) (appendRow dst node pid t hi b (fun (out : V) => (nextBank node pid kind lo hi state
+        src spare (plus p (lit 0x28)) stop out bound)))) (nextBank node pid kind lo hi state src spare (plus
+        p (lit 0x28)) stop dst bound)))))))))
+    (fun (b : V) => (less b lo (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28)
+        (fun (unused : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop (plus
+        dst (lit 0x28)) bound)))) (lt hi a (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p
+        (lit 0x28) (fun (unused : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28))
+        stop (plus dst (lit 0x28)) bound)))) (read64 p (lit 0x10) (fun (t : V) => (eq t kind (lt a lo (lt hi
+        b (nextBank node pid kind a b state src spare (plus p (lit 0x28)) stop dst bound) (nextBank node pid
+        kind a hi state src spare (plus p (lit 0x28)) stop dst bound)) (lt hi b (nextBank node pid kind lo b
+        state src spare (plus p (lit 0x28)) stop dst bound) (nextBank node pid kind lo hi state src spare
+        (plus p (lit 0x28)) stop dst bound))) (lt a lo (eq dst bound (ret (wrap (lit 0x0) (lit 0x25)))
+        (appendRow dst node pid t a lo (fun (d : V) => (lt hi b (eq d bound (ret (wrap (lit 0x0) (lit
+        0x25))) (appendRow d node pid t hi b (fun (out : V) => (nextBank node pid kind lo hi state src spare
+        (plus p (lit 0x28)) stop out bound)))) (nextBank node pid kind lo hi state src spare (plus p (lit
+        0x28)) stop d bound))))) (lt hi b (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst
+        node pid t hi b (fun (out : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28))
+        stop out bound)))) (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop dst
+        bound)))))))
+    (fun (yes : B b lo) => (test dst bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28) (fun
+        (unused : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop (plus dst
+        (lit 0x28)) bound)))
+    (fun (yes : E dst bound) => full)
+    (fun (space : N dst bound) => (copySafe  more space))))
+    (fun (no : G b lo) => (less hi a (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit
+        0x28) (fun (unused : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop
+        (plus dst (lit 0x28)) bound)))) (read64 p (lit 0x10) (fun (t : V) => (eq t kind (lt a lo (lt hi b
+        (nextBank node pid kind a b state src spare (plus p (lit 0x28)) stop dst bound) (nextBank node pid
+        kind a hi state src spare (plus p (lit 0x28)) stop dst bound)) (lt hi b (nextBank node pid kind lo b
+        state src spare (plus p (lit 0x28)) stop dst bound) (nextBank node pid kind lo hi state src spare
+        (plus p (lit 0x28)) stop dst bound))) (lt a lo (eq dst bound (ret (wrap (lit 0x0) (lit 0x25)))
+        (appendRow dst node pid t a lo (fun (d : V) => (lt hi b (eq d bound (ret (wrap (lit 0x0) (lit
+        0x25))) (appendRow d node pid t hi b (fun (out : V) => (nextBank node pid kind lo hi state src spare
+        (plus p (lit 0x28)) stop out bound)))) (nextBank node pid kind lo hi state src spare (plus p (lit
+        0x28)) stop d bound))))) (lt hi b (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst
+        node pid t hi b (fun (out : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28))
+        stop out bound)))) (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop dst
+        bound))))))
+    (fun (yes : B hi a) => (test dst bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28) (fun
+        (unused : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop (plus dst
+        (lit 0x28)) bound)))
+    (fun (yes : E dst bound) => full)
+    (fun (space : N dst bound) => (copySafe  more space))))
+    (fun (no : G hi a) => (load p (lit 0x10) (fun (t : V) => (eq t kind (lt a lo (lt hi b (nextBank node pid
+        kind a b state src spare (plus p (lit 0x28)) stop dst bound) (nextBank node pid kind a hi state src
+        spare (plus p (lit 0x28)) stop dst bound)) (lt hi b (nextBank node pid kind lo b state src spare
+        (plus p (lit 0x28)) stop dst bound) (nextBank node pid kind lo hi state src spare (plus p (lit
+        0x28)) stop dst bound))) (lt a lo (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst
+        node pid t a lo (fun (d : V) => (lt hi b (eq d bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow d
+        node pid t hi b (fun (out : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28))
+        stop out bound)))) (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop d
+        bound))))) (lt hi b (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst node pid t hi b
+        (fun (out : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop out
+        bound)))) (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop dst bound)))))
+    (fun (t : V) => (test t kind (lt a lo (lt hi b (nextBank node pid kind a b state src spare (plus p (lit
+        0x28)) stop dst bound) (nextBank node pid kind a hi state src spare (plus p (lit 0x28)) stop dst
+        bound)) (lt hi b (nextBank node pid kind lo b state src spare (plus p (lit 0x28)) stop dst bound)
+        (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop dst bound))) (lt a lo (eq dst
+        bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst node pid t a lo (fun (d : V) => (lt hi b (eq
+        d bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow d node pid t hi b (fun (out : V) => (nextBank
+        node pid kind lo hi state src spare (plus p (lit 0x28)) stop out bound)))) (nextBank node pid kind
+        lo hi state src spare (plus p (lit 0x28)) stop d bound))))) (lt hi b (eq dst bound (ret (wrap (lit
+        0x0) (lit 0x25))) (appendRow dst node pid t hi b (fun (out : V) => (nextBank node pid kind lo hi
+        state src spare (plus p (lit 0x28)) stop out bound)))) (nextBank node pid kind lo hi state src spare
+        (plus p (lit 0x28)) stop dst bound)))
+    (fun (yes : E t kind) => (less a lo (lt hi b (nextBank node pid kind a b state src spare (plus p (lit
+        0x28)) stop dst bound) (nextBank node pid kind a hi state src spare (plus p (lit 0x28)) stop dst
+        bound)) (lt hi b (nextBank node pid kind lo b state src spare (plus p (lit 0x28)) stop dst bound)
+        (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop dst bound))
+    (fun (yes : B a lo) => (less hi b (nextBank node pid kind a b state src spare (plus p (lit 0x28)) stop
+        dst bound) (nextBank node pid kind a hi state src spare (plus p (lit 0x28)) stop dst bound)
+    (fun (yes : B hi b) => (advance a b dst more))
+    (fun (no : G hi b) => (advance a hi dst more))))
+    (fun (no : G a lo) => (less hi b (nextBank node pid kind lo b state src spare (plus p (lit 0x28)) stop
+        dst bound) (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop dst bound)
+    (fun (yes : B hi b) => (advance lo b dst more))
+    (fun (no : G hi b) => (advance lo hi dst more))))))
+    (fun (no : N t kind) => (less a lo (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst node
+        pid t a lo (fun (d : V) => (lt hi b (eq d bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow d node
+        pid t hi b (fun (out : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop
+        out bound)))) (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop d bound)))))
+        (lt hi b (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst node pid t hi b (fun (out :
+        V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop out bound)))) (nextBank
+        node pid kind lo hi state src spare (plus p (lit 0x28)) stop dst bound))
+    (fun (yes : B a lo) => (test dst bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst node pid t a lo
+        (fun (d : V) => (lt hi b (eq d bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow d node pid t hi b
+        (fun (out : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop out
+        bound)))) (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop d bound))))
+    (fun (yes : E dst bound) => full)
+    (fun (room : N dst bound) => (emit dst t a lo (fun (d : V) => (lt hi b (eq d bound (ret (wrap (lit 0x0)
+        (lit 0x25))) (appendRow d node pid t hi b (fun (out : V) => (nextBank node pid kind lo hi state src
+        spare (plus p (lit 0x28)) stop out bound)))) (nextBank node pid kind lo hi state src spare (plus p
+        (lit 0x28)) stop d bound))) room (fun (d : V) => (less hi b (eq d bound (ret (wrap (lit 0x0) (lit
+        0x25))) (appendRow d node pid t hi b (fun (out : V) => (nextBank node pid kind lo hi state src spare
+        (plus p (lit 0x28)) stop out bound)))) (nextBank node pid kind lo hi state src spare (plus p (lit
+        0x28)) stop d bound)
+    (fun (yes : B hi b) => (test d bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow d node pid t hi b (fun
+        (out : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop out bound)))
+    (fun (yes : E d bound) => full)
+    (fun (room : N d bound) => (emit d t hi b (fun (out : V) => (nextBank node pid kind lo hi state src
+        spare (plus p (lit 0x28)) stop out bound)) room (fun (out : V) => (advance lo hi out more))))))
+    (fun (no : G hi b) => (advance lo hi d more))))))))
+    (fun (no : G a lo) => (less hi b (eq dst bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst node pid
+        t hi b (fun (out : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop out
+        bound)))) (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop dst bound)
+    (fun (yes : B hi b) => (test dst bound (ret (wrap (lit 0x0) (lit 0x25))) (appendRow dst node pid t hi b
+        (fun (out : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop out
+        bound)))
+    (fun (yes : E dst bound) => full)
+    (fun (room : N dst bound) => (emit dst t hi b (fun (out : V) => (nextBank node pid kind lo hi state src
+        spare (plus p (lit 0x28)) stop out bound)) room (fun (out : V) => (advance lo hi out more))))))
+    (fun (no : G hi b) => (advance lo hi dst more))))))))))))))))))
+    (fun (no : N owner pid) => (test dst bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28)
+        (fun (unused : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop (plus
+        dst (lit 0x28)) bound)))
+    (fun (yes : E dst bound) => full)
+    (fun (space : N dst bound) => (copySafe  more space))))))))
+    (fun (no : N file node) => (test dst bound (ret (wrap (lit 0x0) (lit 0x25))) (copyRow dst p (lit 0x28)
+        (fun (unused : V) => (nextBank node pid kind lo hi state src spare (plus p (lit 0x28)) stop (plus
+        dst (lit 0x28)) bound)))
+    (fun (yes : E dst bound) => full)
+    (fun (space : N dst bound) => (copySafe  more space)))))))))
+    (less op (lit 0x5) (ret (wrap (lit 0x0) (lit 0x16))) (lt (lit 0x7) op (ret (wrap (lit 0x0) (lit 0x16)))
+        (read64 desc (lit 0x10) (fun (bits : V) => (eq (band bits (lit 0x200000)) (lit 0x0) (read64 desc
+        (lit 0x0) (fun (file : V) => (eq file (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 file (lit
+        0x20) (fun (mode : V) => (eq (band mode (lit 0xf000)) (lit 0x8000) (userOk ptr (lit 0x20) (lit 0x0)
+        (fun (valid : V) => (eq valid (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun
+        (request : V) => (lt (lit 0x2) request (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq
+        request (lit 0x2) (ret (wrap (lit 0x0) (lit 0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq
+        origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V)
+        => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2) (read64 file
+        (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit
+        0x16))))))))))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr
+        bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file
+        op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset
+        file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))))))))) (ret (wrap (lit
+        0x0) (lit 0x9))))))))) (ret (wrap (lit 0x0) (lit 0x9)))))))
+    (fun (yes : B op (lit 0x5)) => invalid)
+    (fun (lower : G op (lit 0x5)) => (less (lit 0x7) op (ret (wrap (lit 0x0) (lit 0x16))) (read64 desc (lit
+        0x10) (fun (bits : V) => (eq (band bits (lit 0x200000)) (lit 0x0) (read64 desc (lit 0x0) (fun (file
+        : V) => (eq file (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 file (lit 0x20) (fun (mode : V)
+        => (eq (band mode (lit 0xf000)) (lit 0x8000) (userOk ptr (lit 0x20) (lit 0x0) (fun (valid : V) =>
+        (eq valid (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun (request : V) => (lt
+        (lit 0x2) request (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq request (lit 0x2) (ret
+        (wrap (lit 0x0) (lit 0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0)
+        (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin
+        (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun
+        (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16)))))))))))
+        (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request
+        (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits
+        request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr
+        bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))))))))) (ret (wrap (lit 0x0) (lit
+        0x9))))))))) (ret (wrap (lit 0x0) (lit 0x9))))))
+    (fun (yes : B (lit 0x7) op) => invalid)
+    (fun (upper : G (lit 0x7) op) => (load desc (lit 0x10) (fun (bits : V) => (eq (band bits (lit 0x200000))
+        (lit 0x0) (read64 desc (lit 0x0) (fun (file : V) => (eq file (lit 0x0) (ret (wrap (lit 0x0) (lit
+        0x9))) (read64 file (lit 0x20) (fun (mode : V) => (eq (band mode (lit 0xf000)) (lit 0x8000) (userOk
+        ptr (lit 0x20) (lit 0x0) (fun (valid : V) => (eq valid (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe)))
+        (read16 ptr (lit 0x0) (fun (request : V) => (lt (lit 0x2) request (ret (wrap (lit 0x0) (lit 0x16)))
+        (eq op (lit 0x5) (eq request (lit 0x2) (ret (wrap (lit 0x0) (lit 0x16))) (read16 ptr (lit 0x2) (fun
+        (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit
+        0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit
+        0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap
+        (lit 0x0) (lit 0x16))))))))))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0)
+        (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin
+        (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun
+        (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit
+        0x16))))))))))))))))) (ret (wrap (lit 0x0) (lit 0x9))))))))) (ret (wrap (lit 0x0) (lit 0x9)))))
+    (fun (bits : V) => (test (band bits (lit 0x200000)) (lit 0x0) (read64 desc (lit 0x0) (fun (file : V) =>
+        (eq file (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 file (lit 0x20) (fun (mode : V) => (eq
+        (band mode (lit 0xf000)) (lit 0x8000) (userOk ptr (lit 0x20) (lit 0x0) (fun (valid : V) => (eq valid
+        (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun (request : V) => (lt (lit 0x2)
+        request (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq request (lit 0x2) (ret (wrap (lit
+        0x0) (lit 0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op
+        ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset
+        file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) =>
+        (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))) (read16 ptr (lit
+        0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64
+        desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq
+        origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request
+        size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))))))))) (ret (wrap (lit 0x0) (lit 0x9))))))))) (ret
+        (wrap (lit 0x0) (lit 0x9)))
+    (fun (yes : E (band bits (lit 0x200000)) (lit 0x0)) => (load desc (lit 0x0) (fun (file : V) => (eq file
+        (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 file (lit 0x20) (fun (mode : V) => (eq (band mode
+        (lit 0xf000)) (lit 0x8000) (userOk ptr (lit 0x20) (lit 0x0) (fun (valid : V) => (eq valid (lit 0x0)
+        (ret (wrap (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun (request : V) => (lt (lit 0x2) request
+        (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq request (lit 0x2) (ret (wrap (lit 0x0) (lit
+        0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits
+        request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op
+        ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file
+        op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))) (read16 ptr (lit 0x2) (fun
+        (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit
+        0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit
+        0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap
+        (lit 0x0) (lit 0x16))))))))))))))))) (ret (wrap (lit 0x0) (lit 0x9))))))))
+    (fun (file : V) => (test file (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 file (lit 0x20) (fun
+        (mode : V) => (eq (band mode (lit 0xf000)) (lit 0x8000) (userOk ptr (lit 0x20) (lit 0x0) (fun (valid
+        : V) => (eq valid (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun (request :
+        V) => (lt (lit 0x2) request (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq request (lit 0x2)
+        (ret (wrap (lit 0x0) (lit 0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0)
+        (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin
+        (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun
+        (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16)))))))))))
+        (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request
+        (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits
+        request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr
+        bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))))))))) (ret (wrap (lit 0x0) (lit
+        0x9))))))
+    (fun (yes : E file (lit 0x0)) => bad)
+    (fun (no : N file (lit 0x0)) => (load file (lit 0x20) (fun (mode : V) => (eq (band mode (lit 0xf000))
+        (lit 0x8000) (userOk ptr (lit 0x20) (lit 0x0) (fun (valid : V) => (eq valid (lit 0x0) (ret (wrap
+        (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun (request : V) => (lt (lit 0x2) request (ret (wrap
+        (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq request (lit 0x2) (ret (wrap (lit 0x0) (lit 0x16)))
+        (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request
+        (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits
+        request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr
+        bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))) (read16 ptr (lit 0x2) (fun (origin :
+        V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun
+        (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2)
+        (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit
+        0x0) (lit 0x16))))))))))))))))) (ret (wrap (lit 0x0) (lit 0x9)))))
+    (fun (mode : V) => (test (band mode (lit 0xf000)) (lit 0x8000) (userOk ptr (lit 0x20) (lit 0x0) (fun
+        (valid : V) => (eq valid (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun
+        (request : V) => (lt (lit 0x2) request (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq
+        request (lit 0x2) (ret (wrap (lit 0x0) (lit 0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq
+        origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V)
+        => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2) (read64 file
+        (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit
+        0x16))))))))))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr
+        bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file
+        op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset
+        file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))))))))) (ret (wrap (lit
+        0x0) (lit 0x9)))
+    (fun (yes : E (band mode (lit 0xf000)) (lit 0x8000)) => (probe (lit 0x0) (fun (valid : V) => (eq valid
+        (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun (request : V) => (lt (lit 0x2)
+        request (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq request (lit 0x2) (ret (wrap (lit
+        0x0) (lit 0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op
+        ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset
+        file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) =>
+        (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))) (read16 ptr (lit
+        0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64
+        desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq
+        origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request
+        size))) (ret (wrap (lit 0x0) (lit 0x16)))))))))))))))) (fun (valid : V) => (test valid (lit 0x0)
+        (ret (wrap (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun (request : V) => (lt (lit 0x2) request
+        (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq request (lit 0x2) (ret (wrap (lit 0x0) (lit
+        0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits
+        request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op
+        ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file
+        op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))) (read16 ptr (lit 0x2) (fun
+        (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit
+        0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit
+        0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap
+        (lit 0x0) (lit 0x16))))))))))))))
+    (fun (yes : E valid (lit 0x0)) => fault)
+    (fun (checked : N valid (lit 0x0)) => (half ptr (lit 0x0) (fun (request : V) => (lt (lit 0x2) request
+        (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq request (lit 0x2) (ret (wrap (lit 0x0) (lit
+        0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits
+        request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op
+        ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file
+        op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))) (read16 ptr (lit 0x2) (fun
+        (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit
+        0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit
+        0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap
+        (lit 0x0) (lit 0x16)))))))))))))
+    (fun (request : V) => (less (lit 0x2) request (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq
+        request (lit 0x2) (ret (wrap (lit 0x0) (lit 0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq
+        origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V)
+        => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2) (read64 file
+        (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit
+        0x16))))))))))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr
+        bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file
+        op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset
+        file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16)))))))))))
+    (fun (yes : B (lit 0x2) request) => invalid)
+    (fun (typeOK : G (lit 0x2) request) => (test op (lit 0x5) (eq request (lit 0x2) (ret (wrap (lit 0x0)
+        (lit 0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr
+        bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file
+        op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset
+        file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))) (read16 ptr (lit 0x2)
+        (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc
+        (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin
+        (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret
+        (wrap (lit 0x0) (lit 0x16))))))))))
+    (fun (yes : E op (lit 0x5)) => (test request (lit 0x2) (ret (wrap (lit 0x0) (lit 0x16))) (read16 ptr
+        (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0))
+        (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos)
+        (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request
+        size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))
+    (fun (yes : E request (lit 0x2)) => invalid)
+    (fun (no : N request (lit 0x2)) => (half ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0)
+        (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin
+        (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun
+        (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16)))))))))
+    (fun (origin : V) => (test origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc
+        (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin
+        (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret
+        (wrap (lit 0x0) (lit 0x16)))))))
+    (fun (yes : E origin (lit 0x0)) => (offsetSafe file bits request (lit 0x0) valid lower upper checked
+        typeOK))
+    (fun (no : N origin (lit 0x0)) => (load desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset
+        file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) =>
+        (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))
+    (fun (pos : V) => (test origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2)
+        (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit
+        0x0) (lit 0x16))))
+    (fun (yes : E origin (lit 0x1)) => (offsetSafe file bits request pos valid lower upper checked typeOK))
+    (fun (no : N origin (lit 0x1)) => (test origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) =>
+        (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16)))
+    (fun (yes : E origin (lit 0x2)) => (load file (lit 0x10) (fun (size : V) => (joffset file op ptr bits
+        request size))
+    (fun (size : V) => (offsetSafe file bits request size valid lower upper checked typeOK))))
+    (fun (no : N origin (lit 0x2)) => invalid)))))))))))))
+    (fun (no : N op (lit 0x5)) => (half ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset
+        file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1)
+        (joffset file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V)
+        => (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16)))))))))
+    (fun (origin : V) => (test origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc
+        (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin
+        (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret
+        (wrap (lit 0x0) (lit 0x16)))))))
+    (fun (yes : E origin (lit 0x0)) => (offsetSafe file bits request (lit 0x0) valid lower upper checked
+        typeOK))
+    (fun (no : N origin (lit 0x0)) => (load desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset
+        file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) =>
+        (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))
+    (fun (pos : V) => (test origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2)
+        (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit
+        0x0) (lit 0x16))))
+    (fun (yes : E origin (lit 0x1)) => (offsetSafe file bits request pos valid lower upper checked typeOK))
+    (fun (no : N origin (lit 0x1)) => (test origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) =>
+        (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16)))
+    (fun (yes : E origin (lit 0x2)) => (load file (lit 0x10) (fun (size : V) => (joffset file op ptr bits
+        request size))
+    (fun (size : V) => (offsetSafe file bits request size valid lower upper checked typeOK))))
+    (fun (no : N origin (lit 0x2)) => invalid)))))))))))))))))))))
+    (fun (no : N (band mode (lit 0xf000)) (lit 0x8000)) => bad)))))))))
+    (fun (no : N (band bits (lit 0x200000)) (lit 0x0)) => bad))))))))
+    (less base (lit 0x8000000000000000) (read64 ptr (lit 0x8) (fun (delta : V) => (lt (plus base delta) (lit
+        0x8000000000000000) (read64 ptr (lit 0x10) (fun (len : V) => (eq len (lit 0x0) (jrange node op ptr
+        flags kind (plus base delta) (lit 0x8000000000000000)) (lt len (lit 0x8000000000000000) (lt (lit
+        0x8000000000000000) (plus (plus base delta) len) (ret (wrap (lit 0x0) (lit 0x4b))) (jrange node op
+        ptr flags kind (plus base delta) (plus (plus base delta) len))) (lt (plus (plus base delta) len)
+        (lit 0x8000000000000000) (jrange node op ptr flags kind (plus (plus base delta) len) (plus base
+        delta)) (ret (wrap (lit 0x0) (lit 0x16)))))))) (ret (wrap (lit 0x0) (lit 0x16)))))) (ret (wrap (lit
+        0x0) (lit 0x4b)))
+    (fun (baseOK : B base (lit 0x8000000000000000)) => (load ptr (lit 0x8) (fun (delta : V) => (lt (plus
+        base delta) (lit 0x8000000000000000) (read64 ptr (lit 0x10) (fun (len : V) => (eq len (lit 0x0)
+        (jrange node op ptr flags kind (plus base delta) (lit 0x8000000000000000)) (lt len (lit
+        0x8000000000000000) (lt (lit 0x8000000000000000) (plus (plus base delta) len) (ret (wrap (lit 0x0)
+        (lit 0x4b))) (jrange node op ptr flags kind (plus base delta) (plus (plus base delta) len))) (lt
+        (plus (plus base delta) len) (lit 0x8000000000000000) (jrange node op ptr flags kind (plus (plus
+        base delta) len) (plus base delta)) (ret (wrap (lit 0x0) (lit 0x16)))))))) (ret (wrap (lit 0x0) (lit
+        0x16)))))
+    (fun (delta : V) => (less (plus base delta) (lit 0x8000000000000000) (read64 ptr (lit 0x10) (fun (len :
+        V) => (eq len (lit 0x0) (jrange node op ptr flags kind (plus base delta) (lit 0x8000000000000000))
+        (lt len (lit 0x8000000000000000) (lt (lit 0x8000000000000000) (plus (plus base delta) len) (ret
+        (wrap (lit 0x0) (lit 0x4b))) (jrange node op ptr flags kind (plus base delta) (plus (plus base
+        delta) len))) (lt (plus (plus base delta) len) (lit 0x8000000000000000) (jrange node op ptr flags
+        kind (plus (plus base delta) len) (plus base delta)) (ret (wrap (lit 0x0) (lit 0x16)))))))) (ret
+        (wrap (lit 0x0) (lit 0x16)))
+    (fun (startOK : B (plus base delta) (lit 0x8000000000000000)) => (load ptr (lit 0x10) (fun (len : V) =>
+        (eq len (lit 0x0) (jrange node op ptr flags kind (plus base delta) (lit 0x8000000000000000)) (lt len
+        (lit 0x8000000000000000) (lt (lit 0x8000000000000000) (plus (plus base delta) len) (ret (wrap (lit
+        0x0) (lit 0x4b))) (jrange node op ptr flags kind (plus base delta) (plus (plus base delta) len)))
+        (lt (plus (plus base delta) len) (lit 0x8000000000000000) (jrange node op ptr flags kind (plus (plus
+        base delta) len) (plus base delta)) (ret (wrap (lit 0x0) (lit 0x16)))))))
+    (fun (len : V) => (test len (lit 0x0) (jrange node op ptr flags kind (plus base delta) (lit
+        0x8000000000000000)) (lt len (lit 0x8000000000000000) (lt (lit 0x8000000000000000) (plus (plus base
+        delta) len) (ret (wrap (lit 0x0) (lit 0x4b))) (jrange node op ptr flags kind (plus base delta) (plus
+        (plus base delta) len))) (lt (plus (plus base delta) len) (lit 0x8000000000000000) (jrange node op
+        ptr flags kind (plus (plus base delta) len) (plus base delta)) (ret (wrap (lit 0x0) (lit 0x16)))))
+    (fun (yes : E len (lit 0x0)) => (toEnd delta baseOK startOK))
+    (fun (no : N len (lit 0x0)) => (less len (lit 0x8000000000000000) (lt (lit 0x8000000000000000) (plus
+        (plus base delta) len) (ret (wrap (lit 0x0) (lit 0x4b))) (jrange node op ptr flags kind (plus base
+        delta) (plus (plus base delta) len))) (lt (plus (plus base delta) len) (lit 0x8000000000000000)
+        (jrange node op ptr flags kind (plus (plus base delta) len) (plus base delta)) (ret (wrap (lit 0x0)
+        (lit 0x16))))
+    (fun (yes : B len (lit 0x8000000000000000)) => (less (lit 0x8000000000000000) (plus (plus base delta)
+        len) (ret (wrap (lit 0x0) (lit 0x4b))) (jrange node op ptr flags kind (plus base delta) (plus (plus
+        base delta) len))
+    (fun (yes : B (lit 0x8000000000000000) (plus (plus base delta) len)) => overflow)
+    (fun (within : G (lit 0x8000000000000000) (plus (plus base delta) len)) => (forward delta len startOK
+        within))))
+    (fun (no : G len (lit 0x8000000000000000)) => (less (plus (plus base delta) len) (lit
+        0x8000000000000000) (jrange node op ptr flags kind (plus (plus base delta) len) (plus base delta))
+        (ret (wrap (lit 0x0) (lit 0x16)))
+    (fun (below : B (plus (plus base delta) len) (lit 0x8000000000000000)) => (reverse delta len startOK
+        below))
+    (fun (no : G (plus (plus base delta) len) (lit 0x8000000000000000)) => invalid)))))))))
+    (fun (no : G (plus base delta) (lit 0x8000000000000000)) => invalid)))))
+    (fun (no : G base (lit 0x8000000000000000)) => overflow))
+    (identify (fun (who : V) => (eq op (lit 0x5) (userOk ptr (lit 0x20) (lit 0x1) (fun (valid : V) => (eq
+        valid (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read64 banks (lit 0x0) (fun (first : V) => (read64
+        banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first (plus first
+        size))))))))) (eq kind (lit 0x2) (replaceRow node who kind lo hi (fun (status : V) => ret status))
+        (eq (band flags (lit 0x3)) (lit 0x3) (ret (wrap (lit 0x0) (lit 0x9))) (eq kind (lit 0x1) (eq (band
+        flags (lit 0x3)) (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 banks (lit 0x0) (fun (first : V)
+        => (read64 banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first (plus first
+        size))))))) (eq (band flags (lit 0x3)) (lit 0x1) (ret (wrap (lit 0x0) (lit 0x9))) (read64 banks (lit
+        0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi
+        who first (plus first size)))))))))))) (fun (who : V) => (test op (lit 0x5) (userOk ptr (lit 0x20)
+        (lit 0x1) (fun (valid : V) => (eq valid (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read64 banks
+        (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo
+        hi who first (plus first size))))))))) (eq kind (lit 0x2) (replaceRow node who kind lo hi (fun
+        (status : V) => ret status)) (eq (band flags (lit 0x3)) (lit 0x3) (ret (wrap (lit 0x0) (lit 0x9)))
+        (eq kind (lit 0x1) (eq (band flags (lit 0x3)) (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64
+        banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size : V) => (jscan node op ptr
+        kind lo hi who first (plus first size))))))) (eq (band flags (lit 0x3)) (lit 0x1) (ret (wrap (lit
+        0x0) (lit 0x9))) (read64 banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size :
+        V) => (jscan node op ptr kind lo hi who first (plus first size))))))))))
+    (fun (yes : E op (lit 0x5)) => (probe (lit 0x1) (fun (valid : V) => (eq valid (lit 0x0) (ret (wrap (lit
+        0x0) (lit 0xe))) (read64 banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size :
+        V) => (jscan node op ptr kind lo hi who first (plus first size)))))))) (fun (valid : V) => (test
+        valid (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read64 banks (lit 0x0) (fun (first : V) => (read64
+        banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first (plus first size))))))
+    (fun (yes : E valid (lit 0x0)) => fault)
+    (fun (checked : N valid (lit 0x0)) => (load banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10)
+        (fun (size : V) => (jscan node op ptr kind lo hi who first (plus first size)))))
+    (fun (first : V) => (load banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first
+        (plus first size)))
+    (fun (size : V) => (search who first size ))))))))))
+    (fun (setting : N op (lit 0x5)) => (test kind (lit 0x2) (replaceRow node who kind lo hi (fun (status :
+        V) => ret status)) (eq (band flags (lit 0x3)) (lit 0x3) (ret (wrap (lit 0x0) (lit 0x9))) (eq kind
+        (lit 0x1) (eq (band flags (lit 0x3)) (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 banks (lit
+        0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi
+        who first (plus first size))))))) (eq (band flags (lit 0x3)) (lit 0x1) (ret (wrap (lit 0x0) (lit
+        0x9))) (read64 banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size : V) =>
+        (jscan node op ptr kind lo hi who first (plus first size)))))))))
+    (fun (release : E kind (lit 0x2)) => (unlock who setting release))
+    (fun (no : N kind (lit 0x2)) => (test (band flags (lit 0x3)) (lit 0x3) (ret (wrap (lit 0x0) (lit 0x9)))
+        (eq kind (lit 0x1) (eq (band flags (lit 0x3)) (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64
+        banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size : V) => (jscan node op ptr
+        kind lo hi who first (plus first size))))))) (eq (band flags (lit 0x3)) (lit 0x1) (ret (wrap (lit
+        0x0) (lit 0x9))) (read64 banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size :
+        V) => (jscan node op ptr kind lo hi who first (plus first size))))))))
+    (fun (yes : E (band flags (lit 0x3)) (lit 0x3)) => bad)
+    (fun (no : N (band flags (lit 0x3)) (lit 0x3)) => (test kind (lit 0x1) (eq (band flags (lit 0x3)) (lit
+        0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 banks (lit 0x0) (fun (first : V) => (read64 banks (lit
+        0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first (plus first size))))))) (eq (band
+        flags (lit 0x3)) (lit 0x1) (ret (wrap (lit 0x0) (lit 0x9))) (read64 banks (lit 0x0) (fun (first : V)
+        => (read64 banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first (plus first
+        size)))))))
+    (fun (yes : E kind (lit 0x1)) => (test (band flags (lit 0x3)) (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9)))
+        (read64 banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size : V) => (jscan node
+        op ptr kind lo hi who first (plus first size))))))
+    (fun (yes : E (band flags (lit 0x3)) (lit 0x0)) => bad)
+    (fun (no : N (band flags (lit 0x3)) (lit 0x0)) => (load banks (lit 0x0) (fun (first : V) => (read64
+        banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first (plus first size)))))
+    (fun (first : V) => (load banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first
+        (plus first size)))
+    (fun (size : V) => (search who first size ))))))))
+    (fun (no : N kind (lit 0x1)) => (test (band flags (lit 0x3)) (lit 0x1) (ret (wrap (lit 0x0) (lit 0x9)))
+        (read64 banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size : V) => (jscan node
+        op ptr kind lo hi who first (plus first size))))))
+    (fun (yes : E (band flags (lit 0x3)) (lit 0x1)) => bad)
+    (fun (no : N (band flags (lit 0x3)) (lit 0x1)) => (load banks (lit 0x0) (fun (first : V) => (read64
+        banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first (plus first size)))))
+    (fun (first : V) => (load banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first
+        (plus first size)))
+    (fun (size : V) => (search who first size )))))))))))))))))
+    (test p stop (eq op (lit 0x5) (write16 ptr (lit 0x0) (lit 0x2) (ret (lit 0x0))) (replaceRow node pid
+        kind lo hi (fun (status : V) => ret status))) (read64 p (lit 0x0) (fun (file : V) => (eq file node
+        (read64 p (lit 0x8) (fun (owner : V) => (eq owner pid (jscan node op ptr kind lo hi pid (plus p (lit
+        0x28)) stop) (read64 p (lit 0x18) (fun (a : V) => (lt a hi (read64 p (lit 0x20) (fun (b : V) => (lt
+        lo b (read64 p (lit 0x10) (fun (t : V) => (eq t (lit 0x0) (eq kind (lit 0x0) (jscan node op ptr kind
+        lo hi pid (plus p (lit 0x28)) stop) (eq op (lit 0x7) (ret (lit 0xfffffffffffff000)) (eq op (lit 0x6)
+        (ret (wrap (lit 0x0) (lit 0xb))) (eq b (lit 0x8000000000000000) (write16 ptr (lit 0x0) t (write16
+        ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit
+        0x18) owner (ret (lit 0x0))))))) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64
+        ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b a) (write32 ptr (lit 0x18) owner (ret (lit
+        0x0))))))))))) (eq op (lit 0x7) (ret (lit 0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0)
+        (lit 0xb))) (eq b (lit 0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0)
+        (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit
+        0x0))))))) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a
+        (write64 ptr (lit 0x10) (sat b a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))))) (jscan
+        node op ptr kind lo hi pid (plus p (lit 0x28)) stop)))) (jscan node op ptr kind lo hi pid (plus p
+        (lit 0x28)) stop))))))) (jscan node op ptr kind lo hi pid (plus p (lit 0x28)) stop))))
+    (fun (empty : E p stop) => (test op (lit 0x5) (write16 ptr (lit 0x0) (lit 0x2) (ret (lit 0x0)))
+        (replaceRow node pid kind lo hi (fun (status : V) => ret status))
+    (fun (query : E op (lit 0x5)) => (clearQuery  empty query))
+    (fun (setting : N op (lit 0x5)) => (acquire  empty setting))))
+    (fun (pending : N p stop) => (load p (lit 0x0) (fun (file : V) => (eq file node (read64 p (lit 0x8) (fun
+        (owner : V) => (eq owner pid (jscan node op ptr kind lo hi pid (plus p (lit 0x28)) stop) (read64 p
+        (lit 0x18) (fun (a : V) => (lt a hi (read64 p (lit 0x20) (fun (b : V) => (lt lo b (read64 p (lit
+        0x10) (fun (t : V) => (eq t (lit 0x0) (eq kind (lit 0x0) (jscan node op ptr kind lo hi pid (plus p
+        (lit 0x28)) stop) (eq op (lit 0x7) (ret (lit 0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit
+        0x0) (lit 0xb))) (eq b (lit 0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit
+        0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret
+        (lit 0x0))))))) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a
+        (write64 ptr (lit 0x10) (sat b a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))) (eq op (lit
+        0x7) (ret (lit 0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb))) (eq b (lit
+        0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8)
+        a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))) (write16 ptr
+        (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b
+        a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))))) (jscan node op ptr kind lo hi pid (plus
+        p (lit 0x28)) stop)))) (jscan node op ptr kind lo hi pid (plus p (lit 0x28)) stop))))))) (jscan node
+        op ptr kind lo hi pid (plus p (lit 0x28)) stop)))
+    (fun (file : V) => (test file node (read64 p (lit 0x8) (fun (owner : V) => (eq owner pid (jscan node op
+        ptr kind lo hi pid (plus p (lit 0x28)) stop) (read64 p (lit 0x18) (fun (a : V) => (lt a hi (read64 p
+        (lit 0x20) (fun (b : V) => (lt lo b (read64 p (lit 0x10) (fun (t : V) => (eq t (lit 0x0) (eq kind
+        (lit 0x0) (jscan node op ptr kind lo hi pid (plus p (lit 0x28)) stop) (eq op (lit 0x7) (ret (lit
+        0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb))) (eq b (lit
+        0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8)
+        a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))) (write16 ptr
+        (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b
+        a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))) (eq op (lit 0x7) (ret (lit
+        0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb))) (eq b (lit
+        0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8)
+        a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))) (write16 ptr
+        (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b
+        a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))))) (jscan node op ptr kind lo hi pid (plus
+        p (lit 0x28)) stop)))) (jscan node op ptr kind lo hi pid (plus p (lit 0x28)) stop))))))) (jscan node
+        op ptr kind lo hi pid (plus p (lit 0x28)) stop)
+    (fun (yes : E file node) => (load p (lit 0x8) (fun (owner : V) => (eq owner pid (jscan node op ptr kind
+        lo hi pid (plus p (lit 0x28)) stop) (read64 p (lit 0x18) (fun (a : V) => (lt a hi (read64 p (lit
+        0x20) (fun (b : V) => (lt lo b (read64 p (lit 0x10) (fun (t : V) => (eq t (lit 0x0) (eq kind (lit
+        0x0) (jscan node op ptr kind lo hi pid (plus p (lit 0x28)) stop) (eq op (lit 0x7) (ret (lit
+        0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb))) (eq b (lit
+        0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8)
+        a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))) (write16 ptr
+        (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b
+        a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))) (eq op (lit 0x7) (ret (lit
+        0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb))) (eq b (lit
+        0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8)
+        a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))) (write16 ptr
+        (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b
+        a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))))) (jscan node op ptr kind lo hi pid (plus
+        p (lit 0x28)) stop)))) (jscan node op ptr kind lo hi pid (plus p (lit 0x28)) stop))))))
+    (fun (owner : V) => (test owner pid (jscan node op ptr kind lo hi pid (plus p (lit 0x28)) stop) (read64
+        p (lit 0x18) (fun (a : V) => (lt a hi (read64 p (lit 0x20) (fun (b : V) => (lt lo b (read64 p (lit
+        0x10) (fun (t : V) => (eq t (lit 0x0) (eq kind (lit 0x0) (jscan node op ptr kind lo hi pid (plus p
+        (lit 0x28)) stop) (eq op (lit 0x7) (ret (lit 0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit
+        0x0) (lit 0xb))) (eq b (lit 0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit
+        0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret
+        (lit 0x0))))))) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a
+        (write64 ptr (lit 0x10) (sat b a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))) (eq op (lit
+        0x7) (ret (lit 0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb))) (eq b (lit
+        0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8)
+        a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))) (write16 ptr
+        (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b
+        a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))))) (jscan node op ptr kind lo hi pid (plus
+        p (lit 0x28)) stop)))) (jscan node op ptr kind lo hi pid (plus p (lit 0x28)) stop))))
+    (fun (same : E owner pid) => (own owner pending same))
+    (fun (no : N owner pid) => (load p (lit 0x18) (fun (a : V) => (lt a hi (read64 p (lit 0x20) (fun (b : V)
+        => (lt lo b (read64 p (lit 0x10) (fun (t : V) => (eq t (lit 0x0) (eq kind (lit 0x0) (jscan node op
+        ptr kind lo hi pid (plus p (lit 0x28)) stop) (eq op (lit 0x7) (ret (lit 0xfffffffffffff000)) (eq op
+        (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb))) (eq b (lit 0x8000000000000000) (write16 ptr (lit 0x0) t
+        (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (lit 0x0) (write32
+        ptr (lit 0x18) owner (ret (lit 0x0))))))) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0)
+        (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b a) (write32 ptr (lit 0x18) owner (ret (lit
+        0x0))))))))))) (eq op (lit 0x7) (ret (lit 0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0)
+        (lit 0xb))) (eq b (lit 0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0)
+        (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit
+        0x0))))))) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a
+        (write64 ptr (lit 0x10) (sat b a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))))) (jscan
+        node op ptr kind lo hi pid (plus p (lit 0x28)) stop)))) (jscan node op ptr kind lo hi pid (plus p
+        (lit 0x28)) stop)))
+    (fun (a : V) => (less a hi (read64 p (lit 0x20) (fun (b : V) => (lt lo b (read64 p (lit 0x10) (fun (t :
+        V) => (eq t (lit 0x0) (eq kind (lit 0x0) (jscan node op ptr kind lo hi pid (plus p (lit 0x28)) stop)
+        (eq op (lit 0x7) (ret (lit 0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb)))
+        (eq b (lit 0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64
+        ptr (lit 0x8) a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit 0x0)))))))
+        (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit
+        0x10) (sat b a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))) (eq op (lit 0x7) (ret (lit
+        0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb))) (eq b (lit
+        0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8)
+        a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))) (write16 ptr
+        (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b
+        a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))))) (jscan node op ptr kind lo hi pid (plus
+        p (lit 0x28)) stop)))) (jscan node op ptr kind lo hi pid (plus p (lit 0x28)) stop)
+    (fun (yes : B a hi) => (load p (lit 0x20) (fun (b : V) => (lt lo b (read64 p (lit 0x10) (fun (t : V) =>
+        (eq t (lit 0x0) (eq kind (lit 0x0) (jscan node op ptr kind lo hi pid (plus p (lit 0x28)) stop) (eq
+        op (lit 0x7) (ret (lit 0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb))) (eq b
+        (lit 0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit
+        0x8) a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))) (write16
+        ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10)
+        (sat b a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))) (eq op (lit 0x7) (ret (lit
+        0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb))) (eq b (lit
+        0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8)
+        a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))) (write16 ptr
+        (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b
+        a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))))) (jscan node op ptr kind lo hi pid (plus
+        p (lit 0x28)) stop)))
+    (fun (b : V) => (less lo b (read64 p (lit 0x10) (fun (t : V) => (eq t (lit 0x0) (eq kind (lit 0x0)
+        (jscan node op ptr kind lo hi pid (plus p (lit 0x28)) stop) (eq op (lit 0x7) (ret (lit
+        0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb))) (eq b (lit
+        0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8)
+        a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))) (write16 ptr
+        (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b
+        a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))) (eq op (lit 0x7) (ret (lit
+        0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb))) (eq b (lit
+        0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8)
+        a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))) (write16 ptr
+        (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b
+        a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))))) (jscan node op ptr kind lo hi pid (plus
+        p (lit 0x28)) stop)
+    (fun (yes : B lo b) => (load p (lit 0x10) (fun (t : V) => (eq t (lit 0x0) (eq kind (lit 0x0) (jscan node
+        op ptr kind lo hi pid (plus p (lit 0x28)) stop) (eq op (lit 0x7) (ret (lit 0xfffffffffffff000)) (eq
+        op (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb))) (eq b (lit 0x8000000000000000) (write16 ptr (lit 0x0)
+        t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (lit 0x0)
+        (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2)
+        (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b a) (write32 ptr (lit 0x18) owner
+        (ret (lit 0x0))))))))))) (eq op (lit 0x7) (ret (lit 0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap
+        (lit 0x0) (lit 0xb))) (eq b (lit 0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2)
+        (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner
+        (ret (lit 0x0))))))) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit
+        0x8) a (write64 ptr (lit 0x10) (sat b a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))))
+    (fun (t : V) => (test t (lit 0x0) (eq kind (lit 0x0) (jscan node op ptr kind lo hi pid (plus p (lit
+        0x28)) stop) (eq op (lit 0x7) (ret (lit 0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0)
+        (lit 0xb))) (eq b (lit 0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0)
+        (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit
+        0x0))))))) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a
+        (write64 ptr (lit 0x10) (sat b a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))) (eq op (lit
+        0x7) (ret (lit 0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb))) (eq b (lit
+        0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8)
+        a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))) (write16 ptr
+        (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b
+        a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))
+    (fun (reader : E t (lit 0x0)) => (test kind (lit 0x0) (jscan node op ptr kind lo hi pid (plus p (lit
+        0x28)) stop) (eq op (lit 0x7) (ret (lit 0xfffffffffffff000)) (eq op (lit 0x6) (ret (wrap (lit 0x0)
+        (lit 0xb))) (eq b (lit 0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0)
+        (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit
+        0x0))))))) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a
+        (write64 ptr (lit 0x10) (sat b a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))))
+    (fun (reading : E kind (lit 0x0)) => (shared t pending reader reading))
+    (fun (no : N kind (lit 0x0)) => (test op (lit 0x7) (ret (lit 0xfffffffffffff000)) (eq op (lit 0x6) (ret
+        (wrap (lit 0x0) (lit 0xb))) (eq b (lit 0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr
+        (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit
+        0x18) owner (ret (lit 0x0))))))) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64
+        ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b a) (write32 ptr (lit 0x18) owner (ret (lit
+        0x0)))))))))
+    (fun (waiter : E op (lit 0x7)) => (retry  waiter))
+    (fun (notRetry : N op (lit 0x7)) => (test op (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb))) (eq b (lit
+        0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8)
+        a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))) (write16 ptr
+        (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b
+        a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))
+    (fun (setter : E op (lit 0x6)) => (busy  setter))
+    (fun (notBusy : N op (lit 0x6)) => (test b (lit 0x8000000000000000) (write16 ptr (lit 0x0) t (write16
+        ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit
+        0x18) owner (ret (lit 0x0))))))) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64
+        ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b a) (write32 ptr (lit 0x18) owner (ret (lit 0x0)))))))
+    (fun (yes : E b (lit 0x8000000000000000)) => (report t a (lit 0x0) owner notRetry notBusy))
+    (fun (no : N b (lit 0x8000000000000000)) => (report t a (sat b a) owner notRetry notBusy))))))))))
+    (fun (no : N t (lit 0x0)) => (test op (lit 0x7) (ret (lit 0xfffffffffffff000)) (eq op (lit 0x6) (ret
+        (wrap (lit 0x0) (lit 0xb))) (eq b (lit 0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr
+        (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit
+        0x18) owner (ret (lit 0x0))))))) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64
+        ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b a) (write32 ptr (lit 0x18) owner (ret (lit
+        0x0)))))))))
+    (fun (waiter : E op (lit 0x7)) => (retry  waiter))
+    (fun (notRetry : N op (lit 0x7)) => (test op (lit 0x6) (ret (wrap (lit 0x0) (lit 0xb))) (eq b (lit
+        0x8000000000000000) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8)
+        a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))) (write16 ptr
+        (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b
+        a) (write32 ptr (lit 0x18) owner (ret (lit 0x0))))))))
+    (fun (setter : E op (lit 0x6)) => (busy  setter))
+    (fun (notBusy : N op (lit 0x6)) => (test b (lit 0x8000000000000000) (write16 ptr (lit 0x0) t (write16
+        ptr (lit 0x2) (lit 0x0) (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) (lit 0x0) (write32 ptr (lit
+        0x18) owner (ret (lit 0x0))))))) (write16 ptr (lit 0x0) t (write16 ptr (lit 0x2) (lit 0x0) (write64
+        ptr (lit 0x8) a (write64 ptr (lit 0x10) (sat b a) (write32 ptr (lit 0x18) owner (ret (lit 0x0)))))))
+    (fun (yes : E b (lit 0x8000000000000000)) => (report t a (lit 0x0) owner notRetry notBusy))
+    (fun (no : N b (lit 0x8000000000000000)) => (report t a (sat b a) owner notRetry notBusy))))))))))))
+    (fun (early : G lo b) => (before b pending early))))))
+    (fun (late : G a hi) => (afterRow a pending late))))))))))
+    (fun (different : N file node) => (otherFile file pending different)))))))

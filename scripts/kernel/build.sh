@@ -30,12 +30,12 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == 27769c4c1b4125b9e97bcbd1e671ff2122a54dcb72ef9c57ddff8e1ccfa3dc0a ]] || {
+  [[ ${evidence%% *} == 13106df151f0a519298e1513a4037468616c5300bc06504860f391dac1665ef9 ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
   # Pin the entire work gate, including the models and all its adapters.
   work=$(sha256sum -- "$src/check-model.sh")
-  [[ $work == b3c61840d847cc4e979cefbb6fd97497ff55618c2f098aaa74c64d4ef62a6acc* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
+  [[ $work == 3c8e3524d9a7e593c85d7422bc3d0de90123263946fb260977cf70f3f0d2b1c7* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
   # Seal the launcher's exact proof closure as well as the publisher.
   # Independent roots must see the very same guest and host plans.
   if ! launcher=$(sha256sum -- scripts/kernel/tenant/{launcher.sh,launcher.sha256} | sha256sum) ||
@@ -53,13 +53,16 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != fd079f270e5db1f7dfa95aaf4d46c5ee568c45687044a5ee346b6da7a00cdb9a ]]; then
+     [[ ${adapters%% *} != feab4a0e8a321904cc1bb94cf4d7b1d376348e52520ddb3e06e0a837fd15afda ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
   # Avoid invoking the proof checker for manifests we already reject.
   bash "$src/check-model.sh" --preflight
 )
 check_inputs
+if ! sources=$(bash "$src/fip/form-os.sh" --sources) || [[ ! $sources =~ ^[0-9a-f]{64}$ ]]; then
+  echo 'Form Kernel: missing or invalid source inventory' >&2; exit 1
+fi
 # The SHA authenticates the executable we run. Also require that the
 # reviewed bootstrap inputs (in particular the literal operation terms
 # just proved by the work gate) reproduce that executable byte for byte.
@@ -119,8 +122,8 @@ build_abi() (
       lake env lean --run scripts/kernel/CheckSystems.lean "$@"
     fi
   )
-  # Only the development builder and probes still use assemble_unlinked.
-  # Their source obligations and raw assembly remain outside this check.
+  # Only development probes use assemble_unlinked. Never route the
+  # supervisor builder through this unverified fixture path.
   check_systems() (
     check_bytes linux "$@"
     TMPDIR="$d" bash "$src/check-linux-events.sh" "$@"
@@ -132,10 +135,20 @@ build_abi() (
       tail -40 "$d/machine.log"; exit 1;
     }
   fi
-  # The guest self-host check uses this same builder and object order.
-  assemble_unlinked Build
+  # Both the host and the guest self-host check use this strict request.
+  # Its second pin commits to declarations and the architecture, not the
+  # current source hashes. Neither identity is computed during publication.
+  builder_arch='2:37e6802973ca27aad3b047684dbc5a1de18578ae27c094f202d9e2d55f409980:9c0604f7a2d92278d4c2dd5edd3ede47ece83f46be6d37515f1d01fc4f00e561 BuildHost Build'
+  "$root/form" --assembly-set --architecture "$builder_arch" "$src/BuildHost.form" . >Build.log || {
+    tail -10 Build.log; exit 1;
+  }
+  sed -n '/^target=x86-64-system /,$p' Build.log > Build.work
+  as --64 -o Build.o BuildHost.s Build.s
   ld -z noexecstack -o Build Build.o
-  check_systems "$d/abi/Build" Build
+  check_bytes linux "$d/abi/Build" BuildHost,Build
+  TMPDIR="$d" bash "$src/check-linux-events.sh" --builder "$d/abi/Build.model" "$d/abi/Build" BuildHost,Build
+  reference_systems "$src" "$d/abi/Build" BuildHost,Build
+  builder_evidence=$(sha256sum -- Build Build.work Build.model)
   if ! $reference; then scalar_leaves; fi
   ./Build "$root/form" "$src" >kernel.log || { tail -10 kernel.log; exit 1; }
   # The Multiboot header must be at the beginning of .text, inside the
@@ -195,7 +208,7 @@ build_abi() (
   fi
   # Separate userspace ELF, not a privilege extension. Finish the FIP
   # admission before publishing any result from this invocation.
-  bash "$src/fip/build.sh" --os "$d/abi"
+  bash "$src/fip/build.sh" --os "$sources" "$d/abi"
   bash "$src/tenant/build.sh" "$d/abi"
   native=$(sha256sum -- form-kernel form-kernel.host.work form-kernel.host.model form-tenant form-tenant.work form-tenant.model form-fip form-fip.work form-fip.model form-os)
   # Do this last. No guest bytes are run above. Form compares the .s
@@ -203,6 +216,9 @@ build_abi() (
   # generated proof again after all its checker processes have exited.
   check_bytes kernel "$d/abi/form-kernel.elf" "$d/abi"
   check_inputs
+  [[ $(cd "$root" && bash "$src/fip/form-os.sh" --sources) == "$sources" ]] || {
+    echo 'Form Kernel: checkout changed while checking' >&2; exit 1;
+  }
   [[ $(sha256sum -- form-kernel.elf form-kernel.work) == "$measured" &&
      $(sha256sum -- form-kernel.model) == "$map_seal" ]] || {
     echo 'Form Kernel: linked image, work report or executable model changed' >&2; exit 1;
@@ -214,9 +230,12 @@ build_abi() (
   sha256sum --strict --check --status launcher/products.sha256 || {
     echo 'Form Kernel: launcher, supervisor or utility changed' >&2; exit 1;
   }
+  [[ $(sha256sum -- Build Build.work Build.model) == "$builder_evidence" ]] || {
+    echo 'Form Kernel: supervisor builder or evidence changed' >&2; exit 1;
+  }
   # Publish the seal last: a partial update cannot be mistaken for a
   # coherent Form OS image by the old or the new adapter.
-  for name in seal pack Build "${probes[@]}" form-tenant form-tenant.work form-tenant.model form-fip form-fip.work form-fip.model form-kernel.work form-kernel.model form-kernel.elf form-kernel form-kernel.host.work form-kernel.host.model form-os; do
+  for name in seal pack Build Build.work Build.model "${probes[@]}" form-tenant form-tenant.work form-tenant.model form-fip form-fip.work form-fip.model form-kernel.work form-kernel.model form-kernel.elf form-kernel form-kernel.host.work form-kernel.host.model form-os; do
     mv -T "$name" "$root/.lake/serverless/$name"
   done
 )

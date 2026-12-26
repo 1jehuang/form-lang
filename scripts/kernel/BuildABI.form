@@ -1,0 +1,68 @@
+import Words
+
+# Final slot represents an arbitrary untouched register.
+def BHReg : Type1 := W64 -> W64 -> W64 -> W64 -> W64 -> W64 -> W64 -> W64 -> W64 -> W64
+def BHrax (a d s x c e t p u : W64) : W64 := a
+def BHrdi (a d s x c e t p u : W64) : W64 := d
+def BHrsi (a d s x c e t p u : W64) : W64 := s
+def BHrdx (a d s x c e t p u : W64) : W64 := x
+def BHrcx (a d s x c e t p u : W64) : W64 := c
+def BHr8 (a d s x c e t p u : W64) : W64 := e
+def BHr10 (a d s x c e t p u : W64) : W64 := t
+def BHrsp (a d s x c e t p u : W64) : W64 := p
+def BHother (a d s x c e t p u : W64) : W64 := u
+def BHFile : Type1 := BHReg -> W64
+def bhFile (a d s x c e t p u : W64) : BHFile := fun (r : BHReg) => r a d s x c e t p u
+
+def bhPut (r : BHReg) (v : W64) (f : BHFile) : BHFile :=
+  let a := f BHrax;
+  let d := f BHrdi;
+  let s := f BHrsi;
+  let x := f BHrdx;
+  let c := f BHrcx;
+  let e := f BHr8;
+  let t := f BHr10;
+  let p := f BHrsp;
+  let u := f BHother;
+  bhFile
+    (r v a a a a a a a a) (r d v d d d d d d d) (r s s v s s s s s s)
+    (r x x x v x x x x x) (r c c c c v c c c c) (r e e e e e v e e e)
+    (r t t t t t t v t t) (r p p p p p p p v p) (r u u u u u u u u v)
+
+# External handlers see the pre-state and decide whether and with which
+# state to resume. This specifies ABI boundaries, not Linux behavior.
+def BHObserve : Type1 := BHFile -> Prop
+def BHEvent : Type1 := BHFile -> BHObserve -> Prop
+def BHCode : Type1 := BHEvent -> BHEvent -> BHObserve -> BHObserve -> BHObserve
+def bhMov (src dst : BHReg) (k : BHCode) : BHCode :=
+  fun (b y : BHEvent) (r z : BHObserve) (f : BHFile) => k b y r z (bhPut dst (f src) f)
+# The only immediate, 60, fits eax and zero extends unchanged.
+def bhEax (v : W64) (k : BHCode) : BHCode :=
+  fun (b y : BHEvent) (r z : BHObserve) (f : BHFile) => k b y r z (bhPut BHrax v f)
+def bhCallBuild (k : BHCode) : BHCode :=
+  fun (b y : BHEvent) (r z : BHObserve) (f : BHFile) => b f (k b y r z)
+def bhSyscall (k : BHCode) : BHCode :=
+  fun (b y : BHEvent) (r z : BHObserve) (f : BHFile) => y f (k b y r z)
+def bhRet (b y : BHEvent) (r z : BHObserve) : BHObserve := r
+def bhUd2 (b y : BHEvent) (r z : BHObserve) : BHObserve := z
+
+def bhMoves : BHCode :=
+  bhMov BHrdi BHrax (bhMov BHrsi BHrdi (bhMov BHrdx BHrsi (
+  bhMov BHrcx BHrdx (bhMov BHr8 BHr10 (bhSyscall bhRet)))))
+def bhStartMoves : BHCode :=
+  bhMov BHrsp BHrdi (bhCallBuild (bhMov BHrax BHrdi (bhEax 0x3c (bhSyscall bhUd2))))
+
+def bhSysSpec (y : BHEvent) (r : BHObserve) (f : BHFile) : Prop :=
+  y (bhFile (f BHrdi) (f BHrsi) (f BHrdx) (f BHrcx) (f BHrcx) (f BHr8) (f BHr8) (f BHrsp) (f BHother)) r
+def BHSysLaw : Prop := forall (b y : BHEvent) (r z : BHObserve) (f : BHFile),
+  bhSysSpec y r f -> bhMoves b y r z f
+theorem BHSysChecked : BHSysLaw :=
+  fun (b y : BHEvent) (r z : BHObserve) (f : BHFile) (h : bhSysSpec y r f) => h
+
+def bhStartSpec (b y : BHEvent) (z : BHObserve) (f : BHFile) : Prop :=
+  b (bhFile (f BHrax) (f BHrsp) (f BHrsi) (f BHrdx) (f BHrcx) (f BHr8) (f BHr10) (f BHrsp) (f BHother))
+    (fun (g : BHFile) => y (bhFile 0x3c (g BHrax) (g BHrsi) (g BHrdx) (g BHrcx) (g BHr8) (g BHr10) (g BHrsp) (g BHother)) z)
+def BHStartLaw : Prop := forall (b y : BHEvent) (r z : BHObserve) (f : BHFile),
+  bhStartSpec b y z f -> bhStartMoves b y r z f
+theorem BHStartChecked : BHStartLaw :=
+  fun (b y : BHEvent) (r z : BHObserve) (f : BHFile) (h : bhStartSpec b y z f) => h

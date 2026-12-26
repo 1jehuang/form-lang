@@ -1,0 +1,67 @@
+import RefineStoreLaw
+
+# Disjoint reads of any width: a single store anywhere on the chosen grid
+# misses the read. Choose the exact destination set for the tightest frame.
+def RfsFrame (W M : Type1) (e : XEnv W M XTest) (w : XByte) (a : W) (grid : W -> Prop) (m r : M) : Prop :=
+  forall (u : XByte) (q : W),
+    (forall (z : M) (i : W), grid i -> RfsEq W (xRd W M XTest e u (xWr W M XTest e w z i a) q) (xRd W M XTest e u z q)) ->
+    RfsEq W (xRd W M XTest e u r q) (xRd W M XTest e u m q)
+
+# AMD64 interpretation requires Effects arithmetic (including sfInc adding
+# width and rsLow truncating to 32 bits), DF clear, times = unsigned DX,
+# stable executable tape, valid sequential RAM accesses and final RET target.
+# Readback for the byte store projects AL from the ESI move. No assumption
+# that the stack slot is unchanged. Ignore final DI and dead flags.
+def RfsSpec (step : RsStep) (w : XByte) (value : forall (W M : Type1), XEnv W M XTest -> W -> W)
+    (project : forall (W M : Type1), XEnv W M XTest -> W -> W) : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) (m : M) (sp ax d s t c : W) (f : RsFlag XTest) (grid : W -> Prop),
+    SfFinite (times t) -> RfsAll W M e w (times t) d grid ->
+    RfsRam W M e w (value W M e s) (project W M e s) grid ->
+    xHolds (step W M XTest e times
+      (fun (r : M) (stack pc a j si dx cx : W) => xTest
+        (SfPair (RfsDone W M e w (project W M e s) (times t) d r)
+          (SfPair (RfsFrame W M e w (value W M e s) grid m r)
+            (SfPair (RfsEq W pc (xRd W M XTest e b08 r sp))
+              (RfsEq W stack (xAlu W M XTest e b01 sp (xLit W M XTest e xEight))))))) m sp ax d s t c f)
+
+def rfsEax (W M : Type1) (e : XEnv W M XTest) (s : W) : W := rsLow W M XTest e s
+def rfsByte (W M : Type1) (e : XEnv W M XTest) (s : W) : W :=
+  xAlu W M XTest e b04 s (xLit W M XTest e (x8 bff b00 b00 b00 b00 b00 b00 b00))
+def rfsWord (W M : Type1) (e : XEnv W M XTest) (s : W) : W := s
+
+theorem rfsPair (A B : Prop) (a : A) (b : B) : SfPair A B := fun (P : Prop) (k : A -> B -> P) => k a b
+theorem rfsRefl (W : Type1) (a : W) : RfsEq W a a := fun (P : W -> Prop) (h : P a) => h
+
+theorem rfsPost (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) (m : M) (sp d t : W) (grid : W -> Prop)
+    (w : XByte) (a v : W) (fin : SfFinite (times t)) (g : RfsAll W M e w (times t) d grid) (ram : RfsRam W M e w a v grid) :
+    xHolds (rsStore W M XTest e times w m d a t (fun (r : M) (j : W) =>
+      let pc := xRd W M XTest e b08 r sp;
+      let stack := xAlu W M XTest e b01 sp (xLit W M XTest e xEight);
+      xTest (SfPair (RfsDone W M e w v (times t) d r) (SfPair (RfsFrame W M e w a grid m r)
+        (SfPair (RfsEq W pc pc) (RfsEq W stack stack)))))) :=
+  let frame := RfsFrame W M e w a grid m;
+  let done := RfsDone W M e w v (times t) d;
+  let pc := fun (r : M) => xRd W M XTest e b08 r sp;
+  let stack := xAlu W M XTest e b01 sp (xLit W M XTest e xEight);
+  let ret := fun (r : M) => SfPair (RfsEq W (pc r) (pc r)) (RfsEq W stack stack);
+  let miss := fun (u : XByte) (q : W) => forall (z : M) (i : W), grid i -> RfsEq W (xRd W M XTest e u (xWr W M XTest e w z i a) q) (xRd W M XTest e u z q);
+  rfsLoop W M e w a v grid ram (times t) fin m d frame
+    (fun (r : M) (j : W) => xTest (SfPair (done r) (SfPair (frame r) (ret r)))) g
+    (fun (u : XByte) (q : W) (h : miss u q) => rfsRefl W (xRd W M XTest e u m q))
+    (fun (r : M) (i : W) (gi : grid i) (prev : frame r) (u : XByte) (q : W) (h : miss u q)
+        (P : W -> Prop) (p : P (xRd W M XTest e u (xWr W M XTest e w r i a) q)) => prev u q h P (h r i gi P p))
+    (fun (r : M) (j : W) (fr : frame r) (ok : done r) =>
+      rfsPair (done r) (SfPair (frame r) (ret r)) ok (rfsPair (frame r) (ret r) fr
+        (rfsPair (RfsEq W (pc r) (pc r)) (RfsEq W stack stack) (rfsRefl W (pc r)) (rfsRefl W stack))))
+
+theorem rfsFill : RfsSpec rsFillEffect b01 rfsEax rfsByte :=
+  fun (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) (m : M) (sp ax d s t c : W) (f : RsFlag XTest) (grid : W -> Prop) =>
+    rfsPost W M e times m sp d t grid b01 (rfsEax W M e s) (rfsByte W M e s)
+theorem rfsWords : RfsSpec rsSetWordsEffect b08 rfsWord rfsWord :=
+  fun (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) (m : M) (sp ax d s t c : W) (f : RsFlag XTest) (grid : W -> Prop) =>
+    rfsPost W M e times m sp d t grid b08 s s
+
+def RFStore : Prop := forall (P : Prop), (RsRun entrykFill rsFillEffect -> RfsSpec rsFillEffect b01 rfsEax rfsByte ->
+  RsRun entrykSetWords rsSetWordsEffect -> RfsSpec rsSetWordsEffect b08 rfsWord rfsWord -> P) -> P
+theorem rfStore : RFStore := fun (P : Prop) (k : RsRun entrykFill rsFillEffect -> RfsSpec rsFillEffect b01 rfsEax rfsByte ->
+  RsRun entrykSetWords rsSetWordsEffect -> RfsSpec rsSetWordsEffect b08 rfsWord rfsWord -> P) => k rsFill rfsFill rsSetWords rfsWords

@@ -1,0 +1,50 @@
+import StringFrame
+
+# Grid cells are equal or nonoverlapping (one residue mod eight for STOSQ).
+# Only one-write readback and stability under one more equal store required.
+def RfsEq (W : Type1) (a b : W) : Prop := forall (P : W -> Prop), P a -> P b
+def RfsCell (W M : Type1) (e : XEnv W M XTest) (w : XByte) (v : W) (m : M) (i : W) : Prop :=
+  RfsEq W (xRd W M XTest e w m i) v
+def RfsPut (W M : Type1) (e : XEnv W M XTest) (w : XByte) (a : W) (grid : W -> Prop) (K : M -> Prop) : Prop :=
+  forall (m : M) (i : W), grid i -> K m -> K (xWr W M XTest e w m i a)
+def RfsRam (W M : Type1) (e : XEnv W M XTest) (w : XByte) (a v : W) (grid : W -> Prop) : Prop :=
+  forall (m : M) (i : W), grid i -> SfPair
+    (RfsCell W M e w v (xWr W M XTest e w m i a) i)
+    (RfsPut W M e w a grid (fun (r : M) => RfsCell W M e w v r i))
+def RfsAll (W M : Type1) (e : XEnv W M XTest) (w : XByte) (n : SfN) (d : W) (p : W -> Prop) : Prop :=
+  SfRange W M e w (fun (u : XByte) => p) n d
+def RfsDone (W M : Type1) (e : XEnv W M XTest) (w : XByte) (v : W) (n : SfN) (d : W) (r : M) : Prop :=
+  RfsAll W M e w n d (RfsCell W M e w v r)
+def RfsLoop (W M : Type1) (e : XEnv W M XTest) (w : XByte) (a v : W) (grid : W -> Prop) (n : SfN) : Prop :=
+  forall (m : M) (d : W) (K : M -> Prop) (out : M -> W -> XTest),
+    RfsAll W M e w n d grid -> K m -> RfsPut W M e w a grid K ->
+    (forall (r : M) (j : W), K r -> RfsDone W M e w v n d r -> xHolds (out r j)) ->
+    xHolds (rsStore W M XTest e (fun (c : W) => n) w m d a d out)
+
+theorem rfsLoop (W M : Type1) (e : XEnv W M XTest) (w : XByte) (a v : W) (grid : W -> Prop)
+    (ram : RfsRam W M e w a v grid) (n : SfN) (fin : SfFinite n) : RfsLoop W M e w a v grid n :=
+  fin (RfsLoop W M e w a v grid)
+    (fun (m : M) (d : W) (K : M -> Prop) (out : M -> W -> XTest)
+        (g : RfsAll W M e w sfZ d grid) (h : K m) (put : RfsPut W M e w a grid K)
+        (post : forall (r : M) (j : W), K r -> RfsDone W M e w v sfZ d r -> xHolds (out r j)) =>
+      post m d h (fun (P : Prop) (p : P) => p))
+    (fun (k : SfN) (ih : RfsLoop W M e w a v grid k)
+        (m : M) (d : W) (K : M -> Prop) (out : M -> W -> XTest)
+        (g : RfsAll W M e w (sfS k) d grid) (h : K m) (put : RfsPut W M e w a grid K)
+        (post : forall (r : M) (j : W), K r -> RfsDone W M e w v (sfS k) d r -> xHolds (out r j)) =>
+      let next := sfInc W M e w d;
+      let first := xWr W M XTest e w m d a;
+      let cell := fun (r : M) => RfsCell W M e w v r d;
+      let both := fun (r : M) => SfPair (K r) (cell r);
+      let goal := xHolds (rsStore W M XTest e (fun (c : W) => k) w first next a d out);
+      g goal (fun (here : grid d) (rest : RfsAll W M e w k next grid) =>
+        ram m d here goal (fun (hit : cell first) (stable : RfsPut W M e w a grid cell) =>
+          ih first next both out rest
+            (fun (P : Prop) (f : K first -> cell first -> P) => f (put m d here h) hit)
+            (fun (r : M) (i : W) (gi : grid i) (b : both r) =>
+              let z := xWr W M XTest e w r i a;
+              b (both z) (fun (kr : K r) (cr : cell r) =>
+                fun (P : Prop) (f : K z -> cell z -> P) => f (put r i gi kr) (stable r i gi cr)))
+            (fun (r : M) (j : W) (b : both r) (tail : RfsDone W M e w v k next r) =>
+              b (xHolds (out r j)) (fun (kr : K r) (cr : cell r) =>
+                post r j kr (fun (P : Prop) (f : cell r -> RfsDone W M e w v k next r -> P) => f cr tail))))))

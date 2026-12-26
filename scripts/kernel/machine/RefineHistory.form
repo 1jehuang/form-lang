@@ -1,0 +1,49 @@
+import RefineWindow
+import RefinePathLaw
+
+# The dispatcher's own protected window, not a caller-supplied invariant.
+# Every granted prefix, including the empty one, preserves its bytes and
+# keeps a physical representative for the projected machine state.
+def RFProtected (W M : Type1) (run : LDrive W M) (byte : M -> W -> XByte)
+    (win : W -> Prop) (image : M) (e : XEnv W M XTest) (mid : XState W M) : Prop :=
+  let inv := RFWindow W M byte win image;
+  forall (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+    LPath W M run e xId mid z last t h -> forall (P : Prop),
+      (LPath W M (rpMarked W M run inv) e xId mid z last t h -> inv last t -> P) -> P
+
+theorem rfProtected (W M : Type1) (port : KPort W M)
+    (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (run : LDrive W M)
+    (go : PAExecute W M port byte inc win image env run) (e : XEnv W M XTest)
+    (arg pc : W) (mid : XState W M) (u : M)
+    (saved : IFrom W M e (FKeep W M byte win image) arg pc mid u) :
+    RFProtected W M run byte win image e mid :=
+  let inv := RFWindow W M byte win image;
+  let step := rfInductive W M port byte inc win image env run go;
+  let init := rfInit W M e byte win image arg pc mid u saved;
+  fun (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+      (path : LPath W M run e xId mid z last t h) (P : Prop)
+      (use : LPath W M (rpMarked W M run inv) e xId mid z last t h -> inv last t -> P) =>
+    use (rpMark W M run e xId mid z last t h path inv step init)
+      (lSafe W M run inv step e xId mid z last t h path init)
+
+# No totality premise in the ordinary result: refusal, including a failed
+# permission check, remains visible. Progress follows from local readiness
+# on any inductive invariant containing this actual resumption point.
+def RFResume (W M : Type1) (run : LDrive W M)
+    (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) (j : XCount) : Prop :=
+  forall (Q : Prop), (RPResult W M run v l s z last t h j ->
+    (forall (inv : LInv W M), LInductive W M run inv -> inv l s ->
+      LSIOffer W M run inv -> LSIEnabled W M run inv -> XLength W h j) -> Q) -> Q
+
+theorem rfResume (W M : Type1) (run : LDrive W M)
+    (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) (j : XCount)
+    (path : LPath W M run v l s z last t h) (stop : LEnd W M run last t h j) :
+    RFResume W M run v l s z last t h j :=
+  let result := rpDerive W M run v l s z last t h j path stop;
+  fun (Q : Prop) (use : RPResult W M run v l s z last t h j ->
+      (forall (inv : LInv W M), LInductive W M run inv -> inv l s ->
+        LSIOffer W M run inv -> LSIEnabled W M run inv -> XLength W h j) -> Q) =>
+    use result (rpFull W M run v l s z last t h j result)

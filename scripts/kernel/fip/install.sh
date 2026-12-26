@@ -23,8 +23,14 @@ for f in "${files[@]}"; do
     [[ -f $base/$f && ! -L $base/$f ]] || fail 'run scripts/kernel/build.sh form-kernel first'
     cp -- "$base/$f" "$stage/"
 done
-"$stage/form-os" check
-bash "$here/build.sh" --os "$stage" "$@"
+# The staged copy is portable; it must not let us silently re-label an
+# old kernel as built from the installer's current checkout.
+receipt=$("$base/form-os" check)
+[[ $receipt =~ 'Build inputs: '([a-f0-9]{64})' (checkout matched)' ]] || fail 'rebuild the canonical kernel'
+sources=${BASH_REMATCH[1]}
+copy=$("$stage/form-os" check)
+[[ $copy == *"Build inputs: $sources "* ]] || fail 'mixed kernel publications'
+bash "$here/build.sh" --os "$sources" "$stage" "$@"
 "$stage/form-os" check
 # Publish an entire verified set under a new name, never replace a prior one.
 mv -nT -- "$stage" "$out"

@@ -1,0 +1,101 @@
+import BuildABI
+
+# Literal folds only. No parametricity assumption on W64.
+def BETape : Type1 := forall (X : Type), (W64 -> X -> X) -> X -> X
+def beNil : BETape := fun (X : Type) (c : W64 -> X -> X) (n : X) => n
+def beByte (v : W64) (t : BETape) : BETape :=
+  fun (X : Type) (c : W64 -> X -> X) (n : X) => c v (t X c n)
+
+# Fixed x86-64 geometry assumed: call at 401003, next RIP 401008,
+# signed little-endian 4a040000 = +0x44a, hence target 401452.
+# b abstracts this call including stack effects and valid return to 401008.
+# r assumes a valid raw return stack. No Linux behavior is asserted.
+def beStack (t : BETape) : BETape := (beByte 0x48 (beByte 0x89 (beByte 0xe7 t)))
+def beCall (t : BETape) : BETape := (beByte 0xe8 (beByte 0x4a (beByte 0x04 (beByte 0x00 (beByte 0x00 t)))))
+def beStatus (t : BETape) : BETape := (beByte 0x48 (beByte 0x89 (beByte 0xc7 t)))
+def beExit (t : BETape) : BETape := (beByte 0xb8 (beByte 0x3c (beByte 0x00 (beByte 0x00 (beByte 0x00 t)))))
+def beSys (t : BETape) : BETape := (beByte 0x0f (beByte 0x05 t))
+def beTrap (t : BETape) : BETape := (beByte 0x0f (beByte 0x0b t))
+def beNumber (t : BETape) : BETape := (beByte 0x48 (beByte 0x89 (beByte 0xf8 t)))
+def beFirst (t : BETape) : BETape := (beByte 0x48 (beByte 0x89 (beByte 0xf7 t)))
+def beSecond (t : BETape) : BETape := (beByte 0x48 (beByte 0x89 (beByte 0xd6 t)))
+def beThird (t : BETape) : BETape := (beByte 0x48 (beByte 0x89 (beByte 0xca t)))
+def beFourth (t : BETape) : BETape := (beByte 0x4d (beByte 0x89 (beByte 0xc2 t)))
+def beReturn (t : BETape) : BETape := (beByte 0xc3 t)
+
+# Least relation closed under the exact instruction rules.
+def BEDecodes (bytes : BETape) (code : BHCode) : Prop :=
+  forall (D : BETape -> BHCode -> Prop)
+    (onStack : forall (t : BETape) (k : BHCode), D t k -> D (beStack t) (bhMov BHrsp BHrdi k))
+    (onCall : forall (t : BETape) (k : BHCode), D t k -> D (beCall t) (bhCallBuild k))
+    (onStatus : forall (t : BETape) (k : BHCode), D t k -> D (beStatus t) (bhMov BHrax BHrdi k))
+    (onExit : forall (t : BETape) (k : BHCode), D t k -> D (beExit t) (bhEax 0x3c k))
+    (onSys : forall (t : BETape) (k : BHCode), D t k -> D (beSys t) (bhSyscall k))
+    (onTrap : D (beTrap beNil) bhUd2)
+    (onNumber : forall (t : BETape) (k : BHCode), D t k -> D (beNumber t) (bhMov BHrdi BHrax k))
+    (onFirst : forall (t : BETape) (k : BHCode), D t k -> D (beFirst t) (bhMov BHrsi BHrdi k))
+    (onSecond : forall (t : BETape) (k : BHCode), D t k -> D (beSecond t) (bhMov BHrdx BHrsi k))
+    (onThird : forall (t : BETape) (k : BHCode), D t k -> D (beThird t) (bhMov BHrcx BHrdx k))
+    (onFourth : forall (t : BETape) (k : BHCode), D t k -> D (beFourth t) (bhMov BHr8 BHr10 k))
+    (onReturn : D (beReturn beNil) bhRet), D bytes code
+
+def beStart : BETape := (beStack (beCall (beStatus (beExit (beSys (beTrap beNil))))))
+theorem BEStartDecode : BEDecodes beStart bhStartMoves :=
+  fun (D : BETape -> BHCode -> Prop)
+    (onStack : forall (t : BETape) (k : BHCode), D t k -> D (beStack t) (bhMov BHrsp BHrdi k))
+    (onCall : forall (t : BETape) (k : BHCode), D t k -> D (beCall t) (bhCallBuild k))
+    (onStatus : forall (t : BETape) (k : BHCode), D t k -> D (beStatus t) (bhMov BHrax BHrdi k))
+    (onExit : forall (t : BETape) (k : BHCode), D t k -> D (beExit t) (bhEax 0x3c k))
+    (onSys : forall (t : BETape) (k : BHCode), D t k -> D (beSys t) (bhSyscall k))
+    (onTrap : D (beTrap beNil) bhUd2)
+    (onNumber : forall (t : BETape) (k : BHCode), D t k -> D (beNumber t) (bhMov BHrdi BHrax k))
+    (onFirst : forall (t : BETape) (k : BHCode), D t k -> D (beFirst t) (bhMov BHrsi BHrdi k))
+    (onSecond : forall (t : BETape) (k : BHCode), D t k -> D (beSecond t) (bhMov BHrdx BHrsi k))
+    (onThird : forall (t : BETape) (k : BHCode), D t k -> D (beThird t) (bhMov BHrcx BHrdx k))
+    (onFourth : forall (t : BETape) (k : BHCode), D t k -> D (beFourth t) (bhMov BHr8 BHr10 k))
+    (onReturn : D (beReturn beNil) bhRet) =>
+    onStack (beCall (beStatus (beExit (beSys (beTrap beNil))))) (bhCallBuild (bhMov BHrax BHrdi (bhEax 0x3c (bhSyscall bhUd2))))
+      (onCall (beStatus (beExit (beSys (beTrap beNil)))) (bhMov BHrax BHrdi (bhEax 0x3c (bhSyscall bhUd2)))
+      (onStatus (beExit (beSys (beTrap beNil))) (bhEax 0x3c (bhSyscall bhUd2))
+      (onExit (beSys (beTrap beNil)) (bhSyscall bhUd2)
+      (onSys (beTrap beNil) bhUd2
+      (onTrap)))))
+
+def beRaw : BETape := (beNumber (beFirst (beSecond (beThird (beFourth (beSys (beReturn beNil)))))))
+theorem BERawDecode : BEDecodes beRaw bhMoves :=
+  fun (D : BETape -> BHCode -> Prop)
+    (onStack : forall (t : BETape) (k : BHCode), D t k -> D (beStack t) (bhMov BHrsp BHrdi k))
+    (onCall : forall (t : BETape) (k : BHCode), D t k -> D (beCall t) (bhCallBuild k))
+    (onStatus : forall (t : BETape) (k : BHCode), D t k -> D (beStatus t) (bhMov BHrax BHrdi k))
+    (onExit : forall (t : BETape) (k : BHCode), D t k -> D (beExit t) (bhEax 0x3c k))
+    (onSys : forall (t : BETape) (k : BHCode), D t k -> D (beSys t) (bhSyscall k))
+    (onTrap : D (beTrap beNil) bhUd2)
+    (onNumber : forall (t : BETape) (k : BHCode), D t k -> D (beNumber t) (bhMov BHrdi BHrax k))
+    (onFirst : forall (t : BETape) (k : BHCode), D t k -> D (beFirst t) (bhMov BHrsi BHrdi k))
+    (onSecond : forall (t : BETape) (k : BHCode), D t k -> D (beSecond t) (bhMov BHrdx BHrsi k))
+    (onThird : forall (t : BETape) (k : BHCode), D t k -> D (beThird t) (bhMov BHrcx BHrdx k))
+    (onFourth : forall (t : BETape) (k : BHCode), D t k -> D (beFourth t) (bhMov BHr8 BHr10 k))
+    (onReturn : D (beReturn beNil) bhRet) =>
+    onNumber (beFirst (beSecond (beThird (beFourth (beSys (beReturn beNil)))))) (bhMov BHrsi BHrdi (bhMov BHrdx BHrsi (bhMov BHrcx BHrdx (bhMov BHr8 BHr10 (bhSyscall bhRet)))))
+      (onFirst (beSecond (beThird (beFourth (beSys (beReturn beNil))))) (bhMov BHrdx BHrsi (bhMov BHrcx BHrdx (bhMov BHr8 BHr10 (bhSyscall bhRet))))
+      (onSecond (beThird (beFourth (beSys (beReturn beNil)))) (bhMov BHrcx BHrdx (bhMov BHr8 BHr10 (bhSyscall bhRet)))
+      (onThird (beFourth (beSys (beReturn beNil))) (bhMov BHr8 BHr10 (bhSyscall bhRet))
+      (onFourth (beSys (beReturn beNil)) (bhSyscall bhRet)
+      (onSys (beReturn beNil) bhRet
+      (onReturn))))))
+
+# Both execution laws are indexed by the code derived from the tapes.
+def BEImage (start raw : BETape) (entry stub target : W64) : Prop :=
+  forall (P : BETape -> BETape -> W64 -> W64 -> W64 -> Prop),
+    (forall (s t : BETape) (u v : BHCode), BEDecodes s u -> BEDecodes t v ->
+      (forall (b y : BHEvent) (r z : BHObserve) (f : BHFile), bhStartSpec b y z f -> u b y r z f) ->
+      (forall (b y : BHEvent) (r z : BHObserve) (f : BHFile), bhSysSpec y r f -> v b y r z f) ->
+      P s t 0x401000 0x401014 0x401452) -> P start raw entry stub target
+
+theorem BEChecked : BEImage beStart beRaw 0x401000 0x401014 0x401452 :=
+  fun (P : BETape -> BETape -> W64 -> W64 -> W64 -> Prop)
+    (accept : forall (s t : BETape) (u v : BHCode), BEDecodes s u -> BEDecodes t v ->
+      (forall (b y : BHEvent) (r z : BHObserve) (f : BHFile), bhStartSpec b y z f -> u b y r z f) ->
+      (forall (b y : BHEvent) (r z : BHObserve) (f : BHFile), bhSysSpec y r f -> v b y r z f) ->
+      P s t 0x401000 0x401014 0x401452) =>
+    accept beStart beRaw bhStartMoves bhMoves BEStartDecode BERawDecode BHStartChecked BHSysChecked

@@ -1,10 +1,44 @@
 #!/bin/bash
 # Form OS boot adapter. The publisher installs the trusted adapter beside
-# the five checked artifacts. Never execute a native application on the host.
+# the checked artifacts. Never execute a native application on the host.
 set -euo pipefail
 export LC_ALL=C PATH=/usr/bin:/bin
-readonly stamp=@STAMP@ profile=@PROFILE@
+readonly stamp=@STAMP@ profile=@PROFILE@ sources=@SOURCES@
 readonly stage=@STAGE@ tool=@TOOL@ keys=@KEYS@ reply=@REPLY@
+# The installed adapter contains its own input selection. Do not execute
+# anything from a checkout just to decide whether that checkout is stale.
+# Include the full machine library (the Binder consumes it as a set), the
+# index's declared model closure and the additional checked print sources.
+source_stamp() (
+    cd -P -- "$1" || exit 1
+    local member tag tail name
+    local inputs=(form bootstrap/{form.sha256,native.elf,host.txt,*.form}
+                  FormLang/ModelIndex.form scripts/kernel/{*.form,*.sh,*.awk,linked.sha256}
+                  scripts/kernel/machine/{*.form,*.awk,check.sh}
+                  scripts/kernel/{tenant,fip}/{*.form,*.sh,*.awk}
+                  scripts/kernel/tenant/launcher.sha256 scripts/kprint/inputs.sha256)
+    if [[ -d scripts/kernel/recipes ]]; then inputs+=(scripts/kernel/recipes/*.form); fi
+    for name in bootstrap FormLang scripts scripts/kernel scripts/kprint scripts/kernel/{tenant,fip,machine,recipes}; do
+        [[ ! -L $name ]] || exit 1
+    done
+    [[ ! -L FormLang/ModelIndex.form && ! -L scripts/kprint/inputs.sha256 ]] || exit 1
+    while read -r tag member tail; do
+        [[ $tag == import && $member =~ ^[A-Za-z][A-Za-z0-9_]*$ && -z $tail ]] || exit 1
+        inputs+=("FormLang/$member.form")
+    done <FormLang/ModelIndex.form || exit 1
+    while read -r tag member tail; do
+        [[ $tag =~ ^[a-f0-9]{64}$ && $member =~ ^(FormLang|scripts/kprint)/[A-Za-z0-9_]+[.][a-z]+$ && -z $tail ]] || exit 1
+        inputs+=("$member")
+    done <scripts/kprint/inputs.sha256 || exit 1
+    for name in "${inputs[@]}"; do [[ -f $name && ! -L $name ]] || exit 1; done
+    sha256sum -- "${inputs[@]}" | sha256sum | cut -d' ' -f1
+)
+# Only the reviewed, unsubstituted template can be used as an input reader.
+if [[ $stamp == @* ]]; then
+    [[ $# == 1 && $1 == --sources ]] || exit 64
+    source_stamp "$PWD"
+    exit 0
+fi
 usage() {
     cat <<'USAGE'
 usage: form-os [VM options] [run] [[WEIGHT:]APP ...]
@@ -46,6 +80,12 @@ for file in "${files[@]}"; do
 done
 actual=$(cd "$boot" && sha256sum -- "${files[@]}" | sha256sum)
 [[ ${actual%% *} == "$stamp" ]] || fail 'image mismatch; rebuild from reviewed inputs'
+where='portable artifact; no checkout checked'
+if [[ $root == */.lake/serverless ]]; then
+    now=$(source_stamp "$root/../..") && [[ $now == "$sources" ]] ||
+        fail 'checkout no longer matches this build; rebuild from reviewed inputs'
+    where='checkout matched'
+fi
 case ${1-} in
     list|check)
         (( $# == 1 )) || usage_error 'unexpected arguments'
@@ -53,6 +93,7 @@ case ${1-} in
             printf 'run: relay upper lower rot13 mask %s %s %s\ncall: %s\n' "$stage" "$tool" "$keys" "$reply"
         else
             printf 'Form OS image OK: %s\nFIP profile: %s\n' "$stamp" "$profile"
+            printf 'Build inputs: %s (%s)\n' "$sources" "$where"
         fi
         exit 0 ;;
     linux)

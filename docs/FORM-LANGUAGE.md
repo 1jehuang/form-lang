@@ -473,13 +473,51 @@ visible as cuts: `sdCharge` requires proof of settlement. Infinite execution
 implies unbounded work in the model, not eventual return, a numeric system
 budget or coverage of unspecified hardware.
 
-The production [builder](../scripts/kernel/Build.form) uses the form
-`--architecture '2:SHA256 Entry Supervisor ...'`. Replace `SHA256` with the
-64 lowercase hex digits of the profile digest and the stem list with the
-complete ordered inventory, or omit the list for a version and digest check
-alone. The literal `2:` requires v2 even if someone changes the header to
-v1 and recomputes the digest. A v1 pin requires an unprefixed digest and `--unverified`. Never combine
-`--unverified` with a `2:` pin. It cannot relax v2 checks.
+For a v2 profile without a contract footer, use the form
+`--architecture '2:SHA256 A B'`. Replace `SHA256` with the 64 lowercase hex
+digits of the profile digest and the stem list with the complete ordered
+inventory. A version and digest check alone can omit the list. The literal
+`2:` requires v2 even if someone changes the header to v1 and recomputes
+the digest. A v1 pin requires an unprefixed digest and `--unverified`.
+Never combine `--unverified` with a `2:` pin. It cannot relax v2 checks.
+
+**Pinning the contract independently.** For `architecture 2`, give every
+module at least one `law` (including ordinary procedure modules). Append
+`contract KEY` as the last line of the profile, with one space and a final
+LF, no trailing blank line. `KEY` is 64 lowercase hexadecimal digits.
+For an ordered inventory of `A B`, use:
+
+```sh
+./form --check --architecture "2:$profile_sha:$key A B" A.form
+```
+
+`profile_sha` covers the entire profile including the footer. `key` must
+match the footer. Keep the approved key outside the source being checked.
+The production [builder](../scripts/kernel/Build.form) and independent
+[Binder](../scripts/kernel/machine/BindLower.form) both require the full
+`2:SHA256:KEY Entry Supervisor ...` inventory for the kernel.
+The conventional `2:SHA256` pin is for profiles without a footer. Neither
+pin form accepts the other's profile. Without a pin Form still checks a
+present footer, but the source could select a different profile.
+
+The key hashes a **shadow profile**: the bytes before the footer with each
+module closure hash replaced by the digest of its mathematical job. This
+is a byte commitment, not a test for semantic equivalence. A source comment
+can change the closure and profile hashes without changing the key. Changing
+a law, rewriting an imported definition even to an equivalent expression,
+or changing a static space, string or constant can require fresh approval.
+The [two-module test](../scripts/test-architecture-contract.py) moves the
+result of an increment into another local. That changes the assembly and
+source pin but passes with the same key. Changing the increment from one
+to two while retaining its plan fails at `ArchFlow_unused`.
+
+To obtain a candidate key, try an unpinned `--check` with 64 zeros in the
+footer. Look for `architecture contract differs; computed SHA256: `.
+Review the contract before accepting that value, then update the footer,
+recompute the profile digest and rerun with both pins. Missing module laws,
+a conventional pin with a footer or `--unverified` with a footer can report
+`requires verified laws`. The checks also gate `--model`, `--proof-frame`,
+`--assembly`, `--assembly-set` and `--cost` before output.
 
 The architecture profile can contain up to 192 KiB (196,608 bytes),
 independent of the 128 KiB limit on an individual source module. Both

@@ -531,6 +531,21 @@ add(64, "r", """mov (%rsp), %rdi""")
 add(64, "p", """push $4096""")
 
 # Keep worker-only operands out of the other profiles, including boot.
+BUILDER = Path('scripts/kernel/BuildHost.form')
+BUILDER_EFFECTS = {}
+add(64, 'i', """mov %rsp, %rdi
+mov %rax, %rdi
+mov $60, %eax
+mov %rdi, %rax
+mov %rsi, %rdi
+mov %rdx, %rsi
+mov %rcx, %rdx
+mov %r8, %r10""", BUILDER_EFFECTS)
+add(64, 'c', 'call fk_1_build', BUILDER_EFFECTS)
+add(64, 'x', 'syscall', BUILDER_EFFECTS)
+add(64, 'Z', 'ud2', BUILDER_EFFECTS)
+add(64, 't', 'ret', BUILDER_EFFECTS)
+
 FORK = Path('scripts/kernel/HostFork.form')
 FORK_EFFECTS = EFFECTS.copy()
 add(64, "c", "call peerLoop", FORK_EFFECTS)
@@ -678,7 +693,7 @@ def quote(path, data):
     effects = {EFI: EFI_EFFECTS, BOOT: BOOT_EFFECTS, MOUNT: MOUNT_EFFECTS,
                SOCKET: SOCKET_EFFECTS, DEVICE: DEVICE_EFFECTS,
                NOTICE: NOTICE_EFFECTS, GROUP: NOTICE_EFFECTS, ROUTE: ROUTE_EFFECTS,
-               FORK: FORK_EFFECTS}.get(Path(path), EFFECTS)
+               FORK: FORK_EFFECTS, BUILDER: BUILDER_EFFECTS}.get(Path(path), EFFECTS)
     keyboard = Path(path) == Path('scripts/kernel/Entry.form')
     if keyboard:
         effects = dict(effects)
@@ -691,6 +706,8 @@ def quote(path, data):
             section = line
         elif line in ('.code32', '.code64') and section == '.text':
             bits = int(line[-2:])
+        elif Path(path) == BUILDER and section == '.text' and bits == 64 and line == '.globl fk_5_raw':
+            continue
         elif Path(path) == FORK and section == '.text' and bits == 64 and line == '.globl fk_1_peerFork':
             continue
         elif efi and section == '.text' and bits == 64 and (line in EFI_GLOBALS or line == EFI_GDT):
@@ -741,6 +758,8 @@ def quote(path, data):
         raise ValueError(f'{path}: changed notice probe assembly')
     if Path(path) == GROUP and digest != 'a7395522c691a721324b61a928322101ac89432a149147b14e8652a8fa8e09fa':
         raise ValueError(f'{path}: changed group probe assembly')
+    if Path(path) == BUILDER and digest != '69aa8d11f05101986b0617b72a642cac792ea5f34a5cec6407da22e5c7506e3e':
+        raise ValueError('builder ABI differs')
     if Path(path) == ROUTE and digest != 'd1c81f6e0fe154b1b9b4c01461ceeb35a680565a43a2e5c03b900b8a3a13917f':
         raise ValueError(f'{path}: changed route probe assembly')
     return dict(path=str(path), sha256=digest, tape=''.join(tags),
@@ -830,12 +849,13 @@ def collect(seed):
         paths.remove(NOTICE)
         paths.remove(GROUP)
         paths.remove(ROUTE)
+        paths.remove(BUILDER)
         for path in NOTICE_ALIASES:
             paths.remove(path)
         if banks[-1:] != [FORK]:
             raise ValueError('missing final HostFork entry')
         for index, path in enumerate([*paths, *banks[:-1], EFI, BOOT, MOUNT,
-                                      SOCKET, DEVICE, NOTICE, GROUP, ROUTE, FORK]):
+                                      SOCKET, DEVICE, NOTICE, GROUP, ROUTE, FORK, BUILDER]):
             if path in banks and batch.exists():
                 out = batch / (path.stem + '.s')
             else:

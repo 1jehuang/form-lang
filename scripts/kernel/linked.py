@@ -210,7 +210,11 @@ def inventory(directory):
     rows = profile.decode('ascii').splitlines()
     require(rows[0] == 'architecture 2', 'wrong architecture')
     modules = [row.split()[1:] for row in rows if row.startswith('module ')]
-    spec = '2:' + sha256(profile).hexdigest() + ' ' + ' '.join(name for name, _ in modules)
+    contract = re.fullmatch(r'contract ([0-9a-f]{64})', rows[-1])
+    require(contract and sum(row.startswith('contract ') for row in rows) == 1,
+            'expected one terminal architecture contract')
+    spec = '2:' + sha256(profile).hexdigest() + ':' + contract[1] + ' ' + ' '.join(
+        name for name, _ in modules)
     require(f'string modules "{spec}"' in (directory / 'Build.form').read_text().splitlines(),
             'builder does not require this profile and order')
     procs, strings, spaces = {}, {}, {}

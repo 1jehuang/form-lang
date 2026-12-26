@@ -3,8 +3,8 @@ system implements LinkProfile
 
 # The last application needs the definitions of the boot, charge, device
 # and instruction theorems together. The native import limit is 1 MiB.
-# Use the same source walk as for the real program. Copy *every* def and
-# inductive in postorder, whole and byte for byte. Never copy a theorem
+# Use the same source walk as for the real program. Copy the referenced defs
+# and all inductives in postorder, whole and byte for byte. Never copy a theorem
 # header without its proof. The providers are checked separately with all
 # their original bodies, and the resulting declaration types are the only
 # arguments to the closing theorem. The compacted files are themselves
@@ -28,6 +28,12 @@ string bcxSource10 "OutletHeard"
 string bcxSource11 "VoyageKernel"
 string bcxSource12 "VoyageFixed"
 string bcxSource13 "MirrorBoth"
+
+space bcxNeed 262144
+space bcxQueue 131072
+space bcxSize 8
+string bcxReceipt "LiveReceipt"
+string bcxProof "LiveProof"
 
 proc bcxFlush state
 local i p name q t ok
@@ -81,6 +87,178 @@ bad:
 return 0
 end
 
+proc bcxAlpha c
+if c == 95 goto yes
+if c < 48 goto no
+if c <= 57 goto yes
+c = c | 32
+if c < 97 goto no
+if c > 122 goto no
+yes:
+return 1
+no:
+return 0
+end
+
+proc bcxMark p limit
+local h c a q
+next:
+if p >= limit goto done
+c = load8 p
+p = p + 1
+a = call bcxAlpha c
+if a == 0 goto next
+h = c
+run:
+if p >= limit goto mark
+c = load8 p
+a = call bcxAlpha c
+if a == 0 goto mark
+p = p + 1
+h = h * 131
+h = h + c
+h = h & 262143
+goto run
+mark:
+q = addr bcxNeed
+q = q + h
+store8 q 1
+goto next
+done:
+return 1
+end
+
+proc bcxKeep p limit
+local h c a q n
+if p >= limit goto keep
+n = limit - p
+if n < 3 goto keep
+c = load8 p
+if c != 100 goto keep
+c = load8 p 1
+if c != 101 goto keep
+c = load8 p 2
+if c != 102 goto keep
+p = p + 3
+if p >= limit goto bad
+c = load8 p
+if c > 32 goto keep
+skip:
+p = p + 1
+if p >= limit goto bad
+c = load8 p
+if c <= 32 goto skip
+a = call bcxAlpha c
+if a == 0 goto bad
+h = c
+run:
+p = p + 1
+if p >= limit goto lookup
+c = load8 p
+a = call bcxAlpha c
+if a == 0 goto lookup
+h = h * 131
+h = h + c
+h = h & 262143
+goto run
+lookup:
+q = addr bcxNeed
+q = q + h
+a = load8 q
+return a
+bad:
+return 0
+keep:
+return 1
+end
+
+
+proc bcxRecord start stop
+local size n p off
+if start == 0 goto done
+if start >= stop goto bad
+size = addr bcxSize
+n = load64 size
+if n >= 8192 goto bad
+p = addr bcxQueue
+off = n * 16
+p = p + off
+store64 p start
+store64 p stop 8
+n = n + 1
+store64 size n
+done:
+return 1
+bad:
+return 0
+end
+
+proc bcxReplay
+local size n base limit p start stop ok
+size = addr bcxSize
+n = load64 size
+if n > 8192 goto bad
+base = addr bcxQueue
+limit = n * 16
+limit = base + limit
+p = limit
+back:
+if p == base goto forward
+p = p - 16
+start = load64 p
+stop = load64 p 8
+ok = call bcxKeep start stop
+if ok == 0 goto drop
+ok = call bcxMark start stop
+if ok == 0 goto bad
+goto back
+drop:
+store64 p 0
+goto back
+forward:
+if p == limit goto done
+start = load64 p
+stop = load64 p 8
+ok = call bcxCopy start stop
+if ok == 0 goto bad
+p = p + 16
+goto forward
+done:
+return 1
+bad:
+return 0
+end
+
+# No provider loses a proof. The full provider closures have already been
+# collected. LiveProof and LiveReceipt supply the names required by the
+# closing application. Mark a superset of their transitive references in
+# reverse postorder, then seal whole spans in their original order.
+# A collision or a token in a comment may retain extra definitions; it
+# cannot authorize a missing definition or a proof. LiveTypes and the
+# final Resident are checked again, without increasing the term budget.
+
+proc bcxFinish s state
+local raw p limit word ok
+raw = addr bsuRaw
+p = load64 s 8
+p = raw + p
+word = addr bcxReceipt
+limit = call bsuRead s word
+if limit == 0 goto bad
+word = addr bcxProof
+limit = call bsuRead s word
+if limit == 0 goto bad
+limit = raw + limit
+ok = call bcxMark p limit
+if ok == 0 goto bad
+ok = call bcxReplay
+if ok == 0 goto bad
+ok = call bcxFlush state
+return ok
+bad:
+return 0
+end
+
 proc bcxKind a b
 local p n s ok k
 p = call bsuToken a b
@@ -123,7 +301,7 @@ kind = call bcxKind a b
 if a != bol goto cont
 if kind == 0 goto bad
 if kind == 1 goto module
-ok = call bcxCopy start bol
+ok = call bcxRecord start bol
 if ok == 0 goto bad
 seen = 1
 start = 0
@@ -138,7 +316,7 @@ if seen == 0 goto bad
 if kind != 0 goto bad
 goto again
 finish:
-ok = call bcxCopy start limit
+ok = call bcxRecord start limit
 return ok
 bad:
 return 0
@@ -146,6 +324,8 @@ end
 
 proc bindContext
 local p q s word state ok
+p = addr bcxSize
+store64 p 0
 p = addr bsuFiles
 q = p + 16384
 clear:
@@ -204,7 +384,7 @@ if ok == 0 goto bad
 word = addr bcxSource13
 ok = call bsuVisit s word 1
 if ok == 0 goto bad
-ok = call bcxFlush state
+ok = call bcxFinish s state
 if ok == 0 goto bad
 p = load64 state
 word = addr bcxTypes

@@ -1,0 +1,37 @@
+import RefineCostLaw
+
+# Setup packets incur one site charge each, not an expansion.
+def RFSetup (W M : Type1) (port : KPort W M) (early : XFetch W M)
+    (T : Type1) (rate : RCRate W T) (r : RCRow W M T) : Prop :=
+  forall (s t : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (u : KOp W M) (rest : XVisits W) (g : T), XLocated W M s m pc -> early m pc b n e -> kMachine W M port m pc n e b u ->
+    r rest (kRun W M u s) t g -> r (xVisit W pc b n rest) s t (rate pc b n g)
+
+def RFBill (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (early : XFetch W M)
+    (s mid : XState W M) (first h : XVisits W) (out : XState W M) (ticks : XVisits W) : Prop :=
+  forall (T : Type1) (rate : RCRate W T) (tail : T) (r : RCRow W M T),
+    (forall (a : XState W M), r (xDone W) a a tail) -> RFSetup W M port early T rate r ->
+    RCStep W M port byte inc win image env T rate r ->
+    r (kAppend W first h) s out (rcFold W T rate (kAppend W first ticks) tail)
+
+theorem rfBill (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (early : XFetch W M)
+    (s mid : XState W M) (first h : XVisits W) (out : XState W M) (ticks : XVisits W)
+    (path : KPhysical W M (kMachine W M port) early s mid first)
+    (walk : STWalk W M port byte inc win image env h mid out ticks) :
+    RFBill W M port byte inc win image env early s mid first h out ticks :=
+  fun (T : Type1) (rate : RCRate W T) (tail : T) (r : RCRow W M T)
+      (base : forall (a : XState W M), r (xDone W) a a tail) (setup : RFSetup W M port early T rate r)
+      (step : RCStep W M port byte inc win image env T rate r) =>
+    path (fun (a d : XState W M) (p : XVisits W) => r h d out (rcFold W T rate ticks tail) ->
+      r (kAppend W p h) a out (rcFold W T rate (kAppend W p ticks) tail))
+      (fun (a : XState W M) (x : r h a out (rcFold W T rate ticks tail)) => x)
+      (fun (a d : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+          (u : KOp W M) (p : XVisits W) (loc : XLocated W M a m pc) (f : early m pc b n e)
+          (cpu : kMachine W M port m pc n e b u)
+          (ih : r h d out (rcFold W T rate ticks tail) ->
+            r (kAppend W p h) (kRun W M u a) out (rcFold W T rate (kAppend W p ticks) tail))
+          (x : r h d out (rcFold W T rate ticks tail)) =>
+        setup a out m pc b n e u (kAppend W p h) (rcFold W T rate (kAppend W p ticks) tail) loc f cpu (ih x))
+      (rcDerive W M port byte inc win image env h mid out ticks walk T rate tail r base step)

@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from raw_footprint import (DEVICE, EFI, GROUP, MOUNT, NOTICE, NOTICE_ALIASES, ROUTE, SOCKET, ROOT,
+from raw_footprint import (BUILDER, DEVICE, EFI, GROUP, MOUNT, NOTICE, NOTICE_ALIASES, ROUTE, SOCKET, ROOT,
                            audit, collect, notice_alias, packed, quote, stage_banks)
 
 SEED = ROOT / 'form'
@@ -23,7 +23,8 @@ class RawFootprint(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit(bad, catalog)
         audit(rows, catalog)
-        self.assertEqual(len(rows), 24)
+        self.assertEqual(len(rows), 25)
+        self.assertEqual(rows[24]['path'], str(BUILDER))
         self.assertEqual(rows[23]['path'], 'scripts/kernel/HostFork.form')
         boot = rows[16]
         self.assertEqual(boot['path'], 'scripts/xps/BootEntry.form')
@@ -54,9 +55,9 @@ class RawFootprint(unittest.TestCase):
         self.assertEqual(rows[22]['path'], str(ROUTE))
         self.assertEqual(rows[22]['tape'], 'ciixZiiiiiiixt')
         with self.assertRaises(ValueError):
-            audit(rows[:21] + [rows[22], rows[21], rows[23]], catalog)
+            audit(rows[:21] + [rows[22], rows[21], rows[23], rows[24]], catalog)
         with self.assertRaises(ValueError):
-            audit(rows[:22] + [rows[23], rows[22]], catalog)
+            audit(rows[:22] + [rows[23], rows[22], rows[24]], catalog)
         self.assertEqual(rows[15]['path'], 'scripts/kernel/EfiEntry.form')
         self.assertEqual([Path(r['path']).stem for r in rows[9:15]],
                          ['RunHost', 'BindHost', 'MonitorHost', 'SealHost', 'PackHost', 'BankHost'])
@@ -154,11 +155,10 @@ class RawFootprint(unittest.TestCase):
     def test_route(self):
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp)
-            for name in ('RouteContract', 'RouteEntry', 'RouteProbe', 'RoutePlans',
-                         'WatchProbe', 'WatchPlans', 'FrameProbe', 'FramePlans',
-                         'MemberProbe', 'MemberPlans', 'FileBindProbe', 'FileBindPlans',
-                         'KeyProbe', 'KeyPlans', 'XpsWords', 'SleepLayout'):
-                shutil.copyfile(ROOT / ROUTE.parent / (name + '.form'), stage / (name + '.form'))
+            # Full peer verification also checks peers unrelated to this
+            # entry. Use the actual sibling set, including their imports.
+            for member in (ROOT / ROUTE.parent).glob('*.form'):
+                shutil.copyfile(member, stage / member.name)
             source = stage / ROUTE.name
             out = stage / 'route.s'
             subprocess.run([SEED, '--assembly', source, out], cwd=stage, check=True,
@@ -196,6 +196,11 @@ class RawFootprint(unittest.TestCase):
             self.assertNotEqual(run.returncode, 0)
             self.assertIn(b'invalid, cyclic or excessive architecture flow', run.stdout + run.stderr)
             self.assertFalse(refused.exists())
+            source.write_bytes(original)
+            profile.write_bytes(template)
+            subprocess.run([SEED, '--assembly', source, refused], cwd=stage, check=True,
+                           stdout=subprocess.DEVNULL)
+            self.assertEqual(refused.read_bytes(), data)
 
     def test_device(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -232,6 +237,23 @@ class RawFootprint(unittest.TestCase):
         with self.assertRaises(ValueError):
             quote(SOCKET, data.replace(b'$45, %eax', b'$45, %rax'))
         self.assertEqual(quote(SOCKET, data), row)
+
+    def test_builder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'builder.s'
+            subprocess.run([SEED, '--assembly', BUILDER, out], cwd=ROOT, check=True,
+                           stdout=subprocess.DEVNULL)
+            data = out.read_bytes()
+        row = quote(BUILDER, data)
+        self.assertEqual(row['exports'], {'raw': 6})
+        self.assertEqual(row['tape'], 'iciixZiiiiixt')
+        packed(row)
+        for old, new in ((b'%r10', b'%rcx'), (b'$60,', b'$61,'),
+                         (b'mov %rax, %rdi', b'mov %rsp, %rdi')):
+            self.assertIn(old, data)
+            with self.assertRaises(ValueError):
+                quote(BUILDER, data.replace(old, new))
+        self.assertEqual(quote(BUILDER, data), row)
 
     def test_mount(self):
         with tempfile.TemporaryDirectory() as tmp:

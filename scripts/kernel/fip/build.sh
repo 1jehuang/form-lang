@@ -7,8 +7,8 @@ export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd)
 os=false
 if [[ ${1-} == --os ]]; then
-    (( $# >= 2 )) || { echo 'FIP: missing private image directory' >&2; exit 2; }
-    os=true; shift
+    [[ $# -ge 3 && $2 =~ ^[0-9a-f]{64}$ ]] || { echo 'FIP: expected source seal and private image directory' >&2; exit 2; }
+    os=true; sources=$2; shift 2
 fi
 out=${1:-$here/../../../.lake/serverless}
 if (( $# )); then shift; fi
@@ -103,8 +103,10 @@ if $os; then
     # measured work report, host launcher and group together. Only canonical
     # hex, digits and the restricted display labels reach the template.
     cp -- "$here/form-os.sh" "$work/adapter"
-    [[ $(cd "$work" && sha256sum -- adapter) == '171201f14258d0ee00d8d6129bd9734387ee910a65fdaa0bf4231e261481440e  adapter' ]] ||
+    [[ $(cd "$work" && sha256sum -- adapter) == '503754fcd73cd91329fa95f8da591b62f63a8ce713244b1b755a106c24e9a258  adapter' ]] ||
         fail 'changed OS adapter'
+    [[ $(cd "$here/../../.." && bash "$work/adapter" --sources) == "$sources" ]] ||
+        fail 'checkout differs from supervisor inputs'
     mkdir "$work/boot"
     for file in form-kernel form-kernel.host.work form-kernel.host.model form-kernel.elf form-kernel.work form-kernel.model; do
         [[ -s $out/$file && ! -L $out/$file ]] || fail "missing OS artifacts: $file"
@@ -112,7 +114,7 @@ if $os; then
     done
     cp -- "$work/form-fip" "$work/form-fip.work" "$work/form-fip.model" "$work/boot/"
     stamp=$(cd "$work/boot" && sha256sum -- form-kernel form-kernel.host.work form-kernel.host.model form-kernel.elf form-kernel.work form-kernel.model form-fip form-fip.work form-fip.model | sha256sum)
-    sed -e "s/@STAMP@/${stamp%% *}/g" -e "s/@PROFILE@/${composed%% *}/g" \
+    sed -e "s/@SOURCES@/$sources/g" -e "s/@STAMP@/${stamp%% *}/g" -e "s/@PROFILE@/${composed%% *}/g" \
         -e "s/@STAGE@/${labels[stage]}/g" -e "s/@TOOL@/${labels[tool]}/g" \
         -e "s/@KEYS@/${labels[keys]}/g" -e "s/@REPLY@/${labels[reply]}/g" \
         "$work/adapter" >"$work/form-os"

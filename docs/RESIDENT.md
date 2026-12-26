@@ -52,9 +52,14 @@ these nine siblings against its embedded digest before launch:
 | `form-kernel.elf` (guest) | `form-kernel.work` | `form-kernel.model` |
 | `form-fip` (guest userspace) | `form-fip.work` | `form-fip.model` |
 
-The publisher rechecks staged products and runs `form-os check` before
-installing the adapter last. `check` verifies pairing, not proofs or the
-adapter itself. `form-tenant`, `form-tenant.work` and `form-tenant.model`
+The publisher takes a source inventory before the build and checks it again
+before installing the adapter last. Under `.lake/serverless`, `form-os` also
+compares the current checkout to that inventory on `check` and launch. It covers
+the bootstrap, host, model index and imports, guest and builder, machine proofs,
+launcher, FIP and print inputs. A stale checkout requires a rebuild. An exported
+copy checks the same nine artifacts but reports `portable artifact; no checkout
+checked`. This is a pairing and freshness check, not a replay of the proofs or
+authentication of the adapter itself. `form-tenant`, `form-tenant.work` and `form-tenant.model`
 are published separately from this seal. Trust the installed adapter.
 This check does not verify arbitrary downloaded binaries.
 
@@ -143,11 +148,16 @@ libraries are guest inputs. The generated files disappear on exit.
 
 ### What the builder requires
 
-The [builder](../scripts/kernel/Build.form) passes `--architecture` a `2:`-prefixed SHA-256 of
-[Architecture.form](../scripts/kernel/Architecture.form) and the **same
-ordered list of modules it links** to one `--assembly-set` invocation
-rooted at `Entry.form`. The guest profile names **114 modules and 860 law
-requirements**. The [launcher stage](../scripts/kernel/tenant/launcher.sh)
+The [builder](../scripts/kernel/Build.form) and the independent
+[Binder](../scripts/kernel/machine/BindLower.form) both require the
+[guest profile](../scripts/kernel/Architecture.form) with **two** commitments:
+`2:PROFILE:CONTRACT` followed by the exact module order. `PROFILE` authenticates
+the file, including source hashes. `CONTRACT` independently fixes the checked
+mathematical declarations, top-level data and profile requirements. Refreshing
+source hashes alone cannot authorize a different plan or a weaker theorem.
+Every module must carry a named law. The compiler checks the whole set in one
+`--assembly-set` invocation rooted at `Entry.form`, including unused peers.
+The guest profile names **114 modules and 868 law requirements**. The [launcher stage](../scripts/kernel/tenant/launcher.sh)
 uses a separate `--assembly-set` rooted at `RunHost.form` with the v2
 [BanksProfile](../scripts/kernel/tenant/BanksProfile.form) inventory of
 **46 modules and 101 law requirements**. These are counts of `module` and
@@ -158,8 +168,21 @@ declares `system implements Architecture`, while
 Dropping either declaration, changing an imported file or editing the
 profile without updating its pin stops the build. No previous proof frame can substitute for a fresh check.
 
-`--check`, `--proof-frame`, `--cost`, `--assembly` and `--assembly-set` all enforce the
-architecture declaration. `--unverified` cannot accompany a strict v2 pin.
+`--check`, `--proof-frame`, `--cost`, `--model`, `--assembly` and `--assembly-set`
+all enforce the architecture declaration. `--unverified` cannot accompany a
+strict v2 pin or a profile with a contract footer.
+
+The builder is itself a checked system. The publisher admits
+[BuildHost and Build](../scripts/kernel/BuilderProfile.form) under a separate
+dual pin, then checks `Build.work` and `Build.model` against the linked `Build`.
+Its five ordinary procedures have plans, eight loop cuts and eleven required
+laws across the two modules. These include bounds on path assembly, compiler
+and child selection, and the nonzero assembly failure path. The
+[entry proof](../scripts/kernel/BuildEncoding.form) checks the actual startup
+and syscall stub bytes and the call target. These claims require the stated
+RAM, syscall and continuation contracts. They do not verify GNU `as`, `ld` or
+the host filesystem. The Binder and the final link checks independently test
+their outputs.
 
 The supervisor and launcher each use a closed, statically linked module set.
 This restriction does not apply to Linux programs loaded inside the guest.
@@ -197,8 +220,8 @@ frequency or arguments. The strict v2 profile also requires:
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
 
-The guest profile requires **4,541 witnesses**: 1,998 effect bounds for
-999 procedures, 989 entry plans, 684 cut plans, 860 laws and ten result
+The guest profile requires **4,549 witnesses**: 1,998 effect bounds for
+999 procedures, 989 entry plans, 684 cut plans, 868 laws and ten result
 equations. Generated packing definitions are not additional witnesses.
 To count profile records with these weights, run this from the repository
 root. This does not check proofs. Form must still check each linked module.
@@ -414,7 +437,7 @@ python3 -B -Werror scripts/kprint/test_print.py .lake/serverless/form-kernel.elf
 
 The independent checker reads the pinned `.form` files, not generated assembly.
 See the [inventory test](../scripts/kernel/test_linked.py) for the checked-out image.
-It accounts for the entire generated body after the **1,727-byte trusted
+It accounts for the entire generated body after the **1,743-byte trusted
 Entry** (including boot code and header), all regular procedures, every call
 including the two boot/trap callbacks, and every local branch target. It checks
 stack slots, arguments, widths and immediates, reconstructs the policy, word
@@ -520,9 +543,16 @@ To review a change, run `./form --check scripts/kernel/Pages.form` (or the
 affected root). Inspect the code, dependency changes and required laws
 before accepting a new closure digest. Update the reviewed
 [profile](FORM-LANGUAGE.md#checking-a-system-against-an-architecture) for
-each affected root, recheck the roots, then update the profile digest in
-`Build.form` and rebuild. Never derive a replacement pin during the build.
-Use `sha256sum scripts/kernel/Architecture.form` to check the recorded digest.
+each affected root, then recheck. Treat a different `contract` key as a change
+to the approved specification: review the changed laws, static data, definitions
+and interfaces separately. Do not copy the diagnostic digest into a build.
+Record the approved profile digest, key and ordered names in both `Build.form`
+and `machine/BindLower.form`. Review the resulting changes to `BuilderProfile`
+and `machine/LinkProfile` and their callers before rebuilding. The builder embeds
+the guest request as data, so changing that request also affects the builder key.
+Never derive a replacement pin during publication. To test drift controls use
+`python3 -B scripts/test-architecture-contract.py` and
+`python3 -B scripts/kernel/test_refinement.py`.
 For a link change, inspect the new image in a private builder directory and
 review the independent translation before replacing `linked.sha256`. Never
 derive a replacement pin in a production build.

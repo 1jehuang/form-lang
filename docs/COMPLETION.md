@@ -137,6 +137,11 @@ requirements below.
     before publishing the supervisor, host, FIP and tenant. Form checks
     the encoded text and accounting for arbitrary surrounding code. ELF
     extraction, raw behavior and the actual devices are not thereby proved.
+  - [x] Require [independent guest and builder contracts](RESIDENT.md#what-the-builder-requires)
+    and preserve the protected image on every granted dispatcher prefix.
+    [Two histories](../scripts/kernel/machine/RefineAgreement.form) agree on the protected bytes under
+    the same image and handoff assumptions. Idle and denied offers are not
+    successful steps; full progress needs a separate readiness proof.
 - [ ] M2.2 Compose CPU, byte RAM, paging, caches, faults and invalidation.
 - [ ] M2.3 Compile boot, trap, context and privilege procedures from Sys.
 - [ ] M2.4 Connect MMIO, CSR and port operations to checked lowering.

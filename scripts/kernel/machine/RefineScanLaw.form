@@ -1,0 +1,66 @@
+import RefineScan
+
+# AMD64 as in StringServices: DF clear, stable code and RAM, readable
+# visited qwords and RET slot, valid return target. Unsigned SI iterations,
+# modular ALU, +8 pointers and exact lazy equality selection. Architectural
+# comparisons only, not speculative accesses. RET is separate from scanning.
+def ScCount (actual expected : SfN) : Prop := forall (P : SfN -> Prop), P actual -> P expected
+
+def ScPositive : Prop := forall (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O),
+  let inc := fun (u : W) => xAlu W M O e b01 u (rsOne W M O e);
+  let dec := fun (u : W) => xAlu W M O e b02 u (rsOne W M O e);
+  let sub := xAlu W M O e b02 s;
+  let advance := fun (i : W) => xAlu W M O e b01 i (xLit W M O e xEight);
+  let test := fun (i : W) => xEq W M O e t (xRd W M O e b08 m i);
+  let finish := fun (i r x : W) => out m (advance sp) (xRd W M O e b08 m sp) x i s t r;
+  forall (n : SfN) (fin : SfFinite n)
+    (count : ScCount (times s) (sfS n))
+    (cancel : forall (u : W), ScEq W (inc (dec u)) u)
+    (step : forall (u : W), ScEq W (sub (dec u)) (inc (sub u)))
+    (zero : ScEq W (sub s) (rsZero W M O e)),
+  ScEq O (rsPrefixEffect W M O e times out m sp a d s t c f) (scIdeal W O test advance dec inc finish (sfS n) d s (rsZero W M O e))
+
+theorem scPositive : ScPositive := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let inc := fun (u : W) => xAlu W M O e b01 u (rsOne W M O e);
+  let dec := fun (u : W) => xAlu W M O e b02 u (rsOne W M O e);
+  let sub := xAlu W M O e b02 s;
+  let advance := fun (i : W) => xAlu W M O e b01 i (xLit W M O e xEight);
+  let test := fun (i : W) => xEq W M O e t (xRd W M O e b08 m i);
+  let finish := fun (i r x : W) => out m (advance sp) (xRd W M O e b08 m sp) x i s t r;
+  fun (n : SfN) (fin : SfFinite n)
+    (count : ScCount (times s) (sfS n))
+    (cancel : forall (u : W), ScEq W (inc (dec u)) u)
+    (step : forall (u : W), ScEq W (sub (dec u)) (inc (sub u)))
+    (zero : ScEq W (sub s) (rsZero W M O e)) (P : O -> Prop) (h : P (rsPrefixEffect W M O e times out m sp a d s t c f)) =>
+    zero (fun (x : W) => P (scIdeal W O test advance dec inc finish (sfS n) d s x))
+      (scStep W O test advance dec inc sub finish cancel step n
+        (scFinite W O test advance dec inc sub finish cancel step n fin) d s P
+        (count (fun (k : SfN) => P (scLoop W O test advance dec inc sub finish k d s f)) h))
+
+# No SCASQ at zero: incoming ZF clear gives CX=1 and AX=0-1, not zero.
+def ScEmpty : Prop := forall (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O),
+  let inc := fun (u : W) => xAlu W M O e b01 u (rsOne W M O e);
+  let sub := xAlu W M O e b02 s;
+  let advance := fun (i : W) => xAlu W M O e b01 i (xLit W M O e xEight);
+  let finish := fun (i r x : W) => out m (advance sp) (xRd W M O e b08 m sp) x i s t r;
+  forall (count : ScCount (times s) sfZ),
+  ScEq O (rsPrefixEffect W M O e times out m sp a d s t c f)
+    (f (finish d s (sub s)) (finish d (inc s) (sub (inc s))))
+
+theorem scEmpty : ScEmpty := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let inc := fun (u : W) => xAlu W M O e b01 u (rsOne W M O e);
+  let dec := fun (u : W) => xAlu W M O e b02 u (rsOne W M O e);
+  let sub := xAlu W M O e b02 s;
+  let advance := fun (i : W) => xAlu W M O e b01 i (xLit W M O e xEight);
+  let test := fun (i : W) => xEq W M O e t (xRd W M O e b08 m i);
+  let finish := fun (i r x : W) => out m (advance sp) (xRd W M O e b08 m sp) x i s t r;
+  fun (count : ScCount (times s) sfZ) (P : O -> Prop) (h : P (rsPrefixEffect W M O e times out m sp a d s t c f)) =>
+    count (fun (k : SfN) => P (scLoop W O test advance dec inc sub finish k d s f)) h
+
+def RFScan : Prop := SfPair (RsRun (xJoin entrykPrefix entrykPrefixDone) rsPrefixEffect) (SfPair ScPositive ScEmpty)
+theorem rfScan : RFScan := fun (P : Prop) (use : RsRun (xJoin entrykPrefix entrykPrefixDone) rsPrefixEffect -> SfPair ScPositive ScEmpty -> P) =>
+  use rsPrefix (fun (Q : Prop) (both : ScPositive -> ScEmpty -> Q) => both scPositive scEmpty)

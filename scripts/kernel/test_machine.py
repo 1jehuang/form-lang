@@ -19,6 +19,7 @@ import unittest
 from unittest.mock import patch
 
 import machine
+from guest_admission import request_tail
 from test_service import Accounts
 
 
@@ -820,17 +821,13 @@ class FormArchitecture(unittest.TestCase):
         frame = self.cwd / 'frame'
         profile = self.cwd / 'Architecture.form'
         builder = (self.cwd / 'Build.form').read_text()
-        pin, = re.findall(r'^string modules "2:([0-9a-f]{64} .+)"$', builder, re.M)
-        digest, modules = pin.split(' ', 1)
-        self.assertEqual(len(modules.split()), 114)
-        self.assertEqual(modules.split(), re.findall(r'^module (\w+) ', profile.read_text(), re.M))
+        suffix = request_tail(profile.read_bytes(), builder)
         self.assertIn('string assembly "--assembly-set"', builder.splitlines())
-        self.assertEqual(digest, hashlib.sha256(profile.read_bytes()).hexdigest())
 
         def check():
             # Only the test copy is re-pinned. Keep the production dialect
             # and ordered link inventory even when testing a changed source.
-            request = '2:' + hashlib.sha256(profile.read_bytes()).hexdigest() + ' ' + modules
+            request = '2:' + hashlib.sha256(profile.read_bytes()).hexdigest() + suffix
             return subprocess.run([machine.ROOT / 'form', mode, '--architecture', request,
                                    module + '.form', frame], cwd=self.cwd, capture_output=True, timeout=1200)
 
@@ -1326,14 +1323,17 @@ cat frame
         shutil.copyfile(root / 'bootstrap/host.txt', self.cwd / 'bootstrap/host.txt')
         # Supply neither the host builder nor the linked image to the VM. A
         # wrong generation must not be able to copy the expected outputs.
-        script = '''
+        publisher = (root / 'scripts/kernel/build.sh').read_text()
+        builder_arch, = re.findall(r"^  builder_arch='(2:[a-f0-9]{64}:[a-f0-9]{64} BuildHost Build)'$",
+                                   publisher, re.M)
+        script = f'''
 /form --rebuild next --reference form >&2
 /next --rebuild third --reference next >&2
-/third --assembly /src/Build.form Build.s --unverified >log
-as --64 -o Build.o Build.s
+/third --assembly-set --architecture '{builder_arch}' /src/BuildHost.form . >builder.log
+as --64 -o Build.o BuildHost.s Build.s
 ld -z noexecstack -o Build Build.o
 /Build /third /src >log
-cat next third Build form-kernel.elf log
+cat next third Build form-kernel.elf builder.log log
 '''
         result = subprocess.run([*self.args, '--env', 'LC_ALL=C', '--', '/bin/sh', '-ec', script],
                                 stdin=subprocess.DEVNULL, cwd=self.cwd, env={'PATH': '/usr/bin:/bin'},
@@ -1350,8 +1350,10 @@ cat next third Build form-kernel.elf log
         # suffix as build.sh, then independently bind it to the guest ELF.
         log = result.stdout[offset:]
         starts = list(re.finditer(rb'^target=x86-64-system ', log, re.M))
-        self.assertEqual(len(starts), 1)
-        ledger = log[starts[0].start():]
+        self.assertEqual(len(starts), 2)
+        builder_work = (FormKernel.artifacts / 'Build.work').read_bytes()
+        self.assertTrue(log[starts[0].start():].startswith(builder_work), 'guest builder work differs')
+        ledger = log[starts[1].start():]
         self.assertTrue(ledger == (FormKernel.artifacts / 'form-kernel.work').read_bytes(),
                         'guest work differs')
         image, work, model = (self.cwd / ('guest.' + ext) for ext in ('elf', 'work', 'model'))

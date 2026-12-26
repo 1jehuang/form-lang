@@ -339,11 +339,14 @@ It can reject a convertible but differently written term. There is no
 fallback to matching names or accepting logs alone.
 
 [BindContext](../scripts/kernel/machine/BindContext.form) gives the last
-application its common vocabulary. It walks the imports in dependency
-order, copying complete `def` and `inductive` declarations byte for byte,
-including generated data. It omits whole theorems, never promoting an
-unproved signature to a fact. The example uses 2,521 declarations in six
-pages from 506 modules. Form checks the pages with the application.
+application its common vocabulary. It retains all inductives and selects
+`def` declarations by transitive token references. It copies whole spans
+byte for byte in import postorder and omits theorems entirely. Form checks
+the resulting pages with the application. The retrospective
+[context test](../scripts/kernel/test_context.py) recomputes dependencies
+from the inductives and `LiveReceipt`, `LiveProof` and `Resident` sources.
+It checks coverage, not minimality, and rejects missing, altered, reordered
+or foreign declarations.
 This split avoids repeatedly expanding the large program and unrelated
 proof bodies; concrete load tapes, offsets and proof instances still take
 time to check. No time measurement here is a hardware cost bound.
@@ -585,6 +588,37 @@ events. A refusal need not be a hardware fault. [`lUnblocked`](../scripts/kernel
 proves the full length when a preserved invariant ensures availability and
 permission at each step. It does **not** establish that invariant for all
 workloads, prove scheduler fairness or guarantee termination.
+
+#### Reusing a prefix and accounting for its work
+
+[rfProtected](../scripts/kernel/machine/RefineHistory.form) takes the
+`PAExecute` dispatcher proof and `IFrom` handoff. It marks every granted
+visit and the endpoint with protected-byte agreement and a physical
+representative, even for an empty path. No stopping witness is needed.
+[rfAgreement](../scripts/kernel/machine/RefineAgreement.form) then compares
+any two such paths with the same protected window and initial image. Their
+final located memories agree byte for byte **inside that window**, even when
+the drivers or path lengths differ. It says nothing about other bytes,
+scheduling decisions or the equality of observations outside the window.
+To resume, supply `rfResume` with an `LPath` from the actual environment,
+projection and state, plus `LEnd`. It retains the original drive's idle or
+denied offer evidence. Full budget follows only given an inductive invariant
+holding there that guarantees offers and enables them.
+
+[rfBill](../scripts/kernel/machine/RefineBoot.form) joins `KPhysical` setup
+and `STWalk` at the same state. Given base, setup and issue rules, it
+charges each setup site once, then folds the actual instruction expansions
+in order over an arbitrary tail. An empty expansion still needs `STIssue`
+but adds no charge. This ledger measures the supplied rate, not CPU cycles.
+
+[rfStrings](../scripts/kernel/machine/RefineStrings.form) pairs concrete
+entry runs with finite iteration proofs. Forward copy reads evolving RAM,
+not a snapshot when ranges overlap. Byte fill and word stores use readback
+and preservation laws on equal or disjoint cells. Positive prefix scans
+count matches until mismatch or exhaustion. Zero count skips comparison:
+with incoming ZF clear the result is modular minus one, not zero. The x86
+interpretation assumes DF clear, unsigned counts, modular arithmetic,
+faithful comparisons, stable code, valid accesses and a valid return.
 
 ### Finding the next generated statement
 

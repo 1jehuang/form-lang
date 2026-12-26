@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import struct
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -2515,7 +2516,11 @@ int main(void) {
         self.assertEqual(observed, expected)
         pin, *roots = observed.split()
         profile = (CHECK.parent.parent / 'Architecture.form').read_bytes()
-        self.assertEqual(pin, '2:' + hashlib.sha256(profile).hexdigest())
+        key, = re.findall(rb'^contract ([0-9a-f]{64})$', profile, re.M)
+        self.assertTrue(profile.endswith(b'contract ' + key + b'\n'))
+        self.assertEqual(pin, '2:' + hashlib.sha256(profile).hexdigest() + ':' + key.decode())
+        for member in profile.split(b'\nmodule ')[1:]:
+            self.assertIn(b'\nlaw ', member, member.split()[0])
         self.assertEqual(roots, re.findall(r'^module (\w+) ', profile.decode(), re.M))
         for name in ('blrSources', 'blrOutputs'):
             self.assertIn(f'space {name} {len(roots) * 4096}\n', lowerer)
@@ -3597,14 +3602,21 @@ os.execv(form, args)
         shutil.copytree(CHECK.parent, proofs)
         # Exercise the entire normal publisher, including the real first
         # machine check for the re-pinned negative control.
-        for name in ('build.sh', 'Build.form'):
+        for name in ('build.sh', 'linked.sha256'):
             shutil.copyfile(CHECK.parent.parent / name, src / name)
+        for member in CHECK.parent.parent.glob('Build*.form'):
+            shutil.copyfile(member, src / member.name)
 
         model = self.stage_work_gate(src)
         adapters = src / 'fip'
         adapters.mkdir()
         for name in ('build.sh', 'link.sh', 'form-os.sh'):
             shutil.copyfile(CHECK.parent.parent / 'fip' / name, adapters / name)
+        # The ordinary publication path inventories the FIP inputs as well
+        # as checking the three pinned shell adapters and model evidence.
+        for pattern in ('*.form', '*.awk'):
+            for item in (CHECK.parent.parent / 'fip').glob(pattern):
+                shutil.copyfile(item, adapters / item.name)
         work_law = self.work / 'FormLang/SystemWork.form'
         printer = Path('scripts/kprint/inputs.sha256')
         launcher = Path('scripts/kernel/tenant/launcher.sha256')
@@ -3644,6 +3656,11 @@ os.execv(form, args)
             reject('missing or mismatched form digest')
 
         manifest.write_bytes(original)
+        inventory = src / 'linked.sha256'
+        links = inventory.read_bytes()
+        inventory.unlink()
+        reject('missing or invalid source inventory')
+        inventory.write_bytes(links)
         profile = src / 'tenant/BanksProfile.form'
         reviewed = profile.read_bytes()
         profile.unlink()
@@ -3654,6 +3671,8 @@ os.execv(form, args)
         profile.write_bytes(reviewed)
 
         for item in (model, work_law, src / 'Work.awk', src / 'check-work.sh',
+                     src / 'check-builder.sh', src / 'BuildEncoding.form',
+                     src / 'BuildABI.form',
                      src / 'Templates.awk', src / 'LinuxRows.awk', src / 'LinuxSites.awk',
                      src / 'check-linux-events.sh', src / 'QuoteModel.awk',
                      src / 'Recipes.awk', src / 'Coverage.awk', src / 'check-recipes.sh',
@@ -3670,7 +3689,8 @@ os.execv(form, args)
             item.write_bytes(before + b'# changed\n')
             reject('missing or changed work evidence')
             item.write_bytes(before)
-        for item in (self.work / launcher, self.work / launcher.with_suffix('.sh'),
+        # Words.form is also part of the model; the launcher's seal runs first.
+        for item in (self.work / launcher, self.work / launcher.with_suffix('.sh'), src / 'Words.form',
                      src / 'tenant/quote-launcher.sh', src / 'tenant/BanksProfile.form',
                      src / 'HostFork.form', src / 'RunOptions.form', src / 'tenant/BankQuantum.form',
                      src / 'tenant/BankImage.form', src / 'tenant/bank-quote.awk'):
@@ -3736,6 +3756,32 @@ os.execv(form, args)
         emitter.write_text(body.replace(selector, 'if [15016] >= 8 goto halt'))
         reject('compiler differs from checked bootstrap source')
         emitter.write_text(body)
+        # Change the actual linker argument, then explicitly refresh both
+        # source digests in this private fixture. The plans still typecheck:
+        # they pass the symbol's address. Its bytes need separate approval.
+        builder = src / 'Build.form'
+        policy = src / 'BuilderProfile.form'
+        before, profile, publisher = builder.read_text(), policy.read_text(), script.read_text()
+        linker = 'string linker "/usr/bin/ld"'
+        self.assertEqual(before.count(linker), 1)
+        builder.write_text(before.replace(linker, 'string linker "/usr/bin/as"'))
+        try:
+            stale = subprocess.run([self.work / 'form', '--check', builder], cwd=self.work,
+                                   capture_output=True, text=True, timeout=60)
+            self.assertEqual(stale.returncode, 1)
+            observed, = re.findall(r'architecture source closure differs; computed SHA256: ([0-9a-f]{64})',
+                                   stale.stderr)
+            old, = re.findall(r'^module Build ([0-9a-f]{64})$', profile, re.M)
+            self.assertNotEqual(observed, old)
+            internal = hashlib.sha256(policy.read_bytes()).hexdigest()
+            self.assertEqual(publisher.count(internal), 1)
+            policy.write_text(profile.replace(old, observed))
+            script.write_text(publisher.replace(internal, hashlib.sha256(policy.read_bytes()).hexdigest()))
+            reject('architecture contract differs; computed SHA256:')
+        finally:
+            builder.write_text(before)
+            policy.write_text(profile)
+            script.write_text(publisher)
         pin = digest()
         law = proofs / 'EnterRows.form'
         text = law.read_text()
@@ -4050,41 +4096,11 @@ os.execv(form, args)
         self.assertIn('declaration give5 failed type checking', log)
 
     def check_environment(self):
-        # Check the actual bytes, not just dependency names. Skip precisely
-        # the complete theorem declarations, never their definitions or
-        # their input data. Page boundaries must be transparent to Form.
-        source = (CHECK.parent / 'BindContext.form').read_text()
-        roots = re.findall(r'^string bcxSource\d+ "(\w+)"$', source, re.M)
-        self.assertTrue({'LiveTarget', 'LiveDelivery', 'LiveDrift', 'LiveFees',
-                         'HarborFile', 'VoyageKernel', 'OutletHeard'} <= set(roots))
-        seen, declarations = set(), []
-
-        def visit(name):
-            if name in seen:
-                return
-            seen.add(name)
-            body = (self.work / (name + '.form')).read_bytes()
-            for child in re.findall(rb'^import (\w+)', body, re.M):
-                visit(child.decode())
-            heads = list(re.finditer(rb'^(def|inductive|theorem) ', body, re.M))
-            for i, head in enumerate(heads):
-                if head[1] != b'theorem':
-                    end = heads[i + 1].start() if i + 1 < len(heads) else len(body)
-                    declarations.append(body[head.start():end] + b'\n')
-
-        for root in roots:
-            visit(root)
-        self.assertTrue({'LiveChain', 'LiveSchema', 'LiveBody', 'InLink', 'TickGoal'} <= seen)
-        self.assertGreater(len(declarations), 2400)
-        pages = []
-        prefix = b''
-        for i in range(1, 1 + len(list(self.work.glob('Environment*.form')))):
-            page = (self.work / f'Environment{i}.form').read_bytes()
-            self.assertTrue(page.startswith(prefix))
-            pages.append(page[len(prefix):])
-            prefix = f'import Environment{i}\n'.encode()
-        self.assertEqual((self.work / 'LiveTypes.form').read_bytes(), prefix)
-        self.assertTrue(b''.join(pages) == b''.join(declarations))
+        # The Binder now slices unused definitions. Exercise the independent
+        # byte-for-byte postorder and transitive-closure witness on the
+        # actual work tree captured before the final application mutation.
+        subprocess.run([sys.executable, '-B', CHECK.parent.parent / 'test_context.py', self.work],
+                       check=True)
 
     def test_unknown_definition(self):
         # No projecting just a name/signature and hoping the missing body

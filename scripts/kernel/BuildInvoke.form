@@ -1,0 +1,311 @@
+import Words
+
+def BIRun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (raw : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (spawn : V -> V -> V -> V -> R) (wait : V -> V -> R) (child : V -> V -> V -> R)
+    (environment statusWord argv : V) : R :=
+  read64 argv (lit 0x0) (fun (path : V) => spawn argv path environment statusWord)
+
+def BISpawn (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (raw : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (spawn : V -> V -> V -> V -> R) (wait : V -> V -> R) (child : V -> V -> V -> R)
+    (environment statusWord argv path env status : V) : R :=
+  let z := lit 0x0;
+  raw (lit 0x39) z z z z (fun (pid : V) =>
+    eq pid (lit 0xfffffffffffffffc) (spawn argv path env status)
+      (eq pid z (child path argv env)
+        (lt (lit 0x7fffffff) pid (ret (lit 0x1)) (wait pid status))))
+
+def BIWait (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (raw : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (spawn : V -> V -> V -> V -> R) (wait : V -> V -> R) (child : V -> V -> V -> R)
+    (environment statusWord pid status : V) : R :=
+  let z := lit 0x0;
+  let fail := ret (lit 0x1);
+  raw (lit 0x3d) pid status z z (fun (result : V) =>
+    eq result (lit 0xfffffffffffffffc) (wait pid status)
+      (eq result pid (read32 status z (fun (code : V) => eq code z (ret z) fail)) fail))
+
+def BIChild (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (raw : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (spawn : V -> V -> V -> V -> R) (wait : V -> V -> R) (child : V -> V -> V -> R)
+    (environment statusWord path argv env : V) : R :=
+  raw (lit 0x3b) path argv env (lit 0x0) (fun (result : V) =>
+    eq result (lit 0xfffffffffffffffc) (child path argv env) (ret (lit 0x1)))
+
+def BIAssemble (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> (V -> R) -> R)
+    (argv assembly architecture modules directory assembler mode64 output
+      compiler source asmFile object count : V) : R :=
+  let z := lit 0x0;
+  let gas := write64 argv z assembler (
+    write64 argv (lit 0x8) mode64 (
+    write64 argv (lit 0x10) output (
+    write64 argv (lit 0x18) object (
+    write64 argv (lit 0x20) asmFile (
+    write64 argv (lit 0x28) z (invoke argv ret))))));
+  eq count z
+    (write64 argv z compiler (
+     write64 argv (lit 0x8) assembly (
+     write64 argv (lit 0x10) architecture (
+     write64 argv (lit 0x18) modules (
+     write64 argv (lit 0x20) source (
+     write64 argv (lit 0x28) directory (
+     write64 argv (lit 0x30) z (
+       invoke argv (fun (result : V) => eq result z gas (ret (lit 0x1))))))))))) gas
+
+# Cut-local safety, not termination. Observers choose the equal/different
+# and above/in-range facts. Each observation is universally quantified over
+# syscall results. Returning success requires evidence for both comparisons.
+def BIRunPolicy : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (raw : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (spawn : V -> V -> V -> V -> R) (wait : V -> V -> R) (child : V -> V -> V -> R)
+    (environment statusWord argv path env status pid : V)
+    (E N Above Within : V -> V -> Prop) (Goal : Prop)
+    (use : (forall (S : R -> Prop)
+      (fetch : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 argv (lit 0x0) k))
+      (begin : forall (x : V), S (spawn argv x environment statusWord)),
+      S (BIRun V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 raw spawn wait child environment statusWord argv)) ->
+    (forall (S : R -> Prop)
+      (fork : forall (k : V -> R), (forall (x : V), S (k x)) ->
+        S (raw (lit 0x39) (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x0) k))
+      (test : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+      (range : forall (x y : V) (a b : R), (Above x y -> S a) -> (Within x y -> S b) -> S (lt x y a b))
+      (again : forall (x : V), E x (lit 0xfffffffffffffffc) -> S (spawn argv path env status))
+      (exec : forall (x : V), E x (lit 0x0) -> S (child path argv env))
+      (bad : forall (x : V), Above (lit 0x7fffffff) x -> S (ret (lit 0x1)))
+      (parent : forall (x : V), N x (lit 0xfffffffffffffffc) -> N x (lit 0x0) ->
+        Within (lit 0x7fffffff) x -> S (wait x status)),
+      S (BISpawn V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 raw spawn wait child environment statusWord argv path env status)) ->
+    (forall (S : R -> Prop)
+      (reap : forall (k : V -> R), (forall (x : V), S (k x)) ->
+        S (raw (lit 0x3d) pid status (lit 0x0) (lit 0x0) k))
+      (test : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+      (again : forall (x : V), E x (lit 0xfffffffffffffffc) -> S (wait pid status))
+      (wrong : forall (x : V), N x (lit 0xfffffffffffffffc) -> N x pid -> S (ret (lit 0x1)))
+      (inspect : forall (x : V), N x (lit 0xfffffffffffffffc) -> E x pid ->
+        forall (k : V -> R), (forall (code : V), S (k code)) -> S (read32 status (lit 0x0) k))
+      (reject : forall (code : V), N code (lit 0x0) -> S (ret (lit 0x1)))
+      (accept : forall (x code : V), N x (lit 0xfffffffffffffffc) -> E x pid -> E code (lit 0x0) -> S (ret (lit 0x0))),
+      S (BIWait V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 raw spawn wait child environment statusWord pid status)) ->
+    (forall (S : R -> Prop)
+      (launch : forall (k : V -> R), (forall (x : V), S (k x)) ->
+        S (raw (lit 0x3b) path argv env (lit 0x0) k))
+      (test : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+      (again : forall (x : V), E x (lit 0xfffffffffffffffc) -> S (child path argv env))
+      (failed : forall (x : V), N x (lit 0xfffffffffffffffc) -> S (ret (lit 0x1))),
+      S (BIChild V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 raw spawn wait child environment statusWord path argv env)) -> Goal), Goal
+
+theorem BIRunChecked : BIRunPolicy := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (raw : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (spawn : V -> V -> V -> V -> R) (wait : V -> V -> R) (child : V -> V -> V -> R)
+    (environment statusWord argv path env status pid : V)
+    (E N Above Within : V -> V -> Prop) (Goal : Prop)
+    (use : (forall (S : R -> Prop)
+      (fetch : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 argv (lit 0x0) k))
+      (begin : forall (x : V), S (spawn argv x environment statusWord)),
+      S (BIRun V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 raw spawn wait child environment statusWord argv)) ->
+    (forall (S : R -> Prop)
+      (fork : forall (k : V -> R), (forall (x : V), S (k x)) ->
+        S (raw (lit 0x39) (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x0) k))
+      (test : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+      (range : forall (x y : V) (a b : R), (Above x y -> S a) -> (Within x y -> S b) -> S (lt x y a b))
+      (again : forall (x : V), E x (lit 0xfffffffffffffffc) -> S (spawn argv path env status))
+      (exec : forall (x : V), E x (lit 0x0) -> S (child path argv env))
+      (bad : forall (x : V), Above (lit 0x7fffffff) x -> S (ret (lit 0x1)))
+      (parent : forall (x : V), N x (lit 0xfffffffffffffffc) -> N x (lit 0x0) ->
+        Within (lit 0x7fffffff) x -> S (wait x status)),
+      S (BISpawn V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 raw spawn wait child environment statusWord argv path env status)) ->
+    (forall (S : R -> Prop)
+      (reap : forall (k : V -> R), (forall (x : V), S (k x)) ->
+        S (raw (lit 0x3d) pid status (lit 0x0) (lit 0x0) k))
+      (test : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+      (again : forall (x : V), E x (lit 0xfffffffffffffffc) -> S (wait pid status))
+      (wrong : forall (x : V), N x (lit 0xfffffffffffffffc) -> N x pid -> S (ret (lit 0x1)))
+      (inspect : forall (x : V), N x (lit 0xfffffffffffffffc) -> E x pid ->
+        forall (k : V -> R), (forall (code : V), S (k code)) -> S (read32 status (lit 0x0) k))
+      (reject : forall (code : V), N code (lit 0x0) -> S (ret (lit 0x1)))
+      (accept : forall (x code : V), N x (lit 0xfffffffffffffffc) -> E x pid -> E code (lit 0x0) -> S (ret (lit 0x0))),
+      S (BIWait V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 raw spawn wait child environment statusWord pid status)) ->
+    (forall (S : R -> Prop)
+      (launch : forall (k : V -> R), (forall (x : V), S (k x)) ->
+        S (raw (lit 0x3b) path argv env (lit 0x0) k))
+      (test : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+      (again : forall (x : V), E x (lit 0xfffffffffffffffc) -> S (child path argv env))
+      (failed : forall (x : V), N x (lit 0xfffffffffffffffc) -> S (ret (lit 0x1))),
+      S (BIChild V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 raw spawn wait child environment statusWord path argv env)) -> Goal) =>
+  let z := lit 0x0;
+  let intr := lit 0xfffffffffffffffc;
+  let limit := lit 0x7fffffff;
+  let fail := ret (lit 0x1);
+  use
+  (fun (S : R -> Prop)
+      (fetch : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 argv (lit 0x0) k))
+      (begin : forall (x : V), S (spawn argv x environment statusWord)) =>
+    fetch (fun (x : V) => spawn argv x environment statusWord) begin)
+  (fun (S : R -> Prop)
+      (fork : forall (k : V -> R), (forall (x : V), S (k x)) ->
+        S (raw (lit 0x39) (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x0) k))
+      (test : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+      (range : forall (x y : V) (a b : R), (Above x y -> S a) -> (Within x y -> S b) -> S (lt x y a b))
+      (again : forall (x : V), E x (lit 0xfffffffffffffffc) -> S (spawn argv path env status))
+      (exec : forall (x : V), E x (lit 0x0) -> S (child path argv env))
+      (bad : forall (x : V), Above (lit 0x7fffffff) x -> S (ret (lit 0x1)))
+      (parent : forall (x : V), N x (lit 0xfffffffffffffffc) -> N x (lit 0x0) ->
+        Within (lit 0x7fffffff) x -> S (wait x status)) =>
+    let retry := spawn argv path env status;
+    let enter := child path argv env;
+    let check := fun (x : V) => lt limit x fail (wait x status);
+    let route := fun (x : V) => eq x z enter (check x);
+    fork (fun (x : V) => eq x intr retry (route x)) (fun (x : V) =>
+      test x intr retry (route x) (again x) (fun (ne : N x intr) =>
+        test x z enter (check x) (exec x) (fun (nz : N x z) =>
+          range limit x fail (wait x status) (bad x) (parent x ne nz)))))
+  (fun (S : R -> Prop)
+      (reap : forall (k : V -> R), (forall (x : V), S (k x)) ->
+        S (raw (lit 0x3d) pid status (lit 0x0) (lit 0x0) k))
+      (test : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+      (again : forall (x : V), E x (lit 0xfffffffffffffffc) -> S (wait pid status))
+      (wrong : forall (x : V), N x (lit 0xfffffffffffffffc) -> N x pid -> S (ret (lit 0x1)))
+      (inspect : forall (x : V), N x (lit 0xfffffffffffffffc) -> E x pid ->
+        forall (k : V -> R), (forall (code : V), S (k code)) -> S (read32 status (lit 0x0) k))
+      (reject : forall (code : V), N code (lit 0x0) -> S (ret (lit 0x1)))
+      (accept : forall (x code : V), N x (lit 0xfffffffffffffffc) -> E x pid -> E code (lit 0x0) -> S (ret (lit 0x0))) =>
+    let retry := wait pid status;
+    let finish := fun (code : V) => eq code z (ret z) fail;
+    let load := read32 status z finish;
+    let route := fun (x : V) => eq x pid load fail;
+    reap (fun (x : V) => eq x intr retry (route x)) (fun (x : V) =>
+      test x intr retry (route x) (again x) (fun (ne : N x intr) =>
+        test x pid load fail (fun (same : E x pid) =>
+          inspect x ne same finish (fun (code : V) =>
+            test code z (ret z) fail (accept x code ne same) (reject code))) (wrong x ne))))
+  (fun (S : R -> Prop)
+      (launch : forall (k : V -> R), (forall (x : V), S (k x)) ->
+        S (raw (lit 0x3b) path argv env (lit 0x0) k))
+      (test : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+      (again : forall (x : V), E x (lit 0xfffffffffffffffc) -> S (child path argv env))
+      (failed : forall (x : V), N x (lit 0xfffffffffffffffc) -> S (ret (lit 0x1))) =>
+    let retry := child path argv env;
+    launch (fun (x : V) => eq x intr retry fail) (fun (x : V) =>
+      test x intr retry fail (again x) (failed x)))
+
+# Trace induction for arbitrary phase predicates. C and G index the next
+# argument slot. Only the first object enters C. After is indexed by the
+# actual compiler result, with no transition to G on the failure edge.
+# The bytes behind the supplied flag and pin addresses are a separate
+# obligation of the builder inventory, not inferred from pointer equality.
+def BIAssemblePolicy : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> (V -> R) -> R)
+    (argv assembly architecture modules directory assembler mode64 output
+      compiler source asmFile object count : V)
+    (Start C0 C1 C2 C3 C4 C5 C6 C7 G0 G1 G2 G3 G4 G5 G6 : R -> Prop)
+    (After : V -> R -> Prop)
+    (dispatch : forall (a b : R), C0 a -> G0 b -> Start (eq count (lit 0x0) a b))
+    (c0 : forall (k : R), C1 k -> C0 (write64 argv (lit 0x0) compiler k))
+    (c1 : forall (k : R), C2 k -> C1 (write64 argv (lit 0x8) assembly k))
+    (c2 : forall (k : R), C3 k -> C2 (write64 argv (lit 0x10) architecture k))
+    (c3 : forall (k : R), C4 k -> C3 (write64 argv (lit 0x18) modules k))
+    (c4 : forall (k : R), C5 k -> C4 (write64 argv (lit 0x20) source k))
+    (c5 : forall (k : R), C6 k -> C5 (write64 argv (lit 0x28) directory k))
+    (c6 : forall (k : R), C7 k -> C6 (write64 argv (lit 0x30) (lit 0x0) k))
+    (prove : forall (k : V -> R), (forall (x : V), After x (k x)) -> C7 (invoke argv k))
+    (gate : forall (x : V) (a : R), G0 a -> After x (eq x (lit 0x0) a (ret (lit 0x1))))
+    (g0 : forall (k : R), G1 k -> G0 (write64 argv (lit 0x0) assembler k))
+    (g1 : forall (k : R), G2 k -> G1 (write64 argv (lit 0x8) mode64 k))
+    (g2 : forall (k : R), G3 k -> G2 (write64 argv (lit 0x10) output k))
+    (g3 : forall (k : R), G4 k -> G3 (write64 argv (lit 0x18) object k))
+    (g4 : forall (k : R), G5 k -> G4 (write64 argv (lit 0x20) asmFile k))
+    (g5 : forall (k : R), G6 k -> G5 (write64 argv (lit 0x28) (lit 0x0) k))
+    (assemble : G6 (invoke argv ret)),
+    Start (BIAssemble V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 invoke
+      argv assembly architecture modules directory assembler mode64 output compiler source asmFile object count)
+
+theorem BIAssembleChecked : BIAssemblePolicy := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> (V -> R) -> R)
+    (argv assembly architecture modules directory assembler mode64 output
+      compiler source asmFile object count : V)
+    (Start C0 C1 C2 C3 C4 C5 C6 C7 G0 G1 G2 G3 G4 G5 G6 : R -> Prop)
+    (After : V -> R -> Prop)
+    (dispatch : forall (a b : R), C0 a -> G0 b -> Start (eq count (lit 0x0) a b))
+    (c0 : forall (k : R), C1 k -> C0 (write64 argv (lit 0x0) compiler k))
+    (c1 : forall (k : R), C2 k -> C1 (write64 argv (lit 0x8) assembly k))
+    (c2 : forall (k : R), C3 k -> C2 (write64 argv (lit 0x10) architecture k))
+    (c3 : forall (k : R), C4 k -> C3 (write64 argv (lit 0x18) modules k))
+    (c4 : forall (k : R), C5 k -> C4 (write64 argv (lit 0x20) source k))
+    (c5 : forall (k : R), C6 k -> C5 (write64 argv (lit 0x28) directory k))
+    (c6 : forall (k : R), C7 k -> C6 (write64 argv (lit 0x30) (lit 0x0) k))
+    (prove : forall (k : V -> R), (forall (x : V), After x (k x)) -> C7 (invoke argv k))
+    (gate : forall (x : V) (a : R), G0 a -> After x (eq x (lit 0x0) a (ret (lit 0x1))))
+    (g0 : forall (k : R), G1 k -> G0 (write64 argv (lit 0x0) assembler k))
+    (g1 : forall (k : R), G2 k -> G1 (write64 argv (lit 0x8) mode64 k))
+    (g2 : forall (k : R), G3 k -> G2 (write64 argv (lit 0x10) output k))
+    (g3 : forall (k : R), G4 k -> G3 (write64 argv (lit 0x18) object k))
+    (g4 : forall (k : R), G5 k -> G4 (write64 argv (lit 0x20) asmFile k))
+    (g5 : forall (k : R), G6 k -> G5 (write64 argv (lit 0x28) (lit 0x0) k))
+    (assemble : G6 (invoke argv ret)) =>
+  let z := lit 0x0;
+  let gas6 := invoke argv ret;
+  let gas5 := write64 argv (lit 0x28) z gas6;
+  let gas4 := write64 argv (lit 0x20) asmFile gas5;
+  let gas3 := write64 argv (lit 0x18) object gas4;
+  let gas2 := write64 argv (lit 0x10) output gas3;
+  let gas1 := write64 argv (lit 0x8) mode64 gas2;
+  let gas := write64 argv z assembler gas1;
+  let ready := g0 gas1 (g1 gas2 (g2 gas3 (g3 gas4 (g4 gas5 (g5 gas6 assemble)))));
+  let next := fun (x : V) => eq x z gas (ret (lit 0x1));
+  let checked := prove next (fun (x : V) => gate x gas ready);
+  let set7 := invoke argv next;
+  let set6 := write64 argv (lit 0x30) z set7;
+  let set5 := write64 argv (lit 0x28) directory set6;
+  let set4 := write64 argv (lit 0x20) source set5;
+  let set3 := write64 argv (lit 0x18) modules set4;
+  let set2 := write64 argv (lit 0x10) architecture set3;
+  let set1 := write64 argv (lit 0x8) assembly set2;
+  dispatch (write64 argv z compiler set1) gas
+    (c0 set1 (c1 set2 (c2 set3 (c3 set4 (c4 set5 (c5 set6 (c6 set7 checked))))))) ready

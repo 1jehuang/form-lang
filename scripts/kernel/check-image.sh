@@ -38,7 +38,7 @@ cp "$root"/FormLang/{BinNat,BinNatLeaf,Equality,MachineEvent,NatArith,NatArithLe
 # standalone Linux probes use the quote-checked compact source intervals.
 probe=0
 ledger=$(realpath -e -- "$2")
-if [[ -n ${4-} && ${4-} != Run,* ]]; then probe=1; ledger=../ordinary; fi
+if [[ -n ${4-} && ${4-} != Run,* && $4 != BuildHost,Build ]]; then probe=1; ledger=../ordinary; fi
 cd "$d/source"
 od -An -v -tx1 ../text | awk -v skip="$skip" -v recipes="$root/bootstrap/host.txt" \
     -v ledger="$ledger" -v probe="$probe" -f "$src/Recipes.awk" -f "$src/QuoteModel.awk" ../image -

@@ -65,10 +65,60 @@ def integrity(work):
         shutil.copy2(BIN / name, d)
 
 
+def freshness(work, original):
+    root = work / 'private checkout'
+    image = root / '.lake/serverless'
+    image.mkdir(parents=True)
+    for name in (*FILES, 'form-os'):
+        shutil.copy2(BIN / name, image)
+    checkout = FIP.parents[2]
+    shutil.copy2(checkout / 'form', root)
+    for folder in ('bootstrap', 'FormLang', 'scripts/kernel', 'scripts/kprint'):
+        shutil.copytree(checkout / folder, root / folder, symlinks=True)
+
+    command = [image / 'form-os', 'check']
+    if b'(checkout matched)' not in original:
+        raise AssertionError(original)
+    run(command, out=original)
+    portable = original.replace(b'(checkout matched)', b'(portable artifact; no checkout checked)')
+    run([work / 'seal/form-os', 'check'], out=portable)
+
+    kernel = root / 'scripts/kernel'
+    model = (root / 'FormLang/ModelIndex.form').read_text().split()[1]
+    for target in (root / 'form', root / 'bootstrap/compile.form',
+                   kernel / 'Architecture.form', kernel / 'Entry.form',
+                   kernel / 'RightsPolicy.form', kernel / 'BuilderProfile.form',
+                   kernel / 'Build.form', kernel / 'tenant/BanksProfile.form',
+                   kernel / 'recipes/RecipeMemory.form',
+                   min((kernel / 'machine').glob('*Law.form')),
+                   root / f'FormLang/{model}.form', kernel / 'fip/FpMain.form',
+                   kernel / 'fip/FipProfile.form'):
+        # A same-byte symlink must fail independently of the digest check.
+        saved = work / 'saved input'
+        target.rename(saved)
+        run(command, code=126, error=b'checkout no longer matches')
+        target.symlink_to(saved.resolve())
+        run(command, code=126, error=b'checkout no longer matches')
+        target.unlink()
+        target.write_bytes(saved.read_bytes() + b'changed')
+        run(command, code=126, error=b'checkout no longer matches')
+        if target.name == 'Architecture.form':
+            # A deployment must check the actual checkout, not just the
+            # bit-identical but detached staging copy it is about to install.
+            dest = work / 'stale'
+            run([kernel / 'fip/install.sh', dest, *TITLE], code=126,
+                error=b'checkout no longer matches')
+            if dest.exists() or any(work.glob('.install.*')):
+                raise AssertionError('installed a stale kernel')
+        saved.replace(target)
+        run(command, out=original)
+
+
 def deploy(work):
     catalog = b'stage first keys\ncall: counter'
     original = check(BIN, catalog)
     integrity(work)
+    freshness(work, original)
     d = work / 'custom programs'
     run([INSTALL, d, *REDACT, *KEYPAD, *TITLE, *FIXTURE], out=None)
     labels = b'title redact keypad\ncall: fixture'

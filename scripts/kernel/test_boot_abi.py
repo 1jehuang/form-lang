@@ -1,11 +1,15 @@
 """Refreshing file digests alone must not admit a different boot or mount policy."""
-from hashlib import sha256
 import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 import unittest
+
+if __package__:
+    from .guest_admission import admit
+else:
+    from guest_admission import admit
 
 K = Path(__file__).resolve().parent
 FORM = K.parents[1] / 'form'
@@ -81,19 +85,7 @@ class BootPolicy(unittest.TestCase):
     def setUpClass(cls):
         # Check the intact production profile once. Each negative below must
         # then fail at its own named gate, not a missing or stale peer.
-        profile = (K / 'Architecture.form').read_bytes()
-        modules = re.findall(r'^module (\w+) ', profile.decode(), re.M)
-        request, = re.findall(r'^string modules "(2:[0-9a-f]{64} .+)"$',
-                              (K / 'Build.form').read_text(), re.M)
-        if request != '2:' + sha256(profile).hexdigest() + ' ' + ' '.join(modules):
-            raise AssertionError('builder and production profile differ')
-        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as out:
-            result = subprocess.run([FORM, '--assembly-set', '--architecture', request,
-                                     K / 'Entry.form', out], cwd=K, text=True,
-                                    capture_output=True, timeout=1200)
-            if result.returncode or {f.name for f in Path(out).iterdir()} != {m + '.s' for m in modules}:
-                raise AssertionError((result.returncode, result.stderr[-1024:]))
-            cls.checked = set((result.stdout + result.stderr).splitlines())
+        cls.checked, _ = admit(K, FORM)
 
     def challenge(self, stem, edits):
         root = stem + '.form'

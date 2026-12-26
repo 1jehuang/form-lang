@@ -1,0 +1,37 @@
+import StringFrame
+
+# Ideal fold: only equality increments the result. Mismatch has no tail.
+def ScEq (A : Type1) (x y : A) : Prop := forall (P : A -> Prop), P x -> P y
+def ScK (W O : Type1) : Type1 := W -> W -> W -> O
+def scIdeal (W O : Type1) (test : W -> XBit) (advance dec inc : W -> W) (end : ScK W O) (n : SfN) : ScK W O :=
+  n (ScK W O) (fun (next : ScK W O) (i c x : W) =>
+    test i O (next (advance i) (dec c) (inc x)) (end (advance i) c x)) end
+
+def scLoop (W O : Type1) (test : W -> XBit) (advance dec inc sub : W -> W) (end : ScK W O) (n : SfN) : RsScanK W O :=
+  let done := fun (i c : W) (f : RsFlag O) => f (end i c (sub c)) (end i (inc c) (sub (inc c)));
+  n (RsScanK W O) (fun (next : RsScanK W O) (i c : W) (old : RsFlag O) =>
+    test i O (next (advance i) (dec c) (xTrue O)) (done (advance i) (dec c) (xFalse O))) done
+
+def ScInv (W O : Type1) (test : W -> XBit) (advance dec inc sub : W -> W) (end : ScK W O) (n : SfN) : Prop :=
+  forall (i c : W), ScEq O (scLoop W O test advance dec inc sub end n i c (xTrue O))
+    (scIdeal W O test advance dec inc end n i c (sub c))
+
+theorem scStep (W O : Type1) (test : W -> XBit) (advance dec inc sub : W -> W) (end : ScK W O)
+    (cancel : forall (c : W), ScEq W (inc (dec c)) c)
+    (step : forall (c : W), ScEq W (sub (dec c)) (inc (sub c)))
+    (k : SfN) (ih : ScInv W O test advance dec inc sub end k) : ScInv W O test advance dec inc sub end (sfS k) :=
+  fun (i c : W) (P : O -> Prop) (h : P (scLoop W O test advance dec inc sub end (sfS k) i c (xTrue O))) =>
+    let j := advance i;
+    let r := dec c;
+    let tail := scIdeal W O test advance dec inc end k j r;
+    step c (fun (x : W) => P (test i O (tail x) (end j c (sub c))))
+      (ih j r (fun (y : O) => P (test i O y (end j c (sub c))))
+        (cancel c (fun (u : W) => P (test i O (scLoop W O test advance dec inc sub end k j r (xTrue O)) (end j u (sub u)))) h))
+
+theorem scFinite (W O : Type1) (test : W -> XBit) (advance dec inc sub : W -> W) (end : ScK W O)
+    (cancel : forall (c : W), ScEq W (inc (dec c)) c)
+    (step : forall (c : W), ScEq W (sub (dec c)) (inc (sub c)))
+    (n : SfN) (fin : SfFinite n) : ScInv W O test advance dec inc sub end n :=
+  fin (ScInv W O test advance dec inc sub end)
+    (fun (i c : W) (P : O -> Prop) (h : P (end i c (sub c))) => h)
+    (scStep W O test advance dec inc sub end cancel step)

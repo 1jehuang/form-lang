@@ -1,0 +1,28 @@
+import StreamWalk
+
+# Tail action: no associativity or tape parametricity needed.
+def RCRate (W T : Type1) : Type2 := W -> XTape -> W -> T -> T
+def rcFold (W T : Type1) (rate : RCRate W T) (ticks : XVisits W) (tail : T) : T :=
+  ticks T rate tail
+
+def RCRow (W M T : Type1) : Type2 := XVisits W -> XState W M -> XState W M -> T -> Prop
+
+# Empty expansions act as identity but still require an issue witness.
+def RCStep (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (T : Type1) (rate : RCRate W T) (r : RCRow W M T) : Prop :=
+  forall (s t : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (u : KOp W M) (rest h : XVisits W) (g : T), XLocated W M s m pc -> FKeep W M byte win image m ->
+    xFetch W M byte inc env m pc b n e ->
+    STIssue W M port (stLine W M byte inc win image e) s m pc b n e u h ->
+    r rest (kRun W M u s) t g -> r (xVisit W pc b n rest) s t (rcFold W T rate h g)
+
+def RCLedger (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) : IXCourse W M :=
+  fun (h : XVisits W) (a d : XState W M) (ticks : XVisits W) =>
+    forall (T : Type1) (rate : RCRate W T) (tail : T) (r : RCRow W M T),
+      (forall (s : XState W M), r (xDone W) s s tail) ->
+      RCStep W M port byte inc win image env T rate r -> r h a d (rcFold W T rate ticks tail)
+
+def RCDerive : Prop := forall (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (h : XVisits W) (a d : XState W M) (ticks : XVisits W),
+  STWalk W M port byte inc win image env h a d ticks -> RCLedger W M port byte inc win image env h a d ticks

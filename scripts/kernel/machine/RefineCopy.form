@@ -1,0 +1,40 @@
+import RefineCopyLaw
+
+# Hardware interpretation as in StringServices: DF clear, unsigned finite
+# count, sfInc adds one modulo word size, valid accesses, stable code,
+# readable return slot and valid target. No snapshot assumption for overlap:
+# arbitrary final RAM/DI/SI observations see each read from evolving RAM.
+def RcForward (W M : Type1) (e : XEnv W M XTest) (n : SfN) (m : M) (d s : W) (post : M -> W -> W -> XTest) : Prop :=
+  xHolds (n (M -> W -> W -> XTest)
+    (fun (tail : M -> W -> W -> XTest) (a : M) (i j : W) =>
+      tail (rcWrite W M e a i (rcRead W M e a j)) (sfInc W M e b01 i) (sfInc W M e b01 j)) post m d s)
+def RcResult (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) (m : M) (sp a d s t c : W) (f : RsFlag XTest) (post : M -> W -> W -> XTest) : Prop :=
+  xHolds (rsCopyEffect W M XTest e times (fun (b : M) (stack pc ax i j dx cx : W) => post b i j) m sp a d s t c f)
+def rcObserve (W M : Type1) (e : XEnv W M XTest) (q v : W) : M -> W -> W -> XTest :=
+  fun (b : M) (i j : W) => xTest (RcCell W M e q v b)
+# Frame at every excluded byte, including every disjoint source byte.
+def RcBehavior : Prop := forall (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) (m : M) (sp a d s t c : W) (f : RsFlag XTest),
+  SfFinite (times t) ->
+  SfPair (forall (post : M -> W -> W -> XTest), RcForward W M e (times t) m d s post -> RcResult W M e times m sp a d s t c f post)
+    (forall (apart : RcApart W), RcHit W M e -> RcMiss W M e apart -> forall (q : W),
+      SfPair (RcAway W M e apart q (times t) d -> RcResult W M e times m sp a d s t c f (rcObserve W M e q (rcRead W M e m q)))
+        (forall (r : W), RcOffset W M e apart q r (times t) d s -> RcResult W M e times m sp a d s t c f (rcObserve W M e q (rcRead W M e m r))))
+
+theorem rcBehavior : RcBehavior :=
+  fun (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) (m : M) (sp a d s t c : W) (f : RsFlag XTest) (fin : SfFinite (times t)) =>
+    let result := RcResult W M e times m sp a d s t c f;
+    let cell := fun (q r : W) => result (rcObserve W M e q (rcRead W M e m r));
+    let frame := fun (apart : RcApart W) (q : W) => RcAway W M e apart q (times t) d -> cell q q;
+    let snap := fun (apart : RcApart W) (q : W) => forall (r : W), RcOffset W M e apart q r (times t) d s -> cell q r;
+    fun (P : Prop) (join : (forall (post : M -> W -> W -> XTest), RcForward W M e (times t) m d s post -> result post) ->
+        (forall (apart : RcApart W), RcHit W M e -> RcMiss W M e apart -> forall (q : W), SfPair (frame apart q) (snap apart q)) -> P) =>
+      join (fun (post : M -> W -> W -> XTest) (h : RcForward W M e (times t) m d s post) => h)
+        (fun (apart : RcApart W) (hit : RcHit W M e) (miss : RcMiss W M e apart) (q : W) (Q : Prop) (both : frame apart q -> snap apart q -> Q) =>
+          both (rcFrame W M e apart miss q (rcRead W M e m q) (times t) fin m d s
+            (fun (A : W -> Prop) (h : A (rcRead W M e m q)) => h))
+            (fun (r : W) (offset : RcOffset W M e apart q r (times t) d s) =>
+              rcSnapshot W M e apart hit miss q r (rcRead W M e m r) (times t) d s offset m
+                (fun (A : W -> Prop) (h : A (rcRead W M e m r)) => h)))
+
+def RFCopy : Prop := SfPair (RsRun entrykCopy rsCopyEffect) RcBehavior
+theorem rfCopy : RFCopy := fun (P : Prop) (join : RsRun entrykCopy rsCopyEffect -> RcBehavior -> P) => join rsCopy rcBehavior

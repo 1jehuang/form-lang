@@ -1,0 +1,46 @@
+import StringFrame
+
+def RcEq (W : Type1) (a b : W) : Prop := forall (P : W -> Prop), P a -> P b
+def rcRead (W M : Type1) (e : XEnv W M XTest) : M -> W -> W := xRd W M XTest e b01
+def rcWrite (W M : Type1) (e : XEnv W M XTest) : M -> W -> W -> M := xWr W M XTest e b01
+def RcHit (W M : Type1) (e : XEnv W M XTest) : Prop := forall (m : M) (d s : W),
+  RcEq W (rcRead W M e (rcWrite W M e m d (rcRead W M e m s)) d) (rcRead W M e m s)
+# apart w i q means store of width w at i excludes byte q.
+def RcApart (W : Type1) : Type1 := XByte -> W -> W -> Prop
+def RcMiss (W M : Type1) (e : XEnv W M XTest) (apart : RcApart W) : Prop := forall (w : XByte) (m : M) (d v q : W), apart w d q ->
+  RcEq W (rcRead W M e (xWr W M XTest e w m d v) q) (rcRead W M e m q)
+def rcPermit (W : Type1) (apart : RcApart W) (q : W) : FPermit W := fun (w : XByte) (i : W) => apart w i q
+def RcAway (W M : Type1) (e : XEnv W M XTest) (apart : RcApart W) (q : W) : SfN -> W -> Prop :=
+  SfRange W M e b01 (rcPermit W apart q)
+# Offset q <- r. Earlier destinations miss r and later destinations miss q.
+# Disjoint ranges with unique destinations suffice, even with modular pointers.
+def RcOffset (W M : Type1) (e : XEnv W M XTest) (apart : RcApart W) (q r : W) (n : SfN) (d s : W) : Prop :=
+  forall (P : SfN -> W -> W -> Prop),
+    (forall (k : SfN), SfFinite k -> RcAway W M e apart q k (sfInc W M e b01 q) -> P (sfS k) q r) ->
+    (forall (k : SfN) (i j : W), apart b01 i r -> P k (sfInc W M e b01 i) (sfInc W M e b01 j) -> P (sfS k) i j) -> P n d s
+
+def RcCell (W M : Type1) (e : XEnv W M XTest) (q v : W) (m : M) : Prop := RcEq W (rcRead W M e m q) v
+def RcDone (W M : Type1) (e : XEnv W M XTest) (apart : RcApart W) (q v : W) : SfN -> M -> W -> W -> Prop :=
+  SfMoveTest W M e (rcPermit W apart q) (RcCell W M e q v)
+theorem rcChain (W : Type1) (a b c : W) (h : RcEq W a b) (g : RcEq W b c) : RcEq W a c :=
+  fun (P : W -> Prop) (p : P a) => g P (h P p)
+theorem rcFrame (W M : Type1) (e : XEnv W M XTest) (apart : RcApart W) (miss : RcMiss W M e apart)
+    (q v : W) (n : SfN) (fin : SfFinite n) : SfMove W M e (rcPermit W apart q) (RcCell W M e q v) n :=
+  sfMove W M e (rcPermit W apart q) (RcCell W M e q v)
+    (fun (w : XByte) (m : M) (i a : W) (h : RcCell W M e q v m) (u : apart w i q) =>
+      rcChain W (rcRead W M e (xWr W M XTest e w m i a) q) (rcRead W M e m q) v (miss w m i a q u) h) n fin
+
+def RcAt (W M : Type1) (e : XEnv W M XTest) (apart : RcApart W) (q r v : W) (n : SfN) (d s : W) : Prop :=
+  forall (m : M), RcCell W M e r v m -> RcDone W M e apart q v n m d s
+
+theorem rcSnapshot (W M : Type1) (e : XEnv W M XTest) (apart : RcApart W) (hit : RcHit W M e) (miss : RcMiss W M e apart)
+    (q r v : W) (n : SfN) (d s : W) (atCell : RcOffset W M e apart q r n d s) : RcAt W M e apart q r v n d s :=
+  atCell (RcAt W M e apart q r v)
+    (fun (k : SfN) (fin : SfFinite k) (rest : RcAway W M e apart q k (sfInc W M e b01 q)) (m : M) (h : RcCell W M e r v m) =>
+      let b := rcWrite W M e m q (rcRead W M e m r);
+      rcFrame W M e apart miss q v k fin b (sfInc W M e b01 q) (sfInc W M e b01 r)
+        (rcChain W (rcRead W M e b q) (rcRead W M e m r) v (hit m q r) h) rest)
+    (fun (k : SfN) (i j : W) (u : apart b01 i r) (ih : RcAt W M e apart q r v k (sfInc W M e b01 i) (sfInc W M e b01 j))
+        (m : M) (h : RcCell W M e r v m) =>
+      let b := rcWrite W M e m i (rcRead W M e m j);
+      ih b (rcChain W (rcRead W M e b r) (rcRead W M e m r) v (miss b01 m i (rcRead W M e m j) r u) h))

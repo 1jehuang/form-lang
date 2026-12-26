@@ -29,7 +29,7 @@ def main(abi, checker):
             shutil.copy(HERE / path.name, path)
         for source in [*HERE.glob('*.form'), HERE / 'machine', HERE / 'check-image.sh',
                        HERE / 'tenant', HERE / 'check-work.sh', HERE / 'check-effects.sh',
-                       HERE / 'recipes', HERE / 'check-recipes.sh',
+                       HERE / 'recipes', HERE / 'check-recipes.sh', HERE / 'check-builder.sh',
                        *HERE.glob('*.awk')]:
             target = scripts / source.name
             if not target.exists():
@@ -40,7 +40,7 @@ def main(abi, checker):
         for line in pins.splitlines():
             names = line.split()[0]
             file = {LAUNCHER: 'form-kernel', 'Seal,PeerSites': 'seal',
-                    'Pack,ImageSource': 'pack'}.get(names, names)
+                    'Pack,ImageSource': 'pack', 'BuildHost,Build': 'Build'}.get(names, names)
             args.extend([abi / file, names])
         if len(args) != 84 or len(set(args[1::2])) != 42:
             raise ValueError('expected all 42 distinct host images')
@@ -80,12 +80,12 @@ def main(abi, checker):
         stale.unlink()
         stale.symlink_to(work.resolve())
         run('symlink launcher ledger', request + [fake, LAUNCHER])
-        run('no launcher image', request + [abi / 'Build', 'Build'])
+        run('no launcher image', request + [abi / 'Build', 'BuildHost,Build'])
         run('unknown image', request + [abi / 'Build', 'Unknown'])
         if snapshot.exists() or snapshot.is_symlink():
             raise RuntimeError('published invalid launcher map')
         image = root / 'Build'
-        pair = [image, 'Build']
+        pair = [image, 'BuildHost,Build']
         run('missing', pair)
         data = bytearray((abi / 'Build').read_bytes())
         data[0x100c] ^= 1  # valid mov immediate, stale syscall number
@@ -96,13 +96,37 @@ def main(abi, checker):
         image.write_bytes(data)
         run('bad direct edge', pair)
         shutil.copy(abi / 'Build', image)
+        run('old builder group', [image, 'Build'])
+        run('missing builder ledger', pair)
+        ledger = root / 'Build.work'
+        ledger.symlink_to((abi / 'Build.work').resolve())
+        run('symlink builder ledger', pair)
+        ledger.unlink()
+        ledger.write_bytes(work.read_bytes())
+        run('foreign builder ledger', pair, diagnostic='stale builder work')
+        shutil.copy(abi / 'Build.work', ledger)
+        dest = root / 'Build.model'
+        request = ['--builder', dest]
+        run('wrong builder model source', request + launch)
+        run('builder model', request + pair, True)
+        if dest.read_bytes() != (abi / 'Build.model').read_bytes():
+            raise RuntimeError('wrong builder model')
+        original = dest.read_bytes()
+        run('existing builder output', request + pair)
+        if dest.read_bytes() != original:
+            raise RuntimeError('builder output clobbered')
+
+        # Use a real compact probe for reconstruction errors. The builder,
+        # like the launcher, takes its partition from the authenticated
+        # compiler ledger, not from the compact probe's capture indices.
+        probe = [abi / 'BuildBench', 'BuildBench']
 
         def mutate(label, path, old, new, diagnostic):
             original = path.read_text()
             if original.count(old) != 1:
                 raise ValueError('missing or ambiguous mutation: ' + label)
             path.write_text(original.replace(old, new))
-            run(label, pair, diagnostic=diagnostic)
+            run(label, probe, diagnostic=diagnostic)
             path.write_text(original)
 
         mutate('operand', sites, 'code,t,arg,', 'code,t,(arg=="-" ? "abcdef" : arg),', 'operands:')

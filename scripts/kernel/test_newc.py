@@ -1,5 +1,4 @@
 """Scoped Linux x86-64 tests. Only the synthetic IO driver is unverified."""
-from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -7,6 +6,11 @@ import struct
 import subprocess
 import tempfile
 import unittest
+
+if __package__:
+    from .guest_admission import admit
+else:
+    from guest_admission import admit
 
 K = Path(__file__).resolve().parent
 FORM = K.parents[1] / 'form'
@@ -29,19 +33,9 @@ class Newc(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
         cls.addClassCleanup(tmp.cleanup)
         cls.d = Path(tmp.name)
-        profile = (K / 'Architecture.form').read_bytes()
-        if not profile.startswith(b'architecture 2\nmodule Entry '):
-            raise AssertionError('expected v2 kernel profile')
-        modules = re.findall(r'^module (\w+) ', profile.decode(), re.M)
-        request, = re.findall(r'^string modules "(2:[0-9a-f]{64} .+)"$',
-                              (K / 'Build.form').read_text(), re.M)
-        expected = '2:' + sha256(profile).hexdigest() + ' ' + ' '.join(modules)
-        if request != expected:
-            raise AssertionError('builder and production profile differ')
-        subprocess.run([FORM, '--assembly-set', '--architecture', request,
-                        K / 'Entry.form', cls.d], cwd=K, check=True, stdout=subprocess.DEVNULL)
-        if {p.stem for p in cls.d.glob('*.s')} != set(modules):
-            raise AssertionError('incomplete kernel assembly set')
+        _, assembly = admit(K, FORM)
+        for name, data in assembly:
+            (cls.d / name).write_bytes(data)
         subprocess.run([FORM, '--unverified', '--assembly', K / 'NewcFixture.form',
                         cls.d / 'NewcFixture.s'], check=True, stdout=subprocess.DEVNULL)
         objects = []

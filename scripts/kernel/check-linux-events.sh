@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Run after independent Linux machine checks. The paired launcher is also
-# checked against its verified compiler ledger. Build and probes are trusted
-# host tools; their text accounting does not verify their sources.
+# Run after independent Linux machine checks. The paired launcher and the
+# supervisor builder must both match their own verified compiler ledgers.
+# Text accounting for development probes does not verify their sources.
 # Pin SHA256(whole ELF || annotated GNU objdump stream), including raw stubs.
 # Updates require manual review. Syscall effects beyond entry, faults, signal
 # delivery, return targets and environmental state are external assumptions.
@@ -12,8 +12,12 @@ src=$root/scripts/kernel
 q=$src/machine
 awkfile=$src/LinuxEvents.awk
 # The caller may request the reviewed launcher map in its private build.
-launcher=
-if [[ $1 == --launcher ]]; then launcher=$2; shift 2; [[ ! -e $launcher && ! -L $launcher ]]; fi
+product= snapshot= kind=
+case $1 in
+    --launcher|--builder)
+        kind=$1; product=$2; shift 2
+        [[ -n $product && ! -e $product && ! -L $product ]] ;;
+esac
 d=$(mktemp -d "${TMPDIR:-/tmp}/linux-events.XXXXXXXX")
 d=$(cd "$d" && pwd)
 trap 'rm -rf -- "$d"' EXIT
@@ -24,7 +28,7 @@ while read -r names digest; do pin[$names]=$digest; done <<'PINS'
 AccountProbe 25d65b84a423e05409a1e7f6754ed4ff43a8b523b23c780e4519ef000d7fbb11
 AlarmProbe b49fd95855d8b650b0a752c6fd5bf9188c15fdbacd497d7626383ee8bdc0c953
 Bench ba860f97f4a2cabbb328749be734aff94cfc2abc035b6b0af9550cb430f3ca59
-Build ed5ce16d66fabe36d1072fcf63dcc0433a20d5acf6a87ff27945a8552d3c15e1
+BuildHost,Build 3f09f1ab9a03c715bdb1d385887178919ca4dfe3ef6ebcd2abaf29b47be2fc97
 BuildBench b0d9017b062daf890159f3f686ebe5e5d48ee45fd5ee7ddd4241fd7a6161be38
 ByteLockProbe 6a03328f9ddd78a9b99336ec4f8cc0a7fc6943edb206450a356ef81bb9fba870
 ClockProbe b903cd6f592afa215863cdbd8304f9c30f813b1a222dcd64e5c426c306eabb07
@@ -113,16 +117,25 @@ while (( $# )); do
     awk -v boundary="$w/raw" -v ordinary="$w/ordinary" \
         -f "$src/Templates.awk" -f "$src/LinuxSites.awk" "$w/rows" "$d/trace"
     evidence=$d/trace
-    if [[ $names == Run,* ]]; then
+    if [[ $names == Run,* || $names == BuildHost,Build ]]; then
         # Authenticate both the linked image and the compiler's actual row
         # partition. Quotation omits labels, so only the compact row ordinal
         # differs. Retain the compiler's source row for the published map.
-        evidence=$elf.host.work
+        if [[ $names == BuildHost,Build ]]; then
+            bash "$src/check-builder.sh" "$elf"
+            evidence=$elf.work
+            item=builder
+            approved=14a374a4deb730a242c230ebe23998824da59e1536e387231fd6f7524b06cc51
+        else
+            evidence=$elf.host.work
+            item=launcher
+            approved=366164e4eb0df9092288a9a7f0b7815d8e901431a70f38d028ef70361846a81a
+        fi
         [[ -f $evidence && ! -L $evidence ]]
         files+=("$evidence")
         receipt=$(sha256sum -- "$evidence")
-        [[ ${receipt%% *} == 366164e4eb0df9092288a9a7f0b7815d8e901431a70f38d028ef70361846a81a ]] || {
-            echo 'LinuxEvents: stale launcher work' >&2; exit 1;
+        [[ ${receipt%% *} == "$approved" ]] || {
+            echo "LinuxEvents: stale $item work" >&2; exit 1;
         }
         printf '%s\n' "$receipt" >>"$d/seal"
         bash "$src/check-effects.sh" "$evidence"
@@ -134,7 +147,9 @@ while (( $# )); do
         mv -T "$w/plan" "$w/ordinary"
     fi
     bash "$src/check-image.sh" "$elf" "$evidence" "$w" "$names"
-    if [[ $names == Run,* ]]; then snapshot=$w/image; fi
+    case $kind:$names in
+        --launcher:Run,*|--builder:BuildHost,Build) snapshot=$w/image ;;
+    esac
     cat "$d/trace" >>"$d/all"
     echo end >>"$d/all"
 done
@@ -150,7 +165,7 @@ awk 'NR==FNR {need[$1]=$2; n+=$2*length(substr($1,9)); next}
           print "Linux host tools: " n " instructions, " proofs " Form effect proofs"}' \
     total="$(awk 'length($1)==1 {n++} END{print n}' "$d/all")" "$d/need" "$d/log"
 sha256sum -- "${files[@]}" | cmp - "$d/seal"
-if [[ -n $launcher ]]; then
+if [[ -n $product ]]; then
     [[ -s $snapshot ]]
-    ( set -C; cat "$snapshot" > "$launcher" )
+    ( set -C; cat "$snapshot" > "$product" )
 fi

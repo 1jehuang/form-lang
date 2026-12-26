@@ -1,0 +1,339 @@
+import RightsFlow
+
+# S observes whole continuations. E/N witness equality/difference,
+# B/G unsigned below/at least. Zero discharges rejection. Every other
+# exit must justify its path with all observed comparisons.
+
+def LRT : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (floor entry flags limit : V)
+    (S : R -> Prop) (E N B G : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (B x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (deny : S (ret (lit 0x0)))
+    (accept : E (band (bxor (band entry (lit 0xffffffffffffff9f)) flags) (lit 0xfff)) (lit 0x0) ->
+      G (bxor (band entry (lit 0xffffffffffffff9f)) flags) floor -> B (bxor (band entry (lit 0xffffffffffffff9f)) flags) limit ->
+      S (ret (plus (lit 0xffff800000000000) (bxor (band entry (lit 0xffffffffffffff9f)) flags)))),
+  S (PRT V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 floor entry flags limit)
+
+theorem RightsTableChecked : LRT := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (floor entry flags limit : V)
+    (S : R -> Prop) (E N B G : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (B x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (deny : S (ret (lit 0x0)))
+    (accept : E (band (bxor (band entry (lit 0xffffffffffffff9f)) flags) (lit 0xfff)) (lit 0x0) ->
+      G (bxor (band entry (lit 0xffffffffffffff9f)) flags) floor -> B (bxor (band entry (lit 0xffffffffffffff9f)) flags) limit ->
+      S (ret (plus (lit 0xffff800000000000) (bxor (band entry (lit 0xffffffffffffff9f)) flags)))) =>
+  let page := bxor (band entry (lit 0xffffffffffffff9f)) flags;
+  let fail := ret (lit 0x0);
+  let ok := ret (plus (lit 0xffff800000000000) page);
+  let upper := lt page limit ok fail;
+  let bits := band page (lit 0xfff);
+  same bits (lit 0x0) (lt page floor fail upper) fail
+    (fun (aligned : E bits (lit 0x0)) => less page floor fail upper
+      (fun (low : B page floor) => deny)
+      (fun (above : G page floor) => less page limit ok fail (accept aligned above)
+        (fun (high : G page limit) => deny)))
+    (fun (misaligned : N bits (lit 0x0)) => deny)
+
+def LRR : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (memory getRoot : (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> R) (small : V -> V -> V -> V -> V -> R)
+    (huge : V -> V -> R)
+    (ro rw : V)
+    (S : R -> Prop) (E N B G : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (B x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (deny : S (ret (lit 0x0)))
+    (raw bound : V)
+    (cr : forall (k : V -> R), S (k raw) -> S (getRoot k))
+    (ram : forall (k : V -> R), S (k bound) -> S (memory k))
+    (boot : B (band raw (lit 0xfffffffffffff000)) (lit 0x400000) -> S (walk (band raw (lit 0xfffffffffffff000)) (lit 0x400000) ro rw))
+    (extended : G (band raw (lit 0xfffffffffffff000)) (lit 0x400000) -> G (lit 0xc0000000) bound -> S (walk (band raw (lit 0xfffffffffffff000)) bound ro rw)),
+  S (PKR V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 memory getRoot table walk small huge ro rw)
+
+theorem RightsRootChecked : LRR := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (memory getRoot : (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> R) (small : V -> V -> V -> V -> V -> R)
+    (huge : V -> V -> R)
+    (ro rw : V)
+    (S : R -> Prop) (E N B G : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (B x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (deny : S (ret (lit 0x0)))
+    (raw bound : V)
+    (cr : forall (k : V -> R), S (k raw) -> S (getRoot k))
+    (ram : forall (k : V -> R), S (k bound) -> S (memory k))
+    (boot : B (band raw (lit 0xfffffffffffff000)) (lit 0x400000) -> S (walk (band raw (lit 0xfffffffffffff000)) (lit 0x400000) ro rw))
+    (extended : G (band raw (lit 0xfffffffffffff000)) (lit 0x400000) -> G (lit 0xc0000000) bound -> S (walk (band raw (lit 0xfffffffffffff000)) bound ro rw)) =>
+  let masked := fun (x : V) => band x (lit 0xfffffffffffff000);
+  let check := fun (x m : V) => lt (lit 0xc0000000) m (ret (lit 0x0)) (walk x m ro rw);
+  let selectRoot := fun (x : V) => lt x (lit 0x400000) (walk x (lit 0x400000) ro rw) (memory (check x));
+  let base := masked raw;
+  cr (fun (x : V) => selectRoot (masked x))
+    (less base (lit 0x400000) (walk base (lit 0x400000) ro rw) (memory (check base)) boot
+      (fun (outside : G base (lit 0x400000)) => ram (check base)
+        (less (lit 0xc0000000) bound (ret (lit 0x0)) (walk base bound ro rw)
+          (fun (over : B (lit 0xc0000000) bound) => deny) (extended outside))))
+
+def LRA : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (memory getRoot : (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> R) (small : V -> V -> V -> V -> V -> R)
+    (huge : V -> V -> R)
+    (roAddr rwAddr root limit ro rw : V)
+    (S : R -> Prop) (E N B G : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (B x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (deny : S (ret (lit 0x0)))
+    (RootResult : V -> V -> V -> Prop)
+    (Child : V -> V -> V -> V -> V -> Prop)
+    (rootStep : forall (k : V -> R), (forall (v : V), RootResult root limit v -> S (k v)) ->
+      S (table root (lit 0x0) limit k))
+    (childStep : forall (x o f m : V) (k : V -> R),
+      (forall (v : V), Child x o f m v -> S (k v)) ->
+      S (read64 x o (fun (e : V) => table e f m k)))
+    (enter : forall (top low dir high direct secondDir thirdDir leaves secondPT aliasFirst aliasSecond : V),
+      RootResult root limit top -> N top (lit 0x0) ->
+      Child top (lit 0x0) (lit 0x7) limit low -> N low (lit 0x0) ->
+      Child low (lit 0x0) (lit 0x7) limit dir -> N dir (lit 0x0) ->
+      Child top (lit 0x800) (lit 0x3) (lit 0x400000) high -> N high (lit 0x0) ->
+      Child high (lit 0x0) (lit 0x3) (lit 0x400000) direct -> N direct (lit 0x0) ->
+      Child high (lit 0x8) (lit 0x3) (lit 0x400000) secondDir -> E secondDir (plus direct (lit 0x1000)) ->
+      Child high (lit 0x10) (lit 0x3) (lit 0x400000) thirdDir -> E thirdDir (plus direct (lit 0x2000)) ->
+      Child dir (lit 0x0) (lit 0x3) (lit 0x400000) leaves -> N leaves (lit 0x0) ->
+      Child dir (lit 0x8) (lit 0x3) (lit 0x400000) secondPT -> E secondPT (plus leaves (lit 0x1000)) ->
+      Child direct (lit 0x0) (lit 0x8000000000000003) (lit 0x400000) aliasFirst -> E aliasFirst leaves ->
+      Child direct (lit 0x8) (lit 0x8000000000000003) (lit 0x400000) aliasSecond -> E aliasSecond (plus leaves (lit 0x1000)) ->
+      S (small direct (lit 0x0) leaves ro rw)),
+  S (JKRw V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 memory getRoot table walk small huge roAddr rwAddr root limit ro rw)
+
+theorem RightsAliasChecked : LRA := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (memory getRoot : (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> R) (small : V -> V -> V -> V -> V -> R)
+    (huge : V -> V -> R)
+    (roAddr rwAddr root limit ro rw : V)
+    (S : R -> Prop) (E N B G : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (B x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (deny : S (ret (lit 0x0)))
+    (RootResult : V -> V -> V -> Prop)
+    (Child : V -> V -> V -> V -> V -> Prop)
+    (rootStep : forall (k : V -> R), (forall (v : V), RootResult root limit v -> S (k v)) ->
+      S (table root (lit 0x0) limit k))
+    (childStep : forall (x o f m : V) (k : V -> R),
+      (forall (v : V), Child x o f m v -> S (k v)) ->
+      S (read64 x o (fun (e : V) => table e f m k)))
+    (enter : forall (top low dir high direct secondDir thirdDir leaves secondPT aliasFirst aliasSecond : V),
+      RootResult root limit top -> N top (lit 0x0) ->
+      Child top (lit 0x0) (lit 0x7) limit low -> N low (lit 0x0) ->
+      Child low (lit 0x0) (lit 0x7) limit dir -> N dir (lit 0x0) ->
+      Child top (lit 0x800) (lit 0x3) (lit 0x400000) high -> N high (lit 0x0) ->
+      Child high (lit 0x0) (lit 0x3) (lit 0x400000) direct -> N direct (lit 0x0) ->
+      Child high (lit 0x8) (lit 0x3) (lit 0x400000) secondDir -> E secondDir (plus direct (lit 0x1000)) ->
+      Child high (lit 0x10) (lit 0x3) (lit 0x400000) thirdDir -> E thirdDir (plus direct (lit 0x2000)) ->
+      Child dir (lit 0x0) (lit 0x3) (lit 0x400000) leaves -> N leaves (lit 0x0) ->
+      Child dir (lit 0x8) (lit 0x3) (lit 0x400000) secondPT -> E secondPT (plus leaves (lit 0x1000)) ->
+      Child direct (lit 0x0) (lit 0x8000000000000003) (lit 0x400000) aliasFirst -> E aliasFirst leaves ->
+      Child direct (lit 0x8) (lit 0x8000000000000003) (lit 0x400000) aliasSecond -> E aliasSecond (plus leaves (lit 0x1000)) ->
+      S (small direct (lit 0x0) leaves ro rw)) =>
+  let fail := ret (lit 0x0);
+  let child := fun (x o f m : V) (k : V -> R) => read64 x o (fun (e : V) => table e f m k);
+  let step10 := fun (top low dir high direct leaves aliasSecond : V) => eq aliasSecond (plus leaves (lit 0x1000)) (small direct (lit 0x0) leaves ro rw) fail;
+  let visit10 := fun (top low dir high direct leaves : V) => child direct (lit 0x8) (lit 0x8000000000000003) (lit 0x400000) (step10 top low dir high direct leaves);
+  let step9 := fun (top low dir high direct leaves aliasFirst : V) => eq aliasFirst leaves (visit10 top low dir high direct leaves) fail;
+  let visit9 := fun (top low dir high direct leaves : V) => child direct (lit 0x0) (lit 0x8000000000000003) (lit 0x400000) (step9 top low dir high direct leaves);
+  let step8 := fun (top low dir high direct leaves secondPT : V) => eq secondPT (plus leaves (lit 0x1000)) (visit9 top low dir high direct leaves) fail;
+  let visit8 := fun (top low dir high direct leaves : V) => child dir (lit 0x8) (lit 0x3) (lit 0x400000) (step8 top low dir high direct leaves);
+  let step7 := fun (top low dir high direct leaves : V) => eq leaves (lit 0x0) fail (visit8 top low dir high direct leaves);
+  let visit7 := fun (top low dir high direct : V) => child dir (lit 0x0) (lit 0x3) (lit 0x400000) (step7 top low dir high direct);
+  let step6 := fun (top low dir high direct thirdDir : V) => eq thirdDir (plus direct (lit 0x2000)) (visit7 top low dir high direct) fail;
+  let visit6 := fun (top low dir high direct : V) => child high (lit 0x10) (lit 0x3) (lit 0x400000) (step6 top low dir high direct);
+  let step5 := fun (top low dir high direct secondDir : V) => eq secondDir (plus direct (lit 0x1000)) (visit6 top low dir high direct) fail;
+  let visit5 := fun (top low dir high direct : V) => child high (lit 0x8) (lit 0x3) (lit 0x400000) (step5 top low dir high direct);
+  let step4 := fun (top low dir high direct : V) => eq direct (lit 0x0) fail (visit5 top low dir high direct);
+  let visit4 := fun (top low dir high : V) => child high (lit 0x0) (lit 0x3) (lit 0x400000) (step4 top low dir high);
+  let step3 := fun (top low dir high : V) => eq high (lit 0x0) fail (visit4 top low dir high);
+  let visit3 := fun (top low dir : V) => child top (lit 0x800) (lit 0x3) (lit 0x400000) (step3 top low dir);
+  let step2 := fun (top low dir : V) => eq dir (lit 0x0) fail (visit3 top low dir);
+  let visit2 := fun (top low : V) => child low (lit 0x0) (lit 0x7) limit (step2 top low);
+  let step1 := fun (top low : V) => eq low (lit 0x0) fail (visit2 top low);
+  let visit1 := fun (top : V) => child top (lit 0x0) (lit 0x7) limit (step1 top);
+  let step0 := fun (top : V) => eq top (lit 0x0) fail (visit1 top);
+  (rootStep step0 (fun (top : V) (path0 : RootResult root limit top) =>
+    same top (lit 0x0) fail (visit1 top)
+      (fun (missing : E top (lit 0x0)) => deny) (fun (ok0 : N top (lit 0x0)) =>
+  (childStep top (lit 0x0) (lit 0x7) limit (step1 top) (fun (low : V) (path1 : Child top (lit 0x0) (lit 0x7) limit low) =>
+    same low (lit 0x0) fail (visit2 top low)
+      (fun (missing : E low (lit 0x0)) => deny) (fun (ok1 : N low (lit 0x0)) =>
+  (childStep low (lit 0x0) (lit 0x7) limit (step2 top low) (fun (dir : V) (path2 : Child low (lit 0x0) (lit 0x7) limit dir) =>
+    same dir (lit 0x0) fail (visit3 top low dir)
+      (fun (missing : E dir (lit 0x0)) => deny) (fun (ok2 : N dir (lit 0x0)) =>
+  (childStep top (lit 0x800) (lit 0x3) (lit 0x400000) (step3 top low dir) (fun (high : V) (path3 : Child top (lit 0x800) (lit 0x3) (lit 0x400000) high) =>
+    same high (lit 0x0) fail (visit4 top low dir high)
+      (fun (missing : E high (lit 0x0)) => deny) (fun (ok3 : N high (lit 0x0)) =>
+  (childStep high (lit 0x0) (lit 0x3) (lit 0x400000) (step4 top low dir high) (fun (direct : V) (path4 : Child high (lit 0x0) (lit 0x3) (lit 0x400000) direct) =>
+    same direct (lit 0x0) fail (visit5 top low dir high direct)
+      (fun (missing : E direct (lit 0x0)) => deny) (fun (ok4 : N direct (lit 0x0)) =>
+  (childStep high (lit 0x8) (lit 0x3) (lit 0x400000) (step5 top low dir high direct) (fun (secondDir : V) (path5 : Child high (lit 0x8) (lit 0x3) (lit 0x400000) secondDir) =>
+    same secondDir (plus direct (lit 0x1000)) (visit6 top low dir high direct) fail
+      (fun (ok5 : E secondDir (plus direct (lit 0x1000))) =>
+  (childStep high (lit 0x10) (lit 0x3) (lit 0x400000) (step6 top low dir high direct) (fun (thirdDir : V) (path6 : Child high (lit 0x10) (lit 0x3) (lit 0x400000) thirdDir) =>
+    same thirdDir (plus direct (lit 0x2000)) (visit7 top low dir high direct) fail
+      (fun (ok6 : E thirdDir (plus direct (lit 0x2000))) =>
+  (childStep dir (lit 0x0) (lit 0x3) (lit 0x400000) (step7 top low dir high direct) (fun (leaves : V) (path7 : Child dir (lit 0x0) (lit 0x3) (lit 0x400000) leaves) =>
+    same leaves (lit 0x0) fail (visit8 top low dir high direct leaves)
+      (fun (missing : E leaves (lit 0x0)) => deny) (fun (ok7 : N leaves (lit 0x0)) =>
+  (childStep dir (lit 0x8) (lit 0x3) (lit 0x400000) (step8 top low dir high direct leaves) (fun (secondPT : V) (path8 : Child dir (lit 0x8) (lit 0x3) (lit 0x400000) secondPT) =>
+    same secondPT (plus leaves (lit 0x1000)) (visit9 top low dir high direct leaves) fail
+      (fun (ok8 : E secondPT (plus leaves (lit 0x1000))) =>
+  (childStep direct (lit 0x0) (lit 0x8000000000000003) (lit 0x400000) (step9 top low dir high direct leaves) (fun (aliasFirst : V) (path9 : Child direct (lit 0x0) (lit 0x8000000000000003) (lit 0x400000) aliasFirst) =>
+    same aliasFirst leaves (visit10 top low dir high direct leaves) fail
+      (fun (ok9 : E aliasFirst leaves) =>
+  (childStep direct (lit 0x8) (lit 0x8000000000000003) (lit 0x400000) (step10 top low dir high direct leaves) (fun (aliasSecond : V) (path10 : Child direct (lit 0x8) (lit 0x8000000000000003) (lit 0x400000) aliasSecond) =>
+    same aliasSecond (plus leaves (lit 0x1000)) (small direct (lit 0x0) leaves ro rw) fail
+      (fun (ok10 : E aliasSecond (plus leaves (lit 0x1000))) =>
+  enter top low dir high direct secondDir thirdDir leaves secondPT aliasFirst aliasSecond path0 ok0 path1 ok1 path2 ok2 path3 ok3 path4 ok4 path5 ok5 path6 ok6 path7 ok7 path8 ok8 path9 ok9 path10 ok10) (fun (wrong : N aliasSecond (plus leaves (lit 0x1000))) => deny)))) (fun (wrong : N aliasFirst leaves) => deny)))) (fun (wrong : N secondPT (plus leaves (lit 0x1000))) => deny))))))) (fun (wrong : N thirdDir (plus direct (lit 0x2000))) => deny)))) (fun (wrong : N secondDir (plus direct (lit 0x1000))) => deny))))))))))))))))))
+
+def LRS : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (memory getRoot : (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> R) (small : V -> V -> V -> V -> V -> R)
+    (huge : V -> V -> R)
+    (roAddr rwAddr direct phys ptr ro rw : V)
+    (S : R -> Prop) (E N B G : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (B x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (deny : S (ret (lit 0x0)))
+    (entry : V) (observe : forall (k : V -> R), S (k entry) -> S (read64 ptr (lit 0x0) k))
+    (Allowed : V -> Prop)
+    (reserved : B phys (lit 0x100000) -> Allowed (lit 0x8000000000000001))
+    (text : G phys (lit 0x100000) -> B phys rw -> B phys ro -> Allowed (lit 0x1))
+    (constant : G phys (lit 0x100000) -> B phys rw -> G phys ro -> Allowed (lit 0x8000000000000001))
+    (data : G phys (lit 0x100000) -> G phys rw -> Allowed (lit 0x8000000000000003))
+    (more : forall (flags : V), Allowed flags -> E (band entry (lit 0xffffffffffffff9f)) (bor phys flags) ->
+      B (plus phys (lit 0x1000)) (lit 0x400000) -> S (small direct (plus phys (lit 0x1000)) (plus ptr (lit 0x8)) ro rw))
+    (done : forall (flags : V), Allowed flags -> E (band entry (lit 0xffffffffffffff9f)) (bor phys flags) ->
+      G (plus phys (lit 0x1000)) (lit 0x400000) -> S (huge (plus phys (lit 0x1000)) (plus direct (lit 0x10)))),
+  S (JKRs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 memory getRoot table walk small huge roAddr rwAddr direct phys ptr ro rw)
+
+theorem RightsSmallChecked : LRS := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (memory getRoot : (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> R) (small : V -> V -> V -> V -> V -> R)
+    (huge : V -> V -> R)
+    (roAddr rwAddr direct phys ptr ro rw : V)
+    (S : R -> Prop) (E N B G : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (B x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (deny : S (ret (lit 0x0)))
+    (entry : V) (observe : forall (k : V -> R), S (k entry) -> S (read64 ptr (lit 0x0) k))
+    (Allowed : V -> Prop)
+    (reserved : B phys (lit 0x100000) -> Allowed (lit 0x8000000000000001))
+    (text : G phys (lit 0x100000) -> B phys rw -> B phys ro -> Allowed (lit 0x1))
+    (constant : G phys (lit 0x100000) -> B phys rw -> G phys ro -> Allowed (lit 0x8000000000000001))
+    (data : G phys (lit 0x100000) -> G phys rw -> Allowed (lit 0x8000000000000003))
+    (more : forall (flags : V), Allowed flags -> E (band entry (lit 0xffffffffffffff9f)) (bor phys flags) ->
+      B (plus phys (lit 0x1000)) (lit 0x400000) -> S (small direct (plus phys (lit 0x1000)) (plus ptr (lit 0x8)) ro rw))
+    (done : forall (flags : V), Allowed flags -> E (band entry (lit 0xffffffffffffff9f)) (bor phys flags) ->
+      G (plus phys (lit 0x1000)) (lit 0x400000) -> S (huge (plus phys (lit 0x1000)) (plus direct (lit 0x10)))) =>
+  let next := (plus phys (lit 0x1000));
+  let advance := lt next (lit 0x400000) (small direct (plus phys (lit 0x1000)) (plus ptr (lit 0x8)) ro rw) (huge (plus phys (lit 0x1000)) (plus direct (lit 0x10)));
+  let stable := fun (x : V) => band x (lit 0xffffffffffffff9f);
+  let matchEntry := fun (bits x : V) => eq (stable x) (bor phys bits) advance (ret (lit 0x0));
+  let check := fun (bits : V) => read64 ptr (lit 0x0) (matchEntry bits);
+  let justify := fun (flags : V) (ok : Allowed flags) =>
+    observe (matchEntry flags)
+      (same (stable entry) (bor phys flags) advance (ret (lit 0x0))
+        (fun (hit : E (stable entry) (bor phys flags)) =>
+          less next (lit 0x400000) (small direct (plus phys (lit 0x1000)) (plus ptr (lit 0x8)) ro rw) (huge (plus phys (lit 0x1000)) (plus direct (lit 0x10)))
+            (more flags ok hit) (done flags ok hit))
+        (fun (miss : N (stable entry) (bor phys flags)) => deny));
+  let nx := lit 0x8000000000000001;
+  let writable := lit 0x8000000000000003;
+  let image := lt phys ro (check (lit 0x1)) (check nx);
+  less phys (lit 0x100000) (check nx) (lt phys rw image (check writable))
+    (fun (low : B phys (lit 0x100000)) => justify nx (reserved low))
+    (fun (high : G phys (lit 0x100000)) => less phys rw image (check writable)
+      (fun (before : B phys rw) => less phys ro (check (lit 0x1)) (check nx)
+        (fun (exec : B phys ro) => justify (lit 0x1) (text high before exec))
+        (fun (after : G phys ro) => justify nx (constant high before after)))
+      (fun (write : G phys rw) => justify writable (data high write)))
+
+def LRH : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (memory getRoot : (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> R) (small : V -> V -> V -> V -> V -> R)
+    (huge : V -> V -> R)
+    (roAddr rwAddr phys ptr : V)
+    (S : R -> Prop) (E N B G : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (B x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (deny : S (ret (lit 0x0)))
+    (entry : V) (observe : forall (k : V -> R), S (k entry) -> S (read64 ptr (lit 0x0) k))
+    (more : E (band entry (lit 0xffffffffffffff9f)) (bor phys (lit 0x8000000000000083)) ->
+      B (plus phys (lit 0x200000)) (lit 0xc0000000) -> S (huge (plus phys (lit 0x200000)) (plus ptr (lit 0x8))))
+    (done : E (band entry (lit 0xffffffffffffff9f)) (bor phys (lit 0x8000000000000083)) ->
+      G (plus phys (lit 0x200000)) (lit 0xc0000000) -> S (ret (lit 0x1))),
+  S (JKRh V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 memory getRoot table walk small huge roAddr rwAddr phys ptr)
+
+theorem RightsHugeChecked : LRH := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (memory getRoot : (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> R) (small : V -> V -> V -> V -> V -> R)
+    (huge : V -> V -> R)
+    (roAddr rwAddr phys ptr : V)
+    (S : R -> Prop) (E N B G : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (B x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (deny : S (ret (lit 0x0)))
+    (entry : V) (observe : forall (k : V -> R), S (k entry) -> S (read64 ptr (lit 0x0) k))
+    (more : E (band entry (lit 0xffffffffffffff9f)) (bor phys (lit 0x8000000000000083)) ->
+      B (plus phys (lit 0x200000)) (lit 0xc0000000) -> S (huge (plus phys (lit 0x200000)) (plus ptr (lit 0x8))))
+    (done : E (band entry (lit 0xffffffffffffff9f)) (bor phys (lit 0x8000000000000083)) ->
+      G (plus phys (lit 0x200000)) (lit 0xc0000000) -> S (ret (lit 0x1))) =>
+  let next := (plus phys (lit 0x200000));
+  let advance := lt next (lit 0xc0000000) (huge (plus phys (lit 0x200000)) (plus ptr (lit 0x8))) (ret (lit 0x1));
+  let stable := fun (x : V) => band x (lit 0xffffffffffffff9f);
+  let matchEntry := fun (bits x : V) => eq (stable x) (bor phys bits) advance (ret (lit 0x0));
+    observe (matchEntry (lit 0x8000000000000083))
+      (same (stable entry) (bor phys (lit 0x8000000000000083)) advance (ret (lit 0x0))
+        (fun (hit : E (stable entry) (bor phys (lit 0x8000000000000083))) =>
+          less next (lit 0xc0000000) (huge (plus phys (lit 0x200000)) (plus ptr (lit 0x8))) (ret (lit 0x1))
+            (more hit) (done hit))
+        (fun (miss : N (stable entry) (bor phys (lit 0x8000000000000083))) => deny))
