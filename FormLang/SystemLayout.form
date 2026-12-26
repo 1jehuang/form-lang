@@ -1,0 +1,55 @@
+import SystemLink
+
+def LrOps : Type := %type
+def lrNil : LrOps := %ctor
+def lrNext : SoOp -> LrOps -> LrOps := %ctor
+def lrRaw : MeTag -> LrOps -> LrOps := %ctor
+def lrOpsRec : forall (C : LrOps -> Type), C lrNil ->
+  (forall (o : SoOp) (p : LrOps), C p -> C (lrNext o p)) ->
+  (forall (t : MeTag) (p : LrOps), C p -> C (lrRaw t p)) -> forall (p : LrOps), C p := %rec
+def lrOpsInd : forall (C : LrOps -> Prop), C lrNil ->
+  (forall (o : SoOp) (p : LrOps), C p -> C (lrNext o p)) ->
+  (forall (t : MeTag) (p : LrOps), C p -> C (lrRaw t p)) -> forall (p : LrOps), C p := %rec
+
+def lrRead : SeImage -> LrOps := seRec (fun (im : SeImage) => LrOps) lrNil
+  (fun (s : SeSite) (im : SeImage) (p : LrOps) => seSiteRec (fun (x : SeSite) => LrOps)
+    (fun (o : SoOp) (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList) => lrNext o p)
+    (fun (t : MeTag) (a : NList) => lrRaw t p) s)
+
+def LrLayout : Type := %type
+def lrLayoutEnd : LrLayout := %ctor
+def lrLayoutOrd : (Nat -> SpMap -> Nat) -> Nat -> NList -> LrLayout -> LrLayout := %ctor
+def lrLayoutRaw : NList -> LrLayout -> LrLayout := %ctor
+def lrLayoutRec : forall (C : LrLayout -> Type), C lrLayoutEnd ->
+  (forall (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList) (l : LrLayout), C l -> C (lrLayoutOrd f k a l)) ->
+  (forall (a : NList) (l : LrLayout), C l -> C (lrLayoutRaw a l)) -> forall (l : LrLayout), C l := %rec
+
+def lrLayout : SeImage -> LrLayout := seRec (fun (im : SeImage) => LrLayout) lrLayoutEnd
+  (fun (s : SeSite) (im : SeImage) (l : LrLayout) => seSiteRec (fun (x : SeSite) => LrLayout)
+    (fun (o : SoOp) (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList) => lrLayoutOrd f k a l)
+    (fun (t : MeTag) (a : NList) => lrLayoutRaw a l) s)
+
+# Only matching tape cells supply semantics. Stop at a shape mismatch.
+def lrLoad (plan : LrOps) (layout : LrLayout) : SeImage :=
+  lrLayoutRec (fun (l : LrLayout) => LrOps -> SeImage) (fun (p : LrOps) => seEnd)
+    (fun (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList) (l : LrLayout) (load : LrOps -> SeImage) =>
+      lrOpsRec (fun (p : LrOps) => SeImage) seEnd
+        (fun (o : SoOp) (p : LrOps) (r : SeImage) => sePush (seOrd o f k a) (load p))
+        (fun (t : MeTag) (p : LrOps) (r : SeImage) => seEnd))
+    (fun (a : NList) (l : LrLayout) (load : LrOps -> SeImage) =>
+      lrOpsRec (fun (p : LrOps) => SeImage) seEnd
+        (fun (o : SoOp) (p : LrOps) (r : SeImage) => seEnd)
+        (fun (t : MeTag) (p : LrOps) (r : SeImage) => sePush (seRaw t a) (load p))) layout plan
+
+def LrCompileExact (im : SeImage) : Prop := Eq SeImage (lrLoad (lrRead im) (lrLayout im)) im
+theorem lrCompileExact : forall (im : SeImage), LrCompileExact im :=
+  seInd LrCompileExact (refl SeImage seEnd)
+    (fun (s : SeSite) (im : SeImage) (ih : LrCompileExact im) =>
+      let push := fun (x : SeSite) => congr SeImage SeImage (sePush x) (lrLoad (lrRead im) (lrLayout im)) im ih;
+      seSiteInd (fun (x : SeSite) => LrCompileExact (sePush x im))
+        (fun (o : SoOp) (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList) => push (seOrd o f k a))
+        (fun (t : MeTag) (a : NList) => push (seRaw t a)) s)
+
+theorem lrCompile (im : SeImage) (plan : LrOps) (ok : Eq LrOps (lrRead im) plan) :
+    Eq SeImage (lrLoad plan (lrLayout im)) im :=
+  ok (fun (p : LrOps) => Eq SeImage (lrLoad p (lrLayout im)) im) (lrCompileExact im)

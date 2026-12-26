@@ -1,0 +1,48 @@
+import SystemRunner
+import SystemHistory
+
+def StObserved (b : Nat) (l : SiImage) (p : LrActions) : Prop :=
+  forall (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+      (n : Nat) (c : SpConfig),
+    Eq SpHistory (spRun (trMachine b l p permit raw irq env) n c)
+      (spRun (sqReport b l permit raw irq env) n c)
+
+theorem stObserved (b : Nat) (l : SiImage) (p : LrActions) (h : TmMatch l p) : StObserved b l p :=
+  fun (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+      (n : Nat) (c : SpConfig) =>
+    siObserved b l permit raw irq env n c
+      (Eq SpHistory (spRun (trMachine b l p permit raw irq env) n c))
+      (trSame b l p h permit raw irq env n c)
+
+def StAccounted (b : Nat) (l : SiImage) (p : LrActions) : Prop :=
+  forall (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+      (n : Nat) (c : SpConfig) (G : Prop),
+    SqFacts (siCode l) permit (trMachine b l p permit raw irq env) n c (spRun (sqReport b l permit raw irq env) n c) G -> G
+
+theorem stFrom (b : Nat) (l : SiImage) (p : LrActions) (obs : StObserved b l p) : StAccounted b l p :=
+  fun (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+      (n : Nat) (c : SpConfig) (G : Prop) =>
+    let step := trMachine b l p permit raw irq env;
+    obs permit raw irq env n c (fun (h : SpHistory) => SqFacts (siCode l) permit step n c h G -> G)
+      (sqDerive (siCode l) permit step n c G)
+
+def StContinuous (b : Nat) (l : SiImage) (p : LrActions) : Prop :=
+  forall (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+      (n m : Nat) (c : SpConfig),
+    let r := sqReport b l permit raw irq env;
+    let h := spRun r n c;
+    ShExact (spRun (trMachine b l p permit raw irq env) (add n m) c) h (spRun r m (shFinal h))
+
+theorem stContinuous (b : Nat) (l : SiImage) (p : LrActions) (obs : StObserved b l p) : StContinuous b l p :=
+  fun (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+      (n m : Nat) (c : SpConfig) =>
+    let s := trMachine b l p permit raw irq env;
+    let r := sqReport b l permit raw irq env;
+    let w := spRun s (add n m) c;
+    let h := spRun r n c;
+    let runEq := obs permit raw irq env;
+    runEq m (shFinal h) (ShExact w h) (
+      runEq n c (fun (x : SpHistory) => ShExact w x (spRun s m (shFinal x)))
+        (shExact w (spRun s n c) (spRun s m (shFinal (spRun s n c)))
+          (add_comm m n (fun (i : Nat) => Eq SpHistory (shResume s m (spRun s n c)) (spRun s i c))
+            (shSplit s m n c))))

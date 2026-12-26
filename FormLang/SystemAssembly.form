@@ -1,0 +1,111 @@
+import SystemDerivation
+import SystemEncoder
+import SystemExtent
+import SystemFieldJoin
+import SystemTapeAccount
+
+# One typed interface at both the page and external proof-unit boundaries.
+# Keep the original code, the independently derived program and the quoted
+# bytes and operand fields distinct. Join all four in order BEFORE resolving IPs or targets.
+def Slab : Type := %type
+def slab : SeImage -> LrOps -> NList -> LcFields -> Slab := %ctor
+def slabRec : forall (C : Slab -> Type), (forall (i : SeImage) (p : LrOps) (a : NList) (d : LcFields), C (slab i p a d)) ->
+  forall (s : Slab), C s := %rec
+def slabImage : Slab -> SeImage := slabRec (fun (s : Slab) => SeImage) (fun (i : SeImage) (p : LrOps) (a : NList) (d : LcFields) => i)
+def slabPlan : Slab -> LrOps := slabRec (fun (s : Slab) => LrOps) (fun (i : SeImage) (p : LrOps) (a : NList) (d : LcFields) => p)
+def slabText : Slab -> NList := slabRec (fun (s : Slab) => NList) (fun (i : SeImage) (p : LrOps) (a : NList) (d : LcFields) => a)
+
+def slabFields : Slab -> LcFields := slabRec (fun (s : Slab) => LcFields)
+  (fun (i : SeImage) (p : LrOps) (a : NList) (d : LcFields) => d)
+
+def SlabSpan (s : Slab) (k n : Nat) : Prop := ScSpan (slabImage s) (slabPlan s) (slabText s) k n
+def SlabMakes (s : Slab) : Prop := LcBuild lcIssue (slabImage s) (slabPlan s) (slabFields s)
+def SlabHas (s : Slab) (k n : Nat) : Prop := And (SlabSpan s k n) (SlabMakes s)
+
+theorem slabSpan (s : Slab) (k n : Nat) (h : SlabHas s k n) : SlabSpan s k n :=
+  h (SlabSpan s k n) (fun (r : SlabSpan s k n) (v : SlabMakes s) => r)
+theorem slabMakes (s : Slab) (k n : Nat) (h : SlabHas s k n) : SlabMakes s :=
+  h (SlabMakes s) (fun (r : SlabSpan s k n) (v : SlabMakes s) => v)
+
+def slabPair (l r : Slab) : Slab := slab (seAppend (slabImage l) (slabImage r))
+  (sjConcat (slabPlan l) (slabPlan r)) (siJoin (slabText l) (slabText r))
+  (lcAppend (slabFields l) (slabFields r))
+
+theorem slabJoin (l r : Slab) (k n u v : Nat) (x : SlabHas l k n) (y : SlabHas r u v) :
+    SlabHas (slabPair l r) (add k u) (add n v) :=
+  and_intro (scJoin (slabImage l) (slabImage r) (slabPlan l) (slabPlan r) (slabText l) (slabText r) k n u v
+      (slabSpan l k n x) (slabSpan r u v y))
+    (lcJoin lcIssue (slabImage l) (slabImage r) (slabPlan l) (slabPlan r) (slabFields l) (slabFields r)
+      (slabMakes l k n x) (slabMakes r u v y))
+
+# Interpret the joined tape itself. The address one past the k sites is
+# b+n. Neither that end address nor the number of sites bounds a run.
+def SlabGuard (b : Nat) (l : SiImage) (t : LrActions) : Prop :=
+  forall (v : LoView) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv),
+    LoGate v p -> LoRaw v raw -> LoIrq v irq env ->
+    LoSecure b l v raw irq env (trMachine b l t (loPolicy v b l p) raw irq env)
+
+theorem slabGuard (b : Nat) (l : SiImage) (t : LrActions) (h : StObserved b l t) : SlabGuard b l t :=
+  fun (v : LoView) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+      (gate : LoGate v p) (ext : LoRaw v raw) (int : LoIrq v irq env) =>
+    let q := loPolicy v b l p;
+    loTransport b l v raw irq env (trMachine b l t q raw irq env) (sqReport b l q raw irq env)
+      (h q raw irq env) (loFrom b l (siObserved b l) v p raw irq env gate ext int)
+
+def SlabCosts (b : Nat) (l : SiImage) (t : LrActions) : Prop :=
+  And (StObserved b l t) (And (StAccounted b l t) (And (StContinuous b l t) (SlabGuard b l t)))
+
+theorem slabCosts (b : Nat) (l : SiImage) (t : LrActions) (obs : StObserved b l t) : SlabCosts b l t :=
+  and_intro obs (and_intro (stFrom b l t obs) (and_intro (stContinuous b l t obs) (slabGuard b l t obs)))
+
+def SlabAt (b : Nat) (l : SiImage) (t : LrActions) (k n : Nat) : Prop :=
+  And (Eq Nat (siIp b l k) (add b n))
+    (SlabCosts b l t)
+
+theorem slabAt (i : SeImage) (p : LrOps) (a : NList) (k n : Nat) (h : ScSpan i p a k n) (b : Nat) :
+    SlabAt b (seLink b i) (lrActions p) k n :=
+  let l := seLink b i;
+  let t := lrActions p;
+  let r := scReceipt i p a k n h;
+  let obs := stObserved b l t (tmFrom i p (sjPlan i p a r) b);
+  scLinked i p a k n h b (SlabAt b l t k n)
+    (fun (sites : Eq Nat (siShift l zero) k) (bytes : Eq Nat (siLength (siText l)) n) =>
+      let end := sites (fun (j : Nat) => Eq Nat (siIp b l j) (add b n))
+        (bytes (fun (m : Nat) => Eq Nat (siIp b l (siShift l zero)) (add b m)) (siTextAddress l b));
+      @and_intro (Eq Nat (siIp b l k) (add b n)) (SlabCosts b l t) end (slabCosts b l t obs))
+
+# Execution below is on the *generated* image. The ordinary field stream
+# contains neither ordinary instruction prefixes nor any operand closures.
+def slabEmit (p : LrOps) (d : LcFields) : SeImage := lcAssemble lcIssue p d
+def SlabProgram (i : SeImage) (p : LrOps) (a : NList) (k n : Nat) : Prop :=
+  And (SgReady i p a) (forall (b : Nat),
+    And (Eq NList (siText (seLink b i)) a) (SlabAt b (seLink b i) (lrActions p) k n))
+
+theorem slabProgram (i : SeImage) (p : LrOps) (a : NList) (k n : Nat) (h : ScSpan i p a k n) :
+    SlabProgram i p a k n :=
+  let r := scReceipt i p a k n h;
+  @and_intro (SgReady i p a) (forall (b : Nat),
+    And (Eq NList (siText (seLink b i)) a) (SlabAt b (seLink b i) (lrActions p) k n))
+    (sgReady i p a r) (fun (b : Nat) =>
+    let text := sjBytes i p a r (fun (v : NList) => Eq NList (siText (seLink b i)) v) (seLinkedText b i);
+    @and_intro (Eq NList (siText (seLink b i)) a) (SlabAt b (seLink b i) (lrActions p) k n) text (slabAt i p a k n h b))
+
+def SlabDone (s : Slab) (k n : Nat) : Prop :=
+  And (SlabHas s k n) (And (Eq SeImage (slabEmit (slabPlan s) (slabFields s)) (slabImage s))
+    (SlabProgram (slabEmit (slabPlan s) (slabFields s)) (slabPlan s) (slabText s) k n))
+
+theorem slabDone (s : Slab) (k n : Nat) (h : SlabHas s k n) : SlabDone s k n :=
+  let i := slabImage s;
+  let p := slabPlan s;
+  let a := slabText s;
+  let d := slabFields s;
+  let same := lcExact lcIssue i p d (slabMakes s k n h);
+  and_intro h (@and_intro (Eq SeImage (slabEmit p d) i) (SlabProgram (slabEmit p d) p a k n) same (symm SeImage (slabEmit p d) i same
+    (fun (j : SeImage) => SlabProgram j p a k n) (slabProgram i p a k n (slabSpan s k n h))))
+
+# In the generated balanced cut proof, infer the two inputs from their
+# checked interfaces. The declared conclusion fixes the order and totals.
+theorem slabMerge {l r : Slab} {k n u v : Nat} (x : SlabHas l k n) (y : SlabHas r u v) :
+    SlabHas (slabPair l r) (add k u) (add n v) := slabJoin l r k n u v x y
+
+theorem slabFinish {s : Slab} {k n : Nat} (h : SlabHas s k n) : SlabDone s k n := slabDone s k n h

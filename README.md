@@ -111,7 +111,7 @@ cd form-linux-x86_64
 ./form --version
 ```
 
-**Full checkout:** The kit and the repository use the same Form 0.7.0 executable. Use this repository to build Form Kernel and verify the linked images. From its root, run `sha256sum -c bootstrap/form.sha256` and `./form --version`. Checksums detect changed files, not who published them. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
+**Full checkout:** The repository can advance beyond the 0.7.0 kit. Use the compiler and bootstrap files from the same revision. Use this repository to build Form Kernel and verify the linked images. From its root, run `sha256sum -c bootstrap/form.sha256` and `./form --version`. Checksums detect changed files, not who published them. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
 
 ### Inspect the work before running the program
 
@@ -270,8 +270,11 @@ scripts/kernel/build.sh form-kernel
 
 The builder requires every supervisor module to [implement the same pinned architecture](docs/RESIDENT.md#what-the-builder-requires). Each ordinary procedure needs both effect bounds and a checked computation model or result equation. For example, changing a page copy from 4,096 to 4,095 bytes can satisfy the same permissions but fails the model check, even after updating the source hash. Try `./form --check scripts/kernel/Pages.form` in the full checkout.
 
-The build checks the [linked x86 instructions](docs/RESIDENT.md#verify-the-linked-supervisor)
-against the compiler’s operations and effects. It publishes the
+For ordinary x86-64 system code, the compiler uses the same [instruction
+recipes](docs/FORM-COMPILER.md#from-a-system-statement-to-a-work-graph) to
+choose the assembly operations, check the behavior of each statement and
+charge its instructions. The build checks the [linked x86 instructions](docs/RESIDENT.md#verify-the-linked-supervisor)
+against that choice and the declared effects. It publishes the
 [work report](docs/RESIDENT.md#inspect-kernel-work) and the corresponding
 instruction map as `.lake/serverless/form-kernel.work` and `form-kernel.model`.
 For example, `nsLen` costs **22 + 12k** emitted instructions for `k` choices
@@ -327,6 +330,16 @@ PATH='' "$d/build/form3" --audit
 Bootstrap compares three generations byte for byte. The audit checks every top-level `FormLang/*.form` and its imports. Allow time for a full library replay. Neither needs Lean, Python or a system compiler. The native build checks its Form proofs. The remaining Lean sources are frozen legacy being ported, and no new Lean is accepted (`scripts/check-lean-frozen.py`). To start without `form`, use [Linux](docs/FORM-COLD.md) or [bare RV64](docs/FORM-BARE.md).
 
 ## What remains open
+
+The [linked-image proofs](docs/MACHINE-PROOFS.md#linked-work-evidence) show
+how the [Form encoder](FormLang/SystemEncoder.form) generates the ordinary
+instructions from the recipe choices and linked operand data. Raw machine
+blocks still supply their own bytes. This is **not** synthesis of the kernel
+from a single OS specification.
+For example, the [two-run proof](FormLang/SystemLowImage.form) shows that
+changing hidden bytes cannot affect public execution under a guarded access
+policy and explicit raw-code and interrupt contracts. It does not prove the
+kernel’s page tables and devices enforce those contracts.
 
 [Form’s execution model](FormLang/SystemAccount.form) relates register use,
 byte traffic, live space and dependency charges to the same finite history,

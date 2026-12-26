@@ -276,9 +276,37 @@ physical effect is modeled or that a printed report is a certificate.
 
 ### From a system statement to a work graph
 
-The [procedure pass](../bootstrap/procs.form) retains the emitted template
-ticks used by the charged `ArchRun_` proofs, the resolved targets and
-actual frame allocation. The [driver](../bootstrap/driver.form) answers
+Ordinary x86-64 system statements use 47 [Form recipes](../FormLang/SystemRecipe.form)
+in the [host resource](../bootstrap/host.txt) (753–759 and 770–809).
+They are terms, not assembly strings. For example, an addition uses three
+fragments:
+
+```text
+782 qC so_k so_l (qE so_b so_c qN)
+783 qO so_A qN
+794 qO so_m qN
+```
+
+`qC` selects a slot read (`k`) or a literal (`l`) for the left operand;
+`qE` does the same for the right. `qO` always issues its operation.
+`qN` stops the fragment. With a slot and a literal, the result is
+`kcAm`: two reads of operands, an add and a writeback. A literal does
+not read RAM. A label contributes no operations.
+
+The [emitter](../bootstrap/procemit.form) sends each selected operation to
+its instruction renderer and to the row's operation sequence. The
+[architecture pass](../bootstrap/architecture.form) checks the inverse rule
+on the full shape, including both operand alternatives. It ignores a fixed
+NOP only for behavior. The [procedure pass](../bootstrap/procs.form) checks
+that rescanning the assembly recovers the exact selected operations and
+ticks. The same sequence supplies `ops=` and the ticks charged by `ArchRun_`.
+A row may contain at most nine instructions; the compiler rejects overflow,
+not a truncated prefix. The renderer, parser and mapping of source tokens
+to slots remain compiler code. The normal [linked proof](MACHINE-PROOFS.md#linked-work-evidence)
+checks the recipe terms and the resulting image separately.
+
+The compiler retains the resolved targets and actual frame allocation.
+The [driver](../bootstrap/driver.form) answers
 [`--cost`](FORM-HOST.md#system-work) after architecture checks. Since 0.7.0, even without
 `--architecture`, the driver pins the parsed v2 profile and ordered names
 for peer replay. A missing or invalid sibling blocks even a query that never

@@ -1,0 +1,33 @@
+import SystemLowGuard
+
+# Only address 2 is hidden. RAX starts at zero, so x is the effective address.
+def loExView : LoView := fun (j : Nat) => notB (beq j two)
+def loExMem (b : Nat) : SpMap := fun (j : Nat) => pick Nat (loExView j) zero b
+def loExBlank : SpMap := fun (j : Nat) => zero
+def loExState (b : Nat) : SpState := spstate loExBlank (loExMem b) loExBlank
+def loExPermit : SxPermit := fun (c : SpConfig) (w : Bit) (a n : Nat) => yes
+def loExGuard : SxPermit := loGuard loExView loExPermit
+def loExRun (p : SxPermit) (x b : Nat) : SpResult :=
+  let s := loExState b;
+  sxOn p (fun (i : Nat) => i) (spconfig zero nil s no no) zero nil s x zero (sxDispatch so_o)
+
+# A fault is not a successful zero result.
+def loExLoaded (p : SxPermit) (x b n : Nat) : Prop :=
+  Eq NList (spresultRec (fun (z : SpResult) => NList)
+    (fun (s : SpState) (k d : Nat) (t f r : Bit) => pick NList f nil
+      (spstateRec (fun (u : SpState) => NList) (fun (regs m w : SpMap) => cons (regs zero) nil) s))
+    (loExRun p x b)) (cons n nil)
+
+theorem loExAgree : LoMem loExView (loExMem zero) (loExMem one) :=
+  fun (j : Nat) => bitInd (fun (v : Bit) => Holds v -> Eq Nat (pick Nat v zero zero) (pick Nat v zero one))
+    (fun (h : Holds yes) => eq_refl zero) (fun (h : Holds no) => holds_no h (Eq Nat zero one)) (loExView j)
+
+theorem loExLeak (P : Prop) (k : LoMem loExView (loExMem zero) (loExMem one) ->
+    Eq Nat (loExMem zero two) zero -> Eq Nat (loExMem one two) one ->
+    loExLoaded loExPermit one zero zero -> loExLoaded loExPermit one one n256 -> P) : P :=
+  k loExAgree (eq_refl zero) (eq_refl one) (eq_refl (cons zero nil)) (eq_refl (cons n256 nil))
+
+theorem loExProtected (b : Nat) (P : Prop) (k :
+    Eq SpResult (loExRun loExGuard one b) (spresult (loExState b) zero zero no yes no) ->
+    loExLoaded loExGuard zero b zero -> P) : P :=
+  k (eq_refl (spresult (loExState b) zero zero no yes no)) (eq_refl (cons zero nil))

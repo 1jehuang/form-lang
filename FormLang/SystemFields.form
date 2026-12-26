@@ -1,0 +1,63 @@
+import SystemJoin
+
+# A compact operand stream for code generation. Ordinary slots carry only
+# a frame size and (where relevant) displacement or literal digits. Home
+# slots select a displacement width, pads a reviewed size. No ordinary
+# slot has an opcode, register identifier, prefix or semantic function.
+def LcArgs : Type := %type
+def lcBare : Nat -> LcArgs := %ctor
+def lcByte : Nat -> Nat -> LcArgs := %ctor
+def lcWord : Nat -> Nat -> Nat -> Nat -> Nat -> LcArgs := %ctor
+def lcWide : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> LcArgs := %ctor
+def lcHome8 : Nat -> LcArgs := %ctor
+def lcHome32 : Nat -> LcArgs := %ctor
+def lcPad7 : Nat -> LcArgs := %ctor
+def lcPad9 : Nat -> LcArgs := %ctor
+def lcPad10 : Nat -> LcArgs := %ctor
+def lcPad11 : Nat -> LcArgs := %ctor
+def lcArgsRec : forall (C : LcArgs -> Type),
+  (forall (k : Nat), C (lcBare k)) ->
+  (forall (k a : Nat), C (lcByte k a)) ->
+  (forall (k a b c d : Nat), C (lcWord k a b c d)) ->
+  (forall (k a b c d e f g h : Nat), C (lcWide k a b c d e f g h)) ->
+  (forall (k : Nat), C (lcHome8 k)) ->
+  (forall (k : Nat), C (lcHome32 k)) ->
+  (forall (k : Nat), C (lcPad7 k)) ->
+  (forall (k : Nat), C (lcPad9 k)) ->
+  (forall (k : Nat), C (lcPad10 k)) ->
+  (forall (k : Nat), C (lcPad11 k)) ->
+  forall (a : LcArgs), C a := %rec
+
+def LcFields : Type := %type
+def lcEnd : LcFields := %ctor
+def lcData : LcArgs -> LcFields -> LcFields := %ctor
+def lcForeign : NList -> LcFields -> LcFields := %ctor
+def lcFieldsRec : forall (C : LcFields -> Type), C lcEnd ->
+  (forall (a : LcArgs) (d : LcFields), C d -> C (lcData a d)) ->
+  (forall (b : NList) (d : LcFields), C d -> C (lcForeign b d)) -> forall (d : LcFields), C d := %rec
+def lcFieldsInd : forall (C : LcFields -> Prop), C lcEnd ->
+  (forall (a : LcArgs) (d : LcFields), C d -> C (lcData a d)) ->
+  (forall (b : NList) (d : LcFields), C d -> C (lcForeign b d)) -> forall (d : LcFields), C d := %rec
+
+def lcAppend (d e : LcFields) : LcFields := lcFieldsRec (fun (f : LcFields) => LcFields) e
+  (fun (a : LcArgs) (u v : LcFields) => lcData a v)
+  (fun (b : NList) (u v : LcFields) => lcForeign b v) d
+
+# Generation is total. A missing field, wrong mode or raw/ordinary
+# mismatch stops the stream, so it cannot justify a full suffix equality.
+def LcEngine : Type := SoOp -> LcArgs -> SeImage -> SeImage
+def lcAssemble (emit : LcEngine) (p : LrOps) : LcFields -> SeImage :=
+  lrOpsRec (fun (q : LrOps) => LcFields -> SeImage) (fun (d : LcFields) => seEnd)
+    (fun (o : SoOp) (q : LrOps) (rest : LcFields -> SeImage) =>
+      lcFieldsRec (fun (f : LcFields) => SeImage) seEnd
+        (fun (a : LcArgs) (d : LcFields) (x : SeImage) => emit o a (rest d))
+        (fun (b : NList) (d : LcFields) (x : SeImage) => seEnd))
+    (fun (t : MeTag) (q : LrOps) (rest : LcFields -> SeImage) =>
+      lcFieldsRec (fun (f : LcFields) => SeImage) seEnd
+        (fun (a : LcArgs) (d : LcFields) (x : SeImage) => seEnd)
+        (fun (b : NList) (d : LcFields) (x : SeImage) => sePush (seRaw t b) (rest d))) p
+
+# Prove on every continuation, not just a test with an empty tail.
+def LcBuild (emit : LcEngine) (i : SeImage) (p : LrOps) (d : LcFields) : Prop :=
+  forall (q : LrOps) (e : LcFields), Eq SeImage
+    (lcAssemble emit (sjConcat p q) (lcAppend d e)) (seAppend i (lcAssemble emit q e))

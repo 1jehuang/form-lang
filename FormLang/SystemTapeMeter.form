@@ -1,0 +1,82 @@
+import SystemRecipe
+import TsoLogic
+
+# Static site ticks, not a bound on visits along a run.
+def tmRec : forall (C : LrActions -> Type), C lrDone ->
+  (forall (a : SxAction) (p : LrActions), C p -> C (lrDo a p)) ->
+  (forall (t : MeTag) (p : LrActions), C p -> C (lrOutside t p)) -> forall (p : LrActions), C p := %rec
+def tmTicks : LrActions -> Nat := tmRec (fun (p : LrActions) => Nat) zero
+  (fun (a : SxAction) (p : LrActions) (n : Nat) => succ n)
+  (fun (t : MeTag) (p : LrActions) (n : Nat) => succ n)
+
+def TmSlot : Type := %type
+def tmMiss : TmSlot := %ctor
+def tmRun : SxAction -> TmSlot := %ctor
+def tmRaw : MeTag -> TmSlot := %ctor
+def tmSlotRec : forall (C : TmSlot -> Type), C tmMiss -> (forall (a : SxAction), C (tmRun a)) ->
+  (forall (t : MeTag), C (tmRaw t)) -> forall (s : TmSlot), C s := %rec
+def tmCons (s : TmSlot) (tail : Nat -> TmSlot) : Nat -> TmSlot :=
+  natRec (fun (i : Nat) => TmSlot) s (fun (i : Nat) (r : TmSlot) => tail i)
+def tmLookup : LrActions -> Nat -> TmSlot := tmRec (fun (p : LrActions) => Nat -> TmSlot)
+  (fun (i : Nat) => tmMiss)
+  (fun (a : SxAction) (p : LrActions) => tmCons (tmRun a))
+  (fun (t : MeTag) (p : LrActions) => tmCons (tmRaw t))
+
+def tmExec : SxSite -> TmSlot := sxSiteRec (fun (s : SxSite) => TmSlot)
+  (fun (o : SoOp) (x k : Nat) (a : NList) => tmRun (sxDispatch o))
+  (fun (t : MeTag) (a : NList) => tmRaw t)
+# A miss is not a billed raw cell, even though siCode returns a boundary.
+def tmExpected : TmSlot -> TmSlot := tmSlotRec (fun (s : TmSlot) => TmSlot) (tmRaw me_Z) tmRun tmRaw
+def tmBill (bytes : NList) : TmSlot -> SpIns := tmSlotRec (fun (s : TmSlot) => SpIns) (spins me_Z nil)
+  (fun (a : SxAction) => spins (sxTag a) bytes) (fun (t : MeTag) => spins t bytes)
+def TmAt (l : SiImage) (p : LrActions) (i : Nat) : Prop :=
+  let s := siCode l i;
+  let a := tmLookup p i;
+  And (Eq TmSlot (tmExec s) (tmExpected a)) (Eq SpIns (sxFetch (siCode l) i) (tmBill (siBytes s) a))
+def TmMatch (l : SiImage) (p : LrActions) : Prop :=
+  And (Eq Nat (tmTicks p) (siShift l zero)) (forall (i : Nat), TmAt l p i)
+def TmExact (im : SeImage) (plan : LrOps) : Prop := forall (b : Nat), TmMatch (seLink b im) (lrActions plan)
+
+def TmResolved (m : SpMap) (im : SeImage) : Prop := forall (b : Nat),
+  TmMatch (seResolve m im b) (lrActions (lrRead im))
+theorem tmResolved (m : SpMap) : forall (im : SeImage), TmResolved m im :=
+  seInd (TmResolved m)
+    (fun (b : Nat) => fun (R : Prop) (k : Eq Nat zero zero -> (forall (i : Nat), TmAt siEnd lrDone i) -> R) =>
+      k (refl Nat zero) (fun (i : Nat) => fun (P : Prop)
+        (h : Eq TmSlot (tmRaw me_Z) (tmRaw me_Z) -> Eq SpIns (spins me_Z nil) (spins me_Z nil) -> P) =>
+        h (refl TmSlot (tmRaw me_Z)) (refl SpIns (spins me_Z nil))))
+    (fun (s : SeSite) (im : SeImage) (ih : TmResolved m im) (b : Nat) =>
+      let ip := siCount b (seBytes s);
+      let l := seResolve m im ip;
+      let p := lrActions (lrRead im);
+      ih ip (TmMatch (seResolve m (sePush s im) b) (lrActions (lrRead (sePush s im))))
+        (fun (len : Eq Nat (tmTicks p) (siShift l zero)) (tail : forall (i : Nat), TmAt l p i) =>
+          let n := congr Nat Nat succ (tmTicks p) (siShift l zero) len;
+          seSiteInd (fun (x : SeSite) => TmMatch (siPush (sePlace ip m x) l) (lrActions (lrRead (sePush x im))))
+            (fun (o : SoOp) (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList) =>
+              let at := TmAt (siPush (sxOrd o (f ip m) k a) l) (lrDo (sxDispatch o) p);
+              let u := tmRun (sxDispatch o);
+              let v := spins (sxTag (sxDispatch o)) a;
+              fun (R : Prop) (join : Eq Nat (succ (tmTicks p)) (succ (siShift l zero)) -> (forall (i : Nat), at i) -> R) =>
+                join n (natInd at (fun (P : Prop) (h : Eq TmSlot u u -> Eq SpIns v v -> P) => h (refl TmSlot u) (refl SpIns v))
+                  (fun (i : Nat) (prev : at i) => tail i)))
+            (fun (t : MeTag) (a : NList) =>
+              let at := TmAt (siPush (sxBoundary t a) l) (lrOutside t p);
+              let u := tmRaw t;
+              let v := spins t a;
+              fun (R : Prop) (join : Eq Nat (succ (tmTicks p)) (succ (siShift l zero)) -> (forall (i : Nat), at i) -> R) =>
+                join n (natInd at (fun (P : Prop) (h : Eq TmSlot u u -> Eq SpIns v v -> P) => h (refl TmSlot u) (refl SpIns v))
+                  (fun (i : Nat) (prev : at i) => tail i))) s))
+
+theorem tmFrom (im : SeImage) (plan : LrOps) (ok : Eq LrOps (lrRead im) plan) : TmExact im plan :=
+  ok (TmExact im) (fun (b : Nat) => tmResolved (seLookup b im) im b)
+
+# Linked call fixture, not a proof about decoding its payload.
+def tmCall : SeImage := sePush (seOrd so_C (fun (ip : Nat) (m : SpMap) => m ip) zero (cons zero nil)) seEnd
+def tmPlan : LrOps := lrNext so_C lrNil
+theorem tmCallExact : TmExact tmCall tmPlan := tmFrom tmCall tmPlan (refl LrOps tmPlan)
+theorem tmCallFetch (b : Nat) : Eq SpIns (sxFetch (siCode (seLink b tmCall)) zero) (spins me_c (cons zero nil)) :=
+  refl SpIns (spins me_c (cons zero nil))
+theorem tmPast : Eq TmSlot (tmLookup (lrActions tmPlan) (succ zero)) tmMiss := refl TmSlot tmMiss
+theorem tmPastFetch (b : Nat) : Eq SpIns (sxFetch (siCode (seLink b tmCall)) (succ zero)) (spins me_Z nil) :=
+  refl SpIns (spins me_Z nil)

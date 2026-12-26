@@ -487,9 +487,9 @@ explicit and implicit profile loading check the full profile before use.
 
 The combined [kernel profile](../scripts/kernel/Architecture.form) spans
 114 modules. [Entry](../scripts/kernel/Entry.form) isolates 25 raw interfaces.
-Of its 968 ordinary procedures, 958 have flow plans with 665 cuts in total,
+Of its 999 ordinary procedures, 989 have flow plans with 684 cuts in total,
 and ten have result equations. The [required witnesses](RESIDENT.md#what-the-builder-requires)
-also include 832 named laws. The
+also include 860 named laws. The
 [host launcher](../scripts/kernel/tenant/BanksProfile.form) and
 [FIP group](../scripts/kernel/fip/FipProfile.form) use separate profiles;
 the guest profile does not grant them access to guest internals.
@@ -499,7 +499,7 @@ if each permitted relation preserves an invariant (`ArchSafe`), every finite
 trace of the procedure's classified effects (`ArchTrace`) preserves it from
 any state satisfying it (`ArchGuard`, in `FormLang/Authority.form`). This
 does not prove termination or that execution matches the model. The spec,
-template classification, machine bodies, checker, code generator, tools,
+operation classification, machine bodies, checker, code generator, tools,
 link semantics and hardware remain trust boundaries.
 
 **Checking procedure flow (0.2.0).** A mask can allow an increment without
@@ -598,7 +598,11 @@ for the first callee and `j1` for the first cut. For example, a call with a
 result continuation is `c1 x1 (fun (v : V) => ret v)`.
 
 The compiler generates `ArchSpec_SUFFIX` from the contract and
-`ArchRun_SUFFIX` from the resolved procedure. The latter takes an extra
+`ArchRun_SUFFIX` from the resolved procedure. For ordinary x86-64 procedures,
+[the same recipes](FORM-COMPILER.md#from-a-system-statement-to-a-work-graph)
+select the operation, its operand sources and its price. The compiler checks
+both arms of a slot/literal choice, not just the one this program uses.
+`ArchRun_SUFFIX` takes an extra
 handler `t : R -> R` after `V R`, applied once for each instruction emitted
 on the chosen path. Labels and directives do not count. The caller pays
 for call setup, the call and its own spills, not the callee's body.

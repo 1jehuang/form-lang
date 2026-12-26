@@ -18,6 +18,7 @@ d=$(mktemp -d "${TMPDIR:-/tmp}/linux-events.XXXXXXXX")
 d=$(cd "$d" && pwd)
 trap 'rm -rf -- "$d"' EXIT
 (( $# && $# % 2 == 0 ))
+bash "$src/check-recipes.sh"
 declare -A pin seen
 while read -r names digest; do pin[$names]=$digest; done <<'PINS'
 AccountProbe 25d65b84a423e05409a1e7f6754ed4ff43a8b523b23c780e4519ef000d7fbb11

@@ -1,0 +1,83 @@
+import SystemTapeMeter
+import SystemImageLaws
+
+# Erase both kinds of opcode before applying the tape action.
+def trArg (f : Nat -> Nat -> Nat) : SxSite -> Nat := sxSiteRec (fun (s : SxSite) => Nat)
+  (fun (o : SoOp) (x k : Nat) (a : NList) => f x k) (fun (t : MeTag) (a : NList) => zero)
+
+def trApply (permit : SxPermit) (ip : SpMap) (raw : SpEval) (c : SpConfig) (pc : Nat)
+    (stack : NList) (s : SpState) (site : SxSite) : TmSlot -> SpResult :=
+  tmSlotRec (fun (u : TmSlot) => SpResult) (siRaw raw c me_Z nil)
+    (sxOn permit ip c pc stack s (trArg (fun (x k : Nat) => x) site) (trArg (fun (x k : Nat) => k) site))
+    (fun (t : MeTag) => siRaw raw c t (siBytes site))
+
+def trFetch (l : SiImage) (p : LrActions) (i : Nat) : SpIns :=
+  tmBill (siBytes (siCode l i)) (tmLookup p i)
+
+def trEval (l : SiImage) (p : LrActions) (ip : SpMap) (permit : SxPermit) (raw : SpEval) : SpEval :=
+  fun (c : SpConfig) (t : MeTag) (a : NList) => spconfigRec (fun (d : SpConfig) => SpResult)
+    (fun (pc : Nat) (stack : NList) (s : SpState) (end bad : Bit) =>
+      trApply permit ip raw c pc stack s (siCode l pc) (tmExpected (tmLookup p pc))) c
+
+def trMachine (b : Nat) (l : SiImage) (p : LrActions) (permit : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) : SpStep :=
+  spMachine (trFetch l p) (trEval l p (siIp b l) permit raw) irq env
+
+theorem trSite (permit : SxPermit) (ip : SpMap) (raw : SpEval) (c : SpConfig) (pc : Nat)
+    (stack : NList) (s : SpState) : forall (u : SxSite),
+    Eq SpResult (trApply permit ip raw c pc stack s u (tmExec u))
+      (sxSiteRec (fun (v : SxSite) => SpResult)
+        (fun (o : SoOp) (x k : Nat) (a : NList) => sxOn permit ip c pc stack s x k (sxDispatch o)) (siRaw raw c) u) :=
+  sxSiteInd (fun (u : SxSite) => Eq SpResult (trApply permit ip raw c pc stack s u (tmExec u))
+      (sxSiteRec (fun (v : SxSite) => SpResult)
+        (fun (o : SoOp) (x k : Nat) (a : NList) => sxOn permit ip c pc stack s x k (sxDispatch o)) (siRaw raw c) u))
+    (fun (o : SoOp) (x k : Nat) (a : NList) => refl SpResult (sxOn permit ip c pc stack s x k (sxDispatch o)))
+    (fun (t : MeTag) (a : NList) => refl SpResult (siRaw raw c t a))
+
+theorem trOne (b : Nat) (l : SiImage) (p : LrActions) (h : TmMatch l p) (permit : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) : forall (c : SpConfig),
+    Eq SpTick (trMachine b l p permit raw irq env c) (siMachine b l permit raw irq env c) :=
+  sxConfigInd (fun (c : SpConfig) => Eq SpTick (trMachine b l p permit raw irq env c) (siMachine b l permit raw irq env c))
+    (fun (pc : Nat) (stack : NList) (s : SpState) (end bad : Bit) =>
+      let c := spconfig pc stack s end bad;
+      let ip := siIp b l;
+      let site := siCode l pc;
+      let run := trApply permit ip raw c pc stack s site;
+      let ins := sxFetch (siCode l) pc;
+      let right := siMachine b l permit raw irq env c;
+      let tick := fun (i : SpIns) (r : SpResult) => spMachine (fun (j : Nat) => i)
+        (fun (d : SpConfig) (t : MeTag) (a : NList) => r) irq env c;
+      let goal := Eq SpTick (trMachine b l p permit raw irq env c) right;
+      h goal (fun (len : Eq Nat (tmTicks p) (siShift l zero)) (at : forall (i : Nat), TmAt l p i) =>
+        at pc goal (fun (act : Eq TmSlot (tmExec site) (tmExpected (tmLookup p pc))) (bill : Eq SpIns ins (trFetch l p pc)) =>
+          bill (fun (i : SpIns) => Eq SpTick (tick i (run (tmExpected (tmLookup p pc)))) right)
+            (act (fun (u : TmSlot) => Eq SpTick (tick ins (run u)) right)
+              (congr SpResult SpTick (tick ins) (run (tmExec site))
+                (sxEval (siCode l) ip permit (siRaw raw) c me_Z nil) (trSite permit ip raw c pc stack s site))))))
+
+theorem trSame (b : Nat) (l : SiImage) (p : LrActions) (h : TmMatch l p) (permit : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) (n : Nat) (c : SpConfig) :
+    Eq SpHistory (spRun (trMachine b l p permit raw irq env) n c) (spRun (siMachine b l permit raw irq env) n c) :=
+  sxRelated (trMachine b l p permit raw irq env) (siMachine b l permit raw irq env)
+    (trOne b l p h permit raw irq env) n c
+
+theorem trRead (l : SiImage) (p : LrActions) (h : TmMatch l p) (i : Nat) :
+    Eq SpIns (sxFetch (siCode l) i) (trFetch l p i) :=
+  let goal := Eq SpIns (sxFetch (siCode l) i) (trFetch l p i);
+  h goal (fun (len : Eq Nat (tmTicks p) (siShift l zero)) (at : forall (j : Nat), TmAt l p j) =>
+    at i goal (fun (act : Eq TmSlot (tmExec (siCode l i)) (tmExpected (tmLookup p i))) (bill : goal) => bill))
+
+theorem trResult (l : SiImage) (p : LrActions) (h : TmMatch l p) (ip : SpMap) (permit : SxPermit)
+    (raw : SpEval) (t : MeTag) (a : NList) : forall (c : SpConfig),
+    Eq SpResult (trEval l p ip permit raw c t a) (sxEval (siCode l) ip permit (siRaw raw) c t a) :=
+  sxConfigInd (fun (c : SpConfig) => Eq SpResult (trEval l p ip permit raw c t a) (sxEval (siCode l) ip permit (siRaw raw) c t a))
+    (fun (pc : Nat) (stack : NList) (s : SpState) (end bad : Bit) =>
+      let c := spconfig pc stack s end bad;
+      let site := siCode l pc;
+      let q := fun (u : TmSlot) => Eq SpResult (trApply permit ip raw c pc stack s site u)
+        (sxEval (siCode l) ip permit (siRaw raw) c t a);
+      let goal := q (tmExpected (tmLookup p pc));
+      h goal (fun (len : Eq Nat (tmTicks p) (siShift l zero)) (at : forall (i : Nat), TmAt l p i) =>
+        at pc goal (fun (act : Eq TmSlot (tmExec site) (tmExpected (tmLookup p pc)))
+            (bill : Eq SpIns (sxFetch (siCode l) pc) (trFetch l p pc)) =>
+          act q (trSite permit ip raw c pc stack s site))))

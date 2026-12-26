@@ -1,0 +1,41 @@
+import SystemLow
+
+def lhistNext (step : SpStep) (n : Nat) (c : SpConfig) : SpTick -> SpHistory :=
+  spTickRec (fun (x : SpTick) => SpHistory) (spEnd c)
+    (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => spMore c b t a k (spRun step n d))
+
+theorem loRun (v : LoView) (step : SpStep) (hs : LoStep v step) (n : Nat) (c d : SpConfig) (start : LoCfg v c d) :
+    LoHistory v (spRun step n c) (spRun step n d) :=
+  fun (P : SpHistory -> SpHistory -> Prop)
+    (end : forall (c d : SpConfig), LoCfg v c d -> P (spEnd c) (spEnd d))
+    (more : forall (c d : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h g : SpHistory),
+      LoCfg v c d -> P h g -> P (spMore c b t a k h) (spMore d b t a k g)) =>
+  natInd (fun (i : Nat) => forall (x y : SpConfig), LoCfg v x y -> P (spRun step i x) (spRun step i y)) end
+    (fun (i : Nat) (ih : forall (x y : SpConfig), LoCfg v x y -> P (spRun step i x) (spRun step i y))
+      (x y : SpConfig) (xy : LoCfg v x y) => hs x y xy
+        (fun (u w : SpTick) => P (lhistNext step i x u) (lhistNext step i y w)) (end x y xy)
+        (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (r s : SpConfig) (rs : LoCfg v r s) =>
+          more x y b t a k (spRun step i r) (spRun step i s) xy (ih r s rs))) n c d start
+
+theorem loCharge (v : LoView) (h g : SpHistory) (ok : LoHistory v h g) (f : MeTag -> Nat -> Nat) :
+    Eq Nat (spTotal f h) (spTotal f g) :=
+  ok (fun (x y : SpHistory) => Eq Nat (spTotal f x) (spTotal f y))
+    (fun (c d : SpConfig) (cd : LoCfg v c d) => eq_refl zero)
+    (fun (c d : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (x y : SpHistory)
+      (cd : LoCfg v c d) (ih : Eq Nat (spTotal f x) (spTotal f y)) =>
+      @eq_congr Nat Nat (spTotal f x) (spTotal f y) (fun (r : Nat) => add r (f t k)) ih)
+
+def lhistMax (r z : Nat) : Nat := pick Nat (leb r z) z r
+
+theorem lhistPair (r s z w : Nat) (rs : Eq Nat r s) (zw : Eq Nat z w) : Eq Nat (lhistMax r z) (lhistMax s w) :=
+  @eq_trans Nat (lhistMax r z) (lhistMax s z) (lhistMax s w)
+    (@eq_congr Nat Nat r s (fun (i : Nat) => lhistMax i z) rs)
+    (@eq_congr Nat Nat z w (lhistMax s) zw)
+
+theorem loPeak (v : LoView) (h g : SpHistory) (ok : LoHistory v h g) (live : SpConfig -> Nat)
+    (stable : forall (c d : SpConfig), LoCfg v c d -> Eq Nat (live c) (live d)) :
+    Eq Nat (spPeak live h) (spPeak live g) :=
+  ok (fun (x y : SpHistory) => Eq Nat (spPeak live x) (spPeak live y)) stable
+    (fun (c d : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (x y : SpHistory)
+      (cd : LoCfg v c d) (ih : Eq Nat (spPeak live x) (spPeak live y)) =>
+      lhistPair (spPeak live x) (spPeak live y) (live c) (live d) ih (stable c d cd))

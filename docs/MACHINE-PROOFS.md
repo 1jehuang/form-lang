@@ -2163,15 +2163,99 @@ ordinal and ordered instruction sites. A second byte decoder checks operands
 and relative targets. The map is generated, never accepted as proof input
 from the caller.
 
-For each [quoted chunk](../scripts/kernel/QuoteModel.awk), the gate requires
-ordered by-term receipts. `imBytes` equates encoded text with independently
-quoted octets. `imLink` preserves those bytes at any base. `imRun` relates
-reported and machine histories for every finite prefix with arbitrary left
-and right image context. [imAccount](../FormLang/SystemAccount.form) uses
-that equality for space, byte, resource and dependency accounting on the
-same history. A bill may still contain unresolved dependencies.
+### From ordinary recipes to the linked program
+
+The [compiler](FORM-COMPILER.md#from-a-system-statement-to-a-work-graph)
+interprets the ordinary instruction recipes in `bootstrap/host.txt`. The
+[recipe gate](../scripts/kernel/check-recipes.sh) imports those same terms
+into Form and requires 47 action laws, eight memory footprint laws, six
+comparison/branch compositions, saturating subtraction and two call
+transfer laws. The laws quantify over operand choices, including choices
+absent from this build. They use the actions of [SystemExec](../FormLang/SystemExec.form),
+not the assembler's spelling of an instruction.
+
+The [row adapter](../scripts/kernel/Recipes.awk) enumerates complete
+nonempty rows and rejects ambiguous operation sequences. For a procedure
+with a work report, it selects a recipe witness from `ops=`, not from the
+ELF. For compact Linux probes without a ledger it uses the checked source
+intervals. A raw site supplies a tag and bytes, **not** an ordinary recipe.
+Alignment is explicit. No ordinary row may be split between pages.
+
+For each [quoted page](../scripts/kernel/QuoteModel.awk) Form checks:
+
+1. `imMatch` equates the chosen operations and boundary tags to the ones
+   in the encoded image. `imBytes` independently equates encoded text with
+   the original section bytes. Neither equality implies the other.
+2. `imProduce` uses the [Form encoder](../FormLang/SystemEncoder.form)
+   to **generate** the program. The [ordinary operand stream](../FormLang/SystemFields.form)
+   carries only addressing mode, frame size and any literal or displacement
+   digits. The quotation adapter calculates these fields from the normalized
+   **linked** operands, frame sizes and site addresses. For example, it turns
+   a destination ordinal into the distance from the next instruction. It
+   never copies ordinary instruction tails into this stream. The existing
+   link pass still uses disassembly, symbols and the assembler's layout;
+   this is not a source-only linker.
+
+   Only the recipe selects the encoding family. An ordinary field cannot
+   supply an opcode, a ModRM byte, an operation closure or arbitrary code.
+   The Form proof first compares the planned fields with those inferred
+   from the observed encoding rules, then proves the generated page exact
+   for every continuation. A raw boundary has a separate field for its
+   original bytes.
+3. Independently, [erase the operation choices](../FormLang/SystemLayout.form)
+   but retain operand functions and bytes. `imCompile` proves that loading
+   the operation sequence into this richer layout recovers the same modeled
+   program. `imLink` preserves its bytes at any base.
+4. `imTape` checks dispatch and fetch. `imRun` relates reported and machine
+   histories for every finite prefix with arbitrary left and right image
+   context. The context is supplied **before** link resolution. `imDirect`
+   uses a [runner](../FormLang/SystemRunner.form) that takes actions from
+   the recipe sequence instead of redispatching the encoded operations.
+   `imAccount` and `imResume` cover accounting and exact resumption, including
+   faults, retries, interrupts and idle steps in the model.
+
+The [coverage pass](../scripts/kernel/Coverage.awk) derives an independent
+ordered list of required verdicts from the validated site map and page
+boundaries. Form checks the site and octet counts on small pages, then
+[adds them](../FormLang/SystemExtent.form) while joining pages into units.
+For one unit, `imWhole0` is a concrete theorem. For a large image each
+unit proves `imPort` on its concrete image, operations, fields and text.
+A separate `imWhole0` theorem takes those interfaces as parameters and joins
+them in a balanced tree. Its conclusion fixes the order and dimensions.
+This is a proof in parts: the adapter matches the checked units to the
+parameters; no checker invocation loads the entire supervisor as one term.
+Missing, extra or reordered receipts fail the build.
+
+[Composition](../FormLang/SystemFieldJoin.form) concatenates plans and
+fields **before** generation. [SlabDone](../FormLang/SystemAssembly.form)
+proves the generated image equal to the original. At every base, its linked
+text equals the quoted bytes, the one-past address equals base plus byte
+length and its direct runner agrees with the report on every finite prefix. [Accounting](../FormLang/SystemTapeAccount.form)
+uses those same histories for space, byte, resource and dependency costs.
+Splitting a run and resuming at its final state preserves its price for
+any event tariff. A site count is not a bound on visits. A bill may still
+contain unresolved dependencies.
 [Settlement](../FormLang/SystemSettlement.form) requires zero cuts before
 `sdCharge` can be used, not merely a finite prefix or a stable expansion.
+
+### What the guarded two-run result assumes
+
+Fix a set of visible addresses. Start two runs with identical control,
+registers, stack, world and visible RAM. Hidden bytes may differ arbitrarily.
+[The policy](../FormLang/SystemLowImage.form) requires public permission
+decisions, admits ordinary reads only if their full span is visible, and
+excludes ordinary writes overlapping linked text. Raw transitions on
+nonempty instructions must preserve the public relation. Interrupt
+decisions must agree and asserted interrupts must produce related steps.
+Under these hypotheses `imVisible` and the joined proof give identical
+public histories, event prices and peaks of public live measures. Text
+integrity additionally requires raw and interrupt steps to preserve each
+protected byte. It preserves initial values, not proof of correct loading.
+
+[Counterexample](../FormLang/SystemLowExample.form): a two-byte load at
+address 1 sees 0 or 256 when only byte 2 differs. The guard faults both
+loads and still allows the adjacent visible read. The guard is a policy
+**in the model**, not evidence that deployed page permissions enforce it.
 
 The checker, extraction, decoding, layout and quotation adapters (including
 binutils) remain trusted. Permissions, raw evaluation, interrupts, environment,
@@ -2180,14 +2264,26 @@ not establish termination, branch feasibility, interrupt-stack safety or
 cycles. The report is not a runtime release certificate.
 
 ```sh
+python3 -B scripts/test-program.py
 python3 -B scripts/test-work.py
 python3 -B scripts/kernel/test_work.py
+python3 -B scripts/kernel/test_model.py
 python3 -B scripts/kernel/test_linked_bytes.py LinkedBytes.test_publisher
+# After bash scripts/kernel/build.sh form-kernel:
+python3 -B scripts/kernel/test_linux_events.py "$PWD/.lake/serverless"
 ```
 
-These controls include adding work in a re-pinned callee, altering an ELF
-edge, changing just a rate or peak (rejected at the Form declaration), and
-modifying the pinned adapter or proof library before publication.
+The controls add work in a re-pinned callee, change ELF edges, rates and
+peaks, and replace a recipe by an equally expensive one. They also change
+only a planned slot, branch or literal while keeping all linked bytes fixed.
+A small cross-unit jump fixture supplies both concrete proofs to the final
+rule. Swapping equal-sized units or reusing a proof for the wrong unit
+fails. Publisher controls refresh the seals after selected changes to the
+adapter or proof library and still require a failure at the expected
+declaration before any product is replaced. The Linux host check replays
+all pinned tools. It also separates a result save from its call without
+changing any bytes. The resulting stand-alone save has no recipe for a
+complete source statement and must be rejected.
 
 ## Costed program transfer
 

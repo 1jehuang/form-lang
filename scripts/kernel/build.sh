@@ -35,7 +35,7 @@ check_inputs() (
   }
   # Pin the entire work gate, including the models and all its adapters.
   work=$(sha256sum -- "$src/check-model.sh")
-  [[ $work == cb03a78fc64673000ce1dbe045ce78da207826f789e4f7eeabe2a6f1c931c61a* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
+  [[ $work == b3c61840d847cc4e979cefbb6fd97497ff55618c2f098aaa74c64d4ef62a6acc* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
   # Seal the launcher's exact proof closure as well as the publisher.
   # Independent roots must see the very same guest and host plans.
   if ! launcher=$(sha256sum -- scripts/kernel/tenant/{launcher.sh,launcher.sha256} | sha256sum) ||
@@ -53,13 +53,20 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != 611f4149664e658ea90e00212c6d8aa0736e7983b5c1ca0df23c7d41344e27bd ]]; then
+     [[ ${adapters%% *} != fd079f270e5db1f7dfa95aaf4d46c5ee568c45687044a5ee346b6da7a00cdb9a ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
   # Avoid invoking the proof checker for manifests we already reject.
   bash "$src/check-model.sh" --preflight
 )
 check_inputs
+# The SHA authenticates the executable we run. Also require that the
+# reviewed bootstrap inputs (in particular the literal operation terms
+# just proved by the work gate) reproduce that executable byte for byte.
+./form --rebuild "$d/from-source" >/dev/null
+cmp -s -- "$d/from-source" form || {
+  echo 'Form Kernel: compiler differs from checked bootstrap source' >&2; exit 1
+}
 echo 'form: OK'
 check_bytes() {
   bash "$src/machine/check.sh" "$root/form" "$@"

@@ -313,15 +313,19 @@ def architecture_cases(tmp):
     peer_hash = digest(f'C\0{peer}\0Words\0' + (tmp/'Words.form').read_text() + '\0')
     sized = strict + 'law other : forall (a b : W64), WSame a a\n'
     sized += results.replace(start, f'module C {peer_hash}\n').replace('pick', 'fetch')
-    sized = sized.replace('WSame a', 'WSame' + ' ' * (136 * 1024 - len(sized)) + ' a')
-    assert len(sized) == 136 * 1024
-    pin = '2:' + digest(sized) + ' A C'
-    case(words, sized, '--proof-frame', pin=pin)
-    # Without an explicit pin, lowering must seal the same complete profile
-    # before rechecking its peers and emitting the work report.
-    case(words, sized, '--assembly')
+    # Keep the former boundary as a valid case alongside the current cap.
+    limit = 192 * 1024
+    template = sized
+    for size in (136 * 1024, limit):
+        sized = template.replace('WSame a', 'WSame' + ' ' * (size - len(template)) + ' a', 1)
+        assert len(sized.encode()) == size
+        pin = '2:' + digest(sized) + ' A C'
+        case(words, sized, '--proof-frame', pin=pin)
+        # Implicit sealing must cover the same complete profile.
+        case(words, sized, '--assembly')
     case(words, sized, '--proof-frame', pin='2:' + digest(strict) + ' A C', reject=True)
-    over = sized.replace('WSame ', 'WSame  ')
+    over = sized.replace('WSame ', 'WSame  ', 1)
+    assert len(over.encode()) == limit + 1
     case(words, over, '--proof-frame', pin='2:' + digest(over) + ' A C', reject=True)
     case(words, over, '--assembly', reject=True)
     case(words, strict)

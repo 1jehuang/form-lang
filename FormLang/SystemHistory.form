@@ -1,0 +1,73 @@
+import SystemAccount
+
+def shFinal : SpHistory -> SpConfig := spFold SpConfig (fun (c : SpConfig) => c)
+  (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => d)
+
+def shSplice (h z : SpHistory) : SpHistory :=
+  spFold SpHistory (fun (c : SpConfig) => z) spMore h
+
+# spTotal accrues the head cost after the tail.
+theorem shPrice (f : SdPrice) (z : SpHistory) : forall (h : SpHistory),
+    Eq Nat (spTotal f (shSplice h z)) (add (spTotal f z) (spTotal f h)) :=
+  let v := spTotal f z;
+  sdHistInd (fun (h : SpHistory) => Eq Nat (spTotal f (shSplice h z)) (add v (spTotal f h)))
+    (fun (c : SpConfig) => eq_refl v)
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory)
+      (ih : Eq Nat (spTotal f (shSplice h z)) (add v (spTotal f h))) =>
+      add_assoc v (spTotal f h) (f t k)
+        (Eq Nat (add (spTotal f (shSplice h z)) (f t k)))
+        (@eq_congr Nat Nat (spTotal f (shSplice h z)) (add v (spTotal f h))
+          (fun (x : Nat) => add x (f t k)) ih))
+
+def shResume (s : SpStep) (m : Nat) (h : SpHistory) : SpHistory :=
+  shSplice h (spRun s m (shFinal h))
+
+# Induct on the prefix budget n. Idle leaves the same terminal configuration.
+theorem shSplit (s : SpStep) (m : Nat) : forall (n : Nat) (c : SpConfig),
+    Eq SpHistory (shResume s m (spRun s n c)) (spRun s (add m n) c) :=
+  let P := fun (n : Nat) (c : SpConfig) =>
+    Eq SpHistory (shResume s m (spRun s n c)) (spRun s (add m n) c);
+  natInd (fun (n : Nat) => forall (c : SpConfig), P n c)
+    (fun (c : SpConfig) => eq_refl (spRun s m c))
+    (fun (n : Nat) (ih : forall (d : SpConfig), P n d) (c : SpConfig) =>
+      spTickInd (fun (x : SpTick) => Eq SpTick x (s c) ->
+        Eq SpHistory (shResume s m (spExtend s n c x)) (spExtend s (add m n) c x))
+        (fun (e : spTerminal s c) => spStable s c e m)
+        (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig)
+          (e : Eq SpTick (spEdge b t a k d) (s c)) =>
+          @eq_congr SpHistory SpHistory (shResume s m (spRun s n d)) (spRun s (add m n) d)
+            (spMore c b t a k) (ih d)) (s c) (eq_refl (s c)))
+
+# Both chunks are observations. Their splice equals the uninterrupted machine run.
+def ShExact (whole h z : SpHistory) : Prop :=
+  And (Eq SpHistory (shSplice h z) whole)
+    (forall (f : SdPrice), Eq Nat (spTotal f whole) (add (spTotal f h) (spTotal f z)))
+
+theorem shExact (whole h z : SpHistory) (e : Eq SpHistory (shSplice h z) whole) :
+    ShExact whole h z :=
+  @and_intro (Eq SpHistory (shSplice h z) whole)
+    (forall (f : SdPrice), Eq Nat (spTotal f whole) (add (spTotal f h) (spTotal f z))) e
+    (fun (f : SdPrice) => e (fun (w : SpHistory) =>
+      Eq Nat (spTotal f w) (add (spTotal f h) (spTotal f z)))
+      (add_comm (spTotal f z) (spTotal f h) (Eq Nat (spTotal f (shSplice h z))) (shPrice f z h)))
+
+def ShContinuous (b : Nat) (l : SiImage) : Prop :=
+  forall (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+      (n m : Nat) (c : SpConfig),
+    let r := sqReport b l p raw irq env;
+    let h := spRun r n c;
+    ShExact (spRun (siMachine b l p raw irq env) (add n m) c) h (spRun r m (shFinal h))
+
+theorem shFrom (b : Nat) (l : SiImage) (seen : SiObserved b l) : ShContinuous b l :=
+  fun (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+      (n m : Nat) (c : SpConfig) =>
+    let s := siMachine b l p raw irq env;
+    let r := sqReport b l p raw irq env;
+    let w := spRun s (add n m) c;
+    let h := spRun r n c;
+    let obs := seen p raw irq env;
+    obs m (shFinal h) (ShExact w h) (
+      obs n c (fun (x : SpHistory) => ShExact w x (spRun s m (shFinal x)))
+        (shExact w (spRun s n c) (spRun s m (shFinal (spRun s n c)))
+          (add_comm m n (fun (i : Nat) => Eq SpHistory (shResume s m (spRun s n c)) (spRun s i c))
+            (shSplit s m n c))))

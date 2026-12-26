@@ -19,6 +19,8 @@ def main(abi, checker):
         scripts.mkdir(parents=True)
         (root / 'FormLang').symlink_to(ROOT / 'FormLang')
         (root / 'form').symlink_to(checker.resolve())
+        (root / 'bootstrap').mkdir()
+        (root / 'bootstrap/host.txt').symlink_to(ROOT / 'bootstrap/host.txt')
         gate = scripts / 'check-linux-events.sh'
         adapter = scripts / 'LinuxEvents.awk'
         sites = scripts / 'LinuxSites.awk'
@@ -27,6 +29,7 @@ def main(abi, checker):
             shutil.copy(HERE / path.name, path)
         for source in [*HERE.glob('*.form'), HERE / 'machine', HERE / 'check-image.sh',
                        HERE / 'tenant', HERE / 'check-work.sh', HERE / 'check-effects.sh',
+                       HERE / 'recipes', HERE / 'check-recipes.sh',
                        *HERE.glob('*.awk')]:
             target = scripts / source.name
             if not target.exists():
@@ -39,8 +42,8 @@ def main(abi, checker):
             file = {LAUNCHER: 'form-kernel', 'Seal,PeerSites': 'seal',
                     'Pack,ImageSource': 'pack'}.get(names, names)
             args.extend([abi / file, names])
-        if len(args) != 78:
-            raise ValueError('expected all 39 host images')
+        if len(args) != 84 or len(set(args[1::2])) != 42:
+            raise ValueError('expected all 42 distinct host images')
 
         def run(label, inputs, accept=False, diagnostic=None):
             start = time.monotonic()
@@ -105,6 +108,9 @@ def main(abi, checker):
         mutate('operand', sites, 'code,t,arg,', 'code,t,(arg=="-" ? "abcdef" : arg),', 'operands:')
         mutate('split', rows, 'limit[i],', '(i==1 ? address[i]+2 : limit[i]),',
                'LinuxSites: split instruction')
+        # Separating the result save from its call leaves the same bytes,
+        # but a free-standing writeback is not a valid source statement.
+        mutate('detached capture', rows, 'offset--', 'offset+=0', 'recipe: no derivation for m')
         mutate('gap', sites, 'print a,"-",', 'if (++rawSeen>1) print a,"-",',
                'check-model: unmapped text byte')
         adapter.write_text(pristine.replace('p+=8', 'p+=4'))

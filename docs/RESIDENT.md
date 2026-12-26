@@ -146,7 +146,7 @@ libraries are guest inputs. The generated files disappear on exit.
 The [builder](../scripts/kernel/Build.form) passes `--architecture` a `2:`-prefixed SHA-256 of
 [Architecture.form](../scripts/kernel/Architecture.form) and the **same
 ordered list of modules it links** to one `--assembly-set` invocation
-rooted at `Entry.form`. The guest profile names **114 modules and 832 law
+rooted at `Entry.form`. The guest profile names **114 modules and 860 law
 requirements**. The [launcher stage](../scripts/kernel/tenant/launcher.sh)
 uses a separate `--assembly-set` rooted at `RunHost.form` with the v2
 [BanksProfile](../scripts/kernel/tenant/BanksProfile.form) inventory of
@@ -197,8 +197,8 @@ frequency or arguments. The strict v2 profile also requires:
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
 
-The guest profile requires **4,401 witnesses**: 1,936 effect bounds for
-968 procedures, 958 entry plans, 665 cut plans, 832 laws and ten result
+The guest profile requires **4,541 witnesses**: 1,998 effect bounds for
+999 procedures, 989 entry plans, 684 cut plans, 860 laws and ten result
 equations. Generated packing definitions are not additional witnesses.
 To count profile records with these weights, run this from the repository
 root. This does not check proofs. Form must still check each linked module.
@@ -353,16 +353,23 @@ The publisher takes the work report from the actual assembly run. The
 commands above regenerate it independently. `check-model.sh ELF WORK`
 still checks the image without saving a map. An optional new map path
 must share the temporary filesystem. Add a fourth, nonexistent directory
-path to retain generated proof sources. `check-work.sh ELF WORK` alone
+path to retain generated proof sources, the page list and the ordered
+check list (`units`). To replay the latter, run `./form --check DIR/FILE` for
+each listed file. `check-work.sh ELF WORK` alone
 checks ordinary rows and summaries, not raw tapes or the linked model.
 
 [Linked work evidence](MACHINE-PROOFS.md#linked-work-evidence) includes raw
 sites and ordered effects even where no numeric returning summary exists.
-`imBytes` and `imLink` check chunk text, `imRun` relates model histories and
-`imAccount` transfers accounting to those prefixes. Settlement requires no
-unresolved cuts. Replay trusts the byte and layout adapters and does not
-replace source admission, establish raw hardware semantics or bound VM exits,
-I/O latency or cycles. Ordinary summaries do not bound user programs,
+For each page, `imMatch` checks the source operation sequence and `imBytes`
+checks the bytes. `imProduce` builds the page from the operations and
+operand fields computed from the linked plan, with opaque bytes only for
+raw sites. `imDirect` interprets that sequence rather than fetching
+operations from the encoded image. `imPort` adds the measured site and
+byte counts for each group of pages. `imWhole0` composes the groups in
+order, using one parameter per group on large images. Settlement of a
+dependency bill requires no unresolved cuts. Replay trusts the byte and
+layout adapters. It does not replace source admission, establish raw
+hardware semantics or bound VM exits, I/O latency or cycles. Ordinary summaries do not bound user programs,
 asynchronous entries or raw interfaces.
 
 ### Verify the linked supervisor

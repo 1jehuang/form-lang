@@ -1,0 +1,55 @@
+import SystemLayout
+
+def SjPage (im : SeImage) (plan : LrOps) (text : NList) : Prop :=
+  And (Eq LrOps (lrRead im) plan) (Eq NList (seText im) text)
+
+theorem sjPage (im : SeImage) (plan : LrOps) (text : NList)
+    (ok : Eq LrOps (lrRead im) plan) (bytes : Eq NList (seText im) text) : SjPage im plan text :=
+  and_intro ok bytes
+
+def sjConcat (p q : LrOps) : LrOps := lrOpsRec (fun (r : LrOps) => LrOps) q
+  (fun (o : SoOp) (r t : LrOps) => lrNext o t)
+  (fun (k : MeTag) (r t : LrOps) => lrRaw k t) p
+
+def SjRead (j i : SeImage) : Prop := Eq LrOps (lrRead (seAppend i j)) (sjConcat (lrRead i) (lrRead j))
+theorem sjRead (j : SeImage) : forall (i : SeImage), SjRead j i :=
+  seInd (SjRead j) (refl LrOps (lrRead j))
+    (fun (s : SeSite) (i : SeImage) (ih : SjRead j i) =>
+      let push := fun (f : LrOps -> LrOps) => congr LrOps LrOps f (lrRead (seAppend i j)) (sjConcat (lrRead i) (lrRead j)) ih;
+      seSiteInd (fun (z : SeSite) => SjRead j (sePush z i))
+        (fun (o : SoOp) (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList) => push (lrNext o))
+        (fun (t : MeTag) (a : NList) => push (lrRaw t)) s)
+
+theorem sjPlan (i : SeImage) (p : LrOps) (a : NList) (x : SjPage i p a) : Eq LrOps (lrRead i) p :=
+  x (Eq LrOps (lrRead i) p) (fun (h : Eq LrOps (lrRead i) p) (e : Eq NList (seText i) a) => h)
+theorem sjBytes (i : SeImage) (p : LrOps) (a : NList) (x : SjPage i p a) : Eq NList (seText i) a :=
+  x (Eq NList (seText i) a) (fun (h : Eq LrOps (lrRead i) p) (e : Eq NList (seText i) a) => e)
+
+theorem sjJoin (i j : SeImage) (p q : LrOps) (a b : NList) (x : SjPage i p a) (y : SjPage j q b) :
+    SjPage (seAppend i j) (sjConcat p q) (siJoin a b) :=
+  sjPage (seAppend i j) (sjConcat p q) (siJoin a b)
+    (sjPlan i p a x (fun (r : LrOps) => Eq LrOps (lrRead (seAppend i j)) (sjConcat r q))
+      (sjPlan j q b y (fun (r : LrOps) => Eq LrOps (lrRead (seAppend i j)) (sjConcat (lrRead i) r)) (sjRead j i)))
+    (sjBytes i p a x (fun (r : NList) => Eq NList (seText (seAppend i j)) (siJoin r b))
+      (sjBytes j q b y (fun (r : NList) => Eq NList (seText (seAppend i j)) (siJoin (seText i) r)) (seTextAppend i j)))
+
+theorem sjRebuild (i : SeImage) (p : LrOps) (a : NList) (x : SjPage i p a) :
+    Eq SeImage (lrLoad p (lrLayout i)) i := lrCompile i p (sjPlan i p a x)
+
+# Resolve once on the complete image, never at page-local addresses.
+theorem sjLink (i : SeImage) (p : LrOps) (a : NList) (x : SjPage i p a) (b : Nat) :
+    Eq NList (siText (seLink b (lrLoad p (lrLayout i)))) a :=
+  sjBytes i p a x (fun (r : NList) => Eq NList (siText (seLink b (lrLoad p (lrLayout i)))) r)
+    (sjRebuild i p a x (fun (z : SeImage) => Eq NList (siText (seLink b (lrLoad p (lrLayout i)))) (seText z))
+      (seLinkedText b (lrLoad p (lrLayout i))))
+
+theorem sjObserved (i : SeImage) (p : LrOps) (a : NList) (x : SjPage i p a) (b : Nat)
+    (permit : SxPermit) (raw : SpEval) (interrupt : SpConfig -> Bit) (env : SpEnv) (n : Nat) (c : SpConfig) :
+    Eq SpHistory (spRun (siMachine b (seLink b (lrLoad p (lrLayout i))) permit raw interrupt env) n c)
+      (spRun (spMachine (sxReport (siCode (seLink b i)))
+        (sxEval (siCode (seLink b i)) (siIp b (seLink b i)) permit (siRaw raw)) interrupt env) n c) :=
+  sjRebuild i p a x (fun (z : SeImage) =>
+    Eq SpHistory (spRun (siMachine b (seLink b (lrLoad p (lrLayout i))) permit raw interrupt env) n c)
+      (spRun (spMachine (sxReport (siCode (seLink b z)))
+        (sxEval (siCode (seLink b z)) (siIp b (seLink b z)) permit (siRaw raw)) interrupt env) n c))
+    (seObserved b (lrLoad p (lrLayout i)) permit raw interrupt env n c)

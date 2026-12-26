@@ -1,0 +1,222 @@
+import SystemAccount
+import SystemExecFrame
+
+def szspstateInd : forall (C : SpState -> Prop), (forall (x0 : SpMap) (x1 : SpMap) (x2 : SpMap), C (spstate x0 x1 x2)) -> forall (x : SpState), C x := %rec
+def szspinsInd : forall (C : SpIns -> Prop), (forall (x0 : MeTag) (x1 : NList), C (spins x0 x1)) -> forall (x : SpIns), C x := %rec
+def szspresultInd : forall (C : SpResult -> Prop), (forall (x0 : SpState) (x1 : Nat) (x2 : Nat) (x3 : Bit) (x4 : Bit) (x5 : Bit), C (spresult x0 x1 x2 x3 x4 x5)) -> forall (x : SpResult), C x := %rec
+def szmeInd : forall (C : MeTag -> Prop),
+  C me_i ->
+  C me_r ->
+  C me_w ->
+  C me_1 ->
+  C me_2 ->
+  C me_4 ->
+  C me_8 ->
+  C me_a ->
+  C me_b ->
+  C me_d ->
+  C me_h ->
+  C me_c ->
+  C me_t ->
+  C me_p ->
+  C me_l ->
+  C me_s ->
+  C me_j ->
+  C me_q ->
+  C me_v ->
+  C me_e ->
+  C me_o ->
+  C me_P ->
+  C me_m ->
+  C me_u ->
+  C me_D ->
+  C me_T ->
+  C me_F ->
+  C me_G ->
+  C me_Y ->
+  C me_M ->
+  C me_B ->
+  C me_Q ->
+  C me_R ->
+  C me_O ->
+  C me_I ->
+  C me_U ->
+  C me_V ->
+  C me_x ->
+  C me_X ->
+  C me_H ->
+  C me_Z ->
+  C me_L ->
+  C me_A ->
+  C me_K ->
+  C me_J ->
+  C me_S ->
+  C me_N ->
+  C me_W ->
+  C me_f ->
+  C me_g ->
+  C me_y ->
+  C me_z ->
+  C me_n ->
+  C me_C ->
+  C me_E ->
+  C me_k ->
+  C me_3 ->
+  C me_5 ->
+  forall (t : MeTag), C t := %rec
+
+def szByte (j : Nat) : SpConfig -> Nat := spconfigRec (fun (c : SpConfig) => Nat)
+  (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) => sfRam s j)
+
+theorem szControl (P : SpConfig -> Prop) (next jump call ret branch halt trap : SpConfig)
+    (hn : P next) (hj : P jump) (hc : P call) (hr : P ret) (hb : P branch) (hh : P halt) (ht : P trap) :
+    forall (t : MeTag), P (spControl next jump call ret branch halt trap t) :=
+  szmeInd (fun (t : MeTag) => P (spControl next jump call ret branch halt trap t))
+    hn hn hn hn hn hn hn hn hn hn hn
+    hc hr hn hn hn hj hb hn hn
+    hn hn hn hn hn hn hn hn hn hn hn hn hn hn
+    hn hn hn hj hj hh ht hj hc hn hj hn hn hn
+    hn hn hn hn hn
+    hn hn hj
+    hn hn
+
+theorem szPick (A : Type) (P : A -> Prop) (x y : A) (hx : P x) (hy : P y) :
+    forall (b : Bit), P (pick A b x y) := bitInd (fun (b : Bit) => P (pick A b x y)) hx hy
+
+theorem szAdvance (pc : Nat) (stack : NList) (s : SpState) (d : Nat) (take fault retry : Bit) (t : MeTag) (j : Nat) :
+    Eq Nat (szByte j (spAdvance pc stack s d take fault retry t)) (sfRam s j) :=
+  let P := fun (c : SpConfig) => Eq Nat (szByte j c) (sfRam s j);
+  let z := eq_refl (sfRam s j);
+  let ret := listRec (fun (l : NList) => SpConfig) (spconfig pc nil s yes no)
+    (fun (h : Nat) (l : NList) (r : SpConfig) => spconfig h l s no no);
+  let a := spconfig (succ pc) stack s no no;
+  let b := spconfig d stack s no no;
+  let c := spconfig d (cons (succ pc) stack) s no no;
+  let e := spconfig (pick Nat take d (succ pc)) stack s no no;
+  let f := spconfig pc stack s yes no;
+  let g := spconfig pc stack s yes yes;
+  let u := spconfig pc stack s no no;
+  let v := spControl a b c (ret stack) e f g t;
+  szPick SpConfig P g (pick SpConfig retry u v) z
+    (szPick SpConfig P u v z (szControl P a b c (ret stack) e f g z z z
+      (siListInd (fun (l : NList) => P (ret l)) z (fun (h : Nat) (l : NList) (ih : P (ret l)) => z) stack)
+      z z z t) retry) fault
+
+def SzPermit (j : Nat) (p : SxPermit) : Prop := forall (c : SpConfig) (a : Nat) (t : MeTag) (k : Nat),
+  Same (sxAllows p c a t k) yes -> SrOutside j a (meWrite t k)
+
+def SzRaw (j : Nat) (raw : SpEval) : Prop := forall (c : SpConfig) (t : MeTag) (b : Nat) (a : NList),
+  Eq Nat (sfAfter (raw c t (cons b a)) j) (szByte j c)
+
+theorem szOn (j : Nat) (p : SxPermit) (safe : SzPermit j p) (ip : SpMap) (c : SpConfig)
+    (pc : Nat) (stack : NList) (r m w : SpMap) (x k : Nat) (a : SxAction) :
+    Eq Nat (sfAfter (sxOn p ip c pc stack (spstate r m w) x k a) j) (m j) :=
+  let result := sxOn p ip c pc stack (spstate r m w) x k a;
+  let allowed := sxAllows p c (sfBase a x r) (sxTag a) k;
+  bitInd (fun (b : Bit) => Same allowed b -> Eq Nat (sfAfter result j) (m j))
+    (fun (h : Same allowed yes) => sxOn_frame p ip c pc stack r m w x k j a (safe c (sfBase a x r) (sxTag a) k h))
+    (fun (h : Same allowed no) => sxOn_denied p ip c pc stack r m w x k a h
+      (fun (u : SpResult) => Eq Nat (sfAfter result j) (sfAfter u j)) (eq_refl (sfAfter result j)))
+    allowed (fun (P : Bit -> Prop) (h : P allowed) => h)
+
+theorem szEval (j : Nat) (p : SxPermit) (safe : SzPermit j p) (ip : SpMap) (code : SxCode)
+    (raw : SpEval) (hr : SzRaw j raw) (pc : Nat) (stack : NList) (stop bad : Bit) : forall (s : SpState),
+    Eq Nat (sfAfter (sxEval code ip p (siRaw raw) (spconfig pc stack s stop bad) me_i nil) j) (sfRam s j) :=
+  let cfg := fun (s : SpState) => spconfig pc stack s stop bad;
+  szspstateInd (fun (s : SpState) => Eq Nat (sfAfter (sxEval code ip p (siRaw raw) (cfg s) me_i nil) j) (sfRam s j))
+    (fun (r m w : SpMap) =>
+      let s := spstate r m w;
+      let c := cfg s;
+      let run := sxSiteRec (fun (site : SxSite) => SpResult)
+        (fun (op : SoOp) (x k : Nat) (a : NList) => sxOn p ip c pc stack s x k (sxDispatch op)) (siRaw raw c);
+      let ok := fun (z : SpResult) => Eq Nat (sfAfter z j) (m j);
+      sxSiteInd (fun (site : SxSite) => ok (run site))
+        (fun (op : SoOp) (x k : Nat) (a : NList) => szOn j p safe ip c pc stack r m w x k (sxDispatch op))
+        (fun (t : MeTag) => siListInd (fun (a : NList) => ok (siRaw raw c t a)) (eq_refl (m j))
+          (fun (b : Nat) (a : NList) (ih : ok (siRaw raw c t a)) => hr c t b a)) (code pc))
+
+def szNext (c : SpConfig) : SpTick -> SpConfig := spTickRec (fun (u : SpTick) => SpConfig) c
+  (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => d)
+def SzFrame (j : Nat) (c : SpConfig) (u : SpTick) : Prop := Eq Nat (szByte j (szNext c u)) (szByte j c)
+def SzIrq (j : Nat) (irq : SpConfig -> Bit) (env : SpEnv) : Prop :=
+  forall (c : SpConfig), Same (irq c) yes -> SzFrame j c (env c)
+
+def szAsync : SpTick -> SpTick := spTickRec (fun (u : SpTick) => SpTick) spIdle
+  (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => spEdge yes t a k d)
+theorem szInterrupt (j : Nat) (c : SpConfig) (u v : SpTick) (hv : SzFrame j c v) :
+    forall (q : Bit), (Same q yes -> SzFrame j c u) -> SzFrame j c (pick SpTick q (szAsync u) v) :=
+  let P := SzFrame j c;
+  let M := fun (x : SpTick) => P x -> P (szAsync x);
+  bitInd (fun (q : Bit) => (Same q yes -> P u) -> P (pick SpTick q (szAsync u) v))
+    (fun (h : Same yes yes -> P u) => spTickInd M (fun (z : P spIdle) => z)
+      (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) (z : P (spEdge b t a k d)) => z)
+      u (h (fun (Q : Bit -> Prop) (z : Q yes) => z)))
+    (fun (h : Same no yes -> P u) => hv)
+
+def szSync (pc : Nat) (stack : NList) (z : SpResult) : SpIns -> SpTick :=
+  spinsRec (fun (i : SpIns) => SpTick) (fun (t : MeTag) (a : NList) =>
+    spresultRec (fun (x : SpResult) => SpTick)
+      (fun (s : SpState) (k d : Nat) (b f r : Bit) => spEdge no t a k (spAdvance pc stack s d b f r t)) z)
+
+theorem szSyncFrame (j : Nat) (c : SpConfig) (pc : Nat) (stack : NList) : forall (i : SpIns) (z : SpResult),
+    Eq Nat (sfAfter z j) (szByte j c) -> SzFrame j c (szSync pc stack z i) :=
+  let M := fun (i : SpIns) (z : SpResult) => Eq Nat (sfAfter z j) (szByte j c) -> SzFrame j c (szSync pc stack z i);
+  szspinsInd (fun (i : SpIns) => forall (z : SpResult), M i z)
+    (fun (t : MeTag) (a : NList) => szspresultInd (M (spins t a))
+      (fun (s : SpState) (k d : Nat) (b f r : Bit) (h : Eq Nat (sfRam s j) (szByte j c)) =>
+        h (fun (v : Nat) => Eq Nat (szByte j (spAdvance pc stack s d b f r t)) v) (szAdvance pc stack s d b f r t j)))
+
+theorem szStep (j : Nat) (p : SxPermit) (safe : SzPermit j p) (ip : SpMap) (code : SxCode)
+    (raw : SpEval) (hr : SzRaw j raw) (irq : SpConfig -> Bit) (env : SpEnv) (hi : SzIrq j irq env) :
+    forall (c : SpConfig), SzFrame j c (sxMachine code ip p (siRaw raw) irq env c) :=
+  let step := sxMachine code ip p (siRaw raw) irq env;
+  sxConfigInd (fun (c : SpConfig) => SzFrame j c (step c))
+    (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+      let c := spconfig pc stack s stop bad;
+      let z := sxEval code ip p (siRaw raw) c me_i nil;
+      let i := sxFetch code pc;
+      let v := szSync pc stack z i;
+      szPick SpTick (SzFrame j c) spIdle (pick SpTick (irq c) (szAsync (env c)) v) (eq_refl (szByte j c))
+        (szInterrupt j c (env c) v (szSyncFrame j c pc stack i z (szEval j p safe ip code raw hr pc stack stop bad s))
+          (irq c) (hi c)) stop)
+
+def SzKeeps (j : Nat) (c : SpConfig) (h : SpHistory) : Prop :=
+  Eq Nat (spaceFinal (szByte j) h) (szByte j c)
+
+theorem szRun (j : Nat) (step : SpStep) (safe : forall (c : SpConfig), SzFrame j c (step c)) :
+    forall (n : Nat) (c : SpConfig), SzKeeps j c (spRun step n c) :=
+  let P := fun (n : Nat) => forall (c : SpConfig), SzKeeps j c (spRun step n c);
+  natInd P (fun (c : SpConfig) => eq_refl (szByte j c))
+    (fun (n : Nat) (ih : P n) (c : SpConfig) =>
+      let tail := spTickRec (fun (u : SpTick) => SpHistory) (spEnd c)
+        (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => spMore c b t a k (spRun step n d));
+      spTickInd (fun (u : SpTick) => SzFrame j c u -> SzKeeps j c (tail u))
+        (fun (h : SzFrame j c spIdle) => h)
+        (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) (h : Eq Nat (szByte j d) (szByte j c)) =>
+          @eq_trans Nat (spaceFinal (szByte j) (spRun step n d)) (szByte j d) (szByte j c) (ih d) h)
+        (step c) (safe c))
+
+theorem szLinked (b : Nat) (l : SiImage) (j : Nat) (p : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) (hp : SzPermit j p) (hr : SzRaw j raw) (hi : SzIrq j irq env) :
+    forall (n : Nat) (c : SpConfig), SzKeeps j c (spRun (siMachine b l p raw irq env) n c) :=
+  szRun j (siMachine b l p raw irq env) (szStep j p hp (siIp b l) (siCode l) raw hr irq env hi)
+
+def SzProtected (b : Nat) (l : SiImage) : Prop :=
+  forall (j : Nat) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv),
+    SzPermit j p -> SzRaw j raw -> SzIrq j irq env ->
+    forall (n : Nat) (c : SpConfig), SzKeeps j c (spRun (sqReport b l p raw irq env) n c)
+
+theorem szFrom (b : Nat) (l : SiImage) (seen : SiObserved b l) : SzProtected b l :=
+  fun (j : Nat) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+      (hp : SzPermit j p) (hr : SzRaw j raw) (hi : SzIrq j irq env) (n : Nat) (c : SpConfig) =>
+    seen p raw irq env n c (SzKeeps j c) (szLinked b l j p raw irq env hp hr hi n c)
+
+# MOVB %cl,0(%rax) with CL=1 and RAX=0 violates the frame at byte zero.
+def szStart : SpConfig := spconfig zero nil (spstate (upd mem0 one one) mem0 mem0) no no
+def szOverlap : SpHistory := spRun (siMachine zero (siPush (sxOrd so_r zero zero nil) siEnd)
+  (fun (c : SpConfig) (w : Bit) (a n : Nat) => yes)
+  (fun (c : SpConfig) (t : MeTag) (a : NList) => spresult (spstate mem0 mem0 mem0) zero zero no yes no)
+  (fun (c : SpConfig) => no) (fun (c : SpConfig) => spIdle)) one szStart
+
+theorem szChanged : Not (SzKeeps zero szStart szOverlap) :=
+  fun (h : SzKeeps zero szStart szOverlap) => holds_no (h (fun (v : Nat) => Holds (beq v one)) holds_yes)

@@ -1,0 +1,65 @@
+import SystemProtection
+
+# A pair of executions may differ in *every* non-visible byte. No
+# function extensionality: compare only the values at visible addresses.
+# World, registers (including flags), continuation stack and control are
+# public. Nothing here models a cache or a processor cycle.
+def LoView : Type := Nat -> Bit
+def LoMem (v : LoView) (m n : SpMap) : Prop :=
+  forall (j : Nat), Holds (v j) -> Eq Nat (m j) (n j)
+
+def LoState (v : LoView) (s d : SpState) : Prop := forall (P : SpState -> SpState -> Prop),
+  (forall (r m n w : SpMap), LoMem v m n -> P (spstate r m w) (spstate r n w)) -> P s d
+
+def LoCfg (v : LoView) (c d : SpConfig) : Prop := forall (P : SpConfig -> SpConfig -> Prop),
+  (forall (pc : Nat) (stack : NList) (s u : SpState) (stop bad : Bit), LoState v s u ->
+    P (spconfig pc stack s stop bad) (spconfig pc stack u stop bad)) -> P c d
+
+def LoResult (v : LoView) (x y : SpResult) : Prop := forall (P : SpResult -> SpResult -> Prop),
+  (forall (s u : SpState) (k target : Nat) (take fault retry : Bit), LoState v s u ->
+    P (spresult s k target take fault retry) (spresult u k target take fault retry)) -> P x y
+
+def LoTick (v : LoView) (x y : SpTick) : Prop := forall (P : SpTick -> SpTick -> Prop),
+  P spIdle spIdle ->
+  (forall (irq : Bit) (t : MeTag) (a : NList) (k : Nat) (c d : SpConfig), LoCfg v c d ->
+    P (spEdge irq t a k c) (spEdge irq t a k d)) -> P x y
+
+def LoStep (v : LoView) (step : SpStep) : Prop := forall (c d : SpConfig),
+  LoCfg v c d -> LoTick v (step c) (step d)
+
+def LoHistory (v : LoView) (x y : SpHistory) : Prop := forall (P : SpHistory -> SpHistory -> Prop),
+  (forall (c d : SpConfig), LoCfg v c d -> P (spEnd c) (spEnd d)) ->
+  (forall (c d : SpConfig) (irq : Bit) (t : MeTag) (a : NList) (k : Nat) (h g : SpHistory),
+    LoCfg v c d -> P h g -> P (spMore c irq t a k h) (spMore d irq t a k g)) -> P x y
+
+# External obligations. The policy decision must be public. Granted
+# ordinary reads must see only visible bytes. A denial needs no such
+# premise. Integrity (which bytes may be written) is a separate property.
+def LoGate (v : LoView) (p : SxPermit) : Prop := forall (c d : SpConfig), LoCfg v c d ->
+  forall (write : Bit) (a n : Nat), Eq Bit (p c write a n) (p d write a n)
+def LoSpan (v : LoView) (a n : Nat) : Prop := forall (i : Nat), Lt i n -> Holds (v (add a i))
+def LoRead (v : LoView) (p : SxPermit) : Prop := forall (c : SpConfig) (a n : Nat),
+  Holds (p c no a n) -> LoSpan v a n
+def LoRaw (v : LoView) (raw : SpEval) : Prop := forall (c d : SpConfig), LoCfg v c d ->
+  forall (t : MeTag) (b : Nat) (a : NList), LoResult v (raw c t (cons b a)) (raw d t (cons b a))
+def LoIrq (v : LoView) (irq : SpConfig -> Bit) (env : SpEnv) : Prop :=
+  forall (c d : SpConfig), LoCfg v c d -> And (Eq Bit (irq c) (irq d))
+    (Holds (irq c) -> LoTick v (env c) (env d))
+
+theorem loState (v : LoView) (r m n w : SpMap) (h : LoMem v m n) : LoState v (spstate r m w) (spstate r n w) :=
+  fun (P : SpState -> SpState -> Prop) (f : forall (r m n w : SpMap), LoMem v m n -> P (spstate r m w) (spstate r n w)) => f r m n w h
+
+theorem loCfg (v : LoView) (pc : Nat) (stack : NList) (s u : SpState) (stop bad : Bit) (h : LoState v s u) :
+    LoCfg v (spconfig pc stack s stop bad) (spconfig pc stack u stop bad) :=
+  fun (P : SpConfig -> SpConfig -> Prop) (f : forall (pc : Nat) (stack : NList) (s u : SpState) (stop bad : Bit),
+    LoState v s u -> P (spconfig pc stack s stop bad) (spconfig pc stack u stop bad)) => f pc stack s u stop bad h
+
+theorem loResult (v : LoView) (s u : SpState) (k target : Nat) (take fault retry : Bit) (h : LoState v s u) :
+    LoResult v (spresult s k target take fault retry) (spresult u k target take fault retry) :=
+  fun (P : SpResult -> SpResult -> Prop) (f : forall (s u : SpState) (k target : Nat) (take fault retry : Bit),
+    LoState v s u -> P (spresult s k target take fault retry) (spresult u k target take fault retry)) => f s u k target take fault retry h
+
+theorem loEdge (v : LoView) (irq : Bit) (t : MeTag) (a : NList) (k : Nat) (c d : SpConfig) (h : LoCfg v c d) :
+    LoTick v (spEdge irq t a k c) (spEdge irq t a k d) :=
+  fun (P : SpTick -> SpTick -> Prop) (idle : P spIdle spIdle) (f : forall (irq : Bit) (t : MeTag) (a : NList) (k : Nat)
+    (c d : SpConfig), LoCfg v c d -> P (spEdge irq t a k c) (spEdge irq t a k d)) => f irq t a k c d h

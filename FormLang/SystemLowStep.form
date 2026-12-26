@@ -1,0 +1,79 @@
+import SystemLowControl
+import SystemLowAction
+
+# Ordinary and raw cases are disjoint. A fetch outside the image is an
+# empty boundary: it traps in the checked model without calling raw.
+theorem loEval (v : LoView) (code : SxCode) (ip : SpMap) (p : SxPermit) (raw : SpEval)
+    (gate : LoGate v p) (read : LoRead v p) (external : LoRaw v raw)
+    (c d : SpConfig) (rel : LoCfg v c d) (t : MeTag) (a : NList) :
+    LoResult v (sxEval code ip p (siRaw raw) c t a) (sxEval code ip p (siRaw raw) d t a) :=
+  let ev := sxEval code ip p (siRaw raw);
+  rel (fun (i j : SpConfig) => LoResult v (ev i t a) (ev j t a))
+    (fun (pc : Nat) (stack : NList) (s u : SpState) (stop bad : Bit) (same : LoState v s u) =>
+      let x := spconfig pc stack s stop bad;
+      let y := spconfig pc stack u stop bad;
+      let h := loCfg v pc stack s u stop bad same;
+      let act := fun (z : SpConfig) (i : SxSite) => sxEval (fun (j : Nat) => i) ip p (siRaw raw) z t a;
+      sxSiteInd (fun (i : SxSite) => LoResult v (act x i) (act y i))
+        (fun (o : SoOp) (arg k : Nat) (bytes : NList) =>
+          loOn v p gate read ip x y h pc stack s u same arg k (sxDispatch o))
+        (fun (tag : MeTag) =>
+          let P := fun (bytes : NList) => LoResult v (siRaw raw x tag bytes) (siRaw raw y tag bytes);
+          siListInd P (loResult v s u zero zero no yes no same)
+            (fun (b : Nat) (tail : NList) (ih : P tail) => external x y h tag b tail)) (code pc))
+
+theorem loIdle (v : LoView) : LoTick v spIdle spIdle :=
+  fun (P : SpTick -> SpTick -> Prop) (idle : P spIdle spIdle)
+    (edge : forall (irq : Bit) (t : MeTag) (a : NList) (k : Nat) (c d : SpConfig), LoCfg v c d ->
+      P (spEdge irq t a k c) (spEdge irq t a k d)) => idle
+
+def loAsync : SpTick -> SpTick := spTickRec (fun (z : SpTick) => SpTick) spIdle
+  (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => spEdge yes t a k d)
+
+theorem loInterrupt (v : LoView) (x y : SpTick) (ok : LoTick v x y) : LoTick v (loAsync x) (loAsync y) :=
+  ok (fun (i j : SpTick) => LoTick v (loAsync i) (loAsync j)) (loIdle v)
+    (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) => loEdge v yes t a k)
+
+def loSync (pc : Nat) (stack : NList) (t : MeTag) (a : NList) : SpResult -> SpTick :=
+  spresultRec (fun (z : SpResult) => SpTick)
+    (fun (s : SpState) (k target : Nat) (taken fault retry : Bit) =>
+      spEdge no t a k (spAdvance pc stack s target taken fault retry t))
+
+theorem loSyncSame (v : LoView) (pc : Nat) (stack : NList) (t : MeTag) (a : NList)
+    (x y : SpResult) (rel : LoResult v x y) : LoTick v (loSync pc stack t a x) (loSync pc stack t a y) :=
+  let finish := loSync pc stack t a;
+  rel (fun (i j : SpResult) => LoTick v (finish i) (finish j))
+    (fun (s u : SpState) (k target : Nat) (take fault retry : Bit) (same : LoState v s u) =>
+      let next := fun (z : SpState) => spAdvance pc stack z target take fault retry t;
+      loEdge v no t a k (next s) (next u) (loAdvance v pc stack s u target take fault retry t same))
+
+def loExec (pc : Nat) (stack : NList) (ev : SpEval) (c : SpConfig) : SpIns -> SpTick :=
+  spinsRec (fun (i : SpIns) => SpTick) (fun (t : MeTag) (a : NList) => loSync pc stack t a (ev c t a))
+
+theorem loStep (v : LoView) (b : Nat) (l : SiImage) (p : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) (gate : LoGate v p) (read : LoRead v p)
+    (external : LoRaw v raw) (interrupt : LoIrq v irq env) : LoStep v (siMachine b l p raw irq env) :=
+  let code := siCode l;
+  let ip := siIp b l;
+  let ev := sxEval code ip p (siRaw raw);
+  let step := siMachine b l p raw irq env;
+  fun (c d : SpConfig) (rel : LoCfg v c d) =>
+    rel (fun (i j : SpConfig) => LoTick v (step i) (step j))
+      (fun (pc : Nat) (stack : NList) (s u : SpState) (stop bad : Bit) (same : LoState v s u) =>
+        let x := spconfig pc stack s stop bad;
+        let y := spconfig pc stack u stop bad;
+        let h := loCfg v pc stack s u stop bad same;
+        let run := loExec pc stack ev;
+        let event := sxFetch code pc;
+        let go := fun (z : SpConfig) (q : Bit) => pick SpTick q (loAsync (env z)) (run z event);
+        let active := LoTick v (go x (irq x)) (go y (irq y));
+        bitInd (fun (done : Bit) => LoTick v (pick SpTick done spIdle (go x (irq x))) (pick SpTick done spIdle (go y (irq y))))
+          (loIdle v) (interrupt x y h active (fun (equal : Eq Bit (irq x) (irq y))
+            (intr : Holds (irq x) -> LoTick v (env x) (env y)) =>
+            equal (fun (q : Bit) => LoTick v (go x (irq x)) (go y q))
+              (bit_split (irq x) (fun (q : Bit) => LoTick v (go x q) (go y q))
+                (fun (hit : Holds (irq x)) => loInterrupt v (env x) (env y) (intr hit))
+                (fun (miss : Same (irq x) no) =>
+                  szspinsInd (fun (i : SpIns) => LoTick v (run x i) (run y i))
+                    (fun (t : MeTag) (a : NList) => loSyncSame v pc stack t a (ev x t a) (ev y t a)
+                      (loEval v code ip p raw gate read external x y h t a)) event)))) stop)

@@ -1,0 +1,84 @@
+import SystemJoin
+import SystemRunner
+import SystemHistory
+import SystemLowImage
+
+# Reconstruct executable sites from the instruction terms and the layout
+# of the encoded sites. Insert the fragment BEFORE resolving any address:
+# neither the beginning nor the end of a proof page is a control boundary.
+def sgBuild (i : SeImage) (p : LrOps) : SeImage := lrLoad p (lrLayout i)
+def sgIn (b : Nat) (l i r : SeImage) : SiImage := seLink b (seAppend l (seAppend i r))
+
+# Run the reconstruction on one side, observe the original encoding on
+# the other. Parameterize both by precisely the same incoming state, raw
+# interfaces, access policy, placement, interrupt schedule and environment.
+def SgAgreement (i j : SeImage) : Prop := forall (b : Nat) (l r : SeImage)
+    (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (n : Nat) (c : SpConfig),
+    Eq SpHistory (spRun (siMachine b (sgIn b l i r) permit raw irq env) n c)
+      (spRun (sqReport b (sgIn b l j r) permit raw irq env) n c)
+
+theorem sgAgreement (i j : SeImage) (ok : Eq SeImage i j) : SgAgreement i j :=
+  ok (SgAgreement i) (fun (b : Nat) (l r : SeImage) => siObserved b (sgIn b l i r))
+
+# Direct interpretation: only the layout supplies operands, frames and
+# encodings. Ordinary actions and raw tags come from the supplied tape.
+# Contexts are not assumed to respect procedure or proof-unit boundaries.
+def sgOps (l : SeImage) (p : LrOps) (r : SeImage) : LrOps :=
+  sjConcat (lrRead l) (sjConcat p (lrRead r))
+
+theorem sgContext (i : SeImage) (p : LrOps) (ok : Eq LrOps (lrRead i) p) (l r : SeImage) :
+    Eq LrOps (lrRead (seAppend l (seAppend i r))) (sgOps l p r) :=
+  let view := Eq LrOps (lrRead (seAppend l (seAppend i r)));
+  ok (fun (q : LrOps) => view (sgOps l q r))
+    (sjRead r i (fun (w : LrOps) => view (sjConcat (lrRead l) w)) (sjRead (seAppend i r) l))
+
+def SgDirect (i : SeImage) (p : LrOps) : Prop := forall (b : Nat) (l r : SeImage)
+    (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (n : Nat) (c : SpConfig),
+    let z := sgIn b l i r;
+    Eq SpHistory (spRun (trMachine b z (lrActions (sgOps l p r)) permit raw irq env) n c)
+      (spRun (sqReport b z permit raw irq env) n c)
+
+theorem sgDirect (i : SeImage) (p : LrOps) (ok : Eq LrOps (lrRead i) p) : SgDirect i p :=
+  fun (b : Nat) (l r : SeImage) (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit)
+      (env : SpEnv) (n : Nat) (c : SpConfig) =>
+    let z := sgIn b l i r;
+    let t := lrActions (sgOps l p r);
+    let h := tmFrom (seAppend l (seAppend i r)) (sgOps l p r) (sgContext i p ok l r) b;
+    let run := fun (step : SpStep) => spRun step n c;
+    trans SpHistory (run (trMachine b z t permit raw irq env)) (run (siMachine b z permit raw irq env))
+      (run (sqReport b z permit raw irq env)) (trSame b z t h permit raw irq env n c)
+      (siObserved b z permit raw irq env n c)
+
+# The execution of the checked tape itself inherits both protections, not
+# just the reference report. The premises concern the policy and external
+# steps, never an ordinary operation, a branch target or a terminating run.
+def SgVisible (i : SeImage) (p : LrOps) : Prop := forall (b : Nat) (l r : SeImage)
+    (v : LoView) (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv),
+    LoGate v permit -> LoRaw v raw -> LoIrq v irq env ->
+    let z := sgIn b l i r;
+    LoSecure b z v raw irq env (trMachine b z (lrActions (sgOps l p r)) (loPolicy v b z permit) raw irq env)
+
+theorem sgVisible (i : SeImage) (p : LrOps) (direct : SgDirect i p) : SgVisible i p :=
+  fun (b : Nat) (l r : SeImage) (v : LoView) (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit)
+      (env : SpEnv) (pub : LoGate v permit) (ext : LoRaw v raw) (int : LoIrq v irq env) =>
+    let z := sgIn b l i r;
+    let q := loPolicy v b z permit;
+    loTransport b z v raw irq env (trMachine b z (lrActions (sgOps l p r)) q raw irq env)
+      (sqReport b z q raw irq env) (direct b l r q raw irq env)
+      (loFrom b z (siObserved b z) v permit raw irq env pub ext int)
+
+# A single receipt for an arbitrary composition of adjacent pages. Its
+# linked action at every index and its exact bytes are independent of the
+# bookkeeping boundaries. tmTicks counts sites, not cycles or paths.
+def SgReady (i : SeImage) (p : LrOps) (a : NList) : Prop :=
+  And (Eq SeImage (sgBuild i p) i)
+    (And (TmExact i p) (And (forall (b : Nat), Eq NList (siText (seLink b (sgBuild i p))) a)
+      (And (SgAgreement (sgBuild i p) i) (And (SgDirect i p) (SgVisible i p)))))
+
+theorem sgReady (i : SeImage) (p : LrOps) (a : NList) (receipt : SjPage i p a) : SgReady i p a :=
+  let ok := sjRebuild i p a receipt;
+  let direct := sgDirect i p (sjPlan i p a receipt);
+  and_intro ok (and_intro (tmFrom i p (sjPlan i p a receipt))
+    (and_intro (sjLink i p a receipt) (and_intro (sgAgreement (sgBuild i p) i ok)
+      (and_intro direct (sgVisible i p direct)))))
+

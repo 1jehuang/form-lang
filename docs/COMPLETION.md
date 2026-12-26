@@ -45,6 +45,11 @@ and progress before comparing policies or optimizing an implementation.
     The [system proof](../FormLang/SystemAccount.form) includes fault and
     interrupt steps under the supplied transition rules. A settled dependency
     charge requires zero cuts, not a promise of future progress.
+  - [x] [Ordinary x86-64 system lowering](FORM-COMPILER.md#from-a-system-statement-to-a-work-graph):
+    drive assembly operations and instruction pricing from the same Form
+    recipes. Require action laws and generate ordinary instructions from
+    the plan plus addressing and literal fields. This step does not prove
+    source resolution, the ABI or correspondence to a physical ISA.
   - [x] [SERVICE reset](FORM-MATH.md#reset-a-range-of-words): require a Form
     proof of termination, memory and register effects and exact cost for
     the emitted ISA. The [288-byte component proof](RUNTIME-RELEASE.md#what-the-kernel-reset-proof-covers) also covers decoded store attempts and the dirty-range single-word store minimum. Other leaves and general native lowering remain open.
@@ -142,6 +147,10 @@ requirements below.
 - [ ] M2.9 Implement block/virtio storage and model DMA containment.
 - [ ] M2.10 Verify syscall and tenant interfaces, quotas, cancellation, reset and recovery.
 - [ ] M2.11 Carry both isolation tiers and noninterference through the whole binary.
+  - [x] [Guarded two-run theorem](MACHINE-PROOFS.md#what-the-guarded-two-run-result-assumes):
+    preserve public observations and modeled charges on every prefix, under
+    the explicit read, raw and interrupt contracts. Keep the straddling-read
+    counterexample. The actual enforcement of these contracts remains open.
 - [ ] M2.12 Prove exact costs and lower bounds with a complete assumption ledger.
 - [ ] M2.13 Calibrate and validate in VMs and on supported hardware.
 - [ ] M2.14 Cross-check the Rust reference before any transition.

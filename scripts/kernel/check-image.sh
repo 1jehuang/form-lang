@@ -33,13 +33,22 @@ awk -f "$src/Operands.awk" "$d/image"
 skip=0
 if [[ $entry == 0010000c && $base == 00100000 ]]; then skip=12; fi
 mkdir "$d/source"
-cp "$root"/FormLang/{BinNat,BinNatLeaf,Equality,MachineEvent,NatArith,NatArithLeaf,NatDivMod,NatInt,NatIntLeaf,NatLin,NatMinMax,Native,PList,PListLeaf,SystemAccess,SystemAccessLaws,SystemAccount,SystemBits,SystemDependency,SystemDependencyLaws,SystemEncoding,SystemExec,SystemImage,SystemImageLaws,SystemInstruction,SystemLink,SystemModel,SystemModelLaws,SystemPrefix,SystemPrefixLaws,SystemProgress,SystemProgressLaws,SystemRam,SystemRegisters,SystemRelative,SystemSettlement,SystemSettlementLaws,SystemSpace,SystemSpaceLaws,SystemText,SystemUse,SystemWord,TsoBase,TsoLogic,X64Isa}.form "$d/source/"
+cp "$root"/FormLang/{BinNat,BinNatLeaf,Equality,MachineEvent,NatArith,NatArithLeaf,NatDivMod,NatInt,NatIntLeaf,NatLin,NatMinMax,Native,PList,PListLeaf,SystemAccess,SystemAccessLaws,SystemAccount,SystemAssembly,SystemBits,SystemDependency,SystemDependencyLaws,SystemDerivation,SystemEncoder,SystemEncoding,SystemExec,SystemExecFrame,SystemExtent,SystemFieldJoin,SystemFields,SystemHistory,SystemImage,SystemImageLaws,SystemInstruction,SystemJoin,SystemLayout,SystemLink,SystemLow,SystemLowAction,SystemLowControl,SystemLowGuard,SystemLowImage,SystemLowRam,SystemLowStep,SystemLowTrace,SystemModel,SystemModelLaws,SystemPrefix,SystemPrefixLaws,SystemProgress,SystemProgressLaws,SystemProtection,SystemRam,SystemRamLaws,SystemRecipe,SystemRegisters,SystemRelative,SystemRunner,SystemSettlement,SystemSettlementLaws,SystemSpace,SystemSpaceLaws,SystemTapeAccount,SystemTapeMeter,SystemText,SystemTextPolicy,SystemUse,SystemWord,SystemWordLaws,TsoBase,TsoLogic,X64Isa}.form "$d/source/"
+# The launcher has its own authenticated compiler work stream. Only
+# standalone Linux probes use the quote-checked compact source intervals.
+probe=0
+ledger=$(realpath -e -- "$2")
+if [[ -n ${4-} && ${4-} != Run,* ]]; then probe=1; ledger=../ordinary; fi
 cd "$d/source"
-od -An -v -tx1 ../text | awk -v skip="$skip" -f "$src/QuoteModel.awk" ../image -
+od -An -v -tx1 ../text | awk -v skip="$skip" -v recipes="$root/bootstrap/host.txt" \
+    -v ledger="$ledger" -v probe="$probe" -f "$src/Recipes.awk" -f "$src/QuoteModel.awk" ../image -
+awk -f "$src/Coverage.awk" pages ../image > expected
 # No page is a free-standing closed program. Each is a concrete term with
 # independently quoted bytes and a theorem for *any* surrounding image.
 # Use bounded independent jobs. Check receipts in original address order.
-mapfile -t files < pages
+# Unit modules import each concrete page and attach its measured span;
+# the final rule joins the checked interfaces in their original order.
+mapfile -t files < units
 (( ${#files[@]} && ${#files[@]} < 1024 ))
 work() {
   local i file
@@ -54,6 +63,6 @@ bad=0
 for pid in "${pids[@]}"; do wait "$pid" || bad=1; done
 (( !bad )) || exit 1
 for file in "${files[@]}"; do cat "../$file.log"; done |
-  awk '$1=="checked" && $2~/^im(Bytes|Link|Run|Account)[0-9]+$/ && $3=="by" && $4=="term" {print $2}' > ../checked
+  awk '$1=="checked" && $2~/^im[A-Za-z]+[0-9]+$/ && $3=="by" && $4=="term" {print $2}' > ../checked
 cmp expected ../checked
 awk 'NR==2 {print "Form: linked image,",$5,"sites,",$3,"bytes, entry ordinal",$4}' ../image

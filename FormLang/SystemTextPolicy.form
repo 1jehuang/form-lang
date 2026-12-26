@@ -1,0 +1,72 @@
+import SystemProtection
+
+# Natural half-open spans. Empty text and zero-width writes never intersect.
+def sySize (l : SiImage) : Nat := siLength (siText l)
+def syClear (b m a n : Nat) : Bit := orB (isZero m) (orB (isZero n)
+  (orB (leb (add a n) b) (leb (add b m) a)))
+def syPermit (b : Nat) (l : SiImage) (p : SxPermit) : SxPermit :=
+  fun (c : SpConfig) (w : Bit) (a n : Nat) =>
+    pick Bit w (andB (p c yes a n) (syClear b (sySize l) a n)) (p c no a n)
+
+theorem syRead (b : Nat) (l : SiImage) (p : SxPermit) (c : SpConfig) (a n : Nat) :
+    Same (syPermit b l p c no a n) (p c no a n) := fun (P : Bit -> Prop) (h : P (p c no a n)) => h
+
+theorem syOnly (b : Nat) (l : SiImage) (p : SxPermit) (c : SpConfig) (a n : Nat) :
+    forall (w : Bit), Holds (syPermit b l p c w a n) -> Holds (p c w a n) :=
+  bitInd (fun (w : Bit) => Holds (syPermit b l p c w a n) -> Holds (p c w a n))
+    (land_l (p c yes a n) (syClear b (sySize l) a n)) (fun (h : Holds (p c no a n)) => h)
+
+theorem syNe (x y : Nat) (bad : Eq Nat x y -> Falsity) : Same (beq x y) no :=
+  bit_split (beq x y) (fun (v : Bit) => Same v no)
+    (fun (h : Holds (beq x y)) => bad (beq_sound x y h) (Same yes no))
+    (fun (h : Same (beq x y) no) (P : Bit -> Prop) (z : P no) => z)
+
+theorem syPositive (i : Nat) (v : Bit) : forall (n : Nat), Lt i n -> Holds (orB (isZero n) v) -> Holds v :=
+  natInd (fun (n : Nat) => Lt i n -> Holds (orB (isZero n) v) -> Holds v)
+    (fun (h : Lt i zero) => holds_no h (Holds (orB (isZero zero) v) -> Holds v))
+    (fun (k : Nat) (ih : Lt i k -> Holds (orB (isZero k) v) -> Holds v) (h : Lt i (succ k)) (z : Holds v) => z)
+
+theorem syOutside (b m a n j : Nat) (hj : Lt j m) (ok : Holds (syClear b m a n)) : SrOutside (add b j) a n :=
+  fun (i : Nat) (hi : Lt i n) =>
+    let x := add b j;
+    let y := add a i;
+    let u := add a n;
+    let v := add b m;
+    let d := orB (leb u b) (leb v a);
+    let h := syPositive i d n hi (syPositive j (orB (isZero n) d) m hj ok);
+    syNe x y (fun (e : Eq Nat x y) =>
+      bit_split (leb u b) (fun (q : Bit) => Holds (orB q (leb v a)) -> Falsity)
+        (fun (left : Le u b) (z : Holds yes) => not_lt_le y u (add_le_add_l (succ i) n a hi)
+          (e (Le u) (le_trans u b x left (le_add_r b j))) Falsity)
+        (fun (z : Same (leb u b) no) (right : Le v a) => not_lt_le y v
+          (e (fun (t : Nat) => Lt t v) (add_le_add_l (succ j) m b hj))
+          (le_trans v a y right (le_add_r a i)) Falsity) h)
+
+theorem syWrite (b : Nat) (l : SiImage) (p : SxPermit) (c : SpConfig) (a j : Nat) (hj : Lt j (sySize l)) :
+    forall (n : Nat), Holds (pick Bit (isZero n) yes (syPermit b l p c yes a n)) -> SrOutside (add b j) a n :=
+  let P := fun (n : Nat) => Holds (pick Bit (isZero n) yes (syPermit b l p c yes a n)) -> SrOutside (add b j) a n;
+  natInd P (fun (h : Holds yes) (i : Nat) (hi : Lt i zero) => holds_no hi (Same (beq (add b j) (add a i)) no))
+    (fun (k : Nat) (ih : P k) (h : Holds (syPermit b l p c yes a (succ k))) =>
+      syOutside b (sySize l) a (succ k) j hj (land_r (p c yes a (succ k)) (syClear b (sySize l) a (succ k)) h))
+
+theorem syFrame (b : Nat) (l : SiImage) (p : SxPermit) (j : Nat) (hj : Lt j (sySize l)) :
+    SzPermit (add b j) (syPermit b l p) :=
+  fun (c : SpConfig) (a : Nat) (t : MeTag) (k : Nat) =>
+    let check := fun (w : Bit) (n : Nat) => pick Bit (isZero n) yes (syPermit b l p c w a n);
+    fun (h : Holds (sxAllows (syPermit b l p) c a t k)) => syWrite b l p c a j hj (meWrite t k)
+      (land_r (check no (meRead t k)) (check yes (meWrite t k)) h)
+
+def SyText (b : Nat) (l : SiImage) : Prop :=
+  forall (j : Nat), Lt j (sySize l) -> forall (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv),
+    SzRaw (add b j) raw -> SzIrq (add b j) irq env ->
+    forall (n : Nat) (c : SpConfig), SzKeeps (add b j) c (spRun (sqReport b l (syPermit b l p) raw irq env) n c)
+
+theorem syFrom (b : Nat) (l : SiImage) (framed : SzProtected b l) : SyText b l :=
+  fun (j : Nat) (hj : Lt j (sySize l)) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) =>
+    framed (add b j) (syPermit b l p) raw irq env (syFrame b l p j hj)
+
+# At base one, [0,1) is adjacent but [0,2) overlaps the first byte.
+def syExample : SxPermit := syPermit one (siPush (sxOrd so_y zero zero siRetBytes) siEnd)
+  (fun (c : SpConfig) (w : Bit) (a n : Nat) => yes)
+theorem syAdjacent : Holds (syExample szStart yes zero one) by decide
+theorem syStraddle : Holds (notB (syExample szStart yes zero two)) by decide

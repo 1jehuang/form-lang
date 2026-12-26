@@ -373,15 +373,44 @@ flow add : ret (plus x1 x2)
     # the loop body must invalidate the original bill. No hard-coded tariff.
     boot = shutil.copytree(ROOT / 'bootstrap', work / 'bootstrap')
     host = boot / 'host.txt'
-    host.write_text(replace(host.read_text(), '783 addq %rcx,%rax\n', '783 addq %rcx,%rax;nop\n'))
-    mutant = work / 'extra'
-    subprocess.run([compiler, '--rebuild', mutant], cwd=work, timeout=150, check=True, stdout=subprocess.PIPE)
+    plans = host.read_text()
+    mutant = work / 'mutant'
     pin = sealed(text, suffix)
+
+    def rebuild():
+        subprocess.run([compiler, '--rebuild', mutant], cwd=work, timeout=150, check=True, stdout=subprocess.PIPE)
+
+    add = '783 qO so_A qN'
+    host.write_text(replace(plans, add, '783 qO so_A (qO so_v qN)'))
+    rebuild()
     run(work, mutant, source, ['--assembly', *pin], reject='declaration countPrice failed type checking')
     extra = replace(text, '(again (plus x (n 0x1)))', '(t (again (plus x (n 0x1))))')
     pin = sealed(extra, suffix)
     data = run(work, mutant, source, ['--assembly', *pin], markers)
     assert b'\nnop\n' in data
+    # Equal cost is not enough. The first input is a local, so even a
+    # change to its unused literal alternative must invalidate the law.
+    pin = sealed(text, suffix)
+    inputs = '782 qC so_k so_l (qE so_b so_c qN)'
+    mismatch = 'undeclared or mismatched architecture call or procedure'
+    # B selects the '=' token, which fails earlier during expansion.
+    for old, new, error in [
+        (add, '783 qO so_0 qN', mismatch),
+        (inputs, inputs.replace('qC', 'qB'), 'invalid or excessive x86-64 assembly expansion'),
+        (inputs, inputs.replace('so_l', 'so_c'), mismatch),
+    ]:
+        host.write_text(replace(plans, old, new))
+        rebuild()
+        run(work, mutant, source, ['--assembly', *pin], reject=error)
+
+    # Keep opcode A and its reference pattern, but render %rdx for %rcx.
+    host.write_text(plans)
+    procs = boot / 'procs.form'
+    procs.write_text(replace(procs.read_text(), 'copy_byte:\n[q] = low',
+                             'copy_byte:\nif high != 65 goto emit_byte\nif low != 99 goto emit_byte\n'
+                             'low = 100\nemit_byte:\n[q] = low'))
+    rebuild()
+    run(work, mutant, source, ['--assembly', *pin], reject='invalid, cyclic or excessive architecture flow')
     print('Form: procedure paths, calls, inline boundaries and emitted-instruction pricing passed')
 
 

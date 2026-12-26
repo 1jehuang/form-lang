@@ -3615,8 +3615,7 @@ os.execv(form, args)
             target.parent.mkdir(exist_ok=True, parents=True)
             shutil.copyfile(item, target)
         shutil.copy2('form', self.work / 'form')
-        (self.work / 'bootstrap').mkdir()
-        shutil.copyfile('bootstrap/form.sha256', self.work / 'bootstrap/form.sha256')
+        shutil.copytree('bootstrap', self.work / 'bootstrap', dirs_exist_ok=True)
         prior = self.work / KERNEL
         prior.parent.mkdir(parents=True)
         prior.write_bytes(b'prior build')
@@ -3657,6 +3656,14 @@ os.execv(form, args)
         for item in (model, work_law, src / 'Work.awk', src / 'check-work.sh',
                      src / 'Templates.awk', src / 'LinuxRows.awk', src / 'LinuxSites.awk',
                      src / 'check-linux-events.sh', src / 'QuoteModel.awk',
+                     src / 'Recipes.awk', src / 'Coverage.awk', src / 'check-recipes.sh',
+                     src / 'recipes/RecipeMemory.form', self.work / 'bootstrap/host.txt',
+                     self.work / 'FormLang/SystemDerivation.form',
+                     self.work / 'FormLang/SystemEncoder.form',
+                     self.work / 'FormLang/SystemFieldJoin.form',
+                     self.work / 'FormLang/SystemAssembly.form',
+                     self.work / 'FormLang/SystemRunner.form',
+                     self.work / 'FormLang/SystemLowImage.form',
                      self.work / 'FormLang/SystemEncoding.form',
                      self.work / 'FormLang/ModelIndex.form'):
             before = item.read_bytes()
@@ -3685,6 +3692,50 @@ os.execv(form, args)
             item.write_bytes(before + b'# changed\n')
             reject('missing or changed print evidence')
             item.write_bytes(before)
+        # A successful repin alone must not substitute for execution of
+        # the Form proof. Run the real preflight with both updated seals.
+        def repin_work(item, old, new, diagnostic):
+            before = item.read_text()
+            self.assertEqual(before.count(old), 1)
+            gate = model.read_text()
+            publisher = script.read_text()
+            inputs = gate.split('inputs() (', 1)[1].split('\n)', 1)[0]
+            files = inputs.split('sha256sum -- ', 1)[1].rsplit('| sha256sum', 1)[0]
+            pin, = re.findall(r'\$\{work%% \*\} == ([0-9a-f]{64})', gate)
+            gate_pin = hashlib.sha256(model.read_bytes()).hexdigest()
+            self.assertEqual(publisher.count(gate_pin), 1)
+            item.write_text(before.replace(old, new))
+            try:
+                rows = subprocess.check_output(['bash', '-c', 'sha256sum -- ' + files], cwd=self.work)
+                updated = hashlib.sha256(rows).hexdigest()
+                self.assertNotEqual(updated, pin)
+                model.write_text(gate.replace(pin, updated))
+                script.write_text(publisher.replace(gate_pin, hashlib.sha256(model.read_bytes()).hexdigest()))
+                reject(diagnostic)
+            finally:
+                item.write_text(before)
+                model.write_text(gate)
+                script.write_text(publisher)
+
+        repin_work(self.work / 'FormLang/SystemEncoder.form',
+                   '(lcFixed so_A se_A)', '(lcFixed so_B se_B)',
+                   'declaration lcMode failed type checking')
+        repin_work(self.work / 'bootstrap/host.txt', '783 qO so_A qN', '783 qO so_D qN',
+                   'declaration lrLaw783 failed type checking')
+        repin_work(src / 'recipes/RecipeAlu.form', 'theorem lrLaw783 ', 'theorem unrelatedLaw ',
+                   'missing or duplicate recipe law lrLaw783')
+        repin_work(self.work / 'FormLang/SystemLowImage.form',
+                   ':= syPermit b l (loGuard v p)', ':= syPermit b l p',
+                   'declaration loRestrict failed type checking')
+        # A matching executable digest alone cannot bless different
+        # compiler source. This changes a live bound, not just a comment.
+        emitter = self.work / 'bootstrap/procemit.form'
+        body = emitter.read_text()
+        selector = 'if [15016] >= 9 goto halt'
+        self.assertEqual(body.count(selector), 1)
+        emitter.write_text(body.replace(selector, 'if [15016] >= 8 goto halt'))
+        reject('compiler differs from checked bootstrap source')
+        emitter.write_text(body)
         pin = digest()
         law = proofs / 'EnterRows.form'
         text = law.read_text()

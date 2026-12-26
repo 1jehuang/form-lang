@@ -1,0 +1,57 @@
+import SystemLow
+
+# Check the half-open read span, including its last byte when nonempty.
+def lguardSpan (v : LoView) (a : Nat) : Nat -> Bit :=
+  natRec (fun (n : Nat) => Bit) yes (fun (n : Nat) (r : Bit) => andB r (v (add a n)))
+
+def loGuard (v : LoView) (p : SxPermit) : SxPermit :=
+  fun (c : SpConfig) (w : Bit) (a n : Nat) =>
+    let b := p c w a n;
+    pick Bit w b (andB b (lguardSpan v a n))
+
+theorem lguardWrite (v : LoView) (p : SxPermit) (c : SpConfig) (a n : Nat) :
+    Eq Bit (loGuard v p c yes a n) (p c yes a n) := eq_refl (p c yes a n)
+
+theorem lguardOnly (v : LoView) (p : SxPermit) (c : SpConfig) (a n : Nat) :
+    forall (w : Bit), Holds (loGuard v p c w a n) -> Holds (p c w a n) :=
+  bitInd (fun (w : Bit) => Holds (loGuard v p c w a n) -> Holds (p c w a n))
+    (fun (h : Holds (p c yes a n)) => h) (land_l (p c no a n) (lguardSpan v a n))
+
+theorem lguardEmpty (v : LoView) (a : Nat) : LoSpan v a zero :=
+  fun (i : Nat) (hi : Lt i zero) => holds_no hi (Holds (v (add a i)))
+
+theorem lguardSound (v : LoView) (a : Nat) : forall (n : Nat), Holds (lguardSpan v a n) -> LoSpan v a n :=
+  let P := fun (n : Nat) => Holds (lguardSpan v a n) -> LoSpan v a n;
+  natInd P (fun (h : Holds yes) => lguardEmpty v a)
+    (fun (n : Nat) (ih : P n) (h : Holds (lguardSpan v a (succ n))) (i : Nat) (hi : Lt i (succ n)) =>
+      let r := lguardSpan v a n;
+      let Q := fun (j : Nat) => Holds (v (add a j));
+      lt_or_le i n (Q i) (ih (land_l r (v (add a n)) h) i)
+        (fun (g : Le n i) => le_antisymm n i g hi Q (land_r r (v (add a n)) h)))
+
+theorem loGuardRead (v : LoView) (p : SxPermit) : LoRead v (loGuard v p) :=
+  fun (c : SpConfig) (a n : Nat) (h : Holds (loGuard v p c no a n)) =>
+    lguardSound v a n (land_r (p c no a n) (lguardSpan v a n) h)
+
+theorem loGuardGate (v : LoView) (p : SxPermit) (h : LoGate v p) : LoGate v (loGuard v p) :=
+  fun (c d : SpConfig) (hd : LoCfg v c d) (w : Bit) (a n : Nat) =>
+    h c d hd w a n (fun (b : Bit) => Eq Bit (loGuard v p c w a n) (pick Bit w b (andB b (lguardSpan v a n))))
+      (eq_refl (loGuard v p c w a n))
+
+theorem loAllows (v : LoView) (p : SxPermit) (h : LoGate v p) (c d : SpConfig) (hd : LoCfg v c d)
+    (a : Nat) (t : MeTag) (k : Nat) : Eq Bit (sxAllows p c a t k) (sxAllows p d a t k) :=
+  let r := meRead t k;
+  let w := meWrite t k;
+  let Q := fun (x y : Bit) => Eq Bit (sxAllows p c a t k)
+    (andB (pick Bit (isZero r) yes x) (pick Bit (isZero w) yes y));
+  h c d hd yes a w (Q (p d no a r)) (h c d hd no a r (fun (x : Bit) => Q x (p c yes a w))
+    (eq_refl (sxAllows p c a t k)))
+
+# sxAllows bypasses the permit for an empty read. No byte needs visibility there.
+theorem loGranted (v : LoView) (p : SxPermit) (h : LoRead v p) (c : SpConfig) (a : Nat) (t : MeTag)
+    (k : Nat) (ok : Holds (sxAllows p c a t k)) : LoSpan v a (meRead t k) :=
+  let check := fun (b : Bit) (n : Nat) => pick Bit (isZero n) yes (p c b a n);
+  let P := fun (n : Nat) => Holds (check no n) -> LoSpan v a n;
+  natInd P (fun (z : Holds yes) => lguardEmpty v a)
+    (fun (n : Nat) (ih : P n) => h c a (succ n)) (meRead t k)
+    (land_l (check no (meRead t k)) (check yes (meWrite t k)) ok)

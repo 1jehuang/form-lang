@@ -4,7 +4,10 @@
 # 15000 tokens, 15001..2 line span, 15003..4 current/last procedure,
 # 15005 local slots, 15006 terminal, 15007 body began, 15008 any code,
 # 15009 folded constant words used (18 per new literal),
-# 15010 output cursor, 15011 line, 15012..14 template parameters.
+# 15010 output cursor, 15011 line, 15012..14 recipe parameters.
+# 15015..16 instantiated op tape and ticks; 15017..19 fragment shape,
+# selected operand token and shape length. 20700..20827 operation index,
+# 22000..22999 expanded single-instruction renderers.
 # 15100..16123: 128 tokens, eight words each. 16300..1: trie state.
 # 2100000..3499999 trie, 3500000..3631071 input,
 # 3631072..3699999 folded literals, 4000000..5499999 output.
@@ -17,8 +20,8 @@
 registers p stop first key n unbound node active capture record cursor bill row work low high peak limit req q
 [75] = 732
 if [16734] != 0 goto work_begin
-# Meter the actual emitted lines, not source tokens. Rows contain at
-# most nine instructions (prologue plus six arguments). Patterns are
+# One vocabulary for rendering and independent readback. Rows contain
+# at most nine instructions (prologue plus six arguments). Patterns are
 # length, SystemInstruction opcode or '-', then bytes: @ = identifier, # = decimal,
 # ~ = literal. Host 54 owns operand ranges. Nothing else may retire.
 # The length includes both header bytes; each bucket ends in zero.
@@ -181,6 +184,88 @@ if p < 20628 goto shape_clear
 # y/t:ret
 # z/s:subq $960,%rsp | 0/i:subq %rcx,%rax | 1/i:salq %cl,%rax | 2/i:shrq %cl,%rax
 # 3/i:xorq %rcx,%rax | 4/i:xorl %edx,%edx
+# Index the closed vocabulary once. Translate shape holes to binding
+# operations for 54, not arbitrary input text. Keep the original patterns
+# untouched for the post-emission comparison below. A slot/immediate
+# choice uses the exact token selected by the Form fragment (marker *).
+p = 20700
+clear_ops:
+[p] = 0
+p = p + 1
+if p < 20828 goto clear_ops
+p = 21000
+q = 22000
+shape:
+if p == 21945 goto indexed
+if p > 21945 goto halt
+if [p] == 0 goto separator
+if [p] < 3 goto halt
+limit = p + [p]
+if limit >= 21945 goto halt
+high = [p + 1]
+if high == 45 goto directive
+if high >= 128 goto halt
+if [20700 + high] != 0 goto halt
+[20700 + high] = q
+p = p + 2
+render:
+if q >= 22998 goto halt
+if p == limit goto terminated
+if p > limit goto halt
+low = [p]
+p = p + 1
+if low == 45 goto slot_hole
+if low == 36 goto dollar
+if low == 35 goto number_hole
+if low == 64 goto name_hole
+if low == 126 goto displacement_hole
+copy_byte:
+[q] = low
+q = q + 1
+goto render
+slot_hole:
+# -#(%rbp); the only output slot is m, always token A.
+if [p] != 35 goto copy_byte
+p = p + 7
+low = 65
+if high == 109 goto hole
+goto input_hole
+dollar:
+if [p] != 126 goto copy_byte
+p = p + 1
+input_hole:
+low = 42
+goto hole
+number_hole:
+low = 33
+if high == 67 goto hole
+low = 63
+goto hole
+name_hole:
+low = 43
+if high == 67 goto hole
+low = 100
+if high == 80 goto hole
+low = 98
+if high == 72 goto hole
+low = 102
+goto hole
+displacement_hole:
+low = 94
+hole:
+[q] = 64
+q = q + 1
+goto copy_byte
+terminated:
+[q] = 0
+q = q + 1
+directive:
+p = limit
+goto shape
+separator:
+p = p + 1
+goto shape
+indexed:
 p = 15000
 init:
 [p] = 0
@@ -223,6 +308,8 @@ if [15119] != 1 goto halt
 if p + 1 != 3500000 + [16708] goto halt
 goto next
 dispatch:
+[15015] = 0
+[15016] = 0
 active = [15003]
 if active == 0 goto header
 if [15103] == 5 goto body
@@ -334,7 +421,9 @@ measure:
 if first < 4000000 goto halt
 if [15010] > 5500000 goto halt
 [bill] = 0
-# Work-pass registers are free here. Pack the actual template codes. Effects are a pure projection.
+# This second, byte-level scan cannot set the bill or the operations.
+# Compare against the independently accumulated semantic tape, including
+# non-costing labels. A changed emitter cannot hide an additional tick.
 peak = 0
 line:
 if first == [15010] goto measured
@@ -444,12 +533,15 @@ advance:
 first = cursor + 1
 goto line
 measured:
+if peak != [15015] goto halt
+if [bill] != [15016] goto halt
+[bill] = [15016]
 if [14409] != 1 goto continued
 cursor = [14408]
 if cursor >= 16524288 goto halt
 [cursor] = [15001]
-[cursor + 1] = peak
-[cursor + 2] = [bill]
+[cursor + 1] = [15015]
+[cursor + 2] = [15016]
 [cursor + 3] = 0
 [cursor + 4] = [16733]
 [cursor + 5] = 0

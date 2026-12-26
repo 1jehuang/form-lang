@@ -1,0 +1,73 @@
+import SystemJoin
+import SystemTapeMeter
+
+# Static site count and encoded octet count are independent.
+def ScSpan (i : SeImage) (p : LrOps) (a : NList) (k n : Nat) : Prop :=
+  And (SjPage i p a) (And (Eq Nat (tmTicks (lrActions p)) k) (Eq Nat (siLength a) n))
+
+theorem scSpan (i : SeImage) (p : LrOps) (a : NList) (k n : Nat) (h : SjPage i p a)
+    (ticksEq : Eq Nat (tmTicks (lrActions p)) k) (bytesEq : Eq Nat (siLength a) n) : ScSpan i p a k n :=
+  and_intro h (and_intro ticksEq bytesEq)
+
+theorem scReceipt (i : SeImage) (p : LrOps) (a : NList) (k n : Nat) (h : ScSpan i p a k n) : SjPage i p a :=
+  h (SjPage i p a) (fun (r : SjPage i p a) (m : And (Eq Nat (tmTicks (lrActions p)) k) (Eq Nat (siLength a) n)) => r)
+
+theorem scFlip (x y : Nat) (e : Eq Nat x y) : Eq Nat y x :=
+  e (fun (z : Nat) => Eq Nat z x) (refl Nat x)
+
+theorem scZero : forall (n : Nat), Eq Nat n (add zero n) :=
+  natInd (fun (n : Nat) => Eq Nat n (add zero n)) (refl Nat zero)
+    (fun (n : Nat) (ih : Eq Nat n (add zero n)) => congr Nat Nat succ n (add zero n) ih)
+
+def ScTicks (q p : LrOps) : Prop :=
+  Eq Nat (tmTicks (lrActions (sjConcat p q))) (add (tmTicks (lrActions p)) (tmTicks (lrActions q)))
+theorem scStep (q p : LrOps) (ih : ScTicks q p) :
+    Eq Nat (succ (tmTicks (lrActions (sjConcat p q)))) (add (succ (tmTicks (lrActions p))) (tmTicks (lrActions q))) :=
+  let x := tmTicks (lrActions p);
+  let y := tmTicks (lrActions q);
+  let w := tmTicks (lrActions (sjConcat p q));
+  scFlip (add (succ x) y) (succ w)
+    (scFlip w (add x y) ih (fun (z : Nat) => Eq Nat (add (succ x) y) (succ z)) (siSuccAdd x y))
+theorem scTicks (q : LrOps) : forall (p : LrOps), ScTicks q p :=
+  lrOpsInd (ScTicks q) (scZero (tmTicks (lrActions q)))
+    (fun (o : SoOp) (p : LrOps) (ih : ScTicks q p) => scStep q p ih)
+    (fun (t : MeTag) (p : LrOps) (ih : ScTicks q p) => scStep q p ih)
+
+theorem scBytes (a b : NList) : Eq Nat (siLength (siJoin a b)) (add (siLength a) (siLength b)) :=
+  let n := siLength (siJoin a b);
+  scFlip (add (siLength a) (siLength b)) (add zero n) (siCountLaw zero b a) (fun (z : Nat) => Eq Nat n z) (scZero n)
+
+theorem scSum (w x y k u : Nat) (e : Eq Nat w (add x y)) (l : Eq Nat x k) (r : Eq Nat y u) : Eq Nat w (add k u) :=
+  l (fun (z : Nat) => Eq Nat w (add z u)) (r (fun (z : Nat) => Eq Nat w (add x z)) e)
+
+theorem scMeasures (i : SeImage) (p : LrOps) (a : NList) (k n : Nat) (h : ScSpan i p a k n) :
+    And (Eq Nat (tmTicks (lrActions p)) k) (Eq Nat (siLength a) n) :=
+  let M := And (Eq Nat (tmTicks (lrActions p)) k) (Eq Nat (siLength a) n);
+  h M (fun (r : SjPage i p a) (m : M) => m)
+
+theorem scJoin (i j : SeImage) (p q : LrOps) (a b : NList) (k n u v : Nat)
+    (h : ScSpan i p a k n) (g : ScSpan j q b u v) :
+    ScSpan (seAppend i j) (sjConcat p q) (siJoin a b) (add k u) (add n v) :=
+  let R := ScSpan (seAppend i j) (sjConcat p q) (siJoin a b) (add k u) (add n v);
+  let x := tmTicks (lrActions p);
+  let y := tmTicks (lrActions q);
+  scMeasures i p a k n h R (fun (t : Eq Nat x k) (s : Eq Nat (siLength a) n) =>
+    scMeasures j q b u v g R (fun (d : Eq Nat y u) (e : Eq Nat (siLength b) v) =>
+      scSpan (seAppend i j) (sjConcat p q) (siJoin a b) (add k u) (add n v)
+        (sjJoin i j p q a b (scReceipt i p a k n h) (scReceipt j q b u v g))
+        (scSum (tmTicks (lrActions (sjConcat p q))) x y k u (scTicks q p) t d)
+        (scSum (siLength (siJoin a b)) (siLength a) (siLength b) n v (scBytes a b) s e)))
+
+theorem scLinked (i : SeImage) (p : LrOps) (a : NList) (k n : Nat) (h : ScSpan i p a k n) (base : Nat) :
+    And (Eq Nat (siShift (seLink base i) zero) k) (Eq Nat (siLength (siText (seLink base i))) n) :=
+  let r := scReceipt i p a k n h;
+  let l := seLink base i;
+  let t := lrActions p;
+  let R := And (Eq Nat (siShift l zero) k) (Eq Nat (siLength (siText l)) n);
+  scMeasures i p a k n h R (fun (x : Eq Nat (tmTicks t) k) (y : Eq Nat (siLength a) n) =>
+    tmFrom i p (sjPlan i p a r) base R
+      (fun (e : Eq Nat (tmTicks t) (siShift l zero)) (at : forall (j : Nat), TmAt l t j) =>
+        @and_intro (Eq Nat (siShift l zero) k) (Eq Nat (siLength (siText l)) n) (e (fun (z : Nat) => Eq Nat z k) x)
+          (y (fun (z : Nat) => Eq Nat (siLength (siText l)) z)
+            (sjBytes i p a r (fun (b : NList) => Eq Nat (siLength (siText l)) (siLength b))
+              (congr NList Nat siLength (siText l) (seText i) (seLinkedText base i))))))

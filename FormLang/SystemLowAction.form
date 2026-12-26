@@ -1,0 +1,46 @@
+import SystemLowRam
+import SystemLowGuard
+
+# Open the actual action result only after synchronizing permission,
+# operand value and saved return address. The body need not be pure:
+# stores, branches, divide traps and return faults are all covered.
+def loFail (r m w : SpMap) (k : Nat) : SpResult := spresult (spstate r m w) k zero no yes no
+
+def loEnd (r m w : SpMap) (k a width : Nat) (resume : Bit) : SxChange -> SpResult :=
+  sxChangeRec (fun (u : SxChange) => SpResult)
+    (fun (out : SpMap) (x target : Nat) (take trap : Bit) =>
+      pick SpResult (andB (notB trap) resume)
+        (spresult (spstate out (srStore m a width x) w) k target take no no) (loFail r m w k))
+
+theorem loEndSame (v : LoView) (r m n w : SpMap) (h : LoMem v m n) (k a width : Nat) (resume : Bit) :
+    forall (z : SxChange), LoResult v (loEnd r m w k a width resume z) (loEnd r n w k a width resume z) :=
+  sfChangeInd (fun (z : SxChange) => LoResult v (loEnd r m w k a width resume z) (loEnd r n w k a width resume z))
+    (fun (out : SpMap) (x target : Nat) (take trap : Bit) =>
+      let mem := fun (u : SpMap) => srStore u a width x;
+      let post := fun (u : SpMap) => spstate out (mem u) w;
+      let finish := fun (u : SpMap) (b : Bit) => pick SpResult b
+        (spresult (post u) k target take no no) (loFail r u w k);
+      bitInd (fun (b : Bit) => LoResult v (finish m b) (finish n b))
+        (loResult v (post m) (post n) k target take no no (loState v out (mem m) (mem n) w (loStore v m n a width x h)))
+        (loResult v (spstate r m w) (spstate r n w) k zero no yes no (loState v r m n w h)) (andB (notB trap) resume))
+
+theorem loOn (v : LoView) (p : SxPermit) (gate : LoGate v p) (read : LoRead v p) (ip : SpMap)
+    (c d : SpConfig) (rel : LoCfg v c d) (pc : Nat) (stack : NList) (s u : SpState) (same : LoState v s u)
+    (x k : Nat) (act : SxAction) : LoResult v (sxOn p ip c pc stack s x k act) (sxOn p ip d pc stack u x k act) :=
+  let goal := fun (s u : SpState) (a : SxAction) => LoResult v (sxOn p ip c pc stack s x k a) (sxOn p ip d pc stack u x k a);
+  same (fun (i j : SpState) => goal i j act) (fun (r m n w : SpMap) (h : LoMem v m n) =>
+    sfActionInd (goal (spstate r m w) (spstate r n w))
+      (fun (t : MeTag) (loc : SxAddr) (body : SxBody) =>
+        let a := loc x r;
+        let ok := sxAllows p c a t k;
+        let word := fun (j : SpMap) => srLoad j a (meRead t k);
+        let resume := fun (i : Nat) => sxResume ip stack t i;
+        let step := body x k (ip (succ pc)) r;
+        let end := fun (j : SpMap) (i : Nat) => loEnd r j w k a (meWrite t k) (resume i) (step i);
+        let go := fun (j : SpMap) (b : Bit) => pick SpResult b (end j (word j)) (loFail r j w k);
+        loAllows v p gate c d rel a t k (fun (b : Bit) => LoResult v (go m ok) (go n b))
+          (bit_split ok (fun (b : Bit) => LoResult v (go m b) (go n b))
+            (fun (grant : Holds ok) => loLoad v m n a (meRead t k) h (loGranted v p read c a t k grant)
+              (fun (i : Nat) => LoResult v (end m (word m)) (end n i))
+              (loEndSame v r m n w h k a (meWrite t k) (resume (word m)) (step (word m))))
+            (fun (deny : Same ok no) => loResult v (spstate r m w) (spstate r n w) k zero no yes no (loState v r m n w h)))) act)

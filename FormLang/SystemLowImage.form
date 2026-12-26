@@ -1,0 +1,88 @@
+import SystemLowStep
+import SystemLowTrace
+import SystemTextPolicy
+
+# Two runs start in configurations differing only on non-visible bytes.
+# Their control, instructions, outcomes and public state must stay paired,
+# as must every event tariff and every peak measured on the public view.
+def LoVisible (v : LoView) (h g : SpHistory) : Prop :=
+  And (LoHistory v h g) (And
+    (forall (f : MeTag -> Nat -> Nat), Eq Nat (spTotal f h) (spTotal f g))
+    (forall (live : SpConfig -> Nat), (forall (c d : SpConfig), LoCfg v c d -> Eq Nat (live c) (live d)) ->
+      Eq Nat (spPeak live h) (spPeak live g)))
+
+theorem loVisible (v : LoView) (h g : SpHistory) (rel : LoHistory v h g) : LoVisible v h g :=
+  and_intro rel (and_intro (loCharge v h g rel) (loPeak v h g rel))
+
+def LoQuiet (v : LoView) (step : SpStep) : Prop :=
+  forall (n : Nat) (c d : SpConfig), LoCfg v c d -> LoVisible v (spRun step n c) (spRun step n d)
+
+def LoReport (b : Nat) (l : SiImage) : Prop := forall (v : LoView) (p : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv), LoGate v p -> LoRead v p -> LoRaw v raw -> LoIrq v irq env ->
+    LoQuiet v (sqReport b l p raw irq env)
+
+theorem loReport (b : Nat) (l : SiImage) (seen : SiObserved b l) : LoReport b l :=
+  fun (v : LoView) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (gate : LoGate v p) (read : LoRead v p) (external : LoRaw v raw) (interrupt : LoIrq v irq env)
+    (n : Nat) (c d : SpConfig) (start : LoCfg v c d) =>
+    let step := siMachine b l p raw irq env;
+    let h := spRun step n c;
+    let g := spRun step n d;
+    let out := spRun (sqReport b l p raw irq env) n;
+    seen p raw irq env n c (fun (x : SpHistory) => LoVisible v x (out d))
+      (seen p raw irq env n d (LoVisible v h)
+        (loVisible v h g (loRun v step (loStep v b l p raw irq env gate read external interrupt) n c d start)))
+
+# Run both protections TOGETHER: preserve the entire linked text against
+# writes and hide the private bytes from ordinary reads. The combined
+# policy grants nothing the original policy would have refused.
+def loPolicy (v : LoView) (b : Nat) (l : SiImage) (p : SxPermit) : SxPermit := syPermit b l (loGuard v p)
+
+theorem loRestrict (v : LoView) (b : Nat) (l : SiImage) (p : SxPermit) (c : SpConfig) (w : Bit) (a n : Nat)
+    (ok : Holds (loPolicy v b l p c w a n)) : Holds (p c w a n) :=
+  lguardOnly v p c a n w (syOnly b l (loGuard v p) c a n w ok)
+
+theorem loGates (v : LoView) (b : Nat) (l : SiImage) (p : SxPermit) (h : LoGate v p) : LoGate v (loPolicy v b l p) :=
+  let q := loGuard v p;
+  let gate := loGuardGate v p h;
+  fun (c d : SpConfig) (rel : LoCfg v c d) (w : Bit) (a n : Nat) =>
+    let at := fun (r s : Bit) => pick Bit w (andB s (syClear b (sySize l) a n)) r;
+    let P := fun (r s : Bit) => Eq Bit (loPolicy v b l p c w a n) (at r s);
+    gate c d rel yes a n (P (q d no a n))
+      (gate c d rel no a n (fun (r : Bit) => P r (q c yes a n)) (eq_refl (loPolicy v b l p c w a n)))
+
+def LoStableText (b : Nat) (l : SiImage) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (step : SpStep) : Prop :=
+  forall (j : Nat), Lt j (sySize l) -> SzRaw (add b j) raw -> SzIrq (add b j) irq env ->
+    forall (n : Nat) (c : SpConfig), SzKeeps (add b j) c (spRun step n c)
+
+def LoSecure (b : Nat) (l : SiImage) (v : LoView) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (step : SpStep) : Prop := And (LoQuiet v step) (LoStableText b l raw irq env step)
+
+# Equivalence must hold on arbitrary prefixes and both initial states. No
+# preservation condition is assumed of the step that inherits the policy.
+theorem loTransport (b : Nat) (l : SiImage) (v : LoView) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (step report : SpStep) (same : forall (n : Nat) (c : SpConfig), Eq SpHistory (spRun step n c) (spRun report n c))
+    (holds : LoSecure b l v raw irq env report) : LoSecure b l v raw irq env step :=
+  let back := fun (n : Nat) (c : SpConfig) => symm SpHistory (spRun step n c) (spRun report n c) (same n c);
+  holds (LoSecure b l v raw irq env step) (fun (quiet : LoQuiet v report) (text : LoStableText b l raw irq env report) =>
+    @and_intro (LoQuiet v step) (LoStableText b l raw irq env step)
+      (fun (n : Nat) (c d : SpConfig) (start : LoCfg v c d) =>
+        back n c (fun (h : SpHistory) => LoVisible v h (spRun step n d))
+          (back n d (LoVisible v (spRun report n c)) (quiet n c d start)))
+      (fun (j : Nat) (inside : Lt j (sySize l)) (ext : SzRaw (add b j) raw) (int : SzIrq (add b j) irq env)
+           (n : Nat) (c : SpConfig) => back n c (SzKeeps (add b j) c) (text j inside ext int n c)))
+
+def LoSealed (b : Nat) (l : SiImage) : Prop := forall (v : LoView) (p : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv), LoGate v p -> LoRaw v raw -> LoIrq v irq env ->
+    LoSecure b l v raw irq env (sqReport b l (loPolicy v b l p) raw irq env)
+
+theorem loSealed (b : Nat) (l : SiImage) (safe : LoReport b l) (text : SyText b l) : LoSealed b l :=
+  fun (v : LoView) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (gate : LoGate v p) (external : LoRaw v raw) (interrupt : LoIrq v irq env) =>
+    let step := sqReport b l (loPolicy v b l p) raw irq env;
+    @and_intro (LoQuiet v step) (LoStableText b l raw irq env step)
+      (safe v (loPolicy v b l p) raw irq env (loGates v b l p gate) (loGuardRead v p) external interrupt)
+      (fun (j : Nat) (inside : Lt j (sySize l)) => text j inside (loGuard v p) raw irq env)
+
+theorem loFrom (b : Nat) (l : SiImage) (seen : SiObserved b l) : LoSealed b l :=
+  loSealed b l (loReport b l seen) (syFrom b l (szFrom b l seen))

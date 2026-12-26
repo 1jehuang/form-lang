@@ -153,10 +153,13 @@ class Admission(unittest.TestCase):
         root = self.work
         src = root / 'scripts/kernel/fip'
         shutil.copytree(FIP, src)
-        (root / 'form').symlink_to(FORM)
-        (src.parent / 'machine').symlink_to(FIP.parent / 'machine')
-        (root / 'bootstrap').mkdir()
-        shutil.copy(ROOT / 'bootstrap/form.sha256', root / 'bootstrap')
+        # Mutation targets live solely in the copied fip/ tree. Supply the
+        # real read-only compiler, model and work gate to its checked linker.
+        for name in ('form', 'FormLang', 'bootstrap'):
+            (root / name).symlink_to(ROOT / name)
+        for pattern in ('machine', 'recipes', '*.awk', 'check-*.sh'):
+            for path in FIP.parent.glob(pattern):
+                (src.parent / path.name).symlink_to(path)
         out = root / 'output'
         cmd = ['bash', src / 'build.sh', out]
         good = run(*cmd)
