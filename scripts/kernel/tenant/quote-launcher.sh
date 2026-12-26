@@ -4,7 +4,7 @@
 set -euo pipefail
 export LC_ALL=C
 mapfile -t modules < <(awk '$1=="module" {print $2}' src/BanksProfile.form)
-[[ ${#modules[@]} == 47 ]]
+[[ ${#modules[@]} == 48 ]]
 # The existing independent Linux reader takes a bare `system` and names
 # the embedded _start symbols by the following unit (Seal, Pack). Group
 # each adjacent raw prefix with its unit only for quotation. No executable
@@ -24,5 +24,5 @@ for m in "${modules[@]}"; do
     roots+=("$m")
     prefix=()
 done
-(( ${#prefix[@]} == 0 && ${#roots[@]} == 42 ))
+(( ${#prefix[@]} == 0 && ${#roots[@]} == 43 ))
 (IFS=,; echo "${roots[*]}") >roots

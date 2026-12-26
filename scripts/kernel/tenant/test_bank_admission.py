@@ -23,7 +23,7 @@ IMAGES = ('form-kernel', 'form-kernel.elf', 'seal', 'pack')
 
 
 def run(directory, *cmd, data=None, bad=None, timeout=40):
-    # Strict architecture checks replay every peer in the 47-module profile.
+    # Strict architecture checks replay every peer in the 48-module profile.
     if '--architecture' in cmd:
         timeout = max(timeout, 300)
     result = subprocess.run(cmd, cwd=directory, input=data, stdout=subprocess.PIPE,
@@ -106,7 +106,7 @@ class Admission(unittest.TestCase):
     def test_profile_closures(self):
         profile = (self.src / "BanksProfile.form").read_text()
         modules = re.findall(r"^module (\w+) ([a-f0-9]+)$", profile, re.M)
-        self.assertEqual(len(modules), 47)
+        self.assertEqual(len(modules), 48)
         self.assertTrue(profile.endswith('contract ' + APPROVED + '\n'))
         for name, digest in modules:
             self.assertEqual(closure(self.src, name), digest, name)

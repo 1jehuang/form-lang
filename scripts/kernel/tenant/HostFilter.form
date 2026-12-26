@@ -1,0 +1,91 @@
+import HostFilterLaw
+system implements BanksProfile
+# The paired supervisor's own host filter. Setup is finished: both volumes are
+# open and locked, and the one VM and vCPU exist. Anything else kills the whole
+# process, so both banks stop and the parent reports 126.
+# Linux exempts uprobe and uretprobe from every filter. A filter sees numbers,
+# not memory, so it cannot tell one open descriptor or path from another.
+space hostCode 256
+space hostProgram 16
+
+# Returns only through bankDrive once the filter is on, 257 otherwise.
+proc hostDrive cpu run length clock
+local p q rc
+p = addr hostCode
+# load arch
+store64 p 0x400000020
+# x86-64 only
+store64 p 0xc000003e1c000015 8
+# load call number
+store64 p 0x20 16
+# ioctl: check the request
+store64 p 0x10000e0015 24
+# openat: check the flags
+store64 p 0x10100170015 32
+# read
+store64 p 0x190015 40
+# write
+store64 p 0x100180015 48
+# close
+store64 p 0x300170015 56
+# poll
+store64 p 0x700160015 64
+# pread64
+store64 p 0x1100150015 72
+# pwrite64
+store64 p 0x1200140015 80
+# fsync
+store64 p 0x4a00130015 88
+# fchmod
+store64 p 0x5b00120015 96
+# restart_syscall, a poll resumed after a stop
+store64 p 0xdb00110015 104
+# exit_group
+store64 p 0xe700100015 112
+# unlinkat
+store64 p 0x107000f0015 120
+# renameat
+store64 p 0x108000e0015 128
+# kill
+store64 p 0x8000000000000006 136
+# load ioctl request
+store64 p 0x1800000020 144
+# KVM_RUN
+store64 p 0xae80000b0015 152
+# KVM_SET_USER_MEMORY_REGION
+store64 p 0x4020ae46000a0015 160
+# KVM_SET_SREGS
+store64 p 0x4138ae8400090015 168
+# KVM_GET_SREGS
+store64 p 0x8138ae8300080015 176
+# KVM_SET_REGS
+store64 p 0x4090ae8200070015 184
+# KVM_GET_REGS
+store64 p 0x8090ae8100060015 192
+# KVM_SET_FPU
+store64 p 0x41a0ae8d00050015 200
+# FIONREAD
+store64 p 0x541b00040015 208
+# kill
+store64 p 0x8000000000000006 216
+# load openat flags
+store64 p 0x2000000020 224
+# exclusive create only
+store64 p 0xa00c200010015 232
+# kill
+store64 p 0x8000000000000006 240
+# allow
+store64 p 0x7fff000000000006 248
+q = addr hostProgram
+store64 q 32
+store64 q p 8
+# No new privileges, required before an unprivileged filter.
+rc = call runSys 38 1 0 0 157
+if rc != 0 goto bad
+rc = call runSys 1 0 q 0 317
+if rc != 0 goto bad
+rc = call bankDrive cpu run length clock
+return rc
+bad:
+return 257
+end

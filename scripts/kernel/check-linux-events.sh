@@ -39,7 +39,7 @@ DemandProbe 2c792dfd58440a7563303b704fda882f56d6382872caa41a6ce488a7d02935ab
 EofProbe 7d08ec860b0cdbc040d985bd984c53901b1947d503ed32286eddadfae3425a0a
 FaultProbe 82418e84541cd25eb802a5a7af91d29ae06f78906183836a9f3290d0c774f1d5
 ForkProbe 79ee411af5764017db2c83bf156ab8b871c788c1a1f93edf9d367fd61cca1f92
-Run,RunOptions,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive,PeerBoot,Vault,BankVolume,Egress,HostFork,PeerWorker,PeerReturn,PeerFloat,Portal,Peer,Policy,PeerSites,ImageSource 9898a4b7f023accff951211375e6c2ebe2eca3f6e6d4b129b816b8f1e7ed1078
+Run,RunOptions,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive,HostFilter,PeerBoot,Vault,BankVolume,Egress,HostFork,PeerWorker,PeerReturn,PeerFloat,Portal,Peer,Policy,PeerSites,ImageSource d1deebafb803bda1c6340b6db17234633d934a04ec9350332bd3b005c68dc04d
 GuardProbe 912f350e4d57ef5cb50484dd94af5aad82e678b931d41b5a554ae94d332cdce1
 LeafProbe 726e1c414a54d145cd1d9096f7d475bfcb559f99578fa33fa5370e3cf683d3c8
 LoopProbe 0e00d5d08af1e95d7f3ad15a24c2812b90bd9ae63733b0f64a508423615c78e8
@@ -75,7 +75,7 @@ quote_launcher() (
     mkdir src q
     cp -- "$src/tenant/launcher.sha256" .
     manifest=$(sha256sum -- launcher.sha256)
-    [[ ${manifest%% *} == 83d0aa67ff3257ed27580a3c169f1bba9c84dab1505cd02b27a57fa5ac0027b6 ]]
+    [[ ${manifest%% *} == f75495f09d0bc39eab24756f4269c9d51eddb04a47d53c3327a516819a398234 ]]
     while read -r sum path; do
         name=${path##*/}
         [[ ! -e src/$name ]]
@@ -129,7 +129,7 @@ while (( $# )); do
         else
             evidence=$elf.host.work
             item=launcher
-            approved=9add19d9e467567906860dbd05f28e50d7447c59402099e5d4a435a7e0a6b114
+            approved=330924912ac18680689fdc77d4cfa5bf450c0fa98062bca7842e2abea7004f2a
         fi
         [[ -f $evidence && ! -L $evidence ]]
         files+=("$evidence")

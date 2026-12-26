@@ -548,6 +548,10 @@ add(64, 't', 'ret', BUILDER_EFFECTS)
 
 FORK = Path('scripts/kernel/HostFork.form')
 FORK_EFFECTS = EFFECTS.copy()
+# runSys must not pass its call number on as the fifth argument.
+RUN = Path('scripts/kernel/RunHost.form')
+RUN_EFFECTS = EFFECTS.copy()
+add(64, "i", "xor %r8d, %r8d", RUN_EFFECTS)
 add(64, "c", "call peerLoop", FORK_EFFECTS)
 add(64, "q", "jz peerChild", FORK_EFFECTS)
 add(64, "i", """and $-16, %rsi
@@ -693,7 +697,7 @@ def quote(path, data):
     effects = {EFI: EFI_EFFECTS, BOOT: BOOT_EFFECTS, MOUNT: MOUNT_EFFECTS,
                SOCKET: SOCKET_EFFECTS, DEVICE: DEVICE_EFFECTS,
                NOTICE: NOTICE_EFFECTS, GROUP: NOTICE_EFFECTS, ROUTE: ROUTE_EFFECTS,
-               FORK: FORK_EFFECTS, BUILDER: BUILDER_EFFECTS}.get(Path(path), EFFECTS)
+               FORK: FORK_EFFECTS, RUN: RUN_EFFECTS, BUILDER: BUILDER_EFFECTS}.get(Path(path), EFFECTS)
     keyboard = Path(path) == Path('scripts/kernel/Entry.form')
     if keyboard:
         effects = dict(effects)

@@ -76,7 +76,7 @@ function reference(    p,a,b,start,n,i) {
 }
 function host(    i,first) {
     linuxMap(1); linuxMap(3); linuxMap(4); reference()
-    island(1,"Run","_start","fk_3_runNumber","8 2 4 8 4 8 1","fk_5_runSys 26","fk_2_runMain",14)
+    island(1,"Run","_start","fk_3_runNumber","8 2 4 8 4 8 4","fk_5_runSys 26","fk_2_runMain",14)
     island(1,"Bind","fk_1_bindOpen","fk_1_bindRegular","8 5 8 8 8 8 8 3 8",
         "fk_1_bindClose 13 fk_2_bindStat 21 fk_2_bindMap 29 fk_2_bindUnmap 56")
     island(1,"Map","fk_3_vmMapHost","fk_0_vmDevice","8 8 8 3","")
@@ -92,7 +92,7 @@ function host(    i,first) {
             "fk_0_blockPipe 26 fk_2_pathStat 53 fk_2_fileStat 61 fk_1_openInput 69 fk_1_finishFd 82 fk_3_readInput 90 fk_3_writeOutput 95",
             "fk_2_packMain",14)
     }
-    if (raw[1]!=342 || raw[3]!=46 || raw[4]!=103) fail("assembly coverage")
+    if (raw[1]!=345 || raw[3]!=46 || raw[4]!=103) fail("assembly coverage")
 }
 function fields(tag,labels,    a,i,n,s) {
     n=split(labels,a," ")
@@ -139,12 +139,12 @@ function capacities(    i,n,keys,names,a,b,k,sizes,args) {
     names=names " vrSpecial vrGeneral image line sealStat sealRanges packStdin archive metadata"
     names=names " probe bankObserved bankBlank bankGeneral bankFloat portDiag portWork portA portB"
     names=names " portAOut portAErr portBOut portBErr bankState bankRegion bankRegisters bankSegmentsA bankSegmentsB"
-    names=names " bankRegister peerSetup peerMsrs peerMp volState volHow volStat volHeader volBlock"
+    names=names " bankRegister hostCode hostProgram peerSetup peerMsrs peerMp volState volHow volStat volHeader volBlock"
     names=names " bankVolumeA bankVolumeB ngGrants ngParse ngPool ngAttempts ngBytes ngPeer ngActual"
     names=names " ngPoll ngMsg peerState peerFpSet peerFpGet peerConfig peerLapic peerSregs peerRegs"
     names=names " imgSource"
     n=split(names,keys," ")
-    if (n!=91 || count!=n) fail("reservation count")
+    if (n!=93 || count!=n) fail("reservation count")
     keys[n+1]="_end"
     print "import BankCapacity" > layout
     for (i=1;i<=n;i++) {

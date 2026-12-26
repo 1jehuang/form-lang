@@ -74,9 +74,9 @@ class RawFootprint(unittest.TestCase):
         syscall = modules['RunHost']
         self.assertEqual(syscall['exports'], {'runSys': 7})
         self.assertEqual(syscall['instructions'][7:], [
-            'mov %rcx, %r10', 'mov %r8, %rax', 'syscall', 'ret'])
-        self.assertEqual(syscall['tape'], 'reciixZiixt')
-        self.assertEqual(packed(syscall)[64:], b'reciixZiixt\0runSys\x005007\0runMain\x002\0')
+            'mov %rcx, %r10', 'mov %r8, %rax', 'xor %r8d, %r8d', 'syscall', 'ret'])
+        self.assertEqual(syscall['tape'], 'reciixZiiixt')
+        self.assertEqual(packed(syscall)[64:], b'reciixZiiixt\0runSys\x005007\0runMain\x002\0')
         fork = modules['HostFork']
         self.assertEqual(fork['exports'], {'peerFork': 0})
         self.assertEqual(fork['labels']['peerChild'], 11)
@@ -324,7 +324,7 @@ class RawFootprint(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertFalse(out.exists())
             self.assertEqual(*accepted)
-            self.assertEqual(accepted[0]['tape'], 'reciixZiixt')
+            self.assertEqual(accepted[0]['tape'], 'reciixZiiixt')
 
     def test_reject(self):
         prefix = b'.text\nfk_0_example:\n'
@@ -340,6 +340,8 @@ class RawFootprint(unittest.TestCase):
         # assembly inventory must still reject both raw host authorities.
         for name, before, after, imports in (
                 ('RunHost', b'machine mov %r8, %rax', b'machine mov %rax, %rdi',
+                 ('LaunchABI', 'TenantBoot')),
+                ('RunHost', b'machine xor %r8d, %r8d\n', b'',
                  ('LaunchABI', 'TenantBoot')),
                 ('HostFork', b'machine call peerLoop', b'machine ret', ('Frame',))):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:

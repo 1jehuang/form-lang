@@ -1,0 +1,60 @@
+import HostFilterFlow
+
+# The run loop is reached only from Filtered, and Filtered only from a filter
+# call that returned zero after no_new_privs returned zero, over exactly the
+# words of hostTape. Each refusal is 257 and never enters a guest.
+# What Linux does with the words is an assumption, tested separately.
+def HostDriveSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (drive : V -> V -> V -> V -> (V -> R) -> R)
+    (code program cpu run length clock : V)
+    (same : V -> V -> Prop) (Start Written Private Filtered : R -> Prop) (Privilege Filter : V -> R -> Prop),
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let bad := ret (lit 0x101);
+    forall (tape : forall (r : R), Written r -> Start (hostTape V R lit write64 code program r))
+    (privilege : forall (k : V -> R), (forall (rc : V), Privilege rc (k rc)) ->
+      Written (sys (lit 0x26) one z z (lit 0x9d) k))
+    (privileged : forall (rc : V) (yes : R), (same rc z -> Private yes) ->
+      Privilege rc (eq rc z yes bad))
+    (filter : forall (k : V -> R), (forall (rc : V), Filter rc (k rc)) ->
+      Private (sys one z program z (lit 0x13d) k))
+    (filtered : forall (rc : V) (yes : R), (same rc z -> Filtered yes) ->
+      Filter rc (eq rc z yes bad))
+    (enter : Filtered (drive cpu run length clock (fun (rc : V) => ret rc))),
+    Start (Plan_hostDrive V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+    write8 write16 write32 write64 sys drive code program cpu run length clock)
+
+theorem HostDriveChecked : HostDriveSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (drive : V -> V -> V -> V -> (V -> R) -> R)
+    (code program cpu run length clock : V)
+    (same : V -> V -> Prop) (Start Written Private Filtered : R -> Prop) (Privilege Filter : V -> R -> Prop) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let bad := ret (lit 0x101);
+    fun (tape : forall (r : R), Written r -> Start (hostTape V R lit write64 code program r))
+    (privilege : forall (k : V -> R), (forall (rc : V), Privilege rc (k rc)) ->
+      Written (sys (lit 0x26) one z z (lit 0x9d) k))
+    (privileged : forall (rc : V) (yes : R), (same rc z -> Private yes) ->
+      Privilege rc (eq rc z yes bad))
+    (filter : forall (k : V -> R), (forall (rc : V), Filter rc (k rc)) ->
+      Private (sys one z program z (lit 0x13d) k))
+    (filtered : forall (rc : V) (yes : R), (same rc z -> Filtered yes) ->
+      Filter rc (eq rc z yes bad))
+    (enter : Filtered (drive cpu run length clock (fun (rc : V) => ret rc))) =>
+    let start := drive cpu run length clock (fun (rc : V) => ret rc);
+    let second := fun (rc : V) => eq rc z start bad;
+    let install := sys one z program z (lit 0x13d) second;
+    let first := fun (rc : V) => eq rc z install bad;
+    let on := filter second (fun (rc : V) => filtered rc start (fun (h : same rc z) => enter));
+    let off := privilege first (fun (rc : V) => privileged rc install (fun (h : same rc z) => on));
+    tape (sys (lit 0x26) one z z (lit 0x9d) first) off

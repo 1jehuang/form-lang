@@ -124,6 +124,26 @@ These theorems have premises that the build does not discharge:
   single stop, map, segment, point, rebuild, scalar and control call.
 * The guest supervisor, host kernel, CPU, assembler and linker are trusted.
 
+### Host syscall filter
+
+Once setup is done, [hostDrive](HostFilter.form) sets `no_new_privs`, installs
+a seccomp filter and only then enters the run loop. If either call fails the
+launch is refused. The filter allows the twelve syscalls the running pair
+uses, eight ioctl requests, and `openat` only with the flags that create a new
+volume file. Any other call kills the process, both banks stop and the launch
+reports 126.
+
+`HostDriveChecked` proves the exact filter words stored and that the run loop
+is reached only after both calls return zero. What Linux does with those words
+is an assumption, tested by [test_bank_filter.py](test_bank_filter.py), which
+rewrites calls in a live supervisor.
+
+* The filter covers the paired launcher only. A single launch has none.
+* It starts after setup, so opening files, volumes and KVM is not covered.
+* It sees numbers, not memory. It cannot tell one open descriptor or path from
+  another, so it does not separate the two banks' own files.
+* Linux exempts `uprobe` and `uretprobe` from every filter.
+
 The theorems cover finite executions and safety only. They do not claim timing,
 fairness against a stopped host, availability or absence of side channels.
 Memory is volatile: replacing a worker process was tested, but losing the VM
