@@ -416,6 +416,21 @@ class Admission(unittest.TestCase):
                 run(src, self.compiler, '--check', 'BankTurnState.form',
                     bad=f'declaration {law} failed type checking')
 
+    def test_finish_step_rejects_changed_plans(self):
+        for module, old, new, law in [
+            ('PortDriveFlow', 'eq rc z ok fault)', 'eq rc z fault ok)', 'bankInputPair'),
+            ('PortDriveFlow', 'write64 account (lit 0x10) one ok', 'write64 account (lit 0x18) one ok', 'bankInputPair'),
+            ('PortDriveFlow', '(write64 handle z (lit 0x2) close) ok)', 'close ok)', 'bankInputPair'),
+            ('PortFlow', '(close b b (lit 0x3)', '(close b b (lit 0x0)', 'bankEndPair'),
+        ]:
+            with self.subTest(mutation=new):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / (module + '.form'), old, new)
+                run(src, self.compiler, '--check', module + '.form')
+                run(src, self.compiler, '--check', 'BankEndState.form',
+                    bad=f'declaration {law} failed type checking')
+
     def quote(self, edits=(), symbols=None, lengths=None, *, bad=None):
         root = self.fresh()
         for name in ('BankImage', 'BankMailbox', 'BankCapacity', 'TenantTransferFlow', 'Words', 'BinNatLeaf', 'Native',

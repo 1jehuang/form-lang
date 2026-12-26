@@ -135,6 +135,13 @@ These theorems have premises that the build does not discharge:
   lengths. It assumes that agreement at every status read, including after the
   pumps. `bankTurnFits` and the burst theorems still take both the release and
   the status steps as premises.
+* `bankEndPair` proves that the actual finish plans, `Plan_portEnd` over
+  `Plan_portClose`, return the same way in both runs and keep the relation. It
+  assumes that both runs agree on the input handle's phase and on the host's
+  close result, that the relation survives the handle and fault stores, and
+  that the pump keeps it. No turn theorem uses it yet. `bankTurnState` still
+  takes the finish step as a premise, because both proofs together exceed the
+  parser's action limit.
 * The guest supervisor, host kernel, CPU, assembler and linker are trusted.
 
 ### Host syscall filter
