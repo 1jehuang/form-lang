@@ -15,6 +15,10 @@
 
 Form is an experimental, [source-available](#license) systems language. You write programs and mathematical proofs in the same `.form` file. The compiler checks the proofs and erases them before emitting code. Much of the [library](FormLang/) consists of proofs alone.
 
+[![The Form pixel inspector traces column 45, row 27 of a sunset to RGB bytes 244, 131 and 144 starting at address 12,007.](assets/form-in-practice.png)](docs/FORM-IN-PRACTICE.html)
+
+**[Form in practice](docs/FORM-IN-PRACTICE.html)** · Open `docs/FORM-IN-PRACTICE.html` in a browser from the full checkout. Pick a pixel, then change one operand to see why the [address proof](FormLang/Offset24.form) fails. You can also compare two x86-64 builds and explore three checked flowcharts. The guide runs offline and includes commands to reproduce the results.
+
 ## Design principles
 
 A function should tell its callers what it does and how much work it takes for each input and starting state. Our goal is to catch an unnecessary copy as reliably as a wrong answer.
