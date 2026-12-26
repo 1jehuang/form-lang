@@ -1,0 +1,99 @@
+import LaunchCutRules
+
+# Open both private directories, or neither, before the paired machine exists.
+# One path without the other is refused. A failed open never boots.
+def Plan_bankBoot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (boot : V -> V -> V -> V -> V -> (V -> R) -> R) (open : V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (policy invalid kernel memory count base paired : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let next := boot kernel memory count base paired ret;
+  let bad := complain invalid ret;
+  let last := fun (b : V) => open one b (fun (rc : V) => eq rc one next bad);
+  let both := fun (a b : V) => open z a (fun (rc : V) => eq rc one (last b) bad);
+  eq paired z next (read64 policy z (fun (a : V) => read64 policy (lit 0x18) (fun (b : V) =>
+    eq a z (eq b z next bad) (eq b z bad (both a b)))))
+
+# The caller owes the boot obligation at each point where booting is allowed:
+# with no path at all, or with both directories opened under their own owner.
+def LCVolumeGrants (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (read64 : V -> V -> (V -> R) -> R) (open : V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (policy invalid kernel count : V)
+    (same less : V -> V -> Prop) (BootOK : V -> V -> (R -> Prop) -> Prop) (P : R -> Prop) (T : Prop) : Prop :=
+  let z := lit lc0x0;
+  let one := lit lc0x1;
+  let bad := complain invalid ret;
+  let confirm := LCConfirm V R same less eq lt bad one;
+  forall (Left : V -> R -> Prop) (Both : V -> V -> R -> Prop) (Opened : V -> R -> Prop) (Ready : R -> Prop)
+    (mode : PortSplit V R same eq P)
+    (first : LCUse V R P Left (read64 policy z))
+    (second : forall (a : V), LCUse V R (Left a) (Both a) (read64 policy (lit lc0x18)))
+    (test : forall (a b : V), PortSplit V R same eq (Both a b))
+    (refused : forall (a b : V), Both a b bad)
+    (none : forall (a b : V), same a z -> same b z -> BootOK kernel count (Both a b))
+    (openA : forall (a b : V), PortNot (same a z) -> PortNot (same b z) -> confirm (Both a b) (Opened b) (open z a))
+    (openB : forall (b : V), confirm (Opened b) Ready (open one b))
+    (ready : BootOK kernel count Ready), T
+
+def LCVolumeSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (boot : V -> V -> V -> V -> V -> (V -> R) -> R) (open : V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (policy invalid kernel memory count base : V)
+    (same less : V -> V -> Prop) (BootOK : V -> V -> (R -> Prop) -> Prop) (P : R -> Prop)
+    (notZero : PortNot (same (lit lc0x1) (lit lc0x0)))
+    (bootOnce : forall (k n : V) (Q : R -> Prop), BootOK k n Q -> Q (boot k memory n base (lit lc0x1) ret)),
+    LCVolumeGrants V R lit ret eq lt read64 open complain policy invalid kernel count same less BootOK P
+      (P (Plan_bankBoot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      boot open complain policy invalid kernel memory count base (lit lc0x1)))
+
+theorem lcVolumesChecked : LCVolumeSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (boot : V -> V -> V -> V -> V -> (V -> R) -> R) (open : V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R) (policy invalid kernel memory count base : V)
+    (same less : V -> V -> Prop) (BootOK : V -> V -> (R -> Prop) -> Prop) (P : R -> Prop)
+    (notZero : PortNot (same (lit lc0x1) (lit lc0x0)))
+    (bootOnce : forall (k n : V) (Q : R -> Prop), BootOK k n Q -> Q (boot k memory n base (lit lc0x1) ret)) =>
+  let z := lit lc0x0;
+  let one := lit lc0x1;
+  let bad := complain invalid ret;
+  let next := boot kernel memory count base one ret;
+  let confirm := LCConfirm V R same less eq lt bad one;
+  let last := fun (b : V) => open one b (fun (rc : V) => eq rc one next bad);
+  let both := fun (a b : V) => open z a (fun (rc : V) => eq rc one (last b) bad);
+  let pick := fun (a b : V) => eq a z (eq b z next bad) (eq b z bad (both a b));
+  let look := fun (a : V) => read64 policy (lit lc0x18) (pick a);
+  fun (Left : V -> R -> Prop) (Both : V -> V -> R -> Prop) (Opened : V -> R -> Prop) (Ready : R -> Prop)
+    (mode : PortSplit V R same eq P)
+    (first : LCUse V R P Left (read64 policy z))
+    (second : forall (a : V), LCUse V R (Left a) (Both a) (read64 policy (lit lc0x18)))
+    (test : forall (a b : V), PortSplit V R same eq (Both a b))
+    (refused : forall (a b : V), Both a b bad)
+    (none : forall (a b : V), same a z -> same b z -> BootOK kernel count (Both a b))
+    (openA : forall (a b : V), PortNot (same a z) -> PortNot (same b z) -> confirm (Both a b) (Opened b) (open z a))
+    (openB : forall (b : V), confirm (Opened b) Ready (open one b))
+    (ready : BootOK kernel count Ready) =>
+  mode one z next (read64 policy z look) (fun (h : same one z) => notZero h (P next)) (fun (no : PortNot (same one z)) =>
+    first look (fun (a : V) => second a (pick a) (fun (b : V) =>
+      test a b a z (eq b z next bad) (eq b z bad (both a b))
+        (fun (noA : same a z) => test a b b z next bad
+          (fun (noB : same b z) => bootOnce kernel count (Both a b) (none a b noA noB))
+          (fun (hasB : PortNot (same b z)) => refused a b))
+        (fun (hasA : PortNot (same a z)) => test a b b z bad (both a b)
+          (fun (noB : same b z) => refused a b)
+          (fun (hasB : PortNot (same b z)) =>
+            lcConfirm V R same less eq lt bad one (Both a b) (Opened b) (open z a) (openA a b hasA hasB) (last b)
+              (lcConfirm V R same less eq lt bad one (Opened b) Ready (open one b) (openB b) next
+                (bootOnce kernel count Ready ready)))))))

@@ -8,6 +8,7 @@ theorem TwinCommand (x : W64) : WSame (wAnd 0xc0000000 (wOr (DoorPage x) 0xc0000
 theorem DeviceAddress (x : W64) : WSame (wAnd 0x3fffffff (wOr (DoorPage x) 0x80000000)) (DoorPage x) := by rfl
 theorem TwinAddress (x : W64) : WSame (wAnd 0x3fffffff (wOr (DoorPage x) 0xc0000000)) (DoorPage x) := by rfl
 
+# The mailbox command needs a zero pairing flag, the volume command a nonzero one.
 # A copy obligation only arises on a positive signed reply no larger
 # than the requested capacity. No assumption on the reply from OUT.
 def DeviceVoid : Prop := forall (P : Prop), P
@@ -21,17 +22,21 @@ def LDB : Prop :=
     (burst : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (header send : V -> V -> V -> V -> V -> R)
-    (mode slot bank op n buf p data : V)
+    (mode slot bank live op n buf p data : V)
     (S : R -> Prop) (E L : V -> V -> Prop)
     (finish : forall (v : V), S (ret v))
     (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> DeviceVoid) -> S b) -> S (eq x y a b))
     (order : forall (x y : V) (a b : R), S a -> ((L x y -> DeviceVoid) -> S b) -> S (lt x y a b))
-    (issue : forall (k : V -> R), (forall (v : V), S (k v)) -> S (burst (bor p (lit 0x80000000)) k))
+    (route : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 bank (lit 0x30) k))
+    (single : forall (flag : V) (k : V -> R), E flag (lit 0x0) -> (forall (v : V), S (k v)) ->
+      S (burst (bor p (lit 0x80000000)) k))
+    (paired : forall (flag : V) (k : V -> R), (E flag (lit 0x0) -> DeviceVoid) -> (forall (v : V), S (k v)) ->
+      S (burst (lit 0xf1200000) k))
     (reply : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 p (lit 0x28) k))
     (visible : forall (rc : V), (E rc (lit 0x0) -> DeviceVoid) -> (L (lit 0x7fffffffffffffff) rc -> DeviceVoid) ->
       (L n rc -> DeviceVoid) -> S (copy buf data rc (fun (v : V) => ret rc))),
     S (JDIOs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
-      write8 write16 write32 write64 burst copy header send mode slot bank op n buf p data)
+      write8 write16 write32 write64 burst copy header send mode slot bank live op n buf p data)
 
 theorem DeviceVisible : LDB :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -42,12 +47,16 @@ theorem DeviceVisible : LDB :=
     (burst : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (header send : V -> V -> V -> V -> V -> R)
-    (mode slot bank op n buf p data : V)
+    (mode slot bank live op n buf p data : V)
     (S : R -> Prop) (E L : V -> V -> Prop)
     (finish : forall (v : V), S (ret v))
     (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> DeviceVoid) -> S b) -> S (eq x y a b))
     (order : forall (x y : V) (a b : R), S a -> ((L x y -> DeviceVoid) -> S b) -> S (lt x y a b))
-    (issue : forall (k : V -> R), (forall (v : V), S (k v)) -> S (burst (bor p (lit 0x80000000)) k))
+    (route : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 bank (lit 0x30) k))
+    (single : forall (flag : V) (k : V -> R), E flag (lit 0x0) -> (forall (v : V), S (k v)) ->
+      S (burst (bor p (lit 0x80000000)) k))
+    (paired : forall (flag : V) (k : V -> R), (E flag (lit 0x0) -> DeviceVoid) -> (forall (v : V), S (k v)) ->
+      S (burst (lit 0xf1200000) k))
     (reply : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 p (lit 0x28) k))
     (visible : forall (rc : V), (E rc (lit 0x0) -> DeviceVoid) -> (L (lit 0x7fffffffffffffff) rc -> DeviceVoid) ->
       (L n rc -> DeviceVoid) -> S (copy buf data rc (fun (v : V) => ret rc))) =>
@@ -58,7 +67,10 @@ theorem DeviceVisible : LDB :=
       (lt n rc (ret bad) (copy buf data rc (fun (v : V) => ret rc))));
     let cases := fun (rc : V) => eq op (lit 0x2) (recv rc)
       (eq op (lit 0x12) (recv rc) (eq op (lit 0x16) (recv rc) (ret rc)));
-    issue (fun (ignored : V) => read64 p (lit 0x28) cases) (fun (ignored : V) =>
+    let after := fun (ignored : V) => read64 p (lit 0x28) cases;
+    let one := burst (bor p (lit 0x80000000)) after;
+    let two := burst (lit 0xf1200000) after;
+    let safeAfter := (fun (ignored : V) =>
     reply cases (fun (rc : V) =>
       let move := copy buf data rc (fun (v : V) => ret rc);
       let guarded := lt n rc (ret bad) move;
@@ -69,7 +81,10 @@ theorem DeviceVisible : LDB :=
       let choose := fun (x : V) (rest : R) (h : S rest) => branch op x (recv rc) rest
         (fun (yes : E op x) => safe) (fun (no : E op x -> DeviceVoid) => h);
       choose (lit 0x2) (eq op (lit 0x12) (recv rc) (eq op (lit 0x16) (recv rc) (ret rc)))
-        (choose (lit 0x12) (eq op (lit 0x16) (recv rc) (ret rc)) (choose (lit 0x16) (ret rc) (finish rc)))))
+        (choose (lit 0x12) (eq op (lit 0x16) (recv rc) (ret rc)) (choose (lit 0x16) (ret rc) (finish rc)))));
+    route (fun (flag : V) => eq flag z one two) (fun (flag : V) => branch flag z one two
+      (fun (yes : E flag z) => single flag after yes safeAfter)
+      (fun (no : E flag z -> DeviceVoid) => paired flag after no safeAfter))
 
 # Both entry traces have this prefix, with arbitrary unpaired continuations.
 def LDG : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -80,16 +95,17 @@ def LDG : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (burst : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (header send : V -> V -> V -> V -> V -> R)
-    (mode slot page bank op a b n buf : V)
+    (mode slot page bank live op a b n buf : V)
     (S : R -> R -> Prop)
     (guard : forall (io twin : R), S
       (read8 mode (lit 0x0) (fun (enabled : V) => eq enabled (lit 0x0) (ret (wrap (lit 0x0) (lit 0x26)))
         (read64 bank (lit 0x30) (fun (flag : V) => eq flag (lit 0x0)
-          io (ret (wrap (lit 0x0) (lit 0x26)))))))
+          io (read64 live (lit 0x0) (fun (mounted : V) => eq mounted (lit 0x1)
+            (lt (lit 0x5) op (ret (wrap (lit 0x0) (lit 0x26))) io) (ret (wrap (lit 0x0) (lit 0x26)))))))))
       (read8 mode (lit 0x0) (fun (enabled : V) => eq enabled (lit 0x0) (ret (lit 0x0))
         (read64 bank (lit 0x30) (fun (flag : V) => eq flag (lit 0x0)
           twin (ret (lit 0x0))))))),
-    S (P_devIO V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 burst copy header send mode slot bank op a b n buf)
+    S (P_devIO V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 burst copy header send mode slot bank live op a b n buf)
       (P_twinDoor V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 burst mode page bank op)
 
 theorem DG : LDG := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -100,12 +116,13 @@ theorem DG : LDG := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (burst : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (header send : V -> V -> V -> V -> V -> R)
-    (mode slot page bank op a b n buf : V)
+    (mode slot page bank live op a b n buf : V)
     (S : R -> R -> Prop)
     (guard : forall (io twin : R), S
       (read8 mode (lit 0x0) (fun (enabled : V) => eq enabled (lit 0x0) (ret (wrap (lit 0x0) (lit 0x26)))
         (read64 bank (lit 0x30) (fun (flag : V) => eq flag (lit 0x0)
-          io (ret (wrap (lit 0x0) (lit 0x26)))))))
+          io (read64 live (lit 0x0) (fun (mounted : V) => eq mounted (lit 0x1)
+            (lt (lit 0x5) op (ret (wrap (lit 0x0) (lit 0x26))) io) (ret (wrap (lit 0x0) (lit 0x26)))))))))
       (read8 mode (lit 0x0) (fun (enabled : V) => eq enabled (lit 0x0) (ret (lit 0x0))
         (read64 bank (lit 0x30) (fun (flag : V) => eq flag (lit 0x0)
           twin (ret (lit 0x0))))))) =>

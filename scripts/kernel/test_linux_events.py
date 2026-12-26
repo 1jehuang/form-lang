@@ -9,7 +9,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-LAUNCHER = 'Run,RunOptions,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive,PeerBoot,Vault,Egress,HostFork,PeerWorker,PeerReturn,PeerFloat,Portal,Peer,Policy,PeerSites,ImageSource'
+LAUNCHER = 'Run,RunOptions,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive,PeerBoot,Vault,BankVolume,Egress,HostFork,PeerWorker,PeerReturn,PeerFloat,Portal,Peer,Policy,PeerSites,ImageSource'
 
 
 def main(abi, checker):

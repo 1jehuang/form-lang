@@ -6,15 +6,16 @@ def HandoffVoid : Prop := forall (B : Prop), B
 # A phase-sensitive safety rule for a paired worker. A change of owner
 # may occur ONLY from the neutral root, after saving exactly the current
 # cursor. No general memory or call rule. In particular the sole returning
-# continuation after the mode and terminal tests reads the incoming cursor.
+# continuation after the mode and terminal tests reads the incoming cursor,
+# and returns it only behind the incoming bank's own successful mount.
 def HandoffLaw : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (out halt switch : V -> (V -> R) -> R) (arena root i : V)
-    (less : V -> V -> Prop) (before staged neutral incoming marked live : R -> Prop)
+    (ready : (V -> R) -> R) (out finish halt switch : V -> (V -> R) -> R) (again : V -> R) (arena root i : V)
+    (less : V -> V -> Prop) (before staged neutral incoming marked live chosen arrived judged : R -> Prop)
     (mode : forall (k : V -> R), before (k (lit 0x1)) -> before (read64 arena (lit 0x30) k))
     (paired : forall (yes no : R), before yes -> before (eq (lit 0x1) (lit 0x1) yes no))
     (old : forall (k : V -> R), (forall (s : V), before (k s)) -> before (read64 arena (lit 0x40) k))
@@ -29,10 +30,14 @@ def HandoffLaw : Prop :=
     (guard : forall (m : V) (yes : R), live yes -> marked (eq m (lit 0x1) yes
       (halt (lit 0x7d) (fun (h : V) => ret (lit 0x0)))))
     (resume : forall (k : V -> R), (forall (s : V), live (k s)) -> live (read64 arena (lit 0x40) k))
-    (clean : forall (s : V), live (eq s (lit 0x0) (read64 arena (lit 0x38) ret)
-      (halt (lit 0x7d) (fun (h : V) => ret (lit 0x0))))),
+    (clean : forall (s : V) (yes : R), chosen yes -> live (eq s (lit 0x0) yes
+      (halt (lit 0x7d) (fun (h : V) => ret (lit 0x0)))))
+    (cursor : forall (k : V -> R), (forall (next : V), arrived (k next)) -> chosen (read64 arena (lit 0x38) k))
+    (mounted : forall (k : V -> R), (forall (ok : V), judged (k ok)) -> arrived (ready k))
+    (verdict : forall (next ok : V), judged (eq ok (lit 0x1) (ret next)
+      (finish (lit 0x7e) (fun (v : V) => again next)))),
     before (P_taskHandoff V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-      quot rem read8 read16 read32 read64 write8 write16 write32 store out halt switch arena root i)
+      quot rem read8 read16 read32 read64 write8 write16 write32 store ready out finish halt switch again arena root i)
 
 theorem HandoffChecked : HandoffLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -40,8 +45,8 @@ theorem HandoffChecked : HandoffLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (out halt switch : V -> (V -> R) -> R) (arena root i : V)
-    (less : V -> V -> Prop) (before staged neutral incoming marked live : R -> Prop)
+    (ready : (V -> R) -> R) (out finish halt switch : V -> (V -> R) -> R) (again : V -> R) (arena root i : V)
+    (less : V -> V -> Prop) (before staged neutral incoming marked live chosen arrived judged : R -> Prop)
     (mode : forall (k : V -> R), before (k (lit 0x1)) -> before (read64 arena (lit 0x30) k))
     (paired : forall (yes no : R), before yes -> before (eq (lit 0x1) (lit 0x1) yes no))
     (old : forall (k : V -> R), (forall (s : V), before (k s)) -> before (read64 arena (lit 0x40) k))
@@ -56,16 +61,24 @@ theorem HandoffChecked : HandoffLaw :=
     (guard : forall (m : V) (yes : R), live yes -> marked (eq m (lit 0x1) yes
       (halt (lit 0x7d) (fun (h : V) => ret (lit 0x0)))))
     (resume : forall (k : V -> R), (forall (s : V), live (k s)) -> live (read64 arena (lit 0x40) k))
-    (clean : forall (s : V), live (eq s (lit 0x0) (read64 arena (lit 0x38) ret)
-      (halt (lit 0x7d) (fun (h : V) => ret (lit 0x0))))) =>
+    (clean : forall (s : V) (yes : R), chosen yes -> live (eq s (lit 0x0) yes
+      (halt (lit 0x7d) (fun (h : V) => ret (lit 0x0)))))
+    (cursor : forall (k : V -> R), (forall (next : V), arrived (k next)) -> chosen (read64 arena (lit 0x38) k))
+    (mounted : forall (k : V -> R), (forall (ok : V), judged (k ok)) -> arrived (ready k))
+    (verdict : forall (next ok : V), judged (eq ok (lit 0x1) (ret next)
+      (finish (lit 0x7e) (fun (v : V) => again next)))) =>
   let z := lit 0x0;
   let one := lit 0x1;
   let endTurn := lit 0x40;
   let bad := halt (lit 0x7d) (fun (h : V) => ret z);
-  let ok := fun (s : V) => eq s z (read64 arena (lit 0x38) ret) bad;
+  let judge := fun (next ok : V) => eq ok one (ret next) (finish (lit 0x7e) (fun (v : V) => again next));
+  let arrive := fun (next : V) => ready (judge next);
+  let choose := read64 arena (lit 0x38) arrive;
+  let chosenOk := cursor arrive (fun (next : V) => mounted (judge next) (verdict next));
+  let ok := fun (s : V) => eq s z choose bad;
   let allow := fun (m : V) => eq m one (read64 arena endTurn ok) bad;
   let fresh := read64 arena (lit 0x30) allow;
-  let accepted := checkMode allow (fun (m : V) => guard m (read64 arena endTurn ok) (resume ok clean));
+  let accepted := checkMode allow (fun (m : V) => guard m (read64 arena endTurn ok) (resume ok (fun (s : V) => clean s choose chosenOk)));
   let sendWord := fun (s : V) => out (plus s (lit 0xf0000000)) (fun (b : V) => fresh);
   let activate := fun (s : V) => switch root (fun (a : V) => sendWord s);
   let rotate := fun (s : V) => store arena (lit 0x38) i (activate s);
@@ -144,10 +157,10 @@ def HandoffSeedLaw : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (out : V -> (V -> R) -> R) (random : V -> V -> (V -> R) -> R)
+    (ready : (V -> R) -> R) (out : V -> (V -> R) -> R) (random : V -> V -> (V -> R) -> R)
     (enter halt : V -> (V -> R) -> R) (save : V -> V -> (V -> R) -> R) (self : (V -> R) -> R)
     (arena context frame : V)
-    (P Q T U F : R -> Prop)
+    (P Q T U F N M : R -> Prop)
     (enabled : forall (k : V -> R), P (k (lit 0x1)) -> P (read64 arena (lit 0x30) k))
     (same : forall (yes no : R), P yes -> P (eq (lit 0x1) (lit 0x1) yes no))
     (snapshot : forall (k : V -> R), (forall (x : V), Q (k x)) ->
@@ -155,10 +168,13 @@ def HandoffSeedLaw : Prop :=
     (fork : forall (k : V -> R), (forall (x : V), T (k x)) -> Q (out (lit 0xf2000000) k))
     (address : forall (k : V -> R), (forall (p : V), U (k p)) -> T (read64 context (lit 0x40) k))
     (fresh : forall (p : V) (k : V -> R), (forall (ok : V), F (k ok)) -> U (random p (lit 0x10) k))
-    (checked : forall (ok : V), F (eq ok (lit 0x1) (enter frame (fun (v : V) => ret (lit 0x0)))
-      (halt (lit 0x7e) (fun (v : V) => ret (lit 0x0))))),
+    (checked : forall (ok : V) (yes : R), N yes -> F (eq ok (lit 0x1) yes
+      (halt (lit 0x7e) (fun (v : V) => ret (lit 0x0)))))
+    (mounted : forall (k : V -> R), (forall (on : V), M (k on)) -> N (ready k))
+    (admitted : forall (on : V), M (eq on (lit 0x1) (enter frame (fun (v : V) => ret (lit 0x0)))
+      (store frame (lit 0x88) arena (enter frame (fun (v : V) => ret (lit 0x0)))))),
     P (P_kBegin V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-      quot rem read8 read16 read32 read64 write8 write16 write32 store out random enter halt save self arena context frame)
+      quot rem read8 read16 read32 read64 write8 write16 write32 store ready out random enter halt save self arena context frame)
 
 theorem HandoffSeedChecked : HandoffSeedLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -166,10 +182,10 @@ theorem HandoffSeedChecked : HandoffSeedLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (out : V -> (V -> R) -> R) (random : V -> V -> (V -> R) -> R)
+    (ready : (V -> R) -> R) (out : V -> (V -> R) -> R) (random : V -> V -> (V -> R) -> R)
     (enter halt : V -> (V -> R) -> R) (save : V -> V -> (V -> R) -> R) (self : (V -> R) -> R)
     (arena context frame : V)
-    (P Q T U F : R -> Prop)
+    (P Q T U F N M : R -> Prop)
     (enabled : forall (k : V -> R), P (k (lit 0x1)) -> P (read64 arena (lit 0x30) k))
     (same : forall (yes no : R), P yes -> P (eq (lit 0x1) (lit 0x1) yes no))
     (snapshot : forall (k : V -> R), (forall (x : V), Q (k x)) ->
@@ -177,18 +193,24 @@ theorem HandoffSeedChecked : HandoffSeedLaw :=
     (fork : forall (k : V -> R), (forall (x : V), T (k x)) -> Q (out (lit 0xf2000000) k))
     (address : forall (k : V -> R), (forall (p : V), U (k p)) -> T (read64 context (lit 0x40) k))
     (fresh : forall (p : V) (k : V -> R), (forall (ok : V), F (k ok)) -> U (random p (lit 0x10) k))
-    (checked : forall (ok : V), F (eq ok (lit 0x1) (enter frame (fun (v : V) => ret (lit 0x0)))
-      (halt (lit 0x7e) (fun (v : V) => ret (lit 0x0))))) =>
+    (checked : forall (ok : V) (yes : R), N yes -> F (eq ok (lit 0x1) yes
+      (halt (lit 0x7e) (fun (v : V) => ret (lit 0x0)))))
+    (mounted : forall (k : V -> R), (forall (on : V), M (k on)) -> N (ready k))
+    (admitted : forall (on : V), M (eq on (lit 0x1) (enter frame (fun (v : V) => ret (lit 0x0)))
+      (store frame (lit 0x88) arena (enter frame (fun (v : V) => ret (lit 0x0)))))) =>
   let done := fun (v : V) => ret (lit 0x0);
   let start := enter frame done;
-  let result := fun (ok : V) => eq ok (lit 0x1) start (halt (lit 0x7e) done);
+  let bad := halt (lit 0x7e) done;
+  let retire := store frame (lit 0x88) arena start;
+  let admit := fun (on : V) => eq on (lit 0x1) start retire;
+  let result := fun (ok : V) => eq ok (lit 0x1) (ready admit) bad;
   let sample := fun (p : V) => random p (lit 0x10) result;
   let lookup := read64 context (lit 0x40) sample;
   let seed := out (lit 0xf2000000) (fun (x : V) => lookup);
   let initial := self (fun (t : V) => save t frame (fun (x : V) => seed));
   enabled (fun (m : V) => eq m (lit 0x1) initial start) (same initial start
     (snapshot (fun (x : V) => seed) (fun (x : V) => fork (fun (y : V) => lookup)
-      (fun (y : V) => address sample (fun (p : V) => fresh p result checked)))))
+      (fun (y : V) => address sample (fun (p : V) => fresh p result (fun (ok : V) => checked ok (ready admit) (mounted admit admitted)))))))
 
 # The private status store is the entire effect in paired mode. Rescheduling
 # is performed by the outer trap loop, with no additional kernel stack frame.

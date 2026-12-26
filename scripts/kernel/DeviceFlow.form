@@ -7,15 +7,17 @@ def P_devIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (burst : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (header send : V -> V -> V -> V -> V -> R)
-    (mode slot bank op a b n buf : V) : R :=
+    (mode slot bank live op a b n buf : V) : R :=
   let z := lit 0x0;
   let bad := ret (wrap z (lit 0x16));
   let ok := header op a b n buf;
   let transfer := eq op (lit 0x2) ok (eq op (lit 0x12) ok (eq op (lit 0x16) ok
     (eq op (lit 0x4) ok (eq op (lit 0x11) ok bad))));
-  read8 mode z (fun (enabled : V) => eq enabled z (ret (wrap z (lit 0x26)))
-    (read64 bank (lit 0x30) (fun (flag : V) => eq flag z
-      (lt (lit 0x4000) n bad (eq n z ok (eq buf z bad transfer))) (ret (wrap z (lit 0x26))))))
+  let request := lt (lit 0x4000) n bad (eq n z ok (eq buf z bad transfer));
+  let none := ret (wrap z (lit 0x26));
+  read8 mode z (fun (enabled : V) => eq enabled z none
+    (read64 bank (lit 0x30) (fun (flag : V) => eq flag z request
+      (read64 live z (fun (mounted : V) => eq mounted (lit 0x1) (lt (lit 0x5) op none request) none)))))
 
 # devIO / header
 def JDIOh (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -26,7 +28,7 @@ def JDIOh (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (burst : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (header send : V -> V -> V -> V -> V -> R)
-    (mode slot bank op a b n buf : V) : R :=
+    (mode slot bank live op a b n buf : V) : R :=
   let z := lit 0x0;
   let data := plus slot (lit 0x30);
   let issue := send op n buf slot data;
@@ -46,14 +48,16 @@ def JDIOs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (burst : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (header send : V -> V -> V -> V -> V -> R)
-    (mode slot bank op n buf p data : V) : R :=
+    (mode slot bank live op n buf p data : V) : R :=
   let z := lit 0x0;
-  burst (bor p (lit 0x80000000)) (fun (ignored : V) =>
+  let after := fun (ignored : V) =>
     read64 p (lit 0x28) (fun (rc : V) =>
       let done := ret rc;
       let receive := eq rc z done (lt (lit 0x7fffffffffffffff) rc done
         (lt n rc (ret (wrap z (lit 0x5))) (copy buf data rc (fun (v : V) => done))));
-      eq op (lit 0x2) receive (eq op (lit 0x12) receive (eq op (lit 0x16) receive done))))
+      eq op (lit 0x2) receive (eq op (lit 0x12) receive (eq op (lit 0x16) receive done)));
+  read64 bank (lit 0x30) (fun (flag : V) => eq flag z
+    (burst (bor p (lit 0x80000000)) after) (burst (lit 0xf1200000) after))
 
 def P_twinDoor (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)

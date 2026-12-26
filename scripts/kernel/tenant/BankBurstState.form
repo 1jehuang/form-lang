@@ -1,0 +1,52 @@
+import BankServiceState
+import BankServiceJoin
+
+# The burst premises left once its three state words are read from memory.
+# Seeding, both side pumps and both data requests are still assumed.
+def BVBurstRest (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V)
+    (pump : V -> TAction V S) (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+    (state cpu run cmd left right watch p i : V) (same less : V -> V -> Prop)
+    (own peer : S -> S -> Prop) : Prop :=
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let low := lit 0xf0000000;
+  let high := lit 0xf0000100;
+  let get := bxGet V S plus view;
+  let meta := BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state);
+  let ready := BSReady V S meta own;
+  let pre := ready p i;
+  let active := fun (who : V) (T : Prop) => same p one -> BSIdent V who i -> PortNot (less one who) -> T;
+  let outside := forall (T : Prop), (less cmd low -> T) -> (less high cmd -> T) -> T;
+  let send := fun (who addr field : V) => BSDataAt V S (meta p i) own peer same watch who addr
+    (get state field) (data who addr cmd);
+  let side := fun (who : V) => BSPort V S (meta p i) own peer same watch who (pump who);
+  forall (Z : Prop), ((same p z -> same cmd (lit 0xf2000000) -> BSRun V S pre (BSSeeded V S same one ready own i) (seed cpu run)) -> (forall (who : V), active who (side z)) -> (forall (who : V), active who (side one)) -> (forall (who : V), active who (outside -> same who z -> send who left (lit bsSixteen))) -> (forall (who : V), active who (outside -> PortNot (same who z) -> send who right (lit bsRight))) -> Z) -> Z
+
+# The diagnostic, armed and owner words follow from the memory model.
+theorem bankBurstState (V S : Type1) (lit : W64 -> V) (sat plus : V -> V -> V) (view : S -> V -> V)
+    (pump : V -> TAction V S) (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+    (state cpu run cmd left right watch p i : V) (same less turn : V -> V -> Prop)
+    (own peer : S -> S -> Prop)
+    (rest : BVBurstRest V S lit plus view pump data seed state cpu run cmd left right watch p i same less own peer) :
+    BUBurstRest V S lit sat (bxGet V S plus view) pump data seed state cpu run cmd left right watch p i same less turn
+      (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own peer :=
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let low := lit 0xf0000000;
+  let high := lit 0xf0000100;
+  let get := bxGet V S plus view;
+  let meta := BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state);
+  let ready := BSReady V S meta own;
+  let pre := ready p i;
+  let active := fun (who : V) (T : Prop) => same p one -> BSIdent V who i -> PortNot (less one who) -> T;
+  let outside := forall (T : Prop), (less cmd low -> T) -> (less high cmd -> T) -> T;
+  let send := fun (who addr field : V) => BSDataAt V S (meta p i) own peer same watch who addr
+    (get state field) (data who addr cmd);
+  let side := fun (who : V) => BSPort V S (meta p i) own peer same watch who (pump who);
+  fun (Z : Prop) (k : BSRead V S pre (get state (lit 0x60)) -> BSKnown V S pre p (get state (lit 0x48)) -> (same p z -> same cmd (lit 0xf2000000) -> BSRun V S pre (BSSeeded V S same one ready own i) (seed cpu run)) -> (same p one -> BSKnown V S pre i (get state (lit bsEight))) -> (forall (who : V), active who (side z)) -> (forall (who : V), active who (side one)) -> (forall (who : V), active who (outside -> same who z -> send who left (lit bsSixteen))) -> (forall (who : V), active who (outside -> PortNot (same who z) -> send who right (lit bsRight))) -> Z) =>
+    rest Z (fun (init : (same p z -> same cmd (lit 0xf2000000) -> BSRun V S pre (BSSeeded V S same one ready own i) (seed cpu run))) (first : (forall (who : V), active who (side z))) (second : (forall (who : V), active who (side one))) (a : (forall (who : V), active who (outside -> same who z -> send who left (lit bsSixteen)))) (b : (forall (who : V), active who (outside -> PortNot (same who z) -> send who right (lit bsRight)))) =>
+      k (byRead V S lit plus view state own p i (lit 0x60)
+          (fun (C : V -> Prop) (c0 : C (plus state (lit bsZero))) (c1 : C (plus state (lit bsSixteen))) (c2 : C (plus state (lit 0x50)))
+            (c3 : C (plus state (lit 0x58))) (c4 : C (plus state (lit 0x60))) => c4))
+        (byArmed V S lit plus view state own p i) init
+        (fun (hot : same p one) => byOwner V S lit plus view state own p i) first second a b)

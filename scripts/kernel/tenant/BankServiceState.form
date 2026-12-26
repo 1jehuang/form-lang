@@ -1,0 +1,95 @@
+import BankServiceWords
+
+# The supervisor's own state words, at the offsets the burst and turn use.
+def BYKeep (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (state q : V) : Prop :=
+  forall (C : V -> Prop), C (plus state (lit bsZero)) -> C (plus state (lit bsSixteen)) -> C (plus state (lit 0x50)) ->
+    C (plus state (lit 0x58)) -> C (plus state (lit 0x60)) -> C q
+
+def BYReady (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (state : V)
+    (own : S -> S -> Prop) (p i : V) : S -> S -> Prop :=
+  BSReady V S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own p i
+
+theorem byRead (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (state : V)
+    (own : S -> S -> Prop) (p i off : V) (kept : BYKeep V lit plus state (plus state off)) :
+    BSRead V S (BYReady V S lit plus view state own p i) (bxGet V S plus view state off) :=
+  bxRead V S plus view (BYReady V S lit plus view state own p i) state off
+    (fun (s t : S) (h : BYReady V S lit plus view state own p i s t) =>
+      h (BSIdent V (view s (plus state off)) (view t (plus state off)))
+        (fun (m : BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state) p i s t) (o : own s t) =>
+          m (BSIdent V (view s (plus state off)) (view t (plus state off)))
+            (fun (ls : BSIdent V (view s (plus state (lit 0x48))) p) (lt : BSIdent V (view t (plus state (lit 0x48))) p)
+              (os : BSIdent V (view s (plus state (lit bsEight))) i) (ot : BSIdent V (view t (plus state (lit bsEight))) i)
+              (all : forall (q : V), BYKeep V lit plus state q -> BSIdent V (view s q) (view t q)) => all (plus state off) kept)))
+
+theorem byArmed (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (state : V)
+    (own : S -> S -> Prop) (p i : V) :
+    BSKnown V S (BYReady V S lit plus view state own p i) p (bxGet V S plus view state (lit 0x48)) :=
+  let pre := BYReady V S lit plus view state own p i;
+  let at := plus state (lit 0x48);
+  let who := plus state (lit bsEight);
+  bxKnown V S plus view pre state (lit 0x48) p
+    (fun (s t : S) (h : pre s t) => h (BSIdent V (view s at) p)
+      (fun (m : BXMeta V S view at who (BYKeep V lit plus state) p i s t) (o : own s t) => m (BSIdent V (view s at) p)
+        (fun (ls : BSIdent V (view s at) p) (lt : BSIdent V (view t at) p) (os : BSIdent V (view s who) i) (ot : BSIdent V (view t who) i)
+          (all : forall (q : V), BYKeep V lit plus state q -> BSIdent V (view s q) (view t q)) => ls)))
+    (fun (s t : S) (h : pre s t) => h (BSIdent V (view t at) p)
+      (fun (m : BXMeta V S view at who (BYKeep V lit plus state) p i s t) (o : own s t) => m (BSIdent V (view t at) p)
+        (fun (ls : BSIdent V (view s at) p) (lt : BSIdent V (view t at) p) (os : BSIdent V (view s who) i) (ot : BSIdent V (view t who) i)
+          (all : forall (q : V), BYKeep V lit plus state q -> BSIdent V (view s q) (view t q)) => lt)))
+
+theorem byOwner (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (state : V)
+    (own : S -> S -> Prop) (p i : V) :
+    BSKnown V S (BYReady V S lit plus view state own p i) i (bxGet V S plus view state (lit bsEight)) :=
+  let pre := BYReady V S lit plus view state own p i;
+  let at := plus state (lit 0x48);
+  let who := plus state (lit bsEight);
+  bxKnown V S plus view pre state (lit bsEight) i
+    (fun (s t : S) (h : pre s t) => h (BSIdent V (view s who) i)
+      (fun (m : BXMeta V S view at who (BYKeep V lit plus state) p i s t) (o : own s t) => m (BSIdent V (view s who) i)
+        (fun (ls : BSIdent V (view s at) p) (lt : BSIdent V (view t at) p) (os : BSIdent V (view s who) i) (ot : BSIdent V (view t who) i)
+          (all : forall (q : V), BYKeep V lit plus state q -> BSIdent V (view s q) (view t q)) => os)))
+    (fun (s t : S) (h : pre s t) => h (BSIdent V (view t who) i)
+      (fun (m : BXMeta V S view at who (BYKeep V lit plus state) p i s t) (o : own s t) => m (BSIdent V (view t who) i)
+        (fun (ls : BSIdent V (view s at) p) (lt : BSIdent V (view t at) p) (os : BSIdent V (view s who) i) (ot : BSIdent V (view t who) i)
+          (all : forall (q : V), BYKeep V lit plus state q -> BSIdent V (view s q) (view t q)) => ot)))
+
+# Any field other than armed and owner may be stored without leaving BYReady.
+theorem byStore (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (law : BXPoke V S view poke) (state : V) (own : S -> S -> Prop) (p i off v : V)
+    (inject : forall (a b : V), BSIdent V (plus state a) (plus state b) -> BSIdent V a b)
+    (offArmed : PortNot (BSIdent V off (lit 0x48))) (offOwner : PortNot (BSIdent V off (lit bsEight)))
+    (frame : forall (s t : S), own s t -> own (poke (plus state off) v s) (poke (plus state off) v t)) :
+    BSSilent V S (BYReady V S lit plus view state own p i) (BYReady V S lit plus view state own p i)
+      (bxPut V S plus poke state off v) :=
+  let pre := BYReady V S lit plus view state own p i;
+  let at := plus state (lit 0x48);
+  let who := plus state (lit bsEight);
+  let q := plus state off;
+  bxStore V S plus poke pre pre state off v
+    (fun (s t : S) (h : pre s t) => h (pre (poke q v s) (poke q v t))
+      (fun (m : BXMeta V S view at who (BYKeep V lit plus state) p i s t) (o : own s t) =>
+        bsAnd (BXMeta V S view at who (BYKeep V lit plus state) p i (poke q v s) (poke q v t)) (own (poke q v s) (poke q v t))
+          (bxField V S view poke law at who (BYKeep V lit plus state) p i q v
+            (fun (e : BSIdent V q at) => offArmed (inject off (lit 0x48) e))
+            (fun (e : BSIdent V q who) => offOwner (inject off (lit bsEight) e)) s t m)
+          (frame s t o)))
+
+# Publishing bank n in the owner word moves both runs to owner n.
+theorem byTurn (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (law : BXPoke V S view poke) (state : V) (own : S -> S -> Prop) (p i n : V)
+    (inject : forall (a b : V), BSIdent V (plus state a) (plus state b) -> BSIdent V a b)
+    (apart : PortNot (BSIdent V (lit bsEight) (lit 0x48)))
+    (frame : forall (s t : S), own s t -> own (poke (plus state (lit bsEight)) n s) (poke (plus state (lit bsEight)) n t)) :
+    BSSilent V S (BYReady V S lit plus view state own p i) (BYReady V S lit plus view state own p n)
+      (bxPut V S plus poke state (lit bsEight) n) :=
+  let at := plus state (lit 0x48);
+  let who := plus state (lit bsEight);
+  let pre := BYReady V S lit plus view state own p i;
+  let post := BYReady V S lit plus view state own p n;
+  bxStore V S plus poke pre post state (lit bsEight) n
+    (fun (s t : S) (h : pre s t) => h (post (poke who n s) (poke who n t))
+      (fun (m : BXMeta V S view at who (BYKeep V lit plus state) p i s t) (o : own s t) =>
+        bsAnd (BXMeta V S view at who (BYKeep V lit plus state) p n (poke who n s) (poke who n t)) (own (poke who n s) (poke who n t))
+          (bxOwner V S view poke law at who (BYKeep V lit plus state) p i n
+            (fun (e : BSIdent V who at) => apart (inject (lit bsEight) (lit 0x48) e)) s t m)
+          (frame s t o)))

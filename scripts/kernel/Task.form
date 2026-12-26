@@ -505,9 +505,17 @@ call burstBytes 0xf2000000
 p = addr runContext
 p = load64 p 64
 ok = call getEntropy p 16
-if ok == 1 goto start
+if ok == 1 goto ready
+bad:
 call kHalt 126
 return 0
+ready:
+ok = call bankReady
+if ok == 1 goto start
+# Only this bank's volume is unusable. Its first user fetch faults on a
+# supervisor page, so it retires by the ordinary trap and scheduler cut.
+p = addr arena
+store64 frame p Frame_ip
 start:
 call kEnter frame
 return 0
@@ -519,6 +527,7 @@ end
 # or retire the active bank, never select or supply an incoming bank.
 proc taskHandoff i
 local p mode code root
+again:
 p = addr arena
 mode = load64 p 48
 if mode != 1 goto done
@@ -535,11 +544,34 @@ if mode != 1 goto bad
 code = load64 p 64
 if code != 0 goto bad
 i = load64 p 56
+# The incoming bank passes its own mount before it can run. A failed mount
+# retires that bank at once and takes the next turn.
+mode = call bankReady
+if mode == 1 goto done
+call kFinish 126
+goto again
 done:
 return i
 bad:
 call kHalt 125
 return 0
+end
+
+# Mount this bank's own volume once, after the public seed and before its
+# first user instruction. The record is marked first: the mount uses it.
+proc bankReady
+local p v ok
+p = addr arena
+v = load64 p 48
+if v != 1 goto done
+p = addr bankMounted
+v = load64 p
+if v != 0 goto done
+store64 p 1
+ok = call volumeMount
+return ok
+done:
+return 1
 end
 
 # Request retirement without calling the scheduler recursively. A PID 1

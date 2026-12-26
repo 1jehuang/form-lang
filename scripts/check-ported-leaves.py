@@ -1306,7 +1306,7 @@ GATES = [
     ('KPrintRun',
      ['kp_enter', 'kp_dbl', 'kp_wrap', 'kp_wrap_small', 'kp_lt_p32', 'kp_beq_nz', 'kp_iter', 'kp_stop', 'kp_loop', 'kp_enter2', 'kp_execute'],
      # Mutant at kp_iter.
-     '(natSub (add pc (kpSz (kpEnc kp_call))) kc884)', '(natSub (add pc (kpSz (kpEnc kp_call))) kc57)',
+     '(natSub (add pc (kpSz (kpEnc kp_call))) kc900)', '(natSub (add pc (kpSz (kpEnc kp_call))) kc57)',
      'kp_iter'),
     ('KPrintFile',
      ['kp_and_i', 'kp_none_some', 'kp_some_inj', 'kp_at_app', 'kp_sz_app', 'kp_look', 'kp_region', 'kp_fetch_at', 'kp_file_step', 'kp_obind_ext', 'kp_file_run'],

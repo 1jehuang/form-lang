@@ -1,0 +1,97 @@
+import BankServicePhase
+
+# Host words as cells. A store replaces the addressed cell and no other.
+# Cells are whole aligned words. Overlapping byte accesses are not modelled.
+def BXPoke (V S : Type1) (view : S -> V -> V) (poke : V -> V -> S -> S) : Prop :=
+  forall (q v : V) (s : S) (p : V) (P : V -> Prop), (BSIdent V q p -> P v) ->
+    (PortNot (BSIdent V q p) -> P (view s p)) -> P (view (poke q v s) p)
+
+def bxGet (V S : Type1) (plus : V -> V -> V) (view : S -> V -> V) (a off : V) : TAction V S :=
+  fun (s : S) (P : V -> S -> Prop) => P (view s (plus a off)) s
+
+def bxPut (V S : Type1) (plus : V -> V -> V) (poke : V -> V -> S -> S) (a off v : V) : TAction V S :=
+  fun (s : S) (P : V -> S -> Prop) => P v (poke (plus a off) v s)
+
+# Both runs hold the armed word p and owner i, and agree on every kept word.
+def BXMeta (V S : Type1) (view : S -> V -> V) (armed owner : V) (keep : V -> Prop) (p i : V) (s t : S) : Prop :=
+  forall (Z : Prop), (BSIdent V (view s armed) p -> BSIdent V (view t armed) p ->
+    BSIdent V (view s owner) i -> BSIdent V (view t owner) i ->
+    (forall (q : V), keep q -> BSIdent V (view s q) (view t q)) -> Z) -> Z
+
+theorem bxRead (V S : Type1) (plus : V -> V -> V) (view : S -> V -> V) (pre : S -> S -> Prop) (a off : V)
+    (agree : forall (s t : S), pre s t -> BSIdent V (view s (plus a off)) (view t (plus a off))) :
+    BSRead V S pre (bxGet V S plus view a off) :=
+  fun (s t : S) (h : pre s t) (P Q : V -> S -> Prop) (l : P (view s (plus a off)) s) (r : Q (view t (plus a off)) t)
+    (Z : Prop) (use : forall (v : V) (x y : S), pre x y -> P v x -> Q v y -> Z) =>
+    use (view t (plus a off)) s t h (agree s t h (fun (v : V) => P v s) l) r
+
+theorem bxKnown (V S : Type1) (plus : V -> V -> V) (view : S -> V -> V) (pre : S -> S -> Prop) (a off w : V)
+    (left : forall (s t : S), pre s t -> BSIdent V (view s (plus a off)) w)
+    (right : forall (s t : S), pre s t -> BSIdent V (view t (plus a off)) w) :
+    BSKnown V S pre w (bxGet V S plus view a off) :=
+  fun (s t : S) (h : pre s t) (P Q : V -> S -> Prop) (l : P (view s (plus a off)) s) (r : Q (view t (plus a off)) t)
+    (Z : Prop) (use : forall (x y : S), pre x y -> P w x -> Q w y -> Z) =>
+    use s t h (left s t h (fun (v : V) => P v s) l) (right s t h (fun (v : V) => Q v t) r)
+
+theorem bxStore (V S : Type1) (plus : V -> V -> V) (poke : V -> V -> S -> S) (pre after : S -> S -> Prop) (a off v : V)
+    (step : forall (s t : S), pre s t -> after (poke (plus a off) v s) (poke (plus a off) v t)) :
+    BSSilent V S pre after (bxPut V S plus poke a off v) :=
+  fun (s t : S) (h : pre s t) (P Q : V -> S -> Prop) (l : P v (poke (plus a off) v s)) (r : Q v (poke (plus a off) v t))
+    (Z : Prop) (use : forall (u : V) (x : S) (w : V) (y : S), after x y -> P u x -> Q w y -> Z) =>
+    use v (poke (plus a off) v s) v (poke (plus a off) v t) (step s t h) l r
+
+# The same value stored at the same address keeps two runs in agreement.
+theorem bxAgree (V S : Type1) (view : S -> V -> V) (poke : V -> V -> S -> S) (law : BXPoke V S view poke)
+    (q v p : V) (s t : S) (h : BSIdent V (view s p) (view t p)) :
+    BSIdent V (view (poke q v s) p) (view (poke q v t) p) :=
+  law q v s p (fun (x : V) => BSIdent V x (view (poke q v t) p))
+    (fun (e : BSIdent V q p) => law q v t p (fun (y : V) => BSIdent V v y)
+      (fun (again : BSIdent V q p) => bsSame V v)
+      (fun (n : PortNot (BSIdent V q p)) => n e (BSIdent V v (view t p))))
+    (fun (n : PortNot (BSIdent V q p)) => law q v t p (fun (y : V) => BSIdent V (view s p) y)
+      (fun (e : BSIdent V q p) => n e (BSIdent V (view s p) v))
+      (fun (again : PortNot (BSIdent V q p)) => h))
+
+theorem bxOther (V S : Type1) (view : S -> V -> V) (poke : V -> V -> S -> S) (law : BXPoke V S view poke)
+    (q v p w : V) (s : S) (apart : PortNot (BSIdent V q p)) (h : BSIdent V (view s p) w) :
+    BSIdent V (view (poke q v s) p) w :=
+  law q v s p (fun (x : V) => BSIdent V x w)
+    (fun (e : BSIdent V q p) => apart e (BSIdent V v w)) (fun (n : PortNot (BSIdent V q p)) => h)
+
+theorem bxHere (V S : Type1) (view : S -> V -> V) (poke : V -> V -> S -> S) (law : BXPoke V S view poke)
+    (q v : V) (s : S) : BSIdent V (view (poke q v s) q) v :=
+  law q v s q (fun (x : V) => BSIdent V x v) (fun (e : BSIdent V q q) => bsSame V v)
+    (fun (n : PortNot (BSIdent V q q)) => n (bsSame V q) (BSIdent V (view s q) v))
+
+# A store outside the armed and owner words keeps the metadata.
+theorem bxField (V S : Type1) (view : S -> V -> V) (poke : V -> V -> S -> S) (law : BXPoke V S view poke)
+    (armed owner : V) (keep : V -> Prop) (p i q v : V)
+    (offArmed : PortNot (BSIdent V q armed)) (offOwner : PortNot (BSIdent V q owner))
+    (s t : S) (h : BXMeta V S view armed owner keep p i s t) :
+    BXMeta V S view armed owner keep p i (poke q v s) (poke q v t) :=
+  h (BXMeta V S view armed owner keep p i (poke q v s) (poke q v t))
+    (fun (ls : BSIdent V (view s armed) p) (lt : BSIdent V (view t armed) p)
+      (os : BSIdent V (view s owner) i) (ot : BSIdent V (view t owner) i)
+      (all : forall (c : V), keep c -> BSIdent V (view s c) (view t c)) =>
+      fun (Z : Prop) (use : BSIdent V (view (poke q v s) armed) p -> BSIdent V (view (poke q v t) armed) p ->
+        BSIdent V (view (poke q v s) owner) i -> BSIdent V (view (poke q v t) owner) i ->
+        (forall (c : V), keep c -> BSIdent V (view (poke q v s) c) (view (poke q v t) c)) -> Z) =>
+        use (bxOther V S view poke law q v armed p s offArmed ls) (bxOther V S view poke law q v armed p t offArmed lt)
+          (bxOther V S view poke law q v owner i s offOwner os) (bxOther V S view poke law q v owner i t offOwner ot)
+          (fun (c : V) (k : keep c) => bxAgree V S view poke law q v c s t (all c k)))
+
+# Storing n in the owner word is exactly the change of owner to n.
+theorem bxOwner (V S : Type1) (view : S -> V -> V) (poke : V -> V -> S -> S) (law : BXPoke V S view poke)
+    (armed owner : V) (keep : V -> Prop) (p i n : V) (offArmed : PortNot (BSIdent V owner armed))
+    (s t : S) (h : BXMeta V S view armed owner keep p i s t) :
+    BXMeta V S view armed owner keep p n (poke owner n s) (poke owner n t) :=
+  h (BXMeta V S view armed owner keep p n (poke owner n s) (poke owner n t))
+    (fun (ls : BSIdent V (view s armed) p) (lt : BSIdent V (view t armed) p)
+      (os : BSIdent V (view s owner) i) (ot : BSIdent V (view t owner) i)
+      (all : forall (c : V), keep c -> BSIdent V (view s c) (view t c)) =>
+      fun (Z : Prop) (use : BSIdent V (view (poke owner n s) armed) p -> BSIdent V (view (poke owner n t) armed) p ->
+        BSIdent V (view (poke owner n s) owner) n -> BSIdent V (view (poke owner n t) owner) n ->
+        (forall (c : V), keep c -> BSIdent V (view (poke owner n s) c) (view (poke owner n t) c)) -> Z) =>
+        use (bxOther V S view poke law owner n armed p s offArmed ls) (bxOther V S view poke law owner n armed p t offArmed lt)
+          (bxHere V S view poke law owner n s) (bxHere V S view poke law owner n t)
+          (fun (c : V) (k : keep c) => bxAgree V S view poke law owner n c s t (all c k)))

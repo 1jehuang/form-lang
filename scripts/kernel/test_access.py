@@ -145,6 +145,11 @@ class AccessImage(unittest.TestCase):
                'cut taskSchedule next JTSn frame i now remaining', 'wrong schedule cut next')
         change(src, 'flow taskSelf PTS taskMap', 'flow taskSelf PTS arena',
                'wrong schedule flow taskSelf')
+        change(src, 'flow taskHandoff arena bootRoot : j1 x1', 'flow taskHandoff arena bootRoot : j1 x2',
+               'wrong schedule flow taskHandoff')
+        change(src, 'cut taskHandoff again P_taskHandoff i', 'cut taskHandoff again P_taskHandoff frame',
+               'wrong schedule cut again')
+        change(src, 'cut taskHandoff again P_taskHandoff i\n', '', 'incomplete guest or call inventory')
         change(work, 'call=taskHandoff ', 'call=taskSave ', 'incomplete guest or call inventory')
         call = sites[site]
         parts = call.split()

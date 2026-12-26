@@ -13,6 +13,71 @@ FORM = os.environ.get('FORM', SRC.parents[1] / 'form')
 
 
 class VaultAdmission(unittest.TestCase):
+    def test_shared_header(self):
+        # Every mutant is a well-typed plan that could carry one bank's header.
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            root = Path(tmp)
+            stage_host(root)
+            plan = root / 'VaultFlow.form'
+            good = plan.read_text()
+            start = good.index('def Plan_volBegin')
+
+            def check(name):
+                return subprocess.run([FORM, '--check', name + '.form'], cwd=root,
+                                      capture_output=True, text=True)
+
+            self.assertEqual(check('VaultScratch').returncode, 0)
+            for name, old, new in (
+                    ('magic', 'write64 volHeader (lit 0x0) (lit 0x314b5349444d5246)', 'write64 s (lit 0x0) (lit 0x1)'),
+                    ('length', 'write64 volHeader (lit 0x8) size', 'write64 s (lit 0x18) size'),
+                    ('checksum', 'write64 volHeader (lit 0x10) h1', 'write64 s (lit 0x38) h1'),
+                    ('partial word', 'write64 volHeader (lit 0x8) size', 'write32 volHeader (lit 0x8) size'),
+                    ('long write', 'runSys fd volHeader (lit 0x18)', 'runSys fd volHeader (lit 0x20)'),
+                    ('stale read', 'read64 s (lit 0x38) (fun (h1 : V)', 'read64 volHeader (lit 0x10) (fun (h1 : V)'),
+                    ('kept address', 'eq t15 (lit 0x0) (write64 s (lit 0x10) fd',
+                     'eq t15 (lit 0x0) (write64 s (lit 0x10) volHeader')):
+                with self.subTest(name=name):
+                    self.assertEqual(good.count(old, start), 1)
+                    plan.write_text(good[:start] + good[start:].replace(old, new))
+                    self.assertEqual(check('VaultFlow').returncode, 0)
+                    result = check('VaultScratch')
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('ScratchPublishChecked failed type checking', result.stderr + result.stdout)
+
+    def test_shared_opening(self):
+        # Every mutant is a well-typed plan that could act on the first bank's leftovers.
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            root = Path(tmp)
+            stage_host(root)
+            plan = root / 'VaultFlow.form'
+            good = plan.read_text()
+
+            def check(name):
+                return subprocess.run([FORM, '--check', name + '.form'], cwd=root,
+                                      capture_output=True, text=True)
+
+            self.assertEqual(check('VaultOpening').returncode, 0)
+            for name, law, count, old, new in (
+                    ('short header', 'OpenRecover', 1, 'eq t11 (lit 0x18)', 'eq t11 (lit 0x17)'),
+                    ('failed stat', 'OpenInspect', 1, '(eq t1 (lit 0x0) (volOwned', '(eq t1 (lit 0x1) (volOwned'),
+                    ('failed handle stat', 'OpenServe', 1, 'eq t12 (lit 0x0)', 'eq t12 (lit 0x1)'),
+                    ('false good', 'OpenInspect', 1, '        (ret (lit 0x2))))\n', '        (ret (lit 0x1))))\n'),
+                    ('trust bad', 'OpenRecover', 1, 'eq t1 (lit 0x1) (read64 volStat', 'eq t1 (lit 0x2) (read64 volStat'),
+                    ('long checksum', 'OpenResume', 1, 'volSum h p left', 'volSum h p (lit 0x4000)'),
+                    ('short block', 'OpenResume', 1, 'eq t26 left', 'lt t26 left'),
+                    ('kept address', 'OpenResume', 2, 'eq t33 h28 (write64 s (lit 0x10) fd',
+                     'eq t33 h28 (write64 s (lit 0x10) volHeader'),
+                    ('stale stat', 'OpenServe', 1,
+                     'read64 s (lit 0x0) (fun (t1 : V) =>\n    eq t1 (lit 0x0) (write64 s (lit 0x0) (lit 0x2)',
+                     'read64 volStat (lit 0x30) (fun (t1 : V) =>\n    eq t1 (lit 0x0) (write64 s (lit 0x0) (lit 0x2)')):
+                with self.subTest(name=name):
+                    self.assertEqual(good.count(old), count)
+                    plan.write_text(good.replace(old, new))
+                    self.assertEqual(check('VaultFlow').returncode, 0)
+                    result = check('VaultOpening')
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(law + 'Checked failed type checking', result.stderr + result.stdout)
+
     def test_repinned_faults(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             root = Path(tmp)
@@ -35,14 +100,14 @@ class VaultAdmission(unittest.TestCase):
                 ('polynomial', 'volSum_loop', 'h * 65599', 'h * 65598'),
                 ('pending recovery', 'volRecover', 'name = addr volImage', 'name = addr volPending'),
                 ('short read', 'volRecover_loop', 'if t != n goto bad', 'if t == n goto bad'),
-                ('exclusive lock', 'volOpen', 'dir 6 0 0 73', 'dir 5 0 0 73'),
+                ('exclusive lock', 'volOpenAt', 'dir 6 0 0 73', 'dir 5 0 0 73'),
                 ('exclusive create', 'volBegin', '0xa00c2', '0xa0042'),
                 ('header length', 'volPublish', 'if t != VaultDisk_size goto bad\nt = call runSys fd',
                  'if t != 8 goto bad\nt = call runSys fd'),
                 ('file sync', 'volPublish', 'fd 0 0 0 74', 'fd 0 0 0 3'),
                 ('directory sync', 'volPublish', 'dir 0 0 0 74\nif t != 0 goto bad\nt = load64',
                  'dir 0 0 0 3\nif t != 0 goto bad\nt = load64'),
-                ('commit length', 'volIO', 'call volPublish s dir fd a', 'call volPublish s dir fd n'),
+                ('commit length', 'volIOAt', 'call volPublish s dir fd a', 'call volPublish s dir fd n'),
                 # Change both code and its exact plan. The independent laws must still reject.
                 ('rename', 'VaultDurable', 'dir from dir dest 264', 'dir from dir dest 265',
                  '(lit 0x108)', '(lit 0x109)'),
@@ -74,7 +139,7 @@ class VaultAdmission(unittest.TestCase):
                         body = inputs[name]
                         prefix = ''
                         if decl == 'VaultStageChecked':
-                            marker = 'proc volIO ' if name == 'Vault.form' else 'def Plan_volIO '
+                            marker = 'proc volIOAt ' if name == 'Vault.form' else 'def Plan_volIOAt '
                             prefix, body = body.split(marker)
                             prefix += marker
                         if pair:

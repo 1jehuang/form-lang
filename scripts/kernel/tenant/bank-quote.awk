@@ -66,7 +66,7 @@ function reference(    p,a,b,start,n,i) {
     a=address(1,"bankReferenceBytes","R"); b=address(1,"bankReferenceEnd","R")
     start=value(1,p+16,8); n=extent[2]
     if (value(1,p,4)!=1 || value(1,p+4,4)!=4 || a<start || b!=start+value(1,p+32,8) ||
-        n!=507272 || b-a!=n || address(1,"bankReferenceSize","A")!=n) fail("reference bounds")
+        n!=507348 || b-a!=n || address(1,"bankReferenceSize","A")!=n) fail("reference bounds")
     a=a-start+value(1,p+8,8)
     for (i=0;i<n;i++) if (("h" data[1,a+i])!=("h" data[2,i])) fail("different embedded guest")
     p+=56
@@ -132,18 +132,19 @@ function binary(n,    s,tail) {
     return s "nz" tail
 }
 function capacities(    i,n,keys,names,a,b,k,sizes,args) {
-    names=names "runPolicy runKernel runFd runNumbers runEnvironment runBindings runPack runCommand runSignals bindState"
-    names=names " bindInfo bindDirs bindRecords bindIndex bindQueue bindPaths bindGuest bindHost treeState"
-    names=names " treeFiles treeOrder treeFrames treeStat watchData vmSlot vmIdentity vmTimer vmApic"
-    names=names " rtcData vmCmosSelector wireState wireRecord relayPipe relayBuffer vrSupported vrGuest vrSpecial"
-    names=names " vrGeneral image line sealStat sealRanges packStdin archive metadata probe"
-    names=names " bankObserved bankBlank bankGeneral bankFloat portDiag portWork portA portB portAOut"
-    names=names " portAErr portBOut portBErr bankState bankRegion bankRegisters bankSegmentsA bankSegmentsB bankRegister"
-    names=names " peerSetup peerMsrs peerMp volState volHow volStat volHeader volBlock ngGrants"
-    names=names " ngParse ngPool ngAttempts ngBytes ngPeer ngActual ngPoll ngMsg peerState"
-    names=names " peerFpSet peerFpGet peerConfig peerLapic peerSregs peerRegs imgSource"
+    names=names "runPolicy runKernel runFd runNumbers runEnvironment runBindings runPack runCommand runSignals"
+    names=names " bindState bindInfo bindDirs bindRecords bindIndex bindQueue bindPaths bindGuest bindHost"
+    names=names " treeState treeFiles treeOrder treeFrames treeStat watchData vmSlot vmIdentity vmTimer"
+    names=names " vmApic rtcData vmCmosSelector wireState wireRecord relayPipe relayBuffer vrSupported vrGuest"
+    names=names " vrSpecial vrGeneral image line sealStat sealRanges packStdin archive metadata"
+    names=names " probe bankObserved bankBlank bankGeneral bankFloat portDiag portWork portA portB"
+    names=names " portAOut portAErr portBOut portBErr bankState bankRegion bankRegisters bankSegmentsA bankSegmentsB"
+    names=names " bankRegister peerSetup peerMsrs peerMp volState volHow volStat volHeader volBlock"
+    names=names " bankVolumeA bankVolumeB ngGrants ngParse ngPool ngAttempts ngBytes ngPeer ngActual"
+    names=names " ngPoll ngMsg peerState peerFpSet peerFpGet peerConfig peerLapic peerSregs peerRegs"
+    names=names " imgSource"
     n=split(names,keys," ")
-    if (n!=89 || count!=n) fail("reservation count")
+    if (n!=91 || count!=n) fail("reservation count")
     keys[n+1]="_end"
     print "import BankCapacity" > layout
     for (i=1;i<=n;i++) {

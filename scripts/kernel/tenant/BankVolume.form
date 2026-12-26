@@ -1,0 +1,78 @@
+import BankVolumeLaw
+import LaunchCutVolume
+system implements BanksProfile
+
+# One durable record per bank, zero until its directory is opened. Only the
+# host supplies owner. The request names an operation, never a bank, a path,
+# a descriptor or an address.
+space bankVolumeA 64
+space bankVolumeB 64
+
+proc bankVolumeOpen owner path
+local s rc
+if owner == 0 goto first
+if owner != 1 goto bad
+s = addr bankVolumeB
+goto open
+first:
+s = addr bankVolumeA
+open:
+rc = call volOpenAt s path
+return rc
+bad:
+return 0
+end
+
+# The launcher child has already dropped every other host descriptor. The
+# directories stay locked and open until this one process exits.
+proc bankBoot kernel memory count args paired
+local p a b rc
+if paired == 0 goto boot
+p = addr runPolicy
+a = load64 p
+b = load64 p 24
+if a == 0 goto none
+if b == 0 goto bad
+rc = call bankVolumeOpen 0 a
+if rc != 1 goto bad
+rc = call bankVolumeOpen 1 b
+if rc != 1 goto bad
+goto boot
+none:
+if b != 0 goto bad
+boot:
+rc = call vmBoot kernel memory count args paired
+return rc
+bad:
+p = addr runBad
+rc = call complain p
+return rc
+end
+
+# buf is the active bank's fixed record. Its vCPU is stopped, so the fields
+# cannot change between the checks and the call.
+proc bankVolume owner buf
+local s t op a b n data rc
+if owner == 0 goto first
+if owner != 1 goto bad
+s = addr bankVolumeB
+goto request
+first:
+s = addr bankVolumeA
+request:
+t = load64 buf
+if t != 0x314f49444d524f46 goto bad
+op = load64 buf 8
+a = load64 buf 16
+b = load64 buf 24
+n = load64 buf 32
+if n > 16384 goto bad
+if op < 1 goto bad
+if op > 5 goto bad
+data = buf + 48
+rc = call volIOAt s op a b n data
+store64 buf rc 40
+return 0
+bad:
+return 257
+end

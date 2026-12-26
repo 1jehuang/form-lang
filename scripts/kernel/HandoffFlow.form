@@ -7,15 +7,17 @@ def P_kBegin (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (out : V -> (V -> R) -> R) (random : V -> V -> (V -> R) -> R)
+    (ready : (V -> R) -> R) (out : V -> (V -> R) -> R) (random : V -> V -> (V -> R) -> R)
     (enter halt : V -> (V -> R) -> R) (save : V -> V -> (V -> R) -> R) (self : (V -> R) -> R)
     (arena context frame : V) : R :=
   let done := fun (v : V) => ret (lit 0x0);
   let start := enter frame done;
+  let bad := halt (lit 0x7e) done;
+  let retire := store frame (lit 0x88) arena start;
   read64 arena (lit 0x30) (fun (mode : V) => eq mode (lit 0x1)
     (self (fun (t : V) => save t frame (fun (a : V) => out (lit 0xf2000000) (fun (b : V) =>
       read64 context (lit 0x40) (fun (p : V) => random p (lit 0x10) (fun (ok : V) =>
-        eq ok (lit 0x1) start (halt (lit 0x7e) done))))))) start)
+        eq ok (lit 0x1) (ready (fun (on : V) => eq on (lit 0x1) start retire)) bad)))))) start)
 
 # No effect other than the private cursor store, kernel-root switch,
 # bounded port word and checked incoming metadata reads is admitted.
@@ -24,14 +26,16 @@ def P_taskHandoff (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (out halt switch : V -> (V -> R) -> R) (arena root i : V) : R :=
+    (ready : (V -> R) -> R) (out finish halt switch : V -> (V -> R) -> R) (again : V -> R) (arena root i : V) : R :=
   let one := lit 0x1;
   let mode := lit 0x30;
   let cursor := lit 0x38;
   let status := lit 0x40;
   let bad := halt (lit 0x7d) (fun (h : V) => ret (lit 0x0));
+  let arrive := fun (next : V) => ready (fun (ok : V) => eq ok one (ret next)
+    (finish (lit 0x7e) (fun (v : V) => again next)));
   let reload := read64 arena mode (fun (m : V) => eq m one
-    (read64 arena status (fun (s : V) => eq s (lit 0x0) (read64 arena cursor ret) bad)) bad);
+    (read64 arena status (fun (s : V) => eq s (lit 0x0) (read64 arena cursor arrive) bad)) bad);
   let issue := fun (c : V) => store arena cursor i
     (switch root (fun (a : V) => out (plus c (lit 0xf0000000)) (fun (b : V) => reload)));
   read64 arena mode (fun (m : V) => eq m one
@@ -50,3 +54,15 @@ def P_kFinish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   read64 arena (lit 0x30) (fun (mode : V) => eq mode one
     (store arena (lit 0x40) (plus (band status (lit 0xff)) one) (ret z))
     (halt status (fun (x : V) => ret z)))
+
+def P_bankReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mount : (V -> R) -> R) (arena live : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let done := ret one;
+  read64 arena (lit 0x30) (fun (mode : V) => eq mode one
+    (read64 live z (fun (on : V) => eq on z (store live z one (mount ret)) done)) done)

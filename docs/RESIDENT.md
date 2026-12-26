@@ -87,12 +87,42 @@ selects direct KVM with one vCPU and two banks for the same public job.
 It is not two independent VMs. Supply one command and public bindings.
 [Run](../scripts/kernel/Run.form) rejects another backend selector (even
 `--kvm` or a repeated `--pair`), `--stdin`, `--report`, `--trace`, `--root`,
-`--initramfs`, `--tasks`, `--cpus`, `--volume` and `--allow-tcp` in either
+`--initramfs`, `--tasks`, `--cpus` and `--allow-tcp` in either
 order, even for `--tasks 64` or `--cpus 1`. There is no TCG fallback.
+
+**Paired volumes.** Supply `--volume` exactly twice: the first directory
+belongs to A and the second to B. Supplying one, three, the same directory
+twice, a directory that is missing or not private, or one already locked
+stops both banks before boot. The host picks the record from the running
+bank, never from a guest field. A bank may only open, read, stage, append
+and commit its own snapshot, at most 16,384 bytes at a time. It gets no
+network operation. An invalid snapshot retires only its owner. Killing the
+launcher releases its locks a little later, so a replacement must wait or
+retry. Both banks share one supervisor thread, so one bank’s `fsync` delays
+the other: this is a timing channel. Both records also share one 24-byte
+staging header. [VaultScratch](../scripts/kernel/VaultScratch.form) proves
+that serving a request never reads it, and sends it to the host only after
+rewriting every byte from that request and record.
+[VaultOpening](../scripts/kernel/VaultOpening.form) proves that opening a
+volume reads the shared `stat`, header and block buffers only after that same
+open refilled them. Both assume the host’s replies belong to the file it was
+asked about, that a successful `stat` fills each field read, and that a
+full-length read fills every byte. Host `openat2`, locking, rename and
+`fsync` behavior are assumed. Power loss has not been tested.
+
+The snapshot format is the same as for a single job, so a volume can move
+between the two modes. A replacement after a kill holds what was synced or
+committed, not every completed write: a plain shell redirect is lost until
+its file is synced or its bank exits with status zero. One bank’s failed or
+skipped exit commit leaves the other’s intact. Replacement is for the whole
+pair. One bank cannot be reopened while its peer runs. See
+[test_bank_volume.py](../scripts/kernel/tenant/test_bank_volume.py) and, with
+real Jcode workers, [test_bank_home.py](../scripts/kernel/tenant/test_bank_home.py).
 
 The paired header fixes the task limit at 64 and the CPU count at one.
 The [guest entry guards](../scripts/kernel/DeviceLaw.form) disable the
-optional device and second-CPU portals for a banked job, **not** its
+network and second-CPU portals for a banked job, and admit volume requests
+only after the host has opened both directories. They do **not** disable its
 standard streams. The [mailbox address](../scripts/kernel/tenant/BankMailbox.form)
 in the checked host transfer plan must match the guest ELF’s `burstRecord`
 symbol. A valid proof for another kernel layout cannot supply that address.
@@ -784,7 +814,7 @@ full LTP run or a proof of compatibility.
 | `--output-bytes` | 67108864 | 1–1073741824 bytes of combined stdout and stderr payload, excluding monitor diagnostics |
 | `--tasks` | 64 | 1–256 live or unreaped task slots including threads; setting this option requires KVM |
 | `--cpus` | 1 | 1 or 2 vCPUs |
-| `--volume` | none | One absolute path to a private host directory; exposes a snapshot at `/persist`. The caller must own it and its mode must be exactly `0700`, otherwise the launcher exits 126 with `invalid supervisor or archive` |
+| `--volume` | none | One absolute path to a private host directory (exactly two with `--pair`, see above); exposes a snapshot at `/persist`. The caller must own it and its mode must be exactly `0700`, otherwise the launcher exits 126 with `invalid supervisor or archive` |
 | `--allow-tcp` | none | Up to eight distinct numeric `IPv4:PORT` destinations for outbound TCP |
 
 An explicit task limit, a second CPU or a device grant requires KVM. The

@@ -1,0 +1,151 @@
+import BankVolumeFlow
+
+# Every run of the actual dispatcher for a fixed owner uses only that bank's
+# record and buffer. Good has no rule for the other record, so a plan that
+# reaches it cannot be shown Good. Assumes truthful word equality on literals
+# and the stated contract of volIOAt and volOpenAt on the owner's own record.
+def BankVolumeLeft : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (volIOAt : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (volOpenAt : V -> V -> (V -> R) -> R)
+    (bankVolumeA bankVolumeB buf path : V)
+    (Good : R -> Prop)
+    (yes : forall (x : W64) (a b : R), Good a -> Good (eq (lit x) (lit x) a b))
+    (no : forall (a b : R), Good b -> Good (eq (lit 0x1) (lit 0x0) a b))
+    (either : forall (x y : V) (a b : R), Good a -> Good b -> Good (eq x y a b))
+    (less : forall (x y : V) (a b : R), Good a -> Good b -> Good (lt x y a b))
+    (done : forall (v : V), Good (ret v))
+    (load : forall (off : V) (k : V -> R), (forall (v : V), Good (k v)) -> Good (read64 buf off k))
+    (save : forall (off v : V) (k : R), Good k -> Good (write64 buf off v k))
+    (serve : forall (op a b n : V) (k : V -> R), (forall (v : V), Good (k v)) ->
+      Good (volIOAt bankVolumeA op a b n (plus buf (lit 0x30)) k))
+    (open : forall (k : V -> R), (forall (v : V), Good (k v)) -> Good (volOpenAt bankVolumeA path k)),
+  forall (P : Prop), (Good (Plan_bankVolume V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 volIOAt bankVolumeA bankVolumeB (lit 0x0) buf) ->
+    Good (Plan_bankVolumeOpen V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 volOpenAt bankVolumeA bankVolumeB (lit 0x0) path) -> P) -> P
+
+theorem bankVolumeLeft : BankVolumeLeft := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (volIOAt : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (volOpenAt : V -> V -> (V -> R) -> R)
+    (bankVolumeA bankVolumeB buf path : V)
+    (Good : R -> Prop)
+    (yes : forall (x : W64) (a b : R), Good a -> Good (eq (lit x) (lit x) a b))
+    (no : forall (a b : R), Good b -> Good (eq (lit 0x1) (lit 0x0) a b))
+    (either : forall (x y : V) (a b : R), Good a -> Good b -> Good (eq x y a b))
+    (less : forall (x y : V) (a b : R), Good a -> Good b -> Good (lt x y a b))
+    (done : forall (v : V), Good (ret v))
+    (load : forall (off : V) (k : V -> R), (forall (v : V), Good (k v)) -> Good (read64 buf off k))
+    (save : forall (off v : V) (k : R), Good k -> Good (write64 buf off v k))
+    (serve : forall (op a b n : V) (k : V -> R), (forall (v : V), Good (k v)) ->
+      Good (volIOAt bankVolumeA op a b n (plus buf (lit 0x30)) k))
+    (open : forall (k : V -> R), (forall (v : V), Good (k v)) -> Good (volOpenAt bankVolumeA path k)) =>
+  fun (P : Prop) (pack : (Good (Plan_bankVolume V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 volIOAt bankVolumeA bankVolumeB (lit 0x0) buf) ->
+    Good (Plan_bankVolumeOpen V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 volOpenAt bankVolumeA bankVolumeB (lit 0x0) path) -> P)) =>
+  let bad := ret (lit 0x101);
+  let good := done (lit 0x101);
+  let final := fun (rc : V) => write64 buf (lit 0x28) rc (ret (lit 0x0));
+  let request := fun (s : V) => read64 buf (lit 0x0) (fun (t : V) =>
+    eq t (lit 0x314f49444d524f46) (read64 buf (lit 0x8) (fun (op : V) =>
+      read64 buf (lit 0x10) (fun (a : V) => read64 buf (lit 0x18) (fun (b : V) =>
+      read64 buf (lit 0x20) (fun (n : V) => lt (lit 0x4000) n bad
+        (lt op (lit 0x1) bad (lt (lit 0x5) op bad (volIOAt s op a b n (plus buf (lit 0x30)) final)))))))) bad);
+  let call := fun (op a b n : V) => volIOAt bankVolumeA op a b n (plus buf (lit 0x30)) final;
+  let c3 := fun (op a b n : V) => lt (lit 0x5) op bad (call op a b n);
+  let c2 := fun (op a b n : V) => lt op (lit 0x1) bad (c3 op a b n);
+  let c1 := fun (op a b n : V) => lt (lit 0x4000) n bad (c2 op a b n);
+  let r4 := fun (op a b : V) => read64 buf (lit 0x20) (fun (n : V) => c1 op a b n);
+  let r3 := fun (op a : V) => read64 buf (lit 0x18) (fun (b : V) => r4 op a b);
+  let r2 := fun (op : V) => read64 buf (lit 0x10) (fun (a : V) => r3 op a);
+  let r1 := read64 buf (lit 0x8) (fun (op : V) => r2 op);
+  let safe := load (lit 0x0) (fun (t : V) => eq t (lit 0x314f49444d524f46) r1 bad) (fun (t : V) =>
+    either t (lit 0x314f49444d524f46) r1 bad
+      (load (lit 0x8) (fun (op : V) => r2 op) (fun (op : V) =>
+        load (lit 0x10) (fun (a : V) => r3 op a) (fun (a : V) =>
+        load (lit 0x18) (fun (b : V) => r4 op a b) (fun (b : V) =>
+        load (lit 0x20) (fun (n : V) => c1 op a b n) (fun (n : V) =>
+        less (lit 0x4000) n bad (c2 op a b n) good
+          (less op (lit 0x1) bad (c3 op a b n) good
+            (less (lit 0x5) op bad (call op a b n) good
+              (serve op a b n final (fun (rc : V) => save (lit 0x28) rc (ret (lit 0x0)) (done (lit 0x0)))))))))))
+      good);
+  let last := fun (s : V) => volOpenAt s path (fun (rc : V) => ret rc);
+  let opened := open (fun (rc : V) => ret rc) (fun (rc : V) => done rc);
+  pack (yes 0x0 (request bankVolumeA) (eq (lit 0x0) (lit 0x1) (request bankVolumeB) bad) safe)
+    (yes 0x0 (last bankVolumeA) (eq (lit 0x0) (lit 0x1) (last bankVolumeB) (ret (lit 0x0))) opened)
+
+def BankVolumeRight : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (volIOAt : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (volOpenAt : V -> V -> (V -> R) -> R)
+    (bankVolumeA bankVolumeB buf path : V)
+    (Good : R -> Prop)
+    (yes : forall (x : W64) (a b : R), Good a -> Good (eq (lit x) (lit x) a b))
+    (no : forall (a b : R), Good b -> Good (eq (lit 0x1) (lit 0x0) a b))
+    (either : forall (x y : V) (a b : R), Good a -> Good b -> Good (eq x y a b))
+    (less : forall (x y : V) (a b : R), Good a -> Good b -> Good (lt x y a b))
+    (done : forall (v : V), Good (ret v))
+    (load : forall (off : V) (k : V -> R), (forall (v : V), Good (k v)) -> Good (read64 buf off k))
+    (save : forall (off v : V) (k : R), Good k -> Good (write64 buf off v k))
+    (serve : forall (op a b n : V) (k : V -> R), (forall (v : V), Good (k v)) ->
+      Good (volIOAt bankVolumeB op a b n (plus buf (lit 0x30)) k))
+    (open : forall (k : V -> R), (forall (v : V), Good (k v)) -> Good (volOpenAt bankVolumeB path k)),
+  forall (P : Prop), (Good (Plan_bankVolume V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 volIOAt bankVolumeA bankVolumeB (lit 0x1) buf) ->
+    Good (Plan_bankVolumeOpen V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 volOpenAt bankVolumeA bankVolumeB (lit 0x1) path) -> P) -> P
+
+theorem bankVolumeRight : BankVolumeRight := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (volIOAt : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (volOpenAt : V -> V -> (V -> R) -> R)
+    (bankVolumeA bankVolumeB buf path : V)
+    (Good : R -> Prop)
+    (yes : forall (x : W64) (a b : R), Good a -> Good (eq (lit x) (lit x) a b))
+    (no : forall (a b : R), Good b -> Good (eq (lit 0x1) (lit 0x0) a b))
+    (either : forall (x y : V) (a b : R), Good a -> Good b -> Good (eq x y a b))
+    (less : forall (x y : V) (a b : R), Good a -> Good b -> Good (lt x y a b))
+    (done : forall (v : V), Good (ret v))
+    (load : forall (off : V) (k : V -> R), (forall (v : V), Good (k v)) -> Good (read64 buf off k))
+    (save : forall (off v : V) (k : R), Good k -> Good (write64 buf off v k))
+    (serve : forall (op a b n : V) (k : V -> R), (forall (v : V), Good (k v)) ->
+      Good (volIOAt bankVolumeB op a b n (plus buf (lit 0x30)) k))
+    (open : forall (k : V -> R), (forall (v : V), Good (k v)) -> Good (volOpenAt bankVolumeB path k)) =>
+  fun (P : Prop) (pack : (Good (Plan_bankVolume V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 volIOAt bankVolumeA bankVolumeB (lit 0x1) buf) ->
+    Good (Plan_bankVolumeOpen V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 volOpenAt bankVolumeA bankVolumeB (lit 0x1) path) -> P)) =>
+  let bad := ret (lit 0x101);
+  let good := done (lit 0x101);
+  let final := fun (rc : V) => write64 buf (lit 0x28) rc (ret (lit 0x0));
+  let request := fun (s : V) => read64 buf (lit 0x0) (fun (t : V) =>
+    eq t (lit 0x314f49444d524f46) (read64 buf (lit 0x8) (fun (op : V) =>
+      read64 buf (lit 0x10) (fun (a : V) => read64 buf (lit 0x18) (fun (b : V) =>
+      read64 buf (lit 0x20) (fun (n : V) => lt (lit 0x4000) n bad
+        (lt op (lit 0x1) bad (lt (lit 0x5) op bad (volIOAt s op a b n (plus buf (lit 0x30)) final)))))))) bad);
+  let call := fun (op a b n : V) => volIOAt bankVolumeB op a b n (plus buf (lit 0x30)) final;
+  let c3 := fun (op a b n : V) => lt (lit 0x5) op bad (call op a b n);
+  let c2 := fun (op a b n : V) => lt op (lit 0x1) bad (c3 op a b n);
+  let c1 := fun (op a b n : V) => lt (lit 0x4000) n bad (c2 op a b n);
+  let r4 := fun (op a b : V) => read64 buf (lit 0x20) (fun (n : V) => c1 op a b n);
+  let r3 := fun (op a : V) => read64 buf (lit 0x18) (fun (b : V) => r4 op a b);
+  let r2 := fun (op : V) => read64 buf (lit 0x10) (fun (a : V) => r3 op a);
+  let r1 := read64 buf (lit 0x8) (fun (op : V) => r2 op);
+  let safe := load (lit 0x0) (fun (t : V) => eq t (lit 0x314f49444d524f46) r1 bad) (fun (t : V) =>
+    either t (lit 0x314f49444d524f46) r1 bad
+      (load (lit 0x8) (fun (op : V) => r2 op) (fun (op : V) =>
+        load (lit 0x10) (fun (a : V) => r3 op a) (fun (a : V) =>
+        load (lit 0x18) (fun (b : V) => r4 op a b) (fun (b : V) =>
+        load (lit 0x20) (fun (n : V) => c1 op a b n) (fun (n : V) =>
+        less (lit 0x4000) n bad (c2 op a b n) good
+          (less op (lit 0x1) bad (c3 op a b n) good
+            (less (lit 0x5) op bad (call op a b n) good
+              (serve op a b n final (fun (rc : V) => save (lit 0x28) rc (ret (lit 0x0)) (done (lit 0x0)))))))))))
+      good);
+  let last := fun (s : V) => volOpenAt s path (fun (rc : V) => ret rc);
+  let opened := open (fun (rc : V) => ret rc) (fun (rc : V) => done rc);
+  pack (no (request bankVolumeA) (eq (lit 0x1) (lit 0x1) (request bankVolumeB) bad) (yes 0x1 (request bankVolumeB) bad safe))
+    (no (last bankVolumeA) (eq (lit 0x1) (lit 0x1) (last bankVolumeB) (ret (lit 0x0))) (yes 0x1 (last bankVolumeB) (ret (lit 0x0)) opened))

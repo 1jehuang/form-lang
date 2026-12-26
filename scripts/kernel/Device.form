@@ -5,6 +5,10 @@ import DeviceLaw
 
 system implements Architecture
 # Serialized kernel callers supply a disjoint, validated kernel span for n > 0.
+# Zero until this bank's private volume may be used. The seed copies the
+# zero, so each bank must pass its own mount before its first user byte.
+space bankMounted 8
+# The host accepts the record only as the last object of this image.
 space twinPage 16384
 space deviceRecord 16432
 
@@ -15,7 +19,13 @@ v = load8 p
 if v == 0 goto disabled
 p = addr arena
 v = load64 p 48
-if v != 0 goto disabled
+if v == 0 goto ready
+# A paired bank reaches only the five volume operations of its own record.
+p = addr bankMounted
+v = load64 p
+if v != 1 goto disabled
+if op > 5 goto disabled
+ready:
 if n > 16384 goto invalid
 if n == 0 goto header
 if buf == 0 goto invalid
@@ -41,7 +51,13 @@ if op != 17 goto send
 stage:
 call kCopy data buf n
 send:
+# The host picks the volume from the running bank, never from this command.
+rc = addr arena
+rc = load64 rc 48
 v = p | 0x80000000
+if rc == 0 goto issue
+v = 0xf1200000
+issue:
 call burstBytes v
 rc = load64 p 40
 if op == 2 goto receive

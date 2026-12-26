@@ -36,7 +36,8 @@ BEGIN {
     track("taskSelf","PTS taskMap","")
     track("taskRestore","PTR taskMap tlsState sigState memState nsState arena fdStore",
           "kRoot kSwitch kSetFS kSetGS kCopy kCopy kCopy kLoadFP kCopy kCopy kCopy kCopy")
-    track("taskHandoff","P_taskHandoff arena bootRoot","kSwitch burstBytes kHalt")
+    # The entry only passes its cursor to the one cut that carries the plan.
+    track("taskHandoff","arena bootRoot : j1 x1","kSwitch burstBytes bankReady kFinish kHalt")
 }
 FILENAME==ARGV[1] {
     if ($1=="module") mod=$2
@@ -49,6 +50,10 @@ FILENAME==ARGV[1] {
         binding=$3
         for (i=4;i<=NF;i++) binding=binding " " $i
         if (mod!="Task" || cuts[nc]!=binding) die("wrong schedule cut " $3)
+    }
+    if ($1=="cut" && $2!=schedule && ($2 in plans)) {
+        if (mod!="Task" || $0!="cut taskHandoff again P_taskHandoff i") die("wrong schedule cut " $3)
+        again++
     }
     next
 }
@@ -195,7 +200,7 @@ function prove(i,n,  j,z,sz,d,ctor,expct,k,proof,out,observed,rebased) {
 END {
     if (failed) exit 1
     if (machine!=1 || raw!=length(tape)) die("incomplete machine tape")
-    if (nc!=5 || entries!=1) die("incomplete guest or call inventory")
+    if (nc!=5 || again!=1 || entries!=1) die("incomplete guest or call inventory")
     for (p in plans) {
         if (flow[p]!=1 || calls[p]!=roles[p] || !rows[p] || !(p in first)) die("incomplete guest or call inventory")
         for (i=0;i<rows[p];i++) if (used[p,i]+0!=width[p,i]) die("wrong schedule row length")
