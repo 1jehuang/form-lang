@@ -1,0 +1,56 @@
+import SweepVeto
+
+# A probe reading TASK_RUN has only three possible next prefixes.
+# The guard observations belong to the trace itself. On the third arm
+# the restore of this thread to this frame ends in an immediate return:
+# not another queue position, a second time sample or an idle.
+def SqFate (frame thread : Nat) (r : SqTrace) : Prop :=
+  forall (p : SqTrace -> Prop)
+    (borrow : forall (o : SqReply) (i : Nat) (t : SqTrace),
+      Eq Bit (beq (svB thread o i) zero) no -> p (svTwo thread o i t))
+    (stopped : forall (o : SqReply) (i : Nat) (t : SqTrace),
+      Eq Bit (beq (svB thread o i) zero) yes -> Eq Bit (beq (svS thread o i) zero) no -> p (svThree thread o i t))
+    (run : forall (o : SqReply) (i : Nat) (v : Nat),
+      Eq Bit (beq (svB thread o i) zero) yes -> Eq Bit (beq (svS thread o i) zero) yes ->
+      p (svThree thread o i (sqLocal (sqRestore thread frame) v (sqOut zero)))), p r
+
+theorem sqBranch (b : Bit) (p : Prop) (t : Eq Bit b yes -> p) (f : Eq Bit b no -> p) : p :=
+  bitInd (fun (v : Bit) => (Eq Bit v yes -> p) -> (Eq Bit v no -> p) -> p)
+    (fun (a : Eq Bit yes yes -> p) (d : Eq Bit yes no -> p) => a (eq_refl yes))
+    (fun (a : Eq Bit no yes -> p) (d : Eq Bit no no -> p) => d (eq_refl no)) b t f
+
+theorem sqFate (skip : Av -> Av -> Av -> Av -> SqR)
+    (tasks frame j left now thread : Nat) (o : SqReply) (i : Nat) :
+    SqFate frame thread (sqRun (sqActive skip (av tasks) (av frame) (av j) (av left) (av now) (av thread) (av one)) o i) :=
+  fun (p : SqTrace -> Prop)
+    (borrow : forall (o : SqReply) (i : Nat) (t : SqTrace),
+      Eq Bit (beq (svB thread o i) zero) no -> p (svTwo thread o i t))
+    (stopped : forall (o : SqReply) (i : Nat) (t : SqTrace),
+      Eq Bit (beq (svB thread o i) zero) yes -> Eq Bit (beq (svS thread o i) zero) no -> p (svThree thread o i t))
+    (run : forall (o : SqReply) (i : Nat) (v : Nat),
+      Eq Bit (beq (svB thread o i) zero) yes -> Eq Bit (beq (svS thread o i) zero) yes ->
+      p (svThree thread o i (sqLocal (sqRestore thread frame) v (sqOut zero)))) =>
+    let actual := sqRun (sqActive skip (av tasks) (av frame) (av j) (av left) (av now) (av thread) (av one)) o i;
+    let pass := sqRun (skip (av frame) (av j) (av left) (av now)) o;
+    let ii := succ (succ i);
+    let iii := succ ii;
+    let v := o iii (sqDo (sqRestore thread frame));
+    let lift := fun (t : SqTrace) (e : Eq SqTrace actual t) => @eq_symm SqTrace actual t e p;
+    sqBranch (beq (svB thread o i) zero) (p actual)
+      (fun (a : Eq Bit (beq (svB thread o i) zero) yes) =>
+        sqBranch (beq (svS thread o i) zero) (p actual)
+          (fun (b : Eq Bit (beq (svS thread o i) zero) yes) =>
+            lift (svThree thread o i (sqLocal (sqRestore thread frame) v (sqOut zero)))
+              (sqReady skip tasks frame j left now thread o i a b) (run o i v a b))
+          (fun (b : Eq Bit (beq (svS thread o i) zero) no) =>
+            lift (svThree thread o i (pass iii)) (sqStopped skip tasks frame j left now thread one o i a b)
+              (stopped o i (pass iii) a b)))
+      (fun (a : Eq Bit (beq (svB thread o i) zero) no) =>
+        lift (svTwo thread o i (pass ii)) (sqBorrow skip tasks frame j left now thread one o i a)
+          (borrow o i (pass ii) a))
+
+theorem sqChoose (frame thread state : Nat) (candidate : Av -> SqR) (other : SqR)
+    (o : SqReply) (i : Nat) (h : SqFate frame thread (sqRun (candidate (av one)) o i)) (e : Eq Nat state one) :
+    SqFate frame thread (sqRun (sqEq (av state) (avLit 0x1) (candidate (av state)) other) o i) :=
+  @eq_symm Nat state one e
+    (fun (s : Nat) => SqFate frame thread (sqRun (sqEq (av s) (avLit 0x1) (candidate (av s)) other) o i)) h

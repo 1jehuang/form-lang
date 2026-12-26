@@ -93,6 +93,8 @@ def freshness(work, original):
                    kernel / 'access/AccessInstalled.form', kernel / 'access/Install.awk',
                    kernel / 'access/AccessClients.form', kernel / 'access/AccessCall.form',
                    kernel / 'access/inputs.sha256', kernel / 'access/check.sh',
+                   kernel / 'Task.form', kernel / 'ScheduleFlow.form',
+                   kernel / 'access/SweepDelivery.form', kernel / 'access/SweepLink.awk',
                    min((kernel / 'machine').glob('*Law.form')),
                    root / f'FormLang/{model}.form', kernel / 'fip/FpMain.form',
                    kernel / 'fip/FipProfile.form'):

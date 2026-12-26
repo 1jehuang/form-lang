@@ -1,0 +1,58 @@
+import SweepWalk
+
+# A suffix in the actual event stream, not an independently supplied
+# list of runnable tasks. Only the pass header, probes and local events
+# may precede a restore; an idle, refusal or restart ends the search.
+def SqInside (s t : SqTrace) : Prop :=
+  forall (p : SqTrace -> Prop), p s ->
+    (forall (op : SqOp) (v : Nat) (r : SqTrace), p r -> p (sqLocal op v r)) ->
+    (forall (j v : Nat) (r : SqTrace), p r -> p (sqVisit j v r)) ->
+    (forall (a b c d : Nat) (r : SqTrace), p r -> p (sqHandoff a b (sqClock c (sqPoll c d r)))) -> p t
+
+theorem sqIn (t : SqTrace) : SqInside t t :=
+  fun (p : SqTrace -> Prop) (z : p t)
+    (u : forall (op : SqOp) (v : Nat) (r : SqTrace), p r -> p (sqLocal op v r))
+    (w : forall (j v : Nat) (r : SqTrace), p r -> p (sqVisit j v r))
+    (h : forall (a b c d : Nat) (r : SqTrace), p r -> p (sqHandoff a b (sqClock c (sqPoll c d r)))) => z
+
+theorem sqInOp (op : SqOp) (v : Nat) (r : SqTrace) : SqInside r (sqLocal op v r) :=
+  fun (p : SqTrace -> Prop) (z : p r)
+    (u : forall (m : SqOp) (x : Nat) (s : SqTrace), p s -> p (sqLocal m x s))
+    (w : forall (j x : Nat) (s : SqTrace), p s -> p (sqVisit j x s))
+    (h : forall (a b c d : Nat) (s : SqTrace), p s -> p (sqHandoff a b (sqClock c (sqPoll c d s)))) => u op v r z
+
+theorem sqInSlot (j v : Nat) (r : SqTrace) : SqInside r (sqVisit j v r) :=
+  fun (p : SqTrace -> Prop) (z : p r)
+    (u : forall (m : SqOp) (x : Nat) (s : SqTrace), p s -> p (sqLocal m x s))
+    (w : forall (i x : Nat) (s : SqTrace), p s -> p (sqVisit i x s))
+    (h : forall (a b c d : Nat) (s : SqTrace), p s -> p (sqHandoff a b (sqClock c (sqPoll c d s)))) => w j v r z
+
+theorem sqInHead (a b c d : Nat) (r : SqTrace) : SqInside r (sqHandoff a b (sqClock c (sqPoll c d r))) :=
+  fun (p : SqTrace -> Prop) (z : p r)
+    (u : forall (m : SqOp) (x : Nat) (s : SqTrace), p s -> p (sqLocal m x s))
+    (w : forall (j x : Nat) (s : SqTrace), p s -> p (sqVisit j x s))
+    (h : forall (i j k l : Nat) (s : SqTrace), p s -> p (sqHandoff i j (sqClock k (sqPoll k l s)))) => h a b c d r z
+
+theorem sqInChain (r s t : SqTrace) (a : SqInside r s) (b : SqInside s t) : SqInside r t :=
+  fun (p : SqTrace -> Prop) (z : p r)
+    (u : forall (m : SqOp) (x : Nat) (q : SqTrace), p q -> p (sqLocal m x q))
+    (w : forall (j x : Nat) (q : SqTrace), p q -> p (sqVisit j x q))
+    (h : forall (i j k l : Nat) (q : SqTrace), p q -> p (sqHandoff i j (sqClock k (sqPoll k l q)))) =>
+      b p (a p z u w h) u w h
+
+# Only readings are prescribed. Neither a visit, nor an actual call to
+# taskRestore, nor its return is part of the eligibility hypothesis.
+def SqHolds (op : SqOp) (v : Nat) (t : SqTrace) : Prop :=
+  forall (x : Nat) (r : SqTrace), SqInside (sqLocal op x r) t -> Eq Nat x v
+def SqPoints (slot thread : Nat) (t : SqTrace) : Prop :=
+  forall (x : Nat) (r : SqTrace), SqInside (sqVisit slot x r) t -> Eq Nat x thread
+def SqEligible (slot thread leader : Nat) (t : SqTrace) : Prop :=
+  forall (P : Prop),
+  (SqPoints slot thread t -> SqHolds (sqRead thread zero) one t ->
+   SqHolds (sqRead thread (alLit 0x10)) leader t ->
+   SqHolds (sqRead leader (alLit 0x448)) zero t ->
+   SqHolds (sqRead leader (alLit 0x440)) zero t -> P) -> P
+
+def SqServed (thread : Nat) (t : SqTrace) : Prop :=
+  Ex Nat (fun (f : Nat) => Ex Nat (fun (v : Nat) =>
+    SqInside (sqLocal (sqRestore thread f) v (sqOut zero)) t))

@@ -1,0 +1,141 @@
+import SweepMachine
+
+def sqrMarker (lit : W64 -> Av) (v : Nat) : Bit := beq (avN (av v)) (avN (lit 0xffffffffffffeffc))
+def sqrReply (o : SqReply) (i : Nat) (op : SqOp) : Nat := o i (sqDo op)
+def sqrLeader (lit : W64 -> Av) (o : SqReply) (i t : Nat) : Nat := sqrReply o i (sqRead t (avN (lit 0x10)))
+def sqrDebt (lit : W64 -> Av) (o : SqReply) (i t : Nat) : SqOp := sqRead (sqrLeader lit o i t) (avN (lit 0x448))
+def sqrStop (lit : W64 -> Av) (o : SqReply) (i t : Nat) : SqOp := sqRead (sqrLeader lit o i t) (avN (lit 0x440))
+def sqrPending (o : SqReply) (i t : Nat) : Nat := sqrReply o (succ (succ (succ (succ i)))) (sqFifo t)
+def sqrAfter (i : Nat) : Nat := succ (succ (succ (succ (succ i))))
+
+def sqrEvent (o : SqReply) (i : Nat) (op : SqOp) : SqTrace -> SqTrace := sqLocal op (sqrReply o i op)
+def sqrPrefix (lit : W64 -> Av) (o : SqReply) (i t f : Nat) (tail : SqTrace) : SqTrace :=
+  sqrEvent o i (sqRead t (avN (lit 0x10)))
+  (sqrEvent o (succ i) (sqrDebt lit o i t)
+  (sqrEvent o (succ (succ i)) (sqrStop lit o i t)
+  (sqrEvent o (succ (succ (succ i))) (sqRestore t f)
+  (sqrEvent o (succ (succ (succ (succ i)))) (sqFifo t) tail))))
+
+# Congruence contexts retain both unevaluated SqRun arguments of pick.
+def sqrDone (lit : W64 -> Av) (o : SqReply) (k f v : Nat) : Bit := beq (sqrReply o k (sqComplete f v)) (avN (lit 0x0))
+def sqrState (lit : W64 -> Av) (o : SqReply) (k t : Nat) : Nat := sqrReply o (succ k) (sqRead t (avN (lit 0x0)))
+def sqrLast (s : SqRun) (t f j : Nat) (a b : Bit) : SqRun :=
+  let jump := fun (o : SqReply) (i : Nat) => sqAgain f j;
+  pick SqRun a jump (pick SqRun b jump (fun (o : SqReply) (i : Nat) => sqrEvent o i (sqSave t f) (s o (succ i))))
+def sqrFinish (lit : W64 -> Av) (s : SqRun) (t f j : Nat) (done : Bit) : SqRun :=
+  pick SqRun done (fun (o : SqReply) (i : Nat) => sqOut (avN (lit 0x0)))
+    (fun (o : SqReply) (i : Nat) =>
+      let v := sqrReply o i (sqRead t (avN (lit 0x0)));
+      sqLocal (sqRead t (avN (lit 0x0))) v (sqrLast s t f j (beq v (avN (lit 0x0))) (beq v (avN (lit 0x4))) o (succ i)))
+def sqrEnd (lit : W64 -> Av) (s : SqRun) (t f j v : Nat) (o : SqReply) (k : Nat) : SqTrace :=
+  sqrEvent o k (sqComplete f v) (sqrFinish lit s t f j (sqrDone lit o k f v) o (succ k))
+def sqrRoute (lit : W64 -> Av) (s : SqRun) (t f j v : Nat) (b : Bit) : SqRun :=
+  pick SqRun b (fun (o : SqReply) (k : Nat) => sqrEvent o k (sqSyscall f)
+    (sqrEnd lit s t f j (sqrReply o k (sqSyscall f)) o (succ k))) (sqrEnd lit s t f j v)
+def sqrModes (lit : W64 -> Av) (s : SqRun) (t f j : Nat) (aa bb : Bit) : SqRun :=
+  pick SqRun aa
+      (fun (r : SqReply) (k : Nat) => sqLocal (sqStore t (avN (lit 0x0)) (avN (lit 0x1))) zero (sqOut (avN (lit 0x1))))
+      (pick SqRun bb (fun (r : SqReply) (k : Nat) => sqOut (avN (lit 0x0)))
+      (fun (r : SqReply) (k : Nat) => let v := sqrReply r k (sqFifo t);
+        sqLocal (sqFifo t) v (sqrRoute lit s t f j v (sqrMarker lit v) r (succ k))))
+def sqrRest (lit : W64 -> Av) (s : SqRun) (t f j : Nat) (a : Bit) : SqRun :=
+  pick SqRun a (fun (o : SqReply) (i : Nat) =>
+    sqrEvent o i (sqRestore t f) (sqrModes lit s t f j (beq two (avN (lit 0x7))) (beq two (avN (lit 0x1))) o (succ i))) s
+def sqrClear (lit : W64 -> Av) (o : SqReply) (i t : Nat) : Bit := beq (sqrReply o (succ i) (sqrDebt lit o i t)) (avN (lit 0x0))
+def sqrReady (lit : W64 -> Av) (o : SqReply) (i t : Nat) : Bit := beq (sqrReply o (succ (succ i)) (sqrStop lit o i t)) (avN (lit 0x0))
+def sqrFirst (lit : W64 -> Av) (s : SqRun) (t f j : Nat) (o : SqReply) (i : Nat) (b : Bit) : SqTrace :=
+  sqrEvent o i (sqRead t (avN (lit 0x10))) (sqrEvent o (succ i) (sqrDebt lit o i t)
+    (pick SqRun b (fun (r : SqReply) (k : Nat) =>
+      let op := sqrStop lit o i t;
+      sqrEvent r k op (sqrRest lit s t f j (beq (sqrReply r k op) (avN (lit 0x0))) r (succ k))) s o (succ (succ i))))
+def sqrActive (lit : W64 -> Av) (skip : Av -> Av -> Av -> Av -> SqR) (tasks : Av) : Av -> Av -> Av -> Av -> Av -> Av -> SqR :=
+  JTSa Av SqR lit sqReturn sqEq sqLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd)
+    (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    sqNo2 sqNo2 sqNo2 sqNo2 sqNo2 sqLoad sqNoPut sqNoPut sqNoPut sqPut
+    sqPollNow sqResume sqCheck sqGet sqLinux sqWaitOnce sqNo1 sqSlot sqFinish
+    sqPass sqRestoreTo sqNo2 sqRecord sqNo0
+    sqSweep sqNoJump sqNoNext sqNoTry skip tasks
+def sqrRun (lit : W64 -> Av) (skip : Av -> Av -> Av -> Av -> SqR) (tasks f j n now t : Nat) : SqRun :=
+  sqRun (sqrActive lit skip (av tasks) (av f) (av j) (av n) (av now) (av t) (av two))
+def sqrSkip (skip : Av -> Av -> Av -> Av -> SqR) (f j n now : Nat) : SqRun :=
+  sqRun (skip (av f) (av j) (av n) (av now))
+theorem sqrProjection (lit : W64 -> Av) (skip : Av -> Av -> Av -> Av -> SqR) (tasks f j n now t : Nat) (o : SqReply) (i : Nat) :
+  Eq SqTrace (sqrRun lit skip tasks f j n now t o i) (sqrFirst lit (sqrSkip skip f j n now) t f j o i (sqrClear lit o i t)) := by rfl
+
+def sqrActual (skip : Av -> Av -> Av -> Av -> SqR) (tasks f j n now t : Nat) : SqRun :=
+  sqRun (sqActive skip (av tasks) (av f) (av j) (av n) (av now) (av t) (av two))
+theorem sqrDispatch (lit : W64 -> Av) (skip : Av -> Av -> Av -> Av -> SqR) (tasks f j n now t : Nat) (o : SqReply) (i : Nat)
+    (a : Eq Bit (sqrClear lit o i t) yes) (b : Eq Bit (sqrReady lit o i t) yes)
+    (u : Eq Bit (beq two (avN (lit 0x7))) no) (w : Eq Bit (beq two (avN (lit 0x1))) no)
+    (route : Bit) (h : Eq Bit (sqrMarker lit (sqrPending o i t)) route) :
+    Eq SqTrace (sqrRun lit skip tasks f j n now t o i)
+      (sqrPrefix lit o i t f (sqrRoute lit (sqrSkip skip f j n now) t f j (sqrPending o i t) route o (sqrAfter i))) :=
+  let s := sqrSkip skip f j n now;
+  let P := Eq SqTrace (sqrRun lit skip tasks f j n now t o i);
+  let x := a (fun (d : Bit) => P (sqrFirst lit s t f j o i d)) (sqrProjection lit skip tasks f j n now t o i);
+  let y := b (fun (d : Bit) => P (sqrEvent o i (sqRead t (avN (lit 0x10)))
+    (sqrEvent o (succ i) (sqrDebt lit o i t) (sqrEvent o (succ (succ i)) (sqrStop lit o i t)
+      (sqrRest lit s t f j d o (succ (succ (succ i)))))))) x;
+  let Q := fun (aa bb : Bit) => P (sqrEvent o i (sqRead t (avN (lit 0x10)))
+    (sqrEvent o (succ i) (sqrDebt lit o i t) (sqrEvent o (succ (succ i)) (sqrStop lit o i t)
+      (sqrEvent o (succ (succ (succ i))) (sqRestore t f) (sqrModes lit s t f j aa bb o (succ (succ (succ (succ i)))))))));
+  let z := w (Q no) (u (fun (d : Bit) => Q d (beq two (avN (lit 0x1)))) y);
+  h (fun (d : Bit) => P (sqrPrefix lit o i t f (sqrRoute lit s t f j (sqrPending o i t) d o (sqrAfter i)))) z
+
+# yes denotes syscall fallback, no the immediate FIFO value.
+def sqrK (r : Bit) (i : Nat) : Nat := pick Nat r (succ (sqrAfter i)) (sqrAfter i)
+def sqrValue (r : Bit) (o : SqReply) (i t f : Nat) : Nat :=
+  pick Nat r (sqrReply o (sqrAfter i) (sqSyscall f)) (sqrPending o i t)
+def sqrBefore (r : Bit) (o : SqReply) (i t f : Nat) (tail : SqTrace) : SqTrace :=
+  sqrPrefix avLit o i t f (pick SqTrace r (sqrEvent o (sqrAfter i) (sqSyscall f) tail) tail)
+def sqrPath (s : SqRun) (o : SqReply) (i t f j : Nat) (r : Bit) : Prop :=
+  Eq SqTrace (sqrPrefix avLit o i t f (sqrRoute avLit s t f j (sqrPending o i t) r o (sqrAfter i)))
+    (sqrBefore r o i t f (sqrEnd avLit s t f j (sqrValue r o i t f) o (sqrK r i)))
+theorem sqrPathEq (s : SqRun) (o : SqReply) (i t f j : Nat) : forall (r : Bit), sqrPath s o i t f j r :=
+  let X := fun (r : Bit) => sqrBefore r o i t f (sqrEnd avLit s t f j (sqrValue r o i t f) o (sqrK r i));
+  bitInd (sqrPath s o i t f j) (@eq_refl SqTrace (X yes)) (@eq_refl SqTrace (X no))
+def sqrThrough (r : Bit) (o : SqReply) (i t f : Nat) (tail : SqTrace) : SqTrace :=
+  sqrBefore r o i t f (sqrEvent o (sqrK r i) (sqComplete f (sqrValue r o i t f)) tail)
+theorem sqrCompletion (skip : Av -> Av -> Av -> Av -> SqR) (tasks f j n now t : Nat) (o : SqReply) (i : Nat)
+    (a : Eq Bit (sqrClear avLit o i t) yes) (b : Eq Bit (sqrReady avLit o i t) yes)
+    (r : Bit) (h : Eq Bit (sqrMarker avLit (sqrPending o i t)) r)
+    (d : Bit) (hd : Eq Bit (sqrDone avLit o (sqrK r i) f (sqrValue r o i t f)) d) :
+    Eq SqTrace (sqrActual skip tasks f j n now t o i)
+      (sqrThrough r o i t f (sqrFinish avLit (sqrSkip skip f j n now) t f j d o (succ (sqrK r i)))) :=
+  let s := sqrSkip skip f j n now;
+  let P := Eq SqTrace (sqrActual skip tasks f j n now t o i);
+  let e := sqrDispatch avLit skip tasks f j n now t o i a b (@eq_refl Bit no) (@eq_refl Bit no) r h;
+  hd (fun (x : Bit) => P (sqrThrough r o i t f (sqrFinish avLit s t f j x o (succ (sqrK r i)))))
+    ((sqrPathEq s o i t f j r) P e)
+
+def sqrPost (r : Bit) (o : SqReply) (i t : Nat) : Nat := sqrState avLit o (sqrK r i) t
+def sqrChecked (r : Bit) (o : SqReply) (i t f : Nat) (tail : SqTrace) : SqTrace :=
+  sqrThrough r o i t f (sqrEvent o (succ (sqrK r i)) (sqRead t zero) tail)
+
+theorem sqrJump (s : SqRun) (t f j v : Nat) (o : SqReply) (k : Nat)
+    (dead : Or (Eq Nat v zero) (Eq Nat v four)) :
+    Eq SqTrace (sqrLast s t f j (beq v zero) (beq v four) o k) (sqAgain f j) :=
+  let x := sqrLast s t f j (beq v zero) (beq v four) o k;
+  let Q := fun (w : Nat) => Eq SqTrace x (sqrLast s t f j (beq w zero) (beq w four) o k);
+  dead (Eq SqTrace x (sqAgain f j))
+    (fun (z : Eq Nat v zero) => z Q (@eq_refl SqTrace x))
+    (fun (z : Eq Nat v four) => z Q (@eq_refl SqTrace x))
+
+# Both retired states jump to the next sweep, with no save or skip.
+theorem sqrRetired (skip : Av -> Av -> Av -> Av -> SqR) (tasks f j n now t : Nat) (o : SqReply) (i : Nat)
+    (a : Eq Bit (sqrClear avLit o i t) yes) (b : Eq Bit (sqrReady avLit o i t) yes)
+    (r : Bit) (h : Eq Bit (sqrMarker avLit (sqrPending o i t)) r)
+    (again : Eq Bit (sqrDone avLit o (sqrK r i) f (sqrValue r o i t f)) no)
+    (dead : Or (Eq Nat (sqrPost r o i t) zero) (Eq Nat (sqrPost r o i t) four)) :
+    Eq SqTrace (sqrActual skip tasks f j n now t o i) (sqrChecked r o i t f (sqAgain f j)) :=
+  (sqrJump (sqrSkip skip f j n now) t f j (sqrPost r o i t) o (succ (succ (sqrK r i))) dead)
+    (fun (x : SqTrace) => Eq SqTrace (sqrActual skip tasks f j n now t o i) (sqrChecked r o i t f x))
+    (sqrCompletion skip tasks f j n now t o i a b r h no again)
+
+theorem sqrSuccess (skip : Av -> Av -> Av -> Av -> SqR) (tasks f j n now t : Nat) (o : SqReply) (i : Nat)
+    (a : Eq Bit (sqrClear avLit o i t) yes) (b : Eq Bit (sqrReady avLit o i t) yes)
+    (r : Bit) (h : Eq Bit (sqrMarker avLit (sqrPending o i t)) r)
+    (done : Eq Bit (sqrDone avLit o (sqrK r i) f (sqrValue r o i t f)) yes) :
+    Eq SqTrace (sqrActual skip tasks f j n now t o i) (sqrThrough r o i t f (sqOut zero)) :=
+  sqrCompletion skip tasks f j n now t o i a b r h yes done

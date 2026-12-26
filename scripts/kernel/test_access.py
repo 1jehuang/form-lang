@@ -36,7 +36,7 @@ class AccessImage(unittest.TestCase):
         shutil.copytree(KERNEL / 'access', self.access)
         for name in ('form', 'FormLang', 'bootstrap'):
             (self.root / name).symlink_to(ROOT / name)
-        for name in ('Recipes.awk', 'QuoteModel.awk', 'Coverage.awk'):
+        for name in ('Recipes.awk', 'QuoteModel.awk', 'Coverage.awk', 'Task.form', 'Architecture.form'):
             shutil.copyfile(KERNEL / name, self.src / name)
         for path in self.inputs():
             if path.parent == self.src:
@@ -52,9 +52,96 @@ class AccessImage(unittest.TestCase):
                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180)
         self.assertEqual(result.returncode, 1 if error else 0, result.stdout)
         self.assertIn(error or 'units at 0x10000c', result.stdout)
+        if not error:
+            self.assertRegex(result.stdout, r'scheduler pass, [1-9][0-9]* linked transfers, 256 slots, no repeats')
+            self.assertIn('scheduler service under persistent eligibility and cursor continuity', result.stdout)
 
     def test_current(self):
         self.gate()
+
+    def test_scheduler_binding(self):
+        task = self.src / 'Task.form'
+        original = task.read_text()
+        self.assertEqual(original.count('import ScheduleFlow\n'), 1)
+        task.write_text(original.replace('import ScheduleFlow\n', ''))
+        self.gate('missing live scheduler binding')
+
+    def test_scheduler_edges(self):
+        # Challenge the transfer check itself with the real, already accepted
+        # pages. No mutant here is an alternate input to publication.
+        src = self.src / 'Architecture.form'
+        work = self.root / 'work'
+        model = self.root / 'model'
+        work.write_bytes(self.ledger.read_bytes())
+        model.write_bytes(self.model.read_bytes())
+        directory = self.root / 'edges'
+        shutil.copytree(self.quote, directory)
+        shutil.copyfile(self.access / 'SweepSite.form', directory / 'SweepSite.form')
+
+        def emit(error=None):
+            run = subprocess.run(['awk', '-f', self.access / 'SweepLink.awk', src, work,
+                                  'pages', 'expected', model], cwd=directory,
+                                 text=True, capture_output=True, timeout=30)
+            self.assertEqual(run.returncode, 1 if error else 0, run.stderr)
+            if error:
+                self.assertIn('scheduler linkage: ' + error, run.stderr)
+
+        emit()
+        units = (directory / 'sweep.units').read_text().splitlines()
+        self.assertTrue(units)
+        # Locate the actual transfer by role, not a layout-specific PC.
+        handoffs = []
+        for unit in units:
+            lines = (directory / (unit + '.form')).read_text().splitlines()
+            for n, row in enumerate(lines):
+                if row.endswith(' taskHandoff'):
+                    fields = row.split()
+                    handoffs.append((unit, int(fields[2]), int(fields[4]), lines[n + 1].split()[1]))
+        self.assertEqual(len(handoffs), 1)
+        unit, site, target, law = handoffs[0]
+        self.assertTrue(law.startswith('sqEncoded'))
+
+        def check(bad=False):
+            result = subprocess.run([ROOT / 'form', '--check', unit + '.form'], cwd=directory,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, timeout=90)
+            if bad:
+                self.assertGreater(result.returncode, 0, result.stdout)
+                self.assertIn(f'declaration {law} failed type checking', result.stdout)
+                self.assertNotRegex(result.stdout.lower(), 'budget exceeded|exhausted|out of fuel')
+            else:
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f'checked {law} by term', result.stdout)
+
+        def change(file, old, new, error):
+            original = file.read_text()
+            self.assertEqual(original.count(old), 1, old)
+            file.write_text(original.replace(old, new))
+            try:
+                emit(error)
+                if not error:
+                    check(bad=True)
+            finally:
+                file.write_text(original)
+
+        check()
+        change(src, 'cut taskSchedule next JTSn frame i remaining now',
+               'cut taskSchedule next JTSn frame i now remaining', 'wrong schedule cut next')
+        change(work, 'call=taskHandoff ', 'call=taskSave ', 'incomplete guest or call inventory')
+        text = model.read_text().splitlines()
+        call = next(row for row in text if row.startswith(f'site {site} '))
+        parts = call.split()
+        parts[5] = format(target + 1, 'x')
+        change(model, call, ' '.join(parts), f'wrong target at {site}')
+        # Same ordinal, operation, price and control graph. Shifting the
+        # address by one instead must fail at the equality over the page.
+        entry = next(row for row in text if row.startswith(f'site {target} '))
+        parts = entry.split()
+        self.assertEqual(parts[8], 'taskHandoff')
+        parts[2] = format(int(parts[2], 16) + 1, 'x')
+        change(model, entry, ' '.join(parts), None)
+        emit()
+        check()
 
     def test_header(self):
         stale = self.root / 'stale'

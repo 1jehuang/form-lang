@@ -1,0 +1,46 @@
+import SweepResident
+
+# A sufficient executable check on a concrete trace, independent of the
+# response proof. The examples use one looked-up task. All reads at 0
+# see RUN; those at 16 see the leader and all others return zero. The
+# general service theorem does not require this stronger uniform policy.
+def sqValue (leader d : Nat) : Nat :=
+  pick Nat (isZero d) one (pick Nat (beq d (alLit 0x10)) leader zero)
+def sqReading (leader : Nat) : SqOp -> Nat -> Prop :=
+  sqOpRec (fun (op : SqOp) => Nat -> Prop)
+    (fun (addr d v : Nat) => Eq Nat v (sqValue leader d))
+    (fun (a b c d : Nat) => Truth)
+    (fun (a b : Nat) => Truth) (fun (a b : Nat) => Truth)
+    (fun (a b c : Nat) => Truth) (fun (a b c : Nat) => Truth) (fun (a b c : Nat) => Truth)
+
+def sqUniform (v l : Nat) : SqTrace -> Prop :=
+  sqTraceRec (fun (t : SqTrace) => Prop) Falsity (fun (z : Nat) => Truth) (fun (f j : Nat) => Truth)
+    (fun (op : SqOp) (w : Nat) (r : SqTrace) (t : Prop) => And (sqReading l op w) t)
+    (fun (j w : Nat) (r : SqTrace) (t : Prop) => And (Eq Nat w v) t)
+    (fun (w : Nat) (r : SqTrace) (t : Prop) => t) (fun (w : Nat) (r : SqTrace) (t : Prop) => t)
+    (fun (w : Nat) (r : SqTrace) (t : Prop) => t)
+    (fun (w y : Nat) (r : SqTrace) (t : Prop) => t) (fun (w y : Nat) (r : SqTrace) (t : Prop) => t)
+
+theorem sqUniformTail (v l : Nat) (s t : SqTrace) (p : SqInside s t) : sqUniform v l t -> sqUniform v l s :=
+  let check := sqUniform v l;
+  p (fun (r : SqTrace) => check r -> check s)
+    (fun (go : check s) => go)
+    (fun (op : SqOp) (w : Nat) (r : SqTrace) (ih : check r -> check s)
+      (go : And (sqReading l op w) (check r)) => ih (@and_right (sqReading l op w) (check r) go))
+    (fun (j w : Nat) (r : SqTrace) (ih : check r -> check s)
+      (go : And (Eq Nat w v) (check r)) => ih (@and_right (Eq Nat w v) (check r) go))
+    (fun (a b c d : Nat) (r : SqTrace) (ih : check r -> check s) => ih)
+
+theorem sqUniformRead (v l : Nat) (r : SqTrace) (h : sqUniform v l r) (a d : Nat) :
+    SqHolds (sqRead a d) (sqValue l d) r :=
+  fun (z : Nat) (t : SqTrace) (p : SqInside (sqLocal (sqRead a d) z t) r) =>
+    @and_left (Eq Nat z (sqValue l d)) (sqUniform v l t) (sqUniformTail v l (sqLocal (sqRead a d) z t) r p h)
+
+theorem sqUniformReady (x v l : Nat) (r : SqTrace) (h : sqUniform v l r) : SqEligible x v l r :=
+  let read := sqUniformRead v l r h;
+  fun (P : Prop) (k : SqPoints x v r -> SqHolds (sqRead v zero) one r ->
+     SqHolds (sqRead v (alLit 0x10)) l r -> SqHolds (sqRead l (alLit 0x448)) zero r ->
+     SqHolds (sqRead l (alLit 0x440)) zero r -> P) =>
+  k (fun (w : Nat) (t : SqTrace) (p : SqInside (sqVisit x w t) r) =>
+      @and_left (Eq Nat w v) (sqUniform v l t) (sqUniformTail v l (sqVisit x w t) r p h))
+    (read v zero) (read v (alLit 0x10)) (read l (alLit 0x448)) (read l (alLit 0x440))

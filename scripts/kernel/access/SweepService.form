@@ -1,0 +1,53 @@
+import SweepTarget
+import SweepServe
+import SweepEntry
+
+# The contractual RUN and veto reads suffice. No observed slot, idle,
+# choice, termination of a client, or machine clock is postulated here.
+theorem sqResponse (x v l tasks f prev : Nat) (o : SqReply) (i : Nat) :
+    SqRespond x v l sqcN (sqFrom prev o i) (sqRound tasks f prev o i) :=
+  sqPassService sqCanServe x v l tasks f prev o i
+
+theorem sqBeforeIdle (v : Nat) (r : SqTrace) (served : SqServed v r) : Eq Nat (sqIdles r) zero :=
+  let q := fun (t : SqTrace) => Eq Nat (sqIdles t) zero;
+  served (q r) (fun (f : Nat) (w : Ex Nat (fun (a : Nat) =>
+      SqInside (sqLocal (sqRestore v f) a (sqOut zero)) r)) =>
+    w (q r) (fun (a : Nat) (inRun : SqInside (sqLocal (sqRestore v f) a (sqOut zero)) r) =>
+      inRun q (@eq_refl Nat zero)
+        (fun (op : SqOp) (b : Nat) (t : SqTrace) (h : q t) => h)
+        (fun (j b : Nat) (t : SqTrace) (h : q t) => h)
+        (fun (j k b d : Nat) (t : SqTrace) (h : q t) => h)))
+
+def SqNoIdle (x v l : Nat) (r : SqTrace) : Prop :=
+  SqEligible x v l r -> Le one (sqIdles r) -> forall (P : Prop), P
+
+theorem sqNoIdle (x v l tasks f prev : Nat) (o : SqReply) (i : Nat) (hx : Lt x sqcN) :
+    SqNoIdle x v l (sqRound tasks f prev o i) :=
+  let j := sqFrom prev o i;
+  let r := sqRound tasks f prev o i;
+  let full := fun (t : SqTrace) => Le one (sqIdles t) -> Eq Nat (sqVisits t) sqcN;
+  let all := sqChecked tasks f prev o i full (fun (t : SqTrace) (h : SqLaw f sqcN j t) =>
+    sqIdleFull f sqcN j t (sqForget f sqcN j t h));
+  fun (ok : SqEligible x v l r) (idle : Le one (sqIdles r)) (P : Prop) =>
+    let total := (@eq_symm Nat (sqVisits r) sqcN (all idle)) (Le sqcN) (le_refl sqcN);
+    let answer := sqReachAim x j (sqVisits r) (SqServed v r)
+      (sqResponse x v l tasks f prev o i ok) hx total;
+    not_succ_le_zero zero P (sqBeforeIdle v r answer (Le one) idle)
+
+# Enter at PTS4, not at a freely chosen cut. Project past the ordered
+# events of sqEntryLog. A failed setup would be sqBad, never a pass.
+def sqStartRun (tasks f current base state valid ack : Nat) (o : SqReply) (i : Nat) : SqTrace :=
+  sqEntryStart SqTrace (fun (frame j : Nat) => sqRound tasks frame j o i) sqBad
+    tasks f current base state valid ack
+
+theorem sqStartExact (tasks f current base state valid ack : Nat) (o : SqReply) (i : Nat) :
+    Eq SqTrace (sqRound tasks f (sqEntryIndex current base) o i)
+      (sqStartRun tasks f current base state valid ack o i) :=
+  sqEnter SqTrace (fun (frame j : Nat) => sqRound tasks frame j o i) sqBad
+    tasks f current base state valid ack (Eq SqTrace (sqRound tasks f (sqEntryIndex current base) o i))
+    (@eq_refl SqTrace (sqRound tasks f (sqEntryIndex current base) o i))
+
+theorem sqStartAwake (x v l tasks f current base state valid ack : Nat) (o : SqReply) (i : Nat)
+    (hx : Lt x sqcN) : SqNoIdle x v l (sqStartRun tasks f current base state valid ack o i) :=
+  sqStartExact tasks f current base state valid ack o i (SqNoIdle x v l)
+    (sqNoIdle x v l tasks f (sqEntryIndex current base) o i hx)

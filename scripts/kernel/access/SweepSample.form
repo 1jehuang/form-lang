@@ -1,0 +1,96 @@
+import SweepResident
+
+# Only the first state read (ordinal four) returns one.
+def sqSampleReply (i : Nat) (a : SqAsk) : Nat := pick Nat (beq i four) one zero
+def sqSampleRound : SqTrace := sqRound zero zero zero sqSampleReply zero
+def sqSampleEnd : SqTrace := sqLocal (sqRestore zero zero) zero (sqOut zero)
+def sqSampleStop : SqTrace := sqLocal (sqRead zero (alLit 0x440)) zero sqSampleEnd
+def sqSampleBorrow : SqTrace := sqLocal (sqRead zero (alLit 0x448)) zero sqSampleStop
+def sqSampleLeader : SqTrace := sqLocal (sqRead zero (alLit 0x10)) zero sqSampleBorrow
+def sqSampleState : SqTrace := sqLocal (sqRead zero zero) one sqSampleLeader
+def sqSampleVisit : SqTrace := sqVisit (sqIndex zero) zero sqSampleState
+def sqSampleTrace : SqTrace := sqHandoff zero zero (sqClock zero (sqPoll zero zero sqSampleVisit))
+
+def sqSampleWrap (prev : Nat) (r : SqTrace) : SqTrace :=
+  sqVisit (sqIndex prev) zero (sqLocal (sqRead zero zero) one r)
+
+theorem sqSampleGate (s : Nat) (c : Av -> SqR) (other : SqR) (o : SqReply) (i : Nat) (e : Eq Nat s one) :
+    Eq SqTrace (sqRun (sqEq (av s) (avLit 0x1) (c (av s)) other) o i) (sqRun (c (av one)) o i) :=
+  @eq_symm Nat s one e (fun (x : Nat) => Eq SqTrace (sqRun (sqEq (av x) (avLit 0x1) (c (av x)) other) o i) (sqRun (c (av one)) o i)) (refl SqTrace (sqRun (c (av one)) o i))
+theorem sqSampleProbe (active : Av -> Av -> Av -> Av -> Av -> Av -> SqR)
+    (skip : Av -> Av -> Av -> Av -> SqR) (frame left now : Av) (prev : Nat) (o : SqReply) (start : Nat)
+    (p : SqTrace -> Prop)
+    (h : let t := o start (sqAt (sqIndex prev)); let s := o (succ start) (sqDo (sqRead t zero)); forall (r : SqTrace), Eq SqTrace r (sqRun (active frame (av (sqIndex prev)) left now (av t) (av one)) o (succ (succ start))) -> p (sqVisit (sqIndex prev) t (sqLocal (sqRead t zero) s r)))
+    (e : forall (a : SqAsk), Eq Nat (o (succ start) a) one) :
+    p (sqRun (sqProbe active skip (av zero) frame (av prev) left now) o start) :=
+    let z := avLit 0x0;
+    let run := avLit 0x1;
+    let j := sqIndex prev;
+    let pos := av j;
+    let t := o start (sqAt j);
+    let s := o (succ start) (sqDo (sqRead t zero));
+    let thread := av t;
+    let state := av s;
+    let saved := skip frame pos left now;
+    let candidate := active frame pos left now thread;
+    let err := avOp swSub z (avLit 0x6e);
+    let result := sqPut thread (avLit 0x170) err (candidate run);
+    let clear := sqPut thread (avLit 0x38) z result;
+    let expire := sqPut thread z run clear;
+    let test := fun (due : Av) => sqEq due z saved (sqLt now due saved expire);
+    let waits := sqLoad thread (avLit 0x38) test;
+    let other := sqEq state (avLit 0x3) waits saved;
+    let selected := candidate state;
+    let deferred := sqEq state (avLit 0x7) selected other;
+    let retry := sqEq state (avLit 0x2) selected deferred;
+    let tail := sqEq state run selected retry;
+    h (sqRun tail o (succ (succ start))) (sqSampleGate s candidate retry o (succ (succ start)) (e (sqDo (sqRead t zero))))
+
+theorem sqSampleFirst (next : SqNext) (left prev : Nat) :
+    Eq SqTrace (sqVisit (sqIndex prev) zero sqSampleState) (sqOne zero next zero prev left zero sqSampleReply three) :=
+  let skip := sqSkip next (av zero);
+  let active := sqActive skip (av zero);
+  let p := Eq SqTrace (sqVisit (sqIndex prev) zero sqSampleState);
+  let a := sqRun (active (av zero) (av (sqIndex prev)) (av left) (av zero) (av zero) (av one)) sqSampleReply five;
+  let q := fun (r : SqTrace) => p (sqSampleWrap prev r);
+  let ready := sqReady skip zero zero (sqIndex prev) left zero zero sqSampleReply five (eq_refl yes) (eq_refl yes);
+  let ok := @eq_symm SqTrace a sqSampleLeader ready q (refl SqTrace (sqVisit (sqIndex prev) zero sqSampleState));
+  sqSampleProbe active skip (av zero) (av left) (av zero) prev sqSampleReply three p
+    (fun (r : SqTrace) (e : Eq SqTrace r a) => @eq_symm SqTrace r a e q ok)
+    (fun (x : SqAsk) => eq_refl one)
+
+theorem sqSampleHeader (next : SqNext)
+    (h : Eq SqTrace sqSampleVisit (next zero zero (pow2 eight) zero sqSampleReply three)) :
+    Eq SqTrace sqSampleTrace (sqRun (sqStart (sqScan next (av zero)) (av zero) (av zero) (av zero)) sqSampleReply zero) :=
+  h (fun (r : SqTrace) => Eq SqTrace sqSampleTrace (sqHandoff zero zero (sqClock zero (sqPoll zero zero r)))) (refl SqTrace sqSampleTrace)
+
+theorem sqSampleWalk (k : Nat) : Eq SqTrace sqSampleVisit
+    (sqWalk zero (succ k) zero zero (pow2 eight) zero sqSampleReply three) :=
+  sqSampleFirst (sqWalk zero k) (pow2 eight) zero
+
+theorem sqSampleLength (p : Nat -> Prop) (h : p (succ (alLit 0xff))) : p (pow2 eight) := h
+
+theorem sqSampleExact : Eq SqTrace sqSampleTrace sqSampleRound :=
+  sqSampleHeader (sqWalk zero (pow2 eight))
+    (sqSampleLength (fun (n : Nat) => Eq SqTrace sqSampleVisit
+      (sqWalk zero n zero zero (pow2 eight) zero sqSampleReply three)) (sqSampleWalk (alLit 0xff)))
+
+theorem sqSampleInside : SqInside sqSampleEnd sqSampleTrace :=
+  fun (p : SqTrace -> Prop) (z : p sqSampleEnd)
+    (u : forall (op : SqOp) (v : Nat) (r : SqTrace), p r -> p (sqLocal op v r))
+    (w : forall (j v : Nat) (r : SqTrace), p r -> p (sqVisit j v r))
+    (h : forall (a b c d : Nat) (r : SqTrace), p r -> p (sqHandoff a b (sqClock c (sqPoll c d r)))) =>
+    h zero zero zero zero sqSampleVisit
+      (w (sqIndex zero) zero sqSampleState
+        (u (sqRead zero zero) one sqSampleLeader
+          (u (sqRead zero (alLit 0x10)) zero sqSampleBorrow
+            (u (sqRead zero (alLit 0x448)) zero sqSampleStop
+              (u (sqRead zero (alLit 0x440)) zero sqSampleEnd z)))))
+
+theorem sqServedExample : SqServed zero sqSampleRound :=
+  sqSampleExact (SqServed zero)
+    (fun (P : Prop) (get : forall (f : Nat), Ex Nat (fun (v : Nat) =>
+       SqInside (sqLocal (sqRestore zero f) v (sqOut zero)) sqSampleTrace) -> P) =>
+      get zero (fun (Q : Prop) (give : forall (v : Nat),
+        SqInside (sqLocal (sqRestore zero zero) v (sqOut zero)) sqSampleTrace -> Q) =>
+          give zero sqSampleInside))

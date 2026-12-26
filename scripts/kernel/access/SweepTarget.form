@@ -1,0 +1,60 @@
+import SweepCircle
+import SweepLift
+import SweepPass
+
+# Prove the consequence on the original trace. The target may be absent
+# because the pass ended early. It cannot be visited and passed over.
+def SqSelect : Prop := forall (slot thread leader f t s : Nat) (r : SqTrace),
+  (Eq Nat s one -> SqFate f t r) -> SqEligible slot thread leader
+    (sqVisit slot t (sqLocal (sqRead t zero) s r)) ->
+  SqServed thread (sqVisit slot t (sqLocal (sqRead t zero) s r))
+
+def SqRespond (x v l k j : Nat) (r : SqTrace) : Prop :=
+  SqEligible x v l r -> SqAim x j (sqVisits r) (SqServed v r)
+
+theorem sqPreserve (x v l k j : Nat) (r s : SqTrace) (p : SqInside r s)
+    (h : SqRespond x v l k j r) : SqEligible x v l s -> SqAim x j (sqVisits r) (SqServed v s) :=
+  fun (ok : SqEligible x v l s) (n : Nat) (u : Lt n (sqVisits r)) (e : Eq Nat (sqTurns j (succ n)) x) =>
+    sqServedOut v r s p (h (sqUnder x v l r s p ok) n u e)
+
+theorem sqRespondProbe (can : SqSelect) (x v l f k j t s : Nat) (r : SqTrace)
+    (h : SqRespond x v l k (sqIndex j) r) (fate : Eq Nat s one -> SqFate f t r) :
+    SqRespond x v l (succ k) j (sqVisit (sqIndex j) t (sqLocal (sqRead t zero) s r)) :=
+  let y := sqIndex j;
+  let state := sqLocal (sqRead t zero) s r;
+  let whole := sqVisit y t state;
+  let p := sqInChain r state whole (sqInOp (sqRead t zero) s r) (sqInSlot y t state);
+  let goal := fun (n : Nat) => Lt n (succ (sqVisits r)) -> Eq Nat (sqTurns j (succ n)) x -> SqServed v whole;
+  fun (ok : SqEligible x v l whole) (n : Nat) =>
+    natInd goal
+      (fun (b : Lt zero (succ (sqVisits r))) (e : Eq Nat y x) =>
+        can y v l f t s r fate ((@eq_symm Nat y x e) (fun (z : Nat) => SqEligible z v l whole) ok))
+      (fun (m : Nat) (g : goal m) (b : Lt (succ m) (succ (sqVisits r)))
+           (e : Eq Nat (sqTurns j (succ (succ m))) x) =>
+        sqPreserve x v l k y r whole p h ok m b
+          (@eq_trans Nat (sqTurns y (succ m)) (sqTurns j (succ (succ m))) x (sqTurnShift j (succ m)) e)) n
+
+theorem sqAbsent (x v l j : Nat) (r : SqTrace) : SqEligible x v l r -> SqAim x j zero (SqServed v r) :=
+  fun (ok : SqEligible x v l r) (n : Nat) (u : Lt n zero) (e : Eq Nat (sqTurns j (succ n)) x) =>
+    not_succ_le_zero n (SqServed v r) u
+
+theorem sqRespond (can : SqSelect) (x v l f k j : Nat) (r : SqTrace) (h : SqLaw f k j r) :
+    SqRespond x v l k j r :=
+  h (SqRespond x v l) (SqRespond x v l)
+    (fun (a i w : Nat) => sqAbsent x v l i (sqOut w))
+    (fun (a i : Nat) => sqAbsent x v l i (sqAgain f i))
+    (fun (a i : Nat) (op : SqOp) (w : Nat) (t : SqTrace) (ih : SqRespond x v l a i t) =>
+      sqPreserve x v l a i t (sqLocal op w t) (sqInOp op w t) ih)
+    (fun (i a b : Nat) => sqAbsent x v l i (sqIdle a (sqBudget b (sqAgain f i))))
+    (fun (a i : Nat) (t : SqTrace) (ih : SqRespond x v l (succ a) i t) => ih)
+    (sqRespondProbe can x v l f)
+
+theorem sqPassService (can : SqSelect) (slot thread leader tasks frame prev : Nat) (o : SqReply) (i : Nat) :
+    SqRespond slot thread leader sqcN (sqFrom prev o i) (sqRound tasks frame prev o i) :=
+  let j := sqFrom prev o i;
+  let now := o (succ i) sqTime;
+  let poll := o (succ (succ i)) (sqAlarm now);
+  sqChecked tasks frame prev o i (SqRespond slot thread leader sqcN j)
+    (fun (r : SqTrace) (h : SqLaw frame sqcN j r) =>
+      sqPreserve slot thread leader sqcN j r (sqHeader prev o i r) (sqInHead prev j now poll r)
+        (sqRespond can slot thread leader frame sqcN j r h))

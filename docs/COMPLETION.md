@@ -125,8 +125,9 @@ evidence, not an extension of the fixed resident witness to arbitrary programs.
 The [machine proofs](MACHINE-PROOFS.md) concern the supervisor `form-kernel.elf`,
 not the fixed service image `resident.elf`. The [full gate](../scripts/check-resident.sh)
 checks the linked translation. Form derives a conditional stack bound on
-protected paths from the checked handoff. This does not establish scheduler
-correctness, process isolation or execution on raw hardware.
+protected paths from the checked handoff and a separate scan bound for one
+scheduler pass. This does not establish fairness, process isolation or
+execution on raw hardware.
 
 Neither the single-vCPU model proofs nor these tests discharge the whole-machine
 requirements below.
@@ -156,6 +157,13 @@ requirements below.
 - [ ] M2.4 Connect MMIO, CSR and port operations to checked lowering.
 - [ ] M2.5 Verify live allocator, process and tenant tables and resource ownership.
 - [ ] M2.6 Implement general scheduling, PCID and cross-tenant flush policy.
+  - [x] [One supervisor scheduling pass](MACHINE-PROOFS.md#one-supervisor-scheduling-pass):
+    prove 1–256 distinct slot visits and full coverage before idle over
+    the five actual cuts. Check the linked direct transfers at publication.
+  - [x] Connect the entry to the first pass, exclude idle for a persistently
+    eligible in-range target, and [prove service](../scripts/kernel/access/SweepSeries.form)
+    over 256 probes with continuous cursor transfer. Callback progress,
+    activation delivery and cursor continuity across bank switches remain open.
 - [ ] M2.7 Compose snapshot, freeze/thaw/fork and reclamation with isolation and costs.
 - [ ] M2.8 Integrate timer and console drivers with boot, interrupts and failures.
 - [ ] M2.9 Implement block/virtio storage and model DMA containment.

@@ -1,0 +1,118 @@
+import SweepMachine
+
+# Project the opaque retry suffix from JTSa. The first bit opens the guards,
+# the second passes both state tests. FIFO clears both for normal execution.
+def SvR : Type1 := Bit -> Bit -> SqR
+def svRetry (skip : Av -> Av -> Av -> Av -> SqR) (tasks f index remaining now thread state : Av) : SqR :=
+  let call := fun (h : Av -> (Av -> SqR) -> SqR) (x : Av) (k : Av -> SvR) (b r : Bit) => h x (fun (v : Av) => k v no no);
+  let pair := fun (h : Av -> Av -> (Av -> SqR) -> SqR) (x y : Av) (k : Av -> SvR) (b r : Bit) => h x y (fun (v : Av) => k v no no);
+  let load := fun (x d : Av) (k : Av -> SvR) (b r : Bit) (X : Type) =>
+    pick SqRun b (sqRun (k (av zero) yes no)) (sqRun (pair sqLoad x d k no no));
+  let test := fun (x y : Av) (t u : SvR) (b r : Bit) (X : Type) =>
+    pick SqRun b (sqRun (t yes no)) (pick SqRun r (sqRun (u no yes)) (sqRun (sqEq x y (t no no) (u no no))));
+  let put := fun (x d v : Av) (t : SvR) (b r : Bit) => sqPut x d v (t no no);
+  let nil := fun (k : Av -> SvR) (b r : Bit) => sqNo;
+  let jump := fun (x y : Av) (b r : Bit) => sqSweep x y;
+  let step := fun (x y z w : Av) (b r : Bit) => skip x y z w;
+  JTSa Av SvR avLit (fun (x : Av) (b r : Bit) => sqReturn x) test test
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd)
+    (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    load load load load load load put put put put
+    (call sqPollNow) (call sqResume) nil nil (call sqLinux) nil (call sqNo1) (call sqSlot)
+    (pair sqFinish) (call sqPass) (fun (x y : Av) (k : Av -> SvR) (b r : Bit) => k (av zero) no yes) (pair sqNo2) (pair sqRecord) nil
+    jump jump step (fun (a c : Av) => step) step tasks f index remaining now thread state yes no
+def svChoice (thread : Nat) (retry : SqRun) (d a : Bit) : SqRun :=
+  pick SqRun d (sqRun (sqPut (av thread) (av zero) (av one) (sqReturn (av one))))
+    (pick SqRun a (sqRun (sqReturn (av zero))) retry)
+def svTail (skip : Av -> Av -> Av -> Av -> SqR) (tasks f index remaining now thread state : Av) : SqR :=
+  sqRestoreTo thread f (fun (v : Av) (X : Type) => svChoice (avN thread)
+    (sqRun (svRetry skip tasks f index remaining now thread state))
+    (beq (avN state) (alLit 0x7)) (beq (avN state) (alLit 0x1)))
+
+def svLeader (thread : Nat) (o : SqReply) (i : Nat) : Nat :=
+  o i (sqDo (sqRead thread (alLit 0x10)))
+def svB (thread : Nat) (o : SqReply) (i : Nat) : Nat :=
+  o (succ i) (sqDo (sqRead (svLeader thread o i) (alLit 0x448)))
+def svS (thread : Nat) (o : SqReply) (i : Nat) : Nat :=
+  o (succ (succ i)) (sqDo (sqRead (svLeader thread o i) (alLit 0x440)))
+def svTwo (thread : Nat) (o : SqReply) (i : Nat) (t : SqTrace) : SqTrace :=
+  sqLocal (sqRead thread (alLit 0x10)) (svLeader thread o i)
+    (sqLocal (sqRead (svLeader thread o i) (alLit 0x448)) (svB thread o i) t)
+def svThree (thread : Nat) (o : SqReply) (i : Nat) (t : SqTrace) : SqTrace :=
+  svTwo thread o i (sqLocal (sqRead (svLeader thread o i) (alLit 0x440)) (svS thread o i) t)
+
+def svAfter (leader : Nat) (tail skip : SqRun) (o : SqReply) (i : Nat) : SqTrace :=
+  let op := sqRead leader (alLit 0x440);
+  let v := o i (sqDo op);
+  sqLocal op v (pick SqRun (beq v zero) tail skip o (succ i))
+
+theorem sqBorrow (skip : Av -> Av -> Av -> Av -> SqR)
+    (tasks f index remaining now thread state : Nat) (o : SqReply) (i : Nat)
+    (hb : Eq Bit (beq (svB thread o i) zero) no) :
+    Eq SqTrace (sqRun (sqActive skip (av tasks) (av f) (av index) (av remaining) (av now) (av thread) (av state)) o i)
+      (svTwo thread o i (sqRun (skip (av f) (av index) (av remaining) (av now)) o (succ (succ i)))) :=
+  let k := sqRun (skip (av f) (av index) (av remaining) (av now));
+  let t := sqRun (svTail skip (av tasks) (av f) (av index) (av remaining) (av now) (av thread) (av state));
+  let want := svTwo thread o i (sqRun (skip (av f) (av index) (av remaining) (av now)) o (succ (succ i)));
+  symm Bit (beq (svB thread o i) zero) no hb
+    (fun (x : Bit) => Eq SqTrace (svTwo thread o i
+      (pick SqRun x (svAfter (svLeader thread o i) t k) k o (succ (succ i)))) want)
+    (@eq_refl SqTrace want)
+
+theorem sqStopped (skip : Av -> Av -> Av -> Av -> SqR)
+    (tasks f index remaining now thread state : Nat) (o : SqReply) (i : Nat)
+    (hb : Eq Bit (beq (svB thread o i) zero) yes)
+    (hs : Eq Bit (beq (svS thread o i) zero) no) :
+    Eq SqTrace (sqRun (sqActive skip (av tasks) (av f) (av index) (av remaining) (av now) (av thread) (av state)) o i)
+      (svThree thread o i (sqRun (skip (av f) (av index) (av remaining) (av now)) o (succ (succ (succ i))))) :=
+  let k := sqRun (skip (av f) (av index) (av remaining) (av now));
+  let t := sqRun (svTail skip (av tasks) (av f) (av index) (av remaining) (av now) (av thread) (av state));
+  let want := svThree thread o i (sqRun (skip (av f) (av index) (av remaining) (av now)) o (succ (succ (succ i))));
+  symm Bit (beq (svB thread o i) zero) yes hb
+    (fun (x : Bit) => Eq SqTrace (svTwo thread o i
+      (pick SqRun x (svAfter (svLeader thread o i) t k) k o (succ (succ i)))) want)
+    (symm Bit (beq (svS thread o i) zero) no hs
+      (fun (y : Bit) => Eq SqTrace (svThree thread o i (pick SqRun y t k o (succ (succ (succ i))))) want)
+      (@eq_refl SqTrace want))
+
+theorem svFree (skip : Av -> Av -> Av -> Av -> SqR)
+    (tasks f index remaining now thread state : Nat) (d a : Bit) (o : SqReply) (i : Nat)
+    (hd : Eq Bit (beq state (alLit 0x7)) d) (ha : Eq Bit (beq state (alLit 0x1)) a)
+    (hb : Eq Bit (beq (svB thread o i) zero) yes)
+    (hs : Eq Bit (beq (svS thread o i) zero) yes) :
+    Eq SqTrace (sqRun (sqActive skip (av tasks) (av f) (av index) (av remaining) (av now) (av thread) (av state)) o i)
+      (svThree thread o i (sqLocal (sqRestore thread f) (o (succ (succ (succ i))) (sqDo (sqRestore thread f)))
+        (svChoice thread (sqRun (svRetry skip (av tasks) (av f) (av index) (av remaining) (av now) (av thread) (av state))) d a o (succ (succ (succ (succ i))))))) :=
+  let result := fun (p q : Bit) => svThree thread o i (sqLocal (sqRestore thread f) (o (succ (succ (succ i))) (sqDo (sqRestore thread f)))
+        (svChoice thread (sqRun (svRetry skip (av tasks) (av f) (av index) (av remaining) (av now) (av thread) (av state))) p q o (succ (succ (succ (succ i))))));
+  hd (fun (p : Bit) => Eq SqTrace (sqRun (sqActive skip (av tasks) (av f) (av index) (av remaining) (av now) (av thread) (av state)) o i) (result p a))
+    (ha (fun (q : Bit) => Eq SqTrace (sqRun (sqActive skip (av tasks) (av f) (av index) (av remaining) (av now) (av thread) (av state)) o i) (result (beq state (alLit 0x7)) q)) (
+  let k := sqRun (skip (av f) (av index) (av remaining) (av now));
+  let t := sqRun (svTail skip (av tasks) (av f) (av index) (av remaining) (av now) (av thread) (av state));
+  let want := result (beq state (alLit 0x7)) (beq state (alLit 0x1));
+  symm Bit (beq (svB thread o i) zero) yes hb
+    (fun (x : Bit) => Eq SqTrace (svTwo thread o i
+      (pick SqRun x (svAfter (svLeader thread o i) t k) k o (succ (succ i)))) want)
+    (symm Bit (beq (svS thread o i) zero) yes hs
+      (fun (y : Bit) => Eq SqTrace (svThree thread o i (pick SqRun y t k o (succ (succ (succ i))))) want)
+      (@eq_refl SqTrace want))))
+
+theorem sqReady (skip : Av -> Av -> Av -> Av -> SqR)
+    (tasks f index remaining now thread : Nat) (o : SqReply) (i : Nat)
+    (hb : Eq Bit (beq (svB thread o i) zero) yes)
+    (hs : Eq Bit (beq (svS thread o i) zero) yes) :
+    Eq SqTrace (sqRun (sqActive skip (av tasks) (av f) (av index) (av remaining) (av now) (av thread) (av one)) o i)
+      (svThree thread o i (sqLocal (sqRestore thread f) (o (succ (succ (succ i))) (sqDo (sqRestore thread f)))
+        (sqOut zero))) :=
+  svFree skip tasks f index remaining now thread one no yes o i
+    (@eq_refl Bit no) (@eq_refl Bit yes) hb hs
+
+theorem sqDeferred (skip : Av -> Av -> Av -> Av -> SqR)
+    (tasks f index remaining now thread : Nat) (o : SqReply) (i : Nat)
+    (hb : Eq Bit (beq (svB thread o i) zero) yes)
+    (hs : Eq Bit (beq (svS thread o i) zero) yes) :
+    Eq SqTrace (sqRun (sqActive skip (av tasks) (av f) (av index) (av remaining) (av now) (av thread) (av seven)) o i)
+      (svThree thread o i (sqLocal (sqRestore thread f) (o (succ (succ (succ i))) (sqDo (sqRestore thread f)))
+        (sqLocal (sqStore thread zero one) zero (sqOut one)))) :=
+  svFree skip tasks f index remaining now thread seven yes no o i
+    (@eq_refl Bit yes) (@eq_refl Bit no) hb hs

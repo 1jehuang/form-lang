@@ -1,0 +1,80 @@
+import ScheduleFlow
+import SweepMachine
+
+# Replies by read ordinal (base then state), independent of aliasing.
+# Each observer receives the actual arguments and reply before its tail.
+def sqEntry (minus divide : Nat -> Nat -> Nat) (X : Type) (finish : Nat -> Nat -> X)
+    (self : Nat -> X -> X) (load save retire : Nat -> Nat -> Nat -> X -> X)
+    (interrupt : Nat -> Nat -> X -> X) (bad : X)
+    (tasks frame thread base state valid ack : Nat) : X :=
+  let R := Type -> Nat -> X;
+  let fail := fun (A : Type) (i : Nat) => bad;
+  let pair := fun (a b : Av) (k : Av -> R) => fail;
+  let one := fun (a : Av) (k : Av -> R) => fail;
+  let nil := fun (k : Av -> R) => fail;
+  let put := fun (a b c : Av) (r : R) => fail;
+  let step := fun (a b c d : Av) => fail;
+  let branch := fun (a b : Av) (t u : R) (A : Type) (i : Nat) =>
+    pick X (beq (avN a) (avN b)) (t A i) (u A i);
+  let read := fun (a d : Av) (k : Av -> R) (A : Type) (i : Nat) =>
+    let v := pick Nat (isZero i) base state;
+    load (avN a) (avN d) v (k (av v) A (succ i));
+  let call := fun (event : Nat -> Nat -> Nat -> X -> X) (a b : Av) (k : Av -> R) (A : Type) (i : Nat) =>
+    event (avN a) (avN b) ack (k (av ack) A i);
+  PTS4 Av R avLit (fun (a : Av) => fail) branch (fun (a b : Av) (t u : R) => fail)
+    (avOp swAdd) (avOp minus) (avOp swSub) (avOp swMul) (avOp swAnd)
+    (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    (fun (a b : Av) (k : Av -> R) => k (avOp divide a b)) pair pair pair pair read put put put put
+    one one nil nil one nil
+    (fun (a : Av) (k : Av -> R) (A : Type) (i : Nat) => interrupt (avN a) valid (k (av valid) A i))
+    one pair one pair (call retire) (call save)
+    (fun (k : Av -> R) (A : Type) (i : Nat) => self thread (k (av thread) A i))
+    (fun (f j : Av) (A : Type) (i : Nat) => finish (avN f) (avN j))
+    (fun (a b : Av) => fail) step (fun (a b : Av) => step) step (av tasks) (av frame) X zero
+
+def sqEntryIndex (thread base : Nat) : Nat := swDiv (natSub thread base) (alLit 0x2000)
+# Observable rejection witness: live state and failed interrupt retire, not save.
+def sqEntryFailure : Bit :=
+  sqEntry natSub swDiv Bit (fun (f j : Nat) => no) (fun (t : Nat) (x : Bit) => x)
+    (fun (a d v : Nat) (x : Bit) => x) (fun (a b v : Nat) (x : Bit) => no)
+    (fun (a b v : Nat) (x : Bit) => yes) (fun (f v : Nat) (x : Bit) => x)
+    no zero zero zero zero one one zero
+theorem sqEntryRetires : Eq Bit sqEntryFailure yes := refl Bit yes
+
+# Free observers distinguish even calls returning an ignored value.
+# Keep index arithmetic abstract so a swapped address argument is a
+# structural error rather than a huge reduction of 64-bit division.
+theorem sqEntryLog (minus divide : Nat -> Nat -> Nat) (X : Type) (finish : Nat -> Nat -> X)
+    (self : Nat -> X -> X) (load save retire : Nat -> Nat -> Nat -> X -> X)
+    (interrupt : Nat -> Nat -> X -> X) (bad : X)
+    (tasks frame thread base state valid ack : Nat) :
+    Eq X (sqEntry minus divide X finish self load save retire interrupt bad tasks frame thread base state valid ack)
+      (let endPass := finish frame (divide (minus thread base) (alLit 0x2000));
+       self thread (load tasks zero base (load thread zero state (
+         pick X (beq state zero) endPass (pick X (beq state (alLit 0x4)) endPass
+           (pick X (beq state (alLit 0x5)) endPass (interrupt frame valid
+             (pick X (beq valid zero) (save thread frame ack endPass)
+               (retire (alLit 0xb) (alLit 0x1) ack endPass))))))))) :=
+  fun (P : X -> Prop) (h : P (sqEntry minus divide X finish self load save retire interrupt bad tasks frame thread base state valid ack)) => h
+
+def sqEntryStart (X : Type) (finish : Nat -> Nat -> X) (bad : X)
+    (tasks frame thread base state valid ack : Nat) : X :=
+  let ignore := fun (a b c : Nat) (x : X) => x;
+  sqEntry natSub swDiv X finish (fun (a : Nat) (x : X) => x) ignore ignore ignore
+    (fun (a b : Nat) (x : X) => x) bad tasks frame thread base state valid ack
+
+theorem sqEntryPick (X : Type) (P : X -> Prop) (b : Bit) (x y : X) (h : P x) (k : P y) :
+    P (pick X b x y) := bitInd (fun (c : Bit) => P (pick X c x y)) h k b
+
+theorem sqEnter (X : Type) (finish : Nat -> Nat -> X) (bad : X)
+    (tasks frame thread base state valid ack : Nat) (P : X -> Prop)
+    (h : P (finish frame (sqEntryIndex thread base))) :
+    P (sqEntryStart X finish bad tasks frame thread base state valid ack) :=
+  let x := finish frame (sqEntryIndex thread base);
+  let v := pick X (beq valid zero) x x;
+  let s := pick X (beq state (alLit 0x5)) x v;
+  let t := pick X (beq state (alLit 0x4)) x s;
+  sqEntryPick X P (beq state zero) x t h
+    (sqEntryPick X P (beq state (alLit 0x4)) x s h
+      (sqEntryPick X P (beq state (alLit 0x5)) x v h
+        (sqEntryPick X P (beq valid zero) x x h h)))

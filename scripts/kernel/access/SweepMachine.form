@@ -1,0 +1,60 @@
+import ScheduleFlow
+import SweepHandlers
+
+# Plug the production terms into each other at their actual jumps. There
+# is no second queue classifier, veto or retry logic. The only recursion
+# parameter is a bound on the number of next: entries; exhaustion here
+# is a broken trace (sqBad), never a successful idle.
+def SqNext : Type := Nat -> Nat -> Nat -> Nat -> SqRun
+def sqContinue (next : SqNext) (frame index left now : Av) : SqR :=
+  fun (X : Type) => next (avN frame) (avN index) (avN left) (avN now)
+def sqSkip (next : SqNext) (tasks : Av) : Av -> Av -> Av -> Av -> SqR :=
+  JTSs2 Av SqR avLit sqReturn sqEq sqLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd)
+    (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    sqNo2 sqNo2 sqNo2 sqNo2 sqNo2 sqLoad sqNoPut sqNoPut sqNoPut sqPut
+    sqPollNow sqResume sqCheck sqGet sqLinux sqWaitOnce sqNo1 sqSlot sqFinish
+    sqPass sqRestoreTo sqNo2 sqRecord sqNo0
+    sqSweep sqNoJump (sqContinue next) sqNoTry sqNoNext tasks
+def sqActive (skip : Av -> Av -> Av -> Av -> SqR) (tasks : Av) : Av -> Av -> Av -> Av -> Av -> Av -> SqR :=
+  JTSa Av SqR avLit sqReturn sqEq sqLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd)
+    (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    sqNo2 sqNo2 sqNo2 sqNo2 sqNo2 sqLoad sqNoPut sqNoPut sqNoPut sqPut
+    sqPollNow sqResume sqCheck sqGet sqLinux sqWaitOnce sqNo1 sqSlot sqFinish
+    sqPass sqRestoreTo sqNo2 sqRecord sqNo0
+    sqSweep sqNoJump sqNoNext sqNoTry skip tasks
+def sqProbe (active : Av -> Av -> Av -> Av -> Av -> Av -> SqR)
+    (skip : Av -> Av -> Av -> Av -> SqR) (tasks : Av) : Av -> Av -> Av -> Av -> SqR :=
+  JTSn Av SqR avLit sqReturn sqEq sqLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd)
+    (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    sqNo2 sqNo2 sqNo2 sqNo2 sqNo2 sqLoad sqNoPut sqNoPut sqNoPut sqPut
+    sqPollNow sqResume sqCheck sqGet sqLinux sqWaitOnce sqNo1 sqSlot sqFinish
+    sqPass sqRestoreTo sqNo2 sqRecord sqNo0
+    sqNoJump sqNoJump sqNoNext active skip tasks
+def sqOne (tasks : Nat) (next : SqNext) (frame previous left now : Nat) : SqRun :=
+  let skip := sqSkip next (av tasks);
+  sqRun (sqProbe (sqActive skip (av tasks)) skip (av tasks) (av frame) (av previous) (av left) (av now))
+def sqWalk (tasks : Nat) : Nat -> SqNext := natRec (fun (n : Nat) => SqNext)
+  (fun (f i l t : Nat) => sqRun sqNo) (fun (k : Nat) => sqOne tasks)
+
+def sqScan (next : SqNext) (tasks : Av) : Av -> Av -> SqR :=
+  P_taskSchedule_scan Av SqR avLit sqReturn sqEq sqLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd)
+    (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    sqNo2 sqNo2 sqNo2 sqNo2 sqNo2 sqLoad sqNoPut sqNoPut sqNoPut sqPut
+    sqPollNow sqResume sqCheck sqGet sqLinux sqWaitOnce sqNo1 sqSlot sqFinish
+    sqPass sqRestoreTo sqNo2 sqRecord sqNo0
+    sqNoJump sqNoJump (sqContinue next) sqNoTry sqNoNext tasks
+def sqStart (scan : Av -> Av -> SqR) (tasks : Av) : Av -> Av -> SqR :=
+  JTSs Av SqR avLit sqReturn sqEq sqLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd)
+    (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    sqNo2 sqNo2 sqNo2 sqNo2 sqNo2 sqLoad sqNoPut sqNoPut sqNoPut sqPut
+    sqPollNow sqResume sqCheck sqGet sqLinux sqWaitOnce sqNo1 sqSlot sqFinish
+    sqPass sqRestoreTo sqNo2 sqRecord sqNo0
+    sqNoJump scan sqNoNext sqNoTry sqNoNext tasks
+
+def sqRound (tasks frame previous : Nat) : SqRun :=
+  sqRun (sqStart (sqScan (sqWalk tasks (pow2 eight)) (av tasks)) (av tasks) (av frame) (av previous))

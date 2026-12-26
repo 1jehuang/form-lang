@@ -1,0 +1,94 @@
+import SweepSkip
+import SweepProbe
+
+# Drive the physical remaining argument and the recursion bound in
+# lockstep. There is no invariant about the contents of the task map or
+# its stability between probes. In particular the decrement belongs to
+# the actual skip: block; the proof recursor does not supply it.
+def SqStage (tasks frame now : Nat) (p : Nat -> Nat -> SqTrace -> Prop) (k : Nat) : Prop :=
+  forall (prev : Nat) (o : SqReply) (i : Nat),
+    p (succ k) prev (sqWalk tasks (succ k) frame prev (succ k) now o i)
+def SqAdvance (tasks frame now : Nat) (l : Nat -> Nat -> SqTrace -> Prop) (k : Nat) : Prop :=
+  forall (j : Nat), SqOK (l k j)
+    (sqSkip (sqWalk tasks k) (av tasks) (av frame) (av j) (av (succ k)) (av now))
+
+theorem sqStage (tasks frame now : Nat)
+    (p l : Nat -> Nat -> SqTrace -> Prop)
+    (done : forall (k j v : Nat), l k j (sqOut v))
+    (reset : forall (k j : Nat), l k j (sqAgain frame j))
+    (local : forall (k j : Nat) (op : SqOp) (v : Nat) (r : SqTrace),
+      l k j r -> l k j (sqLocal op v r))
+    (probe : forall (k i thread state : Nat) (r : SqTrace),
+      l k (sqIndex i) r -> (Eq Nat state one -> SqFate frame thread r) -> p (succ k) i
+        (sqVisit (sqIndex i) thread (sqLocal (sqRead thread zero) state r)))
+    (k : Nat) (advance : SqAdvance tasks frame now l k) : SqStage tasks frame now p k :=
+  fun (prev : Nat) =>
+    let j := sqIndex prev;
+    let q := l k j;
+    let skip := sqSkip (sqWalk tasks k) (av tasks);
+    let active := sqActive skip (av tasks);
+    let issue := fun (t s : Av) =>
+      sqActiveOK q (local k j) skip (av tasks) (av frame) (av j) (av (succ k)) (av now) t s
+        (done k j) (reset k j) (advance j);
+    sqProbeOK (p (succ k) prev) q (local k j) active skip (av tasks) (av frame) (av (succ k)) (av now) prev
+      (probe k prev) issue (sqFate skip tasks frame j (succ k) now) (advance j)
+
+theorem sqEmpty (tasks frame now : Nat) (l : Nat -> Nat -> SqTrace -> Prop)
+    (empty : forall (j a b : Nat), l zero j (sqIdle a (sqBudget b (sqAgain frame j)))) :
+    SqAdvance tasks frame now l zero :=
+  fun (j : Nat) => sqLast (sqWalk tasks zero) tasks frame j now (l zero j) (empty j)
+
+theorem sqMore (tasks frame now : Nat) (p l : Nat -> Nat -> SqTrace -> Prop)
+    (more : forall (k j : Nat) (r : SqTrace), p (succ k) j r -> l (succ k) j r)
+    (k : Nat) (prev : SqStage tasks frame now p k) : SqAdvance tasks frame now l (succ k) :=
+  fun (j : Nat) => sqEarlier (sqWalk tasks (succ k)) tasks frame j k now (l (succ k) j)
+    (fun (o : SqReply) (i : Nat) => more k j (sqWalk tasks (succ k) frame j (succ k) now o i) (prev j o i))
+
+# Retain the RUN obligation at each visited slot, not just at entry.
+def SqLaw (frame n previous : Nat) (trace : SqTrace) : Prop :=
+  forall
+    (p l : Nat -> Nat -> SqTrace -> Prop)
+    (done : forall (k j v : Nat), l k j (sqOut v))
+    (reset : forall (k j : Nat), l k j (sqAgain frame j))
+    (local : forall (k j : Nat) (op : SqOp) (v : Nat) (r : SqTrace),
+      l k j r -> l k j (sqLocal op v r))
+    (empty : forall (j a b : Nat), l zero j (sqIdle a (sqBudget b (sqAgain frame j))))
+    (more : forall (k j : Nat) (r : SqTrace), p (succ k) j r -> l (succ k) j r)
+    (probe : forall (k i thread state : Nat) (r : SqTrace),
+      l k (sqIndex i) r -> (Eq Nat state one -> SqFate frame thread r) -> p (succ k) i
+        (sqVisit (sqIndex i) thread (sqLocal (sqRead thread zero) state r))), p n previous trace
+
+theorem sqForget (frame n previous : Nat) (trace : SqTrace) (h : SqLaw frame n previous trace) :
+    SqFits frame n previous trace :=
+  fun
+    (p l : Nat -> Nat -> SqTrace -> Prop)
+    (done : forall (k j v : Nat), l k j (sqOut v))
+    (reset : forall (k j : Nat), l k j (sqAgain frame j))
+    (local : forall (k j : Nat) (op : SqOp) (v : Nat) (r : SqTrace),
+      l k j r -> l k j (sqLocal op v r))
+    (empty : forall (j a b : Nat), l zero j (sqIdle a (sqBudget b (sqAgain frame j))))
+    (more : forall (k j : Nat) (r : SqTrace), p (succ k) j r -> l (succ k) j r)
+    (probe : forall (k i thread state : Nat) (r : SqTrace),
+      l k (sqIndex i) r -> p (succ k) i
+        (sqVisit (sqIndex i) thread (sqLocal (sqRead thread zero) state r))) =>
+    h p l done reset local empty more
+      (fun (k i t s : Nat) (r : SqTrace) (rest : l k (sqIndex i) r) (run : Eq Nat s one -> SqFate frame t r) =>
+         probe k i t s r rest)
+
+theorem sqWalkOK (tasks frame now k prev : Nat) (o : SqReply) (i : Nat) :
+    SqLaw frame (succ k) prev (sqWalk tasks (succ k) frame prev (succ k) now o i) :=
+  fun
+    (p l : Nat -> Nat -> SqTrace -> Prop)
+    (done : forall (k j v : Nat), l k j (sqOut v))
+    (reset : forall (k j : Nat), l k j (sqAgain frame j))
+    (local : forall (k j : Nat) (op : SqOp) (v : Nat) (r : SqTrace),
+      l k j r -> l k j (sqLocal op v r))
+    (empty : forall (j a b : Nat), l zero j (sqIdle a (sqBudget b (sqAgain frame j))))
+    (more : forall (k j : Nat) (r : SqTrace), p (succ k) j r -> l (succ k) j r)
+    (probe : forall (k i thread state : Nat) (r : SqTrace),
+      l k (sqIndex i) r -> (Eq Nat state one -> SqFate frame thread r) -> p (succ k) i
+        (sqVisit (sqIndex i) thread (sqLocal (sqRead thread zero) state r))) =>
+    let step := sqStage tasks frame now p l done reset local probe;
+    natInd (SqStage tasks frame now p) (step zero (sqEmpty tasks frame now l empty))
+      (fun (m : Nat) (ih : SqStage tasks frame now p m) =>
+        step (succ m) (sqMore tasks frame now p l more m ih)) k prev o i

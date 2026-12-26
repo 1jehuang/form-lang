@@ -56,9 +56,9 @@ check_inputs() (
      [[ ${adapters%% *} != 76ec5ea14b31e900a4d508fbd1f029c84b0d9da57785d8968953b4c3d09c3483 ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
-  # Seal the live page declarations and the installed access proof together.
+  # Seal live page and scheduler declarations with their installed proofs.
   if ! access=$(cd "$src/access" && sha256sum -- *.form *.awk check.sh inputs.sha256 | sha256sum) ||
-     [[ ${access%% *} != a6efad5f3e447911c6c0e93676eeb6e51656172d402543b8bdee71e3f1a44b2c ]] ||
+     [[ ${access%% *} != a0e1b1e2e77fdfc0f65134fc9cc24d853eac3fb7cb39a415fc7cfe4a273dd71d ]] ||
      ! sha256sum --strict --check --status scripts/kernel/access/inputs.sha256; then
     echo 'Form Kernel: missing or changed access evidence' >&2; exit 1
   fi

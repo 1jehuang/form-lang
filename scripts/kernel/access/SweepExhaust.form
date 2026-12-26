@@ -1,0 +1,63 @@
+import SweepMachine
+import SweepCount
+
+def sqQuiet : SqReply := fun (i : Nat) (q : SqAsk) => zero
+def sqeOk (i : Nat) (r : SqR) : Prop := Eq Nat (sqIdles (sqRun r sqQuiet i)) one
+def sqeAt (next : SqNext) (frame prev left now i : Nat) : Prop := Eq Nat (sqIdles (next frame prev left now sqQuiet i)) one
+
+def sqeIdle (tasks frame n : Nat) : Prop := forall (prev now i : Nat),
+  sqeAt (sqWalk tasks (succ n)) frame prev (succ n) now i
+
+theorem sqeStep (tasks frame k now i : Nat) (j : Av) (next : SqNext)
+    (h : sqeAt next frame (avN j) (succ k) now i) :
+    sqeOk i (sqSkip next (av tasks) (av frame) j (av (succ (succ k))) (av now)) := h
+
+theorem sqeGate (i : Nat) (a b : SqR) (h : sqeOk i b) : sqeOk i (QueueGate Av SqR avLit sqEq (av zero) a b) := h
+theorem sqeSlot (i : Nat) (x : Av) (k : Av -> SqR) (h : sqeOk (succ i) (k (av zero))) : sqeOk i (sqSlot x k) := h
+theorem sqeLoad (i : Nat) (x d : Av) (k : Av -> SqR) (h : sqeOk (succ i) (k (av zero))) : sqeOk i (sqLoad x d k) := h
+
+theorem sqeOther (i : Nat) (a b : SqR) (h : sqeOk i b) : sqeOk i (sqEq (av zero) (avLit 0x3) a b) := h
+theorem sqeProbe (tasks frame prev left now i : Nat)
+    (skip : Av -> Av -> Av -> Av -> SqR)
+    (h : forall (j : Av), sqeOk (succ (succ i)) (skip (av frame) j (av left) (av now))) :
+    sqeOk i (sqProbe (sqActive skip (av tasks)) skip (av tasks) (av frame) (av prev) (av left) (av now)) :=
+  let j := avOp swAnd (avOp swAdd (av prev) (avLit 0x1)) (avLit 0xff);
+  let s := skip (av frame) j (av left) (av now);
+  let run := avLit 0x1;
+  let z := avLit 0x0;
+  let candidate := sqActive skip (av tasks) (av frame) j (av left) (av now);
+  let timeout := fun (t : Av) => sqPut t z run (sqPut t (avLit 0x38) z (sqPut t (avLit 0x170) (avOp swSub z (avLit 0x6e)) (candidate t run)));
+  let other := fun (t state : Av) => sqEq state (avLit 0x3) (sqLoad t (avLit 0x38) (fun (due : Av) => sqEq due z s (sqLt (av now) due s (timeout t)))) s;
+  let body := fun (t state : Av) => QueueGate Av SqR avLit sqEq state (candidate t state) (other t state);
+  sqeSlot i j (fun (t : Av) => sqLoad t z (body t))
+    (sqeLoad (succ i) (av zero) z (body (av zero))
+      (sqeGate (succ (succ i)) (candidate (av zero) (av zero)) (other (av zero) (av zero)) (sqeOther (succ (succ i)) (sqLoad (av zero) (avLit 0x38) (fun (due : Av) => sqEq due z s (sqLt (av now) due s (timeout (av zero))))) s (h j))))
+
+theorem sqeOne (tasks frame prev left now i : Nat) (next : SqNext)
+    (h : forall (j : Av), sqeOk (succ (succ i)) (sqSkip next (av tasks) (av frame) j (av left) (av now))) :
+    sqeAt (sqOne tasks next) frame prev left now i :=
+  sqeProbe tasks frame prev left now i (sqSkip next (av tasks)) h
+
+theorem sqeUnfold (tasks k : Nat) (P : SqNext -> Prop) (h : P (sqOne tasks (sqWalk tasks k))) : P (sqWalk tasks (succ k)) := h
+theorem sqeLast (tasks frame now i : Nat) (next : SqNext) (j : Av) : sqeOk i (sqSkip next (av tasks) (av frame) j (av one) (av now)) := eq_refl one
+theorem sqeWalk (tasks frame n : Nat) : sqeIdle tasks frame n :=
+  natInd (sqeIdle tasks frame)
+    (fun (prev now i : Nat) =>
+      sqeUnfold tasks zero (fun (f : SqNext) => sqeAt f frame prev one now i) (sqeOne tasks frame prev one now i (sqWalk tasks zero)
+        (sqeLast tasks frame now (succ (succ i)) (sqWalk tasks zero))))
+    (fun (k : Nat) (ih : sqeIdle tasks frame k) (prev now i : Nat) =>
+      sqeUnfold tasks (succ k) (fun (f : SqNext) => sqeAt f frame prev (succ (succ k)) now i) (sqeOne tasks frame prev (succ (succ k)) now i (sqWalk tasks (succ k))
+        (fun (j : Av) => sqeStep tasks frame k now (succ (succ i)) j (sqWalk tasks (succ k))
+          (ih (avN j) now (succ (succ i)))))) n
+
+theorem sqeRound (tasks frame prev : Nat) (next : SqNext)
+    (h : sqeAt next frame zero (pow2 eight) zero (succ (succ one))) :
+    Eq Nat (sqIdles (sqRun (sqStart (sqScan next (av tasks)) (av tasks) (av frame) (av prev)) sqQuiet zero)) one := h
+
+theorem sqeSize (P : Nat -> Prop) (h : P (succ (alLit 0xff))) : P (pow2 eight) := h
+
+theorem sqExhaust (tasks frame prev : Nat) :
+    Eq Nat (sqIdles (sqRound tasks frame prev sqQuiet zero)) one :=
+  sqeRound tasks frame prev (sqWalk tasks (pow2 eight))
+    (sqeSize (fun (n : Nat) => sqeAt (sqWalk tasks n) frame zero n zero (succ (succ one)))
+      (sqeWalk tasks frame (alLit 0xff) zero zero (succ (succ one))))

@@ -1,0 +1,26 @@
+import SweepMachine
+
+# A local effect can update the replies seen by later handlers, but
+# cannot on its own spend a second probe or end the pass. Quantify over
+# every ordinal, including after retry and deadline effects.
+def SqOK (q : SqTrace -> Prop) (r : SqR) : Prop :=
+  forall (o : SqReply) (i : Nat), q (sqRun r o i)
+def SqKeep (q : SqTrace -> Prop) : Prop :=
+  forall (op : SqOp) (v : Nat) (t : SqTrace), q t -> q (sqLocal op v t)
+
+theorem sqFork (q : SqTrace -> Prop) (b : Bit) (t f : SqR) (yesP : SqOK q t) (noP : SqOK q f) :
+    SqOK q (sqTest b t f) :=
+  bitInd (fun (c : Bit) => SqOK q (sqTest c t f)) yesP noP b
+
+theorem sqReply (q : SqTrace -> Prop) (keep : SqKeep q) (op : SqOp) (k : Av -> SqR)
+    (body : forall (a : Av), SqOK q (k a)) : SqOK q (sqCall op k) :=
+  fun (o : SqReply) (i : Nat) =>
+    let v := o i (sqDo op);
+    keep op v (sqRun (k (av v)) o (succ i)) (body (av v) o (succ i))
+
+theorem sqWritten (q : SqTrace -> Prop) (keep : SqKeep q) (x d v : Av) (r : SqR)
+    (tail : SqOK q r) : SqOK q (sqPut x d v r) :=
+  fun (o : SqReply) (i : Nat) => keep (sqStore (avN x) (avN d) (avN v)) zero (sqRun r o (succ i)) (tail o (succ i))
+
+theorem sqEither (q : SqTrace -> Prop) (x y : Av) (t f : SqR) (a : SqOK q t) (b : SqOK q f) :
+    SqOK q (sqEq x y t f) := sqFork q (beq (avN x) (avN y)) t f a b

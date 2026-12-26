@@ -3725,6 +3725,8 @@ os.execv(form, args)
         for item in (access / 'AccessInstalled.form', access / 'AccessLive.form',
                      access / 'AccessClients.form', access / 'AccessCall.form', src / 'PlatformFlow.form',
                      access / 'Install.awk', access / 'inputs.sha256', access / 'check.sh',
+                     access / 'SweepMachine.form', access / 'SweepDelivery.form',
+                     access / 'SweepSite.form', access / 'SweepLink.awk',
                      self.work / 'FormLang/BitVec.form', src / 'Pages.form', src / 'FaultFlow.form'):
             before = item.read_bytes()
             item.unlink()
@@ -3732,9 +3734,15 @@ os.execv(form, args)
             item.write_bytes(before + b'# changed\n')
             reject('missing or changed access evidence')
             item.write_bytes(before)
-        # Words.form is also part of the model; the launcher's seal runs first.
+        # ScheduleFlow and Words have additional consumers, but the launcher
+        # checks its own copy of the input manifest first.
+        flow = src / 'ScheduleFlow.form'
+        flow_source = flow.read_bytes()
+        flow.unlink()
+        reject('missing or changed launcher evidence')
+        flow.write_bytes(flow_source)
         for item in (self.work / launcher, self.work / launcher.with_suffix('.sh'), src / 'Words.form',
-                     src / 'tenant/quote-launcher.sh', src / 'tenant/BanksProfile.form',
+                     flow, src / 'tenant/quote-launcher.sh', src / 'tenant/BanksProfile.form',
                      src / 'HostFork.form', src / 'RunOptions.form', src / 'tenant/BankQuantum.form',
                      src / 'tenant/BankImage.form', src / 'tenant/bank-quote.awk'):
             before = item.read_bytes()

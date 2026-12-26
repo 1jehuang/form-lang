@@ -1,0 +1,70 @@
+import SweepService
+
+# Several completed passes for one task table. Replies and frame addresses
+# may change. The next incoming cursor must be the last position visited;
+# bank replacement, arbitrary restarts and missing activations need separate
+# scheduling policies. No premise about any selection is included.
+def SqSeries : Type := %type
+def sqEnd : SqSeries := %ctor
+def sqPrepend : SqTrace -> SqSeries -> SqSeries := %ctor
+def sqSeriesRec : forall (C : SqSeries -> Type), C sqEnd ->
+  (forall (r : SqTrace) (q : SqSeries), C q -> C (sqPrepend r q)) ->
+  forall (q : SqSeries), C q := %rec
+
+def sqProbes : SqSeries -> Nat := sqSeriesRec (fun (q : SqSeries) => Nat) zero
+  (fun (r : SqTrace) (q : SqSeries) (n : Nat) => add (sqVisits r) n)
+
+def SqFollow (x v l : Nat) (p : Nat -> SqSeries -> Prop) (j : Nat) (r : SqTrace) (q : SqSeries) : Prop :=
+  SqEligible x v l r -> p (sqTurns j (sqVisits r)) q -> p j (sqPrepend r q)
+
+def SqLinked (x v l tasks start : Nat) (series : SqSeries) : Prop :=
+  forall (p : Nat -> SqSeries -> Prop),
+    (forall (j : Nat), p j sqEnd) ->
+    (forall (f prev : Nat) (o : SqReply) (i : Nat) (q : SqSeries),
+      SqFollow x v l p (sqFrom prev o i) (sqRound tasks f prev o i) q) ->
+    p start series
+
+# Existence of a concrete pass in this very series whose last observable
+# operation restores thread v to a frame and then returns zero.
+def SqContains (v : Nat) (series : SqSeries) : Prop :=
+  forall (p : SqSeries -> Prop),
+    (forall (r : SqTrace) (q : SqSeries), SqServed v r -> p (sqPrepend r q)) ->
+    (forall (r : SqTrace) (q : SqSeries), p q -> p (sqPrepend r q)) -> p series
+
+theorem sqPrependHere (v : Nat) (r : SqTrace) (q : SqSeries) (here : SqServed v r) :
+    SqContains v (sqPrepend r q) :=
+  fun (p : SqSeries -> Prop)
+    (at : forall (s : SqTrace) (w : SqSeries), SqServed v s -> p (sqPrepend s w))
+    (later : forall (s : SqTrace) (w : SqSeries), p w -> p (sqPrepend s w)) => at r q here
+
+theorem sqPrependLater (v : Nat) (r : SqTrace) (q : SqSeries) (found : SqContains v q) :
+    SqContains v (sqPrepend r q) :=
+  fun (p : SqSeries -> Prop)
+    (at : forall (s : SqTrace) (w : SqSeries), SqServed v s -> p (sqPrepend s w))
+    (later : forall (s : SqTrace) (w : SqSeries), p w -> p (sqPrepend s w)) => later r q (found p at later)
+
+def SqWindow (x v j : Nat) (q : SqSeries) : Prop := SqAim x j (sqProbes q) (SqContains v q)
+
+theorem sqWindowStep (x v l j : Nat) (r : SqTrace) (q : SqSeries) (here : SqRespond x v l sqcN j r) :
+    SqFollow x v l (SqWindow x v) j r q :=
+  fun (ok : SqEligible x v l r) (next : SqWindow x v (sqTurns j (sqVisits r)) q) =>
+    let a := sqVisits r;
+    sqJoinAim x j a (sqProbes q) (SqContains v (sqPrepend r q))
+      (fun (k : Nat) (u : Lt k a) (e : Eq Nat (sqTurns j (succ k)) x) =>
+        sqPrependHere v r q (here ok k u e))
+      (fun (k : Nat) (u : Lt k (sqProbes q)) (e : Eq Nat (sqTurns (sqTurns j a) (succ k)) x) =>
+        sqPrependLater v r q (next k u e))
+
+theorem sqWindow (x v l tasks start : Nat) (series : SqSeries) (h : SqLinked x v l tasks start series) :
+    SqWindow x v start series :=
+  h (SqWindow x v)
+    (fun (j k : Nat) (u : Lt k zero) (e : Eq Nat (sqTurns j (succ k)) x) =>
+      not_succ_le_zero k (SqContains v sqEnd) u)
+    (fun (f prev : Nat) (o : SqReply) (i : Nat) (q : SqSeries) =>
+      sqWindowStep x v l (sqFrom prev o i) (sqRound tasks f prev o i) q
+        (sqResponse x v l tasks f prev o i))
+
+theorem sqService (x v l tasks start : Nat) (series : SqSeries)
+    (h : SqLinked x v l tasks start series) (hx : Lt x sqcN)
+    (enough : Le sqcN (sqProbes series)) : SqContains v series :=
+  sqReachAim x start (sqProbes series) (SqContains v series) (sqWindow x v l tasks start series h) hx enough

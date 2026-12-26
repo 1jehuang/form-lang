@@ -1,0 +1,141 @@
+import SweepMachine
+import SweepMask
+
+def sqfProbe (sub : Nat -> Nat -> Nat) (active : Av -> Av -> Av -> Av -> Av -> Av -> SqR)
+    (skip : Av -> Av -> Av -> Av -> SqR) (tasks : Av) : Av -> Av -> Av -> Av -> SqR :=
+  JTSn Av SqR avLit sqReturn sqEq sqLt
+    (avOp swAdd) (avOp natSub) (avOp sub) (avOp swMul) (avOp swAnd)
+    (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    sqNo2 sqNo2 sqNo2 sqNo2 sqNo2 sqLoad sqNoPut sqNoPut sqNoPut sqPut
+    sqPollNow sqResume sqCheck sqGet sqLinux sqWaitOnce sqNo1 sqSlot sqFinish
+    sqPass sqRestoreTo sqNo2 sqRecord sqNo0
+    sqNoJump sqNoJump sqNoNext active skip tasks
+def sqfT (o : SqReply) (i p : Nat) : Nat := o i (sqAt (sqIndex p))
+def sqfS (o : SqReply) (i p : Nat) : Nat := o (succ i) (sqDo (sqRead (sqfT o i p) zero))
+def sqfD (o : SqReply) (i p : Nat) : Nat := o (succ (succ i)) (sqDo (sqRead (sqfT o i p) (alLit 0x38)))
+
+def sqfPrefix (o : SqReply) (i p : Nat) (tail : SqTrace) : SqTrace :=
+  let t := sqfT o i p;
+  sqVisit (sqIndex p) t (sqLocal (sqRead t zero) three
+    (sqLocal (sqRead t (alLit 0x38)) (sqfD o i p) tail))
+
+def sqfWake (sub : Nat -> Nat -> Nat) (t : Nat) (tail : SqTrace) : SqTrace :=
+  sqLocal (sqStore t zero one) zero (
+    sqLocal (sqStore t (alLit 0x38) zero) zero (
+      sqLocal (sqStore t (alLit 0x170) (sub zero (alLit 0x6e))) zero tail))
+
+def sqfGate (o : SqReply) (i p : Nat) (a k timed : SqRun) (x : Nat) : SqTrace :=
+  sqVisit (sqIndex p) (sqfT o i p) (sqLocal (sqRead (sqfT o i p) zero) x
+    (pick SqRun (beq x one) a (pick SqRun (beq x two) a
+      (pick SqRun (beq x seven) a (pick SqRun (beq x three) timed k))) o (succ (succ i))))
+
+theorem sqfExpired (sub : Nat -> Nat -> Nat) (active : Av -> Av -> Av -> Av -> Av -> Av -> SqR)
+    (skip : Av -> Av -> Av -> Av -> SqR) (tasks f previous remaining now : Nat)
+    (o : SqReply) (i : Nat) (hs : Eq Nat (sqfS o i previous) three)
+    (hz : Eq Bit (beq (sqfD o i previous) zero) no)
+    (hb : Eq Bit (avTest now (sqfD o i previous)) no) :
+  Eq SqTrace (sqRun (sqfProbe sub active skip (av tasks) (av f) (av previous) (av remaining) (av now)) o i)
+    (sqfPrefix o i previous (sqfWake sub (sqfT o i previous)
+      (sqRun (active (av f) (av (sqIndex previous)) (av remaining) (av now)
+        (av (sqfT o i previous)) (av one)) o (succ (succ (succ (succ (succ (succ i))))))))) :=
+  let t := sqfT o i previous;
+  let a := active (av f) (av (sqIndex previous)) (av remaining) (av now) (av t);
+  let k := sqRun (skip (av f) (av (sqIndex previous)) (av remaining) (av now));
+  let w := fun (r : SqReply) (j : Nat) => sqfWake sub t (sqRun (a (av one)) r (succ (succ (succ j))));
+  let timed := fun (r : SqReply) (j : Nat) =>
+    let op := sqRead t (alLit 0x38);
+    let d := r j (sqDo op);
+    sqLocal op d (pick SqRun (beq d zero) k (pick SqRun (avTest now d) k w) r (succ j));
+  let gate := sqfGate o i previous (sqRun (a (av (sqfS o i previous)))) k timed;
+  let g := fun (z b : Bit) => sqfPrefix o i previous
+    (pick SqRun z k (pick SqRun b k w) o (succ (succ (succ i))));
+  let u := beq (sqfD o i previous) zero;
+  let e := avTest now (sqfD o i previous);
+  let result := sqfPrefix o i previous (sqfWake sub (sqfT o i previous)
+      (sqRun (active (av f) (av (sqIndex previous)) (av remaining) (av now)
+        (av (sqfT o i previous)) (av one)) o (succ (succ (succ (succ (succ (succ i))))))));
+  (@eq_symm Nat (sqfS o i previous) three hs)
+    (fun (x : Nat) => Eq SqTrace (gate x) result) (
+  (@eq_symm Bit u no hz) (fun (x : Bit) => Eq SqTrace (g x e) result) (
+  (@eq_symm Bit e no hb) (fun (x : Bit) => Eq SqTrace (g no x) result) (eq_refl result)))
+
+
+theorem sqExpired (active : Av -> Av -> Av -> Av -> Av -> Av -> SqR)
+    (skip : Av -> Av -> Av -> Av -> SqR) (tasks f previous remaining now : Nat)
+    (o : SqReply) (i : Nat) (hs : Eq Nat (sqfS o i previous) three)
+    (hz : Eq Bit (beq (sqfD o i previous) zero) no)
+    (hb : Eq Bit (avTest now (sqfD o i previous)) no) :
+  Eq SqTrace (sqRun (sqProbe active skip (av tasks) (av f) (av previous) (av remaining) (av now)) o i)
+    (sqfPrefix o i previous (sqfWake swSub (sqfT o i previous)
+      (sqRun (active (av f) (av (sqIndex previous)) (av remaining) (av now)
+        (av (sqfT o i previous)) (av one)) o (succ (succ (succ (succ (succ (succ i))))))))) :=
+  sqfExpired swSub active skip tasks f previous remaining now o i hs hz hb
+
+theorem sqfEarly (sub : Nat -> Nat -> Nat) (active : Av -> Av -> Av -> Av -> Av -> Av -> SqR)
+    (skip : Av -> Av -> Av -> Av -> SqR) (tasks f previous remaining now : Nat)
+    (o : SqReply) (i : Nat) (hs : Eq Nat (sqfS o i previous) three)
+    (hz : Eq Bit (beq (sqfD o i previous) zero) no)
+    (hb : Eq Bit (avTest now (sqfD o i previous)) yes) :
+  Eq SqTrace (sqRun (sqfProbe sub active skip (av tasks) (av f) (av previous) (av remaining) (av now)) o i)
+    (sqfPrefix o i previous (sqRun (skip (av f) (av (sqIndex previous)) (av remaining) (av now)) o (succ (succ (succ i))))) :=
+  let t := sqfT o i previous;
+  let a := active (av f) (av (sqIndex previous)) (av remaining) (av now) (av t);
+  let k := sqRun (skip (av f) (av (sqIndex previous)) (av remaining) (av now));
+  let w := fun (r : SqReply) (j : Nat) => sqfWake sub t (sqRun (a (av one)) r (succ (succ (succ j))));
+  let timed := fun (r : SqReply) (j : Nat) =>
+    let op := sqRead t (alLit 0x38);
+    let d := r j (sqDo op);
+    sqLocal op d (pick SqRun (beq d zero) k (pick SqRun (avTest now d) k w) r (succ j));
+  let gate := sqfGate o i previous (sqRun (a (av (sqfS o i previous)))) k timed;
+  let g := fun (z b : Bit) => sqfPrefix o i previous
+    (pick SqRun z k (pick SqRun b k w) o (succ (succ (succ i))));
+  let u := beq (sqfD o i previous) zero;
+  let e := avTest now (sqfD o i previous);
+  let result := sqfPrefix o i previous (sqRun (skip (av f) (av (sqIndex previous)) (av remaining) (av now)) o (succ (succ (succ i))));
+  (@eq_symm Nat (sqfS o i previous) three hs)
+    (fun (x : Nat) => Eq SqTrace (gate x) result) (
+  (@eq_symm Bit u no hz) (fun (x : Bit) => Eq SqTrace (g x e) result) (
+  (@eq_symm Bit e yes hb) (fun (x : Bit) => Eq SqTrace (g no x) result) (eq_refl result)))
+
+
+theorem sqEarly (active : Av -> Av -> Av -> Av -> Av -> Av -> SqR)
+    (skip : Av -> Av -> Av -> Av -> SqR) (tasks f previous remaining now : Nat)
+    (o : SqReply) (i : Nat) (hs : Eq Nat (sqfS o i previous) three)
+    (hz : Eq Bit (beq (sqfD o i previous) zero) no)
+    (hb : Eq Bit (avTest now (sqfD o i previous)) yes) :
+  Eq SqTrace (sqRun (sqProbe active skip (av tasks) (av f) (av previous) (av remaining) (av now)) o i)
+    (sqfPrefix o i previous (sqRun (skip (av f) (av (sqIndex previous)) (av remaining) (av now)) o (succ (succ (succ i))))) :=
+  sqfEarly swSub active skip tasks f previous remaining now o i hs hz hb
+
+theorem sqfUndated (sub : Nat -> Nat -> Nat) (active : Av -> Av -> Av -> Av -> Av -> Av -> SqR)
+    (skip : Av -> Av -> Av -> Av -> SqR) (tasks f previous remaining now : Nat)
+    (o : SqReply) (i : Nat) (hs : Eq Nat (sqfS o i previous) three)
+    (hz : Eq Bit (beq (sqfD o i previous) zero) yes) :
+  Eq SqTrace (sqRun (sqfProbe sub active skip (av tasks) (av f) (av previous) (av remaining) (av now)) o i)
+    (sqfPrefix o i previous (sqRun (skip (av f) (av (sqIndex previous)) (av remaining) (av now)) o (succ (succ (succ i))))) :=
+  let t := sqfT o i previous;
+  let a := active (av f) (av (sqIndex previous)) (av remaining) (av now) (av t);
+  let k := sqRun (skip (av f) (av (sqIndex previous)) (av remaining) (av now));
+  let w := fun (r : SqReply) (j : Nat) => sqfWake sub t (sqRun (a (av one)) r (succ (succ (succ j))));
+  let timed := fun (r : SqReply) (j : Nat) =>
+    let op := sqRead t (alLit 0x38);
+    let d := r j (sqDo op);
+    sqLocal op d (pick SqRun (beq d zero) k (pick SqRun (avTest now d) k w) r (succ j));
+  let gate := sqfGate o i previous (sqRun (a (av (sqfS o i previous)))) k timed;
+  let g := fun (z b : Bit) => sqfPrefix o i previous
+    (pick SqRun z k (pick SqRun b k w) o (succ (succ (succ i))));
+  let u := beq (sqfD o i previous) zero;
+  let e := avTest now (sqfD o i previous);
+  let result := sqfPrefix o i previous (sqRun (skip (av f) (av (sqIndex previous)) (av remaining) (av now)) o (succ (succ (succ i))));
+  (@eq_symm Nat (sqfS o i previous) three hs)
+    (fun (x : Nat) => Eq SqTrace (gate x) result) (
+  (@eq_symm Bit u yes hz) (fun (x : Bit) => Eq SqTrace (g x e) result) (
+  (eq_refl result)))
+
+theorem sqUndated (active : Av -> Av -> Av -> Av -> Av -> Av -> SqR)
+    (skip : Av -> Av -> Av -> Av -> SqR) (tasks f previous remaining now : Nat)
+    (o : SqReply) (i : Nat) (hs : Eq Nat (sqfS o i previous) three)
+    (hz : Eq Bit (beq (sqfD o i previous) zero) yes) :
+  Eq SqTrace (sqRun (sqProbe active skip (av tasks) (av f) (av previous) (av remaining) (av now)) o i)
+    (sqfPrefix o i previous (sqRun (skip (av f) (av (sqIndex previous)) (av remaining) (av now)) o (succ (succ (succ i))))) :=
+  sqfUndated swSub active skip tasks f previous remaining now o i hs hz

@@ -1,0 +1,68 @@
+import SweepResident
+
+theorem sqDropRead (op : SqOp) (x : Nat) (r q : SqTrace)
+    (h : SqInside (sqLocal op x r) q) : SqInside r q :=
+  sqInChain r (sqLocal op x r) q (sqInOp op x r) h
+
+theorem sqZeroConflict (x : Nat) (z : Eq Nat x zero) (n : Eq Bit (beq x zero) no) : Falsity :=
+  let e := z (fun (v : Nat) => Eq Bit (beq v zero) no) n;
+  bitInd (fun (b : Bit) => Eq Bit yes b -> IsYes b)
+    (fun (a : Eq Bit yes yes) => truth)
+    (fun (a : Eq Bit yes no) => a IsYes truth) no e
+
+theorem sqServeFate (t leader f : Nat) (r q : SqTrace) (ok : SqFate f t r)
+    (ld : SqHolds (sqRead t (alLit 0x10)) leader q)
+    (br : SqHolds (sqRead leader (alLit 0x448)) zero q)
+    (st : SqHolds (sqRead leader (alLit 0x440)) zero q)
+    (inside : SqInside r q) : SqServed t q :=
+  let l := sqRead t (alLit 0x10);
+  let b := fun (a : Nat) => sqRead a (alLit 0x448);
+  let d := fun (a : Nat) => sqRead a (alLit 0x440);
+  let tail := fun (o : SqReply) (i : Nat) (u : SqTrace) (h : SqInside (svTwo t o i u) q) =>
+    let a := svLeader t o i;
+    sqDropRead l a (sqLocal (b a) (svB t o i) u) q h;
+  let rest := fun (o : SqReply) (i : Nat) (u : SqTrace) (h : SqInside (svTwo t o i u) q) =>
+    sqDropRead (b (svLeader t o i)) (svB t o i) u q (tail o i u h);
+  ok (fun (u : SqTrace) => SqInside u q -> SqServed t q)
+    (fun (o : SqReply) (i : Nat) (u : SqTrace) (n : Eq Bit (beq (svB t o i) zero) no)
+        (h : SqInside (svTwo t o i u) q) =>
+      let a := svLeader t o i;
+      let x := svB t o i;
+      let e := ld a (sqLocal (b a) x u) h;
+      let read := @eq_symm Nat a leader e (fun (j : Nat) => SqHolds (b j) zero q) br;
+      sqZeroConflict x (read x u (tail o i u h)) n (SqServed t q))
+    (fun (o : SqReply) (i : Nat) (u : SqTrace) (pass : Eq Bit (beq (svB t o i) zero) yes)
+        (n : Eq Bit (beq (svS t o i) zero) no) (h : SqInside (svThree t o i u) q) =>
+      let a := svLeader t o i;
+      let x := svS t o i;
+      let w := sqLocal (d a) x u;
+      let e := ld a (sqLocal (b a) (svB t o i) w) h;
+      let read := @eq_symm Nat a leader e (fun (j : Nat) => SqHolds (d j) zero q) st;
+      sqZeroConflict x (read x u (rest o i w h)) n (SqServed t q))
+    (fun (o : SqReply) (i v : Nat) (pass : Eq Bit (beq (svB t o i) zero) yes)
+        (clear : Eq Bit (beq (svS t o i) zero) yes)
+        (h : SqInside (svThree t o i (sqLocal (sqRestore t f) v (sqOut zero))) q) =>
+      let u := sqLocal (sqRestore t f) v (sqOut zero);
+      let op := d (svLeader t o i);
+      let x := svS t o i;
+      let found := sqDropRead op x u q (rest o i (sqLocal op x u) h);
+      let witness := fun (g y : Nat) => SqInside (sqLocal (sqRestore t g) y (sqOut zero)) q;
+      @ex_intro Nat (fun (g : Nat) => Ex Nat (witness g)) f (@ex_intro Nat (witness f) v found)) inside
+
+theorem sqCanServe (slot thread leader f t s : Nat) (r : SqTrace)
+    (ok : Eq Nat s one -> SqFate f t r)
+    (ready : SqEligible slot thread leader (sqVisit slot t (sqLocal (sqRead t zero) s r))) :
+    SqServed thread (sqVisit slot t (sqLocal (sqRead t zero) s r)) :=
+  let u := sqLocal (sqRead t zero) s r;
+  let q := sqVisit slot t u;
+  ready (SqServed thread q)
+    (fun (pt : SqPoints slot thread q) (run : SqHolds (sqRead thread zero) one q)
+        (ld : SqHolds (sqRead thread (alLit 0x10)) leader q)
+        (br : SqHolds (sqRead leader (alLit 0x448)) zero q)
+        (st : SqHolds (sqRead leader (alLit 0x440)) zero q) =>
+      let e := pt t u (sqIn q);
+      let state := @eq_symm Nat t thread e (fun (j : Nat) => SqHolds (sqRead j zero) one q) run;
+      let head := @eq_symm Nat t thread e (fun (j : Nat) => SqHolds (sqRead j (alLit 0x10)) leader q) ld;
+      let h := sqInSlot slot t u;
+      e (fun (j : Nat) => SqServed j q)
+        (sqServeFate t leader f r q (ok (state s r h)) head br st (sqDropRead (sqRead t zero) s r q h)))

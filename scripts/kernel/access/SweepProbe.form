@@ -1,0 +1,55 @@
+import SweepActive
+import SweepShape
+import SweepFate
+
+# The probe must first call taskAt with exactly (previous + 1) & 255,
+# then read that thread's state. The head rule cannot hide a second
+# probe. In particular the timeout stores precede the eligibility test.
+theorem sqProbeOK (p q : SqTrace -> Prop) (keep : SqKeep q)
+    (active : Av -> Av -> Av -> Av -> Av -> Av -> SqR)
+    (skip : Av -> Av -> Av -> Av -> SqR)
+    (tasks frame left now : Av) (previous : Nat)
+    (probe : forall (thread state : Nat) (r : SqTrace), q r ->
+      (Eq Nat state one -> SqFate (avN frame) thread r) ->
+      p (sqVisit (sqIndex previous) thread (sqLocal (sqRead thread zero) state r)))
+    (issue : forall (thread state : Av),
+      SqOK q (active frame (av (sqIndex previous)) left now thread state))
+    (eligible : forall (t : Nat),
+      SqOK (SqFate (avN frame) t) (active frame (av (sqIndex previous)) left now (av t) (av one)))
+    (advance : SqOK q (skip frame (av (sqIndex previous)) left now)) :
+    SqOK p (sqProbe active skip tasks frame (av previous) left now) :=
+  fun (o : SqReply) (start : Nat) =>
+    let z := avLit 0x0;
+    let run := avLit 0x1;
+    let j := sqIndex previous;
+    let pos := av j;
+    let t := o start (sqAt j);
+    let s := o (succ start) (sqDo (sqRead t zero));
+    let thread := av t;
+    let state := av s;
+    let saved := skip frame pos left now;
+    let candidate := active frame pos left now thread;
+    let err := avOp swSub z (avLit 0x6e);
+    let result := sqPut thread (avLit 0x170) err (candidate run);
+    let clear := sqPut thread (avLit 0x38) z result;
+    let expire := sqPut thread z run clear;
+    let writes := sqWritten q keep thread z run clear
+      (sqWritten q keep thread (avLit 0x38) z result
+        (sqWritten q keep thread (avLit 0x170) err (candidate run) (issue thread run)));
+    let test := fun (due : Av) => sqEq due z saved (sqLt now due saved expire);
+    let waits := sqLoad thread (avLit 0x38) test;
+    let blocked := sqReply q keep (sqRead t (alLit 0x38)) test (fun (due : Av) =>
+      sqEither q due z saved (sqLt now due saved expire) advance
+        (sqFork q (avTest (avN now) (avN due)) saved expire advance writes));
+    let other := sqEq state (avLit 0x3) waits saved;
+    let selected := candidate state;
+    let ready := issue thread state;
+    let deferred := sqEq state (avLit 0x7) selected other;
+    let retry := sqEq state (avLit 0x2) selected deferred;
+    let tail := sqEq state run selected retry;
+    let cases := sqEither q state run selected retry ready
+      (sqEither q state (avLit 0x2) selected deferred ready
+        (sqEither q state (avLit 0x7) selected other ready
+          (sqEither q state (avLit 0x3) waits saved blocked advance)));
+    let i := succ (succ start);
+    probe t s (sqRun tail o i) (cases o i) (sqChoose (avN frame) t s candidate retry o i (eligible t o i))

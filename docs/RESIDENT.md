@@ -416,6 +416,15 @@ bound for the ordered linked program. The machine result is for accesses
 mediated by this policy, with explicit raw and interrupt premises. It is
 not a proof of physical page-table isolation or of all syscall callers.
 
+The [scheduler pass check](MACHINE-PROOFS.md#one-supervisor-scheduling-pass)
+uses the guest's five scheduling continuations. A pass visits between 1 and
+256 distinct slots; it may idle only after visiting every slot. Form also
+checks the incoming trap call and the scheduler's direct transfer sites
+against the linked model. A persistently runnable slot with both vetoes
+clear is served in any series covering 256 probes if the incoming cursor
+continues from the last probe. Bank changes can break that continuity.
+This is not an unconditional fairness or latency bound.
+
 ### Verify the linked supervisor
 
 The host [build](../scripts/kernel/build.sh) runs [Seal](../scripts/kernel/Seal.form)

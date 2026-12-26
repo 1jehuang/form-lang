@@ -2426,6 +2426,85 @@ witness. The runtime probe compares Linux, KVM and TCG with a path
 terminator or a `uname` result exactly at a page end, crossing it by one
 byte into a protected page and crossing it after restoring permission.
 
+### One supervisor scheduling pass
+
+The normal supervisor build checks the [entry](../scripts/kernel/access/SweepEntry.form)
+of `taskSchedule` and one pass, from its
+`sweep` label to a return or the next `sweep`. The pass is not a second
+implementation. [SweepMachine](../scripts/kernel/access/SweepMachine.form)
+connects the five actual [ScheduleFlow](../scripts/kernel/ScheduleFlow.form)
+terms for `sweep`, `scan`, `next`, `active` and `skip`. The guest profile
+checks these against [Task](../scripts/kernel/Task.form). The interpretation
+records requests, replies and stores. Replies may differ on every visit,
+even to the same address. Exhausting the recursion bound or using an
+unsupported continuation gives a bad trace, not a successful idle.
+
+The entry proof interprets the actual `PTS4` plan. It checks the task and
+base reads, saturating subtraction and 8 KiB stride, the three states that
+bypass the interrupt callback, and the save versus retirement arguments.
+`sqStartExact` connects the resulting frame and index to the scan below.
+
+For **every** reply function and starting event number:
+
+- [sqChecked](../scripts/kernel/access/SweepPass.form) derives a handoff,
+  one clock sample and one alarm poll using that sample, then a
+  [well-formed scan](../scripts/kernel/access/SweepShape.form). Induction
+  on the remaining probes excludes bad traces. A retry can start a new
+  pass without idling.
+- [sqPaid](../scripts/kernel/access/SweepLedger.form) counts 1 to 256 slot
+  visits. Each advances by one from the handoff result or preceding visit,
+  wrapping the word and masking to eight bits. Each slot lookup is followed
+  by a state read. [The pass theorems](../scripts/kernel/access/SweepDelivery.form)
+  show that no slot is repeated. If the pass idles, it has visited **all**
+  256 slots and performs one idle followed by one budget check. If the
+  handoff result was itself in range, it is then the last visited index.
+  [sqExhaust](../scripts/kernel/access/SweepExhaust.form) exhibits a pass
+  that actually idles, using all-zero replies.
+- Separate laws cover the [borrower and stopped vetoes](../scripts/kernel/access/SweepGuard.form),
+  [deadline branches](../scripts/kernel/access/SweepTimeout.form) and
+  [retry and completion paths](../scripts/kernel/access/SweepRetry.form).
+
+**When must a thread get service?** [Eligibility](../scripts/kernel/access/SweepResident.form)
+specifies only observed values: the target slot maps to this thread, its
+state reads as RUN, its leader is fixed and the leader's borrower and
+stopped fields read zero. It does not require that the slot be visited.
+[The response proof](../scripts/kernel/access/SweepService.form) shows
+that a visit to the eligible slot restores that thread and returns zero.
+Such a pass cannot idle if the slot is in range. [A concrete pass](../scripts/kernel/access/SweepExample.form)
+checks both the eligibility premises and the actual terminal restore.
+
+For [a series of completed passes](../scripts/kernel/access/SweepSeries.form)
+on one table, require persistent eligibility and require each incoming
+cursor to be the last position reached by the preceding scan. Frames and
+replies can change. Any such series with 256 or more probes contains a
+restore of the target. Since every pass probes at least once, [256 completed
+passes also suffice](../scripts/kernel/access/SweepLimit.form). This is a
+conditional service guarantee, not an assumption that the machine will
+deliver another pass. In particular, the real bank handoff can replace the
+cursor. The theorem does not stitch unrelated banks together.
+
+The [link check](../scripts/kernel/access/SweepLink.awk) requires the exact
+cut arguments and ordered call roles. It includes the incoming call from
+`kernelTrap` and every direct call and jump in `taskSchedule`. It resolves
+work rows to destination addresses, computes relative displacements and
+checks the calculated encoding against the observed bytes, then requires
+Form equalities at the corresponding [sites](../scripts/kernel/access/SweepSite.form)
+of the already checked pages. Shifting the destination by one byte
+fails even if opcode, ordinal and price stay the same. The [gate](../scripts/kernel/access/check.sh)
+requires each named term before publication.
+
+This checks the source pass and the static linked transfers. It does not
+prove that physical execution produces those replies, that every callee
+returns, or that real activations will satisfy the continuity premise.
+The count is **slot visits per pass**, not cycles or a bound on work inside
+the callees. The layout and source adapters remain trusted as above.
+
+```sh
+python3 -IB scripts/kernel/test_sweep.py
+# After a normal supervisor build, including same-price redirection:
+python3 -IB scripts/kernel/test_access.py
+```
+
 ## Costed program transfer
 
 [Executable semantics](FORM-LANGUAGE.md#executable-semantics) gives a

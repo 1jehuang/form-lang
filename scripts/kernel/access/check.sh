@@ -64,6 +64,45 @@ require_terms() {
         for (i in req) if (got[req[i]]!=1) {print "missing access proof " req[i] > "/dev/stderr"; exit 1}
       }' checked
 }
+# Check the incoming trap call, every scheduler call and every direct
+# jump against the same SeImage sites (not a freshly decoded shadow).
+# The publisher has already authenticated the full source closure. Require
+# the Task binding here too, without sealing unrelated task code twice.
+awk '
+    $1=="import" && NF==2 && $2=="ScheduleFlow" {plan++}
+    $1=="system" && NF==3 && $2=="implements" && $3=="Architecture" {profile++}
+    $1=="proc" && NF==3 && $2=="taskSchedule" && $3=="frame" {entry++}
+    END {exit !(plan==1 && profile==1 && entry==1)}' "$src/Task.form" || {
+    echo 'Form: missing live scheduler binding' >&2; exit 1;
+}
+# One root per unit avoids exceeding the native term arena.
+awk -f "$here/SweepLink.awk" "$src/Architecture.form" "$work" pages expected "$model"
+[[ -s sweep.units ]]
+edges=0
+while read -r unit; do
+    [[ $unit =~ ^SweepImage[0-9]+$ ]]
+    mapfile -t names < "$unit.roots"
+    (( ${#names[@]} > 0 && ${#names[@]} % 2 == 0 ))
+    require_terms "$unit.form" sqSite "${names[@]}"
+    edges=$((edges + ${#names[@]} / 2))
+done < sweep.units
+# All five interpretations import the admitted guest's ScheduleFlow.
+require_terms SweepGuard.form sqGuardBorrow sqGuardStop
+require_terms SweepTimeout.form sqExpired sqEarly sqUndated
+require_terms SweepRetry.form sqrRetired sqrSuccess
+require_terms SweepExhaust.form sqeWalk sqExhaust
+require_terms SweepDelivery.form sqMod sqSmall sqBorrow sqStopped sqReady sqDeferred sqFate \
+    sqActiveOK sqProbeOK sqLast sqEarlier sqWalkOK sqHeaderOK sqChecked sqBound sqPositive \
+    sqIdleFull sqIdleOnce sqBudgetOnce sqPaid sqAtOrder sqAtBound sqVisible sqcCycle sqcUnique \
+    sqNoRepeat sqCover sqWrap sqUniquePass sqEverySlot sqRoundTrip
+# Include the live PTS4 setup and the eligibility consequences. A pass
+# can end early; moving the cursor across passes has a separate premise.
+require_terms SweepLimit.form sqEntryRetires sqEntryLog sqEnter sqInChain sqCanServe sqServeFate \
+    sqUnder sqServedOut sqJoinAim sqReachAim sqRespondProbe sqRespond sqPassService sqResponse \
+    sqBeforeIdle sqNoIdle sqStartExact sqStartAwake sqWindowStep sqWindow sqService sqProgress sqPassBound
+require_terms SweepExample.form sqSampleExact sqServedExample sqUniformReady sqExampleReads sqExampleEligible sqExampleService
+printf 'Form: scheduler pass, %d linked transfers, 256 slots, no repeats before idle\n' "$edges"
+printf 'Form: scheduler service under persistent eligibility and cursor continuity\n'
 require_terms AccessClients.form xGrant xGrants xcSlice xrTake xtCheck xtLoad xtSafe xuSafe xConsume xClients
 require_terms AccessImage.form imWhole0 ahShape alFloor alTop amMask axExact ayMask azFirstPass azSecondReject \
     auSweep abBad abEmpty abSound abComplete adSpan xGrant xGrants atTape adLive ajLive awSlotExact akEffects \
