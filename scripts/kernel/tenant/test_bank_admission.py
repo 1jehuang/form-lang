@@ -464,6 +464,33 @@ class Admission(unittest.TestCase):
         run(src, self.compiler, '--check', 'BankBurstRuns.form',
             bad='declaration bankBurstRuns failed type checking')
 
+    def test_service_join_uses_the_proved_statements(self):
+        src = self.fresh() / 'src'
+        shutil.copytree(self.src, src)
+        text = (src / 'BankTurnService.form').read_text()
+        at = text.index('(bzTurn', text.index('service V S lit'))
+        change(src / 'BankTurnService.form', text[at:], text[at:].replace('portA portB', 'portB portA', 1))
+        run(src, self.compiler, '--check', 'BankTurnService.form',
+            bad='declaration bankTurnService failed type checking')
+        # Both roots read one statement, so weakening it breaks the proof of it.
+        for goal, premise, root, law in [
+            ('BankServiceGoal.form', '    TReflexive S peer -> ', 'BankService.form', 'bankService'),
+            ('BankBurstGoal.form', '    (drop :', 'BankBurstRuns.form', 'bankBurstWorld')]:
+            with self.subTest(goal=goal):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                text = (src / goal).read_text()
+                self.assertEqual(text.count(premise), 1)
+                if law == 'bankService':
+                    text = text.replace(premise, '    ')
+                else:
+                    start = text.index(premise)
+                    text = text[:start].rstrip('\n') + text[text.index(', Z) -> Z', start):]
+                (src / goal).write_text(text)
+                run(src, self.compiler, '--check', goal)
+                run(src, self.compiler, '--check', root,
+                    bad=f'declaration {law} failed type checking')
+
     def quote(self, edits=(), symbols=None, lengths=None, *, bad=None):
         root = self.fresh()
         for name in ('BankImage', 'BankMailbox', 'BankCapacity', 'TenantTransferFlow', 'Words', 'BinNatLeaf', 'Native',

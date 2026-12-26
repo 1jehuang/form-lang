@@ -1,17 +1,7 @@
+import BankTurnGoal
 import BankServiceRotate
 
-# TWO runs of the actual final drain return the same nonzero report. The
-# runs may be cut at different finite unrollings of the poll loop. This is
-# partial correctness. It does not claim that the external polls finish.
-def bdPoll : W64 := 0x7
-def bdFailed : W64 := 0x58
 def bdBudget : W64 := 0x1388
-
-def bdCut (V S : Type1) (n : V) : TAction V S := fun (s : S) (P : V -> S -> Prop) => forall (Z : Prop), Z
-
-def BDUnroll (V S : Type1) (step : (V -> TAction V S) -> V -> TAction V S) (again : V -> TAction V S) : Prop :=
-  forall (I : (V -> TAction V S) -> Prop), I (bdCut V S) ->
-    (forall (k : V -> TAction V S), I k -> I (step k)) -> I again
 
 def BDPaired (V S : Type1) (pre : S -> S -> Prop) (post : V -> S -> S -> Prop) (k j : V -> TAction V S) : Prop :=
   forall (n : V), BSPair V S pre post (k n) (j n)
@@ -51,38 +41,6 @@ theorem bdIgnore (V S : Type1) (pre after : S -> S -> Prop) (post : V -> S -> S 
     (use : forall (w : V) (x y : S), post w x y -> P w x -> Q w y -> Z) =>
     silent s t h (fun (v : V) (x : S) => a x P) (fun (v : V) (y : S) => b y Q) l r Z
       (fun (u : V) (x : S) (v : V) (y : S) (xy : after x y) (na : a x P) (nb : b y Q) => safe x y xy P Q na nb Z use)
-
-def bdStep (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 : TLoad V S)
-    (get : V -> V -> TAction V S) (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
-    (pump status : V -> TAction V S) (sys : V -> V -> V -> V -> V -> TAction V S)
-    (state : V) (again : V -> TAction V S) (remaining : V) : TAction V S :=
-  Plan_bankDrain_again V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 (bsGet V S get) write8 write16 write32 (bsPut V S put)
-    (fun (i : V) => tThen V S (pump i)) (fun (i : V) => tThen V S (status i))
-    (fun (a b c d n : V) => tThen V S (sys a b c d n)) again state remaining
-
-def bdStart (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 : TLoad V S)
-    (get : V -> V -> TAction V S) (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
-    (pump status : V -> TAction V S) (sys : V -> V -> V -> V -> V -> TAction V S)
-    (state : V) (again : V -> TAction V S) : TAction V S :=
-  Plan_bankDrain V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 (bsGet V S get) write8 write16 write32 (bsPut V S put)
-    (fun (i : V) => tThen V S (pump i)) (fun (i : V) => tThen V S (status i))
-    (fun (a b c d n : V) => tThen V S (sys a b c d n)) again state
-
-# The drain as one action: some finite unrolling of the back edge returned.
-def bdDrain (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 : TLoad V S)
-    (get : V -> V -> TAction V S) (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
-    (pump status : V -> TAction V S) (sys : V -> V -> V -> V -> V -> TAction V S) (state : V) : TAction V S :=
-  let step := bdStep V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
-    get write8 write16 write32 put pump status sys state;
-  let start := bdStart V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
-    get write8 write16 write32 put pump status sys state;
-  fun (s : S) (P : V -> S -> Prop) => forall (Z : Prop),
-    (forall (k : V -> TAction V S), BDUnroll V S step k -> start k s P -> Z) -> Z
 
 # The lemmas below take the later actions as variables, so each plan term is
 # written once instead of being copied through every earlier step.

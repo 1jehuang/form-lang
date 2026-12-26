@@ -155,8 +155,17 @@ These theorems have premises that the build does not discharge:
   premises.
 * `bankBurstRuns` joins `bankTurnState` to the burst. Command handling then
   runs the actual turn and the same pump, so the turn is no longer a premise.
-  Seeding, both side pumps and both data requests still are. It ends at the
-  burst's inputs. `bankService` is not yet joined to it.
+  Seeding, both side pumps and both data requests still are.
+* `bankTurnService` joins the service to that turn. Its result is the
+  `bankService` certificate for the real drive loop, with exits running the
+  actual `bzTurn` and `bzPump`. It takes the burst premises at every reachable
+  armed word and owner. The KVM run, the exit fields, the clock and debug
+  requests, seeding, the side pumps and the data requests are still assumed.
+  The full proofs exceed the parser's budget in one root, so this theorem takes
+  `BankServiceSpec` and `BankBurstSpec` as hypotheses. The roots `bankService`
+  and `bankBurstWorld` prove exactly those statements, read from the same
+  pinned files. The last step, applying one to the other, is made by the gate
+  requiring all three roots, not by a single checked term.
 * The guest supervisor, host kernel, CPU, assembler and linker are trusted.
 
 ### Host syscall filter
