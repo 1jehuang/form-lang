@@ -1,0 +1,90 @@
+import Words
+
+def VtPoll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pump : (V -> R) -> R)
+    (desc : V) : R :=
+  let output := ret (lit 0x104);
+  read64 desc (lit 0x10) (fun (flags : V) =>
+    eq (band flags (lit 0x3)) (lit 0x1) output
+      (pump (fun (pending : V) => eq pending (lit 0x0) output (ret (lit 0x145)))))
+
+# Actual nonempty read transaction. A cursor action is reachable only
+# through the successful-copy continuation. No hypothesis is needed about
+# the copy or cursor actions to prove the denied path.
+def VtCheckedCopy (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (copy check : V -> V -> V -> (V -> R) -> R)
+    (dst src size zero one : V) (fault advance : R) : R :=
+  check dst size one (fun (ok : V) =>
+    eq ok zero fault (copy dst src size (fun (unused : V) => advance)))
+
+def VtDenied : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (copy check : V -> V -> V -> (V -> R) -> R)
+    (dst src size zero one : V) (fault advance : R) (P : R -> Prop),
+    (forall (k : V -> R), P (k zero) -> P (check dst size one k)) ->
+    (forall (x y : R), P x -> P (eq zero zero x y)) ->
+    P fault -> P (VtCheckedCopy V R eq copy check dst src size zero one fault advance)
+theorem VtDeniedChecked : VtDenied :=
+  fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+      (copy check : V -> V -> V -> (V -> R) -> R)
+      (dst src size zero one : V) (fault advance : R) (P : R -> Prop)
+      (deny : forall (k : V -> R), P (k zero) -> P (check dst size one k))
+      (refl : forall (x y : R), P x -> P (eq zero zero x y)) (failed : P fault) =>
+    let send := copy dst src size (fun (unused : V) => advance);
+    deny (fun (ok : V) => eq ok zero fault send) (refl fault send failed)
+
+def VtTransfer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (put : V -> (V -> R) -> R)
+    (paint pump : (V -> R) -> R)
+    (emit : V -> V -> V -> R)
+    (s desc buf count writing pos : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let used := lit 0x10;
+  let cursor := lit 0x20;
+  let cap := lit 0x1000;
+  let fail := fun (errno : V) => ret (wrap z errno);
+  let io := fail (lit 0x5);
+  let fault := fail (lit 0xe);
+  let wait := read64 desc (lit 0x10) (fun (flags : V) =>
+    eq (band flags (lit 0x800)) z (ret (lit 0xfffffffffffff000)) (fail (lit 0xb)));
+  let finish := fun (n : V) => write64 s cursor z (write64 s used z
+    (write64 s (lit 0x18) z (ret n)));
+  let available := fun (length offset : V) =>
+    let part := fun (n : V) =>
+      let endPos := plus offset n;
+      let commit := eq endPos length (finish n) (write64 s cursor endPos (ret n));
+      VtCheckedCopy V R eq copy valid buf (plus (plus s (lit 0x40)) offset) n z one fault commit;
+    let left := sat length offset;
+    lt length offset io (eq left z (finish left) (lt count left (part count) (part left)));
+  let pending := read64 s used (fun (length : V) =>
+    lt (lit 0x100) length io (read64 s cursor (available length)));
+  let input := pump (fun (ready : V) => eq ready z wait pending);
+  let admit := fun (n : V) => valid buf n z (fun (ok : V) => eq ok z fault (emit buf n z));
+  let output := lt cap count (admit cap) (admit count);
+  eq pos (lit 0xffffffffffffffff)
+    (eq count z (ret z) (eq writing z input output)) (fail (lit 0x1d))
+
+def VtEmit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (put : V -> (V -> R) -> R)
+    (paint pump : (V -> R) -> R)
+    (emit : V -> V -> V -> R)
+    (s buf count i : V) : R :=
+  let z := lit 0x0;
+  let next := plus i (lit 0x1);
+  let done := paint (fun (ok : V) => eq ok z (ret (wrap z (lit 0x5))) (ret next));
+  read8 (plus buf i) z (fun (ch : V) =>
+    put ch (fun (ignored : V) => lt next count (emit buf count next) done))

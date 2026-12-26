@@ -293,6 +293,30 @@ class LinkedBytes(unittest.TestCase):
 
         return challenge
 
+    def test_ledger_windows(self):
+        challenge = self.admitted_binder(self.proof_order('BindGroups'), [
+            'ArchFlow_bqLedger', 'ArchFlow_bqLedger_next', 'ArchFlow_bqLedger_node',
+            'ArchLaw_bqSilent'])
+        for old, new in [
+            ('if row >= stop goto bad', 'if row > stop goto bad'),
+            ('if span > 81920 goto bad', 'if span > 81960 goto bad'),
+            ('span = span % 40', 'span = span % 20'),
+        ]:
+            challenge('ArchFlow_bqLedger', ('BindGroups', old, new))
+        for old, new in [
+            ('if n >= 2048 goto bad', 'if n >= 2049 goto bad'),
+            ('if span < 40 goto bad', 'if span < 39 goto bad'),
+            ('if p < base goto bad', 'if p > base goto bad'),
+        ]:
+            challenge('ArchFlow_bqLedger_next', ('BindGroups', old, new))
+
+        edge = ('BindGroups', 'edge = base + 65490', 'edge = base + 65491')
+        challenge('ArchFlow_bqLedger_next', edge)
+        # Move only the plan comparison, leaving the quiet law's bound intact.
+        challenge('bqSilent', edge, ('BindGroupsFlow',
+                  'lt (plus at_bqList (lit 0xffd2)) in_p',
+                  'lt (plus at_bqList (lit 0xffd3)) in_p'))
+
     def test_domain_implementation(self):
         order = self.proof_order('BindDomain')
         challenge = self.admitted_binder(order, [

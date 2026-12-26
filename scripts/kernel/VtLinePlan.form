@@ -1,0 +1,121 @@
+import Words
+
+# The key stream head is shared, not consumed. Start behind its present
+# tail, with all 25 rows scheduled for their first repaint.
+def VtNew (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fill : V -> V -> V -> (V -> R) -> R)
+    (collect : (V -> R) -> R)
+    (s grid : V) : R :=
+  let z := lit 0x0;
+  let live := lit 0x28;
+  let cells := lit 0x7d0;
+  let done := ret z;
+  read64 s live (fun (started : V) => eq started z (collect (fun (tail : V) =>
+    write64 s z tail (fill (plus grid (lit 0x18)) (lit 0x20) cells (fun (i : V) =>
+      write64 grid (lit 0x10) cells (write64 s live (lit 0x1) done))))) done)
+
+# Overrun enters a discard state. Even an otherwise valid suffix must
+# not become the prefix of the next command.
+def VtAccept (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (put : V -> (V -> R) -> R)
+    (erase : V -> R)
+    (s c : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let limit := lit 0xff;
+  let len := lit 0x10;
+  let drop := lit 0x30;
+  let lf := lit 0xa;
+  let kill := lit 0x15;
+  let del := lit 0x7f;
+  let no := ret z;
+  let echo := fun (ch : V) (k : R) => put ch (fun (i : V) => k);
+  let resume := write64 s drop z (echo lf no);
+  let reject := eq c lf resume (eq c kill resume no);
+  let poison := write64 s len z (write64 s drop one reject);
+  let commit := write64 s (lit 0x18) one (ret one);
+  let show := eq c (lit 0x9) (echo (lit 0x20) no) (echo c (eq c lf commit no));
+  let input := fun (n : V) =>
+    let enqueue := write8 (plus s n) (lit 0x40) c (write64 s len (plus n one) show);
+    let clear := write64 s len z (erase n);
+    let rub := eq n z no (write64 s len (sat n one) (echo del no));
+    lt limit n poison (eq c (lit 0x4) commit (eq c del rub (eq c kill clear
+      (eq c lf enqueue (eq n limit poison enqueue)))));
+  read64 s drop (fun (discard : V) => eq discard z (read64 s len input) reject)
+
+def VtErase (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (put : V -> (V -> R) -> R)
+    (erase : V -> R)
+    (n : V) : R :=
+  eq n (lit 0x0) (ret (lit 0x0))
+    (put (lit 0x7f) (fun (i : V) => erase (sat n (lit 0x1))))
+
+# Re-index only within the 128-record physical ring. No truncation of
+# the sequence number used for comparison or publication.
+def VtSlot (V : Type1) (lit : W64 -> V) (band : V -> V -> V) (seq : V) : V :=
+  band (lit 0x7f) seq
+
+def VtSlotLaw : Prop := forall (seq : W64),
+  WSame (wAnd 0xffffffffffffff80 (VtSlot W64 (fun (n : W64) => n) wAnd seq)) 0x0
+theorem vtSmall (seq : W64) : WSame (wAnd 0xffffffffffffff80
+    (VtSlot W64 (fun (n : W64) => n) wAnd seq)) 0x0 := by rfl
+theorem VtSlotChecked : VtSlotLaw := vtSmall
+
+def VtAcquire (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (collect : (V -> R) -> R)
+    (accept : V -> V -> (V -> R) -> R)
+    (letter : V -> V -> V -> (V -> R) -> R)
+    (paint : (V -> R) -> R)
+    (scan : V -> V -> V -> R)
+    (s events : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let idle := ret z;
+  let batch := fun (tail : V) =>
+    let lose := write64 s z tail (write64 s (lit 0x8) z
+      (write64 s (lit 0x10) z (write64 s (lit 0x30) one idle)));
+    read64 s z (fun (i : V) =>
+      let left := sat tail i;
+      lt tail i lose (lt (lit 0x80) left lose (eq left z idle (scan s tail i))));
+  read64 s (lit 0x18) (fun (ready : V) => eq ready z (collect batch) (ret one))
+
+def VtScan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (collect : (V -> R) -> R)
+    (accept : V -> V -> (V -> R) -> R)
+    (letter : V -> V -> V -> (V -> R) -> R)
+    (paint : (V -> R) -> R)
+    (scan : V -> V -> V -> R)
+    (session events s tail i : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let mask := lit 0xffff;
+  let flush := paint (fun (discard : V) => read64 s (lit 0x18) ret);
+  let next := plus i one;
+  let advance := lt next tail (scan s tail next) flush;
+  let key := fun (ch : V) => eq ch z advance
+    (accept s ch (fun (done : V) => eq done z advance flush));
+  let entry := plus events (mul (VtSlot V lit band i) (lit 0x18));
+  read64 entry (lit 0x20) (fun (e : V) =>
+    let code := band (shr e (lit 0x10)) mask;
+    let down := shr e (lit 0x20);
+    write64 s z next (eq (band e mask) one (letter s code down key) advance))

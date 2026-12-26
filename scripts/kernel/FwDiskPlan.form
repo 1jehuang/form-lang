@@ -46,6 +46,50 @@ def Plan_fwMatch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     aligned m (flag (lit 0x4) z (flag (lit 0x5) one (flag (lit 0x6) z block)));
   aligned p (read64 p (lit 0x8) shape)
 
+# Branch shared by the actual handle scan and its safety proof. No other
+# transition can replace a selection or manufacture a second exemption.
+def fwChoose (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (next : V -> V -> R) (bad : R) (chosen side p kind : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let first := eq chosen z (next p side) bad;
+  let other := eq side z (next chosen one) bad;
+  eq kind z first (eq kind one other bad)
+
+# Equality branch rule on each of the three discriminants. These are
+# local elimination rules: a hit uses the compared literal and the miss
+# retains the input. Only rejection is valid without a premise on state.
+def FwUniqueLaw : Prop := forall (chosen side p kind bad : W64)
+    (eq : W64 -> W64 -> W64 -> W64 -> W64) (next : W64 -> W64 -> W64)
+    (ok : W64 -> W64 -> W64 -> W64 -> Prop),
+  (forall (key a b : W64), ok chosen side key a -> ok chosen side kind b ->
+    ok chosen side kind (eq kind key a b)) ->
+  (forall (a b : W64), ok 0x0 side 0x0 a -> ok chosen side 0x0 b ->
+    ok chosen side 0x0 (eq chosen 0x0 a b)) ->
+  (forall (a b : W64), ok chosen 0x0 0x1 a -> ok chosen side 0x1 b ->
+    ok chosen side 0x1 (eq side 0x0 a b)) ->
+  (forall (k : W64), ok chosen side k bad) ->
+  ok 0x0 side 0x0 (next p side) -> ok chosen 0x0 0x1 (next chosen 0x1) ->
+  ok chosen side kind (fwChoose W64 W64 (fun (x : W64) => x) eq next bad chosen side p kind)
+
+theorem fwUniqueChecked : FwUniqueLaw :=
+  fun (chosen side p kind bad : W64)
+    (eq : W64 -> W64 -> W64 -> W64 -> W64) (next : W64 -> W64 -> W64)
+    (ok : W64 -> W64 -> W64 -> W64 -> Prop)
+    (byKind : forall (key a b : W64), ok chosen side key a -> ok chosen side kind b ->
+      ok chosen side kind (eq kind key a b))
+    (byDisk : forall (a b : W64), ok 0x0 side 0x0 a -> ok chosen side 0x0 b ->
+      ok chosen side 0x0 (eq chosen 0x0 a b))
+    (bySide : forall (a b : W64), ok chosen 0x0 0x1 a -> ok chosen side 0x1 b ->
+      ok chosen side 0x1 (eq side 0x0 a b))
+    (reject : forall (k : W64), ok chosen side k bad)
+    (disk : ok 0x0 side 0x0 (next p side)) (aux : ok chosen 0x0 0x1 (next chosen 0x1)) =>
+    let first := eq chosen 0x0 (next p side) bad;
+    let other := eq side 0x0 (next chosen 0x1) bad;
+    byKind 0x0 first (eq kind 0x1 other bad)
+      (byDisk (next p side) bad disk (reject 0x0))
+      (byKind 0x1 other bad (bySide (next chosen 0x1) bad aux (reject 0x1)) (reject kind))
+
 def Plan_fwIdentify (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -53,7 +97,8 @@ def Plan_fwIdentify (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (eligible : V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> V -> V -> R)
+    (classify : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
     (boot ctx : V) : R :=
   let z := lit 0x0;
   let bad := ret z;
@@ -62,7 +107,7 @@ def Plan_fwIdentify (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let cap := lit 0x200;
   let length := lit 0x20;
   let begin := fun (q : V) => read64 w length (fun (n : V) => lt cap n bad
-    (eq (band n (lit 0x7)) z (scan ctx w q buf n z) bad));
+    (eq (band n (lit 0x7)) z (scan ctx w q buf n z z) bad));
   let list := fun (f q : V) => invoke f (lit 0x2) (plus w (lit 0x10)) z (plus w length) buf
     (fun (s : V) => eq s z (begin q) bad);
   let locate := fun (f q : V) => write64 w (lit 0x10) (lit 0x11d26459964e5b21)
@@ -77,8 +122,9 @@ def Plan_fwIdentify_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (eligible : V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> V -> V -> R)
-    (ctx w query buf n chosen : V) : R :=
+    (classify : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (ctx w query buf n chosen side : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let bad := ret z;
@@ -89,9 +135,9 @@ def Plan_fwIdentify_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eligible chosen (fun (m : V) => eq m z bad
       (read64 m (lit 0x18) (fun (last : V) =>
         read32 m z (publish (shl (plus last one) (lit 0x9)))))))));
-  let next := fun (p : V) => scan ctx w query (plus buf eight) (sat n eight) p;
+  let next := scan ctx w query (plus buf eight) (sat n eight);
   let select := fun (p : V) => eq p z bad (eligible p (fun (m : V) =>
-    eq m z (next chosen) (eq chosen z (next p) bad)));
+    eq m z (next chosen side) (classify ctx p m (fwChoose V R lit eq next bad chosen side p))));
   let slot := lit 0x28;
   let probe := fun (h : V) => write64 w slot z
     (invoke query h (plus w (lit 0x10)) (plus w slot) z z

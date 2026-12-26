@@ -1,0 +1,150 @@
+import Words
+
+# Failure of the body durability barrier excludes the entire announcement
+# continuation, for any post semantics preserving P on failed completion.
+def PvFence (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (post : V -> V -> V -> (V -> R) -> R) (q : V) (publish stop : R) : R :=
+  post q (lit 0x7) (lit 0x0) (fun (ack : V) => eq ack (lit 0x1) publish stop)
+
+def PvFenceLaw : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (post : V -> V -> V -> (V -> R) -> R)
+    (q failed : V) (P : R -> Prop),
+    (forall (k : V -> R), P (k failed) -> P (post q (lit 0x7) (lit 0x0) k)) ->
+    (forall (yes no : R), P no -> P (eq failed (lit 0x1) yes no)) ->
+    forall (publish stop : R), P stop -> P (PvFence V R lit eq post q publish stop)
+theorem PvFenceChecked : PvFenceLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (post : V -> V -> V -> (V -> R) -> R) (q failed : V) (P : R -> Prop)
+    (io : forall (k : V -> R), P (k failed) -> P (post q (lit 0x7) (lit 0x0) k))
+    (miss : forall (yes no : R), P no -> P (eq failed (lit 0x1) yes no))
+    (publish stop : R) (safe : P stop) =>
+    io (fun (ack : V) => eq ack (lit 0x1) publish stop) (miss publish stop safe)
+
+def PvBody (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (post : V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> V -> V -> R)
+    (send : V -> V -> V -> V -> V -> V -> V -> R)
+    (pad : V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> R)
+    (q data n slot kind : V) : R :=
+  lt n (lit 0x40) (ret (lit 0x0)) (
+  lt (lit 0x400000) n (ret (lit 0x0)) (
+  lt (lit 0x1) slot (ret (lit 0x0)) (
+  lt kind (lit 0x5) (ret (lit 0x0)) (
+  lt (lit 0x6) kind (ret (lit 0x0)) (
+  again q data n kind (plus (mul slot (lit 0x400)) (lit 0x400)) (plus q (lit 0x5000)))))))
+
+def PvPage (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (post : V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> V -> V -> R)
+    (send : V -> V -> V -> V -> V -> V -> V -> R)
+    (pad : V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> R)
+    (q data n kind page b : V) : R :=
+  lt n (lit 0x1000)
+    (eq kind (lit 0x5) (send q data n kind page b n)
+      (zero b (lit 0x1000) (fun (cleared : V) => send q data n kind page b n)))
+    (send q data n kind page b (lit 0x1000))
+
+def PvSend (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (post : V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> V -> V -> R)
+    (send : V -> V -> V -> V -> V -> V -> V -> R)
+    (pad : V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> R)
+    (q data n kind page b count : V) : R :=
+  eq kind (lit 0x5)
+    (post q kind page (fun (received : V) =>
+      eq received (lit 0x1)
+        (copy data b count (fun (copied : V) =>
+          eq count (lit 0x1000) (advance q data n kind page b count) (pad b count)))
+        (ret (lit 0x0))))
+    (copy b data count (fun (staged : V) =>
+      post q kind page (fun (written : V) =>
+        eq written (lit 0x1) (advance q data n kind page b count) (ret (lit 0x0)))))
+
+def PvPad (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (post : V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> V -> V -> R)
+    (send : V -> V -> V -> V -> V -> V -> V -> R)
+    (pad : V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> R)
+    (b count : V) : R :=
+  read8 (plus b count) (lit 0x0) (fun (octet : V) =>
+    eq octet (lit 0x0)
+      (lt (plus count (lit 0x1)) (lit 0x1000) (pad b (plus count (lit 0x1))) (ret (lit 0x1)))
+      (ret (lit 0x0)))
+
+def PvAdvance (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (post : V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> V -> V -> R)
+    (send : V -> V -> V -> V -> V -> V -> V -> R)
+    (pad : V -> V -> R)
+    (advance : V -> V -> V -> V -> V -> V -> V -> R)
+    (q data n kind page b count : V) : R :=
+  eq n count (ret (lit 0x1))
+    (again q (plus data count) (sat n count) kind (plus page (lit 0x1)) b)
+
+def PvCommit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (crc : V -> V -> (V -> R) -> R)
+    (post : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (q data n next : V) : R :=
+  eq next (lit 0x0) (ret (lit 0x0)) (
+  lt (lit 0x7fffffffffffffff) next (ret (lit 0x0)) (
+  read64 q (lit 0x40) (fun (epoch : V) =>
+    eq (plus epoch (lit 0x1)) next
+      (transfer q data n (band next (lit 0x1)) (lit 0x6) (fun (complete : V) =>
+        eq complete (lit 0x1)
+          (PvFence V R lit eq post q
+            ((fun (h : V) =>
+              zero h (lit 0x1000) (fun (cleared : V) =>
+              write64 h (lit 0x0) (lit 0x3130444145485650) (
+              write64 h (lit 0x8) next (
+              write64 h (lit 0x10) n (
+              crc data n (fun (bodySum : V) =>
+              write64 h (lit 0x18) bodySum (
+              crc h (lit 0x20) (fun (headSum : V) =>
+              write64 h (lit 0x20) headSum (
+              post q (lit 0x6) (plus (band next (lit 0x1)) (lit 0x1)) (fun (announced : V) =>
+                eq announced (lit 0x1)
+                  (post q (lit 0x7) (lit 0x0) (fun (durable : V) => ret durable))
+                  (ret (lit 0x0)))))))))))) (plus q (lit 0x5000)))
+            (ret (lit 0x0)))
+          (ret (lit 0x0))))
+      (ret (lit 0x0)))))

@@ -1,0 +1,78 @@
+import Words
+
+# The hole above the identity map may contain a 32-bit or a high BAR.
+# A visible framebuffer is disjoint if either half-open span ends first.
+def PvPort (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base bar : V) : R :=
+  let zero := lit 0x0;
+  let deny := ret zero;
+  let allow := ret (lit 0x1);
+  let endp := plus bar (lit 0x4000);
+  let screen := fun (f pitch height : V) =>
+    let limit := plus f (mul pitch height);
+    lt limit f deny (lt bar limit (lt f endp deny allow) allow);
+  let gop := read64 base (lit 0x58) (fun (f : V) =>
+    read32 base (lit 0x60) (fun (pitch : V) => read32 base (lit 0x68) (screen f pitch)));
+  let usable := read32 base zero (fun (flags : V) =>
+    eq flags (lit 0xd) allow (eq flags (lit 0x100d) gop deny));
+  let hole := lt bar (lit 0xe0000000) usable (lt bar (lit 0x100000000) deny usable);
+  eq (band bar (lit 0x3fff)) zero
+    (lt bar (lit 0xc0000000) deny (lt bar (lit 0x10000000000) hole deny)) deny
+
+# Read both identity pages in order. A different controller is skipped;
+# the designated controller without the matching namespace is an error.
+def PvAttach (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (designated : V -> (V -> R) -> R) (enable : V -> V -> (V -> R) -> R)
+    (secondary : V -> (V -> R) -> R) (submit : V -> V -> V -> (V -> R) -> R)
+    (ctx bar : V) : R :=
+  let zero := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret (lit 0x57);
+  let require := fun (next : R) (status : V) => eq status one next fail;
+  let page := plus ctx (lit 0x85000);
+  let identify := submit ctx (lit 0x7) zero (require (secondary page (require (ret one))));
+  let count := read32 page (lit 0x204) (fun (nn : V) => lt nn (lit 0x2) fail identify);
+  let inspect := designated page (fun (ours : V) => eq ours zero (ret zero) count);
+  enable ctx bar (require (submit ctx zero zero (require inspect)))
+
+# Publish the authority word last. No data queue remains from EFI.
+def pvHandoff : W64 := 0x3130564e4d524f46
+theorem pvHandoffChecked : WSame pvHandoff (wOr 0x3130564e00000000 0x4d524f46) := wSelf pvHandoff
+
+def PvOffer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (quiet : V -> (V -> R) -> R) (attach : V -> V -> (V -> R) -> R)
+    (bar : (V -> R) -> R) (command config off : V -> (V -> R) -> R)
+    (port : V -> V -> (V -> R) -> R) (base ctx : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bme := lit 0x4;
+  let pair := lit 0xd8;
+  let flag := lit 0xd0;
+  let finish := ret z;
+  let fail := ret (lit 0x57);
+  let clear := fun (out : R) => command z (fun (ignore : V) => out);
+  let stop := clear fail;
+  let found := fun (addr : V) =>
+    let publish := write64 base pair addr (write64 base flag (lit pvHandoff) finish);
+    let enabled := config bme (fun (pci : V) =>
+      eq (band pci (lit 0xffff)) (lit 0x406) publish stop);
+    let retire := fun (status : V) => off addr (fun (ok : V) =>
+      eq ok one (eq status z (clear finish) (eq status one enabled stop)) stop);
+    let begin := quiet ctx (fun (ignored : V) =>
+      command bme (fun (ignore : V) => attach ctx addr retire));
+    eq addr z finish (port base addr (fun (ok : V) => eq ok one begin fail));
+  let probe := bar found;
+  let eligible := fun (kind : V) => eq kind one probe (eq kind (lit 0x2) probe finish);
+  write64 base flag z (write64 base pair z (read64 base (lit 0xc8) eligible))

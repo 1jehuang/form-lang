@@ -1,0 +1,98 @@
+import Words
+
+# The full mode is the key. Do not erase file type, set-id or unknown high
+# bits. A caller must not infer a directory from the execute bits alone.
+def Plan_dtRights (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mode : V) : R :=
+  let plain := ret (lit 0x1);
+  let exec := ret (lit 0x3);
+  let dir := ret (lit 0x2);
+  let link := ret (lit 0x7);
+  let rest := eq mode (lit 0xa1ff) link (ret (lit 0x0));
+  let folders := eq mode (lit 0x4140) dir (eq mode (lit 0x4168) dir
+    (eq mode (lit 0x416d) dir (eq mode (lit 0x41c0) dir
+    (eq mode (lit 0x41e8) dir (eq mode (lit 0x41ed) dir rest)))));
+  let runnable := eq mode (lit 0x8140) exec (eq mode (lit 0x8168) exec
+    (eq mode (lit 0x816d) exec (eq mode (lit 0x81c0) exec
+    (eq mode (lit 0x81e8) exec (eq mode (lit 0x81ed) exec folders)))));
+  eq mode (lit 0x8100) plain (eq mode (lit 0x8120) plain
+    (eq mode (lit 0x8124) plain (eq mode (lit 0x8180) plain
+    (eq mode (lit 0x81a0) plain (eq mode (lit 0x81a4) plain runnable)))))
+
+# Specialize the checked transfer, not a second classifier. No reads,
+# stores or arithmetic occur. The branch rule is conditional: if a match
+# is valid at the compared key and the fallback is valid at the input,
+# the selected result is valid at the input. Word equality has this rule.
+def drUnused (x y : W64) : W64 := x
+def drRead (x y : W64) (k : W64 -> W64) : W64 := k y
+def drStore (x y z k : W64) : W64 := k
+def drClass (eq : W64 -> W64 -> W64 -> W64 -> W64) : W64 -> W64 :=
+  Plan_dtRights W64 W64 (fun (s : W64) => s) (fun (s : W64) => s) eq eq
+    drUnused drUnused drUnused drUnused drUnused drUnused drUnused drUnused drUnused
+    drRead drRead drRead drRead drRead drRead drStore drStore drStore drStore
+
+# A closed safety rule for every mode, including values outside the
+# list. The caller supplies evidence only for the nineteen permitted
+# associations and the universal reject result.
+def DiskRightsLaw : Prop := forall (m : W64) (choose : W64 -> W64 -> W64 -> W64 -> W64)
+    (ok : W64 -> W64 -> Prop),
+  (forall (key hit miss : W64), ok key hit -> ok m miss -> ok m (choose m key hit miss)) ->
+  ok 0x8100 0x1 -> ok 0x8120 0x1 -> ok 0x8124 0x1 ->
+  ok 0x8180 0x1 -> ok 0x81a0 0x1 -> ok 0x81a4 0x1 ->
+  ok 0x8140 0x3 -> ok 0x8168 0x3 -> ok 0x816d 0x3 ->
+  ok 0x81c0 0x3 -> ok 0x81e8 0x3 -> ok 0x81ed 0x3 ->
+  ok 0x4140 0x2 -> ok 0x4168 0x2 -> ok 0x416d 0x2 ->
+  ok 0x41c0 0x2 -> ok 0x41e8 0x2 -> ok 0x41ed 0x2 ->
+  ok 0xa1ff 0x7 -> ok m 0x0 -> ok m (drClass choose m)
+
+theorem diskRightsChecked : DiskRightsLaw :=
+  fun (m : W64) (choose : W64 -> W64 -> W64 -> W64 -> W64) (ok : W64 -> W64 -> Prop)
+    (rule : forall (key hit miss : W64), ok key hit -> ok m miss -> ok m (choose m key hit miss))
+    (p0 : ok 0x8100 0x1)     (p1 : ok 0x8120 0x1)     (p2 : ok 0x8124 0x1)
+    (p3 : ok 0x8180 0x1)     (p4 : ok 0x81a0 0x1)     (p5 : ok 0x81a4 0x1)
+    (p6 : ok 0x8140 0x3)     (p7 : ok 0x8168 0x3)     (p8 : ok 0x816d 0x3)
+    (p9 : ok 0x81c0 0x3)     (p10 : ok 0x81e8 0x3)     (p11 : ok 0x81ed 0x3)
+    (p12 : ok 0x4140 0x2)     (p13 : ok 0x4168 0x2)     (p14 : ok 0x416d 0x2)
+    (p15 : ok 0x41c0 0x2)     (p16 : ok 0x41e8 0x2)     (p17 : ok 0x41ed 0x2)
+    (p18 : ok 0xa1ff 0x7) (bad : ok m 0x0) =>
+    let v18 := choose m 0xa1ff 0x7 0x0;
+    let h18 := rule 0xa1ff 0x7 0x0 p18 bad;
+    let v17 := choose m 0x41ed 0x2 v18;
+    let h17 := rule 0x41ed 0x2 v18 p17 h18;
+    let v16 := choose m 0x41e8 0x2 v17;
+    let h16 := rule 0x41e8 0x2 v17 p16 h17;
+    let v15 := choose m 0x41c0 0x2 v16;
+    let h15 := rule 0x41c0 0x2 v16 p15 h16;
+    let v14 := choose m 0x416d 0x2 v15;
+    let h14 := rule 0x416d 0x2 v15 p14 h15;
+    let v13 := choose m 0x4168 0x2 v14;
+    let h13 := rule 0x4168 0x2 v14 p13 h14;
+    let v12 := choose m 0x4140 0x2 v13;
+    let h12 := rule 0x4140 0x2 v13 p12 h13;
+    let v11 := choose m 0x81ed 0x3 v12;
+    let h11 := rule 0x81ed 0x3 v12 p11 h12;
+    let v10 := choose m 0x81e8 0x3 v11;
+    let h10 := rule 0x81e8 0x3 v11 p10 h11;
+    let v9 := choose m 0x81c0 0x3 v10;
+    let h9 := rule 0x81c0 0x3 v10 p9 h10;
+    let v8 := choose m 0x816d 0x3 v9;
+    let h8 := rule 0x816d 0x3 v9 p8 h9;
+    let v7 := choose m 0x8168 0x3 v8;
+    let h7 := rule 0x8168 0x3 v8 p7 h8;
+    let v6 := choose m 0x8140 0x3 v7;
+    let h6 := rule 0x8140 0x3 v7 p6 h7;
+    let v5 := choose m 0x81a4 0x1 v6;
+    let h5 := rule 0x81a4 0x1 v6 p5 h6;
+    let v4 := choose m 0x81a0 0x1 v5;
+    let h4 := rule 0x81a0 0x1 v5 p4 h5;
+    let v3 := choose m 0x8180 0x1 v4;
+    let h3 := rule 0x8180 0x1 v4 p3 h4;
+    let v2 := choose m 0x8124 0x1 v3;
+    let h2 := rule 0x8124 0x1 v3 p2 h3;
+    let v1 := choose m 0x8120 0x1 v2;
+    let h1 := rule 0x8120 0x1 v2 p1 h2;
+    rule 0x8100 0x1 v1 p0 h1

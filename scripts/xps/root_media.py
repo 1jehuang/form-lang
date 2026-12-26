@@ -1,4 +1,6 @@
 """A fresh Btrfs system tree, never a mounted disk or a copy of a live root."""
+from contextlib import contextmanager
+import os
 from dataclasses import dataclass
 from hashlib import file_digest, sha256
 from pathlib import Path
@@ -37,7 +39,9 @@ def expected(files):
     if not isinstance(files, dict) or any(name in files for name in ('/init', '/initrd', '/not-selected')):
         raise ValueError('expected direct /sbin/init root')
     for name, obj in files.items():
-        if obj is None or type(obj) is bytes:
+        if type(name) is not str:
+            raise ValueError("expected direct tree string path")
+        if obj is None or type(obj) in (bytes, linux_control.Mode):
             continue
         if type(obj) is not linux_control.Link or ALIASES.get(name) != obj.target:
             raise ValueError('unreviewed directory alias')
@@ -114,6 +118,60 @@ def prepare_default(work, files):
     return _prepare(work, files, siblings=False)
 
 
+@contextmanager
+def _directory_fd(parent, name):
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def _source_tree(tree, files):
+    """Fresh private @ only, after expected() has validated the whole tree."""
+    children = {b'': {}}
+    for path in files:
+        parent = b''
+        for part in path.encode()[1:].split(b'/'):
+            child = parent + b'/' + part
+            children.setdefault(parent, {})[part] = child
+            parent = child
+
+    created = set()
+
+    def populate(fd, path, restore=False):
+        for name, child in sorted(children.get(path, {}).items()):
+            data, permissions = linux_control._entry(files.get(child.decode()))
+            if data is None:
+                if not restore:
+                    os.mkdir(name, dir_fd=fd)
+                    created.add(child)
+                elif child not in created:
+                    continue
+                with _directory_fd(fd, name) as sub:
+                    if restore:
+                        os.fchmod(sub, 0o755)
+                    populate(sub, child, restore)
+                    if not restore:
+                        os.fchmod(sub, permissions)
+            elif not restore:
+                if isinstance(data, linux_control.Link):
+                    os.symlink(data.target, name, dir_fd=fd)
+                else:
+                    with open(name, 'xb', opener=lambda n, flags: os.open(n, flags, dir_fd=fd)) as out:
+                        out.write(data)
+                        os.fchmod(out.fileno(), permissions)
+
+    with _directory_fd(None, tree) as root:
+        os.fchmod(root, 0o755)
+        try:
+            populate(root, b'')
+            yield
+        finally:
+            populate(root, b'', restore=True)
+
+
 def _prepare(work, files, *, siblings, length=volume.ROOT_BYTES):
     """Build once for both controls. work is an exclusive temporary directory."""
     if length not in (volume.ROOT_BYTES, system_bytes()):
@@ -136,27 +194,6 @@ def _prepare(work, files, *, siblings, length=volume.ROOT_BYTES):
             sibling.mkdir()
             with (sibling / marker).open('xb') as out:
                 out.write(content)
-    paths = {tree}
-    for name, data in sorted(files.items()):
-        # expected() already validated every component and parent relationship.
-        p = tree / name[1:]
-        (p if data is None else p.parent).mkdir(parents=True, exist_ok=True)
-        while p != tree:
-            paths.add(p)
-            p = p.parent
-    for p in sorted(paths):
-        data = None if p == tree else files.get('/' + str(p.relative_to(tree)))
-        if data is None:
-            p.chmod(0o755)
-        elif type(data) is bytes:
-            with p.open('xb') as out:
-                out.write(data)
-            p.chmod(0o755 if data.startswith((b'\x7fELF', b'#!')) else 0o644)
-    # No host path is subsequently opened or chmod'ed through a link.
-    # _member has ruled out any link/file parent of another tree entry.
-    for name, data in files.items():
-        if isinstance(data, linux_control.Link):
-            (tree / name[1:]).symlink_to(data.target)
     image = work / 'root.btrfs'
     with image.open('xb') as out:
         out.truncate(length)
@@ -164,9 +201,10 @@ def _prepare(work, files, *, siblings, length=volume.ROOT_BYTES):
             raise ValueError('expected sparse filesystem image')
     # Only the mkfs child has a private user namespace. Map its own UID and
     # GID to zero on the guest tree, with no host privileges or chown.
-    run(work, 'unshare', '--user', '--map-root-user', '--', 'mkfs.btrfs', '-q', '-K', '-n', '16384', '-s', '4096',
-        '-m', 'dup', '-d', 'single', '--csum', 'crc32c', '--rootdir', 'root',
-        *subvols, '--compress', 'zstd:3', 'root.btrfs')
+    with _source_tree(tree, files):
+        run(work, 'unshare', '--user', '--map-root-user', '--', 'mkfs.btrfs', '-q', '-K', '-n', '16384', '-s', '4096',
+            '-m', 'dup', '-d', 'single', '--csum', 'crc32c', '--rootdir', 'root',
+            *subvols, '--compress', 'zstd:3', 'root.btrfs')
     if image.stat().st_size != length:
         raise ValueError('unexpected filesystem size')
     with volume._regular(image, 'rb') as src:

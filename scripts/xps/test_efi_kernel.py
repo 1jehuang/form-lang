@@ -45,7 +45,7 @@ class Loader(unittest.TestCase):
         cls.loader = efi.loader(cls.root, cls.work)
 
     def test_work(self):
-        self.assertEqual(len(efi.MODULES), 40)
+        self.assertEqual(len(efi.MODULES), 41)
         parts = [(self.work / 'checked' / (module + '.s')).read_bytes() for module in efi.MODULES]
         report = (self.work / 'boot.work').read_bytes()
         efi._work('EfiProfile', parts, report)
@@ -230,6 +230,26 @@ class Loader(unittest.TestCase):
             ('FwDisk', 'fwRead', 'if fn != id goto bad', 'if fn == id goto bad'),
             ('FwDisk', 'fwIdentify_scan', 'store64 ctx x 16', 'store64 ctx x 8'),
             ('FwDisk', 'fwMatch', '0x7ffffffffffff', '0x8000000000000'),
+            ('FwDisk', 'fwSide', 'x != 32767 goto ordinary', 'x != 32766 goto ordinary'),
+            ('FwDisk', 'fwSide', 'call efiInvoke fn p id 0 4096 page', 'call efiInvoke fn p id 1 4096 page'),
+            ('FwDisk', 'fwSide', 'if x != m goto bad', 'if x == m goto bad'),
+            ('FwDisk', 'fwSide', 'x != 32767 goto bad', 'x != 32766 goto bad'),
+            ('FwDisk', 'fwSide', 'if x != id goto bad', 'if x == id goto bad'),
+            ('FwDisk', 'fwSide', '0x3130544f4f525650', '0x3130544f4f525651'),
+            ('FwDisk', 'fwSide', '0x1000000 goto ordinary', '0x2000000 goto ordinary'),
+            ('FwDisk', 'fwSide', '4096 goto ordinary', '8192 goto ordinary'),
+            ('FwDisk', 'fwSide', '0x400000 goto ordinary', '0x410000 goto ordinary'),
+            ('FwDisk', 'fwSide', 'x != 1 goto ordinary', 'x != 2 goto ordinary'),
+            ('FwDisk', 'fwSide', 'gptZero x 4056', 'gptZero x 4055'),
+            ('FwDisk', 'fwSide', 'ordinary:\nreturn 0', 'ordinary:\nreturn 1'),
+            ('FwDisk', 'fwSide', 'bad:\nreturn 2', 'bad:\nreturn 0'),
+            ('FwDisk', 'fwIdentify', 'side = 0', 'side = 1'),
+            ('FwDisk', 'fwIdentify_scan', 'x = call fwSide ctx p m', 'x = call fwSide ctx p p'),
+            ('FwDisk', 'fwIdentify_scan', 'if x == 0 goto disk', 'if x != 0 goto disk'),
+            ('FwDisk', 'fwIdentify_scan', 'if x != 1 goto bad\nif side', 'if x != 2 goto bad\nif side'),
+            ('FwDisk', 'fwIdentify_scan', 'if side != 0 goto bad', 'if side == 0 goto bad'),
+            ('FwDisk', 'fwIdentify_scan', 'side = 1', 'side = 0'),
+            ('FwDisk', 'fwIdentify_scan', 'if chosen != 0 goto bad', 'if chosen == 0 goto bad'),
             ('RootGpt', 'gptSelect_scan', '0xe47d47d8693d798e', '0xe47d47d8693d798f'),
             ('RootGpt', 'gptSelect_scan', 'if key == 0 goto next', 'if key != 0 goto next'),
             ('RootGpt', 'gptSelect_scan', 'call gptEqual u key 16', 'call gptEqual u key 8'),
@@ -278,9 +298,36 @@ class Loader(unittest.TestCase):
             ('DiskNode', 'dtLink', 'expected = stored + 21', 'expected = stored + 20'),
             ('DiskNode', 'dtLink', 'efiCopy dst src size', 'efiCopy dst src stored'),
             ('DiskNode', 'dtText_loop', 'tail:\nif x != 0 goto bad', 'tail:\nif x == 0 goto bad'),
-            ('DiskNames', 'dtType', 'if tag != 7 goto bad', 'if tag != 1 goto bad'),
-            ('DiskOrder', 'dtoValid', 'if m != 0xa1ff goto bad', 'if m == 0xa1ff goto bad'),
-            ('DiskPack', 'dtMode', 'if mode != 0x81ed goto bad', 'if mode == 0x81ed goto bad'),
+            ('DiskNames', 'dtRights', '0x81a4', '0x81b6'),
+            ('DiskNames', 'dtRights', '0x81ed', '0x89ed'),
+            ('DiskNames', 'dtRights', '0x41ed', '0x41ff'),
+            ('DiskNames', 'dtRights', '0xa1ff', '0xa1fe'),
+            ('DiskNames', 'dtType', 'kind == 0', 'kind == 1'),
+            ('DiskNames', 'dtType', 'kind != tag', 'kind == tag'),
+            ('DiskNames', 'dtType', 'tag != 1', 'tag != 7'),
+            ('DiskNames', 'dtValid', '0x2e2e', '0x2e2f'),
+            ('DiskNames', 'dtValid', 'dtUtf p n', 'dtUtf p 1'),
+            ('DiskNames', 'dtUtf', '255 < n', '256 < n'),
+            ('DiskNames', 'dtUtf_scan', 'x < 194', 'x < 192'),
+            ('DiskNames', 'dtUtf_scan', 'lo = 160', 'lo = 128'),
+            ('DiskNames', 'dtUtf_scan', 'lo = 144', 'lo = 128'),
+            ('DiskNames', 'dtUtf_scan', 'hi = 159', 'hi = 191'),
+            ('DiskNames', 'dtUtf_scan', 'hi = 143', 'hi = 191'),
+            ('DiskNames', 'dtUtf_scan', '244 < x', '245 < x'),
+            ('DiskNames', 'dtUtf_scan', 'need != 0', 'need == 0'),
+            ('DiskNames', 'dtUtf_scan', 'x == 47', 'x == 48'),
+            ('DiskOrder', 'dtoValid', 'm != 7', 'm == 7'),
+            ('DiskOrder', 'dtoPath_loop', 'mode != 2 goto bad', 'mode != 1 goto bad'),
+            ('DiskOrder', 'dtoAppend_loop', 'mode != 2 goto test', 'mode != 1 goto test'),
+            ('DiskNode', 'dtNode', 'x == 2 goto reserve', 'x == 1 goto reserve'),
+            ('DiskNode', 'dtNode', 'mode != 0x41ed', 'mode != 0x41ff'),
+            ('DiskNode', 'dtData', 'call dtRights x', 'call dtRights id'),
+            ('DiskPack', 'dtMode', '0x2123', '0x2124'),
+            ('DiskPack', 'dtMode', '0x464c457f', '0x464c457e'),
+            ('DiskPack', 'dtMode', 'rights != 3', 'rights != 1'),
+            ('DiskPack', 'dtMode', 'n == 0 goto directory', 'n != 0 goto directory'),
+            ('DiskNames', 'dtRights', 'goto link\nreturn 0', 'goto link\nreturn 1'),
+            ('DiskPack', 'dtMode', 'plain:\nif rights != 1', 'plain:\nif rights != 3'),
             ('DiskNames', 'dtRef', 'if idx < 2 goto bad', 'if idx < 1 goto bad'),
             ('DiskNames', 'dtPeer', 'dtEqual src dst len', 'dtEqual src src len'),
             ('DiskNode', 'dtReserve', 'store64 row 0 56', 'store64 row 1 56'),
@@ -368,6 +415,37 @@ class Loader(unittest.TestCase):
             ('EfiRamdisk', 'efiRamdisk', 'if x != len goto bad', 'if x > len goto bad'),
             ('RootBoot', 'rootLoad', 'if source == 1 goto verify', 'if source == 2 goto verify'),
             ('RootBoot', 'rootLoad', 'if source < 78 goto protocol', 'if source < 77 goto protocol'),
+            ('NvQueue', 'nvEncode', 'kind == 6 goto extent', 'kind == 5 goto extent'),
+            ('NvQueue', 'nvEncode', 'kind == 7 goto secondary', 'kind == 6 goto secondary'),
+            ('NvQueue', 'nvEncode', 'store32 p 2 4', 'store32 p 1 4'),
+            ('NvQueue', 'nvSubmit', 'kind > 7', 'kind > 6'),
+            ('NvQueue', 'nvSubmit', 'kind == 7 goto start', 'kind == 6 goto start'),
+            ('NvQueue', 'nvDesignated', '0x1b36', '0x1b37'),
+            ('NvQueue', 'nvDesignated', '0x2d4743544d524f46', '0x2d4743544d524f47'),
+            ('NvQueue', 'nvDesignated', '0x302d454d554c4f56', '0x302d454d554c4f57'),
+            ('NvQueue', 'nvDesignated', '0x31303030', '0x31303031'),
+            ('NvQueue', 'nvSecondary', 'count != 32768', 'count != 32767'),
+            ('NvQueue', 'nvSecondary', 'n != count', 'n == count'),
+            ('NvQueue', 'nvSecondary', 'fmt >= 16', 'fmt > 16'),
+            ('NvQueue', 'nvSecondary', 'fmt > n', 'fmt < n'),
+            ('NvQueue', 'nvSecondary', 'load16 slot 128', 'load16 slot 129'),
+            ('NvQueue', 'nvSecondary', 'n != 9', 'n != 12'),
+            ('RootBoot', 'nvPort', 'bar & 16383', 'bar & 8191'),
+            ('RootBoot', 'nvPort', 'bar + 16384', 'bar + 8192'),
+            ('RootBoot', 'nvPort', 'if f < x goto bad', 'if f > x goto bad'),
+            ('RootBoot', 'nvAttach', 'ok < 2 goto bad', 'ok < 1 goto bad'),
+            ('RootBoot', 'nvAttach', 'nvSubmit ctx 7 0', 'nvSubmit ctx 1 0'),
+            ('RootBoot', 'nvAttach', 'ok == 0 goto ordinary', 'ok != 0 goto ordinary'),
+            ('RootBoot', 'nvAttach', 'return 87', 'return 0'),
+            ('RootBoot', 'nvOffer', 'x != 2 goto done', 'x != 3 goto done'),
+            ('RootBoot', 'nvOffer', 'state != 1 goto bad', 'state == 1 goto bad'),
+            ('RootBoot', 'nvOffer', '0x406 goto bad', '0x402 goto bad'),
+            ('RootBoot', 'nvOffer', 'store64 base bar 216', 'store64 base ctx 216'),
+            ('RootBoot', 'nvOffer', 'x = call nvOff bar', 'store64 base bar 216\nx = call nvOff bar'),
+            ('RootBoot', 'nvOffer', 'invalid:\nreturn 87', 'invalid:\nreturn 86'),
+            ('RootBoot', 'rootExpand', 'return 76', 'return 77'),
+            ('RootBoot', 'rootExpand', 'return 77', 'return 76'),
+            ('RootBoot', 'rootLoad', 'if ok != 0 goto reject', 'if ok == 0 goto reject'),
             ('NvQueue', 'nvEncode', 'store32 p 2 0', 'store32 p 1 0'),
             ('NvQueue', 'nvEncode', 'store32 p 7 48', 'store32 p 8 48'),
             ('NvQueue', 'nvWait_poll', 'call efiFail 73', 'call efiFail 74'),
@@ -460,6 +538,48 @@ class Loader(unittest.TestCase):
             ('ZFrame', 'zFinish', 'if x != want goto bad', 'if x == want goto bad'),
             ('ZFrame', 'zFrame_next', 'if bit == 0 goto next', 'if bit == 1 goto next'),
         ]
+        self.reject_flows(cases)
+
+    def test_catalog_flows(self):
+        self.reject_flows([
+            ('BtCatalog', 'bxAdd', '8191 < used', '8192 < used'),
+            ('BtCatalog', 'bxAdd', 'btSame temp y', 'btSame temp temp'),
+            ('BtCatalog', 'bxAdd', 'y = total - sum', 'y = total - x'),
+            ('BtCatalog', 'bxAdd', 'dest = ctx + 0x8300000', 'dest = ctx + 0x8300040'),
+            ('BtCatalog', 'bxAdd', 'btFollowing dest', 'btFollowing temp'),
+            ('BtCatalog', 'bxLeaf', '155 < count', '156 < count'),
+            ('BtCatalog', 'bxLeaf', 'store64 st x 24', 'store64 st x 16'),
+            ('BtCatalog', 'bxLeaf_scan', 'offset < floor', 'offset > floor'),
+            ('BtCatalog', 'bxLeaf_scan', 'call bxAdd ctx key payload n', 'call bxAdd ctx key payload offset'),
+            ('BtCatalog', 'bxFind', '8192 < count', '8193 < count'),
+            ('BtCatalog', 'bxFind_search', 'slot + 0x8300000', 'slot + 0x8300040'),
+            ('BtCatalog', 'bxFind_search', 'off < x goto hit', 'off > x goto hit'),
+            ('BtCatalog', 'bxFind_search', 'btTranslate slot off size', 'btTranslate slot off kind'),
+            ('BtCatalog', 'bxSeal', '8192 < used', '8193 < used'),
+            ('BtCatalog', 'bxSeal', 'seen != 7', 'seen != 3'),
+            ('BtCatalog', 'bxSeal', 'charged != declared', 'charged == declared'),
+            ('BtCatalog', 'bxSeal', 'store64 ctx used 2176', 'store64 ctx used 2168'),
+            ('BtCatalog', 'bxIndex', 'level != 1', 'level != 2'),
+            ('BtCatalog', 'bxIndex', '493 < count', '494 < count'),
+            ('BtCatalog', 'bxIndex', 'cursor = ctx + 0x8390000', 'cursor = ctx + 0x8380000'),
+            ('BtCatalog', 'bxIndex', 'count * 33', 'count * 32'),
+            ('BtCatalog', 'bxIndex', 'bfCopy cursor first n', 'bfCopy first cursor n'),
+            ('BtCatalog', 'bxIndex_scan', 'epoch < gen', 'epoch > gen'),
+            ('BtCatalog', 'bxIndex_scan', 'btNode ctx addr gen 0 3', 'btNode ctx addr epoch 0 3'),
+            ('BtCatalog', 'bxIndex_scan', 'bfOrder cursor first', 'bfOrder cursor cursor'),
+            ('BtCatalog', 'bxIndex_scan', 'cursor + 33', 'cursor + 32'),
+            ('BtMap', 'btSuper', 'if x == 0 goto capacity', 'if x != 0 goto capacity'),
+            ('BtMap', 'btSuper', '16384 goto bad\nx = ctx', '4096 goto bad\nx = ctx'),
+            ('BtMap', 'btLookup', '32 < left', '33 < left'),
+            ('BtMap', 'btLookup', 'tag = ctx + 0x87000', 'tag = ctx + 0x87008'),
+            ('BtMap', 'btLookup', 'tag != 16384', 'tag != 4096'),
+            ('BtMap', 'btLookup', 'bxFind ctx off size kind left', 'bxFind ctx off size kind tag'),
+            ('BtMap', 'btOpen', 'store64 ctx 0 2176', 'store64 ctx 1 2176'),
+            ('BtMap', 'btOpen', 'depth = load8 s 199', 'depth = load8 s 198'),
+            ('BtMap', 'btOpen', 'bxIndex ctx node depth', 'bxIndex ctx node 0'),
+        ])
+
+    def reject_flows(self, cases):
         for name, claim, old, new in cases:
             with self.subTest(claim=claim, old=old), tempfile.TemporaryDirectory(dir=self.work) as tmp:
                 d = Path(tmp)
@@ -507,6 +627,23 @@ class Loader(unittest.TestCase):
              ('read8 ptr z (fun (v : V) => eq v z', 'read8 ptr z (fun (v : V) => eq v one')),
         ))
 
+    def test_unique_boot_disk(self):
+        # Even coordinated and re-pinned changes may neither forget an
+        # exemption nor erase the newly selected boot medium.
+        self.coordinated('FwDisk', 'FwDiskPlan', (
+            ('fwUniqueChecked', ('side = 1', 'side = 0'),
+             ('(next chosen one) bad;', '(next chosen z) bad;')),
+            ('fwUniqueChecked', ('chosen = p', 'chosen = 0'),
+             ('eq chosen z (next p side) bad;', 'eq chosen z (next z side) bad;')),
+        ))
+
+    def test_rights_certificate(self):
+        # Source and plan both misclassify 0755 as non-executable.
+        self.coordinated('DiskNames', 'DiskRightsPlan', (
+            ('diskRightsChecked', ('0x81ed goto runnable', '0x81ed goto plain'),
+             ('(lit 0x81ed) exec folders', '(lit 0x81ed) plain folders')),
+        ))
+
     def test_mirror_certificates(self):
         # Both descriptions silently discard C when all three are valid.
         self.coordinated('BtMap', 'BtBallot', (
@@ -514,6 +651,16 @@ class Loader(unittest.TestCase):
         ))
         self.coordinated('DiskTree', 'DiskLayout', (
             ('diskLayoutChecked', None, ('dlFirstRow : W64 := 0x20000', 'dlFirstRow : W64 := 0x21000')),
+        ))
+
+    def test_catalog_certificates(self):
+        self.coordinated('BtCatalog', 'BtIndexPlan', (
+            ('bxSealChecked', ('8192 < used', '8193 < used'),
+             ('lt (lit 0x2000) n deny', 'lt (lit 0x2001) n deny')),
+        ))
+        self.coordinated('DiskTree', 'DiskBounds', (
+            ('dlChunkSaved', None, ('dlChunkSaved : DlAdd 0x83a1000 0x3f8d',
+                                    'dlChunkSaved : DlAdd 0x83a1000 0x3f8e')),
         ))
 
     def coordinated(self, module, model, cases):
@@ -550,9 +697,11 @@ class Loader(unittest.TestCase):
                 self.assertFalse((d / 'test.s').exists())
 
     def test_frames(self):
-        self.assertEqual(efi_guest.ROOT_ERRORS[78 - 65:], (
+        self.assertEqual(efi_guest.ROOT_ERRORS[76 - 65:], (
+            'Zstandard frame', 'expanded digest',
             'direct root options', 'firmware disk', 'root PARTUUID', 'disk Btrfs',
-            'disk subvolume', 'disk inode or data', 'disk directory', 'disk archive', 'root UUID'))
+            'disk subvolume', 'disk inode or data', 'disk directory', 'disk archive', 'root UUID',
+            'persistent namespace'))
         for result, name in enumerate(efi_guest.ROOT_ERRORS, 65):
             with self.assertRaisesRegex(ValueError, 'Form root rejected: ' + name):
                 efi_guest.decode(bytes([result]), 2 * result + 1)

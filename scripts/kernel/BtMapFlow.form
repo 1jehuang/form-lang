@@ -89,13 +89,17 @@ def Plan_btSuper (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     read64 s (lit 0x70) (fun (total : V) => read64 ctx z (fun (bytes : V) =>
       lt bytes total no (eq (band total (lit 0xfff)) z (read64 s (lit 0x78) (fun (used : V) =>
         lt total used no (publish size total))) no)));
+  let shape := fun (size : V) =>
+    let direct := read64 (plus ctx (lit 0x87000)) z (fun (fw : V) => eq fw z no (capacity size));
+    read8 s (lit 0xc7) (fun (lvl : V) => eq lvl z (capacity size)
+      (eq lvl one (eq size (lit 0x4000) direct no) no));
   let system := fun (k : R) => read32 s (lit 0xa0) (fun (n : V) =>
     eq n (lit 0x61) k (eq n (lit 0x81) k no));
   let format := fun (size : V) =>
     field read32 (lit 0x98) size (field read32 (lit 0x9c) page (system
       (field read64 (lit 0x80) (lit 0x6) (read64 s (lit 0xbc) (fun (flags : V) =>
         write64 ctx (lit 0x888) flags (eq (band flags (lit 0xfffffffffffffc8c)) z
-          (field read16 (lit 0xc4) z (field read8 (lit 0xc7) z (capacity size))) no))))));
+          (field read16 (lit 0xc4) z (shape size)) no))))));
   let extent := read32 s (lit 0x94) (fun (size : V) =>
     eq size page (format size) (eq size (lit 0x4000) (format size) no));
   checksum s page (fun (ok : V) => eq ok one
@@ -129,10 +133,16 @@ def Plan_btLookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (translate : V -> V -> V -> (V -> R) -> R)
+    (find : V -> V -> V -> V -> V -> (V -> R) -> R)
     (scan : V -> V -> V -> V -> V -> R)
     (ctx off size kind : V) : R :=
   read64 ctx (lit 0x880) (fun (count : V) =>
-    lt (lit 0x20) count (ret (lit 0x0)) (scan off size kind (plus ctx (lit 0x10040)) count))
+    let z := lit 0x0;
+    let no := ret z;
+    let seek := find ctx off size kind count (fun (p : V) => ret p);
+    let wide := read64 (plus ctx (lit 0x87000)) z (fun (fw : V) => eq fw z no
+      (read64 ctx (lit 0x38) (fun (n : V) => eq n (lit 0x4000) seek no)));
+    lt (lit 0x20) count wide (scan off size kind (plus ctx (lit 0x10040)) count))
 
 def Plan_btLookup_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -140,6 +150,7 @@ def Plan_btLookup_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (translate : V -> V -> V -> (V -> R) -> R)
+    (find : V -> V -> V -> V -> V -> (V -> R) -> R)
     (scan : V -> V -> V -> V -> V -> R)
     (off size kind slot left : V) : R :=
   let z := lit 0x0;
@@ -478,9 +489,9 @@ def Plan_btOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (chunk : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (leaf : V -> V -> (V -> R) -> R)
     (node : V -> V -> V -> V -> V -> (V -> R) -> R)
     (select : V -> (V -> R) -> R)
+    (index : V -> V -> V -> (V -> R) -> R)
     (ctx : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
@@ -491,17 +502,17 @@ def Plan_btOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let root := read64 ctx (lit 0x20) (fun (pc : V) => read64 ctx (lit 0x28) (fun (seq : V) =>
       read64 ctx (lit 0x30) (fun (lvl : V) => node ctx pc seq lvl one
         (fun (p : V) => eq p z no (ret one)))));
-    let directory := fun (addr : V) => eq addr z no
+    let directory := fun (depth addr : V) => eq addr z no
       (read64 addr (lit 0x40) (fun (u : V) => write64 ctx (lit 0x60) u
         (read64 addr (lit 0x48) (fun (v : V) => write64 ctx (lit 0x68) v
-          (eq (bor u v) z no (leaf ctx addr (fun (ok : V) => eq ok one root no)))))));
+          (eq (bor u v) z no (index ctx addr depth (fun (ok : V) => eq ok one root no)))))));
     let system := read64 base (lit 0x58) (fun (pc : V) => read64 base (lit 0xa4) (fun (seq : V) =>
-      node ctx pc seq z (lit 0x3) directory));
+      read8 base (lit 0xc7) (fun (depth : V) => node ctx pc seq depth (lit 0x3) (directory depth))));
     let open := read32 base (lit 0xa0) (fun (len : V) =>
       chunk ctx key (plus key (lit 0x11)) (sat len (lit 0x11)) boot
         (fun (kind : V) => eq kind (lit 0x2) system no));
     eq base z no open;
-  write64 ctx (lit 0x60) z (write64 ctx (lit 0x68) z (select ctx use))
+  write64 ctx (lit 0x880) z (write64 ctx (lit 0x60) z (write64 ctx (lit 0x68) z (select ctx use)))
 
 # Record offsets within the 4 KiB map page at context + 0x10000.
 layout BtBody at 0 where

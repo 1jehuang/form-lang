@@ -1,0 +1,84 @@
+import Words
+
+# A nonzero tag cannot fall back to the monitor. Even a corrupt tag
+# selects the error path rather than a second, less specific transport.
+def pvSelect (V R : Type1) (eq : V -> V -> R -> R -> R) (tag zero auth : V)
+    (legacy active fail : R) : R :=
+  eq tag zero legacy (eq tag auth active fail)
+
+def PvNoFallback : Prop := forall (tag : W64) (eq : W64 -> W64 -> W64 -> W64 -> W64)
+    (nonzero : forall (x y : W64), WSame (eq tag 0x0 x y) y)
+    (legacy active fail : W64),
+    WSame (pvSelect W64 W64 eq tag 0x0 0x3130564e4d524f46 legacy active fail)
+      (eq tag 0x3130564e4d524f46 active fail)
+
+theorem PvRouteChecked : PvNoFallback :=
+  fun (tag : W64) (eq : W64 -> W64 -> W64 -> W64 -> W64)
+    (nonzero : forall (x y : W64), WSame (eq tag 0x0 x y) y)
+    (legacy active fail : W64) => nonzero legacy (eq tag 0x3130564e4d524f46 active fail)
+
+def PvRoute (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (monitor channel : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (open : V -> (V -> R) -> R) (arena op a b n buf : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret (lit 0xfffffffffffffffb);
+  let old := monitor op a b n buf ret;
+  let handoff := fun (line : V) =>
+    let info := sat line (lit 0x400);
+    let boot := eq a z (eq n z (eq buf z (open info ret) bad) bad) bad;
+    let other := channel (plus info (lit 0x40000)) op a n buf ret;
+    let use := eq b z (eq op one boot other) bad;
+    let source := read64 info (lit 0xc8) (fun (kind : V) =>
+      lt kind one bad (lt (lit 0x2) kind bad use));
+    let tag := fun (word : V) => pvSelect V R eq word z (lit 0x3130564e4d524f46) old source bad;
+    eq line z old (read64 info (lit 0xd0) tag);
+  read64 arena (lit 0x80) handoff
+
+# Nonzero lengths mean data. New snapshots begin empty; every addition
+# starts at the previous end. Only a completed commit advances the epoch.
+def PvChannel (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (commit : V -> V -> V -> V -> (V -> R) -> R)
+    (q op off n buf : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let limit := lit 0x400000;
+  let epoch := lit 0x40;
+  let size := lit 0x48;
+  let staging := lit 0x50;
+  let endp := lit 0x58;
+  let ok := ret z;
+  let fail := ret (lit 0xfffffffffffffffb);
+  let same := fun (go : R) (pos : V) => eq pos off go fail;
+  let active := fun (go : R) (state : V) => eq state one (read64 q endp (same go)) fail;
+  let issue := fun (data : V) =>
+    let snapshot := fun (old : V) =>
+      let next := plus old one;
+      let done := write64 q epoch next (write64 q size off (write64 q staging z ok));
+      commit q data off next (fun (rc : V) => eq rc one done fail);
+    let seal := read64 q staging (active (read64 q epoch snapshot));
+    let start := write64 q endp z (write64 q staging one ok);
+    let begin := eq op (lit 0x3) (eq off z start fail) fail;
+    let control := eq buf z (eq op (lit 0x5) seal begin) fail;
+    let at := plus data off;
+    let transfer := fun (state : V) =>
+      let take := copy buf at n (fun (ignored : V) => ret n);
+      let bounds := fun (total : V) => lt limit total fail
+        (lt total off fail (lt (sat total off) n fail take));
+      let get := eq state z (read64 q size bounds) fail;
+      let put := copy at buf n (fun (ignored : V) => write64 q endp (plus off n) (ret n));
+      let send := active (lt (sat limit off) n fail put) state;
+      eq op (lit 0x2) get (eq op (lit 0x4) send fail);
+    let move := eq buf z fail (read64 q staging transfer);
+    let apply := eq n z control move;
+    eq data z fail (lt limit off fail (lt (lit 0x4000) n fail apply));
+  read64 q (lit 0x28) (fun (poison : V) => eq poison z (read64 q (lit 0x38) issue) fail)

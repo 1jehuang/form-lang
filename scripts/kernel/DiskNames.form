@@ -1,4 +1,6 @@
 import DiskNamesPlan
+import DiskRightsPlan
+import DiskUtfPlan
 system implements EfiProfile
 
 # Strict order from dtNode. The insertion point stays in [lo,hi].
@@ -47,13 +49,62 @@ single:
 x = load8 p 0
 if x == 46 goto bad
 scan:
+x = call dtUtf p n
+return x
+bad:
+return 0
+end
+
+# One byte per iteration. need counts outstanding continuation bytes.
+# lo and hi constrain only the next continuation, then reset to 80..BF.
+proc dtUtf p n
+local need lo hi x
+if n == 0 goto bad
+if 255 < n goto bad
+need = 0
+lo = 128
+hi = 191
+scan:
+if n == 0 goto finish
 x = load8 p 0
-if x < 32 goto bad
-if 126 < x goto bad
-if x == 47 goto bad
 p = p + 1
 n = n - 1
-if n != 0 goto scan
+if need == 0 goto lead
+if x < lo goto bad
+if hi < x goto bad
+need = need - 1
+lo = 128
+hi = 191
+goto scan
+lead:
+if x < 32 goto bad
+if x == 47 goto bad
+if x < 127 goto scan
+if x < 194 goto bad
+need = 1
+if x == 194 goto high
+if x < 224 goto scan
+need = 2
+if x == 224 goto high
+if x == 237 goto surrogate
+if x < 240 goto scan
+need = 3
+if x == 240 goto four
+if x < 244 goto scan
+if 244 < x goto bad
+hi = 143
+goto scan
+high:
+lo = 160
+goto scan
+surrogate:
+hi = 159
+goto scan
+four:
+lo = 144
+goto scan
+finish:
+if need != 0 goto bad
 return 1
 bad:
 return 0
@@ -130,19 +181,50 @@ done:
 return crc
 end
 
-proc dtType mode tag
-if mode == 0xa1ff goto link
+# Only the explicitly admitted, complete inode modes. Accept private as
+# well as world-readable content. Reject all other bits, including set-id.
+# 1 regular, 3 executable regular, 2 directory, 7 symbolic link, 0 invalid.
+proc dtRights mode
+if mode == 0x8100 goto plain
+if mode == 0x8120 goto plain
+if mode == 0x8124 goto plain
+if mode == 0x8180 goto plain
+if mode == 0x81a0 goto plain
+if mode == 0x81a4 goto plain
+if mode == 0x8140 goto runnable
+if mode == 0x8168 goto runnable
+if mode == 0x816d goto runnable
+if mode == 0x81c0 goto runnable
+if mode == 0x81e8 goto runnable
+if mode == 0x81ed goto runnable
+if mode == 0x4140 goto dir
+if mode == 0x4168 goto dir
+if mode == 0x416d goto dir
+if mode == 0x41c0 goto dir
+if mode == 0x41e8 goto dir
 if mode == 0x41ed goto dir
-if mode == 0x81ed goto file
-if mode != 0x81a4 goto bad
+if mode == 0xa1ff goto link
+return 0
+plain:
+return 1
+runnable:
+return 3
+dir:
+return 2
+link:
+return 7
+end
+
+# The directory's file type is 1 for either class of regular inode.
+proc dtType mode tag
+local kind
+kind = call dtRights mode
+if kind == 0 goto bad
+if kind == 3 goto file
+if kind != tag goto bad
+return 1
 file:
 if tag != 1 goto bad
-return 1
-dir:
-if tag != 2 goto bad
-return 1
-link:
-if tag != 7 goto bad
 return 1
 bad:
 return 0

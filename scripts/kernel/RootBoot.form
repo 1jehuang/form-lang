@@ -1,4 +1,5 @@
 import RootPlan
+import PvOfferPlan
 system implements EfiProfile
 # The carrier was authenticated before this call. Zero decoded length is
 # the uncompressed format. Otherwise the temporary output is entirely
@@ -42,6 +43,99 @@ frame:
 return 76
 mismatch:
 return 77
+end
+
+# Only the synthetic 00:05.0 controller may offer a separate volume, and
+# only after a verified firmware handoff. Reject partial overlap with the
+# GOP. The private aperture is 16 KiB; only the first two pages are used.
+proc nvPort base bar
+local x f span
+x = bar & 16383
+if x != 0 goto bad
+if bar < 0xc0000000 goto bad
+if bar >= 0x10000000000 goto bad
+if bar < 0xe0000000 goto memory
+if bar < 0x100000000 goto bad
+memory:
+x = load32 base
+if x == 13 goto good
+if x != 4109 goto bad
+f = load64 base 88
+span = load32 base 96
+x = load32 base 104
+span = span * x
+x = f + span
+if x < f goto bad
+if bar >= x goto good
+x = bar + 16384
+if f < x goto bad
+good:
+return 1
+bad:
+return 0
+end
+
+# Identify is admin-only. Before reusing the single response page, check
+# the exact 20-byte opt-in serial and namespace count. This is a fixture
+# convention, not authentication of a controller. No media write in EFI.
+proc nvAttach ctx bar
+local data ok
+ok = call nvEnable ctx bar
+if ok != 1 goto bad
+ok = call nvSubmit ctx 0 0
+if ok != 1 goto bad
+data = ctx + 0x85000
+ok = call nvDesignated data
+if ok == 0 goto ordinary
+ok = load32 data 516
+if ok < 2 goto bad
+ok = call nvSubmit ctx 7 0
+if ok != 1 goto bad
+ok = call nvSecondary data
+if ok != 1 goto bad
+return 1
+ordinary:
+return 0
+bad:
+return 87
+end
+
+# Recycle the digest workspace after its last use. No active queue can
+# cross the ownership change. The supervisor allocates entirely new rings.
+# Failed, absent and unrequested offers cannot publish an address pair.
+proc nvOffer base ctx
+local x bar state
+store64 base 0 208
+store64 base 0 216
+x = load64 base 200
+if x == 1 goto probe
+if x != 2 goto done
+probe:
+bar = call nvBar
+if bar == 0 goto done
+x = call nvPort base bar
+if x != 1 goto invalid
+call efiQuiet ctx
+call nvCommand 4
+state = call nvAttach ctx bar
+x = call nvOff bar
+if x != 1 goto bad
+if state == 0 goto disable
+if state != 1 goto bad
+x = call nvConfig 4
+x = x & 65535
+if x != 0x406 goto bad
+store64 base bar 216
+store64 base 0x3130564e4d524f46 208
+return 0
+disable:
+call nvCommand 0
+done:
+return 0
+bad:
+call nvCommand 0
+invalid:
+return 87
 end
 
 # No firmware services after ExitBootServices. The RAM disk delivered by
@@ -88,6 +182,9 @@ expected = base + 128
 ok = call rootMatch ctx module n expected
 if ok != 1 goto digest
 ok = call rootExpand base ctx module n
+if ok != 0 goto reject
+ok = call nvOffer base ctx
+reject:
 return ok
 device:
 return 65

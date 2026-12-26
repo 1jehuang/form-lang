@@ -11,7 +11,8 @@ LOADER = "/lib64/ld-linux-x86-64.so.2"
 # DT_NEEDED alone misses the executable for starting services and dlopen
 # dependencies used by PID 1 to create its first API mounts.
 ROOTS = (SYSTEMD, PRIVATE + "/systemd-executor", "/bin/sh", "/usr/bin/echo", "/usr/bin/cat",
-         "/usr/bin/sleep", "/usr/bin/id", "/usr/bin/uname", "/usr/bin/systemctl", "/usr/lib/libmount.so.1",
+         "/usr/bin/sleep", "/usr/bin/sync", "/usr/bin/stat", "/usr/bin/id", "/usr/bin/uname",
+         "/usr/bin/systemctl", "/usr/lib/libmount.so.1",
          "/usr/lib/libcap.so.2", "/usr/lib/libseccomp.so.2", "/usr/lib/libkmod.so.2")
 MAX_FILES = 96
 MAX_BYTES = 64 << 20
@@ -62,9 +63,9 @@ def _dependencies(metadata):
         yield directory + "/" + _name(name)
 
 
-def files() -> dict[str, bytes]:
+def _files(roots) -> dict[str, bytes]:
     result = {}
-    pending = dict.fromkeys(ROOTS)
+    pending = dict.fromkeys(roots)
     remaining = MAX_BYTES
     while pending:
         guest, _ = pending.popitem()
@@ -81,3 +82,12 @@ def files() -> dict[str, bytes]:
             if dep not in result:
                 pending[dep] = None
     return result
+
+
+def files() -> dict[str, bytes]:
+    return _files(ROOTS)
+
+
+def allocation_files() -> dict[str, bytes]:
+    return _files(("/bin/sh", "/usr/bin/mount", "/usr/bin/umount", "/usr/bin/fallocate",
+                   "/usr/bin/stat", "/usr/bin/sleep"))

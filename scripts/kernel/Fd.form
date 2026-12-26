@@ -141,6 +141,7 @@ if kind == 16 goto udpClose
 # Keyboard or fb0 cursor is not an event object.
 if kind == 28 goto done
 if kind == 29 goto done
+if kind == 30 goto done
 if kind == 27 goto done
 if kind == 26 goto done
 if kind == 17 goto done
@@ -475,9 +476,13 @@ if count <= limit goto single
 count = limit
 single:
 # Keep device selection in this frame even under asynchronous I/O.
+if kind == 30 goto terminal
 if kind == 27 goto keyboard
 if kind == 26 goto pixels
 result = call fdTransfer desc buf count writing pos
+return result
+terminal:
+result = call vtIO desc buf count writing pos
 return result
 keyboard:
 result = call keyIO desc buf count pos
@@ -525,10 +530,20 @@ if tmp >= count goto part
 count = tmp
 part:
 tmp = load64 desc 24
+if tmp == 30 goto terminalVec
 if tmp == 27 goto keyVec
 if tmp == 26 goto frameVec
 result = call fdTransfer desc base count writing pos
 goto progress
+terminalVec:
+result = call vtIO desc base count writing pos
+# A terminal readv may return short after one nonempty iovec. Never
+# wait for a second line. Empty entries and writes advance normally.
+if writing != 0 goto progress
+if count == 0 goto progress
+if result >= FD_SIGN goto failed
+total = total + result
+return total
 keyVec:
 result = call keyIO desc base count pos
 goto progress
@@ -844,6 +859,7 @@ closefile:
 call fdAssign num 0 0
 return 0
 syncfile:
+if kind == 30 goto invalid
 if kind == 27 goto invalid
 if kind == 26 goto invalid
 if kind == 23 goto invalid
@@ -854,6 +870,7 @@ if node == 0 goto invalid
 result = call volumeSync
 return result
 truncate:
+if kind == 30 goto invalid
 if kind == 27 goto invalid
 if kind == 26 goto invalid
 if kind == 23 goto invalid
@@ -876,6 +893,7 @@ seek:
 # fb0 has a canonical zero-size node and an ordinary cursor.
 if kind == 28 goto pipe
 if kind == 29 goto pipe
+if kind == 30 goto pipe
 if kind == 27 goto pipe
 if kind == 26 goto fileSeek
 if kind == 22 goto procSeek
@@ -925,6 +943,7 @@ if b == 0x5450 goto closeOnExec
 if b == 0x5451 goto closeOnExec
 if kind == 28 goto notty
 if kind == 29 goto notty
+if kind == 30 goto terminal
 if kind == 27 goto keyboard
 if kind == 26 goto framebuffer
 if b == 0x80086601 goto inodeFlags
@@ -963,6 +982,9 @@ tmp = call userOk c 4 1
 if tmp == 0 goto fault
 store32 c result
 return 0
+terminal:
+result = call vtInfo b c
+return result
 keyboard:
 result = call keyInfo b c
 return result

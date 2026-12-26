@@ -13,16 +13,16 @@ import sys
 import tempfile
 
 if __package__:
-    from . import arch_userspace, boot_volume, efi_guest, efi_kernel, guest_build, linux_control, root_media, scanout
+    from . import arch_userspace, boot_volume, chunk_fixture, chunk_linux, console_line, efi_guest, efi_kernel, guest_build, linux_control, root_media, root_probe, scanout
 else:
-    import arch_userspace, boot_volume, efi_guest, efi_kernel, guest_build, linux_control, root_media, scanout
+    import arch_userspace, boot_volume, chunk_fixture, chunk_linux, console_line, efi_guest, efi_kernel, guest_build, linux_control, root_media, root_probe, scanout
 
 # The guest comparison is not an installability verdict. These limits hold
 # even if all paired workloads agree, and even if measurement fails early.
 BOUNDARY = dict(physical_boot=False, drop_in=False, drop_in_blockers=[
     'EFI entry requires the QEMU TCG CPUID signature',
-    'disk root imports a bounded read-only tree; guest writes do not persist',
-    'the supervisor lacks the physical laptop driver stack and persistent storage',
+    'disk root imports a bounded read-only tree; root writes do not persist',
+    'the supervisor lacks the physical laptop driver stack and native persistent root storage',
 ])
 
 KEYS = ('pid uid opath_sys mount_proc mount_sysfs mount_tmpfs mount_cgroup2 self_status mounts '
@@ -330,6 +330,7 @@ def system_tree(files, challenge):
         tree[name] = linux_control.Link(to)
     tree['/dev'] = None
     tree['/etc/form-root'] = _challenge(challenge) + b'\n'
+    probe = root_probe.install(tree, _challenge(challenge))
     # Exercise the actual multi-leaf tree and sorted newc output with more
     # records than fit in the old linear index or the two-MiB zero prefix.
     prefix = '/usr/share/form-control/'
@@ -348,7 +349,7 @@ IFS= read -r marker < /etc/form-root || exit 1
 IFS= read -r disk_first < /usr/share/form-control/00/0000 || exit 1
 IFS= read -r disk_last < /usr/share/form-control/31/1023 || exit 1
 [ "$disk_first" = item-0000 ] && [ "$disk_last" = item-1023 ] || exit 1
-IFS=' ' read -r before idle_time < /proc/uptime || exit 1
+''' + probe + br'''IFS=' ' read -r before idle_time < /proc/uptime || exit 1
 /usr/bin/sleep 31 || exit 1
 late=$(/usr/bin/systemctl --system --no-pager --no-ask-password show --property=ActiveState "$peer") || exit 1
 [ "$late" = ActiveState=inactive ] || exit 1
@@ -400,6 +401,8 @@ def live_service(data, challenge, *, fsid=None):
     """Require a fresh second manager exchange beyond the archive tick limit."""
     if not isinstance(data, bytes) or not service(data, challenge=challenge, fsid=fsid):
         raise ValueError('inconsistent direct-root service receipt')
+    if not root_probe.check(data, _challenge(challenge)):
+        raise ValueError('missing or ambiguous file metadata receipt')
     clean = re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', data).replace(b'\r', b'')
     match = _LIVE.search(data)
     if (not match or clean.count(b'FORM LIVE') != 1 or match[4] != _challenge(challenge) or
@@ -443,15 +446,51 @@ def check_display(work, linux, loader, flat, initrd, archive, bar=0x80000000):
     return result, failures
 
 
+def check_terminal(work, linux, loader, flat, files):
+    # Exact same real service and root bytes on both sides. Choose the line
+    # only after sealing the archive. Use the relocated aperture, not the
+    # direct-map shortcut, and keep the serial channel output-only.
+    files = {**files, '/etc/form-control.sh': console_line.COMMAND}
+    initrd, archive = carrier('terminal', files, work)
+    bar = 0xc0000000
+    keys = console_line.Prompt()
+    reference, baseline = linux_control.boot_display(
+        linux, initrd, work, expanded=archive, keys=keys, expected_bar=bar)
+    expected = keys.receipt(normalize(reference))
+    if baseline['injected'] != expected or baseline['bar'] != bar:
+        raise RuntimeError('Linux terminal control failed')
+    code, output, err, log, screen = efi_guest.boot_display(
+        work, loader, flat, initrd, expanded=archive, keys=keys, expected_bar=bar)
+    failures = []
+    try:
+        actual = keys.receipt(normalize(output + err))
+    except ValueError as exc:
+        actual = None
+        failures.append(f'terminal: {exc}')
+    if ({k: screen[k] for k in ('width', 'height', 'bar', 'injected')} != baseline or
+            screen.get('pixels') != 256000 or not re.fullmatch('[0-9a-f]{64}', screen.get('text_sha256', ''))):
+        failures.append('terminal: input, image or geometry mismatch')
+    if code != 124 or log != b'Form Kernel: x86_64\nForm Kernel: tick limit\n':
+        failures.append('terminal: initrd job did not expire at the tick limit')
+    result = dict(cmdline=boot_volume.DISPLAY_CMDLINE, initrd_sha256=efi_kernel.digest(initrd),
+                  linux=expected, linux_scanout=baseline, form=actual,
+                  form_scanout=screen, form_exit=code)
+    if failures:
+        result['guest_tail'] = normalize(output + err + log)[-768:].decode(errors='replace')
+    return result, failures
+
+
 def check_root(work, linux, loader, flat, files):
     # Identical Btrfs bytes and fresh @ challenge in five private GPTs.
     # The no-initrd Linux control uses PARTUUID and built-in virtio-blk.
     # Test FSID lookup separately on Form, not as a Linux comparison.
     d = work / 'disk-root'
-    d.mkdir()
+    d.mkdir(mode=0o700)
     challenge = os.urandom(16).hex()
     records = system_tree(files, challenge)
-    tree = root_media.prepare_system(d, records)
+    tree = chunk_linux.allocate(d, records)
+    with boot_volume._regular(tree.partition, 'rb') as source:
+        leaves, chunks, charged = chunk_fixture.inspect(source)
     control = linux_control.boot_root(linux, d, tree)
     baseline = live_service(control, challenge)
     first, count, disk_bytes, _, _ = boot_volume._layout(direct=True)
@@ -459,6 +498,7 @@ def check_root(work, linux, loader, flat, files):
                   esp_sectors=count, root_lba=first + count,
                   filesystem_bytes=tree.partition.stat().st_size,
                   filesystem_sparse_sha256=tree.digest, input_paths=len(records),
+                  chunk_leaves=leaves, chunks=chunks, device_bytes_used=charged,
                   tree_sha256=efi_kernel.digest(tree.archive),
                   tree_bytes=len(tree.archive), initrd=False, cmdline=boot_volume.ROOT_OPTIONS,
                   linux_virtio=True, linux_live=baseline, form_root='immutable disk snapshot with volatile VFS')
@@ -485,19 +525,25 @@ def check_root(work, linux, loader, flat, files):
     return result, failures
 
 
-def _inputs(work, pkg):
-    root = pkg.parents[1]
+def _images(work, pkg):
     (work / 'loader').mkdir()
-    loader = efi_kernel.loader(root, work / 'loader')
-    flat = efi_kernel.supervisor(pkg)
-    cases = {}
-    for name, (build, dirs, parse, _) in PROBES.items():
-        stage = work / name
-        stage.mkdir()
-        files = {'/init': build(root, stage), **dict.fromkeys(dirs)}
-        if name == 'routes':
-            files['/mnt-id'] = b'base'
-        cases[name] = (files, parse)
+    loader = efi_kernel.loader(pkg.parents[1], work / 'loader')
+    return loader, efi_kernel.supervisor(pkg)
+
+
+def _observer(work, pkg, name):
+    build, dirs, parse, _ = PROBES[name]
+    stage = work / name
+    stage.mkdir()
+    files = {'/init': build(pkg.parents[1], stage), **dict.fromkeys(dirs)}
+    if name == 'routes':
+        files['/mnt-id'] = b'base'
+    return files, parse
+
+
+def _inputs(work, pkg):
+    loader, flat = _images(work, pkg)
+    cases = {name: _observer(work, pkg, name) for name in PROBES}
     arch = arch_userspace.files()
     cases['arch'] = ({'/init': ARCH_INIT, **arch}, shell)
     cases['links'] = (link_files(arch), links)
@@ -570,6 +616,8 @@ def check(work, pkg):
             for label, bar in (('display', 0x80000000), ('display_high', 0xc0000000)):
                 results[label], errors = check_display(work, linux, loader, flat, initrd, archive, bar)
                 failures.extend(f'{label}: {error}' for error in errors)
+    results['terminal'], errors = check_terminal(work, linux, loader, flat, cases['systemd'][0])
+    failures.extend(errors)
     results['disk_root'], errors = check_root(work, linux, loader, flat, cases['systemd'][0])
     failures.extend(errors)
     for path in images:

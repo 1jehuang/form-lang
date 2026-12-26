@@ -57,6 +57,7 @@ def Plan_dtNode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (complete : V -> V -> (V -> R) -> R)
     (reserve : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (rights : V -> (V -> R) -> R)
     (h s inode p n : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
@@ -72,8 +73,9 @@ def Plan_dtNode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let link := read64 p (lit 0x10) (fun (size : V) => eq size z no
       (lt (lit 0xfff) size no (read64 p (lit 0x18) (fun (bytes : V) =>
         eq bytes (plus size one) (commit size) no))));
-    let regular := eq mode (lit 0x81ed) file (eq mode (lit 0x81a4) file no);
-    eq mode dir (commit z) (eq mode (lit 0xa1ff) link regular);
+    rights mode (fun (kind : V) =>
+      let regular := eq kind (lit 0x3) file (eq kind one file no);
+      eq kind (lit 0x2) (commit z) (eq kind (lit 0x7) link regular));
   let next := fun (mode row : V) =>
     let start := allocate mode;
     let ordered := eq row z start (read64 row z (fun (prev : V) => lt prev inode start no));
@@ -139,14 +141,15 @@ def Plan_dtData (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (extent : V -> V -> V -> V -> (V -> R) -> R)
     (link : V -> V -> V -> V -> (V -> R) -> R)
+    (rights : V -> (V -> R) -> R)
     (h s inode off p n : V) : R :=
   let z := lit 0x0;
   let no := ret z;
   let transfer := extent s off p n (fun (ok : V) => ret ok);
-  let regular := fun (mode : V) => eq mode (lit 0xa1ff)
-    (link s off p n (fun (ok : V) => ret ok))
-    (eq mode (lit 0x81ed) transfer (eq mode (lit 0x81a4) transfer no));
+  let dispatch := fun (mode : V) => rights mode (fun (kind : V) =>
+    eq kind (lit 0x7) (link s off p n (fun (ok : V) => ret ok))
+      (eq kind (lit 0x3) transfer (eq kind (lit 0x1) transfer no)));
   read64 h (lit 0x20) (fun (row : V) => eq row z no
     (read64 row z (fun (actual : V) => eq actual inode
       (read64 row (lit 0x38) (fun (flags : V) => eq flags (lit 0x1)
-        (read64 row (lit 0x20) regular) no)) no)))
+        (read64 row (lit 0x20) dispatch) no)) no)))

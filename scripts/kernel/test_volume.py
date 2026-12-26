@@ -27,33 +27,105 @@ class VolumeProofs(unittest.TestCase):
     _assert_repinned_rejected = test_machine.FormApplications._assert_repinned_rejected
     _check_flows = test_machine.FormApplications._check_flows
 
+    @classmethod
+    def setUpClass(cls):
+        cls.healthy_outputs = {}
+        cls.addClassCleanup(cls.healthy_outputs.clear)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
         self.addCleanup(tmp.cleanup)
         self.cwd = Path(tmp.name)
 
-    def test_guards(self):
+    def test_transport_guards(self):
         self._check_flows('Volume', [
             (b'volumeBytes_send', b'if rc != part', b'if rc == part'),
             (b'volumePath_scan', b'if len > 255', b'if len > 256'),
             (b'volumeShape', b'kind != 0xa000', b'kind != 0x2000'),
+            (b'vdEncode', b'flush:\nstore32 p 2 4', b'flush:\nstore32 p 1 4'),
+            (b'vdEncode', b'if page == 0', b'if page != 0'),
+            (b'vdEncode', b'store32 p 2 4\nstore64 p ptr 24', b'store32 p 1 4\nstore64 p ptr 24'),
+            (b'vdEncode', b'store32 p 0x40000007 48', b'store32 p 7 48'),
+            (b'vdWait', b'0x20000000', b'0x10000000'),
+            (b'vdWait_poll', b'if tag == phase', b'if tag != phase'),
+            (b'vdWait_poll', b'left - 1', b'left - 2'),
+            (b'vdWait_poll', b'if left == 0 goto bad', b'if left == 0 goto poll'),
+            (b'vdWait_poll', b'left & 0x3fff', b'left & 0x1fff'),
+            (b'vdWait_poll', b'if tag != 0 goto poll', b'if tag == 0 goto poll'),
+            (b'vdWait_poll', b'sample -% start', b'sample - start'),
+            (b'vdWait_poll', b'elapsed < 0x100000000', b'elapsed <= 0x100000000'),
+            (b'vdWait_poll', b'call kFlush\nv = load32 entry 8', b'v = load32 entry 8\ncall kFlush'),
+            (b'vdWait_poll', b'if v != dw', b'if v == dw'),
+            (b'vdWait_poll', b'if v != phase', b'if v == phase'),
+            (b'vdPost', b'if ok != 0', b'if ok == 0'),
+            (b'vdPost_start', b'if slot > 15', b'if slot > 16'),
+            (b'vdPost_start', b'if phase > 1', b'if phase > 2'),
+            (b'vdPost_start', b'phase = phase ^ 1', b'phase = phase ^ 0'),
+            (b'vdPost', b'store64 q 1 40', b'store64 q 0 40'),
+            (b'vdStart', b'x = load32 bar 20\nx = x & 1', b'x = load32 bar 20\nx = x & 2'),
         ])
+
+    def test_wait_survives_replanning(self):
+        # Change only the executable plan, not the independent PvTransfer law.
+        for source, replacement, plan, changed in [
+            ('left & 0x3fff', 'left & 0x1fff',
+             'band remaining (lit 0x3fff)', 'band remaining (lit 0x1fff)'),
+            ('sample -% start', 'sample - start',
+             '=> lt (wrap sample start)', '=> lt (sat sample start)'),
+        ]:
+            with self.subTest(source=source):
+                baseline = self._valid_frame('Volume')
+                for file, old, new in [('Volume', source, replacement),
+                                       ('PvQueuePlan', plan, changed)]:
+                    path = self.cwd / (file + '.form')
+                    raw = path.read_bytes()
+                    self.assertEqual(raw.count(old.encode()), 1)
+                    path.write_bytes(raw.replace(old.encode(), new.encode()))
+                self._assert_repinned_rejected(baseline, b'PvTransfer')
+
+    def test_guards(self):
         self._check_flows('VolumeRead', [
             (b'volumeRestore_again', b'if size > left', b'if size < left'),
             (b'volumeRestore_again', b'if off != total', b'if off == total'),
             (b'volumeInstall_alloc', b'if ok != size', b'if ok == size'),
             (b'volumeTree_again', b'if ok == 0', b'if ok != 0'),
             (b'volumeMount', b'store64 s first 40', b'store64 s first 32'),
+            (b'vdCrc_bitLoop', b'0x82f63b78', b'0x82f63b79'),
+            (b'vdReserved', b'n = 507', b'n = 506'),
+            (b'vdAnchor', b'if x != 16777216', b'if x != 16777215'),
+            (b'vdHeader', b'if x != slot', b'if x == slot'),
+            (b'vdHeader', b'if x < 64', b'if x < 63'),
+            (b'vdHeader', b'call vdCrc p 32', b'call vdCrc p 24'),
+            (b'vdNewest', b'if b != x', b'if b == x'),
+            (b'vdFrame', b'if t > 0x10000000000', b'if t >= 0x10000000000'),
+            (b'vdFrame', b't = bar + 16384\nif f < t', b't = bar + 16384\nif f > t'),
+            (b'vdSlot', b'if x != 3', b'if x != 7'),
+            (b'vdMap', b'if bar >= 0x10000000000', b'if bar > 0x10000000000'),
+            (b'vdMap', b'q = info + 0x40000', b'q = info + 0x41000'),
+            (b'vdMap', b'bits = bar | 0x800000000000001b', b'bits = bar | 0x8000000000000013'),
+            (b'vdOpen', b'if actual != crc', b'if actual == crc'),
         ])
         self._check_flows('VolumeWrite', [
             (b'volumeRow_send', b'67108752 - off', b'67108864 - off'),
             (b'volumeSync_again', b'if path == 0', b'if path != 0'),
+            (b'vdTransfer', b'page = slot * 1024', b'page = slot * 512'),
+            (b'vdTransfer_pad', b'if ok != 0', b'if ok == 0'),
+            (b'vdCommit', b'if ok != next', b'if ok == next'),
+            (b'vdCommit', b'ok = call vdPost q 7 0\nif ok != 1 goto bad\nb = q + 20480', b'ok = call vdPost q 5 0\nif ok != 1 goto bad\nb = q + 20480'),
+            (b'vdCommit', b'ok = call vdPost q 7 0\nreturn ok', b'ok = call vdPost q 5 0\nreturn ok'),
+            (b'devVolume', b'if flag != 0x3130564e4d524f46 goto bad', b'if flag != 0x3130564e4d524f46 goto legacy'),
+            (b'vdChannel', b'if x != off goto bad\nroom = 4194304 - off', b'if x == off goto bad\nroom = 4194304 - off'),
+            (b'vdChannel', b'store64 q 0 88', b'store64 q 1 88'),
+            (b'vdChannel', b'if x != off goto bad\nx = load64 q 64', b'if x == off goto bad\nx = load64 q 64'),
+            (b'vdChannel', b'store64 q x 64', b'store64 q x 72'),
+            (b'vdChannel', b'store64 q off 72', b'store64 q off 88'),
+            (b'vdChannel', b'store64 q 0 80', b'store64 q 1 80'),
         ])
 
     def test_commit_and_scope_survive_replanning(self):
         for law, source, replacement, plan, changed in [
-            ('VolumeCommitChecked', 'call devIO 5 off', 'call devIO 4 off',
-             'cdevIO (lit 0x5)', 'cdevIO (lit 0x4)'),
+            ('VolumeCommitChecked', 'call devVolume 5 off', 'call devVolume 4 off',
+             'cdevVolume (lit 0x5)', 'cdevVolume (lit 0x4)'),
             ('VolumeScopeChecked', 'call nsInside root path', 'call nsInside path root',
              'cnsInside root path17', 'cnsInside path17 root'),
         ]:

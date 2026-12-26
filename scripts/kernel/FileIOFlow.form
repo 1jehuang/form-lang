@@ -34,6 +34,7 @@ def PFT (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (desc buf count writing pos : V) : R :=
   read64 desc (lit 0x18) (fun (kind : V) =>
     let failure := fun (errno : W64) => ret (wrap (lit 0x0) (lit errno));
+    eq kind (lit 0x1e) (failure 0x9) (
     eq kind (lit 0x1d) (failure 0x9) (
     eq kind (lit 0x1c)
       (lt pos (lit 0x8000000000000000) (failure 0x1d)
@@ -52,7 +53,7 @@ def PFT (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (lt kind (lit 0x5)
           (eq kind (lit 0x1) unseekable (eq kind (lit 0x2) unseekable (beginIO pos)))
           unseekable)))
-        (read64 desc (lit 0x8) beginIO)))))))))
+        (read64 desc (lit 0x8) beginIO))))))))))
 
 # Special endpoints dispatch even for empty requests. Append selects EOF before clipping.
 # fdTransfer / start
@@ -280,6 +281,7 @@ def P_fdIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (keyIO : V -> V -> V -> V -> (V -> R) -> R)
     (packet : V -> V -> V -> V -> V -> (V -> R) -> R)
     (valid : V -> V -> V -> (V -> R) -> R)
+    (terminal : V -> V -> V -> V -> V -> (V -> R) -> R)
     (jbounds : V -> V -> V -> V -> V -> V -> R)
     (jdispatch : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jcheck : V -> V -> V -> V -> V -> V -> R)
@@ -306,6 +308,7 @@ def P_fdIO_bounds (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (keyIO : V -> V -> V -> V -> (V -> R) -> R)
     (packet : V -> V -> V -> V -> V -> (V -> R) -> R)
     (valid : V -> V -> V -> (V -> R) -> R)
+    (terminal : V -> V -> V -> V -> V -> (V -> R) -> R)
     (jbounds : V -> V -> V -> V -> V -> V -> R)
     (jdispatch : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jcheck : V -> V -> V -> V -> V -> V -> R)
@@ -330,6 +333,7 @@ def P_fdIO_dispatch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (keyIO : V -> V -> V -> V -> (V -> R) -> R)
     (packet : V -> V -> V -> V -> V -> (V -> R) -> R)
     (valid : V -> V -> V -> (V -> R) -> R)
+    (terminal : V -> V -> V -> V -> V -> (V -> R) -> R)
     (jbounds : V -> V -> V -> V -> V -> V -> R)
     (jdispatch : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jcheck : V -> V -> V -> V -> V -> V -> R)
@@ -341,9 +345,10 @@ def P_fdIO_dispatch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let invalid := ret (wrap z (lit 0x16));
   let finish := fun (answer : V) => ret answer;
   let scalar := fun (offset : V) =>
-    let single := fun (n : V) => eq kind (lit 0x1b) (keyIO desc buf n offset finish)
+    let single := fun (n : V) => eq kind (lit 0x1e) (terminal desc buf n writing offset finish)
+      (eq kind (lit 0x1b) (keyIO desc buf n offset finish)
       (eq kind (lit 0x1a)
-      (fbIO desc buf n writing offset finish) (transfer desc buf n writing offset finish));
+      (fbIO desc buf n writing offset finish) (transfer desc buf n writing offset finish)));
     lt count sign (lt limit count (single limit) (single count)) invalid;
   let positioned := lt pos sign (scalar pos) invalid;
   let bytes := mul count (lit 0x10);
@@ -371,6 +376,7 @@ def P_fdIO_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (keyIO : V -> V -> V -> V -> (V -> R) -> R)
     (packet : V -> V -> V -> V -> V -> (V -> R) -> R)
     (valid : V -> V -> V -> (V -> R) -> R)
+    (terminal : V -> V -> V -> V -> V -> (V -> R) -> R)
     (jbounds : V -> V -> V -> V -> V -> V -> R)
     (jdispatch : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jcheck : V -> V -> V -> V -> V -> V -> R)
@@ -396,6 +402,7 @@ def P_fdIO_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (keyIO : V -> V -> V -> V -> (V -> R) -> R)
     (packet : V -> V -> V -> V -> V -> (V -> R) -> R)
     (valid : V -> V -> V -> (V -> R) -> R)
+    (terminal : V -> V -> V -> V -> V -> (V -> R) -> R)
     (jbounds : V -> V -> V -> V -> V -> V -> R)
     (jdispatch : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jcheck : V -> V -> V -> V -> V -> V -> R)
@@ -414,9 +421,14 @@ def P_fdIO_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
           (lt result n done (eq sum limit done more))
           (eq total (lit 0x0) (ret result) (ret total));
       let part := fun (n : V) => read64 desc (lit 0x18) (fun (kind : V) =>
-        eq kind (lit 0x1b) (keyIO desc base n pos (after n))
+        let terminalResult := fun (r : V) =>
+          let shortRead := lt r (lit 0x8000000000000000) (ret (plus total r))
+            (eq total (lit 0x0) (ret r) (ret total));
+          eq writing (lit 0x0) (eq n (lit 0x0) (after n r) shortRead) (after n r);
+        eq kind (lit 0x1e) (terminal desc base n writing pos terminalResult)
+          (eq kind (lit 0x1b) (keyIO desc base n pos (after n))
           (eq kind (lit 0x1a) (fbIO desc base n writing pos (after n))
-          (transfer desc base n writing pos (after n))));
+          (transfer desc base n writing pos (after n)))));
       lt requested remaining (part requested) (part remaining)))
 
 # This cut has no terminal call. Preserve the existing observation signature.

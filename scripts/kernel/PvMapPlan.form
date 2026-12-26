@@ -1,0 +1,172 @@
+import Words
+def PvSlot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (root : (V -> R) -> R) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let low := lit 0x100000;
+  let endp := lit 0x300000;
+  let dm := lit 0xffff800000000000;
+  root (fun (cr : V) =>
+    lt cr low bad (
+    lt cr endp (
+    eq (band cr (lit 0xfff)) z (
+    read64 (plus cr dm) (lit 0x800) (fun (p : V) =>
+      let base := band p (lit 0xfffffffffffff000);
+      let slot := plus (plus base dm) (lit 0x20);
+      eq (band p (lit 0x7)) (lit 0x3) (
+      eq base cr bad (
+      lt base low bad (
+      lt base endp (read64 slot z (fun (v : V) => eq v z (ret slot) bad)) bad))) bad)
+    ) bad) bad))
+
+def PvFrame (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (info bar : V) : R :=
+  let bad := ret (lit 0x0);
+  let ok := ret (lit 0x1);
+  let top := lit 0x10000000000;
+  let ramEnd := plus (band info (lit 0xffffffff)) (lit 0xc000000);
+  read64 info (lit 0x58) (fun (f : V) =>
+  lt f ramEnd bad (
+  lt f top (
+  eq (band f (lit 0xfff)) (lit 0x0) (
+  read32 info (lit 0x60) (fun (p : V) =>
+  lt (lit 0x4000) p bad (
+  read32 info (lit 0x64) (fun (w : V) =>
+  lt w (lit 0x280) bad (
+  lt p (mul w (lit 0x4)) bad (
+  read32 info (lit 0x68) (fun (h : V) =>
+  let limit := plus f (mul p h);
+  lt h (lit 0x1e0) bad (
+  lt (lit 0x870) h bad (
+  lt top limit bad (
+  lt bar limit (lt f (plus bar (lit 0x4000)) bad ok) ok)))))))))) bad) bad))
+
+# Private initialization followed by exactly one publishing store.
+def PvInstall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (plus band bor : V -> V -> V) (write : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R) (flush : (V -> R) -> R)
+    (info bar slot : V) : R :=
+  let z := lit 0x0;
+  let pd := plus info (lit 0x34000);
+  let pt := plus info (lit 0x35000);
+  let q := plus info (lit 0x40000);
+  let link := fun (off : V) => bor (plus (band info (lit 0xffffffff)) off) (lit 0x3);
+  let first := bor bar (lit 0x800000000000001b);
+  zero pd (lit 0x2000) (fun (a : V) =>
+  zero q (lit 0x6000) (fun (b : V) =>
+  write q z (lit 0xffff800100000000) (
+  write q (lit 0x10) (lit 0x1) (
+  write q (lit 0x20) (lit 0x1) (
+  write pt z first (
+  write pt (lit 0x8) (plus first (lit 0x1000)) (
+  write pd z (link (lit 0x35000)) (
+  write slot z (link (lit 0x34000)) (flush (fun (c : V) => ret q))))))))))
+
+def PvWindow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flush : (V -> R) -> R) (zero : V -> V -> (V -> R) -> R)
+    (frame : V -> V -> (V -> R) -> R) (vacant : (V -> R) -> R)
+    (info bar : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let base := band info (lit 0xffffffff);
+  let upper := shr (plus base (lit 0xbf00000)) (lit 0xa);
+  let ready := vacant (fun (slot : V) => eq slot z bad
+    (PvInstall V R lit ret plus band bor write64 zero flush info bar slot));
+  let check := frame info bar (fun (v : V) => eq v z bad ready);
+  let arena := read32 info (lit 0x8) (fun (u : V) => eq u upper (
+    read32 info z (fun (flags : V) => eq flags (lit 0xd) ready
+      (eq flags (lit 0x100d) check bad))) bad);
+  # Aligned starts strictly below an aligned bound fit the full 8 KiB.
+  lt base (lit 0x400000) bad (
+  lt (lit 0xb4000000) base bad (
+  eq (band base (lit 0xfff)) z (
+  eq info (plus base (lit 0xffff800000000000)) (
+  eq (band bar (lit 0x1fff)) z (
+  lt bar (lit 0xc0000000) bad (
+  lt bar (lit 0x10000000000) (
+  lt bar (lit 0xe0000000) arena (lt bar (lit 0x100000000) bad arena)) bad)) bad) bad) bad))
+
+# For arbitrary continuation predicates, each phase requires its precise successor.
+def PvOrder : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (plus band bor : V -> V -> V) (write : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R) (flush : (V -> R) -> R)
+    (info bar slot : V)
+    (Start Tables Queue Address Admin Both First Leaves Linked Live Done : R -> Prop)
+    (clearPD : forall (k : V -> R), (forall (v : V), Tables (k v)) ->
+      Start (zero (plus info (lit 0x34000)) (lit 0x2000) k))
+    (clearQ : forall (k : V -> R), (forall (v : V), Queue (k v)) ->
+      Tables (zero (plus info (lit 0x40000)) (lit 0x6000) k))
+    (address : forall (r : R), Address r -> Queue
+      (write (plus info (lit 0x40000)) (lit 0x0) (lit 0xffff800100000000) r))
+    (admin : forall (r : R), Admin r -> Address
+      (write (plus info (lit 0x40000)) (lit 0x10) (lit 0x1) r))
+    (io : forall (r : R), Both r -> Admin
+      (write (plus info (lit 0x40000)) (lit 0x20) (lit 0x1) r))
+    (low : forall (r : R), First r -> Both (write (plus info (lit 0x35000))
+      (lit 0x0) (bor bar (lit 0x800000000000001b)) r))
+    (high : forall (r : R), Leaves r -> First (write (plus info (lit 0x35000))
+      (lit 0x8) (plus (bor bar (lit 0x800000000000001b)) (lit 0x1000)) r))
+    (link : forall (r : R), Linked r -> Leaves (write (plus info (lit 0x34000))
+      (lit 0x0) (bor (plus (band info (lit 0xffffffff)) (lit 0x35000)) (lit 0x3)) r))
+    (publish : forall (r : R), Live r -> Linked (write slot (lit 0x0)
+      (bor (plus (band info (lit 0xffffffff)) (lit 0x34000)) (lit 0x3)) r))
+    (reload : forall (k : V -> R), (forall (v : V), Done (k v)) -> Live (flush k))
+    (ready : Done (ret (plus info (lit 0x40000)))),
+    Start (PvInstall V R lit ret plus band bor write zero flush info bar slot)
+
+theorem PvOrderChecked : PvOrder :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (plus band bor : V -> V -> V) (write : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R) (flush : (V -> R) -> R)
+    (info bar slot : V)
+    (Start Tables Queue Address Admin Both First Leaves Linked Live Done : R -> Prop)
+    (clearPD : forall (k : V -> R), (forall (v : V), Tables (k v)) ->
+      Start (zero (plus info (lit 0x34000)) (lit 0x2000) k))
+    (clearQ : forall (k : V -> R), (forall (v : V), Queue (k v)) ->
+      Tables (zero (plus info (lit 0x40000)) (lit 0x6000) k))
+    (address : forall (r : R), Address r -> Queue
+      (write (plus info (lit 0x40000)) (lit 0x0) (lit 0xffff800100000000) r))
+    (admin : forall (r : R), Admin r -> Address
+      (write (plus info (lit 0x40000)) (lit 0x10) (lit 0x1) r))
+    (io : forall (r : R), Both r -> Admin
+      (write (plus info (lit 0x40000)) (lit 0x20) (lit 0x1) r))
+    (low : forall (r : R), First r -> Both (write (plus info (lit 0x35000))
+      (lit 0x0) (bor bar (lit 0x800000000000001b)) r))
+    (high : forall (r : R), Leaves r -> First (write (plus info (lit 0x35000))
+      (lit 0x8) (plus (bor bar (lit 0x800000000000001b)) (lit 0x1000)) r))
+    (link : forall (r : R), Linked r -> Leaves (write (plus info (lit 0x34000))
+      (lit 0x0) (bor (plus (band info (lit 0xffffffff)) (lit 0x35000)) (lit 0x3)) r))
+    (publish : forall (r : R), Live r -> Linked (write slot (lit 0x0)
+      (bor (plus (band info (lit 0xffffffff)) (lit 0x34000)) (lit 0x3)) r))
+    (reload : forall (k : V -> R), (forall (v : V), Done (k v)) -> Live (flush k))
+    (ready : Done (ret (plus info (lit 0x40000)))) =>
+  let q := plus info (lit 0x40000);
+  let pt := plus info (lit 0x35000);
+  let base := band info (lit 0xffffffff);
+  let ptr := fun (x : V) => bor (plus base x) (lit 0x3);
+  let leaf := bor bar (lit 0x800000000000001b);
+  let z := lit 0x0;
+  let finish := fun (x : V) => ret q;
+  let live := flush finish;
+  let linked := write slot z (ptr (lit 0x34000)) live;
+  let leaves := write (plus info (lit 0x34000)) z (ptr (lit 0x35000)) linked;
+  let first := write pt (lit 0x8) (plus leaf (lit 0x1000)) leaves;
+  let both := write pt z leaf first;
+  let one := write q (lit 0x20) (lit 0x1) both;
+  let addr := write q (lit 0x10) (lit 0x1) one;
+  let init := fun (x : V) => write q z (lit 0xffff800100000000) addr;
+  clearPD (fun (x : V) => zero q (lit 0x6000) init) (fun (a : V) =>
+    clearQ init (fun (b : V) => address addr (admin one (io both (low first
+      (high leaves (link linked (publish live (reload finish (fun (c : V) => ready))))))))) )

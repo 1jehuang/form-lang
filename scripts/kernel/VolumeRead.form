@@ -1,6 +1,10 @@
 import RestoreLaw
 import VolumeReadFlow
 
+import PvBankPlan
+import PvMapPlan
+import PvLoadPlan
+
 system implements Architecture
 # kAlloc rounds up to pages. Pack 128 restored timestamp tuples per page.
 space volumeStamps 16
@@ -153,7 +157,7 @@ proc volumeMount
 local total err root node s first live ok
 live = addr volumeLive
 store64 live 0
-total = call devIO 1 0 0 0 0
+total = call devVolume 1 0 0 0 0
 err = 0 -% 19
 if total == err goto done
 err = 0 -% 38
@@ -174,4 +178,261 @@ done:
 return 1
 bad:
 return 0
+end
+
+# CRC-32C. Input is a readable span. The low bit selects the reflected polynomial.
+proc vdCrc p n
+local c x k
+c = 0xffffffff
+byteLoop:
+if n == 0 goto done
+x = load8 p
+c = c ^ x
+k = 8
+bitLoop:
+x = c & 1
+x = x * 0x82f63b78
+c = c >> 1
+c = c ^ x
+k = k - 1
+if k != 0 goto bitLoop
+p = p + 1
+n = n - 1
+goto byteLoop
+done:
+c = c ^ 0xffffffff
+return c
+end
+
+# The first five words are fields, the remaining 507 must be zero.
+proc vdReserved p
+local n x
+p = p + 40
+n = 507
+again:
+x = load64 p
+if x != 0 goto bad
+p = p + 8
+n = n - 1
+if n != 0 goto again
+return 1
+bad:
+return 0
+end
+
+proc vdAnchor p
+local x
+x = load64 p
+if x != 0x3130544f4f525650 goto bad
+x = load64 p 8
+if x != 16777216 goto bad
+x = load64 p 16
+if x != 4096 goto bad
+x = load64 p 24
+if x != 4194304 goto bad
+x = load64 p 32
+if x != 1 goto bad
+x = call vdReserved p
+return x
+bad:
+return 0
+end
+
+proc vdHeader p slot
+local x y
+x = load64 p
+if x != 0x3130444145485650 goto bad
+x = load64 p 8
+if x > 0x7fffffffffffffff goto bad
+x = x & 1
+if x != slot goto bad
+x = load64 p 16
+if x < 64 goto bad
+if x > 4194304 goto bad
+x = load64 p 24
+if x > 0xffffffff goto bad
+y = call vdCrc p 32
+x = load64 p 32
+if x != y goto bad
+x = call vdReserved p
+return x
+bad:
+return 0
+end
+
+# Both increments are representable after the two range checks.
+proc vdNewest a b
+local x
+if a > 0x7fffffffffffffff goto bad
+if b > 0x7fffffffffffffff goto bad
+x = a & 1
+if x != 0 goto bad
+x = b & 1
+if x != 1 goto bad
+x = b + 1
+if a == x goto first
+x = a + 1
+if b != x goto bad
+return 2
+first:
+return 1
+bad:
+return 0
+end
+
+# Validate the complete visible pitch span before testing disjointness.
+proc vdFrame info bar
+local f pitch height width t
+f = load64 info 88
+t = info & 0xffffffff
+t = t + 0xc000000
+if f < t goto bad
+if f >= 0x10000000000 goto bad
+t = f & 4095
+if t != 0 goto bad
+pitch = load32 info 96
+if pitch > 16384 goto bad
+width = load32 info 100
+if width < 640 goto bad
+t = width * 4
+if pitch < t goto bad
+height = load32 info 104
+if height < 480 goto bad
+if height > 2160 goto bad
+t = pitch * height
+t = f + t
+if t > 0x10000000000 goto bad
+if bar >= t goto ok
+t = bar + 16384
+if f < t goto bad
+ok:
+return 1
+bad:
+return 0
+end
+
+# PDPT[4] shares its parent with the independent PDPT[3] framebuffer.
+proc vdSlot
+local root p frame x
+root = call kRoot
+if root < 0x100000 goto bad
+if root >= 0x300000 goto bad
+x = root & 4095
+if x != 0 goto bad
+p = root + 0xffff800000000000
+frame = load64 p 2048
+x = frame & 7
+if x != 3 goto bad
+frame = frame & 0xfffffffffffff000
+if frame == root goto bad
+if frame < 0x100000 goto bad
+if frame >= 0x300000 goto bad
+p = frame + 0xffff800000000000
+p = p + 32
+x = load64 p
+if x != 0 goto bad
+return p
+bad:
+return 0
+end
+
+# Retired handoff pages only. No controller access before publication.
+proc vdMap info bar
+local base t flags slot dir pt q bits
+base = info & 0xffffffff
+if base < 0x400000 goto bad
+if base > 0xb4000000 goto bad
+t = base & 4095
+if t != 0 goto bad
+t = base + 0xffff800000000000
+if info != t goto bad
+t = bar & 8191
+if t != 0 goto bad
+if bar < 0xc0000000 goto bad
+if bar >= 0x10000000000 goto bad
+if bar < 0xe0000000 goto arena
+if bar < 0x100000000 goto bad
+arena:
+t = base + 0xbf00000
+t = t >> 10
+flags = load32 info 8
+if flags != t goto bad
+flags = load32 info
+if flags == 13 goto vacant
+if flags != 4109 goto bad
+t = call vdFrame info bar
+if t == 0 goto bad
+vacant:
+slot = call vdSlot
+if slot == 0 goto bad
+dir = info + 0x34000
+pt = info + 0x35000
+q = info + 0x40000
+call kZero dir 8192
+call kZero q 0x6000
+store64 q 0xffff800100000000
+store64 q 1 16
+store64 q 1 32
+bits = bar | 0x800000000000001b
+store64 pt bits
+bits = bits + 4096
+store64 pt bits 8
+bits = base + 0x35000
+bits = bits | 3
+store64 dir bits
+bits = base + 0x34000
+bits = bits | 3
+store64 slot bits
+call kFlush
+return q
+bad:
+return 0
+end
+
+proc vdOpen info
+local bar q p ok a b n crc choice slot data actual
+bar = load64 info 216
+q = call vdMap info bar
+if q == 0 goto bad
+ok = call vdStart q
+if ok != 1 goto bad
+p = q + 20480
+ok = call vdPost q 5 0
+if ok != 1 goto bad
+ok = call vdAnchor p
+if ok != 1 goto bad
+ok = call vdPost q 5 1
+if ok != 1 goto bad
+ok = call vdHeader p 0
+if ok != 1 goto bad
+a = load64 p 8
+n = load64 p 16
+crc = load64 p 24
+ok = call vdPost q 5 2
+if ok != 1 goto bad
+ok = call vdHeader p 1
+if ok != 1 goto bad
+b = load64 p 8
+choice = call vdNewest a b
+slot = 0
+if choice == 1 goto selected
+if choice != 2 goto bad
+slot = 1
+a = b
+n = load64 p 16
+crc = load64 p 24
+selected:
+data = call kAlloc 4194304
+if data == 0 goto bad
+ok = call vdTransfer q data n slot 5
+if ok != 1 goto bad
+actual = call vdCrc data n
+if actual != crc goto bad
+store64 q a 64
+store64 q n 72
+store64 q data 56
+return n
+bad:
+ok = 0 -% 5
+return ok
 end

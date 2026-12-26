@@ -1,0 +1,50 @@
+import Words
+
+# Shared by flush, read and write. CDW12 counts blocks minus one.
+def pvNsid : W64 := 0x2
+def pvWriteFlags : W64 := 0x40000007
+theorem pvNamespace : WSame pvNsid 0x2 := wSelf 0x2
+theorem pvForce : WSame pvWriteFlags (wOr 0x40000000 0x7) := wSelf pvWriteFlags
+
+# Even an arbitrary successful payload continuation is unreachable at page zero
+# under any branch interpretation respecting equality at zero.
+def pvGuard (V R : Type1) (eq : V -> V -> R -> R -> R) (z page : V) (bad pass : R) : R :=
+  eq page z bad pass
+
+def PvAnchorLaw : Prop := forall (eq : W64 -> W64 -> W64 -> W64 -> W64)
+    (same : forall (x y : W64), WSame (eq 0x0 0x0 x y) x) (pass : W64),
+    WSame (pvGuard W64 W64 eq 0x0 0x0 0x0 pass) 0x0
+theorem pvAnchor : PvAnchorLaw := fun (eq : W64 -> W64 -> W64 -> W64 -> W64)
+    (same : forall (x y : W64), WSame (eq 0x0 0x0 x y) x) (pass : W64) => same 0x0 pass
+
+def Plan_vdEncode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p q k page : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let ok := ret one;
+  let bad := ret z;
+  let ns := write32 p (lit 0x4) (lit pvNsid);
+  let op := write32 p z;
+  let prp := fun (off : V) => write64 p (lit 0x18) (plus (band q (lit 0xffffffff)) off);
+  let cdw := write32 p (lit 0x28);
+  let create := fun (off flags : V) => prp off (cdw (lit 0xf0001) (write32 p (lit 0x2c) flags ok));
+  let queues := op (lit 0x9) (cdw (lit 0x7) ok);
+  let cq := op (lit 0x5) (create (lit 0x4000) one);
+  let sq := op one (create (lit 0x3000) (lit 0x10001));
+  let zeroOnly := eq page z (eq k (lit 0x7) (ns ok) (eq k (lit 0x2) queues
+    (eq k (lit 0x3) cq (eq k (lit 0x4) sq bad)))) bad;
+  let flags := write32 p (lit 0x30);
+  let reading := op (lit 0x2) (flags (lit 0x7) ok);
+  let writing := op one (flags (lit pvWriteFlags) ok);
+  let transfer := ns (prp (lit 0x5000) (write64 p (lit 0x28) (shl page (lit 0x3))
+    (eq k (lit 0x5) reading writing)));
+  # Anchor and commit slots, or the half-open data interval. Reject anchor before writes.
+  let allowed := lt page (lit 0x3) transfer (lt page (lit 0x400) bad (lt page (lit 0xc00) transfer bad));
+  let select := eq k (lit 0x5) allowed (eq k (lit 0x6) (pvGuard V R eq z page bad allowed) zeroOnly);
+  let clear := fun (off : V) => write64 p off z;
+  clear z (clear (lit 0x8) (clear (lit 0x10) (clear (lit 0x18)
+    (clear (lit 0x20) (clear (lit 0x28) (clear (lit 0x30) (clear (lit 0x38) select)))))))

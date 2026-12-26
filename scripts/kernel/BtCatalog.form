@@ -1,0 +1,248 @@
+import BtAddPlan
+import BtLeafWidePlan
+import BtFindPlan
+import BtIndexPlan
+system implements EfiProfile
+
+# EFI only. Failed staging invalidates the scan, never the SYSTEM witness.
+proc bxAdd ctx key payload n
+local st used seen temp kind x y total sum dest
+st = ctx + 0x8380000
+used = load64 st 0
+if 8191 < used goto bad
+seen = load64 st 8
+temp = ctx + 0x10040
+kind = call btChunk ctx key payload n temp
+if kind == 1 goto charge
+if kind == 4 goto charge
+if kind != 2 goto bad
+x = seen & 2
+if x != 0 goto bad
+y = ctx + 0x10000
+x = call btSame temp y
+if x != 1 goto bad
+charge:
+total = load64 ctx 72
+sum = load64 st 16
+if total < sum goto bad
+# Absent DUP has two zero endpoints from btChunk.
+x = load64 temp 24
+y = load64 temp 16
+x = x - y
+y = total - sum
+if y < x goto bad
+sum = sum + x
+x = load64 temp 40
+y = load64 temp 32
+x = x - y
+y = total - sum
+if y < x goto bad
+sum = sum + x
+dest = ctx + 0x8300000
+x = used * 64
+dest = dest + x
+x = load64 temp 0
+store64 dest x 0
+x = load64 temp 8
+store64 dest x 8
+x = load64 temp 16
+store64 dest x 16
+x = load64 temp 24
+store64 dest x 24
+x = load64 temp 32
+store64 dest x 32
+x = load64 temp 40
+store64 dest x 40
+x = load64 temp 48
+store64 dest x 48
+store64 dest 0 56
+if used == 0 goto commit
+x = call btFollowing dest
+if x != 1 goto bad
+commit:
+seen = seen | kind
+used = used + 1
+store64 st sum 16
+store64 st seen 8
+store64 st used 0
+return 1
+bad:
+return 0
+end
+
+# Direct EFI only. Caller authenticated this 16 KiB leaf and owns staging.
+proc bxLeaf ctx node
+local count floor base key offset left st x payload n
+count = load32 node 96
+if count == 0 goto bad
+if 155 < count goto bad
+floor = count * 25
+base = node + 101
+key = base
+offset = 16283
+left = count
+st = ctx + 0x8380000
+x = load64 st 0
+if x != 0 goto scan
+if count < 2 goto bad
+x = load64 key 0
+if x != 1 goto bad
+x = load8 key 8
+if x != 216 goto bad
+x = load64 key 9
+if x != 1 goto bad
+offset = offset - 98
+x = call btItem key offset 98
+if x != 1 goto bad
+payload = base + offset
+x = call btDevice ctx payload
+if x != 1 goto bad
+x = load64 payload 16
+store64 st x 24
+key = key + 25
+left = left - 1
+scan:
+if left == 0 goto done
+n = load32 key 21
+if n == 80 goto entry
+if n != 112 goto bad
+entry:
+if offset < n goto bad
+offset = offset - n
+if offset < floor goto bad
+x = call btItem key offset n
+if x != 1 goto bad
+payload = base + offset
+x = call bxAdd ctx key payload n
+if x != 1 goto bad
+key = key + 25
+left = left - 1
+goto scan
+done:
+return 1
+bad:
+return 0
+end
+
+# Certified disjoint slots: only the containing interval can translate.
+proc bxFind ctx off size kind count
+local lo hi fuel mid slot x
+if count < 33 goto bad
+if 8192 < count goto bad
+if size == 0 goto bad
+if kind == 1 goto init
+if kind != 4 goto bad
+init:
+lo = 0
+hi = count
+fuel = 15
+search:
+if lo == hi goto bad
+if fuel == 0 goto bad
+fuel = fuel - 1
+mid = lo + hi
+mid = mid >> 1
+slot = mid << 6
+slot = slot + 0x8300000
+slot = ctx + slot
+x = load64 slot 0
+if off < x goto lower
+x = load64 slot 8
+if off < x goto hit
+lo = mid + 1
+goto search
+lower:
+hi = mid
+goto search
+hit:
+x = load64 slot 48
+if x != kind goto bad
+x = call btTranslate slot off size
+if x == 0 goto bad
+if kind == 1 goto data
+return slot
+data:
+return x
+bad:
+return 0
+end
+
+# The wide table is not addressable through btLookup until every key,
+# both physical endpoints and the device's allocation total have agreed.
+proc bxSeal ctx
+local st used seen charged declared
+st = ctx + 0x8380000
+used = load64 st 0
+if used < 33 goto bad
+if 8192 < used goto bad
+seen = load64 st 8
+if seen != 7 goto bad
+charged = load64 st 16
+if charged == 0 goto bad
+declared = load64 st 24
+if charged != declared goto bad
+store64 ctx used 2176
+return 1
+bad:
+return 0
+end
+
+# Root and children alias the same authenticated buffer. Save the key
+# vector before reading any child. Every separator must equal its child's
+# first complete key; bxAdd checks the order across leaf boundaries too.
+proc bxIndex ctx node level
+local count x st cursor first n gen addr epoch
+count = load32 node 96
+if level != 0 goto branch
+if 33 < count goto wide
+x = call btLeaf ctx node
+return x
+branch:
+if level != 1 goto bad
+wide:
+x = ctx + 0x87000
+x = load64 x
+if x == 0 goto bad
+x = load64 ctx 56
+if x != 16384 goto bad
+x = ctx + 0x30000
+if node != x goto bad
+st = ctx + 0x8380000
+store64 st 0 0
+store64 st 0 8
+store64 st 0 16
+store64 st 0 24
+if level != 0 goto parent
+x = call bxLeaf ctx node
+if x != 1 goto bad
+goto done
+parent:
+if count < 2 goto bad
+if 493 < count goto bad
+epoch = load64 node 80
+cursor = ctx + 0x8390000
+first = node + 101
+n = count * 33
+x = call bfCopy cursor first n
+if x != 1 goto bad
+scan:
+if count == 0 goto done
+addr = load64 cursor 17
+gen = load64 cursor 25
+if epoch < gen goto bad
+node = call btNode ctx addr gen 0 3
+if node == 0 goto bad
+first = node + 101
+x = call bfOrder cursor first
+if x != 1 goto bad
+x = call bxLeaf ctx node
+if x != 1 goto bad
+cursor = cursor + 33
+count = count - 1
+goto scan
+done:
+x = call bxSeal ctx
+return x
+bad:
+return 0
+end

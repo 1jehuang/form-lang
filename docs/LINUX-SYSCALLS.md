@@ -105,6 +105,9 @@ program's output stream and can expose arguments; use public inputs only.
   the individual file bindings. Its executable paths, interpreter and
   symlinks resolve in the guest, without a host lookup on a miss. A separate
   explicit volume grants a bounded `/persist` subtree, not a host mount.
+  On the [designated Q35 test controller](XPS-LINUX.md#persistence-on-a-disposable-second-namespace)
+  this is a separate 4 MiB snapshot in a private second namespace, not
+  a writable system root.
   Successful sync for that volume has a separate durable publication
   protocol. Hard links, socket nodes and user attributes are not a general
   on-disk inode format. Synthetic `/dev` and `/proc` entries are protected;
@@ -130,6 +133,17 @@ program's output stream and can expose arguments; use public inputs only.
   and keeps a separate cursor per open file description. The
   [paired checks](XPS-LINUX.md) observe the virtual display and a fresh key
   sequence. These are not drivers for a physical GPU or an I²C touchpad.
+* **Local text terminal.** A usable virtual display also provides
+  `/dev/tty0` and `/dev/tty1` (root, mode `0600`) backed by one 80×25 text
+  screen and one [line buffer](../scripts/kernel/TtySettings.form). The
+  keyboard reader is independent of the event-device cursors. Reads support
+  partial consumption, poll and nonblocking operation. A line can hold 255
+  bytes plus newline. Backspace edits it, Ctrl-U clears it and Ctrl-D
+  finishes the input. Overflow drops the line until newline or Ctrl-U.
+  Writes accept up to 4,096 bytes per call. The terminal has fixed settings
+  with both `TCGETS` and `TCGETS2` queries, geometry queries, ASCII
+  glyphs and scrolling. It is not a VT switcher,
+  a complete termios implementation or a controlling terminal with job control.
 * **Proc descriptors.** A canonical `/proc/self/fd/N` can [reopen](../scripts/kernel/test_procfdopen.py)
   a supported live linked node with an independent cursor. The original
   descriptor must still resolve and normal open checks apply. A matching

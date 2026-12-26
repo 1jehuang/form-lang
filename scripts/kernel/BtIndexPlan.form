@@ -1,0 +1,134 @@
+import Words
+
+# Publish one count, never a partial prefix. The compact path owns 0..32.
+def Plan_bxSeal (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ctx : V) : R :=
+  let z := lit 0x0;
+  let deny := ret z;
+  let state := plus ctx (lit 0x8380000);
+  let finish := fun (n : V) => write64 ctx (lit 0x880) n (ret (lit 0x1));
+  let account := fun (n : V) => read64 state (lit 0x10) (fun (a : V) => eq a z deny
+    (read64 state (lit 0x18) (fun (b : V) => eq a b (finish n) deny)));
+  let complete := fun (n : V) => read64 state (lit 0x8) (fun (mask : V) =>
+    eq mask (lit 0x7) (account n) deny);
+  read64 state z (fun (n : V) =>
+    lt n (lit 0x21) deny (lt (lit 0x2000) n deny (complete n)))
+
+# For any observation of full continuations, under unsigned-comparison and
+# exact staging-read transfers, only a complete 33..8192 element table
+# accounting for every declared byte can take the publishing store.
+def BxSealLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ctx used seen charged declared : V) (S : R -> Prop) (E N Below AtLeast : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (bound : forall (x y : V) (a b : R), (Below x y -> S a) -> (AtLeast x y -> S b) -> S (lt x y a b))
+    (countRead : forall (k : V -> R), S (k used) -> S (read64 (plus ctx (lit 0x8380000)) (lit 0x0) k))
+    (maskRead : forall (k : V -> R), S (k seen) -> S (read64 (plus ctx (lit 0x8380000)) (lit 0x8) k))
+    (usageRead : forall (k : V -> R), S (k charged) -> S (read64 (plus ctx (lit 0x8380000)) (lit 0x10) k))
+    (deviceRead : forall (k : V -> R), S (k declared) -> S (read64 (plus ctx (lit 0x8380000)) (lit 0x18) k))
+    (reject : S (ret (lit 0x0)))
+    (publish : AtLeast used (lit 0x21) -> AtLeast (lit 0x2000) used -> E seen (lit 0x7) ->
+      N charged (lit 0x0) -> E charged declared -> S (write64 ctx (lit 0x880) used (ret (lit 0x1)))),
+  S (Plan_bxSeal V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 ctx)
+
+theorem bxSealChecked : BxSealLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ctx used seen charged declared : V) (S : R -> Prop) (E N Below AtLeast : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (bound : forall (x y : V) (a b : R), (Below x y -> S a) -> (AtLeast x y -> S b) -> S (lt x y a b))
+    (countRead : forall (k : V -> R), S (k used) -> S (read64 (plus ctx (lit 0x8380000)) (lit 0x0) k))
+    (maskRead : forall (k : V -> R), S (k seen) -> S (read64 (plus ctx (lit 0x8380000)) (lit 0x8) k))
+    (usageRead : forall (k : V -> R), S (k charged) -> S (read64 (plus ctx (lit 0x8380000)) (lit 0x10) k))
+    (deviceRead : forall (k : V -> R), S (k declared) -> S (read64 (plus ctx (lit 0x8380000)) (lit 0x18) k))
+    (reject : S (ret (lit 0x0)))
+    (publish : AtLeast used (lit 0x21) -> AtLeast (lit 0x2000) used -> E seen (lit 0x7) ->
+      N charged (lit 0x0) -> E charged declared -> S (write64 ctx (lit 0x880) used (ret (lit 0x1)))) =>
+  let z := lit 0x0;
+  let fail := ret z;
+  let st := plus ctx (lit 0x8380000);
+  let yes := fun (n : V) => write64 ctx (lit 0x880) n (ret (lit 0x1));
+  let agree := fun (n a b : V) => eq a b (yes n) fail;
+  let bill := fun (n a : V) => eq a z fail (read64 st (lit 0x18) (agree n a));
+  let types := fun (n m : V) => eq m (lit 0x7) (read64 st (lit 0x10) (bill n)) fail;
+  let all := fun (n : V) => read64 st (lit 0x8) (types n);
+  let high := fun (n : V) => lt (lit 0x2000) n fail (all n);
+  countRead (fun (n : V) => lt n (lit 0x21) fail (high n))
+    (bound used (lit 0x21) fail (high used) (fun (small : Below used (lit 0x21)) => reject)
+    (fun (lo : AtLeast used (lit 0x21)) =>
+    bound (lit 0x2000) used fail (all used) (fun (big : Below (lit 0x2000) used) => reject)
+    (fun (hi : AtLeast (lit 0x2000) used) =>
+    maskRead (types used) (branch seen (lit 0x7) (read64 st (lit 0x10) (bill used)) fail
+    (fun (kinds : E seen (lit 0x7)) => usageRead (bill used)
+      (branch charged z fail (read64 st (lit 0x18) (agree used charged))
+      (fun (empty : E charged z) => reject) (fun (nz : N charged z) =>
+      deviceRead (agree used charged) (branch charged declared (yes used) fail
+        (publish lo hi kinds nz) (fun (wrong : N charged declared) => reject)))))
+    (fun (missing : N seen (lit 0x7)) => reject)))))
+
+# Direct firmware owns a disjoint table and saved key vector. Consume
+# either one large leaf, or an authenticated level-one parent array.
+def Plan_bxIndex (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (order compact : V -> V -> (V -> R) -> R)
+    (read : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (leaf : V -> V -> (V -> R) -> R)
+    (seal : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (ctx node level : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret z;
+  let reply := fun (x : V) => ret x;
+  let ok := fun (out : R) (x : V) => eq x one out fail;
+  let saved := plus ctx (lit 0x8390000);
+  let save := fun (n gen : V) =>
+    copy saved (plus node (lit 0x65)) (mul n (lit 0x21)) (ok (scan ctx n saved gen));
+  let parent := fun (n : V) => lt n (lit 0x2) fail
+    (lt (lit 0x1ed) n fail (read64 node (lit 0x50) (save n)));
+  let single := leaf ctx node (ok (seal ctx reply));
+  let st := plus ctx (lit 0x8380000);
+  let reset := fun (n : V) => write64 st z z (write64 st (lit 0x8) z
+    (write64 st (lit 0x10) z (write64 st (lit 0x18) z (eq level z single (parent n)))));
+  let home := fun (n : V) => eq node (plus ctx (lit 0x30000)) (reset n) fail;
+  let direct := fun (n : V) => read64 (plus ctx (lit 0x87000)) z (fun (fw : V) =>
+    eq fw z fail (read64 ctx (lit 0x38) (fun (size : V) => eq size (lit 0x4000) (home n) fail)));
+  read32 node (lit 0x60) (fun (n : V) => eq level z
+    (lt (lit 0x21) n (direct n) (compact ctx node reply)) (eq level one (direct n) fail))
+
+def Plan_bxIndex_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (order compact : V -> V -> (V -> R) -> R)
+    (read : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (leaf : V -> V -> (V -> R) -> R)
+    (seal : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (ctx count cursor epoch : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret z;
+  let next := scan ctx (sat count one) (plus cursor (lit 0x21)) epoch;
+  let ok := fun (out : R) (x : V) => eq x one out fail;
+  let child := fun (p : V) => eq p z fail
+    (order cursor (plus p (lit 0x65)) (ok (leaf ctx p (ok next))));
+  let visit := fun (addr gen : V) => lt epoch gen fail (read ctx addr gen z (lit 0x3) child);
+  let row := read64 cursor (lit 0x11) (fun (a : V) => read64 cursor (lit 0x19) (visit a));
+  eq count z (seal ctx (fun (x : V) => ret x)) row

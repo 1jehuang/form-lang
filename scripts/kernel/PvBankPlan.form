@@ -1,0 +1,151 @@
+import Words
+
+# The cuts pass only the unconsumed span, running residue and bit count.
+def PvCrc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> R) (step : V -> V -> V -> V -> R)
+    (p n : V) : R :=
+  next p n (lit 0xffffffff)
+
+def PvByte (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> R) (step : V -> V -> V -> V -> R)
+    (p n c : V) : R :=
+  eq n (lit 0x0) (ret (bxor c (lit 0xffffffff)))
+    (read8 p (lit 0x0) (fun (octet : V) => step p n (bxor c octet) (lit 0x8)))
+
+def PvBit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> R) (step : V -> V -> V -> V -> R)
+    (p n c k : V) : R :=
+  let feedback := mul (band c (lit 0x1)) (lit 0x82f63b78);
+  let residue := bxor (shr c (lit 0x1)) feedback;
+  let left := sat k (lit 0x1);
+  eq left (lit 0x0)
+    (next (plus p (lit 0x1)) (sat n (lit 0x1)) residue)
+    (step p n residue left)
+
+def PvReserved (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> R) (p : V) : R :=
+  next (plus p (lit 0x28)) (lit 0x1fb)
+
+def PvReservedPad (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> R) (p n : V) : R :=
+  read64 p (lit 0x0) (fun (word : V) =>
+    eq word (lit 0x0) (let left := sat n (lit 0x1);
+      eq left (lit 0x0) (ret (lit 0x1)) (next (plus p (lit 0x8)) left))
+      (ret (lit 0x0)))
+
+def PvAnchor (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reserved : V -> (V -> R) -> R) (p : V) : R :=
+  let no := ret (lit 0x0);
+  read64 p (lit 0x0) (fun (tag : V) => eq tag (lit 0x3130544f4f525650) (
+  read64 p (lit 0x8) (fun (size : V) => eq size (lit 0x1000000) (
+  read64 p (lit 0x10) (fun (page : V) => eq page (lit 0x1000) (
+  read64 p (lit 0x18) (fun (capacity : V) => eq capacity (lit 0x400000) (
+  read64 p (lit 0x20) (fun (version : V) => eq version (lit 0x1)
+    (reserved p (fun (ok : V) => ret ok)) no)) no)) no)) no)) no)
+
+def PvHeader (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (crc : V -> V -> (V -> R) -> R) (reserved : V -> (V -> R) -> R)
+    (p slot : V) : R :=
+  let no := ret (lit 0x0);
+  read64 p (lit 0x0) (fun (tag : V) => eq tag (lit 0x3130444145485650) (
+  read64 p (lit 0x8) (fun (epoch : V) => lt (lit 0x7fffffffffffffff) epoch no (
+  eq (band epoch (lit 0x1)) slot (
+  read64 p (lit 0x10) (fun (len : V) => lt len (lit 0x40) no (lt (lit 0x400000) len no (
+  read64 p (lit 0x18) (fun (body : V) => lt (lit 0xffffffff) body no (
+  crc p (lit 0x20) (fun (digest : V) =>
+  read64 p (lit 0x20) (fun (stored : V) => eq stored digest
+    (reserved p (fun (ok : V) => ret ok)) no)))))))) no))) no)
+
+def PvNewest (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a b : V) : R :=
+  let no := ret (lit 0x0);
+  let limit := lit 0x7fffffffffffffff;
+  let one := lit 0x1;
+  lt limit a no (lt limit b no (
+    eq (band a one) (lit 0x0) (
+    eq (band b one) one (
+    eq a (plus b one) (ret one)
+      (eq b (plus a one) (ret (lit 0x2)) no)) no) no))
+
+# Partial correctness under branch semantics. A pass/fail witness says
+# that any postcondition on the chosen arm survives the comparison.
+def PvTakes (R : Type1) (P : R -> Prop) (test : R -> R -> R) : Prop :=
+  forall (yes no : R), P yes -> P (test yes no)
+def PvSkips (R : Type1) (P : R -> Prop) (test : R -> R -> R) : Prop :=
+  forall (yes no : R), P no -> P (test yes no)
+
+# For in-range even/odd inputs, prove each consecutive case and the gap.
+def PvChoiceLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (out : V -> R)
+    (same less : V -> V -> R -> R -> R) (add mask : V -> V -> V)
+    (rd : V -> V -> (V -> R) -> R) (wr : V -> V -> V -> R -> R)
+    (a b : V) (P : R -> Prop),
+  PvSkips R P (less (lit 0x7fffffffffffffff) a) ->
+  PvSkips R P (less (lit 0x7fffffffffffffff) b) ->
+  PvTakes R P (same (mask a (lit 0x1)) (lit 0x0)) ->
+  PvTakes R P (same (mask b (lit 0x1)) (lit 0x1)) ->
+  (forall (Q : Prop),
+    (PvTakes R P (same a (add b (lit 0x1))) -> P (out (lit 0x1)) -> Q) ->
+    (PvSkips R P (same a (add b (lit 0x1))) -> PvTakes R P (same b (add a (lit 0x1))) -> P (out (lit 0x2)) -> Q) ->
+    (PvSkips R P (same a (add b (lit 0x1))) -> PvSkips R P (same b (add a (lit 0x1))) -> P (out (lit 0x0)) -> Q) -> Q) ->
+  P (PvNewest V R lit out same less add add add add mask add add add add
+    rd rd rd rd rd rd wr wr wr wr a b)
+
+theorem PvChoiceChecked : PvChoiceLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (out : V -> R)
+    (same less : V -> V -> R -> R -> R) (add mask : V -> V -> V)
+    (rd : V -> V -> (V -> R) -> R) (wr : V -> V -> V -> R -> R)
+    (a b : V) (P : R -> Prop)
+    (ra : PvSkips R P (less (lit 0x7fffffffffffffff) a))
+    (rb : PvSkips R P (less (lit 0x7fffffffffffffff) b))
+    (ea : PvTakes R P (same (mask a (lit 0x1)) (lit 0x0)))
+    (ob : PvTakes R P (same (mask b (lit 0x1)) (lit 0x1)))
+    (cases : forall (Q : Prop),
+      (PvTakes R P (same a (add b (lit 0x1))) -> P (out (lit 0x1)) -> Q) ->
+      (PvSkips R P (same a (add b (lit 0x1))) -> PvTakes R P (same b (add a (lit 0x1))) -> P (out (lit 0x2)) -> Q) ->
+      (PvSkips R P (same a (add b (lit 0x1))) -> PvSkips R P (same b (add a (lit 0x1))) -> P (out (lit 0x0)) -> Q) -> Q) =>
+  let zero := out (lit 0x0);
+  let first := out (lit 0x1);
+  let second := out (lit 0x2);
+  let left := same a (add b (lit 0x1));
+  let right := same b (add a (lit 0x1));
+  let alt := right second zero;
+  let choice := left first alt;
+  let odd := same (mask b (lit 0x1)) (lit 0x1) choice zero;
+  let even := same (mask a (lit 0x1)) (lit 0x0) odd zero;
+  ra zero (less (lit 0x7fffffffffffffff) b zero even)
+    (rb zero even (ea odd zero (ob choice zero (cases (P choice)
+      (fun (h : PvTakes R P left) => h first alt)
+      (fun (h : PvSkips R P left) (j : PvTakes R P right) (p : P second) => h first alt (j second zero p))
+      (fun (h : PvSkips R P left) (j : PvSkips R P right) (p : P zero) => h first alt (j second zero p))))))

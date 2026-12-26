@@ -1,0 +1,32 @@
+import FwDiskPlan
+
+# Separate ordinary media from failed observations. No authority is recorded.
+def Plan_fwSide (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (eligible : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (ctx p m : V) : R :=
+  let z := lit 0x0;
+  let ordinary := ret z;
+  let failed := ret (lit 0x2);
+  let page := plus ctx (lit 0x85000);
+  let bytes := lit 0x1000;
+  # PVROOT01, volume size, page size, bank size, version, then zero fill.
+  let field := fun (off expected : V) (ok : R) =>
+    read64 page off (fun (v : V) => eq v expected ok ordinary);
+  let padding := zero (plus page (lit 0x28)) (lit 0xfd8) (fun (v : V) => ret v);
+  let anchor := field z (lit 0x3130544f4f525650)
+    (field (lit 0x8) (lit 0x1000000) (field (lit 0x10) bytes
+      (field (lit 0x18) (lit 0x400000) (field (lit 0x20) (lit 0x1) padding))));
+  let size := fun (yes no : R) => read64 m (lit 0x18)
+    (fun (last : V) => eq last (lit 0x7fff) yes no);
+  let confirm := fun (id : V) =>
+    let same := read32 m z (fun (v : V) => eq v id anchor failed);
+    eligible p (fun (media : V) => eq media m (size same failed) failed);
+  let probe := fun (id : V) => read64 p (lit 0x18) (fun (f : V) =>
+    eq f z failed (invoke f p id z bytes page (fun (s : V) => eq s z (confirm id) failed)));
+  size (read32 m z probe) ordinary

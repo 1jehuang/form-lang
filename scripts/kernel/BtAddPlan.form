@@ -1,0 +1,49 @@
+import Words
+import Frame
+
+layout BxState at 0 where
+  used : 8; seen : 8; charge : 8; claimed : 8
+theorem bxSeen : At BxState_seen 8 := by rfl
+theorem bxCharge : At BxState_charge 16 := by rfl
+theorem bxClaim : At BxState_claimed 24 := by rfl
+
+def Plan_bxAdd (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (chunk : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (following : V -> (V -> R) -> R)
+    (same : V -> V -> (V -> R) -> R)
+    (ctx key payload n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let sys := lit 0x2;
+  let no := ret z;
+  let st := plus ctx (lit 0x8380000);
+  let temp := plus ctx (lit 0x10040);
+  read64 st z (fun (used : V) => lt (lit 0x1fff) used no (
+  read64 st (lit 0x8) (fun (seen : V) =>
+  chunk ctx key payload n temp (fun (kind : V) =>
+    let dest := plus (plus ctx (lit 0x8300000)) (mul used (lit 0x40));
+    let copy := fun (off : V) (next : R) =>
+      read64 temp off (fun (word : V) => write64 dest off word next);
+    let stage := fun (sum : V) =>
+      let publish := write64 st (lit 0x10) sum (
+        write64 st (lit 0x8) (bor seen kind) (
+        write64 st z (plus used one) (ret one)));
+      let ordered := following dest (fun (ok : V) => eq ok one publish no);
+      copy z (copy (lit 0x8) (copy (lit 0x10) (copy (lit 0x18) (
+      copy (lit 0x20) (copy (lit 0x28) (copy (lit 0x30) (
+      write64 dest (lit 0x38) z (eq used z publish ordered))))))));
+    let charge := read64 ctx (lit 0x48) (fun (total : V) =>
+      let stripe := fun (lo hi sum : V) (next : V -> R) =>
+        read64 temp hi (fun (limit : V) => read64 temp lo (fun (start : V) =>
+          let size := sat limit start;
+          lt (sat total sum) size no (next (plus sum size))));
+      read64 st (lit 0x10) (fun (prior : V) => lt total prior no (
+        stripe (lit 0x10) (lit 0x18) prior (fun (first : V) =>
+        stripe (lit 0x20) (lit 0x28) first stage))));
+    let unique := eq (band seen sys) z (
+      same temp (plus ctx (lit 0x10000)) (fun (ok : V) => eq ok one charge no)) no;
+    eq kind one charge (eq kind (lit 0x4) charge (eq kind sys unique no))))))

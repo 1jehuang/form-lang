@@ -53,18 +53,19 @@ class Aperture(unittest.TestCase):
             self.assertRaises(ValueError, scanout._aperture, bad)
 
     def test_run(self):
+        keys = ('a', 's', 'up', 'd')
+        challenge = scanout.packed(keys)
         directory = MagicMock()
         frame = directory.__truediv__.return_value
         frame.exists.return_value = frame.is_symlink.return_value = False
         with patch.object(scanout.subprocess, 'Popen') as spawn, \
                 patch.object(scanout.tempfile, 'TemporaryFile') as errors, \
                 patch.object(scanout, '_Monitor') as monitor, \
-                patch.object(scanout, '_trigger', return_value=42), \
+                patch.object(scanout, '_trigger', return_value=challenge), \
                 patch.object(scanout.rgb_card, 'check', return_value={'pixels': 1}):
             errors.return_value.__enter__.return_value.read.return_value = b''
             spawn.return_value.__enter__.return_value.wait.return_value = 0
             monitor.return_value.command.side_effect = [pci(HIGH), {}, {}]
-            keys = ('a', 's', 'up', 'd')
             for bad in ([], ['-m'], ['-m', '1G'], ['-m', '512', '-m', '512M']):
                 with self.assertRaisesRegex(ValueError, 'invalid baseline VM memory'):
                     scanout.run(directory, bad, 1, linux=True, keys=keys, expected_bar=HIGH)
@@ -72,7 +73,7 @@ class Aperture(unittest.TestCase):
             baseline = ['-m', '512']
             result = scanout.run(directory, baseline, 1, linux=True, keys=keys,
                                  expected_bar=HIGH)
-            self.assertEqual(result, (0, dict(pixels=1, injected=42, bar=HIGH)))
+            self.assertEqual(result, (0, dict(pixels=1, injected=challenge, bar=HIGH)))
             self.assertEqual(baseline, ['-m', '512'])
             self.assertEqual(spawn.call_args.args[0][:2], ['-m', '2560M'])
 

@@ -1,0 +1,104 @@
+import Words
+
+# Pin the supervisor band independently on each store.
+def VtTagged (V : Type1) (lit : W64 -> V) (band bor : V -> V -> V) (p : V) : V :=
+  bor (lit 0xffff800080000000) (band (lit 0x7fffffff) p)
+def VtPhysical (p : W64) : W64 := VtTagged W64 (fun (x : W64) => x) wAnd wOr p
+def VtTagLaw : Prop := forall (p : W64), WSame (wAnd 0xffffffff80000000 (VtPhysical p)) 0xffff800080000000
+theorem VtTagBits (p : W64) : WSame (wAnd 0xffffffff80000000 (VtPhysical p)) 0xffff800080000000 := by rfl
+theorem VtTagChecked : VtTagLaw := VtTagBits
+
+# Even arbitrary row bytes can mark only five columns.
+def VtFive (V : Type1) (lit : W64 -> V) (band : V -> V -> V) (x : V) : V := band (lit 0x1f) x
+def VtColumns (x : W64) : W64 := VtFive W64 (fun (n : W64) => n) wAnd x
+def VtMaskLaw : Prop := forall (x : W64), WSame (wAnd 0xffffffffffffffe0 (VtColumns x)) 0x0
+theorem VtMaskBits (x : W64) : WSame (wAnd 0xffffffffffffffe0 (VtColumns x)) 0x0 := by rfl
+theorem VtMaskChecked : VtMaskLaw := VtMaskBits
+
+def VtStripeStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pixel : V -> V -> V -> R) (dst bits : V) : R :=
+  pixel dst bits (lit 0x0)
+
+def VtPixel (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pixel : V -> V -> V -> R) (dst bits x : V) : R :=
+  let one := lit 0x1;
+  let next := plus x one;
+  let emit := fun (ink : V) => write32 (VtTagged V lit band bor dst) (lit 0x0) ink
+    (lt next (lit 0x8) (pixel (plus dst (lit 0x4)) bits next) (ret one));
+  eq (band (shr (lit 0x20) x) bits) (lit 0x0) (emit (lit 0x0)) (emit (lit 0xffffff))
+
+def VtStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (address stripe : V -> V -> (V -> R) -> R)
+    (cell : V -> V -> V -> V -> V -> R)
+    (line : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state table font : V) : R :=
+  let z := lit 0x0;
+  let reject := ret z;
+  let screen := lit 0x1e0;
+  let scan := fun (ptr pitch : V) =>
+    read64 table (lit 0x8) (fun (first : V) =>
+    read64 table (lit 0x10) (fun (stop : V) =>
+    lt (lit 0x7d0) stop reject (cell ptr pitch table first stop)));
+  let geometry := fun (ptr size : V) =>
+    read64 state (lit 0x10) (fun (pitch : V) =>
+    lt pitch (lit 0xa00) reject (lt (lit 0x4000) pitch reject (
+    eq (band pitch (lit 0x3)) z (
+    read64 state (lit 0x20) (fun (height : V) =>
+    lt height screen reject (lt size (mul pitch screen) reject (scan ptr pitch)))) reject)));
+  read64 state z (fun (ptr : V) => eq ptr z reject (
+  read64 state (lit 0x8) (fun (size : V) =>
+  read64 state (lit 0x28) (fun (bar : V) =>
+  address bar size (fun (expected : V) => eq ptr expected (geometry ptr size) reject)))))
+
+def VtTile (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (address stripe : V -> V -> (V -> R) -> R)
+    (cell : V -> V -> V -> V -> V -> R)
+    (line : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state table font : V) (ptr pitch grid i stop : V) : R :=
+  let z := lit 0x0;
+  let space := lit 0x20;
+  let width := lit 0x50;
+  let clean := write64 grid (lit 0x8) (lit 0x7d0) (write64 grid (lit 0x10) z (ret (lit 0x1)));
+  let start := fun (ch : V) =>
+    let glyph := plus font (mul (sat ch space) (lit 0x7));
+    quot i width (fun (row : V) => rem i width (fun (col : V) =>
+      let top := plus (mul row (lit 0x10)) (lit 0x30);
+      let base := plus ptr (mul top pitch);
+      line ptr pitch grid i stop glyph (plus base (mul col space)) z));
+  lt i stop (read8 (plus grid i) (lit 0x18) (fun (ch : V) =>
+    lt ch space (start space) (lt (lit 0x7e) ch (start space) (start ch)))) clean
+
+def VtLine (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (address stripe : V -> V -> (V -> R) -> R)
+    (cell : V -> V -> V -> V -> V -> R)
+    (line : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state table font : V) (ptr pitch grid i stop glyph dst y : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let next := plus y one;
+  let draw := fun (bits : V) => stripe dst bits (fun (ignored : V) =>
+    lt next (lit 0x10) (line ptr pitch grid i stop glyph (plus dst pitch) next)
+      (cell ptr pitch grid (plus i one) stop));
+  eq y z (draw z) (eq y (lit 0xf) (draw z) (
+    read8 (plus glyph (shr (sat y one) one)) z (fun (encoded : V) =>
+      draw (VtFive V lit band (sat encoded (lit 0x30))))))

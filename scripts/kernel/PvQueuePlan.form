@@ -1,0 +1,150 @@
+import Words
+
+# The slot contribution cannot spill into the completion SQID field.
+def pvSlot (V : Type1) (lit : W64 -> V) (band : V -> V -> V) (incremented : V) : V :=
+  band (lit 0xf) incremented
+
+theorem PvSlotLow (x : W64) : WSame (wAnd 0xfffffffffffffff0 (pvSlot W64 (fun (y : W64) => y) wAnd x)) 0x0 := by rfl
+theorem PvWrap : WSame (pvSlot W64 (fun (y : W64) => y) wAnd 0x10) 0x0 := by rfl
+
+def Plan_vdWait (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clock fence : (V -> R) -> R) (loop : V -> V -> V -> V -> V -> R)
+    (entry phase dw : V) : R :=
+  clock (fun (start : V) => loop entry (shl phase (lit 0x10)) dw (lit 0x20000000) start)
+
+def Plan_vdWait_poll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clock fence : (V -> R) -> R) (loop : V -> V -> V -> V -> V -> R)
+    (entry phase dw left start : V) : R :=
+  let fail := ret (lit 0x0);
+  let remaining := sat left (lit 0x1);
+  let again := loop entry phase dw remaining start;
+  let timed := clock (fun (sample : V) => lt (wrap sample start) (lit 0x100000000) again fail);
+  let retry := eq remaining (lit 0x0) fail
+    (eq (band remaining (lit 0x3fff)) (lit 0x0) timed again);
+  let matchHead := fence (fun (u : V) => read32 entry (lit 0x8) (fun (head : V) =>
+    eq head dw (ret (lit 0x1)) fail));
+  read32 entry (lit 0xc) (fun (status : V) =>
+    eq (band status (lit 0x10000)) phase (eq status phase matchHead fail) retry)
+
+def Plan_vdPost (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fence : (V -> R) -> R) (encode : V -> V -> V -> V -> (V -> R) -> R)
+    (wait : V -> V -> V -> (V -> R) -> R) (start : V -> V -> V -> V -> R)
+    (q kind page : V) : R :=
+  let z := lit 0x0;
+  let fail := write64 q (lit 0x28) (lit 0x1) (ret z);
+  let route := start q kind page;
+  let choose := lt kind (lit 0x5) (route z) (route (lit 0x1));
+  read64 q (lit 0x28) (fun (poison : V) => eq poison z
+    (lt kind (lit 0x2) fail (lt (lit 0x7) kind fail choose)) fail)
+
+def Plan_vdPost_start (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fence : (V -> R) -> R) (encode : V -> V -> V -> V -> (V -> R) -> R)
+    (wait : V -> V -> V -> (V -> R) -> R) (start : V -> V -> V -> V -> R)
+    (q kind page id : V) : R :=
+  let z := lit 0x0;
+  let fail := write64 q (lit 0x28) (lit 0x1) (ret z);
+  let ok := ret (lit 0x1);
+  let state := plus q (shl id (lit 0x4));
+  let pages := plus q (shl id (lit 0xd));
+  read64 state (lit 0x8) (fun (slot : V) => read64 state (lit 0x10) (fun (phase : V) =>
+  read64 q z (fun (bar : V) =>
+    let sq := plus (plus pages (lit 0x1000)) (shl slot (lit 0x6));
+    let cq := plus (plus pages (lit 0x2000)) (shl slot (lit 0x4));
+    let next := pvSlot V lit band (plus slot (lit 0x1));
+    let expected := bor (shl id (lit 0x10)) next;
+    let ring := write32 (plus bar (shl id (lit 0x3)));
+    let sync := fun (r : R) => fence (fun (u : V) => r);
+    let advance := write64 state (lit 0x8) next (eq next z
+      (write64 state (lit 0x10) (bxor phase (lit 0x1)) ok) ok);
+    let consume := sync (ring (lit 0x1004) next (sync advance));
+    let poll := wait cq phase expected (fun (v : V) => eq v (lit 0x1) consume fail);
+    let publish := sync (ring (lit 0x1000) next (sync poll));
+    let issue := encode sq q kind page (fun (valid : V) => eq valid (lit 0x1) publish fail);
+    lt (lit 0xf) slot fail (lt (lit 0x1) phase fail
+      (eq bar (lit 0xffff800100000000) issue fail)))))
+
+# One-step miss semantics. Observe the status and (if requested) the sample.
+# A selector hypothesis substitutes the actual comparison at all continuations.
+def PvSelect (R : Type1) (test branch : R -> R -> R) : Prop :=
+  forall (P : (R -> R -> R) -> Prop), P branch -> P test
+
+def pvYes (R : Type1) (a b : R) : R := a
+def pvNo (R : Type1) (a b : R) : R := b
+
+def pvOutcome (R : Type1) (empty boundary fresh : R -> R -> R) (fail more : R) : R :=
+  empty fail (boundary (fresh more fail) more)
+
+def PvStopLaw : Prop := forall (R : Type1) (b t : R -> R -> R) (fail more : R) (P : R -> Prop),
+  P fail -> P (pvOutcome R (pvYes R) b t fail more)
+theorem PvStop : PvStopLaw := fun (R : Type1) (b t : R -> R -> R) (fail more : R) (P : R -> Prop)
+  (h : P fail) => h
+
+def PvExpiredLaw : Prop := forall (R : Type1) (fail more : R) (P : R -> Prop),
+  P fail -> P (pvOutcome R (pvNo R) (pvYes R) (pvNo R) fail more)
+theorem PvExpired : PvExpiredLaw := fun (R : Type1) (fail more : R) (P : R -> Prop)
+  (h : P fail) => h
+
+def PvFreshLaw : Prop := forall (R : Type1) (fail more : R) (P : R -> Prop),
+  P more -> P (pvOutcome R (pvNo R) (pvYes R) (pvYes R) fail more)
+theorem PvFresh : PvFreshLaw := fun (R : Type1) (fail more : R) (P : R -> Prop)
+  (h : P more) => h
+
+# Use the test itself and reflexivity for an unreached comparison. In particular
+# exhaustion needs no stride or freshness condition, even if the clock stalls.
+def PvTransferLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (other : V -> V -> (V -> R) -> R) (store : V -> V -> V -> R -> R)
+    (fence : (V -> R) -> R) (loop : V -> V -> V -> V -> V -> R)
+    (entry phase dw left start status sample : V) (P : R -> Prop)
+    (fuel stride time : R -> R -> R)
+    (miss : PvSelect R (eq (band status (lit 0x10000)) phase) (pvNo R))
+    (f : PvSelect R (eq (sat left (lit 0x1)) (lit 0x0)) fuel)
+    (b : PvSelect R (eq (band (sat left (lit 0x1)) (lit 0x3fff)) (lit 0x0)) stride)
+    (t : PvSelect R (lt (wrap sample start) (lit 0x100000000)) time),
+  let fail := ret (lit 0x0);
+  let more := loop entry phase dw (sat left (lit 0x1)) start;
+  P (pvOutcome R fuel stride time fail more) ->
+  P (Plan_vdWait_poll V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    other other other other (fun (p off : V) (k : V -> R) => k status) other
+    store store store store (fun (k : V -> R) => k sample) fence loop entry phase dw left start)
+
+theorem PvTransfer : PvTransferLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (other : V -> V -> (V -> R) -> R) (store : V -> V -> V -> R -> R)
+    (fence : (V -> R) -> R) (loop : V -> V -> V -> V -> V -> R)
+    (entry phase dw left start status sample : V) (P : R -> Prop)
+    (fuel stride time : R -> R -> R)
+    (miss : PvSelect R (eq (band status (lit 0x10000)) phase) (pvNo R))
+    (f : PvSelect R (eq (sat left (lit 0x1)) (lit 0x0)) fuel)
+    (b : PvSelect R (eq (band (sat left (lit 0x1)) (lit 0x3fff)) (lit 0x0)) stride)
+    (t : PvSelect R (lt (wrap sample start) (lit 0x100000000)) time) =>
+  let z := lit 0x0;
+  let fail := ret z;
+  let n := sat left (lit 0x1);
+  let more := loop entry phase dw n start;
+  let elapsed := lt (wrap sample start) (lit 0x100000000);
+  let boundary := eq (band n (lit 0x3fff)) z;
+  let ready := eq status phase (fence (fun (u : V) => eq status dw (ret (lit 0x1)) fail)) fail;
+  fun (h : P (pvOutcome R fuel stride time fail more)) =>
+  miss (fun (q : R -> R -> R) => P (q ready (eq n z fail (boundary (elapsed more fail) more))))
+    (f (fun (q : R -> R -> R) => P (q fail (boundary (elapsed more fail) more)))
+      (b (fun (q : R -> R -> R) => P (fuel fail (q (elapsed more fail) more)))
+        (t (fun (q : R -> R -> R) => P (fuel fail (stride (q more fail) more))) h)))

@@ -8,9 +8,11 @@ import tempfile
 import time
 
 if __package__:
-    from . import rgb_card
+    from . import console_line, rgb_card, text_screen
 else:
+    import console_line
     import rgb_card
+    import text_screen
 
 
 class _Monitor:
@@ -138,6 +140,8 @@ def _trigger(monitor, path, keys):
     # the correct boot path, and (for Form) the complete debug-exit frame.
     seen = bytearray()
     sent = 0
+    interactive = type(keys) is console_line.Prompt
+    marker = console_line.ARMED if interactive else _READY
     while True:
         if path.exists():
             with path.open('rb') as stream:
@@ -149,8 +153,13 @@ def _trigger(monitor, path, keys):
                         b'FORM CONTROL DONE\r\n' in seen or b'FORM CONTROL DONE\n' in seen)
             if complete:
                 return sent
-            if not sent and _READY in seen:
-                sent = _send(monitor, keys)
+            if not sent and marker in seen:
+                if interactive:
+                    if monitor.command('input-send-event', events=keys.events()) != {}:
+                        raise ValueError('unexpected terminal injection reply')
+                    sent = keys.answer
+                else:
+                    sent = _send(monitor, keys)
         if monitor.process.poll() is not None:
             raise RuntimeError(f'guest exited before display measurement: {bytes(seen[-384:])!r}')
         time.sleep(min(monitor.remaining(), 0.02))
@@ -161,7 +170,8 @@ def run(directory, command, timeout, *, linux, keys, expected_bar=0x80000000):
     _profile(expected_bar)
     end = time.monotonic() + timeout
     frame = directory / 'card.ppm'
-    packed(keys)
+    interactive = type(keys) is console_line.Prompt
+    challenge = keys.answer if interactive else packed(keys)
     if frame.exists() or frame.is_symlink():
         raise ValueError('stale scanout path')
     # Two fixed Q35 profiles, not a caller-provided VM size. With 2560 MiB
@@ -184,7 +194,17 @@ def run(directory, command, timeout, *, linux, keys, expected_bar=0x80000000):
             # Bound file reads even on malformed headers. The raster must
             # be present at the specified origin, not merely somewhere in RAM.
             with frame.open('rb') as stream:
-                screen = rgb_card.check(stream.read(3 * 4096 * 2160 + 64))
+                raw = stream.read(3 * 4096 * 2160 + 64)
+            if sent != challenge:
+                raise ValueError('missing keyboard challenge')
+            if not interactive:
+                screen = rgb_card.check(raw)
+            elif linux:
+                # The Linux font, origin and console history need not match.
+                width, height = text_screen.geometry(raw)
+                screen = dict(width=width, height=height)
+            else:
+                screen = text_screen.check(raw, challenge)
             screen['bar'] = bar
             screen['injected'] = sent
             if linux:

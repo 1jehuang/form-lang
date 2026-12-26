@@ -8,7 +8,8 @@ else:
 
 
 KEY = 'ab' * 16
-HEADER = b'running in system mode\nReached target Form control target.\n'
+FILES = b'FORM FILES ' + KEY.encode() + b' 700:600:400:440:550\n'
+HEADER = b'running in system mode\nReached target Form control target.\n' + FILES
 LIVE = b'FORM LIVE 42 5.03 36.03 ' + KEY.encode() + b' form-peer.service ActiveState=inactive\n'
 TAIL = (b'FORM PID1 ROOT ' + KEY.encode() + b'\nFORM PID1 CMD ' +
         compare.boot_volume.root_options().encode() +
@@ -47,6 +48,12 @@ class LiveManager(unittest.TestCase):
             wrong = None if fsid else '12345678-1234-1234-1234-123456789abc'
             with self.assertRaises(ValueError):
                 compare.live_service(data, KEY, fsid=wrong)
+
+    def test_bad_files(self):
+        for text in (b'', FILES * 2, FILES.replace(b'600', b'644'),
+                     FILES.replace(KEY.encode(), b'a' * 32)):
+            with self.assertRaises(ValueError):
+                compare.live_service(HEADER.replace(FILES, text) + LIVE + TAIL, KEY)
 
     def test_rejections(self):
         bad = [LIVE.replace(b'36.03', stamp) for stamp in

@@ -1,0 +1,88 @@
+import Words
+
+# The maximum admissible used count fits the unsigned int reply.
+def vtQueryCap : W64 := 0x100
+def VtQueryFits : Prop := WSame (wAnd vtQueryCap 0xffffffff00000000) 0x0
+theorem vtQueryFitsChecked : VtQueryFits := wSelf 0x0
+
+# Once the used bound passes, an inverted cursor must send zero.
+def vtQueryCount (V R : Type1) (lt : V -> V -> R -> R -> R)
+    (sat : V -> V -> V) (send : V -> R) (z used taken : V) : R :=
+  lt used taken (send z) (send (sat used taken))
+
+def VtQueryInverted : Prop := forall (V R : Type1) (lt : V -> V -> R -> R -> R)
+    (sat : V -> V -> V) (send : V -> R) (z used taken : V) (P : R -> Prop),
+    (forall (a b : R), P a -> P (lt used taken a b)) -> P (send z) ->
+    P (vtQueryCount V R lt sat send z used taken)
+
+theorem vtQueryInvertedChecked : VtQueryInverted :=
+  fun (V R : Type1) (lt : V -> V -> R -> R -> R) (sat : V -> V -> V)
+    (send : V -> R) (z used taken : V) (P : R -> Prop)
+    (below : forall (a b : R), P a -> P (lt used taken a b)) (zero : P (send z)) =>
+    below (send z) (send (sat used taken)) zero
+
+# The extended query is one transaction. A 36-byte user span alone
+# is insufficient. Both speeds are B38400 in the fixed console mode.
+def vtWide (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (store : V -> V -> V -> R -> R) (dst : V) (fault base : R) : R :=
+  let baud := lit 0x9600;
+  valid dst (lit 0x2c) (lit 0x1) (fun (yes : V) =>
+    eq yes (lit 0x0) fault (store dst (lit 0x24) baud (store dst (lit 0x28) baud base)))
+
+# For any property and write/branch semantics satisfying the guard
+# premises, the only outcomes are an untouched fault or the complete
+# extended reply. No assumption about a short or partial user copy.
+def VtWideLaw : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (store : V -> V -> V -> R -> R) (dst : V) (fault base : R) (P : R -> Prop),
+  (forall (k : V -> R), (forall (v : V), P (k v)) -> P (valid dst (lit 0x2c) (lit 0x1) k)) ->
+  (forall (v : V) (a b : R), P a -> P b -> P (eq v (lit 0x0) a b)) ->
+  P fault -> P (store dst (lit 0x24) (lit 0x9600) (store dst (lit 0x28) (lit 0x9600) base)) ->
+  P (vtWide V R lit eq valid store dst fault base)
+
+theorem vtWideChecked : VtWideLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+      (valid : V -> V -> V -> (V -> R) -> R)
+      (store : V -> V -> V -> R -> R) (dst : V) (fault base : R) (P : R -> Prop)
+      (range : forall (k : V -> R), (forall (v : V), P (k v)) -> P (valid dst (lit 0x2c) (lit 0x1) k))
+      (branch : forall (v : V) (a b : R), P a -> P b -> P (eq v (lit 0x0) a b))
+      (fail : P fault)
+      (ok : P (store dst (lit 0x24) (lit 0x9600) (store dst (lit 0x28) (lit 0x9600) base))) =>
+    let reply := store dst (lit 0x24) (lit 0x9600) (store dst (lit 0x28) (lit 0x9600) base);
+    range (fun (v : V) => eq v (lit 0x0) fault reply)
+      (fun (v : V) => branch v fault reply fail ok)
+
+def VtQuery (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (valid : V -> V -> V -> (V -> R) -> R) (pump : (V -> R) -> R)
+    (session request dst : V) : R :=
+  let z := lit 0x0;
+  let checked := fun (size : V) (body : R) => valid dst size (lit 0x1) (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe))) body);
+  let fixed :=
+    write64 dst z (lit 0x500000100) (
+    write64 dst (lit 0x8) (lit 0x81a000000bf) (
+    write64 dst (lit 0x10) (lit 0x10004157f000000) (
+    write64 dst (lit 0x18) z (write32 dst (lit 0x20) z (ret z)))));
+  let settings := checked (lit 0x24) fixed;
+  let wide := vtWide V R lit eq valid write32 dst (ret (wrap z (lit 0xe))) fixed;
+  let window := checked (lit 0x8) (write64 dst z (lit 0x190028000500019) (ret z));
+  let send := fun (n : V) => write32 dst z n (ret z);
+  let intReply := checked (lit 0x4);
+  let queued := intReply (pump (fun (ready : V) => eq ready z (send z) (
+    read64 session (lit 0x10) (fun (used : V) => lt (lit vtQueryCap) used (send z) (
+    read64 session (lit 0x20) (fun (taken : V) => vtQueryCount V R lt sat send z used taken))))));
+  let empty := intReply (send z);
+  eq request (lit 0x802c542a) wide (
+  eq request (lit 0x5401) settings (
+  eq request (lit 0x5413) window (
+  eq request (lit 0x541b) queued (
+  eq request (lit 0x4b3b) empty (
+  eq request (lit 0x5411) empty (
+  eq request (lit 0x5424) empty (ret (wrap z (lit 0x19)))))))))

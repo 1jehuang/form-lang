@@ -6,6 +6,7 @@ system implements EfiProfile
 # 8 KiB BAR, DSTRD=0 MQES>=15 MPS=4096, no interrupts or concurrency.
 # Ready ASQ/ACQ and both next/phase pairs initialized to 0/1. Submit
 # 0..4 once in order then only checked NS1 reads (8 or 128 x 512, no metadata).
+# Optional admin kind 7 identifies NS2. Consume Identify pages before reuse.
 # CID zero is unique while outstanding. Any failure requires terminal halt.
 proc nvEncode p q kind lba
 local ptr
@@ -24,6 +25,7 @@ if kind == 2 goto feat
 if kind == 3 goto cq
 if kind == 4 goto sq
 if kind == 6 goto extent
+if kind == 7 goto secondary
 if kind != 5 goto bad
 store32 p 2 0
 store32 p 1 4
@@ -51,6 +53,11 @@ return 1
 ns:
 store32 p 6 0
 store32 p 1 4
+store64 p ptr 24
+return 1
+secondary:
+store32 p 6 0
+store32 p 2 4
 store64 p ptr 24
 return 1
 feat:
@@ -101,9 +108,10 @@ end
 
 proc nvSubmit ctx kind lba
 local q id state slot phase off p entry next dw bar ok
-if kind > 6 goto bad
+if kind > 7 goto bad
 id = 0
 if kind < 5 goto start
+if kind == 7 goto start
 id = 1
 start:
 q = ctx + 0x80000
@@ -141,6 +149,45 @@ if next != 0 goto done
 phase = phase ^ 1
 store64 state phase 16
 done:
+return 1
+bad:
+return 0
+end
+
+# Little-endian VID and all 20 bytes of FORMTCG-VOLUME-00001.
+proc nvDesignated data
+local v
+v = load16 data 0
+if v != 0x1b36 goto bad
+v = load64 data 4
+if v != 0x2d4743544d524f46 goto bad
+v = load64 data 12
+if v != 0x302d454d554c4f56 goto bad
+v = load32 data 20
+if v != 0x31303030 goto bad
+return 1
+bad:
+return 0
+end
+
+proc nvSecondary data
+local count fmt n slot
+count = load64 data
+if count != 32768 goto bad
+n = load64 data 8
+if n != count goto bad
+fmt = load8 data 26
+if fmt >= 16 goto bad
+n = load8 data 25
+if fmt > n goto bad
+n = load8 data 29
+if n != 0 goto bad
+slot = fmt * 4
+slot = data + slot
+n = load16 slot 128
+if n != 0 goto bad
+n = load8 slot 130
+if n != 9 goto bad
 return 1
 bad:
 return 0

@@ -14,37 +14,39 @@ else:
 # arena is not part of the firmware image and starts at or above 4 MiB.
 LOW_BASE = 0x100000
 LOW_BYTES = 512 * 4096
-PROFILE = '09c087b1d9311ce472f2acbd1fa74159f6af6f6fa818665fe5e435f10f38f13e'
-MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'EfiMap', 'EfiCover', 'NvQueue', 'NvController', 'RootGpt', 'BtMap', 'BtFile', 'RootDigest',
+PROFILE = '3bb1a94cf564b499164f03476d43816691edeb7acc94f36d91531e8a6cb794cc'
+MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'EfiMap', 'EfiCover', 'NvQueue', 'NvController', 'RootGpt', 'BtMap', 'BtCatalog', 'BtFile', 'RootDigest',
            'ZBits', 'ZFse', 'ZTables', 'ZTree', 'ZLiterals', 'ZEmit', 'ZSequences', 'ZContent', 'ZFrame',
            'BtFrame', 'BtChecks', 'BtZip', 'BtStripe', 'BtPair', 'EarlyFrame', 'RootBoot', 'EfiOptions', 'EfiText',
            'DiskKey', 'FwDisk', 'DiskPack', 'DiskNode', 'DiskNames', 'DiskOrder',
            'DiskRoster', 'DiskTop', 'DiskTree', 'DiskBoot', 'EfiVideo')
 DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiWindow', 'EfiLayout', 'EfiRamPlan',
         'EfiMapPlan', 'EfiCoverPlan', 'NvQueuePlan', 'NvPlan', 'RootGptPlan',
-        'BtBallot', 'BtMapFlow', 'BtFilePlan', 'RootDigestPlan', 'ZBitsPlan', 'ZFsePlan', 'ZTablesPlan', 'ZTreePlan',
+        'BtBallot', 'BtMapFlow', 'BtAddPlan', 'BtLeafWidePlan', 'BtFindPlan', 'BtIndexPlan',
+        'BtFilePlan', 'RootDigestPlan', 'ZBitsPlan', 'ZFsePlan', 'ZTablesPlan', 'ZTreePlan',
         'ZLiteralsPlan', 'ZEmitPlan', 'ZSequencesPlan', 'ZContentPlan', 'ZFramePlan',
         'BtFramePlan', 'BtChecksPlan', 'BtZipPlan', 'BtStripePlan', 'BtPairPlan',
-        'Logic', 'NewcExtentFlow', 'EarlyFramePlan', 'RootPlan', 'EfiOptionsPlan', 'EfiTextPlan',
-        'DiskKeyPlan', 'FwDiskPlan', 'DiskLayout', 'DiskPackPlan', 'DiskNodePlan',
-        'DiskNamesPlan', 'DiskOrderPlan', 'DiskRosterPlan', 'DiskTopPlan',
+        'Logic', 'NewcExtentFlow', 'EarlyFramePlan', 'RootPlan', 'PvOfferPlan',
+        'EfiOptionsPlan', 'EfiTextPlan',
+        'DiskKeyPlan', 'FwDiskPlan', 'FwSidePlan', 'DiskLayout', 'DiskBounds', 'DiskPackPlan', 'DiskNodePlan',
+        'DiskNamesPlan', 'DiskRightsPlan', 'DiskUtfPlan', 'DiskOrderPlan', 'DiskRosterPlan', 'DiskTopPlan',
         'DiskTreePlan', 'DiskBootPlan', 'EfiVideoPlan')
 # After relocation, only the pointer at .rodata+0 must be fixed up by
-# firmware. The RIP-relative load at RVA 0x1075 targets RVA 0x15000.
+# firmware. The RIP-relative load at RVA 0x1075 targets RVA 0x17000.
 # Trust the reviewed x64 firmware and fixed PCI I/O boundary, not the
 # instructions checked by Form. The full RX bytes must agree in ELF/PE.
-ADAPTER = '5f114c2c3da0d7f12c8045335097b5bd3f8bda8309bcd3d74460799b2861d4da'
+ADAPTER = '12be3909872cdf051bc6f8589a6387db98f8b16a2c8ebcbf7d9c34f523c002fa'
 RAW_SIZE = 381
-RX_SIZE = 80530
-RX_FILE = 0x13c00
-DATA_RVA = 0x15000
-DATA_FILE = 0x14000
-LINKED = 5379
+RX_SIZE = 86964
+RX_FILE = 0x15400
+DATA_RVA = 0x17000
+DATA_FILE = 0x15800
+LINKED = 5837
 # Hash the ordered assembly files and the complete operation/effect
 # report together, separated by NULs (none of the parts are binary).
 # The independently checked ELF, ABI relocation and PE links still apply.
 WORK = {
-    'EfiProfile': '332e97f85a91845be4870497092b15fcd72661c8ad6d0caff7c81ba06436eea6',
+    'EfiProfile': 'b16ec66a310ce16c78a7b20eb0856ee915bb35e49c46ae47ee0aa8160043ca39',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
     'MountContract': '0ead65524542cac98d798dd3bcbc71d964cf696e7ad36faaac632e200ffb6cf4',
     'SocketContract': '97cbe5b9357a47ddb68370b1de0dc7250101533152bd13762e93d602f0f90ee5',

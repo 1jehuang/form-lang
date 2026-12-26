@@ -35,6 +35,28 @@ class Link:
             raise ValueError('expected 1..4095 printable ASCII link target bytes')
 
 
+@dataclass(frozen=True)
+class Mode:
+    data: bytes | None
+    permissions: int
+
+
+def _entry(obj):
+    explicit = type(obj) is Mode
+    data = obj.data if explicit else obj
+    if isinstance(data, Link) and not explicit:
+        return data, 0o777
+    if data is not None and (type(data) is not bytes if explicit else not isinstance(data, bytes)):
+        raise ValueError('invalid file payload')
+    executable = data is None or data.startswith((b'\x7fELF', b'#!'))
+    allowed = ((0o500, 0o550, 0o555, 0o700, 0o750, 0o755) if executable else
+               (0o400, 0o440, 0o444, 0o600, 0o640, 0o644))
+    permissions = obj.permissions if explicit else allowed[-1]
+    if type(permissions) is not int or permissions not in allowed:
+        raise ValueError('invalid permissions for entry kind or executable signature')
+    return data, permissions
+
+
 def newc(files: dict[str, bytes | Link | None]) -> bytes:
     """Encode guest paths without extracting them. None is an explicit directory."""
     return _member(files, console=True)[0]
@@ -45,12 +67,17 @@ def _member(files, *, console):
     devices = {'/dev/console': (5, 1), '/dev/null': (1, 3)} if console else {}
     if not isinstance(files, dict) or len(files) > 4096:
         raise ValueError('expected at most 4096 files')
-    for path, data in files.items():
-        if (not isinstance(path, str) or not path.startswith('/') or len(path) > 4095
-                or not path.isascii() or not path.isprintable() or not isinstance(data, (bytes, Link, type(None)))):
-            raise ValueError('expected absolute printable ASCII path and bytes, Link or None')
+    leaves = {}
+    for path, obj in files.items():
+        if (not isinstance(path, str) or not path.startswith('/') or not path.isprintable()
+                or len(path.encode()) > 4095
+                or console and (not path.isascii() or isinstance(obj, Mode))):
+            raise ValueError('invalid archive path or direct-only mode')
+        data, permissions = _entry(obj)
+        if data is not None:
+            leaves[path] = data, permissions
         parts = path[1:].split('/')
-        if (any(p in ('', '.', '..') or len(p) > 255 for p in parts)
+        if (any(p in ('', '.', '..') or len(p.encode()) > 255 for p in parts)
                 or parts[0] == 'TRAILER!!!' or path in devices):
             raise ValueError('invalid or reserved guest path')
         parent = path if data is None else path.rpartition('/')[0]
@@ -59,7 +86,6 @@ def _member(files, *, console):
             if len(dirs) > 4096:
                 raise ValueError('too many directories')
             parent = parent.rpartition('/')[0]
-    leaves = [name for name, data in files.items() if data is not None]
     if dirs.intersection(leaves) or dirs.intersection(devices):
         raise ValueError('non-directory parent')
     if len(dirs) + len(leaves) + len(devices) > 8192:
@@ -71,8 +97,8 @@ def _member(files, *, console):
     def emit(path, mode, data=b'', major=0, minor=0):
         nonlocal ino
         ino += 1
-        name = path[1:].encode('ascii') + b'\0'
-        fields = (ino, mode, 0, 0, 2 if mode == 0o40755 else 1, 0, len(data),
+        name = path[1:].encode() + b'\0'
+        fields = (ino, mode, 0, 0, 2 if mode & 0o170000 == 0o40000 else 1, 0, len(data),
                   0, 0, major, minor, len(name), 0)
         if len(out) + 110 + len(name) + len(data) + 6 > _LIMIT:
             raise ValueError('initramfs too large')
@@ -81,17 +107,16 @@ def _member(files, *, console):
             out.extend(chunk)
             out.extend(b'\0' * (-len(out) % 4))
 
-    for path in sorted(dirs):
-        emit(path, 0o40755)
+    for path in sorted(dirs, key=str.encode):
+        emit(path, 0o40000 | _entry(files.get(path))[1])
     for path, dev in devices.items():
         emit(path, 0o20600, b'', *dev)
-    for path in sorted(leaves):
-        data = files[path]
+    for path in sorted(leaves, key=str.encode):
+        data, permissions = leaves[path]
         if isinstance(data, Link):
             emit(path, 0o120777, data.target.encode('ascii'))
             continue
-        mode = 0o100755 if data.startswith((b'\x7fELF', b'#!')) else 0o100644
-        emit(path, mode, data)
+        emit(path, 0o100000 | permissions, data)
     records = len(out)
     emit('/TRAILER!!!', 0)
     out.extend(b'\0' * (-len(out) % 512))

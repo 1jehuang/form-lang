@@ -1,5 +1,9 @@
 import VolumeFlow
 
+import PvEncodePlan
+import PvQueuePlan
+import PvStartPlan
+
 system implements Architecture
 # Single supervisor, no yield during mount or snapshot. Only these kernel
 # buffers and node-owned storage cross the device interface.
@@ -17,7 +21,7 @@ part = n
 if n <= 16384 goto send
 part = 16384
 send:
-rc = call devIO op off 0 part buf
+rc = call devVolume op off 0 part buf
 if rc != part goto bad
 off = off + part
 buf = buf + part
@@ -110,4 +114,199 @@ if data != 0 goto bad
 return 1
 bad:
 return 0
+end
+
+# Private idle SQ slot, low direct-map queue arena. Never submit on zero.
+proc vdEncode p q kind page
+local base ptr lba
+store64 p 0 0
+store64 p 0 8
+store64 p 0 16
+store64 p 0 24
+store64 p 0 32
+store64 p 0 40
+store64 p 0 48
+store64 p 0 56
+base = q & 0xffffffff
+if kind == 5 goto payload
+if kind == 6 goto writing
+if page != 0 goto bad
+if kind == 7 goto flush
+if kind == 2 goto feat
+if kind == 3 goto cq
+if kind != 4 goto bad
+ptr = base + 0x3000
+store32 p 1 0
+store64 p ptr 24
+store32 p 0xf0001 40
+store32 p 0x10001 44
+return 1
+cq:
+ptr = base + 0x4000
+store32 p 5 0
+store64 p ptr 24
+store32 p 0xf0001 40
+store32 p 1 44
+return 1
+feat:
+store32 p 9 0
+store32 p 7 40
+return 1
+flush:
+store32 p 2 4
+return 1
+writing:
+if page == 0 goto bad
+payload:
+if page < 3 goto valid
+if page < 1024 goto bad
+if page >= 3072 goto bad
+valid:
+lba = page << 3
+ptr = base + 0x5000
+store32 p 2 4
+store64 p ptr 24
+store64 p lba 40
+if kind == 5 goto reading
+store32 p 1 0
+store32 p 0x40000007 48
+return 1
+reading:
+store32 p 2 0
+store32 p 7 48
+return 1
+bad:
+return 0
+end
+
+# Single outstanding CID 0. Failed queues remain poisoned until teardown.
+proc vdWait entry phase dw
+local left v tag start sample elapsed
+start = call kClock
+left = 0x20000000
+phase = phase << 16
+poll:
+v = load32 entry 12
+tag = v & 65536
+if tag == phase goto ready
+left = left - 1
+if left == 0 goto bad
+tag = left & 0x3fff
+if tag != 0 goto poll
+sample = call kClock
+elapsed = sample -% start
+if elapsed < 0x100000000 goto poll
+return 0
+ready:
+if v != phase goto bad
+call kFlush
+v = load32 entry 8
+if v != dw goto bad
+return 1
+bad:
+return 0
+end
+
+proc vdPost q kind page
+local id state slot phase off p entry next dw bar ok
+ok = load64 q 40
+if ok != 0 goto bad
+if kind < 2 goto bad
+if kind > 7 goto bad
+id = 0
+if kind < 5 goto start
+id = 1
+start:
+off = id << 4
+state = q + off
+slot = load64 state 8
+phase = load64 state 16
+bar = load64 q 0
+if slot > 15 goto bad
+if phase > 1 goto bad
+if bar != 0xffff800100000000 goto bad
+off = id << 3
+bar = bar + off
+off = id << 13
+p = q + off
+entry = p + 0x2000
+p = p + 0x1000
+off = slot << 6
+p = p + off
+off = slot << 4
+entry = entry + off
+next = slot + 1
+next = 15 & next
+dw = id << 16
+dw = dw | next
+ok = call vdEncode p q kind page
+if ok != 1 goto bad
+call kFlush
+store32 bar next 4096
+call kFlush
+ok = call vdWait entry phase dw
+if ok != 1 goto bad
+call kFlush
+store32 bar next 4100
+call kFlush
+store64 state next 8
+if next != 0 goto done
+phase = phase ^ 1
+store64 state phase 16
+done:
+return 1
+bad:
+store64 q 1 40
+return 0
+end
+
+proc vdStart q
+local bar cap x left
+bar = load64 q
+if bar != 0xffff800100000000 goto bad
+cap = load64 bar
+x = cap & 65535
+if x < 15 goto bad
+x = cap >> 32
+x = x & 15
+if x != 0 goto bad
+x = cap >> 48
+x = x & 15
+if x != 0 goto bad
+x = cap & 0x2000000000
+if x == 0 goto bad
+x = load32 bar 20
+x = x & 1
+if x != 0 goto bad
+x = load32 bar 28
+x = x & 3
+if x != 0 goto bad
+store32 bar 0xffffffff 12
+store32 bar 0x000f000f 36
+x = q + 4096
+x = x & 0xffffffff
+store64 bar x 40
+x = q + 8192
+x = x & 0xffffffff
+store64 bar x 48
+call kFlush
+store32 bar 0x00460001 20
+left = 1000000
+poll:
+x = load32 bar 28
+x = x & 3
+if x == 1 goto ready
+if x >= 2 goto bad
+left = left - 1
+if left != 0 goto poll
+bad:
+return 0
+ready:
+x = call vdPost q 2 0
+if x != 1 goto bad
+x = call vdPost q 3 0
+if x != 1 goto bad
+x = call vdPost q 4 0
+if x != 1 goto bad
+return 1
 end

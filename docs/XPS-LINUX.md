@@ -38,10 +38,12 @@ Python 3, GNU binutils, mtools, zstd, mkfs.btrfs with `--rootdir`,
 EFI binary by content in `boot_volume.py`. An upgrade requires review, not
 fallback to an unrelated image. No host ESP, existing initramfs, root
 device, user files or installed units are copied. No root privileges,
-mounting, KVM, persistent firmware variable store, pass-through, network or
+host mounts, KVM, persistent firmware variable store, pass-through, network or
 host share are required. The scratch filesystem must support sparse files
 with a logical size of 4,096,805,658,624 bytes. This is not a request
 for that much free space: the test only populates small parts of the image.
+The allocation control also needs the installed `mount`, `umount`,
+`fallocate` and `stat` executables for the Linux **guest**.
 
 * Exit **1**: JSON lists differences from a working Linux control.
 * Exit **2**: a prerequisite, verification step or measurement failed.
@@ -104,6 +106,19 @@ also compares a fresh four-key sequence sent to the VM with events read
 through its input device. It does not capture the user's display, read the
 physical keyboard or inject input into any host application.
 
+The [terminal case](../scripts/xps/console_line.py) starts the same Arch
+shell service under systemd in both guests. After the service reports
+readiness, the monitor sends a fresh line on the VM keyboard, including
+an extra letter, Backspace, a shifted letter and Return. The shell reads
+from `/dev/tty1` and replies on `/dev/tty0`. Both descriptors must pass
+the shell’s terminal check, including the installed libc’s 44-byte
+`TCGETS2` request on Form. The answer is data, never a
+command or part of the initrd. Both serial receipts must contain the exact
+edited line. On Form, the test also compares every one of the 256,000
+pixels in the console rectangle with an [independent raster](../scripts/xps/text_screen.py).
+It does not require Linux to use the same font. Neither the input nor the
+reply uses a host terminal.
+
 The [firmware handoff](../scripts/kernel/EfiVideo.form) accepts two linear
 32-bit color orders, including their matching bitmasks. It bounds the stride
 and image and rejects overlap with the boot allocations. Upper apertures
@@ -131,6 +146,16 @@ harness copies populated extents and checks a bounded sparse digest, not
 a linear read of four terabytes. Separate corruption cases use a compact
 256 MiB filesystem. The system fixture has a top-level default and sibling
 subvolumes `@`, `@home` and `@log`.
+
+The [population step](../scripts/xps/chunk_linux.py) attaches only this
+new regular file to a separate Linux guest. The guest mounts `@log`,
+preallocates 2,368 GiB with `fallocate` and unmounts it. The host stores
+metadata, not a stream of zeroes. The comparison checks both the guest
+allocation receipt and the actual chunk graph. It then freezes those bytes
+for Linux and the three Form disk boots. The JSON reports `chunk_leaves`,
+`chunks` and `device_bytes_used`. A run with 16 leaves and 2,374 chunks
+exercises a multi-terabyte mapping, **not** terabytes of user data.
+
 A fresh value under `@` must reach the service without sibling or top-level
 decoys. The tree includes the Arch `/sbin/init` symlink chain. Form checks
 the selected tree against a separately constructed size and digest, not a
@@ -138,6 +163,23 @@ preloaded copy of the files. The bounded importer reserves up to 4,096
 entries, uses ordered inode lookup and sorts names before a stable
 directory-first pass. It rejects duplicate paths and duplicate row use.
 This does not make a full installed filesystem fit in the boot arena.
+
+The direct importer checks UTF-8 one component at a time, with a
+255-byte component limit and no Unicode normalization. It rejects malformed
+encodings, controls, embedded separators and dot components. The fixture
+uses UID and GID zero, single-link source inodes, a 0755 root and ordinary
+files and directories with a restricted set of modes. Read-only data
+and owner-writable data accept 0400/0440/0444 and 0600/0640/0644;
+directories, ELF files and scripts accept 0500/0550/0555 and
+0700/0750/0755. The fixture's symlink targets remain printable ASCII.
+This does not import arbitrary file names, ownership, extended attributes,
+set-id bits or hard-link graphs.
+
+The [file probe](../scripts/xps/root_probe.py) reads fresh, distinct
+values through two spellings of the same accented name. It reads a
+255-byte component, executes a script and checks the five modes using
+the installed Arch `stat` program inside each guest. The harness requires
+one ordered receipt before the later manager response.
 
 The [deadline rule](../scripts/kernel/SystemLifetime.form) exempts only
 the normal 3,000-tick profile with the validated archive, boot-command
@@ -159,6 +201,59 @@ It records `form_nvme_rw_control` only for the loader's direct-root options
 error with its matching exit status. A host error, unrelated rejection or
 timeout fails the check. This refusal is a blocker, not writable-root
 support. There is no remount of the installed filesystem or recovery test.
+
+## Persistence on a disposable second namespace
+
+To test storage separately, as an ordinary user:
+
+```sh
+python3 -B scripts/xps/test_persist_media.py
+```
+
+This uses the normal checked build and creates its own private files.
+Namespace 1 is a snapshot. The only writable data volume is a newly
+created 16 MiB file on the synthetic Q35 controller at 00:05.0. It backs
+`/persist`, **not** the root. The direct path still rejects `rw`.
+This format is not Btrfs, and the test neither discovers nor opens a
+host block device. A controller serial, anchor or checksum is not a
+security boundary for untrusted hardware.
+
+* Before leaving firmware, the direct reader still needs exactly one
+  eligible root disk. It may exclude at most one non-GPT disk with
+  exactly 32,768 sectors and a complete `PVROOT01` page, including all
+  padding. The scan checks the media pointer, identifier and size again
+  after the read. The [selection law](../scripts/kernel/FwDiskPlan.form)
+  checks the allowed state transitions under the equality branch rule;
+  the exemption does not grant the supervisor permission to write.
+* After firmware exit the independent [controller check](../scripts/kernel/RootBoot.form)
+  requires the designated test serial and the expected second namespace.
+  The supervisor uses one outstanding command, fixed descriptor pages and
+  a bounded DMA buffer. It reads the anchor and both headers before using
+  the newest of two consecutive epochs. It checks the selected body,
+  including final-page padding. A failed command poisons the queue.
+  It does not try another device after a failed offer.
+  [Completion polling](../scripts/kernel/PvQueuePlan.form) has a finite
+  iteration budget and samples elapsed TSC ticks every 16,384 unsuccessful
+  polls. The cutoff is 2³² ticks, not a wall-clock or hardware guarantee.
+* A snapshot is at most 4 MiB, including record headers and the footer.
+  [Commit](../scripts/kernel/VolumeWrite.form) sends the inactive payload,
+  flushes, publishes its header and flushes again before reporting success.
+  The model assumes serialized access, coherent DMA, honest completion and
+  flush semantics and the stated memory layout. The CRCs detect some
+  damage; they do not provide authentication. A torn header can prevent
+  reopening. This is not a proof of general power-failure recovery.
+* One test creates a fresh marker and binary payload and reads them after
+  a cold boot. Another uses an Arch service to sync a file before the
+  harness stops its own live VM. A new systemd guest with a different root
+  challenge must recover the exact file without receiving it in its root
+  tree. The test checks the two volumes byte-for-byte and also challenges
+  status failures, identity, sizes, duplicate candidates and damaged media.
+* The fault controls throttle writes to five and two operations per second,
+  then inject an I/O error on the second data page or the new bank header.
+  A failure must not report success. The test checks the partial write and
+  requires the previous data on an independent boot without the expected
+  bytes in the boot files. These cuts are not a simulation of every possible
+  power loss.
 
 ## Evidence and limits
 
@@ -189,7 +284,7 @@ response or substituted archive is terminal.
 
 `python3 -B scripts/xps/test_root_media.py` also exercises the bare-media
 case. It needs `mkfs.btrfs` with `--rootdir`, `--subvol` and `--compress`.
-It formats **only fresh regular files** with no discard or mount. On this
+It formats **only fresh regular files** with no discard or host mount. On this
 path the EFI reader finds the default subvolume by its root-tree entry,
 then reads `/initrd` from that tree, not the same-named top-level decoy.
 It also accepts an ordinary top-level root. The reader checks metadata
@@ -214,9 +309,16 @@ The tests also reject a changed default, a wrong final-sector checksum with
 valid metadata CRCs, and damaged inner frame length and padding with repaired
 filesystem checksums. This is a bounded reader for a QEMU NVMe controller,
 namespace 1, 512-byte blocks, a narrow GPT layout and a clean single-device
-Btrfs fixture (16 KiB nodes, up to 32 ordered chunks and 65,536 indexed
-checksums). It does not mount the installed root, handle arbitrary subvolume
-paths, write to disk or repair filesystems.
+Btrfs fixture (16 KiB nodes and up to 65,536 indexed checksums). The
+compact path admits up to 32 ordered chunks. The direct reader also admits
+a [level-one chunk tree](../scripts/kernel/BtCatalog.form) with up to
+8,192 mappings. It checks the SYSTEM bootstrap, node identities, child
+generations, exact first keys, ordering and device allocation totals before
+using the new catalog. Four paired corruptions change a separator, a
+generation, an extent or the byte charge with both mirror checksums
+repaired. Each must stop before the supervisor. The reader does not mount
+the installed root, handle arbitrary subvolume paths, write to disk or
+repair filesystems.
 
 On full-sized media the loader checks superblocks at 64 KiB, 64 MiB and
 256 GiB. It requires at least two valid copies, all valid copies identical

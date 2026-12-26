@@ -1,3 +1,5 @@
+import VtLinePlan
+import VtAccessPlan
 import TtySettingsLaw
 
 system implements Architecture
@@ -210,4 +212,210 @@ return 0
 fault:
 v = 0 -% 14
 return v
+end
+
+# One serialized, root-only text console shared by tty0 and tty1.  Never
+# copy kernel key history into a newly initialized session.  Evdev readers
+# have their own sequence numbers.  Layout: sequence, modifiers, length,
+# committed, consumed, live, resynchronizing, padding, 256 octets of data.
+space vtSession 320
+proc vtStart
+local s grid p v
+s = addr vtSession
+v = load64 s 40
+if v != 0 goto done
+v = call keyPump
+store64 s v
+grid = addr vtGrid
+p = grid + 24
+call kFill p 32 2000
+store64 grid 2000 16
+store64 s 1 40
+done:
+return 0
+end
+
+# The caller offers a decoded nonzero key only while no line is pending.
+# Discard *whole* overlong or interrupted records: do not accept the tail
+# after a lost key as a new command.  ^U clears, ^D commits without a byte.
+proc vtEat s c
+local n p
+n = load64 s 48
+if n != 0 goto discard
+n = load64 s 16
+if n > 255 goto lost
+if c == 4 goto commit
+if c == 127 goto back
+if c == 21 goto kill
+if c == 10 goto append
+if n == 255 goto lost
+append:
+p = s + n
+store8 p c 64
+n = n + 1
+store64 s n 16
+if c != 9 goto echo
+call vtChar 32
+return 0
+echo:
+call vtChar c
+if c == 10 goto commit
+return 0
+back:
+if n == 0 goto idle
+n = n - 1
+store64 s n 16
+call vtChar 127
+return 0
+kill:
+store64 s 0 16
+erase:
+if n == 0 goto idle
+call vtChar 127
+n = n - 1
+goto erase
+commit:
+store64 s 1 24
+return 1
+lost:
+store64 s 0 16
+store64 s 1 48
+discard:
+if c == 10 goto resume
+if c != 21 goto idle
+resume:
+store64 s 0 48
+call vtChar 10
+idle:
+return 0
+end
+
+# keyPump polls at most 32 controller octets.  Visit only a complete,
+# bounded snapshot, never the next evdev slot after a line delimiter.
+proc vtPump
+local s tail i p e c value
+s = addr vtSession
+c = load64 s 24
+if c != 0 goto ready
+tail = call keyPump
+i = load64 s
+if i > tail goto lost
+c = tail - i
+if c > 128 goto lost
+if c == 0 goto idle
+scan:
+p = addr keyStream
+c = 127 & i
+c = c * 24
+p = p + c
+e = load64 p 32
+i = i + 1
+store64 s i
+c = e & 65535
+if c != 1 goto more
+value = e >> 32
+c = e >> 16
+c = c & 65535
+c = call vtLetter s c value
+if c == 0 goto more
+c = call vtEat s c
+if c != 0 goto flush
+more:
+if i < tail goto scan
+flush:
+call vtPaint
+c = load64 s 24
+return c
+lost:
+store64 s tail
+store64 s 0 8
+store64 s 0 16
+store64 s 1 48
+idle:
+return 0
+ready:
+return 1
+end
+
+proc vtReady desc
+local n
+n = load64 desc 16
+n = n & 3
+if n == 1 goto write
+n = call vtPump
+if n == 0 goto write
+return 0x145
+write:
+return 0x104
+end
+
+# fdIO enforces access and snapshots vector metadata. A fault leaves the
+# committed bytes (including an empty EOF record) available. EAGAIN for
+# nonblocking reads, otherwise use the existing scheduler retry outcome.
+proc vtIO desc buf count writing pos
+local s used seen n p r
+if pos != 0xffffffffffffffff goto pipe
+if count == 0 goto empty
+if writing != 0 goto output
+r = call vtPump
+if r == 0 goto wait
+s = addr vtSession
+used = load64 s 16
+if used > 256 goto bad
+seen = load64 s 32
+if seen > used goto bad
+n = used - seen
+if n == 0 goto consume
+if n <= count goto copy
+n = count
+copy:
+r = call userOk buf n 1
+if r == 0 goto fault
+p = s + 64
+p = p + seen
+call kCopy buf p n
+seen = seen + n
+if seen == used goto consume
+store64 s seen 32
+return n
+consume:
+store64 s 0 32
+store64 s 0 16
+store64 s 0 24
+return n
+output:
+if count <= 4096 goto bound
+count = 4096
+bound:
+r = call userOk buf count 0
+if r == 0 goto fault
+n = 0
+emit:
+p = buf + n
+r = load8 p
+call vtChar r
+n = n + 1
+if n < count goto emit
+r = call vtPaint
+if r == 0 goto bad
+return n
+wait:
+r = load64 desc 16
+r = r & 2048
+if r != 0 goto later
+return 0xfffffffffffff000
+later:
+r = 0 -% 11
+return r
+pipe:
+r = 0 -% 29
+return r
+fault:
+r = 0 -% 14
+return r
+bad:
+r = 0 -% 5
+return r
+empty:
+return 0
 end

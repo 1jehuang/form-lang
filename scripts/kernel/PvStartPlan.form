@@ -1,0 +1,45 @@
+import Words
+
+def PvStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flush : (V -> R) -> R) (post : V -> V -> V -> (V -> R) -> R)
+    (poll : V -> V -> V -> R) (q : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  read64 q z (fun (bar : V) =>
+    let dma := fun (off : V) => band (plus q off) (lit 0xffffffff);
+    let enable := flush (fun (ignored : V) => write32 bar (lit 0x14) (lit 0x460001)
+      (poll q bar (lit 0xf4240)));
+    let setup := write32 bar (lit 0xc) (lit 0xffffffff)
+      (write32 bar (lit 0x24) (lit 0xf000f)
+      (write64 bar (lit 0x28) (dma (lit 0x1000))
+      (write64 bar (lit 0x30) (dma (lit 0x2000)) enable)));
+    let idle := read32 bar (lit 0x1c) (fun (status : V) => eq (band status (lit 0x3)) z setup bad);
+    let disabled := read32 bar (lit 0x14) (fun (cc : V) => eq (band cc (lit 0x1)) z idle bad);
+    let probe := read64 bar z (fun (cap : V) =>
+      let field := fun (shift : V) => band (shr cap shift) (lit 0xf);
+      let nvm := eq (band cap (lit 0x2000000000)) z bad disabled;
+      let page := eq (field (lit 0x30)) z nvm bad;
+      lt (band cap (lit 0xffff)) (lit 0xf) bad (eq (field (lit 0x20)) z page bad));
+    eq bar (lit 0xffff800100000000) probe bad)
+
+def PvStartPoll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flush : (V -> R) -> R) (post : V -> V -> V -> (V -> R) -> R)
+    (poll : V -> V -> V -> R) (q bar left : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let require := fun (kind : V) (next : R) => post q kind z (fun (rc : V) => eq rc one next bad);
+  let admin := require (lit 0x2) (require (lit 0x3) (require (lit 0x4) (ret one)));
+  let remaining := sat left one;
+  let retry := eq remaining z bad (poll q bar remaining);
+  read32 bar (lit 0x1c) (fun (status : V) =>
+    let state := band status (lit 0x3);
+    eq state one admin (lt state (lit 0x2) retry bad))

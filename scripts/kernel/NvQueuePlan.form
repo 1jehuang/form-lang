@@ -15,6 +15,7 @@ def Plan_nvEncode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let op := write32 p z;
   let controller := op (lit 0x6) (data (cdw one ok));
   let namespaceCmd := op (lit 0x6) (ns (data ok));
+  let secondary := op (lit 0x6) (write32 p (lit 0x4) (lit 0x2) (data ok));
   let queues := op (lit 0x9) (cdw (lit 0x7) ok);
   let create := fun (page flags : V) => write64 p (lit 0x18) (plus q page)
     (cdw (lit 0xf0001) (write32 p (lit 0x2c) flags ok));
@@ -27,7 +28,7 @@ def Plan_nvEncode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (write64 p (lit 0x20) (plus q (lit 0x40000))
         (write64 p (lit 0x28) slba (write32 p (lit 0x30) (lit 0x7f) ok)))));
   let select := eq k z controller (eq k one namespaceCmd (eq k (lit 0x2) queues
-    (eq k (lit 0x3) cq (eq k (lit 0x4) sq (eq k (lit 0x6) extent (eq k (lit 0x5) readCmd (ret z)))))));
+    (eq k (lit 0x3) cq (eq k (lit 0x4) sq (eq k (lit 0x6) extent (eq k (lit 0x7) secondary (eq k (lit 0x5) readCmd (ret z))))))));
   let clear := fun (off : V) => write64 p off z;
   clear z (clear (lit 0x8) (clear (lit 0x10) (clear (lit 0x18)
     (clear (lit 0x20) (clear (lit 0x28) (clear (lit 0x30) (clear (lit 0x38) select)))))))
@@ -68,7 +69,8 @@ def Plan_nvSubmit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (ctx kind lba : V) : R :=
   let readKind := lit 0x5;
   let route := start ctx kind lba;
-  lt (lit 0x6) kind (ret (lit 0x0)) (lt kind readKind (route (lit 0x0)) (route (lit 0x1)))
+  let admin := route (lit 0x0);
+  lt (lit 0x7) kind (ret (lit 0x0)) (lt kind readKind admin (eq kind (lit 0x7) admin (route (lit 0x1))))
 
 def Plan_nvSubmit_start (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -98,3 +100,37 @@ def Plan_nvSubmit_start (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let poll := wait cq phase expected (fun (v : V) => eq v z fail consume);
     let publish := sync (ring (lit 0x1000) next (sync poll));
     encode sq q kind lba (fun (v : V) => eq v z fail publish))))
+
+def Plan_nvDesignated (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (data : V) : R :=
+  let deny := ret (lit 0x0);
+  let suffix := read32 data (lit 0x14) (fun (tail : V) =>
+    eq tail (lit 0x31303030) (ret (lit 0x1)) deny);
+  let volume := read64 data (lit 0xc) (fun (middle : V) =>
+    eq middle (lit 0x302d454d554c4f56) suffix deny);
+  let prefix := read64 data (lit 0x4) (fun (first : V) =>
+    eq first (lit 0x2d4743544d524f46) volume deny);
+  read16 data (lit 0x0) (fun (vid : V) => eq vid (lit 0x1b36) prefix deny)
+
+def Plan_nvSecondary (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (data : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let format := fun (fmt : V) =>
+    let entry := plus data (mul fmt (lit 0x4));
+    let size := read8 entry (lit 0x82) (fun (exp : V) => eq exp (lit 0x9)
+      (ret (lit 0x1)) bad);
+    let simple := read16 entry (lit 0x80) (fun (ms : V) => eq ms z size bad);
+    let withoutPI := read8 data (lit 0x1d) (fun (dps : V) => eq dps z simple bad);
+    lt fmt (lit 0x10) (read8 data (lit 0x19) (fun (last : V) => lt last fmt bad withoutPI)) bad;
+  let valid := read8 data (lit 0x1a) format;
+  read64 data z (fun (count : V) => eq count (lit 0x8000)
+    (read64 data (lit 0x8) (fun (cap : V) => eq cap count valid bad)) bad)

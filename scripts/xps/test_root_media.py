@@ -261,6 +261,62 @@ def super_challenge(work, loader, flat, files, receipt):
         print('Checked superblocks: bad CRC', bad_crc or '-', 'conflict', conflict or '-', flush=True)
 
 
+def chunk_challenge(work, loader, flat):
+    """A real level-one tree, and four faults with both DUP CRCs repaired."""
+    d = work / 'chunk-control'
+    d.mkdir(mode=0o700)
+    nonce = os.urandom(16).hex()
+    files = compare.system_tree(compare.init_files(compare.arch_userspace.files()), nonce)
+    tree = compare.chunk_linux.allocate(d, files)
+    verify_catalog(d, loader, flat, tree, nonce)
+
+
+def verify_catalog(work, loader, flat, tree, nonce):
+    volume = compare.boot_volume
+    populate = root_media.SystemTree.populate
+    first, count, size, start, end = volume._layout(direct=True)
+    base = (first + count) * 512
+    with volume._regular(tree.partition, 'rb') as stream:
+        geometry = compare.chunk_fixture.inspect(stream)
+    out, err, log = efi_guest.observe_root(work, loader, flat, tree, nvme=True)
+    live = compare.live_service(out + err, nonce)
+    if log != b'Form Kernel: x86_64\n':
+        raise AssertionError('unexpected supervisor log')
+    print('Booted allocated chunk tree:', geometry, live['after_cs'], flush=True)
+
+    def corrupt(image, d, kernel):
+        populate(image, d, kernel)
+        # Change only the newly generated per-boot GPT, never the source.
+        with volume._regular(volume._directory(d) / 'nvme.raw', 'r+b') as disk:
+            if (disk.seek(0, 2) != size or disk.seek(0) != 0 or
+                    disk.read(len(start)) != start or disk.seek(-len(end), 2) != size - len(end) or
+                    disk.read(len(end)) != end):
+                raise AssertionError('unexpected chunk fixture layout')
+            for pos, old, new in edits:
+                disk.seek(base + pos)
+                if disk.read(len(old)) != old or new == old or len(new) != len(old):
+                    raise AssertionError('stale chunk fixture')
+            for pos, old, new in edits:
+                disk.seek(base + pos)
+                if disk.write(new) != len(new):
+                    raise AssertionError('short fault write')
+
+    for case in ('separator', 'generation', 'overlap', 'usage'):
+        with volume._regular(tree.partition, 'rb') as stream:
+            edits = compare.chunk_fixture.edits(stream, case)
+        if len(edits) != 2 or edits[0][0] == edits[1][0] or edits[0][1:] != edits[1][1:]:
+            raise AssertionError('expected two distinct mirror locations')
+        with patch.object(root_media.SystemTree, 'populate', corrupt):
+            try:
+                efi_guest.boot_root(work, loader, flat, tree, nvme=True)
+            except efi_guest.RootRejected as exc:
+                if exc.reason != 'disk Btrfs':
+                    raise
+            else:
+                raise AssertionError('accepted bad chunk tree: ' + case)
+        print('Rejected before supervisor: chunk', case, flush=True)
+
+
 def direct_challenge(work, loader, flat, files, receipt):
     """No-initrd positive and isolated failures in key, GPT binding and data."""
     d = work / 'direct'
@@ -523,8 +579,10 @@ def main():
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         work = Path(tmp).resolve()
         pkg = guest_build.kernel_build(work)
-        loader, flat, cases = compare._inputs(work, pkg)
-        files, parse = cases['mounts']
+        # Reuse the same checked loader and supervisor for the mount
+        # observer, direct Arch boot and all refusal cases.
+        loader, flat = compare._images(work, pkg)
+        files, parse = compare._observer(work, pkg, 'mounts')
         # Multiple compressed extents, multiple sectors in the first,
         # and a final partial sector. Use deterministic public test bytes.
         payload = Random(23).randbytes(12000) + bytes(range(250)) * 1600
@@ -543,6 +601,7 @@ def main():
         early_challenge(work, loader, flat, initrd, (status, out))
         direct_challenge(work, loader, flat, files, (status, out))
         super_challenge(work, loader, flat, files, (status, out))
+        chunk_challenge(work, loader, flat)
         firmware_challenge(work, loader, flat, initrd)
         challenge(work, loader, flat, initrd)
 

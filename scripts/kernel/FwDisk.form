@@ -1,4 +1,5 @@
 import FwDiskPlan
+import FwSidePlan
 system implements EfiProfile
 # UEFI 2.11 x64 before final map. Valid stable firmware objects and code
 # outside private allocation and low supervisor memory. No concurrent users.
@@ -36,9 +37,45 @@ bad:
 return 0
 end
 
+# Pre-Exit, m = fwMatch p != 0. Only an exact anchor is skippable.
+proc fwSide ctx p m
+local x id fn page status
+x = load64 m FwMedia_last
+if x != 32767 goto ordinary
+id = load32 m FwMedia_id
+fn = load64 p FwIo_read
+if fn == 0 goto bad
+page = ctx + 0x85000
+status = call efiInvoke fn p id 0 4096 page
+if status != 0 goto bad
+x = call fwMatch p
+if x != m goto bad
+x = load64 m FwMedia_last
+if x != 32767 goto bad
+x = load32 m FwMedia_id
+if x != id goto bad
+x = load64 page 0
+if x != 0x3130544f4f525650 goto ordinary
+x = load64 page 8
+if x != 0x1000000 goto ordinary
+x = load64 page 16
+if x != 4096 goto ordinary
+x = load64 page 24
+if x != 0x400000 goto ordinary
+x = load64 page 32
+if x != 1 goto ordinary
+x = page + 40
+x = call gptZero x 4056
+return x
+ordinary:
+return 0
+bad:
+return 2
+end
+
 # Checked Boot Services (>=240 bytes), zeroed private MiB at base+0x11000.
 proc fwIdentify boot ctx
-local w locate query guid size buf status n x chosen h slot p m id
+local w locate query guid size buf status n x chosen h slot p m id side
 w = ctx + 0x87000
 store64 w 0 FwWork_io
 locate = load64 boot FwBoot_locate
@@ -58,7 +95,8 @@ if n > 512 goto bad
 x = n & 7
 if x != 0 goto bad
 chosen = 0
-# cut scan ctx w query buf n chosen
+side = 0
+# cut scan ctx w query buf n chosen side
 scan:
 if n == 0 goto done
 h = load64 buf
@@ -72,6 +110,15 @@ p = load64 w FwWork_slot
 if p == 0 goto bad
 m = call fwMatch p
 if m == 0 goto next
+# Skip at most one non-GPT private anchor. Any other whole disk is
+# still a candidate. This pre-Exit read never grants write authority.
+x = call fwSide ctx p m
+if x == 0 goto disk
+if x != 1 goto bad
+if side != 0 goto bad
+side = 1
+goto next
+disk:
 if chosen != 0 goto bad
 chosen = p
 next:

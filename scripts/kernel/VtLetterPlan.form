@@ -1,0 +1,40 @@
+import Words
+
+# Each of 64 rows occupies four bytes: plain high/low then shifted high/low.
+def VtRow (V : Type1) (lit : W64 -> V) (band : V -> V -> V) (key : V) : V :=
+  band (lit 0x3f) key
+
+def VtBound : Prop := forall (key : W64), WSame (wAnd 0xffffffffffffffc0 (VtRow W64 (fun (x : W64) => x) wAnd key)) 0x0
+theorem vtRowHigh (key : W64) : WSame (wAnd 0xffffffffffffffc0 (VtRow W64 (fun (x : W64) => x) wAnd key)) 0x0 := by rfl
+theorem VtBoundChecked : VtBound := vtRowHigh
+
+def VtKeys (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pairs session code down : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let ignore := ret z;
+  let save := fun (flags : V) => write64 session (lit 0x8) flags ignore;
+  lt two down ignore (read64 session (lit 0x8) (fun (m : V) =>
+    let held := fun (flag : V) => eq down z
+      (save (band m (bxor flag (lit 0xffffffffffffffff)))) (save (bor m flag));
+    let caps := lit 0x10;
+    let toggle := eq down one (save (bxor m caps)) ignore;
+    let control := eq code (lit 0x20) (ret (lit 0x4)) (eq code (lit 0x16) (ret (lit 0x15)) ignore);
+    let decode := fun (p : V) => read8 p z (fun (hi : V) => read8 p one (fun (lo : V) =>
+      let bias := lit 0x30;
+      let ch := bor (shl (sat hi bias) (lit 0x4)) (sat lo bias);
+      let fold := bor ch (lit 0x20);
+      let emit := ret ch;
+      eq (band m caps) z emit (lt fold (lit 0x61) emit
+        (lt (lit 0x7a) fold emit (ret (bxor ch (lit 0x20)))))));
+    let row := plus pairs (shl (VtRow V lit band code) two);
+    let printable := eq (band m (lit 0x3)) z (decode row) (decode (plus row two));
+    let normal := eq code (lit 0x60) (ret (lit 0xa)) (lt (lit 0x39) code ignore printable);
+    eq code (lit 0x2a) (held one) (eq code (lit 0x36) (held two) (
+    eq code (lit 0x1d) (held (lit 0x4)) (eq code (lit 0x61) (held (lit 0x8)) (
+    eq down z ignore (eq code (lit 0x3a) toggle (eq (band m (lit 0xc)) z normal control))))))))

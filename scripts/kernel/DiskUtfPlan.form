@@ -1,0 +1,42 @@
+import Words
+
+# Every bit above the low byte of the admitted length ceiling is clear.
+def utfLimit : W64 := 0xff
+theorem utfBound : WSame (wAnd utfLimit 0xffffffffffffff00) 0x0 := wSelf 0x0
+
+def Plan_dtUtf (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> V -> R)
+    (p n : V) : R :=
+  let zero := lit 0x0;
+  let bad := ret zero;
+  eq n zero bad (lt (lit utfLimit) n bad (jump p n zero (lit 0x80) (lit 0xbf)))
+
+def Plan_dtUtf_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> V -> R)
+    (p n need lo hi : V) : R :=
+  let zero := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret zero;
+  let next := jump (plus p one) (sat n one);
+  let ordinary := fun (k : V) => next k (lit 0x80) (lit 0xbf);
+  eq n zero (eq need zero (ret one) bad) (read8 p zero (fun (x : V) =>
+    let tail := lt x lo bad (lt hi x bad (ordinary (sat need one)));
+    let four := eq x (lit 0xf0) (next (lit 0x3) (lit 0x90) hi)
+      (lt x (lit 0xf4) (next (lit 0x3) lo hi)
+        (lt (lit 0xf4) x bad (next (lit 0x3) lo (lit 0x8f))));
+    let three := eq x (lit 0xe0) (next (lit 0x2) (lit 0xa0) hi)
+      (eq x (lit 0xed) (next (lit 0x2) lo (lit 0x9f))
+        (lt x (lit 0xf0) (next (lit 0x2) lo hi) four));
+    let two := lt x (lit 0xc2) bad (eq x (lit 0xc2) (next one (lit 0xa0) hi)
+      (lt x (lit 0xe0) (next one lo hi) three));
+    let head := lt x (lit 0x20) bad (eq x (lit 0x2f) bad
+      (lt x (lit 0x7f) (next need lo hi) two));
+    eq need zero head tail))

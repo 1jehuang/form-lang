@@ -1,3 +1,4 @@
+import VtPaintPlan
 import Samples
 import TtyJobLaw
 
@@ -175,4 +176,95 @@ return v
 notty:
 v = 0 -% 25
 return v
+end
+
+# ASCII 32..126, seven rows, bit 4 at left, biased by 48.
+string vtFont "00000004444404::00000:O::O::4?E>5N4AI248CA<B:DB=:4420000248884284222480:E>E:0004O4000000048000O0000000004112448@>ACEIA>4<4444>>A1248ON11>11N26:BO22O@@N11N68@NAA>O124888>AA>AA>>AA?12<00400400040048124842100O0O008421248>A12404>AEGF@>>AAOAAANAANAAN>@@@@@>NAAAAANO@@N@@OO@@N@@@?@@GAA?AAAOAAA>44444>71111A>ABDHDBA@@@@@@OAKEEAAAAIECAAA>AAAAA>NAAN@@@>AAAEB=NAANDBA?@@>11NO444444AAAAAA>AAAAA:4AAAEEE:AA:4:AAAA:4444O1248@O>88888>@@84421>22222>4:A0000000000O840000000>1?A?@@NAAAN00?@@@?11?AAA?00>AO@>348N88800?A?1>@@FIAAA40<444>206222<@@BDHDB<44444>00NEEEE00NIAAA00>AAA>00NAAN@00?AA?100FI@@@00?@>1N88N888600AAAA?00AAA:400AAEE:00A:4:A00AA?1>00O248O34484434444444H44244H009F000"
+
+proc vtStripe dst bits
+local x mask ink p
+x = 0
+pixel:
+mask = 32 >> x
+mask = mask & bits
+ink = 0
+if mask == 0 goto emit
+ink = 0xffffff
+emit:
+p = 0x7fffffff & dst
+p = 0xffff800080000000 | p
+store32 p ink
+dst = dst + 4
+x = x + 1
+if x < 8 goto pixel
+return 1
+end
+
+proc vtPaint
+local state ptr size pitch t grid i stop glyph dst y bits
+state = addr fbState
+ptr = load64 state
+if ptr == 0 goto bad
+size = load64 state 8
+t = load64 state 40
+t = call fbAddress t size
+if ptr != t goto bad
+pitch = load64 state 16
+if pitch < 2560 goto bad
+if pitch > 16384 goto bad
+t = pitch & 3
+if t != 0 goto bad
+t = load64 state 32
+if t < 480 goto bad
+t = pitch * 480
+if size < t goto bad
+grid = addr vtGrid
+i = load64 grid 8
+stop = load64 grid 16
+if stop > 2000 goto bad
+cell:
+if i >= stop goto done
+t = grid + i
+t = load8 t 24
+if t < 32 goto blank
+if t <= 126 goto valid
+blank:
+t = 32
+valid:
+t = t - 32
+t = t * 7
+glyph = addr vtFont
+glyph = glyph + t
+dst = i / 80
+dst = dst * 16
+dst = dst + 48
+dst = dst * pitch
+dst = ptr + dst
+t = i % 80
+t = t * 32
+dst = dst + t
+y = 0
+line:
+bits = 0
+if y == 0 goto draw
+if y == 15 goto draw
+t = y - 1
+t = t >> 1
+t = glyph + t
+bits = load8 t
+bits = bits - 48
+bits = 31 & bits
+draw:
+call vtStripe dst bits
+dst = dst + pitch
+y = y + 1
+if y < 16 goto line
+i = i + 1
+goto cell
+done:
+store64 grid 2000 8
+store64 grid 0 16
+return 1
+bad:
+return 0
 end
