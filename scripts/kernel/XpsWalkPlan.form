@@ -1,0 +1,85 @@
+import PolicyFlow
+
+# Present keys are exactly the nonzero legal permissions.
+def P_XpsPresent : PolicyPlan := PolicyBit 0x3e
+
+def Plan_xpsPublish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (leaf : V -> V -> (V -> R) -> R)
+    (phys key : V) : R :=
+  let z := lit 0x0;
+  let deny := ret (lit 0xffffffffffffffff);
+  eq (band phys (lit 0xffffc00000000fff)) z
+    (allowed key (fun (ok : V) => eq ok z deny (leaf phys key ret))) deny
+
+# Both the parent words and the access selector must match exactly.
+def WalkGate (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (op : V) (yes no : R) : R :=
+  eq op (lit 0x1) yes (eq op (lit 0x2) yes (eq op (lit 0x4) yes no))
+
+def Plan_xpsWalk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (root pdpt pd pt faults grants : V -> (V -> R) -> R)
+    (target : V -> V -> (V -> R) -> R) (arena va op : V) : R :=
+  let z := lit 0x0;
+  let deny := ret (lit 0xffffffffffffffff);
+  let leaf := fun (word : V) =>
+    let use := grants word (fun (g : V) => eq (band g op) z deny (target word va ret));
+    faults word (fun (b : V) => eq b z (WalkGate V R lit eq op use deny) deny);
+  let page := fun (base : V) (slot : V -> (V -> R) -> R) (next : V -> R) =>
+    slot va (fun (s : V) => read64 (plus base s) z next);
+  let parent := fun (expected : W64) (next : R) (word : V) => eq word (lit expected) next deny;
+  let last := page (plus arena (lit 0x3000)) pt leaf;
+  let middle := page (plus arena (lit 0x2000)) pd (parent 0x3007 last);
+  let upper := page (plus arena (lit 0x1000)) pdpt (parent 0x2007 middle);
+  eq (band va (lit 0xffff800000000000)) z (page arena root (parent 0x1007 upper)) deny
+
+# Every observation of the plan must hold of this explicit fail-closed tree.
+# No equations assumed for reads, comparisons or the successful target.
+theorem xpsWalkVeto : forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (root pdpt pd pt faults grants : V -> (V -> R) -> R)
+    (target : V -> V -> (V -> R) -> R) (arena va op : V) (P : R -> Prop), P (Plan_xpsWalk V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 root pdpt pd pt faults grants target arena va op) -> P (let zero := lit 0x0;
+  let fault := ret (lit 0xffffffffffffffff);
+  let inspect := fun (w : V) => faults w (fun (f : V) =>
+    let pass := grants w (fun (g : V) => eq (band g op) zero fault (target w va ret));
+    eq f zero (eq op (lit 0x1) pass (eq op (lit 0x2) pass (eq op (lit 0x4) pass fault))) fault);
+  let atSlot := fun (b : V) (k : V -> R) (i : V) => read64 (plus b i) zero k;
+  let third := fun (c : V) => eq c (lit 0x3007) (pt va (atSlot (plus arena (lit 0x3000)) inspect)) fault;
+  let second := fun (b : V) => eq b (lit 0x2007) (pd va (atSlot (plus arena (lit 0x2000)) third)) fault;
+  let first := fun (a : V) => eq a (lit 0x1007) (pdpt va (atSlot (plus arena (lit 0x1000)) second)) fault;
+  eq (band va (lit 0xffff800000000000)) zero (root va (atSlot arena first)) fault) :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (root pdpt pd pt faults grants : V -> (V -> R) -> R)
+    (target : V -> V -> (V -> R) -> R) (arena va op : V) (P : R -> Prop) (h : P (Plan_xpsWalk V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 root pdpt pd pt faults grants target arena va op)) => h
+
+theorem xpsPublishVeto : forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (leaf : V -> V -> (V -> R) -> R)
+    (phys key : V) (P : R -> Prop), P (Plan_xpsPublish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 allowed leaf phys key) ->
+  P (let reject := ret (lit 0xffffffffffffffff);
+     let guard := fun (permit : V) => eq permit (lit 0x0) reject (leaf phys key ret);
+     eq (band phys (lit 0xffffc00000000fff)) (lit 0x0) (allowed key guard) reject) :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (leaf : V -> V -> (V -> R) -> R)
+    (phys key : V) (P : R -> Prop) (h : P (Plan_xpsPublish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 allowed leaf phys key)) => h

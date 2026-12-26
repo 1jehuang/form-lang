@@ -14,6 +14,15 @@ on all 16 logical CPUs reported RDRAND, NX and SYSCALL but **not** that
 TCG identity. This is an observed precondition failure, not a physical
 boot attempt. Do not remove the check: it protects a test-only handoff.
 
+To check just the reference hardware without running a VM or an EFI image,
+use `python3 -B scripts/xps/hardware.py` from a trusted checkout. The
+[diagnostic](XPS-UEFI.md) requires the reference CPU and PCI topology and
+access to all 16 logical CPUs. It pins only its own thread temporarily.
+On this XPS it checked a signature mismatch in Form on **each of 16**
+processors, alongside the positive feature checks. A zero process exit
+means the observations and expected refusals checked out; the JSON still
+reports `drop_in: false` and `physical_boot: false`.
+
 The installed Arch system also uses a writable Btrfs root. The Form disk
 path explicitly rejects `rw`; it imports a bounded tree into volatile
 memory. Direct disk boots can now stay up past the archive test deadline,

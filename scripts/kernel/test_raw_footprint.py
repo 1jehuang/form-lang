@@ -8,12 +8,35 @@ import tempfile
 import unittest
 
 from raw_footprint import (BUILDER, DEVICE, EFI, GROUP, MOUNT, NOTICE, NOTICE_ALIASES, ROUTE, SOCKET, ROOT,
-                           audit, collect, notice_alias, packed, quote, stage_banks)
+                           XPS_RAW, audit, collect, notice_alias, packed, quote, stage_banks)
 
 SEED = ROOT / 'form'
 
 
 class RawFootprint(unittest.TestCase):
+    def test_xps_raw(self):
+        data = b''.join(line[8:] for line in (ROOT / XPS_RAW).read_bytes().splitlines(True)
+                        if line.startswith(b'machine '))
+        for register, offset in zip((b'eax', b'ebx', b'ecx', b'edx'), (b'0', b'4', b'8', b'12')):
+            data = data.replace(b'@{XpsId_' + register + b'}', offset)
+        row = quote(XPS_RAW, data)
+        self.assertEqual(row['exports'], {'xpsCpuid': 0, 'xpsState': 11, 'xpsAdd': 24})
+        self.assertEqual(row['labels'], dict(row['exports'], fk_3_xpsCpuid=0, fk_0_xpsState=11,
+                                             fk_3_xpsAdd=24, xpsNoState=23))
+        self.assertEqual(packed(row), hashlib.sha256(data).hexdigest().encode() +
+                         b'piiiKddddotpiKoiiiqiKiityyiYit\0xpsCpuid\x003000xpsState\x000011xpsAdd\x003024\0\0')
+        for old, new in ((b'4(%r8)', b'8(%r8)'), (b'jne xpsNoState', b'je xpsNoState'),
+                         (b'vpaddq %ymm2', b'vpaddq %ymm1'), (b'.globl xpsAdd', b'.globl wrong')):
+            with self.subTest(old=old):
+                self.assertEqual(data.count(old), 1)
+                # Reject by vocabulary before the digest check, even if repinned.
+                with self.assertRaisesRegex(ValueError, 'unexpected'):
+                    quote(XPS_RAW, data.replace(old, new))
+        with self.assertRaisesRegex(ValueError, 'changed XPS raw assembly'):
+            quote(XPS_RAW, data.replace(b'jne xpsNoState\n', b''))
+        with self.assertRaisesRegex(ValueError, 'unexpected'):
+            quote('other.form', b'fk_0_other:\nvmovdqu (%rdi),%ymm1\nret\n')
+
     def test_actual(self):
         rows = collect(SEED)
         catalog = (ROOT / 'bootstrap/architecture.form').read_text()
@@ -23,7 +46,8 @@ class RawFootprint(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit(bad, catalog)
         audit(rows, catalog)
-        self.assertEqual(len(rows), 25)
+        self.assertEqual(len(rows), 26)
+        self.assertEqual(rows[25]['path'], str(XPS_RAW))
         self.assertEqual(rows[24]['path'], str(BUILDER))
         self.assertEqual(rows[23]['path'], 'scripts/kernel/HostFork.form')
         boot = rows[16]
@@ -55,9 +79,15 @@ class RawFootprint(unittest.TestCase):
         self.assertEqual(rows[22]['path'], str(ROUTE))
         self.assertEqual(rows[22]['tape'], 'ciixZiiiiiiixt')
         with self.assertRaises(ValueError):
-            audit(rows[:21] + [rows[22], rows[21], rows[23], rows[24]], catalog)
+            audit(rows[:21] + [rows[22], rows[21], *rows[23:]], catalog)
         with self.assertRaises(ValueError):
-            audit(rows[:22] + [rows[23], rows[22], rows[24]], catalog)
+            audit(rows[:22] + [rows[23], rows[22], *rows[24:]], catalog)
+        with self.assertRaises(ValueError):
+            audit(rows[:23] + [rows[24], rows[23], *rows[25:]], catalog)
+        with self.assertRaises(ValueError):
+            audit(rows[:24] + [rows[25], rows[24]], catalog)
+        with self.assertRaises(ValueError):
+            audit(rows[:25] + [dict(rows[25], tape='Z' + rows[25]['tape'][1:])], catalog)
         self.assertEqual(rows[15]['path'], 'scripts/kernel/EfiEntry.form')
         self.assertEqual([Path(r['path']).stem for r in rows[9:15]],
                          ['RunHost', 'BindHost', 'MonitorHost', 'SealHost', 'PackHost', 'BankHost'])

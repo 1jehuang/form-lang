@@ -12,34 +12,72 @@ import struct
 import subprocess as sp
 import tempfile
 
-from native import HERE, INVALID, U64, host, rejected_at, require
+if __package__:
+    from .native import HERE, INVALID, U64, host, rejected_at, require
+else:
+    from native import HERE, INVALID, U64, host, rejected_at, require
 
 ROOT = HERE.parents[1]
 KERNEL = HERE.parent / 'kernel'
 FORM = ROOT / 'form'
 CPU = Path('/sys/devices/system/cpu')
 CPUS = set(range(16))
-DEVICES = '543acdd257dcd79c3319eb11a2f3699374b20285036247398d8c9c1cb8d40434 Device'
+DEVICES = ('2:423be14273ca84f338df2ab7696ad25a57c9ac0379ec6380bbd93a27e636cba2:'
+           '4350d9d7609c5180e785901ae48b54638f8fc0ed694f819609353808e2769899 Device')
 TAGS = ('host display thermal media portA portB portC portD aux accelerator usbA serial link '
         'usbB radio wireless controlA controlB bus chipset storage').split()
-HARDWARE = '69bfaee9f39e9ef6e64046e603e6639fc1ceea88462f932d18ab5bb57f2a57b6 XpsQuery XpsWalk'
+HARDWARE = ('2:87f64f7af643875b0d1724d5bf44379d67c53e525114564007aac64552b8e52c:'
+            '7657eb77c86d65e3363429bf656941fcf9e13f5bb748d0f4db75ab8b22c72ca7 XpsRaw XpsQuery XpsWalk')
+# The assembly inputs and the entire relocation-free object are separate
+# admissions. Never load whatever the toolchain happens to have produced.
+ASSEMBLY = {
+    'chip/XpsRaw.s': '4986a788d67c41e42e6ec7cd007f5ac2f3b6247c44ecd259e6dcbb5c7283714e',
+    'chip/XpsQuery.s': '3c214cbd9a9278103dccbdac802152f948eaf6cb4cd823e82688543b6154fd56',
+    'chip/XpsWalk.s': '44a8d7a36c1b526b43d3c1645345813dfc6a6b7f58088e95ea5c50b809e3061a',
+    'group/Device.s': '7e06b0cb030bf08138c66b3564c16a6a2771ab59601137f5cf0e22fa115ffb9a',
+}
+NATIVE = '498b95515dea43d9109bd10818b6bdd95499704ce4f080079a5e73723891da98'
+# Bind the comparison to the reviewed test loader, not the returning scanner.
+EFI_ENTRY = 'ba9dcedd8cd2ca0a457c43e4074e4d442c4a595ecc4d2c3884db48063fe280b6'
+TCG = struct.unpack('<III', b'TCGTCGTCGTCG')
+
+
+def environment(d):
+    return dict(LC_ALL='C', HOME=str(d), TMPDIR=str(d), PATH='/usr/bin:/bin')
 
 
 def run(d, *cmd):
-    p = sp.run(cmd, cwd=d, stdout=sp.PIPE, stderr=sp.STDOUT, timeout=90)
+    p = sp.run(cmd, cwd=d, env=environment(d), stdout=sp.PIPE, stderr=sp.STDOUT, timeout=240)
     if p.returncode:
         raise RuntimeError(f'{cmd[0]} failed: {p.stdout[-1024:].decode(errors="replace")}')
     return p.stdout
 
 
-def shared(d, stem, directory=KERNEL, profile=HARDWARE):
-    legacy = ((profile == HARDWARE and stem in {'XpsQuery', 'XpsWalk'}) or
-              (profile == DEVICES and stem == 'Device'))
-    options = ['--unverified'] if legacy else []
-    run(d, FORM, '--assembly', *options, '--architecture', profile, directory / (stem + '.form'), stem + '.s')
-    run(d, 'cc', '-shared', '-nostdlib', '-Wl,-z,defs,-Bsymbolic,-z,noexecstack',
-        '-o', stem + '.so', stem + '.s')
-    return c.CDLL(str(d / (stem + '.so')))
+def verified(path, expected):
+    require(not path.is_symlink() and path.is_file() and
+            hashlib.sha256(path.read_bytes()).hexdigest() == expected, f'unreviewed {path.name}')
+
+
+def shared(d):
+    digest, binary = (ROOT / 'bootstrap/form.sha256').read_text().split()
+    require(binary == 'form', 'wrong compiler receipt')
+    verified(FORM, digest)
+    verified(KERNEL / 'EfiEntry.form', EFI_ENTRY)
+    for folder, profile, root in [('chip', HARDWARE, KERNEL / 'XpsRaw.form'),
+                                  ('group', DEVICES, HERE / 'Device.form')]:
+        (d / folder).mkdir()
+        run(d, FORM, '--assembly-set', '--architecture', profile, root, d / folder)
+        require({str(p.relative_to(d)) for p in (d / folder).iterdir()} ==
+                {p for p in ASSEMBLY if p.startswith(folder + '/')}, 'assembly inventory changed')
+    for name, expected in ASSEMBLY.items():
+        verified(d / name, expected)
+    run(d, 'as', '--64', '--fatal-warnings', '-o', 'boundary.o', *ASSEMBLY)
+    run(d, 'ld', '--fatal-warnings', '-shared', '-nostdlib', '--no-undefined', '--build-id=none',
+        '-Bsymbolic', '-z', 'noexecstack', '-z', 'relro', '-z', 'now', '-s',
+        '-o', 'boundary.so', 'boundary.o')
+    library = d / 'boundary.so'
+    verified(library, NATIVE)
+    return c.CDLL(str(library))
 
 
 def word(lib, name, arity=1):
@@ -111,6 +149,85 @@ def vector_cases(d, lib):
     return cases
 
 
+def efi_inputs(leaf, features):
+    # EfiEntry changes EAX, not ECX, between CPUID instructions. Do not
+    # assume an unimplemented vendor leaf ignores the incoming subleaf.
+    vendor = leaf(0x40000000, features)[1:]
+    # Sample the remaining CPU capabilities separately even on a veto.
+    # The real loader does not proceed past a mismatching signature.
+    top, _, selector, _ = leaf(0x80000000, vendor[1])
+    require(top >= 0x80000001, 'no extended features leaf')
+    if top >= 0x80000008:
+        selector = leaf(0x80000008, selector)[2]
+    extended = leaf(0x80000001, selector)[3]
+    return features, vendor, top, extended
+
+
+def efi_reference(features, b, c0, d, top, extended):
+    # Model only the CPUID predicates. In particular this is not a check
+    # of firmware mappings, the paging mode, or the ability to boot.
+    return int(bool(features & (1 << 30)) and
+               struct.pack('<III', b, c0, d) == b'TCGTCGTCGTCG' and
+               top >= 0x80000001 and bool(extended & (1 << 20)) and bool(extended & (1 << 11)))
+
+
+def check_efi_keys(gate):
+    # The one positive control and every single-bit neighbor use the
+    # integer predicate only. Never issue instructions based on these.
+    good = (1 << 30, *TCG, 0x80000001, (1 << 20) | (1 << 11))
+    require(gate(*good) == efi_reference(*good) == 1, 'wrong EFI CPU positive control')
+    for slot, bit in itertools.product(range(len(good)), range(32)):
+        args = list(good)
+        args[slot] ^= 1 << bit
+        require(gate(*args) == efi_reference(*args), f'EFI CPU mismatch at {slot}:{bit}')
+    return 1 + len(good) * 32
+
+
+def efi_veto(cpu, vendor):
+    # A disagreement at a single bit refutes the corresponding WSame.
+    # Supply just that projection to the general veto of the flow plan.
+    require(type(cpu) is int and cpu >= 0 and type(vendor) is tuple and len(vendor) == 3 and
+            all(type(x) is int and 0 <= x < 2**32 for x in vendor), 'invalid signature inputs')
+    require(vendor != TCG, 'matching signature has no veto witness')
+    i = next(j for j in range(3) if vendor[j] != TCG[j])
+    diff = vendor[i] ^ TCG[i]
+    bit = (diff & -diff).bit_length() - 1
+    args = ' '.join(map(hex, vendor))
+    params = ' '.join(f'({name} : WSame {value:#x} {expected:#x})'
+                      for name, value, expected in zip('bcd', vendor, TCG, strict=True))
+    slot = ' '.join('(wHi Prop)' if bit & (1 << j) else '(wLo Prop)' for j in range(5, -1, -1))
+    sides = 'XeUnit XeVoid' if vendor[i] & (1 << bit) else 'XeVoid XeUnit'
+    return (f'theorem veto{cpu} : XeVeto {args} :=\n'
+            f'  xeVeto {args} (fun {params} =>\n'
+            f'    {"bcd"[i]} (fun (w : W64) => w Prop {slot} {sides}) xeProof)\n')
+
+
+def attest_efi(d, observations):
+    require(set(observations) == CPUS, 'incomplete EFI observations')
+    for name in ('Words', 'XpsQueryPlan', 'XpsVeto'):
+        shutil.copyfile(KERNEL / (name + '.form'), d / (name + '.form'))
+    lines = ['import XpsVeto']
+    for cpu in sorted(CPUS):
+        features, vendor, top, extended = observations[cpu]
+        require(top >= 0x80000001, 'no extended features leaf')
+        lines += [f'theorem rng{cpu} : WSame (wAnd {features:#x} 0x40000000) 0x40000000 := by rfl',
+                  f'theorem modes{cpu} : WSame (wAnd {extended:#x} 0x100800) 0x100800 := by rfl',
+                  efi_veto(cpu, vendor)]
+    source = '\n'.join(lines)
+    path = d / 'EfiMeasured.form'
+    path.write_text(source)
+    run(d, FORM, '--check', path)
+    # A proof for the observed CPUID cannot be reused for a TCG triple.
+    old = 'theorem veto0 : XeVeto ' + ' '.join(map(hex, observations[0][1]))
+    new = 'theorem veto0 : XeVeto ' + ' '.join(map(hex, TCG))
+    bad = d / 'EfiMismatch.form'
+    require(old != new and source.count(old) == 1, 'missing mismatch control')
+    bad.write_text(source.replace(old, new))
+    p = sp.run([FORM, '--check', bad], cwd=d, env=environment(d), capture_output=True, timeout=60)
+    require(p.returncode == 1 and rejected_at(p.stderr, bad, 'veto0'), 'mismatched EFI veto accepted')
+    return len(observations)
+
+
 def exercise(d, lib):
     lib.xpsCpuid.restype, lib.xpsCpuid.argtypes = None, [c.c_uint32, c.c_uint32, c.POINTER(c.c_uint32)]
     lib.xpsAdd.restype, lib.xpsAdd.argtypes = None, [c.POINTER(U64)] * 3
@@ -130,16 +247,20 @@ def exercise(d, lib):
                 args[j] ^= 1 << k
         require(vector(*args) == key and allowed(*args) == int(key == 127), 'feature refusal mismatch')
     cases = vector_cases(d, lib)
-    cores, caches, apics = [], {}, {}
+    gate = word(lib, 'xpsEfiCpu', 6)
+    efi_cases = check_efi_keys(gate)
+    cores, caches, apics, observations = [], {}, {}, {}
+    passed = 0
     original = os.sched_getaffinity(0)
     require(original == CPUS, 'need access to all 16 logical CPUs')
     try:
         for cpu in sorted(CPUS):
             os.sched_setaffinity(0, {cpu})
             top, b, c0, d0 = leaf(0)
+            ext_top = leaf(0x80000000)[0]
             require(os.sched_getaffinity(0) == {cpu} and top >= 31 and
                     struct.pack('<III', b, d0, c0) == b'GenuineIntel' and
-                    leaf(0x80000000)[0] >= 0x80000008, 'unsupported CPUID profile')
+                    ext_top >= 0x80000008, 'unsupported CPUID profile')
             sig, _, ecx, edx = leaf(1)
             ext = leaf(7)[1]
             xcr = read_state()
@@ -149,7 +270,17 @@ def exercise(d, lib):
                     'unexpected processor identity or address width')
             require(leaf(31)[1] and leaf(31)[2] >> 8 & 255 == 1, 'no thread topology level')
             apics[cpu] = leaf(31)[3]
-            require(leaf(0x80000001)[3] & (1 << 20), 'no NX capability')
+            observation = efi_inputs(leaf, ecx)
+            _, vendor, maximum, extended = observation
+            require(maximum == ext_top, 'unstable extended features limit')
+            inputs = (ecx, *vendor, maximum, extended)
+            require(ecx & (1 << 30) and extended & 0x100800 == 0x100800,
+                    'reference RDRAND, NX or SYSCALL absent')
+            decision = gate(*inputs)
+            require(decision == efi_reference(*inputs) == 0 and vendor != TCG,
+                    'unexpected reference CPU gate')
+            passed += decision
+            observations[cpu] = observation
             args = edx, ecx, ext, xcr
             require(all(args[j] & (1 << k) for j, k in bits) and allowed(*args) == 1,
                     'AVX2 or OS context unavailable')
@@ -161,7 +292,8 @@ def exercise(d, lib):
             for left, right, expected in cases:
                 lib.xpsAdd(left, right, out)
                 require(list(out) == expected, f'VPADDQ mismatch on CPU {cpu}')
-            require(leaf(31)[3] == apics[cpu] and os.sched_getaffinity(0) == {cpu}, 'CPU changed')
+            require(efi_inputs(leaf, leaf(1)[2]) == observation and leaf(31)[3] == apics[cpu] and
+                    os.sched_getaffinity(0) == {cpu}, 'CPU changed')
     finally:
         os.sched_setaffinity(0, original)
     require(len(set(apics.values())) == 16, 'repeated x2APIC ID')
@@ -170,7 +302,15 @@ def exercise(d, lib):
     require({g for l, g in groups if l == 2} ==
             {(0,), (1,), (2,), (3,), tuple(range(4, 8)), tuple(range(8, 12)), tuple(range(12, 16))}
             and {g for l, g in groups if l == 3} == {tuple(range(12))}, 'cache-sharing profile changed')
-    return cores, apics, caches, len(cores) * len(cases)
+    vetoes = attest_efi(d, observations)
+    efi = dict(test_loader_sha256=EFI_ENTRY, synthetic_cases=efi_cases,
+               rdrand=sum(f >> 30 & 1 for f, _, _, _ in observations.values()),
+               nx=sum(e >> 20 & 1 for _, _, _, e in observations.values()),
+               syscall=sum(e >> 11 & 1 for _, _, _, e in observations.values()),
+               tcg_signature_matches=sum(v == TCG for _, v, _, _ in observations.values()),
+               cpuid_gate_passed=passed, cpuid_gate_refused=len(cores) - passed, form_vetoes=vetoes,
+               physical_boot_attempted=False)
+    return cores, apics, caches, len(cores) * len(cases), efi
 
 
 def cpu_evidence(cores, apics, caches):
@@ -213,26 +353,25 @@ def attest(d, cores, apics, caches):
     bad = d / 'WrongCpu.form'
     for cpus, ids, declaration in controls:
         bad.write_text(cpu_evidence(cpus, ids, caches))
-        p = sp.run([FORM, '--check', bad], cwd=d, capture_output=True, timeout=30)
+        p = sp.run([FORM, '--check', bad], cwd=d, env=environment(d), capture_output=True, timeout=30)
         require(p.returncode == 1 and rejected_at(p.stderr, bad, declaration),
                 'changed CPU evidence was not rejected at ' + declaration)
     return len(controls)
 
 
-def cpu_check(d):
+def cpu_check(d, lib):
     machine = host()
-    lib = shared(d, 'XpsQuery')
-    cores, apics, caches, calls = exercise(d, lib)
+    cores, apics, caches, calls, efi = exercise(d, lib)
     refused = attest(d, cores, apics, caches)
     require(host() == machine, 'machine changed during observation')
     return dict(logical_cpus=len(cores), physical_bits=46, linear_bits=48,
                 cpuid_cache_rows=sum(map(len, caches.values())), l2_groups=7,
-                feature_keys=128, vpaddq_calls=calls, form_attested=True, altered_reports_rejected=refused)
+                feature_keys=128, vpaddq_calls=calls, efi_entry=efi,
+                form_attested=True, altered_reports_rejected=refused)
 
 
-def translation_check(d):
+def translation_check(lib):
     # Private synthetic page tables, not actual CR3, mappings or MMIO.
-    lib = shared(d, 'XpsWalk')
     publish, walk = word(lib, 'xpsPublish', 2), word(lib, 'xpsWalk', 3)
     repair = word(lib, 'xpsRebuild')
     tables = (U64 * (512 * 4))()
@@ -330,15 +469,14 @@ def attest_devices(d, peers):
     # Change only a type: split 10 from its actual peers. Check that the
     # exact theorem fails even though this is a recognized, live domain.
     path.write_text(path.read_text().replace('Domain_K10 10 Domain_usbA', 'Domain_K10 10 Domain_usbB'))
-    p = sp.run([FORM, '--check', path], cwd=d, stdout=sp.PIPE, stderr=sp.STDOUT, timeout=30)
+    p = sp.run([FORM, '--check', path], cwd=d, env=environment(d), stdout=sp.PIPE, stderr=sp.STDOUT, timeout=30)
     require(p.returncode == 1 and b'declaration domain10 failed type checking' in p.stdout,
             'changed group proof was not rejected')
 
 
-def device_check(d):
+def device_check(d, lib):
     peers, units = pci_snapshot()
     attest_devices(d, peers)
-    lib = shared(d, 'Device', HERE, DEVICES)
     domain, same = word(lib, 'Domain'), word(lib, 'sameGroup', 2)
     groups = sorted(set(peers))
     require([domain(i) for i in range(len(peers))] == [groups.index(g) + 1 for g in peers],
@@ -356,7 +494,12 @@ def device_check(d):
 
 
 def check(d):
-    return dict(architecture=HARDWARE, cpu=cpu_check(d), paging=translation_check(d), devices=device_check(d))
+    with tempfile.TemporaryDirectory(dir=d, prefix='native-') as tmp:
+        work = Path(tmp).resolve()
+        lib = shared(work)
+        return dict(architecture=HARDWARE, library_sha256=NATIVE,
+                    cpu=cpu_check(work, lib), paging=translation_check(lib),
+                    devices=device_check(work, lib), drop_in=False, physical_boot=False)
 
 
 def main():

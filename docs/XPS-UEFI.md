@@ -46,6 +46,15 @@ host disk, network or persistent variable store. The gate checks the EFI
 file before and after both boots. No mode installs the probe or changes
 boot settings.
 
+For the CPU and topology comparison **alone**, use
+`python3 -B scripts/xps/hardware.py` on the reference XPS with all 16
+logical CPUs available. It temporarily binds its own thread and restores
+its affinity, reads public Linux CPU/cache, DMI, EFI width, PCI and group
+metadata and exercises private user-space buffers. It needs GNU binutils
+and private executable scratch space, not KVM, a firmware map, MMIO,
+raw storage, an EFI call, a reboot or a change to the boot menu. It is
+not a generic eligibility checker: unexpected reference state is an error.
+
 The **separate reference-machine mode**, `python3 -B scripts/xps/check.py`
 with no flag, additionally collects private Linux observations, runs KVM
 as well as TCG and checks the [XPS CPU profile](INTEL-SDM-COVERAGE.md#xps-388h).
@@ -243,7 +252,31 @@ In particular:
   supplies proof terms, not axioms. Correct observation, normalization,
   byte order and transcription of the inputs are still required.
 * **CPU, paging and devices.** The [hardware profile](../scripts/kernel/XpsHardware.form)
-  requires 30 XPS word-result proofs and ten reused page results. The
+  requires 40 word-result proofs and 11 checked flows. The three raw
+  routines (CPUID, conditional XGETBV, VPADDQ) are separate trusted
+  interfaces in [XpsRaw](../scripts/kernel/XpsRaw.form), with a checked
+  reply layout and a fixed instruction and effect record. The diagnostic
+  requires the pinned architecture-2 assembly sets for this profile and
+  [device grouping](../scripts/xps/XpsDevices.form). It checks the entire
+  assembly inventory and hashes of all four outputs, then the complete
+  shared object before loading it. The reference toolchain, these reviewed
+  hashes and the correctness of the observations remain trusted.
+* **Test-loader exclusion.** The integer predicate for the CPUID tests in
+  the pinned [test entry](../scripts/kernel/EfiEntry.form) is compared with
+  an independent reference on a synthetic passing case and its 192
+  one-bit neighbors. Synthetic inputs never authorize vector operations.
+  The diagnostic carries ECX from leaf 1 into the vendor query, as the
+  loader does, and repeats each sample while pinned. Measurements of later
+  leaves do not mean the real loader advanced past the signature check.
+  For each sampled leaf `0x40000000`, [xeVeto](../scripts/kernel/XpsVeto.form)
+  uses a differing EBX, ECX or EDX bit to rule out the equal path in the
+  [checked plan](../scripts/kernel/XpsQueryPlan.form) for any remaining
+  inputs, assuming sound equality branches. The projected features and
+  veto are checked in Form; changing the theorem's subject to the TCG
+  signature must fail. The correspondence to EFI's assembly is a reviewed
+  comparison, not a proof of firmware execution. No CPU result authorizes
+  installation. This is separate from the returning scanner.
+* **Group boundary.** The
   [group policy](../scripts/xps/Isolation.form) forbids split grants and
   admits the intersection of the requests of all members. `dPrivate` and
   `dReadFrame` protect unrequested locations from changes and direct reads

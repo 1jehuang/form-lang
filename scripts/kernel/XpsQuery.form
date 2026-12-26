@@ -1,42 +1,6 @@
 import XpsCpuResults
+import XpsVeto
 system implements XpsHardware
-# Unprivileged x86-64 Linux test, pinned by the caller. CPUID destroys
-# EBX and EDX, so save the nonvolatile and move the output pointer first.
-machine .text
-machine .globl xpsCpuid
-machine xpsCpuid:
-machine fk_3_xpsCpuid:
-machine pushq %rbx
-machine movq %rdx,%r8
-machine movl %edi,%eax
-machine movl %esi,%ecx
-machine cpuid
-machine movl %eax,0(%r8)
-machine movl %ebx,4(%r8)
-machine movl %ecx,8(%r8)
-machine movl %edx,12(%r8)
-machine popq %rbx
-machine ret
-
-# No writes to extended state. Fail closed when XGETBV is unavailable.
-machine .globl xpsState
-machine xpsState:
-machine fk_0_xpsState:
-machine pushq %rbx
-machine movl $1,%eax
-machine cpuid
-machine popq %rbx
-machine xorl %eax,%eax
-machine andl $0x0c000000,%ecx
-machine cmpl $0x0c000000,%ecx
-machine jne xpsNoState
-machine xorl %ecx,%ecx
-machine xgetbv
-machine shlq $32,%rdx
-machine orq %rdx,%rax
-machine xpsNoState:
-machine ret
-
 # Return 0 for a missing feature. The vector witness is run by the
 # harness only after both this check and the independent profile check.
 proc xpsCanAdd d c b x
@@ -48,14 +12,20 @@ refuse:
 return 0
 end
 
-# VPADDQ is the register form of the PackedExecution profile. Each
-# buffer operand contains exactly four u64s, with no alignment assumed.
-machine .globl xpsAdd
-machine xpsAdd:
-machine fk_3_xpsAdd:
-machine vmovdqu (%rdi),%ymm1
-machine vmovdqu (%rsi),%ymm2
-machine vpaddq %ymm2,%ymm1,%ymm0
-machine vmovdqu %ymm0,(%rdx)
-machine vzeroupper
-machine ret
+# Necessary CPUID checks at EfiEntry, not an EFI or device authorization.
+# Arguments are the zero-extended ECX of leaf 1; EBX, ECX and EDX of leaf
+# 0x40000000; maximum extended leaf; and EDX of 0x80000001, respectively.
+proc xpsEfiCpu features b c d top extended
+local mask
+mask = features & 0x40000000
+if mask == 0 goto bad
+if b != 0x54474354 goto bad
+if c != 0x43544743 goto bad
+if d != 0x47435447 goto bad
+if top < 0x80000001 goto bad
+mask = extended & 0x100800
+if mask != 0x100800 goto bad
+return 1
+bad:
+return 0
+end

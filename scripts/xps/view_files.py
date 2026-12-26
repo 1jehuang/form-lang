@@ -18,6 +18,7 @@ test "$$" -eq 1
 export PATH=/usr/bin
 # The direct Linux control (virtio, no initrd) performs two real mounts.
 # Form has no vda2: its verified EFI reader projects the trees instead.
+prefix=''
 if test -b /dev/vda2; then
     mount -n -i -t proc proc /proc
     mount -n -i -t sysfs sysfs /sys
@@ -32,7 +33,7 @@ if test -b /dev/vda2; then
         esac
     done < /proc/self/mountinfo
     test "$seen" -eq 7
-    printf 'VIEW LINUX RO 7\n'
+    prefix='\nVIEW LINUX RO 7\n'
 fi
 test -d /home
 test -d /var/log
@@ -54,7 +55,9 @@ if test -e /var/log/branch/value; then
     set -- "$@" /var/log/branch/value
 fi
 rows=$(sha256sum "$@")
-printf 'FORM VIEWS\n%s\nFORM CONTROL DONE\n' "$rows"
+# Emit the entire receipt together, after hashing. Kernel messages during
+# sha256sum must not split the mount evidence from the three file rows.
+printf '%bFORM VIEWS\n%s\nFORM CONTROL DONE\n' "$prefix" "$rows"
 while :; do sleep 60; done
 '''
 

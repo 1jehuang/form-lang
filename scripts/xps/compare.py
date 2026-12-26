@@ -354,7 +354,7 @@ IFS= read -r disk_last < /usr/share/form-control/31/1023 || exit 1
 late=$(/usr/bin/systemctl --system --no-pager --no-ask-password show --property=ActiveState "$peer") || exit 1
 [ "$late" = ActiveState=inactive ] || exit 1
 IFS=' ' read -r after idle_time < /proc/uptime || exit 1
-printf 'FORM LIVE %s %s %s %s %s %s\n' "$$" "$before" "$after" "$marker" "$peer" "$late" > /dev/console
+printf '\nFORM LIVE %s %s %s %s %s %s\n' "$$" "$before" "$after" "$marker" "$peer" "$late" > /dev/console
 printf 'FORM PID1 ROOT %s\n' "$marker" > /dev/console
 ''' + entry)
     return tree

@@ -1,8 +1,14 @@
-architecture 1
-module XpsQuery dc0bfc0e8884cb2e33a656da4ca1cc806094f4d12c36f074157ea4e5a8655cde
+architecture 2
+module XpsRaw b3fdebfc6f73aa188f9d2daaf61002437d3af00e7776d16e3b7cac7eda6f0638
 trust xpsCpuid 3
 trust xpsState 0
 trust xpsAdd 3
+law xpsIdA : At XpsId_eax 0
+law xpsIdB : At XpsId_ebx 4
+law xpsIdC : At XpsId_ecx 8
+law xpsIdD : At XpsId_edx 12
+law xpsIdSize : At XpsId_size 16
+module XpsQuery a41b3cfce03d90d6db551add17c916ce5a9ab3a903832a071c67e07df723cf4e
 proc xpsKind 1 -----/-----
 result xpsKind Spec_xpsKind Result_xpsKind
 proc xpsLevel 1 -----/-----
@@ -46,15 +52,27 @@ result xpsAddLeft Spec_xpsAddLeft Result_xpsAddLeft
 proc xpsAddRight 1 -----/-----
 result xpsAddRight Spec_xpsAddRight Result_xpsAddRight
 proc xpsCanAdd 4 -----/----- xpsVector
+flow xpsCanAdd Plan_xpsCanAdd
+proc xpsEfiCpu 6 -----/-----
+flow xpsEfiCpu Plan_xpsEfiCpu
+law xpsVectorGate : XpsVectorGate
+law xpsEfiGate : XpsEfiGate
+law xeVeto : forall (b c d : W64), XeConflict b c d -> XeVeto b c d
 law xpsOnlyRequired : forall (d c b x : W64), WSame (xpsVector (wAnd 0x04000000 d) (wAnd 0x1c000000 c) (wAnd 0x20 b) (wAnd 0x06 x)) (xpsVector d c b x)
 law xpsNoYmm : forall (d c b x : W64), WSame (wAnd 0x40 (xpsVector d c b (wAnd 0xfffffffffffffffb x))) 0x0
-module XpsWalk f29dfdb6741c27c581e0e81c1a0a6fea8b7978d645684a84b331588478fb5139
+module XpsWalk e636196d93f1a99e31cdab6bbcc77558e13e8ba1da62b6a740785893fe21e9d3
 proc PageAllowed 1 -----/-----
+flow PageAllowed P_PageAllowed
 proc FillRead 1 -----/-----
+flow FillRead P_FillRead
 proc FillWrite 1 -----/-----
+flow FillWrite P_FillWrite
 proc FillExec 1 -----/-----
+flow FillExec P_FillExec
 proc FaultCode 1 -----/-----
+flow FaultCode P_FaultCode
 proc ViewRights 1 -----/-----
+flow ViewRights P_ViewRights
 proc pgFresh 1 -----/-----
 result pgFresh Spec_pgFresh Result_pgFresh
 proc pgBus 1 -----/-----
@@ -76,6 +94,7 @@ result pgViewEntry Spec_pgViewEntry Result_pgViewEntry
 proc pgPublish 3 -----/----- pgEntry
 result pgPublish Spec_pgPublish Result_pgPublish
 proc XpsPresent 1 -----/-----
+flow XpsPresent P_XpsPresent
 proc xpsRootSlot 1 -----/-----
 result xpsRootSlot Spec_xpsRootSlot Result_xpsRootSlot
 proc xpsPdptSlot 1 -----/-----
@@ -95,7 +114,12 @@ result xpsFaultBits Spec_xpsFaultBits Result_xpsFaultBits
 proc xpsGrants 1 -----/-----
 result xpsGrants Spec_xpsGrants Result_xpsGrants
 proc xpsPublish 2 -----/----- PageAllowed xpsLeaf
+flow xpsPublish Plan_xpsPublish
 proc xpsWalk 3 r----/r---- xpsRootSlot xpsPdptSlot xpsPdSlot xpsPtSlot xpsFaultBits xpsGrants xpsTarget
+flow xpsWalk Plan_xpsWalk
 law xpsFrameMask : WSame XpsBus_frame_mask 0x00003ffffffff000
 law xpsWriteNX : forall (p : W64) (n : PageAllowed_Key), PageAllowed n -> XpsWriteNX p n
 law xpsEffective : forall (p : W64) (key : XpsPresent_Key), XpsPresent key -> XpsEffective p key
+law xpsWalkVeto : forall (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R) (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R) (write8 write16 write32 write64 : V -> V -> V -> R -> R) (root pdpt pd pt faults grants : V -> (V -> R) -> R) (target : V -> V -> (V -> R) -> R) (arena va op : V) (P : R -> Prop), P (Plan_xpsWalk V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 root pdpt pd pt faults grants target arena va op) -> P (let zero := lit 0x0; let fault := ret (lit 0xffffffffffffffff); let inspect := fun (w : V) => faults w (fun (f : V) => let pass := grants w (fun (g : V) => eq (band g op) zero fault (target w va ret)); eq f zero (eq op (lit 0x1) pass (eq op (lit 0x2) pass (eq op (lit 0x4) pass fault))) fault); let atSlot := fun (b : V) (k : V -> R) (i : V) => read64 (plus b i) zero k; let third := fun (c : V) => eq c (lit 0x3007) (pt va (atSlot (plus arena (lit 0x3000)) inspect)) fault; let second := fun (b : V) => eq b (lit 0x2007) (pd va (atSlot (plus arena (lit 0x2000)) third)) fault; let first := fun (a : V) => eq a (lit 0x1007) (pdpt va (atSlot (plus arena (lit 0x1000)) second)) fault; eq (band va (lit 0xffff800000000000)) zero (root va (atSlot arena first)) fault)
+law xpsPublishVeto : forall (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R) (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R) (write8 write16 write32 write64 : V -> V -> V -> R -> R) (allowed : V -> (V -> R) -> R) (leaf : V -> V -> (V -> R) -> R) (phys key : V) (P : R -> Prop), P (Plan_xpsPublish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 allowed leaf phys key) -> P (let reject := ret (lit 0xffffffffffffffff); let guard := fun (permit : V) => eq permit (lit 0x0) reject (leaf phys key ret); eq (band phys (lit 0xffffc00000000fff)) (lit 0x0) (allowed key guard) reject)
+contract 7657eb77c86d65e3363429bf656941fcf9e13f5bb748d0f4db75ab8b22c72ca7

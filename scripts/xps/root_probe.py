@@ -55,7 +55,9 @@ def install(tree, challenge: bytes) -> bytes:
     ])
     lines.extend([
         f"'{run}' || exit 1",
-        "printf 'FORM FILES %s 700:600:400:440:550\\n' \"$marker\" > /dev/console || exit 1",
+        # PID 1 may still be repainting a start-job line. Delimit our own
+        # record rather than accepting a marker buried in arbitrary output.
+        "printf '\\nFORM FILES %s 700:600:400:440:550\\n' \"$marker\" > /dev/console || exit 1",
     ])
     return ('\n'.join(lines) + '\n').encode()
 

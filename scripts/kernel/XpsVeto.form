@@ -1,0 +1,48 @@
+import XpsQueryPlan
+
+# The monitor observes a little-endian word triple. One unequal bit
+# suffices: a counterexample to a required equality, not a new axiom.
+def XeVoid : Prop := forall (P : Prop), P
+def XeUnit : Prop := XeVoid -> XeVoid
+def xeProof : XeUnit := fun (p : XeVoid) => p
+def XeConflict (b c d : W64) : Prop :=
+  WSame b 0x54474354 -> WSame c 0x43544743 -> WSame d 0x47435447 -> XeVoid
+
+def xeLiteral (x : W64) : W64 := x
+
+# A sound equality test can only follow the equal arm on equal words.
+# No hypothesis about the answer for an unequal arm is needed. P can be
+# any observation closed under this rule, e.g. returning refusal. Keep
+# the interpreter for every other operation (including lt) arbitrary.
+def XeVeto (b c d : W64) : Prop :=
+  forall (R : Type1) (ret : W64 -> R) (eq lt : W64 -> W64 -> R -> R -> R)
+      (plus sat wrap mul bor bxor shl shr : W64 -> W64 -> W64)
+      (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> R) -> R)
+      (write8 write16 write32 write64 : W64 -> W64 -> W64 -> R -> R)
+      (features top ext : W64)
+      (P : R -> Prop) (no : P (ret 0x0))
+      (split : forall (x y : W64) (a z : R), (WSame x y -> P a) -> P z -> P (eq x y a z)),
+    P (Plan_xpsEfiCpu W64 R xeLiteral ret eq lt plus sat wrap mul wAnd bor bxor shl shr
+       quot rem read8 read16 read32 read64 write8 write16 write32 write64
+       features b c d top ext)
+
+theorem xeVeto (b c d : W64) (conflict : XeConflict b c d) : XeVeto b c d :=
+  fun (R : Type1) (ret : W64 -> R) (eq lt : W64 -> W64 -> R -> R -> R)
+      (plus sat wrap mul bor bxor shl shr : W64 -> W64 -> W64)
+      (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> R) -> R)
+      (write8 write16 write32 write64 : W64 -> W64 -> W64 -> R -> R)
+      (features top ext : W64)
+      (P : R -> Prop) (no : P (ret 0x0))
+      (split : forall (x y : W64) (a z : R), (WSame x y -> P a) -> P z -> P (eq x y a z)) =>
+    let stop := ret 0x0;
+    let modes := eq (wAnd ext 0x100800) 0x100800 (ret 0x1) stop;
+    let next := lt top 0x80000001 stop modes;
+    let last := eq d 0x47435447 next stop;
+    let middle := eq c 0x43544743 last stop;
+    let first := eq b 0x54474354 middle stop;
+    split (wAnd features 0x40000000) 0x0 stop first
+      (fun (zero : WSame (wAnd features 0x40000000) 0x0) => no)
+      (split b 0x54474354 middle stop (fun (hb : WSame b 0x54474354) =>
+        split c 0x43544743 last stop (fun (hc : WSame c 0x43544743) =>
+          split d 0x47435447 next stop (fun (hd : WSame d 0x47435447) =>
+            conflict hb hc hd (P next)) no) no) no)

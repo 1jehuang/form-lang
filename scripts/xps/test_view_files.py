@@ -58,6 +58,17 @@ class Receipts(unittest.TestCase):
                 with self.subTest(frame=bad, linux=linux), self.assertRaises(ValueError):
                     view_files.receipt((RO if linux else b'') + bad, VALUES, BOTH, linux=linux)
 
+    def test_mount_evidence_framing(self):
+        init = view_files._INIT
+        self.assertEqual(init.count(b'printf '), 1)
+        self.assertLess(init.index(b'test "$seen" -eq 7'), init.index(b'VIEW LINUX RO 7'))
+        self.assertLess(init.index(b'sha256sum'), init.index(b'printf '))
+        noise = b'[    4.03] tsc: Refined calibration\r\n'
+        view_files.receipt(noise + b'\r\n' + RO + FULL, VALUES, BOTH, linux=True)
+        for frame in (RO + noise + FULL, RO + b'\r\x1b[K' + FULL, RO + FULL + noise):
+            with self.subTest(frame=frame), self.assertRaises(ValueError):
+                view_files.receipt(frame, VALUES, BOTH, linux=True)
+
     def test_transport(self):
         for prefix in (b'', b'VIEW LINUX RO 3\n', RO * 2, b'boot' + RO,
                        START + RO, END + RO):

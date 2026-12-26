@@ -41,6 +41,16 @@ class ProbeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             linux_control._entry(linux_control.Mode(b'plain', 0o550))
 
+    def test_unterminated_status(self):
+        # A console repaint does not necessarily end with a newline. The
+        # emitter, not the validator, must separate the receipt from it.
+        status = TARGET + b'\x1bM\r\x1b[K[ *** ] A start job is running'
+        self.assertFalse(root_probe.check(status + LINE + LIVE, KEY))
+        snippet = root_probe.install({}, KEY)
+        self.assertIn(br"printf '\nFORM FILES %s 700:600:400:440:550\n'", snippet)
+        self.assertTrue(root_probe.check(status + b'\n' + LINE + LIVE, KEY))
+        self.assertFalse(root_probe.check(status + b'\n' + LINE + LINE + LIVE, KEY))
+
     def test_conflicts(self):
         for path in ('/etc', ROOT, ROOT + '/other'):
             tree = {path: b'occupied'}

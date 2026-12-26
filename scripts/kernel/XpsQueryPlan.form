@@ -1,0 +1,75 @@
+import Words
+
+# xpsVector has its own bit-exact result proof. The gate must use that
+# call with the original operands; no partial feature key authorizes AVX2.
+def Plan_xpsCanAdd (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (vector : V -> V -> V -> V -> (V -> R) -> R) (d c b x : V) : R :=
+  vector d c b x (fun (key : V) => eq key (lit 0x7f) (ret (lit 0x1)) (ret (lit 0x0)))
+
+def XpsVectorGate : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (vector : V -> V -> V -> V -> (V -> R) -> R) (d c b x : V) (P : R -> Prop),
+  P (vector d c b x (fun (k : V) => eq k (lit 0x7f) (ret (lit 0x1)) (ret (lit 0x0)))) ->
+  P (Plan_xpsCanAdd V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 vector d c b x)
+
+theorem xpsVectorGate : XpsVectorGate :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (vector : V -> V -> V -> V -> (V -> R) -> R) (d c b x : V) (P : R -> Prop)
+    (h : P (Plan_xpsCanAdd V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 vector d c b x)) => h
+
+# Only user-readable CPUID predicates. No access to CR4, boot services,
+# page mappings or the EFI load address, and no claim that passing suffices.
+def Plan_xpsEfiCpu (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (features b c d top ext : V) : R :=
+  let fail := ret (lit 0x0);
+  let modes := lit 0x100800;
+  let mode := eq (band ext modes) modes (ret (lit 0x1)) fail;
+  let leaf := lt top (lit 0x80000001) fail mode;
+  let last := eq d (lit 0x47435447) leaf fail;
+  let middle := eq c (lit 0x43544743) last fail;
+  let first := eq b (lit 0x54474354) middle fail;
+  eq (band features (lit 0x40000000)) (lit 0x0) fail first
+
+# Require every branch (including which value is rejected) independently
+# of the plan, for arbitrary observations, literal interpretation and tests.
+def XpsEfiGate : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (features b c d top ext : V) (P : R -> Prop),
+  let no := ret (lit 0x0);
+  let yes := ret (lit 0x1);
+  let modes := eq (band ext (lit 0x100800)) (lit 0x100800) yes no;
+  let available := lt top (lit 0x80000001) no modes;
+  P (eq (band features (lit 0x40000000)) (lit 0x0) no
+       (eq b (lit 0x54474354) (eq c (lit 0x43544743) (eq d (lit 0x47435447) available no) no) no)) ->
+  P (Plan_xpsEfiCpu V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 features b c d top ext)
+
+theorem xpsEfiGate : XpsEfiGate :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (features b c d top ext : V) (P : R -> Prop)
+    (h : P (Plan_xpsEfiCpu V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 features b c d top ext)) => h

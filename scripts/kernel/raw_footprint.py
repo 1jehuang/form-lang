@@ -4,7 +4,7 @@ Tags describe explicit effects on successful execution, not timings or bounds.
 Register operations i, address e, branch j/q, call c, return t, divide v.
 Data reads 1/2/4/8, stores a/b/d/h, stack slots r/w, qword RMW m/u
 (data/stack), push p, pop o, memory push P, stack adjust S, pivot N or W
-(from stack). D/T descriptor reads 6/10, F/G FP write/read 512, Y store 32.
+(from stack). D/T descriptor reads 6/10, F/G FP write/read 512, y/Y read/store 32.
 M/B/Q/R/O repeat copy bytes/store bytes/store qwords/scan qwords/output bytes
 for actual completed count. I/3/U/5/V port in8/in32/out8/out16/out32. K environment, A
 indirect call, J far or indirect jump, L iretq (five words), x/X syscall/sysret, H halt,
@@ -699,9 +699,39 @@ jnz efiUnsupported
 jz efiUnsupported""", EFI_EFFECTS)
 
 
+XPS_RAW = Path('scripts/kernel/XpsRaw.form')
+XPS_GLOBALS = {'.globl xpsCpuid', '.globl xpsState', '.globl xpsAdd'}
+XPS_EFFECTS = {}
+add(64, 'p', 'pushq %rbx', XPS_EFFECTS)
+add(64, 'o', 'popq %rbx', XPS_EFFECTS)
+add(64, 't', 'ret', XPS_EFFECTS)
+add(64, 'q', 'jne xpsNoState', XPS_EFFECTS)
+add(64, 'K', """cpuid
+xgetbv""", XPS_EFFECTS)
+add(64, 'd', """movl %eax,0(%r8)
+movl %ebx,4(%r8)
+movl %ecx,8(%r8)
+movl %edx,12(%r8)""", XPS_EFFECTS)
+add(64, 'y', """vmovdqu (%rdi),%ymm1
+vmovdqu (%rsi),%ymm2""", XPS_EFFECTS)
+add(64, 'Y', 'vmovdqu %ymm0,(%rdx)', XPS_EFFECTS)
+add(64, 'i', """movq %rdx,%r8
+movl %edi,%eax
+movl %esi,%ecx
+movl $1,%eax
+xorl %eax,%eax
+andl $0x0c000000,%ecx
+cmpl $0x0c000000,%ecx
+xorl %ecx,%ecx
+shlq $32,%rdx
+orq %rdx,%rax
+vpaddq %ymm2,%ymm1,%ymm0
+vzeroupper""", XPS_EFFECTS)
+
+
 def quote(path, data):
     efi = Path(path) == EFI
-    effects = {EFI: EFI_EFFECTS, BOOT: BOOT_EFFECTS, MOUNT: MOUNT_EFFECTS,
+    effects = {XPS_RAW: XPS_EFFECTS, EFI: EFI_EFFECTS, BOOT: BOOT_EFFECTS, MOUNT: MOUNT_EFFECTS,
                SOCKET: SOCKET_EFFECTS, DEVICE: DEVICE_EFFECTS,
                NOTICE: NOTICE_EFFECTS, GROUP: NOTICE_EFFECTS, ROUTE: ROUTE_EFFECTS,
                FORK: FORK_EFFECTS, RUN: RUN_EFFECTS, BUILDER: BUILDER_EFFECTS}.get(Path(path), EFFECTS)
@@ -720,6 +750,8 @@ def quote(path, data):
         elif Path(path) == BUILDER and section == '.text' and bits == 64 and line == '.globl fk_5_raw':
             continue
         elif Path(path) == FORK and section == '.text' and bits == 64 and line == '.globl fk_1_peerFork':
+            continue
+        elif Path(path) == XPS_RAW and section == ".text" and bits == 64 and line in XPS_GLOBALS:
             continue
         elif efi and section == '.text' and bits == 64 and (line in EFI_GLOBALS or line == EFI_GDT):
             continue
@@ -753,6 +785,8 @@ def quote(path, data):
     digest = hashlib.sha256(data).hexdigest()
     # Pin even otherwise valid substitutions and the exact placement of mode
     # switches, global declarations and the non-executable inline GDT.
+    if Path(path) == XPS_RAW and digest != '4986a788d67c41e42e6ec7cd007f5ac2f3b6247c44ecd259e6dcbb5c7283714e':
+        raise ValueError(f'{path}: changed XPS raw assembly')
     if keyboard and digest != 'f41a4e4485050ff67839232396d920287082ab42b916026d2d8eb7aff5344dcd':
         raise ValueError(f'{path}: changed supervisor assembly')
     if efi and digest != '544c0ac0c1cee5fc3861c40a15baeb2b3a34a27b811aa3872151cb2f4ca9daf7':
@@ -777,6 +811,7 @@ def quote(path, data):
                 exports=exports, labels=labels, instructions=instructions)
 
 
+TENANT = Path('scripts/kernel/tenant/TenantEntry.form')
 BANKS = Path('scripts/kernel/tenant/BanksProfile.form')
 
 
@@ -806,6 +841,18 @@ def stage_banks(directory):
     raw = [paths[m + '.form'] for m in modules
            if re.search(rb'^machine ', (directory / (m + '.form')).read_bytes(), re.M)]
     return raw, '2:' + hashlib.sha256(profile).hexdigest() + ':' + bank_key() + ' ' + ' '.join(modules)
+
+
+def stage_tenant(directory):
+    # As in tenant/build.sh: TenantTransferFlow imports the common Words
+    # definitions. Do not create a second copy inside the source tree.
+    directory.mkdir()
+    base = ROOT / TENANT.parent
+    for p in [*base.glob('Tenant*.form'), base.parent / 'Words.form']:
+        if p.is_symlink() or not p.is_file():
+            raise ValueError(f'invalid tenant input: {p.name}')
+        (directory / p.name).write_bytes(p.read_bytes())
+    return directory / TENANT.name
 
 
 def sources(banks):
@@ -857,7 +904,7 @@ def collect(seed):
             if {p.name for p in batch.iterdir()} != {m + '.s' for m in identity.split()[1:]}:
                 raise ValueError('wrong BanksProfile assembly inventory')
         paths = list(sources(banks))
-        # Keep raw0..raw21 stable, including the boot and device probes.
+        # Keep raw0..raw24 stable, including the boot and device probes.
         # The final launcher module is still part of the same closed batch.
         paths.remove(EFI)
         paths.remove(BOOT)
@@ -868,17 +915,20 @@ def collect(seed):
         paths.remove(GROUP)
         paths.remove(ROUTE)
         paths.remove(BUILDER)
+        paths.remove(XPS_RAW)
         for path in NOTICE_ALIASES:
             paths.remove(path)
         if banks[-1:] != [FORK]:
             raise ValueError('missing final HostFork entry')
         for index, path in enumerate([*paths, *banks[:-1], EFI, BOOT, MOUNT,
-                                      SOCKET, DEVICE, NOTICE, GROUP, ROUTE, FORK, BUILDER]):
+                                      SOCKET, DEVICE, NOTICE, GROUP, ROUTE, FORK, BUILDER, XPS_RAW]):
             if path in banks and batch.exists():
                 out = batch / (path.stem + '.s')
             else:
                 out = Path(directory) / f'{index}.s'
                 args = ['--architecture', identity, stage / path.name] if path in banks else [path]
+                if path == TENANT:
+                    args = [stage_tenant(Path(directory) / 'tenant')]
                 subprocess.run([compiler, '--assembly', *args, out],
                                cwd=stage if path in banks else ROOT,
                                check=True, stdout=subprocess.DEVNULL)
