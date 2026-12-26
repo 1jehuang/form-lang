@@ -2319,6 +2319,79 @@ all pinned tools. It also separates a result save from its call without
 changing any bytes. The resulting stand-alone save has no recipe for a
 complete source statement and must be rejected.
 
+### Supervisor user-buffer access
+
+The ordinary guest build also checks a **direct** policy. Instead of
+intersecting an arbitrary permission with the model guard above, it
+uses [the supervisor's actual userOk flow](../scripts/kernel/BufferFlow.form)
+as the permission in the linked machine. This is an interpretation of
+**mediated data accesses**. It does not assume or prove that every CPU
+load or store goes through a system call.
+
+[The access check](../scripts/kernel/access/check.sh) takes the same ELF,
+work report, model and newly checked proof directory as the preceding
+model gate. It checks the identities and text origin, regenerates the
+quotes and compares the pages, ordered units, sizes and Form sources.
+[Install.awk](../scripts/kernel/access/Install.awk) generates a typed rule
+called `admittedAccess`. It applies `imWhole0` to the ordered `SlabHas`
+interfaces proved by the unit checks. Form checks the start address
+(`0x10000c`, after the Multiboot header), each unit's size bound and the
+sum: the exclusive end is at most `0x400000`. The partition into
+power-of-two budgets is conservative. A larger build may need a different
+partition. Counts printed by a script are not the proof.
+
+[AgInstalled](../scripts/kernel/access/AccessInstalled.form) ties together
+these claims:
+
+* For a nonempty read or write, `userOk` succeeds **if and only if** the
+  non-wrapping interval fits in `[2^22, 2^47)` and every byte's page is
+  authorized. This covers the first and last partial page as well as the
+  interior. A valid mode accepts an empty span even at a bad address. An
+  invalid mode fails. The scan uses `n + 2` as sufficient recursion fuel for
+  `n` bytes, not as a bound on machine instructions or elapsed time.
+* [The page decision](../scripts/kernel/access/AccessRequest.form) uses the
+  no-create walk, present/user bits and, for writes, the writable bit.
+  A demand marker alone is not a grant. The proof checks the requested
+  rights, pool or allocation result, the real `pgEntry` producer, the
+  slot store and invalidation order. [The byte refinement](../scripts/kernel/access/AccessRam.form)
+  uses `srStore` and `srLoad`, proves the eight-byte readback and frames
+  disjoint bytes. The width proof is for the actual constructed entries,
+  not arbitrary inhabitants of the higher-order word type. A retry reply
+  from `pgFault` requires the authorized entry at that slot.
+* `adLive` gives equal public histories, event charges and public peaks
+  for every finite prefix from related states. It also preserves initial
+  text bytes. The fixed observation uses the readable-byte view. `ajLive`
+  permits different observations on each request, selected by public
+  data, and uses the entire user interval as the public region. Both
+  retain the raw and interrupt relation and byte-frame premises above.
+
+A second mandatory [Form root](../scripts/kernel/access/AccessClients.form)
+uses the same `XGrants` contract. For every reply and finite prefix,
+`userText` reads only granted source bytes; it must probe again before
+reading a new chunk. For `platformUname`, the 390-byte clear and all six
+copy destinations fit the granted write span. These are proofs of two
+actual caller flows, not of every caller, the private string destination,
+or the implementation of the raw copy and clear operations.
+
+The page model takes byte-addressed snapshots, roots and fresh allocation
+results as inputs. It proves neither global allocator ownership nor
+coherence across visits. It does not model physical aliasing, TLB or
+concurrent hardware behavior. A frame preserves what was initially in
+RAM; it does not prove that a boot loader installed the right bytes.
+
+```sh
+python3 -IB scripts/kernel/test_access_laws.py
+# After bash scripts/kernel/build.sh form-kernel:
+python3 -IB scripts/kernel/test_access.py
+python3 -IB scripts/kernel/test_procsystem.py ProcSystem.test_native ProcSystem.test_guest
+```
+
+The proof controls reject a missing byte, an inverted probe, a 391-byte
+clear after a 390-byte grant, a re-pinned floor change and a swapped unit
+witness. The runtime probe compares Linux, KVM and TCG with a path
+terminator or a `uname` result exactly at a page end, crossing it by one
+byte into a protected page and crossing it after restoring permission.
+
 ## Costed program transfer
 
 [Executable semantics](FORM-LANGUAGE.md#executable-semantics) gives a

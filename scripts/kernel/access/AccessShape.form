@@ -1,0 +1,39 @@
+import FaultFlow
+
+# A branch can be observed by either selector law. No arithmetic is evaluated.
+def ahYes (R : Type1) (t : R -> R -> R) : Prop :=
+  forall (P : R -> Prop) (y n : R), P y -> P (t y n)
+def ahNo (R : Type1) (t : R -> R -> R) : Prop :=
+  forall (P : R -> Prop) (y n : R), P n -> P (t y n)
+def ahDec (R : Type1) (t : R -> R -> R) : Prop :=
+  forall (Q : Prop), (ahYes R t -> Q) -> (ahNo R t -> Q) -> Q
+
+theorem ahSplit {R : Type1} {t : R -> R -> R} {y n : R} (P : R -> Prop) (d : ahDec R t)
+    (a : ahYes R t -> P y) (b : ahNo R t -> P n) : P (t y n) :=
+  d (P (t y n)) (fun (h : ahYes R t) => h P y n (a h)) (fun (h : ahNo R t) => h P y n (b h))
+
+theorem ahShape (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) (va count : V)
+    (de : forall (x y : V), ahDec R (eq x y)) (dl : forall (x y : V), ahDec R (lt x y))
+    (P : R -> Prop)
+    (low : ahYes R (lt va (lit 0x400000)) -> P (ret (lit 0x0)))
+    (high : ahNo R (lt va (lit 0x800000000000)) -> P (ret (lit 0x0)))
+    (empty : ahYes R (eq count (lit 0x0)) -> P (ret (lit 0x0)))
+    (over : ahYes R (lt (sat (lit 0x800000000000) va) count) -> P (ret (lit 0x0)))
+    (ok : ahNo R (lt va (lit 0x400000)) -> ahYes R (lt va (lit 0x800000000000)) ->
+      ahNo R (eq count (lit 0x0)) -> ahNo R (lt (sat (lit 0x800000000000) va) count) -> P (ret (plus va count))) :
+    P (P_pgLimit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 va count) :=
+  let z := ret (lit 0x0);
+  let endv := ret (plus va count);
+  let room := sat (lit 0x800000000000) va;
+  let fits := lt room count z endv;
+  let sized := eq count (lit 0x0) z fits;
+  let bounded := lt va (lit 0x800000000000) sized z;
+  @ahSplit R (lt va (lit 0x400000)) z bounded P (dl va (lit 0x400000)) low (fun (a : ahNo R (lt va (lit 0x400000))) =>
+    @ahSplit R (lt va (lit 0x800000000000)) sized z P (dl va (lit 0x800000000000)) (fun (b : ahYes R (lt va (lit 0x800000000000))) =>
+      @ahSplit R (eq count (lit 0x0)) z fits P (de count (lit 0x0)) empty (fun (c : ahNo R (eq count (lit 0x0))) =>
+        @ahSplit R (lt room count) z endv P (dl room count) over (ok a b c))) high)

@@ -1,0 +1,51 @@
+import SystemAssembly
+
+def AtFloor (f : Nat) (p : SxPermit) : Prop := forall (c : SpConfig) (a n : Nat),
+  Lt zero n -> Holds (p c yes a n) -> Le f a
+
+theorem atWrite (x f : Nat) (p : SxPermit) (below : Lt x f) (floor : AtFloor f p)
+    (c : SpConfig) (a : Nat) : forall (n : Nat),
+    Holds (pick Bit (isZero n) yes (p c yes a n)) -> SrOutside x a n :=
+  let P := fun (n : Nat) => Holds (pick Bit (isZero n) yes (p c yes a n)) -> SrOutside x a n;
+  natInd P (fun (h : Holds yes) (i : Nat) (hi : Lt i zero) => holds_no hi (Same (beq x (add a i)) no))
+    (fun (k : Nat) (ih : P k) (h : Holds (p c yes a (succ k))) (i : Nat) (hi : Lt i (succ k)) =>
+      let bound := floor c a (succ k) (le_zero k) h;
+      syNe x (add a i) (fun (e : Eq Nat x (add a i)) => not_lt_le (add a i) f
+        (e (fun (y : Nat) => Lt y f) below) (le_trans f a (add a i) bound (le_add_r a i)) Falsity))
+
+theorem atFrame (b n f j : Nat) (p : SxPermit) (fit : Le (add b n) f) (inside : Lt j n)
+    (floor : AtFloor f p) : SzPermit (add b j) p :=
+  fun (c : SpConfig) (a : Nat) (t : MeTag) (k : Nat) =>
+    let check := fun (w : Bit) (m : Nat) => pick Bit (isZero m) yes (p c w a m);
+    let below := le_trans (succ (add b j)) (add b n) f (add_le_add_l (succ j) n b inside) fit;
+    fun (h : Holds (sxAllows p c a t k)) => atWrite (add b j) f p below floor c a (meWrite t k)
+      (land_r (check no (meRead t k)) (check yes (meWrite t k)) h)
+
+def AtLive (s : Slab) (b : Nat) (v : LoView) (p : SxPermit) : Prop :=
+  let l := seLink b (slabEmit (slabPlan s) (slabFields s));
+  forall (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv), LoRaw v raw -> LoIrq v irq env ->
+    LoSecure b l v raw irq env (trMachine b l (lrActions (slabPlan s)) p raw irq env)
+
+theorem atTape (s : Slab) (k n b f : Nat) (v : LoView) (p : SxPermit) (done : SlabDone s k n)
+    (fit : Le (add b n) f) (gate : LoGate v p) (read : LoRead v p) (floor : AtFloor f p) : AtLive s b v p :=
+  let q := slabPlan s;
+  let a := slabText s;
+  let i := slabEmit q (slabFields s);
+  let l := seLink b i;
+  let t := lrActions q;
+  done (AtLive s b v p) (fun (has : SlabHas s k n) (built : And (Eq SeImage i (slabImage s)) (SlabProgram i q a k n)) =>
+    built (AtLive s b v p) (fun (same : Eq SeImage i (slabImage s)) (program : SlabProgram i q a k n) =>
+      let span := symm SeImage i (slabImage s) same (fun (z : SeImage) => ScSpan z q a k n) (slabSpan s k n has);
+      let r := scReceipt i q a k n span;
+      let text := sjBytes i q a r (fun (z : NList) => Eq NList (siText l) z) (seLinkedText b i);
+      let obs := stObserved b l t (tmFrom i q (sjPlan i q a r) b);
+      scMeasures i q a k n span (AtLive s b v p) (fun (ticks : Eq Nat (tmTicks t) k) (bytes : Eq Nat (siLength a) n) =>
+        let size := symm NList (siText l) a text (fun (z : NList) => Eq Nat (siLength z) n) bytes;
+        let seen := siObserved b l;
+        fun (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (ext : LoRaw v raw) (int : LoIrq v irq env) =>
+          let report := sqReport b l p raw irq env;
+          loTransport b l v raw irq env (trMachine b l t p raw irq env) report (obs p raw irq env)
+            (@and_intro (LoQuiet v report) (LoStableText b l raw irq env report)
+              (loReport b l seen v p raw irq env gate read ext int)
+              (fun (j : Nat) (inside : Lt j (sySize l)) => szFrom b l seen (add b j) p raw irq env
+                (atFrame b n f j p fit (size (Lt j) inside) floor))))))

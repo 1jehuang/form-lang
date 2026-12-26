@@ -1,0 +1,41 @@
+import AccessFillLaw
+
+# A retry from the real fault path requires the same authorized install.
+# This does not assert that the CPU will retry, nor model TLB behavior.
+def AjInstalled (entry : AgEntry) (f x e y : Nat) : Prop :=
+  And (Eq Bit (beq (swAnd x (alLit 0x1ff)) four) yes)
+    (And (Eq Bit (beq (afRights (afKey x) e) zero) no)
+      (And (Eq Bit (beq f zero) no) (Eq Nat y (afPte f entry x))))
+
+theorem ajFilled (entry : AgEntry) (f p s x e : Nat) (mem : AvMem)
+    (ok : Eq Bit (beq (afOK f entry p s x e) zero) no) :
+    AjInstalled entry f x e (agAfter f entry p s x e mem s zero) :=
+  let allowed := Eq Bit (beq (afRights (afKey x) e) zero) no;
+  let head := Eq Bit (beq (swAnd x (alLit 0x1ff)) four) yes;
+  let got := Eq Bit (beq f zero) no;
+  let v := afPte f entry x;
+  let seen := agAfter f entry p s x e mem s zero;
+  let ready := auReady f x e (afOKExact f entry p s x e (fun (z : Nat) => Eq Bit (beq z zero) no) ok);
+  afGranted (avTest x (alLit 0x1000)) (beq (swAnd x (alLit 0x1ff)) four)
+    (beq (afRights (afKey x) e) zero) (beq f zero) v (mem s zero) (AjInstalled entry f x e seen)
+    (fun (small : Lt x (alLit 0x1000)) (a : head) (b : allowed) (c : got)
+        (h : Eq Nat (afCases f x e v (mem s zero)) v) =>
+      @and_intro head (And allowed (And got (Eq Nat seen v))) a
+        (@and_intro allowed (And got (Eq Nat seen v)) b (@and_intro got (Eq Nat seen v) c
+          (@eq_trans Nat seen (afCases f x e v (mem s zero)) v (agFetch f entry p s x e mem) h)))) ready
+
+def AjRetry (o : Ao) (entry : AgEntry) (frame : Nat -> Nat) : Prop :=
+  forall (p e : Nat), Eq Nat (afault o p e) one ->
+    AjInstalled entry (frame p) (aqBits o p) e (aoNew o p (aqSlot o p) (aqBits o p) e (aqSlot o p) zero)
+
+theorem ajRetry (entry : AgEntry) (slot : AoSlot) (pre : AgMemory) (frame : Nat -> Nat) :
+    AjRetry (agBind entry slot pre frame) entry frame :=
+  let o := agBind entry slot pre frame;
+  fun (p e : Nat) (h : Eq Nat (afault o p e) one) =>
+    let s := aqSlot o p;
+    let x := aqBits o p;
+    afaultRetry o p e h (AjInstalled entry (frame p) x e (aoNew o p s x e s zero))
+      (fun (lo : Eq Bit (avTest p (alLit 0x400000)) no) (hi : Lt p (alLit 0x800000000000))
+          (valid : Eq Bit (beq (aqCode e) zero) no) (found : Eq Bit (avTest s (alLit 0xffff800000000000)) no)
+          (user : Eq Bit (beq (swAnd x four) zero) no) (past : Eq Bit (beq (swAnd x (alLit 0x100)) zero) yes) =>
+        ajFilled entry (frame p) p s x e (pre p))

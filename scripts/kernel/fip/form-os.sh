@@ -14,11 +14,12 @@ source_stamp() (
     local member tag tail name
     local inputs=(form bootstrap/{form.sha256,native.elf,host.txt,*.form}
                   FormLang/ModelIndex.form scripts/kernel/{*.form,*.sh,*.awk,linked.sha256}
+                  FormLang/BitVec.form scripts/kernel/access/{*.form,*.awk,check.sh,inputs.sha256}
                   scripts/kernel/machine/{*.form,*.awk,check.sh}
                   scripts/kernel/{tenant,fip}/{*.form,*.sh,*.awk}
                   scripts/kernel/tenant/launcher.sha256 scripts/kprint/inputs.sha256)
     if [[ -d scripts/kernel/recipes ]]; then inputs+=(scripts/kernel/recipes/*.form); fi
-    for name in bootstrap FormLang scripts scripts/kernel scripts/kprint scripts/kernel/{tenant,fip,machine,recipes}; do
+    for name in bootstrap FormLang scripts scripts/kernel scripts/kprint scripts/kernel/{tenant,fip,machine,recipes,access}; do
         [[ ! -L $name ]] || exit 1
     done
     [[ ! -L FormLang/ModelIndex.form && ! -L scripts/kprint/inputs.sha256 ]] || exit 1

@@ -1,0 +1,62 @@
+import AccessRound
+import AccessMachine
+
+# Interpret the live pgFill store observer at one byte at a time. The
+# exact event proof (afExact) fixes both the number of writes (0 or 1)
+# and their order with respect to the invalidate. As for SystemRam,
+# addresses here are natural numbers, not wraparound hardware pointers.
+def bfRead (m : SpMap) : AvMem := fun (b d : Nat) => srLoad m (add b d) eight
+def bfWrite (m : SpMap) (q : Nat) : afStore :=
+  fun (b d v after : Nat) => srStore m (add b d) eight v q
+
+# A full store changes the last byte even if only that byte was nonzero.
+# Keep a small discriminant before expanding the symbolic store equality.
+theorem bfLast : Eq Nat (bfWrite (fun (i : Nat) => one) seven zero zero zero zero) zero := eq_refl zero
+
+def bfAfter (m : SpMap) (f : Nat) (entry : AgEntry) (p s x e : Nat) : SpMap := fun (q : Nat) =>
+  afRun f entry p s x e Nat (fun (r : Nat) => m q) (bfWrite m q) afSkip zero
+
+def BfChoice : Type := Nat -> Nat -> Nat
+def bfYes : BfChoice := fun (v r : Nat) => v
+def bfNo : BfChoice := fun (v r : Nat) => r
+
+theorem bfPick (b : Bit) (t u : BfChoice) (P : BfChoice -> Prop) (l : P t) (r : P u) :
+    P (fun (v z : Nat) => pick Nat b (t v z) (u v z)) :=
+  bitInd (fun (a : Bit) => P (fun (v z : Nat) => pick Nat a (t v z) (u v z))) l r b
+
+theorem bfSplit (a b c d : Bit) (P : BfChoice -> Prop) (l : P bfYes) (r : P bfNo) : P (afSplit a b c d) :=
+  let step := fun (v z : Nat) => pick Nat d z v;
+  let gate := fun (v z : Nat) => pick Nat c z (step v z);
+  let page := fun (v z : Nat) => pick Nat b (gate v z) z;
+  bfPick a page bfNo P (bfPick b gate bfNo P (bfPick c bfNo step P r (bfPick d bfNo bfYes P r l)) r) r
+
+theorem bfCases (f x e : Nat) (P : BfChoice -> Prop) (l : P bfYes) (r : P bfNo) : P (afCases f x e) :=
+  bfSplit (avTest x (alLit 0x1000)) (beq (swAnd x (alLit 0x1ff)) four)
+    (beq (afRights (afKey x) e) zero) (beq f zero) P l r
+
+theorem bfByte (m : SpMap) (f : Nat) (entry : AgEntry) (p s x e q : Nat) :
+    Eq Nat (bfAfter m f entry p s x e q) (afCases f x e (srStore m s eight (afPte f entry x) q) (m q)) :=
+  afExact f entry p s x e (fun (r : Nat) => m q) (bfWrite m q) afSkip zero
+
+theorem bfFrame (m : SpMap) (f : Nat) (entry : AgEntry) (p s x e q : Nat) (sep : SrOutside q s eight) :
+    Eq Nat (bfAfter m f entry p s x e q) (m q) :=
+  let new := srStore m s eight (afPte f entry x) q;
+  @eq_trans Nat (bfAfter m f entry p s x e q) (afCases f x e new (m q)) (m q)
+    (bfByte m f entry p s x e q)
+    (bfCases f x e (fun (c : BfChoice) => Eq Nat (c new (m q)) (m q))
+      (srStore_outside m q eight s (afPte f entry x) sep) (eq_refl (m q)))
+
+theorem bfReadback (m : SpMap) (f : Nat) (entry : AgEntry) (p s x e : Nat) (fits : Lt (afPte f entry x) swBase) :
+    Eq Nat (srLoad (bfAfter m f entry p s x e) s eight) (agAfter f entry p s x e (bfRead m) s zero) :=
+  let v := afPte f entry x;
+  let old := srLoad m s eight;
+  let now := bfAfter m f entry p s x e;
+  let sel := fun (c : BfChoice) (q : Nat) => c (srStore m s eight v q) (m q);
+  let read := fun (c : BfChoice) => srLoad (sel c) s eight;
+  let both := fun (c : BfChoice) => Eq Nat (read c) (c v old);
+  let actual := afCases f x e;
+  let first := bdLocal now (sel actual) s eight (fun (j : Nat) (h : Lt j eight) => bfByte m f entry p s x e (add s j));
+  @eq_trans Nat (srLoad now s eight) (read actual) (agAfter f entry p s x e (bfRead m) s zero) first
+    (@eq_trans Nat (read actual) (actual v old) (agAfter f entry p s x e (bfRead m) s zero)
+      (bfCases f x e both (brRead m s v fits) (eq_refl old))
+      (@eq_symm Nat (agAfter f entry p s x e (bfRead m) s zero) (actual v old) (agFetch f entry p s x e (bfRead m))))

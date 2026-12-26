@@ -1,0 +1,49 @@
+import AccessShape
+import AccessUser
+import AccessTape
+
+# Direct permission interpretation. The test is the imported userOk flow,
+# NOT an intersection with loGuard or a second text-protection predicate.
+def adPermit (o : Ao) : SxPermit := fun (c : SpConfig) => abCheck o
+def adRegion (j : Nat) : Bit := andB (leb asFloor j) (avTest j asTop)
+def adVisible (o : Ao) (w : Bit) (j : Nat) : Bit := andB (adRegion j) (apGrant o w (aiBase j))
+def adView (o : Ao) : LoView := adVisible o no
+
+theorem adGate (o : Ao) : LoGate (adView o) (adPermit o) :=
+  fun (c d : SpConfig) (h : LoCfg (adView o) c d) (w : Bit) (a n : Nat) => eq_refl (abCheck o w a n)
+
+theorem adFloor (o : Ao) : AtFloor asFloor (adPermit o) :=
+  fun (c : SpConfig) (a n : Nat) (pos : Lt zero n) (ok : Holds (abCheck o yes a n)) =>
+    let range := @and_left (axRange a n) (AbBytes o yes a n) (abSound o yes a n (succ (succ n)) pos ok);
+    @and_left (Le asFloor a) (And (Lt a asTop) (And (Lt zero n) (Le (add a n) asTop))) range
+
+theorem adInside (a n : Nat) (r : axRange a n) (i : Nat) (hi : Lt i n) : Holds (adRegion (add a i)) :=
+  let j := add a i;
+  let G := Holds (adRegion j);
+  r G (fun (f : Le asFloor a) (x : And (Lt a asTop) (And (Lt zero n) (Le (add a n) asTop))) =>
+    x G (fun (t : Lt a asTop) (y : And (Lt zero n) (Le (add a n) asTop)) =>
+      y G (fun (pos : Lt zero n) (bound : Le (add a n) asTop) =>
+        azJoin (leb asFloor j) (avTest j asTop) (le_trans asFloor a j f (le_add_r a i))
+          (le_trans (succ j) (add a n) asTop (add_le_add_l (succ i) n a hi) bound))))
+
+theorem adSpan (o : Ao) (w : Bit) (a n : Nat) (ok : Holds (abCheck o w a n)) : LoSpan (adVisible o w) a n :=
+  fun (i : Nat) (hi : Lt i n) =>
+    let j := add a i;
+    let pos := le_trans one (succ i) n (le_zero i) hi;
+    abSound o w a n (succ (succ n)) pos ok (Holds (adVisible o w j))
+      (fun (r : axRange a n) (bytes : AbBytes o w a n) =>
+        azJoin (adRegion j) (apGrant o w (aiBase j)) (adInside a n r i hi) (bytes i hi))
+
+theorem adRead (o : Ao) : LoRead (adView o) (adPermit o) := fun (c : SpConfig) => adSpan o no
+
+theorem adBelow (o : Ao) (w : Bit) (j : Nat) (low : Lt j asFloor) (seen : Holds (adVisible o w j)) : Falsity :=
+  let inside := land_l (adRegion j) (apGrant o w (aiBase j)) seen;
+  not_lt_le j asFloor low (land_l (leb asFloor j) (avTest j asTop) inside) Falsity
+
+theorem adReject (o : Ao) (w : Bit) (a n i : Nat) (hi : Lt i n)
+    (gap : Holds (adVisible o w (add a i)) -> Falsity) (ok : Holds (abCheck o w a n)) : Falsity :=
+  gap (adSpan o w a n ok i hi)
+
+theorem adLive (o : Ao) (s : Slab) (k n b : Nat) (done : SlabDone s k n) (fit : Le (add b n) asFloor) :
+    AtLive s b (adView o) (adPermit o) :=
+  atTape s k n b asFloor (adView o) (adPermit o) done fit (adGate o) (adRead o) (adFloor o)

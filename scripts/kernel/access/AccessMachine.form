@@ -1,0 +1,79 @@
+import AccessPath
+import AccessWalk
+import AccessPool
+import AccessFault
+
+# Specialize the scan to the observed walk, pool and fill. A position
+# supplies the snapshot at that visit; the next snapshot is not assumed
+# to have the same root, contents or free list. Only the reread of the
+# exact same word at displacement zero is used. This is not an alias
+# model for arbitrary byte offsets.
+def AgEntry : Type := Nat -> Nat -> Nat
+def AgMemory : Type := Nat -> AvMem
+def AgAlloc : Type := Nat -> Nat -> Nat
+
+def agStore (b i x d v later : Nat) : Nat :=
+  pick Nat (beq b x) (pick Nat (beq i d) v later) later
+
+def agAfter (f : Nat) (entry : AgEntry) (p s x e : Nat) (mem : AvMem) (b i : Nat) : Nat :=
+  afRun f entry p s x e Nat (fun (r : Nat) => mem b i) (agStore b i) afSkip zero
+
+theorem agFetch (f : Nat) (entry : AgEntry) (p s x e : Nat) (mem : AvMem) :
+    Eq Nat (agAfter f entry p s x e mem s zero) (afCases f x e (afPte f entry x) (mem s zero)) :=
+  let v := afPte f entry x;
+  let z := mem s zero;
+  let h := afExact f entry p s x e (fun (r : Nat) => z) (agStore s zero) afSkip zero;
+  beq_refl s (fun (t : Bit) => Eq Nat (agAfter f entry p s x e mem s zero)
+    (afCases f x e (pick Nat t v z) z)) h
+
+def agFrame (pool : Nat) (pre : AgMemory) (fresh : AgAlloc) (p : Nat) : Nat :=
+  akFrame pool (pre p) (fresh p)
+
+def agBind (entry : AgEntry) (slot : AoSlot) (pre : AgMemory) (frame : Nat -> Nat) : Ao :=
+  ao slot pre
+    (fun (p s x e : Nat) => afOK (frame p) entry p s x e)
+    (fun (p s x e : Nat) => agAfter (frame p) entry p s x e (pre p))
+
+def agDecision (entry : AgEntry) (w : Bit) (mem : AvMem) (f s : Nat) : Bit :=
+  let x := mem s zero;
+  let e := apFault w;
+  apCases s x (afCases f x e one zero)
+    (ayFlag w (afCases f x e (afPte f entry x) x)) (ayFlag w x)
+
+theorem agDecisionExact (entry : AgEntry) (w : Bit) (mem : AvMem) (f s p : Nat) :
+    (let x := mem s zero;
+    let e := apFault w;
+    Eq Bit (apCases s x (afOK f entry p s x e)
+      (ayFlag w (agAfter f entry p s x e mem s zero)) (ayFlag w x)) (agDecision entry w mem f s)) :=
+  let x := mem s zero;
+  let e := apFault w;
+  let use := fun (r y : Nat) => apCases s x r (ayFlag w y) (ayFlag w x);
+  let ok := afOK f entry p s x e;
+  let seen := agAfter f entry p s x e mem s zero;
+  let spec := agDecision entry w mem f s;
+  @eq_symm Nat ok (afCases f x e one zero) (afOKExact f entry p s x e)
+    (fun (r : Nat) => Eq Bit (use r seen) spec)
+    (@eq_symm Nat seen (afCases f x e (afPte f entry x) x) (agFetch f entry p s x e mem)
+      (fun (y : Nat) => Eq Bit (use (afCases f x e one zero) y) spec) (@eq_refl Bit spec))
+
+theorem agBindExact (entry : AgEntry) (slot : AoSlot) (pre : AgMemory) (frame : Nat -> Nat) (w : Bit) (p : Nat) :
+    Eq Bit (apGrant (agBind entry slot pre frame) w p) (agDecision entry w (pre p) (frame p) (slot p zero)) :=
+  agDecisionExact entry w (pre p) (frame p) (slot p zero) p
+
+def agSlots (root : Nat -> Nat) (pre : AgMemory) (p c : Nat) : Nat := awSlot (root p) (pre p) p c
+
+def agSystem (entry : AgEntry) (pool : Nat) (root : Nat -> Nat) (pre : AgMemory) (fresh : AgAlloc) : Ao :=
+  agBind entry (agSlots root pre) pre (agFrame pool pre fresh)
+
+def agChoice (entry : AgEntry) (w : Bit) (pool root : Nat) (mem : AvMem) (fresh : Nat -> Nat) (p : Nat) : Bit :=
+  agDecision entry w mem (pick Nat (beq (mem pool zero) zero) (fresh asPage) (mem pool zero)) (awNoCreate root mem p)
+
+theorem agExact (entry : AgEntry) (pool : Nat) (root : Nat -> Nat) (pre : AgMemory) (fresh : AgAlloc) (w : Bit) (p : Nat) :
+    Eq Bit (apGrant (agSystem entry pool root pre fresh) w p) (agChoice entry w pool (root p) (pre p) (fresh p) p) :=
+  let impl := apGrant (agSystem entry pool root pre fresh) w p;
+  let f := agFrame pool pre fresh p;
+  let mem := pre p;
+  let d := agDecision entry w mem;
+  akExact pool mem (fresh p) (fun (v : Nat) => Eq Bit impl (d v (awNoCreate (root p) mem p)))
+    (awSlotExact (root p) mem p (fun (s : Nat) => Eq Bit impl (d f s))
+      (agBindExact entry (agSlots root pre) pre (agFrame pool pre fresh) w p))

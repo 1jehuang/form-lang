@@ -1,0 +1,34 @@
+import AccessLive
+
+# A caller sees the return of userOk as a word. Related clients may have
+# different views (readable bytes or writable bytes), never a common mask.
+def XAsk : Type := Nat -> Nat -> Nat -> Nat
+def XSpan (v : LoView) (a n : Nat) : Prop := And (Le (add a n) asTop) (LoSpan v a n)
+def XGrant (v : LoView) (ask : XAsk) (mode : Nat) : Prop := forall (a n : Nat), Lt zero n ->
+    Eq Bit (beq (ask a n mode) zero) no -> XSpan v a n
+
+# Observe the very same zero test as the clients, using the fuel bound
+# proved sufficient for any n-byte request. Do not impose extra guards.
+def xAsk (o : Ao) (a n m : Nat) : Nat := pick Nat (aoUser o (succ (succ n)) a n m) one zero
+
+theorem xAccept (b : Bit) : Eq Bit (beq (pick Nat b one zero) zero) no -> Holds b :=
+  bitInd (fun (t : Bit) => Eq Bit (beq (pick Nat t one zero) zero) no -> Holds t)
+    (fun (p : Eq Bit no no) => eq_refl yes)
+    (fun (p : Eq Bit yes no) => p Holds (eq_refl yes)) b
+
+theorem xGrant (o : Ao) (w : Bit) : XGrant (adVisible o w) (xAsk o) (apMode w) :=
+  fun (a n : Nat) (pos : Lt zero n) (accepted : Eq Bit (beq (xAsk o a n (apMode w)) zero) no) =>
+    let ok := xAccept (abCheck o w a n) accepted;
+    let G := XSpan (adVisible o w) a n;
+    abSound o w a n (succ (succ n)) pos ok G (fun (bounds : axRange a n) (rights : AbBytes o w a n) =>
+      bounds G (fun (f : Le asFloor a) (q : And (Lt a asTop) (And (Lt zero n) (Le (add a n) asTop))) =>
+        q G (fun (start : Lt a asTop) (r : And (Lt zero n) (Le (add a n) asTop)) =>
+          r G (fun (valid : Lt zero n) (fits : Le (add a n) asTop) =>
+            @and_intro (Le (add a n) asTop) (LoSpan (adVisible o w) a n) fits (adSpan o w a n ok)))))
+
+# This is the shared cut between the concrete admitted tape and its clients.
+def XGrants (o : Ao) : Prop := And (XGrant (adView o) (xAsk o) zero) (XGrant (adVisible o yes) (xAsk o) one)
+
+theorem xGrants (o : Ao) : XGrants o :=
+  @and_intro (XGrant (adView o) (xAsk o) zero) (XGrant (adVisible o yes) (xAsk o) one)
+    (xGrant o no) (xGrant o yes)

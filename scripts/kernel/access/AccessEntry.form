@@ -1,0 +1,60 @@
+import AccessRoom
+import AccessLiteral
+import Leaves
+
+# The decoder drops leading zeroes, unlike lowK.
+theorem aeZero (x : N) : Eq Nat (val (alZero x)) (twice (val x)) :=
+  nInd (fun (a : N) => Eq Nat (val (alZero a)) (twice (val a))) (eq_refl zero)
+    (fun (a : N) (ih : Eq Nat (val (alZero a)) (twice (val a))) => eq_refl (twice (val (n0 a))))
+    (fun (a : N) (ih : Eq Nat (val (alZero a)) (twice (val a))) => eq_refl (twice (val (n1 a)))) x
+
+def aePut (b : Bit) (x : N) : N := pick N b (n1 x) (alZero x)
+theorem aeStep (b : Bit) (x y : N) (h : Eq Nat (val x) (val y)) :
+    Eq Nat (val (aePut b x)) (val (ncons b y)) :=
+  bitInd (fun (t : Bit) => Eq Nat (val (aePut t x)) (val (ncons t y)))
+    (@eq_congr Nat Nat (val x) (val y) (fun (v : Nat) => succ (twice v)) h)
+    (@eq_trans Nat (val (alZero x)) (twice (val x)) (twice (val y)) (aeZero x)
+      (@eq_congr Nat Nat (val x) (val y) twice h)) b
+
+def aeTake : Nat -> N -> N := natRec (fun (k : Nat) => N -> N) (fun (a : N) => nz)
+  (fun (k : Nat) (r : N -> N) (a : N) => aePut (low a) (r (shr a)))
+theorem aeLow (k : Nat) : forall (a : N), Eq Nat (val (aeTake k a)) (val (lowK k a)) :=
+  natInd (fun (i : Nat) => forall (a : N), Eq Nat (val (aeTake i a)) (val (lowK i a)))
+    (fun (a : N) => eq_refl zero)
+    (fun (i : Nat) (ih : forall (a : N), Eq Nat (val (aeTake i a)) (val (lowK i a))) (a : N) =>
+      aeStep (low a) (aeTake i (shr a)) (lowK i (shr a)) (ih (shr a))) k
+
+# Split the remaining stream into equal halves at each selector.
+def aeTree0 (x : N) (X : Type) (f : X -> X -> X) (t n : X) : X :=
+  f (pick X (low x) t n) (pick X (low (shr x)) t n)
+def aeSize1 : Nat := two
+def aeTree1 (x : N) (X : Type) (e f : X -> X -> X) (t n : X) : X :=
+  e (aeTree0 x X f t n) (aeTree0 (shrK aeSize1 x) X f t n)
+def aeSize2 : Nat := add aeSize1 aeSize1
+def aeTree2 (x : N) (X : Type) (d e f : X -> X -> X) (t n : X) : X :=
+  d (aeTree1 x X e f t n) (aeTree1 (shrK aeSize2 x) X e f t n)
+def aeSize3 : Nat := add aeSize2 aeSize2
+def aeTree3 (x : N) (X : Type) (c d e f : X -> X -> X) (t n : X) : X :=
+  c (aeTree2 x X d e f t n) (aeTree2 (shrK aeSize3 x) X d e f t n)
+def aeSize4 : Nat := add aeSize3 aeSize3
+def aeTree4 (x : N) (X : Type) (b c d e f : X -> X -> X) (t n : X) : X :=
+  b (aeTree3 x X c d e f t n) (aeTree3 (shrK aeSize4 x) X c d e f t n)
+def aeSize5 : Nat := add aeSize4 aeSize4
+def aeTree5 (x : N) (X : Type) (a b c d e f : X -> X -> X) (t n : X) : X :=
+  a (aeTree4 x X b c d e f t n) (aeTree4 (shrK aeSize5 x) X b c d e f t n)
+
+def aeWord (x : Nat) : W64 := aeTree5 (swBits x)
+theorem aeDecode (a : N) : Eq N (alBits (aeTree5 a)) (aeTake swWidth a) :=
+  eq_refl (aeTake swWidth a)
+
+theorem aeRound (x : Nat) (h : Lt x swBase) : Eq Nat (alLit (aeWord x)) x :=
+  @eq_trans Nat (alLit (aeWord x)) (val (aeTake swWidth (swBits x))) x
+    (@eq_congr N Nat (alBits (aeWord x)) (aeTake swWidth (swBits x)) val (aeDecode (swBits x)))
+    (@eq_trans Nat (val (aeTake swWidth (swBits x))) (val (lowK swWidth (swBits x))) x
+      (aeLow swWidth (swBits x))
+      (@eq_trans Nat (val (lowK swWidth (swBits x))) (val (swBits x)) x
+        (arClip swWidth (swBits x)
+          (@eq_subst Nat x (val (swBits x)) (fun (n : Nat) => Lt n swBase) (@eq_symm Nat (val (swBits x)) x (arBits x)) h) no)
+        (arBits x)))
+
+def aeEntry (phys perms : Nat) : Nat := alLit (pgEntry (aeWord phys) (aeWord perms))

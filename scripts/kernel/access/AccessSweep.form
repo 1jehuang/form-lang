@@ -1,0 +1,76 @@
+import AccessPath
+import AccessScan
+
+# Factoring the suffix out of the live continuation shows that accepting
+# the range requires BOTH approval of this page AND approval of the rest.
+theorem auPick (b x y q : Bit) :
+    Eq Bit (pick Bit b (andB x q) (andB y q)) (andB (pick Bit b x y) q) :=
+  bitInd (fun (v : Bit) => Eq Bit (pick Bit v (andB x q) (andB y q)) (andB (pick Bit v x y) q))
+    (eq_refl (andB x q)) (eq_refl (andB y q)) b
+
+theorem auBranch (b x y u v q : Bit) (h : Eq Bit u (andB x q)) (g : Eq Bit v (andB y q)) :
+    Eq Bit (pick Bit b u v) (andB (pick Bit b x y) q) :=
+  @eq_symm Bit u (andB x q) h (fun (i : Bit) => Eq Bit (pick Bit b i v) (andB (pick Bit b x y) q))
+    (@eq_symm Bit v (andB y q) g (fun (j : Bit) => Eq Bit (pick Bit b (andB x q) j) (andB (pick Bit b x y) q))
+      (auPick b x y q))
+
+theorem auCases (d x z : Nat) (r t v u q : Bit) (fresh : Eq Bit v (andB r q)) (old : Eq Bit u (andB t q)) :
+    Eq Bit (apCases d x z v u) (andB (apCases d x z r t) q) :=
+  let direct := avTest d (alLit 0xffff800000000000);
+  let small := avTest x (alLit 0x1000);
+  let backed := beq (swAnd x (alLit 0x100)) zero;
+  let load := fun (y : Bit) => pick Bit (beq z zero) no y;
+  let marker := fun (y : Bit) => pick Bit backed (load y) no;
+  let choose := fun (a b : Bit) => pick Bit small (marker a) b;
+  auBranch direct no (choose r t) no (choose v u) q (eq_refl no)
+    (auBranch small (marker r) t (marker v) u q
+      (auBranch backed (load r) no (load v) no q (auBranch (beq z zero) no r no v q (eq_refl no) fresh) (eq_refl no)) old)
+
+theorem auPage (o : Ao) (next : AoNext) (w : Bit) (a src n lim p : Nat) (q : Bit)
+    (ih : forall (s : AvMem), Eq Bit (apThen next w a src n lim p s) q) :
+    Eq Bit (apLook o next w a src n lim p (apFault w)) (andB (apGrant o w p) q) :=
+  let on := fun (x : Nat) (s : AvMem) => ih s
+    (fun (b : Bit) => Eq Bit (apCheck o next w a src n lim p x s) (andB (ayFlag w x) b))
+    (apRights o next a src n lim p x s w);
+  let test := apCheck o next w a src n lim p;
+  let x := apBits o p;
+  let y := apNow o w p;
+  let s := apPost o w p;
+  let old := aoMem o p;
+  auCases (apDest o p) x (apDid o w p) (ayFlag w y) (ayFlag w x) (test y s) (test x old) q (on y s) (on x old)
+
+# The extra increment at the top of the very last page is safe, too.
+theorem auTight (p top stride d : Nat) (h : Le p top) (room : Lt (add top stride) swBase) (e : Eq Nat d stride) :
+    Eq Nat (swAdd p d) (add p stride) :=
+  @eq_symm Nat d stride e (fun (t : Nat) => Eq Nat (swAdd p t) (add p stride))
+    (arPlus p stride (le_trans (succ (add p stride)) (succ (add top stride)) swBase
+      (add_le_add_r p top h stride) room))
+
+theorem auPlus (p : Nat) (h : Le p asTop) : Eq Nat (swAdd p (alLit 0x1000)) (add p asPage) :=
+  auTight p asTop asPage (alLit 0x1000) h acStep alPage
+
+theorem auIf (b x y : Bit) (t : Holds b -> Eq Bit x y) : Eq Bit (pick Bit b x yes) (pick Bit b y yes) :=
+  bitInd (fun (u : Bit) => (Holds u -> Eq Bit x y) -> Eq Bit (pick Bit u x yes) (pick Bit u y yes))
+    (fun (e : Holds yes -> Eq Bit x y) => e decide) (fun (e : Holds no -> Eq Bit x y) => eq_refl yes) b t
+
+def AuRun (o : Ao) (w : Bit) (a src n lim fuel : Nat) : Prop :=
+  forall (p : Nat) (s : AvMem), Eq Bit (aoRun o arEnd fuel a src n (apMode w) lim (apMask w) p s)
+    (azSweep (apGrant o w) lim fuel p)
+
+theorem auSweep (o : Ao) (w : Bit) (a src n lim : Nat) (bound : Le lim asTop) :
+    forall (fuel : Nat), AuRun o w a src n lim fuel :=
+  let g := apGrant o w;
+  natInd (AuRun o w a src n lim)
+    (fun (p : Nat) (s : AvMem) => eq_refl no)
+    (fun (u : Nat) (ih : AuRun o w a src n lim u) (p : Nat) (s : AvMem) =>
+      let next := aoRun o arEnd u;
+      let q := azSweep g lim u (add p asPage);
+      let x := apLook o next w a src n lim p (apFault w);
+      @eq_trans Bit (aoStep o arEnd next a src n (apMode w) lim (apMask w) p s)
+        (pick Bit (avTest p lim) x yes) (azSweep g lim (succ u) p)
+        (apStep o next a src n lim p s w)
+        (auIf (avTest p lim) x (andB (g p) q) (fun (more : Lt p lim) =>
+          let e := auPlus p (le_trans p lim asTop (lt_le p lim more) bound);
+          auPage o next w a src n lim p q (fun (mem : AvMem) =>
+            @eq_symm Nat (swAdd p (alLit 0x1000)) (add p asPage) e
+              (fun (t : Nat) => Eq Bit (next a src n (apMode w) lim (apMask w) t mem) q) (ih (add p asPage) mem)))))

@@ -1,0 +1,39 @@
+import FaultFlow
+import AccessDemand
+
+# Both loads sample the pre-state. The clear result is arbitrary, not a
+# postcondition on memory. Unsupported effects yield the abort observation.
+def akRun (pool : Nat) (pre : AvMem) (fresh : Nat -> Nat) (ignored : Nat)
+    (r : Nat -> Nat) (load store : afStore) (alloc : Nat -> Nat -> Nat)
+    (clear : Nat -> Nat -> Nat -> Nat) (abort : Nat) : Nat :=
+  avN (P_pgTake Av Av avLit (fun (v : Av) => av (r (avN v))) avEq avLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    (fun (x y : Av) (k : Av -> Av) => av abort)
+    (fun (x y : Av) (k : Av -> Av) => av abort)
+    (fun (x y : Av) (k : Av -> Av) => av abort)
+    (fun (x y : Av) (k : Av -> Av) => av abort)
+    (fun (x y : Av) (k : Av -> Av) => av abort)
+    (fun (x d : Av) (k : Av -> Av) => av (load (avN x) (avN d) (pre (avN x) (avN d)) (avN (k (avOp pre x d)))))
+    (fun (x d v t : Av) => av abort) (fun (x d v t : Av) => av abort) (fun (x d v t : Av) => av abort)
+    (fun (x d v t : Av) => av (store (avN x) (avN d) (avN v) (avN t)))
+    (fun (n : Av) (k : Av -> Av) => av (alloc (avN n) (avN (k (av (fresh (avN n)))))))
+    (fun (x n : Av) (k : Av -> Av) => av (clear (avN x) (avN n) (avN (k (av ignored))))) (av pool))
+
+theorem akEffects (pool : Nat) (pre : AvMem) (fresh : Nat -> Nat) (ignored : Nat)
+    (r : Nat -> Nat) (load store : afStore) (alloc : Nat -> Nat -> Nat)
+    (clear : Nat -> Nat -> Nat -> Nat) (abort : Nat) :
+    Eq Nat (akRun pool pre fresh ignored r load store alloc clear abort)
+      (load pool zero (pre pool zero)
+        (pick Nat (beq (pre pool zero) zero) (alloc asPage (r (fresh asPage)))
+          (load (pre pool zero) zero (pre (pre pool zero) zero)
+            (store pool zero (pre (pre pool zero) zero)
+              (clear (pre pool zero) asPage (r (pre pool zero))))))) :=
+  @eq_refl Nat (akRun pool pre fresh ignored r load store alloc clear abort)
+
+def akSkip (x d v t : Nat) : Nat := t
+def akFrame (pool : Nat) (pre : AvMem) (fresh : Nat -> Nat) : Nat :=
+  akRun pool pre fresh zero (fun (v : Nat) => v) akSkip akSkip afSkip (fun (x n t : Nat) => t) zero
+
+theorem akExact (pool : Nat) (pre : AvMem) (fresh : Nat -> Nat) :
+    Eq Nat (akFrame pool pre fresh) (pick Nat (beq (pre pool zero) zero) (fresh asPage) (pre pool zero)) :=
+  akEffects pool pre fresh zero (fun (v : Nat) => v) akSkip akSkip afSkip (fun (x n t : Nat) => t) zero

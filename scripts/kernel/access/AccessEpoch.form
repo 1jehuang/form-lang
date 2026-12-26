@@ -1,0 +1,39 @@
+import AccessLive
+
+# Page ownership can change between instructions. The caller can select a
+# different scan for each PC, register file, world and request. These are
+# public in LoCfg; the selector is not given the possibly private RAM.
+# The time-independent hidden region in this statement is the complement
+# of the user interval. adLive separately gives the finer fixed-map view.
+def AjSelect : Type := Nat -> SpMap -> SpMap -> Bit -> Nat -> Nat -> Ao
+
+def ajAt (get : AjSelect) : SpConfig -> Bit -> Nat -> Nat -> Ao :=
+  spconfigRec (fun (c : SpConfig) => Bit -> Nat -> Nat -> Ao)
+    (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+      spstateRec (fun (t : SpState) => Bit -> Nat -> Nat -> Ao)
+        (fun (r m world : SpMap) => get pc r world) s)
+
+def ajPermit (get : AjSelect) : SxPermit := fun (c : SpConfig) (w : Bit) (a n : Nat) =>
+  abCheck (ajAt get c w a n) w a n
+
+theorem ajGate (get : AjSelect) : LoGate adRegion (ajPermit get) :=
+  let agree := fun (c d : SpConfig) => forall (w : Bit) (a n : Nat),
+    Eq Bit (ajPermit get c w a n) (ajPermit get d w a n);
+  fun (c d : SpConfig) (rel : LoCfg adRegion c d) => rel agree
+    (fun (pc : Nat) (stack : NList) (s u : SpState) (stop bad : Bit) (low : LoState adRegion s u) =>
+      low (fun (x y : SpState) => agree (spconfig pc stack x stop bad) (spconfig pc stack y stop bad))
+        (fun (r m n world : SpMap) (mem : LoMem adRegion m n) (w : Bit) (a k : Nat) =>
+          eq_refl (abCheck (get pc r world w a k) w a k)))
+
+theorem ajRead (get : AjSelect) : LoRead adRegion (ajPermit get) :=
+  fun (c : SpConfig) (a n : Nat) (ok : Holds (ajPermit get c no a n)) (i : Nat) (h : Lt i n) =>
+    let o := ajAt get c no a n;
+    let j := add a i;
+    land_l (adRegion j) (apGrant o no (aiBase j)) (adSpan o no a n ok i h)
+
+theorem ajFloor (get : AjSelect) : AtFloor asFloor (ajPermit get) :=
+  fun (c : SpConfig) (a n : Nat) => adFloor (ajAt get c yes a n) c a n
+
+theorem ajLive (get : AjSelect) (s : Slab) (k n b : Nat) (done : SlabDone s k n) (fit : Le (add b n) asFloor) :
+    AtLive s b adRegion (ajPermit get) :=
+  atTape s k n b asFloor adRegion (ajPermit get) done fit (ajGate get) (ajRead get) (ajFloor get)

@@ -1,0 +1,63 @@
+import AccessMachine
+import AccessKey
+
+# A nonzero result of THIS fill path is exactly 1. This does not assume
+# successful allocation, a correct PTE or that the fault was authorized.
+theorem auPair (b : Bit) (yesVal noVal : Nat)
+    (t : Eq Bit (beq yesVal zero) no -> Eq Nat yesVal one)
+    (e : Eq Bit (beq noVal zero) no -> Eq Nat noVal one) :
+    Eq Bit (beq (pick Nat b yesVal noVal) zero) no -> Eq Nat (pick Nat b yesVal noVal) one :=
+  bitInd (fun (x : Bit) => Eq Bit (beq (pick Nat x yesVal noVal) zero) no -> Eq Nat (pick Nat x yesVal noVal) one) t e b
+
+theorem auOne (a b c d : Bit) : Eq Bit (beq (afSplit a b c d one zero) zero) no -> Eq Nat (afSplit a b c d one zero) one :=
+  let z := akAbsurd (Eq Nat zero one) zero (eq_refl zero);
+  let j := pick Nat d zero one;
+  let y := pick Nat c zero j;
+  auPair a (pick Nat b y zero) zero
+    (auPair b y zero (auPair c zero j z (auPair d zero one z (fun (h : Eq Bit no no) => eq_refl one))) z) z
+
+theorem auReady (f x e : Nat) (h : Eq Bit (beq (afCases f x e one zero) zero) no) :
+    Eq Nat (afCases f x e one zero) one :=
+  auOne (avTest x (alLit 0x1000)) (beq (swAnd x (alLit 0x1ff)) four)
+    (beq (afRights (afKey x) e) zero) (beq f zero) h
+
+def AuWrites (entry : AgEntry) : Prop := forall (phys key : Nat) (w : Bit),
+  Eq Bit (beq (afRights key (apFault w)) zero) no -> Holds (ayFlag w (entry phys key))
+
+theorem auReread (entry : AgEntry) (law : AuWrites entry) (w : Bit) (f x : Nat)
+    (ok : Eq Bit (beq (afCases f x (apFault w) one zero) zero) no) :
+    Holds (ayFlag w (afCases f x (apFault w) (afPte f entry x) x)) :=
+  let e := apFault w;
+  let t := afPte f entry x;
+  let y := afCases f x e t x;
+  let k := afKey x;
+  afGranted (avTest x (alLit 0x1000)) (beq (swAnd x (alLit 0x1ff)) four)
+    (beq (afRights k e) zero) (beq f zero) t x (Holds (ayFlag w y))
+    (fun (small : Lt x (alLit 0x1000)) (marker : Eq Bit (beq (swAnd x (alLit 0x1ff)) four) yes)
+         (allowed : Eq Bit (beq (afRights k e) zero) no) (got : Eq Bit (beq f zero) no) (set : Eq Nat y t) =>
+      @eq_symm Nat y t set (fun (b : Nat) => Holds (ayFlag w b))
+        (law (natSub f (alLit 0xffff800000000000)) k w allowed)) (auReady f x e ok)
+
+theorem auLoaded (s x ok : Nat) (loaded resident : Bit) (h : Eq Bit (beq ok zero) no -> Holds loaded) :
+    Eq Bit (apCases s x ok loaded resident) (apCases s x ok yes resident) :=
+  let Q := fun (b : Bit) => pick Bit (avTest s (alLit 0xffff800000000000)) no
+    (pick Bit (avTest x (alLit 0x1000)) (pick Bit (beq (swAnd x (alLit 0x100)) zero) b no) resident);
+  let b := beq ok zero;
+  let F := fun (z : Bit) => Eq Bit (pick Bit z no loaded) (pick Bit z no yes);
+  @eq_congr Bit Bit (pick Bit b no loaded) (pick Bit b no yes) Q
+    (axCase b (F b)
+      (fun (u : Holds b) => @eq_symm Bit b yes u F (eq_refl no))
+      (fun (u : Eq Bit b no) => @eq_symm Bit b no u F (h u)))
+
+# The permission predicate can now be stated without assuming the flags
+# of a newly produced word. Denied, exhausted and resident paths remain.
+def auPolicy (w : Bit) (mem : AvMem) (f s : Nat) : Bit :=
+  let x := mem s zero;
+  apCases s x (afCases f x (apFault w) one zero) yes (ayFlag w x)
+
+theorem auReflect (entry : AgEntry) (law : AuWrites entry) (w : Bit) (mem : AvMem) (f s : Nat) :
+    Eq Bit (agDecision entry w mem f s) (auPolicy w mem f s) :=
+  let x := mem s zero;
+  let e := apFault w;
+  auLoaded s x (afCases f x e one zero) (ayFlag w (afCases f x e (afPte f entry x) x)) (ayFlag w x)
+    (auReread entry law w f x)

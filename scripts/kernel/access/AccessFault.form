@@ -1,0 +1,81 @@
+import AccessFlow
+import AccessDemand
+import FaultFlow
+
+def afault (o : Ao) (p err : Nat) : Nat := avN
+  (P_pgFault Av Av avLit (fun (v : Av) => v) avEq avLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    avNone avNone avNone avNone avNone
+    (fun (d i : Av) (k : Av -> Av) => k (av (aoMem o p (avN d) (avN i))))
+    avStop avStop avStop avStop (afPolicy P_FaultCode)
+    (fun (x d b e : Av) (k : Av -> Av) => k (av (aoReply o (avN x) (avN d) (avN b) (avN e))))
+    (fun (x e : Av) (k : Av -> Av) => k (afPermit x e))
+    (fun (x c : Av) (k : Av -> Av) => k (av (aoSlot o (avN x) (avN c)))) (av p) (av err))
+
+def aqSlot (o : Ao) (p : Nat) : Nat := aoSlot o p zero
+def aqBits (o : Ao) (p : Nat) : Nat := aoMem o p (aqSlot o p) zero
+def aqFill (o : Ao) (p err : Nat) : Nat := aoReply o p (aqSlot o p) (aqBits o p) err
+def aqCode (err : Nat) : Nat := afMask (alLit 0x100050) err
+def aqSignal (clean denied failed : Bit) : Nat :=
+  pick Nat clean (pick Nat failed (alLit 0x2) one) (pick Nat denied (alLit 0x2) (alLit 0x7))
+def aqCases (low under invalid bad hidden clean denied failed : Bit) : Nat :=
+  pick Nat low zero (pick Nat under (pick Nat invalid zero (pick Nat bad zero
+    (pick Nat hidden zero (aqSignal clean denied failed)))) zero)
+def afaultSpec (o : Ao) (p err : Nat) : Nat :=
+  aqCases (avTest p (alLit 0x400000)) (avTest p (alLit 0x800000000000)) (beq (aqCode err) zero)
+    (avTest (aqSlot o p) (alLit 0xffff800000000000)) (beq (swAnd (aqBits o p) four) zero)
+    (beq (swAnd (aqBits o p) (alLit 0x100)) zero) (beq (afRights (afKey (aqBits o p)) err) zero)
+    (beq (aqFill o p err) zero)
+
+# Structural probe: tag the upper bound by bit 47, ignore the slot
+# comparison, select only the user bit and force a denied refill.
+def aqTag (w : W64) : Av := av (w Nat (wHi Nat) (wLo Nat) (wHi Nat) (wHi Nat) (wHi Nat) (wHi Nat) one
+  (w Nat (wLo Nat) (wLo Nat) (wLo Nat) (wLo Nat) (wHi Nat) (wLo Nat) four
+  (w Nat (wLo Nat) (wLo Nat) (wLo Nat) (wLo Nat) (wLo Nat) (wHi Nat) two zero)))
+theorem aqDenied : Eq Nat (avN
+  (P_pgFault Av Av aqTag (fun (v : Av) => v) avEq
+    (fun (x y t f : Av) => avEq x (av zero) (avEq y (av one) t f) f)
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul)
+    (fun (x y : Av) => avEq y (av four) (av one) (av zero)) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    avNone avNone avNone avNone avNone (fun (x y : Av) (k : Av -> Av) => k x)
+    avStop avStop avStop avStop (fun (x : Av) (k : Av -> Av) => k (av one))
+    (fun (x d b e : Av) (k : Av -> Av) => k (av zero)) avNone
+    (fun (x y : Av) (k : Av -> Av) => k (av one)) (av zero) (av zero))) two := eq_refl two
+
+theorem afaultExact (o : Ao) (p err : Nat) : Eq Nat (afault o p err) (afaultSpec o p err) :=
+  @eq_refl Nat (afault o p err)
+
+theorem aqReject (n : Nat) (Q : Prop) (h : Eq Nat (succ (succ n)) one) : Q :=
+  h (fun (v : Nat) => natRec (fun (x : Nat) => Prop) Q
+    (fun (x : Nat) (P : Prop) => natRec (fun (y : Nat) => Prop) Q
+      (fun (y : Nat) (R : Prop) => Eq Nat zero zero) x) v) (eq_refl zero)
+
+theorem aqOnly (c d f : Bit) (Q : Prop) (k : Eq Bit c yes -> Eq Bit f no -> Q) :
+    Eq Nat (aqSignal c d f) one -> Q :=
+  bitInd (fun (x : Bit) => (Eq Bit x yes -> Eq Bit f no -> Q) -> Eq Nat (aqSignal x d f) one -> Q)
+    (fun (g : Eq Bit yes yes -> Eq Bit f no -> Q) =>
+      bitInd (fun (x : Bit) => (Eq Bit x no -> Q) -> Eq Nat (pick Nat x two one) one -> Q)
+        (fun (j : Eq Bit yes no -> Q) => aqReject zero Q)
+        (fun (j : Eq Bit no no -> Q) (h : Eq Nat one one) => j (eq_refl no)) f (g (eq_refl yes)))
+    (fun (g : Eq Bit no yes -> Eq Bit f no -> Q) =>
+      bitInd (fun (x : Bit) => Eq Nat (pick Nat x two seven) one -> Q)
+        (aqReject zero Q) (aqReject five Q) d) c k
+
+theorem aqInvert (a b c d e f g i : Bit) (Q : Prop)
+    (k : Eq Bit a no -> Eq Bit b yes -> Eq Bit c no -> Eq Bit d no -> Eq Bit e no -> Eq Bit f yes -> Eq Bit i no -> Q) :
+    Eq Nat (aqCases a b c d e f g i) one -> Q :=
+  afNo a (pick Nat b (pick Nat c zero (pick Nat d zero (pick Nat e zero (aqSignal f g i)))) zero) Q (fun (ha : Eq Bit a no) =>
+  afYes b (pick Nat c zero (pick Nat d zero (pick Nat e zero (aqSignal f g i)))) Q (fun (hb : Eq Bit b yes) =>
+  afNo c (pick Nat d zero (pick Nat e zero (aqSignal f g i))) Q (fun (hc : Eq Bit c no) =>
+  afNo d (pick Nat e zero (aqSignal f g i)) Q (fun (hd : Eq Bit d no) =>
+  afNo e (aqSignal f g i) Q (fun (he : Eq Bit e no) => aqOnly f g i Q (k ha hb hc hd he))))))
+
+theorem afaultRetry (o : Ao) (p err : Nat) (h : Eq Nat (afault o p err) one) (Q : Prop)
+    (k : Eq Bit (avTest p (alLit 0x400000)) no -> Eq Bit (avTest p (alLit 0x800000000000)) yes ->
+      Eq Bit (beq (aqCode err) zero) no -> Eq Bit (avTest (aqSlot o p) (alLit 0xffff800000000000)) no ->
+      Eq Bit (beq (swAnd (aqBits o p) four) zero) no -> Eq Bit (beq (swAnd (aqBits o p) (alLit 0x100)) zero) yes ->
+      Eq Bit (beq (aqFill o p err) zero) no -> Q) : Q :=
+  aqInvert (avTest p (alLit 0x400000)) (avTest p (alLit 0x800000000000)) (beq (aqCode err) zero)
+    (avTest (aqSlot o p) (alLit 0xffff800000000000)) (beq (swAnd (aqBits o p) four) zero)
+    (beq (swAnd (aqBits o p) (alLit 0x100)) zero) (beq (afRights (afKey (aqBits o p)) err) zero)
+    (beq (aqFill o p err) zero) Q k (afaultExact o p err (fun (v : Nat) => Eq Nat v one) h)

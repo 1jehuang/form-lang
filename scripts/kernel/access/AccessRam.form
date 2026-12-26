@@ -1,0 +1,70 @@
+import AccessBytes
+import AccessRetry
+import AccessRequest
+
+# A snapshot is now a byte map, not a map of abstract PTE words. The
+# contents can differ at every page visit. The caller still supplies the
+# allocated frame and the snapshots; no inter-visit frame is assumed.
+def BmRam : Type := Nat -> SpMap
+def BmFits (entry : AgEntry) : Prop := forall (phys perms : Nat), Lt (entry phys perms) swBase
+
+def bmPre (ram : BmRam) : AgMemory := fun (p : Nat) => bfRead (ram p)
+def bmBind (entry : AgEntry) (slot : AoSlot) (ram : BmRam) (frame : Nat -> Nat) : Ao :=
+  ao slot (bmPre ram)
+    (fun (p s x e : Nat) => afOK (frame p) entry p s x e)
+    (fun (p s x e : Nat) => bfRead (bfAfter (ram p) (frame p) entry p s x e))
+
+theorem bmSlot (entry : AgEntry) (fits : BmFits entry) (slot : AoSlot) (ram : BmRam) (frame : Nat -> Nat)
+    (p s x e : Nat) : Eq Nat (aoNew (bmBind entry slot ram frame) p s x e s zero)
+        (aoNew (agBind entry slot (bmPre ram) frame) p s x e s zero) :=
+  bfReadback (ram p) (frame p) entry p s x e (fits (natSub (frame p) (alLit 0xffff800000000000)) (afKey x))
+
+def BmSame (j k : AoNew) : Prop := forall (p s x e : Nat), Eq Nat (j p s x e s zero) (k p s x e s zero)
+
+theorem bmGrantAt (slot : AoSlot) (pre : AgMemory) (r : AoReply) (j k : AoNew) (same : BmSame j k)
+    (w : Bit) (p : Nat) : Eq Bit (apGrant (ao slot pre r j) w p) (apGrant (ao slot pre r k) w p) :=
+  let s := slot p zero;
+  let x := pre p s zero;
+  let e := apFault w;
+  let check := fun (y : Nat) => apCases s x (r p s x e) (ayFlag w y) (ayFlag w x);
+  @eq_congr Nat Bit (j p s x e s zero) (k p s x e s zero) check (same p s x e)
+
+theorem bmRetryAt (slot : AoSlot) (pre : AgMemory) (r : AoReply) (j k : AoNew) (same : BmSame j k)
+    (entry : AgEntry) (frame : Nat -> Nat) (h : AjRetry (ao slot pre r k) entry frame) : AjRetry (ao slot pre r j) entry frame :=
+  let b := ao slot pre r j;
+  fun (p e : Nat) (ok : Eq Nat (afault b p e) one) =>
+    let s := slot p zero;
+    let x := pre p s zero;
+    @eq_symm Nat (j p s x e s zero) (k p s x e s zero) (same p s x e)
+      (AjInstalled entry (frame p) x e) (h p e ok)
+
+theorem bmGrant (entry : AgEntry) (fits : BmFits entry) (slot : AoSlot) (ram : BmRam) (frame : Nat -> Nat)
+    (w : Bit) (p : Nat) : Eq Bit (apGrant (bmBind entry slot ram frame) w p)
+        (apGrant (agBind entry slot (bmPre ram) frame) w p) :=
+  let b := bmBind entry slot ram frame;
+  let a := agBind entry slot (bmPre ram) frame;
+  bmGrantAt slot (bmPre ram) (aoReply b) (aoNew b) (aoNew a)
+    (bmSlot entry fits slot ram frame) w p
+
+theorem bmRetry (entry : AgEntry) (fits : BmFits entry) (slot : AoSlot) (ram : BmRam) (frame : Nat -> Nat) :
+    AjRetry (bmBind entry slot ram frame) entry frame :=
+  let b := bmBind entry slot ram frame;
+  let a := agBind entry slot (bmPre ram) frame;
+  bmRetryAt slot (bmPre ram) (aoReply b) (aoNew b) (aoNew a)
+    (bmSlot entry fits slot ram frame) entry frame (ajRetry entry slot (bmPre ram) frame)
+
+def bmSystem (entry : AgEntry) (pool : Nat) (root : Nat -> Nat) (ram : BmRam) (fresh : AgAlloc) : Ao :=
+  let pre := bmPre ram;
+  bmBind entry (agSlots root pre) ram (agFrame pool pre fresh)
+
+theorem bmExact (entry : AgEntry) (law : AuWrites entry) (fits : BmFits entry)
+    (pool : Nat) (root : Nat -> Nat) (ram : BmRam) (fresh : AgAlloc) :
+    AnExact (bmSystem entry pool root ram fresh) (anPage pool root (bmPre ram) fresh) :=
+  let pre := bmPre ram;
+  let b := bmSystem entry pool root ram fresh;
+  let a := agSystem entry pool root pre fresh;
+  let policy := anPage pool root pre fresh;
+  anExact b policy (fun (w : Bit) (p : Nat) =>
+    @eq_trans Bit (apGrant b w p) (apGrant a w p) (policy w p)
+      (bmGrant entry fits (agSlots root pre) ram (agFrame pool pre fresh) w p)
+      (anOne entry law pool root pre fresh w p))

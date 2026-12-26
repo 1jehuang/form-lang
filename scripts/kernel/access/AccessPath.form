@@ -1,0 +1,109 @@
+import AccessFlow
+import AccessRights
+
+# The public question is about each byte's page. Present and user are
+# required on reads, writable as well on writes. A marker never suffices:
+# only the word read AFTER a successful fill can decide that case.
+def apMode (w : Bit) : Nat := pick Nat w one zero
+def apMask (w : Bit) : Nat := pick Nat w seven five
+def apFault (w : Bit) : Nat := pick Nat w six four
+def apDest (o : Ao) (p : Nat) : Nat := aoSlot o p zero
+def apBits (o : Ao) (p : Nat) : Nat := aoMem o p (apDest o p) zero
+def apDid (o : Ao) (w : Bit) (p : Nat) : Nat := aoReply o p (apDest o p) (apBits o p) (apFault w)
+def apPost (o : Ao) (w : Bit) (p : Nat) : AvMem := aoNew o p (apDest o p) (apBits o p) (apFault w)
+def apNow (o : Ao) (w : Bit) (p : Nat) : Nat := apPost o w p (apDest o p) zero
+
+def apCases (slot bits ok : Nat) (loaded resident : Bit) : Bit :=
+  pick Bit (avTest slot (alLit 0xffff800000000000)) no
+    (pick Bit (avTest bits (alLit 0x1000))
+      (pick Bit (beq (swAnd bits (alLit 0x100)) zero) (pick Bit (beq ok zero) no loaded) no)
+      resident)
+
+def apGrant (o : Ao) (w : Bit) (p : Nat) : Bit :=
+  apCases (apDest o p) (apBits o p) (apDid o w p) (ayFlag w (apNow o w p)) (ayFlag w (apBits o p))
+
+def apCheck (o : Ao) (next : AoNext) (w : Bit) (a src n lim p x : Nat) (s : AvMem) : Bit := arRun
+  (aoRights o arEnd next (av a) (av src) (av n) (av (apMode w)) (av lim) (av (apMask w)) (av p) (av x)) s
+
+def apThen (next : AoNext) (w : Bit) (a src n lim p : Nat) (s : AvMem) : Bit :=
+  next a src n (apMode w) lim (apMask w) (swAdd p (alLit 0x1000)) s
+
+theorem apFaultWord : forall (w : Bit), Eq Nat (swAdd (swLeft (apMode w) one) four) (apFault w) :=
+  bitInd (fun (w : Bit) => Eq Nat (swAdd (swLeft (apMode w) one) four) (apFault w)) (eq_refl six) (eq_refl four)
+
+theorem apGate (lit : W64 -> Av) (band : Av -> Av -> Av) (m x : Av) (t f : Ar) (s : AvMem)
+    (h : Holds (avTest (avN m) (avN (lit 0x2)))) :
+    Eq Bit (arRun (TransferGate Av Ar lit arEq arLt band m x t f) s) (arRun t s) :=
+  let r := arEq (band x (lit 0x20000000000000)) (lit 0x0) t f;
+  @eq_symm Bit (avTest (avN m) (avN (lit 0x2))) yes h
+    (fun (b : Bit) => Eq Bit (pick Bit b (arRun t s) (arRun r s)) (arRun t s)) (@eq_refl Bit (arRun t s))
+
+theorem apLow : forall (w : Bit), Holds (avTest (apMode w) (alLit 0x2)) :=
+  bitInd (fun (w : Bit) => Holds (avTest (apMode w) (alLit 0x2))) decide decide
+
+theorem apRights (o : Ao) (next : AoNext) (a src n lim p x : Nat) (s : AvMem) (w : Bit) :
+    Eq Bit (apCheck o next w a src n lim p x s) (andB (ayFlag w x) (apThen next w a src n lim p s)) :=
+  let m := av (apMode w);
+  let b := av (apMask w);
+  let t := aoJump next (av a) (av src) (av n) m (av lim) b (avOp swAdd (av p) (avLit 0x1000));
+  let f := arEnd (avLit 0x0);
+  let check := arEq (avOp swAnd (av x) b) b t f;
+  ayMask w x (fun (d : Bit) => Eq Bit (apCheck o next w a src n lim p x s) (andB d (apThen next w a src n lim p s)))
+    (apGate avLit (avOp swAnd) m (av x) check f s (apLow w))
+
+def apLook (o : Ao) (next : AoNext) (w : Bit) (a src n lim p error : Nat) : Bit :=
+  let d := apDest o p;
+  let x := apBits o p;
+  let u := aoNew o p d x error;
+  let test := apCheck o next w a src n lim p;
+  apCases d x (aoReply o p d x error) (test (u d zero) u) (test x (aoMem o p))
+
+
+# Expose the scanner once with its literal and rights continuations
+# symbolic. In particular, do not normalize a high direct-map constant.
+def apRoute (base page marker z slot bits ok : Nat) (third user fail loaded resident : Bit) : Bit :=
+  pick Bit (avTest slot base) fail
+    (pick Bit (avTest bits page)
+      (pick Bit (beq (swAnd bits marker) z)
+        (pick Bit third resident (pick Bit user (pick Bit (beq ok z) fail loaded) fail)) fail) resident)
+
+def apPage (o : Ao) (lim p : Nat) (check : Av -> Ar) (base page marker z e : Nat)
+    (third user fail done : Bit) : Bit :=
+  let slot := aoSlot o p z;
+  let before := aoMem o p;
+  let bits := before slot z;
+  let after := aoNew o p slot bits e;
+  pick Bit (avTest p lim)
+    (apRoute base page marker z slot bits (aoReply o p slot bits e)
+      third user fail (arRun (check (av (after slot z))) after) (arRun (check (av bits)) before))
+    (pick Bit user done no)
+
+def apDispatch (lit : W64 -> Nat) (o : Ao) (m lim p : Nat) (check : Av -> Ar) : Bit :=
+  apPage o lim p check (lit 0xffff800000000000) (lit 0x1000) (lit 0x100) (lit 0x0)
+    (swAdd (swLeft m (lit 0x1)) (lit 0x4)) (beq m (lit 0x3)) (avTest m (lit 0x2)) (arOk (lit 0x0)) (arOk (lit 0x1))
+
+theorem apIssue (lit : W64 -> Nat) (o : Ao) (next : AoNext)
+    (rights : Av -> Av -> Av -> Av -> Av -> Av -> Av -> Av -> Ar)
+    (a b c m lim mask p : Nat) (s : AvMem) :
+    Eq Bit (aoIssue lit o arEnd next rights a b c m lim mask p s)
+      (apDispatch lit o m lim p (rights (av a) (av b) (av c) (av m) (av lim) (av mask) (av p))) :=
+  @eq_refl Bit (aoIssue lit o arEnd next rights a b c m lim mask p s)
+def apResult (o : Ao) (lim p : Nat) (check : Av -> Ar) (e : Nat) : Bit :=
+  apPage o lim p check (alLit 0xffff800000000000) (alLit 0x1000) (alLit 0x100) zero e no yes no yes
+
+theorem apSelect (o : Ao) (lim p : Nat) (check : Av -> Ar) : forall (w : Bit),
+    Eq Bit (apDispatch alLit o (apMode w) lim p check) (apResult o lim p check (apFault w)) :=
+  let E := fun (w : Bit) (e : Nat) => Eq Bit (apDispatch alLit o (apMode w) lim p check) (apResult o lim p check e);
+  let raw := fun (w : Bit) => swAdd (swLeft (apMode w) one) four;
+  let h := bitInd (fun (w : Bit) => E w (raw w))
+    (@eq_refl Bit (apResult o lim p check (raw yes))) (@eq_refl Bit (apResult o lim p check (raw no)));
+  fun (w : Bit) => apFaultWord w (E w) (h w)
+
+theorem apStep (o : Ao) (next : AoNext) (a src n lim p : Nat) (s : AvMem) (w : Bit) :
+    Eq Bit (aoStep o arEnd next a src n (apMode w) lim (apMask w) p s)
+      (pick Bit (avTest p lim) (apLook o next w a src n lim p (apFault w)) yes) :=
+  let r := aoRights o arEnd next;
+  let check := r (av a) (av src) (av n) (av (apMode w)) (av lim) (av (apMask w)) (av p);
+  @eq_trans Bit (aoStep o arEnd next a src n (apMode w) lim (apMask w) p s)
+    (apDispatch alLit o (apMode w) lim p check) (apResult o lim p check (apFault w))
+    (apIssue alLit o next r a src n (apMode w) lim (apMask w) p s) (apSelect o lim p check w)

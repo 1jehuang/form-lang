@@ -53,8 +53,14 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != feab4a0e8a321904cc1bb94cf4d7b1d376348e52520ddb3e06e0a837fd15afda ]]; then
+     [[ ${adapters%% *} != 92bcfc87f8ad173408d79217e4b39e4ae481b17057a99b33b725fe789ec4fefc ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
+  fi
+  # Seal the live page declarations and the installed access proof together.
+  if ! access=$(cd "$src/access" && sha256sum -- *.form *.awk check.sh inputs.sha256 | sha256sum) ||
+     [[ ${access%% *} != a6efad5f3e447911c6c0e93676eeb6e51656172d402543b8bdee71e3f1a44b2c ]] ||
+     ! sha256sum --strict --check --status scripts/kernel/access/inputs.sha256; then
+    echo 'Form Kernel: missing or changed access evidence' >&2; exit 1
   fi
   # Avoid invoking the proof checker for manifests we already reject.
   bash "$src/check-model.sh" --preflight
@@ -187,8 +193,9 @@ build_abi() (
   # each member of the set and its relationship to this linked text.
   sed -n '/^target=x86-64-system /,$p' kernel.log > form-kernel.work
   measured=$(sha256sum -- form-kernel.elf form-kernel.work)
-  TMPDIR="$d" bash "$src/check-model.sh" form-kernel.elf form-kernel.work form-kernel.model
+  TMPDIR="$d" bash "$src/check-model.sh" form-kernel.elf form-kernel.work form-kernel.model "$d/abi/access-quote"
   map_seal=$(sha256sum -- form-kernel.model)
+  TMPDIR="$d" bash "$src/access/check.sh" form-kernel.elf form-kernel.work form-kernel.model "$d/abi/access-quote"
   TMPDIR="$d" bash "$root/scripts/kprint/check.sh" form-kernel.elf
   linux=()
   probes=(Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe AlarmProbe CpuTimerProbe

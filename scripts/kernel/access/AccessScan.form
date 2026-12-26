@@ -1,0 +1,78 @@
+import AccessInterval
+import AccessCeiling
+import AccessOps
+
+def azSweep (g : Nat -> Bit) (endPos : Nat) : Nat -> Nat -> Bit :=
+  natRec (fun (u : Nat) => Nat -> Bit) (fun (p : Nat) => no)
+    (fun (u : Nat) (prev : Nat -> Bit) (p : Nat) =>
+      pick Bit (avTest p endPos) (andB (g p) (prev (add p asPage))) yes)
+
+theorem azJoin (x y : Bit) (hx : Holds x) (hy : Holds y) : Holds (andB x y) :=
+  symm Bit x yes hx (fun (b : Bit) => Holds (andB b y)) hy
+
+theorem azIf (x : Bit) : forall (b : Bit), (Holds b -> Holds x) -> Holds (pick Bit b x yes) :=
+  bitInd (fun (b : Bit) => (Holds b -> Holds x) -> Holds (pick Bit b x yes))
+    (fun (h : Holds yes -> Holds x) => h decide) (fun (h : Holds no -> Holds x) => decide)
+
+def azCover (g : Nat -> Bit) (e j u : Nat) : Prop := forall (p : Nat), AiAligned p -> Le p j ->
+  Holds (azSweep g e u p) -> Holds (g (aiBase j))
+
+theorem azWalk (g : Nat -> Bit) (e j : Nat) (hj : Lt j e) : forall (u : Nat), azCover g e j u :=
+  natInd (azCover g e j)
+    (fun (p : Nat) (al : AiAligned p) (lo : Le p j) (ok : Holds no) => holds_no ok (Holds (g (aiBase j))))
+    (fun (u : Nat) (ih : azCover g e j u) (p : Nat) (al : AiAligned p) (lo : Le p j) (ok : Holds (azSweep g e (succ u) p)) =>
+      and_split (g p) (azSweep g e u (add p asPage))
+        (le_trans (succ p) (succ j) e lo hj
+          (fun (b : Bit) => Holds (pick Bit b (andB (g p) (azSweep g e u (add p asPage))) yes)) ok)
+        (Holds (g (aiBase j)))
+        (fun (here : Holds (g p)) (rest : Holds (azSweep g e u (add p asPage))) =>
+          lt_or_le j (add p asPage) (Holds (g (aiBase j)))
+            (fun (t : Lt j (add p asPage)) => symm Nat (aiBase j) p (aiInside p j al lo t) (fun (z : Nat) => Holds (g z)) here)
+            (fun (l : Le (add p asPage) j) => ih (add p asPage) (aiAdvance p al) l rest)))
+
+theorem azSound (g : Nat -> Bit) (a n fuel : Nat) (ok : Holds (azSweep g (add a n) fuel (aiBase a))) (i : Nat) (hi : Lt i n) : Holds (g (aiBase (add a i))) :=
+  azWalk g (add a n) (add a i) (add_le_add_l (succ i) n a hi) fuel (aiBase a) (aiOrigin a)
+    (le_trans (aiBase a) a (add a i) (aiLE a) (le_add_r a i)) ok
+
+theorem azAt (g : Nat -> Bit) (a n : Nat) (all : forall (i : Nat), Lt i n -> Holds (g (aiBase (add a i))))
+    (p : Nat) (al : AiAligned p) (lo : Le a p) (hi : Lt p (add a n)) : Holds (g p) :=
+  al (fun (z : Nat) => Holds (g z))
+    (sub_add_le a p lo (fun (z : Nat) => Holds (g (aiBase z)))
+      (add_comm a (natSub p a) (fun (z : Nat) => Holds (g (aiBase z)))
+        (all (natSub p a) (add_le_cancel_l (succ (natSub p a)) n a
+          (symm Nat (add a (natSub p a)) p (trans Nat (add a (natSub p a)) (add (natSub p a) a) p (add_comm a (natSub p a)) (sub_add_le a p lo))
+            (fun (z : Nat) => Lt z (add a n)) hi)))))
+
+# u bounds the remaining bytes. The extra fuel unit checks the terminal boundary.
+def azTail (g : Nat -> Bit) (a n u : Nat) : Prop := forall (p : Nat), AiAligned p -> Le a p ->
+  Le (add a n) (add p u) -> Holds (azSweep g (add a n) (succ u) p)
+
+theorem azFinish (g : Nat -> Bit) (a n : Nat) (all : forall (i : Nat), Lt i n -> Holds (g (aiBase (add a i)))) : forall (u : Nat), azTail g a n u :=
+  natInd (azTail g a n)
+    (fun (p : Nat) (al : AiAligned p) (lo : Le a p) (bound : Le (add a n) p) =>
+      azIf (andB (g p) no) (avTest p (add a n)) (fun (h : Lt p (add a n)) => not_lt_le p (add a n) h bound (Holds (andB (g p) no))))
+    (fun (u : Nat) (ih : azTail g a n u) (p : Nat) (al : AiAligned p) (lo : Le a p) (bound : Le (add a n) (add p (succ u))) =>
+      azIf (andB (g p) (azSweep g (add a n) (succ u) (add p asPage))) (avTest p (add a n))
+        (fun (h : Lt p (add a n)) => azJoin (g p) (azSweep g (add a n) (succ u) (add p asPage)) (azAt g a n all p al lo h)
+          (ih (add p asPage) (aiAdvance p al) (le_trans a p (add p asPage) lo (le_add_r p asPage))
+            (le_trans (add a n) (add (succ p) u) (add (add p asPage) u)
+              (symm Nat (add (succ p) u) (succ (add p u)) (succ_add u p) (fun (z : Nat) => Le (add a n) z) bound)
+              (add_le_add_r (succ p) (add p asPage) (lt_add_pos p asPage (pow2_pos asLow)) u)))))
+
+theorem azAll (g : Nat -> Bit) (a n : Nat) (pos : Lt zero n) (all : forall (i : Nat), Lt i n -> Holds (g (aiBase (add a i)))) : Holds (azSweep g (add a n) (succ (succ n)) (aiBase a)) :=
+  azIf (andB (g (aiBase a)) (azSweep g (add a n) (succ n) (add (aiBase a) asPage))) (avTest (aiBase a) (add a n))
+    (fun (h : Lt (aiBase a) (add a n)) => azJoin (g (aiBase a)) (azSweep g (add a n) (succ n) (add (aiBase a) asPage)) (all zero pos)
+      (azFinish g a n all n (add (aiBase a) asPage) (aiAdvance (aiBase a) (aiOrigin a))
+        (lt_le a (add (aiBase a) asPage) (aiHere a)) (add_le_add_r a (add (aiBase a) asPage) (lt_le a (add (aiBase a) asPage) (aiHere a)) n)))
+
+# For every aligned start, the first page passes but one byte more must fail.
+def azFirstOnly (a p : Nat) : Bit := avTest p (add a asPage)
+
+theorem azFirstPass (a : Nat) : Holds (azFirstOnly a (aiBase a)) :=
+  le_trans (succ (aiBase a)) (succ a) (add a asPage) (aiLE a) (lt_add_pos a asPage (pow2_pos asLow))
+
+theorem azSecondReject (a fuel : Nat) (al : AiAligned a)
+    (ok : Holds (azSweep (azFirstOnly a) (add a (succ asPage)) fuel (aiBase a))) : Falsity :=
+  lt_irrefl (add a asPage) Falsity
+    (aiAdvance a al (fun (z : Nat) => Holds (azFirstOnly a z))
+      (azSound (azFirstOnly a) a (succ asPage) fuel ok asPage (le_refl (succ asPage))))

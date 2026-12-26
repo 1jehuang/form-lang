@@ -1,0 +1,49 @@
+import AccessEpoch
+import AccessFillLaw
+
+# The independent per-byte request predicate never runs pgBytes or
+# inspects the flags of a hypothetical successful pgEntry. Its walk, pool
+# selection and demand permissions are justified by separate equalities.
+def anPage (pool : Nat) (root : Nat -> Nat) (pre : AgMemory) (fresh : AgAlloc) (w : Bit) (p : Nat) : Bit :=
+  let m := pre p;
+  auPolicy w m (pick Nat (beq (m pool zero) zero) (fresh p asPage) (m pool zero)) (awNoCreate (root p) m p)
+
+def AnPages : Type := Bit -> Nat -> Bit
+
+theorem anOne (entry : AgEntry) (law : AuWrites entry) (pool : Nat) (root : Nat -> Nat)
+    (pre : AgMemory) (fresh : AgAlloc) (w : Bit) (p : Nat) :
+    Eq Bit (apGrant (agSystem entry pool root pre fresh) w p) (anPage pool root pre fresh w p) :=
+  let m := pre p;
+  @eq_trans Bit (apGrant (agSystem entry pool root pre fresh) w p)
+    (agChoice entry w pool (root p) m (fresh p) p) (anPage pool root pre fresh w p)
+    (agExact entry pool root pre fresh w p)
+    (auReflect entry law w m (pick Nat (beq (m pool zero) zero) (fresh p asPage) (m pool zero)) (awNoCreate (root p) m p))
+
+def AnRange (policy : AnPages) (w : Bit) (a n : Nat) : Prop := And (axRange a n)
+  (forall (i : Nat), Lt i n -> Holds (policy w (aiBase (add a i))))
+
+def AnExact (o : Ao) (policy : AnPages) : Prop := forall (w : Bit) (a n : Nat), Lt zero n ->
+  And (Holds (abCheck o w a n) -> AnRange policy w a n) (AnRange policy w a n -> Holds (abCheck o w a n))
+
+theorem anSound (o : Ao) (policy : AnPages) (law : forall (w : Bit) (p : Nat), Eq Bit (apGrant o w p) (policy w p))
+    (w : Bit) (a n : Nat) (pos : Lt zero n) (ok : Holds (abCheck o w a n)) : AnRange policy w a n :=
+  abSound o w a n (succ (succ n)) pos ok (AnRange policy w a n) (fun (r : axRange a n) (h : AbBytes o w a n) =>
+    @and_intro (axRange a n) (forall (i : Nat), Lt i n -> Holds (policy w (aiBase (add a i)))) r
+      (fun (i : Nat) (hi : Lt i n) => law w (aiBase (add a i)) Holds (h i hi)))
+
+theorem anComplete (o : Ao) (policy : AnPages) (law : forall (w : Bit) (p : Nat), Eq Bit (apGrant o w p) (policy w p))
+    (w : Bit) (a n : Nat) (req : AnRange policy w a n) : Holds (abCheck o w a n) :=
+  let G := Holds (abCheck o w a n);
+  req G (fun (r : axRange a n) (h : forall (i : Nat), Lt i n -> Holds (policy w (aiBase (add a i)))) =>
+    r G (fun (f : Le asFloor a) (x : And (Lt a asTop) (And (Lt zero n) (Le (add a n) asTop))) =>
+      x G (fun (t : Lt a asTop) (y : And (Lt zero n) (Le (add a n) asTop)) =>
+        y G (fun (pos : Lt zero n) (b : Le (add a n) asTop) =>
+          abComplete o w a n f t pos b (fun (i : Nat) (hi : Lt i n) =>
+            let p := aiBase (add a i);
+            @eq_symm Bit (apGrant o w p) (policy w p) (law w p) Holds (h i hi))))))
+
+theorem anExact (o : Ao) (policy : AnPages) (law : forall (w : Bit) (p : Nat), Eq Bit (apGrant o w p) (policy w p)) :
+    AnExact o policy :=
+  fun (w : Bit) (a n : Nat) (pos : Lt zero n) =>
+    @and_intro (Holds (abCheck o w a n) -> AnRange policy w a n) (AnRange policy w a n -> Holds (abCheck o w a n))
+      (anSound o policy law w a n pos) (anComplete o policy law w a n)

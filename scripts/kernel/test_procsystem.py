@@ -12,7 +12,9 @@ FORM = HERE.parents[1] / 'form'
 KERNEL = HERE.parents[1] / '.lake/serverless/form-kernel'
 PROBE = r'''
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
+#include <sys/mman.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,12 +51,50 @@ static int stamp(char **p, char end, unsigned long *seconds) {
     *p = q+4;
     return 1;
 }
+/* Exercise the two userOk clients at the last byte of a grant. Linux
+   need not leave the writable prefix alone on an EFAULT. */
+static int boundaries(const struct utsname *expected) {
+    const size_t page = 4096, size = sizeof *expected;
+    CHECK(size == 390);
+    char *m = mmap(NULL, 2*page, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
+    CHECK(m != MAP_FAILED);
+    char *end = m + page;
+    char *p = end - size;
+    p[-1] = 'a';
+    end[0] = 'b';
+    CHECK(!mprotect(end, page, PROT_READ));
+    CHECK(!uname((struct utsname *)p) && !memcmp(p, expected, size));
+    CHECK(p[-1] == 'a' && end[0] == 'b');
+    errno = 0;
+    CHECK(uname((struct utsname *)(p+1)) == -1 && errno == EFAULT);
+    CHECK(end[0] == 'b');
+    CHECK(!mprotect(end, page, PROT_READ|PROT_WRITE));
+    CHECK(!uname((struct utsname *)(p+1)) && !memcmp(p+1, expected, size));
+
+    static const char path[] = "/proc/version";
+    p = end - sizeof path;
+    memcpy(p, path, sizeof path);
+    CHECK(!mprotect(end, page, PROT_NONE));
+    int fd = open(p, O_RDONLY);
+    CHECK(fd >= 0 && !close(fd));  /* NUL on the last permitted byte */
+    memcpy(p+1, path, sizeof path - 1);
+    errno = 0;
+    CHECK(open(p+1, O_RDONLY) == -1 && errno == EFAULT);
+    CHECK(!mprotect(end, page, PROT_READ|PROT_WRITE));
+    *end = 0;
+    fd = open(p+1, O_RDONLY);
+    CHECK(fd >= 0 && !close(fd));
+    CHECK(!munmap(m, 2*page));
+    return 0;
+}
 int main(int argc, char **argv) {
     struct utsname u;
     struct sysinfo before, after;
     unsigned long total, free_k, avail, age, idle;
     char *p;
     CHECK(!uname(&u));
+    int error = boundaries(&u);
+    if (error) return error;
     CHECK(line("/proc/sys/kernel/hostname",u.nodename));
     CHECK(line("/proc/sys/kernel/ostype",u.sysname));
     CHECK(line("/proc/sys/kernel/osrelease",u.release));

@@ -1,0 +1,120 @@
+import DemandFlow
+import PolicyFlow
+import AccessOps
+
+def afPolicy (plan : PolicyPlan) (x : Av) (k : Av -> Av) : Av :=
+  k (plan Av Av avLit (fun (v : Av) => v) avEq avLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    avNone avNone avNone avNone avNone avNone avStop avStop avStop avStop x)
+def afPermit (x e : Av) : Av :=
+  P_pgPermitted Av Av avLit (fun (v : Av) => v) avEq avLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    avNone avNone avNone avNone avNone avNone avStop avStop avStop avStop
+    (afPolicy P_FillExec) (afPolicy P_FillRead) (afPolicy P_FillWrite) x e
+
+# Fold the ordered effects, with a distinct abort observation for unsupported calls.
+def afStore : Type := Nat -> Nat -> Nat -> Nat -> Nat
+def afR : Type1 := Type -> (Nat -> Nat) -> afStore -> (Nat -> Nat -> Nat) -> Nat -> Nat
+def afRet (v : Av) : afR := fun (X : Type) (r : Nat -> Nat) (s : afStore) (i : Nat -> Nat -> Nat) (a : Nat) => r (avN v)
+def afWrite (x d v : Av) (t : afR) : afR := fun (X : Type) (r : Nat -> Nat) (s : afStore) (i : Nat -> Nat -> Nat) (a : Nat) =>
+  s (avN x) (avN d) (avN v) (t X r s i a)
+def afInv (x : Av) (k : Av -> afR) : afR := fun (X : Type) (r : Nat -> Nat) (s : afStore) (i : Nat -> Nat -> Nat) (a : Nat) =>
+  i (avN x) (k (av zero) X r s i a)
+def afBranch (b : Bit) (t f : afR) : afR := fun (X : Type) (r : Nat -> Nat) (s : afStore) (i : Nat -> Nat -> Nat) (a : Nat) =>
+  pick Nat b (t X r s i a) (f X r s i a)
+def afNone (x y : Av) (k : Av -> afR) : afR := fun (X : Type) (r : Nat -> Nat) (s : afStore) (i : Nat -> Nat -> Nat) (a : Nat) => a
+def afStop (x y v : Av) (t : afR) : afR := afNone x y (fun (z : Av) => t)
+def afRun (frame : Nat) (entry : Nat -> Nat -> Nat) (p slot bits err : Nat) : afR :=
+  P_pgFill Av afR avLit afRet
+    (fun (x y : Av) => afBranch (beq (avN x) (avN y)))
+    (fun (x y : Av) => afBranch (avTest (avN x) (avN y)))
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    afNone afNone afNone afNone afNone afNone afStop afStop afStop afWrite afInv
+    (fun (x y : Av) (k : Av -> afR) => k (avOp entry x y))
+    (fun (x y : Av) (k : Av -> afR) => k (afPermit x y))
+    (fun (k : Av -> afR) => k (av frame)) (av p) (av slot) (av bits) (av err)
+def afSkip (p n : Nat) : Nat := n
+def afOK (frame : Nat) (entry : Nat -> Nat -> Nat) (p slot bits err : Nat) : Nat :=
+  afRun frame entry p slot bits err Nat (fun (v : Nat) => v) (fun (x d v n : Nat) => n) afSkip zero
+def afNew (frame : Nat) (entry : Nat -> Nat -> Nat) (p slot bits err : Nat) : Nat :=
+  afRun frame entry p slot bits err Nat (fun (v : Nat) => zero) (fun (x d v n : Nat) => v) afSkip zero
+
+def afMask (m key : Nat) : Nat :=
+  pick Nat (avTest key (alLit 0x40)) (swAnd (swRight m key) one) zero
+def afRights (key err : Nat) : Nat :=
+  pick Nat (beq err four) (afMask (alLit 0x3e) key)
+    (pick Nat (beq err six) (afMask (alLit 0xc) key)
+      (pick Nat (beq err (alLit 0x14)) (afMask (alLit 0x30) key) zero))
+def afKey (bits : Nat) : Nat := swRight bits (alLit 0x9)
+def afPte (frame : Nat) (entry : Nat -> Nat -> Nat) (bits : Nat) : Nat :=
+  entry (natSub frame (alLit 0xffff800000000000)) (afKey bits)
+def afCases (frame bits err grant deny : Nat) : Nat :=
+  pick Nat (avTest bits (alLit 0x1000))
+    (pick Nat (beq (swAnd bits (alLit 0x1ff)) four)
+      (pick Nat (beq (afRights (afKey bits) err) zero) deny
+        (pick Nat (beq frame zero) deny grant)) deny) deny
+
+# Structural tripwire: force the grant path without normalizing large words.
+# Distinguish marker comparison from the two zero comparisons by their RHS.
+theorem afDestination (p slot : Nat) : Eq Nat (avN
+  (P_pgFill Av Av avLit (fun (v : Av) => v)
+    (fun (x y t f : Av) => avEq y (av zero) f t)
+    (fun (x y t f : Av) => t)
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    avNone avNone avNone avNone avNone avNone avStop avStop avStop
+    (fun (x d v t : Av) => x) (fun (x : Av) (k : Av -> Av) => k x)
+    (fun (x y : Av) (k : Av -> Av) => k x) (fun (x y : Av) (k : Av -> Av) => k x)
+    (fun (k : Av -> Av) => k (av one)) (av p) (av slot) (av zero) (av zero))) slot := eq_refl slot
+
+# Arbitrary observers distinguish the address, displacement, word and order.
+theorem afExact (frame : Nat) (entry : Nat -> Nat -> Nat) (p slot bits err : Nat)
+    (r : Nat -> Nat) (s : afStore) (i : Nat -> Nat -> Nat) (a : Nat) :
+    Eq Nat (afRun frame entry p slot bits err Nat r s i a)
+      (afCases frame bits err (s slot zero (afPte frame entry bits) (i p (r one))) (r zero)) :=
+  @eq_refl Nat (afRun frame entry p slot bits err Nat r s i a)
+
+theorem afOKExact (frame : Nat) (entry : Nat -> Nat -> Nat) (p slot bits err : Nat) :
+    Eq Nat (afOK frame entry p slot bits err) (afCases frame bits err one zero) :=
+  afExact frame entry p slot bits err (fun (v : Nat) => v) (fun (x d v n : Nat) => n) afSkip zero
+theorem afNewExact (frame : Nat) (entry : Nat -> Nat -> Nat) (p slot bits err : Nat) :
+    Eq Nat (afNew frame entry p slot bits err) (afCases frame bits err (afPte frame entry bits) zero) :=
+  afExact frame entry p slot bits err (fun (v : Nat) => zero) (fun (x d v n : Nat) => v) afSkip zero
+
+theorem afImpossible (Q : Prop) (h : Eq Nat zero one) : Q :=
+  h (fun (n : Nat) => natRec (fun (x : Nat) => Prop) (Eq Nat zero zero) (fun (x : Nat) (P : Prop) => Q) n) (eq_refl zero)
+theorem afYes (b : Bit) (n : Nat) (Q : Prop) (k : Eq Bit b yes -> Eq Nat n one -> Q) :
+    Eq Nat (pick Nat b n zero) one -> Q :=
+  bitInd (fun (c : Bit) => (Eq Bit c yes -> Eq Nat n one -> Q) -> Eq Nat (pick Nat c n zero) one -> Q)
+    (fun (f : Eq Bit yes yes -> Eq Nat n one -> Q) => f (eq_refl yes))
+    (fun (f : Eq Bit no yes -> Eq Nat n one -> Q) => afImpossible Q) b k
+theorem afNo (b : Bit) (n : Nat) (Q : Prop) (k : Eq Bit b no -> Eq Nat n one -> Q) :
+    Eq Nat (pick Nat b zero n) one -> Q :=
+  bitInd (fun (c : Bit) => (Eq Bit c no -> Eq Nat n one -> Q) -> Eq Nat (pick Nat c zero n) one -> Q)
+    (fun (f : Eq Bit yes no -> Eq Nat n one -> Q) => afImpossible Q)
+    (fun (f : Eq Bit no no -> Eq Nat n one -> Q) => f (eq_refl no)) b k
+
+def afSplit (a b c d : Bit) (v f : Nat) : Nat :=
+  pick Nat a (pick Nat b (pick Nat c f (pick Nat d f v)) f) f
+theorem afGranted (a b c d : Bit) (v f : Nat) (Q : Prop)
+    (k : Eq Bit a yes -> Eq Bit b yes -> Eq Bit c no -> Eq Bit d no -> Eq Nat (afSplit a b c d v f) v -> Q) :
+    Eq Nat (afSplit a b c d one zero) one -> Q :=
+  afYes a (pick Nat b (pick Nat c zero (pick Nat d zero one)) zero) Q (fun (ha : Eq Bit a yes) =>
+  afYes b (pick Nat c zero (pick Nat d zero one)) Q (fun (hb : Eq Bit b yes) =>
+  afNo c (pick Nat d zero one) Q (fun (hc : Eq Bit c no) =>
+  afNo d one Q (fun (hd : Eq Bit d no) (h : Eq Nat one one) =>
+    k ha hb hc hd
+      ((@eq_symm Bit a yes ha) (fun (x : Bit) => Eq Nat (afSplit x b c d v f) v)
+      ((@eq_symm Bit b yes hb) (fun (x : Bit) => Eq Nat (afSplit yes x c d v f) v)
+      ((@eq_symm Bit c no hc) (fun (x : Bit) => Eq Nat (afSplit yes yes x d v f) v)
+      ((@eq_symm Bit d no hd) (fun (x : Bit) => Eq Nat (afSplit yes yes no x v f) v)
+        (eq_refl v)))))))))
+
+theorem afSuccess (frame : Nat) (entry : Nat -> Nat -> Nat) (p slot bits err : Nat)
+    (h : Eq Nat (afOK frame entry p slot bits err) one) (Q : Prop)
+    (k : Eq Bit (avTest bits (alLit 0x1000)) yes ->
+         Eq Bit (beq (swAnd bits (alLit 0x1ff)) four) yes ->
+         Eq Bit (beq (afRights (afKey bits) err) zero) no ->
+         Eq Bit (beq frame zero) no ->
+         Eq Nat (afNew frame entry p slot bits err) (afPte frame entry bits) -> Q) : Q :=
+  afGranted (avTest bits (alLit 0x1000)) (beq (swAnd bits (alLit 0x1ff)) four)
+    (beq (afRights (afKey bits) err) zero) (beq frame zero) (afPte frame entry bits) zero Q k h

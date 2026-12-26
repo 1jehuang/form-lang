@@ -1,0 +1,49 @@
+import AccessRam
+import AccessProducer
+import AccessEntryBound
+import AccessFit
+import AccessCall
+
+# For every sequence of byte-addressed page snapshots, root values and kAlloc replies:
+# (1) the real userOk predicate has the per-byte rule, in BOTH directions;
+# (2) an actual fault retry has published the authorized word in this model;
+# (3) the clients obtain both whole-span contracts;
+# (4) the linked action tape, with this predicate mediating ordinary data
+#     accesses, preserves its text and public history. Raw/IRQ obligations
+#     are exactly the ones in AtLive. No progress premise about the OS.
+def AgOn (s : Slab) (b : Nat) (entry : AgEntry) : Prop :=
+  forall (pool : Nat) (root : Nat -> Nat) (ram : BmRam) (fresh : AgAlloc),
+    let pre := bmPre ram;
+    let o := bmSystem entry pool root ram fresh;
+    And (AnExact o (anPage pool root pre fresh))
+      (And (AjRetry o entry (agFrame pool pre fresh)) (And (XGrants o) (AtLive s b (adView o) (adPermit o))))
+
+theorem agOn (s : Slab) (k n b : Nat) (done : SlabDone s k n) (fit : Le (add b n) asFloor)
+    (entry : AgEntry) (law : AuWrites entry) (fits : BmFits entry) : AgOn s b entry :=
+  fun (pool : Nat) (root : Nat -> Nat) (ram : BmRam) (fresh : AgAlloc) =>
+    let pre := bmPre ram;
+    let o := bmSystem entry pool root ram fresh;
+    let policy := anPage pool root pre fresh;
+    let frame := agFrame pool pre fresh;
+    let signal := AjRetry o entry frame;
+    let tape := AtLive s b (adView o) (adPermit o);
+    let grants := And (XGrants o) tape;
+    @and_intro (AnExact o policy) (And signal grants)
+      (bmExact entry law fits pool root ram fresh)
+      (@and_intro signal grants (bmRetry entry fits (agSlots root pre) ram frame)
+        (@and_intro (XGrants o) tape (xGrants o) (adLive o s k n b done fit)))
+
+# With changing public observations, preserve the user-region view. This
+# stronger quantification includes failing/inconsistent external replies.
+def AgDynamic (s : Slab) (b : Nat) : Prop := forall (get : AjSelect), AtLive s b adRegion (ajPermit get)
+def AgInstalled (s : Slab) (b : Nat) : Prop := And (AgOn s b aeEntry) (AgDynamic s b)
+
+theorem agBase {s : Slab} {k n : Nat} (done : SlabDone s k n) (fit : Le (add fitBase n) asFloor) : AgInstalled s fitBase :=
+  @and_intro (AgOn s fitBase aeEntry) (AgDynamic s fitBase)
+    (agOn s k n fitBase done fit aeEntry auWrites bqEntry)
+    (fun (get : AjSelect) => ajLive get s k n fitBase done fit)
+
+# Discharge the byte-level origin equality as part of the conclusion.
+theorem agStock {s : Slab} {k n : Nat} (done : SlabDone s k n) (fit : Le (add fitBase n) asFloor) :
+    AgInstalled s (alLit 0x10000c) :=
+  @eq_symm Nat (alLit 0x10000c) fitBase fitAddress (AgInstalled s) (agBase done fit)

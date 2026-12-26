@@ -1,0 +1,56 @@
+import AccessDemand
+import NatArithLeaf
+
+# Six halvings exhaust either mask. Further halvings preserve zero.
+def akTail (n : Nat) : Nat := succ (succ (succ (succ (succ (succ n)))))
+theorem akGone (m : Nat) (base : Eq Nat (sbxIter sbxHalf m six) zero) :
+    forall (n : Nat), Eq Nat (sbxIter sbxHalf m (akTail n)) zero :=
+  natInd (fun (n : Nat) => Eq Nat (sbxIter sbxHalf m (akTail n)) zero) base
+    (fun (n : Nat) (ih : Eq Nat (sbxIter sbxHalf m (akTail n)) zero) =>
+      @eq_congr Nat Nat (sbxIter sbxHalf m (akTail n)) zero sbxHalf ih)
+
+# The guard prevents the machine shift count wrapping around.
+theorem akGuard (b : Bit) (x : Nat) : (Eq Bit b yes -> Eq Nat x zero) -> Eq Nat (pick Nat b x zero) zero :=
+  bitInd (fun (c : Bit) => (Eq Bit c yes -> Eq Nat x zero) -> Eq Nat (pick Nat c x zero) zero)
+    (fun (f : Eq Bit yes yes -> Eq Nat x zero) => f (eq_refl yes))
+    (fun (f : Eq Bit no yes -> Eq Nat x zero) => eq_refl zero) b
+
+theorem akDenied (m k : Nat) (gone : Eq Nat (sbxIter sbxHalf m k) zero) : Eq Nat (afMask m k) zero :=
+  akGuard (avTest k sbxWidth) (swAnd (swRight m k) one) (fun (lt : Lt k sbxWidth) =>
+    let count := @and_right (Eq Nat (natDiv k sbxWidth) zero) (Eq Nat (sbxCount k) k) (mod_small k sbxWidth lt);
+    (@eq_symm Nat (sbxCount k) k count)
+      (fun (j : Nat) => Eq Nat (swAnd (sbxIter sbxHalf m j) one) zero)
+      (@eq_congr Nat Nat (sbxIter sbxHalf m k) zero (fun (x : Nat) => swAnd x one) gone))
+
+theorem akAbsurd (Q : Prop) (x : Nat) (e : Eq Nat x zero) (h : Eq Bit (beq x zero) no) : Q :=
+  let bad := e (fun (y : Nat) => Eq Bit (beq y zero) no) h;
+  bad (fun (b : Bit) => pick Prop b (Eq Nat zero zero) Q) (eq_refl zero)
+
+theorem akCases (Q : Nat -> Prop) (a : Q zero) (b : Q one) (c : Q two) (d : Q three)
+    (e : Q four) (f : Q five) (g : forall (n : Nat), Q (akTail n)) (k : Nat) : Q k :=
+  nat_cases k Q a (fun (i : Nat) =>
+    nat_cases i (fun (n : Nat) => Q (succ n)) b (fun (j : Nat) =>
+      nat_cases j (fun (n : Nat) => Q (succ (succ n))) c (fun (l : Nat) =>
+        nat_cases l (fun (n : Nat) => Q (succ (succ (succ n)))) d (fun (r : Nat) =>
+          nat_cases r (fun (n : Nat) => Q (succ (succ (succ (succ n))))) e (fun (s : Nat) =>
+            nat_cases s (fun (n : Nat) => Q (succ (succ (succ (succ (succ n)))))) f g)))))
+
+theorem akRead (k : Nat) (h : Eq Bit (beq (afRights k four) zero) no) (P : Nat -> Prop)
+    (a : P one) (b : P two) (c : P three) (d : P four) (e : P five) : P k :=
+  let ok := fun (n : Nat) => Eq Bit (beq (afRights n four) zero) no;
+  akCases (fun (n : Nat) => ok n -> P n)
+    (akAbsurd (P zero) zero (eq_refl zero))
+    (fun (u : ok one) => a) (fun (u : ok two) => b) (fun (u : ok three) => c)
+    (fun (u : ok four) => d) (fun (u : ok five) => e)
+    (fun (n : Nat) => akAbsurd (P (akTail n)) (afRights (akTail n) four)
+      (akDenied (alLit 0x3e) (akTail n) (akGone (alLit 0x3e) (eq_refl zero) n))) k h
+
+theorem akWrite (k : Nat) (h : Eq Bit (beq (afRights k six) zero) no) (P : Nat -> Prop)
+    (b : P two) (c : P three) : P k :=
+  let ok := fun (n : Nat) => Eq Bit (beq (afRights n six) zero) no;
+  akCases (fun (n : Nat) => ok n -> P n)
+    (akAbsurd (P zero) zero (eq_refl zero)) (akAbsurd (P one) zero (eq_refl zero))
+    (fun (u : ok two) => b) (fun (u : ok three) => c)
+    (akAbsurd (P four) zero (eq_refl zero)) (akAbsurd (P five) zero (eq_refl zero))
+    (fun (n : Nat) => akAbsurd (P (akTail n)) (afRights (akTail n) six)
+      (akDenied (alLit 0xc) (akTail n) (akGone (alLit 0xc) (eq_refl zero) n))) k h

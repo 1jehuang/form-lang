@@ -1,0 +1,133 @@
+import AccessSweep
+import AccessMask
+
+# Keep the mode gate, the empty request and the nonempty limit check
+# separate. Zero bytes are valid even at a non-user pointer.
+theorem abBad (o : Ao) (fuel a n m : Nat) (invalid : Lt one m) : Eq Bit (aoUser o fuel a n m) no :=
+  let fail := arRun (arEnd (avLit 0x0)) avEmpty;
+  let ok := arRun (aoBytes o fuel (av a) (avLit 0x0) (av n) (av m) arEnd) avEmpty;
+  @eq_symm Bit (avTest one m) yes invalid (fun (b : Bit) => Eq Bit (pick Bit b fail ok) no) (eq_refl no)
+
+theorem abBegin (o : Ao) (fuel a n : Nat) : forall (w : Bit),
+    Eq Bit (aoUser o fuel a n (apMode w)) (arRun (aoBytes o fuel (av a) (av zero) (av n) (av (apMode w)) arEnd) avEmpty) :=
+  fun (w : Bit) =>
+    let m := apMode w;
+    let fail := arRun (arEnd (avLit 0x0)) avEmpty;
+    let ok := arRun (aoBytes o fuel (av a) (avLit 0x0) (av n) (av m) arEnd) avEmpty;
+    let h := bitInd (fun (v : Bit) => Eq Bit (avTest one (apMode v)) no) (eq_refl no) (eq_refl no) w;
+    @eq_symm Bit (avTest one m) no h (fun (b : Bit) => Eq Bit (pick Bit b fail ok) ok) (@eq_refl Bit ok)
+
+def abJump (run : AoNext) (a n m : Nat) (l mask : Av) : Ar :=
+  aoJump run (av a) (av zero) (av n) (av m) l mask (avOp swAnd (av a) (avLit 0xfffffffffffff000))
+
+# After the bounds guard, the selected mask must be exactly 5 or 7.
+def abSelect (m : Nat) (go : Av -> Ar) : Ar :=
+  arLt (av m) (avLit 0x2) (arEq (av m) (avLit 0x0) (go (avLit 0x5)) (go (avLit 0x7))) (go (avLit 0x4))
+
+def abChoose (run : AoNext) (a n m : Nat) (l : Av) : Ar := abSelect m (abJump run a n m l)
+
+def abCont (run : AoNext) (a n m : Nat) (l : Av) : Ar :=
+  arEq l (avLit 0x0) (arEnd (avLit 0x0)) (abChoose run a n m l)
+
+theorem abOpen (o : Ao) (fuel a n m : Nat) :
+    Eq Bit (arRun (aoBytes o fuel (av a) (av zero) (av n) (av m) arEnd) avEmpty)
+      (pick Bit (beq n zero) yes (arRun (axBound (av a) (av n) (abCont (aoRun o arEnd fuel) a n m)) avEmpty)) :=
+  @eq_refl Bit (arRun (aoBytes o fuel (av a) (av zero) (av n) (av m) arEnd) avEmpty)
+
+def abHead (o : Ao) (fuel a n : Nat) (w : Bit) : Bit :=
+  arRun (abCont (aoRun o arEnd fuel) a n (apMode w) (av (add a n))) avEmpty
+
+theorem abHeld (t : Ar) : Eq Bit (arRun (arEq (av zero) (avLit 0x0) (arEnd (avLit 0x0)) t) avEmpty) no :=
+  @eq_refl Bit no
+
+theorem abZero (run : AoNext) (a n m : Nat) :
+    Eq Bit (arRun (abCont run a n m (av zero)) avEmpty) no := abHeld (abChoose run a n m (av zero))
+
+theorem abUser (o : Ao) (fuel a n : Nat) (w : Bit) :
+    Eq Bit (aoUser o fuel a n (apMode w)) (pick Bit (beq n zero) yes (andB (axTest a n) (abHead o fuel a n w))) :=
+  let m := apMode w;
+  let cont := abCont (aoRun o arEnd fuel) a n m;
+  let test := arRun (axBound (av a) (av n) cont) avEmpty;
+  let finish := pick Bit (beq n zero) yes;
+  @eq_trans Bit (aoUser o fuel a n m) (finish test) (finish (andB (axTest a n) (abHead o fuel a n w)))
+    (@eq_trans Bit (aoUser o fuel a n m) (arRun (aoBytes o fuel (av a) (av zero) (av n) (av m) arEnd) avEmpty)
+      (finish test) (abBegin o fuel a n w) (abOpen o fuel a n m))
+    (@eq_congr Bit Bit test (andB (axTest a n) (abHead o fuel a n w)) finish (axExact a n cont avEmpty (abZero (aoRun o arEnd fuel) a n m)))
+
+theorem abMask (go : Av -> Ar) : forall (w : Bit),
+    Eq Bit (arRun (abSelect (apMode w) go) avEmpty) (arRun (go (av (apMask w))) avEmpty) :=
+  bitInd (fun (w : Bit) => Eq Bit (arRun (abSelect (apMode w) go) avEmpty) (arRun (go (av (apMask w))) avEmpty))
+    (@eq_refl Bit (arRun (go (av seven)) avEmpty)) (@eq_refl Bit (arRun (go (av five)) avEmpty))
+
+theorem abLive (t : Ar) (l : Nat) (h : Lt zero l) :
+    Eq Bit (arRun (arEq (av l) (avLit 0x0) (arEnd (avLit 0x0)) t) avEmpty) (arRun t avEmpty) :=
+  let y := arRun t avEmpty;
+  @eq_symm Bit (beq l zero) no (axNz l h) (fun (b : Bit) => Eq Bit (pick Bit b no y) y) (eq_refl y)
+
+theorem abEnter (run : AoNext) (a n l : Nat) (w : Bit) (ok : Lt zero l) :
+    Eq Bit (arRun (abCont run a n (apMode w) (av l)) avEmpty)
+      (run a zero n (apMode w) l (apMask w) (swAnd a (alLit 0xfffffffffffff000)) avEmpty) :=
+  let go := abJump run a n (apMode w) (av l);
+  let selected := abSelect (apMode w) go;
+  @eq_trans Bit (arRun (abCont run a n (apMode w) (av l)) avEmpty) (arRun selected avEmpty)
+    (arRun (go (av (apMask w))) avEmpty) (abLive selected l ok) (abMask go w)
+
+theorem abOrigin (a : Nat) (h : Lt a swBase) : Eq Nat (swAnd a (alLit 0xfffffffffffff000)) (aiBase a) :=
+  @eq_trans Nat (swAnd a (alLit 0xfffffffffffff000)) (swAnd a asMask) (aiBase a)
+    (@eq_congr Nat Nat (alLit 0xfffffffffffff000) asMask (swAnd a) alMask) (amMask a h)
+
+def abPages (o : Ao) (fuel a n : Nat) (w : Bit) : Bit := azSweep (apGrant o w) (add a n) fuel (aiBase a)
+
+theorem abGrant (o : Ao) (fuel a n : Nat) (w : Bit) (top : Lt a asTop) (pos : Lt zero n) (bound : Le (add a n) asTop) :
+    Eq Bit (abHead o fuel a n w) (abPages o fuel a n w) :=
+  let endPos := add a n;
+  let r := aoRun o arEnd fuel;
+  let f := fun (p : Nat) => r a zero n (apMode w) endPos (apMask w) p avEmpty;
+  let origin := swAnd a (alLit 0xfffffffffffff000);
+  let h := le_trans (succ a) asTop swBase top (lt_le asTop swBase acTop);
+  let start := @eq_congr Nat Bit origin (aiBase a) f (abOrigin a h);
+  let nonempty := le_trans one (succ a) endPos (le_zero a) (lt_add_pos a n pos);
+  @eq_trans Bit (abHead o fuel a n w) (f origin) (abPages o fuel a n w)
+    (abEnter r a n endPos w nonempty)
+    (@eq_trans Bit (f origin) (f (aiBase a)) (abPages o fuel a n w) start
+      (auSweep o w a zero n endPos bound fuel (aiBase a) avEmpty))
+
+theorem abInside (o : Ao) (fuel a n : Nat) (w : Bit) (h : Holds (axTest a n)) :
+    Eq Bit (abHead o fuel a n w) (abPages o fuel a n w) :=
+  let G := Eq Bit (abHead o fuel a n w) (abPages o fuel a n w);
+  axBounds a n h G (fun (f : Le asFloor a) (x : And (Lt a asTop) (And (Lt zero n) (Le (add a n) asTop))) =>
+    x G (fun (t : Lt a asTop) (y : And (Lt zero n) (Le (add a n) asTop)) => y G (abGrant o fuel a n w t)))
+
+theorem abExact (o : Ao) (fuel a n : Nat) (w : Bit) :
+    Eq Bit (aoUser o fuel a n (apMode w)) (pick Bit (beq n zero) yes (andB (axTest a n) (abPages o fuel a n w))) :=
+  let start := pick Bit (beq n zero) yes;
+  let x := andB (axTest a n) (abHead o fuel a n w);
+  let y := andB (axTest a n) (abPages o fuel a n w);
+  @eq_trans Bit (aoUser o fuel a n (apMode w)) (start x) (start y) (abUser o fuel a n w)
+    (@eq_congr Bit Bit x y start (axUse (axTest a n) (abHead o fuel a n w) (abPages o fuel a n w) (abInside o fuel a n w)))
+
+# At most one initial partial page, then at most n further visits and
+# one terminal test. abComplete rules out truncation of a valid request.
+def abCheck (o : Ao) (w : Bit) (a n : Nat) : Bit := aoUser o (succ (succ n)) a n (apMode w)
+def AbBytes (o : Ao) (w : Bit) (a n : Nat) : Prop := forall (i : Nat), Lt i n -> Holds (apGrant o w (aiBase (add a i)))
+
+theorem abEmpty (o : Ao) (w : Bit) (a : Nat) : Holds (abCheck o w a zero) :=
+  @eq_symm Bit (abCheck o w a zero) yes (abExact o two a zero w) Holds decide
+
+theorem abRange (o : Ao) (w : Bit) (a n fuel : Nat) (pos : Lt zero n) :
+    Eq Bit (aoUser o fuel a n (apMode w)) (andB (axTest a n) (abPages o fuel a n w)) :=
+  let result := andB (axTest a n) (abPages o fuel a n w);
+  axNz n pos (fun (b : Bit) => Eq Bit (aoUser o fuel a n (apMode w)) (pick Bit b yes result)) (abExact o fuel a n w)
+
+theorem abSound (o : Ao) (w : Bit) (a n fuel : Nat) (pos : Lt zero n) (ok : Holds (aoUser o fuel a n (apMode w))) :
+    And (axRange a n) (AbBytes o w a n) :=
+  let h := abRange o w a n fuel pos Holds ok;
+  let pages := abPages o fuel a n w;
+  @and_intro (axRange a n) (AbBytes o w a n)
+    (axBounds a n (land_l (axTest a n) pages h)) (azSound (apGrant o w) a n fuel (land_r (axTest a n) pages h))
+
+theorem abComplete (o : Ao) (w : Bit) (a n : Nat) (f : Le asFloor a) (t : Lt a asTop) (pos : Lt zero n)
+    (bound : Le (add a n) asTop) (all : AbBytes o w a n) : Holds (abCheck o w a n) :=
+  let pages := abPages o (succ (succ n)) a n w;
+  @eq_symm Bit (abCheck o w a n) (andB (axTest a n) pages) (abRange o w a n (succ (succ n)) pos)
+    Holds (azJoin (axTest a n) pages (axGood a n f t pos bound) (azAll (apGrant o w) a n pos all))

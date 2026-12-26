@@ -1,0 +1,111 @@
+import AccessOps
+import AccessRoom
+import AccessCeiling
+import FaultFlow
+
+def axBound (a n : Av) (k : Av -> Ar) : Ar :=
+  P_pgLimit Av Ar avLit k arEq arLt (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul)
+    (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    arNone arNone arNone arNone arNone arRead arStop arStop arStop arStop a n
+
+def axGate (b c d e x y : Bit) : Bit := pick Bit b x (pick Bit c (pick Bit d x (pick Bit e x y)) x)
+def axTest (a n : Nat) : Bit := pick Bit (avTest a asFloor) no (pick Bit (avTest a asTop)
+  (pick Bit (beq n zero) no (pick Bit (avTest (natSub asTop a) n) no yes)) no)
+
+theorem axGateRun (b c d e y : Bit) : Eq Bit (axGate b c d e no y) (andB (axGate b c d e no yes) y) :=
+  bitInd (fun (i : Bit) => Eq Bit (axGate i c d e no y) (andB (axGate i c d e no yes) y)) (eq_refl no)
+    (bitInd (fun (i : Bit) => Eq Bit (axGate no i d e no y) (andB (axGate no i d e no yes) y))
+      (bitInd (fun (i : Bit) => Eq Bit (axGate no yes i e no y) (andB (axGate no yes i e no yes) y)) (eq_refl no)
+        (bitInd (fun (i : Bit) => Eq Bit (pick Bit i no y) (andB (pick Bit i no yes) y)) (eq_refl no) (eq_refl y) e) d)
+      (eq_refl no) c) b
+
+theorem axCase (b : Bit) (P : Prop) (t : Holds b -> P) (f : Eq Bit b no -> P) : P :=
+  bitInd (fun (i : Bit) => (Holds i -> P) -> (Eq Bit i no -> P) -> P)
+    (fun (u : Holds yes -> P) (v : Eq Bit yes no -> P) => u (fun (Q : Bit -> Prop) (q : Q yes) => q))
+    (fun (u : Holds no -> P) (v : Eq Bit no no -> P) => v (eq_refl no)) b t f
+
+theorem axOff (a b : Nat) (h : Le b a) : Eq Bit (avTest a b) no :=
+  axCase (avTest a b) (Eq Bit (avTest a b) no) (fun (i : Lt a b) => not_lt_le a b i h (Eq Bit (avTest a b) no))
+    (fun (i : Eq Bit (avTest a b) no) => i)
+
+theorem axNz (n : Nat) : Lt zero n -> Eq Bit (beq n zero) no :=
+  natInd (fun (m : Nat) => Lt zero m -> Eq Bit (beq m zero) no)
+    (fun (h : Lt zero zero) => not_lt_le zero zero h (le_refl zero) (Eq Bit yes no))
+    (fun (m : Nat) (ih : Lt zero m -> Eq Bit (beq m zero) no) (h : Lt zero (succ m)) => eq_refl no) n
+
+theorem axReject (b y : Bit) (P : Prop) (k : Eq Bit b no -> Holds y -> P) : Holds (pick Bit b no y) -> P :=
+  bitInd (fun (i : Bit) => (Eq Bit i no -> Holds y -> P) -> Holds (pick Bit i no y) -> P)
+    (fun (f : Eq Bit yes no -> Holds y -> P) (h : Holds no) => holds_no h P)
+    (fun (f : Eq Bit no no -> Holds y -> P) => f (eq_refl no)) b k
+
+theorem axAccept (b y : Bit) (P : Prop) (k : Holds b -> Holds y -> P) : Holds (pick Bit b y no) -> P :=
+  bitInd (fun (i : Bit) => (Holds i -> Holds y -> P) -> Holds (pick Bit i y no) -> P)
+    (fun (f : Holds yes -> Holds y -> P) => f (fun (Q : Bit -> Prop) (q : Q yes) => q))
+    (fun (f : Holds no -> Holds y -> P) (h : Holds no) => holds_no h P) b k
+
+theorem axLe (a b : Nat) (e : Eq Bit (avTest a b) no) : Le b a :=
+  lt_or_le a b (Le b a) (fun (h : Lt a b) => holds_no (e Holds h) (Le b a)) (fun (h : Le b a) => h)
+
+theorem axPos (n : Nat) : Eq Bit (beq n zero) no -> Lt zero n :=
+  natInd (fun (m : Nat) => Eq Bit (beq m zero) no -> Lt zero m)
+    (fun (e : Eq Bit yes no) => holds_no (e Holds (le_refl zero)) (Lt zero zero))
+    (fun (m : Nat) (ih : Eq Bit (beq m zero) no -> Lt zero m) (e : Eq Bit no no) => le_zero m) n
+
+def axRange (a n : Nat) : Prop := And (Le asFloor a) (And (Lt a asTop) (And (Lt zero n) (Le (add a n) asTop)))
+
+theorem axBounds (a n : Nat) (h : Holds (axTest a n)) :
+    And (Le asFloor a) (And (Lt a asTop) (And (Lt zero n) (Le (add a n) asTop))) :=
+  axReject (avTest a asFloor) (axGate no (avTest a asTop) (beq n zero) (avTest (natSub asTop a) n) no yes) (axRange a n)
+    (fun (f : Eq Bit (avTest a asFloor) no) =>
+      axAccept (avTest a asTop) (axGate no yes (beq n zero) (avTest (natSub asTop a) n) no yes) (axRange a n)
+        (fun (i : Lt a asTop) =>
+          axReject (beq n zero) (pick Bit (avTest (natSub asTop a) n) no yes) (axRange a n)
+            (fun (j : Eq Bit (beq n zero) no) =>
+              axReject (avTest (natSub asTop a) n) yes (axRange a n)
+                (fun (u : Eq Bit (avTest (natSub asTop a) n) no) (v : Holds yes) =>
+                  @and_intro (Le asFloor a) (And (Lt a asTop) (And (Lt zero n) (Le (add a n) asTop))) (axLe a asFloor f)
+                    (@and_intro (Lt a asTop) (And (Lt zero n) (Le (add a n) asTop)) i
+                      (@and_intro (Lt zero n) (Le (add a n) asTop) (axPos n j) (acRange a n asTop i (axLe (natSub asTop a) n u)))))))) h
+
+theorem axPass (b c d e : Bit) (h : Eq Bit b no) (i : Holds c) (j : Eq Bit d no) (u : Eq Bit e no) :
+    Holds (axGate b c d e no yes) :=
+  @eq_symm Bit b no h (fun (x : Bit) => Holds (axGate x c d e no yes))
+    (@eq_symm Bit c yes (i (fun (x : Bit) => Eq Bit c x) (eq_refl c)) (fun (x : Bit) => Holds (axGate no x d e no yes))
+      (@eq_symm Bit d no j (fun (x : Bit) => Holds (axGate no yes x e no yes))
+        (@eq_symm Bit e no u (fun (x : Bit) => Holds (axGate no yes no x no yes)) (le_refl zero))))
+
+theorem axGood (a n : Nat) (h : Le asFloor a) (i : Lt a asTop) (j : Lt zero n) (u : Le (add a n) asTop) : Holds (axTest a n) :=
+  axPass (avTest a asFloor) (avTest a asTop) (beq n zero) (avTest (natSub asTop a) n)
+    (axOff a asFloor h) i (axNz n j) (axOff (natSub asTop a) n (acFits a n asTop u))
+
+theorem axSum (a n : Nat) (h : Holds (axTest a n)) : Eq Nat (swAdd a n) (add a n) :=
+  axBounds a n h (Eq Nat (swAdd a n) (add a n))
+    (fun (f : Le asFloor a) (r : And (Lt a asTop) (And (Lt zero n) (Le (add a n) asTop))) =>
+      r (Eq Nat (swAdd a n) (add a n)) (fun (i : Lt a asTop) (p : And (Lt zero n) (Le (add a n) asTop)) =>
+        p (Eq Nat (swAdd a n) (add a n)) (fun (j : Lt zero n) (u : Le (add a n) asTop) =>
+          arPlus a n (le_trans (succ (add a n)) (succ asTop) swBase u acTop))))
+
+theorem axUse (b x y : Bit) (h : Holds b -> Eq Bit x y) : Eq Bit (andB b x) (andB b y) :=
+  bitInd (fun (i : Bit) => (Holds i -> Eq Bit x y) -> Eq Bit (andB i x) (andB i y))
+    (fun (f : Holds yes -> Eq Bit x y) => f (le_refl zero)) (fun (f : Holds no -> Eq Bit x y) => eq_refl no) b h
+
+def axRaw (a n l t x y : Nat) (r : Nat -> Bit) : Bit :=
+  axGate (avTest a l) (avTest a t) (beq n zero) (avTest (natSub t a) n) (r x) (r y)
+
+theorem axReduce (a n : Nat) (r : Nat -> Bit) (z : Eq Bit (r zero) no) :
+    Eq Bit (axRaw a n (alLit 0x400000) (alLit 0x800000000000) zero (swAdd a n) r) (andB (axTest a n) (r (add a n))) :=
+  @eq_symm Nat (alLit 0x400000) asFloor alFloor
+    (fun (l : Nat) => Eq Bit (axRaw a n l (alLit 0x800000000000) zero (swAdd a n) r) (andB (axTest a n) (r (add a n))))
+    (@eq_symm Nat (alLit 0x800000000000) asTop alTop
+      (fun (t : Nat) => Eq Bit (axRaw a n asFloor t zero (swAdd a n) r) (andB (axTest a n) (r (add a n))))
+      (@eq_symm Bit (r zero) no z
+        (fun (x : Bit) => Eq Bit (axGate (avTest a asFloor) (avTest a asTop) (beq n zero) (avTest (natSub asTop a) n) x (r (swAdd a n))) (andB (axTest a n) (r (add a n))))
+        (@eq_trans Bit (axGate (avTest a asFloor) (avTest a asTop) (beq n zero) (avTest (natSub asTop a) n) no (r (swAdd a n)))
+          (andB (axTest a n) (r (swAdd a n))) (andB (axTest a n) (r (add a n)))
+          (axGateRun (avTest a asFloor) (avTest a asTop) (beq n zero) (avTest (natSub asTop a) n) (r (swAdd a n)))
+          (axUse (axTest a n) (r (swAdd a n)) (r (add a n)) (fun (h : Holds (axTest a n)) =>
+            @eq_congr Nat Bit (swAdd a n) (add a n) r (axSum a n h))))))
+
+theorem axExact (a n : Nat) (k : Av -> Ar) (s : AvMem) (z : Eq Bit (arRun (k (av zero)) s) no) :
+    Eq Bit (arRun (axBound (av a) (av n) k) s) (andB (axTest a n) (arRun (k (av (add a n))) s)) :=
+  axReduce a n (fun (x : Nat) => arRun (k (av x)) s) z

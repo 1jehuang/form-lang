@@ -1,0 +1,29 @@
+import AccessByteSpan
+import AccessRest
+
+# The memory semantics is little endian and truncates. Require the exact
+# width premise, not a bound on earlier RAM or an axiom about word stores.
+theorem brHead (m : SpMap) (a n v : Nat) : Eq Nat (srStore m a (succ n) v a) (srByte v) :=
+  let next := srStore m (succ a) n (srRest v) a;
+  @eq_congr Bit Nat (beq a a) yes (fun (b : Bit) => pick Nat b (srByte v) next) (beq_refl a)
+
+def BrExact (m : SpMap) (n : Nat) : Prop := forall (v a : Nat), Lt v (pow2 (mul eight n)) ->
+  Eq Nat (srLoad (srStore m a n v) a n) v
+
+theorem brStep (m : SpMap) (n : Nat) (ih : BrExact m n) : BrExact m (succ n) :=
+  fun (v a : Nat) (h : Lt v (pow2 (mul eight (succ n)))) =>
+    let now := srStore m a (succ n) v;
+    let read := srLoad now (succ a) n;
+    let tail := srLoad (srStore m (succ a) n (srRest v)) (succ a) n;
+    let exact := @eq_trans Nat read tail (srRest v) (bdTail m a n v) (ih (srRest v) (succ a) (bpRest v n h));
+    @eq_trans Nat (srLoad now a (succ n)) (add (mul n256 (srRest v)) (srByte v)) v
+      (exact (fun (r : Nat) => Eq Nat (srLoad now a (succ n)) (add (mul n256 r) (srByte v)))
+        (@eq_congr Nat Nat (now a) (srByte v) (add (mul n256 read)) (brHead m a n v)))
+      (@eq_symm Nat v (add (mul n256 (srRest v)) (srByte v)) (srSplit v))
+
+theorem brExact (m : SpMap) (n : Nat) : BrExact m n :=
+  natInd (BrExact m)
+    (fun (v a : Nat) (h : Lt v (pow2 (mul eight zero))) => @eq_symm Nat v zero (bpZero v h)) (brStep m) n
+
+theorem brRead (m : SpMap) (a v : Nat) (h : Lt v swBase) : Eq Nat (srLoad (srStore m a eight v) a eight) v :=
+  brExact m eight v a h

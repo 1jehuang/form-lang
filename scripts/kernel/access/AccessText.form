@@ -1,0 +1,122 @@
+import AdapterFlow
+import AccessSlice
+import AccessRemaining
+
+# Observe every source load of the actual userText entry and its two
+# back edges. A read needs permission BEFORE its reply. Allow every reply,
+# including a NUL, and require every possible continuation to be safe.
+# This is not a claim about the caller's private destination capacity.
+def XtR : Type1 := Type -> Prop
+def xtReturn (v : Av) : XtR := fun (X : Type) => Truth
+def xtBranch (b : Bit) (t f : XtR) : XtR := fun (X : Type) => pick Prop b (t X) (f X)
+def xtEq (x y : Av) : XtR -> XtR -> XtR := xtBranch (beq (avN x) (avN y))
+def xtLt (x y : Av) : XtR -> XtR -> XtR := xtBranch (avTest (avN x) (avN y))
+def xtNone (x y : Av) (k : Av -> XtR) : XtR := fun (X : Type) => Falsity
+def xtStop (x y z : Av) (k : XtR) : XtR := fun (X : Type) => Falsity
+def xtRead (v : LoView) (a i : Av) (k : Av -> XtR) : XtR := fun (X : Type) =>
+  And (Eq Nat (avN i) zero) (And (Holds (v (avN a))) (forall (ch : Nat), k (av ch) X))
+def xtWrite (a i b : Av) (k : XtR) : XtR := k
+def xtProbe (ask : XAsk) (a n m : Av) (k : Av -> XtR) : XtR := k (av (ask (avN a) (avN n) (avN m)))
+
+# Tag no is the page label, yes is copy. Zero fuel observes no more
+# events. Each successor pays for one actual label transfer, not a byte.
+def XtCut : Type := Bit -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop
+def xtPage (k : XtCut) (a d c u : Av) : XtR := fun (X : Type) => k no (avN a) (avN d) (avN c) (avN u) zero
+def xtCopy (k : XtCut) (a d c u n : Av) : XtR := fun (X : Type) => k yes (avN a) (avN d) (avN c) (avN u) (avN n)
+
+def xtStartStep (v : LoView) (ask : XAsk) (k : XtCut) (a d c : Nat) : Prop :=
+  P_userText Av XtR avLit xtReturn xtEq xtLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    xtNone xtNone (xtRead v) xtNone xtNone xtNone xtWrite xtStop xtStop xtStop
+    (xtProbe ask) (xtPage k) (xtCopy k) (av a) (av d) (av c) Nat
+
+def xtPageStep (v : LoView) (ask : XAsk) (k : XtCut) (a d c u : Nat) : Prop :=
+  P_userText_page Av XtR avLit xtReturn xtEq xtLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    xtNone xtNone (xtRead v) xtNone xtNone xtNone xtWrite xtStop xtStop xtStop
+    (xtProbe ask) (xtPage k) (xtCopy k) (av a) (av d) (av c) (av u) Nat
+
+def xtCopyStep (v : LoView) (ask : XAsk) (k : XtCut) (a d c u n : Nat) : Prop :=
+  P_userText_copy Av XtR avLit xtReturn xtEq xtLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    xtNone xtNone (xtRead v) xtNone xtNone xtNone xtWrite xtStop xtStop xtStop
+    (xtProbe ask) (xtPage k) (xtCopy k) (av a) (av d) (av c) (av u) (av n) Nat
+
+def xtStep (v : LoView) (ask : XAsk) (k : XtCut) (copy : Bit) (a d c u n : Nat) : Prop :=
+  pick Prop copy (xtCopyStep v ask k a d c u n) (xtPageStep v ask k a d c u)
+
+def xtRun (v : LoView) (ask : XAsk) : Nat -> XtCut := natRec (fun (i : Nat) => XtCut)
+  (fun (copy : Bit) (a d c u n : Nat) => Truth) (fun (i : Nat) => xtStep v ask)
+
+def XtPage (k : XtCut) : Prop := forall (a d c u : Nat), k no a d c u zero
+def XtCopy (v : LoView) (k : XtCut) : Prop := forall (a d c u n : Nat), Lt zero n -> XSpan v a n -> k yes a d c u n
+def XtInv (v : LoView) (k : XtCut) : Prop := And (XtPage k) (XtCopy v k)
+def XtSafe (v : LoView) (ask : XAsk) : Prop := forall (fuel a d c : Nat), xtStartStep v ask (xtRun v ask fuel) a d c
+
+theorem xtTrivial : Truth := fun (P : Prop) (p : P) => p
+
+theorem xtOtherwise (b : Bit) (Q : Prop) (f : Eq Bit b no -> Q) : pick Prop b Truth Q :=
+  bitInd (fun (x : Bit) => (Eq Bit x no -> Q) -> pick Prop x Truth Q)
+    (fun (h : Eq Bit yes no -> Q) => xtTrivial)
+    (fun (h : Eq Bit no no -> Q) => h (eq_refl no)) b f
+
+theorem xtFit (b : Bit) (x y : Nat) (F : Nat -> Prop) : F (pick Nat b x y) -> pick Prop b (F x) (F y) :=
+  bitInd (fun (t : Bit) => F (pick Nat t x y) -> pick Prop t (F x) (F y))
+    (fun (h : F x) => h) (fun (h : F y) => h) b
+
+# A fresh grant covers the whole, NONEMPTY chunk. A zero capacity or a
+# denied probe cannot reach the next load in this control-flow model.
+theorem xtCheck (v : LoView) (ask : XAsk) (grant : XGrant v ask zero) (k : XtCut) (inv : XtCopy v k) :
+    XtPage (xtStep v ask k) :=
+  fun (a d c u : Nat) =>
+    let rest := natSub (alLit 0x1000) (swAnd a (alLit 0xfff));
+    let fit := avTest c rest;
+    let chunk := pick Nat fit c rest;
+    let F := fun (n : Nat) => pick Prop (beq (ask a n zero) zero) Truth (k yes a d c u n);
+    xtOtherwise (beq c zero) (pick Prop fit (F c) (F rest))
+      (fun (nz : Eq Bit (beq c zero) no) =>
+        let alive := xrTake a c nz;
+        xtFit fit c rest F (xtOtherwise (beq (ask a chunk zero) zero) (k yes a d c u chunk)
+          (fun (ok : Eq Bit (beq (ask a chunk zero) zero) no) =>
+            inv a d c u chunk alive (grant a chunk alive ok))))
+
+theorem xtNext (v : LoView) (k : XtCut) (p : XtPage k) (q : XtCopy v k) (a d c u : Nat) : forall (n : Nat),
+    XSpan v a n -> pick Prop (beq n zero) (k no a d c u zero) (k yes a d c u n) :=
+  let P := fun (n : Nat) => XSpan v a n -> pick Prop (beq n zero) (k no a d c u zero) (k yes a d c u n);
+  natInd P (fun (h : XSpan v a zero) => p a d c u)
+    (fun (n : Nat) (ih : P n) => q a d c u (succ n) (le_zero n))
+
+# Each load consumes the first authorized byte. A non-NUL response
+# either revalidates on the next page or keeps the authorized suffix.
+theorem xtLoad (v : LoView) (ask : XAsk) (k : XtCut) (p : XtPage k) (q : XtCopy v k)
+    (a d c u n : Nat) (span : XSpan v a (succ n)) : xtCopyStep v ask k a d c u (succ n) :=
+  let src := swAdd a one;
+  let dst := swAdd d one;
+  let cap := natSub c one;
+  let used := swAdd u one;
+  let next := pick Prop (beq n zero) (k no src dst cap used zero) (k yes src dst cap used n);
+  let resume := xtNext v k p q src dst cap used n (xcTail v a n span);
+  let after := forall (ch : Nat), pick Prop (beq ch zero) Truth next;
+  @and_intro (Eq Nat zero zero) (And (Holds (v a)) after) (eq_refl zero)
+    (@and_intro (Holds (v a)) after (xcHead v a n span)
+      (fun (ch : Nat) => xtOtherwise (beq ch zero) next (fun (nz : Eq Bit (beq ch zero) no) => resume)))
+
+theorem xtBoth (v : LoView) (ask : XAsk) (g : XGrant v ask zero) (k : XtCut) (h : XtInv v k) :
+    XtInv v (xtStep v ask k) :=
+  h (XtInv v (xtStep v ask k)) (fun (p : XtPage k) (q : XtCopy v k) =>
+    let t := xtStep v ask k;
+    @and_intro (XtPage t) (XtCopy v t) (xtCheck v ask g k q)
+      (fun (a d c u : Nat) =>
+        let P := fun (n : Nat) => Lt zero n -> XSpan v a n -> t yes a d c u n;
+        natInd P (fun (pos : Lt zero zero) => holds_no pos (XSpan v a zero -> t yes a d c u zero))
+          (fun (n : Nat) (ih : P n) (pos : Lt zero (succ n)) => xtLoad v ask k p q a d c u n)))
+
+theorem xtSafe (v : LoView) (ask : XAsk) (g : XGrant v ask zero) : XtSafe v ask :=
+  let P := fun (n : Nat) => XtInv v (xtRun v ask n);
+  let k := xtRun v ask zero;
+  let base := @and_intro (XtPage k) (XtCopy v k) (fun (a d c u : Nat) => xtTrivial)
+    (fun (a d c u n : Nat) (p : Lt zero n) (h : XSpan v a n) => xtTrivial);
+  let run := natInd P base (fun (n : Nat) => xtBoth v ask g (xtRun v ask n));
+  fun (fuel a d c : Nat) =>
+    let f := xtRun v ask fuel;
+    @and_left (XtPage f) (XtCopy v f) (run fuel) a d c zero

@@ -1,0 +1,64 @@
+import PlatformFlow
+import AccessSlice
+import AdapterFlow
+
+# Both branches carry the exact comparison result. Raw writes must be
+# authorized before continuing, independently of the returned word.
+def XuR : Type1 := Type -> Prop
+def xuBranch (b : Bit) (t f : XuR) : XuR := fun (X : Type) =>
+  And (Eq Bit b yes -> t X) (Eq Bit b no -> f X)
+def xuEq (x y : Av) : XuR -> XuR -> XuR := xuBranch (beq (avN x) (avN y))
+def xuLt (x y : Av) : XuR -> XuR -> XuR := xuBranch (avTest (avN x) (avN y))
+def xuNone (x y : Av) (k : Av -> XuR) : XuR := fun (X : Type) => Falsity
+def xuStop (x y z : Av) (r : XuR) : XuR := fun (X : Type) => Falsity
+def xuWrite (v : LoView) (dst src n : Av) (k : Av -> XuR) : XuR := fun (X : Type) =>
+  And (LoSpan v (avN dst) (avN n)) (forall (r : Av), k r X)
+def xuClear (v : LoView) (dst n : Av) (k : Av -> XuR) : XuR :=
+  P_kZero Av XuR avLit k xuEq xuLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    xuNone xuNone xuNone xuNone xuNone xuNone xuStop xuStop xuStop xuStop (xuWrite v) dst n
+def xuProbe (ask : XAsk) (a n m : Av) (k : Av -> XuR) : XuR :=
+  k (av (ask (avN a) (avN n) (avN m)))
+def xuEnd (x : Av) : XuR := fun (X : Type) => forall (P : Prop), P -> P
+
+def XuSafe (v : LoView) (ask : XAsk) : Prop := forall (sys node release version arch domain dst : Av),
+  PPU Av XuR avLit xuEnd xuEq xuLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    xuNone xuNone xuNone xuNone xuNone xuNone xuStop xuStop xuStop xuStop
+    (xuWrite v) (xuClear v) (xuProbe ask) sys node release version arch domain dst Nat
+
+theorem xuBytes (v : LoView) (a n : Nat) (s : XSpan v a n) : LoSpan v a n :=
+  @and_right (Le (add a n) asTop) (LoSpan v a n) s
+
+theorem xuSafe (v : LoView) (ask : XAsk) (h : XGrant v ask one) : XuSafe v ask :=
+  fun (sys node release version arch domain dst : Av) =>
+  let a := avN dst;
+  let n := alLit 0x186;
+  let done := forall (P : Prop), P -> P;
+  let step325 := And (LoSpan v (swAdd a (alLit 0x145)) (alLit 0x6)) (forall (r : Av), done);
+  let step260 := And (LoSpan v (swAdd a (alLit 0x104)) (alLit 0x6)) (forall (r : Av), step325);
+  let step195 := And (LoSpan v (swAdd a (alLit 0xc3)) (alLit 0xb)) (forall (r : Av), step260);
+  let step130 := And (LoSpan v (swAdd a (alLit 0x82)) (alLit 0xa)) (forall (r : Av), step195);
+  let step65 := And (LoSpan v (swAdd a (alLit 0x41)) (alLit 0xb)) (forall (r : Av), step130);
+  let step0 := And (LoSpan v a (alLit 0x5)) (forall (r : Av), step65);
+  let fill := And (LoSpan v a (alLit 0x186)) (forall (r : Av), step0);
+  @and_intro (Eq Bit (beq (ask a n one) zero) yes -> done) (Eq Bit (beq (ask a n one) zero) no -> fill)
+    (fun (bad : Eq Bit (beq (ask a n one) zero) yes) (P : Prop) (p : P) => p)
+    (fun (ok : Eq Bit (beq (ask a n one) zero) no) =>
+      let s := h a n decide ok;
+      let bytes := xuBytes v a n s;
+      @and_intro (LoSpan v a (alLit 0x186)) (forall (r : Av), step0)
+        bytes (fun (r : Av) =>
+      @and_intro (LoSpan v a (alLit 0x5)) (forall (r : Av), step65)
+        (fun (j : Nat) (b : Lt j (alLit 0x5)) => bytes j (le_trans (succ j) (alLit 0x5) n b decide)) (fun (r : Av) =>
+      @and_intro (LoSpan v (swAdd a (alLit 0x41)) (alLit 0xb)) (forall (r : Av), step130)
+        (xuBytes v (swAdd a (alLit 0x41)) (alLit 0xb) (xcSlice v a n (alLit 0x41) (alLit 0xb) s decide)) (fun (r : Av) =>
+      @and_intro (LoSpan v (swAdd a (alLit 0x82)) (alLit 0xa)) (forall (r : Av), step195)
+        (xuBytes v (swAdd a (alLit 0x82)) (alLit 0xa) (xcSlice v a n (alLit 0x82) (alLit 0xa) s decide)) (fun (r : Av) =>
+      @and_intro (LoSpan v (swAdd a (alLit 0xc3)) (alLit 0xb)) (forall (r : Av), step260)
+        (xuBytes v (swAdd a (alLit 0xc3)) (alLit 0xb) (xcSlice v a n (alLit 0xc3) (alLit 0xb) s decide)) (fun (r : Av) =>
+      @and_intro (LoSpan v (swAdd a (alLit 0x104)) (alLit 0x6)) (forall (r : Av), step325)
+        (xuBytes v (swAdd a (alLit 0x104)) (alLit 0x6) (xcSlice v a n (alLit 0x104) (alLit 0x6) s decide)) (fun (r : Av) =>
+      @and_intro (LoSpan v (swAdd a (alLit 0x145)) (alLit 0x6)) (forall (r : Av), done)
+        (xuBytes v (swAdd a (alLit 0x145)) (alLit 0x6) (xcSlice v a n (alLit 0x145) (alLit 0x6) s decide)) (fun (r : Av) =>
+      fun (P : Prop) (p : P) => p))))))))

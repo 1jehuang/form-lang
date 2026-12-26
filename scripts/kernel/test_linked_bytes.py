@@ -3608,6 +3608,12 @@ os.execv(form, args)
             shutil.copyfile(member, src / member.name)
 
         model = self.stage_work_gate(src)
+        access = src / 'access'
+        shutil.copytree(CHECK.parent.parent / 'access', access)
+        for line in (access / 'inputs.sha256').read_text().splitlines():
+            item = Path(line.split()[1])
+            (self.work / item).parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(item, self.work / item)
         adapters = src / 'fip'
         adapters.mkdir()
         for name in ('build.sh', 'link.sh', 'form-os.sh'):
@@ -3688,6 +3694,16 @@ os.execv(form, args)
             before = item.read_bytes()
             item.write_bytes(before + b'# changed\n')
             reject('missing or changed work evidence')
+            item.write_bytes(before)
+        for item in (access / 'AccessInstalled.form', access / 'AccessLive.form',
+                     access / 'AccessClients.form', access / 'AccessCall.form', src / 'PlatformFlow.form',
+                     access / 'Install.awk', access / 'inputs.sha256', access / 'check.sh',
+                     self.work / 'FormLang/BitVec.form', src / 'Pages.form', src / 'FaultFlow.form'):
+            before = item.read_bytes()
+            item.unlink()
+            reject('missing or changed access evidence')
+            item.write_bytes(before + b'# changed\n')
+            reject('missing or changed access evidence')
             item.write_bytes(before)
         # Words.form is also part of the model; the launcher's seal runs first.
         for item in (self.work / launcher, self.work / launcher.with_suffix('.sh'), src / 'Words.form',

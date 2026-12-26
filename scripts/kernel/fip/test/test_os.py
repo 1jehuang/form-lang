@@ -89,7 +89,10 @@ def freshness(work, original):
                    kernel / 'Architecture.form', kernel / 'Entry.form',
                    kernel / 'RightsPolicy.form', kernel / 'BuilderProfile.form',
                    kernel / 'Build.form', kernel / 'tenant/BanksProfile.form',
-                   kernel / 'recipes/RecipeMemory.form',
+                   kernel / 'recipes/RecipeMemory.form', root / 'FormLang/BitVec.form',
+                   kernel / 'access/AccessInstalled.form', kernel / 'access/Install.awk',
+                   kernel / 'access/AccessClients.form', kernel / 'access/AccessCall.form',
+                   kernel / 'access/inputs.sha256', kernel / 'access/check.sh',
                    min((kernel / 'machine').glob('*Law.form')),
                    root / f'FormLang/{model}.form', kernel / 'fip/FpMain.form',
                    kernel / 'fip/FipProfile.form'):

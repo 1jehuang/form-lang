@@ -1,0 +1,75 @@
+import WalkFlow
+import AccessOps
+
+# Pure lookup observation only. No CR3, allocation or hardware laws.
+def awRead (mem : AvMem) (x d : Av) (k : Av -> Av) : Av := k (av (mem (avN x) (avN d)))
+def awRoot (root : Nat) (k : Av -> Av) : Av := k (av root)
+def awRun : Type := Nat -> Nat -> Nat -> Nat -> Nat -> Nat
+def awLift (f : awRun) (p c a s r : Av) : Av := av (f (avN p) (avN c) (avN a) (avN s) (avN r))
+def awSteps (lit : W64 -> Nat) (root : Nat) (mem : AvMem) : Nat -> awRun :=
+  natRec (fun (n : Nat) => awRun) (fun (p c a s r : Nat) => zero)
+    (fun (n : Nat) (next : awRun) (p c a s r : Nat) => avN (JPWs Av Av (fun (w : W64) => av (lit w)) (fun (v : Av) => v) avEq avLt
+      (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+      avNone avNone avNone avNone avNone (awRead mem) avStop avStop avStop avStop
+      (awRoot root) (fun (k : Av -> Av) => av zero) (awLift next) (av p) (av c) (av a) (av s) (av r)))
+def awFrame (lit : W64 -> Nat) (x : Nat) : Nat := swAnd x (lit 0xffffffffff000)
+def awAddr (lit : W64 -> Nat) (p a s : Nat) : Nat := swAdd (swAdd (lit 0xffff800000000000) a)
+  (swMul (swAnd (swRight p s) (lit 0x1ff)) (lit 0x8))
+def awLeaf (lit : W64 -> Nat) (r slot bits : Nat) : Nat := pick Nat (beq r (lit 0x0)) slot (pick Nat (beq bits (lit 0x0)) slot (lit 0x0))
+
+
+# A hole reports its shift. Present non-huge, executable ancestors
+# lacking rights permit only a zero span, and taint the eventual leaf.
+def awDecision (lit : W64 -> Nat) (p a s r slot bits keep restrict : Nat) : Nat :=
+  pick Nat (avTest a (lit 0xc0000000))
+    (pick Nat (beq s (lit 0xc)) (awLeaf lit r slot bits)
+      (pick Nat (beq bits (lit 0x0)) (pick Nat (beq zero (lit 0x0)) s zero)
+        (pick Nat (beq (swAnd bits (lit 0x8000000000000081)) (lit 0x1))
+          (pick Nat (beq (swAnd bits (lit 0x7)) (lit 0x7)) keep
+            (pick Nat (beq (swRight p s) (lit 0x0)) (pick Nat (beq zero (lit 0x0)) restrict zero) (lit 0x0))) (lit 0x0)))) (lit 0x0)
+
+def awLookup : Type := Nat -> Nat -> Nat -> Nat
+def awLevel (lit : W64 -> Nat) (mem : AvMem) (p : Nat) (next : awLookup) (a s r : Nat) : Nat :=
+  let slot := awAddr lit p a s;
+  let bits := mem slot (lit 0x0);
+  let child := next (awFrame lit bits) (natSub s (lit 0x9));
+  awDecision lit p a s r slot bits (child r) (child (lit 0x1))
+def awSpec (lit : W64 -> Nat) (mem : AvMem) (p : Nat) : Nat -> awLookup :=
+  natRec (fun (n : Nat) => awLookup) (fun (a s r : Nat) => zero)
+    (fun (n : Nat) => awLevel lit mem p)
+def awObs (lit : W64 -> Nat) (root : Nat) (mem : AvMem) (p n a s r : Nat) : Nat := awSteps lit root mem n p zero a s r
+
+theorem awStep (lit : W64 -> Nat) (root : Nat) (mem : AvMem) (p n a s r : Nat) :
+    Eq Nat (awObs lit root mem p (succ n) a s r) (awLevel lit mem p (awObs lit root mem p n) a s r) :=
+  eq_refl (awLevel lit mem p (awObs lit root mem p n) a s r)
+
+def awSlot (root : Nat) (mem : AvMem) (p create : Nat) : Nat :=
+  avN (P_pgWalk Av Av avLit (fun (v : Av) => v) avEq avLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    avNone avNone avNone avNone avNone (awRead mem) avStop avStop avStop avStop
+    (awRoot root) (fun (k : Av -> Av) => av zero) (awLift (awSteps alLit root mem four)) (av p) (av create))
+
+# Keep the decoder symbolic during induction to avoid expanding large words.
+theorem awExact (lit : W64 -> Nat) (root : Nat) (mem : AvMem) (p : Nat) :
+    forall (n a s r : Nat), Eq Nat (awObs lit root mem p n a s r) (awSpec lit mem p n a s r) :=
+  let goal := fun (n : Nat) => forall (a s r : Nat), Eq Nat (awObs lit root mem p n a s r) (awSpec lit mem p n a s r);
+  natInd goal (fun (a s r : Nat) => eq_refl zero)
+    (fun (n : Nat) (ih : goal n) (a s r : Nat) =>
+      let slot := awAddr lit p a s;
+      let bits := mem slot (lit 0x0);
+      let frame := awFrame lit bits;
+      let lower := natSub s (lit 0x9);
+      let branch := awDecision lit p a s r slot bits;
+      let result := awObs lit root mem p (succ n) a s r;
+      ih frame lower (lit 0x1) (fun (y : Nat) => Eq Nat result (branch (awSpec lit mem p n frame lower r) y))
+        (ih frame lower r (fun (x : Nat) => Eq Nat result (branch x (awObs lit root mem p n frame lower (lit 0x1))))
+          (awStep lit root mem p n a s r)))
+
+def awNoCreate (root : Nat) (mem : AvMem) (p : Nat) : Nat :=
+  awSpec alLit mem p four (awFrame alLit root) (alLit 0x27) zero
+
+theorem awSlotExact (root : Nat) (mem : AvMem) (p : Nat) :
+    Eq Nat (awSlot root mem p zero) (awNoCreate root mem p) :=
+  awExact alLit root mem p four (awFrame alLit root) (alLit 0x27) zero
+
+theorem awRestricted (r slot b : Nat) : Eq Nat (awLeaf alLit (succ r) slot (succ b)) zero := eq_refl zero

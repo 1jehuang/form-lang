@@ -56,8 +56,8 @@ The publisher takes a source inventory before the build and checks it again
 before installing the adapter last. Under `.lake/serverless`, `form-os` also
 compares the current checkout to that inventory on `check` and launch. It covers
 the bootstrap, host, model index and imports, guest and builder, machine proofs,
-launcher, FIP and print inputs. A stale checkout requires a rebuild. An exported
-copy checks the same nine artifacts but reports `portable artifact; no checkout
+access proofs, launcher, FIP and print inputs. A stale checkout requires a
+rebuild. An exported copy checks the same nine artifacts but reports `portable artifact; no checkout
 checked`. This is a pairing and freshness check, not a replay of the proofs or
 authentication of the adapter itself. `form-tenant`, `form-tenant.work` and `form-tenant.model`
 are published separately from this seal. Trust the installed adapter.
@@ -398,6 +398,13 @@ dependency bill requires no unresolved cuts. Replay trusts the byte and
 layout adapters. It does not replace source admission, establish raw
 hardware semantics or bound VM exits, I/O latency or cycles. Ordinary summaries do not bound user programs,
 asynchronous entries or raw interfaces.
+
+The same build also [checks user-buffer access](MACHINE-PROOFS.md#supervisor-user-buffer-access)
+against the actual supervisor model. It checks the page walk and byte-level
+refill, whole-span grants for `userText` and `platformUname`, and the text
+bound for the ordered linked program. The machine result is for accesses
+mediated by this policy, with explicit raw and interrupt premises. It is
+not a proof of physical page-table isolation or of all syscall callers.
 
 ### Verify the linked supervisor
 

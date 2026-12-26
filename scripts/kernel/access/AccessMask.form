@@ -1,0 +1,85 @@
+import AccessSize
+import NatArithLeaf
+
+def amAnd : Nat -> Nat -> Nat -> Nat := sbxZip (fun (a b : Bit) => pick Bit a b no)
+def amBit : Bit -> Nat -> Nat := fun (a : Bit) (b : Nat) => pick Nat (pick Bit a (beq b one) no) one zero
+
+theorem amZeroBit (a : Bit) : Eq Nat (amBit a zero) zero :=
+  bitInd (fun (c : Bit) => Eq Nat (amBit c zero) zero) (eq_refl zero) (eq_refl zero) a
+
+theorem amSmall (x : Nat) (h : Le x zero) : Eq Nat x zero := le_antisymm x zero h (le_zero x)
+theorem amOneBit (b : Nat) : Le b one -> Eq Nat (amBit (beq b one) one) b :=
+  nat_cases b (fun (z : Nat) => Le z one -> Eq Nat (amBit (beq z one) one) z)
+    (fun (h : Le zero one) => eq_refl zero)
+    (fun (k : Nat) (h : Le (succ k) one) =>
+      (@eq_symm Nat k zero (amSmall k h)) (fun (z : Nat) => Eq Nat (amBit (beq (succ z) one) one) (succ z)) (eq_refl one))
+
+# The mask is nonzero, so the early termination branch cannot fire.
+theorem amStep (k x y q b : Nat) (p : Lt zero y) (e : Eq Nat (half y) q) (f : Eq Nat (bit0 y) b) :
+    Eq Nat (amAnd (succ k) x y) (add (twice (amAnd k (half x) q)) (amBit (sbxLow x) b)) :=
+  let r := fun (u : Nat) (v : Nat) => add (twice (amAnd k (half x) u)) (amBit (sbxLow x) v);
+  let t := r (half y) (bit0 y);
+  let g := succ_pred (add x y) (le_trans one y (add x y) p (le_add_l x y));
+  e (fun (u : Nat) => Eq Nat (amAnd (succ k) x y) (r u b))
+    (f (fun (v : Nat) => Eq Nat (amAnd (succ k) x y) (r (half y) v))
+      (g (fun (z : Nat) => Eq Nat (pick Nat (isZero z) zero t) t) (@eq_refl Nat t)))
+
+theorem amSplit (b y : Nat) (h : Le b one) :
+    And (Eq Nat (half (add (twice y) b)) y) (Eq Nat (bit0 (add (twice y) b)) b) :=
+  (add_comm b (twice y)) (fun (z : Nat) => And (Eq Nat (half z) y) (Eq Nat (bit0 z) b)) (bit_half b y h)
+
+def amHighP : Nat -> Prop := fun (k : Nat) => forall (x : Nat), Lt x (pow2 k) -> Eq Nat (amAnd k x (val (asOnes k))) x
+
+theorem amHigh : forall (k : Nat), amHighP k :=
+  natInd amHighP (fun (x : Nat) (h : Lt x one) => @eq_symm Nat x zero (amSmall x h))
+    (fun (k : Nat) (ih : amHighP k) (x : Nat) (h : Lt x (pow2 (succ k))) =>
+      let y := val (asOnes k);
+      let s := amSplit one y (le_refl one);
+      let a := amAnd (succ k) x (succ (twice y));
+      let e := amStep k x (succ (twice y)) y one (le_zero (twice y)) (and_left s) (and_right s);
+      let f := ih (half x) (half_lt x (pow2 k) (pow2_pos k) h);
+      let g := amOneBit (bit0 x) (bit0_le x);
+      @eq_trans Nat a (add (twice (half x)) (bit0 x)) x
+        (f (fun (u : Nat) => Eq Nat a (add (twice u) (bit0 x)))
+          (g (fun (v : Nat) => Eq Nat a (add (twice (amAnd k (half x) y)) v)) e))
+        (@eq_symm Nat x (add (twice (half x)) (bit0 x)) (two_split x)))
+
+def amY : Nat -> Nat -> Nat := fun (n k : Nat) => val (shlK n (asOnes (succ k)))
+theorem amPos (k : Nat) : forall (n : Nat), Lt zero (amY n k) :=
+  natInd (fun (n : Nat) => Lt zero (amY n k)) (le_zero (twice (val (asOnes k))))
+    (fun (n : Nat) (h : Lt zero (amY n k)) => le_trans one (amY n k) (amY (succ n) k) h (le_add_r (amY n k) (amY n k)))
+
+def amRound : Nat -> Nat -> Nat := fun (x d : Nat) => mul (natDiv x d) d
+
+theorem amUnit (x : Nat) : Eq Nat x (amRound x one) :=
+  let e := @eq_symm Nat (mul x one) x (mul_one x);
+  let f := and_left (dm_unique one x zero x (le_refl one) e);
+  (@eq_symm Nat (natDiv x one) x f) (fun (z : Nat) => Eq Nat x (mul z one)) e
+
+theorem amDouble (x d : Nat) (p : Lt zero d) : Eq Nat (twice (amRound (half x) d)) (amRound x (twice d)) :=
+  let q := natDiv (half x) d;
+  let f := and_left (mod_twice x d p);
+  (@eq_symm Nat (natDiv x (twice d)) q f) (fun (z : Nat) => Eq Nat (twice (amRound (half x) d)) (mul z (twice d)))
+    (@eq_symm Nat (mul q (twice d)) (twice (mul q d)) (mul_add_r q d d))
+
+def amLowP : Nat -> Nat -> Prop := fun (k n : Nat) => forall (x : Nat), Lt x (pow2 (add (succ k) n)) ->
+  Eq Nat (amAnd (add (succ k) n) x (amY n k)) (amRound x (pow2 n))
+
+theorem amLow (k : Nat) : forall (n : Nat), amLowP k n :=
+  natInd (amLowP k)
+    (fun (x : Nat) (h : Lt x (pow2 (succ k))) =>
+      @eq_trans Nat (amAnd (succ k) x (amY zero k)) x (amRound x one) (amHigh (succ k) x h) (amUnit x))
+    (fun (n : Nat) (ih : amLowP k n) (x : Nat) (h : Lt x (pow2 (add (succ k) (succ n)))) =>
+      let w := add (succ k) n;
+      let y := amY n k;
+      let a := amAnd (succ w) x (twice y);
+      let s := amSplit zero y (le_zero one);
+      let e := amStep w x (twice y) y zero (amPos k (succ n)) (and_left s) (and_right s);
+      let f := ih (half x) (half_lt x (pow2 w) (pow2_pos w) h);
+      @eq_trans Nat a (twice (amRound (half x) (pow2 n))) (amRound x (pow2 (succ n)))
+        (f (fun (u : Nat) => Eq Nat a (twice u))
+          ((amZeroBit (sbxLow x)) (fun (v : Nat) => Eq Nat a (add (twice (amAnd w (half x) y)) v)) e))
+        (amDouble x (pow2 n) (pow2_pos n)))
+
+theorem amMask (x : Nat) (h : Lt x swBase) : Eq Nat (swAnd x asMask) (mul (natDiv x asPage) asPage) :=
+  amLow (pred asHigh) asLow x h

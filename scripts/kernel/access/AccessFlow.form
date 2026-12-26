@@ -1,0 +1,71 @@
+import BufferFlow
+import TransferFlow
+import AccessLimit
+
+# The external observations for a single serialized request: a slot and
+# contents at each walk, a reply and the memory visible AFTER a fill. A
+# page position identifies one visit in the scan, not a persistent cache.
+# No uniformity, successful refill, or prior PTE permission is assumed.
+def AoSlot : Type := Nat -> Nat -> Nat
+def AoReply : Type := Nat -> Nat -> Nat -> Nat -> Nat
+def AoNew : Type := Nat -> Nat -> Nat -> Nat -> AvMem
+def Ao : Type := %type
+def ao : AoSlot -> (Nat -> AvMem) -> AoReply -> AoNew -> Ao := %ctor
+def aoRec : forall (C : Ao -> Type), (forall (w : AoSlot) (s : Nat -> AvMem) (r : AoReply) (u : AoNew),
+    C (ao w s r u)) -> forall (o : Ao), C o := %rec
+def aoSlot : Ao -> AoSlot := aoRec (fun (o : Ao) => AoSlot)
+  (fun (w : AoSlot) (s : Nat -> AvMem) (r : AoReply) (u : AoNew) => w)
+def aoMem : Ao -> Nat -> AvMem := aoRec (fun (o : Ao) => Nat -> AvMem)
+  (fun (w : AoSlot) (s : Nat -> AvMem) (r : AoReply) (u : AoNew) => s)
+def aoReply : Ao -> AoReply := aoRec (fun (o : Ao) => AoReply)
+  (fun (w : AoSlot) (s : Nat -> AvMem) (r : AoReply) (u : AoNew) => r)
+def aoNew : Ao -> AoNew := aoRec (fun (o : Ao) => AoNew)
+  (fun (w : AoSlot) (s : Nat -> AvMem) (r : AoReply) (u : AoNew) => u)
+
+def aoWalk (o : Ao) (p create : Av) (k : Av -> Ar) : Ar := fun (X : Type) (s : AvMem) =>
+  arRun (k (av (aoSlot o (avN p) (avN create)))) (aoMem o (avN p))
+def aoFill (o : Ao) (p d b f : Av) (k : Av -> Ar) : Ar := fun (X : Type) (s : AvMem) =>
+  arRun (k (av (aoReply o (avN p) (avN d) (avN b) (avN f)))) (aoNew o (avN p) (avN d) (avN b) (avN f))
+
+# Neither transfer mode is a user check. If the latter were redirected
+# into a copy, zero, or unsupported effect, it could not return success.
+def aoCopy (a b c : Av) (k : Av -> Ar) : Ar := arNo
+def aoTransfer (a b c d : Av) : Ar := arNo
+def aoUnused (a b c d e f g h : Av) : Ar := arNo
+def AoNext : Type := Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> AvMem -> Bit
+def aoJump (next : AoNext) (a b c d e f g : Av) : Ar := fun (X : Type) =>
+  next (avN a) (avN b) (avN c) (avN d) (avN e) (avN f) (avN g)
+
+def aoRights (o : Ao) (ret : Av -> Ar) (next : AoNext) :
+    Av -> Av -> Av -> Av -> Av -> Av -> Av -> Av -> Ar :=
+  JPBr Av Ar avLit ret arEq arLt (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul)
+    (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    arNone arNone arNone arNone arNone arRead arStop arStop arStop arStop
+    aoCopy arNone (aoFill o) axBound (aoWalk o) (aoJump next) aoUnused aoTransfer
+
+def aoIssue (word : W64 -> Nat) (o : Ao) (ret : Av -> Ar) (next : AoNext)
+    (rights : Av -> Av -> Av -> Av -> Av -> Av -> Av -> Av -> Ar) : AoNext :=
+  fun (a b c d e f g : Nat) => arRun
+    (JPBs Av Ar (fun (w : W64) => av (word w)) ret arEq arLt (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul)
+    (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    arNone arNone arNone arNone arNone arRead arStop arStop arStop arStop
+    aoCopy arNone (aoFill o) axBound (aoWalk o) (aoJump next) rights aoTransfer
+      (av a) (av b) (av c) (av d) (av e) (av f) (av g))
+
+def aoStep (o : Ao) (ret : Av -> Ar) (next : AoNext) : AoNext :=
+  aoIssue alLit o ret next (aoRights o ret next)
+
+def aoRun (o : Ao) (ret : Av -> Ar) : Nat -> AoNext := natRec (fun (n : Nat) => AoNext)
+  (fun (a b c d e f g : Nat) (s : AvMem) => no) (fun (n : Nat) => aoStep o ret)
+
+def aoBytes (o : Ao) (fuel : Nat) (a b n m : Av) (ret : Av -> Ar) : Ar :=
+  P_pgBytes Av Ar avLit ret arEq arLt (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul)
+    (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    arNone arNone arNone arNone arNone arRead arStop arStop arStop arStop
+    aoCopy arNone (aoFill o) axBound (aoWalk o) (aoJump (aoRun o ret fuel)) aoUnused aoTransfer a b n m
+
+def aoUser (o : Ao) (fuel a n mode : Nat) : Bit := arRun
+  (P_userOk Av Ar avLit arEnd arEq arLt (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul)
+    (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    arNone arNone arNone arNone arNone arRead arStop arStop arStop arStop
+    (aoBytes o fuel) (av a) (av n) (av mode)) avEmpty
