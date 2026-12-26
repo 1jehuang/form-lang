@@ -107,6 +107,7 @@ class VaultAdmission(unittest.TestCase):
                 ('file sync', 'volPublish', 'fd 0 0 0 74', 'fd 0 0 0 3'),
                 ('directory sync', 'volPublish', 'dir 0 0 0 74\nif t != 0 goto bad\nt = load64',
                  'dir 0 0 0 3\nif t != 0 goto bad\nt = load64'),
+                ('close skipped', 'volClose', 'if dir == 0 goto done', 'if dir != 0 goto done'),
                 ('commit length', 'volIOAt', 'call volPublish s dir fd a', 'call volPublish s dir fd n'),
                 # Change both code and its exact plan. The independent laws must still reject.
                 ('rename', 'VaultDurable', 'dir from dir dest 264', 'dir from dir dest 265',
@@ -129,6 +130,12 @@ class VaultAdmission(unittest.TestCase):
                  'eq t49 (lit 0x1)', 'eq t49 (lit 0x0)'),
                 ('commit length', 'VaultStageChecked', 'if a != t goto invalid\nfd =', 'if b != t goto invalid\nfd =', 'eq a t51', 'eq b t51'),
                 ('publish argument', 'VaultStageChecked', 'volPublish s dir fd a', 'volPublish s dir fd n', 'dir6 fd53 a', 'dir6 fd53 n'),
+                ('live after close', 'VaultCloseChecked', 'store64 s 2\nstore64 s 0 8', 'store64 s 1\nstore64 s 0 8',
+                 '(write64 s z (lit 0x2)', '(write64 s z (lit 0x1)'),
+                ('kept directory', 'VaultCloseChecked', 'store64 s 2\nstore64 s 0 8', 'store64 s 2\nstore64 s 1 8',
+                 '(write64 s (lit 0x8) z', '(write64 s (lit 0x8) (lit 0x1)'),
+                ('sync for close', 'VaultCloseChecked', 'dir 0 0 0 3\ndone:', 'dir 0 0 0 74\ndone:',
+                 'runSys dir z z z (lit 0x3)', 'runSys dir z z z (lit 0x4a)'),
             ]
             for label, decl, old, new, *plan in cases:
                 with self.subTest(fault=label):

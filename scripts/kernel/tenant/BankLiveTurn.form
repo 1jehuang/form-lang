@@ -8,7 +8,7 @@ import BankLiveWord
 def blTurn (S : Type1) (ret : W64 -> BLR S) (other band bor bxor shl : W64 -> W64 -> W64)
     (load : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (store read write : W64 -> W64 -> W64 -> BLR S -> BLR S)
-    (status finish : W64 -> (W64 -> BLR S) -> BLR S)
+    (status finish release : W64 -> (W64 -> BLR S) -> BLR S)
     (exchange : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (reset : W64 -> W64 -> (W64 -> BLR S) -> BLR S) (drain : (W64 -> BLR S) -> BLR S)
     (state cpu run owner closed failed code : W64) : BLR S :=
@@ -23,7 +23,7 @@ def blTurn (S : Type1) (ret : W64 -> BLR S) (other band bor bxor shl : W64 -> W6
       load load load load load read64 store store store write o m;
   let retire := fun (o c : W64) (k : W64 -> R) =>
     Plan_bankRetire W64 R lit k eq lt other other other other band bor bxor shl other
-      load load load load load read64 store store store write status finish next state o c;
+      load load load load load read64 store store store write status finish release next state o c;
   Plan_bankRotate W64 R lit ret eq lt other other other other band bor bxor shl other
     load load load load load read64 store store store write retire exchange reset drain cpu run owner code
 
@@ -40,12 +40,12 @@ def blCross (S : Type1) (ret : W64 -> BLR S)
 # completed retirement is deliberately independent of the failure bit.
 def blPolicy (S : Type1) (bor : W64 -> W64 -> W64) (ret : W64 -> BLR S)
     (read write : W64 -> W64 -> W64 -> BLR S -> BLR S)
-    (status finish : W64 -> (W64 -> BLR S) -> BLR S)
+    (status finish release : W64 -> (W64 -> BLR S) -> BLR S)
     (state owner closed failed code bit retired : W64) (live ended : BLR S) : BLR S :=
   let eq := blEq S;
   let bad := ret bw101;
   let fault := read state bw58 failed (write state bw58 (bor failed bit) ended);
-  let close := fun (after : BLR S) => finish owner (fun (rc : W64) => eq rc bw1 (write state bw50 retired after) bad);
+  let close := fun (after : BLR S) => finish owner (fun (rc : W64) => eq rc bw1 (write state bw50 retired (release owner (fun (v : W64) => after))) bad);
   let healthy := eq code bw0 live (close (eq code bw1 ended fault));
   let check := status owner (fun (s : W64) => eq s bw2 (close fault) healthy);
   blLt S bw100 code bad (read state bw50 closed check)
@@ -70,7 +70,7 @@ def blDispatch (S : Type1) (other band bor bxor shl : W64 -> W64 -> W64)
 def blResolved (S : Type1) (ret : W64 -> BLR S) (other band bor bxor shl : W64 -> W64 -> W64)
     (load : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (store read write : W64 -> W64 -> W64 -> BLR S -> BLR S)
-    (status finish : W64 -> (W64 -> BLR S) -> BLR S)
+    (status finish release : W64 -> (W64 -> BLR S) -> BLR S)
     (exchange : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (reset : W64 -> W64 -> (W64 -> BLR S) -> BLR S) (drain : (W64 -> BLR S) -> BLR S)
     (state cpu run owner closed failed code bit retired : W64) : BLR S :=
@@ -79,21 +79,21 @@ def blResolved (S : Type1) (ret : W64 -> BLR S) (other band bor bxor shl : W64 -
   let cross := blCross S ret exchange reset cpu run owner code;
   let next := blDispatch S other band bor bxor shl load store write owner (ret bw0) bad cross (drain ret);
   let open := fun (o : W64) (k : W64 -> R) => blEq S (band closed bit) bw0 (status o k) bad;
-  blPolicy S bor ret read write open finish state owner closed failed code bit retired (next closed) (next retired)
+  blPolicy S bor ret read write open finish release state owner closed failed code bit retired (next closed) (next retired)
 
 theorem blLower (S : Type1) (ret : W64 -> BLR S) (other band bor bxor shl : W64 -> W64 -> W64)
     (load : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (store read write : W64 -> W64 -> W64 -> BLR S -> BLR S)
-    (status finish : W64 -> (W64 -> BLR S) -> BLR S)
+    (status finish release : W64 -> (W64 -> BLR S) -> BLR S)
     (exchange : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (reset : W64 -> W64 -> (W64 -> BLR S) -> BLR S) (drain : (W64 -> BLR S) -> BLR S)
     (state cpu run owner closed failed code bit retired : W64)
     (shift : BLSame bit (shl bw1 owner)) (close : BLSame retired (bor closed bit))
     (P : BLR S -> Prop)
-    (h : P (blResolved S ret other band bor bxor shl load store read write status finish exchange reset drain
+    (h : P (blResolved S ret other band bor bxor shl load store read write status finish release exchange reset drain
       state cpu run owner closed failed code bit retired)) :
-    P (blTurn S ret other band bor bxor shl load store read write status finish exchange reset drain state cpu run owner closed failed code) :=
-  let goal := fun (b m : W64) => P (blResolved S ret other band bor bxor shl load store read write status finish exchange reset drain
+    P (blTurn S ret other band bor bxor shl load store read write status finish release exchange reset drain state cpu run owner closed failed code) :=
+  let goal := fun (b m : W64) => P (blResolved S ret other band bor bxor shl load store read write status finish release exchange reset drain
       state cpu run owner closed failed code b m);
   shift (fun (b : W64) => goal b (bor closed b)) (close (goal bit) h)
 
@@ -109,14 +109,14 @@ def BLSchedule (owner closed bit retired : W64)
   forall (S : Type1) (ret : W64 -> BLR S) (other : W64 -> W64 -> W64)
     (load : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (store read write : W64 -> W64 -> W64 -> BLR S -> BLR S)
-    (status finish : W64 -> (W64 -> BLR S) -> BLR S)
+    (status finish release : W64 -> (W64 -> BLR S) -> BLR S)
     (exchange : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (reset : W64 -> W64 -> (W64 -> BLR S) -> BLR S) (drain : (W64 -> BLR S) -> BLR S)
     (state cpu run failed code : W64) (P : BLR S -> Prop),
     let peer := blCross S ret exchange reset cpu run owner code;
-    P (blPolicy S blOr ret read write status finish state owner closed failed code bit retired
+    P (blPolicy S blOr ret read write status finish release state owner closed failed code bit retired
       (live S (ret bw0) peer (drain ret)) (ended S (ret bw0) peer (drain ret))) ->
-    P (blTurn S ret other blAnd blOr turnXor (blShift other) load store read write status finish exchange reset drain
+    P (blTurn S ret other blAnd blOr turnXor (blShift other) load store read write status finish release exchange reset drain
       state cpu run owner closed failed code)
 
 # Keep the whole-word reductions local. Rewriting these three control
@@ -125,7 +125,7 @@ def BLSchedule (owner closed bit retired : W64)
 theorem blLiftSchedule (S : Type1) (ret : W64 -> BLR S) (other : W64 -> W64 -> W64)
     (load : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (store read write : W64 -> W64 -> W64 -> BLR S -> BLR S)
-    (status finish : W64 -> (W64 -> BLR S) -> BLR S)
+    (status finish release : W64 -> (W64 -> BLR S) -> BLR S)
     (exchange : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (reset : W64 -> W64 -> (W64 -> BLR S) -> BLR S) (drain : (W64 -> BLR S) -> BLR S)
     (state cpu run owner closed failed code bit retired : W64) (live ended : BLR S)
@@ -139,21 +139,21 @@ theorem blLiftSchedule (S : Type1) (ret : W64 -> BLR S) (other : W64 -> W64 -> W
        blEq S (blAnd closed bit) bw0 (status o k) bad)) ->
      (forall (Q : R -> Prop), Q live -> Q (next closed)) ->
      (forall (Q : R -> Prop), Q ended -> Q (next retired)) ->
-     forall (P : R -> Prop), P (blPolicy S blOr ret read write status finish state owner closed failed code bit retired live ended) ->
-       P (blTurn S ret other blAnd blOr turnXor (blShift other) load store read write status finish exchange reset drain
+     forall (P : R -> Prop), P (blPolicy S blOr ret read write status finish release state owner closed failed code bit retired live ended) ->
+       P (blTurn S ret other blAnd blOr turnXor (blShift other) load store read write status finish release exchange reset drain
          state cpu run owner closed failed code)) :=
   let R := BLR S;
   let Port := W64 -> (W64 -> R) -> R;
   let bad := ret bw101;
   let cross := blCross S ret exchange reset cpu run owner code;
   let next := blDispatch S other blAnd blOr turnXor (blShift other) load store write owner (ret bw0) bad cross (drain ret);
-  let policy := fun (p : Port) => blPolicy S blOr ret read write p finish state owner closed failed code bit retired;
+  let policy := fun (p : Port) => blPolicy S blOr ret read write p finish release state owner closed failed code bit retired;
   fun (active : forall (Q : Port -> Prop), Q status -> Q (fun (o : W64) (k : W64 -> R) =>
          blEq S (blAnd closed bit) bw0 (status o k) bad))
       (open : forall (Q : R -> Prop), Q live -> Q (next closed))
       (shut : forall (Q : R -> Prop), Q ended -> Q (next retired))
       (P : R -> Prop) (h : P (policy status live ended)) =>
-    blLower S ret other blAnd blOr turnXor (blShift other) load store read write status finish exchange reset drain
+    blLower S ret other blAnd blOr turnXor (blShift other) load store read write status finish release exchange reset drain
       state cpu run owner closed failed code bit retired shift close P
       (active (fun (p : Port) => P (policy p (next closed) (next retired)))
         (open (fun (r : R) => P (policy status r (next retired)))
@@ -168,12 +168,12 @@ theorem blBothA : BLSchedule bw0 bw0 bw1 bw1 blSwitch blSwitch :=
   fun (S : Type1) (ret : W64 -> BLR S) (other : W64 -> W64 -> W64)
     (load : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (store read write : W64 -> W64 -> W64 -> BLR S -> BLR S)
-    (status finish : W64 -> (W64 -> BLR S) -> BLR S)
+    (status finish release : W64 -> (W64 -> BLR S) -> BLR S)
     (exchange : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (reset : W64 -> W64 -> (W64 -> BLR S) -> BLR S) (drain : (W64 -> BLR S) -> BLR S)
     (state cpu run failed code : W64) =>
     let peer := blCross S ret exchange reset cpu run bw0 code;
-    blLiftSchedule S ret other load store read write status finish exchange reset drain
+    blLiftSchedule S ret other load store read write status finish release exchange reset drain
       state cpu run bw0 bw0 failed code bw1 bw1 peer peer
       (blRefl W64 bw1) (blRefl W64 bw1)
       (blRefl (W64 -> (W64 -> BLR S) -> BLR S) status)
@@ -183,12 +183,12 @@ theorem blBothB : BLSchedule bw1 bw0 bw2 bw2 blSwitch blSwitch :=
   fun (S : Type1) (ret : W64 -> BLR S) (other : W64 -> W64 -> W64)
     (load : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (store read write : W64 -> W64 -> W64 -> BLR S -> BLR S)
-    (status finish : W64 -> (W64 -> BLR S) -> BLR S)
+    (status finish release : W64 -> (W64 -> BLR S) -> BLR S)
     (exchange : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (reset : W64 -> W64 -> (W64 -> BLR S) -> BLR S) (drain : (W64 -> BLR S) -> BLR S)
     (state cpu run failed code : W64) =>
     let peer := blCross S ret exchange reset cpu run bw1 code;
-    blLiftSchedule S ret other load store read write status finish exchange reset drain
+    blLiftSchedule S ret other load store read write status finish release exchange reset drain
       state cpu run bw1 bw0 failed code bw2 bw2 peer peer
       (blRefl W64 bw2) (blRefl W64 bw2)
       (blRefl (W64 -> (W64 -> BLR S) -> BLR S) status)
@@ -198,11 +198,11 @@ theorem blOnlyA : BLSchedule bw0 bw2 bw1 bw3 blKeep blStop :=
   fun (S : Type1) (ret : W64 -> BLR S) (other : W64 -> W64 -> W64)
     (load : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (store read write : W64 -> W64 -> W64 -> BLR S -> BLR S)
-    (status finish : W64 -> (W64 -> BLR S) -> BLR S)
+    (status finish release : W64 -> (W64 -> BLR S) -> BLR S)
     (exchange : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (reset : W64 -> W64 -> (W64 -> BLR S) -> BLR S) (drain : (W64 -> BLR S) -> BLR S)
     (state cpu run failed code : W64) =>
-    blLiftSchedule S ret other load store read write status finish exchange reset drain
+    blLiftSchedule S ret other load store read write status finish release exchange reset drain
       state cpu run bw0 bw2 failed code bw1 bw3 (ret bw0) (drain ret)
       (blRefl W64 bw1) (blRefl W64 bw3)
       (blRefl (W64 -> (W64 -> BLR S) -> BLR S) status)
@@ -212,11 +212,11 @@ theorem blOnlyB : BLSchedule bw1 bw1 bw2 bw3 blKeep blStop :=
   fun (S : Type1) (ret : W64 -> BLR S) (other : W64 -> W64 -> W64)
     (load : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (store read write : W64 -> W64 -> W64 -> BLR S -> BLR S)
-    (status finish : W64 -> (W64 -> BLR S) -> BLR S)
+    (status finish release : W64 -> (W64 -> BLR S) -> BLR S)
     (exchange : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (reset : W64 -> W64 -> (W64 -> BLR S) -> BLR S) (drain : (W64 -> BLR S) -> BLR S)
     (state cpu run failed code : W64) =>
-    blLiftSchedule S ret other load store read write status finish exchange reset drain
+    blLiftSchedule S ret other load store read write status finish release exchange reset drain
       state cpu run bw1 bw1 failed code bw2 bw3 (ret bw0) (drain ret)
       (blRefl W64 bw2) (blRefl W64 bw3)
       (blRefl (W64 -> (W64 -> BLR S) -> BLR S) status)
@@ -264,17 +264,17 @@ theorem bankLiveInvalid (S : Type1) (other band bor bxor shl : W64 -> W64 -> W64
 theorem bankLiveStale (S : Type1) (ret : W64 -> BLR S) (other : W64 -> W64 -> W64)
     (load : W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (store read write : W64 -> W64 -> W64 -> BLR S -> BLR S)
-    (status finish : W64 -> (W64 -> BLR S) -> BLR S)
+    (status finish release : W64 -> (W64 -> BLR S) -> BLR S)
     (exchange : W64 -> W64 -> W64 -> (W64 -> BLR S) -> BLR S)
     (reset : W64 -> W64 -> (W64 -> BLR S) -> BLR S) (drain : (W64 -> BLR S) -> BLR S)
     (state cpu run owner closed failed code : W64)
     (stale : forall (I : W64 -> W64 -> Prop), I bw0 bw1 -> I bw0 bw3 -> I bw1 bw2 -> I bw1 bw3 -> I owner closed)
     (P : BLR S -> Prop) (h : P (blLt S bw100 code (ret bw101) (read state bw50 closed (ret bw101)))) :
-    P (blTurn S ret other blAnd blOr turnXor (blShift other) load store read write status finish exchange reset drain
+    P (blTurn S ret other blAnd blOr turnXor (blShift other) load store read write status finish release exchange reset drain
       state cpu run owner closed failed code) :=
   let reject := fun (m : W64) => P (blLt S bw100 code (ret bw101) (read state bw50 m (ret bw101)));
   let goal := fun (o m : W64) => reject m ->
-    P (blTurn S ret other blAnd blOr turnXor (blShift other) load store read write status finish exchange reset drain
+    P (blTurn S ret other blAnd blOr turnXor (blShift other) load store read write status finish release exchange reset drain
       state cpu run o m failed code);
   let R := BLR S;
   let Port := W64 -> (W64 -> R) -> R;
@@ -285,8 +285,8 @@ theorem bankLiveStale (S : Type1) (ret : W64 -> BLR S) (other : W64 -> W64 -> W6
         F (fun (a : W64) (k : W64 -> R) => blEq S (blAnd m bit) bw0 (status a k) bad)) (premise : reject m) =>
     let cross := blCross S ret exchange reset cpu run o code;
     let choice := blDispatch S other blAnd blOr turnXor (blShift other) load store write o (ret bw0) bad cross (drain ret) m;
-    let at := fun (p : Port) => P (blPolicy S blOr ret read write p finish state o m failed code bit m choice choice);
-    blLower S ret other blAnd blOr turnXor (blShift other) load store read write status finish exchange reset drain
+    let at := fun (p : Port) => P (blPolicy S blOr ret read write p finish release state o m failed code bit m choice choice);
+    blLower S ret other blAnd blOr turnXor (blShift other) load store read write status finish release exchange reset drain
       state cpu run o m failed code bit m shift closed P (blocked at premise);
   let one := fun (Q : W64 -> Prop) (q : Q bw1) => q;
   let two := fun (Q : W64 -> Prop) (q : Q bw2) => q;

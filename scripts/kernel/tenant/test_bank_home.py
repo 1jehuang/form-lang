@@ -2,7 +2,7 @@
 
 Each bank owns one host directory. Files are written with the worker's own
 tools, then read by new workers after a clean end and after SIGKILL. This is
-whole-pair replacement. One bank cannot be reopened while its peer runs.
+whole-pair replacement. test_bank_reopen.py reopens one bank beside its peer.
 """
 
 import os

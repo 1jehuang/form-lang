@@ -114,8 +114,20 @@ The snapshot format is the same as for a single job, so a volume can move
 between the two modes. A replacement after a kill holds what was synced or
 committed, not every completed write: a plain shell redirect is lost until
 its file is synced or its bank exits with status zero. One bank’s failed or
-skipped exit commit leaves the other’s intact. Replacement is for the whole
-pair. One bank cannot be reopened while its peer runs. See
+skipped exit commit leaves the other’s intact.
+
+A bank that ends gives up its own volume while its peer keeps running. The
+supervisor first marks the bank closed, then makes its record refuse every
+request, then closes that directory, which drops the lock. The peer’s volume
+stays locked. A **new** launch can then open the released directory, with a
+retry until the lock is free. The old launch never restarts a retired bank,
+and its status still reports that bank’s failure. The retired bank’s old image
+and staging files stay open, unreachable, until the old launch exits.
+[VaultClose](../scripts/kernel/VaultClose.form) proves the order and
+[BankVolumeLaw](../scripts/kernel/tenant/BankVolumeLaw.form) that only the
+retiring owner’s record is touched. That the rest of the scheduler’s state
+survives this call is a premise of the turn proofs. See
+[test_bank_reopen.py](../scripts/kernel/tenant/test_bank_reopen.py),
 [test_bank_volume.py](../scripts/kernel/tenant/test_bank_volume.py) and, with
 real Jcode workers, [test_bank_home.py](../scripts/kernel/tenant/test_bank_home.py).
 

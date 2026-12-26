@@ -112,7 +112,8 @@ theorem bankTwoOwners : BankScheduleSpec :=
 # Separate predicates carry each observed mask, port status and end reply.
 # In particular a previously closed bank cannot even query its port. Only
 # a successful end publishes closed, and every failure adds the same bit
-# to failed before scheduling with the new mask. The two literal separation
+# to failed before scheduling with the new mask. The only release names
+# the same owner and comes after its closed bit is stored. The two literal separation
 # premises are the only facts about the test algebra needed for fault 127.
 def BankRetireSpec : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -120,7 +121,7 @@ def BankRetireSpec : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (status finish : V -> (V -> R) -> R) (next : V -> V -> (V -> R) -> R)
+    (status finish release : V -> (V -> R) -> R) (next : V -> V -> (V -> R) -> R)
     (state owner code : V) (same : V -> V -> Prop)
     (P : R -> Prop) (Loaded : V -> R -> Prop) (Seen : V -> V -> R -> Prop)
     (Ended : V -> V -> V -> R -> Prop) (Published : V -> V -> R -> Prop),
@@ -148,14 +149,14 @@ def BankRetireSpec : Prop :=
       (forall (rc : V), Ended m s rc (k rc)) -> Seen m s (finish owner k)) ->
     (forall (m s rc : V), PortSplit V R same eq (Ended m s rc)) ->
     (forall (m s rc : V), PortNot (same rc one) -> Ended m s rc bad) ->
-    (forall (m s rc : V) (r : R), same rc one -> Published m s r ->
-      Ended m s rc (write64 state closed (bor m bit) r)) ->
+    (forall (m s rc : V) (k : V -> R), same rc one -> (forall (v : V), Published m s (k v)) ->
+      Ended m s rc (write64 state closed (bor m bit) (release owner k))) ->
     (forall (m s : V), PortSplit V R same eq (Published m s)) ->
     (forall (m s : V), PortNot (same s two) -> same code one -> Published m s (after m)) ->
     (forall (m s : V), PortNot (same s two) -> PortNot (same code one) -> Published m s (fail m)) ->
     (forall (m s : V), same s two -> Published m s (fail m)) ->
     P (Plan_bankRetire V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-      quot rem read8 read16 read32 read64 write8 write16 write32 write64 status finish next state owner code)
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 status finish release next state owner code)
 
 theorem bankRetireOwnBit : BankRetireSpec :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -163,7 +164,7 @@ theorem bankRetireOwnBit : BankRetireSpec :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (status finish : V -> (V -> R) -> R) (next : V -> V -> (V -> R) -> R)
+    (status finish release : V -> (V -> R) -> R) (next : V -> V -> (V -> R) -> R)
     (state owner code : V) (same : V -> V -> Prop)
     (P : R -> Prop) (Loaded : V -> R -> Prop) (Seen : V -> V -> R -> Prop)
     (Ended : V -> V -> V -> R -> Prop) (Published : V -> V -> R -> Prop) =>
@@ -191,14 +192,14 @@ theorem bankRetireOwnBit : BankRetireSpec :=
         (forall (rc : V), Ended m s rc (k rc)) -> Seen m s (finish owner k))
       (endTest : forall (m s rc : V), PortSplit V R same eq (Ended m s rc))
       (reject : forall (m s rc : V), PortNot (same rc one) -> Ended m s rc bad)
-      (publish : forall (m s rc : V) (r : R), same rc one -> Published m s r ->
-        Ended m s rc (write64 state closed (bor m bit) r))
+      (publish : forall (m s rc : V) (k : V -> R), same rc one -> (forall (v : V), Published m s (k v)) ->
+        Ended m s rc (write64 state closed (bor m bit) (release owner k)))
       (classify : forall (m s : V), PortSplit V R same eq (Published m s))
       (clean : forall (m s : V), PortNot (same s two) -> same code one -> Published m s (after m))
       (error : forall (m s : V), PortNot (same s two) -> PortNot (same code one) -> Published m s (fail m))
       (sticky : forall (m s : V), same s two -> Published m s (fail m)) =>
       let result := fun (m c : V) => eq c one (after m) (fail m);
-      let close := fun (m c : V) => write64 state closed (bor m bit) (result m c);
+      let close := fun (m c : V) => write64 state closed (bor m bit) (release owner (fun (v : V) => result m c));
       let reply := fun (m c rc : V) => eq rc one (close m c) bad;
       let handle := fun (m c : V) => eq c z (next owner m ret) (finish owner (reply m c));
       let check := fun (m s : V) => eq s two (handle m fault) (handle m code);
@@ -206,7 +207,7 @@ theorem bankRetireOwnBit : BankRetireSpec :=
       let commit := fun (m s c : V) (ok : same c one -> Published m s (after m))
           (err : PortNot (same c one) -> Published m s (fail m)) (rc : V) =>
         endTest m s rc rc one (close m c) bad (fun (accepted : same rc one) =>
-          publish m s rc (result m c) accepted (classify m s c one (after m) (fail m) ok err))
+          publish m s rc (fun (v : V) => result m c) accepted (fun (v : V) => classify m s c one (after m) (fail m) ok err))
           (reject m s rc);
       let decide := fun (m s : V) =>
         test m s s two (handle m fault) (handle m code)

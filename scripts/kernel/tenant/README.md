@@ -122,6 +122,11 @@ These theorems have premises that the build does not discharge:
   and the reset from their stages. `bankTurnSwitched` still assumes paired
   rules for each state read and store, the port calls, the poll, and each
   single stop, map, segment, point, rebuild, scalar and control call.
+* The turn theorems assume that releasing the retired bank's volume leaves the
+  owner, closed and failure words unchanged and returns the same way in both
+  runs. `bankVolumeRelease` proves which record is released, and
+  `VaultCloseChecked` the order of its stores and its one close call. Neither
+  is joined to the runs yet, and Linux dropping the lock is an assumption.
 * The guest supervisor, host kernel, CPU, assembler and linker are trusted.
 
 ### Host syscall filter

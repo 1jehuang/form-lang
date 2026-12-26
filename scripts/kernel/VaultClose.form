@@ -1,0 +1,49 @@
+import VaultFlow
+
+# The record refuses requests and forgets its directory before the close
+# that drops the lock. Only the directory it held is closed, at most once.
+# The close reply is ignored: Linux frees the number even on an error. The
+# image and staging descriptors stay open, unreachable, until exit.
+def VaultClosing : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (runSys : V -> V -> V -> V -> V -> (V -> R) -> R) (s : V)
+    (Start : R -> Prop) (Loaded Fenced Forgot : V -> R -> Prop) (Same : V -> V -> Prop) (Closed : R -> Prop)
+    (load : forall (k : V -> R), (forall (d : V), Loaded d (k d)) -> Start (read64 s (lit 0x8) k))
+    (split : forall (d : V) (a b : R), (Same d (lit 0x0) -> Loaded d a) ->
+      ((Same d (lit 0x0) -> forall (Q : Prop), Q) -> Loaded d b) -> Loaded d (eq d (lit 0x0) a b))
+    (none : forall (d : V), Same d (lit 0x0) -> Loaded d (ret (lit 0x0)))
+    (fence : forall (d : V) (r : R), (Same d (lit 0x0) -> forall (Q : Prop), Q) ->
+      Fenced d r -> Loaded d (write64 s (lit 0x0) (lit 0x2) r))
+    (forget : forall (d : V) (r : R), Forgot d r -> Fenced d (write64 s (lit 0x8) (lit 0x0) r))
+    (drop : forall (d : V) (k : V -> R), (forall (rc : V), Closed (k rc)) ->
+      Forgot d (runSys d (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3) k))
+    (done : Closed (ret (lit 0x0))),
+  Start (Plan_volClose V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 runSys s)
+
+theorem VaultCloseChecked : VaultClosing := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (runSys : V -> V -> V -> V -> V -> (V -> R) -> R) (s : V)
+    (Start : R -> Prop) (Loaded Fenced Forgot : V -> R -> Prop) (Same : V -> V -> Prop) (Closed : R -> Prop)
+    (load : forall (k : V -> R), (forall (d : V), Loaded d (k d)) -> Start (read64 s (lit 0x8) k))
+    (split : forall (d : V) (a b : R), (Same d (lit 0x0) -> Loaded d a) ->
+      ((Same d (lit 0x0) -> forall (Q : Prop), Q) -> Loaded d b) -> Loaded d (eq d (lit 0x0) a b))
+    (none : forall (d : V), Same d (lit 0x0) -> Loaded d (ret (lit 0x0)))
+    (fence : forall (d : V) (r : R), (Same d (lit 0x0) -> forall (Q : Prop), Q) ->
+      Fenced d r -> Loaded d (write64 s (lit 0x0) (lit 0x2) r))
+    (forget : forall (d : V) (r : R), Forgot d r -> Fenced d (write64 s (lit 0x8) (lit 0x0) r))
+    (drop : forall (d : V) (k : V -> R), (forall (rc : V), Closed (k rc)) ->
+      Forgot d (runSys d (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3) k))
+    (done : Closed (ret (lit 0x0))) =>
+  let z := lit 0x0;
+  let last := fun (d : V) => runSys d z z z (lit 0x3) (fun (rc : V) => ret z);
+  let clear := fun (d : V) => write64 s (lit 0x8) z (last d);
+  let shut := fun (d : V) => write64 s z (lit 0x2) (clear d);
+  load (fun (d : V) => eq d z (ret z) (shut d)) (fun (d : V) =>
+    split d (ret z) (shut d) (none d) (fun (some : Same d z -> forall (Q : Prop), Q) =>
+      fence d (clear d) some (forget d (last d) (drop d (fun (rc : V) => ret z) (fun (rc : V) => done)))))

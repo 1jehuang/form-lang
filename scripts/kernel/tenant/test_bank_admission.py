@@ -163,6 +163,14 @@ class Admission(unittest.TestCase):
              'select (lit 0x18)', 'select (lit 0x10)', 'bankFixedDispatch'),
             ('BankTurn', 'call bankReset cpu code', 'call bankReset run code', 'BankTurnFlow',
              'let clean := reset cpu code', 'let clean := reset run code', 'bankGuardedExchange'),
+            ('BankTurn', 'call bankVolumeClose owner', 'call bankVolumeClose 1', 'BankTurnFlow',
+             '(release owner (fun', '(release one (fun', 'bankRetireOwnBit'),
+            # Swap both records. Dropping one would fail the flow's inputs first.
+            ('BankVolume', 's = addr bankVolumeB\ngoto close\nfirst:\ns = addr bankVolumeA\nclose:',
+             's = addr bankVolumeA\ngoto close\nfirst:\ns = addr bankVolumeB\nclose:', 'BankVolumeFlow',
+             '(volClose bankVolumeA (fun (rc : V) => ret rc))\n    (eq owner (lit 0x1) (volClose bankVolumeB',
+             '(volClose bankVolumeB (fun (rc : V) => ret rc))\n    (eq owner (lit 0x1) (volClose bankVolumeA',
+             'bankVolumeRelease'),
             ('Monitor', 't = call bankMatch\nif t != 1', 't = call bankMatch\nif t != 0', 'LaunchCutVmFlow',
              'eq ok one second bad', 'eq ok (lit 0x0) second bad', 'lcLayoutChecked'),
         ]
