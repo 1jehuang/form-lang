@@ -139,8 +139,17 @@ These theorems have premises that the build does not discharge:
   `Plan_portClose`, return the same way in both runs and keep the relation. It
   assumes that both runs agree on the input handle's phase and on the host's
   close result, that the relation survives the handle and fault stores, and
-  that the pump keeps it. No turn theorem uses it yet. `bankTurnState` still
-  takes the finish step as a premise, because both proofs together exceed the
+  that the pump keeps it.
+* `bankPumpPair` proves the pump premise for the actual plans: `Plan_portPump`
+  over `Plan_portCycle`, `Plan_portFlush`, `Plan_portFinish` and
+  `Plan_portClose`. `bankEndPumpPair` uses it, so the finish step no longer
+  assumes anything about the pump. Both assume that the runs agree on each
+  account's phase and fault words, on each output queue's phase, start and
+  length, and on the host's result for every write and close, and that the
+  relation survives the queue and account stores. The host's write result is
+  an assumption about the outside world: a reader that stalls in only one run
+  breaks it. No turn theorem uses either proof yet. `bankTurnState` still
+  takes the finish step as a premise, because the proofs together exceed the
   parser's action limit.
 * The guest supervisor, host kernel, CPU, assembler and linker are trusted.
 

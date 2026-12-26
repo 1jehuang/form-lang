@@ -1,0 +1,284 @@
+import BankEndState
+
+# One queue flush, as the actual plan runs it.
+def bpFlush (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (q fd : V) : TAction V S :=
+  Plan_portFlush V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (fun (d x y z n : V) => tThen V S (sys d x y z n)) q fd
+
+# What one flush needs. The host's write result is compared and stored, so both
+# runs must get the same one.
+def BPKeeps (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (pre : S -> S -> Prop) (q fd : V) : Prop :=
+  forall (Z : Prop), (BSRead V S pre (get64 q (lit 0x10)) -> BSRead V S pre (get64 q (lit 0x0)) -> BSRead V S pre (get64 q (lit 0x8)) ->
+    (forall (h n : V), BSRead V S pre (sys fd (plus (plus q (lit 0x18)) h) n (lit 0x0) (lit 0x1))) ->
+    (forall (v : V), BSSilent V S pre pre (put64 q (lit 0x8) v)) -> (forall (v : V), BSSilent V S pre pre (put64 q (lit 0x10) v)) -> Z) -> Z
+
+theorem bpEither (V S : Type1) (br : TBranch V S) (rel : V -> V -> Prop) (split : BSTest V S rel br)
+    (pre : S -> S -> Prop) (x n : V) (yes no : TAction V S)
+    (left : BSRead V S pre yes) (right : BSRead V S pre no) : BSRead V S pre (br x n yes no) :=
+  btPick V S br rel split pre x n yes no (fun (h : rel x n) => left) (fun (h : PortNot (rel x n)) => right)
+
+def bpOk (V S : Type1) (lit : W64 -> V) : TAction V S := tPure V S (lit 0x1)
+def bpBad (V S : Type1) (lit : W64 -> V) : TAction V S := tPure V S (lit 0x0)
+def bpLess (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V) (put64 : V -> V -> V -> TAction V S) (q used rc : V) : TAction V S :=
+  bsPut V S put64 q (lit 0x10) (sat used rc) (bpOk V S lit)
+def bpMove (V S : Type1) (lit : W64 -> V) (plus sat band : V -> V -> V) (put64 : V -> V -> V -> TAction V S) (q used head rc : V) : TAction V S :=
+  bsPut V S put64 q (lit 0x8) (band (plus head rc) (lit 0x3fffff)) (bpLess V S lit sat put64 q used rc)
+def bpOver (V S : Type1) (lit : W64 -> V) (lt : TBranch V S) (plus sat band : V -> V -> V) (put64 : V -> V -> V -> TAction V S) (q used head n rc : V) : TAction V S :=
+  lt n rc (bpBad V S lit) (bpMove V S lit plus sat band put64 q used head rc)
+def bpNone (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat band : V -> V -> V) (put64 : V -> V -> V -> TAction V S) (q used head n rc : V) : TAction V S :=
+  eq rc (lit 0x0) (bpBad V S lit) (bpOver V S lit lt plus sat band put64 q used head n rc)
+def bpStop (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat band : V -> V -> V) (put64 : V -> V -> V -> TAction V S) (q used head n rc : V) : TAction V S :=
+  eq rc (lit 0xfffffffffffffffc) (bpOk V S lit) (bpNone V S lit eq lt plus sat band put64 q used head n rc)
+def bpResult (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat band : V -> V -> V) (put64 : V -> V -> V -> TAction V S) (q used head n rc : V) : TAction V S :=
+  eq rc (lit 0xfffffffffffffff5) (bpOk V S lit) (bpStop V S lit eq lt plus sat band put64 q used head n rc)
+def bpSend (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat band : V -> V -> V) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (q fd used head n : V) : TAction V S :=
+  tThen V S (sys fd (plus (plus q (lit 0x18)) head) n (lit 0x0) (lit 0x1)) (bpResult V S lit eq lt plus sat band put64 q used head n)
+def bpRoom (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat band : V -> V -> V) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (q fd used head : V) : TAction V S :=
+  lt (sat (lit 0x400000) head) used (bpSend V S lit eq lt plus sat band put64 sys q fd used head (sat (lit 0x400000) head)) (bpSend V S lit eq lt plus sat band put64 sys q fd used head used)
+def bpSlice (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat band : V -> V -> V) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (q fd used head : V) : TAction V S :=
+  lt head (lit 0x400000) (bpRoom V S lit eq lt plus sat band put64 sys q fd used head) (bpBad V S lit)
+def bpHead (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat band : V -> V -> V) (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (q fd used : V) : TAction V S :=
+  tThen V S (get64 q (lit 0x8)) (bpSlice V S lit eq lt plus sat band put64 sys q fd used)
+def bpPhase (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat band : V -> V -> V) (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (q fd used p : V) : TAction V S :=
+  eq p (lit 0x1) (bpHead V S lit eq lt plus sat band get64 put64 sys q fd used) (bpBad V S lit)
+def bpLive (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat band : V -> V -> V) (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (q fd used : V) : TAction V S :=
+  tThen V S (get64 q (lit 0x0)) (bpPhase V S lit eq lt plus sat band get64 put64 sys q fd used)
+def bpFull (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat band : V -> V -> V) (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (q fd used : V) : TAction V S :=
+  lt (lit 0x400000) used (bpBad V S lit) (bpLive V S lit eq lt plus sat band get64 put64 sys q fd used)
+def bpUsed (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat band : V -> V -> V) (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (q fd used : V) : TAction V S :=
+  eq used (lit 0x0) (bpOk V S lit) (bpFull V S lit eq lt plus sat band get64 put64 sys q fd used)
+
+theorem bpResultPair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat band : V -> V -> V) (put64 : V -> V -> V -> TAction V S)
+    (same below : V -> V -> Prop) (split : BSTest V S same eq) (order : BSTest V S below lt) (pre : S -> S -> Prop) (q used head n rc : V)
+    (move : forall (v : V), BSSilent V S pre pre (put64 q (lit 0x8) v)) (less : forall (v : V), BSSilent V S pre pre (put64 q (lit 0x10) v)) :
+    BSRead V S pre (bpResult V S lit eq lt plus sat band put64 q used head n rc) :=
+  bpEither V S eq same split pre rc (lit 0xfffffffffffffff5) (bpOk V S lit) (bpStop V S lit eq lt plus sat band put64 q used head n rc) (btSame V S pre (lit 0x1))
+    (bpEither V S eq same split pre rc (lit 0xfffffffffffffffc) (bpOk V S lit) (bpNone V S lit eq lt plus sat band put64 q used head n rc) (btSame V S pre (lit 0x1))
+      (bpEither V S eq same split pre rc (lit 0x0) (bpBad V S lit) (bpOver V S lit lt plus sat band put64 q used head n rc) (btSame V S pre (lit 0x0))
+        (bpEither V S lt below order pre n rc (bpBad V S lit) (bpMove V S lit plus sat band put64 q used head rc) (btSame V S pre (lit 0x0))
+          (bsIgnore V S pre pre (fun (v : V) => pre) (put64 q (lit 0x8) (band (plus head rc) (lit 0x3fffff))) (move (band (plus head rc) (lit 0x3fffff))) (bpLess V S lit sat put64 q used rc)
+            (bsIgnore V S pre pre (fun (v : V) => pre) (put64 q (lit 0x10) (sat used rc)) (less (sat used rc)) (bpOk V S lit) (btSame V S pre (lit 0x1)))))))
+
+theorem bankFlushPair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : TLoad V S) (get64 : V -> V -> TAction V S) (put8 put16 put32 : TStore V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (same below : V -> V -> Prop) (split : BSTest V S same eq) (order : BSTest V S below lt) (pre : S -> S -> Prop) (q fd : V)
+    (keeps : BPKeeps V S lit plus get64 put64 sys pre q fd) :
+    BSRead V S pre (bpFlush V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys q fd) :=
+  keeps (BSRead V S pre (tThen V S (get64 q (lit 0x10)) (bpUsed V S lit eq lt plus sat band get64 put64 sys q fd)))
+    (fun (len : BSRead V S pre (get64 q (lit 0x10))) (phase : BSRead V S pre (get64 q (lit 0x0))) (start : BSRead V S pre (get64 q (lit 0x8)))
+      (send : forall (h n : V), BSRead V S pre (sys fd (plus (plus q (lit 0x18)) h) n (lit 0x0) (lit 0x1)))
+      (move : forall (v : V), BSSilent V S pre pre (put64 q (lit 0x8) v)) (less : forall (v : V), BSSilent V S pre pre (put64 q (lit 0x10) v)) =>
+      bsLoad V S pre (fun (v : V) => pre) (get64 q (lit 0x10)) len (bpUsed V S lit eq lt plus sat band get64 put64 sys q fd) (fun (used : V) =>
+        bpEither V S eq same split pre used (lit 0x0) (bpOk V S lit) (bpFull V S lit eq lt plus sat band get64 put64 sys q fd used) (btSame V S pre (lit 0x1))
+          (bpEither V S lt below order pre (lit 0x400000) used (bpBad V S lit) (bpLive V S lit eq lt plus sat band get64 put64 sys q fd used) (btSame V S pre (lit 0x0))
+            (bsLoad V S pre (fun (v : V) => pre) (get64 q (lit 0x0)) phase (bpPhase V S lit eq lt plus sat band get64 put64 sys q fd used) (fun (p : V) =>
+              bpEither V S eq same split pre p (lit 0x1) (bpHead V S lit eq lt plus sat band get64 put64 sys q fd used) (bpBad V S lit)
+                (bsLoad V S pre (fun (v : V) => pre) (get64 q (lit 0x8)) start (bpSlice V S lit eq lt plus sat band put64 sys q fd used) (fun (h : V) =>
+                  bpEither V S lt below order pre h (lit 0x400000) (bpRoom V S lit eq lt plus sat band put64 sys q fd used h) (bpBad V S lit)
+                    (bpEither V S lt below order pre (sat (lit 0x400000) h) used (bpSend V S lit eq lt plus sat band put64 sys q fd used h (sat (lit 0x400000) h)) (bpSend V S lit eq lt plus sat band put64 sys q fd used h used)
+                      (bsLoad V S pre (fun (v : V) => pre) (sys fd (plus (plus q (lit 0x18)) h) (sat (lit 0x400000) h) (lit 0x0) (lit 0x1)) (send h (sat (lit 0x400000) h)) (bpResult V S lit eq lt plus sat band put64 q used h (sat (lit 0x400000) h))
+                        (fun (rc : V) => bpResultPair V S lit eq lt plus sat band put64 same below split order pre q used h (sat (lit 0x400000) h) rc move less))
+                      (bsLoad V S pre (fun (v : V) => pre) (sys fd (plus (plus q (lit 0x18)) h) used (lit 0x0) (lit 0x1)) (send h used) (bpResult V S lit eq lt plus sat band put64 q used h used)
+                        (fun (rc : V) => bpResultPair V S lit eq lt plus sat band put64 same below split order pre q used h used rc move less)))
+                    (btSame V S pre (lit 0x0))))
+                (btSame V S pre (lit 0x0)))))))
+
+# Closing a drained queue, the per-account cycle and the account selection.
+def bpFinish (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
+    (close : V -> V -> V -> TAction V S) (a q fd : V) : TAction V S :=
+  Plan_portFinish V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (fun (x h d : V) => tThen V S (close x h d)) a q fd
+
+def bpCycle (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
+    (flush : V -> V -> TAction V S) (finish close : V -> V -> V -> TAction V S) (a out err i o e : V) : TAction V S :=
+  Plan_portCycle V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (fun (q d : V) => tThen V S (flush q d)) (fun (x h d : V) => tThen V S (finish x h d)) (fun (x h d : V) => tThen V S (close x h d)) a out err i o e
+
+def bpPump (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
+    (cycle : V -> V -> V -> V -> V -> V -> TAction V S) (a b ao ae bo be owner : V) : TAction V S :=
+  Plan_portPump V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (fun (x y z i o e : V) => tThen V S (cycle x y z i o e)) a b ao ae bo be owner
+
+def bpAfter (V S : Type1) (act next : TAction V S) : TAction V S := tThen V S act (fun (ignored : V) => next)
+
+theorem bpAfterPair (V S : Type1) (pre : S -> S -> Prop) (act next : TAction V S)
+    (x : BSRead V S pre act) (y : BSRead V S pre next) : BSRead V S pre (bpAfter V S act next) :=
+  bsLoad V S pre (fun (v : V) => pre) act x (fun (ignored : V) => next) (fun (rc : V) => y)
+
+def bpEmpty (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (shut : TAction V S) (used : V) : TAction V S :=
+  eq used (lit 0x0) (bpAfter V S shut (bpOk V S lit)) (bpOk V S lit)
+
+theorem bankDrainPair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : TLoad V S) (get64 : V -> V -> TAction V S) (put8 put16 put32 : TStore V S) (put64 : V -> V -> V -> TAction V S)
+    (close : V -> V -> V -> TAction V S) (same : V -> V -> Prop) (split : BSTest V S same eq) (pre : S -> S -> Prop) (a q fd : V)
+    (len : BSRead V S pre (get64 q (lit 0x10))) (shut : BSRead V S pre (close a q fd)) :
+    BSRead V S pre (bpFinish V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) close a q fd) :=
+  bsLoad V S pre (fun (v : V) => pre) (get64 q (lit 0x10)) len (bpEmpty V S lit eq (close a q fd)) (fun (used : V) =>
+    bpEither V S eq same split pre used (lit 0x0) (bpAfter V S (close a q fd) (bpOk V S lit)) (bpOk V S lit)
+      (bpAfterPair V S pre (close a q fd) (bpOk V S lit) shut (btSame V S pre (lit 0x1))) (btSame V S pre (lit 0x1)))
+
+def bpShut (V S : Type1) (lit : W64 -> V) (ca co ce : TAction V S) : TAction V S :=
+  bpAfter V S ca (bpAfter V S co (bpAfter V S ce (bpOk V S lit)))
+def bpFail (V S : Type1) (lit : W64 -> V) (put64 : V -> V -> V -> TAction V S) (a : V) (ca co ce : TAction V S) : TAction V S :=
+  bsPut V S put64 a (lit 0x10) (lit 0x1) (bpShut V S lit ca co ce)
+def bpJudge (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (fail : TAction V S) (f : V) : TAction V S := eq f (lit 0x0) (bpOk V S lit) fail
+def bpDrain (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (get64 : V -> V -> TAction V S) (a : V) (fo fe fail : TAction V S) : TAction V S :=
+  bpAfter V S fo (bpAfter V S fe (tThen V S (get64 a (lit 0x10)) (bpJudge V S lit eq fail)))
+def bpBoth (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (band : V -> V -> V) (drain fail : TAction V S) (p x y : V) : TAction V S :=
+  eq (band x y) (lit 0x0) fail (eq p (lit 0x1) (bpOk V S lit) drain)
+def bpErr (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (band : V -> V -> V) (le drain fail : TAction V S) (p x : V) : TAction V S :=
+  tThen V S le (bpBoth V S lit eq band drain fail p x)
+def bpTurn (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (band : V -> V -> V) (lo le drain fail : TAction V S) (p : V) : TAction V S :=
+  tThen V S lo (bpErr V S lit eq band le drain fail p)
+def bpWell (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (band : V -> V -> V) (lo le drain fail : TAction V S) (p f : V) : TAction V S :=
+  eq f (lit 0x0) (bpTurn V S lit eq band lo le drain fail p) fail
+def bpOpen (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (band : V -> V -> V) (get64 : V -> V -> TAction V S) (a : V) (lo le drain fail : TAction V S) (p : V) : TAction V S :=
+  eq p (lit 0x0) (bpBad V S lit) (tThen V S (get64 a (lit 0x10)) (bpWell V S lit eq band lo le drain fail p))
+
+theorem bpFailPair (V S : Type1) (lit : W64 -> V) (put64 : V -> V -> V -> TAction V S) (pre : S -> S -> Prop) (a : V) (ca co ce : TAction V S)
+    (mark : BSSilent V S pre pre (put64 a (lit 0x10) (lit 0x1))) (x : BSRead V S pre ca) (y : BSRead V S pre co) (z : BSRead V S pre ce) :
+    BSRead V S pre (bpFail V S lit put64 a ca co ce) :=
+  bsIgnore V S pre pre (fun (v : V) => pre) (put64 a (lit 0x10) (lit 0x1)) mark (bpShut V S lit ca co ce)
+    (bpAfterPair V S pre ca (bpAfter V S co (bpAfter V S ce (bpOk V S lit))) x
+      (bpAfterPair V S pre co (bpAfter V S ce (bpOk V S lit)) y (bpAfterPair V S pre ce (bpOk V S lit) z (btSame V S pre (lit 0x1)))))
+
+theorem bpDrainPair (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (get64 : V -> V -> TAction V S) (same : V -> V -> Prop) (split : BSTest V S same eq) (pre : S -> S -> Prop) (a : V) (fo fe fail : TAction V S)
+    (fault : BSRead V S pre (get64 a (lit 0x10))) (x : BSRead V S pre fo) (y : BSRead V S pre fe) (z : BSRead V S pre fail) :
+    BSRead V S pre (bpDrain V S lit eq get64 a fo fe fail) :=
+  bpAfterPair V S pre fo (bpAfter V S fe (tThen V S (get64 a (lit 0x10)) (bpJudge V S lit eq fail))) x
+    (bpAfterPair V S pre fe (tThen V S (get64 a (lit 0x10)) (bpJudge V S lit eq fail)) y
+      (bsLoad V S pre (fun (v : V) => pre) (get64 a (lit 0x10)) fault (bpJudge V S lit eq fail) (fun (f : V) =>
+        bpEither V S eq same split pre f (lit 0x0) (bpOk V S lit) fail (btSame V S pre (lit 0x1)) z)))
+
+theorem bpOpenPair (V S : Type1) (lit : W64 -> V) (eq : TBranch V S) (band : V -> V -> V) (get64 : V -> V -> TAction V S) (same : V -> V -> Prop) (split : BSTest V S same eq) (pre : S -> S -> Prop) (a : V) (lo le drain fail : TAction V S)
+    (phase : BSRead V S pre (get64 a (lit 0x0))) (fault : BSRead V S pre (get64 a (lit 0x10)))
+    (x : BSRead V S pre lo) (y : BSRead V S pre le) (d : BSRead V S pre drain) (z : BSRead V S pre fail) :
+    BSRead V S pre (tThen V S (get64 a (lit 0x0)) (bpOpen V S lit eq band get64 a lo le drain fail)) :=
+  bsLoad V S pre (fun (v : V) => pre) (get64 a (lit 0x0)) phase (bpOpen V S lit eq band get64 a lo le drain fail) (fun (p : V) =>
+    bpEither V S eq same split pre p (lit 0x0) (bpBad V S lit) (tThen V S (get64 a (lit 0x10)) (bpWell V S lit eq band lo le drain fail p)) (btSame V S pre (lit 0x0))
+      (bsLoad V S pre (fun (v : V) => pre) (get64 a (lit 0x10)) fault (bpWell V S lit eq band lo le drain fail p) (fun (f : V) =>
+        bpEither V S eq same split pre f (lit 0x0) (bpTurn V S lit eq band lo le drain fail p) fail
+          (bsLoad V S pre (fun (v : V) => pre) lo x (bpErr V S lit eq band le drain fail p) (fun (l : V) =>
+            bsLoad V S pre (fun (v : V) => pre) le y (bpBoth V S lit eq band drain fail p l) (fun (r : V) =>
+              bpEither V S eq same split pre (band l r) (lit 0x0) fail (eq p (lit 0x1) (bpOk V S lit) drain) z
+                (bpEither V S eq same split pre p (lit 0x1) (bpOk V S lit) drain (btSame V S pre (lit 0x1)) d)))) z)))
+
+theorem bankCyclePair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : TLoad V S) (get64 : V -> V -> TAction V S) (put8 put16 put32 : TStore V S) (put64 : V -> V -> V -> TAction V S)
+    (flush : V -> V -> TAction V S) (finish close : V -> V -> V -> TAction V S) (same : V -> V -> Prop) (split : BSTest V S same eq) (pre : S -> S -> Prop) (a out err i o e : V)
+    (phase : BSRead V S pre (get64 a (lit 0x0))) (fault : BSRead V S pre (get64 a (lit 0x10))) (mark : BSSilent V S pre pre (put64 a (lit 0x10) (lit 0x1)))
+    (lo : BSRead V S pre (flush out o)) (le : BSRead V S pre (flush err e)) (fo : BSRead V S pre (finish a out o)) (fe : BSRead V S pre (finish a err e))
+    (ca : BSRead V S pre (close a a i)) (co : BSRead V S pre (close a out o)) (ce : BSRead V S pre (close a err e)) :
+    BSRead V S pre (bpCycle V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) flush finish close a out err i o e) :=
+  bpOpenPair V S lit eq band get64 same split pre a (flush out o) (flush err e)
+    (bpDrain V S lit eq get64 a (finish a out o) (finish a err e) (bpFail V S lit put64 a (close a a i) (close a out o) (close a err e)))
+    (bpFail V S lit put64 a (close a a i) (close a out o) (close a err e)) phase fault lo le
+    (bpDrainPair V S lit eq get64 same split pre a (finish a out o) (finish a err e) (bpFail V S lit put64 a (close a a i) (close a out o) (close a err e)) fault fo fe
+      (bpFailPair V S lit put64 pre a (close a a i) (close a out o) (close a err e) mark ca co ce))
+    (bpFailPair V S lit put64 pre a (close a a i) (close a out o) (close a err e) mark ca co ce)
+
+# One account: its close, flush and finish steps are the actual plans.
+def bpAccount (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (a out err i o e : V) : TAction V S :=
+  bpCycle V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (bpFlush V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys)
+    (bpFinish V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 (beClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys))
+    (beClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys) a out err i o e
+
+def BPAccount (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (pre : S -> S -> Prop) (a out err i o e : V) : Prop :=
+  forall (Z : Prop), (BSRead V S pre (get64 a (lit 0x10)) -> BEKeeps V S lit get64 put64 sys pre a a i ->
+    BEKeeps V S lit get64 put64 sys pre a out o -> BEKeeps V S lit get64 put64 sys pre a err e ->
+    BPKeeps V S lit plus get64 put64 sys pre out o -> BPKeeps V S lit plus get64 put64 sys pre err e -> Z) -> Z
+
+theorem bpLen (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (pre : S -> S -> Prop) (q fd : V)
+    (keeps : BPKeeps V S lit plus get64 put64 sys pre q fd) : BSRead V S pre (get64 q (lit 0x10)) :=
+  keeps (BSRead V S pre (get64 q (lit 0x10))) (fun (len : BSRead V S pre (get64 q (lit 0x10))) (phase : BSRead V S pre (get64 q (lit 0x0))) (start : BSRead V S pre (get64 q (lit 0x8)))
+    (send : forall (h n : V), BSRead V S pre (sys fd (plus (plus q (lit 0x18)) h) n (lit 0x0) (lit 0x1)))
+    (move : forall (v : V), BSSilent V S pre pre (put64 q (lit 0x8) v)) (less : forall (v : V), BSSilent V S pre pre (put64 q (lit 0x10) v)) => len)
+
+theorem bankAccountPair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : TLoad V S) (get64 : V -> V -> TAction V S) (put8 put16 put32 : TStore V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (same below : V -> V -> Prop) (split : BSTest V S same eq) (order : BSTest V S below lt) (pre : S -> S -> Prop) (a out err i o e : V)
+    (keeps : BPAccount V S lit plus get64 put64 sys pre a out err i o e) :
+    BSRead V S pre (bpAccount V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys a out err i o e) :=
+  keeps (BSRead V S pre (bpAccount V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys a out err i o e))
+    (fun (fault : BSRead V S pre (get64 a (lit 0x10))) (ka : BEKeeps V S lit get64 put64 sys pre a a i)
+      (ko : BEKeeps V S lit get64 put64 sys pre a out o) (ke : BEKeeps V S lit get64 put64 sys pre a err e)
+      (qo : BPKeeps V S lit plus get64 put64 sys pre out o) (qe : BPKeeps V S lit plus get64 put64 sys pre err e) =>
+      bankCyclePair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+        (bpFlush V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys)
+        (bpFinish V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) (beClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys))
+        (beClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys) same split pre a out err i o e
+        (ka (BSRead V S pre (get64 a (lit 0x0))) (fun (p : BSRead V S pre (get64 a (lit 0x0))) (m : BSSilent V S pre pre (put64 a (lit 0x0) (lit 0x2))) (s : BSRead V S pre (sys i (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3))) (f : BSSilent V S pre pre (put64 a (lit 0x10) (lit 0x1))) => p))
+        fault
+        (ka (BSSilent V S pre pre (put64 a (lit 0x10) (lit 0x1))) (fun (p : BSRead V S pre (get64 a (lit 0x0))) (m : BSSilent V S pre pre (put64 a (lit 0x0) (lit 0x2))) (s : BSRead V S pre (sys i (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3))) (f : BSSilent V S pre pre (put64 a (lit 0x10) (lit 0x1))) => f))
+        (bankFlushPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys same below split order pre out o qo)
+        (bankFlushPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys same below split order pre err e qe)
+        (bankDrainPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 (beClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys) same split pre a out o (bpLen V S lit plus get64 put64 sys pre out o qo) (bankInputPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys same split pre a out o ko))
+        (bankDrainPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 (beClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys) same split pre a err e (bpLen V S lit plus get64 put64 sys pre err e qe) (bankInputPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys same split pre a err e ke))
+        (bankInputPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys same split pre a a i ka)
+        (bankInputPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys same split pre a out o ko)
+        (bankInputPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys same split pre a err e ke))
+
+theorem bankPumpPair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : TLoad V S) (get64 : V -> V -> TAction V S) (put8 put16 put32 : TStore V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (same below : V -> V -> Prop) (split : BSTest V S same eq) (order : BSTest V S below lt) (pre : S -> S -> Prop) (a b ao ae bo be owner : V)
+    (first : same owner (lit 0x0) -> BPAccount V S lit plus get64 put64 sys pre a ao ae (lit 0x0) (lit 0x1) (lit 0x5))
+    (second : same owner (lit 0x1) -> BPAccount V S lit plus get64 put64 sys pre b bo be (lit 0x3) (lit 0x4) (lit 0x6)) :
+    BSRead V S pre (bpPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) (bpAccount V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys) a b ao ae bo be owner) :=
+  btPick V S eq same split pre owner (lit 0x0) (btGo V S (bpAccount V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys a ao ae (lit 0x0) (lit 0x1) (lit 0x5)))
+    (eq owner (lit 0x1) (btGo V S (bpAccount V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys b bo be (lit 0x3) (lit 0x4) (lit 0x6))) (tPure V S (lit 0x0)))
+    (fun (h : same owner (lit 0x0)) => btThen V S pre (bpAccount V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys a ao ae (lit 0x0) (lit 0x1) (lit 0x5))
+      (bankAccountPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys same below split order pre a ao ae (lit 0x0) (lit 0x1) (lit 0x5) (first h)))
+    (fun (h : PortNot (same owner (lit 0x0))) => btPick V S eq same split pre owner (lit 0x1) (btGo V S (bpAccount V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys b bo be (lit 0x3) (lit 0x4) (lit 0x6))) (tPure V S (lit 0x0))
+      (fun (g : same owner (lit 0x1)) => btThen V S pre (bpAccount V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys b bo be (lit 0x3) (lit 0x4) (lit 0x6))
+        (bankAccountPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys same below split order pre b bo be (lit 0x3) (lit 0x4) (lit 0x6) (second g)))
+      (fun (g : PortNot (same owner (lit 0x1))) => btSame V S pre (lit 0x0)))
+
+theorem bpInput (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (pre : S -> S -> Prop) (a out err i o e : V)
+    (keeps : BPAccount V S lit plus get64 put64 sys pre a out err i o e) : BEKeeps V S lit get64 put64 sys pre a a i :=
+  keeps (BEKeeps V S lit get64 put64 sys pre a a i) (fun (fault : BSRead V S pre (get64 a (lit 0x10))) (ka : BEKeeps V S lit get64 put64 sys pre a a i) (ko : BEKeeps V S lit get64 put64 sys pre a out o) (ke : BEKeeps V S lit get64 put64 sys pre a err e)
+    (qo : BPKeeps V S lit plus get64 put64 sys pre out o) (qe : BPKeeps V S lit plus get64 put64 sys pre err e) => ka)
+
+# The finish step over the actual pump: no premise about the pump is left.
+theorem bankEndPumpPair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : TLoad V S) (get64 : V -> V -> TAction V S) (put8 put16 put32 : TStore V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (same below : V -> V -> Prop) (split : BSTest V S same eq) (order : BSTest V S below lt) (pre : S -> S -> Prop) (a b ao ae bo be owner : V)
+    (first : BPAccount V S lit plus get64 put64 sys pre a ao ae (lit 0x0) (lit 0x1) (lit 0x5))
+    (second : BPAccount V S lit plus get64 put64 sys pre b bo be (lit 0x3) (lit 0x4) (lit 0x6)) :
+    BSRead V S pre (beEnd V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys (bpPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) (bpAccount V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys) a b ao ae bo be) a b owner) :=
+  let pump := fun (o : V) => bankPumpPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys same below split order pre a b ao ae bo be o
+    (fun (h : same o (lit 0x0)) => first) (fun (h : same o (lit 0x1)) => second);
+  bankEndPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys (bpPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) (bpAccount V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 (bsGet V S get64) put8 put16 put32 (bsPut V S put64) sys) a b ao ae bo be) same split pre a b owner
+    (fun (h : same owner (lit 0x0)) => bpInput V S lit plus get64 put64 sys pre a ao ae (lit 0x0) (lit 0x1) (lit 0x5) first)
+    (fun (h : same owner (lit 0x1)) => bpInput V S lit plus get64 put64 sys pre b bo be (lit 0x3) (lit 0x4) (lit 0x6) second)
+    (fun (h : same owner (lit 0x0)) => pump (lit 0x0)) (fun (h : same owner (lit 0x1)) => pump (lit 0x1))

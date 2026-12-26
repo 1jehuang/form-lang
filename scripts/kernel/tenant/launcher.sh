@@ -77,6 +77,7 @@ prove BankServiceFlat bxFlat
 prove BankBurstState bankBurstState
 prove BankTurnState BZOffsets bvRelease bankClosePair bankReleasePair bankRecordKeeps btStatus bankInfoPair bankStatusPair bankPublicWords bzTurn bankTurnState
 prove BankEndState beClose beEnd bankInputPair beSelectPair bankEndPair
+prove BankPumpState bpFlush bpFinish bpCycle bpPump bankFlushPair bankDrainPair bankCyclePair bankAccountPair bankPumpPair bankEndPumpPair
 prove BankLive blFrozenStep blNoRestore blInduct bankLiveRuns bankLiveSuffix
 prove BankLiveReset bankLiveReset
 prove BankNeutral bnPost bnNoCarry
