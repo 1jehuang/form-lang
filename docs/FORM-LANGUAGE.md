@@ -526,8 +526,9 @@ explicit and implicit profile loading check the full profile before use.
 The combined [kernel profile](../scripts/kernel/Architecture.form) spans
 114 modules. [Entry](../scripts/kernel/Entry.form) isolates 25 raw interfaces.
 Of its 999 ordinary procedures, 989 have flow plans with 684 cuts in total,
-and ten have result equations. The [required witnesses](RESIDENT.md#what-the-builder-requires)
-also include 860 named laws. The
+and ten have result equations. Every module must also carry a named law.
+See [the guest witness inventory](RESIDENT.md#what-the-builder-requires)
+for the current counts and the command to reproduce them. The
 [host launcher](../scripts/kernel/tenant/BanksProfile.form) and
 [FIP group](../scripts/kernel/fip/FipProfile.form) use separate profiles;
 the guest profile does not grant them access to guest internals.

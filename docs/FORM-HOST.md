@@ -98,14 +98,16 @@ not a general guarantee about emitted code or external assemblers.
 
 [Architecture checks](FORM-LANGUAGE.md#checking-a-system-against-an-architecture)
 run automatically on `system implements Model` for `--check`, `--proof-frame`,
-`--cost`, `--model`, `--assembly` and `--assembly-set`. A builder can also require a strict profile, its SHA-256
-(`pin`) and the full ordered module list:
-`./form --check --architecture "2:$pin A B" A.form`. Even without an explicit pin, v2 checks every listed module,
-including unqueried siblings. The explicit pin also guards against changing
-the profile itself. A missing marker, stale import or downgrade to a partial v1 profile
-now stops the build. The [kernel builder](RESIDENT.md#what-the-builder-requires)
-requires this on every assembly input. The [kit example](FORM-KIT.md#require-an-architecture-check)
-shows how a changed load fails even when both hashes are updated.
+`--cost`, `--model`, `--assembly` and `--assembly-set`. Version 2 checks every
+listed module, including unqueried siblings. A builder can also require the
+profile digest (`pin`) and exact module order. For an ordinary v2 profile use
+`./form --check --architecture "2:$pin A B" A.form`. With a `contract` footer
+use `./form --check --architecture "2:$pin:$key A B" A.form` instead.
+The [kernel builder](RESIDENT.md#what-the-builder-requires) requires both
+digests: updating source hashes cannot approve a new specification. A missing
+marker, stale import or downgrade to v1 stops the build. The
+[kit example](FORM-KIT.md#require-an-architecture-check) shows how a changed
+load fails even after its source and profile hashes are updated.
 
 For development, append `--unverified` to allow unlinked input for one
 invocation. This also opts out of the RV64 translation check below.

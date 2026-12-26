@@ -239,7 +239,11 @@ without KVM or QEMU:
 ```
 
 The tests change private source copies, then refresh the test hashes while
-keeping the builder's v2 requirement and module order. For example, changing
+keeping the builder's v2 requirement, approved contract and module order.
+In `test_architecture_contract_drift` the implementation, flow and law all
+change the page-table alignment from 4 KiB to 8 KiB. The new proof checks
+against the new policy, but Form rejects the changed contract and preserves
+the old proof frame. For comparison, changing
 the thread ID load from offset 8 to 16 must fail `ArchFlow_taskTid`. A wrong
 page publication specification with a reflexive proof about the implementation
 must fail `ArchResult_pgPublish` without replacing good assembly or proof bytes.
