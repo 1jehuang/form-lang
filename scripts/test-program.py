@@ -204,7 +204,13 @@ def programs(work, compiler):
 
 
 def results(work, compiler):
-    copy_deps(work, 'ProgramResult')
+    copy_deps(work, 'Offset24')
+    rgb = work / 'Offset24.form'
+    mode = ['--object', 'rgb24', '--return', '4']
+    run(work, compiler, rgb, mode, 'rgbCorrect')
+    rgb.write_text(replace(rgb.read_text(), 'P 4 1 3', 'P 4 1 2'))
+    run(work, compiler, rgb, mode, reject='declaration rgbCorrect failed type checking')
+
     source = work / 'Subject.form'
     original = (LIB / 'ResultSum.form').read_text()
     source.write_text(original)
