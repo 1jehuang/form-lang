@@ -84,6 +84,70 @@ def bdDrain (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
   fun (s : S) (P : V -> S -> Prop) => forall (Z : Prop),
     (forall (k : V -> TAction V S), BDUnroll V S step k -> start k s P -> Z) -> Z
 
+# The lemmas below take the later actions as variables, so each plan term is
+# written once instead of being copied through every earlier step.
+def bdPeer (V S : Type1) (eq : TBranch V S) (plus bor : V -> V -> V) (z one two b f : V) : TAction V S :=
+  eq b z (tPure V S (plus f one)) (tPure V S (plus (bor f two) one))
+
+def bdLast (V S : Type1) (eq : TBranch V S) (plus bor : V -> V -> V) (z one two a b f : V) : TAction V S :=
+  eq a z (bdPeer V S eq plus bor z one two b f) (bdPeer V S eq plus bor z one two b (bor f one))
+
+theorem bdLastPair (V S : Type1) (eq : TBranch V S) (plus bor : V -> V -> V) (z one two : V)
+    (same : V -> V -> Prop) (here : S -> S -> Prop) (post : V -> S -> S -> Prop) (mask : V -> Prop)
+    (split : BSTest V S same eq)
+    (setA : forall (f : V), mask f -> mask (bor f one)) (setB : forall (f : V), mask f -> mask (bor f two))
+    (out : forall (f : V), mask f -> BSRun V S here post (tPure V S (plus f one)))
+    (a b f : V) (m : mask f) : BSRun V S here post (bdLast V S eq plus bor z one two a b f) :=
+  let peerOk := fun (f : V) (m : mask f) => bsBranch V S same eq split here post b z
+    (tPure V S (plus f one)) (tPure V S (plus (bor f two) one)) (tPure V S (plus f one)) (tPure V S (plus (bor f two) one))
+    (fun (yes : same b z) => out f m) (fun (no : PortNot (same b z)) => out (bor f two) (setB f m));
+  bsBranch V S same eq split here post a z
+    (bdPeer V S eq plus bor z one two b f) (bdPeer V S eq plus bor z one two b (bor f one))
+    (bdPeer V S eq plus bor z one two b f) (bdPeer V S eq plus bor z one two b (bor f one))
+    (fun (yes : same a z) => peerOk f m) (fun (no : PortNot (same a z)) => peerOk (bor f one) (setA f m))
+
+def bdSlept (V S : Type1) (eq : TBranch V S) (z intr : V) (go stop : TAction V S) (rc : V) : TAction V S :=
+  eq rc z go (eq rc intr go stop)
+
+theorem bdSleptPair (V S : Type1) (eq : TBranch V S) (z intr : V) (go gone stop : TAction V S)
+    (same : V -> V -> Prop) (here : S -> S -> Prop) (post : V -> S -> S -> Prop) (split : BSTest V S same eq)
+    (safe : BSPair V S here post go gone) (bad : BSRun V S here post stop) (rc : V) :
+    BSPair V S here post (bdSlept V S eq z intr go stop rc) (bdSlept V S eq z intr gone stop rc) :=
+  bsBranch V S same eq split here post rc z go (eq rc intr go stop) gone (eq rc intr gone stop)
+    (fun (yes : same rc z) => safe)
+    (fun (no : PortNot (same rc z)) => bsBranch V S same eq split here post rc intr go stop gone stop
+      (fun (yes : same rc intr) => safe) (fun (no : PortNot (same rc intr)) => bad))
+
+def bdCheck (V S : Type1) (eq : TBranch V S) (z one n : V) (wait : TAction V S) (done : V -> V -> TAction V S) (a b : V) : TAction V S :=
+  eq n z (done a b) (eq a one wait (eq b one wait (done a b)))
+
+theorem bdCheckPair (V S : Type1) (eq : TBranch V S) (z one n : V) (wait rest : TAction V S) (done : V -> V -> TAction V S)
+    (same : V -> V -> Prop) (here : S -> S -> Prop) (post : V -> S -> S -> Prop) (split : BSTest V S same eq)
+    (safe : BSPair V S here post wait rest) (last : forall (a b : V), BSRun V S here post (done a b)) (a b : V) :
+    BSPair V S here post (bdCheck V S eq z one n wait done a b) (bdCheck V S eq z one n rest done a b) :=
+  bsBranch V S same eq split here post n z (done a b) (eq a one wait (eq b one wait (done a b)))
+    (done a b) (eq a one rest (eq b one rest (done a b))) (fun (yes : same n z) => last a b)
+    (fun (no : PortNot (same n z)) => bsBranch V S same eq split here post a one
+      wait (eq b one wait (done a b)) rest (eq b one rest (done a b)) (fun (yes : same a one) => safe)
+      (fun (no : PortNot (same a one)) => bsBranch V S same eq split here post b one
+        wait (done a b) rest (done a b) (fun (yes : same b one) => safe) (fun (no : PortNot (same b one)) => last a b)))
+
+def bdRound (V S : Type1) (pumpA pumpB statA statB : TAction V S) (check : V -> V -> TAction V S) : TAction V S :=
+  tThen V S pumpA (fun (ignored : V) => tThen V S pumpB (fun (ignored : V) =>
+    tThen V S statA (fun (a : V) => tThen V S statB (check a))))
+
+theorem bdRoundPair (V S : Type1) (pumpA pumpB statA statB : TAction V S) (left right : V -> V -> TAction V S)
+    (here : S -> S -> Prop) (post : V -> S -> S -> Prop)
+    (safeA : BSSilent V S here here pumpA) (safeB : BSSilent V S here here pumpB)
+    (readA : BSRead V S here statA) (readB : BSRead V S here statB)
+    (safe : forall (a b : V), BSPair V S here post (left a b) (right a b)) :
+    BSPair V S here post (bdRound V S pumpA pumpB statA statB left) (bdRound V S pumpA pumpB statA statB right) :=
+  let first := fun (q : V -> V -> TAction V S) => tThen V S statA (fun (a : V) => tThen V S statB (q a));
+  bdIgnore V S here here post pumpA (tThen V S pumpB (fun (ignored : V) => first left)) (tThen V S pumpB (fun (ignored : V) => first right)) safeA
+    (bdIgnore V S here here post pumpB (first left) (first right) safeB
+      (bsThen V S here (fun (v : V) => here) post statA (fun (a : V) => tThen V S statB (left a)) (fun (a : V) => tThen V S statB (right a)) readA
+        (fun (a : V) => bsThen V S here (fun (v : V) => here) post statB (left a) (right a) readB (safe a))))
+
 # One poll iteration. If both suffixes are paired then so are both steps.
 theorem bdBack (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 : TLoad V S)
@@ -106,60 +170,29 @@ theorem bdBack (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
       get write8 write16 write32 put pump status sys state k)
         (bdStep V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
       get write8 write16 write32 put pump status sys state j) :=
-  let R := TAction V S;
-  let A := V -> R;
+  fun (n : V) =>
   let z := lit bsZero;
   let one := lit bsOne;
   let two := lit bsTwo;
-  let intr := lit bsIntr;
   let post := fun (rc : V) (s t : S) => BSAnd (own s t) (PortNot (same rc z));
-  let ret := tPure V S;
   let out := fun (rc : V) (ok : PortNot (same rc z)) => bsPure V S here post rc
     (fun (s t : S) (h : here s t) => bsAnd (own s t) (PortNot (same rc z)) (keep s t h) ok);
-  let bad := out (lit bsBad) nonzero;
-  let choose := bsBranch V S same eq split here post;
-  let report := fun (f : V) => ret (plus f one);
-  let peer := fun (b f : V) => eq b z (report f) (report (bor f two));
-  let peerOk := fun (b f : V) (m : mask f) => choose b z (report f) (report (bor f two)) (report f) (report (bor f two))
-    (fun (yes : same b z) => out (plus f one) (some f m))
-    (fun (no : PortNot (same b z)) => out (plus (bor f two) one) (some (bor f two) (setB f m)));
-  let last := fun (a b f : V) => eq a z (peer b f) (peer b (bor f one));
-  let lastOk := fun (a b f : V) (m : mask f) =>
-    choose a z (peer b f) (peer b (bor f one)) (peer b f) (peer b (bor f one))
-      (fun (yes : same a z) => peerOk b f m) (fun (no : PortNot (same a z)) => peerOk b (bor f one) (setA f m));
-  let load := get state (lit bdFailed);
-  let done := fun (a b : V) => tThen V S load (last a b);
-  let doneOk := fun (a b : V) => bsThen V S here (fun (f : V) (s t : S) => BSAnd (here s t) (mask f)) post
-    load (last a b) (last a b) failed (fun (f : V) (s t : S) (h : BSAnd (here s t) (mask f)) =>
-      h (forall (P Q : V -> S -> Prop), last a b f s P -> last a b f t Q ->
-        forall (Z : Prop), (forall (w : V) (x y : S), post w x y -> P w x -> Q w y -> Z) -> Z)
-        (fun (st : here s t) (m : mask f) => lastOk a b f m s t st));
-  fun (n : V) =>
-    let sleep := sys z z one z (lit bdPoll);
-    let slept := fun (q : A) (rc : V) => eq rc z (q (sat n one)) (eq rc intr (q (sat n one)) (ret (lit bsBad)));
-    let go := hyp (sat n one);
-    let sleptOk := fun (rc : V) => choose rc z (k (sat n one)) (eq rc intr (k (sat n one)) (ret (lit bsBad)))
-      (j (sat n one)) (eq rc intr (j (sat n one)) (ret (lit bsBad))) (fun (yes : same rc z) => go)
-      (fun (no : PortNot (same rc z)) => choose rc intr (k (sat n one)) (ret (lit bsBad)) (j (sat n one)) (ret (lit bsBad))
-        (fun (yes : same rc intr) => go) (fun (no : PortNot (same rc intr)) => bad));
-    let wait := fun (q : A) => tThen V S sleep (slept q);
-    let waitOk := bsThen V S here (fun (rc : V) => here) post sleep (slept k) (slept j) poll sleptOk;
-    let live := fun (q : A) (a b : V) => eq b one (wait q) (done a b);
-    let liveOk := fun (a b : V) => choose b one (wait k) (done a b) (wait j) (done a b)
-      (fun (yes : same b one) => waitOk) (fun (no : PortNot (same b one)) => doneOk a b);
-    let busy := fun (q : A) (a b : V) => eq a one (wait q) (live q a b);
-    let busyOk := fun (a b : V) => choose a one (wait k) (live k a b) (wait j) (live j a b)
-      (fun (yes : same a one) => waitOk) (fun (no : PortNot (same a one)) => liveOk a b);
-    let check := fun (q : A) (a b : V) => eq n z (done a b) (busy q a b);
-    let checkOk := fun (a b : V) => choose n z (done a b) (busy k a b) (done a b) (busy j a b)
-      (fun (yes : same n z) => doneOk a b) (fun (no : PortNot (same n z)) => busyOk a b);
-    let second := fun (q : A) (a : V) => tThen V S (status one) (check q a);
-    let secondOk := fun (a : V) => bsThen V S here (fun (v : V) => here) post (status one) (check k a) (check j a) statB (checkOk a);
-    let first := fun (q : A) => tThen V S (status z) (second q);
-    let firstOk := bsThen V S here (fun (v : V) => here) post (status z) (second k) (second j) statA secondOk;
-    let right := fun (q : A) => tThen V S (pump one) (fun (ignored : V) => first q);
-    let rightOk := bdIgnore V S here here post (pump one) (first k) (first j) pumpB firstOk;
-    bdIgnore V S here here post (pump z) (right k) (right j) pumpA rightOk
+  let last := bdLast V S eq plus bor z one two;
+  let done := fun (a b : V) => tThen V S (get state (lit bdFailed)) (last a b);
+  let slept := fun (q : V -> TAction V S) => bdSlept V S eq z (lit bsIntr) (q (sat n one)) (tPure V S (lit bsBad));
+  let wait := fun (q : V -> TAction V S) => tThen V S (sys z z one z (lit bdPoll)) (slept q);
+  bdRoundPair V S (pump z) (pump one) (status z) (status one)
+    (bdCheck V S eq z one n (wait k) done) (bdCheck V S eq z one n (wait j) done) here post pumpA pumpB statA statB
+    (bdCheckPair V S eq z one n (wait k) (wait j) done same here post split
+      (bsThen V S here (fun (rc : V) => here) post (sys z z one z (lit bdPoll)) (slept k) (slept j) poll
+        (bdSleptPair V S eq z (lit bsIntr) (k (sat n one)) (j (sat n one)) (tPure V S (lit bsBad)) same here post split
+          (hyp (sat n one)) (out (lit bsBad) nonzero)))
+      (fun (a b : V) => bsThen V S here (fun (f : V) (s t : S) => BSAnd (here s t) (mask f)) post
+        (get state (lit bdFailed)) (last a b) (last a b) failed (fun (f : V) (s t : S) (h : BSAnd (here s t) (mask f)) =>
+          h (forall (P Q : V -> S -> Prop), last a b f s P -> last a b f t Q ->
+            forall (Z : Prop), (forall (w : V) (x y : S), post w x y -> P w x -> Q w y -> Z) -> Z)
+            (fun (st : here s t) (m : mask f) => bdLastPair V S eq plus bor z one two same here post mask split setA setB
+              (fun (g : V) (mg : mask g) => out (plus g one) (some g mg)) a b f m s t st))))
 
 theorem bankDrainPair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 : TLoad V S)

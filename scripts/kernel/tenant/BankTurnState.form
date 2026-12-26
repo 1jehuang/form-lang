@@ -3,29 +3,66 @@ import BankServiceSwitch
 import BankServiceTurn
 import BankReleaseState
 import BankStatusState
+import BankPumpState
 
 # The written fields are distinct from the armed and owner fields.
 def BZOffsets (V : Type1) (lit : W64 -> V) : Prop :=
   forall (Z : Prop), (PortNot (BSIdent V (lit bsZero) (lit 0x48)) -> PortNot (BSIdent V (lit bsZero) (lit bsEight)) -> PortNot (BSIdent V (lit 0x50) (lit 0x48)) -> PortNot (BSIdent V (lit 0x50) (lit bsEight)) -> PortNot (BSIdent V (lit 0x58) (lit 0x48)) -> PortNot (BSIdent V (lit 0x58) (lit bsEight)) -> Z) -> Z
 
-# The scheduler turn with its actual rotation, exchange, reset, drain, release
-# and status plans.
+# The actual pump and finish plans over the two accounts' own queues.
+def bzPump (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : V -> V -> TAction V S) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (put8 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (portA portB outA errA outB errB : V) : V -> TAction V S :=
+  bpPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke))
+    (bpAccount V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) sys) portA portB outA errA outB errB
+
+def bzFinish (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : V -> V -> TAction V S) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (put8 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (portA portB outA errA outB errB : V) : V -> TAction V S :=
+  beEnd V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) sys
+    (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) portA portB
+
+# Two runs that read the same word also keep the relation.
+theorem bzSilent (V S : Type1) (pre : S -> S -> Prop) (op : TAction V S) (read : BSRead V S pre op) : BSSilent V S pre pre op :=
+  fun (s t : S) (h : pre s t) (P Q : V -> S -> Prop) (l : op s P) (r : op t Q) (Z : Prop)
+    (use : forall (u : V) (x : S) (v : V) (y : S), pre x y -> P u x -> Q v y -> Z) =>
+    read s t h P Q l r Z (fun (v : V) (x y : S) (xy : pre x y) (px : P v x) (qy : Q v y) => use v x v y xy px qy)
+
+# The status words are among the words the pump already reads.
+theorem bzPublic (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (pre : S -> S -> Prop) (a out err i o e : V)
+    (keeps : BPAccount V S lit plus get64 put64 sys pre a out err i o e) : BTPublic V S lit get64 pre a out err :=
+  let len := fun (q fd : V) (k : BPKeeps V S lit plus get64 put64 sys pre q fd) => bpLen V S lit plus get64 put64 sys pre q fd k;
+  keeps (BTPublic V S lit get64 pre a out err) (fun (fault : BSRead V S pre (get64 a (lit 0x10)))
+    (ka : BEKeeps V S lit get64 put64 sys pre a a i) (ko : BEKeeps V S lit get64 put64 sys pre a out o) (ke : BEKeeps V S lit get64 put64 sys pre a err e)
+    (qo : BPKeeps V S lit plus get64 put64 sys pre out o) (qe : BPKeeps V S lit plus get64 put64 sys pre err e) =>
+    ka (BTPublic V S lit get64 pre a out err) (fun (phase : BSRead V S pre (get64 a (lit 0x0))) (shut : BSSilent V S pre pre (put64 a (lit 0x0) (lit 0x2)))
+      (close : BSRead V S pre (sys i (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3))) (mark : BSSilent V S pre pre (put64 a (lit 0x10) (lit 0x1))) =>
+      fun (Z : Prop) (use : BSRead V S pre (get64 a (lit 0x0)) -> BSRead V S pre (get64 a (lit 0x10)) -> BSRead V S pre (get64 out (lit 0x10)) -> BSRead V S pre (get64 err (lit 0x10)) -> Z) =>
+        use phase fault (len out o qo) (len err e qe)))
+
+# The scheduler turn with its actual rotation, exchange, reset, drain, release,
+# status, finish and pump plans.
 def bzTurn (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
     (get8 get16 get32 : V -> V -> TAction V S) (view : S -> V -> V) (poke : V -> V -> S -> S)
-    (put8 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S) (finish : V -> TAction V S)
+    (put8 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
     (stop : V -> V -> V -> TAction V S) (replace segments : V -> V -> V -> V -> TAction V S)
-    (point : V -> V -> V -> TAction V S) (rebuild scalars control pump : V -> TAction V S)
+    (point : V -> V -> V -> TAction V S) (rebuild scalars control : V -> TAction V S)
     (sys : V -> V -> V -> V -> V -> TAction V S) (state regs segA segB recA recB portA portB outA errA outB errB : V) : V -> V -> V -> V -> TAction V S :=
   (fun (c r o n : V) => bqAction V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view)
         (bsPut V S put8) write16 write32 (bxPut V S plus poke) (btStatus V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) portA portB outA errA outB errB)
         (fun (c r o n : V) => brRotate V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32)
-          (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) (btStatus V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) portA portB outA errA outB errB) finish
+          (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) (btStatus V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) portA portB outA errA outB errB) (bzFinish V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB)
           (bvRelease V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) sys recA recB)
           (fun (c r o : V) => bwExchange V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) stop replace segments state regs segA segB c r o)
           (fun (c k : V) => bwReset V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) point rebuild scalars control state c k)
           (bdDrain V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32)
-          (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) pump (btStatus V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) portA portB outA errA outB errB) sys state) state c r o n) state c r o n)
+          (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) (btStatus V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) portA portB outA errA outB errB) sys state) state c r o n) state c r o n)
 
 # The credit, closed and failed words no longer need separate premises. The
 # release step is the actual pair of close plans, so it needs only facts
@@ -40,12 +77,10 @@ theorem bankTurnState (V S : Type1)
     (poke : V -> V -> S -> S)
     (put8 : V -> V -> V -> TAction V S)
     (write16 write32 : TStore V S)
-    (finish : V -> TAction V S)
     (stop : V -> V -> V -> TAction V S)
     (replace segments : V -> V -> V -> V -> TAction V S)
     (point : V -> V -> V -> TAction V S)
     (rebuild scalars control : V -> TAction V S)
-    (pump : V -> TAction V S)
     (sys : V -> V -> V -> V -> V -> TAction V S)
     (state regs segA segB cpu run p i cmd recA recB portA portB outA errA outB errB : V)
     (same less : V -> V -> Prop)
@@ -58,11 +93,8 @@ theorem bankTurnState (V S : Type1)
     (two : less (lit bsOne) (lit bsTwo))
     (three : less (lit bsOne) (lit bsThree))
     (nonzero : PortNot (same (lit bsBad) (lit bsZero)))
-    (ended : BSRead V S (BYReady V S lit plus view state own p i) (finish i))
-    (pumpA : BSSilent V S (BYReady V S lit plus view state own p i) (BYReady V S lit plus view state own p i) (pump (lit bsZero)))
-    (pumpB : BSSilent V S (BYReady V S lit plus view state own p i) (BYReady V S lit plus view state own p i) (pump (lit bsOne)))
-    (publicA : BTPublic V S lit (bxGet V S plus view) (BYReady V S lit plus view state own p i) portA outA errA)
-    (publicB : BTPublic V S lit (bxGet V S plus view) (BYReady V S lit plus view state own p i) portB outB errB)
+    (accountA : BPAccount V S lit plus (bxGet V S plus view) (bxPut V S plus poke) sys (BYReady V S lit plus view state own p i) portA outA errA (lit 0x0) (lit 0x1) (lit 0x5))
+    (accountB : BPAccount V S lit plus (bxGet V S plus view) (bxPut V S plus poke) sys (BYReady V S lit plus view state own p i) portB outB errB (lit 0x3) (lit 0x4) (lit 0x6))
     (poll : BSRead V S (BYReady V S lit plus view state own p i) (sys (lit bsZero) (lit bsZero) (lit bsOne) (lit bsZero) (lit bdPoll)))
     (sticky : BSRun V S (BYReady V S lit plus view state own p i) (fun (f : V) (s t : S) => BSAnd (BSReady V S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own p i s t) (mask f))
       ((bxGet V S plus view) state (lit bdFailed)))
@@ -107,14 +139,17 @@ theorem bankTurnState (V S : Type1)
     (drop : forall (d : V), BSSilent V S (BYReady V S lit plus view state own p i) (BYReady V S lit plus view state own p i)
       (sys d (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3))) :
     BTTurn V S lit sat
-      (bzTurn V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 finish stop replace segments point rebuild scalars control pump sys state regs segA segB recA recB portA portB outA errA outB errB)
+      (bzTurn V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB recA recB portA portB outA errA outB errB)
       cpu run cmd p i same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own :=
   offs (BTTurn V S lit sat
-      (bzTurn V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 finish stop replace segments point rebuild scalars control pump sys state regs segA segB recA recB portA portB outA errA outB errB)
+      (bzTurn V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB recA recB portA portB outA errA outB errB)
       cpu run cmd p i same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own)
     (fun (za : PortNot (BSIdent V (lit bsZero) (lit 0x48))) (zo : PortNot (BSIdent V (lit bsZero) (lit bsEight))) (ca : PortNot (BSIdent V (lit 0x50) (lit 0x48))) (co : PortNot (BSIdent V (lit 0x50) (lit bsEight))) (fa : PortNot (BSIdent V (lit 0x58) (lit 0x48))) (fo : PortNot (BSIdent V (lit 0x58) (lit bsEight))) =>
-  bankTurnSwitched V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) (btStatus V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) portA portB outA errA outB errB) finish (bvRelease V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) sys recA recB) stop replace segments point rebuild scalars control pump sys state regs segA segB cpu run p i (sat cmd (lit 0xf0000000)) same less (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own pend mask split bound ident two three nonzero (byRead V S lit plus view state own p i (lit 0x50) (fun (C : V -> Prop) (c0 : C (plus state (lit bsZero))) (c1 : C (plus state (lit bsSixteen))) (c2 : C (plus state (lit 0x50))) (c3 : C (plus state (lit 0x58))) (c4 : C (plus state (lit 0x60))) => c2)) (byRead V S lit plus view state own p i (lit 0x58) (fun (C : V -> Prop) (c0 : C (plus state (lit bsZero))) (c1 : C (plus state (lit bsSixteen))) (c2 : C (plus state (lit 0x50))) (c3 : C (plus state (lit 0x58))) (c4 : C (plus state (lit 0x60))) => c3)) (fun (v : V) => (byStore V S lit plus view poke law state own p i (lit 0x50) v inject ca co (frame (lit 0x50) v))) (fun (v : V) => (byStore V S lit plus view poke law state own p i (lit 0x58) v inject fa fo (frame (lit 0x58) v))) (bankStatusPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) same split (BYReady V S lit plus view state own p i) portA portB outA errA outB errB i (fun (h : same i (lit 0x0)) => publicA) (fun (h : same i (lit 0x1)) => publicB)) ended (bankReleasePair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem
+  let publicA := bzPublic V S lit plus (bxGet V S plus view) (bxPut V S plus poke) sys (BYReady V S lit plus view state own p i) portA outA errA (lit 0x0) (lit 0x1) (lit 0x5) accountA;
+  let publicB := bzPublic V S lit plus (bxGet V S plus view) (bxPut V S plus poke) sys (BYReady V S lit plus view state own p i) portB outB errB (lit 0x3) (lit 0x4) (lit 0x6) accountB;
+  let pumped := fun (o : V) => bankPumpPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) sys same less split bound (BYReady V S lit plus view state own p i) portA portB outA errA outB errB o (fun (h : same o (lit 0x0)) => accountA) (fun (h : same o (lit 0x1)) => accountB);
+  bankTurnSwitched V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) (btStatus V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) portA portB outA errA outB errB) (bzFinish V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) (bvRelease V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) sys recA recB) stop replace segments point rebuild scalars control (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) sys state regs segA segB cpu run p i (sat cmd (lit 0xf0000000)) same less (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own pend mask split bound ident two three nonzero (byRead V S lit plus view state own p i (lit 0x50) (fun (C : V -> Prop) (c0 : C (plus state (lit bsZero))) (c1 : C (plus state (lit bsSixteen))) (c2 : C (plus state (lit 0x50))) (c3 : C (plus state (lit 0x58))) (c4 : C (plus state (lit 0x60))) => c2)) (byRead V S lit plus view state own p i (lit 0x58) (fun (C : V -> Prop) (c0 : C (plus state (lit bsZero))) (c1 : C (plus state (lit bsSixteen))) (c2 : C (plus state (lit 0x50))) (c3 : C (plus state (lit 0x58))) (c4 : C (plus state (lit 0x60))) => c3)) (fun (v : V) => (byStore V S lit plus view poke law state own p i (lit 0x50) v inject ca co (frame (lit 0x50) v))) (fun (v : V) => (byStore V S lit plus view poke law state own p i (lit 0x58) v inject fa fo (frame (lit 0x58) v))) (bankStatusPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) same split (BYReady V S lit plus view state own p i) portA portB outA errA outB errB i (fun (h : same i (lit 0x0)) => publicA) (fun (h : same i (lit 0x1)) => publicB)) (bankEndPumpPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) sys same less split bound (BYReady V S lit plus view state own p i) portA portB outA errA outB errB i accountA accountB) (bankReleasePair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem
       (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) sys
       same split (BYReady V S lit plus view state own p i) recA recB i
       (fun (h : same i (lit 0x0)) => (bankRecordKeeps V S lit plus view poke law sys state own p i recA apartA (dirA h) frameA drop))
-      (fun (h : same i (lit 0x1)) => (bankRecordKeeps V S lit plus view poke law sys state own p i recB apartB (dirB h) frameB drop))) pumpA pumpB (bankStatusPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) same split (BYReady V S lit plus view state own p i) portA portB outA errA outB errB (lit bsZero) (fun (h : same (lit bsZero) (lit 0x0)) => publicA) (fun (h : same (lit bsZero) (lit 0x1)) => publicB)) (bankStatusPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) same split (BYReady V S lit plus view state own p i) portA portB outA errA outB errB (lit bsOne) (fun (h : same (lit bsOne) (lit 0x0)) => publicA) (fun (h : same (lit bsOne) (lit 0x1)) => publicB)) poll sticky setA setB some stopped mapped loaded pointed built plain never keep kept halt words root map segsA segsB toB toA ram first second third final views (byStore V S lit plus view poke law state own p i (lit bsZero) (lit bsZero) inject za zo (frame (lit bsZero) (lit bsZero))) (fun (j : V) (next : BSNext V less (BRTurn V (lit bsZero) (lit bsOne) bxor) (lit bsOne) i j) => (byStore V S lit plus view poke law state own p j (lit bsZero) (lit bsOne) inject za zo (frame (lit bsZero) (lit bsOne)))))
+      (fun (h : same i (lit 0x1)) => (bankRecordKeeps V S lit plus view poke law sys state own p i recB apartB (dirB h) frameB drop))) (bzSilent V S (BYReady V S lit plus view state own p i) (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB (lit bsZero)) (pumped (lit bsZero))) (bzSilent V S (BYReady V S lit plus view state own p i) (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB (lit bsOne)) (pumped (lit bsOne))) (bankStatusPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) same split (BYReady V S lit plus view state own p i) portA portB outA errA outB errB (lit bsZero) (fun (h : same (lit bsZero) (lit 0x0)) => publicA) (fun (h : same (lit bsZero) (lit 0x1)) => publicB)) (bankStatusPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) same split (BYReady V S lit plus view state own p i) portA portB outA errA outB errB (lit bsOne) (fun (h : same (lit bsOne) (lit 0x0)) => publicA) (fun (h : same (lit bsOne) (lit 0x1)) => publicB)) poll sticky setA setB some stopped mapped loaded pointed built plain never keep kept halt words root map segsA segsB toB toA ram first second third final views (byStore V S lit plus view poke law state own p i (lit bsZero) (lit bsZero) inject za zo (frame (lit bsZero) (lit bsZero))) (fun (j : V) (next : BSNext V less (BRTurn V (lit bsZero) (lit bsOne) bxor) (lit bsOne) i j) => (byStore V S lit plus view poke law state own p j (lit bsZero) (lit bsOne) inject za zo (frame (lit bsZero) (lit bsOne)))))

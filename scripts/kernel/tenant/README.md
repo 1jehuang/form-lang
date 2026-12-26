@@ -132,9 +132,8 @@ These theorems have premises that the build does not discharge:
 * `bankTurnState` also runs the actual status plans, `Plan_portStatus` over
   `Plan_portInfo`. `bankStatusPair` proves that both runs read the same status
   if they agree on each account's phase and fault words and on its two queue
-  lengths. It assumes that agreement at every status read, including after the
-  pumps. `bankTurnFits` and the burst theorems still take both the release and
-  the status steps as premises.
+  lengths. The pump proof below already assumes that agreement, so
+  `bankTurnState` states it once for each account.
 * `bankEndPair` proves that the actual finish plans, `Plan_portEnd` over
   `Plan_portClose`, return the same way in both runs and keep the relation. It
   assumes that both runs agree on the input handle's phase and on the host's
@@ -148,9 +147,12 @@ These theorems have premises that the build does not discharge:
   length, and on the host's result for every write and close, and that the
   relation survives the queue and account stores. The host's write result is
   an assumption about the outside world: a reader that stalls in only one run
-  breaks it. No turn theorem uses either proof yet. `bankTurnState` still
-  takes the finish step as a premise, because the proofs together exceed the
-  parser's action limit.
+  breaks it.
+* `bankTurnState` runs these finish and pump plans too, so it no longer takes
+  the finish step, either pump or the status words as separate premises. It
+  assumes the facts listed for `bankPumpPair` about both accounts instead.
+  `bankTurnFits` and the burst theorems still take the release, status, finish
+  and pump steps as premises.
 * The guest supervisor, host kernel, CPU, assembler and linker are trusted.
 
 ### Host syscall filter

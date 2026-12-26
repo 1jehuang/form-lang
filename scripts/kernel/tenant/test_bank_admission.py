@@ -428,7 +428,7 @@ class Admission(unittest.TestCase):
                 shutil.copytree(self.src, src)
                 change(src / (module + '.form'), old, new)
                 run(src, self.compiler, '--check', module + '.form')
-                run(src, self.compiler, '--check', 'BankEndState.form',
+                run(src, self.compiler, '--check', 'BankTurnState.form',
                     bad=f'declaration {law} failed type checking')
 
     def test_pump_step_rejects_changed_plans(self):
@@ -437,7 +437,7 @@ class Admission(unittest.TestCase):
             ('PortDriveFlow', '(lt count rc bad (progress rc))', '(progress rc)', 'bankFlushPair'),
             ('PortDriveFlow', '(plus (plus queue (lit 0x18)) head)', '(plus queue (lit 0x18))', 'bankFlushPair'),
             ('PortDriveFlow', '(sat used rc) ok', 'used ok', 'bankFlushPair'),
-            ('PortDriveFlow', '(close account queue fd (fun (ignored : V) => ok)) ok)', 'ok ok)', 'bankDrainPair'),
+            ('PortDriveFlow', '(close account queue fd (fun (ignored : V) => ok)) ok)', 'ok ok)', 'bpQueuePair'),
             ('PortDriveFlow', 'close account out output (fun (b : V)', 'close account err output (fun (b : V)', 'bankCyclePair'),
             ('PortDriveFlow', 'finish account err error (fun (b : V)', 'finish account out error (fun (b : V)', 'bankCyclePair'),
             ('PortDriveFlow', 'eq (band a b) z fail', 'eq a z fail', 'bankCyclePair'),
@@ -449,7 +449,7 @@ class Admission(unittest.TestCase):
                 shutil.copytree(self.src, src)
                 change(src / (module + '.form'), old, new)
                 run(src, self.compiler, '--check', module + '.form')
-                run(src, self.compiler, '--check', 'BankPumpState.form',
+                run(src, self.compiler, '--check', 'BankTurnState.form',
                     bad=f'declaration {law} failed type checking')
 
     def quote(self, edits=(), symbols=None, lengths=None, *, bad=None):
